@@ -282,6 +282,7 @@ bool PrepareContainerExecution(
             return failVariableControl(VN_BACKPRESSURE);
         }
         const auto evaluateSelection = [&]() noexcept {
+            context.ApplyDeferredVariables(decision.variableIds.data(), decision.variableCount, values.data());
             return (scratch->packLeaseOwned || scratch->packLeaseBorrowed)
                 ? PrepareSharedVariableControlDecision(
                       engine, scratch->packPlaybackView, *rootProgram,

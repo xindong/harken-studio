@@ -188,6 +188,15 @@ bool TransitionActionDeferredStep(
     if (engine.actionFirings.TransitionStep(
             record.firing, record.stepIndex,
             ActionStepState::AwaitingMaterialization, result)) {
+        if (record.playInputs && result.state != ActionStepState::Active) {
+            // A refused or cancelled root never gets a completion callback.
+            // Release only that root's reservation on the later Stop.
+            for (const auto& stop : record.playInputs->stops) {
+                if (stop.playOrdinal == record.executionOrdinal &&
+                    !engine.actionFirings.SettleDeferredStopLeaf(record.firing,
+                        stop.step.authoredEventIndex, false, VN_OK, ActionTerminalReason::None)) return false;
+            }
+        }
         return true;
     }
     ActionFiringStepResult current{};
@@ -286,6 +295,27 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
         row.deferredFrame = record.intendedBoundaryFrame;
         row.capturedFadeStartFrame = record.firstRowFrame;
     }
+    plan.deferredPlayInputs = record.playInputs.get();
+    if (record.playInputs) {
+        for (const auto& stop : record.playInputs->stops) {
+            bool added = false;
+            for (std::uint32_t i = plan.playCount; i < plan.stepCount; ++i)
+                added |= engine.actionStepPlanScratch[i].executionOrdinal == stop.executionOrdinal;
+            if (added) continue;
+            if (plan.stepCount >= engine.actionStepPlanScratch.size())
+                return TimelineDeferredMaterializeStatus::NotOwned;
+            auto& row = engine.actionStepPlanScratch[plan.stepCount++];
+            row = {};
+            row.step = &stop.step;
+            row.firingIndex = 0;
+            row.executionOrdinal = stop.executionOrdinal;
+            row.depth = record.depth;
+            row.fadeFrames = stop.fadeFrames;
+            row.deferredFrame = stop.deferredFrame;
+            row.quantizeBaseFrame = stop.quantizeBaseFrame;
+            ++plan.stopCount;
+        }
+    }
     auto& planned = engine.actionStepPlanScratch[0];
     const auto forEachStep = [&](auto&& visit) noexcept {
         if (!record.soundGroup) {
@@ -293,7 +323,7 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
             return;
         }
         ActionDeferredRecord member = record;
-        for (std::uint32_t i = 0; i < plan.stepCount; ++i) {
+        for (std::uint32_t i = 0; i < plan.playCount; ++i) {
             member.step = (*record.soundGroup)[i].step;
             member.stepIndex = member.step.authoredEventIndex;
             member.executionOrdinal = (*record.soundGroup)[i].executionOrdinal;
@@ -532,7 +562,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         forEachStep([&](const auto& member, std::uint32_t) {
             engine.actionFirings.ObserveStepExecution(member.firing, member.stepIndex);
         });
-        CommitImmediateActionPlays(&plan, plan.playCount, firing.acceptedLogicSequence);
+        CommitImmediateActionPlays(&plan, plan.playCount + plan.stopCount, firing.acceptedLogicSequence);
         CommitImmediateActionCommandHead(&plan, 0, firing.acceptedLogicSequence);
         if (!plan.playCommitSucceeded || !plan.commandHeadCommitSucceeded) {
             failPlay(VN_RUNTIME_RECREATE_REQUIRED, ActionTerminalReason::GenerationExhausted);
@@ -565,12 +595,12 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         const VnResult retagged = engine.RetagOriginalDeferredPack(
             recordToken, record.targetPackLease);
         if (retagged == VN_BACKPRESSURE) {
-            ReleaseImmediateActionPlays(&plan, 1);
+            ReleaseImmediateActionPlays(&plan, plan.playCount + plan.stopCount);
             return retryOwnedContainer(FindImmediateActionPlay(plan, 0));
         }
         if (retagged != VN_OK) {
             if (ownsContainer) return failOwnedContainer(container, retagged);
-            ReleaseImmediateActionPlays(&plan, 1);
+            ReleaseImmediateActionPlays(&plan, plan.playCount + plan.stopCount);
             failPlay(retagged, ActionDeferredTerminalReason(retagged));
             return finalize();
         }
@@ -616,7 +646,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         scratch.row->privateOrdinaryDeferredRollbackGeneration =
             scratch.storage.generation;
         engine.actionFirings.ObserveStepExecution(record.firing, record.stepIndex);
-        CommitImmediateActionPlays(&plan, 1, firing.acceptedLogicSequence);
+        CommitImmediateActionPlays(&plan, plan.playCount + plan.stopCount, firing.acceptedLogicSequence);
         CommitImmediateActionCommandHead(&plan, 0, firing.acceptedLogicSequence);
         const bool startLive =
             plan.playCommitSucceeded && scratch.row != nullptr &&
@@ -656,7 +686,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     }
 
     engine.actionFirings.ObserveStepExecution(record.firing, record.stepIndex);
-    CommitImmediateActionPlays(&plan, 1, firing.acceptedLogicSequence);
+    CommitImmediateActionPlays(&plan, plan.playCount + plan.stopCount, firing.acceptedLogicSequence);
     CommitImmediateActionCommandHead(&plan, 0, firing.acceptedLogicSequence);
     if (!plan.playCommitSucceeded) {
         if (record.step.opcode == ActionOpcodeV1::Stop) {

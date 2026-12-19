@@ -76,6 +76,7 @@ struct ImmediateActionPlan {
     VnActionFiringHandle rootHandle = 0;
     bool materializingDeferred = false;
     bool materializingSoundGroup = false;
+    const harken::DeferredPlayInputs* deferredPlayInputs = nullptr;
     std::vector<std::shared_ptr<const harken::DeferredSoundGroup>> soundGroups;
     std::shared_ptr<const std::vector<VnObjectId>> independentSounds;
     bool deferredContainerOwnerRequested = false;

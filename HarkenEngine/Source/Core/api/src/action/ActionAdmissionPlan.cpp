@@ -575,6 +575,23 @@ static VnResult DeferColdPlayGroups(ImmediateActionPlan& plan) noexcept try {
                 --plan.playCount;
                 ++plan.deferredCount;
             }
+            // A Stop accepted after this Play must also observe the root
+            // that is not yet installed. Never capture a later replay.
+            if (plan.stopCount != 0 && !row.deferredFrame) {
+                for (std::uint32_t j = i + 1; j < plan.stepCount; ++j) {
+                    auto& stop = steps[j];
+                    if (stop.firingIndex != row.firingIndex || !stop.step || stop.deferred ||
+                        stop.cooldownSuppressed || stop.quantizeSuppressed ||
+                        stop.step->opcode != harken::ActionOpcodeV1::Stop ||
+                        stop.step->target.kind != row.step->target.kind ||
+                        stop.step->target.stableId != row.step->target.stableId ||
+                        stop.step->target.expectedProgramSemanticFingerprint !=
+                            row.step->target.expectedProgramSemanticFingerprint) continue;
+                    row.followingStopIndex = j;
+                    ++stop.deferredPlayCaptures;
+                    break;
+                }
+            }
             if (group) {
                 row.deferredSoundGroup = static_cast<std::uint32_t>(plan.soundGroups.size());
                 row.deferredSoundFollower = i != members.front();
@@ -2390,6 +2407,54 @@ bool ReserveImmediateActionFirings(void* opaque,
     return true;
 }
 
+static VnResult CaptureDeferredPlayInputs(ImmediateActionPlan& plan, std::uint32_t leader,
+                                        harken::ActionDeferredRecord& record) noexcept try {
+    if (record.step.opcode != harken::ActionOpcodeV1::Play ||
+        (plan.variableWriteCount == 0 && plan.stopCount == 0)) return VN_OK;
+    auto& engine = *plan.engine;
+    const auto& steps = engine.actionStepPlanScratch;
+    if (steps[leader].deferredFrame != 0) return VN_OK;
+    std::shared_ptr<harken::DeferredPlayInputs> inputs;
+    for (std::uint32_t index = leader; index < plan.stepCount; ++index) {
+        const auto& play = steps[index];
+        if (index != leader && (!record.soundGroup ||
+            play.deferredSoundGroup != steps[leader].deferredSoundGroup)) continue;
+        if (play.followingStopIndex != UINT32_MAX) {
+            const auto& stop = steps[play.followingStopIndex];
+            if (!inputs) inputs = std::make_shared<harken::DeferredPlayInputs>();
+            inputs->stops.push_back({play.executionOrdinal, *stop.step, stop.executionOrdinal,
+                                     stop.fadeFrames, stop.deferredFrame, stop.quantizeBaseFrame});
+        }
+        if (plan.variableWriteCount == 0 ||
+            play.step->target.kind == harken::ActionTargetKindV1::Sound) continue;
+        // A slow open can span the commit of a later Set. Freeze only the
+        // variables touched by this request, before any selection is drawn.
+        const auto sequence = ActionPlanCommitSequence(plan, engine.logicCommits.Current());
+        const auto frame = ObserveVariableCall(engine).requestedEffectiveFrame;
+        for (std::uint32_t j = 0; j < plan.stepCount; ++j) {
+            const auto& write = steps[j];
+            if (!write.step || write.deferred || write.cooldownSuppressed || write.quantizeSuppressed ||
+                write.step->opcode != harken::ActionOpcodeV1::SetVariable) continue;
+            const auto id = write.step->target.stableId;
+            if (!inputs) inputs = std::make_shared<harken::DeferredPlayInputs>();
+            if (std::any_of(inputs->variables.begin(), inputs->variables.end(), [&](const auto& existing) {
+                    return existing.playOrdinal == play.executionOrdinal && existing.id == id;
+                })) continue;
+            harken::BankVersionToken bank{};
+            float value{};
+            if (!engine.variables.CaptureCurrentBankWithPreparedOverlay(
+                    plan.emitter, &id, 1, frame, sequence, play.executionOrdinal, &value, &bank))
+                return VN_BACKPRESSURE;
+            inputs->variables.push_back({play.executionOrdinal, id, value});
+        }
+    }
+    record.playInputs = std::move(inputs);
+    return VN_OK;
+} catch (const std::bad_alloc&) {
+    harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
+    return VN_OUT_OF_MEMORY;
+}
+
 bool ReserveImmediateActionDeferred(void* opaque,
                                     std::uint32_t count) noexcept {
     auto* plan = static_cast<ImmediateActionPlan*>(opaque);
@@ -2604,6 +2669,12 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             record.waitingForImmediateEntry =
                 scratch.rootPlayable != 0 &&
                 scratch.silenceFrame == UINT64_MAX;
+            const auto captured = CaptureDeferredPlayInputs(*plan, index, record);
+            if (captured != VN_OK) {
+                plan->result = captured;
+                abandonPrepared();
+                return false;
+            }
             const auto prepared = engine.actionDeferredRecords.Prepare(record);
             if (prepared.status !=
                 harken::ActionDeferredRecordPrepareStatus::Prepared) {

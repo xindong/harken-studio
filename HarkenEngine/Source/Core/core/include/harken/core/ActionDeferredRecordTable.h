@@ -23,6 +23,26 @@ struct DeferredSoundMember {
 };
 using DeferredSoundGroup = std::vector<DeferredSoundMember>;
 
+// Only cold Plays with ordered controls need this snapshot. Keep the input
+// values and Stop observers tied to the original accepted execution order.
+struct DeferredPlayInputs {
+    struct Variable {
+        std::uint32_t playOrdinal = 0;
+        VnObjectId id{};
+        float value = 0.0f;
+    };
+    struct Stop {
+        std::uint32_t playOrdinal = 0;
+        ActionStepProgramViewV1 step{};
+        std::uint32_t executionOrdinal = 0;
+        std::uint32_t fadeFrames = 0;
+        std::uint64_t deferredFrame = 0;
+        std::uint64_t quantizeBaseFrame = 0;
+    };
+    std::vector<Variable> variables;
+    std::vector<Stop> stops;
+};
+
 struct ActionDeferredRecord {
     ActionStepProgramViewV1 step{};
     ActionFiringHandle firing = 0;
@@ -47,6 +67,7 @@ struct ActionDeferredRecord {
     std::uint64_t authoredQuantizeBaseFrame = 0;
     bool waitingForImmediateEntry = false;
     std::shared_ptr<const DeferredSoundGroup> soundGroup;
+    std::shared_ptr<const DeferredPlayInputs> playInputs;
 };
 
 enum class ActionDeferredRecordState : std::uint8_t {

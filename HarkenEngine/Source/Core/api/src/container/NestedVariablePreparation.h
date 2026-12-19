@@ -135,6 +135,7 @@ bool PrepareContainerNestedVariableControl(
         return fail(VN_BACKPRESSURE);
     }
 
+    context.ApplyDeferredVariables(decision.variableIds.data(), decision.variableCount, values.data());
     const harken::GridEvaluationStatus evaluation =
         PrepareSharedVariableControlDecision(
             engine, world, program, values.data(), decision.variableCount,

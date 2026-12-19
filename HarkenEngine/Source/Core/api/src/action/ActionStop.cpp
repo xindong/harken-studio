@@ -1243,6 +1243,17 @@ bool PrepareImmediateActionStop(
             }
         }
         const auto publicInstance = PublicPlayableInstance(*publicService);
+        if (plan.deferredPlayInputs) {
+            // Existing live roots were captured at Post. Only the exact
+            // postponed Play can acquire this additional Stop observer.
+            const auto& inputs = plan.deferredPlayInputs->stops;
+            if (!publicService->actionPrepared ||
+                publicService->Invocation().actionFiring != engine.actionFiringPlanScratch[planned.firingIndex].handle ||
+                std::none_of(inputs.begin(), inputs.end(), [&](const auto& saved) {
+                    return saved.executionOrdinal == planned.executionOrdinal &&
+                        saved.playOrdinal == publicService->Invocation().actionExecutionOrdinal;
+                })) continue;
+        }
         const bool nestedVariableControlRoot =
             row.Invocation().variableControlOuterRootInstance != 0;
         // A previous selection may be logically complete while its native
@@ -1426,9 +1437,10 @@ bool PrepareImmediateActionStop(
         harken::ActionFiringStepResult stepResult =
             MakeImmediateActionStepResult(
                 plan, planned,
-                plan.stopCaptureCount == captureStart
+                plan.stopCaptureCount == captureStart && !planned.deferredPlayCaptures
                     ? harken::ActionStepState::NoOp
                     : harken::ActionStepState::Active);
+        stepResult.capturedPlayableCount = planned.deferredPlayCaptures;
         // Physical services retain their own exact Stop operations. The public
         // completion observer belongs to the invocation's whole playable tree.
         for (std::uint32_t index = captureStart; index < plan.stopCaptureCount; ++index)
