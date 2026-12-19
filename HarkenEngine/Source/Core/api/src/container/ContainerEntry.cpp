@@ -40,6 +40,7 @@
 #include "ContainerSelection.h"
 #include "FrontierPath.h"
 #include "MusicPlayback.h"
+#include "MusicPlanService.h"
 #include "OrdinarySoundTree.h"
 #include "PendingSelectionProof.h"
 #include "PreparationContext.h"
@@ -934,14 +935,15 @@ bool PrepareInitialScheduleOwners(harken::Engine& engine,
 
 bool PrepareMixedScheduleExecution(ContainerPreparationContext& context,
     harken::EngineActionPlayScratch& scratch) noexcept {
+    const bool music = scratch.storage.scheduleAggregatePlan && scratch.storage.scheduleAggregatePlan->musicTree;
     if (context.engine == nullptr ||
         (context.root.kind != harken::PlayableKindV1::Track &&
          context.root.kind != harken::PlayableKindV1::Segment &&
          !(context.root.kind == harken::PlayableKindV1::Container && scratch.storage.scheduleAggregatePlan != nullptr &&
-           scratch.storage.scheduleAggregatePlan->ordinary != nullptr))) return false;
+           (scratch.storage.scheduleAggregatePlan->ordinary != nullptr || music)))) return false;
     auto& engine = *context.engine;
     const bool pack = scratch.packLeaseOwned || scratch.packLeaseBorrowed;
-    if (context.root.kind != harken::PlayableKindV1::Container) {
+    if (!music && context.root.kind != harken::PlayableKindV1::Container) {
     harken::EngineScheduleChildPropertyContext prefix;
     try {
         prefix.propertyRoot = context.propertyRoot.stableId != VnObjectId{} ? context.propertyRoot : context.root;
@@ -1085,12 +1087,12 @@ bool PrepareMixedScheduleExecution(ContainerPreparationContext& context,
     row->scheduleAggregate = std::move(scratch.storage.scheduleAggregatePlan);
     if (context.scheduleChild != nullptr) context.scheduleChild->service = PlayableServiceReference(*row);
     auto& aggregate = *row->scheduleAggregate;
-    if (!PrepareScheduleSourceCohortMetadata(context, *row, pack)) return false;
+    if (!music && !PrepareScheduleSourceCohortMetadata(context, *row, pack)) return false;
     if (!ReserveScheduleAttemptChildren(scratch, aggregate.children.size())) {
         context.result = VN_BACKPRESSURE;
         return false;
     }
-    if (context.initialSelectionEventCursor == nullptr) {
+    if (!music && context.initialSelectionEventCursor == nullptr) {
         const std::uint64_t domain = static_cast<std::uint64_t>(engine.actionPlayScratch.size()) *
             harken::kSelectionPathNodeCapacity;
         const std::uint64_t base = 0x80000000ull + domain * context.entry.executionOrdinal;
@@ -1102,6 +1104,7 @@ bool PrepareMixedScheduleExecution(ContainerPreparationContext& context,
         context.initialSelectionEventCursor = &scratch.storage.scheduleChildren->selectionEventNext;
     }
     for (auto& record : aggregate.children) {
+        if (music && record.pendingEntry) continue;
         record.musicFromEntry = context.musicFromEntry;
         ContainerPreparationContext childContext = context;
         BindScheduleChildPreparation(childContext, *row, record);
@@ -1915,6 +1918,24 @@ bool PrepareImmediateActionCompositePlay(
     return PrepareStaticScheduleExecution(context, operations, scratch, materialized, markerOnly);
 }
 
+static bool PrepareActionMusicPlay(ImmediateActionPlan& plan, std::uint32_t index,
+    harken::EngineActionPlayScratch& scratch, const harken::music::ResolvedNode& node) noexcept {
+    const auto& planned = plan.engine->actionStepPlanScratch[index];
+    if (!PrepareImmediateActionVariablePrefix(plan, planned.executionOrdinal)) return false;
+    auto context = MakeActionContainerPreparationContext(plan, index);
+    context.root = context.propertyRoot = node.handle->self;
+    context.allowImmediateLane = false;
+    scratch.plannedStepIndex = index;
+    context.selectionProducer = scratch.storage.selectionProducer;
+    const auto status = PrepareMusicTree(context, node, scratch);
+    if (status != VN_OK || !PrepareMixedScheduleExecution(context, scratch)) {
+        plan.result = status != VN_OK ? status : context.result != VN_OK ? context.result : VN_BACKPRESSURE;
+        return false;
+    }
+    ActionContainerPreparationOperations operations{plan, index, context};
+    return operations.RecordStep(*scratch.row);
+}
+
 bool PrepareImmediateActionPlay(
     ImmediateActionPlan& plan, std::uint32_t plannedStepIndex,
     harken::EngineActionPlayScratch* scratch) noexcept {
@@ -1940,7 +1961,20 @@ bool PrepareImmediateActionPlay(
     const auto& authored =
         *plan.engine->actionStepPlanScratch[plannedStepIndex].step;
     bool prepared = false;
-    switch (authored.target.kind) {
+    harken::music::ResolvedNode music;
+    if (authored.target.kind != harken::ActionTargetKindV1::Sound &&
+        plan.engine->packComposition.Authority() == harken::PackAuthorityMode::Pack) {
+        if (!AcquireImmediateActionPlayableAnchor(plan, scratch, authored.target, plannedStepIndex)) return false;
+        const auto resolved = ResolveActionMusicTarget(scratch->packPlaybackView, authored.target, music);
+        if (resolved != VN_OK && resolved != VN_UNKNOWN_ID) {
+            (void)ReleaseImmediateActionPlayableLease(*plan.engine, scratch, &plan);
+            plan.result = resolved;
+            return false;
+        }
+    }
+    if (music) {
+        prepared = PrepareActionMusicPlay(plan, plannedStepIndex, *scratch, music);
+    } else switch (authored.target.kind) {
     case harken::ActionTargetKindV1::Sound:
         prepared = PrepareImmediateActionSoundPlay(
             plan, plannedStepIndex, scratch);

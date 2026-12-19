@@ -1,12 +1,18 @@
 #pragma once
 
 #include "../Engine.h"
+#include "harken/core/MusicProgram.h"
 #include "../HarkenApiInternal.h"
 #include "../container/TraversalPlan.h"
 #include "../playback/PreparationContracts.h"
 #include "ImmediatePlan.h"
 
 namespace harken_api {
+
+// VN_UNKNOWN_ID defers to the original reader. A broken current identity
+// must never fall through to an older program with the same stable ID.
+VnResult ResolveActionMusicTarget(const harken::PackPlaybackView& view,
+    const harken::ActionObjectRefV1& target, harken::music::ResolvedNode& out) noexcept;
 
 bool AcquireImmediateActionPlayableAnchor(
     ImmediateActionPlan& plan,

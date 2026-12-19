@@ -446,6 +446,15 @@ static VnResult ClassifyCompositeMedia(ImmediateActionPlan& plan,
     Kind root{};
     harken::PlayableKind instance{};
     if (!ResolveImmediateActionPlayableKind(target.kind, &root, &instance)) return VN_CAPABILITY_UNAVAILABLE;
+    harken::music::ResolvedNode music;
+    const auto resolved = ResolveActionMusicTarget(view, target, music);
+    if (resolved == VN_OK) {
+        // The selected closure is resolved on the timeline. Never visit or
+        // open every candidate of an interactive tree on the caller thread.
+        cold = music.demand.hasStreams;
+        return VN_OK;
+    }
+    if (resolved != VN_UNKNOWN_ID) return resolved;
     std::array<const void*, harken::kSelectionPathNodeCapacity> visited{};
     std::size_t count = 0;
     std::unordered_set<const void*> overflow;

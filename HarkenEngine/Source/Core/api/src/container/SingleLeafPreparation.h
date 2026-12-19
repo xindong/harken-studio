@@ -19,6 +19,7 @@
 #include "../schedule/LeafPreparation.h"
 #include "../schedule/MaterializedSchedule.h"
 #include "CompositeSelection.h"
+#include "MusicPlanService.h"
 #include "ContainerEntry.h"
 #include "FrontierPath.h"
 #include "PreparationContext.h"
@@ -55,7 +56,12 @@ bool PrepareContainerSingleLeaf(
     if (!(scratch->packLeaseOwned || scratch->packLeaseBorrowed)) {
         world = context.world;
     }
-    const auto cutStatus =
+    auto* const music = context.scheduleChild ? context.scheduleChild->musicLeaf : nullptr;
+    const auto* const musicPath = music ? PreparedMusicPath(*music, root) : nullptr;
+    const auto cutStatus = music
+        ? (musicPath ? harken::ResolvedPlayablePropertyCutStatusV1::Ok :
+            harken::ResolvedPlayablePropertyCutStatusV1::PathMismatch)
+        :
         (scratch->packLeaseOwned || scratch->packLeaseBorrowed)
             ? operations.ResolveProperties(
                   scratch->packPlaybackView, root, selectedOrdinals,
@@ -79,7 +85,7 @@ bool PrepareContainerSingleLeaf(
                           : VN_BAD_CURRENT_WORLD;
         return false;
     }
-    const auto& cut = engine.playablePropertyCutScratch.View();
+    const auto& cut = musicPath ? musicPath->View() : engine.playablePropertyCutScratch.View();
     harken::TimelineSemanticTarget finalTarget{};
     finalTarget.programSemanticFingerprint = root.expectedProgramSemanticFingerprint;
     finalTarget.subjectId = cut.leaf.stableId;
@@ -93,11 +99,13 @@ bool PrepareContainerSingleLeaf(
             ? &scratch->packLease
             : (context.targetPackLease.leaseToken != 0 ? &context.targetPackLease
                                                     : nullptr);
+    std::optional<harken::music::MusicInstallScope> musicInstall;
+    if (music) BindMusicInstallation(*music, finalTarget, musicInstall);
     const harken::PlayableStartStatus voiceStatus = CaptureTimelineVoiceInstallFromCut(
         engine, cut, voiceLease, true, finalTarget, &capturedVoice,
         context.endFrame == UINT64_MAX ? UINT64_MAX :
             context.endFrame > context.startFrame ? context.endFrame - context.startFrame : 0,
-        context.sourceOffsetFrames);
+        context.sourceOffsetFrames, music != nullptr, musicPath, music ? &PreparedMusicSource(*music) : nullptr);
     if (voiceStatus != harken::PlayableStartStatus::Accepted) {
         if (context.directFailure != nullptr) *context.directFailure = voiceStatus;
         if ((scratch->packLeaseOwned || scratch->packLeaseBorrowed)) {

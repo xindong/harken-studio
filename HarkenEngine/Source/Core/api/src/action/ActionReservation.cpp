@@ -167,13 +167,15 @@ bool AcquireImmediateActionPlayableAnchor(
         plan.result = VN_BAD_PACK;
         return false;
     }
-    if (target.kind == harken::ActionTargetKindV1::Container &&
-        scratch->packPlaybackView.ResolveContainer(
-            target.stableId, target.expectedProgramSemanticFingerprint) ==
-            nullptr) {
-        (void)ReleaseImmediateActionPlayableLease(*plan.engine, scratch, &plan);
-        plan.result = VN_BAD_PACK;
-        return false;
+    if (target.kind == harken::ActionTargetKindV1::Container) {
+        harken::music::ResolvedNode music;
+        const auto result = ResolveActionMusicTarget(scratch->packPlaybackView, target, music);
+        if (result != VN_OK && (result != VN_UNKNOWN_ID ||
+            !scratch->packPlaybackView.ResolveContainer(target.stableId, target.expectedProgramSemanticFingerprint))) {
+            (void)ReleaseImmediateActionPlayableLease(*plan.engine, scratch, &plan);
+            plan.result = VN_BAD_PACK;
+            return false;
+        }
     }
     return true;
 }
@@ -229,6 +231,21 @@ harken::PlayableRefV1 MakeImmediateActionPlayableRef(
     return root;
 }
 
+VnResult ResolveActionMusicTarget(const harken::PackPlaybackView& view,
+    const harken::ActionObjectRefV1& target, harken::music::ResolvedNode& out) noexcept {
+    out = {};
+    harken::PlayableKindV1 kind{};
+    harken::PlayableKind instance{};
+    if (target.kind == harken::ActionTargetKindV1::Sound ||
+        !ResolveImmediateActionPlayableKind(target.kind, &kind, &instance)) return VN_UNKNOWN_ID;
+    const auto* property = view.ResolveProperty(ImmediateActionTargetPropertyKind(target.kind), target.stableId);
+    if (!property) return VN_UNKNOWN_ID;
+    const auto result = harken::music::ResolveMusicNode(view, MakeImmediateActionPlayableRef(*property, kind), &out);
+    if (result == VN_OK && property->programSemanticFingerprint != target.expectedProgramSemanticFingerprint)
+        return VN_BAD_PACK;
+    return result;
+}
+
 VnResult CountDeferredInstanceRows(const ImmediateActionPlan& plan,
     const harken::ActionStepProgramViewV1& step, const harken::PackPartitionLease& lease,
     std::uint32_t depth, std::uint32_t& rows,
@@ -279,6 +296,30 @@ VnResult CountDeferredInstanceRows(const ImmediateActionPlan& plan,
     harken::PackPlaybackView view{};
     const bool pack = lease.leaseToken != 0;
     if (pack && !engine.packComposition.PlaybackViewAtLease(lease, &view)) return VN_BAD_PACK;
+    if (pack) {
+        harken::music::ResolvedNode music;
+        const auto resolved = ResolveActionMusicTarget(view, step.target, music);
+        if (resolved == VN_OK) {
+            // Music instances are owned by the transport. Only its public root
+            // and concurrent physical leaves need Playable service records.
+            const auto leaves = music.demand.simultaneousVoices;
+            const auto arms = stop ? std::min<std::uint64_t>(leaves, engine.config.voiceCapacity.Render()) : leaves;
+            if (arms != 0) {
+                try {
+                    if (!trees) trees = std::make_unique<harken::Engine::DeferredTreeBacking>();
+                } catch (const std::bad_alloc&) {
+                    harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
+                    return VN_OUT_OF_MEMORY;
+                }
+                if (!trees->AddArms(arms) || (!stop && !trees->AddRenderScratch(leaves))) return VN_OUT_OF_MEMORY;
+            }
+            if (stop) return VN_OK;
+            if (leaves >= UINT32_MAX - rows) return VN_OUT_OF_MEMORY;
+            rows += 1u + static_cast<std::uint32_t>(leaves);
+            return VN_OK;
+        }
+        if (resolved != VN_UNKNOWN_ID) return resolved;
+    }
     const auto world = pack ? harken::PlayableWorldViewV1{} : ImmediateActionPlayableWorld(plan);
     harken::PlayableRefV1 root{};
     if (kind == harken::PlayableKindV1::Container) {

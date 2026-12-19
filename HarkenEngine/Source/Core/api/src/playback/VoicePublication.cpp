@@ -2319,13 +2319,30 @@ harken::PlayableStartStatus CaptureTimelineVoiceInstallFromCut(
     harken::CapturedTimelineVoiceInstall* out,
     std::uint64_t authoredDurationFrames,
     std::uint64_t sourceOutputOffsetFrames, bool timelineClip,
-    const harken::ResolvedPlayablePropertyCutStorageV1* musicPath) noexcept {
+    const harken::ResolvedPlayablePropertyCutStorageV1* musicPath,
+    const harken::KnownCompletionFactsV1* musicSource) noexcept {
     if (out == nullptr || harken::memguard::IsAudioTagged())
         return harken::PlayableStartStatus::InvalidInput;
     ResolvedTimelineVoiceInstallSource source;
     const auto resolved = ResolveTimelineVoiceInstallSource(
         engine, cut, leaseOrNull, allowDirectActionStream, source, musicPath);
     if (resolved != harken::PlayableStartStatus::Accepted) return resolved;
+    if (musicSource) {
+        auto& facts = source.facts;
+        const auto frames = facts.streamed ? facts.streamFrameCount : facts.capturedMedia.frames;
+        const auto rate = facts.streamed ? facts.streamSampleRate : facts.capturedMedia.sampleRate;
+        const auto loopStart = facts.streamed ? facts.streamLoopStartFrame : facts.capturedMedia.loop.startFrame;
+        const auto loopEnd = facts.streamed ? facts.streamLoopEndFrame : facts.capturedMedia.LoopEndFrame();
+        if (!musicPath || sourceOutputOffsetFrames || musicSource->pcmFrameCount != frames ||
+            musicSource->sourceRate != rate || musicSource->mixRate != engine.config.mixRate.SampleRate() ||
+            musicSource->sourceStartFrame >= frames || musicSource->loopStartFrame != loopStart ||
+            musicSource->loopEndFrame != loopEnd || musicSource->pitchRatio != facts.pitchRatio)
+            return harken::PlayableStartStatus::MediaMismatch;
+        // Locate already mapped the elapsed output interval and loop crossings.
+        facts.sourceStartFrame = musicSource->sourceStartFrame;
+        facts.sourcePhase = musicSource->sourcePhase;
+        facts.loopCount = musicSource->loopCount;
+    }
     return harken::CapturedTimelineVoiceInstallBuilder::Build(source.bindingCount,
         cut.pathCount, cut.sendCount, cut.effectNodeCount,
         [&](auto& facts, auto bindings, auto path, auto sends, auto effects) noexcept {
