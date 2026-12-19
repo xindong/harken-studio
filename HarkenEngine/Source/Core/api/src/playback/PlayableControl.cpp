@@ -8,6 +8,7 @@
 #include "../HarkenApiInternal.h"
 #include "../MonitorSeam.h"
 #include "../PlayableRuntime.h"
+#include "../PrivateVcPageCohortFaultForTest.h"
 #include "../TopologySlotPlan.h"
 #include "../action/ActionAdmissionPlan.h"
 #include "../action/ActionPublication.h"

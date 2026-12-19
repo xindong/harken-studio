@@ -66,8 +66,6 @@ namespace harken::test {
 #if defined(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
 void ServiceImmediateLaneReceiptsAtObservedFenceForTest(
     Engine& engine, std::uint64_t observedAudioSequence) noexcept;
-void SetPrivateEntryStopPreflightHookForTest(
-    void (*hook)(Engine&, EnginePlayableServiceRow&, void*), void* context) noexcept;
 #endif
 }
 
