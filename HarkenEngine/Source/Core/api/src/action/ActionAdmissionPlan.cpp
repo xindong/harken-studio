@@ -54,6 +54,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <map>
 #include <memory>
 #include <new>
 #include <tuple>
@@ -417,6 +418,68 @@ bool NeedsAsyncSoundOpen(const ImmediateActionPlan& plan,
     if (engine.packs.LookupExactClosureReference(owner.pack.resourceClosureToken,
             step.step->target.stableId, engine.registry, &reference) != VN_OK) return false;
     return engine.streams.NeedsAsyncOpen(reference.Range(), hotLease);
+}
+
+// The caller can release a hot source as soon as Post returns. Keep its
+// generation pinned until the normal reservation has taken ownership.
+static VnResult DeferColdSoundGroups(ImmediateActionPlan& plan) noexcept try {
+    if (plan.stepCount < 2 || plan.materializingDeferred) return VN_OK;
+    auto& engine = *plan.engine;
+    auto& steps = engine.actionStepPlanScratch;
+    const auto audible = [](const auto& row) {
+        return row.step && row.step->opcode == harken::ActionOpcodeV1::Play &&
+            row.step->target.kind == harken::ActionTargetKindV1::Sound &&
+            !row.cooldownSuppressed && !row.quantizeSuppressed;
+    };
+    using Key = std::pair<std::uint32_t, std::uint64_t>;
+    std::map<Key, std::vector<std::uint32_t>> cold;
+    for (std::uint32_t i = 0; i < plan.stepCount; ++i) {
+        auto& row = steps[i];
+        if (!audible(row)) continue;
+        const auto& owner = engine.actionFiringPlanScratch[row.firingIndex].owner;
+        std::shared_ptr<const harken::PackMediaRange> pin;
+        if (NeedsAsyncSoundOpen(plan, owner, row, pin)) {
+            cold.try_emplace(Key{row.firingIndex, row.deferredFrame});
+        } else if (pin && !row.deferred) {
+            if (!plan.hotLease) plan.hotLease = std::move(pin);
+            else plan.additionalHotLeases.push_back(std::move(pin));
+        }
+    }
+    if (cold.empty()) return VN_OK;
+
+    // A fixed sibling at another frame retains its own deadline. Only Sounds
+    // sharing a firing and boundary can reserve and publish as one group.
+    for (std::uint32_t i = 0; i < plan.stepCount; ++i) {
+        const auto& row = steps[i];
+        if (!audible(row)) continue;
+        auto found = cold.find({row.firingIndex, row.deferredFrame});
+        if (found != cold.end()) found->second.push_back(i);
+    }
+    for (const auto& [key, members] : cold) {
+        std::shared_ptr<harken::DeferredSoundGroup> group;
+        if (members.size() > 1) {
+            group = std::make_shared<harken::DeferredSoundGroup>();
+            group->reserve(members.size());
+        }
+        for (const auto i : members) {
+            auto& row = steps[i];
+            if (!row.deferred) {
+                row.deferred = true;
+                --plan.playCount;
+                ++plan.deferredCount;
+            }
+            if (group) {
+                row.deferredSoundGroup = static_cast<std::uint32_t>(plan.soundGroups.size());
+                row.deferredSoundFollower = i != members.front();
+                group->push_back({*row.step, row.executionOrdinal});
+            }
+        }
+        if (group) plan.soundGroups.push_back(std::move(group));
+    }
+    return VN_OK;
+} catch (const std::bad_alloc&) {
+    harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
+    return VN_OUT_OF_MEMORY;
 }
 
 bool ActionDelayedFrameIsFar(const harken::Engine& engine,
@@ -1438,11 +1501,17 @@ harken::LogicCommitSequence ResolveInitialActionPreparationSequence(ImmediateAct
             pair.recordState != harken::ActionDeferredRecordState::Claimed ||
             pair.poolState != harken::DeferredIntentEntryState::Claimed ||
             record.firing != engine.actionFiringPlanScratch[planned.firingIndex].handle ||
-            record.executionOrdinal != planned.executionOrdinal || record.emitter != plan.emitter ||
+            record.emitter != plan.emitter ||
             record.intendedBoundaryFrame != planned.deferredFrame ||
             record.callerSeed != plan.callerSeed || record.rootActionStableId != plan.rootActionStableId ||
             record.rootActionProgramSemanticFingerprint != plan.rootActionProgramSemanticFingerprint ||
-            record.step.opcode != harken::ActionOpcodeV1::Play || record.step.target.stableId != targetStableId ||
+            record.step.opcode != harken::ActionOpcodeV1::Play ||
+            (record.soundGroup
+                ? std::none_of(record.soundGroup->begin(), record.soundGroup->end(), [&](const auto& member) {
+                    return member.executionOrdinal == planned.executionOrdinal && &member.step == planned.step &&
+                        member.step.target.stableId == targetStableId;
+                })
+                : (record.executionOrdinal != planned.executionOrdinal || record.step.target.stableId != targetStableId)) ||
             !engine.actionFirings.Capture(record.firing, &firing) ||
             firing.state != harken::ActionFiringState::Active ||
             firing.cancellationEpoch != record.ownerCancellationEpoch || !harken::ActionDeferredOwnerCurrent(engine, record) ||
@@ -2271,7 +2340,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     };
     for (std::uint32_t index = 0; index < plan->stepCount; ++index) {
         auto& planned = engine.actionStepPlanScratch[index];
-        if (!planned.deferred && !planned.stopHasFarLeaves) {
+        if (planned.deferredSoundFollower || (!planned.deferred && !planned.stopHasFarLeaves)) {
             continue;
         }
         const auto& firing = engine.actionFiringPlanScratch[planned.firingIndex];
@@ -2357,6 +2426,8 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             auto& scratch = engine.actionDeferredScratch[recordIndex];
             harken::ActionDeferredRecord record{};
             record.step = *planned.step;
+            if (planned.deferredSoundGroup != UINT32_MAX)
+                record.soundGroup = plan->soundGroups[planned.deferredSoundGroup];
             record.firing = firing.prepared.Handle();
             record.stepIndex = planned.step->authoredEventIndex;
             record.executionOrdinal = planned.executionOrdinal;
@@ -2489,8 +2560,14 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             const auto& deferred = engine.actionDeferredScratch[i];
             const auto& planned = engine.actionStepPlanScratch[deferred.plannedStepIndex];
             if (planned.step->opcode == harken::ActionOpcodeV1::Stop) continue;
-            const auto counted = CountDeferredInstanceRows(*plan, *planned.step, deferred.targetPackLease,
+            auto counted = CountDeferredInstanceRows(*plan, *planned.step, deferred.targetPackLease,
                 planned.depth, futurePlays, futureTrees, false);
+            if (planned.deferredSoundGroup != UINT32_MAX) {
+                const auto& members = *plan->soundGroups[planned.deferredSoundGroup];
+                for (std::size_t j = 1; counted == VN_OK && j < members.size(); ++j)
+                    counted = CountDeferredInstanceRows(*plan, members[j].step, deferred.targetPackLease,
+                        planned.depth, futurePlays, futureTrees, false);
+            }
             if (counted != VN_OK) {
                 plan->result = counted;
                 abandonPrepared();
@@ -3147,6 +3224,8 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
                 if (rootIndex != 0) {
                     return VN_BAD_CURRENT_WORLD;
                 }
+                const auto classified = DeferColdSoundGroups(plan);
+                if (classified != VN_OK) return classified;
                 plan.nativeMusicSelection = ActionNeedsMusicSelection(plan);
                 plan.nativeFixedSelection = !plan.nativeMusicSelection && plan.selectionResetCount != 0 && plan.playCount != 0 &&
                     plan.deferredCount == 0 && plan.queueResetCount == 0;

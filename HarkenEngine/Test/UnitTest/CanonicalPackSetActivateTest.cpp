@@ -5634,12 +5634,14 @@ TEST(CanonicalPackSetActivate, HostDelayedStreamCancelsOpeningAndSurvivesFailedT
 TEST(CanonicalPackSetActivate, ColdSoundAndItsSiblingsKeepOneStartAndDeadline) {
     using namespace packstream;
     using Pair = RuntimeMediaReferenceFixture::Pair;
-    enum class Finish { Relative, Fixed, TooLate, Stop, ReadError };
+    enum class Finish { Relative, Fixed, TooLate, Stop, ReadError, RelativePrebuffer, FixedPrebuffer };
     for (const auto pair : {Pair::ResidentFirst, Pair::ResidentLast, Pair::Streams}) {
-        for (const auto finish : {Finish::Relative, Finish::Fixed, Finish::TooLate, Finish::Stop, Finish::ReadError}) {
+        for (const auto finish : {Finish::Relative, Finish::Fixed, Finish::TooLate, Finish::Stop,
+                                  Finish::ReadError, Finish::RelativePrebuffer, Finish::FixedPrebuffer}) {
             SCOPED_TRACE(::testing::Message() << static_cast<int>(pair) << "/" << static_cast<int>(finish));
-            const bool fixed = finish == Finish::Fixed || finish == Finish::TooLate;
-            const bool complete = finish == Finish::Relative || finish == Finish::Fixed;
+            const bool prebuffer = finish == Finish::RelativePrebuffer || finish == Finish::FixedPrebuffer;
+            const bool fixed = finish == Finish::Fixed || finish == Finish::TooLate || finish == Finish::FixedPrebuffer;
+            const bool complete = finish == Finish::Relative || finish == Finish::Fixed || finish == Finish::RelativePrebuffer;
             struct Source : LogicalMedia { std::atomic<bool> openedOnCaller{false}; } source;
             const std::vector<float> samples(2 * kFrames, 0.25f);
             const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
@@ -5675,7 +5677,9 @@ TEST(CanonicalPackSetActivate, ColdSoundAndItsSiblingsKeepOneStartAndDeadline) {
                 ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
                 ASSERT_EQ(VN_OK, Vn_Update());
             }
-            source.blockOpen = finish != Finish::Fixed && finish != Finish::ReadError;
+            source.blockOpen = !prebuffer && finish != Finish::Fixed && finish != Finish::ReadError;
+            source.payloadStart = harken::LoadLE64(source.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
+            source.holdPayload = prebuffer;
             source.failNextRead = finish == Finish::ReadError;
             VnPostActionDesc post{};
             post.structSize = sizeof(post);
@@ -5688,7 +5692,10 @@ TEST(CanonicalPackSetActivate, ColdSoundAndItsSiblingsKeepOneStartAndDeadline) {
             const auto unblock = 16u + config.scheduleLeadBlocks;
             for (unsigned block = 0; block < kBlocks + unblock + 16; ++block) {
                 if (block == 4 && finish == Finish::Stop) ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
-                if (block == unblock) source.blockOpen = false;
+                if (block == unblock) {
+                    source.blockOpen = false;
+                    source.holdPayload = false;
+                }
                 ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
                 ASSERT_EQ(VN_OK, Vn_Update());
                 for (unsigned frame = 0; frame < 256; ++frame) outputLeft.push_back(output[frame * 2]);
@@ -5699,7 +5706,8 @@ TEST(CanonicalPackSetActivate, ColdSoundAndItsSiblingsKeepOneStartAndDeadline) {
             ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &state));
             EXPECT_EQ(complete ? VN_ACTION_OUTCOME_SUCCEEDED :
                 finish == Finish::Stop ? VN_ACTION_OUTCOME_CANCELLED : VN_ACTION_OUTCOME_FAILED, state.outcome);
-            if (finish == Finish::TooLate) EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, state.terminalReason);
+            if (fixed && !complete) EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, state.terminalReason);
+            if (prebuffer) EXPECT_TRUE(source.payloadEntered.load());
             EXPECT_EQ(2u, state.directStepTerminalCount);
             EXPECT_EQ(0u, state.livePlayableCount);
             for (unsigned i = 0; i < 2; ++i) {

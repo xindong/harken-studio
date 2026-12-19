@@ -60,7 +60,7 @@ bool ReleaseImmediateActionPlayableLease(
     harken::Engine& engine, harken::EngineActionPlayScratch* scratch,
     const ImmediateActionPlan* plan) noexcept {
     const bool releasePackLease =
-        plan == nullptr || !plan->materializingDeferred;
+        plan == nullptr || !plan->materializingDeferred || plan->materializingSoundGroup;
     return ReleaseImmediateActionPlayableLease(engine, scratch,
                                                releasePackLease);
 }
@@ -87,7 +87,9 @@ bool AcquireImmediateActionPlayableAnchor(
         }
         return true;
     }
-    if (plan.materializingDeferred) {
+    // Grouped Sounds acquire individual Playable leases through the captured
+    // firing's exact resource closure. The deferred record keeps its own pin.
+    if (plan.materializingDeferred && !plan.materializingSoundGroup) {
         if (scratch->packLeaseOwned) {
             return true;
         }
@@ -2035,7 +2037,8 @@ void ClassifyRelativeActionStarts(ImmediateActionPlan& plan) noexcept {
     plan.relativeVariableRoots = 0;
     if (plan.engine == nullptr || plan.playCount == 0 || plan.stopCount != 0 ||
         plan.variableWriteCount != 0 || plan.selectionResetCount != 0 ||
-        plan.queueResetCount != 0 || plan.queueReplacementCount != 0 || plan.materializingDeferred ||
+        plan.queueResetCount != 0 || plan.queueReplacementCount != 0 ||
+        (plan.materializingDeferred && !plan.materializingSoundGroup) ||
         plan.nativeFixedSelection || plan.nativeMusicSelection) return;
     std::uint32_t blends = 0;
     bool fixed = false;

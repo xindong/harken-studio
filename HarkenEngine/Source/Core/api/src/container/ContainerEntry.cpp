@@ -160,7 +160,8 @@ ContainerPreparationContext MakeActionContainerPreparationContext(
     context.engine = plan.engine;
     context.initialSoundSequenceQueueRoute = plan.initialSoundSequenceQueueRoute;
     context.materializationSequence = plan.materializationSequence;
-    context.materializingDeferred = plan.materializingDeferred;
+    context.materializingDeferred = plan.materializingDeferred &&
+        !(plan.materializingSoundGroup && !planned.deferredFrame);
     context.initialMediaWaitAllowed = !plan.materializingDeferred && !planned.deferred && planned.deferredFrame == 0;
     if (plan.materializingDeferred && planned.step != nullptr) {
         context.preparedDeferredSequence = ResolveInitialActionPreparationSequence(

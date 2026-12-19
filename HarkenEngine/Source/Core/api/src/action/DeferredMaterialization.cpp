@@ -11,6 +11,7 @@
 #include "../playback/ChildHandoff.h"
 #include "../playback/PlaybackControl.h"
 #include "../playback/PreparationContracts.h"
+#include "../playback/StreamPreparation.h"
 #include "../schedule/MaterializedSchedule.h"
 #include "../schedule/TimelineWorker.h"
 #include "ActionAdmissionPlan.h"
@@ -23,6 +24,7 @@
 #include "EntryOwnership.h"
 #include "ImmediatePlan.h"
 
+#include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/core/MonitorLifecycleSink.h"
 #include "harken/core/PackComposition.h"
 #include "harken/core/PlayablePropertyCut.h"
@@ -200,6 +202,31 @@ bool TransitionActionDeferredStep(
            current.state == ActionStepState::Cancelled;
 }
 
+// Resolve all independent headers together. No voice reservation may escape
+// this pass while another member of the same start is waiting for I/O.
+static VnResult PrepareSoundGroupSources(Engine& engine, ImmediateActionPlan& plan,
+                                        const ActionDeferredRecord& record) noexcept try {
+    bool waiting = false;
+    for (const auto& member : *record.soundGroup) {
+        PCMRegistry::PackReference reference;
+        const auto found = engine.packs.LookupExactClosureReference(record.owner.pack.resourceClosureToken,
+            member.step.target.stableId, engine.registry, &reference);
+        if (found != VN_OK) return found;
+        const auto range = reference.Range();
+        if (!range) continue;
+        StreamManager::StreamFacts facts{};
+        std::shared_ptr<const PackMediaRange> prepared;
+        const auto rc = detail::ResolveScheduledStream(engine, record.owner.pack, range, &facts, &prepared);
+        if (rc == VN_BACKPRESSURE) waiting = true;
+        else if (rc != VN_OK) return rc;
+        else if (prepared) plan.additionalHotLeases.push_back(std::move(prepared));
+    }
+    return waiting ? VN_BACKPRESSURE : VN_OK;
+} catch (const std::bad_alloc&) {
+    detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::EngineStorage);
+    return VN_OUT_OF_MEMORY;
+}
+
 TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
     Engine& engine, const DeferredIntentClaim& claim,
     ActionDeferredRecordToken recordToken,
@@ -227,6 +254,13 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
     plan.stopCount = record.step.opcode == ActionOpcodeV1::Stop ? 1u : 0u;
     plan.materializingDeferred = true;
     plan.deferredRecordToken = recordToken;
+    if (record.soundGroup) {
+        plan.materializingSoundGroup = true;
+        plan.rootHandle = firing.root;
+        plan.stepCount = plan.playCount = static_cast<std::uint32_t>(record.soundGroup->size());
+        if (plan.stepCount < 2 || plan.stepCount > engine.actionStepPlanScratch.size())
+            return TimelineDeferredMaterializeStatus::NotOwned;
+    }
     if (record.step.opcode == ActionOpcodeV1::Play &&
         record.step.target.kind == ActionTargetKindV1::Container &&
         record.targetPackLease.leaseToken != 0) {
@@ -246,14 +280,30 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
     firingScratch.handle = record.firing;
     firingScratch.owner = record.owner;
     firingScratch.parentIndex = UINT32_MAX;
+    for (std::uint32_t i = 0; i < plan.stepCount; ++i) {
+        auto& row = engine.actionStepPlanScratch[i];
+        row = {};
+        row.step = record.soundGroup ? &(*record.soundGroup)[i].step : &record.step;
+        row.firingIndex = 0;
+        row.executionOrdinal = record.soundGroup ? (*record.soundGroup)[i].executionOrdinal : record.executionOrdinal;
+        row.depth = record.depth;
+        row.deferredFrame = record.intendedBoundaryFrame;
+        row.capturedFadeStartFrame = record.firstRowFrame;
+    }
     auto& planned = engine.actionStepPlanScratch[0];
-    planned = {};
-    planned.step = &record.step;
-    planned.firingIndex = 0;
-    planned.executionOrdinal = record.executionOrdinal;
-    planned.depth = record.depth;
-    planned.deferredFrame = record.intendedBoundaryFrame;
-    planned.capturedFadeStartFrame = record.firstRowFrame;
+    const auto forEachStep = [&](auto&& visit) noexcept {
+        if (!record.soundGroup) {
+            visit(record, 0u);
+            return;
+        }
+        ActionDeferredRecord member = record;
+        for (std::uint32_t i = 0; i < plan.stepCount; ++i) {
+            member.step = (*record.soundGroup)[i].step;
+            member.stepIndex = member.step.authoredEventIndex;
+            member.executionOrdinal = (*record.soundGroup)[i].executionOrdinal;
+            visit(member, i);
+        }
+    };
     plan.deferredStopRoot = record.rootPlayable;
     plan.deferredStopScheduleEpoch = record.rootScheduleEpoch;
     plan.deferredStopRootCaptured =
@@ -301,10 +351,11 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     };
     const auto failPlay = [&](VnResult result,
                               ActionTerminalReason reason) noexcept {
-        const ActionFiringStepResult step =
-            DeferredActionResult(record, ActionStepState::Failed, result,
-                                 reason);
-        (void)TransitionActionDeferredStep(engine, record, step);
+        forEachStep([&](const auto& member, std::uint32_t) {
+            const auto step = DeferredActionResult(member, ActionStepState::Failed, result, reason);
+            if (!TransitionActionDeferredStep(engine, member, step))
+                engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+        });
     };
     const auto delayedPlayExpired = [&]() noexcept {
         return record.step.opcode == ActionOpcodeV1::Play &&
@@ -434,7 +485,15 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         if (!plan.pageWindowAdmitted) return retry();
     }
 
-    if (!ReserveImmediateActionPlays(&plan, 1)) {
+    if (record.soundGroup) {
+        const auto sources = PrepareSoundGroupSources(engine, plan, record);
+        if (sources == VN_BACKPRESSURE) return retry();
+        if (sources != VN_OK) {
+            failPlay(sources, ActionDeferredTerminalReason(sources));
+            return finalize();
+        }
+    }
+    if (!ReserveImmediateActionPlays(&plan, plan.playCount + plan.stopCount)) {
         if (record.step.opcode == ActionOpcodeV1::Stop) {
             settleStopLeaf(false, plan.result,
                            ActionDeferredTerminalReason(plan.result));
@@ -455,6 +514,31 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         return finalize();
     }
 
+    if (record.soundGroup) {
+        forEachStep([&](const auto& member, std::uint32_t) {
+            engine.actionFirings.ObserveStepExecution(member.firing, member.stepIndex);
+        });
+        CommitImmediateActionPlays(&plan, plan.playCount, firing.acceptedLogicSequence);
+        CommitImmediateActionCommandHead(&plan, 0, firing.acceptedLogicSequence);
+        if (!plan.playCommitSucceeded || !plan.commandHeadCommitSucceeded) {
+            failPlay(VN_RUNTIME_RECREATE_REQUIRED, ActionTerminalReason::GenerationExhausted);
+            return finalize();
+        }
+        forEachStep([&](const auto& member, std::uint32_t index) {
+            auto* attempt = FindImmediateActionPlay(plan, index);
+            if (!attempt || !attempt->row || !attempt->row->rootInstance ||
+                attempt->row->phase == EnginePlayableStartPhase::Free) {
+                engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+                return;
+            }
+            blockNewPageStart(attempt->row);
+            auto result = DeferredActionResult(member, ActionStepState::Active, VN_OK, ActionTerminalReason::None);
+            result.producedPlayableInstance = PublicPlayableInstance(*attempt->row);
+            if (!TransitionActionDeferredStep(engine, member, result) || !TransferFrontierAttempt(engine, *attempt))
+                engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+        });
+        return finalize();
+    }
     if (record.step.opcode == ActionOpcodeV1::Play &&
         record.targetPackLease.leaseToken != 0) {
         const VnResult retagged = engine.RetagOriginalDeferredPack(
