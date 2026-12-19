@@ -173,4 +173,93 @@ TEST(MusicQueueHost, Case4FixedChoosesAtOnsetAndFreezesAfterEntry) {
     ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
 }
 
+TEST(MusicQueueHost, Case1ClosedPickupAndTailMeetAtTheSeam) {
+    Host host;
+    QueueScore score{host.pack};
+    auto& queue = score.Queue({score.Part(1, 0, .25, .125f, 0), score.Part(1, .25, 0, 0, .25f)});
+    queue.rules = {0, 1};
+    auto& rule = host.pack.music.rules.emplace_back();
+    rule.stableRuleOrdinal = 0;
+    rule.preEntry = rule.postExit = 0;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(2.5)));
+    const auto first = host.Onset();
+    ASSERT_LT(first, Frames(.5));
+    CheckSample(host, first + Frames(.75), .125f, 0);
+    CheckSample(host, first + Frames(1) - 1, .125f, 0);
+    CheckSample(host, first + Frames(1), 0, .25f);
+    CheckSample(host, first + Frames(2) - 1, 0, .25f);
+    CheckSample(host, first + Frames(2), 0, 0);
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+}
+
+TEST(MusicQueueHost, Case2RandomRotationAvoidsLastAndRepeatsDoNotDrawAgain) {
+    Host host;
+    QueueScore score{host.pack};
+    auto& queue = score.Queue({score.Tone(.5, .125f, 0), score.Tone(.5, .25f, 0)});
+    queue.order = m::Order::Random;
+    queue.discipline = RandomDisciplineV1::Rotation;
+    queue.queueLoop = {2, 0};
+    queue.avoidLastN = 1;
+    for (auto& row : host.pack.music.rows) row.repeat = {2, 0};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(4.5)));
+    const auto first = host.Onset();
+    ASSERT_LT(first, Frames(.5));
+    const auto a = host.pcm[first];
+    ASSERT_TRUE(a == .125f || a == .25f);
+    for (unsigned n = 0; n < 4; ++n) {
+        const float expected = n % 2 ? .375f - a : a;
+        CheckSample(host, first + Frames(n), expected, 0);
+        CheckSample(host, first + Frames(n + .5), expected, 0);
+        CheckSample(host, first + Frames(n + 1) - 1, expected, 0);
+    }
+    EXPECT_EQ(Frames(4), host.Audible());
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+}
+
+TEST(MusicQueueHost, Case4UnmatchedFixedSkipsInfiniteRepeatWithoutLosingNextPickup) {
+    Host host;
+    QueueScore score{host.pack};
+    auto common = score.Tone(2, .125f, 0);
+    auto zone = score.Match({score.Tone(1, .25f, 0)});
+    auto& queue = score.Queue({common, zone, score.Part(2, .5, 0, 0, .375f)});
+    host.pack.music.rows[queue.rows.first + 1].repeat = {0, 1};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.5)));
+    ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(4.5)));
+    const auto first = host.Onset();
+    ASSERT_LT(first, Frames(.5));
+    CheckSample(host, first + Frames(1.5) - 1, .125f, 0);
+    CheckSample(host, first + Frames(1.5), .125f, .375f);
+    CheckSample(host, first + Frames(2), 0, .375f);
+    CheckSample(host, first + Frames(4) - 1, 0, .375f);
+    CheckSample(host, first + Frames(4), 0, 0);
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+}
+
+TEST(MusicQueueHost, Case4AllEmptyPassEndsAnInfiniteList) {
+    Host host;
+    QueueScore score{host.pack};
+    auto zone = score.Match({score.Tone(1, .125f, 0)});
+    score.Queue({zone}).queueLoop = {0, 1};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.5)));
+    ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(1.5)));
+    ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 0));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(2)));
+    EXPECT_EQ(Frames(1), host.Audible());
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+}
+
 } // namespace
