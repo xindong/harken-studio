@@ -148,6 +148,8 @@ VnResult SeekAll(harken::Engine& engine, harken::MusicSeekAction& action, bool& 
         old.cancelled = true;
         old.replacedAt = old.plan.paused ? 0 : at;
         if (!old.replacedAt) old.selectionsReserved = false;
+        music_log::End(session, old, at, music_log::Cause::Seek);
+        old.waiting.clear();
         old.proposal.reset();
         old.sourceWork.reset();
         old.locations.clear();
@@ -160,7 +162,6 @@ VnResult SeekAll(harken::Engine& engine, harken::MusicSeekAction& action, bool& 
                 if (leaf->child->pendingEntry) leaf->child->reason = harken::PlayableControlReason::StopRequested;
             }
         }
-        music_log::End(session, old, at, music_log::Cause::Seek);
         auto& next = *trees[i];
         for (auto& prior : old.retiring) next.retiring.push_back(std::move(prior));
         old.retiring.clear();

@@ -1,5 +1,8 @@
 #include "Common/MusicScore.h"
 #include "Common/MusicStreamSource.h"
+#if HARKEN_ENGINE_DEV
+#include <harken/HarkenDevelopment.h>
+#endif
 
 namespace {
 using namespace harkentest::musichost;
@@ -101,6 +104,23 @@ struct ColdSwitch {
     }
 };
 
+#if HARKEN_ENGINE_DEV
+std::vector<VnMusicTransitionV1> ReadChanges(const Host& host, VnObjectId owner) {
+    std::vector<VnMusicTransitionV1> out;
+    std::uint64_t cursor = 0;
+    for (;;) {
+        VnMusicTransitionV1 change{};
+        change.structSize = sizeof(change);
+        const auto result = Vn_MonitorReadMusicTransition(cursor, &change);
+        EXPECT_EQ(VN_OK, result);
+        if (result != VN_OK || !change.sequence || change.sequence <= cursor) return out;
+        cursor = change.sequence;
+        if (change.firing == host.firing && change.ownerId == owner && change.targetOrdinal == 1)
+            out.push_back(change);
+    }
+}
+#endif
+
 void RunCold(bool sibling, bool retract) {
     ColdSwitch test;
     {
@@ -125,6 +145,23 @@ void RunCold(bool sibling, bool retract) {
             ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1.f));
         }
         ASSERT_NO_FATAL_FAILURE(test.Finish(sibling));
+#if HARKEN_ENGINE_DEV
+        if (retract) {
+            const auto changes = ReadChanges(host, host.pack.rootId);
+            const auto stage = [&](auto type) {
+                return std::find_if(changes.begin(), changes.end(), [type](const auto& c) { return c.stage == type; });
+            };
+            const auto wait = stage(VN_MUSIC_TRANSITION_WAITING);
+            const auto cancel = stage(VN_MUSIC_TRANSITION_CANCELLED);
+            const auto started = stage(VN_MUSIC_TRANSITION_STARTED);
+            ASSERT_NE(changes.end(), wait);
+            ASSERT_NE(changes.end(), cancel);
+            ASSERT_NE(changes.end(), started);
+            EXPECT_EQ(wait->transition, cancel->transition);
+            EXPECT_LT(cancel->sequence, started->sequence);
+            EXPECT_NE(started->transition, wait->transition);
+        }
+#endif
     }
     EXPECT_FALSE(test.content.failed.load());
     EXPECT_EQ(1u, test.init.releases.load());
@@ -332,6 +369,96 @@ TEST(MusicStreamHost, IndependentlyStreamingLiveStemsCanCatchTheClockAtDifferent
 TEST(MusicStreamHost, ExternalLiveStemHeaderCannotBlockAnotherListener) {
     CheckIndependentStems(StemRead::Header);
     CheckIndependentStems(StemRead::FailedHeader);
+}
+
+TEST(MusicStreamHost, WaitingForOneListenerNeverReplacesTheMotiveOrWithdrawalOfAnother) {
+    for (const bool withdraw : {false, true}) {
+        SCOPED_TRACE(withdraw);
+        Host host;
+        auto& f = host.pack;
+        ScoreBuilder score(f);
+        score.Range(2);
+        auto makeStem = [&](bool right) {
+            const auto track = [&](Ref sound) {
+                auto& m = f.music;
+                const auto i = static_cast<m::U32>(m.tracks.size());
+                m.tracks.push_back({m::absent, {i, 1}});
+                m.clips.push_back({ObjectId(16800 + i), 1, 1 + i, 0, 0, 0, 0, 3840});
+                return score.Add(Kind::Track, i, {sound});
+            };
+            const auto a = track(score.Sound(2, right ? 0 : source, right ? body : 0));
+            const auto b = track(f.AddSound(ObjectId(score.serial++),
+                Fixture::Stereo(2 * rate, right ? 0 : head, right ? head : 0), right));
+            const auto ref = score.Group({a, b}, right || withdraw ? f.variableId : score.inner,
+                {{.exitAt = !right && withdraw ? m::ExitAt::NextBeat : m::ExitAt::Immediate}});
+            if (withdraw) {
+                if (right) f.music.matchCells.back().exact = 2;
+                score.ExtraCondition(right ? 1 : 2, 0);
+            }
+            return ref;
+        };
+        const auto first = makeStem(false);
+        const auto second = makeStem(true);
+        f.music.segments.push_back({{0, 3840, 3840}, {}});
+        const auto song = score.Add(Kind::Segment, 0, {second, first});
+        f.rootId = song.stableId;
+        const auto step = f.Set(score.inner, 1, 200000000);
+        ActionProgramViewV1 other{};
+        other.actionStableId = ObjectId(harkentest::packfoundation::kActionBase + 1);
+        other.steps = &step;
+        other.stepCount = other.expandedStepOccurrenceCount = other.expandedFiringCount = 1;
+        other.directFeatureMask = other.transitiveFeatureMask = 1;
+        other.programSemanticFingerprint = ComputeActionProgramFingerprintV1(other);
+        ASSERT_TRUE(f.Build(true, withdraw ? nullptr : &other));
+        PackBytes init{f.init}, content{f.content};
+        ASSERT_NO_FATAL_FAILURE(content.Locate(f.additionalMedia.back().planar));
+        auto config = HostConfig();
+        config.prebufferMs = 1;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+        ASSERT_NO_FATAL_FAILURE(host.Render(20, true));
+        const auto start = host.Onset();
+        ASSERT_LT(start, host.pcm.size());
+        content.hold = true;
+        ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Render(9, true));
+        VnActionFiringHandle writer{};
+        if (withdraw) ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 2));
+        else {
+            VnPostActionDesc post{};
+            post.structSize = sizeof(post);
+            post.actionId = other.actionStableId;
+            ASSERT_EQ(VN_OK, Vn_PostAction(&post, &writer));
+        }
+        ASSERT_NO_FATAL_FAILURE(host.Render(100, true));
+        EXPECT_TRUE(content.entered.load());
+        EXPECT_FALSE(content.cancelled.load());
+        const auto released = host.pcm.size();
+        EXPECT_FLOAT_EQ(withdraw ? source : head, host.pcm.back());
+        EXPECT_FLOAT_EQ(body, host.right.back());
+        content.hold = false;
+        ASSERT_NO_FATAL_FAILURE(host.Render(36, true));
+        if (withdraw) {
+            EXPECT_TRUE(std::all_of(host.pcm.begin() + start, host.pcm.end(), [](float v) { return v == source; }));
+        }
+        EXPECT_FLOAT_EQ(head, host.right.back());
+#if HARKEN_ENGINE_DEV
+        const auto changes = ReadChanges(host, second.stableId);
+        const auto wait = std::find_if(changes.begin(), changes.end(),
+            [](const auto& c) { return c.stage == VN_MUSIC_TRANSITION_WAITING; });
+        const auto started = std::find_if(changes.begin(), changes.end(),
+            [](const auto& c) { return c.stage == VN_MUSIC_TRANSITION_STARTED; });
+        ASSERT_NE(changes.end(), wait);
+        ASSERT_NE(changes.end(), started);
+        EXPECT_EQ(wait->transition, started->transition);
+        EXPECT_EQ(wait->receivedFrame, started->receivedFrame);
+        EXPECT_EQ(wait->dueFrame, started->dueFrame);
+        EXPECT_GE(started->actualStartFrame, released);
+#endif
+        if (writer) EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(writer));
+        host.Stop();
+    }
 }
 
 VnResult Control(Host& host, VnMusicActionCommand command, VnMusicActionStatusV1& status,

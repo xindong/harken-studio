@@ -155,6 +155,11 @@ inline void End(Session& session, const Tree& tree, U64 frame, Cause cause, VnRe
         Record(session, tree, tree.plan, change, result == VN_OK ? Event::Cancelled : Event::Failed,
                frame, cause, result);
     }
+    for (const auto& change : tree.waiting) {
+        const auto& plan = tree.proposal ? tree.proposal->plan : tree.plan;
+        Record(session, tree, plan, change, result == VN_OK ? Event::Cancelled : Event::Failed,
+               frame, cause, result);
+    }
 #endif
 }
 

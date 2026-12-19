@@ -120,6 +120,9 @@ struct Motive {
     // A busy decoder holds its own handoff, never an unrelated listener.
     // On retry the original cut applies only to the remaining listeners.
     RowsView<InstanceId> listeners{};
+    // Private operations have no published target yet. A new variable cut
+    // can still select one of them without replacing the original motive.
+    RowsView<Change> waiting{};
 };
 
 struct SelectionKey {

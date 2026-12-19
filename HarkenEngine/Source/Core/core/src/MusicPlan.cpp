@@ -728,6 +728,18 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
         Find(p, owner.id)->selected = target;
         return VN_OK;
     }
+    if (!replacing) {
+        for (const auto& prior : motive.waiting) {
+            if (prior.attempt.op.owner != owner.id || prior.from != change.from ||
+                prior.to != target || prior.source != change.source) continue;
+            replacing = &prior;
+            change.received = prior.received;
+            change.due = prior.due;
+            change.physical.received = prior.physical.received;
+            change.physical.due = prior.physical.due;
+            break;
+        }
+    }
     if (replacing) {
         change.rule = replacing->rule;
         change.attempt = replacing->attempt;

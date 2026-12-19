@@ -66,6 +66,9 @@ struct EngineMusicPrebuffer {
     music::Need need{};
     std::unique_ptr<music::MusicMediaReservation> reservation;
     music::MusicMediaProof proof{};
+    // The decoder still belongs to an earlier attempt. Poll it to completion
+    // but require a fresh window proof before installing the new attempt.
+    bool preflight = false;
 };
 
 struct EngineMusicProposal {
@@ -76,7 +79,6 @@ struct EngineMusicProposal {
     std::optional<EngineMusicWrite> write;
     bool sourceAdvanced = false;
     bool hasPrefix = false;
-    bool reportedWait = false;
     bool rejected = false;
     // Empty means the full write. A split keeps the private decoder
     // requests of the uncommitted listeners only.
@@ -139,6 +141,7 @@ struct EngineMusicTree : EngineMusicSource {
     std::vector<EngineMusicWrite> writes;
     std::optional<EngineMusicWrite> retryWrite;
     std::optional<music::Change> locating;
+    std::vector<music::Change> waiting;
     VnObjectId locatingSound{};
     std::vector<std::pair<VnVariableId, float>> retryValues;
     std::vector<VnVariableId> inputs;
