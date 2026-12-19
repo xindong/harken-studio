@@ -80,7 +80,7 @@ struct Quantum {
     Frame first{}, last{}, offset{};
     Frame end{none}, undo{none}, target{none}, source{none}, sync{none};
     Frame stopped{none}, cancelled{none}, fault{none};
-    bool halted{}, unavailable{}, replacing{};
+    bool halted{}, unavailable{}, replacing{}, recovered{};
 };
 
 } // namespace
@@ -156,6 +156,7 @@ VnResult MusicAudioOperation::Prepare(const MusicAudioDesc& desc) noexcept {
     fault_.store(none);
     cancelledLogical_ = none;
     replacing_ = false;
+    recovered_.store(false);
     prepared_ = true;
     return VN_OK;
 }
@@ -198,6 +199,7 @@ struct MusicVoicePart {
 };
 
 struct MusicAudioQueue::Snapshot {
+    std::atomic<bool> inUse{false};
     std::vector<Quantum> quanta;
     std::vector<MusicVoicePart> parts;
     std::vector<MusicAudioOperation*> removed;
@@ -207,18 +209,23 @@ struct MusicAudioQueue::Snapshot {
 MusicAudioQueue::MusicAudioQueue() noexcept = default;
 
 MusicAudioQueue::~MusicAudioQueue() {
-    assert(!reading_.load());
+    assert(!reading_.load() && !current_);
     if (ticket_) Cancel(*ticket_);
     Collect();
 }
 
 void MusicAudioQueue::Collect() noexcept {
-    // The reader sets its flag before loading published_. A reader that
-    // starts after this check can acquire only the current or a newer page.
+    // Only pointer acquisition needs the global guard. A slow batch pins
+    // its one snapshot; later unpublished-to-audio pages retire immediately.
     if (reading_.load()) return;
-    while (retired_) {
-        auto old = std::move(retired_);
-        retired_ = std::move(old->retired);
+    auto* link = &retired_;
+    while (*link) {
+        if ((*link)->inUse.load()) {
+            link = &(*link)->retired;
+            continue;
+        }
+        auto old = std::move(*link);
+        *link = std::move(old->retired);
         for (const auto& q : old->quanta) --q.op->pins_;
     }
 }
@@ -335,9 +342,11 @@ VnResult MusicAudioQueue::PreparePublish(std::span<MusicAudioOperation* const> a
 }
 
 void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready ready, void* context) noexcept {
-    assert(!reading_.load());
+    assert(!reading_.load() && !current_);
     reading_.store(true);
     current_ = published_.load();
+    if (current_) current_->inUse.store(true);
+    reading_.store(false);
     if (!current_) return;
     const Frame last = Add(first, frames);
     for (auto& q : current_->quanta) {
@@ -358,7 +367,7 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready read
         q.stopped = q.end < last ? std::max(q.end, first) : none;
         q.target = Add(d.targetFrame, q.offset);
         q.source = q.sync = q.cancelled = q.fault = none;
-        q.halted = q.unavailable = q.replacing = false;
+        q.halted = q.unavailable = q.replacing = q.recovered = false;
         q.undo = op.cancelledLogical_;
     }
 
@@ -382,8 +391,32 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready read
             if (p.binding->role != MusicVoiceRole::Target || q.target >= q.last ||
                 q.first == q.last || q.op->gate_.load() == claimed) continue;
             const auto start = std::max(q.target, Add(p.binding->beginFrame, q.offset));
+            if (start >= q.last) continue;
             if (cut <= start) q.halted = true;
-            else if (start < q.last && ready && !ready(context, render, start)) q.unavailable = true;
+            else if (ready && !ready(context, render, start)) q.unavailable = true;
+        }
+    }
+    // A control stop can arrive while a live target's readiness is being
+    // sampled. Re-read the physical cut before any group is claimed.
+    bool changed = false;
+    for (auto& q : current_->quanta) {
+        const auto stop = q.op->stop_.load();
+        if (stop >= q.end) continue;
+        q.end = stop;
+        q.stopped = q.end < last ? std::max(q.end, first) : none;
+        changed = true;
+    }
+    if (changed) for (std::size_t i = 0; i < parts.size();) {
+        auto j = i;
+        Frame cut = none;
+        const auto render = parts[i].binding->render;
+        for (; j < parts.size() && parts[j].binding->render == render; ++j)
+            cut = std::min(cut, parts[j].q->end);
+        for (; i < j; ++i) {
+            const auto& p = parts[i];
+            if (p.binding->role != MusicVoiceRole::Target) continue;
+            const auto start = std::max(p.q->target, Add(p.binding->beginFrame, p.q->offset));
+            if (start < p.q->last && cut <= start) p.q->halted = true;
         }
     }
     for (auto& q : current_->quanta) {
@@ -414,6 +447,22 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready read
             q.replacing = op.replacing_;
         }
         q.undo = op.cancelledLogical_;
+        if (q.undo != none) {
+            Frame remaining = 0;
+            if (!q.replacing && !op.recovered_.load()) {
+                for (const auto& b : d.bindings) {
+                    if (b.role != MusicVoiceRole::Source) continue;
+                    Frame begin = 0;
+                    std::uint32_t curve{};
+                    for (const auto& g : b.gains) {
+                        if (&g == b.gains.data() || curve != g.curveId) begin = g.beginFrame;
+                        curve = g.curveId;
+                        if (g.reversible) remaining = std::max(remaining, Subtract(std::min(q.undo, g.endFrame), begin));
+                    }
+                }
+            }
+            q.recovered = q.stopped != none || (q.first < q.last && Add(Add(q.undo, remaining), q.offset) <= q.last);
+        }
         const auto until = std::min({q.last, q.end, Add(q.undo, q.offset)});
         if (q.first < until) {
             const auto source = Add(d.sourceFrame, q.offset);
@@ -452,7 +501,10 @@ void MusicVoiceView::Window(Frame& begin, Frame& end, bool& terminal, bool* natu
         const auto limit = Add(b.endFrame, q.offset);
         if (q.first < q.last && limit <= q.last) {
             if (b.role == MusicVoiceRole::Target) complete = std::min(complete, limit);
-            if (b.role == MusicVoiceRole::Source && q.undo > b.endFrame) cut = std::min(cut, limit);
+            // An exit on a quantum boundary remains reversible until its
+            // target is claimed at the start of the next quantum.
+            if (b.role == MusicVoiceRole::Source && q.undo > b.endFrame &&
+                (limit < q.last || q.op->gate_.load() == claimed)) cut = std::min(cut, limit);
         }
     }
     if (natural) *natural = complete <= physicalEnd && complete < cut;
@@ -469,6 +521,8 @@ float MusicVoiceView::Gain(Frame mix) const noexcept {
         const auto& q = *parts[i].q;
         const Frame logical = Subtract(mix, q.offset);
         if (b.role == MusicVoiceRole::Gain && (logical < b.beginFrame || logical >= b.endFrame)) continue;
+        if (b.role == MusicVoiceRole::Source && (logical < b.beginFrame ||
+            (q.op->desc_.sourceFrame != none && logical < q.op->desc_.sourceFrame))) continue;
         for (std::size_t j = 0; j < b.gains.size();) {
             const auto& head = b.gains[j];
             const bool undo = head.reversible && logical >= q.undo;
@@ -515,10 +569,11 @@ void MusicAudioQueue::EndQuantum() noexcept {
             Stamp(op.stopped_, q.stopped);
             Stamp(op.target_, q.target);
             Stamp(op.sync_, q.sync);
+            if (q.recovered || q.stopped != none) op.recovered_.store(true);
         }
+        current_->inUse.store(false);
     }
     current_ = nullptr;
-    reading_.store(false);
 }
 
 } // namespace harken::music

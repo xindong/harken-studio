@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 #include <array>
+#include <latch>
+#include <thread>
 
 namespace harken::music {
 namespace {
@@ -310,6 +312,114 @@ TEST(MusicAudio, CrossingBezierHandlesInSameSegmentAreValid) {
     ASSERT_EQ(VN_OK, queue.Retire(op));
     points[0].outX = 1.1;
     EXPECT_EQ(VN_INVALID_ARG, op.Prepare({Key(2), never, never, never, never, {&a, 1}}));
+}
+
+TEST(MusicAudio, DeferredQuantumPinsOnlyTheSnapshotInUseDuringRapidPublication) {
+    MusicAudioOperation initial, replacement;
+    MusicAudioQueue queue;
+    ASSERT_EQ(VN_OK, initial.Prepare({Key(1), 0, 1, 2}));
+    ASSERT_EQ(VN_OK, queue.Publish(initial));
+    queue.BeginQuantum(0, 64);
+    ASSERT_EQ(VN_OK, queue.Retire(initial));
+    for (unsigned i = 0; i < 2048; ++i) {
+        ASSERT_EQ(VN_OK, replacement.Prepare({Key(i + 2), 70, 71, 72}));
+        ASSERT_EQ(VN_OK, queue.Publish(replacement));
+        ASSERT_EQ(VN_OK, queue.Retire(replacement));
+        ASSERT_TRUE(replacement.Reusable()) << i;
+        ASSERT_FALSE(initial.Reusable());
+    }
+    queue.EndQuantum();
+    queue.Collect();
+    EXPECT_TRUE(initial.Reusable());
+    EXPECT_EQ(1u, initial.Receipt().targetStarted);
+    EXPECT_EQ(never, replacement.Receipt().targetStarted);
+}
+
+TEST(MusicAudio, CancellationOnTheSeamCanRestoreAndReleaseAnInfiniteSource) {
+    const MusicGainSegment out{0, 32, 1, 0, 0, 1, {}, true};
+    const MusicAudioBinding bindings[]{
+        {source, MusicVoiceRole::Source, 0, 32, {&out, 1}}, {target, MusicVoiceRole::Target, 32}};
+    MusicAudioOperation op;
+    MusicAudioQueue queue;
+    ASSERT_EQ(VN_OK, op.Prepare({Key(1), 0, 32, 32, never, bindings}));
+    ASSERT_EQ(VN_OK, queue.Publish(op));
+    queue.BeginQuantum(0, 32);
+    Frame begin = 0, end = 32;
+    bool terminal = false;
+    queue.View(source).Window(begin, end, terminal);
+    EXPECT_FALSE(terminal);
+    queue.EndQuantum();
+    ASSERT_EQ(VN_OK, op.Cancel(Key(1), 32));
+    queue.BeginQuantum(32, 16);
+    begin = 32;
+    end = 48;
+    queue.View(source).Window(begin, end, terminal);
+    EXPECT_FALSE(terminal);
+    EXPECT_FLOAT_EQ(0.0f, queue.View(source).Gain(32));
+    EXPECT_FLOAT_EQ(0.25f, queue.View(source).Gain(40));
+    queue.EndQuantum();
+    EXPECT_FALSE(op.RecoveryComplete());
+    queue.BeginQuantum(48, 16);
+    EXPECT_FALSE(op.RecoveryComplete());
+    EXPECT_FLOAT_EQ(0.96875f, queue.View(source).Gain(63));
+    queue.EndQuantum();
+    EXPECT_TRUE(op.RecoveryComplete());
+    ASSERT_EQ(VN_OK, queue.Retire(op));
+    EXPECT_TRUE(op.Reusable());
+}
+
+TEST(MusicAudio, CancellationOrStopWinsWhileReadinessIsStillBeingChecked) {
+    struct Race {
+        std::latch entered{1};
+        std::latch release{1};
+    };
+    for (bool stop : {false, true}) {
+        SCOPED_TRACE(stop);
+        const MusicAudioBinding b{target, MusicVoiceRole::Target, 17};
+        MusicAudioOperation op;
+        MusicAudioQueue queue;
+        ASSERT_EQ(VN_OK, op.Prepare({Key(1), 4, 17, 19, never, {&b, 1}}));
+        ASSERT_EQ(VN_OK, queue.Publish(op));
+        Race race;
+        std::thread render([&] {
+            queue.BeginQuantum(0, 64, [](void* ctx, VnVoiceHandle, Frame) noexcept {
+                auto& signals = *static_cast<Race*>(ctx);
+                signals.entered.count_down();
+                signals.release.wait();
+                return true;
+            }, &race);
+            queue.EndQuantum();
+        });
+        race.entered.wait();
+        const auto status = stop ? op.Stop(Key(1), 17) : op.Cancel(Key(1), 17);
+        race.release.count_down();
+        render.join();
+        ASSERT_EQ(VN_OK, status);
+        const auto receipt = op.Receipt();
+        EXPECT_FALSE(receipt.locked);
+        EXPECT_EQ(never, receipt.targetStarted);
+        EXPECT_EQ(never, receipt.synced);
+        EXPECT_EQ(17u, stop ? receipt.stopped : receipt.invalidated);
+        EXPECT_TRUE(op.RecoveryComplete());
+    }
+}
+
+TEST(MusicAudio, ReplacementGainDoesNotLeakIntoThePreviousSourceSegment) {
+    const MusicGainSegment exit{0, 8, 1, 0, 0, 1, {}, true};
+    const MusicGainSegment join{4, 8, 1, 0, 0.5, 1, {}, true};
+    const MusicAudioBinding before{source, MusicVoiceRole::Source, 0, 8, {&exit, 1}};
+    const MusicAudioBinding after{source, MusicVoiceRole::Source, 0, 8, {&join, 1}};
+    MusicAudioOperation a, b;
+    MusicAudioQueue queue;
+    ASSERT_EQ(VN_OK, a.Prepare({Key(1), 0, 8, 8, never, {&before, 1}}));
+    ASSERT_EQ(VN_OK, b.Prepare({Key(2), 4, 8, 8, never, {&after, 1}}));
+    MusicAudioOperation* operations[]{&a, &b};
+    ASSERT_EQ(VN_OK, queue.Publish(operations));
+    ASSERT_EQ(VN_OK, a.CancelAndReplace(Key(1), 4));
+    queue.BeginQuantum(0, 8);
+    for (unsigned i = 0; i < 8; ++i) EXPECT_FLOAT_EQ(1.0f - i / 8.0f, queue.View(source).Gain(i));
+    queue.EndQuantum();
+    EXPECT_TRUE(a.RecoveryComplete());
 }
 
 } // namespace

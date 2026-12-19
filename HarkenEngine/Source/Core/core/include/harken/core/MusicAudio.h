@@ -98,6 +98,9 @@ public:
     VnResult CancelAndReplace(const MusicPlaybackKey& key, std::uint64_t frame) noexcept;
     VnResult Stop(const MusicPlaybackKey& key, std::uint64_t frame) noexcept;
     MusicAudioReceipt Receipt() const noexcept;
+    // Once the source's reversed fade is inaudible its operation may retire,
+    // even if that source is an infinite loop and the voice itself stays live.
+    bool RecoveryComplete() const noexcept { return recovered_.load(); }
     bool Reusable() const noexcept;
 private:
     friend class MusicAudioQueue;
@@ -110,6 +113,7 @@ private:
     std::uint64_t cancelledLogical_{kNoMusicFrame};
     bool replacing_{};
     std::uint32_t pins_{};
+    std::atomic<bool> recovered_{false};
     bool prepared_{}, published_{};
 };
 
