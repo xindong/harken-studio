@@ -3740,6 +3740,22 @@ TEST(MusicPlan, QueueLocksTargetMatchOnlyUntilItsSync) {
     EXPECT_NE(nullptr, Audible(p, 2, 2.05));
 }
 
+TEST(MusicPlan, NestedQueueSeamKeepsTheLastBodyUnderAnOlderTail) {
+    for (int delta : {-1, 0, 1}) {
+        SCOPED_TRACE(delta);
+        Score s;
+        auto inner = s.Group(Mode::Queue, {s.Part(2, 0, 4), s.Part(1)});
+        auto queue = s.Group(Mode::Queue, {inner, s.Part(2)});
+        auto root = s.Group(Mode::Match, {queue, s.Part(5)},
+                            {Switch(ExitAt::Immediate, EnterAt::SamePosition)});
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 5), {}, p));
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 3.0 + delta / double(hz)));
+        ASSERT_FALSE(p.changes.empty());
+        EXPECT_EQ(delta > 0 ? 1 : At(1) + delta, p.changes.back().targetPosition);
+    }
+}
+
 TEST(MusicPlan, ImmediateParentSwitchAtQueueSeamUsesOutgoingSection) {
     for (int delta : {-1, 0, 1}) {
         SCOPED_TRACE(delta);
@@ -3752,6 +3768,36 @@ TEST(MusicPlan, ImmediateParentSwitchAtQueueSeamUsesOutgoingSection) {
         ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 2.0 + delta / double(hz)));
         ASSERT_FALSE(p.changes.empty());
         EXPECT_EQ(delta > 0 ? 1 : At(2) + delta, p.changes.back().targetPosition);
+    }
+}
+
+TEST(MusicPlan, EmptyListAcquiresItsFirstPlayableRowAfterRevision) {
+    enum Placement { MatchTarget, FutureClip, LastRow };
+    for (const auto placement : {MatchTarget, FutureClip, LastRow}) {
+        SCOPED_TRACE(placement);
+        Score s;
+        const auto child = placement == MatchTarget ? s.Part(8, .5) : s.Sound(3);
+        const auto list = s.Group(Mode::Queue, {child});
+        s.containers.front().rows.count = 0;
+        const auto root = placement == MatchTarget
+            ? s.Group(Mode::Match, {s.Part(8), list}, {Switch(ExitAt::NextMeasure)})
+            : placement == FutureClip ? s.Lane(list, 2, 2, 5, false) : s.Group(Mode::Queue, {s.Sound(2), list});
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 5), {}, p));
+        if (placement == MatchTarget) {
+            ASSERT_EQ(VN_OK, Set(s, p, 0, 1, .25));
+            ASSERT_FALSE(p.changes.empty());
+        }
+        const auto count = placement == FutureClip ? 0u : 1u;
+        ASSERT_EQ(count, p.leaves.size());
+        Played(p, .5);
+        Score next = s;
+        next.revision = 2;
+        next.containers.front().rows.count = 1;
+        ASSERT_EQ(VN_OK, ReconcileRevision(Revised(next), p, {At(.6), At(3)}, {}, p));
+        ASSERT_EQ(count + 1, p.leaves.size());
+        EXPECT_EQ(99u, p.leaves.back().need.resourceClosureToken);
+        EXPECT_EQ(At(placement == MatchTarget ? 1.5 : 2), p.leaves.back().need.required.first);
     }
 }
 
@@ -3798,6 +3844,31 @@ TEST(MusicPlan, PendingEmptyFixedTargetFollowsNewPackBeforeItsPickup) {
     EXPECT_EQ(op, p.changes.back().attempt.op);
     EXPECT_EQ(At(2), p.changes.back().sync);
     EXPECT_EQ(99u, p.leaves.back().need.resourceClosureToken);
+    EXPECT_EQ(At(1.5), p.leaves.back().need.required.first);
+}
+
+TEST(MusicPlan, PendingEmptyFixedTargetSurvivesAnEarlySourceEndReceipt) {
+    Score s;
+    auto fixed = s.Group(Mode::Match, {s.Part(8, .5)}, {}, Response::Fixed);
+    auto rule = Switch(ExitAt::NextMeasure);
+    rule.fadeOut = {1, absent, Ns(-1.), 250'000'000};
+    auto root = s.Group(Mode::Match, {s.Part(8), fixed}, {rule});
+    s.values[0] = 1;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 5), {}, p));
+    ASSERT_EQ(VN_OK, Set(s, p, 1, 1, .25));
+    ASSERT_FALSE(p.changes.empty());
+    const auto op = p.changes.back().attempt.op;
+    const auto end = std::find_if(p.events.begin(), p.events.end(), [&](const auto& event) {
+        return event.attempt.op == op && event.kind == EventKind::End && event.frame == At(1.25);
+    });
+    ASSERT_NE(p.events.end(), end);
+    SelectionHistory history;
+    ASSERT_EQ(VN_OK, ApplyReceipt(p, {*end, end->frame}, history));
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 0, 1.3));
+    ASSERT_FALSE(p.leaves.empty());
+    EXPECT_EQ(op, p.changes.back().attempt.op);
+    EXPECT_EQ(At(2), p.changes.back().sync);
     EXPECT_EQ(At(1.5), p.leaves.back().need.required.first);
 }
 

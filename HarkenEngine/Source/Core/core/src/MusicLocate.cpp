@@ -607,12 +607,15 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
         // Preserve the actual draw order, including hidden nested selectors.
         // The cursor after the preceding body is still the pre-skip cursor.
         auto& checks = w.previous == SIZE_MAX ? d.grids : layout.nodes[w.previous].after->skipped;
+        const auto before = checks.size();
         for (auto i = w.child; i < layout.nodes.size(); ++i) {
             auto& skipped = layout.nodes[i];
             if (const auto* mode = Config(skipped.node); mode && mode->mode == Mode::Match)
                 checks.push_back({skipped.ref, skipped.resourceClosureToken, skipped.retained, skipped.selected});
             for (auto& grid : skipped.grids) checks.push_back(std::move(grid));
         }
+        if (checks.size() == before)
+            checks.push_back({child.ref, child.resourceClosureToken, child.retained, none, {}, true});
         layout.leaves = w.priorLeaves;
         layout.nodes.resize(w.child);
         if (config->order == Order::Random) {
@@ -1017,12 +1020,16 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         if (limit != INT64_MAX) placed.hardEnd = std::min(placed.hardEnd, Nonnegative(limit));
         placed.window.last = std::min({parent.window.last, placed.hardEnd, tail});
         const auto collectGrids = [&](std::vector<GridPreview>& grids) {
+            const auto before = grids.size();
             for (auto j = k; j < nodes.size() && (j == k || nodes[j].parent >= k); ++j) {
                 const auto& item = nodes[j];
                 if (const auto* mode = Config(item.node); mode && mode->mode == Mode::Match)
                     grids.push_back({item.ref, item.resourceClosureToken, item.retained, item.selected});
                 grids.insert(grids.end(), item.grids.begin(), item.grids.end());
             }
+            // A zero-row list can acquire its first row on a later revision.
+            if (grids.size() == before)
+                grids.push_back({d.ref, d.resourceClosureToken, d.retained, none, {}, true});
         };
         if (d.end == EndKind::Empty && d.edge.ownerKind == Kind::Track && d.ref.kind == Kind::Container &&
             entry.frame >= Limit(p.origin.service.now) && Nonnegative(entry.frame) < placed.hardEnd) {
@@ -1032,13 +1039,13 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
             for (auto& fade : clip.fades)
                 if (!Translate(options.anchor, fade)) return VN_INVALID_ARG;
             collectGrids(clip.grids);
-            if (!clip.grids.empty()) c.emptyClips.push_back(std::move(clip));
+            c.emptyClips.push_back(std::move(clip));
         } else if (d.end == EndKind::Empty && d.ref.kind == Kind::Container && parent.id) {
             // No voice, clock or selection history is acquired for a silent preview.
             if (!k && options.locks) {
                 Continuation::SilentTarget silent{options.attempt, d.row};
                 collectGrids(silent.grids);
-                if (!silent.grids.empty()) c.silentTargets.push_back(std::move(silent));
+                c.silentTargets.push_back(std::move(silent));
             } else if (k && d.edge.ownerKind == Kind::Container) {
                 auto anchor = std::lower_bound(c.anchors.begin(), c.anchors.end(), parent.id,
                     [](const auto& a, InstanceId id) { return a.id < id; });
@@ -1565,8 +1572,8 @@ static void Retire(TreePlan& plan, Continuation& c, U64 now) {
     for (const auto& cursor : c.queues) protectedIds.insert(cursor.previous);
     // The outgoing clock owns the seam even if its audio faded out earlier.
     for (const auto& change : plan.changes) {
-        if (change.stage == ChangeStage::Cancelled || !change.source ||
-            change.sourceEnd > now || change.sync < now || change.hardEnd <= now) continue;
+        if (change.stage == ChangeStage::Cancelled || !change.source || change.sync < now ||
+            (change.sync > now && change.sourceEnd > now) || change.hardEnd <= now) continue;
         auto id = change.source;
         while (id) {
             const auto i = Find(plan, id);
@@ -1636,7 +1643,8 @@ static void Retire(TreePlan& plan, Continuation& c, U64 now) {
     std::erase_if(c.queues, [&](const auto& q) { return removed.contains(q.owner); });
     std::erase_if(c.silentTargets, [&](const auto& silent) {
         return std::none_of(plan.changes.begin(), plan.changes.end(), [&](const auto& change) {
-            return change.attempt == silent.by && change.stage == ChangeStage::Prepared;
+            return change.attempt == silent.by && change.stage != ChangeStage::Cancelled &&
+                change.actualStart == forever && change.actualSync == forever;
         });
     });
 }

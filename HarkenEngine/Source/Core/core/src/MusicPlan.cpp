@@ -858,6 +858,7 @@ VnResult GridsChanged(const ReadContext& read, RowsView<GridPreview> checks, boo
         return VN_OK;
     }
     for (const auto& old : checks) {
+        if (old.revisionOnly) continue;
         auto ref = old.ref;
         ReadContext source;
         const auto rc = SelectTargetReader(read, old.token, ref, source, old.retained);

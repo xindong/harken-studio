@@ -54,6 +54,7 @@ struct GridPreview {
     bool retained = false;
     Endpoint selected = none;
     std::vector<ContinuousGridWeight> blend;
+    bool revisionOnly = false;
 };
 struct ClipPreview {
     InstanceId parent = 0;
