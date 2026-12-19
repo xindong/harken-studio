@@ -1809,7 +1809,8 @@ PendingScheduleEntryStatus PreparePendingScheduleVariableEntry(harken::Engine& e
     scratch->authorityOwnerContext.worldGeneration = parent.Invocation().worldGeneration;
     scratch->authorityOwnerContext.pack = pack;
     scratch->authorityOwnerContext.frozen = frozen;
-    scratch->authorityOwnerContext.packLease = parent.Invocation().packLease;
+    scratch->authorityOwnerContext.packLease = musicLeaf ? pending.musicLeaf->lease : parent.Invocation().packLease;
+    if (musicLeaf) scratch->authorityOwnerContext.worldGeneration = pending.musicLeaf->lease.compositeGeneration;
     const auto fail = [&](Status status) noexcept {
         const bool alreadyReleased = scratch->storage.generation == token.generation &&
             scratch->storage.phase == harken::EngineFrontierAttemptPhase::Free &&
@@ -1872,8 +1873,8 @@ PendingScheduleEntryStatus PreparePendingScheduleVariableEntry(harken::Engine& e
     record.pendingEntry = false;
     if (pack) {
         scratch->packLeaseBorrowed = true;
-        scratch->packLease = parent.Invocation().packLease;
-        scratch->packPlaybackView = parent.Invocation().packPlaybackView;
+        scratch->packLease = musicLeaf ? pending.musicLeaf->lease : parent.Invocation().packLease;
+        scratch->packPlaybackView = musicLeaf ? pending.musicLeaf->view : parent.Invocation().packPlaybackView;
     } else if (!engine.RecordOriginalWorldNoPackPreparation(*scratch,
         {record.content.kind == harken::PlayableKindV1::Sound ? harken::ActionTargetKindV1::Sound
             : record.content.kind == harken::PlayableKindV1::Segment ? harken::ActionTargetKindV1::Segment

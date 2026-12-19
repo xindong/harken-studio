@@ -17,6 +17,8 @@ namespace harken {
 // All of these objects are control-owned. Only the fully initialized audio
 // descriptor (including its backing arrays and transport) crosses to the mixer.
 struct EngineMusicLeaf {
+    PackPartitionLease lease{};
+    PackPlaybackView view{};
     music::PlannedLeaf planned;
     ResolvedPlayablePropertyCutStorageV1 cut;
     music::MusicAudioBinding binding;
@@ -72,13 +74,23 @@ struct EngineMusicProposal {
     bool reportedWait = false;
 };
 
-struct EngineMusicTree {
-    // A public service row pins the exact playable closure. References held
-    // past retirement by the mixer contain self-contained audio data only.
-    EnginePlayableServiceReference service{};
+struct EngineMusicSource {
     PackPartitionLease lease{};
     PackPlaybackView view{};
     music::ResolvedNode root{};
+};
+
+struct EngineMusicVersion {
+    music::MusicRevisionLease pin;
+    EngineMusicSource source;
+};
+
+struct EngineMusicTree : EngineMusicSource {
+    // Keep the initial row's authority separate from later preview leases.
+    EnginePlayableServiceReference service{};
+    EngineMusicSource original;
+    std::vector<std::shared_ptr<EngineMusicVersion>> versions;
+    std::uint64_t observedGeneration = 0;
     music::TreePlan plan;
     std::unique_ptr<EngineMusicProposal> proposal;
     music::MusicTransport transport;
@@ -128,6 +140,7 @@ struct EngineMusicSession {
 #if HARKEN_ENGINE_DEV
     MusicJournal journal;
 #endif
+    std::vector<std::shared_ptr<EngineMusicVersion>> versions;
     music::SelectionHistory history;
     std::uint64_t nextTree = 1;
     std::vector<std::shared_ptr<EngineMusicTree>> trees;

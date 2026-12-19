@@ -156,6 +156,9 @@ void RetireFinished(harken::Engine& engine) {
         });
         return orphan && tree->operations.empty();
     });
+    std::erase_if(session.versions, [&](auto& version) {
+        return version.use_count() == 1 && mu::ReleaseMusicRevision(engine, version->pin) == VN_OK;
+    });
 }
 
 } // namespace
