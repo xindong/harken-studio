@@ -1,9 +1,11 @@
 #include "harken/core/MusicProgram.h"
 
 #include "harken/core/MediaContentRevision.h"
+#include "harken/core/detail/MusicGain.h"
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <type_traits>
 
@@ -105,6 +107,24 @@ const Child* FindChild(const MusicProgramView& view, const Node& node, U32 ordin
     const auto it = std::lower_bound(children.begin(), children.end(), ordinal,
         [](const Child& child, U32 key) { return child.ordinal < key; });
     return it != children.end() && it->ordinal == ordinal ? &*it : nullptr;
+}
+
+bool EvaluateMusicCurve(const MusicProgramView& view, U32 curveIndex, float x, float& y) noexcept {
+    if (curveIndex >= view.curves.size() || !std::isfinite(x)) return false;
+    const auto& curve = view.curves[curveIndex];
+    if (curve.points.count < 2 || curve.handles.count != curve.points.count - 1 ||
+        !curve.points.Fits(view.points.size()) || !curve.handles.Fits(view.handles.size())) return false;
+    const auto points = view.points.subspan(curve.points.first, curve.points.count);
+    const auto handles = view.handles.subspan(curve.handles.first, curve.handles.count);
+    // Search only interior knots. The first and last segment clamp outside
+    // the authored domain exactly as the existing parameter evaluator does.
+    const auto end = std::lower_bound(points.begin() + 1, points.end() - 1, x,
+        [](const CurvePoint& p, float value) { return p.x < value; });
+    const auto i = end - points.begin() - 1;
+    Curve segment{};
+    if (!segment.SetPoints(points.data() + i, handles.data() + i, 2)) return false;
+    y = segment.Eval(x);
+    return std::isfinite(y);
 }
 
 U64 ComputeTimingFingerprint(const SegmentContext& context) noexcept {

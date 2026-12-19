@@ -1,4 +1,5 @@
 #include "harken/core/VariableControlGrid.h"
+#include "harken/core/detail/MusicGain.h"
 
 #include <algorithm>
 #include <cmath>
@@ -35,8 +36,9 @@ const CurveV1* FindCurve(const ContainerProgramViewV3& program,
                : nullptr;
 }
 
+template<class ReadCurve>
 GridEvaluationStatus EvaluateContinuousRow(
-    const ContainerProgramViewV3& program,
+    const ReadCurve& readCurve,
     const ContinuousGridRowViewV1& row,
     const float* values,
     float* outWeight) noexcept {
@@ -57,15 +59,11 @@ GridEvaluationStatus EvaluateContinuousRow(
             weight = 0.0f;
             break;
         }
-        if (cell.leftCurveLocalId != UINT32_MAX) {
-            const CurveV1* curve = FindCurve(program, cell.leftCurveLocalId);
-            if (curve == nullptr) return GridEvaluationStatus::Invalid;
-            weight *= curve->curve.Eval(value);
-        }
-        if (cell.rightCurveLocalId != UINT32_MAX) {
-            const CurveV1* curve = FindCurve(program, cell.rightCurveLocalId);
-            if (curve == nullptr) return GridEvaluationStatus::Invalid;
-            weight *= curve->curve.Eval(value);
+        for (const auto id : {cell.leftCurveLocalId, cell.rightCurveLocalId}) {
+            if (id == UINT32_MAX) continue;
+            float level;
+            if (!readCurve(id, value, level)) return GridEvaluationStatus::Invalid;
+            weight *= level;
         }
         if (!std::isfinite(weight) || weight < 0.0f) {
             return GridEvaluationStatus::Invalid;
@@ -154,7 +152,10 @@ GridEvaluationStatus EvaluateDiscreteGrid(
     return GridEvaluationStatus::Ok;
 }
 
-GridEvaluationStatus EvaluateContinuousGrid(
+namespace {
+template<class ReadCurve>
+GridEvaluationStatus EvaluateGrid(
+    const ReadCurve& readCurve,
     const ContainerProgramViewV3& program,
     const float* axisValues,
     std::uint32_t axisValueCount,
@@ -184,7 +185,7 @@ GridEvaluationStatus EvaluateContinuousGrid(
         }
         float weight = 0.0f;
         const auto status =
-            EvaluateContinuousRow(program, row, axisValues, &weight);
+            EvaluateContinuousRow(readCurve, row, axisValues, &weight);
         if (status != GridEvaluationStatus::Ok) return status;
         if (weight > 0.0f) {
             sum += weight;
@@ -201,7 +202,7 @@ GridEvaluationStatus EvaluateContinuousGrid(
         const auto& row = program.continuousRows[rowIndex];
         float weight = 0.0f;
         const auto status =
-            EvaluateContinuousRow(program, row, axisValues, &weight);
+            EvaluateContinuousRow(readCurve, row, axisValues, &weight);
         if (status != GridEvaluationStatus::Ok) return status;
         std::uint32_t member = 0;
         while (member < write && output[member].childStableOrdinal != row.childStableOrdinal) ++member;
@@ -218,6 +219,28 @@ GridEvaluationStatus EvaluateContinuousGrid(
     }
     *outCount = write;
     return GridEvaluationStatus::Ok;
+}
+} // namespace
+
+GridEvaluationStatus EvaluateContinuousGrid(
+    const ContainerProgramViewV3& program, const float* axisValues,
+    std::uint32_t axisValueCount, ContinuousGridWeight* output,
+    std::uint32_t outputCapacity, std::uint32_t* outCount) noexcept {
+    const auto read = [&](std::uint32_t id, float x, float& y) {
+        const auto* curve = FindCurve(program, id);
+        if (!curve) return false;
+        y = curve->curve.Eval(x);
+        return true;
+    };
+    return EvaluateGrid(read, program, axisValues, axisValueCount, output, outputCapacity, outCount);
+}
+
+GridEvaluationStatus music::EvaluateMusicGrid(
+    const MusicProgramView& view, const ContainerProgramViewV3& program,
+    const float* values, U32 axisCount, ContinuousGridWeight* output,
+    U32 outputCapacity, U32* outCount) noexcept {
+    const auto read = [&](U32 id, float x, float& y) { return EvaluateMusicCurve(view, id, x, y); };
+    return EvaluateGrid(read, program, values, axisCount, output, outputCapacity, outCount);
 }
 
 } // namespace harken
