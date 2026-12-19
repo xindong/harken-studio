@@ -5483,17 +5483,21 @@ TEST(CanonicalPackSetActivate, HostColdStreamStartsOrCancelsWithoutReadingOnCall
 
 TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) {
     using namespace packstream;
-    enum class Start { Resident, Cold, HeaderHeld, PayloadHeld, Replay, Cancel, PairHeader, PairPayload };
+    enum class Start { Resident, Cold, HeaderHeld, PayloadHeld, Replay, Cancel, PairHeader,
+                       PairPayload, PairShared, PendingReplay };
     std::array<float, 2048> residentStop{};
     for (const auto kind : {Start::Resident, Start::Cold, Start::HeaderHeld, Start::PayloadHeld,
-                            Start::Replay, Start::Cancel, Start::PairHeader, Start::PairPayload}) {
+                            Start::Replay, Start::Cancel, Start::PairHeader, Start::PairPayload,
+                            Start::PairShared, Start::PendingReplay}) {
         SCOPED_TRACE(static_cast<int>(kind));
         constexpr unsigned frames = 24576;
         constexpr unsigned stopFrame = 4 * 256 + 12000;
         const bool streamed = kind != Start::Resident;
-        const bool pair = kind == Start::PairHeader || kind == Start::PairPayload;
+        const bool pair = kind == Start::PairHeader || kind == Start::PairPayload || kind == Start::PairShared;
+        const bool replayed = kind == Start::Replay || kind == Start::PendingReplay;
         const auto stopIndex = pair ? 2u : 1u;
-        const bool held = pair || kind == Start::HeaderHeld || kind == Start::PayloadHeld || kind == Start::Cancel;
+        const bool held = pair || kind == Start::HeaderHeld || kind == Start::PayloadHeld ||
+            kind == Start::Cancel || kind == Start::PendingReplay;
         LogicalMedia sources[2];
         auto& media = sources[0];
         auto& sibling = sources[1];
@@ -5508,7 +5512,7 @@ TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) 
             sibling.id = harkentest::ObjectId(8392);
             sibling.bytes = media.bytes;
             ref.secondSound = harkentest::ObjectId(8301);
-            ref.secondExternalMediaId = sibling.id;
+            ref.secondExternalMediaId = kind == Start::PairShared ? media.id : sibling.id;
             ref.pair = RuntimeMediaReferenceFixture::Pair::Streams;
         }
         PathSet set("host-far-stop");
@@ -5549,7 +5553,7 @@ TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) 
         unsigned audible{}, misaligned{};
         const auto start = std::chrono::steady_clock::now();
         for (unsigned block = 0; block < 175; ++block) {
-            if (block == 24 && kind == Start::Replay) {
+            if (block == 24 && replayed) {
                 post.actionId = ref.secondAction;
                 ASSERT_EQ(VN_OK, Vn_PostAction(&post, &replay));
             }
@@ -5567,8 +5571,9 @@ TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) 
                     EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, stop.state);
                     EXPECT_EQ(0u, stop.remainingPlayableCount);
                 }
-                if (pair) EXPECT_TRUE(sibling.payloadEntered.load());
-                if (!pair) media.holdPayload.store(false);
+                if (kind == Start::PairShared) EXPECT_EQ(0u, media.releases.load());
+                else if (pair) EXPECT_TRUE(sibling.payloadEntered.load());
+                if (!pair || kind == Start::PairShared) media.holdPayload.store(false);
                 sibling.holdPayload.store(false);
             }
             ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
@@ -5590,7 +5595,7 @@ TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) 
         EXPECT_FLOAT_EQ(0.25f, residentStop.front());
         EXPECT_FLOAT_EQ(0.0f, residentStop.back());
         EXPECT_EQ(0u, misaligned);
-        if (held) EXPECT_EQ(pair ? frames : 0u, audible);
+        if (held) EXPECT_EQ(pair || replayed ? frames : 0u, audible);
         VnActionFiringInfo state{};
         state.structSize = sizeof(state);
         ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &state));
@@ -5613,7 +5618,7 @@ TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) 
             EXPECT_NE(0u, play.producedPlayableInstance);
         }
         ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
-        if (kind == Start::Replay) {
+        if (replayed) {
             ASSERT_EQ(VN_OK, Vn_QueryActionFiring(replay, &state));
             EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, state.outcome);
             ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(replay));
@@ -5622,6 +5627,7 @@ TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) 
         session.Release();
         EXPECT_FALSE(media.readOnCaller.load());
         EXPECT_EQ(media.opens, media.releases.load());
+        if (kind == Start::PairShared) EXPECT_EQ(1u, media.opens);
         EXPECT_FALSE(sibling.readOnCaller.load());
         EXPECT_EQ(sibling.opens, sibling.releases.load());
     }
