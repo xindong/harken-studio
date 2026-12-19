@@ -130,6 +130,86 @@ void RunCold(bool sibling, bool retract) {
     EXPECT_EQ(1u, test.content.releases.load());
 }
 
+void ColdRegion(bool withdraw) {
+    Host host;
+    auto& f = host.pack;
+    auto playing = Fixture::Stereo(frames, source, 0);
+    for (unsigned i = 0; i < frames; ++i) playing[i] += static_cast<float>(i % 8191) / 65536;
+    auto cold = Fixture::Stereo(frames, 0, body);
+    cold[frames] = head;
+    f.MakeTwoSounds(std::move(playing), std::move(cold));
+    f.additionalMedia.front().stream = true;
+    auto& blend = f.music.containers.front();
+    blend.mode = m::Mode::Blend;
+    blend.response = m::Response::Live;
+    blend.blendPlay = m::BlendPlay::ByRegion;
+    f.music.matchCells.clear();
+    const auto interval = ContinuousCellKindV1::Interval;
+    f.music.blendCells = {{interval, 0, 1, 1, 1}, {interval, .5f, 1, 1, 1}};
+    ASSERT_TRUE(f.Build());
+    PackBytes init{f.init}, content{f.content};
+    ASSERT_NO_FATAL_FAILURE(content.Locate(f.additionalMedia.front().planar));
+    auto config = HostConfig();
+    config.prebufferMs = 1;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NE(nullptr, harken::detail::ActiveEngine());
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+    ASSERT_NO_FATAL_FAILURE(host.Render(20));
+    const auto start = host.Onset();
+    ASSERT_LT(start, host.pcm.size());
+    content.heads.store(0);
+    content.hold.store(true);
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, .75f));
+    for (unsigned i = 0; i < 160 && !content.entered.load(); ++i) {
+        ASSERT_NO_FATAL_FAILURE(host.Render(1));
+        std::this_thread::sleep_for(1ms);
+    }
+    ASSERT_TRUE(content.entered.load());
+    ASSERT_NO_FATAL_FAILURE(host.Render(48));
+    ASSERT_FALSE(content.failed.load());
+    ASSERT_NEAR(f.samples[host.pcm.size() - start - 1], host.pcm.back(), epsilon);
+    ASSERT_FALSE(content.cancelled.load());
+    if (withdraw) {
+        ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 0.f));
+        for (unsigned i = 0; i < 160 && !content.cancelled.load(); ++i) {
+            ASSERT_NO_FATAL_FAILURE(host.Render(1));
+            std::this_thread::sleep_for(1ms);
+        }
+        ASSERT_TRUE(content.cancelled.load());
+        content.hold.store(false);
+        ASSERT_NO_FATAL_FAILURE(host.Render(48));
+        ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, .75f));
+    }
+    const auto earliest = host.pcm.size();
+    content.hold.store(false);
+    for (unsigned i = 0; i < 192 && host.right.back() == 0; ++i) {
+        ASSERT_NO_FATAL_FAILURE(host.Render(1));
+        std::this_thread::sleep_for(1ms);
+    }
+    const auto first = std::find_if(host.right.begin(), host.right.end(), [](float v) { return v != 0; });
+    ASSERT_NE(host.right.end(), first);
+    const auto entered = static_cast<std::size_t>(first - host.right.begin());
+    ASSERT_GE(entered, earliest);
+    ASSERT_NO_FATAL_FAILURE(host.Render(2));
+    EXPECT_NEAR(head, host.right[entered], epsilon);
+    EXPECT_NEAR(body, host.right[entered + 1], epsilon);
+    EXPECT_EQ(1u, content.heads.load());
+    // The continuously active row must not restart, pause, or jump across the late entry.
+    ASSERT_LE(host.pcm.size() - start, frames);
+    for (auto i = start; i < host.pcm.size(); ++i)
+        ASSERT_NEAR(f.samples[i - start], host.pcm[i], epsilon) << "mix frame " << i;
+    host.Stop();
+}
+
+TEST(MusicStreamHost, ColdLiveRegionStartsAtHeadWithoutInterruptingPlayingRow) {
+    ColdRegion(false);
+}
+
+TEST(MusicStreamHost, ColdLiveRegionWithdrawsWhileReadingAndReentersOnce) {
+    ColdRegion(true);
+}
+
 VnResult Control(Host& host, VnMusicActionCommand command, VnMusicActionStatusV1& status,
                  std::uint64_t position = 0) {
     VnMusicActionControlV1 control{};

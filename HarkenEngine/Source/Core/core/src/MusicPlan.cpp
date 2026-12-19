@@ -1066,7 +1066,27 @@ VnResult MediaBoundary(const TreePlan& plan, const Attempt& attempt, U64 leafId,
             }
         }
     }
-    if (!movable) deadline.sourceLimit = deadline.decisionBy;
+    if (!movable) {
+        deadline.sourceLimit = deadline.decisionBy;
+        // A dynamically entered region owns a separate attempt. Initial
+        // members inherit their parent's attempt. Later Clips and Queue
+        // seams inside an already running row keep their fixed deadlines.
+        auto member = Find(plan, chosen->instance);
+        while (member != plan.instances.end() && member->actualStart == forever &&
+               member->window.first == deadline.firstRequired && member->parent) {
+            const auto owner = Find(plan, member->parent);
+            if (owner == plan.instances.end()) return VN_STALE_HANDLE;
+            const auto* config = Config(owner->node);
+            if (member->attempt.op.owner == owner->id && member->attempt != owner->attempt &&
+                owner->role == Role::Paragraph && Live(config) && config->mode == Mode::Blend) {
+                deadline.liveTarget = true;
+                deadline.reapplyWrite = true;
+                deadline.sourceLimit = std::min(owner->window.last, owner->hardEnd);
+                break;
+            }
+            member = owner;
+        }
+    }
     deadline.canDefer = movable && deadline.sourceLimit > deadline.firstRequired;
     return VN_OK;
 }

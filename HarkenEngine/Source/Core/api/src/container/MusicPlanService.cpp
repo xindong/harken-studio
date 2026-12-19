@@ -652,7 +652,7 @@ VnResult RejectWindow(harken::Engine& engine, Tree& tree, Proposal& proposal,
 }
 
 VnResult ProveMedia(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 now,
-    U64 earliest, bool& waiting) {
+    U64 earliest, bool& waiting, bool* reapplyWrite = nullptr) {
     waiting = false;
     for (const auto& leaf : proposed.plan.leaves) {
         const auto& need = leaf.need;
@@ -702,6 +702,8 @@ VnResult ProveMedia(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 
                     return RejectMedia(engine, tree, proposed, need, deadline, now, status);
                 if (earliest > deadline.sourceLimit)
                     return RejectMedia(engine, tree, proposed, need, deadline, now, VN_DEVICE_ERROR);
+                if (reapplyWrite && deadline.reapplyWrite && earliest > deadline.firstRequired)
+                    *reapplyWrite = true;
                 proposed.deferred |= earliest > deadline.firstRequired;
             }
         }
@@ -1303,7 +1305,8 @@ VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceR
     }
     auto& pending = *tree.proposal;
     bool waiting = false;
-    auto status = ProveMedia(engine, tree, pending, now, earliest, waiting);
+    bool reapplyWrite = pending.sourceAdvanced;
+    auto status = ProveMedia(engine, tree, pending, now, earliest, waiting, &reapplyWrite);
     if (waiting && !pending.reportedWait) {
         for (const auto& change : pending.plan.changes) {
             if (change.stage != mu::ChangeStage::Prepared) continue;
@@ -1316,7 +1319,7 @@ VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceR
         pending.reportedWait = true;
     }
     if (status != VN_OK) return status;
-    if (!waiting && !pending.rejected && pending.sourceAdvanced && pending.write) {
+    if (!waiting && !pending.rejected && reapplyWrite && pending.write) {
         status = RefreshReadyTarget(engine, tree, now, earliest, through);
         if (status == VN_BACKPRESSURE) return ContinueSource(engine, row, tree, now, earliest, through);
         if (status != VN_OK) return status;

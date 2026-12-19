@@ -257,6 +257,9 @@ struct MediaDeadline {
     U64 firstRequired = forever, decisionBy = forever, sourceLimit = forever;
     bool canDefer = false;
     bool liveTarget = false;
+    // A new Blend row has no transition to move with DeferUntil. Reconcile
+    // the original write against the still-playing rows when it is ready.
+    bool reapplyWrite = false;
 };
 VnResult CheckMediaDeadline(const TreePlan&, const Attempt&, MediaDeadline&, U64 leafId = 0) noexcept;
 VnResult DeferUntil(const ReadContext&, const TreePlan&, const Attempt&, U64 readyAt,
