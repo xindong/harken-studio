@@ -1127,4 +1127,32 @@ TEST(MusicLiveHost, AnExitTakesOverTheRecoveryOnANewClipWithoutMultiplyingItTwic
     }
     host.Stop();
 }
+
+TEST(MusicLiveHost, InnerReselectionDuringTwoEnvelopesPreservesBothSourceCurves) {
+    std::vector<float> original;
+    for (const bool reselect : {false, true}) {
+        Scene host;
+        auto& s = host.score;
+        s.Range(2);
+        const auto a = s.Part(.25f, 0, 8);
+        const auto b = s.Part(0, .25f, 4);
+        const auto c = s.Group({s.Part(0, .125f, 4), s.Part(0, .25f, 4)}, s.inner, {});
+        s.music.containers.back().response = m::Response::Fixed;
+        ASSERT_NO_FATAL_FAILURE(host.Start(s.Group({a, b, c}, host.pack.variableId, {
+            {.from = firstChild, .to = secondChild, .exitAt = Exit::NextMeasure, .fadeOut = beforeMeasure},
+            {.from = firstChild, .to = thirdChild, .exitAt = Exit::NextMeasure,
+             .fadeOut = {.enabled = 1, .offsetNs = -400000000, .durationNs = 400000000}}, {}})));
+        ASSERT_NO_FATAL_FAILURE(host.Change(2.25, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Change(3.375, 0));
+        ASSERT_NO_FATAL_FAILURE(host.Change(3.45, 2));
+        if (reselect) ASSERT_NO_FATAL_FAILURE(WriteAt(host, host.start + frame(3.65), s.inner, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Through(4.25));
+        if (!reselect) original = host.pcm;
+        ASSERT_EQ(original.size(), host.pcm.size());
+        for (std::size_t i = 0; i < original.size(); ++i)
+            ASSERT_NEAR(original[i], host.pcm[i], .00001f) << i;
+        host.Check(4, 0, reselect ? .25f : .125f);
+        host.Stop();
+    }
+}
 } // namespace

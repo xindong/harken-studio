@@ -2,6 +2,7 @@
 #include "harken/core/detail/MusicGain.h"
 
 #include <cmath>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -319,10 +320,15 @@ static void ContinueFade(TreePlan& plan, Continuation& c, const Change& change, 
                old.owner.root == change.attempt.op.root && old.owner.owner == change.attempt.op.owner;
     };
     const GainWindow* undo = nullptr;
-    for (const auto& leaf : plan.leaves) {
-        const auto old = std::find_if(leaf.gains.begin(), leaf.gains.end(), matches);
-        if (old != leaf.gains.end()) { undo = &*old; break; }
-    }
+    // A later scheduled exit can overlap an earlier reversal. An inner
+    // choice keeps its own exit. A new handoff continues only the latest
+    // reversal and leaves any other contribution untouched.
+    const auto priority = [&](const GainWindow& g) {
+        return std::tuple{g.owner == change.attempt.op && g.sync == fade.sync, g.first, g.owner.sequence};
+    };
+    for (const auto& leaf : plan.leaves)
+        for (const auto& gain : leaf.gains)
+            if (matches(gain) && (!undo || priority(gain) > priority(*undo))) undo = &gain;
     if (!undo) return;
     const auto previous = undo->owner;
     // An internal reselection at the same seam never changes the running
@@ -350,8 +356,9 @@ static void ContinueFade(TreePlan& plan, Continuation& c, const Change& change, 
         fade.elapsedBefore = static_cast<U64>(consumed);
         fade.last = fade.originalLast = fade.first + (duration - consumed);
     }
-    for (auto& leaf : plan.leaves) std::erase_if(leaf.gains, matches);
-    for (auto& anchor : c.anchors) std::erase_if(anchor.inherited, matches);
+    const auto replaced = [&](const GainWindow& g) { return g.owner == previous && matches(g); };
+    for (auto& leaf : plan.leaves) std::erase_if(leaf.gains, replaced);
+    for (auto& anchor : c.anchors) std::erase_if(anchor.inherited, replaced);
     std::erase_if(plan.events, [&](const auto& e) {
         return e.kind == EventKind::Restore && e.attempt.op == previous;
     });
