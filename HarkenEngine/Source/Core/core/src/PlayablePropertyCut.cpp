@@ -470,7 +470,7 @@ ResolvedPlayablePropertyCutStorageV1::ResolveInto(
     const std::uint32_t* selectedChildOrdinals,
     std::uint32_t selectedChildCount,
     const VnObjectId* selectedTrackIds,
-    std::span<const music::MusicPathStep> musicSteps) noexcept {
+    std::span<const music::MusicPathStep> musicSteps, const music::MusicPathSources*) noexcept {
     output.Clear();
     if (!WorldUsable(world) || root.stableId == VnObjectId{} || root.reserved != 0 ||
         root.expectedProgramSemanticFingerprint == 0 ||

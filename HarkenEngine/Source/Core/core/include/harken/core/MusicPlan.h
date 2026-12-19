@@ -69,6 +69,12 @@ struct ReadContext {
     // Sound returns a ref and an empty node.
     VnResult (*latest)(const void*, const PlayableRefV1& previous, PlayableRefV1& current,
                        ResolvedNode& node) noexcept = nullptr;
+    // The prior owner may itself have been introduced after the original Play.
+    VnResult (*latestFrom)(const void*, U64 previousClosureToken, const PlayableRefV1& previous,
+                           PlayableRefV1& current, ResolvedNode& node) noexcept = nullptr;
+    // When a retained owner still names a removed child, borrow its original
+    // complete reader for that subtree without changing the variable cut.
+    VnResult (*forClosure)(const void*, U64 token, ReadContext& out) noexcept = nullptr;
 };
 struct Identity {
     Id project{};
@@ -164,6 +170,7 @@ struct GainWindow {
     bool transition = false;
     // A replacement may enter a curve at the previous audible level.
     float phaseBegin = 0;
+    U64 resourceClosureToken = 0;
 };
 struct PlannedLeaf {
     Need need{};

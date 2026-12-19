@@ -208,12 +208,15 @@ struct RuleHandle {
     U64 ruleRevision = 0;
     const Rule* rule = nullptr;
     const MusicProgramView* program = nullptr;
+    U64 resourceClosureToken = 0;
 };
 struct MusicPathStep {
     PlayableKindV1 ownerKind = PlayableKindV1::Container;
     Id ownerId{};
     U32 childOrdinal = absent, occurrenceOrdinal = absent;
     Id clipId{};
+    // A retained parent may select a child from a later installation.
+    U64 ownerClosureToken = 0;
 };
 VnResult ResolveMusicNode(const PackPlaybackView&, const PlayableRefV1&, ResolvedNode* out) noexcept;
 VnResult ResolveMusicRule(const ResolvedNode&, Endpoint from, Endpoint to, RuleHandle& out) noexcept;
