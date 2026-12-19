@@ -47,7 +47,7 @@ struct ColdSwitch {
     Host host;
     PackBytes init{host.pack.init}, content{host.pack.content};
 
-    void Start(bool sibling) {
+    void Start(bool sibling, std::uint64_t siblingDelayNs = 0) {
         auto& f = host.pack;
         auto target = Fixture::Stereo(frames, 0, body);
         target[frames] = head;
@@ -56,7 +56,10 @@ struct ColdSwitch {
         f.additionalMedia.front().stream = true;
         f.music.containers.front().rules = {0, 1};
         f.music.rules.push_back({.stableRuleOrdinal = 1, .exitAt = m::ExitAt::Immediate});
-        if (sibling) SecondRoot(f);
+        if (sibling) {
+            SecondRoot(f);
+            f.steps.back().delay.numerator = siblingDelayNs;
+        }
         ASSERT_TRUE(f.Build());
         ASSERT_NO_FATAL_FAILURE(content.Locate(f.additionalMedia.front().planar));
         ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
@@ -64,7 +67,7 @@ struct ColdSwitch {
         host.right.reserve(rate * 2);
         ASSERT_NO_FATAL_FAILURE(host.Render(20));
         ASSERT_LT(host.Onset(), host.pcm.size());
-        ASSERT_NEAR(source + (sibling ? otherSource : 0), host.pcm.back(), epsilon);
+        ASSERT_NEAR(source + (sibling && !siblingDelayNs ? otherSource : 0), host.pcm.back(), epsilon);
         content.heads.store(0);
         content.hold.store(true);
         ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1.f));
@@ -75,7 +78,7 @@ struct ColdSwitch {
         ASSERT_TRUE(content.entered.load());
         ASSERT_NO_FATAL_FAILURE(host.Render(48));
         ASSERT_FALSE(content.failed.load());
-        EXPECT_NEAR(source + (sibling ? otherTarget : 0), host.pcm.back(), epsilon);
+        EXPECT_NEAR(source + (sibling && !siblingDelayNs ? otherTarget : 0), host.pcm.back(), epsilon);
         EXPECT_TRUE(std::all_of(host.right.begin(), host.right.end(), [](float v) { return v == 0; }));
     }
 
@@ -619,6 +622,76 @@ TEST(MusicStreamHost, SeekingWhileTheSwitchWaitsInvalidatesTheOldStartAndRejects
     EXPECT_NEAR(seekMarker, host.right[at], epsilon);
     EXPECT_NEAR(body, host.right[at + 1], epsilon);
     EXPECT_EQ(host.right.end(), std::find(host.right.begin(), host.right.end(), head));
+    host.Stop();
+}
+
+TEST(MusicStreamHost, APausedFiringStillSettlesAMissedFixedRead) {
+    Host host;
+    auto& f = host.pack;
+    ScoreBuilder score(f);
+    const auto a = score.Group({score.Sound(2, source, 0)}, {}, {});
+    const auto b = score.Group({score.Sound(1, 0, body)}, {}, {});
+    f.additionalMedia.front().stream = true;
+    f.steps = {f.Play(a), f.Play(b, 1000000000ull)};
+    PackBytes init{f.init}, content{f.content};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_TRUE(f.Build());
+    ASSERT_NO_FATAL_FAILURE(content.Locate(f.additionalMedia.front().planar));
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content, &content));
+    ASSERT_NO_FATAL_FAILURE(host.Render(18));
+    VnMusicActionStatusV1 status{};
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(frame(1.2)));
+    VnActionStepResult missed{sizeof(missed)};
+    ASSERT_EQ(VN_OK, Vn_QueryActionStep(host.firing, 1, &missed));
+    EXPECT_EQ(VN_ACTION_STEP_FAILED, missed.state);
+    content.hold.store(false);
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+    EXPECT_EQ(1u, status.rootCount);
+    const auto resume = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(resume + frame(2.1)));
+    Sample(host, resume, source, 0);
+    EXPECT_TRUE(std::all_of(host.right.begin(), host.right.end(), [](float s) { return s == 0; }));
+    VnActionFiringInfo info{sizeof(info)};
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(host.firing, &info));
+    EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, info.terminalReason);
+    host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED_WITH_STEP_FAILURE);
+}
+
+TEST(MusicStreamHost, ADelayedRootJoiningDuringIOSharesThePendingSeekCut) {
+    ColdSwitch test;
+    auto config = HostConfig();
+    config.prebufferMs = 1;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(test.Start(true, 1500000000ull));
+    auto& host = test.host;
+    test.content.holdSeek.store(true);
+    test.content.hold.store(false);
+    for (unsigned i = 0; i < 160 && !test.content.heads.load(); ++i)
+        std::this_thread::sleep_for(1ms);
+    ASSERT_EQ(1u, test.content.heads.load());
+    VnMusicActionStatusV1 status{};
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_SEEK, status, rate));
+    ASSERT_EQ(VN_MUSIC_ACTION_SEEKING, status.state);
+    ASSERT_EQ(1u, status.rootCount);
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(frame(1.6)));
+    VnActionStepResult second{sizeof(second)};
+    ASSERT_EQ(VN_OK, Vn_QueryActionStep(host.firing, 1, &second));
+    ASSERT_EQ(VN_ACTION_STEP_ACTIVE, second.state) << second.result;
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+    ASSERT_EQ(2u, status.rootCount);
+    ASSERT_EQ(VN_MUSIC_ACTION_SEEKING, status.state);
+    test.content.holdSeek.store(false);
+    for (unsigned i = 0; i < 192 && status.state == VN_MUSIC_ACTION_SEEKING; ++i) {
+        ASSERT_NO_FATAL_FAILURE(host.Render(1));
+        ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+        std::this_thread::sleep_for(1ms);
+    }
+    ASSERT_EQ(VN_OK, status.result);
+    ASSERT_EQ(VN_MUSIC_ACTION_PLAYING, status.state);
+    Sample(host, status.effectiveMixFrame, otherSeek, seekMarker);
     host.Stop();
 }
 

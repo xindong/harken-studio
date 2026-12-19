@@ -9,6 +9,7 @@
 #include "harken/media/MusicMedia.h"
 
 #include <deque>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -132,7 +133,17 @@ struct EngineMusicLookup {
     std::uint64_t token = 0;
 };
 
+// The Action scheduler keeps its original deadlines and Stop ownership.
+// Only music trees materialized later inherit this firing's transport.
+struct DeferredMusicClock {
+    std::uint64_t offset = 0, frozenAt = music::forever, controlAt = 0;
+    std::uint64_t generation = 1, position = 0;
+};
+
 struct EngineMusicTree : EngineMusicSource {
+    EngineMusicTree() = default;
+    explicit EngineMusicTree(const DeferredMusicClock& clock)
+        : transport(clock.offset, clock.frozenAt), controlAt(clock.controlAt) {}
     // Keep the initial row's authority separate from later preview leases.
     EnginePlayableServiceReference service{};
     EngineMusicSource original;
@@ -196,9 +207,11 @@ struct MusicSeekAction {
     VnActionFiringHandle firing{};
     std::uint64_t position = 0;
     std::vector<MusicSeekRoot> roots;
+    VnResult admission = VN_OK;
 };
 
 struct EngineMusicSession {
+    std::map<VnActionFiringHandle, DeferredMusicClock> deferredClocks;
     std::vector<std::unique_ptr<MusicSeekAction>> seeks;
 #if HARKEN_ENGINE_DEV
     MusicJournal journal;

@@ -484,6 +484,202 @@ TEST(MusicTransitionHost, OnePauseMovesEveryRootInTheSameOutputFrame) {
     host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
 }
 
+TEST(MusicTransitionHost, PausePreservesTheUnelapsedDelayOfALaterMusicRoot) {
+    Host host;
+    auto& f = host.pack;
+    ScoreBuilder score(f);
+    const auto a = score.Group({score.Sound(3, .125f, 0)}, {}, {});
+    const auto b = score.Group({score.Sound(2, 0, .25f)}, {}, {});
+    f.steps = {f.Play(a), f.Play(b, 1000000000ull)};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(18));
+    VnMusicActionStatusV1 status{};
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+    const auto pause = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(frame(1.2)));
+    Sample(host, pause - 1, .125f, 0);
+    Sample(host, pause, 0, 0);
+    Sample(host, frame(1.1), 0, 0);
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+    EXPECT_EQ(VN_MUSIC_ACTION_PAUSED, status.state);
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+    const auto resume = status.effectiveMixFrame;
+    const auto bStart = host.Onset() + frame(1) + (resume - pause);
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(bStart + 1));
+    Sample(host, resume, .125f, 0);
+    Sample(host, bStart - 1, .125f, 0);
+    Sample(host, bStart, .125f, .25f);
+    host.Stop();
+}
+
+TEST(MusicTransitionHost, ADelayedChoiceDrawsOnlyWhenTheResumedRootStarts) {
+    Host host;
+    auto& f = host.pack;
+    ScoreBuilder score(f);
+    const auto a = score.Group({score.Sound(3, .125f, 0)}, {}, {});
+    const auto b = score.Group({score.Sound(.1, 0, .25f), score.Sound(.1, 0, .125f)}, {}, {});
+    f.music.containers.back().mode = m::Mode::Single;
+    f.music.containers.back().memoryScope = MemoryScopeV1::Global;
+    f.steps = {f.Play(a), f.Play(b, 1000000000ull), f.Play(b, 1250000000ull)};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(18));
+    VnMusicActionStatusV1 status{};
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+    const auto pause = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(frame(1.4)));
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+    const auto first = host.Onset() + rate + (status.effectiveMixFrame - pause);
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(first + frame(.3)));
+    Sample(host, first, .125f, .25f);
+    Sample(host, first + frame(.25), .125f, .125f);
+    host.Stop();
+}
+
+TEST(MusicTransitionHost, ASeekRetainsTheStartDelayOfBothArmedAndDeferredRoots) {
+    for (const bool armed : {false, true}) {
+        SCOPED_TRACE(armed);
+        Host host;
+        auto& f = host.pack;
+        ScoreBuilder score(f);
+        const auto a = score.Part(.125f, 0, 4);
+        const auto b = score.Part(0, .25f, 3, false, 0, true);
+        f.steps = {f.Play(a), f.Play(b, 1000000000ull)};
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.Render(18));
+        VnMusicActionStatusV1 status{};
+        const auto original = host.Onset() + rate;
+        if (armed) {
+            do {
+                ASSERT_NO_FATAL_FAILURE(host.Render(1));
+                ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+                ASSERT_LT(host.pcm.size(), original);
+            } while (status.rootCount < 2);
+        }
+        ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+        const auto pause = status.effectiveMixFrame;
+        ASSERT_LT(pause, original);
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(pause + block));
+        ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_SEEK, status, rate));
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(status.effectiveMixFrame + block));
+        ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+        ASSERT_EQ(VN_MUSIC_ACTION_PAUSED, status.state);
+        EXPECT_EQ(rate, status.positionFrame);
+        ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+        const auto resumed = status.effectiveMixFrame;
+        const auto start = original + (resumed - pause);
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(start + block));
+        Sample(host, resumed, .125f, 0);
+        Sample(host, start - 1, .125f, 0);
+        Sample(host, start, .125f, .25f * 1.0625f);
+        host.Stop();
+    }
+}
+
+TEST(MusicTransitionHost, ADeferredPlayAloneHasNoMusicTransportYet) {
+    Host host;
+    auto& f = host.pack;
+    f.MakeSegment(f.Stereo(rate, .125f, 0));
+    f.steps = {f.Play(f.music.nodes.front().self, 1000000000ull)};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    VnMusicActionStatusV1 status{};
+    EXPECT_EQ(VN_CAPABILITY_UNAVAILABLE, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+    EXPECT_EQ(VN_CAPABILITY_UNAVAILABLE, Control(host, VN_MUSIC_ACTION_SEEK, status, 100));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(frame(1.1)));
+    Sample(host, frame(1.1) - 1, .125f, 0);
+    host.Stop();
+}
+
+TEST(MusicTransitionHost, AShortFirstRootCannotStrandALaterPausedPlay) {
+    Host host;
+    auto& f = host.pack;
+    ScoreBuilder score(f);
+    const auto a = score.Group({score.Sound(.025, .125f, 0)}, {}, {});
+    const auto b = score.Group({score.Sound(.2, 0, .25f)}, {}, {});
+    f.steps = {f.Play(a), f.Play(b, 1000000000ull)};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(5));
+    ASSERT_GT(host.pcm.back(), .1f);
+    VnMusicActionStatusV1 status{};
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+    const auto pause = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.Render(20));
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+    const auto start = host.Onset() + rate + (status.effectiveMixFrame - pause);
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(start + frame(.3)));
+    Sample(host, start - 1, 0, 0);
+    Sample(host, start, 0, .25f);
+    host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+}
+
+TEST(MusicTransitionHost, ASharedPauseLeavesPlainSoundsAndFiringStopOnMixTime) {
+    Host host;
+    auto& f = host.pack;
+    ScoreBuilder score(f);
+    const auto a = score.Group({score.Sound(2, .125f, 0)}, {}, {});
+    const auto b = score.Group({score.Sound(1, 0, .25f)}, {}, {});
+    const auto sound = score.Sound(.2, 0, .0625f);
+    f.steps = {f.Play(a), f.Play(b, 1000000000ull), f.Play(sound, 400000000ull), f.Play(b, 2000000000ull)};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(18));
+    VnMusicActionStatusV1 status{};
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(frame(.51)));
+    Sample(host, frame(.5), 0, .0625f);
+    ASSERT_EQ(VN_OK, Vn_StopActionFiring(host.firing, 0));
+    for (unsigned i = 0; i < f.steps.size(); ++i) {
+        VnActionStepResult step{sizeof(step)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(host.firing, i, &step));
+        EXPECT_EQ(VN_ACTION_STEP_CANCELLED, step.state);
+    }
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(frame(2.1)));
+    Sample(host, frame(1.09), 0, 0);
+    Sample(host, frame(2.09), 0, 0);
+    host.CheckEnd(VN_ACTION_OUTCOME_CANCELLED);
+}
+
+TEST(MusicTransitionHost, AnAbsoluteStopKeepsItsMixFrameAcrossPauseAndSeek) {
+    Host host;
+    auto& f = host.pack;
+    ScoreBuilder score(f);
+    const auto a = score.Part(.125f, 0, 3);
+    const auto b = score.Part(0, .25f, 3);
+    auto stop = f.Play(a, 800000000ull);
+    stop.opcode = ActionOpcodeV1::Stop;
+    f.steps = {f.Play(a), f.Play(b, 1000000000ull), stop};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(18));
+    VnMusicActionStatusV1 status{};
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+    const auto pause = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.Render(12));
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_SEEK, status, rate));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(frame(1.1)));
+    VnActionStepResult stopped{sizeof(stopped)};
+    ASSERT_EQ(VN_OK, Vn_QueryActionStep(host.firing, 2, &stopped));
+    EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, stopped.state) << stopped.result;
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+    ASSERT_EQ(1u, status.rootCount);
+    const auto start = host.Onset() + rate + (status.effectiveMixFrame - pause);
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(start + block));
+    Sample(host, start - 1, 0, 0);
+    Sample(host, start, 0, .25f);
+    host.Stop();
+}
+
 TEST(MusicTransitionHost, DelayedWritesAreObservedInBothActionOrdersAndAfterSeek) {
     for (int scenario = 0; scenario < 4; ++scenario) {
         SCOPED_TRACE(scenario);

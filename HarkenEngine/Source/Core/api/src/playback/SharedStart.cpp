@@ -1723,7 +1723,10 @@ PendingScheduleEntryStatus PreparePendingScheduleVariableEntry(harken::Engine& e
             if (!parent.scheduleAggregate->ordinary && !parent.scheduleAggregate->music)
                 limit = std::max(limit, HandoffPreparationLimit(engine, parent.startFrame));
         }
-        if (start >= limit) return Status::Waiting;
+        // A seek replaces all armed roots together, including one whose
+        // original onset is already admitted beyond the rolling lookahead.
+        const bool armedMusic = prepareOnly && pending.musicLeaf && start == parent.startFrame;
+        if (start >= limit && !armedMusic) return Status::Waiting;
     }
     const bool musicEntry = ordinaryEntry || (parent.scheduleAggregate != nullptr && parent.scheduleAggregate->ordinary != nullptr) ||
         HasMusicScheduleAncestor(engine, parent);

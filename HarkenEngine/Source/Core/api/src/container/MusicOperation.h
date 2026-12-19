@@ -11,7 +11,7 @@ void ActivateMusicTree(harken::EngineMusicTree& tree) noexcept;
 VnResult PrepareMusicSeek(harken::Engine& engine, harken::EngineMusicTree& old, harken::MusicSeekRoot& root,
     harken::music::SelectionHistory& history, std::uint64_t position, std::uint64_t at, bool& waiting);
 VnResult MaterializeMusicSeek(harken::Engine& engine, harken::MusicSeekRoot& root,
-    harken::EnginePlayableServiceRow& row, bool paused);
+    harken::EnginePlayableServiceRow& row, std::uint64_t at, bool paused);
 void ServiceMusicControls(harken::Engine& engine) noexcept;
 
 VnResult AppendMusicGain(harken::EngineMusicOperation& operation, std::size_t binding,

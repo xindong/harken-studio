@@ -27,6 +27,12 @@ struct MusicPlaybackKey {
 // transport. The control owner keeps it alive until all operations retire.
 class MusicTransport {
 public:
+    MusicTransport() = default;
+    // A later member may be published after the shared pause edge has
+    // already passed. Start with that mapping before the first quantum.
+    MusicTransport(std::uint64_t offset, std::uint64_t frozenAt) noexcept
+        : changed_(frozenAt), frozenAt_(frozenAt), offset_(offset) {}
+
     // A private transport can be primed before publication. Once running,
     // schedule all roots of a firing through MusicAudioQueue as one batch.
     VnResult FreezeAt(std::uint64_t mixFrame) noexcept;

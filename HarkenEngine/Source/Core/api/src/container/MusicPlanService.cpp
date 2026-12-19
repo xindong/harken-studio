@@ -513,7 +513,16 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
     auto aggregate = std::make_unique<harken::EngineScheduleAggregateState>();
     aggregate->musicTree = std::make_unique<harken::EngineMusicTreeState>();
     auto& tree = aggregate->musicTree->tree;
-    tree = std::make_shared<harken::EngineMusicTree>();
+    harken::DeferredMusicClock clock;
+    if (!session.deferredClocks.empty()) {
+        harken::ActionFiringSnapshot firing{};
+        const auto owner = context.deferredParentFiring ? context.deferredParentFiring : context.actionFiring;
+        if (engine.actionFirings.Capture(owner, &firing)) {
+            const auto found = session.deferredClocks.find(firing.root);
+            if (found != session.deferredClocks.end()) clock = found->second;
+        }
+    }
+    tree = std::make_shared<harken::EngineMusicTree>(clock);
     tree->view = scratch.packPlaybackView;
     tree->lease = scratch.packLease;
     tree->root = node;
@@ -531,6 +540,12 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
     id.emitter = context.emitter;
     id.callerSeed = context.callerSeed;
     id.firing = context.actionFiring;
+    id.mixOffset = clock.offset;
+    if (clock.generation > 1) {
+        id.transport = clock.generation;
+        request.mode = mu::StartMode::Position;
+        request.position = static_cast<mu::I64>(clock.position);
+    }
     id.root = session.nextTree++;
     id.commitSequence = context.materializationSequence ? context.materializationSequence :
         context.originalSingleIssue.Valid() ? context.originalSingleIssue.Sequence() : context.deferredChildIdentity.Sequence();
@@ -543,7 +558,15 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
     const auto& history = action->musicHistory ? *action->musicHistory : session.history;
     const auto status = mu::LocateAt(inputs.Reader(), request, history, planned);
     if (status != VN_OK) return status;
-    tree->plan = std::move(planned);
+    if (clock.frozenAt != mu::forever) {
+        tree->pausedMixFrame = clock.frozenAt;
+        tree->pauseAt = tree->transport.ToLogicalFrame(clock.frozenAt);
+        const auto paused = mu::Pause(planned, std::max(tree->pauseAt, tree->base), tree->plan);
+        if (paused != VN_OK) return paused;
+        tree->controlState = VN_MUSIC_ACTION_PAUSED;
+    } else {
+        tree->plan = std::move(planned);
+    }
     tree->nextService = tree->base;
     // Forecasts beyond the service interval own neither a voice nor a draw.
     auto& children = aggregate->children;
@@ -561,9 +584,12 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
         if (created != VN_OK) return created;
     }
     session.trees.push_back(tree);
-    if (!tree->plan.selections.empty() && !action->musicHistory)
+    // A frozen root has no physical start. Resume will reproject its
+    // choices in mix order, just like the roots frozen after publication.
+    if (!tree->plan.paused && !tree->plan.selections.empty() && !action->musicHistory)
         action->musicHistory = std::make_shared<mu::SelectionHistory>(session.history);
-    const auto reserved = action->musicHistory ? ReserveMusicHistory(tree->plan, *action->musicHistory) : VN_OK;
+    const auto reserved = !tree->plan.paused && action->musicHistory
+        ? ReserveMusicHistory(tree->plan, *action->musicHistory) : VN_OK;
     if (reserved != VN_OK) {
         session.trees.pop_back();
         return reserved;
@@ -2201,7 +2227,7 @@ VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRo
 }
 
 VnResult MaterializeMusicSeek(harken::Engine& engine, harken::MusicSeekRoot& root,
-    harken::EnginePlayableServiceRow& row, bool paused) {
+    harken::EnginePlayableServiceRow& row, U64 at, bool paused) {
     auto& tree = *root.fresh;
     auto& proposed = root.proposed;
     tree.plan = std::move(proposed.plan);
@@ -2210,9 +2236,9 @@ VnResult MaterializeMusicSeek(harken::Engine& engine, harken::MusicSeekRoot& roo
         const auto status = mu::Pause(tree.plan, tree.base, frozen);
         if (status != VN_OK) return status;
         tree.plan = std::move(frozen);
-        if (tree.transport.FreezeAt(tree.base) != VN_OK) return VN_IN_USE;
-        tree.pauseAt = tree.base;
-        tree.pausedMixFrame = tree.base;
+        if (tree.transport.FreezeAt(at) != VN_OK) return VN_IN_USE;
+        tree.pauseAt = at;
+        tree.pausedMixFrame = at;
     }
     auto& batch = root.batch;
     batch = std::make_unique<harken::EngineMusicScheduleBatch>();
@@ -2228,7 +2254,9 @@ VnResult MaterializeMusicSeek(harken::Engine& engine, harken::MusicSeekRoot& roo
         auto& child = batch->children.emplace_back();
         const auto created = MakeMusicRecord(engine, tree, planned, child, true);
         if (created != VN_OK) return created;
-        child.startOffsetFrames = tree.base - row.startFrame;
+        // Arm as soon as the parent permits. The music clock gates the
+        // first sample even when a pause moved it outside this window.
+        child.startOffsetFrames = std::max(at, row.startFrame) - row.startFrame;
         child.musicLeaf->proof = item->proof;
         child.musicLeaf->media = std::move(item->reservation);
     }
