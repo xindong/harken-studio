@@ -515,10 +515,12 @@ bool ActionDeferredRecordTable::RetryFixedPlayPair(
         entry->retryReservation = reservation;
         row->retryReservation = reservation;
     }
-    // A control sibling can forbid reordering without giving this Sound any
-    // more time to get ready. Only the exact unreserved Play can time out here.
+    // Control siblings can forbid reordering without extending the deadline.
+    // A mixed group has independent media readiness, even if its leader is
+    // a Track or Container. Its scheduling dependencies stay unchanged.
     const bool opening = waitingForOpen && !reserveForRetryOwner &&
-        row->record.step.target.kind == ActionTargetKindV1::Sound &&
+        (row->record.step.target.kind == ActionTargetKindV1::Sound ||
+         (row->record.playInputs && row->record.playInputs->prebuffer)) &&
         entry->intent.soundTiming == DeferredSoundTiming::Fixed;
     pool->HoldForRetry(*entry, notBeforeQuantum, opening);
     row->state = ActionDeferredRecordState::Held;

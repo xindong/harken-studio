@@ -1,4 +1,5 @@
 #include "ActionAdmissionPlan.h"
+#include "harken/media/DeferredStreamBatch.h"
 
 #include <harken/Harken.h>
 #if HARKEN_ENGINE_DEV
@@ -2409,12 +2410,21 @@ bool ReserveImmediateActionFirings(void* opaque,
 
 static VnResult CaptureDeferredPlayInputs(ImmediateActionPlan& plan, std::uint32_t leader,
                                         harken::ActionDeferredRecord& record) noexcept try {
-    if (record.step.opcode != harken::ActionOpcodeV1::Play ||
-        (plan.variableWriteCount == 0 && plan.stopCount == 0)) return VN_OK;
+    if (record.step.opcode != harken::ActionOpcodeV1::Play) return VN_OK;
     auto& engine = *plan.engine;
     const auto& steps = engine.actionStepPlanScratch;
-    if (steps[leader].deferredFrame != 0) return VN_OK;
     std::shared_ptr<harken::DeferredPlayInputs> inputs;
+    if (record.soundGroup &&
+        std::any_of(record.soundGroup->begin(), record.soundGroup->end(), [](const auto& member) {
+            return member.step.target.kind != harken::ActionTargetKindV1::Sound;
+        })) {
+        inputs = std::make_shared<harken::DeferredPlayInputs>();
+        inputs->prebuffer = std::make_shared<harken::DeferredStreamBatch>(engine.streams);
+    }
+    if (steps[leader].deferredFrame != 0 || (plan.variableWriteCount == 0 && plan.stopCount == 0)) {
+        record.playInputs = std::move(inputs);
+        return VN_OK;
+    }
     for (std::uint32_t index = leader; index < plan.stepCount; ++index) {
         const auto& play = steps[index];
         if (index != leader && (!record.soundGroup ||

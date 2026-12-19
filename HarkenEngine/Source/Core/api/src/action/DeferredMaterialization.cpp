@@ -29,6 +29,7 @@
 #include "harken/core/PackComposition.h"
 #include "harken/core/PlayablePropertyCut.h"
 #include "harken/media/PackLogicImage.h"
+#include "harken/media/DeferredStreamBatch.h"
 
 #include <algorithm>
 #include <bit>
@@ -359,7 +360,9 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         const std::uint64_t next = stamp == UINT64_MAX
                                        ? UINT64_MAX
                                        : stamp + 1u;
-        const bool waitingForOpen = detail::ActionTimelineWorker::WaitingForOpen(recordToken);
+        const bool waitingForOpen = detail::ActionTimelineWorker::WaitingForOpen(recordToken) ||
+            (record.intendedBoundaryFrame && record.playInputs && record.playInputs->prebuffer &&
+             record.playInputs->prebuffer->Waiting());
         const bool retried =
             record.step.opcode == ActionOpcodeV1::Play &&
                     record.intendedBoundaryFrame != 0
@@ -536,7 +539,28 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             }
         }
     }
-    const bool reserved = ReserveImmediateActionPlays(&plan, plan.playCount + plan.stopCount);
+    auto* prebuffer = record.playInputs ? record.playInputs->prebuffer.get() : nullptr;
+    if (prebuffer && prebuffer->Waiting()) {
+        const auto ready = prebuffer->Readiness();
+        if (ready == VN_BACKPRESSURE) return retry();
+        if (ready != VN_OK) {
+            failPlay(ready, ActionDeferredTerminalReason(ready));
+            return finalize();
+        }
+    }
+    const bool reserved = [&]() noexcept {
+        DeferredStreamBatch::Scope scope(prebuffer);
+        if (!ReserveImmediateActionPlays(&plan, plan.playCount + plan.stopCount)) return false;
+        if (!prebuffer) return true;
+        const auto ready = prebuffer->Readiness();
+        if (ready != VN_OK) {
+            ReleaseImmediateActionPlays(&plan, plan.playCount + plan.stopCount);
+            plan.result = ready;
+            return false;
+        }
+        prebuffer->TransferToVoices();
+        return true;
+    }();
     auto* container = plan.deferredContainerOwnerRequested
         ? FindImmediateActionPlay(plan, 0) : nullptr;
     const bool ownsContainer = container && container->storage.deferredContainerOwner.active;

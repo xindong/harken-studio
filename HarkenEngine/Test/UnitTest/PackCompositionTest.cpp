@@ -8898,7 +8898,7 @@ std::vector<std::uint8_t> BuildImmediateRandomQueuePlayPack(
 
 enum class VariableActionOrder {
     Play, SetPlay, PlaySet, StopPlay, PlayStop, DirectStopPlay, DirectPlayStop, PlayStopPlay,
-    DirectPlayStopPlay, DirectPlaySet
+    DirectPlayStopPlay, AcrossTrack, TrackFirst, AcrossVariable, VariableFirst, TrackTwice, DirectPlaySet
 };
 
 std::vector<std::uint8_t> ImmediateVariableControlDiscretePlayPartitionPayload(
@@ -9079,6 +9079,14 @@ std::vector<std::uint8_t> ImmediateVariableControlDiscretePlayPartitionPayload(
             control.target = {ActionTargetKindV1::Variable, 0, variable.variableId, 0};
             control.valueBits = std::bit_cast<std::uint32_t>(1.0f);
             control.scope = ActionScopeV1::Global;
+        } else if (order == Order::AcrossTrack || order == Order::TrackFirst || order == Order::TrackTwice ||
+                   order == Order::AcrossVariable || order == Order::VariableFirst) {
+            if (order == Order::AcrossTrack || order == Order::TrackFirst || order == Order::TrackTwice) {
+                for (auto& member : ordered) member.target = {ActionTargetKindV1::Track, 0, trackProperties[0].stableId,
+                    trackProperties[0].programSemanticFingerprint};
+            }
+            if (order != Order::TrackTwice)
+                ordered[order == Order::AcrossTrack || order == Order::AcrossVariable ? 0 : 1].target = soundTarget(secondSound);
         } else {
             if (order == Order::DirectStopPlay || order == Order::DirectPlayStop || order == Order::DirectPlayStopPlay)
                 for (auto& member : ordered) member.target = soundTarget(firstSound);
@@ -18566,10 +18574,17 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
     using Order = VariableActionOrder;
     enum class Shape { Random, Nested, Track, Queue, Variable, VariableTrack, NestedVariable, QueueTrack,
                        RandomTwice, SoundFirst, SoundLast, Segment };
-    const auto run = [](Shape shape, int holdBlocks, Order order = Order::Play, std::int64_t delayNs = 0) {
+    enum class Finish { Normal, Cancel, Fault };
+    const auto run = [](Shape shape, int holdBlocks, Order order = Order::Play,
+                        std::int64_t delayNs = 0, Finish finish = Finish::Normal) {
+        SCOPED_TRACE(static_cast<int>(order));
+        SCOPED_TRACE(delayNs);
+        SCOPED_TRACE(static_cast<int>(finish));
         const bool expired = delayNs > 0 && holdBlocks > 0;
         const bool stopped = order == Order::PlayStop || order == Order::DirectPlayStop;
-        const bool paired = shape == Shape::RandomTwice ||
+        const bool distinct = order == Order::AcrossTrack || order == Order::TrackFirst ||
+            order == Order::AcrossVariable || order == Order::VariableFirst;
+        const bool paired = distinct || order == Order::TrackTwice || shape == Shape::RandomTwice ||
             shape == Shape::SoundFirst || shape == Shape::SoundLast;
         constexpr auto action = harkentest::ObjectId(3003);
         constexpr auto root = harkentest::ObjectId(4510);
@@ -18639,6 +18654,7 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
             struct Reader { Source* owner; bool gated; };
             Reader gated{this, true}, ready{this, false};
             std::uint64_t heldId{};
+            bool fault{};
             std::vector<std::uint8_t> bytes;
             std::thread::id caller = std::this_thread::get_id();
             std::atomic<bool> callerRead{};
@@ -18653,8 +18669,10 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
         source.payloadStart = LoadLE64(source.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
         source.holdPayload.store(holdBlocks > 0);
         source.heldId = sound.low;
+        source.fault = finish == Finish::Fault;
         auto config = MakeNullConfig(8, 256, 48000);
         config.scheduleLeadBlocks = 4;
+        config.maxStreams = paired ? 2u : 8u;
         config.deviceMode = VN_DEVICE_HOST;
         config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
         EngineSession session(config);
@@ -18676,6 +18694,7 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
                 const auto& reader = *static_cast<Source::Reader*>(data);
                 auto& file = *reader.owner;
                 if (std::this_thread::get_id() == file.caller) file.callerRead.store(true);
+                if (reader.gated && offset >= file.payloadStart && file.fault) return VN_BYTE_READ_IO_ERROR;
                 if (reader.gated && offset >= file.payloadStart && file.holdPayload.load()) {
                     file.payloadEntered.store(true);
                     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -18705,6 +18724,10 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
         float firstValue{}, peak{};
         const auto start = std::chrono::steady_clock::now();
         for (int block = 0; block < holdBlocks + 60; ++block) {
+            if (finish == Finish::Cancel && block == holdBlocks / 2) {
+                EXPECT_TRUE(source.payloadEntered.load());
+                ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+            }
             if (block == holdBlocks && holdBlocks > 0) {
                 EXPECT_TRUE(source.payloadEntered.load());
                 EXPECT_EQ(0u, audible);
@@ -18729,14 +18752,17 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
         VnActionStepResult second{};
         second.structSize = sizeof(second);
         if (order != Order::Play || paired) EXPECT_EQ(VN_OK, Vn_QueryActionStep(firing, 1, &second));
-        if (expired) {
+        if (expired || finish != Finish::Normal) {
             VnActionFiringInfo state{};
             state.structSize = sizeof(state);
             ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &state));
-            EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED_WITH_STEP_FAILURE, state.outcome);
-            EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, state.terminalReason);
-            EXPECT_EQ(VN_ACTION_STEP_FAILED, result.state);
-            EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, second.state);
+            const bool cancel = finish == Finish::Cancel;
+            EXPECT_EQ(cancel ? VN_ACTION_OUTCOME_CANCELLED : order == Order::DirectPlaySet
+                ? VN_ACTION_OUTCOME_SUCCEEDED_WITH_STEP_FAILURE : VN_ACTION_OUTCOME_FAILED, state.outcome);
+            if (expired) EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, state.terminalReason);
+            EXPECT_EQ(cancel ? VN_ACTION_STEP_CANCELLED : VN_ACTION_STEP_FAILED, result.state);
+            EXPECT_EQ(order == Order::DirectPlaySet ? VN_ACTION_STEP_SUCCEEDED : result.state, second.state);
+            EXPECT_EQ(0u, state.livePlayableCount);
             EXPECT_EQ(0u, audible);
         } else if (shape == Shape::QueueTrack) {
             // This simultaneous streaming Queue child is unsupported. A cold
@@ -18767,12 +18793,32 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
                 EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, replay.state);
             }
         }
-        if (shape != Shape::QueueTrack)
+        if (shape != Shape::QueueTrack && !distinct)
             EXPECT_EQ(order == Order::SetPlay ? other.low : sound.low, source.firstOpened.load());
         EXPECT_FALSE(source.callerRead.load());
+        {
+            // Accessing the internal engine takes the timeline away from
+            // its worker. Inspect it only after all public playback checks.
+            auto& engine = *session.Engine();
+            EXPECT_EQ(config.maxStreams, engine.streams.FreeSlotCount());
+            EXPECT_EQ(0u, engine.actionDeferredRecords.LiveCount());
+            if (shape == Shape::RandomTwice || shape == Shape::SoundFirst || shape == Shape::SoundLast) {
+                SelectionMemoryKeyV1 key{};
+                key.world = engine.packComposition.CompositeGeneration();
+                key.containerStableId = root;
+                key.programSemanticFingerprint = MakeContainerProperty(root, 1).programSemanticFingerprint;
+                key.memoryScope = MemoryScopeV1::Global;
+                key.emitterSlot = UINT32_MAX;
+                const auto snapshot = engine.selectionMemory.Snapshot(key);
+                EXPECT_TRUE(snapshot.found);
+                EXPECT_EQ(shape == Shape::RandomTwice ? 2u : 1u, snapshot.selectionOrdinal);
+                EXPECT_EQ(0u, snapshot.pendingCount);
+            }
+        }
+        EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
         ASSERT_EQ(VN_OK, Vn_Term());
         session.Release();
-        EXPECT_EQ(queue ? 2u : 1u, source.opened.load());
+        EXPECT_EQ(queue || distinct ? 2u : 1u, source.opened.load());
         EXPECT_EQ(source.opened.load(), source.released.load());
     };
     for (auto shape : {Shape::Random, Shape::Nested, Shape::Track, Shape::Segment, Shape::Queue, Shape::Variable,
@@ -18781,9 +18827,11 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
         run(shape, shape == Shape::QueueTrack ? 0 : 32);
     }
     for (auto order : {Order::SetPlay, Order::PlaySet, Order::StopPlay, Order::PlayStop,
-                       Order::DirectStopPlay, Order::DirectPlayStop, Order::PlayStopPlay, Order::DirectPlayStopPlay}) {
+                       Order::DirectStopPlay, Order::DirectPlayStop, Order::PlayStopPlay, Order::DirectPlayStopPlay,
+                       Order::AcrossTrack, Order::TrackFirst, Order::AcrossVariable, Order::VariableFirst, Order::TrackTwice}) {
         SCOPED_TRACE(static_cast<int>(order));
-        run(Shape::Variable, 0, order);
+        const bool track = order == Order::AcrossTrack || order == Order::TrackFirst || order == Order::TrackTwice;
+        run(track ? Shape::VariableTrack : Shape::Variable, order >= Order::AcrossTrack ? 32 : 0, order);
     }
     for (auto shape : {Shape::RandomTwice, Shape::SoundFirst, Shape::SoundLast}) {
         SCOPED_TRACE(static_cast<int>(shape));
@@ -18791,6 +18839,16 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
     }
     run(Shape::Variable, 32, Order::DirectPlaySet, 50'000'000);
     run(Shape::Variable, 0, Order::DirectPlaySet, 50'000'000);
+    for (auto order : {Order::AcrossTrack, Order::TrackFirst, Order::AcrossVariable, Order::VariableFirst}) {
+        const auto shape = order == Order::AcrossTrack || order == Order::TrackFirst
+            ? Shape::VariableTrack : Shape::Variable;
+        run(shape, 32, order, 100'000'000);
+        run(shape, 0, order, 100'000'000);
+    }
+    run(Shape::Variable, 32, Order::VariableFirst, 0, Finish::Cancel);
+    run(Shape::VariableTrack, 32, Order::AcrossTrack, 0, Finish::Cancel);
+    run(Shape::Variable, 0, Order::AcrossVariable, 0, Finish::Fault);
+    run(Shape::VariableTrack, 0, Order::TrackFirst, 0, Finish::Fault);
 }
 
 std::vector<std::uint8_t> ImmediateSharedLeafFromContentRootPartitionPayload(

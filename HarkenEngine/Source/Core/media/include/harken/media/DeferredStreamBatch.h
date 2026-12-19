@@ -1,0 +1,118 @@
+#ifndef HARKEN_MEDIA_DEFERRED_STREAM_BATCH_H
+#define HARKEN_MEDIA_DEFERRED_STREAM_BATCH_H
+
+#include "harken/core/LogicAllocCheckpoint.h"
+#include "harken/media/StreamManager.h"
+
+#include <algorithm>
+#include <new>
+#include <vector>
+
+namespace harken {
+
+// A mixed Play group can include independent publication paths (for example,
+// a plain Sound and a variable-control frontier). During private reservation
+// each selected leaf borrows a silent ring from this record. A retry returns
+// the voices and their private reservations, without discarding the reads.
+// No ring is handed to a published voice until all selected leaves are ready.
+class DeferredStreamBatch {
+    using Request = StreamManager::ReplacementRequest;
+    using Stream = StreamManager::PreparedStream;
+    struct Entry {
+        Request request;
+        Stream stream;
+    };
+
+    StreamManager& streams_;
+    std::vector<Entry> entries_;
+    std::size_t cursor_ = 0;
+    bool waiting_ = false;
+    inline static thread_local DeferredStreamBatch* active_ = nullptr;
+
+    static bool Matches(const Request& a, const Request& b) noexcept {
+        return a.fileIndex == b.fileIndex && a.sourceGeneration == b.sourceGeneration &&
+            a.contentRevision == b.contentRevision && a.targetFrame == b.targetFrame &&
+            a.loopStartFrame == b.loopStartFrame && a.loopEndFrame == b.loopEndFrame &&
+            a.loopCount == b.loopCount && a.prebufferTargetFrames == b.prebufferTargetFrames;
+    }
+
+    void RetireFrom(std::size_t first) noexcept {
+        while (entries_.size() > first) {
+            const auto& stream = entries_.back().stream;
+            (void)streams_.RetirePreparedSlot(stream.ring, stream.ringToken);
+            entries_.pop_back();
+        }
+    }
+
+public:
+    explicit DeferredStreamBatch(StreamManager& streams) noexcept : streams_(streams) {}
+    DeferredStreamBatch(const DeferredStreamBatch&) = delete;
+    DeferredStreamBatch& operator=(const DeferredStreamBatch&) = delete;
+    ~DeferredStreamBatch() { RetireFrom(0); }
+
+    // A reservation is synchronous and confined to the logic thread.
+    // Restrict loans to the matching manager and private rollback only.
+    struct Scope {
+        explicit Scope(DeferredStreamBatch* batch) noexcept : previous(active_) {
+            active_ = batch;
+            if (batch) batch->cursor_ = 0;
+        }
+        Scope(const Scope&) = delete;
+        Scope& operator=(const Scope&) = delete;
+        ~Scope() { active_ = previous; }
+        DeferredStreamBatch* previous;
+    };
+
+    static DeferredStreamBatch* Current(const StreamManager& streams) noexcept {
+        return active_ && &active_->streams_ == &streams ? active_ : nullptr;
+    }
+
+    static bool Borrowed(const StreamRing* ring) noexcept {
+        return active_ && std::any_of(active_->entries_.begin(), active_->entries_.end(),
+            [&](const auto& entry) {
+                return entry.stream.ring == ring &&
+                    ring->generation.load(std::memory_order_acquire) == (entry.stream.ringToken >> 32);
+            });
+    }
+
+    VnResult Borrow(const Request& request, Stream* result) noexcept try {
+        if (cursor_ < entries_.size() && !Matches(entries_[cursor_].request, request))
+            RetireFrom(cursor_);
+        if (cursor_ == entries_.size()) {
+            if (streams_.FreeSlotCount() <= request.pendingSlotReservations) return VN_NO_STREAM;
+            entries_.push_back({request, {}});
+            StreamManager::PreparedToken token{};
+            auto status = streams_.BeginReplacement(request, &token);
+            if (status == VN_OK) {
+                status = streams_.TransferReplacement(token, &entries_.back().stream);
+                if (status != VN_OK) (void)streams_.CancelReplacement(token);
+            }
+            if (status != VN_OK) {
+                entries_.pop_back();
+                return status;
+            }
+        }
+        *result = entries_[cursor_++].stream;
+        return VN_OK;
+    } catch (const std::bad_alloc&) {
+        detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::StreamStorage);
+        return VN_OUT_OF_MEMORY;
+    }
+
+    bool Waiting() const noexcept { return waiting_; }
+
+    VnResult Readiness() noexcept {
+        RetireFrom(cursor_);
+        waiting_ = false;
+        for (const auto& entry : entries_) {
+            const auto state = streams_.PromoteTransferredStream(entry.stream);
+            if (state == StreamManager::PreparationState::Preparing) waiting_ = true;
+            else if (state != StreamManager::PreparationState::Ready) return VN_DEVICE_ERROR;
+        }
+        return waiting_ ? VN_BACKPRESSURE : VN_OK;
+    }
+
+    void TransferToVoices() noexcept { entries_.clear(); }
+};
+} // namespace harken
+#endif

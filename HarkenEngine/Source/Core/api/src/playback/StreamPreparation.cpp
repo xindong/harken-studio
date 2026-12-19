@@ -1,5 +1,6 @@
 #include "../schedule/TimelineWorker.h"
 #include "StreamPreparation.h"
+#include "harken/media/DeferredStreamBatch.h"
 
 namespace harken::detail {
 VnResult ActionTimelineWorker::ResolveStream(const PackPartitionLease& lease, const std::shared_ptr<const PackMediaRange>& range,
@@ -52,6 +53,14 @@ VnResult ActionTimelineWorker::ResolveStream(const PackPartitionLease& lease, co
 
 bool ActionTimelineWorker::OpenCompleted(ActionDeferredRecordToken record) const noexcept {
     bool found = false;
+    ActionDeferredRecord held{};
+    if (record.Valid() && engine_.actionDeferredRecords.Capture(record, &held) &&
+        held.playInputs && held.playInputs->prebuffer && held.playInputs->prebuffer->Waiting()) {
+        // A completed header does not guarantee that every selected leaf has
+        // enough decoded samples for this boundary. Faults settle on claim.
+        if (held.playInputs->prebuffer->Readiness() == VN_BACKPRESSURE) return false;
+        found = true;
+    }
     for (const auto& entry : opens_) {
         if (entry.record.slot != record.slot || entry.record.generation != record.generation) continue;
         if (!entry.job->complete.load(std::memory_order_acquire) || entry.job->result == VN_BACKPRESSURE)

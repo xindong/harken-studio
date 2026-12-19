@@ -1,4 +1,5 @@
 #include "harken/render/VoicePool.h"
+#include "harken/media/DeferredStreamBatch.h"
 #include "harken/render/SignalRenderPlan.h"
 #include "harken/render/BusTree.h"
 #include "harken/render/OriginalSourceSubmission.h"
@@ -2823,7 +2824,7 @@ bool VoicePool::CancelPreparedVoice(VnVoiceHandle handle) noexcept {
         slot->render.pcm.useCount->fetch_sub(1, std::memory_order_release);
     }
     if (slot->render.streamRing != nullptr) {
-        slot->render.streamRing->Retire();
+        if (!DeferredStreamBatch::Borrowed(slot->render.streamRing)) slot->render.streamRing->Retire();
         slot->render.streamRing = nullptr;
     }
     slot->streamRingToken.store(0, std::memory_order_release);
@@ -2867,7 +2868,7 @@ bool VoicePool::CancelOriginalPreparedVoice(const OriginalVoiceOwner& owner) noe
         slot->render.pcm.useCount->fetch_sub(1, std::memory_order_release);
     }
     if (slot->render.streamRing != nullptr) {
-        slot->render.streamRing->Retire();
+        if (!DeferredStreamBatch::Borrowed(slot->render.streamRing)) slot->render.streamRing->Retire();
         slot->render.streamRing = nullptr;
     }
     slot->streamRingToken.store(0, std::memory_order_release);

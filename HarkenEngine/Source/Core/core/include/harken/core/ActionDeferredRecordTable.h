@@ -23,8 +23,8 @@ struct DeferredSoundMember {
 };
 using DeferredSoundGroup = std::vector<DeferredSoundMember>;
 
-// Only cold Plays with ordered controls need this snapshot. Keep the input
-// values and Stop observers tied to the original accepted execution order.
+// Optional state shared by a delayed Play and its selected siblings. Inputs
+// and Stop observers stay tied to the original accepted execution order.
 struct DeferredPlayInputs {
     struct Variable {
         std::uint32_t playOrdinal = 0;
@@ -41,6 +41,7 @@ struct DeferredPlayInputs {
     };
     std::vector<Variable> variables;
     std::vector<Stop> stops;
+    std::shared_ptr<class DeferredStreamBatch> prebuffer;
 };
 
 struct ActionDeferredRecord {

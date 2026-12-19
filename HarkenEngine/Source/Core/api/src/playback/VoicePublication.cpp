@@ -1,4 +1,5 @@
 #include "VoicePublication.h"
+#include "harken/media/DeferredStreamBatch.h"
 
 #include <harken/Harken.h>
 #if HARKEN_ENGINE_DEV
@@ -343,7 +344,7 @@ VnResult PreflightTimelineVoiceStart(
         !engine.timelineArms.CanAcquire()) {
         return VN_NO_VOICE;
     }
-    if (install.streamed &&
+    if (install.streamed && !harken::DeferredStreamBatch::Current(engine.streams) &&
         engine.streams.FreeSlotCount() <= engine.pendingStreamReservations) {
         return VN_NO_STREAM;
     }
@@ -790,11 +791,16 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         request.pendingSlotReservations = engine.pendingStreamReservations;
         harken::StreamManager::PreparedToken token;
         harken::StreamManager::PreparedStream owned;
-        play = engine.streams.FreeSlotCount() <= engine.pendingStreamReservations
-            ? VN_NO_STREAM : engine.streams.BeginReplacement(request, &token);
-        if (play == VN_OK) {
-            play = engine.streams.TransferReplacement(token, &owned);
-            if (play != VN_OK) (void)engine.streams.CancelReplacement(token);
+        auto* batch = prepareOnly ? harken::DeferredStreamBatch::Current(engine.streams) : nullptr;
+        if (batch) {
+            play = batch->Borrow(request, &owned);
+        } else {
+            play = engine.streams.FreeSlotCount() <= engine.pendingStreamReservations
+                ? VN_NO_STREAM : engine.streams.BeginReplacement(request, &token);
+            if (play == VN_OK) {
+                play = engine.streams.TransferReplacement(token, &owned);
+                if (play != VN_OK) (void)engine.streams.CancelReplacement(token);
+            }
         }
         if (play == VN_OK) {
             streamSlot = owned.slot;
@@ -810,7 +816,7 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
                 ~std::uint32_t{0}, 0, nullptr, install.outputBusVolumeDb, true,
                 install.spatializationMix, install.sourcePhase, prepareOwnedWeights, prepareTimelineCurves);
             if (play != VN_OK) {
-                (void)engine.streams.RetirePreparedSlot(owned.ring, owned.ringToken);
+                if (!batch) (void)engine.streams.RetirePreparedSlot(owned.ring, owned.ringToken);
             } else if (!engine.voices.BindStreamRingToken(render, owned.ring, owned.ringToken)) {
                 // PlayStream transferred retirement responsibility to the voice.
                 play = VN_DEVICE_ERROR;
