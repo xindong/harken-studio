@@ -956,8 +956,7 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
     std::unordered_set<InstanceId> changed;
     if (choices) {
         for (const auto& ticket : plan.selections) {
-            const auto found = Find(plan, ticket.instance);
-            if (found != plan.instances.end() && found->actualStart == forever && ticket.start < service.through)
+            if (ticket.start < service.through && StaleChoice(plan, history, ticket))
                 changed.insert(ticket.instance);
         }
     }

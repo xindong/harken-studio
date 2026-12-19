@@ -1488,4 +1488,71 @@ TEST(MusicPlan, LongCurveUsesTheSameKnotsForBlendAndTransition) {
     EXPECT_NEAR(.75f, EvaluateGain(plan.leaves.front(), At(.5)), .00001f);
 }
 
+TEST(MusicSelection, ResetWhilePlayingRetainsTheSoundButRebuildsFutureRandomChoices) {
+    for (const auto discipline : {harken::RandomDisciplineV1::Draw, harken::RandomDisciplineV1::Rotation}) {
+        Score s;
+        const auto root = s.Group(Mode::Queue, {s.Sound(1), s.Sound(1), s.Sound(1)});
+        auto& config = s.containers.front();
+        config.order = Order::Random;
+        config.discipline = discipline;
+        config.avoidLastN = 1;
+        SelectionHistory h;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 3), h, p));
+        ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+        StartedThrough(p, 1, h);
+        ASSERT_EQ(2u, h.pending.size());
+        const auto first = p.leaves[0].need.leaf;
+        const auto old = p.selections[1];
+        ASSERT_EQ(VN_OK, ResetSelection(h.committed.at(0).key, h));
+        ASSERT_TRUE(SelectionNeedsRefresh(p, h));
+        ASSERT_EQ(VN_OK, RefreshSelections(s.Read(), p, {At(.25), At(3)}, h, p));
+        EXPECT_FALSE(SelectionNeedsRefresh(p, h));
+        ASSERT_EQ(3u, p.leaves.size());
+        EXPECT_EQ(first, p.leaves[0].need.leaf);
+        EXPECT_EQ(first.sound, p.leaves[1].need.leaf.sound);
+        EXPECT_NE(first.sound, p.leaves[2].need.leaf.sound);
+        ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+        ASSERT_EQ(2u, h.pending.size());
+        EXPECT_NE(old.attempt, h.pending[0].attempt);
+        StartedThrough(p, At(3), h);
+        EXPECT_EQ(2u, h.committed[0].draws);
+        EXPECT_TRUE(h.pending.empty());
+    }
+}
+
+TEST(MusicSelection, WithdrawnMatchTargetDoesNotSpendASequenceChoice) {
+    Score s;
+    auto single = s.Group(Mode::Single, {s.Sound(1), s.Sound(1)});
+    auto root = s.Group(Mode::Match, {s.Part(8), single}, {Switch(ExitAt::NextMeasure)});
+    TreePlan p;
+    SelectionHistory h;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 3), h, p));
+    StartedThrough(p, 1, h);
+    auto change = [&](float value, double when) {
+        s.values[0] = value;
+        Motive motive;
+        motive.service = {At(when), At(3)};
+        motive.received = motive.due = At(when);
+        ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, motive, h, p));
+    };
+    change(1, .5);
+    ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+    ASSERT_EQ(1u, h.pending.size());
+    const auto first = h.pending[0];
+    change(0, 1);
+    AbandonSelections(first.attempt, h);
+    EXPECT_TRUE(h.pending.empty());
+    EXPECT_TRUE(h.committed.empty());
+    change(1, 1.5);
+    ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+    ASSERT_EQ(1u, h.pending.size());
+    EXPECT_EQ(first.row, h.pending[0].row);
+    EXPECT_NE(first.attempt, h.pending[0].attempt);
+    StartedThrough(p, At(2.5), h);
+    StartedThrough(p, At(2.5), h);
+    ASSERT_EQ(1u, h.committed.size());
+    EXPECT_EQ(1u, h.committed[0].draws);
+}
+
 } // namespace

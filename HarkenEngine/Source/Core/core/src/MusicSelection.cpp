@@ -220,38 +220,38 @@ void Record(const Container& config, U32 row, SelectionState& state) {
 
 } // namespace detail
 
-bool SelectionNeedsRefresh(const TreePlan& plan, const SelectionHistory& history) noexcept {
-    for (const auto& t : plan.selections) {
-        if (t.start >= plan.origin.service.through) continue;
-        const auto instance = std::find_if(plan.instances.begin(), plan.instances.end(), [&](const auto& i) {
-            return i.id == t.instance && i.attempt == t.attempt;
-        });
-        if (instance == plan.instances.end()) return true;
-        if (instance->actualStart != forever) continue;
-        const auto& key = t.proposed.key;
-        const SelectionTicket* previous = nullptr;
-        bool reserved = false;
-        auto check = [&](const auto& candidate) {
-            if (candidate.proposed.key == key && detail::Earlier(candidate, t) &&
-                (!previous || detail::Earlier(*previous, candidate))) previous = &candidate;
-        };
-        for (const auto& other : history.pending) {
-            if (SameTicket(other, t)) {
-                if (other.revision != t.revision || other.row != t.row || other.proposed.key != key ||
-                    other.start != t.start || other.expectedVersion != t.expectedVersion) return true;
-                reserved = true;
-            }
-            check(other);
-        }
-        if (reserved) continue;
-        if (detail::RevisionFor(history, key) != t.revision) return true;
-        const auto committed = StateFor(history.committed, key);
-        auto version = committed == history.committed.end() ? 0 : committed->version;
-        for (const auto& other : plan.selections) if (other.proposed.version > version) check(other);
-        if (previous) version = previous->proposed.version;
-        if (t.expectedVersion != version) return true;
+bool detail::StaleChoice(const TreePlan& plan, const SelectionHistory& history,
+                         const SelectionTicket& t) noexcept {
+    const auto instance = std::lower_bound(plan.instances.begin(), plan.instances.end(), t.instance,
+        [](const auto& i, InstanceId id) { return i.id < id; });
+    if (instance == plan.instances.end() || instance->id != t.instance || instance->attempt != t.attempt)
+        return true;
+    if (instance->actualStart != forever) return false;
+    const auto& key = t.proposed.key;
+    const SelectionTicket* previous = nullptr;
+    auto check = [&](const auto& candidate) {
+        if (candidate.proposed.key == key && Earlier(candidate, t) &&
+            (!previous || Earlier(*previous, candidate))) previous = &candidate;
+    };
+    for (const auto& other : history.pending) {
+        if (SameTicket(other, t))
+            return other.revision != t.revision || other.row != t.row || other.proposed.key != key ||
+                   other.start != t.start || other.expectedVersion != t.expectedVersion;
+        check(other);
     }
-    return false;
+    if (RevisionFor(history, key) != t.revision) return true;
+    const auto committed = StateFor(history.committed, key);
+    auto version = committed == history.committed.end() ? 0 : committed->version;
+    for (const auto& other : plan.selections)
+        if (other.proposed.version > version && other.revision == t.revision) check(other);
+    if (previous) version = previous->proposed.version;
+    return t.expectedVersion != version;
+}
+
+bool SelectionNeedsRefresh(const TreePlan& plan, const SelectionHistory& history) noexcept {
+    return std::any_of(plan.selections.begin(), plan.selections.end(), [&](const auto& t) {
+        return t.start < plan.origin.service.through && detail::StaleChoice(plan, history, t);
+    });
 }
 
 VnResult ReserveSelections(const TreePlan& plan, SelectionHistory& history) noexcept try {

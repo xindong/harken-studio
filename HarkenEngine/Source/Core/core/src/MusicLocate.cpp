@@ -653,16 +653,26 @@ VnResult PlaceJoin(const ReadContext& read, TreePlan& p, const Transition& join,
     return VN_OK;
 }
 
+SelectionState ProjectPlan(const TreePlan& p, const ResolvedNode& node, const SelectionHistory& history,
+                           const SelectionTicket& t) {
+    auto state = Project(p.origin.identity, node, history, t);
+    for (const auto& prior : p.selections) {
+        if (prior.proposed.key != state.key || !Earlier(prior, t) || prior.expectedVersion != state.version)
+            continue;
+        const auto instance = Find(p, prior.instance);
+        if (instance != p.instances.end() && instance->actualStart == forever &&
+            prior.revision == RevisionFor(history, state.key))
+            state = prior.proposed;
+    }
+    return state;
+}
+
 VnResult AddTicket(const ReadContext&, const SelectionHistory& history, const Draft& d,
                    const Placement& placed, const ResolvedNode& node, TreePlan& p) {
     if (!d.proposal || !Config(node)) return VN_OK;
     auto t = Ticket(p.origin.identity, placed.window.first, placed.id);
     t.attempt = placed.attempt;
-    auto state = Project(p.origin.identity, node, history, t);
-    for (const auto& prior : p.selections) {
-        if (prior.proposed.key == state.key && Earlier(prior, t) && prior.expectedVersion == state.version)
-            state = prior.proposed;
-    }
+    auto state = ProjectPlan(p, node, history, t);
     t.expectedVersion = state.version;
     t.revision = RevisionFor(history, state.key);
     t.row = d.row;
@@ -977,6 +987,12 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     w.previous = 1;
     w.next = resume.next;
     w.queue = std::move(resume.cursor);
+    // The cursor owns the repeat and list position. Selection memory is
+    // shared; a reset or a different root can change it between seams.
+    if (config->order == Order::Random || config->resumeFromLast) {
+        const auto at = Ticket(plan.origin.identity, Nonnegative(w.next.frame), plan.nextInstance);
+        w.queue->lottery = ProjectPlan(plan, current.node, history, at);
+    }
     w.order.resize(config->rows.count);
     std::iota(w.order.begin(), w.order.end(), 0u);
     const auto rows = current.node.program->Rows(*config);

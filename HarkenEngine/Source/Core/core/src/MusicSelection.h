@@ -14,6 +14,7 @@ VnResult Pick(const Identity&, const ResolvedNode&, RowsView<MusicPathStep>,
 void Record(const Container&, U32 row, SelectionState&);
 bool Earlier(const SelectionTicket&, const SelectionTicket&) noexcept;
 U64 RevisionFor(const SelectionHistory&, const SelectionKey&) noexcept;
+bool StaleChoice(const TreePlan&, const SelectionHistory&, const SelectionTicket&) noexcept;
 
 } // namespace harken::music::detail
 #endif
