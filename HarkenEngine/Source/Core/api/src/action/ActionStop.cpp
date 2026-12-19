@@ -816,7 +816,7 @@ bool CaptureDeferredActionStopRoots(
     const std::uint32_t captureStart = plan.deferredPreparedCount;
     // Reserve one observer for each earlier cold Play. The owning Play
     // record already pins the original definition, including grouped roots.
-    if (planned.deferred && planned.deferredPlayCaptures) {
+    if (planned.deferredPlayCaptures && !ActionStopTimingIsLocal(authored)) {
         for (std::uint32_t i = 0; i < plannedStepIndex; ++i) {
             const auto& play = engine.actionStepPlanScratch[i];
             if (play.followingStopIndex != plannedStepIndex) continue;

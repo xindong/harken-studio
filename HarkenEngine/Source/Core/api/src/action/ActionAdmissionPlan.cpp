@@ -591,9 +591,24 @@ static VnResult DeferColdPlayGroups(ImmediateActionPlan& plan) noexcept try {
                         stop.step->target.stableId != row.step->target.stableId ||
                         stop.step->target.expectedProgramSemanticFingerprint !=
                             row.step->target.expectedProgramSemanticFingerprint) continue;
-                    row.followingStopIndex = j;
+                    // The first in-window observer takes precedence over
+                    // a later deadline authored earlier in the list.
+                    if (row.followingStopIndex == UINT32_MAX || !stop.deferred ||
+                        stop.deferredFrame < steps[row.followingStopIndex].deferredFrame)
+                        row.followingStopIndex = j;
+                    if (!stop.deferred) break;
+                }
+                if (row.followingStopIndex != UINT32_MAX) {
+                    auto& stop = steps[row.followingStopIndex];
                     ++stop.deferredPlayCaptures;
-                    break;
+                    // Keep existing live targets on their original path. The
+                    // cold root needs an observer at the authored frame even
+                    // when that frame already lies inside the first window.
+                    if (!stop.deferred && stop.deferredFrame && !stop.stopHasFarLeaves &&
+                        !ActionStopTimingIsLocal(*stop.step)) {
+                        stop.stopHasFarLeaves = true;
+                        ++plan.deferredCount;
+                    }
                 }
             }
             if (group) {
@@ -2444,11 +2459,12 @@ static VnResult CaptureDeferredPlayInputs(ImmediateActionPlan& plan, std::uint32
             if (!inputs) inputs = std::make_shared<harken::DeferredPlayInputs>();
             // A fixed Stop needs either a controllable root or a still
             // cancellable request, never a half-published cold start.
-            if (stop.deferred && !inputs->prebuffer)
+            const bool scheduled = stop.deferred || (stop.stopHasFarLeaves && !ActionStopTimingIsLocal(*stop.step));
+            if (scheduled && !inputs->prebuffer)
                 inputs->prebuffer = std::make_shared<harken::DeferredStreamBatch>(engine.streams);
             inputs->stops.push_back({play.executionOrdinal, *stop.step, stop.executionOrdinal,
                                      stop.fadeFrames, stop.deferredFrame, stop.quantizeBaseFrame,
-                                     stop.deferred});
+                                     scheduled});
         }
         if (plan.variableWriteCount == 0 ||
             play.step->target.kind == harken::ActionTargetKindV1::Sound) continue;
@@ -2583,10 +2599,14 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         }
         std::uint32_t recordCount = 1;
         if (planned.step->opcode == harken::ActionOpcodeV1::Stop) {
+            // The in-window path has already counted these observers next
+            // to its live captures. Do not replace that result a second time.
+            const bool counted = !planned.deferred && planned.deferredPlayCaptures &&
+                !ActionStopTimingIsLocal(*planned.step);
             if (!CaptureDeferredActionStopRoots(*plan, index, &recordCount, futureTrees) ||
-                !engine.actionFirings.SetPreparedDeferredStopCount(
+                (!counted && !engine.actionFirings.SetPreparedDeferredStopCount(
                     firing.prepared, planned.step->authoredEventIndex,
-                    recordCount)) {
+                    recordCount))) {
                 abandonPrepared();
                 return false;
             }
