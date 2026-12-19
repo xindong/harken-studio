@@ -5484,13 +5484,16 @@ TEST(CanonicalPackSetActivate, HostColdStreamStartsOrCancelsWithoutReadingOnCall
 TEST(CanonicalPackSetActivate, HostDelayedStreamCancelsOpeningAndSurvivesFailedTrace) {
     using namespace packstream;
     enum class Finish { Term, Stop, SuspendResume, StopDuringResolve, TermDuringResolve,
-                        CallerDuringResolve, TraceFailure, Compressed, EmbeddedResume, EmbeddedStop, EmbeddedTerm };
+                        CallerDuringResolve, TraceFailure, Compressed, EmbeddedResume, EmbeddedStop, EmbeddedTerm,
+                        EmbeddedImmediate, EmbeddedNear };
     for (const auto finish : {Finish::Term, Finish::Stop, Finish::SuspendResume, Finish::StopDuringResolve,
                               Finish::TermDuringResolve, Finish::CallerDuringResolve, Finish::TraceFailure,
                               Finish::Compressed,
-                              Finish::EmbeddedResume, Finish::EmbeddedStop, Finish::EmbeddedTerm}) {
+                              Finish::EmbeddedResume, Finish::EmbeddedStop, Finish::EmbeddedTerm,
+                              Finish::EmbeddedImmediate, Finish::EmbeddedNear}) {
         SCOPED_TRACE(static_cast<int>(finish));
-        const bool embedded = finish == Finish::EmbeddedResume || finish == Finish::EmbeddedStop ||
+        const bool nearStart = finish == Finish::EmbeddedImmediate || finish == Finish::EmbeddedNear;
+        const bool embedded = nearStart || finish == Finish::EmbeddedResume || finish == Finish::EmbeddedStop ||
                               finish == Finish::EmbeddedTerm;
         const bool compressed = finish == Finish::Compressed || embedded;
         const bool resume = finish == Finish::SuspendResume || finish == Finish::EmbeddedResume;
@@ -5522,7 +5525,7 @@ TEST(CanonicalPackSetActivate, HostDelayedStreamCancelsOpeningAndSurvivesFailedT
         auto& source = embedded ? content : media;
         init.bytes = Build(true, PackId("Init"));
         RuntimeMediaReferenceFixture ref{media.id, !embedded, true, media.bytes};
-        ref.delayNs = 1000000000;
+        ref.delayNs = finish == Finish::EmbeddedImmediate ? 0 : nearStart ? 50000000 : 1000000000;
         content.bytes = BuildSoundContent(PathSet::ContentId(), 1, true, samples, 0, false, 0, nullptr, 0, 0.0f, &ref);
         auto initDesc = init.Desc(), contentDesc = content.Desc();
         if (embedded) {
@@ -5561,6 +5564,7 @@ TEST(CanonicalPackSetActivate, HostDelayedStreamCancelsOpeningAndSurvivesFailedT
         post.actionId = action;
         VnActionFiringHandle firing{};
         source.blockReads.store(block);
+        source.readOnCaller.store(false);
         media.blockOpen.store(stopDuringResolve || transfer);
         ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
         if (block || stopDuringResolve || transfer || media.slowResolve) {
@@ -5603,7 +5607,7 @@ TEST(CanonicalPackSetActivate, HostDelayedStreamCancelsOpeningAndSurvivesFailedT
                 }
             }
         }
-        if (resume || transfer || finish == Finish::TraceFailure || finish == Finish::Compressed) {
+        if (nearStart || resume || transfer || finish == Finish::TraceFailure || finish == Finish::Compressed) {
             bool audible = false;
             const auto start = std::chrono::steady_clock::now();
             const int first = resume || transfer ? 66 : 0;
@@ -5611,7 +5615,7 @@ TEST(CanonicalPackSetActivate, HostDelayedStreamCancelsOpeningAndSurvivesFailedT
                 if (transfer) ASSERT_EQ(VN_OK, Vn_Update());
                 ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
                 if (std::any_of(output.begin(), output.end(), [](float v) { return std::abs(v) > 1e-5f; })) {
-                    EXPECT_GE(i * 256 + 255, 48000);
+                    EXPECT_GE(i * 256 + 255, static_cast<int>(ref.delayNs / 1000000 * 48));
                     audible = true;
                     break;
                 }
@@ -5622,6 +5626,7 @@ TEST(CanonicalPackSetActivate, HostDelayedStreamCancelsOpeningAndSurvivesFailedT
         ASSERT_EQ(VN_OK, Vn_Term());
         session.Release();
         EXPECT_FALSE(media.openTimedOut.load());
+        if (nearStart) EXPECT_FALSE(source.readOnCaller.load());
         EXPECT_EQ(block, source.sawCancellation.load());
         if (media.slowResolve || stopDuringResolve) EXPECT_EQ(0u, media.largestRead.load());
         EXPECT_EQ(embedded ? 0u : (resume || media.busyOnce ? 2u : 1u), media.opens);

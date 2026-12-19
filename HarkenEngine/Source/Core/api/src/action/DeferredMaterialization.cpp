@@ -253,6 +253,9 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
     plan.playCount = record.step.opcode == ActionOpcodeV1::Play ? 1u : 0u;
     plan.stopCount = record.step.opcode == ActionOpcodeV1::Stop ? 1u : 0u;
     plan.materializingDeferred = true;
+    if (record.step.opcode == ActionOpcodeV1::Play && record.intendedBoundaryFrame == 0 &&
+        record.step.target.kind == ActionTargetKindV1::Sound)
+        plan.rootHandle = firing.root;
     plan.deferredRecordToken = recordToken;
     if (record.soundGroup) {
         plan.materializingSoundGroup = true;
