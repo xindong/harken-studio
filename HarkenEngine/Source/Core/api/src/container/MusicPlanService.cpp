@@ -127,17 +127,22 @@ struct MusicInputs {
                 value = snapshot;
                 return VN_OK;
             }
-        }
-        if (!Capture()) return VN_BACKPRESSURE;
-        switch (engine.variables.ReadCutReader(variables.ref).Read(variable, &value)) {
-        case harken::VariableReadCutValueStatus::Value:
-            if (retryable) try {
+            // A late control tick can move a variable's audio page past its
+            // requested frame. Live decisions use the accepted order at that
+            // frame, excluding later requests even if their pages are ready.
+            if (!engine.variables.ScheduledValue(tree.plan.origin.identity.emitter, variable, frame, &value))
+                return VN_UNKNOWN_ID;
+            try {
                 tree.retryValues.emplace_back(variable, value);
             } catch (...) {
                 harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
                 return VN_OUT_OF_MEMORY;
             }
             return VN_OK;
+        }
+        if (!Capture()) return VN_BACKPRESSURE;
+        switch (engine.variables.ReadCutReader(variables.ref).Read(variable, &value)) {
+        case harken::VariableReadCutValueStatus::Value: return VN_OK;
         case harken::VariableReadCutValueStatus::Missing: return VN_UNKNOWN_ID;
         default: return VN_BACKPRESSURE;
         }
