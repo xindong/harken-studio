@@ -117,10 +117,17 @@ struct SelectionTicket {
     U64 start = 0, sequence = 0, expectedVersion = 0;
     U32 ordinal = 0, row = absent;
     SelectionState proposed{};
+    U64 revision = 0;
+};
+struct SelectionRevision {
+    SelectionKey key{};
+    U64 value = 0;
 };
 struct SelectionHistory {
     std::vector<SelectionState> committed;
     std::vector<SelectionTicket> pending;
+    // One invalidation stamp per key, independent of committed draw counts.
+    std::vector<SelectionRevision> revisions;
 };
 
 enum class GainKind : U32 { Constant, FadeIn, FadeOut, Restore, Region };
@@ -217,8 +224,11 @@ VnResult Pause(const TreePlan&, U64 now, TreePlan&) noexcept;
 VnResult Resume(const TreePlan&, U64 now, TreePlan&) noexcept;
 VnResult Stop(const TreePlan&, U64 now, TreePlan&) noexcept;
 VnResult ReserveSelections(const TreePlan&, SelectionHistory&) noexcept;
+bool SelectionNeedsRefresh(const TreePlan&, const SelectionHistory&) noexcept;
+VnResult RefreshSelections(const ReadContext&, const TreePlan&, Service,
+                           const SelectionHistory&, TreePlan&) noexcept;
 void AbandonSelections(const Attempt&, SelectionHistory&) noexcept;
-void ResetSelection(const SelectionKey&, SelectionHistory&) noexcept;
+VnResult ResetSelection(const SelectionKey&, SelectionHistory&) noexcept;
 VnResult ApplyReceipt(TreePlan&, const Receipt&, SelectionHistory&) noexcept;
 float EvaluateGain(const GainWindow&, U64 frame) noexcept;
 float GainPhase(const GainWindow&, U64 frame) noexcept;

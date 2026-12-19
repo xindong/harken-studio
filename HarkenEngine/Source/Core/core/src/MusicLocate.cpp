@@ -637,6 +637,7 @@ VnResult AddTicket(const ReadContext&, const SelectionHistory& history, const Dr
             state = prior.proposed;
     }
     t.expectedVersion = state.version;
+    t.revision = RevisionFor(history, state.key);
     t.row = d.row;
     state.remaining = d.proposal->remaining;
     state.cursor = d.proposal->cursor;
