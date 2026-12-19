@@ -14,6 +14,14 @@ Harken 是一套游戏音频中间件。声音设计师在 Harken Studio 中编�
 
 如果游戏自行管理音频，可以在 Unity 主线程调用 `await PackBootstrap.StartLevelAsync(source, config, actionNames, cancellation)`。传入平台 Pack 目录创建的 `PackSource` 和首关需要的 Action 名称。支持后台打开设备的 Windows Runtime 会同时准备这些声音。游戏需要立即播放开场声音时，可以在 `onPrepared` 回调中创建发声体、提交 Action，并返回提交结果。该声音会在真实设备上从头播放。返回 `VN_OK` 后设备和首关声音都已就绪。退出关卡时调用 `Preparation.Release()`，结束音频会话时调用 `Session.Shutdown()`。使用默认音频组件的场景仍由组件负责启动和关闭。
 
+## 获取 PlayAction 最终结果
+
+`HarkenAudioSystem.PlayAction` 返回本次提交结果。返回 `VN_OK` 时，请一起保存 `system.PlaybackSessionId` 和返回的 `ActionFiring`，由系统自动释放句柄。在提交前订阅 `system.ActionCompleted`，或在 Unity 主线程调用 `system.TryGetActionResult(sessionId, firing, out var result)`。逐帧更新和下一次 PlayAction 都会触发回收，因此回调可能在下一次提交返回前运行。
+
+`result.Info` 包含 Action ID、最终结果和结束原因。`FirstFailedStep` 按编排顺序记录第一个失败的直接步骤及错误码，后续主动停止也会保留该失败。步骤查询失败时，此字段为空，`StepQueryResult` 记录查询错误。查询和释放操作本身的错误通过 `OperationCompleted` 单独报告。释放重试不会重复通知。
+
+每个组件跨会话保留最近 64 条已观察到的完成记录，`EvictedActionResultCount` 统计被覆盖的条数。请求仍在执行、记录已淘汰或身份不匹配时查询返回 false。关闭会话时尚未观察到结束状态的请求不会生成完成记录。
+
 ## 功能特性
 
 - 在项目设置中选择 Pack 目录即可启动引擎，也可以在代码中以目录、字节或自定义来源启动。

@@ -14,6 +14,14 @@ Harken is a game-audio middleware. Sound designers author sounds and playback lo
 
 Games that own the audio session can call `await PackBootstrap.StartLevelAsync(source, config, actionNames, cancellation)` on the Unity main thread. Create the source from the platform Pack directory and pass the Action names needed for the first level. Supported Windows runtimes open the output while preparing these sounds. To play an opening cue immediately, create its emitter and post the Action in `onPrepared`, returning the post result. Playback starts at the beginning of the cue on the real output. On `VN_OK` both the level and the device are ready. Call `Preparation.Release()` when leaving the level and `Session.Shutdown()` when ending the session. Scenes using the default audio component let that component own startup and shutdown.
 
+## Read the final result of PlayAction
+
+`HarkenAudioSystem.PlayAction` returns the submission result. On `VN_OK`, keep both `system.PlaybackSessionId` and the returned `ActionFiring`. The system owns its release. Subscribe to `system.ActionCompleted` before posting, or call `system.TryGetActionResult(sessionId, firing, out var result)` on the Unity main thread. Collection runs during a frame or the next PlayAction call. A callback can run inside that next call.
+
+`result.Info` contains the Action ID, outcome and terminal reason. `FirstFailedStep` identifies the first failed direct step in authored order and its error, even if a later stop cancelled the Action. A failed step lookup leaves this field empty and sets `StepQueryResult`. Query and release errors are reported separately through `OperationCompleted`. A release retry never repeats the completion.
+
+Each component retains the last 64 observed completions across session restarts. `EvictedActionResultCount` counts overwritten entries. Lookup returns false for pending, unknown or evicted requests. Shutdown does not synthesize an outcome for requests whose terminal state was never observed.
+
 ## Features
 
 - Start the engine from Project Settings with a selected Pack directory, or from code with directory, byte or custom sources.
