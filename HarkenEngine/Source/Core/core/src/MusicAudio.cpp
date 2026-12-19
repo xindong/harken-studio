@@ -87,7 +87,7 @@ struct Quantum {
 
 VnResult MusicTransport::FreezeAt(Frame frame) noexcept {
     if (frame == none) return VN_INVALID_ARG;
-    if (request_.load() != none) return VN_IN_USE;
+    if (request_.load() != none || queuedAt_.load() != none) return VN_IN_USE;
     Frame expected = none;
     return !Frozen() && request_.compare_exchange_strong(expected, frame)
         ? VN_OK : VN_IN_USE;
@@ -95,7 +95,7 @@ VnResult MusicTransport::FreezeAt(Frame frame) noexcept {
 
 VnResult MusicTransport::ResumeAt(Frame frame) noexcept {
     if (frame == none) return VN_INVALID_ARG;
-    if (request_.load() != none) return VN_IN_USE;
+    if (request_.load() != none || queuedAt_.load() != none) return VN_IN_USE;
     Frame expected = none;
     return Frozen() && request_.compare_exchange_strong(expected, frame)
         ? VN_OK : VN_IN_USE;
@@ -106,12 +106,13 @@ MusicTransport::Clock MusicTransport::ReadClock() const noexcept {
     for (;;) {
         const auto before = clockVersion_.load();
         if (before & 1) continue;
-        const Clock clock{frozenAt_.load(), offset_.load()};
+        const Clock clock{frozenAt_.load(), offset_.load(), changed_.load()};
         if (clockVersion_.load() == before) return clock;
     }
 }
 
 bool MusicTransport::Frozen() const noexcept { return ReadClock().frozenAt != none; }
+Frame MusicTransport::LastChangeFrame() const noexcept { return ReadClock().changed; }
 
 Frame MusicTransport::ToMixFrame(Frame logical) const noexcept {
     const auto clock = ReadClock();
@@ -124,15 +125,17 @@ Frame MusicTransport::ToLogicalFrame(Frame mix) const noexcept {
     return Subtract(std::min(mix, clock.frozenAt), clock.offset);
 }
 
-void MusicTransport::Advance(Frame first, std::uint32_t frames) noexcept {
+void MusicTransport::Advance(Frame first, std::uint32_t frames, Frame batch) noexcept {
     if (block_ == first) return;
     block_ = first;
     blockOffset_ = offset_.load();
     const auto frozen = frozenAt_.load();
     activeEnd_ = Add(first, frames);
     activeBegin_ = frozen == none ? first : activeEnd_;
-    const Frame at = std::max(request_.load(), first);
-    if (at >= activeEnd_) return;
+    const auto direct = request_.load();
+    const bool queued = direct == none;
+    const Frame at = std::max(queued ? queuedAt_.load() : direct, first);
+    if (at >= activeEnd_ || (queued && queuedBatch_.load() > batch)) return;
     // Publish a new mapping only on a transport edge. An odd version covers
     // the interval where the resumed offset and the old freeze point coexist.
     const auto version = clockVersion_.load(std::memory_order_relaxed);
@@ -146,7 +149,8 @@ void MusicTransport::Advance(Frame first, std::uint32_t frames) noexcept {
         offset_.store(blockOffset_);
         frozenAt_.store(none);
     }
-    request_.store(none);
+    changed_.store(at);
+    (queued ? queuedAt_ : request_).store(none);
     clockVersion_.store(version + 2);
 }
 
@@ -218,6 +222,7 @@ struct MusicVoicePart {
 
 struct MusicAudioQueue::Snapshot {
     std::atomic<bool> inUse{false};
+    std::atomic<Frame> transportBatch{0};
     std::vector<Quantum> quanta;
     std::vector<MusicVoicePart> parts;
     std::vector<MusicAudioOperation*> removed;
@@ -227,7 +232,7 @@ struct MusicAudioQueue::Snapshot {
 MusicAudioQueue::MusicAudioQueue() noexcept = default;
 
 MusicAudioQueue::~MusicAudioQueue() {
-    assert(!reading_.load() && !current_);
+    assert(claimedThrough_.load() != none && !current_);
     if (ticket_) Cancel(*ticket_);
     Collect();
 }
@@ -235,7 +240,7 @@ MusicAudioQueue::~MusicAudioQueue() {
 void MusicAudioQueue::Collect() noexcept {
     // Only pointer acquisition needs the global guard. A slow batch pins
     // its one snapshot; later unpublished-to-audio pages retire immediately.
-    if (reading_.load()) return;
+    if (claimedThrough_.load() == none) return;
     auto* link = &retired_;
     while (*link) {
         if ((*link)->inUse.load()) {
@@ -312,6 +317,7 @@ VnResult MusicAudioQueue::PreparePublish(std::span<MusicAudioOperation* const> a
         auto next = std::make_unique<Snapshot>();
         next->quanta.reserve((owned_ ? owned_->quanta.size() : 0) + add.size());
         if (owned_) {
+            next->transportBatch.store(owned_->transportBatch.load());
             for (const auto& q : owned_->quanta) {
                 if (std::find(remove.begin(), remove.end(), q.op) != remove.end())
                     next->removed.push_back(q.op);
@@ -359,14 +365,57 @@ VnResult MusicAudioQueue::PreparePublish(std::span<MusicAudioOperation* const> a
     }
 }
 
+VnResult MusicAudioQueue::ScheduleTransport(std::span<MusicTransport* const> transports,
+    bool pause, Frame mixFrame) noexcept {
+    if (transports.empty() || mixFrame == none) return VN_INVALID_ARG;
+    if (ticket_) return VN_IN_USE;
+    if (!owned_) return VN_STALE_HANDLE;
+    for (std::size_t i = 0; i < transports.size(); ++i) {
+        auto* t = transports[i];
+        if (!t) return VN_INVALID_ARG;
+        for (std::size_t j = 0; j < i; ++j)
+            if (transports[j] == t) return VN_INVALID_ARG;
+        if (std::none_of(owned_->quanta.begin(), owned_->quanta.end(),
+            [t](const auto& q) { return q.op->desc_.transport == t; })) return VN_STALE_HANDLE;
+        if (t->request_.load() != none || t->queuedAt_.load() != none || t->Frozen() == pause)
+            return VN_IN_USE;
+    }
+
+    // Keep staged commands invisible to every previously claimed quantum.
+    // The mixer samples the published even number once, never per root.
+    auto& batch = owned_->transportBatch;
+    const auto before = batch.load();
+    if (before > none - 2) return VN_BACKPRESSURE;
+    for (auto* t : transports) {
+        t->queuedBatch_.store(before + 2);
+        t->queuedAt_.store(mixFrame);
+    }
+    // The odd number covers the gap between checking the last claimed
+    // quantum and committing. A competing mixer can reject the whole batch
+    // in one atomic operation and keep rendering the previous clocks.
+    auto staging = before + 1;
+    batch.store(staging);
+    if (claimedThrough_.load() <= mixFrame &&
+        batch.compare_exchange_strong(staging, before + 2)) return VN_OK;
+    batch.store(before);
+    for (auto* t : transports) t->queuedAt_.store(none);
+    return VN_BACKPRESSURE;
+}
+
 void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready ready, void* context) noexcept {
-    assert(!reading_.load() && !current_);
-    reading_.store(true);
-    current_ = published_.load();
-    if (current_) current_->inUse.store(true);
-    reading_.store(false);
-    if (!current_) return;
+    assert(claimedThrough_.load() != none && !current_);
     const Frame last = Add(first, frames);
+    claimedThrough_.store(none);
+    current_ = published_.load();
+    Frame batch = 0;
+    if (current_) {
+        current_->inUse.store(true);
+        auto& transportBatch = current_->transportBatch;
+        batch = transportBatch.load();
+        if (batch & 1) batch = transportBatch.fetch_and(~Frame{1}) & ~Frame{1};
+    }
+    claimedThrough_.store(std::min(last, none - 1));
+    if (!current_) return;
     for (auto& q : current_->quanta) {
         auto& op = *q.op;
         const auto& d = op.desc_;
@@ -374,7 +423,7 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready read
         q.first = first;
         q.last = last;
         if (auto* t = d.transport) {
-            t->Advance(first, frames);
+            t->Advance(first, frames, batch);
             q.offset = t->blockOffset_;
             q.first = t->activeBegin_;
             q.last = t->activeEnd_;

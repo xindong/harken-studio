@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 #include <array>
+#include <barrier>
 #include <latch>
 #include <thread>
 
@@ -231,6 +232,136 @@ TEST(MusicAudio, ConcurrentClockReadsNeverMixTheFrozenFrameWithTheResumedOffset)
     EXPECT_EQ(VN_OK, result);
     EXPECT_FALSE(torn);
     EXPECT_EQ(16384 * pause, transport.ToMixFrame(0));
+}
+
+TEST(MusicAudio, MultiRootTransportCannotApplyOnlyAValidatedPrefixOrMissItsDueQuantum) {
+    MusicTransport a, b;
+    MusicAudioOperation left, right;
+    MusicAudioQueue queue;
+    ASSERT_EQ(VN_OK, left.Prepare({Key(1), never, 10, never, never, {}, &a}));
+    ASSERT_EQ(VN_OK, right.Prepare({Key(2), never, 10, never, never, {}, &b}));
+    MusicAudioOperation* operations[]{&left, &right};
+    MusicTransport* clocks[]{&a, &b};
+    ASSERT_EQ(VN_OK, queue.Publish(operations));
+
+    ASSERT_EQ(VN_OK, b.FreezeAt(4));
+    EXPECT_EQ(VN_IN_USE, queue.ScheduleTransport(clocks, true, 5));
+    queue.BeginQuantum(0, 8);
+    EXPECT_FALSE(a.Frozen());
+    EXPECT_EQ(never, a.LastChangeFrame());
+    EXPECT_TRUE(b.Frozen());
+    EXPECT_EQ(4u, b.LastChangeFrame());
+    EXPECT_EQ(VN_BACKPRESSURE, queue.ScheduleTransport({clocks + 1, 1}, false, 6));
+    queue.EndQuantum();
+    EXPECT_EQ(VN_OK, queue.ScheduleTransport({clocks + 1, 1}, false, 8));
+    queue.BeginQuantum(8, 8);
+    queue.EndQuantum();
+    EXPECT_EQ(10u, left.Receipt().targetStarted);
+    EXPECT_EQ(14u, right.Receipt().targetStarted);
+    EXPECT_EQ(8u, b.LastChangeFrame());
+}
+
+TEST(MusicAudio, TransportBatchSurvivesIndependentTreeReplacementAndCutsAtExactFrames) {
+    MusicTransport a, b, missing;
+    MusicAudioOperation left, right, old, next;
+    MusicAudioQueue queue;
+    MusicAudioBinding l{source, MusicVoiceRole::Target, 6};
+    MusicAudioBinding r{target, MusicVoiceRole::Target, 6};
+    ASSERT_EQ(VN_OK, left.Prepare({Key(1), never, 6, 9, never, {&l, 1}, &a}));
+    ASSERT_EQ(VN_OK, right.Prepare({Key(2), never, 6, 9, never, {&r, 1}, &b}));
+    ASSERT_EQ(VN_OK, old.Prepare({Key(3), never, 0, never, never}));
+    ASSERT_EQ(VN_OK, next.Prepare({Key(4), never, 7, never, never}));
+    MusicAudioOperation* operations[]{&left, &old, &right};
+    ASSERT_EQ(VN_OK, queue.Publish(operations));
+    MusicTransport* duplicates[]{&a, &a};
+    MusicTransport* unregistered[]{&a, &missing};
+    MusicTransport* clocks[]{&b, &a};
+    EXPECT_EQ(VN_INVALID_ARG, queue.ScheduleTransport(duplicates, true, 4));
+    EXPECT_EQ(VN_STALE_HANDLE, queue.ScheduleTransport(unregistered, true, 4));
+    ASSERT_EQ(VN_OK, queue.ScheduleTransport(clocks, true, 4));
+    EXPECT_EQ(VN_IN_USE, a.FreezeAt(6));
+    MusicAudioOperation* add[]{&next};
+    const MusicAudioStop stops[]{{&old, Key(3), 7}};
+    MusicAudioPublication ticket;
+    ASSERT_EQ(VN_OK, queue.PreparePublish(add, ticket, stops));
+    queue.Commit(std::move(ticket));
+
+    queue.BeginQuantum(0, 8);
+    queue.EndQuantum();
+    EXPECT_EQ(7u, old.Receipt().stopped);
+    EXPECT_EQ(7u, next.Receipt().targetStarted);
+    EXPECT_EQ(never, left.Receipt().targetStarted);
+    EXPECT_EQ(never, right.Receipt().targetStarted);
+    for (const auto* t : clocks) EXPECT_EQ(4u, t->LastChangeFrame());
+    MusicAudioOperation* remove[]{&old};
+    ASSERT_EQ(VN_OK, queue.PreparePublish({}, ticket, {}, remove));
+    EXPECT_EQ(VN_IN_USE, queue.ScheduleTransport(clocks, false, 14));
+    queue.Cancel(ticket);
+    ASSERT_EQ(VN_OK, queue.ScheduleTransport(clocks, false, 14));
+    allocation_probe::count = 0;
+    allocation_probe::enabled = true;
+    queue.BeginQuantum(8, 16);
+    queue.EndQuantum();
+    allocation_probe::enabled = false;
+    EXPECT_EQ(0u, allocation_probe::count);
+    for (const auto* t : clocks) {
+        EXPECT_EQ(14u, t->LastChangeFrame());
+        EXPECT_EQ(14u, t->ToLogicalFrame(24));
+    }
+    for (auto* op : {&left, &right}) {
+        EXPECT_EQ(16u, op->Receipt().targetStarted);
+        EXPECT_EQ(19u, op->Receipt().synced);
+    }
+}
+
+TEST(MusicAudio, ConcurrentTransportPublicationCannotSplitOneFiringAcrossBlocks) {
+    std::array<MusicTransport, 16> roots;
+    std::array<MusicAudioOperation, 16> operations;
+    std::array<MusicTransport*, 16> clocks;
+    std::array<MusicAudioOperation*, 16> batch;
+    MusicAudioQueue queue;
+    for (std::size_t i = 0; i < roots.size(); ++i) {
+        clocks[i] = &roots[i];
+        batch[i] = &operations[i];
+        ASSERT_EQ(VN_OK, operations[i].Prepare({Key(i + 1), never, never, never, never, {}, clocks[i]}));
+    }
+    ASSERT_EQ(VN_OK, queue.Publish(batch));
+    constexpr Frame count = 1536;
+    std::barrier phase{2};
+    std::thread mixer([&] {
+        for (Frame i = 0; i < count; ++i) {
+            phase.arrive_and_wait();
+            queue.BeginQuantum(64 * i, 64);
+            queue.EndQuantum();
+            phase.arrive_and_wait();
+        }
+    });
+    bool paused = false;
+    Frame applied = never, inconsistent = never;
+    for (Frame i = 0; i < count; ++i) {
+        const Frame when = 64 * i + 21;
+        const auto submit = [&] { return queue.ScheduleTransport(clocks, !paused, when); };
+        // Commit before, race with, then miss a quantum. A rejected command
+        // must neither move a prefix nor reappear in a subsequent callback.
+        VnResult result = VN_OK;
+        if (i % 3 == 0) result = submit();
+        phase.arrive_and_wait();
+        if (i % 3 == 1) result = submit();
+        phase.arrive_and_wait();
+        if (i % 3 == 2) result = submit();
+        if (result == VN_OK) {
+            if (i % 3 == 2) inconsistent = i;
+            paused = !paused;
+            applied = when;
+        } else if (result != VN_BACKPRESSURE || i % 3 == 0) inconsistent = i;
+        for (const auto& t : roots) {
+            if (t.Frozen() != paused || t.LastChangeFrame() != applied ||
+                t.ToLogicalFrame(when + 43) != roots.front().ToLogicalFrame(when + 43))
+                inconsistent = i;
+        }
+    }
+    mixer.join();
+    EXPECT_EQ(never, inconsistent);
 }
 
 TEST(MusicAudio, MultiSegmentCurveAndLeafReceiptUseNoMixerAllocations) {

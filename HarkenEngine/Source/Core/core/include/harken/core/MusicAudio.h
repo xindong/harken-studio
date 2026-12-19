@@ -27,18 +27,21 @@ struct MusicPlaybackKey {
 // transport. The control owner keeps it alive until all operations retire.
 class MusicTransport {
 public:
-    // Only the control owner schedules requests and converts clock positions.
+    // A private transport can be primed before publication. Once running,
+    // schedule all roots of a firing through MusicAudioQueue as one batch.
     VnResult FreezeAt(std::uint64_t mixFrame) noexcept;
     VnResult ResumeAt(std::uint64_t mixFrame) noexcept;
     bool Frozen() const noexcept;
+    std::uint64_t LastChangeFrame() const noexcept;
     std::uint64_t ToMixFrame(std::uint64_t logicalFrame) const noexcept;
     std::uint64_t ToLogicalFrame(std::uint64_t mixFrame) const noexcept;
 private:
     friend class MusicAudioQueue;
-    struct Clock { std::uint64_t frozenAt, offset; };
+    struct Clock { std::uint64_t frozenAt, offset, changed; };
     Clock ReadClock() const noexcept;
-    void Advance(std::uint64_t first, std::uint32_t frames) noexcept;
-    std::atomic<std::uint64_t> clockVersion_{0};
+    void Advance(std::uint64_t first, std::uint32_t frames, std::uint64_t batch) noexcept;
+    std::atomic<std::uint64_t> clockVersion_{0}, changed_{kNoMusicFrame};
+    std::atomic<std::uint64_t> queuedAt_{kNoMusicFrame}, queuedBatch_{0};
     std::atomic<std::uint64_t> request_{kNoMusicFrame}, frozenAt_{kNoMusicFrame}, offset_{0};
     std::uint64_t block_{kNoMusicFrame}, blockOffset_{}, activeBegin_{}, activeEnd_{};
 };
@@ -172,6 +175,10 @@ public:
     void Cancel(MusicAudioPublication& ticket) noexcept;
     VnResult Retire(MusicAudioOperation& operation) noexcept;
     void Collect() noexcept;
+    // Each live transport must keep at least one operation published. A
+    // rejected batch leaves all current clocks and earlier requests intact.
+    VnResult ScheduleTransport(std::span<MusicTransport* const> transports,
+                               bool pause, std::uint64_t mixFrame) noexcept;
 
     // Single mixer owner. Deferred worker batches retain this exact snapshot.
     using Ready = bool (*)(void*, VnVoiceHandle, std::uint64_t frame) noexcept;
@@ -185,7 +192,9 @@ private:
     std::unique_ptr<Snapshot> owned_, retired_, pending_;
     MusicAudioPublication* ticket_{};
     std::atomic<Snapshot*> published_{nullptr};
-    std::atomic<bool> reading_{false};
+    // Exclusive physical end of the last claimed quantum. The sentinel also
+    // protects the short publication pointer acquisition against reclamation.
+    std::atomic<std::uint64_t> claimedThrough_{0};
     Snapshot* current_{};
 };
 
