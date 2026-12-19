@@ -58,6 +58,7 @@
 #include <memory>
 #include <new>
 #include <tuple>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -405,19 +406,91 @@ bool ResolveActionDelayedFrame(ImmediateActionPlan& plan,
     return *outFrame != UINT64_MAX;
 }
 
+static bool UsesAsyncPackMedia(const ImmediateActionPlan& plan,
+    const harken::ActionFiringOwnerStamp& owner) noexcept {
+    const auto& engine = *plan.engine;
+    return !plan.materializingDeferred && owner.kind == harken::ActionFiringOwnerKind::Pack &&
+        !engine.callerOwnsTimeline && harken::detail::HasTimelineWorker(engine) &&
+        !(engine.trace && harken::tracing::Active(engine.trace.get()));
+}
+
+static bool NeedsAsyncMediaOpen(const harken::Engine& engine,
+    const harken::ActionFiringOwnerStamp& owner, VnSoundId sound,
+    std::shared_ptr<const harken::PackMediaRange>& hotLease) noexcept {
+    harken::PCMRegistry::PackReference reference;
+    if (engine.packs.LookupExactClosureReference(owner.pack.resourceClosureToken,
+            sound, engine.registry, &reference) != VN_OK) return false;
+    return engine.streams.NeedsAsyncOpen(reference.Range(), hotLease);
+}
+
 bool NeedsAsyncSoundOpen(const ImmediateActionPlan& plan,
     const harken::ActionFiringOwnerStamp& owner, const harken::EngineActionStepPlanRow& step,
     std::shared_ptr<const harken::PackMediaRange>& hotLease) noexcept {
-    if (plan.materializingDeferred || owner.kind != harken::ActionFiringOwnerKind::Pack ||
-        !step.step || step.step->opcode != harken::ActionOpcodeV1::Play ||
-        step.step->target.kind != harken::ActionTargetKindV1::Sound) return false;
-    const auto& engine = *plan.engine;
-    if (engine.callerOwnsTimeline || !harken::detail::HasTimelineWorker(engine) ||
-        (engine.trace && harken::tracing::Active(engine.trace.get()))) return false;
-    harken::PCMRegistry::PackReference reference;
-    if (engine.packs.LookupExactClosureReference(owner.pack.resourceClosureToken,
-            step.step->target.stableId, engine.registry, &reference) != VN_OK) return false;
-    return engine.streams.NeedsAsyncOpen(reference.Range(), hotLease);
+    return step.step && step.step->opcode == harken::ActionOpcodeV1::Play &&
+        step.step->target.kind == harken::ActionTargetKindV1::Sound && UsesAsyncPackMedia(plan, owner) &&
+        NeedsAsyncMediaOpen(*plan.engine, owner, step.step->target.stableId, hotLease);
+}
+
+// Inspect authored references only. Drawing a Random choice or reading a
+// variable here would duplicate the real selection and its rollback state.
+// The timeline opens only the leaves reached by that selection.
+static VnResult ClassifyCompositeMedia(ImmediateActionPlan& plan,
+    const harken::ActionFiringOwnerStamp& owner, const harken::ActionObjectRefV1& target,
+    bool& cold) noexcept try {
+    using Kind = harken::PlayableKindV1;
+    if (!UsesAsyncPackMedia(plan, owner)) return VN_OK;
+    harken::PackPlaybackView view;
+    if (!plan.engine->packComposition.PlaybackViewAtLease(owner.pack, &view)) return VN_BAD_PACK;
+    Kind root{};
+    harken::PlayableKind instance{};
+    if (!ResolveImmediateActionPlayableKind(target.kind, &root, &instance)) return VN_CAPABILITY_UNAVAILABLE;
+    std::array<const void*, harken::kSelectionPathNodeCapacity> visited{};
+    std::size_t count = 0;
+    std::unordered_set<const void*> overflow;
+    const auto first = [&](const void* program) {
+        if (!program || std::find(visited.begin(), visited.begin() + count, program) != visited.begin() + count)
+            return false;
+        if (count == visited.size()) return overflow.insert(program).second;
+        visited[count++] = program;
+        return true;
+    };
+    const auto visit = [&](auto&& self, Kind kind, VnObjectId id, std::uint32_t depth) -> bool {
+        if (kind == Kind::Sound) {
+            std::shared_ptr<const harken::PackMediaRange> pin;
+            if (NeedsAsyncMediaOpen(*plan.engine, owner, id, pin)) return true;
+            if (pin && pin != plan.hotLease) {
+                if (!plan.hotLease) plan.hotLease = std::move(pin);
+                else if (std::find(plan.additionalHotLeases.begin(), plan.additionalHotLeases.end(), pin)
+                         == plan.additionalHotLeases.end()) plan.additionalHotLeases.push_back(std::move(pin));
+            }
+            return false;
+        }
+        if (depth >= harken::kSelectionPathNodeCapacity) return true;
+        const auto child = [&](const harken::PlayableRefV1& ref) {
+            return self(self, ref.kind, ref.stableId, depth + 1);
+        };
+        if (kind == Kind::Container) {
+            const auto node = view.ResolveContainer(id, 0);
+            if (!first(node.programView)) return false;
+            for (std::uint32_t i = 0; i < node->childCount; ++i)
+                if (child(node->children[i].playable)) return true;
+        } else if (kind == Kind::Track) {
+            const auto node = view.ResolveTrack(id, 0);
+            if (!first(node.programView)) return false;
+            for (std::uint32_t i = 0; i < node->placementCount; ++i)
+                if (child(node->placements[i].content)) return true;
+        } else if (kind == Kind::Segment) {
+            const auto node = view.ResolveSegment(id, 0);
+            if (!first(node.programView)) return false;
+            for (std::uint32_t i = 0; i < node->trackRefCount; ++i)
+                if (child(node->trackRefs[i].trackDefinition)) return true;
+        }
+        return false;
+    };
+    cold = visit(visit, root, target.stableId, 0);
+    return VN_OK;
+} catch (...) {
+    return VN_OUT_OF_MEMORY;
 }
 
 // The caller can release a hot source as soon as Post returns. Keep its
@@ -1798,9 +1871,19 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
             if (step.quantizeSuppressed) {
                 continue;
             }
-            if (ActionDelayedFrameIsFar(*plan->engine, step.deferredFrame) ||
-                (depth == 1 && action->stepCount == 1 &&
-                 NeedsAsyncSoundOpen(*plan, owner, step, plan->hotLease))) {
+            bool defer = ActionDelayedFrameIsFar(*plan->engine, step.deferredFrame);
+            if (!defer && depth == 1 && action->stepCount == 1) {
+                if (step.step->target.kind == harken::ActionTargetKindV1::Sound) {
+                    defer = NeedsAsyncSoundOpen(*plan, owner, step, plan->hotLease);
+                } else {
+                    const auto status = ClassifyCompositeMedia(*plan, owner, step.step->target, defer);
+                    if (status != VN_OK) {
+                        plan->result = status;
+                        return false;
+                    }
+                }
+            }
+            if (defer) {
                 step.deferred = true;
                 ++plan->deferredCount;
                 continue;

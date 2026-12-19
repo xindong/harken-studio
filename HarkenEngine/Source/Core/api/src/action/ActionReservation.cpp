@@ -2038,7 +2038,8 @@ void ClassifyRelativeActionStarts(ImmediateActionPlan& plan) noexcept {
     if (plan.engine == nullptr || plan.playCount == 0 || plan.stopCount != 0 ||
         plan.variableWriteCount != 0 || plan.selectionResetCount != 0 ||
         plan.queueResetCount != 0 || plan.queueReplacementCount != 0 ||
-        (plan.materializingDeferred && !plan.materializingSoundGroup) ||
+        (plan.materializingDeferred && !plan.materializingSoundGroup &&
+            (plan.stepCount != 1 || plan.engine->actionStepPlanScratch[0].deferredFrame)) ||
         plan.nativeFixedSelection || plan.nativeMusicSelection) return;
     std::uint32_t blends = 0;
     bool fixed = false;

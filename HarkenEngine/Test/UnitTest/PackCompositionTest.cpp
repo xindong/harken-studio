@@ -35,6 +35,7 @@
 #include "harken/media/PackFormatV2.h"
 #include "harken/media/PackLogicImage.h"
 #include "harken/media/PackTable.h"
+#include "harken/media/RuntimeMedia.h"
 #include "PackLogicStore.h"
 #include "TraceFormat.h"
 #include "SharedQueueTrace.h"
@@ -18528,6 +18529,163 @@ std::vector<std::uint8_t> BuildImmediateQueueCompositeChildPlayPack(
     builder.AddMedia(firstSoundId, std::move(firstPlanar));
     builder.AddMedia(secondSoundId, std::move(secondPlanar));
     return builder.Build();
+}
+
+TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCaller) {
+    enum class Shape { Random, Nested, Track, Queue, Variable, VariableTrack, NestedVariable, QueueTrack };
+    const auto run = [](Shape shape, int holdBlocks) {
+        constexpr auto action = harkentest::ObjectId(3003);
+        constexpr auto root = harkentest::ObjectId(4510);
+        constexpr auto sound = harkentest::ObjectId(4511);
+        constexpr auto other = harkentest::ObjectId(4512);
+        constexpr auto track = harkentest::ObjectId(4513);
+        const auto samples = harkentest::MakeDC(4096, 0.25f);
+        const float* planes[] = {samples.data()};
+        std::uint64_t revision{};
+        ASSERT_TRUE(ComputeMediaPcmContentRevisionV1(48000, 1, samples.size(), planes, 1, &revision));
+        ImageBuilder content(HK_PACK_KIND_CANONICAL_CONTENT);
+        content.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, 33, RequirementPayload(33, 1, 9));
+        std::vector<std::uint8_t> partition;
+        switch (shape) {
+        case Shape::Random:
+        case Shape::Nested:
+            partition = ImmediateContainerPlayPartitionPayload(33, 9, action, root, sound, revision, false,
+                MemoryScopeV1::Global, 1, nullptr,
+                shape == Shape::Random ? ContainerBatchShape::Direct : ContainerBatchShape::Nested);
+            break;
+        case Shape::Track:
+            partition = ImmediateTrackPlayPartitionPayload(33, 9, action, root, sound, revision, 1);
+            break;
+        case Shape::Queue:
+            partition = ImmediateSequenceQueuePlayPartitionPayload(33, 9, action, root, sound, other,
+                revision, revision, 1, MemoryScopeV1::Global);
+            break;
+        case Shape::Variable:
+        case Shape::VariableTrack:
+            partition = ImmediateVariableControlDiscretePlayPartitionPayload(33, 9, action, root, sound, other,
+                revision, revision, shape == Shape::VariableTrack);
+            break;
+        case Shape::NestedVariable:
+            partition = ImmediateRandomContainerToVariableControlPlayPartitionPayload(
+                33, 9, action, root, track, sound, revision);
+            break;
+        case Shape::QueueTrack:
+            partition = ImmediateQueueCompositeChildPlayPartitionPayload(33, 9, action, root, track,
+                harkentest::ObjectId(4514), sound, other, revision, revision, false);
+            break;
+        }
+        content.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, 33, std::move(partition));
+        const auto addStream = [&](VnObjectId id) {
+            std::vector<std::uint8_t> reference(sizeof(HkPackSoundMediaReference));
+            StoreObjectId(reference.data(), id);
+            StoreLE32(reference.data() + offsetof(HkPackSoundMediaReference, location), HK_PACK_MEDIA_LOCATION_EXTERNAL);
+            StoreLE32(reference.data() + offsetof(HkPackSoundMediaReference, loadMode), HK_PACK_MEDIA_LOAD_STREAM);
+            content.AddEntry(HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE, id, std::move(reference),
+                             HK_PACK_SOUND_MEDIA_REFERENCE_VINTAGE);
+        };
+        const bool queue = shape == Shape::Queue || shape == Shape::QueueTrack;
+        addStream(sound);
+        if (queue || shape == Shape::Variable || shape == Shape::VariableTrack) addStream(other);
+        const std::string paths[]{WriteTemp("host-composite-init.pack", BuildInit()),
+                                  WriteTemp("host-composite-content.pack", content.Build())};
+        struct Source {
+            std::vector<std::uint8_t> bytes;
+            std::thread::id caller = std::this_thread::get_id();
+            std::atomic<bool> callerRead{};
+            std::uint64_t payloadStart{};
+            std::atomic<bool> holdPayload{}, payloadEntered{};
+            std::atomic<std::uint64_t> firstOpened{};
+            std::atomic<unsigned> opened{}, released{};
+        } source;
+        const RuntimeMediaInfo info{48000, 1, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, samples.size()};
+        ASSERT_EQ(VN_OK, BuildRuntimeMedia(info,
+            {reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float)}, source.bytes));
+        source.payloadStart = LoadLE64(source.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
+        source.holdPayload.store(holdBlocks > 0);
+        auto config = MakeNullConfig(8, 256, 48000);
+        config.deviceMode = VN_DEVICE_HOST;
+        config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        VnMediaSourceResolverV1 resolver{};
+        resolver.structSize = sizeof(resolver);
+        resolver.userData = &source;
+        resolver.release = [](void*) {};
+        resolver.resolve = [](void* data, VnObjectId id, const char*, VnByteSourceDescV1* out) -> VnResult {
+            if (!out) return VN_OK;
+            auto& file = *static_cast<Source*>(data);
+            if (file.opened.fetch_add(1) == 0) file.firstOpened.store(id.low);
+            out->structSize = sizeof(*out);
+            out->byteLength = file.bytes.size();
+            out->userData = data;
+            out->release = [](void* data) { ++static_cast<Source*>(data)->released; };
+            out->readAt = [](void* data, std::uint64_t offset, void* destination, std::uint32_t count,
+                             std::uint32_t* read, const VnReadCancellationViewV1* cancel) -> std::int32_t {
+                auto& file = *static_cast<Source*>(data);
+                if (std::this_thread::get_id() == file.caller) file.callerRead.store(true);
+                if (offset >= file.payloadStart && file.holdPayload.load()) {
+                    file.payloadEntered.store(true);
+                    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                    while (file.holdPayload.load() && std::chrono::steady_clock::now() < until) {
+                        if (cancel && cancel->isCancelled(cancel->context)) return VN_BYTE_READ_CANCELLED;
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    }
+                }
+                if (offset > file.bytes.size() || count > file.bytes.size() - offset) return VN_BYTE_READ_IO_ERROR;
+                std::memcpy(destination, file.bytes.data() + offset, count);
+                *read = count;
+                return VN_BYTE_READ_OK;
+            };
+            return VN_OK;
+        };
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        ASSERT_NO_FATAL_FAILURE(ActivateHostActionPacks(paths));
+        EXPECT_EQ(0u, source.opened.load());
+        VnPostActionDesc post{};
+        post.structSize = sizeof(post);
+        post.actionId = action;
+        VnActionFiringHandle firing{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        std::array<float, 512> output{};
+        std::size_t audible{};
+        const auto start = std::chrono::steady_clock::now();
+        for (int block = 0; block < holdBlocks + 60; ++block) {
+            if (block == holdBlocks && holdBlocks > 0) {
+                EXPECT_TRUE(source.payloadEntered.load());
+                EXPECT_EQ(0u, audible);
+                source.holdPayload.store(false);
+            }
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+            ASSERT_EQ(VN_OK, Vn_Update());
+            for (int i = 0; i < 256; ++i) if (output[2 * i] != 0.0f) ++audible;
+            std::this_thread::sleep_until(start + std::chrono::milliseconds(5 * (block + 1)));
+        }
+        VnActionStepResult result{};
+        result.structSize = sizeof(result);
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 0, &result));
+        if (shape == Shape::QueueTrack) {
+            // This simultaneous streaming Queue child is unsupported. A cold
+            // request must report the same refusal once preparation completes.
+            EXPECT_EQ(VN_ACTION_STEP_FAILED, result.state);
+            EXPECT_EQ(VN_CAPABILITY_UNAVAILABLE, result.result);
+            EXPECT_EQ(0u, audible);
+        } else {
+            EXPECT_EQ(VN_OK, result.result);
+            EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, result.state);
+            EXPECT_EQ(samples.size() * (queue ? 2u : 1u), audible);
+        }
+        if (shape != Shape::QueueTrack) EXPECT_EQ(sound.low, source.firstOpened.load());
+        EXPECT_FALSE(source.callerRead.load());
+        ASSERT_EQ(VN_OK, Vn_Term());
+        session.Release();
+        EXPECT_EQ(queue ? 2u : 1u, source.opened.load());
+        EXPECT_EQ(source.opened.load(), source.released.load());
+    };
+    for (auto shape : {Shape::Random, Shape::Nested, Shape::Track, Shape::Queue, Shape::Variable,
+                       Shape::VariableTrack, Shape::NestedVariable, Shape::QueueTrack}) {
+        SCOPED_TRACE(static_cast<int>(shape));
+        run(shape, shape == Shape::QueueTrack ? 0 : 32);
+    }
 }
 
 std::vector<std::uint8_t> ImmediateSharedLeafFromContentRootPartitionPayload(

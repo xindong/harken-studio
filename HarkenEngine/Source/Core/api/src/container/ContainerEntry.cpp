@@ -160,12 +160,11 @@ ContainerPreparationContext MakeActionContainerPreparationContext(
     context.engine = plan.engine;
     context.initialSoundSequenceQueueRoute = plan.initialSoundSequenceQueueRoute;
     context.materializationSequence = plan.materializationSequence;
-    // Relative Sounds use their common pending lane. Each fixed group
-    // owns its own start boundary, even within the same firing.
-    const bool relativeSound = (plan.stepCount == 1 || plan.materializingSoundGroup) &&
-        !planned.deferredFrame && planned.step && planned.step->opcode == harken::ActionOpcodeV1::Play &&
-        planned.step->target.kind == harken::ActionTargetKindV1::Sound;
-    context.materializingDeferred = plan.materializingDeferred && !relativeSound;
+    // Relative starts wait for media before choosing a common page.
+    // Fixed groups retain a separate set of arms for each boundary.
+    const bool relativePlay = (plan.stepCount == 1 || plan.materializingSoundGroup) &&
+        !planned.deferredFrame && planned.step && planned.step->opcode == harken::ActionOpcodeV1::Play;
+    context.materializingDeferred = plan.materializingDeferred && !relativePlay;
     context.initialMediaWaitAllowed = !context.materializingDeferred && !planned.deferred && planned.deferredFrame == 0;
     if (plan.materializingDeferred && planned.step != nullptr) {
         context.preparedDeferredSequence = ResolveInitialActionPreparationSequence(
