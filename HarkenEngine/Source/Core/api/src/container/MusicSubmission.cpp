@@ -163,14 +163,14 @@ void CollectReceipts(harken::EngineMusicSession& session, mu::U64 rendered) {
 }
 
 bool Complete(const harken::EngineMusicOperation& op) noexcept {
-    if (!op.cancelled) {
-        if (op.audio.Receipt().stopped == mu::forever &&
-            ((op.purpose != harken::EngineMusicPurpose::Region && op.audio.Receipt().targetStarted == mu::forever) ||
+    const auto receipt = op.audio.Receipt();
+    if (!op.cancelled && receipt.invalidated == mu::forever) {
+        if (receipt.stopped == mu::forever &&
+            ((op.purpose != harken::EngineMusicPurpose::Region && receipt.targetStarted == mu::forever) ||
                 std::find(op.acknowledged.begin(), op.acknowledged.end(), false) != op.acknowledged.end())) return false;
         for (auto* leaf : op.members)
             if (leaf->child && !leaf->child->resourcesReleased) return false;
     } else {
-        const auto receipt = op.audio.Receipt();
         if (receipt.invalidated == mu::forever && receipt.stopped == mu::forever) return false;
         if (!op.audio.RecoveryComplete() && receipt.stopped == mu::forever) return false;
         for (std::size_t i = 0; i < op.members.size(); ++i) {

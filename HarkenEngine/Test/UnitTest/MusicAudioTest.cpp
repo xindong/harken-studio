@@ -32,6 +32,7 @@ TEST(MusicAudio, SilentClaimAndDeferredReceiptHoldSnapshotUntilWorkerJoin) {
     EXPECT_TRUE(op.Receipt().locked);
     EXPECT_EQ(never, op.Receipt().targetStarted);
     EXPECT_EQ(VN_IN_USE, op.Cancel(Key(1), 4));
+    EXPECT_EQ(VN_IN_USE, op.DisarmTarget(Key(1)));
     EXPECT_EQ(VN_STALE_HANDLE, op.Stop(Key(2), 5));
     ASSERT_EQ(VN_OK, queue.Retire(op));
     queue.Collect();
@@ -111,6 +112,47 @@ TEST(MusicAudio, MissingTargetPreventsWholeGroupAndRestoresTheSource) {
     EXPECT_EQ(6u, op.Receipt().faultFrame);
     EXPECT_EQ(never, op.Receipt().targetStarted);
     EXPECT_EQ(never, op.Receipt().synced);
+}
+
+TEST(MusicAudio, ReleasingTheOldTargetDoesNotReverseItsSourceUntilTheDeadline) {
+    for (const bool ready : {false, true}) {
+        SCOPED_TRACE(ready);
+        MusicGainSegment fade{0, 20, 1, 0, 0, 1, {}, true};
+        MusicAudioBinding bindings[]{{source, MusicVoiceRole::Source, 0, 20, {&fade, 1}},
+                                     {target, MusicVoiceRole::Target, 12}};
+        MusicAudioOperation op;
+        MusicAudioQueue queue;
+        ASSERT_EQ(VN_OK, op.Prepare({Key(1), 0, 12, 12, never, bindings}));
+        ASSERT_EQ(VN_OK, queue.Publish(op));
+        queue.BeginQuantum(0, 4);
+        EXPECT_FLOAT_EQ(.85f, queue.View(source).Gain(3));
+        queue.EndQuantum();
+        EXPECT_EQ(VN_STALE_HANDLE, op.DisarmTarget(Key(2)));
+        ASSERT_EQ(VN_OK, op.DisarmTarget(Key(1)));
+        ASSERT_EQ(VN_OK, op.DisarmTarget(Key(1)));
+        queue.BeginQuantum(4, 4);
+        Frame begin = 4, end = 8;
+        bool terminal = false;
+        queue.View(target).Window(begin, end, terminal);
+        EXPECT_TRUE(terminal);
+        EXPECT_EQ(begin, end);
+        EXPECT_FLOAT_EQ(.65f, queue.View(source).Gain(7));
+        queue.EndQuantum();
+        EXPECT_EQ(never, op.Receipt().targetStarted);
+        if (ready) ASSERT_EQ(VN_OK, op.CancelAndReplace(Key(1), 8));
+        queue.BeginQuantum(8, 24);
+        EXPECT_FLOAT_EQ(ready ? 1.f : .5f, queue.View(source).Gain(10));
+        EXPECT_FLOAT_EQ(ready ? 1.f : .4f, queue.View(source).Gain(12));
+        EXPECT_FLOAT_EQ(ready ? 1.f : .5f, queue.View(source).Gain(14));
+        EXPECT_FLOAT_EQ(1.f, queue.View(source).Gain(25));
+        queue.EndQuantum();
+        EXPECT_EQ(ready ? 8u : 12u, op.Receipt().invalidated);
+        EXPECT_EQ(never, op.Receipt().faultFrame);
+        EXPECT_EQ(never, op.Receipt().targetStarted);
+        EXPECT_EQ(never, op.Receipt().synced);
+        EXPECT_TRUE(op.RecoveryComplete());
+        EXPECT_EQ(VN_IN_USE, op.DisarmTarget(Key(1)));
+    }
 }
 
 TEST(MusicAudio, ReversalAndSameLevelHandoffLeaveOtherAncestorsIntact) {
@@ -546,8 +588,9 @@ TEST(MusicAudio, CancellationOrStopWinsWhileReadinessIsStillBeingChecked) {
         std::latch entered{1};
         std::latch release{1};
     };
-    for (bool stop : {false, true}) {
-        SCOPED_TRACE(stop);
+    enum class Command { Cancel, Stop, Disarm };
+    for (const auto command : {Command::Cancel, Command::Stop, Command::Disarm}) {
+        SCOPED_TRACE(static_cast<int>(command));
         const MusicAudioBinding b{target, MusicVoiceRole::Target, 17};
         MusicAudioOperation op;
         MusicAudioQueue queue;
@@ -564,7 +607,8 @@ TEST(MusicAudio, CancellationOrStopWinsWhileReadinessIsStillBeingChecked) {
             queue.EndQuantum();
         });
         race.entered.wait();
-        const auto status = stop ? op.Stop(Key(1), 17) : op.Cancel(Key(1), 17);
+        const auto status = command == Command::Stop ? op.Stop(Key(1), 17) :
+            command == Command::Cancel ? op.Cancel(Key(1), 17) : op.DisarmTarget(Key(1));
         race.release.count_down();
         render.join();
         ASSERT_EQ(VN_OK, status);
@@ -572,7 +616,7 @@ TEST(MusicAudio, CancellationOrStopWinsWhileReadinessIsStillBeingChecked) {
         EXPECT_FALSE(receipt.locked);
         EXPECT_EQ(never, receipt.targetStarted);
         EXPECT_EQ(never, receipt.synced);
-        EXPECT_EQ(17u, stop ? receipt.stopped : receipt.invalidated);
+        EXPECT_EQ(17u, command == Command::Stop ? receipt.stopped : receipt.invalidated);
         EXPECT_TRUE(op.RecoveryComplete());
     }
 }

@@ -1,4 +1,5 @@
 #include "Common/MusicScore.h"
+#include "container/MusicRuntime.h"
 #include "Common/MusicStreamSource.h"
 #if HARKEN_ENGINE_DEV
 #include <harken/HarkenDevelopment.h>
@@ -105,7 +106,7 @@ struct ColdSwitch {
 };
 
 #if HARKEN_ENGINE_DEV
-std::vector<VnMusicTransitionV1> ReadChanges(const Host& host, VnObjectId owner) {
+std::vector<VnMusicTransitionV1> ReadChanges(const Host& host, VnObjectId owner, m::U32 target = 1) {
     std::vector<VnMusicTransitionV1> out;
     std::uint64_t cursor = 0;
     for (;;) {
@@ -115,7 +116,8 @@ std::vector<VnMusicTransitionV1> ReadChanges(const Host& host, VnObjectId owner)
         EXPECT_EQ(VN_OK, result);
         if (result != VN_OK || !change.sequence || change.sequence <= cursor) return out;
         cursor = change.sequence;
-        if (change.firing == host.firing && change.ownerId == owner && change.targetOrdinal == 1)
+        if (change.firing == host.firing && change.ownerId == owner &&
+            (target == m::absent || change.targetOrdinal == target))
             out.push_back(change);
     }
 }
@@ -371,6 +373,15 @@ TEST(MusicStreamHost, ExternalLiveStemHeaderCannotBlockAnotherListener) {
     CheckIndependentStems(StemRead::FailedHeader);
 }
 
+void BindExternalMedia(PackBytes& external) {
+    VnMediaSourceResolverV1 resolver{sizeof(resolver), 0, &external,
+        +[](void* context, VnObjectId, const char*, VnByteSourceDescV1* out) -> VnResult {
+            if (out) *out = static_cast<PackBytes*>(context)->Source();
+            return VN_OK;
+        }, +[](void*) {}};
+    ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+}
+
 void CheckPending(bool header, bool together, bool twin = false) {
     for (const bool withdraw : {false, true}) {
         if (together && withdraw) continue;
@@ -426,14 +437,7 @@ void CheckPending(bool header, bool together, bool twin = false) {
         config.prebufferMs = 1;
         harkentest::EngineSession session(config);
         ASSERT_EQ(VN_OK, session.InitResult());
-        if (header) {
-            VnMediaSourceResolverV1 resolver{sizeof(resolver), 0, &external,
-                +[](void* context, VnObjectId, const char*, VnByteSourceDescV1* out) -> VnResult {
-                    if (out) *out = static_cast<PackBytes*>(context)->Source();
-                    return VN_OK;
-                }, +[](void*) {}};
-            ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
-        }
+        if (header) ASSERT_NO_FATAL_FAILURE(BindExternalMedia(external));
         ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
         ASSERT_NO_FATAL_FAILURE(host.Render(20, true));
         const auto start = host.Onset();
@@ -1107,5 +1111,226 @@ TEST(MusicStreamHost, RestoredPickupStreamFollowsTheSameQueueClockAcrossDecoderL
         Sample(host, start + frame(2.10), 0, .25f);
         host.Stop();
     }
+}
+
+enum class ReplaceRead { Ready, Withdraw, Payload, Header };
+
+void CheckReplacedStream(ReplaceRead read, bool nested, bool priorStream) {
+    SCOPED_TRACE(static_cast<int>(read));
+    SCOPED_TRACE(nested);
+    SCOPED_TRACE(priorStream);
+    const bool header = read == ReplaceRead::Header;
+    const bool wait = header || read == ReplaceRead::Payload;
+    Host host;
+    auto& f = host.pack;
+    ScoreBuilder score(f);
+    score.Range(2);
+    const auto a = score.Part(.125f, 0, 3);
+    const auto b = score.Part(0, .25f, 3);
+    const auto c = score.Part(0, .375f, 3);
+    f.additionalMedia[0].stream = priorStream;
+    f.additionalMedia[1].stream = true;
+    if (header) f.externalMediaId = f.additionalMedia[1].id;
+    const m::Rule rule{.exitAt = m::ExitAt::NextBeat};
+    const auto owner = nested ? score.Group({a, score.Group({b, c}, score.inner, {})}, f.variableId, {rule}) :
+        score.Group({a, b, c}, f.variableId, {rule});
+    f.rootId = owner.stableId;
+    ASSERT_TRUE(f.Build());
+    PackBytes init{f.init}, content{f.content}, external{f.externalBytes};
+    auto& delayed = header ? external : content;
+    ASSERT_NO_FATAL_FAILURE(delayed.Locate(f.additionalMedia[1].planar));
+    auto config = HostConfig();
+    config.prebufferMs = 1;
+    config.maxStreams = 1;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    if (header) ASSERT_NO_FATAL_FAILURE(BindExternalMedia(external));
+    auto* engine = harken::detail::ActiveEngine();
+    ASSERT_NE(nullptr, engine);
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    const auto onset = host.Onset();
+    ASSERT_LT(onset, host.pcm.size());
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Render(20, true));
+    ASSERT_EQ(priorStream ? 0u : 1u, engine->streams.FreeSlotCount());
+    if (read == ReplaceRead::Withdraw) {
+        ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 0));
+        ASSERT_NO_FATAL_FAILURE(host.Render(8, true));
+        ASSERT_EQ(1u, engine->streams.FreeSlotCount());
+    }
+    auto& barrier = header ? delayed.holdHeader : delayed.hold;
+    barrier.store(wait);
+    ASSERT_EQ(VN_OK, Vn_SetValue(nested ? score.inner : f.variableId, nested ? 1 : 2));
+    ASSERT_NO_FATAL_FAILURE(host.Render(80, true));
+    barrier.store(false);
+    if (wait) {
+        ASSERT_TRUE((header ? delayed.enteredHeader : delayed.entered).load());
+        ASSERT_NO_FATAL_FAILURE(host.Render(100, true));
+    }
+    const auto beat = onset + (wait ? rate : rate / 2);
+    ASSERT_GT(host.pcm.size(), beat);
+    for (auto i = onset; i < host.pcm.size(); ++i) {
+        ASSERT_FLOAT_EQ(i < beat ? .125f : 0, host.pcm[i]) << i;
+        ASSERT_FLOAT_EQ(i < beat ? 0 : .375f, host.right[i]) << i;
+    }
+#if HARKEN_ENGINE_DEV
+    auto changes = ReadChanges(host, f.rootId, m::absent);
+    std::erase_if(changes, [](const auto& c) { return c.targetOrdinal == 0; });
+    ASSERT_FALSE(changes.empty());
+    const auto total = [&](auto stage) {
+        return std::count_if(changes.begin(), changes.end(), [stage](const auto& c) { return c.stage == stage; });
+    };
+    EXPECT_EQ(1u, total(VN_MUSIC_TRANSITION_STARTED));
+    EXPECT_EQ(1u, total(VN_MUSIC_TRANSITION_CANCELLED));
+    EXPECT_EQ(0u, total(VN_MUSIC_TRANSITION_FAILED));
+
+    for (const auto& change : changes) {
+        if (change.stage == VN_MUSIC_TRANSITION_STARTED) {
+            EXPECT_EQ(beat, change.actualStartFrame);
+            EXPECT_EQ(nested, change.transition == changes.front().transition);
+            if (wait) {
+                EXPECT_TRUE(std::any_of(changes.begin(), changes.end(), [&](const auto& pending) {
+                    return pending.stage == VN_MUSIC_TRANSITION_WAITING &&
+                        pending.transition == change.transition && (!nested || pending.attempt != changes.front().attempt);
+                }));
+            }
+        }
+    }
+#endif
+    host.Stop();
+}
+
+TEST(MusicStreamHost, ReplacingAnUnheardBeatCanReuseTheOnlyPrebuffer) {
+    CheckReplacedStream(ReplaceRead::Ready, false, true);
+    CheckReplacedStream(ReplaceRead::Withdraw, false, true);
+}
+
+TEST(MusicStreamHost, LateReplacementCannotStartTheWithdrawnTarget) {
+    CheckReplacedStream(ReplaceRead::Payload, false, false);
+    CheckReplacedStream(ReplaceRead::Payload, false, true);
+    CheckReplacedStream(ReplaceRead::Header, false, true);
+}
+
+TEST(MusicStreamHost, ReselectingInsideAnUnheardTargetRetainsOnlyTheTransition) {
+    CheckReplacedStream(ReplaceRead::Ready, true, true);
+    CheckReplacedStream(ReplaceRead::Payload, true, true);
+    CheckReplacedStream(ReplaceRead::Header, true, true);
+}
+
+enum class FadeRead { ResidentToStream, StreamToStream, StreamToResident, Return, Late, Header, FailedHeader };
+
+Ref TwoPartTarget(ScoreBuilder& score) {
+    const auto phrase = score.Sound(12, 0, .125f);
+    const auto stray = score.Sound(1, 0, .0625f);
+    auto& music = score.music;
+    music.tracks.push_back({m::absent, {1, 1}});
+    music.tracks.push_back({m::absent, {2, 1}});
+    music.clips.push_back({ObjectId(score.serial++), 7, 17, 0, 0, 0, 0, 23040});
+    music.clips.push_back({ObjectId(score.serial++), 7, 18, 0, 0, 0, 96, 1920});
+    const auto first = score.Add(Kind::Track, 1, {phrase});
+    const auto second = score.Add(Kind::Track, 2, {stray});
+    music.segments.push_back({{0, 23040, 23040}, {}});
+    return score.Add(Kind::Segment, 1, {first, second});
+}
+
+void CheckFadeReselection(FadeRead mode) {
+    SCOPED_TRACE(static_cast<int>(mode));
+    const bool late = mode == FadeRead::Late || mode == FadeRead::Header;
+    const bool fail = mode == FadeRead::FailedHeader;
+    const bool header = mode == FadeRead::Header || fail;
+    const bool reenter = mode == FadeRead::Return;
+    Host host;
+    auto& f = host.pack;
+    ScoreBuilder score(f);
+    const auto old = score.Part(.25f, 0, 10);
+    const auto x = header ? TwoPartTarget(score) : score.Part(0, .125f, 10);
+    const auto y = score.Part(0, .375f, 10);
+    const auto inner = score.Group({x, y}, score.inner, {});
+    f.music.containers.back().response = m::Response::Fixed;
+    f.rootId = score.Group({old, inner}, f.variableId, {
+        {.from = firstChild, .to = secondChild, .exitAt = m::ExitAt::NextMeasure,
+         .fadeOut = {.enabled = 1, .offsetNs = -1000000000, .durationNs = 1000000000}}, {}}).stableId;
+    f.additionalMedia[0].stream = mode != FadeRead::ResidentToStream;
+    f.additionalMedia.back().stream = mode != FadeRead::StreamToResident;
+    if (header) f.externalMediaId = f.additionalMedia.back().id;
+    ASSERT_TRUE(f.Build());
+    PackBytes init{f.init}, content{f.content}, external{f.externalBytes};
+    auto& delayed = header ? external : content;
+    ASSERT_NO_FATAL_FAILURE(delayed.Locate(f.additionalMedia.back().planar));
+    auto config = HostConfig();
+    config.prebufferMs = 1;
+    config.maxStreams = 1;
+    if (mode == FadeRead::StreamToResident) config.maxVoices = 2;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    if (header) ASSERT_NO_FATAL_FAILURE(BindExternalMedia(external));
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    const auto start = host.Onset();
+    ASSERT_LT(start, host.pcm.size());
+    ASSERT_NO_FATAL_FAILURE(WriteAt(host, start + frame(4.5), f.variableId, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Render(145, true));
+    auto& barrier = header ? delayed.holdHeader : delayed.hold;
+    barrier.store(late || reenter);
+    delayed.failHeader.store(fail);
+    ASSERT_EQ(VN_OK, Vn_SetValue(score.inner, 1));
+    if (fail) {
+        ASSERT_NO_FATAL_FAILURE(host.Render(18, true));
+        ASSERT_TRUE(external.rejected.load());
+        const auto turn = host.pcm.size();
+        ASSERT_NO_FATAL_FAILURE(host.Render(24, true));
+        EXPECT_GT(host.pcm.back(), host.pcm[turn]);
+        ASSERT_EQ(VN_OK, Vn_SetValue(score.inner, 0));
+        ASSERT_NO_FATAL_FAILURE(host.Render(260, true));
+        const auto beat = start + frame(6);
+        ASSERT_GT(host.pcm.size(), beat);
+        EXPECT_GT(host.pcm[beat], 0);
+        EXPECT_FLOAT_EQ(.125f, host.right[beat]);
+        Sample(host, start + frame(6.75), 0, .1875f);
+        ASSERT_NO_FATAL_FAILURE(host.Stop());
+        return;
+    }
+    if (reenter || late) {
+        ASSERT_NO_FATAL_FAILURE(host.Render(late ? 165 : 26, true));
+        if (reenter) {
+            ASSERT_EQ(VN_OK, Vn_SetValue(score.inner, 0));
+            ASSERT_NO_FATAL_FAILURE(host.Render(6, true));
+        }
+        barrier.store(false);
+        ASSERT_TRUE((header ? delayed.enteredHeader : delayed.entered).load());
+    }
+    ASSERT_NO_FATAL_FAILURE(host.Render(late ? 385 : 190, true));
+    const auto beat = start + frame(late ? 8 : 6);
+    ASSERT_GT(host.pcm.size(), beat);
+    for (auto i = start; i < beat; ++i) ASSERT_EQ(0, host.right[i]) << i;
+    Sample(host, start + frame(5), .25f, 0);
+    Sample(host, start + frame(5.25), .1875f, 0);
+    Sample(host, start + frame(5.375), .15625f, 0);
+    Sample(host, start + frame(5.5), .125f, 0);
+    Sample(host, start + frame(5.75), .0625f, 0);
+    Sample(host, beat, 0, reenter ? .125f : .375f);
+    const auto& sessionState = *harken::detail::ActiveEngine()->musicSession;
+    for (const auto& tree : sessionState.trees) {
+        for (const auto& op : tree->operations)
+            EXPECT_FALSE(op->audio.RecoveryComplete() && op->audio.Receipt().invalidated != m::forever);
+    }
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
+
+TEST(MusicStreamHost, UnheardStreamReselectionContinuesTheOldSourceFade) {
+    CheckFadeReselection(FadeRead::ResidentToStream);
+    CheckFadeReselection(FadeRead::StreamToStream);
+    CheckFadeReselection(FadeRead::StreamToResident);
+}
+
+TEST(MusicStreamHost, ReversingAWaitingInnerChoiceReopensTheReleasedStream) {
+    CheckFadeReselection(FadeRead::Return);
+    CheckFadeReselection(FadeRead::FailedHeader);
+}
+
+TEST(MusicStreamHost, LateInnerReselectionKeepsTheOuterRuleAndMissesOnlyOneMeasure) {
+    CheckFadeReselection(FadeRead::Late);
+    CheckFadeReselection(FadeRead::Header);
 }
 } // namespace

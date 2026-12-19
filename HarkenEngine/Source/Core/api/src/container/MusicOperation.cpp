@@ -211,7 +211,7 @@ VnResult StageTransition(Tree& tree, const mu::Change& change, U64 now, U64 thro
     if (change.stage == mu::ChangeStage::Cancelled || change.stage == mu::ChangeStage::Complete ||
         std::min(change.firstExecution, lock) >= through) return VN_OK;
     Op* group = nullptr;
-    if (lock >= now && RetainedTarget(tree.plan, change)) {
+    if (!change.targetReleased && lock >= now && RetainedTarget(tree.plan, change)) {
         auto& op = Operation(tree, change.attempt, Purpose::Transition, lock);
         if (!op.published) {
             op.desc.sourceFrame = change.firstExecution;

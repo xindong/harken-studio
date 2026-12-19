@@ -14,6 +14,7 @@ using Frame = std::uint64_t;
 constexpr Frame none = kNoMusicFrame;
 constexpr Frame claimed = none - 1;
 constexpr Frame blocked = none - 2;
+constexpr Frame disarmed = none - 3;
 
 Frame Add(Frame value, Frame delta) noexcept {
     return value > none - delta ? none : value + delta;
@@ -80,7 +81,7 @@ struct Quantum {
     Frame first{}, last{}, offset{};
     Frame end{none}, undo{none}, target{none}, source{none}, sync{none};
     Frame stopped{none}, cancelled{none}, fault{none};
-    bool halted{}, unavailable{}, replacing{}, recovered{};
+    bool halted{}, unavailable{}, replacing{}, recovered{}, retiringTarget{};
 };
 
 } // namespace
@@ -185,12 +186,18 @@ VnResult MusicAudioOperation::Prepare(const MusicAudioDesc& desc) noexcept {
 
 bool MusicAudioOperation::Reusable() const noexcept { return !published_ && pins_ == 0; }
 
+VnResult MusicAudioOperation::DisarmTarget(const MusicPlaybackKey& key) noexcept {
+    if (!prepared_ || key != desc_.key) return VN_STALE_HANDLE;
+    Frame expected = none;
+    return gate_.compare_exchange_strong(expected, disarmed) || expected == disarmed ? VN_OK : VN_IN_USE;
+}
+
 VnResult MusicAudioOperation::RequestCancel(const MusicPlaybackKey& key, Frame frame, bool replace) noexcept {
     if (!prepared_ || key != desc_.key) return VN_STALE_HANDLE;
-    if (frame >= blocked) return VN_INVALID_ARG;
-    if (frame > desc_.targetFrame || gate_.load() != none) return VN_IN_USE;
+    if (frame >= disarmed) return VN_INVALID_ARG;
+    Frame expected = gate_.load();
+    if (frame > desc_.targetFrame || (expected != none && expected != disarmed)) return VN_IN_USE;
     replacing_ = replace;
-    Frame expected = none;
     return gate_.compare_exchange_strong(expected, frame) ? VN_OK : VN_IN_USE;
 }
 
@@ -492,11 +499,14 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready read
         const auto due = q.target;
         q.target = none;
         auto gate = op.gate_.load();
-        if (q.first < q.last && due < q.last && gate == none) {
-            const bool cut = q.halted || due >= q.end;
-            const bool fail = !cut && (q.unavailable || due < q.first);
-            const auto next = cut || fail ? blocked : claimed;
-            if (op.gate_.compare_exchange_strong(gate, next)) {
+        if (q.first < q.last && due < q.last) {
+            // The only intermediate state on the way to a terminal gate
+            // is DisarmTarget winning between the load and the first CAS.
+            for (unsigned turn = 0; turn < 2 && (gate == none || gate == disarmed); ++turn) {
+                const bool cut = gate == disarmed || q.halted || due >= q.end;
+                const bool fail = !cut && (q.unavailable || due < q.first);
+                const auto next = cut || fail ? blocked : claimed;
+                if (!op.gate_.compare_exchange_strong(gate, next)) continue;
                 gate = next;
                 if (next == claimed) q.target = due;
                 else {
@@ -504,9 +514,11 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready read
                     q.cancelled = std::max(due, q.first);
                     if (fail) q.fault = q.cancelled;
                 }
+                break;
             }
         }
-        if (gate < blocked && q.first < q.last && Add(gate, q.offset) < q.last) {
+        q.retiringTarget = gate == disarmed;
+        if (gate < disarmed && q.first < q.last && Add(gate, q.offset) < q.last) {
             if (op.cancelledLogical_ == none) {
                 q.cancelled = std::max(q.first, Add(gate, q.offset));
                 op.cancelledLogical_ = Subtract(q.cancelled, q.offset);
@@ -563,7 +575,7 @@ void MusicVoiceView::Window(Frame& begin, Frame& end, bool& terminal, bool* natu
         cut = std::min(cut, q.end);
         if (b.role == MusicVoiceRole::Target) {
             begin = std::max({begin, Add(b.beginFrame, q.offset), Add(q.op->desc_.targetFrame, q.offset)});
-            cut = std::min(cut, Add(q.undo, q.offset));
+            cut = std::min(cut, q.retiringTarget ? q.first : Add(q.undo, q.offset));
         }
         const auto limit = Add(b.endFrame, q.offset);
         if (q.first < q.last && limit <= q.last) {

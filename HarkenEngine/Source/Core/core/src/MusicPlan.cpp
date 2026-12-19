@@ -1301,9 +1301,19 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
         if (endpoint == pending.to) {
             bool changed = false;
             const auto status = TargetChanged(read, p, c, pending.target, changed);
-            if (status != VN_OK || !changed) return status;
+            if (status != VN_OK) return status;
+            // A newer inner choice can have released this attempt's decoder
+            // while its source is still following the original fade. Even
+            // selecting the old content again now requires a fresh attempt.
+            auto previous = pending;
+            for (const auto& waiting : motive.waiting) {
+                if (waiting.attempt.op == pending.attempt.op &&
+                    waiting.attempt.attempt > previous.attempt.attempt)
+                    previous.attempt.attempt = waiting.attempt.attempt;
+            }
+            if (!changed && !pending.targetReleased && previous.attempt == pending.attempt) return VN_OK;
             if (const auto rc = Cancel(p, c, pending, now); rc != VN_OK) return rc;
-            return Prepare(read, history, p, c, owner, endpoint, row, motive, &pending, motive.mediaReadyAt);
+            return Prepare(read, history, p, c, owner, endpoint, row, motive, &previous, motive.mediaReadyAt);
         }
         if (const auto rc = Cancel(p, c, pending, now); rc != VN_OK) return rc;
         if (endpoint == pending.from) return VN_OK;
@@ -1313,7 +1323,8 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
 
 } // namespace
 
-VnResult WithdrawUnstarted(const TreePlan& plan, const Attempt& attempt, U64 at, TreePlan& out) noexcept try {
+VnResult WithdrawUnstarted(const TreePlan& plan, const Attempt& attempt, U64 at, TreePlan& out,
+                           Withdrawal scope) noexcept try {
     if (!plan.continuation || plan.paused || plan.moreWork || at > INT64_MAX) return VN_INVALID_ARG;
     const auto pending = std::find_if(plan.changes.begin(), plan.changes.end(), [&](const auto& change) {
         return change.attempt == attempt && !Started(change) && !Cancelled(change);
@@ -1321,7 +1332,16 @@ VnResult WithdrawUnstarted(const TreePlan& plan, const Attempt& attempt, U64 at,
     if (pending == plan.changes.end()) return VN_STALE_HANDLE;
     TreePlan next = plan;
     auto c = std::make_shared<Continuation>(*plan.continuation);
-    if (const auto rc = Cancel(next, *c, *pending, at); rc != VN_OK) return rc;
+    if (scope == Withdrawal::UnheardTarget) {
+        // Keep the parent's running source envelope, never the old target's
+        // later clips, pending selections, descendant queues or events.
+        RemoveTarget(next, *c, *pending);
+        for (auto& change : next.changes) if (change.attempt == attempt) {
+            change.target = 0;
+            change.targetReleased = true;
+            std::erase_if(change.locked, [&](auto id) { return Find(next, id) == next.instances.end(); });
+        }
+    } else if (const auto rc = Cancel(next, *c, *pending, at); rc != VN_OK) return rc;
     const auto status = detail::Finalize(next, plan.origin.service, std::move(c));
     if (status == VN_OK) out = std::move(next);
     return status;

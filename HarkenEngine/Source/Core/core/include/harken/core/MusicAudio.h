@@ -101,6 +101,9 @@ public:
     // Descriptor spans and this object remain stable until Reusable().
     VnResult Prepare(const MusicAudioDesc& desc) noexcept;
     // Cancel uses the transport clock. Stop always uses absolute mixer time.
+    // Release an unheard target while retaining the source's scheduled
+    // fade. A subsequent cancellation chooses replacement or recovery.
+    VnResult DisarmTarget(const MusicPlaybackKey& key) noexcept;
     VnResult Cancel(const MusicPlaybackKey& key, std::uint64_t frame) noexcept;
     VnResult CancelAndReplace(const MusicPlaybackKey& key, std::uint64_t frame) noexcept;
     VnResult Stop(const MusicPlaybackKey& key, std::uint64_t frame) noexcept;
