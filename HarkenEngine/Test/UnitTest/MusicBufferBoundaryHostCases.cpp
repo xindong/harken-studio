@@ -205,14 +205,17 @@ TEST(MusicBufferBoundaryHost, MissedEmbeddedClipFailsWithoutPlayingOnlyTheSuffix
     CheckLateFixed(Layout::Track);
 }
 
-TEST(MusicBufferBoundaryHost, MissedStreamingClipCannotSuppressThePriorAttackInTheSameQuantum) {
+void CheckMissedAdjacentClip(unsigned ring) {
     Boundary scene;
-    ASSERT_NO_FATAL_FAILURE(scene.Start(Layout::Adjacent, false));
-    ASSERT_NO_FATAL_FAILURE(scene.WaitForPayload());
+    ASSERT_NO_FATAL_FAILURE(scene.Start(Layout::Adjacent, false, Supply::First, ring));
+    if (!ring) {
+        ASSERT_NO_FATAL_FAILURE(scene.WaitForPayload());
+    }
     const auto marker = scene.seam - 125;
     ASSERT_EQ(marker / block, scene.seam / block);
     ASSERT_LT(scene.pcm.size(), marker);
     ASSERT_NO_FATAL_FAILURE(scene.Until(scene.seam + 4 * block));
+    if (ring) EXPECT_FALSE(scene.target->entered.load());
     scene.ExpectFailure(false, scene.seam);
     scene.target->hold.store(false);
     ASSERT_NO_FATAL_FAILURE(scene.Render(36, true));
@@ -224,6 +227,14 @@ TEST(MusicBufferBoundaryHost, MissedStreamingClipCannotSuppressThePriorAttackInT
         ASSERT_NEAR(companion, scene.pcm[i], .00001f) << i;
         ASSERT_EQ(0.f, scene.right[i]) << i;
     }
+}
+
+TEST(MusicBufferBoundaryHost, MissedStreamingClipCannotSuppressThePriorAttackInTheSameQuantum) {
+    CheckMissedAdjacentClip(0);
+}
+
+TEST(MusicBufferBoundaryHost, ImmediateStreamCapacityFailureCannotSuppressThePriorAttack) {
+    CheckMissedAdjacentClip(block / 2);
 }
 
 TEST(MusicBufferBoundaryHost, LateLiveTargetCannotArtificiallyExtendAFiniteSource) {
