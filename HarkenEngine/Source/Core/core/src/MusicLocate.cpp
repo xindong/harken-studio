@@ -1066,32 +1066,39 @@ std::optional<Attempt> PendingCut(const TreePlan& plan, const Continuation& c, I
 }
 
 VnResult HoldBeyondCut(TreePlan& plan, Continuation& c, const Attempt& by, InstanceId owner,
-                       InstanceId firstNew, U64 stop) {
+                       InstanceId firstNew, U64 stop, bool withholdRows) {
     // Mount may itself have added holds. Resolve the saved attempt again
     // instead of keeping an iterator into the old vector across the mount.
     const auto hold = std::find_if(c.held.begin(), c.held.end(), [&](const auto& h) { return h.by == by; });
     if (hold == c.held.end()) return VN_STALE_HANDLE;
+    // New rows whose bodies cannot start must not acquire a fresh pickup.
+    // Keep the already running owner through its own audible cutoff.
+    const U64 rowStop = withholdRows ? 0 : stop;
     for (auto& i : plan.instances) {
         if (i.id >= firstNew || i.id == owner)
-            i.window.last = std::max(i.window.first, std::min(i.window.last, stop));
+            i.window.last = std::max(i.window.first, std::min(i.window.last, i.id == owner ? stop : rowStop));
     }
     std::erase_if(plan.events, [&](const auto& e) {
-        if (e.attempt == hold->by || e.frame < stop || (e.instance < firstNew && e.instance != owner))
-            return false;
+        if (e.attempt == hold->by || (e.instance < firstNew && e.instance != owner)) return false;
+        const bool newSync = withholdRows && e.instance == owner && e.kind == EventKind::Sync &&
+            std::any_of(plan.changes.begin(), plan.changes.end(), [&](const auto& link) {
+                return link.attempt == e.attempt && link.target >= firstNew;
+            });
+        if (e.frame < (e.instance == owner && !newSync ? stop : rowStop)) return false;
         hold->events.push_back(e);
         return true;
     });
     std::erase_if(plan.selections, [&](const auto& t) {
-        if (t.instance < firstNew || t.start < stop) return false;
+        if (t.instance < firstNew || t.start < rowStop) return false;
         hold->selections.push_back(t);
         return true;
     });
     for (auto& leaf : plan.leaves) {
-        if (leaf.need.instance >= firstNew && leaf.need.required.first < stop)
-            leaf.need.required.last = std::min(leaf.need.required.last, stop);
+        if (leaf.need.instance >= firstNew && leaf.need.required.first < rowStop)
+            leaf.need.required.last = std::min(leaf.need.required.last, rowStop);
     }
     std::erase_if(plan.leaves, [&](const auto& leaf) {
-        if (leaf.need.instance < firstNew || leaf.need.required.first < stop) return false;
+        if (leaf.need.instance < firstNew || leaf.need.required.first < rowStop) return false;
         hold->leaves.push_back(leaf);
         return true;
     });
@@ -1221,8 +1228,9 @@ void BoundOwner(TreePlan& plan, Continuation& c, InstanceId id, EndKind end, Ins
             anchor.exactExit = exit;
             anchor.exactTail = tail;
         }
-        std::erase_if(plan.events, [id](const auto& e) {
-            return e.instance == id && (e.kind == EventKind::End || e.kind == EventKind::HardStop);
+        std::erase_if(plan.events, [id, attempt = instance->attempt](const auto& e) {
+            return e.instance == id && e.attempt == attempt &&
+                   (e.kind == EventKind::End || e.kind == EventKind::HardStop);
         });
         if (instance->window.last != forever)
             plan.events.push_back({instance->window.last == instance->hardEnd ? EventKind::HardStop : EventKind::End,
@@ -1239,8 +1247,8 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     if (owner == plan.instances.end() || previous == plan.instances.end() || !anchor || !prior)
         return VN_STALE_HANDLE;
     const auto stop = owner->window.last;
-    const auto until = std::min(stop, anchor->advanceUntil);
-    const auto hold = PendingCut(plan, c, owner->id);
+    const auto until = reselect ? stop : std::min(stop, anchor->advanceUntil);
+    const auto hold = reselect ? std::nullopt : PendingCut(plan, c, owner->id);
     const bool reversible = hold && until < anchor->naturalEnd;
     if (resume.next.frame >= Limit(until)) {
         if (reversible) c.queues.push_back(std::move(resume));
@@ -1337,6 +1345,12 @@ VnResult RevisitQueue(const ReadContext& read, const SelectionHistory& history, 
     auto cursor = *before->after;
     cursor.skipped.clear();
     const auto exit = before->exactExit;
+    const auto* anchor = GetAnchor(c, owner);
+    if (!anchor) return VN_STALE_HANDLE;
+    const auto hold = PendingCut(p, c, owner);
+    const auto stop = container->window.last;
+    const auto until = std::min(stop, anchor->advanceUntil);
+    const auto firstNew = p.nextInstance;
     std::erase_if(c.queues, [owner](const auto& q) { return q.owner == owner; });
     if (exit.frame == INT64_MAX) {
         // No finite seam exists yet. A lazy child may finish on a later
@@ -1348,17 +1362,20 @@ VnResult RevisitQueue(const ReadContext& read, const SelectionHistory& history, 
                 [&](const auto& q) { return Under(p, q.owner, source); }))
             c.queues.push_back({owner, source, exit, std::move(cursor)});
         BoundOwner(p, c, owner, kind, exit, exit);
-        return VN_OK;
+        return hold ? HoldBeyondCut(p, c, *hold, owner, firstNew, stop) : VN_OK;
     }
     // The old end belonged to the old selection. Re-evaluate against the
     // ancestor clip, never against the duration of an unplayed candidate.
     container->window.last = container->hardEnd;
     container->exit = forever;
     container->end = EndKind::Unknown;
-    std::erase_if(p.events, [owner](const auto& e) {
-        return e.instance == owner && (e.kind == EventKind::End || e.kind == EventKind::HardStop);
+    std::erase_if(p.events, [owner, attempt = container->attempt](const auto& e) {
+        return e.instance == owner && e.attempt == attempt &&
+               (e.kind == EventKind::End || e.kind == EventKind::HardStop);
     });
-    return ExtendQueue(read, history, p, c, service, {owner, source, exit, std::move(cursor)}, existing, true);
+    const auto rc = ExtendQueue(read, history, p, c, service, {owner, source, exit, std::move(cursor)}, existing, true);
+    if (rc != VN_OK || !hold) return rc;
+    return HoldBeyondCut(p, c, *hold, owner, firstNew, stop, exit.frame >= Limit(until));
 }
 
 static void Retire(TreePlan& plan, Continuation& c, U64 now) {

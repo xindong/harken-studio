@@ -444,9 +444,10 @@ auto Branch(const TreePlan& plan, InstanceId root) {
 
 void RemoveTarget(TreePlan& plan, Continuation& c, const Change& change) {
     const auto ids = Branch(plan, change.target);
-    std::erase_if(plan.events, [&](const auto& e) {
+    const auto withdrawn = [&](const auto& e) {
         return e.attempt == change.attempt || ids.contains(e.instance) || ids.contains(e.attempt.op.owner);
-    });
+    };
+    std::erase_if(plan.events, withdrawn);
     std::erase_if(plan.leaves, [&](const auto& leaf) { return ids.contains(leaf.need.instance); });
     std::erase_if(plan.selections, [&](const auto& t) { return ids.contains(t.instance); });
     std::erase_if(plan.changes, [&](const auto& item) { return ids.contains(item.attempt.op.owner); });
@@ -456,7 +457,7 @@ void RemoveTarget(TreePlan& plan, Continuation& c, const Change& change) {
     std::erase_if(c.queues, [&](const auto& q) { return ids.contains(q.owner); });
     std::erase_if(c.held, [&](const auto& held) { return ids.contains(held.by.op.owner); });
     for (auto& held : c.held) {
-        std::erase_if(held.events, [&](const auto& e) { return ids.contains(e.instance) || ids.contains(e.attempt.op.owner); });
+        std::erase_if(held.events, withdrawn);
         std::erase_if(held.leaves, [&](const auto& leaf) { return ids.contains(leaf.need.instance); });
         std::erase_if(held.selections, [&](const auto& t) { return ids.contains(t.instance); });
         std::erase_if(held.prior, [&](const auto& prior) { return ids.contains(prior.id); });

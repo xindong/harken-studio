@@ -1124,6 +1124,72 @@ TEST(MusicPlan, QueueDurationWaitsForDeferredDescendantsBeforeReleasingTheOuterS
     }
 }
 
+TEST(MusicPlan, QueueDurationReselectionPreservesTheOuterCutUntilWithdrawal) {
+    for (const bool fade : {false, true}) for (const bool open : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << fade << "/" << open);
+        Score s;
+        const auto alternate = s.Sound(4);
+        if (open) s.loops.back() = {0, 1};
+        const auto choice = s.Group(Mode::Match, {s.Part(2), alternate}, {}, Response::Fixed);
+        const auto inner = s.Group(Mode::Queue, {s.Part(2), choice});
+        auto exit = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+        if (fade) exit.fadeOut = {1, absent, 0, 500000000};
+        const auto root = s.Group(Mode::Match, {inner, s.Part(8)}, {exit, Rule{}});
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 8), {}, p));
+        ASSERT_EQ(VN_OK, Set(s, p, 1, 1, .25));
+        ASSERT_EQ(At(2), p.changes.back().sync);
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 1, .5));
+        const auto cut = std::find_if(p.leaves.begin(), p.leaves.end(), [&](const auto& leaf) {
+            return leaf.need.leaf.sound == alternate.stableId;
+        });
+        if (fade) {
+            ASSERT_NE(p.leaves.end(), cut);
+            EXPECT_EQ((MixWindow{At(2), At(2.5)}), cut->need.required);
+            EXPECT_FLOAT_EQ(.5f, EvaluateGain(*cut, At(2.25)));
+        } else EXPECT_EQ(p.leaves.end(), cut);
+        ASSERT_EQ(VN_OK, Set(s, p, 1, 0, .75));
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(1), At(3)}, {}, p));
+        const auto restored = std::find_if(p.leaves.begin(), p.leaves.end(), [&](const auto& leaf) {
+            return leaf.need.leaf.sound == alternate.stableId;
+        });
+        ASSERT_NE(p.leaves.end(), restored);
+        EXPECT_EQ(At(2), restored->need.required.first);
+        EXPECT_GT(restored->need.required.last, At(3));
+        EXPECT_FLOAT_EQ(1.f, EvaluateGain(*restored, At(2.25)));
+    }
+}
+
+TEST(MusicPlan, QueueDurationCannotStartAPickupWhenTheOuterExitForbidsItsBody) {
+    Score s;
+    const auto choice = s.Group(Mode::Match, {s.Part(2), s.Part(4, .5)}, {}, Response::Fixed);
+    const auto inner = s.Group(Mode::Queue, {s.Part(2, 0, .75), choice});
+    const auto root = s.Group(Mode::Match, {inner, s.Part(8)}, {Switch(ExitAt::ExitPoint)});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 8), {}, p));
+    ASSERT_EQ(VN_OK, Set(s, p, 1, 1, .25));
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, .5));
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 0, .55));
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, .6));
+    EXPECT_TRUE(std::none_of(p.leaves.begin(), p.leaves.end(), [](const auto& leaf) {
+        return leaf.need.leaf.sound.low == 2;
+    }));
+    ASSERT_FALSE(p.leaves.empty());
+    EXPECT_EQ(At(2.75), p.leaves.front().need.required.last);
+    ASSERT_EQ(VN_OK, Set(s, p, 1, 0, .75));
+    const auto restored = std::find_if(p.leaves.begin(), p.leaves.end(), [](const auto& leaf) {
+        return leaf.need.leaf.sound.low == 2;
+    });
+    ASSERT_NE(p.leaves.end(), restored);
+    EXPECT_EQ((MixWindow{At(1.5), At(6)}), restored->need.required);
+    for (const auto& event : p.events) {
+        if (event.kind != EventKind::Sync) continue;
+        EXPECT_TRUE(std::any_of(p.changes.begin(), p.changes.end(), [&](const auto& link) {
+            return link.attempt == event.attempt;
+        }));
+    }
+}
+
 TEST(MusicPlan, FutureClipReadsLatestSelectionBeforeHardEntry) {
     for (const auto response : {Response::Fixed, Response::Live}) for (const bool stem : {false, true}) {
         SCOPED_TRACE(::testing::Message() << static_cast<int>(response) << "/" << stem);

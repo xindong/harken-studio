@@ -175,7 +175,8 @@ VnResult MakeFade(const Fade&, const RuleHandle&, U32 rate, I64 sync, I64 firstA
 I64 AudibleStart(const Layout&, std::size_t root, I64 begin, I64 end, const std::optional<GainWindow>& fade);
 void ApplyQueueExit(TreePlan&, Continuation&, Change&, std::optional<GainWindow>, U64 now);
 std::optional<Attempt> PendingCut(const TreePlan&, const Continuation&, InstanceId);
-VnResult HoldBeyondCut(TreePlan&, Continuation&, const Attempt&, InstanceId owner, InstanceId firstNew, U64 stop);
+VnResult HoldBeyondCut(TreePlan&, Continuation&, const Attempt&, InstanceId owner, InstanceId firstNew,
+                       U64 stop, bool withholdRows = false);
 VnResult LayoutTree(const ReadContext&, const Identity&, const SelectionHistory&, Layout&, U64 work);
 VnResult Mount(const ReadContext&, const SelectionHistory&, const Layout&, const MountOptions&,
                TreePlan&, Continuation&, InstanceId& out);
