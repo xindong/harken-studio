@@ -970,6 +970,10 @@ static void Retire(TreePlan& plan, Continuation& c, U64 now) {
     if (!now || plan.instances.empty()) return;
     std::unordered_set<InstanceId> protectedIds;
     protectedIds.insert(plan.instances.front().id);
+    std::erase_if(c.queues, [&](const auto& cursor) {
+        const auto owner = Find(plan, cursor.owner);
+        return owner == plan.instances.end() || owner->hardEnd <= now;
+    });
     for (const auto& cursor : c.queues) protectedIds.insert(cursor.previous);
     for (const auto& t : plan.selections) {
         const auto found = Find(plan, t.instance);
@@ -979,7 +983,8 @@ static void Retire(TreePlan& plan, Continuation& c, U64 now) {
         const auto link = std::find_if(plan.changes.begin(), plan.changes.end(), [&](const auto& change) {
             return change.attempt == h.by;
         });
-        if (link == plan.changes.end() || link->actualStart != forever || link->actualSync != forever)
+        if (link == plan.changes.end() || link->hardEnd <= now ||
+            link->actualStart != forever || link->actualSync != forever)
             return true;
         for (const auto& i : plan.instances)
             if (Under(plan, i.id, link->source)) protectedIds.insert(i.id);
@@ -991,8 +996,10 @@ static void Retire(TreePlan& plan, Continuation& c, U64 now) {
         if (i->window.last > now || protectedIds.contains(i->id)) protectedIds.insert(i->parent);
     }
     std::unordered_set<InstanceId> removed;
-    for (const auto& i : plan.instances)
-        if (i.window.last <= now && !protectedIds.contains(i.id)) removed.insert(i.id);
+    for (const auto& i : plan.instances) {
+        const bool expired = i.id != plan.instances.front().id && i.hardEnd <= now;
+        if (expired || (i.window.last <= now && !protectedIds.contains(i.id))) removed.insert(i.id);
+    }
     std::erase_if(plan.changes, [&](const auto& change) {
         if (removed.contains(change.attempt.op.owner)) return true;
         if (change.stage == ChangeStage::Cancelled) return change.decided < now;
