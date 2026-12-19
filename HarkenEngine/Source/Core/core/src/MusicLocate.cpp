@@ -1,6 +1,7 @@
 #include "MusicPlanInternal.h"
 #include "harken/core/detail/MusicBlend.h"
 
+#include <cmath>
 #include <numeric>
 #include <unordered_set>
 
@@ -51,6 +52,57 @@ VnResult MakeFade(const Fade& f, const RuleHandle& rule, U32 rate, I64 sync, I64
     }
     out = g;
     return VN_OK;
+}
+
+// The root is either the whole layout or its just-completed DFS suffix.
+// Intersect the audible intervals of every ancestor without reading PCM.
+I64 AudibleStart(const Layout& layout, std::size_t root, I64 begin, I64 end,
+                 const std::optional<GainWindow>& fade) {
+    auto earliest = end;
+    for (auto k = root; k < layout.nodes.size() && begin < earliest; ++k) {
+        const auto& leaf = layout.nodes[k];
+        if (!leaf.sound || leaf.omitted) continue;
+        auto low = std::max(begin, leaf.start.frame);
+        auto high = std::min(earliest, leaf.tail.frame);
+        auto trim = [&](const GainWindow& g) {
+            if (!g.from && !g.to) { low = high; return; }
+            if (!g.from) low = std::max(low, g.first);
+            if (!g.to) high = std::min(high, g.last);
+            if (!g.program || g.curve >= g.program->curves.size() || low >= g.last || low >= high) return;
+            const auto& curve = g.program->curves[g.curve];
+            if (!curve.points.Fits(g.program->points.size()) || !curve.handles.Fits(g.program->handles.size()) ||
+                curve.handles.count + 1u != curve.points.count) return;
+            const auto points = g.program->points.subspan(curve.points.first, curve.points.count);
+            const auto handles = g.program->handles.subspan(curve.handles.first, curve.handles.count);
+            auto frame = [&](float x) {
+                return g.first + static_cast<I64>(std::llround(x * static_cast<double>(g.last - g.first)));
+            };
+            for (std::size_t j = 0; j < handles.size() && low < high; ++j) {
+                const auto& h = handles[j];
+                if (!points[j].y && !points[j + 1].y && !h.h1y && !h.h2y && frame(points[j].x) <= low)
+                    low = std::max(low, frame(points[j + 1].x));
+            }
+        };
+        while (low < high) {
+            const auto candidate = low;
+            if (fade) trim(*fade);
+            for (auto at = k; low < high; at = layout.nodes[at].parent) {
+                const auto& d = layout.nodes[at];
+                if (d.omitted) { low = high; break; }
+                low = std::max(low, d.floor);
+                high = std::min(high, d.limit);
+                for (const auto& gain : d.gains) trim(gain);
+                if (at == root) break;
+                if (d.join && d.join->in) trim(*d.join->in);
+            }
+            // Clipping to another ancestor can land inside a later zero span.
+            if (candidate == low) {
+                if (low < high) earliest = low;
+                break;
+            }
+        }
+    }
+    return earliest;
 }
 
 namespace {
@@ -338,13 +390,46 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
     return VN_OK;
 }
 
+bool Translate(Instant, I64, I64&) noexcept;
+bool Translate(Instant, GainWindow&) noexcept;
+
+// Preserve all choices and sample phases when the incoming pickup needs
+// more time than the outgoing row provides. Parent clip bounds stay fixed.
+bool Postpone(Layout& layout, std::size_t root, const Draft& owner, Instant delay) {
+    auto move = [&](Instant& stamp) {
+        return stamp.frame == INT64_MAX || Add(stamp, delay, stamp);
+    };
+    auto shift = [&](I64& frame) { return Translate(delay, frame, frame); };
+    auto advance = [&](Transition& t) {
+        return shift(t.motive) && shift(t.sync) && shift(t.lock) &&
+               (t.end == INT64_MAX || shift(t.end)) &&
+               (!t.in || Translate(delay, *t.in)) && (!t.out || Translate(delay, *t.out));
+    };
+    for (auto i = root; i < layout.nodes.size(); ++i) {
+        auto& d = layout.nodes[i];
+        if (!move(d.entry) || !move(d.start) || !move(d.exit) || !move(d.tail)) return false;
+        if (d.floor > owner.floor && !shift(d.floor)) return false;
+        if (d.limit < owner.limit) {
+            if (!shift(d.limit)) return false;
+            d.limit = std::min(d.limit, owner.limit);
+        }
+        for (auto& gain : d.gains) if (!Translate(delay, gain)) return false;
+        if (i != root && d.join && !advance(*d.join)) return false;
+        if (d.leave && !advance(*d.leave)) return false;
+    }
+    return true;
+}
+
 VnResult Join(const ReadContext& read, Draft& owner, Draft* old, Draft* target,
-              I64 sync, I64 motive, Transition& t, Layout* layout = nullptr) {
+              I64 sync, I64 motive, Transition& t, Layout& layout) {
     const auto from = old ? ChildEnd(old->edge.childOrdinal) : none;
     const auto to = target ? ChildEnd(target->edge.childOrdinal) : none;
-    if (layout && owner.parent == SIZE_MAX && layout->upcoming < layout->reserved.size()) {
-        const auto& original = layout->reserved[layout->upcoming++];
+    const Change* retained = nullptr;
+    if (owner.parent == SIZE_MAX && layout.upcoming < layout.reserved.size()) {
+        const auto& original = layout.reserved[layout.upcoming++];
+        if (layout.upcoming == 1 && old) motive = std::max(motive, Limit(layout.now));
         if (original.from == from && original.to == to) {
+            if (layout.upcoming == 1 && original.sync >= layout.now) retained = &original;
             t.replacement = original.attempt;
             ++t.replacement.attempt;
             t.replacement.contentRevision = read.contentRevision;
@@ -359,13 +444,34 @@ VnResult Join(const ReadContext& read, Draft& owner, Draft* old, Draft* target,
     t.motive = motive;
     t.sync = t.lock = sync;
     if (target) {
-        const auto rc = MakeFade(rule.fadeIn, t.rule, read.mixRate, sync, motive, true,
-                                 rule.whenLate == Late::StayOnTime, t.in);
+        const auto index = static_cast<std::size_t>(target - layout.nodes.data());
+        if (retained && Limit(retained->sync) > sync) {
+            Instant delay;
+            if (!Subtract({Limit(retained->sync)}, {sync}, delay) ||
+                !Postpone(layout, index, owner, delay)) return VN_INVALID_ARG;
+            sync = t.sync = Limit(retained->sync);
+        }
+        auto rc = MakeFade(rule.fadeIn, t.rule, read.mixRate, sync, motive, true, false, t.in);
         if (rc != VN_OK) return rc;
-        auto first = rule.preEntry ? target->start.frame : sync;
-        if (t.in) first = std::max(first, t.in->first);
-        if (owner.fixed && !old) first = std::max(first, sync);
-        t.lock = std::max(std::min(first, sync), motive);
+        const auto first = rule.preEntry && !(owner.fixed && !old)
+            ? AudibleStart(layout, index, target->start.frame, sync, t.in) : sync;
+        if (old && first < motive) {
+            if (rule.whenLate == Late::StayOnTime) t.timing = Reason::Elastic;
+            else {
+                t.timing = Reason::Postponed;
+                Instant delay;
+                if (!Subtract({motive}, {first}, delay) || !Postpone(layout, index, owner, delay) ||
+                    !Translate(delay, sync, sync)) return VN_INVALID_ARG;
+                t.sync = sync;
+            }
+            rc = MakeFade(rule.fadeIn, t.rule, read.mixRate, sync, motive, true,
+                          t.timing == Reason::Elastic, t.in);
+            if (rc != VN_OK) return rc;
+        } else if (retained) {
+            t.motive = motive = Limit(retained->due);
+            t.timing = retained->timingReason;
+        }
+        t.lock = std::max(first, motive);
         target->floor = std::max(target->floor, t.lock);
     }
     if (old) {
@@ -373,7 +479,6 @@ VnResult Join(const ReadContext& read, Draft& owner, Draft* old, Draft* target,
         if (rc != VN_OK) return rc;
         t.end = rule.postExit ? old->tail.frame : old->exit.frame;
         if (t.out) t.end = std::min(t.end, t.out->last);
-        old->limit = std::min(old->limit, t.end);
     }
     return VN_OK;
 }
@@ -421,7 +526,7 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
             if (Live(config) && d.enterRule) {
                 auto& join = child.join.emplace();
                 const auto rc = Join(read, d, nullptr, &child, child.entry.frame,
-                                     std::min(child.entry.frame, child.start.frame), join);
+                                     std::min(child.entry.frame, child.start.frame), join, layout);
                 if (rc != VN_OK) return rc;
             }
             d.start = {std::max(child.floor, child.start.frame)};
@@ -439,7 +544,8 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
     if (!row) return VN_BAD_PACK;
     // A nested selector may resolve to a different length on each pass.
     // A Sound is fixed here, and a Track/Segment owns its authored bounds.
-    if (child.ref.kind == Kind::Container || child.end != EndKind::Finite || child.deferred)
+    if (child.ref.kind == Kind::Container || child.end != EndKind::Finite || child.deferred ||
+        child.start < child.entry)
         w.passStart.reset();
     if (child.end == EndKind::Empty || child.exit <= child.entry) {
         layout.nodes.resize(w.child);
@@ -452,6 +558,15 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
     }
     if (child.end == EndKind::Unknown && !child.deferred && (row->repeat.infinite || row->repeat.total > 1 ||
         config->rows.count > 1 || q.loops.infinite || q.loops.total > 1)) return VN_CAPABILITY_UNAVAILABLE;
+    const auto previous = w.previous;
+    if (previous != SIZE_MAX || d.enterRule) {
+        auto* old = previous == SIZE_MAX ? nullptr : &layout.nodes[previous];
+        child.prior = previous;
+        const auto rc = Join(read, d, old, &child, child.entry.frame,
+            old ? std::max(old->floor, old->start.frame) : std::min(child.entry.frame, child.start.frame),
+            child.join.emplace(), layout);
+        if (rc != VN_OK) return rc;
+    }
     q.occupied = true;
     if (!q.recorded) {
         if (config->order == Order::Random || config->resumeFromLast) {
@@ -469,7 +584,8 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
         }
         q.excluded.clear();
     }
-    if (layout.seeking && child.end == EndKind::Finite && child.exit.frame <= layout.first &&
+    if (layout.seeking && child.start >= child.entry && child.end == EndKind::Finite &&
+        child.exit.frame <= layout.first &&
         (child.ref.kind == Kind::Track || child.ref.kind == Kind::Segment || child.ref.kind == Kind::Sound)) {
         Instant period;
         if (!Subtract(child.exit, child.entry, period)) return VN_INVALID_ARG;
@@ -481,15 +597,6 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
             layout.nodes.resize(w.child);
             return VN_OK;
         }
-    }
-    const auto previous = w.previous;
-    if (previous != SIZE_MAX || d.enterRule) {
-        auto* old = previous == SIZE_MAX ? nullptr : &layout.nodes[previous];
-        child.prior = previous;
-        const auto rc = Join(read, d, old, &child, child.entry.frame,
-            old ? std::max(old->floor, old->start.frame) : std::min(child.entry.frame, child.start.frame),
-            child.join.emplace(), &layout);
-        if (rc != VN_OK) return rc;
     }
     if (previous == SIZE_MAX) {
         d.start = {std::max(child.start.frame, child.floor)};
@@ -547,9 +654,9 @@ VnResult Close(const ReadContext& read, Layout& layout) {
         auto& old = layout.nodes[w.previous];
         if (!old.omitted && old.exit.frame <= d.limit) {
             const auto rc = Join(read, d, &old, nullptr, old.exit.frame,
-                                 std::max(old.floor, old.start.frame), old.leave.emplace(), &layout);
+                                 std::max(old.floor, old.start.frame), old.leave.emplace(), layout);
             if (rc != VN_OK) return rc;
-            d.tail = {std::min(d.tail.frame, old.limit)};
+            d.tail = {std::min({d.tail.frame, old.limit, old.leave->end})};
         }
     }
     if (d.role == Role::Stem && Config(d.node)) {
@@ -642,7 +749,8 @@ bool Translate(Instant anchor, GainWindow& g) noexcept {
            Translate(anchor, g.originalLast, g.originalLast);
 }
 
-VnResult PlaceJoin(const ReadContext& read, TreePlan& p, const Transition& join, InstanceId parent,
+VnResult PlaceJoin(const ReadContext& read, TreePlan& p, Continuation& c,
+                   const Transition& join, InstanceId parent,
                    InstanceId old, InstanceId target, U32 ordinal, const MountOptions& options,
                    Placement& placed) {
     const auto source = Find(p, old);
@@ -668,16 +776,18 @@ VnResult PlaceJoin(const ReadContext& read, TreePlan& p, const Transition& join,
     change.firstExecution = change.lock = std::max(options.window.first, Nonnegative(lock));
     change.hardEnd = placed.hardEnd;
     if (source != p.instances.end()) {
-        change.sourceEnd = source->window.last;
-        if (join.out) {
-            auto g = *join.out;
+        I64 end = INT64_MAX;
+        if (join.end != INT64_MAX && !Translate(options.anchor, join.end, end)) return VN_INVALID_ARG;
+        change.sourceEnd = std::min(source->window.last, Nonnegative(end));
+        auto fade = join.out;
+        if (fade) {
+            auto& g = *fade;
             if (!Translate(options.anchor, g)) return VN_INVALID_ARG;
             g.owner = attempt.op;
             const auto start = std::max(options.window.first, Nonnegative(g.first));
             change.firstExecution = std::min(start, change.firstExecution);
-            if (start < source->window.last) p.events.push_back({EventKind::Fade, attempt, old, 0, start});
-            for (auto& leaf : p.leaves) if (Under(p, leaf.need.instance, old)) leaf.gains.push_back(g);
         }
+        ApplyQueueExit(p, c, change, fade, p.origin.service.now);
     }
     if (target) {
         placed.attempt = attempt;
@@ -808,7 +918,7 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         if (k) previous[d.parent] = k;
         if (d.join) {
             const auto old = d.prior == SIZE_MAX ? 0 : positions[d.prior].id;
-            const auto rc = PlaceJoin(read, p, *d.join, parent.id, old, placed.id,
+            const auto rc = PlaceJoin(read, p, c, *d.join, parent.id, old, placed.id,
                                       d.edge.childOrdinal, options, placed);
             if (rc != VN_OK) return rc;
         }
@@ -872,7 +982,7 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
             c.queues.push_back({placed.id, positions[last].id, next, *d.pending});
         }
         if (d.leave) {
-            const auto status = PlaceJoin(read, p, *d.leave, positions[d.parent].id,
+            const auto status = PlaceJoin(read, p, c, *d.leave, positions[d.parent].id,
                                           placed.id, 0, absent, options, placed);
             if (status != VN_OK) return status;
         }

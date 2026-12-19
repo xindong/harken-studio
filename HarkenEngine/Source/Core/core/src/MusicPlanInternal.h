@@ -142,6 +142,8 @@ const Anchor* GetAnchor(const Continuation&, InstanceId) noexcept;
 std::vector<MusicPathStep> Path(const TreePlan&, const Continuation&, InstanceId);
 VnResult MakeFade(const Fade&, const RuleHandle&, U32 rate, I64 sync, I64 firstAllowed,
                   bool input, bool elastic, std::optional<GainWindow>& out);
+I64 AudibleStart(const Layout&, std::size_t root, I64 begin, I64 end, const std::optional<GainWindow>& fade);
+void ApplyQueueExit(TreePlan&, Continuation&, Change&, std::optional<GainWindow>, U64 now);
 VnResult LayoutTree(const ReadContext&, const Identity&, const SelectionHistory&, Layout&, U64 work);
 VnResult Mount(const ReadContext&, const SelectionHistory&, const Layout&, const MountOptions&,
                TreePlan&, Continuation&, InstanceId& out);

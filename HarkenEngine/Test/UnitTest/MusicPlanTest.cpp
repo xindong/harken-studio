@@ -2042,4 +2042,74 @@ TEST(MusicPlan, PostponingPastLastGridDoesNotAdvanceIntoAnUnclockedSound) {
     EXPECT_FALSE(Audible(p, 2, 16.1));
 }
 
+TEST(MusicPlan, SilentBezierPrefixDoesNotRequireEarlierPlayback) {
+    Score s;
+    auto enter = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+    enter.fadeIn = {1, 0, Ns(-.5), 500000000};
+    const auto root = s.Group(Mode::Match, {s.Part(16), s.Part(8, .5)}, {enter, Rule{}});
+    Shape shape;
+    shape.points = {{0, 0}, {.5f, 0}, {1, 1}};
+    shape.handles = {{0, 0, .5f, 0}, {.5f, 0, 1, 1}};
+    shape.curves = {{77, {0, 3}, {0, 2}}};
+    auto read = s.Read();
+    shape.Attach(s);
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(read, s.Start(root), {}, p));
+    Played(p, 5.70);
+    s.values[0] = 1;
+    ASSERT_EQ(VN_OK, Reconcile(read, p, {{At(5.7), At(6.1)}, At(5.7), At(5.7)}, {}, p));
+    ASSERT_FALSE(p.changes.empty());
+    EXPECT_EQ(At(6), p.changes.back().sync);
+    EXPECT_EQ(At(5.75), p.changes.back().lock);
+    ASSERT_NE(nullptr, Audible(p, 2, 5.875));
+    EXPECT_NEAR(.5f, EvaluateGain(*Audible(p, 2, 5.875), At(5.875)), .0001f);
+}
+
+TEST(MusicPlan, QueueShortRowHonorsPostponementAndElasticTimingAcrossTheWholeTarget) {
+    for (const auto late : {Late::Postpone, Late::StayOnTime}) {
+        Score s;
+        auto enter = Switch(ExitAt::ExitPoint, EnterAt::EntryPoint, 0, 1);
+        enter.whenLate = late;
+        const auto root = s.Group(Mode::Queue, {s.Sound(.25), s.Part(1, .5), s.Sound(.5)}, {enter, Rule{}});
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 3), {}, p));
+        ASSERT_EQ(3u, p.leaves.size());
+        ASSERT_GE(p.changes.size(), 3u);
+        const auto& change = p.changes[1];
+        const auto sync = At(late == Late::Postpone ? .5 : .25);
+        EXPECT_EQ(sync, change.sync);
+        EXPECT_EQ(late == Late::Postpone ? Reason::Postponed : Reason::Elastic, change.timingReason);
+        EXPECT_EQ(At(.25), p.leaves[0].need.required.last);
+        EXPECT_EQ(0u, p.leaves[1].need.required.first);
+        EXPECT_EQ(late == Late::Postpone ? 0 : At(.25), p.leaves[1].need.source.sourceStartFrame);
+        EXPECT_EQ(sync + At(1), p.leaves[2].need.required.first);
+        EXPECT_EQ(sync + At(1.5), p.instances.front().window.last);
+    }
+}
+
+TEST(MusicPlan, QueueRetargetDoesNotKeepTheOldRulesPostExitCut) {
+    for (const bool close : {false, true}) {
+        Score s;
+        const auto source = s.Part(1, 0, .5);
+        const auto optional = s.Group(Mode::Match, {s.Sound(2)}, {}, Response::Fixed);
+        auto toOptional = Switch(ExitAt::ExitPoint, EnterAt::EntryPoint, 0, 1);
+        auto toFinal = Switch(ExitAt::ExitPoint, EnterAt::EntryPoint, 0, 2);
+        toOptional.postExit = !close;
+        toFinal.postExit = close;
+        const auto root = s.Group(Mode::Queue, {source, optional, s.Sound(1)}, {toOptional, toFinal, Rule{}});
+        s.values[0] = 1;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 4), {}, p));
+        ASSERT_EQ(2u, p.leaves.size());
+        EXPECT_EQ(At(close ? 1.5 : 1), p.leaves.front().need.required.last);
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 0, .8));
+        ASSERT_GE(p.leaves.size(), 2u);
+        EXPECT_EQ(At(close ? 1 : 1.5), p.leaves.front().need.required.last);
+        EXPECT_EQ(2u, p.leaves[1].need.leaf.sound.low);
+        ASSERT_GE(p.changes.size(), 2u);
+        EXPECT_EQ(At(.8), p.changes[1].due);
+        EXPECT_EQ(At(1), p.changes[1].sync);
+    }
+}
+
 } // namespace

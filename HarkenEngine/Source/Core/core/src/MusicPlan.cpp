@@ -249,31 +249,6 @@ VnResult SyncPoint(const SourceGrid& grid, Section& section, U64 now, Change& ch
     return VN_OK;
 }
 
-I64 AudibleStart(const Layout& layout, I64 begin, I64 end) {
-    if (begin >= end) return end;
-    I64 earliest = end;
-    for (const auto& node : layout.nodes) {
-        if (!node.sound || node.omitted) continue;
-        auto low = std::max(begin, node.start.frame);
-        auto high = std::min(earliest, node.tail.frame);
-        auto d = &node;
-        while (low < high) {
-            if (d->omitted) break;
-            low = std::max(low, d->floor);
-            high = std::min(high, d->limit);
-            if (std::any_of(d->gains.begin(), d->gains.end(), [](const auto& g) {
-                return g.kind == GainKind::Region && !g.from && !g.to;
-            })) break;
-            if (d->parent == SIZE_MAX) {
-                if (low < high) earliest = low;
-                break;
-            }
-            d = &layout.nodes[d->parent];
-        }
-    }
-    return earliest;
-}
-
 VnResult PositionAndLead(const Layout& target, const Section& section, U64 targetExit, U32 rate,
                          Change& change, bool stem, U64& lead) {
     const auto& rule = *change.rule.rule;
@@ -292,26 +267,24 @@ VnResult PositionAndLead(const Layout& target, const Section& section, U64 targe
     }
     const auto p = change.targetPosition;
     const auto& root = target.nodes[0];
-    I64 first = rule.preEntry ? root.start.frame : std::max<I64>(0, root.start.frame);
-    if (rule.fadeIn.enabled) {
-        Instant offset, start;
-        if (!ToInstant(rule.fadeIn.offsetNs, rate, nullptr, offset) || !Add({p}, offset, start))
-            return VN_INVALID_ARG;
-        first = std::max(first, start.frame);
-    } else if (change.actualEnter == EnterAt::SamePosition) return VN_OK;
-    const auto actual = AudibleStart(target, first, p);
+    const auto first = rule.preEntry ? root.start.frame : std::max<I64>(0, root.start.frame);
+    if (!rule.fadeIn.enabled && change.actualEnter == EnterAt::SamePosition) return VN_OK;
+    std::optional<GainWindow> fade;
+    const auto status = MakeFade(rule.fadeIn, change.rule, rate, p, INT64_MIN, true, false, fade);
+    if (status != VN_OK) return status;
+    const auto actual = AudibleStart(target, 0, first, p, fade);
     if (actual < p) lead = static_cast<U64>(p) - static_cast<U64>(actual);
     return VN_OK;
 }
 
-static void ContinueFade(const SourceGrid& grid, const Change& change, GainWindow& fade, U64 now) {
-    if (fade.first != Limit(now) || fade.last <= fade.first) return;
+static void ContinueFade(TreePlan& plan, Continuation& c, const Change& change, GainWindow& fade, U64 now) {
+    if (fade.first > Limit(now) || fade.last <= fade.first) return;
     auto matches = [&](const GainWindow& old) {
-        return old.transition && old.kind == GainKind::Restore && old.first == fade.first &&
+        return old.transition && old.kind == GainKind::Restore && old.first == Limit(now) &&
                old.owner.root == change.attempt.op.root && old.owner.owner == change.attempt.op.owner;
     };
     const GainWindow* undo = nullptr;
-    for (const auto& leaf : grid.plan.leaves) {
+    for (const auto& leaf : plan.leaves) {
         const auto old = std::find_if(leaf.gains.begin(), leaf.gains.end(), matches);
         if (old != leaf.gains.end()) { undo = &*old; break; }
     }
@@ -330,13 +303,16 @@ static void ContinueFade(const SourceGrid& grid, const Change& change, GainWindo
         }
         phase = high;
     }
-    fade.phaseBegin = phase;
-    const auto duration = fade.last - fade.first;
-    const auto consumed = phase == 1 ? duration : static_cast<I64>(std::llround(phase * static_cast<double>(duration)));
-    fade.last = fade.originalLast = fade.first + (duration - consumed);
-    for (auto& leaf : grid.plan.leaves) std::erase_if(leaf.gains, matches);
-    for (auto& anchor : grid.continuation.anchors) std::erase_if(anchor.inherited, matches);
-    std::erase_if(grid.plan.events, [&](const auto& e) {
+    if (fade.first == Limit(now)) {
+        fade.phaseBegin = phase;
+        const auto duration = fade.last - fade.first;
+        const auto consumed = phase == 1 ? duration :
+            static_cast<I64>(std::llround(phase * static_cast<double>(duration)));
+        fade.last = fade.originalLast = fade.first + (duration - consumed);
+    }
+    for (auto& leaf : plan.leaves) std::erase_if(leaf.gains, matches);
+    for (auto& anchor : c.anchors) std::erase_if(anchor.inherited, matches);
+    std::erase_if(plan.events, [&](const auto& e) {
         return e.kind == EventKind::Restore && e.attempt.op == previous;
     });
 }
@@ -397,7 +373,7 @@ VnResult Schedule(const SourceGrid& grid, Section& section, const Layout& target
     U64 cut = change.sync;
     if (out) {
         out->owner = change.attempt.op;
-        ContinueFade(grid, change, *out, earliest);
+        ContinueFade(grid.plan, grid.continuation, change, *out, earliest);
         cut = Nonnegative(out->last);
         change.firstExecution = std::min(change.firstExecution, Nonnegative(out->first));
     }
@@ -438,19 +414,20 @@ void RemoveTarget(TreePlan& plan, Continuation& c, const Change& change) {
 }
 
 void Cut(TreePlan& p, Continuation& c, Change& change, std::optional<GainWindow> fade,
-         const Section& section) {
+         const Section& section, bool wholeRow = false) {
     const auto ids = Branch(p, change.source);
     auto& held = c.held.emplace_back();
     held.by = change.attempt;
     // An old tail can outlive the outgoing body. A forecast whose body
     // would start on the cutoff must not acquire a new pickup.
     const bool post = change.rule.rule->postExit != 0;
-    const bool stopAtExit = change.actualExit == ExitAt::ExitPoint || section.exhausted;
+    const bool stopAtExit = !wholeRow && (change.actualExit == ExitAt::ExitPoint || section.exhausted);
     const U64 bodyLimit = stopAtExit ? section.exit :
         fade ? Nonnegative(fade->last) : change.sync;
     std::unordered_map<InstanceId, U64> ends;
     U64 last = change.sourceEnd;
     for (auto& i : p.instances) {
+        if (wholeRow) break;
         if (!ids.contains(i.id)) continue;
         const auto inherited = ends.find(i.parent);
         const auto* config = Config(i.node);
@@ -525,7 +502,7 @@ void Cancel(TreePlan& p, Continuation& c, const Change& change, U64 now) {
     RemoveTarget(p, c, change);
     const auto ids = Branch(p, change.source);
     for (auto& i : p.instances) {
-        if (i.id == change.attempt.op.owner) i.selected = change.from;
+        if (i.id == change.attempt.op.owner && Config(i.node)->mode != Mode::Queue) i.selected = change.from;
         if (ids.contains(i.id)) if (const auto* a = GetAnchor(c, i.id)) i.window.last = a->naturalEnd;
     }
     for (auto& existing : p.changes) if (existing.attempt == change.attempt) {
@@ -879,14 +856,17 @@ VnResult ReconsiderQueue(const ReadContext& read, const SelectionHistory& histor
     }
     if (!changed) return VN_OK;
     for (const auto& item : future) {
-        RemoveTarget(p, c, item);
-        std::erase_if(p.changes, [&](const auto& ch) { return ch.attempt == item.attempt; });
-        for (auto& leaf : p.leaves) {
-            std::erase_if(leaf.gains, [&](const auto& g) { return g.transition && g.owner == item.attempt.op; });
+        if (item.source == sourceId) Cancel(p, c, item, now);
+        else {
+            RemoveTarget(p, c, item);
+            std::erase_if(c.held, [&](const auto& held) { return held.by == item.attempt; });
+            p.events.push_back({EventKind::Withdraw, item.attempt, owner.id, 0, now});
         }
-        p.events.push_back({EventKind::Withdraw, item.attempt, owner.id, 0, now});
+        std::erase_if(p.changes, [&](const auto& ch) { return ch.attempt == item.attempt; });
     }
-    return RevisitQueue(read, history, p, c, motive.service, owner.id, sourceId, future);
+    auto service = motive.service;
+    service.now = now;
+    return RevisitQueue(read, history, p, c, service, owner.id, sourceId, future);
 }
 
 VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
@@ -923,6 +903,17 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
 }
 
 } // namespace
+
+void detail::ApplyQueueExit(TreePlan& plan, Continuation& c, Change& change,
+                            std::optional<GainWindow> fade, U64 now) {
+    const auto old = Find(plan, change.source);
+    if (old == plan.instances.end() || (!fade && change.sourceEnd >= old->window.last)) return;
+    if (fade) {
+        ContinueFade(plan, c, change, *fade, now);
+        change.sourceEnd = std::min(change.sourceEnd, Nonnegative(fade->last));
+    }
+    Cut(plan, c, change, fade, {}, true);
+}
 
 VnResult Reconcile(const ReadContext& read, const TreePlan& plan, const Motive& motive,
                    const SelectionHistory& history, TreePlan& out) noexcept try {
