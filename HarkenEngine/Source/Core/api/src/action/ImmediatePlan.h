@@ -14,6 +14,8 @@ struct ImmediateActionPlan {
     const harken::PackComposition::PublishedView* pinnedPublished = nullptr;
     const harken::PackPartitionLease* postedActionLease = nullptr;
     harken::PackPartitionLease targetPackLease{};
+    std::shared_ptr<const harken::PackMediaRange> hotLease;
+    std::vector<std::shared_ptr<const harken::PackMediaRange>> additionalHotLeases;
     VnEmitterHandle emitter = 0;
     std::uint64_t callerSeed = 0;
     VnObjectId rootActionStableId{};

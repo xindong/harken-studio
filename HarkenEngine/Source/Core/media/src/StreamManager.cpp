@@ -198,6 +198,45 @@ bool StreamManager::ConsumeWorkerFailureForLog() noexcept {
     return true;
 }
 
+namespace {
+bool NeedsVorbisPrefix(const PackMediaRange& range) noexcept {
+    return !range.vorbis && range.runtimeMedia &&
+        range.runtimeMedia->info.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT;
+}
+}
+
+std::shared_ptr<const PackMediaRange> StreamManager::FindOpenedPackSource(
+    const std::shared_ptr<const PackMediaRange>& range,
+    std::shared_ptr<const VorbisStreamMedia>* preparedVorbis) const noexcept {
+    std::lock_guard lock(m_mutex);
+    for (std::size_t i = 0; i < m_files.size(); ++i) {
+        const auto& file = m_files[i];
+        if (!file || file->externalLocator != range->external) continue;
+        if (!range->external) {
+            if (file->packRange != range) continue;
+        } else {
+            // A retired slot may still have I/O to drain. Only a preparation,
+            // pending start or active slot is entitled to reuse its generation.
+            const bool pinned = file->packRange.use_count() > 1 ||
+                file->pendingRefs.load(std::memory_order_relaxed) != 0;
+            if (!pinned && !std::any_of(m_slots.begin(), m_slots.end(), [i](const StreamSlot& slot) {
+                    return slot.fileIndex == i &&
+                        slot.ring.state.load(std::memory_order_acquire) == StreamSlotState::Active;
+                })) continue;
+        }
+        if (preparedVorbis) *preparedVorbis = file->vorbis;
+        return file->packRange;
+    }
+    return {};
+}
+
+bool StreamManager::NeedsAsyncOpen(const std::shared_ptr<const PackMediaRange>& range,
+                                   std::shared_ptr<const PackMediaRange>& hotLease) const noexcept {
+    if (!range || (!range->external && !NeedsVorbisPrefix(*range))) return false;
+    hotLease = FindOpenedPackSource(range, nullptr);
+    return !hotLease;
+}
+
 VnResult StreamManager::ResolvePackSource(
     const std::shared_ptr<const PackMediaRange>& range, StreamFacts* out,
     std::shared_ptr<const PackMediaRange>* preparationLease, std::shared_ptr<SourceOpen>* pending) {
@@ -214,38 +253,11 @@ VnResult StreamManager::ResolvePackSource(
         return VN_BACKPRESSURE;
     };
     if (!range) return VN_INVALID_ARG;
-    const bool embeddedPrefix = pending && !range->external && !range->vorbis && range->runtimeMedia &&
-        range->runtimeMedia->info.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT;
-    if (!range->external && !embeddedPrefix) return ResolveOpenedPackSource(range, out, {});
+    if (!range->external && (!pending || !NeedsVorbisPrefix(*range))) return ResolveOpenedPackSource(range, out, {});
     if (!out || !preparationLease) return VN_INVALID_ARG;
 
-    std::shared_ptr<const PackMediaRange> opened;
     std::shared_ptr<const VorbisStreamMedia> preparedVorbis;
-    {
-        std::lock_guard lock(m_mutex);
-        for (std::size_t i = 0; i < m_files.size(); ++i) {
-            const auto& file = m_files[i];
-            if (!file || file->externalLocator != range->external) continue;
-            if (embeddedPrefix) {
-                if (file->packRange != range) continue;
-                opened = range;
-                preparedVorbis = file->vorbis;
-                break;
-            }
-            // A retired slot may still have I/O to drain. Only a preparation,
-            // pending start or active slot is entitled to reuse its generation.
-            const bool pinned = file->packRange.use_count() > 1 ||
-                file->pendingRefs.load(std::memory_order_relaxed) != 0;
-            if (pinned || std::any_of(m_slots.begin(), m_slots.end(), [i](const StreamSlot& slot) {
-                    return slot.fileIndex == i &&
-                        slot.ring.state.load(std::memory_order_acquire) == StreamSlotState::Active;
-                })) {
-                opened = file->packRange;
-                preparedVorbis = file->vorbis;
-                break;
-            }
-        }
-    }
+    auto opened = FindOpenedPackSource(range, &preparedVorbis);
     if (!opened && pending) {
         if (!*pending) {
             try {

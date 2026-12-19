@@ -24,6 +24,7 @@
 #include "../playback/PreparationContracts.h"
 #include "../playback/ServicePreparation.h"
 #include "../playback/StartPublication.h"
+#include "../playback/StopCommands.h"
 #include "../playback/VoiceInstallPlan.h"
 #include "../schedule/LeafPreparation.h"
 #include "../schedule/MaterializedSchedule.h"
@@ -401,6 +402,21 @@ bool ResolveActionDelayedFrame(ImmediateActionPlan& plan,
     }
     *outFrame = SaturatingAddFrames(plan.delayOriginFrame, delayFrames);
     return *outFrame != UINT64_MAX;
+}
+
+bool NeedsAsyncSoundOpen(const ImmediateActionPlan& plan,
+    const harken::ActionFiringOwnerStamp& owner, const harken::EngineActionStepPlanRow& step,
+    std::shared_ptr<const harken::PackMediaRange>& hotLease) noexcept {
+    if (plan.materializingDeferred || owner.kind != harken::ActionFiringOwnerKind::Pack ||
+        !step.step || step.step->opcode != harken::ActionOpcodeV1::Play ||
+        step.step->target.kind != harken::ActionTargetKindV1::Sound) return false;
+    const auto& engine = *plan.engine;
+    if (engine.callerOwnsTimeline || !harken::detail::HasTimelineWorker(engine) ||
+        (engine.trace && harken::tracing::Active(engine.trace.get()))) return false;
+    harken::PCMRegistry::PackReference reference;
+    if (engine.packs.LookupExactClosureReference(owner.pack.resourceClosureToken,
+            step.step->target.stableId, engine.registry, &reference) != VN_OK) return false;
+    return engine.streams.NeedsAsyncOpen(reference.Range(), hotLease);
 }
 
 bool ActionDelayedFrameIsFar(const harken::Engine& engine,
@@ -1689,7 +1705,9 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
             if (step.quantizeSuppressed) {
                 continue;
             }
-            if (ActionDelayedFrameIsFar(*plan->engine, step.deferredFrame)) {
+            if (ActionDelayedFrameIsFar(*plan->engine, step.deferredFrame) ||
+                (depth == 1 && action->stepCount == 1 &&
+                 NeedsAsyncSoundOpen(*plan, owner, step, plan->hotLease))) {
                 step.deferred = true;
                 ++plan->deferredCount;
                 continue;

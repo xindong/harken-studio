@@ -52,6 +52,10 @@ bool ResolveImmediateActionStopFadeFrames(
     const harken::AuthoredTimeRationalV1& fade,
     std::uint32_t sampleRate, std::uint32_t* outFrames) noexcept;
 
+bool NeedsAsyncSoundOpen(const ImmediateActionPlan& plan,
+    const harken::ActionFiringOwnerStamp& owner, const harken::EngineActionStepPlanRow& step,
+    std::shared_ptr<const harken::PackMediaRange>& hotLease) noexcept;
+
 bool ActionDelayedFrameIsFar(const harken::Engine& engine,
                              std::uint64_t delayedFrame) noexcept;
 

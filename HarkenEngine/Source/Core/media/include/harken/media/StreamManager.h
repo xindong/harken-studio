@@ -108,6 +108,9 @@ public:
         std::atomic<bool> complete{false};
         VnResult result = VN_BACKPRESSURE;
     };
+    // A hot source stays pinned between the admission decision and preparation.
+    bool NeedsAsyncOpen(const std::shared_ptr<const PackMediaRange>& range,
+                        std::shared_ptr<const PackMediaRange>& hotLease) const noexcept;
     VnResult ResolvePackSource(const std::shared_ptr<const PackMediaRange>& range,
                                StreamFacts* out, std::shared_ptr<const PackMediaRange>* preparationLease = nullptr,
                                std::shared_ptr<SourceOpen>* pending = nullptr);
@@ -502,6 +505,9 @@ private:
     void DetachRetiredSlots();
     // Closes retiring files whose active and pending counts both drained.
     // Streaming thread, under the mutex (m_files mutation).
+    std::shared_ptr<const PackMediaRange> FindOpenedPackSource(
+        const std::shared_ptr<const PackMediaRange>& range,
+        std::shared_ptr<const VorbisStreamMedia>* preparedVorbis) const noexcept;
     VnResult ResolveOpenedPackSource(const std::shared_ptr<const PackMediaRange>& range, StreamFacts* out,
                                    const std::shared_ptr<const ExternalMediaLocator>& locator,
                                    std::shared_ptr<const VorbisStreamMedia> preparedVorbis = {});

@@ -5208,12 +5208,22 @@ struct LogicalMedia : MemoryByteSource {
     std::atomic<unsigned> rootReleases{0};
     std::atomic<bool> blockReads{false}, enteredRead{false}, sawCancellation{false};
     std::atomic<bool> blockOpen{false}, enteredOpen{false}, openTimedOut{false};
+    std::atomic<bool> readOnCaller{false};
+    std::atomic<bool> holdPayload{false}, payloadEntered{false};
     bool busyOnce = false;
     bool slowResolve = false;
 
     static std::int32_t Read(void* context, std::uint64_t offset, void* destination, std::uint32_t count,
                              std::uint32_t* read, const VnReadCancellationViewV1* cancel) {
         auto& media = *static_cast<LogicalMedia*>(context);
+        if (std::this_thread::get_id() == media.owner) media.readOnCaller.store(true);
+        if (offset >= media.payloadStart && media.holdPayload.load()) {
+            media.payloadEntered.store(true);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+            while (media.holdPayload.load() && !cancel->isCancelled(cancel->context) &&
+                   std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
         if (media.failNextRead.exchange(false)) {
             media.failedReadBytes = count;
             *read = 0;
@@ -5395,6 +5405,79 @@ TEST(CanonicalPackSetActivate, CallbackPacksAndLogicalMediaPlayBothCodecsInEvery
         EXPECT_EQ(1u, media.rootReleases.load());
         EXPECT_EQ(1u, init.releases.load());
         EXPECT_EQ(1u, content.releases.load());
+    }
+}
+
+TEST(CanonicalPackSetActivate, HostColdStreamStartsOrCancelsWithoutReadingOnCaller) {
+    using namespace packstream;
+    for (auto delay : {0u, 50000000u}) for (bool stop : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << delay << "/" << stop);
+        LogicalMedia media;
+        const std::vector<float> samples(2 * kFrames, 0.25f);
+        const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+        const std::span bytes(reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float));
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, bytes, media.bytes));
+        RuntimeMediaReferenceFixture ref{media.id, true, true, media.bytes};
+        ref.delayNs = delay;
+        PathSet set("host-cold-open");
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+            PathSet::ContentId(), 1, true, samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+        auto config = StreamConfig();
+        config.deviceMode = VN_DEVICE_HOST;
+        config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto resolver = media.Resolver();
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        media.blockReads.store(stop);
+        // Hold the first PCM chunk past the initial publish window. An
+        // immediate request still owns its complete first sample on release.
+        const unsigned holdBlocks = !delay && !stop ? 220u : 0u;
+        media.payloadStart = harken::LoadLE64(media.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
+        media.holdPayload.store(holdBlocks != 0);
+        VnPostActionDesc post{};
+        post.structSize = sizeof(post);
+        post.actionId = action;
+        VnActionFiringHandle firing{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        std::array<float, 512> output{};
+        unsigned audible = 0;
+        const auto start = std::chrono::steady_clock::now();
+        for (unsigned block = 0; block < kBlocks + 40 + holdBlocks; ++block) {
+            if (holdBlocks && block == holdBlocks) {
+                EXPECT_TRUE(media.payloadEntered.load());
+                EXPECT_EQ(0u, audible);
+                media.holdPayload.store(false);
+            }
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+            ASSERT_EQ(VN_OK, Vn_Update());
+            if (stop && block == 1) {
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+                while (!media.enteredRead.load() && std::chrono::steady_clock::now() < until)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                ASSERT_TRUE(media.enteredRead.load());
+                ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+            }
+            for (unsigned i = 0; i < 256; ++i) {
+                if (output[i * 2] != 0.0f) ++audible;
+            }
+            std::this_thread::sleep_until(start + std::chrono::milliseconds(5 * (block + 1)));
+        }
+        VnActionFiringInfo state{};
+        state.structSize = sizeof(state);
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &state));
+        EXPECT_EQ(stop ? VN_ACTION_OUTCOME_CANCELLED : VN_ACTION_OUTCOME_SUCCEEDED, state.outcome);
+        EXPECT_EQ(stop ? 0u : kFrames, audible);
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        ASSERT_EQ(VN_OK, Vn_Term());
+        session.Release();
+        EXPECT_FALSE(media.readOnCaller.load());
+        EXPECT_EQ(stop, media.sawCancellation.load());
+        EXPECT_EQ(1u, media.opens);
+        EXPECT_EQ(1u, media.releases.load());
+        EXPECT_EQ(1u, media.rootReleases.load());
     }
 }
 
