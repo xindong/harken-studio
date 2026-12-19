@@ -26,6 +26,8 @@ struct RuntimeMediaReferenceFixture {
     std::uint64_t stopDelayNs = 0;
     std::uint64_t secondStopDelayNs = 0;
     bool separateStop = false;
+    VnObjectId stopParent{};
+    std::uint64_t postDelayNs = 0;
 };
 
 // Content pack whose action plays one Sound backed by its own stereo media.
@@ -88,7 +90,7 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
     }
     program.programSemanticFingerprint = ComputeActionProgramFingerprintV1(program);
     std::array properties{property, property};
-    std::array programs{program, program};
+    std::array programs{program, program, program};
     auto secondStep = step;
     const bool twoSounds = runtimeMedia && runtimeMedia->secondSound != VnObjectId{};
     if (twoSounds) {
@@ -143,11 +145,28 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
         programs[1].actionStableId = runtimeMedia->secondAction;
         programs[1].programSemanticFingerprint = ComputeActionProgramFingerprintV1(programs[1]);
     }
+    const bool nestedStop = timedStop && runtimeMedia->stopParent != VnObjectId{};
+    auto post = step;
+    if (nestedStop) {
+        post.opcode = ActionOpcodeV1::PostAction;
+        post.target.kind = ActionTargetKindV1::Action;
+        post.target.stableId = programs[0].actionStableId;
+        post.target.expectedProgramSemanticFingerprint = programs[0].programSemanticFingerprint;
+        post.delay.numerator = runtimeMedia->postDelayNs;
+        auto& parent = programs[2];
+        parent.actionStableId = runtimeMedia->stopParent;
+        parent.steps = &post;
+        parent.directFeatureMask = runtimeMedia->postDelayNs ? 1u : 0u;
+        parent.transitiveFeatureMask = parent.directFeatureMask | programs[0].transitiveFeatureMask;
+        parent.expandedStepOccurrenceCount = 1 + programs[0].expandedStepOccurrenceCount;
+        parent.expandedFiringCount = 2;
+        parent.programSemanticFingerprint = ComputeActionProgramFingerprintV1(parent);
+    }
     ContainerWorldInstallViewV1 world{};
     world.identity.projectId = project;
     world.identity.capabilityMask = kWorldCapabilityActionDefinitions | kWorldCapabilityPlayableProperties;
     world.actions = programs.data();
-    world.actionCount = twoSounds || timedStop ? 2 : 1;
+    world.actionCount = nestedStop ? 3 : twoSounds || timedStop ? 2 : 1;
     world.playableProperties = properties.data();
     world.playablePropertyCount = twoSounds ? 2 : 1;
     world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV4(world);

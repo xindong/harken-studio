@@ -574,15 +574,19 @@ static void CapturePendingMediaStops(ImmediateActionPlan& plan) {
 
 // The caller can release a hot source as soon as Post returns. Keep its
 // generation pinned until the normal reservation has taken ownership.
-static VnResult DeferColdPlayGroups(ImmediateActionPlan& plan) noexcept try {
-    if (plan.materializingDeferred) return VN_OK;
-    if (plan.stepCount < 2) {
-        if (plan.stepCount && plan.engine->actionStepPlanScratch[0].step->opcode == harken::ActionOpcodeV1::Stop)
-            CapturePendingMediaStops(plan);
-        return VN_OK;
-    }
+static VnResult PrepareExpandedActionMedia(ImmediateActionPlan& plan) noexcept try {
     auto& engine = *plan.engine;
     auto& steps = engine.actionStepPlanScratch;
+    if (plan.materializingDeferred || plan.stepCount < 2) {
+        // A delayed Post selects Stop targets when its child expands.
+        // Its own media preparation already runs on the timeline.
+        for (std::uint32_t i = 0; i < plan.stepCount; ++i) {
+            if (steps[i].step->opcode != harken::ActionOpcodeV1::Stop) continue;
+            CapturePendingMediaStops(plan);
+            break;
+        }
+        return VN_OK;
+    }
     const auto audible = [](const auto& row) {
         return row.step && row.step->opcode == harken::ActionOpcodeV1::Play &&
             !row.cooldownSuppressed && !row.quantizeSuppressed;
@@ -2209,7 +2213,10 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
             return false;
         }
     }
-    return true;
+    // Capture once, after all siblings in this expansion are known.
+    if (parentIndex != UINT32_MAX) return true;
+    plan->result = PrepareExpandedActionMedia(*plan);
+    return plan->result == VN_OK;
 }
 
 bool ReserveImmediateActionCooldown(void* opaque,
@@ -3567,8 +3574,6 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
                     --plan.playCount;
                     ++plan.deferredCount;
                 }
-                const auto classified = DeferColdPlayGroups(plan);
-                if (classified != VN_OK) return classified;
                 plan.nativeMusicSelection = ActionNeedsMusicSelection(plan);
                 plan.nativeFixedSelection = !plan.nativeMusicSelection && plan.selectionResetCount != 0 && plan.playCount != 0 &&
                     plan.deferredCount == 0 && plan.queueResetCount == 0;
