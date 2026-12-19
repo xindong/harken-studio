@@ -399,6 +399,92 @@ TEST(MusicMedia, RebaseKeepsTheExactDecodedLoanAndInvalidatesOnlyTheOldAttempt) 
     EXPECT_TRUE(Reclaimed(streams));
 }
 
+TEST(MusicMedia, RetargetAfterQueueAdvanceKeepsOnlyTheExactPrivateCoverage) {
+    StreamManager streams(Config());
+    const auto file = std::make_shared<Bytes>();
+    const auto range = Pcm(file);
+    ASSERT_TRUE(range);
+    auto old = Request(*range);
+    old.key = {5, 7, 41, 9, 11, 12, 22, 91, 42, 3, 23, 24};
+    old.sourcePhase = {31, 9};
+    MusicMediaReservation loan;
+    MusicMediaProof proof;
+    const auto begun = loan.Prepare(streams, old, range, proof);
+    ASSERT_TRUE(begun == VN_OK || begun == VN_BACKPRESSURE);
+    ASSERT_EQ(VN_OK, Await(loan, proof));
+    const auto first = proof;
+    auto next = old;
+    next.firstFrame += 48000;
+    next.requiredThroughExclusive += 48000;
+    ++next.key.sequence;
+    next.key.attempt = next.decodeEpoch = 1;
+    ++next.leaf;
+    const auto reject = [&](auto modify) {
+        auto candidate = next;
+        modify(candidate);
+        EXPECT_EQ(VN_STALE_HANDLE, loan.Retarget(candidate, proof));
+        EXPECT_EQ(first.key, loan.Request().key);
+        EXPECT_EQ(first.firstFrame, loan.Request().firstFrame);
+        EXPECT_EQ(first.key, proof.key);
+        EXPECT_EQ(first.leaf, proof.leaf);
+        EXPECT_EQ(first.ringToken, proof.ringToken);
+    };
+    reject([](auto& r) { ++r.key.session; });
+    reject([](auto& r) { ++r.key.world; });
+    reject([](auto& r) { ++r.key.treeGeneration; });
+    reject([](auto& r) { ++r.key.cancellationEpoch; });
+    reject([](auto& r) { ++r.key.firing; });
+    reject([](auto& r) { ++r.key.ownerSlot; });
+    reject([](auto& r) { ++r.key.ownerGeneration; });
+    reject([](auto& r) { ++r.key.transportEpoch; });
+    reject([](auto& r) { ++r.key.contentRevision; });
+    reject([](auto& r) { ++r.key.ruleRevision; });
+    reject([](auto& r) { r.key.sequence -= 2; });
+    reject([](auto& r) { r.key.attempt = r.decodeEpoch = 0; });
+    reject([](auto& r) { --r.key.sequence; });
+    reject([](auto& r) { r.leaf = 0; });
+    reject([](auto& r) { ++r.sound.high; });
+    reject([](auto& r) { ++r.resourceClosureToken; });
+    reject([](auto& r) { ++r.contentRevision; });
+    reject([&](auto& r) { r.sourceGeneration = first.sourceGeneration + 1; });
+    reject([&](auto& r) { r.decodeEpoch = old.decodeEpoch; });
+    reject([](auto& r) { ++r.sourceStartFrame; });
+    reject([](auto& r) { ++r.sourcePhase.low; });
+    reject([](auto& r) { ++r.sourcePhase.high; });
+    reject([](auto& r) { r.sourcePerOutput = 1.5; });
+    reject([](auto& r) { ++r.loopStartFrame; });
+    reject([](auto& r) { ++r.loopEndFrame; });
+    reject([](auto& r) { ++r.loopCount; });
+    reject([](auto& r) { ++r.requiredThroughExclusive; });
+
+    EXPECT_EQ(VN_STALE_HANDLE, loan.Rebase(next, proof));
+    ASSERT_EQ(VN_OK, loan.Retarget(next, proof));
+    const auto second = proof;
+    EXPECT_EQ(next.key, second.key);
+    EXPECT_EQ(next.leaf, second.leaf);
+    EXPECT_EQ(first.sourceGeneration, second.sourceGeneration);
+    EXPECT_EQ(first.decodedSourceFrames, second.decodedSourceFrames);
+    EXPECT_EQ(first.ringToken, second.ringToken);
+    EXPECT_EQ(first.preparationGeneration, second.preparationGeneration);
+    EXPECT_EQ(VN_STALE_HANDLE, loan.Poll(first.key, proof));
+    EXPECT_EQ(VN_STALE_HANDLE, loan.Retarget(next, proof));
+    auto previous = next;
+    --previous.leaf;
+    EXPECT_EQ(VN_STALE_HANDLE, loan.Retarget(previous, proof));
+    ++next.leaf;
+    ASSERT_EQ(VN_OK, loan.Retarget(next, proof));
+    EXPECT_EQ(next.leaf, proof.leaf);
+    EXPECT_EQ(first.ringToken, proof.ringToken);
+    StreamManager::PreparedStream stream;
+    EXPECT_EQ(VN_STALE_HANDLE, loan.Take(first, stream));
+    EXPECT_EQ(VN_STALE_HANDLE, loan.Take(second, stream));
+    ASSERT_EQ(VN_OK, loan.Take(proof, stream));
+    ++next.key.sequence;
+    EXPECT_EQ(VN_STALE_HANDLE, loan.Retarget(next, proof));
+    EXPECT_TRUE(streams.RetirePreparedSlot(stream.ring, stream.ringToken));
+    EXPECT_TRUE(Reclaimed(streams));
+}
+
 TEST(MusicMedia, SlowReadCancellationCannotTransferIntoReusedSlot) {
     StreamManager streams(Config());
     const auto file = std::make_shared<Bytes>();
@@ -412,7 +498,11 @@ TEST(MusicMedia, SlowReadCancellationCannotTransferIntoReusedSlot) {
     EXPECT_EQ(MusicMediaState::Buffering, proof.state);
     ASSERT_TRUE(Until([&] { return file->allReads.load() != 0; }));
     const auto previous = proof;
+    auto retarget = r;
+    ++retarget.key.sequence;
+    EXPECT_EQ(VN_STALE_HANDLE, loan.Retarget(retarget, proof));
     loan.Cancel();
+    EXPECT_EQ(VN_STALE_HANDLE, loan.Retarget(retarget, proof));
     file->stall = false;
     EXPECT_EQ(VN_STALE_HANDLE, loan.Poll(r.key, proof));
     ASSERT_TRUE(Reclaimed(streams));

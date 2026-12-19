@@ -279,15 +279,37 @@ VnResult MusicMediaReservation::Poll(const MusicPlaybackKey& key, MusicMediaProo
     }
 }
 
+VnResult MusicMediaReservation::Retarget(const MusicMediaRequest& next, MusicMediaProof& proof) noexcept {
+    const auto& prior = request_;
+    auto key = prior.key;
+    key.sequence = next.key.sequence;
+    key.attempt = next.key.attempt;
+    // A new operation restarts at attempt one. With the same operation,
+    // only a newly allocated leaf may supersede this proof.
+    if (!prior.key.sequence || !next.key.attempt || next.key != key ||
+        next.key.sequence < prior.key.sequence ||
+        (next.key.sequence == prior.key.sequence &&
+            (next.leaf <= prior.leaf || next.key.attempt < prior.key.attempt)) ||
+        (prior.decodeEpoch == prior.key.attempt && next.decodeEpoch != next.key.attempt))
+        return VN_STALE_HANDLE;
+    return MoveCoverage(next, proof);
+}
+
 VnResult MusicMediaReservation::Rebase(const MusicMediaRequest& next, MusicMediaProof& proof) noexcept {
     const auto& prior = request_;
     auto key = prior.key;
     key.attempt = next.key.attempt;
     // Replanning a handoff can assign a fresh leaf ordinal. The stable sound,
     // stream generation and content closure must still identify the same input.
+    if (next.key != key || next.key.attempt < prior.key.attempt ||
+        (next.leaf != prior.leaf && next.key.attempt == prior.key.attempt)) return VN_STALE_HANDLE;
+    return MoveCoverage(next, proof);
+}
+
+VnResult MusicMediaReservation::MoveCoverage(const MusicMediaRequest& next, MusicMediaProof& proof) noexcept {
+    const auto& prior = request_;
     if (proof_.state != MusicMediaState::Covered || !streams_ || !proof_.decoded ||
-        !proof_.decodedSourceFrames || next.key != key || next.key.attempt < prior.key.attempt ||
-        !next.leaf || (next.leaf != prior.leaf && next.key.attempt == prior.key.attempt) ||
+        !proof_.decodedSourceFrames || !next.leaf ||
         next.sound == VnObjectId{} || next.sound != prior.sound ||
         next.resourceClosureToken != prior.resourceClosureToken || next.contentRevision != prior.contentRevision ||
         (next.sourceGeneration && next.sourceGeneration != prior.sourceGeneration) ||
@@ -305,6 +327,7 @@ VnResult MusicMediaReservation::Rebase(const MusicMediaRequest& next, MusicMedia
     Window window{.r = next};
     StreamManager::PlaybackObservation observed{};
     if (!window.Init(facts_.frameCount) || window.frames > proof_.contiguousSourceFrames ||
+        streams_->QueryReplacement(token_) != StreamManager::PreparationState::Ready ||
         !streams_->CapturePlayback(proof_.ringToken, &observed) ||
         observed.state != StreamManager::PreparationState::Ready ||
         observed.preparationGeneration != proof_.preparationGeneration ||

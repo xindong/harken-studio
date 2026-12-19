@@ -52,6 +52,9 @@ public:
     VnResult Poll(const MusicPlaybackKey& key, MusicMediaProof& proof) noexcept;
     // A postponed handoff may keep its private stream, never another target's.
     VnResult Rebase(const MusicMediaRequest& next, MusicMediaProof& proof) noexcept;
+    // A still-private target can follow its original write when an active
+    // queue advances first. The planner establishes the write identity.
+    VnResult Retarget(const MusicMediaRequest& next, MusicMediaProof& proof) noexcept;
     VnResult Take(const MusicMediaProof& proof, StreamManager::PreparedStream& out) noexcept;
     void Cancel() noexcept;
     void Retire() noexcept;
@@ -61,6 +64,7 @@ public:
     bool MatchesRange(const std::shared_ptr<const PackMediaRange>& range) const noexcept;
 private:
     friend class MusicInstallScope;
+    VnResult MoveCoverage(const MusicMediaRequest& next, MusicMediaProof& proof) noexcept;
     void Drop() noexcept;
     StreamManager* streams_{};
     MusicMediaRequest request_{};
