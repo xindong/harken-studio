@@ -406,6 +406,7 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
                 d.tail = child.tail;
                 d.exit = child.exit;
                 d.end = child.end;
+                d.deferred = child.deferred;
             }
         }
         return VN_OK;
@@ -422,7 +423,7 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
         } else NextRow(q, *config);
         return VN_OK;
     }
-    if (child.end == EndKind::Unknown && (row->repeat.infinite || row->repeat.total > 1 ||
+    if (child.end == EndKind::Unknown && !child.deferred && (row->repeat.infinite || row->repeat.total > 1 ||
         config->rows.count > 1 || q.loops.infinite || q.loops.total > 1)) return VN_CAPABILITY_UNAVAILABLE;
     q.occupied = true;
     if (!q.repeat) {
@@ -463,12 +464,14 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
     d.exit = w.next = child.exit;
     w.previous = w.child;
     if (layout.seeking && child.exit.frame <= layout.first) child.omitted = true;
-    if (child.end != EndKind::Finite) { q.terminal = true; return VN_OK; }
+    if (child.end != EndKind::Finite && !child.deferred) { q.terminal = true; return VN_OK; }
     if (child.exit.frame <= child.entry.frame) return VN_INVALID_ARG;
     if (!row->repeat.infinite && q.repeat + 1 >= row->repeat.total) NextRow(q, *config);
     else ++q.repeat;
-    if (!q.terminal && child.entry.frame > layout.through && w.next.frame < d.limit) {
+    child.after = q;
+    if (child.deferred || (!q.terminal && child.entry.frame > layout.through && w.next.frame < d.limit)) {
         d.pending = q;
+        d.deferred = true;
         Continuous(d, q.loops.infinite || row->repeat.infinite ? EndKind::Continuous : EndKind::Unknown);
         w.queue->terminal = true;
     }
@@ -741,6 +744,10 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         i.repeat = d.repeat;
         i.iteration = d.iteration;
         c.anchors.push_back({i.id, entry, d.edge, i.window.last, d.sound});
+        auto& anchor = c.anchors.back();
+        anchor.after = d.after;
+        if (d.exit.frame == INT64_MAX) anchor.exactExit = d.exit;
+        else if (!Add(options.anchor, d.exit, anchor.exactExit)) return VN_INVALID_ARG;
         if (!d.sound) c.anchors.back().inherited = placed.gains;
         if (k && Config(nodes[d.parent].node) && Config(nodes[d.parent].node)->mode == Mode::Blend) {
             const auto parentAnchor = std::lower_bound(c.anchors.begin(), c.anchors.end(), i.parent,
@@ -767,7 +774,8 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         if (d.pending && previous[k] != SIZE_MAX) {
             const auto last = previous[k];
             Instant next;
-            if (!Add(options.anchor, nodes[last].exit, next)) return VN_INVALID_ARG;
+            if (nodes[last].exit.frame == INT64_MAX) next = nodes[last].exit;
+            else if (!Add(options.anchor, nodes[last].exit, next)) return VN_INVALID_ARG;
             c.queues.push_back({placed.id, positions[last].id, next, *d.pending});
         }
         if (d.leave) {
@@ -853,15 +861,20 @@ namespace harken::music::detail {
 namespace {
 
 void BoundOwner(TreePlan& plan, Continuation& c, InstanceId id, Instant exit, Instant tail) {
+    const auto initial = id;
     while (id) {
         auto instance = Find(plan, id);
         if (instance == plan.instances.end()) break;
         const auto* config = Config(instance->node);
-        if (!config || Live(config) || config->mode == Mode::Blend || instance->role == Role::Stem) break;
+        if (!config || Live(config) || config->mode == Mode::Blend || instance->role == Role::Stem ||
+            (id != initial && config->mode == Mode::Queue)) break;
         instance->end = EndKind::Finite;
         instance->exit = Nonnegative(exit.frame);
         instance->window.last = std::min(instance->hardEnd, Nonnegative(tail.frame));
-        for (auto& anchor : c.anchors) if (anchor.id == id) anchor.naturalEnd = instance->window.last;
+        for (auto& anchor : c.anchors) if (anchor.id == id) {
+            anchor.naturalEnd = instance->window.last;
+            anchor.exactExit = exit;
+        }
         std::erase_if(plan.events, [id](const auto& e) {
             return e.instance == id && (e.kind == EventKind::End || e.kind == EventKind::HardStop);
         });
@@ -934,6 +947,25 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
 
 } // namespace
 
+VnResult RevisitQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Continuation& c,
+                      Service service, InstanceId owner, InstanceId source) {
+    const auto* before = GetAnchor(c, source);
+    const auto container = Find(p, owner);
+    if (!before || !before->after || container == p.instances.end()) return VN_STALE_HANDLE;
+    const auto cursor = *before->after;
+    const auto exit = before->exactExit;
+    // The old end belonged to the old selection. Re-evaluate against the
+    // ancestor clip, never against the duration of an unplayed candidate.
+    container->window.last = container->hardEnd;
+    container->exit = forever;
+    container->end = EndKind::Unknown;
+    std::erase_if(p.events, [owner](const auto& e) {
+        return e.instance == owner && (e.kind == EventKind::End || e.kind == EventKind::HardStop);
+    });
+    std::erase_if(c.queues, [owner](const auto& q) { return q.owner == owner; });
+    return ExtendQueue(read, history, p, c, service, {owner, source, exit, cursor});
+}
+
 static void Retire(TreePlan& plan, Continuation& c, U64 now) {
     if (!now || plan.instances.empty()) return;
     std::unordered_set<InstanceId> protectedIds;
@@ -984,9 +1016,19 @@ VnResult Grow(const ReadContext& read, const SelectionHistory& history, TreePlan
     Retire(plan, c, service.now);
     auto previous = std::move(c.queues);
     c.queues.clear();
+    std::sort(previous.begin(), previous.end(), [](const auto& a, const auto& b) { return a.owner > b.owner; });
     for (auto& queue : previous) {
         const auto prior = Find(plan, queue.previous);
         if (prior == plan.instances.end()) continue;
+        if (queue.next.frame == INT64_MAX) {
+            if (prior->end != EndKind::Finite) {
+                c.queues.push_back(std::move(queue));
+                continue;
+            }
+            const auto* anchor = GetAnchor(c, prior->id);
+            if (!anchor) return VN_STALE_HANDLE;
+            queue.next = anchor->exactExit;
+        }
         if (prior->window.first >= service.through) {
             c.queues.push_back(std::move(queue));
             continue;
@@ -1093,10 +1135,12 @@ VnResult Resume(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
     for (auto& event : next.events) shift(event.frame);
     for (auto& a : c->anchors) {
         if (!Add(a.entry, moved, a.entry)) return VN_INVALID_ARG;
+        if (a.exactExit.frame != INT64_MAX && !Add(a.exactExit, moved, a.exactExit)) return VN_INVALID_ARG;
         shift(a.naturalEnd);
         for (auto& g : a.inherited) if (!Translate(moved, g)) return VN_INVALID_ARG;
     }
-    for (auto& q : c->queues) if (!Add(q.next, moved, q.next)) return VN_INVALID_ARG;
+    for (auto& q : c->queues)
+        if (q.next.frame != INT64_MAX && !Add(q.next, moved, q.next)) return VN_INVALID_ARG;
     shift(next.nextBoundary);
     shift(next.origin.hardEnd);
     shift(next.origin.service.now);

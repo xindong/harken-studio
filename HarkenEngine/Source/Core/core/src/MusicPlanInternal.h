@@ -66,6 +66,8 @@ struct Anchor {
     std::optional<SoundFacts> source;
     std::vector<GainWindow> inherited;
     std::vector<U32> regions;
+    std::optional<Cursor> after;
+    Instant exactExit{};
 };
 struct Transition {
     RuleHandle rule{};
@@ -89,10 +91,11 @@ struct Draft {
     std::optional<SelectionState> proposal;
     std::optional<Transition> join, leave;
     std::optional<Cursor> pending;
+    std::optional<Cursor> after;
     std::vector<GainWindow> gains;
     U64 iteration = 0, repeat = 0;
     U32 row = absent;
-    bool omitted = false, fixed = false, enterRule = false;
+    bool omitted = false, fixed = false, enterRule = false, deferred = false;
 };
 struct Work {
     std::size_t index = 0, child = SIZE_MAX, previous = SIZE_MAX;
@@ -131,6 +134,8 @@ VnResult Mount(const ReadContext&, const SelectionHistory&, const Layout&, const
                TreePlan&, Continuation&, InstanceId& out);
 VnResult Finalize(TreePlan&, Service, std::shared_ptr<Continuation>);
 VnResult Grow(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service);
+VnResult RevisitQueue(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&,
+                      Service, InstanceId owner, InstanceId source);
 } // namespace detail
 
 struct Continuation {

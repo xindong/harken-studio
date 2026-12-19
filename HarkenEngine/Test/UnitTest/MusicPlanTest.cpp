@@ -770,4 +770,38 @@ TEST(MusicPlan, Case12WholeQueueAndOnlyCurrentSectionHaveDifferentExits) {
     }
 }
 
+TEST(MusicPlan, Case4FutureFixedCanAcquireOrLoseAnEntireRow) {
+    for (bool initiallyEmpty : {true, false}) {
+        Score s;
+        auto match = s.Group(Mode::Match, {s.Part(3)}, {}, Response::Fixed);
+        s.values[0] = initiallyEmpty ? 1 : 0;
+        auto root = s.Group(Mode::Queue, {s.Part(2), match, s.Part(8, .5)});
+        auto start = s.Start(root);
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), start, {}, p));
+        const auto id = p.leaves[0].need.leaf.id;
+        ASSERT_EQ(VN_OK, Set(s, p, 0, initiallyEmpty ? 0 : 1, .75));
+        ASSERT_GE(p.leaves.size(), 2u);
+        EXPECT_EQ(id, p.leaves[0].need.leaf.id);
+        EXPECT_EQ(initiallyEmpty ? 1u : 3u, p.leaves[1].need.leaf.sound.low);
+        EXPECT_EQ(At(initiallyEmpty ? 2 : 1.5), p.leaves[1].need.required.first);
+    }
+}
+
+TEST(MusicPlan, Case12ShortPreparationExtendsNestedQueueBeforeItsParent) {
+    Score s;
+    auto song = s.Group(Mode::Queue, {s.Part(8, 0, 2), s.Part(8, 0, 2), s.Part(8, 0, 2)});
+    auto root = s.Group(Mode::Queue, {song, s.Part(8, .5)});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+    ASSERT_EQ(2u, p.leaves.size());
+    ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(7), At(8.1)}, {}, p));
+    ASSERT_GE(p.leaves.size(), 3u);
+    ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(15), At(23.75)}, {}, p));
+    ASSERT_FALSE(p.leaves.empty());
+    EXPECT_EQ(At(23.5), p.leaves.back().need.required.first);
+    EXPECT_EQ(At(32), p.instances.front().exit);
+    EXPECT_EQ(At(32), p.instances.front().window.last);
+}
+
 } // namespace

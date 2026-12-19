@@ -671,6 +671,61 @@ VnResult Blend(const ReadContext& read, const SelectionHistory& history, TreePla
     return VN_OK;
 }
 
+VnResult ReconsiderQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
+                         Continuation& c, const Instance& owner, const Motive& motive, U64 now) {
+    const auto& config = *Config(owner.node);
+    const auto source = std::find_if(p.instances.rbegin(), p.instances.rend(), [&](const auto& i) {
+        return i.parent == owner.id && i.actualStart != forever;
+    });
+    if (source == p.instances.rend() || source->exit < now) return VN_OK;
+    const auto sourceId = source->id;
+    const auto* anchor = GetAnchor(c, sourceId);
+    if (!anchor || !anchor->after || anchor->after->terminal) return VN_OK;
+    const auto& cursor = *anchor->after;
+    bool changed = false;
+    std::vector<Change> future;
+    for (const auto& change : p.changes) {
+        if (change.attempt.op.owner != owner.id || Cancelled(change) || Started(change) ||
+            change.source < sourceId) continue;
+        if (change.target && !changed) {
+            const auto rc = TargetChanged(read, p, change, changed);
+            if (rc != VN_OK) return rc;
+        }
+        future.push_back(change);
+    }
+    // An empty Fixed row leaves no live child to poll. Check the original
+    // next row as well so an earlier empty selection can acquire a body.
+    if (!changed && config.order == Order::Sequence && !cursor.repeat && cursor.index < config.rows.count) {
+        const auto& row = owner.node.program->Rows(config)[cursor.index];
+        const auto* child = FindChild(*owner.node.program, *owner.node.handle, row.childOrdinal);
+        const auto actual = std::find_if(p.instances.begin(), p.instances.end(), [&](const auto& i) {
+            return i.parent == owner.id && i.id > sourceId;
+        });
+        if (child && child->target.kind == Kind::Container &&
+            (actual == p.instances.end() || actual->row != row.stableRowOrdinal)) {
+            ResolvedNode node;
+            const auto rc = read.resolve(read.context, child->target, node);
+            if (rc != VN_OK) return rc;
+            if (const auto* cfg = Config(node); cfg && cfg->mode == Mode::Match && !Live(cfg)) {
+                std::vector<ContinuousGridWeight> grid;
+                const auto status = ReadGrid(read, node, grid);
+                if (status != VN_OK) return status;
+                changed = !grid.empty();
+            }
+        }
+    }
+    if (!changed) return VN_OK;
+    for (const auto& item : future) {
+        RemoveTarget(p, c, item);
+        std::erase_if(p.changes, [&](const auto& ch) { return ch.attempt == item.attempt; });
+        for (auto& leaf : p.leaves) {
+            std::erase_if(leaf.gains, [&](const auto& g) { return g.transition && g.owner == item.attempt.op; });
+        }
+        p.events.push_back({EventKind::Withdraw, item.attempt, owner.id, 0, now});
+    }
+    return RevisitQueue(read, history, p, c, motive.service, owner.id, sourceId);
+}
+
 VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
                  Continuation& c, InstanceId id, const Motive& motive) {
     auto found = Find(p, id);
@@ -679,6 +734,7 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
     const auto now = std::max({motive.due, motive.service.now, motive.immutableThroughExclusive});
     if (!owner.window.Contains(now) || Blocked(p, id, now)) return VN_OK;
     if (Config(owner.node)->mode == Mode::Blend) return Blend(read, history, p, c, owner, motive, now);
+    if (Config(owner.node)->mode == Mode::Queue) return ReconsiderQueue(read, history, p, c, owner, motive, now);
     Endpoint endpoint;
     U32 row;
     const auto rc = GridSelection(read, owner, endpoint, row);
@@ -716,7 +772,7 @@ VnResult Reconcile(const ReadContext& read, const TreePlan& plan, const Motive& 
     std::vector<InstanceId> listeners;
     for (const auto& i : next.instances) {
         const auto* config = detail::Config(i.node);
-        if (config && (config->mode == Mode::Blend ||
+        if (config && (config->mode == Mode::Blend || config->mode == Mode::Queue ||
             (config->mode == Mode::Match && detail::Live(config)))) listeners.push_back(i.id);
     }
     for (const auto id : listeners) {
