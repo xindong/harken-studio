@@ -5210,6 +5210,7 @@ struct LogicalMedia : MemoryByteSource {
     std::atomic<bool> blockOpen{false}, enteredOpen{false}, openTimedOut{false};
     std::atomic<bool> readOnCaller{false};
     std::atomic<bool> holdPayload{false}, payloadEntered{false};
+    std::atomic<unsigned> blockedFirstReads{0};
     bool busyOnce = false;
     bool slowResolve = false;
 
@@ -5218,6 +5219,7 @@ struct LogicalMedia : MemoryByteSource {
         auto& media = *static_cast<LogicalMedia*>(context);
         if (std::this_thread::get_id() == media.owner) media.readOnCaller.store(true);
         if (offset >= media.payloadStart && media.holdPayload.load()) {
+            if (offset == media.payloadStart) ++media.blockedFirstReads;
             media.payloadEntered.store(true);
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
             while (media.holdPayload.load() && !cancel->isCancelled(cancel->context) &&
@@ -5896,6 +5898,105 @@ TEST(CanonicalPackSetActivate, OneFiringKeepsIndependentSoundBoundaries) {
         }
         if (relative) EXPECT_EQ(kFrames, std::count(left.begin() + 86 * 256, left.end(), 0.25f));
         ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    }
+}
+
+TEST(CanonicalPackSetActivate, SharedPreparationLeavesAnIndependentLaneAndSeparateCancellation) {
+    using namespace packstream;
+    enum class Stop { Neither, Reader, Follower };
+    for (const auto stop : {Stop::Neither, Stop::Reader, Stop::Follower}) {
+        SCOPED_TRACE(static_cast<unsigned>(stop));
+        LogicalMedia sources[2];
+        sources[1].id = harkentest::ObjectId(8392);
+        const std::vector<float> samples(2 * kFrames, 0.125f);
+        const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+        for (auto& source : sources) {
+            ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
+                samples.size() * sizeof(float)}, source.bytes));
+            source.payloadStart = harken::LoadLE64(source.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
+        }
+        sources[0].holdPayload = true;
+        // Equal bytes under different locators must not share opening or payload reads.
+        RuntimeMediaReferenceFixture ref{sources[0].id, true, true, sources[0].bytes,
+            harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1)};
+        ref.secondExternalMediaId = sources[1].id;
+        PathSet set("separate-preparation");
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+            PathSet::ContentId(), 1, true, samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+        auto config = StreamConfig();
+        config.deviceMode = VN_DEVICE_HOST;
+        config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+        config.scheduleLeadBlocks = 4;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        VnMediaSourceResolverV1 resolver{sizeof(resolver), 0, sources,
+            +[](void* context, VnObjectId id, const char* language, VnByteSourceDescV1* out) {
+                auto* media = static_cast<LogicalMedia*>(context);
+                return LogicalMedia::Resolve(&media[id == media[0].id ? 0 : 1], id, language, out);
+            }, +[](void*) {}};
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        VnPostActionDesc post{sizeof(post)};
+        post.actionId = action;
+        VnActionFiringHandle firings[3]{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firings[0]));
+        std::array<float, 512> output{};
+        std::vector<float> left;
+        const auto start = std::chrono::steady_clock::now();
+        for (unsigned block = 0; block < 144; ++block) {
+            if (block == 12) {
+                ASSERT_TRUE(sources[0].payloadEntered.load());
+                ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firings[1]));
+            }
+            if (block == 24) {
+                // Force A1, A2, B ordering before granting B any opportunity to read.
+                VnPlaybackReadinessMemberV1 members[2]{};
+                for (unsigned i = 0; i < 2; ++i) {
+                    VnActionPlaybackReadinessV1 readiness{sizeof(readiness)};
+                    ASSERT_EQ(VN_OK, Vn_QueryActionPlaybackReadiness(firings[i], &readiness, &members[i], 1));
+                    ASSERT_EQ(1u, readiness.memberCount);
+                    ASSERT_NE(0u, members[i].sourceGeneration);
+                    ASSERT_EQ(0u, members[i].bufferedFrames);
+                }
+                ASSERT_EQ(members[0].sourceGeneration, members[1].sourceGeneration);
+                ASSERT_NE(members[0].ringToken, members[1].ringToken);
+                post.actionId = ref.secondAction;
+                ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firings[2]));
+            }
+            if (block == 72) {
+                EXPECT_EQ(1u, sources[0].blockedFirstReads.load());
+                EXPECT_GT(sources[1].payloadBytesRead.load(), 0u);
+                const auto first = std::find(left.begin(), left.end(), 0.125f);
+                ASSERT_GE(left.end() - first, static_cast<std::ptrdiff_t>(kFrames));
+                EXPECT_TRUE(std::all_of(first, first + kFrames, [](float sample) { return sample == 0.125f; }));
+                if (stop != Stop::Neither)
+                    ASSERT_EQ(VN_OK, Vn_StopActionFiring(firings[stop == Stop::Reader ? 0 : 1], 0));
+            }
+            if (block == 86) {
+                EXPECT_EQ(stop == Stop::Reader ? 2u : 1u, sources[0].blockedFirstReads.load());
+                sources[0].holdPayload = false;
+            }
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+            ASSERT_EQ(VN_OK, Vn_Update());
+            for (unsigned i = 0; i < 256; ++i) left.push_back(output[2 * i]);
+            std::this_thread::sleep_until(start + std::chrono::milliseconds(5 * (block + 1)));
+        }
+        const auto split = left.begin() + 86 * 256;
+        EXPECT_EQ(kFrames, std::count(left.begin(), split, 0.125f));
+        EXPECT_EQ(86 * 256 - kFrames, std::count(left.begin(), split, 0.0f));
+        const auto single = std::count(split, left.end(), 0.125f);
+        const auto both = std::count(split, left.end(), 0.25f);
+        EXPECT_EQ((stop == Stop::Neither ? 2 : 1) * kFrames, single + 2 * both);
+        if (stop != Stop::Neither) EXPECT_EQ(0, both);
+        EXPECT_EQ(left.end() - split, single + both + std::count(split, left.end(), 0.0f));
+        for (unsigned i = 0; i < 3; ++i) {
+            VnActionFiringInfo state{sizeof(state)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firings[i], &state));
+            const bool stopped = (i == 0 && stop == Stop::Reader) || (i == 1 && stop == Stop::Follower);
+            EXPECT_EQ(stopped ? VN_ACTION_OUTCOME_CANCELLED : VN_ACTION_OUTCOME_SUCCEEDED, state.outcome) << i;
+            ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firings[i]));
+        }
     }
 }
 

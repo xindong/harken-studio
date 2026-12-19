@@ -444,7 +444,10 @@ void StreamManager::DispatchIo() {
             // chunk, including reads already in flight, before truncating
             // the candidate list. An unrelated source can then use the other lane.
             const auto same = [&](const StreamSlot* other) {
-                return other && other->fileIndex == slot.fileIndex && other->preparingChunk == slot.preparingChunk;
+                // A retired read can still be inside a non-cooperative provider.
+                // Its late completion cannot supply this slot.
+                return other && other->fileIndex == slot.fileIndex && other->preparingChunk == slot.preparingChunk &&
+                    other->ring.state.load(std::memory_order_acquire) == StreamSlotState::Active;
             };
             bool inFlight = false;
             for (int i = FirstPreparationLane(); i < FirstSteadyLane(); ++i)
