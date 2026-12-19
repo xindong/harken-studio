@@ -24,13 +24,17 @@ struct Bytes final : StreamByteSource {
     const std::thread::id owner = std::this_thread::get_id();
     mutable std::atomic<unsigned> ownerReads{0}, allReads{0};
     std::atomic<bool> stall{false};
+    std::uint64_t stallFrom{};
+    mutable std::atomic<bool> stalled{false};
     std::uint64_t ByteCount() const noexcept override { return data.size(); }
     StreamReadResult ReadAt(std::uint64_t at, void* out, std::size_t count, StreamReadCancellation c) const override {
         if (std::this_thread::get_id() == owner) ++ownerReads;
         ++allReads;
         const auto deadline = std::chrono::steady_clock::now() + 5s;
-        while (stall.load() && !c.IsCancelled() && std::chrono::steady_clock::now() < deadline)
+        while (at >= stallFrom && stall.load() && !c.IsCancelled() && std::chrono::steady_clock::now() < deadline) {
+            stalled = true;
             std::this_thread::sleep_for(1ms);
+        }
         if (c.IsCancelled()) return {StreamReadStatus::Cancelled, 0};
         if (at > data.size() || count > data.size() - at) return {};
         std::memcpy(out, data.data() + at, count);
@@ -380,6 +384,7 @@ TEST(MusicMedia, RebaseKeepsTheExactDecodedLoanAndInvalidatesOnlyTheOldAttempt) 
     reject([](auto& r) { ++r.loopCount; });
     reject([](auto& r) { r.sourcePerOutput = .5; });
     reject([](auto& r) { ++r.lookaheadFrames; });
+    reject([](auto& r) { r.preferredPrebufferFrames = UINT32_MAX; });
     reject([](auto& r) { ++r.requiredThroughExclusive; });
     reject([](auto& r) { r.requiredThroughExclusive = r.firstFrame; });
     reject([](auto& r) { r.firstFrame = 0; r.requiredThroughExclusive = 8; });
@@ -463,6 +468,7 @@ TEST(MusicMedia, RetargetAfterQueueAdvanceKeepsOnlyTheExactPrivateCoverage) {
     reject([](auto& r) { ++r.loopStartFrame; });
     reject([](auto& r) { ++r.loopEndFrame; });
     reject([](auto& r) { ++r.loopCount; });
+    reject([](auto& r) { r.preferredPrebufferFrames = UINT32_MAX; });
     reject([](auto& r) { ++r.requiredThroughExclusive; });
 
     EXPECT_EQ(VN_STALE_HANDLE, loan.Rebase(next, proof));
@@ -548,6 +554,97 @@ TEST(MusicMedia, NeverPromotesClippedCapacityOrCorruptData) {
     EXPECT_EQ(VN_BAD_STREAM_FILE, Await(loan, proof));
     EXPECT_EQ(MusicMediaState::Fault, proof.state);
     EXPECT_TRUE(Reclaimed(streams));
+}
+
+TEST(MusicMedia, ReadyFirstBlockDoesNotSkipAnOutstandingRequestedRead) {
+    StreamManager streams(Config(8192));
+    const auto file = std::make_shared<Bytes>();
+    std::vector<float> samples(2 * 16384, .125f);
+    const RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, samples.size() / 2};
+    ASSERT_EQ(VN_OK, BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
+        samples.size() * sizeof(float)}, file->data));
+    const auto range = Open(file);
+    ASSERT_TRUE(range);
+    const auto chunk = LoadLE32(file->data.data() + offsetof(HkRuntimeMediaHeader, pcmChunkFrames));
+    const auto payload = LoadLE64(file->data.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
+    ASSERT_GT(chunk, 512u);
+    ASSERT_LT(chunk, streams.RingFrames());
+    file->stallFrom = payload + chunk * 2 * sizeof(float);
+    file->stall = true;
+
+    auto request = Request(*range);
+    request.loopCount = 1;
+    request.sourceStartFrame = 0;
+    request.requiredThroughExclusive = request.firstFrame + chunk + 512;
+    ASSERT_EQ(VN_OK, BoundMusicMediaWindow(request, range->frameCount, streams.RingFrames(), 512));
+    ASSERT_EQ(request.firstFrame + 512, request.requiredThroughExclusive);
+    ASSERT_GT(request.preferredPrebufferFrames, chunk);
+    MusicMediaReservation loan;
+    MusicMediaProof proof;
+    ASSERT_EQ(VN_BACKPRESSURE, loan.Prepare(streams, request, range, proof));
+    ASSERT_TRUE(Until([&] { return file->stalled.load(); }));
+    EXPECT_EQ(VN_BACKPRESSURE, loan.Poll(request.key, proof));
+    EXPECT_EQ(request.requiredThroughExclusive, proof.coveredThroughExclusive);
+    EXPECT_EQ(MusicMediaState::Buffering, proof.state);
+    EXPECT_LT(proof.contiguousSourceFrames, request.preferredPrebufferFrames);
+    file->stall = false;
+    ASSERT_EQ(VN_OK, Await(loan, proof));
+    EXPECT_GE(proof.contiguousSourceFrames, request.preferredPrebufferFrames);
+    loan.Cancel();
+    EXPECT_TRUE(Reclaimed(streams));
+}
+
+TEST(MusicMedia, WholeVorbisPacketsCanLimitTheCushionButNeverTheFirstBlock) {
+    const auto fixture = test::MakeVorbisFixture(1, false, 0, 0, HK_PACK_VORBIS_SEEK_GRAIN, true, 173);
+    VorbisCodec codec(1);
+    StreamManager streams(Config(4096), &codec);
+    auto file = std::make_shared<Bytes>();
+    const RuntimeMediaInfo info{48000, 1, HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT, fixture.reference.size()};
+    ASSERT_EQ(VN_OK, BuildRuntimeMedia(info, fixture.media, file->data));
+    const auto range = Open(file, &codec);
+    ASSERT_TRUE(range);
+    for (const auto speed : {1, 16}) {
+        SCOPED_TRACE(speed);
+        auto request = Request(*range);
+        request.sourceStartFrame = 117;
+        request.loopCount = 1;
+        request.sourcePerOutput = speed;
+        request.requiredThroughExclusive = request.firstFrame + 4800;
+        ASSERT_EQ(VN_OK, BoundMusicMediaWindow(request, range->frameCount, streams.RingFrames(), 256));
+        ASSERT_EQ(4096u, request.preferredPrebufferFrames);
+        ASSERT_EQ(request.firstFrame + 256, request.requiredThroughExclusive);
+        MusicMediaReservation loan;
+        MusicMediaProof proof;
+        auto result = loan.Prepare(streams, request, range, proof);
+        if (result == VN_BACKPRESSURE) result = Await(loan, proof);
+        ASSERT_GT(proof.contiguousSourceFrames, 256u);
+        ASSERT_LT(proof.contiguousSourceFrames, request.preferredPrebufferFrames);
+        if (speed == 16) {
+            EXPECT_EQ(VN_NO_STREAM, result);
+            EXPECT_EQ(MusicMediaState::Fault, proof.state);
+            EXPECT_LT(proof.coveredThroughExclusive, request.requiredThroughExclusive);
+        } else {
+            ASSERT_EQ(VN_OK, result);
+            ASSERT_TRUE(proof.decoded);
+            ASSERT_EQ(request.requiredThroughExclusive, proof.coveredThroughExclusive);
+            auto next = request;
+            ++next.key.sequence;
+            ++next.leaf;
+            next.firstFrame += 8192;
+            next.requiredThroughExclusive += 8192;
+            ASSERT_EQ(VN_OK, loan.Retarget(next, proof));
+            StreamManager::PreparedStream stream;
+            ASSERT_EQ(VN_OK, loan.Take(proof, stream));
+            PCMView view{};
+            ASSERT_EQ(StreamDecodeResult::Ready, stream.ring->packetDecoder->ReadStream(*stream.ring, 16, 0, view));
+            ASSERT_EQ(16u, view.frames);
+            for (unsigned i = 0; i < view.frames; ++i)
+                EXPECT_NEAR(fixture.reference[117 + i], view.ReadSample(0, i), 0.0002f);
+            EXPECT_TRUE(streams.RetirePreparedSlot(stream.ring, stream.ringToken));
+        }
+        ASSERT_TRUE(Reclaimed(streams));
+    }
+    EXPECT_EQ(0u, file->ownerReads.load());
 }
 
 TEST(MusicMedia, InitialDeferredBatchPrimesOnlyMusicAndKeepsTheSameRingOnRetry) {

@@ -15,9 +15,12 @@ struct MusicMediaRequest {
     std::uint32_t loopCount{1};
     ExactSourcePhase sourcePhase{};
     double sourcePerOutput{1.0};
+    // The half-open output window is mandatory. The preferred source frame
+    // count can be limited further by whole packet boundaries in the ring.
     std::uint64_t firstFrame{}, requiredThroughExclusive{};
     std::uint32_t lookaheadFrames{}, pendingSlotReservations{};
     VnObjectId sound{};
+    std::uint32_t preferredPrebufferFrames{};
 };
 
 enum class MusicMediaState : std::uint8_t {
@@ -73,14 +76,13 @@ private:
     StreamManager::PreparedToken token_{};
     std::shared_ptr<const PackMediaRange> range_, lease_;
     std::shared_ptr<StreamManager::SourceOpen> open_;
-    std::uint32_t requiredFrames_{};
 };
 
 VnResult CheckResidentMusicWindow(const MusicMediaRequest& request, std::uint64_t sourceFrames,
                                   MusicMediaProof& proof) noexcept;
 
-// Limit the optional refill cushion to what the ring can actually hold.
-// A mandatory playback quantum (or the shorter remaining clip) is never cut.
+// Split the requested output window into the mandatory playback quantum
+// (or shorter remaining clip) and the largest preferred source buffer.
 VnResult BoundMusicMediaWindow(MusicMediaRequest& request, std::uint64_t sourceFrames,
                                std::uint32_t sourceCapacity, std::uint32_t minimumOutputFrames) noexcept;
 

@@ -108,7 +108,9 @@ VnResult BoundMusicMediaWindow(MusicMediaRequest& request, Frame sourceFrames,
         if (window.Required(middle, needed) && needed <= sourceCapacity) low = middle;
         else high = middle - 1;
     }
-    candidate.requiredThroughExclusive = candidate.firstFrame + low;
+    Frame preferred{};
+    if (!window.Required(low, preferred)) return VN_INVALID_ARG;
+    candidate.preferredPrebufferFrames = static_cast<std::uint32_t>(preferred);
     request = candidate;
     return VN_OK;
 }
@@ -166,7 +168,6 @@ void MusicMediaReservation::Retire() noexcept {
     proof_ = {};
     request_ = {};
     facts_ = {};
-    requiredFrames_ = 0;
 }
 
 bool MusicMediaReservation::MatchesRange(const std::shared_ptr<const PackMediaRange>& range) const noexcept {
@@ -232,20 +233,20 @@ VnResult MusicMediaReservation::Poll(const MusicPlaybackKey& key, MusicMediaProo
         }
         Window window{.r = request_};
         if (!window.Init(facts_.frameCount)) return fail(VN_INVALID_ARG);
-        if (window.frames > UINT32_MAX) return fail(VN_NO_STREAM);
+        if (window.frames > streams_->RingFrames()) return fail(VN_NO_STREAM);
         if (!token_.generation) {
-            requiredFrames_ = static_cast<std::uint32_t>(window.frames);
+            const auto target = std::max(static_cast<std::uint32_t>(window.frames),
+                                         request_.preferredPrebufferFrames);
             const StreamManager::ReplacementRequest start{
                 facts_.fileIndex, facts_.sourceGeneration, facts_.contentRevision,
                 request_.sourceStartFrame, request_.loopStartFrame, request_.loopEndFrame,
-                request_.loopCount, requiredFrames_, request_.pendingSlotReservations};
+                request_.loopCount, target, request_.pendingSlotReservations};
             const auto result = streams_->BeginReplacement(start, &token_);
             if (result == VN_BACKPRESSURE) return finish(MusicMediaState::Capacity, result);
             if (result != VN_OK) return fail(result);
         }
         auto* ring = streams_->RingOf(token_.slot);
         if (!ring) return fail(VN_STALE_HANDLE);
-        if (requiredFrames_ > ring->capacity) return fail(VN_NO_STREAM);
         const auto ringToken = StreamManager::RingToken(token_.slot, ring->generation.load());
         StreamManager::PlaybackObservation obs{};
         if (!streams_->CapturePlayback(ringToken, &obs) ||
@@ -256,6 +257,8 @@ VnResult MusicMediaReservation::Poll(const MusicPlaybackKey& key, MusicMediaProo
         proof_.preparationGeneration = token_.generation;
         proof_.terminal = obs.terminal;
         if (obs.state == StreamManager::PreparationState::Failed) return fail(obs.result);
+        if (obs.state != StreamManager::PreparationState::Ready &&
+            obs.state != StreamManager::PreparationState::Preparing) return fail(VN_STALE_HANDLE);
         window.Update(obs.bufferedFrames, proof_);
         if (!ring->packetDecoder) proof_.decodedSourceFrames = obs.bufferedFrames;
         else if (obs.bufferedFrames && !proof_.decodedSourceFrames) {
@@ -269,9 +272,13 @@ VnResult MusicMediaReservation::Poll(const MusicPlaybackKey& key, MusicMediaProo
         proof_.decoded = proof_.decodedSourceFrames != 0;
         if (proof_.coveredThroughExclusive < request_.requiredThroughExclusive || !proof_.decoded) {
             if (obs.terminal == StreamTerminalReason::NaturalEnd) return fail(VN_BAD_STREAM_FILE);
-            if (obs.prebufferTargetFrames < requiredFrames_) return fail(VN_NO_STREAM);
+            if (obs.prebufferTargetFrames < window.frames) return fail(VN_NO_STREAM);
             return finish(MusicMediaState::Buffering, VN_BACKPRESSURE);
         }
+        // Keep filling the requested cushion until the producer reports a
+        // real limit. It cannot excuse a short first block above.
+        if (obs.state != StreamManager::PreparationState::Ready)
+            return finish(MusicMediaState::Buffering, VN_BACKPRESSURE);
         return finish(MusicMediaState::Covered, VN_OK);
     } catch (const std::bad_alloc&) {
         detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::StreamStorage);
@@ -320,6 +327,8 @@ VnResult MusicMediaReservation::MoveCoverage(const MusicMediaRequest& next, Musi
         next.loopStartFrame != prior.loopStartFrame || next.loopCount != prior.loopCount ||
         (next.loopEndFrame ? next.loopEndFrame : facts_.frameCount) != prior.loopEndFrame ||
         next.lookaheadFrames != prior.lookaheadFrames ||
+        (next.preferredPrebufferFrames > prior.preferredPrebufferFrames &&
+            next.preferredPrebufferFrames > proof_.contiguousSourceFrames) ||
         next.firstFrame < prior.firstFrame || next.requiredThroughExclusive <= next.firstFrame ||
         next.requiredThroughExclusive - next.firstFrame > proof_.coveredThroughExclusive - proof_.firstFrame)
         return VN_STALE_HANDLE;
@@ -387,12 +396,9 @@ VnResult MusicInstallScope::InitialBuffer(StreamManager::ReplacementRequest& req
     const auto status = BoundMusicMediaWindow(initial, sourceFrames, streams.RingFrames(), config.blockFrames);
     if (status != VN_OK) return status;
     Window window{.r = initial};
-    Frame first{};
-    if (!window.Init(sourceFrames) ||
-        !window.Required(std::min<Frame>(config.blockFrames, initial.requiredThroughExclusive), first))
-        return VN_INVALID_ARG;
-    firstBlockFrames = static_cast<std::uint32_t>(first);
-    request.prebufferTargetFrames = static_cast<std::uint32_t>(window.frames);
+    if (!window.Init(sourceFrames)) return VN_INVALID_ARG;
+    firstBlockFrames = static_cast<std::uint32_t>(window.frames);
+    request.prebufferTargetFrames = initial.preferredPrebufferFrames;
     return VN_OK;
 }
 
