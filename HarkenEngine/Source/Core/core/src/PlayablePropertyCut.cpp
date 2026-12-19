@@ -61,6 +61,31 @@ bool SameRef(const PlayableRefV1& a, const PlayableRefV1& b) noexcept {
            a.compatibilityFingerprint == b.compatibilityFingerprint;
 }
 
+const PlayableOccurrencePropertyViewV1* MusicOccurrence(
+    const PackPlaybackView& world, const music::ResolvedNode& owner,
+    const music::MusicPathStep& step, const PlayableRefV1& target) noexcept {
+    const auto& node = *owner.handle;
+    if (node.self.kind != step.ownerKind || node.self.stableId != step.ownerId) return nullptr;
+    const auto& program = *owner.program;
+    const auto matches = [&](const auto& row) {
+        return row.childOrdinal == step.childOrdinal && row.occurrenceOrdinal == step.occurrenceOrdinal;
+    };
+    if (step.ownerKind == PlayableKindV1::Track) {
+        const auto clips = program.Clips(program.tracks[node.detail]);
+        if (std::none_of(clips.begin(), clips.end(), [&](const auto& clip) {
+                return clip.clipId == step.clipId && matches(clip);
+            })) return nullptr;
+    } else if (step.ownerKind == PlayableKindV1::Container) {
+        const auto rows = program.Rows(program.containers[node.detail]);
+        if (step.clipId != VnObjectId{} || std::none_of(rows.begin(), rows.end(), matches)) return nullptr;
+    } else return nullptr;
+    const auto* row = world.ResolveOccurrence(ContentKind(step.ownerKind), step.ownerId, step.occurrenceOrdinal);
+    if (!row || row->parentProgramSemanticFingerprint != node.self.expectedProgramSemanticFingerprint ||
+        !SameRef(row->childPlayable, target) ||
+        (row->payload.presentMask & kResolvedSectionGroupPropertyMaskV1) != 0) return nullptr;
+    return row;
+}
+
 bool Matches(const PlayablePropertyProgramViewV1& row,
              const PlayableRefV1& ref) noexcept {
     return row.contentPropertyKind == ContentKind(ref.kind) &&
@@ -509,27 +534,8 @@ ResolvedPlayablePropertyCutStorageV1::ResolveInto(
                     if (step.occurrenceOrdinal != music::absent || step.clipId != VnObjectId{})
                         return Status::PathMismatch;
                 } else {
-                    if (cursor.kind == PlayableKindV1::Track) {
-                        const auto clips = program.Clips(program.tracks[node.handle->detail]);
-                        if (std::none_of(clips.begin(), clips.end(), [&](const auto& clip) {
-                            return clip.clipId == step.clipId && clip.childOrdinal == step.childOrdinal &&
-                                clip.occurrenceOrdinal == step.occurrenceOrdinal;
-                        })) return Status::PathMismatch;
-                    } else {
-                        const auto rows = program.Rows(program.containers[node.handle->detail]);
-                        if (step.clipId != VnObjectId{} ||
-                            std::none_of(rows.begin(), rows.end(), [&](const auto& row) {
-                                return row.childOrdinal == step.childOrdinal &&
-                                    row.occurrenceOrdinal == step.occurrenceOrdinal;
-                            })) return Status::PathMismatch;
-                    }
-                    const auto* occurrence = world.ResolveOccurrence(ContentKind(cursor.kind),
-                        cursor.stableId, step.occurrenceOrdinal);
-                    if (occurrence == nullptr ||
-                        occurrence->parentProgramSemanticFingerprint != cursor.expectedProgramSemanticFingerprint ||
-                        !SameRef(occurrence->childPlayable, child->target) ||
-                        (occurrence->payload.presentMask & kResolvedSectionGroupPropertyMaskV1) != 0)
-                        return Status::PathMismatch;
+                    const auto* occurrence = MusicOccurrence(world, node, step, child->target);
+                    if (!occurrence) return Status::PathMismatch;
                     if (!addPayload(occurrence->payload, {ResolvedPlayablePathRowKindV1::Occurrence,
                         occurrence->parentKind, occurrence->parentStableId,
                         occurrence->occurrenceSemanticFingerprint, step.occurrenceOrdinal, step.clipId}))
@@ -778,9 +784,17 @@ VnResult music::ResolveQueueLoop(const PackPlaybackView& world, const ResolvedNo
         out = container.queueLoop;
         return VN_OK;
     }
-    const auto* row = world.ResolveOccurrence(ContentKind(parent->ownerKind), parent->ownerId,
-                                              parent->occurrenceOrdinal);
-    if (!row || !SameRef(row->childPlayable, node.handle->self)) return VN_BAD_PACK;
+    if (parent->ownerKind != PlayableKindV1::Track && parent->ownerKind != PlayableKindV1::Container)
+        return VN_BAD_PACK;
+    const auto* definition = world.ResolveProperty(ContentKind(parent->ownerKind), parent->ownerId);
+    if (!definition) return VN_BAD_PACK;
+    const PlayableRefV1 parentRef{parent->ownerKind, 0, parent->ownerId,
+        definition->programSemanticFingerprint, definition->contentRevision, definition->routeStableId,
+        definition->compatibilityFingerprint};
+    ResolvedNode owner;
+    if (ResolveMusicNode(world, parentRef, &owner) != VN_OK) return VN_BAD_PACK;
+    const auto* row = MusicOccurrence(world, owner, *parent, node.handle->self);
+    if (!row) return VN_BAD_PACK;
     out = container.queueLoop;
     if (Present(row->payload, PropertyId::LoopCount)) {
         const auto value = harken::U32(row->payload, PropertyId::LoopCount);

@@ -374,4 +374,155 @@ TEST(MusicPack, IndependentOwnersCanUseDistinctMediaButNotAmbiguousOrDifferentPr
     EXPECT_EQ(VN_BAD_PACK, packs.Commit({MusicCandidate(1, a), MusicCandidate(2, b)}, nullptr, 0, 8, 0));
     EXPECT_EQ(live, packs.CompositeGeneration());
 }
+
+TEST(MusicPack, StandaloneStemProvesItsAncestorAndCatchesAnIncompatibleParent) {
+    Fixture track, parent;
+    track.MakeSegment(track.Stereo(2048, .25f, .25f));
+    parent.properties.push_back(track.properties.back());
+    parent.music.nodes.push_back(track.music.nodes.front());
+    parent.music.segments = track.music.segments;
+    const auto& segment = parent.properties.back();
+    const StructuralAncestorRefV1 ancestor{Property::Segment, 0, segment.stableId,
+        segment.programSemanticFingerprint, MakeStructuralAncestorPayloadV1(segment.payload)};
+    track.properties.pop_back();
+    track.properties.back().structuralAncestors = &ancestor;
+    track.properties.back().structuralAncestorCount = 1;
+    track.music.nodes.erase(track.music.nodes.begin());
+    track.music.nodes[0].children.first = 0;
+    track.music.children.erase(track.music.children.begin());
+    track.music.segments.clear();
+    auto& context = track.music.isolatedContexts.emplace_back();
+    context.segmentId = segment.stableId;
+    context.ticks = parent.music.segments[0].ticks;
+    context.clock = parent.music.segments[0].clock;
+    context.timingFingerprint = ComputeTimingFingerprint(context);
+    track.music.isolatedStems.push_back({0, 0, {0, 1}, context.timingFingerprint});
+    track.music.ancestors.push_back(segment.stableId);
+    track.rootId = track.trackId;
+
+    PackComposition packs;
+    ASSERT_EQ(VN_OK, packs.Commit({MusicCandidate(1, track)}, nullptr, 0, 8, 0));
+    const auto lookup = packs.Lookup(track.trackId);
+    ASSERT_EQ(VN_OK, lookup.result);
+    PackPlaybackView old;
+    ASSERT_TRUE(packs.PlaybackViewAtLease(lookup.lease, &old));
+    m::ResolvedNode stem;
+    ASSERT_EQ(VN_OK, ResolveMusicNode(old, track.music.nodes.front().self, &stem));
+    ASSERT_EQ(m::Role::Stem, stem.role);
+    ASSERT_NE(nullptr, stem.segmentContext);
+    EXPECT_EQ(context.timingFingerprint, stem.segmentContext->timingFingerprint);
+    EXPECT_EQ(4u, stem.demand.maxFullRows);
+    const m::MusicPathStep step{PlayableKindV1::Track, track.trackId, 0, 0, track.clipId};
+    ResolvedPlayablePropertyCutStorageV1 cut;
+    ASSERT_TRUE(cut.Reset({}));
+    ASSERT_EQ(ResolvedPlayablePropertyCutStatusV1::Ok, cut.ResolveMusic(
+        old, stem.handle->self, {&step, 1}));
+    EXPECT_EQ(segment.stableId, cut.View().path[0].stableId);
+    EXPECT_EQ(4u, cut.View().pathCount);
+
+    parent.music.children.push_back({0, track.music.nodes[0].self, track.music.nodes[0].programFingerprint});
+    EXPECT_NE(VN_OK, packs.Commit({MusicCandidate(1, track), MusicCandidate(2, parent)}, nullptr, 0, 8, 0));
+    ASSERT_EQ(VN_OK, packs.Commit({MusicCandidate(1, track), MusicCandidate(2, parent, 1)}, nullptr, 0, 8, 0));
+    const auto ready = packs.CompositeGeneration();
+    parent.music.segments[0].clock.microsPerQuarter = 750000;
+    EXPECT_EQ(VN_BAD_PACK, packs.Commit({MusicCandidate(1, track), MusicCandidate(2, parent, 1)}, nullptr, 0, 8, 0));
+    EXPECT_EQ(ready, packs.CompositeGeneration());
+    EXPECT_EQ(500000, stem.segmentContext->clock.microsPerQuarter);
+    EXPECT_EQ(VN_OK, packs.ReleaseLease(lookup.lease));
+    track.music.isolatedStems.clear();
+    track.music.isolatedContexts.clear();
+    track.music.ancestors.clear();
+    EXPECT_EQ(VN_BAD_PACK, packs.Commit({MusicCandidate(1, track)}, nullptr, 0, 8, 0));
+}
+
+TEST(MusicPack, VariableReferencesAndStemRolesCheckedBeforeAnUnselectedBranchCanRun) {
+    auto config = harkentest::MakeNullConfig();
+    config.maxTriggerDepth = 2;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    Fixture f;
+    f.MakeMatch(f.Stereo(256, .125f, .25f), false, 2);
+    f.variable.defaultValue = 1;
+    f.music.axes[1].variable = harkentest::ObjectId(92771);
+    ASSERT_TRUE(f.Build());
+    VnCanonicalPackSetActivationReportV1 report{};
+    EXPECT_NE(VN_OK, Activate(f, report));
+    f.variables.push_back(harkentest::MakeVariableDefinition(f.music.axes[1].variable,
+                          VariableKindV1::Step, 0, 1, 0));
+    ASSERT_TRUE(f.Build());
+    VnPackHandle content = 0;
+    ASSERT_EQ(VN_OK, Activate(f, report, nullptr, &content));
+    const auto generation = session.Engine()->packComposition.CompositeGeneration();
+    Fixture bad;
+    bad.MakeSegment(bad.Stereo(256, .5f, 0));
+    bad.revision = 2;
+    bad.music.trackBounds.push_back({0, 1, 1});
+    bad.music.tracks[0].ownBounds = 0;
+    ASSERT_TRUE(bad.Build());
+    EXPECT_EQ(VN_BAD_PACK, Activate(bad, report, nullptr, &content));
+    EXPECT_EQ(generation, session.Engine()->packComposition.CompositeGeneration());
+}
+TEST(MusicPack, QueueAndSoundOverridesAreLocalToTheirOwnOccurrences) {
+    Fixture f;
+    f.MakeMatch(f.Stereo(256, .25f, 0), false, 2);
+    auto& queue = f.music.containers.back();
+    queue = {};
+    queue.mode = m::Mode::Queue;
+    queue.queueLoop = {3, 0};
+    queue.rows = {2, 1};
+    f.music.rows.resize(3);
+    f.music.rows.back().conditions = {};
+    f.music.rows.back().repeat = {2, 0};
+    f.music.axes.resize(1);
+    f.music.matchCells.resize(2);
+    const auto set = [](PlayablePropertyPayloadViewV1& payload, unsigned id, float value) {
+        payload.presentMask |= UINT64_C(1) << (id - 1);
+        payload.values[id - 1].bits = std::bit_cast<std::uint32_t>(value);
+    };
+    set(f.properties[0].payload, HK_PACK_PROPERTY_VOLUME, -1);
+    set(f.properties[0].payload, HK_PACK_PROPERTY_SPATIAL_PANNING, .25f);
+    set(f.properties[1].payload, HK_PACK_PROPERTY_VOLUME, -2);
+    set(f.properties[2].payload, HK_PACK_PROPERTY_PITCH, 300);
+    set(f.occurrences[0].payload, HK_PACK_PROPERTY_PITCH, -100);
+    set(f.occurrences[1].payload, HK_PACK_PROPERTY_VOLUME, -3);
+    for (auto& row : f.occurrences) row.payload.presentMask |= 1u << (HK_PACK_PROPERTY_LOOP_COUNT - 1);
+    f.occurrences[0].payload.values[HK_PACK_PROPERTY_LOOP_COUNT - 1].bits = 0;
+    f.occurrences[1].payload.values[HK_PACK_PROPERTY_LOOP_COUNT - 1].bits = 5;
+    ASSERT_TRUE(f.Build());
+    auto config = harkentest::MakeNullConfig();
+    config.maxTriggerDepth = 2;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(f, report));
+    auto& packs = session.Engine()->packComposition;
+    const auto action = packs.Lookup(f.actionId);
+    ASSERT_EQ(VN_OK, action.result);
+    PackPlaybackView view;
+    ASSERT_TRUE(packs.PlaybackViewAtLease(action.lease, &view));
+    m::ResolvedNode nested;
+    ASSERT_EQ(VN_OK, ResolveMusicNode(view, f.music.nodes[1].self, &nested));
+    const m::MusicPathStep path[] = {{PlayableKindV1::Container, f.rootId, 0, 0},
+                                     {PlayableKindV1::Container, nested.handle.stableId, 0, 0}};
+    m::Count loops;
+    ASSERT_EQ(VN_OK, ResolveQueueLoop(view, nested, nullptr, loops));
+    EXPECT_EQ(3u, loops.total);
+    EXPECT_EQ(0u, loops.infinite);
+    ASSERT_EQ(VN_OK, ResolveQueueLoop(view, nested, &path[0], loops));
+    EXPECT_EQ(0u, loops.total);
+    EXPECT_EQ(1u, loops.infinite);
+    auto wrong = path[0];
+    ++wrong.childOrdinal;
+    EXPECT_EQ(VN_BAD_PACK, ResolveQueueLoop(view, nested, &wrong, loops));
+    ResolvedPlayablePropertyCutStorageV1 cut;
+    ASSERT_TRUE(cut.Reset({}));
+    ASSERT_EQ(ResolvedPlayablePropertyCutStatusV1::Ok, cut.ResolveMusic(view, f.music.nodes[0].self, path));
+    EXPECT_EQ(5u, cut.View().loopCount);
+    EXPECT_EQ(5u, cut.View().pathCount);
+    EXPECT_FLOAT_EQ(-6.f, cut.View().volumeDb);
+    EXPECT_FLOAT_EQ(200.f, cut.View().pitchCents);
+    EXPECT_FLOAT_EQ(.25f, cut.View().spatial.panning);
+    EXPECT_EQ(VN_BUS_MASTER, cut.View().outputBusRef);
+    EXPECT_EQ(VN_OK, packs.ReleaseLease(action.lease));
+}
 } // namespace
