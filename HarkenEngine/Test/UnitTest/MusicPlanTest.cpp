@@ -839,6 +839,138 @@ TEST(MusicPlan, Case4FutureFixedCanAcquireOrLoseAnEntireRow) {
     }
 }
 
+TEST(MusicPlan, NestOuterQueueOwnsInnerLeaveThroughTransparentContainers) {
+    for (const auto wrapper : {Mode::Queue, Mode::Single, Mode::Match}) {
+        Score s;
+        Rule stop{};
+        stop.to = {EndpointKind::None};
+        stop.postExit = 0;
+        auto inner = s.Group(Mode::Queue, {s.Part(2, 0, 1)}, {stop, Rule{}});
+        auto song = wrapper == Mode::Queue ? inner :
+            s.Group(wrapper, {inner}, {}, Response::Fixed);
+        auto root = s.Group(Mode::Queue, {song, s.Part(2)});
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(song, 5), {}, p));
+        ASSERT_EQ(1u, p.leaves.size());
+        EXPECT_EQ(At(2), p.leaves[0].need.required.last);
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 5), {}, p));
+        ASSERT_EQ(2u, p.leaves.size());
+        EXPECT_EQ(At(3), p.leaves[0].need.required.last);
+        EXPECT_EQ(At(2), p.leaves[1].need.required.first);
+    }
+}
+
+TEST(MusicPlan, NestEarlierTailCanOutlastLastRow) {
+    Score s;
+    const auto root = s.Group(Mode::Queue, {s.Part(1, 0, 3), s.Part(1)});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 5), {}, p));
+    ASSERT_EQ(2u, p.leaves.size());
+    EXPECT_EQ(At(4), p.leaves[0].need.required.last);
+    EXPECT_EQ(At(2), p.leaves[1].need.required.last);
+    EXPECT_EQ(At(4), p.instances[0].window.last);
+    EXPECT_EQ(At(2), p.instances[0].exit);
+}
+
+TEST(MusicPlan, NestQueueInsideFixedBlendResumesToLastChildTail) {
+    for (const auto horizon : {1., 10.}) {
+        Score s;
+        auto q = s.Group(Mode::Queue, {s.Sound(2), s.Sound(2), s.Part(2, 0, 1)}, {}, Response::Fixed);
+        auto blend = s.Group(Mode::Blend, {q}, {}, Response::Fixed);
+        auto root = s.Group(Mode::Queue, {blend, s.Sound(1)}, {}, Response::Fixed);
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, horizon), {}, p));
+        if (horizon < 7) ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(1), At(8.1)}, {}, p));
+        ASSERT_FALSE(p.leaves.empty());
+        EXPECT_EQ(At(7), p.leaves.back().need.required.first);
+        EXPECT_EQ(At(8), p.instances[0].exit);
+        EXPECT_EQ(At(8), p.instances[0].window.last);
+    }
+}
+
+TEST(MusicPlan, NestStemStartRuleIsIdenticalInSectionAndInIsolation) {
+    for (const bool blended : {false, true}) {
+        Score s;
+        Rule enter{};
+        enter.from = {EndpointKind::None};
+        enter.fadeIn = {1, absent, 0, 1000000000};
+        auto voice = s.Lane(s.Sound(2), 0, 2, 0, true);
+        auto lead = s.Group(Mode::Match, {voice}, {enter, Rule{}});
+        auto stem = blended ? s.Group(Mode::Blend, {lead}) : lead;
+        auto song = s.Section(2, {stem});
+        for (auto item : {song, stem}) {
+            if (item.kind == Kind::Container) {
+                s.standalone = stem.stableId;
+                s.isolated = {song.stableId, s.segments[0].ticks, s.segments[0].clock, 1};
+            }
+            TreePlan p;
+            ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(item), {}, p));
+            ASSERT_EQ(1u, p.leaves.size());
+            EXPECT_TRUE(p.changes.empty());
+            EXPECT_FLOAT_EQ(1.f, EvaluateGain(p.leaves.front(), At(.5)));
+        }
+    }
+}
+
+TEST(MusicPlan, NestSeekKeepsRunningInitialFadeWithoutReplayingStart) {
+    for (auto kind : {Mode::Queue, Mode::Match}) {
+        Score s;
+        Rule enter{};
+        enter.from = {EndpointKind::None};
+        enter.fadeIn = {1, absent, 0, 1000000000};
+        auto root = s.Group(kind, {s.Part(2)}, {enter, Rule{}});
+        auto start = s.Start(root);
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), start, {}, p));
+        ASSERT_EQ(1u, p.leaves.size());
+        EXPECT_FLOAT_EQ(.5f, EvaluateGain(p.leaves.front(), At(.5)));
+        start.mode = StartMode::Position;
+        start.position = At(.5);
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), start, {}, p));
+        ASSERT_EQ(1u, p.leaves.size());
+        EXPECT_FLOAT_EQ(.5f, EvaluateGain(p.leaves.front(), 0));
+        for (const auto& change : p.changes) EXPECT_GT(change.sync, 0u);
+    }
+}
+
+TEST(MusicPlan, NestRepeatFadeIsIndependentFromDepartingPostExitTail) {
+    for (const auto post : {0u, 1u}) {
+        Score s;
+        auto day = s.Group(Mode::Queue, {s.Part(2, 0, .125)});
+        s.rows.back().repeat = {0, 1};
+        auto rule = Switch(ExitAt::NextBeat, EnterAt::EntryPoint, 0, 1);
+        rule.postExit = post;
+        rule.fadeOut = {1, absent, 0, 500000000};
+        auto root = s.Group(Mode::Match, {day, s.Part(4)}, {rule, Rule{}});
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 1.9));
+        const auto& transition = p.changes.back();
+        EXPECT_EQ(At(2.5), transition.sourceEnd);
+        const auto next = std::find_if(p.leaves.begin(), p.leaves.end(), [](const auto& leaf) {
+            return leaf.need.leaf.sound.low == 1 && leaf.need.required.first == At(2);
+        });
+        ASSERT_NE(next, p.leaves.end());
+        EXPECT_FLOAT_EQ(.5f, EvaluateGain(*next, At(2.25)));
+        EXPECT_EQ(At(post ? 2.125 : 2), p.leaves.front().need.required.last);
+    }
+}
+
+TEST(MusicPlan, NestOuterExitTracksInnerSwitchPastItsPickup) {
+    for (const auto exit : {ExitAt::ExitPoint, ExitAt::NextMeasure}) {
+        Score s;
+        auto inner = s.Group(Mode::Match, {s.Part(10), s.Part(2, .5)}, {Switch(ExitAt::Immediate)});
+        auto root = s.Group(Mode::Match, {inner, s.Part(4)}, {Switch(exit)});
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 1));
+        ASSERT_EQ(At(1.5), p.changes.back().sync);
+        ASSERT_EQ(VN_OK, Set(s, p, 1, 1, 1.25));
+        EXPECT_EQ(At(3.5), p.changes.back().sync);
+        EXPECT_EQ(At(3.5), p.leaves.back().need.required.first);
+    }
+}
+
 TEST(MusicPlan, Case12ShortPreparationExtendsNestedQueueBeforeItsParent) {
     Score s;
     auto song = s.Group(Mode::Queue, {s.Part(8, 0, 2), s.Part(8, 0, 2), s.Part(8, 0, 2)});

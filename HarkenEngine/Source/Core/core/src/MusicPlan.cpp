@@ -17,6 +17,7 @@ struct Section {
     I64 ticks = 0;
     bool sound = false;
     bool exhausted = false;
+    U64 through = forever;
 };
 
 bool Started(const Change& change) noexcept {
@@ -99,6 +100,7 @@ VnResult ResolveSection(const TreePlan& p, const Continuation& c, const Instance
                         InstanceId source, U64 now, Section& section, std::vector<InstanceId>& locks) {
     const auto stem = owner.role == Role::Stem;
     auto id = stem ? owner.segment : source;
+    U64 through = forever;
     while (id) {
         const auto i = Find(p, id);
         const auto* anchor = GetAnchor(c, id);
@@ -106,10 +108,19 @@ VnResult ResolveSection(const TreePlan& p, const Continuation& c, const Instance
         const auto* config = Config(i->node);
         if (!stem && config && config->mode != Mode::Blend) {
             if (config->mode == Mode::Match && Live(config)) locks.push_back(id);
-            id = CurrentChild(p, id, now, true);
+            const auto parent = id;
+            id = CurrentChild(p, parent, now, true);
+            // Once a pickup has actually started, an outer handoff may
+            // lock the choice but cannot undo its scheduled clock change.
+            for (const auto& change : p.changes) {
+                if (change.attempt.op.owner == parent && change.source == id && change.target &&
+                    !Cancelled(change) && Started(change) && change.sync >= now)
+                    through = std::min(through, change.sync);
+            }
             continue;
         }
         section = {id, anchor->entry, i->exit, anchor->naturalEnd};
+        section.through = through;
         SetClock(*i, section);
         if (anchor->source) return SoundCycle(*anchor->source, now, section);
         break;
@@ -168,6 +179,9 @@ VnResult TargetLayout(const ReadContext& read, const SelectionHistory& history, 
             d.segment = &segment->node.program->segments[segment->node.handle->detail];
         else d.isolated = segment->node.segmentContext;
         d.role = Role::Stem;
+    } else if (Config(owner.node)->mode == Mode::Blend) {
+        d.fixed = d.enterRule = true;
+        d.floor = d.entry.frame;
     }
     layout.stack.emplace_back();
     return LayoutTree(read, p.origin.identity, history, layout, service.work);
@@ -181,48 +195,55 @@ struct SourceGrid {
     const Instance& owner;
     Service service;
 
+    VnResult Following(const Section& section, U64 edge, Change& change, Section& following) const {
+        if (owner.role == Role::Stem || edge >= INT64_MAX) return VN_OK;
+        // The old clock owns the seam, even if the target is audible.
+        const auto probe = edge + 1;
+        std::vector<InstanceId> locks;
+        auto resolve = [&]() {
+            following = {};
+            locks.clear();
+            return ResolveSection(plan, continuation, owner, change.source, probe, following, locks);
+        };
+        if (const auto rc = resolve(); rc != VN_OK) return rc;
+        if ((!following.id || following.id == section.id) && probe < INT64_MAX &&
+            std::any_of(continuation.queues.begin(), continuation.queues.end(), [&](const auto& q) {
+                return Under(plan, q.owner, change.source) && Under(plan, section.id, q.previous);
+            })) {
+            auto lookahead = service;
+            lookahead.through = std::max(lookahead.through, probe + 1);
+            if (const auto rc = Grow(read, history, plan, continuation, lookahead); rc != VN_OK) return rc;
+            if (const auto rc = resolve(); rc != VN_OK) return rc;
+        }
+        for (auto id : locks) {
+            if (std::find(change.locked.begin(), change.locked.end(), id) == change.locked.end())
+                change.locked.push_back(id);
+        }
+        return VN_OK;
+    }
+
     VnResult Next(Section& section, U64 after, Change& change, bool& found) const {
         found = false;
-        if (!section.clock) return VN_OK;
-        Instant next;
         const auto measure = change.requestedExit == ExitAt::NextMeasure;
-        auto advance = [&](const Section& active) {
-            return NextGrid(*active.clock, active.ticks, active.entry, read.mixRate,
-                            Limit(after), measure, next);
-        };
-        if (!advance(section)) {
-            if (owner.role == Role::Stem || section.exit >= INT64_MAX || after < section.exit)
-                return VN_OK;
-            // The old section owns the seam itself. Look one frame beyond
-            // it for the clock, but test beats strictly after the old seam.
-            const auto probe = section.exit + 1;
+        auto active = section;
+        while (active.clock) {
+            Instant next;
+            if (NextGrid(*active.clock, active.ticks, active.entry, read.mixRate, Limit(after), measure, next) &&
+                Nonnegative(next.frame) <= active.through) {
+                found = true;
+                section = active;
+                change.sync = Nonnegative(next.frame);
+                break;
+            }
+            const auto edge = std::min(active.exit, active.through);
+            if (edge == forever || (edge == active.exit && after < edge)) break;
             Section following;
-            std::vector<InstanceId> locks;
-            auto resolve = [&]() {
-                following = {};
-                locks.clear();
-                return ResolveSection(plan, continuation, owner, change.source, probe, following, locks);
-            };
-            if (const auto rc = resolve(); rc != VN_OK) return rc;
-            if ((!following.id || following.id == section.id) && probe < INT64_MAX &&
-                std::any_of(continuation.queues.begin(), continuation.queues.end(), [&](const auto& q) {
-                    return Under(plan, q.owner, change.source) && Under(plan, section.id, q.previous);
-                })) {
-                auto lookahead = service;
-                lookahead.through = std::max(lookahead.through, probe + 1);
-                if (const auto rc = Grow(read, history, plan, continuation, lookahead); rc != VN_OK) return rc;
-                if (const auto rc = resolve(); rc != VN_OK) return rc;
-            }
-            if (!following.id || following.id == section.id || !following.clock || !advance(following))
-                return VN_OK;
-            section = following;
-            for (auto id : locks) {
-                if (std::find(change.locked.begin(), change.locked.end(), id) == change.locked.end())
-                    change.locked.push_back(id);
-            }
+            if (const auto rc = Following(active, edge, change, following); rc != VN_OK) return rc;
+            if (!following.id || following.id == active.id ||
+                std::min(following.exit, following.through) <= edge) break;
+            active = following;
+            after = std::max(after, edge);
         }
-        found = true;
-        change.sync = Nonnegative(next.frame);
         return VN_OK;
     }
 };
@@ -233,6 +254,17 @@ VnResult SyncPoint(const SourceGrid& grid, Section& section, U64 now, Change& ch
     if (change.requestedExit == ExitAt::Immediate) return VN_OK;
     if (!section.id) change.exitReason = Reason::NoSection;
     else if (change.requestedExit == ExitAt::ExitPoint) {
+        while (section.through < section.exit) {
+            Section following;
+            const auto rc = grid.Following(section, section.through, change, following);
+            if (rc != VN_OK) return rc;
+            if (!following.id || following.id == section.id || following.through <= section.through) {
+                change.exitReason = Reason::NoExit;
+                change.actualExit = ExitAt::Immediate;
+                return VN_OK;
+            }
+            section = following;
+        }
         if (section.exit == forever) change.exitReason = Reason::NoExit;
         else if (section.exit < now) change.exitReason = Reason::PastExit;
         else { change.sync = section.exit; return VN_OK; }
@@ -393,8 +425,9 @@ VnResult Schedule(const SourceGrid& grid, Section& section, const Layout& target
         const bool stopAtExit = change.actualExit == ExitAt::ExitPoint || section.exhausted;
         if (!rule.postExit && stopAtExit) cut = std::min(cut, end);
         if (!out && rule.postExit) cut = stopAtExit ? end : std::max(cut, end);
-        if (out && (stopAtExit || section.tail > section.exit))
-            cut = std::min(cut, end);
+        // On a beat or measure seam the next repetition still contributes
+        // body audio. Cut handles Post-Exit separately for each old row.
+        if (out && stopAtExit) cut = std::min(cut, end);
     }
     change.sourceEnd = std::min(change.sourceEnd, cut);
     return VN_OK;

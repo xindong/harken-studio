@@ -70,9 +70,9 @@ struct Anchor {
     std::vector<GainWindow> inherited;
     std::vector<U32> regions;
     std::optional<Cursor> after;
-    Instant exactExit{};
+    Instant exactExit{}, exactTail{};
     U64 advanceUntil = forever;
-    bool retained = false;
+    bool retained = false, exitByParent = false;
 };
 struct Transition {
     RuleHandle rule{};
@@ -104,7 +104,7 @@ struct Draft {
     U64 iteration = 0, repeat = 0;
     U32 row = absent;
     bool omitted = false, fixed = false, enterRule = false, deferred = false;
-    bool retained = false;
+    bool retained = false, exitByParent = false;
 };
 struct Work {
     std::size_t index = 0, child = SIZE_MAX, previous = SIZE_MAX;

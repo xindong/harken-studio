@@ -195,6 +195,7 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
         d.isolated = d.node.segmentContext;
         d.role = Role::Stem;
     }
+    if (d.role == Role::Stem) d.enterRule = false;
     d.node.role = d.role;
     const auto& view = *d.node.program;
     const auto& node = *d.node.handle;
@@ -365,6 +366,7 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
         child.repeat = q.repeat;
         child.iteration = q.loop;
         child.entry = w.next;
+        child.exitByParent = true;
         return VN_OK;
     }
     while (w.position < w.members.size()) {
@@ -378,9 +380,10 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
         if (rc != VN_OK) return rc;
         child.row = weight.stableRowOrdinal;
         if (blend) {
-            child.fixed = true;
-            child.enterRule = true;
-            child.floor = std::max(child.floor, child.entry.frame);
+            if (d.role != Role::Stem) {
+                child.fixed = child.enterRule = true;
+                child.floor = std::max(child.floor, child.entry.frame);
+            }
             auto& gain = child.gains.emplace_back();
             gain.kind = GainKind::Region;
             gain.from = gain.to = weight.weight;
@@ -390,7 +393,10 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
                 child.proposal = std::move(w.single);
                 Record(config, row->stableRowOrdinal, *child.proposal);
             }
-            if (config.mode == Mode::Single || !Live(&config)) child.enterRule = d.enterRule;
+            if (config.mode == Mode::Single || !Live(&config)) {
+                child.enterRule = d.enterRule;
+                child.exitByParent = d.exitByParent;
+            }
         }
         return VN_OK;
     }
@@ -526,9 +532,12 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
     if (!config) return VN_OK;
     if (!w.queue) {
         if (config->mode == Mode::Blend) {
-            if (!Live(config) && child.tail > d.tail) {
-                d.tail = d.exit = child.tail;
-                d.end = child.end;
+            if (!Live(config)) {
+                d.deferred |= child.deferred;
+                if (child.tail > d.tail || child.end == EndKind::Continuous) {
+                    d.tail = d.exit = child.tail;
+                    d.end = child.end;
+                }
             }
         } else {
             if (Live(config) && d.enterRule) {
@@ -574,6 +583,12 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
             old ? std::max(old->floor, old->start.frame) : std::min(child.entry.frame, child.start.frame),
             child.join.emplace(), layout);
         if (rc != VN_OK) return rc;
+        // Settle each row's tail once its outgoing rule is known. An
+        // earlier row may remain audible longer than the final row.
+        if (old && !old->omitted) {
+            const auto end = child.join->end;
+            d.tail = std::max(d.tail, old->tail.frame > end ? Instant{end} : old->tail);
+        }
     }
     q.occupied = true;
     if (!q.recorded) {
@@ -611,7 +626,7 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
         d.selected = ChildEnd(child.edge.childOrdinal);
     }
     d.end = child.end;
-    d.tail = std::max(d.tail, child.tail);
+    if (child.end != EndKind::Finite) d.tail = child.tail;
     d.exit = w.next = child.exit;
     w.previous = w.child;
     if (layout.seeking && child.exit.frame <= layout.first) child.omitted = true;
@@ -632,7 +647,6 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
             child.iteration += passes;
             q.loop += passes;
             d.exit = w.next = child.exit;
-            d.tail = std::max(d.tail, child.tail);
         }
     }
     child.after = q;
@@ -660,12 +674,14 @@ VnResult Close(const ReadContext& read, Layout& layout) {
     auto& d = layout.nodes[w.index];
     if (w.queue && w.previous != SIZE_MAX && !d.pending && d.end == EndKind::Finite) {
         auto& old = layout.nodes[w.previous];
-        if (!old.omitted && old.exit.frame <= d.limit) {
+        auto end = old.tail;
+        if (!d.exitByParent && !old.omitted && old.exit.frame < d.limit) {
             const auto rc = Join(read, d, &old, nullptr, old.exit.frame,
                                  std::max(old.floor, old.start.frame), old.leave.emplace(), layout);
             if (rc != VN_OK) return rc;
-            d.tail = {std::min({d.tail.frame, old.limit, old.leave->end})};
+            if (old.leave->end < end.frame) end = {old.leave->end};
         }
+        d.tail = std::max(d.tail, end);
     }
     if (d.role == Role::Stem && Config(d.node)) {
         const auto* bounds = InheritedBounds(d);
@@ -960,9 +976,12 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         c.anchors.push_back({i.id, entry, d.edge, i.window.last, d.sound});
         auto& anchor = c.anchors.back();
         anchor.retained = d.retained;
+        anchor.exitByParent = d.exitByParent;
         anchor.after = d.after;
         if (d.exit.frame == INT64_MAX) anchor.exactExit = d.exit;
         else if (!Add(options.anchor, d.exit, anchor.exactExit)) return VN_INVALID_ARG;
+        if (d.tail.frame == INT64_MAX) anchor.exactTail = d.tail;
+        else if (!Add(options.anchor, d.tail, anchor.exactTail)) return VN_INVALID_ARG;
         if (!d.sound) c.anchors.back().inherited = placed.gains;
         if (k && Config(nodes[d.parent].node) && Config(nodes[d.parent].node)->mode == Mode::Blend) {
             const auto parentAnchor = std::lower_bound(c.anchors.begin(), c.anchors.end(), i.parent,
@@ -1067,7 +1086,9 @@ VnResult detail::LocateFresh(const ReadContext& read, const Locate& request, con
     auto& root = layout.nodes.emplace_back();
     root.ref = request.root;
     root.fixed = request.mode == StartMode::Fixed;
-    root.enterRule = !layout.seeking;
+    // A seek keeps the phase of the original entrance. PlaceJoin filters
+    // past sync events independently of the envelope on the active leaf.
+    root.enterRule = true;
     if (request.hardEnd != forever && !Translate({start}, Limit(request.hardEnd - request.service.now), root.limit))
         return VN_INVALID_ARG;
     layout.stack.emplace_back();
@@ -1086,20 +1107,39 @@ VnResult LocateAt(const ReadContext& read, const Locate& request, const Selectio
 namespace harken::music::detail {
 namespace {
 
+// Preserve fractional timestamps across lazy expansion; only an actual
+// hard stop or an applied transition replaces the authored tail.
+Instant AudibleTail(const Continuation& c, const Instance& child) {
+    const auto* anchor = GetAnchor(c, child.id);
+    if (anchor && Nonnegative(anchor->exactTail.frame) == child.window.last) return anchor->exactTail;
+    return {Limit(child.window.last)};
+}
+
 void BoundOwner(TreePlan& plan, Continuation& c, InstanceId id, Instant exit, Instant tail) {
     const auto initial = id;
     while (id) {
         auto instance = Find(plan, id);
         if (instance == plan.instances.end()) break;
         const auto* config = Config(instance->node);
-        if (!config || Live(config) || config->mode == Mode::Blend || instance->role == Role::Stem ||
+        if (!config || Live(config) || instance->role == Role::Stem ||
             (id != initial && config->mode == Mode::Queue)) break;
+        if (config->mode == Mode::Blend) {
+            // The parent queue can advance only once every simultaneous
+            // child has a known end, including any audible tails.
+            for (const auto& sibling : plan.instances) {
+                if (sibling.parent != id || sibling.end == EndKind::Empty) continue;
+                if (sibling.end != EndKind::Finite) return;
+                tail = std::max(tail, AudibleTail(c, sibling));
+            }
+            exit = tail;
+        }
         instance->end = EndKind::Finite;
         instance->exit = Nonnegative(exit.frame);
         instance->window.last = std::min(instance->hardEnd, Nonnegative(tail.frame));
         for (auto& anchor : c.anchors) if (anchor.id == id) {
             anchor.naturalEnd = instance->window.last;
             anchor.exactExit = exit;
+            anchor.exactTail = tail;
         }
         std::erase_if(plan.events, [id](const auto& e) {
             return e.instance == id && (e.kind == EventKind::End || e.kind == EventKind::HardStop);
@@ -1147,6 +1187,7 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     root.node = current.node;
     root.resourceClosureToken = current.resourceClosureToken;
     root.retained = anchor->retained;
+    root.exitByParent = anchor->exitByParent;
     root.entry = anchor->entry;
     root.start = {Limit(owner->window.first)};
     // The temporary cutoff is not an authored clip end. While a handoff
@@ -1162,7 +1203,12 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     before.entry = prior->entry;
     before.start = {Limit(previous->window.first)};
     before.exit = resume.next;
-    before.tail = root.tail = {Limit(previous->window.last)};
+    before.tail = AudibleTail(c, *previous);
+    root.tail = root.entry;
+    for (const auto& row : plan.instances) {
+        if (row.parent == owner->id && row.id != previous->id)
+            root.tail = std::max(root.tail, AudibleTail(c, row));
+    }
     before.edge = prior->edge;
     auto& w = layout.stack.emplace_back();
     w.initialized = true;
@@ -1435,6 +1481,7 @@ VnResult Resume(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
     for (auto& a : c->anchors) {
         if (!Add(a.entry, moved, a.entry)) return VN_INVALID_ARG;
         if (a.exactExit.frame != INT64_MAX && !Add(a.exactExit, moved, a.exactExit)) return VN_INVALID_ARG;
+        if (a.exactTail.frame != INT64_MAX && !Add(a.exactTail, moved, a.exactTail)) return VN_INVALID_ARG;
         shift(a.naturalEnd);
         shift(a.advanceUntil);
         for (auto& g : a.inherited) if (!Translate(moved, g)) return VN_INVALID_ARG;
