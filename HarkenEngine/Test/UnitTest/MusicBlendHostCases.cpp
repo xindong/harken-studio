@@ -93,6 +93,77 @@ TEST(MusicBlendHost, LiveRegionsKeepExistingPhaseStopDeparturesAndReenterFromEnt
     host.Stop();
 }
 
+TEST(MusicBlendHost, LiveRegionsCanStartSilentAndWaitForTheirFirstMember) {
+    Host host;
+    Blend(host.pack);
+    host.pack.variable.defaultValue = 2.f;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(20));
+    EXPECT_EQ(0u, host.Audible());
+    EXPECT_EQ(host.right.size(), AudibleFrom(host.right, 0));
+    ASSERT_NO_FATAL_FAILURE(Change(host, 1));
+    const auto start = AudibleFrom(host.right, 0);
+    ASSERT_LT(start, host.right.size());
+    ExpectPhase(host.right, start, start);
+    EXPECT_EQ(0u, host.Audible());
+    host.Stop();
+}
+
+TEST(MusicBlendHost, SamePositionAlignsCurrentMembersButLaterRegionEntryStartsFromZero) {
+    for (auto play : {m::BlendPlay::Simultaneous, m::BlendPlay::ByRegion}) {
+        SCOPED_TRACE(static_cast<unsigned>(play));
+        Host host;
+        auto& f = host.pack;
+        Blend(f, play);
+        const auto outer = ObjectId(12600);
+        f.variables.push_back(harkentest::MakeVariableDefinition(outer, VariableKindV1::Smooth, 0, 1, 0));
+        auto& p = f.music;
+        const auto target = p.nodes.front().self;
+        const auto source = f.AddSound(ObjectId(12601), f.Stereo(rate, -.125f, 0));
+        f.rootId = ObjectId(12602);
+        const auto match = f.AddProperty(PlayableKindV1::Container, f.rootId);
+        p.nodes.front().parent = f.rootId;
+        p.nodes.push_back({match, {}, 0, {2, 2}, 1});
+        p.children.push_back({0, source});
+        p.children.push_back({1, target});
+        f.AddOccurrence(match, source, 0);
+        f.AddOccurrence(match, target, 1);
+        p.containers.push_back({.mode = m::Mode::Match, .response = m::Response::Live,
+                                .rows = {2, 2}, .axes = {1, 1}, .rules = {0, 1}});
+        p.axes.push_back({0, 0, outer});
+        for (m::U32 i = 0; i < 2; ++i) {
+            p.rows.push_back({i, i, i, i});
+            p.rows.back().conditions = {i, 1};
+            p.matchCells.push_back({DiscreteCellKindV1::Exact, static_cast<std::int32_t>(i)});
+        }
+        p.rules.push_back({.stableRuleOrdinal = 1, .exitAt = m::ExitAt::Immediate,
+                           .enterAt = m::EnterAt::SamePosition});
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.Render(20));
+        const auto origin = host.Onset(), request = host.pcm.size();
+        ASSERT_LT(origin, request);
+        ASSERT_EQ(VN_OK, Vn_SetValue(outer, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Render(20));
+        const auto first = std::find_if(host.pcm.begin() + request, host.pcm.end(),
+            [](float s) { return s > tolerance; });
+        ASSERT_NE(host.pcm.end(), first);
+        const auto entered = static_cast<std::size_t>(first - host.pcm.begin());
+        EXPECT_NEAR(-.125f, host.pcm[entered - 1], tolerance);
+        EXPECT_EQ(host.right.size(), AudibleFrom(host.right, 0));
+        const auto overlap = host.pcm.size();
+        ASSERT_NO_FATAL_FAILURE(Change(host, .5f));
+        const auto right = AudibleFrom(host.right, overlap);
+        ASSERT_LT(right, host.right.size());
+        ExpectPhase(host.pcm, entered, origin);
+        ExpectPhase(host.right, right, play == m::BlendPlay::ByRegion ? right : origin);
+        host.Stop();
+    }
+}
+
 TEST(MusicBlendHost, FiniteChildDoesNotRetriggerInsideLiveRegionAndCanReenterAfterSilence) {
     Host host;
     constexpr unsigned length = 2048;
