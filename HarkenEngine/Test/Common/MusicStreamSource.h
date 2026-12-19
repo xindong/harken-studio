@@ -7,12 +7,13 @@
 
 namespace harkentest::musichost {
 
-// Delay only the selected stream's actual payload, after Pack activation.
+// Delay one selected header or payload read after Pack activation.
 struct PackBytes {
     const std::vector<std::uint8_t>& data;
     const std::thread::id owner = std::this_thread::get_id();
     std::uint64_t first = 0, last = 0, seek = 0;
     std::atomic<bool> hold{false}, entered{false}, cancelled{false}, failed{false};
+    std::atomic<bool> holdHeader{false}, enteredHeader{false}, failHeader{false};
     std::atomic<bool> holdSeek{false}, enteredSeek{false};
     std::atomic<bool> failPayload{false}, rejected{false}, readOnCaller{false};
     std::atomic<unsigned> releases{0}, heads{0};
@@ -41,10 +42,12 @@ struct PackBytes {
         *read = 0;
         if (std::this_thread::get_id() == file.owner) file.readOnCaller.store(true);
         if (offset > file.data.size() || count > file.data.size() - offset) return VN_BYTE_READ_IO_ERROR;
+        const bool header = offset == 0 && count <= file.first;
+        const bool payload = offset < file.last && offset + count > file.first;
         const bool seeking = offset <= file.seek && offset + count > file.seek;
-        auto& barrier = seeking ? file.holdSeek : file.hold;
-        if (offset < file.last && offset + count > file.first && barrier.load()) {
-            (seeking ? file.enteredSeek : file.entered).store(true);
+        auto& barrier = header ? file.holdHeader : seeking ? file.holdSeek : file.hold;
+        if ((header || payload) && barrier.load()) {
+            (header ? file.enteredHeader : seeking ? file.enteredSeek : file.entered).store(true);
             const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(4);
             while (barrier.load()) {
                 if (cancel && cancel->isCancelled(cancel->context)) {
@@ -58,7 +61,7 @@ struct PackBytes {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
         }
-        if (offset < file.last && offset + count > file.first && file.failPayload.exchange(false)) {
+        if ((header && file.failHeader.exchange(false)) || (payload && file.failPayload.exchange(false))) {
             file.rejected.store(true);
             return VN_BYTE_READ_IO_ERROR;
         }

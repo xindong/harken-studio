@@ -10,7 +10,7 @@ using Frame = std::uint64_t;
 constexpr float source = .125f, head = .25f, body = .0625f, companion = .375f;
 constexpr Frame extent = rate / 2;
 enum class Layout { Queue, Track, Live, LoopingLive, Adjacent, Stems, InitialStems };
-enum class Supply { First, Second, Resident };
+enum class Supply { First, Second, Resident, Header };
 
 struct Boundary : Host {
     PackBytes init{pack.init}, content{pack.content}, external{pack.externalBytes};
@@ -24,6 +24,7 @@ struct Boundary : Host {
         if (target) {
             target->hold.store(false);
             target->holdSeek.store(false);
+            target->holdHeader.store(false);
         }
         session.reset();
         EXPECT_FALSE(external.failed.load() || content.failed.load());
@@ -101,19 +102,33 @@ struct Boundary : Host {
             resolverInstalled = true;
         }
         ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(*this, init, content,
-            supply == Supply::Resident ? nullptr : target, supply == Supply::Second));
+            supply == Supply::Resident || supply == Supply::Header ? nullptr : target, supply == Supply::Second));
         ASSERT_NO_FATAL_FAILURE(Render(20, true));
         if (layout == Layout::InitialStems) return;
         start = Onset();
         ASSERT_LT(start, pcm.size());
         seam = start + extent;
         ASSERT_NEAR(source, pcm.back(), .00001f);
+        if (supply == Supply::Header) {
+            ASSERT_TRUE(outside);
+            ASSERT_EQ(0u, opens.load());
+            target->readOnCaller.store(false);
+            target->holdHeader.store(true);
+        }
         if (layout == Layout::Live || layout == Layout::LoopingLive || layout == Layout::Stems)
             ASSERT_EQ(VN_OK, Vn_SetValue(pack.variableId, 1.f));
     }
 
     void Until(Frame mix) {
         if (mix > pcm.size()) Render(static_cast<unsigned>((mix - pcm.size() + block - 1) / block), true);
+    }
+
+    void WaitForHeader() {
+        for (unsigned i = 0; i < 120 && !target->enteredHeader.load(); ++i)
+            ASSERT_NO_FATAL_FAILURE(Render(1, true));
+        ASSERT_TRUE(target->enteredHeader.load());
+        EXPECT_FALSE(target->readOnCaller.load());
+        EXPECT_EQ(0u, target->heads.load());
     }
 
     void WaitForPayload() {
@@ -451,6 +466,110 @@ TEST(MusicBufferBoundaryHost, AWindowLargerThanTheRingRejectsOnlyTheLiveTarget) 
     ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(scene.seam));
     scene.ExpectFailure(false, scene.seam);
     scene.NoTarget();
+    scene.Stop();
+}
+
+TEST(MusicBufferBoundaryHost, RevertingALiveChoiceCancelsTheExternalHeaderBeforePayload) {
+    Boundary scene;
+    ASSERT_NO_FATAL_FAILURE(scene.Start(Layout::LoopingLive, true, Supply::Header));
+    ASSERT_NO_FATAL_FAILURE(scene.WaitForHeader());
+    // Different due frames prevent the host from folding the two writes.
+    ASSERT_NO_FATAL_FAILURE(scene.Render(4, true));
+    ASSERT_EQ(VN_OK, Vn_SetValue(scene.pack.variableId, 0.f));
+    ASSERT_NO_FATAL_FAILURE(scene.Render(32, true));
+    EXPECT_TRUE(scene.target->cancelled.load());
+    scene.target->holdHeader.store(false);
+    ASSERT_NO_FATAL_FAILURE(scene.Until(scene.seam + 8 * block));
+    ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(scene.pcm.size()));
+    EXPECT_EQ(1u, scene.opens.load());
+    EXPECT_EQ(0u, scene.target->heads.load());
+    scene.NoTarget();
+    scene.Stop();
+}
+
+TEST(MusicBufferBoundaryHost, FailedExternalHeaderRejectsOnlyTheTargetAndCanBeReopened) {
+    Boundary scene;
+    ASSERT_NO_FATAL_FAILURE(scene.Start(Layout::LoopingLive, true, Supply::Header));
+    ASSERT_NO_FATAL_FAILURE(scene.WaitForHeader());
+    scene.target->failHeader.store(true);
+    scene.target->holdHeader.store(false);
+    ASSERT_NO_FATAL_FAILURE(scene.Until(scene.seam + 8 * block));
+    ASSERT_TRUE(scene.target->rejected.load());
+    ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(scene.pcm.size()));
+    EXPECT_EQ(1u, scene.opens.load());
+    EXPECT_EQ(0u, scene.target->heads.load());
+    scene.ExpectFailure(false);
+    ASSERT_EQ(VN_OK, Vn_SetValue(scene.pack.variableId, 0.f));
+    ASSERT_NO_FATAL_FAILURE(scene.Render(8, true));
+    ASSERT_EQ(VN_OK, Vn_SetValue(scene.pack.variableId, 1.f));
+    ASSERT_NO_FATAL_FAILURE(scene.Render(32, true));
+    const auto first = std::find_if(scene.right.begin(), scene.right.end(), [](float v) { return v != 0; });
+    ASSERT_NE(first, scene.right.end());
+    const auto at = static_cast<Frame>(first - scene.right.begin());
+    ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(at));
+    Sample(scene, at, 0, head);
+    Sample(scene, at + 1, 0, body);
+    EXPECT_EQ(2u, scene.opens.load());
+    EXPECT_EQ(1u, scene.target->heads.load());
+    scene.Stop();
+}
+
+TEST(MusicBufferBoundaryHost, ARevisedPendingTargetUsesItsNewExternalReaderAndKeepsTheActiveSource) {
+    Boundary revision, scene;
+    auto config = HostConfig();
+    config.prebufferMs = 1;
+    scene.session = std::make_unique<harkentest::EngineSession>(config);
+    ASSERT_EQ(VN_OK, scene.session->InitResult());
+    VnCanonicalPackSetActivationReportV1 report{};
+    VnPackHandle content{};
+    const auto activate = [&](Boundary& data, unsigned version, float marker, float sustain) {
+        auto& f = data.pack;
+        ScoreBuilder score(f);
+        const auto active = score.Sound(2, source, 0);
+        auto target = Fixture::Stereo(rate, 0, sustain);
+        target[rate] = marker;
+        const auto replacement = f.AddSound(f.secondSoundId, std::move(target), true);
+        f.rootId = score.Group({active, replacement}, f.variableId, {{.exitAt = m::ExitAt::Immediate}}).stableId;
+        f.externalMediaId = f.secondSoundId;
+        f.revision = version;
+        ASSERT_TRUE(f.Build());
+        data.target = &data.external;
+        ASSERT_NO_FATAL_FAILURE(data.target->Locate(f.additionalMedia.front().planar));
+        const VnMediaSourceResolverV1 resolver{sizeof(VnMediaSourceResolverV1), 0, &data, &Boundary::Resolve,
+            +[](void* context) { ++static_cast<Boundary*>(context)->releases; }};
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        data.resolverInstalled = true;
+        ASSERT_EQ(VN_OK, Activate(f, report, nullptr, &content));
+        data.target->readOnCaller.store(false);
+    };
+    ASSERT_NO_FATAL_FAILURE(activate(scene, 1, .75f, .5f));
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = scene.pack.actionId;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &scene.firing));
+    ASSERT_NO_FATAL_FAILURE(scene.Render(20, true));
+    scene.start = scene.Onset();
+    ASSERT_LT(scene.start, scene.pcm.size());
+    scene.target->hold.store(true);
+    ASSERT_EQ(VN_OK, Vn_SetValue(scene.pack.variableId, 1.f));
+    ASSERT_NO_FATAL_FAILURE(scene.WaitForPayload());
+    ASSERT_NO_FATAL_FAILURE(scene.Render(12, true));
+    ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(scene.pcm.size()));
+    ASSERT_NO_FATAL_FAILURE(activate(revision, 2, head, body));
+    ASSERT_NO_FATAL_FAILURE(scene.Render(48, true));
+    EXPECT_TRUE(scene.target->cancelled.load());
+    scene.target->hold.store(false);
+    const auto first = std::find_if(scene.right.begin(), scene.right.end(), [](float v) { return v != 0; });
+    ASSERT_NE(first, scene.right.end());
+    const auto at = static_cast<Frame>(first - scene.right.begin());
+    ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(at));
+    Sample(scene, at, 0, head);
+    Sample(scene, at + 1, 0, body);
+    EXPECT_EQ(0u, scene.target->heads.load());
+    EXPECT_EQ(1u, revision.target->heads.load());
+    EXPECT_EQ(1u, scene.opens.load());
+    EXPECT_EQ(1u, revision.opens.load());
+    EXPECT_FALSE(revision.external.readOnCaller.load());
     scene.Stop();
 }
 } // namespace
