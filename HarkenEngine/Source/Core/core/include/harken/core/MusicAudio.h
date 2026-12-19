@@ -120,7 +120,8 @@ struct MusicVoiceView {
     bool Valid() const noexcept { return count != 0; }
     // Half-open physical interval in this quantum. A frozen interval is
     // silent without consuming source samples or advancing effect state.
-    void Window(std::uint64_t& begin, std::uint64_t& end, bool& terminal) const noexcept;
+    void Window(std::uint64_t& begin, std::uint64_t& end, bool& terminal,
+                bool* natural = nullptr) const noexcept;
     float Gain(std::uint64_t mixFrame) const noexcept;
     void Observe(std::uint64_t firstFrame, std::uint64_t firstNonzero, bool failed) const noexcept;
 };
@@ -165,7 +166,7 @@ public:
     void Collect() noexcept;
 
     // Single mixer owner. Deferred worker batches retain this exact snapshot.
-    using Ready = bool (*)(void*, VnVoiceHandle) noexcept;
+    using Ready = bool (*)(void*, VnVoiceHandle, std::uint64_t frame) noexcept;
     void BeginQuantum(std::uint64_t first, std::uint32_t frames,
                       Ready ready = nullptr, void* context = nullptr) noexcept;
     MusicVoiceView View(VnVoiceHandle render) const noexcept;

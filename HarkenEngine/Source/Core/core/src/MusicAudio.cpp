@@ -383,7 +383,7 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready read
                 q.first == q.last || q.op->gate_.load() == claimed) continue;
             const auto start = std::max(q.target, Add(p.binding->beginFrame, q.offset));
             if (cut <= start) q.halted = true;
-            else if (start < q.last && ready && !ready(context, render)) q.unavailable = true;
+            else if (start < q.last && ready && !ready(context, render, start)) q.unavailable = true;
         }
     }
     for (auto& q : current_->quanta) {
@@ -435,8 +435,9 @@ MusicVoiceView MusicAudioQueue::View(VnVoiceHandle render) const noexcept {
     return {&*first, static_cast<std::uint32_t>(last - first)};
 }
 
-void MusicVoiceView::Window(Frame& begin, Frame& end, bool& terminal) const noexcept {
+void MusicVoiceView::Window(Frame& begin, Frame& end, bool& terminal, bool* natural) const noexcept {
     Frame cut = none;
+    Frame complete = none;
     const auto physicalEnd = end;
     for (std::uint32_t i = 0; i < count; ++i) {
         const auto& b = *parts[i].binding;
@@ -449,10 +450,13 @@ void MusicVoiceView::Window(Frame& begin, Frame& end, bool& terminal) const noex
             cut = std::min(cut, Add(q.undo, q.offset));
         }
         const auto limit = Add(b.endFrame, q.offset);
-        if (q.first < q.last && limit <= q.last &&
-            (b.role != MusicVoiceRole::Source || q.undo > b.endFrame))
-            cut = std::min(cut, limit);
+        if (q.first < q.last && limit <= q.last) {
+            if (b.role == MusicVoiceRole::Target) complete = std::min(complete, limit);
+            if (b.role == MusicVoiceRole::Source && q.undo > b.endFrame) cut = std::min(cut, limit);
+        }
     }
+    if (natural) *natural = complete <= physicalEnd && complete < cut;
+    cut = std::min(cut, complete);
     terminal = cut <= physicalEnd;
     end = std::min(end, cut);
     begin = std::min(begin, end);
@@ -464,6 +468,7 @@ float MusicVoiceView::Gain(Frame mix) const noexcept {
         const auto& b = *parts[i].binding;
         const auto& q = *parts[i].q;
         const Frame logical = Subtract(mix, q.offset);
+        if (b.role == MusicVoiceRole::Gain && (logical < b.beginFrame || logical >= b.endFrame)) continue;
         for (std::size_t j = 0; j < b.gains.size();) {
             const auto& head = b.gains[j];
             const bool undo = head.reversible && logical >= q.undo;

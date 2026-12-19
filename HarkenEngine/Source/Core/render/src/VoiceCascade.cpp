@@ -908,6 +908,31 @@ bool PrepareVoiceCascade(VoiceRenderContext& ctx, BlockArena& arena,
     const bool prebufferWaiting = ctx.streamRing != nullptr && !ctx.streamGateOpen &&
         ctx.streamRing->ReadAvailable() < ctx.streamRing->PrebufferTarget(ctx.prebufferTargetFrames) &&
         !ctx.streamRing->SourceEnded();
+    std::uint32_t musicBegin{};
+    ctx.musicWindowEnd = blockFrames;
+    ctx.musicTerminal = SourceTerminalKind::None;
+    if (ctx.musicView.Valid()) {
+        auto begin = quantumStart;
+        auto end = quantumStart + blockFrames;
+        bool terminal = false, natural = false;
+        ctx.musicView.Window(begin, end, terminal, &natural);
+        musicBegin = static_cast<std::uint32_t>(std::max(begin, quantumStart) - quantumStart);
+        ctx.musicWindowEnd = static_cast<std::uint32_t>(std::max(end, quantumStart) - quantumStart);
+        if (terminal) {
+            ctx.musicTerminal = natural ? SourceTerminalKind::Natural : SourceTerminalKind::Stop;
+            // A cancelled future leaf can be gated indefinitely. Retire its
+            // real timeline voice and stream even if no Start was consumed.
+            if (musicBegin == ctx.musicWindowEnd || prebufferWaiting ||
+                (ctx.timelineGated && earliestStart >= ctx.musicWindowEnd)) {
+                ctx.stagedSourceTerminal = ctx.stagedPlaybackEnd = ctx.musicTerminal;
+                ctx.stagedSourceTerminalOffset = ctx.stagedPlaybackEndOffset = ctx.musicWindowEnd;
+                ctx.phase = SourcePhase::Done;
+                ctx.starvedThisBlock = false;
+                ctx.lastResult = StageResult{0, SourcePhase::Done};
+                return false;
+            }
+        }
+    }
     if (rootStopArrived && (prebufferWaiting ||
         (ctx.timelineGated && ctx.authoredRootStopFrame <= quantumStart + earliestStart))) {
         ctx.authoredRootStopApplied = true;
@@ -1043,7 +1068,9 @@ bool PrepareVoiceCascade(VoiceRenderContext& ctx, BlockArena& arena,
             ApplyTimelineControlEvent(ctx, event, blockFrames);
         }
     }
-    if (!started) {
+    if (ctx.musicView.Valid()) offset = std::max(offset, musicBegin);
+    if (!started || (ctx.musicView.Valid() && offset >= ctx.musicWindowEnd)) {
+        if (ctx.musicView.Valid()) ctx.starvedThisBlock = false;
         ctx.lastResult = StageResult{0, ctx.phase};
         return false;
     }
@@ -1069,7 +1096,7 @@ bool PrepareVoiceCascade(VoiceRenderContext& ctx, BlockArena& arena,
             ctx.resyncFadeOutDone = 0;
         }
     }
-    ctx.cascade.plainPcmCandidate =
+    ctx.cascade.plainPcmCandidate = !ctx.musicView.Valid() &&
         PreparePlainPcm(ctx, blockFrames, offset, ctx.cascade.plainPcmFeedFrames);
     float* scratch[kMaxChannels] = {};
     for (std::uint32_t ch = 0; ch < channels; ++ch) {
@@ -1198,7 +1225,7 @@ void RunVoiceCascade(VoiceRenderContext& ctx, std::uint32_t blockFrames) {
     const std::uint32_t channels = ctx.pcm.channelCount;
     const VoiceEventSpan& timelineSpan = ctx.timelineEvents;
     const std::uint32_t offset = ctx.cascade.offset;
-    std::uint32_t target = blockFrames - offset;
+    std::uint32_t target = (ctx.musicView.Valid() ? ctx.musicWindowEnd : blockFrames) - offset;
     if (ctx.streamParkActive && ctx.fading) {
         target = static_cast<std::uint32_t>(std::min<std::uint64_t>(
             target, ctx.fadeTotalFrames - ctx.fadeDoneFrames));
@@ -1259,6 +1286,7 @@ void RunVoiceCascade(VoiceRenderContext& ctx, std::uint32_t blockFrames) {
             std::fill_n(scratch[ch] + offset, silent, 0.0f);
         produced = silent;
     }
+    const auto sourcePrefix = produced;
     while (!ctx.resyncLatched && !ctx.mediaDecodeFailed && produced < sourceTarget) {
         produced += ctx.resampler.Produce(scratch, offset + produced,
                                           sourceTarget - produced);
@@ -1278,6 +1306,7 @@ void RunVoiceCascade(VoiceRenderContext& ctx, std::uint32_t blockFrames) {
         produced = 0;
     }
     ctx.logicalSourceOutputFramesThisBlock = produced;
+    const auto actualSourceEnd = produced;
     if (ctx.resyncFadeOutTotal != 0 && !ctx.resyncLatched &&
         ctx.streamRing != nullptr &&
         ctx.streamRing->TerminalReason() == StreamTerminalReason::NaturalEnd) {
@@ -1842,6 +1871,33 @@ void RunVoiceCascade(VoiceRenderContext& ctx, std::uint32_t blockFrames) {
         ctx.timelineStopAuthored = false;
         ctx.timelineEnvelopes[0].active = false;
         ctx.timelineEnvelopes[1].active = false;
+    }
+
+    if (ctx.musicView.Valid()) {
+        std::uint64_t firstNonzero = UINT64_MAX;
+        for (std::uint32_t i = 0; i < produced; ++i) {
+            const auto gain = ctx.musicView.Gain(sourceBlockStart + i);
+            for (std::uint32_t channel = 0; channel < channels; ++channel) {
+                auto& sample = scratch[channel][offset + i];
+                sample *= gain;
+                if (firstNonzero == UINT64_MAX && i >= sourcePrefix && i < actualSourceEnd && sample != 0.0f)
+                    firstNonzero = sourceBlockStart + i;
+            }
+        }
+        if (sourcePrefix < std::min(actualSourceEnd, produced))
+            ctx.musicView.Observe(sourceBlockStart + sourcePrefix, firstNonzero, false);
+        if (ctx.mediaDecodeFailed || sourceResult == SourceTerminalKind::ProducerFailure ||
+            sourceResult == SourceTerminalKind::IntegrityAbort || ctx.starvedThisBlock)
+            ctx.musicView.Observe(sourceBlockStart + actualSourceEnd, UINT64_MAX, true);
+
+        if (ctx.musicTerminal != SourceTerminalKind::None &&
+            (phase != SourcePhase::Done || offset + produced == ctx.musicWindowEnd)) {
+            if (ctx.musicTerminal == SourceTerminalKind::Stop)
+                stopCutoff = std::min(stopCutoff, ctx.musicWindowEnd);
+            else if (sourceResult == SourceTerminalKind::None)
+                sourceResult = SourceTerminalKind::Natural;
+            phase = SourcePhase::Done;
+        }
     }
 
     // Select after all same-block clipping. At an equal boundary Stop wins;

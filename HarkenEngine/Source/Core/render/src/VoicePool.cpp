@@ -308,6 +308,7 @@ VoicePool::VoicePool(const EngineConfig& config, const ResampleTables* tables,
 
 VoicePool::~VoicePool() {
     m_workers.Stop();
+    m_music.EndQuantum();
     ShutdownEffectChainUpdates();
     for (auto& slot : m_slots) delete slot.effectChainUpdate.load(std::memory_order_relaxed);
     while (m_slotStorageRegistrations != nullptr) m_slotStorageRegistrations->Detach();
@@ -1874,6 +1875,7 @@ void VoicePool::ShutdownOriginalSourceBodiesAfterQuiescence() noexcept {
     // Unbind can return without joining an offline thread set. Stop is the
     // actual thread join, and the lifecycle owner has already stopped callback.
     m_workers.Stop();
+    m_music.EndQuantum();
     m_originalBodyShutdown = true;
     ShutdownEffectChainUpdates();
     for (auto& slot : m_slots) CompleteOriginalSourceBodyDisposition(slot);
@@ -3864,6 +3866,34 @@ void VoicePool::ReleaseParkOwnedToken(StreamParkTokenRef ref) {
     ReleaseStreamParkToken(ref, StreamParkTokenState::ParkOwned);
 }
 
+void VoicePool::BeginMusicAudio(std::uint64_t first, std::uint32_t frames) noexcept {
+    struct Batch {
+        VoicePool& voices;
+        std::uint64_t first;
+        std::uint32_t frames;
+    } batch{*this, first, frames};
+    m_music.BeginQuantum(first, frames, [](void* context, VnVoiceHandle handle, std::uint64_t at) noexcept {
+        auto& [voices, begin, count] = *static_cast<Batch*>(context);
+        const auto* slot = voices.SlotFor(handle);
+        if (!slot || !IsAudioRenderingState(slot->state.load(std::memory_order_acquire))) return false;
+        const auto& ctx = slot->render;
+        const auto& events = ctx.timelineEvents;
+        const auto stop = SelectAuthoredRootStop(events, count, ctx.authoredRootStopFrame);
+        if (ctx.phase == SourcePhase::Done || ctx.mediaDecodeFailed || stop.frame <= at ||
+            (ctx.timelineStopPending && ctx.timelineStopFrame <= at)) return false;
+        if (ctx.streamRing && !ctx.streamGateOpen &&
+            !voices.TimelineStreamStartReady(static_cast<std::uint32_t>(handle),
+                                             static_cast<std::uint32_t>(handle >> 32u))) return false;
+        if (!ctx.timelineGated) return !ctx.firstBlock || begin + ctx.startOffsetFrames <= at;
+        for (std::uint32_t index = 0; index < events.eventCount; ++index) {
+            const auto& event = events.events[index];
+            if (event.Kind() == TimelineEventKind::Start && begin + event.offset <= at &&
+                TimelineEventPrecedesRootStop(events, index, count, stop, ctx.authoredRootStopApplied)) return true;
+        }
+        return false;
+    }, &batch);
+}
+
 void VoicePool::BeginAudioBlock(std::uint64_t blockIndex) {
     assert(!m_originalSourceCallbackOpen);
     m_originalSourceCallbackOpen = true;
@@ -5038,6 +5068,7 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
             }
             slot.render.signalNodeCount = 0;
             slot.render.signalMemberActive = false;
+            slot.render.musicView = m_music.View(MakeHandle(i, slot.generation.load(std::memory_order_relaxed)));
             ServiceStreamResync(i, slot, blockFrames);
             PrepareFirstOutputTimelineWeights(slot);
             beginEffects(slot.render);
@@ -5115,6 +5146,7 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
                 slot.render.signalNodeCount = 0;
                 slot.render.signalMemberActive = false;
             }
+            slot.render.musicView = m_music.View(MakeHandle(i, slot.generation.load(std::memory_order_relaxed)));
             ServiceStreamResync(i, slot, blockFrames);
             PrepareFirstOutputTimelineWeights(slot);
             beginEffects(slot.render);

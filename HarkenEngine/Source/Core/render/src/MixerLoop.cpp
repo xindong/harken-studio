@@ -1879,6 +1879,7 @@ void MixerLoop::RenderBlock(float* interleavedOut, std::uint32_t frames,
     std::uint64_t ticksVoices = ticksDrained;
     std::uint64_t ticksBuses = ticksDrained;
     if (planesOk) {
+        if (!m_renderDeferred) m_voices.BeginMusicAudio(static_cast<std::uint64_t>(blockIndex) * frames, frames);
         const VoicePool::RenderAllResult voicesOutcome =
             m_voices.RenderAll(m_arena, m_buses.RenderView(m_busPlanes.data()), frames,
                                m_notifications, blockIndex,
@@ -2135,6 +2136,7 @@ void MixerLoop::RenderBlock(float* interleavedOut, std::uint32_t frames,
     m_sourceCursors.EndWrite(blockIndex, (blockIndex + 1u) * frames, m_commands.ConsumedCount());
     // Source cursor and progress publication are the final payload users.
     m_voices.EndAudioBlock();
+    m_voices.MusicAudio().EndQuantum();
     const std::uint64_t renderedSequence = blockIndex + 1;
     m_blocksRendered.store(renderedSequence, std::memory_order_release);
     if (notifyTimeline) {

@@ -87,7 +87,7 @@ TEST(MusicAudio, MissingTargetPreventsWholeGroupAndRestoresTheSource) {
     MusicAudioQueue queue;
     ASSERT_EQ(VN_OK, op.Prepare({Key(1), 0, 6, 9, never, bindings}));
     ASSERT_EQ(VN_OK, queue.Publish(op));
-    queue.BeginQuantum(0, 16, [](void*, VnVoiceHandle h) noexcept { return h == target; });
+    queue.BeginQuantum(0, 16, [](void*, VnVoiceHandle h, Frame) noexcept { return h == target; });
     Frame begin = 0, end = 16;
     bool terminal = false;
     queue.View(target).Window(begin, end, terminal);

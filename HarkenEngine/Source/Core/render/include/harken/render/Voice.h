@@ -577,7 +577,7 @@ struct VoiceRenderContext {
     FrontierSourceExitVoice* sourceExits = nullptr;
     music::MusicVoiceView musicView{};
     std::uint32_t musicWindowEnd{};
-    bool musicTerminal{};
+    SourceTerminalKind musicTerminal{SourceTerminalKind::None};
     bool timelineFadeOutCoveredSample = false;
     bool timelineStopAuthored = false;
     std::uint32_t timelineStopOffset = 0;
