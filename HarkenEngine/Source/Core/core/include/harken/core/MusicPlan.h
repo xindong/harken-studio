@@ -96,6 +96,7 @@ struct Motive {
 struct SelectionKey {
     Id project{}, container{};
     U64 world = 0, scope = 0, fingerprint = 0;
+    MemoryScopeV1 memoryScope = MemoryScopeV1::Emitter;
     bool operator==(const SelectionKey&) const = default;
 };
 struct SelectionState {
@@ -103,6 +104,7 @@ struct SelectionState {
     U64 version = 0, draws = 0;
     U32 cursor = 0, lastRow = absent;
     std::vector<U32> recent, remaining;
+    bool stopped = false;
 };
 struct SelectionTicket {
     Attempt attempt{};

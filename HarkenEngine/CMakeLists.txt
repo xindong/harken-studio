@@ -198,6 +198,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/core/src/CompositeCompletionOwnerPool.cpp
     ${HARKEN_CORE_DIR}/core/src/KnownCompletion.cpp
     ${HARKEN_CORE_DIR}/core/src/MusicTime.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicSelection.cpp
     ${HARKEN_CORE_DIR}/core/src/PlayableProgramKey.cpp
     ${HARKEN_CORE_DIR}/core/src/PlayablePropertyCut.cpp
     ${HARKEN_CORE_DIR}/core/src/BlockArena.cpp
