@@ -124,6 +124,8 @@ enum class FixedPlayClaimStatus : std::uint8_t {
     ProtocolViolation = 2,
 };
 
+enum class PendingStopState : std::uint8_t { None, AwaitingRender, Applied };
+
 struct ActionDeferredPairState {
     ActionDeferredRecordToken recordToken{};
     ActionDeferredRecordState recordState = ActionDeferredRecordState::Free;
@@ -239,7 +241,8 @@ public:
                             ActionDeferredRecordToken recordToken,
                             std::uint64_t notBeforeQuantum,
                             bool reserveForRetryOwner = false,
-                            bool waitingForOpen = false) noexcept;
+                            bool waitingForOpen = false,
+                            bool missedStart = false) noexcept;
     void ExpireOpeningPlays(DeferredIntentPool& pool,
                             std::uint64_t renderedQuantum,
                             std::uint32_t blockFrames,
@@ -268,8 +271,9 @@ public:
     bool RetryClaim(ActionDeferredRecordToken token) noexcept;
     bool InstallObservedPlayInputs(ActionDeferredRecordToken token,
                                    std::shared_ptr<const DeferredPlayInputs> inputs) noexcept;
-    bool StopBeforeOnset(DeferredIntentPool& pool, ActionFiringHandle firing,
-                         std::uint32_t step, std::uint64_t cutoff) noexcept;
+    PendingStopState StopBeforeOnset(DeferredIntentPool& pool, ActionFiringHandle firing,
+        std::uint32_t step, std::uint64_t cutoff, std::uint64_t renderedQuantum,
+        std::uint32_t blockFrames) noexcept;
     void BindPendingStops(ActionFiringHandle firing, std::uint32_t step,
                           PlayableInstanceHandle root, std::uint64_t epoch) noexcept;
     bool RebaseHeldPendingStop(ActionDeferredRecordToken token,
@@ -311,6 +315,8 @@ private:
         DeferredIntentRetryReservation retryReservation{};
     };
 
+    ActionDeferredRecord* SelectPendingStopAndUnblockPages(DeferredIntentPool& pool,
+        ActionFiringHandle firing, std::uint32_t step, std::uint64_t cutoff) noexcept;
     const DeferredIntent* MatchClaimedPair(DeferredIntentPool* pool,
         DeferredIntentToken poolToken, ActionDeferredRecordToken recordToken,
         ActionOpcodeV1 opcode) const noexcept;

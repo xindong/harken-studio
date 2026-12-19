@@ -294,12 +294,23 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
     firingScratch.owner = record.owner;
     firingScratch.parentIndex = UINT32_MAX;
     const auto memberCount = plan.stepCount;
+    const auto rendered = engine.mixer.BlocksRendered();
     const auto earliest = record.pendingMediaEntry ? ActionImmediateStartFrame(engine) : 0;
+    const auto target = record.intendedBoundaryFrame / engine.config.blockFrames;
+    const auto installLead = std::max<std::uint64_t>(
+        engine.timelinePool.PublishLeadQuanta(), 2 * std::max<std::uint64_t>(1, engine.controlUpdateQuanta));
+    // At the last opportunity to install a fixed group, reserve only the
+    // siblings which can sound. Keep the selected members on the original
+    // claim until the Stop is rendered or its owner withdraws it.
+    const bool lastGroupPass = record.soundGroup && record.intendedBoundaryFrame &&
+        (rendered >= target || target - rendered <= installLead);
     // A Stop after a missed fixed onset must not turn a deadline failure
     // into success, even if several blocks elapsed during this service pass.
-    const auto cutoff = record.intendedBoundaryFrame
-        ? std::min(record.intendedBoundaryFrame, earliest) : earliest;
+    const auto cutoff = !record.intendedBoundaryFrame ? earliest
+        : lastGroupPass ? record.intendedBoundaryFrame : std::min(record.intendedBoundaryFrame, earliest);
     bool selectionChanged = false;
+    bool awaitingStop = false;
+    bool retainedMembers = false;
     plan.stepCount = 0;
     for (std::uint32_t i = 0; i < memberCount; ++i) {
         const auto& step = record.soundGroup ? (*record.soundGroup)[i].step : record.step;
@@ -310,14 +321,23 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
             ActionFiringStepResult play{};
             if (!engine.actionFirings.CaptureStep(record.firing, step.authoredEventIndex, &play))
                 return TimelineDeferredMaterializeStatus::NotOwned;
-            // A previously stopped sibling stays silent after its observer
-            // has completed and even after that firing has been released.
-            if (play.state == ActionStepState::Succeeded) {
+            // A previously stopped or installed sibling must not be selected
+            // again while other members wait for their Stop to be rendered.
+            if (play.state != ActionStepState::AwaitingMaterialization) {
                 --plan.playCount;
                 continue;
             }
-            if (engine.actionDeferredRecords.StopBeforeOnset(engine.timelineDeferred, record.firing,
-                                                            step.authoredEventIndex, cutoff)) {
+            const auto stop = engine.actionDeferredRecords.StopBeforeOnset(engine.timelineDeferred,
+                record.firing, step.authoredEventIndex, cutoff, rendered, engine.config.blockFrames);
+            if (stop == PendingStopState::AwaitingRender) {
+                if (lastGroupPass) {
+                    retainedMembers = selectionChanged = true;
+                    --plan.playCount;
+                    continue;
+                }
+                awaitingStop = true;
+            }
+            if (stop == PendingStopState::Applied) {
                 auto member = record;
                 member.step = step;
                 member.stepIndex = step.authoredEventIndex;
@@ -341,6 +361,12 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
         row.deferredFrame = record.intendedBoundaryFrame;
         row.capturedFadeStartFrame = record.firstRowFrame;
     }
+    const auto retainMissedMembers = [&]() noexcept {
+        return engine.actionDeferredRecords.RetryFixedPlayPair(
+            &engine.timelineDeferred, claim.token, recordToken, rendered, false, false, true)
+            ? TimelineDeferredMaterializeStatus::Retry : TimelineDeferredMaterializeStatus::NotOwned;
+    };
+    if (!plan.stepCount && retainedMembers) return retainMissedMembers();
     if (!plan.stepCount)
         return FinalizeOrRetainActionDeferredClaim(engine, claim.token, recordToken, record);
     if (selectionChanged) {
@@ -401,6 +427,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         }
     };
     const auto finalize = [&]() noexcept {
+        if (retainedMembers) return retainMissedMembers();
         return FinalizeOrRetainActionDeferredClaim(engine, claim.token, recordToken, record);
     };
     const auto keepLease = [&]() noexcept {
@@ -421,7 +448,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         // A transient timeline or ordering rejection does not cancel an
         // outstanding read. Only a new media probe can change its status.
         const bool waitingForOpen =
-            (beforeMediaProbe && claim.intent.mediaWait == DeferredMediaWait::Opening) ||
+            awaitingStop || (beforeMediaProbe && claim.intent.mediaWait == DeferredMediaWait::Opening) ||
             detail::ActionTimelineWorker::WaitingForOpen(recordToken) ||
             (record.intendedBoundaryFrame && record.playInputs && record.playInputs->prebuffer &&
              record.playInputs->prebuffer->Waiting());
@@ -549,6 +576,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     if (record.intendedBoundaryFrame != 0 &&
         (engine.timelinePool.PublishCutoffFrame() >
              record.intendedBoundaryFrame || delayedPlayExpired())) {
+        if (awaitingStop) return retainMissedMembers();
         if (record.step.opcode == ActionOpcodeV1::Stop) {
             settleStopLeaf(false, VN_BACKPRESSURE,
                            ActionTerminalReason::Deadline);
@@ -585,6 +613,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         if (record.intendedBoundaryFrame != 0 &&
             (engine.timelinePool.PublishCutoffFrame() >
                  record.intendedBoundaryFrame || delayedPlayExpired())) {
+            if (awaitingStop) return retainMissedMembers();
             failPlay(VN_BACKPRESSURE, ActionTerminalReason::Deadline);
             return finalize();
         }
@@ -626,14 +655,13 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     const bool reserved = [&]() noexcept {
         DeferredStreamBatch::Scope scope(prebuffer);
         if (!ReserveImmediateActionPlays(&plan, plan.playCount + plan.stopCount)) return false;
-        if (!prebuffer) return true;
-        const auto ready = prebuffer->Readiness();
-        if (ready != VN_OK) {
+        const auto ready = prebuffer ? prebuffer->Readiness() : VN_OK;
+        if (ready != VN_OK || awaitingStop) {
             ReleaseImmediateActionPlays(&plan, plan.playCount + plan.stopCount);
-            plan.result = ready;
+            plan.result = ready == VN_OK ? VN_BACKPRESSURE : ready;
             return false;
         }
-        prebuffer->TransferToVoices();
+        if (prebuffer) prebuffer->TransferToVoices();
         return true;
     }();
     auto* container = plan.deferredContainerOwnerRequested

@@ -414,6 +414,26 @@ FixedPlayClaimStatus ActionDeferredRecordTable::ClaimFixedPlayPair(
             publishCutoffFrame > target ||
             entry->intent.mediaWait == DeferredMediaWait::Missed;
         if ((mode == FixedPlayClaimMode::Expired) != expired) continue;
+        if (expired && pendingStops_ && row.record.pendingMediaEntry && renderedQuantum <= target / blockFrames) {
+            // Missing the installation window prevents a late start. A Stop
+            // in the same window is still revocable until its audio block.
+            const auto waiting = [&](const ActionStepProgramViewV1& step) {
+                const auto* stop = SelectPendingStopAndUnblockPages(
+                    *pool, row.record.firing, step.authoredEventIndex, target);
+                return stop && renderedQuantum <= stop->intendedBoundaryFrame / blockFrames;
+            };
+            bool awaitingRender = false;
+            if (row.record.soundGroup) {
+                // Every member can have a different observer holding a page.
+                for (const auto& member : *row.record.soundGroup) awaitingRender |= waiting(member.step);
+            } else {
+                awaitingRender = waiting(row.record.step);
+            }
+            if (awaitingRender) {
+                entry->intent.mediaWait = DeferredMediaWait::Missed;
+                continue;
+            }
+        }
         if (mode == FixedPlayClaimMode::BeforeDeadline) {
             if (entry->intent.notBeforeQuantum > renderedQuantum) continue;
             bool prerequisiteHeld = false;
@@ -488,7 +508,7 @@ bool ActionDeferredRecordTable::RetryFixedPlayPair(
     DeferredIntentPool* pool, DeferredIntentToken poolToken,
     ActionDeferredRecordToken recordToken,
     std::uint64_t notBeforeQuantum,
-    bool reserveForRetryOwner, bool waitingForOpen) noexcept {
+    bool reserveForRetryOwner, bool waitingForOpen, bool missedStart) noexcept {
     Row* row = Resolve(recordToken);
     if (pool == nullptr || row == nullptr ||
         row->state != ActionDeferredRecordState::Claimed ||
@@ -525,6 +545,7 @@ bool ActionDeferredRecordTable::RetryFixedPlayPair(
          (row->record.playInputs && row->record.playInputs->prebuffer)) &&
         entry->intent.soundTiming == DeferredSoundTiming::Fixed;
     pool->HoldForRetry(*entry, notBeforeQuantum, opening);
+    if (missedStart) entry->intent.mediaWait = DeferredMediaWait::Missed;
     row->state = ActionDeferredRecordState::Held;
     return true;
 }
@@ -701,9 +722,9 @@ bool ActionDeferredRecordTable::InstallObservedPlayInputs(ActionDeferredRecordTo
     return true;
 }
 
-bool ActionDeferredRecordTable::StopBeforeOnset(DeferredIntentPool& pool, ActionFiringHandle firing,
-    std::uint32_t step, std::uint64_t cutoff) noexcept {
-    if (!pendingStops_) return false;
+ActionDeferredRecord* ActionDeferredRecordTable::SelectPendingStopAndUnblockPages(
+    DeferredIntentPool& pool, ActionFiringHandle firing, std::uint32_t step, std::uint64_t cutoff) noexcept {
+    if (!pendingStops_) return nullptr;
     // Multiple observers can be withdrawn independently. Only the earliest
     // surviving Stop can claim a Play that never obtained an instance.
     ActionDeferredRecord* winner = nullptr;
@@ -713,15 +734,28 @@ bool ActionDeferredRecordTable::StopBeforeOnset(DeferredIntentPool& pool, Action
         if (row.state != ActionDeferredRecordState::Held || row.heldCancelOwned ||
             target.pendingPlayFiring != firing || target.pendingPlayStepIndex != step ||
             target.intendedBoundaryFrame > cutoff) continue;
-        const auto* entry = pool.Validate(row.poolToken, DeferredIntentEntryState::Held);
-        if (entry && (!selected || DeferredPrecedes(entry->intent, static_cast<std::uint32_t>(entry->intent.payload),
-                                                    *selected, static_cast<std::uint32_t>(selected->payload)))) {
+        auto* entry = pool.Validate(row.poolToken, DeferredIntentEntryState::Held);
+        if (!entry) continue;
+        // An uninstalled target cannot need a timeline command before
+        // onset. Keep the observer claimable without holding other pages.
+        entry->intent.soundTiming = DeferredSoundTiming::Relative;
+        if (!selected || DeferredPrecedes(entry->intent, static_cast<std::uint32_t>(entry->intent.payload),
+                                           *selected, static_cast<std::uint32_t>(selected->payload))) {
             winner = &target;
             selected = &entry->intent;
         }
     }
-    if (winner) winner->stoppedBeforeOnset = true;
-    return winner != nullptr;
+    return winner;
+}
+
+PendingStopState ActionDeferredRecordTable::StopBeforeOnset(DeferredIntentPool& pool,
+    ActionFiringHandle firing, std::uint32_t step, std::uint64_t cutoff,
+    std::uint64_t renderedQuantum, std::uint32_t blockFrames) noexcept {
+    auto* winner = SelectPendingStopAndUnblockPages(pool, firing, step, cutoff);
+    if (!winner) return PendingStopState::None;
+    if (renderedQuantum <= winner->intendedBoundaryFrame / blockFrames) return PendingStopState::AwaitingRender;
+    winner->stoppedBeforeOnset = true;
+    return PendingStopState::Applied;
 }
 
 void ActionDeferredRecordTable::BindPendingStops(ActionFiringHandle firing, std::uint32_t step,

@@ -5681,11 +5681,89 @@ TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) 
     }
 }
 
+TEST(CanonicalPackSetActivate, HostFixedGroupStopsOnlyTheColdTargetBeforeOnset) {
+    using namespace packstream;
+    using Pair = RuntimeMediaReferenceFixture::Pair;
+    constexpr unsigned target = 4 * 256 + 4800;
+    constexpr unsigned frames = 4096;
+    for (const auto delay : {50u, 90u, 100u, 110u}) {
+        SCOPED_TRACE(delay);
+        const bool missed = delay > 100u;
+        LogicalMedia source;
+        const std::vector<float> samples(2 * frames, 0.25f);
+        const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
+        const std::span bytes(reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float));
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, bytes, source.bytes));
+        RuntimeMediaReferenceFixture ref{source.id, true, true, source.bytes,
+            harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1)};
+        ref.pair = Pair::ResidentLast;
+        ref.delayNs = 100'000'000;
+        ref.stopDelayNs = delay * 1'000'000u;
+        PathSet set("fixed-group-before-stop");
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+            PathSet::ContentId(), 1, true, samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+        auto config = StreamConfig();
+        config.deviceMode = VN_DEVICE_HOST;
+        config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+        config.scheduleLeadBlocks = 4;
+        config.scheduleHorizonFrames = 8192;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto resolver = source.Resolver();
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        source.holdPayload = true;
+        source.payloadStart = harken::LoadLE64(source.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
+        VnPostActionDesc post{sizeof(post)};
+        post.actionId = action;
+        VnActionFiringHandle firing{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        unsigned mismatches = 0;
+        for (unsigned block = 0; block < 64; ++block) {
+            if (block == 28) source.holdPayload = false;
+            std::array<float, 512> output{};
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+            ASSERT_EQ(VN_OK, Vn_Update());
+            for (unsigned i = 0; i < 256; ++i) {
+                const auto frame = block * 256 + i;
+                const auto expected = !missed && frame >= target && frame < target + frames ? 0.25f : 0.0f;
+                if (output[2 * i] != expected || output[2 * i + 1] != expected) ++mismatches;
+            }
+            if (block < 28) std::this_thread::sleep_for(std::chrono::milliseconds(6));
+        }
+        EXPECT_TRUE(source.payloadEntered.load());
+        EXPECT_EQ(0u, mismatches);
+        VnActionFiringInfo result{sizeof(result)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &result));
+        // A later Stop has no surviving target. Its NoOp is successful
+        // while both Play members still report the shared deadline failure.
+        EXPECT_EQ(missed ? VN_ACTION_OUTCOME_SUCCEEDED_WITH_STEP_FAILURE : VN_ACTION_OUTCOME_SUCCEEDED,
+                  result.outcome);
+        if (missed) EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, result.terminalReason);
+        for (unsigned i = 0; i < 3; ++i) {
+            VnActionStepResult step{sizeof(step)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, i, &step));
+            const auto failed = i == 2 ? VN_ACTION_STEP_NO_OP : VN_ACTION_STEP_FAILED;
+            EXPECT_EQ(missed ? failed : VN_ACTION_STEP_SUCCEEDED, step.state) << i << " result=" << step.result;
+            if (missed && i != 2) EXPECT_EQ(VN_BACKPRESSURE, step.result);
+            if (i == 0) EXPECT_EQ(0u, step.producedPlayableInstance);
+            if (i == 1) EXPECT_EQ(!missed, step.producedPlayableInstance != 0u);
+            if (i == 2) EXPECT_EQ(missed ? 0u : 1u, step.capturedPlayableCount);
+        }
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        ASSERT_EQ(VN_OK, Vn_Term());
+        session.Release();
+        EXPECT_EQ(source.opens, source.releases.load());
+    }
+}
+
 TEST(CanonicalPackSetActivate, HostSeparateStopKeepsItsAcceptedTargetDuringColdOpen) {
     using namespace packstream;
     enum class Case { Resident, Timed, Held, CancelStop, Replay, Deadline, Immediate, Before, Equal, Outside, TwoStops,
                       Payload, NearPairResident, NearPairCold, OpenBefore, OpenEqual, PayloadBefore, CancelBefore,
-                      CancelReadyResident, CancelReadyCold, OpenResident, EqualResident };
+                      CancelReadyResident, CancelReadyCold, OpenResident, EqualResident,
+                      LateResident, LateHeader, LatePayload, LateUncancelled, LateEqualWithdrawn, LateReadError };
     constexpr unsigned frames = 16384;
     constexpr unsigned start = 4 * 256 + 2400;
     std::array<float, 1024> reference{};
@@ -5694,18 +5772,27 @@ TEST(CanonicalPackSetActivate, HostSeparateStopKeepsItsAcceptedTargetDuringColdO
                             Case::Payload, Case::NearPairResident, Case::NearPairCold,
                             Case::CancelReadyResident, Case::CancelReadyCold, Case::OpenResident,
                             Case::EqualResident, Case::OpenBefore,
-                            Case::OpenEqual, Case::PayloadBefore, Case::CancelBefore }) {
+                            Case::OpenEqual, Case::PayloadBefore, Case::CancelBefore,
+                            Case::LateResident, Case::LateHeader, Case::LatePayload, Case::LateUncancelled,
+                            Case::LateEqualWithdrawn, Case::LateReadError }) {
         SCOPED_TRACE(static_cast<int>(test));
         const bool pair = test == Case::NearPairResident || test == Case::NearPairCold;
         const bool cancelReady = test == Case::CancelReadyResident || test == Case::CancelReadyCold;
+        const bool lateCancel = test == Case::LateResident || test == Case::LateHeader || test == Case::LatePayload;
+        const bool late = lateCancel || test == Case::LateUncancelled || test == Case::LateEqualWithdrawn ||
+            test == Case::LateReadError;
+        const bool missed = test == Case::Deadline || test == Case::LateEqualWithdrawn;
+        const bool failed = missed || test == Case::LateReadError;
         const bool streamed = test != Case::Resident && test != Case::NearPairResident &&
-            test != Case::CancelReadyResident && test != Case::OpenResident && test != Case::EqualResident;
+            test != Case::CancelReadyResident && test != Case::OpenResident && test != Case::EqualResident &&
+            test != Case::LateResident;
         const bool fixed = test == Case::Resident || test == Case::Timed || test == Case::Deadline || pair;
         const unsigned stop = 4 * 256 + (pair ? 4800 : 12000);
-        const bool before = test == Case::Before || test == Case::OpenBefore ||
+        const bool before = late || test == Case::Before || test == Case::OpenBefore ||
             test == Case::PayloadBefore || test == Case::CancelBefore || cancelReady || test == Case::OpenResident;
-        const bool equal = test == Case::Equal || test == Case::OpenEqual || test == Case::EqualResident;
-        const bool playsFully = test == Case::CancelStop || test == Case::Replay ||
+        const bool equal = test == Case::Equal || test == Case::OpenEqual || test == Case::EqualResident ||
+            test == Case::LateEqualWithdrawn;
+        const bool playsFully = lateCancel || test == Case::CancelStop || test == Case::Replay ||
             test == Case::Outside || test == Case::CancelBefore || cancelReady;
         LogicalMedia media;
         const std::vector<float> samples(2 * frames, 0.25f);
@@ -5734,7 +5821,7 @@ TEST(CanonicalPackSetActivate, HostSeparateStopKeepsItsAcceptedTargetDuringColdO
         VnCanonicalPackSetActivationReportV1 report{};
         ASSERT_EQ(VN_OK, Activate(set.members, report));
         media.holdPayload = streamed;
-        media.payloadStart = test == Case::Payload || test == Case::PayloadBefore ?
+        media.payloadStart = test == Case::Payload || test == Case::PayloadBefore || test == Case::LatePayload ?
             harken::LoadLE64(media.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset)) : 0;
         VnPostActionDesc post{sizeof(post)};
         post.actionId = ref.secondAction;
@@ -5768,6 +5855,14 @@ TEST(CanonicalPackSetActivate, HostSeparateStopKeepsItsAcceptedTargetDuringColdO
                 EXPECT_NE(0u, scheduled.producedPlayableInstance);
                 if (cancelReady) EXPECT_EQ(VN_OK, Vn_StopActionFiring(observer, 0));
             }
+            if (block == 11 && late) {
+                // Frame 2816 is inside the publication lead but still 608
+                // frames before Stop. Its owner can still withdraw it.
+                if (streamed) EXPECT_TRUE(media.payloadEntered.load());
+                if (lateCancel || test == Case::LateEqualWithdrawn) EXPECT_EQ(VN_OK, Vn_StopActionFiring(observer, 0));
+                if (test == Case::LateReadError) media.failNextRead = true;
+                media.holdPayload = false;
+            }
             if (block == 6 && test == Case::Replay) {
                 ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(play));
                 post.actionId = ref.secondAction;
@@ -5791,7 +5886,8 @@ TEST(CanonicalPackSetActivate, HostSeparateStopKeepsItsAcceptedTargetDuringColdO
                 if (!streamed) reference[index] = value;
                 if (streamed && value != reference[index]) ++mismatches;
             }
-            if ((block < 8 && (cancelReady || test == Case::OpenBefore || test == Case::OpenEqual)) || block % 3 == 0)
+            if ((block < 8 && (cancelReady || test == Case::OpenBefore || test == Case::OpenEqual)) ||
+                (late && block < 22) || block % 3 == 0)
                 std::this_thread::sleep_for(std::chrono::milliseconds(6));
         }
         if (fixed && test != Case::Deadline) {
@@ -5800,20 +5896,24 @@ TEST(CanonicalPackSetActivate, HostSeparateStopKeepsItsAcceptedTargetDuringColdO
             EXPECT_FLOAT_EQ(0.25f, reference.front());
             EXPECT_FLOAT_EQ(0.0f, reference.back());
         } else EXPECT_EQ(playsFully ? frames : 0u, audible);
+        if (lateCancel) EXPECT_EQ(4 * 256 + 4800, first);
         VnActionFiringInfo outcome{sizeof(outcome)};
         ASSERT_EQ(VN_OK, Vn_QueryActionFiring(play, &outcome));
-        EXPECT_EQ(test == Case::Deadline ? VN_ACTION_OUTCOME_FAILED : VN_ACTION_OUTCOME_SUCCEEDED, outcome.outcome);
-        if (test == Case::Deadline) EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, outcome.terminalReason);
+        EXPECT_EQ(failed ? VN_ACTION_OUTCOME_FAILED : VN_ACTION_OUTCOME_SUCCEEDED, outcome.outcome);
+        if (missed) EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, outcome.terminalReason);
+        if (test == Case::LateReadError) EXPECT_EQ(VN_ACTION_TERMINAL_RUNTIME_ERROR, outcome.terminalReason);
         ASSERT_EQ(VN_OK, Vn_QueryActionStep(later ? later : observer, 0, &observed));
-        if (!playsFully && test != Case::Deadline) {
+        if (!playsFully && !failed) {
             EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, observed.state);
             EXPECT_EQ(1u, observed.capturedPlayableCount);
         }
-        if (test == Case::Replay || test == Case::Deadline) {
+        if (test == Case::Replay || test == Case::Deadline || test == Case::LateReadError) {
             EXPECT_EQ(VN_ACTION_STEP_NO_OP, observed.state);
             EXPECT_EQ(0u, observed.capturedPlayableCount);
         }
-        if (test != Case::CancelStop && test != Case::CancelBefore && !cancelReady)
+        if (lateCancel || test == Case::LateEqualWithdrawn) EXPECT_EQ(VN_ACTION_STEP_CANCELLED, observed.state);
+        if (test != Case::CancelStop && test != Case::CancelBefore && !cancelReady && !lateCancel &&
+            test != Case::LateEqualWithdrawn)
             EXPECT_EQ(0u, observed.remainingPlayableCount);
         ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(play));
         ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(observer));
@@ -6071,7 +6171,11 @@ TEST(CanonicalPackSetActivate, HostDelayedStreamCancelsOpeningAndSurvivesFailedT
                     audible = true;
                     break;
                 }
-                std::this_thread::sleep_until(start + std::chrono::milliseconds(3 * (i - first + 1)));
+                // Keep at least one 256-frame interval between offline pulls.
+                // Catch-up bursts after an oversleep skip service opportunities.
+                // This checks the mix clock, not wall-clock latency.
+                if (finish == Finish::EmbeddedNear) std::this_thread::sleep_for(std::chrono::microseconds(5334));
+                else std::this_thread::sleep_until(start + std::chrono::milliseconds(3 * (i - first + 1)));
             }
             EXPECT_TRUE(audible);
         }

@@ -970,6 +970,86 @@ TEST(ActionDeferredRecordTable, MissedOpensReleaseOnePageBeforeIndividualCleanup
     EXPECT_EQ(DeferredMediaWait::Missed, claim.intent.mediaWait);
 }
 
+TEST(ActionDeferredRecordTable, RevocableStopOnMissedGroupDoesNotHoldAnIndependentPeerOrItsPage) {
+    using namespace harken;
+    for (const bool withdraw : {false, true}) {
+        SCOPED_TRACE(withdraw);
+        ActionDeferredRecordTable table;
+        DeferredIntentPool pool(4, 4);
+        const auto firing = MakeRecord().firing;
+        std::array<ActionDeferredRecordToken, 2> observers{};
+        std::array<DeferredIntentToken, 2> controls{};
+        for (unsigned i = 0; i < 4; ++i) {
+            auto record = MakeRecord();
+            record.firing += i;
+            record.step.target.kind = ActionTargetKindV1::Sound;
+            record.step.target.stableId = harkentest::ObjectId(42 + i);
+            if (i == 0) {
+                record.pendingMediaEntry = true;
+                auto sibling = record.step;
+                sibling.target.stableId = harkentest::ObjectId(43);
+                sibling.authoredEventIndex = 1;
+                record.soundGroup = std::make_shared<const DeferredSoundGroup>(
+                    DeferredSoundGroup{{record.step, 7}, {sibling, 8}});
+            } else if (i == 1 || i == 2) {
+                record.step.opcode = ActionOpcodeV1::Stop;
+                record.pendingPlayFiring = firing;
+                record.pendingPlayStepIndex = i - 1;
+                record.step.target.stableId = harkentest::ObjectId(42 + i - 1);
+                record.firstRowFrame = record.lastRowFrame = record.intendedBoundaryFrame = i == 1 ? 86 : 92;
+            }
+            auto prepared = table.Prepare(record);
+            auto intent = MakeIntent(record, prepared.token);
+            intent.commitSequence = i + 1;
+            if (record.step.opcode == ActionOpcodeV1::Play) {
+                intent.soundTiming = DeferredSoundTiming::Fixed;
+                intent.independentSound = record.step.target.stableId;
+            }
+            if (!i) intent.mediaWait = DeferredMediaWait::Missed;
+            auto added = pool.AddPrepared(intent);
+            if (record.step.opcode == ActionOpcodeV1::Stop) {
+                observers[i - 1] = prepared.token;
+                controls[i - 1] = added.token;
+            }
+            ASSERT_TRUE(table.CommitPreparedPair(&prepared.token, &pool, added.token));
+        }
+        DeferredIntentClaim claim{};
+        ASSERT_EQ(FixedPlayClaimStatus::None, table.ClaimFixedPlayPair(
+            &pool, FixedPlayClaimMode::Expired, 5, 16, 256, 80, &claim));
+        ASSERT_EQ(FixedPlayClaimStatus::Claimed, table.ClaimFixedPlayPair(
+            &pool, FixedPlayClaimMode::BeforeDeadline, 5, 16, 256, 80, &claim));
+        EXPECT_EQ(4u, claim.intent.commitSequence);
+        EXPECT_EQ(UINT64_MAX, pool.EarliestHeldDueBefore(256));
+        ActionDeferredRecordToken token{};
+        ActionDeferredRecord captured{};
+        ASSERT_TRUE(table.Claim(claim, &token, &captured));
+        ASSERT_TRUE(pool.Release(claim.token));
+        ASSERT_TRUE(table.FinalizeClaim(token));
+        const auto discard = [&] {
+            for (unsigned i = 0; i < observers.size(); ++i) {
+                ASSERT_EQ(ActionDeferredCancelOwnership::Canceller, table.RequestCancel(observers[i]));
+                ASSERT_TRUE(pool.Cancel(controls[i]));
+                ASSERT_TRUE(table.FinalizeHeld(observers[i]));
+            }
+        };
+        if (withdraw) discard();
+        const auto rendered = withdraw ? 5u : 6u;
+        ASSERT_EQ(FixedPlayClaimStatus::Claimed, table.ClaimFixedPlayPair(
+            &pool, FixedPlayClaimMode::Expired, rendered, 16, 256, 80, &claim));
+        EXPECT_EQ(1u, claim.intent.commitSequence);
+        EXPECT_EQ(DeferredMediaWait::Missed, claim.intent.mediaWait);
+        ASSERT_TRUE(table.Claim(claim, &token, &captured));
+        for (unsigned i = 0; i < observers.size(); ++i)
+            EXPECT_EQ(withdraw ? PendingStopState::None : PendingStopState::Applied,
+                      table.StopBeforeOnset(pool, firing, i, 100, rendered, 16));
+        ASSERT_TRUE(pool.Release(claim.token));
+        ASSERT_TRUE(table.FinalizeClaim(token));
+        if (!withdraw) discard();
+        EXPECT_EQ(0u, table.LiveCount());
+        EXPECT_EQ(0u, pool.Count());
+    }
+}
+
 TEST(ActionDeferredRecordTable, RelativePlayHasNoFixedPageEvenWithoutAnIndependenceDeclaration) {
     using namespace harken;
     DeferredIntentPool pool(2, 2);
