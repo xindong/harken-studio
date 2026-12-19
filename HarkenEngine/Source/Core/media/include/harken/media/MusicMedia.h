@@ -71,6 +71,11 @@ private:
 VnResult CheckResidentMusicWindow(const MusicMediaRequest& request, std::uint64_t sourceFrames,
                                   MusicMediaProof& proof) noexcept;
 
+// Limit the optional refill cushion to what the ring can actually hold.
+// A mandatory playback quantum (or the shorter remaining clip) is never cut.
+VnResult BoundMusicMediaWindow(MusicMediaRequest& request, std::uint64_t sourceFrames,
+                               std::uint32_t sourceCapacity, std::uint32_t minimumOutputFrames) noexcept;
+
 // Control side only, before a prepared packet ring is transferred to audio.
 VnResult PrimeMusicStreamPacket(StreamRing& ring, std::uint32_t& decodedFrames) noexcept;
 

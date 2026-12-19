@@ -88,6 +88,31 @@ struct Window {
 
 } // namespace
 
+VnResult BoundMusicMediaWindow(MusicMediaRequest& request, Frame sourceFrames,
+                               std::uint32_t sourceCapacity, std::uint32_t minimumOutputFrames) noexcept {
+    if (!sourceCapacity || !minimumOutputFrames || request.requiredThroughExclusive <= request.firstFrame)
+        return VN_INVALID_ARG;
+    auto candidate = request;
+    // Runtime PlayStream uses the linear kernel, even above unity rate.
+    candidate.lookaheadFrames = std::max(1u, candidate.lookaheadFrames);
+    const Frame requested = request.requiredThroughExclusive - request.firstFrame;
+    Frame low = std::min<Frame>(requested, minimumOutputFrames);
+    Frame high = requested;
+    candidate.requiredThroughExclusive = candidate.firstFrame + low;
+    Window window{.r = candidate};
+    if (!window.Init(sourceFrames)) return VN_INVALID_ARG;
+    if (window.frames > sourceCapacity) return VN_NO_STREAM;
+    while (low < high) {
+        const auto middle = high - (high - low) / 2;
+        Frame needed = 0;
+        if (window.Required(middle, needed) && needed <= sourceCapacity) low = middle;
+        else high = middle - 1;
+    }
+    candidate.requiredThroughExclusive = candidate.firstFrame + low;
+    request = candidate;
+    return VN_OK;
+}
+
 VnResult CheckResidentMusicWindow(const MusicMediaRequest& request, Frame sourceFrames,
                                   MusicMediaProof& proof) noexcept {
     proof = Initial(request);

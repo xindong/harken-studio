@@ -136,6 +136,23 @@ TEST(MusicMedia, SourceWindowUsesFractionalPhaseLoopReleaseAndOnlyRealLookahead)
     EXPECT_EQ(35u, proof.contiguousSourceFrames);
 }
 
+TEST(MusicMedia, OptionalLookaheadShrinksAtTheTrueSourceRateWithoutTruncatingTheFirstQuantum) {
+    MusicMediaRequest request;
+    request.sourcePerOutput = 1.5;
+    request.sourcePhase.high = 1ull << 63;
+    request.firstFrame = 300;
+    request.requiredThroughExclusive = 300 + 2048;
+    ASSERT_EQ(VN_NO_STREAM, BoundMusicMediaWindow(request, 8192, 96, 64));
+    EXPECT_EQ(2348u, request.requiredThroughExclusive);
+    ASSERT_EQ(VN_OK, BoundMusicMediaWindow(request, 8192, 97, 64));
+    EXPECT_EQ(364u, request.requiredThroughExclusive);
+    EXPECT_EQ(1u, request.lookaheadFrames);
+    request.sourceStartFrame = 8190;
+    request.requiredThroughExclusive = 301;
+    EXPECT_EQ(VN_OK, BoundMusicMediaWindow(request, 8192, 2, 64));
+    EXPECT_EQ(301u, request.requiredThroughExclusive);
+}
+
 TEST(MusicMedia, PrivateLoanIsTakenOnceAtExactGenerationLoopAndPhase) {
     StreamManager streams(Config());
     const auto file = std::make_shared<Bytes>();
