@@ -6,12 +6,22 @@
 #include "harken/core/GrowingRowStorage.h"
 
 #include <cstdint>
+#include <memory>
+#include <vector>
 #include <utility>
 
 namespace harken {
 
 using ActionDeferredOwnerKind = ActionFiringOwnerKind;
 using ActionDeferredOwner = ActionFiringOwnerStamp;
+
+// Simultaneous Sounds in one firing share a preparation and publication
+// decision. Keep every authored identity for monitoring and cancellation.
+struct DeferredSoundMember {
+    ActionStepProgramViewV1 step{};
+    std::uint32_t executionOrdinal = 0;
+};
+using DeferredSoundGroup = std::vector<DeferredSoundMember>;
 
 struct ActionDeferredRecord {
     ActionStepProgramViewV1 step{};
@@ -36,6 +46,7 @@ struct ActionDeferredRecord {
     std::uint64_t authoredExecutionFrame = 0;
     std::uint64_t authoredQuantizeBaseFrame = 0;
     bool waitingForImmediateEntry = false;
+    std::shared_ptr<const DeferredSoundGroup> soundGroup;
 };
 
 enum class ActionDeferredRecordState : std::uint8_t {

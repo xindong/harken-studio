@@ -95,6 +95,8 @@ struct EngineActionStepPlanRow {
     ActionCooldownToken cooldownToken{};
     bool deferred = false;
     bool stopHasFarLeaves = false;
+    std::uint32_t deferredSoundGroup = UINT32_MAX;
+    bool deferredSoundFollower = false;
     bool cooldownSuppressed = false;
     bool quantizeSuppressed = false;
     bool initialQueueResetApplied = false;

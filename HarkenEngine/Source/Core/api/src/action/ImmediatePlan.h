@@ -73,6 +73,8 @@ struct ImmediateActionPlan {
     bool queueProgramCapacityRefused = false;
     VnActionFiringHandle rootHandle = 0;
     bool materializingDeferred = false;
+    bool materializingSoundGroup = false;
+    std::vector<std::shared_ptr<const harken::DeferredSoundGroup>> soundGroups;
     bool deferredContainerOwnerRequested = false;
     harken::DeferredIntentToken deferredPoolToken{};
     harken::ActionDeferredRecordToken deferredRecordToken{};
