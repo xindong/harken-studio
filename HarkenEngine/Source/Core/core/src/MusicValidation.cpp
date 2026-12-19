@@ -1,5 +1,6 @@
 #include "harken/core/MusicProgramCodec.h"
 #include "harken/core/detail/MusicFingerprint.h"
+#include "MusicPartitionHeader.h"
 
 #include <algorithm>
 #include <cmath>
@@ -203,8 +204,7 @@ Property PropertyKind(PlayableKindV1 kind) noexcept {
 
 bool ValidateRows(const ContainerWorldInstallViewV1& world, const MusicProgramView& v,
                   const detail::PackDecodeBudget& budget) {
-    if (world.trackScheduleCount || world.segmentScheduleCount || world.containerCount ||
-        world.transitionCount || v.nodes.size() > kHardPlayablePropertyProgramCapacity ||
+    if (v.nodes.size() > kHardPlayablePropertyProgramCapacity ||
         v.clips.size() > world.playableOccurrenceCount ||
         v.isolatedStems.size() > v.nodes.size() || v.isolatedContexts.size() > v.isolatedStems.size() ||
         v.ancestors.size() > kHardPlayablePropertyChildRowCapacity ||
@@ -375,7 +375,7 @@ WorldInstallStatus ValidateMusicLocal(const ContainerWorldInstallViewV1& world,
     if (world.sourceBodyVintage != kCurrentWorldBodyVintageV22)
         return world.musicProgram ? Status::InvalidFormat : Status::Ok;
     try {
-        return world.musicProgram && ValidateRows(world, *world.musicProgram, budget)
+        return ValidMusicPartitionHeader(world) && world.musicProgram && ValidateRows(world, *world.musicProgram, budget)
             ? Status::Ok : Status::InvalidWorld;
     } catch (const std::bad_alloc&) {
         return Status::Capacity;

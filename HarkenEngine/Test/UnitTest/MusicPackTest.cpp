@@ -670,6 +670,80 @@ TEST(MusicPack, SignalSourceUsesTheExactContainerDefinition) {
     EXPECT_EQ(published, session.Engine()->packComposition.CompositeGeneration());
 }
 
+TEST(MusicPack, RejectsLegacyTableCountsBeforeStagingAnyV22Rows) {
+    Fixture f;
+    f.MakeSegment(f.Stereo(256, .5f, .5f));
+    ASSERT_TRUE(f.Build());
+    PackCanonicalImage image;
+    ASSERT_EQ(VN_OK, ParsePackCanonicalImage(f.content.data(), f.content.size(), &image));
+    using Result = CurrentWorldBodyDecodeResult;
+    using Prefix = CurrentWorldV3PrefixValues;
+    constexpr auto mode = CurrentWorldDecodeMode::StrictPackPartition;
+    constexpr auto vintage = kCurrentWorldBodyVintageV22;
+    const auto& body = image.partitionBody;
+    CurrentWorldBodyImage valid;
+    const auto measured = detail::MakePackDecodeBudget(UINT64_MAX);
+    ASSERT_EQ(Result::Ok, valid.DecodeWithBudget(body.data(), body.size(), vintage, mode, measured));
+    ASSERT_NE(nullptr, valid.ProductionView());
+
+    // An empty input reaches the header only after the image itself has been
+    // admitted. Find that exact budget without assuming a platform object size.
+    CurrentWorldBodyImage probe;
+    std::uint64_t low = 0, high = measured->live;
+    ASSERT_NE(0u, high);
+    while (low < high) {
+        const auto mid = low + (high - low) / 2;
+        const auto result = probe.DecodeWithBudget(body.data(), 0, vintage, mode, detail::MakePackDecodeBudget(mid));
+        if (result == Result::Capacity) low = mid + 1;
+        else high = mid;
+    }
+    const auto tight = detail::MakePackDecodeBudget(low);
+    ASSERT_EQ(Result::Invalid, probe.DecodeWithBudget(body.data(), 0, vintage, mode, tight));
+    for (bool hasVariables : {false, true}) {
+        SCOPED_TRACE(hasVariables);
+        auto world = *valid.ProductionView();
+        if (hasVariables) {
+            world.variables = &f.variable;
+            world.variableCount = 1;
+            world.identity.capabilityMask |= kWorldCapabilityVariableDefinitions;
+            world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV8(world);
+        }
+        std::vector<std::uint8_t> bytes;
+        ASSERT_TRUE(EncodeCurrentWorldBodyV22(world, bytes));
+        ASSERT_EQ(Result::Ok, probe.DecodeWithResult(bytes.data(), bytes.size(), vintage, mode));
+        ASSERT_EQ(Result::Capacity, probe.DecodeWithBudget(bytes.data(), bytes.size(), vintage, mode, tight));
+        Prefix prefix;
+        ASSERT_TRUE(TryBuildCurrentWorldV3Prefix(world, false, &prefix));
+        ASSERT_NE(0u, prefix.maxTrackSchedulePrograms);
+        ASSERT_NE(0u, prefix.maxTransitionRules);
+        ASSERT_EQ(hasVariables, prefix.variableCount != 0);
+        const auto reject = [&](const Prefix& malformed) {
+            auto changed = bytes;
+            PackWireBuffer<std::uint8_t> writer{changed.data(), changed.size()};
+            PackWorldHeaderFields fields{writer};
+            // The shared Init layout only writes variableCount when advertised.
+            VisitCurrentWorldV3Prefix(malformed, fields, vintage);
+            ASSERT_TRUE(fields.valid);
+            ASSERT_NE(bytes, changed);
+            EXPECT_EQ(Result::Invalid, probe.DecodeWithBudget(changed.data(), changed.size(), vintage, mode, tight));
+            EXPECT_EQ(0u, tight->live);
+        };
+        auto missing = prefix;
+        missing.capabilityMask &= ~kWorldCapabilityMusic;
+        reject(missing);
+        const auto counts = {&Prefix::trackScheduleCount, &Prefix::segmentScheduleCount, &Prefix::containerCount,
+            &Prefix::transitionProgramCount, &Prefix::scheduleTrackRefCount, &Prefix::schedulePlacementCount,
+            &Prefix::scheduleMarkerCount};
+        unsigned index = 0;
+        for (auto field : counts) {
+            SCOPED_TRACE(index++);
+            auto bad = prefix;
+            bad.*field = 1;
+            reject(bad);
+        }
+    }
+}
+
 TEST(MusicPack, MusicPayloadDoesNotLeakIntoLegacyBodiesOrReplay) {
     Fixture f;
     f.MakeSegment(f.Stereo(256, .5f, .5f));

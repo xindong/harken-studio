@@ -3,6 +3,7 @@
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/core/detail/CurrentWorldValidation.h"
 #include "harken/core/detail/MusicFingerprint.h"
+#include "MusicPartitionHeader.h"
 #include "harken/param/VariableService.h"
 
 #include <array>
@@ -972,6 +973,8 @@ struct PackBodyReadHeader : PackBodyReadRow<ContainerWorldInstallViewV1> {
     auto& ProjectId() noexcept { return value.identity.projectId; }
     bool Finish() noexcept {
         const auto& prefix = state.prefix;
+        if (state.bodyVintage == kCurrentWorldBodyVintageV22 &&
+            !music::ValidMusicPartitionHeader(value, &prefix)) return false;
         if (!V9CapacityPrefixMatches(value.capacity, state.completeCapacity)) return false;
         value.capacity = state.completeCapacity;
         if (UsesSharedInit(state.bodyVintage)) {
@@ -1338,8 +1341,7 @@ static bool EncodeSignalBody(
     }
     try {
         if (vintage == kCurrentWorldBodyVintageV22 &&
-            (!(world.identity.capabilityMask & kWorldCapabilityMusic) ||
-             !music::AppendMusicBody(*world.musicProgram, out))) {
+            !music::AppendMusicBody(*world.musicProgram, out)) {
             out.clear();
             return false;
         }
@@ -1427,9 +1429,6 @@ CurrentWorldBodyDecodeResult CurrentWorldBodyImage::DecodeWithBudget(
         PackBodyReadWorld<Impl> visitor{{{}, world}, *decoded, state};
         if (!ReadPackBodyWorldBody(reader, visitor)) return state.result;
         if (worldTraceVintage == kCurrentWorldBodyVintageV22) {
-            if (!(world.identity.capabilityMask & kWorldCapabilityMusic) ||
-                world.trackScheduleCount || world.segmentScheduleCount ||
-                world.containerCount || world.transitionCount) return CurrentWorldBodyDecodeResult::Invalid;
             decoded->staging.AddRows<music::MusicProgramStorage>(1);
             decoded->musicStorage = std::make_unique<music::MusicProgramStorage>();
             std::size_t consumed = 0;
