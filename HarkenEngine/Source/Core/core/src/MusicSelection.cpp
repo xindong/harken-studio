@@ -241,6 +241,7 @@ VnResult ReserveSelections(const TreePlan& plan, SelectionHistory& history) noex
     if (plan.selections.empty()) return VN_OK;
     auto pending = history.pending;
     for (const auto& ticket : plan.selections) {
+        if (ticket.start > plan.origin.service.through) continue;
         const auto instance = std::find_if(plan.instances.begin(), plan.instances.end(), [&](const auto& i) {
             return i.id == ticket.instance && ticket.attempt == i.attempt;
         });

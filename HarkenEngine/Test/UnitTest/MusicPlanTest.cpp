@@ -95,6 +95,7 @@ TEST(MusicTime, ElasticGainPreservesSyncAndPostSyncPhase) {
 TreePlan DrawPlan(U64 root, U64 base, U32 row) {
     TreePlan p;
     p.origin.identity.root = root;
+    p.origin.service.through = 100;
     Attempt attempt{{root, 1, 1}, 1, 1, 7, 9};
     SelectionState proposed;
     proposed.key = {{1, 2}, {2, 3}, 4, 5, 6};
@@ -350,6 +351,76 @@ TEST(MusicLocate, DepthIsLimitedByExplicitWorkAndStorageOnly) {
     request.service.instances = 128;
     EXPECT_EQ(VN_BACKPRESSURE, LocateAt(score.Read(), request, {}, p));
     EXPECT_EQ(129u, p.instances.size());
+}
+
+TEST(MusicLocate, AdvanceExtendsQueueWithoutReplacingPublishedLeaf) {
+    Score s;
+    auto ref = s.Group(Mode::Queue, {s.Part(16, 0.5, 2)});
+    s.rows[0].repeat = {4, 0};
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(ref), {}, p));
+    ASSERT_EQ(2u, p.leaves.size());
+    EXPECT_EQ(0u, p.leaves[0].need.required.first);
+    EXPECT_EQ(At(16), p.leaves[1].need.required.first);
+    const auto a = p.leaves[0].need;
+    const auto b = p.leaves[1].need;
+    ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(15), At(16.5)}, {}, p));
+    ASSERT_EQ(3u, p.leaves.size());
+    EXPECT_EQ(a.attempt, p.leaves[0].need.attempt);
+    EXPECT_EQ(b.leaf, p.leaves[1].need.leaf);
+    EXPECT_EQ(b.instance, p.leaves[1].need.instance);
+    EXPECT_EQ(At(32), p.leaves[2].need.required.first);
+    ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(30), At(33)}, {}, p));
+    ASSERT_EQ(4u, p.leaves.size());
+    EXPECT_EQ(At(48), p.leaves[3].need.required.first);
+    EXPECT_EQ(At(66.5), p.instances[0].window.last);
+}
+
+TEST(MusicLocate, PauseResumeSeekAndStopPreservePhaseRejectOldGeneration) {
+    Score s;
+    auto track = s.Lane(s.Sound(18), 0, 18, 20, false);
+    s.clips[0].fadeIn = Ns(4);
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(track), {}, p));
+    const auto start = p.events.front();
+    ASSERT_EQ(1u, p.leaves.size());
+    EXPECT_FLOAT_EQ(0.5f, EvaluateGain(p.leaves[0], At(2)));
+    EXPECT_FALSE(p.leaves[0].gains[0].transition);
+    ASSERT_EQ(VN_OK, Pause(p, At(2), p));
+    ASSERT_EQ(VN_OK, Resume(p, At(7), p));
+    EXPECT_FLOAT_EQ(0.5f, EvaluateGain(p.leaves[0], At(7)));
+    EXPECT_EQ(At(23), p.leaves[0].need.required.last);
+    ASSERT_EQ(VN_OK, Seek(s.Read(), p, At(3), {At(10), At(11)}, {}, p));
+    ASSERT_EQ(1u, p.leaves.size());
+    EXPECT_EQ(At(3), p.leaves[0].need.source.sourceStartFrame);
+    EXPECT_FLOAT_EQ(0.75f, EvaluateGain(p.leaves[0], At(10)));
+    SelectionHistory h;
+    EXPECT_EQ(VN_STALE_HANDLE, ApplyReceipt(p, {start, 0}, h));
+    const auto active = p.events.front();
+    ASSERT_EQ(VN_OK, Stop(p, At(11), p));
+    EXPECT_TRUE(p.leaves.empty());
+    EXPECT_TRUE(p.changes.empty());
+    EXPECT_EQ(VN_STALE_HANDLE, ApplyReceipt(p, {active, At(10)}, h));
+}
+
+TEST(MusicLocate, WorkCursorContinuesAndForecastDoesNotReserveHistory) {
+    Score s;
+    auto queue = s.Group(Mode::Queue, {s.Sound(2), s.Sound(3)});
+    s.containers[0].resumeFromLast = 1;
+    auto request = s.Start(queue);
+    request.service.work = 1;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+    ASSERT_TRUE(p.moreWork);
+    for (int step = 0; step < 10 && p.moreWork; ++step)
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, request.service, {}, p));
+    ASSERT_FALSE(p.moreWork);
+    ASSERT_EQ(2u, p.selections.size());
+    SelectionHistory history;
+    ASSERT_EQ(VN_OK, ReserveSelections(p, history));
+    ASSERT_EQ(1u, history.pending.size());
+    EXPECT_EQ(0u, history.pending[0].row);
+    EXPECT_TRUE(history.committed.empty());
 }
 
 } // namespace

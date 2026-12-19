@@ -42,6 +42,7 @@ VnResult MakeFade(const Fade& f, const RuleHandle& rule, U32 rate, I64 sync, I64
     g.to = input ? 1.0f : 0.0f;
     g.program = rule.program;
     g.curve = f.curve;
+    g.transition = true;
     if (input && elastic && firstAllowed > g.first && g.first < sync) {
         g.first = std::min(sync, firstAllowed);
         if (g.last < sync) g.last = sync;
@@ -829,6 +830,239 @@ VnResult LocateAt(const ReadContext& read, const Locate& request, const Selectio
     const auto rc = CompleteLocate(read, history, layout, candidate);
     if (rc == VN_OK) out = std::move(candidate);
     return rc;
+} catch (...) { return VN_OUT_OF_MEMORY; }
+
+} // namespace harken::music
+
+namespace harken::music::detail {
+namespace {
+
+void BoundOwner(TreePlan& plan, Continuation& c, InstanceId id, Instant exit, Instant tail) {
+    while (id) {
+        auto instance = Find(plan, id);
+        if (instance == plan.instances.end()) break;
+        const auto* config = Config(instance->node);
+        if (!config || Live(config) || config->mode == Mode::Blend || instance->role == Role::Stem) break;
+        instance->end = EndKind::Finite;
+        instance->exit = Nonnegative(exit.frame);
+        instance->window.last = std::min(instance->hardEnd, Nonnegative(tail.frame));
+        for (auto& anchor : c.anchors) if (anchor.id == id) anchor.naturalEnd = instance->window.last;
+        std::erase_if(plan.events, [id](const auto& e) {
+            return e.instance == id && (e.kind == EventKind::End || e.kind == EventKind::HardStop);
+        });
+        plan.events.push_back({instance->window.last == instance->hardEnd ? EventKind::HardStop : EventKind::End,
+            instance->attempt, id, 0, instance->window.last});
+        id = instance->parent;
+    }
+}
+
+VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& plan, Continuation& c,
+                     Service service, ResumePoint resume) {
+    const auto owner = Find(plan, resume.owner), previous = Find(plan, resume.previous);
+    const auto* anchor = GetAnchor(c, resume.owner);
+    const auto* prior = GetAnchor(c, resume.previous);
+    if (owner == plan.instances.end() || previous == plan.instances.end() || !anchor || !prior)
+        return VN_STALE_HANDLE;
+    if (resume.next.frame >= Limit(owner->window.last)) return VN_OK;
+    const auto* config = Config(owner->node);
+    if (!config || config->mode != Mode::Queue) return VN_BAD_PACK;
+    Layout layout;
+    layout.now = service.now;
+    layout.first = Limit(service.now);
+    layout.through = Limit(service.through);
+    layout.path = Path(plan, c, owner->id);
+    layout.prefix = layout.path.size();
+    layout.nodes.resize(2);
+    auto& root = layout.nodes[0];
+    root.ref = owner->ref;
+    root.node = owner->node;
+    root.entry = anchor->entry;
+    root.start = {Limit(owner->window.first)};
+    root.limit = Limit(owner->window.last);
+    root.floor = root.start.frame;
+    root.end = EndKind::Finite;
+    root.exit = resume.next;
+    auto& before = layout.nodes[1];
+    before.ref = previous->ref;
+    before.parent = 0;
+    before.entry = prior->entry;
+    before.start = {Limit(previous->window.first)};
+    before.exit = resume.next;
+    before.tail = root.tail = {Limit(previous->window.last)};
+    before.edge = prior->edge;
+    auto& w = layout.stack.emplace_back();
+    w.initialized = true;
+    w.previous = 1;
+    w.next = resume.next;
+    w.queue = std::move(resume.cursor);
+    w.order.resize(config->rows.count);
+    std::iota(w.order.begin(), w.order.end(), 0u);
+    const auto rows = owner->node.program->Rows(*config);
+    std::sort(w.order.begin(), w.order.end(), [&](U32 a, U32 b) {
+        return rows[a].authoredOrder < rows[b].authoredOrder;
+    });
+    const auto work = LayoutTree(read, plan.origin.identity, history, layout, service.work);
+    if (work != VN_OK) return work;
+    MountOptions options;
+    options.previous = previous->id;
+    options.replaceOwner = owner->id;
+    options.window = owner->window;
+    options.segment = owner->segment;
+    options.attempt = owner->attempt;
+    InstanceId result;
+    if (const auto rc = Mount(read, history, layout, options, plan, c, result); rc != VN_OK) return rc;
+    const auto& branch = layout.nodes.front();
+    if (branch.end == EndKind::Finite) BoundOwner(plan, c, result, branch.exit, branch.tail);
+    return VN_OK;
+}
+
+} // namespace
+
+VnResult Grow(const ReadContext& read, const SelectionHistory& history, TreePlan& plan, Continuation& c,
+              Service service) {
+    auto previous = std::move(c.queues);
+    c.queues.clear();
+    for (auto& queue : previous) {
+        const auto prior = Find(plan, queue.previous);
+        if (prior == plan.instances.end()) continue;
+        if (prior->window.first > service.through) {
+            c.queues.push_back(std::move(queue));
+            continue;
+        }
+        const auto rc = ExtendQueue(read, history, plan, c, service, std::move(queue));
+        if (rc != VN_OK) return rc;
+    }
+    return VN_OK;
+}
+
+} // namespace harken::music::detail
+
+namespace harken::music {
+
+VnResult Advance(const ReadContext& read, const TreePlan& plan, Service service,
+                 const SelectionHistory& history, TreePlan& out) noexcept try {
+    using namespace detail;
+    if (!Valid(service) || !plan.continuation || plan.paused || service.now < plan.origin.service.now)
+        return VN_INVALID_ARG;
+    if (plan.moreWork) {
+        if (!plan.continuation->unfinished) return VN_INVALID_ARG;
+        auto layout = *plan.continuation->unfinished;
+        TreePlan candidate;
+        candidate.origin = plan.origin;
+        candidate.origin.service = service;
+        const auto rc = CompleteLocate(read, history, layout, candidate);
+        if (rc == VN_OK) out = std::move(candidate);
+        return rc;
+    }
+    TreePlan next = plan;
+    next.origin.service = service;
+    auto c = std::make_shared<Continuation>(*plan.continuation);
+    if (const auto status = Grow(read, history, next, *c, service); status != VN_OK) return status;
+    if (const auto status = Finalize(next, service, std::move(c)); status != VN_OK) return status;
+    out = std::move(next);
+    return VN_OK;
+} catch (...) { return VN_OUT_OF_MEMORY; }
+
+VnResult Seek(const ReadContext& read, const TreePlan& plan, I64 position, Service service,
+              const SelectionHistory& history, TreePlan& out) noexcept try {
+    if (!plan.continuation || plan.origin.identity.transport == forever) return VN_INVALID_ARG;
+    auto request = plan.origin;
+    request.mode = StartMode::Position;
+    request.service = service;
+    request.position = position;
+    ++request.identity.transport;
+    SelectionHistory trial = history;
+    for (const auto& selection : plan.selections) AbandonSelections(selection.attempt, trial);
+    TreePlan next;
+    if (const auto rc = LocateAt(read, request, trial, next); rc != VN_OK) return rc;
+    if (plan.paused && !next.moreWork) return Pause(next, service.now, out);
+    out = std::move(next);
+    return VN_OK;
+} catch (...) { return VN_OUT_OF_MEMORY; }
+
+VnResult Pause(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
+    if (!plan.continuation || plan.paused || now < plan.origin.service.now || now > INT64_MAX)
+        return VN_INVALID_ARG;
+    auto c = std::make_shared<Continuation>(*plan.continuation);
+    TreePlan next = plan;
+    c->pausedAt = now;
+    next.paused = true;
+    next.continuation = std::move(c);
+    out = std::move(next);
+    return VN_OK;
+} catch (...) { return VN_OUT_OF_MEMORY; }
+
+VnResult Resume(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
+    using namespace detail;
+    if (!plan.continuation || !plan.paused || now < plan.continuation->pausedAt || now > INT64_MAX)
+        return VN_INVALID_ARG;
+    const auto offset = now - plan.continuation->pausedAt;
+    auto c = std::make_shared<Continuation>(*plan.continuation);
+    TreePlan next = plan;
+    bool ok = true;
+    auto shift = [&](U64& value) {
+        if (value == forever) return;
+        if (value > INT64_MAX - offset) ok = false;
+        else value += offset;
+    };
+    const Instant moved{Limit(offset)};
+    for (auto& i : next.instances) {
+        shift(i.window.first);
+        shift(i.window.last);
+        shift(i.exit);
+        shift(i.hardEnd);
+        if (!Translate(moved, i.entry, i.entry)) return VN_INVALID_ARG;
+    }
+    for (auto& leaf : next.leaves) {
+        shift(leaf.need.required.first);
+        shift(leaf.need.required.last);
+        shift(leaf.originalLast);
+        shift(leaf.need.source.absoluteLogicalStartFrame);
+        for (auto& g : leaf.gains) if (!Translate(moved, g)) return VN_INVALID_ARG;
+    }
+    for (auto& change : next.changes) {
+        shift(change.firstExecution);
+        shift(change.lock);
+        shift(change.sync);
+        shift(change.sourceEnd);
+        shift(change.hardEnd);
+    }
+    for (auto& ticket : next.selections) shift(ticket.start);
+    for (auto& event : next.events) shift(event.frame);
+    for (auto& a : c->anchors) {
+        if (!Add(a.entry, moved, a.entry)) return VN_INVALID_ARG;
+        shift(a.naturalEnd);
+    }
+    for (auto& q : c->queues) if (!Add(q.next, moved, q.next)) return VN_INVALID_ARG;
+    shift(next.nextBoundary);
+    shift(next.origin.hardEnd);
+    shift(next.origin.service.now);
+    shift(next.origin.service.through);
+    if (!ok) return VN_INVALID_ARG;
+    next.paused = false;
+    c->pausedAt = 0;
+    next.continuation = std::move(c);
+    out = std::move(next);
+    return VN_OK;
+} catch (...) { return VN_OUT_OF_MEMORY; }
+
+VnResult Stop(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
+    if (now > INT64_MAX || plan.origin.identity.transport == forever) return VN_INVALID_ARG;
+    TreePlan stopped;
+    stopped.origin = plan.origin;
+    ++stopped.origin.identity.transport;
+    stopped.origin.hardEnd = now;
+    stopped.origin.service.now = stopped.origin.service.through = now;
+    if (!plan.instances.empty()) {
+        auto& root = stopped.instances.emplace_back(plan.instances.front());
+        root.attempt.transport = stopped.origin.identity.transport;
+        root.window = {now, now};
+        root.end = EndKind::Empty;
+        root.exit = root.hardEnd = now;
+        stopped.events.push_back({EventKind::HardStop, root.attempt, root.id, 0, now});
+    }
+    out = std::move(stopped);
+    return VN_OK;
 } catch (...) { return VN_OUT_OF_MEMORY; }
 
 } // namespace harken::music

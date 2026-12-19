@@ -128,6 +128,7 @@ struct GainWindow {
     float from = 1.0f, to = 1.0f;
     const MusicProgramView* program = nullptr;
     U32 curve = absent;
+    bool transition = false;
 };
 struct PlannedLeaf {
     Need need{};
