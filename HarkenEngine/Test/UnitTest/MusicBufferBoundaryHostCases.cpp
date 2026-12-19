@@ -7,9 +7,9 @@
 namespace {
 using namespace harkentest::musichost;
 using Frame = std::uint64_t;
-constexpr float source = .125f, head = .25f, body = .0625f;
+constexpr float source = .125f, head = .25f, body = .0625f, companion = .375f;
 constexpr Frame extent = rate / 2;
-enum class Layout { Queue, Track, Live, LoopingLive };
+enum class Layout { Queue, Track, Live, LoopingLive, Adjacent, Stems };
 enum class Supply { First, Second, Resident };
 
 struct Boundary : Host {
@@ -43,19 +43,41 @@ struct Boundary : Host {
 
     void Start(Layout layout, bool outside, Supply supply = Supply::First) {
         ScoreBuilder score(pack);
-        auto first = score.Sound(.5, source, 0);
+        auto first = score.Sound(layout == Layout::Stems ? 2 : .5, source, 0);
         if (layout == Layout::LoopingLive) first = score.Loop(first);
         auto targetPcm = Fixture::Stereo(rate, 0, body);
         targetPcm[rate] = head;
         const auto second = pack.AddSound(pack.secondSoundId, std::move(targetPcm), supply != Supply::Resident);
-        if (layout == Layout::Track) {
+        if (layout == Layout::Track || layout == Layout::Adjacent) {
             auto& music = pack.music;
-            music.tracks.push_back({m::absent, {0, 2}});
-            music.clips.push_back({pack.clipId, 1, 2, 0, 0, 0, 0, 960});
-            music.clips.push_back({ObjectId(15801), 1, 3, 1, 1, 1, 960, 960});
-            const auto track = score.Add(Kind::Track, 0, {first, second});
+            const bool adjacent = layout == Layout::Adjacent;
+            music.tracks.push_back({m::absent, {0, adjacent ? 3u : 2u}});
+            music.clips.push_back({pack.clipId, 1, 2, 0, 0, 0, 0, adjacent ? 955 : 960});
+            if (adjacent) {
+                const auto marker = score.Sound(.5, companion, 0);
+                music.clips.push_back({ObjectId(15800), 1, 4, 1, 1, 1, 955, 5});
+                music.clips.push_back({ObjectId(15801), 1, 3, 2, 2, 2, 960, 960});
+                score.Add(Kind::Track, 0, {first, marker, second});
+            } else {
+                music.clips.push_back({ObjectId(15801), 1, 3, 1, 1, 1, 960, 960});
+                score.Add(Kind::Track, 0, {first, second});
+            }
+            const auto track = music.nodes.back().self;
             music.segments.push_back({{0, 1920, 1920}, {}});
             pack.rootId = score.Add(Kind::Segment, 0, {track}).stableId;
+        } else if (layout == Layout::Stems) {
+            auto& music = pack.music;
+            const auto stem = [&](Ref sound) {
+                const auto index = static_cast<m::U32>(music.tracks.size());
+                music.tracks.push_back({m::absent, {index, 1}});
+                music.clips.push_back({ObjectId(15810 + index), 3, 5 + index, 0, 0, 0, 0, 1920});
+                return score.Add(Kind::Track, index, {sound});
+            };
+            const auto resident = stem(score.Sound(1, companion, 0));
+            const auto streamed = stem(second);
+            music.segments.push_back({{0, 1920, 1920}, {}});
+            const auto segment = score.Add(Kind::Segment, 0, {resident, streamed});
+            pack.rootId = score.Group({first, segment}, pack.variableId, {{.exitAt = m::ExitAt::Immediate}}).stableId;
         } else if (layout == Layout::Queue) {
             pack.rootId = score.Group({first, second}, {}, {}).stableId;
         } else {
@@ -82,7 +104,7 @@ struct Boundary : Host {
         ASSERT_LT(start, pcm.size());
         seam = start + extent;
         ASSERT_NEAR(source, pcm.back(), .00001f);
-        if (layout == Layout::Live || layout == Layout::LoopingLive)
+        if (layout == Layout::Live || layout == Layout::LoopingLive || layout == Layout::Stems)
             ASSERT_EQ(VN_OK, Vn_SetValue(pack.variableId, 1.f));
     }
 
@@ -240,6 +262,93 @@ TEST(MusicBufferBoundaryHost, StarvationAfterTheFirstChunkIsReportedAtTheFirstMi
     scene.target->holdSeek.store(false);
     ASSERT_NO_FATAL_FAILURE(scene.Render(16, true));
     scene.CheckEnd(VN_ACTION_OUTCOME_FAILED);
+}
+
+TEST(MusicBufferBoundaryHost, EarlierResidentClipAndItsStreamingNeighborShareOnePreparationWindow) {
+    Boundary scene;
+    ASSERT_NO_FATAL_FAILURE(scene.Start(Layout::Adjacent, false));
+    ASSERT_NO_FATAL_FAILURE(scene.WaitForPayload());
+    // Both attacks are in the same device quantum. Hold the worker until
+    // a real payload read is pending, then let it finish before rendering.
+    const Frame marker = scene.seam - 125;
+    ASSERT_EQ(marker / block, scene.seam / block);
+    ASSERT_LT(scene.pcm.size(), marker);
+    scene.target->hold.store(false);
+    for (unsigned i = 0; i < 250 && !scene.target->heads.load(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    ASSERT_EQ(1u, scene.target->heads.load());
+    ASSERT_NO_FATAL_FAILURE(scene.Until(scene.seam + 2 * block));
+    ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(marker));
+    for (Frame i = marker; i < scene.seam; ++i) {
+        ASSERT_NEAR(companion, scene.pcm[i], .00001f) << i;
+        ASSERT_EQ(0.f, scene.right[i]) << i;
+    }
+    Sample(scene, scene.seam, 0, head);
+    Sample(scene, scene.seam + 1, 0, body);
+    scene.Stop();
+}
+
+TEST(MusicBufferBoundaryHost, ResidentAndColdTargetStemsCanOnlyReplaceTheirSourceTogether) {
+    for (const bool fail : {false, true}) {
+        SCOPED_TRACE(fail);
+        Boundary scene;
+        ASSERT_NO_FATAL_FAILURE(scene.Start(Layout::Stems, false));
+        ASSERT_NO_FATAL_FAILURE(scene.WaitForPayload());
+        ASSERT_NO_FATAL_FAILURE(scene.Render(16, true));
+        ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(scene.pcm.size()));
+        scene.target->failPayload.store(fail);
+        scene.target->hold.store(false);
+        ASSERT_NO_FATAL_FAILURE(scene.Render(32, true));
+        EXPECT_EQ(fail, scene.target->rejected.load());
+        if (fail) {
+            ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(scene.pcm.size()));
+        } else {
+            const auto first = std::find_if(scene.right.begin(), scene.right.end(), [](float v) { return v != 0; });
+            ASSERT_NE(scene.right.end(), first);
+            const auto at = first - scene.right.begin();
+            ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(at));
+            Sample(scene, at, companion, head);
+            Sample(scene, at + 1, companion, body);
+        }
+        scene.Stop();
+    }
+}
+
+TEST(MusicBufferBoundaryHost, FirstBlockNeedsTheCompleteFastSourceWindowBeforeItCanStart) {
+    Host host;
+    auto& f = host.pack;
+    f.MakeSegment(Fixture::Stereo(2 * rate, body, 0), true);
+    f.samples.front() = head;
+    constexpr auto pitch = HK_PACK_PROPERTY_PITCH - 1;
+    f.properties.front().payload.presentMask |= UINT64_C(1) << pitch;
+    f.properties.front().payload.values[pitch].bits = std::bit_cast<std::uint32_t>(4800.f);
+    ASSERT_TRUE(f.Build());
+    PackBytes init{f.init}, content{f.content};
+    ASSERT_NO_FATAL_FAILURE(content.Locate(f.samples));
+    constexpr unsigned quantum = 512;
+    auto config = HostConfig();
+    config.blockFrames = quantum;
+    config.prebufferMs = 1;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content, &content, true));
+    auto render = [&] {
+        std::array<float, 2 * quantum> buffer{};
+        ASSERT_EQ(VN_OK, Vn_RenderHostOutput(buffer.data(), quantum, 2));
+        ASSERT_EQ(VN_OK, Vn_Update());
+        for (unsigned i = 0; i < quantum; ++i) host.pcm.push_back(buffer[2 * i]);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    };
+    for (unsigned i = 0; i < 24; ++i) ASSERT_NO_FATAL_FAILURE(render());
+    EXPECT_TRUE(content.enteredSeek.load());
+    EXPECT_EQ(host.pcm.size(), host.Onset()) << "a partial quantum escaped the prebuffer gate";
+    const auto released = host.pcm.size();
+    content.holdSeek.store(false);
+    for (unsigned i = 0; i < 32; ++i) ASSERT_NO_FATAL_FAILURE(render());
+    const auto start = host.Onset(released);
+    ASSERT_LE(start + quantum, host.pcm.size());
+    EXPECT_NEAR(head, host.pcm[start], .00001f);
+    for (unsigned i = 1; i < quantum; ++i) ASSERT_NEAR(body, host.pcm[start + i], .00001f) << i;
 }
 
 } // namespace
