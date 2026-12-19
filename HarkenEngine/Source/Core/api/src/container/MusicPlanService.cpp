@@ -721,7 +721,7 @@ void ReportWait(harken::Engine& engine, Tree& tree, const Proposal& proposed, co
 
 bool NoStreamSlot(const harken::Engine& engine, const harken::EngineMusicPrebuffer& item) noexcept {
     return item.proof.state == mu::MusicMediaState::Capacity && item.reservation && item.reservation->Lease() &&
-        engine.streams.FreeSlotCount() <= item.reservation->Request().pendingSlotReservations;
+        engine.streams.FreeOrRetiringSlotCount() <= item.reservation->Request().pendingSlotReservations;
 }
 
 VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 now,
@@ -825,15 +825,14 @@ VnResult ProveMedia(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 
     for (;;) {
         const auto status = ProveWindow(engine, tree, proposed, now, earliest, waiting, reapplyWrite, blocked);
         if (status != VN_OK || !proposed.rejected || !proposed.rejectedOwner) return status;
-        // A beat or measure may already be scheduled when its physical
-        // window first enters the horizon. Undo that unstarted transition
-        // using the same restoration path as an explicit reversal.
+        // Restore just the refused switch. The same variable cut can have
+        // more untested targets and readers that are still in flight.
         const auto pending = std::find_if(proposed.plan.changes.begin(), proposed.plan.changes.end(),
             [&](const auto& c) {
-                return c.attempt.op.owner == proposed.rejectedOwner && c.stage == mu::ChangeStage::Prepared &&
-                    HasOperation(tree.plan, c.attempt.op);
+                return c.attempt.op.owner == proposed.rejectedOwner && c.stage == mu::ChangeStage::Prepared;
             });
         if (pending == proposed.plan.changes.end()) return VN_OK;
+        proposed.refused.push_back(pending->attempt);
         const auto restored = mu::WithdrawUnstarted(proposed.plan, pending->attempt, earliest, proposed.plan);
         if (restored != VN_OK) return restored;
         proposed.rejected = false;
@@ -1015,7 +1014,7 @@ VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow&
     if (!batch->children.empty()) state.batches.push_back(std::move(batch));
     session.history = std::move(history);
     tree.selectionsReserved = true;
-    music_log::Adopted(session, tree, candidate.plan, tree.transport.ToMixFrame(now), &tree.plan);
+    music_log::Adopted(session, tree, candidate.plan, tree.transport.ToMixFrame(now), &tree.plan, candidate.refused);
     std::erase_if(tree.waiting, [&](const auto& c) { return HasOperation(candidate.plan, c.attempt.op); });
     candidate.plan.nextSequence = std::max(tree.plan.nextSequence, candidate.plan.nextSequence);
     tree.plan = std::move(candidate.plan);
@@ -1452,6 +1451,21 @@ U64 NextDecodeFrame(const harken::Engine& engine, const Proposal& request, U64 e
 }
 
 VnResult RefreshReadyTarget(harken::Engine& engine, Tree& tree, U64 now, U64 earliest, U64 through) {
+    auto& proposal = *tree.proposal;
+    if (!proposal.refused.empty()) {
+        // Reapplying the entire variable write would retry a sibling which
+        // already received a terminal failure on this same write.
+        if (proposal.listeners.empty()) {
+            for (const auto& instance : tree.plan.instances)
+                if (LiveListener(instance)) proposal.listeners.push_back(instance.id);
+        }
+        for (const auto& attempt : proposal.refused)
+            std::erase_if(proposal.listeners, [&](auto id) { return Related(tree.plan, id, attempt.op.owner); });
+        if (proposal.listeners.empty()) {
+            proposal.rejected = true;
+            return VN_OK;
+        }
+    }
     const auto ready = NextDecodeFrame(engine, *tree.proposal, earliest, tree.proposal->listeners);
     const auto write = *tree.proposal->write;
     auto prior = std::move(tree.proposal);
@@ -1461,6 +1475,7 @@ VnResult RefreshReadyTarget(harken::Engine& engine, Tree& tree, U64 now, U64 ear
         return result;
     }
     auto& refreshed = *tree.proposal;
+    refreshed.refused = std::move(prior->refused);
     for (auto& change : refreshed.plan.changes) {
         if (change.stage != mu::ChangeStage::Prepared || change.received != write.logicalReceived) continue;
         if (change.timingReason == mu::Reason::None) change.timingReason = mu::Reason::LateMedia;

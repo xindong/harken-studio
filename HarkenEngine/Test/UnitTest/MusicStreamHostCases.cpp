@@ -871,4 +871,108 @@ TEST(MusicStreamHost, AnOccupiedStreamSlotRejectsTheSwitchWithoutStoppingItsSour
 #endif
     host.Stop();
 }
+
+// Each independent listener owns one bit of the mix. Its source is on the
+// left and its target on the right, so gaps and double starts are observable.
+std::array<Ref, 3> AddListenerStems(Fixture& f, unsigned count, unsigned streamMask, m::ExitAt exit) {
+    ScoreBuilder score(f);
+    constexpr auto ticks = 3 * 1920;
+    const auto track = [&](Ref sound) {
+        const auto index = static_cast<m::U32>(f.music.tracks.size());
+        f.music.tracks.push_back({m::absent, {index, 1}});
+        f.music.clips.push_back({ObjectId(16800 + index), 1, 1 + index, 0, 0, 0, 0, ticks});
+        return score.Add(Kind::Track, index, {sound});
+    };
+    std::array<Ref, 3> owners{};
+    for (unsigned i = 0; i < count; ++i) {
+        const auto weight = otherSource * (1u << i);
+        const auto a = track(score.Sound(3, weight, 0));
+        const auto b = track(score.Sound(3, 0, weight));
+        f.additionalMedia.back().stream = (streamMask & (1u << i)) != 0;
+        owners[i] = score.Group({a, b}, f.variableId, {{.exitAt = exit}});
+    }
+    f.music.segments.push_back({{0, ticks, ticks}, {}});
+    f.rootId = (count == 2 ? score.Add(Kind::Segment, 0, {owners[0], owners[1]}) :
+        score.Add(Kind::Segment, 0, {owners[0], owners[1], owners[2]})).stableId;
+    return owners;
+}
+
+void CheckListenerCapacity(unsigned count, unsigned spareVoices, unsigned streamMask, m::ExitAt exit) {
+    Host host;
+    auto& f = host.pack;
+    const auto owners = AddListenerStems(f, count, streamMask, exit);
+    ASSERT_TRUE(f.Build());
+    PackBytes init{f.init}, content{f.content};
+    auto config = HostConfig();
+    config.prebufferMs = 1;
+    config.maxStreams = 1;
+    config.maxVoices = count + spareVoices;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    const auto all = (1u << count) - 1;
+    const auto sent = host.pcm.size();
+    Sample(host, sent - 1, all * otherSource, 0);
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Render(exit == m::ExitAt::Immediate ? 56 : 120, streamMask != 0));
+
+    // Do not prescribe a winner between independent listeners. Each can
+    // move at most once, and all Source bits must survive until that move.
+    unsigned switched = 0;
+    for (auto i = sent; i < host.pcm.size(); ++i) {
+        const auto bits = static_cast<unsigned>(std::lround(host.right[i] / otherSource));
+        ASSERT_LE(bits, all) << i;
+        ASSERT_EQ(switched, bits & switched) << i;
+        ASSERT_FLOAT_EQ(bits * otherSource, host.right[i]) << i;
+        ASSERT_FLOAT_EQ((all ^ bits) * otherSource, host.pcm[i]) << i;
+        switched = bits;
+    }
+    const bool streamLimit = streamMask == 3 && spareVoices > 1;
+    unsigned successes = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        SCOPED_TRACE(i);
+        const bool entered = (switched & (1u << i)) != 0;
+        successes += entered;
+#if HARKEN_ENGINE_DEV
+        const auto changes = ReadChanges(host, owners[i].stableId);
+        const auto total = [&](auto stage) {
+            return std::count_if(changes.begin(), changes.end(), [stage](const auto& c) { return c.stage == stage; });
+        };
+        EXPECT_EQ(entered, total(VN_MUSIC_TRANSITION_STARTED));
+        EXPECT_EQ(entered, total(VN_MUSIC_TRANSITION_SYNCED));
+        EXPECT_EQ(entered, total(VN_MUSIC_TRANSITION_COMPLETE));
+        EXPECT_EQ(!entered, total(VN_MUSIC_TRANSITION_FAILED));
+        for (const auto& row : changes) {
+            if (row.stage != VN_MUSIC_TRANSITION_FAILED) continue;
+            EXPECT_EQ(streamLimit ? VN_NO_STREAM : VN_NO_VOICE, row.result);
+            EXPECT_TRUE(std::none_of(changes.begin(), changes.end(), [&](const auto& c) {
+                return c.transition == row.transition && c.attempt == row.attempt &&
+                       c.stage == VN_MUSIC_TRANSITION_CANCELLED;
+            }));
+        }
+#endif
+    }
+    EXPECT_EQ(streamLimit ? 1u : spareVoices, successes);
+    host.Stop();
+}
+
+TEST(MusicStreamHost, ThreeIndependentListenersUseEveryAvailableVoiceAndReportEachRefusal) {
+    for (unsigned extra : {0u, 1u, 2u}) {
+        SCOPED_TRACE(extra);
+        ASSERT_NO_FATAL_FAILURE(CheckListenerCapacity(3, extra, 0, m::ExitAt::Immediate));
+    }
+}
+
+TEST(MusicStreamHost, LosingOneStreamSlotDoesNotDiscardTheOtherListenersRead) {
+    CheckListenerCapacity(2, 2, 3, m::ExitAt::Immediate);
+}
+
+TEST(MusicStreamHost, AStreamAndResidentListenerCanUseTheLastVoiceOnce) {
+    CheckListenerCapacity(2, 1, 1, m::ExitAt::Immediate);
+}
+
+TEST(MusicStreamHost, RefusingAPreparedBeatReportsFailureWithoutASecondCancellation) {
+    CheckListenerCapacity(2, 1, 0, m::ExitAt::NextBeat);
+}
 } // namespace

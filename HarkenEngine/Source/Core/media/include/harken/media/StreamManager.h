@@ -149,6 +149,9 @@ public:
     // against the outstanding pending-start reservations so promised capacity
     // is never handed to a second claimant. Logic thread only.
     std::uint32_t FreeSlotCount() const;
+    // Diagnostic bound only. Retiring rings must still be detached by
+    // the worker before an actual claim can succeed.
+    std::uint32_t FreeOrRetiringSlotCount() const noexcept;
     std::uint32_t RingFrames() const noexcept { return m_ringFrames; }
 
     // The slot's ring, for wiring into the voice render context.

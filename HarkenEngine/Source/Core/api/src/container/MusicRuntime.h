@@ -84,6 +84,9 @@ struct EngineMusicProposal {
     // requests of the uncommitted listeners only.
     std::vector<music::InstanceId> listeners;
     music::InstanceId rejectedOwner = 0;
+    // Rejected before Start. Keep their terminal journal entries distinct
+    // from a user's reversal and never replay them when a sibling is ready.
+    std::vector<music::Attempt> refused;
     // A clock-aligned sibling may need a new source offset. Its private
     // window survives service ticks without holding the other decoders.
     std::uint64_t independentAt = 0;

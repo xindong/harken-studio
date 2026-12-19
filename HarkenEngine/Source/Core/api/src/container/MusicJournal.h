@@ -129,17 +129,21 @@ inline void MediaFailure(Session& session, const Tree& tree, const TreePlan& pla
 }
 
 inline void Adopted(Session& session, const Tree& tree, const TreePlan& next, U64 frame,
-                    const TreePlan* previous = nullptr) noexcept {
+                    const TreePlan* previous = nullptr, RowsView<Attempt> refused = {}) noexcept {
 #if HARKEN_ENGINE_DEV
+    const auto failed = [&](const Attempt& attempt) {
+        return std::find(refused.begin(), refused.end(), attempt) != refused.end();
+    };
     const auto find = [](const TreePlan& plan, const Attempt& a) -> const Change* {
         for (const auto& change : plan.changes) if (change.attempt == a) return &change;
         return nullptr;
     };
     if (previous) for (const auto& old : previous->changes) {
-        if (old.stage != ChangeStage::Prepared || find(next, old.attempt)) continue;
+        if (old.stage != ChangeStage::Prepared || failed(old.attempt) || find(next, old.attempt)) continue;
         Record(session, tree, *previous, old, Event::Cancelled, frame);
     }
     for (const auto& change : next.changes) {
+        if (change.stage == ChangeStage::Cancelled && failed(change.attempt)) continue;
         const auto* old = previous ? find(*previous, change.attempt) : nullptr;
         if (old && old->stage == change.stage && old->sync == change.sync &&
             old->lock == change.lock && old->firstExecution == change.firstExecution) continue;

@@ -469,6 +469,14 @@ std::uint32_t StreamManager::FreeSlotCount() const {
     return count;
 }
 
+std::uint32_t StreamManager::FreeOrRetiringSlotCount() const noexcept {
+    std::uint32_t count = m_slotLimit - m_slots.size();
+    for (const auto& slot : m_slots) {
+        if (slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active) ++count;
+    }
+    return count;
+}
+
 StreamRing* StreamManager::RingOf(std::uint32_t slot) {
     return &m_slots[slot].ring;
 }
