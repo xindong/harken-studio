@@ -117,6 +117,9 @@ struct Motive {
     // Set only when replaying a blocked write against a source that advanced.
     // Decoder delay must not be treated as late user input.
     U64 mediaReadyAt = 0;
+    // A busy decoder holds its own handoff, never an unrelated listener.
+    // On retry the original cut applies only to the remaining listeners.
+    RowsView<InstanceId> listeners{};
 };
 
 struct SelectionKey {
@@ -260,6 +263,7 @@ struct MediaDeadline {
     // A new Blend row has no transition to move with DeferUntil. Reconcile
     // the original write against the still-playing rows when it is ready.
     bool reapplyWrite = false;
+    InstanceId owner = 0;
 };
 VnResult CheckMediaDeadline(const TreePlan&, const Attempt&, MediaDeadline&, U64 leafId = 0) noexcept;
 VnResult DeferUntil(const ReadContext&, const TreePlan&, const Attempt&, U64 readyAt,

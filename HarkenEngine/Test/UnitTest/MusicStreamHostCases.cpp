@@ -211,9 +211,11 @@ TEST(MusicStreamHost, ColdLiveRegionWithdrawsWhileReadingAndReentersOnce) {
     ColdRegion(true);
 }
 
-enum class StemRead { Resident, Delayed, Failed };
+enum class StemRead { Resident, Delayed, Failed, Header, FailedHeader };
 
-void CheckIndependentStems(StemRead read) {
+enum class Companion { Resident, Unchanged, Stream };
+
+void CheckIndependentStems(StemRead read, Companion companion = Companion::Resident) {
     Host host;
     auto& f = host.pack;
     ScoreBuilder score(f);
@@ -233,39 +235,53 @@ void CheckIndependentStems(StemRead read) {
         for (unsigned i = 0; i < length; ++i) high[(right ? length : 0) + i] = phase(i);
         const auto a = track(f.AddSound(right ? ObjectId(16012) : f.soundId, std::move(low)));
         const auto b = track(f.AddSound(right ? ObjectId(16013) : ObjectId(16011), std::move(high),
-                                        right && read != StemRead::Resident));
-        return score.Group({a, b}, f.variableId, {{.exitAt = m::ExitAt::Immediate}});
+                                        right ? read != StemRead::Resident : companion == Companion::Stream));
+        return score.Group({a, b}, !right && companion == Companion::Unchanged ? score.inner : f.variableId, {{.exitAt = m::ExitAt::Immediate}});
     };
     const auto left = stem(false);
     const auto right = stem(true);
     f.music.segments.push_back({{0, ticks, ticks}, {}});
     f.rootId = score.Add(Kind::Segment, 0, {left, right}).stableId;
+    const bool header = read == StemRead::Header || read == StemRead::FailedHeader;
+    const bool fail = read == StemRead::FailedHeader || read == StemRead::Failed;
+    if (header) f.externalMediaId = ObjectId(16013);
     ASSERT_TRUE(f.Build());
-    PackBytes init{f.init}, content{f.content};
-    if (read != StemRead::Resident) ASSERT_NO_FATAL_FAILURE(content.Locate(f.additionalMedia.back().planar));
+    PackBytes init{f.init}, content{f.content}, external{f.externalBytes};
+    auto& delayed = header ? external : content;
+    if (read != StemRead::Resident) ASSERT_NO_FATAL_FAILURE(delayed.Locate(f.additionalMedia.back().planar));
     auto config = HostConfig();
     config.prebufferMs = 1;
     harkentest::EngineSession session(config);
     ASSERT_EQ(VN_OK, session.InitResult());
+    if (header) {
+        VnMediaSourceResolverV1 resolver{sizeof(resolver), 0, &external,
+            +[](void* context, VnObjectId id, const char* language, VnByteSourceDescV1* out) -> VnResult {
+                if (id != ObjectId(16013) || !language || *language) return VN_CONTENT_NOT_LOADED;
+                if (out) *out = static_cast<PackBytes*>(context)->Source();
+                return VN_OK;
+            }, +[](void*) {}};
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+    }
     ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
     ASSERT_NO_FATAL_FAILURE(host.Render(20, true));
     const auto start = host.Onset();
     ASSERT_LT(start, host.pcm.size());
     const auto sent = host.pcm.size();
     Sample(host, sent - 1, source, body);
-    content.hold.store(read != StemRead::Resident);
-    content.readOnCaller.store(false);
+    (header ? delayed.holdHeader : delayed.hold).store(read != StemRead::Resident);
+    delayed.readOnCaller.store(false);
     ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1.f));
     ASSERT_NO_FATAL_FAILURE(host.Render(28, true));
     const auto released = host.pcm.size();
-    EXPECT_EQ(read != StemRead::Resident, content.entered.load());
-    EXPECT_FALSE(content.failed.load() || content.readOnCaller.load());
+    EXPECT_EQ(read != StemRead::Resident, (header ? delayed.enteredHeader : delayed.entered).load());
+    EXPECT_FALSE(delayed.failed.load() || delayed.readOnCaller.load());
     // A cold sibling must never postpone the left stem's ready switch.
-    EXPECT_NEAR(phase(released - 1 - start), host.pcm.back(), .000001f);
-    content.failPayload.store(read == StemRead::Failed);
-    content.hold.store(false);
+    if (companion == Companion::Unchanged) EXPECT_FLOAT_EQ(source, host.pcm.back());
+    else EXPECT_NEAR(phase(released - 1 - start), host.pcm.back(), .000001f);
+    (header ? delayed.failHeader : delayed.failPayload).store(fail);
+    (header ? delayed.holdHeader : delayed.hold).store(false);
     ASSERT_NO_FATAL_FAILURE(host.Render(36, true));
-    EXPECT_EQ(read == StemRead::Failed, content.rejected.load());
+    EXPECT_EQ(fail, delayed.rejected.load());
     // Find the first new sample separately from a possible intervening gap.
     const auto entered = [&](const auto& channel) {
         return static_cast<std::size_t>(std::find_if(channel.begin() + sent, channel.end(),
@@ -273,8 +289,9 @@ void CheckIndependentStems(StemRead read) {
     };
     const auto a = entered(host.pcm);
     const auto b = entered(host.right);
-    EXPECT_LT(a, released);
-    if (read == StemRead::Failed) EXPECT_EQ(host.right.size(), b);
+    if (companion == Companion::Unchanged) EXPECT_EQ(host.pcm.size(), a);
+    else EXPECT_LT(a, released);
+    if (fail) EXPECT_EQ(host.right.size(), b);
     else if (read == StemRead::Resident) EXPECT_EQ(a, b);
     else {
         EXPECT_GE(b, released);
@@ -302,6 +319,19 @@ TEST(MusicStreamHost, ADelayedLiveStemCannotPostponeItsIndependentSibling) {
 
 TEST(MusicStreamHost, AFailedLiveStemCannotDiscardItsIndependentSibling) {
     CheckIndependentStems(StemRead::Failed);
+}
+
+TEST(MusicStreamHost, DelayedLiveStemCatchesTheClockWithNoOtherPendingListener) {
+    CheckIndependentStems(StemRead::Delayed, Companion::Unchanged);
+}
+
+TEST(MusicStreamHost, IndependentlyStreamingLiveStemsCanCatchTheClockAtDifferentTimes) {
+    CheckIndependentStems(StemRead::Delayed, Companion::Stream);
+}
+
+TEST(MusicStreamHost, ExternalLiveStemHeaderCannotBlockAnotherListener) {
+    CheckIndependentStems(StemRead::Header);
+    CheckIndependentStems(StemRead::FailedHeader);
 }
 
 VnResult Control(Host& host, VnMusicActionCommand command, VnMusicActionStatusV1& status,

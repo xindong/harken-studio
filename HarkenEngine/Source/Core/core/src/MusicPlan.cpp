@@ -1203,10 +1203,14 @@ VnResult Reconcile(const ReadContext& read, const TreePlan& plan, const Motive& 
             (config->mode == Mode::Match && detail::Live(config)))) listeners.push_back(i.id);
     }
     for (const auto id : listeners) {
+        if (!motive.listeners.empty() &&
+            std::find(motive.listeners.begin(), motive.listeners.end(), id) == motive.listeners.end()) continue;
         const auto rc = Respond(read, history, next, *c, id, motive);
         if (rc != VN_OK) return rc;
     }
-    if (const auto rc = ReconsiderClips(read, history, next, *c, motive); rc != VN_OK) return rc;
+    if (motive.listeners.empty()) {
+        if (const auto rc = ReconsiderClips(read, history, next, *c, motive); rc != VN_OK) return rc;
+    }
     const auto status = detail::Finalize(next, motive.service, std::move(c));
     if (status == VN_OK) out = std::move(next);
     return status;
@@ -1258,6 +1262,7 @@ VnResult MediaBoundary(const TreePlan& plan, const Attempt& attempt, U64 leafId,
         if (movable || owner == plan.instances.end() || !Live(Config(owner->node))) continue;
         movable = &*it;
         deadline.liveTarget = true;
+        deadline.owner = owner->id;
         deadline.sourceLimit = it->hardEnd;
         if (it->source) {
             const auto* source = GetAnchor(c, it->source);
@@ -1284,6 +1289,7 @@ VnResult MediaBoundary(const TreePlan& plan, const Attempt& attempt, U64 leafId,
                 owner->role == Role::Paragraph && Live(config) && config->mode == Mode::Blend) {
                 deadline.liveTarget = true;
                 deadline.reapplyWrite = true;
+                deadline.owner = owner->id;
                 deadline.sourceLimit = std::min(owner->window.last, owner->hardEnd);
                 break;
             }

@@ -78,6 +78,14 @@ struct EngineMusicProposal {
     bool hasPrefix = false;
     bool reportedWait = false;
     bool rejected = false;
+    // Empty means the full write. A split keeps the private decoder
+    // requests of the uncommitted listeners only.
+    std::vector<music::InstanceId> listeners;
+    music::InstanceId rejectedOwner = 0;
+    // A clock-aligned sibling may need a new source offset. Its private
+    // window survives service ticks without holding the other decoders.
+    std::uint64_t independentAt = 0;
+    std::vector<EngineMusicPrebuffer> independentMedia;
 };
 
 struct EngineMusicSource {
