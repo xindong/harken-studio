@@ -149,4 +149,207 @@ TEST(MusicSelection, WithdrawalInvalidatesDependentForecastOnly) {
     EXPECT_EQ(41u, h.committed[0].lastRow);
 }
 
+using harken::PlayableRefV1;
+using Kind = harken::PlayableKindV1;
+constexpr U64 hz = 48000;
+constexpr U64 At(double seconds) { return static_cast<U64>(seconds * hz + 0.5); }
+constexpr I64 Ns(double seconds) { return static_cast<I64>(seconds * 1000000000); }
+constexpr I64 Tick(double seconds) { return static_cast<I64>(seconds * 1920); }
+
+struct Score {
+    MusicProgramView view;
+    std::vector<Node> nodes;
+    std::vector<Child> children;
+    std::vector<Track> tracks;
+    std::vector<Bounds> bounds;
+    std::vector<Clip> clips;
+    std::vector<Container> containers;
+    std::vector<SelectionRow> rows;
+    std::vector<Segment> segments;
+    std::vector<MatchCell> cells;
+    std::vector<BlendCell> regions;
+    std::vector<Axis> axes;
+    std::vector<Rule> rules;
+    std::vector<U64> lengths;
+    std::vector<float> values;
+    std::vector<Count> loops;
+    SegmentContext isolated;
+    Id standalone{};
+    U64 revision = 1;
+
+    PlayableRefV1 Sound(double seconds) {
+        lengths.push_back(At(seconds));
+        loops.push_back({1, 0});
+        return {Kind::Sound, 0, {2, lengths.size()}};
+    }
+    PlayableRefV1 NodeRef(Kind kind, U32 detail, std::initializer_list<PlayableRefV1> inputs) {
+        auto& n = nodes.emplace_back();
+        n.self = {kind, 0, {1, nodes.size()}};
+        n.detail = detail;
+        n.children = {static_cast<U32>(children.size()), static_cast<U32>(inputs.size())};
+        U32 ordinal = 0;
+        for (const auto& ref : inputs) children.push_back({ordinal++, ref});
+        return n.self;
+    }
+    PlayableRefV1 Lane(PlayableRefV1 ref, double start, double length, double end, bool stem) {
+        const U32 index = static_cast<U32>(clips.size());
+        const auto units = stem ? Tick : Ns;
+        clips.push_back({{4, index + 1u}, 0, 0, 0, 0, 0, units(start), units(length)});
+        auto& track = tracks.emplace_back();
+        track.clips = {index, 1};
+        if (!stem) {
+            track.ownBounds = static_cast<U32>(bounds.size());
+            bounds.push_back({Ns(std::min(0.0, start)), Ns(end), Ns(end)});
+        }
+        return NodeRef(Kind::Track, static_cast<U32>(tracks.size() - 1), {ref});
+    }
+    PlayableRefV1 Section(double length, std::initializer_list<PlayableRefV1> voices,
+                          double pickup = 0, double tail = 0) {
+        const auto index = static_cast<U32>(segments.size());
+        segments.push_back({{-Tick(pickup), Tick(length + tail), Tick(length)}});
+        return NodeRef(Kind::Segment, index, voices);
+    }
+    PlayableRefV1 Part(double length, double pickup = 0, double tail = 0) {
+        auto sound = Sound(length + pickup + tail);
+        auto track = Lane(sound, -pickup, length + pickup + tail, 0, true);
+        return Section(length, {track}, pickup, tail);
+    }
+    PlayableRefV1 Group(Mode mode, std::initializer_list<PlayableRefV1> inputs,
+                        std::initializer_list<Rule> table = {}, Response response = Response::Live) {
+        auto& c = containers.emplace_back();
+        c.mode = mode;
+        c.response = response;
+        c.rules = {static_cast<U32>(rules.size()), static_cast<U32>(table.size())};
+        rules.insert(rules.end(), table);
+        c.rows = {static_cast<U32>(rows.size()), static_cast<U32>(inputs.size())};
+        if (mode == Mode::Match || mode == Mode::Blend) {
+            c.axes = {static_cast<U32>(axes.size()), 1};
+            axes.push_back({0, 0, {7, values.size()}});
+            values.push_back(0.0f);
+        }
+        for (U32 ordinal = 0; ordinal < inputs.size(); ++ordinal) {
+            auto& row = rows.emplace_back();
+            row.authoredOrder = row.stableRowOrdinal = row.childOrdinal = row.occurrenceOrdinal = ordinal;
+            if (mode == Mode::Match) {
+                row.conditions = {static_cast<U32>(cells.size()), 1};
+                cells.push_back({harken::DiscreteCellKindV1::Exact, static_cast<std::int32_t>(ordinal)});
+            } else if (mode == Mode::Blend) {
+                row.conditions = {static_cast<U32>(regions.size()), 1};
+                regions.push_back({harken::ContinuousCellKindV1::Interval,
+                                   static_cast<float>(ordinal), static_cast<float>(ordinal + 1), 1, 0});
+            }
+        }
+        return NodeRef(Kind::Container, static_cast<U32>(containers.size() - 1), inputs);
+    }
+    ReadContext Read() {
+        view = {nodes, children, segments, tracks, bounds, clips, containers, rows, axes, cells, regions, rules};
+        ReadContext read{this, hz, 55, revision, revision};
+        read.resolve = [](const void* ptr, const PlayableRefV1& ref, ResolvedNode& out) noexcept -> VnResult {
+            const auto& score = *static_cast<const Score*>(ptr);
+            const auto* node = FindNode(score.view, ref.stableId);
+            if (!node) return VN_BAD_PACK;
+            out.handle.programView = node;
+            out.handle.kind = static_cast<harken::ProgramKindV1>(ref.kind);
+            out.handle.stableId = ref.stableId;
+            out.program = &score.view;
+            out.selectionFingerprint = ComputeSelectionFingerprint(score.view, *node);
+            if (ref.stableId == score.standalone) {
+                out.segmentContext = &score.isolated;
+                out.role = Role::Stem;
+            }
+            return VN_OK;
+        };
+        read.sound = [](const void* ptr, const PlayableRefV1& ref, RowsView<MusicPathStep> path,
+                        SoundFacts& facts) noexcept -> VnResult {
+            const auto& score = *static_cast<const Score*>(ptr);
+            if (ref.kind != Kind::Sound || ref.stableId.low > score.lengths.size()) return VN_BAD_PACK;
+            if (!path.empty() && path.back().childOrdinal == absent) return VN_INVALID_ARG;
+            auto& s = facts.source;
+            s.pcmFrameCount = s.loopEndFrame = score.lengths[ref.stableId.low - 1];
+            s.sourceRate = s.mixRate = hz;
+            const auto count = score.loops[ref.stableId.low - 1];
+            s.loopCount = count.infinite ? 0 : count.total;
+            s.pitchFixed = true;
+            return VN_OK;
+        };
+        read.variable = [](const void* ptr, Id variable, float& v) noexcept -> VnResult {
+            const auto& score = *static_cast<const Score*>(ptr);
+            if (variable.low >= score.values.size()) return VN_INVALID_ARG;
+            v = score.values[variable.low];
+            return VN_OK;
+        };
+        return read;
+    }
+    Locate Start(PlayableRefV1 ref, double through = 1) const {
+        Locate request;
+        request.root = ref;
+        request.identity = {{9, 9}, 1, 55, 42, 7, 11};
+        request.service = {0, At(through)};
+        return request;
+    }
+};
+
+TEST(MusicLocate, Case16NestedClipKeepsOriginAndHardEnd) {
+    for (const bool stem : {false, true}) {
+        Score s;
+        auto queue = s.Group(Mode::Queue, {s.Part(16)});
+        s.rows.back().repeat.infinite = 1;
+        auto track = s.Lane(queue, stem ? 6 : 5, stem ? 39 : 40, 60, stem);
+        auto root = stem ? s.Section(60, {track}) : track;
+        auto seek = s.Start(root, 20);
+        seek.mode = StartMode::Position;
+        seek.position = At(30);
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), seek, {}, p));
+        ASSERT_EQ(2u, p.leaves.size());
+        const auto& first = p.leaves[0];
+        EXPECT_EQ(At(stem ? 8 : 9), first.need.source.sourceStartFrame);
+        EXPECT_EQ((MixWindow{0, At(stem ? 8 : 7)}), first.need.required);
+        EXPECT_EQ((MixWindow{At(stem ? 8 : 7), At(15)}), p.leaves[1].need.required);
+        EXPECT_EQ(At(15), p.leaves[1].originalLast);
+        EXPECT_EQ(stem ? 5u : 4u, first.path.size());
+        EXPECT_EQ(At(30), p.instances.front().window.last);
+        EXPECT_TRUE(p.selections.empty());
+    }
+}
+
+TEST(MusicLocate, Case15StemAndIsolatedVoiceLandInsideSecondPhrase) {
+    Score s;
+    auto phrases = s.Group(Mode::Queue, {s.Sound(8), s.Sound(8)});
+    auto track = s.Lane(phrases, 0, 16, 0, true);
+    auto song = s.Section(16, {track});
+    for (const auto root : {song, track}) {
+        if (root.kind == Kind::Track) {
+            s.standalone = track.stableId;
+            s.isolated = {song.stableId, s.segments[0].ticks, s.segments[0].clock, 7};
+        }
+        auto seek = s.Start(root);
+        seek.mode = StartMode::Position;
+        seek.position = At(10);
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), seek, {}, p));
+        ASSERT_EQ(1u, p.leaves.size());
+        EXPECT_EQ(At(2), p.leaves[0].need.source.sourceStartFrame);
+        EXPECT_EQ(At(6), p.leaves[0].need.required.last);
+        EXPECT_EQ(2u, p.leaves[0].need.leaf.sound.low);
+        ASSERT_GE(p.instances.size(), 3u);
+        EXPECT_EQ(Role::Paragraph, p.instances[p.instances.size() - 2].role);
+    }
+}
+
+TEST(MusicLocate, DepthIsLimitedByExplicitWorkAndStorageOnly) {
+    Score score;
+    auto root = score.Sound(1);
+    for (U32 index = 0; index < 128; ++index) root = score.Group(Mode::Single, {root});
+    auto request = score.Start(root);
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(score.Read(), request, {}, p));
+    ASSERT_EQ(1u, p.leaves.size());
+    EXPECT_EQ(128u, p.leaves[0].path.size());
+    EXPECT_EQ(129u, p.instances.size());
+    request.service.instances = 128;
+    EXPECT_EQ(VN_BACKPRESSURE, LocateAt(score.Read(), request, {}, p));
+    EXPECT_EQ(129u, p.instances.size());
+}
+
 } // namespace

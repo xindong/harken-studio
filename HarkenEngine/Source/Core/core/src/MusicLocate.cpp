@@ -1,0 +1,834 @@
+#include "MusicPlanInternal.h"
+
+#include <numeric>
+
+namespace harken::music::detail {
+
+const Anchor* GetAnchor(const Continuation& c, InstanceId id) noexcept {
+    auto found = std::lower_bound(c.anchors.begin(), c.anchors.end(), id,
+        [](const auto& item, InstanceId key) { return item.id < key; });
+    return found != c.anchors.end() && found->id == id ? &*found : nullptr;
+}
+
+std::vector<MusicPathStep> Path(const TreePlan& plan, const Continuation& c, InstanceId id) {
+    std::vector<MusicPathStep> path;
+    while (id) {
+        const auto i = Find(plan, id);
+        const auto* anchor = GetAnchor(c, id);
+        if (i == plan.instances.end() || !i->parent || !anchor) break;
+        path.push_back(anchor->edge);
+        id = i->parent;
+    }
+    std::reverse(path.begin(), path.end());
+    return path;
+}
+
+VnResult MakeFade(const Fade& f, const RuleHandle& rule, U32 rate, I64 sync, I64 firstAllowed,
+                  bool input, bool elastic, std::optional<GainWindow>& out) {
+    out.reset();
+    if (!f.enabled) return VN_OK;
+    Instant offset, duration, first, end;
+    if (f.durationNs > INT64_MAX || !ToInstant(f.offsetNs, rate, nullptr, offset) ||
+        !ToInstant(static_cast<I64>(f.durationNs), rate, nullptr, duration) ||
+        !Add({sync}, offset, first)) return VN_INVALID_ARG;
+    if (!input && first.frame < firstAllowed) first = {firstAllowed};
+    if (!Add(first, duration, end)) return VN_INVALID_ARG;
+    GainWindow g;
+    g.kind = input ? GainKind::FadeIn : GainKind::FadeOut;
+    g.first = g.originalFirst = first.frame;
+    g.last = g.originalLast = end.frame;
+    g.sync = sync;
+    g.from = input ? 0.0f : 1.0f;
+    g.to = input ? 1.0f : 0.0f;
+    g.program = rule.program;
+    g.curve = f.curve;
+    if (input && elastic && firstAllowed > g.first && g.first < sync) {
+        g.first = std::min(sync, firstAllowed);
+        if (g.last < sync) g.last = sync;
+    }
+    out = g;
+    return VN_OK;
+}
+
+namespace {
+
+const Clock* Ticks(const Draft& d) noexcept {
+    if (d.segment) return &d.segment->clock;
+    return d.isolated ? &d.isolated->clock : nullptr;
+}
+
+const Bounds* InheritedBounds(const Draft& d) noexcept {
+    if (d.segment) return &d.segment->ticks;
+    return d.isolated ? &d.isolated->ticks : nullptr;
+}
+
+bool Stamp(Instant anchor, I64 value, U32 rate, const Clock* clock, Instant& stamp) noexcept {
+    Instant relative;
+    return ToInstant(value, rate, clock, relative) && Add(anchor, relative, stamp);
+}
+
+VnResult SetBounds(Draft& d, const Bounds& b, U32 rate) noexcept {
+    if (b.contentEnd < b.contentStart || b.exit < 0 ||
+        !Stamp(d.entry, b.contentStart, rate, Ticks(d), d.start) ||
+        !Stamp(d.entry, b.exit, rate, Ticks(d), d.exit) ||
+        !Stamp(d.entry, b.contentEnd, rate, Ticks(d), d.tail) ||
+        (b.exit && d.exit.frame <= d.entry.frame)) return VN_INVALID_ARG;
+    d.start = std::min(d.entry, d.start);
+    d.tail = std::max(d.exit, d.tail);
+    d.end = d.exit > d.entry ? EndKind::Finite : EndKind::Empty;
+    return VN_OK;
+}
+
+void Continuous(Draft& d, EndKind end = EndKind::Continuous) noexcept {
+    d.exit = d.tail = {INT64_MAX};
+    d.end = end;
+}
+
+SelectionTicket Ticket(const Identity& id, U64 start, InstanceId instance) {
+    SelectionTicket ticket;
+    ticket.sequence = id.commitSequence;
+    ticket.ordinal = id.executionOrdinal;
+    ticket.instance = instance;
+    ticket.attempt.op.root = id.root;
+    ticket.attempt.transport = id.transport;
+    ticket.start = start;
+    return ticket;
+}
+
+const SelectionRow* Row(const Draft& d, U32 ordinal) noexcept {
+    const auto& c = *Config(d.node);
+    for (const auto& row : d.node.program->Rows(c)) if (row.stableRowOrdinal == ordinal) return &row;
+    return nullptr;
+}
+
+VnResult Initialize(const ReadContext& read, const Identity& id, const SelectionHistory& history, Layout& layout) {
+    auto& work = layout.stack.back();
+    auto& d = layout.nodes[work.index];
+    d.start = d.exit = d.tail = d.entry;
+    work.initialized = true;
+    if (d.ref.kind == Kind::Sound) {
+        if (!read.sound) return VN_INVALID_ARG;
+        auto& facts = d.sound.emplace();
+        const auto status = read.sound(read.context, d.ref, layout.path, facts);
+        if (status != VN_OK) return status;
+        if (!facts.contentRevision) facts.contentRevision = read.contentRevision;
+        if (!facts.resourceClosureToken) facts.resourceClosureToken = read.resourceClosureToken;
+        if (facts.source.mixRate != read.mixRate) return VN_INVALID_ARG;
+        U64 frames{};
+        const auto rc = Duration(facts, frames);
+        if (rc == VN_CAPABILITY_UNAVAILABLE) { Continuous(d, EndKind::Unknown); return VN_OK; }
+        if (rc != VN_OK) return rc;
+        if (frames == forever) { Continuous(d); return VN_OK; }
+        if (frames > INT64_MAX || !Add(d.entry, {static_cast<I64>(frames)}, d.exit)) return VN_INVALID_ARG;
+        d.tail = d.exit;
+        d.end = frames ? EndKind::Finite : EndKind::Empty;
+        return VN_OK;
+    }
+    if (!read.resolve) return VN_INVALID_ARG;
+    const auto status = read.resolve(read.context, d.ref, d.node);
+    if (status != VN_OK) return status;
+    if (!d.node || d.node.handle->self.stableId != d.ref.stableId || d.node.handle->self.kind != d.ref.kind)
+        return VN_BAD_PACK;
+    if (!d.segment && !d.isolated && d.node.segmentContext) {
+        d.isolated = d.node.segmentContext;
+        d.role = Role::Stem;
+    }
+    d.node.role = d.role;
+    const auto& view = *d.node.program;
+    const auto& node = *d.node.handle;
+    if (!node.children.Fits(view.children.size())) return VN_BAD_PACK;
+    if (d.ref.kind == Kind::Segment) {
+        if (node.detail >= view.segments.size()) return VN_BAD_PACK;
+        d.segment = &view.segments[node.detail];
+        return SetBounds(d, d.segment->ticks, read.mixRate);
+    }
+    if (d.ref.kind == Kind::Track) {
+        if (node.detail >= view.tracks.size()) return VN_BAD_PACK;
+        const auto& track = view.tracks[node.detail];
+        if (!track.clips.Fits(view.clips.size())) return VN_BAD_PACK;
+        const auto* bounds = InheritedBounds(d);
+        if (!bounds && track.ownBounds < view.trackBounds.size()) bounds = &view.trackBounds[track.ownBounds];
+        return bounds ? SetBounds(d, *bounds, read.mixRate) : VN_BAD_PACK;
+    }
+    const auto* config = Config(d.node);
+    if (!config || !config->rows.Fits(view.rows.size())) return VN_BAD_PACK;
+    if (config->mode == Mode::Match || config->mode == Mode::Blend) {
+        const auto rc = ReadGrid(read, d.node, work.members);
+        if (rc != VN_OK) return rc;
+        if (Live(config)) Continuous(d);
+        return VN_OK;
+    }
+    const auto ticket = Ticket(id, layout.now, work.index + 1);
+    auto initial = Project(id, d.node, history, ticket);
+    if (config->mode == Mode::Single) {
+        U32 ordinal = absent;
+        const auto rc = Pick(id, d.node, layout.path, {}, initial, ordinal);
+        if (rc != VN_OK || ordinal == absent) return rc;
+        const auto* selected = Row(d, ordinal);
+        if (!selected) return VN_BAD_PACK;
+        work.members.push_back({ordinal, selected->childOrdinal, 1.0f});
+        d.proposal = std::move(initial);
+        return VN_OK;
+    }
+    if (config->mode != Mode::Queue) return VN_BAD_PACK;
+    auto& q = work.queue.emplace();
+    q.lottery = std::move(initial);
+    q.loops = config->queueLoop;
+    if (read.queueLoop) {
+        const auto rc = read.queueLoop(read.context, d.ref, layout.path, q.loops);
+        if (rc != VN_OK) return rc;
+    }
+    if (!q.loops.infinite && !q.loops.total) return VN_BAD_PACK;
+    work.next = d.entry;
+    const auto rows = view.Rows(*config);
+    work.order.resize(rows.size());
+    std::iota(work.order.begin(), work.order.end(), 0u);
+    std::sort(work.order.begin(), work.order.end(), [&](U32 a, U32 b) {
+        return rows[a].authoredOrder < rows[b].authoredOrder;
+    });
+    if (config->resumeFromLast && q.lottery.lastRow != absent) {
+        const auto row = std::find_if(work.order.begin(), work.order.end(), [&](U32 r) {
+            return rows[r].stableRowOrdinal == q.lottery.lastRow;
+        });
+        if (row != work.order.end()) {
+            q.row = q.lottery.lastRow;
+            if (config->order == Order::Sequence) q.index = static_cast<U32>(row - work.order.begin());
+        }
+    }
+    return VN_OK;
+}
+
+VnResult ChildAt(Layout& layout, U32 ordinal, U32 occurrence, Draft& child) {
+    auto& work = layout.stack.back();
+    const auto& d = layout.nodes[work.index];
+    const auto* edge = FindChild(*d.node.program, *d.node.handle, ordinal);
+    if (!edge) return VN_BAD_PACK;
+    child.ref = edge->target;
+    child.parent = work.index;
+    child.edge = {d.ref.kind, d.ref.stableId, ordinal, occurrence, {}};
+    child.floor = d.floor;
+    child.limit = d.limit;
+    child.entry = d.entry;
+    if (d.ref.kind != Kind::Track && (d.segment || d.isolated)) {
+        child.segment = d.segment;
+        child.isolated = d.isolated;
+        child.role = Role::Stem;
+    }
+    return VN_OK;
+}
+
+VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, Draft& child) {
+    auto& w = layout.stack.back();
+    auto& d = layout.nodes[w.index];
+    if (d.sound) return VN_OK;
+    const auto& view = *d.node.program;
+    const auto& node = *d.node.handle;
+    if (d.ref.kind == Kind::Segment) {
+        if (w.position >= node.children.count) return VN_OK;
+        const auto& edge = view.Children(node)[w.position++];
+        return ChildAt(layout, edge.ordinal, absent, child);
+    }
+    if (d.ref.kind == Kind::Track) {
+        const auto clips = view.Clips(view.tracks[node.detail]);
+        while (w.position < clips.size()) {
+            const auto& clip = clips[w.position++];
+            if (clip.duration <= 0 || clip.start > INT64_MAX - clip.duration) return VN_BAD_PACK;
+            const auto* clock = Ticks(d);
+            Instant first, last;
+            if (!Stamp(d.entry, clip.start, read.mixRate, clock, first) ||
+                !Stamp(d.entry, clip.start + clip.duration, read.mixRate, clock, last) ||
+                first.frame >= last.frame) return VN_INVALID_ARG;
+            if (last.frame <= std::max(layout.first, d.floor) || first.frame >= d.limit) continue;
+            const auto rc = ChildAt(layout, clip.childOrdinal, clip.occurrenceOrdinal, child);
+            if (rc != VN_OK) return rc;
+            child.entry = first;
+            child.floor = std::max(child.floor, first.frame);
+            child.limit = std::min(child.limit, last.frame);
+            child.fixed = child.enterRule = true;
+            child.edge.clipId = clip.clipId;
+            for (bool input : {true, false}) {
+                const I64 length = input ? clip.fadeIn : clip.fadeOut;
+                if (!length) continue;
+                if (length < 0 || length > clip.duration) return VN_BAD_PACK;
+                Instant inner;
+                if (!Stamp(d.entry, clip.start + (input ? length : clip.duration - length),
+                           read.mixRate, clock, inner)) return VN_INVALID_ARG;
+                GainWindow g;
+                g.kind = input ? GainKind::FadeIn : GainKind::FadeOut;
+                g.first = input ? first.frame : inner.frame;
+                g.last = input ? inner.frame : last.frame;
+                g.from = input ? 0 : 1;
+                g.to = input ? 1 : 0;
+                child.gains.push_back(g);
+            }
+            return VN_OK;
+        }
+        return VN_OK;
+    }
+    const auto& config = *Config(d.node);
+    if (w.queue) {
+        auto& q = *w.queue;
+        if (q.terminal || w.order.empty() || w.next.frame >= d.limit) return VN_OK;
+        if (q.row == absent) {
+            if (config.order == Order::Sequence) {
+                q.row = view.Rows(config)[w.order[q.index]].stableRowOrdinal;
+            } else {
+                const auto rc = Pick(id, d.node, layout.path, q.excluded, q.lottery, q.row);
+                if (rc != VN_OK || q.row == absent) return rc;
+            }
+        }
+        const auto* row = Row(d, q.row);
+        if (!row || (!row->repeat.infinite && !row->repeat.total)) return VN_BAD_PACK;
+        const auto rc = ChildAt(layout, row->childOrdinal, row->occurrenceOrdinal, child);
+        if (rc != VN_OK) return rc;
+        child.row = q.row;
+        child.repeat = q.repeat;
+        child.iteration = q.loop;
+        child.entry = w.next;
+        return VN_OK;
+    }
+    while (w.position < w.members.size()) {
+        const auto& weight = w.members[w.position++];
+        const bool blend = config.mode == Mode::Blend;
+        if (blend && config.blendPlay == BlendPlay::ByRegion && weight.weight <= 0) continue;
+        const auto* row = Row(d, weight.stableRowOrdinal);
+        if (!row) return VN_BAD_PACK;
+        const auto rc = ChildAt(layout, weight.childStableOrdinal, row->occurrenceOrdinal, child);
+        if (rc != VN_OK) return rc;
+        child.row = row->stableRowOrdinal;
+        if (blend) {
+            child.fixed = true;
+            child.enterRule = true;
+            child.floor = std::max(child.floor, child.entry.frame);
+            auto& gain = child.gains.emplace_back();
+            gain.kind = GainKind::Region;
+            gain.from = gain.to = weight.weight;
+        } else {
+            d.selected = ChildEnd(row->childOrdinal);
+            if (config.mode == Mode::Single) {
+                child.proposal = std::move(d.proposal);
+                d.proposal.reset();
+                Record(config, row->stableRowOrdinal, *child.proposal);
+            }
+            if (config.mode == Mode::Single || !Live(&config)) child.enterRule = d.enterRule;
+        }
+        return VN_OK;
+    }
+    return VN_OK;
+}
+
+VnResult Join(const ReadContext& read, Draft& owner, Draft* old, Draft* target,
+              I64 sync, I64 motive, Transition& t) {
+    const auto from = old ? ChildEnd(old->edge.childOrdinal) : none;
+    const auto to = target ? ChildEnd(target->edge.childOrdinal) : none;
+    const auto status = ResolveMusicRule(owner.node, from, to, t.rule);
+    if (status != VN_OK) return status;
+    const auto& rule = *t.rule.rule;
+    t.motive = motive;
+    t.sync = t.lock = sync;
+    if (target) {
+        const auto rc = MakeFade(rule.fadeIn, t.rule, read.mixRate, sync, motive, true,
+                                 rule.whenLate == Late::StayOnTime, t.in);
+        if (rc != VN_OK) return rc;
+        auto first = rule.preEntry ? target->start.frame : sync;
+        if (t.in) first = std::max(first, t.in->first);
+        if (owner.fixed && !old) first = std::max(first, sync);
+        t.lock = std::max(std::min(first, sync), motive);
+        target->floor = std::max(target->floor, t.lock);
+    }
+    if (old) {
+        const auto rc = MakeFade(rule.fadeOut, t.rule, read.mixRate, sync, motive, false, false, t.out);
+        if (rc != VN_OK) return rc;
+        t.end = rule.postExit ? old->tail.frame : old->exit.frame;
+        if (t.out) t.end = std::min(t.end, t.out->last);
+        old->limit = std::min(old->limit, t.end);
+    }
+    return VN_OK;
+}
+
+// A deterministic period can be skipped arithmetically. Its fractional
+// part stays in the anchor so the Nth seam is rounded exactly once.
+U64 SkipCount(Instant first, Instant period, I64 seek, U64 maxSkip) noexcept {
+    if (first.frame >= seek || period.frame <= 0 || !maxSkip) return 0;
+    const auto distance = static_cast<U64>(seek) - static_cast<U64>(first.frame);
+    U64 low = 0, high = std::min(maxSkip, distance / static_cast<U64>(period.frame));
+    while (low < high) {
+        const auto n = low + (high - low) / 2 + 1;
+        Instant offset, at;
+        if (Scale(period, n, offset) && Add(first, offset, at) && at.frame <= seek) low = n;
+        else high = n - 1;
+    }
+    return low;
+}
+
+void NextRow(Cursor& q, const Container& config) {
+    q.repeat = 0;
+    q.row = absent;
+    if (++q.index < config.rows.count) return;
+    q.index = 0;
+    ++q.loop;
+    q.terminal = !q.occupied || (!q.loops.infinite && q.loop >= q.loops.total);
+    q.occupied = false;
+    q.excluded.clear();
+}
+
+VnResult Returned(const ReadContext& read, Layout& layout) {
+    auto& w = layout.stack.back();
+    auto& d = layout.nodes[w.index];
+    auto& child = layout.nodes[w.child];
+    const auto* config = Config(d.node);
+    if (!config) return VN_OK;
+    if (!w.queue) {
+        if (config->mode == Mode::Blend) {
+            if (!Live(config) && child.tail > d.tail) {
+                d.tail = d.exit = child.tail;
+                d.end = child.end;
+            }
+        } else {
+            if (Live(config) && d.enterRule) {
+                auto& join = child.join.emplace();
+                const auto rc = Join(read, d, nullptr, &child, child.entry.frame,
+                                     std::min(child.entry.frame, child.start.frame), join);
+                if (rc != VN_OK) return rc;
+            }
+            d.start = {std::max(child.floor, child.start.frame)};
+            if (!Live(config)) {
+                d.tail = child.tail;
+                d.exit = child.exit;
+                d.end = child.end;
+            }
+        }
+        return VN_OK;
+    }
+    auto& q = *w.queue;
+    const auto* row = Row(d, q.row);
+    if (!row) return VN_BAD_PACK;
+    if (child.end == EndKind::Empty || child.exit <= child.entry) {
+        layout.nodes.resize(w.child);
+        if (config->order == Order::Random) {
+            q.excluded.push_back(q.row);
+            q.row = absent;
+            if (q.excluded.size() == config->rows.count) q.terminal = true;
+        } else NextRow(q, *config);
+        return VN_OK;
+    }
+    if (child.end == EndKind::Unknown && (row->repeat.infinite || row->repeat.total > 1 ||
+        config->rows.count > 1 || q.loops.infinite || q.loops.total > 1)) return VN_CAPABILITY_UNAVAILABLE;
+    q.occupied = true;
+    if (!q.repeat) {
+        if (config->order == Order::Random || config->resumeFromLast) {
+            Record(*config, q.row, q.lottery);
+            child.proposal = q.lottery;
+        }
+        q.excluded.clear();
+    }
+    if (layout.seeking && child.end == EndKind::Finite && child.exit.frame <= layout.first &&
+        (child.ref.kind == Kind::Track || child.ref.kind == Kind::Segment || child.ref.kind == Kind::Sound)) {
+        Instant period;
+        if (!Subtract(child.exit, child.entry, period)) return VN_INVALID_ARG;
+        const U64 skip = SkipCount(child.entry, period, layout.first, row->repeat.infinite
+            ? forever - q.repeat : row->repeat.total - 1 - q.repeat);
+        if (skip) {
+            q.repeat += skip;
+            if (!Scale(period, skip, period) || !Add(child.entry, period, w.next)) return VN_INVALID_ARG;
+            layout.nodes.resize(w.child);
+            return VN_OK;
+        }
+    }
+    const auto previous = w.previous;
+    if (previous != SIZE_MAX || d.enterRule) {
+        auto* old = previous == SIZE_MAX ? nullptr : &layout.nodes[previous];
+        child.prior = previous;
+        const auto rc = Join(read, d, old, &child, child.entry.frame,
+            old ? std::max(old->floor, old->start.frame) : std::min(child.entry.frame, child.start.frame),
+            child.join.emplace());
+        if (rc != VN_OK) return rc;
+    }
+    if (previous == SIZE_MAX) {
+        d.start = {std::max(child.start.frame, child.floor)};
+        d.selected = ChildEnd(child.edge.childOrdinal);
+    }
+    d.end = child.end;
+    d.tail = std::max(d.tail, child.tail);
+    d.exit = w.next = child.exit;
+    w.previous = w.child;
+    if (layout.seeking && child.exit.frame <= layout.first) child.omitted = true;
+    if (child.end != EndKind::Finite) { q.terminal = true; return VN_OK; }
+    if (child.exit.frame <= child.entry.frame) return VN_INVALID_ARG;
+    if (!row->repeat.infinite && q.repeat + 1 >= row->repeat.total) NextRow(q, *config);
+    else ++q.repeat;
+    if (!q.terminal && child.entry.frame > layout.through && w.next.frame < d.limit) {
+        d.pending = q;
+        Continuous(d, q.loops.infinite || row->repeat.infinite ? EndKind::Continuous : EndKind::Unknown);
+        w.queue->terminal = true;
+    }
+    return VN_OK;
+}
+
+VnResult Close(const ReadContext& read, Layout& layout) {
+    auto& w = layout.stack.back();
+    auto& d = layout.nodes[w.index];
+    if (w.queue && w.previous != SIZE_MAX && !d.pending && d.end == EndKind::Finite) {
+        auto& old = layout.nodes[w.previous];
+        if (!old.omitted && old.exit.frame <= d.limit) {
+            const auto rc = Join(read, d, &old, nullptr, old.exit.frame,
+                                 std::max(old.floor, old.start.frame), old.leave.emplace());
+            if (rc != VN_OK) return rc;
+            d.tail = {std::min(d.tail.frame, old.limit)};
+        }
+    }
+    if (d.role == Role::Stem && Config(d.node)) {
+        const auto* bounds = InheritedBounds(d);
+        if (!bounds) return VN_BAD_PACK;
+        const auto rc = SetBounds(d, *bounds, read.mixRate);
+        if (rc != VN_OK) return rc;
+    }
+    if (w.index != 0) layout.path.pop_back();
+    layout.stack.pop_back();
+    return VN_OK;
+}
+
+} // namespace
+
+VnResult LayoutTree(const ReadContext& read, const Identity& id, const SelectionHistory& history,
+                    Layout& layout, U64 work) {
+    while (!layout.stack.empty()) {
+        if (!work--) return VN_BACKPRESSURE;
+        if (!layout.stack.back().initialized) {
+            const auto status = Initialize(read, id, history, layout);
+            if (status != VN_OK) return status;
+        }
+        if (layout.stack.back().child != SIZE_MAX) {
+            const auto status = Returned(read, layout);
+            if (status != VN_OK) return status;
+            layout.stack.back().child = SIZE_MAX;
+        }
+        Draft child;
+        const auto status = NextChild(read, id, layout, child);
+        if (status != VN_OK) return status;
+        if (child.parent == SIZE_MAX) {
+            const auto rc = Close(read, layout);
+            if (rc != VN_OK) return rc;
+            continue;
+        }
+        if (child.ref.kind != Kind::Sound && (child.ref.stableId == child.edge.ownerId ||
+            std::any_of(layout.path.begin(), layout.path.end(),
+            [&](const auto& edge) { return edge.ownerId == child.ref.stableId; }))) return VN_BAD_PACK;
+        const auto index = layout.nodes.size();
+        layout.stack.back().child = index;
+        layout.path.push_back(child.edge);
+        layout.nodes.push_back(std::move(child));
+        layout.stack.emplace_back().index = index;
+    }
+    return VN_OK;
+}
+
+} // namespace harken::music::detail
+
+namespace harken::music::detail {
+namespace {
+
+struct Placement {
+    InstanceId id = 0, segment = 0;
+    Attempt attempt{};
+    MixWindow window{};
+    U64 hardEnd = forever;
+    std::vector<GainWindow> gains;
+};
+
+bool Translate(Instant anchor, I64 value, I64& out) noexcept {
+    Instant result;
+    if (!Add(anchor, {value}, result)) return false;
+    out = result.frame;
+    return true;
+}
+
+bool Translate(Instant anchor, GainWindow& g) noexcept {
+    return Translate(anchor, g.first, g.first) && Translate(anchor, g.last, g.last) &&
+           Translate(anchor, g.sync, g.sync) && Translate(anchor, g.originalFirst, g.originalFirst) &&
+           Translate(anchor, g.originalLast, g.originalLast);
+}
+
+VnResult PlaceJoin(const ReadContext& read, TreePlan& p, const Transition& join, InstanceId parent,
+                   InstanceId old, InstanceId target, U32 ordinal, const MountOptions& options,
+                   Placement& placed) {
+    const auto source = Find(p, old);
+    const auto attempt = NewAttempt(p, read, parent);
+    Change change;
+    change.attempt = attempt;
+    change.source = old;
+    change.target = target;
+    change.from = source == p.instances.end() ? none : ChildEnd(source->childOrdinal);
+    change.to = target ? ChildEnd(ordinal) : none;
+    change.rule = join.rule;
+    const auto& rule = *join.rule.rule;
+    change.requestedExit = rule.exitAt;
+    change.actualExit = old ? ExitAt::ExitPoint : ExitAt::Immediate;
+    change.requestedEnter = rule.enterAt;
+    change.actualEnter = EnterAt::EntryPoint;
+    change.timingReason = join.timing;
+    I64 motive, sync, lock;
+    if (!Translate(options.anchor, join.sync, sync) || !Translate(options.anchor, join.lock, lock) ||
+        !Translate(options.anchor, join.motive, motive)) return VN_INVALID_ARG;
+    change.decided = change.received = change.due = Nonnegative(motive);
+    change.sync = Nonnegative(sync);
+    change.firstExecution = change.lock = std::max(options.window.first, Nonnegative(lock));
+    change.hardEnd = placed.hardEnd;
+    if (source != p.instances.end()) {
+        change.sourceEnd = source->window.last;
+        if (join.out) {
+            auto g = *join.out;
+            if (!Translate(options.anchor, g)) return VN_INVALID_ARG;
+            g.owner = attempt.op;
+            const auto start = std::max(options.window.first, Nonnegative(g.first));
+            change.firstExecution = std::min(start, change.firstExecution);
+            if (start < source->window.last) p.events.push_back({EventKind::Fade, attempt, old, 0, start});
+            for (auto& leaf : p.leaves) if (Under(p, leaf.need.instance, old)) leaf.gains.push_back(g);
+        }
+    }
+    if (target) {
+        placed.attempt = attempt;
+        if (join.in) {
+            auto g = *join.in;
+            if (!Translate(options.anchor, g)) return VN_INVALID_ARG;
+            g.owner = attempt.op;
+            placed.gains.push_back(g);
+        }
+    }
+    if (sync >= Limit(options.window.first) && change.sync <= change.hardEnd) {
+        p.events.push_back({EventKind::Sync, attempt, parent, 0, change.sync});
+        p.changes.push_back(std::move(change));
+    }
+    return VN_OK;
+}
+
+VnResult AddTicket(const ReadContext&, const SelectionHistory& history, const Draft& d,
+                   const Placement& placed, const ResolvedNode& node, TreePlan& p) {
+    if (!d.proposal || !Config(node)) return VN_OK;
+    auto t = Ticket(p.origin.identity, placed.window.first, placed.id);
+    t.attempt = placed.attempt;
+    auto state = Project(p.origin.identity, node, history, t);
+    for (const auto& prior : p.selections) {
+        if (prior.proposed.key == state.key && Earlier(prior, t) && prior.expectedVersion == state.version)
+            state = prior.proposed;
+    }
+    t.expectedVersion = state.version;
+    t.row = d.row;
+    state.remaining = d.proposal->remaining;
+    state.cursor = d.proposal->cursor;
+    state.stopped = d.proposal->stopped;
+    Record(*Config(node), d.row, state);
+    t.proposed = std::move(state);
+    p.selections.push_back(std::move(t));
+    return VN_OK;
+}
+
+VnResult PlaceLeaf(const Draft& d, const Placement& placed, const Instance& i, TreePlan& p,
+                   const Continuation& c) {
+    PlannedLeaf leaf;
+    leaf.path = Path(p, c, i.id);
+    leaf.gains = placed.gains;
+    leaf.originalLast = placed.window.last;
+    auto& n = leaf.need;
+    n.required = placed.window;
+    n.instance = i.id;
+    n.attempt = i.attempt;
+    n.leaf = {p.nextLeaf++, d.ref.stableId, {}, d.edge.occurrenceOrdinal};
+    for (const auto& step : leaf.path) if (step.clipId != Id{}) n.leaf.clipId = step.clipId;
+    if (Limit(n.required.first) < i.entry) return VN_INVALID_ARG;
+    const auto elapsed = n.required.first - static_cast<U64>(i.entry);
+    if (const auto rc = MapSource(*d.sound, elapsed, n); rc != VN_OK) return rc;
+    p.events.push_back({EventKind::Start, n.attempt, i.id, n.leaf.id, n.required.first});
+    p.leaves.push_back(std::move(leaf));
+    return VN_OK;
+}
+
+bool EndAt(Instant anchor, Instant end, U64& at) noexcept {
+    if (end.frame == INT64_MAX) { at = forever; return true; }
+    Instant stamp;
+    if (!Add(anchor, end, stamp)) return false;
+    at = Nonnegative(stamp.frame);
+    return true;
+}
+
+} // namespace
+
+VnResult Mount(const ReadContext& read, const SelectionHistory& history, const Layout& layout,
+               const MountOptions& options, TreePlan& p, Continuation& c, InstanceId& root) {
+    const auto& nodes = layout.nodes;
+    std::vector<Placement> positions(nodes.size());
+    std::vector<std::size_t> previous(nodes.size(), SIZE_MAX);
+    root = 0;
+    Placement outer{options.parent, options.segment, options.attempt, options.window, options.window.last,
+                    options.gains};
+    for (std::size_t k = 0; k < nodes.size(); ++k) {
+        const auto& d = nodes[k];
+        auto& placed = positions[k];
+        const auto& parent = k == 0 ? outer : positions[d.parent];
+        if (d.omitted || (k && !parent.id)) continue;
+        placed = parent;
+        placed.id = 0;
+        if (options.replaceOwner && k < 2) {
+            const auto id = k ? options.previous : options.replaceOwner;
+            const auto found = Find(p, id);
+            if (found == p.instances.end()) return VN_STALE_HANDLE;
+            placed.id = id;
+            placed.attempt = found->attempt;
+            placed.window = found->window;
+            placed.hardEnd = found->hardEnd;
+            if (k == 0) root = id;
+            continue;
+        }
+        Instant entry, start;
+        if (!Add(options.anchor, d.start, start) || !Add(options.anchor, d.entry, entry)) return VN_INVALID_ARG;
+        I64 floor = INT64_MIN, limit = INT64_MAX;
+        if ((d.floor != INT64_MIN && !Translate(options.anchor, d.floor, floor)) ||
+            (d.limit != INT64_MAX && !Translate(options.anchor, d.limit, limit))) return VN_INVALID_ARG;
+        placed.window.first = std::max(parent.window.first, Nonnegative(std::max(start.frame, floor)));
+        U64 tail, exit;
+        if (!EndAt(options.anchor, d.tail, tail) || !EndAt(options.anchor, d.exit, exit)) return VN_INVALID_ARG;
+        if (limit != INT64_MAX) placed.hardEnd = std::min(placed.hardEnd, Nonnegative(limit));
+        placed.window.last = std::min({parent.window.last, placed.hardEnd, tail});
+        if (placed.window.first >= placed.window.last && (k || options.parent)) continue;
+        if (!k && !options.parent && placed.window.last <= placed.window.first)
+            placed.window.last = placed.window.first = options.window.first;
+        if (p.instances.size() >= p.origin.service.instances ||
+            (d.sound && p.leaves.size() >= p.origin.service.leaves)) return VN_BACKPRESSURE;
+        placed.id = p.nextInstance++;
+        if (!k) {
+            root = placed.id;
+            if (!placed.attempt.op.sequence) placed.attempt = NewAttempt(p, read, root);
+        }
+        if (d.ref.kind == Kind::Segment || (d.isolated && !placed.segment)) placed.segment = placed.id;
+        if (k) previous[d.parent] = k;
+        if (d.join) {
+            const auto old = d.prior == SIZE_MAX ? 0 : positions[d.prior].id;
+            const auto rc = PlaceJoin(read, p, *d.join, parent.id, old, placed.id,
+                                      d.edge.childOrdinal, options, placed);
+            if (rc != VN_OK) return rc;
+        }
+        for (auto g : d.gains) {
+            if (!Translate(options.anchor, g)) return VN_INVALID_ARG;
+            g.owner = {p.origin.identity.root, parent.id, placed.id};
+            placed.gains.push_back(g);
+        }
+        auto& i = p.instances.emplace_back();
+        i.id = placed.id;
+        i.parent = parent.id;
+        i.segment = placed.segment;
+        i.ref = d.ref;
+        i.node = d.node;
+        i.attempt = placed.attempt;
+        i.window = placed.window;
+        i.entry = entry.frame;
+        i.exit = exit;
+        i.end = d.end;
+        i.hardEnd = placed.hardEnd;
+        i.selected = d.selected;
+        i.role = d.role;
+        i.row = d.row;
+        i.childOrdinal = d.edge.childOrdinal;
+        i.repeat = d.repeat;
+        i.iteration = d.iteration;
+        c.anchors.push_back({i.id, entry, d.edge, i.window.last, d.sound});
+        p.events.push_back({EventKind::Start, i.attempt, i.id, 0, i.window.first});
+        if (i.window.last != forever)
+            p.events.push_back({i.window.last == i.hardEnd ? EventKind::HardStop : EventKind::End,
+                                i.attempt, i.id, 0, i.window.last});
+        if (k && d.proposal) {
+            const auto rc = AddTicket(read, history, d, placed, nodes[d.parent].node, p);
+            if (rc != VN_OK) return rc;
+        }
+        if (d.sound && i.window.first < i.window.last) {
+            const auto rc = PlaceLeaf(d, placed, i, p, c);
+            if (rc != VN_OK) return rc;
+        }
+    }
+    for (std::size_t k = 0; k < nodes.size(); ++k) {
+        const auto& d = nodes[k];
+        auto& placed = positions[k];
+        if (!placed.id) continue;
+        if (d.pending && previous[k] != SIZE_MAX) {
+            const auto last = previous[k];
+            Instant next;
+            if (!Add(options.anchor, nodes[last].exit, next)) return VN_INVALID_ARG;
+            c.queues.push_back({placed.id, positions[last].id, next, *d.pending});
+        }
+        if (d.leave) {
+            const auto status = PlaceJoin(read, p, *d.leave, positions[d.parent].id,
+                                          placed.id, 0, absent, options, placed);
+            if (status != VN_OK) return status;
+        }
+    }
+    return VN_OK;
+}
+
+VnResult Finalize(TreePlan& p, Service service, std::shared_ptr<Continuation> c) {
+    p.origin.service = service;
+    p.continuation = std::move(c);
+    std::stable_sort(p.events.begin(), p.events.end(), [](const auto& a, const auto& b) {
+        if (a.frame != b.frame) return a.frame < b.frame;
+        return a.kind < b.kind;
+    });
+    std::sort(p.selections.begin(), p.selections.end(), Earlier);
+    p.nextBoundary = forever;
+    for (const auto& event : p.events) if (event.frame > service.through) {
+        p.nextBoundary = event.frame;
+        break;
+    }
+    return VN_OK;
+}
+
+VnResult CompleteLocate(const ReadContext& read, const SelectionHistory& history, Layout& layout, TreePlan& p) {
+    const auto& request = p.origin;
+    auto c = std::make_shared<Continuation>();
+    const auto status = LayoutTree(read, request.identity, history, layout, request.service.work);
+    if (status == VN_BACKPRESSURE && !layout.stack.empty() && request.service.work != forever) {
+        c->unfinished = std::make_shared<Layout>(std::move(layout));
+        p.moreWork = true;
+        p.continuation = std::move(c);
+        p.nextBoundary = request.service.now;
+        return VN_OK;
+    }
+    if (status != VN_OK) return status;
+    const auto position = request.mode == StartMode::Direct ? std::min<I64>(0, layout.nodes.front().start.frame)
+                        : request.mode == StartMode::Position ? request.position : 0;
+    MountOptions options;
+    options.window = {request.service.now, request.hardEnd};
+    if (!Subtract({Limit(request.service.now)}, {position}, options.anchor)) return VN_INVALID_ARG;
+    InstanceId root;
+    if (const auto rc = Mount(read, history, layout, options, p, *c, root); rc != VN_OK) return rc;
+    return Finalize(p, request.service, std::move(c));
+}
+
+} // namespace harken::music::detail
+
+namespace harken::music {
+
+VnResult LocateAt(const ReadContext& read, const Locate& request, const SelectionHistory& history,
+                  TreePlan& out) noexcept try {
+    using namespace detail;
+    if (!read.mixRate || !Valid(request.service) || request.hardEnd < request.service.now ||
+        !request.identity.transport || request.root.stableId == Id{}) return VN_INVALID_ARG;
+    TreePlan candidate;
+    candidate.origin = request;
+    Layout layout;
+    layout.now = request.service.now;
+    layout.seeking = request.mode == StartMode::Position;
+    layout.first = layout.seeking ? request.position : request.mode == StartMode::Fixed ? 0 : INT64_MIN;
+    const auto start = layout.seeking ? request.position : 0;
+    if (!Translate({start}, Limit(request.service.through - request.service.now), layout.through))
+        return VN_INVALID_ARG;
+    auto& root = layout.nodes.emplace_back();
+    root.ref = request.root;
+    root.fixed = request.mode == StartMode::Fixed;
+    root.enterRule = !layout.seeking;
+    if (request.hardEnd != forever && !Translate({start}, Limit(request.hardEnd - request.service.now), root.limit))
+        return VN_INVALID_ARG;
+    layout.stack.emplace_back();
+    const auto rc = CompleteLocate(read, history, layout, candidate);
+    if (rc == VN_OK) out = std::move(candidate);
+    return rc;
+} catch (...) { return VN_OUT_OF_MEMORY; }
+
+} // namespace harken::music

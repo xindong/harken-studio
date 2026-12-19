@@ -1,0 +1,140 @@
+#ifndef HARKEN_MUSIC_PLAN_INTERNAL_H
+#define HARKEN_MUSIC_PLAN_INTERNAL_H
+
+#include "MusicSelection.h"
+#include "harken/core/MusicTime.h"
+
+#include <algorithm>
+#include <optional>
+
+namespace harken::music {
+namespace detail {
+
+using Kind = PlayableKindV1;
+inline constexpr Endpoint none{EndpointKind::None};
+inline Endpoint ChildEnd(U32 ordinal) noexcept { return {EndpointKind::Child, ordinal}; }
+inline U64 Nonnegative(I64 x) noexcept { return x <= 0 ? 0 : static_cast<U64>(x); }
+inline I64 Limit(U64 x) noexcept { return x > INT64_MAX ? INT64_MAX : static_cast<I64>(x); }
+inline bool Valid(Service service) noexcept {
+    return service.now <= service.through && service.through <= INT64_MAX;
+}
+inline const Container* Config(const ResolvedNode& node) noexcept {
+    return node && node.handle->self.kind == Kind::Container &&
+        node.handle->detail < node.program->containers.size() ? &node.program->containers[node.handle->detail] : nullptr;
+}
+inline bool Live(const Container* c) noexcept {
+    return c && c->response == Response::Live && (c->mode == Mode::Match ||
+        (c->mode == Mode::Blend && c->blendPlay == BlendPlay::ByRegion));
+}
+inline auto Find(auto& plan, InstanceId id) noexcept {
+    return std::find_if(plan.instances.begin(), plan.instances.end(), [id](const auto& i) { return i.id == id; });
+}
+inline bool Under(const TreePlan& p, InstanceId child, InstanceId parent) noexcept {
+    while (child) {
+        if (child == parent) return true;
+        const auto item = Find(p, child);
+        if (item == p.instances.end()) break;
+        child = item->parent;
+    }
+    return false;
+}
+inline Attempt NewAttempt(TreePlan& p, const ReadContext& read, InstanceId owner) noexcept {
+    return {{p.origin.identity.root, owner, p.nextSequence++}, p.origin.identity.transport, 1,
+            read.contentRevision, read.ruleRevision};
+}
+
+struct Cursor {
+    U64 loop = 0, repeat = 0;
+    U32 index = 0, row = absent;
+    bool occupied = false, terminal = false;
+    Count loops{};
+    SelectionState lottery{};
+    std::vector<U32> excluded;
+};
+struct ResumePoint {
+    InstanceId owner = 0, previous = 0;
+    Instant next{};
+    Cursor cursor;
+};
+struct Anchor {
+    InstanceId id = 0;
+    Instant entry{};
+    MusicPathStep edge{};
+    U64 naturalEnd = forever;
+    std::optional<SoundFacts> source;
+};
+struct Transition {
+    RuleHandle rule{};
+    I64 motive = 0, sync = 0, lock = 0, end = INT64_MAX;
+    std::optional<GainWindow> in, out;
+    Reason timing = Reason::None;
+};
+struct Draft {
+    PlayableRefV1 ref{};
+    ResolvedNode node{};
+    MusicPathStep edge{};
+    std::size_t parent = SIZE_MAX, prior = SIZE_MAX;
+    Instant entry{}, start{}, exit{}, tail{};
+    I64 floor = INT64_MIN, limit = INT64_MAX;
+    EndKind end = EndKind::Empty;
+    Endpoint selected = none;
+    Role role = Role::Paragraph;
+    const Segment* segment = nullptr;
+    const SegmentContext* isolated = nullptr;
+    std::optional<SoundFacts> sound;
+    std::optional<SelectionState> proposal;
+    std::optional<Transition> join, leave;
+    std::optional<Cursor> pending;
+    std::vector<GainWindow> gains;
+    U64 iteration = 0, repeat = 0;
+    U32 row = absent;
+    bool omitted = false, fixed = false, enterRule = false;
+};
+struct Work {
+    std::size_t index = 0, child = SIZE_MAX, previous = SIZE_MAX;
+    U32 position = 0;
+    bool initialized = false;
+    std::optional<Cursor> queue;
+    std::vector<ContinuousGridWeight> members;
+    std::vector<U32> order;
+    Instant next{};
+};
+struct Layout {
+    std::vector<Draft> nodes;
+    std::vector<Work> stack;
+    std::vector<MusicPathStep> path;
+    std::size_t prefix = 0;
+    I64 first = 0, through = 0;
+    U64 now = 0;
+    bool seeking = false;
+};
+struct MountOptions {
+    InstanceId parent = 0, segment = 0;
+    Instant anchor{};
+    MixWindow window{};
+    Attempt attempt{};
+    std::vector<GainWindow> gains;
+    InstanceId previous = 0;
+    InstanceId replaceOwner = 0;
+};
+
+const Anchor* GetAnchor(const Continuation&, InstanceId) noexcept;
+std::vector<MusicPathStep> Path(const TreePlan&, const Continuation&, InstanceId);
+VnResult MakeFade(const Fade&, const RuleHandle&, U32 rate, I64 sync, I64 firstAllowed,
+                  bool input, bool elastic, std::optional<GainWindow>& out);
+VnResult LayoutTree(const ReadContext&, const Identity&, const SelectionHistory&, Layout&, U64 work);
+VnResult Mount(const ReadContext&, const SelectionHistory&, const Layout&, const MountOptions&,
+               TreePlan&, Continuation&, InstanceId& out);
+VnResult Finalize(TreePlan&, Service, std::shared_ptr<Continuation>);
+VnResult Grow(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service);
+} // namespace detail
+
+struct Continuation {
+    std::vector<detail::Anchor> anchors;
+    std::vector<detail::ResumePoint> queues;
+    std::shared_ptr<const detail::Layout> unfinished;
+    U64 pausedAt = 0;
+};
+
+} // namespace harken::music
+#endif

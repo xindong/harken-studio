@@ -133,6 +133,8 @@ struct PlannedLeaf {
     Need need{};
     std::vector<MusicPathStep> path;
     std::vector<GainWindow> gains;
+    // The media lease covers the uncut window so withdrawal can restore it.
+    U64 originalLast = forever;
 };
 enum class EndKind : U32 { Empty, Finite, Continuous, Unknown };
 struct Instance {
@@ -211,6 +213,7 @@ void AbandonSelections(const Attempt&, SelectionHistory&) noexcept;
 void ResetSelection(const SelectionKey&, SelectionHistory&) noexcept;
 VnResult ApplyReceipt(TreePlan&, const Receipt&, SelectionHistory&) noexcept;
 float EvaluateGain(const GainWindow&, U64 frame) noexcept;
+float GainPhase(const GainWindow&, U64 frame) noexcept;
 float EvaluateGain(const PlannedLeaf&, U64 frame) noexcept;
 
 } // namespace harken::music
