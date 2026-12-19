@@ -427,7 +427,7 @@ void ReportCanonicalMediaConflict(Engine& engine, const PackCanonicalImage& cand
     if (candidate.hasPartition) {
         CurrentWorldBodyImage body;
         if (body.DecodeWithBudget(candidate.partitionBody.data(), candidate.partitionBody.size(),
-                candidate.partitionHeader.bodyVintage, CurrentWorldDecodeMode::StrictArtifact, candidate.staging.Budget()) ==
+                candidate.partitionHeader.bodyVintage, CurrentWorldDecodeMode::StrictPackPartition, candidate.staging.Budget()) ==
                 CurrentWorldBodyDecodeResult::Ok && body.ProductionView() != nullptr)
             candidateProject = body.ProductionView()->identity.projectId;
     }
@@ -977,7 +977,7 @@ VnResult ValidateCanonicalPackSetVoiceRecipes(
             const auto decoded = body.DecodeWithBudget(
                 image.partitionBody.data(), image.partitionBody.size(),
                 image.partitionHeader.bodyVintage,
-                CurrentWorldDecodeMode::StrictArtifact, image.staging.Budget());
+                CurrentWorldDecodeMode::StrictPackPartition, image.staging.Budget());
             if (decoded != CurrentWorldBodyDecodeResult::Ok || body.ProductionView() == nullptr)
                 return decoded == CurrentWorldBodyDecodeResult::Capacity
                     ? VN_PACK_RESIDENT_CAPACITY : VN_BAD_PACK;
@@ -1133,12 +1133,12 @@ bool CanonicalBusTableScope(std::uint32_t scopeKind) {
            scopeKind == VN_TARGET_SCOPE_BUS_EFFECT_PARAM;
 }
 
-VnResult ScreenCanonicalBindingScope(std::uint32_t packKind, std::uint32_t scopeKind,
+VnResult ScreenCanonicalBindingScope(const PackCanonicalImage& image, std::uint32_t scopeKind,
                                      bool attachment) {
     if (attachment && scopeKind == VN_TARGET_SCOPE_VOICE_EFFECT_PARAM) {
         return VN_BAD_PACK;
     }
-    if (packKind == HK_PACK_KIND_INIT && CanonicalVoiceScope(scopeKind)) {
+    if (CanonicalVoiceScope(scopeKind) && !image.AllowsVoiceBinding(scopeKind)) {
         return VN_BAD_PACK;
     }
     if (!CanonicalVoiceScope(scopeKind) && !CanonicalBusTableScope(scopeKind)) {
@@ -1434,7 +1434,7 @@ VnResult PrepareCanonicalBindingDiff(
     for (std::size_t i = 0; i < nextImage->bindingDefinitions.size(); ++i) {
         const auto& definition = nextImage->bindingDefinitions[i];
         const VnResult scoped =
-            ScreenCanonicalBindingScope(nextImage->packKind,
+            ScreenCanonicalBindingScope(*nextImage,
                                         definition.desc.targetScopeKind, false);
         if (scoped != VN_OK) {
             return scoped;
@@ -1508,7 +1508,7 @@ VnResult PrepareCanonicalBindingDiff(
     }
     for (const auto& attachment : nextImage->bindingAttachments) {
         const VnResult scoped =
-            ScreenCanonicalBindingScope(nextImage->packKind, attachment.scopeKind,
+            ScreenCanonicalBindingScope(*nextImage, attachment.scopeKind,
                                         true);
         if (scoped != VN_OK) {
             return scoped;

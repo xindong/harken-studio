@@ -1256,7 +1256,7 @@ bool ValidateSignalTables(const ContainerWorldInstallViewV1& world,
                           ValidationScope scope) noexcept {
     if (!PointerMatches(world.signalRelationCount, world.signalRelations) ||
         !PointerMatches(world.signalReceiverCount, world.signalReceivers)) return false;
-    if (world.sourceBodyVintage != kCurrentWorldBodyVintageV20)
+    if (!UsesWorldFingerprintV7(world.sourceBodyVintage))
         return world.signalRelationCount == 0 && world.signalReceiverCount == 0;
     for (std::uint32_t i = 0; i < world.signalReceiverCount; ++i) {
         const auto& row = world.signalReceivers[i];
@@ -1927,7 +1927,7 @@ PlayablePropertyPayloadViewV1 MakeStructuralAncestorPayloadV1(
 
 static bool ValidateCurrentWorldSectionGroupsCore(
     const ContainerWorldInstallViewV1& world, const detail::PackDecodeBudget& budget) {
-    if (!IsReadableCurrentWorldBodyVintage(world.sourceBodyVintage) ||
+    if (!IsReadablePackBodyVintage(world.sourceBodyVintage) ||
         !PointerMatches(world.playablePropertyCount, world.playableProperties) ||
         !PointerMatches(world.playableOccurrenceCount, world.playableOccurrences) ||
         world.playablePropertyCount > kHardPlayablePropertyProgramCapacity ||
@@ -2966,10 +2966,10 @@ std::uint64_t ComputeCurrentWorldFingerprintV5(
         !PointerMatches(world.actionCount, world.actions)) {
         return 0;
     }
-    VisitCurrentWorldV3Prefix(prefix, hash);
+    VisitCurrentWorldV3Prefix(prefix, hash, world.sourceBodyVintage);
     hash.U32(world.actionCount);
     WorldCapacitySummaryV1 capacity = world.capacity;
-    VisitWorldCapacitySummaryV1(capacity, hash);
+    VisitWorldCapacitySummaryV1(capacity, hash, world.sourceBodyVintage);
     for (std::uint32_t i = 0; i < world.variableCount; ++i) {
         const auto& row = world.variables[i];
         hash.ObjectId(row.variableId);
@@ -3070,6 +3070,16 @@ std::uint64_t ComputeCurrentWorldFingerprintV7(
     return hash.Finish();
 }
 
+template <class WorldView>
+bool VariableCapacityExceeded(const WorldView& world) noexcept {
+    if constexpr (std::is_same_v<WorldView, ContainerWorldInstallViewV1>) {
+        if (world.sourceBodyVintage == kCurrentWorldBodyVintageV21)
+            return world.variableCount > kHardVariableDefinitionCapacity;
+    }
+    return world.variableCount > world.capacity.maxVariableDefinitions ||
+           world.capacity.maxVariableDefinitions > kHardVariableDefinitionCapacity;
+}
+
 // These checks apply to the unique object set even when each owner has a
 // different media version. All row shapes and references are checked by callers.
 template <class WorldView>
@@ -3121,7 +3131,7 @@ WorldInstallStatus ValidateWorldAggregate(const WorldView& world, bool typedTran
     if (partition)
         for (std::uint32_t i = 0; i < world.actionCount; ++i) steps += world.actions[i].stepCount;
     const auto& c = world.capacity;
-    if (world.variableCount > c.maxVariableDefinitions || world.playablePropertyCount > c.maxPlayablePropertyPrograms ||
+    if (VariableCapacityExceeded(world) || world.playablePropertyCount > c.maxPlayablePropertyPrograms ||
         world.playableOccurrenceCount > c.maxPlayableOccurrencePropertyRows || world.trackScheduleCount > c.maxTrackSchedulePrograms ||
         world.segmentScheduleCount > c.maxSegmentSchedulePrograms || world.containerCount > c.maxContainerPrograms ||
         (partition && world.actionCount > c.maxActionDefinitions) || sends > c.maxPlayablePropertySendsTotal ||
@@ -3152,7 +3162,7 @@ WorldInstallStatus ValidateCurrentWorldImpl(
     const bool replayVintageFour = replayVintage == 4;
     const bool historicalVintageSixOrSeven =
         replayVintage == 6 || replayVintage == 7;
-    const bool currentShippingVintage = IsReadableCurrentWorldBodyVintage(replayVintage);
+    const bool currentShippingVintage = IsReadablePackBodyVintage(replayVintage);
     const bool entryScheduling = replayVintage == kCurrentWorldBodyVintageV19;
     const auto timingVintage = entryScheduling ? kCurrentWorldBodyVintageV19
                                                : kCurrentWorldBodyVintageV18;
@@ -3189,7 +3199,7 @@ WorldInstallStatus ValidateCurrentWorldImpl(
         world.capacity.maxTrackSegmentScheduleDepth > 64) {
         return WorldInstallStatus::InvalidWorld;
     }
-    if (world.variableCount > world.capacity.maxVariableDefinitions ||
+    if (VariableCapacityExceeded(world) ||
         world.playablePropertyCount >
             world.capacity.maxPlayablePropertyPrograms ||
         world.playableOccurrenceCount >
@@ -3198,7 +3208,6 @@ WorldInstallStatus ValidateCurrentWorldImpl(
         world.segmentScheduleCount > world.capacity.maxSegmentSchedulePrograms ||
         world.containerCount > world.capacity.maxContainerPrograms ||
         (composite == nullptr && world.actionCount > world.capacity.maxActionDefinitions) ||
-        world.capacity.maxVariableDefinitions > kHardVariableDefinitionCapacity ||
         world.capacity.maxContainerPrograms > kHardContainerProgramCapacity ||
         world.capacity.maxPlayablePropertyPrograms >
             kHardPlayablePropertyProgramCapacity ||
@@ -4493,7 +4502,7 @@ WorldInstallStatus ValidateCurrentWorldImpl(
     std::uint64_t expectedFingerprint = 0;
     if constexpr (std::is_same_v<WorldView, ContainerWorldInstallViewV1>) {
         if (!ValidateSignalTables(world, scope)) return WorldInstallStatus::InvalidWorld;
-        expectedFingerprint = world.sourceBodyVintage == kCurrentWorldBodyVintageV20
+        expectedFingerprint = UsesWorldFingerprintV7(world.sourceBodyVintage)
             ? ComputeCurrentWorldFingerprintV7(world)
             : entryScheduling ? ComputeCurrentWorldFingerprintV6(world)
                               : ComputeCurrentWorldFingerprintV5(world);
@@ -4613,14 +4622,14 @@ WorldInstallStatus detail::ValidateCurrentWorldCompositeV1(
     const ContainerWorldInstallViewV1& world,
     const CompositeWorldVintagesV1& vintages, const PackDecodeBudget& budget) noexcept {
     try {
-        if (!IsReadableCurrentWorldBodyVintage(world.sourceBodyVintage) ||
+        if (!IsReadablePackBodyVintage(world.sourceBodyVintage) ||
             vintages.segments.size() != world.segmentScheduleCount ||
             vintages.actions.size() != world.actionCount)
             return WorldInstallStatus::InvalidFormat;
         for (const auto vintage : vintages.segments)
-            if (!IsReadableCurrentWorldBodyVintage(vintage)) return WorldInstallStatus::InvalidFormat;
+            if (!IsReadablePackBodyVintage(vintage)) return WorldInstallStatus::InvalidFormat;
         for (const auto vintage : vintages.actions)
-            if (!IsReadableCurrentWorldBodyVintage(vintage)) return WorldInstallStatus::InvalidFormat;
+            if (!IsReadablePackBodyVintage(vintage)) return WorldInstallStatus::InvalidFormat;
         if (!ValidateCurrentWorldSectionGroupsCore(world, budget))
             return WorldInstallStatus::InvalidWorld;
         return ValidateCurrentWorldImpl(
@@ -4638,7 +4647,7 @@ WorldInstallStatus detail::ValidateCurrentWorldPartitionLocalV1(
 WorldInstallStatus detail::ValidateCurrentWorldPartitionLocalWithBudget(
     const ContainerWorldInstallViewV1& world, const PackDecodeBudget& budget) noexcept {
     try {
-        if (!IsReadableCurrentWorldBodyVintage(world.sourceBodyVintage))
+        if (!IsReadablePackBodyVintage(world.sourceBodyVintage))
             return WorldInstallStatus::InvalidFormat;
         if (!ValidateCurrentWorldSectionGroupsCore(world, budget))
             return WorldInstallStatus::InvalidWorld;

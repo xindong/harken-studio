@@ -30052,7 +30052,7 @@ TEST(PackComposition, MixedMusicAndLegacyContractsKeepOwnerFingerprintsAndRollba
     const auto candidate = [&](ContainerWorldInstallViewV1 world, std::uint64_t id) {
         world.identity.capabilityMask = detail::ComputeCurrentWorldLocalCapabilityMaskV1(world);
         world.identity.runtimeSemanticFingerprint = world.sourceBodyVintage == 19
-            ? ComputeCurrentWorldFingerprintV6(world) : world.sourceBodyVintage == 20
+            ? ComputeCurrentWorldFingerprintV6(world) : UsesWorldFingerprintV7(world.sourceBodyVintage)
             ? ComputeCurrentWorldFingerprintV7(world) : ComputeCurrentWorldFingerprintV5(world);
         PackComposition::CandidateOwner result;
         EXPECT_EQ(VN_OK, preparer.PrepareCandidate(id == 33 ? legacyImage : musicImage, id << 32, &result));
@@ -30061,6 +30061,7 @@ TEST(PackComposition, MixedMusicAndLegacyContractsKeepOwnerFingerprintsAndRollba
         result.hasPartition = true;
         result.partitionBodyVintage = world.sourceBodyVintage;
         EXPECT_TRUE(world.sourceBodyVintage == 19 ? EncodeCurrentWorldBodyV19(world, result.partitionBody)
+            : world.sourceBodyVintage == 21 ? EncodeCurrentWorldBodyV21(world, result.partitionBody)
             : world.sourceBodyVintage == 20 ? EncodeCurrentWorldBodyV20(world, result.partitionBody)
             : EncodeCurrentWorldShippingBody(world, result.partitionBody));
         return result;
@@ -30184,6 +30185,15 @@ TEST(PackComposition, MixedMusicAndLegacyContractsKeepOwnerFingerprintsAndRollba
         postWorld.actionCount = legacyActions.size();
         ASSERT_EQ(VN_OK, composition.PrepareCommit({candidate(entryWorld, 22), candidate(postWorld, 33)},
             nullptr, 0, 16, 0, &prepared));
+        if (vintage == 20) {
+            // Both the local reader and the combined Action graph must retain NextBeat on V21.
+            auto current = postWorld;
+            current.sourceBodyVintage = kCurrentWorldBodyVintageV21;
+            PackComposition v21;
+            ASSERT_EQ(VN_OK, v21.Commit({candidate(current, 33)}, nullptr, 0, 16, 0));
+            EXPECT_FALSE(ActionQuantizeTimingReadableV1(ActionOpcodeV1::Play,
+                ActionQuantizeTimingV1::EntryMarker, current.sourceBodyVintage));
+        }
         auto wrongEntry = entryWorld;
         wrongEntry.sourceBodyVintage = vintage;
         auto musicAsLegacy = music.segmentSchedules[0];

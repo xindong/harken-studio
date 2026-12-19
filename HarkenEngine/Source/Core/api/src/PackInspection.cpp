@@ -119,7 +119,7 @@ VnResult ReadEmbeddedMediaFacts(const std::shared_ptr<const StreamByteSource>& s
 VnResult DecodeBody(const PackCanonicalImage& image, CurrentWorldBodyImage& body) {
     if (!image.hasPartition || image.requirement.storageModelVersion != 2) return VN_PACK_INCOMPATIBLE;
     const auto decoded = body.DecodeWithResult(image.partitionBody.data(), image.partitionBody.size(),
-        image.partitionHeader.bodyVintage, CurrentWorldDecodeMode::StrictArtifact);
+        image.partitionHeader.bodyVintage, CurrentWorldDecodeMode::StrictPackPartition);
     if (decoded == CurrentWorldBodyDecodeResult::Capacity) return VN_PACK_RESIDENT_CAPACITY;
     return decoded == CurrentWorldBodyDecodeResult::Ok && body.ProductionView() != nullptr
         ? VN_OK : VN_BAD_PACK;
