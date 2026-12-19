@@ -39,7 +39,7 @@ template<class T> struct Usage {
     }
     bool Mark(Range slice, bool shared = false) noexcept {
         if (!slice.Fits(rows.size())) return false;
-        for (U32 i = 0; i < slice.count; ++i) {
+        for (std::size_t i = 0; i < slice.count; ++i) {
             auto& flag = used[slice.first + i];
             if (!shared && flag) return false;
             flag = 1;
@@ -161,6 +161,8 @@ bool ValidateRows(const ContainerWorldInstallViewV1& world, const MusicProgramVi
                   const detail::PackDecodeBudget& budget) {
     if (world.trackScheduleCount || world.segmentScheduleCount || world.containerCount ||
         world.transitionCount || v.nodes.size() > kHardPlayablePropertyProgramCapacity ||
+        world.playablePropertyCount > kHardPlayablePropertyProgramCapacity ||
+        world.playableOccurrenceCount > kHardPlayableOccurrencePropertyCapacity ||
         (world.playablePropertyCount && !world.playableProperties) ||
         (world.playableOccurrenceCount && !world.playableOccurrences)) return false;
     detail::PackDecodeCharge charge(budget);

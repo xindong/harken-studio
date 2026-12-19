@@ -30,10 +30,10 @@ struct MusicProgramStorage {
 
 U64 RequiredFeatures(const MusicProgramView&) noexcept;
 WorldInstallStatus ValidateMusicLocal(const ContainerWorldInstallViewV1&,
-    const detail::PackDecodeBudget& = {}) noexcept;
+    const ::harken::detail::PackDecodeBudget& = {}) noexcept;
 bool AppendMusicBody(const MusicProgramView&, std::vector<std::uint8_t>& out);
 bool DecodeMusicBody(RowsView<std::uint8_t> bytes, MusicProgramStorage& storage,
-    detail::PackDecodeCharge& staging, std::size_t& consumed);
+    ::harken::detail::PackDecodeCharge& staging, std::size_t& consumed);
 
 } // namespace harken::music
 

@@ -448,6 +448,14 @@ TEST(MusicPack, MusicPayloadDoesNotLeakIntoLegacyBodiesOrReplay) {
     std::vector<std::uint8_t> roundtrip;
     ASSERT_TRUE(EncodeCurrentWorldBodyV22(*world, roundtrip));
     EXPECT_EQ(bytes, roundtrip);
+    // Reject impossible counts before staging or walking either native table.
+    auto oversized = *world;
+    oversized.playablePropertyCount = kHardPlayablePropertyProgramCapacity + 1;
+    const auto tiny = detail::MakePackDecodeBudget(1);
+    EXPECT_EQ(WorldInstallStatus::InvalidWorld, m::ValidateMusicLocal(oversized, tiny));
+    oversized = *world;
+    oversized.playableOccurrenceCount = kHardPlayableOccurrencePropertyCapacity + 1;
+    EXPECT_EQ(WorldInstallStatus::InvalidWorld, m::ValidateMusicLocal(oversized, tiny));
     ContainerWorldInstallViewV1 legacy;
     legacy.musicProgram = world->musicProgram;
     EXPECT_FALSE(EncodeCurrentWorldShippingBody(legacy, roundtrip));
