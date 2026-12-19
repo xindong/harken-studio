@@ -719,10 +719,16 @@ void ReportWait(harken::Engine& engine, Tree& tree, const Proposal& proposed, co
     }
 }
 
-VnResult ProveMedia(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 now,
-    U64 earliest, bool& waiting, bool* reapplyWrite = nullptr,
-    Listeners* blocked = nullptr) {
+bool NoStreamSlot(const harken::Engine& engine, const harken::EngineMusicPrebuffer& item) noexcept {
+    return item.proof.state == mu::MusicMediaState::Capacity && item.reservation && item.reservation->Lease() &&
+        engine.streams.FreeSlotCount() <= item.reservation->Request().pendingSlotReservations;
+}
+
+VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 now,
+    U64 earliest, bool& waiting, bool* reapplyWrite, Listeners* blocked) {
     waiting = false;
+    U64 newVoices = 0;
+    std::optional<U64> available;
     for (const auto& leaf : proposed.plan.leaves) {
         const auto& need = leaf.need;
         if (CurrentLeaf(tree, need) || !MusicLeafIncluded(proposed.plan, leaf, proposed.through) ||
@@ -734,6 +740,16 @@ VnResult ProveMedia(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 
         }
         if (need.required.last <= now && std::none_of(proposed.media.begin(), proposed.media.end(),
             [&](const auto& item) { return SameLeaf(item.need, need); })) continue;
+        // A source remains live until its target has actually started.
+        // Reject this listener before adopting a cut without the necessary voice slots.
+        if (tree.activated && need.required.last > now) {
+            if (!available) available = engine.voices.AvailableSlotCount();
+            if (++newVoices > *available) {
+                mu::MediaDeadline scope;
+                if (mu::CheckMediaDeadline(proposed.plan, need.attempt, scope, need.leaf.id) == VN_OK &&
+                    scope.liveTarget) return RejectMedia(engine, tree, proposed, need, scope, now, VN_NO_VOICE);
+            }
+        }
         auto request = MediaRequest(engine, tree, need);
         if (!need.source.residentExactMedia) {
             const auto bound = mu::BoundMusicMediaWindow(request, need.source.pcmFrameCount,
@@ -742,6 +758,7 @@ VnResult ProveMedia(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 
         }
         auto item = std::find_if(proposed.media.begin(), proposed.media.end(),
             [&](const auto& existing) { return SameMedia(existing.need, need); });
+        const auto slot = static_cast<std::size_t>(item - proposed.media.begin());
         VnResult status = VN_OK;
         if (item != proposed.media.end()) {
             if (need.source.residentExactMedia) {
@@ -771,8 +788,12 @@ VnResult ProveMedia(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 
         if (tree.activated && (status != VN_OK || earliest > need.required.first)) {
             mu::MediaDeadline deadline;
             const auto checked = mu::CheckMediaDeadline(proposed.plan, need.attempt, deadline, need.leaf.id);
-            if (blocked && status == VN_BACKPRESSURE) Remember(*blocked, deadline.owner);
             if (checked == VN_OK) {
+                if (deadline.liveTarget && status == VN_BACKPRESSURE) {
+                    const auto& entry = proposed.media[slot];
+                    if (NoStreamSlot(engine, entry))
+                        return RejectMedia(engine, tree, proposed, need, deadline, now, VN_NO_STREAM);
+                }
                 if (status != VN_OK && status != VN_BACKPRESSURE)
                     return RejectMedia(engine, tree, proposed, need, deadline, now, status);
                 if (earliest > deadline.sourceLimit)
@@ -786,6 +807,7 @@ VnResult ProveMedia(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 
                         }))) *reapplyWrite = true;
                 proposed.deferred |= earliest > deadline.firstRequired;
             }
+            if (blocked && status == VN_BACKPRESSURE) Remember(*blocked, deadline.owner);
         }
         if (status == VN_BACKPRESSURE) {
             ReportWait(engine, tree, proposed, need, now);
@@ -796,6 +818,32 @@ VnResult ProveMedia(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 
         if (status != VN_OK) return status;
     }
     return VN_OK;
+}
+
+VnResult ProveMedia(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 now,
+    U64 earliest, bool& waiting, bool* reapplyWrite = nullptr, Listeners* blocked = nullptr) {
+    for (;;) {
+        const auto status = ProveWindow(engine, tree, proposed, now, earliest, waiting, reapplyWrite, blocked);
+        if (status != VN_OK || !proposed.rejected || !proposed.rejectedOwner) return status;
+        // A beat or measure may already be scheduled when its physical
+        // window first enters the horizon. Undo that unstarted transition
+        // using the same restoration path as an explicit reversal.
+        const auto pending = std::find_if(proposed.plan.changes.begin(), proposed.plan.changes.end(),
+            [&](const auto& c) {
+                return c.attempt.op.owner == proposed.rejectedOwner && c.stage == mu::ChangeStage::Prepared &&
+                    HasOperation(tree.plan, c.attempt.op);
+            });
+        if (pending == proposed.plan.changes.end()) return VN_OK;
+        const auto restored = mu::WithdrawUnstarted(proposed.plan, pending->attempt, earliest, proposed.plan);
+        if (restored != VN_OK) return restored;
+        proposed.rejected = false;
+        proposed.rejectedOwner = 0;
+        if (blocked) blocked->clear();
+        std::erase_if(proposed.media, [&](const auto& entry) {
+            return std::none_of(proposed.plan.leaves.begin(), proposed.plan.leaves.end(),
+                [&](const auto& leaf) { return SameMedia(entry.need, leaf.need); });
+        });
+    }
 }
 
 VnResult MoveLateEntry(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 now, U64 earliest) {
@@ -1758,12 +1806,7 @@ VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRo
     // Once the reader is open, waiting on a missing slot can therefore
     // wait on this seek itself. Header and payload I/O remain retryable.
     if (busy) {
-        for (const auto& item : proposed.media) {
-            if (item.proof.state != mu::MusicMediaState::Capacity || !item.reservation ||
-                !item.reservation->Lease()) continue;
-            if (engine.streams.FreeSlotCount() <= item.reservation->Request().pendingSlotReservations)
-                return VN_NO_STREAM;
-        }
+        for (const auto& item : proposed.media) if (NoStreamSlot(engine, item)) return VN_NO_STREAM;
     }
     waiting |= busy;
     if (!busy) {

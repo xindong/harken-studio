@@ -684,4 +684,66 @@ TEST(MusicTransitionHost, UnselectedWideBranchDoesNotBlockANarrowChoice) {
         host.Stop();
     }
 }
+
+TEST(MusicTransitionHost, AVoiceLimitRejectsOnlyTheLiveTargetAndPreservesThePlayingSource) {
+    for (const bool beat : {false, true}) for (const bool pair : {false, true}) for (unsigned limit : {1u, 2u, 3u}) {
+        SCOPED_TRACE(beat);
+        SCOPED_TRACE(pair);
+        SCOPED_TRACE(limit);
+        Host host;
+        auto& f = host.pack;
+        ScoreBuilder score(f);
+        const auto a = score.Part(.125f, 0, 2);
+        auto b = score.Sound(2, 0, .25f);
+        if (pair) {
+            auto& m = f.music;
+            const auto stem = [&](Ref sound) {
+                const auto index = static_cast<m::U32>(m.tracks.size());
+                m.tracks.push_back({m::absent, {index, 1}});
+                m.clips.push_back({ObjectId(15810 + index), 3, 5 + index, 0, 0, 0, 0, 3840});
+                return score.Add(Kind::Track, index, {sound});
+            };
+            const auto first = stem(score.Sound(2, .0625f, 0));
+            const auto second = stem(b);
+            m.segments.push_back({{0, 3840, 3840}, {}});
+            b = score.Add(Kind::Segment, 1, {first, second});
+        }
+        const auto cut = beat ? m::ExitAt::NextBeat : m::ExitAt::Immediate;
+        f.rootId = score.Group({a, b}, f.variableId, {{.exitAt = cut}}).stableId;
+        auto config = HostConfig();
+        config.maxVoices = limit;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.Render(24));
+        const auto start = host.pcm.size();
+        ASSERT_FLOAT_EQ(.125f, host.pcm.back());
+        ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Render(114));
+        const bool canPlay = limit >= (pair ? 3u : 2u);
+        if (canPlay) {
+            EXPECT_FLOAT_EQ(pair ? .0625f : 0, host.pcm.back());
+            EXPECT_FLOAT_EQ(.25f, host.right.back());
+        } else {
+            EXPECT_TRUE(std::all_of(host.pcm.begin() + start, host.pcm.end(), [](float value) { return value == .125f; }));
+            EXPECT_TRUE(std::all_of(host.right.begin(), host.right.end(), [](float value) { return value == 0; }));
+        }
+#if HARKEN_ENGINE_DEV
+        unsigned failures = 0;
+        std::uint64_t cursor = 0;
+        for (;;) {
+            VnMusicTransitionV1 e{sizeof(e)};
+            ASSERT_EQ(VN_OK, Vn_MonitorReadMusicTransition(cursor, &e));
+            if (!e.sequence) break;
+            ASSERT_GT(e.sequence, cursor);
+            cursor = e.sequence;
+            if (e.firing != host.firing || e.stage != VN_MUSIC_TRANSITION_FAILED) continue;
+            EXPECT_EQ(VN_NO_VOICE, e.result);
+            ++failures;
+        }
+        EXPECT_EQ(canPlay ? 0u : 1u, failures);
+#endif
+        host.Stop();
+    }
+}
 } // namespace

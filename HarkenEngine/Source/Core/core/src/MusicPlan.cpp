@@ -1229,6 +1229,20 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
 
 } // namespace
 
+VnResult WithdrawUnstarted(const TreePlan& plan, const Attempt& attempt, U64 at, TreePlan& out) noexcept try {
+    if (!plan.continuation || plan.paused || plan.moreWork || at > INT64_MAX) return VN_INVALID_ARG;
+    const auto pending = std::find_if(plan.changes.begin(), plan.changes.end(), [&](const auto& change) {
+        return change.attempt == attempt && !Started(change) && !Cancelled(change);
+    });
+    if (pending == plan.changes.end()) return VN_STALE_HANDLE;
+    TreePlan next = plan;
+    auto c = std::make_shared<Continuation>(*plan.continuation);
+    Cancel(next, *c, *pending, at);
+    const auto status = detail::Finalize(next, plan.origin.service, std::move(c));
+    if (status == VN_OK) out = std::move(next);
+    return status;
+} catch (...) { return VN_OUT_OF_MEMORY; }
+
 bool NeedsUnlockRefresh(const TreePlan& plan, const Event& event) noexcept {
     if (event.kind != EventKind::Sync || plan.paused || plan.moreWork) return false;
     for (const auto& change : plan.changes) {

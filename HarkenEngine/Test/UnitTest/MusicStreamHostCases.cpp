@@ -838,4 +838,37 @@ TEST(MusicStreamHost, FailedSecondSeekRootReleasesTheFirstPrivateRing) {
     host.Stop();
 }
 
+
+TEST(MusicStreamHost, AnOccupiedStreamSlotRejectsTheSwitchWithoutStoppingItsSource) {
+    Host host;
+    auto& f = host.pack;
+    f.MakeTwoSounds(Fixture::Stereo(frames, source, 0), Fixture::Stereo(frames, 0, body), true);
+    f.music.containers.front().rules = {0, 1};
+    f.music.rules.push_back({.stableRuleOrdinal = 1, .exitAt = m::ExitAt::Immediate});
+    ASSERT_TRUE(f.Build());
+    PackBytes init{f.init}, content{f.content};
+    auto config = HostConfig();
+    config.maxStreams = 1;
+    config.prebufferMs = 1;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+    ASSERT_NO_FATAL_FAILURE(host.Render(24, true));
+    ASSERT_FLOAT_EQ(source, host.pcm.back());
+    const auto start = host.pcm.size();
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Render(40, true));
+    EXPECT_TRUE(std::all_of(host.pcm.begin() + start, host.pcm.end(), [](float v) { return v == source; }));
+    EXPECT_TRUE(std::all_of(host.right.begin() + start, host.right.end(), [](float v) { return v == 0; }));
+#if HARKEN_ENGINE_DEV
+    const auto changes = ReadChanges(host, f.rootId);
+    EXPECT_EQ(1, std::count_if(changes.begin(), changes.end(), [](const auto& c) {
+        return c.stage == VN_MUSIC_TRANSITION_FAILED && c.result == VN_NO_STREAM;
+    }));
+    EXPECT_TRUE(std::none_of(changes.begin(), changes.end(), [](const auto& c) {
+        return c.stage == VN_MUSIC_TRANSITION_STARTED;
+    }));
+#endif
+    host.Stop();
+}
 } // namespace

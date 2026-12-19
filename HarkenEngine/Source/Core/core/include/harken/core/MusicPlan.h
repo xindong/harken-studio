@@ -258,6 +258,7 @@ struct TreePlan {
 VnResult LocateAt(const ReadContext&, const Locate&, const SelectionHistory&, TreePlan&) noexcept;
 VnResult Advance(const ReadContext&, const TreePlan&, Service, const SelectionHistory&, TreePlan&) noexcept;
 VnResult Reconcile(const ReadContext&, const TreePlan&, const Motive&, const SelectionHistory&, TreePlan&) noexcept;
+VnResult WithdrawUnstarted(const TreePlan&, const Attempt&, U64 at, TreePlan&) noexcept;
 VnResult ReconcileRevision(const ReadContext&, const TreePlan&, Service, const SelectionHistory&, TreePlan&) noexcept;
 struct MediaDeadline {
     // Logical frames. Decide by the earliest audible action before the
