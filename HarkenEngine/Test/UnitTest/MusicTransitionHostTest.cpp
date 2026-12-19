@@ -1,4 +1,7 @@
 #include "Common/MusicHost.h"
+#if HARKEN_ENGINE_DEV
+#include <harken/HarkenDevelopment.h>
+#endif
 
 namespace {
 using namespace harkentest::musichost;
@@ -88,6 +91,36 @@ TEST(MusicTransitionHost, ImmediateSwitchKeepsTheTargetHeadAndCutsTheSource) {
     EXPECT_NEAR(reference, *it, .00001f);
     EXPECT_NEAR(0.f, host.pcm[cut], .00001f);
     EXPECT_NEAR(0.f, host.pcm.back(), .00001f);
+#if HARKEN_ENGINE_DEV
+    std::uint64_t cursor = 0;
+    bool announced = false, acknowledged = false;
+    for (;;) {
+        VnMusicTransitionV1 row{};
+        row.structSize = sizeof(row);
+        ASSERT_EQ(VN_OK, Vn_MonitorReadMusicTransition(cursor, &row));
+        if (!row.sequence) break;
+        ASSERT_GT(row.sequence, cursor);
+        cursor = row.sequence;
+        ASSERT_EQ(0u, row.droppedBefore);
+        if (row.firing != host.firing || row.targetId != f.secondSoundId) continue;
+        EXPECT_EQ(f.soundId, row.sourceId);
+        EXPECT_EQ(f.rootId, row.ownerId);
+        EXPECT_EQ(1u, row.ruleOrdinal);
+        EXPECT_EQ(VN_MUSIC_EXIT_IMMEDIATE, row.requestedExit);
+        EXPECT_EQ(VN_MUSIC_EXIT_IMMEDIATE, row.actualExit);
+        EXPECT_EQ(at, row.receivedFrame);
+        EXPECT_EQ(cut, row.syncFrame);
+        EXPECT_EQ(cut, row.lockFrame);
+        if (row.stage == VN_MUSIC_TRANSITION_PREPARED) announced = true;
+        if (row.stage == VN_MUSIC_TRANSITION_SYNCED) {
+            EXPECT_EQ(cut, row.actualStartFrame);
+            EXPECT_EQ(cut, row.actualSyncFrame);
+            acknowledged = true;
+        }
+    }
+    EXPECT_TRUE(announced);
+    EXPECT_TRUE(acknowledged);
+#endif
     host.Stop();
 }
 
@@ -107,5 +140,137 @@ TEST(MusicTransitionHost, ConsecutiveFixedPlaysUseTheirOwnActionVariablePrefixes
     EXPECT_GT(host.pcm.back(), .001f);
     EXPECT_NEAR(host.right.back(), host.pcm.back(), .00001f);
     host.Stop();
+}
+
+VnResult Control(Host& host, VnMusicActionCommand command, VnMusicActionStatusV1& status, std::uint64_t at = 0) {
+    VnMusicActionControlV1 request{};
+    request.structSize = sizeof(request);
+    request.firing = host.firing;
+    request.command = command;
+    request.positionFrame = at;
+    status = {};
+    status.structSize = sizeof(status);
+    return Vn_ControlMusicAction(&request, &status);
+}
+
+TEST(MusicTransitionHost, PauseFreezesClipCursorAndRemainingDuration) {
+    Host host;
+    auto& f = host.pack;
+    auto samples = f.Stereo(rate, .25f, 0);
+    std::fill(samples.begin() + 12000, samples.begin() + rate, .125f);
+    f.MakeSegment(std::move(samples));
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NE(nullptr, harken::detail::ActiveEngine());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(20));
+    ASSERT_LT(host.Onset(), host.pcm.size());
+    VnMusicActionStatusV1 status{};
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+    const auto start = host.Onset(), pause = status.effectiveMixFrame;
+    ASSERT_GE(pause, host.pcm.size());
+    ASSERT_NO_FATAL_FAILURE(host.Render(110));
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+    ASSERT_EQ(VN_MUSIC_ACTION_PAUSED, status.state);
+    EXPECT_EQ(pause - start, status.positionFrame);
+    EXPECT_GT(host.pcm[pause - 1], .1f);
+    EXPECT_EQ(host.pcm.size(), host.Onset(pause));
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+    const auto resume = status.effectiveMixFrame;
+    const auto middle = start + resume - pause + 12000;
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(middle + 16000));
+    EXPECT_EQ(resume, host.Onset(pause));
+    EXPECT_NEAR(.25f, host.pcm[middle - 1], .00001f);
+    EXPECT_NEAR(.125f, host.pcm[middle], .00001f);
+    EXPECT_EQ(24000, host.Audible());
+    host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+}
+
+TEST(MusicTransitionHost, SeekIntoClipAndSeekAgainWhileFrozen) {
+    Host host;
+    auto& f = host.pack;
+    auto samples = f.Stereo(rate, .25f, 0);
+    std::fill(samples.begin() + 12000, samples.begin() + rate, .125f);
+    f.MakeSegment(std::move(samples));
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NE(nullptr, harken::detail::ActiveEngine());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(20));
+    ASSERT_LT(host.Onset(), host.pcm.size());
+    VnMusicActionStatusV1 status{};
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_SEEK, status, 16000));
+    auto at = status.effectiveMixFrame;
+    ASSERT_EQ(2u, status.transportGeneration);
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(at + 1500));
+    EXPECT_NEAR(.25f, host.pcm[at - 1], .00001f);
+    EXPECT_NEAR(.125f, host.pcm[at], .00001f);
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+    const auto pause = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(pause + 1200));
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_SEEK, status, 4000));
+    ASSERT_EQ(3u, status.transportGeneration);
+    ASSERT_NO_FATAL_FAILURE(host.Render(50));
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+    EXPECT_EQ(VN_MUSIC_ACTION_PAUSED, status.state);
+    EXPECT_EQ(4000u, status.positionFrame);
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+    at = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(at + 24000));
+    EXPECT_EQ(at, host.Onset(pause));
+    EXPECT_NEAR(.25f, host.pcm[at], .00001f);
+    EXPECT_NEAR(.25f, host.pcm[at + 7999], .00001f);
+    EXPECT_NEAR(.125f, host.pcm[at + 8000], .00001f);
+    EXPECT_EQ(host.pcm.size(), host.Onset(at + 20000));
+    host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+}
+
+TEST(MusicTransitionHost, DeclinedSeekDoesNotCutAnActiveVoice) {
+    Host host;
+    auto& f = host.pack;
+    f.MakeSegment(f.Stereo(rate, .25f, 0));
+    auto config = HostConfig();
+    config.maxVoices = 1;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NE(nullptr, harken::detail::ActiveEngine());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(20));
+    const auto before = host.Onset();
+    ASSERT_LT(before, host.pcm.size());
+    VnMusicActionStatusV1 status{};
+    ASSERT_NE(VN_OK, Control(host, VN_MUSIC_ACTION_SEEK, status, 16000));
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+    EXPECT_EQ(1u, status.transportGeneration);
+    ASSERT_NO_FATAL_FAILURE(host.Render(120));
+    EXPECT_EQ(24000u, host.Audible());
+    EXPECT_NEAR(.25f, host.pcm[before + 23999], .00001f);
+    host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+}
+
+TEST(MusicTransitionHost, OneSeekMovesAllParallelMusicRootsTogether) {
+    Host host;
+    auto& f = host.pack;
+    auto samples = f.Stereo(rate, .125f, 0);
+    std::fill(samples.begin() + 12000, samples.begin() + rate, .0625f);
+    f.MakeSegment(std::move(samples));
+    const auto play = f.Play(f.music.nodes.front().self);
+    f.steps = {play, play};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NE(nullptr, harken::detail::ActiveEngine());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(20));
+    ASSERT_LT(host.Onset(), host.pcm.size());
+    VnMusicActionStatusV1 status{};
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_SEEK, status, 12000));
+    ASSERT_EQ(2u, status.rootCount);
+    const auto at = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(at + 16000));
+    EXPECT_NEAR(.25f, host.pcm[at - 1], .00001f);
+    EXPECT_NEAR(.125f, host.pcm[at], .00001f);
+    EXPECT_NEAR(.125f, host.pcm[at + 11999], .00001f);
+    EXPECT_EQ(host.pcm.size(), host.Onset(at + 12000));
+    host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
 }
 } // namespace

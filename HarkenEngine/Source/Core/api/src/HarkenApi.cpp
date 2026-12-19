@@ -3,6 +3,8 @@
 #include <harken/HarkenDevelopment.h>
 #endif
 
+#include "Engine.h"
+#include "schedule/TimelineWorker.h"
 #include "HarkenApiInternal.h"
 #include "control/HostMonitor.h"
 #include "control/EngineSession.h"
@@ -16,6 +18,7 @@
 #include "control/SpatialControl.h"
 #include "control/Parameters.h"
 #include "action/ActionControl.h"
+#include "container/MusicPlanService.h"
 #include "control/BindingCommands.h"
 
 // Keep optional diagnostics in the same archive member as Vn_Init so that
@@ -541,6 +544,27 @@ VnResult Vn_QueryActionSeek(VnActionSeekTicket ticket,
 VnResult Vn_ReleaseActionSeek(VnActionSeekTicket ticket) {
     return harken::detail::InvokeApi([&]() -> VnResult {
         return harken_api::ActionControl::ReleaseActionSeek(ticket);
+    });
+}
+
+VnResult Vn_ControlMusicAction(const VnMusicActionControlV1* desc,
+                               VnMusicActionStatusV1* outStatus) {
+    return harken::detail::InvokeApi([&]() -> VnResult {
+        if (!desc || !outStatus || desc->structSize != sizeof(*desc) ||
+            outStatus->structSize != sizeof(*outStatus) || !desc->firing ||
+            desc->command > VN_MUSIC_ACTION_SEEK ||
+            (desc->command != VN_MUSIC_ACTION_SEEK && desc->positionFrame) ||
+            desc->positionFrame > INT64_MAX) return VN_INVALID_ARG;
+        *outStatus = {};
+        outStatus->structSize = sizeof(*outStatus);
+        auto* engine = harken::detail::EngineForCurrentOperation();
+        if (!engine || engine->callbackFatalSticky) return VN_NOT_INITIALIZED;
+        if (engine->runtimeRecreateRequired) return VN_DEVICE_ERROR;
+        if (harken::detail::CanonicalSetMutationBlocked()) return VN_IN_USE;
+        const auto result = harken_api::ControlMusicAction(*engine, *desc, *outStatus);
+        if (result == VN_OK && desc->command != VN_MUSIC_ACTION_QUERY)
+            harken::detail::ArmTimelineWorker();
+        return result;
     });
 }
 

@@ -342,6 +342,8 @@ add_executable(harken_runtime_tests
     UnitTest/MusicTransitionHostTest.cpp
     UnitTest/MusicRevisionHostCases.cpp
     UnitTest/MusicQueueHostCases.cpp
+    UnitTest/MusicStemHostCases.cpp
+    UnitTest/MusicNestedHostCases.cpp
     UnitTest/SamePositionResolverTest.cpp
     UnitTest/TimelinePlannerTest.cpp
     UnitTest/TimelineExecutorTest.cpp
@@ -551,6 +553,8 @@ add_executable(harken_release_runtime_tests
     UnitTest/MusicTransitionHostTest.cpp
     UnitTest/MusicRevisionHostCases.cpp
     UnitTest/MusicQueueHostCases.cpp
+    UnitTest/MusicStemHostCases.cpp
+    UnitTest/MusicNestedHostCases.cpp
     UnitTest/NearfieldShelfGoldenTest.cpp
     UnitTest/NotificationQueueTest.cpp
     UnitTest/OccurrencePathBindingTest.cpp

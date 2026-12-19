@@ -1299,6 +1299,26 @@ namespace Harken
             return result;
         }
 
+        [DllImport(LibraryName, EntryPoint = "Vn_ControlMusicAction", CallingConvention = CallingConvention.Cdecl)]
+        private static extern VnResult Vn_ControlMusicActionNative(in VnMusicActionControlV1 desc, ref VnMusicActionStatusV1 outStatus);
+        public static VnResult Vn_ControlMusicAction(in VnMusicActionControlV1 desc, ref VnMusicActionStatusV1 outStatus)
+        {
+            VnResult result = Vn_ControlMusicActionNative(in desc, ref outStatus);
+            RuntimeFaultDiagnostics.ObserveResult(result);
+            return result;
+        }
+
+#if HARKEN_ENGINE_DEV
+        [DllImport(LibraryName, EntryPoint = "Vn_MonitorReadMusicTransition", CallingConvention = CallingConvention.Cdecl)]
+        private static extern VnResult Vn_MonitorReadMusicTransitionNative(ulong afterSequence, ref VnMusicTransitionV1 outRecord);
+        public static VnResult Vn_MonitorReadMusicTransition(ulong afterSequence, ref VnMusicTransitionV1 outRecord)
+        {
+            VnResult result = Vn_MonitorReadMusicTransitionNative(afterSequence, ref outRecord);
+            RuntimeFaultDiagnostics.ObserveResult(result);
+            return result;
+        }
+#endif
+
         [DllImport(LibraryName, EntryPoint = "Vn_VisitResidentPackDirectoryV1", CallingConvention = CallingConvention.Cdecl)]
         private static extern VnResult Vn_VisitResidentPackDirectoryV1Native(in VnResidentPackVisitDescV1 desc);
         public static VnResult Vn_VisitResidentPackDirectoryV1(in VnResidentPackVisitDescV1 desc)

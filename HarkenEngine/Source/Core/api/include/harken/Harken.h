@@ -2665,6 +2665,55 @@ VnResult Vn_QueryActionSeek(VnActionSeekTicket ticket,
                             VnActionSeekInfoV1* outInfo);
 VnResult Vn_ReleaseActionSeek(VnActionSeekTicket ticket);
 
+typedef uint32_t VnMusicActionCommand;
+enum {
+    VN_MUSIC_ACTION_QUERY = 0,
+    VN_MUSIC_ACTION_PAUSE = 1,
+    VN_MUSIC_ACTION_RESUME = 2,
+    VN_MUSIC_ACTION_SEEK = 3,
+};
+
+typedef uint32_t VnMusicActionState;
+enum {
+    VN_MUSIC_ACTION_PLAYING = 0,
+    VN_MUSIC_ACTION_PAUSING = 1,
+    VN_MUSIC_ACTION_PAUSED = 2,
+    VN_MUSIC_ACTION_RESUMING = 3,
+    VN_MUSIC_ACTION_SEEKING = 4,
+    VN_MUSIC_ACTION_FAILED = 5,
+};
+
+/* positionFrame is an absolute output-frame offset from the start of
+ * the musical content. Non-seek commands require zero. */
+typedef struct VnMusicActionControlV1 {
+    uint32_t structSize;
+    VnMusicActionCommand command;
+    VnActionFiringHandle firing;
+    uint64_t positionFrame;
+} VnMusicActionControlV1;
+
+/* The position and generation describe the first authored music root.
+ * A pending control has one effective mix frame across all affected roots. */
+typedef struct VnMusicActionStatusV1 {
+    uint32_t structSize;
+    VnMusicActionState state;
+    VnActionFiringHandle firing;
+    uint64_t transportGeneration;
+    uint64_t positionFrame;
+    uint64_t effectiveMixFrame;
+    uint32_t rootCount;
+    uint32_t mixRate;
+    VnResult result;
+    uint32_t reserved0;
+} VnMusicActionStatusV1;
+
+/* Logic thread. Controls the musical trees belonging to this firing.
+ * Pause freezes all branches, pending transitions and envelopes together.
+ * Seek stages a replacement before cutting the old generation. VN_OK accepts
+ * a control. Query again to observe completion or an asynchronous failure. */
+VnResult Vn_ControlMusicAction(const VnMusicActionControlV1* desc,
+                               VnMusicActionStatusV1* outStatus);
+
 /* Atomically stops all logical voices in the engine. Pending-start and parked
  * voices end immediately, and live voices stop with fadeMs. The command batch is
  * preflighted before any state changes; VN_BACKPRESSURE has zero effects.

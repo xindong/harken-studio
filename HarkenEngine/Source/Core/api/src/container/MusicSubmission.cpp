@@ -1,5 +1,7 @@
 #include "MusicPlanService.h"
 #include "MusicOperation.h"
+#include "MusicJournal.h"
+#include "../playback/ServicePreparation.h"
 #include "../action/ActionAdmissionPlan.h"
 #include "../action/ImmediatePlan.h"
 
@@ -68,7 +70,10 @@ void CollectReceipts(harken::EngineMusicSession& session) {
         for (auto& op : tree->operations) {
             if (!op->published || op->cancelled || op->retired) continue;
             const auto receipt = op->audio.Receipt();
-            if (receipt.faultFrame != mu::forever) tree->failed = true;
+            if (receipt.faultFrame != mu::forever && !tree->failed) {
+                tree->failed = true;
+                music_log::End(session, *tree, receipt.faultFrame, music_log::Cause::MediaFailure, VN_DEVICE_ERROR);
+            }
             for (std::size_t j = 0; j < op->events.size(); ++j) {
                 if (op->acknowledged[j]) continue;
                 const auto at = AppliedFrame(*op, op->events[j], receipt);
@@ -95,6 +100,7 @@ void CollectReceipts(harken::EngineMusicSession& session) {
                 std::any_of(e.tree->plan.events.begin(), e.tree->plan.events.end(), matches))
                 e.tree->failed = true;
         }
+        if (result == VN_OK) music_log::Applied(session, *e.tree, event, e.mixFrame);
         e.operation->acknowledged[e.index] = true;
     }
 }
@@ -149,6 +155,8 @@ void RetireFinished(harken::Engine& engine) {
 
 } // namespace
 
+void ActivateMusicTree(harken::EngineMusicTree& tree) noexcept { Activated(tree); }
+
 VnResult ReserveInitialMusicAudio(ImmediateActionPlan& plan) noexcept try {
     if (!plan.engine || !plan.engine->musicSession) return VN_OK;
     for (std::uint32_t index = 0; index < plan.preparedPlayCount; ++index) {
@@ -158,6 +166,7 @@ VnResult ReserveInitialMusicAudio(ImmediateActionPlan& plan) noexcept try {
         if (!plan.initialMusic) plan.initialMusic = std::make_shared<InitialMusicAudio>();
         auto& batch = *plan.initialMusic;
         auto& tree = *scratch->row->scheduleAggregate->musicTree->tree;
+        tree.service = PlayableServiceReference(*scratch->row);
         batch.trees.push_back(&tree);
         const auto result = StageMusicOperations(tree, tree.base, batch.pending);
         if (result != VN_OK) return result;
@@ -180,13 +189,18 @@ void CommitInitialMusicAudio(ImmediateActionPlan& plan) noexcept {
         }
         queue.Commit(std::move(batch.publication));
     }
-    for (auto* tree : batch.trees) Activated(*tree);
+    for (auto* tree : batch.trees) {
+        Activated(*tree);
+        music_log::Adopted(*plan.engine->musicSession, *tree, tree->plan,
+            plan.engine->mixer.BlocksRendered() * plan.engine->config.blockFrames);
+    }
     plan.initialMusic.reset();
 }
 
 void ObserveMusicAudio(harken::Engine& engine) noexcept try {
     if (!engine.musicSession || engine.musicSession->trees.empty()) return;
     CollectReceipts(*engine.musicSession);
+    ServiceMusicControls(engine);
     RetireFinished(engine);
 } catch (...) {
     // Both snapshots and unread acknowledgements remain owned until a retry.

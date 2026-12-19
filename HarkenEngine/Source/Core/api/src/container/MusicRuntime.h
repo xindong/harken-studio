@@ -1,6 +1,10 @@
 #pragma once
 
 #include "../Engine.h"
+#include "../music/MusicRevision.h"
+#if HARKEN_ENGINE_DEV
+#include <harken/HarkenDevelopment.h>
+#endif
 #include "harken/core/MusicPlan.h"
 #include "harken/media/MusicMedia.h"
 
@@ -64,11 +68,13 @@ struct EngineMusicProposal {
     std::vector<EngineMusicPrebuffer> media;
     std::uint64_t through = 0;
     bool deferred = false;
+    bool reportedWait = false;
 };
 
 struct EngineMusicTree {
     // A public service row pins the exact playable closure. References held
     // past retirement by the mixer contain self-contained audio data only.
+    EnginePlayableServiceReference service{};
     PackPartitionLease lease{};
     PackPlaybackView view{};
     music::ResolvedNode root{};
@@ -76,8 +82,12 @@ struct EngineMusicTree {
     std::unique_ptr<EngineMusicProposal> proposal;
     music::MusicTransport transport;
     std::vector<std::unique_ptr<EngineMusicLeaf>> leaves;
+    std::vector<std::shared_ptr<EngineMusicTree>> retiring;
     std::vector<std::unique_ptr<EngineMusicOperation>> operations;
     std::uint64_t base = 0, through = 0, lastObserved = 0;
+    std::uint64_t controlAt = 0, pauseAt = 0;
+    VnResult controlResult = VN_OK;
+    VnMusicActionState controlState = VN_MUSIC_ACTION_PLAYING;
     std::vector<EngineMusicWrite> writes;
     std::vector<VnVariableId> inputs;
     std::optional<EngineMusicWrite> refresh;
@@ -92,7 +102,31 @@ struct EngineMusicTree {
     bool cancelled = false;
 };
 
+#if HARKEN_ENGINE_DEV
+struct MusicJournal {
+    std::vector<VnMusicTransitionV1> records;
+    std::uint64_t last = 0;
+};
+#endif
+
+struct MusicSeekRoot {
+    std::weak_ptr<EngineMusicTree> old;
+    std::shared_ptr<EngineMusicTree> fresh;
+    EngineMusicProposal proposed;
+    std::unique_ptr<EngineMusicScheduleBatch> batch;
+};
+
+struct MusicSeekAction {
+    VnActionFiringHandle firing{};
+    std::uint64_t position = 0;
+    std::vector<MusicSeekRoot> roots;
+};
+
 struct EngineMusicSession {
+    std::vector<std::unique_ptr<MusicSeekAction>> seeks;
+#if HARKEN_ENGINE_DEV
+    MusicJournal journal;
+#endif
     music::SelectionHistory history;
     std::uint64_t nextTree = 1;
     std::vector<std::shared_ptr<EngineMusicTree>> trees;

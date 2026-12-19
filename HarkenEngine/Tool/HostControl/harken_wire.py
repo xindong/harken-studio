@@ -3700,6 +3700,260 @@ TABLE_JSON = r'''
         ]
       ]
     },
+    "VnMusicActionControlV1": {
+      "fields": [
+        [
+          "structSize",
+          "u32"
+        ],
+        [
+          "command",
+          "u32"
+        ],
+        [
+          "firing",
+          "u64"
+        ],
+        [
+          "positionFrame",
+          "u64"
+        ]
+      ]
+    },
+    "VnMusicActionStatusV1": {
+      "fields": [
+        [
+          "structSize",
+          "u32"
+        ],
+        [
+          "state",
+          "u32"
+        ],
+        [
+          "firing",
+          "u64"
+        ],
+        [
+          "transportGeneration",
+          "u64"
+        ],
+        [
+          "positionFrame",
+          "u64"
+        ],
+        [
+          "effectiveMixFrame",
+          "u64"
+        ],
+        [
+          "rootCount",
+          "u32"
+        ],
+        [
+          "mixRate",
+          "u32"
+        ],
+        [
+          "result",
+          "i32"
+        ],
+        [
+          "reserved0",
+          "u32"
+        ]
+      ]
+    },
+    "VnMusicTransitionV1": {
+      "fields": [
+        [
+          "structSize",
+          "u32"
+        ],
+        [
+          "stage",
+          "u32"
+        ],
+        [
+          "sequence",
+          "u64"
+        ],
+        [
+          "droppedBefore",
+          "u64"
+        ],
+        [
+          "firing",
+          "u64"
+        ],
+        [
+          "root",
+          "u64"
+        ],
+        [
+          "transportGeneration",
+          "u64"
+        ],
+        [
+          "ownerInstance",
+          "u64"
+        ],
+        [
+          "transition",
+          "u64"
+        ],
+        [
+          "attempt",
+          "u64"
+        ],
+        [
+          "contentRevision",
+          "u64"
+        ],
+        [
+          "ruleRevision",
+          "u64"
+        ],
+        [
+          "ownerId",
+          {
+            "struct": "VnObjectId"
+          }
+        ],
+        [
+          "sourceId",
+          {
+            "struct": "VnObjectId"
+          }
+        ],
+        [
+          "targetId",
+          {
+            "struct": "VnObjectId"
+          }
+        ],
+        [
+          "sourceInstance",
+          "u64"
+        ],
+        [
+          "targetInstance",
+          "u64"
+        ],
+        [
+          "sourceOrdinal",
+          "u32"
+        ],
+        [
+          "targetOrdinal",
+          "u32"
+        ],
+        [
+          "ruleOrdinal",
+          "u32"
+        ],
+        [
+          "executionOrdinal",
+          "u32"
+        ],
+        [
+          "requestedExit",
+          "u32"
+        ],
+        [
+          "actualExit",
+          "u32"
+        ],
+        [
+          "requestedEnter",
+          "u32"
+        ],
+        [
+          "actualEnter",
+          "u32"
+        ],
+        [
+          "exitReason",
+          "u32"
+        ],
+        [
+          "enterReason",
+          "u32"
+        ],
+        [
+          "timingReason",
+          "u32"
+        ],
+        [
+          "result",
+          "i32"
+        ],
+        [
+          "receivedFrame",
+          "u64"
+        ],
+        [
+          "dueFrame",
+          "u64"
+        ],
+        [
+          "decisionFrame",
+          "u64"
+        ],
+        [
+          "immutableThroughExclusive",
+          "u64"
+        ],
+        [
+          "firstExecutionFrame",
+          "u64"
+        ],
+        [
+          "lockFrame",
+          "u64"
+        ],
+        [
+          "syncFrame",
+          "u64"
+        ],
+        [
+          "sourceEndFrame",
+          "u64"
+        ],
+        [
+          "hardEndFrame",
+          "u64"
+        ],
+        [
+          "actualFadeFrame",
+          "u64"
+        ],
+        [
+          "actualStartFrame",
+          "u64"
+        ],
+        [
+          "actualSyncFrame",
+          "u64"
+        ],
+        [
+          "observedFrame",
+          "u64"
+        ],
+        [
+          "targetPositionFrame",
+          "u64"
+        ],
+        [
+          "beforeEntry",
+          "u32"
+        ],
+        [
+          "reserved0",
+          "u32"
+        ]
+      ]
+    },
     "VnActionSeekDescV1": {
       "fields": [
         [
@@ -11820,6 +12074,42 @@ TABLE_JSON = r'''
       ]
     },
     {
+      "opcode": 199,
+      "name": "Vn_ControlMusicAction",
+      "policy": "mirror",
+      "params": [
+        {
+          "name": "desc",
+          "ctype": "const VnMusicActionControlV1*",
+          "wire": "desc",
+          "type": "VnMusicActionControlV1"
+        },
+        {
+          "name": "outStatus",
+          "ctype": "VnMusicActionStatusV1*",
+          "wire": "outstruct",
+          "type": "VnMusicActionStatusV1"
+        }
+      ]
+    },
+    {
+      "name": "Vn_MonitorReadMusicTransition",
+      "note": "Development music transition history. Process-local, no remote opcode.",
+      "params": [
+        {
+          "name": "afterSequence",
+          "ctype": "uint64_t",
+          "wire": "u64"
+        },
+        {
+          "name": "outRecord",
+          "ctype": "VnMusicTransitionV1*",
+          "wire": "outstruct",
+          "type": "VnMusicTransitionV1"
+        }
+      ]
+    },
+    {
       "name": "Vn_MonitorBeginHostSession",
       "params": [
         {
@@ -12757,6 +13047,12 @@ TABLE_JSON = r'''
       "VnCurrentWorldLoadStatus": "u32",
       "VnActionFiringHandle": "u64",
       "VnActionSeekTicket": "u64",
+      "VnMusicActionCommand": "u32",
+      "VnMusicActionState": "u32",
+      "VnMusicTransitionStage": "u32",
+      "VnMusicTransitionReason": "u32",
+      "VnMusicExitAt": "u32",
+      "VnMusicEnterAt": "u32",
       "VnActionSeekMode": "u32",
       "VnActionSeekState": "u32",
       "VnActionOpcode": "u32",
@@ -13429,6 +13725,79 @@ TABLE_JSON = r'''
           "VN_ACTION_FIRING_ACTIVE": 0,
           "VN_ACTION_FIRING_STOPPING": 1,
           "VN_ACTION_FIRING_TERMINAL_RETAINED": 2
+        }
+      },
+      "VnMusicActionCommand": {
+        "backing": "u32",
+        "values": {
+          "VN_MUSIC_ACTION_QUERY": 0,
+          "VN_MUSIC_ACTION_PAUSE": 1,
+          "VN_MUSIC_ACTION_RESUME": 2,
+          "VN_MUSIC_ACTION_SEEK": 3
+        }
+      },
+      "VnMusicActionState": {
+        "backing": "u32",
+        "values": {
+          "VN_MUSIC_ACTION_PLAYING": 0,
+          "VN_MUSIC_ACTION_PAUSING": 1,
+          "VN_MUSIC_ACTION_PAUSED": 2,
+          "VN_MUSIC_ACTION_RESUMING": 3,
+          "VN_MUSIC_ACTION_SEEKING": 4,
+          "VN_MUSIC_ACTION_FAILED": 5
+        }
+      },
+      "VnMusicTransitionStage": {
+        "backing": "u32",
+        "values": {
+          "VN_MUSIC_TRANSITION_PREPARED": 0,
+          "VN_MUSIC_TRANSITION_STARTED": 1,
+          "VN_MUSIC_TRANSITION_SYNCED": 2,
+          "VN_MUSIC_TRANSITION_COMPLETE": 3,
+          "VN_MUSIC_TRANSITION_CANCELLED": 4,
+          "VN_MUSIC_TRANSITION_WAITING": 5,
+          "VN_MUSIC_TRANSITION_FAILED": 6,
+          "VN_MUSIC_TRANSITION_FADE": 7
+        }
+      },
+      "VnMusicTransitionReason": {
+        "backing": "u32",
+        "values": {
+          "VN_MUSIC_REASON_NONE": 0,
+          "VN_MUSIC_REASON_NO_SECTION": 1,
+          "VN_MUSIC_REASON_NO_CLOCK": 2,
+          "VN_MUSIC_REASON_NO_MORE_BEATS": 3,
+          "VN_MUSIC_REASON_NO_EXIT": 4,
+          "VN_MUSIC_REASON_PAST_EXIT": 5,
+          "VN_MUSIC_REASON_NO_POSITION": 6,
+          "VN_MUSIC_REASON_TARGET_TOO_SHORT": 7,
+          "VN_MUSIC_REASON_FIXED_ONSET": 8,
+          "VN_MUSIC_REASON_POSTPONED": 9,
+          "VN_MUSIC_REASON_ELASTIC": 10,
+          "VN_MUSIC_REASON_LATE_MEDIA": 11,
+          "VN_MUSIC_REASON_SEGMENT_ENDED": 12,
+          "VN_MUSIC_REASON_SUPERSEDED": 13,
+          "VN_MUSIC_REASON_CANCELLED": 14,
+          "VN_MUSIC_REASON_HARD_END": 15,
+          "VN_MUSIC_REASON_STOPPED": 16,
+          "VN_MUSIC_REASON_SOUGHT": 17,
+          "VN_MUSIC_REASON_MEDIA_FAILURE": 18
+        }
+      },
+      "VnMusicExitAt": {
+        "backing": "u32",
+        "values": {
+          "VN_MUSIC_EXIT_IMMEDIATE": 0,
+          "VN_MUSIC_EXIT_NEXT_BEAT": 1,
+          "VN_MUSIC_EXIT_NEXT_MEASURE": 2,
+          "VN_MUSIC_EXIT_EXIT_POINT": 3
+        }
+      },
+      "VnMusicEnterAt": {
+        "backing": "u32",
+        "values": {
+          "VN_MUSIC_ENTER_ENTRY_POINT": 0,
+          "VN_MUSIC_ENTER_SAME_POSITION": 1
         }
       },
       "VnActionSeekMode": {

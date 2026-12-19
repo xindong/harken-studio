@@ -217,7 +217,6 @@ void AttachEvent(Tree& tree, const mu::Event& event, U64 now) {
     const auto* change = Transition(tree.plan, event.attempt.op);
     const bool associated = change && change->attempt == event.attempt &&
         std::min(change->firstExecution, LockFrame(*change)) < tree.through;
-    if (event.frame >= tree.through && !associated) return;
     for (const auto& op : tree.operations) {
         if (op->cancelled || op->retired) continue;
         if (std::any_of(op->events.begin(), op->events.end(),
@@ -227,6 +226,7 @@ void AttachEvent(Tree& tree, const mu::Event& event, U64 now) {
     const bool useTransition = associated && ((event.kind == mu::EventKind::Sync && event.frame == change->sync) ||
         (event.kind == mu::EventKind::Fade && event.frame == change->firstExecution) ||
         (start && event.frame == LockFrame(*change)));
+    if (event.frame >= tree.through && !useTransition) return;
     const auto purpose = useTransition ? Purpose::Transition : start ? Purpose::Entry : Purpose::Clock;
     auto& op = Operation(tree, event.attempt, purpose, useTransition ? LockFrame(*change) : event.frame);
     op.events.push_back(event);

@@ -107,6 +107,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/container/MusicPlanService.cpp
     ${HARKEN_CORE_DIR}/api/src/container/MusicOperation.cpp
     ${HARKEN_CORE_DIR}/api/src/container/MusicSubmission.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/MusicControl.cpp
     ${HARKEN_CORE_DIR}/api/src/container/MusicTransition.cpp
     ${HARKEN_CORE_DIR}/api/src/container/OrdinarySuccessor.cpp
     ${HARKEN_CORE_DIR}/api/src/container/PendingOrdinarySelection.cpp

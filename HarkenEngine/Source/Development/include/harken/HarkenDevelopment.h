@@ -2227,6 +2227,113 @@ VnResult Vn_MonitorPoll(VnMonitorSessionHandle handle,
                         const VnMonitorPollDesc* desc,
                         VnMonitorPollResult* outResult);
 
+typedef uint32_t VnMusicTransitionStage;
+enum {
+    VN_MUSIC_TRANSITION_PREPARED = 0,
+    VN_MUSIC_TRANSITION_STARTED = 1,
+    VN_MUSIC_TRANSITION_SYNCED = 2,
+    VN_MUSIC_TRANSITION_COMPLETE = 3,
+    VN_MUSIC_TRANSITION_CANCELLED = 4,
+    VN_MUSIC_TRANSITION_WAITING = 5,
+    VN_MUSIC_TRANSITION_FAILED = 6,
+    VN_MUSIC_TRANSITION_FADE = 7,
+};
+
+typedef uint32_t VnMusicTransitionReason;
+enum {
+    VN_MUSIC_REASON_NONE = 0,
+    VN_MUSIC_REASON_NO_SECTION = 1,
+    VN_MUSIC_REASON_NO_CLOCK = 2,
+    VN_MUSIC_REASON_NO_MORE_BEATS = 3,
+    VN_MUSIC_REASON_NO_EXIT = 4,
+    VN_MUSIC_REASON_PAST_EXIT = 5,
+    VN_MUSIC_REASON_NO_POSITION = 6,
+    VN_MUSIC_REASON_TARGET_TOO_SHORT = 7,
+    VN_MUSIC_REASON_FIXED_ONSET = 8,
+    VN_MUSIC_REASON_POSTPONED = 9,
+    VN_MUSIC_REASON_ELASTIC = 10,
+    VN_MUSIC_REASON_LATE_MEDIA = 11,
+    VN_MUSIC_REASON_SEGMENT_ENDED = 12,
+    VN_MUSIC_REASON_SUPERSEDED = 13,
+    VN_MUSIC_REASON_CANCELLED = 14,
+    VN_MUSIC_REASON_HARD_END = 15,
+    VN_MUSIC_REASON_STOPPED = 16,
+    VN_MUSIC_REASON_SOUGHT = 17,
+    VN_MUSIC_REASON_MEDIA_FAILURE = 18,
+};
+
+typedef uint32_t VnMusicExitAt;
+enum {
+    VN_MUSIC_EXIT_IMMEDIATE = 0,
+    VN_MUSIC_EXIT_NEXT_BEAT = 1,
+    VN_MUSIC_EXIT_NEXT_MEASURE = 2,
+    VN_MUSIC_EXIT_EXIT_POINT = 3,
+};
+
+typedef uint32_t VnMusicEnterAt;
+enum {
+    VN_MUSIC_ENTER_ENTRY_POINT = 0,
+    VN_MUSIC_ENTER_SAME_POSITION = 1,
+};
+
+/* Sequence is local to the current engine lifetime. Missing ordinals and
+ * frames are UINT32_MAX and UINT64_MAX. A zero endpoint id denotes None.
+ * All timestamps are absolute mix frames. targetPositionFrame is the absolute
+ * local distance from Entry. beforeEntry identifies a negative position. */
+typedef struct VnMusicTransitionV1 {
+    uint32_t structSize;
+    VnMusicTransitionStage stage;
+    uint64_t sequence;
+    uint64_t droppedBefore;
+    VnActionFiringHandle firing;
+    uint64_t root;
+    uint64_t transportGeneration;
+    uint64_t ownerInstance;
+    uint64_t transition;
+    uint64_t attempt;
+    uint64_t contentRevision;
+    uint64_t ruleRevision;
+    VnObjectId ownerId;
+    VnObjectId sourceId;
+    VnObjectId targetId;
+    uint64_t sourceInstance;
+    uint64_t targetInstance;
+    uint32_t sourceOrdinal;
+    uint32_t targetOrdinal;
+    uint32_t ruleOrdinal;
+    uint32_t executionOrdinal;
+    VnMusicExitAt requestedExit;
+    VnMusicExitAt actualExit;
+    VnMusicEnterAt requestedEnter;
+    VnMusicEnterAt actualEnter;
+    VnMusicTransitionReason exitReason;
+    VnMusicTransitionReason enterReason;
+    VnMusicTransitionReason timingReason;
+    VnResult result;
+    uint64_t receivedFrame;
+    uint64_t dueFrame;
+    uint64_t decisionFrame;
+    uint64_t immutableThroughExclusive;
+    uint64_t firstExecutionFrame;
+    uint64_t lockFrame;
+    uint64_t syncFrame;
+    uint64_t sourceEndFrame;
+    uint64_t hardEndFrame;
+    uint64_t actualFadeFrame;
+    uint64_t actualStartFrame;
+    uint64_t actualSyncFrame;
+    uint64_t observedFrame;
+    uint64_t targetPositionFrame;
+    uint32_t beforeEntry;
+    uint32_t reserved0;
+} VnMusicTransitionV1;
+
+/* Read the oldest update newer than afterSequence, without consuming it.
+ * Start with zero. A successful empty read returns sequence zero.
+ * droppedBefore counts overwritten updates since the requested cursor. */
+VnResult Vn_MonitorReadMusicTransition(uint64_t afterSequence,
+                                      VnMusicTransitionV1* outRecord);
+
 VnResult Vn_MonitorGetConsumerStatus(VnMonitorSessionHandle handle,
                                      VnMonitorDropSummary* outSummaries,
                                      uint32_t capacity,

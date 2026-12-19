@@ -23,6 +23,7 @@ EXPORTS
     Vn_ClearVoiceSend
     Vn_CommitVoiceStart
     Vn_ConnectBusSend
+    Vn_ControlMusicAction
     Vn_CreateBus
     Vn_CreateEmitter
     Vn_CreateEmitterEx

@@ -1772,3 +1772,30 @@ case 198: { /* Vn_CreateEmitterEx */
     EncodeReply(reply, sequence, 198, result, outs, 1);
     return;
 }
+case 199: { /* Vn_ControlMusicAction */
+    const VnMusicActionControlV1* p0 = nullptr;
+    VnMusicActionStatusV1 p1{};
+    if (!DecodeWireDesc<VnMusicActionControlV1>(reader, arena, &p0)) {
+        EncodeWireError(reply, sequence, kWireErrMalformedPayload, 199);
+        return;
+    }
+    if (!reader.AtEnd()) {
+        EncodeWireError(reply, sequence, kWireErrMalformedPayload, 199);
+        return;
+    }
+    p1.structSize = sizeof(VnMusicActionStatusV1);
+    const VnResult result = Vn_ControlMusicAction(p0, &p1);
+    EncodeReply(reply, sequence, 199, result, nullptr, 0);
+    WireWriter outWriter(&reply->payload);
+    outWriter.U32(p1.structSize);
+    outWriter.U32(p1.state);
+    outWriter.U64(p1.firing);
+    outWriter.U64(p1.transportGeneration);
+    outWriter.U64(p1.positionFrame);
+    outWriter.U64(p1.effectiveMixFrame);
+    outWriter.U32(p1.rootCount);
+    outWriter.U32(p1.mixRate);
+    outWriter.I32(p1.result);
+    outWriter.U32(p1.reserved0);
+    return;
+}

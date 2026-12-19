@@ -163,9 +163,10 @@ enum WireOpcode : std::uint16_t {
     kOpVn_QueryVariableTicket = 196,
     kOpVn_QueryVariable = 197,
     kOpVn_CreateEmitterEx = 198,
+    kOpVn_ControlMusicAction = 199,
 };
 
-constexpr std::uint16_t kWireOpcodeCount = 113;
+constexpr std::uint16_t kWireOpcodeCount = 114;
 
 } // namespace harkenremote
 

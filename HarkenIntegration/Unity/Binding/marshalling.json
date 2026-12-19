@@ -962,6 +962,16 @@
         "wire": "u32"
       }
     ],
+    "Vn_ControlMusicAction": [
+      {
+        "wire": "desc",
+        "type": "VnMusicActionControlV1"
+      },
+      {
+        "wire": "outstruct",
+        "type": "VnMusicActionStatusV1"
+      }
+    ],
     "Vn_SeekActionFiring": [
       {
         "wire": "desc",
@@ -1257,6 +1267,15 @@
       {
         "wire": "outstruct",
         "type": "VnMonitorPollResult"
+      }
+    ],
+    "Vn_MonitorReadMusicTransition": [
+      {
+        "wire": "u64"
+      },
+      {
+        "wire": "outstruct",
+        "type": "VnMusicTransitionV1"
       }
     ],
     "Vn_MonitorGetConsumerStatus": [

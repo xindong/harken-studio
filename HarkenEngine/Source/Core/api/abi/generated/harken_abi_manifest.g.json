@@ -979,6 +979,61 @@
             "VN_MONITOR_VALID_WARMUP",
             "VN_MONITOR_VALID_UNSUPPORTED"
           ],
+          "VnMusicActionCommand": [
+            "VN_MUSIC_ACTION_QUERY",
+            "VN_MUSIC_ACTION_PAUSE",
+            "VN_MUSIC_ACTION_RESUME",
+            "VN_MUSIC_ACTION_SEEK"
+          ],
+          "VnMusicActionState": [
+            "VN_MUSIC_ACTION_PLAYING",
+            "VN_MUSIC_ACTION_PAUSING",
+            "VN_MUSIC_ACTION_PAUSED",
+            "VN_MUSIC_ACTION_RESUMING",
+            "VN_MUSIC_ACTION_SEEKING",
+            "VN_MUSIC_ACTION_FAILED"
+          ],
+          "VnMusicEnterAt": [
+            "VN_MUSIC_ENTER_ENTRY_POINT",
+            "VN_MUSIC_ENTER_SAME_POSITION"
+          ],
+          "VnMusicExitAt": [
+            "VN_MUSIC_EXIT_IMMEDIATE",
+            "VN_MUSIC_EXIT_NEXT_BEAT",
+            "VN_MUSIC_EXIT_NEXT_MEASURE",
+            "VN_MUSIC_EXIT_EXIT_POINT"
+          ],
+          "VnMusicTransitionReason": [
+            "VN_MUSIC_REASON_NONE",
+            "VN_MUSIC_REASON_NO_SECTION",
+            "VN_MUSIC_REASON_NO_CLOCK",
+            "VN_MUSIC_REASON_NO_MORE_BEATS",
+            "VN_MUSIC_REASON_NO_EXIT",
+            "VN_MUSIC_REASON_PAST_EXIT",
+            "VN_MUSIC_REASON_NO_POSITION",
+            "VN_MUSIC_REASON_TARGET_TOO_SHORT",
+            "VN_MUSIC_REASON_FIXED_ONSET",
+            "VN_MUSIC_REASON_POSTPONED",
+            "VN_MUSIC_REASON_ELASTIC",
+            "VN_MUSIC_REASON_LATE_MEDIA",
+            "VN_MUSIC_REASON_SEGMENT_ENDED",
+            "VN_MUSIC_REASON_SUPERSEDED",
+            "VN_MUSIC_REASON_CANCELLED",
+            "VN_MUSIC_REASON_HARD_END",
+            "VN_MUSIC_REASON_STOPPED",
+            "VN_MUSIC_REASON_SOUGHT",
+            "VN_MUSIC_REASON_MEDIA_FAILURE"
+          ],
+          "VnMusicTransitionStage": [
+            "VN_MUSIC_TRANSITION_PREPARED",
+            "VN_MUSIC_TRANSITION_STARTED",
+            "VN_MUSIC_TRANSITION_SYNCED",
+            "VN_MUSIC_TRANSITION_COMPLETE",
+            "VN_MUSIC_TRANSITION_CANCELLED",
+            "VN_MUSIC_TRANSITION_WAITING",
+            "VN_MUSIC_TRANSITION_FAILED",
+            "VN_MUSIC_TRANSITION_FADE"
+          ],
           "VnNotificationType": [
             "VN_NOTIFY_VOICE_ENDED",
             "VN_NOTIFY_VOICE_STOPPED_BY_FADE",
@@ -1198,6 +1253,12 @@
           "VnActionOpcode",
           "VnActionTargetKind",
           "VnActionFiringState",
+          "VnMusicActionCommand",
+          "VnMusicActionState",
+          "VnMusicTransitionStage",
+          "VnMusicTransitionReason",
+          "VnMusicExitAt",
+          "VnMusicEnterAt",
           "VnActionSeekMode",
           "VnActionSeekState",
           "VnActionFiringOutcome",
@@ -1385,6 +1446,9 @@
           "VnCurrentWorldLoadReport",
           "VnPostActionDesc",
           "VnActionFiringInfo",
+          "VnMusicActionControlV1",
+          "VnMusicActionStatusV1",
+          "VnMusicTransitionV1",
           "VnActionSeekDescV1",
           "VnActionSeekInfoV1",
           "VnActionStepResult",
@@ -3013,6 +3077,85 @@
             "VN_MONITOR_VALID_NUMERIC": 2,
             "VN_MONITOR_VALID_UNSUPPORTED": 8,
             "VN_MONITOR_VALID_WARMUP": 4
+          }
+        },
+        "VnMusicActionCommand": {
+          "backing": "u32",
+          "edition": "core",
+          "values": {
+            "VN_MUSIC_ACTION_PAUSE": 1,
+            "VN_MUSIC_ACTION_QUERY": 0,
+            "VN_MUSIC_ACTION_RESUME": 2,
+            "VN_MUSIC_ACTION_SEEK": 3
+          }
+        },
+        "VnMusicActionState": {
+          "backing": "u32",
+          "edition": "core",
+          "values": {
+            "VN_MUSIC_ACTION_FAILED": 5,
+            "VN_MUSIC_ACTION_PAUSED": 2,
+            "VN_MUSIC_ACTION_PAUSING": 1,
+            "VN_MUSIC_ACTION_PLAYING": 0,
+            "VN_MUSIC_ACTION_RESUMING": 3,
+            "VN_MUSIC_ACTION_SEEKING": 4
+          }
+        },
+        "VnMusicEnterAt": {
+          "backing": "u32",
+          "edition": "development",
+          "values": {
+            "VN_MUSIC_ENTER_ENTRY_POINT": 0,
+            "VN_MUSIC_ENTER_SAME_POSITION": 1
+          }
+        },
+        "VnMusicExitAt": {
+          "backing": "u32",
+          "edition": "development",
+          "values": {
+            "VN_MUSIC_EXIT_EXIT_POINT": 3,
+            "VN_MUSIC_EXIT_IMMEDIATE": 0,
+            "VN_MUSIC_EXIT_NEXT_BEAT": 1,
+            "VN_MUSIC_EXIT_NEXT_MEASURE": 2
+          }
+        },
+        "VnMusicTransitionReason": {
+          "backing": "u32",
+          "edition": "development",
+          "values": {
+            "VN_MUSIC_REASON_CANCELLED": 14,
+            "VN_MUSIC_REASON_ELASTIC": 10,
+            "VN_MUSIC_REASON_FIXED_ONSET": 8,
+            "VN_MUSIC_REASON_HARD_END": 15,
+            "VN_MUSIC_REASON_LATE_MEDIA": 11,
+            "VN_MUSIC_REASON_MEDIA_FAILURE": 18,
+            "VN_MUSIC_REASON_NONE": 0,
+            "VN_MUSIC_REASON_NO_CLOCK": 2,
+            "VN_MUSIC_REASON_NO_EXIT": 4,
+            "VN_MUSIC_REASON_NO_MORE_BEATS": 3,
+            "VN_MUSIC_REASON_NO_POSITION": 6,
+            "VN_MUSIC_REASON_NO_SECTION": 1,
+            "VN_MUSIC_REASON_PAST_EXIT": 5,
+            "VN_MUSIC_REASON_POSTPONED": 9,
+            "VN_MUSIC_REASON_SEGMENT_ENDED": 12,
+            "VN_MUSIC_REASON_SOUGHT": 17,
+            "VN_MUSIC_REASON_STOPPED": 16,
+            "VN_MUSIC_REASON_SUPERSEDED": 13,
+            "VN_MUSIC_REASON_TARGET_TOO_SHORT": 7
+          }
+        },
+        "VnMusicTransitionStage": {
+          "backing": "u32",
+          "edition": "development",
+          "values": {
+            "VN_MUSIC_TRANSITION_CANCELLED": 4,
+            "VN_MUSIC_TRANSITION_COMPLETE": 3,
+            "VN_MUSIC_TRANSITION_FADE": 7,
+            "VN_MUSIC_TRANSITION_FAILED": 6,
+            "VN_MUSIC_TRANSITION_PREPARED": 0,
+            "VN_MUSIC_TRANSITION_STARTED": 1,
+            "VN_MUSIC_TRANSITION_SYNCED": 2,
+            "VN_MUSIC_TRANSITION_WAITING": 5
           }
         },
         "VnNotificationType": {
@@ -5854,6 +5997,38 @@
         },
         {
           "callingConvention": "cdecl",
+          "edition": "core",
+          "name": "Vn_ControlMusicAction",
+          "parameters": [
+            {
+              "ctype": "const VnMusicActionControlV1*",
+              "name": "desc"
+            },
+            {
+              "ctype": "VnMusicActionStatusV1*",
+              "name": "outStatus"
+            }
+          ],
+          "returnType": "VnResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "development",
+          "name": "Vn_MonitorReadMusicTransition",
+          "parameters": [
+            {
+              "ctype": "uint64_t",
+              "name": "afterSequence"
+            },
+            {
+              "ctype": "VnMusicTransitionV1*",
+              "name": "outRecord"
+            }
+          ],
+          "returnType": "VnResult"
+        },
+        {
+          "callingConvention": "cdecl",
           "edition": "development",
           "name": "Vn_MonitorBeginHostSession",
           "parameters": [
@@ -6826,6 +7001,7 @@
         "Vn_ClearVoiceSend",
         "Vn_CommitVoiceStart",
         "Vn_ConnectBusSend",
+        "Vn_ControlMusicAction",
         "Vn_CreateBus",
         "Vn_CreateEmitter",
         "Vn_CreateEmitterEx",
@@ -6860,6 +7036,7 @@
         "Vn_MonitorOpenEventSession",
         "Vn_MonitorOpenSession",
         "Vn_MonitorPoll",
+        "Vn_MonitorReadMusicTransition",
         "Vn_MonitorRegisterHost",
         "Vn_MonitorRegisterHostV2",
         "Vn_MonitorReleaseCaptureControl",
@@ -7100,6 +7277,12 @@
         "VnMonitorTapKind": "u32",
         "VnMonitorTapSelectorMode": "u32",
         "VnMonitorValidityFlags": "u32",
+        "VnMusicActionCommand": "u32",
+        "VnMusicActionState": "u32",
+        "VnMusicEnterAt": "u32",
+        "VnMusicExitAt": "u32",
+        "VnMusicTransitionReason": "u32",
+        "VnMusicTransitionStage": "u32",
         "VnPackHandle": "u64",
         "VnPlaybackReadinessState": "u32",
         "VnPreviewCommitStatus": "i32",
@@ -19048,6 +19231,617 @@
           ],
           "size": 80
         },
+        "VnMusicActionControlV1": {
+          "alignment": 8,
+          "edition": "core",
+          "fields": [
+            {
+              "alignment": 4,
+              "name": "structSize",
+              "offset": 0,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "command",
+              "offset": 4,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 8,
+              "name": "firing",
+              "offset": 8,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "positionFrame",
+              "offset": 16,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            }
+          ],
+          "size": 24
+        },
+        "VnMusicActionStatusV1": {
+          "alignment": 8,
+          "edition": "core",
+          "fields": [
+            {
+              "alignment": 4,
+              "name": "structSize",
+              "offset": 0,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "state",
+              "offset": 4,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 8,
+              "name": "firing",
+              "offset": 8,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "transportGeneration",
+              "offset": 16,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "positionFrame",
+              "offset": 24,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "effectiveMixFrame",
+              "offset": 32,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 4,
+              "name": "rootCount",
+              "offset": 40,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "mixRate",
+              "offset": 44,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "result",
+              "offset": 48,
+              "shape": {
+                "kind": "scalar",
+                "type": "i32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "reserved0",
+              "offset": 52,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            }
+          ],
+          "size": 56
+        },
+        "VnMusicTransitionV1": {
+          "alignment": 8,
+          "edition": "development",
+          "fields": [
+            {
+              "alignment": 4,
+              "name": "structSize",
+              "offset": 0,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "stage",
+              "offset": 4,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 8,
+              "name": "sequence",
+              "offset": 8,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "droppedBefore",
+              "offset": 16,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "firing",
+              "offset": 24,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "root",
+              "offset": 32,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "transportGeneration",
+              "offset": 40,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "ownerInstance",
+              "offset": 48,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "transition",
+              "offset": 56,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "attempt",
+              "offset": 64,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "contentRevision",
+              "offset": 72,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "ruleRevision",
+              "offset": 80,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "ownerId",
+              "offset": 88,
+              "shape": {
+                "kind": "struct",
+                "type": "VnObjectId"
+              },
+              "size": 16
+            },
+            {
+              "alignment": 8,
+              "name": "sourceId",
+              "offset": 104,
+              "shape": {
+                "kind": "struct",
+                "type": "VnObjectId"
+              },
+              "size": 16
+            },
+            {
+              "alignment": 8,
+              "name": "targetId",
+              "offset": 120,
+              "shape": {
+                "kind": "struct",
+                "type": "VnObjectId"
+              },
+              "size": 16
+            },
+            {
+              "alignment": 8,
+              "name": "sourceInstance",
+              "offset": 136,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "targetInstance",
+              "offset": 144,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 4,
+              "name": "sourceOrdinal",
+              "offset": 152,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "targetOrdinal",
+              "offset": 156,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "ruleOrdinal",
+              "offset": 160,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "executionOrdinal",
+              "offset": 164,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "requestedExit",
+              "offset": 168,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "actualExit",
+              "offset": 172,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "requestedEnter",
+              "offset": 176,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "actualEnter",
+              "offset": 180,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "exitReason",
+              "offset": 184,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "enterReason",
+              "offset": 188,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "timingReason",
+              "offset": 192,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "result",
+              "offset": 196,
+              "shape": {
+                "kind": "scalar",
+                "type": "i32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 8,
+              "name": "receivedFrame",
+              "offset": 200,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "dueFrame",
+              "offset": 208,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "decisionFrame",
+              "offset": 216,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "immutableThroughExclusive",
+              "offset": 224,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "firstExecutionFrame",
+              "offset": 232,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "lockFrame",
+              "offset": 240,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "syncFrame",
+              "offset": 248,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "sourceEndFrame",
+              "offset": 256,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "hardEndFrame",
+              "offset": 264,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "actualFadeFrame",
+              "offset": 272,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "actualStartFrame",
+              "offset": 280,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "actualSyncFrame",
+              "offset": 288,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "observedFrame",
+              "offset": 296,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "targetPositionFrame",
+              "offset": 304,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 4,
+              "name": "beforeEntry",
+              "offset": 312,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "reserved0",
+              "offset": 316,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            }
+          ],
+          "size": 320
+        },
         "VnNamedResidentPostV1": {
           "alignment": 8,
           "edition": "core",
@@ -27483,6 +28277,33 @@
             "source": "default",
             "unknownSize": "reject"
           },
+          "VnMusicActionControlV1": {
+            "acceptedSizes": [
+              24
+            ],
+            "currentSize": 24,
+            "mode": "exact-current",
+            "source": "default",
+            "unknownSize": "reject"
+          },
+          "VnMusicActionStatusV1": {
+            "acceptedSizes": [
+              56
+            ],
+            "currentSize": 56,
+            "mode": "exact-current",
+            "source": "default",
+            "unknownSize": "reject"
+          },
+          "VnMusicTransitionV1": {
+            "acceptedSizes": [
+              320
+            ],
+            "currentSize": 320,
+            "mode": "exact-current",
+            "source": "default",
+            "unknownSize": "reject"
+          },
           "VnNamedResidentPostV1": {
             "acceptedSizes": [
               72
@@ -27982,7 +28803,7 @@
       }
     }
   },
-  "contractSha256": "f1121ee1b834965b0c363673ca195e9017a367d17957721ab79a9fb95318ebe2",
+  "contractSha256": "79be647c7b5967cbfac879ebe2a7ddcf90f94ef7fa593a6040884f4cded60308",
   "kind": "harken-contract-suite-manifest",
   "schemaVersion": 1
 }
