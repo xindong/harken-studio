@@ -156,6 +156,7 @@ VnResult TargetLayout(const ReadContext& read, const SelectionHistory& history, 
     d.ref = child->target;
     d.row = row;
     d.edge = {Kind::Container, owner.ref.stableId, target.childOrdinal, absent, {}, owner.resourceClosureToken};
+    d.retained = Retained(c, owner.id);
     for (const auto& record : owner.node.program->Rows(*Config(owner.node))) {
         if (row == record.stableRowOrdinal) d.edge.occurrenceOrdinal = record.occurrenceOrdinal;
     }
@@ -593,7 +594,7 @@ VnResult TargetChanged(const ReadContext& read, const TreePlan& p, const Change&
     const auto ids = Branch(p, prior.target);
     for (const auto& i : p.instances) {
         if (!ids.contains(i.id) || i.actualStart != forever) continue;
-        if (HasLatest(read)) {
+        if (HasLatest(read) && !Retained(*p.continuation, i.id)) {
             Instance current;
             const auto status = Latest(read, i, current, changed);
             if (status != VN_OK || changed) return status;
@@ -657,7 +658,8 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
                 active = latest;
             }
         }
-        const auto rc = RuleFor(read, owner.resourceClosureToken, active, change.from, target, change.rule);
+        const auto rc = RuleFor(read, owner.resourceClosureToken, active, change.from, target, change.rule,
+                                Retained(c, owner.id));
         if (rc != VN_OK) return rc;
     }
     change.requestedExit = change.rule.rule->exitAt;
@@ -808,6 +810,8 @@ VnResult Blend(const ReadContext& read, const SelectionHistory& history, TreePla
         options.parent = owner.id;
         options.segment = owner.segment;
         options.attempt = NewAttempt(p, read, owner.id);
+        if (const auto result = BindRevisions(read, {}, layout.nodes.front().resourceClosureToken, options.attempt);
+            result != VN_OK) return result;
         options.anchor = {Limit(now)};
         options.window = {now, std::min(owner.window.last, owner.hardEnd)};
         options.gains = inherited;
@@ -858,7 +862,8 @@ VnResult ReconsiderQueue(const ReadContext& read, const SelectionHistory& histor
             (actual == p.instances.end() || actual->row != row.stableRowOrdinal)) {
             auto target = child->target;
             ReadContext sourceRead;
-            if (const auto result = SelectTargetReader(read, owner.resourceClosureToken, target, sourceRead);
+            if (const auto result = SelectTargetReader(read, owner.resourceClosureToken, target, sourceRead,
+                                                       Retained(c, owner.id));
                 result != VN_OK) return result;
             ResolvedNode node;
             const auto rc = sourceRead.resolve(sourceRead.context, target, node);
@@ -1108,17 +1113,35 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
         }
     }
     Instance root;
-    std::unordered_set<InstanceId> replaced;
+    std::unordered_set<InstanceId> replaced, retained;
     for (const auto& i : plan.instances) {
-        if (i.parent && i.actualStart != forever) continue;
         if (replaced.contains(i.parent)) {
             replaced.insert(i.id);
+            continue;
+        }
+        // An owner missing from the new pack keeps its complete reader. Its
+        // descendant IDs can still exist in unrelated branches of that pack.
+        if (i.parent && read.forClosure && (retained.contains(i.parent) || Retained(*plan.continuation, i.id))) {
+            retained.insert(i.id);
+            continue;
+        }
+        if (i.parent && i.actualStart != forever) {
+            if (i.ref.kind != Kind::Sound && read.forClosure && HasLatest(read) &&
+                i.resourceClosureToken != read.resourceClosureToken) {
+                auto ref = i.ref;
+                ReadContext source;
+                const auto rc = SelectTargetReader(read, i.resourceClosureToken, ref, source, false);
+                if (rc != VN_OK) return rc;
+                if (source.resourceClosureToken != read.resourceClosureToken) retained.insert(i.id);
+            }
             continue;
         }
         Instance current;
         bool different;
         if (const auto rc = Latest(read, i, current, different); rc != VN_OK) return rc;
         if (!i.parent) root = current;
+        else if (read.forClosure && HasLatest(read) && current.resourceClosureToken != read.resourceClosureToken)
+            retained.insert(i.id);
         if (different && i.actualStart == forever) {
             changed.insert(i.id);
             replaced.insert(i.id);
@@ -1139,6 +1162,9 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
     next.origin.root = root.ref;
     next.origin.service = service;
     auto c = std::make_shared<Continuation>(*plan.continuation);
+    if (!retained.empty()) {
+        for (auto& anchor : c->anchors) anchor.retained |= retained.contains(anchor.id);
+    }
     Motive motive;
     motive.service = service;
     motive.due = motive.received = service.now;
@@ -1196,6 +1222,7 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
         draft.fixed = draft.enterRule = true;
         draft.ref = i.ref;
         draft.edge = anchor->edge;
+        draft.retained = retained.contains(i.id);
         layout.stack.emplace_back();
         if (const auto rc = LayoutTree(read, plan.origin.identity, history, layout, service.work); rc != VN_OK)
             return rc;
@@ -1208,6 +1235,8 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
         if (anchor->source)
             for (const auto& leaf : plan.leaves) if (leaf.need.instance == i.id) placement.gains = leaf.gains;
         placement.attempt = NewAttempt(next, read, i.parent);
+        if (const auto rc = BindRevisions(read, {}, layout.nodes.front().resourceClosureToken, placement.attempt);
+            rc != VN_OK) return rc;
         Change replaced;
         replaced.target = i.id;
         RemoveTarget(next, *c, replaced);

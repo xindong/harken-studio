@@ -1306,6 +1306,51 @@ TEST(MusicRevision, LaterQueueJoinReportsRevisionsOfTheRetainedTargetAndRule) {
     EXPECT_EQ(55u, found->rule.resourceClosureToken);
 }
 
+TEST(MusicRevision, RemovedQueueKeepsAllDescendantsEvenWhenTheirIdsSurviveElsewhere) {
+    for (const bool alreadyPlaying : {false, true}) {
+        SCOPED_TRACE(alreadyPlaying);
+        Score s;
+        const auto a = s.Sound(6), x = s.Sound(2), y = s.Sound(2), z = s.Sound(2);
+        const auto queue = s.Group(Mode::Queue, {x, y, z}, {Rule{}});
+        const auto root = s.Group(Mode::Match, {a, queue}, {Switch(ExitAt::Immediate)});
+        s.values[0] = alreadyPlaying ? 1.f : 0.f;
+        const auto initial = s.Read();
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(initial, s.Start(root), {}, p));
+        Played(p, .1);
+        RevisedScore next(s, initial);
+        // The new Match owns X/Y/Z directly. Their new media must not
+        // replace the old queue's descendants, even on a later extension.
+        next.nodes.erase(next.nodes.begin());
+        next.nodes[0].children = {0, 4};
+        next.children = {{0, a}, {1, x}, {2, y}, {3, z}};
+        for (unsigned i = 1; i <= 3; ++i) {
+            next.children[i].target.contentRevision = 2;
+            next.lengths[i] = At(.75);
+        }
+        const auto read = next.Reader();
+        ASSERT_EQ(VN_OK, ReconcileRevision(read, p, {At(.1), At(.2)}, {}, p));
+        if (!alreadyPlaying) {
+            next.values[0] = 1;
+            ASSERT_EQ(VN_OK, Reconcile(read, p, {{At(.3), At(.4)}, At(.3), At(.3)}, {}, p));
+            Played(p, .4);
+        }
+        const auto start = alreadyPlaying ? 0 : At(.3);
+        const auto check = [&](VnObjectId id, U64 first) {
+            const auto item = std::find_if(p.leaves.begin(), p.leaves.end(),
+                [&](const PlannedLeaf& l) { return l.need.leaf.sound == id; });
+            ASSERT_NE(p.leaves.end(), item);
+            EXPECT_EQ(55u, item->need.resourceClosureToken);
+            EXPECT_EQ((MixWindow{first, first + At(2)}), item->need.required);
+            EXPECT_EQ(initial.contentRevision, item->need.attempt.contentRevision);
+        };
+        ASSERT_NO_FATAL_FAILURE(check(x.stableId, start));
+        ASSERT_NO_FATAL_FAILURE(check(y.stableId, start + At(2)));
+        ASSERT_EQ(VN_OK, Advance(read, p, {start + At(1.9), start + At(2.1)}, {}, p));
+        ASSERT_NO_FATAL_FAILURE(check(z.stableId, start + At(4)));
+    }
+}
+
 TEST(MusicRevision, ActiveOwnerKeepsItsLayoutAndFutureTargetRefreshesAsAWhole) {
     for (auto mode : {Mode::Match, Mode::Queue}) {
         SCOPED_TRACE(static_cast<U32>(mode));

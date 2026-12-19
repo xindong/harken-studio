@@ -162,8 +162,10 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
     auto& work = layout.stack.back();
     auto& d = layout.nodes[work.index];
     ReadContext read;
-    if (const auto rc = SelectTargetReader(latest, d.edge.ownerClosureToken, d.ref, read); rc != VN_OK) return rc;
+    if (const auto rc = SelectTargetReader(latest, d.edge.ownerClosureToken, d.ref, read, d.retained);
+        rc != VN_OK) return rc;
     d.resourceClosureToken = read.resourceClosureToken;
+    d.retained |= d.resourceClosureToken != latest.resourceClosureToken;
     d.start = d.exit = d.tail = d.entry;
     work.initialized = true;
     if (d.ref.kind == Kind::Sound) {
@@ -281,6 +283,7 @@ VnResult ChildAt(Layout& layout, U32 ordinal, U32 occurrence, Draft& child) {
     child.ref = edge->target;
     child.parent = work.index;
     child.edge = {d.ref.kind, d.ref.stableId, ordinal, occurrence, {}, d.resourceClosureToken};
+    child.retained = d.retained;
     child.floor = d.floor;
     child.limit = d.limit;
     child.entry = d.entry;
@@ -442,7 +445,7 @@ VnResult Join(const ReadContext& read, Draft& owner, Draft* old, Draft* target,
         }
     }
     if (!t.rule.rule) {
-        const auto status = RuleFor(read, owner.resourceClosureToken, owner.node, from, to, t.rule);
+        const auto status = RuleFor(read, owner.resourceClosureToken, owner.node, from, to, t.rule, owner.retained);
         if (status != VN_OK) return status;
     }
     const auto& rule = *t.rule.rule;
@@ -956,6 +959,7 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         i.iteration = d.iteration;
         c.anchors.push_back({i.id, entry, d.edge, i.window.last, d.sound});
         auto& anchor = c.anchors.back();
+        anchor.retained = d.retained;
         anchor.after = d.after;
         if (d.exit.frame == INT64_MAX) anchor.exactExit = d.exit;
         else if (!Add(options.anchor, d.exit, anchor.exactExit)) return VN_INVALID_ARG;
@@ -1142,6 +1146,7 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     root.ref = current.ref;
     root.node = current.node;
     root.resourceClosureToken = current.resourceClosureToken;
+    root.retained = anchor->retained;
     root.entry = anchor->entry;
     root.start = {Limit(owner->window.first)};
     // The temporary cutoff is not an authored clip end. While a handoff

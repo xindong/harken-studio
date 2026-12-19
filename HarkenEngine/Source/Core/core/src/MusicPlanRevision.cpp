@@ -73,9 +73,12 @@ bool TranslateEndpoint(const ResolvedNode& prior, const ResolvedNode& latest, En
 
 } // namespace
 
-VnResult SelectTargetReader(const ReadContext& read, U64 token, PlayableRefV1& target, ReadContext& out) {
+VnResult SelectTargetReader(const ReadContext& read, U64 token, PlayableRefV1& target, ReadContext& out,
+                            bool retained) {
     out = read;
-    if (!HasLatest(read) || !token || token == read.resourceClosureToken) return VN_OK;
+    if (!token || token == read.resourceClosureToken) return VN_OK;
+    if (retained) return read.forClosure ? BorrowReader(read, token, out) : VN_STALE_HANDLE;
+    if (!HasLatest(read)) return VN_OK;
     PlayableRefV1 updated;
     ResolvedNode node;
     const auto status = ResolveLatest(read, token, target, updated, node);
@@ -91,7 +94,7 @@ VnResult SelectTargetReader(const ReadContext& read, U64 token, PlayableRefV1& t
 // A retained rule and the target content can name different revisions.
 VnResult BindRevisions(const ReadContext& read, const RuleHandle& rule, U64 target, Attempt& attempt) {
     if (!read.forClosure) return VN_OK;
-    const auto source = rule.resourceClosureToken;
+    const auto source = rule.rule ? rule.resourceClosureToken : target;
     if (!target) target = source;
     ReadContext prior;
     if (source && source != read.resourceClosureToken) {
@@ -110,9 +113,9 @@ VnResult BindRevisions(const ReadContext& read, const RuleHandle& rule, U64 targ
 // A running owner keeps its selection and timeline. Only a new join may
 // read newer rules, translated by direct child identity rather than index.
 VnResult RuleFor(const ReadContext& read, U64 token, const ResolvedNode& owner,
-                 Endpoint from, Endpoint to, RuleHandle& rule) {
+                 Endpoint from, Endpoint to, RuleHandle& rule, bool retained) {
     auto source = owner;
-    if (HasLatest(read) && token && token != read.resourceClosureToken) {
+    if (!retained && HasLatest(read) && token && token != read.resourceClosureToken) {
         ResolvedNode latest;
         PlayableRefV1 ref;
         const auto status = ResolveLatest(read, token, owner.handle->self, ref, latest);

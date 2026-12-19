@@ -72,6 +72,7 @@ struct Anchor {
     std::optional<Cursor> after;
     Instant exactExit{};
     U64 advanceUntil = forever;
+    bool retained = false;
 };
 struct Transition {
     RuleHandle rule{};
@@ -103,6 +104,7 @@ struct Draft {
     U64 iteration = 0, repeat = 0;
     U32 row = absent;
     bool omitted = false, fixed = false, enterRule = false, deferred = false;
+    bool retained = false;
 };
 struct Work {
     std::size_t index = 0, child = SIZE_MAX, previous = SIZE_MAX;
@@ -143,6 +145,10 @@ struct MountOptions {
 };
 
 const Anchor* GetAnchor(const Continuation&, InstanceId) noexcept;
+inline bool Retained(const Continuation& c, InstanceId id) noexcept {
+    const auto* anchor = GetAnchor(c, id);
+    return anchor && anchor->retained;
+}
 std::vector<MusicPathStep> Path(const TreePlan&, const Continuation&, InstanceId);
 VnResult MakeFade(const Fade&, const RuleHandle&, U32 rate, I64 sync, I64 firstAllowed,
                   bool input, bool elastic, std::optional<GainWindow>& out);
@@ -157,10 +163,10 @@ VnResult RevisitQueue(const ReadContext&, const SelectionHistory&, TreePlan&, Co
                       Service, InstanceId owner, InstanceId source, RowsView<Change> existing);
 VnResult Latest(const ReadContext&, const Instance& previous, Instance& current, bool& changed);
 inline bool HasLatest(const ReadContext& read) noexcept { return read.latestFrom || read.latest; }
-VnResult SelectTargetReader(const ReadContext&, U64 ownerClosureToken, PlayableRefV1&, ReadContext&);
+VnResult SelectTargetReader(const ReadContext&, U64 ownerClosureToken, PlayableRefV1&, ReadContext&, bool retained);
 VnResult BindRevisions(const ReadContext&, const RuleHandle&, U64 targetClosureToken, Attempt&);
 VnResult RuleFor(const ReadContext&, U64 ownerClosureToken, const ResolvedNode& owner,
-                 Endpoint from, Endpoint to, RuleHandle& rule);
+                 Endpoint from, Endpoint to, RuleHandle& rule, bool retained);
 } // namespace detail
 
 struct Continuation {
