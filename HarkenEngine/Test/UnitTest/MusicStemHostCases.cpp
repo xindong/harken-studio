@@ -213,4 +213,128 @@ TEST(MusicStemHost, Case15EnteringAGapLeavesLaterClipsAndNextIterationIntact) {
     EXPECT_NEAR(Marker(0, true), lead[loopFrames], tolerance);
     host.Stop();
 }
+
+TEST(MusicStemHost, Case16CutsceneFollowsTheInnerClockAndFadesBeforeTheClipBoundary) {
+    Host host;
+    Score(host.pack).Cutscene();
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NE(nullptr, harken::detail::ActiveEngine());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(5 * rate + 20 * block));
+    const auto music = host.Onset();
+    ASSERT_GE(music, 5 * rate);
+    ASSERT_LT(music, host.pcm.size());
+    const auto at = music - 5 * rate;
+    ASSERT_NO_FATAL_FAILURE(Change(host, at + 20 * rate, 1));
+    ASSERT_NO_FATAL_FAILURE(Change(host, at + 40 * rate, 2));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(at + 49 * rate));
+    const auto* cue = host.pcm.data() + at;
+    EXPECT_NEAR(Marker(0), cue[5 * rate], tolerance);
+    EXPECT_NEAR(Marker(15), cue[21 * rate - 1], tolerance);
+    EXPECT_NEAR(Marker(0, true), cue[21 * rate], tolerance);
+    EXPECT_NEAR(Marker(15, true), cue[37 * rate - 1], tolerance);
+    EXPECT_NEAR(Marker(0, true), cue[37 * rate], tolerance);
+    EXPECT_NEAR(Marker(4, true), cue[41 * rate], tolerance);
+    EXPECT_NEAR(Marker(5, true) * .5f, cue[42 * rate], tolerance);
+    EXPECT_EQ(host.pcm.size(), host.Onset(at + 43 * rate));
+    host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+}
+
+TEST(MusicStemHost, Case16StoppingTheOuterTimelineDiscardsItsPendingSwitch) {
+    Host host;
+    Score(host.pack).Cutscene();
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NE(nullptr, harken::detail::ActiveEngine());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(5 * rate + 20 * block));
+    const auto music = host.Onset();
+    ASSERT_LT(music, host.pcm.size());
+    ASSERT_NO_FATAL_FAILURE(Change(host, music + rate, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Render(12));
+    EXPECT_NEAR(Marker(1), host.pcm.back(), tolerance);
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+    const auto stopped = host.pcm.size();
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(music + 3 * rate));
+    EXPECT_EQ(host.pcm.size(), host.Onset(stopped));
+}
+
+TEST(MusicStemHost, Case18OneStoredRuleFollowsTheCurrentParentAndKeepsNone) {
+    enum class Layout { Sounds, InsideBattle, OutsideTracks };
+    for (const auto layout : {Layout::Sounds, Layout::InsideBattle, Layout::OutsideTracks}) {
+        SCOPED_TRACE(static_cast<int>(layout));
+        const bool stem = layout == Layout::InsideBattle;
+        Host host;
+        Score score(host.pack);
+        const auto voice = [&](bool high) {
+            const auto sound = score.Marked(high, stem);
+            return layout == Layout::Sounds ? sound : score.Track(sound, {{0, loopSeconds}}, stem);
+        };
+        const auto low = voice(false);
+        const auto high = voice(true);
+        const auto lead = score.Match(low, high, {
+            {.stableRuleOrdinal = 1, .exitAt = m::ExitAt::NextMeasure, .enterAt = m::EnterAt::EntryPoint},
+            {.stableRuleOrdinal = 2, .to = none, .exitAt = m::ExitAt::NextMeasure, .fadeOut = shortFade}
+        });
+        host.pack.rootId = (stem ? score.Battle(lead) : lead).stableId;
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NE(nullptr, harken::detail::ActiveEngine());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.Render(20));
+        const auto at = host.Onset();
+        ASSERT_LT(at, host.pcm.size());
+        ASSERT_NO_FATAL_FAILURE(Change(host, at + 19 * rate / 4, 1));
+        ASSERT_NO_FATAL_FAILURE(Change(host, at + 13 * rate / 2, 2));
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(at + 9 * rate));
+        const auto* output = (stem ? host.right : host.pcm).data() + at;
+        EXPECT_NEAR(Marker(4), output[19 * rate / 4 - 1], tolerance);
+        if (stem) {
+            CheckBed(host, at, at + 9 * rate);
+            EXPECT_NEAR(Marker(5), output[6 * rate - 1], tolerance);
+            EXPECT_NEAR(Marker(6, true), output[6 * rate], tolerance);
+            EXPECT_NEAR(Marker(7, true), output[8 * rate - 1], tolerance);
+            EXPECT_NEAR(Marker(8, true) * .5f, output[8 * rate + rate / 10], tolerance);
+            EXPECT_NEAR(0.f, output[8 * rate + rate / 5], tolerance);
+        } else {
+            EXPECT_NEAR(Marker(0, true), output[5 * rate], tolerance);
+            EXPECT_NEAR(Marker(1, true), output[13 * rate / 2 - 1], tolerance);
+            EXPECT_EQ(host.pcm.size(), host.Onset(at + 7 * rate));
+        }
+        host.Stop();
+    }
+}
+
+TEST(MusicStemHost, Case16SeekIntoTheSecondIterationRetainsSourcePhaseAndCutsAtClipEnd) {
+    Host host;
+    Score(host.pack, 1).Cutscene();
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NE(nullptr, harken::detail::ActiveEngine());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(6 * rate));
+    ASSERT_LT(host.Onset(), host.pcm.size());
+    EXPECT_NEAR(Marker(0, true), host.pcm.back(), tolerance);
+
+    VnMusicActionControlV1 ctrl{};
+    ctrl.structSize = sizeof(ctrl);
+    ctrl.firing = host.firing;
+    ctrl.command = VN_MUSIC_ACTION_SEEK;
+    ctrl.positionFrame = 30u * rate;
+    VnMusicActionStatusV1 status{};
+    status.structSize = sizeof(status);
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&ctrl, &status));
+    const auto at = status.effectiveMixFrame;
+    ASSERT_GE(at, host.pcm.size());
+    ASSERT_LT(at, host.pcm.size() + rate);
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(at + 19 * rate));
+    const auto* cue = host.pcm.data() + at;
+    EXPECT_NEAR(Marker(9, true), cue[0], tolerance);
+    EXPECT_NEAR(Marker(15, true), cue[7 * rate - 1], tolerance);
+    EXPECT_NEAR(Marker(0, true), cue[7 * rate], tolerance);
+    EXPECT_NEAR(Marker(7, true), cue[15 * rate - 1], tolerance);
+    EXPECT_EQ(host.pcm.size(), host.Onset(at + 15 * rate));
+    host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+}
 } // namespace
