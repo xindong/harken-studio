@@ -233,7 +233,68 @@ struct SourceGrid {
     }
 };
 
-VnResult SyncPoint(const SourceGrid& grid, Section& section, U64 now, Change& change) {
+VnResult AudibleLead(const Layout& target, const RuleHandle& handle, U32 rate, I64 position, U64& lead) {
+    const auto& rule = *handle.rule;
+    const auto start = target.nodes.front().start.frame;
+    const auto first = rule.preEntry ? start : std::max<I64>(0, start);
+    std::optional<GainWindow> fade;
+    const auto rc = MakeFade(rule.fadeIn, handle, rate, position, INT64_MIN, true, false, fade);
+    if (rc != VN_OK) return rc;
+    const auto actual = AudibleStart(target, 0, first, position, fade);
+    if (actual < position) lead = static_cast<U64>(position) - static_cast<U64>(actual);
+    return VN_OK;
+}
+
+VnResult BlendExit(const SourceGrid& grid, Section& section, Change& change, U32 row, bool first) {
+    const auto member = Find(grid.plan, section.id);
+    if (member == grid.plan.instances.end()) return VN_STALE_HANDLE;
+    const auto* config = Config(member->node);
+    if (!config || config->mode != Mode::Blend || member->end != EndKind::Unknown) return VN_OK;
+    const auto& rule = *change.rule.rule;
+    U64 lead = 0;
+    // Entry pickups can start only where the target has audible material.
+    // Same Position may instead use earlier body audio up to the fade offset.
+    const bool same = change.requestedEnter == EnterAt::SamePosition && rule.fadeIn.enabled;
+    if (change.to != none && rule.preEntry && !same && (!rule.fadeIn.enabled || rule.fadeIn.offsetNs < 0)) {
+        Layout target;
+        auto service = grid.service;
+        service.through = service.now;
+        auto targetRead = grid.read;
+        const auto axes = change.inputs.size();
+        targetRead.choiceInputs = &change.inputs;
+        const auto rc = TargetLayout(targetRead, grid.history, grid.plan, grid.continuation, grid.owner,
+                                     change.to, row, service, 0, target);
+        if (rc != VN_OK) {
+            if (grid.read.unavailableTarget) *grid.read.unavailableTarget = change;
+            return rc;
+        }
+        change.inputs.resize(axes);
+        if (const auto status = AudibleLead(target, change.rule, grid.read.mixRate, 0, lead); status != VN_OK)
+            return status;
+    }
+    for (const auto* fade : {&rule.fadeOut, &rule.fadeIn}) {
+        if (!fade->enabled || fade->offsetNs >= 0 || (fade == &rule.fadeIn && (!same || change.to == none)))
+            continue;
+        Instant offset;
+        if (!ToInstant(fade->offsetNs, grid.read.mixRate, nullptr, offset)) return VN_INVALID_ARG;
+        lead = std::max(lead, static_cast<U64>(-offset.frame));
+    }
+    auto wake = forever;
+    const auto rc = ExtendBlend(grid.read, grid.history, grid.plan, grid.continuation, grid.service,
+                                section.id, lead, first, wake);
+    if (rc != VN_OK) return rc;
+    const auto updated = Find(grid.plan, section.id);
+    if (updated == grid.plan.instances.end()) return VN_STALE_HANDLE;
+    section.exit = updated->exit;
+    section.tail = updated->window.last;
+    if (wake != forever) {
+        change.sync = forever;
+        grid.continuation.waitingBlends.push_back({change.attempt.op, row, wake});
+    }
+    return VN_OK;
+}
+
+VnResult SyncPoint(const SourceGrid& grid, Section& section, U64 now, Change& change, U32 row, bool first) {
     change.sync = now;
     change.actualExit = change.requestedExit;
     if (change.requestedExit == ExitAt::Immediate) return VN_OK;
@@ -249,6 +310,10 @@ VnResult SyncPoint(const SourceGrid& grid, Section& section, U64 now, Change& ch
                 return VN_OK;
             }
             section = following;
+        }
+        if (section.exit == forever) {
+            const auto rc = BlendExit(grid, section, change, row, first);
+            if (rc != VN_OK || change.sync == forever) return rc;
         }
         if (section.exit == forever) change.exitReason = Reason::NoExit;
         else if (section.exit < now) change.exitReason = Reason::PastExit;
@@ -283,16 +348,8 @@ VnResult PositionAndLead(const Layout& target, const Section& section, U64 targe
         else change.targetPosition = p.frame;
         if (change.enterReason != Reason::None) change.actualEnter = EnterAt::EntryPoint;
     }
-    const auto p = change.targetPosition;
-    const auto& root = target.nodes[0];
-    const auto first = rule.preEntry ? root.start.frame : std::max<I64>(0, root.start.frame);
     if (!rule.fadeIn.enabled && change.actualEnter == EnterAt::SamePosition) return VN_OK;
-    std::optional<GainWindow> fade;
-    const auto status = MakeFade(rule.fadeIn, change.rule, rate, p, INT64_MIN, true, false, fade);
-    if (status != VN_OK) return status;
-    const auto actual = AudibleStart(target, 0, first, p, fade);
-    if (actual < p) lead = static_cast<U64>(p) - static_cast<U64>(actual);
-    return VN_OK;
+    return AudibleLead(target, change.rule, rate, change.targetPosition, lead);
 }
 
 static void ContinueFade(TreePlan& plan, Continuation& c, const Change& change, GainWindow& fade, U64 now) {
@@ -689,6 +746,14 @@ VnResult RejoinHeld(TreePlan& p, const Continuation& c, Continuation::Held& held
 }
 
 VnResult Cancel(TreePlan& p, Continuation& c, const Change& change, U64 now) {
+    if (change.sync == forever && std::erase_if(c.waitingBlends, [&](const auto& wait) {
+        return wait.op == change.attempt.op;
+    })) {
+        const auto owner = Find(p, change.attempt.op.owner);
+        if (owner != p.instances.end()) owner->selected = change.from;
+        std::erase_if(p.changes, [&](const auto& item) { return item.attempt == change.attempt; });
+        return VN_OK;
+    }
     RemoveTarget(p, c, change);
     const auto ids = Branch(p, change.source);
     for (auto& i : p.instances) {
@@ -866,6 +931,19 @@ const SelectionHistory& ActiveHistory(const TreePlan& p, const SelectionHistory&
     return trial ? *trial : history;
 }
 
+VnResult LockSource(TreePlan& p, Continuation& c, const Change& change, U64 earliest) {
+    for (const auto id : change.locked) {
+        const auto pending = std::find_if(p.changes.rbegin(), p.changes.rend(), [&](const auto& prior) {
+            return !Started(prior) && !Cancelled(prior) && prior.attempt.op.owner == id;
+        });
+        if (pending != p.changes.rend()) {
+            const auto prior = *pending;
+            if (const auto rc = Cancel(p, c, prior, earliest); rc != VN_OK) return rc;
+        }
+    }
+    return VN_OK;
+}
+
 VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Continuation& c,
                  const Instance& owner, Endpoint target, U32 row, const Motive& motive,
                  const Change* replacing = nullptr, U64 readyAt = 0) {
@@ -921,7 +999,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     if (replacing) {
         change.rule = replacing->rule;
         change.attempt = replacing->attempt;
-        ++change.attempt.attempt;
+        if (replacing->sync != forever) ++change.attempt.attempt;
         change.attempt.contentRevision = read.contentRevision;
     } else {
         change.attempt = NewAttempt(p, read, owner.id);
@@ -947,9 +1025,15 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     std::optional<SelectionHistory> trial;
     const auto& active = replacing ? ActiveHistory(p, history, trial) : history;
     const SourceGrid grid{read, active, p, c, owner, motive.service};
-    const auto sync = SyncPoint(grid, section, earliest, change);
+    const auto sync = SyncPoint(grid, section, earliest, change, row, !replacing);
     if (sync != VN_OK) return sync;
-    if (replacing && replacing->sync >= earliest) change.sync = replacing->sync;
+    if (change.sync == forever) {
+        if (const auto rc = LockSource(p, c, change, earliest); rc != VN_OK) return rc;
+        Find(p, owner.id)->selected = target;
+        p.changes.push_back(std::move(change));
+        return VN_OK;
+    }
+    if (replacing && replacing->sync != forever && replacing->sync >= earliest) change.sync = replacing->sync;
     TargetWindow preview{row};
     if (const auto rc = preview.Refresh(grid, section, change); rc != VN_OK) return rc;
     const auto& targetTree = preview.tree;
@@ -973,16 +1057,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     if (change.lock >= change.hardEnd && !stem) return VN_OK;
     const bool suppress = stem && change.lock >= section.exit;
     if (suppress) change.enterReason = Reason::SegmentEnded;
-    // Withdraw only unstarted choices along the path used for the outer clock.
-    for (const auto id : change.locked) {
-        const auto pending = std::find_if(p.changes.rbegin(), p.changes.rend(), [&](const auto& prior) {
-            return !Started(prior) && !Cancelled(prior) && prior.attempt.op.owner == id;
-        });
-        if (pending != p.changes.rend()) {
-            const auto prior = *pending;
-            if (const auto rc = Cancel(p, c, prior, earliest); rc != VN_OK) return rc;
-        }
-    }
+    if (const auto rc = LockSource(p, c, change, earliest); rc != VN_OK) return rc;
     if (change.source) Cut(p, c, change, out, section);
     if (!suppress && !targetTree.nodes.empty() && change.lock < change.hardEnd) {
         MountOptions options;
@@ -1350,6 +1425,33 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
 
 } // namespace
 
+VnResult detail::ResolveBlendExits(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
+                                   Continuation& c, Service service) {
+    if (c.waitingBlends.empty()) return VN_OK;
+    auto waiting = std::move(c.waitingBlends);
+    c.waitingBlends.clear();
+    for (const auto& wait : waiting) {
+        const auto prior = std::find_if(p.changes.begin(), p.changes.end(), [&](const auto& change) {
+            return change.attempt.op == wait.op && change.sync == forever && !Cancelled(change);
+        });
+        if (prior == p.changes.end()) continue;
+        const auto pending = std::move(*prior);
+        p.changes.erase(prior);
+        const auto found = Find(p, wait.op.owner);
+        if (found == p.instances.end() || found->window.last <= service.now) continue;
+        const auto owner = *found;
+        Motive motive;
+        motive.service = service;
+        motive.received = pending.received;
+        motive.due = pending.due;
+        motive.physical = pending.physical;
+        motive.immutableThroughExclusive = pending.immutableThroughExclusive;
+        const auto rc = Prepare(read, history, p, c, owner, pending.to, wait.row, motive, &pending);
+        if (rc != VN_OK) return rc;
+    }
+    return VN_OK;
+}
+
 VnResult WithdrawUnstarted(const TreePlan& plan, const Attempt& attempt, U64 at, TreePlan& out,
                            Withdrawal scope) noexcept try {
     if (!plan.continuation || plan.paused || plan.moreWork || at > INT64_MAX) return VN_INVALID_ARG;
@@ -1426,6 +1528,7 @@ VnResult Reconcile(const ReadContext& read, const TreePlan& plan, const Motive& 
     if (motive.listeners.empty()) {
         if (const auto rc = ReconsiderClips(read, history, next, *c, motive); rc != VN_OK) return rc;
     }
+    if (const auto rc = ResolveBlendExits(read, history, next, *c, motive.service); rc != VN_OK) return rc;
     const auto status = detail::Finalize(next, motive.service, std::move(c));
     if (status == VN_OK) out = std::move(next);
     return status;
@@ -1718,13 +1821,14 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
             continue;
         if (const auto rc = ReplaceClip(read, history, next, *c, service, i); rc != VN_OK) return rc;
     }
-    if (!choices && !c->emptyClips.empty()) {
+    if (!choices) {
         std::vector<ClipPreview> pending;
         for (const auto& clip : c->emptyClips)
             if (clip.entry.frame >= Limit(service.now) && !Retained(*c, clip.parent) &&
                 RevisionChanged(read, clip.grids)) pending.push_back(clip);
         for (const auto& clip : pending)
             if (const auto rc = RemountClip(read, history, next, *c, service, clip, 0); rc != VN_OK) return rc;
+        if (const auto rc = ResolveBlendExits(read, history, next, *c, service); rc != VN_OK) return rc;
     }
     if (const auto rc = Finalize(next, service, std::move(c)); rc != VN_OK) return rc;
     out = std::move(next);

@@ -1155,6 +1155,115 @@ TEST(MusicPlan, NestQueueInsideFixedBlendResumesToLastChildTail) {
     }
 }
 
+TEST(MusicPlan, BlendExitWaitsForAllMembersAcrossPreparationWindows) {
+    for (const auto horizon : {.1, 10.}) for (double parallel : {1., 8., 0., -1.}) {
+        SCOPED_TRACE(::testing::Message() << horizon << "/" << parallel);
+        Score s;
+        const auto list = s.Group(Mode::Queue, {s.Sound(2), s.Sound(2), s.Part(2, 0, 1)}, {}, Response::Fixed);
+        auto sibling = s.Sound(parallel > 0 ? parallel : 1.);
+        if (!parallel) s.loops.back() = {0, 1};
+        if (parallel < 0) {
+            sibling = s.Group(Mode::Queue, {sibling}, {}, Response::Fixed);
+            s.rows.back().repeat = {0, 1};
+            sibling = s.Group(Mode::Queue, {sibling}, {}, Response::Fixed);
+        }
+        const auto blend = s.Group(Mode::Blend, {list, sibling}, {}, Response::Fixed);
+        const auto target = s.Part(4, .5);
+        const auto root = s.Group(Mode::Match, {blend, target});
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, horizon), {}, p));
+        ASSERT_EQ(VN_OK, Set(s, p, 1, 1, .25));
+        const auto handoff = std::find_if(p.changes.begin(), p.changes.end(), [&](const auto& c) {
+            return c.attempt.op.owner == p.instances.front().id && c.source && c.stage != ChangeStage::Cancelled;
+        });
+        ASSERT_NE(p.changes.end(), handoff);
+        const auto sync = parallel > 0 ? At(std::max(7., parallel)) : At(.75);
+        EXPECT_EQ(parallel > 0 ? ExitAt::ExitPoint : ExitAt::Immediate, handoff->actualExit);
+        EXPECT_EQ(parallel > 0 ? Reason::None : Reason::NoExit, handoff->exitReason);
+        EXPECT_EQ(sync, handoff->sync);
+        EXPECT_EQ(sync - At(.5), handoff->lock);
+        const auto incoming = std::find_if(p.leaves.begin(), p.leaves.end(), [](const auto& leaf) {
+            return leaf.need.leaf.sound.low == 5;
+        });
+        ASSERT_NE(p.leaves.end(), incoming);
+        EXPECT_EQ(sync - At(.5), incoming->need.required.first);
+        EXPECT_EQ(0u, incoming->need.source.sourceStartFrame);
+    }
+}
+
+TEST(MusicPlan, DeferredBlendKeepsTheOriginalHandoffAcrossLongListsAndWithdrawal) {
+    for (const bool cancel : {false, true}) {
+        Score s;
+        const auto queue = s.Group(Mode::Queue, {s.Sound(1)}, {}, Response::Fixed);
+        s.rows.back().repeat.total = cancel ? 1'000'000 : 12;
+        const auto blend = s.Group(Mode::Blend, {queue}, {}, Response::Fixed);
+        const auto inner = s.Group(Mode::Match, {blend, s.Sound(4)}, {Switch(ExitAt::Immediate)});
+        auto rule = Switch(ExitAt::ExitPoint, EnterAt::EntryPoint, 0, 1);
+        rule.fadeOut = {1, absent, Ns(-3.), 3'000'000'000};
+        if (cancel) rule.fadeIn = {1, absent, Ns(-30.), 2'000'000'000};
+        const auto root = s.Group(Mode::Match, {inner, s.Part(8, 4)}, {rule, Rule{}});
+        auto request = s.Start(root, .1);
+        request.service.instances = 24;
+        request.service.leaves = 12;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+        auto write = [&](unsigned axis, float value, double now) {
+            Played(p, now);
+            s.values[axis] = value;
+            auto service = request.service;
+            service.now = At(now);
+            service.through = At(now + .1);
+            return Reconcile(s.Read(), p, {service, service.now, service.now}, {}, p);
+        };
+        ASSERT_EQ(VN_OK, write(2, 1, .25));
+        if (cancel) {
+            for (unsigned step = 0; step < 20; ++step)
+                ASSERT_EQ(VN_OK, write(2, step % 2, .26 + step * .01));
+        }
+        ASSERT_EQ(VN_OK, write(1, 1, .5));
+        EXPECT_TRUE(std::all_of(p.leaves.begin(), p.leaves.end(), [](const auto& l) {
+            return l.need.leaf.sound.low == 1;
+        }));
+        if (cancel) {
+            ASSERT_EQ(VN_OK, write(2, 0, .75));
+            ASSERT_FALSE(p.leaves.empty());
+            EXPECT_EQ(2u, p.leaves.back().need.leaf.sound.low);
+            EXPECT_EQ(At(.75), p.leaves.back().need.required.first);
+            continue;
+        }
+        Score revised = s;
+        revised.revision = 2;
+        revised.rules[1].exitAt = ExitAt::Immediate;
+        revised.rules[1].fadeOut = {};
+        auto service = request.service;
+        for (unsigned step = 5; step <= 65; ++step) {
+            service.now = At(step / 8.);
+            service.through = service.now + At(.25);
+            if (service.through <= p.nextBoundary) continue;
+            Played(p, step / 8.);
+            ASSERT_EQ(VN_OK, Advance(revised.Read(), p, service, {}, p));
+        }
+        const auto handoff = std::find_if(p.changes.begin(), p.changes.end(), [&](const auto& c) {
+            return c.attempt.op.owner == p.instances.front().id && c.source && c.stage != ChangeStage::Cancelled;
+        });
+        ASSERT_NE(p.changes.end(), handoff);
+        EXPECT_EQ(At(.25), handoff->due);
+        EXPECT_EQ(1u, handoff->attempt.ruleRevision);
+        EXPECT_EQ(2u, handoff->attempt.contentRevision);
+        EXPECT_EQ(At(12), handoff->sync);
+        EXPECT_EQ(At(8), handoff->lock);
+        ASSERT_FALSE(p.leaves.empty());
+        EXPECT_EQ(3u, p.leaves.back().need.leaf.sound.low);
+        EXPECT_EQ(At(8), p.leaves.back().need.required.first);
+        EXPECT_EQ(0u, p.leaves.back().need.source.sourceStartFrame);
+        const auto old = std::find_if(p.leaves.begin(), p.leaves.end(), [](const auto& leaf) {
+            return leaf.need.leaf.sound.low == 1 && leaf.need.required.Contains(At(10.5));
+        });
+        ASSERT_NE(p.leaves.end(), old);
+        EXPECT_NEAR(.5, EvaluateGain(*old, At(10.5)), .00001);
+    }
+}
+
 TEST(MusicPlan, NestStemStartRuleIsIdenticalInSectionAndInIsolation) {
     for (const bool blended : {false, true}) {
         Score s;

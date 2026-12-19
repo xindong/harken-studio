@@ -204,6 +204,9 @@ VnResult Mount(const ReadContext&, const SelectionHistory&, const Layout&, const
                TreePlan&, Continuation&, InstanceId& out);
 VnResult Finalize(TreePlan&, Service, std::shared_ptr<Continuation>);
 VnResult Grow(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service);
+VnResult ExtendBlend(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service,
+                     InstanceId blend, U64 lead, bool first, U64& boundary);
+VnResult ResolveBlendExits(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service);
 VnResult RevisitQueue(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&,
                       Service, InstanceId owner, InstanceId source, RowsView<Change> existing);
 VnResult Latest(const ReadContext&, const Instance& previous, Instance& current, bool& changed);
@@ -215,6 +218,12 @@ VnResult RuleFor(const ReadContext&, U64 ownerClosureToken, const ResolvedNode& 
 } // namespace detail
 
 struct Continuation {
+    struct BlendWait {
+        OperationKey op;
+        U32 row;
+        U64 boundary;
+    };
+    std::vector<BlendWait> waitingBlends;
     std::vector<detail::Anchor> anchors;
     std::vector<detail::ClipPreview> emptyClips;
     struct SilentTarget {

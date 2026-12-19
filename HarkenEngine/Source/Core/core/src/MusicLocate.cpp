@@ -1211,6 +1211,8 @@ VnResult Finalize(TreePlan& p, Service service, std::shared_ptr<Continuation> c)
     });
     std::sort(p.selections.begin(), p.selections.end(), Earlier);
     p.nextBoundary = forever;
+    for (const auto& wait : p.continuation->waitingBlends)
+        p.nextBoundary = std::min(p.nextBoundary, wait.boundary);
     for (const auto& anchor : p.continuation->anchors)
         p.nextBoundary = std::min(p.nextBoundary, anchor.nextClip);
     for (const auto& event : p.events) if (event.frame >= service.through) {
@@ -1639,17 +1641,17 @@ static void Retire(TreePlan& plan, Continuation& c, U64 now) {
     });
 }
 
-VnResult Grow(const ReadContext& read, const SelectionHistory& history, TreePlan& plan, Continuation& c,
-              Service service) {
-    Retire(plan, c, service.now);
-    std::vector<std::size_t> due;
-    for (std::size_t k = 0; k < c.anchors.size(); ++k)
-        if (c.anchors[k].nextClip < service.through) due.push_back(k);
-    std::stable_sort(due.begin(), due.end(), [&](auto a, auto b) {
-        return c.anchors[a].nextClip < c.anchors[b].nextClip;
-    });
-    for (const auto k : due)
-        if (const auto rc = ExtendTrack(read, history, plan, c, service, c.anchors[k]); rc != VN_OK) return rc;
+static bool SetsBlendEnd(const TreePlan& plan, InstanceId owner, InstanceId blend) {
+    while (owner && owner != blend) {
+        const auto i = Find(plan, owner);
+        if (i == plan.instances.end() || !Config(i->node) || i->role == Role::Stem) return false;
+        owner = i->parent;
+    }
+    return owner == blend;
+}
+
+static VnResult GrowQueues(const ReadContext& read, const SelectionHistory& history, TreePlan& plan,
+                           Continuation& c, Service service, InstanceId blend = 0, bool first = false) {
     auto previous = std::move(c.queues);
     c.queues.clear();
     std::sort(previous.begin(), previous.end(), [](const auto& a, const auto& b) { return a.owner > b.owner; });
@@ -1665,7 +1667,8 @@ VnResult Grow(const ReadContext& read, const SelectionHistory& history, TreePlan
             if (!anchor) return VN_STALE_HANDLE;
             queue.next = anchor->exactExit;
         }
-        if (prior->window.first >= service.through) {
+        if ((blend && !SetsBlendEnd(plan, queue.owner, blend)) ||
+            (!first && prior->window.first >= service.through)) {
             c.queues.push_back(std::move(queue));
             continue;
         }
@@ -1673,6 +1676,59 @@ VnResult Grow(const ReadContext& read, const SelectionHistory& history, TreePlan
         if (rc != VN_OK) return rc;
     }
     return VN_OK;
+}
+
+VnResult ExtendBlend(const ReadContext& read, const SelectionHistory& history, TreePlan& plan,
+                     Continuation& c, Service service, InstanceId blend, U64 lead, bool first, U64& wake) {
+    auto boundary = [&](const TreePlan& tree, const Continuation& state) {
+        const auto member = Find(tree, blend);
+        if (member == tree.instances.end() || member->end != EndKind::Unknown) return forever;
+        auto next = forever;
+        for (const auto& queue : state.queues) {
+            if (!SetsBlendEnd(tree, queue.owner, blend)) continue;
+            const auto prior = Find(tree, queue.previous);
+            if (prior == tree.instances.end()) continue;
+            if (prior->end == EndKind::Continuous) return forever;
+            if (prior->end == EndKind::Finite) next = std::min(next, prior->window.first);
+        }
+        return next;
+    };
+    auto next = boundary(plan, c);
+    if (next == forever) return VN_OK;
+    service.through += std::min<U64>(INT64_MAX - service.through, lead);
+    if (next < service.through) {
+        if (const auto rc = GrowQueues(read, history, plan, c, service, blend); rc != VN_OK) return rc;
+        next = boundary(plan, c);
+    } else if (first && plan.leaves.size() < service.leaves && plan.instances.size() < service.instances) {
+        // Probe one more seam per branch. Keep it only if it settles the
+        // entire exit, so cancelling and reissuing cannot walk a long list.
+        auto probe = plan;
+        auto state = c;
+        const auto rc = GrowQueues(read, history, probe, state, service, blend, true);
+        if (rc != VN_OK && rc != service.capacityResult && rc != VN_BACKPRESSURE) return rc;
+        if (rc == VN_OK && boundary(probe, state) == forever &&
+            probe.leaves.size() < service.leaves && probe.instances.size() < service.instances) {
+            plan = std::move(probe);
+            c = std::move(state);
+            return VN_OK;
+        }
+    }
+    if (next != forever) wake = next - std::min(next, lead);
+    return VN_OK;
+}
+
+VnResult Grow(const ReadContext& read, const SelectionHistory& history, TreePlan& plan, Continuation& c,
+              Service service) {
+    Retire(plan, c, service.now);
+    std::vector<std::size_t> due;
+    for (std::size_t k = 0; k < c.anchors.size(); ++k)
+        if (c.anchors[k].nextClip < service.through) due.push_back(k);
+    std::stable_sort(due.begin(), due.end(), [&](auto a, auto b) {
+        return c.anchors[a].nextClip < c.anchors[b].nextClip;
+    });
+    for (const auto k : due)
+        if (const auto rc = ExtendTrack(read, history, plan, c, service, c.anchors[k]); rc != VN_OK) return rc;
+    return GrowQueues(read, history, plan, c, service);
 }
 
 } // namespace harken::music::detail
@@ -1701,6 +1757,10 @@ VnResult Advance(const ReadContext& read, const TreePlan& plan, Service service,
     next.origin.service = service;
     auto c = std::make_shared<Continuation>(*plan.continuation);
     if (const auto status = Grow(read, history, next, *c, service); status != VN_OK) return status;
+    if (std::any_of(c->waitingBlends.begin(), c->waitingBlends.end(),
+                    [&](const auto& wait) { return wait.boundary < service.through; })) {
+        if (const auto rc = ResolveBlendExits(read, history, next, *c, service); rc != VN_OK) return rc;
+    }
     if (const auto status = Finalize(next, service, std::move(c)); status != VN_OK) return status;
     out = std::move(next);
     return VN_OK;
@@ -1784,6 +1844,7 @@ VnResult Resume(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
     }
     for (auto& q : c->queues)
         if (q.next.frame != INT64_MAX && !Add(q.next, moved, q.next)) return VN_INVALID_ARG;
+    for (auto& wait : c->waitingBlends) shift(wait.boundary);
     shift(next.nextBoundary);
     shift(next.origin.hardEnd);
     shift(next.origin.service.now);
