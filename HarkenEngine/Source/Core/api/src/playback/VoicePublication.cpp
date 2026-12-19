@@ -2084,7 +2084,7 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
             if (reservation) {
                 const auto& request = reservation->Request();
                 if (request.resourceClosureToken != leaseOrNull->resourceClosureToken ||
-                    request.contentRevision != range->contentRevision || !reservation->Lease())
+                    !reservation->MatchesRange(range))
                     return harken::PlayableStartStatus::MediaMismatch;
                 streamFacts = reservation->Facts();
                 source.facts.streamPreparation = reservation->Lease();
