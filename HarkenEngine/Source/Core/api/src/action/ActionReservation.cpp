@@ -2232,7 +2232,6 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
             owner.stepIndex = plan->deferredStepIndex;
             owner.targetLease = plan->targetPackLease;
             owner.attemptGeneration = attempt->storage.generation;
-            owner.active = true;
         }
         if (preparedCount != 0) {
             auto* previous = FindImmediateActionPlay(*plan, preparedCount - 1u);

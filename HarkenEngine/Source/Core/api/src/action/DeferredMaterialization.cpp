@@ -253,8 +253,7 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
     plan.playCount = record.step.opcode == ActionOpcodeV1::Play ? 1u : 0u;
     plan.stopCount = record.step.opcode == ActionOpcodeV1::Stop ? 1u : 0u;
     plan.materializingDeferred = true;
-    if (record.soundGroup || (record.step.opcode == ActionOpcodeV1::Play &&
-            !record.intendedBoundaryFrame && record.step.target.kind == ActionTargetKindV1::Sound))
+    if (record.soundGroup || (record.step.opcode == ActionOpcodeV1::Play && !record.intendedBoundaryFrame))
         plan.rootHandle = record.firing;
     plan.deferredRecordToken = recordToken;
     if (record.soundGroup) {
@@ -266,16 +265,10 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
     if (record.step.opcode == ActionOpcodeV1::Play &&
         record.step.target.kind == ActionTargetKindV1::Container &&
         record.targetPackLease.leaseToken != 0) {
-        const auto* target = engine.packComposition.FindContainerAtLease(
-            record.targetPackLease, record.step.target.stableId);
-        plan.deferredContainerOwnerRequested = target != nullptr &&
-            target->mode == ContainerModeV1::VariableControl;
-        if (plan.deferredContainerOwnerRequested) {
-            plan.deferredPoolToken = claim.token;
-            plan.deferredRecordToken = recordToken;
-            plan.deferredFiring = record.firing;
-            plan.deferredStepIndex = record.stepIndex;
-        }
+        plan.deferredContainerOwnerRequested = true;
+        plan.deferredPoolToken = claim.token;
+        plan.deferredFiring = record.firing;
+        plan.deferredStepIndex = record.stepIndex;
     }
 
     auto& firingScratch = engine.actionFiringPlanScratch[0];
@@ -497,22 +490,23 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             return finalize();
         }
     }
-    if (!ReserveImmediateActionPlays(&plan, plan.playCount + plan.stopCount)) {
+    const bool reserved = ReserveImmediateActionPlays(&plan, plan.playCount + plan.stopCount);
+    auto* container = plan.deferredContainerOwnerRequested
+        ? FindImmediateActionPlay(plan, 0) : nullptr;
+    const bool ownsContainer = container && container->storage.deferredContainerOwner.active;
+    if (!reserved) {
         if (record.step.opcode == ActionOpcodeV1::Stop) {
             settleStopLeaf(false, plan.result,
                            ActionDeferredTerminalReason(plan.result));
             return finalize();
         }
-        auto* owned = plan.deferredContainerOwnerRequested
-            ? FindImmediateActionPlay(plan, 0) : nullptr;
-        if (owned != nullptr &&
-            owned->storage.deferredContainerOwner.active &&
+        if (ownsContainer &&
             (plan.queueProgramCapacityRefused ||
              !boundedBackpressure(plan.result))) {
-            return failOwnedContainer(owned, plan.result);
+            return failOwnedContainer(container, plan.result);
         }
         if (!plan.queueProgramCapacityRefused && boundedBackpressure(plan.result)) {
-            return retryOwnedContainer(owned);
+            return retryOwnedContainer(container);
         }
         failPlay(plan.result, ActionDeferredTerminalReason(plan.result));
         return finalize();
@@ -552,9 +546,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             return retryOwnedContainer(FindImmediateActionPlay(plan, 0));
         }
         if (retagged != VN_OK) {
-            if (plan.deferredContainerOwnerRequested)
-                return failOwnedContainer(FindImmediateActionPlay(plan, 0),
-                                          retagged);
+            if (ownsContainer) return failOwnedContainer(container, retagged);
             ReleaseImmediateActionPlays(&plan, 1);
             failPlay(retagged, ActionDeferredTerminalReason(retagged));
             return finalize();
@@ -651,7 +643,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             failPlay(VN_RUNTIME_RECREATE_REQUIRED,
                      ActionTerminalReason::GenerationExhausted);
         }
-        if (plan.deferredContainerOwnerRequested) {
+        if (ownsContainer) {
             auto* owned = FindImmediateActionPlay(plan, 0);
             if (owned == nullptr ||
                 !owned->storage.deferredContainerOwner.active) {

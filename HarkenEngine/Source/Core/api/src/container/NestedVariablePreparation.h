@@ -37,7 +37,7 @@ bool PrepareContainerNestedVariableControl(
     const auto& planned = context.entry;
     const bool packVariableControl =
         std::is_same_v<WorldView, harken::PackPlaybackView>;
-    scratch->variableControl = true;
+    scratch->BeginVariableControlOwnership();
     const auto fail = [&](VnResult result) noexcept {
         context.result = result;
         (void)operations.Release(scratch);

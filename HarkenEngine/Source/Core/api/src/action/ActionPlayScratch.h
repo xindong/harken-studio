@@ -749,6 +749,17 @@ public:
     bool variableControlCommitted = false;
     bool prepared = false;
 
+    // A deferred Container may select a VC below its authored root. Only
+    // actual VC ownership requires the private rollback protocol. An earlier
+    // media wait must still be able to release the ordinary attempt.
+    void BeginVariableControlOwnership() noexcept {
+        variableControl = true;
+        auto& owner = storage.deferredContainerOwner;
+        if (packLeaseOrigin == PackLeaseProvenance::DeferredRecordBorrowed &&
+            owner.attemptGeneration != 0 && owner.attemptGeneration == storage.generation)
+            owner.active = true;
+    }
+
     auto VoiceOwnerContextSides() noexcept {
         return std::array{voiceStarts.Owners(), queueSuccessorVoiceStarts.Owners()};
     }
