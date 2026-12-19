@@ -73,6 +73,7 @@ struct Identity {
     U32 executionOrdinal = 0;
 };
 struct Service {
+    // Preparation covers [now, through). An event at through is still pending.
     U64 now = 0, through = 0;
     // These are control work and storage budgets, not nesting limits.
     U64 work = forever, instances = forever, leaves = forever;

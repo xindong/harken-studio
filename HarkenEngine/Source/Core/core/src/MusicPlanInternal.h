@@ -27,7 +27,9 @@ inline bool Live(const Container* c) noexcept {
         (c->mode == Mode::Blend && c->blendPlay == BlendPlay::ByRegion));
 }
 inline auto Find(auto& plan, InstanceId id) noexcept {
-    return std::find_if(plan.instances.begin(), plan.instances.end(), [id](const auto& i) { return i.id == id; });
+    const auto it = std::lower_bound(plan.instances.begin(), plan.instances.end(), id,
+        [](const auto& item, InstanceId value) { return item.id < value; });
+    return it != plan.instances.end() && it->id == id ? it : plan.instances.end();
 }
 inline bool Under(const TreePlan& p, InstanceId child, InstanceId parent) noexcept {
     while (child) {

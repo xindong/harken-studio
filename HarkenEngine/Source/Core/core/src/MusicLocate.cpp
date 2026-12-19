@@ -1,6 +1,7 @@
 #include "MusicPlanInternal.h"
 
 #include <numeric>
+#include <unordered_set>
 
 namespace harken::music::detail {
 
@@ -774,7 +775,7 @@ VnResult Finalize(TreePlan& p, Service service, std::shared_ptr<Continuation> c)
     });
     std::sort(p.selections.begin(), p.selections.end(), Earlier);
     p.nextBoundary = forever;
-    for (const auto& event : p.events) if (event.frame > service.through) {
+    for (const auto& event : p.events) if (event.frame >= service.through) {
         p.nextBoundary = event.frame;
         break;
     }
@@ -919,14 +920,60 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
 
 } // namespace
 
+static void Retire(TreePlan& plan, Continuation& c, U64 now) {
+    if (!now || plan.instances.empty()) return;
+    std::unordered_set<InstanceId> protectedIds;
+    protectedIds.insert(plan.instances.front().id);
+    for (const auto& cursor : c.queues) protectedIds.insert(cursor.previous);
+    for (const auto& t : plan.selections) {
+        const auto found = Find(plan, t.instance);
+        if (found != plan.instances.end() && found->actualStart == forever) protectedIds.insert(t.instance);
+    }
+    std::erase_if(c.held, [&](const auto& h) {
+        const auto link = std::find_if(plan.changes.begin(), plan.changes.end(), [&](const auto& change) {
+            return change.attempt == h.by;
+        });
+        if (link == plan.changes.end() || link->actualStart != forever || link->actualSync != forever)
+            return true;
+        for (const auto& i : plan.instances)
+            if (Under(plan, i.id, link->source)) protectedIds.insert(i.id);
+        return false;
+    });
+    // Keep the path to every surviving endpoint, including an unacknowledged
+    // selection and the last item needed to calculate a Queue seam.
+    for (auto i = plan.instances.rbegin(); i != plan.instances.rend(); ++i) {
+        if (i->window.last > now || protectedIds.contains(i->id)) protectedIds.insert(i->parent);
+    }
+    std::unordered_set<InstanceId> removed;
+    for (const auto& i : plan.instances)
+        if (i.window.last <= now && !protectedIds.contains(i.id)) removed.insert(i.id);
+    std::erase_if(plan.changes, [&](const auto& change) {
+        if (removed.contains(change.attempt.op.owner)) return true;
+        if (change.stage == ChangeStage::Cancelled) return change.decided < now;
+        return change.sync < now && (!change.source || change.sourceEnd <= now) &&
+            (!change.target || removed.contains(change.target));
+    });
+    std::erase_if(plan.events, [&](const auto& e) {
+        return removed.contains(e.instance) || removed.contains(e.attempt.op.owner) ||
+            (e.kind == EventKind::Sync && e.frame < now && !std::any_of(plan.changes.begin(), plan.changes.end(),
+                [&](const auto& x) { return x.attempt == e.attempt; }));
+    });
+    std::erase_if(plan.leaves, [&](const auto& leaf) { return removed.contains(leaf.need.instance); });
+    std::erase_if(plan.selections, [&](const auto& t) { return removed.contains(t.instance); });
+    std::erase_if(plan.instances, [&](const auto& i) { return removed.contains(i.id); });
+    std::erase_if(c.anchors, [&](const auto& a) { return removed.contains(a.id); });
+    std::erase_if(c.queues, [&](const auto& q) { return removed.contains(q.owner); });
+}
+
 VnResult Grow(const ReadContext& read, const SelectionHistory& history, TreePlan& plan, Continuation& c,
               Service service) {
+    Retire(plan, c, service.now);
     auto previous = std::move(c.queues);
     c.queues.clear();
     for (auto& queue : previous) {
         const auto prior = Find(plan, queue.previous);
         if (prior == plan.instances.end()) continue;
-        if (prior->window.first > service.through) {
+        if (prior->window.first >= service.through) {
             c.queues.push_back(std::move(queue));
             continue;
         }

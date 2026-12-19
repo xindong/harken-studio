@@ -95,7 +95,7 @@ TEST(MusicTime, ElasticGainPreservesSyncAndPostSyncPhase) {
 TreePlan DrawPlan(U64 root, U64 base, U32 row) {
     TreePlan p;
     p.origin.identity.root = root;
-    p.origin.service.through = 100;
+    p.origin.service.through = 101;
     Attempt attempt{{root, 1, 1}, 1, 1, 7, 9};
     SelectionState proposed;
     proposed.key = {{1, 2}, {2, 3}, 4, 5, 6};
@@ -371,8 +371,9 @@ TEST(MusicLocate, AdvanceExtendsQueueWithoutReplacingPublishedLeaf) {
     EXPECT_EQ(b.instance, p.leaves[1].need.instance);
     EXPECT_EQ(At(32), p.leaves[2].need.required.first);
     ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(30), At(33)}, {}, p));
-    ASSERT_EQ(4u, p.leaves.size());
-    EXPECT_EQ(At(48), p.leaves[3].need.required.first);
+    ASSERT_EQ(3u, p.leaves.size());
+    EXPECT_EQ(b.leaf, p.leaves[0].need.leaf);
+    EXPECT_EQ(At(48), p.leaves.back().need.required.first);
     EXPECT_EQ(At(66.5), p.instances[0].window.last);
 }
 
@@ -557,6 +558,66 @@ TEST(MusicPlan, Case15SilenceKeepsParentClockAndExitDoesNotRestartStem) {
     EXPECT_EQ(0u, p.changes.back().target);
     EXPECT_EQ(count, p.leaves.size());
     EXPECT_EQ(At(18), p.leaves.back().need.required.last);
+}
+
+TEST(MusicPlan, Case5LateMediaChoosesNextMeasureOrCropsOnlyPreSync) {
+    for (auto policy : {Late::Postpone, Late::StayOnTime}) {
+        Score s;
+        auto explore = s.Part(32);
+        auto battle = s.Part(16, 0.5);
+        auto rule = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+        rule.fadeOut = {1, absent, Ns(-0.5), 500000000};
+        rule.whenLate = policy;
+        auto root = s.Group(Mode::Match, {explore, battle}, {rule, Rule{}});
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 4.5));
+        const auto attempt = p.leaves.back().need.attempt;
+        ASSERT_EQ(VN_OK, DeferUntil(s.Read(), p, attempt, At(5.75), {At(5.25), At(6)}, {}, p));
+        ASSERT_EQ(2u, p.leaves.size());
+        const auto& change = p.changes.back();
+        EXPECT_EQ(Reason::LateMedia, change.timingReason);
+        EXPECT_EQ(attempt.op, change.attempt.op);
+        EXPECT_NE(attempt.attempt, change.attempt.attempt);
+        const bool late = policy == Late::Postpone;
+        EXPECT_EQ(At(late ? 8 : 6), change.sync);
+        EXPECT_EQ(At(late ? 7.5 : 5.75), p.leaves[1].need.required.first);
+        EXPECT_EQ(At(late ? 8 : 6.25), p.leaves[0].need.required.last);
+        EXPECT_EQ(At(late ? 0 : 0.25), p.leaves[1].need.source.sourceStartFrame);
+    }
+}
+
+TEST(MusicPlan, LongRunningQueueKeepsOnlyAudibleTailAndSuccessors) {
+    Score s;
+    auto queue = s.Group(Mode::Queue, {s.Part(1, 0.125, 0.25)});
+    s.rows[0].repeat.infinite = 1;
+    TreePlan p;
+    auto request = s.Start(queue, 0.25);
+    request.service.instances = 20;
+    request.service.leaves = 5;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+    for (U64 second = 1; second <= 4096; ++second) {
+        Service service{second * hz, second * hz + hz / 4, forever, 20, 5};
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, service, {}, p)) << second;
+        ASSERT_LE(p.instances.size(), 13u);
+        ASSERT_LE(p.leaves.size(), 4u);
+        ASSERT_LE(p.changes.size(), 5u);
+        ASSERT_LE(p.events.size(), 32u);
+        ASSERT_FALSE(p.leaves.empty());
+        ASSERT_EQ((second + 1) * hz, p.leaves.back().need.required.first);
+    }
+    EXPECT_EQ(At(4096.375), p.nextBoundary);
+}
+
+TEST(MusicPlan, HalfOpenPreparationIncludesBoundaryOnlyInNextService) {
+    auto plan = DrawPlan(11, 0, 31);
+    SelectionHistory history;
+    plan.origin.service.through = 100;
+    ASSERT_EQ(VN_OK, ReserveSelections(plan, history));
+    EXPECT_TRUE(history.pending.empty());
+    plan.origin.service.through++;
+    ASSERT_EQ(VN_OK, ReserveSelections(plan, history));
+    EXPECT_EQ(1u, history.pending.size());
 }
 
 } // namespace
