@@ -202,6 +202,18 @@ bool StreamManager::ConsumeWorkerFailureForLog() noexcept {
 VnResult StreamManager::ResolvePackSource(
     const std::shared_ptr<const PackMediaRange>& range, StreamFacts* out,
     std::shared_ptr<const PackMediaRange>* preparationLease, std::shared_ptr<SourceOpen>* pending) {
+    return ResolvePackSource(range, out, preparationLease, pending, nullptr);
+}
+
+VnResult StreamManager::ResolvePackSource(
+    const std::shared_ptr<const PackMediaRange>& range, StreamFacts* out,
+    std::shared_ptr<const PackMediaRange>* preparationLease, std::shared_ptr<SourceOpen>* pending,
+    bool* waitingForOpen) {
+    if (waitingForOpen) *waitingForOpen = false;
+    const auto waiting = [&] {
+        if (waitingForOpen) *waitingForOpen = true;
+        return VN_BACKPRESSURE;
+    };
     if (!range) return VN_INVALID_ARG;
     const bool embeddedPrefix = pending && !range->external && !range->vorbis && range->runtimeMedia &&
         range->runtimeMedia->info.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT;
@@ -251,16 +263,19 @@ VnResult StreamManager::ResolvePackSource(
                 *pending = std::move(job);
                 m_serviceWake.Signal();
             } catch (const std::bad_alloc&) { return VN_OUT_OF_MEMORY; }
-            return VN_BACKPRESSURE;
+            return waiting();
         }
         const auto& job = **pending;
         if (job.input != range || job.cancelled.load(std::memory_order_acquire)) return VN_INVALID_ARG;
         if (!job.complete.load(std::memory_order_acquire))
-            return WorkerState() == StreamWorkerState::Ready ? VN_BACKPRESSURE : VN_DEVICE_ERROR;
+            return WorkerState() == StreamWorkerState::Ready ? waiting() : VN_DEVICE_ERROR;
         if (job.result != VN_OK) {
             const auto result = job.result;
             // A busy resolver needs a fresh attempt on the next service pass.
-            if (result == VN_BACKPRESSURE) pending->reset();
+            if (result == VN_BACKPRESSURE) {
+                pending->reset();
+                return waiting();
+            }
             return result;
         }
         opened = job.opened;

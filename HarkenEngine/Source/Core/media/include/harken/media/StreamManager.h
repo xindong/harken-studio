@@ -111,6 +111,11 @@ public:
     VnResult ResolvePackSource(const std::shared_ptr<const PackMediaRange>& range,
                                StreamFacts* out, std::shared_ptr<const PackMediaRange>* preparationLease = nullptr,
                                std::shared_ptr<SourceOpen>* pending = nullptr);
+    // Only an outstanding read or a busy resolver is a media wait. Pool and
+    // file admission failures retain their normal scheduling dependencies.
+    VnResult ResolvePackSource(const std::shared_ptr<const PackMediaRange>& range,
+                               StreamFacts* out, std::shared_ptr<const PackMediaRange>* preparationLease,
+                               std::shared_ptr<SourceOpen>* pending, bool* waitingForOpen);
 
     // Facts by file index rather than id — the generation-pinned lookup a
     // deferred stream start uses so it begins on the file it was admitted
