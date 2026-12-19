@@ -1457,6 +1457,125 @@ TEST(MusicPlan, QueueDurationCannotStartAPickupWhenTheOuterExitForbidsItsBody) {
     }
 }
 
+TEST(MusicPlan, WithdrawDuringSuppressedPickupRejoinsItsPhaseAndCommitsTheChoiceOnce) {
+    for (bool external : {false, true}) for (U64 at : {At(1.5), At(1.75) + 1}) {
+        SCOPED_TRACE(::testing::Message() << external << '/' << at);
+        Score s;
+        const auto a = s.Part(2);
+        const auto b = s.Group(Mode::Single, {s.Part(2, .5), s.Part(2, .5)});
+        auto join = Switch(ExitAt::ExitPoint, EnterAt::EntryPoint, 0, 1);
+        join.fadeIn = {1, absent, Ns(-.5), 500000000};
+        const auto list = s.Group(Mode::Queue, {a, b}, {join, Rule{}});
+        const auto root = s.Group(Mode::Match, {list, s.Part(8)});
+        auto read = s.Read();
+        static const auto original = read.sound;
+        if (external) {
+            read.sound = [](const void* ptr, const PlayableRefV1& ref, RowsView<MusicPathStep> path,
+                            SoundFacts& facts) noexcept -> VnResult {
+                const auto result = original(ptr, ref, path, facts);
+                if (ref.stableId.low == 2) {
+                    facts.source.residentExactMedia = false;
+                    facts.source.resolvedSourceRatio = .5;
+                    facts.decodePrerollFrames = 64;
+                    facts.sourceGeneration = 42;
+                }
+                return result;
+            };
+        }
+        TreePlan p;
+        auto start = s.Start(root, .125);
+        start.service.instances = 32;
+        ASSERT_EQ(VN_OK, LocateAt(read, start, {}, p));
+        Played(p, .25);
+        s.values[0] = 1;
+        ASSERT_EQ(VN_OK, Reconcile(read, p, {{At(.25), At(.375), forever, 32}, At(.25), At(.25)}, {}, p));
+        ASSERT_TRUE(p.selections.empty());
+        ASSERT_TRUE(std::none_of(p.leaves.begin(), p.leaves.end(), [](const auto& leaf) {
+            return leaf.need.leaf.sound.low == 2;
+        }));
+        const auto held = p;
+        s.values[0] = 0;
+        const auto before = at - 32;
+        ASSERT_EQ(VN_OK, Reconcile(read, p, {{before, at + 1024, forever, 32}, before, before, at}, {}, p));
+        const auto lead = std::find_if(p.leaves.begin(), p.leaves.end(), [](const auto& leaf) {
+            return leaf.need.leaf.sound.low == 2;
+        });
+        ASSERT_NE(p.leaves.end(), lead);
+        const auto& need = lead->need;
+        const auto elapsed = at - At(1.5);
+        EXPECT_EQ((MixWindow{at, At(4)}), need.required);
+        EXPECT_EQ(at, need.source.absoluteLogicalStartFrame);
+        EXPECT_EQ(external ? elapsed / 2 : elapsed, need.source.sourceStartFrame);
+        if (external) {
+            EXPECT_EQ(elapsed ? U64{1} << 63 : 0, need.source.sourcePhase.high);
+            EXPECT_EQ(elapsed ? elapsed / 2 - 64 : 0, need.prerollStartFrame);
+            EXPECT_EQ(42u, need.sourceGeneration);
+        }
+        EXPECT_NEAR(static_cast<float>(elapsed) / At(.5), EvaluateGain(*lead, at), .00001f);
+        MediaDeadline deadline;
+        ASSERT_EQ(VN_OK, CheckMediaDeadline(p, need.attempt, deadline, need.leaf.id));
+        EXPECT_FALSE(deadline.liveTarget);
+        EXPECT_EQ(at, deadline.firstRequired);
+        EXPECT_EQ(at, deadline.sourceLimit);
+        const auto seam = std::find_if(p.changes.begin(), p.changes.end(), [&](const auto& change) {
+            return change.attempt == need.attempt;
+        });
+        ASSERT_NE(p.changes.end(), seam);
+        EXPECT_EQ(at, seam->lock);
+        EXPECT_EQ(At(2), seam->sync);
+        ASSERT_EQ(1u, p.selections.size());
+        EXPECT_EQ(at, p.selections.front().start);
+        SelectionHistory history;
+        ASSERT_EQ(VN_OK, ReserveSelections(p, history));
+        for (const auto& e : p.events) {
+            if (e.kind != EventKind::Start || e.attempt != seam->attempt) continue;
+            EXPECT_EQ(at, e.frame);
+            ASSERT_EQ(VN_OK, ApplyReceipt(p, {e, e.frame}, history));
+        }
+        EXPECT_TRUE(history.pending.empty());
+        ASSERT_EQ(1u, history.committed.size());
+        EXPECT_EQ(1u, history.committed.front().version);
+        TreePlan rejected;
+        ASSERT_EQ(VN_OK, WithdrawUnstarted(held, held.changes.back().attempt, at, rejected));
+        ASSERT_EQ(1u, rejected.selections.size());
+        EXPECT_EQ(at, rejected.selections.front().start);
+    }
+}
+
+TEST(MusicPlan, WithdrawAfterTheSuppressedPickupClipEndsWaitsForTheBody) {
+    for (bool rolling : {false, true}) {
+        Score s;
+        const auto a = s.Part(2);
+        const auto b = s.Lane(s.Sound(2), -.5, .125, 2, false);
+        auto body = s.clips.back();
+        body.start = 0;
+        body.duration = Ns(2);
+        body.occurrenceOrdinal = body.placementOrdinal = 1;
+        ++body.clipId.low;
+        s.clips.push_back(body);
+        s.tracks.back().clips.count = 2;
+        const auto list = s.Group(Mode::Queue, {a, s.Group(Mode::Single, {b})});
+        const auto root = s.Group(Mode::Match, {list, s.Part(8)});
+        auto request = s.Start(root, .125);
+        const U64 capacity = rolling ? 32 : forever;
+        request.service.instances = capacity;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+        Played(p, .25);
+        s.values[0] = 1;
+        ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, {{At(.25), At(.375), forever, capacity}, At(.25), At(.25)}, {}, p));
+        s.values[0] = 0;
+        ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, {{At(1.75), At(1.9), forever, capacity}, At(1.75), At(1.75)}, {}, p));
+        ASSERT_EQ(1u, p.selections.size());
+        EXPECT_EQ(At(2), p.selections.front().start);
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(1.95), At(2.1), forever, capacity}, {}, p));
+        ASSERT_EQ(2u, p.leaves.size());
+        EXPECT_EQ(body.clipId, p.leaves.back().need.leaf.clipId);
+        EXPECT_EQ((MixWindow{At(2), At(4)}), p.leaves.back().need.required);
+        EXPECT_EQ(0u, p.leaves.back().need.source.sourceStartFrame);
+    }
+}
+
 TEST(MusicPlan, FutureClipReadsLatestSelectionBeforeHardEntry) {
     for (const auto response : {Response::Fixed, Response::Live}) for (const bool stem : {false, true}) {
         SCOPED_TRACE(::testing::Message() << static_cast<int>(response) << "/" << stem);

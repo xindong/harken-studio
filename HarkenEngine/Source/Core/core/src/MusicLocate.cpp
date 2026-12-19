@@ -1518,6 +1518,16 @@ static void Retire(TreePlan& plan, Continuation& c, U64 now) {
     std::erase_if(plan.leaves, [&](const auto& leaf) { return removed.contains(leaf.need.instance); });
     std::erase_if(plan.selections, [&](const auto& t) { return removed.contains(t.instance); });
     std::erase_if(plan.instances, [&](const auto& i) { return removed.contains(i.id); });
+    // A hard clip end retires its contents even while an outer cut remains
+    // reversible. A later withdrawal must not resurrect an expired pickup.
+    if (!removed.empty()) for (auto& held : c.held) {
+        std::erase_if(held.prior, [&](const auto& row) { return removed.contains(row.id); });
+        std::erase_if(held.events, [&](const auto& event) {
+            return removed.contains(event.instance) || removed.contains(event.attempt.op.owner);
+        });
+        std::erase_if(held.leaves, [&](const auto& leaf) { return removed.contains(leaf.need.instance); });
+        std::erase_if(held.selections, [&](const auto& ticket) { return removed.contains(ticket.instance); });
+    }
     std::erase_if(c.anchors, [&](const auto& a) { return removed.contains(a.id); });
     std::erase_if(c.emptyClips, [&](const auto& clip) {
         return removed.contains(clip.parent) || clip.entry.frame < Limit(now);
