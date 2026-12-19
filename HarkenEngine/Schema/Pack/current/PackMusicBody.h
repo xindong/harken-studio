@@ -1,7 +1,7 @@
 #ifndef HARKEN_PACK_MUSIC_BODY_H
 #define HARKEN_PACK_MUSIC_BODY_H
 
-#include "PackWorldBody.h"
+#include "PackWorldTypes.h"
 
 #define HK_PACK_MUSIC_BODY_VINTAGE UINT64_C(22)
 #define HK_PACK_MUSIC_ABSENT UINT32_MAX
