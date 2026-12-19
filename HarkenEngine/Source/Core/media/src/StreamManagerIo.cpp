@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <limits>
 #include <new>
 
 namespace harken {
@@ -64,9 +63,16 @@ void StreamManager::DrainCleanupAfterStop() noexcept {
     for (const auto& source : adopted) source->ReleaseLease();
 }
 
-void StreamManager::StopIo() noexcept {
-    for (auto& lane : m_ioLanes) lane->cancelled.store(true, std::memory_order_release);
+void StreamManager::CancelIo() noexcept {
+    for (auto& lane : m_ioLanes) {
+        lane->cancelled.store(true, std::memory_order_release);
+        if (auto job = lane->runningOpen.lock()) job->cancelled.store(true, std::memory_order_release);
+    }
     for (auto& slot : m_slots) slot.io.cancelled.store(true, std::memory_order_release);
+}
+
+void StreamManager::StopIo() noexcept {
+    CancelIo();
     {
         std::lock_guard<std::mutex> lock(m_ioMutex);
         m_ioStop.store(true, std::memory_order_release);
@@ -111,7 +117,7 @@ VnResult StreamManager::OpenSource(SourceOpen& job) {
 }
 
 void StreamManager::IoMain(std::size_t index) {
-    if (index >= static_cast<std::size_t>(kSteadyIoOwner)) { SteadyIoMain(); return; }
+    if (index >= static_cast<std::size_t>(FirstSteadyLane())) { SteadyIoMain(); return; }
     auto& lane = *m_ioLanes[index];
     for (;;) {
         {
@@ -221,6 +227,8 @@ void StreamManager::SettleIo() {
             }
             slot.ioLane = -1;
             lane.slot = nullptr;
+        } else if (lane.kind == IoLane::Kind::Open) {
+            lane.runningOpen.reset();
         }
         lane.state.store(0, std::memory_order_release);
     }
@@ -360,8 +368,7 @@ void StreamManager::DispatchIo() {
             lane.cancelled.store(false, std::memory_order_relaxed);
             lane.state.store(1, std::memory_order_release);
         }
-        // The two mailboxes share this condition variable but have different
-        // predicates. Wake both so the owner of this job always observes it.
+        // These mailboxes share a condition variable but have different predicates.
         m_ioWake.notify_all();
     };
     QueueDrainedAdoptedSources();
@@ -373,20 +380,24 @@ void StreamManager::DispatchIo() {
         dispatch(cleanupLane);
     }
     if (WorkerState() != StreamWorkerState::Ready) return;
-    while (cleanupLane.state.load(std::memory_order_acquire) == 0 && !m_sourceOpens.empty()) {
-        auto job = m_sourceOpens.front().lock();
-        m_sourceOpens.pop_front();
-        if (!job || job->cancelled.load(std::memory_order_acquire)) continue;
-        cleanupLane.kind = IoLane::Kind::Open;
-        cleanupLane.open = std::move(job);
-        dispatch(cleanupLane);
+    for (int i = kFirstOpenLane; i < FirstPreparationLane() && !m_sourceOpens.empty(); ++i) {
+        auto& lane = *m_ioLanes[i];
+        if (lane.state.load(std::memory_order_acquire) != 0) continue;
+        while (!m_sourceOpens.empty()) {
+            auto job = m_sourceOpens.front().lock();
+            m_sourceOpens.pop_front();
+            if (!job || job->cancelled.load(std::memory_order_acquire)) continue;
+            lane.kind = IoLane::Kind::Open;
+            lane.runningOpen = job;
+            lane.open = std::move(job);
+            dispatch(lane);
+            break;
+        }
     }
     if (m_slots.size() == 0) return;
-    auto& prepare = *m_ioLanes[kPreparationIoLane];
     std::size_t queuedSteady = 0;
     m_refillCandidates.clear();
-    StreamSlot* preparation = nullptr;
-    double leastTime = std::numeric_limits<double>::infinity();
+    std::array<RefillCandidate, kMaxIoWidth> preparations{};
     for (std::size_t n = 0; n < m_slots.size(); ++n) {
         auto& slot = m_slots[(m_slotCursor + n) % m_slots.size()];
         if (slot.ioLane >= 0 || slot.feedStopped || slot.packetCapacityLimited ||
@@ -395,9 +406,14 @@ void StreamManager::DispatchIo() {
         const double time = static_cast<double>(slot.ring.ReadAvailable()) / m_files[slot.fileIndex]->packRange->sampleRate;
         if (slot.ring.startPromoted.load(std::memory_order_acquire)) {
             m_refillCandidates.push_back({&slot, time});
-        } else if (time < leastTime) {
-            preparation = &slot;
-            leastTime = time;
+        } else {
+            // Keep the shortest buffers first and retain cursor order for ties.
+            RefillCandidate candidate{&slot, time};
+            for (auto& prior : preparations) {
+                if (!prior.slot || candidate.remainingSeconds < prior.remainingSeconds)
+                    std::swap(prior, candidate);
+                if (!candidate.slot) break;
+            }
         }
     }
     std::sort(m_refillCandidates.begin(), m_refillCandidates.end(),
@@ -405,7 +421,7 @@ void StreamManager::DispatchIo() {
             if (a.remainingSeconds != b.remainingSeconds) return a.remainingSeconds < b.remainingSeconds;
             return a.slot->index < b.slot->index;
         });
-    const auto submit = [&](StreamSlot& slot, bool steady) {
+    const auto submit = [&](StreamSlot& slot, int owner) {
         auto cursor = BeginSlotService(slot);
         cursor.maxServeFrames = static_cast<std::uint32_t>(std::min<std::uint64_t>(
             cursor.maxServeFrames, slot.passGoal - slot.ring.writeIndex.load(std::memory_order_relaxed)));
@@ -413,7 +429,7 @@ void StreamManager::DispatchIo() {
         if (!AdvanceSlot(cursor, &job)) return;
         slot.stagedChunk = kNoChunk;
         m_slotCursor = static_cast<std::size_t>(slot.index) + 1;
-        if (steady) {
+        if (owner == kSteadyIoOwner) {
             std::lock_guard<std::mutex> lock(m_ioMutex);
             // Queue insertion is the only fallible step. No ownership is
             // published if it fails; the manager can retry that missing chunk.
@@ -426,7 +442,8 @@ void StreamManager::DispatchIo() {
             if (queuedSteady == 0) m_steadyWake.notify_one();
             ++queuedSteady;
         } else {
-            slot.ioLane = kPreparationIoLane;
+            slot.ioLane = owner;
+            auto& prepare = *m_ioLanes[owner];
             prepare.kind = IoLane::Kind::Chunk;
             prepare.slot = &slot;
             job.cancellation = {&prepare.cancelled};
@@ -434,15 +451,19 @@ void StreamManager::DispatchIo() {
             dispatch(prepare);
         }
     };
-    if (preparation && prepare.state.load(std::memory_order_acquire) == 0)
-        submit(*preparation, false);
+    auto next = preparations.begin();
+    for (int i = FirstPreparationLane(); i < FirstSteadyLane() && next != preparations.end() && next->slot; ++i) {
+        if (m_ioLanes[i]->state.load(std::memory_order_acquire) != 0) continue;
+        submit(*next->slot, i);
+        ++next;
+    }
     for (auto begin = m_refillCandidates.begin(); begin != m_refillCandidates.end();) {
         const auto end = std::find_if(begin + 1, m_refillCandidates.end(),
             [&](const auto& c) { return c.remainingSeconds != begin->remainingSeconds; });
         const auto first = std::lower_bound(begin, end, m_slotCursor,
             [](const auto& c, std::size_t cursor) { return c.slot->index < cursor; });
-        for (auto it = first; it != end; ++it) submit(*it->slot, true);
-        for (auto it = begin; it != first; ++it) submit(*it->slot, true);
+        for (auto it = first; it != end; ++it) submit(*it->slot, kSteadyIoOwner);
+        for (auto it = begin; it != first; ++it) submit(*it->slot, kSteadyIoOwner);
         begin = end;
     }
     if (queuedSteady > 1) m_steadyWake.notify_one();

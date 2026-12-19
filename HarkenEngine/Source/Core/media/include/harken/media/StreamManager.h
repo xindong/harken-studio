@@ -394,14 +394,18 @@ private:
     };
 
     static constexpr int kCleanupIoLane = 0;
-    static constexpr int kPreparationIoLane = 1;
-    static constexpr int kSteadyIoOwner = 2;
+    static constexpr int kFirstOpenLane = 1;
+    static constexpr int kMaxIoWidth = 2;
+    static constexpr int kSteadyIoOwner = 0; // Per-slot mailbox, never a preparation lane.
+    int IoWidth() const noexcept { return m_slotLimit < kMaxIoWidth ? static_cast<int>(m_slotLimit) : kMaxIoWidth; }
+    int FirstPreparationLane() const noexcept { return kFirstOpenLane + IoWidth(); }
+    int FirstSteadyLane() const noexcept { return FirstPreparationLane() + IoWidth(); }
 
     struct StreamSlot {
         std::uint32_t index = 0;
         StreamRing ring;
         bool promotionPending = false; // Logic-owned; not ring ownership.
-        int ioLane = -1; // -1 idle, kPreparationIoLane or kSteadyIoOwner
+        int ioLane = -1; // -1 idle, kSteadyIoOwner or the actual preparation lane.
         SlotIoJob io;
         ReadWindow window;
         std::uint64_t passGoal = 0;
@@ -469,6 +473,7 @@ private:
     void ServiceRequests();
     void IoMain(std::size_t laneIndex);
     void SteadyIoMain();
+    void CancelIo() noexcept;
     void StopIo() noexcept;
     void QueueCleanup(std::unique_ptr<StreamFile> file) noexcept;
     void QueueDrainedAdoptedSources() noexcept;
@@ -506,6 +511,9 @@ private:
     struct IoLane {
         enum class Kind { Chunk, Cleanup, Open } kind = Kind::Chunk;
         std::shared_ptr<SourceOpen> open;
+        // The worker owns open until completion. The manager keeps only
+        // a cancellation handle so it never races the worker's release.
+        std::weak_ptr<SourceOpen> runningOpen;
         std::atomic<unsigned> state{0}; // idle, queued, running, completed
         std::atomic<bool> cancelled{false};
         ChunkJob chunk;

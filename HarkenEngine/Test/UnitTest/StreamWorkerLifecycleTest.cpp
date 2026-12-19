@@ -17,6 +17,7 @@
 #include "Common/StreamBuilder.h"
 #include "Common/TestUtil.h"
 
+#include "harken/media/ExternalMediaRoot.h"
 #include "harken/media/PackFormatV2.h"
 #include "harken/media/StreamManager.h"
 
@@ -124,6 +125,70 @@ std::string WriteStream(const std::string& name, VnSoundId soundId) {
               static_cast<std::streamsize>(bytes.size()));
     out.close();
     return path;
+}
+
+TEST(StreamWorkerLifecycle, BusyCleanupAndColdReadLeaveAnotherOpenAndShutdownRunnable) {
+    struct Gate {
+        std::atomic<bool> entered{}, released{}, cancelled{};
+        void Wait(harken::StreamReadCancellation cancel = {}) {
+            entered.store(true);
+            const auto until = std::chrono::steady_clock::now() + kCallBudget;
+            while (!released.load() && !cancel.IsCancelled() && std::chrono::steady_clock::now() < until)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            cancelled.store(cancel.IsCancelled());
+        }
+    } cleanup, read;
+    struct Source : harken::StreamByteSource {
+        explicit Source(Gate& gate, bool closing) : gate(gate), closing(closing) {}
+        ~Source() override { if (closing) gate.Wait(); }
+        std::uint64_t ByteCount() const noexcept override { return 4096; }
+        harken::StreamReadResult ReadAt(std::uint64_t, void*, std::size_t,
+                                        harken::StreamReadCancellation cancel) const override {
+            gate.Wait(cancel);
+            return {harken::StreamReadStatus::Cancelled, 0};
+        }
+        Gate& gate;
+        bool closing;
+    };
+    const auto waitFor = [](const std::atomic<bool>& ready) {
+        const auto until = std::chrono::steady_clock::now() + kCallBudget / 4;
+        while (!ready.load() && std::chrono::steady_clock::now() < until)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return ready.load();
+    };
+    harken::EngineConfig config{};
+    config.maxStreams = 2;
+    config.streamRingFrames = 1024;
+    auto streams = std::make_unique<harken::StreamManager>(config);
+    ASSERT_TRUE(streams->AdoptByteSource(std::make_shared<Source>(cleanup, true)));
+    ASSERT_TRUE(waitFor(cleanup.entered));
+
+    auto slow = std::make_shared<harken::PackMediaRange>();
+    slow->external = std::make_shared<harken::ExternalMediaLocator>([&](auto& source) {
+        source = std::make_shared<Source>(read, false);
+        return VN_OK;
+    });
+    auto other = std::make_shared<harken::PackMediaRange>();
+    other->external = std::make_shared<harken::ExternalMediaLocator>([](auto&) { return VN_BACKPRESSURE; });
+    harken::StreamManager::StreamFacts facts;
+    std::shared_ptr<const harken::PackMediaRange> lease;
+    std::shared_ptr<harken::StreamManager::SourceOpen> pending, second;
+    bool waiting = false;
+    ASSERT_EQ(VN_BACKPRESSURE, streams->ResolvePackSource(slow, &facts, &lease, &pending, &waiting));
+    EXPECT_TRUE(waiting);
+    ASSERT_TRUE(waitFor(read.entered));
+    ASSERT_EQ(VN_BACKPRESSURE, streams->ResolvePackSource(other, &facts, &lease, &second, &waiting));
+    ASSERT_TRUE(waitFor(second->complete));
+    ASSERT_EQ(VN_BACKPRESSURE, streams->ResolvePackSource(other, &facts, &lease, &second, &waiting));
+    EXPECT_TRUE(waiting);
+    EXPECT_FALSE(second);
+    EXPECT_FALSE(pending->complete.load());
+    EXPECT_EQ(VN_INVALID_ARG, streams->ResolvePackSource({}, &facts, &lease, &pending, &waiting));
+    EXPECT_FALSE(waiting);
+    cleanup.released.store(true);
+    streams.reset();
+    EXPECT_TRUE(read.cancelled.load());
+    EXPECT_TRUE(pending->complete.load());
 }
 
 // The handshake succeeds: a healthy streaming thread reports Ready and

@@ -86,11 +86,11 @@ StreamManager::StreamManager(const EngineConfig& config, VorbisCodec* codec)
         m_slots[i].ring.capacity = m_ringFrames;
     }
     try {
-        // Source validation/cleanup cannot occupy slot prebuffer execution,
-        // and neither preparation domain borrows a steady refill worker.
-        const auto lanes = 2u + std::min(2u, m_slotLimit);
-        for (unsigned i = 0; i < lanes; ++i) m_ioLanes.push_back(std::make_unique<IoLane>());
-        for (unsigned i = 0; i < lanes; ++i)
+        // Cleanup, source opens, prebuffer and steady refill cannot borrow
+        // one another's workers. Each read pool is bounded by stream capacity.
+        const auto lanes = FirstSteadyLane() + IoWidth();
+        for (int i = 0; i < lanes; ++i) m_ioLanes.push_back(std::make_unique<IoLane>());
+        for (int i = 0; i < lanes; ++i)
             m_ioLanes[i]->thread = std::thread(&StreamManager::IoMain, this, i);
         m_thread = std::thread(&StreamManager::ThreadMain, this);
     } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::StreamStorage); StopIo(); throw; }
@@ -169,8 +169,7 @@ void StreamManager::EndActiveStreamsOnFailure() noexcept {
 void StreamManager::HandleTerminalWorkerFailure() noexcept {
     std::lock_guard<std::mutex> lock(m_mutex);
     EndActiveStreamsOnFailure();
-    for (auto& lane : m_ioLanes) lane->cancelled.store(true, std::memory_order_release);
-    for (auto& slot : m_slots) slot.io.cancelled.store(true, std::memory_order_release);
+    CancelIo();
     FailQueuedRequestsLocked();
     for (auto* request : m_batch) { request->result = VN_DEVICE_ERROR; request->done = true; }
     m_batch.clear();
@@ -1097,8 +1096,8 @@ void StreamManager::DetachRetiredSlots() {
             continue;
         }
         if (slot.ioLane >= 0) {
-            if (slot.ioLane == kPreparationIoLane)
-                m_ioLanes[kPreparationIoLane]->cancelled.store(true, std::memory_order_release);
+            if (slot.ioLane != kSteadyIoOwner)
+                m_ioLanes[slot.ioLane]->cancelled.store(true, std::memory_order_release);
             else slot.io.cancelled.store(true, std::memory_order_release);
             continue;
         }
