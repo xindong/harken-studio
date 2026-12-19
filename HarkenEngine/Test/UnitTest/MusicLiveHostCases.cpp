@@ -484,4 +484,127 @@ TEST(MusicLiveHost, Case17EffectivePackModesUseTheSameLineIdentities) {
         }
     }
 }
+
+TEST(MusicLiveHost, EffectiveTempoMovesOnlyTheOuterPlacementOfASecondsTrack) {
+    for (const auto micros : {500000, 750000}) {
+        SCOPED_TRACE(micros);
+        Scene host;
+        auto& s = host.score;
+        auto& m = s.music;
+        const auto bed = s.Sound(4, .125f, 0);
+        const auto note = s.Sound(.2, 0, .25f);
+        const auto track = [&](Ref child, m::I64 start, m::I64 duration, bool absolute = false) {
+            const auto index = static_cast<m::U32>(m.tracks.size());
+            auto bound = m::absent;
+            if (absolute) {
+                bound = static_cast<m::U32>(m.trackBounds.size());
+                m.trackBounds.push_back({0, start + duration, start + duration});
+            }
+            m.tracks.push_back({bound, {index, 1}});
+            m.clips.push_back({ObjectId(s.serial++), 7, 100 + index, 0, 0, 0, start, duration});
+            return s.Add(Kind::Track, index, {child});
+        };
+        const auto pulse = track(note, 300000000, 200000000, true);
+        const auto group = s.Group({pulse}, {}, {});
+        const auto stem = track(group, 960, 1920);
+        const auto base = track(bed, 0, 3840);
+        m.segments.push_back({{0, 3840, 3840}, {micros, 3, 4}});
+        ASSERT_NO_FATAL_FAILURE(host.Start(s.Add(Kind::Segment, 0, {base, stem})));
+        ASSERT_NO_FATAL_FAILURE(host.Through(3.1));
+        const double quarter = micros / 1e6;
+        EXPECT_EQ(host.start + frame(quarter + .3), host.FirstRight());
+        host.Check(quarter + .3, .125f, 0, -1);
+        host.Check(quarter + .3, .125f, .25f);
+        host.Check(quarter + .5, .125f, .25f, -1);
+        host.Check(quarter + .5, .125f, 0);
+        EXPECT_EQ(frame(4 * quarter), host.Audible());
+        host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+    }
+}
+
+TEST(MusicLiveHost, SourceWildcardOutranksTargetWildcardAndPreEntryCanSuppressTheEntirePickup) {
+    for (const bool pre : {false, true}) {
+        SCOPED_TRACE(pre);
+        Scene host;
+        auto& s = host.score;
+        const auto a = s.Part(.125f, 0, 8);
+        const auto b = s.Part(0, .25f, 4, true);
+        const auto match = s.Group({a, b}, host.pack.variableId, {
+            {.to = secondChild, .exitAt = Exit::NextBeat},
+            {.from = firstChild, .exitAt = Exit::NextMeasure, .preEntry = pre ? 1u : 0u}, {}});
+        ASSERT_NO_FATAL_FAILURE(host.Start(match));
+        ASSERT_NO_FATAL_FAILURE(host.Change(2.25, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Through(4.5));
+        EXPECT_EQ(host.start + frame(pre ? 3.5 : 4), host.FirstRight());
+        host.Check(3.5, .125f, pre ? .125f : 0.f);
+        host.Check(4, .125f, pre ? .125f : 0.f, -1);
+        host.Check(4, 0, .25f);
+#if HARKEN_ENGINE_DEV
+        const auto rows = host.Journal();
+        const auto synced = std::find_if(rows.begin(), rows.end(), [&](const auto& r) {
+            return r.stage == VN_MUSIC_TRANSITION_SYNCED && r.targetId == b.stableId;
+        });
+        ASSERT_NE(rows.end(), synced);
+        EXPECT_EQ(1u, synced->ruleOrdinal);
+        EXPECT_EQ(host.start + frame(4), synced->actualSyncFrame);
+#endif
+        host.Stop();
+    }
+}
+
+TEST(MusicLiveHost, ElasticFadeCompressesOnlyItsEarlyHalfAndLeavesThePickupAtItsOriginalRate) {
+    for (const auto late : {Late::Postpone, Late::StayOnTime}) {
+        SCOPED_TRACE(static_cast<int>(late));
+        Scene host;
+        const m::Rule rule{.exitAt = Exit::NextBeat, .whenLate = late,
+            .fadeIn = {.enabled = 1, .offsetNs = -500000000, .durationNs = 1000000000}};
+        ASSERT_NO_FATAL_FAILURE(host.World(rule));
+        ASSERT_NO_FATAL_FAILURE(host.Change(4.25, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Through(6));
+        const auto sync = host.start + frame(late == Late::Postpone ? 5 : 4.5);
+        const auto first = host.FirstRight() - 1;
+        if (late == Late::Postpone) EXPECT_EQ(host.start + frame(4.5), first);
+        else {
+            EXPECT_GT(first, host.start + frame(4.25));
+            EXPECT_LT(first, host.start + frame(4.35));
+        }
+        ASSERT_LT(first, sync);
+        const auto middle = first + (sync - first) / 2;
+        const float fraction = float(middle - first) / float(sync - first);
+        Sample(host, first, .25f, 0);
+        Sample(host, middle, .25f, .125f * .5f * fraction);
+        Sample(host, sync - 1, .25f, .125f * .5f * (1.f - 1.f / (sync - first)));
+        Sample(host, sync, 0, .125f);
+        Sample(host, sync + frame(.25), 0, .1875f);
+        Sample(host, sync + frame(.5), 0, .25f);
+        host.Stop();
+    }
+}
+
+TEST(MusicLiveHost, SamePositionFadesBeforeTheBeatWithoutReplayingTheHead) {
+    for (const auto late : {Late::Postpone, Late::StayOnTime}) {
+        SCOPED_TRACE(static_cast<int>(late));
+        Scene host;
+        auto& s = host.score;
+        const auto day = s.Part(.125f, 0, 8);
+        const auto night = s.Part(0, .125f, 8, false, 0, true);
+        const m::Rule rule{.from = firstChild, .to = secondChild, .exitAt = Exit::NextBeat,
+            .enterAt = Enter::SamePosition, .whenLate = late, .preEntry = 0,
+            .fadeIn = {.enabled = 1, .offsetNs = -800000000, .durationNs = 800000000}};
+        ASSERT_NO_FATAL_FAILURE(host.Start(s.Group({day, night}, host.pack.variableId, {rule, {}})));
+        ASSERT_NO_FATAL_FAILURE(host.Change(3.55, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Through(5));
+        const bool full = late == Late::Postpone;
+        const auto sync = host.start + frame(full ? 4.5 : 4);
+        const auto first = host.FirstRight() - 1;
+        if (full) EXPECT_EQ(host.start + frame(3.7), first);
+        else EXPECT_LT(first, host.start + frame(3.65));
+        ASSERT_LT(first, sync);
+        const auto at = first + (sync - first) / 2;
+        const auto marker = .125f * (1 + ((at - host.start) / rate) * .0625f);
+        Sample(host, at, .125f, marker * float(at - first) / float(sync - first));
+        Sample(host, sync, 0, .15625f);
+        host.Stop();
+    }
+}
 } // namespace
