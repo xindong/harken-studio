@@ -3670,6 +3670,8 @@ public:
     GrowingRowStorage<EnginePlayableMemberToken> sourcePlayableMembers;
     OccurrenceStatePool timelineOccurrences;
     CompositeCompletionOwnerPool compositeCompletionOwners;
+    // Music callbacks stop before the last operation and its binding storage retire.
+    std::shared_ptr<EngineMusicSession> musicSession;
     VoicePool voices;
     StableRowStorage<EngineTimelineVoiceInstallIdentity> timelineVoiceInstallIdentities;
     BusTree buses;
