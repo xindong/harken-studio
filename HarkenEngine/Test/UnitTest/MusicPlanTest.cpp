@@ -3318,6 +3318,91 @@ TEST(MusicPlan, SilentBezierPrefixDoesNotRequireEarlierPlayback) {
     EXPECT_NEAR(.5f, EvaluateGain(*Audible(p, 2, 5.875), At(5.875)), .0001f);
 }
 
+TEST(MusicLocate, SeekKeepsAPostponedQueuesPickupBodyAndFollowingSeamAtTheirOriginalPhase) {
+    for (bool split : {false, true}) for (bool stem : {false, true}) {
+        Score s;
+        const auto a = s.Sound(.2);
+        const auto units = stem ? Tick : Ns;
+        auto b = s.Lane(s.Sound(2.5), -.5, split ? .5 : 2.5, 2, stem);
+        if (split) {
+            auto body = s.clips.back();
+            body.start = 0;
+            body.duration = units(2);
+            body.occurrenceOrdinal = body.placementOrdinal = 1;
+            ++body.clipId.low;
+            s.clips.push_back(body);
+            s.tracks.back().clips.count = 2;
+        }
+        if (stem) b = s.Section(2, {b}, .5);
+        const auto root = s.Group(Mode::Queue, {a, b, s.Sound(.5)});
+        for (double position : {.1, .3, .5, .9, 2.3, 2.5, 2.75}) {
+            SCOPED_TRACE(::testing::Message() << split << '/' << stem << '/' << position);
+            auto request = s.Start(root, 3);
+            request.mode = StartMode::Position;
+            request.position = At(position);
+            request.service = {At(8), At(11), forever, 32, 4, VN_PACK_RESIDENT_CAPACITY};
+            TreePlan p;
+            ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+            const U64 sync = At(10.5) - At(position);
+            EXPECT_EQ(sync + At(.5), p.instances.front().window.last);
+            const auto body = std::find_if(p.leaves.begin(), p.leaves.end(), [&](const auto& leaf) {
+                return leaf.need.leaf.sound.low == 2 && leaf.need.required.Contains(At(8));
+            });
+            if (position < 2.5) {
+                ASSERT_NE(p.leaves.end(), body);
+                EXPECT_EQ(At(position) - (split && position >= .5 ? At(.5) : 0), body->need.source.sourceStartFrame);
+                EXPECT_EQ(split && position < .5 ? sync - At(2) : sync, body->need.required.last);
+            } else EXPECT_EQ(p.leaves.end(), body);
+            ASSERT_FALSE(p.leaves.empty());
+            const auto& c = p.leaves.back().need;
+            EXPECT_EQ(3u, c.leaf.sound.low);
+            EXPECT_EQ(std::max(At(8), sync), c.required.first);
+            EXPECT_EQ(position > 2.5 ? At(position) - At(2.5) : 0u, c.source.sourceStartFrame);
+        }
+    }
+}
+
+TEST(MusicLocate, SeekMeasuresAudiblePickupOnlyAndResumesWithoutSpendingAnotherDraw) {
+    for (unsigned mode : {0u, 1u, 2u, 3u, 4u}) {
+        SCOPED_TRACE(mode);
+        Score s;
+        const auto a = s.Sound(.2);
+        const bool silent = mode == 4;
+        const auto track = s.Lane(s.Sound(2.5), silent ? 0 : -.5, silent ? 2 : 2.5, 2, false);
+        s.bounds.back().contentStart = Ns(-.5);
+        const auto b = s.Group(Mode::Single, {track, s.Part(1)});
+        auto join = Switch(ExitAt::ExitPoint, EnterAt::EntryPoint, 0, 1);
+        if (mode == 1) join.preEntry = 0;
+        if (mode == 2) join.whenLate = Late::StayOnTime;
+        if (mode == 3) join.fadeIn = {1, absent, 0, 500000000};
+        const auto root = s.Group(Mode::Queue, {a, b, s.Sound(1)}, {join, Rule{}});
+        auto request = s.Start(root, .125);
+        request.mode = StartMode::Position;
+        request.position = At(.3);
+        request.service = {0, At(.125), 1, 24, 3, VN_PACK_RESIDENT_CAPACITY};
+        SelectionHistory history;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, history, p));
+        ASSERT_TRUE(p.moreWork);
+        for (int step = 0; step < 80 && p.moreWork; ++step)
+            ASSERT_EQ(VN_OK, Advance(s.Read(), p, request.service, history, p));
+        ASSERT_FALSE(p.moreWork);
+        ASSERT_FALSE(p.leaves.empty());
+        const auto& first = p.leaves.front();
+        EXPECT_EQ(2u, first.need.leaf.sound.low);
+        EXPECT_EQ(At(silent ? .1 : mode == 0 ? .3 : .6), first.need.source.sourceStartFrame);
+        EXPECT_EQ(At(mode == 0 ? 2.2 : 1.9), first.need.required.last);
+        EXPECT_NEAR(mode == 3 ? .2f : 1.f, EvaluateGain(first, 0), .00001f);
+        ASSERT_EQ(1u, p.selections.size());
+        EXPECT_EQ(0u, p.selections[0].expectedVersion);
+        ASSERT_EQ(VN_OK, ReserveSelections(p, history));
+        for (const auto& event : p.events) if (event.kind == EventKind::Start && !event.frame)
+            ASSERT_EQ(VN_OK, ApplyReceipt(p, {event, 0}, history));
+        ASSERT_EQ(1u, history.committed.size());
+        EXPECT_EQ(1u, history.committed[0].version);
+    }
+}
+
 TEST(MusicPlan, QueueShortRowHonorsPostponementAndElasticTimingAcrossTheWholeTarget) {
     for (const auto late : {Late::Postpone, Late::StayOnTime}) {
         Score s;

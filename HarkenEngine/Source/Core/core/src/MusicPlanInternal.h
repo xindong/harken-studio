@@ -140,6 +140,11 @@ struct Work {
     Instant next{};
     std::optional<Instant> passStart;
     U64 priorLeaves = 0;
+    struct Entrance {
+        Instant entry{};
+        Transition join{};
+    };
+    std::shared_ptr<const Entrance> entrance;
 };
 struct Layout {
     std::vector<Draft> nodes;
@@ -154,6 +159,14 @@ struct Layout {
     bool seeking = false, workExhausted = false;
     bool rolling = false, boundsOnly = false;
     U64 leaves = 0;
+    // A pending Queue seam may move an apparently past clip across Seek.
+    // Keep this private pass on the same resumable, non-recursive stack.
+    struct Pickup {
+        std::size_t owner;
+        I64 first, through;
+        std::vector<SelectionState> projections;
+    };
+    std::optional<Pickup> pickup;
     std::vector<Change> reserved;
     std::size_t upcoming = 0;
 };

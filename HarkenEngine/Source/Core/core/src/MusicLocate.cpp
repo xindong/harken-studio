@@ -233,7 +233,8 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
         if (Live(config) && d.role != Role::Stem) Continuous(d);
         return VN_OK;
     }
-    const auto base = layout.first == INT64_MIN ? 0 : layout.first;
+    const auto origin = layout.pickup ? layout.pickup->first : layout.first;
+    const auto base = origin == INT64_MIN ? 0 : origin;
     const auto elapsed = d.entry.frame > base ? static_cast<U64>(d.entry.frame) - static_cast<U64>(base) : 0;
     const auto ticket = Ticket(id, layout.now + std::min(forever - layout.now, elapsed),
                                plan ? plan->nextInstance + work.index : work.index + 1);
@@ -326,6 +327,7 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
                 !Stamp(d.entry, clip.start + clip.duration, read.mixRate, clock, last) ||
                 first.frame >= last.frame) return VN_INVALID_ARG;
             if (last.frame <= std::max(layout.first, d.floor) || first.frame >= d.limit) continue;
+            if (layout.pickup && first.frame >= layout.through) continue;
             if (!w.index && first.frame < layout.clipFrom) continue;
             // Clips have hard entries. The track already owns its bounds,
             // so a future placement cannot alter its duration. Preserve the
@@ -381,7 +383,7 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
         child.row = q.row;
         child.repeat = q.repeat;
         child.iteration = q.loop;
-        child.entry = w.next;
+        child.entry = w.entrance ? w.entrance->entry : w.next;
         child.exitByParent = true;
         return VN_OK;
     }
@@ -575,6 +577,26 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
     auto& q = *w.queue;
     const auto* row = Row(d, q.row);
     if (!row) return VN_BAD_PACK;
+    if (layout.pickup && layout.pickup->owner == w.index) {
+        layout.first = layout.pickup->first;
+        layout.through = layout.pickup->through;
+        layout.projections = std::move(layout.pickup->projections);
+        layout.pickup.reset();
+        layout.seeking = true;
+        if (child.end != EndKind::Empty && child.exit > child.entry) {
+            auto& old = layout.nodes[w.previous];
+            Transition join;
+            const auto rc = Join(read, d, &old, &child, child.entry.frame,
+                                 std::max(old.floor, old.start.frame), join, layout);
+            if (rc != VN_OK) return rc;
+            // No occurrence, lottery ticket or media mapping from the probe
+            // survives. Revisit this same row with its final exact entry.
+            w.entrance = std::make_shared<Work::Entrance>(child.entry, std::move(join));
+            layout.leaves = w.priorLeaves;
+            layout.nodes.resize(w.child);
+            return VN_OK;
+        }
+    }
     // A nested selector may resolve to a different length on each pass.
     // A Sound is fixed here, and a Track/Segment owns its authored bounds.
     if (child.ref.kind == Kind::Container || child.end != EndKind::Finite || child.deferred ||
@@ -605,10 +627,16 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
     if (previous != SIZE_MAX || d.enterRule) {
         auto* old = previous == SIZE_MAX ? nullptr : &layout.nodes[previous];
         child.prior = previous;
-        const auto rc = Join(read, d, old, &child, child.entry.frame,
-            old ? std::max(old->floor, old->start.frame) : std::min(child.entry.frame, child.start.frame),
-            child.join.emplace(), layout);
-        if (rc != VN_OK) return rc;
+        if (w.entrance) {
+            child.join = w.entrance->join;
+            child.floor = std::max(child.floor, child.join->lock);
+            w.entrance.reset();
+        } else {
+            const auto rc = Join(read, d, old, &child, child.entry.frame,
+                old ? std::max(old->floor, old->start.frame) : std::min(child.entry.frame, child.start.frame),
+                child.join.emplace(), layout);
+            if (rc != VN_OK) return rc;
+        }
         // Settle each row's tail once its outgoing rule is known. An
         // earlier row may remain audible longer than the final row.
         if (old && !old->omitted) {
@@ -744,6 +772,18 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
             const auto status = Initialize(read, id, history, layout, plan);
             if (status != VN_OK) return status;
             if (node.sound && node.tail.frame > std::max(node.floor, layout.first)) ++layout.leaves;
+            if (layout.seeking && layout.stack.size() > 1 &&
+                (node.ref.kind == Kind::Container || (node.start < node.entry && node.start.frame < layout.first))) {
+                const auto& parent = layout.stack[layout.stack.size() - 2];
+                if (parent.queue && parent.previous != SIZE_MAX && !parent.entrance) {
+                    // Determine the audible pickup before dropping elapsed
+                    // clips. A short preceding row can postpone this entry.
+                    layout.pickup.emplace(parent.index, layout.first, layout.through, layout.projections);
+                    layout.first = INT64_MIN;
+                    layout.through = node.entry.frame;
+                    layout.seeking = false;
+                }
+            }
         }
         if (layout.stack.back().child != SIZE_MAX) {
             const auto index = layout.stack.back().child;
