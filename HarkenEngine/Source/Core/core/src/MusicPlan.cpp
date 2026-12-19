@@ -622,15 +622,55 @@ VnResult GridSelection(const ReadContext& read, const Instance& i, Endpoint& sel
     return VN_OK;
 }
 
-VnResult TargetChanged(const ReadContext& read, const TreePlan& p, const Change& prior, bool& changed) {
-    if (!prior.target) return VN_OK;
-    const auto ids = Branch(p, prior.target);
+VnResult GridsChanged(const ReadContext& read, RowsView<GridPreview> checks, bool& changed) {
+    for (const auto& old : checks) {
+        if (!old.retained && old.token != read.resourceClosureToken && HasLatest(read)) {
+            // The previous preview owns no lease. Replay from the live owner's
+            // cursor rather than borrowing a possibly expired pack.
+            changed = true;
+            return VN_OK;
+        }
+        auto ref = old.ref;
+        ReadContext source;
+        const auto rc = SelectTargetReader(read, old.token, ref, source, old.retained);
+        if (rc != VN_OK) return rc;
+        ResolvedNode node;
+        if (!source.resolve) return VN_INVALID_ARG;
+        if (const auto result = source.resolve(source.context, ref, node); result != VN_OK) return result;
+        const auto* config = Config(node);
+        if (!config || (config->mode != Mode::Match && config->mode != Mode::Blend)) return VN_BAD_PACK;
+        std::vector<ContinuousGridWeight> grid;
+        if (const auto result = ReadGrid(source, node, grid); result != VN_OK) return result;
+        if (config->mode == Mode::Match)
+            changed = old.selected != (grid.empty() ? none : ChildEnd(grid.front().childStableOrdinal));
+        else
+            changed = !std::equal(grid.begin(), grid.end(), old.blend.begin(), old.blend.end(),
+                [](const auto& a, const auto& b) {
+                    return a.childStableOrdinal == b.childStableOrdinal &&
+                           a.stableRowOrdinal == b.stableRowOrdinal && a.weight == b.weight;
+                });
+        if (changed) break;
+    }
+    return VN_OK;
+}
+
+VnResult TargetChanged(const ReadContext& read, const TreePlan& p, const Continuation& c,
+                       InstanceId target, bool& changed) {
+    if (!target) return VN_OK;
+    const auto ids = Branch(p, target);
     for (const auto& i : p.instances) {
         if (!ids.contains(i.id) || i.actualStart != forever) continue;
-        if (HasLatest(read) && !Retained(*p.continuation, i.id)) {
+        const auto* anchor = GetAnchor(c, i.id);
+        if (!anchor) return VN_STALE_HANDLE;
+        if (HasLatest(read) && !anchor->retained) {
             Instance current;
             const auto status = Latest(read, i, current, changed);
             if (status != VN_OK || changed) return status;
+        }
+        if (const auto rc = GridsChanged(read, anchor->grids, changed); rc != VN_OK || changed) return rc;
+        if (anchor->after) {
+            const auto rc = GridsChanged(read, anchor->after->skipped, changed);
+            if (rc != VN_OK || changed) return rc;
         }
         const auto* config = Config(i.node);
         if (!config || config->mode != Mode::Match) continue;
@@ -860,68 +900,102 @@ VnResult Blend(const ReadContext& read, const SelectionHistory& history, TreePla
     return VN_OK;
 }
 
-VnResult ReconsiderQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
-                         Continuation& c, const Instance& owner, const Motive& motive, U64 now,
-                         bool force = false) {
-    const auto& config = *Config(owner.node);
+// The caller still holds reservations for the old plan until the entire
+// replacement succeeds. Do not let those forecasts advance a replacement.
+const SelectionHistory& ActiveHistory(const TreePlan& p, const SelectionHistory& history,
+                                      std::optional<SelectionHistory>& trial) {
+    for (const auto& ticket : history.pending) {
+        if (ticket.attempt.op.root != p.origin.identity.root ||
+            ticket.attempt.transport != p.origin.identity.transport ||
+            Find(p, ticket.instance) != p.instances.end()) continue;
+        if (!trial) trial = history;
+        AbandonSelections(ticket.attempt, *trial);
+    }
+    return trial ? *trial : history;
+}
+
+VnResult ReconsiderRow(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
+                       Continuation& c, InstanceId owner, const Motive& motive, U64 now,
+                       bool force, InstanceId moved) {
     const auto source = std::find_if(p.instances.rbegin(), p.instances.rend(), [&](const auto& i) {
-        return i.parent == owner.id && i.actualStart != forever;
+        return i.parent == owner && i.actualStart != forever;
     });
     if (source == p.instances.rend() || source->exit < now) return VN_OK;
     const auto sourceId = source->id;
+    if (moved && sourceId != moved) return VN_OK;
     const auto* anchor = GetAnchor(c, sourceId);
-    if (!anchor || !anchor->after || anchor->after->terminal) return VN_OK;
+    if (!anchor || !anchor->after || (anchor->after->terminal && !moved)) return VN_OK;
     const auto& cursor = *anchor->after;
-    bool changed = force;
+    bool changed = force || moved;
     std::vector<Change> future;
     for (const auto& change : p.changes) {
-        if (change.attempt.op.owner != owner.id || Cancelled(change) || Started(change) ||
+        if (change.attempt.op.owner != owner || Cancelled(change) || Started(change) ||
             change.source < sourceId) continue;
         if (change.target && !changed) {
-            const auto rc = TargetChanged(read, p, change, changed);
+            const auto rc = TargetChanged(read, p, c, change.target, changed);
             if (rc != VN_OK) return rc;
         }
         future.push_back(change);
     }
-    // An empty Fixed row leaves no live child to poll. Check the original
-    // next row as well so an earlier empty selection can acquire a body.
-    if (!changed && config.order == Order::Sequence && !cursor.repeat && cursor.index < config.rows.count) {
-        const auto& row = owner.node.program->Rows(config)[cursor.index];
-        const auto* child = FindChild(*owner.node.program, *owner.node.handle, row.childOrdinal);
-        const auto actual = std::find_if(p.instances.begin(), p.instances.end(), [&](const auto& i) {
-            return i.parent == owner.id && i.id > sourceId;
-        });
-        if (child && child->target.kind == Kind::Container &&
-            (actual == p.instances.end() || actual->row != row.stableRowOrdinal)) {
-            auto target = child->target;
-            ReadContext sourceRead;
-            if (const auto result = SelectTargetReader(read, owner.resourceClosureToken, target, sourceRead,
-                                                       Retained(c, owner.id));
-                result != VN_OK) return result;
-            ResolvedNode node;
-            const auto rc = sourceRead.resolve(sourceRead.context, target, node);
-            if (rc != VN_OK) return rc;
-            if (const auto* cfg = Config(node); cfg && cfg->mode == Mode::Match && !Live(cfg)) {
-                std::vector<ContinuousGridWeight> grid;
-                const auto status = ReadGrid(sourceRead, node, grid);
-                if (status != VN_OK) return status;
-                changed = !grid.empty();
-            }
-        }
+    if (!changed) {
+        const auto rc = GridsChanged(read, cursor.skipped, changed);
+        if (rc != VN_OK) return rc;
     }
     if (!changed) return VN_OK;
+    // A new natural seam supersedes a predicted sync. Keep the rule and
+    // operation identity, then let Join evaluate the available lead again.
+    if (moved && !future.empty() && future.front().source == sourceId) {
+        future.front().sync = source->exit;
+        future.front().timingReason = Reason::None;
+    }
     for (const auto& item : future) {
         if (item.source == sourceId) Cancel(p, c, item, now);
         else {
             RemoveTarget(p, c, item);
             std::erase_if(c.held, [&](const auto& held) { return held.by == item.attempt; });
-            p.events.push_back({EventKind::Withdraw, item.attempt, owner.id, 0, now});
+            p.events.push_back({EventKind::Withdraw, item.attempt, owner, 0, now});
         }
         std::erase_if(p.changes, [&](const auto& ch) { return ch.attempt == item.attempt; });
     }
     auto service = motive.service;
     service.now = now;
-    return RevisitQueue(read, history, p, c, service, owner.id, sourceId, future);
+    std::optional<SelectionHistory> trial;
+    return RevisitQueue(read, ActiveHistory(p, history, trial), p, c, service, owner, sourceId, future);
+}
+
+VnResult ReconsiderQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
+                         Continuation& c, const Instance& owner, const Motive& motive, U64 now,
+                         bool force = false) {
+    InstanceId row = 0, queue = owner.id;
+    while (queue) {
+        // BoundOwner carries a changed end through transparent selectors.
+        // Revisit the next outer queue only when its playing row moved.
+        InstanceId ancestor = 0, child = queue;
+        for (;;) {
+            const auto current = Find(p, child);
+            if (current == p.instances.end() || !current->parent) break;
+            const auto parent = Find(p, current->parent);
+            if (parent == p.instances.end()) break;
+            const auto* config = Config(parent->node);
+            if (!config || Live(config) || parent->role == Role::Stem) break;
+            if (config->mode == Mode::Queue) {
+                ancestor = parent->id;
+                break;
+            }
+            child = parent->id;
+        }
+        const auto* before = GetAnchor(c, child);
+        if (!before) return VN_STALE_HANDLE;
+        const auto exit = before->exactExit;
+        const auto tail = before->naturalEnd;
+        const auto rc = ReconsiderRow(read, history, p, c, queue, motive, now, force, row);
+        if (rc != VN_OK || !ancestor) return rc;
+        const auto* after = GetAnchor(c, child);
+        if (!after || (exit == after->exactExit && tail == after->naturalEnd)) break;
+        row = child;
+        queue = ancestor;
+    }
+    return VN_OK;
 }
 
 VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
@@ -945,7 +1019,7 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
         const auto pending = *prior;
         if (endpoint == pending.to) {
             bool changed = false;
-            const auto status = TargetChanged(read, p, pending, changed);
+            const auto status = TargetChanged(read, p, c, pending.target, changed);
             if (status != VN_OK || !changed) return status;
             Cancel(p, c, pending, now);
             return Prepare(read, history, p, c, owner, endpoint, row, motive, &pending, motive.mediaReadyAt);

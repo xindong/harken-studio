@@ -971,6 +971,77 @@ TEST(MusicPlan, NestOuterExitTracksInnerSwitchPastItsPickup) {
     }
 }
 
+TEST(MusicPlan, QueueSkippedRowsRecheckEveryAuthoredCandidateBeforeCommit) {
+    for (const bool nested : {false, true}) for (const bool reordered : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << nested << "/" << reordered);
+        Score s;
+        const auto b = s.Group(Mode::Match, {s.Part(3)}, {}, Response::Fixed);
+        auto c = s.Group(Mode::Match, {s.Part(4)}, {}, Response::Fixed);
+        if (nested) c = s.Group(Mode::Single, {c});
+        s.values = {1, 1};
+        const auto root = s.Group(Mode::Queue, {s.Part(2), b, c, s.Part(8)});
+        const auto rows = s.containers.back().rows.first;
+        s.rows[rows + 1].repeat = {0, 1};
+        if (reordered) std::swap(s.rows[rows + 1], s.rows[rows + 3]);
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+        ASSERT_EQ(2u, p.leaves.size());
+        const auto first = p.leaves.front().need.leaf.id;
+        const auto old = p.leaves.back().need.leaf.id;
+        ASSERT_EQ(VN_OK, Set(s, p, 1, 2, .5));
+        ASSERT_EQ(old, p.leaves.back().need.leaf.id);
+        ASSERT_EQ(VN_OK, Set(s, p, 1, 0, .75));
+        ASSERT_GE(p.leaves.size(), 2u);
+        EXPECT_EQ(first, p.leaves.front().need.leaf.id);
+        EXPECT_EQ(2u, p.leaves[1].need.leaf.sound.low);
+        EXPECT_EQ(At(2), p.leaves[1].need.required.first);
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 0, 1));
+        ASSERT_GE(p.leaves.size(), 2u);
+        EXPECT_EQ(1u, p.leaves[1].need.leaf.sound.low);
+        EXPECT_EQ(At(2), p.leaves[1].need.required.first);
+    }
+}
+
+TEST(MusicPlan, QueueSkippedFixedRegionObservesMembershipAtStart) {
+    Score s;
+    const auto blend = s.Group(Mode::Blend, {s.Sound(1), s.Sound(1)}, {}, Response::Fixed);
+    s.containers.back().blendPlay = BlendPlay::ByRegion;
+    const auto root = s.Group(Mode::Queue, {s.Part(2), blend});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, .75));
+    ASSERT_EQ(2u, p.leaves.size());
+    EXPECT_EQ(2u, p.leaves[1].need.leaf.sound.low);
+    EXPECT_EQ(At(2), p.leaves[1].need.required.first);
+    EXPECT_FLOAT_EQ(1, EvaluateGain(p.leaves[1], At(2)));
+}
+
+TEST(MusicPlan, QueueSkippedInnerReselectionMovesTheParentSuccessor) {
+    for (const bool shorter : {false, true}) {
+        SCOPED_TRACE(shorter);
+        Score s;
+        const auto b = s.Group(Mode::Match, {s.Part(2), s.Part(4)}, {}, Response::Fixed);
+        const auto inner = s.Group(Mode::Queue, {s.Part(2), b});
+        const auto root = s.Group(Mode::Queue, {inner, s.Part(1)});
+        s.values[0] = shorter ? 1 : 0;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 8), {}, p));
+        ASSERT_EQ(3u, p.leaves.size());
+        const auto first = p.leaves.front().need.leaf.id;
+        ASSERT_EQ(VN_OK, Set(s, p, 0, shorter ? 0 : 1, .75));
+        const double end = shorter ? 4 : 6;
+        ASSERT_EQ(3u, p.leaves.size());
+        EXPECT_EQ(first, p.leaves.front().need.leaf.id);
+        EXPECT_EQ(shorter ? 1u : 2u, p.leaves[1].need.leaf.sound.low);
+        EXPECT_EQ((MixWindow{At(2), At(end)}), p.leaves[1].need.required);
+        EXPECT_EQ((MixWindow{At(end), At(end + 1)}), p.leaves[2].need.required);
+        EXPECT_EQ(At(end + 1), p.instances.front().exit);
+        EXPECT_EQ(At(end + 1), p.instances.front().window.last);
+        ASSERT_EQ(VN_OK, Set(s, p, 0, shorter ? 1 : 0, 2.5));
+        EXPECT_EQ(At(end + 1), p.instances.front().exit);
+    }
+}
+
 TEST(MusicPlan, Case12ShortPreparationExtendsNestedQueueBeforeItsParent) {
     Score s;
     auto song = s.Group(Mode::Queue, {s.Part(8, 0, 2), s.Part(8, 0, 2), s.Part(8, 0, 2)});
@@ -1917,6 +1988,57 @@ TEST(MusicPlan, LongCurveUsesTheSameKnotsForBlendAndTransition) {
     ASSERT_EQ(VN_OK, LocateAt(read, s.Start(root), {}, plan));
     ASSERT_EQ(1u, plan.leaves.size());
     EXPECT_NEAR(.75f, EvaluateGain(plan.leaves.front(), At(.5)), .00001f);
+}
+
+TEST(MusicSelection, QueueSkippedRandomReplaysTheUncommittedDraw) {
+    for (const auto discipline : {harken::RandomDisciplineV1::Rotation, harken::RandomDisciplineV1::Draw}) {
+        Score s;
+        const auto b = s.Group(Mode::Match, {s.Sound(2)}, {}, Response::Fixed);
+        const auto c = s.Group(Mode::Match, {s.Sound(2)}, {}, Response::Fixed);
+        const auto root = s.Group(Mode::Queue, {s.Sound(2), b, c, s.Sound(2)});
+        auto& group = s.containers.back();
+        group.order = Order::Random;
+        group.discipline = discipline;
+        group.avoidLastN = 1;
+        auto request = s.Start(root, 5);
+        bool checked = false;
+        for (U64 seed = 1; seed <= 128 && !checked; ++seed) {
+            request.identity.callerSeed = seed;
+            SelectionHistory history;
+            TreePlan expected, p;
+            s.values = {0, 0};
+            ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, expected));
+            ASSERT_GE(expected.selections.size(), 2u);
+            if (expected.selections[0].row != 0 || expected.selections[1].row != 2) continue;
+            s.values = {1, 1};
+            ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, history, p));
+            ASSERT_GE(p.selections.size(), 2u);
+            ASSERT_EQ(0u, p.selections[0].row);
+            ASSERT_NE(2u, p.selections[1].row);
+            ASSERT_EQ(VN_OK, ReserveSelections(p, history));
+            StartedThrough(p, 1, history);
+            const auto previous = p.selections[1].attempt;
+            const auto first = p.leaves.front().need.leaf.id;
+            Motive motive;
+            motive.service = {At(.75), At(5)};
+            motive.received = motive.due = At(.75);
+            s.values[1] = 0;
+            ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, motive, history, p));
+            ASSERT_GE(p.selections.size(), 2u);
+            EXPECT_EQ(first, p.leaves.front().need.leaf.id);
+            EXPECT_EQ(2u, p.selections[1].row);
+            EXPECT_EQ(1u, p.selections[1].expectedVersion);
+            EXPECT_EQ(2u, p.selections[1].proposed.draws);
+            AbandonSelections(previous, history);
+            ASSERT_EQ(VN_OK, ReserveSelections(p, history));
+            StartedThrough(p, At(2.1), history);
+            ASSERT_EQ(1u, history.committed.size());
+            EXPECT_EQ(2u, history.committed.front().draws);
+            EXPECT_EQ(2u, history.committed.front().lastRow);
+            checked = true;
+        }
+        EXPECT_TRUE(checked);
+    }
 }
 
 TEST(MusicSelection, ResetWhilePlayingRetainsTheSoundButRebuildsFutureRandomChoices) {

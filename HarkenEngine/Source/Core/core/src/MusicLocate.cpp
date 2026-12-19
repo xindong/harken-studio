@@ -218,6 +218,8 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
     if (config->mode == Mode::Match || config->mode == Mode::Blend) {
         const auto rc = ReadGrid(read, d.node, work.members);
         if (rc != VN_OK) return rc;
+        if (config->mode == Mode::Blend)
+            d.grids.push_back({d.ref, d.resourceClosureToken, d.retained, none, work.members});
         if (StartsAllBlendChildren(*config, d.role)) {
             for (const auto& child : view.Children(node)) {
                 if (std::none_of(work.members.begin(), work.members.end(), [&](const auto& member) {
@@ -565,6 +567,15 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
         child.start < child.entry)
         w.passStart.reset();
     if (child.end == EndKind::Empty || child.exit <= child.entry) {
+        // Preserve the actual draw order, including hidden nested selectors.
+        // The cursor after the preceding body is still the pre-skip cursor.
+        auto& checks = w.previous == SIZE_MAX ? d.grids : layout.nodes[w.previous].after->skipped;
+        for (auto i = w.child; i < layout.nodes.size(); ++i) {
+            auto& skipped = layout.nodes[i];
+            if (const auto* mode = Config(skipped.node); mode && mode->mode == Mode::Match)
+                checks.push_back({skipped.ref, skipped.resourceClosureToken, skipped.retained, skipped.selected});
+            for (auto& grid : skipped.grids) checks.push_back(std::move(grid));
+        }
         layout.nodes.resize(w.child);
         if (config->order == Order::Random) {
             q.excluded.push_back(q.row);
@@ -917,6 +928,13 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
             placed.window = k ? found->window : options.window;
             placed.hardEnd = found->hardEnd;
             if (k == 0) root = id;
+            else {
+                const auto prior = std::lower_bound(c.anchors.begin(), c.anchors.end(), id,
+                    [](const auto& a, InstanceId key) { return a.id < key; });
+                if (prior == c.anchors.end() || prior->id != id || !prior->after || !d.after)
+                    return VN_STALE_HANDLE;
+                prior->after->skipped = d.after->skipped;
+            }
             continue;
         }
         Instant entry, start;
@@ -978,6 +996,7 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         anchor.retained = d.retained;
         anchor.exitByParent = d.exitByParent;
         anchor.after = d.after;
+        anchor.grids = d.grids;
         if (d.exit.frame == INT64_MAX) anchor.exactExit = d.exit;
         else if (!Add(options.anchor, d.exit, anchor.exactExit)) return VN_INVALID_ARG;
         if (d.tail.frame == INT64_MAX) anchor.exactTail = d.tail;
@@ -1210,6 +1229,7 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
             root.tail = std::max(root.tail, AudibleTail(c, row));
     }
     before.edge = prior->edge;
+    before.after.emplace();
     auto& w = layout.stack.emplace_back();
     w.initialized = true;
     w.previous = 1;

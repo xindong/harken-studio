@@ -45,6 +45,15 @@ inline Attempt NewAttempt(TreePlan& p, const ReadContext& read, InstanceId owner
             read.contentRevision, read.ruleRevision};
 }
 
+// A discarded preview has no instance or selection ticket. Keep only
+// enough to detect a changed grid, never pointers into a discarded tree.
+struct GridPreview {
+    PlayableRefV1 ref{};
+    U64 token = 0;
+    bool retained = false;
+    Endpoint selected = none;
+    std::vector<ContinuousGridWeight> blend;
+};
 struct Cursor {
     U64 loop = 0, repeat = 0;
     U32 index = 0, row = absent;
@@ -55,6 +64,7 @@ struct Cursor {
     // occurrence actually mounted into the new tree may advance lottery.
     std::optional<SelectionState> scan;
     std::vector<U32> excluded;
+    std::vector<GridPreview> skipped;
 };
 struct ResumePoint {
     InstanceId owner = 0, previous = 0;
@@ -69,6 +79,7 @@ struct Anchor {
     std::optional<SoundFacts> source;
     std::vector<GainWindow> inherited;
     std::vector<U32> regions;
+    std::vector<GridPreview> grids;
     std::optional<Cursor> after;
     Instant exactExit{}, exactTail{};
     U64 advanceUntil = forever;
@@ -101,6 +112,7 @@ struct Draft {
     std::optional<Cursor> pending;
     std::optional<Cursor> after;
     std::vector<GainWindow> gains;
+    std::vector<GridPreview> grids;
     U64 iteration = 0, repeat = 0;
     U32 row = absent;
     bool omitted = false, fixed = false, enterRule = false, deferred = false;
