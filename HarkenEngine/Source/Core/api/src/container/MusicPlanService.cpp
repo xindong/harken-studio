@@ -36,6 +36,17 @@ U64 PreparationThrough(const harken::Engine& engine, U64 first) noexcept {
 using MusicSource = harken::EngineMusicSource;
 using MusicTree = harken::EngineMusicTree;
 
+mu::Service PlanningWindow(const MusicTree& tree, U64 now, U64 through, U64 work = mu::forever) noexcept {
+    // Allow a forecast as wide as the largest render table, even with a
+    // smaller device quota. Pending, silent and serial items are not voices.
+    constexpr U64 endpoints = harken::VoiceCapacityModel::kMaxRenderVoices;
+    // Charge expanded occurrences, not nesting. Keep one full authored path
+    // in addition to a Segment, Track, Container and Sound per endpoint.
+    const auto depth = std::max(tree.root.demand.maxSelectionSteps, tree.original.root.demand.maxSelectionSteps);
+    const auto instances = SaturatingAdd(SaturatingAdd(depth, 1), 4 * endpoints);
+    return {now, through, work, instances, endpoints, VN_PACK_RESIDENT_CAPACITY};
+}
+
 const MusicSource* SourceFor(const MusicTree& tree, U64 token) noexcept {
     if (!token) return nullptr;
     if (tree.lease.resourceClosureToken == token) return &tree;
@@ -511,7 +522,7 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
     tree->through = PreparationThrough(engine, tree->base);
     mu::Locate request{};
     request.root = context.root;
-    request.service = {tree->base, tree->through};
+    request.service = PlanningWindow(*tree, tree->base, tree->through);
     request.hardEnd = context.endFrame;
     auto& id = request.identity;
     id.project = tree->view.ProjectId();
@@ -535,7 +546,11 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
     tree->nextService = tree->base;
     // Forecasts beyond the service interval own neither a voice nor a draw.
     auto& children = aggregate->children;
-    children.reserve(tree->plan.leaves.size());
+    const auto starters = std::count_if(tree->plan.leaves.begin(), tree->plan.leaves.end(), [&](const auto& leaf) {
+        return leaf.need.required.last > tree->base && MusicLeafIncluded(tree->plan, leaf, tree->through);
+    });
+    if (static_cast<U64>(starters) > engine.config.voiceCapacity.Render()) return VN_NO_VOICE;
+    children.reserve(static_cast<std::size_t>(starters));
     for (const auto& leaf : tree->plan.leaves) {
         if (!MusicLeafIncluded(tree->plan, leaf, tree->through) || leaf.need.required.last <= tree->base) continue;
         // Arm the render in the same transaction that publishes its logical
@@ -796,7 +811,7 @@ VnResult MoveLateEntry(harken::Engine& engine, Tree& tree, Proposal& proposed, U
     MusicInputs inputs(engine, tree, tree.transport.ToMixFrame(earliest));
     mu::TreePlan shifted;
     const auto status = mu::DeferUntil(inputs.Reader(), proposed.plan, attempt, earliest,
-        {now, proposed.through}, engine.musicSession->history, shifted);
+        PlanningWindow(tree, now, proposed.through), engine.musicSession->history, shifted);
     if (status == VN_CAPABILITY_UNAVAILABLE) {
         mu::MediaDeadline deadline;
         if (mu::CheckMediaDeadline(proposed.plan, attempt, deadline, late->need.leaf.id) == VN_OK)
@@ -1002,8 +1017,10 @@ void RejectLookup(harken::Engine& engine, Tree& tree, const mu::Change& change,
     mu::Need need{};
     need.leaf.sound = sound;
     const auto key = change.attempt.op;
+    const bool media = sound != VnObjectId{};
     music_log::Record(*engine.musicSession, tree, tree.plan, change, music_log::Event::Failed,
-        tree.transport.ToMixFrame(now), music_log::Cause::MediaFailure, result, &need);
+        tree.transport.ToMixFrame(now), media ? music_log::Cause::MediaFailure : music_log::Cause::Plan,
+        result, media ? &need : nullptr);
     tree.plan.nextSequence = std::max(tree.plan.nextSequence, SaturatingAdd(key.sequence, 1));
     std::erase_if(tree.waiting, [&](const auto& old) { return old.attempt.op == key; });
 }
@@ -1087,7 +1104,8 @@ VnResult FollowMusicRevision(harken::Engine& engine, Tree& tree, U64 now, U64 ea
     static_cast<harken::EngineMusicSource&>(tree) = source;
     MusicInputs inputs(engine, tree, tree.transport.ToMixFrame(earliest));
     const auto& before = tree.proposal ? tree.proposal->plan : tree.plan;
-    const auto result = mu::ReconcileRevision(inputs.Reader(), before, {now, through}, session.history, proposal->plan);
+    const auto result = mu::ReconcileRevision(inputs.Reader(), before, PlanningWindow(tree, now, through),
+                                              session.history, proposal->plan);
     tree.pendingRevision.reset();
     if (result != VN_OK) {
         static_cast<harken::EngineMusicSource&>(tree) = previous;
@@ -1185,7 +1203,7 @@ VnResult PlanNext(harken::Engine& engine, Tree& tree, U64 now, U64 earliest,
     mu::Change unavailable;
     pending->through = through;
     const auto& history = engine.musicSession->history;
-    const mu::Service service{now, through};
+    const auto service = PlanningWindow(tree, now, through);
     const U64 readAt = write ? write->due : tree.transport.ToMixFrame(earliest);
     MusicInputs inputs{engine, tree, readAt};
     VnResult result;
@@ -1222,12 +1240,13 @@ VnResult PlanNext(harken::Engine& engine, Tree& tree, U64 now, U64 earliest,
             unavailable = {};
             motive.waiting = tree.waiting;
             result = mu::Reconcile(reader, tree.plan, motive, history, pending->plan);
-            if (!inputs.blocked || !unavailable.attempt.op.owner || !listeners.empty()) break;
+            const bool unfit = result == VN_PACK_RESIDENT_CAPACITY;
+            if ((!inputs.blocked && !unfit) || !unavailable.attempt.op.owner || !listeners.empty()) break;
 
-            // A header has no target duration yet. Hold just this branch
-            // and plan the remaining disjoint listeners on the same cut.
+            // An unprepared or oversized target cannot invalidate its
+            // sounding source or a disjoint listener on this variable cut.
             const auto& key = unavailable.attempt.op;
-            const auto sound = inputs.blocked->sound;
+            const auto sound = inputs.blocked ? inputs.blocked->sound : VnObjectId{};
             if (result == VN_BACKPRESSURE && earliest <= std::min(unavailable.sourceEnd, unavailable.hardEnd)) {
                 RememberWait(engine, tree, tree.plan, unavailable, now, true);
                 locating.push_back({key, sound, inputs.blocked->token});
@@ -1344,7 +1363,7 @@ VnResult ContinueSource(harken::Engine& engine, harken::EnginePlayableServiceRow
         auto prefix = std::make_unique<Proposal>();
         prefix->through = through;
         MusicInputs inputs{engine, tree, tree.transport.ToMixFrame(earliest)};
-        const auto advanced = mu::Advance(inputs.Reader(), tree.plan, {now, through},
+        const auto advanced = mu::Advance(inputs.Reader(), tree.plan, PlanningWindow(tree, now, through),
             engine.musicSession->history, prefix->plan);
         if (advanced == VN_BACKPRESSURE) return VN_OK;
         if (advanced != VN_OK) return advanced;
@@ -1693,7 +1712,7 @@ VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRo
     // A long random queue can yield without imposing any depth or time limit.
     const U64 work = static_cast<U64>(engine.config.blockFrames) *
         std::max<U64>(1, engine.timelinePool.PublishLeadQuanta());
-    origin.service = {at, tree.through, work};
+    origin.service = PlanningWindow(tree, at, tree.through, work);
     for (const auto& [id, prior] : tree.retryValues) {
         float current;
         if (!engine.variables.ScheduledValue(origin.identity.emitter, id, at, &current)) return VN_UNKNOWN_ID;

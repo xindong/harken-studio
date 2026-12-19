@@ -878,7 +878,11 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
         options.lockPath = preview.locks;
         options.locks = &change.locked;
         const auto rc = Mount(read, history, targetTree, options, p, c, change.target);
-        if (rc != VN_OK) return rc;
+        if (rc != VN_OK) {
+            change.target = 0;
+            if (read.unavailableTarget) *read.unavailableTarget = change;
+            return rc;
+        }
     }
     Find(p, owner.id)->selected = target;
     // The older source still leaves on its own schedule. Reaching the older

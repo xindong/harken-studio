@@ -301,18 +301,18 @@ VnResult CountDeferredInstanceRows(const ImmediateActionPlan& plan,
         harken::music::ResolvedNode music;
         const auto resolved = ResolveActionMusicTarget(view, step.target, music);
         if (resolved == VN_OK) {
-            // Music instances are owned by the transport. Only its public root
-            // and concurrent physical leaves need Playable service records.
-            const auto leaves = music.demand.simultaneousVoices;
-            const auto arms = stop ? std::min<std::uint64_t>(leaves, engine.config.voiceCapacity.Render()) : leaves;
-            if (arms != 0) {
+            // A late choice has not been made. Do not allocate its
+            // theoretical peak for an unselected branch.
+            const auto leaves = std::min<std::uint64_t>(music.demand.simultaneousVoices,
+                                                        engine.config.voiceCapacity.Render());
+            if (leaves != 0) {
                 try {
                     if (!trees) trees = std::make_unique<harken::Engine::DeferredTreeBacking>();
                 } catch (const std::bad_alloc&) {
                     harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
                     return VN_OUT_OF_MEMORY;
                 }
-                if (!trees->AddArms(arms) || (!stop && !trees->AddRenderScratch(leaves))) return VN_OUT_OF_MEMORY;
+                if (!trees->AddArms(leaves) || (!stop && !trees->AddRenderScratch(leaves))) return VN_OUT_OF_MEMORY;
             }
             if (stop) return VN_OK;
             if (leaves >= UINT32_MAX - rows) return VN_OUT_OF_MEMORY;

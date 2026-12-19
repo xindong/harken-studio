@@ -148,6 +148,33 @@ struct Fixture {
         step.valueBits = std::bit_cast<std::uint32_t>(value);
         return step;
     }
+    // Concurrent Clips double the active leaf count at every Track.
+    void MakeNestedClips(m::U32 levels) {
+        const auto sound = AddSound(Stereo(128, .25f, 0));
+        auto& p = music;
+        const m::U32 count = levels * 2 - 1;
+        for (m::U32 i = 0; i < count; ++i) {
+            const auto kind = i % 2 ? PlayableKindV1::Container : PlayableKindV1::Track;
+            const auto self = AddProperty(kind, harkentest::ObjectId(25000 + i));
+            p.nodes.push_back({self, i ? p.nodes.back().self.stableId : VnObjectId{}, 0, {i, 1}, i / 2});
+        }
+        for (m::U32 i = 0; i < count; ++i) {
+            const auto target = i + 1 == count ? sound : p.nodes[i + 1].self;
+            p.children.push_back({0, target});
+            AddOccurrence(p.nodes[i].self, target, 0);
+            if (i % 2) {
+                p.containers.push_back({.rows = {i / 2, 1}});
+                p.rows.push_back({0, 0, 0, 0});
+                continue;
+            }
+            AddOccurrence(p.nodes[i].self, target, 1);
+            p.trackBounds.push_back({0, 1000000, 1000000});
+            p.tracks.push_back({i / 2, {i, 2}});
+            for (m::U32 j = 0; j < 2; ++j)
+                p.clips.push_back({harkentest::ObjectId(30000 + i + j), 1, i + j + 1, j, j, 0, 0, 1000000});
+        }
+        rootId = p.nodes.front().self.stableId;
+    }
     void MakeTwoSounds(std::vector<float> a, std::vector<float> b, bool stream = false) {
         MakeMatch(std::move(a), stream);
         const auto second = AddSound(secondSoundId, std::move(b), stream);

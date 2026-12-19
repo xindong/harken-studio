@@ -605,4 +605,83 @@ TEST(MusicResponse, ImmediateCutTracksThePublicationFrontierForEveryHostPhase) {
     }
 }
 #endif
+
+TEST(MusicTransitionHost, SelectedNestedClipsCannotOverrunTheAdmissionWindow) {
+    for (const bool delayed : {false, true}) {
+        SCOPED_TRACE(delayed);
+        Host host;
+        auto& f = host.pack;
+        f.MakeNestedClips(25);
+        if (delayed) f.steps = {f.Play(f.music.nodes.front().self, 1000000000)};
+        ASSERT_TRUE(f.Build());
+        auto config = HostConfig();
+        config.maxVoices = 4;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(f, report));
+        VnPostActionDesc post{};
+        post.structSize = sizeof(post);
+        post.actionId = f.actionId;
+        const auto rc = Vn_PostAction(&post, &host.firing);
+        if (delayed) {
+            ASSERT_EQ(VN_OK, rc);
+            ASSERT_NO_FATAL_FAILURE(host.Render(235));
+            VnActionStepResult result{sizeof(result)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionStep(host.firing, 0, &result));
+            EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY, result.result);
+            EXPECT_EQ(VN_ACTION_STEP_FAILED, result.state);
+            EXPECT_EQ(0u, host.Audible());
+            host.CheckEnd(VN_ACTION_OUTCOME_FAILED);
+        } else {
+            EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY, rc);
+            EXPECT_EQ(0u, host.firing);
+        }
+    }
+}
+
+TEST(MusicTransitionHost, UnselectedWideBranchDoesNotBlockANarrowChoice) {
+    for (const bool delayed : {false, true}) {
+        SCOPED_TRACE(delayed);
+        Host host;
+        auto& f = host.pack;
+        ScoreBuilder score(f);
+        score.serial = 31000;
+        f.MakeNestedClips(25);
+        const auto wide = f.music.nodes.front().self;
+        const auto low = score.Sound(2, .125f, 0);
+        const auto root = score.Group({low, wide}, f.variableId, {});
+        f.rootId = root.stableId;
+        if (delayed) f.steps = {f.Play(root, 1000000000)};
+        auto config = HostConfig();
+        config.maxVoices = 4;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.Render(226));
+        EXPECT_FLOAT_EQ(.125f, host.pcm.back());
+        ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Render(12));
+        EXPECT_FLOAT_EQ(.125f, host.pcm.back());
+#if HARKEN_ENGINE_DEV
+        std::uint64_t cursor = 0;
+        unsigned refusals = 0;
+        for (;;) {
+            VnMusicTransitionV1 change{};
+            change.structSize = sizeof(change);
+            ASSERT_EQ(VN_OK, Vn_MonitorReadMusicTransition(cursor, &change));
+            if (!change.sequence) break;
+            ASSERT_GT(change.sequence, cursor);
+            cursor = change.sequence;
+            if (change.firing != host.firing || change.ownerId != root.stableId ||
+                change.stage != VN_MUSIC_TRANSITION_FAILED) continue;
+            EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY, change.result);
+            EXPECT_EQ(wide.stableId, change.targetId);
+            ++refusals;
+        }
+        EXPECT_EQ(1u, refusals);
+#endif
+        host.Stop();
+    }
+}
 } // namespace
