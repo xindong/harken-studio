@@ -266,6 +266,9 @@ VnResult ApplySelectionReset(const SelectionReset&, SelectionHistory&) noexcept;
 void AbandonSelectionReset(const SelectionReset&, SelectionHistory&) noexcept;
 VnResult RebaseSelectionClock(TreePlan&, U64 mixOffset) noexcept;
 VnResult ApplyReceipt(TreePlan&, const Receipt&, SelectionHistory&) noexcept;
+// After a successful Sync receipt, re-read the latest variable cut if this
+// event released a still-live target path. Other operations retain their locks.
+bool NeedsUnlockRefresh(const TreePlan&, const Event&) noexcept;
 float EvaluateGain(const GainWindow&, U64 frame) noexcept;
 float GainPhase(const GainWindow&, U64 frame) noexcept;
 float EvaluateGain(const PlannedLeaf&, U64 frame) noexcept;

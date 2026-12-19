@@ -910,6 +910,8 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         if (p.instances.size() >= p.origin.service.instances ||
             (d.sound && p.leaves.size() >= p.origin.service.leaves)) return VN_BACKPRESSURE;
         placed.id = p.nextInstance++;
+        if (options.locks && std::binary_search(options.lockPath.begin(), options.lockPath.end(), k))
+            options.locks->push_back(placed.id);
         if (!k) {
             root = placed.id;
             if (!placed.attempt.op.sequence) placed.attempt = NewAttempt(p, read, root);

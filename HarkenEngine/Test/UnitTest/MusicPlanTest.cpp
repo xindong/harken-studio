@@ -2112,4 +2112,91 @@ TEST(MusicPlan, QueueRetargetDoesNotKeepTheOldRulesPostExitCut) {
     }
 }
 
+TEST(MusicPlan, ReselectionKeepsTheOriginalMotiveOnlyWhenItsHandoffStillFits) {
+    for (const bool late : {false, true}) {
+        Score s;
+        auto inside = s.Group(Mode::Match, {s.Part(8), s.Part(8, late ? 1 : 0)}, {}, Response::Fixed);
+        auto rule = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+        rule.fadeOut = {1, absent, Ns(-1), 1000000000};
+        const auto root = s.Group(Mode::Match, {s.Part(16), inside}, {rule, Rule{}});
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+        ASSERT_EQ(VN_OK, Set(s, p, 1, 1, 4.5));
+        const auto before = p.changes.back();
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 5.25));
+        const auto& after = p.changes.back();
+        EXPECT_EQ(before.attempt.op, after.attempt.op);
+        EXPECT_EQ(At(late ? 5.25 : 4.5), after.due);
+        EXPECT_EQ(At(5.25), after.decided);
+        EXPECT_EQ(At(late ? 8 : 6), after.sync);
+        ASSERT_NE(nullptr, Audible(p, 3, 5.375));
+        EXPECT_NEAR(late ? .875 : .625, EvaluateGain(*Audible(p, 3, 5.375), At(5.375)), .00001);
+    }
+}
+
+TEST(MusicPlan, SamePositionRecomputesEntryLeadAfterReachingTheTargetExit) {
+    for (auto exit : {ExitAt::Immediate, ExitAt::ExitPoint}) {
+        Score s;
+        auto rule = Switch(exit, EnterAt::SamePosition, 0, 1);
+        rule.fadeIn = {1, absent, Ns(-.5), 500000000};
+        const auto root = s.Group(Mode::Match, {s.Part(2), s.Part(2.125)}, {rule, Rule{}});
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 1.9));
+        const auto& c = p.changes.back();
+        EXPECT_EQ(Reason::TargetTooShort, c.enterReason);
+        EXPECT_EQ(EnterAt::EntryPoint, c.actualEnter);
+        EXPECT_EQ(At(exit == ExitAt::Immediate ? 1.9 : 2), c.sync);
+        EXPECT_EQ(c.sync, c.lock);
+    }
+}
+
+TEST(MusicPlan, QueueReselectionMeasuresLeadFromTheVariableAndKeepsTheIncomingClipIntact) {
+    for (const auto late : {Late::Postpone, Late::StayOnTime}) {
+        Score s;
+        auto a = s.Part(1);
+        auto b = s.Group(Mode::Match, {s.Part(1, .5)}, {}, Response::Fixed);
+        auto rule = Switch(ExitAt::ExitPoint, EnterAt::EntryPoint, 0, 1);
+        rule.whenLate = late;
+        const auto root = s.Group(Mode::Queue, {a, b, s.Sound(1)}, {rule, Rule{}});
+        s.values[0] = 1;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 4), {}, p));
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 0, .8));
+        ASSERT_GE(p.changes.size(), 2u);
+        ASSERT_GE(p.leaves.size(), 2u);
+        const auto& c = p.changes[1];
+        EXPECT_EQ(At(.8), c.lock);
+        EXPECT_EQ(At(late == Late::Postpone ? 1.3 : 1), c.sync);
+        EXPECT_EQ(late == Late::Postpone ? 0 : At(.3), p.leaves[1].need.source.sourceStartFrame);
+    }
+}
+
+TEST(MusicPlan, SyncReleasesTheLiveTargetPathAndReevaluatesItsLatestSelection) {
+    Score s;
+    auto inside = s.Group(Mode::Match, {s.Part(8, .5), s.Part(8)}, {Switch(ExitAt::Immediate)});
+    const auto root = s.Group(Mode::Match, {s.Part(16), inside}, {Switch(ExitAt::NextMeasure)});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+    ASSERT_EQ(VN_OK, Set(s, p, 1, 1, 4.5));
+    const auto attempt = p.changes.back().attempt;
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 5.75));
+    ASSERT_EQ(attempt, p.changes.back().attempt);
+    const auto scheduled = std::find_if(p.events.begin(), p.events.end(), [&](const Event& e) {
+        return e.attempt == attempt && e.kind == EventKind::Sync;
+    });
+    ASSERT_NE(p.events.end(), scheduled);
+    const auto sync = *scheduled;
+    EXPECT_FALSE(NeedsUnlockRefresh(p, sync));
+    auto unrelated = sync;
+    unrelated.attempt.attempt++;
+    SelectionHistory history;
+    ASSERT_EQ(VN_OK, ApplyReceipt(p, {sync, sync.frame}, history));
+    EXPECT_TRUE(NeedsUnlockRefresh(p, sync));
+    EXPECT_FALSE(NeedsUnlockRefresh(p, unrelated));
+    ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, {{sync.frame, At(6.1)}, sync.frame, sync.frame}, history, p));
+    EXPECT_EQ(nullptr, Audible(p, 1, 6.05));
+    EXPECT_NE(nullptr, Audible(p, 2, 6.05));
+}
+
 } // namespace

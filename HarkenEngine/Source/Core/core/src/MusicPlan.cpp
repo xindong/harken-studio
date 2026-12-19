@@ -132,7 +132,7 @@ VnResult FirstSection(const Layout& layout, U64& exit, std::vector<std::size_t>&
             }
             return VN_OK;
         }
-        if (Live(config)) locks.push_back(at);
+        if (config->mode == Mode::Match && Live(config)) locks.push_back(at);
         if (at + 1 == layout.nodes.size() || layout.nodes[at + 1].parent != at) break;
         ++at;
     }
@@ -323,12 +323,19 @@ VnResult Schedule(const SourceGrid& grid, Section& section, const Layout& target
     const auto& read = grid.read;
     const auto& rule = *change.rule.rule;
     auto previous = forever;
+    auto earliestUngrid = forever;
     U64 lead = 0;
     for (;;) {
         const auto status = PositionAndLead(target, section, targetExit, read.mixRate, change, stem, lead);
         if (status != VN_OK) return status;
         if (lead > INT64_MAX - earliest) return VN_INVALID_ARG;
         const auto minimum = earliest + lead;
+        if (earliestUngrid != forever && change.enterReason == Reason::TargetTooShort) {
+            // Same Position ran out of target body while solving the lead.
+            // Recompute from Entry once, keeping only the original exit bound.
+            change.sync = std::max(earliestUngrid, minimum);
+            break;
+        }
         if (change.sync >= minimum) break;
         if (!mediaLate && rule.whenLate == Late::StayOnTime && change.actualExit != ExitAt::Immediate &&
             change.sync >= earliest) {
@@ -345,6 +352,7 @@ VnResult Schedule(const SourceGrid& grid, Section& section, const Layout& target
             if (found) continue;
             section.exhausted = true;
         }
+        if (earliestUngrid == forever) earliestUngrid = change.sync;
         change.sync = minimum;
         // Along Same Position both p and the available early content can
         // grow together. Move to the first limiting edge in one step.
@@ -675,6 +683,11 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     std::optional<GainWindow> in, out;
     const auto timed = Schedule(grid, section, targetTree, stem, earliest, targetExit, change, in, out, readyAt != 0);
     if (timed != VN_OK) return timed;
+    if (replacing && replacing->sync == change.sync && change.timingReason == Reason::None) {
+        change.received = replacing->received;
+        change.due = replacing->due;
+        change.timingReason = replacing->timingReason;
+    }
     if (readyAt) {
         if (change.lock >= change.hardEnd || (change.source && change.sourceEnd < change.lock))
             return VN_CAPABILITY_UNAVAILABLE;
@@ -705,17 +718,10 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
         options.window = {first, change.hardEnd};
         if (const auto* carrier = GetAnchor(c, owner.id)) options.gains = carrier->inherited;
         if (in) options.gains.push_back(*in);
-        const auto next = p.nextInstance;
+        options.lockPath = targetLocks;
+        options.locks = &change.locked;
         const auto rc = Mount(read, history, targetTree, options, p, c, change.target);
         if (rc != VN_OK) return rc;
-        for (const auto& i : p.instances) {
-            if (i.id < next) continue;
-            const auto* config = Config(i.node);
-            if (config && config->mode == Mode::Match && Live(config) &&
-                std::any_of(targetLocks.begin(), targetLocks.end(), [&](std::size_t k) {
-                    return targetTree.nodes[k].ref.stableId == i.ref.stableId;
-                })) change.locked.push_back(i.id);
-        }
     }
     Find(p, owner.id)->selected = target;
     // The older source still leaves on its own schedule. Reaching the older
@@ -903,6 +909,21 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
 }
 
 } // namespace
+
+bool NeedsUnlockRefresh(const TreePlan& plan, const Event& event) noexcept {
+    if (event.kind != EventKind::Sync || plan.paused || plan.moreWork) return false;
+    for (const auto& change : plan.changes) {
+        if (change.attempt != event.attempt || change.attempt.op.owner != event.instance ||
+            change.sync != event.frame || change.actualSync == forever || !change.target ||
+            Cancelled(change)) continue;
+        for (const auto id : change.locked) {
+            const auto i = detail::Find(plan, id);
+            if (i != plan.instances.end() && i->window.Contains(change.actualSync) &&
+                detail::Under(plan, id, change.target) && !Blocked(plan, id, change.actualSync)) return true;
+        }
+    }
+    return false;
+}
 
 void detail::ApplyQueueExit(TreePlan& plan, Continuation& c, Change& change,
                             std::optional<GainWindow> fade, U64 now) {

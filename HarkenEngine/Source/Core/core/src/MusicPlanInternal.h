@@ -136,6 +136,8 @@ struct MountOptions {
     std::vector<GainWindow> gains;
     InstanceId previous = 0;
     InstanceId replaceOwner = 0;
+    RowsView<std::size_t> lockPath{};
+    std::vector<InstanceId>* locks = nullptr;
 };
 
 const Anchor* GetAnchor(const Continuation&, InstanceId) noexcept;
