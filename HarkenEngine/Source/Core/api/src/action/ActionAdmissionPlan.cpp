@@ -2450,7 +2450,19 @@ static VnResult CaptureDeferredPlayInputs(ImmediateActionPlan& plan, std::uint32
         std::any_of(record.soundGroup->begin(), record.soundGroup->end(), [](const auto& member) {
             return member.step.target.kind != harken::ActionTargetKindV1::Sound;
         });
-    if (timedComposite || mixedGroup) {
+    bool musicRoot = false;
+    if (!timedComposite && !mixedGroup && record.step.target.kind != harken::ActionTargetKindV1::Sound &&
+        UsesAsyncPackMedia(plan, record.owner)) {
+        harken::PackPlaybackView view;
+        if (!engine.packComposition.PlaybackViewAtLease(record.owner.pack, &view)) return VN_BAD_PACK;
+        harken::music::ResolvedNode node;
+        const auto status = ResolveActionMusicTarget(view, record.step.target, node);
+        if (status != VN_OK && status != VN_UNKNOWN_ID) return status;
+        musicRoot = status == VN_OK;
+    }
+    // A single relative music root can contain multiple time-aligned streams.
+    // Publish none of its initial voices until every required window is full.
+    if (timedComposite || mixedGroup || musicRoot) {
         inputs = std::make_shared<harken::DeferredPlayInputs>();
         inputs->prebuffer = std::make_shared<harken::DeferredStreamBatch>(engine.streams);
     }

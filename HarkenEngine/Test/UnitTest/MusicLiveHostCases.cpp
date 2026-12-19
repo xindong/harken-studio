@@ -607,4 +607,124 @@ TEST(MusicLiveHost, SamePositionFadesBeforeTheBeatWithoutReplayingTheHead) {
         host.Stop();
     }
 }
+
+TEST(MusicLiveHost, AnUnheardTargetCanBeWithdrawnDuringFadeOrReplacedAtTheSameLevel) {
+    for (const bool replace : {false, true}) {
+        SCOPED_TRACE(replace);
+        Scene host;
+        auto& s = host.score;
+        s.Range(2);
+        const auto a = s.Part(.25f, 0, 8);
+        const auto b = s.Part(0, .25f, 8);
+        const auto c = s.Part(0, .125f, 8);
+        const auto root = s.Group({a, b, c}, host.pack.variableId, {
+            {.from = firstChild, .to = secondChild, .exitAt = Exit::NextMeasure,
+             .fadeOut = {.enabled = 1, .offsetNs = -1000000000, .durationNs = 1000000000}},
+            {.from = firstChild, .to = thirdChild, .exitAt = Exit::Immediate, .fadeOut = oneSecond}, {}});
+        ASSERT_NO_FATAL_FAILURE(host.Start(root));
+        ASSERT_NO_FATAL_FAILURE(host.Change(2.25, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Change(3.25, replace ? 2.f : 0.f));
+        ASSERT_NO_FATAL_FAILURE(host.Through(5));
+        const auto begin = host.start + frame(3);
+        const auto end = begin + rate;
+        const auto minimum = std::min_element(host.pcm.begin() + begin, host.pcm.begin() + end + 1);
+        host.Check(3.125, .21875f, 0);
+        if (replace) {
+            const auto at = host.FirstRight();
+            ASSERT_GT(at, begin + frame(.24));
+            ASSERT_LT(at, begin + frame(.35));
+            const float level = .25f * (1.f - float(at - begin) / rate);
+            Sample(host, at - 1, level + .25f / rate, 0);
+            Sample(host, at, level, .125f);
+            host.Check(3.75, .0625f, .125f);
+            host.Check(4, 0, .125f);
+            host.Check(4.5, 0, .125f);
+        } else {
+            const auto turn = static_cast<std::uint64_t>(minimum - host.pcm.begin());
+            ASSERT_GT(turn, begin + frame(.24));
+            ASSERT_LT(turn, begin + frame(.35));
+            const auto elapsed = turn - begin;
+            for (std::size_t i = 0; i <= elapsed; i += 37)
+                ASSERT_NEAR(host.pcm[turn - i], host.pcm[turn + i], .00001f) << i;
+            Sample(host, turn + elapsed, .25f, 0);
+            EXPECT_EQ(host.right.size(), host.FirstRight());
+            host.Check(4.5, .25f, 0);
+        }
+        for (auto i = begin + 1; i <= end; ++i)
+            ASSERT_LT(std::abs(host.pcm[i] - host.pcm[i - 1]), .000006f) << i;
+        host.Stop();
+    }
+}
+
+TEST(MusicLiveHost, ALongOutgoingCurveSurvivesSeveralLaterQueuePasses) {
+    Scene host;
+    auto& s = host.score;
+    const auto day = s.Loop(s.Part(.25f, 0, 1));
+    const auto night = s.Part(0, .125f, 8);
+    const auto root = s.Group({day, night}, host.pack.variableId, {
+        {.from = firstChild, .to = secondChild, .exitAt = Exit::NextBeat,
+         .fadeOut = {.enabled = 1, .durationNs = 4250000000}}, {}});
+    ASSERT_NO_FATAL_FAILURE(host.Start(root));
+    ASSERT_NO_FATAL_FAILURE(host.Change(.25, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Through(5.25));
+    for (unsigned seam = 1; seam <= 4; ++seam) {
+        SCOPED_TRACE(seam);
+        const float value = .25f * (1.f - (seam - .5f) / 4.25f);
+        host.Check(seam, value + .25f / (rate * 4.25f), .125f, -1);
+        host.Check(seam, value, .125f);
+    }
+    host.Check(4.75, 0, .125f);
+    host.Check(5, 0, .125f);
+    host.Stop();
+}
+
+TEST(MusicLiveHost, RetriggerKeepsBothEarlierInstancesFadingOnTheirOwnClocks) {
+    Scene host;
+    auto& s = host.score;
+    const auto a = s.Part(.125f, 0, 4);
+    const auto b = s.Part(0, .125f, 4);
+    const auto root = s.Group({a, b}, host.pack.variableId,
+        {{.exitAt = Exit::Immediate, .fadeOut = oneSecond}});
+    ASSERT_NO_FATAL_FAILURE(host.Start(root));
+    ASSERT_NO_FATAL_FAILURE(host.Change(.25, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Change(.5, 0));
+    ASSERT_NO_FATAL_FAILURE(host.Change(.75, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Through(2.1));
+    const auto first = host.FirstRight();
+    const auto second = std::find_if(host.pcm.begin() + host.start + frame(.5), host.pcm.end(),
+        [](float l) { return l > .125f; }) - host.pcm.begin();
+    const auto third = std::find_if(host.right.begin() + host.start + frame(.75), host.right.end(),
+        [](float r) { return r > .125f; }) - host.right.begin();
+    ASSERT_LT(first, second);
+    ASSERT_LT(second, third);
+    ASSERT_LT(third, host.start + frame(.85));
+    const auto level = [](std::uint64_t elapsed) { return .125f * std::max(0.f, 1 - float(elapsed) / rate); };
+    Sample(host, third, level(third - first) + .125f, level(third - second) + .125f);
+    Sample(host, first + rate, level(first + rate - third), .125f + level(first + rate - second));
+    Sample(host, third + rate, 0, .125f);
+    host.Stop();
+}
+
+TEST(MusicLiveHost, ChangingTheUnheardInnerSelectionDoesNotApplyTwoSourceFades) {
+    Scene host;
+    auto& s = host.score;
+    const auto exploring = s.Part(.25f, 0, 8);
+    const auto low = s.Part(0, .125f, 4);
+    const auto high = s.Part(0, .25f, 4);
+    const auto battle = s.Group({low, high}, s.inner, {});
+    s.music.containers.back().response = m::Response::Fixed;
+    const auto world = s.Group({exploring, battle}, host.pack.variableId, {
+        {.from = firstChild, .to = secondChild, .exitAt = Exit::NextMeasure,
+         .fadeOut = {.enabled = 1, .offsetNs = -1000000000, .durationNs = 1000000000}}, {}});
+    ASSERT_NO_FATAL_FAILURE(host.Start(world));
+    ASSERT_NO_FATAL_FAILURE(host.Change(4.25, 1));
+    ASSERT_NO_FATAL_FAILURE(WriteAt(host, host.start + frame(5.25), s.inner, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Through(6.5));
+    const auto begin = host.start + frame(5);
+    EXPECT_EQ(begin + rate, host.FirstRight());
+    for (unsigned i = 0; i < rate; i += 11)
+        ASSERT_NEAR(.25f * (1.f - float(i) / rate), host.pcm[begin + i], .00001f) << i;
+    host.Check(6, 0, .25f);
+    host.Stop();
+}
 } // namespace

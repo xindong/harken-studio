@@ -390,4 +390,22 @@ TEST(MusicBufferBoundaryHost, FirstBlockNeedsTheCompleteFastSourceWindowBeforeIt
     for (unsigned i = 1; i < quantum; ++i) ASSERT_NEAR(body, host.pcm[start + i], .00001f) << i;
 }
 
+
+TEST(MusicBufferBoundaryHost, LoopingQueueContinuesUntilItsLateReplacementCanPlayFromTheHead) {
+    Boundary scene;
+    ASSERT_NO_FATAL_FAILURE(scene.Start(Layout::LoopingLive, true));
+    ASSERT_NO_FATAL_FAILURE(scene.WaitForPayload());
+    ASSERT_NO_FATAL_FAILURE(scene.Until(scene.seam + extent + 4 * block));
+    ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(scene.pcm.size()));
+    scene.target->hold.store(false);
+    ASSERT_NO_FATAL_FAILURE(scene.Render(32, true));
+    const auto first = std::find_if(scene.right.begin(), scene.right.end(), [](float v) { return v != 0; });
+    ASSERT_NE(first, scene.right.end());
+    const auto at = static_cast<Frame>(first - scene.right.begin());
+    ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(at));
+    Sample(scene, at, 0, head);
+    Sample(scene, at + 1, 0, body);
+    EXPECT_EQ(1u, scene.opens.load());
+    scene.Stop();
+}
 } // namespace

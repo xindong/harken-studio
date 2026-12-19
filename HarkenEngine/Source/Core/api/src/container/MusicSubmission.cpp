@@ -76,7 +76,16 @@ void CollectReceipts(harken::EngineMusicSession& session) {
             const auto receipt = op->audio.Receipt();
             if (receipt.faultFrame != mu::forever && !tree->failed) {
                 tree->failed = true;
-                music_log::End(session, *tree, receipt.faultFrame, music_log::Cause::MediaFailure, VN_DEVICE_ERROR);
+                bool identified = false;
+                for (const auto& leaf : tree->leaves) {
+                    const auto at = leaf->receipt.faultFrame.load(std::memory_order_acquire);
+                    if (at == mu::forever) continue;
+                    music_log::MediaFailure(session, *tree, tree->plan, leaf->planned.need, at,
+                        VN_DEVICE_ERROR, leaf->receipt.firstRendered.load(std::memory_order_acquire));
+                    identified = true;
+                }
+                if (!identified)
+                    music_log::End(session, *tree, receipt.faultFrame, music_log::Cause::MediaFailure, VN_DEVICE_ERROR);
             }
             for (std::size_t j = 0; j < op->events.size(); ++j) {
                 if (op->acknowledged[j]) continue;

@@ -73,6 +73,7 @@ struct EngineMusicProposal {
     std::uint64_t through = 0;
     bool deferred = false;
     bool reportedWait = false;
+    bool rejected = false;
 };
 
 struct EngineMusicSource {
@@ -86,6 +87,20 @@ struct EngineMusicVersion {
     EngineMusicSource source;
 };
 
+// External locations carry no duration. Pin the resolved reader across
+// planning retries and the transfer to a decoder for this exact closure.
+struct EngineMusicLocation {
+    std::uint64_t token = 0;
+    VnObjectId sound{};
+    std::shared_ptr<const PackMediaRange> locator;
+    std::shared_ptr<const PackMediaRange> lease;
+    std::shared_ptr<StreamManager::SourceOpen> pending;
+    StreamManager::StreamFacts facts{};
+    ~EngineMusicLocation() {
+        if (pending) pending->cancelled.store(true, std::memory_order_release);
+    }
+};
+
 struct EngineMusicTree : EngineMusicSource {
     // Keep the initial row's authority separate from later preview leases.
     EnginePlayableServiceReference service{};
@@ -95,14 +110,18 @@ struct EngineMusicTree : EngineMusicSource {
     music::TreePlan plan;
     std::unique_ptr<EngineMusicProposal> proposal;
     music::MusicTransport transport;
+    std::vector<std::unique_ptr<EngineMusicLocation>> locations;
     std::vector<std::unique_ptr<EngineMusicLeaf>> leaves;
     std::vector<std::shared_ptr<EngineMusicTree>> retiring;
     std::vector<std::unique_ptr<EngineMusicOperation>> operations;
     std::uint64_t base = 0, through = 0, lastObserved = 0;
+    std::uint64_t failureAt = music::forever;
     std::uint64_t controlAt = 0, pauseAt = 0;
     VnResult controlResult = VN_OK;
     VnMusicActionState controlState = VN_MUSIC_ACTION_PLAYING;
     std::vector<EngineMusicWrite> writes;
+    std::optional<EngineMusicWrite> retryWrite;
+    std::vector<std::pair<VnVariableId, float>> retryValues;
     std::vector<VnVariableId> inputs;
     std::optional<EngineMusicWrite> refresh;
     std::uint64_t coalesced = 0;

@@ -33,7 +33,8 @@ inline Id Object(const TreePlan& plan, InstanceId id, const RuleHandle& rule, En
 }
 
 inline void Record(Session& session, const Tree& tree, const TreePlan& plan, const Change& c,
-                   Event event, U64 observed, Cause cause = Cause::Plan, VnResult result = VN_OK) noexcept {
+                   Event event, U64 observed, Cause cause = Cause::Plan, VnResult result = VN_OK,
+                   const Need* failed = nullptr, U64 started = forever) noexcept {
     auto& log = session.journal;
     if (log.records.empty() || log.last == forever) return;
     auto& r = log.records[log.last % log.records.size()];
@@ -97,11 +98,35 @@ inline void Record(Session& session, const Tree& tree, const TreePlan& plan, con
     if (event == Event::Started) r.actualStartFrame = observed;
     if (event == Event::Synced) r.actualSyncFrame = observed;
     if (event == Event::Fade) r.actualFadeFrame = observed;
+    if (failed) {
+        // An operation can cover a whole Track. Identify the physical leaf
+        // which actually missed its deadline, even after the Sync is retired.
+        r.targetId = failed->leaf.sound;
+        r.targetInstance = failed->instance;
+        r.actualStartFrame = started;
+    }
 }
 #else
 inline void Record(Session&, const Tree&, const TreePlan&, const Change&, Event, U64,
                    Cause = Cause::Plan, VnResult = VN_OK) noexcept {}
 #endif
+
+inline void MediaFailure(Session& session, const Tree& tree, const TreePlan& plan, const Need& need,
+                         U64 frame, VnResult result, U64 started = forever) noexcept {
+#if HARKEN_ENGINE_DEV
+    for (const auto& change : plan.changes) {
+        if (change.attempt != need.attempt || change.stage == ChangeStage::Cancelled) continue;
+        Record(session, tree, plan, change, Event::Failed, frame, Cause::MediaFailure, result, &need, started);
+        return;
+    }
+    Change leaf{};
+    leaf.attempt = need.attempt;
+    leaf.target = need.instance;
+    leaf.firstExecution = leaf.lock = leaf.sync = need.required.first;
+    leaf.hardEnd = need.required.last;
+    Record(session, tree, plan, leaf, Event::Failed, frame, Cause::MediaFailure, result, &need, started);
+#endif
+}
 
 inline void Adopted(Session& session, const Tree& tree, const TreePlan& next, U64 frame,
                     const TreePlan* previous = nullptr) noexcept {

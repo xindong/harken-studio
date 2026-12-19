@@ -1924,6 +1924,9 @@ static bool PrepareActionMusicPlay(ImmediateActionPlan& plan, std::uint32_t inde
     if (!PrepareImmediateActionVariablePrefix(plan, planned.executionOrdinal)) return false;
     auto context = MakeActionContainerPreparationContext(plan, index);
     context.root = context.propertyRoot = node.handle->self;
+    // Relative music still uses the accepted Action's deferred identity.
+    // Its leaf group waits privately, then publishes at a common new origin.
+    context.materializingDeferred = plan.materializingDeferred;
     context.allowImmediateLane = false;
     scratch.plannedStepIndex = index;
     context.selectionProducer = scratch.storage.selectionProducer;
