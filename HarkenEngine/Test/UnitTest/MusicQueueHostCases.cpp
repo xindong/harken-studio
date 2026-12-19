@@ -1,0 +1,176 @@
+#include "Common/MusicHost.h"
+
+namespace {
+using namespace harkentest::musichost;
+using harkentest::ObjectId;
+
+constexpr std::uint64_t Frames(double seconds) {
+    return static_cast<std::uint64_t>(seconds * rate + .5);
+}
+
+struct QueueScore {
+    Fixture& pack;
+    unsigned next = 12000;
+    using Ref = PlayableRefV1;
+    using Kind = PlayableKindV1;
+
+    Ref Tone(double seconds, float left, float right) {
+        const auto id = pack.samples.empty() ? pack.soundId : ObjectId(next++);
+        return pack.AddSound(id, Fixture::Stereo(Frames(seconds), left, right));
+    }
+    Ref Node(Kind kind, m::U32 detail, std::initializer_list<Ref> refs, bool root = false) {
+        auto& music = pack.music;
+        const auto self = pack.AddProperty(kind, root ? pack.rootId : ObjectId(next++));
+        const m::Range range{static_cast<m::U32>(music.children.size()), static_cast<m::U32>(refs.size())};
+        music.nodes.push_back({self, {}, 0, range, detail});
+        m::U32 index = 0;
+        for (const auto& target : refs) {
+            if (kind != Kind::Segment) pack.AddOccurrence(self, target, index);
+            music.children.push_back({index++, target});
+            for (auto& child : music.nodes) if (child.self.stableId == target.stableId) child.parent = self.stableId;
+        }
+        return self;
+    }
+    Ref Part(double body, double pickup, double tail, float left, float right) {
+        const auto sound = Tone(body + pickup + tail, left, right);
+        const auto start = -static_cast<m::I64>(pickup * 1920);
+        const auto end = static_cast<m::I64>((body + tail) * 1920);
+        auto& music = pack.music;
+        const auto index = static_cast<m::U32>(music.clips.size());
+        music.clips.push_back({ObjectId(next++), 1, 2 + index, 0, 0, 0, start, end - start});
+        music.tracks.push_back({m::absent, {index, 1}});
+        const auto track = Node(Kind::Track, static_cast<m::U32>(music.tracks.size() - 1), {sound});
+        music.segments.push_back({{start, end, static_cast<m::I64>(body * 1920)}, {}});
+        return Node(Kind::Segment, static_cast<m::U32>(music.segments.size() - 1), {track});
+    }
+    Ref Match(std::initializer_list<Ref> choices) {
+        auto& music = pack.music;
+        auto& c = music.containers.emplace_back();
+        c.mode = m::Mode::Match;
+        c.response = m::Response::Fixed;
+        c.axes = {0, 1};
+        c.rows = {0, static_cast<m::U32>(choices.size())};
+        music.axes.push_back({0, 0, pack.variableId});
+        for (m::U32 i = 0; i < choices.size(); ++i) {
+            music.rows.push_back({i, i, i, i});
+            music.rows.back().conditions = {i, 1};
+            music.matchCells.push_back({DiscreteCellKindV1::Exact, static_cast<std::int32_t>(i)});
+        }
+        return Node(Kind::Container, 0, choices);
+    }
+    m::Container& Queue(std::initializer_list<Ref> inputs) {
+        auto& music = pack.music;
+        auto& c = music.containers.emplace_back();
+        c.mode = m::Mode::Queue;
+        c.rows = {static_cast<m::U32>(music.rows.size()), static_cast<m::U32>(inputs.size())};
+        for (m::U32 i = 0; i < inputs.size(); ++i) music.rows.push_back({i, i, i, i});
+        Node(Kind::Container, static_cast<m::U32>(music.containers.size() - 1), inputs, true);
+        std::sort(music.nodes.begin(), music.nodes.end(), [](const auto& a, const auto& b) {
+            return a.self.stableId < b.self.stableId;
+        });
+        return c;
+    }
+};
+
+void CheckSample(const Host& host, std::uint64_t frame, float left, float right) {
+    ASSERT_LT(frame, host.pcm.size());
+    EXPECT_NEAR(left, host.pcm[frame], 0.00001f) << "left frame " << frame;
+    EXPECT_NEAR(right, host.right[frame], 0.00001f) << "right frame " << frame;
+}
+
+TEST(MusicQueueHost, Case1IntroAndInfiniteMainKeepBothSeams) {
+    Host host;
+    QueueScore score{host.pack};
+    score.Queue({score.Part(8, 0, 1.5, .125f, 0), score.Part(32, .5, 2, 0, .25f)});
+    host.pack.music.rows.back().repeat = {0, 1};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(43)));
+    const auto first = host.Onset();
+    ASSERT_LT(first, Frames(1));
+    CheckSample(host, first + Frames(7.5) - 1, .125f, 0);
+    CheckSample(host, first + Frames(7.5), .125f, .25f);
+    CheckSample(host, first + Frames(9.5) - 1, .125f, .25f);
+    CheckSample(host, first + Frames(9.5), 0, .25f);
+    CheckSample(host, first + Frames(39.5) - 1, 0, .25f);
+    CheckSample(host, first + Frames(39.5), 0, .5f);
+    CheckSample(host, first + Frames(42) - 1, 0, .5f);
+    CheckSample(host, first + Frames(42), 0, .25f);
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
+
+TEST(MusicQueueHost, Case2WholeListReentersFirstItemWithItsPickup) {
+    Host host;
+    QueueScore score{host.pack};
+    auto& queue = score.Queue({score.Part(16, .5, 2, .125f, 0), score.Part(16, .5, 2, 0, .25f)});
+    queue.queueLoop = {0, 1};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(35)));
+    const auto first = host.Onset();
+    ASSERT_LT(first, Frames(.5));
+    CheckSample(host, first, .125f, 0);
+    CheckSample(host, first + Frames(16) - 1, .125f, 0);
+    CheckSample(host, first + Frames(16), .125f, .25f);
+    CheckSample(host, first + Frames(18.5), 0, .25f);
+    CheckSample(host, first + Frames(32) - 1, 0, .25f);
+    CheckSample(host, first + Frames(32), .125f, .25f);
+    CheckSample(host, first + Frames(34.5), .125f, 0);
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
+
+TEST(MusicQueueHost, Case3LatchLidAndIndependentTrackReleaseAtExactFrames) {
+    Host host;
+    QueueScore score{host.pack};
+    auto latch = score.Tone(.4, .125f, 0);
+    auto lid = score.Tone(1.8, .25f, 0);
+    auto reveal = score.Tone(2.8, 0, .375f);
+    auto& music = host.pack.music;
+    music.trackBounds.push_back({-300000000, 2500000000, 1000000000});
+    music.tracks.push_back({0, {0, 1}});
+    music.clips.push_back({host.pack.clipId, 1, 2, 0, 0, 0, -300000000, 2800000000});
+    auto track = score.Node(PlayableKindV1::Track, 0, {reveal});
+    score.Queue({latch, lid, track});
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(5)));
+    auto first = host.Onset();
+    ASSERT_LT(first, Frames(.3));
+    CheckSample(host, first + Frames(.4) - 1, .125f, 0);
+    CheckSample(host, first + Frames(.4), .25f, 0);
+    CheckSample(host, first + Frames(1.9) - 1, .25f, 0);
+    CheckSample(host, first + Frames(1.9), .25f, .375f);
+    CheckSample(host, first + Frames(2.2), 0, .375f);
+    CheckSample(host, first + Frames(4.7) - 1, 0, .375f);
+    CheckSample(host, first + Frames(4.7), 0, 0);
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+}
+
+TEST(MusicQueueHost, Case4FixedChoosesAtOnsetAndFreezesAfterEntry) {
+    Host host;
+    QueueScore score{host.pack};
+    auto intro = score.Tone(2, .125f, 0);
+    auto zone = score.Match({score.Tone(3, .25f, 0), score.Tone(3, 0, .375f)});
+    score.Queue({intro, zone, score.Tone(1, .5f, 0)});
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(1)));
+    ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(3)));
+    ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 0));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(6.5)));
+    const auto first = host.Onset();
+    ASSERT_LT(first, Frames(.5));
+    CheckSample(host, first + Frames(2) - 1, .125f, 0);
+    CheckSample(host, first + Frames(2), 0, .375f);
+    CheckSample(host, first + Frames(4), 0, .375f);
+    CheckSample(host, first + Frames(5), .5f, 0);
+    CheckSample(host, first + Frames(6), 0, 0);
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+}
+
+} // namespace
