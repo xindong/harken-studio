@@ -149,4 +149,62 @@ TEST(MusicRevisionHost, NewTargetReadsRevisedMediaWithoutChangingSelectionOrActi
     EXPECT_NEAR(0, host.right[last], .00001f);
     ASSERT_NO_FATAL_FAILURE(host.Stop());
 }
+
+TEST(MusicRevisionHost, ReorderedRulesUseChildIdentityAndRetainThePlayingParentGain) {
+    RevisionHost host;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.Start(m::ExitAt::ExitPoint));
+    const auto reference = host.pcm.back();
+    auto& f = host.pack;
+    auto& p = f.music;
+    // A and B exchange ordinals in the new Match. The old Match still maps
+    // value 1 to B, whose next instance reads the new media under the old gain.
+    std::swap(p.children[0].target, p.children[1].target);
+    std::swap(f.occurrences[0].childPlayable, f.occurrences[1].childPlayable);
+    p.rules.insert(p.rules.begin(), {.stableRuleOrdinal = 0,
+        .from = {m::EndpointKind::Child, 1}, .to = {m::EndpointKind::Child, 0},
+        .exitAt = m::ExitAt::Immediate});
+    ++p.containers[0].rules.count;
+    const auto root = std::find_if(f.properties.begin(), f.properties.end(),
+        [&](const auto& property) { return property.stableId == f.rootId; });
+    ASSERT_NE(f.properties.end(), root);
+    root->payload.values[HK_PACK_PROPERTY_VOLUME - 1].bits = std::bit_cast<std::uint32_t>(-6.f);
+    f.additionalMedia.front().planar = f.Stereo(rate, 0, .125f);
+    ASSERT_NO_FATAL_FAILURE(host.Replace());
+    ASSERT_NO_FATAL_FAILURE(host.Render(12));
+    ASSERT_NEAR(reference, host.pcm.back(), .00001f);
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    ASSERT_LT(host.RightOnset(), host.right.size());
+    ASSERT_LT(host.RightOnset(), host.Onset() + rate);
+    EXPECT_NEAR(0, host.pcm.back(), .00001f);
+    EXPECT_NEAR(reference * .5f, host.right.back(), .00001f);
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
+
+TEST(MusicRevisionHost, RemovedTargetCanStillBeSelectedByItsRetainedOwner) {
+    RevisionHost host;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.Start(m::ExitAt::Immediate));
+    const auto reference = host.pcm.back();
+    auto& f = host.pack;
+    // A new Match would now choose silence. The retained one still owns B.
+    f.music.nodes[0].children.count = 1;
+    f.music.children.resize(1);
+    f.music.rows[1].childOrdinal = f.music.rows[1].occurrenceOrdinal = m::absent;
+    f.occurrences.resize(1);
+    f.additionalMedia.clear();
+    std::erase_if(f.properties, [&](const auto& prop) { return prop.stableId == f.secondSoundId; });
+    ASSERT_NO_FATAL_FAILURE(host.Replace());
+    ASSERT_NO_FATAL_FAILURE(host.Render(12));
+    ASSERT_NEAR(reference, host.pcm.back(), .00001f);
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    ASSERT_LT(host.RightOnset(), host.right.size());
+    EXPECT_NEAR(0, host.pcm.back(), .00001f);
+    EXPECT_NEAR(reference * 2.f, host.right.back(), .00001f);
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
 } // namespace
