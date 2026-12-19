@@ -166,22 +166,27 @@ TEST(MusicMedia, FirstBlockCoverageAccountsForSpeedPhaseCapacityAndShortClips) {
     request.loopEndFrame = 96000;
     request.prebufferTargetFrames = 48;
     const StreamManager small(config);
-    EXPECT_EQ(VN_NO_STREAM, fast.InitialBuffer(request, {}, 96000, config, small));
+    std::uint32_t first{};
+    EXPECT_EQ(VN_NO_STREAM, fast.InitialBuffer(request, {}, 96000, config, small, first));
     EXPECT_EQ(48u, request.prebufferTargetFrames);
     config.streamRingFrames = 4097;
     const StreamManager rounded(config);
     ASSERT_EQ(8192u, rounded.RingFrames());
-    ASSERT_EQ(VN_OK, fast.InitialBuffer(request, {}, 96000, config, rounded));
+    ASSERT_EQ(VN_OK, fast.InitialBuffer(request, {}, 96000, config, rounded, first));
+    EXPECT_EQ(8192u, first);
     EXPECT_EQ(8192u, request.prebufferTargetFrames);
 
     MusicInstallScope fractional(nullptr, nullptr, &binding, 1.5);
     ExactSourcePhase phase{};
     phase.high = UINT64_C(1) << 63;
-    ASSERT_EQ(VN_OK, fractional.InitialBuffer(request, phase, 96000, config, rounded));
-    EXPECT_EQ(769u, request.prebufferTargetFrames);
+    config.prebufferMs = 25;
+    ASSERT_EQ(VN_OK, fractional.InitialBuffer(request, phase, 96000, config, rounded, first));
+    EXPECT_EQ(769u, first);
+    EXPECT_GT(request.prebufferTargetFrames, first);
     binding.endFrame = binding.beginFrame + 1;
     request.targetFrame = 95999;
-    ASSERT_EQ(VN_OK, fractional.InitialBuffer(request, phase, 96000, config, rounded));
+    ASSERT_EQ(VN_OK, fractional.InitialBuffer(request, phase, 96000, config, rounded, first));
+    EXPECT_EQ(1u, first);
     EXPECT_EQ(1u, request.prebufferTargetFrames);
 }
 
@@ -568,11 +573,12 @@ TEST(MusicMedia, InitialDeferredBatchPrimesOnlyMusicAndKeepsTheSameRingOnRetry) 
         first, 0, facts.frameCount, 1, 512};
     for (const bool prime : {false, true}) {
         SCOPED_TRACE(prime);
+        const auto firstBlock = prime ? request.prebufferTargetFrames : 0u;
         DeferredStreamBatch batch(streams);
         StreamManager::PreparedStream stream, retry;
         {
             DeferredStreamBatch::Scope scope(&batch);
-            ASSERT_EQ(VN_OK, batch.Borrow(request, &stream, prime));
+            ASSERT_EQ(VN_OK, batch.Borrow(request, &stream, firstBlock));
             ASSERT_TRUE(Until([&] { return (result = batch.Readiness()) != VN_BACKPRESSURE; }));
             ASSERT_EQ(VN_OK, result);
         }
@@ -584,7 +590,7 @@ TEST(MusicMedia, InitialDeferredBatchPrimesOnlyMusicAndKeepsTheSameRingOnRetry) 
         EXPECT_EQ(0u, ring.readIndex.load());
         {
             DeferredStreamBatch::Scope scope(&batch);
-            ASSERT_EQ(VN_OK, batch.Borrow(request, &retry, prime));
+            ASSERT_EQ(VN_OK, batch.Borrow(request, &retry, firstBlock));
             ASSERT_EQ(VN_OK, batch.Readiness());
             EXPECT_EQ(stream.ringToken, retry.ringToken);
             EXPECT_EQ(packet, ring.packetRead.load());
@@ -596,6 +602,24 @@ TEST(MusicMedia, InitialDeferredBatchPrimesOnlyMusicAndKeepsTheSameRingOnRetry) 
         for (unsigned i = 0; i < view.frames; ++i)
             EXPECT_NEAR(fixture.reference[first + i], view.ReadSample(0, i), 0.0002f);
         EXPECT_TRUE(streams.RetirePreparedSlot(stream.ring, stream.ringToken));
+        ASSERT_TRUE(Reclaimed(streams));
+    }
+    // This seek leaves less than one packet of spare ring space. The
+    // optional cushion can shrink, but 256 outputs at 16x require all 4096.
+    auto full = request;
+    full.prebufferTargetFrames = streams.RingFrames();
+    for (const auto required : {0u, 512u, 4096u}) {
+        SCOPED_TRACE(required);
+        {
+            DeferredStreamBatch batch(streams);
+            DeferredStreamBatch::Scope scope(&batch);
+            StreamManager::PreparedStream stream;
+            ASSERT_EQ(VN_OK, batch.Borrow(full, &stream, required));
+            ASSERT_TRUE(Until([&] { return (result = batch.Readiness()) != VN_BACKPRESSURE; }));
+            ASSERT_GE(stream.ring->ReadAvailable(), 512u);
+            ASSERT_LT(stream.ring->ReadAvailable(), full.prebufferTargetFrames);
+            EXPECT_EQ(required == 4096 ? VN_NO_STREAM : VN_OK, result);
+        }
         ASSERT_TRUE(Reclaimed(streams));
     }
     EXPECT_EQ(0u, file->ownerReads.load());

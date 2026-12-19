@@ -370,7 +370,7 @@ MusicInstallScope* MusicInstallScope::Current() noexcept { return currentScope; 
 
 VnResult MusicInstallScope::InitialBuffer(StreamManager::ReplacementRequest& request, ExactSourcePhase phase,
                                          Frame sourceFrames, const EngineConfig& config,
-                                         const StreamManager& streams) const noexcept {
+                                         const StreamManager& streams, std::uint32_t& firstBlockFrames) const noexcept {
     if (reservation_ || !binding_ || binding_->endFrame <= binding_->beginFrame) return VN_INVALID_ARG;
     // The startup loan comes from the Action batch. Give it the same exact
     // output coverage as a later handoff, before any voice can be promoted.
@@ -387,7 +387,11 @@ VnResult MusicInstallScope::InitialBuffer(StreamManager::ReplacementRequest& req
     const auto status = BoundMusicMediaWindow(initial, sourceFrames, streams.RingFrames(), config.blockFrames);
     if (status != VN_OK) return status;
     Window window{.r = initial};
-    if (!window.Init(sourceFrames)) return VN_INVALID_ARG;
+    Frame first{};
+    if (!window.Init(sourceFrames) ||
+        !window.Required(std::min<Frame>(config.blockFrames, initial.requiredThroughExclusive), first))
+        return VN_INVALID_ARG;
+    firstBlockFrames = static_cast<std::uint32_t>(first);
     request.prebufferTargetFrames = static_cast<std::uint32_t>(window.frames);
     return VN_OK;
 }

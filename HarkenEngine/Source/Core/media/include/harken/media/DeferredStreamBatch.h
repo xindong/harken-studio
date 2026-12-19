@@ -22,7 +22,8 @@ class DeferredStreamBatch {
     struct Entry {
         Request request;
         Stream stream;
-        bool music{}, primed{};
+        std::uint32_t musicFirstBlockFrames{};
+        bool primed{};
     };
 
     StreamManager& streams_;
@@ -77,7 +78,8 @@ public:
             });
     }
 
-    VnResult Borrow(const Request& request, Stream* result, bool primeMusic = false) noexcept try {
+    VnResult Borrow(const Request& request, Stream* result, std::uint32_t musicFirstBlockFrames = 0) noexcept try {
+        if (musicFirstBlockFrames > request.prebufferTargetFrames) return VN_INVALID_ARG;
         if (cursor_ < entries_.size() && !Matches(entries_[cursor_].request, request)) {
             // An authored Stop can remove a preceding Play while its
             // siblings still own prepared streams. Keep those exact reads
@@ -103,7 +105,7 @@ public:
             }
         }
         auto& selected = entries_[cursor_++];
-        selected.music = primeMusic;
+        selected.musicFirstBlockFrames = musicFirstBlockFrames;
         *result = selected.stream;
         return VN_OK;
     } catch (const std::bad_alloc&) {
@@ -124,7 +126,12 @@ public:
             const auto state = streams_.PromoteTransferredStream(entry.stream);
             if (state == StreamManager::PreparationState::Preparing) waiting_ = true;
             else if (state != StreamManager::PreparationState::Ready) return VN_DEVICE_ERROR;
-            else if (entry.music && !entry.primed && entry.stream.ring->packetDecoder) {
+            // A whole compressed packet may not fit the remaining space.
+            // The ring then lowers its normal startup target, but that must
+            // never shorten a music voice's mandatory first quantum.
+            else if (entry.musicFirstBlockFrames && entry.musicFirstBlockFrames > entry.stream.ring->ReadAvailable())
+                return VN_NO_STREAM;
+            else if (entry.musicFirstBlockFrames && !entry.primed && entry.stream.ring->packetDecoder) {
                 std::uint32_t frames{};
                 const auto result = music::PrimeMusicStreamPacket(*entry.stream.ring, frames);
                 if (result == VN_BACKPRESSURE) waiting_ = true;

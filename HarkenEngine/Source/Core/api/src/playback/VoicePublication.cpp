@@ -796,9 +796,10 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         request.loopCount = install.loopCount;
         request.prebufferTargetFrames = prebufferFrames;
         request.pendingSlotReservations = engine.pendingStreamReservations;
+        std::uint32_t musicFirstBlockFrames{};
         if (musicInstall && !reservedMusic) {
             const auto status = musicInstall->InitialBuffer(request, install.sourcePhase,
-                streamFacts.frameCount, engine.config, engine.streams);
+                streamFacts.frameCount, engine.config, engine.streams, musicFirstBlockFrames);
             if (status != VN_OK) {
                 (void)engine.ledger.CancelPreparedPlayableOwned(ledgerSlot);
                 result.status = status;
@@ -815,7 +816,7 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
             // A longer default startup buffer must not hold this gate again.
             if (play == VN_OK) prebufferFrames = std::min(prebufferFrames, owned.ring->ReadAvailable());
         } else if (batch) {
-            play = batch->Borrow(request, &owned, musicInstall != nullptr);
+            play = batch->Borrow(request, &owned, musicFirstBlockFrames);
         } else {
             play = engine.streams.FreeSlotCount() <= engine.pendingStreamReservations
                 ? VN_NO_STREAM : engine.streams.BeginReplacement(request, &token);
