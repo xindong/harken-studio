@@ -1687,4 +1687,121 @@ TEST(MusicPlan, CancellingOuterFadeNeverRestoresAnAlreadyCutInnerSource) {
     EXPECT_FLOAT_EQ(.5f, EvaluateGain(*Audible(p, 2, 2), At(2)));
 }
 
+TEST(MusicSelection, PhysicalResetBetweenTwoStartsInOneActionWaitsForTheEarlierReceipt) {
+    Score s;
+    const auto single = s.Group(Mode::Single, {s.Sound(1), s.Sound(1), s.Sound(1)});
+    auto play = [&](U32 ordinal) {
+        auto request = Firing(s, single, 3);
+        request.identity.root += ordinal;
+        request.identity.executionOrdinal = ordinal;
+        request.identity.mixOffset = At(1);
+        return request;
+    };
+    TreePlan a, b, c;
+    SelectionHistory h;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), play(0), h, a));
+    const auto key = SelectionKeyFor(a.origin.identity, a.instances.front().node);
+    const auto reset = SelectionReset{key, At(1), 3, 1};
+    ASSERT_EQ(VN_OK, ReserveSelectionReset(reset, h));
+    ASSERT_EQ(VN_OK, ReserveSelectionReset(reset, h));
+    ASSERT_EQ(1u, h.pendingResets.size());
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), play(2), h, b));
+    ASSERT_EQ(VN_OK, ReserveSelections(b, h));
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), play(0), h, a));
+    ASSERT_EQ(VN_OK, ReserveSelections(a, h));
+    ASSERT_FALSE(SelectionNeedsRefresh(b, h));
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), play(3), h, c));
+    ASSERT_EQ(VN_OK, ReserveSelections(c, h));
+    ASSERT_EQ(3u, h.pending.size());
+    EXPECT_EQ(0u, h.pending[0].row);
+    EXPECT_EQ(0u, h.pending[1].row);
+    EXPECT_EQ(1u, h.pending[2].row);
+    EXPECT_EQ(VN_BACKPRESSURE, ApplySelectionReset(reset, h));
+    StartedThrough(a, 1, h);
+    for (const auto& e : b.events) if (e.kind == EventKind::Start && !e.leaf &&
+        e.instance == b.selections.at(0).instance)
+        EXPECT_EQ(VN_BACKPRESSURE, ApplyReceipt(b, {e, e.frame}, h));
+    EXPECT_EQ(1u, h.committed.at(0).draws);
+    ASSERT_EQ(VN_OK, ApplySelectionReset(h.pendingResets.front(), h));
+    EXPECT_TRUE(h.pendingResets.empty());
+    EXPECT_EQ(0u, h.committed.at(0).draws);
+    StartedThrough(b, 1, h);
+    StartedThrough(c, 1, h);
+    EXPECT_EQ(2u, h.committed.at(0).draws);
+    EXPECT_EQ(1u, h.committed.at(0).lastRow);
+    EXPECT_EQ(VN_STALE_HANDLE, ReserveSelectionReset(reset, h));
+}
+
+TEST(MusicSelection, AbandonedOutOfOrderResetRebuildsOnlyTheAffectedQueueSingle) {
+    Score s;
+    const auto single = s.Group(Mode::Single, {s.Sound(1), s.Sound(1), s.Sound(1)});
+    const auto root = s.Group(Mode::Queue, {single, single});
+    TreePlan p;
+    SelectionHistory h;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 2), h, p));
+    ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+    StartedThrough(p, 1, h);
+    ASSERT_EQ(1u, h.pending.size());
+    const auto source = p.leaves.front().need.leaf;
+    const auto key = h.committed.at(0).key;
+    const auto later = SelectionReset{key, At(4), 10, 2};
+    const auto between = SelectionReset{key, At(.5), 11, 1};
+    ASSERT_EQ(VN_OK, ReserveSelectionReset(later, h));
+    EXPECT_FALSE(SelectionNeedsRefresh(p, h));
+    ASSERT_EQ(VN_OK, ReserveSelectionReset(between, h));
+    ASSERT_EQ(2u, h.pendingResets.size());
+    EXPECT_EQ(between, h.pendingResets.front());
+    ASSERT_TRUE(SelectionNeedsRefresh(p, h));
+    ASSERT_EQ(VN_OK, RefreshSelections(s.Read(), p, {At(.25), At(2)}, h, p));
+    ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+    EXPECT_EQ(source, p.leaves.front().need.leaf);
+    EXPECT_EQ(0u, h.pending.at(0).row);
+    EXPECT_EQ(VN_BACKPRESSURE, ApplySelectionReset(later, h));
+    AbandonSelectionReset(between, h);
+    ASSERT_TRUE(SelectionNeedsRefresh(p, h));
+    ASSERT_EQ(VN_OK, RefreshSelections(s.Read(), p, {At(.3), At(2)}, h, p));
+    ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+    EXPECT_EQ(source, p.leaves.front().need.leaf);
+    EXPECT_EQ(1u, h.pending.at(0).row);
+    StartedThrough(p, At(2), h);
+    EXPECT_EQ(2u, h.committed[0].draws);
+    ASSERT_EQ(VN_OK, ApplySelectionReset(later, h));
+    EXPECT_EQ(0u, h.committed[0].draws);
+}
+
+TEST(MusicSelection, PausedQueueDoesNotHoldAnotherRootsChoiceAndUsesPhysicalTimeOnResume) {
+    Score s;
+    const auto single = s.Group(Mode::Single, {s.Sound(1), s.Sound(1), s.Sound(1)});
+    const auto root = s.Group(Mode::Queue, {single, single});
+    TreePlan p, other;
+    SelectionHistory h;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 2), h, p));
+    ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+    StartedThrough(p, 1, h);
+    const auto original = p.leaves.front().need.leaf;
+    ASSERT_EQ(VN_OK, Pause(p, At(.5), p));
+    for (const auto& t : p.selections) AbandonSelections(t.attempt, h);
+    EXPECT_TRUE(h.pending.empty());
+    auto request = Firing(s, single, 2);
+    request.service = {At(1.25), At(2)};
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, h, other));
+    ASSERT_EQ(VN_OK, ReserveSelections(other, h));
+    EXPECT_EQ(1u, h.pending.at(0).row);
+    ASSERT_EQ(VN_OK, Resume(p, At(.5), p));
+    ASSERT_EQ(VN_OK, RebaseSelectionClock(p, At(.75)));
+    ASSERT_TRUE(SelectionNeedsRefresh(p, h));
+    ASSERT_EQ(VN_OK, RefreshSelections(s.Read(), p, {At(.5), At(2)}, h, p));
+    ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+    ASSERT_EQ(2u, h.pending.size());
+    EXPECT_EQ(At(1.25), h.pending[0].mixFrame);
+    EXPECT_EQ(At(1.75), h.pending[1].mixFrame);
+    EXPECT_EQ(At(1), h.pending[1].start);
+    EXPECT_EQ(2u, h.pending[1].row);
+    EXPECT_EQ(original, p.leaves.front().need.leaf);
+    StartedThrough(other, At(2), h);
+    StartedThrough(p, At(2), h);
+    EXPECT_EQ(3u, h.committed[0].draws);
+    EXPECT_TRUE(h.pending.empty());
+}
+
 } // namespace

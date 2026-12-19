@@ -95,6 +95,7 @@ SelectionTicket Ticket(const Identity& id, U64 start, InstanceId instance) {
     ticket.attempt.op.root = id.root;
     ticket.attempt.transport = id.transport;
     ticket.start = start;
+    ticket.mixFrame = start + std::min(forever - start, id.mixOffset);
     return ticket;
 }
 
@@ -658,7 +659,8 @@ SelectionState ProjectPlan(const TreePlan& p, const ResolvedNode& node, const Se
                            const SelectionTicket& t) {
     auto state = Project(p.origin.identity, node, history, t);
     for (const auto& prior : p.selections) {
-        if (prior.proposed.key != state.key || !Earlier(prior, t) || prior.expectedVersion != state.version)
+        if (prior.proposed.key != state.key || !Earlier(prior, t) || prior.expectedVersion != state.version ||
+            !SameSelectionInterval(history, prior, t))
             continue;
         const auto instance = Find(p, prior.instance);
         if (instance != p.instances.end() && instance->actualStart == forever &&
@@ -839,6 +841,7 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
 }
 
 VnResult Finalize(TreePlan& p, Service service, std::shared_ptr<Continuation> c) {
+    if (const auto rc = RebaseSelectionClock(p, p.origin.identity.mixOffset); rc != VN_OK) return rc;
     p.origin.service = service;
     p.continuation = std::move(c);
     std::stable_sort(p.events.begin(), p.events.end(), [](const auto& a, const auto& b) {
@@ -1260,11 +1263,13 @@ VnResult Resume(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
         shift(change.hardEnd);
     }
     for (auto& ticket : next.selections) shift(ticket.start);
+    if (const auto rc = RebaseSelectionClock(next, next.origin.identity.mixOffset); rc != VN_OK) return rc;
     for (auto& event : next.events) shift(event.frame);
     for (auto& a : c->anchors) {
         if (!Add(a.entry, moved, a.entry)) return VN_INVALID_ARG;
         if (a.exactExit.frame != INT64_MAX && !Add(a.exactExit, moved, a.exactExit)) return VN_INVALID_ARG;
         shift(a.naturalEnd);
+        shift(a.advanceUntil);
         for (auto& g : a.inherited) if (!Translate(moved, g)) return VN_INVALID_ARG;
     }
     for (auto& q : c->queues)
