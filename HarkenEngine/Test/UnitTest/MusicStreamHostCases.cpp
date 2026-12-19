@@ -975,4 +975,92 @@ TEST(MusicStreamHost, AStreamAndResidentListenerCanUseTheLastVoiceOnce) {
 TEST(MusicStreamHost, RefusingAPreparedBeatReportsFailureWithoutASecondCancellation) {
     CheckListenerCapacity(2, 1, 0, m::ExitAt::NextBeat);
 }
+
+void CheckScheduledLiveReads(unsigned delayedMask, bool bothStreaming = false) {
+    Host host;
+    auto& f = host.pack;
+    const auto owners = AddListenerStems(f, 2, bothStreaming ? 3u : delayedMask, m::ExitAt::NextBeat);
+    ASSERT_TRUE(f.Build());
+    PackBytes init{f.init}, content{f.content};
+    ASSERT_NO_FATAL_FAILURE(content.Locate(f.additionalMedia[delayedMask == 2 ? 2 : 0].planar));
+    if (delayedMask == 3) {
+        PackBytes other{f.content};
+        ASSERT_NO_FATAL_FAILURE(other.Locate(f.additionalMedia[2].planar));
+        content.first = std::min(content.first, other.first);
+        content.last = std::max(content.last, other.last);
+    }
+    auto config = HostConfig();
+    config.prebufferMs = 1;
+    config.maxVoices = 4;
+    config.maxStreams = 2;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    const auto onset = host.Onset();
+    ASSERT_LT(onset, host.pcm.size());
+    const auto first = onset + rate / 2;
+    const auto second = onset + rate;
+    content.readOnCaller.store(false);
+    content.hold.store(true);
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+    // Release the payload between the two beats. The other listener
+    // must be free to use the first beat while this read is in flight.
+    ASSERT_NO_FATAL_FAILURE(host.Render(110, true));
+    content.hold.store(false);
+    ASSERT_TRUE(content.entered.load());
+    ASSERT_FALSE(content.failed.load() || content.readOnCaller.load());
+    ASSERT_GT(host.pcm.size(), first);
+    ASSERT_LT(host.pcm.size(), second);
+    const unsigned ready = 3u ^ delayedMask;
+    Sample(host, first, delayedMask * otherSource, ready * otherSource);
+    ASSERT_NO_FATAL_FAILURE(host.Render(120, true));
+    ASSERT_GT(host.pcm.size(), second);
+    Sample(host, second, 0, 3 * otherSource);
+#if HARKEN_ENGINE_DEV
+    for (unsigned i = 0; i < 2; ++i) {
+        SCOPED_TRACE(i);
+        const auto changes = ReadChanges(host, owners[i].stableId);
+        unsigned started = 0, synced = 0;
+        const auto due = delayedMask & (1u << i) ? second : first;
+        for (const auto& change : changes) {
+            EXPECT_NE(VN_MUSIC_TRANSITION_FAILED, change.stage);
+            if (change.stage == VN_MUSIC_TRANSITION_STARTED) {
+                EXPECT_EQ(due, change.actualStartFrame);
+                ++started;
+            }
+            if (change.stage == VN_MUSIC_TRANSITION_SYNCED) {
+                EXPECT_EQ(due, change.actualSyncFrame);
+                ++synced;
+            }
+        }
+        EXPECT_EQ(1u, started);
+        EXPECT_EQ(1u, synced);
+    }
+#endif
+    for (auto i = onset; i < host.pcm.size(); ++i) {
+        const auto switched = i < first ? 0u : i < second ? ready : 3u;
+        ASSERT_FLOAT_EQ((3u ^ switched) * otherSource, host.pcm[i]) << i;
+        ASSERT_FLOAT_EQ(switched * otherSource, host.right[i]) << i;
+    }
+    host.Stop();
+}
+
+TEST(MusicStreamHost, ADelayedScheduledStemCannotPostponeItsSiblingsBeat) {
+    for (unsigned mask : {1u, 2u}) {
+        SCOPED_TRACE(mask);
+        CheckScheduledLiveReads(mask);
+    }
+}
+
+TEST(MusicStreamHost, BothLateScheduledStemsRetainTheirSourcesUntilTheNextBeat) {
+    CheckScheduledLiveReads(3);
+}
+
+TEST(MusicStreamHost, TheReadyStreamUsesItsOriginalSlotWhileTheOtherWaitsForTheNextBeat) {
+    for (unsigned mask : {1u, 2u}) {
+        SCOPED_TRACE(mask);
+        CheckScheduledLiveReads(mask, true);
+    }
+}
 } // namespace

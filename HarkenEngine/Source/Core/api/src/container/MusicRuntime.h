@@ -149,6 +149,9 @@ struct EngineMusicTree : EngineMusicSource {
     VnMusicActionState controlState = VN_MUSIC_ACTION_PLAYING;
     std::vector<EngineMusicWrite> writes;
     std::optional<EngineMusicWrite> retryWrite;
+    // A scheduled handoff can be buffered well before its render window.
+    // Only a matching attempt in this transport may consume its stream.
+    std::vector<EngineMusicPrebuffer> buffered;
     std::vector<EngineMusicLookup> locating;
     std::vector<music::Change> waiting;
     std::vector<std::pair<VnVariableId, float>> retryValues;

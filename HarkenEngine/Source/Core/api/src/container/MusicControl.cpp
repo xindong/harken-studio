@@ -152,6 +152,7 @@ VnResult SeekAll(harken::Engine& engine, harken::MusicSeekAction& action, bool& 
         old.waiting.clear();
         old.proposal.reset();
         old.sourceWork.reset();
+        old.buffered.clear();
         old.locations.clear();
         old.locating.clear();
         old.pendingRevision.reset();

@@ -724,6 +724,16 @@ bool NoStreamSlot(const harken::Engine& engine, const harken::EngineMusicPrebuff
         engine.streams.FreeOrRetiringSlotCount() <= item.reservation->Request().pendingSlotReservations;
 }
 
+// Start the target's streaming reads with the variable cut. Waiting until
+// a distant beat enters the render window loses the association with its
+// write and makes an independent sibling wait for the same decoder.
+bool AnticipateStream(const Proposal& proposal, const mu::Need& need) noexcept {
+    if (!proposal.write || need.source.residentExactMedia) return false;
+    mu::MediaDeadline scope;
+    return mu::CheckMediaDeadline(proposal.plan, need.attempt, scope, need.leaf.id) == VN_OK &&
+        scope.liveTarget;
+}
+
 VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 now,
     U64 earliest, bool& waiting, bool* reapplyWrite, Listeners* blocked) {
     waiting = false;
@@ -731,8 +741,9 @@ VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64
     std::optional<U64> available;
     for (const auto& leaf : proposed.plan.leaves) {
         const auto& need = leaf.need;
-        if (CurrentLeaf(tree, need) || !MusicLeafIncluded(proposed.plan, leaf, proposed.through) ||
-            need.required.first >= need.required.last) continue;
+        if (CurrentLeaf(tree, need) || need.required.first >= need.required.last) continue;
+        const bool opening = MusicLeafIncluded(proposed.plan, leaf, proposed.through);
+        if (!opening && !AnticipateStream(proposed, need)) continue;
         if (!proposed.listeners.empty()) {
             mu::MediaDeadline scope;
             if (mu::CheckMediaDeadline(proposed.plan, need.attempt, scope, need.leaf.id) != VN_OK ||
@@ -742,7 +753,7 @@ VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64
             [&](const auto& item) { return SameLeaf(item.need, need); })) continue;
         // A source remains live until its target has actually started.
         // Reject this listener before adopting a cut without the necessary voice slots.
-        if (tree.activated && need.required.last > now) {
+        if (opening && tree.activated && need.required.last > now) {
             if (!available) available = engine.voices.AvailableSlotCount();
             if (++newVoices > *available) {
                 mu::MediaDeadline scope;
@@ -758,6 +769,18 @@ VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64
         }
         auto item = std::find_if(proposed.media.begin(), proposed.media.end(),
             [&](const auto& existing) { return SameMedia(existing.need, need); });
+        if (!need.source.residentExactMedia && item == proposed.media.end()) {
+            const auto staged = std::find_if(tree.buffered.begin(), tree.buffered.end(), [&](const auto& held) {
+                return SameMedia(held.need, need) && held.proof.firstFrame == request.firstFrame &&
+                    held.proof.coveredThroughExclusive >= request.requiredThroughExclusive;
+            });
+            if (staged != tree.buffered.end()) {
+                if (!opening) continue;
+                proposed.media.push_back(std::move(*staged));
+                tree.buffered.erase(staged);
+                item = std::prev(proposed.media.end());
+            }
+        }
         const auto slot = static_cast<std::size_t>(item - proposed.media.begin());
         VnResult status = VN_OK;
         if (item != proposed.media.end()) {
@@ -967,6 +990,7 @@ VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow&
     batch->children.reserve(candidate.media.size());
     state.batches.reserve(state.batches.size() + 1);
     tree.leaves.reserve(tree.leaves.size() + candidate.media.size());
+    if (candidate.write) tree.buffered.reserve(tree.buffered.size() + candidate.media.size());
     const auto rollback = [&] {
         tree.leaves.resize(firstNew);
         tree.nextOrdinal = savedOrdinal;
@@ -1010,6 +1034,20 @@ VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow&
         const auto item = std::find_if(candidate.media.begin(), candidate.media.end(),
             [&](const auto& prepared) { return SameLeaf(prepared.need, leaf.planned.need); });
         leaf.media = std::move(item->reservation);
+    }
+    // Do not acquire voice slots for future starts. Retain only proven
+    // media for a target still present in the committed plan.
+    std::erase_if(tree.buffered, [&](const auto& held) {
+        return std::none_of(candidate.plan.leaves.begin(), candidate.plan.leaves.end(), [&](const auto& leaf) {
+            return SameMedia(held.need, leaf.need) && held.need.required.first == leaf.need.required.first;
+        });
+    });
+    if (candidate.write) {
+        for (auto& item : candidate.media) {
+            if (!item.reservation || item.preflight || item.proof.state != mu::MusicMediaState::Covered) continue;
+            if (item.need.required.first >= candidate.through && AnticipateStream(candidate, item.need))
+                tree.buffered.push_back(std::move(item));
+        }
     }
     if (!batch->children.empty()) state.batches.push_back(std::move(batch));
     session.history = std::move(history);
@@ -1450,6 +1488,34 @@ U64 NextDecodeFrame(const harken::Engine& engine, const Proposal& request, U64 e
     return moving ? SaturatingAdd(earliest, 2 * interval) : earliest;
 }
 
+VnResult ReuseStreams(harken::Engine& engine, Tree& tree, Proposal& refreshed,
+    Proposal& prior, U64 now) {
+    for (const auto& leaf : refreshed.plan.leaves) {
+        const auto& need = leaf.need;
+        if (need.source.residentExactMedia || CurrentLeaf(tree, need) ||
+            (!MusicLeafIncluded(refreshed.plan, leaf, refreshed.through) && !AnticipateStream(refreshed, need))) continue;
+        auto request = MediaRequest(engine, tree, need);
+        const auto bound = mu::BoundMusicMediaWindow(request, need.source.pcmFrameCount,
+            engine.streams.RingFrames(), engine.config.blockFrames);
+        if (bound != VN_OK) return RejectWindow(engine, tree, refreshed, need, now, bound);
+        if (std::any_of(refreshed.media.begin(), refreshed.media.end(),
+            [&](const auto& item) { return SameMedia(item.need, need); })) continue;
+        for (auto& item : prior.media) {
+            if (!item.reservation || item.proof.state != mu::MusicMediaState::Covered ||
+                item.need.leaf.sound != need.leaf.sound ||
+                item.need.resourceClosureToken != need.resourceClosureToken ||
+                item.need.attempt.op.owner != need.attempt.op.owner) continue;
+            const auto status = item.reservation->Rebase(request, item.proof);
+            if (status != VN_OK && item.reservation->Retarget(request, item.proof) != VN_OK) continue;
+            item.need = need;
+            item.preflight = false;
+            refreshed.media.push_back(std::move(item));
+            break;
+        }
+    }
+    return VN_OK;
+}
+
 VnResult RefreshReadyTarget(harken::Engine& engine, Tree& tree, U64 now, U64 earliest, U64 through) {
     auto& proposal = *tree.proposal;
     if (!proposal.refused.empty()) {
@@ -1480,27 +1546,7 @@ VnResult RefreshReadyTarget(harken::Engine& engine, Tree& tree, U64 now, U64 ear
         if (change.stage != mu::ChangeStage::Prepared || change.received != write.logicalReceived) continue;
         if (change.timingReason == mu::Reason::None) change.timingReason = mu::Reason::LateMedia;
     }
-    for (const auto& leaf : refreshed.plan.leaves) {
-        const auto& need = leaf.need;
-        if (need.source.residentExactMedia || CurrentLeaf(tree, need) ||
-            !MusicLeafIncluded(refreshed.plan, leaf, through)) continue;
-        auto request = MediaRequest(engine, tree, need);
-        const auto bound = mu::BoundMusicMediaWindow(request, need.source.pcmFrameCount,
-            engine.streams.RingFrames(), engine.config.blockFrames);
-        if (bound != VN_OK) return RejectWindow(engine, tree, refreshed, need, now, bound);
-        for (auto& item : prior->media) {
-            if (!item.reservation || item.need.leaf.sound != need.leaf.sound ||
-                item.need.resourceClosureToken != need.resourceClosureToken ||
-                item.need.attempt.op.owner != need.attempt.op.owner) continue;
-            const auto status = item.reservation->Rebase(request, item.proof);
-            if (status != VN_OK && item.reservation->Retarget(request, item.proof) != VN_OK) continue;
-            item.need = need;
-            item.preflight = false;
-            refreshed.media.push_back(std::move(item));
-            break;
-        }
-    }
-    return VN_OK;
+    return ReuseStreams(engine, tree, refreshed, *prior, now);
 }
 
 // A transition is atomic at its owning listener. A new Segment with four
@@ -1560,6 +1606,8 @@ VnResult PublishIndependent(harken::Engine& engine, harken::EnginePlayableServic
                 [&](const auto& leaf) { return SameMedia(entry.need, leaf.need); });
         });
     }
+    status = ReuseStreams(engine, tree, *candidate, pending, now);
+    if (status != VN_OK || candidate->rejected) return status;
     bool stillWaiting = false;
     status = ProveMedia(engine, tree, *candidate, now, earliest, stillWaiting);
     if (status != VN_OK || candidate->rejected) return status;
@@ -1596,6 +1644,7 @@ void CancelTree(harken::Engine& engine, Tree& tree, U64 frame) noexcept {
     tree.waiting.clear();
     tree.locating.clear();
     tree.cancelled = true;
+    tree.buffered.clear();
     tree.locations.clear();
     tree.pendingRevision.reset();
     tree.sourceWork.reset();
