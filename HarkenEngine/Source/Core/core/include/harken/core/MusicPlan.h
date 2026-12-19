@@ -75,6 +75,8 @@ struct Identity {
     U64 world = 0, emitter = 0, callerSeed = 0, firing = 0, root = 0, transport = 1;
     U64 commitSequence = 0;
     U32 executionOrdinal = 0;
+    // Logical plan frames plus this transport offset give physical mix frames.
+    U64 mixOffset = 0;
 };
 struct Service {
     // Preparation covers [now, through). An event at through is still pending.
@@ -124,16 +126,26 @@ struct SelectionTicket {
     U32 ordinal = 0, row = absent;
     SelectionState proposed{};
     U64 revision = 0;
+    U64 mixFrame = forever;
+};
+struct SelectionReset {
+    SelectionKey key{};
+    U64 mixFrame = 0, commitSequence = 0;
+    U32 executionOrdinal = 0;
+    bool operator==(const SelectionReset&) const = default;
 };
 struct SelectionRevision {
     SelectionKey key{};
     U64 value = 0;
+    U64 appliedFrame = forever, appliedSequence = 0;
+    U32 appliedOrdinal = 0;
 };
 struct SelectionHistory {
     std::vector<SelectionState> committed;
     std::vector<SelectionTicket> pending;
     // One invalidation stamp per key, independent of committed draw counts.
     std::vector<SelectionRevision> revisions;
+    std::vector<SelectionReset> pendingResets;
 };
 
 enum class GainKind : U32 { Constant, FadeIn, FadeOut, Restore, Region };
@@ -238,6 +250,13 @@ VnResult RefreshSelections(const ReadContext&, const TreePlan&, Service,
                            const SelectionHistory&, TreePlan&) noexcept;
 void AbandonSelections(const Attempt&, SelectionHistory&) noexcept;
 VnResult ResetSelection(const SelectionKey&, SelectionHistory&) noexcept;
+SelectionKey SelectionKeyFor(const Identity&, const ResolvedNode&) noexcept;
+// Reserve in the candidate history, then apply in physical order with starts.
+// A not-yet-applied earlier operation on this key returns VN_BACKPRESSURE.
+VnResult ReserveSelectionReset(const SelectionReset&, SelectionHistory&) noexcept;
+VnResult ApplySelectionReset(const SelectionReset&, SelectionHistory&) noexcept;
+void AbandonSelectionReset(const SelectionReset&, SelectionHistory&) noexcept;
+VnResult RebaseSelectionClock(TreePlan&, U64 mixOffset) noexcept;
 VnResult ApplyReceipt(TreePlan&, const Receipt&, SelectionHistory&) noexcept;
 float EvaluateGain(const GainWindow&, U64 frame) noexcept;
 float GainPhase(const GainWindow&, U64 frame) noexcept;
