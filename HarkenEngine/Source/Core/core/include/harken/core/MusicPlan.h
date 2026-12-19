@@ -55,6 +55,7 @@ struct Need {
     MixWindow required{};
 };
 
+struct Change;
 // The caller owns all immutable programs until every plan referencing
 // their original closures retires. Callback contexts are borrowed per call.
 struct ReadContext {
@@ -75,6 +76,9 @@ struct ReadContext {
     // When a retained owner still names a removed child, borrow its original
     // complete reader for that subtree without changing the variable cut.
     VnResult (*forClosure)(const void*, U64 token, ReadContext& out) noexcept = nullptr;
+    // Filled only when a Live target could not finish its private layout.
+    // No instance, draw or audio command is committed on that path.
+    Change* unavailableTarget = nullptr;
 };
 struct Identity {
     Id project{};

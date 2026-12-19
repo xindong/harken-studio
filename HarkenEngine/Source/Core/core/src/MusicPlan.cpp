@@ -677,7 +677,10 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
         if (!Subtract({Limit(change.sync)}, section.entry, offset)) return VN_INVALID_ARG;
         const auto position = stem || change.requestedEnter == EnterAt::SamePosition ? offset.frame : 0;
         if (const auto rc = TargetLayout(read, history, p, c, owner, target, row, motive.service,
-                                         position, targetTree); rc != VN_OK) return rc;
+                                         position, targetTree); rc != VN_OK) {
+            if (read.unavailableTarget) *read.unavailableTarget = std::move(change);
+            return rc;
+        }
         if (const auto rc = FirstSection(targetTree, targetExit, targetLocks); rc != VN_OK) return rc;
     }
     const auto targetToken = targetTree.nodes.empty() ? 0 : targetTree.nodes.front().resourceClosureToken;

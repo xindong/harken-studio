@@ -151,7 +151,12 @@ VnResult Latest(const ReadContext& read, const Instance& previous, Instance& cur
     current.ref = ref;
     current.resourceClosureToken = read.resourceClosureToken;
     changed = Different(ref, previous.ref);
-    if (ref.kind == Kind::Sound) return VN_OK;
+    if (ref.kind == Kind::Sound) {
+        // External media can be replaced without changing the Sound property
+        // fingerprint. A new closure owns a distinct reader and its lifetime.
+        changed |= read.forClosure && previous.resourceClosureToken != read.resourceClosureToken;
+        return VN_OK;
+    }
     const auto& old = previous.node;
     if (!old || old.handle->parent != node.handle->parent) return VN_STALE_HANDLE;
     changed |= !SameEdges(old, node);

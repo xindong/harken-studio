@@ -111,6 +111,7 @@ struct EngineMusicTree : EngineMusicSource {
     EngineMusicSource original;
     std::vector<std::shared_ptr<EngineMusicVersion>> versions;
     std::uint64_t observedGeneration = 0;
+    std::shared_ptr<EngineMusicVersion> pendingRevision;
     music::TreePlan plan;
     std::unique_ptr<EngineMusicProposal> proposal;
     std::unique_ptr<EngineMusicProposal> sourceWork;
@@ -121,11 +122,13 @@ struct EngineMusicTree : EngineMusicSource {
     std::vector<std::unique_ptr<EngineMusicOperation>> operations;
     std::uint64_t base = 0, through = 0, lastObserved = 0;
     std::uint64_t failureAt = music::forever;
-    std::uint64_t controlAt = 0, pauseAt = 0;
+    std::uint64_t controlAt = 0, pauseAt = 0, pausedMixFrame = 0;
     VnResult controlResult = VN_OK;
     VnMusicActionState controlState = VN_MUSIC_ACTION_PLAYING;
     std::vector<EngineMusicWrite> writes;
     std::optional<EngineMusicWrite> retryWrite;
+    std::optional<music::Change> locating;
+    VnObjectId locatingSound{};
     std::vector<std::pair<VnVariableId, float>> retryValues;
     std::vector<VnVariableId> inputs;
     std::optional<EngineMusicWrite> refresh;
@@ -151,6 +154,7 @@ struct MusicSeekRoot {
     std::weak_ptr<EngineMusicTree> old;
     std::shared_ptr<EngineMusicTree> fresh;
     EngineMusicProposal proposed;
+    music::TreePlan progress;
     std::unique_ptr<EngineMusicScheduleBatch> batch;
 };
 
