@@ -7487,6 +7487,76 @@ TEST(VariableCurrentSlice, ActionReadCutRequiresTheOriginalReservedWriteAndIssue
     EXPECT_TRUE(e.variables.ReleaseReadCut(next));
 }
 
+TEST(VariableCurrentSlice, OnlyAnIndependentFutureActionWriteLeavesInterveningPagesWritable) {
+    enum class Source { Game, DeferredAction, PrivateAction };
+    for (const auto source : {Source::Game, Source::DeferredAction, Source::PrivateAction}) {
+        SCOPED_TRACE(static_cast<int>(source));
+        EngineSession session(CurrentSliceConfig(2, kBlockFrames, kSampleRate));
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& e = *session.Engine();
+        InstallVariable(&e);
+        constexpr auto due = 12u * kBlockFrames;
+        auto observed = harken::ObserveVariableCallAt(e.variables.CurrentWorldGeneration(),
+            e.variables.CurrentTransportEpoch(), kBlockFrames, 0, 0);
+        observed.requestedEffectiveFrame = due;
+        harken::LogicCommitSequence sequence{};
+        harken::VariableReadCutRef cut{};
+        if (source == Source::Game) {
+            const auto accepted = e.variables.AcceptGlobal(kVariable, 1, observed,
+                e.params, e.bindings, e.busTargets);
+            ASSERT_EQ(VN_OK, accepted.result);
+            sequence = accepted.ticket.sequence;
+        } else {
+            harken::PreparedVariableWriteToken write;
+            ASSERT_EQ(VN_OK, e.variables.PrepareGlobalWrite(kVariable, 1, observed, 0, &write,
+                harken::VariableWriterIdentityV1::Action).result);
+            if (source == Source::DeferredAction) {
+                // A step first materialized inside the window inherits its firing's
+                // sequence. No prepared issue remains to identify this writer.
+                ASSERT_EQ(harken::LogicCommitCoordinator::IssueStatus::Issued, e.logicCommits.TryIssue(&sequence));
+                e.variables.CommitPreparedWrite(&write, sequence);
+            } else {
+                harken::LogicCommitCoordinator::PreparedIssue issue;
+                ASSERT_EQ(harken::LogicCommitCoordinator::IssueStatus::Issued, e.logicCommits.PrepareIssue(&issue));
+                sequence = issue.Sequence();
+                ASSERT_TRUE(e.variables.BindPreparedActionWriteOrder(write, issue));
+                ASSERT_TRUE(e.variables.CaptureActionReadCut(0, due, issue, 1, &cut));
+                float value = 0;
+                ASSERT_TRUE(e.variables.ReadCutValue(cut, kVariable, &value));
+                ASSERT_FLOAT_EQ(1, value);
+                ASSERT_TRUE(e.variables.PrepareActionReadCutSources(e, cut, issue));
+                ASSERT_EQ(harken::VariableReadCutStatus::Waiting, e.variables.PublishReadCut(cut, due));
+                ASSERT_TRUE(e.variables.SealPreparedActionSources(issue));
+                auto consumed = e.logicCommits.ConsumePreparedIssue(std::move(issue));
+                e.variables.CommitPreparedActionWrite(&write, consumed);
+                e.variables.CommitPreparedActionSources(consumed);
+            }
+        }
+        ASSERT_EQ(VN_OK, Vn_Update());
+        const auto ref = e.variables.SliceForTicketForTests(sequence);
+        ASSERT_EQ(harken::VariableSliceState::PageCommitted, e.variableSlices.State(ref));
+        ASSERT_EQ(due, e.variableSlices.EffectiveFrame(ref));
+        if (source == Source::DeferredAction) {
+            EXPECT_LT(e.timelinePool.PublishCutoffFrame(), due);
+            for (unsigned i = 0; i < due / kBlockFrames; ++i) {
+                e.nullBackend.Pump(1);
+                ASSERT_EQ(VN_OK, Vn_Update());
+            }
+        } else {
+            EXPECT_GT(e.timelinePool.PublishCutoffFrame(), due);
+            e.nullBackend.Pump(due / kBlockFrames);
+        }
+        EXPECT_EQ(0u, e.variableSlices.AppliedBlockSequence(ref));
+        e.nullBackend.Pump(1);
+        EXPECT_EQ(harken::VariableSliceState::SliceApplied, e.variableSlices.State(ref));
+        EXPECT_EQ(due / kBlockFrames + 1, e.variableSlices.AppliedBlockSequence(ref));
+        if (source == Source::PrivateAction) {
+            EXPECT_EQ(harken::VariableReadCutStatus::Applied, e.variables.ReadCutSourcesStatus(cut));
+            EXPECT_TRUE(e.variables.ReleaseReadCut(cut));
+        }
+    }
+}
+
 TEST(VariableCurrentSlice, ActionPreparedSourceCannotApplyBeforeWholeActionCommit) {
     EngineSession session(CurrentSliceConfig(2, kBlockFrames, kSampleRate));
     ASSERT_EQ(VN_OK, session.InitResult());

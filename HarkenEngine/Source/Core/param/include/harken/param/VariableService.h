@@ -1154,6 +1154,7 @@ private:
         CurrentSliceBacking calendarBacking;
         bool used = false;
         bool reserved = false;
+        VariableWriterIdentityV1 writer = VariableWriterIdentityV1::Game;
         ActionOrderIdentity preparedIssue{};
         Engine* preparedEngine = nullptr;
         Engine* ordinaryEngine = nullptr;
@@ -1318,7 +1319,7 @@ private:
     void RefreshOrdinaryDebt(Engine& engine) noexcept;
     bool YieldToOrdinaryDebt(Engine& engine, const WriteRow& row, std::uint32_t targetCount) noexcept;
     void PrepareClaimedSlicesImpl(Engine& engine, WorkSpan work,
-        bool allowUnsettledFrontier, bool publishPages,
+        bool preparingReadCut, bool publishPages,
         const ActionOrderIdentity* privateIssue = nullptr, bool reserveOnly = false);
     std::uint64_t pendingPlaybackPublicationThrough_ = 0;
     const ReadCutRow* ResolveReadCut(VariableReadCutRef cut) const noexcept;

@@ -1374,6 +1374,7 @@ VariableAcceptResult VariableServiceV1::Prepare(
     }
     WriteRow row{};
     row.reserved = true;
+    row.writer = writer;
     row.publicationOwner = publicationOwner_;
     row.operation = operation;
     row.world = worldGeneration_;
@@ -1497,13 +1498,9 @@ void VariableServiceV1::VisitFutureWrites(VnVariableId variable, std::uint64_t a
     }
 }
 
-// A delayed write reserves its own slice. Publishing every preceding page
-// here would prevent unrelated starts and switches before the write is due.
-static std::uint64_t CurrentWriteFrontier(const ScheduledTransactionPool& timeline,
+static std::uint64_t SlicePublicationEnd(const ScheduledTransactionPool& timeline,
     std::uint64_t frame) noexcept {
     const std::uint64_t quantum = timeline.QuantumFrames();
-    const auto first = timeline.WindowStartFrame();
-    if (frame > first && frame - first > quantum * timeline.PublishLeadQuanta()) return 0;
     return frame > UINT64_MAX - quantum ? UINT64_MAX : frame + quantum;
 }
 
@@ -1650,7 +1647,7 @@ void VariableServiceV1::CommitPreparedActionSourcesImpl(const LogicCommitCoordin
         row.placementHeld = false;
         row.preparedEngine = nullptr;
         pendingPlaybackPublicationThrough_ = std::max(pendingPlaybackPublicationThrough_,
-            CurrentWriteFrontier(timeline_, row.committedFrame));
+            SlicePublicationEnd(timeline_, row.committedFrame));
     }
 }
 
@@ -3425,7 +3422,7 @@ void VariableServiceV1::PrepareClaimedSlices(Engine& engine) {
 }
 
 void VariableServiceV1::PrepareClaimedSlicesImpl(Engine& engine, WorkSpan work,
-    bool allowUnsettledFrontier, bool publishPages,
+    bool preparingReadCut, bool publishPages,
     const ActionOrderIdentity* privateIssue, bool reserveOnly) {
     if (workCandidateCount_ == 0) {
         assert(work.empty());
@@ -3455,7 +3452,7 @@ void VariableServiceV1::PrepareClaimedSlicesImpl(Engine& engine, WorkSpan work,
             if (row.state == RowState::Pending && !PrepareCurrentSlice(engine, row)) continue;
             if (!row.slice.Valid() || (row.state != RowState::WaitingFrontier &&
                 row.state != RowState::SlicePrepared)) continue;
-            if (!allowUnsettledFrontier &&
+            if (!preparingReadCut &&
                 (engine.commands.SettledFrontier() < row.requiredCommandFrontier ||
                  engine.commands.InitialSourceSettledFrontier() < row.requiredInitialSourceFrontier)) continue;
             if (!RecensusMatches(engine, row)) { ResetPreparedRow(engine, row); continue; }
@@ -3556,7 +3553,11 @@ void VariableServiceV1::PrepareClaimedSlicesImpl(Engine& engine, WorkSpan work,
         row.state = RowState::PageCommitted;
         NotifyHistorySource(row);
         SyncBatchState(row);
-        publishThrough = std::max(publishThrough, CurrentWriteFrontier(timeline_, row.committedFrame));
+        // Only a future Action step with no playback dependency can wait
+        // for rolling publication. Publishing it now would freeze every
+        // page before its delay expires. A late write is due at nextOpenFrame.
+        if (preparingReadCut || row.writer != VariableWriterIdentityV1::Action || row.committedFrame <= nextOpenFrame)
+            publishThrough = std::max(publishThrough, SlicePublicationEnd(timeline_, row.committedFrame));
     }
     pendingPlaybackPublicationThrough_ = std::max(pendingPlaybackPublicationThrough_, publishThrough);
     if (publishPages) PublishPreparedPlaybackPages();
