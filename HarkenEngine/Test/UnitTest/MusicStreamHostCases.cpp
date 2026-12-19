@@ -1335,8 +1335,12 @@ TEST(MusicStreamHost, LateInnerReselectionKeepsTheOuterRuleAndMissesOnlyOneMeasu
 }
 
 TEST(MusicStreamHost, TerminalReplacementFailureUnlocksTheSourceAtTheLatestValue) {
-    for (bool header : {true, false}) {
-        SCOPED_TRACE(header);
+    enum class Read { Header, Payload, ColdSource, BothFail };
+    for (auto read : {Read::Header, Read::Payload, Read::ColdSource, Read::BothFail}) {
+        SCOPED_TRACE(static_cast<int>(read));
+        const bool header = read == Read::Header;
+        const bool nested = read == Read::ColdSource || read == Read::BothFail;
+        const bool failedTwice = read == Read::BothFail;
         Host host;
         auto& f = host.pack;
         ScoreBuilder score(f);
@@ -1351,6 +1355,10 @@ TEST(MusicStreamHost, TerminalReplacementFailureUnlocksTheSourceAtTheLatestValue
         f.rootId = owner.stableId;
         f.additionalMedia[2].stream = true;
         if (header) f.externalMediaId = f.additionalMedia[2].id;
+        if (nested) {
+            f.additionalMedia[0].stream = true;
+            f.externalMediaId = f.additionalMedia[0].id;
+        }
         ASSERT_TRUE(f.Build());
         PackBytes init{f.init}, content{f.content}, external{f.externalBytes};
         auto& delayed = header ? external : content;
@@ -1360,7 +1368,8 @@ TEST(MusicStreamHost, TerminalReplacementFailureUnlocksTheSourceAtTheLatestValue
         config.maxStreams = 1;
         harkentest::EngineSession session(config);
         ASSERT_EQ(VN_OK, session.InitResult());
-        if (header) ASSERT_NO_FATAL_FAILURE(BindExternalMedia(external));
+        if (nested) ASSERT_NO_FATAL_FAILURE(external.Locate(f.additionalMedia[0].planar));
+        if (header || nested) ASSERT_NO_FATAL_FAILURE(BindExternalMedia(external));
         ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
         ASSERT_NO_FATAL_FAILURE(host.Render(24));
         const auto onset = host.Onset();
@@ -1368,16 +1377,33 @@ TEST(MusicStreamHost, TerminalReplacementFailureUnlocksTheSourceAtTheLatestValue
         ASSERT_NO_FATAL_FAILURE(WriteAt(host, onset + frame(.125), f.variableId, 1));
         ASSERT_NO_FATAL_FAILURE(WriteAt(host, onset + frame(.25), score.inner, 1));
         (header ? delayed.failHeader : delayed.failPayload).store(true);
+        if (failedTwice) external.failHeader.store(true);
         ASSERT_NO_FATAL_FAILURE(WriteAt(host, onset + frame(.35), f.variableId, 2));
         ASSERT_NO_FATAL_FAILURE(host.Render(65, true));
         ASSERT_TRUE(delayed.rejected.load());
         Sample(host, onset + frame(.5) - 1, .125f, 0);
-        Sample(host, onset + frame(.5), 0, .25f);
+        if (nested) EXPECT_EQ(failedTwice, external.rejected.load());
+        Sample(host, onset + frame(.5), failedTwice ? .125f : 0, failedTwice ? 0 : .25f);
         // The failed read is one-shot. A change inside the survivor must
         // not retry the rejected parent, but an explicit new choice may.
         ASSERT_EQ(VN_OK, Vn_SetValue(score.inner, 0));
         ASSERT_NO_FATAL_FAILURE(host.Render(85, true));
         Sample(host, onset + frame(1), .125f, 0);
+#if HARKEN_ENGINE_DEV
+        const auto outer = ReadChanges(host, owner.stableId, m::absent);
+        const auto inner = ReadChanges(host, forest.stableId, m::absent);
+        const auto count = [](const auto& changes, auto stage) {
+            return std::count_if(changes.begin(), changes.end(), [stage](const auto& c) { return c.stage == stage; });
+        };
+        EXPECT_EQ(1, count(outer, VN_MUSIC_TRANSITION_STARTED));
+        for (const auto& event : outer) {
+            if (event.stage == VN_MUSIC_TRANSITION_STARTED) EXPECT_EQ(onset, event.actualStartFrame);
+            if (event.stage == VN_MUSIC_TRANSITION_FAILED) EXPECT_EQ(2u, event.targetOrdinal);
+        }
+        EXPECT_EQ(1, count(outer, VN_MUSIC_TRANSITION_FAILED));
+        EXPECT_EQ(failedTwice ? 1 : 0, count(inner, VN_MUSIC_TRANSITION_FAILED));
+        EXPECT_EQ(failedTwice ? 0 : 2, count(inner, VN_MUSIC_TRANSITION_SYNCED));
+#endif
         ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 0));
         ASSERT_NO_FATAL_FAILURE(host.Render(5, true));
         ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 2));
