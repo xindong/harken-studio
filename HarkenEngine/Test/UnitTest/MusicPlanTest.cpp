@@ -561,7 +561,7 @@ TEST(MusicPlan, Case15SilenceKeepsParentClockAndExitDoesNotRestartStem) {
     EXPECT_EQ(At(18), p.leaves.back().need.required.last);
 }
 
-TEST(MusicPlan, Case5LateMediaChoosesNextMeasureOrCropsOnlyPreSync) {
+TEST(MusicPlan, Case5LateMediaPreservesThePickupEvenForElasticIntent) {
     for (auto policy : {Late::Postpone, Late::StayOnTime}) {
         Score s;
         auto explore = s.Part(32);
@@ -574,17 +574,22 @@ TEST(MusicPlan, Case5LateMediaChoosesNextMeasureOrCropsOnlyPreSync) {
         ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
         ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 4.5));
         const auto attempt = p.leaves.back().need.attempt;
+        MediaDeadline deadline;
+        ASSERT_EQ(VN_OK, CheckMediaDeadline(p, attempt, deadline, p.leaves.back().need.leaf.id));
+        EXPECT_EQ(At(5.5), deadline.firstRequired);
+        EXPECT_EQ(At(5.5), deadline.decisionBy);
+        EXPECT_EQ(At(32), deadline.sourceLimit);
+        EXPECT_TRUE(deadline.canDefer);
         ASSERT_EQ(VN_OK, DeferUntil(s.Read(), p, attempt, At(5.75), {At(5.25), At(6)}, {}, p));
         ASSERT_EQ(2u, p.leaves.size());
         const auto& change = p.changes.back();
         EXPECT_EQ(Reason::LateMedia, change.timingReason);
         EXPECT_EQ(attempt.op, change.attempt.op);
         EXPECT_NE(attempt.attempt, change.attempt.attempt);
-        const bool late = policy == Late::Postpone;
-        EXPECT_EQ(At(late ? 8 : 6), change.sync);
-        EXPECT_EQ(At(late ? 7.5 : 5.75), p.leaves[1].need.required.first);
-        EXPECT_EQ(At(late ? 8 : 6.25), p.leaves[0].need.required.last);
-        EXPECT_EQ(At(late ? 0 : 0.25), p.leaves[1].need.source.sourceStartFrame);
+        EXPECT_EQ(At(8), change.sync);
+        EXPECT_EQ(At(7.5), p.leaves[1].need.required.first);
+        EXPECT_EQ(At(8), p.leaves[0].need.required.last);
+        EXPECT_EQ(At(0), p.leaves[1].need.source.sourceStartFrame);
     }
 }
 
@@ -1802,6 +1807,74 @@ TEST(MusicSelection, PausedQueueDoesNotHoldAnotherRootsChoiceAndUsesPhysicalTime
     StartedThrough(p, At(2), h);
     EXPECT_EQ(3u, h.committed[0].draws);
     EXPECT_TRUE(h.pending.empty());
+}
+
+TEST(MusicPlan, LateFixedClipAndQueueNeverDropTheBeginning) {
+    for (const bool queue : {false, true}) {
+        Score s;
+        const auto root = queue ? s.Group(Mode::Queue, {s.Sound(1), s.Sound(1)}) :
+                                  s.Lane(s.Sound(1), 1, 1, 2, false);
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 2), {}, p));
+        Played(p, .375);
+        const auto before = p.leaves.back().need;
+        ASSERT_EQ(At(1), before.required.first);
+        MediaDeadline deadline;
+        ASSERT_EQ(VN_OK, CheckMediaDeadline(p, before.attempt, deadline, before.leaf.id));
+        EXPECT_EQ(At(1), deadline.decisionBy);
+        EXPECT_EQ(At(1), deadline.sourceLimit);
+        EXPECT_FALSE(deadline.canDefer);
+        EXPECT_EQ(VN_CAPABILITY_UNAVAILABLE, DeferUntil(s.Read(), p, before.attempt, At(1.25),
+            {At(.5), At(2)}, {}, p));
+        EXPECT_EQ(before.attempt, p.leaves.back().need.attempt);
+        EXPECT_EQ(before.required, p.leaves.back().need.required);
+        EXPECT_EQ(0u, p.leaves.back().need.source.sourceStartFrame);
+    }
+}
+
+TEST(MusicPlan, LateLiveTargetCannotReplaceAStoppedSourceWithAGap) {
+    Score s;
+    auto rule = Switch(ExitAt::ExitPoint, EnterAt::EntryPoint, 0, 1);
+    rule.postExit = 0;
+    const auto root = s.Group(Mode::Match, {s.Part(2), s.Part(3, .5)}, {rule, Rule{}});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 2), {}, p));
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 1));
+    const auto before = p.leaves.back().need;
+    ASSERT_EQ(At(1.5), before.required.first);
+    MediaDeadline deadline;
+    ASSERT_EQ(VN_OK, CheckMediaDeadline(p, before.attempt, deadline));
+    EXPECT_EQ(At(1.5), deadline.decisionBy);
+    EXPECT_EQ(At(2), deadline.sourceLimit);
+    EXPECT_EQ(VN_CAPABILITY_UNAVAILABLE, DeferUntil(s.Read(), p, before.attempt, At(2.25),
+        {At(1.25), At(3)}, {}, p));
+    EXPECT_EQ(before.attempt, p.leaves.back().need.attempt);
+    EXPECT_EQ(before.required, p.leaves.back().need.required);
+}
+
+TEST(MusicPlan, ReadinessDeadlineIncludesSourceFadeAndDirectDeferralMovesTheWholeTree) {
+    Score s;
+    auto rule = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+    rule.fadeOut = {1, absent, Ns(-1), 1000000000};
+    const auto root = s.Group(Mode::Match, {s.Part(16), s.Part(8, .5)}, {rule, Rule{}});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+    const auto opening = p.leaves.front().need;
+    MediaDeadline deadline;
+    ASSERT_EQ(VN_OK, CheckMediaDeadline(p, opening.attempt, deadline, opening.leaf.id));
+    EXPECT_TRUE(deadline.canDefer);
+    EXPECT_EQ(forever, deadline.sourceLimit);
+    ASSERT_EQ(VN_OK, DeferUntil(s.Read(), p, opening.attempt, At(1), {0, At(2)}, {}, p));
+    EXPECT_EQ(At(1), p.leaves[0].need.required.first);
+    EXPECT_EQ(At(17), p.leaves[0].need.required.last);
+    EXPECT_EQ(0u, p.leaves[0].need.source.sourceStartFrame);
+    EXPECT_EQ(VN_STALE_HANDLE, CheckMediaDeadline(p, opening.attempt, deadline));
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 5.25));
+    const auto target = p.leaves.back().need;
+    ASSERT_EQ(VN_OK, CheckMediaDeadline(p, target.attempt, deadline, target.leaf.id));
+    EXPECT_EQ(At(6), deadline.decisionBy);
+    EXPECT_EQ(At(6.5), deadline.firstRequired);
+    EXPECT_EQ(At(17), deadline.sourceLimit);
 }
 
 } // namespace

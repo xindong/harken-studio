@@ -328,7 +328,7 @@ static void ContinueFade(const SourceGrid& grid, const Change& change, GainWindo
 
 VnResult Schedule(const SourceGrid& grid, Section& section, const Layout& target, bool stem,
                   U64 earliest, U64 targetExit, Change& change, std::optional<GainWindow>& in,
-                  std::optional<GainWindow>& out) {
+                  std::optional<GainWindow>& out, bool mediaLate) {
     const auto& read = grid.read;
     const auto& rule = *change.rule.rule;
     auto previous = forever;
@@ -339,7 +339,7 @@ VnResult Schedule(const SourceGrid& grid, Section& section, const Layout& target
         if (lead > INT64_MAX - earliest) return VN_INVALID_ARG;
         const auto minimum = earliest + lead;
         if (change.sync >= minimum) break;
-        if (rule.whenLate == Late::StayOnTime && change.actualExit != ExitAt::Immediate &&
+        if (!mediaLate && rule.whenLate == Late::StayOnTime && change.actualExit != ExitAt::Immediate &&
             change.sync >= earliest) {
             change.timingReason = Reason::Elastic;
             break;
@@ -678,9 +678,13 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
         if (const auto rc = FirstSection(targetTree, targetExit, targetLocks); rc != VN_OK) return rc;
     }
     std::optional<GainWindow> in, out;
-    const auto timed = Schedule(grid, section, targetTree, stem, earliest, targetExit, change, in, out);
+    const auto timed = Schedule(grid, section, targetTree, stem, earliest, targetExit, change, in, out, readyAt != 0);
     if (timed != VN_OK) return timed;
-    if (readyAt) change.timingReason = Reason::LateMedia;
+    if (readyAt) {
+        if (change.lock >= change.hardEnd || (change.source && change.sourceEnd < change.lock))
+            return VN_CAPABILITY_UNAVAILABLE;
+        change.timingReason = Reason::LateMedia;
+    }
     if (change.lock >= change.hardEnd && !stem) return VN_OK;
     const bool suppress = stem && change.lock >= section.exit;
     if (suppress) change.enterReason = Reason::SegmentEnded;
@@ -940,43 +944,76 @@ void Bump(TreePlan& plan, const Attempt& attempt) {
     for (auto& l : plan.leaves) if (l.need.attempt == attempt) ++l.need.attempt.attempt;
 }
 
-VnResult DelayFixed(TreePlan& next, Continuation& c, const Attempt& attempt, U64 readyAt) {
-    std::unordered_set<InstanceId> moved;
-    for (auto& leaf : next.leaves) {
-        auto& need = leaf.need;
-        if (need.attempt != attempt || need.required.first >= readyAt) continue;
-        const auto i = Find(next, need.instance);
-        const auto* anchor = GetAnchor(c, need.instance);
-        if (i == next.instances.end() || !anchor || !anchor->source || i->actualStart != forever)
-            return VN_STALE_HANDLE;
-        if (readyAt >= need.required.last) return VN_CAPABILITY_UNAVAILABLE;
-        need.required.first = i->window.first = readyAt;
-        const auto elapsed = readyAt - static_cast<U64>(i->entry);
-        if (const auto rc = MapSource(*anchor->source, elapsed, need); rc != VN_OK) return rc;
-        moved.insert(i->id);
+VnResult MediaBoundary(const TreePlan& plan, const Attempt& attempt, U64 leafId, MediaDeadline& deadline,
+                       const Change*& movable) noexcept {
+    if (!plan.continuation || plan.instances.empty() || plan.paused || plan.moreWork) return VN_INVALID_ARG;
+    deadline = {};
+    movable = nullptr;
+    const Need* chosen = nullptr;
+    for (const auto& leaf : plan.leaves) {
+        const auto& need = leaf.need;
+        if (need.attempt != attempt || (leafId && leafId != need.leaf.id) ||
+            need.required.first >= deadline.firstRequired) continue;
+        const auto i = Find(plan, need.instance);
+        if (i == plan.instances.end() || i->actualStart != forever) continue;
+        chosen = &need;
+        deadline.firstRequired = need.required.first;
     }
-    if (moved.empty()) return VN_STALE_HANDLE;
-    for (auto& e : next.events)
-        if (e.kind == EventKind::Start && moved.contains(e.instance)) e.frame = readyAt;
-    for (auto& t : next.selections) if (moved.contains(t.instance)) t.start = readyAt;
-    for (auto& cng : next.changes) if (cng.attempt == attempt) cng.timingReason = Reason::LateMedia;
+    if (!chosen) return VN_STALE_HANDLE;
+    deadline.decisionBy = deadline.firstRequired;
+    const auto& root = plan.instances.front();
+    if (root.actualStart == forever && root.window.first == deadline.firstRequired &&
+        plan.origin.mode == StartMode::Direct && plan.origin.hardEnd == forever) {
+        deadline.canDefer = true;
+        return VN_OK;
+    }
+    const auto& c = *plan.continuation;
+    for (auto it = plan.changes.rbegin(); it != plan.changes.rend(); ++it) {
+        if (!it->target || Started(*it) || Cancelled(*it) || it->sync < deadline.firstRequired ||
+            !Under(plan, chosen->instance, it->target)) continue;
+        deadline.decisionBy = std::min({deadline.decisionBy, it->lock, it->firstExecution,
+                                       it->source ? it->sourceEnd : forever});
+        const auto owner = Find(plan, it->attempt.op.owner);
+        if (movable || owner == plan.instances.end() || !Live(Config(owner->node))) continue;
+        movable = &*it;
+        deadline.sourceLimit = it->hardEnd;
+        if (it->source) {
+            const auto* source = GetAnchor(c, it->source);
+            if (!source) return VN_STALE_HANDLE;
+            deadline.sourceLimit = std::min(deadline.sourceLimit, source->naturalEnd);
+            for (const auto& hold : c.held) if (hold.by == it->attempt) {
+                for (const auto& prior : hold.prior)
+                    if (prior.id == it->source) deadline.sourceLimit = std::min(deadline.sourceLimit, prior.last);
+            }
+        }
+    }
+    if (!movable) deadline.sourceLimit = deadline.decisionBy;
+    deadline.canDefer = movable && deadline.sourceLimit > deadline.firstRequired;
     return VN_OK;
 }
 
 } // namespace
 
+VnResult CheckMediaDeadline(const TreePlan& plan, const Attempt& attempt, MediaDeadline& deadline,
+                            U64 leafId) noexcept {
+    const Change* ignored = nullptr;
+    return MediaBoundary(plan, attempt, leafId, deadline, ignored);
+}
+
 VnResult DeferUntil(const ReadContext& read, const TreePlan& plan, const Attempt& attempt, U64 readyAt,
                     Service service, const SelectionHistory& history, TreePlan& out) noexcept try {
     if (!Valid(service) || readyAt > INT64_MAX || !plan.continuation || plan.instances.empty() ||
         plan.paused || plan.moreWork) return VN_INVALID_ARG;
-    const auto late = std::find_if(plan.leaves.begin(), plan.leaves.end(), [&](const auto& leaf) {
-        return leaf.need.attempt == attempt && leaf.need.required.first < readyAt;
-    });
-    if (late == plan.leaves.end()) return VN_STALE_HANDLE;
+    MediaDeadline deadline;
+    const Change* transition = nullptr;
+    if (const auto rc = MediaBoundary(plan, attempt, 0, deadline, transition); rc != VN_OK) return rc;
+    if (readyAt <= deadline.firstRequired) return VN_STALE_HANDLE;
+    // A missed fixed seam is a preparation failure. It is not a seek and
+    // must never be made to look successful by discarding source frames.
+    if (!deadline.canDefer || readyAt > deadline.sourceLimit) return VN_CAPABILITY_UNAVAILABLE;
     const auto& root = plan.instances.front();
     TreePlan next;
-    if (root.actualStart == forever && root.window.first == late->need.required.first &&
-        plan.origin.mode == StartMode::Direct && plan.origin.hardEnd == forever) {
+    if (!transition) {
         TreePlan frozen;
         if (const auto rc = Pause(plan, root.window.first, frozen); rc != VN_OK) return rc;
         if (const auto rc = Resume(frozen, readyAt, next); rc != VN_OK) return rc;
@@ -989,31 +1026,22 @@ VnResult DeferUntil(const ReadContext& read, const TreePlan& plan, const Attempt
     } else next = plan;
     next.origin.service = service;
     auto c = std::make_shared<Continuation>(*next.continuation);
-    if (next.instances.front().window.first == root.window.first) {
-        const auto transition = std::find_if(plan.changes.rbegin(), plan.changes.rend(), [&](const auto& change) {
-            if (Started(change) || Cancelled(change) || !Under(plan, late->need.instance, change.target))
-                return false;
-            const auto owner = Find(plan, change.attempt.op.owner);
-            return owner != plan.instances.end() && Live(Config(owner->node));
-        });
-        if (transition != plan.changes.rend()) {
-            const auto owner = Find(plan, transition->attempt.op.owner);
-            const auto target = Find(plan, transition->target);
-            if (target == plan.instances.end()) return VN_STALE_HANDLE;
-            Motive motive;
-            motive.service = service;
-            motive.received = transition->received;
-            motive.due = transition->due;
-            motive.immutableThroughExclusive = transition->immutableThroughExclusive;
-            Cancel(next, *c, *transition, service.now);
-            auto status = Prepare(read, history, next, *c, *owner, transition->to, target->row,
-                                  motive, &*transition, readyAt);
-            if (status != VN_OK) return status;
-        } else {
-            const auto rc = DelayFixed(next, *c, attempt, readyAt);
-            if (rc != VN_OK) return rc;
-            if (root.actualStart == forever) Bump(next, attempt);
-        }
+    if (transition) {
+        const auto owner = Find(plan, transition->attempt.op.owner);
+        const auto target = Find(plan, transition->target);
+        if (target == plan.instances.end()) return VN_STALE_HANDLE;
+        Motive motive;
+        motive.service = service;
+        motive.received = transition->received;
+        motive.due = transition->due;
+        motive.immutableThroughExclusive = transition->immutableThroughExclusive;
+        Cancel(next, *c, *transition, service.now);
+        const auto status = Prepare(read, history, next, *c, *owner, transition->to, target->row,
+                                    motive, transition, readyAt);
+        if (status != VN_OK) return status;
+        if (next.changes.empty() || next.changes.back().attempt.op != transition->attempt.op ||
+            Cancelled(next.changes.back()) || next.changes.back().lock > deadline.sourceLimit)
+            return VN_CAPABILITY_UNAVAILABLE;
     }
     const auto result = Finalize(next, service, std::move(c));
     if (result == VN_OK) out = std::move(next);
