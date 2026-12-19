@@ -5927,7 +5927,7 @@ TEST(CanonicalPackSetActivate, ResolverSwapPreservesOldPackAndReleasesFailedResi
 }
 
 enum class SlowRead {
-    Open, Prebuffer, TwoOpens, RelativeOpen, RelativePrebuffer,
+    Open, Prebuffer, TwoOpens, RelativeOpen, RelativePrebuffer, StopOpen, StopPrebuffer,
     FirstInGroup, LastInGroup, PrebufferInGroup, BusyThenBlockedInGroup, TwoBoundaries,
 };
 
@@ -5940,8 +5940,9 @@ void CheckIndependentSoundDuringOpen(bool streamed, bool readyFirst, int offsetM
     const bool grouped = twoBoundaries || stage == SlowRead::FirstInGroup || stage == SlowRead::LastInGroup ||
         stage == SlowRead::PrebufferInGroup || stage == SlowRead::BusyThenBlockedInGroup;
     const bool prebuffer = stage == SlowRead::Prebuffer || stage == SlowRead::RelativePrebuffer ||
-        stage == SlowRead::PrebufferInGroup;
+        stage == SlowRead::PrebufferInGroup || stage == SlowRead::StopPrebuffer;
     const auto slow = stage == SlowRead::LastInGroup ? 2u : 0u;
+    const bool stop = relative || stage == SlowRead::StopOpen || stage == SlowRead::StopPrebuffer;
     LogicalMedia media[3];
     VnMediaSourceResolverV1 resolver{sizeof(resolver), 0, media,
         +[](void* context, VnObjectId id, const char* language, VnByteSourceDescV1* out) {
@@ -6012,7 +6013,8 @@ void CheckIndependentSoundDuringOpen(bool streamed, bool readyFirst, int offsetM
     std::array<float, 512> output{};
     int first = -1;
     for (int block = 0; block < 250; ++block) {
-        if (relative && block == 215) {
+        if (stop && block == (relative ? 215 : 105)) {
+            EXPECT_TRUE(prebuffer ? media[0].payloadEntered.load() : media[0].enteredRead.load());
             ASSERT_EQ(VN_OK, Vn_StopActionFiring(firings[0], 0));
         }
         ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
@@ -6035,9 +6037,9 @@ void CheckIndependentSoundDuringOpen(bool streamed, bool readyFirst, int offsetM
         VnActionFiringInfo result{sizeof(result)};
         ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firings[i], &result));
         EXPECT_EQ(i == 1 ? VN_ACTION_OUTCOME_SUCCEEDED :
-            relative ? VN_ACTION_OUTCOME_CANCELLED : VN_ACTION_OUTCOME_FAILED, result.outcome);
+            stop ? VN_ACTION_OUTCOME_CANCELLED : VN_ACTION_OUTCOME_FAILED, result.outcome);
         EXPECT_EQ(i == 1 ? VN_ACTION_TERMINAL_NATURAL :
-            relative ? VN_ACTION_TERMINAL_STOP_REQUESTED : VN_ACTION_TERMINAL_DEADLINE, result.terminalReason);
+            stop ? VN_ACTION_TERMINAL_STOP_REQUESTED : VN_ACTION_TERMINAL_DEADLINE, result.terminalReason);
         if (i != 1) {
             auto& blocked = media[grouped ? slow : i];
             EXPECT_TRUE(prebuffer ? blocked.payloadEntered.load() : blocked.enteredRead.load());
@@ -6068,6 +6070,11 @@ TEST(CanonicalPackSetActivate, SlowOpenDoesNotMoveAnotherPacksStreamedSound) {
 
 TEST(CanonicalPackSetActivate, SlowPrebufferDoesNotMoveAnotherPacksSound) {
     for (const bool streamed : {false, true}) CheckIndependentSoundDuringOpen(streamed, false, 0, SlowRead::Prebuffer);
+}
+
+TEST(CanonicalPackSetActivate, SlowSourceStopDoesNotMoveAnotherPacksSound) {
+    for (auto stage : {SlowRead::StopOpen, SlowRead::StopPrebuffer})
+        CheckIndependentSoundDuringOpen(false, false, 0, stage);
 }
 
 TEST(CanonicalPackSetActivate, SlowOpensOnOnePageDoNotMoveAnotherPacksSound) {
