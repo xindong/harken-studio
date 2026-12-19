@@ -766,6 +766,157 @@ TEST(ActionDeferredRecordTable,
     EXPECT_EQ(table.State(tokens[1]), harken::ActionDeferredRecordState::Held);
 }
 
+TEST(ActionDeferredRecordTable, OnlyIndependentOpenWaitsYieldBothClaimPaths) {
+    using namespace harken;
+    enum class Case { Independent, SameTicket, SameFiring, SameSound, Ordered, Capacity, Reserved };
+    for (auto kind : {Case::Independent, Case::SameTicket, Case::SameFiring, Case::SameSound,
+                      Case::Ordered, Case::Capacity, Case::Reserved}) {
+        SCOPED_TRACE(static_cast<int>(kind));
+        ActionDeferredRecordTable table;
+        DeferredIntentPool pool(2, 2);
+        PlayableInstanceTable instances(1);
+        for (std::uint32_t i = 0; i < 2; ++i) {
+            auto record = MakeRecord();
+            if (kind != Case::SameFiring) record.firing += i;
+            record.executionOrdinal = i;
+            record.step.target.kind = ActionTargetKindV1::Sound;
+            record.step.target.stableId = harkentest::ObjectId(42 + (kind == Case::SameSound ? 0 : i));
+            auto prepared = table.Prepare(record);
+            auto intent = MakeIntent(record, prepared.token);
+            intent.commitSequence = 1 + (kind == Case::SameTicket ? 0 : i);
+            if (!(kind == Case::Ordered && i)) {
+                intent.soundTiming = DeferredSoundTiming::Fixed;
+                intent.independentSound = record.step.target.stableId;
+            }
+            auto added = pool.AddPrepared(intent);
+            ASSERT_TRUE(table.CommitPreparedPair(&prepared.token, &pool, added.token));
+        }
+        DeferredIntentClaim first{}, peer{};
+        ASSERT_EQ(1u, pool.ClaimDue(256, instances, &first, 1));
+        ActionDeferredRecordToken token{};
+        ActionDeferredRecord captured{};
+        ASSERT_TRUE(table.Claim(first, &token, &captured));
+        ASSERT_TRUE(table.RetryFixedPlayPair(&pool, first.token, token, 2,
+                                           kind == Case::Reserved, kind != Case::Capacity));
+        const bool independent = kind == Case::Independent;
+        EXPECT_EQ(independent ? 1u : 0u, pool.ClaimDue(256, instances, &peer, 1, nullptr, nullptr, 1));
+        if (independent) {
+            EXPECT_NE(peer.token.slot, first.token.slot);
+            ASSERT_EQ(DeferredIntentRefusal::None, pool.Retry(peer.token));
+        }
+        EXPECT_EQ(independent ? FixedPlayClaimStatus::Claimed : FixedPlayClaimStatus::None,
+                  table.ClaimFixedPlayPair(&pool, FixedPlayClaimMode::BeforeDeadline,
+                                           1, 32, 256, 32, &peer));
+    }
+}
+
+TEST(ActionDeferredRecordTable, RotatingIndependentOpensDoesNotReorderTheSameSound) {
+    using namespace harken;
+    ActionDeferredRecordTable table;
+    DeferredIntentPool pool(3, 3);
+    PlayableInstanceTable instances(1);
+    for (std::uint32_t i = 0; i < 3; ++i) {
+        auto record = MakeRecord();
+        record.firing += i;
+        record.step.target.kind = ActionTargetKindV1::Sound;
+        record.step.target.stableId = harkentest::ObjectId(42 + i % 2);
+        auto prepared = table.Prepare(record);
+        auto intent = MakeIntent(record, prepared.token);
+        intent.soundTiming = DeferredSoundTiming::Fixed;
+        intent.independentSound = record.step.target.stableId;
+        intent.commitSequence = i + 1;
+        auto added = pool.AddPrepared(intent);
+        ASSERT_TRUE(table.CommitPreparedPair(&prepared.token, &pool, added.token));
+        if (i == 2) break;
+        DeferredIntentClaim claim{};
+        ASSERT_EQ(1u, pool.ClaimDue(256, instances, &claim, 1, nullptr, nullptr, 1));
+        ActionDeferredRecordToken token{};
+        ActionDeferredRecord captured{};
+        ASSERT_TRUE(table.Claim(claim, &token, &captured));
+        ASSERT_TRUE(table.RetryFixedPlayPair(&pool, claim.token, token, 4 - i, false, true));
+    }
+    DeferredIntentClaim peer{};
+    ASSERT_EQ(1u, pool.ClaimDue(256, instances, &peer, 1, nullptr, nullptr, 4));
+    EXPECT_NE(3u, peer.intent.commitSequence);
+    ASSERT_EQ(DeferredIntentRefusal::None, pool.Retry(peer.token, peer.intent.notBeforeQuantum, true));
+    ASSERT_EQ(FixedPlayClaimStatus::Claimed, table.ClaimFixedPlayPair(
+        &pool, FixedPlayClaimMode::BeforeDeadline, 4, 16, 256, 64, &peer));
+    EXPECT_NE(3u, peer.intent.commitSequence);
+}
+
+TEST(ActionDeferredRecordTable, MissedOpensReleaseOnePageBeforeIndividualCleanup) {
+    using namespace harken;
+    ActionDeferredRecordTable table;
+    DeferredIntentPool pool(4, 4);
+    PlayableInstanceTable instances(1);
+    ActionDeferredRecordToken completed{};
+    for (std::uint32_t i = 0; i < 4; ++i) {
+        auto record = MakeRecord();
+        record.firing += i;
+        record.firstRowFrame = record.lastRowFrame = record.intendedBoundaryFrame = i < 3 ? 100 + i : 0;
+        record.step.target.kind = ActionTargetKindV1::Sound;
+        record.step.target.stableId = harkentest::ObjectId(42 + i);
+        auto prepared = table.Prepare(record);
+        if (i == 2) completed = prepared.token;
+        auto intent = MakeIntent(record, prepared.token);
+        intent.soundTiming = i < 3 ? DeferredSoundTiming::Fixed : DeferredSoundTiming::Relative;
+        intent.independentSound = record.step.target.stableId;
+        intent.commitSequence = i + 1;
+        auto added = pool.AddPrepared(intent);
+        ASSERT_TRUE(table.CommitPreparedPair(&prepared.token, &pool, added.token));
+        DeferredIntentClaim claim{};
+        ASSERT_EQ(1u, pool.ClaimDue(256, instances, &claim, 1, nullptr, nullptr, 1));
+        ActionDeferredRecordToken token{};
+        ActionDeferredRecord captured{};
+        ASSERT_TRUE(table.Claim(claim, &token, &captured));
+        if (i < 3) {
+            ASSERT_TRUE(table.RetryFixedPlayPair(&pool, claim.token, token, 2, false, true));
+        } else {
+            ASSERT_EQ(DeferredIntentRefusal::None, pool.Retry(claim.token, 2, true));
+            ASSERT_TRUE(table.RetryClaim(token));
+        }
+    }
+    const auto ready = [](const void* context, ActionDeferredRecordToken token) {
+        const auto& expected = *static_cast<const ActionDeferredRecordToken*>(context);
+        return token.slot == expected.slot && token.generation == expected.generation;
+    };
+    table.ExpireOpeningPlays(pool, 1, 16, 5, &completed, ready);
+    EXPECT_EQ(100u, pool.EarliestHeldDueBefore(256));
+    table.ExpireOpeningPlays(pool, 2, 16, 5, &completed, ready);
+    EXPECT_EQ(102u, pool.EarliestHeldDueBefore(256));
+    EXPECT_EQ(4u, table.LiveCount());
+    DeferredIntentClaim claim{};
+    ASSERT_EQ(FixedPlayClaimStatus::Claimed, table.ClaimFixedPlayPair(
+        &pool, FixedPlayClaimMode::BeforeDeadline, 2, 16, 256, 32, &claim));
+    EXPECT_EQ(102u, claim.intent.dueFrame);
+    ActionDeferredRecordToken active{};
+    ActionDeferredRecord captured{};
+    ASSERT_TRUE(table.Claim(claim, &active, &captured));
+    EXPECT_EQ(UINT64_MAX, pool.EarliestHeldDueBefore(256));
+    ASSERT_EQ(1u, pool.ClaimDue(256, instances, &claim, 1, nullptr, nullptr, 2));
+    EXPECT_EQ(DeferredSoundTiming::Relative, claim.intent.soundTiming);
+    ASSERT_TRUE(table.Claim(claim, &active, &captured));
+    EXPECT_EQ(0u, pool.ClaimDue(256, instances, &claim, 1, nullptr, nullptr, 2));
+    ASSERT_EQ(FixedPlayClaimStatus::Claimed, table.ClaimFixedPlayPair(
+        &pool, FixedPlayClaimMode::Expired, 2, 16, 256, 32, &claim));
+    EXPECT_EQ(100u, claim.intent.dueFrame);
+    EXPECT_EQ(DeferredMediaWait::Missed, claim.intent.mediaWait);
+}
+
+TEST(ActionDeferredRecordTable, RelativePlayHasNoFixedPageEvenWithoutAnIndependenceDeclaration) {
+    using namespace harken;
+    DeferredIntentPool pool(2, 2);
+    auto record = MakeRecord();
+    record.intendedBoundaryFrame = 0;
+    auto intent = MakeIntent(record, {0, 1});
+    intent.soundTiming = DeferredSoundTiming::Relative;
+    ASSERT_EQ(DeferredIntentRefusal::None, pool.Add(intent));
+    EXPECT_EQ(UINT64_MAX, pool.EarliestHeldDueBefore(256));
+    intent.soundTiming = DeferredSoundTiming::Ordered;
+    ASSERT_EQ(DeferredIntentRefusal::None, pool.Add(intent));
+    EXPECT_EQ(0u, pool.EarliestHeldDueBefore(256));
+}
+
 TEST(ActionDeferredRecordTable,
      FixedPlayClaimHasExplicitSameDuePlayableDomainException) {
     harken::ActionDeferredRecordTable table;

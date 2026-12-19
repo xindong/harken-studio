@@ -256,9 +256,20 @@ bool ActionDeferredRecordTable::InspectPlayPrerequisites(
     for (std::uint32_t slot = 0; slot < rows_.size(); ++slot) {
         const Row& prerequisite = rows_[slot];
         if (prerequisite.state != ActionDeferredRecordState::Held || prerequisite.heldCancelOwned ||
-            (prerequisite.record.step.opcode != ActionOpcodeV1::Reset &&
-             prerequisite.record.step.opcode != ActionOpcodeV1::SetVariable) ||
             prerequisite.record.intendedBoundaryFrame > candidate.dueFrame) continue;
+        // Keep every earlier dependent Sound in order, including untried
+        // peers behind a different open. A later disjoint play may proceed.
+        if (slot != candidateSlot && prerequisite.record.step.opcode == ActionOpcodeV1::Play &&
+            !IsNull(candidate.independentSound) && prerequisite.record.intendedBoundaryFrame == candidate.dueFrame) {
+            const auto* prior = pool.Validate(prerequisite.poolToken, DeferredIntentEntryState::Held);
+            if (prior && DeferredPrecedes(prior->intent, slot, candidate, candidateSlot) &&
+                prior->intent.OrdersSoundBefore(candidate)) {
+                *outHeld = true;
+                return true;
+            }
+        }
+        if (prerequisite.record.step.opcode != ActionOpcodeV1::Reset &&
+            prerequisite.record.step.opcode != ActionOpcodeV1::SetVariable) continue;
         const auto* prior = pool.Validate(prerequisite.poolToken, DeferredIntentEntryState::Held);
         if (prior == nullptr || prior->intent.ownerDomain != DeferredIntentOwnerDomain::Action ||
             prior->intent.ownerHandle != prerequisite.record.firing ||

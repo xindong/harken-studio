@@ -64,6 +64,11 @@ struct DeferredIntent {
         return mediaWait == DeferredMediaWait::Opening && IndependentOf(other);
     }
 
+    bool OrdersSoundBefore(const DeferredIntent& other) const noexcept {
+        return mediaWait != DeferredMediaWait::Missed && !IsNull(independentSound) &&
+               !IsNull(other.independentSound) && !IndependentOf(other);
+    }
+
     // Give an untried peer a turn, then rotate outstanding independent opens.
     bool YieldsClaimTo(const DeferredIntent& other) const noexcept {
         return dueFrame == other.dueFrame && CanYieldTo(other) &&

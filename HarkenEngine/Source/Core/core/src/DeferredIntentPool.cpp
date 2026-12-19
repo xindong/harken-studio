@@ -257,22 +257,18 @@ std::uint32_t DeferredIntentPool::ClaimDue(
         for (std::uint32_t blockerSlot = 0;
              blockerSlot < m_entries.size(); ++blockerSlot) {
             const Entry& blocker = m_entries[blockerSlot];
-            if (blocker.state != DeferredIntentEntryState::Held ||
-                blocker.intent.dueFrame != entry.intent.dueFrame ||
-                (!blocker.retryReservation.Valid() &&
-                 (blocker.intent.mediaWait == DeferredMediaWait::Missed ||
-                  blocker.intent.CanYieldTo(entry.intent) ||
-                  blocker.intent.notBeforeQuantum <= currentQuantum))) {
-                continue;
+            if (blockerSlot == slot || blocker.state != DeferredIntentEntryState::Held ||
+                blocker.intent.dueFrame != entry.intent.dueFrame) continue;
+            if (precedes(entry.intent, blocker.intent) ||
+                (blockerSlot > slot && !precedes(blocker.intent, entry.intent))) continue;
+            if (!blocker.retryReservation.Valid()) {
+                if (blocker.intent.mediaWait == DeferredMediaWait::Missed) continue;
+                if (blocker.intent.notBeforeQuantum > currentQuantum) {
+                    if (blocker.intent.CanYieldTo(entry.intent)) continue;
+                } else if (!blocker.intent.OrdersSoundBefore(entry.intent)) continue;
             }
-            const bool sameOrder =
-                !precedes(blocker.intent, entry.intent) &&
-                !precedes(entry.intent, blocker.intent);
-            if (precedes(blocker.intent, entry.intent) ||
-                (sameOrder && blockerSlot <= slot)) {
-                classBlocked = true;
-                break;
-            }
+            classBlocked = true;
+            break;
         }
         if (classBlocked) {
             continue;
