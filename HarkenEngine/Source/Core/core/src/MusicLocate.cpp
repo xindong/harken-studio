@@ -947,6 +947,21 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         if (!EndAt(options.anchor, d.tail, tail) || !EndAt(options.anchor, d.exit, exit)) return VN_INVALID_ARG;
         if (limit != INT64_MAX) placed.hardEnd = std::min(placed.hardEnd, Nonnegative(limit));
         placed.window.last = std::min({parent.window.last, placed.hardEnd, tail});
+        if (d.end == EndKind::Empty && d.edge.ownerKind == Kind::Track && d.ref.kind == Kind::Container &&
+            entry.frame >= Limit(p.origin.service.now) && Nonnegative(entry.frame) < placed.hardEnd) {
+            // A silent preview is not an instance. Keep its occurrence until
+            // the hard entry, including the clip's own absolute fade frames.
+            ClipPreview clip{parent.id, d.edge, entry, placed.hardEnd, d.gains};
+            for (auto& fade : clip.fades)
+                if (!Translate(options.anchor, fade)) return VN_INVALID_ARG;
+            for (auto j = k; j < nodes.size() && (j == k || nodes[j].parent >= k); ++j) {
+                const auto& item = nodes[j];
+                if (const auto* mode = Config(item.node); mode && mode->mode == Mode::Match)
+                    clip.grids.push_back({item.ref, item.resourceClosureToken, item.retained, item.selected});
+                clip.grids.insert(clip.grids.end(), item.grids.begin(), item.grids.end());
+            }
+            if (!clip.grids.empty()) c.emptyClips.push_back(std::move(clip));
+        }
         if (placed.window.first >= placed.window.last && (k || options.parent)) continue;
         if (!k && !options.parent && placed.window.last <= placed.window.first)
             placed.window.last = placed.window.first = options.window.first;
@@ -1037,6 +1052,47 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
             if (status != VN_OK) return status;
         }
     }
+    return VN_OK;
+}
+
+std::optional<Attempt> PendingCut(const TreePlan& plan, const Continuation& c, InstanceId id) {
+    for (const auto& hold : c.held) {
+        for (const auto& change : plan.changes)
+            if (change.attempt == hold.by && Under(plan, id, change.source)) return hold.by;
+    }
+    return std::nullopt;
+}
+
+VnResult HoldBeyondCut(TreePlan& plan, Continuation& c, const Attempt& by, InstanceId owner,
+                       InstanceId firstNew, U64 stop) {
+    // Mount may itself have added holds. Resolve the saved attempt again
+    // instead of keeping an iterator into the old vector across the mount.
+    const auto hold = std::find_if(c.held.begin(), c.held.end(), [&](const auto& h) { return h.by == by; });
+    if (hold == c.held.end()) return VN_STALE_HANDLE;
+    for (auto& i : plan.instances) {
+        if (i.id >= firstNew || i.id == owner)
+            i.window.last = std::max(i.window.first, std::min(i.window.last, stop));
+    }
+    std::erase_if(plan.events, [&](const auto& e) {
+        if (e.attempt == hold->by || e.frame < stop || (e.instance < firstNew && e.instance != owner))
+            return false;
+        hold->events.push_back(e);
+        return true;
+    });
+    std::erase_if(plan.selections, [&](const auto& t) {
+        if (t.instance < firstNew || t.start < stop) return false;
+        hold->selections.push_back(t);
+        return true;
+    });
+    for (auto& leaf : plan.leaves) {
+        if (leaf.need.instance >= firstNew && leaf.need.required.first < stop)
+            leaf.need.required.last = std::min(leaf.need.required.last, stop);
+    }
+    std::erase_if(plan.leaves, [&](const auto& leaf) {
+        if (leaf.need.instance < firstNew || leaf.need.required.first < stop) return false;
+        hold->leaves.push_back(leaf);
+        return true;
+    });
     return VN_OK;
 }
 
@@ -1178,12 +1234,8 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
         return VN_STALE_HANDLE;
     const auto stop = owner->window.last;
     const auto until = std::min(stop, anchor->advanceUntil);
-    const auto hold = std::find_if(c.held.begin(), c.held.end(), [&](const auto& h) {
-        return std::any_of(plan.changes.begin(), plan.changes.end(), [&](const auto& change) {
-            return change.attempt == h.by && Under(plan, owner->id, change.source);
-        });
-    });
-    const bool reversible = hold != c.held.end() && until < anchor->naturalEnd;
+    const auto hold = PendingCut(plan, c, owner->id);
+    const bool reversible = hold && until < anchor->naturalEnd;
     if (resume.next.frame >= Limit(until)) {
         if (reversible) c.queues.push_back(std::move(resume));
         return VN_OK;
@@ -1262,32 +1314,7 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     if (const auto rc = Mount(read, history, layout, options, plan, c, result); rc != VN_OK) return rc;
     const auto& branch = layout.nodes.front();
     if (branch.end == EndKind::Finite) BoundOwner(plan, c, result, branch.exit, branch.tail);
-    if (reversible) {
-        for (auto& i : plan.instances) {
-            if (i.id >= firstNew || i.id == result)
-                i.window.last = std::max(i.window.first, std::min(i.window.last, stop));
-        }
-        std::erase_if(plan.events, [&](const auto& e) {
-            if (e.attempt == hold->by || e.frame < stop || (e.instance < firstNew && e.instance != result))
-                return false;
-            hold->events.push_back(e);
-            return true;
-        });
-        std::erase_if(plan.selections, [&](const auto& t) {
-            if (t.instance < firstNew || t.start < stop) return false;
-            hold->selections.push_back(t);
-            return true;
-        });
-        for (auto& leaf : plan.leaves) {
-            if (leaf.need.instance >= firstNew && leaf.need.required.first < stop)
-                leaf.need.required.last = std::min(leaf.need.required.last, stop);
-        }
-        std::erase_if(plan.leaves, [&](const auto& leaf) {
-            if (leaf.need.instance < firstNew || leaf.need.required.first < stop) return false;
-            hold->leaves.push_back(leaf);
-            return true;
-        });
-    }
+    if (reversible) return HoldBeyondCut(plan, c, *hold, result, firstNew, stop);
     return VN_OK;
 }
 
@@ -1369,6 +1396,9 @@ static void Retire(TreePlan& plan, Continuation& c, U64 now) {
     std::erase_if(plan.selections, [&](const auto& t) { return removed.contains(t.instance); });
     std::erase_if(plan.instances, [&](const auto& i) { return removed.contains(i.id); });
     std::erase_if(c.anchors, [&](const auto& a) { return removed.contains(a.id); });
+    std::erase_if(c.emptyClips, [&](const auto& clip) {
+        return removed.contains(clip.parent) || clip.entry.frame < Limit(now);
+    });
     std::erase_if(c.queues, [&](const auto& q) { return removed.contains(q.owner); });
 }
 

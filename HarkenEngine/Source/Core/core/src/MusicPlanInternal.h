@@ -54,6 +54,14 @@ struct GridPreview {
     Endpoint selected = none;
     std::vector<ContinuousGridWeight> blend;
 };
+struct ClipPreview {
+    InstanceId parent = 0;
+    MusicPathStep edge{};
+    Instant entry{};
+    U64 hardEnd = forever;
+    std::vector<GainWindow> fades;
+    std::vector<GridPreview> grids;
+};
 struct Cursor {
     U64 loop = 0, repeat = 0;
     U32 index = 0, row = absent;
@@ -166,6 +174,8 @@ VnResult MakeFade(const Fade&, const RuleHandle&, U32 rate, I64 sync, I64 firstA
                   bool input, bool elastic, std::optional<GainWindow>& out);
 I64 AudibleStart(const Layout&, std::size_t root, I64 begin, I64 end, const std::optional<GainWindow>& fade);
 void ApplyQueueExit(TreePlan&, Continuation&, Change&, std::optional<GainWindow>, U64 now);
+std::optional<Attempt> PendingCut(const TreePlan&, const Continuation&, InstanceId);
+VnResult HoldBeyondCut(TreePlan&, Continuation&, const Attempt&, InstanceId owner, InstanceId firstNew, U64 stop);
 VnResult LayoutTree(const ReadContext&, const Identity&, const SelectionHistory&, Layout&, U64 work);
 VnResult Mount(const ReadContext&, const SelectionHistory&, const Layout&, const MountOptions&,
                TreePlan&, Continuation&, InstanceId& out);
@@ -183,6 +193,7 @@ VnResult RuleFor(const ReadContext&, U64 ownerClosureToken, const ResolvedNode& 
 
 struct Continuation {
     std::vector<detail::Anchor> anchors;
+    std::vector<detail::ClipPreview> emptyClips;
     std::vector<detail::ResumePoint> queues;
     std::shared_ptr<const detail::Layout> unfinished;
     U64 pausedAt = 0;

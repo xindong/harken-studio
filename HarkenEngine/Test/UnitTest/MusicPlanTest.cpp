@@ -1042,6 +1042,147 @@ TEST(MusicPlan, QueueSkippedInnerReselectionMovesTheParentSuccessor) {
     }
 }
 
+TEST(MusicPlan, FutureClipReadsLatestSelectionBeforeHardEntry) {
+    for (const auto response : {Response::Fixed, Response::Live}) for (const bool stem : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << static_cast<int>(response) << "/" << stem);
+        Score s;
+        const auto match = s.Group(Mode::Match, {s.Sound(2), s.Sound(2)}, {}, response);
+        const auto lane = s.Lane(match, 2, 2, 4, stem);
+        const auto root = stem ? s.Section(4, {lane}) : lane;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 1));
+        ASSERT_EQ(1u, p.leaves.size());
+        EXPECT_EQ(2u, p.leaves[0].need.leaf.sound.low);
+        EXPECT_EQ((MixWindow{At(2), At(4)}), p.leaves[0].need.required);
+        if (response == Response::Fixed) {
+            const auto id = p.leaves[0].need.leaf.id;
+            ASSERT_EQ(VN_OK, Set(s, p, 0, 0, 2.5));
+            ASSERT_EQ(1u, p.leaves.size());
+            EXPECT_EQ(id, p.leaves[0].need.leaf.id);
+            EXPECT_EQ(2u, p.leaves[0].need.leaf.sound.low);
+        }
+    }
+}
+
+TEST(MusicPlan, FutureClipKeepsItsEnvelopeAndCanReturnFromAnEmptySelection) {
+    Score s;
+    const auto match = s.Group(Mode::Match, {s.Sound(4)}, {}, Response::Fixed);
+    const auto root = s.Lane(s.Group(Mode::Single, {match}), 2, 2, 5, false);
+    s.clips.back().fadeIn = s.clips.back().fadeOut = Ns(.5);
+    s.values[0] = 1;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+    ASSERT_TRUE(p.leaves.empty());
+    for (double at : {.5, 1.5}) {
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 0, at));
+        ASSERT_EQ(1u, p.leaves.size());
+        EXPECT_EQ((MixWindow{At(2), At(4)}), p.leaves[0].need.required);
+        EXPECT_FLOAT_EQ(.5f, EvaluateGain(p.leaves[0], At(2.25)));
+        EXPECT_FLOAT_EQ(.5f, EvaluateGain(p.leaves[0], At(3.75)));
+        EXPECT_EQ(s.clips.front().clipId, p.leaves.front().path.front().clipId);
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 1, at + .25));
+        EXPECT_TRUE(p.leaves.empty());
+        EXPECT_TRUE(p.selections.empty());
+    }
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 0, 2.25));
+    EXPECT_TRUE(p.leaves.empty());
+}
+
+TEST(MusicPlan, FutureClipChangesInsidePendingSourceKeepOuterTimingAndFade) {
+    Score s;
+    const auto match = s.Group(Mode::Match, {s.Sound(2), s.Sound(3)}, {}, Response::Fixed);
+    const auto lane = s.Lane(match, 2, 2, 4, false);
+    auto rule = Switch(ExitAt::ExitPoint, EnterAt::EntryPoint, 0, 1);
+    rule.fadeOut = {1, absent, -Ns(1), static_cast<U64>(Ns(1))};
+    const auto root = s.Group(Mode::Match, {lane, s.Part(2, .5)}, {rule, Rule{}});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+    ASSERT_EQ(VN_OK, Set(s, p, 1, 1, .5));
+    ASSERT_FALSE(p.changes.empty());
+    const auto pending = p.changes.back();
+    ASSERT_EQ(At(4), pending.sync);
+    ASSERT_EQ(At(3.5), pending.lock);
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 1));
+    ASSERT_EQ(2u, p.leaves.size());
+    const auto clip = std::find_if(p.leaves.begin(), p.leaves.end(), [](const auto& leaf) {
+        return leaf.need.leaf.sound.low == 2;
+    });
+    ASSERT_NE(p.leaves.end(), clip);
+    EXPECT_EQ((MixWindow{At(2), At(4)}), clip->need.required);
+    EXPECT_FLOAT_EQ(.5f, EvaluateGain(*clip, At(3.5)));
+    EXPECT_EQ(pending.attempt, p.changes.back().attempt);
+    EXPECT_EQ(pending.sync, p.changes.back().sync);
+    EXPECT_EQ(pending.lock, p.changes.back().lock);
+}
+
+TEST(MusicPlan, FutureClipUsesOccurrenceIdentityAndDoesNotRerollTheAlreadyStartedClip) {
+    Score s;
+    const auto match = s.Group(Mode::Match, {s.Sound(3), s.Sound(3)}, {}, Response::Fixed);
+    const auto root = s.Lane(match, 2, 2, 6, false);
+    auto later = s.clips.front();
+    later.start = Ns(4);
+    later.occurrenceOrdinal = later.placementOrdinal = 1;
+    later.clipId.low = 2;
+    s.clips.push_back(later);
+    s.tracks.back().clips.count = 2;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+    ASSERT_EQ(2u, p.leaves.size());
+    const auto first = p.leaves.front().need.leaf;
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 2.5));
+    ASSERT_EQ(2u, p.leaves.size());
+    EXPECT_EQ(first, p.leaves.front().need.leaf);
+    EXPECT_EQ(2u, p.leaves.back().need.leaf.sound.low);
+    EXPECT_EQ((MixWindow{At(4), At(6)}), p.leaves.back().need.required);
+    EXPECT_EQ(later.clipId, p.leaves.back().path.front().clipId);
+}
+
+TEST(MusicPlan, FutureClipInQueueTargetKeepsTheOriginalPickupAndLocksWhenTheClipStarts) {
+    Score s;
+    const auto match = s.Group(Mode::Match, {s.Sound(3), s.Sound(3)}, {}, Response::Fixed);
+    const auto lane = s.Lane(match, -.5, 2.5, 2, false);
+    const auto root = s.Group(Mode::Queue, {s.Part(2), lane});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+    ASSERT_GE(p.changes.size(), 2u);
+    const auto pending = p.changes[1];
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, .75));
+    ASSERT_EQ(2u, p.leaves.size());
+    const auto selected = p.leaves.back().need.leaf;
+    EXPECT_EQ(2u, selected.sound.low);
+    EXPECT_EQ((MixWindow{At(1.5), At(4)}), p.leaves.back().need.required);
+    ASSERT_GE(p.changes.size(), 2u);
+    EXPECT_EQ(pending.attempt.op, p.changes[1].attempt.op);
+    EXPECT_EQ(At(1.5), p.changes[1].lock);
+    EXPECT_EQ(At(2), p.changes[1].sync);
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 0, 1.75));
+    ASSERT_EQ(2u, p.leaves.size());
+    EXPECT_EQ(selected, p.leaves.back().need.leaf);
+}
+
+TEST(MusicPlan, FutureClipInsideReversibleCutRecoversItsNewUncutDurationOnCancellation) {
+    Score s;
+    const auto match = s.Group(Mode::Match, {s.Sound(2), s.Sound(4)}, {}, Response::Fixed);
+    const auto section = s.Section(6, {s.Lane(match, 1, 4, 0, true)});
+    const auto root = s.Group(Mode::Match, {section, s.Part(6)}, {Switch(ExitAt::NextMeasure)});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+    ASSERT_EQ(VN_OK, Set(s, p, 1, 1, .25));
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, .5));
+    ASSERT_EQ(2u, p.leaves.size());
+    const auto clip = std::find_if(p.leaves.begin(), p.leaves.end(), [](const auto& leaf) {
+        return leaf.need.leaf.sound.low == 2;
+    });
+    ASSERT_NE(p.leaves.end(), clip);
+    EXPECT_EQ((MixWindow{At(1), At(2)}), clip->need.required);
+    const auto id = clip->need.leaf.id;
+    ASSERT_EQ(VN_OK, Set(s, p, 1, 0, 1.25));
+    ASSERT_EQ(1u, p.leaves.size());
+    EXPECT_EQ(id, p.leaves.front().need.leaf.id);
+    EXPECT_EQ((MixWindow{At(1), At(5)}), p.leaves.front().need.required);
+}
+
 TEST(MusicPlan, Case12ShortPreparationExtendsNestedQueueBeforeItsParent) {
     Score s;
     auto song = s.Group(Mode::Queue, {s.Part(8, 0, 2), s.Part(8, 0, 2), s.Part(8, 0, 2)});
@@ -1988,6 +2129,37 @@ TEST(MusicPlan, LongCurveUsesTheSameKnotsForBlendAndTransition) {
     ASSERT_EQ(VN_OK, LocateAt(read, s.Start(root), {}, plan));
     ASSERT_EQ(1u, plan.leaves.size());
     EXPECT_NEAR(.75f, EvaluateGain(plan.leaves.front(), At(.5)), .00001f);
+}
+
+TEST(MusicSelection, FutureClipReplacesTheProvisionalDrawWithoutCommittingIt) {
+    Score s;
+    const auto match = s.Group(Mode::Match, {s.Sound(2), s.Sound(2)}, {}, Response::Fixed);
+    const auto single = s.Group(Mode::Single, {match});
+    s.containers.back().order = Order::Random;
+    const auto track = s.Lane(single, 2, 2, 4, false);
+    TreePlan p;
+    SelectionHistory history;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(track, 5), history, p));
+    ASSERT_EQ(VN_OK, ReserveSelections(p, history));
+    StartedThrough(p, 1, history);
+    ASSERT_EQ(1u, history.pending.size());
+    const auto pending = history.pending.front();
+    Motive motive;
+    motive.service = {At(1), At(5)};
+    motive.received = motive.due = At(1);
+    s.values[0] = 1;
+    ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, motive, history, p));
+    ASSERT_EQ(1u, p.selections.size());
+    EXPECT_TRUE(history.committed.empty());
+    EXPECT_NE(pending.attempt, p.selections.front().attempt);
+    EXPECT_EQ(0u, p.selections.front().expectedVersion);
+    ASSERT_EQ(1u, p.leaves.size());
+    EXPECT_EQ(2u, p.leaves.front().need.leaf.sound.low);
+    AbandonSelections(pending.attempt, history);
+    ASSERT_EQ(VN_OK, ReserveSelections(p, history));
+    StartedThrough(p, At(2.1), history);
+    ASSERT_EQ(1u, history.committed.size());
+    EXPECT_EQ(1u, history.committed.front().draws);
 }
 
 TEST(MusicSelection, QueueSkippedRandomReplaysTheUncommittedDraw) {
