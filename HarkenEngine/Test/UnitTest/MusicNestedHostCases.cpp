@@ -173,4 +173,71 @@ TEST(MusicNestedHost, Case14LateReselectionRetainsOnlyTheOuterEntryRule) {
     }
 }
 
+TEST(MusicNestedHost, SyncReevaluatesTheVariableWrittenDuringTheTargetsPickup) {
+    Host host;
+    Nested scene(host.pack);
+    const auto old = scene.Part(.125f, 0, 8);
+    const auto x = scene.Part(0, .25f, 8, true);
+    const auto y = scene.Part(.375f, 0, 8);
+    const auto inner = scene.Group({x, y}, scene.inner, {{.exitAt = m::ExitAt::NextBeat}});
+    const auto root = scene.Group({old, inner}, host.pack.variableId, {{.exitAt = m::ExitAt::NextMeasure}});
+    host.pack.rootId = root.stableId;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    const auto start = host.Onset();
+    ASSERT_LT(start, host.pcm.size());
+    ASSERT_NO_FATAL_FAILURE(WriteAt(host, start + frame(4.5), host.pack.variableId, 1));
+    ASSERT_NO_FATAL_FAILURE(WriteAt(host, start + frame(5.75), scene.inner, 1));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(start + frame(7)));
+    Sample(host, start + frame(5.5) - 1, .125f, 0);
+    Sample(host, start + frame(5.5), .125f, .125f);
+    Sample(host, start + frame(6) - 1, .125f, .125f);
+    Sample(host, start + frame(6), 0, .25f);
+    Sample(host, start + frame(6.5) - 1, 0, .25f);
+    Sample(host, start + frame(6.5), .375f, 0);
+#if HARKEN_ENGINE_DEV
+    CheckJournal(host, root.stableId, old.stableId, inner.stableId, VN_MUSIC_TRANSITION_SYNCED,
+                 start + frame(6), start + frame(5.5));
+    CheckJournal(host, inner.stableId, x.stableId, y.stableId, VN_MUSIC_TRANSITION_SYNCED,
+                 start + frame(6.5), start + frame(6.5));
+#endif
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
+
+TEST(MusicNestedHost, UnheardTargetReselectionDoesNotDoubleTheOldSourceFade) {
+    Host host;
+    Nested scene(host.pack);
+    const auto old = scene.Part(.25f, 0, 8);
+    const auto x = scene.Part(0, .125f, 8);
+    const auto y = scene.Part(0, .375f, 8);
+    const auto inner = scene.Group({x, y}, scene.inner, {});
+    scene.music.containers.back().response = m::Response::Fixed;
+    const auto root = scene.Group({old, inner}, host.pack.variableId, {
+        {.from = firstChild, .to = secondChild, .exitAt = m::ExitAt::NextMeasure,
+         .fadeOut = {.enabled = 1, .offsetNs = -1000000000, .durationNs = 1000000000}}, {}});
+    host.pack.rootId = root.stableId;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    const auto start = host.Onset();
+    ASSERT_LT(start, host.pcm.size());
+    ASSERT_NO_FATAL_FAILURE(WriteAt(host, start + frame(4.5), host.pack.variableId, 1));
+    ASSERT_NO_FATAL_FAILURE(WriteAt(host, start + frame(5.25), scene.inner, 1));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(start + frame(6.5)));
+    Sample(host, start + frame(5), .25f, 0);
+    Sample(host, start + frame(5.25), .1875f, 0);
+    Sample(host, start + frame(5.375), .15625f, 0);
+    Sample(host, start + frame(5.5), .125f, 0);
+    Sample(host, start + frame(5.75), .0625f, 0);
+    Sample(host, start + frame(6), 0, .375f);
+#if HARKEN_ENGINE_DEV
+    CheckJournal(host, root.stableId, old.stableId, inner.stableId, VN_MUSIC_TRANSITION_SYNCED,
+                 start + frame(6), start + frame(6));
+#endif
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
+
 } // namespace

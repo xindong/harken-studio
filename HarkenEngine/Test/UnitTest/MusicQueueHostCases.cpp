@@ -262,4 +262,67 @@ TEST(MusicQueueHost, Case4AllEmptyPassEndsAnInfiniteList) {
     ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
 }
 
+TEST(MusicQueueHost, ShortSourceEitherDelaysTheSyncOrKeepsOnlyTheRestOfThePickup) {
+    for (const auto policy : {m::Late::Postpone, m::Late::StayOnTime}) {
+        SCOPED_TRACE(static_cast<int>(policy));
+        Host host;
+        QueueScore score{host.pack};
+        auto incoming = score.Part(1, .5, 0, 0, .25f);
+        auto right = host.pack.samples.begin() + Frames(1.5);
+        std::fill_n(right, Frames(.25), .0625f);
+        std::fill_n(right + Frames(.25), Frames(.25), .125f);
+        auto& queue = score.Queue({score.Tone(.25, .125f, 0), incoming, score.Tone(.5, .375f, 0)});
+        queue.rules = {0, 1};
+        host.pack.music.rules.push_back({.stableRuleOrdinal = 0, .whenLate = policy});
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(2.5)));
+        const auto first = host.Onset();
+        ASSERT_LT(first, Frames(.25));
+        const bool delayed = policy == m::Late::Postpone;
+        const auto sync = first + Frames(delayed ? .5 : .25);
+        CheckSample(host, first, .125f, delayed ? .0625f : .125f);
+        CheckSample(host, first + Frames(.25) - 1, .125f, delayed ? .0625f : .125f);
+        CheckSample(host, first + Frames(.25), 0, delayed ? .125f : .25f);
+        CheckSample(host, sync - 1, delayed ? 0 : .125f, .125f);
+        CheckSample(host, sync, 0, .25f);
+        CheckSample(host, sync + Frames(1) - 1, 0, .25f);
+        CheckSample(host, sync + Frames(1), .375f, 0);
+        CheckSample(host, sync + Frames(1.5), 0, 0);
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    }
+}
+
+TEST(MusicQueueHost, ReselectingAnUnheardFixedRowReplacesItsPostExitPolicy) {
+    for (const m::U32 postExit : {0u, 1u}) {
+        SCOPED_TRACE(postExit);
+        Host host;
+        QueueScore score{host.pack};
+        auto source = score.Part(1, 0, .5, .125f, 0);
+        auto optional = score.Match({score.Tone(1, 0, .375f)});
+        auto& queue = score.Queue({source, optional, score.Tone(1, 0, .25f)});
+        queue.rules = {0, 3};
+        using End = m::EndpointKind;
+        host.pack.music.rules = {
+            {.stableRuleOrdinal = 0, .from = {End::Child, 0}, .to = {End::Child, 1}, .postExit = 1u - postExit},
+            {.stableRuleOrdinal = 1, .from = {End::Child, 0}, .to = {End::Child, 2}, .postExit = postExit},
+            {.stableRuleOrdinal = 2}};
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.5)));
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(2.5)));
+        const auto first = host.Onset();
+        ASSERT_LT(first, Frames(.25));
+        CheckSample(host, first + Frames(1) - 1, .125f, 0);
+        CheckSample(host, first + Frames(1), postExit ? .125f : 0, .25f);
+        CheckSample(host, first + Frames(1.5) - 1, postExit ? .125f : 0, .25f);
+        CheckSample(host, first + Frames(1.5), 0, .25f);
+        CheckSample(host, first + Frames(2), 0, 0);
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    }
+}
+
 } // namespace
