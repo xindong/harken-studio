@@ -270,6 +270,50 @@ VnResult MusicMediaReservation::Poll(const MusicPlaybackKey& key, MusicMediaProo
     }
 }
 
+VnResult MusicMediaReservation::Rebase(const MusicMediaRequest& next, MusicMediaProof& proof) noexcept {
+    const auto& prior = request_;
+    auto key = prior.key;
+    key.attempt = next.key.attempt;
+    // Replanning a handoff can assign a fresh leaf ordinal. The stable sound,
+    // stream generation and content closure must still identify the same input.
+    if (proof_.state != MusicMediaState::Covered || !streams_ || !proof_.decoded ||
+        !proof_.decodedSourceFrames || next.key != key || next.key.attempt < prior.key.attempt ||
+        !next.leaf || (next.leaf != prior.leaf && next.key.attempt == prior.key.attempt) ||
+        next.sound == VnObjectId{} || next.sound != prior.sound ||
+        next.resourceClosureToken != prior.resourceClosureToken || next.contentRevision != prior.contentRevision ||
+        (next.sourceGeneration && next.sourceGeneration != prior.sourceGeneration) ||
+        (next.decodeEpoch != prior.decodeEpoch &&
+            (prior.decodeEpoch != prior.key.attempt || next.decodeEpoch != next.key.attempt)) ||
+        next.sourceStartFrame != prior.sourceStartFrame || next.sourcePhase.low != prior.sourcePhase.low ||
+        next.sourcePhase.high != prior.sourcePhase.high || next.sourcePerOutput != prior.sourcePerOutput ||
+        next.loopStartFrame != prior.loopStartFrame || next.loopCount != prior.loopCount ||
+        (next.loopEndFrame ? next.loopEndFrame : facts_.frameCount) != prior.loopEndFrame ||
+        next.lookaheadFrames != prior.lookaheadFrames || next.pendingSlotReservations != prior.pendingSlotReservations ||
+        next.firstFrame < prior.firstFrame || next.requiredThroughExclusive <= next.firstFrame ||
+        next.requiredThroughExclusive - next.firstFrame > proof_.coveredThroughExclusive - proof_.firstFrame)
+        return VN_STALE_HANDLE;
+
+    Window window{.r = next};
+    StreamManager::PlaybackObservation observed{};
+    if (!window.Init(facts_.frameCount) || window.frames > proof_.contiguousSourceFrames ||
+        !streams_->CapturePlayback(proof_.ringToken, &observed) ||
+        observed.state != StreamManager::PreparationState::Ready ||
+        observed.preparationGeneration != proof_.preparationGeneration ||
+        observed.sourceGeneration != proof_.sourceGeneration || observed.contentRevision != proof_.contentRevision ||
+        observed.bufferedFrames < window.frames) return VN_STALE_HANDLE;
+
+    request_ = next;
+    request_.sourceGeneration = proof_.sourceGeneration;
+    request_.loopEndFrame = window.loopEnd;
+    proof_.key = next.key;
+    proof_.leaf = next.leaf;
+    proof_.decodeEpoch = next.decodeEpoch;
+    proof_.firstFrame = next.firstFrame;
+    window.Update(proof_.contiguousSourceFrames, proof_);
+    proof = proof_;
+    return VN_OK;
+}
+
 VnResult MusicMediaReservation::Take(const MusicMediaProof& proof,
                                      StreamManager::PreparedStream& out) noexcept {
     out = {};

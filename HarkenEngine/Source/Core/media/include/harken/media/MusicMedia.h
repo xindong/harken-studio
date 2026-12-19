@@ -17,6 +17,7 @@ struct MusicMediaRequest {
     double sourcePerOutput{1.0};
     std::uint64_t firstFrame{}, requiredThroughExclusive{};
     std::uint32_t lookaheadFrames{}, pendingSlotReservations{};
+    VnObjectId sound{};
 };
 
 enum class MusicMediaState : std::uint8_t {
@@ -49,6 +50,8 @@ public:
     VnResult Prepare(StreamManager& streams, const MusicMediaRequest& request,
                      const std::shared_ptr<const PackMediaRange>& range, MusicMediaProof& proof) noexcept;
     VnResult Poll(const MusicPlaybackKey& key, MusicMediaProof& proof) noexcept;
+    // A postponed handoff may keep its private stream, never another target's.
+    VnResult Rebase(const MusicMediaRequest& next, MusicMediaProof& proof) noexcept;
     VnResult Take(const MusicMediaProof& proof, StreamManager::PreparedStream& out) noexcept;
     void Cancel() noexcept;
     void Retire() noexcept;
