@@ -205,6 +205,27 @@ TEST(MusicBufferBoundaryHost, MissedEmbeddedClipFailsWithoutPlayingOnlyTheSuffix
     CheckLateFixed(Layout::Track);
 }
 
+TEST(MusicBufferBoundaryHost, MissedStreamingClipCannotSuppressThePriorAttackInTheSameQuantum) {
+    Boundary scene;
+    ASSERT_NO_FATAL_FAILURE(scene.Start(Layout::Adjacent, false));
+    ASSERT_NO_FATAL_FAILURE(scene.WaitForPayload());
+    const auto marker = scene.seam - 125;
+    ASSERT_EQ(marker / block, scene.seam / block);
+    ASSERT_LT(scene.pcm.size(), marker);
+    ASSERT_NO_FATAL_FAILURE(scene.Until(scene.seam + 4 * block));
+    scene.ExpectFailure(false, scene.seam);
+    scene.target->hold.store(false);
+    ASSERT_NO_FATAL_FAILURE(scene.Render(36, true));
+    scene.NoTarget();
+    EXPECT_TRUE(std::all_of(scene.pcm.begin() + scene.seam, scene.pcm.end(), [](float v) { return v == 0; }));
+    scene.CheckEnd(VN_ACTION_OUTCOME_FAILED);
+    ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(marker));
+    for (Frame i = marker; i < scene.seam; ++i) {
+        ASSERT_NEAR(companion, scene.pcm[i], .00001f) << i;
+        ASSERT_EQ(0.f, scene.right[i]) << i;
+    }
+}
+
 TEST(MusicBufferBoundaryHost, LateLiveTargetCannotArtificiallyExtendAFiniteSource) {
     Boundary scene;
     ASSERT_NO_FATAL_FAILURE(scene.Start(Layout::Live, false));
