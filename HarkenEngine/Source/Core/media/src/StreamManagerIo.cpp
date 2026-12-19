@@ -209,6 +209,32 @@ void StreamManager::SteadyIoMain() {
     }
 }
 
+// A preparation owns its I/O until completion. Only a valid window may
+// supply other rings; failed or cancelled owners leave those reads queued.
+void StreamManager::SharePreparedChunk(const StreamSlot& owner, const ChunkJob& job) {
+    if (job.file->activeStreams.load(std::memory_order_relaxed) < 2) return;
+    for (auto& peer : m_slots) {
+        if (peer.ioLane >= 0 || peer.preparingChunk != job.chunkIndex || peer.fileIndex != owner.fileIndex ||
+            peer.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active ||
+            peer.ring.startPromoted.load(std::memory_order_acquire)) continue;
+        const auto written = peer.ring.writeIndex.load(std::memory_order_relaxed);
+        if (peer.passGoal <= written) continue;
+        auto cursor = BeginSlotService(peer);
+        cursor.maxServeFrames = static_cast<std::uint32_t>(std::min<std::uint64_t>(
+            cursor.maxServeFrames, peer.passGoal - written));
+        // Keep the recipient's seek position, loop count, packet history and
+        // write limit. No pointer to the owner's window survives AdvanceSlot.
+        cursor.staging = &owner;
+        peer.preparingChunk = kNoChunk;
+        peer.stagedChunk = kNoChunk;
+#if HARKEN_ENGINE_DEV
+        CompleteReadObservation(peer, job, {}, true, false);
+#endif
+        ChunkJob next;
+        (void)AdvanceSlot(cursor, &next);
+    }
+}
+
 void StreamManager::SettleIo() {
     for (auto& pointer : m_ioLanes) {
         auto& lane = *pointer;
@@ -223,7 +249,10 @@ void StreamManager::SettleIo() {
                 if (lane.exception) {
                     ++slot.exceptionSerial;
                     slot.passGoal = 0;
-                } else CompleteChunk(slot, lane.chunk, lane.valid);
+                } else {
+                    CompleteChunk(slot, lane.chunk, lane.valid);
+                    if (lane.valid && !lane.chunk.directMono) SharePreparedChunk(slot, lane.chunk);
+                }
             }
             slot.ioLane = -1;
             lane.slot = nullptr;
@@ -295,6 +324,7 @@ void StreamManager::ServeSlots() {
     for (auto& slot : m_slots) {
         if (slot.ioLane >= 0 || slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active) continue;
         const auto generation = slot.ring.generation.load(std::memory_order_relaxed);
+        slot.preparingChunk = kNoChunk;
         auto cursor = BeginSlotService(slot);
         const auto written = slot.ring.writeIndex.load(std::memory_order_relaxed);
         // Complete an outstanding pass first. A packet-limited pass already
@@ -340,8 +370,11 @@ void StreamManager::ServeSlots() {
         // finite cursor so newly verified staging is published in this pass;
         // misses and exhausted byte budget retain the normal dispatch path.
         while (cursor.maxServeFrames != 0 && AdvanceSlot(cursor, &job)) {
-            if (!slot.ring.startPromoted.load(std::memory_order_acquire) ||
-                job.chunkBytes > ReadWindow::kCapacityBytes || job.chunkBytes > cachedBytesRemaining ||
+            if (!slot.ring.startPromoted.load(std::memory_order_acquire)) {
+                slot.preparingChunk = job.chunkIndex;
+                break;
+            }
+            if (job.chunkBytes > ReadWindow::kCapacityBytes || job.chunkBytes > cachedBytesRemaining ||
                 std::chrono::steady_clock::now() >= cacheDeadline ||
                 slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active ||
                 slot.ring.generation.load(std::memory_order_relaxed) != generation ||
@@ -407,6 +440,22 @@ void StreamManager::DispatchIo() {
         if (slot.ring.startPromoted.load(std::memory_order_acquire)) {
             m_refillCandidates.push_back({&slot, time});
         } else {
+            // Slots pin their file generation. Keep one lane per requested
+            // chunk, including reads already in flight, before truncating
+            // the candidate list. An unrelated source can then use the other lane.
+            const auto same = [&](const StreamSlot* other) {
+                return other && other->fileIndex == slot.fileIndex && other->preparingChunk == slot.preparingChunk;
+            };
+            bool inFlight = false;
+            for (int i = FirstPreparationLane(); i < FirstSteadyLane(); ++i)
+                if (same(m_ioLanes[i]->slot)) inFlight = true;
+            if (inFlight) continue;
+            const auto prior = std::find_if(preparations.begin(), preparations.end(),
+                [&](const auto& item) { return same(item.slot); });
+            if (prior != preparations.end()) {
+                if (prior->remainingSeconds <= time) continue;
+                *prior = {};
+            }
             // Keep the shortest buffers first and retain cursor order for ties.
             RefillCandidate candidate{&slot, time};
             for (auto& prior : preparations) {

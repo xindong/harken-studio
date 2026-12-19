@@ -438,6 +438,8 @@ private:
         bool loopInfinite = false;
         std::uint32_t loopPassesRemaining = 1;
         std::uint32_t stagedChunk = kNoChunk;
+        // The manager may issue one preparation read for multiple independent rings.
+        std::uint32_t preparingChunk = kNoChunk;
         bool feedStopped = false;        // end reached or integrity abort
     };
 
@@ -467,6 +469,7 @@ private:
     // Source validation and I/O are split into bounded execution steps.
     // Manager methods hold m_mutex; executors touch private job data only.
     void SettleIo();
+    void SharePreparedChunk(const StreamSlot& owner, const ChunkJob& job);
 #if HARKEN_ENGINE_DEV
     void CompleteReadObservation(StreamSlot& slot, const ChunkJob& job,
         const VnMonitorStreamFactV1& facts, bool valid, bool exception) noexcept;
@@ -554,7 +557,8 @@ private:
         StreamSlot* slot = nullptr;
         std::uint32_t maxServeFrames = 0;
         std::uint32_t framesServed = 0;
-        bool scalarOnly = false;
+        // A borrowed window is valid only during this service pass under m_mutex.
+        const StreamSlot* staging = nullptr;
     };
     ServiceCursor BeginSlotService(StreamSlot& slot) const;
     static void ResetPacketCursor(StreamSlot&, const StreamFile&);

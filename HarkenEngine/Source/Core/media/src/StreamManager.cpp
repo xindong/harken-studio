@@ -626,6 +626,7 @@ std::uint64_t StreamManager::InitializeSlot(
     s.loopPassesRemaining = loopCount;
     assert((loopCount == 1) || loopStartFrame < loopEndFrame);
     s.stagedChunk = kNoChunk;
+    s.preparingChunk = kNoChunk;
     s.feedStopped = false;
     s.ring.ResetForUse(file.packRange->channelCount);
     SetPcmRefillInterval(s, file);
@@ -1479,7 +1480,7 @@ bool StreamManager::ValidateChunk(const ChunkJob& job,
 StreamManager::ServiceCursor StreamManager::BeginSlotService(StreamSlot& slot) const {
     const auto limit = m_maxServeFramesForTest.load(std::memory_order_relaxed);
     const auto available = slot.ring.WriteAvailable();
-    return {&slot, limit == 0 ? available : std::min(available, limit), 0, false};
+    return {&slot, limit == 0 ? available : std::min(available, limit), 0, &slot};
 }
 
 void StreamManager::RecordRingHighWater(const StreamRing& ring) noexcept {
@@ -1566,12 +1567,12 @@ bool StreamManager::AdvancePacketSlot(ServiceCursor& cursor, ChunkJob* job) {
         const auto index = static_cast<std::uint32_t>(point - media.seek.begin() - 1);
         const auto begin = index ? media.seek[index].PacketOffset() : 0;
         const auto end = point == media.seek.end() ? media.packetBytes : point->PacketOffset();
-        if (slot.stagedChunk != index) {
+        if (cursor.staging->stagedChunk != index) {
             *job = {&file, index, media.seekGranularity, media.channels, end - begin};
             return true;
         }
         const auto offset = slot.packetOffset - begin;
-        const auto* data = slot.window.Selected();
+        const auto* data = cursor.staging->window.Selected();
         const auto available = end - slot.packetOffset;
         if (available < 4) return fail();
         const auto bytes = LoadLE32(data + offset);
@@ -1647,7 +1648,7 @@ bool StreamManager::AdvanceSlot(ServiceCursor& cursor, ChunkJob* job) {
         if (cursor.framesServed >= cursor.maxServeFrames) return false;
         const auto chunkIndex = static_cast<std::uint32_t>(slot.nextFrame / chunkFrames);
         const auto frameInChunk = static_cast<std::uint32_t>(slot.nextFrame % chunkFrames);
-        if (slot.stagedChunk != chunkIndex) {
+        if (cursor.staging->stagedChunk != chunkIndex) {
             // Stage and verify the whole chunk before any of it becomes
             // eligible for the ring: frames the audio thread can see have
             // always passed their checksum and finite-sample validation.
@@ -1686,7 +1687,7 @@ bool StreamManager::AdvanceSlot(ServiceCursor& cursor, ChunkJob* job) {
             std::min({serveBudget, remainInChunk, remainToLimit});
         for (std::uint32_t ch = 0; ch < channels; ++ch) {
             std::memcpy(dst[ch],
-                        slot.window.Plane(ch) + frameInChunk,
+                        cursor.staging->window.Plane(ch) + frameInChunk,
                         static_cast<std::size_t>(n) * sizeof(float));
         }
         ring.PublishWrite(n);
