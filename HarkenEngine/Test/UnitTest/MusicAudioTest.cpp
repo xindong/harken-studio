@@ -242,5 +242,75 @@ TEST(MusicAudio, FailedPublicationDoesNotReplaceOrPinOtherBindings) {
     EXPECT_EQ(never, b.Receipt().targetStarted);
 }
 
+TEST(MusicAudio, PreparedBatchAtomicallyReplacesRegionAndStopsOldTree) {
+    MusicAudioOperation old, next, region, newRegion;
+    MusicAudioQueue queue;
+    MusicAudioBinding a{source, MusicVoiceRole::Target};
+    MusicAudioBinding b{target, MusicVoiceRole::Target, 12};
+    MusicGainSegment gain{1, 30, 0.5f, 0.5f};
+    MusicAudioBinding c{source, MusicVoiceRole::Gain, 1, 32, {&gain, 1}};
+    MusicAudioBinding d{target, MusicVoiceRole::Gain, 1, 32, {&gain, 1}};
+    ASSERT_EQ(VN_OK, old.Prepare({Key(1), never, 0, 14, never, {&a, 1}}));
+    ASSERT_EQ(VN_OK, next.Prepare({Key(2), never, 12, 14, never, {&b, 1}}));
+    ASSERT_EQ(VN_OK, region.Prepare({Key(3), never, never, never, never, {&c, 1}}));
+    ASSERT_EQ(VN_OK, newRegion.Prepare({Key(4), never, never, never, never, {&d, 1}}));
+    MusicAudioOperation* initial[]{&old, &region};
+    ASSERT_EQ(VN_OK, queue.Publish(initial));
+    MusicAudioOperation* add[]{&next, &newRegion};
+    MusicAudioOperation* remove[]{&region};
+    const MusicAudioStop stop[]{ {&old, Key(1), 12} };
+    {
+        MusicAudioPublication dropped;
+        ASSERT_EQ(VN_OK, queue.PreparePublish(add, dropped, stop, remove));
+        EXPECT_TRUE(queue.IsCurrent(dropped));
+        EXPECT_EQ(VN_IN_USE, queue.Retire(old));
+        EXPECT_FALSE(next.Reusable());
+    }
+    EXPECT_TRUE(next.Reusable());
+    queue.BeginQuantum(0, 8);
+    MusicAudioPublication batch;
+    ASSERT_EQ(VN_OK, queue.PreparePublish(add, batch, stop, remove));
+    allocation_probe::count = 0;
+    allocation_probe::enabled = true;
+    queue.Commit(std::move(batch));
+    allocation_probe::enabled = false;
+    EXPECT_EQ(0u, allocation_probe::count);
+    EXPECT_FALSE(queue.IsCurrent(batch));
+    EXPECT_FALSE(queue.View(target).Valid());
+    EXPECT_FLOAT_EQ(0.5f, queue.View(source).Gain(5));
+    EXPECT_FALSE(region.Reusable());
+    queue.EndQuantum();
+    queue.Collect();
+    EXPECT_TRUE(region.Reusable());
+    queue.BeginQuantum(8, 8);
+    Frame first = 8, end = 16;
+    bool terminal{};
+    queue.View(source).Window(first, end, terminal);
+    EXPECT_EQ(12u, end);
+    EXPECT_TRUE(terminal);
+    EXPECT_FLOAT_EQ(0.5f, queue.View(target).Gain(12));
+    queue.EndQuantum();
+    EXPECT_EQ(12u, old.Receipt().stopped);
+    EXPECT_EQ(never, old.Receipt().synced);
+    EXPECT_EQ(12u, next.Receipt().targetStarted);
+    EXPECT_EQ(14u, next.Receipt().synced);
+}
+
+TEST(MusicAudio, CrossingBezierHandlesInSameSegmentAreValid) {
+    MusicGainPoint points[]{{0, 0, 0, 0, 0.9, 0.1}, {1, 1, 0.1, 0.9, 1, 1}};
+    MusicGainSegment gain{0, 10, 0, 1, 0, 1, points};
+    MusicAudioBinding a{source, MusicVoiceRole::Gain, 0, never, {&gain, 1}};
+    MusicAudioOperation op;
+    MusicAudioQueue queue;
+    ASSERT_EQ(VN_OK, op.Prepare({Key(1), never, never, never, never, {&a, 1}}));
+    ASSERT_EQ(VN_OK, queue.Publish(op));
+    queue.BeginQuantum(0, 16);
+    EXPECT_NEAR(0.5f, queue.View(source).Gain(5), 1e-6f);
+    queue.EndQuantum();
+    ASSERT_EQ(VN_OK, queue.Retire(op));
+    points[0].outX = 1.1;
+    EXPECT_EQ(VN_INVALID_ARG, op.Prepare({Key(2), never, never, never, never, {&a, 1}}));
+}
+
 } // namespace
 } // namespace harken::music

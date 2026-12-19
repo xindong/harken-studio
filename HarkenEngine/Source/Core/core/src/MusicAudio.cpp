@@ -41,7 +41,7 @@ bool ValidCurve(const MusicGainSegment& g) noexcept {
         if (!Unit(p.x) || !std::isfinite(p.gain) || !std::isfinite(p.inGain) ||
             !std::isfinite(p.outGain)) return false;
         if (previous && !(previous->x < p.x && previous->x <= previous->outX &&
-                          previous->outX <= p.inX && p.inX <= p.x)) return false;
+                          previous->outX <= p.x && previous->x <= p.inX && p.inX <= p.x)) return false;
         previous = &p;
     }
     return true;
@@ -76,6 +76,7 @@ float Level(const MusicGainSegment& g, Frame logical) noexcept {
 // Scratch for the one mixer owner. Storage is prepared on the control side.
 struct Quantum {
     MusicAudioOperation* op{};
+    Frame stopAt{none};
     Frame first{}, last{}, offset{};
     Frame end{none}, undo{none}, target{none}, source{none}, sync{none};
     Frame stopped{none}, cancelled{none}, fault{none};
@@ -199,6 +200,7 @@ struct MusicVoicePart {
 struct MusicAudioQueue::Snapshot {
     std::vector<Quantum> quanta;
     std::vector<MusicVoicePart> parts;
+    std::vector<MusicAudioOperation*> removed;
     std::unique_ptr<Snapshot> retired;
 };
 
@@ -206,6 +208,7 @@ MusicAudioQueue::MusicAudioQueue() noexcept = default;
 
 MusicAudioQueue::~MusicAudioQueue() {
     assert(!reading_.load());
+    if (ticket_) Cancel(*ticket_);
     Collect();
 }
 
@@ -226,29 +229,78 @@ VnResult MusicAudioQueue::Publish(MusicAudioOperation& op) noexcept {
 }
 
 VnResult MusicAudioQueue::Publish(std::span<MusicAudioOperation* const> operations) noexcept {
-    return operations.empty() ? VN_INVALID_ARG : Replace(operations, nullptr);
+    MusicAudioPublication ticket;
+    const auto result = PreparePublish(operations, ticket);
+    if (result == VN_OK) Commit(std::move(ticket));
+    return result;
 }
 
 VnResult MusicAudioQueue::Retire(MusicAudioOperation& op) noexcept {
-    if (!op.published_) return VN_STALE_HANDLE;
-    return Replace({}, &op);
+    MusicAudioOperation* remove[]{ &op };
+    MusicAudioPublication ticket;
+    const auto result = PreparePublish({}, ticket, {}, remove);
+    if (result == VN_OK) Commit(std::move(ticket));
+    return result;
 }
 
-VnResult MusicAudioQueue::Replace(std::span<MusicAudioOperation* const> add,
-                                  MusicAudioOperation* remove) noexcept {
+MusicAudioPublication::~MusicAudioPublication() {
+    if (owner_) owner_->Cancel(*this);
+}
+
+bool MusicAudioQueue::IsCurrent(const MusicAudioPublication& ticket) const noexcept {
+    return ticket_ == &ticket && ticket.owner_ == this;
+}
+
+void MusicAudioQueue::Cancel(MusicAudioPublication& ticket) noexcept {
+    if (!IsCurrent(ticket)) return;
+    for (const auto& q : pending_->quanta) --q.op->pins_;
+    pending_.reset();
+    ticket.owner_ = nullptr;
+    ticket_ = nullptr;
+}
+
+void MusicAudioQueue::Commit(MusicAudioPublication&& ticket) noexcept {
+    assert(IsCurrent(ticket));
+    if (!IsCurrent(ticket)) return;
+    for (auto* op : pending_->removed) op->published_ = op->prepared_ = false;
+    pending_->removed.clear();
+    for (const auto& q : pending_->quanta) q.op->published_ = true;
+    published_.store(pending_.get());
+    if (owned_) {
+        owned_->retired = std::move(retired_);
+        retired_ = std::move(owned_);
+    }
+    owned_ = std::move(pending_);
+    ticket.owner_ = nullptr;
+    ticket_ = nullptr;
+    Collect();
+}
+
+VnResult MusicAudioQueue::PreparePublish(std::span<MusicAudioOperation* const> add,
+    MusicAudioPublication& ticket, std::span<const MusicAudioStop> stops,
+    std::span<MusicAudioOperation* const> remove) noexcept {
+    if (ticket_ || ticket.owner_) return VN_IN_USE;
+    if (add.empty() && stops.empty() && remove.empty()) return VN_INVALID_ARG;
     Collect();
     try {
         detail::LogicAllocCheckpoint(detail::LogicAllocSite::EngineStorage);
         auto next = std::make_unique<Snapshot>();
         next->quanta.reserve((owned_ ? owned_->quanta.size() : 0) + add.size());
-        bool found = !remove;
         if (owned_) {
             for (const auto& q : owned_->quanta) {
-                if (q.op == remove) found = true;
-                else next->quanta.push_back({q.op});
+                if (std::find(remove.begin(), remove.end(), q.op) != remove.end())
+                    next->removed.push_back(q.op);
+                else next->quanta.push_back({q.op, q.stopAt});
             }
         }
-        if (!found) return VN_STALE_HANDLE;
+        if (next->removed.size() != remove.size()) return VN_STALE_HANDLE;
+        for (const auto& stop : stops) {
+            if (!stop.op || stop.mixFrame == none) return VN_INVALID_ARG;
+            const auto hit = std::find_if(next->quanta.begin(), next->quanta.end(),
+                [&](const auto& q) { return q.op == stop.op; });
+            if (hit == next->quanta.end() || hit->op->desc_.key != stop.key) return VN_STALE_HANDLE;
+            hit->stopAt = std::min(hit->stopAt, stop.mixFrame);
+        }
         for (auto* op : add) {
             if (!op || !op->prepared_ || op->published_) return VN_INVALID_ARG;
             for (const auto& q : next->quanta)
@@ -271,18 +323,10 @@ VnResult MusicAudioQueue::Replace(std::span<MusicAudioOperation* const> add,
                 previous.q->op->desc_.transport != current.q->op->desc_.transport)
                 return VN_INVALID_ARG;
         }
-        for (auto& q : next->quanta) {
-            ++q.op->pins_;
-            q.op->published_ = true;
-        }
-        if (remove) remove->prepared_ = remove->published_ = false;
-        published_.store(next.get());
-        if (owned_) {
-            owned_->retired = std::move(retired_);
-            retired_ = std::move(owned_);
-        }
-        owned_ = std::move(next);
-        Collect();
+        for (const auto& q : next->quanta) ++q.op->pins_;
+        pending_ = std::move(next);
+        ticket.owner_ = this;
+        ticket_ = &ticket;
         return VN_OK;
     } catch (const std::bad_alloc&) {
         detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::EngineStorage);
@@ -309,7 +353,7 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready read
             q.last = t->activeEnd_;
         }
         const auto hard = Add(d.hardEndFrame, q.offset);
-        q.end = std::min(op.stopped_.load(), op.stop_.load());
+        q.end = std::min({op.stopped_.load(), op.stop_.load(), q.stopAt});
         if (q.first < q.last && hard < q.last) q.end = std::min(q.end, hard);
         q.stopped = q.end < last ? std::max(q.end, first) : none;
         q.target = Add(d.targetFrame, q.offset);

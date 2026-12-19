@@ -125,6 +125,24 @@ struct MusicVoiceView {
     void Observe(std::uint64_t firstFrame, std::uint64_t firstNonzero, bool failed) const noexcept;
 };
 
+struct MusicAudioStop {
+    MusicAudioOperation* op{};
+    MusicPlaybackKey key{};
+    std::uint64_t mixFrame{};
+};
+
+class MusicAudioQueue;
+class MusicAudioPublication {
+public:
+    MusicAudioPublication() noexcept = default;
+    ~MusicAudioPublication();
+    MusicAudioPublication(const MusicAudioPublication&) = delete;
+    MusicAudioPublication& operator=(const MusicAudioPublication&) = delete;
+private:
+    friend class MusicAudioQueue;
+    MusicAudioQueue* owner_{};
+};
+
 class MusicAudioQueue {
 public:
     MusicAudioQueue() noexcept;
@@ -134,6 +152,15 @@ public:
     // Serialized control side. A publication swaps a whole immutable view.
     VnResult Publish(MusicAudioOperation& operation) noexcept;
     VnResult Publish(std::span<MusicAudioOperation* const> operations) noexcept;
+    // One exclusive control reservation. Stops and removals share the same
+    // audio linearization point as the incoming bindings.
+    VnResult PreparePublish(std::span<MusicAudioOperation* const> operations,
+                            MusicAudioPublication& ticket,
+                            std::span<const MusicAudioStop> stops = {},
+                            std::span<MusicAudioOperation* const> remove = {}) noexcept;
+    bool IsCurrent(const MusicAudioPublication& ticket) const noexcept;
+    void Commit(MusicAudioPublication&& ticket) noexcept;
+    void Cancel(MusicAudioPublication& ticket) noexcept;
     VnResult Retire(MusicAudioOperation& operation) noexcept;
     void Collect() noexcept;
 
@@ -146,8 +173,8 @@ public:
 
 private:
     struct Snapshot;
-    VnResult Replace(std::span<MusicAudioOperation* const> add, MusicAudioOperation* remove) noexcept;
-    std::unique_ptr<Snapshot> owned_, retired_;
+    std::unique_ptr<Snapshot> owned_, retired_, pending_;
+    MusicAudioPublication* ticket_{};
     std::atomic<Snapshot*> published_{nullptr};
     std::atomic<bool> reading_{false};
     Snapshot* current_{};
