@@ -58,6 +58,7 @@ public:
     const StreamManager::StreamFacts& Facts() const noexcept { return facts_; }
     const MusicMediaRequest& Request() const noexcept { return request_; }
     const std::shared_ptr<const PackMediaRange>& Lease() const noexcept { return lease_; }
+    bool MatchesRange(const std::shared_ptr<const PackMediaRange>& range) const noexcept;
 private:
     friend class MusicInstallScope;
     void Drop() noexcept;

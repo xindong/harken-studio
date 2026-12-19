@@ -1,5 +1,6 @@
 #include "harken/media/MusicMedia.h"
 #include "harken/media/DeferredStreamBatch.h"
+#include "harken/media/ExternalMediaRoot.h"
 #include "harken/core/EngineConfig.h"
 #include "harken/media/PackFormat.h"
 #include "harken/media/PackFormatV2.h"
@@ -154,6 +155,69 @@ TEST(MusicMedia, OptionalLookaheadShrinksAtTheTrueSourceRateWithoutTruncatingThe
     EXPECT_EQ(301u, request.requiredThroughExclusive);
 }
 
+TEST(MusicMedia, ExternalLocatorInheritsThePlannersOpenedGenerationWithoutReopeningIt) {
+    const auto file = std::make_shared<Bytes>();
+    const auto pcm = Pcm(file);
+    ASSERT_TRUE(pcm);
+    std::atomic<unsigned> opens{0};
+    auto root = ExternalMediaRoot::FromResolver(
+        [&](VnObjectId, const char*, std::shared_ptr<const StreamByteSource>* out) -> VnResult {
+            if (out) {
+                ++opens;
+                *out = file;
+            }
+            return VN_OK;
+        });
+    auto request = Request(*pcm);
+    std::shared_ptr<const PackMediaRange> locator, other, pinned;
+    ASSERT_EQ(VN_OK, root->Locate(request.sound, "", locator));
+    ASSERT_EQ(VN_OK, root->Locate({13, 44}, "", other));
+    ASSERT_NE(nullptr, locator);
+    EXPECT_EQ(0u, locator->frameCount);
+    EXPECT_EQ(0u, locator->contentRevision);
+    StreamManager streams(Config());
+    StreamManager::StreamFacts facts{};
+    std::shared_ptr<StreamManager::SourceOpen> job;
+    VnResult status = VN_BACKPRESSURE;
+    ASSERT_TRUE(Until([&] {
+        status = streams.ResolvePackSource(locator, &facts, &pinned, &job);
+        return status != VN_BACKPRESSURE;
+    }));
+    ASSERT_EQ(VN_OK, status);
+    job.reset();
+    ASSERT_NE(nullptr, pinned);
+    ASSERT_EQ(pcm->contentRevision, facts.contentRevision);
+    ASSERT_NE(0u, facts.sourceGeneration);
+    request.sourceGeneration = facts.sourceGeneration;
+
+    MusicMediaReservation selected;
+    MusicMediaProof proof;
+    status = selected.Prepare(streams, request, locator, proof);
+    ASSERT_TRUE(status == VN_OK || status == VN_BACKPRESSURE) << status;
+    ASSERT_EQ(VN_OK, Await(selected, proof));
+    EXPECT_EQ(facts.fileIndex, proof.fileIndex);
+    EXPECT_EQ(facts.sourceGeneration, proof.sourceGeneration);
+    EXPECT_EQ(pinned, selected.Lease());
+    EXPECT_TRUE(selected.MatchesRange(locator));
+    EXPECT_FALSE(selected.MatchesRange(other));
+    EXPECT_FALSE(selected.MatchesRange(pinned));
+    pinned.reset();
+    EXPECT_EQ(1u, opens.load());
+    EXPECT_EQ(0u, file->ownerReads.load());
+
+    auto stale = request;
+    ++stale.contentRevision;
+    MusicMediaReservation wrongRevision, wrongGeneration;
+    EXPECT_EQ(VN_PACK_STALE_REVISION, wrongRevision.Prepare(streams, stale, locator, proof));
+    stale = request;
+    ++stale.sourceGeneration;
+    EXPECT_EQ(VN_STALE_HANDLE, wrongGeneration.Prepare(streams, stale, locator, proof));
+    EXPECT_EQ(1u, opens.load());
+    selected.Cancel();
+    EXPECT_FALSE(selected.MatchesRange(locator));
+    EXPECT_TRUE(Reclaimed(streams));
+}
+
 TEST(MusicMedia, PrivateLoanIsTakenOnceAtExactGenerationLoopAndPhase) {
     StreamManager streams(Config());
     const auto file = std::make_shared<Bytes>();
@@ -166,6 +230,7 @@ TEST(MusicMedia, PrivateLoanIsTakenOnceAtExactGenerationLoopAndPhase) {
     const auto result = loan.Prepare(streams, r, range, proof);
     ASSERT_TRUE(result == VN_BACKPRESSURE || result == VN_OK);
     ASSERT_EQ(VN_OK, Await(loan, proof));
+    EXPECT_TRUE(loan.MatchesRange(range));
     EXPECT_EQ(0u, file->ownerReads.load());
     EXPECT_NE(0u, proof.sourceGeneration);
     EXPECT_EQ(proof.sourceGeneration, loan.Request().sourceGeneration);

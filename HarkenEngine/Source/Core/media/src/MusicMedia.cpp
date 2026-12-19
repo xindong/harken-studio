@@ -169,16 +169,25 @@ void MusicMediaReservation::Retire() noexcept {
     requiredFrames_ = 0;
 }
 
+bool MusicMediaReservation::MatchesRange(const std::shared_ptr<const PackMediaRange>& range) const noexcept {
+    return range && range == range_ && lease_ && request_.sourceGeneration &&
+        facts_.sourceGeneration == request_.sourceGeneration &&
+        facts_.contentRevision == request_.contentRevision && lease_->contentRevision == facts_.contentRevision;
+}
+
 VnResult MusicMediaReservation::Prepare(StreamManager& streams, const MusicMediaRequest& request,
     const std::shared_ptr<const PackMediaRange>& range, MusicMediaProof& proof) noexcept {
     if (proof_.state != MusicMediaState::Empty) return VN_IN_USE;
     request_ = request;
     proof_ = Initial(request);
-    if (!range || range->contentRevision != request.contentRevision ||
-        request.firstFrame >= request.requiredThroughExclusive) {
+    // An external locator identifies a resource, not its opened metadata.
+    // Poll checks the requested revision and generation against the actual
+    // reader, including when the planner has already pinned its lease.
+    const bool stale = range && (!range->external || range->contentRevision) &&
+        range->contentRevision != request.contentRevision;
+    if (!range || stale || request.firstFrame >= request.requiredThroughExclusive) {
         proof_.state = MusicMediaState::Fault;
-        proof_.result = !range || range->contentRevision == request.contentRevision
-            ? VN_INVALID_ARG : VN_PACK_STALE_REVISION;
+        proof_.result = stale ? VN_PACK_STALE_REVISION : VN_INVALID_ARG;
         proof = proof_;
         return proof.result;
     }
