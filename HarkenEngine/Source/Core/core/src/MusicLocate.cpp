@@ -1,4 +1,5 @@
 #include "MusicPlanInternal.h"
+#include "harken/core/detail/MusicBlend.h"
 
 #include <numeric>
 #include <unordered_set>
@@ -157,7 +158,7 @@ VnResult Initialize(const ReadContext& read, const Identity& id, const Selection
     if (config->mode == Mode::Match || config->mode == Mode::Blend) {
         const auto rc = ReadGrid(read, d.node, work.members);
         if (rc != VN_OK) return rc;
-        if (config->mode == Mode::Blend && (config->blendPlay == BlendPlay::Simultaneous || d.role == Role::Stem)) {
+        if (StartsAllBlendChildren(*config, d.role)) {
             for (const auto& child : view.Children(node)) {
                 if (std::none_of(work.members.begin(), work.members.end(), [&](const auto& member) {
                     return member.childStableOrdinal == child.ordinal;
@@ -303,7 +304,7 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
     while (w.position < w.members.size()) {
         const auto& weight = w.members[w.position++];
         const bool blend = config.mode == Mode::Blend;
-        if (blend && d.role != Role::Stem && config.blendPlay == BlendPlay::ByRegion && weight.weight <= 0)
+        if (blend && !StartsAllBlendChildren(config, d.role) && weight.weight <= 0)
             continue;
         const auto* row = Row(d, weight.stableRowOrdinal);
         if (!row && !blend) return VN_BAD_PACK;

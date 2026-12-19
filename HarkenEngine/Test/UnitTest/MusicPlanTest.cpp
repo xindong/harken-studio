@@ -1444,4 +1444,48 @@ TEST(MusicPlan, Case5ThirdPickupAlreadyStartedStopsOnItsBodyWhilePreviousTailFin
     for (const auto& leaf : p.leaves) EXPECT_NE(2u, leaf.need.leaf.sound.low);
 }
 
+struct Shape {
+    std::vector<harken::CurvePoint> points;
+    std::vector<harken::CurveHandlePair> handles;
+    std::vector<GainCurve> curves;
+    Shape() {
+        for (unsigned k = 0; k <= 16; ++k) {
+            const float x = static_cast<float>(k) / 16;
+            points.push_back({x, 1.0f - x * x});
+            if (k) {
+                const auto& prev = points[k - 1];
+                handles.push_back({prev.x, prev.y, x, points.back().y});
+            }
+        }
+        curves.push_back({77, {0, 17}, {0, 16}});
+    }
+    void Attach(Score& s) {
+        s.view.curves = curves;
+        s.view.points = points;
+        s.view.handles = handles;
+    }
+};
+
+TEST(MusicPlan, LongCurveUsesTheSameKnotsForBlendAndTransition) {
+    Score s;
+    const auto root = s.Group(Mode::Blend, {s.Sound(10)});
+    s.regions[0].leftCurve = 0;
+    s.values[0] = .5f;
+    auto read = s.Read();
+    Shape shape;
+    shape.Attach(s);
+    GainWindow fade;
+    fade.first = 0;
+    fade.last = At(1);
+    fade.kind = GainKind::FadeOut;
+    fade.to = 0;
+    fade.program = &s.view;
+    fade.curve = 0;
+    EXPECT_NEAR(.75f, EvaluateGain(fade, At(.5)), .00001f);
+    TreePlan plan;
+    ASSERT_EQ(VN_OK, LocateAt(read, s.Start(root), {}, plan));
+    ASSERT_EQ(1u, plan.leaves.size());
+    EXPECT_NEAR(.75f, EvaluateGain(plan.leaves.front(), At(.5)), .00001f);
+}
+
 } // namespace

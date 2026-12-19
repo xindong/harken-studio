@@ -2,6 +2,7 @@
 
 #include "harken/core/CurrentSelection.h"
 #include "harken/core/MediaContentRevision.h"
+#include "harken/core/detail/MusicGain.h"
 
 #include <algorithm>
 #include <cmath>
@@ -47,23 +48,6 @@ U64 DrawSeed(const Identity& id, const SelectionState& state, RowsView<MusicPath
         object(edge.clipId);
     }
     return hash.Finish();
-}
-
-bool AddCurve(const MusicProgramView& view, U32 index, std::vector<CurveV1>& curves) {
-    if (index == absent) return true;
-    if (index >= view.curves.size()) return false;
-    const auto where = std::lower_bound(curves.begin(), curves.end(), index,
-        [](const CurveV1& curve, U32 id) { return curve.curveLocalId < id; });
-    if (where != curves.end() && where->curveLocalId == index) return true;
-    const auto& ref = view.curves[index];
-    CurveV1 curve{index};
-    if (ref.points.count == 0 || ref.handles.count != ref.points.count - 1 ||
-        !ref.points.Fits(view.points.size()) || !ref.handles.Fits(view.handles.size()) ||
-        !curve.curve.SetPoints(view.points.data() + ref.points.first,
-            ref.handles.count ? view.handles.data() + ref.handles.first : nullptr, ref.points.count))
-        return false;
-    curves.insert(where, curve);
-    return true;
 }
 
 } // namespace
@@ -118,23 +102,18 @@ VnResult ReadGrid(const ReadContext& read, const ResolvedNode& node, std::vector
     if (config.mode != Mode::Blend || count > view.blendCells.size()) return VN_INVALID_ARG;
     std::vector<ContinuousGridCellV1> cells;
     std::vector<ContinuousGridRowViewV1> continuous;
-    std::vector<CurveV1> curves;
     cells.reserve(count);
     for (const auto& row : rows) {
         if (row.conditions.count != config.axes.count || !row.conditions.Fits(view.blendCells.size()))
             return VN_INVALID_ARG;
         auto begin = cells.size();
         for (const auto& cell : view.blendCells.subspan(row.conditions.first, row.conditions.count)) {
-            if (!AddCurve(view, cell.leftCurve, curves) || !AddCurve(view, cell.rightCurve, curves))
-                return VN_INVALID_ARG;
             cells.push_back({cell.kind, cell.lower, cell.upper, cell.lowerInclusive != 0,
                              cell.upperInclusive != 0, 0, cell.leftCurve, cell.rightCurve});
         }
         continuous.push_back({row.stableRowOrdinal, row.authoredOrder, row.childOrdinal,
                               config.axes.count, count ? cells.data() + begin : nullptr});
     }
-    adapter.curves = curves.data();
-    adapter.curveCount = static_cast<U32>(curves.size());
     adapter.continuousNormalization = config.normalization;
     adapter.continuousAxisCount = config.axes.count;
     adapter.continuousAxes = axes.data();
@@ -142,8 +121,8 @@ VnResult ReadGrid(const ReadContext& read, const ResolvedNode& node, std::vector
     adapter.continuousRows = continuous.data();
     out.resize(rows.size());
     U32 written{};
-    if (EvaluateContinuousGrid(adapter, values.data(), config.axes.count, out.data(),
-                               config.rows.count, &written) != GridEvaluationStatus::Ok)
+    if (EvaluateMusicGrid(view, adapter, values.data(), config.axes.count, out.data(),
+                          config.rows.count, &written) != GridEvaluationStatus::Ok)
         return VN_INVALID_ARG;
     out.resize(written);
     return VN_OK;

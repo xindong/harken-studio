@@ -1,7 +1,7 @@
 #include "harken/core/MusicTime.h"
 #include "harken/core/ClockKernel.h"
 #include "harken/core/ResamplerAdvance.h"
-#include "harken/param/Curve.h"
+#include "harken/core/detail/MusicGain.h"
 
 #include <algorithm>
 #include <cmath>
@@ -167,16 +167,9 @@ float GainPhase(const GainWindow& gain, U64 frame) noexcept {
 float EvaluateGain(const GainWindow& gain, U64 frame) noexcept {
     if (gain.kind == GainKind::Constant) return gain.from;
     const auto x = GainPhase(gain, frame);
-    if (gain.program && gain.curve < gain.program->curves.size()) {
-        const auto& shape = gain.program->curves[gain.curve];
-        Curve curve{};
-        if (shape.points.count && shape.points.count <= kMaxCurvePoints &&
-            shape.handles.count == shape.points.count - 1 &&
-            shape.points.Fits(gain.program->points.size()) && shape.handles.Fits(gain.program->handles.size()) &&
-            curve.SetPoints(gain.program->points.data() + shape.points.first,
-                shape.handles.count ? gain.program->handles.data() + shape.handles.first : nullptr,
-                shape.points.count)) return curve.Eval(x);
-    }
+    float level;
+    if (gain.program && gain.curve != absent && EvaluateMusicCurve(*gain.program, gain.curve, x, level))
+        return level;
     return gain.from + x * (gain.to - gain.from);
 }
 
