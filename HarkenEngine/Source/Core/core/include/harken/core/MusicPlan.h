@@ -53,6 +53,9 @@ struct Need {
     U64 sourceGeneration = 0, decodeEpoch = 0, prerollStartFrame = 0;
     SourceRange range{};
     MixWindow required{};
+    // Only a held pickup explicitly restored after an outer withdrawal
+    // may rejoin at a later sample before its original downbeat.
+    InstanceId rejoinOwner = 0;
 };
 
 struct Change;
@@ -266,9 +269,13 @@ struct MediaDeadline {
     U64 firstRequired = forever, decisionBy = forever, sourceLimit = forever;
     bool canDefer = false;
     bool liveTarget = false;
-    // A new Blend row has no transition to move with DeferUntil. Reconcile
-    // the original write against the still-playing rows when it is ready.
+    // A new Blend row or a restored pickup follows the moving clock.
+    // Reconcile the original write when the decoder becomes ready.
     bool reapplyWrite = false;
+    // A withdrawn outer exit may restore a suppressed pickup. A new
+    // reading position can be calculated up to the original seam. The
+    // current proof and all fixed starts still keep their own deadlines.
+    U64 rejoinThrough = 0;
     InstanceId owner = 0;
 };
 VnResult CheckMediaDeadline(const TreePlan&, const Attempt&, MediaDeadline&, U64 leafId = 0) noexcept;

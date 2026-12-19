@@ -1063,4 +1063,49 @@ TEST(MusicStreamHost, TheReadyStreamUsesItsOriginalSlotWhileTheOtherWaitsForTheN
         CheckScheduledLiveReads(mask, true);
     }
 }
+
+TEST(MusicStreamHost, RestoredPickupStreamFollowsTheSameQueueClockAcrossDecoderLatency) {
+    for (const bool delay : {false, true}) {
+        SCOPED_TRACE(delay);
+        Host host;
+        auto& f = host.pack;
+        ScoreBuilder score(f);
+        const auto current = score.Part(.125f, 0, 2);
+        const auto next = score.Part(0, .25f, 2, true);
+        const auto queue = score.Group({current, next}, {}, {});
+        const auto cave = score.Part(.5f, 0, 8);
+        auto& incoming = f.additionalMedia.front();
+        incoming.stream = true;
+        std::fill_n(incoming.planar.begin() + incoming.planar.size() / 2, frame(.25), .0625f);
+        f.rootId = score.Group({queue, cave}, f.variableId, {{.exitAt = m::ExitAt::ExitPoint}}).stableId;
+        ASSERT_TRUE(f.Build());
+        PackBytes init{f.init}, content{f.content};
+        ASSERT_NO_FATAL_FAILURE(content.Locate(incoming.planar));
+        auto config = HostConfig();
+        config.prebufferMs = 1;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+        ASSERT_NO_FATAL_FAILURE(host.Render(24));
+        const auto start = host.Onset();
+        ASSERT_LT(start, host.pcm.size());
+        ASSERT_NO_FATAL_FAILURE(WriteAt(host, start + frame(.25), f.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(start + frame(1.75)));
+        content.hold.store(delay);
+        ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 0));
+        ASSERT_NO_FATAL_FAILURE(host.Render(8, true));
+        content.hold.store(false);
+        if (delay) ASSERT_TRUE(content.entered.load());
+        ASSERT_NO_FATAL_FAILURE(host.Render(70, true));
+        const auto resume = std::find_if(host.right.begin(), host.right.end(), [](float v) { return v != 0; });
+        const auto at = static_cast<std::size_t>(resume - host.right.begin());
+        EXPECT_GE(at, start + frame(1.75));
+        EXPECT_LT(at, start + frame(1.90));
+        if (resume != host.right.end()) Sample(host, at, .125f, .125f);
+        Sample(host, start + frame(2) - 1, .125f, .125f);
+        Sample(host, start + frame(2), 0, .25f);
+        Sample(host, start + frame(2.10), 0, .25f);
+        host.Stop();
+    }
+}
 } // namespace

@@ -819,15 +819,20 @@ VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64
                 }
                 if (status != VN_OK && status != VN_BACKPRESSURE)
                     return RejectMedia(engine, tree, proposed, need, deadline, now, status);
-                if (earliest > deadline.sourceLimit)
+                // An outer reversal can take another read into its own
+                // suppressed pickup. Keep ordinary Queue deadlines fixed.
+                const auto lastRead = proposed.write ? deadline.rejoinThrough : 0;
+                if (earliest > std::max(deadline.sourceLimit, lastRead))
                     return RejectMedia(engine, tree, proposed, need, deadline, now, VN_DEVICE_ERROR);
-                if (reapplyWrite && earliest > deadline.firstRequired && deadline.liveTarget &&
-                    (deadline.reapplyWrite || std::any_of(proposed.plan.changes.begin(),
+                if (reapplyWrite && earliest > deadline.firstRequired) {
+                    const bool moving = deadline.liveTarget && std::any_of(proposed.plan.changes.begin(),
                         proposed.plan.changes.end(), [&](const auto& change) {
                             return change.attempt.op.owner == deadline.owner &&
                                 change.stage == mu::ChangeStage::Prepared &&
                                 change.actualEnter == mu::EnterAt::SamePosition;
-                        }))) *reapplyWrite = true;
+                        });
+                    *reapplyWrite |= deadline.reapplyWrite || moving;
+                }
                 proposed.deferred |= earliest > deadline.firstRequired;
             }
             if (blocked && status == VN_BACKPRESSURE) Remember(*blocked, deadline.owner);
@@ -1484,8 +1489,12 @@ U64 NextDecodeFrame(const harken::Engine& engine, const Proposal& request, U64 e
                     (item.preflight || item.need.required.first < earliest);
             });
     });
+    const bool rejoining = std::any_of(request.media.begin(), request.media.end(), [&](const auto& item) {
+        return item.reservation && item.need.rejoinOwner && item.need.required.first < earliest &&
+            (listeners.empty() || Includes(listeners, item.need.rejoinOwner));
+    });
     const auto interval = engine.config.blockFrames * std::max<U64>(engine.controlUpdateQuanta, 1);
-    return moving ? SaturatingAdd(earliest, 2 * interval) : earliest;
+    return moving || rejoining ? SaturatingAdd(earliest, 2 * interval) : earliest;
 }
 
 VnResult ReuseStreams(harken::Engine& engine, Tree& tree, Proposal& refreshed,

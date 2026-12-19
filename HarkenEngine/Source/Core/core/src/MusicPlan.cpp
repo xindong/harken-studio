@@ -616,7 +616,7 @@ void Cut(TreePlan& p, Continuation& c, Change& change, std::optional<GainWindow>
 // Ordinary late media still has to meet its original preparation deadline.
 VnResult RejoinHeld(TreePlan& p, const Continuation& c, Continuation::Held& held, U64 now) {
     if (std::none_of(held.events.begin(), held.events.end(), [now](const auto& event) {
-        return event.kind == EventKind::Start && event.frame < now;
+        return event.kind == EventKind::Start && event.frame <= now;
     })) return VN_OK;
     std::unordered_map<InstanceId, U64> audible;
     for (const auto& event : held.events)
@@ -674,6 +674,7 @@ VnResult RejoinHeld(TreePlan& p, const Continuation& c, Continuation::Held& held
         const auto i = Find(p, need.instance);
         if (i == p.instances.end()) return VN_STALE_HANDLE;
         need.required.last = std::min(leaf.originalLast, i->window.last);
+        if (need.required.first <= now) need.rejoinOwner = held.by.op.owner;
         if (need.required.first >= i->window.first) continue;
         need.required.first = i->window.first;
         if (need.required.first >= need.required.last) continue;
@@ -1420,6 +1421,15 @@ VnResult MediaBoundary(const TreePlan& plan, const Attempt& attempt, U64 leafId,
     for (auto it = plan.changes.rbegin(); it != plan.changes.rend(); ++it) {
         if (!it->target || Started(*it) || Cancelled(*it) || it->sync < deadline.firstRequired ||
             !Under(plan, chosen->instance, it->target)) continue;
+        if (chosen->rejoinOwner && deadline.firstRequired < it->sync) {
+            // The return is a continuation of the withheld pickup. It
+            // can skip the elapsed part, never move the original seam.
+            deadline.reapplyWrite = true;
+            deadline.owner = chosen->rejoinOwner;
+            deadline.sourceLimit = deadline.decisionBy;
+            deadline.rejoinThrough = std::min(it->sync, chosen->required.last);
+            return VN_OK;
+        }
         deadline.decisionBy = std::min({deadline.decisionBy, it->lock, it->firstExecution,
                                        it->source ? it->sourceEnd : forever});
         const auto owner = Find(plan, it->attempt.op.owner);

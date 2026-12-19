@@ -1517,6 +1517,9 @@ TEST(MusicPlan, WithdrawDuringSuppressedPickupRejoinsItsPhaseAndCommitsTheChoice
         EXPECT_FALSE(deadline.liveTarget);
         EXPECT_EQ(at, deadline.firstRequired);
         EXPECT_EQ(at, deadline.sourceLimit);
+        EXPECT_FALSE(deadline.canDefer);
+        EXPECT_TRUE(deadline.reapplyWrite);
+        EXPECT_EQ(At(2), deadline.rejoinThrough);
         const auto seam = std::find_if(p.changes.begin(), p.changes.end(), [&](const auto& change) {
             return change.attempt == need.attempt;
         });
