@@ -1113,13 +1113,17 @@ VnResult ReconsiderQueue(const ReadContext& read, const SelectionHistory& histor
             child = parent->id;
         }
         const auto* before = GetAnchor(c, child);
-        if (!before) return VN_STALE_HANDLE;
+        const auto current = Find(p, child);
+        if (!before || current == p.instances.end()) return VN_STALE_HANDLE;
+        const auto end = current->end;
         const auto exit = before->exactExit;
         const auto tail = before->naturalEnd;
         const auto rc = ReconsiderRow(read, history, p, c, queue, motive, now, force, row);
         if (rc != VN_OK || !ancestor) return rc;
         const auto* after = GetAnchor(c, child);
-        if (!after || (exit == after->exactExit && tail == after->naturalEnd)) break;
+        const auto updated = Find(p, child);
+        if (!after || updated == p.instances.end() ||
+            (end == updated->end && exit == after->exactExit && tail == after->naturalEnd)) break;
         row = child;
         queue = ancestor;
     }

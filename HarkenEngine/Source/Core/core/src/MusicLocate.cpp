@@ -641,7 +641,6 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
     d.exit = w.next = child.exit;
     w.previous = w.child;
     if (layout.seeking && child.exit.frame <= layout.first) child.omitted = true;
-    if (child.end != EndKind::Finite && !child.deferred) { q.terminal = true; return VN_OK; }
     if (child.exit.frame <= child.entry.frame) return VN_INVALID_ARG;
     if (!row->repeat.infinite && q.repeat + 1 >= row->repeat.total) NextRow(q, *config);
     else ++q.repeat;
@@ -661,6 +660,9 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
         }
     }
     child.after = q;
+    // A nested queue may yet replace an unstarted infinite row. Keep the
+    // cursor after its parent occurrence, but do not forecast a successor.
+    if (child.end != EndKind::Finite && !child.deferred) { q.terminal = true; return VN_OK; }
     if (child.deferred || (!q.terminal && w.next.frame < d.limit &&
         (child.entry.frame > layout.through || w.next.frame >= layout.suspendAt))) {
         d.pending = q;
@@ -1190,7 +1192,7 @@ Instant AudibleTail(const Continuation& c, const Instance& child) {
     return {Limit(child.window.last)};
 }
 
-void BoundOwner(TreePlan& plan, Continuation& c, InstanceId id, Instant exit, Instant tail) {
+void BoundOwner(TreePlan& plan, Continuation& c, InstanceId id, EndKind end, Instant exit, Instant tail) {
     const auto initial = id;
     while (id) {
         auto instance = Find(plan, id);
@@ -1203,14 +1205,17 @@ void BoundOwner(TreePlan& plan, Continuation& c, InstanceId id, Instant exit, In
             // child has a known end, including any audible tails.
             for (const auto& sibling : plan.instances) {
                 if (sibling.parent != id || sibling.end == EndKind::Empty) continue;
-                if (sibling.end != EndKind::Finite) return;
-                tail = std::max(tail, AudibleTail(c, sibling));
+                if (sibling.end == EndKind::Continuous) end = EndKind::Continuous;
+                else if (sibling.end == EndKind::Unknown && end != EndKind::Continuous) end = EndKind::Unknown;
+                else tail = std::max(tail, AudibleTail(c, sibling));
             }
             exit = tail;
         }
-        instance->end = EndKind::Finite;
-        instance->exit = Nonnegative(exit.frame);
-        instance->window.last = std::min(instance->hardEnd, Nonnegative(tail.frame));
+        const bool finite = end == EndKind::Finite;
+        if (!finite) exit = tail = {INT64_MAX};
+        instance->end = end;
+        instance->exit = finite ? Nonnegative(exit.frame) : forever;
+        instance->window.last = finite ? std::min(instance->hardEnd, Nonnegative(tail.frame)) : instance->hardEnd;
         for (auto& anchor : c.anchors) if (anchor.id == id) {
             anchor.naturalEnd = instance->window.last;
             anchor.exactExit = exit;
@@ -1219,14 +1224,15 @@ void BoundOwner(TreePlan& plan, Continuation& c, InstanceId id, Instant exit, In
         std::erase_if(plan.events, [id](const auto& e) {
             return e.instance == id && (e.kind == EventKind::End || e.kind == EventKind::HardStop);
         });
-        plan.events.push_back({instance->window.last == instance->hardEnd ? EventKind::HardStop : EventKind::End,
-            instance->attempt, id, 0, instance->window.last});
+        if (instance->window.last != forever)
+            plan.events.push_back({instance->window.last == instance->hardEnd ? EventKind::HardStop : EventKind::End,
+                instance->attempt, id, 0, instance->window.last});
         id = instance->parent;
     }
 }
 
 VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& plan, Continuation& c,
-                     Service service, ResumePoint resume, RowsView<Change> existing = {}) {
+                     Service service, ResumePoint resume, RowsView<Change> existing = {}, bool reselect = false) {
     const auto owner = Find(plan, resume.owner), previous = Find(plan, resume.previous);
     const auto* anchor = GetAnchor(c, resume.owner);
     const auto* prior = GetAnchor(c, resume.previous);
@@ -1313,7 +1319,10 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     InstanceId result;
     if (const auto rc = Mount(read, history, layout, options, plan, c, result); rc != VN_OK) return rc;
     const auto& branch = layout.nodes.front();
-    if (branch.end == EndKind::Finite) BoundOwner(plan, c, result, branch.exit, branch.tail);
+    // Normal lookahead must not reopen an outgoing source at the end of
+    // its fade. Only reselection can invalidate an existing finite seam.
+    if (branch.end == EndKind::Finite || reselect)
+        BoundOwner(plan, c, result, branch.end, branch.exit, branch.tail);
     if (reversible) return HoldBeyondCut(plan, c, *hold, result, firstNew, stop);
     return VN_OK;
 }
@@ -1325,8 +1334,22 @@ VnResult RevisitQueue(const ReadContext& read, const SelectionHistory& history, 
     const auto* before = GetAnchor(c, source);
     const auto container = Find(p, owner);
     if (!before || !before->after || container == p.instances.end()) return VN_STALE_HANDLE;
-    const auto cursor = *before->after;
+    auto cursor = *before->after;
+    cursor.skipped.clear();
     const auto exit = before->exactExit;
+    std::erase_if(c.queues, [owner](const auto& q) { return q.owner == owner; });
+    if (exit.frame == INT64_MAX) {
+        // No finite seam exists yet. A lazy child may finish on a later
+        // Advance, while an infinite one can become finite on reselection.
+        const auto prior = Find(p, source);
+        if (prior == p.instances.end()) return VN_STALE_HANDLE;
+        const auto kind = prior->end;
+        if (kind == EndKind::Unknown || std::any_of(c.queues.begin(), c.queues.end(),
+                [&](const auto& q) { return Under(p, q.owner, source); }))
+            c.queues.push_back({owner, source, exit, std::move(cursor)});
+        BoundOwner(p, c, owner, kind, exit, exit);
+        return VN_OK;
+    }
     // The old end belonged to the old selection. Re-evaluate against the
     // ancestor clip, never against the duration of an unplayed candidate.
     container->window.last = container->hardEnd;
@@ -1335,8 +1358,7 @@ VnResult RevisitQueue(const ReadContext& read, const SelectionHistory& history, 
     std::erase_if(p.events, [owner](const auto& e) {
         return e.instance == owner && (e.kind == EventKind::End || e.kind == EventKind::HardStop);
     });
-    std::erase_if(c.queues, [owner](const auto& q) { return q.owner == owner; });
-    return ExtendQueue(read, history, p, c, service, {owner, source, exit, cursor}, existing);
+    return ExtendQueue(read, history, p, c, service, {owner, source, exit, std::move(cursor)}, existing, true);
 }
 
 static void Retire(TreePlan& plan, Continuation& c, U64 now) {

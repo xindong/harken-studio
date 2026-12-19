@@ -1042,6 +1042,88 @@ TEST(MusicPlan, QueueSkippedInnerReselectionMovesTheParentSuccessor) {
     }
 }
 
+TEST(MusicPlan, QueueDurationReopensAndClosesTheSamePlayingRow) {
+    for (const bool initiallyOpen : {false, true}) for (int wrapper : {0, 1, 2, 3}) {
+        SCOPED_TRACE(::testing::Message() << initiallyOpen << "/" << wrapper);
+        Score s;
+        const auto loop = s.Sound(1);
+        s.loops.back() = {0, 1};
+        const auto choice = s.Group(Mode::Match, {s.Part(2), loop}, {}, Response::Fixed);
+        auto inner = s.Group(Mode::Queue, {s.Part(2), choice});
+        if (wrapper == 1) inner = s.Group(Mode::Match, {inner}, {}, Response::Fixed);
+        if (wrapper == 2) inner = s.Group(Mode::Blend, {inner, s.Sound(5)}, {}, Response::Fixed);
+        if (wrapper == 3) inner = s.Group(Mode::Single, {inner});
+        const auto tail = s.Sound(1);
+        const auto root = s.Group(Mode::Queue, {inner, tail});
+        s.values[0] = initiallyOpen ? 1 : 0;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 8), {}, p));
+        const auto lead = p.leaves.front().need.leaf;
+        SelectionHistory history;
+        ASSERT_EQ(VN_OK, ReserveSelections(p, history));
+        for (const auto& event : p.events)
+            if (!event.frame && (event.kind == EventKind::Start || event.kind == EventKind::Sync))
+                ASSERT_EQ(VN_OK, ApplyReceipt(p, {event, event.frame}, history));
+        const auto parent = p.instances.front().id;
+        const double seam = wrapper == 2 ? 5 : 4;
+        for (int step = 0; step < 4; ++step) {
+            SCOPED_TRACE(step);
+            const bool open = initiallyOpen != ((step & 1) != 0);
+            if (step) {
+                s.values[0] = open ? 1 : 0;
+                Motive motive;
+                motive.due = motive.received = At(.4 * step);
+                motive.service = {motive.due, motive.due + At(.1)};
+                ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, motive, history, p));
+            }
+            ASSERT_FALSE(p.leaves.empty());
+            EXPECT_EQ(lead, p.leaves.front().need.leaf);
+            EXPECT_EQ(open ? forever : At(seam + 1), p.instances.front().exit);
+            EXPECT_EQ(open ? forever : At(seam + 1), p.instances.front().window.last);
+            const auto after = std::find_if(p.leaves.begin(), p.leaves.end(), [&](const auto& leaf) {
+                return leaf.need.leaf.sound == tail.stableId;
+            });
+            if (open) {
+                EXPECT_EQ(after, p.leaves.end());
+                EXPECT_TRUE(std::none_of(p.events.begin(), p.events.end(), [&](const auto& e) {
+                    return e.instance == parent && (e.kind == EventKind::End || e.kind == EventKind::HardStop);
+                }));
+            } else {
+                ASSERT_NE(after, p.leaves.end());
+                EXPECT_EQ((MixWindow{At(seam), At(seam + 1)}), after->need.required);
+            }
+        }
+    }
+}
+
+TEST(MusicPlan, QueueDurationWaitsForDeferredDescendantsBeforeReleasingTheOuterSuccessor) {
+    for (const bool fromInfinite : {true, false}) for (const bool blend : {true, false}) {
+        SCOPED_TRACE(::testing::Message() << fromInfinite << "/" << blend);
+        Score s;
+        const auto live = s.Group(Mode::Match, {s.Sound(1)});
+        const auto several = s.Group(Mode::Queue, {s.Sound(1), s.Sound(1), s.Sound(1)});
+        const auto choice = s.Group(Mode::Match, {s.Part(2), live, several}, {}, Response::Fixed);
+        auto inner = s.Group(Mode::Queue, {s.Part(2), choice});
+        if (blend) inner = s.Group(Mode::Blend, {inner, s.Sound(3)}, {}, Response::Fixed);
+        const auto tail = s.Sound(1);
+        const auto root = s.Group(Mode::Queue, {inner, tail});
+        s.values[1] = fromInfinite ? 1 : 0;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 8), {}, p));
+        ASSERT_EQ(VN_OK, Set(s, p, 1, 2, .75));
+        EXPECT_EQ(forever, p.instances.front().exit);
+        EXPECT_TRUE(std::none_of(p.leaves.begin(), p.leaves.end(), [&](const auto& leaf) {
+            return leaf.need.leaf.sound == tail.stableId;
+        }));
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(1), At(8)}, {}, p));
+        EXPECT_EQ(At(6), p.instances.front().exit);
+        EXPECT_EQ(At(6), p.instances.front().window.last);
+        ASSERT_FALSE(p.leaves.empty());
+        EXPECT_EQ(tail.stableId, p.leaves.back().need.leaf.sound);
+        EXPECT_EQ((MixWindow{At(5), At(6)}), p.leaves.back().need.required);
+    }
+}
+
 TEST(MusicPlan, FutureClipReadsLatestSelectionBeforeHardEntry) {
     for (const auto response : {Response::Fixed, Response::Live}) for (const bool stem : {false, true}) {
         SCOPED_TRACE(::testing::Message() << static_cast<int>(response) << "/" << stem);
