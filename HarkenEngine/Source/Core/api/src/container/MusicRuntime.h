@@ -32,7 +32,7 @@ struct EngineMusicLeaf {
     bool scheduledExit = false;
 };
 
-enum class EngineMusicPurpose { Entry, Transition, SourceContinuation, Region, Clock };
+enum class EngineMusicPurpose { Entry, Transition, SourceContinuation, Region, Recovery, Clock };
 struct EngineMusicOperation {
     EngineMusicPurpose purpose = EngineMusicPurpose::Clock;
     std::vector<EngineMusicLeaf*> members;

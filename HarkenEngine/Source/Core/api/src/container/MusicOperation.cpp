@@ -44,6 +44,7 @@ VnResult AppendMusicGain(harken::EngineMusicOperation& operation, std::size_t bi
     mu::MusicGainSegment segment{};
     segment.curveId = curveId;
     segment.reversible = reversible;
+    if (reversible) segment.elapsedBefore = gain.elapsedBefore;
     segment.from = gain.from;
     segment.to = gain.to;
     if (gain.kind == mu::GainKind::Constant || gain.last <= 0 || gain.last <= gain.first) {
@@ -162,7 +163,7 @@ VnResult AddBinding(Op& op, Leaf& leaf, const mu::PlannedLeaf& planned, mu::Musi
         if (role == mu::MusicVoiceRole::Source && (!source || change->attempt != op.attempt)) continue;
         // Existing renders rewind on their cancelled source binding. A
         // newly installed pass instead starts on the planner's reverse curve.
-        if (role == mu::MusicVoiceRole::Target && (source || region)) continue;
+        if (role == mu::MusicVoiceRole::Target && (source || region || gain.kind == mu::GainKind::Restore)) continue;
         if (role == mu::MusicVoiceRole::Gain && !region) continue;
         const auto result = AppendMusicGain(op, index, gain, curveId++, source);
         if (result != VN_OK) return result;
@@ -250,7 +251,27 @@ VnResult StageEntry(Tree& tree, const mu::PlannedLeaf& planned, U64 now) {
     const bool atLock = change && change->attempt == need.attempt && LockFrame(*change) == need.required.first;
     auto& op = Operation(tree, need.attempt, atLock ? Purpose::Transition : Purpose::Entry, need.required.first);
     if (op.published) return VN_STALE_HANDLE;
-    return AddBinding(op, *leaf, planned, mu::MusicVoiceRole::Target, leaf->binding.endFrame, tree.plan);
+    const auto status = AddBinding(op, *leaf, planned, mu::MusicVoiceRole::Target, leaf->binding.endFrame, tree.plan);
+    if (status != VN_OK) return status;
+    // A clip first installed during a reversal has no original Source
+    // binding to rewind. Its reversal must remain independently replaceable.
+    for (const auto& gain : planned.gains) {
+        if (gain.kind != mu::GainKind::Restore || gain.last <= 0 ||
+            static_cast<U64>(gain.last) <= need.required.first) continue;
+        auto attempt = need.attempt;
+        attempt.op = gain.owner;
+        auto& recovery = Operation(tree, attempt, Purpose::Recovery, tree.nextOperation);
+        recovery.desc.targetFrame = mu::forever;
+        recovery.members.push_back(leaf);
+        auto& binding = recovery.bindings.emplace_back(leaf->binding);
+        binding.role = mu::MusicVoiceRole::Gain;
+        binding.receipt = nullptr;
+        binding.endFrame = static_cast<U64>(gain.last);
+        recovery.gains.emplace_back();
+        const auto rc = AppendMusicGain(recovery, 0, gain, 0, false);
+        if (rc != VN_OK) return rc;
+    }
+    return VN_OK;
 }
 
 bool SameRegion(const mu::GainWindow& a, const mu::GainWindow& b) noexcept {

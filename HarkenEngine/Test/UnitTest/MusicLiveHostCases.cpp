@@ -1014,4 +1014,117 @@ TEST(MusicLiveHost, ANewExitDuringRecoveryStartsAtTheCurrentSourceLevel) {
     }
     host.Stop();
 }
+
+constexpr m::Fade beforeMeasure{.enabled = 1, .offsetNs = -1000000000, .durationNs = 1000000000};
+
+void CheckReversedExit(const Scene& host, double withdrawn, std::uint64_t end) {
+    const auto begin = host.start + frame(3);
+    ASSERT_GT(end, begin);
+    ASSERT_LE(end, host.pcm.size());
+    const auto minimum = std::min_element(host.pcm.begin() + begin, host.pcm.begin() + end);
+    const auto turn = static_cast<std::uint64_t>(minimum - host.pcm.begin());
+    ASSERT_GE(turn, host.start + frame(withdrawn));
+    ASSERT_LT(turn, host.start + frame(withdrawn + .075));
+    for (auto i = begin; i < end; ++i) {
+        const auto phase = i <= turn ? i - begin : turn - begin - std::min(turn - begin, i - turn);
+        ASSERT_NEAR(.25f * (1.f - float(phase) / rate), host.pcm[i], .00001f) << i;
+        ASSERT_FLOAT_EQ(0.f, host.right[i]) << i;
+    }
+}
+
+void StartInnerExit(Scene& host, m::Fade fade) {
+    auto& s = host.score;
+    const auto a = s.Part(.25f, 0, 8);
+    const auto b = s.Group({s.Part(0, .125f, 4), s.Part(0, .25f, 4)}, s.inner, {});
+    s.music.containers.back().response = m::Response::Fixed;
+    ASSERT_NO_FATAL_FAILURE(host.Start(s.Group({a, b}, host.pack.variableId,
+        {{.from = firstChild, .to = secondChild, .exitAt = Exit::NextMeasure, .fadeOut = fade}, {}})));
+    ASSERT_NO_FATAL_FAILURE(host.Change(2.25, 1));
+}
+
+TEST(MusicLiveHost, InnerReselectionKeepsThePhaseWithinAFlatPartOfTheExitCurve) {
+    Scene host;
+    auto& p = host.score.music;
+    p.points = {{0, 1}, {.25f, .5f}, {.75f, .5f}, {1, 0}};
+    p.handles = {{.0625f, .875f, .1875f, .625f}, {.375f, .5f, .625f, .5f},
+                 {.8125f, .375f, .9375f, .125f}};
+    p.curves.push_back({7, {0, 4}, {0, 3}});
+    auto fade = beforeMeasure;
+    fade.curve = 0;
+    ASSERT_NO_FATAL_FAILURE(StartInnerExit(host, fade));
+    ASSERT_NO_FATAL_FAILURE(WriteAt(host, host.start + frame(3.5), host.score.inner, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Through(4.25));
+    const auto begin = host.start + frame(3);
+    for (auto i = begin; i < host.pcm.size(); ++i) {
+        const float x = float(i - begin) / rate;
+        const float gain = x < .25f ? 1.f - 2.f * x : x < .75f ? .5f : std::max(0.f, 2.f - 2.f * x);
+        ASSERT_NEAR(.25f * gain, host.pcm[i], .00001f) << i;
+        ASSERT_FLOAT_EQ(i < begin + rate ? 0.f : .25f, host.right[i]) << i;
+    }
+    host.Stop();
+}
+
+TEST(MusicLiveHost, WithdrawingAnInnerReselectionRecoversTheEntireOriginalExit) {
+    Scene host;
+    ASSERT_NO_FATAL_FAILURE(StartInnerExit(host, beforeMeasure));
+    ASSERT_NO_FATAL_FAILURE(WriteAt(host, host.start + frame(3.25), host.score.inner, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Change(3.5, 0));
+    ASSERT_NO_FATAL_FAILURE(host.Through(4.25));
+    ASSERT_NO_FATAL_FAILURE(CheckReversedExit(host, 3.5, host.pcm.size()));
+    host.Stop();
+}
+
+TEST(MusicLiveHost, WithdrawingAFutureExitLeavesThePreviousRecoveryIntact) {
+    Scene host;
+    auto& s = host.score;
+    s.Range(2);
+    const auto a = s.Part(.25f, 0, 8);
+    const auto b = s.Part(0, .25f, 4);
+    const auto c = s.Part(0, .125f, 4);
+    ASSERT_NO_FATAL_FAILURE(host.Start(s.Group({a, b, c}, host.pack.variableId, {
+        {.from = firstChild, .to = secondChild, .exitAt = Exit::NextMeasure, .fadeOut = beforeMeasure},
+        {.from = firstChild, .to = thirdChild, .exitAt = Exit::NextMeasure,
+         .fadeOut = {.enabled = 1, .offsetNs = -400000000, .durationNs = 400000000}}, {}})));
+    ASSERT_NO_FATAL_FAILURE(host.Change(2.25, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Change(3.375, 0));
+    ASSERT_NO_FATAL_FAILURE(host.Change(3.45, 2));
+    ASSERT_NO_FATAL_FAILURE(host.Change(3.52, 0));
+    ASSERT_NO_FATAL_FAILURE(host.Through(4.25));
+    ASSERT_NO_FATAL_FAILURE(CheckReversedExit(host, 3.375, host.pcm.size()));
+    host.Stop();
+}
+
+TEST(MusicLiveHost, AnExitTakesOverTheRecoveryOnANewClipWithoutMultiplyingItTwice) {
+    Scene host;
+    auto& s = host.score;
+    s.Range(2);
+    auto& p = s.music;
+    const auto first = s.Sound(3.5, .25f, 0);
+    const auto second = s.Sound(4.5, .25f, 0);
+    p.tracks.push_back({m::absent, {0, 2}});
+    p.clips.push_back({ObjectId(s.serial++), 7, 9, 0, 0, 0, 0, 6720});
+    p.clips.push_back({ObjectId(s.serial++), 7, 10, 1, 1, 1, 6720, 8640});
+    const auto track = s.Add(Kind::Track, 0, {first, second});
+    p.segments.push_back({{0, 15360, 15360}, {}});
+    const auto a = s.Add(Kind::Segment, 0, {track});
+    const auto b = s.Part(0, .25f, 4);
+    const auto c = s.Part(0, .125f, 4);
+    ASSERT_NO_FATAL_FAILURE(host.Start(s.Group({a, b, c}, host.pack.variableId, {
+        {.from = firstChild, .to = secondChild, .exitAt = Exit::NextMeasure, .fadeOut = beforeMeasure},
+        {.from = firstChild, .to = thirdChild, .exitAt = Exit::Immediate, .fadeOut = oneSecond}, {}})));
+    ASSERT_NO_FATAL_FAILURE(host.Change(2.25, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Change(3.375, 0));
+    ASSERT_NO_FATAL_FAILURE(host.Change(3.625, 2));
+    ASSERT_NO_FATAL_FAILURE(host.Through(4.75));
+    const auto at = host.FirstRight();
+    ASSERT_GE(at, host.start + frame(3.625));
+    ASSERT_LT(at, host.start + frame(3.7));
+    ASSERT_NO_FATAL_FAILURE(CheckReversedExit(host, 3.375, at));
+    const float peak = host.pcm[at - 1] + .25f / rate;
+    for (auto i = at; i < host.pcm.size(); ++i) {
+        ASSERT_NEAR(std::max(0.f, peak - .25f * float(i - at) / rate), host.pcm[i], .00001f) << i;
+        ASSERT_FLOAT_EQ(.125f, host.right[i]) << i;
+    }
+    host.Stop();
+}
 } // namespace

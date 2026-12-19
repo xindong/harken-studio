@@ -1027,6 +1027,22 @@ bool ReplacesFade(const mu::TreePlan& next, const harken::EngineMusicOperation& 
     return false;
 }
 
+// The planner records a takeover only when it actually consumes a
+// reversal. A future fade which can still be withdrawn does not own it.
+U64 TakeoverFrame(const mu::TreePlan& next, const harken::EngineMusicOperation& old, U64 now) noexcept {
+    for (const auto& leaf : next.leaves) {
+        if (std::none_of(old.members.begin(), old.members.end(),
+                [&](const auto* member) { return SameLeaf(member->planned.need, leaf.need); })) continue;
+        for (const auto& gain : leaf.gains) {
+            if (gain.kind == mu::GainKind::FadeOut && gain.replacedSequence &&
+                gain.replacedSequence == old.attempt.op.sequence && gain.owner.root == old.attempt.op.root &&
+                gain.owner.owner == old.attempt.op.owner && gain.first >= static_cast<mu::I64>(now))
+                return static_cast<U64>(gain.first);
+        }
+    }
+    return mu::forever;
+}
+
 VnResult WithdrawSuperseded(Tree& tree, const mu::TreePlan& next, U64 now) noexcept {
     for (auto& op : tree.operations) {
         if (op->cancelled || op->retired || !op->published || op->anchor < now ||
@@ -1037,20 +1053,20 @@ VnResult WithdrawSuperseded(Tree& tree, const mu::TreePlan& next, U64 now) noexc
     }
     for (auto& op : tree.operations) {
         if (op->retired || !op->published) continue;
-        if (op->cancelled) {
-            if (op->audio.RecoveryComplete()) continue;
-            for (const auto& event : next.events) {
-                if (event.kind != mu::EventKind::Fade || event.frame < now ||
-                    event.attempt.op.owner != op->attempt.op.owner ||
-                    event.attempt == op->attempt || !ReplacesFade(next, *op, event.frame)) continue;
-                const auto result = op->audio.CancelAndReplace(op->desc.key, event.frame);
-                if (result != VN_OK) return result;
-                break;
-            }
+        const bool recovery = op->purpose == harken::EngineMusicPurpose::Recovery;
+        if (recovery || op->cancelled) {
+            if (op->audio.RecoveryComplete() || (recovery && op->cancelled)) continue;
+            const auto at = TakeoverFrame(next, *op, now);
+            if (at == mu::forever) continue;
+            const auto result = recovery ? op->audio.Cancel(op->desc.key, at)
+                                         : op->audio.CancelAndReplace(op->desc.key, at);
+            if (result != VN_OK) return result;
+            op->cancelled = true;
             continue;
         }
         if (op->anchor < now || ContainsAttempt(next, op->attempt)) continue;
-        if (op->purpose == harken::EngineMusicPurpose::Transition &&
+        if ((op->purpose == harken::EngineMusicPurpose::Transition ||
+             op->purpose == harken::EngineMusicPurpose::SourceContinuation) &&
             std::any_of(next.changes.begin(), next.changes.end(), [&](const auto& held) {
                 return held.targetReleased && held.attempt == op->attempt && held.stage == mu::ChangeStage::Prepared;
             })) {

@@ -187,6 +187,41 @@ TEST(MusicAudio, ReversalAndSameLevelHandoffLeaveOtherAncestorsIntact) {
     }
 }
 
+TEST(MusicAudio, PausingAReversalKeepsItsInheritedProgressAndTheEnclosingGain) {
+    MusicTransport transport;
+    MusicGainSegment segment{5, 20, 1, 0, .25, 1, {}, true};
+    segment.elapsedBefore = 5;
+    MusicGainSegment ancestor{0, 20, .8f, .8f};
+    MusicAudioBinding exit{source, MusicVoiceRole::Source, 5, 20, {&segment, 1}};
+    MusicAudioBinding outer{source, MusicVoiceRole::Gain, 0, never, {&ancestor, 1}};
+    MusicAudioOperation a, b;
+    MusicAudioQueue queue;
+    ASSERT_EQ(VN_OK, a.Prepare({Key(1), 5, 18, 20, never, {&exit, 1}, &transport}));
+    ASSERT_EQ(VN_OK, b.Prepare({Key(2), 0, never, never, never, {&outer, 1}, &transport}));
+    ASSERT_EQ(VN_OK, queue.Publish(a));
+    ASSERT_EQ(VN_OK, queue.Publish(b));
+    ASSERT_EQ(VN_OK, a.Cancel(Key(1), 10));
+    ASSERT_EQ(VN_OK, transport.FreezeAt(12));
+    queue.BeginQuantum(0, 16);
+    EXPECT_FLOAT_EQ(.4f, queue.View(source).Gain(10));
+    EXPECT_FLOAT_EQ(.44f, queue.View(source).Gain(11));
+    queue.EndQuantum();
+    EXPECT_FALSE(a.RecoveryComplete());
+    ASSERT_EQ(VN_OK, transport.ResumeAt(20));
+    queue.BeginQuantum(16, 10);
+    EXPECT_FLOAT_EQ(.48f, queue.View(source).Gain(20));
+    EXPECT_FLOAT_EQ(.6f, queue.View(source).Gain(23));
+    queue.EndQuantum();
+    EXPECT_FALSE(a.RecoveryComplete());
+    queue.BeginQuantum(26, 8);
+    EXPECT_FLOAT_EQ(.76f, queue.View(source).Gain(27));
+    EXPECT_FLOAT_EQ(.8f, queue.View(source).Gain(28));
+    queue.EndQuantum();
+    EXPECT_TRUE(a.RecoveryComplete());
+    EXPECT_EQ(never, a.Receipt().targetStarted);
+    EXPECT_EQ(never, a.Receipt().synced);
+}
+
 TEST(MusicAudio, FreezeHoldsFutureClaimsAndExactGainPositionUntilResume) {
     MusicTransport transport;
     MusicGainSegment fade{0, 16, 0, 1};

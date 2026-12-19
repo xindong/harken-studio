@@ -53,12 +53,15 @@ double Cubic(double a, double b, double c, double d, double t) noexcept {
     return s * s * (s * a + 3.0 * t * b) + t * t * (3.0 * s * c + t * d);
 }
 
-float Level(const MusicGainSegment& g, Frame logical) noexcept {
+double Phase(const MusicGainSegment& g, Frame logical) noexcept {
     const auto duration = g.endFrame - g.beginFrame;
     const double progress = logical < g.beginFrame ? 0.0 :
         logical >= g.endFrame ? 1.0 :
         static_cast<double>(logical - g.beginFrame) / static_cast<double>(duration);
-    const double phase = std::lerp(g.phaseBegin, g.phaseEnd, progress);
+    return std::lerp(g.phaseBegin, g.phaseEnd, progress);
+}
+
+float LevelAtPhase(const MusicGainSegment& g, double phase) noexcept {
     if (g.points.empty()) return static_cast<float>(std::lerp(g.from, g.to, phase));
     const auto right = std::lower_bound(g.points.begin(), g.points.end(), phase,
         [](const MusicGainPoint& p, double x) { return p.x < x; });
@@ -544,7 +547,10 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready read
                     for (const auto& g : b.gains) {
                         if (&g == b.gains.data() || curve != g.curveId) begin = g.beginFrame;
                         curve = g.curveId;
-                        if (g.reversible) remaining = std::max(remaining, Subtract(std::min(q.undo, g.endFrame), begin));
+                        if (g.reversible && q.undo >= begin) {
+                            const auto elapsed = Add(g.elapsedBefore, std::min(q.undo, g.endFrame) - begin);
+                            remaining = std::max(remaining, elapsed);
+                        }
                     }
                 }
             }
@@ -608,7 +614,8 @@ float MusicVoiceView::Gain(Frame mix) const noexcept {
         const auto& b = *parts[i].binding;
         const auto& q = *parts[i].q;
         const Frame logical = Subtract(mix, q.offset);
-        if (b.role == MusicVoiceRole::Gain && (logical < b.beginFrame || logical >= b.endFrame)) continue;
+        if (b.role == MusicVoiceRole::Gain && (logical < b.beginFrame || logical >= b.endFrame ||
+            logical >= q.undo)) continue;
         if (b.role == MusicVoiceRole::Source && (logical < b.beginFrame ||
             (q.op->desc_.sourceFrame != none && logical < q.op->desc_.sourceFrame))) continue;
         for (std::size_t j = 0; j < b.gains.size();) {
@@ -617,12 +624,20 @@ float MusicVoiceView::Gain(Frame mix) const noexcept {
             const auto first = j++;
             while (j < b.gains.size() && b.gains[j].curveId == head.curveId) ++j;
             if (undo && logical >= q.replaceAt) continue;
+            if (undo && head.elapsedBefore) {
+                // The first part of this curve belonged to a prior operation.
+                // Reverse through it even if its virtual start predates frame zero.
+                const auto elapsed = Add(head.elapsedBefore, Subtract(std::min(q.undo, head.endFrame), head.beginFrame));
+                const double left = static_cast<double>(Subtract(elapsed, logical - q.undo)) / elapsed;
+                result *= LevelAtPhase(head, Phase(head, q.undo) * left);
+                continue;
+            }
             const auto when = undo
                 ? Subtract(std::min(q.undo, b.gains[j - 1].endFrame), logical - q.undo)
                 : logical;
             auto k = first;
             while (k + 1 < j && b.gains[k + 1].beginFrame <= when) ++k;
-            result *= Level(b.gains[k], when);
+            result *= LevelAtPhase(b.gains[k], Phase(b.gains[k], when));
         }
     }
     return result;

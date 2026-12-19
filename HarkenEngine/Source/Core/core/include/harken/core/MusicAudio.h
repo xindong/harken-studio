@@ -60,6 +60,8 @@ struct MusicGainSegment {
     bool reversible{};
     // Segments of a curve are sorted by time. Different curves multiply.
     std::uint32_t curveId{};
+    // Preserve frame precision when reversing an already running fade.
+    std::uint64_t elapsedBefore{};
 };
 
 enum class MusicVoiceRole : std::uint8_t { Source, Target, Gain };

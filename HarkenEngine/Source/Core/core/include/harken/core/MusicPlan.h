@@ -194,6 +194,8 @@ struct GainWindow {
     // A replacement may enter a curve at the previous audible level.
     float phaseBegin = 0;
     U64 resourceClosureToken = 0;
+    // Virtual progress before a replacement fade and the reversal it took over.
+    U64 elapsedBefore = 0, replacedSequence = 0;
 };
 struct PlannedLeaf {
     Need need{};

@@ -324,10 +324,13 @@ static void ContinueFade(TreePlan& plan, Continuation& c, const Change& change, 
         if (old != leaf.gains.end()) { undo = &*old; break; }
     }
     if (!undo) return;
-    const auto level = EvaluateGain(*undo, now);
     const auto previous = undo->owner;
-    auto phase = std::clamp(1.0f - level, 0.0f, 1.0f);
-    if (fade.program && fade.curve != absent) {
+    // An internal reselection at the same seam never changes the running
+    // envelope. Its phase cannot be inferred from a plateau or a repeated level.
+    const bool sameExit = previous == change.attempt.op && fade.sync == undo->sync;
+    const auto level = EvaluateGain(*undo, now);
+    auto phase = sameExit ? GainPhase(*undo, now) : std::clamp(1.0f - level, 0.0f, 1.0f);
+    if (!sameExit && fade.program && fade.curve != absent) {
         float low = 0, high = 1;
         for (unsigned i = 0; i < 25; ++i) {
             const auto candidate = (low + high) * .5f;
@@ -338,11 +341,13 @@ static void ContinueFade(TreePlan& plan, Continuation& c, const Change& change, 
         }
         phase = high;
     }
+    fade.replacedSequence = previous.sequence;
     if (fade.first == Limit(now)) {
         fade.phaseBegin = phase;
         const auto duration = fade.last - fade.first;
-        const auto consumed = phase == 1 ? duration :
-            static_cast<I64>(std::llround(phase * static_cast<double>(duration)));
+        const auto consumed = sameExit ? std::min(undo->last - Limit(now), duration) :
+            phase == 1 ? duration : static_cast<I64>(std::llround(phase * static_cast<double>(duration)));
+        fade.elapsedBefore = static_cast<U64>(consumed);
         fade.last = fade.originalLast = fade.first + (duration - consumed);
     }
     for (auto& leaf : plan.leaves) std::erase_if(leaf.gains, matches);
@@ -718,7 +723,7 @@ VnResult Cancel(TreePlan& p, Continuation& c, const Change& change, U64 now) {
             if (!g.transition || g.owner != change.attempt.op || g.kind != GainKind::FadeOut) continue;
             if (g.first >= Limit(now)) continue;
             g.phaseBegin = GainPhase(g, now);
-            const auto elapsed = std::min(g.last, Limit(now)) - g.first;
+            const auto elapsed = static_cast<I64>(g.elapsedBefore) + (std::min(g.last, Limit(now)) - g.first);
             g.kind = GainKind::Restore;
             g.first = Limit(now);
             g.last = g.first + std::min(elapsed, INT64_MAX - g.first);

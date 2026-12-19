@@ -166,7 +166,8 @@ bool Complete(const harken::EngineMusicOperation& op) noexcept {
     const auto receipt = op.audio.Receipt();
     if (!op.cancelled && receipt.invalidated == mu::forever) {
         if (receipt.stopped == mu::forever &&
-            ((op.purpose != harken::EngineMusicPurpose::Region && receipt.targetStarted == mu::forever) ||
+            ((op.purpose != harken::EngineMusicPurpose::Region &&
+              op.purpose != harken::EngineMusicPurpose::Recovery && receipt.targetStarted == mu::forever) ||
                 std::find(op.acknowledged.begin(), op.acknowledged.end(), false) != op.acknowledged.end())) return false;
         for (auto* leaf : op.members)
             if (leaf->child && !leaf->child->resourcesReleased) return false;
