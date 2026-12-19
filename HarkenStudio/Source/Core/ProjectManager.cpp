@@ -961,11 +961,6 @@ QStringList ProjectManager::getStandardDirectories()
     return dirs;
 }
 
-QString ProjectManager::bucketDisplayName(const QString& folderName)
-{
-    return ItemTypeCatalog::bucketDisplayName(folderName);
-}
-
 static QStringList getDirectoryAliases(const QString& name)
 {
     return {name};

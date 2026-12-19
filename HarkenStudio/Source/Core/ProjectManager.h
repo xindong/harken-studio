@@ -164,8 +164,6 @@ public:
 
     static constexpr const char* kLayers                 = ItemTypeCatalog::kLayersFolderName;
 
-    static QString bucketDisplayName(const QString& folderName);
-
     FileWatcher* fileWatcher() { return &m_fileWatcher; }
 
     AuditionOverlay& auditionOverlay() { return m_auditionOverlay; }

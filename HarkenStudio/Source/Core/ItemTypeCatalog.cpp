@@ -130,13 +130,13 @@ constexpr std::array<AliasEntry, 0> kAliases{};
 
 // Order = ProjectManager::getStandardDirectories() serialization order.
 constexpr BucketFacts kBucketFacts[] = {
-    { Bucket::Layers,       kLayersFolderName,       "Layer",       true,  true  },
-    { Bucket::Busses,       kBussesFolderName,       "Bus",         false, false },
-    { Bucket::Actions,      kActionsFolderName,      "Action",      true,  false },
-    { Bucket::Variables,    kVariablesFolderName,    "Variable",    true,  false },
-    { Bucket::Attenuations, kAttenuationsFolderName, "Attenuation", true,  false },
-    { Bucket::Effects,      kEffectsFolderName,      "Effect",      true,  false },
-    { Bucket::Conversions,  kConversionsFolderName,  "Conversion",  true,  false },
+    { Bucket::Layers,       kLayersFolderName,       true,  true  },
+    { Bucket::Busses,       kBussesFolderName,       false, false },
+    { Bucket::Actions,      kActionsFolderName,      true,  false },
+    { Bucket::Variables,    kVariablesFolderName,    true,  false },
+    { Bucket::Attenuations, kAttenuationsFolderName, true,  false },
+    { Bucket::Effects,      kEffectsFolderName,      true,  false },
+    { Bucket::Conversions,  kConversionsFolderName,  true,  false },
 };
 
 constexpr char kUnknownName[] = "Unknown";
@@ -337,12 +337,6 @@ const std::array<Bucket, 7>& allBuckets()
         Bucket::Conversions,
     };
     return buckets;
-}
-
-QString bucketDisplayName(const QString& folderName)
-{
-    const BucketFacts* facts = bucketFactsForFolder(folderName);
-    return facts ? QString::fromLatin1(facts->displayName) : folderName;
 }
 
 std::vector<ProjectItem::Type> allowedTopLevelTypesForBucket(const QString& folderName)
