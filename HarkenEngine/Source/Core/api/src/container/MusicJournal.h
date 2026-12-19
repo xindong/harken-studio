@@ -31,10 +31,12 @@ inline Id Object(const TreePlan& plan, InstanceId id, const RuleHandle& rule, En
     }
     return {};
 }
+#endif
 
 inline void Record(Session& session, const Tree& tree, const TreePlan& plan, const Change& c,
                    Event event, U64 observed, Cause cause = Cause::Plan, VnResult result = VN_OK,
                    const Need* failed = nullptr, U64 started = forever) noexcept {
+#if HARKEN_ENGINE_DEV
     auto& log = session.journal;
     if (log.records.empty() || log.last == forever) return;
     auto& r = log.records[log.last % log.records.size()];
@@ -105,11 +107,8 @@ inline void Record(Session& session, const Tree& tree, const TreePlan& plan, con
         r.targetInstance = failed->instance;
         r.actualStartFrame = started;
     }
-}
-#else
-inline void Record(Session&, const Tree&, const TreePlan&, const Change&, Event, U64,
-                   Cause = Cause::Plan, VnResult = VN_OK) noexcept {}
 #endif
+}
 
 inline void MediaFailure(Session& session, const Tree& tree, const TreePlan& plan, const Need& need,
                          U64 frame, VnResult result, U64 started = forever) noexcept {
