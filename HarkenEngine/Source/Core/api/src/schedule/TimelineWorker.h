@@ -27,11 +27,13 @@ public:
         DeferredScope* previous;
         ActionDeferredRecordToken record;
         bool waitingForOpen = false;
+        bool capacityBlocked = false;
     };
 
     static bool WaitingForOpen(ActionDeferredRecordToken record) noexcept {
         return currentDeferred_ && currentDeferred_->record.slot == record.slot &&
-            currentDeferred_->record.generation == record.generation && currentDeferred_->waitingForOpen;
+            currentDeferred_->record.generation == record.generation &&
+            currentDeferred_->waitingForOpen && !currentDeferred_->capacityBlocked;
     }
 
     bool OpenCompleted(ActionDeferredRecordToken record) const noexcept;

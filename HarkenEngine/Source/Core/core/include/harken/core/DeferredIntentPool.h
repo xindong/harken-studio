@@ -59,7 +59,10 @@ struct DeferredIntent {
 
     // Present only for an independent group. Includes the leader, sorted once at admission.
     std::shared_ptr<const std::vector<VnObjectId>> soundSet;
-    bool CanYieldTo(const DeferredIntent& other) const noexcept;
+    bool IndependentOf(const DeferredIntent& other) const noexcept;
+    bool CanYieldTo(const DeferredIntent& other) const noexcept {
+        return mediaWait == DeferredMediaWait::Opening && IndependentOf(other);
+    }
 
     // Give an untried peer a turn, then rotate outstanding independent opens.
     bool YieldsClaimTo(const DeferredIntent& other) const noexcept {

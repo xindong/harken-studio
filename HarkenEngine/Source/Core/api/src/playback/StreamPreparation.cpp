@@ -5,14 +5,26 @@ namespace harken::detail {
 VnResult ActionTimelineWorker::ResolveStream(const PackPartitionLease& lease, const std::shared_ptr<const PackMediaRange>& range,
                        StreamManager::StreamFacts* facts, std::shared_ptr<const PackMediaRange>* prepared) {
     const auto record = currentDeferred_ ? currentDeferred_->record : ActionDeferredRecordToken{};
-    auto* waiting = currentDeferred_ ? &currentDeferred_->waitingForOpen : nullptr;
+    const auto resolve = [&](std::shared_ptr<StreamManager::SourceOpen>& job) {
+        bool waiting = false;
+        auto result = engine_.streams.ResolvePackSource(range, facts, prepared, &job, &waiting);
+        // A busy resolver relinquishes the job. Replace it before the group
+        // checks readiness so completed siblings cannot conceal this retry.
+        if (currentDeferred_ && waiting && !job)
+            result = engine_.streams.ResolvePackSource(range, facts, prepared, &job, &waiting);
+        if (currentDeferred_) {
+            currentDeferred_->waitingForOpen |= waiting;
+            currentDeferred_->capacityBlocked |= result == VN_BACKPRESSURE && !waiting;
+        }
+        return result;
+    };
     auto it = std::find_if(opens_.begin(), opens_.end(), [&](const PendingOpen& entry) {
         return entry.job->input == range && entry.record.slot == record.slot &&
             entry.record.generation == record.generation &&
             (record.Valid() || entry.lease.leaseToken == lease.leaseToken);
     });
     if (it != opens_.end()) {
-        const auto result = engine_.streams.ResolvePackSource(range, facts, prepared, &it->job, waiting);
+        const auto result = resolve(it->job);
         if (result == VN_OK && !it->record.Valid() && range->external) {
             // Selection rollback destroys the local voice, including its lease.
             // Keep the range through stream-floor retries and sibling opens.
@@ -27,7 +39,7 @@ VnResult ActionTimelineWorker::ResolveStream(const PackPartitionLease& lease, co
     }
     if (!armed_) return engine_.streams.ResolvePackSource(range, facts, prepared);
     std::shared_ptr<StreamManager::SourceOpen> job;
-    const auto result = engine_.streams.ResolvePackSource(range, facts, prepared, &job, waiting);
+    const auto result = resolve(job);
     if (job) {
         try { opens_.push_back({record, lease, job}); }
         catch (...) {

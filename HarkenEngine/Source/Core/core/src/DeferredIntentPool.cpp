@@ -5,8 +5,8 @@
 
 namespace harken {
 
-bool DeferredIntent::CanYieldTo(const DeferredIntent& other) const noexcept {
-    if (mediaWait != DeferredMediaWait::Opening || soundTiming == DeferredSoundTiming::Ordered ||
+bool DeferredIntent::IndependentOf(const DeferredIntent& other) const noexcept {
+    if (soundTiming == DeferredSoundTiming::Ordered ||
         other.soundTiming == DeferredSoundTiming::Ordered ||
         ownerDomain != DeferredIntentOwnerDomain::Action || other.ownerDomain != DeferredIntentOwnerDomain::Action ||
         ownerHandle == other.ownerHandle || !commitSequence || !other.commitSequence ||

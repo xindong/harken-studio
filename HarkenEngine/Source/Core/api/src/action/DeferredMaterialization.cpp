@@ -253,13 +253,12 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
     plan.playCount = record.step.opcode == ActionOpcodeV1::Play ? 1u : 0u;
     plan.stopCount = record.step.opcode == ActionOpcodeV1::Stop ? 1u : 0u;
     plan.materializingDeferred = true;
-    if (record.step.opcode == ActionOpcodeV1::Play && record.intendedBoundaryFrame == 0 &&
-        record.step.target.kind == ActionTargetKindV1::Sound)
-        plan.rootHandle = firing.root;
+    if (record.soundGroup || (record.step.opcode == ActionOpcodeV1::Play &&
+            !record.intendedBoundaryFrame && record.step.target.kind == ActionTargetKindV1::Sound))
+        plan.rootHandle = record.firing;
     plan.deferredRecordToken = recordToken;
     if (record.soundGroup) {
         plan.materializingSoundGroup = true;
-        plan.rootHandle = firing.root;
         plan.stepCount = plan.playCount = static_cast<std::uint32_t>(record.soundGroup->size());
         if (plan.stepCount < 2 || plan.stepCount > engine.actionStepPlanScratch.size())
             return TimelineDeferredMaterializeStatus::NotOwned;

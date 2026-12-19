@@ -756,9 +756,7 @@ void ServicePendingImmediateEntries(
                     awaitingApply = true;
                 }
                 if (program != nullptr && program->eventCount == 1 && program->events != nullptr &&
-                    program->events[0].frameOffsetFromEntry == 0 &&
-                    member.pendingImmediateTimeDomain == harken::ImmediateLaneTimeDomain::RelativeToAnchor &&
-                    !member.pendingCancellationIntent) {
+                    program->events[0].frameOffsetFromEntry == 0 && !member.pendingCancellationIntent) {
                     const auto& token = program->armToken;
                     const auto render = (static_cast<std::uint64_t>(token.renderGeneration) << 32) | token.renderSlot;
                     harken::EngineTimelineVoiceInstallIdentity installed{};
@@ -877,7 +875,7 @@ void ServicePendingImmediateEntries(
             }
             return !fixedDeadlineExpired && !invalidTiming;
         };
-        // A dry relative Sound can wait only while every fixed member still has a legal start.
+        // No member may start until all are ready and all fixed frames are still legal.
         if (awaitingMedia && !fixedSoundCohort) continue;
         bool filingFailed = !validateCohortTiming(startFrame);
         if (awaitingMedia && !filingFailed) continue;

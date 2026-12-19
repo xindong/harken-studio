@@ -160,12 +160,13 @@ ContainerPreparationContext MakeActionContainerPreparationContext(
     context.engine = plan.engine;
     context.initialSoundSequenceQueueRoute = plan.initialSoundSequenceQueueRoute;
     context.materializationSequence = plan.materializationSequence;
-    // Keep the deferred lease until every relative source has installed
-    // and buffered enough data to select a common start page.
-    const bool relativeSound = (plan.stepCount == 1 || plan.materializingSoundGroup) &&
-        !planned.deferredFrame && planned.step && planned.step->opcode == harken::ActionOpcodeV1::Play &&
+    // A group cannot publish its resident members before the streamed
+    // members have buffered. Its fixed members still use absolute frames.
+    const bool relativeSound = plan.stepCount == 1 && !planned.deferredFrame && planned.step &&
+        planned.step->opcode == harken::ActionOpcodeV1::Play &&
         planned.step->target.kind == harken::ActionTargetKindV1::Sound;
-    context.materializingDeferred = plan.materializingDeferred && !relativeSound;
+    context.pendingSoundGroup = plan.materializingSoundGroup;
+    context.materializingDeferred = plan.materializingDeferred && !relativeSound && !context.pendingSoundGroup;
     context.initialMediaWaitAllowed = !context.materializingDeferred && !planned.deferred && planned.deferredFrame == 0;
     if (plan.materializingDeferred && planned.step != nullptr) {
         context.preparedDeferredSequence = ResolveInitialActionPreparationSequence(
