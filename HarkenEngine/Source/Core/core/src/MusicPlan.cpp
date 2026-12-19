@@ -498,8 +498,9 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     U64 targetExit = forever;
     std::vector<std::size_t> targetLocks;
     if (target.kind == EndpointKind::Child) {
-        const auto position = stem || change.requestedEnter == EnterAt::SamePosition
-            ? Limit(change.sync) - section.entry.frame : 0;
+        Instant offset;
+        if (!Subtract({Limit(change.sync)}, section.entry, offset)) return VN_INVALID_ARG;
+        const auto position = stem || change.requestedEnter == EnterAt::SamePosition ? offset.frame : 0;
         if (const auto rc = TargetLayout(read, history, p, c, owner, target, row, motive.service,
                                          position, targetTree); rc != VN_OK) return rc;
         if (const auto rc = FirstSection(targetTree, targetExit, targetLocks); rc != VN_OK) return rc;
@@ -613,6 +614,99 @@ VnResult Reconcile(const ReadContext& read, const TreePlan& plan, const Motive& 
     const auto status = detail::Finalize(next, motive.service, std::move(c));
     if (status == VN_OK) out = std::move(next);
     return status;
+} catch (...) { return VN_OUT_OF_MEMORY; }
+
+} // namespace harken::music
+
+namespace harken::music {
+namespace {
+
+void Bump(TreePlan& plan, const Attempt& attempt) {
+    for (auto& i : plan.instances) if (i.attempt == attempt) ++i.attempt.attempt;
+    for (auto& e : plan.events) if (e.attempt == attempt) ++e.attempt.attempt;
+    for (auto& t : plan.selections) if (t.attempt == attempt) ++t.attempt.attempt;
+    for (auto& c : plan.changes) if (c.attempt == attempt) ++c.attempt.attempt;
+    for (auto& l : plan.leaves) if (l.need.attempt == attempt) ++l.need.attempt.attempt;
+}
+
+VnResult DelayFixed(TreePlan& next, Continuation& c, const Attempt& attempt, U64 readyAt) {
+    std::unordered_set<InstanceId> moved;
+    for (auto& leaf : next.leaves) {
+        auto& need = leaf.need;
+        if (need.attempt != attempt || need.required.first >= readyAt) continue;
+        const auto i = Find(next, need.instance);
+        const auto* anchor = GetAnchor(c, need.instance);
+        if (i == next.instances.end() || !anchor || !anchor->source || i->actualStart != forever)
+            return VN_STALE_HANDLE;
+        if (readyAt >= need.required.last) return VN_CAPABILITY_UNAVAILABLE;
+        need.required.first = i->window.first = readyAt;
+        const auto elapsed = readyAt - static_cast<U64>(i->entry);
+        if (const auto rc = MapSource(*anchor->source, elapsed, need); rc != VN_OK) return rc;
+        moved.insert(i->id);
+    }
+    if (moved.empty()) return VN_STALE_HANDLE;
+    for (auto& e : next.events)
+        if (e.kind == EventKind::Start && moved.contains(e.instance)) e.frame = readyAt;
+    for (auto& t : next.selections) if (moved.contains(t.instance)) t.start = readyAt;
+    for (auto& cng : next.changes) if (cng.attempt == attempt) cng.timingReason = Reason::LateMedia;
+    return VN_OK;
+}
+
+} // namespace
+
+VnResult DeferUntil(const ReadContext& read, const TreePlan& plan, const Attempt& attempt, U64 readyAt,
+                    Service service, const SelectionHistory& history, TreePlan& out) noexcept try {
+    if (!Valid(service) || readyAt > INT64_MAX || !plan.continuation || plan.instances.empty() ||
+        plan.paused || plan.moreWork) return VN_INVALID_ARG;
+    const auto late = std::find_if(plan.leaves.begin(), plan.leaves.end(), [&](const auto& leaf) {
+        return leaf.need.attempt == attempt && leaf.need.required.first < readyAt;
+    });
+    if (late == plan.leaves.end()) return VN_STALE_HANDLE;
+    const auto& root = plan.instances.front();
+    TreePlan next;
+    if (root.actualStart == forever && root.window.first == late->need.required.first &&
+        plan.origin.mode == StartMode::Direct && plan.origin.hardEnd == forever) {
+        TreePlan frozen;
+        if (const auto rc = Pause(plan, root.window.first, frozen); rc != VN_OK) return rc;
+        if (const auto rc = Resume(frozen, readyAt, next); rc != VN_OK) return rc;
+        std::vector<Attempt> changed;
+        for (const auto& i : next.instances) {
+            if (std::find(changed.begin(), changed.end(), i.attempt) == changed.end()) changed.push_back(i.attempt);
+        }
+        for (const auto& pending : changed) Bump(next, pending);
+        for (auto& change : next.changes) change.timingReason = Reason::LateMedia;
+    } else next = plan;
+    next.origin.service = service;
+    auto c = std::make_shared<Continuation>(*next.continuation);
+    if (next.instances.front().window.first == root.window.first) {
+        const auto transition = std::find_if(plan.changes.rbegin(), plan.changes.rend(), [&](const auto& change) {
+            if (Started(change) || Cancelled(change) || !Under(plan, late->need.instance, change.target))
+                return false;
+            const auto owner = Find(plan, change.attempt.op.owner);
+            return owner != plan.instances.end() && Live(Config(owner->node));
+        });
+        if (transition != plan.changes.rend()) {
+            const auto owner = Find(plan, transition->attempt.op.owner);
+            const auto target = Find(plan, transition->target);
+            if (target == plan.instances.end()) return VN_STALE_HANDLE;
+            Motive motive;
+            motive.service = service;
+            motive.received = transition->received;
+            motive.due = transition->due;
+            motive.immutableThroughExclusive = transition->immutableThroughExclusive;
+            Cancel(next, *c, *transition, service.now);
+            auto status = Prepare(read, history, next, *c, *owner, transition->to, target->row,
+                                  motive, &*transition, readyAt);
+            if (status != VN_OK) return status;
+        } else {
+            const auto rc = DelayFixed(next, *c, attempt, readyAt);
+            if (rc != VN_OK) return rc;
+            if (root.actualStart == forever) Bump(next, attempt);
+        }
+    }
+    const auto result = Finalize(next, service, std::move(c));
+    if (result == VN_OK) out = std::move(next);
+    return result;
 } catch (...) { return VN_OUT_OF_MEMORY; }
 
 } // namespace harken::music
