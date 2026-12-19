@@ -799,14 +799,14 @@ ResolvedPlayablePropertyCutStorageV1::ResolveInto<PlayableWorldViewV1>(
     const std::uint32_t* selectedChildOrdinals,
     std::uint32_t selectedChildCount,
     const VnObjectId* selectedTrackIds,
-    std::span<const music::MusicPathStep> musicSteps) noexcept;
+    std::span<const music::MusicPathStep> musicSteps, const music::MusicPathSources*) noexcept;
 template ResolvedPlayablePropertyCutStatusV1
 ResolvedPlayablePropertyCutStorageV1::ResolveInto<PackPlaybackView>(
     Buffer& output, const PackPlaybackView& world, const PlayableRefV1& root,
     const std::uint32_t* selectedChildOrdinals,
     std::uint32_t selectedChildCount,
     const VnObjectId* selectedTrackIds,
-    std::span<const music::MusicPathStep> musicSteps) noexcept;
+    std::span<const music::MusicPathStep> musicSteps, const music::MusicPathSources*) noexcept;
 
 VnResult music::ResolveQueueLoop(const PackPlaybackView& world, const ResolvedNode& node,
                                  const MusicPathStep* parent, Count& out) noexcept {
