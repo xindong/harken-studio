@@ -878,8 +878,8 @@ TEST(MusicTransitionHost, RepeatedFractionalQuarterKeepsTheOriginalSampleClock) 
 
 TEST(MusicTransitionHost, ActionQuantizationFollowsCurrentSegmentEntryAndTransport) {
     using Timing = ActionQuantizeTimingV1;
-    enum Case { Beat, Pickup, Resumed, Seek, Marker, Frozen };
-    for (const auto mode : {Beat, Pickup, Resumed, Seek, Marker, Frozen}) {
+    enum Case { Beat, Pickup, Resumed, Seek, Marker, Frozen, Freezing, Restarting };
+    for (const auto mode : {Beat, Pickup, Resumed, Seek, Marker, Frozen, Freezing, Restarting}) {
         SCOPED_TRACE(mode);
         Host host;
         auto& f = host.pack;
@@ -917,21 +917,25 @@ TEST(MusicTransitionHost, ActionQuantizationFollowsCurrentSegmentEntryAndTranspo
             ASSERT_NO_FATAL_FAILURE(host.RenderTo(origin + 4096));
         }
         VnMusicActionStatusV1 status{};
-        if (mode == Resumed) {
+        if (mode == Resumed || mode == Restarting) {
             ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
             const auto freeze = status.effectiveMixFrame;
             ASSERT_NO_FATAL_FAILURE(host.Render(32));
             ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
             origin += status.effectiveMixFrame - freeze;
-            ASSERT_NO_FATAL_FAILURE(host.Render(12));
+            if (mode == Resumed) {
+                ASSERT_NO_FATAL_FAILURE(host.Render(12));
+            }
         } else if (mode == Seek) {
             ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_SEEK, status, rate / 4));
             origin = status.effectiveMixFrame;
             ASSERT_NO_FATAL_FAILURE(host.Render(12));
         }
-        if (mode == Frozen) {
+        if (mode == Frozen || mode == Freezing) {
             ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
-            ASSERT_NO_FATAL_FAILURE(host.Render(16));
+            if (mode == Frozen) {
+                ASSERT_NO_FATAL_FAILURE(host.Render(16));
+            }
         }
         const auto expected = origin + (mode == Marker ? 4 * rate : mode == Pickup ? 2 * rate :
                                         mode == Seek ? rate / 4 : rate / 2);
@@ -941,7 +945,7 @@ TEST(MusicTransitionHost, ActionQuantizationFollowsCurrentSegmentEntryAndTranspo
         ASSERT_NO_FATAL_FAILURE(host.RenderTo(expected + rate / 4));
         const auto audible = std::find_if(host.right.begin(), host.right.end(),
             [](float sample) { return sample > .00001f; });
-        if (mode == Frozen) {
+        if (mode == Frozen || mode == Freezing) {
             EXPECT_EQ(host.right.end(), audible);
             ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
             ASSERT_NO_FATAL_FAILURE(host.Render(16));

@@ -2065,7 +2065,10 @@ std::optional<std::uint64_t> MusicSegmentBoundary(const harken::EnginePlayableSe
     const auto& tree = row.scheduleAggregate->musicTree->tree;
     if (!tree || tree->cancelled || tree->failed || tree->plan.instances.empty()) return {};
     const auto& root = tree->plan.instances.front();
-    const auto logical = tree->transport.ToLogicalFrame(after);
+    // The mixer may not have reached an already accepted control edge.
+    // Use its committed projection, as future selection tickets do.
+    const auto offset = tree->plan.origin.identity.mixOffset;
+    const auto logical = after - std::min(after, offset);
     if (root.ref.kind != harken::PlayableKindV1::Segment || logical >= root.exit || logical > INT64_MAX)
         return {};
 
@@ -2081,9 +2084,10 @@ std::optional<std::uint64_t> MusicSegmentBoundary(const harken::EnginePlayableSe
     } else if (timing != Timing::NextMarker && timing != Timing::ExitMarker) {
         return {};
     }
-    if (boundary > root.hardEnd || boundary > root.window.last) return {};
-    const auto frame = tree->transport.ToMixFrame(boundary);
-    if (frame == mu::forever || frame <= after || frame >= tree->failureAt) return {};
+    if (boundary > root.hardEnd || boundary > root.window.last || boundary >= tree->failureAt) return {};
+    const auto frame = SaturatingAdd(boundary, offset);
+    if (frame == mu::forever || frame <= after || (tree->plan.paused && frame >= tree->pausedMixFrame))
+        return {};
     return frame;
 }
 
