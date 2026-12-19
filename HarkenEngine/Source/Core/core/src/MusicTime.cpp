@@ -9,17 +9,34 @@
 namespace harken::music {
 
 bool ToInstant(I64 units, U32 rate, const Clock* clock, Instant& out) noexcept {
-    const TempoSegment segment{{0}, clock ? clock->microsPerQuarter : 500000};
-    ClockKernel kernel;
-    if (!kernel.Reset(rate, &segment, 1)) return false;
-    const auto whole = clock ? kernel.TickToFrame({units}).value : kernel.TimeToFrame({units}).value;
-    if (whole == INT64_MIN || whole == INT64_MAX) return false;
-    const I64 denominator = clock ? kClockPulsesPerQuarter * 1000000 : 1000000000;
-    const I64 factor = clock ? clock->microsPerQuarter * rate : rate;
-    // Bound the product before multiplying. Both remainders fit in 30 bits.
-    auto remainder = ((units % denominator) * (factor % denominator)) % denominator;
-    if (remainder < 0) remainder += denominator;
-    out = {whole, static_cast<U64>(remainder) * (Instant::denominator / denominator)};
+    if (!rate || (clock && clock->microsPerQuarter <= 0)) return false;
+    if (!units) { out = {}; return true; }
+    // Timing only needs the forward map. ClockKernel also guarantees an
+    // inverse, which excludes valid grids with several ticks per frame.
+    constexpr U64 ticks = kClockPulsesPerQuarter * 1'000'000;
+    constexpr U64 nanos = 1'000'000'000;
+    static_assert(Instant::denominator % ticks == 0 && Instant::denominator % nanos == 0);
+    const U64 base = clock ? ticks : nanos;
+    const U64 scale = clock ? static_cast<U64>(clock->microsPerQuarter) : 1;
+    const U64 length = units < 0 ? 0 - static_cast<U64>(units) : static_cast<U64>(units);
+    // Divide both factors before multiplication. Each residual product is
+    // bounded by base * UINT32_MAX, even for INT64_MIN and a very slow clock.
+    if (scale / base > INT64_MAX / rate) return false;
+    const U64 sub = (scale % base) * rate;
+    const U64 whole = (scale / base) * rate + sub / base;
+    const U64 part = sub % base;
+    const U64 residual = (length % base) * part;
+    U64 fraction = residual % base;
+    U64 extra = (length / base) * part + residual / base;
+    if (units < 0 && fraction) {
+        ++extra;
+        fraction = base - fraction;
+    }
+    // INT64_MIN and INT64_MAX are reserved timeline sentinels.
+    const U64 limit = units < 0 ? INT64_MAX : INT64_MAX - 1;
+    if (extra > limit || whole > (limit - extra) / length) return false;
+    const auto frames = static_cast<I64>(whole * length + extra);
+    out = {units < 0 ? -frames : frames, fraction * (Instant::denominator / base)};
     return true;
 }
 

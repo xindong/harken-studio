@@ -74,6 +74,86 @@ TEST(MusicPack, MixedInitAndMusicContent) {
     }
 }
 
+TEST(MusicPack, ForwardClockPlaysAQuarterEvenWhenEachTickIsHalfAFrame) {
+    Fixture f;
+    f.MakeSegment(f.Stereo(4096, .25f, 0));
+    f.music.segments[0].clock.microsPerQuarter = 10'000;
+    ASSERT_TRUE(f.Build());
+    auto config = harkentest::MakeNullConfig(8, 256, 48000);
+    config.maxTriggerDepth = 2;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(f, report));
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = f.actionId;
+    VnActionFiringHandle firing = 0;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    harkentest::Capture pcm;
+    for (unsigned i = 0; i < 24; ++i) {
+        harkentest::PumpAndCapture(session.Engine(), 1, pcm);
+        ASSERT_EQ(VN_OK, Vn_Update());
+    }
+    EXPECT_EQ(480, std::count_if(pcm.left.begin(), pcm.left.end(), [](float value) { return value > .001f; }));
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+}
+
+TEST(MusicPack, MinimumPlayableClipUsesTheDestinationRate) {
+    Fixture f;
+    f.MakeSegment(f.Stereo(4096, .25f, 0));
+    f.music.segments.front().clock.microsPerQuarter = 10'000;
+    f.music.clips.front().duration = 2;
+    ASSERT_TRUE(f.Build());
+    for (auto rate : {44100u, 48000u}) {
+        SCOPED_TRACE(rate);
+        auto config = harkentest::MakeNullConfig(8, 256, rate);
+        config.maxTriggerDepth = 2;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        VnCanonicalPackSetActivationReportV1 report{};
+        EXPECT_EQ(rate == 48000 ? VN_OK : VN_CAPABILITY_UNAVAILABLE, Activate(f, report));
+    }
+}
+
+TEST(MusicPack, UnrepresentableClockAndClipFailBeforePublishingTheReplacement) {
+    Fixture f;
+    f.MakeSegment(f.Stereo(4096, .25f, 0));
+    ASSERT_TRUE(f.Build());
+    auto config = harkentest::MakeNullConfig(8, 256, 48000);
+    config.maxTriggerDepth = 2;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    VnCanonicalPackSetActivationReportV1 report{};
+    VnPackHandle content = 0;
+    ASSERT_EQ(VN_OK, Activate(f, report, nullptr, &content));
+    const auto generation = session.Engine()->packComposition.CompositeGeneration();
+    const auto reject = [&] {
+        f.revision = 2;
+        ASSERT_TRUE(f.Build());
+        ASSERT_EQ(VN_CAPABILITY_UNAVAILABLE, Activate(f, report, nullptr, &content));
+        EXPECT_EQ(generation, session.Engine()->packComposition.CompositeGeneration());
+    };
+    auto& segment = f.music.segments.front();
+    auto& clip = f.music.clips.front();
+    segment.ticks.exit = INT64_MAX;
+    ASSERT_NO_FATAL_FAILURE(reject());
+    segment.ticks.exit = 960;
+    clip.start = INT64_MAX - clip.duration;
+    ASSERT_NO_FATAL_FAILURE(reject());
+    clip.start = 0;
+    segment.clock.microsPerQuarter = 10'000;
+    segment.ticks.exit = 1;
+    ASSERT_NO_FATAL_FAILURE(reject());
+    segment.ticks.exit = 960;
+    clip.duration = 1;
+    ASSERT_NO_FATAL_FAILURE(reject());
+    clip.duration = 2;
+    ASSERT_TRUE(f.Build());
+    ASSERT_EQ(VN_OK, Activate(f, report, nullptr, &content));
+    EXPECT_NE(generation, session.Engine()->packComposition.CompositeGeneration());
+}
+
 TEST(MusicPack, MatchWithTwoSoundsAndActionWrites) {
     Fixture f;
     f.MakeTwoSounds(f.Stereo(2048, .25f, 0), f.Stereo(4096, 0, .5f));

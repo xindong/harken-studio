@@ -1,4 +1,5 @@
 #include "harken/core/MusicTime.h"
+#include "harken/core/ClockKernel.h"
 #include "../../Source/Core/core/src/MusicSelection.h"
 #include <algorithm>
 
@@ -29,6 +30,50 @@ TEST(MusicTime, KeepsSignedPickupAndFractionsAcrossRepeatedBars) {
     EXPECT_FALSE(Scale(beat, UINT64_MAX, frame));
     clock.microsPerQuarter = 0;
     EXPECT_FALSE(ToInstant(1, 48000, &clock, frame));
+}
+
+TEST(MusicTime, ForwardClockRetainsSubframeTicksAndChecksTheFinalProduct) {
+    Clock clock{10'000, 4, 4};
+    Instant tick, pickup, beat, sum;
+    ASSERT_TRUE(ToInstant(1, 48000, &clock, tick));
+    EXPECT_EQ((Instant{0, Instant::denominator / 2}), tick);
+    ASSERT_TRUE(ToInstant(-1, 48000, &clock, pickup));
+    EXPECT_EQ((Instant{-1, Instant::denominator / 2}), pickup);
+    ASSERT_TRUE(Add(tick, pickup, sum));
+    EXPECT_EQ(Instant{}, sum);
+    ASSERT_TRUE(NextGrid(clock, 3840, {}, 48000, 480, false, beat));
+    EXPECT_EQ((Instant{960}), beat);
+    ASSERT_TRUE(ToInstant(960, 44100, &clock, beat));
+    EXPECT_EQ((Instant{441}), beat);
+
+    // micros * rate alone overflows 64 bits. A quarter still fits exactly.
+    clock.microsPerQuarter = INT64_MAX;
+    ASSERT_TRUE(ToInstant(960, 48000, &clock, beat));
+    EXPECT_EQ((Instant{442721857769029238, 17664000000}), beat);
+    ASSERT_TRUE(ToInstant(-960, 48000, &clock, pickup));
+    ASSERT_TRUE(Add(beat, pickup, sum));
+    EXPECT_EQ(Instant{}, sum);
+    EXPECT_FALSE(ToInstant(960 * 64, 48000, &clock, sum));
+    EXPECT_FALSE(ToInstant(INT64_MIN, 48000, &clock, sum));
+    EXPECT_FALSE(ToInstant(0, 0, &clock, sum));
+}
+
+TEST(MusicTime, ForwardGridMatchesTheReversibleClockOnItsDomain) {
+    for (const U32 rate : {44100u, 48000u, 96000u, 192000u}) {
+        for (const I64 tempo : {30000LL, 500003LL, 60'000'000'000LL}) {
+            const harken::TempoSegment segment{{0}, tempo};
+            harken::ClockKernel reversible;
+            ASSERT_TRUE(reversible.Reset(rate, &segment, 1));
+            const Clock clock{tempo, 4, 4};
+            for (const I64 value : {-978654321LL, -961LL, -1LL, 0LL, 1LL, 961LL, 978654321LL}) {
+                Instant musical, absolute;
+                ASSERT_TRUE(ToInstant(value, rate, &clock, musical));
+                ASSERT_TRUE(ToInstant(value, rate, nullptr, absolute));
+                EXPECT_EQ(reversible.TickToFrame({value}).value, musical.frame);
+                EXPECT_EQ(reversible.TimeToFrame({value}).value, absolute.frame);
+            }
+        }
+    }
 }
 
 TEST(MusicTime, NextBeatIsStrictWithEntryAndOffGridExit) {

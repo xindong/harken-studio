@@ -1,4 +1,5 @@
 #include "harken/core/detail/MusicProgramInstall.h"
+#include "harken/core/MusicTime.h"
 #include "harken/core/detail/MusicBlend.h"
 #include "harken/core/detail/MusicFingerprint.h"
 
@@ -349,7 +350,46 @@ VnResult IncludeAncestors(Entry& entry) {
     return ValidateMusicExecution(cost, kKnownFeatures);
 }
 
+bool Representable(const Bounds& bounds, const Clock* clock, U32 rate) noexcept {
+    Instant first, last, exit, span;
+    return ToInstant(bounds.contentStart, rate, clock, first) &&
+        ToInstant(bounds.contentEnd, rate, clock, last) && ToInstant(bounds.exit, rate, clock, exit) &&
+        (!bounds.exit || exit.frame > 0) &&
+        Subtract(std::max(last, exit), std::min(first, Instant{}), span) && span.frame < INT64_MAX;
+}
+
+bool Representable(const ResolvedNode& node, U32 rate) noexcept {
+    if (node.handle->self.kind != Kind::Track) return true;
+    const auto& data = *node.program;
+    const auto& track = data.tracks[node.handle->detail];
+    const auto* clock = node.segmentContext ? &node.segmentContext->clock : nullptr;
+    if (!clock && !Representable(data.trackBounds[track.ownBounds], nullptr, rate)) return false;
+    for (const auto& clip : data.Clips(track)) {
+        // A repeated clip must span a sample at every fractional entry phase.
+        Instant first, last, length;
+        if (!ToInstant(clip.start, rate, clock, first) ||
+            !ToInstant(clip.start + clip.duration, rate, clock, last) ||
+            !Subtract(last, first, length) || length.frame < 1 || length.frame == INT64_MAX) return false;
+    }
+    return true;
+}
+
 } // namespace
+
+VnResult ValidateMusicTiming(const Published& published, U32 rate) noexcept {
+    if (!published.playbackStore) return VN_OK;
+    for (const auto& owner : published.playbackStore->owners) {
+        if (owner.musicNodes.empty()) continue;
+        const auto& program = *owner.snapshot.definitionView.musicProgram;
+        for (const auto& context : owner.musicContexts)
+            if (!Representable(context.ticks, &context.clock, rate)) return VN_CAPABILITY_UNAVAILABLE;
+        for (const auto& context : program.isolatedContexts)
+            if (!Representable(context.ticks, &context.clock, rate)) return VN_CAPABILITY_UNAVAILABLE;
+        for (const auto& node : owner.musicNodes)
+            if (!Representable(node, rate)) return VN_CAPABILITY_UNAVAILABLE;
+    }
+    return VN_OK;
+}
 
 VnResult BuildMusicIndex(Published& published, PackPlaybackOwnerStore& store) {
     std::size_t count = 0;

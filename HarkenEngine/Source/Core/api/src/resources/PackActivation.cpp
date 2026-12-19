@@ -32,6 +32,7 @@
 #include "harken/core/PlayablePropertyCut.h"
 #include "harken/core/PlayablePropertyRuntime.h"
 #include "harken/core/Utf8Path.h"
+#include "harken/core/detail/MusicProgramInstall.h"
 #include "harken/dsp/GainRamp.h"
 #include "harken/media/CanonicalAttenuationFingerprint.h"
 #include "harken/media/ExternalMediaRoot.h"
@@ -498,6 +499,8 @@ VnResult PrepareCanonicalOwners(
         if (next == nullptr) {
             return VN_OK;
         }
+        const auto timing = music::ValidateMusicTiming(*next, engine.config.mixRate.SampleRate());
+        if (timing != VN_OK) return timing;
         for (const auto& owner : next->owners) {
             if (!engine.PrepareQueueSelectionStorage(owner.view)) return VN_BACKPRESSURE;
         }
