@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "producingPackage": "m0-5",
   "kind": "wire-opcodes",
-  "count": 113,
+  "count": 114,
   "entries": [
     {
       "name": "Vn_Init",
@@ -455,6 +455,10 @@
     {
       "name": "Vn_CreateEmitterEx",
       "opcode": 198
+    },
+    {
+      "name": "Vn_ControlMusicAction",
+      "opcode": 199
     }
   ]
 }

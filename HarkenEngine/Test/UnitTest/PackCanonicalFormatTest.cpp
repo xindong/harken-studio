@@ -1172,7 +1172,8 @@ TEST(PackCanonicalFormat, UnknownProgramBodyVintageIsIncompatible) {
         PackCanonicalImage image;
         return ParsePackCanonicalImage(bytes.data(), bytes.size(), &image);
     };
-    EXPECT_EQ(VN_PACK_INCOMPATIBLE, parseAs(kCurrentWorldBodyVintageV21 + 1));
+    EXPECT_EQ(VN_PACK_INCOMPATIBLE, parseAs(kCurrentWorldBodyVintageV22 + 1));
+    EXPECT_EQ(VN_BAD_PACK, parseAs(kCurrentWorldBodyVintageV22));
     EXPECT_EQ(VN_BAD_PACK, parseAs(kCurrentWorldBodyVintageV21));
 }
 
