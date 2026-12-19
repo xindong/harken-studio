@@ -211,6 +211,7 @@ public:
         bool pendingImmediateStart = false;
         bool startBound = true;
         bool publishOnLaneStart = false;
+        bool transientControl = false;
         ProgramGeneration programGeneration = 0;
         TimelineSemanticTarget target{};
         ParentAudioGroupRef parentGroup{};
@@ -806,7 +807,8 @@ public:
                  std::uint64_t startFrame, std::uint64_t armDeadline,
                  ProgramGeneration programGeneration,
                  const TimelineSemanticTarget& target,
-                 TimelineArmToken* outToken) noexcept;
+                 TimelineArmToken* outToken,
+                 TimelineArmOperationKind kind = TimelineArmOperationKind::Start) noexcept;
     bool ReserveGrouped(std::uint32_t renderSlot,
                         std::uint32_t renderGeneration,
                         std::uint64_t startFrame,
@@ -1192,7 +1194,8 @@ private:
                          std::uint16_t memberIndex,
                          bool grouped, bool prepared, bool pendingImmediateStart,
                          TimelineArmToken* outToken,
-                         const AuthoredControlMetadata* control = nullptr) noexcept;
+                         const AuthoredControlMetadata* control = nullptr,
+                         bool transientControl = false) noexcept;
     static void ReleaseAuthoredControlProof(AuthoredControlBucketProof& proof) noexcept;
 
     // Producer-only issuance bookkeeping; audio never reads or resets these records.

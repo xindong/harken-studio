@@ -25,6 +25,7 @@ bool ActionDeferredRecordTable::Reset() {
     rows_.Swap(rows);
     preparedCount_ = 0;
     liveCount_ = 0;
+    pendingStops_ = 0;
     highWater_ = 0;
     quarantinedCount_ = 0;
     return true;
@@ -220,6 +221,7 @@ void ActionDeferredRecordTable::CommitValidated(
     row.state = ActionDeferredRecordState::Held;
     --preparedCount_;
     ++liveCount_;
+    if (row.record.pendingPlayFiring) ++pendingStops_;
     highWater_ = std::max(highWater_, liveCount_);
     *token = {};
 }
@@ -689,6 +691,54 @@ bool ActionDeferredRecordTable::RetryClaim(
     return true;
 }
 
+bool ActionDeferredRecordTable::InstallObservedPlayInputs(ActionDeferredRecordToken token,
+    std::shared_ptr<const DeferredPlayInputs> inputs) noexcept {
+    auto* row = Resolve(token);
+    if (!row || row->state != ActionDeferredRecordState::Held || row->heldCancelOwned ||
+        !row->record.pendingMediaEntry || !inputs || !inputs->prebuffer ||
+        (row->record.playInputs && row->record.playInputs->prebuffer)) return false;
+    row->record.playInputs = std::move(inputs);
+    return true;
+}
+
+bool ActionDeferredRecordTable::StopBeforeOnset(DeferredIntentPool& pool, ActionFiringHandle firing,
+    std::uint32_t step, std::uint64_t cutoff) noexcept {
+    if (!pendingStops_) return false;
+    // Multiple observers can be withdrawn independently. Only the earliest
+    // surviving Stop can claim a Play that never obtained an instance.
+    ActionDeferredRecord* winner = nullptr;
+    const DeferredIntent* selected = nullptr;
+    for (auto& row : rows_) {
+        auto& target = row.record;
+        if (row.state != ActionDeferredRecordState::Held || row.heldCancelOwned ||
+            target.pendingPlayFiring != firing || target.pendingPlayStepIndex != step ||
+            target.intendedBoundaryFrame > cutoff) continue;
+        const auto* entry = pool.Validate(row.poolToken, DeferredIntentEntryState::Held);
+        if (entry && (!selected || DeferredPrecedes(entry->intent, static_cast<std::uint32_t>(entry->intent.payload),
+                                                    *selected, static_cast<std::uint32_t>(selected->payload)))) {
+            winner = &target;
+            selected = &entry->intent;
+        }
+    }
+    if (winner) winner->stoppedBeforeOnset = true;
+    return winner != nullptr;
+}
+
+void ActionDeferredRecordTable::BindPendingStops(ActionFiringHandle firing, std::uint32_t step,
+    PlayableInstanceHandle root, std::uint64_t epoch) noexcept {
+    if (!pendingStops_) return;
+    for (auto& row : rows_) {
+        auto& target = row.record;
+        if (row.state != ActionDeferredRecordState::Held || row.heldCancelOwned ||
+            target.pendingPlayFiring != firing || target.pendingPlayStepIndex != step) continue;
+        target.rootPlayable = root;
+        target.rootScheduleEpoch = epoch;
+        target.pendingPlayFiring = 0;
+        target.pendingPlayStepIndex = UINT32_MAX;
+        --pendingStops_;
+    }
+}
+
 bool ActionDeferredRecordTable::RebaseHeldPendingStop(
     ActionDeferredRecordToken token, DeferredIntentPool* pool,
     std::uint64_t firstRowFrame, std::uint64_t lastRowFrame) noexcept {
@@ -762,6 +812,7 @@ bool ActionDeferredRecordTable::Finalize(Row& row) noexcept {
         return false;
     }
     --liveCount_;
+    if (row.record.pendingPlayFiring) --pendingStops_;
     row.record = {};
     row.poolToken = {};
     row.heldCancelOwned = false;

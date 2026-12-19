@@ -5477,9 +5477,10 @@ void VoicePool::HandleVoiceLifecycle(std::uint32_t slotIndex, Slot& slot,
                     slot.render.timelineArmSlot,
                     slot.render.timelineArmGeneration, slotIndex,
                     slot.generation.load(std::memory_order_relaxed)};
-                if (slot.render.musicTerminal != SourceTerminalKind::None) {
-                    // A future music leaf can end before the timeline consumes
-                    // Start. Such an Armed row must first enter CancelRequested.
+                if (slot.render.musicTerminal != SourceTerminalKind::None ||
+                    (slot.render.timelineGated && slot.render.authoredRootStopApplied)) {
+                    // A future music leaf or an authored Stop can end a voice
+                    // before Start. Its arm must first enter CancelRequested.
                     // Keep the native owner silent if a producer is still
                     // holding that exact row. Retry after the next reader cut.
                     if (slot.render.timelineGated) (void)m_timelineArms->RequestCancel(token);

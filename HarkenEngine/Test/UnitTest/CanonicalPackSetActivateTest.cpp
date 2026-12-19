@@ -5488,20 +5488,23 @@ TEST(CanonicalPackSetActivate, HostColdStreamStartsOrCancelsWithoutReadingOnCall
 TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) {
     using namespace packstream;
     enum class Start { Resident, Cold, HeaderHeld, PayloadHeld, Replay, Cancel, PairHeader,
-                       PairPayload, PairShared, PendingReplay, NearAfterFarResident, NearAfterFarCold, NearAfterFarHeld };
+                       PairPayload, PairShared, PendingReplay, NearAfterFarResident, NearAfterFarCold, NearAfterFarHeld,
+                       TimedResident, TimedCold };
     std::array<float, 2048> residentStop{};
     std::array<float, 2048> residentNearStop{};
     std::array<VnActionStepResult, 2> residentFar{};
     for (const auto kind : {Start::Resident, Start::Cold, Start::HeaderHeld, Start::PayloadHeld,
                             Start::Replay, Start::Cancel, Start::PairHeader, Start::PairPayload,
                             Start::PairShared, Start::PendingReplay, Start::NearAfterFarResident,
-                            Start::NearAfterFarCold, Start::NearAfterFarHeld}) {
+                            Start::NearAfterFarCold, Start::NearAfterFarHeld, Start::TimedResident, Start::TimedCold}) {
         SCOPED_TRACE(static_cast<int>(kind));
         constexpr unsigned frames = 24576;
         constexpr unsigned stopFrame = 4 * 256 + 12000;
+        constexpr unsigned nearFrame = 4 * 256 + 2400;
         const bool twoStops = kind == Start::NearAfterFarResident || kind == Start::NearAfterFarCold ||
             kind == Start::NearAfterFarHeld;
-        const bool streamed = kind != Start::Resident && kind != Start::NearAfterFarResident;
+        const bool timed = kind == Start::TimedResident || kind == Start::TimedCold;
+        const bool streamed = kind != Start::Resident && kind != Start::NearAfterFarResident && kind != Start::TimedResident;
         const bool pair = kind == Start::PairHeader || kind == Start::PairPayload || kind == Start::PairShared;
         const bool replayed = kind == Start::Replay || kind == Start::PendingReplay;
         const auto stopIndex = pair || twoStops ? 2u : 1u;
@@ -5517,6 +5520,7 @@ TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) 
         RuntimeMediaReferenceFixture ref{media.id, streamed, streamed, media.bytes};
         ref.secondAction = harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1);
         ref.stopDelayNs = 250'000'000;
+        if (timed) ref.delayNs = 50'000'000;
         if (twoStops) ref.secondStopDelayNs = 50'000'000;
         if (pair) {
             sibling.id = harkentest::ObjectId(8392);
@@ -5570,7 +5574,8 @@ TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) 
         };
         checkFar(0);
         std::array<float, 512> output{};
-        unsigned audible{}, misaligned{};
+        unsigned audible{}, misaligned{}, first = UINT32_MAX;
+        unsigned firstMismatch = UINT32_MAX, lastMismatch = 0, lastAudible = 0;
         for (unsigned block = 0; block < 225; ++block) {
             if (block == 24 && replayed) {
                 post.actionId = ref.secondAction;
@@ -5600,7 +5605,11 @@ TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) 
             for (unsigned i = 0; i < 256; ++i) {
                 const unsigned frame = block * 256 + i;
                 const auto value = output[i * 2];
-                if (value != 0.0f) ++audible;
+                if (value != 0.0f) {
+                    if (first == UINT32_MAX) first = frame;
+                    lastAudible = frame;
+                    ++audible;
+                }
                 if (frame >= stopFrame - 1024 && frame < stopFrame + 1024) {
                     const auto index = frame - (stopFrame - 1024);
                     if (kind == Start::Resident) residentStop[index] = value;
@@ -5608,24 +5617,31 @@ TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) 
                         (held || twoStops ? 0.0f : residentStop[index]);
                     if (std::abs(value - wanted) > 0.000001f) ++misaligned;
                 }
-                constexpr unsigned nearFrame = 4 * 256 + 2400;
                 if (twoStops && frame >= nearFrame - 1024 && frame < nearFrame + 1024) {
                     const auto index = frame - (nearFrame - 1024);
                     if (!streamed) residentNearStop[index] = value;
-                    if (std::abs(value - (held ? 0.0f : residentNearStop[index])) > 0.000001f) ++misaligned;
+                    if (std::abs(value - (held ? 0.0f : residentNearStop[index])) > 0.000001f) {
+                        firstMismatch = std::min(firstMismatch, frame);
+                        lastMismatch = frame;
+                        ++misaligned;
+                    }
                 }
             }
-            // Leave one block of schedule lead even on coarse host timers.
-            // Avoid consuming an overdue backlog after a slow worker pass.
-            if (block % 3 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(6));
+            // Let the cold stream fill at real-time pace before the whole
+            // near Stop comparison window. Later blocks may run in bursts.
+            if ((kind == Start::NearAfterFarCold && block < 8) || block % 3 == 0)
+                std::this_thread::sleep_for(std::chrono::milliseconds(6));
         }
         EXPECT_FLOAT_EQ(0.25f, residentStop.front());
+        if (timed) EXPECT_EQ(4 * 256 + 2400, first);
         EXPECT_FLOAT_EQ(0.0f, residentStop.back());
         if (twoStops) {
+            if (!held) EXPECT_LE(first, nearFrame - 1024);
             EXPECT_FLOAT_EQ(0.25f, residentNearStop.front());
             EXPECT_FLOAT_EQ(0.0f, residentNearStop.back());
         }
-        EXPECT_EQ(0u, misaligned);
+        EXPECT_EQ(0u, misaligned) << "first=" << first << " audible=" << audible << " last=" << lastAudible
+                                  << " mismatches=" << firstMismatch << ".." << lastMismatch;
         if (held) EXPECT_EQ(pair || replayed ? frames : 0u, audible);
         VnActionFiringInfo state{};
         state.structSize = sizeof(state);
@@ -5662,6 +5678,150 @@ TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) 
         if (kind == Start::PairShared) EXPECT_EQ(1u, media.opens);
         EXPECT_FALSE(sibling.readOnCaller.load());
         EXPECT_EQ(sibling.opens, sibling.releases.load());
+    }
+}
+
+TEST(CanonicalPackSetActivate, HostSeparateStopKeepsItsAcceptedTargetDuringColdOpen) {
+    using namespace packstream;
+    enum class Case { Resident, Timed, Held, CancelStop, Replay, Deadline, Immediate, Before, Equal, Outside, TwoStops,
+                      Payload, NearPairResident, NearPairCold, OpenBefore, OpenEqual, PayloadBefore, CancelBefore,
+                      CancelReadyResident, CancelReadyCold, OpenResident, EqualResident };
+    constexpr unsigned frames = 16384;
+    constexpr unsigned start = 4 * 256 + 2400;
+    std::array<float, 1024> reference{};
+    for (const auto test : { Case::Resident, Case::Timed, Case::Held, Case::CancelStop, Case::Replay,
+                            Case::Deadline, Case::Immediate, Case::Before, Case::Equal, Case::Outside, Case::TwoStops,
+                            Case::Payload, Case::NearPairResident, Case::NearPairCold,
+                            Case::CancelReadyResident, Case::CancelReadyCold, Case::OpenResident,
+                            Case::EqualResident, Case::OpenBefore,
+                            Case::OpenEqual, Case::PayloadBefore, Case::CancelBefore }) {
+        SCOPED_TRACE(static_cast<int>(test));
+        const bool pair = test == Case::NearPairResident || test == Case::NearPairCold;
+        const bool cancelReady = test == Case::CancelReadyResident || test == Case::CancelReadyCold;
+        const bool streamed = test != Case::Resident && test != Case::NearPairResident &&
+            test != Case::CancelReadyResident && test != Case::OpenResident && test != Case::EqualResident;
+        const bool fixed = test == Case::Resident || test == Case::Timed || test == Case::Deadline || pair;
+        const unsigned stop = 4 * 256 + (pair ? 4800 : 12000);
+        const bool before = test == Case::Before || test == Case::OpenBefore ||
+            test == Case::PayloadBefore || test == Case::CancelBefore || cancelReady || test == Case::OpenResident;
+        const bool equal = test == Case::Equal || test == Case::OpenEqual || test == Case::EqualResident;
+        const bool playsFully = test == Case::CancelStop || test == Case::Replay ||
+            test == Case::Outside || test == Case::CancelBefore || cancelReady;
+        LogicalMedia media;
+        const std::vector<float> samples(2 * frames, 0.25f);
+        const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
+        const std::span bytes(reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float));
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, bytes, media.bytes));
+        RuntimeMediaReferenceFixture ref{media.id, streamed, streamed, media.bytes};
+        ref.secondAction = harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1);
+        ref.separateStop = true;
+        ref.stopDelayNs = pair ? 100'000'000 : fixed ? 250'000'000 : test == Case::Immediate ? 0 : 50'000'000;
+        if (pair) ref.secondStopDelayNs = 75'000'000;
+        ref.delayNs = fixed || equal ? 50'000'000 : before ? 100'000'000 :
+            test == Case::Outside ? 250'000'000 : 0;
+        PathSet set("host-separate-stop");
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+            PathSet::ContentId(), 1, streamed, samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+        auto config = StreamConfig();
+        config.deviceMode = VN_DEVICE_HOST;
+        config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+        config.scheduleLeadBlocks = 4;
+        config.scheduleHorizonFrames = 8192;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto resolver = media.Resolver();
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        media.holdPayload = streamed;
+        media.payloadStart = test == Case::Payload || test == Case::PayloadBefore ?
+            harken::LoadLE64(media.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset)) : 0;
+        VnPostActionDesc post{sizeof(post)};
+        post.actionId = ref.secondAction;
+        VnActionFiringHandle play{}, observer{}, later{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &play));
+        post.actionId = action;
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &observer));
+        VnActionStepResult observed{sizeof(observed)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(observer, 0, &observed));
+        EXPECT_EQ(test == Case::Outside ? 0u : 1u, observed.capturedPlayableCount);
+        if (pair) {
+            VnActionStepResult duplicate{sizeof(duplicate)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionStep(observer, 1, &duplicate));
+            EXPECT_EQ(0u, duplicate.capturedPlayableCount);
+        }
+        std::array<float, 512> output{};
+        unsigned first = UINT32_MAX, audible = 0, mismatches = 0;
+        for (unsigned block = 0; block < 136; ++block) {
+            if (block == 2) {
+                if (test == Case::TwoStops) ASSERT_EQ(VN_OK, Vn_PostAction(&post, &later));
+                if (test == Case::CancelStop || test == Case::TwoStops || test == Case::CancelBefore)
+                    ASSERT_EQ(VN_OK, Vn_StopActionFiring(observer, 0));
+                if (test == Case::Replay) ASSERT_EQ(VN_OK, Vn_StopActionFiring(play, 0));
+                if ((fixed && test != Case::Deadline) || test == Case::OpenBefore ||
+                    test == Case::OpenEqual || test == Case::CancelBefore || cancelReady) media.holdPayload = false;
+            }
+            if (block == 8 && (cancelReady || test == Case::OpenBefore || test == Case::OpenEqual)) {
+                VnActionStepResult scheduled{sizeof(scheduled)};
+                ASSERT_EQ(VN_OK, Vn_QueryActionStep(play, 0, &scheduled));
+                EXPECT_EQ(VN_ACTION_STEP_ACTIVE, scheduled.state);
+                EXPECT_NE(0u, scheduled.producedPlayableInstance);
+                if (cancelReady) EXPECT_EQ(VN_OK, Vn_StopActionFiring(observer, 0));
+            }
+            if (block == 6 && test == Case::Replay) {
+                ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(play));
+                post.actionId = ref.secondAction;
+                ASSERT_EQ(VN_OK, Vn_PostAction(&post, &play));
+            }
+            if (block == 32) {
+                if (test == Case::Payload || test == Case::PayloadBefore) EXPECT_TRUE(media.payloadEntered.load());
+                media.holdPayload = false;
+            }
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+            ASSERT_EQ(VN_OK, Vn_Update());
+            for (unsigned i = 0; i < 256; ++i) {
+                const auto frame = block * 256 + i;
+                const auto value = output[2 * i];
+                if (value != 0.0f) {
+                    if (first == UINT32_MAX) first = frame;
+                    ++audible;
+                }
+                if (frame < stop - 512 || frame >= stop + 512) continue;
+                const auto index = frame - (stop - 512);
+                if (!streamed) reference[index] = value;
+                if (streamed && value != reference[index]) ++mismatches;
+            }
+            if ((block < 8 && (cancelReady || test == Case::OpenBefore || test == Case::OpenEqual)) || block % 3 == 0)
+                std::this_thread::sleep_for(std::chrono::milliseconds(6));
+        }
+        if (fixed && test != Case::Deadline) {
+            EXPECT_EQ(start, first);
+            EXPECT_EQ(0u, mismatches);
+            EXPECT_FLOAT_EQ(0.25f, reference.front());
+            EXPECT_FLOAT_EQ(0.0f, reference.back());
+        } else EXPECT_EQ(playsFully ? frames : 0u, audible);
+        VnActionFiringInfo outcome{sizeof(outcome)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(play, &outcome));
+        EXPECT_EQ(test == Case::Deadline ? VN_ACTION_OUTCOME_FAILED : VN_ACTION_OUTCOME_SUCCEEDED, outcome.outcome);
+        if (test == Case::Deadline) EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, outcome.terminalReason);
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(later ? later : observer, 0, &observed));
+        if (!playsFully && test != Case::Deadline) {
+            EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, observed.state);
+            EXPECT_EQ(1u, observed.capturedPlayableCount);
+        }
+        if (test == Case::Replay || test == Case::Deadline) {
+            EXPECT_EQ(VN_ACTION_STEP_NO_OP, observed.state);
+            EXPECT_EQ(0u, observed.capturedPlayableCount);
+        }
+        if (test != Case::CancelStop && test != Case::CancelBefore && !cancelReady)
+            EXPECT_EQ(0u, observed.remainingPlayableCount);
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(play));
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(observer));
+        if (later) ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(later));
+        ASSERT_EQ(VN_OK, Vn_Term());
+        session.Release();
+        EXPECT_FALSE(media.readOnCaller.load());
+        EXPECT_EQ(media.opens, media.releases.load());
     }
 }
 

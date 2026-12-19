@@ -68,7 +68,10 @@ struct ActionDeferredRecord {
     std::uint64_t authoredExecutionFrame = 0;
     std::uint64_t authoredQuantizeBaseFrame = 0;
     bool waitingForImmediateEntry = false;
-    // A far Stop may reserve a Play in this firing before it has a root.
+    // Only media preparation postpones an otherwise in-window Play.
+    bool pendingMediaEntry = false;
+    bool stoppedBeforeOnset = false;
+    ActionFiringHandle pendingPlayFiring = 0;
     std::uint32_t pendingPlayStepIndex = UINT32_MAX;
     std::shared_ptr<const DeferredSoundGroup> soundGroup;
     std::shared_ptr<const DeferredPlayInputs> playInputs;
@@ -263,6 +266,12 @@ public:
     bool PoolToken(ActionDeferredRecordToken token,
                    DeferredIntentToken* outToken) const noexcept;
     bool RetryClaim(ActionDeferredRecordToken token) noexcept;
+    bool InstallObservedPlayInputs(ActionDeferredRecordToken token,
+                                   std::shared_ptr<const DeferredPlayInputs> inputs) noexcept;
+    bool StopBeforeOnset(DeferredIntentPool& pool, ActionFiringHandle firing,
+                         std::uint32_t step, std::uint64_t cutoff) noexcept;
+    void BindPendingStops(ActionFiringHandle firing, std::uint32_t step,
+                          PlayableInstanceHandle root, std::uint64_t epoch) noexcept;
     bool RebaseHeldPendingStop(ActionDeferredRecordToken token,
                                DeferredIntentPool* pool,
                                std::uint64_t firstRowFrame,
@@ -323,6 +332,7 @@ private:
     GrowingRowStorage<Row> rows_;
     std::uint32_t preparedCount_ = 0;
     std::uint32_t liveCount_ = 0;
+    std::uint32_t pendingStops_ = 0;
     std::uint32_t highWater_ = 0;
     std::uint32_t quarantinedCount_ = 0;
 };

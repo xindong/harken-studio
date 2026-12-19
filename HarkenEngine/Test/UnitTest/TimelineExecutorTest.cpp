@@ -3027,6 +3027,32 @@ TEST(TimelineExecutor, FrozenOrderingSurvivesDecodeAndLegacyLateDispatch) {
     }
 }
 
+TEST(TimelineExecutor, CancellingTransientStopPreservesSourceAndReusedArmStillOwnsItsBinding) {
+    harken::ScheduledTransactionPool pool;
+    ASSERT_TRUE(pool.Reset(PoolConfig(), 0, 1));
+    harken::TimelineArmTable arms(1);
+    Sink sink;
+    harken::TimelineExecutor executor;
+    ASSERT_TRUE(executor.Reset(256, 16, &pool, &arms, &sink));
+    harken::TimelineArmToken stop{}, start{};
+    ASSERT_TRUE(arms.Prepare(0, 1, 512, 256, 1, {}, &stop,
+                             harken::TimelineArmOperationKind::TransientControl));
+    ASSERT_TRUE(arms.CommitPrepared(stop));
+    ASSERT_TRUE(arms.RequestCancel(stop));
+    executor.ExecuteQuantum(0);
+    EXPECT_EQ(0u, sink.cancelCount);
+    ASSERT_TRUE(arms.Reclaim(stop, 1));
+
+    ASSERT_TRUE(arms.Reserve(0, 2, 768, 512, 2, {}, &start));
+    ASSERT_EQ(stop.slot, start.slot);
+    ASSERT_NE(stop.generation, start.generation);
+    EXPECT_FALSE(arms.RequestCancel(stop));
+    ASSERT_TRUE(arms.RequestCancel(start));
+    executor.ExecuteQuantum(1);
+    EXPECT_EQ(1u, sink.cancelCount);
+    ASSERT_TRUE(arms.Reclaim(start, 2));
+}
+
 TEST(TimelineExecutor, CancelledTransactionDoesNotValidateObsoletePayload) {
     harken::ScheduledTransactionPool pool;
     ASSERT_TRUE(pool.Reset(PoolConfig(), 0, 1));

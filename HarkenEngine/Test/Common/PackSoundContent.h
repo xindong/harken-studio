@@ -25,6 +25,7 @@ struct RuntimeMediaReferenceFixture {
     std::uint64_t nextPairDelayNs = 0;
     std::uint64_t stopDelayNs = 0;
     std::uint64_t secondStopDelayNs = 0;
+    bool separateStop = false;
 };
 
 // Content pack whose action plays one Sound backed by its own stereo media.
@@ -120,10 +121,10 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
         }
         programs[0].programSemanticFingerprint = ComputeActionProgramFingerprintV1(programs[0]);
     }
-    const bool timedStop = runtimeMedia && runtimeMedia->stopDelayNs;
+    const bool timedStop = runtimeMedia && (runtimeMedia->stopDelayNs || runtimeMedia->separateStop);
     if (timedStop) {
         EXPECT_EQ(0u, runtimeMedia->nextPairDelayNs);
-        const auto index = pair == Pair::None ? 1u : 2u;
+        const auto index = runtimeMedia->separateStop ? 0u : pair == Pair::None ? 1u : 2u;
         pairedSteps[index] = step;
         pairedSteps[index].opcode = ActionOpcodeV1::Stop;
         pairedSteps[index].authoredEventIndex = index;
@@ -136,7 +137,8 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
             pairedSteps[index + 1].delay.numerator = runtimeMedia->secondStopDelayNs;
             programs[0].expandedStepOccurrenceCount = programs[0].stepCount = index + 2;
         }
-        programs[0].directFeatureMask = programs[0].transitiveFeatureMask = 1u;
+        programs[0].directFeatureMask = programs[0].transitiveFeatureMask =
+            runtimeMedia->stopDelayNs || runtimeMedia->secondStopDelayNs ? 1u : 0u;
         programs[0].programSemanticFingerprint = ComputeActionProgramFingerprintV1(programs[0]);
         programs[1].actionStableId = runtimeMedia->secondAction;
         programs[1].programSemanticFingerprint = ComputeActionProgramFingerprintV1(programs[1]);

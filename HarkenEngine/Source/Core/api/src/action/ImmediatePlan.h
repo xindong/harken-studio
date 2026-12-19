@@ -84,6 +84,13 @@ struct ImmediateActionPlan {
     bool materializingDeferred = false;
     bool materializingSoundGroup = false;
     const harken::DeferredPlayInputs* deferredPlayInputs = nullptr;
+    struct PendingStopTarget {
+        std::uint32_t stopIndex;
+        harken::ActionDeferredRecordToken play;
+        std::uint32_t step;
+        std::shared_ptr<const harken::DeferredPlayInputs> inputs{};
+    };
+    std::vector<PendingStopTarget> pendingStopTargets;
     std::vector<std::shared_ptr<const harken::DeferredSoundGroup>> soundGroups;
     std::shared_ptr<const std::vector<VnObjectId>> independentSounds;
     bool deferredContainerOwnerRequested = false;

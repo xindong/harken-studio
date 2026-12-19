@@ -190,6 +190,11 @@ bool TransitionActionDeferredStep(
     if (engine.actionFirings.TransitionStep(
             record.firing, record.stepIndex,
             ActionStepState::AwaitingMaterialization, result)) {
+        if (record.pendingMediaEntry && result.state == ActionStepState::Active) {
+            const auto root = result.producedPlayableInstance;
+            engine.actionDeferredRecords.BindPendingStops(record.firing, record.stepIndex,
+                root, engine.playableInstances.Classify(root).scheduleEpoch);
+        }
         if (record.playInputs && result.state != ActionStepState::Active) {
             // A refused or cancelled root never gets a completion callback.
             // Release only that root's reservation on the later Stop.
@@ -289,7 +294,11 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
     firingScratch.owner = record.owner;
     firingScratch.parentIndex = UINT32_MAX;
     const auto memberCount = plan.stepCount;
-    const auto earliest = record.playInputs ? ActionImmediateStartFrame(engine) : 0;
+    const auto earliest = record.pendingMediaEntry ? ActionImmediateStartFrame(engine) : 0;
+    // A Stop after a missed fixed onset must not turn a deadline failure
+    // into success, even if several blocks elapsed during this service pass.
+    const auto cutoff = record.intendedBoundaryFrame
+        ? std::min(record.intendedBoundaryFrame, earliest) : earliest;
     bool selectionChanged = false;
     plan.stepCount = 0;
     for (std::uint32_t i = 0; i < memberCount; ++i) {
@@ -297,25 +306,31 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
         const auto ordinal = record.soundGroup ? (*record.soundGroup)[i].executionOrdinal : record.executionOrdinal;
         // A fixed Stop can outlive the open. Retire only its own Play
         // before considering any further reads or publishing a late onset.
-        if (record.playInputs && std::any_of(record.playInputs->stops.begin(), record.playInputs->stops.end(),
-            [&](const auto& stop) {
-                return stop.separatelyScheduled && stop.playOrdinal == ordinal && earliest >= stop.deferredFrame;
-            })) {
+        if (record.pendingMediaEntry && record.playInputs) {
             ActionFiringStepResult play{};
             if (!engine.actionFirings.CaptureStep(record.firing, step.authoredEventIndex, &play))
                 return TimelineDeferredMaterializeStatus::NotOwned;
-            if (play.state == ActionStepState::AwaitingMaterialization) {
-                engine.actionFirings.ObserveStepExecution(record.firing, step.authoredEventIndex);
-                play.state = ActionStepState::Succeeded;
-                play.result = VN_OK;
-                play.terminalReason = ActionTerminalReason::None;
-                if (!engine.actionFirings.TransitionStep(record.firing, step.authoredEventIndex,
-                        ActionStepState::AwaitingMaterialization, play))
+            // A previously stopped sibling stays silent after its observer
+            // has completed and even after that firing has been released.
+            if (play.state == ActionStepState::Succeeded) {
+                --plan.playCount;
+                continue;
+            }
+            if (engine.actionDeferredRecords.StopBeforeOnset(engine.timelineDeferred, record.firing,
+                                                            step.authoredEventIndex, cutoff)) {
+                auto member = record;
+                member.step = step;
+                member.stepIndex = step.authoredEventIndex;
+                member.executionOrdinal = ordinal;
+                engine.actionFirings.ObserveStepExecution(member.firing, member.stepIndex);
+                const auto result = DeferredActionResult(member, ActionStepState::Succeeded,
+                                                         VN_OK, ActionTerminalReason::None);
+                if (!TransitionActionDeferredStep(engine, member, result))
                     return TimelineDeferredMaterializeStatus::NotOwned;
                 selectionChanged = true;
+                --plan.playCount;
+                continue;
             }
-            --plan.playCount;
-            continue;
         }
         auto& row = engine.actionStepPlanScratch[plan.stepCount++];
         row = {};
@@ -337,6 +352,10 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
     if (record.playInputs) {
         for (const auto& stop : record.playInputs->stops) {
             if (stop.separatelyScheduled) continue;
+            bool survives = false;
+            for (std::uint32_t i = 0; i < plan.playCount; ++i)
+                survives |= engine.actionStepPlanScratch[i].executionOrdinal == stop.playOrdinal;
+            if (!survives) continue;
             bool added = false;
             for (std::uint32_t i = plan.playCount; i < plan.stepCount; ++i)
                 added |= engine.actionStepPlanScratch[i].executionOrdinal == stop.executionOrdinal;
@@ -511,22 +530,16 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                  ActionTerminalReason::GenerationExhausted);
         return finalize();
     };
-    if (record.pendingPlayStepIndex != UINT32_MAX) {
+    if (record.pendingPlayFiring) {
         ActionFiringStepResult play{};
-        if (!engine.actionFirings.CaptureStep(record.firing, record.pendingPlayStepIndex, &play))
-            return TimelineDeferredMaterializeStatus::NotOwned;
-        if (play.state == ActionStepState::AwaitingMaterialization) return retry();
-        if (!play.producedPlayableInstance) {
-            engine.actionFirings.ObserveStepExecution(record.firing, record.stepIndex);
-            const bool stoppedBeforeOnset = play.state == ActionStepState::Succeeded;
-            settleStopLeaf(stoppedBeforeOnset, VN_OK, ActionTerminalReason::None);
-            if (stoppedBeforeOnset &&
-                !engine.actionFirings.CompleteAuthoredStop(record.firing, record.executionOrdinal))
-                engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-            return finalize();
-        }
-        plan.deferredStopRoot = play.producedPlayableInstance;
-        plan.deferredStopScheduleEpoch = engine.playableInstances.Classify(plan.deferredStopRoot).scheduleEpoch;
+        if (engine.actionFirings.CaptureStep(record.pendingPlayFiring, record.pendingPlayStepIndex, &play) &&
+            play.state == ActionStepState::AwaitingMaterialization) return retry();
+        engine.actionFirings.ObserveStepExecution(record.firing, record.stepIndex);
+        settleStopLeaf(record.stoppedBeforeOnset, VN_OK, ActionTerminalReason::None);
+        if (record.stoppedBeforeOnset &&
+            !engine.actionFirings.CompleteAuthoredStop(record.firing, record.executionOrdinal))
+            engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+        return finalize();
     }
     if (record.step.opcode == ActionOpcodeV1::Stop &&
         plan.deferredStopRoot == 0) {

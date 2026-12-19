@@ -863,10 +863,11 @@ bool TimelineArmTable::Prepare(
     std::uint32_t renderSlot, std::uint32_t renderGeneration,
     std::uint64_t startFrame, std::uint64_t armDeadline,
     ProgramGeneration programGeneration, const TimelineSemanticTarget& target,
-    TimelineArmToken* outToken) noexcept {
+    TimelineArmToken* outToken, TimelineArmOperationKind kind) noexcept {
     return ReserveInternal(renderSlot, renderGeneration, startFrame,
                            armDeadline, programGeneration, target, {},
-                           UINT16_MAX, false, true, false, outToken);
+                           UINT16_MAX, false, true, false, outToken, nullptr,
+                           kind == TimelineArmOperationKind::TransientControl);
 }
 
 bool TimelineArmTable::ReserveGrouped(
@@ -935,7 +936,8 @@ bool TimelineArmTable::ReserveInternal(
     ProgramGeneration programGeneration, const TimelineSemanticTarget& target,
     ParentAudioGroupRef parentGroup, std::uint16_t memberIndex, bool grouped,
     bool prepared, bool pendingImmediateStart,
-    TimelineArmToken* outToken, const AuthoredControlMetadata* control) noexcept {
+    TimelineArmToken* outToken, const AuthoredControlMetadata* control,
+    bool transientControl) noexcept {
     if (memguard::IsAudioTagged() || outToken == nullptr || renderSlot == UINT32_MAX ||
         renderGeneration == 0 ||
         (grouped && (!parentGroup.Valid() || memberIndex == UINT16_MAX)) ||
@@ -968,6 +970,7 @@ bool TimelineArmTable::ReserveInternal(
         row.startFrame = startFrame;
         row.armDeadline = armDeadline;
         row.pendingImmediateStart = pendingImmediateStart;
+        row.transientControl = transientControl;
         row.startBound = !pendingImmediateStart &&
             (control == nullptr || control->stage != AuthoredControlStage::Pending);
         row.programGeneration = programGeneration;
