@@ -64,6 +64,8 @@ struct Anchor {
     MusicPathStep edge{};
     U64 naturalEnd = forever;
     std::optional<SoundFacts> source;
+    std::vector<GainWindow> inherited;
+    std::vector<U32> regions;
 };
 struct Transition {
     RuleHandle rule{};

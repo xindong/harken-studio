@@ -157,6 +157,13 @@ VnResult Initialize(const ReadContext& read, const Identity& id, const Selection
     if (config->mode == Mode::Match || config->mode == Mode::Blend) {
         const auto rc = ReadGrid(read, d.node, work.members);
         if (rc != VN_OK) return rc;
+        if (config->mode == Mode::Blend && (config->blendPlay == BlendPlay::Simultaneous || d.role == Role::Stem)) {
+            for (const auto& child : view.Children(node)) {
+                if (std::none_of(work.members.begin(), work.members.end(), [&](const auto& member) {
+                    return member.childStableOrdinal == child.ordinal;
+                })) work.members.push_back({absent, child.ordinal, 0.0f});
+            }
+        }
         if (Live(config) && d.role != Role::Stem) Continuous(d);
         return VN_OK;
     }
@@ -295,10 +302,10 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
         if (blend && d.role != Role::Stem && config.blendPlay == BlendPlay::ByRegion && weight.weight <= 0)
             continue;
         const auto* row = Row(d, weight.stableRowOrdinal);
-        if (!row) return VN_BAD_PACK;
-        const auto rc = ChildAt(layout, weight.childStableOrdinal, row->occurrenceOrdinal, child);
+        if (!row && !blend) return VN_BAD_PACK;
+        const auto rc = ChildAt(layout, weight.childStableOrdinal, row ? row->occurrenceOrdinal : absent, child);
         if (rc != VN_OK) return rc;
-        child.row = row->stableRowOrdinal;
+        child.row = weight.stableRowOrdinal;
         if (blend) {
             child.fixed = true;
             child.enterRule = true;
@@ -734,6 +741,12 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         i.repeat = d.repeat;
         i.iteration = d.iteration;
         c.anchors.push_back({i.id, entry, d.edge, i.window.last, d.sound});
+        if (!d.sound) c.anchors.back().inherited = placed.gains;
+        if (k && Config(nodes[d.parent].node) && Config(nodes[d.parent].node)->mode == Mode::Blend) {
+            const auto parentAnchor = std::lower_bound(c.anchors.begin(), c.anchors.end(), i.parent,
+                [](const auto& a, InstanceId id) { return a.id < id; });
+            if (parentAnchor != c.anchors.end()) parentAnchor->regions.push_back(i.childOrdinal);
+        }
         p.events.push_back({EventKind::Start, i.attempt, i.id, 0, i.window.first});
         if (i.window.last != forever)
             p.events.push_back({i.window.last == i.hardEnd ? EventKind::HardStop : EventKind::End,
@@ -911,6 +924,7 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     options.window = owner->window;
     options.segment = owner->segment;
     options.attempt = owner->attempt;
+    options.gains = anchor->inherited;
     InstanceId result;
     if (const auto rc = Mount(read, history, layout, options, plan, c, result); rc != VN_OK) return rc;
     const auto& branch = layout.nodes.front();
@@ -1080,6 +1094,7 @@ VnResult Resume(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
     for (auto& a : c->anchors) {
         if (!Add(a.entry, moved, a.entry)) return VN_INVALID_ARG;
         shift(a.naturalEnd);
+        for (auto& g : a.inherited) if (!Translate(moved, g)) return VN_INVALID_ARG;
     }
     for (auto& q : c->queues) if (!Add(q.next, moved, q.next)) return VN_INVALID_ARG;
     shift(next.nextBoundary);

@@ -1,6 +1,7 @@
 #include "MusicPlanInternal.h"
 
 #include <cmath>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace harken::music {
@@ -328,33 +329,64 @@ void RemoveTarget(TreePlan& plan, Continuation& c, const Change& change) {
     std::erase_if(c.queues, [&](const auto& q) { return ids.contains(q.owner); });
 }
 
-void Cut(TreePlan& p, Continuation& c, const Change& change, std::optional<GainWindow> fade) {
+void Cut(TreePlan& p, Continuation& c, Change& change, std::optional<GainWindow> fade,
+         const Section& section) {
     const auto ids = Branch(p, change.source);
     auto& held = c.held.emplace_back();
     held.by = change.attempt;
+    // An old tail can outlive the outgoing body. A forecast whose body
+    // would start on the cutoff must not acquire a new pickup.
+    const bool post = change.rule.rule->postExit != 0;
+    const U64 bodyLimit = change.actualExit == ExitAt::ExitPoint ? section.exit :
+        fade ? Nonnegative(fade->last) : change.sync;
+    std::unordered_map<InstanceId, U64> ends;
+    U64 last = change.sourceEnd;
     for (auto& i : p.instances) {
-        if (!ids.contains(i.id) || i.window.last <= change.sourceEnd) continue;
-        i.window.last = std::max(i.window.first, change.sourceEnd);
+        if (!ids.contains(i.id)) continue;
+        const auto inherited = ends.find(i.parent);
+        const auto* config = Config(i.node);
+        if (inherited != ends.end()) ends.emplace(i.id, inherited->second);
+        else if (!config || config->mode == Mode::Blend || i.role == Role::Stem) {
+            auto end = change.sourceEnd;
+            if (i.id != section.id && i.entry >= Limit(bodyLimit)) {
+                end = i.actualStart == forever ? std::min(i.window.first, bodyLimit) : bodyLimit;
+            } else if (i.exit <= change.sync && i.window.last > change.sync && post && !fade) {
+                end = i.window.last;
+            } else if (i.exit < end && i.window.last > i.exit && !post) {
+                end = std::min(end, std::max(i.exit, change.sync));
+            }
+            ends.emplace(i.id, end);
+            last = std::max(last, std::min(end, i.window.last));
+        }
+    }
+    change.sourceEnd = last;
+    auto cutoff = [&](InstanceId id) {
+        const auto found = ends.find(id);
+        return found == ends.end() ? last : found->second;
+    };
+    for (auto& i : p.instances) {
+        if (ids.contains(i.id))
+            i.window.last = std::max(i.window.first, std::min(i.window.last, cutoff(i.id)));
     }
     std::erase_if(p.events, [&](const auto& e) {
-        if ((!ids.contains(e.instance) && !ids.contains(e.attempt.op.owner)) || e.frame < change.sourceEnd)
+        if ((!ids.contains(e.instance) && !ids.contains(e.attempt.op.owner)) || e.frame < cutoff(e.instance))
             return false;
         held.events.push_back(e);
         return true;
     });
     std::erase_if(p.selections, [&](const auto& t) {
-        if (!ids.contains(t.instance) || t.start < change.sourceEnd) return false;
+        if (!ids.contains(t.instance) || t.start < cutoff(t.instance)) return false;
         held.selections.push_back(t);
         return true;
     });
     std::erase_if(p.leaves, [&](const auto& leaf) {
-        if (!ids.contains(leaf.need.instance) || leaf.need.required.first < change.sourceEnd) return false;
+        if (!ids.contains(leaf.need.instance) || leaf.need.required.first < cutoff(leaf.need.instance)) return false;
         held.leaves.push_back(leaf);
         return true;
     });
     for (auto& leaf : p.leaves) {
         if (!ids.contains(leaf.need.instance)) continue;
-        leaf.need.required.last = std::min(leaf.need.required.last, change.sourceEnd);
+        leaf.need.required.last = std::min(leaf.need.required.last, cutoff(leaf.need.instance));
         if (fade && Nonnegative(fade->first) < leaf.need.required.last) leaf.gains.push_back(*fade);
     }
     if (fade) p.events.push_back({EventKind::Fade, change.attempt, change.source, 0, Nonnegative(fade->first)});
@@ -522,7 +554,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
             Cancel(p, c, prior, earliest);
         }
     }
-    if (change.source) Cut(p, c, change, out);
+    if (change.source) Cut(p, c, change, out, section);
     if (!suppress && !targetTree.nodes.empty() && change.lock < change.hardEnd) {
         MountOptions options;
         options.parent = owner.id;
@@ -532,6 +564,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
         auto first = change.lock;
         if (!change.rule.rule->preEntry) first = std::max(first, Nonnegative(options.anchor.frame));
         options.window = {first, change.hardEnd};
+        if (const auto* carrier = GetAnchor(c, owner.id)) options.gains = carrier->inherited;
         if (in) options.gains.push_back(*in);
         const auto next = p.nextInstance;
         const auto rc = Mount(read, history, targetTree, options, p, c, change.target);
@@ -561,13 +594,91 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     return VN_OK;
 }
 
+VnResult Blend(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
+               Continuation& c, const Instance& owner, const Motive& motive, U64 now) {
+    const auto& config = *Config(owner.node);
+    const auto* carrier = GetAnchor(c, owner.id);
+    if (!carrier) return VN_STALE_HANDLE;
+    const auto previous = carrier->regions;
+    const auto inherited = carrier->inherited;
+    const auto live = Live(&config) && owner.role == Role::Paragraph;
+    std::vector<ContinuousGridWeight> grid;
+    if (const auto rc = ReadGrid(read, owner.node, grid); rc != VN_OK) return rc;
+    auto adjust = [&](std::vector<GainWindow>& gains, InstanceId child, float value) {
+        for (auto& gain : gains) {
+            if (gain.kind != GainKind::Region || gain.owner.owner != owner.id ||
+                gain.owner.sequence != child || gain.to == value) continue;
+            gain.from = EvaluateGain(gain, now);
+            gain.to = value;
+            gain.first = Limit(now);
+            gain.last = Limit(now + config.envelopeFrames);
+            gain.originalFirst = gain.originalLast = gain.sync = 0;
+        }
+    };
+    for (const auto& i : p.instances) {
+        if (i.parent != owner.id || i.window.last <= now) continue;
+        const auto member = std::find_if(grid.begin(), grid.end(), [&](const auto& g) {
+            return g.childStableOrdinal == i.childOrdinal;
+        });
+        const float level = member == grid.end() ? 0 : member->weight;
+        const auto ids = Branch(p, i.id);
+        if (live && level == 0.0f) {
+            for (auto& child : p.instances)
+                if (ids.contains(child.id)) child.window.last = std::max(child.window.first,
+                    std::min(child.window.last, now));
+            for (auto& leaf : p.leaves) if (ids.contains(leaf.need.instance))
+                leaf.need.required.last = std::min(now, leaf.need.required.last);
+            std::erase_if(p.leaves, [&](const auto& leaf) {
+                return ids.contains(leaf.need.instance) && leaf.need.required.first >= now;
+            });
+            std::erase_if(p.events, [&](const auto& event) {
+                return ids.contains(event.instance) && event.frame >= now;
+            });
+            std::erase_if(p.selections, [&](const auto& t) { return ids.contains(t.instance) && t.start >= now; });
+            std::erase_if(c.queues, [&](const auto& q) { return ids.contains(q.owner); });
+            p.events.push_back({EventKind::HardStop, i.attempt, i.id, 0, now});
+        } else {
+            for (auto& leaf : p.leaves) if (ids.contains(leaf.need.instance)) adjust(leaf.gains, i.id, level);
+            for (auto& a : c.anchors) if (ids.contains(a.id)) adjust(a.inherited, i.id, level);
+        }
+    }
+    if (!live) return VN_OK;
+    std::vector<U32> active;
+    for (const auto& weight : grid) {
+        if (weight.weight <= 0) continue;
+        active.push_back(weight.childStableOrdinal);
+        if (std::find(previous.begin(), previous.end(), weight.childStableOrdinal) != previous.end()) continue;
+        Layout layout;
+        const auto rc = TargetLayout(read, history, p, c, owner, ChildEnd(weight.childStableOrdinal),
+                                     weight.stableRowOrdinal, motive.service, 0, layout);
+        if (rc != VN_OK) return rc;
+        MountOptions options;
+        options.parent = owner.id;
+        options.segment = owner.segment;
+        options.attempt = NewAttempt(p, read, owner.id);
+        options.anchor = {Limit(now)};
+        options.window = {now, std::min(owner.window.last, owner.hardEnd)};
+        options.gains = inherited;
+        auto& region = options.gains.emplace_back();
+        region.kind = GainKind::Region;
+        region.owner = {p.origin.identity.root, owner.id, p.nextInstance};
+        region.from = region.to = weight.weight;
+        InstanceId added;
+        const auto result = Mount(read, history, layout, options, p, c, added);
+        if (result != VN_OK) return result;
+    }
+    for (auto& a : c.anchors) if (a.id == owner.id) a.regions = std::move(active);
+    return VN_OK;
+}
+
 VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
                  Continuation& c, InstanceId id, const Motive& motive) {
     auto found = Find(p, id);
     if (found == p.instances.end()) return VN_OK;
     const auto owner = *found;
     const auto now = std::max({motive.due, motive.service.now, motive.immutableThroughExclusive});
-    if (owner.window.last <= now || Blocked(p, id, now)) return VN_OK;
+    if (!owner.window.Contains(now) || Blocked(p, id, now)) return VN_OK;
+    if (Config(owner.node)->mode == Mode::Blend) return Blend(read, history, p, c, owner, motive, now);
     Endpoint endpoint;
     U32 row;
     const auto rc = GridSelection(read, owner, endpoint, row);
@@ -605,7 +716,8 @@ VnResult Reconcile(const ReadContext& read, const TreePlan& plan, const Motive& 
     std::vector<InstanceId> listeners;
     for (const auto& i : next.instances) {
         const auto* config = detail::Config(i.node);
-        if (config && config->mode == Mode::Match && detail::Live(config)) listeners.push_back(i.id);
+        if (config && (config->mode == Mode::Blend ||
+            (config->mode == Mode::Match && detail::Live(config)))) listeners.push_back(i.id);
     }
     for (const auto id : listeners) {
         const auto rc = Respond(read, history, next, *c, id, motive);
