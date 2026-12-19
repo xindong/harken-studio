@@ -1,0 +1,487 @@
+#include "Common/MusicScore.h"
+#if HARKEN_ENGINE_DEV
+#include <harken/HarkenDevelopment.h>
+#endif
+
+namespace {
+using namespace harkentest::musichost;
+using Exit = m::ExitAt;
+using Enter = m::EnterAt;
+using Late = m::Late;
+constexpr m::Fade beatOut{.enabled = 1, .offsetNs = -500000000, .durationNs = 500000000};
+constexpr m::Fade halfSecond{.enabled = 1, .durationNs = 500000000};
+constexpr m::Endpoint thirdChild{m::EndpointKind::Child, 2};
+
+struct Scene : Host {
+    ScoreBuilder score{pack};
+    std::uint64_t start = 0;
+    std::unique_ptr<harkentest::EngineSession> session;
+
+    void Start(Ref music) {
+        pack.rootId = music.stableId;
+        session = std::make_unique<harkentest::EngineSession>(HostConfig());
+        ASSERT_EQ(VN_OK, session->InitResult());
+        ASSERT_NE(nullptr, harken::detail::ActiveEngine());
+        ASSERT_NO_FATAL_FAILURE(ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(Render(20));
+        start = Onset();
+        ASSERT_LT(start, pcm.size());
+    }
+    void Change(double when, float value) {
+        ASSERT_NO_FATAL_FAILURE(WriteAt(*this, start + frame(when), pack.variableId, value));
+    }
+    void Through(double when) {
+        ASSERT_NO_FATAL_FAILURE(RenderTo(start + frame(when) + 1));
+    }
+    void Check(double when, float l, float r, int offset = 0) const {
+        SCOPED_TRACE(when);
+        Sample(*this, start + frame(when) + offset, l, r);
+    }
+    std::uint64_t FirstRight(double from = 0) const {
+        const auto first = right.begin() + std::min<std::uint64_t>(right.size(), start + frame(from));
+        return std::find_if(first, right.end(), [](float s) { return s != 0.f; }) - right.begin();
+    }
+#if HARKEN_ENGINE_DEV
+    std::vector<VnMusicTransitionV1> Journal(VnObjectId owner = {}) const {
+        std::vector<VnMusicTransitionV1> result;
+        std::uint64_t cursor = 0;
+        for (;;) {
+            VnMusicTransitionV1 row{};
+            row.structSize = sizeof(row);
+            const auto read = Vn_MonitorReadMusicTransition(cursor, &row);
+            EXPECT_EQ(VN_OK, read);
+            if (read != VN_OK || !row.sequence || row.sequence <= cursor) break;
+            EXPECT_EQ(0u, row.droppedBefore);
+            cursor = row.sequence;
+            if (row.firing == firing && row.ownerId == (owner == VnObjectId{} ? pack.rootId : owner))
+                result.push_back(row);
+        }
+        return result;
+    }
+#endif
+
+    void World(m::Rule enter = {.exitAt = Exit::NextMeasure, .fadeOut = beatOut},
+               Exit leave = Exit::ExitPoint, bool pickup = true) {
+        const auto explore = score.Loop(score.Part(.25f, 0, 16, false, 2));
+        const auto battle = score.Loop(score.Part(0, .25f, 16, pickup, 1));
+        enter.from = firstChild;
+        enter.to = secondChild;
+        const auto world = score.Group({explore, battle}, pack.variableId,
+            {enter, {.from = secondChild, .to = firstChild, .exitAt = leave}, {}});
+        Start(world);
+    }
+};
+
+TEST(MusicLiveHost, Case5PickupMeetsTheMeasureAndReturnUsesTheSecondBattleExit) {
+    for (const bool late : {false, true}) {
+        SCOPED_TRACE(late);
+        Scene host;
+        ASSERT_NO_FATAL_FAILURE(host.World());
+        ASSERT_NO_FATAL_FAILURE(host.Change(4.5, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Change(late ? 37.75 : 24.25, 0));
+        ASSERT_NO_FATAL_FAILURE(host.Through(40));
+        EXPECT_EQ(host.start + frame(5.5), host.FirstRight());
+        host.Check(5.5, .25f, .125f);
+        host.Check(5.75, .125f, .125f);
+        host.Check(6, 0, .25f);
+        host.Check(21.5, 0, .375f);
+        host.Check(22, 0, .5f);
+        host.Check(23, 0, .25f);
+        host.Check(37.875, 0, late ? .375f : .25f);
+        host.Check(38, .25f, .25f);
+        host.Check(39, .25f, 0);
+        host.Stop();
+    }
+}
+
+TEST(MusicLiveHost, Case5OnlyAudiblePickupRequiresLeadTimeAndLoopGridContinues) {
+    for (unsigned i = 0; i < 6; ++i) {
+        SCOPED_TRACE(i);
+        Scene host;
+        const bool beat = i == 3 || i == 4;
+        const m::Rule rule{.exitAt = beat ? Exit::NextBeat : Exit::NextMeasure,
+            .whenLate = i == 1 ? Late::StayOnTime : Late::Postpone,
+            .fadeOut = beat ? oneSecond : beatOut, .fadeIn = i == 3 ? oneSecond : m::Fade{}};
+        ASSERT_NO_FATAL_FAILURE(host.World(rule, Exit::ExitPoint, i != 2));
+        ASSERT_NO_FATAL_FAILURE(host.Change(beat ? 4.1 : i == 5 ? 15.75 : 5.75, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Through(i == 5 ? 19 : 9));
+        if (i == 0 || i == 5) {
+            const double sync = i == 5 ? 18 : 8;
+            EXPECT_EQ(host.start + frame(sync - .5), host.FirstRight());
+            host.Check(sync - .25, i == 5 ? .25f : .125f, .125f);
+            host.Check(sync, 0, .25f);
+        } else if (beat) {
+            host.Check(4.5, .25f, i == 3 ? 0 : .125f);
+            if (i == 3) host.Check(5, .125f, .125f);
+            else host.Check(5, .25f, .25f);
+        } else {
+            EXPECT_NEAR(i == 1 ? .125f : 0, host.right[host.start + frame(5.95)], .00001f);
+            EXPECT_GT(host.pcm[host.start + frame(5.95)], .125f);
+            EXPECT_GT(host.pcm[host.start + frame(6)], .10f);
+            EXPECT_LT(host.pcm[host.start + frame(6)], .16f);
+            host.Check(6.4, 0, .25f);
+        }
+        host.Stop();
+    }
+}
+
+TEST(MusicLiveHost, Case5ExitPointPermitsThePickupToExtendPastTheLastBeat) {
+    for (unsigned i = 0; i < 3; ++i) {
+        SCOPED_TRACE(i);
+        Scene host;
+        const m::Rule rule{.exitAt = Exit::ExitPoint, .whenLate = i == 2 ? Late::StayOnTime : Late::Postpone,
+            .postExit = i == 1 ? 0u : 1u, .fadeOut = beatOut};
+        ASSERT_NO_FATAL_FAILURE(host.World(rule));
+        ASSERT_NO_FATAL_FAILURE(host.Change(15.7, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Through(17));
+        const auto first = host.FirstRight();
+        ASSERT_GT(first, host.start + frame(15.69));
+        ASSERT_LT(first, host.start + frame(15.78));
+        const auto sync = i == 2 ? host.start + frame(16) : first + frame(.5);
+        EXPECT_NEAR(.125f, host.right[sync - 1], .00001f);
+        EXPECT_NEAR(.25f, host.right[sync], .00001f);
+        const auto exit = host.start + frame(16);
+        if (i == 1) EXPECT_EQ(0, host.pcm[exit]);
+        else EXPECT_GT(host.pcm[exit], .06f);
+        host.Check(16.5, 0, .25f);
+        host.Stop();
+    }
+}
+
+TEST(MusicLiveHost, Case6CancelBeforePickupButReverseAfterAudibleLock) {
+    for (const auto reverse : {Exit::ExitPoint, Exit::NextMeasure}) {
+        SCOPED_TRACE(static_cast<unsigned>(reverse));
+        Scene host;
+        ASSERT_NO_FATAL_FAILURE(host.World({.exitAt = Exit::NextMeasure, .fadeOut = beatOut}, reverse));
+        ASSERT_NO_FATAL_FAILURE(host.Change(4.25, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Change(4.5, 0));
+        ASSERT_NO_FATAL_FAILURE(host.Change(5, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Change(5.75, 0));
+        ASSERT_NO_FATAL_FAILURE(host.Through(24));
+        host.Check(5.5, .25f, .125f);
+        host.Check(5.75, .125f, .125f);
+        if (reverse == Exit::NextMeasure) {
+            host.Check(6, .25f, 0);
+            host.Check(7, .25f, 0);
+        } else {
+            host.Check(6, 0, .25f);
+            host.Check(21.9, 0, .25f);
+            host.Check(22, .25f, .25f);
+        }
+        // An early return has already looped at 22 s. Its own two-second
+        // exploration tail overlaps the next pass.
+        host.Check(23, reverse == Exit::NextMeasure ? .5f : .25f, 0);
+#if HARKEN_ENGINE_DEV
+        const auto log = host.Journal();
+        EXPECT_TRUE(std::any_of(log.begin(), log.end(), [](const auto& r) {
+            return r.stage == VN_MUSIC_TRANSITION_CANCELLED;
+        }));
+        EXPECT_TRUE(std::any_of(log.begin(), log.end(), [&](const auto& r) {
+            return r.stage == VN_MUSIC_TRANSITION_STARTED && r.actualStartFrame == host.start + frame(5.5);
+        }));
+#endif
+        host.Stop();
+    }
+}
+
+TEST(MusicLiveHost, Case7VictoryResolvesSpecificRuleAndDoesNotRetriggerFromAnAlias) {
+    for (unsigned scenario = 0; scenario < 4; ++scenario) {
+        SCOPED_TRACE(scenario);
+        Scene host;
+        auto& s = host.score;
+        s.Range(3, scenario == 1 ? 1 : 0);
+        const auto explore = s.Loop(s.Part(.125f, 0, 16, false, 2));
+        const auto battle = s.Loop(s.Part(.25f, 0, 16));
+        const auto victory = s.Part(0, .25f, 8, false, 3);
+        const auto world = s.Group({explore, battle, victory}, host.pack.variableId, {
+            {.to = thirdChild, .exitAt = Exit::NextBeat, .fadeOut = halfSecond},
+            {.from = firstChild, .to = thirdChild, .exitAt = Exit::NextMeasure, .fadeOut = halfSecond}, {}});
+        s.ExtraCondition(3, 2);
+        ASSERT_NO_FATAL_FAILURE(host.Start(world));
+        ASSERT_NO_FATAL_FAILURE(host.Change(2.25, 2));
+        const double sync = scenario == 1 ? 2.5 : 4;
+        const float before = scenario == 1 ? .25f : .125f;
+        ASSERT_NO_FATAL_FAILURE(host.Change(sync + 1, 3));
+        EXPECT_EQ(host.start + frame(sync), host.FirstRight());
+        host.Check(sync, before, .25f);
+        host.Check(sync + .25, before * .5f, .25f);
+        host.Check(sync + .5, 0, .25f);
+        if (scenario == 2) {
+            ASSERT_NO_FATAL_FAILURE(host.Change(sync + 4.25, 0));
+            ASSERT_NO_FATAL_FAILURE(host.Through(sync + 12));
+            host.Check(sync + 8, .125f, .25f);
+        } else if (scenario == 3) {
+            ASSERT_NO_FATAL_FAILURE(host.Change(sync + 9, 0));
+            ASSERT_NO_FATAL_FAILURE(host.Through(sync + 12));
+            host.Check(sync + 9.25, .125f, .25f);
+        } else {
+            ASSERT_NO_FATAL_FAILURE(host.Change(sync + 11.5, 2));
+            ASSERT_NO_FATAL_FAILURE(host.Change(sync + 13, 0));
+            EXPECT_EQ(host.right.size(), host.FirstRight(sync + 11));
+            ASSERT_NO_FATAL_FAILURE(host.Through(sync + 14));
+            host.Check(sync + 13.25, .125f, 0);
+        }
+        host.Check(sync + 11, scenario >= 2 ? .125f : 0.f, 0);
+        EXPECT_EQ(host.right.size(), host.FirstRight(sync + 11));
+#if HARKEN_ENGINE_DEV
+        const auto log = host.Journal();
+        const auto arrival = std::find_if(log.begin(), log.end(), [&](const auto& row) {
+            return row.targetId == victory.stableId && row.stage == VN_MUSIC_TRANSITION_SYNCED;
+        });
+        ASSERT_NE(log.end(), arrival);
+        EXPECT_EQ(scenario == 1 ? 0u : 1u, arrival->ruleOrdinal);
+        EXPECT_EQ(host.start + frame(sync), arrival->actualSyncFrame);
+        EXPECT_EQ(1, std::count_if(log.begin(), log.end(), [&](const auto& row) {
+            return row.targetId == victory.stableId && row.stage == VN_MUSIC_TRANSITION_STARTED;
+        }));
+#endif
+        host.Stop();
+    }
+}
+
+TEST(MusicLiveHost, Case8SamePositionAndTheTwoSidesOfTheLoopSeam) {
+    const auto marker = [](int second) { return .0625f * (1 + second * .0625f); };
+    for (unsigned scenario = 0; scenario < 4; ++scenario) {
+        SCOPED_TRACE(scenario);
+        Scene host;
+        auto& s = host.score;
+        const auto day = s.Loop(s.Part(.0625f, 0, 64, false, 0, true));
+        const auto night = s.Loop(s.Part(0, .0625f, scenario == 3 ? 32 : 64, false, 0, true));
+        ASSERT_NO_FATAL_FAILURE(host.Start(s.Group({day, night}, host.pack.variableId,
+            {{.exitAt = Exit::NextBeat, .enterAt = Enter::SamePosition, .fadeOut = oneSecond, .fadeIn = oneSecond}})));
+        // The wildcard also fades in the first visit from silence. Its
+        // first sample is zero, followed by exactly one slope increment.
+        const auto first = std::find_if(host.pcm.begin(), host.pcm.end(), [](float s) { return s != 0.f; });
+        ASSERT_NE(host.pcm.end(), first);
+        ASSERT_NE(host.pcm.begin(), first);
+        host.start = first - host.pcm.begin() - 1;
+        ASSERT_NEAR(marker(0) / rate, *first, 1e-9f);
+        const double sync = scenario == 0 ? 19 : scenario == 1 ? 64 : scenario == 2 ? 63.5 : 38.5;
+        ASSERT_NO_FATAL_FAILURE(host.Change(sync - .25, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Through(sync + 1.5));
+        EXPECT_EQ(host.start + frame(sync) + 1, host.FirstRight());
+        if (scenario == 0) {
+            host.Check(19, marker(19), 0);
+            host.Check(19.5, marker(19) / 2, marker(19) / 2);
+            host.Check(20, 0, marker(20));
+            ASSERT_NO_FATAL_FAILURE(host.Change(72.25, 0));
+            ASSERT_NO_FATAL_FAILURE(host.Through(74));
+            host.Check(64, 0, marker(0));
+            host.Check(73, marker(9) * .5f, marker(9) * .5f);
+            host.Check(74, marker(10), 0);
+        } else if (scenario == 1) {
+            host.Check(64, marker(0), 0);
+            host.Check(64.5, marker(0) / 2, marker(0) / 2);
+            host.Check(65, 0, marker(1));
+        } else if (scenario == 2) {
+            host.Check(63.75, marker(63) * .75f, marker(63) * .25f);
+            host.Check(64, marker(0) / 2, marker(0) / 2);
+            host.Check(64.5, 0, marker(0));
+        } else {
+            host.Check(39, marker(39) / 2, marker(0) / 2);
+            host.Check(39.5, 0, marker(1));
+        }
+#if HARKEN_ENGINE_DEV
+        const auto records = host.Journal();
+        const auto arrival = std::find_if(records.begin(), records.end(), [&](const auto& r) {
+            return r.targetId == night.stableId && r.stage == VN_MUSIC_TRANSITION_SYNCED;
+        });
+        ASSERT_NE(records.end(), arrival);
+        EXPECT_EQ(VN_MUSIC_ENTER_SAME_POSITION, arrival->requestedEnter);
+        const bool reset = scenario == 1 || scenario == 3;
+        EXPECT_EQ(reset ? VN_MUSIC_ENTER_ENTRY_POINT : VN_MUSIC_ENTER_SAME_POSITION, arrival->actualEnter);
+        EXPECT_EQ(reset ? 0 : frame(sync), arrival->targetPositionFrame);
+        EXPECT_EQ(host.start + frame(sync), arrival->actualSyncFrame);
+#endif
+        host.Stop();
+    }
+}
+
+TEST(MusicLiveHost, Case10LatestLineReplacesAnUnheardLineAndSilenceCanWakeAtThirtySeconds) {
+    Scene host;
+    auto& s = host.score;
+    s.Range(2);
+    auto a = s.Sound(4.2, .125f, 0);
+    auto b = s.Sound(3.6, 0, .25f);
+    auto c = s.Sound(5, .25f, 0);
+    ASSERT_NO_FATAL_FAILURE(host.Start(s.Group({a, b, c}, host.pack.variableId, {})));
+    ASSERT_NO_FATAL_FAILURE(host.Change(1.5, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Change(2.5, 2));
+    ASSERT_NO_FATAL_FAILURE(host.Change(30, 1));
+    host.Check(4.2, .125f, 0, -1);
+    host.Check(4.2, .25f, 0);
+    host.Check(9.2, .25f, 0, -1);
+    host.Check(9.2, 0, 0);
+    EXPECT_EQ(host.pcm.size(), host.Onset(host.start + frame(9.2)));
+    EXPECT_EQ(host.right.size(), host.FirstRight());
+    ASSERT_NO_FATAL_FAILURE(host.Through(34));
+    const auto play = host.FirstRight();
+    ASSERT_GE(play, host.start + frame(30));
+    ASSERT_LT(play, host.start + frame(30.1));
+    Sample(host, play + frame(3.6) - 1, 0, .25f);
+    Sample(host, play + frame(3.6), 0, 0);
+    host.Stop();
+}
+
+TEST(MusicLiveHost, Case11TwoRowsForTheSameTownDoNotReenterButItsStemStillListens) {
+    enum class Town { Default, Measure, Stem };
+    for (const auto style : {Town::Default, Town::Measure, Town::Stem}) {
+        SCOPED_TRACE(static_cast<int>(style));
+        Scene host;
+        auto& s = host.score;
+        s.Range(2);
+        const auto segment = s.Part(.125f, 0, 8, false, 0, true);
+        if (style == Town::Stem) {
+            auto& m = s.music;
+            const auto original = m.nodes.front().self;
+            auto sound = s.Sound(8, .25f, 0);
+            m.clips.push_back({ObjectId(s.serial++), 19, 23, 0, 0, 0, 0, 15360});
+            m.tracks.push_back({m::absent, {1, 1}});
+            const auto shop = s.Add(Kind::Track, 1, {sound});
+            const auto stem = s.Group({original, shop}, host.pack.variableId, {});
+            m.nodes.back().parent = segment.stableId;
+            m.children[m.nodes[1].children.first].target = stem;
+        }
+        const auto town = s.Loop(segment);
+        const auto field = s.Loop(s.Part(0, .25f, 8));
+        const auto exit = style == Town::Measure ? Exit::NextMeasure : Exit::ExitPoint;
+        const auto root = s.Group({town, field}, host.pack.variableId, {{.exitAt = exit}});
+        auto& shop = s.music.rows.back();
+        shop.childOrdinal = shop.occurrenceOrdinal = 0;
+        s.ExtraCondition(2, 1);
+        ASSERT_NO_FATAL_FAILURE(host.Start(root));
+        ASSERT_NO_FATAL_FAILURE(host.Change(2.2, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Change(5.1, 2));
+        ASSERT_NO_FATAL_FAILURE(host.Through(9));
+        host.Check(2.5, .125f * 1.125f, 0, -1);
+        host.Check(2.5, style == Town::Stem ? .25f : .125f * 1.125f, 0);
+        host.Check(4.5, style == Town::Stem ? .25f : .125f * 1.25f, 0);
+        const double sync = style == Town::Measure ? 6 : 8;
+        EXPECT_EQ(host.start + frame(sync), host.FirstRight());
+        host.Check(sync, 0, .25f);
+#if HARKEN_ENGINE_DEV
+        const auto log = host.Journal();
+        EXPECT_FALSE(std::any_of(log.begin(), log.end(), [&](const auto& r) {
+            return r.sourceId == town.stableId && r.targetId == town.stableId;
+        }));
+#endif
+        host.Stop();
+    }
+}
+
+TEST(MusicLiveHost, Case12OuterQueueFinishesTheSongButLiveLeavesTheCurrentSection) {
+    for (unsigned scenario = 0; scenario < 9; ++scenario) {
+        SCOPED_TRACE(scenario);
+        Scene host;
+        auto& s = host.score;
+        const auto intro = s.Part(.0625f, 0, 8, false, 2);
+        const auto verse = s.Part(.125f, 0, 8, false, 2);
+        const auto chorus = s.Part(.25f, 0, 8, false, 2);
+        const bool jukebox = scenario >= 7;
+        const bool show = scenario == 0 || scenario == 5 || scenario == 7;
+        const auto song = s.Group({intro, verse, chorus}, jukebox ? s.inner : VnObjectId{}, {});
+        if (scenario == 5 || scenario == 6) s.music.containers.back().queueLoop = {0, 1};
+        const auto outro = s.Part(0, .25f, 4);
+        const auto exit = scenario == 2 ? Exit::NextMeasure : scenario == 3 ? Exit::NextBeat :
+            scenario == 4 ? Exit::Immediate : Exit::ExitPoint;
+        const auto root = s.Group({song, outro}, show ? VnVariableId{} : host.pack.variableId, {{.exitAt = exit}});
+        ASSERT_NO_FATAL_FAILURE(host.Start(root));
+        if (jukebox) ASSERT_NO_FATAL_FAILURE(WriteAt(host, host.start + frame(3), s.inner, 1));
+        if (!show) ASSERT_NO_FATAL_FAILURE(host.Change(11.3, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Through(30));
+        if (scenario == 5 || scenario == 7) {
+            EXPECT_EQ(host.right.size(), host.FirstRight());
+            if (scenario == 5) host.Check(25, .3125f, 0);
+            else host.Check(25, 0, 0);
+            host.Stop();
+            continue;
+        }
+        const double cue = show ? 24 : scenario == 2 ? 12 : scenario == 3 ? 11.5 : 16;
+        if (scenario == 4) {
+            const auto at = host.FirstRight();
+            ASSERT_GE(at, host.start + frame(11.3));
+            ASSERT_LT(at, host.start + frame(11.4));
+            Sample(host, at - 1, .125f, 0);
+            Sample(host, at, 0, .25f);
+        } else {
+            EXPECT_EQ(host.start + frame(cue), host.FirstRight());
+            host.Check(cue, show ? .25f : cue == 16 ? .125f : 0.f, .25f);
+            host.Check(cue + 2, 0, .25f);
+        }
+        if (show) host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+        else host.Stop();
+    }
+}
+
+TEST(MusicLiveHost, Case12OnlyTheEarlierTailMaySurviveAnInterruptedVerse) {
+    for (unsigned scenario = 0; scenario < 3; ++scenario) {
+        SCOPED_TRACE(scenario);
+        Scene host;
+        auto& s = host.score;
+        const auto intro = s.Part(.0625f, 0, 8, false, 2);
+        const auto verse = s.Part(.125f, 0, 8, false, 2);
+        const auto chorus = s.Part(.25f, 0, 8, false, 2);
+        const auto song = s.Group({intro, verse, chorus}, {}, {});
+        const auto outro = s.Part(0, .25f, 4);
+        const m::Rule rule{.exitAt = Exit::NextBeat, .postExit = scenario == 1 ? 0u : 1u,
+            .fadeOut = scenario == 2 ? m::Fade{.enabled = 1, .durationNs = 400000000} : m::Fade{}};
+        ASSERT_NO_FATAL_FAILURE(host.Start(s.Group({song, outro}, host.pack.variableId, {rule})));
+        ASSERT_NO_FATAL_FAILURE(host.Change(9.2, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Through(12));
+        host.Check(9.5, .1875f, 0, -1);
+        host.Check(9.5, scenario == 2 ? .1875f : scenario == 1 ? 0 : .0625f, .25f);
+        host.Check(9.7, scenario == 2 ? .09375f : scenario == 1 ? 0 : .0625f, .25f);
+        host.Check(9.9, scenario == 0 ? .0625f : 0, .25f);
+        host.Check(10, 0, .25f);
+        host.Stop();
+    }
+}
+
+TEST(MusicLiveHost, Case17EffectivePackModesUseTheSameLineIdentities) {
+    enum class Mode { Queue, Live, Fixed, Deleted };
+    for (const auto mode : {Mode::Queue, Mode::Live, Mode::Fixed, Mode::Deleted}) {
+        SCOPED_TRACE(static_cast<int>(mode));
+        Scene host;
+        auto& s = host.score;
+        s.Range(2);
+        const auto a = s.Sound(4.2, .125f, 0);
+        const auto b = s.Sound(3.6, 0, .25f);
+        const m::Rule interrupt{.from = firstChild, .to = secondChild,
+            .exitAt = mode == Mode::Queue ? Exit::ExitPoint : Exit::Immediate,
+            .fadeOut = {.enabled = 1, .durationNs = 100000000}};
+        Ref root;
+        if (mode == Mode::Deleted) {
+            root = s.Group({a, b}, host.pack.variableId, {interrupt, {}});
+            s.ExtraCondition(2, m::absent);
+        } else {
+            const auto c = s.Sound(5, .25f, 0);
+            if (mode == Mode::Fixed) {
+                root = s.Group({a, b, c}, host.pack.variableId, {});
+                s.music.containers.back().response = m::Response::Fixed;
+            } else root = s.Group({a, b, c}, mode == Mode::Queue ? VnVariableId{} : host.pack.variableId,
+                                   {interrupt, {}});
+        }
+        ASSERT_NO_FATAL_FAILURE(host.Start(root));
+        ASSERT_NO_FATAL_FAILURE(host.Change(1, mode == Mode::Deleted ? 2 : 1));
+        ASSERT_NO_FATAL_FAILURE(host.Through(14));
+        if (mode == Mode::Queue) {
+            host.Check(4.2, .125f, 0, -1);
+            host.Check(4.2, 0, .25f);
+            host.Check(7.8, .25f, 0);
+            host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+        } else if (mode == Mode::Live) {
+            const auto at = host.FirstRight();
+            ASSERT_LT(at, host.start + frame(1.1));
+            Sample(host, at, .125f, .25f);
+            Sample(host, at + frame(.05), .0625f, .25f);
+            Sample(host, at + frame(.1), 0, .25f);
+            host.Stop();
+        } else {
+            EXPECT_EQ(frame(4.2), host.Audible());
+            EXPECT_EQ(host.right.size(), host.FirstRight());
+            if (mode == Mode::Fixed) host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+            else host.Stop();
+        }
+    }
+}
+} // namespace

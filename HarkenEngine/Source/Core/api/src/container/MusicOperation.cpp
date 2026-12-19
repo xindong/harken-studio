@@ -113,7 +113,8 @@ Leaf* FindMember(Tree& tree, const mu::PlannedLeaf& planned) noexcept {
 Op& Operation(Tree& tree, const mu::Attempt& attempt, Purpose purpose, U64 at) {
     for (auto& op : tree.operations) {
         if (op->attempt == attempt && op->purpose == purpose && op->anchor == at &&
-            !op->retired && !op->cancelled) return *op;
+            !op->retired && !op->cancelled &&
+            (purpose != Purpose::SourceContinuation || !op->published)) return *op;
     }
     auto& op = *tree.operations.emplace_back(std::make_unique<Op>());
     op.attempt = attempt;
@@ -169,25 +170,44 @@ U64 LockFrame(const mu::Change& change) noexcept {
     return change.lock == mu::forever ? change.sync : change.lock;
 }
 
+bool RetainedTarget(const mu::TreePlan& plan, const mu::Change& change) noexcept {
+    if (!change.target) return true;
+    for (const auto& instance : plan.instances)
+        if (instance.id == change.target) return instance.window.first < instance.window.last;
+    return false;
+}
+
 VnResult StageTransition(Tree& tree, const mu::Change& change, U64 now) {
     const auto lock = LockFrame(change);
-    if (lock < now || change.stage == mu::ChangeStage::Cancelled || change.stage == mu::ChangeStage::Complete ||
+    if (change.stage == mu::ChangeStage::Cancelled || change.stage == mu::ChangeStage::Complete ||
         std::min(change.firstExecution, lock) >= tree.through) return VN_OK;
-    auto& op = Operation(tree, change.attempt, Purpose::Transition, lock);
-    if (op.published) return VN_OK;
-    op.desc.sourceFrame = change.firstExecution;
-    op.desc.syncFrame = change.sync;
-    op.desc.hardEndFrame = change.hardEnd;
+    Op* group = nullptr;
+    if (lock >= now && RetainedTarget(tree.plan, change)) {
+        auto& op = Operation(tree, change.attempt, Purpose::Transition, lock);
+        if (!op.published) {
+            op.desc.sourceFrame = change.firstExecution;
+            op.desc.syncFrame = change.sync;
+            op.desc.hardEndFrame = change.hardEnd;
+            group = &op;
+        }
+    }
+    if (!change.source || change.sourceEnd <= now) return VN_OK;
     for (const auto& planned : tree.plan.leaves) {
         auto* leaf = FindMember(tree, planned);
-        if (!leaf || !leaf->binding.render) continue;
+        if (!leaf || !leaf->binding.render || (!group && leaf->installed)) continue;
         const auto& need = planned.need;
-        if (change.source && DescendsFrom(tree.plan, need.instance, change.source)) {
-            if (need.required.first >= change.sourceEnd || leaf->child->resourcesReleased) continue;
-            const auto status = AddBinding(op, *leaf, planned, mu::MusicVoiceRole::Source,
-                change.sourceEnd, tree.plan);
-            if (status != VN_OK) return status;
-        }
+        if (!DescendsFrom(tree.plan, need.instance, change.source)) continue;
+        const auto cut = std::min(change.sourceEnd, need.required.last);
+        if (need.required.first >= cut || leaf->child->resourcesReleased) continue;
+        // A looping source may install another pass after its transition
+        // has already been published. Carry the original curve coordinates
+        // and cutoff without publishing another target or sync receipt.
+        auto& source = group ? *group : Operation(tree, change.attempt, Purpose::SourceContinuation,
+                                                std::max(lock, need.required.first));
+        source.desc.sourceFrame = change.firstExecution;
+        source.desc.hardEndFrame = change.hardEnd;
+        const auto status = AddBinding(source, *leaf, planned, mu::MusicVoiceRole::Source, cut, tree.plan);
+        if (status != VN_OK) return status;
     }
     return VN_OK;
 }
@@ -275,6 +295,9 @@ void AttachEvent(Tree& tree, const mu::Event& event, U64 now) {
     const bool useTransition = associated && ((event.kind == mu::EventKind::Sync && event.frame == change->sync) ||
         (event.kind == mu::EventKind::Fade && event.frame == change->firstExecution) ||
         (start && event.frame == LockFrame(*change)));
+    // The outer source may have abandoned a queued pickup while retaining
+    // the old sync event for a possible withdrawal. Never recreate that entry.
+    if (useTransition && (LockFrame(*change) < now || !RetainedTarget(tree.plan, *change))) return;
     if (event.frame >= tree.through && !useTransition) return;
     const auto purpose = useTransition ? Purpose::Transition : start ? Purpose::Entry : Purpose::Clock;
     auto& op = Operation(tree, event.attempt, purpose, useTransition ? LockFrame(*change) : event.frame);
