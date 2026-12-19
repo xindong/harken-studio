@@ -1,4 +1,5 @@
 #include "VoicePublication.h"
+#include "../container/MusicRuntime.h"
 #include "harken/media/DeferredStreamBatch.h"
 #include "harken/media/MusicMedia.h"
 
@@ -2062,7 +2063,8 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
     harken::Engine& engine, const harken::ResolvedPlayablePropertyCutViewV1& cut,
     const harken::PackPartitionLease* leaseOrNull, bool allowDirectActionStream,
     ResolvedTimelineVoiceInstallSource& source,
-    const harken::ResolvedPlayablePropertyCutStorageV1* musicPath = nullptr) noexcept {
+    const harken::EngineMusicLeaf* music = nullptr) noexcept {
+    const auto* musicPath = music ? &music->cut : nullptr;
     if (musicPath && (&musicPath->View() != &cut || !cut.pathCount || !leaseOrNull || !leaseOrNull->leaseToken))
         return harken::PlayableStartStatus::InvalidInput;
     if (!musicPath && cut.pathCount > harken::kPlaybackPathRowCapacity)
@@ -2157,11 +2159,18 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
         if (!engine.packComposition.PlaybackViewAtLease(*leaseOrNull, &playback)) {
             return harken::PlayableStartStatus::MediaMismatch;
         }
-        bindingCount = playback.CollectCutVoiceBindings(cut.path, cut.pathCount, nullptr, 0);
-        if (!engine.PrepareVoiceBindingResolutionStorage(bindingCount)) return harken::PlayableStartStatus::Capacity;
-        resolved = {engine.voiceBindingResolutionScratch.data(), bindingCount};
-        if (playback.CollectCutVoiceBindings(cut.path, cut.pathCount, resolved.data(), bindingCount) != bindingCount)
-            return harken::PlayableStartStatus::InvalidInput;
+        if (music) {
+            bindingCount = static_cast<std::uint32_t>(music->bindings.size());
+            if (!engine.PrepareVoiceBindingResolutionStorage(bindingCount)) return harken::PlayableStartStatus::Capacity;
+            resolved = {engine.voiceBindingResolutionScratch.data(), bindingCount};
+            std::copy(music->bindings.begin(), music->bindings.end(), resolved.begin());
+        } else {
+            bindingCount = playback.CollectCutVoiceBindings(cut.path, cut.pathCount, nullptr, 0);
+            if (!engine.PrepareVoiceBindingResolutionStorage(bindingCount)) return harken::PlayableStartStatus::Capacity;
+            resolved = {engine.voiceBindingResolutionScratch.data(), bindingCount};
+            if (playback.CollectCutVoiceBindings(cut.path, cut.pathCount, resolved.data(), bindingCount) != bindingCount)
+                return harken::PlayableStartStatus::InvalidInput;
+        }
         for (std::uint32_t index = 0; index < cut.effectNodeCount; ++index) {
             const auto& node = cut.effectNodes[index];
             if (node.presetId == VnObjectId{}) continue;
@@ -2363,13 +2372,14 @@ harken::PlayableStartStatus CaptureTimelineVoiceInstallFromCut(
     harken::CapturedTimelineVoiceInstall* out,
     std::uint64_t authoredDurationFrames,
     std::uint64_t sourceOutputOffsetFrames, bool timelineClip,
-    const harken::ResolvedPlayablePropertyCutStorageV1* musicPath,
-    const harken::KnownCompletionFactsV1* musicSource) noexcept {
+    const harken::EngineMusicLeaf* music) noexcept {
+    const auto* musicPath = music ? &music->cut : nullptr;
+    const auto* musicSource = music ? &music->planned.need.source : nullptr;
     if (out == nullptr || harken::memguard::IsAudioTagged())
         return harken::PlayableStartStatus::InvalidInput;
     ResolvedTimelineVoiceInstallSource source;
     const auto resolved = ResolveTimelineVoiceInstallSource(
-        engine, cut, leaseOrNull, allowDirectActionStream, source, musicPath);
+        engine, cut, leaseOrNull, allowDirectActionStream, source, music);
     if (resolved != harken::PlayableStartStatus::Accepted) return resolved;
     if (musicSource) {
         auto& facts = source.facts;

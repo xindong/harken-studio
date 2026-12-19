@@ -37,7 +37,6 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
     const harken::music::ResolvedNode& node, harken::EngineActionPlayScratch& scratch) noexcept;
 const harken::ResolvedPlayablePropertyCutStorageV1* PreparedMusicPath(
     const harken::EngineMusicLeaf& leaf, const harken::PlayableRefV1& sound) noexcept;
-const harken::KnownCompletionFactsV1& PreparedMusicSource(const harken::EngineMusicLeaf& leaf) noexcept;
 void BindMusicInstallation(harken::EngineMusicLeaf& leaf, harken::TimelineSemanticTarget& target,
     std::optional<harken::music::MusicInstallScope>& scope) noexcept;
 

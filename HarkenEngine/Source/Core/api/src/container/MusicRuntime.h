@@ -21,6 +21,7 @@ struct EngineMusicLeaf {
     PackPlaybackView view{};
     music::PlannedLeaf planned;
     ResolvedPlayablePropertyCutStorageV1 cut;
+    std::vector<const PackVoiceBinding*> bindings;
     music::MusicAudioBinding binding;
     music::MusicLeafReceipt receipt;
     std::unique_ptr<music::MusicMediaReservation> media;

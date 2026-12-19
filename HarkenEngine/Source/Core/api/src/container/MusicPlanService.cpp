@@ -68,6 +68,33 @@ VnResult ResolvePath(harken::Engine& engine, const MusicTree& tree, const MusicS
     return status == Status::Ok ? VN_OK : status == Status::Capacity ? VN_BACKPRESSURE : VN_BAD_PACK;
 }
 
+// The cut contains one definition per step, optional occurrence rows,
+// then the Sound. Inline ancestors use the root owner's snapshot.
+VnResult MusicBindings(const MusicTree& tree, const MusicSource& score,
+    mu::RowsView<mu::MusicPathStep> path, const harken::ResolvedPlayablePropertyCutViewV1& cut,
+    std::vector<const harken::PackVoiceBinding*>& bindings) {
+    auto depth = path.size();
+    const auto* owner = &score;
+    for (auto i = cut.pathCount; i; --i) {
+        const auto& row = cut.path[i - 1];
+        const harken::PackVoiceBinding* first = nullptr;
+        const auto count = owner->view.ResolveVoiceBindings(row.stableId, &first, 1);
+        if (count) {
+            if (!first) return VN_BAD_PACK;
+            if (count == 1 && first->bindingId == VnObjectId{}) return VN_OK;
+            bindings.resize(count);
+            return owner->view.ResolveVoiceBindings(row.stableId, bindings.data(), count) == count
+                ? VN_OK : VN_BAD_PACK;
+        }
+        if (depth && row.rowKind == harken::ResolvedPlayablePathRowKindV1::Definition) {
+            const auto token = path[--depth].ownerClosureToken;
+            owner = token ? SourceFor(tree, token) : &score;
+            if (!owner) return VN_STALE_HANDLE;
+        }
+    }
+    return VN_OK;
+}
+
 void EnqueueMusicWrite(void* context, const harken::VariableScopeKey& scope, VnVariableId variable,
     U64 received, U64 due, harken::LogicCommitSequence sequence, U32 ordinal) noexcept;
 
@@ -147,16 +174,15 @@ struct MusicInputs {
         default: return VN_BACKPRESSURE;
         }
     }
-    VnResult InitialPitch(const harken::ResolvedPlayablePropertyCutViewV1& cut,
+    VnResult InitialPitch(const MusicSource& score, mu::RowsView<mu::MusicPathStep> path,
+        const harken::ResolvedPlayablePropertyCutViewV1& cut,
         harken::KnownCompletionFactsV1& source) const try {
         source.pitchRatio = static_cast<float>(std::exp2(static_cast<double>(cut.pitchCents) / 1200.0));
         if (!std::isfinite(source.pitchRatio) || source.pitchRatio <= 0) return VN_BAD_PACK;
         source.pitchFixed = true;
-        const auto count = tree.view.CollectCutVoiceBindings(cut.path, cut.pathCount, nullptr, 0);
-        if (count == 0) return VN_OK;
-        std::vector<const harken::PackVoiceBinding*> bindings(count);
-        if (tree.view.CollectCutVoiceBindings(cut.path, cut.pathCount, bindings.data(), count) != count)
-            return VN_BAD_PACK;
+        std::vector<const harken::PackVoiceBinding*> bindings;
+        const auto status = MusicBindings(tree, score, path, cut, bindings);
+        if (status != VN_OK || bindings.empty()) return status;
         std::vector<harken::TimelineVoiceBindingInstall> pitch;
         for (const auto* input : bindings) {
             if (!input) return VN_BAD_PACK;
@@ -262,7 +288,7 @@ struct MusicInputs {
         }
         if ((!explicitMedia && ref.contentRevision != out.contentRevision) ||
             !source.sourceRate || !source.pcmFrameCount) return VN_BAD_PACK;
-        return InitialPitch(cut, source);
+        return InitialPitch(score, path, cut, source);
     }
 
     VnResult Latest(const MusicSource& previousOwner, const harken::PlayableRefV1& previous,
@@ -364,6 +390,8 @@ VnResult MakeMusicRecord(harken::Engine& engine, harken::EngineMusicTree& tree,
     leaf->view = source->view;
     const auto status = ResolvePath(engine, tree, *source, planned.path, leaf->cut);
     if (status != VN_OK) return status;
+    const auto bindings = MusicBindings(tree, *source, planned.path, leaf->cut.View(), leaf->bindings);
+    if (bindings != VN_OK) return bindings;
     child.content = leaf->cut.View().leaf;
     if (child.content.stableId != need.leaf.sound || child.content.kind != harken::PlayableKindV1::Sound)
         return VN_BAD_PACK;
@@ -519,10 +547,6 @@ const harken::ResolvedPlayablePropertyCutStorageV1* PreparedMusicPath(
         sound.expectedProgramSemanticFingerprint == expected.expectedProgramSemanticFingerprint &&
         sound.routeStableId == expected.routeStableId &&
         sound.compatibilityFingerprint == expected.compatibilityFingerprint ? &leaf.cut : nullptr;
-}
-
-const harken::KnownCompletionFactsV1& PreparedMusicSource(const harken::EngineMusicLeaf& leaf) noexcept {
-    return leaf.planned.need.source;
 }
 
 void BindMusicInstallation(harken::EngineMusicLeaf& leaf, harken::TimelineSemanticTarget& target,
