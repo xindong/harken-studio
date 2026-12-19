@@ -158,7 +158,10 @@ const SelectionRow* Row(const Draft& d, U32 ordinal) noexcept {
     return nullptr;
 }
 
-VnResult Initialize(const ReadContext& latest, const Identity& id, const SelectionHistory& history, Layout& layout) {
+SelectionState ProjectPlan(const TreePlan&, const ResolvedNode&, const SelectionHistory&, const SelectionTicket&);
+
+VnResult Initialize(const ReadContext& latest, const Identity& id, const SelectionHistory& history, Layout& layout,
+                    const TreePlan* plan) {
     auto& work = layout.stack.back();
     auto& d = layout.nodes[work.index];
     ReadContext read;
@@ -232,8 +235,9 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
     }
     const auto base = layout.first == INT64_MIN ? 0 : layout.first;
     const auto elapsed = d.entry.frame > base ? static_cast<U64>(d.entry.frame) - static_cast<U64>(base) : 0;
-    const auto ticket = Ticket(id, layout.now + std::min(forever - layout.now, elapsed), work.index + 1);
-    auto initial = Project(id, d.node, history, ticket);
+    const auto ticket = Ticket(id, layout.now + std::min(forever - layout.now, elapsed),
+                               plan ? plan->nextInstance + work.index : work.index + 1);
+    auto initial = plan ? ProjectPlan(*plan, d.node, history, ticket) : Project(id, d.node, history, ticket);
     for (const auto& prior : layout.projections)
         if (prior.key == initial.key && prior.version > initial.version) initial = prior;
     if (config->mode == Mode::Single) {
@@ -290,6 +294,7 @@ VnResult ChildAt(Layout& layout, U32 ordinal, U32 occurrence, Draft& child) {
     child.floor = d.floor;
     child.limit = d.limit;
     child.entry = d.entry;
+    child.pickupThrough = std::max(d.pickupThrough, d.entry.frame);
     if (d.ref.kind != Kind::Track && (d.segment || d.isolated)) {
         child.segment = d.segment;
         child.isolated = d.isolated;
@@ -320,6 +325,14 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
                 !Stamp(d.entry, clip.start + clip.duration, read.mixRate, clock, last) ||
                 first.frame >= last.frame) return VN_INVALID_ARG;
             if (last.frame <= std::max(layout.first, d.floor) || first.frame >= d.limit) continue;
+            if (!w.index && first.frame < layout.clipFrom) continue;
+            // Clips have hard entries. The track already owns its bounds,
+            // so a future placement cannot alter its duration. Preserve the
+            // entire pickup of a pending seam, even inside another clip.
+            if (layout.rolling && first.frame >= std::max({layout.through, d.entry.frame, d.pickupThrough})) {
+                d.nextClip = std::min(d.nextClip, first);
+                continue;
+            }
             const auto rc = ChildAt(layout, clip.childOrdinal, clip.occurrenceOrdinal, child);
             if (rc != VN_OK) return rc;
             child.entry = first;
@@ -422,7 +435,7 @@ bool Postpone(Layout& layout, std::size_t root, const Draft& owner, Instant dela
     };
     for (auto i = root; i < layout.nodes.size(); ++i) {
         auto& d = layout.nodes[i];
-        if (!move(d.entry) || !move(d.start) || !move(d.exit) || !move(d.tail)) return false;
+        if (!move(d.entry) || !move(d.start) || !move(d.exit) || !move(d.tail) || !move(d.nextClip)) return false;
         if (d.floor > owner.floor && !shift(d.floor)) return false;
         if (d.limit < owner.limit) {
             if (!shift(d.limit)) return false;
@@ -576,6 +589,7 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
                 checks.push_back({skipped.ref, skipped.resourceClosureToken, skipped.retained, skipped.selected});
             for (auto& grid : skipped.grids) checks.push_back(std::move(grid));
         }
+        layout.leaves = w.priorLeaves;
         layout.nodes.resize(w.child);
         if (config->order == Order::Random) {
             q.excluded.push_back(q.row);
@@ -628,6 +642,7 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
         if (skip) {
             q.repeat += skip;
             if (!Scale(period, skip, period) || !Add(child.entry, period, w.next)) return VN_INVALID_ARG;
+            layout.leaves = w.priorLeaves;
             layout.nodes.resize(w.child);
             return VN_OK;
         }
@@ -677,6 +692,7 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
             layout.nodes[previous] = std::move(child);
             w.previous = previous;
         }
+        layout.leaves = w.priorLeaves;
         layout.nodes.resize(w.previous + 1);
     }
     return VN_OK;
@@ -710,8 +726,11 @@ VnResult Close(const ReadContext& read, Layout& layout) {
 } // namespace
 
 VnResult LayoutTree(const ReadContext& read, const Identity& id, const SelectionHistory& history,
-                    Layout& layout, U64 work) {
+                    Layout& layout, Service service, const TreePlan* plan) {
+    auto work = service.work;
     layout.workExhausted = false;
+    layout.rolling = service.instances != forever || service.leaves != forever;
+    if (layout.nodes.size() > service.instances || layout.leaves > service.leaves) return service.capacityResult;
     while (!layout.stack.empty()) {
         if (!work) {
             layout.workExhausted = true;
@@ -719,8 +738,11 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
         }
         --work;
         if (!layout.stack.back().initialized) {
-            const auto status = Initialize(read, id, history, layout);
+            const auto& node = layout.nodes[layout.stack.back().index];
+            if (node.ref.kind == Kind::Sound && layout.leaves >= service.leaves) return service.capacityResult;
+            const auto status = Initialize(read, id, history, layout, plan);
             if (status != VN_OK) return status;
+            if (node.sound && node.tail.frame > std::max(node.floor, layout.first)) ++layout.leaves;
         }
         if (layout.stack.back().child != SIZE_MAX) {
             const auto index = layout.stack.back().child;
@@ -752,6 +774,8 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
             std::any_of(layout.path.begin(), layout.path.end(),
             [&](const auto& edge) { return edge.ownerId == child.ref.stableId; }))) return VN_BAD_PACK;
         const auto index = layout.nodes.size();
+        if (index >= service.instances) return service.capacityResult;
+        layout.stack.back().priorLeaves = layout.leaves;
         layout.stack.back().child = index;
         layout.path.push_back(child.edge);
         layout.nodes.push_back(std::move(child));
@@ -921,7 +945,7 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         if (d.omitted || (k && !parent.id)) continue;
         placed = parent;
         placed.id = 0;
-        if (options.replaceOwner && k < 2) {
+        if (options.replaceOwner && (!k || (k == 1 && options.previous))) {
             const auto id = k ? options.previous : options.replaceOwner;
             const auto found = Find(p, id);
             if (found == p.instances.end()) return VN_STALE_HANDLE;
@@ -968,7 +992,7 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         if (!k && !options.parent && placed.window.last <= placed.window.first)
             placed.window.last = placed.window.first = options.window.first;
         if (p.instances.size() >= p.origin.service.instances ||
-            (d.sound && p.leaves.size() >= p.origin.service.leaves)) return VN_BACKPRESSURE;
+            (d.sound && p.leaves.size() >= p.origin.service.leaves)) return p.origin.service.capacityResult;
         placed.id = p.nextInstance++;
         if (options.locks && std::binary_search(options.lockPath.begin(), options.lockPath.end(), k))
             options.locks->push_back(placed.id);
@@ -1010,6 +1034,8 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         i.iteration = d.iteration;
         c.anchors.push_back({i.id, entry, d.edge, i.window.last, d.sound});
         auto& anchor = c.anchors.back();
+        if (!EndAt(options.anchor, d.nextClip, anchor.nextClip)) return VN_INVALID_ARG;
+        if (anchor.nextClip >= anchor.naturalEnd) anchor.nextClip = forever;
         anchor.retained = d.retained;
         anchor.exitByParent = d.exitByParent;
         anchor.after = d.after;
@@ -1115,8 +1141,10 @@ VnResult Finalize(TreePlan& p, Service service, std::shared_ptr<Continuation> c)
     });
     std::sort(p.selections.begin(), p.selections.end(), Earlier);
     p.nextBoundary = forever;
+    for (const auto& anchor : p.continuation->anchors)
+        p.nextBoundary = std::min(p.nextBoundary, anchor.nextClip);
     for (const auto& event : p.events) if (event.frame >= service.through) {
-        p.nextBoundary = event.frame;
+        p.nextBoundary = std::min(p.nextBoundary, event.frame);
         break;
     }
     return VN_OK;
@@ -1125,7 +1153,7 @@ VnResult Finalize(TreePlan& p, Service service, std::shared_ptr<Continuation> c)
 VnResult CompleteLocate(const ReadContext& read, const SelectionHistory& history, Layout& layout, TreePlan& p) {
     const auto& request = p.origin;
     auto c = std::make_shared<Continuation>();
-    const auto status = LayoutTree(read, request.identity, history, layout, request.service.work);
+    const auto status = LayoutTree(read, request.identity, history, layout, request.service);
     if (status == VN_BACKPRESSURE && layout.workExhausted) {
         c->unfinished = std::make_shared<Layout>(std::move(layout));
         p.moreWork = true;
@@ -1239,6 +1267,61 @@ void BoundOwner(TreePlan& plan, Continuation& c, InstanceId id, EndKind end, Ins
     }
 }
 
+// Resume the track itself, retaining its clock, cut and closure. The cursor
+// is a time boundary, not a row index: authoring order need not be temporal.
+VnResult ExtendTrack(const ReadContext& read, const SelectionHistory& history, TreePlan& plan, Continuation& c,
+                     Service service, Anchor& anchor) {
+    const auto owner = Find(plan, anchor.id);
+    if (owner == plan.instances.end() || owner->ref.kind != Kind::Track) return VN_STALE_HANDLE;
+    const auto stop = owner->window.last;
+    const auto hold = stop < anchor.naturalEnd ? PendingCut(plan, c, owner->id) : std::nullopt;
+    const auto until = hold ? anchor.naturalEnd : stop;
+    if (anchor.nextClip >= until || service.now >= until) {
+        anchor.nextClip = forever;
+        return VN_OK;
+    }
+    Layout layout;
+    layout.now = service.now;
+    layout.first = Limit(service.now);
+    layout.through = Limit(service.through);
+    layout.clipFrom = Limit(anchor.nextClip);
+    layout.seeking = anchor.nextClip < service.now;
+    layout.path = Path(plan, c, owner->id);
+    layout.prefix = layout.path.size();
+    auto& root = layout.nodes.emplace_back();
+    root.ref = owner->ref;
+    root.node = owner->node;
+    root.resourceClosureToken = owner->resourceClosureToken;
+    root.retained = anchor.retained;
+    root.entry = anchor.entry;
+    root.floor = Limit(owner->window.first);
+    root.limit = Limit(until);
+    root.role = owner->role;
+    if (root.role == Role::Stem) {
+        const auto segment = Find(plan, owner->segment);
+        if (segment == plan.instances.end()) return VN_STALE_HANDLE;
+        if (segment->ref.kind == Kind::Segment)
+            root.segment = &segment->node.program->segments[segment->node.handle->detail];
+        else root.isolated = segment->node.segmentContext;
+        if (!Ticks(root)) return VN_BAD_PACK;
+    }
+    layout.stack.emplace_back().initialized = true;
+    if (const auto rc = LayoutTree(read, plan.origin.identity, history, layout, service, &plan); rc != VN_OK)
+        return rc;
+    if (!EndAt({}, layout.nodes.front().nextClip, anchor.nextClip)) return VN_INVALID_ARG;
+    if (layout.nodes.size() == 1) return VN_OK;
+    MountOptions options;
+    options.replaceOwner = owner->id;
+    options.window = {std::max(service.now, owner->window.first), until};
+    options.segment = owner->segment;
+    options.attempt = owner->attempt;
+    options.gains = anchor.inherited;
+    const auto firstNew = plan.nextInstance;
+    InstanceId result;
+    if (const auto rc = Mount(read, history, layout, options, plan, c, result); rc != VN_OK) return rc;
+    return hold ? HoldBeyondCut(plan, c, *hold, result, firstNew, stop) : VN_OK;
+}
+
 VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& plan, Continuation& c,
                      Service service, ResumePoint resume, RowsView<Change> existing = {}, bool reselect = false) {
     const auto owner = Find(plan, resume.owner), previous = Find(plan, resume.previous);
@@ -1313,7 +1396,7 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     std::sort(w.order.begin(), w.order.end(), [&](U32 a, U32 b) {
         return rows[a].authoredOrder < rows[b].authoredOrder;
     });
-    const auto work = LayoutTree(read, plan.origin.identity, history, layout, service.work);
+    const auto work = LayoutTree(read, plan.origin.identity, history, layout, service);
     if (work != VN_OK) return work;
     MountOptions options;
     options.previous = previous->id;
@@ -1444,6 +1527,14 @@ static void Retire(TreePlan& plan, Continuation& c, U64 now) {
 VnResult Grow(const ReadContext& read, const SelectionHistory& history, TreePlan& plan, Continuation& c,
               Service service) {
     Retire(plan, c, service.now);
+    std::vector<std::size_t> due;
+    for (std::size_t k = 0; k < c.anchors.size(); ++k)
+        if (c.anchors[k].nextClip < service.through) due.push_back(k);
+    std::stable_sort(due.begin(), due.end(), [&](auto a, auto b) {
+        return c.anchors[a].nextClip < c.anchors[b].nextClip;
+    });
+    for (const auto k : due)
+        if (const auto rc = ExtendTrack(read, history, plan, c, service, c.anchors[k]); rc != VN_OK) return rc;
     auto previous = std::move(c.queues);
     c.queues.clear();
     std::sort(previous.begin(), previous.end(), [](const auto& a, const auto& b) { return a.owner > b.owner; });
@@ -1573,6 +1664,7 @@ VnResult Resume(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
         if (a.exactTail.frame != INT64_MAX && !Add(a.exactTail, moved, a.exactTail)) return VN_INVALID_ARG;
         shift(a.naturalEnd);
         shift(a.advanceUntil);
+        shift(a.nextClip);
         for (auto& g : a.inherited) if (!Translate(moved, g)) return VN_INVALID_ARG;
     }
     for (auto& q : c->queues)

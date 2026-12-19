@@ -184,7 +184,7 @@ VnResult TargetLayout(const ReadContext& read, const SelectionHistory& history, 
         d.floor = d.entry.frame;
     }
     layout.stack.emplace_back();
-    return LayoutTree(read, p.origin.identity, history, layout, service.work);
+    return LayoutTree(read, p.origin.identity, history, layout, service);
 }
 
 struct SourceGrid {
@@ -986,7 +986,7 @@ VnResult RemountClip(const ReadContext& read, const SelectionHistory& history, T
     }
     std::optional<SelectionHistory> trial;
     const auto& active = ActiveHistory(p, history, trial);
-    if (const auto rc = LayoutTree(read, p.origin.identity, active, layout, service.work); rc != VN_OK) return rc;
+    if (const auto rc = LayoutTree(read, p.origin.identity, active, layout, service); rc != VN_OK) return rc;
     placement.attempt = NewAttempt(p, read, clip.parent);
     if (const auto rc = BindRevisions(read, {}, layout.nodes.front().resourceClosureToken, placement.attempt);
         rc != VN_OK) return rc;

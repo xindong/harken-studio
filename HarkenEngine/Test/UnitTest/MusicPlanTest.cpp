@@ -223,6 +223,7 @@ struct Score {
     SegmentContext isolated;
     Id standalone{};
     U64 revision = 1;
+    mutable U64 soundReads = 0;
 
     PlayableRefV1 Sound(double seconds) {
         lengths.push_back(At(seconds));
@@ -311,6 +312,7 @@ struct Score {
             const auto& score = *static_cast<const Score*>(ptr);
             if (ref.kind != Kind::Sound || ref.stableId.low > score.lengths.size()) return VN_BAD_PACK;
             if (!path.empty() && path.back().childOrdinal == absent) return VN_INVALID_ARG;
+            ++score.soundReads;
             auto& s = facts.source;
             s.pcmFrameCount = s.loopEndFrame = score.lengths[ref.stableId.low - 1];
             s.sourceRate = s.mixRate = hz;
@@ -397,6 +399,196 @@ TEST(MusicLocate, DepthIsLimitedByExplicitWorkAndStorageOnly) {
     request.service.instances = 128;
     EXPECT_EQ(VN_BACKPRESSURE, LocateAt(score.Read(), request, {}, p));
     EXPECT_EQ(129u, p.instances.size());
+    request.service.instances = 129;
+    request.service.leaves = 1;
+    ASSERT_EQ(VN_OK, LocateAt(score.Read(), request, {}, p));
+    EXPECT_EQ(128u, p.leaves[0].path.size());
+}
+
+// Four placements per track share a child definition. At depth four these
+// sixteen placements describe 256 leaves, either simultaneous or sequential.
+PlayableRefV1 RepeatedTracks(Score& s, bool simultaneous) {
+    auto child = s.Sound(1);
+    double duration = 1;
+    for (U32 depth = 0; depth < 4; ++depth) {
+        if (depth) child = s.Group(Mode::Single, {child});
+        child = s.Lane(child, 0, duration, simultaneous ? duration : 4 * duration, false);
+        for (U32 i = 1; i < 4; ++i) {
+            auto clip = s.clips.back();
+            clip.occurrenceOrdinal = clip.placementOrdinal = i;
+            clip.clipId.low = s.clips.size() + 1;
+            clip.start = simultaneous ? 0 : Ns(i * duration);
+            s.clips.push_back(clip);
+        }
+        s.tracks.back().clips.count = 4;
+        if (!simultaneous) duration *= 4;
+    }
+    return child;
+}
+
+TEST(MusicLocate, TrackBudgetRejectsFanoutDuringLayoutAndPreservesTheOldTree) {
+    Score s;
+    const auto request = s.Start(RepeatedTracks(s, true), .125);
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(s.Sound(1)), {}, p));
+    const auto before = p.continuation;
+    for (bool byLeaf : {false, true}) {
+        auto bounded = request;
+        if (byLeaf) bounded.service.leaves = 4;
+        else bounded.service.instances = 20;
+        s.soundReads = 0;
+        EXPECT_EQ(VN_BACKPRESSURE, LocateAt(s.Read(), bounded, {}, p));
+        EXPECT_LE(s.soundReads, byLeaf ? 4u : 20u);
+        EXPECT_EQ(before, p.continuation);
+        ASSERT_EQ(1u, p.leaves.size());
+    }
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+    EXPECT_EQ(256u, p.leaves.size());
+    auto adequate = request;
+    adequate.service = {0, At(.125), forever, 425, 256, VN_PACK_RESIDENT_CAPACITY};
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), adequate, {}, p));
+    EXPECT_EQ(425u, p.instances.size());
+    EXPECT_EQ(256u, p.leaves.size());
+}
+
+TEST(MusicLocate, TrackBudgetDistinguishesAnUnfitLayoutFromResumableWork) {
+    Score s;
+    auto request = s.Start(RepeatedTracks(s, true), .125);
+    request.service = {0, At(.125), 3, 128, 4, VN_PACK_RESIDENT_CAPACITY};
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+    ASSERT_TRUE(p.moreWork);
+    VnResult result = VN_OK;
+    for (int step = 0; step < 64 && result == VN_OK && p.moreWork; ++step)
+        result = Advance(s.Read(), p, request.service, {}, p);
+    EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY, result);
+    EXPECT_EQ(4u, s.soundReads);
+    EXPECT_TRUE(p.leaves.empty());
+    request.service.work = forever;
+    request.service.leaves = forever;
+    EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY, LocateAt(s.Read(), request, {}, p));
+}
+
+TEST(MusicLocate, TrackBudgetRollsNestedOccurrencesAndSeeksWithoutTruncation) {
+    Score s;
+    auto request = s.Start(RepeatedTracks(s, false), .125);
+    request.service.instances = 16;
+    request.service.leaves = 2;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+    EXPECT_EQ(1u, s.soundReads);
+    ASSERT_EQ(1u, p.leaves.size());
+    EXPECT_EQ(At(1), p.nextBoundary);
+    const auto first = p.leaves.front().need.leaf;
+    for (U32 at : {1u, 4u, 16u, 64u, 255u}) {
+        auto service = request.service;
+        service.now = At(at - .125);
+        service.through = At(at + .125);
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, service, {}, p)) << at;
+        ASSERT_EQ(2u, p.leaves.size()) << at;
+        if (at == 1) EXPECT_EQ(first, p.leaves.front().need.leaf);
+        EXPECT_EQ(At(at), p.leaves.front().need.required.last);
+        EXPECT_EQ((MixWindow{At(at), At(at + 1)}), p.leaves.back().need.required);
+        ASSERT_EQ(7u, p.leaves.back().path.size());
+        EXPECT_EQ(at / 64, p.leaves.back().path.front().occurrenceOrdinal);
+        EXPECT_EQ(at % 4, p.leaves.back().path.back().occurrenceOrdinal);
+    }
+    auto service = request.service;
+    service.now = At(256);
+    service.through = At(256.5);
+    s.soundReads = 0;
+    ASSERT_EQ(VN_OK, Seek(s.Read(), p, At(222.75), service, {}, p));
+    EXPECT_EQ(2u, s.soundReads);
+    ASSERT_EQ(2u, p.leaves.size());
+    EXPECT_EQ(At(.75), p.leaves.front().need.source.sourceStartFrame);
+    EXPECT_EQ((MixWindow{At(256.25), At(257.25)}), p.leaves.back().need.required);
+}
+
+TEST(MusicLocate, TrackBudgetVisitsEveryOccurrenceExactlyOnce) {
+    Score s;
+    auto request = s.Start(RepeatedTracks(s, false), .125);
+    request.service = {0, At(.125), forever, 16, 2, VN_PACK_RESIDENT_CAPACITY};
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+    for (U32 at = 1; at < 256; ++at) {
+        auto service = request.service;
+        service.now = At(at - .125);
+        service.through = At(at + .125);
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, service, {}, p)) << at;
+        ASSERT_EQ(2u, p.leaves.size()) << at;
+        EXPECT_EQ(at + 1, s.soundReads);
+        EXPECT_EQ(At(at), p.leaves.back().need.required.first);
+    }
+}
+
+TEST(MusicLocate, TrackBudgetResumesUnsortedSimultaneousClipsOnTheirOriginalClock) {
+    for (int form : {0, 1, 2}) {
+        Score s;
+        const auto units = form ? Tick : Ns;
+        const auto fixed = s.Group(Mode::Match, {s.Sound(2), s.Sound(2)}, {}, Response::Fixed);
+        auto lane = s.Lane(fixed, 4, 1, 6, form != 0);
+        s.clips.front().fadeIn = units(.25);
+        for (U32 i : {1u, 2u}) {
+            auto clip = s.clips.front();
+            clip.start = units(2);
+            clip.occurrenceOrdinal = clip.placementOrdinal = i;
+            clip.clipId.low = i + 1;
+            s.clips.push_back(clip);
+        }
+        s.tracks.front().clips.count = 3;
+        if (form == 2) {
+            s.standalone = lane.stableId;
+            s.isolated.ticks = {0, Tick(6), Tick(6)};
+        }
+        auto request = s.Start(form == 1 ? s.Section(6, {lane}) : lane);
+        request.service.instances = 12;
+        request.service.leaves = 2;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+        EXPECT_TRUE(p.leaves.empty());
+        EXPECT_EQ(At(2), p.nextBoundary);
+        ASSERT_EQ(VN_OK, Pause(p, At(.25), p));
+        ASSERT_EQ(VN_OK, Resume(p, At(1.25), p));
+        EXPECT_EQ(At(3), p.nextBoundary);
+        auto service = request.service;
+        service.now = At(2.75);
+        service.through = At(3);
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, service, {}, p));
+        EXPECT_TRUE(p.leaves.empty());
+        s.values[0] = 1;
+        service.through = At(3.125);
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, service, {}, p));
+        ASSERT_EQ(2u, p.leaves.size());
+        for (U32 i : {0u, 1u}) {
+            const auto& leaf = p.leaves[i];
+            EXPECT_EQ(i + 2, leaf.need.leaf.clipId.low);
+            EXPECT_EQ(2u, leaf.need.leaf.sound.low);
+            EXPECT_EQ((MixWindow{At(3), At(4)}), leaf.need.required);
+            EXPECT_FLOAT_EQ(.5f, EvaluateGain(leaf, At(3.125)));
+        }
+        service.now = At(4.75);
+        service.through = At(5.125);
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, service, {}, p));
+        ASSERT_EQ(1u, p.leaves.size());
+        EXPECT_EQ(1u, p.leaves.front().need.leaf.clipId.low);
+        EXPECT_EQ((MixWindow{At(5), At(6)}), p.leaves.front().need.required);
+    }
+}
+
+TEST(MusicLocate, TrackBudgetPreservesAnUpcomingNestedPickupOutsideTheWindow) {
+    Score s;
+    const auto inner = s.Lane(s.Sound(3), 0, 2.5, 2.5, false);
+    const auto lane = s.Lane(s.Group(Mode::Single, {inner}), -.5, 2.5, 2, false);
+    auto request = s.Start(s.Group(Mode::Queue, {s.Part(2), lane}), .25);
+    request.service.instances = 16;
+    request.service.leaves = 2;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+    ASSERT_EQ(2u, p.leaves.size());
+    ASSERT_GE(p.changes.size(), 2u);
+    EXPECT_EQ(At(1.5), p.changes[1].lock);
+    EXPECT_EQ(At(2), p.changes[1].sync);
+    EXPECT_EQ((MixWindow{At(1.5), At(4)}), p.leaves.back().need.required);
 }
 
 TEST(MusicLocate, AdvanceExtendsQueueWithoutReplacingPublishedLeaf) {

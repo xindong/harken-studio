@@ -16,7 +16,7 @@ inline Endpoint ChildEnd(U32 ordinal) noexcept { return {EndpointKind::Child, or
 inline U64 Nonnegative(I64 x) noexcept { return x <= 0 ? 0 : static_cast<U64>(x); }
 inline I64 Limit(U64 x) noexcept { return x > INT64_MAX ? INT64_MAX : static_cast<I64>(x); }
 inline bool Valid(Service service) noexcept {
-    return service.now <= service.through && service.through <= INT64_MAX;
+    return service.now <= service.through && service.through <= INT64_MAX && service.capacityResult != VN_OK;
 }
 inline const Container* Config(const ResolvedNode& node) noexcept {
     return node && node.handle->self.kind == Kind::Container &&
@@ -92,6 +92,7 @@ struct Anchor {
     Instant exactExit{}, exactTail{};
     U64 advanceUntil = forever;
     bool retained = false, exitByParent = false;
+    U64 nextClip = forever;
 };
 struct Transition {
     RuleHandle rule{};
@@ -108,6 +109,8 @@ struct Draft {
     U64 resourceClosureToken = 0;
     std::size_t parent = SIZE_MAX, prior = SIZE_MAX;
     Instant entry{}, start{}, exit{}, tail{};
+    Instant nextClip{INT64_MAX};
+    I64 pickupThrough = INT64_MIN;
     I64 floor = INT64_MIN, limit = INT64_MAX;
     EndKind end = EndKind::Empty;
     Endpoint selected = none;
@@ -136,6 +139,7 @@ struct Work {
     std::vector<U32> order;
     Instant next{};
     std::optional<Instant> passStart;
+    U64 priorLeaves = 0;
 };
 struct Layout {
     std::vector<Draft> nodes;
@@ -144,9 +148,12 @@ struct Layout {
     std::vector<SelectionState> projections;
     std::size_t prefix = 0;
     I64 first = 0, through = 0;
+    I64 clipFrom = INT64_MIN;
     I64 suspendAt = INT64_MAX;
     U64 now = 0;
     bool seeking = false, workExhausted = false;
+    bool rolling = false;
+    U64 leaves = 0;
     std::vector<Change> reserved;
     std::size_t upcoming = 0;
 };
@@ -177,7 +184,8 @@ void ApplyQueueExit(TreePlan&, Continuation&, Change&, std::optional<GainWindow>
 std::optional<Attempt> PendingCut(const TreePlan&, const Continuation&, InstanceId);
 VnResult HoldBeyondCut(TreePlan&, Continuation&, const Attempt&, InstanceId owner, InstanceId firstNew,
                        U64 stop, bool withholdRows = false);
-VnResult LayoutTree(const ReadContext&, const Identity&, const SelectionHistory&, Layout&, U64 work);
+VnResult LayoutTree(const ReadContext&, const Identity&, const SelectionHistory&, Layout&, Service,
+                    const TreePlan* plan = nullptr);
 VnResult Mount(const ReadContext&, const SelectionHistory&, const Layout&, const MountOptions&,
                TreePlan&, Continuation&, InstanceId& out);
 VnResult Finalize(TreePlan&, Service, std::shared_ptr<Continuation>);

@@ -93,6 +93,8 @@ struct Service {
     U64 now = 0, through = 0;
     // These are control work and storage budgets, not nesting limits.
     U64 work = forever, instances = forever, leaves = forever;
+    // A host with fixed storage must not retry a layout that cannot fit.
+    VnResult capacityResult = VN_BACKPRESSURE;
 };
 enum class StartMode : U32 { Direct, Position, Fixed };
 struct Locate {
