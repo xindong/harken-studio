@@ -334,6 +334,7 @@ add_executable(harken_runtime_tests
     UnitTest/ScheduledTransactionPoolTest.cpp
     UnitTest/MarkerIndexTest.cpp
     UnitTest/MusicPlaybackTimelineTest.cpp
+    UnitTest/MusicProgramTest.cpp
     UnitTest/SamePositionResolverTest.cpp
     UnitTest/TimelinePlannerTest.cpp
     UnitTest/TimelineExecutorTest.cpp
@@ -538,6 +539,7 @@ add_executable(harken_release_runtime_tests
     UnitTest/MonitorModelOnlyTest.cpp
     UnitTest/MultichannelPanGoldenTest.cpp
     UnitTest/MusicPlaybackTimelineTest.cpp
+    UnitTest/MusicProgramTest.cpp
     UnitTest/NearfieldShelfGoldenTest.cpp
     UnitTest/NotificationQueueTest.cpp
     UnitTest/OccurrencePathBindingTest.cpp

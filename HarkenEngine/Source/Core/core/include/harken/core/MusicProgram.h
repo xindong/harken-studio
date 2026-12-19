@@ -176,9 +176,18 @@ struct MusicProgramView {
     }
 };
 
+inline constexpr U64 kBase = UINT64_C(1) << 0;
+inline constexpr U64 kQueue = UINT64_C(1) << 1;
+inline constexpr U64 kLive = UINT64_C(1) << 2;
+inline constexpr U64 kBlend = UINT64_C(1) << 3;
+inline constexpr U64 kTransition = UINT64_C(1) << 4;
+inline constexpr U64 kStem = UINT64_C(1) << 5;
+inline constexpr U64 kKnownFeatures = kBase | kQueue | kLive | kBlend | kTransition | kStem;
+
 struct MusicDemand {
     U64 maxContainerDepth = 0, maxSelectionSteps = 0, maxFullRows = 0, maxSignalRows = 0;
     U64 simultaneousPaths = 0, simultaneousRows = 0, simultaneousVoices = 0;
+    U64 features = 0;
 };
 struct ResolvedNode {
     ProgramHandleV1<Node> handle{};
@@ -204,6 +213,11 @@ struct MusicPathStep {
 };
 VnResult ResolveMusicNode(const PackPlaybackView&, const PlayableRefV1&, ResolvedNode* out) noexcept;
 VnResult ResolveMusicRule(const ResolvedNode&, Endpoint from, Endpoint to, RuleHandle& out) noexcept;
+VnResult ResolveQueueLoop(const PackPlaybackView&, const ResolvedNode&,
+                          const MusicPathStep* parent, Count& out) noexcept;
+VnResult ValidateMusicExecution(const MusicDemand&, U64 features) noexcept;
+const Node* FindNode(const MusicProgramView&, Id id) noexcept;
+const Child* FindChild(const MusicProgramView&, const Node&, U32 ordinal) noexcept;
 U64 ComputeMusicProgramFingerprint(const MusicProgramView&, const Node&) noexcept;
 U64 ComputeSelectionFingerprint(const MusicProgramView&, const Node&) noexcept;
 U64 ComputeTimingFingerprint(const SegmentContext&) noexcept;

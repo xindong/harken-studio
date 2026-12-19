@@ -1,0 +1,215 @@
+#include "harken/core/MusicProgram.h"
+
+#include "harken/core/MediaContentRevision.h"
+
+#include <algorithm>
+#include <bit>
+#include <cstring>
+#include <type_traits>
+
+namespace harken::music {
+namespace {
+
+struct Digest {
+    MediaContentRevisionHasherV1 hash;
+    explicit Digest(const char* domain) noexcept : hash(domain, std::strlen(domain) + 1) {}
+
+    void Add(U32 v) noexcept { hash.AddU32(v); }
+    void Add(U64 v) noexcept { hash.AddU64(v); }
+    void Add(I64 v) noexcept { hash.AddU64(std::bit_cast<U64>(v)); }
+    void Add(std::int32_t v) noexcept { hash.AddU32(std::bit_cast<U32>(v)); }
+    void Add(float v) noexcept { hash.AddU32(std::bit_cast<U32>(v)); }
+    void Add(Id v) noexcept {
+        const auto bytes = ObjectIdBytes(v);
+        hash.AddBytes(bytes.data(), bytes.size());
+    }
+    template<class T> requires std::is_enum_v<T>
+    void Add(T v) noexcept { Add(static_cast<U32>(v)); }
+    template<class... T> void operator()(const T&... values) noexcept { (Add(values), ...); }
+    void Add(const Clock& v) noexcept { (*this)(v.microsPerQuarter, v.numerator, v.denominator); }
+    void Add(const Bounds& v) noexcept { (*this)(v.contentStart, v.contentEnd, v.exit); }
+    void Add(const Count& v) noexcept { (*this)(v.total, v.infinite); }
+    void Add(const PlayableRefV1& v) noexcept {
+        (*this)(v.kind, v.stableId, v.expectedProgramSemanticFingerprint, v.contentRevision,
+                v.routeStableId, v.compatibilityFingerprint);
+    }
+    U64 Finish() const noexcept { return hash.Finish(); }
+};
+
+bool HashCurve(Digest& digest, const MusicProgramView& view, U32 index) noexcept {
+    if (index == absent) {
+        digest(absent);
+        return true;
+    }
+    if (index >= view.curves.size()) return false;
+    const auto& curve = view.curves[index];
+    if (!curve.points.Fits(view.points.size()) || !curve.handles.Fits(view.handles.size())) return false;
+    digest(curve.points.count, curve.handles.count);
+    for (const auto& p : view.points.subspan(curve.points.first, curve.points.count)) digest(p.x, p.y);
+    for (const auto& h : view.handles.subspan(curve.handles.first, curve.handles.count))
+        digest(h.h1x, h.h1y, h.h2x, h.h2y);
+    return true;
+}
+
+U64 RuleFingerprint(const MusicProgramView& view, const Rule& rule) noexcept {
+    Digest h("Harken.Music.Rule.1");
+    h(rule.stableRuleOrdinal, rule.from.kind, rule.from.childOrdinal, rule.to.kind, rule.to.childOrdinal,
+      rule.exitAt, rule.enterAt, rule.whenLate, rule.postExit, rule.preEntry);
+    for (const auto* fade : {&rule.fadeOut, &rule.fadeIn}) {
+        h(fade->enabled, fade->offsetNs, fade->durationNs);
+        if (!HashCurve(h, view, fade->curve)) return 0;
+    }
+    return h.Finish();
+}
+
+bool HashSelection(Digest& h, const MusicProgramView& view, const Container& c) noexcept {
+    if (!c.axes.Fits(view.axes.size()) || !c.rows.Fits(view.rows.size())) return false;
+    h(c.mode, c.order, c.response, c.blendPlay, c.discipline, c.memoryScope, c.sequenceEnd,
+      c.retrigger, c.reset, c.avoidLastN, c.initialCursor, c.resumeFromLast, c.queueLoop,
+      c.normalization, c.evaluationPeriodFrames, c.envelopeFrames, c.maxActiveRows,
+      c.maxLiveRows, c.axes.count, c.rows.count);
+    for (const auto& a : view.axes.subspan(c.axes.first, c.axes.count))
+        h(a.stableAxisOrdinal, a.columnOrder, a.variable);
+    for (const auto& r : view.Rows(c)) {
+        h(r.stableRowOrdinal, r.authoredOrder, r.childOrdinal, r.occurrenceOrdinal, r.frequencyWeight,
+          r.orderWeight, r.stopPolicy, r.repeat, r.conditions.count);
+        if (c.mode == Mode::Match) {
+            if (!r.conditions.Fits(view.matchCells.size())) return false;
+            for (const auto& m : view.matchCells.subspan(r.conditions.first, r.conditions.count))
+                h(m.kind, m.exact);
+        } else if (c.mode == Mode::Blend) {
+            if (!r.conditions.Fits(view.blendCells.size())) return false;
+            for (const auto& b : view.blendCells.subspan(r.conditions.first, r.conditions.count)) {
+                h(b.kind, b.lower, b.upper, b.lowerInclusive, b.upperInclusive);
+                if (!HashCurve(h, view, b.leftCurve) || !HashCurve(h, view, b.rightCurve)) return false;
+            }
+        }
+    }
+    return true;
+}
+
+constexpr Rule kParagraphDefault{};
+constexpr Rule kStemDefault{absent, {}, {}, ExitAt::NextBeat, EnterAt::SamePosition};
+
+} // namespace
+
+const Node* FindNode(const MusicProgramView& view, Id id) noexcept {
+    const auto it = std::lower_bound(view.nodes.begin(), view.nodes.end(), id,
+        [](const Node& n, Id key) { return n.self.stableId < key; });
+    return it != view.nodes.end() && it->self.stableId == id ? &*it : nullptr;
+}
+
+const Child* FindChild(const MusicProgramView& view, const Node& node, U32 ordinal) noexcept {
+    if (ordinal == absent || !node.children.Fits(view.children.size())) return nullptr;
+    const auto children = view.Children(node);
+    const auto it = std::lower_bound(children.begin(), children.end(), ordinal,
+        [](const Child& child, U32 key) { return child.ordinal < key; });
+    return it != children.end() && it->ordinal == ordinal ? &*it : nullptr;
+}
+
+U64 ComputeTimingFingerprint(const SegmentContext& context) noexcept {
+    Digest h("Harken.Music.Timing.1");
+    h(context.segmentId, context.ticks, context.clock);
+    return h.Finish();
+}
+
+U64 ComputeSelectionFingerprint(const MusicProgramView& view, const Node& node) noexcept {
+    if (node.self.kind != PlayableKindV1::Container || node.detail >= view.containers.size() ||
+        !node.children.Fits(view.children.size())) return 0;
+    Digest h("Harken.Music.Selection.1");
+    h(node.self.stableId, node.children.count);
+    for (const auto& child : view.Children(node))
+        h(child.ordinal, child.target.kind, child.target.stableId);
+    return HashSelection(h, view, view.containers[node.detail]) ? h.Finish() : 0;
+}
+
+U64 ComputeMusicProgramFingerprint(const MusicProgramView& view, const Node& node) noexcept {
+    if (!node.children.Fits(view.children.size())) return 0;
+    Digest h("Harken.Music.Program.1");
+    h(node.self, node.parent, node.children.count);
+    for (const auto& child : view.Children(node))
+        h(child.ordinal, child.target, child.expectedMusicFingerprint);
+    switch (node.self.kind) {
+    case PlayableKindV1::Container: {
+        if (node.detail >= view.containers.size()) return 0;
+        const auto& c = view.containers[node.detail];
+        if (!HashSelection(h, view, c) || !c.rules.Fits(view.rules.size())) return 0;
+        h(c.rules.count);
+        for (const auto& rule : view.Rules(c)) {
+            const auto fingerprint = RuleFingerprint(view, rule);
+            if (!fingerprint) return 0;
+            h(fingerprint);
+        }
+        break;
+    }
+    case PlayableKindV1::Track: {
+        if (node.detail >= view.tracks.size()) return 0;
+        const auto& track = view.tracks[node.detail];
+        if (!track.clips.Fits(view.clips.size())) return 0;
+        h(U32(track.ownBounds != absent));
+        if (track.ownBounds != absent) {
+            if (track.ownBounds >= view.trackBounds.size()) return 0;
+            h(view.trackBounds[track.ownBounds]);
+        }
+        h(track.clips.count);
+        for (const auto& clip : view.Clips(track))
+            h(clip.clipId, clip.guidHigh, clip.guidLow, clip.placementOrdinal, clip.occurrenceOrdinal,
+              clip.childOrdinal, clip.start, clip.duration, clip.fadeIn, clip.fadeOut);
+        break;
+    }
+    case PlayableKindV1::Segment:
+        if (node.detail >= view.segments.size()) return 0;
+        h(view.segments[node.detail].ticks, view.segments[node.detail].clock);
+        break;
+    default:
+        return 0;
+    }
+    return h.Finish();
+}
+
+VnResult ResolveMusicRule(const ResolvedNode& owner, Endpoint from, Endpoint to, RuleHandle& out) noexcept {
+    out = {};
+    if (!owner || owner.handle->self.kind != PlayableKindV1::Container ||
+        owner.handle->detail >= owner.program->containers.size()) return VN_INVALID_ARG;
+    const auto& view = *owner.program;
+    const auto& c = view.containers[owner.handle->detail];
+    if (c.mode != Mode::Queue && !(c.mode == Mode::Match && c.response == Response::Live))
+        return VN_CAPABILITY_UNAVAILABLE;
+    if (from.kind == EndpointKind::None && to.kind == EndpointKind::None) return VN_INVALID_ARG;
+    for (const auto endpoint : {from, to}) {
+        if (endpoint.kind == EndpointKind::None && endpoint.childOrdinal == absent) continue;
+        if (endpoint.kind != EndpointKind::Child || !FindChild(view, *owner.handle, endpoint.childOrdinal))
+            return VN_INVALID_ARG;
+    }
+    if (!c.rules.Fits(view.rules.size())) return VN_BAD_PACK;
+    const Rule* best = nullptr;
+    unsigned score = 0;
+    for (const auto& rule : view.Rules(c)) {
+        if ((rule.from.kind != EndpointKind::Any && rule.from != from) ||
+            (rule.to.kind != EndpointKind::Any && rule.to != to)) continue;
+        const unsigned priority = 1u + (rule.from == from ? 2u : 0u) + (rule.to == to ? 1u : 0u);
+        if (priority > score) {
+            score = priority;
+            best = &rule;
+        }
+    }
+    if (!best) {
+        if (c.rules.count) return VN_BAD_PACK;
+        best = owner.role == Role::Stem ? &kStemDefault : &kParagraphDefault;
+    }
+    const auto revision = RuleFingerprint(view, *best);
+    if (!revision) return VN_BAD_PACK;
+    out = {owner.handle, best->stableRuleOrdinal, revision, best, owner.program};
+    return VN_OK;
+}
+
+VnResult ValidateMusicExecution(const MusicDemand& demand, U64 features) noexcept {
+    if ((demand.features & ~features) || (demand.features & ~kKnownFeatures)) return VN_CAPABILITY_UNAVAILABLE;
+    if (demand.maxContainerDepth > UINT32_MAX || demand.maxSelectionSteps > UINT32_MAX ||
+        demand.maxFullRows > UINT32_MAX || demand.maxSignalRows > UINT32_MAX ||
+        demand.simultaneousPaths > UINT32_MAX || demand.simultaneousRows > UINT32_MAX ||
+        demand.simultaneousVoices > UINT32_MAX) return VN_PACK_RESIDENT_CAPACITY;
+    return VN_OK;
+}
+
+} // namespace harken::music
