@@ -4,7 +4,6 @@
 #include "RenameClickHandler.h"
 
 #include "Core/HarkenStyle.h"
-#include "Core/ProjectManager.h"
 #include "Core/QtControlSkin.h"
 #include "Core/ThemeManager.h"
 #include "Core/ThemeAssetCatalog.h"
@@ -84,7 +83,7 @@ QTreeWidgetItem* makeFolderRow(const QString& text)
 
 QTreeWidgetItem* makeBucketRow(const QString& folderKey)
 {
-    auto* row = makeFolderRow(ProjectManager::bucketDisplayName(folderKey));
+    auto* row = makeFolderRow(folderKey);
     row->setData(0, kBucketRole, true);
     return row;
 }

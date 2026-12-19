@@ -994,8 +994,8 @@ void ProjectTreePanel::updateBucketRows()
 {
     const auto changed = ProjectManager::instance().bucketsWithPendingFileChanges();
     for (auto it = categoryFolders_.cbegin(); it != categoryFolders_.cend(); ++it) {
-        const bool dirty = changed.contains(it.key());
-        const QString name = ProjectManager::bucketDisplayName(it.key());
+        const QString& name = it.key();
+        const bool dirty = changed.contains(name);
         it.value()->setText(0, dirty ? name + QStringLiteral(" *") : name);
         QFont font = it.value()->font(0);
         font.setItalic(dirty);
