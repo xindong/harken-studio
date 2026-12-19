@@ -7,11 +7,13 @@
 #include "harken/core/ProgramHandle.h"
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace harken {
 
 class PackPlaybackView;
+namespace music { struct MusicPathStep; }
 
 inline constexpr bool IsValidAuthoredSpreadPercent(float spread) noexcept {
     return spread >= 0.0f && spread <= 100.0f;
@@ -127,6 +129,9 @@ public:
         const std::uint32_t* selectedChildOrdinals,
         std::uint32_t selectedChildCount,
         const VnObjectId* selectedTrackIds = nullptr) noexcept;
+    ResolvedPlayablePropertyCutStatusV1 ResolveMusic(
+        const PackPlaybackView& world, const PlayableRefV1& root,
+        std::span<const music::MusicPathStep> steps) noexcept;
     const ResolvedPlayablePropertyCutViewV1& View() const noexcept {
         return active_.view;
     }
@@ -154,7 +159,8 @@ private:
         Buffer& output, const World& world, const PlayableRefV1& root,
         const std::uint32_t* selectedChildOrdinals,
         std::uint32_t selectedChildCount,
-        const VnObjectId* selectedTrackIds) noexcept;
+        const VnObjectId* selectedTrackIds,
+        std::span<const music::MusicPathStep> musicSteps = {}) noexcept;
 
     ResolvedPlayablePropertyCutConfigV1 config_{};
     Buffer active_{};

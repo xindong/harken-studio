@@ -6,6 +6,7 @@
 #include "harken/core/CurrentWorld.h"
 #include "harken/core/CurrentWorldCodec.h"
 #include "harken/core/ProgramHandle.h"
+#include "harken/core/MusicProgram.h"
 
 #include <array>
 #include <cstdint>
@@ -73,6 +74,7 @@ struct PackPlaybackOwnerStore {
     detail::PackDecodeCharge effectPresetStaging;
     struct Owner {
         PackClosureOwnerSnapshot snapshot{};
+        std::vector<music::ResolvedNode> musicNodes;
         std::vector<std::uint32_t> closureOwnerSlots;
         std::shared_ptr<const std::vector<PackResourceRevisionToken>> resourceTokens;
     };
@@ -131,6 +133,8 @@ public:
 
 private:
     friend class PackComposition;
+    friend VnResult music::ResolveMusicNode(
+        const PackPlaybackView&, const PlayableRefV1&, music::ResolvedNode*) noexcept;
     const PackPlaybackOwnerStore::Owner* OwnerAt(
         std::uint32_t closureIndex) const noexcept;
     ProgramSourceIdentityV1 SourceOf(const PackClosureOwnerSnapshot& owner) const noexcept;

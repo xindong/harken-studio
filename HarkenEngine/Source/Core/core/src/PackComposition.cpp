@@ -4603,6 +4603,39 @@ std::uint32_t PackPlaybackView::InitialClosureCapabilities(
         ? found->initialClosureCapabilities : 0;
 }
 
+VnResult music::ResolveMusicNode(const PackPlaybackView& world, const PlayableRefV1& ref,
+                                 ResolvedNode* out) noexcept {
+    if (!out) return VN_INVALID_ARG;
+    *out = {};
+    if (!world.closure_ || !world.ownerStore_ || ref.reserved != 0 ||
+        ref.stableId == Id{} || ref.kind > PlayableKindV1::Segment) return VN_BAD_PACK;
+    const auto kind = static_cast<playableproperties::ContentPropertyKindV1>(
+        static_cast<U32>(ref.kind) + 1);
+    for (U32 index = 0; index < world.closure_->ownerCount; ++index) {
+        const auto* owner = world.OwnerAt(index);
+        if (!owner) return VN_BAD_PACK;
+        const auto& view = owner->snapshot.definitionView;
+        const auto* property = FindPlayableProperty(view, kind, ref.stableId);
+        if (!property) continue;
+        if (!SameRef(ref, RefFromProperty(*property))) return VN_BAD_PACK;
+        if (ref.kind == PlayableKindV1::Sound || view.sourceBodyVintage != kCurrentWorldBodyVintageV22)
+            return VN_UNKNOWN_ID;
+        if (!view.musicProgram) return VN_BAD_PACK;
+        const auto* node = FindNode(*view.musicProgram, ref.stableId);
+        if (!node || !SameRef(ref, node->self)) return VN_BAD_PACK;
+        const auto slot = static_cast<std::size_t>(node - view.musicProgram->nodes.data());
+        if (slot >= owner->musicNodes.size()) return VN_BAD_PACK;
+        const auto& resolved = owner->musicNodes[slot];
+        if (resolved.handle.programView != node || resolved.program != view.musicProgram ||
+            resolved.handle.semanticFingerprint != node->programFingerprint) return VN_BAD_PACK;
+        *out = resolved;
+        out->handle.source = world.SourceOf(owner->snapshot);
+        out->handle.initialClosureCapabilities = world.InitialClosureCapabilities(ref.kind, ref.stableId);
+        return VN_OK;
+    }
+    return VN_BAD_PACK;
+}
+
 ContainerProgramHandleV1 PackPlaybackView::ResolveContainer(
     VnObjectId stableId, std::uint64_t expectedFingerprint) const noexcept {
     if (closure_ == nullptr || ownerStore_ == nullptr) {

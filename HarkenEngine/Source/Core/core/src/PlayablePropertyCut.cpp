@@ -3,6 +3,7 @@
 #include "harken/core/PlayablePropertyCut.h"
 
 #include "harken/core/PackPlaybackView.h"
+#include "harken/core/MusicProgram.h"
 
 #include <algorithm>
 #include <bit>
@@ -389,17 +390,32 @@ ResolvedPlayablePropertyCutStorageV1::Resolve(
     return status;
 }
 
+ResolvedPlayablePropertyCutStatusV1
+ResolvedPlayablePropertyCutStorageV1::ResolveMusic(
+    const PackPlaybackView& world, const PlayableRefV1& root,
+    std::span<const music::MusicPathStep> steps) noexcept {
+    if (steps.size() > UINT32_MAX || (steps.empty() && root.kind != PlayableKindV1::Sound))
+        return ResolvedPlayablePropertyCutStatusV1::PathMismatch;
+    const auto status = ResolveInto(candidate_, world, root, nullptr,
+        static_cast<std::uint32_t>(steps.size()), nullptr, steps);
+    if (status != ResolvedPlayablePropertyCutStatusV1::Ok) return status;
+    active_.Swap(candidate_);
+    active_.Refresh();
+    return status;
+}
+
 template<class World>
 ResolvedPlayablePropertyCutStatusV1
 ResolvedPlayablePropertyCutStorageV1::ResolveInto(
     Buffer& output, const World& world, const PlayableRefV1& root,
     const std::uint32_t* selectedChildOrdinals,
     std::uint32_t selectedChildCount,
-    const VnObjectId* selectedTrackIds) noexcept {
+    const VnObjectId* selectedTrackIds,
+    std::span<const music::MusicPathStep> musicSteps) noexcept {
     output.Clear();
     if (!WorldUsable(world) || root.stableId == VnObjectId{} || root.reserved != 0 ||
         root.expectedProgramSemanticFingerprint == 0 ||
-        (selectedChildCount != 0 && selectedChildOrdinals == nullptr)) {
+        (selectedChildCount != 0 && selectedChildOrdinals == nullptr && musicSteps.empty())) {
         return ResolvedPlayablePropertyCutStatusV1::InvalidInput;
     }
 
@@ -472,9 +488,64 @@ ResolvedPlayablePropertyCutStorageV1::ResolveInto(
 
     PlayableRefV1 cursor = root;
     std::uint32_t selectedIndex = 0;
+    const PlayablePropertyPayloadViewV1* loopOverride = nullptr;
     while (cursor.kind == PlayableKindV1::Container ||
            cursor.kind == PlayableKindV1::Track ||
            cursor.kind == PlayableKindV1::Segment) {
+        if constexpr (std::is_same_v<World, PackPlaybackView>) {
+            if (!musicSteps.empty()) {
+                using Status = ResolvedPlayablePropertyCutStatusV1;
+                if (selectedIndex == musicSteps.size()) return Status::PathMismatch;
+                const auto& step = musicSteps[selectedIndex++];
+                if (step.ownerKind != cursor.kind || step.ownerId != cursor.stableId)
+                    return Status::PathMismatch;
+                music::ResolvedNode node;
+                if (music::ResolveMusicNode(world, cursor, &node) != VN_OK)
+                    return Status::UnknownPlayable;
+                const auto& program = *node.program;
+                const auto* child = music::FindChild(program, *node.handle, step.childOrdinal);
+                if (child == nullptr) return Status::PathMismatch;
+                if (cursor.kind == PlayableKindV1::Segment) {
+                    if (step.occurrenceOrdinal != music::absent || step.clipId != VnObjectId{})
+                        return Status::PathMismatch;
+                } else {
+                    if (cursor.kind == PlayableKindV1::Track) {
+                        const auto clips = program.Clips(program.tracks[node.handle->detail]);
+                        if (std::none_of(clips.begin(), clips.end(), [&](const auto& clip) {
+                            return clip.clipId == step.clipId && clip.childOrdinal == step.childOrdinal &&
+                                clip.occurrenceOrdinal == step.occurrenceOrdinal;
+                        })) return Status::PathMismatch;
+                    } else {
+                        const auto rows = program.Rows(program.containers[node.handle->detail]);
+                        if (step.clipId != VnObjectId{} ||
+                            std::none_of(rows.begin(), rows.end(), [&](const auto& row) {
+                                return row.childOrdinal == step.childOrdinal &&
+                                    row.occurrenceOrdinal == step.occurrenceOrdinal;
+                            })) return Status::PathMismatch;
+                    }
+                    const auto* occurrence = world.ResolveOccurrence(ContentKind(cursor.kind),
+                        cursor.stableId, step.occurrenceOrdinal);
+                    if (occurrence == nullptr ||
+                        occurrence->parentProgramSemanticFingerprint != cursor.expectedProgramSemanticFingerprint ||
+                        !SameRef(occurrence->childPlayable, child->target) ||
+                        (occurrence->payload.presentMask & kResolvedSectionGroupPropertyMaskV1) != 0)
+                        return Status::PathMismatch;
+                    if (!addPayload(occurrence->payload, {ResolvedPlayablePathRowKindV1::Occurrence,
+                        occurrence->parentKind, occurrence->parentStableId,
+                        occurrence->occurrenceSemanticFingerprint, step.occurrenceOrdinal, step.clipId}))
+                        return Status::Capacity;
+                    if (child->target.kind == PlayableKindV1::Sound &&
+                        Present(occurrence->payload, PropertyId::LoopCount)) loopOverride = &occurrence->payload;
+                }
+                cursor = child->target;
+                definition = FindProperty(world, cursor);
+                if (definition == nullptr) return Status::UnknownPlayable;
+                if (!addPayload(definition->payload, {ResolvedPlayablePathRowKindV1::Definition,
+                    ContentKind(cursor.kind), cursor.stableId, cursor.expectedProgramSemanticFingerprint, UINT32_MAX}))
+                    return Status::Capacity;
+                continue;
+            }
+        }
         if (cursor.kind == PlayableKindV1::Segment) {
             const auto segment = FindSegmentSchedule(world, cursor);
             if (segment == nullptr || segment->trackRefCount == 0 ||
@@ -641,6 +712,8 @@ ResolvedPlayablePropertyCutStorageV1::ResolveInto(
     output.view.spatial.attenuationRef = ObjectId(payload, PropertyId::SpatialAttenuationRef);
     if (Present(payload, PropertyId::LoopCount))
         output.view.loopCount = U32(payload, PropertyId::LoopCount);
+    if (loopOverride != nullptr)
+        output.view.loopCount = U32(*loopOverride, PropertyId::LoopCount);
     if (payload.sendCount != 0) {
         if (memguard::IsAudioTagged() && payload.sendCount > output.sends.capacity())
             return ResolvedPlayablePropertyCutStatusV1::Capacity;
@@ -685,12 +758,35 @@ ResolvedPlayablePropertyCutStorageV1::ResolveInto<PlayableWorldViewV1>(
     Buffer& output, const PlayableWorldViewV1& world, const PlayableRefV1& root,
     const std::uint32_t* selectedChildOrdinals,
     std::uint32_t selectedChildCount,
-    const VnObjectId* selectedTrackIds) noexcept;
+    const VnObjectId* selectedTrackIds,
+    std::span<const music::MusicPathStep> musicSteps) noexcept;
 template ResolvedPlayablePropertyCutStatusV1
 ResolvedPlayablePropertyCutStorageV1::ResolveInto<PackPlaybackView>(
     Buffer& output, const PackPlaybackView& world, const PlayableRefV1& root,
     const std::uint32_t* selectedChildOrdinals,
     std::uint32_t selectedChildCount,
-    const VnObjectId* selectedTrackIds) noexcept;
+    const VnObjectId* selectedTrackIds,
+    std::span<const music::MusicPathStep> musicSteps) noexcept;
+
+VnResult music::ResolveQueueLoop(const PackPlaybackView& world, const ResolvedNode& node,
+                                 const MusicPathStep* parent, Count& out) noexcept {
+    if (!node || node.handle->self.kind != PlayableKindV1::Container ||
+        node.handle->detail >= node.program->containers.size()) return VN_INVALID_ARG;
+    const auto& container = node.program->containers[node.handle->detail];
+    if (container.mode != Mode::Queue) return VN_INVALID_ARG;
+    if (!parent) {
+        out = container.queueLoop;
+        return VN_OK;
+    }
+    const auto* row = world.ResolveOccurrence(ContentKind(parent->ownerKind), parent->ownerId,
+                                              parent->occurrenceOrdinal);
+    if (!row || !SameRef(row->childPlayable, node.handle->self)) return VN_BAD_PACK;
+    out = container.queueLoop;
+    if (Present(row->payload, PropertyId::LoopCount)) {
+        const auto value = harken::U32(row->payload, PropertyId::LoopCount);
+        out = Count{value, value == 0 ? 1u : 0u};
+    }
+    return VN_OK;
+}
 
 }

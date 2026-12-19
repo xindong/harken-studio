@@ -14,6 +14,7 @@
 namespace harken {
 
 struct VariableDefinitionV1;
+namespace music { struct MusicProgramView; }
 
 using WorldGeneration = std::uint64_t;
 
@@ -906,6 +907,7 @@ struct ContainerWorldInstallViewV1 {
     std::uint32_t signalRelationCount = 0;
     const SignalReceiverV1* signalReceivers = nullptr;
     std::uint32_t signalReceiverCount = 0;
+    const music::MusicProgramView* musicProgram = nullptr;
 };
 
 struct HistoricalContainerWorldViewV1 {
