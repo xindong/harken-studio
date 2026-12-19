@@ -12,6 +12,7 @@
 
 namespace harken::studio {
 
+struct ObjectChanges;
 struct ProjectData;
 struct ProjectItem;
 
@@ -154,5 +155,8 @@ FieldGroupProjectValidation validateFieldGroupProject(
     std::span<const FieldGroupDefinitionSnapshot> replacements = {},
     std::span<const FieldGroupParentSnapshot> parents = {},
     std::span<const FieldGroupCopySnapshot> copies = {});
+
+FieldGroupProjectValidation validateFieldGroupChanges(const ProjectData& project,
+                                                      const ObjectChanges& changes);
 
 }

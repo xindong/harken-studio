@@ -82,6 +82,7 @@ bool ProjectItemSaveState::markSaved(
     pending_.clear();
     candidates_.clear();
     dirty_.clear();
+    structuralChanges_.clear();
     consumedRevision_ = project.registry().revision();
     requiresFullRefresh_ = false;
     requiresFullSave_ = false;
@@ -130,6 +131,13 @@ void ProjectItemSaveState::publishAccepted(const QHash<QUuid, QJsonObject>& stat
     }
 }
 
+void ProjectItemSaveState::publishStructuralChanges(const ProjectData& project)
+{
+    for (const auto& guid : std::as_const(structuralChanges_))
+        if (!project.registry().item(guid)) saved_.remove(guid);
+    structuralChanges_.clear();
+}
+
 void ProjectItemSaveState::requireFullSave()
 {
     serializer_.reset();
@@ -147,10 +155,9 @@ void ProjectItemSaveState::sync(const ProjectData& project)
         requireFullSave();
         return;
     }
-    if (changes.structural()) {
-        serializer_.reset();
-        requiresFullSave_ = true;
-    }
+    if (changes.structural()) serializer_.reset();
+    if (changes.folders) requiresFullSave_ = true;
+    structuralChanges_ |= changes.created | changes.removed | changes.moved | changes.renamed;
     for (const auto& guid : changes.removed) {
         pending_.remove(guid);
         candidates_.remove(guid);

@@ -714,15 +714,17 @@ TEST_P(ProjectSerializationSavedState, StructuralChangesRefreshIdentityWithoutLo
     sound.reset();
     saved.sync(project);
     EXPECT_EQ(saved.findItem(project, identity), nullptr);
-    EXPECT_TRUE(saved.requiresFullSave());
+    EXPECT_FALSE(saved.requiresFullSave());
+    EXPECT_TRUE(saved.structuralChanges().contains(identity));
     ASSERT_TRUE(saved.ensurePrepared(project));
     EXPECT_EQ(saved.findItem(project, identity), restored.get());
     saved.refresh(project);
     EXPECT_FALSE(saved.isDirty(identity));
     EXPECT_TRUE(saved.candidates().isEmpty());
-    EXPECT_TRUE(saved.requiresFullSave());
+    EXPECT_TRUE(saved.structuralChanges().contains(identity));
     ASSERT_TRUE(markSaved(saved, project));
     EXPECT_FALSE(saved.requiresFullSave());
+    EXPECT_TRUE(saved.structuralChanges().isEmpty());
 }
 
 INSTANTIATE_TEST_SUITE_P(SerializationSources, ProjectSerializationSavedState,

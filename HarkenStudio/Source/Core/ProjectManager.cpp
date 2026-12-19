@@ -841,6 +841,40 @@ bool saveLayersBucket(const QString& projectRoot,
     return allOk;
 }
 
+const ProjectItem* projectDocumentOwner(const ProjectItem* item)
+{
+    while (item && item->parent() && !ProjectLoaderInternal::isLayersBucketRootType(item->type)
+           && item->type != ProjectItem::Type::Bus)
+        item = item->parent();
+    return item;
+}
+
+QString projectDocumentPath(const ProjectData& project, const ProjectItem& owner)
+{
+    const QString bucket = ItemTypeCatalog::folderNameOf(ItemTypeCatalog::bucketOf(owner.type));
+    const QString folder = owner.type == ProjectItem::Type::Bus ? QString() : project.itemFolderPath(&owner);
+    return QDir::cleanPath(bucket + QLatin1Char('/') + folder + QLatin1Char('/')
+                           + NameValidator::objectFileName(owner.name(), owner.guid()));
+}
+
+int projectDocumentOrder(const ProjectData& project, const ProjectItem& owner)
+{
+    if (const ProjectItem* parent = owner.parent()) {
+        const auto& children = parent->children();
+        for (size_t index = 0; index < children.size(); ++index)
+            if (children[index].get() == &owner) return static_cast<int>(index);
+    }
+    int order = 0;
+    for (const auto& binding : project.layers()) {
+        const auto& root = binding.rootItem;
+        if (!root || !ProjectLoaderInternal::isLayersBucketRootType(root->type)
+            || root->parentRef.kind != ParentRef::Kind::Root) continue;
+        if (root.get() == &owner) return order;
+        ++order;
+    }
+    return 0;
+}
+
 bool saveProjectBuckets(const QString& root, ProjectData& project, ProjectSerializer& serializer,
                        QString& error, ProjectSaveSnapshot* snapshot = nullptr,
                        QHash<QUuid, QJsonObject>* serializedItems = nullptr)
@@ -1407,9 +1441,8 @@ void ProjectManager::refreshSoundSourceProjections(ProjectPlatformId primary, co
                 SoundSourceEditing::previewLanguage(*item, language)))
             changed.append(item);
     }
-    for (auto* item : changed) {
-        notifyItemPropertyChanged(item, QStringLiteral("sources"), nullptr);
-    }
+    for (auto* item : changed)
+        emit itemPropertyChanged(item, QStringLiteral("sources"));
 }
 
 static bool wouldCreateHierarchyCycle(const ProjectItem* item, const ProjectItem* newParent)
@@ -2200,6 +2233,7 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
     std::unique_ptr<QTemporaryDir> stagedDirectory;
     QHash<QString, QByteArray> completeFiles;
     QSet<QString> replacedDirectories;
+    QHash<QUuid, QString> documentPaths;
     const auto previousDocumentBindings = full ? m_currentProject->documentBindings
                                                : QHash<QUuid, ProjectDocumentBinding>{};
     auto restoreDocumentBindings = qScopeGuard([&] {
@@ -2282,6 +2316,11 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
     } else {
         plan.directories = baseline->directories;
         plan.acceptedItems = m_itemSaveState->candidates() | baseline->normalizedDocuments;
+        const auto& saved = baseline->validation;
+        const auto savedContent = [&](const QUuid& guid) {
+            return saved.documentById(guid.toString(QUuid::WithoutBraces))
+                .value(QStringLiteral("content")).toObject();
+        };
         QSet<QUuid> documentItems;
         for (const auto& guid : plan.acceptedItems) {
             auto* item = m_itemSaveState->findItem(*m_currentProject, guid);
@@ -2289,9 +2328,52 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
             const auto serialized = serializer.projectItemToJson(*item, false);
             if (serialized.isEmpty()) return fail(serializer.lastError());
             plan.serializedItems.insert(guid, serialized);
-            while (item && m_currentProject->objectFilePath(item).isEmpty()) item = item->parent();
-            if (item) documentItems.insert(item->guid());
+            documentItems.insert(projectDocumentOwner(item)->guid());
         }
+        QSet<const ProjectItem*> reorderedParents;
+        QSet<const ProjectItem*> relocatedOwners;
+        for (const auto& guid : m_itemSaveState->structuralChanges()) {
+            const QUuid previousParent(savedContent(guid).value(QStringLiteral("parentRef")).toObject()
+                .value(QStringLiteral("id")).toString());
+            if (const auto* parent = m_itemSaveState->findItem(*m_currentProject, previousParent))
+                reorderedParents.insert(parent);
+            const auto* item = m_itemSaveState->findItem(*m_currentProject, guid);
+            if (!item) {
+                const QString previousPath = saved.documentPath(guid.toString(QUuid::WithoutBraces));
+                if (!previousPath.isEmpty()) plan.removed.insert(previousPath);
+                continue;
+            }
+            if (item->parent()) reorderedParents.insert(item->parent());
+            documentItems.insert(projectDocumentOwner(item)->guid());
+            const auto collect = [&](const auto& self, const ProjectItem& node) -> void {
+                if (projectDocumentOwner(&node) == &node) relocatedOwners.insert(&node);
+                for (const auto& child : node.children()) self(self, *child);
+            };
+            collect(collect, *item);
+        }
+        const auto layerMoved = [&](const ProjectItem& owner) {
+            const auto content = savedContent(owner.guid());
+            return content.isEmpty()
+                || content.value(QStringLiteral("order")).toInt(-1)
+                    != projectDocumentOrder(*m_currentProject, owner)
+                || QUuid(content.value(QStringLiteral("parentRef")).toObject()
+                    .value(QStringLiteral("id")).toString())
+                    != (owner.parent() ? owner.parent()->guid() : QUuid());
+        };
+        for (const auto* parent : std::as_const(reorderedParents))
+            for (const auto& child : parent->children())
+                if (ProjectLoaderInternal::isLayersBucketRootType(child->type) && layerMoved(*child))
+                    documentItems.insert(child->guid());
+        if (!m_itemSaveState->structuralChanges().isEmpty())
+            for (const auto& binding : m_currentProject->layers())
+                if (binding.rootItem && ProjectLoaderInternal::isLayersBucketRootType(binding.rootItem->type)
+                    && binding.rootItem->parentRef.kind == ParentRef::Kind::Root
+                    && layerMoved(*binding.rootItem))
+                    documentItems.insert(binding.rootItem->guid());
+        for (const auto* owner : std::as_const(relocatedOwners))
+            if (projectDocumentPath(*m_currentProject, *owner)
+                != saved.documentPath(owner->guid().toString(QUuid::WithoutBraces)))
+                documentItems.insert(owner->guid());
         for (const auto& path : m_externalSavePaths) {
             const auto document = baseline->validation.documents().value(path);
             const QUuid guid(document.value(QStringLiteral("harkenDocument")).toObject()
@@ -2302,14 +2384,20 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
         }
         for (const auto& guid : documentItems) {
             const auto* item = m_itemSaveState->findItem(*m_currentProject, guid);
-            const QString path = projectRoot.relativeFilePath(m_currentProject->objectFilePath(item));
-            const auto previous = baseline->validation.documents().value(path);
-            const int order = previous.value(QStringLiteral("content")).toObject()
-                .value(QStringLiteral("order")).toInt();
+            const QString path = projectDocumentPath(*m_currentProject, *item);
+            const QString previousPath = saved.documentPath(guid.toString(QUuid::WithoutBraces));
+            if (!previousPath.isEmpty() && previousPath != path) plan.removed.insert(previousPath);
+            const int order = ProjectLoaderInternal::isLayersBucketRootType(item->type)
+                ? projectDocumentOrder(*m_currentProject, *item) : 0;
             const auto document = serializer.itemDocument(*item, m_currentProject->projectId, order,
                                                           plan.serializedItems.value(guid));
             if (document.isEmpty()) return fail(serializer.lastError());
             addDocument(path, document);
+            documentPaths.insert(guid, path);
+            for (QString directory = QFileInfo(path).path();
+                 directory != QStringLiteral(".") && !plan.directories.contains(directory);
+                 directory = QFileInfo(directory).path())
+                plan.directories.insert(directory);
         }
     }
     const QJsonObject assetRegistry = AssetRegistry::instance().toJson();
@@ -2337,10 +2425,23 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
     if (!errors.isEmpty()) return fail(errors.first());
     if (!full && plan.validationDetails.fullValidation) {
         if (!ObjectRegistry::validateProject(*m_currentProject, &saveError)
-            || !validatePlaybackReferences(*m_currentProject, &saveError)
-            || !ProjectPlatformSemantics::validateProject(*m_currentProject, &saveError))
+            || !validatePlaybackReferences(*m_currentProject, &saveError))
             return fail(saveError);
-        const auto groupValidation = validateFieldGroupProject(*m_currentProject);
+        FieldGroupProjectValidation groupValidation;
+        if (plan.validationDetails.reusedBaseline) {
+            QVector<ProjectItem*> items;
+            for (const auto& guid : std::as_const(plan.acceptedItems))
+                items.append(m_itemSaveState->findItem(*m_currentProject, guid));
+            if (!ProjectPlatformSemantics::validateItems(*m_currentProject, items, &saveError))
+                return fail(saveError);
+            ObjectChanges changes;
+            changes.touched = plan.acceptedItems | m_itemSaveState->structuralChanges();
+            groupValidation = validateFieldGroupChanges(*m_currentProject, changes);
+        } else if (!ProjectPlatformSemantics::validateProject(*m_currentProject, &saveError)) {
+            return fail(saveError);
+        } else {
+            groupValidation = validateFieldGroupProject(*m_currentProject);
+        }
         if (!groupValidation.ok()) return fail(groupValidation.diagnostics.front().message);
     }
 
@@ -2385,13 +2486,11 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
         writeKeys.insert(BucketFolderStore::pathComparisonKey(path));
         committedHashes.insert(projectRoot.filePath(path), {});
     }
-    if (full) {
-        for (const auto& path : plan.directories)
-            if (!baseline || !baseline->directories.contains(path))
-                transactionPlan.directories.append({path, true});
-        for (const auto& path : replacedDirectories)
-            if (!plan.directories.contains(path)) transactionPlan.directories.append({path, false});
-    }
+    for (const auto& path : plan.directories)
+        if (!baseline || !baseline->directories.contains(path))
+            transactionPlan.directories.append({path, true});
+    for (const auto& path : replacedDirectories)
+        if (!plan.directories.contains(path)) transactionPlan.directories.append({path, false});
     if (baseline) {
         for (const auto& path : plan.validationDetails.readPaths) {
             if (writeKeys.contains(BucketFolderStore::pathComparisonKey(path))) continue;
@@ -2440,6 +2539,15 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
         m_folderSaveState->markSaved(*m_currentProject);
     } else {
         m_itemSaveState->publishAccepted(acceptedStates);
+        for (auto it = documentPaths.cbegin(); it != documentPaths.cend(); ++it) {
+            const auto* item = m_itemSaveState->findItem(*m_currentProject, it.key());
+            m_currentProject->setObjectFileLocation(item, m_currentProject->objectFolder(item),
+                                                    projectRoot.filePath(it.value()));
+        }
+        if (!m_itemSaveState->structuralChanges().isEmpty()) {
+            m_itemSaveState->publishStructuralChanges(*m_currentProject);
+            m_folderSaveState->markSaved(*m_currentProject);
+        }
     }
     m_currentProject->sourceAssets = std::move(stagedSourceAssets);
     m_currentProject->documentHeader = plan.projectDocument.value(QStringLiteral("harkenDocument")).toObject();
@@ -2464,7 +2572,11 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
     }
     m_saveBaseline->directories = std::move(plan.directories);
     m_saveBaseline->assetRegistry = assetRegistry;
-    m_saveBaseline->validation = std::move(plan.validation);
+    if (plan.validationDetails.reusedBaseline)
+        m_saveBaseline->validation.acceptChangedDocuments(plan.projectDocument, plan.documents,
+                                                          removedDocuments);
+    else
+        m_saveBaseline->validation = std::move(plan.validation);
     m_saveBaseline->normalizedDocuments.clear();
     m_externalSavePaths.clear();
     SourceFileSystem::commitChanges();

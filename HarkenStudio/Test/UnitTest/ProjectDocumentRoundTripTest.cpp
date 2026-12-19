@@ -5,6 +5,7 @@
 #include "Core/EffectChainSemantics.h"
 #include "Core/Components/VConversion.h"
 #include "Core/FieldGroupProjectAdapter.h"
+#include "Core/ItemTypeCatalog.h"
 #include "Core/NameValidator.h"
 #include "Core/SoundSourceSemantics.h"
 #include "Core/Components/VBus.h"
@@ -43,6 +44,7 @@
 
 #include <algorithm>
 #include <array>
+#include <random>
 #include <utility>
 
 namespace {
@@ -1212,6 +1214,109 @@ TEST_F(ProjectDocumentRoundTripTest, OrdinaryEditsAndUndoPreserveTheSameDocument
     }
     ASSERT_TRUE(manager.saveProject());
     EXPECT_EQ(savedDocumentContent(), saved);
+}
+
+TEST_F(ProjectDocumentRoundTripTest, StructuralEditsSaveTheSameFilesIncrementallyAndInFull)
+{
+    auto& manager = ProjectManager::instance();
+    auto& undo = UndoRedoManager::instance();
+    const auto cleanup = qScopeGuard([&] { undo.clearHistory(); });
+    ASSERT_TRUE(manager.loadProject(projectPath_));
+    undo.clearHistory();
+    const QDir root(projectDirectory_);
+    const auto projectFiles = [&] {
+        QMap<QString, QByteArray> files;
+        QDirIterator it(root.path(), QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString relative = root.relativeFilePath(it.next());
+            if (!relative.startsWith(QStringLiteral(".cache/"))) files.insert(relative, readFile(it.filePath()));
+        }
+        return files;
+    };
+    const auto expectSameFiles = [](const QMap<QString, QByteArray>& actual,
+                                     const QMap<QString, QByteArray>& expected) {
+        EXPECT_EQ(actual.keys(), expected.keys());
+        for (auto it = expected.cbegin(); it != expected.cend(); ++it)
+            EXPECT_EQ(actual.value(it.key()), it.value()) << it.key().toStdString();
+    };
+    const auto objects = [&](const auto& predicate) {
+        QList<ProjectItem*> result;
+        const auto visit = [&](const auto& self, ProjectItem& item) -> void {
+            if (predicate(item)) result.append(&item);
+            for (const auto& child : item.children()) self(self, *child);
+        };
+        for (const auto* binding : manager.currentProject()->allFileBindings())
+            visit(visit, *binding->rootItem);
+        return result;
+    };
+    std::mt19937 rng(20261218u);
+    const auto pick = [&](const QList<ProjectItem*>& list) {
+        return list.isEmpty() ? nullptr : list.at(static_cast<qsizetype>(rng() % list.size()));
+    };
+    const auto isLayerObject = [](const ProjectItem& item) {
+        return ItemTypeCatalog::bucketOf(item.type) == ItemTypeCatalog::Bucket::Layers;
+    };
+    int counter = 0;
+    for (int step = 0; step < 240; ++step) {
+        SCOPED_TRACE(step);
+        const auto parents = objects([](const ProjectItem& item) {
+            return item.type == ProjectItem::Type::Layer || item.type == ProjectItem::Type::Container;
+        });
+        const auto nested = objects([&](const ProjectItem& item) { return isLayerObject(item) && item.parent(); });
+        const auto busses = objects([](const ProjectItem& item) { return item.type == ProjectItem::Type::Bus; });
+        const auto removable = objects([&](const ProjectItem& item) {
+            return item.guid() != manager.getMasterBusItem()->guid()
+                && (item.parent() || !isLayerObject(item) || item.type == ProjectItem::Type::Layer);
+        });
+        const QString name = QStringLiteral("Step%1").arg(counter++);
+        switch (rng() % 10) {
+        case 0:
+        case 1:
+            manager.createItem(pick(parents), name,
+                               (rng() & 1u) ? ProjectItem::Type::Sound : ProjectItem::Type::Container);
+            break;
+        case 2: {
+            constexpr std::array kRootTypes{ProjectItem::Type::Layer, ProjectItem::Type::Action,
+                ProjectItem::Type::Variable, ProjectItem::Type::Attenuation};
+            if (rng() & 1u) manager.createItem(nullptr, name, kRootTypes[rng() % kRootTypes.size()]);
+            else manager.createItem(pick(busses), name, ProjectItem::Type::Bus);
+            break;
+        }
+        case 3:
+            if (auto* item = pick(removable)) manager.deleteItem(item);
+            break;
+        case 4:
+            if (auto* item = pick(removable)) manager.renameItem(item, name);
+            break;
+        case 5:
+            if (auto* item = pick(nested)) manager.moveItem(item, pick(parents));
+            break;
+        case 6:
+            if (auto* item = pick(busses); item && item->parent()) manager.moveItem(item, pick(busses));
+            break;
+        case 7:
+        case 8:
+            undo.undo();
+            break;
+        default:
+            undo.redo();
+            break;
+        }
+        if (step % 6 == 5) {
+            ASSERT_TRUE(manager.saveProject());
+            const auto incremental = projectFiles();
+            emit manager.packExternallyModified(root.filePath(QStringLiteral("Layers")));
+            ASSERT_TRUE(manager.saveProject());
+            expectSameFiles(projectFiles(), incremental);
+        }
+    }
+    const auto saved = projectFiles();
+    ASSERT_TRUE(manager.closeProject());
+    ASSERT_TRUE(manager.loadProject(projectPath_));
+    undo.clearHistory();
+    emit manager.packExternallyModified(root.filePath(QStringLiteral("Layers")));
+    ASSERT_TRUE(manager.saveProject());
+    expectSameFiles(projectFiles(), saved);
 }
 
 #ifdef Q_OS_WIN

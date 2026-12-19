@@ -385,13 +385,18 @@ void collectPlatformReferenceDocument(const ProjectItem& item, QMap<QString, QJs
 
 bool validateProject(const ProjectData& project, QString* error)
 {
+    return validateItems(project, referenceOwners(project), error);
+}
+
+bool validateItems(const ProjectData& project, const QVector<ProjectItem*>& items, QString* error)
+{
     if (!validatePlatforms(project.platforms, error)) return false;
     for (auto it = project.defaultConversionRefs.cbegin(); it != project.defaultConversionRefs.cend(); ++it)
         if (!find(project.platforms, it.key()))
             return fail(error, QStringLiteral("Default Conversion references an unknown platform"));
     QJsonObject root{{QStringLiteral("deployPlatforms"), platformsToJson(project.platforms)}};
     QMap<QString, QJsonObject> documents;
-    for (const auto* item : referenceOwners(project))
+    for (const auto* item : items)
         if (item) collectPlatformReferenceDocument(*item, documents);
     if (error) error->clear();
     const auto errors = validateDocuments(root, documents);

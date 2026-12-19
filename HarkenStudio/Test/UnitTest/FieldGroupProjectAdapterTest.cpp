@@ -134,6 +134,64 @@ TEST(FieldGroupProjectAdapter, NumericPreviewMatchesPreparedEditsAcrossScopesAnd
     }
 }
 
+TEST(FieldGroupProjectAdapter, ChangeValidationAgreesWithProjectValidation)
+{
+    auto project = HarkenTest::projectWithPlatforms({"Windows"});
+    const auto master = item(1, ProjectItem::Type::Bus);
+    const auto music = item(2, ProjectItem::Type::Bus);
+    const auto layer = item(3, ProjectItem::Type::Layer);
+    const auto container = item(4, ProjectItem::Type::Container);
+    const auto sound = item(5, ProjectItem::Type::Sound);
+    own(master, music);
+    own(layer, container);
+    own(container, sound);
+    project.registry().attachRoot(master, ItemTypeCatalog::Bucket::Busses);
+    project.registry().attachRoot(layer, ItemTypeCatalog::Bucket::Layers);
+    layer->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid()));
+    project.registry().touch(layer->guid());
+    ASSERT_TRUE(validateFieldGroupProject(project).ok());
+
+    const auto check = [&](const std::shared_ptr<ProjectItem>& changed, bool valid) {
+        project.registry().touch(changed->guid());
+        ObjectChanges changes;
+        changes.touched = {changed->guid()};
+        EXPECT_EQ(validateFieldGroupProject(project).ok(), valid);
+        EXPECT_EQ(validateFieldGroupChanges(project, changes).ok(), valid);
+    };
+    const auto local = [&](const auto& edit) {
+        sound->fieldGroups = layer->fieldGroups;
+        sound->fieldGroups.output.shared.mode = FieldGroupMode::Local;
+        sound->fieldGroups.send.shared.mode = FieldGroupMode::Local;
+        edit(*sound->fieldGroups.output.shared.localHistory, *sound->fieldGroups.send.shared.localHistory);
+        check(sound, sound->fieldGroups.output.shared.localHistory->outputBusRef
+            == toFieldGroupGuid(music->guid()) && sound->fieldGroups.send.shared.localHistory->sends.empty());
+    };
+    local([&](OutputFieldGroup& output, SendFieldGroup&) { output.outputBusRef = toFieldGroupGuid(music->guid()); });
+    local([&](OutputFieldGroup& output, SendFieldGroup&) { output.outputBusRef = toFieldGroupGuid(QUuid::createUuid()); });
+    local([&](OutputFieldGroup& output, SendFieldGroup&) { output.outputBusRef = toFieldGroupGuid(sound->guid()); });
+    local([&](OutputFieldGroup& output, SendFieldGroup& send) {
+        output.outputBusRef = toFieldGroupGuid(music->guid());
+        send.sends.push_back({toFieldGroupGuid(QUuid::createUuid()), toFieldGroupGuid(music->guid())});
+    });
+    sound->fieldGroups = {};
+    check(sound, true);
+
+    layer->fieldGroups.output.platforms[toFieldGroupGuid(QUuid::createUuid())] =
+        layer->fieldGroups.output.shared;
+    check(layer, false);
+    layer->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid()));
+    check(layer, true);
+
+    layer->fieldGroups.output.shared.localHistory->outputBusRef = toFieldGroupGuid(music->guid());
+    project.registry().touch(layer->guid());
+    ASSERT_TRUE(validateFieldGroupProject(project).ok());
+    ASSERT_NE(project.registry().detach(music->guid()), nullptr);
+    ObjectChanges removed;
+    removed.removed = {music->guid()};
+    EXPECT_FALSE(validateFieldGroupProject(project).ok());
+    EXPECT_FALSE(validateFieldGroupChanges(project, removed).ok());
+}
+
 TEST(FieldGroupProjectAdapter, PlatformEditsPreserveTheOtherValueOfAnAtomicGroup)
 {
     auto project = HarkenTest::projectWithPlatforms({"Windows", "Android"});

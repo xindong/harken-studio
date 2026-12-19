@@ -1,3 +1,4 @@
+#include "Core/EditorBootstrap.h"
 #include "Core/FieldGroupDerivedView.h"
 #include "Core/IPC/IPCServer.h"
 #include "Core/ObjectRegistry.h"
@@ -209,6 +210,7 @@ int main(int argc, char* argv[])
     const int lookups = std::max(1, parser.value(lookupsOption).toInt());
     const bool fieldGroupOnly = parser.value(scenarioOption) == QLatin1String("field-group");
 
+    initializeEditorSingletons();
     auto& pm = ProjectManager::instance();
     QElapsedTimer timer;
     timer.start();

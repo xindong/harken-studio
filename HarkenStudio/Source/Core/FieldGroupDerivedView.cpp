@@ -43,48 +43,6 @@ ProjectItem* definitionParent(ProjectItem* item)
     return nullptr;
 }
 
-QSet<ProjectItem*> affectedDefinitions(const ProjectData& project, const ObjectChanges& changes)
-{
-    const auto& registry = project.registry();
-    QSet<ProjectItem*> seeds;
-    const auto consider = [&](const QUuid& guid) {
-        if (ProjectItem* item = registry.item(guid); item && isDefinition(item->type))
-            seeds.insert(item);
-        for (const ObjectReference& ref : registry.referencesTo(guid)) {
-            if (!isDerivedReferenceRole(ref.role))
-                continue;
-            ProjectItem* owner = registry.item(ref.source);
-            if (!owner) {
-                if (const ObjectEntry* entry = registry.entry(ref.source))
-                    owner = entry->item;
-            }
-            if (owner && isDefinition(owner->type))
-                seeds.insert(owner);
-        }
-    };
-    for (const QUuid& guid : changes.created) consider(guid);
-    for (const QUuid& guid : changes.removed) consider(guid);
-    for (const QUuid& guid : changes.moved) consider(guid);
-    for (const QUuid& guid : changes.renamed) consider(guid);
-    for (const QUuid& guid : changes.touched) consider(guid);
-
-    QSet<ProjectItem*> affected;
-    QSet<ProjectItem*> visited;
-    std::vector<ProjectItem*> pending(seeds.begin(), seeds.end());
-    while (!pending.empty()) {
-        ProjectItem* item = pending.back();
-        pending.pop_back();
-        if (!item || visited.contains(item))
-            continue;
-        visited.insert(item);
-        if (isDefinition(item->type))
-            affected.insert(item);
-        for (const auto& child : item->children())
-            pending.push_back(child.get());
-    }
-    return affected;
-}
-
 QSet<ProjectItem*> withAncestors(const QSet<ProjectItem*>& items)
 {
     QSet<ProjectItem*> context = items;
@@ -317,12 +275,55 @@ bool rebuildFieldGroupDerivedViews(ProjectData& project)
     return true;
 }
 
+QSet<ProjectItem*> affectedFieldGroupDefinitions(const ProjectData& project,
+                                                const ObjectChanges& changes)
+{
+    const auto& registry = project.registry();
+    QSet<ProjectItem*> seeds;
+    const auto consider = [&](const QUuid& guid) {
+        if (ProjectItem* item = registry.item(guid); item && isDefinition(item->type))
+            seeds.insert(item);
+        for (const ObjectReference& ref : registry.referencesTo(guid)) {
+            if (!isDerivedReferenceRole(ref.role))
+                continue;
+            ProjectItem* owner = registry.item(ref.source);
+            if (!owner) {
+                if (const ObjectEntry* entry = registry.entry(ref.source))
+                    owner = entry->item;
+            }
+            if (owner && isDefinition(owner->type))
+                seeds.insert(owner);
+        }
+    };
+    for (const QUuid& guid : changes.created) consider(guid);
+    for (const QUuid& guid : changes.removed) consider(guid);
+    for (const QUuid& guid : changes.moved) consider(guid);
+    for (const QUuid& guid : changes.renamed) consider(guid);
+    for (const QUuid& guid : changes.touched) consider(guid);
+
+    QSet<ProjectItem*> affected;
+    QSet<ProjectItem*> visited;
+    std::vector<ProjectItem*> pending(seeds.begin(), seeds.end());
+    while (!pending.empty()) {
+        ProjectItem* item = pending.back();
+        pending.pop_back();
+        if (!item || visited.contains(item))
+            continue;
+        visited.insert(item);
+        if (isDefinition(item->type))
+            affected.insert(item);
+        for (const auto& child : item->children())
+            pending.push_back(child.get());
+    }
+    return affected;
+}
+
 bool refreshFieldGroupDerivedViews(ProjectData& project)
 {
     const ObjectChanges changes = project.registry().changesSince(project.fieldGroupDerivedRevision);
     if (!changes.complete || changes.project)
         return rebuildFieldGroupDerivedViews(project);
-    const QSet<ProjectItem*> affected = affectedDefinitions(project, changes);
+    const QSet<ProjectItem*> affected = affectedFieldGroupDefinitions(project, changes);
     if (affected.isEmpty()) {
         project.fieldGroupDerivedRevision = project.registry().revision();
         return true;

@@ -8,6 +8,8 @@
 #include "PlayablePropertyAuthoringV1.h"
 #include "ProjectTypes.h"
 #include "FieldGroupProjectAdapter.h"
+#include "FieldGroupDerivedView.h"
+#include "ObjectRegistry.h"
 
 #include <algorithm>
 #include <array>
@@ -219,8 +221,8 @@ ProjectItem* findDefinition(const EditingContext& context, const QUuid& guid,
     return found->second;
 }
 
-Diagnostics validateView(const EditingContext& context,
-                         std::span<const FieldGroupDefinitionView> definitions)
+Diagnostics claimIdentities(const EditingContext& context,
+                            std::span<const FieldGroupDefinitionView> definitions)
 {
     Diagnostics diagnostics;
     std::map<Guid, std::optional<Guid>> identities;
@@ -261,6 +263,14 @@ Diagnostics validateView(const EditingContext& context,
                 [&](const EffectChainLedger& effects, FieldGroupScope scope) {
                     claimEffects(effects, definition.guid, scope);
                 });
+    return diagnostics;
+}
+
+Diagnostics validateView(const EditingContext& context,
+                         std::span<const FieldGroupDefinitionView> definitions,
+                         const std::set<Guid>* checked = nullptr)
+{
+    Diagnostics diagnostics = checked ? Diagnostics{} : claimIdentities(context, definitions);
     if (!diagnostics.empty()) return diagnostics;
     const FieldGroupResolver resolver(definitions, context.masterBus);
     if (!resolver.ok()) {
@@ -275,6 +285,7 @@ Diagnostics validateView(const EditingContext& context,
         return std::find(context.platforms.begin(), context.platforms.end(), platform) != context.platforms.end();
     };
     for (const auto& definition : definitions) {
+        if (checked && !checked->contains(definition.guid)) continue;
         const auto& groups = *definition.groups;
         const auto checkRows = [&](FieldGroupId group, const auto& rows) {
             for (const auto& row : rows)
@@ -849,6 +860,87 @@ FieldGroupProjectValidation validateFieldGroupProject(
     }
     if (!diagnostics.empty()) return {diagnostics};
     return {validateView(context, definitions)};
+}
+
+FieldGroupProjectValidation validateFieldGroupChanges(const ProjectData& project,
+                                                      const ObjectChanges& changes)
+{
+    Diagnostics diagnostics;
+    const auto& registry = project.registry();
+    for (const auto* guids : {&changes.created, &changes.moved, &changes.renamed, &changes.touched})
+        for (const QUuid& guid : *guids)
+            if (const auto* item = registry.item(guid)) validateLegacyGroupState(*item, diagnostics);
+    if (!diagnostics.empty()) return {diagnostics};
+    const QSet<ProjectItem*> definitions = affectedFieldGroupDefinitions(project, changes);
+    if (definitions.isEmpty()) return {};
+
+    EditingContext context;
+    for (const auto& platform : project.platforms)
+        context.platforms.push_back(toFieldGroupGuid(platform.id));
+    const auto* master = project.busses().empty() ? nullptr : project.busses().front().rootItem.get();
+    if (!master || master->type != ProjectItem::Type::Bus || master->guid().isNull()) {
+        addDiagnostic(diagnostics, EditCode::InvalidMasterBus,
+                      QStringLiteral("Project Master Bus must have a valid persistent GUID"));
+        return {diagnostics};
+    }
+    context.masterBus = toFieldGroupGuid(master->guid());
+    const auto definitionParent = [](const ProjectItem* item) -> const ProjectItem* {
+        for (const ProjectItem* parent = item->parent(); parent; parent = parent->parent())
+            if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(parent->type)) return parent;
+        return nullptr;
+    };
+    std::set<Guid> checked;
+    QSet<const ProjectItem*> involved;
+    for (const ProjectItem* item : definitions) {
+        checked.insert(toFieldGroupGuid(item->guid()));
+        for (const ProjectItem* current = item; current && !involved.contains(current);
+             current = definitionParent(current))
+            involved.insert(current);
+    }
+    const auto knownPlatform = [&](Guid platform) {
+        return std::find(context.platforms.begin(), context.platforms.end(), platform)
+            != context.platforms.end();
+    };
+    std::vector<FieldGroupDefinitionView> views;
+    views.reserve(static_cast<std::size_t>(involved.size()));
+    for (const ProjectItem* item : std::as_const(involved)) {
+        const ProjectItem* parent = definitionParent(item);
+        if (item->parentRef.hasGuid() && (item->parentRef.kind != ParentRef::Kind::Item
+                                          || !parent || item->parentRef.guid != parent->guid())) {
+            addDiagnostic(diagnostics, EditCode::InvalidProject,
+                          QStringLiteral("Field group parent reference is not attached to its ownership parent"),
+                          item->guid(), {}, {}, QStringLiteral("parentRef"));
+            continue;
+        }
+        const auto validatePlatforms = [&](const auto& authored) {
+            for (const auto& [platform, state] : authored.platforms)
+                if (!knownPlatform(platform))
+                    addDiagnostic(diagnostics, EditCode::InvalidProject,
+                                  QStringLiteral("Field group platform ID does not belong to the project"),
+                                  item->guid(), {}, {}, QStringLiteral("fieldGroups.platforms"));
+        };
+        validatePlatforms(item->fieldGroups.output);
+        validatePlatforms(item->fieldGroups.send);
+        validatePlatforms(item->fieldGroups.spatialRating);
+        validatePlatforms(item->fieldGroups.effects);
+        validatePlatforms(item->fieldGroups.conversion);
+        validatePlatforms(item->fieldGroups.mediaLoading);
+        auto view = fieldGroupDefinitionView(*item);
+        view.guid = toFieldGroupGuid(item->guid());
+        view.parentGuid = parent ? toFieldGroupGuid(parent->guid()) : Guid{};
+        view.groups = &item->fieldGroups;
+        views.push_back(view);
+    }
+    if (!diagnostics.empty()) return {diagnostics};
+    constexpr std::array kTargets{
+        std::pair{ProjectItem::Type::Bus, FieldGroupReferenceKind::Bus},
+        std::pair{ProjectItem::Type::Attenuation, FieldGroupReferenceKind::Attenuation},
+        std::pair{ProjectItem::Type::Effect, FieldGroupReferenceKind::Effect},
+        std::pair{ProjectItem::Type::Conversion, FieldGroupReferenceKind::Conversion}};
+    for (const auto& [type, kind] : kTargets)
+        for (const ProjectItem* target : registry.itemsOfType(type))
+            context.view.referenceTargets.push_back({toFieldGroupGuid(target->guid()), kind});
+    return {validateView(context, views, &checked)};
 }
 
 }

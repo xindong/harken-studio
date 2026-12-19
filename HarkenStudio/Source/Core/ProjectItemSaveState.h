@@ -29,6 +29,7 @@ public:
                          const QHash<QUuid, QJsonObject>& serializedItems,
                          QHash<QUuid, QJsonObject>* states);
     void publishAccepted(const QHash<QUuid, QJsonObject>& states);
+    void publishStructuralChanges(const ProjectData& project);
     void sync(const ProjectData& project);
     QList<ProjectItem*> refresh(const ProjectData& project);
     bool ensurePrepared(const ProjectData& project);
@@ -39,6 +40,7 @@ public:
     bool isDirty(const QUuid& guid) const { return dirty_.contains(guid); }
     bool isDirty(const ProjectData& project, const QUuid& guid);
     bool requiresFullSave() const { return requiresFullSave_; }
+    const QSet<QUuid>& structuralChanges() const { return structuralChanges_; }
     void requireFullSave();
 
 private:
@@ -49,6 +51,7 @@ private:
     QSet<QUuid> pending_;
     QSet<QUuid> candidates_;
     QSet<QUuid> dirty_;
+    QSet<QUuid> structuralChanges_;
     quint64 consumedRevision_ = 0;
     bool requiresFullRefresh_ = true;
     bool requiresFullSave_ = true;
