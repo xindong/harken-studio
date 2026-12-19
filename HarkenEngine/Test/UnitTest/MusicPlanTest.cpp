@@ -1095,4 +1095,24 @@ TEST(MusicPlan, Case18TrackRoleSelectsClockAndFallbackWithoutChangingRule) {
     }
 }
 
+TEST(MusicPlan, Case15VariableAffectsCurrentAndNextRepetition) {
+    Score score;
+    auto low = score.Lane(score.Sound(16), 0, 16, 0, true);
+    auto high = score.Lane(score.Sound(16), 0, 16, 0, true);
+    auto lead = score.Group(Mode::Match, {low, high});
+    auto section = score.Section(16, {lead});
+    auto queue = score.Group(Mode::Queue, {section});
+    score.rows.back().repeat = {0, 1};
+    auto request = score.Start(queue);
+    request.service.now = 1024;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(score.Read(), request, {}, p));
+    ASSERT_EQ(VN_OK, Set(score, p, 0, 1, 4.75));
+    const auto next = std::find_if(p.leaves.begin(), p.leaves.end(), [](const auto& leaf) {
+        return leaf.need.required.first == At(16) + 1024;
+    });
+    ASSERT_NE(p.leaves.end(), next);
+    EXPECT_EQ(2u, next->need.leaf.sound.low);
+}
+
 } // namespace
