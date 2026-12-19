@@ -3572,6 +3572,43 @@ TEST(MusicPlan, SyncReleasesTheLiveTargetPathAndReevaluatesItsLatestSelection) {
     EXPECT_NE(nullptr, Audible(p, 2, 6.05));
 }
 
+TEST(MusicPlan, LocatedLiveRegionWaitsForReentryAfterFiniteContent) {
+    Score s;
+    auto root = s.Group(Mode::Blend, {s.Sound(1), s.Sound(10)});
+    s.containers[0].blendPlay = BlendPlay::ByRegion;
+    auto request = s.Start(root, 5);
+    request.mode = StartMode::Position;
+    request.position = At(2);
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+    EXPECT_TRUE(p.leaves.empty());
+    ASSERT_EQ(VN_OK, Set(s, p, 0, .25f, .25));
+    EXPECT_TRUE(p.leaves.empty());
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 2, .5));
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 0, .75));
+    ASSERT_EQ(1u, p.leaves.size());
+    EXPECT_EQ(At(.75), p.leaves.front().need.required.first);
+}
+
+TEST(MusicSelection, QueueExpansionProjectsPendingNestedDraws) {
+    Score s;
+    const auto leaf = s.Group(Mode::Single, {s.Sound(1), s.Sound(1)});
+    const auto item = s.Group(Mode::Single, {leaf});
+    const auto root = s.Group(Mode::Queue, {item});
+    s.rows.back().repeat.total = 3;
+    TreePlan p;
+    SelectionHistory h;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, .125), h, p));
+    ASSERT_EQ(2u, p.leaves.size());
+    ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+    StartedThrough(p, 1, h);
+    ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(.95), At(1.05)}, h, p));
+    ASSERT_EQ(3u, p.leaves.size());
+    EXPECT_EQ(1u, p.leaves[0].need.leaf.sound.low);
+    EXPECT_EQ(2u, p.leaves[1].need.leaf.sound.low);
+    EXPECT_EQ(1u, p.leaves[2].need.leaf.sound.low);
+}
+
 TEST(MusicPlan, RefreshAfterSourceAdvancedNeverUsesElasticToExcuseALateDecoder) {
     for (const bool media : {false, true}) {
         Score s;

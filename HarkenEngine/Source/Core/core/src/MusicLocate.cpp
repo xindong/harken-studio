@@ -195,7 +195,7 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
     if (status != VN_OK) return status;
     if (!d.node || d.node.handle->self.stableId != d.ref.stableId || d.node.handle->self.kind != d.ref.kind)
         return VN_BAD_PACK;
-    if (!d.segment && !d.isolated && d.node.segmentContext) {
+    if (d.ref.kind != Kind::Segment && !d.segment && !d.isolated && d.node.segmentContext) {
         d.isolated = d.node.segmentContext;
         d.role = Role::Stem;
     }
@@ -1087,10 +1087,10 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         if (d.tail.frame == INT64_MAX) anchor.exactTail = d.tail;
         else if (!Add(options.anchor, d.tail, anchor.exactTail)) return VN_INVALID_ARG;
         if (!d.sound) c.anchors.back().inherited = placed.gains;
-        if (k && Config(nodes[d.parent].node) && Config(nodes[d.parent].node)->mode == Mode::Blend) {
-            const auto parentAnchor = std::lower_bound(c.anchors.begin(), c.anchors.end(), i.parent,
-                [](const auto& a, InstanceId id) { return a.id < id; });
-            if (parentAnchor != c.anchors.end()) parentAnchor->regions.push_back(i.childOrdinal);
+        if (const auto* config = Config(d.node); Live(config) && config->mode == Mode::Blend &&
+            i.role == Role::Paragraph && !d.grids.empty()) {
+            for (const auto& member : d.grids.front().blend)
+                if (member.weight > 0) anchor.regions.push_back(member.childStableOrdinal);
         }
         p.events.push_back({EventKind::Start, i.attempt, i.id, 0, i.window.first});
         if (i.window.last != forever)
@@ -1438,7 +1438,7 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     std::sort(w.order.begin(), w.order.end(), [&](U32 a, U32 b) {
         return rows[a].authoredOrder < rows[b].authoredOrder;
     });
-    const auto work = LayoutTree(read, plan.origin.identity, history, layout, service);
+    const auto work = LayoutTree(read, plan.origin.identity, history, layout, service, &plan);
     if (work != VN_OK) return work;
     MountOptions options;
     options.previous = previous->id;

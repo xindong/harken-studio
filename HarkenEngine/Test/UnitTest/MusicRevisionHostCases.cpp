@@ -220,6 +220,32 @@ TEST(MusicRevisionHost, ReparentedContainerDoesNotLeakItsNewGainIntoTheOldPath) 
     ASSERT_NO_FATAL_FAILURE(host.Stop());
 }
 
+TEST(MusicRevisionHost, SegmentRootKeepsActiveClipAndAdoptsNextMediaRevision) {
+    RevisionHost host;
+    auto& f = host.pack;
+    f.MakeSegment(f.Stereo(rate, .25f, 0));
+    f.music.segments[0].ticks = {0, 3840, 3840};
+    f.music.tracks[0].clips.count = 2;
+    const auto nextSound = f.AddSound(ObjectId(15836), f.Stereo(rate, .25f, 0));
+    f.AddOccurrence(f.music.nodes[1].self, nextSound, 1);
+    f.music.nodes[1].children.count = 2;
+    f.music.children.push_back({1, nextSound});
+    f.music.clips.push_back({ObjectId(15835), 1, 3, 1, 1, 1, 1920, 960});
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.Launch());
+    const auto origin = host.Onset();
+    const auto before = host.pcm.back();
+    f.samples = f.Stereo(rate, .75f, 0);
+    f.additionalMedia.front().planar = f.Stereo(rate, .75f, 0);
+    ASSERT_NO_FATAL_FAILURE(host.Replace());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(origin + rate + block * 4));
+    EXPECT_NEAR(before, host.pcm[origin + rate / 2 - 1], .00001f);
+    EXPECT_NEAR(0, host.pcm[origin + rate - 1], .00001f);
+    EXPECT_NEAR(before * 3, host.pcm[origin + rate], .00001f);
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
+
 TEST(MusicRevisionHost, RemovedTargetCanStillBeSelectedByItsRetainedOwner) {
     RevisionHost host;
     harkentest::EngineSession session(HostConfig());
