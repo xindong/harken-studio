@@ -975,13 +975,21 @@ TEST(MusicPlan, Case14UnstartedTargetReselectsWithoutNestedEntryFade) {
         ASSERT_EQ(VN_OK, Set(s, p, 1, 0, 22.5));
         ASSERT_EQ(At(24), p.changes.back().sync);
         const auto initial = p.changes.back().attempt;
-        ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 23.75));
+        Played(p, 23.75);
+        s.values[0] = 1;
+        Motive retarget{{At(23.75), At(23.85)}, At(23.75), At(23.75)};
+        retarget.physical = {At(27.75) - 1, At(27.75), At(27.75), At(27.75) + 16};
+        ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, retarget, {}, p));
         ASSERT_EQ(2u, p.leaves.size());
         const auto& last = p.changes.back();
         EXPECT_EQ(initial.op, last.attempt.op);
         EXPECT_NE(initial.attempt, last.attempt.attempt);
         EXPECT_EQ(At(late == Late::Postpone ? 26 : 24), last.sync);
         EXPECT_EQ(At(late == Late::Postpone ? 25.5 : 23.75), last.lock);
+        EXPECT_EQ(retarget.physical.received, last.physical.received);
+        EXPECT_EQ(retarget.physical.due, last.physical.due);
+        EXPECT_EQ(retarget.physical.decided, last.physical.decided);
+        EXPECT_EQ(retarget.physical.immutable, last.physical.immutable);
         EXPECT_EQ(2u, p.leaves[1].need.leaf.sound.low);
         EXPECT_TRUE(p.leaves[1].gains.empty());
     }
@@ -1142,6 +1150,77 @@ ReadContext Revised(Score& score) {
         return VN_OK;
     };
     return next;
+}
+
+TEST(MusicRevision, ActiveMatchKeepsOriginalRowsAndMapsNewRuleByChildIdentity) {
+    Score s;
+    const auto a = s.Sound(6), b = s.Sound(6);
+    const auto root = s.Group(Mode::Match, {a, b}, {Rule{}, Rule{}});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+    Played(p, .1);
+    Score next = s;
+    next.revision = 2;
+    std::swap(next.children[0].target, next.children[1].target);
+    next.children[0].target.contentRevision = 2;
+    next.rules[0] = Switch(ExitAt::Immediate, EnterAt::EntryPoint, 1, 0);
+    next.rules[0].fadeIn = {1, absent, 0, 100000000};
+    auto read = Revised(next);
+    ASSERT_EQ(VN_OK, ReconcileRevision(read, p, {At(.1), At(.2)}, {}, p));
+    next.values[0] = 1;
+    ASSERT_EQ(VN_OK, Reconcile(read, p, {{At(.3), At(.4)}, At(.3), At(.3)}, {}, p));
+    ASSERT_FALSE(p.changes.empty());
+    const auto& change = p.changes.back();
+    EXPECT_EQ(0u, change.from.childOrdinal);
+    EXPECT_EQ(1u, change.to.childOrdinal);
+    EXPECT_EQ(At(.3), change.sync);
+    EXPECT_EQ(&next.rules.front(), change.rule.rule);
+    EXPECT_EQ(99u, change.rule.resourceClosureToken);
+    ASSERT_FALSE(p.leaves.empty());
+    const auto& target = p.leaves.back();
+    EXPECT_EQ(b.stableId, target.need.leaf.sound);
+    EXPECT_EQ(99u, target.need.resourceClosureToken);
+    ASSERT_EQ(1u, target.path.size());
+    EXPECT_EQ(55u, target.path.front().ownerClosureToken);
+    ASSERT_FALSE(target.gains.empty());
+    EXPECT_EQ(99u, target.gains.back().resourceClosureToken);
+}
+
+TEST(MusicRevision, RemovedTargetRequiresItsExactRetainedReader) {
+    Score s;
+    const auto a = s.Sound(6), b = s.Sound(6);
+    const auto root = s.Group(Mode::Match, {a, b}, {Switch(ExitAt::Immediate)});
+    const auto initial = s.Read();
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(initial, s.Start(root), {}, p));
+    Played(p, .1);
+    struct RevisedScore : Score { ReadContext retained{}; } next;
+    static_cast<Score&>(next) = s;
+    next.revision = 2;
+    next.children[1].target = next.Sound(1);
+    next.rules[0] = Rule{};
+    auto read = Revised(next);
+    read.forClosure = [](const void* ptr, U64 token, ReadContext& out) noexcept -> VnResult {
+        if (token != 55) return VN_UNKNOWN_ID;
+        out = static_cast<const RevisedScore*>(static_cast<const Score*>(ptr))->retained;
+        return VN_OK;
+    };
+    ASSERT_EQ(VN_OK, ReconcileRevision(read, p, {At(.1), At(.2)}, {}, p));
+    const Motive change{{At(.3), At(.4)}, At(.3), At(.3)};
+    next.values[0] = 1;
+    next.retained = read;
+    EXPECT_EQ(VN_STALE_HANDLE, Reconcile(read, p, change, {}, p));
+    ASSERT_EQ(1u, p.leaves.size());
+    EXPECT_EQ(a.stableId, p.leaves.front().need.leaf.sound);
+    next.retained = initial;
+    ASSERT_EQ(VN_OK, Reconcile(read, p, change, {}, p));
+    ASSERT_FALSE(p.leaves.empty());
+    EXPECT_EQ(b.stableId, p.leaves.back().need.leaf.sound);
+    EXPECT_EQ(55u, p.leaves.back().need.resourceClosureToken);
+    EXPECT_EQ(At(.3) + At(6), p.leaves.back().need.required.last);
+    ASSERT_FALSE(p.changes.empty());
+    EXPECT_EQ(&s.rules.front(), p.changes.back().rule.rule);
+    EXPECT_EQ(55u, p.changes.back().rule.resourceClosureToken);
 }
 
 TEST(MusicRevision, ActiveOwnerKeepsItsLayoutAndFutureTargetRefreshesAsAWhole) {
