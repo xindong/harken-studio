@@ -481,4 +481,150 @@ TEST(MusicQueueHost, LongRandomSeekYieldsWhileOldRowsContinueAcrossSeams) {
     host.Stop();
 }
 
+void BuildLegacySequence(Fixture& legacy) {
+    namespace pf = harkentest::packfoundation;
+    legacy.actionId = ObjectId(pf::kActionBase + 1);
+    legacy.contentId = PackId("action_" + ObjectIdString(legacy.actionId));
+    const auto first = legacy.AddSound(ObjectId(15100), Fixture::Stereo(rate / 4, .125f, 0));
+    const auto second = legacy.AddSound(ObjectId(15101), Fixture::Stereo(rate, .25f, 0));
+    const auto root = legacy.AddProperty(PlayableKindV1::Container, ObjectId(15102));
+    ContainerChildProgramViewV2 children[2]{};
+    for (unsigned i = 0; i < 2; ++i) {
+        auto& child = children[i];
+        child.playable = i ? second : first;
+        child.stableChildOrdinal = 7 + i;
+        child.authoredStableOrder = i;
+        child.queueStopPolicy = QueueStopPolicyV1::AdvanceQueue;
+        AuthoredCompletionLeafV1 leaf{};
+        leaf.startOffset = {AuthoredTimeDomainV1::SourceFrames, 0, 1};
+        leaf.duration = {AuthoredTimeDomainV1::NaturalMediaEnd, 0, 1};
+        harkentest::CopyLeafTimingToHint(child, leaf);
+        legacy.AddOccurrence(root, child.playable, child.stableChildOrdinal);
+    }
+    ContainerProgramViewV3 queue{};
+    queue.containerStableId = root.stableId;
+    queue.programSemanticFingerprint = root.expectedProgramSemanticFingerprint;
+    queue.mode = ContainerModeV1::SequenceQueue;
+    queue.authoredStableOrder = legacy.properties.back().authoredStableOrder;
+    queue.childCount = 2;
+    queue.children = children;
+    const auto play = Fixture::Play(root);
+    ActionProgramViewV1 action{};
+    action.actionStableId = legacy.actionId;
+    action.steps = &play;
+    action.stepCount = action.expandedStepOccurrenceCount = action.expandedFiringCount = 1;
+    action.programSemanticFingerprint = ComputeActionProgramFingerprintV1(action);
+    ContainerWorldInstallViewV1 world{};
+    world.sourceBodyVintage = kCurrentWorldBodyVintageV21;
+    world.identity.projectId = legacy.project;
+    world.playableProperties = legacy.properties.data();
+    world.playablePropertyCount = static_cast<unsigned>(legacy.properties.size());
+    world.playableOccurrences = legacy.occurrences.data();
+    world.playableOccurrenceCount = static_cast<unsigned>(legacy.occurrences.size());
+    world.containers = &queue;
+    world.containerCount = 1;
+    world.actions = &action;
+    world.actionCount = 1;
+    pf::ImageBuilder image(HK_PACK_KIND_CANONICAL_CONTENT);
+    ASSERT_TRUE(AddPartition(image, world, legacy.contentId, legacy.revision));
+    image.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
+        pf::DependencyPayload(legacy.initId, 1, pf::DefaultRuntimeBusFixture().triple),
+        HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
+    for (const auto& media : legacy.additionalMedia) image.AddMedia(media.id, media.planar, {}, 2);
+    legacy.content = image.Build();
+}
+
+void ActivateLegacyAndMusicSet(Fixture& legacy, Fixture& music) {
+    VnCanonicalPackSetMemberV2 members[3]{};
+    VnCanonicalPackSetMemberResultV1 results[3]{};
+    const auto add = [&](unsigned index, std::uint64_t id, std::vector<std::uint8_t>& image, unsigned vintage) {
+        SCOPED_TRACE(index);
+        PackCanonicalImage parsed;
+        ASSERT_EQ(VN_OK, ParsePackCanonicalImage(image.data(), image.size(), &parsed));
+        ASSERT_EQ(vintage, parsed.partitionHeader.bodyVintage);
+        auto& member = members[index];
+        member.structSize = sizeof(member);
+        member.operation = VN_PACK_MEMBER_CONTENT;
+        auto& source = member.source;
+        source.structSize = sizeof(source);
+        source.packKind = index ? VN_CANONICAL_PACK_SET_MEMBER_CONTENT : VN_CANONICAL_PACK_SET_MEMBER_INIT;
+        source.packStableId = id;
+        source.flags = VN_CANONICAL_PACK_SET_MEMBER_PROVIDER;
+        source.providerUserData = &image;
+        source.provide = [](void* data, std::uint64_t, const char*, std::uint32_t, std::uint64_t,
+                            VnPackByteSpan* span) -> VnResult {
+            auto& bytes = *static_cast<std::vector<std::uint8_t>*>(data);
+            *span = {sizeof(*span), 0, bytes.data(), bytes.size()};
+            return VN_OK;
+        };
+        source.release = [](void*, std::uint64_t, VnPackByteSpan) {};
+        results[index].structSize = sizeof(results[index]);
+    };
+    ASSERT_NO_FATAL_FAILURE(add(0, music.initId, music.init, kCurrentWorldBodyVintageV21));
+    ASSERT_NO_FATAL_FAILURE(add(1, legacy.contentId, legacy.content, kCurrentWorldBodyVintageV21));
+    ASSERT_NO_FATAL_FAILURE(add(2, music.contentId, music.content, kCurrentWorldBodyVintageV22));
+    if (legacy.contentId > music.contentId) std::swap(members[1], members[2]);
+    VnCanonicalPackSetActivationDescV2 set{};
+    set.structSize = sizeof(set);
+    set.setRevision = 1;
+    set.memberCount = set.outputMemberCapacity = 3;
+    set.memberStructSize = sizeof(members[0]);
+    set.members = members;
+    set.outputMemberStructSize = sizeof(results[0]);
+    set.outputMembers = results;
+    VnCanonicalPackSetActivationReportV1 report{};
+    report.structSize = sizeof(report);
+    ASSERT_EQ(VN_OK, Vn_ActivateCanonicalPackSetV2(&set, &report));
+    ASSERT_EQ(3u, report.memberCount);
+}
+
+TEST(MusicQueueHost, V21InitServesLegacyQueueAndV22LiveMusicInTheSameActiveSet) {
+    Fixture legacy;
+    ASSERT_NO_FATAL_FAILURE(BuildLegacySequence(legacy));
+    Host host;
+    auto& f = host.pack;
+    f.MakeMatch(Fixture::Stereo(rate * 2, 0, .375f));
+    f.music.rules.push_back({.stableRuleOrdinal = 1, .exitAt = m::ExitAt::Immediate});
+    f.music.containers.front().rules = {0, 1};
+    // Authored order belongs to the project, including properties in other partitions.
+    for (auto& property : f.properties)
+        property.authoredStableOrder += static_cast<m::U32>(legacy.properties.size());
+    ASSERT_TRUE(f.Build());
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NE(nullptr, harken::detail::ActiveEngine());
+    ASSERT_NO_FATAL_FAILURE(ActivateLegacyAndMusicSet(legacy, f));
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = legacy.actionId;
+    VnActionFiringHandle old{};
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &old));
+    post.actionId = f.actionId;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &host.firing));
+    ASSERT_NE(old, host.firing);
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(rate / 2));
+    const auto onset = host.Onset();
+    ASSERT_LT(onset, rate / 8);
+    CheckSample(host, onset + rate / 8, .125f, .375f);
+    CheckSample(host, onset + rate / 4 - 1, .125f, .375f);
+    CheckSample(host, onset + rate / 4, .25f, .375f);
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Render(12));
+    CheckSample(host, host.pcm.size() - 1, .25f, 0);
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 0));
+    ASSERT_NO_FATAL_FAILURE(host.Render(12));
+    CheckSample(host, host.pcm.size() - 1, .25f, .375f);
+    ASSERT_EQ(VN_OK, Vn_StopActionFiring(old, 0));
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    CheckSample(host, host.pcm.size() - 1, 0, .375f);
+    VnActionFiringInfo info{};
+    info.structSize = sizeof(info);
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(old, &info));
+    EXPECT_EQ(VN_ACTION_OUTCOME_CANCELLED, info.outcome);
+    EXPECT_EQ(0u, info.livePlayableCount);
+    ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(old));
+    host.Stop();
+    CheckSample(host, host.pcm.size() - 1, 0, 0);
+}
+
 } // namespace
