@@ -689,6 +689,81 @@ VnResult Set(Score& score, TreePlan& p, U32 axis, float value, double seconds) {
     return Reconcile(score.Read(), p, m, {}, p);
 }
 
+TEST(MusicPlan, TrackBudgetSamePositionAvoidsMaterializingPastClipsAndRestoresEntryOnFallback) {
+    for (bool queued : {false, true}) for (double now : {222.75, 260.75}) {
+        Score s;
+        auto day = s.Part(300);
+        auto night = RepeatedTracks(s, false);
+        if (queued) {
+            night = s.Group(Mode::Queue, {night});
+            s.rows.back().repeat.infinite = 1;
+        }
+        const auto root = s.Group(Mode::Match, {day, night}, {Switch(ExitAt::Immediate, EnterAt::SamePosition)});
+        auto request = s.Start(root, .125);
+        request.service = {0, At(.125), forever, 32, 4, VN_PACK_RESIDENT_CAPACITY};
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+        Played(p, now);
+        s.values[0] = 1;
+        Motive m;
+        m.service = request.service;
+        m.service.now = m.due = m.received = At(now);
+        m.service.through = At(now + .125);
+        s.soundReads = 0;
+        ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, m, {}, p)) << queued << ' ' << now;
+        ASSERT_FALSE(p.changes.empty());
+        const auto& c = p.changes.back();
+        EXPECT_EQ(now < 256 ? Reason::None : Reason::TargetTooShort, c.enterReason);
+        EXPECT_EQ(At(now < 256 ? now : 0), c.targetPosition);
+        EXPECT_LE(s.soundReads, 2u);
+        const auto target = std::find_if(p.leaves.begin(), p.leaves.end(), [](const auto& leaf) {
+            return leaf.need.leaf.sound.low == 2;
+        });
+        ASSERT_NE(p.leaves.end(), target);
+        EXPECT_EQ(At(now), target->need.required.first);
+        EXPECT_EQ(now < 256 ? At(.75) : 0u, target->need.source.sourceStartFrame);
+    }
+}
+
+TEST(MusicPlan, TrackBudgetKeepsBothSidesOfAnEarlyFadeAndRebuildsAfterAPostponedFallback) {
+    for (bool fallback : {false, true}) {
+        Score s;
+        const auto day = s.Part(300);
+        const auto night = RepeatedTracks(s, false);
+        auto rule = Switch(fallback ? ExitAt::Immediate : ExitAt::NextBeat, EnterAt::SamePosition, 0, 1);
+        rule.fadeIn = {1, absent, Ns(-.25), 250000000};
+        const auto root = s.Group(Mode::Match, {day, night}, {rule, Rule{}});
+        auto request = s.Start(root, .125);
+        request.service = {0, At(.125), forever, 32, 4, VN_PACK_RESIDENT_CAPACITY};
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+        const double now = fallback ? 255.9 : 222.6;
+        Played(p, now);
+        s.values[0] = 1;
+        Motive m;
+        m.service = request.service;
+        m.service.now = m.due = m.received = At(now);
+        m.service.through = At(now + .125);
+        ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, m, {}, p));
+        ASSERT_FALSE(p.changes.empty());
+        const auto& change = p.changes.back();
+        EXPECT_EQ(fallback ? Reason::TargetTooShort : Reason::None, change.enterReason);
+        EXPECT_EQ(fallback ? At(now) : At(222.75), change.lock);
+        EXPECT_EQ(fallback ? At(now) : At(223), change.sync);
+        std::vector<const PlannedLeaf*> sounded;
+        for (const auto& leaf : p.leaves) if (leaf.need.leaf.sound.low == 2) sounded.push_back(&leaf);
+        ASSERT_EQ(fallback ? 1u : 2u, sounded.size());
+        EXPECT_EQ(fallback ? 0u : At(.75), sounded.front()->need.source.sourceStartFrame);
+        EXPECT_EQ(change.lock, sounded.front()->need.required.first);
+        EXPECT_EQ(fallback ? 0u : 3u, sounded.back()->path.back().occurrenceOrdinal);
+        if (!fallback) {
+            EXPECT_EQ(change.sync, sounded.front()->need.required.last);
+            EXPECT_EQ(change.sync, sounded.back()->need.required.first);
+            EXPECT_FLOAT_EQ(.5f, EvaluateGain(*sounded.front(), At(222.875)));
+        }
+    }
+}
+
 TEST(MusicPlan, Case6WithdrawBeforePickupAndReverseAfterItWithoutResurrection) {
     for (auto back : {ExitAt::ExitPoint, ExitAt::NextMeasure, ExitAt::Immediate}) {
         Score s;

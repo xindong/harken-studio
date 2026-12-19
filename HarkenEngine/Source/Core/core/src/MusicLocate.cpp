@@ -315,6 +315,7 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
         return ChildAt(layout, edge.ordinal, absent, child);
     }
     if (d.ref.kind == Kind::Track) {
+        if (layout.boundsOnly) return VN_OK;
         const auto clips = view.Clips(view.tracks[node.detail]);
         while (w.position < clips.size()) {
             const auto& clip = clips[w.position++];

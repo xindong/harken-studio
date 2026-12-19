@@ -153,12 +153,13 @@ VnResult FirstSection(const Layout& layout, U64& exit, std::vector<std::size_t>&
 
 VnResult TargetLayout(const ReadContext& read, const SelectionHistory& history, const TreePlan& p,
                       const Continuation& c, const Instance& owner, Endpoint target, U32 row, Service service,
-                      I64 position, Layout& layout) {
+                      I64 position, Layout& layout, I64 first = INT64_MIN) {
     const auto* child = FindChild(*owner.node.program, *owner.node.handle, target.childOrdinal);
     if (!child) return VN_BAD_PACK;
     layout.path = Path(p, c, owner.id);
     layout.prefix = layout.path.size();
-    layout.first = INT64_MIN;
+    layout.first = first;
+    layout.seeking = first > 0;
     layout.now = service.now;
     const auto horizon = Limit(service.through - service.now);
     if (position > INT64_MAX - horizon) return VN_INVALID_ARG;
@@ -350,8 +351,64 @@ static void ContinueFade(TreePlan& plan, Continuation& c, const Change& change, 
     });
 }
 
-VnResult Schedule(const SourceGrid& grid, Section& section, const Layout& target, bool stem,
-                  U64 earliest, U64 targetExit, Change& change, std::optional<GainWindow>& in,
+struct TargetWindow {
+    U32 row;
+    Layout tree;
+    U64 exit = forever;
+    std::vector<std::size_t> locks;
+    I64 position = 0;
+
+    VnResult Refresh(const SourceGrid& grid, const Section& section, Change& change) {
+        if (change.to.kind != EndpointKind::Child) return VN_OK;
+        const bool stem = grid.owner.role == Role::Stem;
+        const bool bounded = grid.service.instances != forever || grid.service.leaves != forever;
+        if (!tree.nodes.empty() && !bounded) return VN_OK;
+        Instant offset;
+        if (!Subtract({Limit(change.sync)}, section.entry, offset)) return VN_INVALID_ARG;
+        I64 at = stem || change.requestedEnter == EnterAt::SamePosition ? offset.frame : 0;
+        auto build = [&](Layout& layout, Service service, I64 entry, I64 first) {
+            const auto rc = TargetLayout(grid.read, grid.history, grid.plan, grid.continuation, grid.owner,
+                                         change.to, row, service, entry, layout, first);
+            if (rc != VN_OK) {
+                if (grid.read.unavailableTarget) *grid.read.unavailableTarget = change;
+                return rc;
+            }
+            locks.clear();
+            return FirstSection(layout, exit, locks);
+        };
+        if (bounded && at > 0 && !stem) {
+            // A short first section falls back to Entry, even if a Queue
+            // repeats forever. Resolve authored bounds without walking all
+            // its clips or predicting repetitions up to the source position.
+            if (tree.nodes.empty()) {
+                Layout probe;
+                probe.boundsOnly = true;
+                auto service = grid.service;
+                service.through = service.now;
+                if (const auto rc = build(probe, service, 0, INT64_MIN); rc != VN_OK) return rc;
+            }
+            if (!section.id || !exit || at >= Limit(exit)) at = 0;
+        }
+        if (!tree.nodes.empty() && at == position) return VN_OK;
+        I64 first = INT64_MIN;
+        if (bounded && at > 0) {
+            first = at;
+            const auto& fade = change.rule.rule->fadeIn;
+            if (fade.enabled && fade.offsetNs < 0) {
+                Instant start;
+                if (!ToInstant(fade.offsetNs, grid.read.mixRate, nullptr, start) || !Add({at}, start, start))
+                    return VN_INVALID_ARG;
+                first = std::min(first, start.frame);
+            }
+        }
+        position = at;
+        tree = {};
+        return build(tree, grid.service, at, first);
+    }
+};
+
+VnResult Schedule(const SourceGrid& grid, Section& section, TargetWindow& target, bool stem,
+                  U64 earliest, Change& change, std::optional<GainWindow>& in,
                   std::optional<GainWindow>& out, bool mediaLate) {
     const auto& read = grid.read;
     const auto& rule = *change.rule.rule;
@@ -359,7 +416,9 @@ VnResult Schedule(const SourceGrid& grid, Section& section, const Layout& target
     auto earliestUngrid = forever;
     U64 lead = 0;
     for (;;) {
-        const auto status = PositionAndLead(target, section, targetExit, read.mixRate, change, stem, lead);
+        // A late entrance can move to different clips, or back to Entry.
+        if (const auto rc = target.Refresh(grid, section, change); rc != VN_OK) return rc;
+        const auto status = PositionAndLead(target.tree, section, target.exit, read.mixRate, change, stem, lead);
         if (status != VN_OK) return status;
         if (lead > INT64_MAX - earliest) return VN_INVALID_ARG;
         const auto minimum = earliest + lead;
@@ -395,7 +454,7 @@ VnResult Schedule(const SourceGrid& grid, Section& section, const Layout& target
             if (!ToInstant(rule.fadeIn.offsetNs, read.mixRate, nullptr, offset)) return VN_INVALID_ARG;
             const auto span = static_cast<U64>(-offset.frame);
             if (span > INT64_MAX - earliest) return VN_INVALID_ARG;
-            const auto bound = targetExit == forever ? forever : Nonnegative(section.entry.frame) + targetExit;
+            const auto bound = target.exit == forever ? forever : Nonnegative(section.entry.frame) + target.exit;
             change.sync = std::max(change.sync, std::min(bound, earliest + span));
         }
     }
@@ -771,24 +830,13 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     const auto sync = SyncPoint(grid, section, earliest, change);
     if (sync != VN_OK) return sync;
     if (replacing && replacing->sync >= earliest) change.sync = replacing->sync;
-    Layout targetTree;
-    U64 targetExit = forever;
-    std::vector<std::size_t> targetLocks;
-    if (target.kind == EndpointKind::Child) {
-        Instant offset;
-        if (!Subtract({Limit(change.sync)}, section.entry, offset)) return VN_INVALID_ARG;
-        const auto position = stem || change.requestedEnter == EnterAt::SamePosition ? offset.frame : 0;
-        if (const auto rc = TargetLayout(read, history, p, c, owner, target, row, motive.service,
-                                         position, targetTree); rc != VN_OK) {
-            if (read.unavailableTarget) *read.unavailableTarget = std::move(change);
-            return rc;
-        }
-        if (const auto rc = FirstSection(targetTree, targetExit, targetLocks); rc != VN_OK) return rc;
-    }
+    TargetWindow preview{row};
+    if (const auto rc = preview.Refresh(grid, section, change); rc != VN_OK) return rc;
+    const auto& targetTree = preview.tree;
     const auto targetToken = targetTree.nodes.empty() ? 0 : targetTree.nodes.front().resourceClosureToken;
     if (const auto rc = BindRevisions(read, change.rule, targetToken, change.attempt); rc != VN_OK) return rc;
     std::optional<GainWindow> in, out;
-    const auto timed = Schedule(grid, section, targetTree, stem, earliest, targetExit, change, in, out, readyAt != 0);
+    const auto timed = Schedule(grid, section, preview, stem, earliest, change, in, out, readyAt != 0);
     if (timed != VN_OK) return timed;
     if (replacing && replacing->sync == change.sync && change.timingReason == Reason::None) {
         change.received = replacing->received;
@@ -827,7 +875,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
         options.window = {first, change.hardEnd};
         if (const auto* carrier = GetAnchor(c, owner.id)) options.gains = carrier->inherited;
         if (in) options.gains.push_back(*in);
-        options.lockPath = targetLocks;
+        options.lockPath = preview.locks;
         options.locks = &change.locked;
         const auto rc = Mount(read, history, targetTree, options, p, c, change.target);
         if (rc != VN_OK) return rc;

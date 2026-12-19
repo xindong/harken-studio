@@ -152,7 +152,7 @@ struct Layout {
     I64 suspendAt = INT64_MAX;
     U64 now = 0;
     bool seeking = false, workExhausted = false;
-    bool rolling = false;
+    bool rolling = false, boundsOnly = false;
     U64 leaves = 0;
     std::vector<Change> reserved;
     std::size_t upcoming = 0;
