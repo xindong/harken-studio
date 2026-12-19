@@ -22,6 +22,7 @@ struct RuntimeMediaReferenceFixture {
     std::uint64_t delayNs = 0;
     enum class Pair { None, ResidentFirst, ResidentLast, Streams };
     Pair pair = Pair::None;
+    std::uint64_t nextPairDelayNs = 0;
 };
 
 // Content pack whose action plays one Sound backed by its own stereo media.
@@ -99,13 +100,22 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
     }
     using Pair = RuntimeMediaReferenceFixture::Pair;
     const auto pair = runtimeMedia ? runtimeMedia->pair : Pair::None;
-    std::array pairedSteps{step, secondStep};
+    std::array pairedSteps{step, secondStep, secondStep, secondStep};
     if (pair != Pair::None) {
         EXPECT_TRUE(twoSounds);
         if (pair == Pair::ResidentFirst) std::swap(pairedSteps[0], pairedSteps[1]);
         pairedSteps[1].authoredEventIndex = 1;
         programs[0].steps = pairedSteps.data();
         programs[0].expandedStepOccurrenceCount = programs[0].stepCount = 2;
+        if (runtimeMedia->nextPairDelayNs) {
+            pairedSteps[1] = pairedSteps[0];
+            for (unsigned i = 0; i < pairedSteps.size(); ++i) {
+                pairedSteps[i].authoredEventIndex = i;
+                if (i > 1) pairedSteps[i].delay.numerator = runtimeMedia->nextPairDelayNs;
+            }
+            programs[0].directFeatureMask = programs[0].transitiveFeatureMask = 1u;
+            programs[0].expandedStepOccurrenceCount = programs[0].stepCount = 4;
+        }
         programs[0].programSemanticFingerprint = ComputeActionProgramFingerprintV1(programs[0]);
     }
     ContainerWorldInstallViewV1 world{};

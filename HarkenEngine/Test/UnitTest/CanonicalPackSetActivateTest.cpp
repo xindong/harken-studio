@@ -5636,6 +5636,89 @@ TEST(CanonicalPackSetActivate, HostDelayedStreamCancelsOpeningAndSurvivesFailedT
     }
 }
 
+TEST(CanonicalPackSetActivate, OneFiringKeepsIndependentSoundBoundaries) {
+    using namespace packstream;
+    enum class Slow { Neither, First, Last, RelativeFirst };
+    for (const auto slow : {Slow::Neither, Slow::First, Slow::Last, Slow::RelativeFirst}) {
+        SCOPED_TRACE(static_cast<unsigned>(slow));
+        LogicalMedia sources[2];
+        sources[1].id = harkentest::ObjectId(8392);
+        const std::vector<float> samples(2 * kFrames, 0.125f);
+        const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+        for (auto& source : sources) {
+            ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
+                samples.size() * sizeof(float)}, source.bytes));
+            source.payloadStart = harken::LoadLE64(source.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
+        }
+        const bool relative = slow == Slow::RelativeFirst;
+        sources[0].holdPayload = slow == Slow::First || relative;
+        sources[1].holdPayload = slow == Slow::Last;
+        RuntimeMediaReferenceFixture ref{sources[0].id, true, true, sources[0].bytes,
+            harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1)};
+        ref.secondExternalMediaId = sources[1].id;
+        ref.pair = RuntimeMediaReferenceFixture::Pair::Streams;
+        ref.delayNs = relative ? 0 : 120000000;
+        ref.nextPairDelayNs = 220000000;
+        PathSet set("two-starts");
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+            PathSet::ContentId(), 1, true, samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+        auto config = StreamConfig();
+        config.deviceMode = VN_DEVICE_HOST;
+        config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+        config.scheduleLeadBlocks = 4;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        VnMediaSourceResolverV1 resolver{sizeof(resolver), 0, sources,
+            +[](void* context, VnObjectId id, const char* language, VnByteSourceDescV1* out) {
+                auto* media = static_cast<LogicalMedia*>(context);
+                return LogicalMedia::Resolve(&media[id == media[0].id ? 0 : 1], id, language, out);
+            }, +[](void*) {}};
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        VnPostActionDesc post{sizeof(post)};
+        post.actionId = action;
+        VnActionFiringHandle firing{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        std::array<float, 512> output{};
+        std::vector<float> left;
+        for (unsigned i = 0; i < 144; ++i) {
+            if (i == 86) {
+                sources[0].holdPayload = false;
+                sources[1].holdPayload = false;
+            }
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+            ASSERT_EQ(VN_OK, Vn_Update());
+            for (unsigned j = 0; j < 256; ++j) left.push_back(output[2 * j]);
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        }
+        VnActionFiringInfo state{sizeof(state)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &state));
+        EXPECT_EQ(4u, state.directStepTerminalCount);
+        EXPECT_EQ(0u, state.livePlayableCount);
+        for (unsigned i = 0; i < 4; ++i) {
+            VnActionStepResult step{sizeof(step)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, i, &step));
+            const bool failed = i < 2 ? slow == Slow::First : slow == Slow::Last;
+            EXPECT_EQ(failed ? VN_ACTION_STEP_FAILED : VN_ACTION_STEP_SUCCEEDED, step.state)
+                << "step " << i << ", rc " << step.result << ", terminal " << state.terminalReason;
+        }
+        const auto first = 1024 + 120 * 48;
+        const auto second = 1024 + 220 * 48;
+        const auto audible = [](std::size_t f, std::size_t at) { return f >= at && f - at < kFrames; };
+        for (std::size_t f = 0; f < (relative ? 86u * 256u : left.size()); ++f) {
+            const bool a = !relative && slow != Slow::First && audible(f, first);
+            const bool b = slow != Slow::Last && audible(f, second);
+            if (left[f] != 0.25f * (a + b)) {
+                ADD_FAILURE() << "frame " << f << ", expected " << 0.25f * (a + b) << ", got " << left[f];
+                break;
+            }
+        }
+        if (relative) EXPECT_EQ(kFrames, std::count(left.begin() + 86 * 256, left.end(), 0.25f));
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    }
+}
+
 TEST(CanonicalPackSetActivate, ImpossibleColdGroupDoesNotRetainTheOnlyVoice) {
     using namespace packstream;
     LogicalMedia source;
@@ -5845,7 +5928,7 @@ TEST(CanonicalPackSetActivate, ResolverSwapPreservesOldPackAndReleasesFailedResi
 
 enum class SlowRead {
     Open, Prebuffer, TwoOpens, RelativeOpen, RelativePrebuffer,
-    FirstInGroup, LastInGroup, PrebufferInGroup, BusyThenBlockedInGroup,
+    FirstInGroup, LastInGroup, PrebufferInGroup, BusyThenBlockedInGroup, TwoBoundaries,
 };
 
 void CheckIndependentSoundDuringOpen(bool streamed, bool readyFirst, int offsetMs, SlowRead stage = SlowRead::Open) {
@@ -5853,7 +5936,8 @@ void CheckIndependentSoundDuringOpen(bool streamed, bool readyFirst, int offsetM
     SCOPED_TRACE(::testing::Message() << streamed << "/" << readyFirst << "/" << offsetMs << "/" << int(stage));
     const unsigned count = stage == SlowRead::TwoOpens ? 3 : 2;
     const bool relative = stage == SlowRead::RelativeOpen || stage == SlowRead::RelativePrebuffer;
-    const bool grouped = stage == SlowRead::FirstInGroup || stage == SlowRead::LastInGroup ||
+    const bool twoBoundaries = stage == SlowRead::TwoBoundaries;
+    const bool grouped = twoBoundaries || stage == SlowRead::FirstInGroup || stage == SlowRead::LastInGroup ||
         stage == SlowRead::PrebufferInGroup || stage == SlowRead::BusyThenBlockedInGroup;
     const bool prebuffer = stage == SlowRead::Prebuffer || stage == SlowRead::RelativePrebuffer ||
         stage == SlowRead::PrebufferInGroup;
@@ -5890,7 +5974,8 @@ void CheckIndependentSoundDuringOpen(bool streamed, bool readyFirst, int offsetM
         if (grouped && !ready) {
             media[2].id = harkentest::ObjectId(8393);
             media[2].bytes = media[0].bytes;
-            media[2].blockReads.store(slow == 2);
+            media[2].blockReads.store(slow == 2 || twoBoundaries);
+            if (twoBoundaries) ref.nextPairDelayNs = 1025000000ull;
             media[0].busyOnce = stage == SlowRead::BusyThenBlockedInGroup;
             ref.pair = RuntimeMediaReferenceFixture::Pair::Streams;
             ref.secondExternalMediaId = media[2].id;
@@ -5957,7 +6042,7 @@ void CheckIndependentSoundDuringOpen(bool streamed, bool readyFirst, int offsetM
             auto& blocked = media[grouped ? slow : i];
             EXPECT_TRUE(prebuffer ? blocked.payloadEntered.load() : blocked.enteredRead.load());
             if (grouped) {
-                EXPECT_EQ(2u, result.directStepTerminalCount);
+                EXPECT_EQ(twoBoundaries ? 4u : 2u, result.directStepTerminalCount);
                 EXPECT_EQ(0u, result.livePlayableCount);
             }
         }
@@ -5967,7 +6052,7 @@ void CheckIndependentSoundDuringOpen(bool streamed, bool readyFirst, int offsetM
 
 TEST(CanonicalPackSetActivate, SlowMemberOfAGroupDoesNotDelayAnIndependentSound) {
     for (const auto stage : {SlowRead::FirstInGroup, SlowRead::LastInGroup, SlowRead::PrebufferInGroup,
-                             SlowRead::BusyThenBlockedInGroup}) {
+                             SlowRead::BusyThenBlockedInGroup, SlowRead::TwoBoundaries}) {
         for (const bool readyFirst : {false, true}) CheckIndependentSoundDuringOpen(false, readyFirst, 0, stage);
     }
 }
