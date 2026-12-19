@@ -99,6 +99,94 @@ TEST(MusicPack, MatchWithTwoSoundsAndActionWrites) {
     EXPECT_EQ(VN_OK, engine.packComposition.ReleaseLease(action.lease));
 }
 
+TEST(MusicPack, RejectsInactiveSelectionSettingsAndPreservesEffectiveChoices) {
+    Fixture f;
+    f.MakeTwoSounds(f.Stereo(256, .25f, 0), f.Stereo(256, 0, .25f));
+    auto& p = f.music;
+    auto& c = p.containers.front();
+    const auto bad = [&](auto& field, auto value) {
+        const auto saved = field;
+        field = value;
+        const bool rejected = !f.Build();
+        field = saved;
+        return rejected;
+    };
+    ASSERT_TRUE(f.Build());
+    EXPECT_TRUE(bad(c.retrigger, RetriggerPolicyV1::RestartExisting));
+    EXPECT_TRUE(bad(c.evaluationPeriodFrames, 128u));
+    EXPECT_TRUE(bad(c.memoryScope, MemoryScopeV1::Global));
+    EXPECT_TRUE(bad(c.order, m::Order::Random));
+    EXPECT_TRUE(bad(c.normalization, 1u));
+    EXPECT_TRUE(bad(c.envelopeFrames, 32u));
+    EXPECT_TRUE(bad(c.maxLiveRows, 1u));
+    EXPECT_TRUE(bad(p.rows[0].stopPolicy, QueueStopPolicyV1::AbortOwningQueue));
+    EXPECT_TRUE(bad(p.rows[0].frequencyWeight, 7u));
+    p.axes.clear();
+    p.matchCells.clear();
+    for (auto& row : p.rows) row.conditions = {};
+    c = {.mode = m::Mode::Queue, .rows = {0, 2}};
+    c.resumeFromLast = 1;
+    c.memoryScope = MemoryScopeV1::Global;
+    c.initialCursor = 1;
+    ASSERT_TRUE(f.Build());
+    EXPECT_TRUE(bad(c.sequenceEnd, SequenceEndPolicyV1::StopAtEnd));
+    EXPECT_TRUE(bad(c.discipline, RandomDisciplineV1::Rotation));
+    EXPECT_TRUE(bad(c.avoidLastN, 1u));
+    EXPECT_TRUE(bad(p.rows[0].stopPolicy, QueueStopPolicyV1::AbortOwningQueue));
+    c = {.mode = m::Mode::Single, .sequenceEnd = SequenceEndPolicyV1::StopAtEnd,
+         .initialCursor = 1, .rows = {0, 2}};
+    ASSERT_TRUE(f.Build());
+    for (const auto mode : {m::Mode::Single, m::Mode::Queue}) {
+        c = {.mode = mode, .order = m::Order::Random, .rows = {0, 2}};
+        p.rows[0].frequencyWeight = 0;
+        ASSERT_TRUE(f.Build());
+        EXPECT_TRUE(bad(c.initialCursor, 1u));
+        EXPECT_TRUE(bad(c.avoidLastN, 1u));
+        EXPECT_TRUE(bad(p.rows[1].frequencyWeight, 0u));
+        EXPECT_TRUE(bad(p.rows[1].orderWeight, 7u));
+        p.rows[0].frequencyWeight = 1;
+        c.discipline = RandomDisciplineV1::Rotation;
+        c.avoidLastN = 1;
+        p.rows[0].orderWeight = 7;
+        ASSERT_TRUE(f.Build());
+        EXPECT_TRUE(bad(p.rows[0].orderWeight, 0u));
+        EXPECT_TRUE(bad(c.avoidLastN, 2u));
+        p.rows[0].orderWeight = 1;
+    }
+}
+
+TEST(MusicPack, BlendLimitsAccountForDistinctAndImplicitChildren) {
+    Fixture f;
+    f.MakeTwoSounds(f.Stereo(256, .25f, 0), f.Stereo(256, 0, .25f));
+    auto& p = f.music;
+    auto& c = p.containers.front();
+    c.mode = m::Mode::Blend;
+    c.blendPlay = m::BlendPlay::ByRegion;
+    c.maxActiveRows = 1;
+    c.maxLiveRows = 2;
+    c.envelopeFrames = 64;
+    p.matchCells.clear();
+    p.blendCells.resize(2);
+    EXPECT_FALSE(f.Build());
+    p.rows[1].childOrdinal = p.rows[1].occurrenceOrdinal = 0;
+    f.occurrences.resize(1);
+    ASSERT_TRUE(f.Build());
+    c.blendPlay = m::BlendPlay::Simultaneous;
+    EXPECT_FALSE(f.Build());
+    c.maxActiveRows = 2;
+    ASSERT_TRUE(f.Build());
+    c.maxLiveRows = 1;
+    EXPECT_FALSE(f.Build());
+    c.maxActiveRows = c.maxLiveRows = 0;
+    c.envelopeFrames = 1;
+    EXPECT_FALSE(f.Build());
+    c.envelopeFrames = 0;
+    p.blendCells[0].upper = 1;
+    EXPECT_FALSE(f.Build());
+    p.blendCells[0].kind = ContinuousCellKindV1::Interval;
+    EXPECT_TRUE(f.Build());
+}
+
 TEST(MusicPack, DeepLiveBranchesUseActualRows) {
     constexpr unsigned depth = 73;
     Fixture f;

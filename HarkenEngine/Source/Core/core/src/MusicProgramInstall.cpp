@@ -265,6 +265,10 @@ VnResult Measure(Entry& entry, Entries entries, const Published& published,
     detail::PackDecodeCharge charge(published.staging.Budget());
     std::vector<std::uint8_t> mapped;
     if (blend) {
+        // A stem with a stored ByRegion setting runs every child in phase.
+        // Its role may only be known after composing several owners.
+        if (blend->maxActiveRows && blend->maxActiveRows < children.size() &&
+            StartsAllBlendChildren(*blend, resolved.role)) return VN_BAD_PACK;
         detail::DecodeResize(mapped, children.size(), charge);
         for (const auto& row : program.Rows(*blend)) {
             const auto* child = FindChild(program, node, row.childOrdinal);

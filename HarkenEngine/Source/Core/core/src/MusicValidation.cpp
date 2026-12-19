@@ -120,18 +120,36 @@ bool CheckRules(const MusicProgramView& view, const Node& node, const Container&
         }, budget);
 }
 
-bool CheckContainer(const Container& c, const MusicProgramView& view, const Node& node,
-                    const detail::PackDecodeBudget& budget) {
+bool CheckSettings(const Container& c) noexcept {
     if (c.mode > Mode::Blend || c.order > Order::Random || c.response > Response::Live ||
         c.blendPlay > BlendPlay::ByRegion || c.discipline > RandomDisciplineV1::Rotation ||
         c.memoryScope > MemoryScopeV1::Global || c.sequenceEnd > SequenceEndPolicyV1::StopAtEnd ||
-        c.retrigger > RetriggerPolicyV1::RestartExisting || c.reset != ResetPolicyV1::ExplicitTypedResetOnly ||
-        c.resumeFromLast > 1 || c.normalization > 1 || !Valid(c.queueLoop) ||
-        (c.mode != Mode::Queue && (c.queueLoop.total != 1 || c.resumeFromLast)) ||
-        ((c.mode == Mode::Single || c.mode == Mode::Queue) &&
-            (c.axes.count || c.response != Response::Fixed || c.avoidLastN > c.rows.count ||
-             (c.initialCursor && c.initialCursor >= c.rows.count))) ||
-        (c.mode != Mode::Blend && c.blendPlay != BlendPlay::Simultaneous)) return false;
+        c.retrigger != RetriggerPolicyV1::CreateNewInstance || c.reset != ResetPolicyV1::ExplicitTypedResetOnly ||
+        c.resumeFromLast > 1 || !Valid(c.queueLoop) ||
+        (c.mode != Mode::Queue && (c.queueLoop.total != 1 || c.resumeFromLast))) return false;
+    // V22 reacts to timestamped writes. The V21 polling period has no equivalent here.
+    if (c.evaluationPeriodFrames) return false;
+    if (c.mode == Mode::Blend) {
+        if (c.normalization > 1 || c.envelopeFrames == 1 ||
+            (c.response == Response::Fixed && c.envelopeFrames) ||
+            (!c.maxActiveRows && c.maxLiveRows) || c.maxLiveRows < c.maxActiveRows) return false;
+    } else if (c.blendPlay != BlendPlay::Simultaneous || c.normalization || c.envelopeFrames ||
+               c.maxActiveRows || c.maxLiveRows) return false;
+    if (c.mode == Mode::Match || c.mode == Mode::Blend)
+        return c.order == Order::Sequence && c.memoryScope == MemoryScopeV1::Emitter &&
+            c.discipline == RandomDisciplineV1::Draw && !c.initialCursor && !c.avoidLastN &&
+            c.sequenceEnd == SequenceEndPolicyV1::Wrap;
+    if (c.axes.count || c.response != Response::Fixed) return false;
+    if (c.order == Order::Random)
+        return !c.initialCursor && c.sequenceEnd == SequenceEndPolicyV1::Wrap;
+    return c.discipline == RandomDisciplineV1::Draw && !c.avoidLastN &&
+        (!c.initialCursor || c.initialCursor < c.rows.count) &&
+        (c.mode == Mode::Single || c.sequenceEnd == SequenceEndPolicyV1::Wrap);
+}
+
+bool CheckContainer(const Container& c, const MusicProgramView& view, const Node& node,
+                    const detail::PackDecodeBudget& budget) {
+    if (!CheckSettings(c)) return false;
     const auto axes = view.axes.subspan(c.axes.first, c.axes.count);
     for (U32 i = 0; i < axes.size(); ++i) {
         if (axes[i].variable == Id{} || axes[i].stableAxisOrdinal == absent ||
@@ -140,16 +158,41 @@ bool CheckContainer(const Container& c, const MusicProgramView& view, const Node
     if (!Unique(axes, [](const Axis& axis) { return axis.stableAxisOrdinal; }, budget) ||
         !Unique(axes, [](const Axis& axis) { return axis.variable; }, budget)) return false;
     const auto rows = view.Rows(c);
+    const bool draw = c.order == Order::Random && c.discipline == RandomDisciplineV1::Draw;
+    const bool rotation = c.order == Order::Random && c.discipline == RandomDisciplineV1::Rotation;
+    // Inactive weights may be zero-filled or left at the native unit default.
+    // An authored bias must belong to the selected random discipline.
+    U32 eligible = 0;
+    // A zero pair delegates sizing to the installed tree. Explicit declarations
+    // count unique children, including the ones started silently in Simultaneous.
+    detail::PackDecodeCharge charge(budget);
+    std::vector<std::uint8_t> mapped;
+    if (c.maxActiveRows && c.maxActiveRows < node.children.count) {
+        if (c.blendPlay == BlendPlay::Simultaneous) return false;
+        detail::DecodeResize(mapped, node.children.count, charge);
+    }
+    U32 distinct = 0;
     for (U32 i = 0; i < rows.size(); ++i) {
         const auto& row = rows[i];
+        const auto* child = FindChild(view, node, row.childOrdinal);
         if (row.stableRowOrdinal == absent || (i && rows[i - 1].authoredOrder >= row.authoredOrder) ||
-            row.stopPolicy > QueueStopPolicyV1::AbortOwningQueue || !Valid(row.repeat) ||
+            row.stopPolicy != QueueStopPolicyV1::AdvanceQueue || !Valid(row.repeat) ||
+            (!draw && row.frequencyWeight > 1) || (!rotation && row.orderWeight > 1) ||
+            (rotation && !row.orderWeight) ||
             (c.mode != Mode::Queue && row.repeat.total != 1) ||
             (row.childOrdinal == absent && c.mode != Mode::Match) ||
             (row.childOrdinal == absent) != (row.occurrenceOrdinal == absent) ||
-            (row.childOrdinal != absent && !FindChild(view, node, row.childOrdinal)) ||
+            (row.childOrdinal != absent && !child) ||
             row.conditions.count != c.axes.count) return false;
+        if (rotation || (draw && row.frequencyWeight)) ++eligible;
+        if (!mapped.empty()) {
+            auto& seen = mapped[child - view.Children(node).data()];
+            if (!seen && ++distinct > c.maxActiveRows) return false;
+            seen = 1;
+        }
     }
+    if (c.order == Order::Random && (c.avoidLastN || !rows.empty()) && c.avoidLastN >= eligible)
+        return false;
     return Unique(rows, [](const auto& row) { return row.stableRowOrdinal; }, budget);
 }
 
@@ -194,6 +237,9 @@ bool ValidateRows(const ContainerWorldInstallViewV1& world, const MusicProgramVi
     for (const auto& b : v.blendCells)
         if (b.kind > ContinuousCellKindV1::Interval || !std::isfinite(b.lower) ||
             !std::isfinite(b.upper) || b.lower > b.upper ||
+            (b.kind == ContinuousCellKindV1::Unconstrained &&
+             (b.lower != 0 || b.upper != 0 || b.lowerInclusive || b.upperInclusive ||
+              b.leftCurve != absent || b.rightCurve != absent)) ||
             b.lowerInclusive > 1 || b.upperInclusive > 1 ||
             (b.leftCurve != absent && !curves.Mark(b.leftCurve, true)) ||
             (b.rightCurve != absent && !curves.Mark(b.rightCurve, true))) return false;
