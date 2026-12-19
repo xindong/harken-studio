@@ -7,7 +7,9 @@
 #include "harken/core/detail/CurrentWorldValidation.h"
 #include "harken/media/RuntimeMedia.h"
 
+#include <algorithm>
 #include <bit>
+#include <tuple>
 
 namespace harkentest::musicpack {
 using namespace harken;
@@ -57,6 +59,7 @@ struct Fixture {
     VnObjectId variableId = ObjectId(9900), rootId = ObjectId(9901), soundId = ObjectId(9903);
     VnObjectId trackId = ObjectId(9902), clipId = ObjectId(9904);
     std::uint64_t initId = PackId("Init"), contentId = PackId("action_" + ObjectIdString(actionId));
+    VnObjectId secondSoundId = ObjectId(9905);
     std::uint64_t revision = 1;
     std::vector<std::uint8_t> init, content;
     std::vector<float> samples;
@@ -65,6 +68,16 @@ struct Fixture {
     std::vector<PlayablePropertyProgramViewV1> properties;
     std::vector<PlayableOccurrencePropertyViewV1> occurrences;
     m::MusicProgramStorage music;
+    std::vector<VariableDefinitionV1> variables; // Additional Init variables.
+    std::vector<ActionStepProgramViewV1> steps;
+    struct Media {
+        VnObjectId id{};
+        std::vector<float> planar;
+        bool stream = false;
+    };
+    std::vector<Media> additionalMedia;
+    std::vector<SignalRelationV1> relations;
+    std::vector<SignalReceiverV1> receivers;
 
     PlayableRefV1 AddProperty(PlayableKindV1 kind, VnObjectId id, std::uint64_t contentRevision = 1) {
         auto& p = properties.emplace_back();
@@ -94,32 +107,77 @@ struct Fixture {
         o.payload.values[16].bits = std::bit_cast<std::uint32_t>(1.0f);
         o.occurrenceSemanticFingerprint = ComputePlayableOccurrenceFingerprintV1(o);
     }
-    PlayableRefV1 AddSound(std::vector<float> planar, bool stream) {
-        samples = std::move(planar);
-        streamed = stream;
-        const auto frames = samples.size() / 2;
-        const float* planes[] = {samples.data(), samples.data() + frames};
-        std::uint64_t mediaRevision = 0;
-        EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(48000, 2, frames, planes, 1, &mediaRevision));
-        return AddProperty(PlayableKindV1::Sound, soundId, mediaRevision);
+    static std::uint64_t MediaRevision(const std::vector<float>& planar) {
+        const auto frames = planar.size() / 2;
+        const float* planes[] = {planar.data(), planar.data() + frames};
+        std::uint64_t hash = 0;
+        EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(48000, 2, frames, planes, 1, &hash));
+        return hash;
     }
-    void MakeMatch(std::vector<float> planar, bool stream = false) {
+    PlayableRefV1 AddSound(VnObjectId id, std::vector<float> planar, bool stream = false) {
+        const auto ref = AddProperty(PlayableKindV1::Sound, id, MediaRevision(planar));
+        if (id == soundId) {
+            samples = std::move(planar);
+            streamed = stream;
+        } else additionalMedia.push_back({id, std::move(planar), stream});
+        return ref;
+    }
+    PlayableRefV1 AddSound(std::vector<float> planar, bool stream = false) {
+        return AddSound(soundId, std::move(planar), stream);
+    }
+    static std::vector<float> Stereo(std::size_t frames, float left, float right) {
+        std::vector<float> result(frames * 2, left);
+        std::fill_n(result.begin() + frames, frames, right);
+        return result;
+    }
+    static ActionStepProgramViewV1 Play(const PlayableRefV1& ref, std::uint64_t delayNs = 0) {
+        ActionStepProgramViewV1 step{};
+        step.target = {static_cast<ActionTargetKindV1>(ref.kind), 0, ref.stableId, ref.expectedProgramSemanticFingerprint};
+        packfoundation::SetAbsoluteTime(&step.delay);
+        packfoundation::SetAbsoluteTime(&step.fade);
+        packfoundation::SetAbsoluteTime(&step.cooldown);
+        step.delay.numerator = delayNs;
+        return step;
+    }
+    static ActionStepProgramViewV1 Set(VnVariableId id, float value, std::uint64_t delayNs = 0) {
+        auto step = Play({}, delayNs);
+        step.opcode = ActionOpcodeV1::SetVariable;
+        step.target = {ActionTargetKindV1::Variable, 0, id, 0};
+        step.valueBits = std::bit_cast<std::uint32_t>(value);
+        return step;
+    }
+    void MakeTwoSounds(std::vector<float> a, std::vector<float> b, bool stream = false) {
+        MakeMatch(std::move(a), stream);
+        const auto second = AddSound(secondSoundId, std::move(b), stream);
+        AddOccurrence(music.nodes.front().self, second, 1);
+        music.children.push_back({1, second});
+        music.nodes.front().children.count = 2;
+        music.rows[1].childOrdinal = music.rows[1].occurrenceOrdinal = 1;
+    }
+    void MakeMatch(std::vector<float> planar, bool stream = false, m::U32 depth = 1) {
         const auto sound = AddSound(std::move(planar), stream);
-        const auto root = AddProperty(PlayableKindV1::Container, rootId);
-        AddOccurrence(root, sound);
-        music.nodes.push_back({root, {}, 0, {0, 1}, 0});
-        music.children.push_back({0, sound});
-        auto& c = music.containers.emplace_back();
-        c.mode = m::Mode::Match;
-        c.response = m::Response::Live;
-        c.rows = {0, 2};
-        c.axes = {0, 1};
-        music.axes.push_back({0, 0, variableId});
-        music.rows.push_back({0, 0, 0, 0});
-        music.rows.push_back({1, 1});
-        music.rows[0].conditions = {0, 1};
-        music.rows[1].conditions = {1, 1};
-        music.matchCells = {{DiscreteCellKindV1::Exact, 0}, {DiscreteCellKindV1::Exact, 1}};
+        for (m::U32 i = 0; i < depth; ++i) {
+            const auto self = AddProperty(PlayableKindV1::Container, i ? ObjectId(10000 + i) : rootId);
+            const auto parent = i ? music.nodes.back().self.stableId : VnObjectId{};
+            music.nodes.push_back({self, parent, 0, {i, 1}, i});
+        }
+        for (m::U32 i = 0; i < depth; ++i) {
+            const auto child = i + 1 == depth ? sound : music.nodes[i + 1].self;
+            AddOccurrence(music.nodes[i].self, child);
+            music.children.push_back({0, child});
+            auto& c = music.containers.emplace_back();
+            c.mode = m::Mode::Match;
+            c.response = m::Response::Live;
+            c.rows = {2 * i, 2};
+            c.axes = {i, 1};
+            music.axes.push_back({0, 0, variableId});
+            music.rows.push_back({0, 0, 0, 0});
+            music.rows.push_back({1, 1});
+            music.rows[2 * i].conditions = {2 * i, 1};
+            music.rows[2 * i + 1].conditions = {2 * i + 1, 1};
+            music.matchCells.push_back({DiscreteCellKindV1::Exact, 0});
+            music.matchCells.push_back({DiscreteCellKindV1::Exact, 1});
+        }
     }
     void MakeSegment(std::vector<float> planar, bool stream = false) {
         const auto sound = AddSound(std::move(planar), stream);
@@ -139,52 +197,155 @@ struct Fixture {
         ContainerWorldInstallViewV1 world{};
         world.identity.projectId = project;
         world.sourceBodyVintage = kCurrentWorldBodyVintageV21;
-        world.variables = &variable;
-        world.variableCount = 1;
+        auto definitions = variables;
+        definitions.push_back(variable);
+        std::sort(definitions.begin(), definitions.end(), [](const auto& a, const auto& b) {
+            return a.variableId < b.variableId;
+        });
+        world.variables = definitions.data();
+        world.variableCount = static_cast<m::U32>(definitions.size());
         if (!AddPartition(builder, world, initId, 1)) return false;
-        std::uint64_t execution = 0;
-        if (!ComputeVariableExecutionFingerprintV1(variable.variableId, static_cast<std::uint8_t>(variable.kind),
-                1, 3, variable.rangeMin, variable.rangeMax, variable.defaultValue, nullptr, 0, &execution)) return false;
-        std::vector<std::uint8_t> policy(kPackBytes<HkPackVariablePolicyHeader> +
-            kPackBytes<HkPackVariablePolicyRow> + kPackBytes<HkPackVariableAnchorCount> +
-            kPackBytes<HkPackVariableLabelHeader>, 0);
-        SerializePackRow<HkPackVariablePolicyHeader>(PackVariablePolicyHeader{1}, policy.data());
+        std::vector<std::uint8_t> policy(kPackBytes<HkPackVariablePolicyHeader> + definitions.size() *
+            (kPackBytes<HkPackVariablePolicyRow> + kPackBytes<HkPackVariableAnchorCount> +
+             kPackBytes<HkPackVariableLabelHeader>), 0);
+        SerializePackRow<HkPackVariablePolicyHeader>(PackVariablePolicyHeader{world.variableCount}, policy.data());
         auto* p = policy.data() + kPackBytes<HkPackVariablePolicyHeader>;
-        SerializePackRow<HkPackVariablePolicyRow>(PackVariablePolicyRow{variable.variableId, 3, execution}, p);
-        p += kPackBytes<HkPackVariablePolicyRow>;
-        SerializePackRow<HkPackVariableAnchorCount>(PackVariableAnchorHeader{0}, p);
-        p += kPackBytes<HkPackVariableAnchorCount>;
-        SerializePackRow<HkPackVariableLabelHeader>(PackVariableLabelHeader{
-            ComputeVariableLabelMappingFingerprintV1(variable.variableId, {}), 0}, p);
+        for (const auto& def : definitions) {
+            std::uint64_t execution = 0;
+            if (!ComputeVariableExecutionFingerprintV1(def.variableId, static_cast<std::uint8_t>(def.kind),
+                    1, 3, def.rangeMin, def.rangeMax, def.defaultValue, nullptr, 0, &execution)) return false;
+            SerializePackRow<HkPackVariablePolicyRow>(PackVariablePolicyRow{def.variableId, 3, execution}, p);
+            p += kPackBytes<HkPackVariablePolicyRow>;
+        }
+        for (std::size_t i = 0; i < definitions.size(); ++i) {
+            SerializePackRow<HkPackVariableAnchorCount>(PackVariableAnchorHeader{0}, p);
+            p += kPackBytes<HkPackVariableAnchorCount>;
+        }
+        for (const auto& def : definitions) {
+            SerializePackRow<HkPackVariableLabelHeader>(PackVariableLabelHeader{
+                ComputeVariableLabelMappingFingerprintV1(def.variableId, {}), 0}, p);
+            p += kPackBytes<HkPackVariableLabelHeader>;
+        }
         builder.AddEntry(HK_PACK_ENTRY_KIND_VARIABLE_POLICY_OVERLAY, 0, std::move(policy));
         builder.AddEntry(HK_PACK_ENTRY_KIND_BUS_DEFINITION_SNAPSHOT, 1, DefaultRuntimeBusFixture().snapshot);
         init = builder.Build();
         return true;
     }
-    bool Build() {
-        using namespace packfoundation;
-        if (!BuildInit() || music.nodes.empty()) return false;
-        auto view = music.View();
-        // Fixture nodes are in parent-before-child order.
-        for (auto it = music.nodes.rbegin(); it != music.nodes.rend(); ++it) {
-            for (auto& child : std::span(music.children).subspan(it->children.first, it->children.count)) {
-                if (const auto* target = FindNode(view, child.target.stableId))
-                    child.expectedMusicFingerprint = target->programFingerprint;
-            }
-            it->programFingerprint = ComputeMusicProgramFingerprint(view, *it);
+    static bool AttachMedia(packfoundation::ImageBuilder& builder, VnObjectId id,
+                            const std::vector<float>& data, bool stream, bool explicitRefs) {
+        if (data.empty() || data.size() % 2) return false;
+        if (!explicitRefs) {
+            builder.AddMedia(id, data, {}, 2);
+            return true;
         }
-        const auto& root = music.nodes.front().self;
-        ActionStepProgramViewV1 step{};
-        step.target.kind = static_cast<ActionTargetKindV1>(root.kind);
-        step.target.stableId = root.stableId;
-        step.target.expectedProgramSemanticFingerprint = root.expectedProgramSemanticFingerprint;
-        SetAbsoluteTime(&step.delay);
-        SetAbsoluteTime(&step.fade);
-        SetAbsoluteTime(&step.cooldown);
+        std::vector<std::uint8_t> bytes;
+        const RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, data.size() / 2};
+        if (BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(data.data()),
+                data.size() * sizeof(float)}, bytes) != VN_OK) return false;
+        std::vector<std::uint8_t> ref(sizeof(HkPackSoundMediaReference));
+        StoreObjectId(ref.data(), id);
+        StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, location), HK_PACK_MEDIA_LOCATION_EMBEDDED);
+        StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, loadMode),
+                  stream ? HK_PACK_MEDIA_LOAD_STREAM : HK_PACK_MEDIA_LOAD_RESIDENT);
+        builder.AddEntry(HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE, id, std::move(ref));
+        builder.AddEmbeddedRuntimeMedia(id, bytes,
+            LoadLE64(bytes.data() + offsetof(HkRuntimeMediaHeader, metadataHash)));
+        return true;
+    }
+    bool RefreshReferences() {
+        std::sort(properties.begin(), properties.end(), [](const auto& a, const auto& b) {
+            return std::pair(a.contentPropertyKind, a.stableId) < std::pair(b.contentPropertyKind, b.stableId);
+        });
+        std::sort(occurrences.begin(), occurrences.end(), [](const auto& a, const auto& b) {
+            return std::tuple(a.parentKind, a.parentStableId, a.stableOccurrenceOrdinal) <
+                   std::tuple(b.parentKind, b.parentStableId, b.stableOccurrenceOrdinal);
+        });
+        for (auto& p : properties) {
+            if (p.contentPropertyKind == Property::Sound) {
+                if (p.stableId == soundId && !samples.empty()) p.contentRevision = MediaRevision(samples);
+                for (const auto& media : additionalMedia)
+                    if (media.id == p.stableId) p.contentRevision = MediaRevision(media.planar);
+            }
+            p.programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(p);
+        }
+        const auto refresh = [&](PlayableRefV1& ref) {
+            const auto key = std::pair(static_cast<Property>(1 + static_cast<m::U32>(ref.kind)), ref.stableId);
+            const auto p = std::lower_bound(properties.begin(), properties.end(), key, [](const auto& row, auto k) {
+                return std::pair(row.contentPropertyKind, row.stableId) < k;
+            });
+            if (p != properties.end() && p->stableId == ref.stableId)
+                ref = {ref.kind, 0, ref.stableId, p->programSemanticFingerprint, p->contentRevision,
+                       p->routeStableId, p->compatibilityFingerprint};
+        };
+        for (auto& step : steps) {
+            if (step.target.kind > ActionTargetKindV1::Segment) continue;
+            PlayableRefV1 ref{static_cast<PlayableKindV1>(step.target.kind), 0, step.target.stableId,
+                              step.target.expectedProgramSemanticFingerprint};
+            refresh(ref);
+            step.target.expectedProgramSemanticFingerprint = ref.expectedProgramSemanticFingerprint;
+        }
+        for (auto& row : occurrences) {
+            PlayableRefV1 parent{static_cast<PlayableKindV1>(static_cast<m::U32>(row.parentKind) - 1),
+                                 0, row.parentStableId};
+            refresh(parent);
+            row.parentProgramSemanticFingerprint = parent.expectedProgramSemanticFingerprint;
+            refresh(row.childPlayable);
+            row.occurrenceSemanticFingerprint = ComputePlayableOccurrenceFingerprintV1(row);
+        }
+        for (auto& child : music.children) refresh(child.target);
+        for (auto& node : music.nodes) {
+            refresh(node.self);
+            node.programFingerprint = 0;
+        }
+        const auto view = music.View();
+        std::size_t remaining = music.nodes.size();
+        while (remaining) {
+            const auto previous = remaining;
+            for (auto it = music.nodes.rbegin(); it != music.nodes.rend(); ++it) {
+                if (it->programFingerprint) continue;
+                if (!it->children.Fits(music.children.size())) return false;
+                bool ready = true;
+                for (auto& child : std::span(music.children).subspan(it->children.first, it->children.count)) {
+                    if (const auto* target = FindNode(view, child.target.stableId)) {
+                        child.expectedMusicFingerprint = target->programFingerprint;
+                        ready &= target->programFingerprint != 0;
+                    }
+                }
+                if (!ready) continue;
+                it->programFingerprint = ComputeMusicProgramFingerprint(view, *it);
+                if (!it->programFingerprint) return false;
+                --remaining;
+            }
+            if (previous == remaining) return false;
+        }
+        return true;
+    }
+    bool Build(bool refresh = true) {
+        using namespace packfoundation;
+        if (!BuildInit() || (refresh && !RefreshReferences())) return false;
+        const auto view = music.View();
+        auto events = steps;
+        if (events.empty()) {
+            const auto* root = FindNode(view, rootId);
+            if (!root) return false;
+            events.push_back(Play(root->self));
+        }
         ActionProgramViewV1 program{};
         program.actionStableId = actionId;
-        program.steps = &step;
-        program.stepCount = program.expandedStepOccurrenceCount = program.expandedFiringCount = 1;
+        program.steps = events.data();
+        program.stepCount = program.expandedStepOccurrenceCount = static_cast<m::U32>(events.size());
+        program.expandedFiringCount = 1;
+        for (m::U32 i = 0; i < events.size(); ++i) {
+            auto& step = events[i];
+            step.authoredEventIndex = i;
+            if (step.delay.numerator) program.directFeatureMask |= 1u;
+            if (step.quantizeTiming != ActionQuantizeTimingV1::Immediate ||
+                step.quantizeReference.stableId != VnObjectId{}) program.directFeatureMask |= 2u;
+            if (step.cooldown.numerator) program.directFeatureMask |= 4u;
+            if (step.cooldownScope != ActionCooldownScopeV1::Global ||
+                step.ifSilent != ActionIfSilentV1::Immediate) program.directFeatureMask |= 8u;
+        }
+        program.transitiveFeatureMask = program.directFeatureMask;
         program.programSemanticFingerprint = ComputeActionProgramFingerprintV1(program);
         ContainerWorldInstallViewV1 world{};
         world.identity.projectId = project;
@@ -194,27 +355,21 @@ struct Fixture {
         world.playablePropertyCount = static_cast<m::U32>(properties.size());
         world.playableOccurrences = occurrences.empty() ? nullptr : occurrences.data();
         world.playableOccurrenceCount = static_cast<m::U32>(occurrences.size());
+        world.signalRelations = relations.empty() ? nullptr : relations.data();
+        world.signalRelationCount = static_cast<m::U32>(relations.size());
+        world.signalReceivers = receivers.empty() ? nullptr : receivers.data();
+        world.signalReceiverCount = static_cast<m::U32>(receivers.size());
         world.actions = &program;
         world.actionCount = 1;
         ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
         if (!AddPartition(builder, world, contentId, revision)) return false;
         builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
             DependencyPayload(initId, 1, DefaultRuntimeBusFixture().triple), HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
-        if (!streamed) {
-            builder.AddMedia(soundId, samples, {}, 2);
-        } else {
-            std::vector<std::uint8_t> bytes;
-            const RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, samples.size() / 2};
-            if (BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
-                    samples.size() * sizeof(float)}, bytes) != VN_OK) return false;
-            std::vector<std::uint8_t> ref(sizeof(HkPackSoundMediaReference));
-            StoreObjectId(ref.data(), soundId);
-            StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, location), HK_PACK_MEDIA_LOCATION_EMBEDDED);
-            StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, loadMode), HK_PACK_MEDIA_LOAD_STREAM);
-            builder.AddEntry(HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE, soundId, std::move(ref));
-            builder.AddEmbeddedRuntimeMedia(soundId, bytes,
-                LoadLE64(bytes.data() + offsetof(HkRuntimeMediaHeader, metadataHash)));
-        }
+        const bool explicitRefs = streamed || std::any_of(additionalMedia.begin(), additionalMedia.end(),
+            [](const Media& media) { return media.stream; });
+        if (!samples.empty() && !AttachMedia(builder, soundId, samples, streamed, explicitRefs)) return false;
+        for (const auto& media : additionalMedia)
+            if (!AttachMedia(builder, media.id, media.planar, media.stream, explicitRefs)) return false;
         content = builder.Build();
         return true;
     }

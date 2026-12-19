@@ -70,4 +70,115 @@ TEST(MusicPack, MixedInitAndMusicContent) {
         EXPECT_FALSE(packs.PlaybackViewAtLease(action.lease, &world));
     }
 }
+
+TEST(MusicPack, MatchWithTwoSoundsAndActionWrites) {
+    Fixture f;
+    f.MakeTwoSounds(f.Stereo(2048, .25f, 0), f.Stereo(4096, 0, .5f));
+    const auto other = harkentest::ObjectId(9990);
+    f.variables.push_back(harkentest::MakeVariableDefinition(other, VariableKindV1::Step, 0, 2, 1));
+    const auto root = f.music.nodes.front().self;
+    f.steps = {f.Play(root), f.Set(f.variableId, 1), f.Play(root), f.Set(other, 2)};
+    ASSERT_TRUE(f.Build());
+    auto config = harkentest::MakeNullConfig();
+    config.maxTriggerDepth = 2;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(f, report));
+    auto& engine = *session.Engine();
+    EXPECT_EQ(2u, engine.variables.DefinitionCount());
+    const auto action = engine.packComposition.Lookup(f.actionId);
+    ASSERT_EQ(VN_OK, action.result);
+    ASSERT_EQ(4u, action.action->stepCount);
+    EXPECT_EQ(ActionOpcodeV1::SetVariable, action.action->steps[1].opcode);
+    EXPECT_EQ(ActionOpcodeV1::Play, action.action->steps[2].opcode);
+    EXPECT_EQ(f.rootId, action.action->steps[2].target.stableId);
+    EXPECT_TRUE(engine.registry.Lookup(f.soundId).Valid());
+    EXPECT_TRUE(engine.registry.Lookup(f.secondSoundId).Valid());
+    EXPECT_EQ(VN_OK, engine.packComposition.ReleaseLease(action.lease));
+}
+
+TEST(MusicPack, DeepLiveBranchesUseActualRows) {
+    constexpr unsigned depth = 73;
+    Fixture f;
+    f.MakeMatch(std::vector<float>(2048, .25f), false, depth);
+    auto& occurrence = f.occurrences.back();
+    occurrence.payload.presentMask = 1u | (1u << 3);
+    occurrence.payload.values[0].bits = std::bit_cast<std::uint32_t>(-3.f);
+    occurrence.payload.values[3].bits = 4;
+    occurrence.occurrenceSemanticFingerprint = ComputePlayableOccurrenceFingerprintV1(occurrence);
+    ASSERT_TRUE(f.Build());
+    auto config = harkentest::MakeNullConfig();
+    config.maxTriggerDepth = 2;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(f, report));
+    auto& packs = session.Engine()->packComposition;
+    const auto action = packs.Lookup(f.actionId);
+    ASSERT_EQ(VN_OK, action.result);
+    PackPlaybackView world;
+    ASSERT_TRUE(packs.PlaybackViewAtLease(action.lease, &world));
+    const auto root = f.music.nodes[0].self;
+    m::ResolvedNode node;
+    ASSERT_EQ(VN_OK, ResolveMusicNode(world, root, &node));
+    const auto& cost = node.demand;
+    EXPECT_EQ(depth, cost.maxContainerDepth);
+    EXPECT_EQ(depth, cost.maxSelectionSteps);
+    EXPECT_EQ(depth + 1, cost.maxSignalRows);
+    EXPECT_EQ(2 * depth + 1, cost.maxFullRows);
+    EXPECT_EQ(1u, cost.simultaneousVoices);
+    EXPECT_EQ(cost.maxFullRows, cost.simultaneousRows);
+    EXPECT_EQ(VN_CAPABILITY_UNAVAILABLE, ValidateMusicExecution(cost, m::kBase));
+    EXPECT_EQ(VN_OK, ValidateMusicExecution(cost, m::kBase | m::kLive | m::kTransition));
+    std::vector<m::MusicPathStep> path;
+    for (const auto& row : f.music.nodes)
+        path.push_back({row.self.kind, row.self.stableId, 0, 0});
+    ResolvedPlayablePropertyCutStorageV1 cut;
+    ASSERT_TRUE(cut.Reset({}));
+    EXPECT_EQ(ResolvedPlayablePropertyCutStatusV1::Capacity, cut.ResolveMusic(world, root, path));
+    ASSERT_TRUE(cut.Reset({.maxPathRows = 2 * depth + 1}));
+    ASSERT_EQ(ResolvedPlayablePropertyCutStatusV1::Ok, cut.ResolveMusic(world, root, path));
+    EXPECT_EQ(cost.maxFullRows, cut.View().pathCount);
+    EXPECT_EQ(f.soundId, cut.View().leaf.stableId);
+    EXPECT_FLOAT_EQ(-3.f, cut.View().volumeDb);
+    EXPECT_EQ(4u, cut.View().loopCount);
+    path.back().occurrenceOrdinal = 9;
+    EXPECT_EQ(ResolvedPlayablePropertyCutStatusV1::PathMismatch, cut.ResolveMusic(world, root, path));
+    EXPECT_EQ(cost.maxFullRows, cut.View().pathCount);
+    EXPECT_EQ(VN_OK, packs.ReleaseLease(action.lease));
+}
+
+TEST(MusicPack, OverlapPeakCountsOnlySimultaneousClips) {
+    for (bool overlap : {false, true}) {
+        Fixture f;
+        f.MakeSegment(std::vector<float>(4096, .25f));
+        f.music.clips.front().duration = 480;
+        auto clip = f.music.clips.front();
+        clip.clipId = harkentest::ObjectId(9978);
+        ++clip.guidLow;
+        clip.placementOrdinal = clip.occurrenceOrdinal = 1;
+        clip.start = overlap ? 479 : 480;
+        f.music.clips.push_back(clip);
+        f.music.tracks.front().clips.count = 2;
+        f.AddOccurrence(f.music.nodes.back().self, f.music.children.back().target, 1);
+        ASSERT_TRUE(f.Build());
+        auto config = harkentest::MakeNullConfig();
+        config.maxTriggerDepth = 2;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(f, report));
+        auto& packs = session.Engine()->packComposition;
+        const auto action = packs.Lookup(f.actionId);
+        ASSERT_EQ(VN_OK, action.result);
+        PackPlaybackView world;
+        ASSERT_TRUE(packs.PlaybackViewAtLease(action.lease, &world));
+        m::ResolvedNode root;
+        ASSERT_EQ(VN_OK, ResolveMusicNode(world, f.music.nodes.front().self, &root));
+        EXPECT_EQ(overlap ? 2u : 1u, root.demand.simultaneousVoices);
+        EXPECT_EQ(overlap ? 8u : 4u, root.demand.simultaneousRows);
+        EXPECT_EQ(VN_OK, packs.ReleaseLease(action.lease));
+    }
+}
 } // namespace
