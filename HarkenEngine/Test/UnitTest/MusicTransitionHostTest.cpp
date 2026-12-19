@@ -1074,8 +1074,8 @@ TEST(MusicTransitionHost, RepeatedFractionalQuarterKeepsTheOriginalSampleClock) 
 
 TEST(MusicTransitionHost, ActionQuantizationFollowsCurrentSegmentEntryAndTransport) {
     using Timing = ActionQuantizeTimingV1;
-    enum Case { Beat, Pickup, Resumed, Seek, Marker, Frozen, Freezing, Restarting };
-    for (const auto mode : {Beat, Pickup, Resumed, Seek, Marker, Frozen, Freezing, Restarting}) {
+    enum Case { Beat, Pickup, Resumed, Seek, Marker, Frozen, Freezing, Restarting, ArmedSeek, ArmedGrid };
+    for (const auto mode : {Beat, Pickup, Resumed, Seek, Marker, Frozen, Freezing, Restarting, ArmedSeek, ArmedGrid}) {
         SCOPED_TRACE(mode);
         Host host;
         auto& f = host.pack;
@@ -1083,12 +1083,18 @@ TEST(MusicTransitionHost, ActionQuantizationFollowsCurrentSegmentEntryAndTranspo
         const auto segment = score.Part(.25f, 0, 4, mode == Pickup);
         const auto hit = score.Sound(.125, 0, .25f);
         f.rootId = segment.stableId;
-        f.steps = {f.Play(segment), f.Play(hit)};
+        const bool armed = mode == ArmedSeek || mode == ArmedGrid;
+        if (armed) {
+            const auto lead = score.Part(.125f, 0, 4);
+            f.steps = {f.Play(lead), f.Play(segment, 1'000'000'000), f.Play(hit)};
+        } else {
+            f.steps = {f.Play(segment), f.Play(hit)};
+        }
         ASSERT_TRUE(f.RefreshReferences());
         auto step = f.steps.back();
         f.steps.pop_back();
         step.quantizeTiming = mode == Pickup ? Timing::NextBar : mode == Marker ? Timing::NextMarker : Timing::NextBeat;
-        step.quantizeReference = f.steps.front().target;
+        step.quantizeReference = f.steps.back().target;
         step.ifSilent = ActionIfSilentV1::Drop;
         ActionProgramViewV1 action{};
         action.actionStableId = ObjectId(harkentest::packfoundation::kActionBase + 1);
@@ -1113,7 +1119,18 @@ TEST(MusicTransitionHost, ActionQuantizationFollowsCurrentSegmentEntryAndTranspo
             ASSERT_NO_FATAL_FAILURE(host.RenderTo(origin + 4096));
         }
         VnMusicActionStatusV1 status{};
-        if (mode == Resumed || mode == Restarting) {
+        if (armed) {
+            ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+            const auto freeze = status.effectiveMixFrame;
+            ASSERT_NO_FATAL_FAILURE(host.RenderTo(frame(1.2)));
+            ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+            ASSERT_EQ(2u, status.rootCount);
+            const auto position = mode == ArmedGrid ? rate / 2 : rate / 4;
+            ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_SEEK, status, position));
+            ASSERT_NO_FATAL_FAILURE(host.RenderTo(status.effectiveMixFrame + block));
+            ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+            origin += rate + status.effectiveMixFrame - freeze;
+        } else if (mode == Resumed || mode == Restarting) {
             ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
             const auto freeze = status.effectiveMixFrame;
             ASSERT_NO_FATAL_FAILURE(host.Render(32));
@@ -1133,8 +1150,11 @@ TEST(MusicTransitionHost, ActionQuantizationFollowsCurrentSegmentEntryAndTranspo
                 ASSERT_NO_FATAL_FAILURE(host.Render(16));
             }
         }
-        const auto expected = origin + (mode == Marker ? 4 * rate : mode == Pickup ? 2 * rate :
-                                        mode == Seek ? rate / 4 : rate / 2);
+        auto expected = origin + rate / 2;
+        if (mode == Marker) expected = origin + 4 * rate;
+        if (mode == Pickup) expected = origin + 2 * rate;
+        if (mode == ArmedGrid) expected = origin;
+        if (mode == ArmedSeek || mode == Seek) expected = origin + rate / 4;
         post.actionId = action.actionStableId;
         VnActionFiringHandle firing{};
         ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));

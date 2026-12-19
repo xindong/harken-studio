@@ -2094,7 +2094,10 @@ std::optional<std::uint64_t> MusicSegmentBoundary(const harken::EnginePlayableSe
     // The mixer may not have reached an already accepted control edge.
     // Use its committed projection, as future selection tickets do.
     const auto offset = tree->plan.origin.identity.mixOffset;
-    const auto logical = after - std::min(after, offset);
+    // A seek may project the grid origin before a delayed root actually
+    // enters. Its first playable frame is eligible if it is itself on-grid.
+    const auto first = root.window.first;
+    const auto logical = std::max(after - std::min(after, offset), first ? first - 1 : 0);
     if (root.ref.kind != harken::PlayableKindV1::Segment || logical >= root.exit || logical > INT64_MAX)
         return {};
 
