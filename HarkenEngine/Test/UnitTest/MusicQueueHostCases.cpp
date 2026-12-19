@@ -1,4 +1,8 @@
 #include "Common/MusicHost.h"
+#include "Common/VariableOutcomeCapture.h"
+#if HARKEN_ENGINE_DEV
+#include <harken/HarkenDevelopment.h>
+#endif
 
 namespace {
 using namespace harkentest::musichost;
@@ -322,6 +326,80 @@ TEST(MusicQueueHost, ReselectingAnUnheardFixedRowReplacesItsPostExitPolicy) {
         CheckSample(host, first + Frames(1.5), 0, .25f);
         CheckSample(host, first + Frames(2), 0, 0);
         ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    }
+}
+
+TEST(MusicResponse, ALongerHostUpdateGapKeepsTheAcceptedLiveWrite) {
+    for (const bool stretch : {false, true}) {
+        SCOPED_TRACE(stretch);
+        Host host;
+        auto& f = host.pack;
+        f.MakeTwoSounds(f.Stereo(2 * rate, .125f, 0), f.Stereo(2 * rate, 0, .25f));
+        f.music.containers.front().rules = {0, 1};
+        f.music.rules.push_back({.stableRuleOrdinal = 1, .exitAt = m::ExitAt::Immediate});
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto* engine = harken::detail::ActiveEngine();
+        ASSERT_NE(nullptr, engine);
+        harkentest::VariableOutcomeCapture outcomes(*engine);
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.Render(12));
+        const auto lead = engine->timelinePool.PublishLeadQuanta();
+        ASSERT_GT(lead, 1u);
+        const auto received = host.pcm.size();
+        const auto due = engine->timelinePool.PublishCutoffFrame();
+        ASSERT_EQ(received + lead * block, due);
+        ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+
+        // First warm up at one update per block. Stretch only this interval.
+        // At a full lead, the ordinary variable reservation must move past due.
+        const auto gap = stretch ? lead : lead - 1;
+        for (unsigned i = 1; i < gap; ++i) {
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(host.output.data(), block, 2));
+            for (unsigned j = 0; j < block; ++j) {
+                host.pcm.push_back(host.output[2 * j]);
+                host.right.push_back(host.output[2 * j + 1]);
+            }
+        }
+        ASSERT_NO_FATAL_FAILURE(host.Render(lead + 12));
+        harken::VariableOutcomeRecord applied{};
+        ASSERT_TRUE(outcomes.Pop(&applied));
+        ASSERT_EQ(f.variableId, applied.variableId);
+        ASSERT_EQ(harken::VariableOutcomeKind::Applied, applied.outcome);
+        ASSERT_GE(applied.actualFrame, due);
+        if (stretch) EXPECT_GT(applied.actualFrame, due);
+        SCOPED_TRACE(::testing::Message() << "received " << received << ", due " << due
+            << ", applied " << applied.actualFrame);
+        const auto decision = received + gap * block;
+        const auto expected = decision + lead * block;
+        const auto first = std::find_if(host.right.begin() + received, host.right.end(),
+            [](float value) { return value > .00001f; });
+        EXPECT_EQ(expected, first - host.right.begin());
+        CheckSample(host, expected - 1, .125f, 0);
+        CheckSample(host, expected, 0, .25f);
+#if HARKEN_ENGINE_DEV
+        unsigned synced = 0;
+        std::uint64_t cursor = 0;
+        for (;;) {
+            VnMusicTransitionV1 row{};
+            row.structSize = sizeof(row);
+            ASSERT_EQ(VN_OK, Vn_MonitorReadMusicTransition(cursor, &row));
+            if (!row.sequence) break;
+            cursor = row.sequence;
+            if (row.firing != host.firing || row.targetId != f.secondSoundId) continue;
+            ASSERT_NE(VN_MUSIC_TRANSITION_FAILED, row.stage);
+            if (row.stage != VN_MUSIC_TRANSITION_SYNCED) continue;
+            EXPECT_EQ(received, row.receivedFrame);
+            EXPECT_EQ(due, row.dueFrame);
+            EXPECT_EQ(decision, row.decisionFrame);
+            EXPECT_EQ(expected, row.immutableThroughExclusive);
+            EXPECT_EQ(expected, row.actualStartFrame);
+            EXPECT_EQ(expected, row.actualSyncFrame);
+            ++synced;
+        }
+        EXPECT_EQ(1u, synced);
+#endif
+        host.Stop();
     }
 }
 
