@@ -153,7 +153,7 @@ VnResult SeekAll(harken::Engine& engine, harken::MusicSeekAction& action, bool& 
         old.proposal.reset();
         old.sourceWork.reset();
         old.locations.clear();
-        old.locating.reset();
+        old.locating.clear();
         old.pendingRevision.reset();
         for (auto& leaf : old.leaves) {
             leaf->withdrawn = true;

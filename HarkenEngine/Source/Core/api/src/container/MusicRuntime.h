@@ -115,6 +115,12 @@ struct EngineMusicLocation {
     }
 };
 
+struct EngineMusicLookup {
+    music::OperationKey key{};
+    VnObjectId sound{};
+    std::uint64_t token = 0;
+};
+
 struct EngineMusicTree : EngineMusicSource {
     // Keep the initial row's authority separate from later preview leases.
     EnginePlayableServiceReference service{};
@@ -140,9 +146,8 @@ struct EngineMusicTree : EngineMusicSource {
     VnMusicActionState controlState = VN_MUSIC_ACTION_PLAYING;
     std::vector<EngineMusicWrite> writes;
     std::optional<EngineMusicWrite> retryWrite;
-    std::optional<music::Change> locating;
+    std::vector<EngineMusicLookup> locating;
     std::vector<music::Change> waiting;
-    VnObjectId locatingSound{};
     std::vector<std::pair<VnVariableId, float>> retryValues;
     std::vector<VnVariableId> inputs;
     std::optional<EngineMusicWrite> refresh;

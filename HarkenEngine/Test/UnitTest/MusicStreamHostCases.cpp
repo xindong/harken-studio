@@ -371,7 +371,7 @@ TEST(MusicStreamHost, ExternalLiveStemHeaderCannotBlockAnotherListener) {
     CheckIndependentStems(StemRead::FailedHeader);
 }
 
-void CheckPending(bool together) {
+void CheckPending(bool header, bool together, bool twin = false) {
     for (const bool withdraw : {false, true}) {
         if (together && withdraw) continue;
         SCOPED_TRACE(withdraw);
@@ -379,7 +379,8 @@ void CheckPending(bool together) {
         auto& f = host.pack;
         ScoreBuilder score(f);
         score.Range(2);
-        auto makeStem = [&](bool right) {
+        Ref shared{};
+        auto makeStem = [&](bool right, bool reuse = false) {
             const auto track = [&](Ref sound) {
                 auto& m = f.music;
                 const auto i = static_cast<m::U32>(m.tracks.size());
@@ -388,8 +389,10 @@ void CheckPending(bool together) {
                 return score.Add(Kind::Track, i, {sound});
             };
             const auto a = track(score.Sound(2, right ? 0 : source, right ? body : 0));
-            const auto b = track(f.AddSound(ObjectId(score.serial++),
-                Fixture::Stereo(2 * rate, right ? 0 : head, right ? head : 0), right));
+            const auto target = reuse ? shared : f.AddSound(ObjectId(score.serial++),
+                Fixture::Stereo(2 * rate, right ? 0 : head, right ? head : 0), right);
+            if (right) shared = target;
+            const auto b = track(target);
             const auto ref = score.Group({a, b}, right || withdraw ? f.variableId : score.inner,
                 {{.exitAt = !right && withdraw ? m::ExitAt::NextBeat : m::ExitAt::Immediate}});
             if (withdraw) {
@@ -400,8 +403,11 @@ void CheckPending(bool together) {
         };
         const auto first = makeStem(false);
         const auto second = makeStem(true);
+        const auto targetIndex = f.additionalMedia.size() - 1;
+        const auto third = twin ? makeStem(true, true) : Ref{};
         f.music.segments.push_back({{0, 3840, 3840}, {}});
-        const auto song = score.Add(Kind::Segment, 0, {second, first});
+        const auto song = twin ? score.Add(Kind::Segment, 0, {second, third, first}) :
+                                 score.Add(Kind::Segment, 0, {second, first});
         f.rootId = song.stableId;
         const auto step = f.Set(score.inner, 1, 200000000);
         ActionProgramViewV1 other{};
@@ -410,19 +416,29 @@ void CheckPending(bool together) {
         other.stepCount = other.expandedStepOccurrenceCount = other.expandedFiringCount = 1;
         other.directFeatureMask = other.transitiveFeatureMask = 1;
         other.programSemanticFingerprint = ComputeActionProgramFingerprintV1(other);
+        if (header) f.externalMediaId = f.additionalMedia[targetIndex].id;
         if (together && !withdraw) f.steps = {f.Play(song), step};
         ASSERT_TRUE(f.Build(true, (together || withdraw) ? nullptr : &other));
-        PackBytes init{f.init}, content{f.content};
-        ASSERT_NO_FATAL_FAILURE(content.Locate(f.additionalMedia.back().planar));
+        PackBytes init{f.init}, content{f.content}, external{f.externalBytes};
+        auto& delayed = header ? external : content;
+        ASSERT_NO_FATAL_FAILURE(delayed.Locate(f.additionalMedia[targetIndex].planar));
         auto config = HostConfig();
         config.prebufferMs = 1;
         harkentest::EngineSession session(config);
         ASSERT_EQ(VN_OK, session.InitResult());
+        if (header) {
+            VnMediaSourceResolverV1 resolver{sizeof(resolver), 0, &external,
+                +[](void* context, VnObjectId, const char*, VnByteSourceDescV1* out) -> VnResult {
+                    if (out) *out = static_cast<PackBytes*>(context)->Source();
+                    return VN_OK;
+                }, +[](void*) {}};
+            ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        }
         ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
         ASSERT_NO_FATAL_FAILURE(host.Render(20, true));
         const auto start = host.Onset();
         ASSERT_LT(start, host.pcm.size());
-        content.hold = true;
+        (header ? delayed.holdHeader : delayed.hold) = true;
         ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
         ASSERT_NO_FATAL_FAILURE(host.Render(9, true));
         VnActionFiringHandle writer{};
@@ -434,17 +450,17 @@ void CheckPending(bool together) {
             ASSERT_EQ(VN_OK, Vn_PostAction(&post, &writer));
         }
         ASSERT_NO_FATAL_FAILURE(host.Render(100, true));
-        EXPECT_TRUE(content.entered.load());
-        EXPECT_FALSE(content.cancelled.load());
+        EXPECT_TRUE((header ? delayed.enteredHeader : delayed.entered).load());
+        EXPECT_FALSE(delayed.cancelled.load());
         const auto released = host.pcm.size();
         EXPECT_FLOAT_EQ(withdraw ? source : head, host.pcm.back());
-        EXPECT_FLOAT_EQ(body, host.right.back());
-        content.hold = false;
+        EXPECT_FLOAT_EQ(twin ? body * 2 : body, host.right.back());
+        (header ? delayed.holdHeader : delayed.hold) = false;
         ASSERT_NO_FATAL_FAILURE(host.Render(36, true));
         if (withdraw) {
             EXPECT_TRUE(std::all_of(host.pcm.begin() + start, host.pcm.end(), [](float v) { return v == source; }));
         }
-        EXPECT_FLOAT_EQ(head, host.right.back());
+        EXPECT_FLOAT_EQ(twin ? head * 2 : head, host.right.back());
 #if HARKEN_ENGINE_DEV
         const auto changes = ReadChanges(host, second.stableId);
         const auto wait = std::find_if(changes.begin(), changes.end(),
@@ -457,6 +473,19 @@ void CheckPending(bool together) {
         EXPECT_EQ(wait->receivedFrame, started->receivedFrame);
         EXPECT_EQ(wait->dueFrame, started->dueFrame);
         EXPECT_GE(started->actualStartFrame, released);
+        EXPECT_EQ(1u, std::count_if(changes.begin(), changes.end(),
+            [](const auto& c) { return c.stage == VN_MUSIC_TRANSITION_WAITING; }));
+        if (twin) {
+            const auto sibling = ReadChanges(host, third.stableId);
+            const auto otherWait = std::find_if(sibling.begin(), sibling.end(),
+                [](const auto& c) { return c.stage == VN_MUSIC_TRANSITION_WAITING; });
+            ASSERT_NE(sibling.end(), otherWait);
+            EXPECT_NE(wait->transition, otherWait->transition);
+            EXPECT_EQ(wait->receivedFrame, otherWait->receivedFrame);
+            EXPECT_EQ(1u, std::count_if(sibling.begin(), sibling.end(), [&](const auto& c) {
+                return c.transition == otherWait->transition && c.stage == VN_MUSIC_TRANSITION_STARTED;
+            }));
+        }
 #endif
         if (writer) EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(writer));
         host.Stop();
@@ -464,11 +493,19 @@ void CheckPending(bool together) {
 }
 
 TEST(MusicStreamHost, WaitingForOneListenerNeverReplacesTheMotiveOrWithdrawalOfAnother) {
-    CheckPending(false);
+    CheckPending(false, false);
+}
+
+TEST(MusicStreamHost, ADelayedIndependentWriteKeepsTheUnchangedHeaderRead) {
+    CheckPending(true, false);
 }
 
 TEST(MusicStreamHost, ADelayedWriteInTheSameActionPreservesTheMotive) {
-    CheckPending(true);
+    CheckPending(false, true);
+}
+
+TEST(MusicStreamHost, TwoListenersSharingAnExternalHeaderKeepDistinctTransitionsWhileAThirdChanges) {
+    CheckPending(true, false, true);
 }
 
 VnResult Control(Host& host, VnMusicActionCommand command, VnMusicActionStatusV1& status,

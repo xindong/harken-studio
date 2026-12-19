@@ -236,8 +236,7 @@ void ReclaimLeaves(harken::EngineMusicTree& tree, mu::U64 frame) {
     if (tree.versions.size() <= 1) return;
     std::erase_if(tree.versions, [&](const auto& version) {
         const auto& score = version->source;
-        if ((tree.locating && tree.locating->rule.resourceClosureToken == score.lease.resourceClosureToken) ||
-            std::any_of(tree.waiting.begin(), tree.waiting.end(), [&](const auto& change) {
+        if (std::any_of(tree.waiting.begin(), tree.waiting.end(), [&](const auto& change) {
                 return change.rule.resourceClosureToken == score.lease.resourceClosureToken;
             }) ||
             tree.lease.leaseToken == score.lease.leaseToken || UsesScore(tree.plan, score) ||
