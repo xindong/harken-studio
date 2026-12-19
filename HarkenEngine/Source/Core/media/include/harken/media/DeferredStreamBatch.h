@@ -2,6 +2,7 @@
 #define HARKEN_MEDIA_DEFERRED_STREAM_BATCH_H
 
 #include "harken/core/LogicAllocCheckpoint.h"
+#include "harken/media/MusicMedia.h"
 #include "harken/media/StreamManager.h"
 
 #include <algorithm>
@@ -21,6 +22,7 @@ class DeferredStreamBatch {
     struct Entry {
         Request request;
         Stream stream;
+        bool music{}, primed{};
     };
 
     StreamManager& streams_;
@@ -75,7 +77,7 @@ public:
             });
     }
 
-    VnResult Borrow(const Request& request, Stream* result) noexcept try {
+    VnResult Borrow(const Request& request, Stream* result, bool primeMusic = false) noexcept try {
         if (cursor_ < entries_.size() && !Matches(entries_[cursor_].request, request)) {
             // An authored Stop can remove a preceding Play while its
             // siblings still own prepared streams. Keep those exact reads
@@ -100,7 +102,9 @@ public:
                 return status;
             }
         }
-        *result = entries_[cursor_++].stream;
+        auto& selected = entries_[cursor_++];
+        selected.music = primeMusic;
+        *result = selected.stream;
         return VN_OK;
     } catch (const std::bad_alloc&) {
         detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::StreamStorage);
@@ -116,10 +120,17 @@ public:
     VnResult Readiness() noexcept {
         RetireFrom(cursor_);
         waiting_ = false;
-        for (const auto& entry : entries_) {
+        for (auto& entry : entries_) {
             const auto state = streams_.PromoteTransferredStream(entry.stream);
             if (state == StreamManager::PreparationState::Preparing) waiting_ = true;
             else if (state != StreamManager::PreparationState::Ready) return VN_DEVICE_ERROR;
+            else if (entry.music && !entry.primed && entry.stream.ring->packetDecoder) {
+                std::uint32_t frames{};
+                const auto result = music::PrimeMusicStreamPacket(*entry.stream.ring, frames);
+                if (result == VN_BACKPRESSURE) waiting_ = true;
+                else if (result != VN_OK) return result;
+                else entry.primed = true;
+            }
         }
         return waiting_ ? VN_BACKPRESSURE : VN_OK;
     }

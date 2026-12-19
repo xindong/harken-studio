@@ -71,6 +71,9 @@ private:
 VnResult CheckResidentMusicWindow(const MusicMediaRequest& request, std::uint64_t sourceFrames,
                                   MusicMediaProof& proof) noexcept;
 
+// Control side only, before a prepared packet ring is transferred to audio.
+VnResult PrimeMusicStreamPacket(StreamRing& ring, std::uint32_t& decodedFrames) noexcept;
+
 // One synchronous, private Voice installation only. For resident media pass
 // null reservation and proof. A successful installation writes binding.render.
 class MusicInstallScope {

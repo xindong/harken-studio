@@ -1,4 +1,5 @@
 #include "harken/media/MusicMedia.h"
+#include "harken/media/DeferredStreamBatch.h"
 #include "harken/core/EngineConfig.h"
 #include "harken/media/PackFormat.h"
 #include "harken/media/PackFormatV2.h"
@@ -243,6 +244,62 @@ TEST(MusicMedia, NeverPromotesClippedCapacityOrCorruptData) {
     EXPECT_EQ(VN_BAD_STREAM_FILE, Await(loan, proof));
     EXPECT_EQ(MusicMediaState::Fault, proof.state);
     EXPECT_TRUE(Reclaimed(streams));
+}
+
+TEST(MusicMedia, InitialDeferredBatchPrimesOnlyMusicAndKeepsTheSameRingOnRetry) {
+    const auto fixture = test::MakeVorbisFixture(1, false, 0, 0, HK_PACK_VORBIS_SEEK_GRAIN, true, 173);
+    VorbisCodec codec(1);
+    StreamManager streams(Config(4096), &codec);
+    auto file = std::make_shared<Bytes>();
+    const RuntimeMediaInfo info{48000, 1, HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT, fixture.reference.size(), 0, 0};
+    ASSERT_EQ(VN_OK, BuildRuntimeMedia(info, fixture.media, file->data));
+    const auto range = Open(file, &codec);
+    ASSERT_TRUE(range);
+    StreamManager::StreamFacts facts;
+    std::shared_ptr<StreamManager::SourceOpen> job;
+    std::shared_ptr<const PackMediaRange> lease;
+    VnResult result = VN_BACKPRESSURE;
+    ASSERT_TRUE(Until([&] {
+        result = streams.ResolvePackSource(range, &facts, &lease, &job);
+        return result != VN_BACKPRESSURE;
+    }));
+    ASSERT_EQ(VN_OK, result);
+    constexpr auto first = 117;
+    const StreamManager::ReplacementRequest request{facts.fileIndex, facts.sourceGeneration, facts.contentRevision,
+        first, 0, facts.frameCount, 1, 512};
+    for (const bool prime : {false, true}) {
+        SCOPED_TRACE(prime);
+        DeferredStreamBatch batch(streams);
+        StreamManager::PreparedStream stream, retry;
+        {
+            DeferredStreamBatch::Scope scope(&batch);
+            ASSERT_EQ(VN_OK, batch.Borrow(request, &stream, prime));
+            ASSERT_TRUE(Until([&] { return (result = batch.Readiness()) != VN_BACKPRESSURE; }));
+            ASSERT_EQ(VN_OK, result);
+        }
+        ASSERT_NE(nullptr, stream.ring);
+        auto& ring = *stream.ring;
+        ASSERT_NE(nullptr, ring.packetDecoder);
+        const auto packet = ring.packetRead.load();
+        EXPECT_EQ(prime, packet != 0);
+        EXPECT_EQ(0u, ring.readIndex.load());
+        {
+            DeferredStreamBatch::Scope scope(&batch);
+            ASSERT_EQ(VN_OK, batch.Borrow(request, &retry, prime));
+            ASSERT_EQ(VN_OK, batch.Readiness());
+            EXPECT_EQ(stream.ringToken, retry.ringToken);
+            EXPECT_EQ(packet, ring.packetRead.load());
+        }
+        batch.TransferToVoices();
+        PCMView view{};
+        ASSERT_EQ(StreamDecodeResult::Ready, ring.packetDecoder->ReadStream(ring, 16, 0, view));
+        ASSERT_EQ(16u, view.frames);
+        for (unsigned i = 0; i < view.frames; ++i)
+            EXPECT_NEAR(fixture.reference[first + i], view.ReadSample(0, i), 0.0002f);
+        EXPECT_TRUE(streams.RetirePreparedSlot(stream.ring, stream.ringToken));
+        ASSERT_TRUE(Reclaimed(streams));
+    }
+    EXPECT_EQ(0u, file->ownerReads.load());
 }
 
 TEST(MusicMedia, ColdVorbisPrimePreservesFirstSampleAndLoopForTheRealDecoder) {

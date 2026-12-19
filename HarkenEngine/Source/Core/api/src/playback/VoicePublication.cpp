@@ -805,7 +805,7 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
             // A longer default startup buffer must not hold this gate again.
             if (play == VN_OK) prebufferFrames = std::min(prebufferFrames, owned.ring->ReadAvailable());
         } else if (batch) {
-            play = batch->Borrow(request, &owned);
+            play = batch->Borrow(request, &owned, musicInstall != nullptr);
         } else {
             play = engine.streams.FreeSlotCount() <= engine.pendingStreamReservations
                 ? VN_NO_STREAM : engine.streams.BeginReplacement(request, &token);

@@ -103,6 +103,18 @@ VnResult CheckResidentMusicWindow(const MusicMediaRequest& request, Frame source
     return VN_OK;
 }
 
+VnResult PrimeMusicStreamPacket(StreamRing& ring, std::uint32_t& decodedFrames) noexcept {
+    decodedFrames = 0;
+    if (!ring.ReadAvailable()) return ring.SourceEnded() ? VN_BAD_STREAM_FILE : VN_BACKPRESSURE;
+    auto* decoder = dynamic_cast<VorbisStatePool::State*>(ring.packetDecoder);
+    if (!decoder) return VN_BAD_STREAM_FILE;
+    VorbisWorkspace workspace;
+    if (!workspace.Initialize()) return VN_OUT_OF_MEMORY;
+    const auto result = decoder->PrimeStream(ring, workspace, decodedFrames);
+    if (result == StreamDecodeResult::Ready && decodedFrames) return VN_OK;
+    return result == StreamDecodeResult::Dry && !ring.SourceEnded() ? VN_BACKPRESSURE : VN_BAD_STREAM_FILE;
+}
+
 MusicMediaReservation::MusicMediaReservation() noexcept = default;
 MusicMediaReservation::~MusicMediaReservation() { Retire(); }
 
@@ -215,13 +227,9 @@ VnResult MusicMediaReservation::Poll(const MusicPlaybackKey& key, MusicMediaProo
         else if (obs.bufferedFrames && !proof_.decodedSourceFrames) {
             // Decode the actual first audible packet with the exact private
             // decoder that the render will inherit, preserving its PCM cursor.
-            auto* decoder = dynamic_cast<VorbisStatePool::State*>(ring->packetDecoder);
-            if (!decoder) return fail(VN_BAD_STREAM_FILE);
-            VorbisWorkspace workspace;
-            if (!workspace.Initialize()) return fail(VN_OUT_OF_MEMORY);
             std::uint32_t prefix{};
-            const auto result = decoder->PrimeStream(*ring, workspace, prefix);
-            if (result == StreamDecodeResult::Invalid) return fail(VN_BAD_STREAM_FILE);
+            const auto result = PrimeMusicStreamPacket(*ring, prefix);
+            if (result != VN_OK && result != VN_BACKPRESSURE) return fail(result);
             proof_.decodedSourceFrames = prefix;
         }
         proof_.decoded = proof_.decodedSourceFrames != 0;
