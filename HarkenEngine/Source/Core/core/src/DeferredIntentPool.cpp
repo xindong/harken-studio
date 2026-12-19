@@ -263,9 +263,10 @@ std::uint32_t DeferredIntentPool::ClaimDue(
                 (blockerSlot > slot && !precedes(blocker.intent, entry.intent))) continue;
             if (!blocker.retryReservation.Valid()) {
                 if (blocker.intent.mediaWait == DeferredMediaWait::Missed) continue;
-                if (blocker.intent.notBeforeQuantum > currentQuantum) {
+                if (blocker.intent.mediaWait == DeferredMediaWait::Opening) {
                     if (blocker.intent.CanYieldTo(entry.intent)) continue;
-                } else if (!blocker.intent.OrdersSoundBefore(entry.intent)) continue;
+                } else if (blocker.intent.notBeforeQuantum <= currentQuantum &&
+                           !blocker.intent.OrdersSoundBefore(entry.intent)) continue;
             }
             classBlocked = true;
             break;
@@ -314,8 +315,7 @@ void DeferredIntentPool::HoldForRetry(
     Entry& entry, std::uint64_t notBeforeQuantum, bool waitingForOpen) noexcept {
     auto& intent = entry.intent;
     intent.notBeforeQuantum = notBeforeQuantum;
-    intent.mediaWait = waitingForOpen && !IsNull(intent.independentSound) &&
-        intent.soundTiming != DeferredSoundTiming::Ordered
+    intent.mediaWait = waitingForOpen && intent.soundTiming != DeferredSoundTiming::Ordered
         ? DeferredMediaWait::Opening : DeferredMediaWait::None;
     if (intent.mediaWait == DeferredMediaWait::Opening && intent.soundTiming == DeferredSoundTiming::Fixed)
         m_firstOpeningFrame = std::min(m_firstOpeningFrame, intent.dueFrame);
@@ -329,7 +329,7 @@ DeferredIntentRefusal DeferredIntentPool::Retry(
     if (entry == nullptr) {
         return DeferredIntentRefusal::ProtocolViolation;
     }
-    HoldForRetry(*entry, notBeforeQuantum, waitingForOpen);
+    HoldForRetry(*entry, notBeforeQuantum, waitingForOpen && !IsNull(entry->intent.independentSound));
     return DeferredIntentRefusal::None;
 }
 

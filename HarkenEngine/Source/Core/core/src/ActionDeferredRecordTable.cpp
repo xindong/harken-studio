@@ -263,7 +263,9 @@ bool ActionDeferredRecordTable::InspectPlayPrerequisites(
             !IsNull(candidate.independentSound) && prerequisite.record.intendedBoundaryFrame == candidate.dueFrame) {
             const auto* prior = pool.Validate(prerequisite.poolToken, DeferredIntentEntryState::Held);
             if (prior && DeferredPrecedes(prior->intent, slot, candidate, candidateSlot) &&
-                prior->intent.OrdersSoundBefore(candidate)) {
+                (prior->intent.mediaWait == DeferredMediaWait::Opening
+                    ? !prior->intent.CanYieldTo(candidate)
+                    : prior->intent.OrdersSoundBefore(candidate))) {
                 *outHeld = true;
                 return true;
             }
@@ -513,7 +515,12 @@ bool ActionDeferredRecordTable::RetryFixedPlayPair(
         entry->retryReservation = reservation;
         row->retryReservation = reservation;
     }
-    pool->HoldForRetry(*entry, notBeforeQuantum, waitingForOpen && !reserveForRetryOwner);
+    // A control sibling can forbid reordering without giving this Sound any
+    // more time to get ready. Only the exact unreserved Play can time out here.
+    const bool opening = waitingForOpen && !reserveForRetryOwner &&
+        row->record.step.target.kind == ActionTargetKindV1::Sound &&
+        entry->intent.soundTiming == DeferredSoundTiming::Fixed;
+    pool->HoldForRetry(*entry, notBeforeQuantum, opening);
     row->state = ActionDeferredRecordState::Held;
     return true;
 }
