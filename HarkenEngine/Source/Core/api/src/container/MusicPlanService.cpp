@@ -937,8 +937,8 @@ VnResult PlanNext(harken::Engine& engine, Tree& tree, U64 now, U64 earliest,
 // MusicLeafIncluded also keeps every synchronized pickup in its own group.
 VnResult PublishCoveredPrefix(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     Tree& tree, Proposal& proposal, U64 now) {
-    if (proposal.write || proposal.media.size() < 2) return VN_OK;
-    auto boundary = proposal.through;
+    if (proposal.write || proposal.media.empty()) return VN_OK;
+    auto boundary = std::min(proposal.through, tree.failureAt);
     for (const auto& item : proposal.media) {
         if (item.proof.state == mu::MusicMediaState::Covered || CurrentLeaf(tree, item.need)) continue;
         mu::MediaDeadline deadline;
@@ -969,6 +969,28 @@ VnResult PublishCoveredPrefix(harken::Engine& engine, harken::EnginePlayableServ
     return status == VN_BACKPRESSURE ? VN_OK : status;
 }
 
+// A failed fixed Clip terminates this tree at its decision frame. Earlier
+// independent starts still own their samples, even if the failing window
+// could not be allocated and never appeared in the reservation list.
+VnResult FinishFixedPrefix(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
+    Tree& tree, U64 now, U64 earliest) {
+    if (now >= tree.failureAt) return VN_DEVICE_ERROR;
+    auto& pending = tree.sourceWork && tree.sourceWork->rejected ? tree.sourceWork : tree.proposal;
+    if (!pending || !pending->rejected || pending->write) return VN_OK;
+    auto& proposal = *pending;
+    const auto through = proposal.through;
+    const auto limit = tree.failureAt;
+    if (limit >= through) return VN_OK;
+    proposal.through = limit;
+    bool waiting = false;
+    auto status = ProveMedia(engine, tree, proposal, now, earliest, waiting);
+    proposal.through = through;
+    if (status != VN_OK) return status;
+    status = PublishCoveredPrefix(engine, row, tree, proposal, now);
+    if (!waiting && tree.failureAt == limit && status == VN_OK && proposal.hasPrefix) pending.reset();
+    return status;
+}
+
 // A waiting target has no authority over the audible branch. Continue the
 // latter with its own decoder reservations and receipts until the target
 // can be projected onto the latest source instance.
@@ -992,6 +1014,7 @@ VnResult ContinueSource(harken::Engine& engine, harken::EnginePlayableServiceRow
     if (result != VN_OK) return result;
     if (waiting && !work->rejected) return PublishCoveredPrefix(engine, row, tree, *work, now);
     if (work->rejected) {
+        if (tree.failureAt != mu::forever) return FinishFixedPrefix(engine, row, tree, now, earliest);
         work.reset();
         return VN_OK;
     }
@@ -1070,10 +1093,10 @@ VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceR
     // render alive, but do not admit its stale target while the decoder races.
     if (tree.controlState == VN_MUSIC_ACTION_SEEKING && tree.controlAt == mu::forever) return VN_OK;
     const auto observed = tree.transport.ToLogicalFrame(frame);
-    if (tree.failureAt != mu::forever) return observed >= tree.failureAt ? VN_DEVICE_ERROR : VN_OK;
     const auto now = std::max(tree.plan.origin.service.now, observed);
     const auto physical = QueueEarliestContinuationFrame(engine);
     const auto earliest = std::max(now, tree.transport.ToLogicalFrame(physical));
+    if (tree.failureAt != mu::forever) return FinishFixedPrefix(engine, row, tree, observed, earliest);
     // A stream needs a request tick and a completion tick before the last
     // writable page. Do not start the read at the publication deadline.
     const auto interval = engine.config.blockFrames * std::max<U64>(engine.controlUpdateQuanta, 1);
@@ -1134,10 +1157,10 @@ VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceR
         if (status != VN_OK) return status;
     }
     if (proposal.rejected) {
+        if (tree.failureAt != mu::forever) return FinishFixedPrefix(engine, row, tree, observed, earliest);
         tree.proposal.reset();
         tree.retryWrite.reset();
         tree.retryValues.clear();
-        if (tree.failureAt != mu::forever) return observed >= tree.failureAt ? VN_DEVICE_ERROR : VN_OK;
         return ContinueSource(engine, row, tree, now, earliest, through);
     }
     if (waiting)
