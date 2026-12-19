@@ -900,4 +900,35 @@ TEST(MusicLiveHost, FixedClipUsesTheLastSelectionBeforeStartThenKeepsIt) {
         host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
     }
 }
+
+TEST(MusicLiveHost, WithdrawingAnOuterExitRejoinsTheUnheardQueuePickupInProgress) {
+    Scene host;
+    auto& s = host.score;
+    const auto current = s.Part(.125f, 0, 2);
+    const auto next = s.Part(0, .25f, 2, true);
+    auto& incoming = host.pack.additionalMedia.front().planar;
+    std::fill_n(incoming.begin() + incoming.size() / 2, frame(.25), .0625f);
+    const auto queue = s.Group({current, next}, {}, {});
+    const auto cave = s.Part(.5f, 0, 8);
+    ASSERT_NO_FATAL_FAILURE(host.Start(s.Group({queue, cave}, host.pack.variableId,
+                                              {{.exitAt = Exit::ExitPoint}})));
+    ASSERT_NO_FATAL_FAILURE(host.Change(.25, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Change(1.75, 0));
+    ASSERT_NO_FATAL_FAILURE(host.Through(4.2));
+    host.Check(1.5, .125f, 0);
+    host.Check(1.75, .125f, 0, -1);
+    const auto resumed = host.FirstRight();
+    EXPECT_GE(resumed, host.start + frame(1.75));
+    EXPECT_LT(resumed, host.start + frame(1.8));
+    if (resumed < host.pcm.size()) Sample(host, resumed, .125f, .125f);
+    host.Check(2, .125f, .125f, -1);
+    host.Check(2, 0, .25f);
+    host.Check(4, 0, .25f, -1);
+    host.Check(4, 0, 0);
+    // The outer Live listener stays armed even after the Queue ends.
+    ASSERT_NO_FATAL_FAILURE(host.Change(4.25, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Through(4.5));
+    host.Check(4.45, .5f, 0);
+    host.Stop();
+}
 } // namespace

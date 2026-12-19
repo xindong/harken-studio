@@ -337,4 +337,168 @@ TEST(MusicStemHost, Case16SeekIntoTheSecondIterationRetainsSourcePhaseAndCutsAtC
     EXPECT_EQ(host.pcm.size(), host.Onset(at + 15 * rate));
     host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
 }
+
+TEST(MusicStemHost, Case15EmptyTrackUsesItsOwnRuleAndAnUnmatchedValueUsesNone) {
+    for (const bool empty : {true, false}) {
+        SCOPED_TRACE(empty);
+        Host host;
+        Score s(host.pack);
+        const auto low = s.Track(s.Marked(false, true));
+        const auto index = static_cast<m::U32>(s.music.tracks.size());
+        s.music.tracks.emplace_back();
+        const auto off = s.Node(Kind::Track, index, {});
+        const auto lead = s.Match(low, off, {
+            {.stableRuleOrdinal = 2, .to = {m::EndpointKind::Child, 1}, .exitAt = m::ExitAt::NextMeasure,
+             .enterAt = m::EnterAt::SamePosition},
+            {.stableRuleOrdinal = 1, .exitAt = m::ExitAt::NextBeat, .enterAt = m::EnterAt::SamePosition}
+        });
+        host.pack.rootId = s.Battle(lead).stableId;
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.Render(24));
+        const auto start = host.Onset();
+        ASSERT_LT(start, host.pcm.size());
+        ASSERT_NO_FATAL_FAILURE(Change(host, start + rate * 3 / 4, empty ? 1.f : 3.f));
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(start + 3 * rate));
+        const auto end = start + (empty ? 2u : 1u) * rate;
+        EXPECT_FLOAT_EQ(Marker(empty ? 1 : 0), host.right[end - 1]);
+        EXPECT_FLOAT_EQ(0, host.right[end]);
+        CheckBed(host, start, host.pcm.size());
+        host.Stop();
+    }
+}
+
+TEST(MusicStemHost, Case15ChangingAtExitLeavesOnlyThePerformedTails) {
+    Host host;
+    Score s(host.pack);
+    const auto part = [&](float body, float tail) {
+        auto data = Fixture::Stereo(18 * rate, 0, body);
+        std::fill_n(data.end() - 2 * rate, 2 * rate, tail);
+        return s.Track(s.Sound(std::move(data)), {{0, 18}});
+    };
+    const auto low = part(.125f, .0625f);
+    const auto high = part(-.25f, -.125f);
+    const auto lead = s.Match(low, high, {
+        {.stableRuleOrdinal = 1, .exitAt = m::ExitAt::ExitPoint, .enterAt = m::EnterAt::SamePosition}
+    });
+    const auto song = s.Battle(lead);
+    s.music.segments.front().ticks.contentEnd = 18 * ticksPerSecond;
+    host.pack.rootId = s.Repeat(song).stableId;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    const auto start = host.Onset();
+    ASSERT_LT(start, host.pcm.size());
+    ASSERT_NO_FATAL_FAILURE(Change(host, start + 4 * rate, 1));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(start + 19 * rate));
+    EXPECT_FLOAT_EQ(.125f, host.right[start + loopFrames - 1]);
+    EXPECT_FLOAT_EQ(-.25f + .0625f, host.right[start + loopFrames]);
+    EXPECT_FLOAT_EQ(-.25f + .0625f, host.right[start + 18 * rate - 1]);
+    EXPECT_FLOAT_EQ(-.25f, host.right[start + 18 * rate]);
+    CheckBed(host, start, host.pcm.size());
+    host.Stop();
+}
+
+TEST(MusicStemHost, Case15LateEntryIntoASequenceOrRandomPhraseKeepsTheBeatAndRestartsNextPass) {
+    for (const bool random : {false, true}) {
+        SCOPED_TRACE(random);
+        Host host;
+        Score s(host.pack);
+        const auto phrase = [&](bool high) {
+            auto data = Fixture::Stereo(8 * rate, 0, 0);
+            for (unsigned i = 0; i < 8; ++i)
+                std::fill_n(data.begin() + (8 + i) * rate, rate, Marker(i, high));
+            return s.Sound(std::move(data));
+        };
+        const auto a = phrase(false);
+        const auto b = phrase(true);
+        auto& queue = s.music.containers.emplace_back();
+        queue.mode = m::Mode::Queue;
+        queue.order = random ? m::Order::Random : m::Order::Sequence;
+        queue.avoidLastN = random ? 1u : 0u;
+        queue.rows = {0, 2};
+        s.music.rows = {{0, 0, 0, 0}, {1, 1, 1, 1}};
+        const auto lyrics = s.Node(Kind::Container, 0, {a, b});
+        const auto low = s.Track(s.Sound(Fixture::Stereo(loopFrames, 0, .0625f)));
+        const auto high = s.Track(lyrics);
+        const auto lead = s.Match(low, high, {});
+        host.pack.rootId = s.Repeat(s.Battle(lead)).stableId;
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.Render(24));
+        const auto start = host.Onset();
+        ASSERT_LT(start, host.pcm.size());
+        ASSERT_NO_FATAL_FAILURE(Change(host, start + 39 * rate / 4, 1));
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(start + 25 * rate));
+        const auto cue = host.right.data() + start;
+        EXPECT_FLOAT_EQ(.0625f, cue[10 * rate - 1]);
+        const bool second = random ? cue[10 * rate] < 0 : true;
+        EXPECT_FLOAT_EQ(Marker(2, second), cue[10 * rate]);
+        EXPECT_FLOAT_EQ(Marker(7, second), cue[16 * rate - 1]);
+        const bool first = random && cue[16 * rate] < 0;
+        EXPECT_FLOAT_EQ(Marker(0, first), cue[16 * rate]);
+        EXPECT_FLOAT_EQ(Marker(7, first), cue[24 * rate - 1]);
+        EXPECT_FLOAT_EQ(Marker(0, !first), cue[24 * rate]);
+        CheckBed(host, start, host.pcm.size());
+        host.Stop();
+    }
+}
+
+TEST(MusicStemHost, Case16SeekingDoesNotFreezeSubsequentMoodChanges) {
+    Host host;
+    Score(host.pack, 1).Cutscene();
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(6 * rate));
+    VnMusicActionControlV1 ctrl{sizeof(ctrl)};
+    ctrl.firing = host.firing;
+    ctrl.command = VN_MUSIC_ACTION_SEEK;
+    ctrl.positionFrame = 30 * rate;
+    VnMusicActionStatusV1 status{sizeof(status)};
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&ctrl, &status));
+    const auto at = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(Change(host, at + rate / 4, 0));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(at + 19 * rate));
+    EXPECT_FLOAT_EQ(Marker(9, true), host.pcm[at]);
+    EXPECT_FLOAT_EQ(Marker(9, true), host.pcm[at + rate - 1]);
+    EXPECT_FLOAT_EQ(Marker(0), host.pcm[at + rate]);
+    EXPECT_FLOAT_EQ(Marker(13), host.pcm[at + 15 * rate - 1]);
+    EXPECT_EQ(host.pcm.size(), host.Onset(at + 15 * rate));
+    host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+}
+
+TEST(MusicStemHost, Case16PendingOuterExitDoesNotLockTheMusicInsideAClip) {
+    Host host;
+    auto& f = host.pack;
+    Score s(f);
+    s.Cutscene();
+    const auto cutscene = f.music.nodes.back().self;
+    const auto after = s.Sound(Fixture::Stereo(3 * rate, 0, .25f));
+    f.rootId = s.Match(cutscene, after, {}).stableId;
+    const auto state = ObjectId(16901);
+    f.variables.push_back(harkentest::MakeVariableDefinition(state, VariableKindV1::Smooth, 0, 3, 0));
+    f.music.axes.back().variable = state;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(6 * rate));
+    ASSERT_LT(host.Onset(), host.pcm.size());
+    ASSERT_GE(host.Onset(), 5 * rate);
+    const auto start = host.Onset() - 5 * rate;
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(start + 30 * rate));
+    ASSERT_EQ(VN_OK, Vn_SetValue(state, 1));
+    ASSERT_NO_FATAL_FAILURE(Change(host, start + 35 * rate, 1));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(start + 49 * rate));
+    EXPECT_FLOAT_EQ(Marker(15), host.pcm[start + 37 * rate - 1]);
+    EXPECT_FLOAT_EQ(Marker(0, true), host.pcm[start + 37 * rate]);
+    EXPECT_FLOAT_EQ(Marker(7, true), host.pcm[start + 45 * rate - 1]);
+    EXPECT_FLOAT_EQ(0, host.pcm[start + 45 * rate]);
+    EXPECT_FLOAT_EQ(0, host.right[start + 48 * rate - 1]);
+    EXPECT_FLOAT_EQ(.25f, host.right[start + 48 * rate]);
+    host.Stop();
+}
 } // namespace
