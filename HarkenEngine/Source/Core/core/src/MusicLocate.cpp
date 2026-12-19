@@ -1276,11 +1276,14 @@ static void Retire(TreePlan& plan, Continuation& c, U64 now) {
     std::erase_if(plan.changes, [&](const auto& change) {
         if (removed.contains(change.attempt.op.owner)) return true;
         if (change.stage == ChangeStage::Cancelled) return change.decided < now;
+        // An earlier second handoff can retire the incoming pickup before
+        // this handoff's outgoing source has finished fading.
         return change.sync < now && (!change.source || change.sourceEnd <= now) &&
-            (!change.target || removed.contains(change.target));
+            (!change.target || removed.contains(change.target) || Find(plan, change.target) == plan.instances.end());
     });
     std::erase_if(plan.events, [&](const auto& e) {
         return removed.contains(e.instance) || removed.contains(e.attempt.op.owner) ||
+            (e.frame < now && (e.kind == EventKind::Withdraw || e.kind == EventKind::Restore)) ||
             (e.kind == EventKind::Sync && e.frame < now && !std::any_of(plan.changes.begin(), plan.changes.end(),
                 [&](const auto& x) { return x.attempt == e.attempt; }));
     });

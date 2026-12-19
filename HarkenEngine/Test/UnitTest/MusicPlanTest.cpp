@@ -2233,4 +2233,70 @@ TEST(MusicPlan, RefreshAfterSourceAdvancedNeverUsesElasticToExcuseALateDecoder) 
     }
 }
 
+TEST(MusicPlan, EarlierReturnRetiresTheFirstHandoffAfterItsTargetHasAlreadyGone) {
+    Score s;
+    const auto explore = s.Part(32);
+    const auto battle = s.Group(Mode::Match, {s.Part(16, .5), s.Part(16)}, {Switch(ExitAt::Immediate)});
+    auto leave = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+    leave.fadeOut = {1, absent, Ns(-.5), 500000000};
+    const auto root = s.Group(Mode::Match, {explore, battle},
+        {leave, Switch(ExitAt::Immediate, EnterAt::EntryPoint, 1, 0), Rule{}});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+    ASSERT_EQ(VN_OK, Set(s, p, 1, 1, 4.25));
+    const auto forward = p.changes.back();
+    ASSERT_FALSE(forward.locked.empty());
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 5.625));
+    EXPECT_EQ(forward.attempt, p.changes.back().attempt);
+    EXPECT_EQ(At(5.5), p.changes.back().actualStart);
+    ASSERT_EQ(VN_OK, Set(s, p, 1, 0, 5.75));
+    Played(p, 5.875);
+    const auto reverse = p.changes.back();
+    EXPECT_EQ(forward.target, reverse.source);
+    EXPECT_EQ(At(5.75), reverse.actualSync);
+    EXPECT_EQ(At(5.75), reverse.actualStart);
+    float sum = 0;
+    for (const auto& l : p.leaves) if (l.need.leaf.sound.low == 1) sum += EvaluateGain(l, At(5.875));
+    EXPECT_FLOAT_EQ(1.25f, sum);
+    EXPECT_EQ(nullptr, Audible(p, 2, 5.875));
+    EXPECT_EQ(nullptr, Audible(p, 3, 5.875));
+    ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(5.9), At(6.2)}, {}, p));
+    SelectionHistory history;
+    for (const auto& e : p.events) {
+        EXPECT_FALSE(e.kind == EventKind::Sync && e.attempt == forward.attempt);
+        if (e.kind == EventKind::End && e.frame == At(6))
+            ASSERT_EQ(VN_OK, ApplyReceipt(p, {e, e.frame}, history));
+    }
+    ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(6.25), At(6.5)}, {}, p));
+    for (const auto& c : p.changes) EXPECT_NE(forward.attempt, c.attempt);
+    ASSERT_NE(nullptr, Audible(p, 1, 6.25));
+    EXPECT_EQ(reverse.target, p.changes.back().target);
+}
+
+TEST(MusicPlan, RepeatedWithdrawalsRetireControlEventsButKeepTheAudibleRecovery) {
+    Score s;
+    auto rule = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+    rule.fadeOut = {1, absent, Ns(-1), 1000000000};
+    const auto root = s.Group(Mode::Match, {s.Part(200), s.Part(4)}, {rule, Rule{}});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+    const auto baseline = p.events.size();
+    for (unsigned n = 0; n < 64; ++n) {
+        const auto at = 2. * n;
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 1, at + .25));
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 0, at + 1.25));
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(at + 1.25), At(at + 1.5)}, {}, p));
+        EXPECT_TRUE(std::any_of(p.events.begin(), p.events.end(), [](const Event& e) {
+            return e.kind == EventKind::Withdraw;
+        }));
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(at + 1.375), At(at + 1.5)}, {}, p));
+        ASSERT_EQ(1u, p.leaves.size());
+        EXPECT_FLOAT_EQ(.875f, EvaluateGain(p.leaves[0], At(at + 1.375)));
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(at + 1.75), At(at + 1.875)}, {}, p));
+        EXPECT_TRUE(p.leaves[0].gains.empty());
+    }
+    EXPECT_EQ(baseline, p.events.size());
+    EXPECT_EQ(1u, p.changes.size());
+}
+
 } // namespace
