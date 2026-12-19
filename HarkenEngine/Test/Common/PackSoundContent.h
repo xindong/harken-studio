@@ -24,6 +24,7 @@ struct RuntimeMediaReferenceFixture {
     Pair pair = Pair::None;
     std::uint64_t nextPairDelayNs = 0;
     std::uint64_t stopDelayNs = 0;
+    std::uint64_t secondStopDelayNs = 0;
 };
 
 // Content pack whose action plays one Sound backed by its own stereo media.
@@ -129,6 +130,12 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
         pairedSteps[index].delay.numerator = runtimeMedia->stopDelayNs;
         programs[0].steps = pairedSteps.data();
         programs[0].expandedStepOccurrenceCount = programs[0].stepCount = index + 1;
+        if (runtimeMedia->secondStopDelayNs) {
+            pairedSteps[index + 1] = pairedSteps[index];
+            pairedSteps[index + 1].authoredEventIndex = index + 1;
+            pairedSteps[index + 1].delay.numerator = runtimeMedia->secondStopDelayNs;
+            programs[0].expandedStepOccurrenceCount = programs[0].stepCount = index + 2;
+        }
         programs[0].directFeatureMask = programs[0].transitiveFeatureMask = 1u;
         programs[0].programSemanticFingerprint = ComputeActionProgramFingerprintV1(programs[0]);
         programs[1].actionStableId = runtimeMedia->secondAction;

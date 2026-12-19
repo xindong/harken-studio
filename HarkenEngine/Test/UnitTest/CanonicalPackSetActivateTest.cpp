@@ -5484,20 +5484,25 @@ TEST(CanonicalPackSetActivate, HostColdStreamStartsOrCancelsWithoutReadingOnCall
 TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) {
     using namespace packstream;
     enum class Start { Resident, Cold, HeaderHeld, PayloadHeld, Replay, Cancel, PairHeader,
-                       PairPayload, PairShared, PendingReplay };
+                       PairPayload, PairShared, PendingReplay, NearAfterFarResident, NearAfterFarCold, NearAfterFarHeld };
     std::array<float, 2048> residentStop{};
+    std::array<float, 2048> residentNearStop{};
+    std::array<VnActionStepResult, 2> residentFar{};
     for (const auto kind : {Start::Resident, Start::Cold, Start::HeaderHeld, Start::PayloadHeld,
                             Start::Replay, Start::Cancel, Start::PairHeader, Start::PairPayload,
-                            Start::PairShared, Start::PendingReplay}) {
+                            Start::PairShared, Start::PendingReplay, Start::NearAfterFarResident,
+                            Start::NearAfterFarCold, Start::NearAfterFarHeld}) {
         SCOPED_TRACE(static_cast<int>(kind));
         constexpr unsigned frames = 24576;
         constexpr unsigned stopFrame = 4 * 256 + 12000;
-        const bool streamed = kind != Start::Resident;
+        const bool twoStops = kind == Start::NearAfterFarResident || kind == Start::NearAfterFarCold ||
+            kind == Start::NearAfterFarHeld;
+        const bool streamed = kind != Start::Resident && kind != Start::NearAfterFarResident;
         const bool pair = kind == Start::PairHeader || kind == Start::PairPayload || kind == Start::PairShared;
         const bool replayed = kind == Start::Replay || kind == Start::PendingReplay;
-        const auto stopIndex = pair ? 2u : 1u;
+        const auto stopIndex = pair || twoStops ? 2u : 1u;
         const bool held = pair || kind == Start::HeaderHeld || kind == Start::PayloadHeld ||
-            kind == Start::Cancel || kind == Start::PendingReplay;
+            kind == Start::Cancel || kind == Start::PendingReplay || kind == Start::NearAfterFarHeld;
         LogicalMedia sources[2];
         auto& media = sources[0];
         auto& sibling = sources[1];
@@ -5508,6 +5513,7 @@ TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) 
         RuntimeMediaReferenceFixture ref{media.id, streamed, streamed, media.bytes};
         ref.secondAction = harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1);
         ref.stopDelayNs = 250'000'000;
+        if (twoStops) ref.secondStopDelayNs = 50'000'000;
         if (pair) {
             sibling.id = harkentest::ObjectId(8392);
             sibling.bytes = media.bytes;
@@ -5549,10 +5555,19 @@ TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) 
         ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, stopIndex, &stop));
         EXPECT_EQ(1u, stop.capturedPlayableCount);
         EXPECT_EQ(1u, stop.remainingPlayableCount);
+        const auto checkFar = [&](unsigned phase) {
+            if (!twoStops) return;
+            VnActionStepResult far{sizeof(far)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 1, &far));
+            if (!streamed) residentFar[phase] = far;
+            EXPECT_EQ(residentFar[phase].state, far.state) << phase;
+            EXPECT_EQ(residentFar[phase].capturedPlayableCount, far.capturedPlayableCount) << phase;
+            EXPECT_EQ(residentFar[phase].remainingPlayableCount, far.remainingPlayableCount) << phase;
+        };
+        checkFar(0);
         std::array<float, 512> output{};
         unsigned audible{}, misaligned{};
-        const auto start = std::chrono::steady_clock::now();
-        for (unsigned block = 0; block < 175; ++block) {
+        for (unsigned block = 0; block < 225; ++block) {
             if (block == 24 && replayed) {
                 post.actionId = ref.secondAction;
                 ASSERT_EQ(VN_OK, Vn_PostAction(&post, &replay));
@@ -5586,14 +5601,26 @@ TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) 
                     const auto index = frame - (stopFrame - 1024);
                     if (kind == Start::Resident) residentStop[index] = value;
                     const auto wanted = (kind == Start::Replay ? 0.25f : 0.0f) +
-                        (held ? 0.0f : residentStop[index]);
+                        (held || twoStops ? 0.0f : residentStop[index]);
                     if (std::abs(value - wanted) > 0.000001f) ++misaligned;
                 }
+                constexpr unsigned nearFrame = 4 * 256 + 2400;
+                if (twoStops && frame >= nearFrame - 1024 && frame < nearFrame + 1024) {
+                    const auto index = frame - (nearFrame - 1024);
+                    if (!streamed) residentNearStop[index] = value;
+                    if (std::abs(value - (held ? 0.0f : residentNearStop[index])) > 0.000001f) ++misaligned;
+                }
             }
-            std::this_thread::sleep_until(start + std::chrono::milliseconds(2 * (block + 1)));
+            // Leave one block of schedule lead even on coarse host timers.
+            // Avoid consuming an overdue backlog after a slow worker pass.
+            if (block % 3 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(6));
         }
         EXPECT_FLOAT_EQ(0.25f, residentStop.front());
         EXPECT_FLOAT_EQ(0.0f, residentStop.back());
+        if (twoStops) {
+            EXPECT_FLOAT_EQ(0.25f, residentNearStop.front());
+            EXPECT_FLOAT_EQ(0.0f, residentNearStop.back());
+        }
         EXPECT_EQ(0u, misaligned);
         if (held) EXPECT_EQ(pair || replayed ? frames : 0u, audible);
         VnActionFiringInfo state{};
@@ -5601,6 +5628,7 @@ TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) 
         ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &state));
         EXPECT_EQ(kind == Start::Cancel ? VN_ACTION_OUTCOME_CANCELLED : VN_ACTION_OUTCOME_SUCCEEDED, state.outcome);
         EXPECT_EQ(0u, state.livePlayableCount);
+        checkFar(1);
         ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, stopIndex, &stop));
         if (kind != Start::Cancel) {
             EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, stop.state);
