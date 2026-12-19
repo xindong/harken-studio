@@ -551,7 +551,21 @@ void TimelineServiceCoordinator::Service() {
         engine_.hasDeferredPairFault = true;
         engine_.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     };
+    const auto expireOpeningPlays = [&] {
+        // A pending open still needs one pass to install the voice and another
+        // to observe its audio acknowledgement. Keep the publication lead, too.
+        const auto interval = std::max<std::uint64_t>(1, engine_.controlUpdateQuanta);
+        const auto required = std::max<std::uint64_t>(
+            engine_.timelinePool.PublishLeadQuanta(), 2 * interval);
+        engine_.actionDeferredRecords.ExpireOpeningPlays(
+            engine_.timelineDeferred, observedAudioSequence, engine_.config.blockFrames,
+            required, worker, [](const void* context, ActionDeferredRecordToken token) {
+                auto* owner = static_cast<const detail::ActionTimelineWorker*>(context);
+                return owner && owner->OpenCompleted(token);
+            });
+    };
     if (!engine_.runtimeTransportResetActive && engine_.actionDeferredRecords.LiveCount() != 0) {
+        expireOpeningPlays();
         for (const harken::FixedPlayClaimMode mode :
              {harken::FixedPlayClaimMode::BeforeDeadline,
               harken::FixedPlayClaimMode::Expired}) {
@@ -659,6 +673,7 @@ void TimelineServiceCoordinator::Service() {
             desiredCutoff = std::min(windowEnd, std::max(desiredCutoff, target));
         }
     }
+    if (!engine_.runtimeTransportResetActive) expireOpeningPlays();
     const std::uint64_t rollingBlocker =
         engine_.runtimeTransportResetActive
             ? UINT64_MAX

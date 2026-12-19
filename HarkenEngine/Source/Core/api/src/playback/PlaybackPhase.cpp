@@ -108,6 +108,34 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
                 }
                 return RowStep::Next;
             }
+            // Installation acknowledges the voice, not the first readable sample.
+            // A fixed Sound must either start on its authored page or retire its arm.
+            if (row.pendingFixedSoundPrebuffer && !arm.finalSourcePublished &&
+                (arm.state == harken::ArmState::PendingApply || arm.state == harken::ArmState::Armed)) {
+                harken::EngineTimelineVoiceInstallIdentity installed{};
+                const auto media = engine.CaptureTimelineVoiceInstallIdentity(row.renderHandle, &installed) &&
+                    harken::Engine::SameOriginalSingleArm(installed.startArm, row.arm) && installed.streamed
+                    ? engine.CapturedTimelineStreamStartStatus(installed) : harken::VariableReadCutStatus::Failed;
+                if (media != harken::VariableReadCutStatus::Applied) {
+                    const bool waiting = media == harken::VariableReadCutStatus::Waiting;
+                    const auto page = row.startFrame / blockFrames;
+                    const auto reserve = std::max<std::uint64_t>(engine.timelinePool.PublishLeadQuanta(),
+                                                                  engine.controlUpdateQuanta + 1u);
+                    if ((waiting && page > observedAudioSequence && page - observedAudioSequence >= reserve &&
+                         row.startFrame >= engine.timelinePool.PublishCutoffFrame()) ||
+                        !AbortTimelineArm(engine, row.arm)) {
+                        visit.blockPublication();
+                        return RowStep::Next;
+                    }
+                    row.phase = harken::EnginePlayableStartPhase::Cancelling;
+                    row.controlLifecycle = harken::PlayableControlLifecycle::FailingSourceActive;
+                    row.controlReason = waiting ? harken::PlayableControlReason::Deadline
+                                                : harken::PlayableControlReason::StartRefused;
+                    row.pendingFutureCount = 0;
+                    return RowStep::Next;
+                }
+                row.pendingFixedSoundPrebuffer = false;
+            }
             // A future arm cannot publish until the source is installed. Do not
             // seal the pages needed by earlier relative starts while waiting.
             if (!arm.armedCompletionSequence && row.InvocationValid() && row.Invocation().actionFiring != 0)

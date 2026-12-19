@@ -378,13 +378,7 @@ FixedPlayClaimStatus ActionDeferredRecordTable::ClaimFixedPlayPair(
             continue;
         }
         const std::uint64_t target = row.record.intendedBoundaryFrame;
-        const bool expired = renderedQuantum > target / blockFrames ||
-                             publishCutoffFrame > target;
-        if (mode == FixedPlayClaimMode::BeforeDeadline) {
-            if (expired || target >= windowEndFrame) continue;
-        } else if (!expired) {
-            continue;
-        }
+        if (mode == FixedPlayClaimMode::BeforeDeadline && target >= windowEndFrame) continue;
         DeferredIntentPool::Entry* entry = pool->Validate(
             row.poolToken, DeferredIntentEntryState::Held);
         if (entry == nullptr ||
@@ -401,19 +395,21 @@ FixedPlayClaimStatus ActionDeferredRecordTable::ClaimFixedPlayPair(
             }
             return FixedPlayClaimStatus::ProtocolViolation;
         }
-        if (mode == FixedPlayClaimMode::BeforeDeadline &&
-            entry->intent.notBeforeQuantum > renderedQuantum) {
-            continue;
-        }
+        const bool expired = renderedQuantum > target / blockFrames ||
+            publishCutoffFrame > target ||
+            entry->intent.mediaWait == DeferredMediaWait::Missed;
+        if ((mode == FixedPlayClaimMode::Expired) != expired) continue;
         if (mode == FixedPlayClaimMode::BeforeDeadline) {
+            if (entry->intent.notBeforeQuantum > renderedQuantum) continue;
             bool prerequisiteHeld = false;
             if (!InspectPlayPrerequisites(*pool, entry->intent, slot, &prerequisiteHeld, outFaultState))
                 return FixedPlayClaimStatus::ProtocolViolation;
             if (prerequisiteHeld) continue;
         }
-        if (selected == nullptr ||
-            DeferredPrecedes(entry->intent, slot, selected->intent,
-                     static_cast<std::uint32_t>(selected->intent.payload))) {
+        if (selected == nullptr || selected->intent.YieldsClaimTo(entry->intent) ||
+            (!entry->intent.YieldsClaimTo(selected->intent) &&
+             DeferredPrecedes(entry->intent, slot, selected->intent,
+                     static_cast<std::uint32_t>(selected->intent.payload)))) {
             selected = entry;
             selectedToken = row.poolToken;
         }
@@ -459,6 +455,8 @@ FixedPlayClaimStatus ActionDeferredRecordTable::ClaimFixedPlayPair(
             if ((row.retryReservation.Valid() ||
                  blocker->retryReservation.Valid() ||
                  (mode == FixedPlayClaimMode::BeforeDeadline &&
+                  blocker->intent.mediaWait != DeferredMediaWait::Missed &&
+                  !blocker->intent.CanYieldTo(selected->intent) &&
                   blocker->intent.notBeforeQuantum > renderedQuantum)) &&
                 DeferredPrecedes(blocker->intent, slot, selected->intent,
                          static_cast<std::uint32_t>(selected->intent.payload))) {
@@ -475,7 +473,7 @@ bool ActionDeferredRecordTable::RetryFixedPlayPair(
     DeferredIntentPool* pool, DeferredIntentToken poolToken,
     ActionDeferredRecordToken recordToken,
     std::uint64_t notBeforeQuantum,
-    bool reserveForRetryOwner) noexcept {
+    bool reserveForRetryOwner, bool waitingForOpen) noexcept {
     Row* row = Resolve(recordToken);
     if (pool == nullptr || row == nullptr ||
         row->state != ActionDeferredRecordState::Claimed ||
@@ -498,16 +496,48 @@ bool ActionDeferredRecordTable::RetryFixedPlayPair(
         entry->intent.executionOrdinal != row->record.executionOrdinal) {
         return false;
     }
-    entry->intent.notBeforeQuantum = notBeforeQuantum;
     if (reserveForRetryOwner) {
         const DeferredIntentRetryReservation reservation{
             poolToken, recordToken.slot, recordToken.generation};
         entry->retryReservation = reservation;
         row->retryReservation = reservation;
     }
-    entry->state = DeferredIntentEntryState::Held;
+    pool->HoldForRetry(*entry, notBeforeQuantum, waitingForOpen && !reserveForRetryOwner);
     row->state = ActionDeferredRecordState::Held;
     return true;
+}
+
+// Close the page for all missed independent opens at once. Pair ownership and
+// lease release stay with the ordinary per-rendered-quantum expiry claim.
+void ActionDeferredRecordTable::ExpireOpeningPlays(
+    DeferredIntentPool& pool, std::uint64_t renderedQuantum,
+    std::uint32_t blockFrames, std::uint64_t requiredQuanta,
+    const void* context, bool (*isReady)(const void*, ActionDeferredRecordToken)) noexcept {
+    if (!blockFrames || !liveCount_ || pool.m_firstOpeningFrame == UINT64_MAX) return;
+    const auto hasTime = [&](std::uint64_t target) {
+        return target > renderedQuantum && target - renderedQuantum >= requiredQuanta;
+    };
+    if (hasTime(pool.m_firstOpeningFrame / blockFrames)) return;
+    pool.m_firstOpeningFrame = UINT64_MAX;
+    for (std::uint32_t slot = 0; slot < rows_.size(); ++slot) {
+        const auto& row = rows_[slot];
+        if (row.state != ActionDeferredRecordState::Held || row.heldCancelOwned ||
+            row.retryReservation.Valid() || !row.record.intendedBoundaryFrame) continue;
+        const auto target = row.record.intendedBoundaryFrame / blockFrames;
+        auto* entry = pool.Validate(row.poolToken, DeferredIntentEntryState::Held);
+        if (!entry || entry->retryReservation.Valid() ||
+            entry->intent.soundTiming != DeferredSoundTiming::Fixed ||
+            entry->intent.mediaWait != DeferredMediaWait::Opening ||
+            entry->intent.payload != slot || entry->intent.ownerHandle != row.record.firing ||
+            entry->intent.ownerEpoch != row.record.ownerCancellationEpoch ||
+            entry->intent.dueFrame != row.record.intendedBoundaryFrame) continue;
+        if (hasTime(target)) {
+            pool.m_firstOpeningFrame = std::min(pool.m_firstOpeningFrame, entry->intent.dueFrame);
+            continue;
+        }
+        const bool ready = target > renderedQuantum && isReady && isReady(context, {slot, row.generation});
+        entry->intent.mediaWait = ready ? DeferredMediaWait::None : DeferredMediaWait::Missed;
+    }
 }
 
 bool ActionDeferredRecordTable::ClearFixedPlayPairRetryReservation(

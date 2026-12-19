@@ -210,7 +210,14 @@ public:
                             DeferredIntentToken poolToken,
                             ActionDeferredRecordToken recordToken,
                             std::uint64_t notBeforeQuantum,
-                            bool reserveForRetryOwner = false) noexcept;
+                            bool reserveForRetryOwner = false,
+                            bool waitingForOpen = false) noexcept;
+    void ExpireOpeningPlays(DeferredIntentPool& pool,
+                            std::uint64_t renderedQuantum,
+                            std::uint32_t blockFrames,
+                            std::uint64_t requiredQuanta,
+                            const void* context,
+                            bool (*isReady)(const void*, ActionDeferredRecordToken)) noexcept;
     bool ClearFixedPlayPairRetryReservation(
         DeferredIntentPool* pool, DeferredIntentToken poolToken,
         ActionDeferredRecordToken recordToken) noexcept;

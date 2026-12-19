@@ -2513,6 +2513,14 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             intent.commitSequence =
                 ActionPlanCommitSequence(*plan, engine.logicCommits.Current());
             intent.executionOrdinal = planned.executionOrdinal;
+            if (record.step.opcode == harken::ActionOpcodeV1::Play) {
+                intent.soundTiming = record.intendedBoundaryFrame
+                    ? harken::DeferredSoundTiming::Fixed
+                    : harken::DeferredSoundTiming::Relative;
+                if (record.step.target.kind == harken::ActionTargetKindV1::Sound &&
+                    plan->stepCount == 1 && plan->firingCount == 1 && !plan->materializingDeferred)
+                    intent.independentSound = record.step.target.stableId;
+            }
             const auto added = engine.timelineDeferred.AddPrepared(intent);
             if (added.status != harken::DeferredIntentRefusal::None) {
                 plan->result = added.status == harken::DeferredIntentRefusal::OutOfMemory ? VN_OUT_OF_MEMORY :

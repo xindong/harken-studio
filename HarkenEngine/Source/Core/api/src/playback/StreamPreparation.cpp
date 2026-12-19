@@ -4,13 +4,15 @@
 namespace harken::detail {
 VnResult ActionTimelineWorker::ResolveStream(const PackPartitionLease& lease, const std::shared_ptr<const PackMediaRange>& range,
                        StreamManager::StreamFacts* facts, std::shared_ptr<const PackMediaRange>* prepared) {
+    const auto record = currentDeferred_ ? currentDeferred_->record : ActionDeferredRecordToken{};
+    auto* waiting = currentDeferred_ ? &currentDeferred_->waitingForOpen : nullptr;
     auto it = std::find_if(opens_.begin(), opens_.end(), [&](const PendingOpen& entry) {
-        return entry.job->input == range && entry.record.slot == currentDeferred_.slot &&
-            entry.record.generation == currentDeferred_.generation &&
-            (currentDeferred_.Valid() || entry.lease.leaseToken == lease.leaseToken);
+        return entry.job->input == range && entry.record.slot == record.slot &&
+            entry.record.generation == record.generation &&
+            (record.Valid() || entry.lease.leaseToken == lease.leaseToken);
     });
     if (it != opens_.end()) {
-        const auto result = engine_.streams.ResolvePackSource(range, facts, prepared, &it->job);
+        const auto result = engine_.streams.ResolvePackSource(range, facts, prepared, &it->job, waiting);
         if (result == VN_OK && !it->record.Valid() && range->external) {
             // Selection rollback destroys the local voice, including its lease.
             // Keep the range through stream-floor retries and sibling opens.
@@ -25,15 +27,26 @@ VnResult ActionTimelineWorker::ResolveStream(const PackPartitionLease& lease, co
     }
     if (!armed_) return engine_.streams.ResolvePackSource(range, facts, prepared);
     std::shared_ptr<StreamManager::SourceOpen> job;
-    const auto result = engine_.streams.ResolvePackSource(range, facts, prepared, &job);
+    const auto result = engine_.streams.ResolvePackSource(range, facts, prepared, &job, waiting);
     if (job) {
-        try { opens_.push_back({currentDeferred_, lease, job}); }
+        try { opens_.push_back({record, lease, job}); }
         catch (...) {
             job->cancelled.store(true, std::memory_order_release);
             return VN_OUT_OF_MEMORY;
         }
     }
     return result;
+}
+
+bool ActionTimelineWorker::OpenCompleted(ActionDeferredRecordToken record) const noexcept {
+    bool found = false;
+    for (const auto& entry : opens_) {
+        if (entry.record.slot != record.slot || entry.record.generation != record.generation) continue;
+        if (!entry.job->complete.load(std::memory_order_acquire) || entry.job->result == VN_BACKPRESSURE)
+            return false;
+        found = true;
+    }
+    return found;
 }
 
 void ActionTimelineWorker::CancelOpens() noexcept {

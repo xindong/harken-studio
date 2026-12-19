@@ -21,10 +21,20 @@ public:
     ~ActionTimelineWorker();
 
     struct DeferredScope {
-        explicit DeferredScope(ActionDeferredRecordToken token) : previous(currentDeferred_) { currentDeferred_ = token; }
+        explicit DeferredScope(ActionDeferredRecordToken token)
+            : previous(currentDeferred_), record(token) { currentDeferred_ = this; }
         ~DeferredScope() { currentDeferred_ = previous; }
-        ActionDeferredRecordToken previous;
+        DeferredScope* previous;
+        ActionDeferredRecordToken record;
+        bool waitingForOpen = false;
     };
+
+    static bool WaitingForOpen(ActionDeferredRecordToken record) noexcept {
+        return currentDeferred_ && currentDeferred_->record.slot == record.slot &&
+            currentDeferred_->record.generation == record.generation && currentDeferred_->waitingForOpen;
+    }
+
+    bool OpenCompleted(ActionDeferredRecordToken record) const noexcept;
 
     struct ServiceScope {
         explicit ServiceScope(ActionTimelineWorker* worker) : previous(currentService_) {
@@ -90,7 +100,7 @@ private:
         std::uint64_t sourceGeneration = 0;
     };
     inline static thread_local ActionTimelineWorker* currentService_ = nullptr;
-    inline static thread_local ActionDeferredRecordToken currentDeferred_{};
+    inline static thread_local DeferredScope* currentDeferred_ = nullptr;
     std::vector<PendingOpen> opens_;
     bool armed_ = false;
     bool burst_ = false;

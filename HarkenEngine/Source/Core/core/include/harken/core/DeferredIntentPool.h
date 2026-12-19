@@ -19,6 +19,7 @@
 #ifndef HARKEN_CORE_DEFERRED_INTENT_POOL_H
 #define HARKEN_CORE_DEFERRED_INTENT_POOL_H
 
+#include "harken/ObjectId.h"
 #include "harken/core/LogicCommitCoordinator.h"
 #include "harken/core/PlayableInstanceTable.h"
 
@@ -36,11 +37,16 @@ enum class DeferredIntentOwnerDomain : std::uint8_t {
     Action = 1,
 };
 
-// One far-future intent. The payload is opaque: the pool holds and releases
-// intents, it does not interpret them.
+enum class DeferredSoundTiming : std::uint8_t { Ordered, Relative, Fixed };
+enum class DeferredMediaWait : std::uint8_t { None, Opening, Missed };
+
+// Only a standalone direct Sound can declare independence at admission.
+// The payload remains opaque to the pool.
 struct DeferredIntent {
     DeferredIntentOwnerDomain ownerDomain =
         DeferredIntentOwnerDomain::Playable;
+    DeferredSoundTiming soundTiming = DeferredSoundTiming::Ordered;
+    DeferredMediaWait mediaWait = DeferredMediaWait::None;
     std::uint64_t ownerHandle = 0;
     std::uint64_t ownerEpoch = 0;
     std::uint64_t dueFrame = 0;
@@ -48,6 +54,24 @@ struct DeferredIntent {
     LogicCommitSequence commitSequence = 0;
     std::uint64_t executionOrdinal = 0;
     std::uint64_t notBeforeQuantum = 0;
+    VnObjectId independentSound{};
+
+    bool CanYieldTo(const DeferredIntent& other) const noexcept {
+        return mediaWait == DeferredMediaWait::Opening &&
+               soundTiming != DeferredSoundTiming::Ordered &&
+               other.soundTiming != DeferredSoundTiming::Ordered &&
+               ownerDomain == DeferredIntentOwnerDomain::Action &&
+               other.ownerDomain == DeferredIntentOwnerDomain::Action &&
+               ownerHandle != other.ownerHandle && commitSequence && other.commitSequence &&
+               commitSequence != other.commitSequence && !IsNull(independentSound) &&
+               !IsNull(other.independentSound) && independentSound != other.independentSound;
+    }
+
+    // Give an untried peer a turn, then rotate outstanding independent opens.
+    bool YieldsClaimTo(const DeferredIntent& other) const noexcept {
+        return dueFrame == other.dueFrame && CanYieldTo(other) &&
+               (other.mediaWait != DeferredMediaWait::Opening || notBeforeQuantum > other.notBeforeQuantum);
+    }
 };
 
 enum class DeferredIntentRefusal : std::uint32_t {
@@ -137,7 +161,8 @@ public:
                            std::uint64_t currentQuantum = UINT64_MAX,
                            StaleIntentSink stale = {});
     DeferredIntentRefusal Retry(DeferredIntentToken token,
-                                std::uint64_t notBeforeQuantum = 0);
+                                std::uint64_t notBeforeQuantum = 0,
+                                bool waitingForOpen = false);
     DeferredIntentAddResult Replace(DeferredIntentToken token,
                                     const DeferredIntent& intent);
     bool Release(DeferredIntentToken token);
@@ -195,6 +220,7 @@ private:
     std::uint32_t OccupancyForOwner(DeferredIntentOwnerDomain domain,
                                     std::uint64_t ownerHandle) const;
     void FreeEntry(Entry& entry);
+    void HoldForRetry(Entry& entry, std::uint64_t notBeforeQuantum, bool waitingForOpen) noexcept;
 
     GrowingRowStorage<Entry> m_entries;
     std::uint32_t m_limit = UINT32_MAX;
@@ -203,6 +229,8 @@ private:
     std::uint32_t m_count = 0;
     std::uint32_t m_preparedCount = 0;
     std::uint32_t m_highWater = 0;
+    // Conservative lower bound, refreshed only on reaching an open's deadline.
+    std::uint64_t m_firstOpeningFrame = UINT64_MAX;
 };
 
 } // namespace harken

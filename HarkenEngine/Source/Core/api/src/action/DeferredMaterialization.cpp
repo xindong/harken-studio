@@ -176,8 +176,8 @@ bool ReleaseActionDeferredTargetLease(
 bool RetryActionDeferredClaim(
     Engine& engine, DeferredIntentToken poolToken,
     ActionDeferredRecordToken recordToken,
-    std::uint64_t retryQuantum) noexcept {
-    return engine.timelineDeferred.Retry(poolToken, retryQuantum) ==
+    std::uint64_t retryQuantum, bool waitingForOpen) noexcept {
+    return engine.timelineDeferred.Retry(poolToken, retryQuantum, waitingForOpen) ==
                DeferredIntentRefusal::None &&
            engine.actionDeferredRecords.RetryClaim(recordToken);
 }
@@ -333,13 +333,14 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         const std::uint64_t next = stamp == UINT64_MAX
                                        ? UINT64_MAX
                                        : stamp + 1u;
+        const bool waitingForOpen = detail::ActionTimelineWorker::WaitingForOpen(recordToken);
         const bool retried =
             record.step.opcode == ActionOpcodeV1::Play &&
                     record.intendedBoundaryFrame != 0
                 ? engine.actionDeferredRecords.RetryFixedPlayPair(
-                      &engine.timelineDeferred, claim.token, recordToken, next)
+                      &engine.timelineDeferred, claim.token, recordToken, next, false, waitingForOpen)
                 : RetryActionDeferredClaim(engine, claim.token, recordToken,
-                                           next);
+                                           next, waitingForOpen);
         return retried
                    ? TimelineDeferredMaterializeStatus::Retry
                    : TimelineDeferredMaterializeStatus::NotOwned;
@@ -360,8 +361,9 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     const auto delayedPlayExpired = [&]() noexcept {
         return record.step.opcode == ActionOpcodeV1::Play &&
             record.intendedBoundaryFrame != 0 &&
-            engine.mixer.BlocksRendered() >
-                record.intendedBoundaryFrame / engine.config.blockFrames;
+            (claim.intent.mediaWait == DeferredMediaWait::Missed ||
+             engine.mixer.BlocksRendered() >
+                record.intendedBoundaryFrame / engine.config.blockFrames);
     };
     const auto blockNewPageStart = [&](
         const EnginePlayableServiceRow* row) noexcept {
@@ -607,6 +609,10 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             scratch.row->privateOrdinaryDeferredRollbackSlot = UINT32_MAX;
             scratch.row->privateOrdinaryDeferredRollbackGeneration = 0;
             retained.active = false;
+            scratch.row->pendingFixedSoundPrebuffer =
+                claim.intent.soundTiming == DeferredSoundTiming::Fixed && !IsNull(claim.intent.independentSound) &&
+                detail::ActionTimelineWorker::CurrentService() &&
+                scratch.row->usesCapturedVoice && scratch.row->capturedVoice.Facts().streamed;
             blockNewPageStart(scratch.row);
             ActionFiringStepResult result = DeferredActionResult(
                 record, ActionStepState::Active, VN_OK,

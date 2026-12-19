@@ -87,6 +87,9 @@ std::uint64_t DeferredIntentPool::EarliestHeldDueBefore(
     std::uint64_t earliest = UINT64_MAX;
     for (const Entry& entry : m_entries) {
         if (entry.state == DeferredIntentEntryState::Held &&
+            (entry.retryReservation.Valid() ||
+             (entry.intent.soundTiming != DeferredSoundTiming::Relative &&
+              entry.intent.mediaWait != DeferredMediaWait::Missed)) &&
             entry.intent.dueFrame < cutoffFrame) {
             earliest = std::min(earliest, entry.intent.dueFrame);
         }
@@ -211,6 +214,7 @@ std::uint32_t DeferredIntentPool::ClaimDue(
     for (std::uint32_t slot = 0; slot < scanCapacity; ++slot) {
         Entry& entry = m_entries[slot];
         if (entry.state != DeferredIntentEntryState::Held ||
+            entry.intent.mediaWait == DeferredMediaWait::Missed ||
             entry.intent.dueFrame >= windowEndFrame) {
             continue;
         }
@@ -225,7 +229,8 @@ std::uint32_t DeferredIntentPool::ClaimDue(
             continue;
         }
         ++due;
-        if (entry.retryReservation.Valid()) {
+        if (entry.retryReservation.Valid() ||
+            entry.intent.notBeforeQuantum > currentQuantum) {
             continue;
         }
         bool classBlocked = false;
@@ -235,7 +240,8 @@ std::uint32_t DeferredIntentPool::ClaimDue(
             if (blocker.state != DeferredIntentEntryState::Held ||
                 blocker.intent.dueFrame != entry.intent.dueFrame ||
                 (!blocker.retryReservation.Valid() &&
-                 (currentQuantum == UINT64_MAX ||
+                 (blocker.intent.mediaWait == DeferredMediaWait::Missed ||
+                  blocker.intent.CanYieldTo(entry.intent) ||
                   blocker.intent.notBeforeQuantum <= currentQuantum))) {
                 continue;
             }
@@ -257,8 +263,10 @@ std::uint32_t DeferredIntentPool::ClaimDue(
         const DeferredIntentClaim candidate = {
             {slot, entry.generation}, entry.intent};
         std::uint32_t insertion = claimed;
-        while (insertion > 0 &&
-               precedes(candidate.intent, out[insertion - 1].intent)) {
+        while (insertion > 0) {
+            const auto& prior = out[insertion - 1].intent;
+            if (!prior.YieldsClaimTo(candidate.intent) &&
+                (candidate.intent.YieldsClaimTo(prior) || !precedes(candidate.intent, prior))) break;
             --insertion;
         }
         if (claimed < capacity) {
@@ -286,14 +294,26 @@ std::uint32_t DeferredIntentPool::ClaimDue(
     return claimed;
 }
 
+void DeferredIntentPool::HoldForRetry(
+    Entry& entry, std::uint64_t notBeforeQuantum, bool waitingForOpen) noexcept {
+    auto& intent = entry.intent;
+    intent.notBeforeQuantum = notBeforeQuantum;
+    intent.mediaWait = waitingForOpen && !IsNull(intent.independentSound) &&
+        intent.soundTiming != DeferredSoundTiming::Ordered
+        ? DeferredMediaWait::Opening : DeferredMediaWait::None;
+    if (intent.mediaWait == DeferredMediaWait::Opening && intent.soundTiming == DeferredSoundTiming::Fixed)
+        m_firstOpeningFrame = std::min(m_firstOpeningFrame, intent.dueFrame);
+    entry.state = DeferredIntentEntryState::Held;
+}
+
 DeferredIntentRefusal DeferredIntentPool::Retry(
-    DeferredIntentToken token, std::uint64_t notBeforeQuantum) {
+    DeferredIntentToken token, std::uint64_t notBeforeQuantum,
+    bool waitingForOpen) {
     Entry* entry = Validate(token, DeferredIntentEntryState::Claimed);
     if (entry == nullptr) {
         return DeferredIntentRefusal::ProtocolViolation;
     }
-    entry->intent.notBeforeQuantum = notBeforeQuantum;
-    entry->state = DeferredIntentEntryState::Held;
+    HoldForRetry(*entry, notBeforeQuantum, waitingForOpen);
     return DeferredIntentRefusal::None;
 }
 
@@ -368,6 +388,7 @@ bool DeferredIntentPool::ResetForTransport() noexcept {
     }
     m_count = 0;
     m_preparedCount = 0;
+    m_firstOpeningFrame = UINT64_MAX;
     return true;
 }
 

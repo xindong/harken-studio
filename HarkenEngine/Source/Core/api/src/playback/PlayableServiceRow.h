@@ -89,6 +89,7 @@ public:
     std::uint32_t childAudibleRetiringCount = 0;
     std::uint32_t pendingFutureCount = 0;
     bool pendingImmediateRetry = false;
+    bool pendingFixedSoundPrebuffer = false;
     std::uint64_t pendingDirectEntryFrame = 0;
     bool zeroWorkMarker = false;
     bool hasZeroWorkCompletion = false;
