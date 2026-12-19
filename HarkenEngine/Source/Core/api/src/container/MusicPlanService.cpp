@@ -1,5 +1,6 @@
 #include "MusicPlanService.h"
 #include "MusicOperation.h"
+#include "QueueContinuation.h"
 #include "PreparationContext.h"
 #include "../control/VoiceControl.h"
 #include "harken/media/PackMediaRange.h"
@@ -7,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <tuple>
 
 namespace harken_api {
 namespace {
@@ -46,12 +48,12 @@ VnResult ResolvePath(harken::Engine& engine, const harken::EngineMusicTree& tree
 // Capture lazily so a static Track never consumes a variable service slot.
 struct MusicInputs {
     harken::Engine& engine;
-    const harken::EngineMusicTree& tree;
+    harken::EngineMusicTree& tree;
     const ContainerPreparationContext* action;
     U64 frame;
     mutable ScopedActionVariableReadCut variables;
 
-    MusicInputs(harken::Engine& e, const harken::EngineMusicTree& t, U64 at,
+    MusicInputs(harken::Engine& e, harken::EngineMusicTree& t, U64 at,
         const ContainerPreparationContext* entry = nullptr) noexcept
         : engine(e), tree(t), action(entry), frame(at), variables{e.variables} {}
 
@@ -72,6 +74,16 @@ struct MusicInputs {
         return service.CaptureActionReadCut(a.emitter, frame, a.originalSingleIssue, ordinal, &variables.ref);
     }
     VnResult Read(VnVariableId variable, float& value) const noexcept {
+        if (std::find(tree.inputs.begin(), tree.inputs.end(), variable) == tree.inputs.end()) {
+            try {
+                tree.inputs.push_back(variable);
+                if (tree.writes.capacity() == 0)
+                    tree.writes.reserve(engine.timelinePool.PageCount() + 1ull);
+            } catch (...) {
+                harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
+                return VN_OUT_OF_MEMORY;
+            }
+        }
         if (!Capture()) return VN_BACKPRESSURE;
         switch (engine.variables.ReadCutReader(variables.ref).Read(variable, &value)) {
         case harken::VariableReadCutValueStatus::Value: return VN_OK;
@@ -208,10 +220,44 @@ VnResult MakeMusicRecord(harken::Engine& engine, harken::EngineMusicTree& tree,
     leaf->child = &child;
     leaf->planned = planned;
     leaf->binding.beginFrame = need.required.first;
-    leaf->binding.endFrame = need.required.last;
+    leaf->binding.endFrame = planned.originalLast;
     leaf->binding.receipt = &leaf->receipt;
     tree.leaves.push_back(std::move(leaf));
     return VN_OK;
+}
+
+void NoteMusicWrite(void* context, const harken::VariableScopeKey& scope,
+    VnVariableId variable, U64 due, harken::LogicCommitSequence sequence, U32 ordinal) noexcept {
+    auto& engine = *static_cast<harken::Engine*>(context);
+    if (!engine.musicSession) return;
+    const auto emitter = scope.scope == harken::VariableScopeV1::Global ? VnEmitterHandle{} :
+        (static_cast<U64>(scope.emitterGeneration) << 32) | scope.emitterSlot;
+    const auto blocks = engine.mixer.BlocksRendered();
+    const U64 received = blocks > mu::forever / engine.config.blockFrames ?
+        mu::forever : blocks * engine.config.blockFrames;
+    for (const auto& owned : engine.musicSession->trees) {
+        auto& tree = *owned;
+        const auto& id = tree.plan.origin.identity;
+        if (tree.cancelled || tree.failed || (emitter && id.emitter != emitter) ||
+            (id.commitSequence == sequence && ordinal < id.executionOrdinal) ||
+            std::find(tree.inputs.begin(), tree.inputs.end(), variable) == tree.inputs.end()) continue;
+        const harken::EngineMusicWrite write{variable, emitter, received, due, sequence, ordinal};
+        // A control transaction is observed as one cut. Multiple writes for
+        // the same output boundary determine the final value together.
+        const auto found = std::find_if(tree.writes.begin(), tree.writes.end(),
+            [due](const auto& previous) { return previous.due == due; });
+        if (found != tree.writes.end()) {
+            if (sequence >= found->sequence) *found = write;
+            ++tree.coalesced;
+        } else if (tree.writes.size() < tree.writes.capacity()) {
+            tree.writes.push_back(write);
+        } else {
+            // The variable service retains the values. Read the whole cut on
+            // wake even if more scheduled orders arrived than writable pages.
+            if (!tree.refresh || due < tree.refresh->due) tree.refresh = write;
+            ++tree.coalesced;
+        }
+    }
 }
 
 void DiscardUnpublishedTrees(harken::EngineMusicSession& session) noexcept {
@@ -227,7 +273,10 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
     const harken::music::ResolvedNode& node, harken::EngineActionPlayScratch& scratch) noexcept try {
     auto& engine = *context.engine;
     if (!scratch.packLeaseOwned || !node || context.startFrame == mu::forever) return VN_BAD_PACK;
-    if (!engine.musicSession) engine.musicSession = std::make_shared<harken::EngineMusicSession>();
+    if (!engine.musicSession) {
+        engine.musicSession = std::make_shared<harken::EngineMusicSession>();
+        engine.variables.ObserveAcceptedWrites(&engine, NoteMusicWrite);
+    }
     auto& session = *engine.musicSession;
     DiscardUnpublishedTrees(session);
     if (!session.nextTree) return VN_BACKPRESSURE;
@@ -260,6 +309,7 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
     const auto status = mu::LocateAt(inputs.Reader(), request, session.history, planned);
     if (status != VN_OK) return status;
     tree->plan = std::move(planned);
+    tree->nextService = tree->base;
     // Forecasts beyond the service interval own neither a voice nor a draw.
     auto& children = aggregate->children;
     children.reserve(tree->plan.leaves.size());
@@ -267,6 +317,7 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
         if (!MusicLeafIncluded(tree->plan, leaf, tree->through) || leaf.need.required.last <= tree->base) continue;
         const bool pending = leaf.need.required.first > tree->base &&
             leaf.need.required.first >= engine.timelinePool.WindowEndFrame();
+        tree->needsAudio |= pending;
         const auto created = MakeMusicRecord(engine, *tree, leaf, children.emplace_back(), pending);
         if (created != VN_OK) return created;
     }
@@ -308,6 +359,347 @@ void BindMusicInstallation(harken::EngineMusicLeaf& leaf, harken::TimelineSemant
         }
     }
     scope.emplace(leaf.media.get(), leaf.media ? &leaf.proof : nullptr, &leaf.binding);
+}
+
+namespace {
+using Tree = harken::EngineMusicTree;
+using Proposal = harken::EngineMusicProposal;
+using Leaf = harken::EngineMusicLeaf;
+
+bool SameLeaf(const mu::Need& a, const mu::Need& b) noexcept {
+    return a.leaf.id == b.leaf.id && a.attempt == b.attempt &&
+        a.instance == b.instance && a.resourceClosureToken == b.resourceClosureToken;
+}
+
+Leaf* CurrentLeaf(Tree& tree, const mu::Need& need) noexcept {
+    for (auto& active : tree.leaves)
+        if (!active->withdrawn && SameLeaf(active->planned.need, need)) return active.get();
+    return nullptr;
+}
+
+mu::MusicMediaRequest MediaRequest(harken::Engine& engine, const Tree& tree, const mu::Need& need) noexcept {
+    const auto& id = tree.plan.origin.identity;
+    const auto& source = need.source;
+    mu::MusicMediaRequest request{};
+    request.key = {tree.lease.leaseToken, id.world, id.root, id.transport, id.firing,
+        id.executionOrdinal, need.attempt.op.owner, need.attempt.op.sequence, need.attempt.transport,
+        need.attempt.attempt, need.attempt.contentRevision, need.attempt.ruleRevision};
+    request.leaf = need.leaf.id;
+    request.resourceClosureToken = need.resourceClosureToken;
+    request.contentRevision = need.contentRevision;
+    request.sourceGeneration = need.sourceGeneration;
+    request.decodeEpoch = need.attempt.attempt;
+    request.sourceStartFrame = source.sourceStartFrame;
+    request.sourcePhase = source.sourcePhase;
+    request.loopStartFrame = source.loopStartFrame;
+    request.loopEndFrame = source.loopEndFrame;
+    request.loopCount = source.loopCount;
+    request.sourcePerOutput = source.resolvedSourceRatio;
+    request.firstFrame = need.required.first;
+    const U64 configured = (static_cast<U64>(engine.config.prebufferMs) * source.mixRate + 999u) / 1000u;
+    const auto span = std::max<U64>(engine.config.blockFrames, configured);
+    request.requiredThroughExclusive = std::min(need.required.last, SaturatingAdd(request.firstFrame, span));
+    request.lookaheadFrames = 1;
+    request.pendingSlotReservations = engine.pendingStreamReservations;
+    return request;
+}
+
+VnResult ProveMedia(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 now,
+    U64 earliest, bool& waiting) {
+    waiting = false;
+    for (const auto& leaf : proposed.plan.leaves) {
+        const auto& need = leaf.need;
+        if (need.required.last <= now || CurrentLeaf(tree, need) ||
+            !MusicLeafIncluded(proposed.plan, leaf, proposed.through)) continue;
+        const auto request = MediaRequest(engine, tree, need);
+        auto item = std::find_if(proposed.media.begin(), proposed.media.end(),
+            [&](const auto& existing) { return SameLeaf(existing.need, need); });
+        VnResult status;
+        if (item != proposed.media.end()) {
+            if (item->proof.state == mu::MusicMediaState::Covered) continue;
+            if (!item->reservation) return VN_BAD_PACK;
+            status = item->reservation->Poll(item->reservation->Request().key, item->proof);
+        } else {
+            auto& entry = proposed.media.emplace_back();
+            entry.need = need;
+            if (need.source.residentExactMedia) {
+                status = mu::CheckResidentMusicWindow(request, need.source.pcmFrameCount, entry.proof);
+            } else {
+                harken::PCMRegistry::PackReference reference;
+                if (engine.packs.LookupExactClosureReference(need.resourceClosureToken,
+                        need.leaf.sound, engine.registry, &reference) != VN_OK || !reference.Range())
+                    return VN_BAD_PACK;
+                entry.reservation = std::make_unique<mu::MusicMediaReservation>();
+                status = entry.reservation->Prepare(engine.streams, request, reference.Range(), entry.proof);
+            }
+        }
+        if (status == VN_BACKPRESSURE || status == VN_NO_STREAM) {
+            waiting = true;
+            proposed.deferred |= need.required.first <= earliest;
+            continue;
+        }
+        if (status != VN_OK) return status;
+    }
+    return VN_OK;
+}
+
+VnResult MoveLateEntry(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 now, U64 earliest) {
+    const auto late = std::find_if(proposed.plan.leaves.begin(), proposed.plan.leaves.end(),
+        [&](const auto& leaf) {
+            return leaf.need.required.first < earliest && leaf.need.required.last > now &&
+                !CurrentLeaf(tree, leaf.need);
+        });
+    if (late == proposed.plan.leaves.end()) return VN_OK;
+    const auto attempt = late->need.attempt;
+    MusicInputs inputs(engine, tree, tree.transport.ToMixFrame(earliest));
+    mu::TreePlan shifted;
+    const auto status = mu::DeferUntil(inputs.Reader(), proposed.plan, attempt, earliest,
+        {now, proposed.through}, engine.musicSession->history, shifted);
+    if (status != VN_OK) return status;
+    proposed.plan = std::move(shifted);
+    std::erase_if(proposed.media, [&](const auto& entry) {
+        return std::none_of(proposed.plan.leaves.begin(), proposed.plan.leaves.end(),
+            [&](const auto& leaf) { return SameLeaf(entry.need, leaf.need); });
+    });
+    proposed.deferred = false;
+    return VN_OK;
+}
+
+bool ContainsAttempt(const mu::TreePlan& plan, const mu::Attempt& attempt) noexcept {
+    for (const auto& instance : plan.instances) if (instance.attempt == attempt) return true;
+    for (const auto& change : plan.changes)
+        if (change.attempt == attempt && change.stage != mu::ChangeStage::Cancelled) return true;
+    return false;
+}
+
+bool ReplacesFade(const mu::TreePlan& next, const harken::EngineMusicOperation& old, U64 now) noexcept {
+    for (const auto& leaf : next.leaves) {
+        if (std::none_of(old.members.begin(), old.members.end(),
+                [&](const auto* member) { return SameLeaf(member->planned.need, leaf.need); })) continue;
+        for (const auto& gain : leaf.gains)
+            if (gain.transition && gain.kind == mu::GainKind::FadeOut &&
+                gain.owner != old.attempt.op && gain.first <= static_cast<mu::I64>(now) &&
+                gain.last > static_cast<mu::I64>(now)) return true;
+    }
+    return false;
+}
+
+VnResult WithdrawSuperseded(Tree& tree, const mu::TreePlan& next, U64 now) noexcept {
+    for (auto& op : tree.operations) {
+        if (op->cancelled || op->retired || !op->published || op->anchor < now ||
+            ContainsAttempt(next, op->attempt)) continue;
+        // If the mixer claimed the target while control was evaluating, its
+        // receipt wins. Reconcile the input against the new source next pass.
+        if (op->audio.Receipt().locked) return VN_IN_USE;
+    }
+    for (auto& op : tree.operations) {
+        if (op->cancelled || op->retired || !op->published || op->anchor < now ||
+            ContainsAttempt(next, op->attempt)) continue;
+        const auto status = ReplacesFade(next, *op, now)
+            ? op->audio.CancelAndReplace(op->desc.key, now) : op->audio.Cancel(op->desc.key, now);
+        if (status != VN_OK) return status;
+        op->cancelled = true;
+    }
+    for (auto& leaf : tree.leaves) {
+        if (leaf->withdrawn || leaf->planned.need.required.first < now) continue;
+        if (std::any_of(next.leaves.begin(), next.leaves.end(),
+            [&](const auto& l) { return SameLeaf(leaf->planned.need, l.need); })) continue;
+        leaf->withdrawn = true;
+        auto& child = *leaf->child;
+        child.replacedBeforeOnset = true;
+        if (child.pendingEntry) child.reason = harken::PlayableControlReason::StopRequested;
+    }
+    return VN_OK;
+}
+
+VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
+    Tree& tree, Proposal& candidate, U64 now) {
+    auto& state = *row.scheduleAggregate->musicTree;
+    auto& session = *engine.musicSession;
+    const auto firstNew = tree.leaves.size();
+    const auto savedOrdinal = tree.nextOrdinal;
+    auto batch = std::make_unique<harken::EngineMusicScheduleBatch>();
+    batch->children.reserve(candidate.media.size());
+    state.batches.reserve(state.batches.size() + 1);
+    tree.leaves.reserve(tree.leaves.size() + candidate.media.size());
+    const auto rollback = [&] {
+        tree.leaves.resize(firstNew);
+        tree.nextOrdinal = savedOrdinal;
+    };
+    for (const auto& planned : candidate.plan.leaves) {
+        const auto& need = planned.need;
+        if (need.required.last <= now || CurrentLeaf(tree, need) ||
+            !MusicLeafIncluded(candidate.plan, planned, candidate.through)) continue;
+        auto item = std::find_if(candidate.media.begin(), candidate.media.end(),
+            [&](const auto& prepared) { return SameLeaf(prepared.need, need); });
+        if (item == candidate.media.end() || item->proof.state != mu::MusicMediaState::Covered) {
+            rollback();
+            return VN_BACKPRESSURE;
+        }
+        auto& child = batch->children.emplace_back();
+        const auto created = MakeMusicRecord(engine, tree, planned, child, true);
+        if (created != VN_OK) {
+            rollback();
+            return created;
+        }
+        const auto mix = tree.transport.ToMixFrame(need.required.first);
+        if (mix < row.startFrame || mix == mu::forever) {
+            rollback();
+            return VN_INVALID_ARG;
+        }
+        child.startOffsetFrames = mix - row.startFrame;
+        child.musicLeaf->proof = item->proof;
+    }
+    auto history = session.history;
+    for (const auto& ticket : tree.plan.selections)
+        if (!ContainsAttempt(candidate.plan, ticket.attempt)) mu::AbandonSelections(ticket.attempt, history);
+    auto status = ReserveMusicHistory(candidate.plan, candidate.through, history);
+    if (status == VN_OK) status = WithdrawSuperseded(tree, candidate.plan, now);
+    if (status != VN_OK) {
+        rollback();
+        return status;
+    }
+    for (auto& child : batch->children) {
+        auto& leaf = *child.musicLeaf;
+        const auto item = std::find_if(candidate.media.begin(), candidate.media.end(),
+            [&](const auto& prepared) { return SameLeaf(prepared.need, leaf.planned.need); });
+        leaf.media = std::move(item->reservation);
+    }
+    if (!batch->children.empty()) state.batches.push_back(std::move(batch));
+    session.history = std::move(history);
+    tree.plan = std::move(candidate.plan);
+    tree.through = candidate.through;
+    tree.needsAudio = true;
+    return VN_OK;
+}
+
+bool NextWrite(Tree& tree, U64 limit, harken::EngineMusicWrite& result) noexcept {
+    bool found = false;
+    const auto earlier = [](const auto& a, const auto& b) {
+        return std::tie(a.due, a.sequence, a.ordinal) < std::tie(b.due, b.sequence, b.ordinal);
+    };
+    for (const auto& write : tree.writes)
+        if (write.due <= limit && (!found || earlier(write, result))) {
+            result = write;
+            found = true;
+        }
+    if (tree.refresh && tree.refresh->due <= limit && (!found || earlier(*tree.refresh, result))) {
+        result = *tree.refresh;
+        found = true;
+    }
+    return found;
+}
+
+void ConsumeWrite(Tree& tree, const harken::EngineMusicWrite& write) noexcept {
+    std::erase_if(tree.writes, [&](const auto& pending) { return pending.due == write.due; });
+    if (tree.refresh && tree.refresh->due == write.due) tree.refresh.reset();
+}
+
+VnResult PlanNext(harken::Engine& engine, Tree& tree, U64 now, U64 earliest,
+    U64 through, const harken::EngineMusicWrite* write) {
+    auto pending = std::make_unique<Proposal>();
+    pending->through = through;
+    const auto& history = engine.musicSession->history;
+    const mu::Service service{now, through};
+    const U64 readAt = write ? write->due : tree.transport.ToMixFrame(earliest);
+    MusicInputs inputs{engine, tree, readAt};
+    VnResult result;
+    if (write) {
+        mu::Motive motive;
+        motive.service = service;
+        motive.received = tree.transport.ToLogicalFrame(write->received);
+        motive.due = tree.transport.ToLogicalFrame(write->due);
+        motive.immutableThroughExclusive = earliest;
+        motive.sequence = write->sequence;
+        motive.ordinal = write->ordinal;
+        result = mu::Reconcile(inputs.Reader(), tree.plan, motive, history, pending->plan);
+    } else {
+        result = mu::Advance(inputs.Reader(), tree.plan, service, history, pending->plan);
+    }
+    if (result != VN_OK) return result;
+    tree.proposal = std::move(pending);
+    return VN_OK;
+}
+
+void CancelTree(harken::Engine& engine, Tree& tree, U64 frame) noexcept {
+    if (tree.cancelled) return;
+    tree.cancelled = true;
+    tree.proposal.reset();
+    for (const auto& op : tree.operations)
+        if (op->published && !op->retired) (void)op->audio.Stop(op->desc.key, frame);
+    for (auto& leaf : tree.leaves)
+        if (!leaf->installed && leaf->media) leaf->media->Cancel();
+    ReleaseMusicHistory(tree, engine.musicSession->history);
+}
+
+} // namespace
+
+VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
+    std::uint64_t frame, bool cancelling) noexcept try {
+    auto& tree = *row.scheduleAggregate->musicTree->tree;
+    if (cancelling) {
+        CancelTree(engine, tree, frame);
+        return VN_OK;
+    }
+    if (tree.failed) return VN_DEVICE_ERROR;
+    if (!tree.activated || tree.cancelled || tree.plan.paused || tree.transport.Frozen()) return VN_OK;
+    const auto observed = tree.transport.ToLogicalFrame(frame);
+    const auto now = std::max(tree.plan.origin.service.now, observed);
+    const auto physical = QueueEarliestContinuationFrame(engine);
+    const auto earliest = std::max(now, tree.transport.ToLogicalFrame(physical));
+    const auto through = std::max(PreparationThrough(engine, now), SaturatingAdd(earliest, engine.config.blockFrames));
+    if (observed >= tree.base && !tree.plan.instances.empty() &&
+        tree.plan.instances.front().actualStart != mu::forever)
+        row.lastAppliedBlockSequence = std::max(row.lastAppliedBlockSequence, frame / engine.config.blockFrames);
+    harken::EngineMusicWrite write;
+    const bool changed = NextWrite(tree, physical, write);
+    if (changed || !tree.proposal) {
+        if (!changed && (through <= tree.through ||
+            (tree.plan.nextBoundary >= through && !tree.plan.moreWork))) return VN_OK;
+        const auto status = PlanNext(engine, tree, now, earliest, through, changed ? &write : nullptr);
+        if (status == VN_BACKPRESSURE) return VN_OK;
+        if (status != VN_OK) return status;
+        if (changed) ConsumeWrite(tree, write);
+    }
+    auto& proposal = *tree.proposal;
+    bool waiting = false;
+    auto status = ProveMedia(engine, tree, proposal, now, earliest, waiting);
+    if (status != VN_OK || waiting) return status;
+    if (proposal.deferred) {
+        proposal.through = through;
+        status = MoveLateEntry(engine, tree, proposal, now, earliest);
+        if (status != VN_OK) return status;
+        status = ProveMedia(engine, tree, proposal, now, earliest, waiting);
+        if (status != VN_OK || waiting) return status;
+    }
+    status = AdoptProposal(engine, row, tree, proposal, now);
+    if (status == VN_IN_USE || status == VN_STALE_HANDLE) {
+        tree.refresh = changed ? write : harken::EngineMusicWrite{{}, 0, frame, physical,
+            engine.logicCommits.Current(), UINT32_MAX};
+        tree.proposal.reset();
+        return VN_OK;
+    }
+    if (status == VN_BACKPRESSURE) return VN_OK;
+    if (status == VN_OK) tree.proposal.reset();
+    return status;
+} catch (...) {
+    harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
+    return VN_OUT_OF_MEMORY;
+}
+
+bool MusicExitExpected(const harken::EngineMusicLeaf& leaf) noexcept {
+    return leaf.withdrawn || leaf.scheduledExit;
+}
+
+bool MusicTreeFinished(harken::EnginePlayableServiceRow& row, std::uint64_t frame) noexcept {
+    const auto& tree = *row.scheduleAggregate->musicTree->tree;
+    if (!tree.activated || tree.plan.paused || tree.plan.moreWork || tree.proposal || tree.transport.Frozen())
+        return false;
+    if (tree.plan.instances.empty()) return true;
+    const auto& root = tree.plan.instances.front();
+    const auto now = tree.transport.ToLogicalFrame(frame);
+    if (root.end == mu::EndKind::Unknown && row.childLiveCount == 0 && !tree.leaves.empty()) return true;
+    return now >= root.window.last;
 }
 
 } // namespace harken_api

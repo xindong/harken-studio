@@ -725,6 +725,12 @@ public:
     bool PrepareReadCutBacking(std::uint32_t count, ReadCutBackingPreparation* out) noexcept;
     bool PrepareActionResultBacking(std::uint32_t futureWrites,
         ActionVariableResultBacking* out) noexcept;
+    using AcceptedWriteObserver = void (*)(void*, const VariableScopeKey&, VnVariableId,
+        std::uint64_t, LogicCommitSequence, std::uint32_t) noexcept;
+    void ObserveAcceptedWrites(void* context, AcceptedWriteObserver observer) noexcept {
+        writeObserverContext_ = context;
+        acceptedWriteObserver_ = observer;
+    }
     void AttachTargetRetirementStorage(void* context,
         bool (*prepare)(void*) noexcept) noexcept {
         targetRetirementStorageContext_ = context;
@@ -1496,6 +1502,8 @@ private:
     TransportEpochOwner& transport_;
     VariableSliceTable& slices_;
     ScheduledTransactionPool& timeline_;
+    void* writeObserverContext_ = nullptr;
+    AcceptedWriteObserver acceptedWriteObserver_ = nullptr;
     void* targetRetirementStorageContext_ = nullptr;
     bool (*prepareTargetRetirementStorage_)(void*) noexcept = nullptr;
     std::vector<DefinitionRow> definitions_;

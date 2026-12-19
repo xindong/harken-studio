@@ -791,6 +791,9 @@ bool ServiceScheduleAggregate(
             return true;
         }
         if (!ServiceScheduleChildRecord(engine, row, child)) return false;
+        if (child.musicLeaf && child.logicalComplete && MusicExitExpected(*child.musicLeaf) &&
+            child.outcome.kind == harken::PlayableTerminalKind::RequestedStop)
+            child.replacedBeforeOnset = true;
         // The child already owns its schedule. Make its onset consumable
         // even if the game skips the control update at this boundary.
         if (!cancelling && requiredPublicationFrame && !child.replacedBeforeOnset && !child.logicalComplete &&

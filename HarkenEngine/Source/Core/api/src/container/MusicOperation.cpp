@@ -9,18 +9,6 @@ namespace mu = harken::music;
 using mu::U64;
 using mu::I64;
 
-double PhaseAt(const mu::GainWindow& gain, I64 frame) noexcept {
-    const bool anchored = gain.originalLast > gain.originalFirst;
-    const double first = anchored ? gain.originalFirst : gain.first;
-    const double last = anchored ? gain.originalLast : gain.last;
-    if (last <= first) return 1.0;
-    double at = static_cast<double>(frame);
-    if (anchored && gain.first > gain.originalFirst && frame < gain.sync && gain.sync > gain.first) {
-        const double end = std::min(gain.sync, gain.originalLast);
-        at = first + (end - first) * ((at - gain.first) / (static_cast<double>(gain.sync) - gain.first));
-    }
-    return std::clamp((at - first) / (last - first), 0.0, 1.0);
-}
 
 VnResult CopyShape(harken::EngineMusicOperation& operation, const mu::GainWindow& gain,
     std::span<const mu::MusicGainPoint>& points) {
@@ -71,8 +59,8 @@ VnResult AppendMusicGain(harken::EngineMusicOperation& operation, std::size_t bi
     const auto append = [&](I64 a, I64 b) {
         segment.beginFrame = static_cast<U64>(a);
         segment.endFrame = static_cast<U64>(b);
-        segment.phaseBegin = PhaseAt(gain, a);
-        segment.phaseEnd = PhaseAt(gain, b);
+        segment.phaseBegin = mu::GainPhase(gain, segment.beginFrame);
+        segment.phaseEnd = mu::GainPhase(gain, segment.endFrame);
         segments.push_back(segment);
     };
     // A late elastic start compresses only the part preceding Sync.
@@ -165,7 +153,7 @@ VnResult AddBinding(Op& op, Leaf& leaf, const mu::PlannedLeaf& planned, mu::Musi
     op.gains.emplace_back();
     std::uint32_t curveId = 0;
     for (const auto& gain : planned.gains) {
-        const auto* change = Transition(plan, gain.owner);
+        const auto* change = gain.transition ? Transition(plan, gain.owner) : nullptr;
         const bool source = change && gain.kind == mu::GainKind::FadeOut;
         const bool region = gain.kind == mu::GainKind::Region;
         if (role == mu::MusicVoiceRole::Source && (!source || change->attempt != op.attempt)) continue;
@@ -280,6 +268,8 @@ VnResult ReserveMusicHistory(const mu::TreePlan& plan, U64 through, mu::Selectio
     if (std::all_of(plan.selections.begin(), plan.selections.end(),
             [through](const auto& t) { return t.start < through; })) return mu::ReserveSelections(plan, history);
     mu::TreePlan ready;
+    ready.origin = plan.origin;
+    ready.origin.service.through = through;
     for (const auto& ticket : plan.selections) {
         if (ticket.start >= through) continue;
         const auto instance = std::find_if(plan.instances.begin(), plan.instances.end(), [&](const auto& i) {

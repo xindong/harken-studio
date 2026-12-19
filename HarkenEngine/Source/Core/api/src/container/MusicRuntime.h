@@ -22,6 +22,7 @@ struct EngineMusicLeaf {
     EngineScheduleAggregateChild* child = nullptr;
     bool installed = false;
     bool withdrawn = false;
+    bool scheduledExit = false;
 };
 
 enum class EngineMusicPurpose { Entry, Transition, Region, Clock };
@@ -44,6 +45,27 @@ struct EngineMusicOperation {
     bool cancelled = false;
 };
 
+struct EngineMusicWrite {
+    VnVariableId variable{};
+    VnEmitterHandle emitter{};
+    std::uint64_t received = 0, due = 0;
+    LogicCommitSequence sequence = 0;
+    std::uint32_t ordinal = 0;
+};
+
+struct EngineMusicPrebuffer {
+    music::Need need{};
+    std::unique_ptr<music::MusicMediaReservation> reservation;
+    music::MusicMediaProof proof{};
+};
+
+struct EngineMusicProposal {
+    music::TreePlan plan;
+    std::vector<EngineMusicPrebuffer> media;
+    std::uint64_t through = 0;
+    bool deferred = false;
+};
+
 struct EngineMusicTree {
     // A public service row pins the exact playable closure. References held
     // past retirement by the mixer contain self-contained audio data only.
@@ -51,10 +73,17 @@ struct EngineMusicTree {
     PackPlaybackView view{};
     music::ResolvedNode root{};
     music::TreePlan plan;
+    std::unique_ptr<EngineMusicProposal> proposal;
     music::MusicTransport transport;
     std::vector<std::unique_ptr<EngineMusicLeaf>> leaves;
     std::vector<std::unique_ptr<EngineMusicOperation>> operations;
     std::uint64_t base = 0, through = 0, lastObserved = 0;
+    std::vector<EngineMusicWrite> writes;
+    std::vector<VnVariableId> inputs;
+    std::optional<EngineMusicWrite> refresh;
+    std::uint64_t coalesced = 0;
+    std::uint64_t nextService = 0;
+    bool needsAudio = false;
     std::uint64_t nextOperation = 1;
     std::uint32_t nextOrdinal = 0;
     bool selectionsReserved = false;

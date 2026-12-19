@@ -22,8 +22,11 @@ void Activated(harken::EngineMusicTree& tree) noexcept {
     for (auto& op : tree.operations) {
         if (op->retired || op->cancelled || op->published) continue;
         op->published = true;
-        for (std::size_t i = 0; i < op->bindings.size(); ++i)
+        for (std::size_t i = 0; i < op->bindings.size(); ++i) {
             if (op->bindings[i].role == mu::MusicVoiceRole::Target) op->members[i]->installed = true;
+            if (op->bindings[i].role == mu::MusicVoiceRole::Source || op->desc.hardEndFrame != mu::forever)
+                op->members[i]->scheduledExit = true;
+        }
     }
 }
 
@@ -192,7 +195,11 @@ VnResult PublishMusicTree(harken::Engine& engine, harken::EnginePlayableServiceR
     std::uint64_t frame) noexcept try {
     auto& tree = *row.scheduleAggregate->musicTree->tree;
     if (tree.failed) return VN_DEVICE_ERROR;
-    if (!tree.activated || tree.cancelled || tree.plan.paused) return VN_OK;
+    if (!tree.activated || tree.cancelled || tree.plan.paused || !tree.needsAudio) return VN_OK;
+    tree.needsAudio = false;
+    for (const auto& leaf : tree.leaves)
+        if (!leaf->withdrawn && !leaf->installed && leaf->child && leaf->child->pendingEntry)
+            tree.needsAudio = true;
     std::vector<mu::MusicAudioOperation*> pending;
     const auto result = StageMusicOperations(tree, tree.transport.ToLogicalFrame(frame), pending);
     if (result != VN_OK || pending.empty()) return result;

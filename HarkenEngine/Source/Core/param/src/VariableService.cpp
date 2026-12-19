@@ -1530,6 +1530,8 @@ void VariableServiceV1::CommitPreparedWriteImpl(PreparedVariableWriteToken* prep
         historyHighWater_, occupiedRevisions_);
     ++acceptedCount_;
     NotifyHistorySource(row);
+    if (acceptedWriteObserver_) acceptedWriteObserver_(writeObserverContext_, row.scope,
+        row.variableId, row.requestedFrame, sequence, row.executionOrdinal);
     prepared->owner_ = nullptr;
     prepared->slot_ = UINT32_MAX;
     prepared->prepared_ = false;
