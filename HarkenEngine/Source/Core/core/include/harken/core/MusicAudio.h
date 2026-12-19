@@ -27,6 +27,7 @@ struct MusicPlaybackKey {
 // transport. The control owner keeps it alive until all operations retire.
 class MusicTransport {
 public:
+    // Only the control owner schedules requests and converts clock positions.
     VnResult FreezeAt(std::uint64_t mixFrame) noexcept;
     VnResult ResumeAt(std::uint64_t mixFrame) noexcept;
     bool Frozen() const noexcept;
@@ -34,7 +35,10 @@ public:
     std::uint64_t ToLogicalFrame(std::uint64_t mixFrame) const noexcept;
 private:
     friend class MusicAudioQueue;
+    struct Clock { std::uint64_t frozenAt, offset; };
+    Clock ReadClock() const noexcept;
     void Advance(std::uint64_t first, std::uint32_t frames) noexcept;
+    std::atomic<std::uint64_t> clockVersion_{0};
     std::atomic<std::uint64_t> request_{kNoMusicFrame}, frozenAt_{kNoMusicFrame}, offset_{0};
     std::uint64_t block_{kNoMusicFrame}, blockOffset_{}, activeBegin_{}, activeEnd_{};
 };

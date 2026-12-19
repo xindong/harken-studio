@@ -191,6 +191,48 @@ TEST(MusicAudio, FreezeHoldsFutureClaimsAndExactGainPositionUntilResume) {
     EXPECT_EQ(78u, op.Receipt().synced);
 }
 
+TEST(MusicAudio, ConcurrentClockReadsNeverMixTheFrozenFrameWithTheResumedOffset) {
+    MusicTransport transport;
+    MusicAudioOperation op;
+    MusicAudioQueue queue;
+    ASSERT_EQ(VN_OK, op.Prepare({Key(1), never, never, never, never, {}, &transport}));
+    ASSERT_EQ(VN_OK, queue.Publish(op));
+
+    // Every pause is longer than the entire running time. Reading the new
+    // offset with the old freeze point would underflow, or hide frame zero.
+    constexpr Frame start = 4096, pause = Frame{1} << 26, future = Frame{1} << 50;
+    std::latch ready{1};
+    std::atomic<bool> done{};
+    bool torn = false;
+    std::thread reader([&] {
+        ready.count_down();
+        do {
+            if (transport.ToLogicalFrame(future) < start || transport.ToMixFrame(0) == never) {
+                torn = true;
+                break;
+            }
+        } while (!done.load());
+    });
+    ready.wait();
+    VnResult result = VN_OK;
+    for (Frame i = 0; i < 16384; ++i) {
+        const auto first = start + i * (pause + 64);
+        result = transport.FreezeAt(first);
+        if (result != VN_OK) break;
+        queue.BeginQuantum(first, 64);
+        queue.EndQuantum();
+        result = transport.ResumeAt(first + pause);
+        if (result != VN_OK) break;
+        queue.BeginQuantum(first + pause, 64);
+        queue.EndQuantum();
+    }
+    done.store(true);
+    reader.join();
+    EXPECT_EQ(VN_OK, result);
+    EXPECT_FALSE(torn);
+    EXPECT_EQ(16384 * pause, transport.ToMixFrame(0));
+}
+
 TEST(MusicAudio, MultiSegmentCurveAndLeafReceiptUseNoMixerAllocations) {
     std::array<MusicGainPoint, 17> points{};
     for (std::size_t i = 0; i < points.size(); ++i) {

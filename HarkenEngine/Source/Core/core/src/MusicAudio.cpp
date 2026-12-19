@@ -87,6 +87,7 @@ struct Quantum {
 
 VnResult MusicTransport::FreezeAt(Frame frame) noexcept {
     if (frame == none) return VN_INVALID_ARG;
+    if (request_.load() != none) return VN_IN_USE;
     Frame expected = none;
     return !Frozen() && request_.compare_exchange_strong(expected, frame)
         ? VN_OK : VN_IN_USE;
@@ -94,21 +95,33 @@ VnResult MusicTransport::FreezeAt(Frame frame) noexcept {
 
 VnResult MusicTransport::ResumeAt(Frame frame) noexcept {
     if (frame == none) return VN_INVALID_ARG;
+    if (request_.load() != none) return VN_IN_USE;
     Frame expected = none;
     return Frozen() && request_.compare_exchange_strong(expected, frame)
         ? VN_OK : VN_IN_USE;
 }
 
-bool MusicTransport::Frozen() const noexcept { return frozenAt_.load() != none; }
+MusicTransport::Clock MusicTransport::ReadClock() const noexcept {
+    // The control reader can retry. The serial mixer never waits for a reader.
+    for (;;) {
+        const auto before = clockVersion_.load();
+        if (before & 1) continue;
+        const Clock clock{frozenAt_.load(), offset_.load()};
+        if (clockVersion_.load() == before) return clock;
+    }
+}
+
+bool MusicTransport::Frozen() const noexcept { return ReadClock().frozenAt != none; }
 
 Frame MusicTransport::ToMixFrame(Frame logical) const noexcept {
-    const auto frozen = frozenAt_.load();
-    const auto mix = Add(logical, offset_.load());
-    return mix >= frozen ? none : mix;
+    const auto clock = ReadClock();
+    const auto mix = Add(logical, clock.offset);
+    return mix >= clock.frozenAt ? none : mix;
 }
 
 Frame MusicTransport::ToLogicalFrame(Frame mix) const noexcept {
-    return Subtract(std::min(mix, frozenAt_.load()), offset_.load());
+    const auto clock = ReadClock();
+    return Subtract(std::min(mix, clock.frozenAt), clock.offset);
 }
 
 void MusicTransport::Advance(Frame first, std::uint32_t frames) noexcept {
@@ -120,6 +133,10 @@ void MusicTransport::Advance(Frame first, std::uint32_t frames) noexcept {
     activeBegin_ = frozen == none ? first : activeEnd_;
     const Frame at = std::max(request_.load(), first);
     if (at >= activeEnd_) return;
+    // Publish a new mapping only on a transport edge. An odd version covers
+    // the interval where the resumed offset and the old freeze point coexist.
+    const auto version = clockVersion_.load(std::memory_order_relaxed);
+    clockVersion_.store(version + 1);
     if (frozen == none) {
         activeEnd_ = at;
         frozenAt_.store(at);
@@ -130,6 +147,7 @@ void MusicTransport::Advance(Frame first, std::uint32_t frames) noexcept {
         frozenAt_.store(none);
     }
     request_.store(none);
+    clockVersion_.store(version + 2);
 }
 
 VnResult MusicAudioOperation::Prepare(const MusicAudioDesc& desc) noexcept {
