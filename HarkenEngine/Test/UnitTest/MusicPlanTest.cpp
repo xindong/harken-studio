@@ -1877,4 +1877,98 @@ TEST(MusicPlan, ReadinessDeadlineIncludesSourceFadeAndDirectDeferralMovesTheWhol
     EXPECT_EQ(At(17), deadline.sourceLimit);
 }
 
+TEST(MusicLocate, SeekSkipsCompleteSequencePassesWithinAConstantWorkBudget) {
+    for (const bool multiple : {false, true}) {
+        Score s;
+        auto root = multiple ? s.Group(Mode::Queue, {s.Sound(.001), s.Sound(.002), s.Sound(.003)}) :
+                               s.Group(Mode::Queue, {s.Sound(.001)});
+        auto& config = s.containers.front();
+        config.queueLoop.infinite = 1;
+        config.initialCursor = multiple ? 1 : 0;
+        config.resumeFromLast = 1;
+        auto request = s.Start(root, .001);
+        request.mode = StartMode::Position;
+        request.position = At(600) + 17;
+        request.service.work = 24;
+        TreePlan p;
+        SelectionHistory h;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, h, p));
+        ASSERT_FALSE(p.moreWork);
+        ASSERT_GE(p.instances.size(), 2u);
+        const auto& first = p.instances[1];
+        EXPECT_EQ(multiple ? 100000u : 600000u, first.iteration);
+        EXPECT_EQ(multiple ? 1u : 0u, first.row);
+        ASSERT_FALSE(p.leaves.empty());
+        EXPECT_EQ(17u, p.leaves.front().need.source.sourceStartFrame);
+        ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+        StartedThrough(p, 1, h);
+        EXPECT_EQ(1u, h.committed.at(0).draws);
+    }
+}
+
+TEST(MusicLocate, SequenceQueueInitialCursorAppliesOnceAndResumeTakesPriority) {
+    Score s;
+    const auto root = s.Group(Mode::Queue, {s.Sound(1), s.Sound(1), s.Sound(1)});
+    auto& config = s.containers.front();
+    config.queueLoop.total = 2;
+    config.initialCursor = 1;
+    config.resumeFromLast = 1;
+    SelectionHistory h;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 5), h, p));
+    ASSERT_EQ(5u, p.leaves.size());
+    for (U64 i = 0; i < 5; ++i) EXPECT_EQ(1 + (i + 1) % 3, p.leaves[i].need.leaf.sound.low);
+    ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+    StartedThrough(p, At(1.5), h);
+    for (const auto& t : p.selections) AbandonSelections(t.attempt, h);
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), Firing(s, root, 2), h, p));
+    ASSERT_GE(p.leaves.size(), 2u);
+    EXPECT_EQ(3u, p.leaves[0].need.leaf.sound.low);
+    EXPECT_EQ(1u, p.leaves[1].need.leaf.sound.low);
+}
+
+TEST(MusicLocate, VariableLengthRandomSeekYieldsWorkWithoutCommittingSkippedDraws) {
+    Score s;
+    const auto root = s.Group(Mode::Queue, {s.Sound(.001), s.Sound(.002)});
+    auto& config = s.containers.front();
+    config.queueLoop.infinite = 1;
+    config.order = Order::Random;
+    config.avoidLastN = 1;
+    auto request = s.Start(root, .001);
+    request.mode = StartMode::Position;
+    request.position = At(.6) + 17;
+    request.service.work = 13;
+    TreePlan p;
+    SelectionHistory h;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, h, p));
+    ASSERT_TRUE(p.moreWork);
+    for (int round = 0; p.moreWork && round < 100; ++round) {
+        EXPECT_TRUE(p.leaves.empty());
+        EXPECT_TRUE(p.selections.empty());
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, request.service, h, p));
+    }
+    ASSERT_FALSE(p.moreWork);
+    ASSERT_FALSE(p.leaves.empty());
+    EXPECT_EQ(17u, p.leaves[0].need.source.sourceStartFrame);
+    ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+    StartedThrough(p, 1, h);
+    ASSERT_EQ(1u, h.committed.size());
+    EXPECT_EQ(1u, h.committed.front().draws);
+}
+
+TEST(MusicLocate, ReaderBackpressureIsNotAResumableWorkSlice) {
+    Score s;
+    const auto ref = s.Sound(.001);
+    auto request = s.Start(ref);
+    request.service.work = 4;
+    auto read = s.Read();
+    read.sound = [](const void*, const PlayableRefV1&, RowsView<MusicPathStep>, SoundFacts&) noexcept -> VnResult {
+        return VN_BACKPRESSURE;
+    };
+    TreePlan p;
+    EXPECT_EQ(VN_BACKPRESSURE, LocateAt(read, request, {}, p));
+    EXPECT_FALSE(p.moreWork);
+    EXPECT_FALSE(p.continuation);
+}
+
 } // namespace

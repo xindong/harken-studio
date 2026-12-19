@@ -201,6 +201,10 @@ VnResult Initialize(const ReadContext& read, const Identity& id, const Selection
     std::sort(work.order.begin(), work.order.end(), [&](U32 a, U32 b) {
         return rows[a].authoredOrder < rows[b].authoredOrder;
     });
+    if (config->order == Order::Sequence && !work.order.empty()) {
+        if (config->initialCursor >= work.order.size()) return VN_BAD_PACK;
+        q.index = config->initialCursor;
+    }
     if (config->resumeFromLast && q.lottery.lastRow != absent) {
         const auto row = std::find_if(work.order.begin(), work.order.end(), [&](U32 r) {
             return rows[r].stableRowOrdinal == q.lottery.lastRow;
@@ -284,6 +288,8 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
     if (w.queue) {
         auto& q = *w.queue;
         if (q.terminal || w.order.empty() || w.next.frame >= d.limit) return VN_OK;
+        if (layout.seeking && config.order == Order::Sequence && !q.index && !q.repeat)
+            w.passStart = w.next;
         if (q.row == absent) {
             if (config.order == Order::Sequence) {
                 q.row = view.Rows(config)[w.order[q.index]].stableRowOrdinal;
@@ -431,6 +437,10 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
     auto& q = *w.queue;
     const auto* row = Row(d, q.row);
     if (!row) return VN_BAD_PACK;
+    // A nested selector may resolve to a different length on each pass.
+    // A Sound is fixed here, and a Track/Segment owns its authored bounds.
+    if (child.ref.kind == Kind::Container || child.end != EndKind::Finite || child.deferred)
+        w.passStart.reset();
     if (child.end == EndKind::Empty || child.exit <= child.entry) {
         layout.nodes.resize(w.child);
         if (config->order == Order::Random) {
@@ -494,6 +504,22 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
     if (child.exit.frame <= child.entry.frame) return VN_INVALID_ARG;
     if (!row->repeat.infinite && q.repeat + 1 >= row->repeat.total) NextRow(q, *config);
     else ++q.repeat;
+    if (child.omitted && w.passStart && !q.terminal && !q.index && !q.repeat) {
+        Instant period;
+        if (!Subtract(w.next, *w.passStart, period)) return VN_INVALID_ARG;
+        const auto available = q.loops.infinite ? forever - q.loop : q.loops.total - 1 - q.loop;
+        const auto passes = SkipCount(w.next, period, std::min(layout.first, d.limit), available);
+        if (passes) {
+            Instant delta;
+            if (!Scale(period, passes, delta) || !Add(child.entry, delta, child.entry) ||
+                !Add(child.start, delta, child.start) || !Add(child.exit, delta, child.exit) ||
+                !Add(child.tail, delta, child.tail)) return VN_INVALID_ARG;
+            child.iteration += passes;
+            q.loop += passes;
+            d.exit = w.next = child.exit;
+            d.tail = std::max(d.tail, child.tail);
+        }
+    }
     child.after = q;
     if (child.deferred || (!q.terminal && w.next.frame < d.limit &&
         (child.entry.frame > layout.through || w.next.frame >= layout.suspendAt))) {
@@ -501,6 +527,15 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
         d.deferred = true;
         Continuous(d, q.loops.infinite || row->repeat.infinite ? EndKind::Continuous : EndKind::Unknown);
         w.queue->terminal = true;
+    }
+    if (child.omitted) {
+        // The next handoff needs only the immediately preceding row, not
+        // a retained tree for every skipped draw on a long random seek.
+        if (previous != SIZE_MAX && layout.nodes[previous].omitted) {
+            layout.nodes[previous] = std::move(child);
+            w.previous = previous;
+        }
+        layout.nodes.resize(w.previous + 1);
     }
     return VN_OK;
 }
@@ -532,8 +567,13 @@ VnResult Close(const ReadContext& read, Layout& layout) {
 
 VnResult LayoutTree(const ReadContext& read, const Identity& id, const SelectionHistory& history,
                     Layout& layout, U64 work) {
+    layout.workExhausted = false;
     while (!layout.stack.empty()) {
-        if (!work--) return VN_BACKPRESSURE;
+        if (!work) {
+            layout.workExhausted = true;
+            return VN_BACKPRESSURE;
+        }
+        --work;
         if (!layout.stack.back().initialized) {
             const auto status = Initialize(read, id, history, layout);
             if (status != VN_OK) return status;
@@ -861,7 +901,7 @@ VnResult CompleteLocate(const ReadContext& read, const SelectionHistory& history
     const auto& request = p.origin;
     auto c = std::make_shared<Continuation>();
     const auto status = LayoutTree(read, request.identity, history, layout, request.service.work);
-    if (status == VN_BACKPRESSURE && !layout.stack.empty() && request.service.work != forever) {
+    if (status == VN_BACKPRESSURE && layout.workExhausted) {
         c->unfinished = std::make_shared<Layout>(std::move(layout));
         p.moreWork = true;
         p.continuation = std::move(c);

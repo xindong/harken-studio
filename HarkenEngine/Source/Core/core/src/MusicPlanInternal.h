@@ -111,6 +111,7 @@ struct Work {
     std::vector<ContinuousGridWeight> members;
     std::vector<U32> order;
     Instant next{};
+    std::optional<Instant> passStart;
 };
 struct Layout {
     std::vector<Draft> nodes;
@@ -121,7 +122,7 @@ struct Layout {
     I64 first = 0, through = 0;
     I64 suspendAt = INT64_MAX;
     U64 now = 0;
-    bool seeking = false;
+    bool seeking = false, workExhausted = false;
     std::vector<Change> reserved;
     std::size_t upcoming = 0;
 };
