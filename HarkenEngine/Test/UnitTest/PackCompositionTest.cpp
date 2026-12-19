@@ -8896,13 +8896,19 @@ std::vector<std::uint8_t> BuildImmediateRandomQueuePlayPack(
     return builder.Build();
 }
 
+enum class VariableActionOrder {
+    Play, SetPlay, PlaySet, StopPlay, PlayStop, DirectStopPlay, DirectPlayStop, PlayStopPlay,
+    DirectPlayStopPlay
+};
+
 std::vector<std::uint8_t> ImmediateVariableControlDiscretePlayPartitionPayload(
     std::uint64_t packStableId, std::uint64_t partitionRevision,
     VnObjectId actionId, VnObjectId containerId,
     VnObjectId firstSoundId, VnObjectId secondSoundId,
     std::uint64_t firstRevision, std::uint64_t secondRevision,
     bool logicalTrackChildren = false,
-    std::int64_t delayNanoseconds = 0) {
+    std::int64_t delayNanoseconds = 0,
+    VariableActionOrder order = VariableActionOrder::Play) {
     PlayablePropertyProgramViewV1 firstSound = MakeSoundProperty(firstSoundId);
     firstSound.contentRevision = firstRevision;
     firstSound.programSemanticFingerprint =
@@ -9058,6 +9064,29 @@ std::vector<std::uint8_t> ImmediateVariableControlDiscretePlayPartitionPayload(
     action.transitiveFeatureMask = action.directFeatureMask;
     action.expandedStepOccurrenceCount = 1;
     action.expandedFiringCount = 1;
+    ActionStepProgramViewV1 ordered[]{step, step, step};
+    if (order != VariableActionOrder::Play) {
+        using Order = VariableActionOrder;
+        const auto soundTarget = [](const auto& sound) {
+            return ActionObjectRefV1{ActionTargetKindV1::Sound, 0, sound.stableId, sound.programSemanticFingerprint};
+        };
+        const bool replay = order == Order::PlayStopPlay || order == Order::DirectPlayStopPlay;
+        auto& control = ordered[order == Order::SetPlay || order == Order::StopPlay || order == Order::DirectStopPlay ? 0 : 1];
+        if (order == Order::SetPlay || order == Order::PlaySet) {
+            control.opcode = ActionOpcodeV1::SetVariable;
+            control.target = {ActionTargetKindV1::Variable, 0, variable.variableId, 0};
+            control.valueBits = std::bit_cast<std::uint32_t>(1.0f);
+            control.scope = ActionScopeV1::Global;
+        } else {
+            if (order == Order::DirectStopPlay || order == Order::DirectPlayStop || order == Order::DirectPlayStopPlay)
+                for (auto& member : ordered) member.target = soundTarget(firstSound);
+            control.opcode = ActionOpcodeV1::Stop;
+        }
+        ordered[1].authoredEventIndex = 1;
+        ordered[2].authoredEventIndex = 2;
+        action.steps = ordered;
+        action.stepCount = action.expandedStepOccurrenceCount = replay ? 3 : 2;
+    }
     action.programSemanticFingerprint = ComputeActionProgramFingerprintV1(action);
 
     ContainerWorldInstallViewV1 world{};
@@ -18532,8 +18561,13 @@ std::vector<std::uint8_t> BuildImmediateQueueCompositeChildPlayPack(
 }
 
 TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCaller) {
-    enum class Shape { Random, Nested, Track, Queue, Variable, VariableTrack, NestedVariable, QueueTrack };
-    const auto run = [](Shape shape, int holdBlocks) {
+    using Order = VariableActionOrder;
+    enum class Shape { Random, Nested, Track, Queue, Variable, VariableTrack, NestedVariable, QueueTrack,
+                       RandomTwice, SoundFirst, SoundLast, Segment };
+    const auto run = [](Shape shape, int holdBlocks, Order order = Order::Play) {
+        const bool stopped = order == Order::PlayStop || order == Order::DirectPlayStop;
+        const bool paired = shape == Shape::RandomTwice ||
+            shape == Shape::SoundFirst || shape == Shape::SoundLast;
         constexpr auto action = harkentest::ObjectId(3003);
         constexpr auto root = harkentest::ObjectId(4510);
         constexpr auto sound = harkentest::ObjectId(4511);
@@ -18547,6 +18581,13 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
         content.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, 33, RequirementPayload(33, 1, 9));
         std::vector<std::uint8_t> partition;
         switch (shape) {
+        case Shape::RandomTwice:
+        case Shape::SoundFirst:
+        case Shape::SoundLast:
+            partition = ImmediateContainerPlayPartitionPayload(33, 9, action, root, sound, revision, false,
+                MemoryScopeV1::Global, 2, nullptr, shape == Shape::RandomTwice ? ContainerBatchShape::Direct :
+                shape == Shape::SoundFirst ? ContainerBatchShape::SoundFirst : ContainerBatchShape::SoundLast);
+            break;
         case Shape::Random:
         case Shape::Nested:
             partition = ImmediateContainerPlayPartitionPayload(33, 9, action, root, sound, revision, false,
@@ -18556,6 +18597,9 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
         case Shape::Track:
             partition = ImmediateTrackPlayPartitionPayload(33, 9, action, root, sound, revision, 1);
             break;
+        case Shape::Segment:
+            partition = ImmediateSegmentPlayPartitionPayload(33, 9, action, root, track, sound, revision);
+            break;
         case Shape::Queue:
             partition = ImmediateSequenceQueuePlayPartitionPayload(33, 9, action, root, sound, other,
                 revision, revision, 1, MemoryScopeV1::Global);
@@ -18563,7 +18607,7 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
         case Shape::Variable:
         case Shape::VariableTrack:
             partition = ImmediateVariableControlDiscretePlayPartitionPayload(33, 9, action, root, sound, other,
-                revision, revision, shape == Shape::VariableTrack);
+                revision, revision, shape == Shape::VariableTrack, 0, order);
             break;
         case Shape::NestedVariable:
             partition = ImmediateRandomContainerToVariableControlPlayPartitionPayload(
@@ -18589,6 +18633,9 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
         const std::string paths[]{WriteTemp("host-composite-init.pack", BuildInit()),
                                   WriteTemp("host-composite-content.pack", content.Build())};
         struct Source {
+            struct Reader { Source* owner; bool gated; };
+            Reader gated{this, true}, ready{this, false};
+            std::uint64_t heldId{};
             std::vector<std::uint8_t> bytes;
             std::thread::id caller = std::this_thread::get_id();
             std::atomic<bool> callerRead{};
@@ -18602,6 +18649,7 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
             {reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float)}, source.bytes));
         source.payloadStart = LoadLE64(source.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
         source.holdPayload.store(holdBlocks > 0);
+        source.heldId = sound.low;
         auto config = MakeNullConfig(8, 256, 48000);
         config.deviceMode = VN_DEVICE_HOST;
         config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
@@ -18617,13 +18665,14 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
             if (file.opened.fetch_add(1) == 0) file.firstOpened.store(id.low);
             out->structSize = sizeof(*out);
             out->byteLength = file.bytes.size();
-            out->userData = data;
-            out->release = [](void* data) { ++static_cast<Source*>(data)->released; };
+            out->userData = id.low == file.heldId ? &file.gated : &file.ready;
+            out->release = [](void* data) { ++static_cast<Source::Reader*>(data)->owner->released; };
             out->readAt = [](void* data, std::uint64_t offset, void* destination, std::uint32_t count,
                              std::uint32_t* read, const VnReadCancellationViewV1* cancel) -> std::int32_t {
-                auto& file = *static_cast<Source*>(data);
+                const auto& reader = *static_cast<Source::Reader*>(data);
+                auto& file = *reader.owner;
                 if (std::this_thread::get_id() == file.caller) file.callerRead.store(true);
-                if (offset >= file.payloadStart && file.holdPayload.load()) {
+                if (reader.gated && offset >= file.payloadStart && file.holdPayload.load()) {
                     file.payloadEntered.store(true);
                     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
                     while (file.holdPayload.load() && std::chrono::steady_clock::now() < until) {
@@ -18648,6 +18697,7 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
         ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
         std::array<float, 512> output{};
         std::size_t audible{};
+        float firstValue{}, peak{};
         const auto start = std::chrono::steady_clock::now();
         for (int block = 0; block < holdBlocks + 60; ++block) {
             if (block == holdBlocks && holdBlocks > 0) {
@@ -18657,12 +18707,20 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
             }
             ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
             ASSERT_EQ(VN_OK, Vn_Update());
-            for (int i = 0; i < 256; ++i) if (output[2 * i] != 0.0f) ++audible;
+            for (int i = 0; i < 256; ++i) {
+                const auto value = output[2 * i];
+                if (value == 0.0f) continue;
+                if (!audible++) firstValue = value;
+                peak = std::max(peak, value);
+            }
             std::this_thread::sleep_until(start + std::chrono::milliseconds(5 * (block + 1)));
         }
         VnActionStepResult result{};
         result.structSize = sizeof(result);
         ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 0, &result));
+        VnActionStepResult second{};
+        second.structSize = sizeof(second);
+        if (order != Order::Play || paired) EXPECT_EQ(VN_OK, Vn_QueryActionStep(firing, 1, &second));
         if (shape == Shape::QueueTrack) {
             // This simultaneous streaming Queue child is unsupported. A cold
             // request must report the same refusal once preparation completes.
@@ -18671,20 +18729,46 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
             EXPECT_EQ(0u, audible);
         } else {
             EXPECT_EQ(VN_OK, result.result);
-            EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, result.state);
-            EXPECT_EQ(samples.size() * (queue ? 2u : 1u), audible);
+            EXPECT_EQ(order == Order::StopPlay || order == Order::DirectStopPlay
+                ? VN_ACTION_STEP_NO_OP : VN_ACTION_STEP_SUCCEEDED, result.state);
+            if (paired || order != Order::Play) EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, second.state);
+            if (stopped || order == Order::PlayStopPlay || order == Order::DirectPlayStopPlay) {
+                EXPECT_EQ(1u, second.capturedPlayableCount);
+                EXPECT_EQ(0u, second.remainingPlayableCount);
+            }
+            EXPECT_EQ(stopped ? 0u : samples.size() * (queue ? 2u : 1u), audible);
+            if (!stopped) {
+                EXPECT_FLOAT_EQ(paired ? 0.5f : 0.25f, firstValue);
+                EXPECT_FLOAT_EQ(firstValue, peak);
+            }
+            if (order == Order::PlayStopPlay || order == Order::DirectPlayStopPlay) {
+                VnActionStepResult replay{};
+                replay.structSize = sizeof(replay);
+                ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 2, &replay));
+                EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, replay.state);
+            }
         }
-        if (shape != Shape::QueueTrack) EXPECT_EQ(sound.low, source.firstOpened.load());
+        if (shape != Shape::QueueTrack)
+            EXPECT_EQ(order == Order::SetPlay ? other.low : sound.low, source.firstOpened.load());
         EXPECT_FALSE(source.callerRead.load());
         ASSERT_EQ(VN_OK, Vn_Term());
         session.Release();
         EXPECT_EQ(queue ? 2u : 1u, source.opened.load());
         EXPECT_EQ(source.opened.load(), source.released.load());
     };
-    for (auto shape : {Shape::Random, Shape::Nested, Shape::Track, Shape::Queue, Shape::Variable,
+    for (auto shape : {Shape::Random, Shape::Nested, Shape::Track, Shape::Segment, Shape::Queue, Shape::Variable,
                        Shape::VariableTrack, Shape::NestedVariable, Shape::QueueTrack}) {
         SCOPED_TRACE(static_cast<int>(shape));
         run(shape, shape == Shape::QueueTrack ? 0 : 32);
+    }
+    for (auto order : {Order::SetPlay, Order::PlaySet, Order::StopPlay, Order::PlayStop,
+                       Order::DirectStopPlay, Order::DirectPlayStop, Order::PlayStopPlay, Order::DirectPlayStopPlay}) {
+        SCOPED_TRACE(static_cast<int>(order));
+        run(Shape::Variable, 0, order);
+    }
+    for (auto shape : {Shape::RandomTwice, Shape::SoundFirst, Shape::SoundLast}) {
+        SCOPED_TRACE(static_cast<int>(shape));
+        run(shape, 32);
     }
 }
 
