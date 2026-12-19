@@ -149,8 +149,18 @@ VnResult MapSource(const SoundFacts& facts, U64 elapsed, Need& need) noexcept {
 }
 
 float GainPhase(const GainWindow& gain, U64 frame) noexcept {
-    if (frame > INT64_MAX) return 1;
+    if (frame > INT64_MAX) return gain.kind == GainKind::Restore ? 0 : 1;
     const auto t = static_cast<I64>(frame);
+    if (gain.kind == GainKind::Restore) {
+        if (t >= gain.last) return 0;
+        if (t >= gain.first) {
+            const double left = static_cast<double>(gain.last - t) / (gain.last - gain.first);
+            return static_cast<float>(gain.phaseBegin * left);
+        }
+        if (t <= gain.originalFirst || gain.originalLast <= gain.originalFirst) return 0;
+        return static_cast<float>(std::clamp((static_cast<double>(t) - gain.originalFirst) /
+            (static_cast<double>(gain.originalLast) - gain.originalFirst), 0.0, 1.0));
+    }
     if (t < gain.first) return 0;
     if (t >= gain.last || gain.last <= gain.first) return 1;
     const bool anchored = gain.originalLast > gain.originalFirst;
@@ -161,7 +171,8 @@ float GainPhase(const GainWindow& gain, U64 frame) noexcept {
         const double end = std::min(gain.sync, gain.originalLast);
         at = first + (end - first) * ((at - gain.first) / (static_cast<double>(gain.sync) - gain.first));
     }
-    return static_cast<float>(std::clamp((at - first) / (last - first), 0.0, 1.0));
+    const auto fraction = std::clamp((at - first) / (last - first), 0.0, 1.0);
+    return static_cast<float>(gain.phaseBegin + (1.0 - gain.phaseBegin) * fraction);
 }
 
 float EvaluateGain(const GainWindow& gain, U64 frame) noexcept {

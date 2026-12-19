@@ -147,6 +147,8 @@ struct GainWindow {
     const MusicProgramView* program = nullptr;
     U32 curve = absent;
     bool transition = false;
+    // A replacement may enter a curve at the previous audible level.
+    float phaseBegin = 0;
 };
 struct PlannedLeaf {
     Need need{};

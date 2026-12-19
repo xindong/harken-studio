@@ -1,4 +1,5 @@
 #include "MusicPlanInternal.h"
+#include "harken/core/detail/MusicGain.h"
 
 #include <cmath>
 #include <unordered_map>
@@ -288,6 +289,43 @@ VnResult PositionAndLead(const Layout& target, const Section& section, U64 targe
     return VN_OK;
 }
 
+static void ContinueFade(const SourceGrid& grid, const Change& change, GainWindow& fade, U64 now) {
+    if (fade.first != Limit(now) || fade.last <= fade.first) return;
+    auto matches = [&](const GainWindow& old) {
+        return old.transition && old.kind == GainKind::Restore && old.first == fade.first &&
+               old.owner.root == change.attempt.op.root && old.owner.owner == change.attempt.op.owner;
+    };
+    const GainWindow* undo = nullptr;
+    for (const auto& leaf : grid.plan.leaves) {
+        const auto old = std::find_if(leaf.gains.begin(), leaf.gains.end(), matches);
+        if (old != leaf.gains.end()) { undo = &*old; break; }
+    }
+    if (!undo) return;
+    const auto level = EvaluateGain(*undo, now);
+    const auto previous = undo->owner;
+    auto phase = std::clamp(1.0f - level, 0.0f, 1.0f);
+    if (fade.program && fade.curve != absent) {
+        float low = 0, high = 1;
+        for (unsigned i = 0; i < 25; ++i) {
+            const auto candidate = (low + high) * .5f;
+            float value;
+            if (!EvaluateMusicCurve(*fade.program, fade.curve, candidate, value)) return;
+            if (value > level) low = candidate;
+            else high = candidate;
+        }
+        phase = high;
+    }
+    fade.phaseBegin = phase;
+    const auto duration = fade.last - fade.first;
+    const auto consumed = phase == 1 ? duration : static_cast<I64>(std::llround(phase * static_cast<double>(duration)));
+    fade.last = fade.originalLast = fade.first + (duration - consumed);
+    for (auto& leaf : grid.plan.leaves) std::erase_if(leaf.gains, matches);
+    for (auto& anchor : grid.continuation.anchors) std::erase_if(anchor.inherited, matches);
+    std::erase_if(grid.plan.events, [&](const auto& e) {
+        return e.kind == EventKind::Restore && e.attempt.op == previous;
+    });
+}
+
 VnResult Schedule(const SourceGrid& grid, Section& section, const Layout& target, bool stem,
                   U64 earliest, U64 targetExit, Change& change, std::optional<GainWindow>& in,
                   std::optional<GainWindow>& out) {
@@ -343,6 +381,7 @@ VnResult Schedule(const SourceGrid& grid, Section& section, const Layout& target
     U64 cut = change.sync;
     if (out) {
         out->owner = change.attempt.op;
+        ContinueFade(grid, change, *out, earliest);
         cut = Nonnegative(out->last);
         change.firstExecution = std::min(change.firstExecution, Nonnegative(out->first));
     }
@@ -420,6 +459,22 @@ void Cut(TreePlan& p, Continuation& c, Change& change, std::optional<GainWindow>
         const auto found = ends.find(id);
         return found == ends.end() ? last : found->second;
     };
+    for (auto& anchor : c.anchors) {
+        if (!ids.contains(anchor.id)) continue;
+        const auto instance = Find(p, anchor.id);
+        if (instance != p.instances.end() &&
+            (instance->window.last < anchor.naturalEnd || anchor.advanceUntil != forever))
+            held.prior.push_back({anchor.id, instance->window.last, anchor.advanceUntil});
+        if (anchor.source) continue;
+        if (fade) anchor.inherited.push_back(*fade);
+        if (change.actualExit == ExitAt::ExitPoint && Under(p, section.id, anchor.id))
+            anchor.advanceUntil = std::min(anchor.advanceUntil, section.exit);
+    }
+    if (fade) {
+        for (auto& leaf : p.leaves)
+            if (ids.contains(leaf.need.instance) && Nonnegative(fade->first) < leaf.need.required.last)
+                leaf.gains.push_back(*fade);
+    }
     for (auto& i : p.instances) {
         if (ids.contains(i.id))
             i.window.last = std::max(i.window.first, std::min(i.window.last, cutoff(i.id)));
@@ -443,7 +498,6 @@ void Cut(TreePlan& p, Continuation& c, Change& change, std::optional<GainWindow>
     for (auto& leaf : p.leaves) {
         if (!ids.contains(leaf.need.instance)) continue;
         leaf.need.required.last = std::min(leaf.need.required.last, cutoff(leaf.need.instance));
-        if (fade && Nonnegative(fade->first) < leaf.need.required.last) leaf.gains.push_back(*fade);
     }
     if (fade) p.events.push_back({EventKind::Fade, change.attempt, change.source, 0, Nonnegative(fade->first)});
     p.events.push_back({EventKind::End, change.attempt, change.source, 0, change.sourceEnd});
@@ -462,30 +516,49 @@ void Cancel(TreePlan& p, Continuation& c, const Change& change, U64 now) {
         existing.locked.clear();
     }
     for (auto& held : c.held) if (held.by == change.attempt) {
+        for (const auto& prior : held.prior) {
+            const auto i = Find(p, prior.id);
+            if (i != p.instances.end()) i->window.last = std::min(i->window.last, prior.last);
+        }
         for (auto& leaf : held.leaves) p.leaves.push_back(std::move(leaf));
         for (auto& event : held.events) p.events.push_back(event);
         for (auto& selection : held.selections) p.selections.push_back(std::move(selection));
     }
-    std::erase_if(c.held, [&](const auto& held) { return held.by == change.attempt; });
     bool restoring = false;
-    for (auto& leaf : p.leaves) {
-        if (!ids.contains(leaf.need.instance)) continue;
-        leaf.need.required.last = leaf.originalLast;
-        for (auto& g : leaf.gains) {
+    const auto restore = [&](std::vector<GainWindow>& gains) {
+        for (auto& g : gains) {
             if (!g.transition || g.owner != change.attempt.op || g.kind != GainKind::FadeOut) continue;
             if (g.first >= Limit(now)) continue;
-            const auto value = EvaluateGain(g, now);
+            g.phaseBegin = GainPhase(g, now);
             const auto elapsed = std::min(g.last, Limit(now)) - g.first;
             g.kind = GainKind::Restore;
             g.first = Limit(now);
             g.last = g.first + std::min(elapsed, INT64_MAX - g.first);
-            g.from = value;
-            g.to = 1;
             restoring = true;
         }
-        std::erase_if(leaf.gains, [&](const auto& g) {
+        std::erase_if(gains, [&](const auto& g) {
             return g.transition && g.owner == change.attempt.op && g.kind == GainKind::FadeOut;
         });
+    };
+    for (auto& anchor : c.anchors) {
+        if (!ids.contains(anchor.id)) continue;
+        anchor.advanceUntil = forever;
+        restore(anchor.inherited);
+    }
+    for (const auto& held : c.held) if (held.by == change.attempt) {
+        for (const auto& prior : held.prior) {
+            const auto anchor = std::lower_bound(c.anchors.begin(), c.anchors.end(), prior.id,
+                [](const auto& a, InstanceId id) { return a.id < id; });
+            if (anchor != c.anchors.end() && anchor->id == prior.id) anchor->advanceUntil = prior.advanceUntil;
+        }
+    }
+    std::erase_if(c.held, [&](const auto& held) { return held.by == change.attempt; });
+    for (auto& leaf : p.leaves) {
+        if (!ids.contains(leaf.need.instance)) continue;
+        const auto instance = Find(p, leaf.need.instance);
+        if (instance != p.instances.end())
+            leaf.need.required.last = std::min(leaf.originalLast, instance->window.last);
+        restore(leaf.gains);
     }
     p.events.push_back({EventKind::Withdraw, change.attempt, change.attempt.op.owner, 0, now});
     if (restoring) p.events.push_back({EventKind::Restore, change.attempt, change.source, 0, now});

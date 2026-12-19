@@ -71,6 +71,7 @@ struct Anchor {
     std::vector<U32> regions;
     std::optional<Cursor> after;
     Instant exactExit{};
+    U64 advanceUntil = forever;
 };
 struct Transition {
     RuleHandle rule{};
@@ -118,6 +119,7 @@ struct Layout {
     std::vector<SelectionState> projections;
     std::size_t prefix = 0;
     I64 first = 0, through = 0;
+    I64 suspendAt = INT64_MAX;
     U64 now = 0;
     bool seeking = false;
     std::vector<Change> reserved;
@@ -156,6 +158,11 @@ struct Continuation {
     U64 pausedAt = 0;
     struct Held {
         Attempt by{};
+        struct PriorEnd {
+            InstanceId id = 0;
+            U64 last = forever, advanceUntil = forever;
+        };
+        std::vector<PriorEnd> prior;
         std::vector<Event> events;
         std::vector<PlannedLeaf> leaves;
         std::vector<SelectionTicket> selections;

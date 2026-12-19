@@ -1,5 +1,6 @@
 #include "harken/core/MusicTime.h"
 #include "../../Source/Core/core/src/MusicSelection.h"
+#include <algorithm>
 
 #include <gtest/gtest.h>
 #include <cmath>
@@ -1553,6 +1554,137 @@ TEST(MusicSelection, WithdrawnMatchTargetDoesNotSpendASequenceChoice) {
     StartedThrough(p, At(2.5), h);
     ASSERT_EQ(1u, h.committed.size());
     EXPECT_EQ(1u, h.committed[0].draws);
+}
+
+const PlannedLeaf* Audible(const TreePlan& p, U64 id, double at) {
+    const auto i = std::find_if(p.leaves.begin(), p.leaves.end(), [&](const auto& leaf) {
+        return leaf.need.leaf.sound.low == id && leaf.need.required.Contains(At(at));
+    });
+    return i == p.leaves.end() ? nullptr : &*i;
+}
+
+TEST(MusicPlan, Case8RollingQueueCarriesOuterFadeAndEachInnerClipCurve) {
+    Score s;
+    const auto day = s.Group(Mode::Queue, {s.Part(.5)});
+    s.rows.back().repeat.infinite = 1;
+    s.clips[0].fadeIn = Tick(.25);
+    auto rule = Switch(ExitAt::Immediate, EnterAt::EntryPoint, 0, 1);
+    rule.fadeOut = {1, absent, 0, 2250000000};
+    const auto world = s.Group(Mode::Match, {day, s.Part(12)}, {rule, Rule{}});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(world, .032), {}, p));
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, .25));
+    EXPECT_EQ(At(2.5), p.changes.back().sourceEnd);
+    for (const double at : {.5, 1., 1.5, 2.}) {
+        Played(p, at);
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(at), At(at) + 1536}, {}, p));
+        const auto* dayLeaf = Audible(p, 1, at + .125);
+        ASSERT_NE(nullptr, dayLeaf);
+        EXPECT_EQ(At(at + .5), dayLeaf->need.required.last);
+        const auto out = static_cast<float>(1 - (at + .125 - .25) / 2.25);
+        EXPECT_NEAR(.5f * out, EvaluateGain(*dayLeaf, At(at + .125)), .00001f);
+        EXPECT_EQ(1, std::count_if(dayLeaf->gains.begin(), dayLeaf->gains.end(), [](const auto& g) {
+            return g.transition && g.kind == GainKind::FadeOut;
+        }));
+        ASSERT_NE(nullptr, Audible(p, 2, at));
+        EXPECT_FLOAT_EQ(1, EvaluateGain(*Audible(p, 2, at), At(at)));
+    }
+    Played(p, 2.5);
+    ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(2.5), At(3)}, {}, p));
+    EXPECT_EQ(nullptr, Audible(p, 1, 2.5));
+}
+
+TEST(MusicPlan, CancellingAcrossNestedRepeatsReversesOnlyTheOldFadeAndRestoresTheCursor) {
+    Score s;
+    const auto pulse = s.Group(Mode::Queue, {s.Sound(.25)});
+    s.rows.back().repeat.infinite = 1;
+    const auto day = s.Section(4, {s.Lane(pulse, 0, 4, 0, true)});
+    auto rule = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+    rule.fadeOut = {1, 0, Ns(-1), 1000000000};
+    const auto world = s.Group(Mode::Match, {day, s.Part(4)}, {rule, Rule{}});
+    Shape shape;
+    TreePlan p;
+    auto read = s.Read();
+    shape.Attach(s);
+    ASSERT_EQ(VN_OK, LocateAt(read, s.Start(world, .032), {}, p));
+    auto change = [&](float value, double seconds) {
+        Played(p, seconds);
+        s.values[0] = value;
+        Motive m;
+        m.service = {At(seconds), At(seconds) + 1536};
+        m.due = m.received = At(seconds);
+        ASSERT_EQ(VN_OK, Reconcile(read, p, m, {}, p));
+    };
+    change(1, .125);
+    for (const double at : {.25, .5, .75, 1., 1.25, 1.5, 1.75}) {
+        Played(p, at);
+        ASSERT_EQ(VN_OK, Advance(read, p, {At(at), At(at) + 1536}, {}, p));
+    }
+    change(0, 1.75);
+    for (const double at : {1.75, 2., 2.25, 2.5, 2.75, 3.}) {
+        Played(p, at);
+        ASSERT_EQ(VN_OK, Advance(read, p, {At(at), At(at) + 1536}, {}, p));
+        const auto* leaf = Audible(p, 1, at);
+        ASSERT_NE(nullptr, leaf) << at;
+        const auto phase = static_cast<float>(std::max(0., 2.5 - at));
+        EXPECT_NEAR(1.f - phase * phase, EvaluateGain(*leaf, At(at)), .00001f) << at;
+        EXPECT_EQ(nullptr, Audible(p, 2, at));
+    }
+}
+
+TEST(MusicPlan, ImmediateReplacementStartsAtThePreviousGainOnTheNewCurve) {
+    Score s;
+    auto early = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+    early.fadeOut = {1, 0, Ns(-1), 1000000000};
+    auto replacement = Switch(ExitAt::Immediate, EnterAt::EntryPoint, 0, 2);
+    replacement.fadeOut = {1, absent, 0, 1000000000};
+    auto root = s.Group(Mode::Match, {s.Part(10), s.Part(10), s.Part(10)}, {early, replacement, Rule{}});
+    auto read = s.Read();
+    Shape shape;
+    shape.Attach(s);
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(read, s.Start(root), {}, p));
+    for (const auto value : {1, 2}) {
+        const auto now = value == 1 ? At(4.25) : At(5.5);
+        Played(p, static_cast<double>(now) / hz);
+        s.values[0] = static_cast<float>(value);
+        Motive m;
+        m.due = m.received = now;
+        m.service = {now, now + 1536};
+        ASSERT_EQ(VN_OK, Reconcile(read, p, m, {}, p));
+        ASSERT_NE(nullptr, Audible(p, 1, 5.5));
+        EXPECT_NEAR(.75f, EvaluateGain(*Audible(p, 1, 5.5), At(5.5)), .00001f);
+    }
+    const auto* leaf = Audible(p, 1, 5.5);
+    ASSERT_NE(nullptr, leaf);
+    ASSERT_EQ(1u, leaf->gains.size());
+    EXPECT_NEAR(.25f, GainPhase(leaf->gains[0], At(5.5)), .00001f);
+    EXPECT_NEAR(.5f, EvaluateGain(*leaf, At(5.75)), .00001f);
+    EXPECT_EQ(At(6.25), leaf->need.required.last);
+    EXPECT_EQ(At(6.25), p.changes.back().sourceEnd);
+}
+
+TEST(MusicPlan, CancellingOuterFadeNeverRestoresAnAlreadyCutInnerSource) {
+    Score s;
+    auto innerRule = Switch(ExitAt::Immediate, EnterAt::EntryPoint, 0, 1);
+    innerRule.fadeOut = {1, absent, 0, 1500000000};
+    innerRule.fadeIn = {1, absent, 0, 2000000000};
+    auto inner = s.Group(Mode::Match, {s.Part(10), s.Part(10)}, {innerRule, Rule{}});
+    auto outerRule = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+    outerRule.fadeOut = {1, absent, Ns(-1), 1000000000};
+    const auto root = s.Group(Mode::Match, {inner, s.Part(10)}, {outerRule, Rule{}});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 1));
+    ASSERT_NE(nullptr, Audible(p, 1, 1.5));
+    EXPECT_EQ(At(2.5), Audible(p, 1, 1.5)->need.required.last);
+    ASSERT_EQ(VN_OK, Set(s, p, 1, 1, 1.5));
+    ASSERT_EQ(VN_OK, Set(s, p, 1, 0, 1.75));
+    ASSERT_NE(nullptr, Audible(p, 1, 1.75));
+    EXPECT_EQ(At(2.5), Audible(p, 1, 1.75)->need.required.last);
+    EXPECT_EQ(nullptr, Audible(p, 1, 2.5));
+    ASSERT_NE(nullptr, Audible(p, 2, 2));
+    EXPECT_FLOAT_EQ(.5f, EvaluateGain(*Audible(p, 2, 2), At(2)));
 }
 
 } // namespace
