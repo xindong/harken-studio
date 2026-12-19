@@ -71,6 +71,7 @@ struct Anchor {
 };
 struct Transition {
     RuleHandle rule{};
+    Attempt replacement{};
     I64 motive = 0, sync = 0, lock = 0, end = INT64_MAX;
     std::optional<GainWindow> in, out;
     Reason timing = Reason::None;
@@ -114,6 +115,8 @@ struct Layout {
     I64 first = 0, through = 0;
     U64 now = 0;
     bool seeking = false;
+    std::vector<Change> reserved;
+    std::size_t upcoming = 0;
 };
 struct MountOptions {
     InstanceId parent = 0, segment = 0;
@@ -135,7 +138,8 @@ VnResult Mount(const ReadContext&, const SelectionHistory&, const Layout&, const
 VnResult Finalize(TreePlan&, Service, std::shared_ptr<Continuation>);
 VnResult Grow(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service);
 VnResult RevisitQueue(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&,
-                      Service, InstanceId owner, InstanceId source);
+                      Service, InstanceId owner, InstanceId source, RowsView<Change> existing);
+VnResult Latest(const ReadContext&, const Instance& previous, Instance& current, bool& changed);
 } // namespace detail
 
 struct Continuation {

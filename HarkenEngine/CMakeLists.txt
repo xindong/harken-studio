@@ -205,6 +205,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/core/src/MusicSelection.cpp
     ${HARKEN_CORE_DIR}/core/src/MusicLocate.cpp
     ${HARKEN_CORE_DIR}/core/src/MusicPlan.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicPlanRevision.cpp
     ${HARKEN_CORE_DIR}/core/src/PlayableProgramKey.cpp
     ${HARKEN_CORE_DIR}/core/src/PlayablePropertyCut.cpp
     ${HARKEN_CORE_DIR}/core/src/BlockArena.cpp

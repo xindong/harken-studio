@@ -461,6 +461,11 @@ VnResult TargetChanged(const ReadContext& read, const TreePlan& p, const Change&
     const auto ids = Branch(p, prior.target);
     for (const auto& i : p.instances) {
         if (!ids.contains(i.id) || i.actualStart != forever) continue;
+        if (read.latest) {
+            Instance current;
+            const auto status = Latest(read, i, current, changed);
+            if (status != VN_OK || changed) return status;
+        }
         const auto* config = Config(i.node);
         if (!config || config->mode != Mode::Match) continue;
         Endpoint endpoint;
@@ -506,7 +511,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     } else {
         change.attempt = NewAttempt(p, read, owner.id);
         auto active = owner.node;
-        if (read.resolve && read.ruleRevision != owner.attempt.ruleRevision) {
+        if (!read.latest && read.resolve && read.ruleRevision != owner.attempt.ruleRevision) {
             ResolvedNode latest;
             const auto rc = read.resolve(read.context, owner.ref, latest);
             if (rc != VN_OK) return rc;
@@ -723,14 +728,16 @@ VnResult ReconsiderQueue(const ReadContext& read, const SelectionHistory& histor
         }
         p.events.push_back({EventKind::Withdraw, item.attempt, owner.id, 0, now});
     }
-    return RevisitQueue(read, history, p, c, motive.service, owner.id, sourceId);
+    return RevisitQueue(read, history, p, c, motive.service, owner.id, sourceId, future);
 }
 
 VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
                  Continuation& c, InstanceId id, const Motive& motive) {
     auto found = Find(p, id);
     if (found == p.instances.end()) return VN_OK;
-    const auto owner = *found;
+    Instance owner;
+    bool changedContent;
+    if (const auto status = Latest(read, *found, owner, changedContent); status != VN_OK) return status;
     const auto now = std::max({motive.due, motive.service.now, motive.immutableThroughExclusive});
     if (!owner.window.Contains(now) || Blocked(p, id, now)) return VN_OK;
     if (Config(owner.node)->mode == Mode::Blend) return Blend(read, history, p, c, owner, motive, now);
@@ -875,6 +882,128 @@ VnResult DeferUntil(const ReadContext& read, const TreePlan& plan, const Attempt
     const auto result = Finalize(next, service, std::move(c));
     if (result == VN_OK) out = std::move(next);
     return result;
+} catch (...) { return VN_OUT_OF_MEMORY; }
+
+} // namespace harken::music
+
+namespace harken::music {
+
+VnResult ReconcileRevision(const ReadContext& read, const TreePlan& plan, Service service,
+                           const SelectionHistory& history, TreePlan& out) noexcept try {
+    if (!read.latest || !plan.continuation || !Valid(service) || plan.instances.empty())
+        return VN_INVALID_ARG;
+    if (plan.moreWork || plan.paused) return VN_BACKPRESSURE;
+    // Validate the entire retained topology before publishing any new edge.
+    // Active instances and their original views remain untouched.
+    std::unordered_set<InstanceId> changed;
+    Instance root;
+    for (const auto& i : plan.instances) {
+        Instance current;
+        bool different;
+        if (const auto rc = Latest(read, i, current, different); rc != VN_OK) return rc;
+        if (!i.parent) root = current;
+        if (different && i.actualStart == forever) changed.insert(i.id);
+    }
+    if (!changed.empty() && root.actualStart == forever &&
+        std::none_of(plan.instances.begin(), plan.instances.end(), [](const auto& i) {
+            return i.actualStart != forever;
+        })) {
+        auto origin = plan.origin;
+        origin.root = root.ref;
+        origin.service.through = service.through;
+        SelectionHistory trial = history;
+        for (const auto& proposal : plan.selections) AbandonSelections(proposal.attempt, trial);
+        return LocateAt(read, origin, trial, out);
+    }
+    TreePlan next = plan;
+    next.origin.root = root.ref;
+    next.origin.service = service;
+    auto c = std::make_shared<Continuation>(*plan.continuation);
+    Motive motive;
+    motive.service = service;
+    motive.due = motive.received = service.now;
+    std::unordered_set<InstanceId> refreshed;
+    // Outer owners are visited in tree order. When an outer branch is
+    // rebuilt its old child IDs disappear, including any pending inner ops.
+    for (const auto& instance : plan.instances) {
+        const auto* config = Config(instance.node);
+        if (!config || (config->mode != Mode::Queue && !(config->mode == Mode::Match && Live(config))) ||
+            Find(next, instance.id) == next.instances.end()) continue;
+        for (const auto& previous : plan.changes) {
+            if (previous.attempt.op.owner != instance.id || !previous.target || Started(previous) ||
+                Cancelled(previous) || Find(next, previous.target) == next.instances.end()) continue;
+            if (std::none_of(changed.begin(), changed.end(), [&](InstanceId id) {
+                return Under(plan, id, previous.target);
+            })) continue;
+            Instance owner;
+            bool different;
+            const auto status = Latest(read, instance, owner, different);
+            if (status != VN_OK) return status;
+            if (config->mode == Mode::Queue) {
+                if (refreshed.insert(instance.id).second) {
+                    const auto rc = ReconsiderQueue(read, history, next, *c, owner, motive, service.now);
+                    if (rc != VN_OK) return rc;
+                }
+            } else {
+                const auto target = Find(plan, previous.target);
+                if (target == plan.instances.end()) return VN_STALE_HANDLE;
+                Cancel(next, *c, previous, service.now);
+                Motive original = motive;
+                original.received = previous.received;
+                original.due = previous.due;
+                original.immutableThroughExclusive = previous.immutableThroughExclusive;
+                const auto rc = Prepare(read, history, next, *c, owner, previous.to, target->row,
+                                        original, &previous);
+                if (rc != VN_OK) return rc;
+            }
+        }
+    }
+    // A future clip inside an already running track has a fixed anchor.
+    // Rebuild only that occurrence, keeping its crop and inherited curves.
+    for (const auto& i : plan.instances) {
+        if (!i.parent || i.actualStart != forever || Find(next, i.id) == next.instances.end()) continue;
+        const auto parent = Find(plan, i.parent);
+        if (parent == plan.instances.end() || parent->ref.kind != Kind::Track) continue;
+        if (std::none_of(changed.begin(), changed.end(), [&](InstanceId id) { return Under(plan, id, i.id); }))
+            continue;
+        const auto* anchor = GetAnchor(*plan.continuation, i.id);
+        if (!anchor) return VN_STALE_HANDLE;
+        Instance current;
+        bool different;
+        if (const auto rc = Latest(read, i, current, different); rc != VN_OK) return rc;
+        Layout layout;
+        layout.path = Path(plan, *plan.continuation, i.id);
+        layout.now = service.now;
+        layout.first = 0;
+        Instant length;
+        if (!Subtract({Limit(service.through)}, anchor->entry, length)) return VN_INVALID_ARG;
+        layout.through = std::max<I64>(0, length.frame);
+        auto& draft = layout.nodes.emplace_back();
+        draft.fixed = draft.enterRule = true;
+        draft.ref = current.ref;
+        draft.edge = anchor->edge;
+        layout.stack.emplace_back();
+        if (const auto rc = LayoutTree(read, plan.origin.identity, history, layout, service.work); rc != VN_OK)
+            return rc;
+        MountOptions placement;
+        placement.parent = i.parent;
+        placement.segment = parent->segment;
+        placement.anchor = anchor->entry;
+        placement.window = {std::max(i.window.first, service.now), std::min(parent->window.last, i.hardEnd)};
+        placement.gains = anchor->inherited;
+        if (anchor->source)
+            for (const auto& leaf : plan.leaves) if (leaf.need.instance == i.id) placement.gains = leaf.gains;
+        placement.attempt = NewAttempt(next, read, i.parent);
+        Change replaced;
+        replaced.target = i.id;
+        RemoveTarget(next, *c, replaced);
+        InstanceId target;
+        const auto rc = Mount(read, history, layout, placement, next, *c, target);
+        if (rc != VN_OK) return rc;
+    }
+    if (const auto rc = Finalize(next, service, std::move(c)); rc != VN_OK) return rc;
+    out = std::move(next);
+    return VN_OK;
 } catch (...) { return VN_OUT_OF_MEMORY; }
 
 } // namespace harken::music

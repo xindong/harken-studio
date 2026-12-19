@@ -328,11 +328,22 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
 }
 
 VnResult Join(const ReadContext& read, Draft& owner, Draft* old, Draft* target,
-              I64 sync, I64 motive, Transition& t) {
+              I64 sync, I64 motive, Transition& t, Layout* layout = nullptr) {
     const auto from = old ? ChildEnd(old->edge.childOrdinal) : none;
     const auto to = target ? ChildEnd(target->edge.childOrdinal) : none;
-    const auto status = ResolveMusicRule(owner.node, from, to, t.rule);
-    if (status != VN_OK) return status;
+    if (layout && owner.parent == SIZE_MAX && layout->upcoming < layout->reserved.size()) {
+        const auto& original = layout->reserved[layout->upcoming++];
+        if (original.from == from && original.to == to) {
+            t.replacement = original.attempt;
+            ++t.replacement.attempt;
+            t.replacement.contentRevision = read.contentRevision;
+            t.rule = original.rule;
+        }
+    }
+    if (!t.rule.rule) {
+        const auto status = ResolveMusicRule(owner.node, from, to, t.rule);
+        if (status != VN_OK) return status;
+    }
     const auto& rule = *t.rule.rule;
     t.motive = motive;
     t.sync = t.lock = sync;
@@ -452,7 +463,7 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
         child.prior = previous;
         const auto rc = Join(read, d, old, &child, child.entry.frame,
             old ? std::max(old->floor, old->start.frame) : std::min(child.entry.frame, child.start.frame),
-            child.join.emplace());
+            child.join.emplace(), &layout);
         if (rc != VN_OK) return rc;
     }
     if (previous == SIZE_MAX) {
@@ -485,7 +496,7 @@ VnResult Close(const ReadContext& read, Layout& layout) {
         auto& old = layout.nodes[w.previous];
         if (!old.omitted && old.exit.frame <= d.limit) {
             const auto rc = Join(read, d, &old, nullptr, old.exit.frame,
-                                 std::max(old.floor, old.start.frame), old.leave.emplace());
+                                 std::max(old.floor, old.start.frame), old.leave.emplace(), &layout);
             if (rc != VN_OK) return rc;
             d.tail = {std::min(d.tail.frame, old.limit)};
         }
@@ -566,7 +577,7 @@ VnResult PlaceJoin(const ReadContext& read, TreePlan& p, const Transition& join,
                    InstanceId old, InstanceId target, U32 ordinal, const MountOptions& options,
                    Placement& placed) {
     const auto source = Find(p, old);
-    const auto attempt = NewAttempt(p, read, parent);
+    const auto attempt = join.replacement.op.sequence ? join.replacement : NewAttempt(p, read, parent);
     Change change;
     change.attempt = attempt;
     change.source = old;
@@ -886,16 +897,20 @@ void BoundOwner(TreePlan& plan, Continuation& c, InstanceId id, Instant exit, In
 }
 
 VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& plan, Continuation& c,
-                     Service service, ResumePoint resume) {
+                     Service service, ResumePoint resume, RowsView<Change> existing = {}) {
     const auto owner = Find(plan, resume.owner), previous = Find(plan, resume.previous);
     const auto* anchor = GetAnchor(c, resume.owner);
     const auto* prior = GetAnchor(c, resume.previous);
     if (owner == plan.instances.end() || previous == plan.instances.end() || !anchor || !prior)
         return VN_STALE_HANDLE;
     if (resume.next.frame >= Limit(owner->window.last)) return VN_OK;
-    const auto* config = Config(owner->node);
+    Instance current;
+    bool changed;
+    if (const auto rc = Latest(read, *owner, current, changed); rc != VN_OK) return rc;
+    const auto* config = Config(current.node);
     if (!config || config->mode != Mode::Queue) return VN_BAD_PACK;
     Layout layout;
+    layout.reserved.assign(existing.begin(), existing.end());
     layout.now = service.now;
     layout.first = Limit(service.now);
     layout.through = Limit(service.through);
@@ -903,8 +918,8 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     layout.prefix = layout.path.size();
     layout.nodes.resize(2);
     auto& root = layout.nodes[0];
-    root.ref = owner->ref;
-    root.node = owner->node;
+    root.ref = current.ref;
+    root.node = current.node;
     root.entry = anchor->entry;
     root.start = {Limit(owner->window.first)};
     root.limit = Limit(owner->window.last);
@@ -926,7 +941,7 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     w.queue = std::move(resume.cursor);
     w.order.resize(config->rows.count);
     std::iota(w.order.begin(), w.order.end(), 0u);
-    const auto rows = owner->node.program->Rows(*config);
+    const auto rows = current.node.program->Rows(*config);
     std::sort(w.order.begin(), w.order.end(), [&](U32 a, U32 b) {
         return rows[a].authoredOrder < rows[b].authoredOrder;
     });
@@ -949,7 +964,7 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
 } // namespace
 
 VnResult RevisitQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Continuation& c,
-                      Service service, InstanceId owner, InstanceId source) {
+                      Service service, InstanceId owner, InstanceId source, RowsView<Change> existing) {
     const auto* before = GetAnchor(c, source);
     const auto container = Find(p, owner);
     if (!before || !before->after || container == p.instances.end()) return VN_STALE_HANDLE;
@@ -964,7 +979,7 @@ VnResult RevisitQueue(const ReadContext& read, const SelectionHistory& history, 
         return e.instance == owner && (e.kind == EventKind::End || e.kind == EventKind::HardStop);
     });
     std::erase_if(c.queues, [owner](const auto& q) { return q.owner == owner; });
-    return ExtendQueue(read, history, p, c, service, {owner, source, exit, cursor});
+    return ExtendQueue(read, history, p, c, service, {owner, source, exit, cursor}, existing);
 }
 
 static void Retire(TreePlan& plan, Continuation& c, U64 now) {

@@ -1115,4 +1115,94 @@ TEST(MusicPlan, Case15VariableAffectsCurrentAndNextRepetition) {
     EXPECT_EQ(2u, next->need.leaf.sound.low);
 }
 
+ReadContext Revised(Score& score) {
+    auto next = score.Read();
+    next.resourceClosureToken = 99;
+    next.latest = [](const void* ptr, const PlayableRefV1& old, PlayableRefV1& updated,
+                     ResolvedNode& node) noexcept -> VnResult {
+        const auto& s = *static_cast<const Score*>(ptr);
+        if (old.kind == Kind::Sound) {
+            for (const auto& edge : s.children)
+                if (edge.target.stableId == old.stableId) { updated = edge.target; return VN_OK; }
+            return VN_STALE_HANDLE;
+        }
+        auto* definition = FindNode(s.view, old.stableId);
+        if (!definition) return VN_STALE_HANDLE;
+        node.program = &s.view;
+        node.handle.programView = definition;
+        node.handle.stableId = old.stableId;
+        node.selectionFingerprint = ComputeSelectionFingerprint(s.view, *definition);
+        updated = definition->self;
+        return VN_OK;
+    };
+    return next;
+}
+
+TEST(MusicRevision, CurrentSourceAndScheduledRuleRemainPinnedWhileNextInstanceUsesNewMedia) {
+    Score score;
+    auto root = score.Group(Mode::Match, {score.Sound(1), score.Sound(2)}, {Rule{}});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(score.Read(), score.Start(root), {}, p));
+    ASSERT_EQ(VN_OK, Set(score, p, 0, 1, .2));
+    const auto scheduled = p.changes.back();
+    Score revised = score;
+    revised.revision = 2;
+    revised.children[0].target.contentRevision = 2;
+    revised.lengths[0] = At(1.25);
+    revised.rules[0].exitAt = ExitAt::Immediate;
+    ASSERT_EQ(VN_OK, ReconcileRevision(Revised(revised), p, {At(.4), At(.6)}, {}, p));
+    ASSERT_EQ(2u, p.leaves.size());
+    EXPECT_EQ(55u, p.leaves.front().need.resourceClosureToken);
+    EXPECT_EQ(At(1), p.leaves.front().need.required.last);
+    EXPECT_EQ(At(1), p.leaves.back().need.required.first);
+    EXPECT_EQ(scheduled.attempt, p.changes.back().attempt);
+    EXPECT_EQ(scheduled.rule.rule, p.changes.back().rule.rule);
+    Played(p, 1.25);
+    revised.values[0] = 0;
+    const auto reader = Revised(revised);
+    Motive motive{{At(1.25), At(1.5)}, At(1.25), At(1.25)};
+    ASSERT_EQ(VN_OK, Reconcile(reader, p, motive, {}, p));
+    EXPECT_EQ(At(1.25), p.changes.back().sync);
+    EXPECT_EQ(&revised.view, p.changes.back().rule.program);
+    EXPECT_EQ(99u, p.leaves.back().need.resourceClosureToken);
+    EXPECT_EQ(At(2.5), p.leaves.back().need.required.last);
+}
+
+TEST(MusicRevision, UnstartedTargetRebindsWithOldRuleAndRejectsIncompatibleOwnership) {
+    for (auto mode : {Mode::Match, Mode::Queue}) {
+        Score s;
+        auto root = s.Group(mode, {s.Sound(2), s.Sound(2)}, {Rule{}});
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+        if (mode == Mode::Match) ASSERT_EQ(VN_OK, Set(s, p, 0, 1, .3));
+        Played(p, .5);
+        const auto oldStart = p.leaves.back().need;
+        const auto oldRule = p.changes[1].rule.rule;
+        Score changed = s;
+        changed.revision = 2;
+        changed.children[1].target.contentRevision = 3;
+        changed.lengths[1] = At(.75);
+        changed.rules[0].postExit = 0;
+        ASSERT_EQ(VN_OK, ReconcileRevision(Revised(changed), p, {At(.6), At(.75)}, {}, p));
+        ASSERT_EQ(2u, p.leaves.size());
+        const auto& last = p.leaves[1].need;
+        EXPECT_EQ(55u, p.leaves[0].need.resourceClosureToken);
+        EXPECT_EQ(99u, last.resourceClosureToken);
+        EXPECT_EQ((MixWindow{At(2), At(2.75)}), last.required);
+        EXPECT_EQ(oldStart.attempt.op, last.attempt.op);
+        EXPECT_NE(oldStart.instance, last.instance);
+        EXPECT_NE(oldStart.attempt.attempt, last.attempt.attempt);
+        const auto found = std::find_if(p.changes.begin(), p.changes.end(), [&](const auto& change) {
+            return change.attempt == last.attempt;
+        });
+        ASSERT_NE(p.changes.end(), found);
+        EXPECT_EQ(oldRule, found->rule.rule);
+        Score bad = changed;
+        bad.revision = 3;
+        bad.children[1].target.stableId = {6, 6};
+        EXPECT_EQ(VN_STALE_HANDLE, ReconcileRevision(Revised(bad), p, {At(.8), At(1)}, {}, p));
+        EXPECT_EQ(At(2.75), p.leaves.back().need.required.last);
+    }
+}
+
 } // namespace
