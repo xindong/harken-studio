@@ -980,7 +980,8 @@ TEST(MusicStreamHost, RefusingAPreparedBeatReportsFailureWithoutASecondCancellat
     CheckListenerCapacity(2, 1, 0, m::ExitAt::NextBeat);
 }
 
-void CheckScheduledLiveReads(unsigned delayedMask, bool bothStreaming = false) {
+void CheckScheduledLiveReads(unsigned delayedMask, bool bothStreaming = false, unsigned held = 0,
+                             bool waitAnotherBeat = false) {
     Host host;
     auto& f = host.pack;
     const auto owners = AddListenerStems(f, 2, bothStreaming ? 3u : delayedMask, m::ExitAt::NextBeat);
@@ -990,6 +991,12 @@ void CheckScheduledLiveReads(unsigned delayedMask, bool bothStreaming = false) {
     if (delayedMask == 3) {
         PackBytes other{f.content};
         ASSERT_NO_FATAL_FAILURE(other.Locate(f.additionalMedia[2].planar));
+        if (held) {
+            const auto& lastReader = held == 1 ? content : other;
+            const auto chunk = lastReader.chunkFrames;
+            content.seek = lastReader.first + (rate / 2 / chunk) * chunk * 2 * sizeof(float);
+            content.holdSeek.store(true);
+        }
         content.first = std::min(content.first, other.first);
         content.last = std::max(content.last, other.last);
     }
@@ -1018,17 +1025,30 @@ void CheckScheduledLiveReads(unsigned delayedMask, bool bothStreaming = false) {
     ASSERT_LT(host.pcm.size(), second);
     const unsigned ready = 3u ^ delayedMask;
     Sample(host, first, delayedMask * otherSource, ready * otherSource);
-    ASSERT_NO_FATAL_FAILURE(host.Render(120, true));
+    const auto third = second + rate / 2;
+    const auto secondPending = waitAnotherBeat ? held : 0u;
+    if (held) {
+        // Let exactly one of the two readers request its next beat.
+        ASSERT_TRUE(content.enteredSeek.load());
+        ASSERT_NO_FATAL_FAILURE(host.Render(waitAnotherBeat ? 92 : 12, true));
+        content.holdSeek.store(false);
+    }
+    ASSERT_NO_FATAL_FAILURE(host.Render(held ? 108 : 120, true));
     ASSERT_GT(host.pcm.size(), second);
-    Sample(host, second, 0, 3 * otherSource);
+    Sample(host, second, secondPending * otherSource, (3u ^ secondPending) * otherSource);
+    if (waitAnotherBeat) {
+        ASSERT_GT(host.pcm.size(), third);
+        Sample(host, third, 0, 3 * otherSource);
+    }
 #if HARKEN_ENGINE_DEV
     for (unsigned i = 0; i < 2; ++i) {
         SCOPED_TRACE(i);
         const auto changes = ReadChanges(host, owners[i].stableId);
         unsigned started = 0, synced = 0;
-        const auto due = delayedMask & (1u << i) ? second : first;
+        const auto bit = 1u << i;
+        const auto due = secondPending & bit ? third : delayedMask & bit ? second : first;
         for (const auto& change : changes) {
-            EXPECT_NE(VN_MUSIC_TRANSITION_FAILED, change.stage);
+            EXPECT_NE(VN_MUSIC_TRANSITION_FAILED, change.stage) << change.result;
             if (change.stage == VN_MUSIC_TRANSITION_STARTED) {
                 EXPECT_EQ(due, change.actualStartFrame);
                 ++started;
@@ -1043,7 +1063,7 @@ void CheckScheduledLiveReads(unsigned delayedMask, bool bothStreaming = false) {
     }
 #endif
     for (auto i = onset; i < host.pcm.size(); ++i) {
-        const auto switched = i < first ? 0u : i < second ? ready : 3u;
+        const auto switched = i < first ? 0u : i < second ? ready : i < third ? (3u ^ secondPending) : 3u;
         ASSERT_FLOAT_EQ((3u ^ switched) * otherSource, host.pcm[i]) << i;
         ASSERT_FLOAT_EQ(switched * otherSource, host.right[i]) << i;
     }
@@ -1059,6 +1079,20 @@ TEST(MusicStreamHost, ADelayedScheduledStemCannotPostponeItsSiblingsBeat) {
 
 TEST(MusicStreamHost, BothLateScheduledStemsRetainTheirSourcesUntilTheNextBeat) {
     CheckScheduledLiveReads(3);
+}
+
+TEST(MusicStreamHost, StaggeredReadsAtFullCapacityRetargetOnlyTheirOwnStream) {
+    for (const auto held : {1u, 2u}) {
+        SCOPED_TRACE(held);
+        CheckScheduledLiveReads(3, true, held);
+    }
+}
+
+TEST(MusicStreamHost, APreparedSecondBeatDoesNotWaitForAThirdBeatRead) {
+    for (const auto held : {1u, 2u}) {
+        SCOPED_TRACE(held);
+        CheckScheduledLiveReads(3, true, held, true);
+    }
 }
 
 TEST(MusicStreamHost, TheReadyStreamUsesItsOriginalSlotWhileTheOtherWaitsForTheNextBeat) {

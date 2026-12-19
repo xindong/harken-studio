@@ -1374,6 +1374,15 @@ bool Related(const mu::TreePlan& plan, mu::InstanceId a, mu::InstanceId b) noexc
     return UnderInstance(plan, a, b) || UnderInstance(plan, b, a);
 }
 
+// The read may be polled by this listener across a replan. Installing it
+// still requires proving the exact new source position and media window.
+bool SameListenerInput(const mu::Need& prior, const mu::Need& need) noexcept {
+    return prior.attempt.op == need.attempt.op && prior.leaf.sound == need.leaf.sound &&
+        prior.leaf.clipId == need.leaf.clipId && prior.leaf.occurrenceOrdinal == need.leaf.occurrenceOrdinal &&
+        prior.resourceClosureToken == need.resourceClosureToken && prior.contentRevision == need.contentRevision &&
+        prior.sourceGeneration == need.sourceGeneration && prior.decodeEpoch == need.decodeEpoch;
+}
+
 // A later variable cut may affect a different listener. Reuse physical
 // work for an unchanged target but never promote an old proof directly.
 void ReconcileWaiting(harken::Engine& engine, Tree& tree, Proposal& next, U64 now) {
@@ -1391,13 +1400,7 @@ void ReconcileWaiting(harken::Engine& engine, Tree& tree, Proposal& next, U64 no
         const auto& need = leaf.need;
         if (need.source.residentExactMedia || CurrentLeaf(tree, need)) continue;
         for (auto& old : tree.proposal->media) {
-            const auto& prior = old.need;
-            if (!old.reservation || prior.attempt.op != need.attempt.op ||
-                prior.leaf.sound != need.leaf.sound || prior.leaf.clipId != need.leaf.clipId ||
-                prior.leaf.occurrenceOrdinal != need.leaf.occurrenceOrdinal ||
-                prior.resourceClosureToken != need.resourceClosureToken ||
-                prior.contentRevision != need.contentRevision || prior.sourceGeneration != need.sourceGeneration ||
-                prior.decodeEpoch != need.decodeEpoch) continue;
+            if (!old.reservation || !SameListenerInput(old.need, need)) continue;
             auto& entry = next.media.emplace_back(std::move(old));
             entry.need = need;
             entry.preflight = true;
@@ -1703,9 +1706,9 @@ VnResult ReuseStreams(harken::Engine& engine, Tree& tree, Proposal& refreshed,
                 item.need.attempt.op.owner != need.attempt.op.owner) continue;
             const auto status = item.reservation->Rebase(request, item.proof);
             if (status != VN_OK && item.reservation->Retarget(request, item.proof) != VN_OK) continue;
-            item.need = need;
-            item.preflight = false;
-            refreshed.media.push_back(std::move(item));
+            auto& reused = refreshed.media.emplace_back(std::move(item));
+            reused.need = need;
+            reused.preflight = false;
             break;
         }
     }
@@ -1802,9 +1805,20 @@ VnResult PublishIndependent(harken::Engine& engine, harken::EnginePlayableServic
             return std::none_of(candidate->plan.leaves.begin(), candidate->plan.leaves.end(),
                 [&](const auto& leaf) { return SameMedia(entry.need, leaf.need); });
         });
+    } else {
+        pending.independentMedia.clear();
     }
     status = ReuseStreams(engine, tree, *candidate, pending, now);
     if (status != VN_OK || candidate->rejected) return status;
+    // Replanning SamePosition may change the input sample. Retire just
+    // the superseded private reads before reserving their replacements.
+    // Waiting siblings and the currently audible sources keep their slots.
+    std::erase_if(pending.media, [&](const auto& item) {
+        if (item.need.source.residentExactMedia) return false;
+        mu::MediaDeadline scope;
+        return mu::CheckMediaDeadline(pending.plan, item.need.attempt, scope, item.need.leaf.id) == VN_OK &&
+            scope.liveTarget && Includes(ready, scope.owner);
+    });
     bool stillWaiting = false;
     status = ProveMedia(engine, tree, *candidate, now, earliest, stillWaiting);
     if (status != VN_OK || candidate->rejected) return status;
@@ -1816,6 +1830,23 @@ VnResult PublishIndependent(harken::Engine& engine, harken::EnginePlayableServic
             waiting = true;
             return VN_OK;
         }
+        // Poll the new offset on the next pass instead of reopening the
+        // old one. A fresh proof is mandatory before this read can play.
+        std::erase_if(candidate->media, [&](auto& item) {
+            if (!item.reservation) return false;
+            const auto original = std::find_if(pending.plan.leaves.begin(), pending.plan.leaves.end(),
+                [&](const auto& leaf) {
+                    return SameListenerInput(leaf.need, item.need) &&
+                        std::none_of(pending.media.begin(), pending.media.end(),
+                            [&](const auto& held) { return SameMedia(held.need, leaf.need); });
+                });
+            if (original == pending.plan.leaves.end()) return false;
+            auto& held = pending.media.emplace_back(std::move(item));
+            held.need = original->need;
+            held.preflight = true;
+            pending.sourceAdvanced = true;
+            return true;
+        });
         pending.independentAt = at;
         pending.independentMedia = std::move(candidate->media);
         return VN_OK;
