@@ -1,0 +1,475 @@
+#include "harken/core/MusicAudio.h"
+#include "harken/core/LogicAllocCheckpoint.h"
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <new>
+#include <vector>
+
+namespace harken::music {
+namespace {
+
+using Frame = std::uint64_t;
+constexpr Frame none = kNoMusicFrame;
+constexpr Frame claimed = none - 1;
+constexpr Frame blocked = none - 2;
+
+Frame Add(Frame value, Frame delta) noexcept {
+    return value > none - delta ? none : value + delta;
+}
+
+Frame Subtract(Frame value, Frame delta) noexcept {
+    return value < delta ? 0 : value - delta;
+}
+
+// Only the serial mixer writes a receipt. Do not expose partial worker
+// results if a render batch is carried over to the next device callback.
+void Stamp(std::atomic<Frame>& field, Frame value) noexcept {
+    if (value != none && field.load(std::memory_order_relaxed) == none)
+        field.store(value, std::memory_order_release);
+}
+
+bool Unit(double x) noexcept { return x >= 0.0 && x <= 1.0; }
+bool ValidCurve(const MusicGainSegment& g) noexcept {
+    if (g.beginFrame >= g.endFrame || !Unit(g.phaseBegin) || !Unit(g.phaseEnd) ||
+        !std::isfinite(g.from) || !std::isfinite(g.to)) return false;
+    if (g.points.empty()) return true;
+    if (g.points.front().x != 0.0 || g.points.back().x != 1.0) return false;
+    const MusicGainPoint* previous = nullptr;
+    for (const auto& p : g.points) {
+        if (!Unit(p.x) || !std::isfinite(p.gain) || !std::isfinite(p.inGain) ||
+            !std::isfinite(p.outGain)) return false;
+        if (previous && !(previous->x < p.x && previous->x <= previous->outX &&
+                          previous->outX <= p.inX && p.inX <= p.x)) return false;
+        previous = &p;
+    }
+    return true;
+}
+
+double Cubic(double a, double b, double c, double d, double t) noexcept {
+    const double s = 1.0 - t;
+    return s * s * (s * a + 3.0 * t * b) + t * t * (3.0 * s * c + t * d);
+}
+
+float Level(const MusicGainSegment& g, Frame logical) noexcept {
+    const auto duration = g.endFrame - g.beginFrame;
+    const double progress = logical < g.beginFrame ? 0.0 :
+        logical >= g.endFrame ? 1.0 :
+        static_cast<double>(logical - g.beginFrame) / static_cast<double>(duration);
+    const double phase = std::lerp(g.phaseBegin, g.phaseEnd, progress);
+    if (g.points.empty()) return static_cast<float>(std::lerp(g.from, g.to, phase));
+    const auto right = std::lower_bound(g.points.begin(), g.points.end(), phase,
+        [](const MusicGainPoint& p, double x) { return p.x < x; });
+    if (right == g.points.begin() || right->x == phase) return static_cast<float>(right->gain);
+    const auto& b = *right;
+    const auto& a = *(right - 1);
+    double low = 0, high = 1;
+    for (int i = 0; i != 24; ++i) {
+        const double t = (low + high) * 0.5;
+        if (Cubic(a.x, a.outX, b.inX, b.x, t) < phase) low = t;
+        else high = t;
+    }
+    return static_cast<float>(Cubic(a.gain, a.outGain, b.inGain, b.gain, (low + high) * 0.5));
+}
+
+// Scratch for the one mixer owner. Storage is prepared on the control side.
+struct Quantum {
+    MusicAudioOperation* op{};
+    Frame first{}, last{}, offset{};
+    Frame end{none}, undo{none}, target{none}, source{none}, sync{none};
+    Frame stopped{none}, cancelled{none}, fault{none};
+    bool halted{}, unavailable{}, replacing{};
+};
+
+} // namespace
+
+VnResult MusicTransport::FreezeAt(Frame frame) noexcept {
+    if (frame == none) return VN_INVALID_ARG;
+    Frame expected = none;
+    return !Frozen() && request_.compare_exchange_strong(expected, frame)
+        ? VN_OK : VN_IN_USE;
+}
+
+VnResult MusicTransport::ResumeAt(Frame frame) noexcept {
+    if (frame == none) return VN_INVALID_ARG;
+    Frame expected = none;
+    return Frozen() && request_.compare_exchange_strong(expected, frame)
+        ? VN_OK : VN_IN_USE;
+}
+
+bool MusicTransport::Frozen() const noexcept { return frozenAt_.load() != none; }
+
+Frame MusicTransport::ToMixFrame(Frame logical) const noexcept {
+    const auto frozen = frozenAt_.load();
+    const auto mix = Add(logical, offset_.load());
+    return mix >= frozen ? none : mix;
+}
+
+Frame MusicTransport::ToLogicalFrame(Frame mix) const noexcept {
+    return Subtract(std::min(mix, frozenAt_.load()), offset_.load());
+}
+
+void MusicTransport::Advance(Frame first, std::uint32_t frames) noexcept {
+    if (block_ == first) return;
+    block_ = first;
+    blockOffset_ = offset_.load();
+    const auto frozen = frozenAt_.load();
+    activeEnd_ = Add(first, frames);
+    activeBegin_ = frozen == none ? first : activeEnd_;
+    const Frame at = std::max(request_.load(), first);
+    if (at >= activeEnd_) return;
+    if (frozen == none) {
+        activeEnd_ = at;
+        frozenAt_.store(at);
+    } else {
+        activeBegin_ = at;
+        blockOffset_ += at - frozen;
+        offset_.store(blockOffset_);
+        frozenAt_.store(none);
+    }
+    request_.store(none);
+}
+
+VnResult MusicAudioOperation::Prepare(const MusicAudioDesc& desc) noexcept {
+    if (!Reusable()) return VN_IN_USE;
+    for (const auto& b : desc.bindings) {
+        if (b.beginFrame > b.endFrame) return VN_INVALID_ARG;
+        const MusicGainSegment* prev = nullptr;
+        for (const auto& g : b.gains) {
+            if (!ValidCurve(g)) return VN_INVALID_ARG;
+            if (prev && (prev->curveId > g.curveId ||
+                (prev->curveId == g.curveId && (prev->endFrame > g.beginFrame ||
+                 prev->reversible != g.reversible)))) return VN_INVALID_ARG;
+            prev = &g;
+        }
+    }
+    desc_ = desc;
+    gate_.store(none);
+    stop_.store(none);
+    source_.store(none);
+    target_.store(none);
+    sync_.store(none);
+    stopped_.store(none);
+    cancelled_.store(none);
+    fault_.store(none);
+    cancelledLogical_ = none;
+    replacing_ = false;
+    prepared_ = true;
+    return VN_OK;
+}
+
+bool MusicAudioOperation::Reusable() const noexcept { return !published_ && pins_ == 0; }
+
+VnResult MusicAudioOperation::RequestCancel(const MusicPlaybackKey& key, Frame frame, bool replace) noexcept {
+    if (!prepared_ || key != desc_.key) return VN_STALE_HANDLE;
+    if (frame >= blocked) return VN_INVALID_ARG;
+    if (frame > desc_.targetFrame || gate_.load() != none) return VN_IN_USE;
+    replacing_ = replace;
+    Frame expected = none;
+    return gate_.compare_exchange_strong(expected, frame) ? VN_OK : VN_IN_USE;
+}
+
+VnResult MusicAudioOperation::Cancel(const MusicPlaybackKey& key, Frame frame) noexcept {
+    return RequestCancel(key, frame, false);
+}
+
+VnResult MusicAudioOperation::CancelAndReplace(const MusicPlaybackKey& key, Frame frame) noexcept {
+    return RequestCancel(key, frame, true);
+}
+
+VnResult MusicAudioOperation::Stop(const MusicPlaybackKey& key, Frame frame) noexcept {
+    if (!prepared_ || key != desc_.key) return VN_STALE_HANDLE;
+    if (frame == none) return VN_INVALID_ARG;
+    stop_.store(std::min(frame, stop_.load()));
+    return VN_OK;
+}
+
+MusicAudioReceipt MusicAudioOperation::Receipt() const noexcept {
+    return {desc_.key, source_.load(), target_.load(), sync_.load(), stopped_.load(),
+            cancelled_.load(), fault_.load(), gate_.load() == claimed};
+}
+
+struct MusicVoicePart {
+    const MusicAudioBinding* binding{};
+    Quantum* q{};
+    mutable Frame rendered{none}, nonzero{none}, fault{none};
+};
+
+struct MusicAudioQueue::Snapshot {
+    std::vector<Quantum> quanta;
+    std::vector<MusicVoicePart> parts;
+    std::unique_ptr<Snapshot> retired;
+};
+
+MusicAudioQueue::MusicAudioQueue() noexcept = default;
+
+MusicAudioQueue::~MusicAudioQueue() {
+    assert(!reading_.load());
+    Collect();
+}
+
+void MusicAudioQueue::Collect() noexcept {
+    // The reader sets its flag before loading published_. A reader that
+    // starts after this check can acquire only the current or a newer page.
+    if (reading_.load()) return;
+    while (retired_) {
+        auto old = std::move(retired_);
+        retired_ = std::move(old->retired);
+        for (const auto& q : old->quanta) --q.op->pins_;
+    }
+}
+
+VnResult MusicAudioQueue::Publish(MusicAudioOperation& op) noexcept {
+    MusicAudioOperation* operations[] = {&op};
+    return Publish(operations);
+}
+
+VnResult MusicAudioQueue::Publish(std::span<MusicAudioOperation* const> operations) noexcept {
+    return operations.empty() ? VN_INVALID_ARG : Replace(operations, nullptr);
+}
+
+VnResult MusicAudioQueue::Retire(MusicAudioOperation& op) noexcept {
+    if (!op.published_) return VN_STALE_HANDLE;
+    return Replace({}, &op);
+}
+
+VnResult MusicAudioQueue::Replace(std::span<MusicAudioOperation* const> add,
+                                  MusicAudioOperation* remove) noexcept {
+    Collect();
+    try {
+        detail::LogicAllocCheckpoint(detail::LogicAllocSite::EngineStorage);
+        auto next = std::make_unique<Snapshot>();
+        next->quanta.reserve((owned_ ? owned_->quanta.size() : 0) + add.size());
+        bool found = !remove;
+        if (owned_) {
+            for (const auto& q : owned_->quanta) {
+                if (q.op == remove) found = true;
+                else next->quanta.push_back({q.op});
+            }
+        }
+        if (!found) return VN_STALE_HANDLE;
+        for (auto* op : add) {
+            if (!op || !op->prepared_ || op->published_) return VN_INVALID_ARG;
+            for (const auto& q : next->quanta)
+                if (q.op == op || q.op->desc_.key == op->desc_.key) return VN_IN_USE;
+            next->quanta.push_back({op});
+        }
+        for (auto& q : next->quanta) {
+            for (const auto& b : q.op->desc_.bindings) {
+                if (!b.render || next->parts.size() == UINT32_MAX) return VN_INVALID_ARG;
+                next->parts.push_back({&b, &q});
+            }
+        }
+        std::stable_sort(next->parts.begin(), next->parts.end(), [](const auto& a, const auto& b) {
+            return a.binding->render < b.binding->render;
+        });
+        for (std::size_t i = 1; i < next->parts.size(); ++i) {
+            const auto& previous = next->parts[i - 1];
+            const auto& current = next->parts[i];
+            if (previous.binding->render == current.binding->render &&
+                previous.q->op->desc_.transport != current.q->op->desc_.transport)
+                return VN_INVALID_ARG;
+        }
+        for (auto& q : next->quanta) {
+            ++q.op->pins_;
+            q.op->published_ = true;
+        }
+        if (remove) remove->prepared_ = remove->published_ = false;
+        published_.store(next.get());
+        if (owned_) {
+            owned_->retired = std::move(retired_);
+            retired_ = std::move(owned_);
+        }
+        owned_ = std::move(next);
+        Collect();
+        return VN_OK;
+    } catch (const std::bad_alloc&) {
+        detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::EngineStorage);
+        return VN_OUT_OF_MEMORY;
+    }
+}
+
+void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready ready, void* context) noexcept {
+    assert(!reading_.load());
+    reading_.store(true);
+    current_ = published_.load();
+    if (!current_) return;
+    const Frame last = Add(first, frames);
+    for (auto& q : current_->quanta) {
+        auto& op = *q.op;
+        const auto& d = op.desc_;
+        q.offset = 0;
+        q.first = first;
+        q.last = last;
+        if (auto* t = d.transport) {
+            t->Advance(first, frames);
+            q.offset = t->blockOffset_;
+            q.first = t->activeBegin_;
+            q.last = t->activeEnd_;
+        }
+        const auto hard = Add(d.hardEndFrame, q.offset);
+        q.end = std::min(op.stopped_.load(), op.stop_.load());
+        if (q.first < q.last && hard < q.last) q.end = std::min(q.end, hard);
+        q.stopped = q.end < last ? std::max(q.end, first) : none;
+        q.target = Add(d.targetFrame, q.offset);
+        q.source = q.sync = q.cancelled = q.fault = none;
+        q.halted = q.unavailable = q.replacing = false;
+        q.undo = op.cancelledLogical_;
+    }
+
+    // Resolve ancestor cuts for every render before claiming any operation.
+    // All simultaneous target members must still name live, prepared voices.
+    auto& parts = current_->parts;
+    for (std::size_t i = 0; i < parts.size();) {
+        auto j = i;
+        Frame cut = none;
+        const auto render = parts[i].binding->render;
+        for (; j < parts.size() && parts[j].binding->render == render; ++j) {
+            auto& p = parts[j];
+            p.rendered = p.nonzero = p.fault = none;
+            cut = std::min(cut, p.q->end);
+            if (p.binding->role == MusicVoiceRole::Target)
+                cut = std::min(cut, Add(p.binding->endFrame, p.q->offset));
+        }
+        for (; i < j; ++i) {
+            const auto& p = parts[i];
+            auto& q = *p.q;
+            if (p.binding->role != MusicVoiceRole::Target || q.target >= q.last ||
+                q.first == q.last || q.op->gate_.load() == claimed) continue;
+            const auto start = std::max(q.target, Add(p.binding->beginFrame, q.offset));
+            if (cut <= start) q.halted = true;
+            else if (start < q.last && ready && !ready(context, render)) q.unavailable = true;
+        }
+    }
+    for (auto& q : current_->quanta) {
+        auto& op = *q.op;
+        const auto& d = op.desc_;
+        const auto due = q.target;
+        q.target = none;
+        auto gate = op.gate_.load();
+        if (q.first < q.last && due < q.last && gate == none) {
+            const bool cut = q.halted || due >= q.end;
+            const bool fail = !cut && (q.unavailable || due < q.first);
+            const auto next = cut || fail ? blocked : claimed;
+            if (op.gate_.compare_exchange_strong(gate, next)) {
+                gate = next;
+                if (next == claimed) q.target = due;
+                else {
+                    op.cancelledLogical_ = Subtract(std::max(due, q.first), q.offset);
+                    q.cancelled = std::max(due, q.first);
+                    if (fail) q.fault = q.cancelled;
+                }
+            }
+        }
+        if (gate < blocked && q.first < q.last && Add(gate, q.offset) < q.last) {
+            if (op.cancelledLogical_ == none) {
+                q.cancelled = std::max(q.first, Add(gate, q.offset));
+                op.cancelledLogical_ = Subtract(q.cancelled, q.offset);
+            }
+            q.replacing = op.replacing_;
+        }
+        q.undo = op.cancelledLogical_;
+        const auto until = std::min({q.last, q.end, Add(q.undo, q.offset)});
+        if (q.first < until) {
+            const auto source = Add(d.sourceFrame, q.offset);
+            const auto sync = Add(d.syncFrame, q.offset);
+            if (source < until) q.source = std::max(q.first, source);
+            if (sync < until) q.sync = std::max(q.first, sync);
+        }
+    }
+}
+
+MusicVoiceView MusicAudioQueue::View(VnVoiceHandle render) const noexcept {
+    if (!current_) return {};
+    const auto& parts = current_->parts;
+    const auto first = std::lower_bound(parts.begin(), parts.end(), render,
+        [](const auto& part, VnVoiceHandle h) { return part.binding->render < h; });
+    if (first == parts.end() || first->binding->render != render) return {};
+    const auto last = std::upper_bound(first, parts.end(), render,
+        [](VnVoiceHandle h, const auto& part) { return h < part.binding->render; });
+    return {&*first, static_cast<std::uint32_t>(last - first)};
+}
+
+void MusicVoiceView::Window(Frame& begin, Frame& end, bool& terminal) const noexcept {
+    Frame cut = none;
+    const auto physicalEnd = end;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto& b = *parts[i].binding;
+        const auto& q = *parts[i].q;
+        begin = std::max(begin, q.first);
+        end = std::min(end, q.last);
+        cut = std::min(cut, q.end);
+        if (b.role == MusicVoiceRole::Target) {
+            begin = std::max({begin, Add(b.beginFrame, q.offset), Add(q.op->desc_.targetFrame, q.offset)});
+            cut = std::min(cut, Add(q.undo, q.offset));
+        }
+        const auto limit = Add(b.endFrame, q.offset);
+        if (q.first < q.last && limit <= q.last &&
+            (b.role != MusicVoiceRole::Source || q.undo > b.endFrame))
+            cut = std::min(cut, limit);
+    }
+    terminal = cut <= physicalEnd;
+    end = std::min(end, cut);
+    begin = std::min(begin, end);
+}
+
+float MusicVoiceView::Gain(Frame mix) const noexcept {
+    float result = 1.0f;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto& b = *parts[i].binding;
+        const auto& q = *parts[i].q;
+        const Frame logical = Subtract(mix, q.offset);
+        for (std::size_t j = 0; j < b.gains.size();) {
+            const auto& head = b.gains[j];
+            const bool undo = head.reversible && logical >= q.undo;
+            const auto first = j++;
+            while (j < b.gains.size() && b.gains[j].curveId == head.curveId) ++j;
+            if (undo && q.replacing) continue;
+            const auto when = undo
+                ? Subtract(std::min(q.undo, b.gains[j - 1].endFrame), logical - q.undo)
+                : logical;
+            auto k = first;
+            while (k + 1 < j && b.gains[k + 1].beginFrame <= when) ++k;
+            result *= Level(b.gains[k], when);
+        }
+    }
+    return result;
+}
+
+void MusicVoiceView::Observe(Frame firstFrame, Frame firstNonzero, bool failed) const noexcept {
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto& part = parts[i];
+        if (failed) part.fault = std::min(part.fault, firstFrame);
+        else {
+            part.rendered = std::min(part.rendered, firstFrame);
+            part.nonzero = std::min(part.nonzero, firstNonzero);
+        }
+    }
+}
+
+void MusicAudioQueue::EndQuantum() noexcept {
+    if (current_) {
+        for (const auto& p : current_->parts) {
+            if (auto* r = p.binding->receipt) {
+                Stamp(r->firstRendered, p.rendered);
+                Stamp(r->firstNonzero, p.nonzero);
+                Stamp(r->faultFrame, p.fault);
+            }
+            p.q->fault = std::min(p.q->fault, p.fault);
+        }
+        for (const auto& q : current_->quanta) {
+            auto& op = *q.op;
+            Stamp(op.source_, q.source);
+            Stamp(op.fault_, q.fault);
+            Stamp(op.cancelled_, q.cancelled);
+            Stamp(op.stopped_, q.stopped);
+            Stamp(op.target_, q.target);
+            Stamp(op.sync_, q.sync);
+        }
+    }
+    current_ = nullptr;
+    reading_.store(false);
+}
+
+} // namespace harken::music

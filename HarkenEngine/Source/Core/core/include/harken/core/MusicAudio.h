@@ -51,6 +51,8 @@ struct MusicGainSegment {
     double phaseBegin{}, phaseEnd{1.0};
     std::span<const MusicGainPoint> points{};
     bool reversible{};
+    // Segments of a curve are sorted by time. Different curves multiply.
+    std::uint32_t curveId{};
 };
 
 enum class MusicVoiceRole : std::uint8_t { Source, Target, Gain };
@@ -93,17 +95,20 @@ public:
     VnResult Prepare(const MusicAudioDesc& desc) noexcept;
     // Cancel uses the transport clock. Stop always uses absolute mixer time.
     VnResult Cancel(const MusicPlaybackKey& key, std::uint64_t frame) noexcept;
+    VnResult CancelAndReplace(const MusicPlaybackKey& key, std::uint64_t frame) noexcept;
     VnResult Stop(const MusicPlaybackKey& key, std::uint64_t frame) noexcept;
     MusicAudioReceipt Receipt() const noexcept;
     bool Reusable() const noexcept;
 private:
     friend class MusicAudioQueue;
     friend struct MusicVoiceView;
+    VnResult RequestCancel(const MusicPlaybackKey& key, std::uint64_t frame, bool replace) noexcept;
     MusicAudioDesc desc_{};
     std::atomic<std::uint64_t> gate_{kNoMusicFrame}, stop_{kNoMusicFrame};
     std::atomic<std::uint64_t> source_{kNoMusicFrame}, target_{kNoMusicFrame}, sync_{kNoMusicFrame};
     std::atomic<std::uint64_t> stopped_{kNoMusicFrame}, cancelled_{kNoMusicFrame}, fault_{kNoMusicFrame};
-    std::uint64_t cancelledLogical_{kNoMusicFrame}, stopLogical_{kNoMusicFrame};
+    std::uint64_t cancelledLogical_{kNoMusicFrame};
+    bool replacing_{};
     std::uint32_t pins_{};
     bool prepared_{}, published_{};
 };

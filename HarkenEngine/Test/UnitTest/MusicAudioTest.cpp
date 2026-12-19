@@ -1,0 +1,246 @@
+#include "harken/core/MusicAudio.h"
+#include "harken/core/LogicAllocCheckpoint.h"
+#include "AllocationProbe.h"
+
+#include <gtest/gtest.h>
+#include <array>
+
+namespace harken::music {
+namespace {
+
+using Frame = std::uint64_t;
+constexpr Frame never = kNoMusicFrame;
+constexpr VnVoiceHandle source = 0x100000003ULL;
+constexpr VnVoiceHandle target = 0x200000003ULL;
+
+MusicPlaybackKey Key(Frame sequence) {
+    MusicPlaybackKey key{};
+    key.sequence = sequence;
+    key.attempt = 1;
+    return key;
+}
+
+TEST(MusicAudio, SilentClaimAndDeferredReceiptHoldSnapshotUntilWorkerJoin) {
+    MusicAudioOperation op;
+    MusicAudioQueue queue;
+    ASSERT_EQ(VN_OK, op.Prepare({Key(1), 3, 5, 7, 9}));
+    ASSERT_EQ(VN_OK, queue.Publish(op));
+    queue.BeginQuantum(0, 8);
+    EXPECT_TRUE(op.Receipt().locked);
+    EXPECT_EQ(never, op.Receipt().targetStarted);
+    EXPECT_EQ(VN_IN_USE, op.Cancel(Key(1), 4));
+    EXPECT_EQ(VN_STALE_HANDLE, op.Stop(Key(2), 5));
+    ASSERT_EQ(VN_OK, queue.Retire(op));
+    queue.Collect();
+    EXPECT_FALSE(op.Reusable());
+    queue.EndQuantum();
+    const auto r = op.Receipt();
+    EXPECT_EQ(3u, r.sourceApplied);
+    EXPECT_EQ(5u, r.targetStarted);
+    EXPECT_EQ(7u, r.synced);
+    EXPECT_EQ(never, r.stopped);
+    queue.Collect();
+    EXPECT_TRUE(op.Reusable());
+    queue.BeginQuantum(8, 8);
+    queue.EndQuantum();
+    EXPECT_EQ(never, op.Receipt().stopped);
+}
+
+TEST(MusicAudio, StopOrAncestorEndWinsClaimEvenWithReversePublicationOrder) {
+    MusicAudioBinding b{target, MusicVoiceRole::Target, 6, 30};
+    MusicAudioBinding parent{target, MusicVoiceRole::Gain};
+    MusicAudioOperation a, z;
+    MusicAudioQueue queue;
+    ASSERT_EQ(VN_OK, a.Prepare({Key(1), 0, 6, 8, never, {&b, 1}}));
+    ASSERT_EQ(VN_OK, z.Prepare({Key(2), never, never, never, 6, {&parent, 1}}));
+    MusicAudioOperation* pair[]{&a, &z};
+    ASSERT_EQ(VN_OK, queue.Publish(pair));
+    queue.BeginQuantum(0, 16);
+    Frame first = 0, last = 16;
+    bool terminal = false;
+    queue.View(target).Window(first, last, terminal);
+    EXPECT_EQ(first, last);
+    EXPECT_TRUE(terminal);
+    EXPECT_EQ(6u, last);
+    EXPECT_FALSE(queue.View(source).Valid());
+    queue.EndQuantum();
+    EXPECT_FALSE(a.Receipt().locked);
+    EXPECT_EQ(never, a.Receipt().targetStarted);
+    EXPECT_EQ(never, a.Receipt().synced);
+    EXPECT_EQ(6u, z.Receipt().stopped);
+    ASSERT_EQ(VN_OK, queue.Retire(z));
+    ASSERT_EQ(VN_OK, queue.Retire(a));
+    ASSERT_EQ(VN_OK, a.Prepare({Key(3), 4, 8, 12, never, {&b, 1}}));
+    ASSERT_EQ(VN_OK, queue.Publish(a));
+    ASSERT_EQ(VN_OK, a.Stop(Key(3), 8));
+    queue.BeginQuantum(0, 16);
+    queue.EndQuantum();
+    EXPECT_EQ(8u, a.Receipt().stopped);
+    EXPECT_EQ(never, a.Receipt().targetStarted);
+}
+
+TEST(MusicAudio, MissingTargetPreventsWholeGroupAndRestoresTheSource) {
+    MusicGainSegment fade{0, 10, 1, 0, 0, 1, {}, true};
+    MusicAudioBinding bindings[]{{source, MusicVoiceRole::Source, 0, 10, {&fade, 1}},
+        {target, MusicVoiceRole::Target, 6}, {target + 1, MusicVoiceRole::Target, 6}};
+    MusicAudioOperation op;
+    MusicAudioQueue queue;
+    ASSERT_EQ(VN_OK, op.Prepare({Key(1), 0, 6, 9, never, bindings}));
+    ASSERT_EQ(VN_OK, queue.Publish(op));
+    queue.BeginQuantum(0, 16, [](void*, VnVoiceHandle h) noexcept { return h == target; });
+    Frame begin = 0, end = 16;
+    bool terminal = false;
+    queue.View(target).Window(begin, end, terminal);
+    EXPECT_TRUE(terminal);
+    EXPECT_EQ(begin, end);
+    const auto src = queue.View(source);
+    EXPECT_FLOAT_EQ(0.5f, src.Gain(5));
+    EXPECT_FLOAT_EQ(0.4f, src.Gain(6));
+    EXPECT_FLOAT_EQ(0.5f, src.Gain(7));
+    EXPECT_FLOAT_EQ(1.0f, src.Gain(12));
+    begin = 0;
+    end = 16;
+    src.Window(begin, end, terminal);
+    EXPECT_FALSE(terminal);
+    EXPECT_EQ(16u, end);
+    queue.EndQuantum();
+    EXPECT_FALSE(op.Receipt().locked);
+    EXPECT_EQ(6u, op.Receipt().faultFrame);
+    EXPECT_EQ(never, op.Receipt().targetStarted);
+    EXPECT_EQ(never, op.Receipt().synced);
+}
+
+TEST(MusicAudio, ReversalAndSameLevelHandoffLeaveOtherAncestorsIntact) {
+    for (const bool replace : {true, false}) {
+        SCOPED_TRACE(replace);
+        MusicGainSegment out{0, 20, 1, 0, 0, 1, {}, true};
+        MusicGainSegment in{5, 20, 1, 0, 0.25, 1, {}, true};
+        MusicGainSegment ancestor{0, 20, 0.8f, 0.8f};
+        MusicAudioBinding old{source, MusicVoiceRole::Source, 0, 20, {&out, 1}};
+        MusicAudioBinding gain{source, MusicVoiceRole::Gain, 0, never, {&ancestor, 1}};
+        MusicAudioBinding next{source, MusicVoiceRole::Source, 5, 20, {&in, 1}};
+        MusicAudioOperation a, g, b;
+        MusicAudioQueue queue;
+        ASSERT_EQ(VN_OK, a.Prepare({Key(1), 0, 16, 18, never, {&old, 1}}));
+        ASSERT_EQ(VN_OK, g.Prepare({Key(2), 0, never, never, never, {&gain, 1}}));
+        ASSERT_EQ(VN_OK, queue.Publish(a));
+        ASSERT_EQ(VN_OK, queue.Publish(g));
+        queue.BeginQuantum(0, 5);
+        EXPECT_FLOAT_EQ(0.64f, queue.View(source).Gain(4));
+        queue.EndQuantum();
+        if (replace) {
+            ASSERT_EQ(VN_OK, a.CancelAndReplace(Key(1), 5));
+            ASSERT_EQ(VN_OK, b.Prepare({Key(3), 5, 18, 20, never, {&next, 1}}));
+            ASSERT_EQ(VN_OK, queue.Publish(b));
+        } else ASSERT_EQ(VN_OK, a.Cancel(Key(1), 5));
+        queue.BeginQuantum(5, 20);
+        EXPECT_FLOAT_EQ(0.60f, queue.View(source).Gain(5));
+        EXPECT_FLOAT_EQ(replace ? 0.4f : 0.8f, queue.View(source).Gain(10));
+        queue.EndQuantum();
+        EXPECT_EQ(5u, a.Receipt().invalidated);
+        EXPECT_EQ(never, a.Receipt().targetStarted);
+    }
+}
+
+TEST(MusicAudio, FreezeHoldsFutureClaimsAndExactGainPositionUntilResume) {
+    MusicTransport transport;
+    MusicGainSegment fade{0, 16, 0, 1};
+    MusicAudioBinding bindings[]{{source, MusicVoiceRole::Source, 0, 16, {&fade, 1}},
+                                 {target, MusicVoiceRole::Target, 6}};
+    MusicAudioOperation op;
+    MusicAudioQueue queue;
+    ASSERT_EQ(VN_OK, op.Prepare({Key(1), 1, 6, 8, 24, bindings, &transport}));
+    ASSERT_EQ(VN_OK, queue.Publish(op));
+    ASSERT_EQ(VN_OK, transport.FreezeAt(4));
+    ASSERT_EQ(VN_IN_USE, transport.FreezeAt(3));
+    queue.BeginQuantum(0, 8);
+    Frame a = 0, b = 8;
+    bool terminal{};
+    queue.View(source).Window(a, b, terminal);
+    EXPECT_EQ(0u, a);
+    EXPECT_EQ(4u, b);
+    EXPECT_FALSE(terminal);
+    EXPECT_FLOAT_EQ(0.1875f, queue.View(source).Gain(3));
+    queue.EndQuantum();
+    EXPECT_TRUE(transport.Frozen());
+    EXPECT_EQ(4u, transport.ToLogicalFrame(1000));
+    EXPECT_EQ(never, transport.ToMixFrame(6));
+    queue.BeginQuantum(8, 64);
+    a = 8;
+    b = 72;
+    queue.View(source).Window(a, b, terminal);
+    EXPECT_EQ(a, b);
+    EXPECT_FALSE(terminal);
+    queue.EndQuantum();
+    EXPECT_FALSE(op.Receipt().locked);
+    ASSERT_EQ(VN_OK, transport.ResumeAt(74));
+    queue.BeginQuantum(72, 16);
+    a = 72;
+    b = 88;
+    queue.View(source).Window(a, b, terminal);
+    EXPECT_EQ(74u, a);
+    EXPECT_EQ(86u, b);
+    EXPECT_TRUE(terminal);
+    EXPECT_FLOAT_EQ(0.25f, queue.View(source).Gain(74));
+    EXPECT_EQ(76u, transport.ToMixFrame(6));
+    EXPECT_EQ(6u, transport.ToLogicalFrame(76));
+    queue.EndQuantum();
+    EXPECT_EQ(76u, op.Receipt().targetStarted);
+    EXPECT_EQ(78u, op.Receipt().synced);
+}
+
+TEST(MusicAudio, MultiSegmentCurveAndLeafReceiptUseNoMixerAllocations) {
+    std::array<MusicGainPoint, 17> points{};
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const auto t = static_cast<double>(i) / 16.0;
+        points[i] = {t, t, t, t, t, t};
+    }
+    MusicGainSegment segments[]{{0, 4, 0, 1, 0.0, 0.5, points},
+                                 {4, 20, 0, 1, 0.5, 1.0, points},
+                                 {0, 20, 0.5f, 0.5f, 0, 1, {}, false, 1}};
+    MusicLeafReceipt receipt;
+    MusicAudioBinding binding{target, MusicVoiceRole::Target, 0, 64, segments, &receipt};
+    MusicAudioOperation op;
+    MusicAudioQueue queue;
+    ASSERT_EQ(VN_OK, op.Prepare({Key(1), never, 0, 4, never, {&binding, 1}}));
+    ASSERT_EQ(VN_OK, queue.Publish(op));
+    allocation_probe::count = 0;
+    allocation_probe::enabled = true;
+    queue.BeginQuantum(0, 64);
+    const auto v = queue.View(target);
+    const float a = v.Gain(2), b = v.Gain(4), c = v.Gain(15), d = v.Gain(20);
+    v.Observe(0, 2, false);
+    const auto beforeJoin = receipt.firstRendered.load();
+    v.Observe(21, never, true);
+    queue.EndQuantum();
+    allocation_probe::enabled = false;
+    EXPECT_EQ(0u, allocation_probe::count);
+    EXPECT_FLOAT_EQ(0.125f, a);
+    EXPECT_FLOAT_EQ(0.25f, b);
+    EXPECT_NEAR(0.421875f, c, 1e-6f);
+    EXPECT_FLOAT_EQ(0.5f, d);
+    EXPECT_EQ(never, beforeJoin);
+    EXPECT_EQ(0u, receipt.firstRendered.load());
+    EXPECT_EQ(2u, receipt.firstNonzero.load());
+    EXPECT_EQ(21u, op.Receipt().faultFrame);
+}
+
+TEST(MusicAudio, FailedPublicationDoesNotReplaceOrPinOtherBindings) {
+    MusicAudioOperation a, b;
+    MusicAudioQueue queue;
+    ASSERT_EQ(VN_OK, a.Prepare({Key(1), 0, 4, 6}));
+    ASSERT_EQ(VN_OK, b.Prepare({Key(2), 1, 5, 7}));
+    ASSERT_EQ(VN_OK, queue.Publish(a));
+    detail::ArmLogicAllocFaultForTests(1, detail::LogicAllocSite::EngineStorage);
+    const auto result = queue.Publish(b);
+    detail::DisarmLogicAllocFaultForTests();
+    EXPECT_EQ(VN_OUT_OF_MEMORY, result);
+    EXPECT_TRUE(b.Reusable());
+    queue.BeginQuantum(0, 8);
+    queue.EndQuantum();
+    EXPECT_EQ(4u, a.Receipt().targetStarted);
+    EXPECT_EQ(never, b.Receipt().targetStarted);
+}
+
+} // namespace
+} // namespace harken::music

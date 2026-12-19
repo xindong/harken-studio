@@ -554,6 +554,8 @@ public:
         StreamParkTokenRef ref) const;
     void ReleaseParkOwnedToken(StreamParkTokenRef ref);
     void BeginAudioBlock(std::uint64_t blockIndex = 0);
+    music::MusicAudioQueue& MusicAudio() noexcept { return m_music; }
+    void BeginMusicAudio(std::uint64_t first, std::uint32_t frames) noexcept;
     void EndAudioBlock() noexcept;
     void StageCompletionProgressForSilentBlock(
         std::uint64_t blockIndex) noexcept;
@@ -1047,6 +1049,7 @@ public:
 
 private:
     friend struct detail::VoicePoolReleaseTestAccess;
+    music::MusicAudioQueue m_music;
     // Free -> Claimed on logic-side play; Claimed -> Rendering when the
     // audio side applies the play command; back to Free on release.
     //

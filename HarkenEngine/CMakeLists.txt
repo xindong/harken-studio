@@ -187,6 +187,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/core/src/StreamSeekHandoffTable.cpp
     ${HARKEN_CORE_DIR}/core/src/ActionCooldownTable.cpp
     ${HARKEN_CORE_DIR}/core/src/ActionDeferredRecordTable.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicAudio.cpp
     ${HARKEN_CORE_DIR}/core/src/ArmGroupTable.cpp
     ${HARKEN_CORE_DIR}/core/src/AudioSliceLease.cpp
     ${HARKEN_CORE_DIR}/core/src/DecisionTable.cpp

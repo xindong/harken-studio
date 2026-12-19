@@ -18,6 +18,7 @@
 #include "harken/core/SourceTerminalRecord.h"
 #include "harken/core/PcmView.h"
 #include "harken/core/MediaCodec.h"
+#include "harken/core/MusicAudio.h"
 #include "harken/core/StreamRing.h"
 #include "harken/core/TimelineProgram.h"
 #include "harken/core/TimelineExecutionOrder.h"
@@ -574,6 +575,9 @@ struct VoiceRenderContext {
     };
     TimelineEnvelopeState timelineEnvelopes[2]{};
     FrontierSourceExitVoice* sourceExits = nullptr;
+    music::MusicVoiceView musicView{};
+    std::uint32_t musicWindowEnd{};
+    bool musicTerminal{};
     bool timelineFadeOutCoveredSample = false;
     bool timelineStopAuthored = false;
     std::uint32_t timelineStopOffset = 0;

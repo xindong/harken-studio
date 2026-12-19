@@ -55,6 +55,7 @@ public:
     const MusicMediaRequest& Request() const noexcept { return request_; }
     const std::shared_ptr<const PackMediaRange>& Lease() const noexcept { return lease_; }
 private:
+    friend class MusicInstallScope;
     StreamManager* streams_{};
     MusicMediaRequest request_{};
     MusicMediaProof proof_{};
@@ -77,6 +78,7 @@ public:
     MusicInstallScope& operator=(const MusicInstallScope&) = delete;
     ~MusicInstallScope();
     static MusicInstallScope* Current() noexcept;
+    const MusicMediaReservation* Reservation() const noexcept { return reservation_; }
     VnResult Take(StreamManager& streams, const StreamManager::ReplacementRequest& request,
                   ExactSourcePhase phase, StreamManager::PreparedStream& out) noexcept;
     void Bound(VnVoiceHandle render) noexcept;
