@@ -403,4 +403,82 @@ TEST(MusicResponse, ALongerHostUpdateGapKeepsTheAcceptedLiveWrite) {
     }
 }
 
+TEST(MusicQueueHost, LongRandomSeekYieldsWhileOldRowsContinueAcrossSeams) {
+    Host host;
+    auto& f = host.pack;
+    constexpr unsigned shortFrames = 4 * block, longFrames = 8 * block;
+    constexpr unsigned cycle = shortFrames + longFrames, marker = 17;
+    constexpr std::uint64_t position = 600ull * rate + marker;
+    static_assert((position - marker) % cycle == 0);
+    auto tone = [](unsigned count, float level) {
+        auto pcm = Fixture::Stereo(count, level, 0);
+        pcm[count + marker] = .5f;
+        return pcm;
+    };
+    const auto a = f.AddSound(tone(shortFrames, .125f));
+    const auto b = f.AddSound(f.secondSoundId, tone(longFrames, .25f));
+    QueueScore score{f};
+    auto& queue = score.Queue({a, b});
+    queue.order = m::Order::Random;
+    queue.avoidLastN = 1;
+    queue.queueLoop = {0, 1};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NE(nullptr, harken::detail::ActiveEngine());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(10));
+    const auto first = host.Onset();
+    const auto requested = host.pcm.size();
+    ASSERT_LT(first, requested);
+    const bool shortFirst = host.pcm[first] == .125f;
+    VnMusicActionStatusV1 status{};
+    const auto control = [&](VnMusicActionCommand command, std::uint64_t at = 0) {
+        VnMusicActionControlV1 request{};
+        request.structSize = sizeof(request);
+        request.firing = host.firing;
+        request.command = command;
+        request.positionFrame = at;
+        status = {};
+        status.structSize = sizeof(status);
+        return Vn_ControlMusicAction(&request, &status);
+    };
+    ASSERT_EQ(VN_OK, control(VN_MUSIC_ACTION_QUERY));
+    const auto generation = status.transportGeneration;
+    ASSERT_EQ(VN_OK, control(VN_MUSIC_ACTION_SEEK, position));
+    ASSERT_EQ(VN_MUSIC_ACTION_SEEKING, status.state);
+    EXPECT_EQ(UINT64_MAX, status.effectiveMixFrame);
+    EXPECT_EQ(generation, status.transportGeneration);
+    for (unsigned pass = 0; pass < 2048 && status.state == VN_MUSIC_ACTION_SEEKING; ++pass) {
+        ASSERT_NO_FATAL_FAILURE(host.Render(1));
+        ASSERT_EQ(VN_OK, control(VN_MUSIC_ACTION_QUERY));
+        ASSERT_EQ(VN_OK, status.result);
+    }
+    ASSERT_EQ(VN_MUSIC_ACTION_PLAYING, status.state);
+    ASSERT_EQ(generation + 1, status.transportGeneration);
+    const auto at = status.effectiveMixFrame;
+    ASSERT_LT(at, host.pcm.size());
+    EXPECT_GT(at, requested + longFrames);
+    EXPECT_EQ(position + host.pcm.size() - at, status.positionFrame);
+    ASSERT_NO_FATAL_FAILURE(host.Render(10));
+
+    // AvoidLast1 makes the unequal rows alternate. A skipped draw must
+    // neither silence the outgoing row nor advance the target by a block.
+    for (auto i = first; i < at; ++i) {
+        const auto offset = (i - first + (shortFirst ? 0 : shortFrames)) % cycle;
+        const auto row = offset < shortFrames ? offset : offset - shortFrames;
+        const auto expected = offset < shortFrames ? .125f : .25f;
+        ASSERT_NEAR(expected, host.pcm[i], .00001f) << "old row at " << i << ", seek at " << at;
+        ASSERT_NEAR(row == marker ? .5f : 0, host.right[i], .00001f) << "old cursor at " << i;
+    }
+    const auto level = host.pcm[at];
+    ASSERT_TRUE(level == .125f || level == .25f);
+    CheckSample(host, at, level, .5f);
+    CheckSample(host, at + 1, level, 0);
+    const auto seam = at + (level == .125f ? shortFrames : longFrames) - marker;
+    CheckSample(host, seam - 1, level, 0);
+    CheckSample(host, seam, .375f - level, 0);
+    CheckSample(host, seam + marker, .375f - level, .5f);
+    host.Stop();
+}
+
 } // namespace
