@@ -1,0 +1,185 @@
+#include "harken/core/MusicTime.h"
+#include "harken/core/ClockKernel.h"
+#include "harken/core/ResamplerAdvance.h"
+#include "harken/param/Curve.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace harken::music {
+
+bool ToInstant(I64 units, U32 rate, const Clock* clock, Instant& out) noexcept {
+    const TempoSegment segment{{0}, clock ? clock->microsPerQuarter : 500000};
+    ClockKernel kernel;
+    if (!kernel.Reset(rate, &segment, 1)) return false;
+    const auto whole = clock ? kernel.TickToFrame({units}).value : kernel.TimeToFrame({units}).value;
+    if (whole == INT64_MIN || whole == INT64_MAX) return false;
+    const I64 denominator = clock ? kClockPulsesPerQuarter * 1000000 : 1000000000;
+    const I64 factor = clock ? clock->microsPerQuarter * rate : rate;
+    // Bound the product before multiplying. Both remainders fit in 30 bits.
+    auto remainder = ((units % denominator) * (factor % denominator)) % denominator;
+    if (remainder < 0) remainder += denominator;
+    out = {whole, static_cast<U64>(remainder) * (Instant::denominator / denominator)};
+    return true;
+}
+
+bool Add(Instant a, Instant b, Instant& out) noexcept {
+    if (a.fraction >= Instant::denominator || b.fraction >= Instant::denominator) return false;
+    const auto fraction = a.fraction + b.fraction;
+    if (fraction >= Instant::denominator) {
+        if (a.frame != INT64_MAX) ++a.frame;
+        else if (b.frame != INT64_MAX) ++b.frame;
+        else return false;
+    }
+    if ((b.frame > 0 && a.frame > INT64_MAX - b.frame) ||
+        (b.frame < 0 && a.frame < INT64_MIN - b.frame)) return false;
+    out = {a.frame + b.frame, fraction % Instant::denominator};
+    return true;
+}
+
+bool Subtract(Instant a, Instant b, Instant& out) noexcept {
+    if (a.fraction >= Instant::denominator || b.fraction >= Instant::denominator) return false;
+    if (a.fraction < b.fraction) {
+        if (a.frame != INT64_MIN) --a.frame;
+        else if (b.frame != INT64_MAX) ++b.frame;
+        else return false;
+        a.fraction += Instant::denominator;
+    }
+    if ((b.frame < 0 && a.frame > INT64_MAX + b.frame) ||
+        (b.frame > 0 && a.frame < INT64_MIN + b.frame)) return false;
+    out = {a.frame - b.frame, a.fraction - b.fraction};
+    return true;
+}
+
+bool Scale(Instant span, U64 count, Instant& out) noexcept {
+    Instant total{};
+    while (count) {
+        if ((count & 1u) && !Add(total, span, total)) return false;
+        count >>= 1;
+        if (count && !Add(span, span, span)) return false;
+    }
+    out = total;
+    return true;
+}
+
+bool NextGrid(const Clock& clock, I64 exitTick, Instant entry, U32 rate,
+              I64 after, bool measure, Instant& out) noexcept {
+    if (clock.numerator == 0 || clock.denominator == 0 || 3840 % clock.denominator ||
+        exitTick < 0) return false;
+    const I64 interval = I64{3840} / clock.denominator * (measure ? clock.numerator : 1u);
+    auto point = [&](I64 tick, Instant& result) {
+        return ToInstant(tick, rate, &clock, result) && Add(entry, result, result);
+    };
+    if (!point(exitTick, out) || out.frame <= after) return false;
+    if (entry.frame > after) { out = entry; return true; }
+    // Keep Exit as a final candidate even off the authored grid.
+    I64 low = 1, high = exitTick / interval;
+    while (low <= high) {
+        const auto middle = low + (high - low) / 2;
+        Instant candidate{};
+        if (!point(middle * interval, candidate)) return false;
+        if (candidate.frame > after) {
+            out = candidate;
+            high = middle - 1;
+        } else low = middle + 1;
+    }
+    return true;
+}
+
+static bool SourceRate(const KnownCompletionFactsV1& source, double& ratio) noexcept {
+    if (!source.mixRate || !source.sourceRate || !source.pcmFrameCount ||
+        source.sourceStartFrame >= source.pcmFrameCount || !std::isfinite(source.pitchRatio) ||
+        source.pitchRatio <= 0 || (source.loopCount != 1 &&
+        (source.loopEndFrame <= source.loopStartFrame || source.loopEndFrame > source.pcmFrameCount ||
+         source.sourceStartFrame >= source.loopEndFrame))) return false;
+    ratio = source.resolvedSourceRatio != 0 ? source.resolvedSourceRatio :
+        static_cast<double>(source.pitchRatio) * (static_cast<double>(source.sourceRate) / source.mixRate);
+    return std::isfinite(ratio) && ratio > 0;
+}
+
+VnResult Duration(const SoundFacts& facts, U64& frames) noexcept {
+    const auto& s = facts.source;
+    double ratio{};
+    if (!SourceRate(s, ratio)) return VN_INVALID_ARG;
+    if (!s.pitchFixed || s.endMutationPossible) return VN_CAPABILITY_UNAVAILABLE;
+    if (s.loopCount == 0) { frames = s.authoredDurationFrames; return VN_OK; }
+    if (s.residentExactMedia) {
+        return ResolveFixedSourceDuration(s, &frames) == CompletionPredictability::KnownFinite
+            ? VN_OK : VN_INVALID_ARG;
+    }
+    // Metadata may describe a stream. Predict its source position without
+    // treating it as proof of resident media availability or completion.
+    U64 total = s.pcmFrameCount - s.sourceStartFrame;
+    if (s.loopCount > 1) {
+        const auto length = s.loopEndFrame - s.loopStartFrame;
+        if ((UINT64_MAX - total) / length < s.loopCount - 1u) return VN_INVALID_ARG;
+        total += (s.loopCount - 1u) * length;
+    }
+    if (!FixedSourceOutputFrames(total, ratio, &frames, s.sourcePhase)) return VN_INVALID_ARG;
+    frames = std::min(frames, s.authoredDurationFrames);
+    return frames ? VN_OK : VN_INVALID_ARG;
+}
+
+VnResult MapSource(const SoundFacts& facts, U64 elapsed, Need& need) noexcept {
+    auto source = facts.source;
+    double ratio{};
+    if (!SourceRate(source, ratio) || elapsed >= source.authoredDurationFrames) return VN_INVALID_ARG;
+    if (elapsed && (!source.pitchFixed || source.endMutationPossible)) return VN_CAPABILITY_UNAVAILABLE;
+    SourcePhaseStep step{};
+    U64 consumed{};
+    if (!DecodeSourcePhaseStep(ratio, &step) ||
+        !TryJumpSourcePhase(step, source.sourcePhase, elapsed, &consumed, &source.sourcePhase))
+        return VN_INVALID_ARG;
+    MapLoopedSourceFrame(source.sourceStartFrame, source.loopCount, consumed,
+        source.pcmFrameCount, source.loopStartFrame, source.loopEndFrame,
+        &source.sourceStartFrame, &source.loopCount);
+    if (source.sourceStartFrame >= source.pcmFrameCount) return VN_INVALID_ARG;
+    source.resolvedSourceRatio = ratio;
+    if (source.authoredDurationFrames != forever) source.authoredDurationFrames -= elapsed;
+    source.absoluteLogicalStartFrame = need.required.first;
+    need.source = source;
+    need.contentRevision = facts.contentRevision;
+    need.resourceClosureToken = facts.resourceClosureToken;
+    need.sourceGeneration = facts.sourceGeneration;
+    need.decodeEpoch = facts.decodeEpoch;
+    need.prerollStartFrame = source.sourceStartFrame - std::min(source.sourceStartFrame, facts.decodePrerollFrames);
+    need.range = {source.sourceStartFrame, source.loopCount == 1 ? source.pcmFrameCount : source.loopEndFrame};
+    return VN_OK;
+}
+
+float EvaluateGain(const GainWindow& gain, U64 frame) noexcept {
+    if (gain.kind == GainKind::Constant) return gain.from;
+    if (frame > INT64_MAX) return gain.to;
+    const auto t = static_cast<I64>(frame);
+    if (t < gain.first) return gain.from;
+    if (t >= gain.last || gain.last <= gain.first) return gain.to;
+    const bool anchored = gain.originalLast > gain.originalFirst;
+    const double first = anchored ? gain.originalFirst : gain.first;
+    const double last = anchored ? gain.originalLast : gain.last;
+    double at = static_cast<double>(t);
+    if (anchored && gain.first > gain.originalFirst && t < gain.sync) {
+        const double end = std::min(gain.sync, gain.originalLast);
+        at = first + (end - first) * ((at - gain.first) / (static_cast<double>(gain.sync) - gain.first));
+    }
+    const auto x = static_cast<float>(std::clamp((at - first) / (last - first), 0.0, 1.0));
+    if (gain.program && gain.curve < gain.program->curves.size()) {
+        const auto& shape = gain.program->curves[gain.curve];
+        Curve curve{};
+        if (shape.points.count && shape.points.count <= kMaxCurvePoints &&
+            shape.handles.count == shape.points.count - 1 &&
+            shape.points.Fits(gain.program->points.size()) && shape.handles.Fits(gain.program->handles.size()) &&
+            curve.SetPoints(gain.program->points.data() + shape.points.first,
+                shape.handles.count ? gain.program->handles.data() + shape.handles.first : nullptr,
+                shape.points.count)) return curve.Eval(x);
+    }
+    return gain.from + x * (gain.to - gain.from);
+}
+
+float EvaluateGain(const PlannedLeaf& leaf, U64 frame) noexcept {
+    if (!leaf.need.required.Contains(frame)) return 0.0f;
+    float level = 1.0f;
+    for (const auto& window : leaf.gains) level *= EvaluateGain(window, frame);
+    return level;
+}
+
+} // namespace harken::music

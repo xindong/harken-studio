@@ -297,6 +297,7 @@ add_executable(harken_runtime_tests
     UnitTest/ResamplerAdvanceTest.cpp
     UnitTest/CompletionProgressRenderTest.cpp
     UnitTest/KnownCompletionTest.cpp
+    UnitTest/MusicPlanTest.cpp
     UnitTest/CompletionOwnerTest.cpp
     UnitTest/CompletionMutationGuardTest.cpp
     UnitTest/DecisionGroupTest.cpp
@@ -518,6 +519,7 @@ add_executable(harken_release_runtime_tests
     UnitTest/ImmediateActionLaneTest.cpp
     UnitTest/JsonReaderTest.cpp
     UnitTest/KnownCompletionTest.cpp
+    UnitTest/MusicPlanTest.cpp
     UnitTest/HostRenderTest.cpp
     UnitTest/LifecycleTest.cpp
     UnitTest/LogRingTest.cpp
