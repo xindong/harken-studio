@@ -1,3 +1,4 @@
+#include "AllocationProbe.h"
 #include "Common/TestUtil.h"
 #include "Engine.h"
 #include "harken/core/MusicAudio.h"
@@ -124,6 +125,81 @@ TEST(MusicRender, PartialFreezeHoldsSourcePhaseAndGainsAcrossTheRealMixer) {
             }
             ASSERT_NEAR(expected, output.left[i], 3e-7f) << i;
         }
+    }
+}
+
+template<unsigned Segments>
+void RenderCurvedFade(unsigned workers) {
+    constexpr unsigned firstHalf = 4 * Segments, length = 12 * Segments;
+    constexpr unsigned bent = Segments * 3 / 4;
+    constexpr double step = 1. / Segments;
+    std::array<MusicGainPoint, Segments + 1> points{};
+    for (unsigned i = 0; i <= Segments; ++i) {
+        const double x = i * step;
+        points[i] = {x, x * x, x, x * x, x, x * x};
+    }
+    // All other edges are straight. This one has x(t) = x0 + t * step,
+    // so its analytic cubic y(t) is independent of the mixer's inverse solver.
+    points[bent].outX += step / 3;
+    points[bent].outGain = .9375;
+    points[bent + 1].inX -= step / 3;
+    points[bent + 1].inGain = .0625;
+
+    auto config = harkentest::MakeNullConfig(4, quantum, 48000);
+    config.maxTriggerDepth = 2;
+    config.renderWorkerCount = workers;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    auto& queue = engine.voices.MusicAudio();
+    std::array<float, length + quantum> samples{};
+    samples.fill(.25f);
+    RenderVoice voice;
+    ASSERT_NO_FATAL_FAILURE(voice.Install(engine, samples));
+    const MusicGainSegment shape[]{
+        {0, firstHalf, 0, 1, 0, .5, points},
+        {firstHalf, length, 0, 1, .5, 1, points},
+        {0, length, .5f, .5f, 0, 1, {}, false, 1}};
+    MusicLeafReceipt receipt;
+    const MusicAudioBinding binding{voice.handle, MusicVoiceRole::Target, 0, length + 1, shape, &receipt};
+    MusicAudioOperation op;
+    ASSERT_EQ(VN_OK, op.Prepare({Identity(1), noFrame, 0, firstHalf, noFrame, {&binding, 1}}));
+    ASSERT_EQ(VN_OK, queue.Publish(op));
+    harkentest::Capture output;
+    output.left.reserve(samples.size());
+    output.right.reserve(samples.size());
+    ASSERT_FALSE(allocation_probe::enabled);
+    ASSERT_EQ(nullptr, allocation_probe::countIf);
+    const auto before = allocation_probe::count;
+    allocation_probe::enabled = true;
+    harkentest::PumpAndCapture(&engine, samples.size() / quantum, output);
+    allocation_probe::enabled = false;
+    EXPECT_EQ(before, allocation_probe::count);
+    ASSERT_EQ(samples.size(), output.left.size());
+    ASSERT_GT(output.left[length], 0.f);
+    EXPECT_EQ(0u, receipt.firstRendered.load());
+    EXPECT_EQ(1u, receipt.firstNonzero.load());
+    EXPECT_EQ(firstHalf, op.Receipt().synced);
+    for (unsigned i = 0; i < length; ++i) {
+        const double cursor = i < firstHalf ? i / 8. : Segments / 2. + (i - firstHalf) / 16.;
+        const auto edge = static_cast<unsigned>(cursor);
+        const double t = cursor - edge, s = 1 - t;
+        const auto a = points[edge].gain, b = points[edge + 1].gain;
+        const auto expected = edge == bent
+            ? a * s * s * s + 3 * (.9375 * s + .0625 * t) * t * s + b * t * t * t
+            : a * s + b * t;
+        ASSERT_NEAR(output.left[length] * expected, output.left[i], 1e-7) << "sample " << i;
+    }
+    EXPECT_FLOAT_EQ(0.f, output.left[length + 1]);
+    ASSERT_NO_FATAL_FAILURE(voice.CheckTerminal(engine, SourceTerminalKind::Natural, length + 1));
+    EXPECT_EQ(VN_OK, queue.Retire(op));
+}
+
+TEST(MusicRender, LongBezierFadesPreserveBothHandlesAcrossTheSyncSplitWithoutMixerAllocations) {
+    for (const auto workers : {0u, 2u}) {
+        SCOPED_TRACE(workers);
+        ASSERT_NO_FATAL_FAILURE(RenderCurvedFade<16>(workers));
+        ASSERT_NO_FATAL_FAILURE(RenderCurvedFade<256>(workers));
     }
 }
 
