@@ -638,6 +638,14 @@ namespace Harken.Test
                     " with state " + info.state + ".");
                 return false;
             }
+            var missing = new ActionFiring(ulong.MaxValue);
+            result = missing.ControlMusic(VnMusicActionCommand.VN_MUSIC_ACTION_QUERY, out var music);
+            if (result != VnResult.VN_STALE_HANDLE || music.structSize != Marshal.SizeOf<VnMusicActionStatusV1>() ||
+                missing.ControlMusic(VnMusicActionCommand.VN_MUSIC_ACTION_PAUSE, out _, 1) != VnResult.VN_INVALID_ARG)
+            {
+                Console.WriteLine("[Action] FAIL: music command or status layout mismatch, result " + result);
+                return false;
+            }
             Console.WriteLine("[Action] stale firing state contract PASS.");
             return true;
         }

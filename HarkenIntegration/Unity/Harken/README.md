@@ -22,6 +22,12 @@ Games that own the audio session can call `await PackBootstrap.StartLevelAsync(s
 
 Each component retains the last 64 observed completions across session restarts. `EvictedActionResultCount` counts overwritten entries. Lookup returns false for pending, unknown or evicted requests. Shutdown does not synthesize an outcome for requests whose terminal state was never observed.
 
+## Control a playing music Action
+
+Call `firing.ControlMusic(VnMusicActionCommand.VN_MUSIC_ACTION_QUERY, out var status)` on the Unity main thread. Pause and resume apply to every music root of that firing, including pending transitions and envelopes. Seek with `firing.ControlMusic(VnMusicActionCommand.VN_MUSIC_ACTION_SEEK, out status, positionFrame)`. The position is an absolute frame offset at `status.mixRate`. Use zero for all other commands.
+
+`VN_OK` accepts a command. Query again to check `status.state` and `(VnResult)status.result`. During preparation, `effectiveMixFrame` is `ulong.MaxValue`. A successful seek switches every prepared root at one mix frame. A failed seek keeps the previous playback. Position and generation describe the first music root in Action order. The existing `firing.Seek` and its ticket still apply to independent Sounds.
+
 ## Features
 
 - Start the engine from Project Settings with a selected Pack directory, or from code with directory, byte or custom sources.

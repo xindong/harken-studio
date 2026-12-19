@@ -22,6 +22,12 @@ Harken 是一套游戏音频中间件。声音设计师在 Harken Studio 中编�
 
 每个组件跨会话保留最近 64 条已观察到的完成记录，`EvictedActionResultCount` 统计被覆盖的条数。请求仍在执行、记录已淘汰或身份不匹配时查询返回 false。关闭会话时尚未观察到结束状态的请求不会生成完成记录。
 
+## 控制播放中的音乐 Action
+
+在 Unity 主线程用 `firing.ControlMusic(VnMusicActionCommand.VN_MUSIC_ACTION_QUERY, out var status)` 查询。将命令改为 `VN_MUSIC_ACTION_PAUSE` 或 `VN_MUSIC_ACTION_RESUME`，即可一起暂停或恢复这次播放的所有音乐根、待执行的交接和淡变。定位用 `firing.ControlMusic(VnMusicActionCommand.VN_MUSIC_ACTION_SEEK, out status, positionFrame)`，位置从音乐起点按 `status.mixRate` 的输出帧数计算。其他命令的位置参数为零。
+
+返回 `VN_OK` 表示命令已受理。继续查询 `status.state` 和 `(VnResult)status.result` 判断执行结果。准备期间 `effectiveMixFrame` 为 `ulong.MaxValue`。定位成功时所有根在同一混音帧切换，失败时保留原播放。位置和代号对应 Action 顺序中的第一个音乐根。独立 Sound 沿用 `firing.Seek` 和原来的定位票据。
+
 ## 功能特性
 
 - 在项目设置中选择 Pack 目录即可启动引擎，也可以在代码中以目录、字节或自定义来源启动。
