@@ -1,0 +1,215 @@
+#ifndef HARKEN_CORE_MUSIC_PLAN_H
+#define HARKEN_CORE_MUSIC_PLAN_H
+
+#include "harken/core/KnownCompletion.h"
+#include "harken/core/MusicProgram.h"
+
+#include <memory>
+#include <vector>
+
+namespace harken::music {
+
+// All windows are half open. Absolute output frames are nonnegative.
+// Local positions and virtual Entry anchors may precede output frame zero.
+using InstanceId = U64;
+inline constexpr U64 forever = UINT64_MAX;
+struct MixWindow {
+    U64 first = 0, last = forever;
+    bool Contains(U64 frame) const noexcept { return first <= frame && frame < last; }
+    bool operator==(const MixWindow&) const = default;
+};
+struct OperationKey {
+    U64 root = 0;
+    InstanceId owner = 0;
+    U64 sequence = 0;
+    bool operator==(const OperationKey&) const = default;
+};
+struct Attempt {
+    OperationKey op{};
+    U64 transport = 0, attempt = 0, contentRevision = 0, ruleRevision = 0;
+    bool operator==(const Attempt&) const = default;
+};
+struct LeafRef {
+    U64 id = 0;
+    Id sound{}, clipId{};
+    U32 occurrenceOrdinal = absent;
+    bool operator==(const LeafRef&) const = default;
+};
+struct SoundFacts {
+    KnownCompletionFactsV1 source{};
+    U64 contentRevision = 0, resourceClosureToken = 0;
+    U64 sourceGeneration = 0, decodeEpoch = 0, decodePrerollFrames = 0;
+};
+struct SourceRange {
+    U64 first = 0, last = 0;
+};
+struct Need {
+    Attempt attempt{};
+    InstanceId instance = 0;
+    LeafRef leaf{};
+    // Already mapped through crop, loop and source rate exactly once.
+    KnownCompletionFactsV1 source{};
+    U64 contentRevision = 0, resourceClosureToken = 0;
+    U64 sourceGeneration = 0, decodeEpoch = 0, prerollStartFrame = 0;
+    SourceRange range{};
+    MixWindow required{};
+};
+
+// The caller owns all immutable programs until every plan referencing
+// their original closures retires. Callback contexts are borrowed per call.
+struct ReadContext {
+    const void* context = nullptr;
+    U32 mixRate = 0;
+    U64 resourceClosureToken = 0, contentRevision = 0, ruleRevision = 0;
+    VnResult (*resolve)(const void*, const PlayableRefV1&, ResolvedNode&) noexcept = nullptr;
+    VnResult (*variable)(const void*, VnVariableId, float&) noexcept = nullptr;
+    VnResult (*sound)(const void*, const PlayableRefV1&, RowsView<MusicPathStep>, SoundFacts&) noexcept = nullptr;
+    VnResult (*queueLoop)(const void*, const PlayableRefV1&, RowsView<MusicPathStep>, Count&) noexcept = nullptr;
+};
+struct Identity {
+    Id project{};
+    U64 world = 0, emitter = 0, callerSeed = 0, firing = 0, root = 0, transport = 1;
+    U64 commitSequence = 0;
+    U32 executionOrdinal = 0;
+};
+struct Service {
+    U64 now = 0, through = 0;
+    // These are control work and storage budgets, not nesting limits.
+    U64 work = forever, instances = forever, leaves = forever;
+};
+enum class StartMode : U32 { Direct, Position, Fixed };
+struct Locate {
+    PlayableRefV1 root{};
+    Identity identity{};
+    Service service{};
+    StartMode mode = StartMode::Direct;
+    I64 position = 0;
+    U64 hardEnd = forever;
+};
+struct Motive {
+    Service service{};
+    U64 received = 0, due = 0, immutableThroughExclusive = 0;
+    U64 sequence = 0;
+    U32 ordinal = 0;
+};
+
+struct SelectionKey {
+    Id project{}, container{};
+    U64 world = 0, scope = 0, fingerprint = 0;
+    bool operator==(const SelectionKey&) const = default;
+};
+struct SelectionState {
+    SelectionKey key{};
+    U64 version = 0, draws = 0;
+    U32 cursor = 0, lastRow = absent;
+    std::vector<U32> recent, remaining;
+};
+struct SelectionTicket {
+    Attempt attempt{};
+    InstanceId instance = 0;
+    U64 start = 0, sequence = 0, expectedVersion = 0;
+    U32 ordinal = 0, row = absent;
+    SelectionState proposed{};
+};
+struct SelectionHistory {
+    std::vector<SelectionState> committed;
+    std::vector<SelectionTicket> pending;
+};
+
+enum class GainKind : U32 { Constant, FadeIn, FadeOut, Restore, Region };
+struct GainWindow {
+    GainKind kind = GainKind::Constant;
+    OperationKey owner{};
+    I64 first = 0, last = 0, sync = 0;
+    // Original curve coordinates survive cropping and pre-sync compression.
+    I64 originalFirst = 0, originalLast = 0;
+    float from = 1.0f, to = 1.0f;
+    const MusicProgramView* program = nullptr;
+    U32 curve = absent;
+};
+struct PlannedLeaf {
+    Need need{};
+    std::vector<MusicPathStep> path;
+    std::vector<GainWindow> gains;
+};
+enum class EndKind : U32 { Empty, Finite, Continuous, Unknown };
+struct Instance {
+    InstanceId id = 0, parent = 0, segment = 0;
+    PlayableRefV1 ref{};
+    ResolvedNode node{};
+    Attempt attempt{};
+    MixWindow window{};
+    I64 entry = 0;
+    U64 exit = forever, hardEnd = forever, actualStart = forever;
+    EndKind end = EndKind::Unknown;
+    Role role = Role::Paragraph;
+    U32 childOrdinal = absent, row = absent;
+    U64 iteration = 0, repeat = 0;
+    Endpoint selected{EndpointKind::None};
+};
+enum class Reason : U32 {
+    None, NoSection, NoClock, NoMoreBeats, NoExit, PastExit, NoPosition,
+    TargetTooShort, FixedOnset, Postponed, Elastic, LateMedia, SegmentEnded,
+    Superseded, Cancelled, HardEnd
+};
+enum class ChangeStage : U32 { Prepared, Started, Synced, Complete, Cancelled };
+struct Change {
+    Attempt attempt{};
+    InstanceId source = 0, target = 0;
+    Endpoint from{}, to{};
+    RuleHandle rule{};
+    ExitAt requestedExit = ExitAt::ExitPoint, actualExit = ExitAt::ExitPoint;
+    EnterAt requestedEnter = EnterAt::EntryPoint, actualEnter = EnterAt::EntryPoint;
+    Reason exitReason = Reason::None, enterReason = Reason::None, timingReason = Reason::None;
+    ChangeStage stage = ChangeStage::Prepared;
+    U64 received = 0, due = 0, decided = 0, immutableThroughExclusive = 0;
+    U64 firstExecution = forever, lock = forever, sync = forever;
+    U64 sourceEnd = forever, hardEnd = forever, actualStart = forever, actualSync = forever;
+    I64 targetPosition = 0;
+    std::vector<InstanceId> locked;
+};
+enum class EventKind : U32 { HardStop, Withdraw, Restore, Fade, Start, Sync, End };
+struct Event {
+    EventKind kind = EventKind::Start;
+    Attempt attempt{};
+    InstanceId instance = 0;
+    U64 leaf = 0, frame = 0;
+};
+struct Receipt {
+    Event event{};
+    U64 actualFrame = 0;
+};
+struct Continuation;
+struct TreePlan {
+    Locate origin{};
+    std::vector<Instance> instances;
+    std::vector<PlannedLeaf> leaves;
+    std::vector<Change> changes;
+    std::vector<Event> events;
+    std::vector<SelectionTicket> selections;
+    U64 nextBoundary = forever, nextInstance = 1, nextLeaf = 1, nextSequence = 1;
+    bool paused = false, moreWork = false;
+    std::shared_ptr<const Continuation> continuation;
+};
+
+// These functions prepare a private candidate. On refusal the input plan
+// and committed history remain valid. Only ApplyReceipt commits a draw.
+VnResult LocateAt(const ReadContext&, const Locate&, const SelectionHistory&, TreePlan&) noexcept;
+VnResult Advance(const ReadContext&, const TreePlan&, Service, const SelectionHistory&, TreePlan&) noexcept;
+VnResult Reconcile(const ReadContext&, const TreePlan&, const Motive&, const SelectionHistory&, TreePlan&) noexcept;
+VnResult DeferUntil(const ReadContext&, const TreePlan&, const Attempt&, U64 readyAt,
+                    Service, const SelectionHistory&, TreePlan&) noexcept;
+VnResult Seek(const ReadContext&, const TreePlan&, I64 position, Service,
+              const SelectionHistory&, TreePlan&) noexcept;
+VnResult Pause(const TreePlan&, U64 now, TreePlan&) noexcept;
+VnResult Resume(const TreePlan&, U64 now, TreePlan&) noexcept;
+VnResult Stop(const TreePlan&, U64 now, TreePlan&) noexcept;
+VnResult ReserveSelections(const TreePlan&, SelectionHistory&) noexcept;
+void AbandonSelections(const Attempt&, SelectionHistory&) noexcept;
+void ResetSelection(const SelectionKey&, SelectionHistory&) noexcept;
+VnResult ApplyReceipt(TreePlan&, const Receipt&, SelectionHistory&) noexcept;
+float EvaluateGain(const GainWindow&, U64 frame) noexcept;
+float EvaluateGain(const PlannedLeaf&, U64 frame) noexcept;
+
+} // namespace harken::music
+#endif
