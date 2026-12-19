@@ -41,7 +41,7 @@ struct Boundary : Host {
         return VN_OK;
     }
 
-    void Start(Layout layout, bool outside, Supply supply = Supply::First) {
+    void Start(Layout layout, bool outside, Supply supply = Supply::First, unsigned ring = 0) {
         ScoreBuilder score(pack);
         const auto duration = layout == Layout::Stems ? 2. : layout == Layout::InitialStems ? 1. : .5;
         auto first = score.Sound(duration, source, 0);
@@ -91,6 +91,7 @@ struct Boundary : Host {
         ASSERT_NO_FATAL_FAILURE(target->Locate(pack.additionalMedia.front().planar));
         auto config = HostConfig();
         config.prebufferMs = 1;
+        if (ring) config.streamRingFrames = ring;
         session = std::make_unique<harkentest::EngineSession>(config);
         ASSERT_EQ(VN_OK, session->InitResult());
         if (outside) {
@@ -406,6 +407,16 @@ TEST(MusicBufferBoundaryHost, LoopingQueueContinuesUntilItsLateReplacementCanPla
     Sample(scene, at, 0, head);
     Sample(scene, at + 1, 0, body);
     EXPECT_EQ(1u, scene.opens.load());
+    scene.Stop();
+}
+
+TEST(MusicBufferBoundaryHost, AWindowLargerThanTheRingRejectsOnlyTheLiveTarget) {
+    Boundary scene;
+    ASSERT_NO_FATAL_FAILURE(scene.Start(Layout::Live, false, Supply::First, block / 2));
+    ASSERT_NO_FATAL_FAILURE(scene.Until(scene.seam + 3 * block));
+    ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(scene.seam));
+    scene.ExpectFailure(false, scene.seam);
+    scene.NoTarget();
     scene.Stop();
 }
 } // namespace

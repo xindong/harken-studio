@@ -113,7 +113,20 @@ void CollectReceipts(harken::EngineMusicSession& session) {
                 std::any_of(e.tree->plan.events.begin(), e.tree->plan.events.end(), matches))
                 e.tree->failed = true;
         }
-        if (result == VN_OK) music_log::Applied(session, *e.tree, event, e.mixFrame);
+        if (result == VN_OK) {
+            music_log::Applied(session, *e.tree, event, e.mixFrame);
+            if (mu::NeedsUnlockRefresh(e.tree->plan, event)) {
+                // Writes which arrived under the parent's lock already live
+                // in variable history. Re-read the surviving path once at Sync.
+                const auto& id = e.tree->plan.origin.identity;
+                auto& refresh = e.tree->refresh;
+                if (!refresh || refresh->due > e.mixFrame)
+                    refresh = harken::EngineMusicWrite{{}, 0, e.mixFrame, e.mixFrame, id.commitSequence,
+                        id.executionOrdinal, logical, logical};
+            }
+            if (e.tree->proposal && e.tree->proposal->write && event.kind == mu::EventKind::Start)
+                e.tree->proposal->sourceAdvanced = true;
+        }
         e.operation->acknowledged[e.index] = true;
     }
 }
@@ -176,11 +189,21 @@ void ReclaimLeaves(harken::EngineMusicTree& tree, mu::U64 frame) {
     std::erase_if(tree.retiring, [](const auto& old) {
         return old->leaves.empty() && old->operations.empty();
     });
+    if (!tree.retryWrite && !tree.sourceWork && !tree.proposal) {
+        std::erase_if(tree.locations, [&](const auto& item) {
+            if (item->pending) return false;
+            return std::none_of(tree.plan.leaves.begin(), tree.plan.leaves.end(), [&](const auto& leaf) {
+                return leaf.need.leaf.sound == item->sound && leaf.need.resourceClosureToken == item->token &&
+                    leaf.need.required.last > now;
+            });
+        });
+    }
     if (tree.versions.size() <= 1) return;
     std::erase_if(tree.versions, [&](const auto& version) {
         const auto& score = version->source;
         if (tree.lease.leaseToken == score.lease.leaseToken || UsesScore(tree.plan, score) ||
-            (tree.proposal && UsesScore(tree.proposal->plan, score))) return false;
+            (tree.proposal && UsesScore(tree.proposal->plan, score)) ||
+            (tree.sourceWork && UsesScore(tree.sourceWork->plan, score))) return false;
         return std::none_of(tree.leaves.begin(), tree.leaves.end(),
             [&](const auto& leaf) { return leaf->lease.leaseToken == score.lease.leaseToken; });
     });

@@ -72,6 +72,8 @@ struct EngineMusicProposal {
     std::vector<EngineMusicPrebuffer> media;
     std::uint64_t through = 0;
     bool deferred = false;
+    std::optional<EngineMusicWrite> write;
+    bool sourceAdvanced = false;
     bool reportedWait = false;
     bool rejected = false;
 };
@@ -109,6 +111,7 @@ struct EngineMusicTree : EngineMusicSource {
     std::uint64_t observedGeneration = 0;
     music::TreePlan plan;
     std::unique_ptr<EngineMusicProposal> proposal;
+    std::unique_ptr<EngineMusicProposal> sourceWork;
     music::MusicTransport transport;
     std::vector<std::unique_ptr<EngineMusicLocation>> locations;
     std::vector<std::unique_ptr<EngineMusicLeaf>> leaves;
