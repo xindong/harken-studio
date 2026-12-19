@@ -294,7 +294,19 @@ VnResult ReserveSelections(const TreePlan& plan, SelectionHistory& history) noex
             const auto& key = ticket.proposed.key;
             if (detail::RevisionFor(history, key) != ticket.revision || ticket.revision == forever)
                 return VN_STALE_HANDLE;
-            if (StateFor(revisions, key) == revisions.end()) revisions.push_back({key});
+            // An older Action can arrive after a future start was prepared.
+            // Invalidate only dependent, unstarted reservations on other roots.
+            // The original arrays survive if any proposal subsequently fails.
+            const auto displaced = std::erase_if(pending, [&](const auto& old) {
+                return old.proposed.key == key && old.attempt.op.root != ticket.attempt.op.root &&
+                    detail::Earlier(ticket, old);
+            });
+            const auto stamp = StateFor(revisions, key);
+            if (stamp == revisions.end()) revisions.push_back({key});
+            else if (displaced) {
+                if (stamp->value == forever) return VN_BACKPRESSURE;
+                ++stamp->value;
+            }
             pending.push_back(ticket);
         } else if (found->revision != ticket.revision ||
                  found->expectedVersion != ticket.expectedVersion || found->row != ticket.row ||

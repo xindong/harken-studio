@@ -1332,4 +1332,48 @@ TEST(MusicSelection, SeekToARepeatOnlyRecordsTheRowThatActuallyStarts) {
     }
 }
 
+TEST(MusicSelection, EarlierReservationPreemptsOnlyLaterUnstartedDrawsAndCanBeWithdrawn) {
+    Score s;
+    const auto single = s.Group(Mode::Single, {s.Sound(1), s.Sound(1), s.Sound(1)});
+    for (const bool cancel : {false, true}) {
+        SelectionHistory h;
+        TreePlan active, later, earlier;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), Firing(s, single, 1), h, active));
+        ASSERT_EQ(VN_OK, ReserveSelections(active, h));
+        StartedThrough(active, 1, h);
+        auto deferred = Firing(s, single, 2);
+        deferred.service = {At(10), At(11)};
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), deferred, h, later));
+        ASSERT_EQ(VN_OK, ReserveSelections(later, h));
+        EXPECT_EQ(1u, later.selections.at(0).row);
+        auto fast = Firing(s, single, 3);
+        fast.service = {At(1), At(2)};
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), fast, h, earlier));
+        ASSERT_EQ(VN_OK, ReserveSelections(earlier, h));
+        EXPECT_FALSE(SelectionNeedsRefresh(earlier, h));
+        EXPECT_FALSE(SelectionNeedsRefresh(active, h));
+        EXPECT_TRUE(SelectionNeedsRefresh(later, h));
+        EXPECT_EQ(VN_STALE_HANDLE, ReserveSelections(later, h));
+        ASSERT_EQ(1u, h.committed.at(0).draws);
+        if (cancel) {
+            AbandonSelections(earlier.selections[0].attempt, h);
+            EXPECT_EQ(VN_STALE_HANDLE, ReserveSelections(earlier, h));
+        } else StartedThrough(earlier, At(2), h);
+        EXPECT_TRUE(SelectionNeedsRefresh(later, h));
+        EXPECT_EQ(cancel ? 1u : 2u, h.committed.at(0).draws);
+        ASSERT_TRUE(h.pending.empty());
+        const auto stale = later;
+        ASSERT_EQ(VN_OK, RefreshSelections(s.Read(), later, deferred.service, h, later));
+        ASSERT_EQ(VN_OK, ReserveSelections(later, h));
+        EXPECT_FALSE(SelectionNeedsRefresh(later, h));
+        EXPECT_EQ(cancel ? 1u : 2u, later.selections.at(0).row);
+        EXPECT_NE(stale.selections[0].attempt, later.selections[0].attempt);
+        for (const auto& event : stale.events)
+            if (event.kind == EventKind::Start) EXPECT_EQ(VN_STALE_HANDLE, ApplyReceipt(later, {event, event.frame}, h));
+        StartedThrough(later, At(11), h);
+        EXPECT_EQ(cancel ? 2u : 3u, h.committed.at(0).draws);
+        EXPECT_TRUE(h.pending.empty());
+    }
+}
+
 } // namespace

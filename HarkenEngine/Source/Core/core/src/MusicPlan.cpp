@@ -677,7 +677,8 @@ VnResult Blend(const ReadContext& read, const SelectionHistory& history, TreePla
 }
 
 VnResult ReconsiderQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
-                         Continuation& c, const Instance& owner, const Motive& motive, U64 now) {
+                         Continuation& c, const Instance& owner, const Motive& motive, U64 now,
+                         bool force = false) {
     const auto& config = *Config(owner.node);
     const auto source = std::find_if(p.instances.rbegin(), p.instances.rend(), [&](const auto& i) {
         return i.parent == owner.id && i.actualStart != forever;
@@ -687,7 +688,7 @@ VnResult ReconsiderQueue(const ReadContext& read, const SelectionHistory& histor
     const auto* anchor = GetAnchor(c, sourceId);
     if (!anchor || !anchor->after || anchor->after->terminal) return VN_OK;
     const auto& cursor = *anchor->after;
-    bool changed = false;
+    bool changed = force;
     std::vector<Change> future;
     for (const auto& change : p.changes) {
         if (change.attempt.op.owner != owner.id || Cancelled(change) || Started(change) ||
@@ -888,14 +889,21 @@ VnResult DeferUntil(const ReadContext& read, const TreePlan& plan, const Attempt
 
 namespace harken::music {
 
-VnResult ReconcileRevision(const ReadContext& read, const TreePlan& plan, Service service,
-                           const SelectionHistory& history, TreePlan& out) noexcept try {
-    if (!read.latest || !plan.continuation || !Valid(service) || plan.instances.empty())
+static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Service service,
+                               const SelectionHistory& history, TreePlan& out, bool choices) try {
+    if ((!choices && !read.latest) || !plan.continuation || !Valid(service) || plan.instances.empty())
         return VN_INVALID_ARG;
     if (plan.moreWork || plan.paused) return VN_BACKPRESSURE;
     // Validate the entire retained topology before publishing any new edge.
     // Active instances and their original views remain untouched.
     std::unordered_set<InstanceId> changed;
+    if (choices) {
+        for (const auto& ticket : plan.selections) {
+            const auto found = Find(plan, ticket.instance);
+            if (found != plan.instances.end() && found->actualStart == forever && ticket.start < service.through)
+                changed.insert(ticket.instance);
+        }
+    }
     Instance root;
     for (const auto& i : plan.instances) {
         Instance current;
@@ -913,7 +921,7 @@ VnResult ReconcileRevision(const ReadContext& read, const TreePlan& plan, Servic
         origin.service.through = service.through;
         SelectionHistory trial = history;
         for (const auto& proposal : plan.selections) AbandonSelections(proposal.attempt, trial);
-        return LocateAt(read, origin, trial, out);
+        return LocateFresh(read, origin, trial, &plan, out);
     }
     TreePlan next = plan;
     next.origin.root = root.ref;
@@ -941,7 +949,7 @@ VnResult ReconcileRevision(const ReadContext& read, const TreePlan& plan, Servic
             if (status != VN_OK) return status;
             if (config->mode == Mode::Queue) {
                 if (refreshed.insert(instance.id).second) {
-                    const auto rc = ReconsiderQueue(read, history, next, *c, owner, motive, service.now);
+                    const auto rc = ReconsiderQueue(read, history, next, *c, owner, motive, service.now, true);
                     if (rc != VN_OK) return rc;
                 }
             } else {
@@ -1005,5 +1013,15 @@ VnResult ReconcileRevision(const ReadContext& read, const TreePlan& plan, Servic
     out = std::move(next);
     return VN_OK;
 } catch (...) { return VN_OUT_OF_MEMORY; }
+
+VnResult ReconcileRevision(const ReadContext& read, const TreePlan& plan, Service service,
+                           const SelectionHistory& history, TreePlan& out) noexcept {
+    return RebuildPending(read, plan, service, history, out, false);
+}
+
+VnResult RefreshSelections(const ReadContext& read, const TreePlan& plan, Service service,
+                           const SelectionHistory& history, TreePlan& out) noexcept {
+    return RebuildPending(read, plan, service, history, out, true);
+}
 
 } // namespace harken::music

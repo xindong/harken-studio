@@ -123,6 +123,8 @@ struct Layout {
     std::vector<Change> reserved;
     std::size_t upcoming = 0;
 };
+VnResult LocateFresh(const ReadContext&, const Locate&, const SelectionHistory&,
+                     const TreePlan* previous, TreePlan&);
 struct MountOptions {
     InstanceId parent = 0, segment = 0;
     Instant anchor{};

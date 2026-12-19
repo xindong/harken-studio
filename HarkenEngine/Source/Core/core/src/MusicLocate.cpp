@@ -868,13 +868,18 @@ VnResult CompleteLocate(const ReadContext& read, const SelectionHistory& history
 
 namespace harken::music {
 
-VnResult LocateAt(const ReadContext& read, const Locate& request, const SelectionHistory& history,
-                  TreePlan& out) noexcept try {
+VnResult detail::LocateFresh(const ReadContext& read, const Locate& request, const SelectionHistory& history,
+                             const TreePlan* previous, TreePlan& out) {
     using namespace detail;
     if (!read.mixRate || !Valid(request.service) || request.hardEnd < request.service.now ||
         !request.identity.transport || request.root.stableId == Id{}) return VN_INVALID_ARG;
     TreePlan candidate;
     candidate.origin = request;
+    if (previous) {
+        candidate.nextInstance = previous->nextInstance;
+        candidate.nextLeaf = previous->nextLeaf;
+        candidate.nextSequence = previous->nextSequence;
+    }
     Layout layout;
     layout.now = request.service.now;
     layout.seeking = request.mode == StartMode::Position;
@@ -892,6 +897,11 @@ VnResult LocateAt(const ReadContext& read, const Locate& request, const Selectio
     const auto rc = CompleteLocate(read, history, layout, candidate);
     if (rc == VN_OK) out = std::move(candidate);
     return rc;
+}
+
+VnResult LocateAt(const ReadContext& read, const Locate& request, const SelectionHistory& history,
+                  TreePlan& out) noexcept try {
+    return detail::LocateFresh(read, request, history, nullptr, out);
 } catch (...) { return VN_OUT_OF_MEMORY; }
 
 } // namespace harken::music
@@ -1102,6 +1112,9 @@ VnResult Advance(const ReadContext& read, const TreePlan& plan, Service service,
         if (!plan.continuation->unfinished) return VN_INVALID_ARG;
         auto layout = *plan.continuation->unfinished;
         TreePlan candidate;
+        candidate.nextInstance = plan.nextInstance;
+        candidate.nextLeaf = plan.nextLeaf;
+        candidate.nextSequence = plan.nextSequence;
         candidate.origin = plan.origin;
         candidate.origin.service = service;
         const auto rc = CompleteLocate(read, history, layout, candidate);
