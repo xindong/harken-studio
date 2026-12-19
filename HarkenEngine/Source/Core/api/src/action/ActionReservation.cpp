@@ -12,6 +12,7 @@
 #include "../PrivateVcPageCohortFaultForTest.h"
 #include "../TopologySlotPlan.h"
 #include "../container/ContainerEntry.h"
+#include "../container/MusicPlanService.h"
 #include "../container/ContainerSelection.h"
 #include "../container/QueuePreparation.h"
 #include "../container/QueueResources.h"
@@ -2975,8 +2976,15 @@ bool ReleaseInitialQueueEntryDecisionOwners(
 bool ReserveImmediateActionPlays(void* opaque,
                                  std::uint32_t count) noexcept {
     const bool reserved = ReserveImmediateActionPlaysImpl(opaque, count);
-    if (reserved || opaque == nullptr) return reserved;
+    if (opaque == nullptr) return reserved;
     auto& plan = *static_cast<ImmediateActionPlan*>(opaque);
+    if (reserved) {
+        const auto status = ReserveInitialMusicAudio(plan);
+        if (status == VN_OK) return true;
+        plan.result = status;
+        ReleaseImmediateActionPlays(opaque, count);
+        return false;
+    }
     const auto* attempt = plan.engine == nullptr ? nullptr :
         FindImmediateEntryAttempt(*plan.engine, plan.rootHandle);
     if (attempt != nullptr && attempt->lane.Valid()) return false;
@@ -3011,6 +3019,7 @@ void ReleaseImmediateActionPlays(void* opaque,
         count != plan->playCount + plan->stopCount) {
         return;
     }
+    plan->initialMusic.reset();
     if (plan->playCommandsReserved) {
         plan->playCommandsCancelledUnpublished =
             plan->playCommandsDisposition.CancelledUnpublishedFrom(plan->engine->commands) ||

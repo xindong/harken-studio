@@ -924,7 +924,8 @@ bool CommitPreparedActionResourceOwner(
 bool HasMusicScheduleAncestor(harken::Engine& engine, const harken::EnginePlayableServiceRow& row) noexcept {
     const auto* ancestor = &row;
     for (std::size_t depth = 0; ancestor != nullptr && depth < engine.playableServices.size(); ++depth) {
-        if (ancestor->scheduleAggregate != nullptr && ancestor->scheduleAggregate->music != nullptr) return true;
+        if (ancestor->scheduleAggregate && (ancestor->scheduleAggregate->music ||
+            ancestor->scheduleAggregate->musicTree)) return true;
         ancestor = engine.ResolvePlayableService(ancestor->parentService);
     }
     return false;
@@ -1861,6 +1862,7 @@ bool MatchesPendingScheduleEntryRecord(harken::Engine& engine,
     if (parent.scheduleAggregate != nullptr) {
         if (!parent.scheduleAggregate->committed ||
             (actual.kind != harken::PlayableKind::Track && actual.kind != harken::PlayableKind::Segment &&
+             !(actual.kind == harken::PlayableKind::Container && parent.scheduleAggregate->musicTree) &&
              !(actual.kind == harken::PlayableKind::Container && parent.scheduleAggregate->ordinary != nullptr &&
                (parent.scheduleAggregate->ordinary->mode == static_cast<std::uint8_t>(harken::ContainerModeV1::Random) ||
                 parent.scheduleAggregate->ordinary->mode == static_cast<std::uint8_t>(harken::ContainerModeV1::Sequence))))) return false;

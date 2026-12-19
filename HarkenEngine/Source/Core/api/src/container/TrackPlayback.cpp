@@ -28,6 +28,7 @@
 #include "../schedule/SchedulePublication.h"
 #include "FrontierPath.h"
 #include "MusicPlayback.h"
+#include "MusicPlanService.h"
 #include "OrdinarySuccessor.h"
 #include "QueueContinuation.h"
 
@@ -614,6 +615,7 @@ bool ServiceScheduleAggregate(
     const auto owner = engine.playableInstances.Classify(row.ownerInstance);
     if (!owner.live || (owner.kind != harken::PlayableKind::Track &&
         owner.kind != harken::PlayableKind::Segment &&
+        !(owner.kind == harken::PlayableKind::Container && aggregate.musicTree) &&
         !(owner.kind == harken::PlayableKind::Container && aggregate.ordinary != nullptr &&
           (aggregate.ordinary->mode == static_cast<std::uint8_t>(harken::ContainerModeV1::Random) ||
            aggregate.ordinary->mode == static_cast<std::uint8_t>(harken::ContainerModeV1::Sequence))))) {
@@ -674,6 +676,8 @@ bool ServiceScheduleAggregate(
         *requiredPublicationFrame = std::max(*requiredPublicationFrame,
             RollingPlayablePublicationFrame(engine, observedAudioSequence, UINT64_MAX));
     const bool cancelling = row.phase == harken::EnginePlayableStartPhase::Cancelling;
+    if (aggregate.musicTree && AdvanceMusicTree(engine, row, frame, cancelling) != VN_OK)
+        aggregate.failureReason = harken::PlayableControlReason::StartRefused;
     if (!aggregate.sourceCohorts.empty()) (void)ServiceScheduleSourceCohorts(engine, row, cancelling, blockingFrame);
     if (!cancelling && aggregate.music != nullptr) {
         auto& music = *aggregate.music;
@@ -829,6 +833,9 @@ bool ServiceScheduleAggregate(
         }
         return true;
     })) return true;
+    if (aggregate.musicTree && !cancelling && aggregate.failureReason == harken::PlayableControlReason::None &&
+        PublishMusicTree(engine, row, frame) != VN_OK)
+        aggregate.failureReason = harken::PlayableControlReason::StartRefused;
     const auto reclaimBatches = [&](auto& batches) {
         // Only successor batches are reclaimable here. Initial attempt owners
         // may still borrow the original children until their forest transfers.
@@ -943,7 +950,11 @@ bool ServiceScheduleAggregate(
         if (!ordinary.exhausted || ordinary.nextOffsetFrames > UINT64_MAX - row.startFrame ||
             frame < row.startFrame + ordinary.nextOffsetFrames) return true;
     }
-    if (!hasChildren && !row.hasZeroWorkCompletion) {
+    if (aggregate.musicTree) {
+        if (!MusicTreeFinished(row, frame)) return true;
+        aggregate.completionOrdinal = std::max({UINT64_C(1), aggregate.completionOrdinal, observedAudioSequence});
+    }
+    if (!aggregate.musicTree && !hasChildren && !row.hasZeroWorkCompletion) {
         engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         return true;
     }

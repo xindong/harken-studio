@@ -24,7 +24,14 @@ struct EngineMusicLeaf {
     bool withdrawn = false;
 };
 
+enum class EngineMusicPurpose { Entry, Transition, Region, Clock };
 struct EngineMusicOperation {
+    EngineMusicPurpose purpose = EngineMusicPurpose::Clock;
+    std::vector<EngineMusicLeaf*> members;
+    std::vector<music::OperationKey> gainOwners;
+    std::vector<bool> acknowledged;
+    std::uint64_t anchor = music::forever;
+    std::uint64_t releaseAfter = music::forever;
     music::MusicAudioOperation audio;
     music::MusicAudioDesc desc{};
     music::Attempt attempt{};
@@ -51,6 +58,8 @@ struct EngineMusicTree {
     std::uint64_t nextOperation = 1;
     std::uint32_t nextOrdinal = 0;
     bool selectionsReserved = false;
+    bool activated = false;
+    bool failed = false;
     bool cancelled = false;
 };
 

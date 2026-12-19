@@ -17,6 +17,7 @@
 #include "../action/DeferredExecution.h"
 #include "../action/PendingActions.h"
 #include "../container/FrontierPath.h"
+#include "../container/MusicPlanService.h"
 #include "../container/QueuePlayback.h"
 #include "../container/QueueResources.h"
 #include "../playback/CompletionRecords.h"
@@ -48,6 +49,7 @@ void TimelineServiceCoordinator::Service() {
     auto* worker = harken::detail::TimelineWorkerFor(engine_);
     harken::detail::ActionTimelineWorker::ServiceScope serviceScope(worker);
     if (worker) worker->BeginPass(exitObservation);
+    ObserveMusicAudio(engine_);
     ServiceDueMusicSourceExits(engine_, exitObservation);
     ObservePlayablePlayback(engine_, exitObservation);
     if (!ServiceRetainedImmediateRetryCleanup(engine_)) return;

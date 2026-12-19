@@ -18,6 +18,16 @@ class ResolvedPlayablePropertyCutStorageV1;
 namespace harken_api {
 
 struct ContainerPreparationContext;
+struct ImmediateActionPlan;
+
+VnResult ReserveInitialMusicAudio(ImmediateActionPlan& plan) noexcept;
+void CommitInitialMusicAudio(ImmediateActionPlan& plan) noexcept;
+void ObserveMusicAudio(harken::Engine& engine) noexcept;
+VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
+    std::uint64_t frame, bool cancelling) noexcept;
+VnResult PublishMusicTree(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
+    std::uint64_t frame) noexcept;
+bool MusicTreeFinished(harken::EnginePlayableServiceRow& row, std::uint64_t frame) noexcept;
 
 VnResult PrepareMusicTree(ContainerPreparationContext& context,
     const harken::music::ResolvedNode& node, harken::EngineActionPlayScratch& scratch) noexcept;

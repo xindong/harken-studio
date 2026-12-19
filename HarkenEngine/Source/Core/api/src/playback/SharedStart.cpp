@@ -1833,6 +1833,7 @@ PendingScheduleEntryStatus PreparePendingScheduleVariableEntry(harken::Engine& e
         if (!pending.sourceExits.empty()) return fail(Status::Failed);
         scratch->continuationScheduleChild = std::make_unique<harken::EngineScheduleAggregateChild>();
         auto& copy = *scratch->continuationScheduleChild;
+        copy.musicLeaf = pending.musicLeaf;
         copy.content = pending.content;
         copy.startOffsetFrames = pending.startOffsetFrames;
         copy.endOffsetFrames = pending.endOffsetFrames;

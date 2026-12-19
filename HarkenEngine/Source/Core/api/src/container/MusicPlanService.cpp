@@ -1,5 +1,5 @@
 #include "MusicPlanService.h"
-#include "MusicRuntime.h"
+#include "MusicOperation.h"
 #include "PreparationContext.h"
 #include "../control/VoiceControl.h"
 #include "harken/media/PackMediaRange.h"
@@ -201,7 +201,8 @@ VnResult MakeMusicRecord(harken::Engine& engine, harken::EngineMusicTree& tree,
     child.musicLeaf = leaf.get();
     child.pendingEntry = pending;
     child.startOffsetFrames = need.required.first - tree.base;
-    child.endOffsetFrames = need.required.last == mu::forever ? mu::forever : need.required.last - tree.base;
+    // A hardware-frame deadline would keep running while this transport is frozen.
+    child.endOffsetFrames = mu::forever;
     child.stableLeafOrdinal = tree.nextOrdinal++;
     child.properties.propertyRoot = tree.root.handle->self;
     leaf->child = &child;
@@ -215,9 +216,8 @@ VnResult MakeMusicRecord(harken::Engine& engine, harken::EngineMusicTree& tree,
 
 void DiscardUnpublishedTrees(harken::EngineMusicSession& session) noexcept {
     std::erase_if(session.trees, [&](auto& tree) {
-        if (tree.use_count() != 1 || !tree->operations.empty()) return false;
-        if (tree->selectionsReserved)
-            for (const auto& ticket : tree->plan.selections) mu::AbandonSelections(ticket.attempt, session.history);
+        if (tree.use_count() != 1 || tree->activated) return false;
+        ReleaseMusicHistory(*tree, session.history);
         return true;
     });
 }
@@ -264,14 +264,14 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
     auto& children = aggregate->children;
     children.reserve(tree->plan.leaves.size());
     for (const auto& leaf : tree->plan.leaves) {
-        if (leaf.need.required.first >= tree->through || leaf.need.required.last <= tree->base) continue;
+        if (!MusicLeafIncluded(tree->plan, leaf, tree->through) || leaf.need.required.last <= tree->base) continue;
         const bool pending = leaf.need.required.first > tree->base &&
             leaf.need.required.first >= engine.timelinePool.WindowEndFrame();
         const auto created = MakeMusicRecord(engine, *tree, leaf, children.emplace_back(), pending);
         if (created != VN_OK) return created;
     }
     session.trees.push_back(tree);
-    const auto reserved = mu::ReserveSelections(tree->plan, session.history);
+    const auto reserved = ReserveMusicHistory(tree->plan, tree->through, session.history);
     if (reserved != VN_OK) {
         session.trees.pop_back();
         return reserved;

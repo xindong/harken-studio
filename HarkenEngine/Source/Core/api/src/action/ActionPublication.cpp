@@ -17,6 +17,7 @@
 #include "../container/ContainerSelection.h"
 #include "../container/MusicCandidate.h"
 #include "../container/MusicPlayback.h"
+#include "../container/MusicPlanService.h"
 #include "../container/MusicTransition.h"
 #include "../container/NestedVariableFrontier.h"
 #include "../container/PendingVariableControl.h"
@@ -3982,6 +3983,8 @@ void CommitImmediateActionCommandHead(void* opaque, std::uint32_t count,
             ServicePendingImmediateEntries(engine, &publicationFrame, nullptr, row, plan->stepCount != 1);
         }
     }
+    if (ownersCommitted) CommitInitialMusicAudio(*plan);
+    else plan->initialMusic.reset();
     if (plan->playCommandsReserved) {
         if (ownersCommitted)
             PublishVoiceCommandBatch(engine, &plan->playCommands,

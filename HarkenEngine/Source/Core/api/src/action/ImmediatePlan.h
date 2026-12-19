@@ -7,6 +7,8 @@
 
 namespace harken_api {
 
+struct InitialMusicAudio;
+
 struct ImmediateActionPlan {
     harken::MonitorRequestContext playbackRequest{};
     harken::MonitorEmitterOrigin emitterOrigin{};
@@ -15,6 +17,7 @@ struct ImmediateActionPlan {
     const harken::PackPartitionLease* postedActionLease = nullptr;
     harken::PackPartitionLease targetPackLease{};
     std::shared_ptr<const harken::PackMediaRange> hotLease;
+    std::shared_ptr<InitialMusicAudio> initialMusic;
     std::vector<std::shared_ptr<const harken::PackMediaRange>> additionalHotLeases;
     VnEmitterHandle emitter = 0;
     std::uint64_t callerSeed = 0;

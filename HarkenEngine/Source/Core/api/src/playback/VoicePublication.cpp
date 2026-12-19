@@ -2078,8 +2078,20 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
         if (range != nullptr) {
             if (!allowDirectActionStream) return harken::PlayableStartStatus::CapabilityUnavailable;
             streamed = true;
-            const auto resolved = harken::detail::ResolveScheduledStream(
-                engine, *leaseOrNull, range, &streamFacts, &source.facts.streamPreparation);
+            const auto* scope = musicPath ? harken::music::MusicInstallScope::Current() : nullptr;
+            const auto* reservation = scope ? scope->Reservation() : nullptr;
+            VnResult resolved = VN_OK;
+            if (reservation) {
+                const auto& request = reservation->Request();
+                if (request.resourceClosureToken != leaseOrNull->resourceClosureToken ||
+                    request.contentRevision != range->contentRevision || !reservation->Lease())
+                    return harken::PlayableStartStatus::MediaMismatch;
+                streamFacts = reservation->Facts();
+                source.facts.streamPreparation = reservation->Lease();
+            } else {
+                resolved = harken::detail::ResolveScheduledStream(
+                    engine, *leaseOrNull, range, &streamFacts, &source.facts.streamPreparation);
+            }
             if (resolved == VN_BACKPRESSURE) return harken::PlayableStartStatus::Backpressure;
             if (resolved != VN_OK || (!explicitMediaReference && streamFacts.contentRevision != cut.leaf.contentRevision))
                 return harken::PlayableStartStatus::MediaMismatch;
@@ -2363,7 +2375,8 @@ harken::PlayableStartStatus CaptureTimelineVoiceInstallFromCut(
             facts.target = finalTarget;
             facts.authoredDurationFrames = authoredDurationFrames;
             facts.sourceOutputOffsetFrames = sourceOutputOffsetFrames;
-            facts.timelineResync |= timelineClip && facts.streamed && facts.loopCount == 1u;
+            if (musicSource) facts.timelineResync = false;
+            else facts.timelineResync |= timelineClip && facts.streamed && facts.loopCount == 1u;
             return PopulateTimelineVoiceInstallColumns(
                 engine, cut, source, bindings, path, sends, effects);
         }, out);

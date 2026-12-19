@@ -103,9 +103,9 @@ bool PrepareContainerSingleLeaf(
     if (music) BindMusicInstallation(*music, finalTarget, musicInstall);
     const harken::PlayableStartStatus voiceStatus = CaptureTimelineVoiceInstallFromCut(
         engine, cut, voiceLease, true, finalTarget, &capturedVoice,
-        context.endFrame == UINT64_MAX ? UINT64_MAX :
+        music || context.endFrame == UINT64_MAX ? UINT64_MAX :
             context.endFrame > context.startFrame ? context.endFrame - context.startFrame : 0,
-        context.sourceOffsetFrames, music != nullptr, musicPath, music ? &PreparedMusicSource(*music) : nullptr);
+        context.sourceOffsetFrames, false, musicPath, music ? &PreparedMusicSource(*music) : nullptr);
     if (voiceStatus != harken::PlayableStartStatus::Accepted) {
         if (context.directFailure != nullptr) *context.directFailure = voiceStatus;
         if ((scratch->packLeaseOwned || scratch->packLeaseBorrowed)) {
