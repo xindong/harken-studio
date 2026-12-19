@@ -506,6 +506,7 @@ TEST(MusicPack, OverlapPeakCountsOnlySimultaneousClips) {
         m::ResolvedNode root;
         ASSERT_EQ(VN_OK, ResolveMusicNode(world, f.music.nodes.front().self, &root));
         EXPECT_EQ(overlap ? 2u : 1u, root.demand.simultaneousVoices);
+        EXPECT_EQ(2u, root.demand.preparationVoices);
         EXPECT_EQ(overlap ? 8u : 4u, root.demand.simultaneousRows);
         EXPECT_EQ(VN_OK, packs.ReleaseLease(action.lease));
     }

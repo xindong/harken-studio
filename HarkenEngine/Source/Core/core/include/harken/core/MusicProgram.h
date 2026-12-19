@@ -192,6 +192,9 @@ struct MusicDemand {
     U64 simultaneousPaths = 0, simultaneousRows = 0, simultaneousVoices = 0;
     U64 features = 0;
     bool hasStreams = true;
+    // A single preparation window may open several disjoint clips or
+    // queue rows. This bound saturates before applying the device limit.
+    U32 preparationVoices = 0;
 };
 struct ResolvedNode {
     ProgramHandleV1<Node> handle{};

@@ -301,10 +301,10 @@ VnResult CountDeferredInstanceRows(const ImmediateActionPlan& plan,
         harken::music::ResolvedNode music;
         const auto resolved = ResolveActionMusicTarget(view, step.target, music);
         if (resolved == VN_OK) {
-            // A late choice has not been made. Do not allocate its
-            // theoretical peak for an unselected branch.
-            const auto leaves = std::min<std::uint64_t>(music.demand.simultaneousVoices,
-                                                        engine.config.voiceCapacity.Render());
+            // All starts in the preparation window need distinct records,
+            // even when two consecutive clips never sound at the same time.
+            // The actual branch is still chosen at materialization.
+            const auto leaves = std::min(music.demand.preparationVoices, engine.config.voiceCapacity.Render());
             if (leaves != 0) {
                 try {
                     if (!trees) trees = std::make_unique<harken::Engine::DeferredTreeBacking>();

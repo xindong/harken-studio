@@ -2,6 +2,7 @@
 #include "harken/core/MusicTime.h"
 #include "harken/core/detail/MusicBlend.h"
 #include "harken/core/detail/MusicFingerprint.h"
+#include "harken/core/detail/MusicPath.h"
 
 #include <algorithm>
 #include <tuple>
@@ -19,6 +20,7 @@ struct Entry {
     const IsolatedStemBinding* binding = nullptr;
     Entry* parent = nullptr;
     U64 depth = 0;
+    U32 voicesPerPass = 0;
     bool visiting = false, linked = false;
     const Node& Definition() const { return *resolved->handle; }
     Id Key() const { return Definition().self.stableId; }
@@ -227,7 +229,7 @@ struct ClipBoundary {
 MusicDemand SoundDemand(const Published& published, const PackPlaybackOwnerStore::Owner& scope, Id id) {
     MusicDemand sound{};
     sound.maxFullRows = sound.maxSignalRows = sound.simultaneousPaths = 1;
-    sound.simultaneousRows = sound.simultaneousVoices = 1;
+    sound.simultaneousRows = sound.simultaneousVoices = sound.preparationVoices = 1;
     sound.features = kBase;
     for (const auto slot : scope.closureOwnerSlots) {
         const auto& media = published.owners[slot].residentSounds;
@@ -237,6 +239,27 @@ MusicDemand SoundDemand(const Published& published, const PackPlaybackOwnerStore
         }
     }
     return sound;
+}
+
+U32 BoundedVoices(U64 value) noexcept {
+    return static_cast<U32>(std::min<U64>(value, UINT32_MAX));
+}
+
+U32 RepeatedVoices(U32 voices, Count count) noexcept {
+    return BoundedVoices(U64{voices} * (count.infinite ? UINT32_MAX : count.total));
+}
+
+// The same Queue can be placed several times with different Loop overrides.
+// Use the validated occurrence of this edge, not the child's root loop.
+Count LoopAt(const ContainerWorldInstallViewV1& world, const Node& node, U32 ordinal, Count fallback) {
+    const auto rows = std::span(world.playableOccurrences, world.playableOccurrenceCount);
+    const auto key = std::tuple(static_cast<Property>(1 + static_cast<U32>(node.self.kind)), node.self.stableId, ordinal);
+    const auto keyOf = [](const auto& row) {
+        return std::tuple(row.parentKind, row.parentStableId, row.stableOccurrenceOrdinal);
+    };
+    const auto found = std::lower_bound(rows.begin(), rows.end(), key,
+        [&](const auto& r, const auto& k) { return keyOf(r) < k; });
+    return found != rows.end() && keyOf(*found) == key ? OccurrenceLoop(fallback, found->payload) : fallback;
 }
 
 // Measure one entry of this tree. Every separately prepared transition instance
@@ -254,9 +277,19 @@ VnResult Measure(Entry& entry, Entries entries, const Published& published,
     cost.features = kBase | (resolved.role == Role::Stem ? kStem : 0);
     cost.maxContainerDepth = cost.maxSignalRows = container ? 1 : 0;
     cost.maxFullRows = 1;
-    const auto demandOf = [&](const Child& child) {
-        return child.target.kind == Kind::Sound ? SoundDemand(published, owner, child.target.stableId)
-            : Find(entries, child.target.stableId, &owner)->resolved->demand;
+    const auto demandOf = [&](const Child& child, U32 occurrence = absent) {
+        if (child.target.kind == Kind::Sound) return SoundDemand(published, owner, child.target.stableId);
+        const auto* target = Find(entries, child.target.stableId, &owner);
+        auto demand = target->resolved->demand;
+        if (occurrence != absent && target->voicesPerPass) {
+            const auto& queue = target->resolved->program->containers[target->Definition().detail];
+            const auto count = LoopAt(owner.snapshot.definitionView, node, occurrence, queue.queueLoop);
+            demand.preparationVoices = RepeatedVoices(target->voicesPerPass, count);
+        }
+        return demand;
+    };
+    const auto addVoices = [&](U32 count) {
+        cost.preparationVoices = BoundedVoices(U64{cost.preparationVoices} + count);
     };
     const auto amountOf = [](const MusicDemand& child, U64 rows) {
         return Amount{child.simultaneousPaths, child.simultaneousRows + rows * child.simultaneousPaths,
@@ -268,7 +301,8 @@ VnResult Measure(Entry& entry, Entries entries, const Published& published,
     const auto* blend = container && program.containers[node.detail].mode == Mode::Blend
         ? &program.containers[node.detail] : nullptr;
     detail::PackDecodeCharge charge(published.staging.Budget());
-    std::vector<std::uint8_t> mapped;
+    struct BlendChild { bool mapped = false; U32 voices = 0; };
+    std::vector<BlendChild> mapped;
     if (blend) {
         // A stem with a stored ByRegion setting runs every child in phase.
         // Its role may only be known after composing several owners.
@@ -278,12 +312,14 @@ VnResult Measure(Entry& entry, Entries entries, const Published& published,
         for (const auto& row : program.Rows(*blend)) {
             const auto* child = FindChild(program, node, row.childOrdinal);
             if (!child) return VN_BAD_PACK;
-            mapped[child - children.data()] = 1;
+            auto& item = mapped[child - children.data()];
+            item.mapped = true;
+            item.voices = std::max(item.voices, demandOf(*child, row.occurrenceOrdinal).preparationVoices);
         }
     }
     Amount peak;
     for (std::size_t i = 0; i < children.size(); ++i) {
-        const bool hasRow = !blend || mapped[i];
+        const bool hasRow = !blend || mapped[i].mapped;
         if (!hasRow && !StartsAllBlendChildren(*blend, resolved.role)) continue;
         const auto pathRows = hasRow ? rows : 1u;
         const auto branch = demandOf(children[i]);
@@ -293,8 +329,10 @@ VnResult Measure(Entry& entry, Entries entries, const Published& published,
         cost.maxSignalRows = std::max(cost.maxSignalRows, branch.maxSignalRows + container);
         cost.features |= branch.features;
         cost.hasStreams |= branch.hasStreams;
-        if ((node.self.kind == Kind::Segment || blend) && !peak.Accumulate(amountOf(branch, pathRows)))
-            return VN_PACK_RESIDENT_CAPACITY;
+        if (node.self.kind == Kind::Segment || blend) {
+            if (!peak.Accumulate(amountOf(branch, pathRows))) return VN_PACK_RESIDENT_CAPACITY;
+            addVoices(blend && hasRow ? mapped[i].voices : branch.preparationVoices);
+        }
     }
     if (container) {
         const auto& c = program.containers[node.detail];
@@ -303,9 +341,21 @@ VnResult Measure(Entry& entry, Entries entries, const Published& published,
         if (c.response == Response::Live) cost.features |= kLive;
         if (c.mode == Mode::Match && c.response == Response::Live) cost.features |= kTransition;
         if (!blend) {
+            const bool queue = c.mode == Mode::Queue;
             for (const auto& row : program.Rows(c)) {
                 if (row.childOrdinal == absent) continue;
-                peak.Max(amountOf(demandOf(*FindChild(program, node, row.childOrdinal)), rows));
+                const auto child = demandOf(*FindChild(program, node, row.childOrdinal), row.occurrenceOrdinal);
+                peak.Max(amountOf(child, rows));
+                const auto voices = RepeatedVoices(child.preparationVoices, row.repeat);
+                if (queue && c.order == Order::Sequence) addVoices(voices);
+                else cost.preparationVoices = std::max(cost.preparationVoices, voices);
+            }
+            if (queue) {
+                // A random pass can draw the heaviest row on every draw.
+                if (c.order == Order::Random)
+                    cost.preparationVoices = BoundedVoices(U64{cost.preparationVoices} * c.rows.count);
+                entry.voicesPerPass = cost.preparationVoices;
+                cost.preparationVoices = RepeatedVoices(entry.voicesPerPass, c.queueLoop);
             }
         }
     } else if (node.self.kind == Kind::Track) {
@@ -314,7 +364,9 @@ VnResult Measure(Entry& entry, Entries entries, const Published& published,
         if (clips.size() > boundaries.max_size() / 2) return VN_PACK_RESIDENT_CAPACITY;
         detail::DecodeReserve(boundaries, 2 * clips.size(), charge);
         for (const auto& clip : clips) {
-            const auto branch = amountOf(demandOf(*FindChild(program, node, clip.childOrdinal)), rows);
+            const auto child = demandOf(*FindChild(program, node, clip.childOrdinal), clip.occurrenceOrdinal);
+            addVoices(child.preparationVoices);
+            const auto branch = amountOf(child, rows);
             boundaries.push_back({clip.start, true, branch});
             boundaries.push_back({clip.start + clip.duration, false, branch});
         }

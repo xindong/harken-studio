@@ -3,7 +3,11 @@
 
 #include "harken/core/MusicProgram.h"
 
+namespace harken { struct PlayablePropertyPayloadViewV1; }
+
 namespace harken::music {
+
+Count OccurrenceLoop(Count initial, const PlayablePropertyPayloadViewV1&) noexcept;
 
 // The final Sound is resolved in the supplied leaf view. Each path step is
 // validated against the closure that owns its parent and occurrence payload.

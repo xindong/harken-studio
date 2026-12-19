@@ -746,4 +746,81 @@ TEST(MusicTransitionHost, AVoiceLimitRejectsOnlyTheLiveTargetAndPreservesThePlay
         host.Stop();
     }
 }
+
+TEST(MusicTransitionHost, DeferredTrackReservesBothShortClipsWithinOneWindow) {
+    for (const auto delay : {0ull, 1000000000ull}) {
+        SCOPED_TRACE(delay);
+        Host host;
+        auto& f = host.pack;
+        ScoreBuilder score(f);
+        const auto a = score.Sound(.25, .125f, 0);
+        const auto b = score.Sound(.25, 0, .25f);
+        f.music.trackBounds.push_back({0, 10000000, 10000000});
+        f.music.tracks.push_back({0, {0, 2}});
+        f.music.clips.push_back({ObjectId(36001), 1, 11, 0, 0, 0, 0, 5000000});
+        f.music.clips.push_back({ObjectId(36002), 1, 12, 1, 1, 1, 5000000, 5000000});
+        const auto track = score.Add(Kind::Track, 0, {a, b});
+        f.steps = {f.Play(track, delay)};
+        auto config = HostConfig();
+        config.maxVoices = 4;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.Render(225));
+        VnActionStepResult r{sizeof(r)};
+        EXPECT_EQ(VN_OK, Vn_QueryActionStep(host.firing, 0, &r));
+        EXPECT_EQ(VN_OK, r.result);
+        EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, r.state);
+        const auto start = host.Onset();
+        ASSERT_LT(start, host.pcm.size());
+        Sample(host, start, .125f, 0);
+        Sample(host, start + 239, .125f, 0);
+        Sample(host, start + 240, 0, .25f);
+        Sample(host, start + 479, 0, .25f);
+        Sample(host, start + 480, 0, 0);
+        host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+    }
+}
+
+
+TEST(MusicTransitionHost, DeferredQueuePreparesEveryShortRowInItsInitialWindow) {
+    enum Scenario { RepeatRow, LoopQueue, Sequence, Random, OverrideNested };
+    for (const auto scenario : {RepeatRow, LoopQueue, Sequence, Random, OverrideNested}) {
+        SCOPED_TRACE(scenario);
+        Host host;
+        auto& f = host.pack;
+        ScoreBuilder score(f);
+        auto a = score.Sound(.005, .125f, 0);
+        auto group = scenario == Sequence || scenario == Random
+            ? score.Group({a, score.Sound(.005, .125f, 0), score.Sound(.005, .125f, 0)}, {}, {})
+            : score.Group({a}, {}, {});
+        if (scenario == RepeatRow) f.music.rows.front().repeat = {3, 0};
+        if (scenario == LoopQueue) f.music.containers.front().queueLoop = {3, 0};
+        if (scenario == Random) f.music.containers.front().order = m::Order::Random;
+        if (scenario == OverrideNested) {
+            group = score.Group({group}, {}, {});
+            auto& edge = f.occurrences.back();
+            edge.payload.presentMask |= UINT64_C(1) << (HK_PACK_PROPERTY_LOOP_COUNT - 1);
+            edge.payload.values[HK_PACK_PROPERTY_LOOP_COUNT - 1].bits = 3;
+            edge.occurrenceSemanticFingerprint = ComputePlayableOccurrenceFingerprintV1(edge);
+        }
+        f.steps = {f.Play(group, 1000000000ull)};
+        auto config = HostConfig();
+        config.maxVoices = 4;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.Render(225));
+        VnActionStepResult r{sizeof(r)};
+        EXPECT_EQ(VN_OK, Vn_QueryActionStep(host.firing, 0, &r));
+        EXPECT_EQ(VN_OK, r.result);
+        EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, r.state);
+        const auto start = host.Onset();
+        ASSERT_LT(start + 720, host.pcm.size());
+        EXPECT_EQ(720u, host.Audible());
+        Sample(host, start + 719, .125f, 0);
+        Sample(host, start + 720, 0, 0);
+        host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+    }
+}
 } // namespace

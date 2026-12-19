@@ -868,6 +868,12 @@ ResolvedPlayablePropertyCutStorageV1::ResolveInto<PackPlaybackView>(
     const VnObjectId* selectedTrackIds,
     std::span<const music::MusicPathStep> musicSteps, const music::MusicPathSources*) noexcept;
 
+music::Count music::OccurrenceLoop(Count initial, const PlayablePropertyPayloadViewV1& payload) noexcept {
+    if (!Present(payload, PropertyId::LoopCount)) return initial;
+    const auto value = harken::U32(payload, PropertyId::LoopCount);
+    return Count{value, value == 0 ? 1u : 0u};
+}
+
 VnResult music::ResolveQueueLoop(const PackPlaybackView& world, const ResolvedNode& node,
                                  const MusicPathStep* parent, Count& out) noexcept {
     return ResolveQueueLoop(world, node, parent, out, {});
@@ -902,11 +908,7 @@ VnResult music::ResolveQueueLoop(const PackPlaybackView& world, const ResolvedNo
     }
     const auto* row = MusicOccurrence(*origin, owner, *parent, target);
     if (!row) return VN_BAD_PACK;
-    out = container.queueLoop;
-    if (Present(row->payload, PropertyId::LoopCount)) {
-        const auto value = harken::U32(row->payload, PropertyId::LoopCount);
-        out = Count{value, value == 0 ? 1u : 0u};
-    }
+    out = OccurrenceLoop(container.queueLoop, row->payload);
     return VN_OK;
 }
 
