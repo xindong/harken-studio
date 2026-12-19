@@ -188,6 +188,7 @@ struct MusicDemand {
     U64 maxContainerDepth = 0, maxSelectionSteps = 0, maxFullRows = 0, maxSignalRows = 0;
     U64 simultaneousPaths = 0, simultaneousRows = 0, simultaneousVoices = 0;
     U64 features = 0;
+    bool hasStreams = true;
 };
 struct ResolvedNode {
     ProgramHandleV1<Node> handle{};
