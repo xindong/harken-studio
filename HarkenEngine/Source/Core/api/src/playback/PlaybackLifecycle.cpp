@@ -345,10 +345,15 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
     }
     if (row.ordinaryStartTransaction.Valid() &&
         !row.ordinaryStartPageRemoved) {
-        const bool expiredUnstartedAction =
-            row.phase == harken::EnginePlayableStartPhase::Filed &&
+        const bool filedAction = row.phase == harken::EnginePlayableStartPhase::Filed &&
             row.controlReason == harken::PlayableControlReason::None &&
-            row.InvocationValid() && row.Invocation().actionFiring != 0 &&
+            row.InvocationValid() && row.Invocation().actionFiring != 0;
+        // A prior pass can acknowledge the arm but stop publication at an
+        // earlier source. Keep the request with the live transaction.
+        if (filedAction && observedAudioSequence <= row.startFrame / blockFrames &&
+            row.startFrame >= engine.timelinePool.PublishCutoffFrame())
+            visit.requirePublication(row.startFrame);
+        const bool expiredUnstartedAction = filedAction &&
             observedAudioSequence > row.startFrame / blockFrames &&
             CaptureOrdinaryUnpublishedStartProof(engine, row);
         if (expiredUnstartedAction) {

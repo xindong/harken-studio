@@ -390,7 +390,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                    ? TimelineDeferredMaterializeStatus::Consumed
                    : TimelineDeferredMaterializeStatus::NotOwned;
     };
-    const auto retry = [&]() noexcept {
+    const auto retry = [&](bool beforeMediaProbe = false) noexcept {
         const std::uint64_t stamp =
             record.step.opcode == ActionOpcodeV1::Play &&
                     record.intendedBoundaryFrame != 0
@@ -399,7 +399,11 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         const std::uint64_t next = stamp == UINT64_MAX
                                        ? UINT64_MAX
                                        : stamp + 1u;
-        const bool waitingForOpen = detail::ActionTimelineWorker::WaitingForOpen(recordToken) ||
+        // A transient timeline or ordering rejection does not cancel an
+        // outstanding read. Only a new media probe can change its status.
+        const bool waitingForOpen =
+            (beforeMediaProbe && claim.intent.mediaWait == DeferredMediaWait::Opening) ||
+            detail::ActionTimelineWorker::WaitingForOpen(recordToken) ||
             (record.intendedBoundaryFrame && record.playInputs && record.playInputs->prebuffer &&
              record.playInputs->prebuffer->Waiting());
         const bool retried =
@@ -427,11 +431,13 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         });
     };
     const auto delayedPlayExpired = [&]() noexcept {
-        return record.step.opcode == ActionOpcodeV1::Play &&
-            record.intendedBoundaryFrame != 0 &&
-            (claim.intent.mediaWait == DeferredMediaWait::Missed ||
-             engine.mixer.BlocksRendered() >
-                record.intendedBoundaryFrame / engine.config.blockFrames);
+        if (record.step.opcode != ActionOpcodeV1::Play || !record.intendedBoundaryFrame) return false;
+        const auto target = record.intendedBoundaryFrame / engine.config.blockFrames;
+        const auto rendered = engine.mixer.BlocksRendered();
+        if (rendered > target || claim.intent.mediaWait == DeferredMediaWait::Missed) return true;
+        const auto reserve = std::max<std::uint64_t>(engine.timelinePool.PublishLeadQuanta(),
+                                                     engine.controlUpdateQuanta + 1u);
+        return claim.intent.mediaWait == DeferredMediaWait::Opening && target - rendered < reserve;
     };
     const auto blockNewPageStart = [&](
         const EnginePlayableServiceRow* row) noexcept {
@@ -556,7 +562,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             engine.hasDeferredPairFault = true;
             return TimelineDeferredMaterializeStatus::NotOwned;
         }
-        if (prerequisiteHeld) return retry();
+        if (prerequisiteHeld) return retry(true);
         const std::uint64_t targetFrame =
             record.intendedBoundaryFrame != 0
                 ? record.intendedBoundaryFrame
@@ -569,7 +575,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             failPlay(VN_BACKPRESSURE, ActionTerminalReason::Deadline);
             return finalize();
         }
-        if (!plan.pageWindowAdmitted) return retry();
+        if (!plan.pageWindowAdmitted) return retry(true);
     }
 
     std::shared_ptr<EngineFixedSoundStart> fixed;
@@ -638,6 +644,15 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         return finalize();
     }
 
+    // Opening a source can overlap a host burst. Recheck after reservation,
+    // while the new voices and their commands can still roll back together.
+    if (claim.intent.mediaWait == DeferredMediaWait::Opening &&
+        claim.intent.soundTiming == DeferredSoundTiming::Fixed && !ownsContainer &&
+        delayedPlayExpired()) {
+        ReleaseImmediateActionPlays(&plan, plan.playCount + plan.stopCount);
+        failPlay(VN_BACKPRESSURE, ActionTerminalReason::Deadline);
+        return finalize();
+    }
     if (record.soundGroup) {
         forEachStep([&](const auto& member, std::uint32_t) {
             engine.actionFirings.ObserveStepExecution(member.firing, member.stepIndex);

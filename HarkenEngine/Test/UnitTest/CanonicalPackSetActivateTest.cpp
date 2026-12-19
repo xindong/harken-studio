@@ -15,6 +15,8 @@
 #include "TraceFormat.h"
 #include "TraceRecorder.h"
 #include "TimelineControl.h"
+#include "schedule/TimelineWorker.h"
+#include <optional>
 #include "MonitorIdentityCodec.h"
 #include "harken/media/PackEffectSchema.h"
 #include "MonitorCaptureHubTestHooks.h"
@@ -6230,12 +6232,16 @@ TEST(CanonicalPackSetActivate, ResolverSwapPreservesOldPackAndReleasesFailedResi
 enum class SlowRead {
     Open, Prebuffer, TwoOpens, RelativeOpen, RelativePrebuffer, StopOpen, StopPrebuffer,
     FirstInGroup, LastInGroup, PrebufferInGroup, BusyThenBlockedInGroup, TwoBoundaries,
+    LateHeader, BlockedEarlier,
 };
 
 void CheckIndependentSoundDuringOpen(bool streamed, bool readyFirst, int offsetMs, SlowRead stage = SlowRead::Open) {
     using namespace packstream;
     SCOPED_TRACE(::testing::Message() << streamed << "/" << readyFirst << "/" << offsetMs << "/" << int(stage));
     const unsigned count = stage == SlowRead::TwoOpens ? 3 : 2;
+    const bool lateHeader = stage == SlowRead::LateHeader;
+    const bool paced = lateHeader || stage == SlowRead::BlockedEarlier;
+    const int delayMs = paced ? 50 : 1000;
     const bool relative = stage == SlowRead::RelativeOpen || stage == SlowRead::RelativePrebuffer;
     const bool twoBoundaries = stage == SlowRead::TwoBoundaries;
     const bool grouped = twoBoundaries || stage == SlowRead::FirstInGroup || stage == SlowRead::LastInGroup ||
@@ -6263,7 +6269,8 @@ void CheckIndependentSoundDuringOpen(bool streamed, bool readyFirst, int offsetM
         actions[i] = harkentest::ObjectId(harkentest::packfoundation::kActionBase + i);
         const auto pack = PackId("action_" + harken::ObjectIdString(actions[i]));
         media[i].id = harkentest::ObjectId(8391 + i);
-        media[i].blockReads.store(!ready && !prebuffer && (!grouped || i == slow));
+        media[i].blockReads.store(!lateHeader && !ready && !prebuffer && (!grouped || i == slow));
+        media[i].blockOpen.store(lateHeader && !ready);
         const std::vector<float> samples(kFrames * 2, ready ? -0.125f : 0.25f);
         ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
             samples.size() * sizeof(float)}, media[i].bytes));
@@ -6284,7 +6291,7 @@ void CheckIndependentSoundDuringOpen(bool streamed, bool readyFirst, int offsetM
             ref.secondSound = harkentest::ObjectId(8302);
             ref.secondAction = harkentest::ObjectId(harkentest::packfoundation::kActionBase + 2);
         }
-        if (ready || !relative) ref.delayNs = (1000 + (ready ? offsetMs : 0)) * 1000000ull;
+        if (ready || !relative) ref.delayNs = (delayMs + (ready ? offsetMs : 0)) * 1000000ull;
         content[i].bytes = harkentest::packsound::BuildSoundContent(project, actions[i],
             harkentest::ObjectId(8300 + i), PackId("Init"), pack,
             1, stream, samples, 0, false, 0, nullptr, 0, 0.0f, &ref, grouped && ready ? 2u : i);
@@ -6304,6 +6311,9 @@ void CheckIndependentSoundDuringOpen(bool streamed, bool readyFirst, int offsetM
     ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
     VnCanonicalPackSetActivationReportV1 report{};
     ASSERT_EQ(VN_OK, Activate(members, report));
+    // Reproduce a short burst without relying on OS scheduling of the control thread.
+    std::optional<harken::detail::TimelineControlScope> gate;
+    if (paced) gate.emplace();
     VnActionFiringHandle firings[3]{};
     VnPostActionDesc post{sizeof(post)};
     for (const unsigned i : {unsigned(readyFirst), 2u, unsigned(!readyFirst)}) {
@@ -6312,6 +6322,7 @@ void CheckIndependentSoundDuringOpen(bool streamed, bool readyFirst, int offsetM
         ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firings[i]));
     }
     std::array<float, 512> output{};
+    if (paced) ASSERT_EQ(VN_OK, Vn_Update());
     int first = -1;
     for (int block = 0; block < 250; ++block) {
         if (stop && block == (relative ? 215 : 105)) {
@@ -6327,13 +6338,37 @@ void CheckIndependentSoundDuringOpen(bool streamed, bool readyFirst, int offsetM
                 EXPECT_LT(*sample, 0.0f);
             }
         }
-        if (block % 3 == 0) {
+        if (paced && block < 18) {
+            const auto rendered = block + 1;
+            // A starts on page 13. Its header can become available with only
+            // one block left, or A can expire ahead of B on page 16.
+            if (lateHeader && rendered == 12) {
+                media[0].blockOpen.store(false);
+                auto& engine = *harken::detail::EngineForCurrentOperation();
+                auto* worker = harken::detail::TimelineWorkerFor(engine);
+                ASSERT_NE(nullptr, worker);
+                harken::ActionDeferredRecordToken token{};
+                harken::ActionDeferredRecord record{};
+                harken::ActionDeferredRecordState state{};
+                ASSERT_TRUE(engine.actionDeferredRecords.CaptureAt(0, &token, &record, &state));
+                ASSERT_EQ(firings[0], record.firing);
+                const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+                while (!worker->OpenCompleted(token) && std::chrono::steady_clock::now() < limit)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                ASSERT_TRUE(worker->OpenCompleted(token));
+            }
+            if (rendered == 3 || rendered == 6 || rendered == 9 || rendered == 12 ||
+                (lateHeader && (rendered == 7 || rendered == 8))) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(8));
+                ASSERT_EQ(VN_OK, Vn_Update());
+            }
+        } else if (block % 3 == 0) {
             ASSERT_EQ(VN_OK, Vn_Update());
         }
-        if (block >= 60 && block < 225) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (!paced && block >= 60 && block < 225) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     ASSERT_EQ(VN_OK, Vn_Update());
-    EXPECT_EQ(first, static_cast<int>(config.scheduleLeadBlocks * 256) + (1000 + offsetMs) * 48);
+    EXPECT_EQ(first, static_cast<int>(config.scheduleLeadBlocks * 256) + (delayMs + offsetMs) * 48);
     for (unsigned i = 0; i < count; ++i) {
         VnActionFiringInfo result{sizeof(result)};
         ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firings[i], &result));
@@ -6343,7 +6378,8 @@ void CheckIndependentSoundDuringOpen(bool streamed, bool readyFirst, int offsetM
             stop ? VN_ACTION_TERMINAL_STOP_REQUESTED : VN_ACTION_TERMINAL_DEADLINE, result.terminalReason);
         if (i != 1) {
             auto& blocked = media[grouped ? slow : i];
-            EXPECT_TRUE(prebuffer ? blocked.payloadEntered.load() : blocked.enteredRead.load());
+            if (lateHeader) EXPECT_TRUE(blocked.enteredOpen.load());
+            else EXPECT_TRUE(prebuffer ? blocked.payloadEntered.load() : blocked.enteredRead.load());
             if (grouped) {
                 EXPECT_EQ(twoBoundaries ? 4u : 2u, result.directStepTerminalCount);
                 EXPECT_EQ(0u, result.livePlayableCount);
@@ -6351,6 +6387,14 @@ void CheckIndependentSoundDuringOpen(bool streamed, bool readyFirst, int offsetM
         }
         ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firings[i]));
     }
+}
+
+TEST(CanonicalPackSetActivate, OneBlockLateHeaderCannotHoldItsReadyPeer) {
+    CheckIndependentSoundDuringOpen(false, false, 0, SlowRead::LateHeader);
+}
+
+TEST(CanonicalPackSetActivate, ReleasedPageRetainsTheNextIndependentStart) {
+    CheckIndependentSoundDuringOpen(false, false, 16, SlowRead::BlockedEarlier);
 }
 
 TEST(CanonicalPackSetActivate, SlowMemberOfAGroupDoesNotDelayAnIndependentSound) {

@@ -241,6 +241,8 @@ public:
                             std::uint64_t renderedQuantum,
                             std::uint32_t blockFrames,
                             std::uint64_t requiredQuanta,
+                            std::uint64_t installationQuanta,
+                            std::uint64_t requestedFrame,
                             const void* context,
                             bool (*isReady)(const void*, ActionDeferredRecordToken)) noexcept;
     bool ClearFixedPlayPairRetryReservation(

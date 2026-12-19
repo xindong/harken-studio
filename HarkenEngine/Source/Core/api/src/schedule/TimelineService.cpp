@@ -113,6 +113,7 @@ void TimelineServiceCoordinator::Service() {
         ServiceNativeQueueReplacements(engine_, observedAudioSequence);
     ServicePlayableStarts(engine_, observedAudioSequence, &blockingFrame,
                           &requiredPublicationFrame);
+    const auto requestedStart = requiredPublicationFrame;
     if (engine_.actionDeferredRecords.LiveCount() &&
         engine_.controlUpdateQuanta > engine_.timelinePool.PublishLeadQuanta())
         requiredPublicationFrame = std::max(requiredPublicationFrame,
@@ -557,11 +558,12 @@ void TimelineServiceCoordinator::Service() {
         // A pending open still needs one pass to install the voice and another
         // to observe its audio acknowledgement. Keep the publication lead, too.
         const auto interval = std::max<std::uint64_t>(1, engine_.controlUpdateQuanta);
-        const auto required = std::max<std::uint64_t>(
-            engine_.timelinePool.PublishLeadQuanta(), 2 * interval);
+        const std::uint64_t lead = engine_.timelinePool.PublishLeadQuanta();
+        const auto required = std::max(lead, 2 * interval);
+        const auto installation = std::max(lead, interval + 1);
         engine_.actionDeferredRecords.ExpireOpeningPlays(
-            engine_.timelineDeferred, observedAudioSequence, engine_.config.blockFrames,
-            required, worker, [](const void* context, ActionDeferredRecordToken token) {
+            engine_.timelineDeferred, engine_.mixer.BlocksRendered(), engine_.config.blockFrames,
+            required, installation, requestedStart, worker, [](const void* context, ActionDeferredRecordToken token) {
                 auto* owner = static_cast<const detail::ActionTimelineWorker*>(context);
                 return owner && owner->OpenCompleted(token);
             });

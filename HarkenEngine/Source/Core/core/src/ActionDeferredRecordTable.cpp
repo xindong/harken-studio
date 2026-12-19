@@ -532,6 +532,7 @@ bool ActionDeferredRecordTable::RetryFixedPlayPair(
 void ActionDeferredRecordTable::ExpireOpeningPlays(
     DeferredIntentPool& pool, std::uint64_t renderedQuantum,
     std::uint32_t blockFrames, std::uint64_t requiredQuanta,
+    std::uint64_t installationQuanta, std::uint64_t requestedFrame,
     const void* context, bool (*isReady)(const void*, ActionDeferredRecordToken)) noexcept {
     if (!blockFrames || !liveCount_ || pool.m_firstOpeningFrame == UINT64_MAX) return;
     const auto hasTime = [&](std::uint64_t target) {
@@ -555,8 +556,18 @@ void ActionDeferredRecordTable::ExpireOpeningPlays(
             pool.m_firstOpeningFrame = std::min(pool.m_firstOpeningFrame, entry->intent.dueFrame);
             continue;
         }
-        const bool ready = target > renderedQuantum && isReady && isReady(context, {slot, row.generation});
-        entry->intent.mediaWait = ready ? DeferredMediaWait::None : DeferredMediaWait::Missed;
+        // A completed read still has to be installed and acknowledged. Keep
+        // tracking it until it is actually claimed, even if this pass has
+        // already consumed its fixed-start quota.
+        // A ready peer already needs this page or one after it. Do not
+        // spend its last service interval on a newly opened voice.
+        const bool hasPeer = requestedFrame && requestedFrame / blockFrames >= target;
+        if (!hasPeer && target > renderedQuantum && target - renderedQuantum >= installationQuanta &&
+            isReady && isReady(context, {slot, row.generation})) {
+            pool.m_firstOpeningFrame = std::min(pool.m_firstOpeningFrame, entry->intent.dueFrame);
+        } else {
+            entry->intent.mediaWait = DeferredMediaWait::Missed;
+        }
     }
 }
 
