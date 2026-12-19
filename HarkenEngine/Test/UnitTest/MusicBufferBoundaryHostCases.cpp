@@ -9,7 +9,7 @@ using namespace harkentest::musichost;
 using Frame = std::uint64_t;
 constexpr float source = .125f, head = .25f, body = .0625f, companion = .375f;
 constexpr Frame extent = rate / 2;
-enum class Layout { Queue, Track, Live, LoopingLive, Adjacent, Stems };
+enum class Layout { Queue, Track, Live, LoopingLive, Adjacent, Stems, InitialStems };
 enum class Supply { First, Second, Resident };
 
 struct Boundary : Host {
@@ -43,7 +43,8 @@ struct Boundary : Host {
 
     void Start(Layout layout, bool outside, Supply supply = Supply::First) {
         ScoreBuilder score(pack);
-        auto first = score.Sound(layout == Layout::Stems ? 2 : .5, source, 0);
+        const auto duration = layout == Layout::Stems ? 2. : layout == Layout::InitialStems ? 1. : .5;
+        auto first = score.Sound(duration, source, 0);
         if (layout == Layout::LoopingLive) first = score.Loop(first);
         auto targetPcm = Fixture::Stereo(rate, 0, body);
         targetPcm[rate] = head;
@@ -65,7 +66,7 @@ struct Boundary : Host {
             const auto track = music.nodes.back().self;
             music.segments.push_back({{0, 1920, 1920}, {}});
             pack.rootId = score.Add(Kind::Segment, 0, {track}).stableId;
-        } else if (layout == Layout::Stems) {
+        } else if (layout == Layout::Stems || layout == Layout::InitialStems) {
             auto& music = pack.music;
             const auto stem = [&](Ref sound) {
                 const auto index = static_cast<m::U32>(music.tracks.size());
@@ -73,11 +74,12 @@ struct Boundary : Host {
                 music.clips.push_back({ObjectId(15810 + index), 3, 5 + index, 0, 0, 0, 0, 1920});
                 return score.Add(Kind::Track, index, {sound});
             };
-            const auto resident = stem(score.Sound(1, companion, 0));
+            const auto resident = stem(layout == Layout::InitialStems ? first : score.Sound(1, companion, 0));
             const auto streamed = stem(second);
             music.segments.push_back({{0, 1920, 1920}, {}});
             const auto segment = score.Add(Kind::Segment, 0, {resident, streamed});
-            pack.rootId = score.Group({first, segment}, pack.variableId, {{.exitAt = m::ExitAt::Immediate}}).stableId;
+            pack.rootId = layout == Layout::InitialStems ? segment.stableId :
+                score.Group({first, segment}, pack.variableId, {{.exitAt = m::ExitAt::Immediate}}).stableId;
         } else if (layout == Layout::Queue) {
             pack.rootId = score.Group({first, second}, {}, {}).stableId;
         } else {
@@ -100,6 +102,7 @@ struct Boundary : Host {
         ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(*this, init, content,
             supply == Supply::Resident ? nullptr : target, supply == Supply::Second));
         ASSERT_NO_FATAL_FAILURE(Render(20, true));
+        if (layout == Layout::InitialStems) return;
         start = Onset();
         ASSERT_LT(start, pcm.size());
         seam = start + extent;
@@ -310,6 +313,42 @@ TEST(MusicBufferBoundaryHost, ResidentAndColdTargetStemsCanOnlyReplaceTheirSourc
             Sample(scene, at, companion, head);
             Sample(scene, at + 1, companion, body);
         }
+        scene.Stop();
+    }
+}
+
+TEST(MusicBufferBoundaryHost, InitialStemsWaitTogetherAndCancelledStartsLeaveNoReaders) {
+    for (const bool cancel : {false, true}) {
+        SCOPED_TRACE(cancel);
+        Boundary scene;
+        ASSERT_NO_FATAL_FAILURE(scene.Start(Layout::InitialStems, false));
+        ASSERT_NO_FATAL_FAILURE(scene.WaitForPayload());
+        ASSERT_EQ(scene.pcm.size(), scene.Onset());
+        ASSERT_NO_FATAL_FAILURE(scene.NoTarget());
+        if (cancel) {
+            ASSERT_NO_FATAL_FAILURE(scene.Stop());
+            for (unsigned i = 0; i < 100 && !scene.target->cancelled.load(); ++i)
+                ASSERT_NO_FATAL_FAILURE(scene.Render(1, true));
+            EXPECT_TRUE(scene.target->cancelled.load());
+            ASSERT_EQ(scene.pcm.size(), scene.Onset());
+            ASSERT_NO_FATAL_FAILURE(scene.NoTarget());
+        }
+        const auto released = scene.pcm.size();
+        scene.target->hold.store(false);
+        if (cancel) {
+            VnPostActionDesc post{};
+            post.structSize = sizeof(post);
+            post.actionId = scene.pack.actionId;
+            ASSERT_EQ(VN_OK, Vn_PostAction(&post, &scene.firing));
+        }
+        ASSERT_NO_FATAL_FAILURE(scene.Render(32, true));
+        const auto at = scene.Onset();
+        ASSERT_GE(at, released);
+        ASSERT_LT(at + 1, scene.pcm.size());
+        ASSERT_TRUE(std::all_of(scene.right.begin(), scene.right.begin() + at, [](float v) { return v == 0; }));
+        Sample(scene, at, source, head);
+        Sample(scene, at + 1, source, body);
+        EXPECT_EQ(1u, scene.target->heads.load());
         scene.Stop();
     }
 }
