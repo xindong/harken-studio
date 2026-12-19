@@ -38,6 +38,7 @@ struct DeferredPlayInputs {
         std::uint32_t fadeFrames = 0;
         std::uint64_t deferredFrame = 0;
         std::uint64_t quantizeBaseFrame = 0;
+        bool separatelyScheduled = false;
     };
     std::vector<Variable> variables;
     std::vector<Stop> stops;
@@ -67,6 +68,8 @@ struct ActionDeferredRecord {
     std::uint64_t authoredExecutionFrame = 0;
     std::uint64_t authoredQuantizeBaseFrame = 0;
     bool waitingForImmediateEntry = false;
+    // A far Stop may reserve a Play in this firing before it has a root.
+    std::uint32_t pendingPlayStepIndex = UINT32_MAX;
     std::shared_ptr<const DeferredSoundGroup> soundGroup;
     std::shared_ptr<const DeferredPlayInputs> playInputs;
 };

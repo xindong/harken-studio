@@ -106,6 +106,7 @@ struct EngineActionStepPlanRow {
 
 struct EngineActionDeferredScratch {
     std::uint32_t plannedStepIndex = UINT32_MAX;
+    std::uint32_t pendingPlayStepIndex = UINT32_MAX;
     PlayableInstanceHandle rootPlayable = 0;
     std::uint64_t rootScheduleEpoch = 0;
     std::uint64_t silenceFrame = 0;
