@@ -1735,6 +1735,17 @@ VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRo
     bool busy = false;
     result = ProveMedia(engine, tree, proposed, at, at, busy);
     if (result != VN_OK) return result;
+    // The old generation keeps every ring until the whole seek commits.
+    // Once the reader is open, waiting on a missing slot can therefore
+    // wait on this seek itself. Header and payload I/O remain retryable.
+    if (busy) {
+        for (const auto& item : proposed.media) {
+            if (item.proof.state != mu::MusicMediaState::Capacity || !item.reservation ||
+                !item.reservation->Lease()) continue;
+            if (engine.streams.FreeSlotCount() <= item.reservation->Request().pendingSlotReservations)
+                return VN_NO_STREAM;
+        }
+    }
     waiting |= busy;
     if (!busy) {
         // The private tree was not subscribed while its readers were opening.

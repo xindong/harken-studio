@@ -681,4 +681,161 @@ TEST(MusicStreamHost, ReversingWhileThePayloadIsBlockedCancelsAndCanRetry) {
 TEST(MusicStreamHost, ResidentRootSwitchesWhileItsSiblingIsStillBuffering) {
     RunCold(true, false);
 }
+
+void CheckFrozenSeekCapacity(bool audible) {
+    ColdSwitch test;
+    auto config = HostConfig();
+    config.maxStreams = 1;
+    config.prebufferMs = 1;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = harken::detail::ActiveEngine();
+    ASSERT_NE(nullptr, engine);
+    ASSERT_NO_FATAL_FAILURE(test.Start(true));
+    auto& host = test.host;
+    if (audible) {
+        test.content.hold.store(false);
+        for (unsigned i = 0; i < 96 && host.right.back() != body; ++i)
+            ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
+        ASSERT_FLOAT_EQ(body, host.right.back());
+    }
+    // The only ring belongs either to an unheard switch or to a live voice.
+    ASSERT_EQ(0u, engine->streams.FreeSlotCount());
+    VnMusicActionStatusV1 status;
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+    const auto pause = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+    ASSERT_EQ(VN_MUSIC_ACTION_PAUSED, status.state);
+    const auto position = status.positionFrame;
+    const auto generation = status.transportGeneration;
+    EXPECT_EQ(VN_NO_STREAM, Control(host, VN_MUSIC_ACTION_SEEK, status, rate));
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+    EXPECT_EQ(2u, status.rootCount);
+    EXPECT_EQ(VN_MUSIC_ACTION_PAUSED, status.state);
+    EXPECT_EQ(position, status.positionFrame);
+    EXPECT_EQ(generation, status.transportGeneration);
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+    const auto resume = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.Render(24, true));
+    ASSERT_LT(resume, host.pcm.size());
+    EXPECT_TRUE(std::all_of(host.pcm.begin() + pause, host.pcm.begin() + resume, [](float x) { return x == 0; }));
+    EXPECT_TRUE(std::all_of(host.right.begin() + pause, host.right.begin() + resume, [](float x) { return x == 0; }));
+    EXPECT_FLOAT_EQ(audible ? otherTarget : source + otherTarget, host.pcm[resume]);
+    EXPECT_FLOAT_EQ(audible ? body : 0.f, host.right[resume]);
+
+    // Withdraw the old switch, then retry at the very same position with
+    // a delayed read. A free ring with no payload yet must still be awaited.
+    ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 0.f));
+    for (unsigned i = 0; i < 96 && (!engine->streams.FreeSlotCount() ||
+            host.pcm.back() != source + otherSource); ++i)
+        ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
+    ASSERT_EQ(1u, engine->streams.FreeSlotCount());
+    ASSERT_FLOAT_EQ(source + otherSource, host.pcm.back());
+    test.content.hold.store(false);
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    test.content.holdSeek.store(true);
+    ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1.f));
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_SEEK, status, rate));
+    ASSERT_EQ(VN_MUSIC_ACTION_SEEKING, status.state);
+    for (unsigned i = 0; i < 96 && !test.content.enteredSeek.load(); ++i)
+        ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
+    ASSERT_TRUE(test.content.enteredSeek.load());
+    ASSERT_EQ(VN_IN_USE, Control(host, VN_MUSIC_ACTION_RESUME, status));
+    test.content.holdSeek.store(false);
+    for (unsigned i = 0; i < 96; ++i) {
+        ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
+        ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+        if (status.state != VN_MUSIC_ACTION_SEEKING) break;
+    }
+    ASSERT_EQ(VN_MUSIC_ACTION_PAUSED, status.state);
+    ASSERT_EQ(VN_OK, status.result);
+    EXPECT_EQ(rate, status.positionFrame);
+    EXPECT_GT(status.transportGeneration, generation);
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+    const auto second = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.Render(24, true));
+    ASSERT_LT(second, host.pcm.size());
+    EXPECT_FLOAT_EQ(otherSeek, host.pcm[second]);
+    EXPECT_FLOAT_EQ(seekMarker, host.right[second]);
+    host.Stop();
+}
+
+TEST(MusicStreamHost, PausedSeekCannotWaitForItsOwnPlayingStreamSlot) {
+    CheckFrozenSeekCapacity(true);
+}
+
+TEST(MusicStreamHost, PausedSeekCannotWaitForItsOwnUnheardTargetSlot) {
+    CheckFrozenSeekCapacity(false);
+}
+
+TEST(MusicStreamHost, FailedSecondSeekRootReleasesTheFirstPrivateRing) {
+    Host host;
+    auto& f = host.pack;
+    f.MakeTwoSounds(Fixture::Stereo(frames, source, 0), Fixture::Stereo(frames, 0, body));
+    f.additionalMedia.front().stream = true;
+    f.music.containers.front().rules = {0, 1};
+    f.music.rules.push_back({.stableRuleOrdinal = 1, .exitAt = m::ExitAt::Immediate});
+    SecondRoot(f);
+    f.additionalMedia.back().stream = true;
+    f.externalMediaId = f.additionalMedia.back().id;
+    ASSERT_TRUE(f.Build());
+    PackBytes init{f.init}, content{f.content}, external{f.externalBytes};
+    ASSERT_NO_FATAL_FAILURE(external.Locate(f.additionalMedia.back().planar));
+    auto config = HostConfig();
+    config.maxStreams = 1;
+    config.prebufferMs = 1;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = harken::detail::ActiveEngine();
+    ASSERT_NE(nullptr, engine);
+    const VnMediaSourceResolverV1 resolver{sizeof(VnMediaSourceResolverV1), 0, &external,
+        +[](void* context, VnObjectId id, const char*, VnByteSourceDescV1* out) -> VnResult {
+            if (id != ObjectId(12003)) return VN_CONTENT_NOT_LOADED;
+            if (out) *out = static_cast<PackBytes*>(context)->Source();
+            return VN_OK;
+        }, +[](void*) {}};
+    ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    ASSERT_FLOAT_EQ(source + otherSource, host.pcm.back());
+    ASSERT_EQ(1u, engine->streams.FreeSlotCount());
+    VnMusicActionStatusV1 status;
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+    const auto generation = status.transportGeneration;
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    external.holdHeader.store(true);
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1.f));
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_SEEK, status, rate));
+    ASSERT_EQ(VN_MUSIC_ACTION_SEEKING, status.state);
+    for (unsigned i = 0; i < 96 && !external.enteredHeader.load(); ++i)
+        ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
+    ASSERT_TRUE(external.enteredHeader.load());
+    // Root one has privately acquired the sole ring. The second root's
+    // capacity deficit becomes known only after its external header arrives.
+    ASSERT_EQ(0u, engine->streams.FreeSlotCount());
+    ASSERT_EQ(VN_IN_USE, Control(host, VN_MUSIC_ACTION_RESUME, status));
+    external.holdHeader.store(false);
+    for (unsigned i = 0; i < 96; ++i) {
+        ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
+        ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+        if (status.state != VN_MUSIC_ACTION_SEEKING && engine->streams.FreeSlotCount()) break;
+    }
+    EXPECT_EQ(VN_NO_STREAM, status.result);
+    EXPECT_EQ(1u, engine->streams.FreeSlotCount());
+    EXPECT_EQ(2u, status.rootCount);
+    EXPECT_EQ(VN_MUSIC_ACTION_PAUSED, status.state);
+    EXPECT_EQ(generation, status.transportGeneration);
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 0.f));
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+    const auto resume = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    ASSERT_LT(resume, host.pcm.size());
+    EXPECT_FLOAT_EQ(source + otherSource, host.pcm[resume]);
+    EXPECT_FLOAT_EQ(0.f, host.right[resume]);
+    host.Stop();
+}
+
 } // namespace
