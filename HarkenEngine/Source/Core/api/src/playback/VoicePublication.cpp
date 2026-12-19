@@ -800,6 +800,7 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
             const auto status = musicInstall->InitialBuffer(request, install.sourcePhase,
                 streamFacts.frameCount, engine.config);
             if (status != VN_OK) {
+                (void)engine.ledger.CancelPreparedPlayableOwned(ledgerSlot);
                 result.status = status;
                 return result;
             }
@@ -2099,6 +2100,13 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
                 streamFacts = reservation->Facts();
                 source.facts.streamPreparation = reservation->Lease();
             } else {
+                // Even an embedded or already opened stream needs a private
+                // decoded prefix before a musical clock can start. Only the
+                // selected leaves reach this point during initial admission.
+                if (auto* probe = harken::detail::ImmediateMediaProbe::For(engine); probe && scope) {
+                    probe->cold = true;
+                    return harken::PlayableStartStatus::Backpressure;
+                }
                 resolved = harken::detail::ResolveScheduledStream(
                     engine, *leaseOrNull, range, &streamFacts, &source.facts.streamPreparation);
             }
