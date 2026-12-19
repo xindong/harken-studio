@@ -112,6 +112,46 @@ void ExpectPublicationRecord(const harken::ActionDeferredRecord& expected,
     EXPECT_EQ(expected.rootScheduleEpoch, actual.rootScheduleEpoch);
 }
 
+TEST(ActionDeferredRecordTable, AnUntriedGroupPreservesOrderOnBothOfItsTargets) {
+    using namespace harken;
+    ActionDeferredRecordTable table;
+    DeferredIntentPool pool(4, 4);
+    PlayableInstanceTable instances(1);
+    const auto x = harkentest::ObjectId(42);
+    const auto y = harkentest::ObjectId(43);
+    const auto z = harkentest::ObjectId(44);
+    const std::array targets{x, x, y, z};
+    for (std::uint32_t i = 0; i < targets.size(); ++i) {
+        auto record = MakeRecord();
+        record.firing += i;
+        record.step.target.kind = ActionTargetKindV1::Sound;
+        record.step.target.stableId = targets[i];
+        auto prepared = table.Prepare(record);
+        auto intent = MakeIntent(record, prepared.token);
+        intent.soundTiming = DeferredSoundTiming::Fixed;
+        intent.independentSound = targets[i];
+        intent.commitSequence = i + 1;
+        if (i == 1) {
+            intent.soundSet = std::make_shared<const std::vector<VnObjectId>>(std::vector<VnObjectId>{x, y});
+        }
+        auto added = pool.AddPrepared(intent);
+        ASSERT_TRUE(table.CommitPreparedPair(&prepared.token, &pool, added.token));
+    }
+    DeferredIntentClaim first{}, peer{};
+    ASSERT_EQ(1u, pool.ClaimDue(256, instances, &first, 1));
+    ASSERT_EQ(1u, first.intent.commitSequence);
+    ActionDeferredRecordToken token{};
+    ActionDeferredRecord captured{};
+    ASSERT_TRUE(table.Claim(first, &token, &captured));
+    ASSERT_TRUE(table.RetryFixedPlayPair(&pool, first.token, token, 2, false, true));
+    ASSERT_EQ(1u, pool.ClaimDue(256, instances, &peer, 1, nullptr, nullptr, 1));
+    EXPECT_EQ(4u, peer.intent.commitSequence);
+    ASSERT_EQ(DeferredIntentRefusal::None, pool.Retry(peer.token));
+    ASSERT_EQ(FixedPlayClaimStatus::Claimed, table.ClaimFixedPlayPair(
+        &pool, FixedPlayClaimMode::BeforeDeadline, 1, 16, 256, 64, &peer));
+    EXPECT_EQ(4u, peer.intent.commitSequence);
+}
+
 TEST(ActionDeferredRecordTable, HeldPairExcludesOtherPublishAbandonAndResetUntilConsume) {
     harken::ActionDeferredRecordTable table;
     harken::ActionDeferredRecordTable other;
