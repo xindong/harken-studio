@@ -103,6 +103,9 @@ VnResult ReadGrid(const ReadContext& read, const ResolvedNode& node, std::vector
         auto& value = values[axes.size()];
         if (const auto rc = read.variable(read.context, axis.variable, value); rc != VN_OK) return rc;
         if (!std::isfinite(value)) return VN_INVALID_ARG;
+        if (read.choiceInputs && std::none_of(read.choiceInputs->begin(), read.choiceInputs->end(),
+                [&](const auto& item) { return item.variable == axis.variable; }))
+            read.choiceInputs->push_back({axis.variable, value});
         axes.push_back({axis.stableAxisOrdinal, axis.columnOrder, axis.variable});
     }
     ContainerProgramViewV3 adapter{};

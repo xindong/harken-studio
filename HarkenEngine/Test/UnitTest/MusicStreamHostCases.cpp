@@ -1333,4 +1333,57 @@ TEST(MusicStreamHost, LateInnerReselectionKeepsTheOuterRuleAndMissesOnlyOneMeasu
     CheckFadeReselection(FadeRead::Late);
     CheckFadeReselection(FadeRead::Header);
 }
+
+TEST(MusicStreamHost, TerminalReplacementFailureUnlocksTheSourceAtTheLatestValue) {
+    for (bool header : {true, false}) {
+        SCOPED_TRACE(header);
+        Host host;
+        auto& f = host.pack;
+        ScoreBuilder score(f);
+        score.Range(2);
+        const auto day = score.Part(.125f, 0, 3);
+        const auto night = score.Part(0, .25f, 3);
+        const auto cave = score.Part(.375f, 0, 3);
+        const auto cold = score.Part(0, .375f, 3);
+        const m::Rule rule{.exitAt = m::ExitAt::NextBeat};
+        const auto forest = score.Group({day, night}, score.inner, {rule});
+        const auto owner = score.Group({forest, cave, cold}, f.variableId, {rule});
+        f.rootId = owner.stableId;
+        f.additionalMedia[2].stream = true;
+        if (header) f.externalMediaId = f.additionalMedia[2].id;
+        ASSERT_TRUE(f.Build());
+        PackBytes init{f.init}, content{f.content}, external{f.externalBytes};
+        auto& delayed = header ? external : content;
+        ASSERT_NO_FATAL_FAILURE(delayed.Locate(f.additionalMedia[2].planar));
+        auto config = HostConfig();
+        config.prebufferMs = 1;
+        config.maxStreams = 1;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        if (header) ASSERT_NO_FATAL_FAILURE(BindExternalMedia(external));
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+        ASSERT_NO_FATAL_FAILURE(host.Render(24));
+        const auto onset = host.Onset();
+        ASSERT_LT(onset, host.pcm.size());
+        ASSERT_NO_FATAL_FAILURE(WriteAt(host, onset + frame(.125), f.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(WriteAt(host, onset + frame(.25), score.inner, 1));
+        (header ? delayed.failHeader : delayed.failPayload).store(true);
+        ASSERT_NO_FATAL_FAILURE(WriteAt(host, onset + frame(.35), f.variableId, 2));
+        ASSERT_NO_FATAL_FAILURE(host.Render(65, true));
+        ASSERT_TRUE(delayed.rejected.load());
+        Sample(host, onset + frame(.5) - 1, .125f, 0);
+        Sample(host, onset + frame(.5), 0, .25f);
+        // The failed read is one-shot. A change inside the survivor must
+        // not retry the rejected parent, but an explicit new choice may.
+        ASSERT_EQ(VN_OK, Vn_SetValue(score.inner, 0));
+        ASSERT_NO_FATAL_FAILURE(host.Render(85, true));
+        Sample(host, onset + frame(1), .125f, 0);
+        ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 0));
+        ASSERT_NO_FATAL_FAILURE(host.Render(5, true));
+        ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 2));
+        ASSERT_NO_FATAL_FAILURE(host.Render(90, true));
+        Sample(host, onset + frame(1.5), 0, .375f);
+        ASSERT_NO_FATAL_FAILURE(host.Stop());
+    }
+}
 } // namespace

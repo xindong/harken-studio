@@ -654,6 +654,55 @@ mu::MusicMediaRequest MediaRequest(harken::Engine& engine, const Tree& tree, con
     return request;
 }
 
+bool UnderInstance(const mu::TreePlan& plan, mu::InstanceId node, mu::InstanceId ancestor) noexcept {
+    while (node) {
+        if (node == ancestor) return true;
+        const auto it = std::lower_bound(plan.instances.begin(), plan.instances.end(), node,
+            [](const auto& item, auto id) { return item.id < id; });
+        if (it == plan.instances.end() || it->id != node) break;
+        node = it->parent;
+    }
+    return false;
+}
+
+// A terminal refusal ends one attempted choice. Keep the source running
+// and read its released path at the decision cut, not at the failed request.
+void RefuseChoice(harken::Engine& engine, Tree& tree, const mu::Change& change, U64 now) {
+    const auto owner = change.attempt.op.owner;
+    const auto same = [&](const auto& refusal) { return refusal.owner == owner; };
+    if (std::any_of(tree.refusals.begin(), tree.refusals.end(), same)) return;
+    tree.refusals.push_back({owner, change.inputs});
+    if (!change.source || std::none_of(change.locked.begin(), change.locked.end(),
+            [&](const auto id) { return UnderInstance(tree.plan, id, change.source); })) return;
+    // The control side runs ahead of the mixer. Reading the rendered
+    // frame can resurrect an older choice which is already withdrawn.
+    const auto mix = std::max(tree.transport.ToMixFrame(now), QueueEarliestContinuationFrame(engine));
+    const auto due = tree.transport.ToLogicalFrame(mix);
+    if (!tree.refresh || tree.refresh->due > mix)
+        tree.refresh = harken::EngineMusicWrite{{}, 0, mix, mix, engine.logicCommits.Current(), UINT32_MAX, due, due};
+}
+
+// The source may contain listeners which share none of the refused
+// target's variables. Their writes must not restart a failed decoder.
+VnResult FilterRefusals(Tree& tree, const MusicInputs& inputs, std::vector<mu::InstanceId>& refused) {
+    for (auto it = tree.refusals.begin(); it != tree.refusals.end();) {
+        bool keep = std::any_of(tree.plan.instances.begin(), tree.plan.instances.end(),
+            [&](const auto& instance) { return instance.id == it->owner; });
+        for (const auto& axis : it->inputs) {
+            if (!keep) break;
+            float value;
+            const auto result = inputs.Read(axis.variable, value);
+            if (result != VN_OK) return result;
+            keep = value == axis.value;
+        }
+        if (keep) {
+            refused.push_back(it->owner);
+            ++it;
+        } else it = tree.refusals.erase(it);
+    }
+    return VN_OK;
+}
+
 // Retiring an unstarted live target leaves the current score in force.
 // For a fixed entry, let the already published prefix reach the seam first.
 VnResult RejectMedia(harken::Engine& engine, Tree& tree, Proposal& proposed,
@@ -663,6 +712,14 @@ VnResult RejectMedia(harken::Engine& engine, Tree& tree, Proposal& proposed,
     std::erase_if(tree.waiting, [&](const auto& c) { return c.attempt.op == need.attempt.op; });
     if (!deadline.liveTarget)
         tree.failureAt = std::min(tree.failureAt, deadline.decisionBy);
+    else {
+        for (const auto& change : proposed.plan.changes) {
+            if (change.stage == mu::ChangeStage::Prepared && change.attempt.op.owner == deadline.owner) {
+                RefuseChoice(engine, tree, change, now);
+                break;
+            }
+        }
+    }
     proposed.rejectedOwner = deadline.owner;
     proposed.rejected = true;
     return VN_OK;
@@ -1159,7 +1216,8 @@ void ConsumeWrite(Tree& tree, const harken::EngineMusicWrite& write) noexcept {
 }
 
 void RejectLookup(harken::Engine& engine, Tree& tree, const mu::Change& change,
-                  VnObjectId sound, U64 now, VnResult result) noexcept {
+                  VnObjectId sound, U64 now, VnResult result) {
+    RefuseChoice(engine, tree, change, now);
     mu::Need need{};
     need.leaf.sound = sound;
     const auto key = change.attempt.op;
@@ -1179,7 +1237,7 @@ void ReleaseObsoleteLookups(Tree& tree) noexcept {
     });
 }
 
-bool LookupReady(harken::Engine& engine, Tree& tree, U64 now, U64 earliest) noexcept {
+bool LookupReady(harken::Engine& engine, Tree& tree, U64 now, U64 earliest) {
     bool ready = false;
     std::erase_if(tree.locating, [&](const auto& job) {
         const auto change = std::find_if(tree.waiting.begin(), tree.waiting.end(),
@@ -1283,6 +1341,7 @@ VnResult FollowMusicRevision(harken::Engine& engine, Tree& tree, U64 now, U64 ea
                 [&](const auto& leaf) { return SameMedia(entry.need, leaf.need); });
         });
     }
+    tree.refusals.clear();
     tree.proposal = std::move(proposal);
     tree.observedGeneration = generation;
     return VN_OK;
@@ -1296,17 +1355,7 @@ bool LiveListener(const mu::Instance& instance) noexcept {
 }
 
 bool Related(const mu::TreePlan& plan, mu::InstanceId a, mu::InstanceId b) noexcept {
-    auto under = [&](mu::InstanceId node, mu::InstanceId ancestor) {
-        while (node) {
-            if (node == ancestor) return true;
-            auto it = std::lower_bound(plan.instances.begin(), plan.instances.end(), node,
-                [](const auto& item, auto id) { return item.id < id; });
-            if (it == plan.instances.end() || it->id != node) break;
-            node = it->parent;
-        }
-        return false;
-    };
-    return under(a, b) || under(b, a);
+    return UnderInstance(plan, a, b) || UnderInstance(plan, b, a);
 }
 
 // A later variable cut may affect a different listener. Reuse physical
@@ -1417,6 +1466,9 @@ VnResult PlanNext(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
         auto reader = inputs.Reader();
         reader.unavailableTarget = &unavailable;
         Listeners independent;
+        Listeners refused;
+        if (const auto rc = FilterRefusals(tree, inputs, refused); rc != VN_OK) return rc;
+        motive.refused = refused;
         std::vector<harken::EngineMusicLookup> locating;
         for (;;) {
             inputs.blocked = nullptr;
@@ -1445,7 +1497,12 @@ VnResult PlanNext(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
                 for (const auto& i : tree.plan.instances)
                     if (LiveListener(i)) independent.push_back(i.id);
             }
-            const auto removed = std::erase_if(independent, [&](auto id) { return Related(tree.plan, id, key.owner); });
+            const auto removed = std::erase_if(independent, [&](auto id) {
+                // Only the listeners on the selected path wait for the outer
+                // clock. Unrelated stems inside the source can still change.
+                return UnderInstance(tree.plan, key.owner, id) ||
+                    (mayWait && Includes(unavailable.locked, id));
+            });
             if (independent.empty() || !removed) {
                 tree.locating = std::move(locating);
                 ReleaseObsoleteLookups(tree);
@@ -1550,7 +1607,9 @@ VnResult ContinueSource(harken::Engine& engine, harken::EnginePlayableServiceRow
     // At the last writable boundary, restore the source just as for PCM.
     for (;;) {
         const auto expired = std::find_if(tree.plan.changes.begin(), tree.plan.changes.end(), [&](const auto& c) {
-            return c.stage == mu::ChangeStage::Prepared && c.targetReleased && c.lock <= earliest;
+            return c.stage == mu::ChangeStage::Prepared && c.targetReleased &&
+                (c.lock <= earliest || std::any_of(tree.refusals.begin(), tree.refusals.end(),
+                    [&](const auto& refusal) { return refusal.owner == c.attempt.op.owner; }));
         });
         if (expired == tree.plan.changes.end()) break;
         const auto adopted = ApplyWithdrawal(engine, row, tree, expired->attempt, now, earliest,

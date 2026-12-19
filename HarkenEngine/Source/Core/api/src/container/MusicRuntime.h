@@ -71,6 +71,11 @@ struct EngineMusicPrebuffer {
     bool preflight = false;
 };
 
+struct EngineMusicRefusal {
+    music::InstanceId owner = 0;
+    std::vector<music::ChoiceInput> inputs;
+};
+
 struct EngineMusicProposal {
     music::TreePlan plan;
     std::vector<EngineMusicPrebuffer> media;
@@ -154,6 +159,7 @@ struct EngineMusicTree : EngineMusicSource {
     std::vector<EngineMusicPrebuffer> buffered;
     std::vector<EngineMusicLookup> locating;
     std::vector<music::Change> waiting;
+    std::vector<EngineMusicRefusal> refusals;
     std::vector<std::pair<VnVariableId, float>> retryValues;
     std::vector<VnVariableId> inputs;
     std::optional<EngineMusicWrite> refresh;

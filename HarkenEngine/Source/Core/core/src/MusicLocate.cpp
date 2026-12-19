@@ -167,6 +167,7 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
     ReadContext read;
     if (const auto rc = SelectTargetReader(latest, d.edge.ownerClosureToken, d.ref, read, d.retained);
         rc != VN_OK) return rc;
+    read.choiceInputs = latest.choiceInputs;
     d.resourceClosureToken = read.resourceClosureToken;
     d.retained |= d.resourceClosureToken != latest.resourceClosureToken;
     d.start = d.exit = d.tail = d.entry;

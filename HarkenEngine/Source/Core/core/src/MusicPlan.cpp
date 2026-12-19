@@ -368,7 +368,9 @@ struct TargetWindow {
         if (!Subtract({Limit(change.sync)}, section.entry, offset)) return VN_INVALID_ARG;
         I64 at = stem || change.requestedEnter == EnterAt::SamePosition ? offset.frame : 0;
         auto build = [&](Layout& layout, Service service, I64 entry, I64 first) {
-            const auto rc = TargetLayout(grid.read, grid.history, grid.plan, grid.continuation, grid.owner,
+            auto targetRead = grid.read;
+            targetRead.choiceInputs = &change.inputs;
+            const auto rc = TargetLayout(targetRead, grid.history, grid.plan, grid.continuation, grid.owner,
                                          change.to, row, service, entry, layout, first);
             if (rc != VN_OK) {
                 if (grid.read.unavailableTarget) *grid.read.unavailableTarget = change;
@@ -860,6 +862,15 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     if (earliest > INT64_MAX || earliest >= owner.window.last) return VN_OK;
     const bool stem = owner.role == Role::Stem;
     Change change;
+    // Keep just the selection axes of this owner and its projected target.
+    // A failure must not reopen on an unrelated change in the surviving source.
+    const auto axes = Config(owner.node)->axes;
+    for (const auto& axis : owner.node.program->axes.subspan(axes.first, axes.count)) {
+        float value = 0;
+        if (!read.variable) return VN_INVALID_ARG;
+        if (const auto rc = read.variable(read.context, axis.variable, value); rc != VN_OK) return rc;
+        change.inputs.push_back({axis.variable, value});
+    }
     change.received = motive.received;
     change.due = motive.due;
     change.decided = motive.service.now;
@@ -1393,6 +1404,7 @@ VnResult Reconcile(const ReadContext& read, const TreePlan& plan, const Motive& 
     for (const auto id : listeners) {
         if (!motive.listeners.empty() &&
             std::find(motive.listeners.begin(), motive.listeners.end(), id) == motive.listeners.end()) continue;
+        if (std::find(motive.refused.begin(), motive.refused.end(), id) != motive.refused.end()) continue;
         const auto rc = Respond(read, history, next, *c, id, motive);
         if (rc != VN_OK) return rc;
     }

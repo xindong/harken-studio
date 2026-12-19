@@ -58,6 +58,10 @@ struct Need {
     InstanceId rejoinOwner = 0;
 };
 
+struct ChoiceInput {
+    VnVariableId variable{};
+    float value = 0;
+};
 struct Change;
 // The caller owns all immutable programs until every plan referencing
 // their original closures retires. Callback contexts are borrowed per call.
@@ -82,6 +86,8 @@ struct ReadContext {
     // Filled only when a Live target could not finish its private layout.
     // No instance, draw or audio command is committed on that path.
     Change* unavailableTarget = nullptr;
+    // Borrowed only while projecting an incoming Live subtree.
+    std::vector<ChoiceInput>* choiceInputs = nullptr;
 };
 struct Identity {
     Id project{};
@@ -128,6 +134,8 @@ struct Motive {
     // Private operations have no published target yet. A new variable cut
     // can still select one of them without replacing the original motive.
     RowsView<Change> waiting{};
+    // A terminal refusal is retried only after its own selection changes.
+    RowsView<InstanceId> refused{};
 };
 
 struct SelectionKey {
@@ -232,6 +240,7 @@ struct Change {
     std::vector<InstanceId> locked;
     DecisionFrames physical{};
     bool targetReleased = false;
+    std::vector<ChoiceInput> inputs;
 };
 enum class EventKind : U32 { HardStop, Withdraw, Restore, Fade, Start, Sync, End };
 struct Event {
