@@ -155,6 +155,33 @@ TEST(MusicMedia, OptionalLookaheadShrinksAtTheTrueSourceRateWithoutTruncatingThe
     EXPECT_EQ(301u, request.requiredThroughExclusive);
 }
 
+TEST(MusicMedia, FirstBlockCoverageAccountsForSpeedPhaseCapacityAndShortClips) {
+    auto config = Config(4096);
+    config.blockFrames = 512;
+    config.prebufferMs = 1;
+    MusicAudioBinding binding{1, MusicVoiceRole::Target, 250, 2300};
+    MusicInstallScope fast(nullptr, nullptr, &binding, 16.0);
+    StreamManager::ReplacementRequest request{};
+    request.loopCount = 1;
+    request.loopEndFrame = 96000;
+    request.prebufferTargetFrames = 48;
+    EXPECT_EQ(VN_NO_STREAM, fast.InitialBuffer(request, {}, 96000, config));
+    EXPECT_EQ(48u, request.prebufferTargetFrames);
+    config.streamRingFrames = 8192;
+    ASSERT_EQ(VN_OK, fast.InitialBuffer(request, {}, 96000, config));
+    EXPECT_EQ(8192u, request.prebufferTargetFrames);
+
+    MusicInstallScope fractional(nullptr, nullptr, &binding, 1.5);
+    ExactSourcePhase phase{};
+    phase.high = UINT64_C(1) << 63;
+    ASSERT_EQ(VN_OK, fractional.InitialBuffer(request, phase, 96000, config));
+    EXPECT_EQ(769u, request.prebufferTargetFrames);
+    binding.endFrame = binding.beginFrame + 1;
+    request.targetFrame = 95999;
+    ASSERT_EQ(VN_OK, fractional.InitialBuffer(request, phase, 96000, config));
+    EXPECT_EQ(1u, request.prebufferTargetFrames);
+}
+
 TEST(MusicMedia, ExternalLocatorInheritsThePlannersOpenedGenerationWithoutReopeningIt) {
     const auto file = std::make_shared<Bytes>();
     const auto pcm = Pcm(file);
@@ -213,6 +240,28 @@ TEST(MusicMedia, ExternalLocatorInheritsThePlannersOpenedGenerationWithoutReopen
     ++stale.sourceGeneration;
     EXPECT_EQ(VN_STALE_HANDLE, wrongGeneration.Prepare(streams, stale, locator, proof));
     EXPECT_EQ(1u, opens.load());
+    // Even bit-identical files with the same sound ID cannot cross a resolver
+    // replacement using a generation belonging to the old closure.
+    auto replacement = ExternalMediaRoot::FromResolver(
+        [&](VnObjectId, const char*, std::shared_ptr<const StreamByteSource>* out) -> VnResult {
+            if (out) {
+                ++opens;
+                *out = file;
+            }
+            return VN_OK;
+        });
+    std::shared_ptr<const PackMediaRange> changed;
+    ASSERT_EQ(VN_OK, replacement->Locate(request.sound, "", changed));
+    ASSERT_NE(locator, changed);
+    EXPECT_FALSE(selected.MatchesRange(changed));
+    auto cross = request;
+    ++cross.resourceClosureToken;
+    MusicMediaReservation wrongClosure;
+    ASSERT_EQ(VN_BACKPRESSURE, wrongClosure.Prepare(streams, cross, changed, proof));
+    ASSERT_EQ(VN_STALE_HANDLE, Await(wrongClosure, proof));
+    EXPECT_EQ(2u, opens.load());
+    EXPECT_EQ(0u, file->ownerReads.load());
+    EXPECT_TRUE(selected.MatchesRange(locator));
     selected.Cancel();
     EXPECT_FALSE(selected.MatchesRange(locator));
     EXPECT_TRUE(Reclaimed(streams));
@@ -326,6 +375,9 @@ TEST(MusicMedia, RebaseKeepsTheExactDecodedLoanAndInvalidatesOnlyTheOldAttempt) 
     reject([](auto& r) { ++r.requiredThroughExclusive; });
     reject([](auto& r) { r.requiredThroughExclusive = r.firstFrame; });
     reject([](auto& r) { r.firstFrame = 0; r.requiredThroughExclusive = 8; });
+    // An unrelated start reserved the last nominal slot while we waited.
+    // This handoff already owns its private ring and needs no second slot.
+    ++next.pendingSlotReservations;
     ASSERT_EQ(VN_OK, loan.Rebase(next, proof));
     EXPECT_EQ(next.key, proof.key);
     EXPECT_EQ(next.leaf, proof.leaf);

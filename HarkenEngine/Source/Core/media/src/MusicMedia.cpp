@@ -297,7 +297,7 @@ VnResult MusicMediaReservation::Rebase(const MusicMediaRequest& next, MusicMedia
         next.sourcePhase.high != prior.sourcePhase.high || next.sourcePerOutput != prior.sourcePerOutput ||
         next.loopStartFrame != prior.loopStartFrame || next.loopCount != prior.loopCount ||
         (next.loopEndFrame ? next.loopEndFrame : facts_.frameCount) != prior.loopEndFrame ||
-        next.lookaheadFrames != prior.lookaheadFrames || next.pendingSlotReservations != prior.pendingSlotReservations ||
+        next.lookaheadFrames != prior.lookaheadFrames ||
         next.firstFrame < prior.firstFrame || next.requiredThroughExclusive <= next.firstFrame ||
         next.requiredThroughExclusive - next.firstFrame > proof_.coveredThroughExclusive - proof_.firstFrame)
         return VN_STALE_HANDLE;
@@ -337,12 +337,36 @@ VnResult MusicMediaReservation::Take(const MusicMediaProof& proof,
 }
 
 MusicInstallScope::MusicInstallScope(MusicMediaReservation* reservation, const MusicMediaProof* proof,
-                                     MusicAudioBinding* binding) noexcept
-    : previous_(currentScope), reservation_(reservation), proof_(proof), binding_(binding) {
+                                     MusicAudioBinding* binding, double sourcePerOutput) noexcept
+    : previous_(currentScope), reservation_(reservation), proof_(proof), binding_(binding),
+      sourcePerOutput_(reservation ? reservation->Request().sourcePerOutput : sourcePerOutput) {
     currentScope = this;
 }
 MusicInstallScope::~MusicInstallScope() { currentScope = previous_; }
 MusicInstallScope* MusicInstallScope::Current() noexcept { return currentScope; }
+
+VnResult MusicInstallScope::InitialBuffer(StreamManager::ReplacementRequest& request, ExactSourcePhase phase,
+                                         Frame sourceFrames, const EngineConfig& config) const noexcept {
+    if (reservation_ || !binding_ || binding_->endFrame <= binding_->beginFrame) return VN_INVALID_ARG;
+    // The startup loan comes from the Action batch. Give it the same exact
+    // output coverage as a later handoff, before any voice can be promoted.
+    MusicMediaRequest initial{};
+    initial.sourceStartFrame = request.targetFrame;
+    initial.loopStartFrame = request.loopStartFrame;
+    initial.loopEndFrame = request.loopEndFrame;
+    initial.loopCount = request.loopCount;
+    initial.sourcePhase = phase;
+    initial.sourcePerOutput = sourcePerOutput_;
+    const Frame configured = (static_cast<Frame>(config.prebufferMs) * config.mixRate.SampleRate() + 999) / 1000;
+    initial.requiredThroughExclusive = std::min(binding_->endFrame - binding_->beginFrame,
+                                              std::max<Frame>(config.blockFrames, configured));
+    const auto status = BoundMusicMediaWindow(initial, sourceFrames, config.streamRingFrames, config.blockFrames);
+    if (status != VN_OK) return status;
+    Window window{.r = initial};
+    if (!window.Init(sourceFrames)) return VN_INVALID_ARG;
+    request.prebufferTargetFrames = static_cast<std::uint32_t>(window.frames);
+    return VN_OK;
+}
 
 VnResult MusicInstallScope::Take(StreamManager& streams, const StreamManager::ReplacementRequest& request,
                                   ExactSourcePhase phase, StreamManager::PreparedStream& out) noexcept {
