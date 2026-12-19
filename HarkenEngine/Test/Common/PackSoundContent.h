@@ -20,6 +20,8 @@ struct RuntimeMediaReferenceFixture {
     VnObjectId secondExternalMediaId{};
     bool spatialized = false;
     std::uint64_t delayNs = 0;
+    enum class Pair { None, ResidentFirst, ResidentLast, Streams };
+    Pair pair = Pair::None;
 };
 
 // Content pack whose action plays one Sound backed by its own stereo media.
@@ -95,6 +97,17 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
         programs[1].steps = &secondStep;
         programs[1].programSemanticFingerprint = ComputeActionProgramFingerprintV1(programs[1]);
     }
+    using Pair = RuntimeMediaReferenceFixture::Pair;
+    const auto pair = runtimeMedia ? runtimeMedia->pair : Pair::None;
+    std::array pairedSteps{step, secondStep};
+    if (pair != Pair::None) {
+        EXPECT_TRUE(twoSounds);
+        if (pair == Pair::ResidentFirst) std::swap(pairedSteps[0], pairedSteps[1]);
+        pairedSteps[1].authoredEventIndex = 1;
+        programs[0].steps = pairedSteps.data();
+        programs[0].expandedStepOccurrenceCount = programs[0].stepCount = 2;
+        programs[0].programSemanticFingerprint = ComputeActionProgramFingerprintV1(programs[0]);
+    }
     ContainerWorldInstallViewV1 world{};
     world.identity.projectId = project;
     world.identity.capabilityMask = kWorldCapabilityActionDefinitions | kWorldCapabilityPlayableProperties;
@@ -134,7 +147,15 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
                   runtimeMedia->external ? HK_PACK_MEDIA_LOCATION_EXTERNAL : HK_PACK_MEDIA_LOCATION_EMBEDDED);
         StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, loadMode),
                   runtimeMedia->streamed ? HK_PACK_MEDIA_LOAD_STREAM : HK_PACK_MEDIA_LOAD_RESIDENT);
-        if (twoSounds) {
+        if (pair == Pair::ResidentFirst || pair == Pair::ResidentLast) {
+            auto embedded = ref;
+            StoreObjectId(embedded.data(), runtimeMedia->secondSound);
+            StoreLE32(embedded.data() + offsetof(HkPackSoundMediaReference, location), HK_PACK_MEDIA_LOCATION_EMBEDDED);
+            StoreLE32(embedded.data() + offsetof(HkPackSoundMediaReference, loadMode), HK_PACK_MEDIA_LOAD_RESIDENT);
+            image.AddEntry(HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE, runtimeMedia->secondSound, std::move(embedded));
+            image.AddEmbeddedRuntimeMedia(runtimeMedia->secondSound, runtimeMedia->bytes,
+                LoadLE64(runtimeMedia->bytes.data() + offsetof(HkRuntimeMediaHeader, metadataHash)));
+        } else if (twoSounds) {
             if (runtimeMedia->secondExternalMediaId != VnObjectId{}) StoreObjectId(ref.data(), runtimeMedia->secondExternalMediaId);
             image.AddEntry(HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE, runtimeMedia->secondSound, ref);
             StoreObjectId(ref.data(), runtimeMedia->mediaId);

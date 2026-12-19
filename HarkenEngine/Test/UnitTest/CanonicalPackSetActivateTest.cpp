@@ -5548,6 +5548,108 @@ TEST(CanonicalPackSetActivate, HostDelayedStreamCancelsOpeningAndSurvivesFailedT
     }
 }
 
+TEST(CanonicalPackSetActivate, ColdSoundAndItsSiblingsKeepOneStartAndDeadline) {
+    using namespace packstream;
+    using Pair = RuntimeMediaReferenceFixture::Pair;
+    enum class Finish { Relative, Fixed, TooLate, Stop, ReadError };
+    for (const auto pair : {Pair::ResidentFirst, Pair::ResidentLast, Pair::Streams}) {
+        for (const auto finish : {Finish::Relative, Finish::Fixed, Finish::TooLate, Finish::Stop, Finish::ReadError}) {
+            SCOPED_TRACE(::testing::Message() << static_cast<int>(pair) << "/" << static_cast<int>(finish));
+            const bool fixed = finish == Finish::Fixed || finish == Finish::TooLate;
+            const bool complete = finish == Finish::Relative || finish == Finish::Fixed;
+            struct Source : LogicalMedia { std::atomic<bool> openedOnCaller{false}; } source;
+            const std::vector<float> samples(2 * kFrames, 0.25f);
+            const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+            const std::span bytes(reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float));
+            ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, bytes, source.bytes));
+            RuntimeMediaReferenceFixture ref{source.id, true, true, source.bytes,
+                harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1)};
+            ref.pair = pair;
+            ref.delayNs = fixed ? 50000000 : 0;
+            PathSet set("sibling-cold-open");
+            ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+                PathSet::ContentId(), 1, true, samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+            auto config = StreamConfig();
+            config.deviceMode = VN_DEVICE_HOST;
+            config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+            config.scheduleLeadBlocks = 4;
+            EngineSession session(config);
+            ASSERT_EQ(VN_OK, session.InitResult());
+            VnMediaSourceResolverV1 resolver{sizeof(resolver), 0, &source,
+                +[](void* context, VnObjectId id, const char* language, VnByteSourceDescV1* out) {
+                    auto& media = *static_cast<Source*>(context);
+                    if (out && std::this_thread::get_id() == media.owner) {
+                        media.openedOnCaller = true;
+                        media.blockOpen = false;
+                    }
+                    return LogicalMedia::Resolve(&media, id, language, out);
+                }, +[](void* context) { ++static_cast<Source*>(context)->rootReleases; }};
+            ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+            VnCanonicalPackSetActivationReportV1 report{};
+            ASSERT_EQ(VN_OK, Activate(set.members, report));
+            std::array<float, 512> output{};
+            for (int i = 0; i < 12; ++i) {
+                ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+                ASSERT_EQ(VN_OK, Vn_Update());
+            }
+            source.blockOpen = finish != Finish::Fixed && finish != Finish::ReadError;
+            source.failNextRead = finish == Finish::ReadError;
+            VnPostActionDesc post{};
+            post.structSize = sizeof(post);
+            post.actionId = action;
+            VnActionFiringHandle firing{};
+            ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+            EXPECT_FALSE(source.openedOnCaller.load());
+            const auto start = std::chrono::steady_clock::now();
+            std::vector<float> outputLeft;
+            const auto unblock = 16u + config.scheduleLeadBlocks;
+            for (unsigned block = 0; block < kBlocks + unblock + 16; ++block) {
+                if (block == 4 && finish == Finish::Stop) ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+                if (block == unblock) source.blockOpen = false;
+                ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+                ASSERT_EQ(VN_OK, Vn_Update());
+                for (unsigned frame = 0; frame < 256; ++frame) outputLeft.push_back(output[frame * 2]);
+                std::this_thread::sleep_until(start + std::chrono::milliseconds(5 * (block + 1)));
+            }
+            VnActionFiringInfo state{};
+            state.structSize = sizeof(state);
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &state));
+            EXPECT_EQ(complete ? VN_ACTION_OUTCOME_SUCCEEDED :
+                finish == Finish::Stop ? VN_ACTION_OUTCOME_CANCELLED : VN_ACTION_OUTCOME_FAILED, state.outcome);
+            if (finish == Finish::TooLate) EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, state.terminalReason);
+            EXPECT_EQ(2u, state.directStepTerminalCount);
+            EXPECT_EQ(0u, state.livePlayableCount);
+            for (unsigned i = 0; i < 2; ++i) {
+                VnActionStepResult step{};
+                step.structSize = sizeof(step);
+                ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, i, &step));
+                EXPECT_EQ(complete ? VN_ACTION_STEP_SUCCEEDED :
+                    finish == Finish::Stop ? VN_ACTION_STEP_CANCELLED : VN_ACTION_STEP_FAILED, step.state);
+                EXPECT_EQ(i, step.authoredEventIndex);
+                EXPECT_EQ((pair == Pair::ResidentFirst) == (i == 0) ? ref.secondSound : kSound, step.targetStableId);
+            }
+            const auto first = std::find_if(outputLeft.begin(), outputLeft.end(), [](float x) { return x != 0; });
+            if (complete) {
+                ASSERT_GE(outputLeft.end() - first, static_cast<std::ptrdiff_t>(kFrames));
+                if (fixed) EXPECT_EQ(first - outputLeft.begin(), config.scheduleLeadBlocks * 256 + 2400);
+                else EXPECT_GE(first - outputLeft.begin(), unblock * 256);
+                EXPECT_TRUE(std::all_of(first, first + kFrames, [](float x) { return x == 0.5f; }));
+                EXPECT_TRUE(std::all_of(first + kFrames, outputLeft.end(), [](float x) { return x == 0; }));
+            } else {
+                EXPECT_EQ(outputLeft.end(), first);
+            }
+            ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+            ASSERT_EQ(VN_OK, Vn_Term());
+            session.Release();
+            EXPECT_FALSE(source.openTimedOut.load());
+            EXPECT_FALSE(source.openedOnCaller.load());
+            EXPECT_EQ(1u, source.opens);
+            EXPECT_EQ(1u, source.releases.load());
+            EXPECT_EQ(1u, source.rootReleases.load());
+        }
+    }
+}
+
 TEST(CanonicalPackSetActivate, ResolverSwapPreservesOldPackAndReleasesFailedResidentOpen) {
     using namespace packstream;
     const auto pcm = PlanarSignal(0.25f);
