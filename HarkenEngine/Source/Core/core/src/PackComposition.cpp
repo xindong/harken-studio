@@ -37,7 +37,7 @@ static bool BuildProgramCapabilitySummariesWithBudget(
     if (worldCount != 0 && worlds == nullptr) return false;
     bool needsSummary = forceSummary;
     for (std::uint32_t w = 0; w < worldCount; ++w) {
-        if (!IsReadableCurrentWorldBodyVintage(worlds[w].sourceBodyVintage)) return false;
+        if (!IsReadablePackBodyVintage(worlds[w].sourceBodyVintage)) return false;
         needsSummary |= worlds[w].sourceBodyVintage == kCurrentWorldBodyVintageV19;
     }
     // A homogeneous legacy installation has no Entry19 dependency to cache.
@@ -1524,7 +1524,16 @@ VnResult ValidateOwnerExternalRefs(
     }
     if (const auto& bindings = published.owners[slot].voiceBindings) {
         for (const auto& binding : *bindings) {
-            if (!IdentityOwnedInSlot(published, slot, binding.objectId)) {
+            if (view.sourceBodyVintage == kCurrentWorldBodyVintageV21) {
+                const auto* host = FindIdentityProvider(published, binding.objectId,
+                    [slot](std::uint32_t candidate) { return candidate == slot; });
+                if (host == nullptr || host->identityClass != kInitCatalogIdentityClassPlayable)
+                    return VN_BAD_PACK;
+                const bool layer = view.playableProperties[host->localRow].contentPropertyKind ==
+                    playableproperties::ContentPropertyKindV1::Layer;
+                if (layer != (published.owners[slot].packStableId == published.initPackStableId))
+                    return VN_BAD_PACK;
+            } else if (!IdentityOwnedInSlot(published, slot, binding.objectId)) {
                 const auto* host = FindIdentityInClosure(
                     published, member, binding.objectId);
                 if (host == nullptr ||
@@ -2183,7 +2192,7 @@ VnResult ValidateCompositeScope(
     std::uint64_t transitionCount = 0;
     std::uint64_t actionCount = 0;
     std::uint64_t signalRelationCount = 0, signalReceiverCount = 0;
-    bool signalsVintage = false;
+    std::uint32_t signalsVintage = 0;
     bool entryVintage = false;
     detail::PackDecodeCharge vintageStaging(published.staging.Budget());
     std::map<VnObjectId, std::uint32_t> segmentVintages, actionVintages;
@@ -2193,7 +2202,8 @@ VnResult ValidateCompositeScope(
             continue;
         }
         entryVintage |= owner.view.sourceBodyVintage == kCurrentWorldBodyVintageV19;
-        signalsVintage |= owner.view.sourceBodyVintage == kCurrentWorldBodyVintageV20;
+        if (UsesWorldFingerprintV7(owner.view.sourceBodyVintage))
+            signalsVintage = owner.view.sourceBodyVintage;
         if (first == nullptr) {
             first = &owner;
         } else if (first->view.identity.projectId != owner.view.identity.projectId ||
@@ -2244,7 +2254,7 @@ VnResult ValidateCompositeScope(
     detail::DecodeReserve(scratch.actions, static_cast<std::size_t>(actionCount), scratch.staging);
     detail::DecodeReserve(scratch.signalRelations, static_cast<std::size_t>(signalRelationCount), scratch.signalStaging);
     detail::DecodeReserve(scratch.signalReceivers, static_cast<std::size_t>(signalReceiverCount), scratch.signalStaging);
-    if (signalsVintage) scratch.view.sourceBodyVintage = kCurrentWorldBodyVintageV20;
+    if (signalsVintage) scratch.view.sourceBodyVintage = signalsVintage;
     else if (entryVintage) scratch.view.sourceBodyVintage = kCurrentWorldBodyVintageV19;
     scratch.view.identity.format = first->view.identity.format;
     scratch.view.identity.projectId = first->view.identity.projectId;
@@ -3196,7 +3206,7 @@ VnResult PackComposition::PrepareCandidate(const PackCanonicalImage& image,
         if (attachment.scopeKind != VN_TARGET_SCOPE_VOICE) {
             continue;
         }
-        if (image.packKind == HK_PACK_KIND_INIT) {
+        if (!image.AllowsVoiceBinding(attachment.scopeKind)) {
             return VN_BAD_PACK;
         }
         const auto definition = std::find_if(image.bindingDefinitions.begin(),
@@ -3246,7 +3256,7 @@ VnResult PackComposition::PrepareCandidate(const PackCanonicalImage& image,
             definition.desc.targetScopeKind != VN_TARGET_SCOPE_VOICE_EFFECT_PARAM) {
             continue;
         }
-        if (image.packKind == HK_PACK_KIND_INIT) {
+        if (!image.AllowsVoiceBinding(definition.desc.targetScopeKind)) {
             return VN_BAD_PACK;
         }
         if (definition.desc.targetScopeKind != VN_TARGET_SCOPE_VOICE) {
@@ -3326,7 +3336,7 @@ VnResult PackComposition::BuildIndex(PublishedView& view,
         }
         // Native candidates and decoded partitions have the same obligation.
         // Validate new tables before closure lookups rely on their ordering.
-        if (owner.view.sourceBodyVintage == kCurrentWorldBodyVintageV20 ||
+        if (UsesWorldFingerprintV7(owner.view.sourceBodyVintage) ||
             owner.view.sourceBodyVintage == kCurrentWorldBodyVintageV19) {
             const auto status = detail::ValidateCurrentWorldPartitionLocalWithBudget(
                 owner.view, view.staging.Budget());
@@ -3547,7 +3557,7 @@ VnResult PackComposition::PrepareCommit(
                     candidate.partitionBody.data(),
                     candidate.partitionBody.size(),
                     candidate.partitionBodyVintage,
-                    CurrentWorldDecodeMode::StrictArtifact, budget);
+                    CurrentWorldDecodeMode::StrictPackPartition, budget);
             if (decoded != CurrentWorldBodyDecodeResult::Ok) {
                 return decoded == CurrentWorldBodyDecodeResult::Capacity
                            ? VN_PACK_RESIDENT_CAPACITY
@@ -3608,15 +3618,32 @@ VnResult PackComposition::PrepareCommit(
         initOwner->setMember;
     if (!clearInit && published_ != nullptr && published_->initHandle != 0 &&
         published_->setActivated != next->setActivated) return VN_AUTHORITY_CONFLICT;
-    if (next->setActivated) {
+    if (initOwner != next->owners.end() && !clearInit) {
+        // Check the decoded owner, including KEEP and V1 single-member replacements.
+        const bool sharedLayers = initOwner->view.sourceBodyVintage == kCurrentWorldBodyVintageV21;
         for (const auto& owner : next->owners) {
-            if (!owner.setMember) return VN_AUTHORITY_CONFLICT;
-            if (owner.handle != next->initHandle &&
-                !std::any_of(owner.dependencyEdges.begin(), owner.dependencyEdges.end(),
-                    [&](const auto& edge) {
-                        return edge.edgeKind == HK_PACK_DEPENDENCY_EDGE_KIND_INIT && edge.required01 == 1 &&
-                            edge.prerequisitePackStableId == next->initPackStableId;
-                    })) return VN_BAD_PACK;
+            if (next->setActivated && !owner.setMember) return VN_AUTHORITY_CONFLICT;
+            if (owner.handle == next->initHandle) continue;
+            const bool v21 = owner.view.sourceBodyVintage == kCurrentWorldBodyVintageV21;
+            if (!next->setActivated && !sharedLayers && !v21) continue;
+            const auto edge = std::find_if(owner.dependencyEdges.begin(), owner.dependencyEdges.end(),
+                [&](const auto& row) {
+                    return row.edgeKind == HK_PACK_DEPENDENCY_EDGE_KIND_INIT && row.required01 == 1 &&
+                           row.prerequisitePackStableId == next->initPackStableId;
+                });
+            if (edge == owner.dependencyEdges.end()) {
+                if (next->setActivated || v21) return VN_BAD_PACK;
+            } else if (sharedLayers || v21) {
+                // A zero revision relaxes only the whole-Init version check.
+                if (edge->expectedPrerequisiteContentRevision != 0 &&
+                    edge->expectedPrerequisiteContentRevision != initOwner->contentRevision)
+                    return VN_PACK_STALE_REVISION;
+                if (v21 && !CanonicalBusTripleEqual(DependencyBusTriple(*edge),
+                                                    SnapshotBusTriple(initOwner->busDefinitionSnapshotHeader)))
+                    return VN_PACK_STALE_REVISION;
+            }
+            if (sharedLayers != v21 && (owner.body || (owner.voiceBindings && !owner.voiceBindings->empty())))
+                return VN_PACK_INCOMPATIBLE;
         }
     }
     const VnResult effectPresets = ValidateEffectPresetReferences(*next);

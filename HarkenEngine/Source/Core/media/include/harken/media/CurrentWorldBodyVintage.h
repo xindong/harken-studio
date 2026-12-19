@@ -26,6 +26,7 @@ inline constexpr std::uint32_t kCurrentWorldBodyVintageV17 = 17;
 inline constexpr std::uint32_t kCurrentWorldBodyVintageV18 = 18;
 inline constexpr std::uint32_t kCurrentWorldBodyVintageV19 = 19;
 inline constexpr std::uint32_t kCurrentWorldBodyVintageV20 = 20;
+inline constexpr std::uint32_t kCurrentWorldBodyVintageV21 = 21;
 inline constexpr std::uint32_t kCurrentWorldShippingBodyVintage =
     HK_PACK_SHIPPING_BODY_VINTAGE;
 
@@ -34,6 +35,15 @@ inline constexpr bool IsReadableCurrentWorldBodyVintage(
     return vintage == kCurrentWorldBodyVintageV18 ||
            vintage == kCurrentWorldBodyVintageV19 ||
            vintage == kCurrentWorldBodyVintageV20;
+}
+
+// V21 belongs to Pack partitions only. The DirectWorld and replay formats do not change.
+inline constexpr bool IsReadablePackBodyVintage(std::uint32_t vintage) noexcept {
+    return IsReadableCurrentWorldBodyVintage(vintage) || vintage == kCurrentWorldBodyVintageV21;
+}
+
+inline constexpr bool UsesWorldFingerprintV7(std::uint32_t vintage) noexcept {
+    return vintage == kCurrentWorldBodyVintageV20 || vintage == kCurrentWorldBodyVintageV21;
 }
 
 } // namespace harken

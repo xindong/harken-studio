@@ -17,6 +17,7 @@ enum class CurrentWorldDecodeMode : std::uint8_t {
     StrictArtifact = 0,
     ReplayRawAttempt = 1,
     ReplayCurrentAttempt = 2,
+    StrictPackPartition = 3,
 };
 
 enum class CurrentWorldBodyDecodeResult : std::uint8_t {
@@ -42,6 +43,10 @@ bool EncodeCurrentWorldBodyV19(
 // V20 extends the V18 body with signal relations and target configurations.
 // It does not enable V19 entry scheduling or change the existing writer table.
 bool EncodeCurrentWorldBodyV20(
+    const ContainerWorldInstallViewV1& world,
+    std::vector<std::uint8_t>& out) noexcept;
+
+bool EncodeCurrentWorldBodyV21(
     const ContainerWorldInstallViewV1& world,
     std::vector<std::uint8_t>& out) noexcept;
 

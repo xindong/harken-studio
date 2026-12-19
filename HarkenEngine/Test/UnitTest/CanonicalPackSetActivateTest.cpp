@@ -3791,6 +3791,600 @@ harkentest::Capture ResidentReference(const char* name, const std::vector<float>
 
 } // namespace packstream
 
+namespace layerpack {
+using namespace harken;
+using namespace v2activation;
+using harkentest::packfoundation::ImageBuilder;
+
+constexpr auto kVariable = harkentest::ObjectId(10000);
+constexpr auto kLayer = harkentest::ObjectId(9100);
+constexpr auto kNested = harkentest::ObjectId(9101);
+constexpr auto kSoundBase = 8200u;
+constexpr auto kBinding = harkentest::ObjectId(9200);
+
+void AddWorld(ImageBuilder& image, ContainerWorldInstallViewV1 world,
+              std::uint64_t id, std::uint64_t revision,
+              CanonicalBusTriple triple = harkentest::packfoundation::DefaultRuntimeBusFixture().triple) {
+    using namespace harkentest::packfoundation;
+    world.identity.projectId = project;
+    world.capacity.maxVariableDefinitions = kHardVariableDefinitionCapacity;
+    const bool shared = world.sourceBodyVintage == kCurrentWorldBodyVintageV21;
+    world.identity.runtimeSemanticFingerprint = shared ? ComputeCurrentWorldFingerprintV7(world)
+                                                       : ComputeCurrentWorldFingerprintV5(world);
+    std::vector<std::uint8_t> body;
+    ASSERT_TRUE(shared ? EncodeCurrentWorldBodyV21(world, body) : EncodeCurrentWorldShippingBody(world, body));
+    PackCanonicalPartitionHeader header{};
+    header.headerBytes = kPackBytes<HkPackCanonicalPartitionHeader>;
+    header.bodyVintage = world.sourceBodyVintage;
+    header.bodyBytes = body.size();
+    header.bodyChecksum = Fnv1a64(body.data(), body.size());
+    header.packStableId = id;
+    header.partitionRevision = revision;
+    header.ownedDefinitionCount = world.variableCount + world.playablePropertyCount + world.actionCount;
+    ApplyCanonicalBusTriple(&header, triple);
+    std::vector<std::uint8_t> partition(header.headerBytes + body.size());
+    SerializePackRow<HkPackCanonicalPartitionHeader>(header, partition.data());
+    header.headerChecksum = Fnv1a64(partition.data(), offsetof(HkPackCanonicalPartitionHeader, headerChecksum));
+    SerializePackRow<HkPackCanonicalPartitionHeader>(header, partition.data());
+    std::memcpy(partition.data() + header.headerBytes, body.data(), body.size());
+    image.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, id,
+        RequirementPayload(id, revision, revision, header.ownedDefinitionCount, body.size(), triple));
+    image.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, id, std::move(partition));
+}
+
+void AddBinding(ImageBuilder& image, VnBindingId id, VnObjectId host, VnVariableId variable,
+                float gain, std::uint32_t ordinal = 0) {
+    auto desc = host == VN_BUS_MASTER ? harkentest::MakeCanonicalBusVolumeBindingDesc(variable)
+                                      : harkentest::MakeCanonicalVoiceVolumeBindingDesc(variable);
+    desc.curve.points[0].y = gain;
+    desc.curve.handles[0] = harkentest::EndpointHandles(desc.curve.points[0], desc.curve.points[1]);
+    std::vector<std::uint8_t> definition(kPackBytes<HkPackBindingDefinition>);
+    WritePackBindingDefinition(id, desc, definition.data());
+    image.AddEntry(HK_PACK_ENTRY_KIND_BINDING_DEFINITION, id, std::move(definition));
+    PackBindingAttachmentEntry row{};
+    row.bindingId = id;
+    row.objectId = host;
+    row.scopeKind = desc.targetScopeKind;
+    std::vector<std::uint8_t> bytes(kPackBytes<HkPackBindingAttachment>);
+    SerializePackRow<HkPackBindingAttachment>(row, bytes.data());
+    const auto index = image.AddEntry(HK_PACK_ENTRY_KIND_BINDING_ATTACHMENT, VnObjectId{}, std::move(bytes));
+    image.SetRelationOrdinal(index, ordinal);
+}
+
+PlayablePropertyProgramViewV1 Layer(unsigned index) {
+    PlayablePropertyProgramViewV1 row{};
+    if (index != 0) {
+        static const LayerAncestorRefV1 parent{kLayer, Layer(0).programSemanticFingerprint};
+        row.organizationLayerAncestors = &parent;
+        row.organizationLayerAncestorCount = 1;
+    }
+    row.stableId = index == 0 ? kLayer : kNested;
+    row.authoredStableOrder = index;
+    row.contentPropertyKind = playableproperties::ContentPropertyKindV1::Layer;
+    row.payload.presentMask = kResolvedSectionGroupPropertyMaskV1;
+    row.payload.values[3].bits = 1;
+    row.payload.values[6].objectId = VN_BUS_MASTER;
+    row.payload.values[11].bits = std::bit_cast<std::uint32_t>(1.0f);
+    row.payload.values[16].bits = std::bit_cast<std::uint32_t>(1.0f);
+    row.programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(row);
+    return row;
+}
+
+void AddPolicy(ImageBuilder& builder, const std::vector<VariableDefinitionV1>& variables,
+               std::uint8_t writers) {
+    std::vector<std::uint8_t> overlay(kPackBytes<HkPackVariablePolicyHeader> + variables.size() *
+        (kPackBytes<HkPackVariablePolicyRow> + kPackBytes<HkPackVariableAnchorCount> + kPackBytes<HkPackVariableLabelHeader>), 0);
+    SerializePackRow<HkPackVariablePolicyHeader>(PackVariablePolicyHeader{static_cast<std::uint32_t>(variables.size())}, overlay.data());
+    std::size_t cursor = kPackBytes<HkPackVariablePolicyHeader>;
+    for (const auto& variable : variables) {
+        std::uint64_t execution = 0;
+        ASSERT_TRUE(ComputeVariableExecutionFingerprintV1(variable.variableId, 1, 1, writers,
+            variable.rangeMin, variable.rangeMax, variable.defaultValue, nullptr, 0, &execution));
+        SerializePackRow<HkPackVariablePolicyRow>(PackVariablePolicyRow{variable.variableId, writers, execution}, overlay.data() + cursor);
+        cursor += kPackBytes<HkPackVariablePolicyRow>;
+    }
+    for (std::size_t i = 0; i < variables.size(); ++i) {
+        SerializePackRow<HkPackVariableAnchorCount>(PackVariableAnchorHeader{0}, overlay.data() + cursor);
+        cursor += kPackBytes<HkPackVariableAnchorCount>;
+    }
+    for (const auto& variable : variables) {
+        SerializePackRow<HkPackVariableLabelHeader>(PackVariableLabelHeader{ComputeVariableLabelMappingFingerprintV1(variable.variableId, {}), 0}, overlay.data() + cursor);
+        cursor += kPackBytes<HkPackVariableLabelHeader>;
+    }
+    builder.AddEntry(HK_PACK_ENTRY_KIND_VARIABLE_POLICY_OVERLAY, 0, std::move(overlay));
+}
+
+struct InitOptions {
+    std::uint64_t revision = 1;
+    float gain = -6;
+    bool nested = false;
+    VnObjectId host = kLayer;
+    VnVariableId variable = kVariable;
+    unsigned count = 1;
+    float defaultValue = 0;
+    std::uint8_t writers = 3;
+    std::uint32_t vintage = kCurrentWorldBodyVintageV21;
+    bool withBus = false;
+};
+
+Provider Init(InitOptions options = {}) {
+    ImageBuilder image(HK_PACK_KIND_INIT);
+    if (options.host != VnObjectId{})
+        AddBinding(image, kBinding, options.host, options.variable, options.gain);
+    if (options.nested)
+        AddBinding(image, harkentest::ObjectId(9201), kNested, kVariable, -9, 1);
+    std::vector<VariableDefinitionV1> variables;
+    for (unsigned i = 0; i < options.count; ++i)
+        variables.push_back(harkentest::MakeVariableDefinition(harkentest::OffsetObjectId(kVariable, i),
+            VariableKindV1::Smooth, 0, 1, options.defaultValue));
+    const std::array layers{Layer(0), Layer(1)};
+    ContainerWorldInstallViewV1 world{};
+    world.sourceBodyVintage = options.vintage;
+    world.variables = variables.data();
+    world.variableCount = static_cast<std::uint32_t>(variables.size());
+    world.playableProperties = layers.data();
+    world.playablePropertyCount = layers.size();
+    world.identity.capabilityMask = kWorldCapabilityPlayableProperties;
+    if (!variables.empty()) {
+        world.identity.capabilityMask |= kWorldCapabilityVariableDefinitions;
+        AddPolicy(image, variables, options.writers);
+    }
+    SignalReceiverV1 receiver;
+    if (options.withBus) {
+        AddBinding(image, harkentest::ObjectId(9202), VN_BUS_MASTER, kVariable, -3, 1);
+        receiver.target.stableId = VN_BUS_MASTER;
+        world.signalReceivers = &receiver;
+        world.signalReceiverCount = 1;
+        world.identity.capabilityMask |= kWorldCapabilitySignalRelations;
+    }
+    AddWorld(image, world, PackId("Init"), options.revision);
+    image.AddEntry(HK_PACK_ENTRY_KIND_BUS_DEFINITION_SNAPSHOT, 1,
+                   harkentest::packfoundation::DefaultRuntimeBusFixture().snapshot);
+    return {image.Build()};
+}
+
+enum class Path : unsigned { Structural, Organization, Outside, Nested, Direct, Delayed, Signal };
+VnObjectId Root(Path path) { return harkentest::OffsetObjectId(action, static_cast<unsigned>(path)); }
+std::uint64_t Id(Path path) { return PackId("action_" + ObjectIdString(Root(path))); }
+
+Provider Content(Path path = Path::Structural, bool copyLayer = false,
+                 std::uint32_t vintage = kCurrentWorldBodyVintageV21, std::uint64_t expectedInit = 0,
+                 CanonicalBusTriple triple = harkentest::packfoundation::DefaultRuntimeBusFixture().triple,
+                 std::uint64_t initId = PackId("Init")) {
+    using namespace harkentest::packfoundation;
+    ImageBuilder image(HK_PACK_KIND_CANONICAL_CONTENT);
+    std::vector<float> samples(1024, 0.5f);
+    const float* planes[] = {samples.data()};
+    std::uint64_t revision = 0;
+    EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(48000, 1, samples.size(), planes, 1, &revision));
+    auto sound = Layer(0);
+    sound.contentPropertyKind = playableproperties::ContentPropertyKindV1::Sound;
+    sound.authoredStableOrder = 2 + static_cast<unsigned>(path);
+    sound.stableId = harkentest::ObjectId(kSoundBase + static_cast<unsigned>(path));
+    sound.contentRevision = revision;
+    sound.routeStableId = VN_BUS_MASTER;
+    sound.compatibilityFingerprint = 1;
+    std::array<LayerAncestorRefV1, 2> organization{};
+    std::array<StructuralAncestorRefV1, 2> structural{};
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto layer = Layer(i);
+        organization[i] = {layer.stableId, layer.programSemanticFingerprint};
+        structural[i] = {layer.contentPropertyKind, 0, layer.stableId, layer.programSemanticFingerprint,
+                         MakeStructuralAncestorPayloadV1(layer.payload)};
+    }
+    if (path != Path::Outside) {
+        sound.organizationLayerAncestors = organization.data();
+        sound.organizationLayerAncestorCount = path == Path::Nested ? 2 : 1;
+        if (path != Path::Organization) {
+            sound.structuralAncestors = structural.data();
+            sound.structuralAncestorCount = sound.organizationLayerAncestorCount;
+        }
+    }
+    sound.programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(sound);
+    ActionStepProgramViewV1 step{};
+    step.target.kind = ActionTargetKindV1::Sound;
+    step.target.stableId = sound.stableId;
+    step.target.expectedProgramSemanticFingerprint = sound.programSemanticFingerprint;
+    SetAbsoluteTime(&step.delay);
+    SetAbsoluteTime(&step.fade);
+    SetAbsoluteTime(&step.cooldown);
+    ActionProgramViewV1 program{};
+    if (path == Path::Delayed) {
+        step.delay.numerator = 500000000; // Beyond the 16384-frame admission horizon.
+        program.directFeatureMask = program.transitiveFeatureMask = 1;
+    }
+    program.actionStableId = Root(path);
+    program.steps = &step;
+    program.stepCount = program.expandedStepOccurrenceCount = program.expandedFiringCount = 1;
+    program.programSemanticFingerprint = ComputeActionProgramFingerprintV1(program);
+    ContainerWorldInstallViewV1 world{};
+    world.sourceBodyVintage = vintage;
+    world.identity.capabilityMask = kWorldCapabilityActionDefinitions | kWorldCapabilityPlayableProperties;
+    world.actions = &program;
+    world.actionCount = 1;
+    world.playableProperties = &sound;
+    world.playablePropertyCount = 1;
+    SignalRelationV1 relation;
+    if (path == Path::Signal) {
+        relation.stableId = harkentest::ObjectId(9400);
+        relation.source = {SignalEndpointKindV1::Sound, 0, sound.stableId, sound.programSemanticFingerprint, 0};
+        relation.target.stableId = VN_BUS_MASTER;
+        world.signalRelations = &relation;
+        world.signalRelationCount = 1;
+        world.identity.capabilityMask |= kWorldCapabilitySignalRelations;
+    }
+    AddWorld(image, world, Id(path), 1, triple);
+    image.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
+        DependencyPayload(initId, expectedInit, triple),
+        HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
+    image.AddMedia(sound.stableId, std::move(samples));
+    if (copyLayer || path == Path::Direct)
+        AddBinding(image, harkentest::ObjectId(9300), copyLayer ? kLayer : sound.stableId, kVariable, -3);
+    return {image.Build()};
+}
+
+float Peak(Engine* engine, Path path = Path::Structural) {
+    const auto capture = packstream::PostAndCapture(engine, path == Path::Delayed ? 120 : 12, Root(path));
+    return *std::max_element(capture.left.begin(), capture.left.end());
+}
+
+} // namespace layerpack
+
+TEST(CanonicalPackSetActivate, V21LayerCurvesFollowInitAndPreserveDirectBindings) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    auto init = Init({.count = 257});
+    std::array providers{Content(), Content(Path::Organization), Content(Path::Outside),
+                         Content(Path::Nested), Content(Path::Direct)};
+    std::vector members{Member(PackId("Init"), true, &init)};
+    for (unsigned i = 0; i < providers.size(); ++i)
+        members.push_back(Member(Id(static_cast<Path>(i)), false, &providers[i]));
+    std::sort(members.begin() + 1, members.end(), [](const auto& a, const auto& b) {
+        return a.source.packStableId < b.source.packStableId;
+    });
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(members, report));
+    EXPECT_EQ(257u, engine->variables.DefinitionCount());
+    EXPECT_EQ(nullptr, engine->bindings.Find(kBinding));
+    const float plain = Peak(engine, Path::Outside);
+    ASSERT_GT(plain, 0.01f);
+    const auto check = [&](Path path, float db) {
+        SCOPED_TRACE(static_cast<unsigned>(path));
+        EXPECT_NEAR(Peak(engine, path) / plain, std::pow(10.0f, db / 20.0f), 0.002f);
+    };
+    check(Path::Structural, -6);
+    check(Path::Organization, -6);
+    check(Path::Nested, -6);
+    check(Path::Direct, -3);
+    ASSERT_EQ(VN_OK, Vn_SetValue(kVariable, 1));
+    harkentest::AdvanceVariableWrite(engine);
+    check(Path::Structural, 0);
+    for (auto& member : members)
+        if (member.source.packKind == VN_CANONICAL_PACK_SET_MEMBER_CONTENT)
+            member = Member(member.source.packStableId, false, nullptr, member.source.expectedHandle, VN_PACK_MEMBER_KEEP);
+    init = Init({.revision = 2, .gain = -12, .nested = true, .count = 257});
+    SetPackStagingFaultForTests(PackStagingFault::AfterAllPreparedBeforeCommit);
+    const auto failed = Activate(members, report, 1);
+    SetPackStagingFaultForTests(PackStagingFault::None);
+    EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY, failed);
+    check(Path::Structural, 0);
+    ASSERT_EQ(VN_OK, Activate(members, report, 1));
+    check(Path::Structural, 0);
+    ASSERT_EQ(VN_OK, Vn_SetValue(kVariable, 0));
+    harkentest::AdvanceVariableWrite(engine);
+    check(Path::Structural, -12);
+    check(Path::Organization, -12);
+    check(Path::Nested, -9);
+    check(Path::Direct, -3);
+    check(Path::Outside, 0);
+    init = Init({.revision = 3, .host = {}, .count = 257});
+    ASSERT_EQ(VN_OK, Activate(members, report, 2));
+    check(Path::Structural, 0);
+    check(Path::Nested, 0);
+    check(Path::Direct, -3);
+    for (const auto& provider : providers) EXPECT_EQ(1u, provider.reads);
+}
+
+TEST(CanonicalPackSetActivate, V21DelayedPlaysKeepTheirLayerSnapshotUntilCompletionOrCancellation) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig(8, 256, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    auto init = Init();
+    auto delayed = Content(Path::Delayed);
+    std::vector members{Member(PackId("Init"), true, &init), Member(Id(Path::Delayed), false, &delayed)};
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(members, report));
+    const auto before = Peak(engine, Path::Delayed);
+    ASSERT_GT(before, 0.01f);
+    VnPostActionDesc post{sizeof(post)};
+    post.actionId = Root(Path::Delayed);
+    VnActionFiringHandle firing{};
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    ASSERT_EQ(1u, engine->actionDeferredRecords.LiveCount());
+    init = Init({.revision = 2, .gain = -12, .nested = true});
+    members[1] = Member(Id(Path::Delayed), false, nullptr, members[1].source.expectedHandle, VN_PACK_MEMBER_KEEP);
+    ASSERT_EQ(VN_OK, Activate(members, report, 1));
+    harkentest::Capture held;
+    packstream::PumpFiring(engine, 120, held);
+    ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    EXPECT_FLOAT_EQ(before, *std::max_element(held.left.begin(), held.left.end()));
+    EXPECT_NEAR(Peak(engine, Path::Delayed) / before, 0.501187f, 0.002f);
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    init = Init({.revision = 3, .host = {}});
+    ASSERT_EQ(VN_OK, Activate(members, report, 2));
+    ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+    ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    harkentest::Capture cancelled;
+    packstream::PumpFiring(engine, 120, cancelled);
+    EXPECT_EQ(cancelled.left.size(), packstream::Audible(cancelled));
+    EXPECT_EQ(0u, engine->actionDeferredRecords.LiveCount());
+    EXPECT_FALSE(engine->packComposition.HasLiveLease(Id(Path::Delayed), 1, 1));
+}
+
+TEST(CanonicalPackSetActivate, V21VoiceBindingsCoexistWithBusAndSignalTables) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto init = Init({.withBus = true});
+    auto content = Content(Path::Signal);
+    std::vector members{Member(PackId("Init"), true, &init), Member(Id(Path::Signal), false, &content)};
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(members, report));
+    EXPECT_EQ(report.initHandle, session.Engine()->bindings.DefinitionOwnerOf(harkentest::ObjectId(9202)));
+    EXPECT_EQ(nullptr, session.Engine()->bindings.Find(kBinding));
+    EXPECT_GT(Peak(session.Engine(), Path::Signal), 0.01f);
+}
+
+TEST(CanonicalPackSetActivate, V21InitReplacementTerminatesPendingWritesOnlyAtCommit) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    auto init = Init();
+    auto actionPack = Content();
+    std::vector members{Member(PackId("Init"), true, &init)};
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(members, report));
+    const auto handle = report.initHandle;
+    const auto generation = engine.variables.CurrentWorldGeneration();
+    ASSERT_EQ(VN_OK, Vn_SetValue(kVariable, 0.75f));
+    const auto ticket = engine.logicCommits.IssuedCount();
+    const auto epoch = engine.variables.CurrentTransportEpoch();
+    members = {Member(PackId("Init"), true, nullptr, handle, VN_PACK_MEMBER_KEEP),
+               Member(Id(Path::Structural), false, &actionPack)};
+    ASSERT_EQ(VN_OK, Activate(members, report, 1));
+    EXPECT_EQ(generation, engine.variables.CurrentWorldGeneration());
+    EXPECT_EQ(1u, engine.variables.PendingCount());
+    init = Init({.revision = 2, .gain = -12});
+    members = {Member(PackId("Init"), true, &init, handle),
+               Member(Id(Path::Structural), false, nullptr, members[1].source.expectedHandle, VN_PACK_MEMBER_KEEP)};
+    const auto reserveActionWrite = [&](PreparedVariableWriteToken& token) {
+        const auto observation = ObserveVariableCallAt(engine.variables.CurrentWorldGeneration(),
+            engine.variables.CurrentTransportEpoch(), engine.config.blockFrames, 0, 0);
+        return engine.variables.PrepareGlobalWrite(kVariable, 0.5f, observation, 0, &token,
+                                                  VariableWriterIdentityV1::Action).result;
+    };
+    PreparedVariableWriteToken reserved;
+    ASSERT_EQ(VN_OK, reserveActionWrite(reserved));
+    EXPECT_EQ(VN_BACKPRESSURE, Activate(members, report, 2));
+    engine.variables.CancelPreparedWrite(&reserved);
+    EXPECT_EQ(1u, engine.variables.PendingCount());
+    EXPECT_EQ(0u, engine.variables.TerminationCount());
+    detail::ArmLogicAllocFaultForTests(1, detail::LogicAllocSite::PackVariablePublication);
+    const auto failure = Activate(members, report, 2);
+    detail::DisarmLogicAllocFaultForTests();
+    EXPECT_EQ(VN_OUT_OF_MEMORY, failure);
+    EXPECT_EQ(generation, engine.variables.CurrentWorldGeneration());
+    EXPECT_EQ(1u, engine.variables.PendingCount());
+    ASSERT_EQ(VN_OK, Activate(members, report, 2));
+    EXPECT_EQ(generation + 1, engine.variables.CurrentWorldGeneration());
+    EXPECT_EQ(0u, engine.variables.PendingCount());
+    EXPECT_EQ(1u, engine.variables.TerminationCount());
+    VnVariableTicketQueryDescV1 query{sizeof(query)};
+    query.ticket = {ticket, generation, epoch};
+    VnVariableTicketQueryResultV1 result{sizeof(result)};
+    ASSERT_EQ(VN_OK, Vn_QueryVariableTicket(&query, &result));
+    EXPECT_EQ(VN_VARIABLE_TICKET_FOUND, result.status);
+    EXPECT_EQ(VN_VARIABLE_OUTCOME_TERMINATED_WORLD, result.outcome);
+    init = Init({.revision = 3, .gain = -12, .defaultValue = 0.25f});
+    ASSERT_EQ(VN_OK, Activate(members, report, 3));
+    float value = 0;
+    ASSERT_TRUE(engine.params.ScopedVariableValue(nullptr, 0, kVariable, &value));
+    EXPECT_FLOAT_EQ(0.25f, value);
+    ASSERT_EQ(VN_OK, Vn_SetValue(kVariable, 1));
+    harkentest::AdvanceVariableWrite(&engine);
+    init = Init({.revision = 4, .gain = -12, .defaultValue = 0.25f, .writers = 2});
+    ASSERT_EQ(VN_OK, Activate(members, report, 4));
+    EXPECT_EQ(VN_VARIABLE_WRITER_FORBIDDEN, Vn_SetValue(kVariable, 1));
+    ASSERT_EQ(VN_OK, reserveActionWrite(reserved));
+    engine.variables.CancelPreparedWrite(&reserved);
+    ASSERT_TRUE(engine.params.ScopedVariableValue(nullptr, 0, kVariable, &value));
+    EXPECT_FLOAT_EQ(0.25f, value);
+    init = Init({.revision = 5, .gain = -12, .defaultValue = 0.25f, .writers = 1});
+    members.resize(1);
+    ASSERT_EQ(VN_OK, Activate(members, report, 5));
+    EXPECT_EQ(VN_VARIABLE_WRITER_FORBIDDEN, reserveActionWrite(reserved));
+    EXPECT_EQ(VN_OK, Vn_SetValue(kVariable, 1));
+    EXPECT_EQ(1u, engine.variables.TerminationCount());
+}
+
+TEST(CanonicalPackSetActivate, V21RequiresLocalHostsAndRejectsLeftoverLayerCopies) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto init = Init();
+    auto content = Content(Path::Structural, true);
+    std::vector members{Member(PackId("Init"), true, &init), Member(Id(Path::Structural), false, &content)};
+    VnCanonicalPackSetActivationReportV1 report{};
+    EXPECT_EQ(VN_BAD_PACK, Activate(members, report));
+    init = Init({.host = {}});
+    EXPECT_EQ(VN_BAD_PACK, Activate(members, report));
+    content = Content();
+    auto curve = harkentest::MakeCanonicalVoiceVolumeBindingDesc(kVariable);
+    curve.curve.points[0].y = -18;
+    curve.curve.handles[0] = harkentest::EndpointHandles(curve.curve.points[0], curve.curve.points[1]);
+    PackBindingAttachmentEntry attachment{};
+    attachment.scopeKind = VN_TARGET_SCOPE_VOICE;
+    attachment.objectId = kLayer;
+    for (auto& bytes : {harkentest::WithCanonicalBindingRows(init.bytes, {}, curve, &attachment),
+                        harkentest::WithCanonicalBindingRows(Init().bytes, kBinding, curve, nullptr)}) {
+        PackCanonicalImage image;
+        EXPECT_EQ(VN_BAD_PACK, ParsePackCanonicalImage(bytes.data(), bytes.size(), &image));
+    }
+    init = Init({.host = kVariable});
+    EXPECT_EQ(VN_BAD_PACK, Activate(members, report));
+    init = Init({.host = harkentest::ObjectId(kSoundBase)});
+    EXPECT_EQ(VN_BAD_PACK, Activate(members, report));
+    init = Init({.variable = harkentest::ObjectId(99999)});
+    EXPECT_EQ(VN_BAD_PACK, Activate(members, report));
+    init = Init({.host = {}, .count = 0});
+    ASSERT_EQ(VN_OK, Activate(members, report));
+    EXPECT_GT(Peak(session.Engine()), 0.01f);
+}
+
+TEST(CanonicalPackSetActivate, V21ContentRequiresOneCompleteInitDependencyAndCannotOwnVariables) {
+    using namespace layerpack;
+    using namespace harkentest::packfoundation;
+    const auto parse = [](CanonicalBusTriple triple, unsigned edges, bool withVariable = false) {
+        ImageBuilder image(HK_PACK_KIND_CANONICAL_CONTENT);
+        ContainerWorldInstallViewV1 world{};
+        world.sourceBodyVintage = kCurrentWorldBodyVintageV21;
+        const auto variable = harkentest::MakeVariableDefinition(kVariable, VariableKindV1::Smooth, 0, 1, 0);
+        if (withVariable) {
+            world.variables = &variable;
+            world.variableCount = 1;
+            world.identity.capabilityMask = kWorldCapabilityVariableDefinitions;
+        }
+        AddWorld(image, world, Id(Path::Outside), 1, triple);
+        for (unsigned i = 0; i < edges; ++i) {
+            const auto index = image.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
+                DependencyPayload(PackId("Init"), 0, triple), HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
+            image.SetRelationOrdinal(index, i);
+        }
+        const auto bytes = image.Build();
+        PackCanonicalImage decoded;
+        return ParsePackCanonicalImage(bytes.data(), bytes.size(), &decoded);
+    };
+    auto triple = DefaultRuntimeBusFixture().triple;
+    ASSERT_EQ(VN_OK, parse(triple, 1));
+    EXPECT_EQ(VN_BAD_PACK, parse(triple, 0));
+    EXPECT_EQ(VN_BAD_PACK, parse(triple, 2));
+    EXPECT_EQ(VN_BAD_PACK, parse(triple, 1, true));
+    triple.compileTargetProfileFingerprint = 0;
+    EXPECT_EQ(VN_BAD_PACK, parse(triple, 1));
+}
+
+TEST(CanonicalPackSetActivate, V21RejectsMixedLayerOwnershipAfterCheckingRevisionsIncludingKeep) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto legacy = Init({.host = {}, .vintage = 18});
+    auto modern = Init({.revision = 2});
+    auto oldAction = Content(Path::Structural, true, 18, 1);
+    auto newAction = Content();
+    const auto id = Id(Path::Structural);
+    std::vector members{Member(PackId("Init"), true, &legacy), Member(id, false, &newAction)};
+    VnCanonicalPackSetActivationReportV1 report{};
+    EXPECT_EQ(VN_PACK_INCOMPATIBLE, Activate(members, report));
+    members = {Member(PackId("Init"), true, &modern), Member(id, false, &oldAction)};
+    EXPECT_EQ(VN_PACK_STALE_REVISION, Activate(members, report));
+    auto matching = Content(Path::Structural, true, 18, 2);
+    members[1] = Member(id, false, &matching);
+    EXPECT_EQ(VN_PACK_INCOMPATIBLE, Activate(members, report));
+    members = {Member(PackId("Init"), true, &legacy), Member(id, false, &oldAction)};
+    ASSERT_EQ(VN_OK, Activate(members, report));
+    const float before = Peak(session.Engine());
+    ASSERT_GT(before, 0.01f);
+    const auto handle = members[1].source.expectedHandle;
+    members = {Member(PackId("Init"), true, nullptr, report.initHandle, VN_PACK_MEMBER_KEEP),
+               Member(id, false, &newAction, handle)};
+    EXPECT_EQ(VN_PACK_INCOMPATIBLE, Activate(members, report, 1));
+    members = {Member(PackId("Init"), true, &modern, report.initHandle),
+               Member(id, false, nullptr, handle, VN_PACK_MEMBER_KEEP)};
+    EXPECT_EQ(VN_PACK_STALE_REVISION, Activate(members, report, 1));
+    EXPECT_FLOAT_EQ(before, Peak(session.Engine()));
+    members[1] = Member(id, false, &newAction, handle);
+    ASSERT_EQ(VN_OK, Activate(members, report, 1));
+    EXPECT_LT(Peak(session.Engine()), before);
+}
+
+TEST(CanonicalPackSetActivate, V21SingleMemberReplaceChecksLayoutAndPlatformAgainstActiveInit) {
+    using namespace layerpack;
+    for (const bool legacy : {true, false}) {
+        EngineSession session(CanonicalActivationConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto init = legacy ? Init({.host = {}, .vintage = 18}) : Init();
+        auto previous = legacy ? Content(Path::Structural, true, 18, 1) : Content();
+        VnCanonicalPackSetMemberV1 members[]{Member(PackId("Init"), true, &init).source,
+                                             Member(Id(Path::Structural), false, &previous).source};
+        VnCanonicalPackSetMemberResultV1 results[2]{};
+        for (auto& row : results) row.structSize = sizeof(row);
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(members, 2, results, report));
+        const float before = Peak(session.Engine());
+        ASSERT_GT(before, 0.01f);
+        auto triple = harkentest::packfoundation::DefaultRuntimeBusFixture().triple;
+        if (!legacy) ++triple.compileTargetProfileFingerprint;
+        const auto current = Content(Path::Structural, false, 21, 0, triple);
+        const auto path = (std::filesystem::path(HARKEN_TEMP_DIR) / "layer-replacement.pack").string();
+        ASSERT_TRUE(harkentest::WriteBytes(path, current.bytes));
+        VnPackLoadDesc load{sizeof(load)};
+        load.utf8Path = path.c_str();
+        EXPECT_EQ(legacy ? VN_PACK_INCOMPATIBLE : VN_PACK_STALE_REVISION,
+                  Vn_ReplacePack(results[1].handle, reinterpret_cast<const VnPackDesc*>(&load)));
+        EXPECT_FLOAT_EQ(before, Peak(session.Engine()));
+    }
+}
+
+TEST(CanonicalPackSetActivate, V21InitDependencyCannotNameAnotherLoadedAction) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto init = Init();
+    auto first = Content();
+    auto second = Content(Path::Outside, false, 21, 0, harkentest::packfoundation::DefaultRuntimeBusFixture().triple,
+                          Id(Path::Structural));
+    VnCanonicalPackSetMemberV1 members[]{Member(PackId("Init"), true, &init).source,
+                                         Member(Id(Path::Structural), false, &first).source,
+                                         Member(Id(Path::Outside), false, &second).source};
+    if (members[1].packStableId > members[2].packStableId) std::swap(members[1], members[2]);
+    VnCanonicalPackSetMemberResultV1 results[3]{};
+    for (auto& row : results) row.structSize = sizeof(row);
+    VnCanonicalPackSetActivationReportV1 report{};
+    EXPECT_EQ(VN_BAD_PACK, harkentest::ActivateCanonicalMembersV1(members, 3, results, report));
+}
+
+TEST(CanonicalPackSetActivate, V21InspectReportsInitVariablesAndActionRootFromMemoryAndFiles) {
+    using namespace layerpack;
+    const auto init = Init();
+    const auto content = Content();
+    const auto directory = std::filesystem::path(HARKEN_TEMP_DIR) / "inspect-layer-binding";
+    for (bool isInit : {true, false}) {
+        const auto& bytes = isInit ? init.bytes : content.bytes;
+        const auto path = (directory / (isInit ? "Init.pack" : "Action.pack")).string();
+        ASSERT_TRUE(harkentest::WriteBytes(path, bytes));
+        VnPackInspectDescV1 desc{};
+        desc.structSize = sizeof(desc);
+        desc.maxInputBytes = init.bytes.size() + content.bytes.size();
+        if (!isInit) {
+            desc.init = {sizeof(desc.init), 0, init.bytes.data(), init.bytes.size()};
+            desc.rootActionId = action;
+        }
+        for (bool file : {false, true}) {
+            VnPackInspectReportV1 report{sizeof(report)};
+            if (file) desc.pack = {};
+            else desc.pack = {sizeof(desc.pack), 0, bytes.data(), bytes.size()};
+            ASSERT_EQ(VN_OK, file ? Vn_InspectCanonicalPackFileV1(path.c_str(), &desc, &report)
+                                  : Vn_InspectCanonicalPackV1(&desc, &report));
+            EXPECT_EQ(isInit ? 1u : 0u, report.variableCount);
+            EXPECT_EQ(isInit ? VnObjectId{} : action, report.rootActionId);
+        }
+    }
+}
+
 TEST(CanonicalPackSetActivate, ShortVorbisLoopStartsWhenCompressedBufferIsFull) {
     using namespace packstream;
     EngineSession session(StreamConfig());
@@ -5412,26 +6006,7 @@ TEST(CanonicalPackSetActivate, LargeInitProjects257VariablesAndUses65thAttenuati
         SerializePackRow<HkPackAttenuation>(desc, payload.data());
         builder.AddEntry(HK_PACK_ENTRY_KIND_ATTENUATION, harkentest::ObjectId(1000+i), std::move(payload), HK_PACK_ATTENUATION_VINTAGE);
     }
-    std::vector<std::uint8_t> overlay(kPackBytes<HkPackVariablePolicyHeader> + variables.size() *
-        (kPackBytes<HkPackVariablePolicyRow> + kPackBytes<HkPackVariableAnchorCount> + kPackBytes<HkPackVariableLabelHeader>), 0);
-    SerializePackRow<HkPackVariablePolicyHeader>(PackVariablePolicyHeader{static_cast<std::uint32_t>(variables.size())}, overlay.data());
-    std::size_t cursor = kPackBytes<HkPackVariablePolicyHeader>;
-    for (const auto& variable : variables) {
-        std::uint64_t execution = 0;
-        ASSERT_TRUE(ComputeVariableExecutionFingerprintV1(variable.variableId, 1, 1, 3,
-            variable.rangeMin, variable.rangeMax, variable.defaultValue, nullptr, 0, &execution));
-        SerializePackRow<HkPackVariablePolicyRow>(PackVariablePolicyRow{variable.variableId, 3, execution}, overlay.data() + cursor);
-        cursor += kPackBytes<HkPackVariablePolicyRow>;
-    }
-    for (std::size_t i = 0; i < variables.size(); ++i) {
-        SerializePackRow<HkPackVariableAnchorCount>(PackVariableAnchorHeader{0}, overlay.data() + cursor);
-        cursor += kPackBytes<HkPackVariableAnchorCount>;
-    }
-    for (const auto& variable : variables) {
-        SerializePackRow<HkPackVariableLabelHeader>(PackVariableLabelHeader{ComputeVariableLabelMappingFingerprintV1(variable.variableId, {}), 0}, overlay.data() + cursor);
-        cursor += kPackBytes<HkPackVariableLabelHeader>;
-    }
-    builder.AddEntry(HK_PACK_ENTRY_KIND_VARIABLE_POLICY_OVERLAY, 0, std::move(overlay));
+    layerpack::AddPolicy(builder, variables, 3);
     v2activation::Provider provider{builder.Build()};
     VnCanonicalPackSetMemberV1 member{};
     member.structSize = sizeof(member);
