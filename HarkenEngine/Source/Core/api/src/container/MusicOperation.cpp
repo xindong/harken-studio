@@ -201,14 +201,63 @@ VnResult StageEntry(Tree& tree, const mu::PlannedLeaf& planned, U64 now) {
     const bool atLock = change && change->attempt == need.attempt && LockFrame(*change) == need.required.first;
     auto& op = Operation(tree, need.attempt, atLock ? Purpose::Transition : Purpose::Entry, need.required.first);
     if (op.published) return VN_STALE_HANDLE;
-    const auto status = AddBinding(op, *leaf, planned, mu::MusicVoiceRole::Target, leaf->binding.endFrame, tree.plan);
-    if (status != VN_OK) return status;
+    return AddBinding(op, *leaf, planned, mu::MusicVoiceRole::Target, leaf->binding.endFrame, tree.plan);
+}
+
+bool SameRegion(const mu::GainWindow& a, const mu::GainWindow& b) noexcept {
+    return a.owner == b.owner && a.first == b.first && a.last == b.last &&
+        a.from == b.from && a.to == b.to;
+}
+
+// Region weights change independently of the target voice and its playback
+// cursor. Replace only the gain contribution, preserving every pending edge
+// up to the new envelope's exact start.
+VnResult StageRegion(Tree& tree, const mu::PlannedLeaf& planned, U64 now) {
     const auto region = [](const auto& g) { return g.kind == mu::GainKind::Region; };
-    if (std::any_of(planned.gains.begin(), planned.gains.end(), region)) {
-        auto& gain = Operation(tree, need.attempt, Purpose::Region, need.required.first);
-        if (gain.published) return VN_STALE_HANDLE;
-        return AddBinding(gain, *leaf, planned, mu::MusicVoiceRole::Gain, mu::forever, tree.plan);
+    if (std::none_of(planned.gains.begin(), planned.gains.end(), region)) return VN_OK;
+    auto* leaf = FindMember(tree, planned);
+    if (!leaf || !leaf->binding.render || leaf->child->resourcesReleased) return VN_OK;
+    Op* previous = nullptr;
+    for (auto& op : tree.operations) {
+        if (op->purpose == Purpose::Region && op->published && !op->cancelled && !op->retired &&
+            op->members.front() == leaf) {
+            previous = op.get();
+            break;
+        }
     }
+    std::vector<mu::GainWindow> current;
+    for (const auto& gain : planned.gains) if (region(gain)) current.push_back(gain);
+    if (previous && std::equal(previous->regions.begin(), previous->regions.end(),
+                               current.begin(), current.end(), SameRegion)) return VN_OK;
+    auto& next = Operation(tree, planned.need.attempt, Purpose::Region, tree.nextOperation);
+    next.desc.targetFrame = mu::forever;
+    next.replaces = previous;
+    next.regions = std::move(current);
+    const auto status = AddBinding(next, *leaf, planned, mu::MusicVoiceRole::Gain, mu::forever, tree.plan);
+    if (status != VN_OK || !previous) return status;
+    auto& segments = next.gains.front();
+    std::vector<mu::MusicGainSegment> merged;
+    for (const auto& segment : segments) {
+        const auto id = segment.curveId;
+        if (id >= previous->regions.size() || next.regions[id].owner != previous->regions[id].owner)
+            return VN_STALE_HANDLE;
+        const bool unchanged = SameRegion(next.regions[id], previous->regions[id]);
+        for (auto part : previous->gains.front()) {
+            if (part.curveId != id || part.endFrame <= now ||
+                (!unchanged && part.beginFrame >= segment.beginFrame)) continue;
+            if (!unchanged && part.endFrame > segment.beginFrame) {
+                const double fraction = static_cast<double>(segment.beginFrame - part.beginFrame) /
+                    static_cast<double>(part.endFrame - part.beginFrame);
+                part.phaseEnd = std::lerp(part.phaseBegin, part.phaseEnd, fraction);
+                part.endFrame = segment.beginFrame;
+            }
+            if (!part.points.empty()) return VN_BAD_PACK;
+            merged.push_back(part);
+        }
+        if (!unchanged || merged.empty() || merged.back().curveId != id)
+            merged.push_back(segment);
+    }
+    segments = std::move(merged);
     return VN_OK;
 }
 
@@ -229,6 +278,21 @@ void AttachEvent(Tree& tree, const mu::Event& event, U64 now) {
     if (event.frame >= tree.through && !useTransition) return;
     const auto purpose = useTransition ? Purpose::Transition : start ? Purpose::Entry : Purpose::Clock;
     auto& op = Operation(tree, event.attempt, purpose, useTransition ? LockFrame(*change) : event.frame);
+    if (event.kind == mu::EventKind::HardStop && !op.published) {
+        for (const auto& member : tree.leaves) {
+            const auto& need = member->planned.need;
+            if (member->withdrawn || !member->binding.render || member->child->resourcesReleased ||
+                member->binding.endFrame <= event.frame || need.required.first >= event.frame ||
+                !DescendsFrom(tree.plan, need.instance, event.instance) ||
+                std::find(op.members.begin(), op.members.end(), member.get()) != op.members.end()) continue;
+            op.members.push_back(member.get());
+            auto& binding = op.bindings.emplace_back(member->binding);
+            binding.role = mu::MusicVoiceRole::Source;
+            binding.receipt = nullptr;
+            binding.endFrame = event.frame;
+            op.gains.emplace_back();
+        }
+    }
     op.events.push_back(event);
     op.acknowledged.push_back(false);
 }
@@ -255,7 +319,8 @@ VnResult StageMusicOperations(Tree& tree, U64 now, std::vector<mu::MusicAudioOpe
         if (status != VN_OK) return status;
     }
     for (const auto& leaf : tree.plan.leaves) {
-        const auto status = StageEntry(tree, leaf, now);
+        auto status = StageEntry(tree, leaf, now);
+        if (status == VN_OK) status = StageRegion(tree, leaf, now);
         if (status != VN_OK) return status;
     }
     for (const auto& event : tree.plan.events) AttachEvent(tree, event, now);

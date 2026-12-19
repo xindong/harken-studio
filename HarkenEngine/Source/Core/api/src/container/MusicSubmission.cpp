@@ -23,6 +23,10 @@ void Activated(harken::EngineMusicTree& tree) noexcept {
     tree.activated = true;
     for (auto& op : tree.operations) {
         if (op->retired || op->cancelled || op->published) continue;
+        if (op->replaces) {
+            op->replaces->retired = true;
+            op->replaces = nullptr;
+        }
         op->published = true;
         for (std::size_t i = 0; i < op->bindings.size(); ++i) {
             if (op->bindings[i].role == mu::MusicVoiceRole::Target) op->members[i]->installed = true;
@@ -107,8 +111,9 @@ void CollectReceipts(harken::EngineMusicSession& session) {
 
 bool Complete(const harken::EngineMusicOperation& op) noexcept {
     if (!op.cancelled) {
-        if (op.audio.Receipt().targetStarted == mu::forever ||
-            std::find(op.acknowledged.begin(), op.acknowledged.end(), false) != op.acknowledged.end()) return false;
+        if (op.audio.Receipt().stopped == mu::forever &&
+            ((op.purpose != harken::EngineMusicPurpose::Region && op.audio.Receipt().targetStarted == mu::forever) ||
+                std::find(op.acknowledged.begin(), op.acknowledged.end(), false) != op.acknowledged.end())) return false;
         for (auto* leaf : op.members)
             if (leaf->child && !leaf->child->resourcesReleased) return false;
     } else {
@@ -219,8 +224,14 @@ VnResult PublishMusicTree(harken::Engine& engine, harken::EnginePlayableServiceR
     std::vector<mu::MusicAudioOperation*> pending;
     const auto result = StageMusicOperations(tree, tree.transport.ToLogicalFrame(frame), pending);
     if (result != VN_OK || pending.empty()) return result;
-    const auto published = engine.voices.MusicAudio().Publish(pending);
+    std::vector<mu::MusicAudioOperation*> remove;
+    for (auto& op : tree.operations)
+        if (!op->published && op->replaces) remove.push_back(&op->replaces->audio);
+    auto& queue = engine.voices.MusicAudio();
+    mu::MusicAudioPublication ticket;
+    const auto published = queue.PreparePublish(pending, ticket, {}, remove);
     if (published != VN_OK) return published;
+    queue.Commit(std::move(ticket));
     Activated(tree);
     return VN_OK;
 } catch (...) {

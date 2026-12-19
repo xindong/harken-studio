@@ -33,7 +33,8 @@ enum class EngineMusicPurpose { Entry, Transition, Region, Clock };
 struct EngineMusicOperation {
     EngineMusicPurpose purpose = EngineMusicPurpose::Clock;
     std::vector<EngineMusicLeaf*> members;
-    std::vector<music::OperationKey> gainOwners;
+    std::vector<music::GainWindow> regions;
+    EngineMusicOperation* replaces = nullptr;
     std::vector<bool> acknowledged;
     std::uint64_t anchor = music::forever;
     std::uint64_t releaseAfter = music::forever;

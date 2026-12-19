@@ -402,6 +402,7 @@ mu::MusicMediaRequest MediaRequest(harken::Engine& engine, const Tree& tree, con
         id.executionOrdinal, need.attempt.op.owner, need.attempt.op.sequence, need.attempt.transport,
         need.attempt.attempt, need.attempt.contentRevision, need.attempt.ruleRevision};
     request.leaf = need.leaf.id;
+    request.sound = need.leaf.sound;
     request.resourceClosureToken = need.resourceClosureToken;
     request.contentRevision = need.contentRevision;
     request.sourceGeneration = need.sourceGeneration;
@@ -429,13 +430,25 @@ VnResult ProveMedia(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 
         if (need.required.last <= now || CurrentLeaf(tree, need) ||
             !MusicLeafIncluded(proposed.plan, leaf, proposed.through)) continue;
         auto request = MediaRequest(engine, tree, need);
+        if (!need.source.residentExactMedia) {
+            const auto bound = mu::BoundMusicMediaWindow(request, need.source.pcmFrameCount,
+                engine.config.streamRingFrames, engine.config.blockFrames);
+            if (bound != VN_OK) return bound;
+        }
         auto item = std::find_if(proposed.media.begin(), proposed.media.end(),
-            [&](const auto& existing) { return SameLeaf(existing.need, need); });
-        VnResult status;
+            [&](const auto& existing) { return SameMedia(existing.need, need); });
+        VnResult status = VN_OK;
         if (item != proposed.media.end()) {
-            if (item->proof.state == mu::MusicMediaState::Covered) continue;
-            if (!item->reservation) return VN_BAD_PACK;
-            status = item->reservation->Poll(item->reservation->Request().key, item->proof);
+            if (need.source.residentExactMedia) {
+                status = mu::CheckResidentMusicWindow(request, need.source.pcmFrameCount, item->proof);
+            } else {
+                if (!item->reservation) return VN_BAD_PACK;
+                if (item->proof.state != mu::MusicMediaState::Covered)
+                    status = item->reservation->Poll(item->reservation->Request().key, item->proof);
+                if (status == VN_OK && item->need.required != need.required)
+                    status = item->reservation->Rebase(request, item->proof);
+            }
+            if (status == VN_OK) item->need = need;
         } else {
             auto& entry = proposed.media.emplace_back();
             entry.need = need;
@@ -446,9 +459,6 @@ VnResult ProveMedia(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 
                 if (engine.packs.LookupExactClosureReference(need.resourceClosureToken,
                         need.leaf.sound, engine.registry, &reference) != VN_OK || !reference.Range())
                     return VN_BAD_PACK;
-                status = mu::BoundMusicMediaWindow(request, need.source.pcmFrameCount,
-                    engine.config.streamRingFrames, engine.config.blockFrames);
-                if (status != VN_OK) return status;
                 entry.reservation = std::make_unique<mu::MusicMediaReservation>();
                 status = entry.reservation->Prepare(engine.streams, request, reference.Range(), entry.proof);
             }
@@ -464,12 +474,14 @@ VnResult ProveMedia(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 
 }
 
 VnResult MoveLateEntry(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 now, U64 earliest) {
-    const auto late = std::find_if(proposed.plan.leaves.begin(), proposed.plan.leaves.end(),
-        [&](const auto& leaf) {
-            return leaf.need.required.first < earliest && leaf.need.required.last > now &&
-                !CurrentLeaf(tree, leaf.need);
+    const auto late = std::find_if(proposed.media.begin(), proposed.media.end(),
+        [&](const auto& entry) {
+            return entry.need.required.first < earliest && !CurrentLeaf(tree, entry.need);
         });
-    if (late == proposed.plan.leaves.end()) return VN_OK;
+    if (late == proposed.media.end()) {
+        proposed.deferred = false;
+        return VN_OK;
+    }
     const auto attempt = late->need.attempt;
     MusicInputs inputs(engine, tree, tree.transport.ToMixFrame(earliest));
     mu::TreePlan shifted;
@@ -477,10 +489,26 @@ VnResult MoveLateEntry(harken::Engine& engine, Tree& tree, Proposal& proposed, U
         {now, proposed.through}, engine.musicSession->history, shifted);
     if (status != VN_OK) return status;
     proposed.plan = std::move(shifted);
-    std::erase_if(proposed.media, [&](const auto& entry) {
-        return std::none_of(proposed.plan.leaves.begin(), proposed.plan.leaves.end(),
-            [&](const auto& leaf) { return SameLeaf(entry.need, leaf.need); });
-    });
+    // The planner can replace the target subtree, including its leaf numbers.
+    // Reuse only a proven decoder for the very same sound and handoff.
+    auto previous = std::move(proposed.media);
+    proposed.media.clear();
+    for (const auto& leaf : proposed.plan.leaves) {
+        const auto& need = leaf.need;
+        if (need.source.residentExactMedia || CurrentLeaf(tree, need)) continue;
+        auto request = MediaRequest(engine, tree, need);
+        const auto bound = mu::BoundMusicMediaWindow(request, need.source.pcmFrameCount,
+            engine.config.streamRingFrames, engine.config.blockFrames);
+        if (bound != VN_OK) return bound;
+        for (auto& entry : previous) {
+            if (!entry.reservation || entry.need.leaf.sound != need.leaf.sound ||
+                entry.need.attempt.op != need.attempt.op ||
+                entry.reservation->Rebase(request, entry.proof) != VN_OK) continue;
+            entry.need = need;
+            proposed.media.push_back(std::move(entry));
+            break;
+        }
+    }
     proposed.deferred = false;
     return VN_OK;
 }
