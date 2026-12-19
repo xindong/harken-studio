@@ -161,7 +161,7 @@ struct PackCanonicalImage {
     bool AllowsVoiceBinding(std::uint32_t scope) const noexcept {
         return packKind != HK_PACK_KIND_INIT ||
                (scope == VN_TARGET_SCOPE_VOICE && hasPartition &&
-                partitionHeader.bodyVintage == kCurrentWorldBodyVintageV21);
+                 UsesSharedInit(partitionHeader.bodyVintage));
     }
 
     std::vector<std::uint8_t> partitionBody;

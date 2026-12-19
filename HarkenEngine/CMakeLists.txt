@@ -209,6 +209,8 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/core/src/MarkerIndex.cpp
     ${HARKEN_CORE_DIR}/core/src/MusicPlaybackTimeline.cpp
     ${HARKEN_CORE_DIR}/core/src/MusicProgram.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicProgramCodec.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicValidation.cpp
     ${HARKEN_CORE_DIR}/core/src/DeferredIntentPool.cpp
     ${HARKEN_CORE_DIR}/core/src/EngineConfig.cpp
     ${HARKEN_CORE_DIR}/core/src/LogicCommitCoordinator.cpp

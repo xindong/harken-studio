@@ -2,6 +2,7 @@
 #include <harken_pack/PackChecksum.h>
 #include "harken/core/CurrentWorld.h"
 #include "harken/core/MediaContentRevision.h"
+#include "harken/core/MusicProgramCodec.h"
 #include "harken/core/detail/CurrentWorldValidation.h"
 
 #include "harken/param/VariableService.h"
@@ -1241,6 +1242,8 @@ bool ValidSignalEndpoint(const ContainerWorldInstallViewV1& world,
     if (ref.kind == SignalEndpointKindV1::Sound)
         return ref.expectedProgramFingerprint == 0;
     if (ref.expectedProgramFingerprint == 0) return false;
+    if (const auto musicFingerprint = music::ProgramFingerprint(world, ref.stableId))
+        return ref.expectedProgramFingerprint == musicFingerprint;
     if (world.containerCount == 0) return IsPartitionLocal(scope);
     const auto* end = world.containers + world.containerCount;
     const auto* program = std::lower_bound(world.containers, end, ref.stableId,
@@ -1256,7 +1259,7 @@ bool ValidateSignalTables(const ContainerWorldInstallViewV1& world,
                           ValidationScope scope) noexcept {
     if (!PointerMatches(world.signalRelationCount, world.signalRelations) ||
         !PointerMatches(world.signalReceiverCount, world.signalReceivers)) return false;
-    if (!UsesWorldFingerprintV7(world.sourceBodyVintage))
+    if (!HasSignalTables(world.sourceBodyVintage))
         return world.signalRelationCount == 0 && world.signalReceiverCount == 0;
     for (std::uint32_t i = 0; i < world.signalReceiverCount; ++i) {
         const auto& row = world.signalReceivers[i];
@@ -3070,10 +3073,31 @@ std::uint64_t ComputeCurrentWorldFingerprintV7(
     return hash.Finish();
 }
 
+std::uint64_t ComputeCurrentWorldFingerprintV8(
+    const ContainerWorldInstallViewV1& world) noexcept {
+    const auto common = ComputeCurrentWorldFingerprintV7(world);
+    if (!common || world.sourceBodyVintage != kCurrentWorldBodyVintageV22 ||
+        (world.musicProgram && !world.musicDefinitions.empty())) return 0;
+    Fnv64 hash("Harken.World.8");
+    hash.U64(common);
+    const auto count = world.musicProgram ? world.musicProgram->nodes.size() : world.musicDefinitions.size();
+    if (count > kHardPlayablePropertyProgramCapacity) return 0;
+    hash.U32(static_cast<std::uint32_t>(count));
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto row = world.musicProgram ? music::DefinitionAt(*world.musicProgram, i)
+                                            : world.musicDefinitions[i];
+        if (!row.fingerprint) return 0;
+        hash.ObjectId(row.id);
+        hash.U64(row.fingerprint);
+        hash.U64(row.stemFingerprint);
+    }
+    return hash.Finish();
+}
+
 template <class WorldView>
 bool VariableCapacityExceeded(const WorldView& world) noexcept {
     if constexpr (std::is_same_v<WorldView, ContainerWorldInstallViewV1>) {
-        if (world.sourceBodyVintage == kCurrentWorldBodyVintageV21)
+        if (UsesSharedInit(world.sourceBodyVintage))
             return world.variableCount > kHardVariableDefinitionCapacity;
     }
     return world.variableCount > world.capacity.maxVariableDefinitions ||
@@ -3170,7 +3194,8 @@ WorldInstallStatus ValidateCurrentWorldImpl(
         replayVintageFour || historicalVintageSixOrSeven ||
         currentShippingVintage;
     if (!ExactFormat(world.identity.format) ||
-        (world.identity.capabilityMask & ~kWorldCapabilityKnownMask) != 0) {
+        (world.identity.capabilityMask & ~(kWorldCapabilityKnownMask |
+            (replayVintage == kCurrentWorldBodyVintageV22 ? kWorldCapabilityMusic : 0))) != 0) {
         return WorldInstallStatus::InvalidFormat;
     }
     if (!PointerMatches(world.variableCount, world.variables) ||
@@ -3756,19 +3781,24 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                        : WorldInstallStatus::InvalidWorld;
         }
     }
+    const auto usesLegacySchedule = [&](VnObjectId id) {
+        if constexpr (std::is_same_v<WorldView, ContainerWorldInstallViewV1>)
+            return !music::ProgramFingerprint(world, id);
+        else return true;
+    };
     const auto trackDefinitionCount = static_cast<std::uint32_t>(std::count_if(
         world.playableProperties,
         world.playableProperties + world.playablePropertyCount,
-        [](const PlayablePropertyProgramViewV1& row) {
+        [&](const PlayablePropertyProgramViewV1& row) {
             return row.contentPropertyKind ==
-                   playableproperties::ContentPropertyKindV1::Track;
+                   playableproperties::ContentPropertyKindV1::Track && usesLegacySchedule(row.stableId);
         }));
     const auto segmentDefinitionCount = static_cast<std::uint32_t>(std::count_if(
         world.playableProperties,
         world.playableProperties + world.playablePropertyCount,
-        [](const PlayablePropertyProgramViewV1& row) {
+        [&](const PlayablePropertyProgramViewV1& row) {
             return row.contentPropertyKind ==
-                   playableproperties::ContentPropertyKindV1::Segment;
+                   playableproperties::ContentPropertyKindV1::Segment && usesLegacySchedule(row.stableId);
         }));
     if (!replayVintageTwo &&
         (trackDefinitionCount != world.trackScheduleCount ||
@@ -4502,7 +4532,9 @@ WorldInstallStatus ValidateCurrentWorldImpl(
     std::uint64_t expectedFingerprint = 0;
     if constexpr (std::is_same_v<WorldView, ContainerWorldInstallViewV1>) {
         if (!ValidateSignalTables(world, scope)) return WorldInstallStatus::InvalidWorld;
-        expectedFingerprint = UsesWorldFingerprintV7(world.sourceBodyVintage)
+        expectedFingerprint = world.sourceBodyVintage == kCurrentWorldBodyVintageV22
+            ? ComputeCurrentWorldFingerprintV8(world)
+            : UsesWorldFingerprintV7(world.sourceBodyVintage)
             ? ComputeCurrentWorldFingerprintV7(world)
             : entryScheduling ? ComputeCurrentWorldFingerprintV6(world)
                               : ComputeCurrentWorldFingerprintV5(world);
@@ -4527,6 +4559,7 @@ WorldInstallStatus ValidateCurrentWorldImpl(
         : replayVintageThree ? kWorldCapabilityUnit4Mask
                              : kWorldCapabilityUnit1ActionMask;
     supportedMask |= kWorldCapabilitySignalRelations;
+    if (replayVintage == kCurrentWorldBodyVintageV22) supportedMask |= kWorldCapabilityMusic;
     supportedMask |= kWorldCapabilityEntryScheduling;
     if ((requiredMask & ~supportedMask) != 0) {
         return WorldInstallStatus::CapabilityUnavailable;
@@ -4579,6 +4612,7 @@ std::uint64_t ComputeCurrentWorldLocalCapabilityMaskImpl(
             mask |= kWorldCapabilityEntryScheduling;
         if (world.signalRelationCount != 0 || world.signalReceiverCount != 0)
             mask |= kWorldCapabilitySignalRelations;
+        if (world.sourceBodyVintage == kCurrentWorldBodyVintageV22) mask |= kWorldCapabilityMusic;
     }
     return mask;
 }
@@ -4649,6 +4683,9 @@ WorldInstallStatus detail::ValidateCurrentWorldPartitionLocalWithBudget(
     try {
         if (!IsReadablePackBodyVintage(world.sourceBodyVintage))
             return WorldInstallStatus::InvalidFormat;
+        if (!world.musicDefinitions.empty()) return WorldInstallStatus::InvalidFormat;
+        const auto local = music::ValidateMusicLocal(world, budget);
+        if (local != WorldInstallStatus::Ok) return local;
         if (!ValidateCurrentWorldSectionGroupsCore(world, budget))
             return WorldInstallStatus::InvalidWorld;
         return ValidateCurrentWorldImpl(

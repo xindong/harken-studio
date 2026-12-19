@@ -46,9 +46,9 @@ inline constexpr bool IsReadableCurrentWorldBodyVintage(
            vintage == kCurrentWorldBodyVintageV20;
 }
 
-// V21 belongs to Pack partitions only. The DirectWorld and replay formats do not change.
+// Shared Init and music belong to Pack partitions only.
 inline constexpr bool IsReadablePackBodyVintage(std::uint32_t vintage) noexcept {
-    return IsReadableCurrentWorldBodyVintage(vintage) || vintage == kCurrentWorldBodyVintageV21;
+    return IsReadableCurrentWorldBodyVintage(vintage) || UsesSharedInit(vintage);
 }
 
 inline constexpr bool UsesWorldFingerprintV7(std::uint32_t vintage) noexcept {

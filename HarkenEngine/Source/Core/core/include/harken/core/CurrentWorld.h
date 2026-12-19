@@ -10,11 +10,19 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 
 namespace harken {
 
 struct VariableDefinitionV1;
-namespace music { struct MusicProgramView; }
+namespace music {
+struct MusicProgramView;
+struct DefinitionIdentity {
+    VnObjectId id{};
+    std::uint64_t fingerprint = 0;
+    std::uint64_t stemFingerprint = 0;
+};
+}
 
 using WorldGeneration = std::uint64_t;
 
@@ -31,6 +39,7 @@ inline constexpr std::uint64_t kWorldCapabilityTransition = HK_PACK_WORLD_CAPABI
 inline constexpr std::uint64_t kWorldCapabilityActionDefinitions = HK_PACK_WORLD_CAPABILITY_ACTION_DEFINITIONS;
 inline constexpr std::uint64_t kWorldCapabilityEntryScheduling = HK_PACK_WORLD_CAPABILITY_ENTRY_SCHEDULING;
 inline constexpr std::uint64_t kWorldCapabilitySignalRelations = HK_PACK_WORLD_CAPABILITY_SIGNAL_RELATIONS;
+inline constexpr std::uint64_t kWorldCapabilityMusic = HK_PACK_WORLD_CAPABILITY_MUSIC;
 inline constexpr std::uint64_t kWorldCapabilityKnownMask =
     (UINT64_C(1) << 12) - 1;
 inline constexpr std::uint64_t kWorldCapabilityUnit2Mask =
@@ -359,7 +368,7 @@ constexpr bool ActionQuantizeTimingReadableV1(
         case ActionQuantizeTimingV1::NextMarker:
             return bodyVintage == kCurrentWorldBodyVintageV18 ||
                    bodyVintage == kCurrentWorldBodyVintageV20 ||
-                   bodyVintage == kCurrentWorldBodyVintageV21;
+                   UsesSharedInit(bodyVintage);
         default: return false;
         }
     case ActionOpcodeV1::SetVariable:
@@ -814,7 +823,7 @@ struct WorldCapacitySummaryV1 {
 template <class Values, class Visitor>
 void VisitWorldCapacitySummaryV1(Values& values, Visitor& visitor,
                                  std::uint32_t vintage = kCurrentWorldShippingBodyVintage) {
-    if (vintage != kCurrentWorldBodyVintageV21)
+    if (!UsesSharedInit(vintage))
         visitor.U32(values.maxVariableDefinitions);
     visitor.U32(values.maxContainerPrograms);
     visitor.U32(values.maxPlayablePropertyPrograms);
@@ -908,6 +917,7 @@ struct ContainerWorldInstallViewV1 {
     const SignalReceiverV1* signalReceivers = nullptr;
     std::uint32_t signalReceiverCount = 0;
     const music::MusicProgramView* musicProgram = nullptr;
+    std::span<const music::DefinitionIdentity> musicDefinitions{};
 };
 
 struct HistoricalContainerWorldViewV1 {
@@ -999,7 +1009,7 @@ void VisitCurrentWorldV3Prefix(Values& values, Visitor& visitor,
     visitor.U32(values.publicationProtocol);
     visitor.U64(values.runtimeSemanticFingerprint);
     visitor.U64(values.capabilityMask);
-    if (vintage != kCurrentWorldBodyVintageV21 || (values.capabilityMask & kWorldCapabilityVariableDefinitions))
+    if (!UsesSharedInit(vintage) || (values.capabilityMask & kWorldCapabilityVariableDefinitions))
         visitor.U32(values.variableCount);
     visitor.U32(values.playablePropertyProgramCount);
     visitor.U32(values.playableOccurrencePropertyCount);
@@ -1103,6 +1113,8 @@ std::uint64_t ComputeCurrentWorldFingerprintV4(
 std::uint64_t ComputeCurrentWorldFingerprintV5(
     const ContainerWorldInstallViewV1& world) noexcept;
 std::uint64_t ComputeCurrentWorldFingerprintV6(
+    const ContainerWorldInstallViewV1& world) noexcept;
+std::uint64_t ComputeCurrentWorldFingerprintV8(
     const ContainerWorldInstallViewV1& world) noexcept;
 std::uint64_t ComputeCurrentWorldFingerprintV7(
     const ContainerWorldInstallViewV1& world) noexcept;

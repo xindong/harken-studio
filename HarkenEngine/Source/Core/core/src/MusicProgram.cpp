@@ -113,6 +113,35 @@ U64 ComputeTimingFingerprint(const SegmentContext& context) noexcept {
     return h.Finish();
 }
 
+DefinitionIdentity DefinitionAt(const MusicProgramView& view, U32 index) noexcept {
+    if (index >= view.nodes.size()) return {};
+    const auto& node = view.nodes[index];
+    DefinitionIdentity result{node.self.stableId, node.programFingerprint};
+    const auto it = std::lower_bound(view.isolatedStems.begin(), view.isolatedStems.end(), index,
+        [](const auto& b, U32 i) { return b.node < i; });
+    if (it != view.isolatedStems.end() && it->node == index) {
+        if (it->segmentContext >= view.isolatedContexts.size() || !it->ancestorChain.Fits(view.ancestors.size()))
+            return {};
+        Digest h("Harken.Music.Stem.1");
+        h(view.isolatedContexts[it->segmentContext].segmentId, it->effectiveTimingFingerprint,
+          it->ancestorChain.count);
+        for (const auto& id : view.ancestors.subspan(it->ancestorChain.first, it->ancestorChain.count)) h(id);
+        result.stemFingerprint = h.Finish();
+    }
+    return result;
+}
+
+U64 ProgramFingerprint(const ContainerWorldInstallViewV1& world, Id id) noexcept {
+    if (world.musicProgram) {
+        const auto* node = FindNode(*world.musicProgram, id);
+        return node ? node->programFingerprint : 0;
+    }
+    const auto rows = world.musicDefinitions;
+    const auto it = std::lower_bound(rows.begin(), rows.end(), id,
+        [](const auto& row, Id key) { return row.id < key; });
+    return it != rows.end() && it->id == id ? it->fingerprint : 0;
+}
+
 U64 ComputeSelectionFingerprint(const MusicProgramView& view, const Node& node) noexcept {
     if (node.self.kind != PlayableKindV1::Container || node.detail >= view.containers.size() ||
         !node.children.Fits(view.children.size())) return 0;

@@ -1,4 +1,5 @@
 #include "harken/core/CurrentWorldCodec.h"
+#include "harken/core/MusicProgramCodec.h"
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/core/detail/CurrentWorldValidation.h"
 #include "harken/param/VariableService.h"
@@ -142,6 +143,8 @@ constexpr auto kPackBodyActionStepCap = kHardActionStepCapacity;
 
 struct CurrentWorldBodyImage::Impl {
     detail::PackDecodeCharge staging;
+    std::unique_ptr<music::MusicProgramStorage> musicStorage;
+    music::MusicProgramView musicView{};
     struct OwnedPayload {
         PlayablePropertyPayloadViewV1 view{};
         std::vector<SendV1> sends;
@@ -969,7 +972,7 @@ struct PackBodyReadHeader : PackBodyReadRow<ContainerWorldInstallViewV1> {
         const auto& prefix = state.prefix;
         if (!V9CapacityPrefixMatches(value.capacity, state.completeCapacity)) return false;
         value.capacity = state.completeCapacity;
-        if (state.bodyVintage == kCurrentWorldBodyVintageV21) {
+        if (UsesSharedInit(state.bodyVintage)) {
             // The shared capacity table no longer includes the Init-owned variables.
             value.capacity.maxVariableDefinitions = kHardVariableDefinitionCapacity;
             if (value.variableCount == 0 && (prefix.capabilityMask & kWorldCapabilityVariableDefinitions))
@@ -1319,16 +1322,23 @@ static bool EncodeSignalBody(
     std::vector<std::uint8_t>& out, std::uint32_t vintage) noexcept {
     const bool hasSignals = world.signalRelationCount != 0 || world.signalReceiverCount != 0;
     if (world.sourceBodyVintage != vintage ||
-        (vintage == kCurrentWorldBodyVintageV21 &&
+        (UsesSharedInit(vintage) &&
          (((world.identity.capabilityMask & kWorldCapabilityVariableDefinitions) != 0) != (world.variableCount != 0) ||
           ((world.identity.capabilityMask & kWorldCapabilitySignalRelations) != 0) != hasSignals)) ||
+        music::ValidateMusicLocal(world) != WorldInstallStatus::Ok ||
         !ValidateCurrentWorldSectionGroupsV1(world) ||
         !EncodeCurrentWorldBodyImpl(world, out, false, true)) {
         out.clear();
         return false;
     }
-    if (vintage == kCurrentWorldBodyVintageV21 && !hasSignals) return true;
     try {
+        if (vintage == kCurrentWorldBodyVintageV22 &&
+            (!(world.identity.capabilityMask & kWorldCapabilityMusic) ||
+             !music::AppendMusicBody(*world.musicProgram, out))) {
+            out.clear();
+            return false;
+        }
+        if (UsesSharedInit(vintage) && !hasSignals) return true;
         const auto offset = out.size();
         const auto relations = std::uint64_t{world.signalRelationCount};
         const auto receivers = std::uint64_t{world.signalReceiverCount};
@@ -1364,6 +1374,12 @@ bool EncodeCurrentWorldBodyV21(
     const ContainerWorldInstallViewV1& world,
     std::vector<std::uint8_t>& out) noexcept {
     return EncodeSignalBody(world, out, kCurrentWorldBodyVintageV21);
+}
+
+bool EncodeCurrentWorldBodyV22(
+    const ContainerWorldInstallViewV1& world,
+    std::vector<std::uint8_t>& out) noexcept {
+    return EncodeSignalBody(world, out, kCurrentWorldBodyVintageV22);
 }
 
 CurrentWorldBodyImage::CurrentWorldBodyImage() noexcept = default;
@@ -1405,8 +1421,21 @@ CurrentWorldBodyDecodeResult CurrentWorldBodyImage::DecodeWithBudget(
         state.staging = &decoded->staging;
         PackBodyReadWorld<Impl> visitor{{{}, world}, *decoded, state};
         if (!ReadPackBodyWorldBody(reader, visitor)) return state.result;
+        if (worldTraceVintage == kCurrentWorldBodyVintageV22) {
+            if (!(world.identity.capabilityMask & kWorldCapabilityMusic) ||
+                world.trackScheduleCount || world.segmentScheduleCount ||
+                world.containerCount || world.transitionCount) return CurrentWorldBodyDecodeResult::Invalid;
+            decoded->staging.AddRows<music::MusicProgramStorage>(1);
+            decoded->musicStorage = std::make_unique<music::MusicProgramStorage>();
+            std::size_t consumed = 0;
+            if (!music::DecodeMusicBody({reader.bytes + reader.offset, reader.size - reader.offset},
+                    *decoded->musicStorage, decoded->staging, consumed) || !reader.Take(consumed))
+                return CurrentWorldBodyDecodeResult::Invalid;
+            decoded->musicView = decoded->musicStorage->View();
+            world.musicProgram = &decoded->musicView;
+        }
         if (worldTraceVintage == kCurrentWorldBodyVintageV20 ||
-            (worldTraceVintage == kCurrentWorldBodyVintageV21 &&
+            (UsesSharedInit(worldTraceVintage) &&
              (world.identity.capabilityMask & kWorldCapabilitySignalRelations))) {
             const auto* counts = reader.Take(kPackBytes<HkPackBodyWorldSignalCounts>);
             if (counts == nullptr ||
@@ -1416,7 +1445,7 @@ CurrentWorldBodyDecodeResult CurrentWorldBodyImage::DecodeWithBudget(
             const auto receivers = world.signalReceiverCount;
             const auto tableBytes = std::uint64_t{relations} * kPackBytes<HkPackBodyWorldSignalRelation> +
                 std::uint64_t{receivers} * kPackBytes<HkPackBodyWorldSignalReceiver>;
-            if ((worldTraceVintage == kCurrentWorldBodyVintageV21 && tableBytes == 0) ||
+            if ((UsesSharedInit(worldTraceVintage) && tableBytes == 0) ||
                 tableBytes != reader.size - reader.offset ||
                 relations > decoded->signalRelations.max_size() ||
                 receivers > decoded->signalReceivers.max_size())
@@ -1441,6 +1470,12 @@ CurrentWorldBodyDecodeResult CurrentWorldBodyImage::DecodeWithBudget(
         }
         decoded->Refresh();
         if (strictArtifact) {
+            if (worldTraceVintage == kCurrentWorldBodyVintageV22) {
+                const auto status = detail::ValidateCurrentWorldPartitionLocalWithBudget(decoded->view, budget);
+                if (status != WorldInstallStatus::Ok)
+                    return status == WorldInstallStatus::Capacity ? CurrentWorldBodyDecodeResult::Capacity
+                                                                  : CurrentWorldBodyDecodeResult::Invalid;
+            }
             const auto sections = detail::ValidateCurrentWorldSectionGroupsWithBudget(decoded->view, budget);
             if (sections != WorldInstallStatus::Ok)
                 return sections == WorldInstallStatus::Capacity

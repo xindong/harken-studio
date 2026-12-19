@@ -1,4 +1,5 @@
 #include "harken/core/LogicAllocCheckpoint.h"
+#include "harken/core/MusicProgram.h"
 #include "SignalPublication.h"
 #include "Engine.h"
 #include "HarkenApiInternal.h"
@@ -204,6 +205,7 @@ WorldInstallStatus PreparePackSignals(Engine& engine, const PackComposition::Pub
                     if (found == context.endpoints.end() || std::pair(found->kind, found->stableId) != key ||
                         (found->expectedPropertyFingerprint != fingerprint && found->expectedPropertyFingerprint != equivalent)) return;
                     if (endpointKind == SignalEndpointKindV1::Container &&
+                        music::ProgramFingerprint(owner.definitionView, id) != found->expectedProgramFingerprint &&
                         !view.ResolveContainer(id, found->expectedProgramFingerprint)) return;
                     context.retained.push_back({endpointKind, id, fingerprint, source, equivalent});
                 };

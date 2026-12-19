@@ -50,6 +50,10 @@ bool EncodeCurrentWorldBodyV21(
     const ContainerWorldInstallViewV1& world,
     std::vector<std::uint8_t>& out) noexcept;
 
+bool EncodeCurrentWorldBodyV22(
+    const ContainerWorldInstallViewV1& world,
+    std::vector<std::uint8_t>& out) noexcept;
+
 bool EncodeCurrentWorldShippingBodyRawAttempt(
     const ContainerWorldInstallViewV1& world,
     std::vector<std::uint8_t>& out) noexcept;

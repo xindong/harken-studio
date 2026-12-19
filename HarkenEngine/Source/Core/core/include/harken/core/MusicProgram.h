@@ -222,6 +222,8 @@ const Child* FindChild(const MusicProgramView&, const Node&, U32 ordinal) noexce
 U64 ComputeMusicProgramFingerprint(const MusicProgramView&, const Node&) noexcept;
 U64 ComputeSelectionFingerprint(const MusicProgramView&, const Node&) noexcept;
 U64 ComputeTimingFingerprint(const SegmentContext&) noexcept;
+DefinitionIdentity DefinitionAt(const MusicProgramView&, U32 index) noexcept;
+U64 ProgramFingerprint(const ContainerWorldInstallViewV1&, Id) noexcept;
 
 } // namespace music
 } // namespace harken
