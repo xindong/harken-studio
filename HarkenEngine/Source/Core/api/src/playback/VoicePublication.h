@@ -69,7 +69,8 @@ harken::PlayableStartStatus CaptureTimelineVoiceInstallFromCut(
     harken::TimelineSemanticTarget finalTarget,
     harken::CapturedTimelineVoiceInstall* out,
     std::uint64_t authoredDurationFrames = UINT64_MAX,
-    std::uint64_t sourceOutputOffsetFrames = 0, bool timelineClip = false) noexcept;
+    std::uint64_t sourceOutputOffsetFrames = 0, bool timelineClip = false,
+    const harken::ResolvedPlayablePropertyCutStorageV1* musicPath = nullptr) noexcept;
 
 bool MaterializeVariableControlDiscreteLeafSchedule(
     harken::Engine& engine,

@@ -114,8 +114,7 @@ private:
     static bool Layout(std::uint32_t bindings, std::uint32_t path,
         std::uint32_t sends, std::uint32_t effects,
         CapturedTimelineVoiceInstall::ColumnRange (&ranges)[4], std::size_t& bytes) noexcept {
-        if (path > kPlaybackPathRowCapacity ||
-            effects > kTimelineMaxVoiceEffects) return false;
+        if (effects > kTimelineMaxVoiceEffects) return false;
         bytes = sizeof(CapturedTimelineVoiceInstall::Header);
         return Append<TimelineVoiceBindingInstall>(bytes, bindings, ranges[0]) &&
             Append<PlaybackPathRow>(bytes, path, ranges[1]) &&

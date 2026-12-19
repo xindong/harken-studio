@@ -2068,7 +2068,7 @@ bool VoicePool::BindPreparedSignalPath(VnVoiceHandle handle,
     std::span<const PlaybackPathRow> rows) noexcept {
     if (memguard::IsAudioTagged()) return false;
     auto* slot = SlotFor(handle);
-    if (slot == nullptr || rows.size() > kPlaybackPathRowCapacity) return false;
+    if (slot == nullptr || rows.size() > UINT32_MAX) return false;
     const auto state = slot->state.load(std::memory_order_acquire);
     if (state != SlotState::Prepared && state != SlotState::Claimed) return false;
     const auto member = [](const PlaybackPathRow& row) {

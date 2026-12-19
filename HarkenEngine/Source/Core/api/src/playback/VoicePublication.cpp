@@ -105,7 +105,8 @@ VnResult ValidateTimelineVoiceInstallInputShape(
     if (input.facts == nullptr) return VN_INVALID_ARG;
     if (input.sends.size() > UINT32_MAX ||
         input.bindings.size() > UINT32_MAX ||
-        input.pathRows.size() > harken::kPlaybackPathRowCapacity ||
+        ((input.pathRows.size() > harken::kPlaybackPathRowCapacity || input.facts->musicPathRows != 0) &&
+         input.pathRows.size() != input.facts->musicPathRows) ||
         input.effects.size() > harken::kTimelineMaxVoiceEffects) return VN_INVALID_CONFIG;
     for (const auto& binding : input.bindings) {
         if (binding.targetId >= harken::kBuiltinTargetCount || binding.curve.pointCount == 0)
@@ -173,6 +174,7 @@ harken::TimelineVoiceInstallDesc ProjectLegacyTimelineVoiceInstall(
     const harken::CapturedTimelineVoiceInstall& captured) {
     if (!captured.Valid()) return {};
     const auto input = captured.Input();
+    if (input.pathRows.size() > harken::kPlaybackPathRowCapacity) return {};
     assert(ValidateTimelineVoiceInstallInputShape(input) == VN_OK);
     auto result = CopyTimelineVoiceInstallFacts<harken::TimelineVoiceInstallDesc>(*input.facts);
     result.bindingCount = static_cast<std::uint32_t>(input.bindings.size());
@@ -2034,8 +2036,11 @@ struct ResolvedTimelineVoiceInstallSource {
 harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
     harken::Engine& engine, const harken::ResolvedPlayablePropertyCutViewV1& cut,
     const harken::PackPartitionLease* leaseOrNull, bool allowDirectActionStream,
-    ResolvedTimelineVoiceInstallSource& source) noexcept {
-    if (cut.pathCount > harken::kPlaybackPathRowCapacity)
+    ResolvedTimelineVoiceInstallSource& source,
+    const harken::ResolvedPlayablePropertyCutStorageV1* musicPath = nullptr) noexcept {
+    if (musicPath && (&musicPath->View() != &cut || !cut.pathCount || !leaseOrNull || !leaseOrNull->leaseToken))
+        return harken::PlayableStartStatus::InvalidInput;
+    if (!musicPath && cut.pathCount > harken::kPlaybackPathRowCapacity)
         return harken::PlayableStartStatus::Capacity;
     if ((cut.pathCount != 0 && cut.path == nullptr) ||
         (cut.sendCount != 0 && cut.sends == nullptr) ||
@@ -2085,6 +2090,7 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
     if (cut.effectNodeCount > harken::kTimelineMaxVoiceEffects ||
         cut.effectNodeCount > engine.config.fxSlotsPerVoice) return harken::PlayableStartStatus::Capacity;
     auto& voice = source.facts;
+    voice.musicPathRows = musicPath ? cut.pathCount : 0;
     voice.streamed = streamed;
     if (streamed) {
         voice.streamFileIndex = streamFacts.fileIndex;
@@ -2312,12 +2318,13 @@ harken::PlayableStartStatus CaptureTimelineVoiceInstallFromCut(
     harken::TimelineSemanticTarget finalTarget,
     harken::CapturedTimelineVoiceInstall* out,
     std::uint64_t authoredDurationFrames,
-    std::uint64_t sourceOutputOffsetFrames, bool timelineClip) noexcept {
+    std::uint64_t sourceOutputOffsetFrames, bool timelineClip,
+    const harken::ResolvedPlayablePropertyCutStorageV1* musicPath) noexcept {
     if (out == nullptr || harken::memguard::IsAudioTagged())
         return harken::PlayableStartStatus::InvalidInput;
     ResolvedTimelineVoiceInstallSource source;
     const auto resolved = ResolveTimelineVoiceInstallSource(
-        engine, cut, leaseOrNull, allowDirectActionStream, source);
+        engine, cut, leaseOrNull, allowDirectActionStream, source, musicPath);
     if (resolved != harken::PlayableStartStatus::Accepted) return resolved;
     return harken::CapturedTimelineVoiceInstallBuilder::Build(source.bindingCount,
         cut.pathCount, cut.sendCount, cut.effectNodeCount,

@@ -25,6 +25,11 @@ struct PlaybackPathObservation {
     PlaybackPath path{};
     std::uint32_t sendCount = 0;
     std::span<const TimelineVoiceSendInstall> sends{};
+    // Extended rows, like sends, are borrowed only for the visitor call.
+    std::span<const PlaybackPathRow> extended{};
+    std::span<const PlaybackPathRow> Rows() const noexcept {
+        return extended.empty() ? std::span<const PlaybackPathRow>(path.rows, path.rowCount) : extended;
+    }
 };
 
 bool ObserveCurrentPlaybackPaths(

@@ -230,18 +230,23 @@ struct EnginePlaybackPathStorage {
     VnObjectId soundId{};
     VnObjectId outputBusId{};
     std::uint32_t pathRowCount = 0;
+    std::uint32_t allocatedPathRows = 0;
     PlaybackPathRow firstPathRow{};
-    std::unique_ptr<PlaybackPathRow[]> additionalPathRows;
+    std::unique_ptr<PlaybackPathRow[]> pathRows;
     std::uint32_t sendCount = 0;
     std::vector<TimelineVoiceSendInstall> sends;
 
     bool PreparePath(std::size_t count, std::size_t sendRows = 0) noexcept {
-        if (memguard::IsAudioTagged() || count > kPlaybackPathRowCapacity) return false;
+        if (memguard::IsAudioTagged() || count > UINT32_MAX) return false;
         try {
             sends.resize(sendRows);
-            if (count <= 1 || additionalPathRows != nullptr) return true;
+            if (count <= 1 || count <= allocatedPathRows) return true;
             detail::LogicAllocCheckpoint(detail::LogicAllocSite::PlaybackPathStorage);
-            additionalPathRows = std::make_unique<PlaybackPathRow[]>(kPlaybackPathRowCapacity - 1u);
+            const auto capacity = std::max(count, static_cast<std::size_t>(kPlaybackPathRowCapacity));
+            auto next = std::make_unique<PlaybackPathRow[]>(capacity);
+            if (pathRowCount > 1) std::copy_n(pathRows.get(), pathRowCount, next.get());
+            pathRows = std::move(next);
+            allocatedPathRows = static_cast<std::uint32_t>(capacity);
         } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
             return false;
         }
@@ -249,12 +254,14 @@ struct EnginePlaybackPathStorage {
     }
 
     void AssignPath(std::span<const PlaybackPathRow> rows) noexcept {
-        assert(rows.size() <= kPlaybackPathRowCapacity &&
-               (rows.size() <= 1 || additionalPathRows != nullptr));
+        assert(rows.size() <= 1 || (pathRows && rows.size() <= allocatedPathRows));
         pathRowCount = static_cast<std::uint32_t>(rows.size());
-        firstPathRow = rows.empty() ? PlaybackPathRow{} : rows.front();
-        if (rows.size() > 1)
-            std::copy(rows.begin() + 1, rows.end(), additionalPathRows.get());
+        if (pathRowCount == 1) firstPathRow = rows.front();
+        if (pathRowCount > 1) std::copy(rows.begin(), rows.end(), pathRows.get());
+    }
+
+    std::span<const PlaybackPathRow> Rows() const noexcept {
+        return {pathRowCount > 1 ? pathRows.get() : &firstPathRow, pathRowCount};
     }
 
     PlaybackPathObservation Capture() const noexcept {
@@ -262,10 +269,13 @@ struct EnginePlaybackPathStorage {
         observation.voiceInstance = voiceInstance;
         observation.soundId = soundId;
         observation.outputBusId = outputBusId;
-        observation.path.rowCount = pathRowCount;
-        if (pathRowCount != 0) observation.path.rows[0] = firstPathRow;
-        if (pathRowCount > 1)
-            std::copy_n(additionalPathRows.get(), pathRowCount - 1u, observation.path.rows + 1);
+        const auto rows = Rows();
+        if (rows.size() <= kPlaybackPathRowCapacity) {
+            observation.path.rowCount = pathRowCount;
+            std::copy(rows.begin(), rows.end(), observation.path.rows);
+        } else {
+            observation.extended = rows;
+        }
         observation.sendCount = sendCount;
         observation.sends = std::span<const TimelineVoiceSendInstall>(sends).first(sendCount);
         return observation;
