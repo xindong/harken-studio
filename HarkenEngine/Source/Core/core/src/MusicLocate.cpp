@@ -271,6 +271,9 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
     if (config->order == Order::Sequence && !work.order.empty()) {
         if (config->initialCursor >= work.order.size()) return VN_BAD_PACK;
         q.index = config->initialCursor;
+        q.hasInfiniteRepeat = std::any_of(rows.begin(), rows.end(), [](const auto& row) {
+            return row.repeat.infinite != 0;
+        });
     }
     if (config->resumeFromLast && q.lottery.lastRow != absent) {
         const auto row = std::find_if(work.order.begin(), work.order.end(), [&](U32 r) {
@@ -1493,6 +1496,16 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     // its fade. Only reselection can invalidate an existing finite seam.
     if (branch.end == EndKind::Finite || reselect)
         BoundOwner(plan, c, result, branch.end, branch.exit, branch.tail);
+    else if (branch.end == EndKind::Continuous) {
+        // A later draw can prove that an unknown end does not exist. The
+        // timestamps stay unbounded, and any outer cutoff must stay intact.
+        auto i = Find(plan, result);
+        while (i != plan.instances.end() && i->end == EndKind::Unknown &&
+               Config(i->node) && i->role != Role::Stem) {
+            i->end = EndKind::Continuous;
+            i = Find(plan, i->parent);
+        }
+    }
     if (reversible) return HoldBeyondCut(plan, c, *hold, result, firstNew, stop);
     return VN_OK;
 }
@@ -1686,6 +1699,48 @@ static VnResult GrowQueues(const ReadContext& read, const SelectionHistory& hist
     return VN_OK;
 }
 
+static bool HasInfiniteRepeat(const ReadContext& read, const SelectionHistory& history, const TreePlan& plan,
+                              const Continuation& c, const ResumePoint& queue, Service service) {
+    const auto& cursor = queue.cursor;
+    if (!cursor.hasInfiniteRepeat || cursor.terminal) return false;
+    const auto owner = Find(plan, queue.owner);
+    if (owner == plan.instances.end()) return false;
+    const auto& node = owner->node;
+    const auto* config = Config(node);
+    if (!config || config->mode != Mode::Queue) return false;
+    const auto rows = node.program->Rows(*config);
+    // Packed rows are in authored order. A later pass can still reach a
+    // row before the current cursor, even after a very long finite repeat.
+    const auto first = cursor.loop + 1 < cursor.loops.total ? 0u : cursor.index;
+    for (auto index = first; index < rows.size(); ++index) {
+        const auto& row = rows[index];
+        if (!row.repeat.infinite) continue;
+        const auto* child = FindChild(*node.program, *node.handle, row.childOrdinal);
+        if (!child) continue;
+        // An empty selection skips even an infinite repeat. Probe just its
+        // first body, with no mounted rows, clips or selection reservations.
+        Layout body;
+        body.boundsOnly = true;
+        body.first = INT64_MIN;
+        body.through = -1;
+        body.now = service.now;
+        body.path = Path(plan, c, owner->id);
+        body.prefix = body.path.size();
+        auto& d = body.nodes.emplace_back();
+        d.ref = child->target;
+        d.retained = Retained(c, owner->id);
+        d.exitByParent = true;
+        d.edge = {Kind::Container, owner->ref.stableId, row.childOrdinal, row.occurrenceOrdinal, {},
+                  owner->resourceClosureToken};
+        body.path.push_back(d.edge);
+        body.stack.emplace_back();
+        if (LayoutTree(read, plan.origin.identity, history, body, service, &plan) != VN_OK) continue;
+        const auto& root = body.nodes.front();
+        if (root.deferred || root.end == EndKind::Finite || root.end == EndKind::Continuous) return true;
+    }
+    return false;
+}
+
 VnResult ExtendBlend(const ReadContext& read, const SelectionHistory& history, TreePlan& plan,
                      Continuation& c, Service service, InstanceId blend, U64 lead, bool first, U64& wake) {
     auto boundary = [&](const TreePlan& tree, const Continuation& state) {
@@ -1696,7 +1751,8 @@ VnResult ExtendBlend(const ReadContext& read, const SelectionHistory& history, T
             if (!SetsBlendEnd(tree, queue.owner, blend)) continue;
             const auto prior = Find(tree, queue.previous);
             if (prior == tree.instances.end()) continue;
-            if (prior->end == EndKind::Continuous) return forever;
+            if (prior->end == EndKind::Continuous || HasInfiniteRepeat(read, history, tree, state, queue, service))
+                return forever;
             if (prior->end == EndKind::Finite) next = std::min(next, prior->window.first);
         }
         return next;

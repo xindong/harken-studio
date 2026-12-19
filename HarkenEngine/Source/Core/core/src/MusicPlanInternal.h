@@ -67,7 +67,7 @@ struct ClipPreview {
 struct Cursor {
     U64 loop = 0, repeat = 0;
     U32 index = 0, row = absent;
-    bool occupied = false, terminal = false, recorded = false;
+    bool occupied = false, terminal = false, recorded = false, hasInfiniteRepeat = false;
     Count loops{};
     SelectionState lottery{};
     // A seek counts through rows on a private permutation. Only an

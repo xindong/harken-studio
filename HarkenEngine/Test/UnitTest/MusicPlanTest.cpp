@@ -1191,6 +1191,77 @@ TEST(MusicPlan, BlendExitWaitsForAllMembersAcrossPreparationWindows) {
     }
 }
 
+TEST(MusicPlan, BlendExitSeesOnlyReachableInfiniteRepeatsWithABody) {
+    for (const auto horizon : {.1, 10.}) for (const bool empty : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << horizon << "/" << empty);
+        Score s;
+        const auto fixed = s.Group(Mode::Match, {s.Sound(1)}, {}, Response::Fixed);
+        const auto list = s.Group(Mode::Queue, {s.Sound(1), s.Sound(1), fixed, s.Sound(1)}, {}, Response::Fixed);
+        s.rows[1].repeat.total = 3;
+        s.rows[3].repeat = {0, 1};
+        const auto blend = s.Group(Mode::Blend, {list}, {}, Response::Fixed);
+        const auto root = s.Group(Mode::Match, {blend, s.Part(4, .5)});
+        s.values[0] = empty ? 1 : 0;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, horizon), {}, p));
+        ASSERT_EQ(VN_OK, Set(s, p, 2, 1, .25));
+        if (empty) ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(.5), At(6)}, {}, p));
+        const auto change = std::find_if(p.changes.begin(), p.changes.end(), [&](const auto& c) {
+            return c.attempt.op.owner == p.instances.front().id && c.source;
+        });
+        ASSERT_NE(p.changes.end(), change);
+        EXPECT_EQ(empty ? Reason::None : Reason::NoExit, change->exitReason);
+        EXPECT_EQ(empty ? At(5) : At(.75), change->sync);
+        EXPECT_EQ(empty ? At(4.5) : At(.25), change->lock);
+    }
+}
+
+TEST(MusicPlan, BlendChecksInfiniteRowsAcrossQueuePassesWithoutExpandingRepeats) {
+    for (const bool wraps : {false, true}) {
+        Score s;
+        const auto list = s.Group(Mode::Queue, {s.Sound(1), s.Sound(1)}, {}, Response::Fixed);
+        s.containers.front().initialCursor = 1;
+        s.containers.front().queueLoop.total = wraps ? 2 : 1;
+        s.rows.front().repeat = {0, 1};
+        s.rows.back().repeat.total = 1'000'000;
+        const auto blend = s.Group(Mode::Blend, {list}, {}, Response::Fixed);
+        const auto root = s.Group(Mode::Match, {blend, s.Part(4, .5)});
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, .1), {}, p));
+        Played(p, .25);
+        s.values[1] = 1;
+        Service service{At(.25), At(.35), 64, 16, 8};
+        ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, {service, service.now, service.now}, {}, p));
+        ASSERT_FALSE(p.changes.empty());
+        EXPECT_EQ(wraps ? Reason::NoExit : Reason::None, p.changes.back().exitReason);
+        if (wraps) EXPECT_EQ(At(.75), p.changes.back().sync);
+        else EXPECT_GE(p.changes.back().sync, At(1'000'000));
+        EXPECT_LT(s.soundReads, 16u);
+    }
+}
+
+TEST(MusicPlan, DiscoveredInfiniteMemberEndsTheWaitDespiteAnUnfinishedParallelQueue) {
+    Score s;
+    const auto first = s.Group(Mode::Queue, {s.Sound(1), s.Sound(1)}, {}, Response::Fixed);
+    s.rows.front().repeat.total = 3;
+    s.loops.back() = {0, 1};
+    const auto second = s.Group(Mode::Queue, {s.Sound(1)}, {}, Response::Fixed);
+    s.rows.back().repeat.total = 100;
+    const auto blend = s.Group(Mode::Blend, {first, second}, {}, Response::Fixed);
+    const auto root = s.Group(Mode::Match, {blend, s.Part(4, .5)});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, .1), {}, p));
+    ASSERT_EQ(VN_OK, Set(s, p, 1, 1, .25));
+    ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(.5), At(4)}, {}, p));
+    const auto change = std::find_if(p.changes.begin(), p.changes.end(), [&](const auto& c) {
+        return c.attempt.op.owner == p.instances.front().id && c.source;
+    });
+    ASSERT_NE(p.changes.end(), change);
+    EXPECT_EQ(Reason::NoExit, change->exitReason);
+    EXPECT_EQ(At(.5), change->lock);
+    EXPECT_EQ(At(1), change->sync);
+}
+
 TEST(MusicPlan, DeferredBlendKeepsTheOriginalHandoffAcrossLongListsAndWithdrawal) {
     for (const bool cancel : {false, true}) {
         Score s;
