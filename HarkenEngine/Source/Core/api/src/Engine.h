@@ -1399,6 +1399,7 @@ public:
             [](void* context, BusSlotRef bus) noexcept {
                 static_cast<Engine*>(context)->busEffects.ConsumeDormant(bus.index);
             }});
+        variables.AttachWriteClock(*this);
         variables.AttachTargetRetirementStorage(this, [](void* context) noexcept {
             auto& engine = *static_cast<Engine*>(context);
             return engine.params.PrepareRetiringTargetStorage() && engine.busTargets.PrepareRetiringTargetStorage();

@@ -450,4 +450,92 @@ TEST(MusicTransitionHost, PendingBeatKeepsItsRemainingFramesAndItsOriginalDecisi
         host.Stop();
     }
 }
+
+TEST(MusicTransitionHost, OnePauseMovesEveryRootInTheSameOutputFrame) {
+    Host host;
+    auto& f = host.pack;
+    f.MakeSegment(f.Stereo(rate, .125f, 0));
+    const auto play = f.Play(f.music.nodes.front().self);
+    f.steps = {play, play, play};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(18));
+    VnMusicActionStatusV1 status{};
+    for (unsigned cycle = 0; cycle < 4; ++cycle) {
+        SCOPED_TRACE(cycle);
+        ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+        ASSERT_EQ(3u, status.rootCount);
+        const auto paused = status.effectiveMixFrame;
+        ASSERT_NO_FATAL_FAILURE(host.Render(12));
+        ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+        ASSERT_EQ(VN_MUSIC_ACTION_PAUSED, status.state);
+        ASSERT_EQ(paused, status.effectiveMixFrame);
+        Sample(host, paused - 1, .375f, 0);
+        Sample(host, paused, 0, 0);
+        ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+        const auto resumed = status.effectiveMixFrame;
+        ASSERT_NO_FATAL_FAILURE(host.Render(10));
+        Sample(host, resumed - 1, 0, 0);
+        Sample(host, resumed, .375f, 0);
+    }
+    ASSERT_NO_FATAL_FAILURE(host.Render(100));
+    EXPECT_EQ(rate / 2, host.Audible());
+    host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+}
+
+TEST(MusicTransitionHost, DelayedWritesAreObservedInBothActionOrdersAndAfterSeek) {
+    for (int scenario = 0; scenario < 4; ++scenario) {
+        SCOPED_TRACE(scenario);
+        Host host;
+        auto& f = host.pack;
+        f.MakeTwoSounds(f.Stereo(rate, .125f, 0), f.Stereo(rate, 0, .25f));
+        f.music.containers.front().rules = {0, 1};
+        f.music.rules.push_back({.stableRuleOrdinal = 1, .exitAt = m::ExitAt::Immediate});
+        const auto play = f.Play(f.music.nodes.front().self);
+        const auto set = f.Set(f.variableId, 1.f, 200000000);
+        f.steps = {play, set};
+        if (scenario & 1) std::swap(f.steps.front(), f.steps.back());
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.Render(16));
+        ASSERT_GT(host.pcm.back(), .1f);
+        if (scenario >= 2) {
+            VnMusicActionStatusV1 status{};
+            ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_SEEK, status, 2400));
+        }
+        ASSERT_NO_FATAL_FAILURE(host.Render(44));
+        const auto it = std::find_if(host.right.begin(), host.right.end(), [](float s) { return s != 0; });
+        EXPECT_NE(it, host.right.end());
+        const auto at = static_cast<std::size_t>(it - host.right.begin());
+        EXPECT_GE(at, host.Onset() + frame(.2));
+        EXPECT_LT(at, host.Onset() + frame(.24));
+        Sample(host, host.Onset() + frame(.15), .125f, 0);
+        Sample(host, host.Onset() + frame(.25), 0, .25f);
+        host.Stop();
+    }
+}
+
+TEST(MusicTransitionHost, ANewListenerFindsWritesAcceptedBeforeItsSubtreeWasSelected) {
+    Host host;
+    ScoreBuilder s(host.pack);
+    auto& f = host.pack;
+    const m::Rule immediate{.exitAt = m::ExitAt::Immediate};
+    const auto low = s.Sound(1, 0, .125f);
+    const auto high = s.Sound(1, 0, .25f);
+    const auto intro = s.Sound(1, .125f, 0);
+    const auto inner = s.Group({low, high}, s.inner, {immediate});
+    const auto root = s.Group({intro, inner}, f.variableId, {immediate});
+    f.steps = {f.Play(root), f.Set(s.inner, 1.f, 400000000)};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(16));
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Render(100));
+    Sample(host, host.Onset() + frame(.25), 0, .125f);
+    Sample(host, host.Onset() + frame(.45), 0, .25f);
+    host.Stop();
+}
 } // namespace

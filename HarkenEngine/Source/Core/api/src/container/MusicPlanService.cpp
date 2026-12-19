@@ -45,6 +45,9 @@ VnResult ResolvePath(harken::Engine& engine, const harken::EngineMusicSource& tr
     return status == Status::Ok ? VN_OK : status == Status::Capacity ? VN_BACKPRESSURE : VN_BAD_PACK;
 }
 
+void EnqueueMusicWrite(void* context, const harken::VariableScopeKey& scope, VnVariableId variable,
+    U64 received, U64 due, harken::LogicCommitSequence sequence, U32 ordinal) noexcept;
+
 // A single read cut spans every choice, including variable-bound source rates.
 // Capture lazily so a static Track never consumes a variable service slot.
 struct MusicInputs {
@@ -80,6 +83,9 @@ struct MusicInputs {
                 tree.inputs.push_back(variable);
                 if (tree.writes.capacity() == 0)
                     tree.writes.reserve(engine.timelinePool.PageCount() + 1ull);
+                // A delayed write can predate this root, seek or newly selected
+                // branch. The initial cut covers only orders already due.
+                engine.variables.VisitFutureWrites(variable, frame, &tree, EnqueueMusicWrite);
             } catch (...) {
                 harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
                 return VN_OUT_OF_MEMORY;
@@ -255,42 +261,43 @@ VnResult MakeMusicRecord(harken::Engine& engine, harken::EngineMusicTree& tree,
     return VN_OK;
 }
 
-void NoteMusicWrite(void* context, const harken::VariableScopeKey& scope,
-    VnVariableId variable, U64 due, harken::LogicCommitSequence sequence, U32 ordinal) noexcept {
-    auto& engine = *static_cast<harken::Engine*>(context);
-    if (!engine.musicSession) return;
+void EnqueueMusicWrite(void* context, const harken::VariableScopeKey& scope, VnVariableId variable,
+    U64 received, U64 due, harken::LogicCommitSequence sequence, U32 ordinal) noexcept {
+    auto& tree = *static_cast<harken::EngineMusicTree*>(context);
     const auto emitter = scope.scope == harken::VariableScopeV1::Global ? VnEmitterHandle{} :
         (static_cast<U64>(scope.emitterGeneration) << 32) | scope.emitterSlot;
-    const auto blocks = engine.mixer.BlocksRendered();
-    const U64 received = blocks > mu::forever / engine.config.blockFrames ?
-        mu::forever : blocks * engine.config.blockFrames;
-    for (const auto& owned : engine.musicSession->trees) {
-        auto& tree = *owned;
-        const auto& id = tree.plan.origin.identity;
-        if (tree.cancelled || tree.failed || (emitter && id.emitter != emitter) ||
-            (id.commitSequence == sequence && ordinal < id.executionOrdinal) ||
-            std::find(tree.inputs.begin(), tree.inputs.end(), variable) == tree.inputs.end()) continue;
-        harken::EngineMusicWrite write{variable, emitter, received, due, sequence, ordinal};
-        write.logicalReceived = tree.transport.ToLogicalFrame(received);
-        if (tree.plan.paused) write.logicalReceived = std::min(write.logicalReceived, tree.pauseAt);
-        if (tree.controlState == VN_MUSIC_ACTION_RESUMING && due <= tree.controlAt)
-            write.logicalDue = tree.pauseAt;
-        // A control transaction is observed as one cut. Multiple writes for
-        // the same output boundary determine the final value together.
-        const auto found = std::find_if(tree.writes.begin(), tree.writes.end(),
-            [due](const auto& previous) { return previous.due == due; });
-        if (found != tree.writes.end()) {
-            if (sequence >= found->sequence) *found = write;
-            ++tree.coalesced;
-        } else if (tree.writes.size() < tree.writes.capacity()) {
-            tree.writes.push_back(write);
-        } else {
-            // The variable service retains the values. Read the whole cut on
-            // wake even if more scheduled orders arrived than writable pages.
-            if (!tree.refresh || due < tree.refresh->due) tree.refresh = write;
-            ++tree.coalesced;
-        }
+    const auto& id = tree.plan.origin.identity;
+    if (tree.cancelled || tree.failed || (emitter && id.emitter != emitter) ||
+        (id.commitSequence == sequence && ordinal < id.executionOrdinal && due <= tree.base) ||
+        std::find(tree.inputs.begin(), tree.inputs.end(), variable) == tree.inputs.end()) return;
+    harken::EngineMusicWrite write{variable, emitter, received, due, sequence, ordinal};
+    write.logicalReceived = tree.transport.ToLogicalFrame(received);
+    if (tree.plan.paused) write.logicalReceived = std::min(write.logicalReceived, tree.pauseAt);
+    if (tree.controlState == VN_MUSIC_ACTION_RESUMING && due <= tree.controlAt)
+        write.logicalDue = tree.pauseAt;
+    // A control transaction is observed as one cut. Multiple writes for
+    // the same output boundary determine the final value together.
+    const auto found = std::find_if(tree.writes.begin(), tree.writes.end(),
+        [due](const auto& previous) { return previous.due == due; });
+    if (found != tree.writes.end()) {
+        if (std::tie(sequence, ordinal) >= std::tie(found->sequence, found->ordinal)) *found = write;
+        ++tree.coalesced;
+    } else if (tree.writes.size() < tree.writes.capacity()) {
+        tree.writes.push_back(write);
+    } else {
+        // The variable service retains the values. Read the whole cut on
+        // wake even if more scheduled orders arrived than writable pages.
+        if (!tree.refresh || due < tree.refresh->due) tree.refresh = write;
+        ++tree.coalesced;
     }
+}
+
+void NoteMusicWrite(void* context, const harken::VariableScopeKey& scope, VnVariableId variable,
+    U64 received, U64 due, harken::LogicCommitSequence sequence, U32 ordinal) noexcept {
+    auto& engine = *static_cast<harken::Engine*>(context);
+    if (!engine.musicSession) return;
+    for (const auto& owned : engine.musicSession->trees)
+        EnqueueMusicWrite(owned.get(), scope, variable, received, due, sequence, ordinal);
 }
 
 void DiscardUnpublishedTrees(harken::EngineMusicSession& session) noexcept {

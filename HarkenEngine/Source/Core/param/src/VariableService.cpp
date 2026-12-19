@@ -1483,6 +1483,30 @@ void VariableServiceV1::CommitPreparedActionWrite(PreparedVariableWriteToken* pr
     CommitPreparedWriteImpl(prepared, activated.Sequence(), nullptr, &activated);
 }
 
+void VariableServiceV1::VisitFutureWrites(VnVariableId variable, std::uint64_t after, void* context,
+    AcceptedWriteObserver observer) const noexcept {
+    if (!observer) return;
+    for (const auto& row : history_) {
+        if (!row.used || row.variableId != variable || row.state == RowState::Terminal ||
+            row.world != worldGeneration_ || row.transport != transport_.Current()) continue;
+        const auto due = row.state == RowState::PageCommitted || row.placementHeld ?
+            row.committedFrame : row.requestedFrame;
+        if (due > after)
+            observer(context, row.scope, row.variableId, row.receivedFrame, due,
+                     row.ticket.sequence, row.executionOrdinal);
+    }
+}
+
+// A delayed write reserves its own slice. Publishing every preceding page
+// here would prevent unrelated starts and switches before the write is due.
+static std::uint64_t CurrentWriteFrontier(const ScheduledTransactionPool& timeline,
+    std::uint64_t frame) noexcept {
+    const std::uint64_t quantum = timeline.QuantumFrames();
+    const auto first = timeline.WindowStartFrame();
+    if (frame > first && frame - first > quantum * timeline.PublishLeadQuanta()) return 0;
+    return frame > UINT64_MAX - quantum ? UINT64_MAX : frame + quantum;
+}
+
 void VariableServiceV1::CommitPreparedWriteImpl(PreparedVariableWriteToken* prepared,
     LogicCommitSequence sequence, const LogicCommitCoordinator::ConsumedIssue* consumed,
     const ActionFiringTable::ChildActivationReceipt* activated, bool supersede) noexcept {
@@ -1529,9 +1553,13 @@ void VariableServiceV1::CommitPreparedWriteImpl(PreparedVariableWriteToken* prep
     historyHighWater_ = std::max<std::uint64_t>(
         historyHighWater_, occupiedRevisions_);
     ++acceptedCount_;
+    const auto blocks = writeClock_ ? writeClock_->mixer.BlocksRendered() : 0;
+    const auto size = timeline_.QuantumFrames();
+    row.receivedFrame = !writeClock_ ? timeline_.WindowStartFrame() :
+        (size && blocks > UINT64_MAX / size ? UINT64_MAX : blocks * size);
     NotifyHistorySource(row);
     if (acceptedWriteObserver_) acceptedWriteObserver_(writeObserverContext_, row.scope,
-        row.variableId, row.requestedFrame, sequence, row.executionOrdinal);
+        row.variableId, row.receivedFrame, row.requestedFrame, sequence, row.executionOrdinal);
     prepared->owner_ = nullptr;
     prepared->slot_ = UINT32_MAX;
     prepared->prepared_ = false;
@@ -1622,7 +1650,7 @@ void VariableServiceV1::CommitPreparedActionSourcesImpl(const LogicCommitCoordin
         row.placementHeld = false;
         row.preparedEngine = nullptr;
         pendingPlaybackPublicationThrough_ = std::max(pendingPlaybackPublicationThrough_,
-            row.committedFrame + timeline_.QuantumFrames());
+            CurrentWriteFrontier(timeline_, row.committedFrame));
     }
 }
 
@@ -3528,7 +3556,7 @@ void VariableServiceV1::PrepareClaimedSlicesImpl(Engine& engine, WorkSpan work,
         row.state = RowState::PageCommitted;
         NotifyHistorySource(row);
         SyncBatchState(row);
-        publishThrough = std::max(publishThrough, row.committedFrame + timeline_.QuantumFrames());
+        publishThrough = std::max(publishThrough, CurrentWriteFrontier(timeline_, row.committedFrame));
     }
     pendingPlaybackPublicationThrough_ = std::max(pendingPlaybackPublicationThrough_, publishThrough);
     if (publishPages) PublishPreparedPlaybackPages();

@@ -726,7 +726,10 @@ public:
     bool PrepareActionResultBacking(std::uint32_t futureWrites,
         ActionVariableResultBacking* out) noexcept;
     using AcceptedWriteObserver = void (*)(void*, const VariableScopeKey&, VnVariableId,
-        std::uint64_t, LogicCommitSequence, std::uint32_t) noexcept;
+        std::uint64_t, std::uint64_t, LogicCommitSequence, std::uint32_t) noexcept;
+    void AttachWriteClock(const Engine& owner) noexcept { writeClock_ = &owner; }
+    void VisitFutureWrites(VnVariableId variable, std::uint64_t after, void* context,
+        AcceptedWriteObserver observer) const noexcept;
     void ObserveAcceptedWrites(void* context, AcceptedWriteObserver observer) noexcept {
         writeObserverContext_ = context;
         acceptedWriteObserver_ = observer;
@@ -1164,6 +1167,7 @@ private:
         VnVariableId variableId{};
         float value = 0.0f;
         std::uint64_t requestedFrame = 0;
+        std::uint64_t receivedFrame = 0;
         LogicCommitTicket ticket{};
         std::uint32_t executionOrdinal = 0;
         std::uint64_t requiredCommandFrontier = 0;
@@ -1502,6 +1506,7 @@ private:
     TransportEpochOwner& transport_;
     VariableSliceTable& slices_;
     ScheduledTransactionPool& timeline_;
+    const Engine* writeClock_ = nullptr;
     void* writeObserverContext_ = nullptr;
     AcceptedWriteObserver acceptedWriteObserver_ = nullptr;
     void* targetRetirementStorageContext_ = nullptr;
