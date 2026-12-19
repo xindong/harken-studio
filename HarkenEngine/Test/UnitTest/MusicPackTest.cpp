@@ -282,6 +282,66 @@ TEST(MusicPack, ReplaceKeepsScheduledRuleAndPlayingSamplesUntilReleased) {
     EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(second));
 }
 
+TEST(MusicPack, ReplacementCannotBorrowAnIdenticallyNamedPlayableFromAnUnrelatedAction) {
+    Fixture a, b;
+    a.MakeMatch(a.Stereo(256, .25f, 0));
+    b.MakeMatch(b.Stereo(256, 0, .5f));
+    b.actionId = harkentest::ObjectId(100134);
+    b.contentId = PackId("action_" + ObjectIdString(b.actionId));
+    ASSERT_TRUE(a.Build());
+    ASSERT_TRUE(b.Build());
+    harkentest::EngineSession session(harkentest::MakeNullConfig(8, 256, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    VnCanonicalPackSetActivationReportV1 report{};
+    VnPackHandle first{}, second{};
+    ASSERT_EQ(VN_OK, Activate(a, report, nullptr, &first));
+    PackIdentityLookup oldRoot, newRoot;
+    ASSERT_EQ(VN_OK, engine.AcquirePackIdentityLease(a.actionId, &oldRoot));
+    m::MusicRevision revision;
+    m::MusicRevisionLease pin;
+    const auto kind = PlayableKindV1::Container;
+    ASSERT_EQ(VN_OK, QueryMusicRevision(engine, oldRoot.lease, kind, a.rootId, revision));
+    EXPECT_EQ(a.contentId, revision.ownerStableId);
+    ASSERT_EQ(VN_OK, Activate(b, report, nullptr, &second));
+    ASSERT_EQ(VN_OK, engine.AcquirePackIdentityLease(b.actionId, &newRoot));
+    EXPECT_EQ(VN_CONTENT_NOT_LOADED, QueryMusicRevision(engine, oldRoot.lease, kind, a.rootId, revision));
+    EXPECT_EQ(VN_CONTENT_NOT_LOADED, AcquireMusicRevision(engine, oldRoot.lease, kind, a.rootId, pin));
+    EXPECT_FALSE(pin);
+    ASSERT_EQ(VN_OK, AcquireMusicRevision(engine, newRoot.lease, kind, b.rootId, pin));
+    EXPECT_EQ(b.contentId, pin.revision.ownerStableId);
+    EXPECT_EQ(VN_OK, ReleaseMusicRevision(engine, pin));
+    EXPECT_EQ(VN_OK, engine.ReleasePackIdentityLease(oldRoot.lease));
+    EXPECT_EQ(VN_OK, engine.ReleasePackIdentityLease(newRoot.lease));
+}
+
+TEST(MusicPack, SignalSourceUsesTheExactContainerDefinition) {
+    Fixture f;
+    f.MakeMatch(f.Stereo(256, .25f, 0));
+    ASSERT_TRUE(f.RefreshReferences());
+    const auto& root = f.music.nodes.front();
+    SignalReceiverV1 receiver;
+    receiver.target.stableId = VN_BUS_MASTER;
+    SignalRelationV1 relation;
+    relation.stableId = harkentest::ObjectId(100148);
+    relation.source = {SignalEndpointKindV1::Container, 0, f.rootId,
+                       root.self.expectedProgramSemanticFingerprint, root.programFingerprint};
+    relation.target = receiver.target;
+    f.receivers = {receiver};
+    f.relations = {relation};
+    ASSERT_TRUE(f.Build());
+    harkentest::EngineSession session(harkentest::MakeNullConfig(8, 256, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    VnCanonicalPackSetActivationReportV1 report{};
+    VnPackHandle content{};
+    ASSERT_EQ(VN_OK, Activate(f, report, nullptr, &content));
+    const auto published = session.Engine()->packComposition.CompositeGeneration();
+    ++f.relations.front().source.expectedProgramFingerprint;
+    ASSERT_TRUE(f.Build());
+    EXPECT_EQ(VN_BAD_PACK, Activate(f, report, nullptr, &content));
+    EXPECT_EQ(published, session.Engine()->packComposition.CompositeGeneration());
+}
+
 TEST(MusicPack, MusicPayloadDoesNotLeakIntoLegacyBodiesOrReplay) {
     Fixture f;
     f.MakeSegment(f.Stereo(256, .5f, .5f));

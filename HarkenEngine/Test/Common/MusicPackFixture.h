@@ -377,7 +377,8 @@ struct Fixture {
 
 inline VnResult Activate(Fixture& f, VnCanonicalPackSetActivationReportV1& report,
                          const char* contentPath = nullptr, VnPackHandle* contentHandle = nullptr) {
-    const bool replace = contentHandle && *contentHandle;
+    // Keep Init when swapping the entire content set as well as for an in-place revision.
+    const bool replace = contentHandle && report.initHandle;
     VnCanonicalPackSetMemberV2 members[2]{};
     VnCanonicalPackSetMemberResultV1 results[2]{};
     for (unsigned i = 0; i < 2; ++i) {
