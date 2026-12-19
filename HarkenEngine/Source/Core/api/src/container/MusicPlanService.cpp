@@ -813,16 +813,41 @@ VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64
     U64 earliest, bool& waiting, bool* reapplyWrite, Listeners* blocked) {
     waiting = false;
     U64 newVoices = 0;
+    const bool hasReplannedReads = std::any_of(proposed.media.begin(), proposed.media.end(),
+        [](const auto& item) { return item.pollingFor != 0; });
+    std::vector<std::size_t> stagedForWrite;
+    Listeners polled;
     std::optional<U64> available;
     for (const auto& leaf : proposed.plan.leaves) {
         const auto& need = leaf.need;
         if (CurrentLeaf(tree, need) || need.required.first >= need.required.last) continue;
         const bool opening = MusicLeafIncluded(proposed.plan, leaf, proposed.through);
         if (!opening && !AnticipateStream(proposed, need)) continue;
-        if (!proposed.listeners.empty()) {
+        if (hasReplannedReads || !proposed.listeners.empty()) {
             mu::MediaDeadline scope;
-            if (mu::CheckMediaDeadline(proposed.plan, need.attempt, scope, need.leaf.id) != VN_OK ||
-                !Includes(proposed.listeners, scope.owner)) continue;
+            const bool known = mu::CheckMediaDeadline(proposed.plan, need.attempt, scope, need.leaf.id) == VN_OK;
+            if (!proposed.listeners.empty() && (!known || !Includes(proposed.listeners, scope.owner))) continue;
+            if (hasReplannedReads && known && scope.liveTarget && scope.owner) {
+                if (Includes(polled, scope.owner)) continue;
+                for (auto& held : proposed.media) {
+                    if (held.pollingFor != scope.owner) continue;
+                    Remember(polled, scope.owner);
+                    if (!held.reservation) return VN_BAD_PACK;
+                    auto status = held.proof.state == mu::MusicMediaState::Covered ? VN_OK :
+                        held.reservation->Poll(held.reservation->Request().key, held.proof);
+                    if (status == VN_BACKPRESSURE && NoStreamSlot(engine, held) &&
+                        !ReleasingTarget(tree, proposed.plan, scope.owner, true))
+                        status = VN_NO_STREAM;
+                    if (earliest > std::max(scope.sourceLimit, scope.rejoinThrough)) status = VN_DEVICE_ERROR;
+                    if (status != VN_OK && status != VN_BACKPRESSURE)
+                        return RejectMedia(engine, tree, proposed, held.need, scope, now, status);
+                    if (status == VN_BACKPRESSURE) {
+                        if (blocked) Remember(*blocked, scope.owner);
+                        waiting = true;
+                    }
+                }
+                if (Includes(polled, scope.owner)) continue;
+            }
         }
         if (need.required.last <= now && std::none_of(proposed.media.begin(), proposed.media.end(),
             [&](const auto& item) { return SameLeaf(item.need, need); })) continue;
@@ -858,6 +883,13 @@ VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64
             });
             if (staged != tree.buffered.end()) {
                 if (!opening) continue;
+                // A speculative write can still block on another listener.
+                // The current score owns its proven reads until that write
+                // is ready, including on the first tick of an opening Clip.
+                if (proposed.write) {
+                    stagedForWrite.push_back(static_cast<std::size_t>(staged - tree.buffered.begin()));
+                    continue;
+                }
                 proposed.media.push_back(std::move(*staged));
                 tree.buffered.erase(staged);
                 item = std::prev(proposed.media.end());
@@ -927,6 +959,11 @@ VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64
         }
         if (status != VN_OK) return status;
     }
+    if (!waiting && !stagedForWrite.empty()) {
+        for (const auto slot : stagedForWrite)
+            proposed.media.push_back(std::move(tree.buffered[slot]));
+        std::erase_if(tree.buffered, [](const auto& held) { return !held.reservation; });
+    }
     return VN_OK;
 }
 
@@ -949,6 +986,11 @@ VnResult ProveMedia(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 
         proposed.rejectedOwner = 0;
         if (blocked) blocked->clear();
         std::erase_if(proposed.media, [&](const auto& entry) {
+            if (entry.pollingFor)
+                return std::none_of(proposed.plan.changes.begin(), proposed.plan.changes.end(),
+                    [&](const auto& c) {
+                        return c.stage == mu::ChangeStage::Prepared && c.attempt.op.owner == entry.pollingFor;
+                    });
             return std::none_of(proposed.plan.leaves.begin(), proposed.plan.leaves.end(),
                 [&](const auto& leaf) { return SameMedia(entry.need, leaf.need); });
         });
@@ -1403,6 +1445,7 @@ void ReconcileWaiting(harken::Engine& engine, Tree& tree, Proposal& next, U64 no
             if (!old.reservation || !SameListenerInput(old.need, need)) continue;
             auto& entry = next.media.emplace_back(std::move(old));
             entry.need = need;
+            entry.pollingFor = 0;
             entry.preflight = true;
             next.sourceAdvanced = true;
             break;
@@ -1675,7 +1718,7 @@ U64 NextDecodeFrame(const harken::Engine& engine, const Proposal& request, U64 e
         return ch.stage == mu::ChangeStage::Prepared && ch.actualEnter == mu::EnterAt::SamePosition &&
             (listeners.empty() || Includes(listeners, ch.attempt.op.owner)) &&
             std::any_of(request.media.begin(), request.media.end(), [&](const auto& item) {
-                return item.reservation && item.need.attempt == ch.attempt &&
+                return item.reservation && (item.need.attempt == ch.attempt || item.pollingFor == ch.attempt.op.owner) &&
                     (item.preflight || item.need.required.first < earliest);
             });
     });
@@ -1708,6 +1751,7 @@ VnResult ReuseStreams(harken::Engine& engine, Tree& tree, Proposal& refreshed,
             if (status != VN_OK && item.reservation->Retarget(request, item.proof) != VN_OK) continue;
             auto& reused = refreshed.media.emplace_back(std::move(item));
             reused.need = need;
+            reused.pollingFor = 0;
             reused.preflight = false;
             break;
         }
@@ -1815,6 +1859,7 @@ VnResult PublishIndependent(harken::Engine& engine, harken::EnginePlayableServic
     // Waiting siblings and the currently audible sources keep their slots.
     std::erase_if(pending.media, [&](const auto& item) {
         if (item.need.source.residentExactMedia) return false;
+        if (item.pollingFor) return Includes(ready, item.pollingFor);
         mu::MediaDeadline scope;
         return mu::CheckMediaDeadline(pending.plan, item.need.attempt, scope, item.need.leaf.id) == VN_OK &&
             scope.liveTarget && Includes(ready, scope.owner);
@@ -1830,19 +1875,15 @@ VnResult PublishIndependent(harken::Engine& engine, harken::EnginePlayableServic
             waiting = true;
             return VN_OK;
         }
-        // Poll the new offset on the next pass instead of reopening the
-        // old one. A fresh proof is mandatory before this read can play.
+        // Hold the real input and the owning listener separately. A
+        // newly selected Clip may have no matching leaf in the old plan.
         std::erase_if(candidate->media, [&](auto& item) {
             if (!item.reservation) return false;
-            const auto original = std::find_if(pending.plan.leaves.begin(), pending.plan.leaves.end(),
-                [&](const auto& leaf) {
-                    return SameListenerInput(leaf.need, item.need) &&
-                        std::none_of(pending.media.begin(), pending.media.end(),
-                            [&](const auto& held) { return SameMedia(held.need, leaf.need); });
-                });
-            if (original == pending.plan.leaves.end()) return false;
+            mu::MediaDeadline scope;
+            if (mu::CheckMediaDeadline(candidate->plan, item.need.attempt, scope, item.need.leaf.id) != VN_OK ||
+                !scope.liveTarget || !Includes(ready, scope.owner)) return false;
             auto& held = pending.media.emplace_back(std::move(item));
-            held.need = original->need;
+            held.pollingFor = scope.owner;
             held.preflight = true;
             pending.sourceAdvanced = true;
             return true;

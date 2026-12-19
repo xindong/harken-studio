@@ -69,6 +69,9 @@ struct EngineMusicPrebuffer {
     // The decoder still belongs to an earlier attempt. Poll it to completion
     // but require a fresh window proof before installing the new attempt.
     bool preflight = false;
+    // A replan may land in another Clip. The old plan must poll this
+    // listener's new read without using it as proof for the old Clip.
+    music::InstanceId pollingFor = 0;
 };
 
 struct EngineMusicRefusal {

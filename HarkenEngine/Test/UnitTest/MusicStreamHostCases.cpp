@@ -878,11 +878,21 @@ TEST(MusicStreamHost, AnOccupiedStreamSlotRejectsTheSwitchWithoutStoppingItsSour
 
 // Each independent listener owns one bit of the mix. Its source is on the
 // left and its target on the right, so gaps and double starts are observable.
-std::array<Ref, 3> AddListenerStems(Fixture& f, unsigned count, unsigned streamMask, m::ExitAt exit) {
+std::array<Ref, 3> AddListenerStems(Fixture& f, unsigned count, unsigned streamMask, m::ExitAt exit,
+                                   bool splitLast = false) {
     ScoreBuilder score(f);
     constexpr auto ticks = 3 * 1920;
     const auto track = [&](Ref sound) {
         const auto index = static_cast<m::U32>(f.music.tracks.size());
+        if (splitLast && index == 3) {
+            // The first beat and the next one use different Sounds.
+            f.additionalMedia.back().stream = true;
+            const auto more = score.Sound(2.5, 0, 2 * otherSource);
+            f.music.tracks.push_back({m::absent, {index, 2}});
+            f.music.clips.push_back({ObjectId(16800 + index), 1, 1 + index, 0, 0, 0, 0, 1728});
+            f.music.clips.push_back({ObjectId(16801 + index), 1, 2 + index, 1, 1, 1, 1728, ticks - 1728});
+            return score.Add(Kind::Track, index, {sound, more});
+        }
         f.music.tracks.push_back({m::absent, {index, 1}});
         f.music.clips.push_back({ObjectId(16800 + index), 1, 1 + index, 0, 0, 0, 0, ticks});
         return score.Add(Kind::Track, index, {sound});
@@ -891,7 +901,7 @@ std::array<Ref, 3> AddListenerStems(Fixture& f, unsigned count, unsigned streamM
     for (unsigned i = 0; i < count; ++i) {
         const auto weight = otherSource * (1u << i);
         const auto a = track(score.Sound(3, weight, 0));
-        const auto b = track(score.Sound(3, 0, weight));
+        const auto b = track(score.Sound(3, 0, splitLast && i == 1 ? weight * .25f : weight));
         f.additionalMedia.back().stream = (streamMask & (1u << i)) != 0;
         owners[i] = score.Group({a, b}, f.variableId, {{.exitAt = exit}});
     }
@@ -980,11 +990,16 @@ TEST(MusicStreamHost, RefusingAPreparedBeatReportsFailureWithoutASecondCancellat
     CheckListenerCapacity(2, 1, 0, m::ExitAt::NextBeat);
 }
 
+enum class ReadTiming { SecondBeat, ThirdBeat, AcrossClips, DuringOpening };
+
 void CheckScheduledLiveReads(unsigned delayedMask, bool bothStreaming = false, unsigned held = 0,
-                             bool waitAnotherBeat = false) {
+                             ReadTiming timing = ReadTiming::SecondBeat) {
+    const bool splitLast = timing == ReadTiming::AcrossClips;
+    const bool opening = timing == ReadTiming::DuringOpening;
+    const bool waitAnotherBeat = timing == ReadTiming::ThirdBeat || opening;
     Host host;
     auto& f = host.pack;
-    const auto owners = AddListenerStems(f, 2, bothStreaming ? 3u : delayedMask, m::ExitAt::NextBeat);
+    const auto owners = AddListenerStems(f, 2, bothStreaming ? 3u : delayedMask, m::ExitAt::NextBeat, splitLast);
     ASSERT_TRUE(f.Build());
     PackBytes init{f.init}, content{f.content};
     ASSERT_NO_FATAL_FAILURE(content.Locate(f.additionalMedia[delayedMask == 2 ? 2 : 0].planar));
@@ -992,13 +1007,19 @@ void CheckScheduledLiveReads(unsigned delayedMask, bool bothStreaming = false, u
         PackBytes other{f.content};
         ASSERT_NO_FATAL_FAILURE(other.Locate(f.additionalMedia[2].planar));
         if (held) {
-            const auto& lastReader = held == 1 ? content : other;
+            const auto& lastReader = held == 1 && !splitLast ? content : other;
             const auto chunk = lastReader.chunkFrames;
             content.seek = lastReader.first + (rate / 2 / chunk) * chunk * 2 * sizeof(float);
             content.holdSeek.store(true);
         }
         content.first = std::min(content.first, other.first);
         content.last = std::max(content.last, other.last);
+        if (splitLast) {
+            PackBytes later{f.content};
+            ASSERT_NO_FATAL_FAILURE(later.Locate(f.additionalMedia[3].planar));
+            content.first = std::min(content.first, later.first);
+            content.last = std::max(content.last, later.last);
+        }
     }
     auto config = HostConfig();
     config.prebufferMs = 1;
@@ -1018,7 +1039,7 @@ void CheckScheduledLiveReads(unsigned delayedMask, bool bothStreaming = false, u
     // Release the payload between the two beats. The other listener
     // must be free to use the first beat while this read is in flight.
     ASSERT_NO_FATAL_FAILURE(host.Render(110, true));
-    content.hold.store(false);
+    (splitLast ? content.holdSeek : content.hold).store(false);
     ASSERT_TRUE(content.entered.load());
     ASSERT_FALSE(content.failed.load() || content.readOnCaller.load());
     ASSERT_GT(host.pcm.size(), first);
@@ -1030,10 +1051,23 @@ void CheckScheduledLiveReads(unsigned delayedMask, bool bothStreaming = false, u
     if (held) {
         // Let exactly one of the two readers request its next beat.
         ASSERT_TRUE(content.enteredSeek.load());
-        ASSERT_NO_FATAL_FAILURE(host.Render(waitAnotherBeat ? 92 : 12, true));
-        content.holdSeek.store(false);
+        if (opening) {
+            // At block 182 the scheduled sibling enters the preparation
+            // window. Resolve the other read just before that pass, but
+            // keep its new sample range unavailable until after beat two.
+            ASSERT_NO_FATAL_FAILURE(host.Render(47, true));
+            content.hold.store(true);
+            content.holdSeek.store(false);
+            std::this_thread::sleep_for(std::chrono::milliseconds(18));
+            ASSERT_NO_FATAL_FAILURE(host.Render(18, true));
+            content.hold.store(false);
+        } else {
+            ASSERT_NO_FATAL_FAILURE(host.Render(waitAnotherBeat ? 92 : 12, true));
+            (splitLast ? content.hold : content.holdSeek).store(false);
+        }
     }
-    ASSERT_NO_FATAL_FAILURE(host.Render(held ? 108 : 120, true));
+    ASSERT_NO_FATAL_FAILURE(host.Render(opening ? 122 : held ? 108 : 120, true));
+    if (splitLast) EXPECT_EQ(1u, content.seekReads.load());
     ASSERT_GT(host.pcm.size(), second);
     Sample(host, second, secondPending * otherSource, (3u ^ secondPending) * otherSource);
     if (waitAnotherBeat) {
@@ -1091,7 +1125,18 @@ TEST(MusicStreamHost, StaggeredReadsAtFullCapacityRetargetOnlyTheirOwnStream) {
 TEST(MusicStreamHost, APreparedSecondBeatDoesNotWaitForAThirdBeatRead) {
     for (const auto held : {1u, 2u}) {
         SCOPED_TRACE(held);
-        CheckScheduledLiveReads(3, true, held, true);
+        CheckScheduledLiveReads(3, true, held, ReadTiming::ThirdBeat);
+    }
+}
+
+TEST(MusicStreamHost, ReplanningAcrossClipsNeverReopensTheOldBeat) {
+    CheckScheduledLiveReads(3, true, 1, ReadTiming::AcrossClips);
+}
+
+TEST(MusicStreamHost, AWaitingWriteCannotTakeTheOpeningSiblingsPrebuffer) {
+    for (const auto held : {1u, 2u}) {
+        SCOPED_TRACE(held);
+        CheckScheduledLiveReads(3, true, held, ReadTiming::DuringOpening);
     }
 }
 

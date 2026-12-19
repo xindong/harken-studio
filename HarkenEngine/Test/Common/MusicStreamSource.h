@@ -16,7 +16,7 @@ struct PackBytes {
     std::atomic<bool> holdHeader{false}, enteredHeader{false}, failHeader{false};
     std::atomic<bool> holdSeek{false}, enteredSeek{false};
     std::atomic<bool> failPayload{false}, rejected{false}, readOnCaller{false};
-    std::atomic<unsigned> releases{0}, heads{0};
+    std::atomic<unsigned> releases{0}, heads{0}, seekReads{0};
 
     unsigned chunkFrames{};
 
@@ -45,6 +45,7 @@ struct PackBytes {
         const bool header = offset == 0 && count <= file.first;
         const bool payload = offset < file.last && offset + count > file.first;
         const bool seeking = offset <= file.seek && offset + count > file.seek;
+        if (seeking && payload) ++file.seekReads;
         auto& barrier = header ? file.holdHeader : seeking ? file.holdSeek : file.hold;
         if ((header || payload) && barrier.load()) {
             (header ? file.enteredHeader : seeking ? file.enteredSeek : file.entered).store(true);
