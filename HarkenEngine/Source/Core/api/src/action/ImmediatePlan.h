@@ -77,6 +77,7 @@ struct ImmediateActionPlan {
     bool materializingDeferred = false;
     bool materializingSoundGroup = false;
     std::vector<std::shared_ptr<const harken::DeferredSoundGroup>> soundGroups;
+    std::shared_ptr<const std::vector<VnObjectId>> independentSounds;
     bool deferredContainerOwnerRequested = false;
     harken::DeferredIntentToken deferredPoolToken{};
     harken::ActionDeferredRecordToken deferredRecordToken{};

@@ -5,6 +5,26 @@
 
 namespace harken {
 
+bool DeferredIntent::CanYieldTo(const DeferredIntent& other) const noexcept {
+    if (mediaWait != DeferredMediaWait::Opening || soundTiming == DeferredSoundTiming::Ordered ||
+        other.soundTiming == DeferredSoundTiming::Ordered ||
+        ownerDomain != DeferredIntentOwnerDomain::Action || other.ownerDomain != DeferredIntentOwnerDomain::Action ||
+        ownerHandle == other.ownerHandle || !commitSequence || !other.commitSequence ||
+        commitSequence == other.commitSequence || IsNull(independentSound) || IsNull(other.independentSound) ||
+        independentSound == other.independentSound) return false;
+    if (!soundSet && !other.soundSet) return true;
+    if (!other.soundSet) return !std::binary_search(soundSet->begin(), soundSet->end(), other.independentSound);
+    if (!soundSet) return !std::binary_search(other.soundSet->begin(), other.soundSet->end(), independentSound);
+    auto a = soundSet->begin();
+    auto b = other.soundSet->begin();
+    while (a != soundSet->end() && b != other.soundSet->end()) {
+        if (*a == *b) return false;
+        if (*a < *b) ++a;
+        else ++b;
+    }
+    return true;
+}
+
 DeferredIntentPool::DeferredIntentPool(std::uint32_t capacity,
                                        std::uint32_t maxPerOwner)
     : m_limit(capacity), m_maxPerOwner(maxPerOwner) {

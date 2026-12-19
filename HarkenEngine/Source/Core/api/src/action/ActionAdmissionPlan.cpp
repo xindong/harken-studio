@@ -474,6 +474,13 @@ static VnResult DeferColdSoundGroups(ImmediateActionPlan& plan) noexcept try {
                 group->push_back({*row.step, row.executionOrdinal});
             }
         }
+        if (group && members.size() == plan.stepCount && plan.firingCount == 1) {
+            auto sounds = std::make_shared<std::vector<VnObjectId>>();
+            sounds->reserve(members.size());
+            for (const auto& member : *group) sounds->push_back(member.step.target.stableId);
+            std::sort(sounds->begin(), sounds->end());
+            plan.independentSounds = std::move(sounds);
+        }
         if (group) plan.soundGroups.push_back(std::move(group));
     }
     return VN_OK;
@@ -2518,8 +2525,11 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                     ? harken::DeferredSoundTiming::Fixed
                     : harken::DeferredSoundTiming::Relative;
                 if (record.step.target.kind == harken::ActionTargetKindV1::Sound &&
-                    plan->stepCount == 1 && plan->firingCount == 1 && !plan->materializingDeferred)
+                    (plan->stepCount == 1 || (record.soundGroup && plan->independentSounds)) &&
+                    plan->firingCount == 1 && !plan->materializingDeferred) {
                     intent.independentSound = record.step.target.stableId;
+                    intent.soundSet = plan->independentSounds;
+                }
             }
             const auto added = engine.timelineDeferred.AddPrepared(intent);
             if (added.status != harken::DeferredIntentRefusal::None) {

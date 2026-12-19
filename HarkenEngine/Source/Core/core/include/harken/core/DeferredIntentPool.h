@@ -26,6 +26,7 @@
 #include "harken/core/GrowingRowStorage.h"
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace harken {
@@ -40,7 +41,7 @@ enum class DeferredIntentOwnerDomain : std::uint8_t {
 enum class DeferredSoundTiming : std::uint8_t { Ordered, Relative, Fixed };
 enum class DeferredMediaWait : std::uint8_t { None, Opening, Missed };
 
-// Only a standalone direct Sound can declare independence at admission.
+// Admission must prove that a Sound or a whole group has no other dependencies.
 // The payload remains opaque to the pool.
 struct DeferredIntent {
     DeferredIntentOwnerDomain ownerDomain =
@@ -56,16 +57,9 @@ struct DeferredIntent {
     std::uint64_t notBeforeQuantum = 0;
     VnObjectId independentSound{};
 
-    bool CanYieldTo(const DeferredIntent& other) const noexcept {
-        return mediaWait == DeferredMediaWait::Opening &&
-               soundTiming != DeferredSoundTiming::Ordered &&
-               other.soundTiming != DeferredSoundTiming::Ordered &&
-               ownerDomain == DeferredIntentOwnerDomain::Action &&
-               other.ownerDomain == DeferredIntentOwnerDomain::Action &&
-               ownerHandle != other.ownerHandle && commitSequence && other.commitSequence &&
-               commitSequence != other.commitSequence && !IsNull(independentSound) &&
-               !IsNull(other.independentSound) && independentSound != other.independentSound;
-    }
+    // Present only for an independent group. Includes the leader, sorted once at admission.
+    std::shared_ptr<const std::vector<VnObjectId>> soundSet;
+    bool CanYieldTo(const DeferredIntent& other) const noexcept;
 
     // Give an untried peer a turn, then rotate outstanding independent opens.
     bool YieldsClaimTo(const DeferredIntent& other) const noexcept {
