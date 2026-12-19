@@ -1824,6 +1824,7 @@ TEST(MusicPlan, LateFixedClipAndQueueNeverDropTheBeginning) {
         EXPECT_EQ(At(1), deadline.decisionBy);
         EXPECT_EQ(At(1), deadline.sourceLimit);
         EXPECT_FALSE(deadline.canDefer);
+        EXPECT_FALSE(deadline.liveTarget);
         EXPECT_EQ(VN_CAPABILITY_UNAVAILABLE, DeferUntil(s.Read(), p, before.attempt, At(1.25),
             {At(.5), At(2)}, {}, p));
         EXPECT_EQ(before.attempt, p.leaves.back().need.attempt);
@@ -1845,6 +1846,7 @@ TEST(MusicPlan, LateLiveTargetCannotReplaceAStoppedSourceWithAGap) {
     MediaDeadline deadline;
     ASSERT_EQ(VN_OK, CheckMediaDeadline(p, before.attempt, deadline));
     EXPECT_EQ(At(1.5), deadline.decisionBy);
+    EXPECT_TRUE(deadline.liveTarget);
     EXPECT_EQ(At(2), deadline.sourceLimit);
     EXPECT_EQ(VN_CAPABILITY_UNAVAILABLE, DeferUntil(s.Read(), p, before.attempt, At(2.25),
         {At(1.25), At(3)}, {}, p));
@@ -1863,6 +1865,7 @@ TEST(MusicPlan, ReadinessDeadlineIncludesSourceFadeAndDirectDeferralMovesTheWhol
     MediaDeadline deadline;
     ASSERT_EQ(VN_OK, CheckMediaDeadline(p, opening.attempt, deadline, opening.leaf.id));
     EXPECT_TRUE(deadline.canDefer);
+    EXPECT_FALSE(deadline.liveTarget);
     EXPECT_EQ(forever, deadline.sourceLimit);
     ASSERT_EQ(VN_OK, DeferUntil(s.Read(), p, opening.attempt, At(1), {0, At(2)}, {}, p));
     EXPECT_EQ(At(1), p.leaves[0].need.required.first);
@@ -1969,6 +1972,74 @@ TEST(MusicLocate, ReaderBackpressureIsNotAResumableWorkSlice) {
     EXPECT_EQ(VN_BACKPRESSURE, LocateAt(read, request, {}, p));
     EXPECT_FALSE(p.moreWork);
     EXPECT_FALSE(p.continuation);
+}
+
+TEST(MusicPlan, SoundCyclesFollowTheResamplerAcrossSeekAndPartialFinalPass) {
+    for (const auto seek : {0u, 5000u}) for (const auto exit : {ExitAt::ExitPoint, ExitAt::Immediate}) {
+        for (const auto finite : {false, true}) {
+            if (finite && seek) continue;
+            Score s;
+            const auto root = s.Group(Mode::Match, {s.Sound(1), s.Sound(1)},
+                                      {Switch(exit, EnterAt::SamePosition)});
+            s.loops[0] = {3, static_cast<U32>(!finite)};
+            auto read = s.Read();
+            read.sound = [](const void* ptr, const PlayableRefV1& ref, RowsView<MusicPathStep>,
+                            SoundFacts& f) noexcept -> VnResult {
+                const auto& loops = static_cast<const Score*>(ptr)->loops[ref.stableId.low - 1];
+                auto& source = f.source;
+                source.mixRate = hz;
+                source.sourceRate = ref.stableId.low == 1 ? 44100 : hz;
+                source.loopCount = loops.infinite ? 0 : loops.total;
+                source.pitchFixed = true;
+                source.pcmFrameCount = ref.stableId.low == 1 ? 147 : hz;
+                source.loopStartFrame = 50;
+                source.loopEndFrame = 100;
+                return VN_OK;
+            };
+            auto request = s.Start(root);
+            request.mode = StartMode::Position;
+            request.position = seek;
+            TreePlan p;
+            ASSERT_EQ(VN_OK, LocateAt(read, request, {}, p));
+            const U64 now = (finite ? 180 : 10000) - seek;
+            Played(p, static_cast<double>(now) / hz);
+            s.values[0] = 1;
+            ASSERT_EQ(VN_OK, Reconcile(read, p, {{now, now + 256}, now, now}, {}, p));
+            ASSERT_FALSE(p.changes.empty());
+            const U64 ending = (finite ? 269 : 10014) - seek;
+            const U64 sync = exit == ExitAt::Immediate ? now : ending;
+            EXPECT_EQ(sync, p.changes.back().sync);
+            EXPECT_EQ(sync - ((finite ? 164 : 9960) - seek), p.changes.back().targetPosition);
+        }
+    }
+}
+
+TEST(MusicPlan, NextBeatIsStrictForMotiveButInclusiveAtTheFirstWritableFrame) {
+    for (const auto due : {At(4.49), At(4.5)}) {
+        Score s;
+        const auto root = s.Group(Mode::Match, {s.Part(12), s.Part(12)}, {Switch(ExitAt::NextBeat)});
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+        Played(p, 4.49);
+        s.values[0] = 1;
+        ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, {{At(4.49), At(4.55)}, At(4.49), due, At(4.5)}, {}, p));
+        ASSERT_FALSE(p.changes.empty());
+        EXPECT_EQ(due == At(4.5) ? At(5) : At(4.5), p.changes.back().sync);
+    }
+}
+
+TEST(MusicPlan, PostponingPastLastGridDoesNotAdvanceIntoAnUnclockedSound) {
+    Score s;
+    const auto sequence = s.Group(Mode::Queue, {s.Part(16), s.Sound(2)});
+    const auto root = s.Group(Mode::Match, {sequence, s.Part(8, .5)}, {Switch(ExitAt::NextMeasure)});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 15.75));
+    const auto& c = p.changes.back();
+    EXPECT_EQ(At(16.25), c.sync);
+    EXPECT_EQ(At(16), c.sourceEnd);
+    EXPECT_EQ(Reason::Postponed, c.timingReason);
+    EXPECT_FALSE(Audible(p, 2, 16.1));
 }
 
 } // namespace

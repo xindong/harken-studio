@@ -242,6 +242,7 @@ struct MediaDeadline {
     // target starts. A movable source may still end before the next grid.
     U64 firstRequired = forever, decisionBy = forever, sourceLimit = forever;
     bool canDefer = false;
+    bool liveTarget = false;
 };
 VnResult CheckMediaDeadline(const TreePlan&, const Attempt&, MediaDeadline&, U64 leafId = 0) noexcept;
 VnResult DeferUntil(const ReadContext&, const TreePlan&, const Attempt&, U64 readyAt,

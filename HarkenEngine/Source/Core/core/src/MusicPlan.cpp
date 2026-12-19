@@ -16,6 +16,7 @@ struct Section {
     const Clock* clock = nullptr;
     I64 ticks = 0;
     bool sound = false;
+    bool exhausted = false;
 };
 
 bool Started(const Change& change) noexcept {
@@ -56,30 +57,41 @@ VnResult SoundCycle(const SoundFacts& facts, U64 now, Section& section) {
     section.sound = true;
     const auto& s = facts.source;
     if (s.loopCount == 1) return VN_OK;
-    auto loop = facts;
-    loop.source.loopCount = 1;
-    loop.source.pcmFrameCount = s.loopEndFrame;
-    U64 initial = 0;
-    auto rc = Duration(loop, initial);
-    if (rc != VN_OK) return rc;
-    const auto entry = Nonnegative(section.entry.frame);
-    if (!initial || initial > INT64_MAX - entry) return VN_INVALID_ARG;
-    U64 firstEnd = entry + initial;
-    if (now <= firstEnd) {
-        section.exit = section.tail = std::min(firstEnd, section.exit);
-        return VN_OK;
+    if (!s.pitchFixed || s.endMutationPossible) return VN_CAPABILITY_UNAVAILABLE;
+    Need start;
+    if (const auto rc = MapSource(facts, 0, start); rc != VN_OK) return rc;
+    const auto ratio = start.source.resolvedSourceRatio;
+    // On a seam the outgoing pass owns the point. Compute the pass from
+    // consumed phase, then round its two unfolded boundaries only once.
+    const auto origin = section.entry;
+    const auto elapsed = Limit(now) > origin.frame ? now - static_cast<U64>(origin.frame) : 0;
+    SourcePhaseStep step;
+    ExactSourcePhase phase;
+    U64 consumed;
+    if (!DecodeSourcePhaseStep(ratio, &step) ||
+        !TryJumpSourcePhase(step, s.sourcePhase, elapsed ? elapsed - 1 : 0, &consumed, &phase))
+        return VN_INVALID_ARG;
+    const auto first = s.loopEndFrame - s.sourceStartFrame;
+    const auto span = s.loopEndFrame - s.loopStartFrame;
+    auto boundary = [&](U64 distance, Instant& result) {
+        U64 frames;
+        return FixedSourceOutputFrames(distance, ratio, &frames, s.sourcePhase) &&
+               frames <= INT64_MAX && Add(origin, {Limit(frames)}, result);
+    };
+    auto end = first;
+    if (consumed >= first) {
+        const auto pass = (consumed - first) / span;
+        const auto final = s.loopCount && pass >= s.loopCount - 2u;
+        const auto begin = first + (final ? s.loopCount - 2u : pass) * span;
+        if (!boundary(begin, section.entry)) return VN_INVALID_ARG;
+        // The final finite pass plays to EOF, including the non-looping suffix.
+        if (final) { section.tail = section.exit; return VN_OK; }
+        if (span > UINT64_MAX - begin) return VN_INVALID_ARG;
+        end = begin + span;
     }
-    loop.source.sourceStartFrame = s.loopStartFrame;
-    loop.source.sourcePhase = {};
-    U64 length = 0;
-    if ((rc = Duration(loop, length)) != VN_OK) return rc;
-    if (!length) return VN_INVALID_ARG;
-    U64 iteration = (now - firstEnd - 1) / length;
-    if (s.loopCount) iteration = std::min<U64>(iteration, s.loopCount - 2);
-    const auto anchor = firstEnd + iteration * length;
-    if (anchor > INT64_MAX || length > INT64_MAX - anchor) return VN_INVALID_ARG;
-    section.entry = {Limit(anchor)};
-    section.exit = section.tail = std::min(section.exit, anchor + length);
+    Instant finish;
+    if (!boundary(end, finish)) return VN_INVALID_ARG;
+    section.exit = section.tail = std::min(section.exit, Nonnegative(finish.frame));
     return VN_OK;
 }
 
@@ -226,7 +238,10 @@ VnResult SyncPoint(const SourceGrid& grid, Section& section, U64 now, Change& ch
     } else if (!section.clock) change.exitReason = Reason::NoClock;
     else {
         bool found = false;
-        const auto rc = grid.Next(section, now, change, found);
+        // A beat must follow the motive strictly. A writable frame at the
+        // same beat is still a valid place to start.
+        const auto after = std::max(change.due, now ? now - 1 : 0);
+        const auto rc = grid.Next(section, after, change, found);
         if (rc != VN_OK || found) return rc;
         change.exitReason = Reason::NoMoreBeats;
     }
@@ -352,6 +367,7 @@ VnResult Schedule(const SourceGrid& grid, Section& section, const Layout& target
             const auto rc = grid.Next(section, change.sync, change, found);
             if (rc != VN_OK) return rc;
             if (found) continue;
+            section.exhausted = true;
         }
         change.sync = minimum;
         // Along Same Position both p and the available early content can
@@ -389,9 +405,10 @@ VnResult Schedule(const SourceGrid& grid, Section& section, const Layout& target
     if (atExit && section.id) {
         const auto end = rule.postExit ? section.tail :
             section.exit < change.due ? change.sync : std::max(earliest, section.exit);
-        if (!rule.postExit && change.actualExit == ExitAt::ExitPoint) cut = std::min(cut, end);
-        if (!out && rule.postExit) cut = std::max(cut, end);
-        if (out && (change.actualExit == ExitAt::ExitPoint || section.tail > section.exit))
+        const bool stopAtExit = change.actualExit == ExitAt::ExitPoint || section.exhausted;
+        if (!rule.postExit && stopAtExit) cut = std::min(cut, end);
+        if (!out && rule.postExit) cut = stopAtExit ? end : std::max(cut, end);
+        if (out && (stopAtExit || section.tail > section.exit))
             cut = std::min(cut, end);
     }
     change.sourceEnd = std::min(change.sourceEnd, cut);
@@ -428,7 +445,8 @@ void Cut(TreePlan& p, Continuation& c, Change& change, std::optional<GainWindow>
     // An old tail can outlive the outgoing body. A forecast whose body
     // would start on the cutoff must not acquire a new pickup.
     const bool post = change.rule.rule->postExit != 0;
-    const U64 bodyLimit = change.actualExit == ExitAt::ExitPoint ? section.exit :
+    const bool stopAtExit = change.actualExit == ExitAt::ExitPoint || section.exhausted;
+    const U64 bodyLimit = stopAtExit ? section.exit :
         fade ? Nonnegative(fade->last) : change.sync;
     std::unordered_map<InstanceId, U64> ends;
     U64 last = change.sourceEnd;
@@ -467,7 +485,7 @@ void Cut(TreePlan& p, Continuation& c, Change& change, std::optional<GainWindow>
             held.prior.push_back({anchor.id, instance->window.last, anchor.advanceUntil});
         if (anchor.source) continue;
         if (fade) anchor.inherited.push_back(*fade);
-        if (change.actualExit == ExitAt::ExitPoint && Under(p, section.id, anchor.id))
+        if (stopAtExit && Under(p, section.id, anchor.id))
             anchor.advanceUntil = std::min(anchor.advanceUntil, section.exit);
     }
     if (fade) {
@@ -976,6 +994,7 @@ VnResult MediaBoundary(const TreePlan& plan, const Attempt& attempt, U64 leafId,
         const auto owner = Find(plan, it->attempt.op.owner);
         if (movable || owner == plan.instances.end() || !Live(Config(owner->node))) continue;
         movable = &*it;
+        deadline.liveTarget = true;
         deadline.sourceLimit = it->hardEnd;
         if (it->source) {
             const auto* source = GetAnchor(c, it->source);
