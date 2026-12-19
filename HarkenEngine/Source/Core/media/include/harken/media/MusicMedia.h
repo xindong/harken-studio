@@ -28,6 +28,7 @@ struct MusicMediaProof {
     std::uint64_t leaf{}, resourceClosureToken{}, contentRevision{};
     std::uint64_t sourceGeneration{}, decodeEpoch{};
     std::uint64_t firstSource{}, contiguousSourceFrames{}, firstFrame{}, coveredThroughExclusive{};
+    std::uint64_t ringToken{}, preparationGeneration{}, decodedSourceFrames{};
     ExactSourcePhase sourcePhase{};
     std::uint32_t fileIndex{UINT32_MAX};
     bool crossesLoop{}, decoded{};
@@ -56,6 +57,7 @@ public:
     const std::shared_ptr<const PackMediaRange>& Lease() const noexcept { return lease_; }
 private:
     friend class MusicInstallScope;
+    void Drop() noexcept;
     StreamManager* streams_{};
     MusicMediaRequest request_{};
     MusicMediaProof proof_{};
@@ -63,6 +65,7 @@ private:
     StreamManager::PreparedToken token_{};
     std::shared_ptr<const PackMediaRange> range_, lease_;
     std::shared_ptr<StreamManager::SourceOpen> open_;
+    std::uint32_t requiredFrames_{};
 };
 
 VnResult CheckResidentMusicWindow(const MusicMediaRequest& request, std::uint64_t sourceFrames,

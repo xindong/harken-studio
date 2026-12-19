@@ -1,5 +1,6 @@
 #include "VoicePublication.h"
 #include "harken/media/DeferredStreamBatch.h"
+#include "harken/media/MusicMedia.h"
 
 #include <harken/Harken.h>
 #if HARKEN_ENGINE_DEV
@@ -346,7 +347,9 @@ VnResult PreflightTimelineVoiceStart(
         !engine.timelineArms.CanAcquire()) {
         return VN_NO_VOICE;
     }
-    if (install.streamed && !harken::DeferredStreamBatch::Current(engine.streams) &&
+    auto* musicInstall = harken::music::MusicInstallScope::Current();
+    if (install.streamed && !(musicInstall && musicInstall->Reservation()) &&
+        !harken::DeferredStreamBatch::Current(engine.streams) &&
         engine.streams.FreeSlotCount() <= engine.pendingStreamReservations) {
         return VN_NO_STREAM;
     }
@@ -776,10 +779,12 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         directSoundPreparationOwner->Invocation().variableControlOuterRootInstance == 0;
     const bool prepareOwnedWeights = !ordinarySound && variableWeightService == nullptr;
     const bool prepareTimelineCurves = !ordinarySound || resourceService != nullptr;
+    auto* musicInstall = prepareOnly ? harken::music::MusicInstallScope::Current() : nullptr;
+    const auto* reservedMusic = musicInstall ? musicInstall->Reservation() : nullptr;
     if (install.streamed) {
         const auto requestedPrebuffer = std::max<std::uint64_t>(2u,
             (static_cast<std::uint64_t>(engine.config.prebufferMs) * streamFacts.sampleRate + 999u) / 1000u);
-        const auto prebufferFrames = static_cast<std::uint32_t>(
+        auto prebufferFrames = static_cast<std::uint32_t>(
             std::min<std::uint64_t>(requestedPrebuffer, UINT32_MAX));
         harken::StreamManager::ReplacementRequest request;
         request.fileIndex = install.streamFileIndex;
@@ -793,8 +798,13 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         request.pendingSlotReservations = engine.pendingStreamReservations;
         harken::StreamManager::PreparedToken token;
         harken::StreamManager::PreparedStream owned;
-        auto* batch = prepareOnly ? harken::DeferredStreamBatch::Current(engine.streams) : nullptr;
-        if (batch) {
+        auto* batch = prepareOnly && !reservedMusic ? harken::DeferredStreamBatch::Current(engine.streams) : nullptr;
+        if (reservedMusic) {
+            play = musicInstall->Take(engine.streams, request, install.sourcePhase, owned);
+            // A private music loan already proved its exact source window.
+            // A longer default startup buffer must not hold this gate again.
+            if (play == VN_OK) prebufferFrames = std::min(prebufferFrames, owned.ring->ReadAvailable());
+        } else if (batch) {
             play = batch->Borrow(request, &owned);
         } else {
             play = engine.streams.FreeSlotCount() <= engine.pendingStreamReservations
@@ -1174,6 +1184,8 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
     }
     if (install.streamed && cropped && initialSourceRatio != croppedStreamRatio)
         return rollback(VN_INVALID_ARG);
+    if (reservedMusic && (!install.streamed || reservedMusic->Request().sourcePerOutput != initialSourceRatio))
+        return rollback(VN_STALE_HANDLE);
     if (cropped && !install.streamed) {
         harken::SourcePhaseStep step{};
         harken::ExactSourcePhase phase{};
@@ -1495,6 +1507,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             result.status = VN_BACKPRESSURE;
             return result;
         }
+        if (musicInstall) musicInstall->Bound(render);
         if (engine.timelineVoicePreparedHookForTest != nullptr)
             engine.timelineVoicePreparedHookForTest(engine, *preparedOut, engine.timelineVoicePreparedContextForTest);
     } else {

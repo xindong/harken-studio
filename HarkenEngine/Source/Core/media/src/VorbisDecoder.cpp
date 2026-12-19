@@ -363,10 +363,28 @@ StreamDecodeResult VorbisStatePool::State::ReadStream(StreamRing& ring,
     output = {};
     if (!codec || thread >= codec->workspaces.size() || !requested ||
         ring.channelCount != settings->Channels()) return StreamDecodeResult::Invalid;
+    return ReadPacket(ring, requested, *codec->workspaces[thread], output);
+}
+StreamDecodeResult VorbisStatePool::State::PrimeStream(StreamRing& ring,
+    VorbisWorkspace& workspace, std::uint32_t& frames) noexcept {
+    frames = 0;
+    if (ring.packetDecoder != this || !workspace.workspace_ || !codec ||
+        ring.channelCount != settings->Channels()) return StreamDecodeResult::Invalid;
+    PCMView view{};
+    const auto result = ReadPacket(ring, UINT32_MAX, workspace, view);
+    if (result == StreamDecodeResult::Ready) {
+        // Synthesis PCM belongs to the decoder state. Packet bytes have been
+        // consumed, but the consumer has not read any of these frames yet.
+        frames = static_cast<std::uint32_t>(view.frames);
+        decodedOffset -= frames;
+    }
+    return result;
+}
+StreamDecodeResult VorbisStatePool::State::ReadPacket(StreamRing& ring,
+    std::uint32_t requested, VorbisWorkspace& workspace, PCMView& output) noexcept {
     // Positive output needs committed frame coverage. Zero-output preroll can
     // consume published bytes alone, allowing a small ring to make progress.
     const auto coverage = ring.ReadAvailable();
-    auto& workspace = *codec->workspaces[thread];
     while (decodedOffset == decodedFrames) {
         const auto available = ring.packetWrite.load(std::memory_order_acquire) - ring.packetRead.load(std::memory_order_relaxed);
         if (!available) return coverage ? StreamDecodeResult::Invalid : StreamDecodeResult::Dry;

@@ -1,0 +1,283 @@
+#include "harken/media/MusicMedia.h"
+
+#include "harken/core/LogicAllocCheckpoint.h"
+#include "harken/media/PackMediaRange.h"
+#include "harken/media/VorbisDecoder.h"
+
+#include <algorithm>
+#include <new>
+
+namespace harken::music {
+namespace {
+
+using Frame = std::uint64_t;
+thread_local MusicInstallScope* currentScope{};
+
+MusicMediaProof Initial(const MusicMediaRequest& r) noexcept {
+    MusicMediaProof p{};
+    p.key = r.key;
+    p.leaf = r.leaf;
+    p.resourceClosureToken = r.resourceClosureToken;
+    p.contentRevision = r.contentRevision;
+    p.sourceGeneration = r.sourceGeneration;
+    p.decodeEpoch = r.decodeEpoch;
+    p.firstSource = r.sourceStartFrame;
+    p.firstFrame = p.coveredThroughExclusive = r.firstFrame;
+    p.sourcePhase = r.sourcePhase;
+    return p;
+}
+
+bool Same(const MusicMediaProof& a, const MusicMediaProof& b) noexcept {
+    return a.key == b.key && a.leaf == b.leaf && a.resourceClosureToken == b.resourceClosureToken &&
+        a.contentRevision == b.contentRevision && a.sourceGeneration == b.sourceGeneration &&
+        a.decodeEpoch == b.decodeEpoch && a.firstSource == b.firstSource && a.firstFrame == b.firstFrame &&
+        a.sourcePhase.high == b.sourcePhase.high && a.sourcePhase.low == b.sourcePhase.low &&
+        a.contiguousSourceFrames == b.contiguousSourceFrames && a.coveredThroughExclusive == b.coveredThroughExclusive &&
+        a.fileIndex == b.fileIndex && a.ringToken == b.ringToken && a.preparationGeneration == b.preparationGeneration &&
+        a.decodedSourceFrames == b.decodedSourceFrames && a.crossesLoop == b.crossesLoop && a.decoded == b.decoded &&
+        a.state == b.state && a.result == b.result && a.terminal == b.terminal;
+}
+
+// All lengths are unfolded source samples. The final pass plays the release
+// after loopEnd, exactly as the stream producer and PCM reader do.
+struct Window {
+    Frame extent{}, loopEnd{}, frames{};
+    SourcePhaseStep step{};
+    const MusicMediaRequest& r;
+
+    bool Init(Frame sourceFrames) noexcept {
+        loopEnd = r.loopEndFrame ? r.loopEndFrame : sourceFrames;
+        if (r.sourceStartFrame >= sourceFrames || r.loopStartFrame > loopEnd ||
+            loopEnd > sourceFrames || r.firstFrame >= r.requiredThroughExclusive ||
+            (r.loopCount != 1 && (r.loopStartFrame == loopEnd || r.sourceStartFrame >= loopEnd)) ||
+            !DecodeSourcePhaseStep(r.sourcePerOutput, &step)) return false;
+        extent = sourceFrames - r.sourceStartFrame;
+        if (r.loopCount != 1) {
+            const auto length = loopEnd - r.loopStartFrame;
+            const auto wraps = r.loopCount - 1u;
+            if (!r.loopCount || wraps > (UINT64_MAX - extent) / length) extent = UINT64_MAX;
+            else extent += length * wraps;
+        }
+        return Required(r.requiredThroughExclusive - r.firstFrame, frames);
+    }
+
+    bool Required(Frame outputs, Frame& needed) const noexcept {
+        if (!outputs) { needed = 0; return true; }
+        const auto last = JumpSourcePhase(step, r.sourcePhase, outputs - 1);
+        if (last >= extent) return false;
+        const auto lookahead = std::min<Frame>(r.lookaheadFrames, extent - last - 1);
+        needed = std::max(last + 1 + lookahead,
+            std::min(extent, JumpSourcePhase(step, r.sourcePhase, outputs)));
+        return true;
+    }
+
+    void Update(Frame available, MusicMediaProof& proof) const noexcept {
+        proof.contiguousSourceFrames = std::min(available, extent);
+        Frame low = 0, high = r.requiredThroughExclusive - r.firstFrame;
+        if (available >= frames) low = high;
+        while (low < high) {
+            const auto middle = high - (high - low) / 2;
+            Frame span = 0;
+            if (Required(middle, span) && span <= available) low = middle;
+            else high = middle - 1;
+        }
+        proof.coveredThroughExclusive = r.firstFrame + low;
+        proof.crossesLoop = r.loopCount != 1 && std::min(available, frames) > loopEnd - r.sourceStartFrame;
+    }
+};
+
+} // namespace
+
+VnResult CheckResidentMusicWindow(const MusicMediaRequest& request, Frame sourceFrames,
+                                  MusicMediaProof& proof) noexcept {
+    proof = Initial(request);
+    Window window{.r = request};
+    if (!window.Init(sourceFrames)) {
+        proof.state = MusicMediaState::Fault;
+        return proof.result = VN_INVALID_ARG;
+    }
+    window.Update(window.frames, proof);
+    proof.decoded = true;
+    proof.decodedSourceFrames = window.frames;
+    proof.state = MusicMediaState::Covered;
+    return VN_OK;
+}
+
+MusicMediaReservation::MusicMediaReservation() noexcept = default;
+MusicMediaReservation::~MusicMediaReservation() { Retire(); }
+
+void MusicMediaReservation::Drop() noexcept {
+    if (open_) open_->cancelled.store(true, std::memory_order_release);
+    if (streams_ && token_.generation) (void)streams_->CancelReplacement(token_);
+    token_ = {};
+    open_.reset();
+    lease_.reset();
+    range_.reset();
+    streams_ = nullptr;
+}
+
+void MusicMediaReservation::Cancel() noexcept {
+    Drop();
+    if (proof_.state != MusicMediaState::Taken && proof_.state != MusicMediaState::Empty) {
+        proof_.state = MusicMediaState::Cancelled;
+        proof_.result = VN_STALE_HANDLE;
+    }
+}
+
+void MusicMediaReservation::Retire() noexcept {
+    Drop();
+    proof_ = {};
+    request_ = {};
+    facts_ = {};
+    requiredFrames_ = 0;
+}
+
+VnResult MusicMediaReservation::Prepare(StreamManager& streams, const MusicMediaRequest& request,
+    const std::shared_ptr<const PackMediaRange>& range, MusicMediaProof& proof) noexcept {
+    if (proof_.state != MusicMediaState::Empty) return VN_IN_USE;
+    request_ = request;
+    proof_ = Initial(request);
+    if (!range || range->contentRevision != request.contentRevision ||
+        request.firstFrame >= request.requiredThroughExclusive) {
+        proof_.state = MusicMediaState::Fault;
+        proof_.result = !range || range->contentRevision == request.contentRevision
+            ? VN_INVALID_ARG : VN_PACK_STALE_REVISION;
+        proof = proof_;
+        return proof.result;
+    }
+    streams_ = &streams;
+    range_ = range;
+    proof_.state = MusicMediaState::Opening;
+    return Poll(request.key, proof);
+}
+
+VnResult MusicMediaReservation::Poll(const MusicPlaybackKey& key, MusicMediaProof& proof) noexcept {
+    if (key != request_.key || proof_.state == MusicMediaState::Empty ||
+        proof_.state == MusicMediaState::Cancelled || proof_.state == MusicMediaState::Taken)
+        return VN_STALE_HANDLE;
+    const auto finish = [&](MusicMediaState state, VnResult result) {
+        proof_.state = state;
+        proof_.result = result;
+        proof = proof_;
+        if (state == MusicMediaState::Fault) Drop();
+        return result;
+    };
+    const auto fail = [&](VnResult result) { return finish(MusicMediaState::Fault, result); };
+    if (proof_.state == MusicMediaState::Fault) {
+        proof = proof_;
+        return proof.result;
+    }
+    try {
+        if (!lease_) {
+            bool waiting = false;
+            const auto result = streams_->ResolvePackSource(range_, &facts_, &lease_, &open_, &waiting);
+            if (result == VN_BACKPRESSURE)
+                return finish(waiting ? MusicMediaState::Opening : MusicMediaState::Capacity, result);
+            if (result != VN_OK) return fail(result);
+            if (!lease_) lease_ = range_;
+            if (open_) open_->cancelled.store(true, std::memory_order_release);
+            open_.reset();
+            if (facts_.contentRevision != request_.contentRevision) return fail(VN_PACK_STALE_REVISION);
+            if (!facts_.sourceGeneration || (request_.sourceGeneration &&
+                request_.sourceGeneration != facts_.sourceGeneration)) return fail(VN_STALE_HANDLE);
+            proof_.fileIndex = facts_.fileIndex;
+            proof_.sourceGeneration = request_.sourceGeneration = facts_.sourceGeneration;
+            if (!request_.loopEndFrame) request_.loopEndFrame = facts_.frameCount;
+        }
+        Window window{.r = request_};
+        if (!window.Init(facts_.frameCount)) return fail(VN_INVALID_ARG);
+        if (window.frames > UINT32_MAX) return fail(VN_NO_STREAM);
+        if (!token_.generation) {
+            requiredFrames_ = static_cast<std::uint32_t>(window.frames);
+            const StreamManager::ReplacementRequest start{
+                facts_.fileIndex, facts_.sourceGeneration, facts_.contentRevision,
+                request_.sourceStartFrame, request_.loopStartFrame, request_.loopEndFrame,
+                request_.loopCount, requiredFrames_, request_.pendingSlotReservations};
+            const auto result = streams_->BeginReplacement(start, &token_);
+            if (result == VN_BACKPRESSURE) return finish(MusicMediaState::Capacity, result);
+            if (result != VN_OK) return fail(result);
+        }
+        auto* ring = streams_->RingOf(token_.slot);
+        if (!ring) return fail(VN_STALE_HANDLE);
+        if (requiredFrames_ > ring->capacity) return fail(VN_NO_STREAM);
+        const auto ringToken = StreamManager::RingToken(token_.slot, ring->generation.load());
+        StreamManager::PlaybackObservation obs{};
+        if (!streams_->CapturePlayback(ringToken, &obs) ||
+            obs.preparationGeneration != token_.generation ||
+            obs.contentRevision != request_.contentRevision ||
+            obs.sourceGeneration != request_.sourceGeneration) return fail(VN_STALE_HANDLE);
+        proof_.ringToken = ringToken;
+        proof_.preparationGeneration = token_.generation;
+        proof_.terminal = obs.terminal;
+        if (obs.state == StreamManager::PreparationState::Failed) return fail(obs.result);
+        window.Update(obs.bufferedFrames, proof_);
+        if (!ring->packetDecoder) proof_.decodedSourceFrames = obs.bufferedFrames;
+        else if (obs.bufferedFrames && !proof_.decodedSourceFrames) {
+            // Decode the actual first audible packet with the exact private
+            // decoder that the render will inherit, preserving its PCM cursor.
+            auto* decoder = dynamic_cast<VorbisStatePool::State*>(ring->packetDecoder);
+            if (!decoder) return fail(VN_BAD_STREAM_FILE);
+            VorbisWorkspace workspace;
+            if (!workspace.Initialize()) return fail(VN_OUT_OF_MEMORY);
+            std::uint32_t prefix{};
+            const auto result = decoder->PrimeStream(*ring, workspace, prefix);
+            if (result == StreamDecodeResult::Invalid) return fail(VN_BAD_STREAM_FILE);
+            proof_.decodedSourceFrames = prefix;
+        }
+        proof_.decoded = proof_.decodedSourceFrames != 0;
+        if (proof_.coveredThroughExclusive < request_.requiredThroughExclusive || !proof_.decoded) {
+            if (obs.terminal == StreamTerminalReason::NaturalEnd) return fail(VN_BAD_STREAM_FILE);
+            if (obs.prebufferTargetFrames < requiredFrames_) return fail(VN_NO_STREAM);
+            return finish(MusicMediaState::Buffering, VN_BACKPRESSURE);
+        }
+        return finish(MusicMediaState::Covered, VN_OK);
+    } catch (const std::bad_alloc&) {
+        detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::StreamStorage);
+        return fail(VN_OUT_OF_MEMORY);
+    }
+}
+
+VnResult MusicMediaReservation::Take(const MusicMediaProof& proof,
+                                     StreamManager::PreparedStream& out) noexcept {
+    out = {};
+    if (proof_.state != MusicMediaState::Covered || !Same(proof_, proof) || !streams_)
+        return VN_STALE_HANDLE;
+    const auto status = streams_->TakeReplacement(token_, &out);
+    if (status == VN_OK) {
+        token_ = {};
+        proof_.state = MusicMediaState::Taken;
+    }
+    return status;
+}
+
+MusicInstallScope::MusicInstallScope(MusicMediaReservation* reservation, const MusicMediaProof* proof,
+                                     MusicAudioBinding* binding) noexcept
+    : previous_(currentScope), reservation_(reservation), proof_(proof), binding_(binding) {
+    currentScope = this;
+}
+MusicInstallScope::~MusicInstallScope() { currentScope = previous_; }
+MusicInstallScope* MusicInstallScope::Current() noexcept { return currentScope; }
+
+VnResult MusicInstallScope::Take(StreamManager& streams, const StreamManager::ReplacementRequest& request,
+                                  ExactSourcePhase phase, StreamManager::PreparedStream& out) noexcept {
+    if (!reservation_ || !proof_ || taken_ || bound_ || reservation_->streams_ != &streams)
+        return VN_STALE_HANDLE;
+    const auto& r = reservation_->Request();
+    if (request.fileIndex != reservation_->Facts().fileIndex || request.sourceGeneration != r.sourceGeneration ||
+        request.contentRevision != r.contentRevision || request.targetFrame != r.sourceStartFrame ||
+        request.loopCount != r.loopCount || request.loopStartFrame != r.loopStartFrame ||
+        request.loopEndFrame != r.loopEndFrame ||
+        phase.low != r.sourcePhase.low || phase.high != r.sourcePhase.high) return VN_STALE_HANDLE;
+    const auto status = reservation_->Take(*proof_, out);
+    taken_ = status == VN_OK;
+    return status;
+}
+
+void MusicInstallScope::Bound(VnVoiceHandle render) noexcept {
+    if (!bound_ && render && (!reservation_ || taken_)) {
+        if (binding_) binding_->render = render;
+        bound_ = true;
+    }
+}
+
+} // namespace harken::music
