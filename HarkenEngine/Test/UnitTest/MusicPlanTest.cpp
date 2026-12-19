@@ -1205,4 +1205,131 @@ TEST(MusicRevision, UnstartedTargetRebindsWithOldRuleAndRejectsIncompatibleOwner
     }
 }
 
+void StartedThrough(TreePlan& plan, U64 through, SelectionHistory& history) {
+    for (const auto& e : plan.events) {
+        if (e.kind != EventKind::Start || e.frame >= through) continue;
+        ASSERT_EQ(VN_OK, ApplyReceipt(plan, {e, e.frame}, history));
+    }
+}
+
+Locate Firing(const Score& score, PlayableRefV1 ref, U64 serial, U64 emitter = 55) {
+    auto request = score.Start(ref);
+    request.identity.commitSequence = serial;
+    request.identity.root = 10 + serial;
+    request.identity.firing = 100 + serial;
+    request.identity.emitter = emitter;
+    return request;
+}
+
+TEST(MusicSelection, FiredSingleSharesOnlyItsProjectWorldScopeAndOrdinalHistory) {
+    for (const auto scope : {harken::MemoryScopeV1::Emitter, harken::MemoryScopeV1::Global}) {
+        Score s;
+        const auto single = s.Group(Mode::Single, {s.Sound(1), s.Sound(1), s.Sound(1)});
+        s.containers[0].memoryScope = scope;
+        SelectionHistory h;
+        TreePlan first, second, other;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), Firing(s, single, 1), h, first));
+        ASSERT_EQ(VN_OK, ReserveSelections(first, h));
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), Firing(s, single, 2), h, second));
+        ASSERT_EQ(VN_OK, ReserveSelections(second, h));
+        ASSERT_EQ(2u, h.pending.size());
+        EXPECT_EQ(0u, h.pending[0].row);
+        EXPECT_EQ(1u, h.pending[1].row);
+        EXPECT_TRUE(h.committed.empty());
+        StartedThrough(first, 1, h);
+        StartedThrough(first, 1, h);
+        StartedThrough(second, 1, h);
+        ASSERT_EQ(1u, h.committed.size());
+        EXPECT_EQ(2u, h.committed[0].draws);
+        auto replay = Firing(s, single, 3, 88);
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), replay, h, other));
+        EXPECT_EQ(scope == harken::MemoryScopeV1::Global ? 2u : 0u, other.selections.at(0).row);
+        replay.identity.emitter = 55;
+        replay.identity.world++;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), replay, h, other));
+        EXPECT_EQ(0u, other.selections.at(0).row);
+        replay.identity.world--;
+        replay.identity.project.low++;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), replay, h, other));
+        EXPECT_EQ(0u, other.selections.at(0).row);
+        ResetSelection(h.committed[0].key, h);
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), Firing(s, single, 4), h, other));
+        EXPECT_EQ(0u, other.selections.at(0).row);
+        EXPECT_EQ(0u, h.committed[0].draws);
+    }
+}
+
+TEST(MusicSelection, ResetBeforeFirstStartInvalidatesTheOldReservation) {
+    Score s;
+    const auto single = s.Group(Mode::Single, {s.Sound(1), s.Sound(1)});
+    SelectionHistory h;
+    TreePlan before, after;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), Firing(s, single, 1), h, before));
+    ASSERT_EQ(VN_OK, ReserveSelections(before, h));
+    ASSERT_EQ(1u, h.pending.size());
+    ResetSelection(h.pending[0].proposed.key, h);
+    EXPECT_TRUE(h.pending.empty());
+    EXPECT_EQ(VN_STALE_HANDLE, ReserveSelections(before, h));
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), Firing(s, single, 2), h, after));
+    ASSERT_EQ(VN_OK, ReserveSelections(after, h));
+    EXPECT_EQ(0u, after.selections.at(0).row);
+    StartedThrough(after, 1, h);
+    ASSERT_EQ(1u, h.committed.size());
+    EXPECT_EQ(1u, h.committed[0].draws);
+}
+
+TEST(MusicSelection, RepeatedNestedSinglesDrawInOrderAndKeepTheirIndependentTickets) {
+    Score s;
+    const auto leaf = s.Group(Mode::Single, {s.Sound(1), s.Sound(1)});
+    const auto item = s.Group(Mode::Single, {leaf});
+    const auto root = s.Group(Mode::Queue, {item});
+    s.rows.back().repeat.total = 3;
+    TreePlan p;
+    SelectionHistory h;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 4), h, p));
+    ASSERT_EQ(3u, p.leaves.size());
+    EXPECT_EQ(1u, p.leaves[0].need.leaf.sound.low);
+    EXPECT_EQ(2u, p.leaves[1].need.leaf.sound.low);
+    EXPECT_EQ(1u, p.leaves[2].need.leaf.sound.low);
+    EXPECT_EQ(6u, p.selections.size());
+    ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+    StartedThrough(p, At(4), h);
+    ASSERT_EQ(2u, h.committed.size());
+    for (const auto& state : h.committed) EXPECT_EQ(3u, state.draws);
+}
+
+TEST(MusicSelection, SeekToARepeatOnlyRecordsTheRowThatActuallyStarts) {
+    for (const auto order : {Order::Sequence, Order::Random}) {
+        Score s;
+        const auto root = s.Group(Mode::Queue, {s.Sound(1), s.Sound(1), s.Sound(1)});
+        auto& config = s.containers[0];
+        config.order = order;
+        config.discipline = harken::RandomDisciplineV1::Rotation;
+        config.resumeFromLast = 1;
+        config.avoidLastN = 1;
+        for (auto& row : s.rows) row.repeat.total = 3;
+        auto request = Firing(s, root, 1);
+        request.mode = StartMode::Position;
+        request.position = At(4.25);
+        SelectionHistory h;
+        TreePlan plan;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, h, plan));
+        ASSERT_FALSE(plan.leaves.empty());
+        EXPECT_EQ(At(0.25), plan.leaves.front().need.source.sourceStartFrame);
+        ASSERT_EQ(VN_OK, ReserveSelections(plan, h));
+        StartedThrough(plan, At(0.5), h);
+        ASSERT_EQ(1u, h.committed.size());
+        EXPECT_EQ(1u, h.committed.front().draws);
+        EXPECT_EQ(plan.leaves.front().need.leaf.sound.low - 1, h.committed.front().lastRow);
+        EXPECT_EQ(1u, h.committed.front().recent.size());
+        if (order == Order::Random) EXPECT_EQ(2u, h.committed.front().remaining.size());
+        TreePlan restart;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), Firing(s, root, 2), h, restart));
+        ASSERT_GE(restart.instances.size(), 2u);
+        EXPECT_EQ(0u, restart.instances[1].repeat);
+        EXPECT_EQ(h.committed.front().lastRow, restart.instances[1].row);
+        EXPECT_EQ(0u, restart.leaves.at(0).need.source.sourceStartFrame);
+    }
+}
+
 } // namespace

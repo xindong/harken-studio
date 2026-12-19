@@ -167,8 +167,12 @@ VnResult Initialize(const ReadContext& read, const Identity& id, const Selection
         if (Live(config) && d.role != Role::Stem) Continuous(d);
         return VN_OK;
     }
-    const auto ticket = Ticket(id, layout.now, work.index + 1);
+    const auto base = layout.first == INT64_MIN ? 0 : layout.first;
+    const auto elapsed = d.entry.frame > base ? static_cast<U64>(d.entry.frame) - static_cast<U64>(base) : 0;
+    const auto ticket = Ticket(id, layout.now + std::min(forever - layout.now, elapsed), work.index + 1);
     auto initial = Project(id, d.node, history, ticket);
+    for (const auto& prior : layout.projections)
+        if (prior.key == initial.key && prior.version > initial.version) initial = prior;
     if (config->mode == Mode::Single) {
         U32 ordinal = absent;
         const auto rc = Pick(id, d.node, layout.path, {}, initial, ordinal);
@@ -176,7 +180,7 @@ VnResult Initialize(const ReadContext& read, const Identity& id, const Selection
         const auto* selected = Row(d, ordinal);
         if (!selected) return VN_BAD_PACK;
         work.members.push_back({ordinal, selected->childOrdinal, 1.0f});
-        d.proposal = std::move(initial);
+        work.single = std::move(initial);
         return VN_OK;
     }
     if (config->mode != Mode::Queue) return VN_BAD_PACK;
@@ -282,7 +286,7 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
             if (config.order == Order::Sequence) {
                 q.row = view.Rows(config)[w.order[q.index]].stableRowOrdinal;
             } else {
-                const auto rc = Pick(id, d.node, layout.path, q.excluded, q.lottery, q.row);
+                const auto rc = Pick(id, d.node, layout.path, q.excluded, q.scan ? *q.scan : q.lottery, q.row);
                 if (rc != VN_OK || q.row == absent) return rc;
             }
         }
@@ -316,8 +320,7 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
         } else {
             d.selected = ChildEnd(row->childOrdinal);
             if (config.mode == Mode::Single) {
-                child.proposal = std::move(d.proposal);
-                d.proposal.reset();
+                child.proposal = std::move(w.single);
                 Record(config, row->stableRowOrdinal, *child.proposal);
             }
             if (config.mode == Mode::Single || !Live(&config)) child.enterRule = d.enterRule;
@@ -384,6 +387,7 @@ U64 SkipCount(Instant first, Instant period, I64 seek, U64 maxSkip) noexcept {
 
 void NextRow(Cursor& q, const Container& config) {
     q.repeat = 0;
+    q.recorded = false;
     q.row = absent;
     if (++q.index < config.rows.count) return;
     q.index = 0;
@@ -437,10 +441,19 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
     if (child.end == EndKind::Unknown && !child.deferred && (row->repeat.infinite || row->repeat.total > 1 ||
         config->rows.count > 1 || q.loops.infinite || q.loops.total > 1)) return VN_CAPABILITY_UNAVAILABLE;
     q.occupied = true;
-    if (!q.repeat) {
+    if (!q.recorded) {
         if (config->order == Order::Random || config->resumeFromLast) {
-            Record(*config, q.row, q.lottery);
-            child.proposal = q.lottery;
+            if (layout.seeking && child.end == EndKind::Finite && child.exit.frame <= layout.first) {
+                if (!q.repeat && config->order == Order::Random) {
+                    if (!q.scan) q.scan = q.lottery;
+                    Record(*config, q.row, *q.scan);
+                }
+            } else {
+                q.scan.reset();
+                Record(*config, q.row, q.lottery);
+                child.proposal = q.lottery;
+                q.recorded = true;
+            }
         }
         q.excluded.clear();
     }
@@ -523,8 +536,21 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
             if (status != VN_OK) return status;
         }
         if (layout.stack.back().child != SIZE_MAX) {
+            const auto index = layout.stack.back().child;
             const auto status = Returned(read, layout);
             if (status != VN_OK) return status;
+            if (index < layout.nodes.size()) {
+                const auto& child = layout.nodes[index];
+                if (child.proposal && !child.omitted && child.end != EndKind::Empty &&
+                    child.tail.frame > std::max(child.floor, layout.first)) {
+                    auto& active = layout.projections;
+                    const auto earlier = std::find_if(active.begin(), active.end(), [&](const auto& state) {
+                        return state.key == child.proposal->key;
+                    });
+                    if (earlier == active.end()) active.push_back(*child.proposal);
+                    else *earlier = *child.proposal;
+                }
+            }
             layout.stack.back().child = SIZE_MAX;
         }
         Draft child;

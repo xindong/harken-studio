@@ -48,9 +48,12 @@ inline Attempt NewAttempt(TreePlan& p, const ReadContext& read, InstanceId owner
 struct Cursor {
     U64 loop = 0, repeat = 0;
     U32 index = 0, row = absent;
-    bool occupied = false, terminal = false;
+    bool occupied = false, terminal = false, recorded = false;
     Count loops{};
     SelectionState lottery{};
+    // A seek counts through rows on a private permutation. Only an
+    // occurrence actually mounted into the new tree may advance lottery.
+    std::optional<SelectionState> scan;
     std::vector<U32> excluded;
 };
 struct ResumePoint {
@@ -103,6 +106,7 @@ struct Work {
     U32 position = 0;
     bool initialized = false;
     std::optional<Cursor> queue;
+    std::optional<SelectionState> single;
     std::vector<ContinuousGridWeight> members;
     std::vector<U32> order;
     Instant next{};
@@ -111,6 +115,7 @@ struct Layout {
     std::vector<Draft> nodes;
     std::vector<Work> stack;
     std::vector<MusicPathStep> path;
+    std::vector<SelectionState> projections;
     std::size_t prefix = 0;
     I64 first = 0, through = 0;
     U64 now = 0;
