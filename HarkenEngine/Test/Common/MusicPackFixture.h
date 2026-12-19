@@ -376,7 +376,8 @@ struct Fixture {
 };
 
 inline VnResult Activate(Fixture& f, VnCanonicalPackSetActivationReportV1& report,
-                         const char* contentPath = nullptr) {
+                         const char* contentPath = nullptr, VnPackHandle* contentHandle = nullptr) {
+    const bool replace = contentHandle && *contentHandle;
     VnCanonicalPackSetMemberV2 members[2]{};
     VnCanonicalPackSetMemberResultV1 results[2]{};
     for (unsigned i = 0; i < 2; ++i) {
@@ -388,6 +389,13 @@ inline VnResult Activate(Fixture& f, VnCanonicalPackSetActivationReportV1& repor
         source.structSize = sizeof(source);
         source.packStableId = i ? f.contentId : f.initId;
         source.packKind = i ? VN_CANONICAL_PACK_SET_MEMBER_CONTENT : VN_CANONICAL_PACK_SET_MEMBER_INIT;
+        if (replace) {
+            source.expectedHandle = i ? *contentHandle : report.initHandle;
+            if (!i) {
+                member.operation = VN_PACK_MEMBER_KEEP;
+                continue;
+            }
+        }
         if (i && contentPath) {
             source.utf8Path = contentPath;
             continue;
@@ -404,13 +412,21 @@ inline VnResult Activate(Fixture& f, VnCanonicalPackSetActivationReportV1& repor
     }
     VnCanonicalPackSetActivationDescV2 desc{};
     desc.structSize = sizeof(desc);
-    desc.setRevision = 1;
+    desc.baseSetRevision = replace ? report.resultSetRevision : 0;
+    desc.setRevision = desc.baseSetRevision + 1;
+    desc.expectedCurrentInitHandle = replace ? report.initHandle : 0;
     desc.memberCount = desc.outputMemberCapacity = 2;
     desc.memberStructSize = sizeof(members[0]);
     desc.members = members;
     desc.outputMemberStructSize = sizeof(results[0]);
     desc.outputMembers = results;
-    report.structSize = sizeof(report);
-    return Vn_ActivateCanonicalPackSetV2(&desc, &report);
+    VnCanonicalPackSetActivationReportV1 next{};
+    next.structSize = sizeof(next);
+    const auto status = Vn_ActivateCanonicalPackSetV2(&desc, &next);
+    if (status == VN_OK) {
+        report = next;
+        if (contentHandle) *contentHandle = results[1].handle;
+    }
+    return status;
 }
 } // namespace harkentest::musicpack

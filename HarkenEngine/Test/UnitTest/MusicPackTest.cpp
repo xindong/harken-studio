@@ -1,4 +1,5 @@
 #include "Common/MusicPackFixture.h"
+#include "music/MusicRevision.h"
 
 namespace {
 using namespace harkentest::musicpack;
@@ -180,5 +181,104 @@ TEST(MusicPack, OverlapPeakCountsOnlySimultaneousClips) {
         EXPECT_EQ(overlap ? 8u : 4u, root.demand.simultaneousRows);
         EXPECT_EQ(VN_OK, packs.ReleaseLease(action.lease));
     }
+}
+TEST(MusicPack, ReplaceKeepsScheduledRuleAndPlayingSamplesUntilReleased) {
+    Fixture f;
+    f.MakeMatch(f.Stereo(12288, .25f, 0));
+    f.steps = {f.Play(f.music.children.front().target)};
+    f.music.rules.push_back({.stableRuleOrdinal = 6, .exitAt = m::ExitAt::NextMeasure});
+    f.music.containers.front().rules = {0, 1};
+    ASSERT_TRUE(f.Build());
+    auto config = harkentest::MakeNullConfig(8, 256, 48000);
+    config.maxTriggerDepth = 2;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    VnCanonicalPackSetActivationReportV1 report{};
+    VnPackHandle content = 0;
+    ASSERT_EQ(VN_OK, Activate(f, report, nullptr, &content));
+    PackIdentityLookup root;
+    ASSERT_EQ(VN_OK, engine.AcquirePackIdentityLease(f.actionId, &root));
+    m::MusicRevisionLease original;
+    ASSERT_EQ(VN_OK, AcquireMusicRevision(engine, root.lease, PlayableKindV1::Container, f.rootId, original));
+    EXPECT_EQ(VN_IN_USE, AcquireMusicRevision(engine, root.lease, PlayableKindV1::Container, f.rootId, original));
+    m::ResolvedNode before;
+    ASSERT_EQ(VN_OK, ResolveMusicNode(original.view, original.ref, &before));
+    const m::Endpoint sound{m::EndpointKind::Child, 0}, none{m::EndpointKind::None};
+    m::RuleHandle scheduled;
+    ASSERT_EQ(VN_OK, ResolveMusicRule(before, sound, none, scheduled));
+    ASSERT_EQ(m::ExitAt::NextMeasure, scheduled.rule->exitAt);
+
+    VnPostActionDesc play{};
+    play.structSize = sizeof(play);
+    play.actionId = f.actionId;
+    VnActionFiringHandle first = 0, second = 0;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&play, &first));
+    const auto pump = [&](unsigned count) {
+        harkentest::Capture output;
+        for (unsigned i = 0; i < count; ++i) {
+            harkentest::PumpAndCapture(&engine, 1, output);
+            EXPECT_EQ(VN_OK, Vn_Update());
+        }
+        return output;
+    };
+    const auto old = pump(6);
+    ASSERT_GT(old.left.back(), .1f);
+    EXPECT_FLOAT_EQ(0, old.right.back());
+
+    f.revision = 2;
+    f.samples = f.Stereo(12288, 0, .5f);
+    f.music.rules.front().exitAt = m::ExitAt::Immediate;
+    ASSERT_TRUE(f.Build());
+    f.content.pop_back();
+    EXPECT_NE(VN_OK, Activate(f, report, nullptr, &content));
+    m::MusicRevision revision;
+    ASSERT_EQ(VN_OK, QueryMusicRevision(engine, root.lease, PlayableKindV1::Container, f.rootId, revision));
+    EXPECT_EQ(original.revision, revision);
+    ASSERT_TRUE(f.Build());
+    ASSERT_EQ(VN_OK, Activate(f, report, nullptr, &content));
+    ASSERT_EQ(VN_OK, QueryMusicRevision(engine, root.lease, PlayableKindV1::Container, f.rootId, revision));
+    EXPECT_EQ(2u, revision.partitionRevision);
+    EXPECT_NE(original.revision.compositeGeneration, revision.compositeGeneration);
+    EXPECT_NE(original.revision.programFingerprint, revision.programFingerprint);
+    m::MusicRevisionLease successor;
+    ASSERT_EQ(VN_OK, AcquireMusicRevision(engine, root.lease, PlayableKindV1::Container, f.rootId, successor));
+    EXPECT_EQ(revision, successor.revision);
+    m::ResolvedNode after;
+    ASSERT_EQ(VN_OK, ResolveMusicNode(successor.view, successor.ref, &after));
+    m::RuleHandle next;
+    ASSERT_EQ(VN_OK, ResolveMusicRule(after, sound, none, next));
+    EXPECT_EQ(m::ExitAt::NextMeasure, scheduled.rule->exitAt);
+    EXPECT_EQ(m::ExitAt::Immediate, next.rule->exitAt);
+    EXPECT_NE(next.ruleRevision, scheduled.ruleRevision);
+    EXPECT_EQ(before.selectionFingerprint, after.selectionFingerprint);
+    PCMView oldMedia, newMedia;
+    ASSERT_EQ(VN_OK, engine.packs.LookupExactClosure(original.lease.resourceClosureToken,
+        f.soundId, engine.registry, &oldMedia));
+    ASSERT_EQ(VN_OK, engine.packs.LookupExactClosure(successor.lease.resourceClosureToken,
+        f.soundId, engine.registry, &newMedia));
+    ASSERT_TRUE(oldMedia.Valid() && newMedia.Valid());
+    EXPECT_FLOAT_EQ(.25f, oldMedia.ReadSample(0, 725));
+    EXPECT_FLOAT_EQ(.5f, newMedia.ReadSample(1, 725));
+    const auto held = pump(4);
+    EXPECT_FLOAT_EQ(old.left.back(), held.left.back());
+    EXPECT_FLOAT_EQ(0, held.right.back());
+    ASSERT_EQ(VN_OK, Vn_PostAction(&play, &second));
+    const auto both = pump(5);
+    EXPECT_FLOAT_EQ(old.left.back(), both.left.back());
+    EXPECT_GT(both.right.back(), .25f);
+    const auto expired = original.lease;
+    EXPECT_EQ(VN_OK, ReleaseMusicRevision(engine, original));
+    EXPECT_EQ(VN_OK, ReleaseMusicRevision(engine, original));
+    EXPECT_EQ(VN_STALE_HANDLE, QueryMusicRevision(engine, expired, PlayableKindV1::Container, f.rootId, revision));
+    EXPECT_EQ(VN_UNKNOWN_ID, QueryMusicRevision(engine, root.lease, PlayableKindV1::Track, f.rootId, revision));
+    EXPECT_EQ(VN_OK, ReleaseMusicRevision(engine, successor));
+    EXPECT_EQ(VN_OK, engine.ReleasePackIdentityLease(root.lease));
+    const auto tail = pump(36);
+    EXPECT_FLOAT_EQ(0, tail.left.back());
+    EXPECT_GT(tail.right.back(), .25f);
+    pump(20);
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(first));
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(second));
 }
 } // namespace

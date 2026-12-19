@@ -174,6 +174,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/PlaybackReadiness.cpp
     ${HARKEN_CORE_DIR}/api/src/TopologySlotPlan.cpp
     ${HARKEN_CORE_DIR}/api/src/SignalPublication.cpp
+    ${HARKEN_CORE_DIR}/api/src/music/MusicRevision.cpp
     ${HARKEN_CORE_DIR}/api/src/PackVariablePublication.cpp
     ${HARKEN_CORE_DIR}/core/src/AllocGuard.cpp
     ${HARKEN_CORE_DIR}/core/src/StableRowStorage.cpp
