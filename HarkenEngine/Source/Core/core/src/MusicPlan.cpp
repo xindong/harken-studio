@@ -882,7 +882,8 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
     Instance owner;
     bool changedContent;
     if (const auto status = Latest(read, *found, owner, changedContent); status != VN_OK) return status;
-    const auto now = std::max({motive.due, motive.service.now, motive.immutableThroughExclusive});
+    const auto now = std::max({motive.due, motive.service.now, motive.immutableThroughExclusive,
+                               motive.mediaReadyAt});
     if (!owner.window.Contains(now) || Blocked(p, id, now)) return VN_OK;
     if (Config(owner.node)->mode == Mode::Blend) return Blend(read, history, p, c, owner, motive, now);
     if (Config(owner.node)->mode == Mode::Queue) return ReconsiderQueue(read, history, p, c, owner, motive, now);
@@ -900,12 +901,12 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
             const auto status = TargetChanged(read, p, pending, changed);
             if (status != VN_OK || !changed) return status;
             Cancel(p, c, pending, now);
-            return Prepare(read, history, p, c, owner, endpoint, row, motive, &pending);
+            return Prepare(read, history, p, c, owner, endpoint, row, motive, &pending, motive.mediaReadyAt);
         }
         Cancel(p, c, pending, now);
         if (endpoint == pending.from) return VN_OK;
     } else if (endpoint == owner.selected) return VN_OK;
-    return Prepare(read, history, p, c, owner, endpoint, row, motive);
+    return Prepare(read, history, p, c, owner, endpoint, row, motive, nullptr, motive.mediaReadyAt);
 }
 
 } // namespace
@@ -939,7 +940,7 @@ void detail::ApplyQueueExit(TreePlan& plan, Continuation& c, Change& change,
 VnResult Reconcile(const ReadContext& read, const TreePlan& plan, const Motive& motive,
                    const SelectionHistory& history, TreePlan& out) noexcept try {
     if (!detail::Valid(motive.service) || !plan.continuation || plan.paused || plan.moreWork ||
-        motive.due > INT64_MAX || motive.immutableThroughExclusive > INT64_MAX)
+        motive.due > INT64_MAX || motive.immutableThroughExclusive > INT64_MAX || motive.mediaReadyAt > INT64_MAX)
         return VN_INVALID_ARG;
     TreePlan next = plan;
     next.origin.service = motive.service;

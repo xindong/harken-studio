@@ -2199,4 +2199,38 @@ TEST(MusicPlan, SyncReleasesTheLiveTargetPathAndReevaluatesItsLatestSelection) {
     EXPECT_NE(nullptr, Audible(p, 2, 6.05));
 }
 
+TEST(MusicPlan, RefreshAfterSourceAdvancedNeverUsesElasticToExcuseALateDecoder) {
+    for (const bool media : {false, true}) {
+        Score s;
+        const auto loop = s.Group(Mode::Queue, {s.Part(2)});
+        s.rows[0].repeat = {0, 1};
+        auto rule = Switch(ExitAt::NextBeat, EnterAt::EntryPoint, 0, 1);
+        rule.whenLate = Late::StayOnTime;
+        const auto root = s.Group(Mode::Match, {loop, s.Part(4, .5)}, {rule, Rule{}});
+        TreePlan current;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, .032), {}, current));
+        Played(current, 1.25);
+        s.values[0] = 1;
+        TreePlan waiting;
+        Motive m{{At(1.25), At(1.5)}, At(1.25), At(1.25)};
+        ASSERT_EQ(VN_OK, Reconcile(s.Read(), current, m, {}, waiting));
+        ASSERT_EQ(At(1.5), waiting.changes.back().sync);
+        ASSERT_EQ(Reason::Elastic, waiting.changes.back().timingReason);
+        Played(current, 2.25);
+        ASSERT_EQ(VN_OK, Advance(s.Read(), current, {At(2.25), At(2.5)}, {}, current));
+        m.service = {At(2.25), At(2.5)};
+        m.immutableThroughExclusive = At(2.25);
+        if (media) m.mediaReadyAt = At(2.25);
+        ASSERT_EQ(VN_OK, Reconcile(s.Read(), current, m, {}, waiting));
+        const auto& final = waiting.changes.back();
+        EXPECT_EQ(m.received, final.received);
+        EXPECT_EQ(At(2.25), final.decided);
+        EXPECT_EQ(media ? Reason::LateMedia : Reason::Elastic, final.timingReason);
+        EXPECT_EQ(At(media ? 3 : 2.5), final.sync);
+        EXPECT_EQ(At(media ? 2.5 : 2.25), final.lock);
+        ASSERT_FALSE(waiting.leaves.empty());
+        EXPECT_EQ(media ? 0 : At(.25), waiting.leaves.back().need.source.sourceStartFrame);
+    }
+}
+
 } // namespace

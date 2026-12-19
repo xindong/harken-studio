@@ -104,6 +104,9 @@ struct Motive {
     U64 sequence = 0;
     U32 ordinal = 0;
     DecisionFrames physical{};
+    // Set only when replaying a blocked write against a source that advanced.
+    // Decoder delay must not be treated as late user input.
+    U64 mediaReadyAt = 0;
 };
 
 struct SelectionKey {
