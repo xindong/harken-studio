@@ -128,13 +128,62 @@ bool Complete(const harken::EngineMusicOperation& op) noexcept {
     return true;
 }
 
+bool HasParent(harken::Engine& engine, const harken::EngineMusicTree& tree) noexcept {
+    if (!tree.service.Valid()) return false;
+    const auto* row = engine.ResolvePlayableService(tree.service);
+    return row && row->scheduleAggregate && row->scheduleAggregate->musicTree;
+}
+
+bool UsesScore(const mu::TreePlan& plan, const harken::EngineMusicSource& score) noexcept {
+    const auto token = score.lease.resourceClosureToken;
+    for (const auto& instance : plan.instances)
+        if (instance.resourceClosureToken == token) return true;
+    for (const auto& change : plan.changes)
+        if (change.rule.program == score.root.program ||
+            change.attempt.ruleRevision == score.lease.partitionRevision) return true;
+    for (const auto& leaf : plan.leaves) {
+        if (leaf.need.resourceClosureToken == token) return true;
+        for (const auto& gain : leaf.gains) if (gain.program == score.root.program) return true;
+    }
+    return false;
+}
+
+void ReclaimLeaves(harken::EngineMusicTree& tree, mu::U64 frame) {
+    const auto now = tree.transport.ToLogicalFrame(frame);
+    std::erase_if(tree.leaves, [&](auto& leaf) {
+        auto* child = leaf->child;
+        if (!child || !child->logicalComplete || !child->resourcesReleased ||
+            child->pendingEntry || !child->naturalClipDeadline.Empty() ||
+            !child->sourceExits.empty() || !child->QueueCompletionReleased()) return false;
+        if (!tree.cancelled && !leaf->withdrawn && !leaf->scheduledExit &&
+            leaf->planned.need.required.last > now) return false;
+        for (const auto& op : tree.operations) {
+            const auto& members = op->members;
+            if (std::find(members.begin(), members.end(), leaf.get()) != members.end()) return false;
+        }
+        child->musicLeaf = nullptr;
+        return true;
+    });
+    std::erase_if(tree.retiring, [](const auto& old) {
+        return old->leaves.empty() && old->operations.empty();
+    });
+    if (tree.versions.size() <= 1) return;
+    std::erase_if(tree.versions, [&](const auto& version) {
+        const auto& score = version->source;
+        if (tree.lease.leaseToken == score.lease.leaseToken || UsesScore(tree.plan, score) ||
+            (tree.proposal && UsesScore(tree.proposal->plan, score))) return false;
+        return std::none_of(tree.leaves.begin(), tree.leaves.end(),
+            [&](const auto& leaf) { return leaf->lease.leaseToken == score.lease.leaseToken; });
+    });
+}
+
 void RetireFinished(harken::Engine& engine) {
     auto& queue = engine.voices.MusicAudio();
     auto& session = *engine.musicSession;
     std::vector<mu::MusicAudioOperation*> remove;
     std::vector<harken::EngineMusicOperation*> retired;
     for (const auto& tree : session.trees) {
-        const bool orphan = tree.use_count() == 1;
+        const bool orphan = tree.use_count() == 1 || !HasParent(engine, *tree);
         if (orphan) ReleaseMusicHistory(*tree, session.history);
         for (const auto& op : tree->operations) {
             if (!op->published || op->retired || (!orphan && !Complete(*op))) continue;
@@ -149,11 +198,13 @@ void RetireFinished(harken::Engine& engine) {
         for (auto* op : retired) op->retired = true;
     }
     queue.Collect();
-    std::erase_if(session.trees, [](auto& tree) {
+    std::erase_if(session.trees, [&](auto& tree) {
         const bool orphan = tree.use_count() == 1;
         std::erase_if(tree->operations, [&](const auto& op) {
             return (orphan || op->retired) && op->audio.Reusable();
         });
+        if (!orphan && HasParent(engine, *tree))
+            ReclaimLeaves(*tree, engine.mixer.BlocksRendered() * engine.config.blockFrames);
         return orphan && tree->operations.empty();
     });
     std::erase_if(session.versions, [&](auto& version) {

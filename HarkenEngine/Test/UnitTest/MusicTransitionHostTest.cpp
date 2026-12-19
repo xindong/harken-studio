@@ -1,4 +1,5 @@
 #include "Common/MusicHost.h"
+#include "container/MusicRuntime.h"
 #if HARKEN_ENGINE_DEV
 #include <harken/HarkenDevelopment.h>
 #endif
@@ -272,5 +273,45 @@ TEST(MusicTransitionHost, OneSeekMovesAllParallelMusicRootsTogether) {
     EXPECT_NEAR(.125f, host.pcm[at + 11999], .00001f);
     EXPECT_EQ(host.pcm.size(), host.Onset(at + 12000));
     host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+}
+
+TEST(MusicTransitionHost, RepeatedSeeksAndLiveChangesReleaseEntireSupersededTrees) {
+    Host host;
+    auto& f = host.pack;
+    f.MakeTwoSounds(f.Stereo(rate, .25f, 0), f.Stereo(rate, 0, .25f));
+    f.music.containers.front().rules = {0, 1};
+    f.music.rules.push_back({.stableRuleOrdinal = 1, .exitAt = m::ExitAt::Immediate});
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NE(nullptr, harken::detail::ActiveEngine());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(20));
+    ASSERT_LT(host.Onset(), host.pcm.size());
+    auto* engine = harken::detail::ActiveEngine();
+    ASSERT_NE(nullptr, engine);
+    VnMusicActionStatusV1 status{};
+    for (unsigned i = 0; i < 48; ++i) {
+        SCOPED_TRACE(i);
+        ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, (i & 1) ? 0.f : 1.f));
+        ASSERT_NO_FATAL_FAILURE(host.Render(16));
+        ASSERT_GT(((i & 1) ? host.pcm : host.right).back(), .1f);
+        if ((i & 3) == 3) {
+            ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_SEEK, status, (i + 1) * block));
+            ASSERT_NO_FATAL_FAILURE(host.Render(16));
+            EXPECT_GT(host.pcm.back(), .1f);
+        }
+        const auto& sessionState = *engine->musicSession;
+        ASSERT_LE(sessionState.trees.size(), 2u);
+        for (const auto& tree : sessionState.trees) {
+            EXPECT_LE(tree->leaves.size(), 2u);
+            EXPECT_LE(tree->operations.size(), 8u);
+            EXPECT_LE(tree->retiring.size(), 1u);
+            const auto* row = engine->ResolvePlayableService(tree->service);
+            ASSERT_NE(nullptr, row);
+            EXPECT_LE(row->scheduleAggregate->musicTree->batches.size(), 2u);
+        }
+    }
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+    EXPECT_TRUE(engine->musicSession->trees.empty());
 }
 } // namespace

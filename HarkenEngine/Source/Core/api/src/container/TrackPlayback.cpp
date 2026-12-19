@@ -846,7 +846,7 @@ bool ServiceScheduleAggregate(
             if (aggregate.trackRepeat != nullptr && !aggregate.trackRepeat->finalPassMaterialized &&
                 batch->iteration + UINT64_C(1) == aggregate.trackRepeat->nextIteration) return false;
             for (const auto& child : batch->children) {
-                if (child.sourceCohort != nullptr || child.pendingEntry || !child.logicalComplete || !child.resourcesReleased ||
+                if (child.musicLeaf || child.sourceCohort != nullptr || child.pendingEntry || !child.logicalComplete || !child.resourcesReleased ||
                     !child.naturalClipDeadline.Empty() || !child.sourceExits.empty()) return false;
                 for (const auto& attempt : engine.actionPlayScratch) {
                     if (attempt.pendingScheduleChild == &child) { borrowerObserved = true; return false; }
@@ -858,6 +858,7 @@ bool ServiceScheduleAggregate(
             return true;
         });
     };
+    if (aggregate.musicTree) reclaimBatches(aggregate.musicTree->batches);
     if (aggregate.music != nullptr) reclaimBatches(aggregate.music->batches);
     if (aggregate.trackRepeat != nullptr) reclaimBatches(aggregate.trackRepeat->batches);
     if (aggregate.ordinary != nullptr) {
