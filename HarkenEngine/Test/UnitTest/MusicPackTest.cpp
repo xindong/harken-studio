@@ -150,6 +150,95 @@ TEST(MusicPack, DeepLiveBranchesUseActualRows) {
     EXPECT_EQ(VN_OK, packs.ReleaseLease(action.lease));
 }
 
+TEST(MusicPack, BlendCountsDistinctChildrenAndKeepsUnmappedSimultaneousVoicesInPhase) {
+    enum class Shape { RepeatedRegion, UnmappedTogether, UnmappedByRegion };
+    for (auto shape : {Shape::RepeatedRegion, Shape::UnmappedTogether, Shape::UnmappedByRegion}) {
+        SCOPED_TRACE(static_cast<unsigned>(shape));
+        Fixture f;
+        f.MakeTwoSounds(f.Stereo(512, .25f, 0), f.Stereo(512, 0, .25f));
+        auto& p = f.music;
+        auto& blend = p.containers.front();
+        blend.mode = m::Mode::Blend;
+        blend.blendPlay = shape == Shape::UnmappedTogether ?
+            m::BlendPlay::Simultaneous : m::BlendPlay::ByRegion;
+        p.matchCells.clear();
+        if (shape == Shape::RepeatedRegion) {
+            p.rows.push_back({2, 2, 0, 0});
+            p.rows.back().conditions = {2, 1};
+        } else {
+            p.rows.resize(1);
+            f.occurrences.resize(1);
+        }
+        blend.rows.count = static_cast<m::U32>(p.rows.size());
+        p.blendCells.resize(p.rows.size());
+        ASSERT_TRUE(f.Build());
+        harkentest::EngineSession session(harkentest::MakeNullConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(f, report));
+        auto& packs = session.Engine()->packComposition;
+        const auto action = packs.Lookup(f.actionId);
+        ASSERT_EQ(VN_OK, action.result);
+        PackPlaybackView world;
+        ASSERT_TRUE(packs.PlaybackViewAtLease(action.lease, &world));
+        const auto& root = p.nodes.front().self;
+        m::ResolvedNode node;
+        ASSERT_EQ(VN_OK, ResolveMusicNode(world, root, &node));
+        const auto voices = shape == Shape::UnmappedByRegion ? 1u : 2u;
+        EXPECT_EQ(voices, node.demand.simultaneousVoices);
+        EXPECT_EQ(voices, node.demand.simultaneousPaths);
+        EXPECT_EQ(3 * voices - (shape == Shape::UnmappedTogether), node.demand.simultaneousRows);
+        ResolvedPlayablePropertyCutStorageV1 cut;
+        ASSERT_TRUE(cut.Reset({.maxPathRows = 3}));
+        using Status = ResolvedPlayablePropertyCutStatusV1;
+        m::MusicPathStep path[]{{root.kind, root.stableId, 1, m::absent}};
+        if (shape == Shape::UnmappedTogether) {
+            EXPECT_EQ(Status::Ok, cut.ResolveMusic(world, root, path));
+            EXPECT_EQ(2u, cut.View().pathCount);
+            EXPECT_EQ(f.secondSoundId, cut.View().leaf.stableId);
+        } else {
+            EXPECT_EQ(Status::PathMismatch, cut.ResolveMusic(world, root, path));
+        }
+        // A missing occurrence cannot bypass authored overrides on a mapped child.
+        path[0].childOrdinal = 0;
+        EXPECT_EQ(Status::PathMismatch, cut.ResolveMusic(world, root, path));
+        EXPECT_EQ(VN_OK, packs.ReleaseLease(action.lease));
+    }
+}
+
+TEST(MusicPack, UnmappedSimultaneousQueueUsesItsOwnLoopAndRejectsFabricatedEdges) {
+    Fixture f;
+    f.MakeMatch(f.Stereo(256, .25f, 0), false, 2);
+    auto& p = f.music;
+    p.containers[0] = {.mode = m::Mode::Blend};
+    p.containers[1] = {.mode = m::Mode::Queue, .queueLoop = {3, 0}, .rows = {0, 1}};
+    p.rows = {{0, 0, 0, 0}};
+    p.axes.clear();
+    p.matchCells.clear();
+    f.occurrences.erase(f.occurrences.begin());
+    ASSERT_TRUE(f.Build());
+    harkentest::EngineSession session(harkentest::MakeNullConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(f, report));
+    auto& packs = session.Engine()->packComposition;
+    const auto action = packs.Lookup(f.actionId);
+    ASSERT_EQ(VN_OK, action.result);
+    PackPlaybackView view;
+    ASSERT_TRUE(packs.PlaybackViewAtLease(action.lease, &view));
+    m::ResolvedNode nested;
+    ASSERT_EQ(VN_OK, ResolveMusicNode(view, p.nodes[1].self, &nested));
+    m::MusicPathStep step{PlayableKindV1::Container, f.rootId, 0, m::absent};
+    m::Count loops;
+    ASSERT_EQ(VN_OK, ResolveQueueLoop(view, nested, &step, loops));
+    EXPECT_EQ(3u, loops.total);
+    step.childOrdinal = 1;
+    EXPECT_EQ(VN_BAD_PACK, ResolveQueueLoop(view, nested, &step, loops));
+    step.childOrdinal = step.occurrenceOrdinal = 0;
+    EXPECT_EQ(VN_BAD_PACK, ResolveQueueLoop(view, nested, &step, loops));
+    EXPECT_EQ(VN_OK, packs.ReleaseLease(action.lease));
+}
+
 TEST(MusicPack, OverlapPeakCountsOnlySimultaneousClips) {
     for (bool overlap : {false, true}) {
         Fixture f;

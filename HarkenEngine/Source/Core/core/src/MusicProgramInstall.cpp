@@ -1,4 +1,5 @@
 #include "harken/core/detail/MusicProgramInstall.h"
+#include "harken/core/detail/MusicBlend.h"
 
 #include <algorithm>
 #include <tuple>
@@ -252,20 +253,38 @@ VnResult Measure(Entry& entry, Entries entries, const Published& published,
         return child.target.kind == Kind::Sound ? SoundDemand(published, owner, child.target.stableId)
             : Find(entries, child.target.stableId, &owner)->resolved->demand;
     };
-    const auto amountOf = [rows](const MusicDemand& child) {
+    const auto amountOf = [](const MusicDemand& child, U64 rows) {
         return Amount{child.simultaneousPaths, child.simultaneousRows + rows * child.simultaneousPaths,
                       child.simultaneousVoices};
     };
+    // Grid rows for a Blend add their weights per child. Each such child
+    // advances exactly once, even when several regions overlap.
+    const auto children = program.Children(node);
+    const auto* blend = container && program.containers[node.detail].mode == Mode::Blend
+        ? &program.containers[node.detail] : nullptr;
+    detail::PackDecodeCharge charge(published.staging.Budget());
+    std::vector<std::uint8_t> mapped;
+    if (blend) {
+        detail::DecodeResize(mapped, children.size(), charge);
+        for (const auto& row : program.Rows(*blend)) {
+            const auto* child = FindChild(program, node, row.childOrdinal);
+            if (!child) return VN_BAD_PACK;
+            mapped[child - children.data()] = 1;
+        }
+    }
     Amount peak;
-    for (const auto& child : program.Children(node)) {
-        const auto branch = demandOf(child);
+    for (std::size_t i = 0; i < children.size(); ++i) {
+        const bool hasRow = !blend || mapped[i];
+        if (!hasRow && !StartsAllBlendChildren(*blend, resolved.role)) continue;
+        const auto pathRows = hasRow ? rows : 1u;
+        const auto branch = demandOf(children[i]);
         cost.maxContainerDepth = std::max(cost.maxContainerDepth, branch.maxContainerDepth + container);
         cost.maxSelectionSteps = std::max(cost.maxSelectionSteps, branch.maxSelectionSteps + 1);
-        cost.maxFullRows = std::max(cost.maxFullRows, branch.maxFullRows + rows);
+        cost.maxFullRows = std::max(cost.maxFullRows, branch.maxFullRows + pathRows);
         cost.maxSignalRows = std::max(cost.maxSignalRows, branch.maxSignalRows + container);
         cost.features |= branch.features;
         cost.hasStreams |= branch.hasStreams;
-        if (node.self.kind == Kind::Segment) peak.Accumulate(amountOf(branch));
+        if (node.self.kind == Kind::Segment || blend) peak.Accumulate(amountOf(branch, pathRows));
     }
     if (container) {
         const auto& c = program.containers[node.detail];
@@ -273,20 +292,19 @@ VnResult Measure(Entry& entry, Entries entries, const Published& published,
         if (c.mode == Mode::Blend) cost.features |= kBlend;
         if (c.response == Response::Live) cost.features |= kLive;
         if (c.mode == Mode::Match && c.response == Response::Live) cost.features |= kTransition;
-        for (const auto& row : program.Rows(c)) {
-            if (row.childOrdinal == absent) continue;
-            const auto branch = amountOf(demandOf(*FindChild(program, node, row.childOrdinal)));
-            if (c.mode == Mode::Blend) peak.Accumulate(branch);
-            else peak.Max(branch);
+        if (!blend) {
+            for (const auto& row : program.Rows(c)) {
+                if (row.childOrdinal == absent) continue;
+                peak.Max(amountOf(demandOf(*FindChild(program, node, row.childOrdinal)), rows));
+            }
         }
     } else if (node.self.kind == Kind::Track) {
         const auto clips = program.Clips(program.tracks[node.detail]);
-        detail::PackDecodeCharge charge(published.staging.Budget());
         std::vector<ClipBoundary> boundaries;
         if (clips.size() > boundaries.max_size() / 2) return VN_PACK_RESIDENT_CAPACITY;
         detail::DecodeReserve(boundaries, 2 * clips.size(), charge);
         for (const auto& clip : clips) {
-            const auto branch = amountOf(demandOf(*FindChild(program, node, clip.childOrdinal)));
+            const auto branch = amountOf(demandOf(*FindChild(program, node, clip.childOrdinal)), rows);
             boundaries.push_back({clip.start, true, branch});
             boundaries.push_back({clip.start + clip.duration, false, branch});
         }

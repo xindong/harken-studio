@@ -4,6 +4,7 @@
 
 #include "harken/core/PackPlaybackView.h"
 #include "harken/core/MusicProgram.h"
+#include "harken/core/detail/MusicBlend.h"
 
 #include <algorithm>
 #include <bit>
@@ -59,6 +60,23 @@ bool SameRef(const PlayableRefV1& a, const PlayableRefV1& b) noexcept {
            a.contentRevision == b.contentRevision &&
            a.routeStableId == b.routeStableId &&
            a.compatibilityFingerprint == b.compatibilityFingerprint;
+}
+
+bool UnmappedBlendChild(const music::ResolvedNode& owner, const music::MusicPathStep& step,
+                        const PlayableRefV1& target) noexcept {
+    if (step.ownerKind != PlayableKindV1::Container || step.occurrenceOrdinal != music::absent ||
+        step.clipId != VnObjectId{}) return false;
+    const auto& node = *owner.handle;
+    if (node.self.kind != step.ownerKind || node.self.stableId != step.ownerId) return false;
+    const auto& program = *owner.program;
+    const auto& config = program.containers[node.detail];
+    if (!music::StartsAllBlendChildren(config, owner.role)) return false;
+    const auto* child = music::FindChild(program, node, step.childOrdinal);
+    const auto rows = program.Rows(config);
+    return child && SameRef(child->target, target) &&
+        std::none_of(rows.begin(), rows.end(), [&](const auto& row) {
+            return row.childOrdinal == step.childOrdinal;
+        });
 }
 
 const PlayableOccurrencePropertyViewV1* MusicOccurrence(
@@ -533,7 +551,7 @@ ResolvedPlayablePropertyCutStorageV1::ResolveInto(
                 if (cursor.kind == PlayableKindV1::Segment) {
                     if (step.occurrenceOrdinal != music::absent || step.clipId != VnObjectId{})
                         return Status::PathMismatch;
-                } else {
+                } else if (!UnmappedBlendChild(node, step, child->target)) {
                     const auto* occurrence = MusicOccurrence(world, node, step, child->target);
                     if (!occurrence) return Status::PathMismatch;
                     if (!addPayload(occurrence->payload, {ResolvedPlayablePathRowKindV1::Occurrence,
@@ -793,6 +811,10 @@ VnResult music::ResolveQueueLoop(const PackPlaybackView& world, const ResolvedNo
         definition->compatibilityFingerprint};
     ResolvedNode owner;
     if (ResolveMusicNode(world, parentRef, &owner) != VN_OK) return VN_BAD_PACK;
+    if (UnmappedBlendChild(owner, *parent, node.handle->self)) {
+        out = container.queueLoop;
+        return VN_OK;
+    }
     const auto* row = MusicOccurrence(world, owner, *parent, node.handle->self);
     if (!row) return VN_BAD_PACK;
     out = container.queueLoop;
