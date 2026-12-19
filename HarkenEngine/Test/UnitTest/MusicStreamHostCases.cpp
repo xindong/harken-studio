@@ -1250,12 +1250,21 @@ TEST(MusicStreamHost, RestoredPickupStreamFollowsTheSameQueueClockAcrossDecoderL
         content.hold.store(delay);
         ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 0));
         ASSERT_NO_FATAL_FAILURE(host.Render(8, true));
+        const auto released = host.pcm.size();
         content.hold.store(false);
         if (delay) ASSERT_TRUE(content.entered.load());
-        ASSERT_NO_FATAL_FAILURE(host.Render(70, true));
+        // A late host wake must not trigger a burst of catch-up pulls. Each
+        // decode follows the queue position and needs a distinct service tick.
+        constexpr unsigned remaining = 70;
+        host.pcm.reserve(released + remaining * block);
+        host.right.reserve(released + remaining * block);
+        for (unsigned i = 0; i < remaining; ++i) {
+            ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
+        }
         const auto resume = std::find_if(host.right.begin(), host.right.end(), [](float v) { return v != 0; });
         const auto at = static_cast<std::size_t>(resume - host.right.begin());
         EXPECT_GE(at, start + frame(1.75));
+        if (delay) EXPECT_GE(at, released);
         EXPECT_LT(at, start + frame(1.90));
         if (resume != host.right.end()) Sample(host, at, .125f, .125f);
         Sample(host, start + frame(2) - 1, .125f, .125f);
