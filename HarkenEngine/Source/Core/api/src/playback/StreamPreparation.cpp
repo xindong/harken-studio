@@ -88,6 +88,11 @@ VnResult ResolveScheduledStream(Engine& engine, const PackPartitionLease& lease,
                                 const std::shared_ptr<const PackMediaRange>& range,
                                 StreamManager::StreamFacts* facts,
                                 std::shared_ptr<const PackMediaRange>* prepared) {
+    std::shared_ptr<const PackMediaRange> pin;
+    if (auto* probe = ImmediateMediaProbe::For(engine); probe && engine.streams.NeedsAsyncOpen(range, pin)) {
+        probe->cold = true;
+        return VN_BACKPRESSURE;
+    }
     auto* worker = ActionTimelineWorker::CurrentService();
     return worker ? worker->ResolveStream(lease, range, facts, prepared)
                   : engine.streams.ResolvePackSource(range, facts, prepared);

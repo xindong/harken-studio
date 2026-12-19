@@ -25,6 +25,7 @@
 #include "../playback/ServicePreparation.h"
 #include "../playback/StartPublication.h"
 #include "../playback/StopCommands.h"
+#include "../playback/StreamPreparation.h"
 #include "../playback/VoiceInstallPlan.h"
 #include "../schedule/LeafPreparation.h"
 #include "../schedule/MaterializedSchedule.h"
@@ -1875,12 +1876,6 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
             if (!defer && depth == 1 && action->stepCount == 1) {
                 if (step.step->target.kind == harken::ActionTargetKindV1::Sound) {
                     defer = NeedsAsyncSoundOpen(*plan, owner, step, plan->hotLease);
-                } else {
-                    const auto status = ClassifyCompositeMedia(*plan, owner, step.step->target, defer);
-                    if (status != VN_OK) {
-                        plan->result = status;
-                        return false;
-                    }
                 }
             }
             if (defer) {
@@ -3233,6 +3228,7 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
                                const void* context, const harken::MonitorRequestContext& request,
                                std::uint64_t ownerPackStableId, harken::TraceCallScribe& trace) {
     bool refresh = false;
+    bool deferSelectedMedia = false;
     const auto attempt = [&](bool first) -> VnResult {
         VnResult result = VN_DEVICE_ERROR;
         harken::PackPartitionLease packLease{};
@@ -3342,6 +3338,16 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
                 if (rootIndex != 0) {
                     return VN_BAD_CURRENT_WORLD;
                 }
+                // A cold successor must not defer an already playable first
+                // selection. Let the normal private reservation select once.
+                const bool singleComposite = plan.stepCount == 1 && plan.playCount == 1 &&
+                    engine->actionStepPlanScratch[0].step->target.kind != harken::ActionTargetKindV1::Sound &&
+                    UsesAsyncPackMedia(plan, owner);
+                if (deferSelectedMedia && singleComposite) {
+                    engine->actionStepPlanScratch[0].deferred = true;
+                    --plan.playCount;
+                    ++plan.deferredCount;
+                }
                 const auto classified = DeferColdSoundGroups(plan);
                 if (classified != VN_OK) return classified;
                 plan.nativeMusicSelection = ActionNeedsMusicSelection(plan);
@@ -3420,7 +3426,17 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
                 // A real device can consume a whole buffer during reservation.
                 // Recheck while the entire batch is still private and reversible,
                 // before any producer issues an initial source or selection.
-                const bool reserved = bundle.Reserve();
+                const bool reserved = [&] {
+                    if (!singleComposite || deferSelectedMedia) return bundle.Reserve();
+                    harken::detail::ImmediateMediaProbe probe(*engine);
+                    const bool ok = bundle.Reserve();
+                    if (!ok && probe.cold && !engine->runtimeRecreateRequired) {
+                        deferSelectedMedia = true;
+                        refresh = true;
+                        plan.result = VN_BACKPRESSURE;
+                    }
+                    return ok;
+                }();
                 if (first && RelativeActionNeedsFreshWindow(plan, reserved, rendered)) {
                     if (reserved) bundle.Abandon();
                     refresh = true;

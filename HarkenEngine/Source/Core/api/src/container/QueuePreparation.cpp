@@ -26,6 +26,7 @@
 #include "../playback/PreparationContracts.h"
 #include "../playback/ServicePreparation.h"
 #include "../playback/StartPublication.h"
+#include "../playback/StreamPreparation.h"
 #include "../playback/VoiceInstallPlan.h"
 #include "../playback/VoicePublication.h"
 #include "../schedule/LeafPreparation.h"
@@ -2129,9 +2130,25 @@ bool PrepareQueueContinuation(
             &successorZeroWorkCompletionFrame)) {
         return false;
     }
-    if (row.QueuePayload().queueCompletionFrame >=
+    // A successor may need a new source even when Current is resident.
+    // Keep the real current occurrence and let the timeline resolve that
+    // future source, as it already does for completions beyond the window.
+    bool coldSuccessor = false;
+    if (packQueue && harken::detail::ImmediateMediaProbe::For(engine)) {
+        for (std::uint32_t i = 0; i < leafCount; ++i) {
+            harken::PCMRegistry::PackReference ref;
+            if (engine.packs.LookupExactClosureReference(scratch->packLease.resourceClosureToken,
+                    leaves[i].leaf.stableId, engine.registry, &ref) != VN_OK) return false;
+            std::shared_ptr<const harken::PackMediaRange> pin;
+            if (engine.streams.NeedsAsyncOpen(ref.Range(), pin)) {
+                coldSuccessor = true;
+                break;
+            }
+        }
+    }
+    if (coldSuccessor || row.QueuePayload().queueCompletionFrame >=
         engine.timelinePool.WindowEndFrame()) {
-        if (!selection.ValidateLeaves()) return false;
+        if (!coldSuccessor && !selection.ValidateLeaves()) return false;
         row.queueDeferredNeedsFullPreparation = true;
         row.queueSignalOnlyNoOverlap = true;
         scratch->queueHasContinuation = false;
