@@ -5477,7 +5477,17 @@ void VoicePool::HandleVoiceLifecycle(std::uint32_t slotIndex, Slot& slot,
                     slot.render.timelineArmSlot,
                     slot.render.timelineArmGeneration, slotIndex,
                     slot.generation.load(std::memory_order_relaxed)};
-                (void)m_timelineArms->Tombstone(token, blockIndex);
+                if (slot.render.musicTerminal != SourceTerminalKind::None) {
+                    // A future music leaf can end before the timeline consumes
+                    // Start. Such an Armed row must first enter CancelRequested.
+                    // Keep the native owner silent if a producer is still
+                    // holding that exact row. Retry after the next reader cut.
+                    if (slot.render.timelineGated) (void)m_timelineArms->RequestCancel(token);
+                    ArmState state{};
+                    if (!m_timelineArms->Tombstone(token, blockIndex) &&
+                        m_timelineArms->State(token, &state) && state != ArmState::Tombstoned)
+                        return;
+                } else (void)m_timelineArms->Tombstone(token, blockIndex);
             }
         }
         // A fade ramp that reached zero reports stopped-by-fade and nothing

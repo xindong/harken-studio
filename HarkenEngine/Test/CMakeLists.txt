@@ -260,6 +260,7 @@ add_executable(harken_runtime_tests
     UnitTest/PackCompositionTest.cpp
     UnitTest/MusicAudioTest.cpp
     UnitTest/MusicMediaTest.cpp
+    UnitTest/MusicRenderTest.cpp
     UnitTest/StreamRoundtripTest.cpp
     UnitTest/EffectChainGoldenTest.cpp
     UnitTest/LoopSeamGoldenTest.cpp
