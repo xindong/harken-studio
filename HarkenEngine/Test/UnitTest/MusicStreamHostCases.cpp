@@ -1,3 +1,4 @@
+#include "Common/MusicScore.h"
 #include "Common/MusicStreamSource.h"
 
 namespace {
@@ -208,6 +209,99 @@ TEST(MusicStreamHost, ColdLiveRegionStartsAtHeadWithoutInterruptingPlayingRow) {
 
 TEST(MusicStreamHost, ColdLiveRegionWithdrawsWhileReadingAndReentersOnce) {
     ColdRegion(true);
+}
+
+enum class StemRead { Resident, Delayed, Failed };
+
+void CheckIndependentStems(StemRead read) {
+    Host host;
+    auto& f = host.pack;
+    ScoreBuilder score(f);
+    constexpr unsigned length = 2 * rate;
+    constexpr auto ticks = 2 * 1920;
+    const auto phase = [](std::size_t frame) { return head + static_cast<float>(frame) / 131072.f; };
+    const auto track = [&](Ref sound) {
+        const auto index = static_cast<m::U32>(f.music.tracks.size());
+        f.music.tracks.push_back({m::absent, {index, 1}});
+        f.music.clips.push_back({ObjectId(16000 + index), 1, 1 + index, 0, 0, 0, 0, ticks});
+        return score.Add(Kind::Track, index, {sound});
+    };
+    // Both listeners observe the same write, but each owns its own exit and entry.
+    const auto stem = [&](bool right) {
+        auto low = Fixture::Stereo(length, right ? 0 : source, right ? body : 0);
+        auto high = Fixture::Stereo(length, 0, 0);
+        for (unsigned i = 0; i < length; ++i) high[(right ? length : 0) + i] = phase(i);
+        const auto a = track(f.AddSound(right ? ObjectId(16012) : f.soundId, std::move(low)));
+        const auto b = track(f.AddSound(right ? ObjectId(16013) : ObjectId(16011), std::move(high),
+                                        right && read != StemRead::Resident));
+        return score.Group({a, b}, f.variableId, {{.exitAt = m::ExitAt::Immediate}});
+    };
+    const auto left = stem(false);
+    const auto right = stem(true);
+    f.music.segments.push_back({{0, ticks, ticks}, {}});
+    f.rootId = score.Add(Kind::Segment, 0, {left, right}).stableId;
+    ASSERT_TRUE(f.Build());
+    PackBytes init{f.init}, content{f.content};
+    if (read != StemRead::Resident) ASSERT_NO_FATAL_FAILURE(content.Locate(f.additionalMedia.back().planar));
+    auto config = HostConfig();
+    config.prebufferMs = 1;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+    ASSERT_NO_FATAL_FAILURE(host.Render(20, true));
+    const auto start = host.Onset();
+    ASSERT_LT(start, host.pcm.size());
+    const auto sent = host.pcm.size();
+    Sample(host, sent - 1, source, body);
+    content.hold.store(read != StemRead::Resident);
+    content.readOnCaller.store(false);
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1.f));
+    ASSERT_NO_FATAL_FAILURE(host.Render(28, true));
+    const auto released = host.pcm.size();
+    EXPECT_EQ(read != StemRead::Resident, content.entered.load());
+    EXPECT_FALSE(content.failed.load() || content.readOnCaller.load());
+    // A cold sibling must never postpone the left stem's ready switch.
+    EXPECT_NEAR(phase(released - 1 - start), host.pcm.back(), .000001f);
+    content.failPayload.store(read == StemRead::Failed);
+    content.hold.store(false);
+    ASSERT_NO_FATAL_FAILURE(host.Render(36, true));
+    EXPECT_EQ(read == StemRead::Failed, content.rejected.load());
+    // Find the first new sample separately from a possible intervening gap.
+    const auto entered = [&](const auto& channel) {
+        return static_cast<std::size_t>(std::find_if(channel.begin() + sent, channel.end(),
+            [](float v) { return v >= head; }) - channel.begin());
+    };
+    const auto a = entered(host.pcm);
+    const auto b = entered(host.right);
+    EXPECT_LT(a, released);
+    if (read == StemRead::Failed) EXPECT_EQ(host.right.size(), b);
+    else if (read == StemRead::Resident) EXPECT_EQ(a, b);
+    else {
+        EXPECT_GE(b, released);
+        EXPECT_LT(b, host.right.size());
+    }
+    // The late stem must join at the Segment's current frame, even after I/O.
+    const auto check = [&](const auto& channel, float low, std::size_t at, const char* side) {
+        SCOPED_TRACE(side);
+        for (auto i = start; i < channel.size(); ++i)
+            ASSERT_NEAR(i < at ? low : phase(i - start), channel[i], .000001f)
+                << "at frame " << i << ", first target " << at << ", last sample " << channel.back();
+    };
+    check(host.pcm, source, a, "left stem");
+    check(host.right, body, b, "right stem");
+    host.Stop();
+}
+
+TEST(MusicStreamHost, ResidentLiveStemsFollowTheSameSegmentPosition) {
+    CheckIndependentStems(StemRead::Resident);
+}
+
+TEST(MusicStreamHost, ADelayedLiveStemCannotPostponeItsIndependentSibling) {
+    CheckIndependentStems(StemRead::Delayed);
+}
+
+TEST(MusicStreamHost, AFailedLiveStemCannotDiscardItsIndependentSibling) {
+    CheckIndependentStems(StemRead::Failed);
 }
 
 VnResult Control(Host& host, VnMusicActionCommand command, VnMusicActionStatusV1& status,
