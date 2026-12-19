@@ -5770,13 +5770,20 @@ TEST(CanonicalPackSetActivate, ImpossibleColdGroupDoesNotRetainTheOnlyVoice) {
 TEST(CanonicalPackSetActivate, ColdSoundAndItsSiblingsKeepOneStartAndDeadline) {
     using namespace packstream;
     using Pair = RuntimeMediaReferenceFixture::Pair;
-    enum class Finish { Relative, Fixed, TooLate, Stop, ReadError, RelativePrebuffer, FixedPrebuffer };
+    enum class Finish {
+        Relative, Fixed, TooLate, Stop, ReadError, RelativePrebuffer, FixedPrebuffer,
+        StopRelativePrebuffer, StopFixedPrebuffer,
+    };
     for (const auto pair : {Pair::ResidentFirst, Pair::ResidentLast, Pair::Streams}) {
         for (const auto finish : {Finish::Relative, Finish::Fixed, Finish::TooLate, Finish::Stop,
-                                  Finish::ReadError, Finish::RelativePrebuffer, Finish::FixedPrebuffer}) {
+                                  Finish::ReadError, Finish::RelativePrebuffer, Finish::FixedPrebuffer,
+                                  Finish::StopRelativePrebuffer, Finish::StopFixedPrebuffer}) {
             SCOPED_TRACE(::testing::Message() << static_cast<int>(pair) << "/" << static_cast<int>(finish));
-            const bool prebuffer = finish == Finish::RelativePrebuffer || finish == Finish::FixedPrebuffer;
-            const bool fixed = finish == Finish::Fixed || finish == Finish::TooLate || finish == Finish::FixedPrebuffer;
+            const bool stopDuringPrebuffer = finish == Finish::StopRelativePrebuffer || finish == Finish::StopFixedPrebuffer;
+            const bool stopped = finish == Finish::Stop || stopDuringPrebuffer;
+            const bool prebuffer = stopDuringPrebuffer || finish == Finish::RelativePrebuffer || finish == Finish::FixedPrebuffer;
+            const bool fixed = finish == Finish::Fixed || finish == Finish::TooLate || finish == Finish::FixedPrebuffer ||
+                finish == Finish::StopFixedPrebuffer;
             const bool complete = finish == Finish::Relative || finish == Finish::Fixed || finish == Finish::RelativePrebuffer;
             struct Source : LogicalMedia { std::atomic<bool> openedOnCaller{false}; } source;
             const std::vector<float> samples(2 * kFrames, 0.25f);
@@ -5786,7 +5793,7 @@ TEST(CanonicalPackSetActivate, ColdSoundAndItsSiblingsKeepOneStartAndDeadline) {
             RuntimeMediaReferenceFixture ref{source.id, true, true, source.bytes,
                 harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1)};
             ref.pair = pair;
-            ref.delayNs = fixed ? 50000000 : 0;
+            ref.delayNs = finish == Finish::StopFixedPrebuffer ? 180000000 : fixed ? 50000000 : 0;
             PathSet set("sibling-cold-open");
             ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
                 PathSet::ContentId(), 1, true, samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
@@ -5815,7 +5822,7 @@ TEST(CanonicalPackSetActivate, ColdSoundAndItsSiblingsKeepOneStartAndDeadline) {
             }
             source.blockOpen = !prebuffer && finish != Finish::Fixed && finish != Finish::ReadError;
             source.payloadStart = harken::LoadLE64(source.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
-            source.holdPayload = prebuffer;
+            source.holdPayload = prebuffer || finish == Finish::Fixed;
             source.failNextRead = finish == Finish::ReadError;
             VnPostActionDesc post{};
             post.structSize = sizeof(post);
@@ -5823,11 +5830,13 @@ TEST(CanonicalPackSetActivate, ColdSoundAndItsSiblingsKeepOneStartAndDeadline) {
             VnActionFiringHandle firing{};
             ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
             EXPECT_FALSE(source.openedOnCaller.load());
-            const auto start = std::chrono::steady_clock::now();
             std::vector<float> outputLeft;
             const auto unblock = 16u + config.scheduleLeadBlocks;
             for (unsigned block = 0; block < kBlocks + unblock + 16; ++block) {
-                if (block == 4 && finish == Finish::Stop) ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+                if (stopped && block == (stopDuringPrebuffer ? 12 : 4)) {
+                    if (stopDuringPrebuffer) EXPECT_TRUE(source.payloadEntered.load());
+                    ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+                }
                 if (block == unblock) {
                     source.blockOpen = false;
                     source.holdPayload = false;
@@ -5835,14 +5844,25 @@ TEST(CanonicalPackSetActivate, ColdSoundAndItsSiblingsKeepOneStartAndDeadline) {
                 ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
                 ASSERT_EQ(VN_OK, Vn_Update());
                 for (unsigned frame = 0; frame < 256; ++frame) outputLeft.push_back(output[frame * 2]);
-                std::this_thread::sleep_until(start + std::chrono::milliseconds(5 * (block + 1)));
+                // The fixture controls both clocks. Give each I/O stage a
+                // chance to run without jumping past the authored deadline
+                // when the test process is descheduled between two pulls.
+                if (block < 6 && source.holdPayload.load() && !source.payloadEntered.load()) {
+                    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(60);
+                    while (!source.payloadEntered.load() && std::chrono::steady_clock::now() < until) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                        ASSERT_EQ(VN_OK, Vn_Update());
+                    }
+                }
+                if (finish == Finish::Fixed && source.payloadEntered.load()) source.holdPayload = false;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
             VnActionFiringInfo state{};
             state.structSize = sizeof(state);
             ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &state));
             EXPECT_EQ(complete ? VN_ACTION_OUTCOME_SUCCEEDED :
-                finish == Finish::Stop ? VN_ACTION_OUTCOME_CANCELLED : VN_ACTION_OUTCOME_FAILED, state.outcome);
-            if (fixed && !complete) EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, state.terminalReason);
+                stopped ? VN_ACTION_OUTCOME_CANCELLED : VN_ACTION_OUTCOME_FAILED, state.outcome);
+            if (fixed && !complete && !stopped) EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, state.terminalReason);
             if (prebuffer) EXPECT_TRUE(source.payloadEntered.load());
             EXPECT_EQ(2u, state.directStepTerminalCount);
             EXPECT_EQ(0u, state.livePlayableCount);
@@ -5851,7 +5871,7 @@ TEST(CanonicalPackSetActivate, ColdSoundAndItsSiblingsKeepOneStartAndDeadline) {
                 step.structSize = sizeof(step);
                 ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, i, &step));
                 EXPECT_EQ(complete ? VN_ACTION_STEP_SUCCEEDED :
-                    finish == Finish::Stop ? VN_ACTION_STEP_CANCELLED : VN_ACTION_STEP_FAILED, step.state);
+                    stopped ? VN_ACTION_STEP_CANCELLED : VN_ACTION_STEP_FAILED, step.state);
                 EXPECT_EQ(i, step.authoredEventIndex);
                 EXPECT_EQ((pair == Pair::ResidentFirst) == (i == 0) ? ref.secondSound : kSound, step.targetStableId);
             }
