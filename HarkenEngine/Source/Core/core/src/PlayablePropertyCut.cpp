@@ -6,6 +6,7 @@
 #include "harken/core/MusicProgram.h"
 #include "harken/core/detail/MusicBlend.h"
 #include "harken/core/detail/MusicPath.h"
+#include "MusicRevisionIdentity.h"
 
 #include <algorithm>
 #include <bit>
@@ -342,9 +343,7 @@ bool RebindProperty(const PackPlaybackView& from, const PackPlaybackView& to,
         music::ResolvedNode before, after;
         if (music::ResolveMusicNode(from, ref, &before) != VN_OK ||
             music::ResolveMusicNode(to, replacement, &after) != VN_OK ||
-            before.handle->parent != after.handle->parent || before.role != after.role ||
-            (before.segmentContext == nullptr) != (after.segmentContext == nullptr) ||
-            (before.segmentContext && before.segmentContext->segmentId != after.segmentContext->segmentId))
+            !music::SameMusicPlacement(before, after))
             return false;
     }
     ref = replacement;

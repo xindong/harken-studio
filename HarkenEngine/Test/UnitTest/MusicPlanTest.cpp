@@ -1306,6 +1306,47 @@ TEST(MusicRevision, LaterQueueJoinReportsRevisionsOfTheRetainedTargetAndRule) {
     EXPECT_EQ(55u, found->rule.resourceClosureToken);
 }
 
+TEST(MusicRevision, MovingAContainerInTheSamePackRetainsTheOldOccurrenceAndSubtree) {
+    for (const bool pending : {false, true}) {
+        SCOPED_TRACE(pending);
+        Score s;
+        const auto a = s.Sound(6), child = s.Sound(2);
+        const auto b = s.Group(Mode::Single, {child});
+        const auto root = s.Group(Mode::Match, {a, b},
+            {Switch(pending ? ExitAt::ExitPoint : ExitAt::Immediate)});
+        s.nodes.front().parent = root.stableId;
+        const auto initial = s.Read();
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(initial, s.Start(root), {}, p));
+        if (pending) ASSERT_EQ(VN_OK, Set(s, p, 0, 1, .1));
+        else Played(p, .1);
+        RevisedScore next(s, initial);
+        const auto wrapper = next.Group(Mode::Single, {b});
+        next.nodes.front().parent = wrapper.stableId;
+        next.nodes.back().parent = root.stableId;
+        next.children[2].target = wrapper;
+        next.children[0].target.contentRevision = 2;
+        next.lengths[1] = At(.75);
+        const auto read = next.Reader();
+        ASSERT_EQ(VN_OK, ReconcileRevision(read, p, {At(.2), At(.3)}, {}, p));
+        if (!pending) {
+            next.values[0] = 1;
+            ASSERT_EQ(VN_OK, Reconcile(read, p, {{At(.3), At(.4)}, At(.3), At(.3)}, {}, p));
+        }
+        const auto original = std::find_if(p.instances.begin(), p.instances.end(),
+            [&](const Instance& i) { return i.ref.stableId == b.stableId; });
+        ASSERT_NE(p.instances.end(), original);
+        EXPECT_EQ(root.stableId, original->node.handle->parent);
+        EXPECT_EQ(55u, original->resourceClosureToken);
+        ASSERT_FALSE(p.leaves.empty());
+        const auto& target = p.leaves.back().need;
+        const auto at = pending ? At(6) : At(.3);
+        EXPECT_EQ(child.stableId, target.leaf.sound);
+        EXPECT_EQ(55u, target.resourceClosureToken);
+        EXPECT_EQ((MixWindow{at, at + At(2)}), target.required);
+    }
+}
+
 TEST(MusicRevision, RemovedQueueKeepsAllDescendantsEvenWhenTheirIdsSurviveElsewhere) {
     for (const bool alreadyPlaying : {false, true}) {
         SCOPED_TRACE(alreadyPlaying);

@@ -183,6 +183,43 @@ TEST(MusicRevisionHost, ReorderedRulesUseChildIdentityAndRetainThePlayingParentG
     ASSERT_NO_FATAL_FAILURE(host.Stop());
 }
 
+TEST(MusicRevisionHost, ReparentedContainerDoesNotLeakItsNewGainIntoTheOldPath) {
+    RevisionHost host;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& f = host.pack;
+    auto& p = f.music;
+    ScoreBuilder build(f);
+    const auto a = build.Sound(1, .25f, 0);
+    const auto b = build.Group({build.Sound(2, 0, .5f)}, {}, {});
+    p.containers[0].mode = m::Mode::Single;
+    const auto root = build.Group({a, b}, f.variableId, {{.exitAt = m::ExitAt::Immediate}});
+    f.rootId = root.stableId;
+    ASSERT_NO_FATAL_FAILURE(host.Launch());
+    const auto reference = host.pcm.back();
+
+    // B is still in the same pack, now below a new intermediate parent.
+    const auto wrapper = build.Group({b}, {}, {});
+    p.containers.back().mode = m::Mode::Single;
+    p.nodes.back().parent = root.stableId;
+    p.children[2].target = wrapper;
+    for (auto& occurrence : f.occurrences)
+        if (occurrence.parentStableId == root.stableId && occurrence.stableOccurrenceOrdinal == 1)
+            occurrence.childPlayable = wrapper;
+    for (auto& property : f.properties)
+        if (property.stableId == b.stableId || property.stableId == wrapper.stableId)
+            property.payload.values[HK_PACK_PROPERTY_VOLUME - 1].bits = std::bit_cast<std::uint32_t>(-6.f);
+    f.additionalMedia.front().planar = f.Stereo(rate, 0, .125f);
+    ASSERT_NO_FATAL_FAILURE(host.Replace());
+    ASSERT_NO_FATAL_FAILURE(host.Render(12));
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    ASSERT_LT(host.RightOnset(), host.right.size());
+    EXPECT_NEAR(0, host.pcm.back(), .00001f);
+    EXPECT_NEAR(2 * reference, host.right.back(), .00001f);
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
+
 TEST(MusicRevisionHost, RemovedTargetCanStillBeSelectedByItsRetainedOwner) {
     RevisionHost host;
     harkentest::EngineSession session(HostConfig());

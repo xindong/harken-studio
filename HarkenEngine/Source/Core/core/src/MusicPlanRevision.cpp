@@ -1,4 +1,5 @@
 #include "MusicPlanInternal.h"
+#include "MusicRevisionIdentity.h"
 
 namespace harken::music::detail {
 namespace {
@@ -38,25 +39,38 @@ bool SameEdges(const ResolvedNode& a, const ResolvedNode& b) noexcept {
     return true;
 }
 
+VnResult BorrowReader(const ReadContext& read, U64 token, ReadContext& out) noexcept {
+    const auto rc = read.forClosure(read.context, token, out);
+    if (rc != VN_OK) return rc;
+    return out.resourceClosureToken == token && out.mixRate == read.mixRate ? VN_OK : VN_STALE_HANDLE;
+}
+
 VnResult ResolveLatest(const ReadContext& read, U64 prior, const PlayableRefV1& previous,
-                       PlayableRefV1& ref, ResolvedNode& node) noexcept {
+                       PlayableRefV1& ref, ResolvedNode& node, const ResolvedNode* original = nullptr) noexcept {
     const auto status = read.latestFrom ? read.latestFrom(read.context, prior, previous, ref, node)
                                        : read.latest(read.context, previous, ref, node);
     if (status != VN_OK) return status;
     if (ref.stableId != previous.stableId || ref.kind != previous.kind) return VN_STALE_HANDLE;
     if (ref.kind != Kind::Sound && (!node || node.handle->self.kind != ref.kind ||
                                     node.handle->self.stableId != ref.stableId)) return VN_BAD_PACK;
+    if (ref.kind != Kind::Sound && read.forClosure && prior && prior != read.resourceClosureToken) {
+        ResolvedNode before;
+        if (!original) {
+            ReadContext previousReader;
+            const auto rc = BorrowReader(read, prior, previousReader);
+            if (rc != VN_OK) return rc;
+            if (!previousReader.resolve) return VN_INVALID_ARG;
+            const auto resolved = previousReader.resolve(previousReader.context, previous, before);
+            if (resolved != VN_OK) return resolved;
+            original = &before;
+        }
+        if (!SameMusicPlacement(*original, node)) return VN_STALE_HANDLE;
+    }
     return VN_OK;
 }
 
 bool Unavailable(VnResult status) noexcept {
     return status == VN_STALE_HANDLE || status == VN_UNKNOWN_ID;
-}
-
-VnResult BorrowReader(const ReadContext& read, U64 token, ReadContext& out) noexcept {
-    const auto rc = read.forClosure(read.context, token, out);
-    if (rc != VN_OK) return rc;
-    return out.resourceClosureToken == token && out.mixRate == read.mixRate ? VN_OK : VN_STALE_HANDLE;
 }
 
 bool TranslateEndpoint(const ResolvedNode& prior, const ResolvedNode& latest, Endpoint& endpoint) noexcept {
@@ -118,7 +132,7 @@ VnResult RuleFor(const ReadContext& read, U64 token, const ResolvedNode& owner,
     if (!retained && HasLatest(read) && token && token != read.resourceClosureToken) {
         ResolvedNode latest;
         PlayableRefV1 ref;
-        const auto status = ResolveLatest(read, token, owner.handle->self, ref, latest);
+        const auto status = ResolveLatest(read, token, owner.handle->self, ref, latest, &owner);
         if (status != VN_OK && !Unavailable(status)) return status;
         auto a = from, b = to;
         if (status == VN_OK && Config(latest) && Config(owner) && Config(latest)->mode == Config(owner)->mode &&
@@ -145,7 +159,7 @@ VnResult Latest(const ReadContext& read, const Instance& previous, Instance& cur
         return VN_OK;
     PlayableRefV1 ref;
     ResolvedNode node;
-    const auto status = ResolveLatest(read, previous.resourceClosureToken, previous.ref, ref, node);
+    const auto status = ResolveLatest(read, previous.resourceClosureToken, previous.ref, ref, node, &previous.node);
     if (Unavailable(status) && read.forClosure && previous.parent) {
         ReadContext retained;
         return BorrowReader(read, previous.resourceClosureToken, retained);
