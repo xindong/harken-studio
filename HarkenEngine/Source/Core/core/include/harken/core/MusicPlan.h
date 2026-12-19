@@ -65,6 +65,10 @@ struct ReadContext {
     VnResult (*variable)(const void*, VnVariableId, float&) noexcept = nullptr;
     VnResult (*sound)(const void*, const PlayableRefV1&, RowsView<MusicPathStep>, SoundFacts&) noexcept = nullptr;
     VnResult (*queueLoop)(const void*, const PlayableRefV1&, RowsView<MusicPathStep>, Count&) noexcept = nullptr;
+    // Resolve a compatible current definition without relaxing old-lease reads.
+    // Sound returns a ref and an empty node.
+    VnResult (*latest)(const void*, const PlayableRefV1& previous, PlayableRefV1& current,
+                       ResolvedNode& node) noexcept = nullptr;
 };
 struct Identity {
     Id project{};
@@ -152,6 +156,7 @@ struct Instance {
     U32 childOrdinal = absent, row = absent;
     U64 iteration = 0, repeat = 0;
     Endpoint selected{EndpointKind::None};
+    U64 resourceClosureToken = 0;
 };
 enum class Reason : U32 {
     None, NoSection, NoClock, NoMoreBeats, NoExit, PastExit, NoPosition,
@@ -203,6 +208,7 @@ struct TreePlan {
 VnResult LocateAt(const ReadContext&, const Locate&, const SelectionHistory&, TreePlan&) noexcept;
 VnResult Advance(const ReadContext&, const TreePlan&, Service, const SelectionHistory&, TreePlan&) noexcept;
 VnResult Reconcile(const ReadContext&, const TreePlan&, const Motive&, const SelectionHistory&, TreePlan&) noexcept;
+VnResult ReconcileRevision(const ReadContext&, const TreePlan&, Service, const SelectionHistory&, TreePlan&) noexcept;
 VnResult DeferUntil(const ReadContext&, const TreePlan&, const Attempt&, U64 readyAt,
                     Service, const SelectionHistory&, TreePlan&) noexcept;
 VnResult Seek(const ReadContext&, const TreePlan&, I64 position, Service,

@@ -732,6 +732,7 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         i.ref = d.ref;
         i.node = d.node;
         i.attempt = placed.attempt;
+        i.resourceClosureToken = d.sound ? d.sound->resourceClosureToken : read.resourceClosureToken;
         i.window = placed.window;
         i.entry = entry.frame;
         i.exit = exit;
