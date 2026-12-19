@@ -1036,7 +1036,7 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         } else if (d.end == EndKind::Empty && d.ref.kind == Kind::Container && parent.id) {
             // No voice, clock or selection history is acquired for a silent preview.
             if (!k && options.locks) {
-                Continuation::SilentTarget silent{options.attempt};
+                Continuation::SilentTarget silent{options.attempt, d.row};
                 collectGrids(silent.grids);
                 if (!silent.grids.empty()) c.silentTargets.push_back(std::move(silent));
             } else if (k && d.edge.ownerKind == Kind::Container) {

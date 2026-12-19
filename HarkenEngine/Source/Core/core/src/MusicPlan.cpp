@@ -772,14 +772,27 @@ VnResult GridSelection(const ReadContext& read, const Instance& i, Endpoint& sel
     return VN_OK;
 }
 
+bool RevisionChanged(const ReadContext& read, RowsView<GridPreview> checks) {
+    return HasLatest(read) && std::any_of(checks.begin(), checks.end(), [&](const auto& grid) {
+        return !grid.retained && grid.token != read.resourceClosureToken;
+    });
+}
+
+const Continuation::SilentTarget* SilentPreview(const Continuation& c, const Change& change) {
+    if (change.target || change.to.kind != EndpointKind::Child || change.sync == forever) return nullptr;
+    for (const auto& silent : c.silentTargets)
+        if (silent.by == change.attempt) return &silent;
+    return nullptr;
+}
+
 VnResult GridsChanged(const ReadContext& read, RowsView<GridPreview> checks, bool& changed) {
+    // The previous preview owns no lease. Replay from the live owner's
+    // cursor rather than borrowing a possibly expired pack.
+    if (RevisionChanged(read, checks)) {
+        changed = true;
+        return VN_OK;
+    }
     for (const auto& old : checks) {
-        if (!old.retained && old.token != read.resourceClosureToken && HasLatest(read)) {
-            // The previous preview owns no lease. Replay from the live owner's
-            // cursor rather than borrowing a possibly expired pack.
-            changed = true;
-            return VN_OK;
-        }
         auto ref = old.ref;
         ReadContext source;
         const auto rc = SelectTargetReader(read, old.token, ref, source, old.retained);
@@ -1310,12 +1323,9 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
         const auto pending = *prior;
         if (endpoint == pending.to) {
             bool changed = false;
-            if (!pending.target && pending.to.kind == EndpointKind::Child && pending.sync != forever) {
-                for (const auto& silent : c.silentTargets) if (silent.by == pending.attempt) {
-                    const auto rc = GridsChanged(read, silent.grids, changed);
-                    if (rc != VN_OK) return rc;
-                    break;
-                }
+            if (const auto* silent = SilentPreview(c, pending)) {
+                const auto rc = GridsChanged(read, silent->grids, changed);
+                if (rc != VN_OK) return rc;
             }
             const auto status = TargetChanged(read, p, c, pending.target, changed);
             if (status != VN_OK) return status;
@@ -1589,7 +1599,7 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
         }
     }
     Instance root;
-    std::unordered_set<InstanceId> replaced, retained;
+    std::unordered_set<InstanceId> replaced, retained, skippedRows;
     for (const auto& i : plan.instances) {
         if (replaced.contains(i.parent)) {
             replaced.insert(i.id);
@@ -1609,6 +1619,11 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
                 const auto rc = SelectTargetReader(read, i.resourceClosureToken, ref, source, false);
                 if (rc != VN_OK) return rc;
                 if (source.resourceClosureToken != read.resourceClosureToken) retained.insert(i.id);
+            }
+            if (!choices) {
+                const auto* anchor = GetAnchor(*plan.continuation, i.id);
+                if (anchor && anchor->after && RevisionChanged(read, anchor->after->skipped))
+                    skippedRows.insert(i.parent);
             }
             continue;
         }
@@ -1651,12 +1666,30 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
         const auto* config = Config(instance.node);
         if (!config || (config->mode != Mode::Queue && !(config->mode == Mode::Match && Live(config))) ||
             Find(next, instance.id) == next.instances.end()) continue;
+        // A silent choice has no live instance for Latest() to visit.
+        // Only replay a preview still owned by this unstarted operation.
+        if (config->mode == Mode::Queue && skippedRows.contains(instance.id) &&
+            !retained.contains(instance.id)) {
+            const auto rc = ReconsiderQueue(read, history, next, *c, instance, motive, service.now, true);
+            if (rc != VN_OK) return rc;
+            continue;
+        }
         for (const auto& previous : plan.changes) {
-            if (previous.attempt.op.owner != instance.id || !previous.target || Started(previous) ||
-                Cancelled(previous) || Find(next, previous.target) == next.instances.end()) continue;
-            if (std::none_of(changed.begin(), changed.end(), [&](InstanceId id) {
-                return Under(plan, id, previous.target);
-            })) continue;
+            if (previous.attempt.op.owner != instance.id || Started(previous) || Cancelled(previous)) continue;
+            U32 row;
+            if (!previous.target) {
+                const auto* silent = SilentPreview(*c, previous);
+                if (choices || !silent || retained.contains(instance.id) ||
+                    !RevisionChanged(read, silent->grids)) continue;
+                row = silent->row;
+            } else {
+                const auto target = Find(next, previous.target);
+                if (target == next.instances.end() ||
+                    std::none_of(changed.begin(), changed.end(), [&](InstanceId id) {
+                        return Under(plan, id, previous.target);
+                    })) continue;
+                row = target->row;
+            }
             const auto& owner = instance;
             if (config->mode == Mode::Queue) {
                 if (refreshed.insert(instance.id).second) {
@@ -1664,14 +1697,12 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
                     if (rc != VN_OK) return rc;
                 }
             } else {
-                const auto target = Find(plan, previous.target);
-                if (target == plan.instances.end()) return VN_STALE_HANDLE;
                 if (const auto rc = Cancel(next, *c, previous, service.now); rc != VN_OK) return rc;
                 Motive original = motive;
                 original.received = previous.received;
                 original.due = previous.due;
                 original.immutableThroughExclusive = previous.immutableThroughExclusive;
-                const auto rc = Prepare(read, history, next, *c, owner, previous.to, target->row,
+                const auto rc = Prepare(read, history, next, *c, owner, previous.to, row,
                                         original, &previous);
                 if (rc != VN_OK) return rc;
             }
@@ -1686,6 +1717,14 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
         if (std::none_of(changed.begin(), changed.end(), [&](InstanceId id) { return Under(plan, id, i.id); }))
             continue;
         if (const auto rc = ReplaceClip(read, history, next, *c, service, i); rc != VN_OK) return rc;
+    }
+    if (!choices && !c->emptyClips.empty()) {
+        std::vector<ClipPreview> pending;
+        for (const auto& clip : c->emptyClips)
+            if (clip.entry.frame >= Limit(service.now) && !Retained(*c, clip.parent) &&
+                RevisionChanged(read, clip.grids)) pending.push_back(clip);
+        for (const auto& clip : pending)
+            if (const auto rc = RemountClip(read, history, next, *c, service, clip, 0); rc != VN_OK) return rc;
     }
     if (const auto rc = Finalize(next, service, std::move(c)); rc != VN_OK) return rc;
     out = std::move(next);

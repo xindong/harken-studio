@@ -165,6 +165,32 @@ TEST(MusicBlendHost, SamePositionAlignsCurrentMembersButLaterRegionEntryStartsFr
     }
 }
 
+TEST(MusicBlendHost, SeekPastShortLiveChildDoesNotReopenItUntilReentry) {
+    Host host;
+    constexpr unsigned length = 2048;
+    Blend(host.pack, m::BlendPlay::ByRegion, m::Response::Live, length);
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(20));
+    ASSERT_EQ(length, host.Audible());
+    VnMusicActionControlV1 seek{};
+    seek.structSize = sizeof(seek);
+    seek.command = VN_MUSIC_ACTION_SEEK;
+    seek.firing = host.firing;
+    seek.positionFrame = length * 3;
+    VnMusicActionStatusV1 status{};
+    status.structSize = sizeof(status);
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&seek, &status));
+    ASSERT_NO_FATAL_FAILURE(host.Render(20));
+    ASSERT_NO_FATAL_FAILURE(Change(host, .25f));
+    EXPECT_EQ(length, host.Audible());
+    ASSERT_NO_FATAL_FAILURE(Change(host, 2));
+    ASSERT_NO_FATAL_FAILURE(Change(host, 0));
+    EXPECT_EQ(2 * length, host.Audible());
+    host.Stop();
+}
+
 TEST(MusicBlendHost, FiniteChildDoesNotRetriggerInsideLiveRegionAndCanReenterAfterSilence) {
     Host host;
     constexpr unsigned length = 2048;

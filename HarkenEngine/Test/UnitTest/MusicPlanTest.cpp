@@ -3646,6 +3646,52 @@ TEST(MusicPlan, ImmediateParentSwitchAtQueueSeamUsesOutgoingSection) {
     }
 }
 
+TEST(MusicPlan, EmptyClipAndSkippedLastRowUseNewPackBeforeEntry) {
+    for (bool queue : {false, true}) {
+        SCOPED_TRACE(queue);
+        Score s;
+        auto fixed = s.Group(Mode::Match, {s.Sound(3)}, {}, Response::Fixed);
+        auto root = queue ? s.Group(Mode::Queue, {s.Sound(2), fixed}) : s.Lane(fixed, 2, 2, 5, false);
+        s.values[0] = 1;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 5), {}, p));
+        EXPECT_EQ(queue ? 1u : 0u, p.leaves.size());
+        Played(p, .5);
+        Score next = s;
+        next.revision = 2;
+        next.cells.front() = {harken::DiscreteCellKindV1::Exact, 1};
+        ASSERT_EQ(VN_OK, ReconcileRevision(Revised(next), p, {At(.6), At(3)}, {}, p));
+        EXPECT_EQ(queue ? 2u : 1u, p.leaves.size());
+        if (p.leaves.size() == (queue ? 2u : 1u)) {
+            EXPECT_EQ(99u, p.leaves.back().need.resourceClosureToken);
+            EXPECT_EQ(At(2), p.leaves.back().need.required.first);
+        }
+    }
+}
+
+TEST(MusicPlan, PendingEmptyFixedTargetFollowsNewPackBeforeItsPickup) {
+    Score s;
+    auto fixed = s.Group(Mode::Match, {s.Part(8, .5)}, {}, Response::Fixed);
+    auto root = s.Group(Mode::Match, {s.Part(8), fixed}, {Switch(ExitAt::NextMeasure)});
+    s.values[0] = 1;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 5), {}, p));
+    ASSERT_EQ(VN_OK, Set(s, p, 1, 1, .25));
+    ASSERT_FALSE(p.changes.empty());
+    const auto op = p.changes.back().attempt.op;
+    ASSERT_EQ(1u, p.leaves.size());
+    Played(p, .5);
+    Score next = s;
+    next.revision = 2;
+    next.cells.front() = {harken::DiscreteCellKindV1::Exact, 1};
+    ASSERT_EQ(VN_OK, ReconcileRevision(Revised(next), p, {At(.6), At(.8)}, {}, p));
+    ASSERT_EQ(2u, p.leaves.size());
+    EXPECT_EQ(op, p.changes.back().attempt.op);
+    EXPECT_EQ(At(2), p.changes.back().sync);
+    EXPECT_EQ(99u, p.leaves.back().need.resourceClosureToken);
+    EXPECT_EQ(At(1.5), p.leaves.back().need.required.first);
+}
+
 TEST(MusicPlan, PendingEmptyFixedTargetReevaluatesBeforeItsPickup) {
     Score s;
     auto fixed = s.Group(Mode::Match, {s.Part(8, .5)}, {}, Response::Fixed);

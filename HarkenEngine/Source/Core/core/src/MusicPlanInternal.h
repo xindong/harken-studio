@@ -219,6 +219,7 @@ struct Continuation {
     std::vector<detail::ClipPreview> emptyClips;
     struct SilentTarget {
         Attempt by{};
+        U32 row = absent;
         std::vector<detail::GridPreview> grids;
     };
     std::vector<SilentTarget> silentTargets;
