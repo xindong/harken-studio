@@ -270,7 +270,11 @@ void NoteMusicWrite(void* context, const harken::VariableScopeKey& scope,
         if (tree.cancelled || tree.failed || (emitter && id.emitter != emitter) ||
             (id.commitSequence == sequence && ordinal < id.executionOrdinal) ||
             std::find(tree.inputs.begin(), tree.inputs.end(), variable) == tree.inputs.end()) continue;
-        const harken::EngineMusicWrite write{variable, emitter, received, due, sequence, ordinal};
+        harken::EngineMusicWrite write{variable, emitter, received, due, sequence, ordinal};
+        write.logicalReceived = tree.transport.ToLogicalFrame(received);
+        if (tree.plan.paused) write.logicalReceived = std::min(write.logicalReceived, tree.pauseAt);
+        if (tree.controlState == VN_MUSIC_ACTION_RESUMING && due <= tree.controlAt)
+            write.logicalDue = tree.pauseAt;
         // A control transaction is observed as one cut. Multiple writes for
         // the same output boundary determine the final value together.
         const auto found = std::find_if(tree.writes.begin(), tree.writes.end(),
@@ -669,12 +673,26 @@ bool NextWrite(Tree& tree, U64 limit, harken::EngineMusicWrite& result) noexcept
         result = *tree.refresh;
         found = true;
     }
+    // Commands that became due while frozen share one logical boundary.
+    // Read the last complete variable cut without replaying intermediate states.
+    if (found && result.logicalDue != mu::forever) {
+        const auto combine = [&](const auto& pending) {
+            if (pending.due <= limit && pending.logicalDue == result.logicalDue && earlier(result, pending))
+                result = pending;
+        };
+        for (const auto& pending : tree.writes) combine(pending);
+        if (tree.refresh) combine(*tree.refresh);
+    }
     return found;
 }
 
 void ConsumeWrite(Tree& tree, const harken::EngineMusicWrite& write) noexcept {
-    std::erase_if(tree.writes, [&](const auto& pending) { return pending.due == write.due; });
-    if (tree.refresh && tree.refresh->due == write.due) tree.refresh.reset();
+    const auto consumed = [&](const auto& pending) {
+        return pending.due == write.due || (write.logicalDue != mu::forever &&
+            pending.logicalDue == write.logicalDue && pending.due < write.due);
+    };
+    std::erase_if(tree.writes, consumed);
+    if (tree.refresh && consumed(*tree.refresh)) tree.refresh.reset();
 }
 
 VnResult FollowMusicRevision(harken::Engine& engine, Tree& tree, U64 now, U64 earliest, U64 through) {
@@ -748,9 +766,13 @@ VnResult PlanNext(harken::Engine& engine, Tree& tree, U64 now, U64 earliest,
     if (write) {
         mu::Motive motive;
         motive.service = service;
-        motive.received = tree.transport.ToLogicalFrame(write->received);
-        motive.due = tree.transport.ToLogicalFrame(write->due);
+        motive.received = write->logicalReceived == mu::forever ?
+            tree.transport.ToLogicalFrame(write->received) : write->logicalReceived;
+        motive.due = write->logicalDue == mu::forever ?
+            tree.transport.ToLogicalFrame(write->due) : write->logicalDue;
         motive.immutableThroughExclusive = earliest;
+        motive.physical = {write->received, write->due, tree.transport.ToMixFrame(now),
+                           tree.transport.ToMixFrame(earliest)};
         motive.sequence = write->sequence;
         motive.ordinal = write->ordinal;
         result = mu::Reconcile(inputs.Reader(), tree.plan, motive, history, pending->plan);

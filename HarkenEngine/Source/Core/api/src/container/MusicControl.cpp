@@ -57,6 +57,17 @@ VnResult ChangePause(harken::Engine& engine, const std::vector<Tree*>& trees, bo
             engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             return VN_DEVICE_ERROR;
         }
+        if (!pause) {
+            // Seal deadlines passed during this pause before a new offset
+            // can change their mapping. Later orders remain in mix time.
+            const auto stamp = [&](auto& write) {
+                if (write.logicalDue != mu::forever || write.due > at) return;
+                write.logicalDue = tree.pauseAt - std::min(tree.pauseAt,
+                    tree.controlAt - std::min(tree.controlAt, write.due));
+            };
+            for (auto& write : tree.writes) stamp(write);
+            if (tree.refresh) stamp(*tree.refresh);
+        }
         tree.plan = std::move(plans[i]);
         tree.controlAt = at;
         tree.controlResult = VN_OK;

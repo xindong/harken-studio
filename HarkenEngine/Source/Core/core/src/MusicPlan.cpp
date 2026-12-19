@@ -544,6 +544,11 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     change.due = motive.due;
     change.decided = motive.service.now;
     change.immutableThroughExclusive = motive.immutableThroughExclusive;
+    change.physical = replacing ? replacing->physical : motive.physical;
+    if (replacing && change.physical.received != forever) {
+        change.physical.decided = motive.physical.decided;
+        change.physical.immutable = motive.physical.immutable;
+    }
     change.hardEnd = std::min(owner.window.last, owner.hardEnd);
     change.to = target;
     change.source = replacing ? replacing->source : CurrentChild(p, owner.id, earliest, false);

@@ -58,6 +58,7 @@ struct EngineMusicWrite {
     std::uint64_t received = 0, due = 0;
     LogicCommitSequence sequence = 0;
     std::uint32_t ordinal = 0;
+    std::uint64_t logicalReceived = music::forever, logicalDue = music::forever;
 };
 
 struct EngineMusicPrebuffer {

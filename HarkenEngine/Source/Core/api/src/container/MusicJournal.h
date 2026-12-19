@@ -71,10 +71,11 @@ inline void Record(Session& session, const Tree& tree, const TreePlan& plan, con
         r.timingReason = VN_MUSIC_REASON_SUPERSEDED;
     r.result = result;
     const auto toMix = [&](U64 logical) { return tree.transport.ToMixFrame(logical); };
-    r.receivedFrame = toMix(c.received);
-    r.dueFrame = toMix(c.due);
-    r.decisionFrame = toMix(c.decided);
-    r.immutableThroughExclusive = toMix(c.immutableThroughExclusive);
+    const auto stamp = [&](U64 known, U64 logical) { return known == forever ? toMix(logical) : known; };
+    r.receivedFrame = stamp(c.physical.received, c.received);
+    r.dueFrame = stamp(c.physical.due, c.due);
+    r.decisionFrame = stamp(c.physical.decided, c.decided);
+    r.immutableThroughExclusive = stamp(c.physical.immutable, c.immutableThroughExclusive);
     r.firstExecutionFrame = toMix(c.firstExecution);
     r.lockFrame = toMix(c.lock);
     r.syncFrame = toMix(c.sync);

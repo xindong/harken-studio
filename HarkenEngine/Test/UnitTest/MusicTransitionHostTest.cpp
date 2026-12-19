@@ -1,4 +1,4 @@
-#include "Common/MusicHost.h"
+#include "Common/MusicScore.h"
 #include "container/MusicRuntime.h"
 #if HARKEN_ENGINE_DEV
 #include <harken/HarkenDevelopment.h>
@@ -313,5 +313,141 @@ TEST(MusicTransitionHost, RepeatedSeeksAndLiveChangesReleaseEntireSupersededTree
     }
     ASSERT_NO_FATAL_FAILURE(host.Stop());
     EXPECT_TRUE(engine->musicSession->trees.empty());
+}
+
+TEST(MusicTransitionHost, VariableAcceptedWhilePausedKeepsBothClockDomainsAcrossResume) {
+    Host host;
+    auto& f = host.pack;
+    f.MakeTwoSounds(f.Stereo(4 * rate, .125f, 0), f.Stereo(4 * rate, 0, .25f));
+    f.music.containers.front().rules = {0, 1};
+    f.music.rules.push_back({.stableRuleOrdinal = 1, .exitAt = m::ExitAt::Immediate,
+        .fadeOut = {.enabled = 1, .durationNs = 200'000'000}});
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = harken::detail::ActiveEngine();
+    ASSERT_NE(nullptr, engine);
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    VnMusicActionStatusV1 status{};
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+    const auto pause = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.Render(16));
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+    ASSERT_EQ(VN_MUSIC_ACTION_PAUSED, status.state);
+    const auto write = host.pcm.size();
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1.f));
+    auto& tree = *engine->musicSession->trees.front();
+    ASSERT_EQ(1u, tree.writes.size());
+    const auto due = tree.writes.front().due;
+    ASSERT_GE(due, write);
+    ASSERT_NO_FATAL_FAILURE(host.Render(128));
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+    const auto resume = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.Render(10));
+    ASSERT_FALSE(tree.plan.changes.empty());
+    const auto& c = tree.plan.changes.back();
+    EXPECT_EQ(pause, c.received);
+    EXPECT_EQ(pause, c.due);
+    const auto at = tree.transport.ToMixFrame(c.sync);
+    ASSERT_GE(at, resume);
+    ASSERT_LT(at, host.right.size());
+    EXPECT_EQ(0.f, host.right[at - 1]);
+    EXPECT_NEAR(.25f, host.right[at], .00001f);
+    EXPECT_EQ(resume, host.Onset(pause));
+#if HARKEN_ENGINE_DEV
+    std::uint64_t cursor = 0;
+    bool synced = false;
+    for (;;) {
+        VnMusicTransitionV1 row{};
+        row.structSize = sizeof(row);
+        ASSERT_EQ(VN_OK, Vn_MonitorReadMusicTransition(cursor, &row));
+        if (!row.sequence) break;
+        ASSERT_GT(row.sequence, cursor);
+        cursor = row.sequence;
+        if (row.firing != host.firing || row.targetId != f.secondSoundId) continue;
+        EXPECT_EQ(write, row.receivedFrame);
+        EXPECT_EQ(due, row.dueFrame);
+        EXPECT_GE(row.decisionFrame, resume);
+        EXPECT_EQ(at, row.syncFrame);
+        if (row.stage == VN_MUSIC_TRANSITION_SYNCED) {
+            EXPECT_EQ(at, row.actualSyncFrame);
+            synced = true;
+        }
+    }
+    EXPECT_TRUE(synced);
+#endif
+    host.Stop();
+}
+
+TEST(MusicTransitionHost, PendingBeatKeepsItsRemainingFramesAndItsOriginalDecisionWhileFrozen) {
+    for (const bool bounce : {false, true}) {
+        SCOPED_TRACE(bounce);
+        Host host;
+        auto& f = host.pack;
+        ScoreBuilder s(f);
+        const auto day = s.Part(.125f, 0, 4);
+        const auto night = s.Part(0, .25f, 4);
+        const auto root = s.Group({day, night}, f.variableId, {{.exitAt = m::ExitAt::NextBeat}});
+        f.rootId = root.stableId;
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto* engine = harken::detail::ActiveEngine();
+        ASSERT_NE(nullptr, engine);
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.Render(24));
+        const auto write = host.pcm.size();
+        ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1.f));
+        ASSERT_NO_FATAL_FAILURE(host.Render(9));
+        auto& tree = *engine->musicSession->trees.front();
+        ASSERT_FALSE(tree.plan.changes.empty());
+        const auto pending = tree.plan.changes.back();
+        const auto beat = host.Onset() + rate / 2;
+        ASSERT_EQ(beat, pending.sync);
+        VnMusicActionStatusV1 status{};
+        ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+        const auto pause = status.effectiveMixFrame;
+        ASSERT_LT(pause, beat);
+        ASSERT_NO_FATAL_FAILURE(host.Render(100));
+        if (bounce) {
+            ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 0));
+            ASSERT_NO_FATAL_FAILURE(host.Render(16));
+            ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+            ASSERT_NO_FATAL_FAILURE(host.Render(16));
+        }
+        ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+        const auto resume = status.effectiveMixFrame;
+        const auto sync = resume + (beat - pause);
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(sync + block * 4));
+        Sample(host, pause - 1, .125f, 0);
+        Sample(host, pause, 0, 0);
+        Sample(host, resume - 1, 0, 0);
+        Sample(host, resume, .125f, 0);
+        Sample(host, sync - 1, .125f, 0);
+        Sample(host, sync, 0, .25f);
+#if HARKEN_ENGINE_DEV
+        std::uint64_t cursor = 0;
+        unsigned fired = 0;
+        for (;;) {
+            VnMusicTransitionV1 row{};
+            row.structSize = sizeof(row);
+            ASSERT_EQ(VN_OK, Vn_MonitorReadMusicTransition(cursor, &row));
+            if (!row.sequence) break;
+            ASSERT_GT(row.sequence, cursor);
+            cursor = row.sequence;
+            if (row.firing != host.firing || row.targetId != night.stableId) continue;
+            EXPECT_EQ(write, row.receivedFrame);
+            EXPECT_EQ(pending.due, row.dueFrame);
+            EXPECT_EQ(pending.decided, row.decisionFrame);
+            EXPECT_EQ(pending.immutableThroughExclusive, row.immutableThroughExclusive);
+            EXPECT_NE(VN_MUSIC_TRANSITION_CANCELLED, row.stage);
+            if (row.stage == VN_MUSIC_TRANSITION_SYNCED) {
+                EXPECT_EQ(sync, row.actualSyncFrame);
+                ++fired;
+            }
+        }
+        EXPECT_EQ(1u, fired);
+#endif
+        host.Stop();
+    }
 }
 } // namespace

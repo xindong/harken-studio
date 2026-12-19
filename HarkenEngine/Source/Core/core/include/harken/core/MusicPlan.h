@@ -91,11 +91,17 @@ struct Locate {
     I64 position = 0;
     U64 hardEnd = forever;
 };
+// Absolute facts from an accepted control write survive transport changes.
+// Queue-generated motives have no external write and use the transport clock.
+struct DecisionFrames {
+    U64 received = forever, due = forever, decided = forever, immutable = forever;
+};
 struct Motive {
     Service service{};
     U64 received = 0, due = 0, immutableThroughExclusive = 0;
     U64 sequence = 0;
     U32 ordinal = 0;
+    DecisionFrames physical{};
 };
 
 struct SelectionKey {
@@ -185,6 +191,7 @@ struct Change {
     U64 sourceEnd = forever, hardEnd = forever, actualStart = forever, actualSync = forever;
     I64 targetPosition = 0;
     std::vector<InstanceId> locked;
+    DecisionFrames physical{};
 };
 enum class EventKind : U32 { HardStop, Withdraw, Restore, Fade, Start, Sync, End };
 struct Event {
