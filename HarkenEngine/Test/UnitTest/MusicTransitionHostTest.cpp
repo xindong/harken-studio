@@ -484,6 +484,59 @@ TEST(MusicTransitionHost, OnePauseMovesEveryRootInTheSameOutputFrame) {
     host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
 }
 
+TEST(MusicTransitionHost, AJoiningFirstRootCannotReportCompletionBeforeTheControlFrame) {
+    std::uint64_t joined = 0;
+    for (const auto command : {VN_MUSIC_ACTION_QUERY, VN_MUSIC_ACTION_PAUSE,
+                               VN_MUSIC_ACTION_RESUME, VN_MUSIC_ACTION_SEEK}) {
+        SCOPED_TRACE(command);
+        Host host;
+        auto& f = host.pack;
+        ScoreBuilder score(f);
+        const auto first = score.Part(0, .25f, 3);
+        const auto second = score.Part(.125f, 0, 4);
+        f.steps = {f.Play(first, 1000000000ull), f.Play(second)};
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.Render(18));
+        VnMusicActionStatusV1 status{};
+        if (command == VN_MUSIC_ACTION_QUERY) {
+            // Discover the preparation window without assuming its size.
+            do {
+                ASSERT_NO_FATAL_FAILURE(host.Render(1));
+                ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+                ASSERT_LT(host.pcm.size(), rate);
+            } while (status.rootCount < 2);
+            joined = host.pcm.size();
+        } else {
+            if (command == VN_MUSIC_ACTION_RESUME)
+                ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+            ASSERT_NO_FATAL_FAILURE(host.RenderTo(joined - block));
+            const auto position = command == VN_MUSIC_ACTION_SEEK ? rate / 4 : 0;
+            ASSERT_EQ(VN_OK, Control(host, command, status, position));
+            ASSERT_EQ(1u, status.rootCount);
+            const auto edge = status.effectiveMixFrame;
+            const auto pending = command == VN_MUSIC_ACTION_PAUSE ? VN_MUSIC_ACTION_PAUSING :
+                                 command == VN_MUSIC_ACTION_RESUME ? VN_MUSIC_ACTION_RESUMING : VN_MUSIC_ACTION_SEEKING;
+            ASSERT_EQ(pending, status.state);
+            const auto generation = status.transportGeneration;
+            ASSERT_NO_FATAL_FAILURE(host.Render(1));
+            ASSERT_LE(host.pcm.size(), edge);
+            ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+            ASSERT_EQ(2u, status.rootCount);
+            EXPECT_EQ(edge, status.effectiveMixFrame);
+            EXPECT_EQ(pending, status.state);
+            EXPECT_EQ(generation, status.transportGeneration);
+            EXPECT_EQ(position, status.positionFrame);
+            ASSERT_NO_FATAL_FAILURE(host.RenderTo(edge + block));
+            ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+            EXPECT_EQ(command == VN_MUSIC_ACTION_PAUSE ? VN_MUSIC_ACTION_PAUSED : VN_MUSIC_ACTION_PLAYING, status.state);
+        }
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(frame(1.2)));
+        host.Stop();
+    }
+}
+
 TEST(MusicTransitionHost, PausePreservesTheUnelapsedDelayOfALaterMusicRoot) {
     Host host;
     auto& f = host.pack;

@@ -245,10 +245,10 @@ VnResult SeekAll(harken::Engine& engine, harken::MusicSeekAction& action, bool& 
     return VN_OUT_OF_MEMORY;
 }
 
-void Describe(const Tree& tree, U64 frame, VnMusicActionStatusV1& out) noexcept {
-    out.state = tree.controlState;
-    out.result = tree.controlResult;
-    out.effectiveMixFrame = tree.controlAt;
+void Describe(const Tree& tree, const Tree& control, U64 frame, VnMusicActionStatusV1& out) noexcept {
+    out.state = control.controlState;
+    out.result = control.controlResult;
+    out.effectiveMixFrame = control.controlAt;
     out.transportGeneration = tree.plan.origin.identity.transport;
     const auto clock = tree.transport.ToLogicalFrame(frame);
     out.positionFrame = static_cast<U64>(std::max<mu::I64>(0, tree.plan.origin.position));
@@ -295,6 +295,7 @@ VnResult ControlMusicAction(harken::Engine& engine, const VnMusicActionControlV1
     auto& session = *engine.musicSession;
     if (desc.command != VN_MUSIC_ACTION_QUERY) ObserveMusicAudio(engine);
     std::vector<Tree*> trees;
+    const Tree* unsettled = nullptr;
     const auto frame = MixFrame(engine);
     for (auto& tree : session.trees) {
         if (!tree->activated || tree->cancelled ||
@@ -303,9 +304,12 @@ VnResult ControlMusicAction(harken::Engine& engine, const VnMusicActionControlV1
         if (!row || !row->scheduleAggregate || !row->scheduleAggregate->musicTree ||
             row->scheduleAggregate->musicTree->tree.get() != tree.get()) continue;
         Refresh(*tree, frame);
-        if (desc.command != VN_MUSIC_ACTION_QUERY &&
-            tree->controlState != VN_MUSIC_ACTION_PLAYING && tree->controlState != VN_MUSIC_ACTION_PAUSED)
-            return VN_IN_USE;
+        const bool settled = tree->controlState == VN_MUSIC_ACTION_PLAYING || tree->controlState == VN_MUSIC_ACTION_PAUSED;
+        if (!settled && desc.command != VN_MUSIC_ACTION_QUERY) return VN_IN_USE;
+        // A newly armed root inherits the projected clock. Its cursor can be
+        // first in authored order while another root still awaits the cut.
+        if (desc.command == VN_MUSIC_ACTION_QUERY && (!settled || tree->controlResult != VN_OK) &&
+            (!unsettled || unsettled->controlResult == VN_OK)) unsettled = tree.get();
         trees.push_back(tree.get());
     }
     if (trees.empty()) return VN_CAPABILITY_UNAVAILABLE;
@@ -335,7 +339,8 @@ VnResult ControlMusicAction(harken::Engine& engine, const VnMusicActionControlV1
     status.firing = desc.firing;
     status.rootCount = static_cast<std::uint32_t>(trees.size());
     status.mixRate = engine.config.mixRate.SampleRate();
-    Describe(*trees.front(), frame, status);
+    const auto& first = *trees.front();
+    Describe(first, unsettled ? *unsettled : first, frame, status);
     return VN_OK;
 } catch (...) {
     harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
