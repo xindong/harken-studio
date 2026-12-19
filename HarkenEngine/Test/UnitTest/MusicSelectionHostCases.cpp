@@ -135,4 +135,45 @@ TEST(MusicSelectionHost, SeekRetainsTheDrawWhichActuallyStartsBeforeItsReplaceme
     ASSERT_LT(host.Onset(next), host.pcm.size());
     Sample(host, host.Onset(next), .125f, 0);
 }
+
+TEST(MusicSelectionHost, ReselectingAPendingMatchCannotSpendASingleDrawTwice) {
+    for (const auto lead : {9600u, 1536u, 1280u}) {
+        SCOPED_TRACE(lead);
+        Choices host;
+        auto& score = host.score;
+        auto& f = host.pack;
+        const auto a = score.Part(.125f, 0, 3);
+        const auto b = score.Part(0, .25f, 3);
+        const auto c = score.Part(0, .375f, 3);
+        const auto x = score.Part(0, .5f, 3);
+        const auto match = score.Group({b, c}, score.inner, {});
+        f.music.containers.back().response = m::Response::Fixed;
+        const auto single = score.Group({match, x}, {}, {});
+        auto& choice = f.music.containers.back();
+        choice.mode = m::Mode::Single;
+        choice.memoryScope = MemoryScopeV1::Global;
+        f.rootId = score.Group({a, single}, f.variableId, {{.exitAt = m::ExitAt::NextBeat}}).stableId;
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.Render(24));
+        const auto onset = host.Onset();
+        ASSERT_LT(onset, host.pcm.size());
+        ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+        const auto beat = onset + rate / 2;
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(beat - lead));
+        ASSERT_EQ(VN_OK, Vn_SetValue(score.inner, 1));
+        const auto due = lead == 1280 ? beat + rate / 2 : beat;
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(due + 4096));
+        Sample(host, beat - 1, .125f, 0);
+        if (due > beat) Sample(host, beat, .125f, 0);
+        Sample(host, due, 0, .375f);
+        Sample(host, due + 4095, 0, .375f);
+        ASSERT_NO_FATAL_FAILURE(host.Stop());
+        ASSERT_NO_FATAL_FAILURE(host.Again());
+        ASSERT_NO_FATAL_FAILURE(host.Render(24));
+        Sample(host, host.pcm.size() - 1, 0, .5f);
+        host.Stop();
+    }
+}
 } // namespace
