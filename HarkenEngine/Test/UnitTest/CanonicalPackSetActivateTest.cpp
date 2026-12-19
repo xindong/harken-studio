@@ -3905,6 +3905,7 @@ struct InitOptions {
     std::uint8_t writers = 3;
     std::uint32_t vintage = kCurrentWorldBodyVintageV21;
     bool withBus = false;
+    bool omitPolicy = false;
 };
 
 Provider Init(InitOptions options = {}) {
@@ -3927,7 +3928,7 @@ Provider Init(InitOptions options = {}) {
     world.identity.capabilityMask = kWorldCapabilityPlayableProperties;
     if (!variables.empty()) {
         world.identity.capabilityMask |= kWorldCapabilityVariableDefinitions;
-        AddPolicy(image, variables, options.writers);
+        if (!options.omitPolicy) AddPolicy(image, variables, options.writers);
     }
     SignalReceiverV1 receiver;
     if (options.withBus) {
@@ -4136,6 +4137,53 @@ TEST(CanonicalPackSetActivate, V21VoiceBindingsCoexistWithBusAndSignalTables) {
     EXPECT_EQ(report.initHandle, session.Engine()->bindings.DefinitionOwnerOf(harkentest::ObjectId(9202)));
     EXPECT_EQ(nullptr, session.Engine()->bindings.Find(kBinding));
     EXPECT_GT(Peak(session.Engine(), Path::Signal), 0.01f);
+}
+
+TEST(CanonicalPackSetActivate, V21RequiresInitVariablePolicyWhileLegacyAllowsItsAbsence) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto init = Init({.host = {}, .omitPolicy = true});
+    std::vector members{Member(PackId("Init"), true, &init)};
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_VARIABLE_POLICY_INCOMPLETE, Activate(members, report));
+
+    init = Init({.host = {}, .vintage = kCurrentWorldBodyVintageV18, .omitPolicy = true});
+    EXPECT_EQ(VN_OK, Activate(members, report));
+}
+
+TEST(CanonicalPackSetActivate, V21MissingPolicyKeepsPreviousInitAndVariableWrites) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto init = Init();
+    auto content = Content();
+    std::vector members{Member(PackId("Init"), true, &init), Member(Id(Path::Structural), false, &content)};
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(members, report));
+    const auto handle = report.initHandle;
+    ASSERT_EQ(VN_OK, Vn_SetValue(kVariable, 0.75f));
+    harkentest::AdvanceVariableWrite(session.Engine());
+
+    init = Init({.revision = 2, .omitPolicy = true});
+    members[1] = Member(Id(Path::Structural), false, nullptr, members[1].source.expectedHandle, VN_PACK_MEMBER_KEEP);
+    ASSERT_EQ(VN_VARIABLE_POLICY_INCOMPLETE, Activate(members, report, 1));
+    EXPECT_EQ(1u, report.resultSetRevision);
+    EXPECT_EQ(handle, report.initHandle);
+    VnVariableQueryDescV1 query{sizeof(query)};
+    query.variableId = kVariable;
+    VnVariableQueryResultV1 value{sizeof(value)};
+    ASSERT_EQ(VN_OK, Vn_QueryVariable(&query, &value));
+    EXPECT_FLOAT_EQ(0.75f, value.currentValue);
+    EXPECT_EQ(3u, value.writers);
+    ASSERT_EQ(VN_OK, Vn_SetValue(kVariable, 0.5f));
+    harkentest::AdvanceVariableWrite(session.Engine());
+    ASSERT_EQ(VN_OK, Vn_QueryVariable(&query, &value));
+    EXPECT_FLOAT_EQ(0.5f, value.currentValue);
+
+    init = Init({.revision = 2, .gain = -12});
+    ASSERT_EQ(VN_OK, Activate(members, report, 1));
+    EXPECT_EQ(2u, report.resultSetRevision);
 }
 
 TEST(CanonicalPackSetActivate, V21InitReplacementTerminatesPendingWritesOnlyAtCommit) {

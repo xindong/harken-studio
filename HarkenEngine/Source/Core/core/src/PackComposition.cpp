@@ -2627,6 +2627,10 @@ VnResult ValidateInitVariablePolicy(
         addOverlays(initOwner->variablePolicyOverlays);
     }
     if (!hasOverlay) {
+        if (initOwner != nullptr && initOwner->view.sourceBodyVintage == kCurrentWorldBodyVintageV21 &&
+            initOwner->view.variableCount != 0) {
+            return VN_VARIABLE_POLICY_INCOMPLETE;
+        }
         return VN_OK;
     }
 
