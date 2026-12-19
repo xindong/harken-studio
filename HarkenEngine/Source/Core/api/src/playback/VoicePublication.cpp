@@ -798,7 +798,7 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         request.pendingSlotReservations = engine.pendingStreamReservations;
         if (musicInstall && !reservedMusic) {
             const auto status = musicInstall->InitialBuffer(request, install.sourcePhase,
-                streamFacts.frameCount, engine.config);
+                streamFacts.frameCount, engine.config, engine.streams);
             if (status != VN_OK) {
                 (void)engine.ledger.CancelPreparedPlayableOwned(ledgerSlot);
                 result.status = status;

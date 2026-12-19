@@ -100,7 +100,8 @@ public:
     const MusicMediaReservation* Reservation() const noexcept { return reservation_; }
     double SourcePerOutput() const noexcept { return sourcePerOutput_; }
     VnResult InitialBuffer(StreamManager::ReplacementRequest& request, ExactSourcePhase phase,
-                           std::uint64_t sourceFrames, const EngineConfig& config) const noexcept;
+                           std::uint64_t sourceFrames, const EngineConfig& config,
+                           const StreamManager& streams) const noexcept;
     VnResult Take(StreamManager& streams, const StreamManager::ReplacementRequest& request,
                   ExactSourcePhase phase, StreamManager::PreparedStream& out) noexcept;
     void Bound(VnVoiceHandle render) noexcept;

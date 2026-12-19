@@ -165,20 +165,23 @@ TEST(MusicMedia, FirstBlockCoverageAccountsForSpeedPhaseCapacityAndShortClips) {
     request.loopCount = 1;
     request.loopEndFrame = 96000;
     request.prebufferTargetFrames = 48;
-    EXPECT_EQ(VN_NO_STREAM, fast.InitialBuffer(request, {}, 96000, config));
+    const StreamManager small(config);
+    EXPECT_EQ(VN_NO_STREAM, fast.InitialBuffer(request, {}, 96000, config, small));
     EXPECT_EQ(48u, request.prebufferTargetFrames);
-    config.streamRingFrames = 8192;
-    ASSERT_EQ(VN_OK, fast.InitialBuffer(request, {}, 96000, config));
+    config.streamRingFrames = 4097;
+    const StreamManager rounded(config);
+    ASSERT_EQ(8192u, rounded.RingFrames());
+    ASSERT_EQ(VN_OK, fast.InitialBuffer(request, {}, 96000, config, rounded));
     EXPECT_EQ(8192u, request.prebufferTargetFrames);
 
     MusicInstallScope fractional(nullptr, nullptr, &binding, 1.5);
     ExactSourcePhase phase{};
     phase.high = UINT64_C(1) << 63;
-    ASSERT_EQ(VN_OK, fractional.InitialBuffer(request, phase, 96000, config));
+    ASSERT_EQ(VN_OK, fractional.InitialBuffer(request, phase, 96000, config, rounded));
     EXPECT_EQ(769u, request.prebufferTargetFrames);
     binding.endFrame = binding.beginFrame + 1;
     request.targetFrame = 95999;
-    ASSERT_EQ(VN_OK, fractional.InitialBuffer(request, phase, 96000, config));
+    ASSERT_EQ(VN_OK, fractional.InitialBuffer(request, phase, 96000, config, rounded));
     EXPECT_EQ(1u, request.prebufferTargetFrames);
 }
 

@@ -368,6 +368,8 @@ TEST(MusicBufferBoundaryHost, FirstBlockNeedsTheCompleteFastSourceWindowBeforeIt
     constexpr unsigned quantum = 512;
     auto config = HostConfig();
     config.blockFrames = quantum;
+    // The public configuration rounds to 8192 frames, exactly one quantum.
+    config.streamRingFrames = 4097;
     config.prebufferMs = 1;
     harkentest::EngineSession session(config);
     ASSERT_EQ(VN_OK, session.InitResult());
