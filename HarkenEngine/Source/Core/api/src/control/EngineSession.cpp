@@ -488,14 +488,15 @@ std::recursive_mutex g_timelineControl;
 std::recursive_mutex& TimelineControlMutex() noexcept { return g_timelineControl; }
 
 Engine* g_engine = nullptr;
-// A replacement engine can reuse the same address, including in the release edition.
-static std::uint64_t g_engineLifetime = 0;
+// A replacement engine can reuse the same address. Zero denotes a call
+// that began without a session, such as inspection before initialization.
+static std::uint64_t g_engineLifetime = 1;
 
 thread_local ApiCallScope* g_apiCall = nullptr;
 
 ApiCallScope::ApiCallScope() noexcept : previous_(g_apiCall) {
     faultedAtEntry = g_engine != nullptr && g_engine->runtimeRecreateRequired;
-    faultedInstanceAtEntry = g_engineLifetime;
+    faultedInstanceAtEntry = g_engine ? g_engineLifetime : 0;
     g_apiCall = this;
 }
 
@@ -514,7 +515,8 @@ VnResult NormalizeApiResult(VnResult result) noexcept {
 
 VnResult ResolveApiResult(VnResult result, const LogicAllocFailure& failure) noexcept {
     const auto resolved = NormalizeApiResult(result);
-    if (result != VN_OK && failure.site != LogicAllocSite::None && g_engine != nullptr) {
+    if (result != VN_OK && failure.site != LogicAllocSite::None && g_engine && g_apiCall &&
+        g_apiCall->faultedInstanceAtEntry == g_engineLifetime) {
         LogRecord record{};
         record.level = VN_LOG_ERROR;
         record.code = kLogCodeLogicAllocFailure;
@@ -782,7 +784,7 @@ void TeardownEngine(Engine* engine) {
     delete g_engineOwner;
     g_engineOwner = nullptr;
     g_engine = nullptr;
-    ++g_engineLifetime;
+    if (++g_engineLifetime == 0) ++g_engineLifetime;
     g_termPending = false;
     memguard::Uninstall();
 }
