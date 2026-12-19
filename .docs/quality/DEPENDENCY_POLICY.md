@@ -1,6 +1,6 @@
 # 第三方依赖政策
 
-本文档是仓库第三方依赖治理的正文标准：定义许可证准入、引入登记与发布义务规则。`NOTICE` 只声明分发物实际包含的第三方内容；未随附的开发、测试、CI 依赖不列入，源码包和二进制包分别按各自内容确定范围。自动化检查见 [compliance-rules/COMPLIANCE_AUDIT_RULES.md](compliance-rules/COMPLIANCE_AUDIT_RULES.md) 的 `LIC` / `DEP` 系列规则。
+源码包和二进制包分别按实际分发内容确定声明范围。`NOTICE` 只登记随附的第三方内容，未随附的开发、测试和 CI 依赖不列入。
 
 ## 许可证准入
 

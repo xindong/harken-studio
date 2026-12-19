@@ -1,52 +1,49 @@
-# Compliance Automation Flow
+# 仓库巡检与报告
 
-合规自动化流程分为发现问题、记录快照和按需维护台账三部分。
+## 本地检查
 
-## 1. 触发
+在仓库根目录运行两项独立检查，结果写入 `.temp/compliance/`。
 
-`Compliance Audit` 在北京时间每天 09:00、Pull Request、`main` push 或人工操作时触发。
+```powershell
+python .scripts/REPO/compliance/compliance_audit.py --fail-on high
+python .scripts/REPO/compliance/product_boundary_check.py --strict --json-out .temp/compliance/product-boundary.json
+```
 
-## 2. 读取规则
+| 检查 | 结果 | 失败条件 |
+|---|---|---|
+| 合规巡检 | `compliance-report.json`、`compliance-report.md` | 任一分类出现高风险或严重问题，或扫描执行失败 |
+| 产品边界 | `product-boundary.json` | 出现任一违规，包括构建依赖、头文件、生成器归属或跨产品测试引用违规 |
 
-流程读取 `.docs/quality/compliance-rules/` 定义的规则，并由 `.scripts/REPO/compliance/compliance_audit.py` 执行。常规规则读取完整已跟踪树；PR 事件还读取 PR 描述及 base 版本的 PR 模板。
+本地默认不检查 PR 描述和签署记录。复现 PR 检查需要对应的 `GITHUB_EVENT_PATH` 事件文件和包含目标提交、来源提交的 Git 历史。
 
-## 3. PR 治理检查
+## GitHub 触发与产物
 
-仅在 `pull_request` 事件中，脚本使用 event payload 中的 base SHA 读取 `.github/PULL_REQUEST_TEMPLATE.md`，并据此校验 PR 描述。非 PR 事件跳过该规则；输入不可读取时失败关闭。
+`Compliance Audit` 不按变更路径筛选。巡检生成 JSON 后，即使门禁失败也会尝试发布报告。Actions Summary 列出风险统计和全部发现项，`compliance-audit` artifact 保存已生成的检查结果与发布记录。发布失败时仍尝试上传已有文件。
 
-## 4. 生成 Findings
+| 触发 | 额外检查 | GitHub 写入 |
+|---|---|---|
+| PR 新建、推送更新、重开、编辑描述 | 按目标分支模板检查描述，核验本次引入的提交 | 同仓 PR 更新同一条报告评论，超长时截断。fork PR 不写评论 |
+| 推送到 `main` 或每日北京时间 09:00 | 无 | 仅 Summary 与 artifact |
+| Actions 手动运行 | 无 | 同步问题台账，在固定的 `Compliance Audit` 汇总 Issue 追加摘要，不点名通知 |
 
-所有合规规则都输出统一 finding：
+工作流声明 `contents: read`、`issues: write` 和 `pull-requests: write`。写入评论或台账需要 `GITHUB_REPOSITORY` 和具备对应权限的 `GITHUB_TOKEN`。缺少配置或写入失败会使发布步骤失败。
 
-- `fingerprint`
-- `title`
-- `category`
-- `severity`
-- `file`
-- `line`
-- `evidence`
-- `recommendation`
-- `source`
-- `report_type`
-- `commit_sha`
+## 问题台账
 
-## 5. 发布报告
+仅手动巡检按 `fingerprint` 匹配合规问题。问题使用 `qa`、`qa/report/compliance` 和 `severity/<等级>` 标签，汇总 Issue 用 `qa/report-feed` 标识。
 
-每次运行生成 JSON 和 Markdown 报告。GitHub 发布步骤会：
+| 原有记录 | 本次结果 | 自动状态 |
+|---|---|---|
+| 无 | 首次发现 | `qa/status/new` |
+| 已有 | 仍存在 | `qa/status/persistent` |
+| 未关闭 | 未复现 | `qa/status/not-reproduced` |
+| 已标记待复查 | 仍存在 | `qa/status/recheck-failed` |
+| 未关闭且已标记待复查 | 未复现 | `qa/status/recheck-passed` |
 
-- 将摘要写入 GitHub Actions step summary。
-- 继续上传 `.temp/**` 作为 workflow artifact。
-- 手动触发时，在 Compliance Audit report-feed issue 下追加本次运行摘要评论。
+修复后由负责人添加 `qa/manual/ready-for-recheck`，复查结果优先于普通状态。确认解决后人工关闭，再次复现时自动重开。同步会重写复现问题的标题和正文，保留负责人、人工标签与评论。人工备注写在评论中。
 
-## 6. 同步台账
+## 审核通知
 
-仅手动触发时同步 GitHub Issues。流程按 `fingerprint` 新增或更新 issue，只写机器字段和自动状态标签，不覆盖人工处理信息。PR 和 `main` push 只生成 summary 与 artifact。
+`Review Request Notify` 独立处理个人审核请求。收到 `pull_request_target` 的 `review_requested` 事件时，按已登记的审核人邮箱查找飞书用户，根据目标分支的 CODEOWNERS 汇总审核区域并立即发送 PR 卡片。流程使用 `contents: read` 和 `pull-requests: read` 获取所需信息，不检出或执行 PR 分支代码。
 
-## 7. 自动复查
-
-当 issue 带有 `qa/manual/ready-for-recheck` 标签时，下一次手动巡检会根据是否复现更新自动状态：
-
-- 本次仍存在：`qa/status/recheck-failed`
-- 本次未复现：`qa/status/recheck-passed`
-
-普通问题如果本次未复现，会标记为 `qa/status/not-reproduced`，由 QA 或负责人确认后手动关闭。
+仓库需配置 `FEISHU_APP_ID` 和 `FEISHU_APP_SECRET`，应用需有获取令牌、按邮箱查人和发送私聊消息的权限。手动测试也会向所选审核人发送飞书私信。合规巡检不依赖飞书。
