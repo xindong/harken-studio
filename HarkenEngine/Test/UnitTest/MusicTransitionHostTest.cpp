@@ -875,4 +875,83 @@ TEST(MusicTransitionHost, RepeatedFractionalQuarterKeepsTheOriginalSampleClock) 
 #endif
     host.Stop();
 }
+
+TEST(MusicTransitionHost, ActionQuantizationFollowsCurrentSegmentEntryAndTransport) {
+    using Timing = ActionQuantizeTimingV1;
+    enum Case { Beat, Pickup, Resumed, Seek, Marker, Frozen };
+    for (const auto mode : {Beat, Pickup, Resumed, Seek, Marker, Frozen}) {
+        SCOPED_TRACE(mode);
+        Host host;
+        auto& f = host.pack;
+        ScoreBuilder score(f);
+        const auto segment = score.Part(.25f, 0, 4, mode == Pickup);
+        const auto hit = score.Sound(.125, 0, .25f);
+        f.rootId = segment.stableId;
+        f.steps = {f.Play(segment), f.Play(hit)};
+        ASSERT_TRUE(f.RefreshReferences());
+        auto step = f.steps.back();
+        f.steps.pop_back();
+        step.quantizeTiming = mode == Pickup ? Timing::NextBar : mode == Marker ? Timing::NextMarker : Timing::NextBeat;
+        step.quantizeReference = f.steps.front().target;
+        step.ifSilent = ActionIfSilentV1::Drop;
+        ActionProgramViewV1 action{};
+        action.actionStableId = ObjectId(harkentest::packfoundation::kActionBase + 1);
+        action.steps = &step;
+        action.stepCount = action.expandedStepOccurrenceCount = action.expandedFiringCount = 1;
+        action.directFeatureMask = action.transitiveFeatureMask = 2 | 8;
+        action.programSemanticFingerprint = ComputeActionProgramFingerprintV1(action);
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_TRUE(f.Build(false, &action));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(f, report));
+        VnPostActionDesc post{};
+        post.structSize = sizeof(post);
+        post.actionId = f.actionId;
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &host.firing));
+        ASSERT_NO_FATAL_FAILURE(host.Render(20));
+        auto origin = host.Onset();
+        ASSERT_LT(origin, host.pcm.size());
+        if (mode == Pickup) {
+            origin += rate / 2;
+            ASSERT_NO_FATAL_FAILURE(host.RenderTo(origin + 4096));
+        }
+        VnMusicActionStatusV1 status{};
+        if (mode == Resumed) {
+            ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+            const auto freeze = status.effectiveMixFrame;
+            ASSERT_NO_FATAL_FAILURE(host.Render(32));
+            ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+            origin += status.effectiveMixFrame - freeze;
+            ASSERT_NO_FATAL_FAILURE(host.Render(12));
+        } else if (mode == Seek) {
+            ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_SEEK, status, rate / 4));
+            origin = status.effectiveMixFrame;
+            ASSERT_NO_FATAL_FAILURE(host.Render(12));
+        }
+        if (mode == Frozen) {
+            ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+            ASSERT_NO_FATAL_FAILURE(host.Render(16));
+        }
+        const auto expected = origin + (mode == Marker ? 4 * rate : mode == Pickup ? 2 * rate :
+                                        mode == Seek ? rate / 4 : rate / 2);
+        post.actionId = action.actionStableId;
+        VnActionFiringHandle firing{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(expected + rate / 4));
+        const auto audible = std::find_if(host.right.begin(), host.right.end(),
+            [](float sample) { return sample > .00001f; });
+        if (mode == Frozen) {
+            EXPECT_EQ(host.right.end(), audible);
+            ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+            ASSERT_NO_FATAL_FAILURE(host.Render(16));
+        } else {
+            EXPECT_EQ(expected, static_cast<std::size_t>(audible - host.right.begin()));
+            EXPECT_NEAR(.25f, host.right[expected], .00001f);
+        }
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        if (mode == Marker) host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+        else host.Stop();
+    }
+}
 } // namespace

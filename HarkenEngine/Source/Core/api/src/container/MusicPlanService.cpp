@@ -8,6 +8,7 @@
 #include "../playback/StreamPreparation.h"
 #include "harken/media/PackMediaRange.h"
 #include "harken/core/detail/MusicPath.h"
+#include "harken/core/MusicTime.h"
 
 #include <algorithm>
 #include <cmath>
@@ -2056,6 +2057,34 @@ VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceR
 } catch (...) {
     harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
     return VN_OUT_OF_MEMORY;
+}
+
+std::optional<std::uint64_t> MusicSegmentBoundary(const harken::EnginePlayableServiceRow& row,
+    std::uint32_t rate, harken::ActionQuantizeTimingV1 timing, std::uint64_t after) noexcept {
+    using Timing = harken::ActionQuantizeTimingV1;
+    const auto& tree = row.scheduleAggregate->musicTree->tree;
+    if (!tree || tree->cancelled || tree->failed || tree->plan.instances.empty()) return {};
+    const auto& root = tree->plan.instances.front();
+    const auto logical = tree->transport.ToLogicalFrame(after);
+    if (root.ref.kind != harken::PlayableKindV1::Segment || logical >= root.exit || logical > INT64_MAX)
+        return {};
+
+    // V22 stores only the effective Exit marker. Entry is the grid origin,
+    // including when a pickup or a seek puts it away from the service start.
+    U64 boundary = root.exit;
+    if (timing == Timing::NextBeat || timing == Timing::NextBar) {
+        const auto& s = root.node.program->segments[root.node.handle->detail];
+        mu::Instant next{};
+        if (!mu::NextGrid(s.clock, s.ticks.exit, {root.entry}, rate, static_cast<mu::I64>(logical),
+                          timing == Timing::NextBar, next) || next.frame < 0) return {};
+        boundary = static_cast<U64>(next.frame);
+    } else if (timing != Timing::NextMarker && timing != Timing::ExitMarker) {
+        return {};
+    }
+    if (boundary > root.hardEnd || boundary > root.window.last) return {};
+    const auto frame = tree->transport.ToMixFrame(boundary);
+    if (frame == mu::forever || frame <= after || frame >= tree->failureAt) return {};
+    return frame;
 }
 
 bool MusicExitExpected(const harken::EngineMusicLeaf& leaf) noexcept {

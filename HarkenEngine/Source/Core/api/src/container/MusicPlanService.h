@@ -32,6 +32,8 @@ VnResult PublishMusicTree(harken::Engine& engine, harken::EnginePlayableServiceR
     std::uint64_t frame) noexcept;
 bool MusicTreeFinished(harken::EnginePlayableServiceRow& row, std::uint64_t frame) noexcept;
 bool MusicExitExpected(const harken::EngineMusicLeaf& leaf) noexcept;
+std::optional<std::uint64_t> MusicSegmentBoundary(const harken::EnginePlayableServiceRow& row,
+    std::uint32_t rate, harken::ActionQuantizeTimingV1 timing, std::uint64_t after) noexcept;
 
 VnResult PrepareMusicTree(ContainerPreparationContext& context,
     const harken::music::ResolvedNode& node, harken::EngineActionPlayScratch& scratch) noexcept;

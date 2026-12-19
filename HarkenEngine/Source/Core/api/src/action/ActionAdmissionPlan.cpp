@@ -34,6 +34,7 @@
 #include "ActionQueueReset.h"
 #include "ActionReservation.h"
 #include "../container/MusicActionHistory.h"
+#include "../container/MusicPlanService.h"
 #include "ActionSelection.h"
 #include "ActionStop.h"
 #include "DeferredClaims.h"
@@ -1393,6 +1394,13 @@ bool ResolveActionQuantizeBoundaryFrame(
     }
     harken::SegmentProgramHandleV1 segment{};
     if (selected->root.kind == harken::PlayableKindV1::Segment) {
+        if (selected->scheduleAggregate && selected->scheduleAggregate->musicTree) {
+            const auto boundary = MusicSegmentBoundary(*selected, engine.config.mixRate.SampleRate(),
+                                                       step.quantizeTiming, delayedFrame);
+            if (boundary) *outFrame = *boundary;
+            else *outMissing = true;
+            return true;
+        }
         if (selected->Invocation().packLease.leaseToken != 0) {
             segment = FindSegmentSchedule(selected->Invocation().packPlaybackView,
                                       selected->root);
