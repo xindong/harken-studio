@@ -796,6 +796,15 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         request.loopCount = install.loopCount;
         request.prebufferTargetFrames = prebufferFrames;
         request.pendingSlotReservations = engine.pendingStreamReservations;
+        if (musicInstall && !reservedMusic) {
+            const auto status = musicInstall->InitialBuffer(request, install.sourcePhase,
+                streamFacts.frameCount, engine.config);
+            if (status != VN_OK) {
+                result.status = status;
+                return result;
+            }
+            prebufferFrames = request.prebufferTargetFrames;
+        }
         harken::StreamManager::PreparedToken token;
         harken::StreamManager::PreparedStream owned;
         auto* batch = prepareOnly && !reservedMusic ? harken::DeferredStreamBatch::Current(engine.streams) : nullptr;
@@ -1184,7 +1193,8 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
     }
     if (install.streamed && cropped && initialSourceRatio != croppedStreamRatio)
         return rollback(VN_INVALID_ARG);
-    if (reservedMusic && (!install.streamed || reservedMusic->Request().sourcePerOutput != initialSourceRatio))
+    if ((reservedMusic && !install.streamed) ||
+        (musicInstall && install.streamed && musicInstall->SourcePerOutput() != initialSourceRatio))
         return rollback(VN_STALE_HANDLE);
     if (cropped && !install.streamed) {
         harken::SourcePhaseStep step{};
