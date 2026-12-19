@@ -156,7 +156,7 @@ VnResult Initialize(const ReadContext& read, const Identity& id, const Selection
     if (config->mode == Mode::Match || config->mode == Mode::Blend) {
         const auto rc = ReadGrid(read, d.node, work.members);
         if (rc != VN_OK) return rc;
-        if (Live(config)) Continuous(d);
+        if (Live(config) && d.role != Role::Stem) Continuous(d);
         return VN_OK;
     }
     const auto ticket = Ticket(id, layout.now, work.index + 1);
@@ -291,7 +291,8 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
     while (w.position < w.members.size()) {
         const auto& weight = w.members[w.position++];
         const bool blend = config.mode == Mode::Blend;
-        if (blend && config.blendPlay == BlendPlay::ByRegion && weight.weight <= 0) continue;
+        if (blend && d.role != Role::Stem && config.blendPlay == BlendPlay::ByRegion && weight.weight <= 0)
+            continue;
         const auto* row = Row(d, weight.stableRowOrdinal);
         if (!row) return VN_BAD_PACK;
         const auto rc = ChildAt(layout, weight.childStableOrdinal, row->occurrenceOrdinal, child);

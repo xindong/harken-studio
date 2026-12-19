@@ -124,7 +124,8 @@ VnResult MapSource(const SoundFacts& facts, U64 elapsed, Need& need) noexcept {
     auto source = facts.source;
     double ratio{};
     if (!SourceRate(source, ratio) || elapsed >= source.authoredDurationFrames) return VN_INVALID_ARG;
-    if (elapsed && (!source.pitchFixed || source.endMutationPossible)) return VN_CAPABILITY_UNAVAILABLE;
+    if (elapsed && (!source.pitchFixed || source.endMutationPossible) && !source.resolvedSourceRatio)
+        return VN_CAPABILITY_UNAVAILABLE;
     SourcePhaseStep step{};
     U64 consumed{};
     if (!DecodeSourcePhaseStep(ratio, &step) ||

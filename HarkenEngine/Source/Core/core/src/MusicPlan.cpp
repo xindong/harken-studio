@@ -1,0 +1,618 @@
+#include "MusicPlanInternal.h"
+
+#include <cmath>
+#include <unordered_set>
+
+namespace harken::music {
+namespace {
+using namespace detail;
+
+struct Section {
+    InstanceId id = 0;
+    Instant entry{};
+    U64 exit = forever, tail = forever;
+    const Clock* clock = nullptr;
+    I64 ticks = 0;
+    bool sound = false;
+};
+
+bool Started(const Change& change) noexcept {
+    return change.actualStart != forever || change.actualSync != forever;
+}
+
+bool Cancelled(const Change& change) noexcept { return change.stage == ChangeStage::Cancelled; }
+
+InstanceId CurrentChild(const TreePlan& p, InstanceId owner, U64 now, bool nested) {
+    InstanceId id = 0;
+    for (const auto& child : p.instances) {
+        if (child.parent != owner || child.window.first > now) continue;
+        if (!id || (child.window.Contains(now) && child.entry < Limit(now))) id = child.id;
+    }
+    for (const auto& change : p.changes) {
+        if (change.attempt.op.owner != owner || Cancelled(change)) continue;
+        if (nested) {
+            if (change.sync < now || (!change.source && change.lock <= now)) {
+                if (change.target || change.sourceEnd <= now) id = change.target;
+            } else if (change.source && change.sync == now) id = change.source;
+        } else if (Started(change)) id = change.target;
+    }
+    return id;
+}
+
+void SetClock(const Instance& i, Section& section) {
+    if (i.ref.kind == Kind::Segment) {
+        const auto& s = i.node.program->segments[i.node.handle->detail];
+        section.clock = &s.clock;
+        section.ticks = s.ticks.exit;
+    } else if (i.node.segmentContext) {
+        section.clock = &i.node.segmentContext->clock;
+        section.ticks = i.node.segmentContext->ticks.exit;
+    }
+}
+
+VnResult SoundCycle(const SoundFacts& facts, U64 now, Section& section) {
+    section.sound = true;
+    const auto& s = facts.source;
+    if (s.loopCount == 1) return VN_OK;
+    auto loop = facts;
+    loop.source.loopCount = 1;
+    loop.source.pcmFrameCount = s.loopEndFrame;
+    U64 initial = 0;
+    auto rc = Duration(loop, initial);
+    if (rc != VN_OK) return rc;
+    const auto entry = Nonnegative(section.entry.frame);
+    if (!initial || initial > INT64_MAX - entry) return VN_INVALID_ARG;
+    U64 firstEnd = entry + initial;
+    if (now <= firstEnd) {
+        section.exit = section.tail = std::min(firstEnd, section.exit);
+        return VN_OK;
+    }
+    loop.source.sourceStartFrame = s.loopStartFrame;
+    loop.source.sourcePhase = {};
+    U64 length = 0;
+    if ((rc = Duration(loop, length)) != VN_OK) return rc;
+    if (!length) return VN_INVALID_ARG;
+    U64 iteration = (now - firstEnd - 1) / length;
+    if (s.loopCount) iteration = std::min<U64>(iteration, s.loopCount - 2);
+    const auto anchor = firstEnd + iteration * length;
+    if (anchor > INT64_MAX || length > INT64_MAX - anchor) return VN_INVALID_ARG;
+    section.entry = {Limit(anchor)};
+    section.exit = section.tail = std::min(section.exit, anchor + length);
+    return VN_OK;
+}
+
+VnResult ResolveSection(const TreePlan& p, const Continuation& c, const Instance& owner,
+                        InstanceId source, U64 now, Section& section, std::vector<InstanceId>& locks) {
+    const auto stem = owner.role == Role::Stem;
+    auto id = stem ? owner.segment : source;
+    while (id) {
+        const auto i = Find(p, id);
+        const auto* anchor = GetAnchor(c, id);
+        if (i == p.instances.end() || !anchor) return VN_STALE_HANDLE;
+        const auto* config = Config(i->node);
+        if (!stem && config && config->mode != Mode::Blend) {
+            if (config->mode == Mode::Match && Live(config)) locks.push_back(id);
+            id = CurrentChild(p, id, now, true);
+            continue;
+        }
+        section = {id, anchor->entry, i->exit, anchor->naturalEnd};
+        SetClock(*i, section);
+        if (anchor->source) return SoundCycle(*anchor->source, now, section);
+        break;
+    }
+    return VN_OK;
+}
+
+VnResult FirstSection(const Layout& layout, U64& exit, std::vector<std::size_t>& locks) {
+    std::size_t at = 0;
+    while (at < layout.nodes.size()) {
+        const auto& d = layout.nodes[at];
+        const auto* config = Config(d.node);
+        if (!config || config->mode == Mode::Blend) {
+            exit = d.exit.frame == INT64_MAX ? forever : Nonnegative(d.exit.frame);
+            if (d.sound) {
+                Section s{0, {}, exit};
+                const auto rc = SoundCycle(*d.sound, 0, s);
+                if (rc != VN_OK) return rc;
+                exit = s.exit;
+            }
+            return VN_OK;
+        }
+        if (Live(config)) locks.push_back(at);
+        if (at + 1 == layout.nodes.size() || layout.nodes[at + 1].parent != at) break;
+        ++at;
+    }
+    exit = 0;
+    return VN_OK;
+}
+
+VnResult TargetLayout(const ReadContext& read, const SelectionHistory& history, const TreePlan& p,
+                      const Continuation& c, const Instance& owner, Endpoint target, U32 row, Service service,
+                      I64 position, Layout& layout) {
+    const auto* child = FindChild(*owner.node.program, *owner.node.handle, target.childOrdinal);
+    if (!child) return VN_BAD_PACK;
+    layout.path = Path(p, c, owner.id);
+    layout.prefix = layout.path.size();
+    layout.first = INT64_MIN;
+    layout.now = service.now;
+    const auto horizon = Limit(service.through - service.now);
+    if (position > INT64_MAX - horizon) return VN_INVALID_ARG;
+    layout.through = std::max<I64>(0, position) + horizon;
+    auto& d = layout.nodes.emplace_back();
+    d.ref = child->target;
+    d.row = row;
+    d.edge = {Kind::Container, owner.ref.stableId, target.childOrdinal, absent, {}};
+    for (const auto& record : owner.node.program->Rows(*Config(owner.node))) {
+        if (row == record.stableRowOrdinal) d.edge.occurrenceOrdinal = record.occurrenceOrdinal;
+    }
+    layout.path.push_back(d.edge);
+    if (owner.role == Role::Stem) {
+        auto segment = Find(p, owner.segment);
+        if (segment == p.instances.end()) return VN_BAD_PACK;
+        if (segment->ref.kind == Kind::Segment)
+            d.segment = &segment->node.program->segments[segment->node.handle->detail];
+        else d.isolated = segment->node.segmentContext;
+        d.role = Role::Stem;
+    }
+    layout.stack.emplace_back();
+    return LayoutTree(read, p.origin.identity, history, layout, service.work);
+}
+
+VnResult SyncPoint(const Section& section, U32 rate, U64 now, Change& change) {
+    change.sync = now;
+    change.actualExit = change.requestedExit;
+    if (change.requestedExit == ExitAt::Immediate) return VN_OK;
+    if (!section.id) change.exitReason = Reason::NoSection;
+    else if (change.requestedExit == ExitAt::ExitPoint) {
+        if (section.exit == forever) change.exitReason = Reason::NoExit;
+        else if (section.exit < now) change.exitReason = Reason::PastExit;
+        else { change.sync = section.exit; return VN_OK; }
+    } else if (!section.clock) change.exitReason = Reason::NoClock;
+    else {
+        Instant next;
+        if (NextGrid(*section.clock, section.ticks, section.entry, rate, Limit(now),
+                     change.requestedExit == ExitAt::NextMeasure, next)) {
+            change.sync = Nonnegative(next.frame);
+            return VN_OK;
+        }
+        change.exitReason = Reason::NoMoreBeats;
+    }
+    change.actualExit = ExitAt::Immediate;
+    return VN_OK;
+}
+
+I64 AudibleStart(const Layout& layout, I64 begin, I64 end) {
+    if (begin >= end) return end;
+    I64 earliest = end;
+    for (const auto& node : layout.nodes) {
+        if (!node.sound || node.omitted) continue;
+        auto low = std::max(begin, node.start.frame);
+        auto high = std::min(earliest, node.tail.frame);
+        auto d = &node;
+        while (low < high) {
+            if (d->omitted) break;
+            low = std::max(low, d->floor);
+            high = std::min(high, d->limit);
+            if (std::any_of(d->gains.begin(), d->gains.end(), [](const auto& g) {
+                return g.kind == GainKind::Region && !g.from && !g.to;
+            })) break;
+            if (d->parent == SIZE_MAX) {
+                if (low < high) earliest = low;
+                break;
+            }
+            d = &layout.nodes[d->parent];
+        }
+    }
+    return earliest;
+}
+
+VnResult PositionAndLead(const Layout& target, const Section& section, U64 targetExit, U32 rate,
+                         Change& change, bool stem, U64& lead) {
+    const auto& rule = *change.rule.rule;
+    lead = 0;
+    change.actualEnter = stem ? EnterAt::SamePosition : change.requestedEnter;
+    change.targetPosition = 0;
+    change.enterReason = Reason::None;
+    if (target.nodes.empty()) return VN_OK;
+    if (change.actualEnter == EnterAt::SamePosition) {
+        Instant p;
+        if (!Subtract({Limit(change.sync)}, section.entry, p)) return VN_INVALID_ARG;
+        if (!section.id || !targetExit) change.enterReason = Reason::NoPosition;
+        else if (!stem && p.frame >= Limit(targetExit)) change.enterReason = Reason::TargetTooShort;
+        else change.targetPosition = p.frame;
+        if (change.enterReason != Reason::None) change.actualEnter = EnterAt::EntryPoint;
+    }
+    const auto p = change.targetPosition;
+    const auto& root = target.nodes[0];
+    I64 first = rule.preEntry ? root.start.frame : std::max<I64>(0, root.start.frame);
+    if (rule.fadeIn.enabled) {
+        Instant offset, start;
+        if (!ToInstant(rule.fadeIn.offsetNs, rate, nullptr, offset) || !Add({p}, offset, start))
+            return VN_INVALID_ARG;
+        first = std::max(first, start.frame);
+    } else if (change.actualEnter == EnterAt::SamePosition) return VN_OK;
+    const auto actual = AudibleStart(target, first, p);
+    if (actual < p) lead = static_cast<U64>(p) - static_cast<U64>(actual);
+    return VN_OK;
+}
+
+VnResult Schedule(const ReadContext& read, const Section& section, const Layout& target, bool stem,
+                  U64 earliest, U64 targetExit, Change& change, std::optional<GainWindow>& in,
+                  std::optional<GainWindow>& out) {
+    const auto& rule = *change.rule.rule;
+    auto previous = forever;
+    U64 lead = 0;
+    for (;;) {
+        const auto status = PositionAndLead(target, section, targetExit, read.mixRate, change, stem, lead);
+        if (status != VN_OK) return status;
+        if (lead > INT64_MAX - earliest) return VN_INVALID_ARG;
+        const auto minimum = earliest + lead;
+        if (change.sync >= minimum) break;
+        if (rule.whenLate == Late::StayOnTime && change.actualExit != ExitAt::Immediate &&
+            change.sync >= earliest) {
+            change.timingReason = Reason::Elastic;
+            break;
+        }
+        if (change.sync == previous) return VN_INVALID_ARG;
+        previous = change.sync;
+        if (change.actualExit != ExitAt::Immediate) change.timingReason = Reason::Postponed;
+        if (section.clock && (change.actualExit == ExitAt::NextBeat || change.actualExit == ExitAt::NextMeasure)) {
+            Instant next;
+            if (NextGrid(*section.clock, section.ticks, section.entry, read.mixRate, Limit(change.sync),
+                         change.actualExit == ExitAt::NextMeasure, next)) {
+                change.sync = Nonnegative(next.frame);
+                continue;
+            }
+        }
+        change.sync = minimum;
+        // Along Same Position both p and the available early content can
+        // grow together. Move to the first limiting edge in one step.
+        if (change.actualEnter == EnterAt::SamePosition && lead && rule.fadeIn.enabled &&
+            rule.fadeIn.offsetNs < 0) {
+            Instant offset;
+            if (!ToInstant(rule.fadeIn.offsetNs, read.mixRate, nullptr, offset)) return VN_INVALID_ARG;
+            const auto span = static_cast<U64>(-offset.frame);
+            if (span > INT64_MAX - earliest) return VN_INVALID_ARG;
+            const auto bound = targetExit == forever ? forever : Nonnegative(section.entry.frame) + targetExit;
+            change.sync = std::max(change.sync, std::min(bound, earliest + span));
+        }
+    }
+    change.lock = std::max(earliest, change.sync - std::min(change.sync, lead));
+    if (change.to.kind == EndpointKind::Child) {
+        const auto rc = MakeFade(rule.fadeIn, change.rule, read.mixRate, Limit(change.sync), Limit(earliest),
+                                 true, change.timingReason == Reason::Elastic, in);
+        if (rc != VN_OK) return rc;
+        if (in) in->owner = change.attempt.op;
+    }
+    change.firstExecution = change.lock;
+    if (!change.source) return VN_OK;
+    const auto rc = MakeFade(rule.fadeOut, change.rule, read.mixRate, Limit(change.sync), Limit(earliest),
+                             false, false, out);
+    if (rc != VN_OK) return rc;
+    U64 cut = change.sync;
+    if (out) {
+        out->owner = change.attempt.op;
+        cut = Nonnegative(out->last);
+        change.firstExecution = std::min(change.firstExecution, Nonnegative(out->first));
+    }
+    const bool atExit = change.actualExit == ExitAt::ExitPoint || change.sync >= section.exit;
+    if (atExit && section.id) {
+        const auto end = rule.postExit ? section.tail : std::max(change.sync, section.exit);
+        if (!out && rule.postExit) cut = std::max(cut, end);
+        if (out && (change.actualExit == ExitAt::ExitPoint || section.tail > section.exit))
+            cut = std::min(cut, end);
+    }
+    change.sourceEnd = std::min(change.sourceEnd, cut);
+    return VN_OK;
+}
+
+auto Branch(const TreePlan& plan, InstanceId root) {
+    std::unordered_set<InstanceId> ids;
+    if (root) {
+        ids.insert(root);
+        for (const auto& i : plan.instances) if (ids.contains(i.parent)) ids.insert(i.id);
+    }
+    return ids;
+}
+
+void RemoveTarget(TreePlan& plan, Continuation& c, const Change& change) {
+    const auto ids = Branch(plan, change.target);
+    std::erase_if(plan.events, [&](const auto& e) {
+        return e.attempt == change.attempt || ids.contains(e.instance) || ids.contains(e.attempt.op.owner);
+    });
+    std::erase_if(plan.leaves, [&](const auto& leaf) { return ids.contains(leaf.need.instance); });
+    std::erase_if(plan.selections, [&](const auto& t) { return ids.contains(t.instance); });
+    std::erase_if(plan.changes, [&](const auto& item) { return ids.contains(item.attempt.op.owner); });
+    std::erase_if(plan.instances, [&](const auto& i) { return ids.contains(i.id); });
+    std::erase_if(c.anchors, [&](const auto& a) { return ids.contains(a.id); });
+    std::erase_if(c.queues, [&](const auto& q) { return ids.contains(q.owner); });
+}
+
+void Cut(TreePlan& p, Continuation& c, const Change& change, std::optional<GainWindow> fade) {
+    const auto ids = Branch(p, change.source);
+    auto& held = c.held.emplace_back();
+    held.by = change.attempt;
+    for (auto& i : p.instances) {
+        if (!ids.contains(i.id) || i.window.last <= change.sourceEnd) continue;
+        i.window.last = std::max(i.window.first, change.sourceEnd);
+    }
+    std::erase_if(p.events, [&](const auto& e) {
+        if ((!ids.contains(e.instance) && !ids.contains(e.attempt.op.owner)) || e.frame < change.sourceEnd)
+            return false;
+        held.events.push_back(e);
+        return true;
+    });
+    std::erase_if(p.selections, [&](const auto& t) {
+        if (!ids.contains(t.instance) || t.start < change.sourceEnd) return false;
+        held.selections.push_back(t);
+        return true;
+    });
+    std::erase_if(p.leaves, [&](const auto& leaf) {
+        if (!ids.contains(leaf.need.instance) || leaf.need.required.first < change.sourceEnd) return false;
+        held.leaves.push_back(leaf);
+        return true;
+    });
+    for (auto& leaf : p.leaves) {
+        if (!ids.contains(leaf.need.instance)) continue;
+        leaf.need.required.last = std::min(leaf.need.required.last, change.sourceEnd);
+        if (fade && Nonnegative(fade->first) < leaf.need.required.last) leaf.gains.push_back(*fade);
+    }
+    if (fade) p.events.push_back({EventKind::Fade, change.attempt, change.source, 0, Nonnegative(fade->first)});
+    p.events.push_back({EventKind::End, change.attempt, change.source, 0, change.sourceEnd});
+}
+
+void Cancel(TreePlan& p, Continuation& c, const Change& change, U64 now) {
+    RemoveTarget(p, c, change);
+    const auto ids = Branch(p, change.source);
+    for (auto& i : p.instances) {
+        if (i.id == change.attempt.op.owner) i.selected = change.from;
+        if (ids.contains(i.id)) if (const auto* a = GetAnchor(c, i.id)) i.window.last = a->naturalEnd;
+    }
+    for (auto& existing : p.changes) if (existing.attempt == change.attempt) {
+        existing.stage = ChangeStage::Cancelled;
+        existing.timingReason = Reason::Cancelled;
+        existing.locked.clear();
+    }
+    for (auto& held : c.held) if (held.by == change.attempt) {
+        for (auto& leaf : held.leaves) p.leaves.push_back(std::move(leaf));
+        for (auto& event : held.events) p.events.push_back(event);
+        for (auto& selection : held.selections) p.selections.push_back(std::move(selection));
+    }
+    std::erase_if(c.held, [&](const auto& held) { return held.by == change.attempt; });
+    bool restoring = false;
+    for (auto& leaf : p.leaves) {
+        if (!ids.contains(leaf.need.instance)) continue;
+        leaf.need.required.last = leaf.originalLast;
+        for (auto& g : leaf.gains) {
+            if (!g.transition || g.owner != change.attempt.op || g.kind != GainKind::FadeOut) continue;
+            if (g.first >= Limit(now)) continue;
+            const auto value = EvaluateGain(g, now);
+            const auto elapsed = std::min(g.last, Limit(now)) - g.first;
+            g.kind = GainKind::Restore;
+            g.first = Limit(now);
+            g.last = g.first + std::min(elapsed, INT64_MAX - g.first);
+            g.from = value;
+            g.to = 1;
+            restoring = true;
+        }
+        std::erase_if(leaf.gains, [&](const auto& g) {
+            return g.transition && g.owner == change.attempt.op && g.kind == GainKind::FadeOut;
+        });
+    }
+    p.events.push_back({EventKind::Withdraw, change.attempt, change.attempt.op.owner, 0, now});
+    if (restoring) p.events.push_back({EventKind::Restore, change.attempt, change.source, 0, now});
+}
+
+bool Blocked(const TreePlan& p, InstanceId id, U64 now) {
+    for (const auto& change : p.changes) {
+        if (Cancelled(change) || change.attempt.op.owner == id) continue;
+        if (change.actualSync == forever && !Started(change) && Under(p, id, change.target)) return true;
+        if (change.actualSync == forever &&
+            std::find(change.locked.begin(), change.locked.end(), id) != change.locked.end()) return true;
+        if ((change.actualSync != forever || now >= change.sync) && Under(p, id, change.source))
+            return true;
+    }
+    return false;
+}
+
+VnResult GridSelection(const ReadContext& read, const Instance& i, Endpoint& selected, U32& row) {
+    std::vector<ContinuousGridWeight> grid;
+    const auto rc = ReadGrid(read, i.node, grid);
+    if (rc != VN_OK) return rc;
+    selected = grid.empty() ? none : ChildEnd(grid.front().childStableOrdinal);
+    row = grid.empty() ? absent : grid.front().stableRowOrdinal;
+    return VN_OK;
+}
+
+VnResult TargetChanged(const ReadContext& read, const TreePlan& p, const Change& prior, bool& changed) {
+    if (!prior.target) return VN_OK;
+    const auto ids = Branch(p, prior.target);
+    for (const auto& i : p.instances) {
+        if (!ids.contains(i.id) || i.actualStart != forever) continue;
+        const auto* config = Config(i.node);
+        if (!config || config->mode != Mode::Match) continue;
+        Endpoint endpoint;
+        U32 row;
+        const auto rc = GridSelection(read, i, endpoint, row);
+        if (rc != VN_OK) return rc;
+        if (endpoint != i.selected) { changed = true; break; }
+    }
+    return VN_OK;
+}
+
+VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Continuation& c,
+                 const Instance& owner, Endpoint target, U32 row, const Motive& motive,
+                 const Change* replacing = nullptr, U64 readyAt = 0) {
+    const auto earliest = std::max({motive.service.now, motive.due, motive.immutableThroughExclusive, readyAt});
+    if (earliest > INT64_MAX || earliest >= owner.window.last) return VN_OK;
+    const bool stem = owner.role == Role::Stem;
+    Change change;
+    change.received = motive.received;
+    change.due = motive.due;
+    change.decided = motive.service.now;
+    change.immutableThroughExclusive = motive.immutableThroughExclusive;
+    change.hardEnd = std::min(owner.window.last, owner.hardEnd);
+    change.to = target;
+    change.source = replacing ? replacing->source : CurrentChild(p, owner.id, earliest, false);
+    auto source = Find(p, change.source);
+    if (source == p.instances.end() || (!stem && source->window.last <= earliest)) {
+        change.source = 0;
+        change.from = none;
+    } else {
+        change.from = ChildEnd(source->childOrdinal);
+        change.sourceEnd = source->window.last;
+    }
+    if (change.from == target && !replacing) {
+        Find(p, owner.id)->selected = target;
+        return VN_OK;
+    }
+    if (replacing) {
+        change.rule = replacing->rule;
+        change.attempt = replacing->attempt;
+        ++change.attempt.attempt;
+        change.attempt.contentRevision = read.contentRevision;
+    } else {
+        change.attempt = NewAttempt(p, read, owner.id);
+        auto active = owner.node;
+        if (read.resolve && read.ruleRevision != owner.attempt.ruleRevision) {
+            ResolvedNode latest;
+            const auto rc = read.resolve(read.context, owner.ref, latest);
+            if (rc != VN_OK) return rc;
+            if (latest && Config(latest) && latest.selectionFingerprint == active.selectionFingerprint) {
+                latest.role = active.role;
+                active = latest;
+            }
+        }
+        const auto rc = ResolveMusicRule(active, change.from, target, change.rule);
+        if (rc != VN_OK) return rc;
+    }
+    change.requestedExit = change.rule.rule->exitAt;
+    change.requestedEnter = change.rule.rule->enterAt;
+    Section section;
+    const auto resolved = ResolveSection(p, c, owner, change.source, earliest, section, change.locked);
+    if (resolved != VN_OK) return resolved;
+    const auto sync = SyncPoint(section, read.mixRate, earliest, change);
+    if (sync != VN_OK) return sync;
+    if (replacing && replacing->sync >= earliest) change.sync = replacing->sync;
+    Layout targetTree;
+    U64 targetExit = forever;
+    std::vector<std::size_t> targetLocks;
+    if (target.kind == EndpointKind::Child) {
+        const auto position = stem || change.requestedEnter == EnterAt::SamePosition
+            ? Limit(change.sync) - section.entry.frame : 0;
+        if (const auto rc = TargetLayout(read, history, p, c, owner, target, row, motive.service,
+                                         position, targetTree); rc != VN_OK) return rc;
+        if (const auto rc = FirstSection(targetTree, targetExit, targetLocks); rc != VN_OK) return rc;
+    }
+    std::optional<GainWindow> in, out;
+    const auto timed = Schedule(read, section, targetTree, stem, earliest, targetExit, change, in, out);
+    if (timed != VN_OK) return timed;
+    if (readyAt) change.timingReason = Reason::LateMedia;
+    if (change.lock >= change.hardEnd && !stem) return VN_OK;
+    const bool suppress = stem && change.lock >= section.exit;
+    if (suppress) change.enterReason = Reason::SegmentEnded;
+    // Withdraw only unstarted choices along the path used for the outer clock.
+    for (const auto id : change.locked) {
+        const auto pending = std::find_if(p.changes.rbegin(), p.changes.rend(), [&](const auto& prior) {
+            return !Started(prior) && !Cancelled(prior) && prior.attempt.op.owner == id;
+        });
+        if (pending != p.changes.rend()) {
+            const auto prior = *pending;
+            Cancel(p, c, prior, earliest);
+        }
+    }
+    if (change.source) Cut(p, c, change, out);
+    if (!suppress && !targetTree.nodes.empty() && change.lock < change.hardEnd) {
+        MountOptions options;
+        options.parent = owner.id;
+        options.segment = owner.segment;
+        options.attempt = change.attempt;
+        if (!Subtract({Limit(change.sync)}, {change.targetPosition}, options.anchor)) return VN_INVALID_ARG;
+        auto first = change.lock;
+        if (!change.rule.rule->preEntry) first = std::max(first, Nonnegative(options.anchor.frame));
+        options.window = {first, change.hardEnd};
+        if (in) options.gains.push_back(*in);
+        const auto next = p.nextInstance;
+        const auto rc = Mount(read, history, targetTree, options, p, c, change.target);
+        if (rc != VN_OK) return rc;
+        for (const auto& i : p.instances) {
+            if (i.id < next) continue;
+            const auto* config = Config(i.node);
+            if (config && config->mode == Mode::Match && Live(config) &&
+                std::any_of(targetLocks.begin(), targetLocks.end(), [&](std::size_t k) {
+                    return targetTree.nodes[k].ref.stableId == i.ref.stableId;
+                })) change.locked.push_back(i.id);
+        }
+    }
+    Find(p, owner.id)->selected = target;
+    // The older source still leaves on its own schedule. Reaching the older
+    // sync can no longer make a target that already left current again.
+    for (const auto& older : p.changes) {
+        if (Cancelled(older) || !change.source || older.target != change.source || change.sync >= older.sync)
+            continue;
+        std::erase_if(p.events, [&](const auto& e) {
+            return e.kind == EventKind::Sync && e.attempt == older.attempt;
+        });
+    }
+    if (change.sync <= change.hardEnd)
+        p.events.push_back({EventKind::Sync, change.attempt, owner.id, 0, change.sync});
+    p.changes.push_back(std::move(change));
+    return VN_OK;
+}
+
+VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
+                 Continuation& c, InstanceId id, const Motive& motive) {
+    auto found = Find(p, id);
+    if (found == p.instances.end()) return VN_OK;
+    const auto owner = *found;
+    const auto now = std::max({motive.due, motive.service.now, motive.immutableThroughExclusive});
+    if (owner.window.last <= now || Blocked(p, id, now)) return VN_OK;
+    Endpoint endpoint;
+    U32 row;
+    const auto rc = GridSelection(read, owner, endpoint, row);
+    if (rc != VN_OK) return rc;
+    auto prior = std::find_if(p.changes.rbegin(), p.changes.rend(), [&](const auto& change) {
+        return change.attempt.op.owner == id && !Started(change) && !Cancelled(change);
+    });
+    if (prior != p.changes.rend()) {
+        const auto pending = *prior;
+        if (endpoint == pending.to) {
+            bool changed = false;
+            const auto status = TargetChanged(read, p, pending, changed);
+            if (status != VN_OK || !changed) return status;
+            Cancel(p, c, pending, now);
+            return Prepare(read, history, p, c, owner, endpoint, row, motive, &pending);
+        }
+        Cancel(p, c, pending, now);
+        if (endpoint == pending.from) return VN_OK;
+    } else if (endpoint == owner.selected) return VN_OK;
+    return Prepare(read, history, p, c, owner, endpoint, row, motive);
+}
+
+} // namespace
+
+VnResult Reconcile(const ReadContext& read, const TreePlan& plan, const Motive& motive,
+                   const SelectionHistory& history, TreePlan& out) noexcept try {
+    if (!detail::Valid(motive.service) || !plan.continuation || plan.paused || plan.moreWork ||
+        motive.due > INT64_MAX || motive.immutableThroughExclusive > INT64_MAX)
+        return VN_INVALID_ARG;
+    TreePlan next = plan;
+    next.origin.service = motive.service;
+    auto c = std::make_shared<Continuation>(*plan.continuation);
+    const auto grown = detail::Grow(read, history, next, *c, motive.service);
+    if (grown != VN_OK) return grown;
+    std::vector<InstanceId> listeners;
+    for (const auto& i : next.instances) {
+        const auto* config = detail::Config(i.node);
+        if (config && config->mode == Mode::Match && detail::Live(config)) listeners.push_back(i.id);
+    }
+    for (const auto id : listeners) {
+        const auto rc = Respond(read, history, next, *c, id, motive);
+        if (rc != VN_OK) return rc;
+    }
+    const auto status = detail::Finalize(next, motive.service, std::move(c));
+    if (status == VN_OK) out = std::move(next);
+    return status;
+} catch (...) { return VN_OUT_OF_MEMORY; }
+
+} // namespace harken::music

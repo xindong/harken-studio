@@ -134,6 +134,13 @@ struct Continuation {
     std::vector<detail::ResumePoint> queues;
     std::shared_ptr<const detail::Layout> unfinished;
     U64 pausedAt = 0;
+    struct Held {
+        Attempt by{};
+        std::vector<Event> events;
+        std::vector<PlannedLeaf> leaves;
+        std::vector<SelectionTicket> selections;
+    };
+    std::vector<Held> held;
 };
 
 } // namespace harken::music

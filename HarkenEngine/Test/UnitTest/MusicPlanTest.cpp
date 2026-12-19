@@ -423,4 +423,140 @@ TEST(MusicLocate, WorkCursorContinuesAndForecastDoesNotReserveHistory) {
     EXPECT_TRUE(history.committed.empty());
 }
 
+Rule Switch(ExitAt exit, EnterAt enter = EnterAt::EntryPoint, U32 from = absent, U32 to = absent) {
+    Rule r;
+    r.exitAt = exit;
+    r.enterAt = enter;
+    if (from != absent) r.from = {EndpointKind::Child, from};
+    if (to != absent) r.to = {EndpointKind::Child, to};
+    return r;
+}
+
+void Played(TreePlan& p, double seconds) {
+    SelectionHistory history;
+    for (const auto& event : p.events) {
+        if (event.frame > At(seconds)) continue;
+        if (event.kind == EventKind::Start || event.kind == EventKind::Sync)
+            ASSERT_EQ(VN_OK, ApplyReceipt(p, {event, event.frame}, history));
+    }
+}
+
+VnResult Set(Score& score, TreePlan& p, U32 axis, float value, double seconds) {
+    Played(p, seconds);
+    score.values[axis] = value;
+    Motive m;
+    m.service = {At(seconds), At(seconds + 0.1)};
+    m.due = m.received = At(seconds);
+    return Reconcile(score.Read(), p, m, {}, p);
+}
+
+TEST(MusicPlan, Case6WithdrawBeforePickupAndReverseAfterItWithoutResurrection) {
+    for (auto back : {ExitAt::ExitPoint, ExitAt::NextMeasure, ExitAt::Immediate}) {
+        Score s;
+        auto explore = s.Part(32);
+        auto battle = s.Part(16, 0.5);
+        auto forward = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+        forward.fadeOut = {1, absent, Ns(-0.5), 500000000};
+        auto reverse = Switch(back, EnterAt::EntryPoint, 1, 0);
+        auto music = s.Group(Mode::Match, {explore, battle}, {forward, reverse, Rule{}});
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(music), {}, p));
+        ASSERT_EQ(1u, p.leaves.size());
+        const auto original = p.leaves[0].need.leaf;
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 4.25));
+        ASSERT_EQ(2u, p.leaves.size());
+        ASSERT_FALSE(p.changes.empty());
+        EXPECT_EQ(At(5.5), p.changes.back().lock);
+        EXPECT_EQ(At(6), p.changes.back().sync);
+        EXPECT_EQ(At(6), p.leaves[0].need.required.last);
+        EXPECT_EQ(At(32), p.leaves[0].originalLast);
+        EXPECT_TRUE(p.leaves[0].gains.back().transition);
+        const auto oldTarget = p.changes.back().target;
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 0, 4.5));
+        ASSERT_EQ(1u, p.leaves.size());
+        EXPECT_EQ(original, p.leaves[0].need.leaf);
+        EXPECT_EQ(At(32), p.leaves[0].need.required.last);
+        EXPECT_TRUE(p.leaves[0].gains.empty());
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 5));
+        const auto battleInstance = p.changes.back().target;
+        EXPECT_NE(oldTarget, battleInstance);
+        EXPECT_EQ(At(5.5), p.leaves.back().need.required.first);
+        auto first = p.changes.back().attempt;
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 0, 5.75));
+        const auto& result = p.changes.back();
+        EXPECT_EQ(battleInstance, result.source);
+        EXPECT_NE(result.target, result.source);
+        const auto expected = back == ExitAt::ExitPoint ? 22.0 : back == ExitAt::NextMeasure ? 6.0 : 5.75;
+        EXPECT_EQ(At(expected), result.sync);
+        EXPECT_EQ(At(expected), p.leaves.back().need.required.first);
+        if (back == ExitAt::Immediate) {
+            for (const auto& e : p.events) if (e.kind == EventKind::Sync) EXPECT_NE(first, e.attempt);
+            EXPECT_EQ(At(5.75), p.leaves[1].need.required.last);
+        }
+    }
+}
+
+TEST(MusicPlan, Case14OuterClockLockReleasesToLatestInnerSelection) {
+    Score s;
+    auto day = s.Group(Mode::Queue, {s.Part(32)});
+    s.rows.back().repeat.infinite = 1;
+    auto night = s.Group(Mode::Queue, {s.Part(32)});
+    s.rows.back().repeat.infinite = 1;
+    auto inner = Switch(ExitAt::NextBeat, EnterAt::SamePosition);
+    inner.fadeOut = inner.fadeIn = {1, absent, 0, 1000000000};
+    auto forest = s.Group(Mode::Match, {day, night}, {inner});
+    auto cave = s.Group(Mode::Queue, {s.Part(32)});
+    s.rows.back().repeat.infinite = 1;
+    auto root = s.Group(Mode::Match, {forest, cave}, {Switch(ExitAt::NextMeasure)});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+    ASSERT_FALSE(p.leaves.empty());
+    EXPECT_TRUE(p.leaves[0].gains.empty());
+    ASSERT_EQ(VN_OK, Set(s, p, 1, 1, 22.5));
+    ASSERT_EQ(At(24), p.changes.back().sync);
+    ASSERT_EQ(1u, p.changes.back().locked.size());
+    const auto source = p.changes.back().locked[0];
+    const auto count = p.changes.size();
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 23));
+    EXPECT_EQ(count, p.changes.size());
+    ASSERT_EQ(VN_OK, Set(s, p, 1, 0, 23.25));
+    const auto& change = p.changes.back();
+    EXPECT_EQ(source, change.attempt.op.owner);
+    EXPECT_EQ(At(23.5), change.sync);
+    EXPECT_EQ(At(23.5), change.targetPosition);
+    EXPECT_EQ(At(24.5), change.sourceEnd);
+    auto leaf = std::find_if(p.leaves.begin(), p.leaves.end(), [](const auto& l) {
+        return l.need.leaf.sound.low == 2;
+    });
+    ASSERT_NE(leaf, p.leaves.end());
+    EXPECT_EQ(At(23.5), leaf->need.source.sourceStartFrame);
+}
+
+TEST(MusicPlan, Case15SilenceKeepsParentClockAndExitDoesNotRestartStem) {
+    Score s;
+    auto low = s.Lane(s.Sound(18), 0, 18, 0, true);
+    auto high = s.Lane(s.Sound(18), 0, 18, 0, true);
+    auto solo = s.Group(Mode::Match, {low, high});
+    auto root = s.Section(16, {solo}, 0, 2);
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 4.75));
+    EXPECT_EQ(At(5), p.changes.back().sync);
+    EXPECT_EQ(At(5), p.leaves.back().need.source.sourceStartFrame);
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 9, 9.75));
+    EXPECT_EQ(At(10), p.changes.back().sync);
+    EXPECT_EQ(EndpointKind::None, p.changes.back().to.kind);
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 0, 13.75));
+    EXPECT_EQ(At(14), p.changes.back().sync);
+    EXPECT_EQ(EndpointKind::None, p.changes.back().from.kind);
+    EXPECT_EQ(At(14), p.leaves.back().need.source.sourceStartFrame);
+    const auto count = p.leaves.size();
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 15.8));
+    EXPECT_EQ(At(16), p.changes.back().sync);
+    EXPECT_EQ(Reason::SegmentEnded, p.changes.back().enterReason);
+    EXPECT_EQ(0u, p.changes.back().target);
+    EXPECT_EQ(count, p.leaves.size());
+    EXPECT_EQ(At(18), p.leaves.back().need.required.last);
+}
+
 } // namespace
