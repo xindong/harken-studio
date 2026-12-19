@@ -1,0 +1,295 @@
+#include "harken/media/MusicMedia.h"
+#include "harken/core/EngineConfig.h"
+#include "harken/media/PackFormat.h"
+#include "harken/media/PackFormatV2.h"
+#include "harken/media/PackMediaRange.h"
+#include "harken/media/RuntimeMediaPlayback.h"
+#include "harken/media/VorbisDecoder.h"
+#include "Common/VorbisFixture.h"
+
+#include <gtest/gtest.h>
+#include <chrono>
+#include <cstring>
+#include <thread>
+
+namespace harken::music {
+namespace {
+
+using namespace std::chrono_literals;
+
+struct Bytes final : StreamByteSource {
+    std::vector<std::uint8_t> data;
+    const std::thread::id owner = std::this_thread::get_id();
+    mutable std::atomic<unsigned> ownerReads{0}, allReads{0};
+    std::atomic<bool> stall{false};
+    std::uint64_t ByteCount() const noexcept override { return data.size(); }
+    StreamReadResult ReadAt(std::uint64_t at, void* out, std::size_t count, StreamReadCancellation c) const override {
+        if (std::this_thread::get_id() == owner) ++ownerReads;
+        ++allReads;
+        const auto deadline = std::chrono::steady_clock::now() + 5s;
+        while (stall.load() && !c.IsCancelled() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(1ms);
+        if (c.IsCancelled()) return {StreamReadStatus::Cancelled, 0};
+        if (at > data.size() || count > data.size() - at) return {};
+        std::memcpy(out, data.data() + at, count);
+        return {StreamReadStatus::Ok, count};
+    }
+};
+
+EngineConfig Config(std::uint32_t capacity = 1024) {
+    EngineConfig config{};
+    config.maxStreams = 1;
+    config.streamRingFrames = capacity;
+    config.maxPackDecodeStagingBytes = 16u * 1024 * 1024;
+    return config;
+}
+
+std::shared_ptr<const PackMediaRange> Open(const std::shared_ptr<Bytes>& file, VorbisCodec* codec = nullptr) {
+    RuntimeMedia media;
+    EXPECT_EQ(VN_OK, OpenRuntimeMedia(file, 0, file->ByteCount(), SIZE_MAX, media));
+    std::shared_ptr<const PackMediaRange> range;
+    EXPECT_EQ(VN_OK, PrepareRuntimeMediaRange(codec, media, SIZE_MAX, range, true));
+    file->ownerReads = 0;
+    file->allReads = 0;
+    return range;
+}
+
+std::shared_ptr<const PackMediaRange> Pcm(const std::shared_ptr<Bytes>& file) {
+    std::vector<float> samples(4096);
+    for (unsigned i = 0; i < samples.size(); ++i) samples[i] = static_cast<float>(i) / 4096;
+    RuntimeMediaInfo info{48000, 1, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, samples.size(), 13, 32};
+    EXPECT_EQ(VN_OK, BuildRuntimeMedia(info,
+        {reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float)}, file->data));
+    return Open(file);
+}
+
+MusicMediaRequest Request(const PackMediaRange& range) {
+    MusicMediaRequest request;
+    request.key.sequence = 7;
+    request.key.attempt = 3;
+    request.decodeEpoch = 3;
+    request.contentRevision = range.contentRevision;
+    request.leaf = 17;
+    request.resourceClosureToken = 51;
+    request.firstFrame = 321;
+    request.requiredThroughExclusive = 385;
+    request.loopStartFrame = range.loop.startFrame;
+    request.loopEndFrame = range.loop.endFrame;
+    request.loopCount = 2;
+    request.sourceStartFrame = request.loopEndFrame - 4;
+    return request;
+}
+
+template <typename F>
+bool Until(F&& probe) {
+    const auto deadline = std::chrono::steady_clock::now() + 4s;
+    do {
+        if (probe()) return true;
+        std::this_thread::sleep_for(1ms);
+    } while (std::chrono::steady_clock::now() < deadline);
+    return false;
+}
+
+VnResult Await(MusicMediaReservation& reservation, MusicMediaProof& proof) {
+    VnResult result = VN_BACKPRESSURE;
+    Until([&] {
+        result = reservation.Poll(reservation.Request().key, proof);
+        return result != VN_BACKPRESSURE;
+    });
+    return result;
+}
+
+bool Reclaimed(StreamManager& streams) {
+    return Until([&] { streams.SyncServe(); return streams.FreeSlotCount() == 1; });
+}
+
+TEST(MusicMedia, SourceWindowUsesFractionalPhaseLoopReleaseAndOnlyRealLookahead) {
+    MusicMediaRequest request;
+    request.firstFrame = 37;
+    request.sourceStartFrame = 98;
+    request.sourcePhase.high = 1ull << 63;
+    request.sourcePerOutput = 0.5;
+    request.requiredThroughExclusive = 40;
+    request.lookaheadFrames = 12;
+    MusicMediaProof proof;
+    ASSERT_EQ(VN_OK, CheckResidentMusicWindow(request, 100, proof));
+    EXPECT_EQ(40u, proof.coveredThroughExclusive);
+    EXPECT_EQ(2u, proof.contiguousSourceFrames);
+    ++request.requiredThroughExclusive;
+    EXPECT_EQ(VN_INVALID_ARG, CheckResidentMusicWindow(request, 100, proof));
+
+    request.sourceStartFrame = 90;
+    request.loopStartFrame = 80;
+    request.loopEndFrame = 92;
+    request.loopCount = 2;
+    request.sourcePhase = {};
+    request.sourcePerOutput = 1;
+    request.requiredThroughExclusive = 37 + 22;
+    ASSERT_EQ(VN_OK, CheckResidentMusicWindow(request, 100, proof));
+    EXPECT_EQ(22u, proof.contiguousSourceFrames);
+    EXPECT_TRUE(proof.crossesLoop);
+    ++request.requiredThroughExclusive;
+    EXPECT_EQ(VN_INVALID_ARG, CheckResidentMusicWindow(request, 100, proof));
+    request.loopCount = 0;
+    EXPECT_EQ(VN_OK, CheckResidentMusicWindow(request, 100, proof));
+    EXPECT_EQ(35u, proof.contiguousSourceFrames);
+}
+
+TEST(MusicMedia, PrivateLoanIsTakenOnceAtExactGenerationLoopAndPhase) {
+    StreamManager streams(Config());
+    const auto file = std::make_shared<Bytes>();
+    const auto range = Pcm(file);
+    ASSERT_TRUE(range);
+    auto r = Request(*range);
+    r.sourcePhase.high = 1ull << 62;
+    MusicMediaReservation loan;
+    MusicMediaProof proof;
+    const auto result = loan.Prepare(streams, r, range, proof);
+    ASSERT_TRUE(result == VN_BACKPRESSURE || result == VN_OK);
+    ASSERT_EQ(VN_OK, Await(loan, proof));
+    EXPECT_EQ(0u, file->ownerReads.load());
+    EXPECT_NE(0u, proof.sourceGeneration);
+    EXPECT_EQ(proof.sourceGeneration, loan.Request().sourceGeneration);
+    EXPECT_EQ(r.requiredThroughExclusive, proof.coveredThroughExclusive);
+    EXPECT_TRUE(proof.crossesLoop);
+    EXPECT_TRUE(proof.decoded);
+    EXPECT_EQ(0u, streams.FreeSlotCount());
+    StreamManager::PreparedStream stream{};
+    auto stale = proof;
+    stale.decodeEpoch++;
+    EXPECT_EQ(VN_STALE_HANDLE, loan.Take(stale, stream));
+    stale = proof;
+    stale.ringToken++;
+    EXPECT_EQ(VN_STALE_HANDLE, loan.Take(stale, stream));
+    stale = proof;
+    stale.resourceClosureToken++;
+    EXPECT_EQ(VN_STALE_HANDLE, loan.Take(stale, stream));
+    const auto before = file->allReads.load();
+    MusicAudioBinding binding;
+    const StreamManager::ReplacementRequest install{proof.fileIndex, proof.sourceGeneration, proof.contentRevision,
+        proof.firstSource, r.loopStartFrame, r.loopEndFrame, r.loopCount};
+    {
+        MusicInstallScope scope(&loan, &proof, &binding);
+        EXPECT_EQ(&scope, MusicInstallScope::Current());
+        EXPECT_EQ(VN_STALE_HANDLE, scope.Take(streams, install, {}, stream));
+        ASSERT_EQ(VN_OK, scope.Take(streams, install, r.sourcePhase, stream));
+        scope.Bound(55);
+        scope.Bound(99);
+        EXPECT_EQ(55u, binding.render);
+        EXPECT_EQ(VN_STALE_HANDLE, scope.Take(streams, install, r.sourcePhase, stream));
+    }
+    EXPECT_EQ(nullptr, MusicInstallScope::Current());
+    EXPECT_EQ(before, file->allReads.load());
+    EXPECT_EQ(proof.ringToken, stream.ringToken);
+    ASSERT_NE(nullptr, stream.ring);
+    loan.Retire();
+    EXPECT_EQ(0u, streams.FreeSlotCount());
+    const float* planes[kMaxChannels]{};
+    ASSERT_GE(stream.ring->ContiguousRead(planes), 64u);
+    for (unsigned i = 0; i < 64; ++i)
+        EXPECT_FLOAT_EQ(static_cast<float>(i < 4 ? 28 + i : 13 + i - 4) / 4096, planes[0][i]);
+    EXPECT_TRUE(streams.RetirePreparedSlot(stream.ring, stream.ringToken));
+    EXPECT_TRUE(Reclaimed(streams));
+}
+
+TEST(MusicMedia, SlowReadCancellationCannotTransferIntoReusedSlot) {
+    StreamManager streams(Config());
+    const auto file = std::make_shared<Bytes>();
+    const auto range = Pcm(file);
+    ASSERT_TRUE(range);
+    auto r = Request(*range);
+    MusicMediaReservation loan;
+    MusicMediaProof proof;
+    file->stall = true;
+    ASSERT_EQ(VN_BACKPRESSURE, loan.Prepare(streams, r, range, proof));
+    EXPECT_EQ(MusicMediaState::Buffering, proof.state);
+    ASSERT_TRUE(Until([&] { return file->allReads.load() != 0; }));
+    const auto previous = proof;
+    loan.Cancel();
+    file->stall = false;
+    EXPECT_EQ(VN_STALE_HANDLE, loan.Poll(r.key, proof));
+    ASSERT_TRUE(Reclaimed(streams));
+    loan.Retire();
+    r.key.attempt++;
+    const auto result = loan.Prepare(streams, r, range, proof);
+    ASSERT_TRUE(result == VN_BACKPRESSURE || result == VN_OK);
+    ASSERT_EQ(VN_OK, Await(loan, proof));
+    EXPECT_NE(previous.preparationGeneration, proof.preparationGeneration);
+    EXPECT_NE(previous.ringToken, proof.ringToken);
+    StreamManager::PreparedStream stream;
+    EXPECT_EQ(VN_STALE_HANDLE, loan.Take(previous, stream));
+    EXPECT_EQ(0u, file->ownerReads.load());
+    loan.Cancel();
+    EXPECT_TRUE(Reclaimed(streams));
+}
+
+TEST(MusicMedia, NeverPromotesClippedCapacityOrCorruptData) {
+    StreamManager streams(Config(128));
+    const auto file = std::make_shared<Bytes>();
+    const auto range = Pcm(file);
+    ASSERT_TRUE(range);
+    auto r = Request(*range);
+    MusicMediaReservation loan;
+    MusicMediaProof proof;
+    r.requiredThroughExclusive = r.firstFrame + 129;
+    ASSERT_EQ(VN_NO_STREAM, loan.Prepare(streams, r, range, proof));
+    EXPECT_EQ(MusicMediaState::Fault, proof.state);
+    ASSERT_TRUE(Reclaimed(streams));
+    loan.Retire();
+    r.requiredThroughExclusive = r.firstFrame + 16;
+    file->data.back() ^= 8;
+    const auto result = loan.Prepare(streams, r, range, proof);
+    ASSERT_TRUE(result == VN_BACKPRESSURE || result == VN_BAD_STREAM_FILE);
+    EXPECT_EQ(VN_BAD_STREAM_FILE, Await(loan, proof));
+    EXPECT_EQ(MusicMediaState::Fault, proof.state);
+    EXPECT_TRUE(Reclaimed(streams));
+}
+
+TEST(MusicMedia, ColdVorbisPrimePreservesFirstSampleAndLoopForTheRealDecoder) {
+    const auto fixture = test::MakeVorbisFixture(1, false, 8001, 10037,
+        HK_PACK_VORBIS_SEEK_GRAIN, true, 31);
+    VorbisCodec codec(1);
+    StreamManager streams(Config(4096), &codec);
+    auto file = std::make_shared<Bytes>();
+    RuntimeMediaInfo info{48000, 1, HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT, fixture.reference.size(), 8001, 10037};
+    ASSERT_EQ(VN_OK, BuildRuntimeMedia(info, fixture.media, file->data));
+    const auto range = Open(file, &codec);
+    ASSERT_TRUE(range);
+    const auto r = Request(*range);
+    MusicMediaReservation loan;
+    MusicMediaProof proof;
+    ASSERT_EQ(VN_BACKPRESSURE, loan.Prepare(streams, r, range, proof));
+    EXPECT_EQ(MusicMediaState::Opening, proof.state);
+    ASSERT_EQ(VN_OK, Await(loan, proof));
+    EXPECT_EQ(0u, file->ownerReads.load());
+    EXPECT_TRUE(proof.decoded);
+    EXPECT_TRUE(proof.crossesLoop);
+    EXPECT_EQ(4u, proof.decodedSourceFrames);
+    EXPECT_GE(proof.contiguousSourceFrames, 64u);
+    StreamManager::PreparedStream prepared;
+    ASSERT_EQ(VN_OK, loan.Take(proof, prepared));
+    ASSERT_TRUE(prepared.ring);
+    auto& ring = *prepared.ring;
+    ASSERT_TRUE(ring.packetDecoder);
+    EXPECT_EQ(0u, ring.readIndex.load());
+    std::uint32_t count = 0;
+    while (count < 64) {
+        PCMView view{};
+        ASSERT_EQ(StreamDecodeResult::Ready, ring.packetDecoder->ReadStream(ring, 64 - count, 0, view));
+        ASSERT_GT(view.frames, 0u);
+        for (unsigned i = 0; i < view.frames; ++i) {
+            const auto k = i + count;
+            const auto index = k < 4 ? r.sourceStartFrame + k : r.loopStartFrame + k - 4;
+            EXPECT_NEAR(fixture.reference[index], view.ReadSample(0, i), 0.0002f);
+        }
+        count += static_cast<std::uint32_t>(view.frames);
+        ring.AdvanceRead(static_cast<std::uint32_t>(view.frames));
+    }
+    ASSERT_TRUE(streams.RetirePreparedSlot(prepared.ring, prepared.ringToken));
+    EXPECT_TRUE(Reclaimed(streams));
+    codec.states.Collect();
+    EXPECT_EQ(0u, codec.states.ActiveBytes());
+}
+
+} // namespace
+} // namespace harken::music
