@@ -237,6 +237,13 @@ VnResult LocateAt(const ReadContext&, const Locate&, const SelectionHistory&, Tr
 VnResult Advance(const ReadContext&, const TreePlan&, Service, const SelectionHistory&, TreePlan&) noexcept;
 VnResult Reconcile(const ReadContext&, const TreePlan&, const Motive&, const SelectionHistory&, TreePlan&) noexcept;
 VnResult ReconcileRevision(const ReadContext&, const TreePlan&, Service, const SelectionHistory&, TreePlan&) noexcept;
+struct MediaDeadline {
+    // Logical frames. Decide by the earliest audible action before the
+    // target starts. A movable source may still end before the next grid.
+    U64 firstRequired = forever, decisionBy = forever, sourceLimit = forever;
+    bool canDefer = false;
+};
+VnResult CheckMediaDeadline(const TreePlan&, const Attempt&, MediaDeadline&, U64 leafId = 0) noexcept;
 VnResult DeferUntil(const ReadContext&, const TreePlan&, const Attempt&, U64 readyAt,
                     Service, const SelectionHistory&, TreePlan&) noexcept;
 VnResult Seek(const ReadContext&, const TreePlan&, I64 position, Service,
