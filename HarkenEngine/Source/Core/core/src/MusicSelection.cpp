@@ -360,12 +360,15 @@ VnResult ReserveSelections(const TreePlan& plan, SelectionHistory& history) noex
     return VN_OK;
 } catch (...) { return VN_OUT_OF_MEMORY; }
 
-void AbandonSelections(const Attempt& attempt, SelectionHistory& history) noexcept {
+void AbandonSelections(const Attempt& attempt, SelectionHistory& history, U64 atOrAfter) noexcept {
     // Every proposal behind a withdrawn draw needs a fresh projection.
     auto& pending = history.pending;
     std::size_t index = 0;
     while (index < pending.size()) {
-        if (pending[index].attempt != attempt) { ++index; continue; }
+        if (pending[index].attempt != attempt || std::get<0>(OrderAt(pending[index])) < atOrAfter) {
+            ++index;
+            continue;
+        }
         const auto key = pending[index].proposed.key;
         const auto at = OrderAt(pending[index]);
         const auto next = std::find_if(history.pendingResets.begin(), history.pendingResets.end(),

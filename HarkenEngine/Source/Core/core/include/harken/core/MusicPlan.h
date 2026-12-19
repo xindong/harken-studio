@@ -270,7 +270,7 @@ VnResult ReserveSelections(const TreePlan&, SelectionHistory&) noexcept;
 bool SelectionNeedsRefresh(const TreePlan&, const SelectionHistory&) noexcept;
 VnResult RefreshSelections(const ReadContext&, const TreePlan&, Service,
                            const SelectionHistory&, TreePlan&) noexcept;
-void AbandonSelections(const Attempt&, SelectionHistory&) noexcept;
+void AbandonSelections(const Attempt&, SelectionHistory&, U64 atOrAfter = 0) noexcept;
 VnResult ResetSelection(const SelectionKey&, SelectionHistory&) noexcept;
 SelectionKey SelectionKeyFor(const Identity&, const ResolvedNode&) noexcept;
 // Reserve in the candidate history, then apply in physical order with starts.

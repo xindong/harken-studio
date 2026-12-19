@@ -83,7 +83,7 @@ void ApplyResetsBefore(mu::SelectionHistory& history, mu::U64 frame, mu::U64 seq
 void CollectReceipts(harken::EngineMusicSession& session, mu::U64 rendered) {
     std::vector<ObservedEvent> events;
     for (auto& tree : session.trees) {
-        if (!tree->activated || tree->cancelled || tree->failed) continue;
+        if (!tree->activated || (tree->cancelled && !tree->replacedAt) || tree->failed) continue;
         for (auto& op : tree->operations) {
             if (!op->published || op->cancelled || op->retired) continue;
             const auto receipt = op->audio.Receipt();
@@ -103,6 +103,7 @@ void CollectReceipts(harken::EngineMusicSession& session, mu::U64 rendered) {
             for (std::size_t j = 0; j < op->events.size(); ++j) {
                 if (op->acknowledged[j]) continue;
                 const auto at = AppliedFrame(*op, op->events[j], receipt);
+                if (tree->replacedAt && at >= tree->replacedAt) continue;
                 if (at != mu::forever) events.push_back({tree.get(), op.get(), j, at});
             }
         }
@@ -150,9 +151,14 @@ void CollectReceipts(harken::EngineMusicSession& session, mu::U64 rendered) {
     }
     // Tickets which cross a real pause no longer have a physical start.
     // They are projected again when the new transport offset is known.
-    for (auto& tree : session.trees)
+    for (auto& tree : session.trees) {
+        if (tree->replacedAt && rendered >= tree->replacedAt) {
+            ReleaseMusicHistory(*tree, session.history);
+            tree->replacedAt = 0;
+        }
         if (tree->plan.paused && tree->transport.Frozen() && tree->selectionsReserved)
             ReleaseMusicHistory(*tree, session.history);
+    }
     ApplyResetsBefore(session.history, rendered, 0, 0);
 }
 

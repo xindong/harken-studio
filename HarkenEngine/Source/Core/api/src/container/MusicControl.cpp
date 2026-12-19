@@ -100,7 +100,11 @@ VnResult SeekAll(harken::Engine& engine, harken::MusicSeekAction& action, bool& 
         auto* row = engine.ResolvePlayableService(old->service);
         if (!row) return VN_STALE_HANDLE;
         rows.push_back(row);
-        for (const auto& ticket : old->plan.selections) mu::AbandonSelections(ticket.attempt, history);
+        // Draws scheduled before the atomic replacement can still start.
+        // Keep them in the projection until the mixer confirms the start.
+        const auto cutoff = old->plan.paused ? U64{0} : at;
+        for (const auto& ticket : old->plan.selections)
+            mu::AbandonSelections(ticket.attempt, history, cutoff);
     }
     for (auto& root : action.roots) {
         const auto result = PrepareMusicSeek(engine, *root.old.lock(), root, history, action.position, at, waiting);
@@ -142,7 +146,8 @@ VnResult SeekAll(harken::Engine& engine, harken::MusicSeekAction& action, bool& 
         auto& state = *rows[i]->scheduleAggregate->musicTree;
         auto& old = *state.tree;
         old.cancelled = true;
-        old.selectionsReserved = false;
+        old.replacedAt = old.plan.paused ? 0 : at;
+        if (!old.replacedAt) old.selectionsReserved = false;
         old.proposal.reset();
         old.sourceWork.reset();
         old.locations.clear();

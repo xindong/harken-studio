@@ -103,4 +103,36 @@ TEST(MusicSelectionHost, EarlierStartDisplacesAChoicePreparedForLaterInAnotherAc
     Sample(host, b + frame(.3) + 512, 0, .125f);
 }
 
+
+TEST(MusicSelectionHost, SeekRetainsTheDrawWhichActuallyStartsBeforeItsReplacement) {
+    Choices host;
+    const auto root = host.Pick();
+    host.pack.steps = {host.pack.Play(root)};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NE(nullptr, harken::detail::ActiveEngine());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(2));
+    ASSERT_EQ(host.pcm.size(), host.Onset());
+
+    VnMusicActionControlV1 request{};
+    request.structSize = sizeof(request);
+    request.firing = host.firing;
+    request.command = VN_MUSIC_ACTION_SEEK;
+    VnMusicActionStatusV1 status{};
+    status.structSize = sizeof(status);
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&request, &status));
+    const auto swap = status.effectiveMixFrame;
+    ASSERT_LT(swap, rate);
+    ASSERT_NO_FATAL_FAILURE(host.Render(28));
+    ASSERT_LT(host.Onset(), swap);
+    Sample(host, swap - 1, .125f, 0);
+    Sample(host, swap, 0, .125f);
+    Sample(host, swap + 128, 0, .125f);
+    const auto next = host.pcm.size();
+    ASSERT_NO_FATAL_FAILURE(host.Again());
+    ASSERT_NO_FATAL_FAILURE(host.Render(28));
+    ASSERT_LT(host.Onset(next), host.pcm.size());
+    Sample(host, host.Onset(next), .125f, 0);
+}
 } // namespace
