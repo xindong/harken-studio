@@ -202,12 +202,13 @@ bool TransitionActionDeferredStep(
            current.state == ActionStepState::Cancelled;
 }
 
-// Resolve all independent headers together. No voice reservation may escape
-// this pass while another member of the same start is waiting for I/O.
+// Only direct Sound identities are known before actual selection. A
+// composite opens its selected leaves in the original reservation below.
 static VnResult PrepareSoundGroupSources(Engine& engine, ImmediateActionPlan& plan,
                                         const ActionDeferredRecord& record) noexcept try {
     bool waiting = false;
     for (const auto& member : *record.soundGroup) {
+        if (member.step.target.kind != ActionTargetKindV1::Sound) continue;
         PCMRegistry::PackReference reference;
         const auto found = engine.packs.LookupExactClosureReference(record.owner.pack.resourceClosureToken,
             member.step.target.stableId, engine.registry, &reference);
@@ -262,7 +263,7 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
         if (plan.stepCount < 2 || plan.stepCount > engine.actionStepPlanScratch.size())
             return TimelineDeferredMaterializeStatus::NotOwned;
     }
-    if (record.step.opcode == ActionOpcodeV1::Play &&
+    if (!record.soundGroup && record.step.opcode == ActionOpcodeV1::Play &&
         record.step.target.kind == ActionTargetKindV1::Container &&
         record.targetPackLease.leaseToken != 0) {
         plan.deferredContainerOwnerRequested = true;
@@ -490,7 +491,10 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             failPlay(sources, ActionDeferredTerminalReason(sources));
             return finalize();
         }
-        if (record.intendedBoundaryFrame != 0) {
+        if (record.intendedBoundaryFrame != 0 &&
+            std::all_of(record.soundGroup->begin(), record.soundGroup->end(), [](const auto& member) {
+                return member.step.target.kind == ActionTargetKindV1::Sound;
+            })) {
             try {
                 fixed = std::make_shared<EngineFixedSoundStart>();
                 fixed->members.reserve(plan.playCount);

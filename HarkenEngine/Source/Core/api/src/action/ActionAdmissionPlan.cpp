@@ -496,13 +496,12 @@ static VnResult ClassifyCompositeMedia(ImmediateActionPlan& plan,
 
 // The caller can release a hot source as soon as Post returns. Keep its
 // generation pinned until the normal reservation has taken ownership.
-static VnResult DeferColdSoundGroups(ImmediateActionPlan& plan) noexcept try {
+static VnResult DeferColdPlayGroups(ImmediateActionPlan& plan) noexcept try {
     if (plan.stepCount < 2 || plan.materializingDeferred) return VN_OK;
     auto& engine = *plan.engine;
     auto& steps = engine.actionStepPlanScratch;
     const auto audible = [](const auto& row) {
         return row.step && row.step->opcode == harken::ActionOpcodeV1::Play &&
-            row.step->target.kind == harken::ActionTargetKindV1::Sound &&
             !row.cooldownSuppressed && !row.quantizeSuppressed;
     };
     using Key = std::pair<std::uint32_t, std::uint64_t>;
@@ -511,6 +510,13 @@ static VnResult DeferColdSoundGroups(ImmediateActionPlan& plan) noexcept try {
         auto& row = steps[i];
         if (!audible(row)) continue;
         const auto& owner = engine.actionFiringPlanScratch[row.firingIndex].owner;
+        if (row.step->target.kind != harken::ActionTargetKindV1::Sound) {
+            bool pending = false;
+            const auto status = ClassifyCompositeMedia(plan, owner, row.step->target, pending);
+            if (status != VN_OK) return status;
+            if (pending) cold.try_emplace(Key{row.firingIndex, row.deferredFrame});
+            continue;
+        }
         std::shared_ptr<const harken::PackMediaRange> pin;
         if (NeedsAsyncSoundOpen(plan, owner, row, pin)) {
             cold.try_emplace(Key{row.firingIndex, row.deferredFrame});
@@ -542,8 +548,8 @@ static VnResult DeferColdSoundGroups(ImmediateActionPlan& plan) noexcept try {
     }
     if (cold.empty()) return VN_OK;
 
-    // A fixed sibling at another frame retains its own deadline. Only Sounds
-    // sharing a firing and boundary can reserve and publish as one group.
+    // A fixed sibling at another frame retains its own deadline. Members
+    // sharing a firing and boundary reserve and publish as one group.
     for (std::uint32_t i = 0; i < plan.stepCount; ++i) {
         const auto& row = steps[i];
         if (!audible(row)) continue;
@@ -553,9 +559,12 @@ static VnResult DeferColdSoundGroups(ImmediateActionPlan& plan) noexcept try {
     for (const auto& [key, members] : cold) {
         std::shared_ptr<harken::DeferredSoundGroup> group;
         if (members.size() > 1) {
-            // Occupied voices can be retired. A group larger than the pool
-            // can never reserve atomically, even with no other activity.
-            if (members.size() > engine.voices.Capacity()) return VN_NO_VOICE;
+            // A composite can resolve to zero, one or several real voices.
+            // Only direct Sounds establish an unconditional minimum here.
+            const auto minimum = std::count_if(members.begin(), members.end(), [&](auto i) {
+                return steps[i].step->target.kind == harken::ActionTargetKindV1::Sound;
+            });
+            if (static_cast<std::size_t>(minimum) > engine.voices.Capacity()) return VN_NO_VOICE;
             group = std::make_shared<harken::DeferredSoundGroup>();
             group->reserve(members.size());
         }
@@ -3348,7 +3357,7 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
                     --plan.playCount;
                     ++plan.deferredCount;
                 }
-                const auto classified = DeferColdSoundGroups(plan);
+                const auto classified = DeferColdPlayGroups(plan);
                 if (classified != VN_OK) return classified;
                 plan.nativeMusicSelection = ActionNeedsMusicSelection(plan);
                 plan.nativeFixedSelection = !plan.nativeMusicSelection && plan.selectionResetCount != 0 && plan.playCount != 0 &&
