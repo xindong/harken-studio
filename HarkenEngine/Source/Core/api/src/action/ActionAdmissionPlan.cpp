@@ -458,6 +458,9 @@ static VnResult DeferColdSoundGroups(ImmediateActionPlan& plan) noexcept try {
     for (const auto& [key, members] : cold) {
         std::shared_ptr<harken::DeferredSoundGroup> group;
         if (members.size() > 1) {
+            // Occupied voices can be retired. A group larger than the pool
+            // can never reserve atomically, even with no other activity.
+            if (members.size() > engine.voices.Capacity()) return VN_NO_VOICE;
             group = std::make_shared<harken::DeferredSoundGroup>();
             group->reserve(members.size());
         }
