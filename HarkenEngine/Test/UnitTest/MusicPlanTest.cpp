@@ -1144,6 +1144,51 @@ ReadContext Revised(Score& score) {
     return next;
 }
 
+TEST(MusicRevision, ActiveOwnerKeepsItsLayoutAndFutureTargetRefreshesAsAWhole) {
+    for (auto mode : {Mode::Match, Mode::Queue}) {
+        SCOPED_TRACE(static_cast<U32>(mode));
+        Score s;
+        const auto a = s.Sound(2), b = s.Sound(2);
+        const auto inner = s.Group(Mode::Single, {b});
+        const auto root = s.Group(mode, {a, inner}, {Rule{}});
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
+        if (mode == Mode::Match) ASSERT_EQ(VN_OK, Set(s, p, 0, 1, .3));
+        Played(p, .5);
+        const auto original = p.changes[1];
+        Score next = s;
+        next.revision = 2;
+        const auto fresh = next.Sound(1);
+        next.children.insert(next.children.begin() + 1, Child{1, fresh});
+        ++next.nodes[0].children.count;
+        ++next.nodes[1].children.first;
+        next.rows[0].authoredOrder = 1;
+        next.rows.insert(next.rows.begin(), SelectionRow{1, 0, 1, 1});
+        ++next.containers[0].rows.count;
+        ++next.containers[1].rows.first;
+        next.containers[0].mode = Mode::Queue;
+        next.rules[0].postExit = 0;
+        ASSERT_EQ(VN_OK, ReconcileRevision(Revised(next), p, {At(.6), At(.8)}, {}, p));
+        ASSERT_GE(p.leaves.size(), 2u);
+        EXPECT_EQ(&s.view, p.instances.front().node.program);
+        EXPECT_EQ(55u, p.leaves[0].need.resourceClosureToken);
+        const auto& target = p.leaves[1];
+        EXPECT_EQ(99u, target.need.resourceClosureToken);
+        EXPECT_EQ(fresh.stableId, target.need.leaf.sound);
+        EXPECT_EQ((MixWindow{At(2), At(3)}), target.need.required);
+        ASSERT_EQ(2u, target.path.size());
+        EXPECT_EQ(55u, target.path[0].ownerClosureToken);
+        EXPECT_EQ(99u, target.path[1].ownerClosureToken);
+        auto transition = std::find_if(p.changes.begin(), p.changes.end(), [&](const Change& change) {
+            return change.attempt.op == original.attempt.op && change.stage != ChangeStage::Cancelled;
+        });
+        ASSERT_NE(p.changes.end(), transition);
+        EXPECT_EQ(original.sync, transition->sync);
+        EXPECT_EQ(original.rule.rule, transition->rule.rule);
+        EXPECT_EQ(55u, transition->rule.resourceClosureToken);
+    }
+}
+
 TEST(MusicRevision, CurrentSourceAndScheduledRuleRemainPinnedWhileNextInstanceUsesNewMedia) {
     Score score;
     auto root = score.Group(Mode::Match, {score.Sound(1), score.Sound(2)}, {Rule{}});

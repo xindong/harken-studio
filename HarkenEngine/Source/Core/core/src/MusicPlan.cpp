@@ -155,7 +155,7 @@ VnResult TargetLayout(const ReadContext& read, const SelectionHistory& history, 
     auto& d = layout.nodes.emplace_back();
     d.ref = child->target;
     d.row = row;
-    d.edge = {Kind::Container, owner.ref.stableId, target.childOrdinal, absent, {}};
+    d.edge = {Kind::Container, owner.ref.stableId, target.childOrdinal, absent, {}, owner.resourceClosureToken};
     for (const auto& record : owner.node.program->Rows(*Config(owner.node))) {
         if (row == record.stableRowOrdinal) d.edge.occurrenceOrdinal = record.occurrenceOrdinal;
     }
@@ -593,7 +593,7 @@ VnResult TargetChanged(const ReadContext& read, const TreePlan& p, const Change&
     const auto ids = Branch(p, prior.target);
     for (const auto& i : p.instances) {
         if (!ids.contains(i.id) || i.actualStart != forever) continue;
-        if (read.latest) {
+        if (HasLatest(read)) {
             Instance current;
             const auto status = Latest(read, i, current, changed);
             if (status != VN_OK || changed) return status;
@@ -648,7 +648,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     } else {
         change.attempt = NewAttempt(p, read, owner.id);
         auto active = owner.node;
-        if (!read.latest && read.resolve && read.ruleRevision != owner.attempt.ruleRevision) {
+        if (!HasLatest(read) && read.resolve && read.ruleRevision != owner.attempt.ruleRevision) {
             ResolvedNode latest;
             const auto rc = read.resolve(read.context, owner.ref, latest);
             if (rc != VN_OK) return rc;
@@ -657,7 +657,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
                 active = latest;
             }
         }
-        const auto rc = ResolveMusicRule(active, change.from, target, change.rule);
+        const auto rc = RuleFor(read, owner.resourceClosureToken, active, change.from, target, change.rule);
         if (rc != VN_OK) return rc;
     }
     change.requestedExit = change.rule.rule->exitAt;
@@ -688,6 +688,8 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
         change.due = replacing->due;
         change.timingReason = replacing->timingReason;
     }
+    if (replacing && !readyAt && (change.due != replacing->due || change.received != replacing->received))
+        change.physical = motive.physical;
     if (readyAt) {
         if (change.lock >= change.hardEnd || (change.source && change.sourceEnd < change.lock))
             return VN_CAPABILITY_UNAVAILABLE;
@@ -849,12 +851,16 @@ VnResult ReconsiderQueue(const ReadContext& read, const SelectionHistory& histor
         });
         if (child && child->target.kind == Kind::Container &&
             (actual == p.instances.end() || actual->row != row.stableRowOrdinal)) {
+            auto target = child->target;
+            ReadContext sourceRead;
+            if (const auto result = SelectTargetReader(read, owner.resourceClosureToken, target, sourceRead);
+                result != VN_OK) return result;
             ResolvedNode node;
-            const auto rc = read.resolve(read.context, child->target, node);
+            const auto rc = sourceRead.resolve(sourceRead.context, target, node);
             if (rc != VN_OK) return rc;
             if (const auto* cfg = Config(node); cfg && cfg->mode == Mode::Match && !Live(cfg)) {
                 std::vector<ContinuousGridWeight> grid;
-                const auto status = ReadGrid(read, node, grid);
+                const auto status = ReadGrid(sourceRead, node, grid);
                 if (status != VN_OK) return status;
                 changed = !grid.empty();
             }
@@ -879,9 +885,7 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
                  Continuation& c, InstanceId id, const Motive& motive) {
     auto found = Find(p, id);
     if (found == p.instances.end()) return VN_OK;
-    Instance owner;
-    bool changedContent;
-    if (const auto status = Latest(read, *found, owner, changedContent); status != VN_OK) return status;
+    const Instance owner = *found;
     const auto now = std::max({motive.due, motive.service.now, motive.immutableThroughExclusive,
                                motive.mediaReadyAt});
     if (!owner.window.Contains(now) || Blocked(p, id, now)) return VN_OK;
@@ -1086,11 +1090,11 @@ namespace harken::music {
 
 static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Service service,
                                const SelectionHistory& history, TreePlan& out, bool choices) try {
-    if ((!choices && !read.latest) || !plan.continuation || !Valid(service) || plan.instances.empty())
+    if ((!choices && !HasLatest(read)) || !plan.continuation || !Valid(service) || plan.instances.empty())
         return VN_INVALID_ARG;
     if (plan.moreWork || plan.paused) return VN_BACKPRESSURE;
-    // Validate the entire retained topology before publishing any new edge.
-    // Active instances and their original views remain untouched.
+    // A replaced subtree is evaluated from its new root. Its old descendants
+    // can disappear entirely and need no matching definition in the new pack.
     std::unordered_set<InstanceId> changed;
     if (choices) {
         for (const auto& ticket : plan.selections) {
@@ -1099,12 +1103,21 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
         }
     }
     Instance root;
+    std::unordered_set<InstanceId> replaced;
     for (const auto& i : plan.instances) {
+        if (i.parent && i.actualStart != forever) continue;
+        if (replaced.contains(i.parent)) {
+            replaced.insert(i.id);
+            continue;
+        }
         Instance current;
         bool different;
         if (const auto rc = Latest(read, i, current, different); rc != VN_OK) return rc;
         if (!i.parent) root = current;
-        if (different && i.actualStart == forever) changed.insert(i.id);
+        if (different && i.actualStart == forever) {
+            changed.insert(i.id);
+            replaced.insert(i.id);
+        }
     }
     if (!changed.empty() && root.actualStart == forever &&
         std::none_of(plan.instances.begin(), plan.instances.end(), [](const auto& i) {
@@ -1137,10 +1150,7 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
             if (std::none_of(changed.begin(), changed.end(), [&](InstanceId id) {
                 return Under(plan, id, previous.target);
             })) continue;
-            Instance owner;
-            bool different;
-            const auto status = Latest(read, instance, owner, different);
-            if (status != VN_OK) return status;
+            const auto& owner = instance;
             if (config->mode == Mode::Queue) {
                 if (refreshed.insert(instance.id).second) {
                     const auto rc = ReconsiderQueue(read, history, next, *c, owner, motive, service.now, true);
@@ -1170,9 +1180,6 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
             continue;
         const auto* anchor = GetAnchor(*plan.continuation, i.id);
         if (!anchor) return VN_STALE_HANDLE;
-        Instance current;
-        bool different;
-        if (const auto rc = Latest(read, i, current, different); rc != VN_OK) return rc;
         Layout layout;
         layout.path = Path(plan, *plan.continuation, i.id);
         layout.now = service.now;
@@ -1182,7 +1189,7 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
         layout.through = std::max<I64>(0, length.frame);
         auto& draft = layout.nodes.emplace_back();
         draft.fixed = draft.enterRule = true;
-        draft.ref = current.ref;
+        draft.ref = i.ref;
         draft.edge = anchor->edge;
         layout.stack.emplace_back();
         if (const auto rc = LayoutTree(read, plan.origin.identity, history, layout, service.work); rc != VN_OK)

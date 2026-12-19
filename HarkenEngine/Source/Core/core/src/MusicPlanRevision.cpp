@@ -23,7 +23,7 @@ bool Different(const PlayableRefV1& a, const PlayableRefV1& b) noexcept {
         a.routeStableId != b.routeStableId || a.compatibilityFingerprint != b.compatibilityFingerprint;
 }
 
-bool CompatibleEdges(const ResolvedNode& a, const ResolvedNode& b) noexcept {
+bool SameEdges(const ResolvedNode& a, const ResolvedNode& b) noexcept {
     if (a.handle->parent != b.handle->parent || a.handle->children.count != b.handle->children.count ||
         !a.handle->children.Fits(a.program->children.size()) || !b.handle->children.Fits(b.program->children.size()))
         return false;
@@ -38,26 +38,100 @@ bool CompatibleEdges(const ResolvedNode& a, const ResolvedNode& b) noexcept {
     return true;
 }
 
+VnResult ResolveLatest(const ReadContext& read, U64 prior, const PlayableRefV1& previous,
+                       PlayableRefV1& ref, ResolvedNode& node) noexcept {
+    const auto status = read.latestFrom ? read.latestFrom(read.context, prior, previous, ref, node)
+                                       : read.latest(read.context, previous, ref, node);
+    if (status != VN_OK) return status;
+    if (ref.stableId != previous.stableId || ref.kind != previous.kind) return VN_STALE_HANDLE;
+    if (ref.kind != Kind::Sound && (!node || node.handle->self.kind != ref.kind ||
+                                    node.handle->self.stableId != ref.stableId)) return VN_BAD_PACK;
+    return VN_OK;
+}
+
+bool Unavailable(VnResult status) noexcept {
+    return status == VN_STALE_HANDLE || status == VN_UNKNOWN_ID;
+}
+
+bool TranslateEndpoint(const ResolvedNode& prior, const ResolvedNode& latest, Endpoint& endpoint) noexcept {
+    if (endpoint.kind != EndpointKind::Child) return true;
+    const auto* edge = FindChild(*prior.program, *prior.handle, endpoint.childOrdinal);
+    if (!edge || !latest.handle->children.Fits(latest.program->children.size())) return false;
+    for (const auto& child : latest.program->Children(*latest.handle)) {
+        if (child.target.kind != edge->target.kind || child.target.stableId != edge->target.stableId) continue;
+        endpoint.childOrdinal = child.ordinal;
+        return true;
+    }
+    return false;
+}
+
 } // namespace
+
+VnResult SelectTargetReader(const ReadContext& read, U64 token, PlayableRefV1& target, ReadContext& out) {
+    out = read;
+    if (!HasLatest(read) || !token || token == read.resourceClosureToken) return VN_OK;
+    PlayableRefV1 updated;
+    ResolvedNode node;
+    const auto status = ResolveLatest(read, token, target, updated, node);
+    if (status == VN_OK) {
+        target = updated;
+        return VN_OK;
+    }
+    if (!Unavailable(status) || !read.forClosure) return status;
+    const auto rc = read.forClosure(read.context, token, out);
+    if (rc != VN_OK) return rc;
+    return out.resourceClosureToken == token && out.mixRate == read.mixRate ? VN_OK : VN_STALE_HANDLE;
+}
+
+// A running owner keeps its selection and timeline. Only a new join may
+// read newer rules, translated by direct child identity rather than index.
+VnResult RuleFor(const ReadContext& read, U64 token, const ResolvedNode& owner,
+                 Endpoint from, Endpoint to, RuleHandle& rule) {
+    auto source = owner;
+    if (HasLatest(read) && token && token != read.resourceClosureToken) {
+        ResolvedNode latest;
+        PlayableRefV1 ref;
+        const auto status = ResolveLatest(read, token, owner.handle->self, ref, latest);
+        if (status != VN_OK && !Unavailable(status)) return status;
+        auto a = from, b = to;
+        if (status == VN_OK && Config(latest) && Config(owner) && Config(latest)->mode == Config(owner)->mode &&
+            latest.handle->parent == owner.handle->parent &&
+            TranslateEndpoint(owner, latest, a) && TranslateEndpoint(owner, latest, b)) {
+            latest.role = owner.role;
+            source = latest;
+            token = read.resourceClosureToken;
+            from = a;
+            to = b;
+        }
+    }
+    const auto rc = ResolveMusicRule(source, from, to, rule);
+    if (rc == VN_OK) rule.resourceClosureToken = token;
+    return rc;
+}
 
 VnResult Latest(const ReadContext& read, const Instance& previous, Instance& current, bool& changed) {
     current = previous;
     changed = false;
-    if (!read.latest || (previous.resourceClosureToken && previous.resourceClosureToken == read.resourceClosureToken &&
+    if (!HasLatest(read) || (previous.resourceClosureToken && previous.resourceClosureToken == read.resourceClosureToken &&
         previous.attempt.contentRevision == read.contentRevision && previous.attempt.ruleRevision == read.ruleRevision))
         return VN_OK;
     PlayableRefV1 ref;
     ResolvedNode node;
-    const auto status = read.latest(read.context, previous.ref, ref, node);
+    const auto status = ResolveLatest(read, previous.resourceClosureToken, previous.ref, ref, node);
+    if (Unavailable(status) && read.forClosure && previous.parent) {
+        ReadContext retained;
+        const auto rc = read.forClosure(read.context, previous.resourceClosureToken, retained);
+        if (rc != VN_OK) return rc;
+        return retained.resourceClosureToken == previous.resourceClosureToken ? VN_OK : VN_STALE_HANDLE;
+    }
     if (status != VN_OK) return status;
-    if (ref.stableId != previous.ref.stableId || ref.kind != previous.ref.kind) return VN_STALE_HANDLE;
     current.ref = ref;
     current.resourceClosureToken = read.resourceClosureToken;
     changed = Different(ref, previous.ref);
     if (ref.kind == Kind::Sound) return VN_OK;
     const auto& old = previous.node;
-    if (!node || !old || node.handle->self.kind != ref.kind || node.handle->self.stableId != ref.stableId ||
-        !CompatibleEdges(old, node)) return VN_STALE_HANDLE;
+    if (!old || old.handle->parent != node.handle->parent) return VN_STALE_HANDLE;
+    changed |= !SameEdges(old, node);
     if ((old.segmentContext == nullptr) != (node.segmentContext == nullptr)) return VN_STALE_HANDLE;
     if (old.segmentContext) {
         if (old.segmentContext->segmentId != node.segmentContext->segmentId) return VN_STALE_HANDLE;
@@ -93,13 +167,14 @@ VnResult Latest(const ReadContext& read, const Instance& previous, Instance& cur
         const auto* before = Config(old);
         const auto* after = Config(node);
         if (!before || !after) return VN_BAD_PACK;
-        if (before->mode != after->mode || before->memoryScope != after->memoryScope ||
-            before->order != after->order || before->rows.count != after->rows.count) return VN_STALE_HANDLE;
+        changed |= before->mode != after->mode || before->memoryScope != after->memoryScope ||
+                   before->order != after->order || before->rows.count != after->rows.count;
         if (!before->rows.Fits(x.rows.size()) || !after->rows.Fits(y.rows.size())) return VN_BAD_PACK;
         const auto left = x.Rows(*before), right = y.Rows(*after);
-        for (std::size_t i = 0; i < left.size(); ++i) {
-            if (left[i].stableRowOrdinal != right[i].stableRowOrdinal || left[i].childOrdinal != right[i].childOrdinal ||
-                left[i].occurrenceOrdinal != right[i].occurrenceOrdinal) return VN_STALE_HANDLE;
+        for (std::size_t i = 0; i < std::min(left.size(), right.size()); ++i) {
+            changed |= left[i].stableRowOrdinal != right[i].stableRowOrdinal ||
+                       left[i].childOrdinal != right[i].childOrdinal ||
+                       left[i].occurrenceOrdinal != right[i].occurrenceOrdinal;
         }
         changed |= old.selectionFingerprint != node.selectionFingerprint;
     }

@@ -1,4 +1,4 @@
-#include "Common/MusicHost.h"
+#include "Common/MusicScore.h"
 
 namespace {
 using namespace harkentest::musichost;
@@ -11,6 +11,10 @@ struct RevisionHost : Host {
         pack.MakeTwoSounds(pack.Stereo(rate, .25f, 0), pack.Stereo(2 * rate, 0, .5f));
         pack.music.rules.push_back({.stableRuleOrdinal = 1, .exitAt = exit});
         pack.music.containers.front().rules = {0, 1};
+        Launch();
+    }
+
+    void Launch() {
         ASSERT_TRUE(pack.Build());
         ASSERT_EQ(VN_OK, Activate(pack, report, nullptr, &content));
         VnPostActionDesc post{};
@@ -39,6 +43,48 @@ struct RevisionHost : Host {
             [](float sample) { return std::abs(sample) > .00001f; }) - right.begin();
     }
 };
+
+TEST(MusicRevisionHost, ScheduledTargetCanGrowAndChangeModeBeforeItsFirstInstance) {
+    RevisionHost host;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& f = host.pack;
+    auto& p = f.music;
+    ScoreBuilder build(f);
+    const auto a = build.Sound(1, .25f, 0);
+    const auto b = build.Group({build.Sound(2, 0, .125f)}, {}, {});
+    p.containers[0].mode = m::Mode::Single;
+    const auto root = build.Group({a, b}, f.variableId, {m::Rule{}});
+    f.rootId = root.stableId;
+    ASSERT_NO_FATAL_FAILURE(host.Launch());
+    const auto boundary = host.Onset() + rate;
+    const auto reference = host.pcm.back();
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Render(16));
+
+    // Keep the A -> B rule and its scheduled seam. B has not begun, so its
+    // first instance must use the new Queue, including the new first row.
+    const auto first = build.Sound(1, 0, .75f);
+    f.AddOccurrence(b, first, 1);
+    p.children.insert(p.children.begin() + 1, m::Child{1, first});
+    ++p.nodes[0].children.count;
+    ++p.nodes[1].children.first;
+    p.rows[0].authoredOrder = 1;
+    p.rows.insert(p.rows.begin(), m::SelectionRow{1, 0, 1, 1});
+    ++p.containers[0].rows.count;
+    ++p.containers[1].rows.first;
+    p.containers[0].mode = m::Mode::Queue;
+    p.rules[0].exitAt = m::ExitAt::Immediate;
+    const auto edit = host.pcm.size();
+    ASSERT_NO_FATAL_FAILURE(host.Replace());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(boundary + 16 * block));
+    ASSERT_EQ(boundary, host.RightOnset());
+    for (auto i = edit; i < boundary; ++i) ASSERT_NEAR(reference, host.pcm[i], .00001f);
+    EXPECT_NEAR(3 * reference, host.right.back(), .00001f);
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(boundary + rate + 12 * block));
+    EXPECT_NEAR(.5f * reference, host.right.back(), .00001f);
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
 
 TEST(MusicRevisionHost, ScheduledExitSurvivesReplacementAndNextChangeUsesNewRuleAndContent) {
     RevisionHost host;

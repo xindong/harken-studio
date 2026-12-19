@@ -44,6 +44,7 @@ VnResult MakeFade(const Fade& f, const RuleHandle& rule, U32 rate, I64 sync, I64
     g.from = input ? 0.0f : 1.0f;
     g.to = input ? 1.0f : 0.0f;
     g.program = rule.program;
+    g.resourceClosureToken = rule.resourceClosureToken;
     g.curve = f.curve;
     g.transition = true;
     if (input && elastic && firstAllowed > g.first && g.first < sync) {
@@ -157,9 +158,12 @@ const SelectionRow* Row(const Draft& d, U32 ordinal) noexcept {
     return nullptr;
 }
 
-VnResult Initialize(const ReadContext& read, const Identity& id, const SelectionHistory& history, Layout& layout) {
+VnResult Initialize(const ReadContext& latest, const Identity& id, const SelectionHistory& history, Layout& layout) {
     auto& work = layout.stack.back();
     auto& d = layout.nodes[work.index];
+    ReadContext read;
+    if (const auto rc = SelectTargetReader(latest, d.edge.ownerClosureToken, d.ref, read); rc != VN_OK) return rc;
+    d.resourceClosureToken = read.resourceClosureToken;
     d.start = d.exit = d.tail = d.entry;
     work.initialized = true;
     if (d.ref.kind == Kind::Sound) {
@@ -276,7 +280,7 @@ VnResult ChildAt(Layout& layout, U32 ordinal, U32 occurrence, Draft& child) {
     if (!edge) return VN_BAD_PACK;
     child.ref = edge->target;
     child.parent = work.index;
-    child.edge = {d.ref.kind, d.ref.stableId, ordinal, occurrence, {}};
+    child.edge = {d.ref.kind, d.ref.stableId, ordinal, occurrence, {}, d.resourceClosureToken};
     child.floor = d.floor;
     child.limit = d.limit;
     child.entry = d.entry;
@@ -437,7 +441,7 @@ VnResult Join(const ReadContext& read, Draft& owner, Draft* old, Draft* target,
         }
     }
     if (!t.rule.rule) {
-        const auto status = ResolveMusicRule(owner.node, from, to, t.rule);
+        const auto status = RuleFor(read, owner.resourceClosureToken, owner.node, from, to, t.rule);
         if (status != VN_OK) return status;
     }
     const auto& rule = *t.rule.rule;
@@ -936,7 +940,7 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         i.ref = d.ref;
         i.node = d.node;
         i.attempt = placed.attempt;
-        i.resourceClosureToken = d.sound ? d.sound->resourceClosureToken : read.resourceClosureToken;
+        i.resourceClosureToken = d.sound ? d.sound->resourceClosureToken : d.resourceClosureToken;
         i.window = placed.window;
         i.entry = entry.frame;
         i.exit = exit;
@@ -1119,9 +1123,9 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
         if (reversible) c.queues.push_back(std::move(resume));
         return VN_OK;
     }
-    Instance current;
-    bool changed;
-    if (const auto rc = Latest(read, *owner, current, changed); rc != VN_OK) return rc;
+    // The saved cursor indexes the active queue, even if a newer queue
+    // has a different order or no longer has the same mode.
+    const auto& current = *owner;
     const auto* config = Config(current.node);
     if (!config || config->mode != Mode::Queue) return VN_BAD_PACK;
     Layout layout;
@@ -1135,6 +1139,7 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     auto& root = layout.nodes[0];
     root.ref = current.ref;
     root.node = current.node;
+    root.resourceClosureToken = current.resourceClosureToken;
     root.entry = anchor->entry;
     root.start = {Limit(owner->window.first)};
     // The temporary cutoff is not an authored clip end. While a handoff

@@ -84,6 +84,7 @@ struct Draft {
     PlayableRefV1 ref{};
     ResolvedNode node{};
     MusicPathStep edge{};
+    U64 resourceClosureToken = 0;
     std::size_t parent = SIZE_MAX, prior = SIZE_MAX;
     Instant entry{}, start{}, exit{}, tail{};
     I64 floor = INT64_MIN, limit = INT64_MAX;
@@ -154,6 +155,10 @@ VnResult Grow(const ReadContext&, const SelectionHistory&, TreePlan&, Continuati
 VnResult RevisitQueue(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&,
                       Service, InstanceId owner, InstanceId source, RowsView<Change> existing);
 VnResult Latest(const ReadContext&, const Instance& previous, Instance& current, bool& changed);
+inline bool HasLatest(const ReadContext& read) noexcept { return read.latestFrom || read.latest; }
+VnResult SelectTargetReader(const ReadContext&, U64 ownerClosureToken, PlayableRefV1&, ReadContext&);
+VnResult RuleFor(const ReadContext&, U64 ownerClosureToken, const ResolvedNode& owner,
+                 Endpoint from, Endpoint to, RuleHandle& rule);
 } // namespace detail
 
 struct Continuation {
