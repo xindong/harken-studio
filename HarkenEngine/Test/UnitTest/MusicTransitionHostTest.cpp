@@ -823,4 +823,56 @@ TEST(MusicTransitionHost, DeferredQueuePreparesEveryShortRowInItsInitialWindow) 
         host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
     }
 }
+
+TEST(MusicTransitionHost, RepeatedFractionalQuarterKeepsTheOriginalSampleClock) {
+    Host host;
+    auto& f = host.pack;
+    ScoreBuilder score(f);
+    const auto a = score.Part(.125f, 0, 1);
+    f.samples[0] = .25f;
+    auto& segment = f.music.segments.front();
+    segment.clock.microsPerQuarter = 500003;
+    segment.ticks = {0, 960, 960};
+    f.music.clips.front().duration = 960;
+    f.rootId = score.Loop(a).stableId;
+    auto config = HostConfig();
+    config.maxVoices = 4;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    constexpr std::uint64_t quarters = 1200;
+    constexpr auto length = rate * UINT64_C(500003);
+    std::uint64_t rendered = 0, next = 0, onset = 0, heard = 0;
+    for (; rendered < rate * UINT64_C(602) && heard <= quarters; rendered += block) {
+        ASSERT_EQ(VN_OK, Vn_RenderHostOutput(host.output.data(), block, 2));
+        ASSERT_EQ(VN_OK, Vn_Update());
+        for (unsigned j = 0; j < block; ++j) {
+            const auto sample = host.output[2 * j];
+            if (!heard && sample == 0) continue;
+            const auto time = rendered + j;
+            if (!heard) onset = next = time;
+            const float expected = time == next ? .25f : .125f;
+            if (sample != expected || host.output[2 * j + 1] != 0) {
+                FAIL() << "PCM mismatch at " << time << " next " << next << " heard " << heard
+                       << " sample " << sample << " expected " << expected;
+            }
+            if (time == next) next = onset + (++heard * length) / 1000000;
+        }
+    }
+    ASSERT_EQ(quarters + 1, heard);
+#if HARKEN_ENGINE_DEV
+    VnMusicTransitionV1 oldest{}, repeated{}, following{};
+    oldest.structSize = repeated.structSize = following.structSize = sizeof(oldest);
+    ASSERT_EQ(VN_OK, Vn_MonitorReadMusicTransition(0, &oldest));
+    ASSERT_GT(oldest.droppedBefore, 0u);
+    EXPECT_EQ(oldest.droppedBefore + 1, oldest.sequence);
+    ASSERT_EQ(VN_OK, Vn_MonitorReadMusicTransition(0, &repeated));
+    EXPECT_EQ(oldest.sequence, repeated.sequence);
+    EXPECT_EQ(oldest.droppedBefore, repeated.droppedBefore);
+    ASSERT_EQ(VN_OK, Vn_MonitorReadMusicTransition(oldest.sequence, &following));
+    EXPECT_EQ(oldest.sequence + 1, following.sequence);
+    EXPECT_EQ(0u, following.droppedBefore);
+#endif
+    host.Stop();
+}
 } // namespace
