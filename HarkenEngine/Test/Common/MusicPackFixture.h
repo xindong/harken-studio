@@ -60,6 +60,8 @@ struct Fixture {
     VnObjectId trackId = ObjectId(9902), clipId = ObjectId(9904);
     std::uint64_t initId = PackId("Init"), contentId = PackId("action_" + ObjectIdString(actionId));
     VnObjectId secondSoundId = ObjectId(9905);
+    VnObjectId externalMediaId{};
+    std::vector<std::uint8_t> externalBytes;
     std::uint64_t revision = 1;
     std::vector<std::uint8_t> init, content;
     std::vector<float> samples;
@@ -231,8 +233,8 @@ struct Fixture {
         init = builder.Build();
         return true;
     }
-    static bool AttachMedia(packfoundation::ImageBuilder& builder, VnObjectId id,
-                            const std::vector<float>& data, bool stream, bool explicitRefs) {
+    bool AttachMedia(packfoundation::ImageBuilder& builder, VnObjectId id,
+                     const std::vector<float>& data, bool stream, bool explicitRefs) {
         if (data.empty() || data.size() % 2) return false;
         if (!explicitRefs) {
             builder.AddMedia(id, data, {}, 2);
@@ -244,11 +246,14 @@ struct Fixture {
                 data.size() * sizeof(float)}, bytes) != VN_OK) return false;
         std::vector<std::uint8_t> ref(sizeof(HkPackSoundMediaReference));
         StoreObjectId(ref.data(), id);
-        StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, location), HK_PACK_MEDIA_LOCATION_EMBEDDED);
+        const bool external = id == externalMediaId;
+        StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, location),
+                  external ? HK_PACK_MEDIA_LOCATION_EXTERNAL : HK_PACK_MEDIA_LOCATION_EMBEDDED);
         StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, loadMode),
                   stream ? HK_PACK_MEDIA_LOAD_STREAM : HK_PACK_MEDIA_LOAD_RESIDENT);
         builder.AddEntry(HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE, id, std::move(ref));
-        builder.AddEmbeddedRuntimeMedia(id, bytes,
+        if (external) externalBytes = std::move(bytes);
+        else builder.AddEmbeddedRuntimeMedia(id, bytes,
             LoadLE64(bytes.data() + offsetof(HkRuntimeMediaHeader, metadataHash)));
         return true;
     }
@@ -365,8 +370,10 @@ struct Fixture {
         if (!AddPartition(builder, world, contentId, revision)) return false;
         builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
             DependencyPayload(initId, 1, DefaultRuntimeBusFixture().triple), HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
-        const bool explicitRefs = streamed || std::any_of(additionalMedia.begin(), additionalMedia.end(),
-            [](const Media& media) { return media.stream; });
+        externalBytes.clear();
+        const bool explicitRefs = streamed || externalMediaId != VnObjectId{} ||
+            std::any_of(additionalMedia.begin(), additionalMedia.end(),
+                [](const Media& media) { return media.stream; });
         if (!samples.empty() && !AttachMedia(builder, soundId, samples, streamed, explicitRefs)) return false;
         for (const auto& media : additionalMedia)
             if (!AttachMedia(builder, media.id, media.planar, media.stream, explicitRefs)) return false;

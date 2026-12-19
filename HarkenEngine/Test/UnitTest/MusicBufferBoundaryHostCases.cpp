@@ -1,0 +1,245 @@
+#include "Common/MusicScore.h"
+#include "Common/MusicStreamSource.h"
+#if HARKEN_ENGINE_DEV
+#include <harken/HarkenDevelopment.h>
+#endif
+
+namespace {
+using namespace harkentest::musichost;
+using Frame = std::uint64_t;
+constexpr float source = .125f, head = .25f, body = .0625f;
+constexpr Frame extent = rate / 2;
+enum class Layout { Queue, Track, Live, LoopingLive };
+enum class Supply { First, Second, Resident };
+
+struct Boundary : Host {
+    PackBytes init{pack.init}, content{pack.content}, external{pack.externalBytes};
+    std::atomic<unsigned> opens{0}, releases{0};
+    PackBytes* target{};
+    bool resolverInstalled{};
+    std::unique_ptr<harkentest::EngineSession> session;
+    Frame start{}, seam{};
+
+    ~Boundary() {
+        if (target) {
+            target->hold.store(false);
+            target->holdSeek.store(false);
+        }
+        session.reset();
+        EXPECT_FALSE(external.failed.load() || content.failed.load());
+        EXPECT_EQ(opens.load(), external.releases.load());
+        if (resolverInstalled) EXPECT_EQ(1u, releases.load());
+    }
+
+    static VnResult Resolve(void* context, VnObjectId id, const char* language, VnByteSourceDescV1* out) {
+        auto& scene = *static_cast<Boundary*>(context);
+        if (id != scene.pack.externalMediaId || !language || *language) return VN_CONTENT_NOT_LOADED;
+        if (out) {
+            ++scene.opens;
+            *out = scene.external.Source();
+        }
+        return VN_OK;
+    }
+
+    void Start(Layout layout, bool outside, Supply supply = Supply::First) {
+        ScoreBuilder score(pack);
+        auto first = score.Sound(.5, source, 0);
+        if (layout == Layout::LoopingLive) first = score.Loop(first);
+        auto targetPcm = Fixture::Stereo(rate, 0, body);
+        targetPcm[rate] = head;
+        const auto second = pack.AddSound(pack.secondSoundId, std::move(targetPcm), supply != Supply::Resident);
+        if (layout == Layout::Track) {
+            auto& music = pack.music;
+            music.tracks.push_back({m::absent, {0, 2}});
+            music.clips.push_back({pack.clipId, 1, 2, 0, 0, 0, 0, 960});
+            music.clips.push_back({ObjectId(15801), 1, 3, 1, 1, 1, 960, 960});
+            const auto track = score.Add(Kind::Track, 0, {first, second});
+            music.segments.push_back({{0, 1920, 1920}, {}});
+            pack.rootId = score.Add(Kind::Segment, 0, {track}).stableId;
+        } else if (layout == Layout::Queue) {
+            pack.rootId = score.Group({first, second}, {}, {}).stableId;
+        } else {
+            pack.rootId = score.Group({first, second}, pack.variableId, {{.exitAt = m::ExitAt::Immediate}}).stableId;
+        }
+        if (outside) pack.externalMediaId = pack.secondSoundId;
+        ASSERT_TRUE(pack.Build());
+        target = outside ? &external : &content;
+        ASSERT_NO_FATAL_FAILURE(target->Locate(pack.additionalMedia.front().planar));
+        auto config = HostConfig();
+        config.prebufferMs = 1;
+        session = std::make_unique<harkentest::EngineSession>(config);
+        ASSERT_EQ(VN_OK, session->InitResult());
+        if (outside) {
+            const VnMediaSourceResolverV1 resolver{sizeof(VnMediaSourceResolverV1), 0, this, &Resolve,
+                +[](void* context) { ++static_cast<Boundary*>(context)->releases; }};
+            ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+            resolverInstalled = true;
+        }
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(*this, init, content,
+            supply == Supply::Resident ? nullptr : target, supply == Supply::Second));
+        ASSERT_NO_FATAL_FAILURE(Render(20, true));
+        start = Onset();
+        ASSERT_LT(start, pcm.size());
+        seam = start + extent;
+        ASSERT_NEAR(source, pcm.back(), .00001f);
+        if (layout == Layout::Live || layout == Layout::LoopingLive)
+            ASSERT_EQ(VN_OK, Vn_SetValue(pack.variableId, 1.f));
+    }
+
+    void Until(Frame mix) {
+        if (mix > pcm.size()) Render(static_cast<unsigned>((mix - pcm.size() + block - 1) / block), true);
+    }
+
+    void WaitForPayload() {
+        for (unsigned i = 0; i < 120 && !target->entered.load(); ++i) {
+            ASSERT_NO_FATAL_FAILURE(Render(1, true));
+        }
+        ASSERT_TRUE(target->entered.load());
+        EXPECT_FALSE(target->readOnCaller.load());
+    }
+
+    void SourceOnly(Frame until) const {
+        ASSERT_LE(until, pcm.size());
+        for (Frame i = start; i < until; ++i) {
+            ASSERT_NEAR(source, pcm[i], .00001f) << i;
+            ASSERT_EQ(0.f, right[i]) << i;
+        }
+    }
+
+    void NoTarget() const {
+        const auto found = std::find_if(right.begin(), right.end(), [](auto value) { return value != 0; });
+        EXPECT_EQ(right.end(), found) << "unexpected target at frame " << (found - right.begin());
+    }
+
+    void ExpectFailure(bool started, Frame by = UINT64_MAX) const {
+#if HARKEN_ENGINE_DEV
+        Frame cursor = 0;
+        unsigned failures = 0;
+        for (;;) {
+            VnMusicTransitionV1 row{};
+            row.structSize = sizeof(row);
+            ASSERT_EQ(VN_OK, Vn_MonitorReadMusicTransition(cursor, &row));
+            if (!row.sequence) break;
+            ASSERT_GT(row.sequence, cursor);
+            cursor = row.sequence;
+            ASSERT_EQ(0u, row.droppedBefore);
+            if (row.firing != firing || row.targetId != pack.secondSoundId) continue;
+            if (!started) EXPECT_NE(VN_MUSIC_TRANSITION_STARTED, row.stage);
+            if (row.stage != VN_MUSIC_TRANSITION_FAILED) continue;
+            ++failures;
+            EXPECT_NE(VN_OK, row.result);
+            EXPECT_EQ(VN_MUSIC_REASON_MEDIA_FAILURE, row.timingReason);
+            if (started) EXPECT_EQ(by, row.observedFrame);
+            else EXPECT_LE(row.observedFrame, by);
+            if (!started) EXPECT_EQ(UINT64_MAX, row.actualStartFrame);
+        }
+        EXPECT_EQ(1u, failures);
+#endif
+    }
+};
+
+TEST(MusicBufferBoundaryHost, QueueSecondItemHasNoGapAndNeverReopensItsExternalMedia) {
+    for (const auto supply : {Supply::Resident, Supply::First}) {
+        SCOPED_TRACE(static_cast<int>(supply));
+        Boundary scene;
+        ASSERT_NO_FATAL_FAILURE(scene.Start(Layout::Queue, true, supply));
+        if (supply == Supply::First) {
+            ASSERT_NO_FATAL_FAILURE(scene.WaitForPayload());
+            ASSERT_LT(scene.pcm.size(), scene.seam);
+            scene.target->hold.store(false);
+        }
+        ASSERT_NO_FATAL_FAILURE(scene.Until(scene.seam + 2 * block));
+        ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(scene.seam));
+        Sample(scene, scene.seam, 0, head);
+        Sample(scene, scene.seam + 1, 0, body);
+        EXPECT_EQ(1u, scene.opens.load());
+        ASSERT_NO_FATAL_FAILURE(scene.Stop());
+    }
+}
+
+void CheckLateFixed(Layout kind) {
+    Boundary scene;
+    ASSERT_NO_FATAL_FAILURE(scene.Start(kind, kind == Layout::Queue));
+    ASSERT_NO_FATAL_FAILURE(scene.WaitForPayload());
+    ASSERT_NO_FATAL_FAILURE(scene.Until(scene.seam + 4 * block));
+    ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(scene.seam));
+    scene.ExpectFailure(false, scene.seam);
+    scene.target->hold.store(false);
+    ASSERT_NO_FATAL_FAILURE(scene.Render(36, true));
+    scene.NoTarget();
+    EXPECT_TRUE(std::all_of(scene.pcm.begin() + scene.seam, scene.pcm.end(), [](float v) { return v == 0; }));
+    scene.CheckEnd(VN_ACTION_OUTCOME_FAILED);
+}
+
+TEST(MusicBufferBoundaryHost, MissedExternalQueueEntryFailsWithoutPlayingOnlyTheSuffix) {
+    CheckLateFixed(Layout::Queue);
+}
+
+TEST(MusicBufferBoundaryHost, MissedEmbeddedClipFailsWithoutPlayingOnlyTheSuffix) {
+    CheckLateFixed(Layout::Track);
+}
+
+TEST(MusicBufferBoundaryHost, LateLiveTargetCannotArtificiallyExtendAFiniteSource) {
+    Boundary scene;
+    ASSERT_NO_FATAL_FAILURE(scene.Start(Layout::Live, false));
+    ASSERT_NO_FATAL_FAILURE(scene.WaitForPayload());
+    ASSERT_NO_FATAL_FAILURE(scene.Until(scene.seam + 4 * block));
+    ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(scene.seam));
+    scene.ExpectFailure(false, scene.seam);
+    scene.target->hold.store(false);
+    ASSERT_NO_FATAL_FAILURE(scene.Render(36, true));
+    scene.NoTarget();
+    EXPECT_TRUE(std::all_of(scene.pcm.begin() + scene.seam, scene.pcm.end(), [](float v) { return v == 0; }));
+    scene.Stop();
+}
+
+TEST(MusicBufferBoundaryHost, ExternalReadFailureLeavesLoopingSourceAvailableForReselection) {
+    Boundary scene;
+    ASSERT_NO_FATAL_FAILURE(scene.Start(Layout::LoopingLive, true));
+    ASSERT_NO_FATAL_FAILURE(scene.WaitForPayload());
+    ASSERT_NO_FATAL_FAILURE(scene.Until(scene.seam + 8 * block));
+    ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(scene.pcm.size()));
+    scene.target->failPayload.store(true);
+    scene.target->hold.store(false);
+    ASSERT_NO_FATAL_FAILURE(scene.Render(24, true));
+    ASSERT_TRUE(scene.target->rejected.load());
+    ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(scene.pcm.size()));
+    scene.ExpectFailure(false);
+    ASSERT_EQ(VN_OK, Vn_SetValue(scene.pack.variableId, 0.f));
+    ASSERT_NO_FATAL_FAILURE(scene.Render(8, true));
+    ASSERT_EQ(VN_OK, Vn_SetValue(scene.pack.variableId, 1.f));
+    ASSERT_NO_FATAL_FAILURE(scene.Render(32, true));
+    const auto first = std::find_if(scene.right.begin(), scene.right.end(), [](float v) { return v != 0; });
+    ASSERT_NE(scene.right.end(), first);
+    const Frame at = first - scene.right.begin();
+    ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(at));
+    Sample(scene, at, 0, head);
+    Sample(scene, at + 1, 0, body);
+    scene.Stop();
+}
+
+TEST(MusicBufferBoundaryHost, StarvationAfterTheFirstChunkIsReportedAtTheFirstMissingFrame) {
+    Boundary scene;
+    ASSERT_NO_FATAL_FAILURE(scene.Start(Layout::Live, false, Supply::Second));
+    ASSERT_NO_FATAL_FAILURE(scene.Render(56, true));
+    ASSERT_TRUE(scene.target->enteredSeek.load());
+    const auto first = std::find_if(scene.right.begin(), scene.right.end(), [](float v) { return v != 0; });
+    ASSERT_NE(scene.right.end(), first);
+    const Frame at = first - scene.right.begin();
+    Sample(scene, at, 0, head);
+    ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(at));
+    ASSERT_LT(at + scene.target->chunkFrames, scene.right.size());
+    const auto dry = std::find(first, scene.right.end(), 0.f);
+    ASSERT_NE(scene.right.end(), dry);
+    const Frame missing = dry - scene.right.begin();
+    ASSERT_GE(missing - at, scene.target->chunkFrames - 1);
+    ASSERT_LE(missing - at, scene.target->chunkFrames);
+    for (Frame i = at + 1; i < missing; ++i)
+        ASSERT_NEAR(body, scene.right[i], .00001f) << i;
+    scene.ExpectFailure(true, missing);
+    scene.target->holdSeek.store(false);
+    ASSERT_NO_FATAL_FAILURE(scene.Render(16, true));
+    scene.CheckEnd(VN_ACTION_OUTCOME_FAILED);
+}
+
+} // namespace
