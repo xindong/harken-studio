@@ -1,0 +1,92 @@
+#ifndef HARKEN_MEDIA_MUSIC_MEDIA_H
+#define HARKEN_MEDIA_MUSIC_MEDIA_H
+
+#include "harken/core/MusicAudio.h"
+#include "harken/core/SourcePhase.h"
+#include "harken/media/StreamManager.h"
+
+namespace harken::music {
+
+struct MusicMediaRequest {
+    MusicPlaybackKey key{};
+    std::uint64_t leaf{}, resourceClosureToken{}, contentRevision{};
+    std::uint64_t sourceGeneration{}, decodeEpoch{};
+    std::uint64_t sourceStartFrame{}, loopStartFrame{}, loopEndFrame{};
+    std::uint32_t loopCount{1};
+    ExactSourcePhase sourcePhase{};
+    double sourcePerOutput{1.0};
+    std::uint64_t firstFrame{}, requiredThroughExclusive{};
+    std::uint32_t lookaheadFrames{}, pendingSlotReservations{};
+};
+
+enum class MusicMediaState : std::uint8_t {
+    Empty, Opening, Capacity, Buffering, Covered, Taken, Cancelled, Fault
+};
+
+struct MusicMediaProof {
+    MusicPlaybackKey key{};
+    std::uint64_t leaf{}, resourceClosureToken{}, contentRevision{};
+    std::uint64_t sourceGeneration{}, decodeEpoch{};
+    std::uint64_t firstSource{}, contiguousSourceFrames{}, firstFrame{}, coveredThroughExclusive{};
+    ExactSourcePhase sourcePhase{};
+    std::uint32_t fileIndex{UINT32_MAX};
+    bool crossesLoop{}, decoded{};
+    StreamTerminalReason terminal{StreamTerminalReason::None};
+    MusicMediaState state{MusicMediaState::Empty};
+    VnResult result{VN_OK};
+};
+
+// One owner per selected leaf. A pending return always carries the current
+// state in the proof. Cancel only retires storage still owned by this object.
+class MusicMediaReservation {
+public:
+    MusicMediaReservation() noexcept;
+    ~MusicMediaReservation();
+    MusicMediaReservation(const MusicMediaReservation&) = delete;
+    MusicMediaReservation& operator=(const MusicMediaReservation&) = delete;
+
+    VnResult Prepare(StreamManager& streams, const MusicMediaRequest& request,
+                     const std::shared_ptr<const PackMediaRange>& range, MusicMediaProof& proof) noexcept;
+    VnResult Poll(const MusicPlaybackKey& key, MusicMediaProof& proof) noexcept;
+    VnResult Take(const MusicMediaProof& proof, StreamManager::PreparedStream& out) noexcept;
+    void Cancel() noexcept;
+    void Retire() noexcept;
+    const StreamManager::StreamFacts& Facts() const noexcept { return facts_; }
+    const MusicMediaRequest& Request() const noexcept { return request_; }
+    const std::shared_ptr<const PackMediaRange>& Lease() const noexcept { return lease_; }
+private:
+    StreamManager* streams_{};
+    MusicMediaRequest request_{};
+    MusicMediaProof proof_{};
+    StreamManager::StreamFacts facts_{};
+    StreamManager::PreparedToken token_{};
+    std::shared_ptr<const PackMediaRange> range_, lease_;
+    std::shared_ptr<StreamManager::SourceOpen> open_;
+};
+
+VnResult CheckResidentMusicWindow(const MusicMediaRequest& request, std::uint64_t sourceFrames,
+                                  MusicMediaProof& proof) noexcept;
+
+// One synchronous, private Voice installation only. For resident media pass
+// null reservation and proof. A successful installation writes binding.render.
+class MusicInstallScope {
+public:
+    MusicInstallScope(MusicMediaReservation* reservation, const MusicMediaProof* proof,
+                      MusicAudioBinding* binding) noexcept;
+    MusicInstallScope(const MusicInstallScope&) = delete;
+    MusicInstallScope& operator=(const MusicInstallScope&) = delete;
+    ~MusicInstallScope();
+    static MusicInstallScope* Current() noexcept;
+    VnResult Take(StreamManager& streams, const StreamManager::ReplacementRequest& request,
+                  ExactSourcePhase phase, StreamManager::PreparedStream& out) noexcept;
+    void Bound(VnVoiceHandle render) noexcept;
+private:
+    MusicInstallScope* previous_{};
+    MusicMediaReservation* reservation_{};
+    const MusicMediaProof* proof_{};
+    MusicAudioBinding* binding_{};
+    bool taken_{}, bound_{};
+};
+
+} // namespace harken::music
+#endif

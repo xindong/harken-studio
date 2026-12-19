@@ -1,0 +1,152 @@
+#ifndef HARKEN_CORE_MUSIC_AUDIO_H
+#define HARKEN_CORE_MUSIC_AUDIO_H
+
+#include <harken/Harken.h>
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <span>
+
+namespace harken::music {
+
+inline constexpr std::uint64_t kNoMusicFrame = UINT64_MAX;
+
+// Use value identities across control/decoder/audio boundaries. An attempt is
+// unique within a handoff, including when both endpoints name the same object.
+struct MusicPlaybackKey {
+    std::uint64_t session{}, world{}, treeGeneration{}, cancellationEpoch{};
+    VnActionFiringHandle firing{};
+    std::uint32_t ownerSlot{};
+    std::uint64_t ownerGeneration{}, sequence{}, transportEpoch{}, attempt{};
+    std::uint64_t contentRevision{}, ruleRevision{};
+    bool operator==(const MusicPlaybackKey&) const = default;
+};
+
+// Frames on a new transport initially coincide with absolute mixer frames.
+// Only one freeze/resume request may be outstanding. A tree seek uses a new
+// transport. The control owner keeps it alive until all operations retire.
+class MusicTransport {
+public:
+    VnResult FreezeAt(std::uint64_t mixFrame) noexcept;
+    VnResult ResumeAt(std::uint64_t mixFrame) noexcept;
+    bool Frozen() const noexcept;
+    std::uint64_t ToMixFrame(std::uint64_t logicalFrame) const noexcept;
+    std::uint64_t ToLogicalFrame(std::uint64_t mixFrame) const noexcept;
+private:
+    friend class MusicAudioQueue;
+    void Advance(std::uint64_t first, std::uint32_t frames) noexcept;
+    std::atomic<std::uint64_t> request_{kNoMusicFrame}, frozenAt_{kNoMusicFrame}, offset_{0};
+    std::uint64_t block_{kNoMusicFrame}, blockOffset_{}, activeBegin_{}, activeEnd_{};
+};
+
+// Normalized time, actual linear gain. Adjacent points are connected by a
+// cubic using the outgoing handle of a and the incoming handle of b.
+struct MusicGainPoint {
+    double x{}, gain{}, inX{}, inGain{}, outX{}, outGain{};
+};
+
+struct MusicGainSegment {
+    std::uint64_t beginFrame{}, endFrame{};
+    float from{1.0f}, to{1.0f};
+    double phaseBegin{}, phaseEnd{1.0};
+    std::span<const MusicGainPoint> points{};
+    bool reversible{};
+};
+
+enum class MusicVoiceRole : std::uint8_t { Source, Target, Gain };
+
+struct MusicLeafReceipt {
+    std::atomic<std::uint64_t> firstRendered{kNoMusicFrame};
+    std::atomic<std::uint64_t> firstNonzero{kNoMusicFrame};
+    std::atomic<std::uint64_t> faultFrame{kNoMusicFrame};
+};
+
+// A live source can acquire additional contributions by publishing a new
+// operation with its exact render handle. Gains on one leaf multiply.
+struct MusicAudioBinding {
+    VnVoiceHandle render{};
+    MusicVoiceRole role{MusicVoiceRole::Target};
+    std::uint64_t beginFrame{}, endFrame{kNoMusicFrame};
+    std::span<const MusicGainSegment> gains{};
+    MusicLeafReceipt* receipt{};
+};
+
+struct MusicAudioDesc {
+    MusicPlaybackKey key{};
+    std::uint64_t sourceFrame{kNoMusicFrame}, targetFrame{kNoMusicFrame};
+    std::uint64_t syncFrame{kNoMusicFrame}, hardEndFrame{kNoMusicFrame};
+    std::span<const MusicAudioBinding> bindings{};
+    MusicTransport* transport{};
+};
+
+struct MusicAudioReceipt {
+    MusicPlaybackKey key{};
+    std::uint64_t sourceApplied{kNoMusicFrame}, targetStarted{kNoMusicFrame};
+    std::uint64_t synced{kNoMusicFrame}, stopped{kNoMusicFrame};
+    std::uint64_t invalidated{kNoMusicFrame}, faultFrame{kNoMusicFrame};
+    bool locked{};
+};
+
+class MusicAudioOperation {
+public:
+    // Descriptor spans and this object remain stable until Reusable().
+    VnResult Prepare(const MusicAudioDesc& desc) noexcept;
+    // Cancel uses the transport clock. Stop always uses absolute mixer time.
+    VnResult Cancel(const MusicPlaybackKey& key, std::uint64_t frame) noexcept;
+    VnResult Stop(const MusicPlaybackKey& key, std::uint64_t frame) noexcept;
+    MusicAudioReceipt Receipt() const noexcept;
+    bool Reusable() const noexcept;
+private:
+    friend class MusicAudioQueue;
+    friend struct MusicVoiceView;
+    MusicAudioDesc desc_{};
+    std::atomic<std::uint64_t> gate_{kNoMusicFrame}, stop_{kNoMusicFrame};
+    std::atomic<std::uint64_t> source_{kNoMusicFrame}, target_{kNoMusicFrame}, sync_{kNoMusicFrame};
+    std::atomic<std::uint64_t> stopped_{kNoMusicFrame}, cancelled_{kNoMusicFrame}, fault_{kNoMusicFrame};
+    std::uint64_t cancelledLogical_{kNoMusicFrame}, stopLogical_{kNoMusicFrame};
+    std::uint32_t pins_{};
+    bool prepared_{}, published_{};
+};
+
+struct MusicVoicePart;
+struct MusicVoiceView {
+    const MusicVoicePart* parts{};
+    std::uint32_t count{};
+    bool Valid() const noexcept { return count != 0; }
+    // Half-open physical interval in this quantum. A frozen interval is
+    // silent without consuming source samples or advancing effect state.
+    void Window(std::uint64_t& begin, std::uint64_t& end, bool& terminal) const noexcept;
+    float Gain(std::uint64_t mixFrame) const noexcept;
+    void Observe(std::uint64_t firstFrame, std::uint64_t firstNonzero, bool failed) const noexcept;
+};
+
+class MusicAudioQueue {
+public:
+    MusicAudioQueue() noexcept;
+    ~MusicAudioQueue();
+    MusicAudioQueue(const MusicAudioQueue&) = delete;
+    MusicAudioQueue& operator=(const MusicAudioQueue&) = delete;
+    // Serialized control side. A publication swaps a whole immutable view.
+    VnResult Publish(MusicAudioOperation& operation) noexcept;
+    VnResult Publish(std::span<MusicAudioOperation* const> operations) noexcept;
+    VnResult Retire(MusicAudioOperation& operation) noexcept;
+    void Collect() noexcept;
+
+    // Single mixer owner. Deferred worker batches retain this exact snapshot.
+    using Ready = bool (*)(void*, VnVoiceHandle) noexcept;
+    void BeginQuantum(std::uint64_t first, std::uint32_t frames,
+                      Ready ready = nullptr, void* context = nullptr) noexcept;
+    MusicVoiceView View(VnVoiceHandle render) const noexcept;
+    void EndQuantum() noexcept;
+
+private:
+    struct Snapshot;
+    VnResult Replace(std::span<MusicAudioOperation* const> add, MusicAudioOperation* remove) noexcept;
+    std::unique_ptr<Snapshot> owned_, retired_;
+    std::atomic<Snapshot*> published_{nullptr};
+    std::atomic<bool> reading_{false};
+    Snapshot* current_{};
+};
+
+} // namespace harken::music
+#endif
