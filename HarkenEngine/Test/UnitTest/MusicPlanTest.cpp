@@ -1376,4 +1376,72 @@ TEST(MusicSelection, EarlierReservationPreemptsOnlyLaterUnstartedDrawsAndCanBeWi
     }
 }
 
+TEST(MusicPlan, Case5ShortLookaheadKeepsTheNextGridAcrossARepeatAndClipsAPostponedExit) {
+    for (auto exit : {ExitAt::NextMeasure, ExitAt::NextBeat, ExitAt::ExitPoint}) {
+        for (const bool post : {false, true}) {
+            Score s;
+            auto explore = s.Group(Mode::Queue, {s.Part(16, 0, 2)});
+            s.rows.back().repeat.infinite = 1;
+            auto battle = s.Group(Mode::Queue, {s.Part(16, .5, 1)});
+            s.rows.back().repeat.infinite = 1;
+            auto enter = Switch(exit, EnterAt::EntryPoint, 0, 1);
+            enter.postExit = post;
+            enter.fadeOut = {1, absent, Ns(-.5), 500000000};
+            auto world = s.Group(Mode::Match, {explore, battle}, {enter, Rule{}});
+            TreePlan p;
+            ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(world, .032), {}, p));
+            const auto when = exit == ExitAt::ExitPoint ? 15.7 : 15.75;
+            Played(p, when);
+            s.values[0] = 1;
+            Motive m;
+            m.service = {At(when), At(when) + 1536};
+            m.received = m.due = At(when);
+            ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, m, {}, p));
+            const auto& transition = p.changes.back();
+            const double sync = exit == ExitAt::NextMeasure ? 18 : exit == ExitAt::NextBeat ? 16.5 : 16.2;
+            EXPECT_EQ(At(sync), transition.sync);
+            EXPECT_EQ(At(sync - .5), transition.lock);
+            EXPECT_EQ(Reason::Postponed, transition.timingReason);
+            EXPECT_EQ(At(post || exit != ExitAt::ExitPoint ? sync : 16), transition.sourceEnd);
+            ASSERT_FALSE(p.leaves.empty());
+            EXPECT_EQ(At(post ? sync : 16), p.leaves[0].need.required.last);
+            if (exit != ExitAt::ExitPoint) {
+                const auto next = std::find_if(p.leaves.begin(), p.leaves.end(), [](const auto& leaf) {
+                    return leaf.need.leaf.sound.low == 1 && leaf.need.required.first == At(16);
+                });
+                ASSERT_NE(next, p.leaves.end());
+                EXPECT_EQ(At(sync), next->need.required.last);
+            }
+        }
+    }
+}
+
+TEST(MusicPlan, Case5ThirdPickupAlreadyStartedStopsOnItsBodyWhilePreviousTailFinishes) {
+    Score s;
+    auto explore = s.Group(Mode::Queue, {s.Part(16, 0, 2)});
+    s.rows.back().repeat.infinite = 1;
+    auto battle = s.Group(Mode::Queue, {s.Part(16, .5, 1)});
+    s.rows.back().repeat.infinite = 1;
+    auto enter = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
+    enter.fadeOut = {1, absent, Ns(-.5), 500000000};
+    auto world = s.Group(Mode::Match, {explore, battle}, {enter, Rule{}});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(world, .032), {}, p));
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 4.5));
+    for (const double time : {5.5, 6., 21.5, 22., 37.5}) {
+        Played(p, time);
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(time), At(time) + 1536}, {}, p));
+    }
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 0, 37.75));
+    EXPECT_EQ(At(38), p.changes.back().sync);
+    EXPECT_EQ(At(39), p.changes.back().sourceEnd);
+    for (const auto& leaf : p.leaves) {
+        if (leaf.need.leaf.sound.low != 2) continue;
+        EXPECT_EQ(leaf.need.required.first == At(37.5) ? At(38) : At(39), leaf.need.required.last);
+    }
+    Played(p, 39);
+    ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(40), At(57)}, {}, p));
+    for (const auto& leaf : p.leaves) EXPECT_NE(2u, leaf.need.leaf.sound.low);
+}
+
 } // namespace

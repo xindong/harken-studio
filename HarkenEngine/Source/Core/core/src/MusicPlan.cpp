@@ -159,7 +159,61 @@ VnResult TargetLayout(const ReadContext& read, const SelectionHistory& history, 
     return LayoutTree(read, p.origin.identity, history, layout, service.work);
 }
 
-VnResult SyncPoint(const Section& section, U32 rate, U64 now, Change& change) {
+struct SourceGrid {
+    const ReadContext& read;
+    const SelectionHistory& history;
+    TreePlan& plan;
+    Continuation& continuation;
+    const Instance& owner;
+    Service service;
+
+    VnResult Next(Section& section, U64 after, Change& change, bool& found) const {
+        found = false;
+        if (!section.clock) return VN_OK;
+        Instant next;
+        const auto measure = change.requestedExit == ExitAt::NextMeasure;
+        auto advance = [&](const Section& active) {
+            return NextGrid(*active.clock, active.ticks, active.entry, read.mixRate,
+                            Limit(after), measure, next);
+        };
+        if (!advance(section)) {
+            if (owner.role == Role::Stem || section.exit >= INT64_MAX || after < section.exit)
+                return VN_OK;
+            // The old section owns the seam itself. Look one frame beyond
+            // it for the clock, but test beats strictly after the old seam.
+            const auto probe = section.exit + 1;
+            Section following;
+            std::vector<InstanceId> locks;
+            auto resolve = [&]() {
+                following = {};
+                locks.clear();
+                return ResolveSection(plan, continuation, owner, change.source, probe, following, locks);
+            };
+            if (const auto rc = resolve(); rc != VN_OK) return rc;
+            if ((!following.id || following.id == section.id) && probe < INT64_MAX &&
+                std::any_of(continuation.queues.begin(), continuation.queues.end(), [&](const auto& q) {
+                    return Under(plan, q.owner, change.source) && Under(plan, section.id, q.previous);
+                })) {
+                auto lookahead = service;
+                lookahead.through = std::max(lookahead.through, probe + 1);
+                if (const auto rc = Grow(read, history, plan, continuation, lookahead); rc != VN_OK) return rc;
+                if (const auto rc = resolve(); rc != VN_OK) return rc;
+            }
+            if (!following.id || following.id == section.id || !following.clock || !advance(following))
+                return VN_OK;
+            section = following;
+            for (auto id : locks) {
+                if (std::find(change.locked.begin(), change.locked.end(), id) == change.locked.end())
+                    change.locked.push_back(id);
+            }
+        }
+        found = true;
+        change.sync = Nonnegative(next.frame);
+        return VN_OK;
+    }
+};
+
+VnResult SyncPoint(const SourceGrid& grid, Section& section, U64 now, Change& change) {
     change.sync = now;
     change.actualExit = change.requestedExit;
     if (change.requestedExit == ExitAt::Immediate) return VN_OK;
@@ -170,12 +224,9 @@ VnResult SyncPoint(const Section& section, U32 rate, U64 now, Change& change) {
         else { change.sync = section.exit; return VN_OK; }
     } else if (!section.clock) change.exitReason = Reason::NoClock;
     else {
-        Instant next;
-        if (NextGrid(*section.clock, section.ticks, section.entry, rate, Limit(now),
-                     change.requestedExit == ExitAt::NextMeasure, next)) {
-            change.sync = Nonnegative(next.frame);
-            return VN_OK;
-        }
+        bool found = false;
+        const auto rc = grid.Next(section, now, change, found);
+        if (rc != VN_OK || found) return rc;
         change.exitReason = Reason::NoMoreBeats;
     }
     change.actualExit = ExitAt::Immediate;
@@ -237,9 +288,10 @@ VnResult PositionAndLead(const Layout& target, const Section& section, U64 targe
     return VN_OK;
 }
 
-VnResult Schedule(const ReadContext& read, const Section& section, const Layout& target, bool stem,
+VnResult Schedule(const SourceGrid& grid, Section& section, const Layout& target, bool stem,
                   U64 earliest, U64 targetExit, Change& change, std::optional<GainWindow>& in,
                   std::optional<GainWindow>& out) {
+    const auto& read = grid.read;
     const auto& rule = *change.rule.rule;
     auto previous = forever;
     U64 lead = 0;
@@ -258,12 +310,10 @@ VnResult Schedule(const ReadContext& read, const Section& section, const Layout&
         previous = change.sync;
         if (change.actualExit != ExitAt::Immediate) change.timingReason = Reason::Postponed;
         if (section.clock && (change.actualExit == ExitAt::NextBeat || change.actualExit == ExitAt::NextMeasure)) {
-            Instant next;
-            if (NextGrid(*section.clock, section.ticks, section.entry, read.mixRate, Limit(change.sync),
-                         change.actualExit == ExitAt::NextMeasure, next)) {
-                change.sync = Nonnegative(next.frame);
-                continue;
-            }
+            bool found = false;
+            const auto rc = grid.Next(section, change.sync, change, found);
+            if (rc != VN_OK) return rc;
+            if (found) continue;
         }
         change.sync = minimum;
         // Along Same Position both p and the available early content can
@@ -298,7 +348,9 @@ VnResult Schedule(const ReadContext& read, const Section& section, const Layout&
     }
     const bool atExit = change.actualExit == ExitAt::ExitPoint || change.sync >= section.exit;
     if (atExit && section.id) {
-        const auto end = rule.postExit ? section.tail : std::max(change.sync, section.exit);
+        const auto end = rule.postExit ? section.tail :
+            section.exit < change.due ? change.sync : std::max(earliest, section.exit);
+        if (!rule.postExit && change.actualExit == ExitAt::ExitPoint) cut = std::min(cut, end);
         if (!out && rule.postExit) cut = std::max(cut, end);
         if (out && (change.actualExit == ExitAt::ExitPoint || section.tail > section.exit))
             cut = std::min(cut, end);
@@ -353,7 +405,11 @@ void Cut(TreePlan& p, Continuation& c, Change& change, std::optional<GainWindow>
             } else if (i.exit <= change.sync && i.window.last > change.sync && post && !fade) {
                 end = i.window.last;
             } else if (i.exit < end && i.window.last > i.exit && !post) {
-                end = std::min(end, std::max(i.exit, change.sync));
+                // Tails already sounding at the motive stop at Sync. A
+                // newly crossed Exit must not introduce a fresh tail.
+                const auto limit = i.exit < change.due ? change.sync :
+                    std::max({i.exit, change.decided, change.immutableThroughExclusive});
+                end = std::min(end, limit);
             }
             ends.emplace(i.id, end);
             last = std::max(last, std::min(end, i.window.last));
@@ -528,7 +584,8 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     Section section;
     const auto resolved = ResolveSection(p, c, owner, change.source, earliest, section, change.locked);
     if (resolved != VN_OK) return resolved;
-    const auto sync = SyncPoint(section, read.mixRate, earliest, change);
+    const SourceGrid grid{read, history, p, c, owner, motive.service};
+    const auto sync = SyncPoint(grid, section, earliest, change);
     if (sync != VN_OK) return sync;
     if (replacing && replacing->sync >= earliest) change.sync = replacing->sync;
     Layout targetTree;
@@ -543,7 +600,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
         if (const auto rc = FirstSection(targetTree, targetExit, targetLocks); rc != VN_OK) return rc;
     }
     std::optional<GainWindow> in, out;
-    const auto timed = Schedule(read, section, targetTree, stem, earliest, targetExit, change, in, out);
+    const auto timed = Schedule(grid, section, targetTree, stem, earliest, targetExit, change, in, out);
     if (timed != VN_OK) return timed;
     if (readyAt) change.timingReason = Reason::LateMedia;
     if (change.lock >= change.hardEnd && !stem) return VN_OK;
