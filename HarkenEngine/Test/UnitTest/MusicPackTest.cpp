@@ -829,8 +829,7 @@ TEST(MusicPack, VariableReferencesAndStemRolesCheckedBeforeAnUnselectedBranchCan
     EXPECT_EQ(VN_BAD_PACK, Activate(bad, report, nullptr, &content));
     EXPECT_EQ(generation, session.Engine()->packComposition.CompositeGeneration());
 }
-TEST(MusicPack, QueueAndSoundOverridesAreLocalToTheirOwnOccurrences) {
-    Fixture f;
+void MakeNestedQueue(Fixture& f) {
     f.MakeMatch(f.Stereo(256, .25f, 0), false, 2);
     auto& queue = f.music.containers.back();
     queue = {};
@@ -855,6 +854,11 @@ TEST(MusicPack, QueueAndSoundOverridesAreLocalToTheirOwnOccurrences) {
     for (auto& row : f.occurrences) row.payload.presentMask |= 1u << (HK_PACK_PROPERTY_LOOP_COUNT - 1);
     f.occurrences[0].payload.values[HK_PACK_PROPERTY_LOOP_COUNT - 1].bits = 0;
     f.occurrences[1].payload.values[HK_PACK_PROPERTY_LOOP_COUNT - 1].bits = 5;
+}
+
+TEST(MusicPack, QueueAndSoundOverridesAreLocalToTheirOwnOccurrences) {
+    Fixture f;
+    MakeNestedQueue(f);
     ASSERT_TRUE(f.Build());
     auto config = harkentest::MakeNullConfig();
     config.maxTriggerDepth = 2;
@@ -891,5 +895,70 @@ TEST(MusicPack, QueueAndSoundOverridesAreLocalToTheirOwnOccurrences) {
     EXPECT_FLOAT_EQ(.25f, cut.View().spatial.panning);
     EXPECT_EQ(VN_BUS_MASTER, cut.View().outputBusRef);
     EXPECT_EQ(VN_OK, packs.ReleaseLease(action.lease));
+}
+
+TEST(MusicPack, RetainedParentOwnsItsOverrideWhileNewQueueOwnsTheRemainingPath) {
+    Fixture f;
+    MakeNestedQueue(f);
+    ASSERT_TRUE(f.Build());
+    auto config = harkentest::MakeNullConfig();
+    config.maxTriggerDepth = 2;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    VnCanonicalPackSetActivationReportV1 report{};
+    VnPackHandle content = 0;
+    ASSERT_EQ(VN_OK, Activate(f, report, nullptr, &content));
+    auto& packs = session.Engine()->packComposition;
+    const auto old = packs.Lookup(f.actionId);
+    ASSERT_EQ(VN_OK, old.result);
+    PackPlaybackView previous;
+    ASSERT_TRUE(packs.PlaybackViewAtLease(old.lease, &previous));
+
+    f.revision = 2;
+    f.samples = f.Stereo(256, 0, .5f);
+    f.properties[0].payload.values[HK_PACK_PROPERTY_VOLUME - 1].bits = std::bit_cast<std::uint32_t>(-11.f);
+    f.properties[1].payload.values[HK_PACK_PROPERTY_VOLUME - 1].bits = std::bit_cast<std::uint32_t>(-4.f);
+    f.occurrences[0].payload.values[HK_PACK_PROPERTY_LOOP_COUNT - 1].bits = 4;
+    f.occurrences[1].payload.values[HK_PACK_PROPERTY_LOOP_COUNT - 1].bits = 6;
+    ASSERT_TRUE(f.Build());
+    ASSERT_EQ(VN_OK, Activate(f, report, nullptr, &content));
+    const auto now = packs.Lookup(f.actionId);
+    ASSERT_EQ(VN_OK, now.result);
+    PackPlaybackView current;
+    ASSERT_TRUE(packs.PlaybackViewAtLease(now.lease, &current));
+    m::ResolvedNode nested;
+    ASSERT_EQ(VN_OK, ResolveMusicNode(current, f.music.nodes[1].self, &nested));
+    const auto& root = f.music.nodes.front().self;
+    m::MusicPathStep path[] = {{PlayableKindV1::Container, f.rootId, 0, 0, {}, 1},
+                               {PlayableKindV1::Container, nested.handle.stableId, 0, 0, {}, 2}};
+    const PackPlaybackView* views[]{&previous, &current};
+    const m::MusicPathSources sources{views, [](const void* opaque, m::U64 token) noexcept {
+        return token == 1 || token == 2 ? static_cast<const PackPlaybackView* const*>(opaque)[token - 1] : nullptr;
+    }};
+    m::Count loops;
+    ASSERT_EQ(VN_OK, ResolveQueueLoop(current, nested, &path[0], loops, sources));
+    EXPECT_EQ(1u, loops.infinite);
+    ASSERT_EQ(VN_OK, ResolveQueueLoop(current, nested, &path[0], loops));
+    EXPECT_EQ(4u, loops.total);
+    ResolvedPlayablePropertyCutStorageV1 cut;
+    ASSERT_TRUE(cut.Reset({}));
+    using Status = ResolvedPlayablePropertyCutStatusV1;
+    EXPECT_EQ(5u, m::MusicPathRows(current, root, path, sources));
+    ASSERT_EQ(Status::Ok, cut.ResolveMusic(current, root, path));
+    EXPECT_FLOAT_EQ(-4.f - 3.f - 11.f, cut.View().volumeDb);
+    ASSERT_EQ(Status::Ok, cut.ResolveMusic(current, root, path, sources));
+    EXPECT_FLOAT_EQ(-2.f - 3.f - 11.f, cut.View().volumeDb);
+    EXPECT_EQ(6u, cut.View().loopCount);
+    ASSERT_EQ(5u, cut.View().pathCount);
+    EXPECT_EQ(1u, cut.View().path[1].source.ownerRevision);
+    EXPECT_EQ(2u, cut.View().path[2].source.ownerRevision);
+    EXPECT_EQ(2u, cut.View().path[4].source.ownerRevision);
+    path[0].ownerClosureToken = 3;
+    EXPECT_EQ(0u, m::MusicPathRows(current, root, path, sources));
+    EXPECT_EQ(Status::PathMismatch, cut.ResolveMusic(current, root, path, sources));
+    EXPECT_EQ(VN_BAD_PACK, ResolveQueueLoop(current, nested, &path[0], loops, sources));
+    EXPECT_FLOAT_EQ(-2.f - 3.f - 11.f, cut.View().volumeDb);
+    EXPECT_EQ(VN_OK, packs.ReleaseLease(old.lease));
+    EXPECT_EQ(VN_OK, packs.ReleaseLease(now.lease));
 }
 } // namespace

@@ -318,6 +318,39 @@ bool WorldUsable(const PackPlaybackView& world) noexcept {
     return world.CompositeGeneration() != 0 && world.OwnerCount() != 0;
 }
 
+const PackPlaybackView* StepWorld(const PackPlaybackView& leaf, const music::MusicPathStep* step,
+                                  const music::MusicPathSources& sources) noexcept {
+    if (!step || !step->ownerClosureToken || !sources.find) return &leaf;
+    const auto* world = sources.find(sources.context, step->ownerClosureToken);
+    return world && WorldUsable(*world) && world->ProjectId() == leaf.ProjectId() ? world : nullptr;
+}
+
+// Validate the reference in the original closure before changing revisions.
+// The occurrence and its target definition can belong to different closures.
+bool RebindProperty(const PackPlaybackView& from, const PackPlaybackView& to,
+                    PlayableRefV1& ref) noexcept {
+    if (&from == &to) return true;
+    if (!FindProperty(from, ref)) return false;
+    const auto kind = ContentKind(ref.kind);
+    const auto source = from.ResolveProgramSource(kind, ref.stableId);
+    const auto* definition = to.ResolveProperty(kind, ref.stableId);
+    if (!definition || !source.ownerStableId ||
+        source.ownerStableId != to.ResolveProgramSource(kind, ref.stableId).ownerStableId) return false;
+    const PlayableRefV1 replacement{ref.kind, 0, ref.stableId, definition->programSemanticFingerprint,
+        definition->contentRevision, definition->routeStableId, definition->compatibilityFingerprint};
+    if (ref.kind != PlayableKindV1::Sound) {
+        music::ResolvedNode before, after;
+        if (music::ResolveMusicNode(from, ref, &before) != VN_OK ||
+            music::ResolveMusicNode(to, replacement, &after) != VN_OK ||
+            before.handle->parent != after.handle->parent || before.role != after.role ||
+            (before.segmentContext == nullptr) != (after.segmentContext == nullptr) ||
+            (before.segmentContext && before.segmentContext->segmentId != after.segmentContext->segmentId))
+            return false;
+    }
+    ref = replacement;
+    return true;
+}
+
 void AssignCutWorld(ResolvedPlayablePropertyCutViewV1& view,
                     const PlayableWorldViewV1& world) noexcept {
     view.world = world.generation;
@@ -345,6 +378,14 @@ music::U64 music::MusicPathRows(const PackPlaybackView& world, const PlayableRef
     U64 rows = prefix + 1;
     for (const auto& step : steps) rows += step.occurrenceOrdinal == absent ? 1 : 2;
     return rows;
+}
+
+music::U64 music::MusicPathRows(const PackPlaybackView& world, const PlayableRefV1& root,
+                                RowsView<MusicPathStep> steps, const MusicPathSources& sources) noexcept {
+    const auto* first = StepWorld(world, steps.empty() ? nullptr : &steps.front(), sources);
+    auto original = root;
+    if (!first || !WorldUsable(world) || !RebindProperty(world, *first, original)) return 0;
+    return MusicPathRows(*first, original, steps);
 }
 
 void ResolvedPlayablePropertyCutStorageV1::Buffer::Clear() noexcept {
@@ -453,10 +494,17 @@ ResolvedPlayablePropertyCutStatusV1
 ResolvedPlayablePropertyCutStorageV1::ResolveMusic(
     const PackPlaybackView& world, const PlayableRefV1& root,
     std::span<const music::MusicPathStep> steps) noexcept {
+    return ResolveMusic(world, root, steps, {});
+}
+
+ResolvedPlayablePropertyCutStatusV1
+ResolvedPlayablePropertyCutStorageV1::ResolveMusic(
+    const PackPlaybackView& world, const PlayableRefV1& root,
+    std::span<const music::MusicPathStep> steps, const music::MusicPathSources& sources) noexcept {
     if (steps.size() > UINT32_MAX || (steps.empty() && root.kind != PlayableKindV1::Sound))
         return ResolvedPlayablePropertyCutStatusV1::PathMismatch;
     const auto status = ResolveInto(candidate_, world, root, nullptr,
-        static_cast<std::uint32_t>(steps.size()), nullptr, steps);
+        static_cast<std::uint32_t>(steps.size()), nullptr, steps, &sources);
     if (status != ResolvedPlayablePropertyCutStatusV1::Ok) return status;
     active_.Swap(candidate_);
     active_.Refresh();
@@ -470,7 +518,7 @@ ResolvedPlayablePropertyCutStorageV1::ResolveInto(
     const std::uint32_t* selectedChildOrdinals,
     std::uint32_t selectedChildCount,
     const VnObjectId* selectedTrackIds,
-    std::span<const music::MusicPathStep> musicSteps, const music::MusicPathSources*) noexcept {
+    std::span<const music::MusicPathStep> musicSteps, const music::MusicPathSources* sources) noexcept {
     output.Clear();
     if (!WorldUsable(world) || root.stableId == VnObjectId{} || root.reserved != 0 ||
         root.expectedProgramSemanticFingerprint == 0 ||
@@ -478,10 +526,19 @@ ResolvedPlayablePropertyCutStorageV1::ResolveInto(
         return ResolvedPlayablePropertyCutStatusV1::InvalidInput;
     }
 
+    const auto* active = &world;
+    auto original = root;
+    if constexpr (std::is_same_v<World, PackPlaybackView>) {
+        if (!musicSteps.empty()) {
+            active = StepWorld(world, &musicSteps.front(), *sources);
+            if (!active || !RebindProperty(world, *active, original))
+                return ResolvedPlayablePropertyCutStatusV1::PathMismatch;
+        }
+    }
     const auto sourceFor = [&](playableproperties::ContentPropertyKindV1 kind,
                                VnObjectId stableId) {
         if constexpr (std::is_same_v<World, PackPlaybackView>) {
-            return world.ResolveProgramSource(kind, stableId);
+            return active->ResolveProgramSource(kind, stableId);
         } else {
             return world.ProgramSource();
         }
@@ -499,7 +556,7 @@ ResolvedPlayablePropertyCutStorageV1::ResolveInto(
     };
 
     const PlayablePropertyProgramViewV1* definition =
-        FindProperty(world, root);
+        FindProperty(*active, original);
     if (definition == nullptr) {
         return ResolvedPlayablePropertyCutStatusV1::UnknownPlayable;
     }
@@ -524,7 +581,7 @@ ResolvedPlayablePropertyCutStorageV1::ResolveInto(
         for (std::uint32_t i = 0;
              i < definition->organizationLayerAncestorCount; ++i) {
             const auto* layer =
-                FindLayer(world, definition->organizationLayerAncestors[i]);
+                FindLayer(*active, definition->organizationLayerAncestors[i]);
             if (layer == nullptr ||
                 !addPayload(layer->payload,
                             {ResolvedPlayablePathRowKindV1::OrganizationLayer,
@@ -539,13 +596,13 @@ ResolvedPlayablePropertyCutStorageV1::ResolveInto(
     }
     if (!addPayload(definition->payload,
                     {ResolvedPlayablePathRowKindV1::Definition,
-                     ContentKind(root.kind),
-                     root.stableId, root.expectedProgramSemanticFingerprint,
+                     ContentKind(original.kind),
+                     original.stableId, original.expectedProgramSemanticFingerprint,
                      UINT32_MAX})) {
         return ResolvedPlayablePropertyCutStatusV1::Capacity;
     }
 
-    PlayableRefV1 cursor = root;
+    PlayableRefV1 cursor = original;
     std::uint32_t selectedIndex = 0;
     const PlayablePropertyPayloadViewV1* loopOverride = nullptr;
     while (cursor.kind == PlayableKindV1::Container ||
@@ -559,7 +616,7 @@ ResolvedPlayablePropertyCutStorageV1::ResolveInto(
                 if (step.ownerKind != cursor.kind || step.ownerId != cursor.stableId)
                     return Status::PathMismatch;
                 music::ResolvedNode node;
-                if (music::ResolveMusicNode(world, cursor, &node) != VN_OK)
+                if (music::ResolveMusicNode(*active, cursor, &node) != VN_OK)
                     return Status::UnknownPlayable;
                 const auto& program = *node.program;
                 const auto* child = music::FindChild(program, *node.handle, step.childOrdinal);
@@ -568,7 +625,7 @@ ResolvedPlayablePropertyCutStorageV1::ResolveInto(
                     if (step.occurrenceOrdinal != music::absent || step.clipId != VnObjectId{})
                         return Status::PathMismatch;
                 } else if (!UnmappedBlendChild(node, step, child->target)) {
-                    const auto* occurrence = MusicOccurrence(world, node, step, child->target);
+                    const auto* occurrence = MusicOccurrence(*active, node, step, child->target);
                     if (!occurrence) return Status::PathMismatch;
                     if (!addPayload(occurrence->payload, {ResolvedPlayablePathRowKindV1::Occurrence,
                         occurrence->parentKind, occurrence->parentStableId,
@@ -578,7 +635,11 @@ ResolvedPlayablePropertyCutStorageV1::ResolveInto(
                         Present(occurrence->payload, PropertyId::LoopCount)) loopOverride = &occurrence->payload;
                 }
                 cursor = child->target;
-                definition = FindProperty(world, cursor);
+                const auto* next = StepWorld(world,
+                    selectedIndex < musicSteps.size() ? &musicSteps[selectedIndex] : nullptr, *sources);
+                if (!next || !RebindProperty(*active, *next, cursor)) return Status::PathMismatch;
+                active = next;
+                definition = FindProperty(*active, cursor);
                 if (definition == nullptr) return Status::UnknownPlayable;
                 if (!addPayload(definition->payload, {ResolvedPlayablePathRowKindV1::Definition,
                     ContentKind(cursor.kind), cursor.stableId, cursor.expectedProgramSemanticFingerprint, UINT32_MAX}))
@@ -724,7 +785,7 @@ ResolvedPlayablePropertyCutStorageV1::ResolveInto(
     }
 
     AssignCutWorld(output.view, world);
-    output.view.root = root;
+    output.view.root = original;
     output.view.leaf = cursor;
     for (const auto* payload : output.payloads) {
         if (Present(*payload, PropertyId::Volume)) {
@@ -810,6 +871,12 @@ ResolvedPlayablePropertyCutStorageV1::ResolveInto<PackPlaybackView>(
 
 VnResult music::ResolveQueueLoop(const PackPlaybackView& world, const ResolvedNode& node,
                                  const MusicPathStep* parent, Count& out) noexcept {
+    return ResolveQueueLoop(world, node, parent, out, {});
+}
+
+VnResult music::ResolveQueueLoop(const PackPlaybackView& world, const ResolvedNode& node,
+                                 const MusicPathStep* parent, Count& out,
+                                 const MusicPathSources& sources) noexcept {
     if (!node || node.handle->self.kind != PlayableKindV1::Container ||
         node.handle->detail >= node.program->containers.size()) return VN_INVALID_ARG;
     const auto& container = node.program->containers[node.handle->detail];
@@ -820,18 +887,21 @@ VnResult music::ResolveQueueLoop(const PackPlaybackView& world, const ResolvedNo
     }
     if (parent->ownerKind != PlayableKindV1::Track && parent->ownerKind != PlayableKindV1::Container)
         return VN_BAD_PACK;
-    const auto* definition = world.ResolveProperty(ContentKind(parent->ownerKind), parent->ownerId);
+    const auto* origin = StepWorld(world, parent, sources);
+    auto target = node.handle->self;
+    if (!origin || !RebindProperty(world, *origin, target)) return VN_BAD_PACK;
+    const auto* definition = origin->ResolveProperty(ContentKind(parent->ownerKind), parent->ownerId);
     if (!definition) return VN_BAD_PACK;
     const PlayableRefV1 parentRef{parent->ownerKind, 0, parent->ownerId,
         definition->programSemanticFingerprint, definition->contentRevision, definition->routeStableId,
         definition->compatibilityFingerprint};
     ResolvedNode owner;
-    if (ResolveMusicNode(world, parentRef, &owner) != VN_OK) return VN_BAD_PACK;
-    if (UnmappedBlendChild(owner, *parent, node.handle->self)) {
+    if (ResolveMusicNode(*origin, parentRef, &owner) != VN_OK) return VN_BAD_PACK;
+    if (UnmappedBlendChild(owner, *parent, target)) {
         out = container.queueLoop;
         return VN_OK;
     }
-    const auto* row = MusicOccurrence(world, owner, *parent, node.handle->self);
+    const auto* row = MusicOccurrence(*origin, owner, *parent, target);
     if (!row) return VN_BAD_PACK;
     out = container.queueLoop;
     if (Present(row->payload, PropertyId::LoopCount)) {
