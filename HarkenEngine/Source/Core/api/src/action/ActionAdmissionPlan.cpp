@@ -2414,10 +2414,16 @@ static VnResult CaptureDeferredPlayInputs(ImmediateActionPlan& plan, std::uint32
     auto& engine = *plan.engine;
     const auto& steps = engine.actionStepPlanScratch;
     std::shared_ptr<harken::DeferredPlayInputs> inputs;
-    if (record.soundGroup &&
+    // A timed composite has the same deadline even if it selects just one
+    // voice. Keep the selected streams private until their first samples
+    // are ready. This does not make the selection independent of a Set.
+    const bool timedComposite = steps[leader].deferredFrame != 0 &&
+        record.step.target.kind != harken::ActionTargetKindV1::Sound && UsesAsyncPackMedia(plan, record.owner);
+    const bool mixedGroup = record.soundGroup &&
         std::any_of(record.soundGroup->begin(), record.soundGroup->end(), [](const auto& member) {
             return member.step.target.kind != harken::ActionTargetKindV1::Sound;
-        })) {
+        });
+    if (timedComposite || mixedGroup) {
         inputs = std::make_shared<harken::DeferredPlayInputs>();
         inputs->prebuffer = std::make_shared<harken::DeferredStreamBatch>(engine.streams);
     }

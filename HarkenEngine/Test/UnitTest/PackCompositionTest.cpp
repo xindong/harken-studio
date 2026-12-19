@@ -18722,6 +18722,9 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
         std::size_t audible{};
         std::int64_t firstFrame = -1;
         float firstValue{}, peak{};
+        const bool liveSwitch = shape == Shape::VariableTrack && order == Order::PlaySet;
+        std::size_t fadeSamples{};
+        std::int64_t lastFrame = -1;
         const auto start = std::chrono::steady_clock::now();
         for (int block = 0; block < holdBlocks + 60; ++block) {
             if (finish == Finish::Cancel && block == holdBlocks / 2) {
@@ -18743,6 +18746,13 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
                     firstFrame = block * 256 + i;
                 }
                 peak = std::max(peak, value);
+                if (liveSwitch) {
+                    lastFrame = block * 256 + i;
+                    if (value < firstValue || fadeSamples) {
+                        ++fadeSamples;
+                        EXPECT_NEAR(firstValue * (1.0f - static_cast<float>(fadeSamples) / 240.0f), value, 1e-5f);
+                    }
+                }
             }
             std::this_thread::sleep_until(start + std::chrono::milliseconds(5 * (block + 1)));
         }
@@ -18757,11 +18767,13 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
             state.structSize = sizeof(state);
             ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &state));
             const bool cancel = finish == Finish::Cancel;
-            EXPECT_EQ(cancel ? VN_ACTION_OUTCOME_CANCELLED : order == Order::DirectPlaySet
+            const bool wrote = order == Order::DirectPlaySet || order == Order::PlaySet;
+            EXPECT_EQ(cancel ? VN_ACTION_OUTCOME_CANCELLED : wrote
                 ? VN_ACTION_OUTCOME_SUCCEEDED_WITH_STEP_FAILURE : VN_ACTION_OUTCOME_FAILED, state.outcome);
             if (expired) EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, state.terminalReason);
             EXPECT_EQ(cancel ? VN_ACTION_STEP_CANCELLED : VN_ACTION_STEP_FAILED, result.state);
-            EXPECT_EQ(order == Order::DirectPlaySet ? VN_ACTION_STEP_SUCCEEDED : result.state, second.state);
+            if (order != Order::Play || paired)
+                EXPECT_EQ(wrote ? VN_ACTION_STEP_SUCCEEDED : result.state, second.state);
             EXPECT_EQ(0u, state.livePlayableCount);
             EXPECT_EQ(0u, audible);
         } else if (shape == Shape::QueueTrack) {
@@ -18779,7 +18791,17 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
                 EXPECT_EQ(1u, second.capturedPlayableCount);
                 EXPECT_EQ(0u, second.remainingPlayableCount);
             }
-            EXPECT_EQ(stopped ? 0u : samples.size() * (queue ? 2u : 1u), audible);
+            if (liveSwitch) {
+                // The live track observes the subsequent Set at its next
+                // evaluation. Its replacement starts in a gap. Require a
+                // continuous source followed by the whole 5 ms release.
+                EXPECT_EQ(239u, fadeSamples);
+                EXPECT_EQ(lastFrame - firstFrame + 1, static_cast<std::int64_t>(audible));
+                EXPECT_GT(audible, fadeSamples + 64u);
+                EXPECT_LT(audible, samples.size());
+            } else {
+                EXPECT_EQ(stopped ? 0u : samples.size() * (queue ? 2u : 1u), audible);
+            }
             if (!stopped) {
                 if (delayNs > 0)
                     EXPECT_EQ(config.scheduleLeadBlocks * 256 + delayNs * 48000 / 1'000'000'000, firstFrame);
@@ -18836,6 +18858,13 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
     for (auto shape : {Shape::RandomTwice, Shape::SoundFirst, Shape::SoundLast}) {
         SCOPED_TRACE(static_cast<int>(shape));
         run(shape, 32);
+    }
+    for (const auto shape : {Shape::Variable, Shape::VariableTrack}) {
+        SCOPED_TRACE(static_cast<int>(shape));
+        for (const auto order : {Order::Play, Order::PlaySet}) {
+            run(shape, 32, order, 100'000'000);
+            run(shape, 0, order, 100'000'000);
+        }
     }
     run(Shape::Variable, 32, Order::DirectPlaySet, 50'000'000);
     run(Shape::Variable, 0, Order::DirectPlaySet, 50'000'000);
