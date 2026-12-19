@@ -236,4 +236,141 @@ TEST(MusicBlendHost, RegionCurvesMultiplyAcrossAxesAndRepeatedRowsSumBeforeNorma
     }
 }
 
+constexpr float bird = .125f, rain = .125f, heavy = .25f, thunder = .0625f;
+constexpr unsigned fadeLength = 3 * rate;
+
+void Weather(Fixture& f, m::ExitAt exit) {
+    f.variable = harkentest::MakeVariableDefinition(f.variableId, VariableKindV1::Smooth, 0, 2, 0);
+    auto birds = Fixture::Stereo(40 * rate, bird, 0);
+    // Half level during the first second of each loop proves that playback
+    // wrapped during a fade that crosses the 40-second boundary.
+    std::fill_n(birds.begin(), rate, bird * .5f);
+    f.MakeTwoSounds(std::move(birds), Fixture::Stereo(60 * rate, 0, rain));
+    auto& p = f.music;
+    const auto storm = f.AddProperty(PlayableKindV1::Container, ObjectId(12500));
+    const auto heavyRain = f.AddSound(ObjectId(12501), Fixture::Stereo(4 * rate, heavy, 0));
+    const auto thunderRoll = f.AddSound(ObjectId(12502), Fixture::Stereo(5 * rate, 0, thunder));
+    for (auto& prop : f.properties) {
+        if (prop.contentPropertyKind != Property::Sound) continue;
+        prop.payload.presentMask |= UINT64_C(1) << (HK_PACK_PROPERTY_LOOP_COUNT - 1);
+        prop.payload.values[HK_PACK_PROPERTY_LOOP_COUNT - 1].bits = 0;
+    }
+    f.AddOccurrence(p.nodes[0].self, storm, 2);
+    f.AddOccurrence(storm, heavyRain, 0);
+    f.AddOccurrence(storm, thunderRoll, 1);
+    p.nodes[0].children.count = 3;
+    p.nodes.push_back({storm, f.rootId, 0, {3, 2}, 1});
+    p.children.push_back({2, storm});
+    p.children.push_back({0, heavyRain});
+    p.children.push_back({1, thunderRoll});
+    p.containers[0].rows.count = 3;
+    p.rows.push_back({2, 2, 2, 2});
+    p.rows.back().conditions = {2, 1};
+    p.matchCells.push_back({DiscreteCellKindV1::Exact, 2});
+    if (exit != m::ExitAt::ExitPoint) {
+        constexpr m::Fade fade{.enabled = 1, .durationNs = 3'000'000'000};
+        p.containers[0].rules = {0, 1};
+        p.rules.push_back({.stableRuleOrdinal = 1, .exitAt = exit, .fadeOut = fade, .fadeIn = fade});
+    }
+    auto& layers = p.containers.emplace_back();
+    layers.mode = m::Mode::Blend;
+    layers.rows = {3, 2};
+    layers.axes = {1, 1};
+    p.axes.push_back({0, 0, f.variableId});
+    for (m::U32 i = 0; i < 2; ++i) {
+        p.rows.push_back({i, i, i, i});
+        p.rows.back().conditions = {i, 1};
+        p.blendCells.emplace_back();
+    }
+}
+
+void WeatherFade(m::ExitAt exit, unsigned firstChange) {
+    Host host;
+    Weather(host.pack, exit);
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(firstChange * rate));
+    EXPECT_NEAR(bird, host.pcm.back(), tolerance);
+    EXPECT_NEAR(0.f, host.right.back(), tolerance);
+    const auto change = host.pcm.size();
+    ASSERT_NO_FATAL_FAILURE(Change(host, 1));
+    // Measure the ramp origin from the first positive sample. A 3 s fade
+    // starts below the generic audibility threshold for several frames.
+    const auto positive = std::find_if(host.right.begin() + change, host.right.end(),
+        [](float value) { return value > 0; });
+    ASSERT_NE(host.right.end(), positive);
+    const auto start = static_cast<std::size_t>(positive - host.right.begin()) - 1;
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(start + fadeLength + 8 * block));
+    for (const auto offset : {rate / 2, 3 * rate / 2, 5 * rate / 2, fadeLength}) {
+        const auto x = static_cast<float>(offset) / fadeLength;
+        const float level = firstChange == 39 && offset == 3 * rate / 2 ? bird * .5f : bird;
+        EXPECT_NEAR(level * (1 - x), host.pcm[start + offset], tolerance);
+        EXPECT_NEAR(rain * x, host.right[start + offset], tolerance);
+    }
+    EXPECT_NEAR(0.f, host.pcm.back(), tolerance);
+    EXPECT_NEAR(rain, host.right.back(), tolerance);
+
+    const auto next = host.pcm.size();
+    ASSERT_NO_FATAL_FAILURE(Change(host, 2));
+    const auto attack = std::find_if(host.pcm.begin() + next, host.pcm.end(),
+        [](float value) { return value > 0; });
+    ASSERT_NE(host.pcm.end(), attack);
+    const auto storm = static_cast<std::size_t>(attack - host.pcm.begin()) - 1;
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(storm + 6 * rate));
+    for (const auto offset : {0u, rate / 2, 3 * rate / 2, 5 * rate / 2, fadeLength}) {
+        const auto x = static_cast<float>(offset) / fadeLength;
+        EXPECT_NEAR(heavy * x, host.pcm[storm + offset], tolerance);
+        EXPECT_NEAR(rain * (1 - x) + thunder * x, host.right[storm + offset], tolerance);
+    }
+    // Both layers have independently crossed their respective 4 s / 5 s loop boundary.
+    EXPECT_NEAR(heavy, host.pcm.back(), tolerance);
+    EXPECT_NEAR(thunder, host.right.back(), tolerance);
+    host.Stop();
+}
+
+TEST(MusicBlendHost, Case9ImmediateCrossfadeContinuesAcrossTheBirdLoopAndStartsBothStormLayers) {
+    WeatherFade(m::ExitAt::Immediate, 39);
+}
+
+TEST(MusicBlendHost, Case9NextBeatWithoutClockStartsTheSameThreeSecondFadeImmediately) {
+    WeatherFade(m::ExitAt::NextBeat, 20);
+}
+
+TEST(MusicBlendHost, Case9DefaultWaitsForEachSoundCycleAndLeavesContinuousStormImmediately) {
+    Host host;
+    Weather(host.pack, m::ExitAt::ExitPoint);
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(20));
+    const auto start = host.Onset();
+    ASSERT_LT(start, host.pcm.size());
+    const auto wet = start + 40 * rate, storm = wet + 60 * rate;
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(wet - rate));
+    ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(wet + 8 * block));
+    EXPECT_EQ(wet, AudibleFrom(host.right, 0));
+    EXPECT_NEAR(bird, host.pcm[wet - 1], tolerance);
+    EXPECT_NEAR(0.f, host.pcm[wet], tolerance);
+    EXPECT_NEAR(rain, host.right[wet], tolerance);
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(storm - rate));
+    ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 2));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(storm + rate));
+    EXPECT_EQ(storm, host.Onset(wet));
+    EXPECT_NEAR(rain, host.right[storm - 1], tolerance);
+    EXPECT_NEAR(heavy, host.pcm[storm], tolerance);
+    EXPECT_NEAR(thunder, host.right[storm], tolerance);
+    const auto clear = host.pcm.size();
+    ASSERT_NO_FATAL_FAILURE(Change(host, 0));
+    const auto cut = std::find_if(host.right.begin() + clear, host.right.end(),
+        [](float sample) { return std::abs(sample) < tolerance; });
+    ASSERT_NE(host.right.end(), cut);
+    const auto at = static_cast<std::size_t>(cut - host.right.begin());
+    EXPECT_NEAR(thunder, host.right[at - 1], tolerance);
+    EXPECT_NEAR(heavy, host.pcm[at - 1], tolerance);
+    EXPECT_NEAR(bird * .5f, host.pcm[at], tolerance);
+    host.Stop();
+}
+
 } // namespace
