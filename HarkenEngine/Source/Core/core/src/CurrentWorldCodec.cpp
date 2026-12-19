@@ -1103,6 +1103,9 @@ bool EncodeCurrentWorldBodyImpl(
     PackBodyEncodeBudget* budget = nullptr) noexcept {
     try {
         out.clear();
+        if (!world.musicDefinitions.empty() ||
+            (world.sourceBodyVintage == kCurrentWorldBodyVintageV22) != (world.musicProgram != nullptr))
+            return false;
         {
             if (!CountPointer(world.signalRelationCount, world.signalRelations, UINT32_MAX) ||
                 !CountPointer(world.signalReceiverCount, world.signalReceivers, UINT32_MAX) ||

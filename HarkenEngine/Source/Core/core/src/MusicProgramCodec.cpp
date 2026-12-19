@@ -1,6 +1,7 @@
 #include "harken/core/MusicProgramCodec.h"
 #include <harken_pack/PackMusicBody.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstring>
@@ -155,7 +156,10 @@ U64 RequiredFeatures(const MusicProgramView& view) noexcept {
         if (c.response == Response::Live) result |= kLive;
         if (c.mode == Mode::Match && c.response == Response::Live) result |= kTransition;
     }
-    if (!view.isolatedStems.empty()) result |= kStem;
+    if (!view.isolatedStems.empty() ||
+        std::any_of(view.nodes.begin(), view.nodes.end(), [](const Node& n) {
+            return n.self.kind == PlayableKindV1::Segment && n.children.count;
+        })) result |= kStem;
     return result;
 }
 

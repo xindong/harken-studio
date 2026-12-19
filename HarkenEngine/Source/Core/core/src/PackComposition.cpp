@@ -2037,6 +2037,34 @@ WorldInstallStatus EncodeIdentityDefinition(const PackComposition::PublishedOwne
     const auto encoded = detail::EncodeCurrentWorldIdentityBodyWithBudget(
         slice, bytes, staging, requestedSlots);
     if (encoded != WorldInstallStatus::Ok) return encoded;
+    if (const auto* program = world.musicProgram) {
+        if (const auto* node = music::FindNode(*program, entry.stableId)) {
+            auto identity = music::DefinitionAt(*program,
+                static_cast<std::uint32_t>(node - program->nodes.data()));
+            if (compareMediaVariants) {
+                // Compare the local definition only. Each child definition is
+                // compared independently, and each closure checks exact refs.
+                auto normalized = *program;
+                auto definition = *node;
+                const auto direct = program->Children(*node);
+                std::vector<music::Child> edges;
+                if (!direct.empty() && !copyRows(edges, direct.data(), definition.children.count))
+                    return WorldInstallStatus::InvalidWorld;
+                for (auto& edge : edges) {
+                    normalizeRef(edge.target);
+                    edge.expectedMusicFingerprint = 0;
+                }
+                normalizeRef(definition.self);
+                definition.children.first = 0;
+                normalized.children = edges;
+                identity.fingerprint = music::ComputeMusicProgramFingerprint(normalized, definition);
+            }
+            if (!identity.fingerprint) return WorldInstallStatus::InvalidWorld;
+            for (auto field : {identity.fingerprint, identity.stemFingerprint})
+                for (unsigned shift = 0; shift < 64; shift += 8)
+                    detail::DecodeAppend(bytes, static_cast<std::uint8_t>(field >> shift), staging, requestedSlots);
+        }
+    }
     if (owner.voiceBindings != nullptr) {
         for (const PackVoiceBinding& binding : *owner.voiceBindings) {
             if (binding.objectId != entry.stableId) {
@@ -2488,12 +2516,14 @@ VnResult ValidateCompositeScope(
         ? nullptr : scratch.signalReceivers.data();
     scratch.view.signalReceiverCount = static_cast<std::uint32_t>(scratch.signalReceivers.size());
     auto& definitions = scratch.musicDefinitions;
-    std::sort(definitions.begin(), definitions.end(),
-              [](const auto& a, const auto& b) { return a.id < b.id; });
+    std::sort(definitions.begin(), definitions.end(), [](const auto& a, const auto& b) {
+        return std::pair(a.id, a.fingerprint) < std::pair(b.id, b.fingerprint);
+    });
     for (std::size_t i = 1; i < definitions.size(); ++i) {
         const auto& a = definitions[i - 1];
         const auto& b = definitions[i];
-        if (a.id == b.id && (a.fingerprint != b.fingerprint || a.stemFingerprint != b.stemFingerprint))
+        if (a.id == b.id && ((member && a.fingerprint != b.fingerprint) ||
+                             a.stemFingerprint != b.stemFingerprint))
             return VN_BAD_PACK;
     }
     definitions.erase(std::unique(definitions.begin(), definitions.end(),
@@ -3394,7 +3424,8 @@ VnResult PackComposition::BuildIndex(PublishedView& view,
         }
         // Native candidates and decoded partitions have the same obligation.
         // Validate new tables before closure lookups rely on their ordering.
-        if (HasSignalTables(owner.view.sourceBodyVintage) ||
+        if (owner.view.musicProgram || !owner.view.musicDefinitions.empty() ||
+            HasSignalTables(owner.view.sourceBodyVintage) ||
             owner.view.sourceBodyVintage == kCurrentWorldBodyVintageV19) {
             const auto status = detail::ValidateCurrentWorldPartitionLocalWithBudget(
                 owner.view, view.staging.Budget());

@@ -4641,7 +4641,8 @@ WorldInstallStatus detail::ValidateCurrentWorldAggregateV1(
 WorldInstallStatus detail::ValidateCurrentWorldWithBudget(
     const ContainerWorldInstallViewV1& world, const PackDecodeBudget& budget) noexcept {
     try {
-        if (!IsReadableCurrentWorldBodyVintage(world.sourceBodyVintage))
+        if (!IsReadableCurrentWorldBodyVintage(world.sourceBodyVintage) ||
+            world.musicProgram || !world.musicDefinitions.empty())
             return WorldInstallStatus::InvalidFormat;
         if (!ValidateCurrentWorldSectionGroupsCore(world, budget))
             return WorldInstallStatus::InvalidWorld;

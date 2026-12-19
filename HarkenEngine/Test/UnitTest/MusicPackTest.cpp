@@ -281,4 +281,97 @@ TEST(MusicPack, ReplaceKeepsScheduledRuleAndPlayingSamplesUntilReleased) {
     EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(first));
     EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(second));
 }
+
+TEST(MusicPack, MusicPayloadDoesNotLeakIntoLegacyBodiesOrReplay) {
+    Fixture f;
+    f.MakeSegment(f.Stereo(256, .5f, .5f));
+    ASSERT_TRUE(f.Build());
+    PackCanonicalImage image;
+    ASSERT_EQ(VN_OK, ParsePackCanonicalImage(f.content.data(), f.content.size(), &image));
+    const auto& bytes = image.partitionBody;
+    const auto strict = CurrentWorldDecodeMode::StrictPackPartition;
+    CurrentWorldBodyImage body;
+    ASSERT_TRUE(body.Decode(bytes.data(), bytes.size(), 22, strict));
+    const auto* world = body.ProductionView();
+    ASSERT_NE(nullptr, world);
+    ASSERT_NE(nullptr, world->musicProgram);
+    EXPECT_EQ(WorldInstallStatus::InvalidFormat, ValidateCurrentWorldV1(*world));
+    std::vector<std::uint8_t> roundtrip;
+    ASSERT_TRUE(EncodeCurrentWorldBodyV22(*world, roundtrip));
+    EXPECT_EQ(bytes, roundtrip);
+    ContainerWorldInstallViewV1 legacy;
+    legacy.musicProgram = world->musicProgram;
+    EXPECT_FALSE(EncodeCurrentWorldShippingBody(legacy, roundtrip));
+    EXPECT_FALSE(EncodeCurrentWorldShippingBodyRawAttempt(legacy, roundtrip));
+    legacy.sourceBodyVintage = 19;
+    EXPECT_FALSE(EncodeCurrentWorldBodyV19(legacy, roundtrip));
+    legacy.sourceBodyVintage = 21;
+    EXPECT_FALSE(EncodeCurrentWorldBodyV21(legacy, roundtrip));
+    CurrentWorldBodyImage rejected;
+    for (auto mode : {CurrentWorldDecodeMode::StrictArtifact, CurrentWorldDecodeMode::ReplayRawAttempt,
+                      CurrentWorldDecodeMode::ReplayCurrentAttempt})
+        EXPECT_FALSE(rejected.Decode(bytes.data(), bytes.size(), 22, mode));
+    EXPECT_FALSE(rejected.Decode(bytes.data(), bytes.size(), 21, strict));
+    EXPECT_FALSE(rejected.Decode(bytes.data(), bytes.size() - 1, 22, strict));
+    EXPECT_EQ(CurrentWorldBodyDecodeResult::Capacity, rejected.DecodeWithBudget(bytes.data(),
+        bytes.size(), 22, strict, detail::MakePackDecodeBudget(64)));
+    std::vector<std::uint8_t> section;
+    ASSERT_TRUE(AppendMusicBody(*world->musicProgram, section));
+    ASSERT_LE(section.size(), bytes.size());
+    const auto offset = bytes.size() - section.size();
+    ASSERT_TRUE(std::equal(section.begin(), section.end(), bytes.begin() + offset));
+    for (const auto position : {offsetof(HkPackBodyMusicHeader, byteCount),
+                               offsetof(HkPackBodyMusicHeader, features),
+                               offsetof(HkPackBodyMusicHeader, nodesCount),
+                               sizeof(HkPackBodyMusicHeader), section.size() - 1}) {
+        auto broken = bytes;
+        broken[offset + position] ^= 0x40;
+        EXPECT_FALSE(rejected.Decode(broken.data(), broken.size(), 22, strict)) << position;
+    }
+}
+
+PackComposition::CandidateOwner MusicCandidate(m::U32 id, Fixture& f, m::U32 dependency = 0) {
+    EXPECT_TRUE(f.RefreshReferences());
+    auto program = f.music.View();
+    ContainerWorldInstallViewV1 world{};
+    world.identity.projectId = f.project;
+    world.sourceBodyVintage = 22;
+    world.musicProgram = &program;
+    world.playableProperties = f.properties.data();
+    world.playablePropertyCount = static_cast<m::U32>(f.properties.size());
+    world.playableOccurrences = f.occurrences.empty() ? nullptr : f.occurrences.data();
+    world.playableOccurrenceCount = static_cast<m::U32>(f.occurrences.size());
+    world.identity.capabilityMask = detail::ComputeCurrentWorldLocalCapabilityMaskV1(world);
+    world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV8(world);
+    PackComposition::CandidateOwner owner{};
+    owner.packStableId = owner.contentHash = owner.slotIndex = id;
+    owner.handle = (UINT64_C(1) << 32) | id;
+    owner.contentRevision = owner.resourceRevision = owner.partitionRevision = 1;
+    owner.hasPartition = true;
+    owner.partitionBodyVintage = 22;
+    EXPECT_TRUE(EncodeCurrentWorldBodyV22(world, owner.partitionBody));
+    owner.definitionBytes = owner.partitionBody.size();
+    if (dependency) {
+        PackDependencyEdge edge;
+        edge.prerequisitePackStableId = dependency;
+        edge.required01 = 1;
+        edge.expectedPrerequisiteContentRevision = 1;
+        owner.dependencyEdges.push_back(edge);
+    }
+    return owner;
+}
+
+TEST(MusicPack, IndependentOwnersCanUseDistinctMediaButNotAmbiguousOrDifferentPrograms) {
+    Fixture a, b;
+    a.MakeSegment(a.Stereo(256, .5f, 0));
+    b.MakeSegment(b.Stereo(256, 0, .25f));
+    PackComposition packs;
+    ASSERT_EQ(VN_OK, packs.Commit({MusicCandidate(1, a), MusicCandidate(2, b)}, nullptr, 0, 8, 0));
+    const auto live = packs.CompositeGeneration();
+    EXPECT_EQ(VN_BAD_PACK, packs.Commit({MusicCandidate(1, a), MusicCandidate(2, b, 1)}, nullptr, 0, 8, 0));
+    EXPECT_EQ(live, packs.CompositeGeneration());
+    b.music.segments[0].clock.microsPerQuarter = 400000;
+    EXPECT_EQ(VN_BAD_PACK, packs.Commit({MusicCandidate(1, a), MusicCandidate(2, b)}, nullptr, 0, 8, 0));
+    EXPECT_EQ(live, packs.CompositeGeneration());
+}
 } // namespace
