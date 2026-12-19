@@ -371,8 +371,9 @@ TEST(MusicStreamHost, ExternalLiveStemHeaderCannotBlockAnotherListener) {
     CheckIndependentStems(StemRead::FailedHeader);
 }
 
-TEST(MusicStreamHost, WaitingForOneListenerNeverReplacesTheMotiveOrWithdrawalOfAnother) {
+void CheckPending(bool together) {
     for (const bool withdraw : {false, true}) {
+        if (together && withdraw) continue;
         SCOPED_TRACE(withdraw);
         Host host;
         auto& f = host.pack;
@@ -409,7 +410,8 @@ TEST(MusicStreamHost, WaitingForOneListenerNeverReplacesTheMotiveOrWithdrawalOfA
         other.stepCount = other.expandedStepOccurrenceCount = other.expandedFiringCount = 1;
         other.directFeatureMask = other.transitiveFeatureMask = 1;
         other.programSemanticFingerprint = ComputeActionProgramFingerprintV1(other);
-        ASSERT_TRUE(f.Build(true, withdraw ? nullptr : &other));
+        if (together && !withdraw) f.steps = {f.Play(song), step};
+        ASSERT_TRUE(f.Build(true, (together || withdraw) ? nullptr : &other));
         PackBytes init{f.init}, content{f.content};
         ASSERT_NO_FATAL_FAILURE(content.Locate(f.additionalMedia.back().planar));
         auto config = HostConfig();
@@ -425,7 +427,7 @@ TEST(MusicStreamHost, WaitingForOneListenerNeverReplacesTheMotiveOrWithdrawalOfA
         ASSERT_NO_FATAL_FAILURE(host.Render(9, true));
         VnActionFiringHandle writer{};
         if (withdraw) ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 2));
-        else {
+        else if (!together) {
             VnPostActionDesc post{};
             post.structSize = sizeof(post);
             post.actionId = other.actionStableId;
@@ -459,6 +461,14 @@ TEST(MusicStreamHost, WaitingForOneListenerNeverReplacesTheMotiveOrWithdrawalOfA
         if (writer) EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(writer));
         host.Stop();
     }
+}
+
+TEST(MusicStreamHost, WaitingForOneListenerNeverReplacesTheMotiveOrWithdrawalOfAnother) {
+    CheckPending(false);
+}
+
+TEST(MusicStreamHost, ADelayedWriteInTheSameActionPreservesTheMotive) {
+    CheckPending(true);
 }
 
 VnResult Control(Host& host, VnMusicActionCommand command, VnMusicActionStatusV1& status,

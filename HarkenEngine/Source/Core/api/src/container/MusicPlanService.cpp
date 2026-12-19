@@ -133,6 +133,12 @@ struct MusicInputs {
             return service.CaptureReadCut(a.emitter, frame, a.claimedResetOrder.Sequence(), ordinal, &variables.ref);
         if (a.deferredParentFiring)
             return service.CaptureActionReadCut(engine, a.emitter, frame, a.deferredChildIdentity, ordinal, &variables.ref);
+        // Deferred materialization runs after the original Post's ticket
+        // has expired. Read at the accepted order checked by admission.
+        if (a.materializingDeferred && !a.originalSingleIssue.Valid() && !a.deferredChildIdentity.HasPreparation() &&
+            a.preparedDeferredSequence && a.preparedDeferredSequence == a.materializationSequence &&
+            a.preparedDeferredRoot == a.propertyRoot.stableId)
+            return service.CaptureReadCut(a.emitter, frame, a.preparedDeferredSequence, ordinal, &variables.ref);
         return service.CaptureActionReadCut(a.emitter, frame, a.originalSingleIssue, ordinal, &variables.ref);
     }
     VnResult Read(VnVariableId variable, float& value) const noexcept {
@@ -169,7 +175,9 @@ struct MusicInputs {
         }
         if (!Capture()) return VN_BACKPRESSURE;
         switch (engine.variables.ReadCutReader(variables.ref).Read(variable, &value)) {
-        case harken::VariableReadCutValueStatus::Value: return VN_OK;
+        case harken::VariableReadCutValueStatus::Value:
+            if (action) action->ApplyDeferredVariables(&variable, 1, &value);
+            return VN_OK;
         case harken::VariableReadCutValueStatus::Missing: return VN_UNKNOWN_ID;
         default: return VN_BACKPRESSURE;
         }
