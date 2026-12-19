@@ -22,6 +22,9 @@ void Refresh(Tree& tree, U64 frame) noexcept {
         tree.controlState = VN_MUSIC_ACTION_FAILED;
         tree.controlResult = VN_DEVICE_ERROR;
     } else if (tree.controlAt != mu::forever && frame > tree.controlAt) {
+        const bool changing = tree.controlState == VN_MUSIC_ACTION_PAUSING ||
+                              tree.controlState == VN_MUSIC_ACTION_RESUMING;
+        if (changing && tree.transport.LastChangeFrame() != tree.controlAt) return;
         if (tree.transport.Frozen() && tree.plan.paused)
             tree.controlState = VN_MUSIC_ACTION_PAUSED;
         else if (!tree.transport.Frozen() && !tree.plan.paused)
@@ -31,11 +34,14 @@ void Refresh(Tree& tree, U64 frame) noexcept {
 
 VnResult ChangePause(harken::Engine& engine, const std::vector<Tree*>& trees, bool pause) {
     std::vector<mu::TreePlan> plans(trees.size());
+    std::vector<mu::MusicTransport*> clocks;
+    clocks.reserve(trees.size());
     U64 at = QueueEarliestContinuationFrame(engine);
     for (auto* tree : trees) {
         if (tree->controlState != (pause ? VN_MUSIC_ACTION_PLAYING : VN_MUSIC_ACTION_PAUSED) ||
             tree->plan.paused == pause || tree->transport.Frozen() == pause) return VN_IN_USE;
         at = std::max(at, tree->base);
+        clocks.push_back(&tree->transport);
     }
     if (at > INT64_MAX) return VN_BACKPRESSURE;
     for (std::size_t i = 0; i < trees.size(); ++i) {
@@ -46,17 +52,11 @@ VnResult ChangePause(harken::Engine& engine, const std::vector<Tree*>& trees, bo
                                   : mu::Resume(tree.plan, tree.pauseAt, plans[i]);
         if (result != VN_OK) return result;
     }
-    if (MixFrame(engine) >= at) return VN_BACKPRESSURE;
+    const auto scheduled = engine.voices.MusicAudio().ScheduleTransport(clocks, pause, at);
+    if (scheduled != VN_OK) return scheduled;
     for (std::size_t i = 0; i < trees.size(); ++i) {
         auto& tree = *trees[i];
         if (pause) tree.pauseAt = tree.transport.ToLogicalFrame(at);
-        const auto result = pause ? tree.transport.FreezeAt(at) : tree.transport.ResumeAt(at);
-        if (result != VN_OK) {
-            // The control scope is exclusive and an in-flight request was
-            // rejected above. Reaching this branch means a broken invariant.
-            engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-            return VN_DEVICE_ERROR;
-        }
         if (!pause) {
             // Seal deadlines passed during this pause before a new offset
             // can change their mapping. Later orders remain in mix time.

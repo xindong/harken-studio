@@ -158,7 +158,9 @@ VnResult AddBinding(Op& op, Leaf& leaf, const mu::PlannedLeaf& planned, mu::Musi
         const bool source = change && gain.kind == mu::GainKind::FadeOut;
         const bool region = gain.kind == mu::GainKind::Region;
         if (role == mu::MusicVoiceRole::Source && (!source || change->attempt != op.attempt)) continue;
-        if (role == mu::MusicVoiceRole::Target && (source || region || gain.kind == mu::GainKind::Restore)) continue;
+        // Existing renders rewind on their cancelled source binding. A
+        // newly installed pass instead starts on the planner's reverse curve.
+        if (role == mu::MusicVoiceRole::Target && (source || region)) continue;
         if (role == mu::MusicVoiceRole::Gain && !region) continue;
         const auto result = AppendMusicGain(op, index, gain, curveId++, source);
         if (result != VN_OK) return result;
