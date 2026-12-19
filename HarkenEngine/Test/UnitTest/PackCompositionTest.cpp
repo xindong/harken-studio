@@ -1638,6 +1638,44 @@ TEST(PackCompositionContract, InspectInitReturnsProviderBorrowOnEveryExit) {
     EXPECT_EQ(48u, provider.released);
 }
 
+TEST(PackCompositionContract, InspectInitReleasesBorrowAcrossEngineReplacement) {
+    struct Provider {
+        VnConfig config = MakeNullConfig();
+        std::vector<std::uint8_t> bytes = BuildInit();
+        unsigned releases = 0;
+    } provider;
+    EngineSession session(provider.config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    VnPackLoadDesc load{};
+    load.structSize = sizeof(load);
+    load.flags = VN_PACK_LOAD_FLAG_PROVIDER;
+    load.providerUserData = &provider;
+    load.provide = [](void* data, std::uint64_t, const char*, std::uint32_t, std::uint64_t,
+                      VnPackByteSpan* span) -> VnResult {
+        auto& source = *static_cast<Provider*>(data);
+        EXPECT_EQ(VN_OK, Vn_Term());
+        span->structSize = sizeof(*span);
+        span->bytes = source.bytes.data();
+        span->byteCount = source.bytes.size();
+        return VN_OK;
+    };
+    load.release = [](void* data, std::uint64_t, VnPackByteSpan) {
+        auto& source = *static_cast<Provider*>(data);
+        ++source.releases;
+        EXPECT_EQ(VN_OK, Vn_Init(&source.config));
+    };
+    for (unsigned pass = 1; pass <= 2; ++pass) {
+        if (pass == 2) provider.bytes.resize(1);
+        VnInitPackInspectReport report{};
+        report.structSize = sizeof(report);
+        const auto result = Vn_InspectInitPack(&load, &report);
+        EXPECT_EQ(pass == 1 ? VN_OK : VN_BAD_PACK, result);
+        EXPECT_EQ(result, report.result);
+        EXPECT_EQ(pass, provider.releases);
+        EXPECT_EQ(VN_OK, Vn_Update());
+    }
+}
+
 TEST(PackCompositionContract, InspectInitResolvesAndEnforcesContainmentRootWithoutEngine) {
     (void)Vn_Term();
     ASSERT_EQ(nullptr, harken::detail::ActiveEngine());
@@ -10838,7 +10876,7 @@ void ActivateHostActionPacks(const std::string (&paths)[2]) {
     ASSERT_EQ(VN_OK, Vn_Update());
 }
 
-void CheckHostActionWithoutUpdates(ContainerBatchShape shape, bool stop) {
+void CheckHostActionWithoutUpdates(ContainerBatchShape shape, bool stop, bool inspect = false) {
     constexpr auto actionId = harkentest::ObjectId(3003);
     constexpr std::uint32_t frames = 256;
     constexpr std::uint32_t horizon = 16384;
@@ -10885,11 +10923,39 @@ void CheckHostActionWithoutUpdates(ContainerBatchShape shape, bool stop) {
     ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
     // A paced host keeps rendering past the entire scheduling window.
     // Do not access the worker's mutable engine state from the test.
-    const auto start = std::chrono::steady_clock::now();
-    for (std::uint32_t block = 0; block < blocks; ++block) {
-        if (stop && block == 28) ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
-        ASSERT_EQ(VN_OK, Vn_RenderHostOutput(pcm.data() + block * frames * 2, frames, 2));
-        std::this_thread::sleep_until(start + std::chrono::milliseconds(5 * (block + 1)));
+    const auto render = [&] {
+        const auto start = std::chrono::steady_clock::now();
+        for (std::uint32_t block = 0; block < blocks; ++block) {
+            if (stop && block == 28) ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(pcm.data() + block * frames * 2, frames, 2));
+            std::this_thread::sleep_until(start + std::chrono::milliseconds(5 * (block + 1)));
+        }
+    };
+    if (inspect) {
+        struct Provider {
+            const decltype(render)& pull;
+            std::vector<std::uint8_t> bytes;
+        } provider{render, BuildInit()};
+        VnPackLoadDesc load{};
+        load.structSize = sizeof(load);
+        load.flags = VN_PACK_LOAD_FLAG_PROVIDER;
+        load.providerUserData = &provider;
+        load.provide = [](void* context, uint64_t, const char*, uint32_t, uint64_t,
+                          VnPackByteSpan* span) -> VnResult {
+            auto& reader = *static_cast<Provider*>(context);
+            std::thread host(reader.pull);
+            host.join();
+            span->structSize = sizeof(*span);
+            span->bytes = reader.bytes.data();
+            span->byteCount = reader.bytes.size();
+            return VN_OK;
+        };
+        VnInitPackInspectReport report{};
+        report.structSize = sizeof(report);
+        ASSERT_EQ(VN_OK, Vn_InspectInitPack(&load, &report));
+        ASSERT_EQ(VN_OK, report.result);
+    } else {
+        render();
     }
     EXPECT_EQ(0u, callbacks.delivered.load());
     const bool timed = shape == ContainerBatchShape::TimedSibling;
@@ -10922,6 +10988,10 @@ TEST(PackCompositionContract, HostRunsNestedLayersAndDefersCallbacksUntilUpdate)
 TEST(PackCompositionContract, HostStartsDelayedSiblingWithoutUpdatesAndHonorsStop) {
     CheckHostActionWithoutUpdates(ContainerBatchShape::TimedSibling, false);
     CheckHostActionWithoutUpdates(ContainerBatchShape::TimedSibling, true);
+}
+
+TEST(PackCompositionContract, InspectInitProviderCannotDelayHostAction) {
+    CheckHostActionWithoutUpdates(ContainerBatchShape::TimedSibling, false, true);
 }
 
 TEST(PackCompositionContract, PostedTrackKeepsRepeatedAudioOnItsSampleBoundary) {

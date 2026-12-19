@@ -494,7 +494,7 @@ static std::uint64_t g_engineLifetime = 0;
 thread_local ApiCallScope* g_apiCall = nullptr;
 
 ApiCallScope::ApiCallScope() noexcept : previous_(g_apiCall) {
-    faultedAtEntry = g_engine != nullptr && g_engine->runtimeRecreateRequired ? g_engine : nullptr;
+    faultedAtEntry = g_engine != nullptr && g_engine->runtimeRecreateRequired;
     faultedInstanceAtEntry = g_engineLifetime;
     g_apiCall = this;
 }
@@ -506,7 +506,7 @@ VnResult NormalizeApiResult(VnResult result) noexcept {
     // The operation or a callback may have ended or replaced the engine.
     if (result == VN_RUNTIME_RECREATE_REQUIRED ||
         (g_engine != nullptr && g_engine->runtimeRecreateRequired &&
-         (g_engine != g_apiCall->faultedAtEntry ||
+         (!g_apiCall->faultedAtEntry ||
           g_engineLifetime != g_apiCall->faultedInstanceAtEntry)))
         return VN_RUNTIME_RECREATE_REQUIRED;
     return g_apiCall->Failure().site == LogicAllocSite::None ? result : VN_OUT_OF_MEMORY;
