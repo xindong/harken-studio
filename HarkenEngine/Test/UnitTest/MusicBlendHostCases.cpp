@@ -1,4 +1,5 @@
 #include "Common/MusicHost.h"
+#include "Common/MusicGainProbe.h"
 
 namespace {
 using namespace harkentest::musichost;
@@ -305,6 +306,73 @@ TEST(MusicBlendHost, RegionCurvesMultiplyAcrossAxesAndRepeatedRowsSumBeforeNorma
         verify(1, .25f);
         host.Stop();
     }
+}
+
+TEST(MusicBlendHost, SeventeenPointAreaCurvesReachTheThirteenthSegmentAndKeepPhase) {
+    using namespace harkentest::musicgain;
+    Host host;
+    auto& f = host.pack;
+    Blend(f);
+    f.variable.defaultValue = .25f;
+    AddCurves(f.music);
+    f.music.blendCells = {{interval, 0, 1, 1, 1, 0}, {interval, 0, 1, 1, 1, m::absent, 1}};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(20));
+    const auto start = host.Onset();
+    ASSERT_LT(start, host.pcm.size());
+    ASSERT_EQ(start, AudibleFrom(host.right, 0));
+    const auto verify = [&](float left) {
+        ExpectPhase(host.pcm, host.pcm.size() - block * 4, start, left);
+        ExpectPhase(host.right, host.right.size() - block * 4, start, 1 - left);
+    };
+    verify(.0625f);
+    ASSERT_NO_FATAL_FAILURE(Change(host, quarterX));
+    verify(quarterY);
+    ASSERT_NO_FATAL_FAILURE(Change(host, middleX));
+    verify(middleY);
+    host.Stop();
+}
+
+TEST(MusicBlendHost, SeventeenPointFadesRenderTheSameInterKnotShapeAsRegionControl) {
+    using namespace harkentest::musicgain;
+    Host host;
+    auto& f = host.pack;
+    f.MakeTwoSounds(f.Stereo(2 * rate, .25f, 0), f.Stereo(2 * rate, 0, .25f));
+    AddCurves(f.music);
+    f.music.containers[0].rules = {0, 2};
+    f.music.rules.push_back({.stableRuleOrdinal = 1, .exitAt = m::ExitAt::Immediate});
+    // 1.024 s at 48 kHz is exactly divisible by 512, including the probe phases.
+    constexpr m::U64 duration = 1'024'000'000;
+    constexpr auto frames = duration * rate / 1'000'000'000;
+    f.music.rules.push_back({.stableRuleOrdinal = 2, .from = {m::EndpointKind::Child, 0},
+        .to = {m::EndpointKind::Child, 1}, .exitAt = m::ExitAt::Immediate,
+        .fadeOut = {1, 1, 0, duration}, .fadeIn = {1, 0, 0, duration}});
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(20));
+    ASSERT_NEAR(.25f, host.pcm.back(), tolerance);
+    const auto change = host.right.size();
+    ASSERT_NO_FATAL_FAILURE(Change(host, 1));
+    const auto positive = std::find_if(host.right.begin() + change, host.right.end(),
+        [](float s) { return s > 0; });
+    ASSERT_NE(host.right.end(), positive);
+    const auto start = static_cast<std::size_t>(positive - host.right.begin()) - 1;
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(start + frames + block));
+    const auto verify = [&](float phase, float level) {
+        const auto frame = start + static_cast<std::size_t>(phase * frames);
+        EXPECT_NEAR(.25f * (1 - level), host.pcm[frame], tolerance) << frame;
+        EXPECT_NEAR(.25f * level, host.right[frame], tolerance) << frame;
+    };
+    for (unsigned i = 0; i <= 16; ++i) {
+        const float x = static_cast<float>(i) / 16;
+        verify(x, x * x);
+    }
+    verify(quarterX, quarterY);
+    verify(middleX, middleY);
+    host.Stop();
 }
 
 constexpr float bird = .125f, rain = .125f, heavy = .25f, thunder = .0625f;

@@ -1,4 +1,6 @@
+#include "Common/MusicGainProbe.h"
 #include "harken/core/MusicProgram.h"
+#include "harken/core/detail/MusicGain.h"
 
 #include <gtest/gtest.h>
 
@@ -58,6 +60,45 @@ TEST(MusicProgram, EditingNinthCurvePointKeepsSelectionIdentity) {
     EXPECT_EQ(selection, ComputeSelectionFingerprint(view, node));
     curve.handles = {UINT32_MAX, 9};
     EXPECT_EQ(0u, ComputeMusicProgramFingerprint(view, node));
+}
+
+TEST(MusicProgram, LongCurvesUseTheirOwnHandleSliceAndGridLocalIndices) {
+    using namespace harkentest::musicgain;
+    MusicProgramStorage storage;
+    AddCurves(storage);
+    const auto view = storage.View();
+    float level;
+    ASSERT_TRUE(EvaluateMusicCurve(view, 0, -10, level));
+    EXPECT_FLOAT_EQ(0, level);
+    ASSERT_TRUE(EvaluateMusicCurve(view, 1, 10, level));
+    EXPECT_FLOAT_EQ(0, level);
+    for (U32 i = 0; i <= 16; ++i) {
+        const auto x = static_cast<float>(i) / 16;
+        ASSERT_TRUE(EvaluateMusicCurve(view, 0, x, level));
+        EXPECT_FLOAT_EQ(x * x, level);
+        ASSERT_TRUE(EvaluateMusicCurve(view, 1, x, level));
+        EXPECT_FLOAT_EQ(1 - x * x, level);
+    }
+    ASSERT_TRUE(EvaluateMusicCurve(view, 0, middleX, level));
+    EXPECT_FLOAT_EQ(middleY, level);
+    ASSERT_TRUE(EvaluateMusicCurve(view, 1, quarterX, level));
+    EXPECT_FLOAT_EQ(1 - quarterY, level);
+    EXPECT_FALSE(EvaluateMusicCurve(view, 7, quarterX, level));
+
+    ContinuousGridCellV1 cell{ContinuousCellKindV1::Interval, 0, 1, 1, 1, 0, 0, 1};
+    ContinuousGridRowViewV1 row{3, 4, 5, 1, &cell};
+    ContainerProgramViewV3 grid{};
+    grid.continuousAxisCount = grid.continuousRowCount = 1;
+    grid.continuousRows = &row;
+    ContinuousGridWeight weight;
+    U32 count = 0;
+    ASSERT_EQ(GridEvaluationStatus::Ok, EvaluateMusicGrid(view, grid, &quarterX, 1, &weight, 1, &count));
+    EXPECT_EQ(1u, count);
+    EXPECT_FLOAT_EQ(quarterY * (1 - quarterY), weight.weight);
+    EXPECT_EQ(GridEvaluationStatus::Invalid, EvaluateContinuousGrid(grid, &quarterX, 1, &weight, 1, &count));
+    storage.curves[1].handles.first = absent;
+    EXPECT_FALSE(EvaluateMusicCurve(view, 1, quarterX, level));
+    EXPECT_EQ(GridEvaluationStatus::Invalid, EvaluateMusicGrid(view, grid, &quarterX, 1, &weight, 1, &count));
 }
 
 } // namespace
