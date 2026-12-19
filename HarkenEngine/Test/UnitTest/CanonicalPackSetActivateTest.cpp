@@ -5629,7 +5629,7 @@ TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) 
             }
             // Let the cold stream fill at real-time pace before the whole
             // near Stop comparison window. Later blocks may run in bursts.
-            if ((kind == Start::NearAfterFarCold && block < 8) || block % 3 == 0)
+            if (((kind == Start::NearAfterFarCold || kind == Start::TimedCold) && block < 8) || block % 3 == 0)
                 std::this_thread::sleep_for(std::chrono::milliseconds(6));
         }
         EXPECT_FLOAT_EQ(0.25f, residentStop.front());
@@ -5763,10 +5763,12 @@ TEST(CanonicalPackSetActivate, HostSeparateStopKeepsItsAcceptedTargetDuringColdO
     enum class Case { Resident, Timed, Held, CancelStop, Replay, Deadline, Immediate, Before, Equal, Outside, TwoStops,
                       Payload, NearPairResident, NearPairCold, OpenBefore, OpenEqual, PayloadBefore, CancelBefore,
                       CancelReadyResident, CancelReadyCold, OpenResident, EqualResident,
-                      LateResident, LateHeader, LatePayload, LateUncancelled, LateEqualWithdrawn, LateReadError };
+                      LateResident, LateHeader, LatePayload, LateUncancelled, LateEqualWithdrawn, LateReadError,
+                      AfterResident, AfterHeader, AfterPayload };
     constexpr unsigned frames = 16384;
     constexpr unsigned start = 4 * 256 + 2400;
     std::array<float, 1024> reference{};
+    VnActionStepResult afterReference{sizeof(afterReference)};
     for (const auto test : { Case::Resident, Case::Timed, Case::Held, Case::CancelStop, Case::Replay,
                             Case::Deadline, Case::Immediate, Case::Before, Case::Equal, Case::Outside, Case::TwoStops,
                             Case::Payload, Case::NearPairResident, Case::NearPairCold,
@@ -5774,7 +5776,8 @@ TEST(CanonicalPackSetActivate, HostSeparateStopKeepsItsAcceptedTargetDuringColdO
                             Case::EqualResident, Case::OpenBefore,
                             Case::OpenEqual, Case::PayloadBefore, Case::CancelBefore,
                             Case::LateResident, Case::LateHeader, Case::LatePayload, Case::LateUncancelled,
-                            Case::LateEqualWithdrawn, Case::LateReadError }) {
+                            Case::LateEqualWithdrawn, Case::LateReadError,
+                            Case::AfterResident, Case::AfterHeader, Case::AfterPayload }) {
         SCOPED_TRACE(static_cast<int>(test));
         const bool pair = test == Case::NearPairResident || test == Case::NearPairCold;
         const bool cancelReady = test == Case::CancelReadyResident || test == Case::CancelReadyCold;
@@ -5783,12 +5786,13 @@ TEST(CanonicalPackSetActivate, HostSeparateStopKeepsItsAcceptedTargetDuringColdO
             test == Case::LateReadError;
         const bool missed = test == Case::Deadline || test == Case::LateEqualWithdrawn;
         const bool failed = missed || test == Case::LateReadError;
+        const bool after = test == Case::AfterResident || test == Case::AfterHeader || test == Case::AfterPayload;
         const bool streamed = test != Case::Resident && test != Case::NearPairResident &&
             test != Case::CancelReadyResident && test != Case::OpenResident && test != Case::EqualResident &&
-            test != Case::LateResident;
+            test != Case::LateResident && test != Case::AfterResident;
         const bool fixed = test == Case::Resident || test == Case::Timed || test == Case::Deadline || pair;
         const unsigned stop = 4 * 256 + (pair ? 4800 : 12000);
-        const bool before = late || test == Case::Before || test == Case::OpenBefore ||
+        const bool before = late || after || test == Case::Before || test == Case::OpenBefore ||
             test == Case::PayloadBefore || test == Case::CancelBefore || cancelReady || test == Case::OpenResident;
         const bool equal = test == Case::Equal || test == Case::OpenEqual || test == Case::EqualResident ||
             test == Case::LateEqualWithdrawn;
@@ -5821,7 +5825,8 @@ TEST(CanonicalPackSetActivate, HostSeparateStopKeepsItsAcceptedTargetDuringColdO
         VnCanonicalPackSetActivationReportV1 report{};
         ASSERT_EQ(VN_OK, Activate(set.members, report));
         media.holdPayload = streamed;
-        media.payloadStart = test == Case::Payload || test == Case::PayloadBefore || test == Case::LatePayload ?
+        media.payloadStart = test == Case::Payload || test == Case::PayloadBefore || test == Case::LatePayload ||
+            test == Case::AfterPayload ?
             harken::LoadLE64(media.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset)) : 0;
         VnPostActionDesc post{sizeof(post)};
         post.actionId = ref.secondAction;
@@ -5862,6 +5867,14 @@ TEST(CanonicalPackSetActivate, HostSeparateStopKeepsItsAcceptedTargetDuringColdO
                 if (lateCancel || test == Case::LateEqualWithdrawn) EXPECT_EQ(VN_OK, Vn_StopActionFiring(observer, 0));
                 if (test == Case::LateReadError) media.failNextRead = true;
                 media.holdPayload = false;
+                if (test == Case::LateReadError) {
+                    // Exercise an error delivered before Stop. Don't advance
+                    // the mix clock past Stop while the read is still blocked.
+                    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+                    while (media.failNextRead.load() && std::chrono::steady_clock::now() < until)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    ASSERT_FALSE(media.failNextRead.load());
+                }
             }
             if (block == 6 && test == Case::Replay) {
                 ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(play));
@@ -5872,7 +5885,17 @@ TEST(CanonicalPackSetActivate, HostSeparateStopKeepsItsAcceptedTargetDuringColdO
                 if (test == Case::Payload || test == Case::PayloadBefore) EXPECT_TRUE(media.payloadEntered.load());
                 media.holdPayload = false;
             }
-            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+            if (block == 13 && after) {
+                // Render the block containing Stop, then withdraw the observer
+                // before the timeline worker gets its next service pass.
+                if (streamed) EXPECT_TRUE(media.payloadEntered.load());
+                std::lock_guard lock(harken::detail::TimelineControlMutex());
+                ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+                ASSERT_EQ(VN_OK, Vn_StopActionFiring(observer, 0));
+                media.holdPayload = false;
+            } else {
+                ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+            }
             ASSERT_EQ(VN_OK, Vn_Update());
             for (unsigned i = 0; i < 256; ++i) {
                 const auto frame = block * 256 + i;
@@ -5886,8 +5909,11 @@ TEST(CanonicalPackSetActivate, HostSeparateStopKeepsItsAcceptedTargetDuringColdO
                 if (!streamed) reference[index] = value;
                 if (streamed && value != reference[index]) ++mismatches;
             }
-            if ((block < 8 && (cancelReady || test == Case::OpenBefore || test == Case::OpenEqual)) ||
-                (late && block < 22) || block % 3 == 0)
+            // Leave distinct service opportunities for the cold 50 ms
+            // starts, including the cases whose first read is held to block 2.
+            if ((block < 8 && (cancelReady || test == Case::OpenBefore || test == Case::OpenEqual ||
+                               test == Case::Timed || test == Case::NearPairCold)) ||
+                ((late || after) && block < 22) || block % 3 == 0)
                 std::this_thread::sleep_for(std::chrono::milliseconds(6));
         }
         if (fixed && test != Case::Deadline) {
@@ -5903,7 +5929,12 @@ TEST(CanonicalPackSetActivate, HostSeparateStopKeepsItsAcceptedTargetDuringColdO
         if (missed) EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, outcome.terminalReason);
         if (test == Case::LateReadError) EXPECT_EQ(VN_ACTION_TERMINAL_RUNTIME_ERROR, outcome.terminalReason);
         ASSERT_EQ(VN_OK, Vn_QueryActionStep(later ? later : observer, 0, &observed));
-        if (!playsFully && !failed) {
+        if (after) {
+            if (!streamed) afterReference = observed;
+            EXPECT_EQ(afterReference.state, observed.state);
+            EXPECT_EQ(afterReference.capturedPlayableCount, observed.capturedPlayableCount);
+            EXPECT_EQ(afterReference.remainingPlayableCount, observed.remainingPlayableCount);
+        } else if (!playsFully && !failed) {
             EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, observed.state);
             EXPECT_EQ(1u, observed.capturedPlayableCount);
         }
@@ -5912,7 +5943,7 @@ TEST(CanonicalPackSetActivate, HostSeparateStopKeepsItsAcceptedTargetDuringColdO
             EXPECT_EQ(0u, observed.capturedPlayableCount);
         }
         if (lateCancel || test == Case::LateEqualWithdrawn) EXPECT_EQ(VN_ACTION_STEP_CANCELLED, observed.state);
-        if (test != Case::CancelStop && test != Case::CancelBefore && !cancelReady && !lateCancel &&
+        if (!after && test != Case::CancelStop && test != Case::CancelBefore && !cancelReady && !lateCancel &&
             test != Case::LateEqualWithdrawn)
             EXPECT_EQ(0u, observed.remainingPlayableCount);
         ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(play));
@@ -6161,7 +6192,6 @@ TEST(CanonicalPackSetActivate, HostDelayedStreamCancelsOpeningAndSurvivesFailedT
         }
         if (nearStart || resume || transfer || finish == Finish::TraceFailure || finish == Finish::Compressed) {
             bool audible = false;
-            const auto start = std::chrono::steady_clock::now();
             const int first = resume || transfer ? 66 : 0;
             for (int i = first; i < 240; ++i) {
                 if (transfer) ASSERT_EQ(VN_OK, Vn_Update());
@@ -6174,8 +6204,7 @@ TEST(CanonicalPackSetActivate, HostDelayedStreamCancelsOpeningAndSurvivesFailedT
                 // Keep at least one 256-frame interval between offline pulls.
                 // Catch-up bursts after an oversleep skip service opportunities.
                 // This checks the mix clock, not wall-clock latency.
-                if (finish == Finish::EmbeddedNear) std::this_thread::sleep_for(std::chrono::microseconds(5334));
-                else std::this_thread::sleep_until(start + std::chrono::milliseconds(3 * (i - first + 1)));
+                std::this_thread::sleep_for(std::chrono::microseconds(5334));
             }
             EXPECT_TRUE(audible);
         }

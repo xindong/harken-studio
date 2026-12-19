@@ -218,6 +218,13 @@ bool TransitionActionDeferredStep(
            current.state == ActionStepState::Cancelled;
 }
 
+static bool FinishStoppedPlay(Engine& engine, const ActionDeferredRecord& member) noexcept {
+    engine.actionFirings.ObserveStepExecution(member.firing, member.stepIndex);
+    const auto result = DeferredActionResult(member, ActionStepState::Succeeded,
+                                             VN_OK, ActionTerminalReason::None);
+    return TransitionActionDeferredStep(engine, member, result);
+}
+
 // Only direct Sound identities are known before actual selection. A
 // composite opens its selected leaves in the original reservation below.
 static VnResult PrepareSoundGroupSources(Engine& engine, ImmediateActionPlan& plan,
@@ -309,6 +316,7 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
     const auto cutoff = !record.intendedBoundaryFrame ? earliest
         : lastGroupPass ? record.intendedBoundaryFrame : std::min(record.intendedBoundaryFrame, earliest);
     bool selectionChanged = false;
+    bool pruneStoppedSources = false;
     bool awaitingStop = false;
     bool retainedMembers = false;
     plan.stepCount = 0;
@@ -324,6 +332,8 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
             // A previously stopped or installed sibling must not be selected
             // again while other members wait for their Stop to be rendered.
             if (play.state != ActionStepState::AwaitingMaterialization) {
+                // A withdrawal may have settled the member between service passes.
+                pruneStoppedSources |= play.state == ActionStepState::Succeeded && !play.producedPlayableInstance;
                 --plan.playCount;
                 continue;
             }
@@ -342,10 +352,7 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
                 member.step = step;
                 member.stepIndex = step.authoredEventIndex;
                 member.executionOrdinal = ordinal;
-                engine.actionFirings.ObserveStepExecution(member.firing, member.stepIndex);
-                const auto result = DeferredActionResult(member, ActionStepState::Succeeded,
-                                                         VN_OK, ActionTerminalReason::None);
-                if (!TransitionActionDeferredStep(engine, member, result))
+                if (!FinishStoppedPlay(engine, member))
                     return TimelineDeferredMaterializeStatus::NotOwned;
                 selectionChanged = true;
                 --plan.playCount;
@@ -369,8 +376,8 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
     if (!plan.stepCount && retainedMembers) return retainMissedMembers();
     if (!plan.stepCount)
         return FinalizeOrRetainActionDeferredClaim(engine, claim.token, recordToken, record);
-    if (selectionChanged) {
-        if (record.playInputs->prebuffer) record.playInputs->prebuffer->Reselect();
+    if (selectionChanged && record.playInputs->prebuffer) record.playInputs->prebuffer->Reselect();
+    if (selectionChanged || pruneStoppedSources) {
         if (auto* worker = detail::ActionTimelineWorker::CurrentService())
             worker->PruneUnselectedOpens(recordToken, record.owner.pack, plan.playCount);
     }
@@ -1195,10 +1202,49 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredReset(
                   ActionTerminalReason::CapabilityUnavailable);
 }
 
+// A host can withdraw the observer after rendering its Stop but before
+// the worker sees that block. Settle just the original pending Play now.
+// The next claim still owns the media batch, sibling selection and leases.
+static bool PreserveRenderedStop(Engine& engine, const ActionDeferredRecord& stop,
+                                 std::uint64_t rendered) noexcept {
+    if (rendered <= stop.intendedBoundaryFrame / engine.config.blockFrames) return true;
+    ActionFiringStepResult step{};
+    if (!engine.actionFirings.CaptureStep(stop.pendingPlayFiring, stop.pendingPlayStepIndex, &step) ||
+        step.state != ActionStepState::AwaitingMaterialization) return true;
+    auto& table = engine.actionDeferredRecords;
+    for (std::uint32_t slot = 0; slot < table.Capacity(); ++slot) {
+        ActionDeferredRecordToken token{};
+        ActionDeferredRecord play{};
+        ActionDeferredRecordState state{};
+        if (!table.CaptureAt(slot, &token, &play, &state) || state != ActionDeferredRecordState::Held ||
+            !play.pendingMediaEntry || play.firing != stop.pendingPlayFiring ||
+            engine.OriginalDeferredHeldCancellationPending(token)) continue;
+        if (play.soundGroup) {
+            const auto member = std::find_if(play.soundGroup->begin(), play.soundGroup->end(),
+                [&](const auto& row) { return row.step.authoredEventIndex == stop.pendingPlayStepIndex; });
+            if (member == play.soundGroup->end()) continue;
+            play.step = member->step;
+            play.stepIndex = member->step.authoredEventIndex;
+            play.executionOrdinal = member->executionOrdinal;
+        } else if (play.stepIndex != stop.pendingPlayStepIndex) continue;
+        if (play.intendedBoundaryFrame && stop.intendedBoundaryFrame > play.intendedBoundaryFrame) return true;
+        const auto status = table.StopBeforeOnset(engine.timelineDeferred, play.firing, play.stepIndex,
+            stop.intendedBoundaryFrame, rendered, engine.config.blockFrames);
+        if (status != PendingStopState::Applied || !FinishStoppedPlay(engine, play)) return false;
+        // Reselect once. Subsequent retries must keep waiting on the same
+        // borrowed streams of the surviving group members.
+        if (play.soundGroup && play.playInputs && play.playInputs->prebuffer)
+            play.playInputs->prebuffer->Reselect();
+        return true;
+    }
+    return true;
+}
+
 bool CancelActionDeferred(Engine& engine, ActionDeferredCancelMatch match,
                           std::uint64_t value,
                           ActionTerminalReason reason) noexcept {
     bool ok = true;
+    const auto rendered = engine.mixer.BlocksRendered();
     for (std::uint32_t slot = 0;
          slot < engine.actionDeferredRecords.Capacity(); ++slot) {
         ActionDeferredRecordToken recordToken{};
@@ -1239,6 +1285,9 @@ bool CancelActionDeferred(Engine& engine, ActionDeferredCancelMatch match,
         if (state == ActionDeferredRecordState::CancelRequested) {
             continue;
         }
+        if (match == ActionDeferredCancelMatch::Tree && state == ActionDeferredRecordState::Held &&
+            record.pendingPlayFiring && !engine.actionFirings.BelongsToTree(value, record.pendingPlayFiring) &&
+            !PreserveRenderedStop(engine, record, rendered)) ok = false;
         const ActionDeferredCancelOwnership ownership =
             engine.actionDeferredRecords.RequestCancel(recordToken);
         if (ownership == ActionDeferredCancelOwnership::Claimant) {
