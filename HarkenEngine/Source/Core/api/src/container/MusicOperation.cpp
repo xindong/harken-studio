@@ -1,5 +1,7 @@
 #include "MusicOperation.h"
 
+#include "harken/abi/TimelineStopContract.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -164,6 +166,31 @@ VnResult AddBinding(Op& op, Leaf& leaf, const mu::PlannedLeaf& planned, mu::Musi
         if (role == mu::MusicVoiceRole::Gain && !region) continue;
         const auto result = AppendMusicGain(op, index, gain, curveId++, source);
         if (result != VN_OK) return result;
+    }
+    // A clipped pickup can be nearly instantaneous. Use the remaining
+    // samples only, leaving the authored gain at and after Sync untouched.
+    const auto* transition = Transition(plan, op.attempt.op);
+    if (!transition || transition->attempt != op.attempt || !transition->rule.rule ||
+        transition->timingReason != mu::Reason::Elastic || transition->lock >= transition->sync)
+        return VN_OK;
+    const auto& rule = *transition->rule.rule;
+    const auto remaining = transition->sync - transition->lock;
+    const auto declick = (static_cast<U64>(planned.need.source.mixRate) *
+        harken::kTimelineStopDeclickMs + 999) / 1000;
+    if (remaining > declick) return VN_OK;
+    const bool attack = role == mu::MusicVoiceRole::Target && !rule.fadeIn.enabled &&
+        binding.beginFrame == transition->lock;
+    const bool release = role == mu::MusicVoiceRole::Source && !rule.fadeOut.enabled &&
+        binding.endFrame == transition->sync && binding.beginFrame <= transition->lock;
+    if (attack || release) {
+        mu::MusicGainSegment ramp;
+        ramp.curveId = curveId;
+        ramp.beginFrame = transition->lock;
+        ramp.endFrame = transition->sync;
+        ramp.from = attack ? 0.f : 1.f;
+        ramp.to = attack ? 1.f : 0.f;
+        ramp.reversible = release;
+        op.gains[index].push_back(ramp);
     }
     return VN_OK;
 }

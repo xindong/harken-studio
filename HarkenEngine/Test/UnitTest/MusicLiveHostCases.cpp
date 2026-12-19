@@ -727,4 +727,42 @@ TEST(MusicLiveHost, ChangingTheUnheardInnerSelectionDoesNotApplyTwoSourceFades) 
     host.Check(6, 0, .25f);
     host.Stop();
 }
+
+TEST(MusicLiveHost, ALastMomentElasticPickupRampsWithinTheRemainingSamples) {
+    for (const bool authored : {false, true}) {
+        SCOPED_TRACE(authored);
+        Scene host;
+        auto& s = host.score;
+        const auto a = s.Part(.25f, 0, 4);
+        const auto b = s.Part(0, .25f, 4, true);
+        host.pack.music.segments.front().clock.microsPerQuarter = 496250;
+        m::Rule rule{.from = firstChild, .to = secondChild, .exitAt = Exit::NextBeat, .whenLate = Late::StayOnTime};
+        if (authored) rule.fadeIn = {.enabled = 1, .offsetNs = -500000000, .durationNs = 1000000000};
+        ASSERT_NO_FATAL_FAILURE(host.Start(s.Group({a, b}, host.pack.variableId, {rule, {}})));
+        const auto sync = host.start + frame(.49625);
+        const auto lock = sync - 12;
+        const auto lead = harken::detail::ActiveEngine()->timelinePool.PublishLeadQuanta();
+        ASSERT_EQ(0u, lock % block);
+        ASSERT_NO_FATAL_FAILURE(WriteAt(host, lock - (lead + 1) * block, host.pack.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(sync + frame(.6)));
+        Sample(host, lock - 1, .25f, 0);
+        for (unsigned n = 0; n < 12; ++n) {
+            const auto phase = n / 12.f;
+            Sample(host, lock + n, .25f * (1.f - phase), (authored ? .0625f : .125f) * phase);
+        }
+        Sample(host, sync, 0, authored ? .125f : .25f);
+        Sample(host, sync + frame(.25), 0, authored ? .1875f : .25f);
+        Sample(host, sync + frame(.5), 0, .25f);
+#if HARKEN_ENGINE_DEV
+        const auto records = host.Journal();
+        const auto applied = std::find_if(records.begin(), records.end(), [](const auto& r) {
+            return r.stage == VN_MUSIC_TRANSITION_SYNCED && r.timingReason == VN_MUSIC_REASON_ELASTIC;
+        });
+        ASSERT_NE(records.end(), applied);
+        EXPECT_EQ(lock, applied->actualStartFrame);
+        EXPECT_EQ(sync, applied->actualSyncFrame);
+#endif
+        host.Stop();
+    }
+}
 } // namespace
