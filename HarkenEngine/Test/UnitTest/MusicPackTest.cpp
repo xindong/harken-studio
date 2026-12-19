@@ -677,6 +677,56 @@ PackComposition::CandidateOwner MusicCandidate(m::U32 id, Fixture& f, m::U32 dep
     return owner;
 }
 
+TEST(MusicPack, NestedClipPeaksAreMeasuredWithoutExpandingThePlaybackTree) {
+    // Two concurrent clips per Track double the number of leaves at each
+    // level. A Single between consecutive Tracks keeps every edge legal.
+    const auto make = [](Fixture& f, m::U32 levels) {
+        const auto sound = f.AddSound(f.Stereo(128, .25f, 0));
+        auto& p = f.music;
+        const m::U32 count = levels * 2 - 1;
+        for (m::U32 i = 0; i < count; ++i) {
+            const auto kind = i % 2 ? PlayableKindV1::Container : PlayableKindV1::Track;
+            const auto self = f.AddProperty(kind, harkentest::ObjectId(25000 + i));
+            p.nodes.push_back({self, i ? p.nodes.back().self.stableId : VnObjectId{}, 0, {i, 1}, i / 2});
+        }
+        for (m::U32 i = 0; i < count; ++i) {
+            const auto target = i + 1 == count ? sound : p.nodes[i + 1].self;
+            p.children.push_back({0, target});
+            f.AddOccurrence(p.nodes[i].self, target, 0);
+            if (i % 2) {
+                p.containers.push_back({.rows = {i / 2, 1}});
+                p.rows.push_back({0, 0, 0, 0});
+                continue;
+            }
+            f.AddOccurrence(p.nodes[i].self, target, 1);
+            p.trackBounds.push_back({0, 1000000, 1000000});
+            p.tracks.push_back({i / 2, {i, 2}});
+            for (m::U32 j = 0; j < 2; ++j)
+                p.clips.push_back({harkentest::ObjectId(30000 + i + j), 1, i + j + 1, j, j, 0, 0, 1000000});
+        }
+    };
+    Fixture fitting, oversized;
+    make(fitting, 25);
+    make(oversized, 26);
+    PackComposition packs;
+    ASSERT_EQ(VN_OK, packs.Commit({MusicCandidate(1, fitting)}, nullptr, 0, 8, 0));
+    const auto generation = packs.CompositeGeneration();
+    const auto& root = fitting.music.nodes.front().self;
+    const auto lookup = packs.Lookup(root.stableId);
+    ASSERT_EQ(VN_OK, lookup.result);
+    PackPlaybackView world;
+    ASSERT_TRUE(packs.PlaybackViewAtLease(lookup.lease, &world));
+    m::ResolvedNode node;
+    ASSERT_EQ(VN_OK, ResolveMusicNode(world, root, &node));
+    EXPECT_EQ(1ull << 25, node.demand.simultaneousVoices);
+    EXPECT_EQ(99ull << 25, node.demand.simultaneousRows);
+    EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY,
+        packs.Commit({MusicCandidate(1, oversized)}, nullptr, 0, 8, 0));
+    EXPECT_EQ(generation, packs.CompositeGeneration());
+    EXPECT_EQ(VN_OK, ResolveMusicNode(world, root, &node));
+    EXPECT_EQ(VN_OK, packs.ReleaseLease(lookup.lease));
+}
+
 TEST(MusicPack, IndependentOwnersCanUseDistinctMediaButNotAmbiguousOrDifferentPrograms) {
     Fixture a, b;
     a.MakeSegment(a.Stereo(256, .5f, 0));
