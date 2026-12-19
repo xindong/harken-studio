@@ -181,17 +181,21 @@ bool HasParent(harken::Engine& engine, const harken::EngineMusicTree& tree) noex
     return row && row->scheduleAggregate && row->scheduleAggregate->musicTree;
 }
 
+bool LeafUsesScore(const mu::PlannedLeaf& leaf, mu::U64 token) noexcept {
+    if (leaf.need.resourceClosureToken == token) return true;
+    for (const auto& step : leaf.path) if (step.ownerClosureToken == token) return true;
+    for (const auto& gain : leaf.gains) if (gain.resourceClosureToken == token) return true;
+    return false;
+}
+
 bool UsesScore(const mu::TreePlan& plan, const harken::EngineMusicSource& score) noexcept {
     const auto token = score.lease.resourceClosureToken;
     for (const auto& instance : plan.instances)
         if (instance.resourceClosureToken == token) return true;
     for (const auto& change : plan.changes)
-        if (change.rule.program == score.root.program ||
-            change.attempt.ruleRevision == score.lease.partitionRevision) return true;
-    for (const auto& leaf : plan.leaves) {
-        if (leaf.need.resourceClosureToken == token) return true;
-        for (const auto& gain : leaf.gains) if (gain.program == score.root.program) return true;
-    }
+        if (change.rule.resourceClosureToken == token) return true;
+    for (const auto& leaf : plan.leaves)
+        if (LeafUsesScore(leaf, token)) return true;
     return false;
 }
 
@@ -230,7 +234,7 @@ void ReclaimLeaves(harken::EngineMusicTree& tree, mu::U64 frame) {
             (tree.proposal && UsesScore(tree.proposal->plan, score)) ||
             (tree.sourceWork && UsesScore(tree.sourceWork->plan, score))) return false;
         return std::none_of(tree.leaves.begin(), tree.leaves.end(),
-            [&](const auto& leaf) { return leaf->lease.leaseToken == score.lease.leaseToken; });
+            [&](const auto& leaf) { return LeafUsesScore(leaf->planned, score.lease.resourceClosureToken); });
     });
 }
 

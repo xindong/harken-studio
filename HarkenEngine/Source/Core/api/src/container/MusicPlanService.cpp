@@ -33,18 +33,37 @@ U64 PreparationThrough(const harken::Engine& engine, U64 first) noexcept {
         SaturatingAdd(first, blocks * engine.config.blockFrames);
 }
 
-VnResult ResolvePath(harken::Engine& engine, const harken::EngineMusicSource& tree,
+using MusicSource = harken::EngineMusicSource;
+using MusicTree = harken::EngineMusicTree;
+
+const MusicSource* SourceFor(const MusicTree& tree, U64 token) noexcept {
+    if (!token) return nullptr;
+    if (tree.lease.resourceClosureToken == token) return &tree;
+    if (tree.original.lease.resourceClosureToken == token) return &tree.original;
+    for (const auto& version : tree.versions)
+        if (version->source.lease.resourceClosureToken == token) return &version->source;
+    return nullptr;
+}
+
+mu::MusicPathSources Sources(const MusicTree& tree) noexcept {
+    return {&tree, [](const void* self, U64 token) noexcept -> const harken::PackPlaybackView* {
+        const auto* owner = SourceFor(*static_cast<const MusicTree*>(self), token);
+        return owner ? &owner->view : nullptr;
+    }};
+}
+
+VnResult ResolvePath(harken::Engine& engine, const MusicTree& tree, const MusicSource& score,
     mu::RowsView<mu::MusicPathStep> path, harken::ResolvedPlayablePropertyCutStorageV1& cut) noexcept {
     harken::ResolvedPlayablePropertyCutConfigV1 config{};
-    const auto rows = mu::MusicPathRows(tree.view, tree.root.handle->self, path);
-    if (!rows || rows > tree.root.demand.maxFullRows) return VN_BAD_PACK;
+    const auto rows = mu::MusicPathRows(score.view, score.root.handle->self, path, Sources(tree));
+    if (!rows) return VN_BAD_PACK;
     if (rows > UINT32_MAX) return VN_BACKPRESSURE;
     config.maxPathRows = static_cast<U32>(rows);
     config.maxEffectNodes = std::max(1u, engine.config.fxSlotsPerVoice);
     config.maxEffectEdges = config.maxEffectNodes;
     config.maxEffectParams = config.maxEffectNodes * harken::kMaxEffectParamCount;
     if (!cut.Reset(config)) return VN_OUT_OF_MEMORY;
-    const auto status = cut.ResolveMusic(tree.view, tree.root.handle->self, path);
+    const auto status = cut.ResolveMusic(score.view, score.root.handle->self, path, Sources(tree));
     using Status = harken::ResolvedPlayablePropertyCutStatusV1;
     return status == Status::Ok ? VN_OK : status == Status::Capacity ? VN_BACKPRESSURE : VN_BAD_PACK;
 }
@@ -61,6 +80,13 @@ struct MusicInputs {
     U64 frame;
     mutable ScopedActionVariableReadCut variables;
     bool retryable = false;
+
+    struct Access {
+        const MusicInputs& inputs;
+        const MusicSource& score;
+    };
+    Access primary{*this, tree};
+    mutable std::vector<std::unique_ptr<Access>> retained;
 
     MusicInputs(harken::Engine& e, harken::EngineMusicTree& t, U64 at,
         const ContainerPreparationContext* entry = nullptr) noexcept
@@ -154,7 +180,8 @@ struct MusicInputs {
     }
 
     mutable bool awaitingLocation = false;
-    VnResult ExternalSource(const std::shared_ptr<const harken::PackMediaRange>& range,
+    VnResult ExternalSource(const MusicSource& score,
+        const std::shared_ptr<const harken::PackMediaRange>& range,
         VnObjectId sound, mu::SoundFacts& out) const noexcept try {
         auto& locations = tree.locations;
         const auto found = std::find_if(locations.begin(), locations.end(), [&](const auto& item) {
@@ -169,7 +196,7 @@ struct MusicInputs {
             // Action admission uses the worker's durable retry identity. Live
             // branches and seeks instead hold a cancellable, tree-owned job.
             const auto status = action ?
-                harken::detail::ResolveScheduledStream(engine, tree.lease, range, &item.facts, &item.lease) :
+                harken::detail::ResolveScheduledStream(engine, score.lease, range, &item.facts, &item.lease) :
                 engine.streams.ResolvePackSource(range, &item.facts, &item.lease, &item.pending, &awaitingLocation);
             if (status != VN_OK) return status;
             item.pending.reset();
@@ -187,10 +214,10 @@ struct MusicInputs {
         return VN_OUT_OF_MEMORY;
     }
 
-    VnResult Sound(const harken::PlayableRefV1& ref, mu::RowsView<mu::MusicPathStep> path,
+    VnResult Sound(const MusicSource& score, const harken::PlayableRefV1& ref, mu::RowsView<mu::MusicPathStep> path,
         mu::SoundFacts& out) const noexcept {
         harken::ResolvedPlayablePropertyCutStorageV1 storage;
-        const auto status = ResolvePath(engine, tree, path, storage);
+        const auto status = ResolvePath(engine, tree, score, path, storage);
         if (status != VN_OK) return status;
         const auto& cut = storage.View();
         if (ref.kind != harken::PlayableKindV1::Sound || cut.leaf.stableId != ref.stableId ||
@@ -198,7 +225,7 @@ struct MusicInputs {
             cut.leaf.contentRevision != ref.contentRevision) return VN_BAD_PACK;
         harken::PCMRegistry::PackReference reference;
         bool explicitMedia = false;
-        const auto token = tree.lease.resourceClosureToken;
+        const auto token = score.lease.resourceClosureToken;
         if (engine.packs.LookupExactClosureReference(token, ref.stableId, engine.registry,
                 &reference, nullptr, nullptr, &explicitMedia) != VN_OK) return VN_BAD_PACK;
         out = {};
@@ -208,7 +235,7 @@ struct MusicInputs {
         source.loopCount = cut.loopCount;
         if (const auto range = reference.Range()) {
             if (range->external) {
-                const auto resolved = ExternalSource(range, ref.stableId, out);
+                const auto resolved = ExternalSource(score, range, ref.stableId, out);
                 if (resolved != VN_OK) return resolved;
             } else {
                 source.pcmFrameCount = range->frameCount;
@@ -233,46 +260,88 @@ struct MusicInputs {
         return InitialPitch(cut, source);
     }
 
-    mu::ReadContext Reader() const noexcept {
+    VnResult Latest(const MusicSource& previousOwner, const harken::PlayableRefV1& previous,
+        harken::PlayableRefV1& current, mu::ResolvedNode& node) const noexcept {
+        using Property = harken::playableproperties::ContentPropertyKindV1;
+        const auto kind = static_cast<Property>(1u + static_cast<U32>(previous.kind));
+        const auto id = previous.stableId;
+        const auto old = previousOwner.view.ResolveProgramSource(kind, id);
+        const auto live = tree.view.ResolveProgramSource(kind, id);
+        const auto* property = tree.view.ResolveProperty(kind, id);
+        if (!property || !old.ownerStableId || old.ownerStableId != live.ownerStableId)
+            return VN_STALE_HANDLE;
+        current = {previous.kind, 0, id, property->programSemanticFingerprint, property->contentRevision,
+                   property->routeStableId, property->compatibilityFingerprint};
+        node = {};
+        if (current.kind == harken::PlayableKindV1::Sound) return VN_OK;
+        return mu::ResolveMusicNode(tree.view, current, &node);
+    }
+
+    VnResult Borrow(U64 token, mu::ReadContext& out) const noexcept try {
+        if (token == tree.lease.resourceClosureToken) {
+            out = Reader();
+            return VN_OK;
+        }
+        for (const auto& access : retained) {
+            if (access->score.lease.resourceClosureToken != token) continue;
+            out = Reader(access.get());
+            return VN_OK;
+        }
+        const auto* score = SourceFor(tree, token);
+        if (!score) return VN_STALE_HANDLE;
+        auto& access = retained.emplace_back(std::make_unique<Access>(Access{*this, *score}));
+        out = Reader(access.get());
+        return VN_OK;
+    } catch (...) {
+        harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
+        return VN_OUT_OF_MEMORY;
+    }
+
+    mu::ReadContext Reader(const Access* alternate = nullptr) const noexcept {
+        const auto& access = alternate ? *alternate : primary;
         mu::ReadContext reader{};
-        reader.context = this;
+        reader.context = &access;
         reader.mixRate = engine.config.mixRate.SampleRate();
-        reader.resourceClosureToken = tree.lease.resourceClosureToken;
-        reader.contentRevision = tree.lease.contentRevision;
-        reader.ruleRevision = tree.lease.partitionRevision;
+        reader.resourceClosureToken = access.score.lease.resourceClosureToken;
+        reader.contentRevision = access.score.lease.contentRevision;
+        reader.ruleRevision = access.score.lease.partitionRevision;
         reader.resolve = [](const void* self, const harken::PlayableRefV1& ref, mu::ResolvedNode& node) noexcept {
-            return mu::ResolveMusicNode(static_cast<const MusicInputs*>(self)->tree.view, ref, &node);
+            return mu::ResolveMusicNode(static_cast<const Access*>(self)->score.view, ref, &node);
         };
         reader.variable = [](const void* self, VnVariableId id, float& value) noexcept {
-            return static_cast<const MusicInputs*>(self)->Read(id, value);
+            return static_cast<const Access*>(self)->inputs.Read(id, value);
         };
         reader.sound = [](const void* self, const harken::PlayableRefV1& ref,
                 mu::RowsView<mu::MusicPathStep> path, mu::SoundFacts& facts) noexcept {
-            return static_cast<const MusicInputs*>(self)->Sound(ref, path, facts);
+            const auto& access = *static_cast<const Access*>(self);
+            return access.inputs.Sound(access.score, ref, path, facts);
         };
         reader.queueLoop = [](const void* self, const harken::PlayableRefV1& ref,
                 mu::RowsView<mu::MusicPathStep> path, mu::Count& count) noexcept {
-            const auto& view = static_cast<const MusicInputs*>(self)->tree.view;
+            const auto& access = *static_cast<const Access*>(self);
+            const auto& view = access.score.view;
             mu::ResolvedNode node;
             const auto status = mu::ResolveMusicNode(view, ref, &node);
-            return status != VN_OK ? status : mu::ResolveQueueLoop(view, node, path.empty() ? nullptr : &path.back(), count);
+            return status != VN_OK ? status : mu::ResolveQueueLoop(view, node,
+                path.empty() ? nullptr : &path.back(), count, Sources(access.inputs.tree));
         };
-        if (!tree.versions.empty()) reader.latest = [](const void* self,
-            const harken::PlayableRefV1& previous, harken::PlayableRefV1& current, mu::ResolvedNode& node) noexcept -> VnResult {
-            const auto& tree = static_cast<const MusicInputs*>(self)->tree;
-            using Property = harken::playableproperties::ContentPropertyKindV1;
-            const auto kind = static_cast<Property>(1u + static_cast<U32>(previous.kind));
-            const auto id = previous.stableId;
-            const auto old = tree.original.view.ResolveProgramSource(kind, id);
-            const auto live = tree.view.ResolveProgramSource(kind, id);
-            const auto* property = tree.view.ResolveProperty(kind, id);
-            if (!property || !old.ownerStableId || old.ownerStableId != live.ownerStableId)
-                return VN_STALE_HANDLE;
-            current = {previous.kind, 0, id, property->programSemanticFingerprint, property->contentRevision,
-                       property->routeStableId, property->compatibilityFingerprint};
-            node = {};
-            if (current.kind == harken::PlayableKindV1::Sound) return VN_OK;
-            return mu::ResolveMusicNode(tree.view, current, &node);
+        if (tree.versions.empty()) return reader;
+        reader.forClosure = [](const void* self, U64 token, mu::ReadContext& out) noexcept {
+            return static_cast<const Access*>(self)->inputs.Borrow(token, out);
+        };
+        // An explicitly retained subtree must stay entirely on its borrowed
+        // reader. Only the current reader may request a revision upgrade.
+        if (alternate) return reader;
+        reader.latest = [](const void* self, const harken::PlayableRefV1& previous,
+                harken::PlayableRefV1& current, mu::ResolvedNode& node) noexcept {
+            const auto& inputs = static_cast<const Access*>(self)->inputs;
+            return inputs.Latest(inputs.tree.original, previous, current, node);
+        };
+        reader.latestFrom = [](const void* self, U64 token, const harken::PlayableRefV1& previous,
+                harken::PlayableRefV1& current, mu::ResolvedNode& node) noexcept -> VnResult {
+            const auto& inputs = static_cast<const Access*>(self)->inputs;
+            const auto* prior = SourceFor(inputs.tree, token);
+            return prior ? inputs.Latest(*prior, previous, current, node) : VN_STALE_HANDLE;
         };
         return reader;
     }
@@ -282,21 +351,13 @@ VnResult MakeMusicRecord(harken::Engine& engine, harken::EngineMusicTree& tree,
     const mu::PlannedLeaf& planned, harken::EngineScheduleAggregateChild& child, bool pending) {
     const auto& need = planned.need;
     if (tree.nextOrdinal == UINT32_MAX) return VN_BACKPRESSURE;
-    const harken::EngineMusicSource* source = nullptr;
-    if (tree.lease.resourceClosureToken == need.resourceClosureToken) source = &tree;
-    else if (tree.original.lease.resourceClosureToken == need.resourceClosureToken) source = &tree.original;
-    else for (const auto& version : tree.versions) {
-        if (version->source.lease.resourceClosureToken == need.resourceClosureToken) {
-            source = &version->source;
-            break;
-        }
-    }
+    const auto* source = SourceFor(tree, need.resourceClosureToken);
     if (!source || need.required.first < tree.base || need.required.first >= need.required.last)
         return VN_BAD_PACK;
     auto leaf = std::make_unique<harken::EngineMusicLeaf>();
     leaf->lease = source->lease;
     leaf->view = source->view;
-    const auto status = ResolvePath(engine, *source, planned.path, leaf->cut);
+    const auto status = ResolvePath(engine, tree, *source, planned.path, leaf->cut);
     if (status != VN_OK) return status;
     child.content = leaf->cut.View().leaf;
     if (child.content.stableId != need.leaf.sound || child.content.kind != harken::PlayableKindV1::Sound)
