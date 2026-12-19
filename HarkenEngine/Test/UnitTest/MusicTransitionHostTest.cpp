@@ -538,4 +538,71 @@ TEST(MusicTransitionHost, ANewListenerFindsWritesAcceptedBeforeItsSubtreeWasSele
     Sample(host, host.Onset() + frame(.45), 0, .25f);
     host.Stop();
 }
+
+#if HARKEN_ENGINE_DEV
+TEST(MusicResponse, ImmediateCutTracksThePublicationFrontierForEveryHostPhase) {
+    for (unsigned roots : {1u, 4u}) for (unsigned stride : {1u, 2u, 3u, 4u}) {
+        for (unsigned offset = 0; offset < stride; ++offset) {
+            SCOPED_TRACE(roots * 100 + stride * 10 + offset);
+            Host host;
+            auto& f = host.pack;
+            f.MakeTwoSounds(f.Stereo(2 * rate, .0625f, 0), f.Stereo(2 * rate, 0, .0625f));
+            f.music.containers.front().rules = {0, 1};
+            f.music.rules.push_back({.stableRuleOrdinal = 1, .exitAt = m::ExitAt::Immediate});
+            f.steps.assign(roots, f.Play(f.music.nodes.front().self));
+            harkentest::EngineSession session(HostConfig());
+            ASSERT_EQ(VN_OK, session.InitResult());
+            ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+            const auto* engine = harken::detail::ActiveEngine();
+            ASSERT_NE(nullptr, engine);
+            const auto lead = engine->timelinePool.PublishLeadQuanta();
+            const auto pump = [&](unsigned blocks) {
+                for (unsigned i = 0; i < blocks; ++i) {
+                    ASSERT_EQ(VN_OK, Vn_RenderHostOutput(host.output.data(), block, 2));
+                    for (unsigned j = 0; j < block; ++j) {
+                        host.pcm.push_back(host.output[2 * j]);
+                        host.right.push_back(host.output[2 * j + 1]);
+                    }
+                    if (host.pcm.size() % (stride * block) == 0) {
+                        ASSERT_EQ(VN_OK, Vn_Update());
+                    }
+                }
+            };
+            ASSERT_NO_FATAL_FAILURE(pump(12 * stride + offset));
+            const auto received = host.pcm.size();
+            const auto cutoff = engine->timelinePool.PublishCutoffFrame();
+            ASSERT_NEAR(roots * .0625f, host.pcm.back(), .00001f);
+            ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+            ASSERT_NO_FATAL_FAILURE(pump(lead + 5 * stride + 8));
+            const auto first = std::find_if(host.right.begin() + received, host.right.end(), [](float v) { return v > .00001f; });
+            const auto cut = static_cast<std::uint64_t>(first - host.right.begin());
+            std::uint64_t cursor = 0;
+            unsigned synced = 0;
+            for (;;) {
+                VnMusicTransitionV1 row{};
+                row.structSize = sizeof(row);
+                ASSERT_EQ(VN_OK, Vn_MonitorReadMusicTransition(cursor, &row));
+                if (!row.sequence) break;
+                cursor = row.sequence;
+                if (row.firing != host.firing || row.targetId != f.secondSoundId) continue;
+                ASSERT_NE(VN_MUSIC_TRANSITION_FAILED, row.stage);
+                if (row.stage != VN_MUSIC_TRANSITION_SYNCED) continue;
+                EXPECT_EQ(received, row.receivedFrame);
+                EXPECT_EQ(cutoff, row.dueFrame);
+                EXPECT_LE(row.decisionFrame - received, stride * block);
+                EXPECT_EQ(std::max(row.dueFrame, row.immutableThroughExclusive), cut);
+                EXPECT_LE(cut - received, (lead + stride) * block);
+                EXPECT_EQ(cut, row.actualStartFrame);
+                EXPECT_EQ(cut, row.actualSyncFrame);
+                ++synced;
+            }
+            ASSERT_EQ(roots, synced);
+            ASSERT_LT(cut, host.pcm.size());
+            Sample(host, cut - 1, roots * .0625f, 0);
+            Sample(host, cut, 0, roots * .0625f);
+            host.Stop();
+        }
+    }
+}
+#endif
 } // namespace

@@ -51,6 +51,11 @@ VnResult ChangePause(harken::Engine& engine, const std::vector<Tree*>& trees, bo
         const auto result = pause ? mu::Pause(tree.plan, tree.transport.ToLogicalFrame(at), plans[i])
                                   : mu::Resume(tree.plan, tree.pauseAt, plans[i]);
         if (result != VN_OK) return result;
+        if (!pause) {
+            if (at < tree.pauseAt) return VN_INVALID_ARG;
+            const auto rebased = mu::RebaseSelectionClock(plans[i], at - tree.pauseAt);
+            if (rebased != VN_OK) return rebased;
+        }
     }
     const auto scheduled = engine.voices.MusicAudio().ScheduleTransport(clocks, pause, at);
     if (scheduled != VN_OK) return scheduled;
@@ -137,6 +142,7 @@ VnResult SeekAll(harken::Engine& engine, harken::MusicSeekAction& action, bool& 
         old.cancelled = true;
         old.selectionsReserved = false;
         old.proposal.reset();
+        old.sourceWork.reset();
         for (auto& leaf : old.leaves) {
             leaf->withdrawn = true;
             if (leaf->child) {

@@ -3020,6 +3020,7 @@ void ReleaseImmediateActionPlays(void* opaque,
         return;
     }
     plan->initialMusic.reset();
+    plan->musicHistory.reset();
     if (plan->playCommandsReserved) {
         plan->playCommandsCancelledUnpublished =
             plan->playCommandsDisposition.CancelledUnpublishedFrom(plan->engine->commands) ||

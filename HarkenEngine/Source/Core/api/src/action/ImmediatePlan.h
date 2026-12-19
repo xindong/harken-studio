@@ -5,6 +5,8 @@
 #include "../container/TraversalPlan.h"
 #include "../playback/PreparationContracts.h"
 
+namespace harken::music { struct SelectionHistory; }
+
 namespace harken_api {
 
 struct InitialMusicAudio;
@@ -18,6 +20,7 @@ struct ImmediateActionPlan {
     harken::PackPartitionLease targetPackLease{};
     std::shared_ptr<const harken::PackMediaRange> hotLease;
     std::shared_ptr<InitialMusicAudio> initialMusic;
+    std::shared_ptr<harken::music::SelectionHistory> musicHistory;
     std::vector<std::shared_ptr<const harken::PackMediaRange>> additionalHotLeases;
     VnEmitterHandle emitter = 0;
     std::uint64_t callerSeed = 0;
@@ -52,6 +55,7 @@ struct ImmediateActionPlan {
     std::uint32_t deferredPreparedCount = 0;
     std::uint32_t cooldownCount = 0;
     std::uint32_t selectionResetCount = 0;
+    std::uint32_t musicResetCount = 0;
     bool nativeFixedSelection = false;
     bool nativeMusicSelection = false;
     bool fixedSelectionCommitReady = false;

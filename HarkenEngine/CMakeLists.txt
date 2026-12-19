@@ -105,6 +105,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/container/ContainerSelection.cpp
     ${HARKEN_CORE_DIR}/api/src/container/MusicPlayback.cpp
     ${HARKEN_CORE_DIR}/api/src/container/MusicPlanService.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/MusicActionHistory.cpp
     ${HARKEN_CORE_DIR}/api/src/container/MusicOperation.cpp
     ${HARKEN_CORE_DIR}/api/src/container/MusicSubmission.cpp
     ${HARKEN_CORE_DIR}/api/src/container/MusicControl.cpp

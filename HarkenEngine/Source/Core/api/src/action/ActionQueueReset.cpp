@@ -12,6 +12,7 @@
 #include "../PlayableRuntime.h"
 #include "../TopologySlotPlan.h"
 #include "../container/FrontierPath.h"
+#include "../container/MusicActionHistory.h"
 #include "../container/MusicCandidate.h"
 #include "../container/MusicTransition.h"
 #include "../container/QueueContinuation.h"
@@ -63,7 +64,7 @@ bool ReserveImmediateActionSelectionResets(void* opaque,
                                            std::uint32_t count) noexcept {
     auto* plan = static_cast<ImmediateActionPlan*>(opaque);
     if (plan == nullptr || plan->engine == nullptr ||
-        count != plan->selectionResetCount) {
+        count != plan->selectionResetCount + plan->musicResetCount) {
         return false;
     }
     if (plan->engine->logicCommits.Current() == UINT64_MAX) {
@@ -145,12 +146,13 @@ bool ReserveImmediateActionSelectionResets(void* opaque,
         }
         ++preparedCount;
     }
-    if (preparedCount != count) {
+    const auto music = preparedCount == plan->selectionResetCount ? PrepareMusicResets(*plan) : VN_DEVICE_ERROR;
+    if (music != VN_OK) {
         for (std::uint32_t index = plan->stepCount; index-- > 0;) {
             (void)plan->engine->selectionMemory.CancelPreparedReset(
                 &plan->engine->actionSelectionResetScratch[index]);
         }
-        plan->result = VN_DEVICE_ERROR;
+        plan->result = music;
         return false;
     }
     plan->result = VN_OK;
@@ -161,9 +163,10 @@ void ReleaseImmediateActionSelectionResets(void* opaque,
                                            std::uint32_t count) noexcept {
     auto* plan = static_cast<ImmediateActionPlan*>(opaque);
     if (plan == nullptr || plan->engine == nullptr ||
-        count != plan->selectionResetCount) {
+        count != plan->selectionResetCount + plan->musicResetCount) {
         return;
     }
+    plan->musicHistory.reset();
     for (std::uint32_t index = plan->stepCount; index-- > 0;) {
         (void)plan->engine->selectionMemory.CancelPreparedReset(
             &plan->engine->actionSelectionResetScratch[index]);
@@ -175,9 +178,10 @@ void CommitImmediateActionSelectionResets(
     harken::LogicCommitSequence sequence) noexcept {
     auto* plan = static_cast<ImmediateActionPlan*>(opaque);
     if (plan == nullptr || plan->engine == nullptr ||
-        count != plan->selectionResetCount) {
+        count != plan->selectionResetCount + plan->musicResetCount) {
         return;
     }
+    if (plan->musicResetCount) CommitMusicHistory(*plan);
     for (std::uint32_t index = 0; index < plan->stepCount; ++index) {
         if ((plan->nativeFixedSelection || plan->nativeMusicSelection) && !plan->engine->actionSelectionResetScratch[index].Valid()) continue;
         const auto status =

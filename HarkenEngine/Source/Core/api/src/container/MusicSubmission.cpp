@@ -1,4 +1,5 @@
 #include "MusicPlanService.h"
+#include "MusicActionHistory.h"
 #include "MusicOperation.h"
 #include "MusicJournal.h"
 #include "../playback/ServicePreparation.h"
@@ -21,6 +22,7 @@ namespace {
 
 void Activated(harken::EngineMusicTree& tree) noexcept {
     tree.activated = true;
+    tree.selectionsReserved = true;
     for (auto& op : tree.operations) {
         if (op->retired || op->cancelled || op->published) continue;
         if (op->replaces) {
@@ -67,7 +69,18 @@ mu::U64 AppliedFrame(const harken::EngineMusicOperation& op, const mu::Event& ev
     return receipt.targetStarted;
 }
 
-void CollectReceipts(harken::EngineMusicSession& session) {
+void ApplyResetsBefore(mu::SelectionHistory& history, mu::U64 frame, mu::U64 sequence, mu::U32 ordinal) {
+    const auto limit = std::tuple{frame, sequence, ordinal};
+    auto& pending = history.pendingResets;
+    for (std::size_t i = 0; i < pending.size();) {
+        const auto reset = pending[i];
+        if (std::tie(reset.mixFrame, reset.commitSequence, reset.executionOrdinal) >= limit) break;
+        // A waiting receipt on this key must not delay independent scopes.
+        if (mu::ApplySelectionReset(reset, history) != VN_OK) ++i;
+    }
+}
+
+void CollectReceipts(harken::EngineMusicSession& session, mu::U64 rendered) {
     std::vector<ObservedEvent> events;
     for (auto& tree : session.trees) {
         if (!tree->activated || tree->cancelled || tree->failed) continue;
@@ -102,8 +115,13 @@ void CollectReceipts(harken::EngineMusicSession& session) {
         // A later resume may already have shifted the transport. This event
         // owns its original logical coordinate and its separate mix receipt.
         const auto logical = event.frame;
+        if (event.kind == mu::EventKind::Start && !event.leaf) {
+            const auto& id = e.tree->plan.origin.identity;
+            ApplyResetsBefore(session.history, e.mixFrame, id.commitSequence, id.executionOrdinal);
+        }
         const auto result = mu::ApplyReceipt(e.tree->plan, {event, logical}, session.history);
         if (result == VN_OUT_OF_MEMORY) return;
+        if (result == VN_BACKPRESSURE) continue;
         if (result != VN_OK) {
             const auto matches = [&](const auto& current) {
                 return current.attempt == event.attempt && current.instance == event.instance &&
@@ -124,11 +142,18 @@ void CollectReceipts(harken::EngineMusicSession& session) {
                     refresh = harken::EngineMusicWrite{{}, 0, e.mixFrame, e.mixFrame, id.commitSequence,
                         id.executionOrdinal, logical, logical};
             }
-            if (e.tree->proposal && e.tree->proposal->write && event.kind == mu::EventKind::Start)
+            if (e.tree->proposal && e.tree->proposal->write &&
+                (event.kind == mu::EventKind::Start || event.kind == mu::EventKind::Sync))
                 e.tree->proposal->sourceAdvanced = true;
         }
         e.operation->acknowledged[e.index] = true;
     }
+    // Tickets which cross a real pause no longer have a physical start.
+    // They are projected again when the new transport offset is known.
+    for (auto& tree : session.trees)
+        if (tree->plan.paused && tree->transport.Frozen() && tree->selectionsReserved)
+            ReleaseMusicHistory(*tree, session.history);
+    ApplyResetsBefore(session.history, rendered, 0, 0);
 }
 
 bool Complete(const harken::EngineMusicOperation& op) noexcept {
@@ -270,6 +295,7 @@ VnResult ReserveInitialMusicAudio(ImmediateActionPlan& plan) noexcept try {
 }
 
 void CommitInitialMusicAudio(ImmediateActionPlan& plan) noexcept {
+    CommitMusicHistory(plan);
     if (!plan.initialMusic) return;
     auto& batch = *plan.initialMusic;
     auto& queue = plan.engine->voices.MusicAudio();
@@ -289,8 +315,8 @@ void CommitInitialMusicAudio(ImmediateActionPlan& plan) noexcept {
 }
 
 void ObserveMusicAudio(harken::Engine& engine) noexcept try {
-    if (!engine.musicSession || engine.musicSession->trees.empty()) return;
-    CollectReceipts(*engine.musicSession);
+    if (!engine.musicSession) return;
+    CollectReceipts(*engine.musicSession, engine.mixer.BlocksRendered() * engine.config.blockFrames);
     ServiceMusicControls(engine);
     RetireFinished(engine);
 } catch (...) {

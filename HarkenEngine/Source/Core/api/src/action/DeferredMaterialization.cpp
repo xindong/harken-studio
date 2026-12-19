@@ -18,6 +18,7 @@
 #include "ActionPublication.h"
 #include "ActionQueueReset.h"
 #include "ActionReservation.h"
+#include "../container/MusicActionHistory.h"
 #include "ActionSelection.h"
 #include "DeferredClaims.h"
 #include "DeferredExecution.h"
@@ -1045,12 +1046,8 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredReset(
         (void)TransitionActionDeferredStep(engine, record, step);
         return FinalizeOrRetainActionDeferredClaim(engine, claim.token, recordToken, record);
     };
-    if (container == nullptr ||
-        container->programSemanticFingerprint !=
-            record.step.target.expectedProgramSemanticFingerprint) {
-        return finish(ActionStepState::Failed, VN_BAD_CURRENT_WORLD,
-                      ActionTerminalReason::TargetGone);
-    }
+    if (container && container->programSemanticFingerprint != record.step.target.expectedProgramSemanticFingerprint)
+        return finish(ActionStepState::Failed, VN_BAD_CURRENT_WORLD, ActionTerminalReason::TargetGone);
     if (record.intendedBoundaryFrame != 0 &&
         engine.timelinePool.PublishCutoffFrame() >
             record.intendedBoundaryFrame) {
@@ -1070,6 +1067,14 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredReset(
                    ? TimelineDeferredMaterializeStatus::Retry
                    : TimelineDeferredMaterializeStatus::NotOwned;
     };
+    if (!container) {
+        const auto status = ScheduleDeferredMusicReset(engine, record, sequence);
+        if (status == VN_BACKPRESSURE) return retry();
+        if (status != VN_OK)
+            return finish(ActionStepState::Failed, status, ActionTerminalReason::TargetGone);
+        engine.actionFirings.ObserveStepExecution(record.firing, record.stepIndex);
+        return finish(ActionStepState::Succeeded, VN_OK, ActionTerminalReason::None);
+    }
     if (container->mode == ContainerModeV1::VariableControl) {
         engine.actionFirings.ObserveStepExecution(record.firing, record.stepIndex);
         return finish(ActionStepState::NoOp, VN_OK, ActionTerminalReason::None);
@@ -1498,7 +1503,7 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPostAction(
     plan.nativeMusicResetPlaysFirst = PreparePlaysBeforeNativeMusicReset(plan);
     if (!bundle.AddStep(firingParticipant, plan.firingCount) ||
         !bundle.AddStep(cooldownParticipant, plan.cooldownCount) ||
-        !bundle.AddStep(selectionParticipant, plan.selectionResetCount) ||
+        !bundle.AddStep(selectionParticipant, plan.selectionResetCount + plan.musicResetCount) ||
         !bundle.AddStep(variableParticipant, plan.variableWriteCount) ||
         (plan.nativeMusicResetPlaysFirst && !bundle.AddStep(playParticipant, plan.playCount + plan.stopCount)) ||
         !bundle.AddStep(queueReplacementParticipant, plan.queueResetCount) ||

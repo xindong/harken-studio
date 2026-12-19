@@ -33,6 +33,7 @@
 #include "ActionPublication.h"
 #include "ActionQueueReset.h"
 #include "ActionReservation.h"
+#include "../container/MusicActionHistory.h"
 #include "ActionSelection.h"
 #include "ActionStop.h"
 #include "DeferredClaims.h"
@@ -1843,6 +1844,18 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
                 plan->result = VN_BAD_CURRENT_WORLD;
                 return false;
             }
+            const auto music = MusicResetKey(*plan->engine, owner.pack, *step.step, plan->emitter);
+            if (music == VN_OK) {
+                step.deferredFrame = delayedFrame;
+                step.deferred = ActionDelayedFrameIsFar(*plan->engine, delayedFrame);
+                if (step.deferred) ++plan->deferredCount;
+                else ++plan->musicResetCount;
+                continue;
+            }
+            if (music != VN_UNKNOWN_ID) {
+                plan->result = music;
+                return false;
+            }
             step.container = FindCanonicalContainerProgram(
                 *plan->engine, step.step->target.stableId);
             if (step.container == nullptr) {
@@ -3558,7 +3571,7 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
                 plan.nativeMusicResetPlaysFirst = PreparePlaysBeforeNativeMusicReset(plan);
                 if (!bundle.AddStep(firingParticipant, plan.firingCount) ||
                     !bundle.AddStep(cooldownParticipant, plan.cooldownCount) ||
-                    !bundle.AddStep(selectionParticipant, plan.selectionResetCount) ||
+                    !bundle.AddStep(selectionParticipant, plan.selectionResetCount + plan.musicResetCount) ||
                     !bundle.AddStep(variableParticipant, plan.variableWriteCount) ||
                     (plan.nativeMusicResetPlaysFirst && !bundle.AddStep(playParticipant, plan.playCount + plan.stopCount)) ||
                     !bundle.AddStep(queueReplacementParticipant, plan.queueResetCount) ||

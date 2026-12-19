@@ -1,0 +1,106 @@
+#include "Common/MusicScore.h"
+
+namespace {
+using namespace harkentest::musichost;
+
+struct Choices : Host {
+    ScoreBuilder score{pack};
+    Ref Pick() {
+        const auto a = score.Sound(.05, .125f, 0);
+        const auto b = score.Sound(.05, 0, .125f);
+        const auto root = score.Group({a, b}, {}, {});
+        auto& c = pack.music.containers.back();
+        c.mode = m::Mode::Single;
+        c.memoryScope = MemoryScopeV1::Global;
+        pack.rootId = root.stableId;
+        return root;
+    }
+    static auto Reset(const Ref& ref, std::uint64_t delayNs = 0) {
+        auto step = Fixture::Play(ref, delayNs);
+        step.opcode = ActionOpcodeV1::Reset;
+        step.scope = ActionScopeV1::Global;
+        return step;
+    }
+    void Again() {
+        VnPostActionDesc post{};
+        post.structSize = sizeof(post);
+        post.actionId = pack.actionId;
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        ASSERT_NE(0u, firing);
+    }
+};
+
+TEST(MusicSelectionHost, SameFrameStartsAdvanceSequenceInExecutionOrder) {
+    Choices host;
+    const auto play = host.pack.Play(host.Pick());
+    host.pack.steps = {play, play};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(28));
+    ASSERT_LT(host.Onset(), host.pcm.size());
+    Sample(host, host.Onset(), .125f, .125f);
+    Sample(host, host.Onset() + 1024, .125f, .125f);
+}
+
+TEST(MusicSelectionHost, ResetBetweenTwoSameFramePlaysAffectsOnlyTheLaterPlay) {
+    Choices host;
+    const auto root = host.Pick();
+    const auto play = host.pack.Play(root);
+    host.pack.steps = {play, host.Reset(root), play};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(32));
+    ASSERT_LT(host.Onset(), host.pcm.size());
+    Sample(host, host.Onset(), .25f, 0);
+    const auto after = host.pcm.size();
+    ASSERT_NO_FATAL_FAILURE(host.Again());
+    ASSERT_NO_FATAL_FAILURE(host.Render(32));
+    ASSERT_LT(host.Onset(after), host.pcm.size());
+    Sample(host, host.Onset(after), .125f, .125f);
+}
+
+TEST(MusicSelectionHost, DelayedResetKeepsEarlierChoicesAndClearsTheFollowingOne) {
+    for (const auto delay : {100000000ull, 2000000000ull}) {
+        SCOPED_TRACE(delay);
+        Choices host;
+        const auto root = host.Pick();
+        const auto play = host.pack.Play(root);
+        host.pack.steps = {play, host.Reset(root, delay), host.pack.Play(root, delay + 75000000ull)};
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(frame(delay / 1e9 + .25)));
+        const auto start = host.Onset();
+        ASSERT_LT(start, host.pcm.size());
+        Sample(host, start + 512, .125f, 0);
+        Sample(host, start + frame(.075) + 512, 0, 0);
+        Sample(host, start + frame(delay / 1e9 + .075) + 512, .125f, 0);
+    }
+}
+
+TEST(MusicSelectionHost, EarlierStartDisplacesAChoicePreparedForLaterInAnotherAction) {
+    Choices host;
+    const auto root = host.Pick();
+    host.pack.steps = {host.pack.Play(root), host.pack.Play(root, 300000000)};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    const auto a = host.Onset();
+    ASSERT_LT(a, host.pcm.size());
+    Sample(host, a + 512, .125f, 0);
+    const auto after = host.pcm.size();
+    ASSERT_NO_FATAL_FAILURE(host.Again());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(frame(.6)));
+    const auto second = std::find_if(host.right.begin() + after, host.right.end(), [](float v) { return v > 0; });
+    ASSERT_NE(second, host.right.end());
+    const auto b = static_cast<std::uint64_t>(second - host.right.begin());
+    ASSERT_LT(b, frame(.2));
+    Sample(host, b + 512, 0, .125f);
+    Sample(host, a + frame(.3) + 512, .125f, 0);
+    Sample(host, b + frame(.3) + 512, 0, .125f);
+}
+
+} // namespace

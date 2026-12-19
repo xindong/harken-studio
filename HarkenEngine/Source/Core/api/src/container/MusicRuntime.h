@@ -74,6 +74,7 @@ struct EngineMusicProposal {
     bool deferred = false;
     std::optional<EngineMusicWrite> write;
     bool sourceAdvanced = false;
+    bool hasPrefix = false;
     bool reportedWait = false;
     bool rejected = false;
 };

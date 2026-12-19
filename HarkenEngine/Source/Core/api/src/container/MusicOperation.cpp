@@ -179,10 +179,10 @@ bool RetainedTarget(const mu::TreePlan& plan, const mu::Change& change) noexcept
     return false;
 }
 
-VnResult StageTransition(Tree& tree, const mu::Change& change, U64 now) {
+VnResult StageTransition(Tree& tree, const mu::Change& change, U64 now, U64 through) {
     const auto lock = LockFrame(change);
     if (change.stage == mu::ChangeStage::Cancelled || change.stage == mu::ChangeStage::Complete ||
-        std::min(change.firstExecution, lock) >= tree.through) return VN_OK;
+        std::min(change.firstExecution, lock) >= through) return VN_OK;
     Op* group = nullptr;
     if (lock >= now && RetainedTarget(tree.plan, change)) {
         auto& op = Operation(tree, change.attempt, Purpose::Transition, lock);
@@ -283,11 +283,11 @@ VnResult StageRegion(Tree& tree, const mu::PlannedLeaf& planned, U64 now) {
     return VN_OK;
 }
 
-void AttachEvent(Tree& tree, const mu::Event& event, U64 now) {
+void AttachEvent(Tree& tree, const mu::Event& event, U64 now, U64 through) {
     if (event.frame < now || event.frame == mu::forever) return;
     const auto* change = Transition(tree.plan, event.attempt.op);
     const bool associated = change && change->attempt == event.attempt &&
-        std::min(change->firstExecution, LockFrame(*change)) < tree.through;
+        std::min(change->firstExecution, LockFrame(*change)) < through;
     for (const auto& op : tree.operations) {
         if (op->cancelled || op->retired) continue;
         if (std::any_of(op->events.begin(), op->events.end(),
@@ -300,7 +300,7 @@ void AttachEvent(Tree& tree, const mu::Event& event, U64 now) {
     // The outer source may have abandoned a queued pickup while retaining
     // the old sync event for a possible withdrawal. Never recreate that entry.
     if (useTransition && (LockFrame(*change) < now || !RetainedTarget(tree.plan, *change))) return;
-    if (event.frame >= tree.through && !useTransition) return;
+    if (event.frame >= through && !useTransition) return;
     const auto purpose = useTransition ? Purpose::Transition : start ? Purpose::Entry : Purpose::Clock;
     auto& op = Operation(tree, event.attempt, purpose, useTransition ? LockFrame(*change) : event.frame);
     if (event.kind == mu::EventKind::HardStop && !op.published) {
@@ -339,16 +339,30 @@ VnResult StageMusicOperations(Tree& tree, U64 now, std::vector<mu::MusicAudioOpe
         clock.transport = tree.plan.origin.identity.transport;
         Operation(tree, clock, Purpose::Clock, mu::forever);
     }
+    // A replacement for an already armed future Play may still be waiting
+    // for its schedule child. Never publish its logical Start in an empty
+    // operation which a later render binding can no longer join.
+    auto through = tree.through;
+    for (const auto& leaf : tree.leaves) {
+        if (leaf->installed || leaf->binding.render || leaf->withdrawn ||
+            !leaf->child || !leaf->child->pendingEntry) continue;
+        const auto& need = leaf->planned.need;
+        through = std::min(through, need.required.first);
+        const auto* change = Transition(tree.plan, need.attempt.op);
+        if (change && change->attempt == need.attempt && LockFrame(*change) == need.required.first)
+            through = std::min(through, change->firstExecution);
+    }
     for (const auto& change : tree.plan.changes) {
-        const auto status = StageTransition(tree, change, now);
+        const auto status = StageTransition(tree, change, now, through);
         if (status != VN_OK) return status;
     }
     for (const auto& leaf : tree.plan.leaves) {
+        if (!MusicLeafIncluded(tree.plan, leaf, through)) continue;
         auto status = StageEntry(tree, leaf, now);
         if (status == VN_OK) status = StageRegion(tree, leaf, now);
         if (status != VN_OK) return status;
     }
-    for (const auto& event : tree.plan.events) AttachEvent(tree, event, now);
+    for (const auto& event : tree.plan.events) AttachEvent(tree, event, now, through);
     for (const auto& op : tree.operations) {
         if (op->published || op->cancelled || op->retired) continue;
         for (std::size_t i = 0; i < op->bindings.size(); ++i) op->bindings[i].gains = op->gains[i];
