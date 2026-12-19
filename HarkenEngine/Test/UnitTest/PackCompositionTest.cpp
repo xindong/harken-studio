@@ -8898,7 +8898,7 @@ std::vector<std::uint8_t> BuildImmediateRandomQueuePlayPack(
 
 enum class VariableActionOrder {
     Play, SetPlay, PlaySet, StopPlay, PlayStop, DirectStopPlay, DirectPlayStop, PlayStopPlay,
-    DirectPlayStopPlay
+    DirectPlayStopPlay, DirectPlaySet
 };
 
 std::vector<std::uint8_t> ImmediateVariableControlDiscretePlayPartitionPayload(
@@ -9072,7 +9072,9 @@ std::vector<std::uint8_t> ImmediateVariableControlDiscretePlayPartitionPayload(
         };
         const bool replay = order == Order::PlayStopPlay || order == Order::DirectPlayStopPlay;
         auto& control = ordered[order == Order::SetPlay || order == Order::StopPlay || order == Order::DirectStopPlay ? 0 : 1];
-        if (order == Order::SetPlay || order == Order::PlaySet) {
+        if (order == Order::SetPlay || order == Order::PlaySet || order == Order::DirectPlaySet) {
+            if (order == Order::DirectPlaySet) ordered[0].target = soundTarget(firstSound);
+            SetAbsoluteTime(&control.delay, 0);
             control.opcode = ActionOpcodeV1::SetVariable;
             control.target = {ActionTargetKindV1::Variable, 0, variable.variableId, 0};
             control.valueBits = std::bit_cast<std::uint32_t>(1.0f);
@@ -18564,7 +18566,8 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
     using Order = VariableActionOrder;
     enum class Shape { Random, Nested, Track, Queue, Variable, VariableTrack, NestedVariable, QueueTrack,
                        RandomTwice, SoundFirst, SoundLast, Segment };
-    const auto run = [](Shape shape, int holdBlocks, Order order = Order::Play) {
+    const auto run = [](Shape shape, int holdBlocks, Order order = Order::Play, std::int64_t delayNs = 0) {
+        const bool expired = delayNs > 0 && holdBlocks > 0;
         const bool stopped = order == Order::PlayStop || order == Order::DirectPlayStop;
         const bool paired = shape == Shape::RandomTwice ||
             shape == Shape::SoundFirst || shape == Shape::SoundLast;
@@ -18607,7 +18610,7 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
         case Shape::Variable:
         case Shape::VariableTrack:
             partition = ImmediateVariableControlDiscretePlayPartitionPayload(33, 9, action, root, sound, other,
-                revision, revision, shape == Shape::VariableTrack, 0, order);
+                revision, revision, shape == Shape::VariableTrack, delayNs, order);
             break;
         case Shape::NestedVariable:
             partition = ImmediateRandomContainerToVariableControlPlayPartitionPayload(
@@ -18651,6 +18654,7 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
         source.holdPayload.store(holdBlocks > 0);
         source.heldId = sound.low;
         auto config = MakeNullConfig(8, 256, 48000);
+        config.scheduleLeadBlocks = 4;
         config.deviceMode = VN_DEVICE_HOST;
         config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
         EngineSession session(config);
@@ -18697,6 +18701,7 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
         ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
         std::array<float, 512> output{};
         std::size_t audible{};
+        std::int64_t firstFrame = -1;
         float firstValue{}, peak{};
         const auto start = std::chrono::steady_clock::now();
         for (int block = 0; block < holdBlocks + 60; ++block) {
@@ -18710,7 +18715,10 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
             for (int i = 0; i < 256; ++i) {
                 const auto value = output[2 * i];
                 if (value == 0.0f) continue;
-                if (!audible++) firstValue = value;
+                if (!audible++) {
+                    firstValue = value;
+                    firstFrame = block * 256 + i;
+                }
                 peak = std::max(peak, value);
             }
             std::this_thread::sleep_until(start + std::chrono::milliseconds(5 * (block + 1)));
@@ -18721,7 +18729,16 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
         VnActionStepResult second{};
         second.structSize = sizeof(second);
         if (order != Order::Play || paired) EXPECT_EQ(VN_OK, Vn_QueryActionStep(firing, 1, &second));
-        if (shape == Shape::QueueTrack) {
+        if (expired) {
+            VnActionFiringInfo state{};
+            state.structSize = sizeof(state);
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &state));
+            EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED_WITH_STEP_FAILURE, state.outcome);
+            EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, state.terminalReason);
+            EXPECT_EQ(VN_ACTION_STEP_FAILED, result.state);
+            EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, second.state);
+            EXPECT_EQ(0u, audible);
+        } else if (shape == Shape::QueueTrack) {
             // This simultaneous streaming Queue child is unsupported. A cold
             // request must report the same refusal once preparation completes.
             EXPECT_EQ(VN_ACTION_STEP_FAILED, result.state);
@@ -18738,6 +18755,8 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
             }
             EXPECT_EQ(stopped ? 0u : samples.size() * (queue ? 2u : 1u), audible);
             if (!stopped) {
+                if (delayNs > 0)
+                    EXPECT_EQ(config.scheduleLeadBlocks * 256 + delayNs * 48000 / 1'000'000'000, firstFrame);
                 EXPECT_FLOAT_EQ(paired ? 0.5f : 0.25f, firstValue);
                 EXPECT_FLOAT_EQ(firstValue, peak);
             }
@@ -18770,6 +18789,8 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
         SCOPED_TRACE(static_cast<int>(shape));
         run(shape, 32);
     }
+    run(Shape::Variable, 32, Order::DirectPlaySet, 50'000'000);
+    run(Shape::Variable, 0, Order::DirectPlaySet, 50'000'000);
 }
 
 std::vector<std::uint8_t> ImmediateSharedLeafFromContentRootPartitionPayload(

@@ -657,7 +657,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             scratch.row->privateOrdinaryDeferredRollbackGeneration = 0;
             retained.active = false;
             scratch.row->pendingFixedSoundPrebuffer =
-                claim.intent.soundTiming == DeferredSoundTiming::Fixed && !IsNull(claim.intent.independentSound) &&
+                claim.intent.soundTiming == DeferredSoundTiming::Fixed && record.step.target.kind == ActionTargetKindV1::Sound &&
                 detail::ActionTimelineWorker::CurrentService() &&
                 scratch.row->usesCapturedVoice && scratch.row->capturedVoice.Facts().streamed;
             blockNewPageStart(scratch.row);
