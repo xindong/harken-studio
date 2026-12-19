@@ -680,6 +680,8 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
                                          position, targetTree); rc != VN_OK) return rc;
         if (const auto rc = FirstSection(targetTree, targetExit, targetLocks); rc != VN_OK) return rc;
     }
+    const auto targetToken = targetTree.nodes.empty() ? 0 : targetTree.nodes.front().resourceClosureToken;
+    if (const auto rc = BindRevisions(read, change.rule, targetToken, change.attempt); rc != VN_OK) return rc;
     std::optional<GainWindow> in, out;
     const auto timed = Schedule(grid, section, targetTree, stem, earliest, targetExit, change, in, out, readyAt != 0);
     if (timed != VN_OK) return timed;

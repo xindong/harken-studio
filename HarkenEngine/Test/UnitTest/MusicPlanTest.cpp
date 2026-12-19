@@ -1186,6 +1186,22 @@ TEST(MusicRevision, ActiveMatchKeepsOriginalRowsAndMapsNewRuleByChildIdentity) {
     EXPECT_EQ(99u, target.gains.back().resourceClosureToken);
 }
 
+struct RevisedScore : Score {
+    ReadContext retained;
+    explicit RevisedScore(const Score& source, ReadContext previous) : Score(source), retained(previous) {
+        ++revision;
+    }
+    ReadContext Reader() {
+        auto read = Revised(*this);
+        read.forClosure = [](const void* ptr, U64 token, ReadContext& out) noexcept -> VnResult {
+            if (token != 55) return VN_UNKNOWN_ID;
+            out = static_cast<const RevisedScore*>(static_cast<const Score*>(ptr))->retained;
+            return VN_OK;
+        };
+        return read;
+    }
+};
+
 TEST(MusicRevision, RemovedTargetRequiresItsExactRetainedReader) {
     Score s;
     const auto a = s.Sound(6), b = s.Sound(6);
@@ -1194,17 +1210,10 @@ TEST(MusicRevision, RemovedTargetRequiresItsExactRetainedReader) {
     TreePlan p;
     ASSERT_EQ(VN_OK, LocateAt(initial, s.Start(root), {}, p));
     Played(p, .1);
-    struct RevisedScore : Score { ReadContext retained{}; } next;
-    static_cast<Score&>(next) = s;
-    next.revision = 2;
+    RevisedScore next(s, initial);
     next.children[1].target = next.Sound(1);
     next.rules[0] = Rule{};
-    auto read = Revised(next);
-    read.forClosure = [](const void* ptr, U64 token, ReadContext& out) noexcept -> VnResult {
-        if (token != 55) return VN_UNKNOWN_ID;
-        out = static_cast<const RevisedScore*>(static_cast<const Score*>(ptr))->retained;
-        return VN_OK;
-    };
+    auto read = next.Reader();
     ASSERT_EQ(VN_OK, ReconcileRevision(read, p, {At(.1), At(.2)}, {}, p));
     const Motive change{{At(.3), At(.4)}, At(.3), At(.3)};
     next.values[0] = 1;
@@ -1221,6 +1230,35 @@ TEST(MusicRevision, RemovedTargetRequiresItsExactRetainedReader) {
     ASSERT_FALSE(p.changes.empty());
     EXPECT_EQ(&s.rules.front(), p.changes.back().rule.rule);
     EXPECT_EQ(55u, p.changes.back().rule.resourceClosureToken);
+    EXPECT_EQ(initial.contentRevision, p.changes.back().attempt.contentRevision);
+    EXPECT_EQ(initial.ruleRevision, p.changes.back().attempt.ruleRevision);
+    EXPECT_EQ(p.changes.back().attempt, p.leaves.back().need.attempt);
+}
+
+TEST(MusicRevision, LaterQueueJoinReportsRevisionsOfTheRetainedTargetAndRule) {
+    Score s;
+    const auto a = s.Sound(2), b = s.Sound(2), c = s.Sound(2);
+    const auto root = s.Group(Mode::Queue, {a, b, c}, {Rule{}});
+    const auto initial = s.Read();
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(initial, s.Start(root), {}, p));
+    ASSERT_EQ(2u, p.leaves.size());
+    Played(p, .1);
+    RevisedScore next(s, initial);
+    next.children[2].target = next.Sound(1);
+    const auto read = next.Reader();
+    ASSERT_EQ(VN_OK, ReconcileRevision(read, p, {At(.1), At(.2)}, {}, p));
+    ASSERT_EQ(VN_OK, Advance(read, p, {At(1.9), At(2.1)}, {}, p));
+    ASSERT_FALSE(p.leaves.empty());
+    EXPECT_EQ(c.stableId, p.leaves.back().need.leaf.sound);
+    EXPECT_EQ(55u, p.leaves.back().need.resourceClosureToken);
+    const auto& pending = p.leaves.back().need.attempt;
+    EXPECT_EQ(initial.contentRevision, pending.contentRevision);
+    EXPECT_EQ(initial.ruleRevision, pending.ruleRevision);
+    const auto found = std::find_if(p.changes.begin(), p.changes.end(),
+        [&](const Change& item) { return item.attempt == pending; });
+    ASSERT_NE(p.changes.end(), found);
+    EXPECT_EQ(55u, found->rule.resourceClosureToken);
 }
 
 TEST(MusicRevision, ActiveOwnerKeepsItsLayoutAndFutureTargetRefreshesAsAWhole) {

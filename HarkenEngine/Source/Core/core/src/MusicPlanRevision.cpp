@@ -53,6 +53,12 @@ bool Unavailable(VnResult status) noexcept {
     return status == VN_STALE_HANDLE || status == VN_UNKNOWN_ID;
 }
 
+VnResult BorrowReader(const ReadContext& read, U64 token, ReadContext& out) noexcept {
+    const auto rc = read.forClosure(read.context, token, out);
+    if (rc != VN_OK) return rc;
+    return out.resourceClosureToken == token && out.mixRate == read.mixRate ? VN_OK : VN_STALE_HANDLE;
+}
+
 bool TranslateEndpoint(const ResolvedNode& prior, const ResolvedNode& latest, Endpoint& endpoint) noexcept {
     if (endpoint.kind != EndpointKind::Child) return true;
     const auto* edge = FindChild(*prior.program, *prior.handle, endpoint.childOrdinal);
@@ -78,9 +84,27 @@ VnResult SelectTargetReader(const ReadContext& read, U64 token, PlayableRefV1& t
         return VN_OK;
     }
     if (!Unavailable(status) || !read.forClosure) return status;
-    const auto rc = read.forClosure(read.context, token, out);
-    if (rc != VN_OK) return rc;
-    return out.resourceClosureToken == token && out.mixRate == read.mixRate ? VN_OK : VN_STALE_HANDLE;
+    return BorrowReader(read, token, out);
+}
+
+// The operation key is also carried by media requests and journal records.
+// A retained rule and the target content can name different revisions.
+VnResult BindRevisions(const ReadContext& read, const RuleHandle& rule, U64 target, Attempt& attempt) {
+    if (!read.forClosure) return VN_OK;
+    const auto source = rule.resourceClosureToken;
+    if (!target) target = source;
+    ReadContext prior;
+    if (source && source != read.resourceClosureToken) {
+        if (const auto rc = BorrowReader(read, source, prior); rc != VN_OK) return rc;
+        attempt.ruleRevision = prior.ruleRevision;
+    }
+    if (target && target != read.resourceClosureToken) {
+        if (target != source) {
+            if (const auto rc = BorrowReader(read, target, prior); rc != VN_OK) return rc;
+        }
+        attempt.contentRevision = prior.contentRevision;
+    }
+    return VN_OK;
 }
 
 // A running owner keeps its selection and timeline. Only a new join may
@@ -95,6 +119,7 @@ VnResult RuleFor(const ReadContext& read, U64 token, const ResolvedNode& owner,
         if (status != VN_OK && !Unavailable(status)) return status;
         auto a = from, b = to;
         if (status == VN_OK && Config(latest) && Config(owner) && Config(latest)->mode == Config(owner)->mode &&
+            (Config(latest)->mode != Mode::Match || Live(Config(latest))) &&
             latest.handle->parent == owner.handle->parent &&
             TranslateEndpoint(owner, latest, a) && TranslateEndpoint(owner, latest, b)) {
             latest.role = owner.role;
@@ -120,9 +145,7 @@ VnResult Latest(const ReadContext& read, const Instance& previous, Instance& cur
     const auto status = ResolveLatest(read, previous.resourceClosureToken, previous.ref, ref, node);
     if (Unavailable(status) && read.forClosure && previous.parent) {
         ReadContext retained;
-        const auto rc = read.forClosure(read.context, previous.resourceClosureToken, retained);
-        if (rc != VN_OK) return rc;
-        return retained.resourceClosureToken == previous.resourceClosureToken ? VN_OK : VN_STALE_HANDLE;
+        return BorrowReader(read, previous.resourceClosureToken, retained);
     }
     if (status != VN_OK) return status;
     current.ref = ref;

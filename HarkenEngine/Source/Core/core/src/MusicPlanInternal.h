@@ -75,6 +75,7 @@ struct Anchor {
 };
 struct Transition {
     RuleHandle rule{};
+    U64 targetClosureToken = 0;
     Attempt replacement{};
     I64 motive = 0, sync = 0, lock = 0, end = INT64_MAX;
     std::optional<GainWindow> in, out;
@@ -157,6 +158,7 @@ VnResult RevisitQueue(const ReadContext&, const SelectionHistory&, TreePlan&, Co
 VnResult Latest(const ReadContext&, const Instance& previous, Instance& current, bool& changed);
 inline bool HasLatest(const ReadContext& read) noexcept { return read.latestFrom || read.latest; }
 VnResult SelectTargetReader(const ReadContext&, U64 ownerClosureToken, PlayableRefV1&, ReadContext&);
+VnResult BindRevisions(const ReadContext&, const RuleHandle&, U64 targetClosureToken, Attempt&);
 VnResult RuleFor(const ReadContext&, U64 ownerClosureToken, const ResolvedNode& owner,
                  Endpoint from, Endpoint to, RuleHandle& rule);
 } // namespace detail

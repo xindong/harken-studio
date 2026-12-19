@@ -428,6 +428,7 @@ VnResult Join(const ReadContext& read, Draft& owner, Draft* old, Draft* target,
               I64 sync, I64 motive, Transition& t, Layout& layout) {
     const auto from = old ? ChildEnd(old->edge.childOrdinal) : none;
     const auto to = target ? ChildEnd(target->edge.childOrdinal) : none;
+    t.targetClosureToken = target ? target->resourceClosureToken : 0;
     const Change* retained = nullptr;
     if (owner.parent == SIZE_MAX && layout.upcoming < layout.reserved.size()) {
         const auto& original = layout.reserved[layout.upcoming++];
@@ -758,7 +759,8 @@ VnResult PlaceJoin(const ReadContext& read, TreePlan& p, Continuation& c,
                    InstanceId old, InstanceId target, U32 ordinal, const MountOptions& options,
                    Placement& placed) {
     const auto source = Find(p, old);
-    const auto attempt = join.replacement.op.sequence ? join.replacement : NewAttempt(p, read, parent);
+    auto attempt = join.replacement.op.sequence ? join.replacement : NewAttempt(p, read, parent);
+    if (const auto rc = BindRevisions(read, join.rule, join.targetClosureToken, attempt); rc != VN_OK) return rc;
     Change change;
     change.attempt = attempt;
     change.source = old;
