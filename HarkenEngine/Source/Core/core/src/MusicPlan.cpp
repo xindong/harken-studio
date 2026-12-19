@@ -1738,6 +1738,13 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
         if (!i.parent) root = current;
         else if (read.forClosure && HasLatest(read) && current.resourceClosureToken != read.resourceClosureToken)
             retained.insert(i.id);
+        // A retained preview can sit below a target whose own definition
+        // did not change. It has no mounted child for Latest() to compare.
+        if (!choices && !different && i.actualStart == forever && !retained.contains(i.id)) {
+            const auto* anchor = GetAnchor(*plan.continuation, i.id);
+            different = anchor && (RevisionChanged(read, anchor->grids) ||
+                (anchor->after && RevisionChanged(read, anchor->after->skipped)));
+        }
         if (different && i.actualStart == forever) {
             changed.insert(i.id);
             replaced.insert(i.id);
