@@ -7,6 +7,7 @@
 #include "harken/core/VariableExecutionFingerprint.h"
 #include "harken/core/detail/CurrentWorldValidation.h"
 #include "harken/core/detail/MusicProgramInstall.h"
+#include "harken/core/detail/MusicFingerprint.h"
 #include "harken/param/ParamTargetTable.h"
 #include "harken/param/VariableService.h"
 
@@ -2057,7 +2058,8 @@ WorldInstallStatus EncodeIdentityDefinition(const PackComposition::PublishedOwne
                 normalizeRef(definition.self);
                 definition.children.first = 0;
                 normalized.children = edges;
-                identity.fingerprint = music::ComputeMusicProgramFingerprint(normalized, definition);
+                identity.fingerprint = music::indexed::Program(normalized, definition,
+                    normalized.curveFingerprints);
             }
             if (!identity.fingerprint) return WorldInstallStatus::InvalidWorld;
             for (auto field : {identity.fingerprint, identity.stemFingerprint})

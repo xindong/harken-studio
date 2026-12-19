@@ -1,5 +1,6 @@
 #include "harken/core/detail/MusicProgramInstall.h"
 #include "harken/core/detail/MusicBlend.h"
+#include "harken/core/detail/MusicFingerprint.h"
 
 #include <algorithm>
 #include <tuple>
@@ -62,7 +63,7 @@ bool InitializeOwner(U32 slot, Published& published, PackPlaybackOwnerStore& sto
             context.timingFingerprint = ComputeTimingFingerprint(context);
             resolved.segmentContext = &context;
         } else if (self.kind == Kind::Container) {
-            resolved.selectionFingerprint = ComputeSelectionFingerprint(program, node);
+            resolved.selectionFingerprint = indexed::Selection(program, node, program.curveFingerprints);
             if (!resolved.selectionFingerprint) return false;
         }
         Entry entry{slot, &resolved, &*property};
@@ -196,10 +197,13 @@ bool ResolveRoles(Entries entries, const PackPlaybackOwnerStore& store,
 
 struct Amount {
     U64 paths = 0, rows = 0, voices = 0;
-    void Accumulate(Amount other) {
+    bool Accumulate(Amount other) {
+        if (other.paths > UINT32_MAX - paths || other.rows > UINT32_MAX - rows ||
+            other.voices > UINT32_MAX - voices) return false;
         paths += other.paths;
         rows += other.rows;
         voices += other.voices;
+        return true;
     }
     void Remove(Amount other) {
         paths -= other.paths;
@@ -288,7 +292,8 @@ VnResult Measure(Entry& entry, Entries entries, const Published& published,
         cost.maxSignalRows = std::max(cost.maxSignalRows, branch.maxSignalRows + container);
         cost.features |= branch.features;
         cost.hasStreams |= branch.hasStreams;
-        if (node.self.kind == Kind::Segment || blend) peak.Accumulate(amountOf(branch, pathRows));
+        if ((node.self.kind == Kind::Segment || blend) && !peak.Accumulate(amountOf(branch, pathRows)))
+            return VN_PACK_RESIDENT_CAPACITY;
     }
     if (container) {
         const auto& c = program.containers[node.detail];
@@ -318,8 +323,9 @@ VnResult Measure(Entry& entry, Entries entries, const Published& published,
         });
         Amount active;
         for (const auto& b : boundaries) {
-            if (b.enter) active.Accumulate(b.amount);
-            else active.Remove(b.amount);
+            if (b.enter) {
+                if (!active.Accumulate(b.amount)) return VN_PACK_RESIDENT_CAPACITY;
+            } else active.Remove(b.amount);
             peak.Max(active);
         }
     }

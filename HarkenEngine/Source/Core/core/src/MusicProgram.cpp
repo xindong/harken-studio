@@ -1,6 +1,7 @@
 #include "harken/core/MusicProgram.h"
 
 #include "harken/core/MediaContentRevision.h"
+#include "harken/core/detail/MusicFingerprint.h"
 #include "harken/core/detail/MusicGain.h"
 
 #include <algorithm>
@@ -38,33 +39,40 @@ struct Digest {
     U64 Finish() const noexcept { return hash.Finish(); }
 };
 
-bool HashCurve(Digest& digest, const MusicProgramView& view, U32 index) noexcept {
-    if (index == absent) {
-        digest(absent);
+struct CurveReader {
+    RowsView<U64> table{};
+    U32 last = absent;
+    U64 value = 0;
+
+    bool Add(Digest& digest, const MusicProgramView& view, U32 index) noexcept {
+        if (index == absent) {
+            digest(absent);
+            return true;
+        }
+        if (index >= view.curves.size()) return false;
+        if (last != index) {
+            if (!table.empty() && table.size() != view.curves.size()) return false;
+            value = table.empty() ? indexed::Curve(view, index) : table[index];
+            last = index;
+        }
+        if (!value) return false;
+        digest(U32{0}, value);
         return true;
     }
-    if (index >= view.curves.size()) return false;
-    const auto& curve = view.curves[index];
-    if (!curve.points.Fits(view.points.size()) || !curve.handles.Fits(view.handles.size())) return false;
-    digest(curve.points.count, curve.handles.count);
-    for (const auto& p : view.points.subspan(curve.points.first, curve.points.count)) digest(p.x, p.y);
-    for (const auto& h : view.handles.subspan(curve.handles.first, curve.handles.count))
-        digest(h.h1x, h.h1y, h.h2x, h.h2y);
-    return true;
-}
+};
 
-U64 RuleFingerprint(const MusicProgramView& view, const Rule& rule) noexcept {
+U64 RuleFingerprint(const MusicProgramView& view, const Rule& rule, CurveReader& curves) noexcept {
     Digest h("Harken.Music.Rule.1");
     h(rule.stableRuleOrdinal, rule.from.kind, rule.from.childOrdinal, rule.to.kind, rule.to.childOrdinal,
       rule.exitAt, rule.enterAt, rule.whenLate, rule.postExit, rule.preEntry);
     for (const auto* fade : {&rule.fadeOut, &rule.fadeIn}) {
         h(fade->enabled, fade->offsetNs, fade->durationNs);
-        if (!HashCurve(h, view, fade->curve)) return 0;
+        if (!curves.Add(h, view, fade->curve)) return 0;
     }
     return h.Finish();
 }
 
-bool HashSelection(Digest& h, const MusicProgramView& view, const Container& c) noexcept {
+bool HashSelection(Digest& h, const MusicProgramView& view, const Container& c, CurveReader& curves) noexcept {
     if (!c.axes.Fits(view.axes.size()) || !c.rows.Fits(view.rows.size())) return false;
     h(c.mode, c.order, c.response, c.blendPlay, c.discipline, c.memoryScope, c.sequenceEnd,
       c.retrigger, c.reset, c.avoidLastN, c.initialCursor, c.resumeFromLast, c.queueLoop,
@@ -83,7 +91,7 @@ bool HashSelection(Digest& h, const MusicProgramView& view, const Container& c) 
             if (!r.conditions.Fits(view.blendCells.size())) return false;
             for (const auto& b : view.blendCells.subspan(r.conditions.first, r.conditions.count)) {
                 h(b.kind, b.lower, b.upper, b.lowerInclusive, b.upperInclusive);
-                if (!HashCurve(h, view, b.leftCurve) || !HashCurve(h, view, b.rightCurve)) return false;
+                if (!curves.Add(h, view, b.leftCurve) || !curves.Add(h, view, b.rightCurve)) return false;
             }
         }
     }
@@ -94,6 +102,18 @@ constexpr Rule kParagraphDefault{};
 constexpr Rule kStemDefault{absent, {}, {}, ExitAt::NextBeat, EnterAt::SamePosition};
 
 } // namespace
+
+U64 indexed::Curve(const MusicProgramView& view, U32 index) noexcept {
+    if (index >= view.curves.size()) return 0;
+    const auto& curve = view.curves[index];
+    if (!curve.points.Fits(view.points.size()) || !curve.handles.Fits(view.handles.size())) return 0;
+    Digest digest("Harken.Music.GainCurve.1");
+    digest(curve.points.count, curve.handles.count);
+    for (const auto& p : view.points.subspan(curve.points.first, curve.points.count)) digest(p.x, p.y);
+    for (const auto& h : view.handles.subspan(curve.handles.first, curve.handles.count))
+        digest(h.h1x, h.h1y, h.h2x, h.h2y);
+    return digest.Finish();
+}
 
 const Node* FindNode(const MusicProgramView& view, Id id) noexcept {
     const auto it = std::lower_bound(view.nodes.begin(), view.nodes.end(), id,
@@ -163,16 +183,25 @@ U64 ProgramFingerprint(const ContainerWorldInstallViewV1& world, Id id) noexcept
 }
 
 U64 ComputeSelectionFingerprint(const MusicProgramView& view, const Node& node) noexcept {
+    return indexed::Selection(view, node, {});
+}
+
+U64 indexed::Selection(const MusicProgramView& view, const Node& node, RowsView<U64> table) noexcept {
     if (node.self.kind != PlayableKindV1::Container || node.detail >= view.containers.size() ||
         !node.children.Fits(view.children.size())) return 0;
     Digest h("Harken.Music.Selection.1");
     h(node.self.stableId, node.children.count);
     for (const auto& child : view.Children(node))
         h(child.ordinal, child.target.kind, child.target.stableId);
-    return HashSelection(h, view, view.containers[node.detail]) ? h.Finish() : 0;
+    CurveReader curves{table};
+    return HashSelection(h, view, view.containers[node.detail], curves) ? h.Finish() : 0;
 }
 
 U64 ComputeMusicProgramFingerprint(const MusicProgramView& view, const Node& node) noexcept {
+    return indexed::Program(view, node, {});
+}
+
+U64 indexed::Program(const MusicProgramView& view, const Node& node, RowsView<U64> table) noexcept {
     if (!node.children.Fits(view.children.size())) return 0;
     Digest h("Harken.Music.Program.1");
     h(node.self, node.parent, node.children.count);
@@ -182,10 +211,11 @@ U64 ComputeMusicProgramFingerprint(const MusicProgramView& view, const Node& nod
     case PlayableKindV1::Container: {
         if (node.detail >= view.containers.size()) return 0;
         const auto& c = view.containers[node.detail];
-        if (!HashSelection(h, view, c) || !c.rules.Fits(view.rules.size())) return 0;
+        CurveReader curves{table};
+        if (!HashSelection(h, view, c, curves) || !c.rules.Fits(view.rules.size())) return 0;
         h(c.rules.count);
         for (const auto& rule : view.Rules(c)) {
-            const auto fingerprint = RuleFingerprint(view, rule);
+            const auto fingerprint = RuleFingerprint(view, rule, curves);
             if (!fingerprint) return 0;
             h(fingerprint);
         }
@@ -246,7 +276,9 @@ VnResult ResolveMusicRule(const ResolvedNode& owner, Endpoint from, Endpoint to,
         if (c.rules.count) return VN_BAD_PACK;
         best = owner.role == Role::Stem ? &kStemDefault : &kParagraphDefault;
     }
-    const auto revision = RuleFingerprint(view, *best);
+    CurveReader curves{owner.handle.source.sourceBodyVintage == kCurrentWorldBodyVintageV22
+        ? view.curveFingerprints : RowsView<U64>{}};
+    const auto revision = RuleFingerprint(view, *best, curves);
     if (!revision) return VN_BAD_PACK;
     out = {owner.handle, best->stableRuleOrdinal, revision, best, owner.program};
     return VN_OK;

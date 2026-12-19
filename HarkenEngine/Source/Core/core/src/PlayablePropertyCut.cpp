@@ -5,6 +5,7 @@
 #include "harken/core/PackPlaybackView.h"
 #include "harken/core/MusicProgram.h"
 #include "harken/core/detail/MusicBlend.h"
+#include "harken/core/detail/MusicPath.h"
 
 #include <algorithm>
 #include <bit>
@@ -329,6 +330,21 @@ void AssignCutWorld(ResolvedPlayablePropertyCutViewV1& view,
     view.worldSemanticFingerprint = world.CompositeGeneration();
 }
 
+}
+
+music::U64 music::MusicPathRows(const PackPlaybackView& world, const PlayableRefV1& root,
+                                RowsView<MusicPathStep> steps) noexcept {
+    if (!WorldUsable(world) || steps.size() > UINT32_MAX ||
+        steps.empty() != (root.kind == PlayableKindV1::Sound) ||
+        (!steps.empty() && (steps.front().ownerKind != root.kind || steps.front().ownerId != root.stableId)))
+        return 0;
+    const auto* definition = FindProperty(world, root);
+    if (!definition) return 0;
+    const U64 prefix = definition->structuralAncestorCount ? definition->structuralAncestorCount
+                                                          : definition->organizationLayerAncestorCount;
+    U64 rows = prefix + 1;
+    for (const auto& step : steps) rows += step.occurrenceOrdinal == absent ? 1 : 2;
+    return rows;
 }
 
 void ResolvedPlayablePropertyCutStorageV1::Buffer::Clear() noexcept {

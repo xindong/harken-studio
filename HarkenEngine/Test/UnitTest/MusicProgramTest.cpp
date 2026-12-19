@@ -62,6 +62,35 @@ TEST(MusicProgram, EditingNinthCurvePointKeepsSelectionIdentity) {
     EXPECT_EQ(0u, ComputeMusicProgramFingerprint(view, node));
 }
 
+TEST(MusicProgram, LargeBlendKeepsTheFirstAuthoredRowAndOriginalMemberOrder) {
+    constexpr U32 members = 257, count = 8 * members + 11;
+    std::vector<ContinuousGridRowViewV1> rows;
+    for (U32 i = 0; i < count; ++i)
+        rows.push_back({90000 - i, i, 10000 - (i * 37) % members, 0, nullptr});
+    ContainerProgramViewV3 grid{};
+    grid.continuousRows = rows.data();
+    grid.continuousRowCount = count;
+    std::vector<ContinuousGridWeight> weights(count);
+    for (auto normalize : {0u, 1u}) {
+        grid.continuousNormalization = normalize;
+        for (auto capacity : {count, members}) {
+            U32 written = 0;
+            ASSERT_EQ(GridEvaluationStatus::Ok,
+                EvaluateMusicGrid({}, grid, nullptr, 0, weights.data(), capacity, &written));
+            ASSERT_EQ(members, written);
+            for (U32 i = 0; i < written; ++i) {
+                EXPECT_EQ(rows[i].stableRowOrdinal, weights[i].stableRowOrdinal);
+                EXPECT_EQ(rows[i].childStableOrdinal, weights[i].childStableOrdinal);
+                const float sum = i < 11 ? 9.f : 8.f;
+                EXPECT_FLOAT_EQ(normalize ? sum / count : sum, weights[i].weight);
+            }
+        }
+    }
+    U32 written = 0;
+    EXPECT_EQ(GridEvaluationStatus::Capacity,
+        EvaluateMusicGrid({}, grid, nullptr, 0, weights.data(), members - 1, &written));
+}
+
 TEST(MusicProgram, LongCurvesUseTheirOwnHandleSliceAndGridLocalIndices) {
     using namespace harkentest::musicgain;
     MusicProgramStorage storage;

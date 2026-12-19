@@ -161,6 +161,9 @@ struct MusicProgramView {
     RowsView<SegmentContext> isolatedContexts{};
     RowsView<IsolatedStemBinding> isolatedStems{};
     RowsView<Id> ancestors{};
+    // Only an immutable, decoded image owns this index. Mutable authoring
+    // storage and public fingerprint functions always use the source points.
+    RowsView<U64> curveFingerprints{};
 
     RowsView<Child> Children(const Node& node) const noexcept {
         return children.subspan(node.children.first, node.children.count);

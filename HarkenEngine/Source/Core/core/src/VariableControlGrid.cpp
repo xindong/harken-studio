@@ -86,12 +86,15 @@ GridEvaluationStatus EvaluateDiscreteGrid(
         (program.discreteRowCount != 0 && program.discreteRows == nullptr)) {
         return GridEvaluationStatus::Invalid;
     }
+    bool ordered = true;
     for (std::uint32_t axis = 0; axis < program.discreteAxisCount; ++axis) {
         const std::uint32_t authoredOrder =
             program.discreteAxes[axis].authoredColumnOrder;
         if (authoredOrder >= program.discreteAxisCount) {
             return GridEvaluationStatus::Invalid;
         }
+        ordered = ordered && authoredOrder == axis;
+        if (ordered) continue;
         for (std::uint32_t prior = 0; prior < axis; ++prior) {
             if (program.discreteAxes[prior].authoredColumnOrder ==
                 authoredOrder) {
@@ -128,7 +131,7 @@ GridEvaluationStatus EvaluateDiscreteGrid(
         }
         for (std::uint32_t authoredOrder = 0;
              authoredOrder < axisValueCount; ++authoredOrder) {
-            std::uint32_t axis = 0;
+            std::uint32_t axis = ordered ? authoredOrder : 0;
             while (program.discreteAxes[axis].authoredColumnOrder !=
                    authoredOrder) {
                 ++axis;
@@ -153,7 +156,30 @@ GridEvaluationStatus EvaluateDiscreteGrid(
 }
 
 namespace {
-template<class ReadCurve>
+// The music caller owns one output slot per row. Use those slots for the
+// original row indices until the merged members are back in first-use order.
+std::uint32_t MergeMusicRows(const ContainerProgramViewV3& program,
+                             ContinuousGridWeight* output) noexcept {
+    std::sort(output, output + program.continuousRowCount, [](const auto& a, const auto& b) {
+        return a.childStableOrdinal != b.childStableOrdinal ? a.childStableOrdinal < b.childStableOrdinal
+                                                            : a.stableRowOrdinal < b.stableRowOrdinal;
+    });
+    std::uint32_t write = 0;
+    for (std::uint32_t i = 0; i < program.continuousRowCount; ++i) {
+        if (!write || output[write - 1].childStableOrdinal != output[i].childStableOrdinal)
+            output[write++] = output[i];
+        else
+            output[write - 1].weight += output[i].weight;
+    }
+    std::sort(output, output + write, [](const auto& a, const auto& b) {
+        return a.stableRowOrdinal < b.stableRowOrdinal;
+    });
+    for (std::uint32_t i = 0; i < write; ++i)
+        output[i].stableRowOrdinal = program.continuousRows[output[i].stableRowOrdinal].stableRowOrdinal;
+    return write;
+}
+
+template<bool Music, class ReadCurve>
 GridEvaluationStatus EvaluateGrid(
     const ReadCurve& readCurve,
     const ContainerProgramViewV3& program,
@@ -170,15 +196,17 @@ GridEvaluationStatus EvaluateGrid(
         return GridEvaluationStatus::Invalid;
     }
     double sum = 0.0;
+    const bool merge = Music && output && outputCapacity >= program.continuousRowCount;
     std::uint32_t memberCount = 0;
     for (std::uint32_t rowIndex = 0; rowIndex < program.continuousRowCount;
          ++rowIndex) {
         const auto& row = program.continuousRows[rowIndex];
-        bool firstOccurrence = true;
-        for (std::uint32_t prior = 0; prior < rowIndex; ++prior)
-            firstOccurrence = firstOccurrence &&
-                program.continuousRows[prior].childStableOrdinal != row.childStableOrdinal;
-        memberCount += firstOccurrence;
+        if (!merge) {
+            bool firstOccurrence = true;
+            for (std::uint32_t prior = 0; firstOccurrence && prior < rowIndex; ++prior)
+                firstOccurrence = program.continuousRows[prior].childStableOrdinal != row.childStableOrdinal;
+            memberCount += firstOccurrence;
+        }
         if (row.cellCount != axisValueCount ||
             (row.cellCount != 0 && row.cells == nullptr)) {
             return GridEvaluationStatus::Invalid;
@@ -187,6 +215,7 @@ GridEvaluationStatus EvaluateGrid(
         const auto status =
             EvaluateContinuousRow(readCurve, row, axisValues, &weight);
         if (status != GridEvaluationStatus::Ok) return status;
+        if (merge) output[rowIndex] = {rowIndex, row.childStableOrdinal, weight};
         if (weight > 0.0f) {
             sum += weight;
             if (!std::isfinite(sum)) return GridEvaluationStatus::Invalid;
@@ -196,8 +225,12 @@ GridEvaluationStatus EvaluateGrid(
         (memberCount != 0 && output == nullptr)) {
         return GridEvaluationStatus::Capacity;
     }
-    std::uint32_t write = 0;
-    for (std::uint32_t rowIndex = 0; rowIndex < program.continuousRowCount;
+    std::uint32_t write = merge ? MergeMusicRows(program, output) : 0;
+    if (merge) {
+        for (std::uint32_t i = 0; i < write; ++i)
+            if (!std::isfinite(output[i].weight)) return GridEvaluationStatus::Invalid;
+    }
+    for (std::uint32_t rowIndex = 0; !merge && rowIndex < program.continuousRowCount;
          ++rowIndex) {
         const auto& row = program.continuousRows[rowIndex];
         float weight = 0.0f;
@@ -232,7 +265,7 @@ GridEvaluationStatus EvaluateContinuousGrid(
         y = curve->curve.Eval(x);
         return true;
     };
-    return EvaluateGrid(read, program, axisValues, axisValueCount, output, outputCapacity, outCount);
+    return EvaluateGrid<false>(read, program, axisValues, axisValueCount, output, outputCapacity, outCount);
 }
 
 GridEvaluationStatus music::EvaluateMusicGrid(
@@ -240,7 +273,7 @@ GridEvaluationStatus music::EvaluateMusicGrid(
     const float* values, U32 axisCount, ContinuousGridWeight* output,
     U32 outputCapacity, U32* outCount) noexcept {
     const auto read = [&](U32 id, float x, float& y) { return EvaluateMusicCurve(view, id, x, y); };
-    return EvaluateGrid(read, program, values, axisCount, output, outputCapacity, outCount);
+    return EvaluateGrid<true>(read, program, values, axisCount, output, outputCapacity, outCount);
 }
 
 } // namespace harken

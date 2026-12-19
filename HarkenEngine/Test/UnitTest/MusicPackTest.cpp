@@ -1,4 +1,5 @@
 #include "Common/MusicPackFixture.h"
+#include "harken/core/detail/MusicPath.h"
 #include "music/MusicRevision.h"
 
 namespace {
@@ -59,6 +60,7 @@ TEST(MusicPack, MixedInitAndMusicContent) {
             steps = {{PlayableKindV1::Segment, f.rootId, 0},
                      {PlayableKindV1::Track, f.trackId, 0, 0, f.clipId}};
         } else steps = {{PlayableKindV1::Container, f.rootId, 0, 0}};
+        EXPECT_EQ(root.demand.maxFullRows, MusicPathRows(world, ref, steps));
         ResolvedPlayablePropertyCutStorageV1 cut;
         ASSERT_TRUE(cut.Reset({}));
         ASSERT_EQ(ResolvedPlayablePropertyCutStatusV1::Ok, cut.ResolveMusic(world, ref, steps));
@@ -115,6 +117,7 @@ TEST(MusicPack, RejectsInactiveSelectionSettingsAndPreservesEffectiveChoices) {
     EXPECT_TRUE(bad(c.retrigger, RetriggerPolicyV1::RestartExisting));
     EXPECT_TRUE(bad(c.evaluationPeriodFrames, 128u));
     EXPECT_TRUE(bad(c.memoryScope, MemoryScopeV1::Global));
+    EXPECT_TRUE(bad(p.axes.front().columnOrder, 7u));
     EXPECT_TRUE(bad(c.order, m::Order::Random));
     EXPECT_TRUE(bad(c.normalization, 1u));
     EXPECT_TRUE(bad(c.envelopeFrames, 32u));
@@ -187,6 +190,59 @@ TEST(MusicPack, BlendLimitsAccountForDistinctAndImplicitChildren) {
     EXPECT_TRUE(f.Build());
 }
 
+TEST(MusicPack, SharedLongCurveIsIndexedOnlyOnTheDecodedImage) {
+    Fixture f;
+    f.MakeMatch(f.Stereo(256, .25f, 0));
+    auto& p = f.music;
+    auto& c = p.containers.front();
+    constexpr m::U32 count = 4096;
+    c.mode = m::Mode::Blend;
+    c.rows.count = count;
+    p.rows.clear();
+    p.matchCells.clear();
+    p.curves.push_back({43, {0, count + 1}, {0, count}});
+    p.points.push_back({0, 0});
+    for (m::U32 i = 0; i < count; ++i) {
+        p.rows.push_back({i, i, 0, 0});
+        p.rows.back().conditions = {i, 1};
+        p.blendCells.push_back({ContinuousCellKindV1::Interval, 0, 1, 1, 1, 0});
+        const auto x = float(i) / count, y = float(i + 1) / count;
+        p.points.push_back({y, y});
+        p.handles.push_back({x, x, y, y});
+    }
+    ASSERT_TRUE(f.Build());
+    ASSERT_TRUE(p.View().curveFingerprints.empty());
+    PackCanonicalImage image;
+    ASSERT_EQ(VN_OK, ParsePackCanonicalImage(f.content.data(), f.content.size(), &image));
+    CurrentWorldBodyImage body;
+    ASSERT_TRUE(body.Decode(image.partitionBody.data(), image.partitionBody.size(), 22,
+                            CurrentWorldDecodeMode::StrictPackPartition));
+    const auto* world = body.ProductionView();
+    ASSERT_NE(nullptr, world);
+    ASSERT_NE(nullptr, world->musicProgram);
+    const auto& decoded = *world->musicProgram;
+    ASSERT_EQ(1u, decoded.curveFingerprints.size());
+    const auto original = decoded.nodes[0].programFingerprint;
+    ASSERT_EQ(original, ComputeMusicProgramFingerprint(p.View(), p.nodes[0]));
+    EXPECT_EQ(WorldInstallStatus::Ok, m::ValidateMusicLocal(*world));
+    auto edited = p;
+    edited.points[count - 1].y *= .5f;
+    auto changed = edited.View();
+    ASSERT_TRUE(changed.curveFingerprints.empty());
+    const auto revision = ComputeMusicProgramFingerprint(changed, changed.nodes[0]);
+    ASSERT_NE(original, revision);
+    changed.curveFingerprints = decoded.curveFingerprints;
+    EXPECT_EQ(revision, ComputeMusicProgramFingerprint(changed, changed.nodes[0]));
+    auto invalid = *world;
+    invalid.musicProgram = &changed;
+    EXPECT_EQ(WorldInstallStatus::InvalidWorld, m::ValidateMusicLocal(invalid));
+    edited.nodes[0].programFingerprint = revision;
+    EXPECT_EQ(WorldInstallStatus::InvalidWorld, m::ValidateMusicLocal(invalid));
+    changed.curveFingerprints = {};
+    EXPECT_EQ(WorldInstallStatus::Ok, m::ValidateMusicLocal(invalid));
+    EXPECT_EQ(original, ComputeMusicProgramFingerprint(decoded, decoded.nodes[0]));
+}
+
 TEST(MusicPack, DeepLiveBranchesUseActualRows) {
     constexpr unsigned depth = 73;
     Fixture f;
@@ -196,6 +252,12 @@ TEST(MusicPack, DeepLiveBranchesUseActualRows) {
     occurrence.payload.values[0].bits = std::bit_cast<std::uint32_t>(-3.f);
     occurrence.payload.values[3].bits = 4;
     occurrence.occurrenceSemanticFingerprint = ComputePlayableOccurrenceFingerprintV1(occurrence);
+    const auto sibling = f.AddSound(f.secondSoundId, f.Stereo(1024, 0, .5f));
+    f.AddOccurrence(f.music.nodes.front().self, sibling, 1);
+    f.music.children.insert(f.music.children.begin() + 1, m::Child{1, sibling});
+    f.music.nodes.front().children.count = 2;
+    for (unsigned i = 1; i < depth; ++i) ++f.music.nodes[i].children.first;
+    f.music.rows[1].childOrdinal = f.music.rows[1].occurrenceOrdinal = 1;
     ASSERT_TRUE(f.Build());
     auto config = harkentest::MakeNullConfig();
     config.maxTriggerDepth = 2;
@@ -223,7 +285,14 @@ TEST(MusicPack, DeepLiveBranchesUseActualRows) {
     std::vector<m::MusicPathStep> path;
     for (const auto& row : f.music.nodes)
         path.push_back({row.self.kind, row.self.stableId, 0, 0});
+    EXPECT_EQ(cost.maxFullRows, MusicPathRows(world, root, path));
     ResolvedPlayablePropertyCutStorageV1 cut;
+    const m::MusicPathStep shallow{root.kind, root.stableId, 1, 1};
+    const auto shortRows = m::MusicPathRows(world, root, {&shallow, 1});
+    ASSERT_EQ(3u, shortRows);
+    ASSERT_TRUE(cut.Reset({.maxPathRows = static_cast<m::U32>(shortRows)}));
+    ASSERT_EQ(ResolvedPlayablePropertyCutStatusV1::Ok, cut.ResolveMusic(world, root, {&shallow, 1}));
+    EXPECT_EQ(f.secondSoundId, cut.View().leaf.stableId);
     ASSERT_TRUE(cut.Reset({}));
     EXPECT_EQ(ResolvedPlayablePropertyCutStatusV1::Capacity, cut.ResolveMusic(world, root, path));
     ASSERT_TRUE(cut.Reset({.maxPathRows = 2 * depth + 1}));
@@ -281,6 +350,8 @@ TEST(MusicPack, BlendCountsDistinctChildrenAndKeepsUnmappedSimultaneousVoicesInP
         using Status = ResolvedPlayablePropertyCutStatusV1;
         m::MusicPathStep path[]{{root.kind, root.stableId, 1, m::absent}};
         if (shape == Shape::UnmappedTogether) {
+            EXPECT_EQ(2u, MusicPathRows(world, root, path));
+            EXPECT_EQ(3u, node.demand.maxFullRows);
             EXPECT_EQ(Status::Ok, cut.ResolveMusic(world, root, path));
             EXPECT_EQ(2u, cut.View().pathCount);
             EXPECT_EQ(f.secondSoundId, cut.View().leaf.stableId);
@@ -658,6 +729,7 @@ TEST(MusicPack, StandaloneStemProvesItsAncestorAndCatchesAnIncompatibleParent) {
     EXPECT_EQ(context.timingFingerprint, stem.segmentContext->timingFingerprint);
     EXPECT_EQ(4u, stem.demand.maxFullRows);
     const m::MusicPathStep step{PlayableKindV1::Track, track.trackId, 0, 0, track.clipId};
+    EXPECT_EQ(4u, m::MusicPathRows(old, stem.handle->self, {&step, 1}));
     ResolvedPlayablePropertyCutStorageV1 cut;
     ASSERT_TRUE(cut.Reset({}));
     ASSERT_EQ(ResolvedPlayablePropertyCutStatusV1::Ok, cut.ResolveMusic(

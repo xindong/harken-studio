@@ -1,4 +1,5 @@
 #include "harken/core/MusicProgramCodec.h"
+#include "harken/core/detail/MusicFingerprint.h"
 
 #include <algorithm>
 #include <cmath>
@@ -153,7 +154,7 @@ bool CheckContainer(const Container& c, const MusicProgramView& view, const Node
     const auto axes = view.axes.subspan(c.axes.first, c.axes.count);
     for (U32 i = 0; i < axes.size(); ++i) {
         if (axes[i].variable == Id{} || axes[i].stableAxisOrdinal == absent ||
-            (i && axes[i - 1].columnOrder >= axes[i].columnOrder)) return false;
+            axes[i].columnOrder != i) return false;
     }
     if (!Unique(axes, [](const Axis& axis) { return axis.stableAxisOrdinal; }, budget) ||
         !Unique(axes, [](const Axis& axis) { return axis.variable; }, budget)) return false;
@@ -204,6 +205,11 @@ bool ValidateRows(const ContainerWorldInstallViewV1& world, const MusicProgramVi
                   const detail::PackDecodeBudget& budget) {
     if (world.trackScheduleCount || world.segmentScheduleCount || world.containerCount ||
         world.transitionCount || v.nodes.size() > kHardPlayablePropertyProgramCapacity ||
+        v.clips.size() > world.playableOccurrenceCount ||
+        v.isolatedStems.size() > v.nodes.size() || v.isolatedContexts.size() > v.isolatedStems.size() ||
+        v.ancestors.size() > kHardPlayablePropertyChildRowCapacity ||
+        v.trackBounds.size() > v.tracks.size() || v.curves.size() > v.handles.size() ||
+        v.curves.size() > v.points.size() || v.handles.size() != v.points.size() - v.curves.size() ||
         world.playablePropertyCount > kHardPlayablePropertyProgramCapacity ||
         world.playableOccurrenceCount > kHardPlayableOccurrencePropertyCapacity ||
         (world.playablePropertyCount && !world.playableProperties) ||
@@ -227,9 +233,17 @@ bool ValidateRows(const ContainerWorldInstallViewV1& world, const MusicProgramVi
     Usage ancestors(v.ancestors, charge);
     Usage occurrences(RowsView<PlayableOccurrencePropertyViewV1>{
         world.playableOccurrences, world.playableOccurrenceCount}, charge);
-    for (const auto& curve : v.curves)
+    if (!v.curveFingerprints.empty() && v.curveFingerprints.size() != v.curves.size()) return false;
+    std::vector<U64> curveFingerprints;
+    detail::DecodeResize(curveFingerprints, v.curves.size(), charge);
+    for (std::size_t i = 0; i < v.curves.size(); ++i) {
+        const auto& curve = v.curves[i];
         if (curve.stableOrdinal == absent || !points.Mark(curve.points) || !handles.Mark(curve.handles) ||
             !ValidateCurve(v, curve)) return false;
+        const auto value = indexed::Curve(v, static_cast<U32>(i));
+        if (!value || (!v.curveFingerprints.empty() && v.curveFingerprints[i] != value)) return false;
+        curveFingerprints[i] = value;
+    }
     if (!Unique(v.curves, [](const auto& curve) { return curve.stableOrdinal; }, budget)) return false;
     for (const auto& cell : v.matchCells)
         if (cell.kind > DiscreteCellKindV1::Wildcard ||
@@ -323,13 +337,20 @@ bool ValidateRows(const ContainerWorldInstallViewV1& world, const MusicProgramVi
                 if (c.mode == Mode::Blend && !blendCells.Mark(row.conditions)) return false;
             }
         }
-        if (n.programFingerprint != ComputeMusicProgramFingerprint(v, n)) return false;
+        if (n.programFingerprint != indexed::Program(v, n, curveFingerprints)) return false;
     }
     for (U32 i = 0; i < v.isolatedContexts.size(); ++i) {
         const auto& context = v.isolatedContexts[i];
         if (context.segmentId == Id{} || !Valid(context.clock) || !Valid(context.ticks) ||
             !context.timingFingerprint || context.timingFingerprint != ComputeTimingFingerprint(context) ||
             (i && v.isolatedContexts[i - 1].segmentId >= context.segmentId)) return false;
+    }
+    // Shared ancestor slices still require independent property evidence for
+    // each bound node. Bound the total visits before traversing any long chain.
+    U64 proofRows = 0;
+    for (const auto& binding : v.isolatedStems) {
+        proofRows += binding.ancestorChain.count;
+        if (proofRows > kHardPlayablePropertyChildRowCapacity) return false;
     }
     for (U32 i = 0; i < v.isolatedStems.size(); ++i) {
         const auto& b = v.isolatedStems[i];

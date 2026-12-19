@@ -2,6 +2,7 @@
 #include "harken/core/MusicProgramCodec.h"
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/core/detail/CurrentWorldValidation.h"
+#include "harken/core/detail/MusicFingerprint.h"
 #include "harken/param/VariableService.h"
 
 #include <array>
@@ -145,6 +146,7 @@ struct CurrentWorldBodyImage::Impl {
     detail::PackDecodeCharge staging;
     std::unique_ptr<music::MusicProgramStorage> musicStorage;
     music::MusicProgramView musicView{};
+    std::vector<std::uint64_t> musicCurveFingerprints;
     struct OwnedPayload {
         PlayablePropertyPayloadViewV1 view{};
         std::vector<SendV1> sends;
@@ -1478,6 +1480,14 @@ CurrentWorldBodyDecodeResult CurrentWorldBodyImage::DecodeWithBudget(
                 if (status != WorldInstallStatus::Ok)
                     return status == WorldInstallStatus::Capacity ? CurrentWorldBodyDecodeResult::Capacity
                                                                   : CurrentWorldBodyDecodeResult::Invalid;
+                // Validation has proved that the slices partition the point and
+                // handle tables. Store one digest per curve in the immutable image.
+                auto& fingerprints = decoded->musicCurveFingerprints;
+                auto& program = decoded->musicView;
+                detail::DecodeResize(fingerprints, program.curves.size(), decoded->staging);
+                for (std::size_t i = 0; i < fingerprints.size(); ++i)
+                    fingerprints[i] = music::indexed::Curve(program, static_cast<std::uint32_t>(i));
+                program.curveFingerprints = fingerprints;
             }
             const auto sections = detail::ValidateCurrentWorldSectionGroupsWithBudget(decoded->view, budget);
             if (sections != WorldInstallStatus::Ok)
