@@ -911,6 +911,9 @@ public:
     }
     bool Publish(TimelineArmToken token) noexcept;
     ArmPublishStatus PublishExact(TimelineArmToken token) noexcept;
+    // The control thread still owns the unpublished page at this boundary.
+    ArmPublishStatus PublishFixedBatch(const TimelineArmToken* tokens,
+        std::size_t count, std::uint64_t startFrame) noexcept;
     bool ClaimAudioSlice(TimelineArmToken token) noexcept;
     bool ProveLaneStart(TimelineArmToken token,
                         std::uint64_t executeFrame,

@@ -151,7 +151,6 @@ struct ContainerPreparationContext {
     bool relativeSoundTreeBatch = false, originalPlainSoundRoute = false;
     bool initialVcUsesImmediateLane = false;
     bool hasRelativeSoundMember = false;
-    bool pendingSoundGroup = false;
     bool containerBatchCompatible = true, soundBatchCompatible = true;
     bool mixedSoundBatchCompatible = true;
 };

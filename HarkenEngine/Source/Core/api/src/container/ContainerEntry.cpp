@@ -160,13 +160,12 @@ ContainerPreparationContext MakeActionContainerPreparationContext(
     context.engine = plan.engine;
     context.initialSoundSequenceQueueRoute = plan.initialSoundSequenceQueueRoute;
     context.materializationSequence = plan.materializationSequence;
-    // A group cannot publish its resident members before the streamed
-    // members have buffered. Its fixed members still use absolute frames.
-    const bool relativeSound = plan.stepCount == 1 && !planned.deferredFrame && planned.step &&
-        planned.step->opcode == harken::ActionOpcodeV1::Play &&
+    // Relative Sounds use their common pending lane. Each fixed group
+    // owns its own start boundary, even within the same firing.
+    const bool relativeSound = (plan.stepCount == 1 || plan.materializingSoundGroup) &&
+        !planned.deferredFrame && planned.step && planned.step->opcode == harken::ActionOpcodeV1::Play &&
         planned.step->target.kind == harken::ActionTargetKindV1::Sound;
-    context.pendingSoundGroup = plan.materializingSoundGroup;
-    context.materializingDeferred = plan.materializingDeferred && !relativeSound && !context.pendingSoundGroup;
+    context.materializingDeferred = plan.materializingDeferred && !relativeSound;
     context.initialMediaWaitAllowed = !context.materializingDeferred && !planned.deferred && planned.deferredFrame == 0;
     if (plan.materializingDeferred && planned.step != nullptr) {
         context.preparedDeferredSequence = ResolveInitialActionPreparationSequence(

@@ -2092,6 +2092,42 @@ ArmPublishStatus TimelineArmTable::PublishExact(
         ? ArmPublishStatus::Published : ArmPublishStatus::Invalid;
 }
 
+ArmPublishStatus TimelineArmTable::PublishFixedBatch(const TimelineArmToken* tokens,
+    std::size_t count, std::uint64_t startFrame) noexcept {
+    if (!tokens || count == 0) return ArmPublishStatus::Invalid;
+    // An armed source cannot be claimed by audio until its timeline page
+    // is submitted. Reserve the whole set before changing any arm state.
+    std::size_t held = 0;
+    auto result = ArmPublishStatus::Published;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto token = tokens[i];
+        auto* row = Resolve(token);
+        if (!row) {
+            result = ArmPublishStatus::Invalid;
+            break;
+        }
+        if (row->reservation.test_and_set(std::memory_order_acquire)) {
+            result = ArmPublishStatus::DeferredReservation;
+            break;
+        }
+        ++held;
+        if (!IdentityMatches(*row, token) || row->renderSlot != token.renderSlot ||
+            row->renderGeneration != token.renderGeneration || row->startFrame != startFrame ||
+            row->pendingImmediateStart || row->parentGroup.Valid() ||
+            row->authoredControl.stage == AuthoredControlStage::Pending ||
+            row->state.load(std::memory_order_acquire) != ArmState::Armed) {
+            result = ArmPublishStatus::Invalid;
+            break;
+        }
+    }
+    if (result == ArmPublishStatus::Published) {
+        for (std::size_t i = 0; i < count; ++i)
+            rows_[tokens[i].slot].state.store(ArmState::Published, std::memory_order_release);
+    }
+    while (held) rows_[tokens[--held].slot].reservation.clear(std::memory_order_release);
+    return result;
+}
+
 bool TimelineArmTable::BindPendingImmediateStart(
     TimelineArmToken token, std::uint64_t startFrame,
     std::uint64_t armDeadline, bool beforeInstallation) noexcept {

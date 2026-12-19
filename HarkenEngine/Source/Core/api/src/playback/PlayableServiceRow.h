@@ -46,6 +46,15 @@
 #include "harken/render/VoiceTimelineSink.h"
 
 namespace harken {
+// Control-side ownership ends as soon as every arm on this boundary
+// publishes or cancels. Identity includes the invocation, not just the slot.
+struct EngineFixedSoundStart {
+    std::vector<EnginePlayableServiceReference> members;
+    std::vector<TimelineArmToken> arms;
+    std::uint64_t waitingSequence = UINT64_MAX;
+    PlayableControlReason failure = PlayableControlReason::None;
+};
+
 struct EnginePlayableServiceRow {
     using UnpublishedVariableGroupCancellation =
         EngineServiceFeatureArrays::UnpublishedVariableGroupCancellation;
@@ -90,6 +99,7 @@ public:
     std::uint32_t pendingFutureCount = 0;
     bool pendingImmediateRetry = false;
     bool pendingFixedSoundPrebuffer = false;
+    std::shared_ptr<EngineFixedSoundStart> fixedSoundStart;
     std::uint64_t pendingDirectEntryFrame = 0;
     bool zeroWorkMarker = false;
     bool hasZeroWorkCompletion = false;

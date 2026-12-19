@@ -274,7 +274,7 @@ bool PrepareContainerSingleLeaf(
         context.startFrame;
     const bool hasRelativeSoundMember = context.hasRelativeSoundMember;
     const bool mixedSoundTiming = instanceKind == harken::PlayableKind::Sound &&
-        context.playCount > 1u && (hasRelativeSoundMember || context.pendingSoundGroup);
+        context.playCount > 1u && hasRelativeSoundMember;
     // Ordinary leaf batches share placement after all source acknowledgements.
     // Queue and variable-control cohorts retain their own publication owners.
     bool pendingImmediateEntry =

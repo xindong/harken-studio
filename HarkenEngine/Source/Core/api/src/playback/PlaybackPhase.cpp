@@ -41,6 +41,84 @@
 
 namespace harken_api {
 
+// Simultaneous fixed starts can share a firing with other, independently
+// timed starts. Each boundary owns a separate set of installed arms.
+static void ServiceFixedSoundStart(PlaybackVisit& visit) noexcept {
+    using namespace harken;
+    auto& engine = visit.engine;
+    auto& row = visit.row;
+    const auto group = row.fixedSoundStart;
+    const auto sequence = visit.observedAudioSequence;
+    if (group->waitingSequence == sequence && group->failure == PlayableControlReason::None) {
+        visit.blockPublication();
+        return;
+    }
+    const auto frame = row.startFrame;
+    const auto page = frame / visit.blockFrames;
+    const auto reserve = std::max<std::uint64_t>(engine.timelinePool.PublishLeadQuanta(),
+                                                   engine.controlUpdateQuanta + 1u);
+    const bool writable = page > sequence && frame >= engine.timelinePool.PublishCutoffFrame();
+    bool waiting = false;
+    for (std::size_t i = 0; i < group->members.size() && group->failure == PlayableControlReason::None; ++i) {
+        const auto* member = engine.ResolvePlayableService(group->members[i]);
+        TimelineArmObservation arm{};
+        if (!member || member->fixedSoundStart != group || member->startFrame != frame ||
+            member->phase != EnginePlayableStartPhase::AwaitingArmAck || member->pendingCancellationIntent ||
+            !Engine::SameOriginalSingleArm(member->arm, group->arms[i]) ||
+            !engine.timelineArms.Observe(member->arm, &arm) ||
+            (arm.state != ArmState::PendingApply && arm.state != ArmState::Armed)) {
+            group->failure = PlayableControlReason::StartRefused;
+            break;
+        }
+        waiting |= !IsTimelyTimelineArmAck(arm.state, arm.armedCompletionSequence, sequence, page);
+        if (member->pendingFixedSoundPrebuffer) {
+            EngineTimelineVoiceInstallIdentity installed{};
+            const auto ready = engine.CaptureTimelineVoiceInstallIdentity(member->renderHandle, &installed) &&
+                Engine::SameOriginalSingleArm(installed.startArm, member->arm) && installed.streamed
+                ? engine.CapturedTimelineStreamStartStatus(installed) : VariableReadCutStatus::Failed;
+            waiting |= ready == VariableReadCutStatus::Waiting;
+            if (ready == VariableReadCutStatus::Failed) group->failure = PlayableControlReason::StartRefused;
+        }
+    }
+    if (group->failure == PlayableControlReason::None) {
+        if (!writable) {
+            group->failure = PlayableControlReason::Deadline;
+        } else if (!waiting) {
+            const auto result = engine.timelineArms.PublishFixedBatch(group->arms.data(), group->arms.size(), frame);
+            waiting = result == ArmPublishStatus::DeferredReservation;
+            if (result == ArmPublishStatus::Invalid) group->failure = PlayableControlReason::StartRefused;
+        }
+        if (waiting && group->failure == PlayableControlReason::None) {
+            if (page - sequence >= reserve) {
+                group->waitingSequence = sequence;
+                visit.blockPublication();
+                return;
+            }
+            group->failure = PlayableControlReason::Deadline;
+        }
+    }
+    for (const auto& reference : group->members) {
+        auto* member = engine.ResolvePlayableService(reference);
+        if (!member || member->fixedSoundStart != group ||
+            member->phase != EnginePlayableStartPhase::AwaitingArmAck) continue;
+        if (group->failure == PlayableControlReason::None) {
+            member->phase = EnginePlayableStartPhase::Filed;
+        } else {
+            if (!AbortTimelineArm(engine, member->arm)) {
+                visit.blockPublication();
+                continue;
+            }
+            member->phase = EnginePlayableStartPhase::Cancelling;
+            member->controlLifecycle = PlayableControlLifecycle::FailingSourceActive;
+            member->controlReason = group->failure;
+            member->pendingFutureCount = 0;
+        }
+        member->pendingFixedSoundPrebuffer = false;
+        member->fixedSoundStart.reset();
+    }
+    if (group->failure == PlayableControlReason::None) visit.requirePublication(frame);
+}
+
 RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
     auto& engine = visit.engine;
     auto& row = visit.row;
@@ -55,6 +133,10 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
         case harken::EnginePlayableStartPhase::PendingImmediateEntry:
             return RowStep::Next;
         case harken::EnginePlayableStartPhase::AwaitingArmAck: {
+            if (row.fixedSoundStart) {
+                ServiceFixedSoundStart(visit);
+                return RowStep::Next;
+            }
             harken::TimelineArmObservation arm{};
             if ((row.parentService.Valid() || row.queueMode) &&
                 ObservePlayableSourceLifecycle(engine, row, &arm)) {

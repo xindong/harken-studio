@@ -482,12 +482,24 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         if (!plan.pageWindowAdmitted) return retry();
     }
 
+    std::shared_ptr<EngineFixedSoundStart> fixed;
     if (record.soundGroup) {
         const auto sources = PrepareSoundGroupSources(engine, plan, record);
         if (sources == VN_BACKPRESSURE) return retry();
         if (sources != VN_OK) {
             failPlay(sources, ActionDeferredTerminalReason(sources));
             return finalize();
+        }
+        if (record.intendedBoundaryFrame != 0) {
+            try {
+                fixed = std::make_shared<EngineFixedSoundStart>();
+                fixed->members.reserve(plan.playCount);
+                fixed->arms.reserve(plan.playCount);
+            } catch (const std::bad_alloc&) {
+                detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::EngineStorage);
+                failPlay(VN_OUT_OF_MEMORY, ActionDeferredTerminalReason(VN_OUT_OF_MEMORY));
+                return finalize();
+            }
         }
     }
     const bool reserved = ReserveImmediateActionPlays(&plan, plan.playCount + plan.stopCount);
@@ -528,6 +540,13 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 attempt->row->phase == EnginePlayableStartPhase::Free) {
                 engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 return;
+            }
+            auto& row = *attempt->row;
+            if (fixed && !row.zeroWorkMarker) {
+                fixed->members.push_back({row.identity, row.ownerInstance, row.ownerEpoch, row.invocationGeneration});
+                fixed->arms.push_back(row.arm);
+                row.pendingFixedSoundPrebuffer = row.usesCapturedVoice && row.capturedVoice.Facts().streamed;
+                row.fixedSoundStart = fixed;
             }
             blockNewPageStart(attempt->row);
             auto result = DeferredActionResult(member, ActionStepState::Active, VN_OK, ActionTerminalReason::None);
