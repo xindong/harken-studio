@@ -1,4 +1,7 @@
 #include "Common/MusicHost.h"
+#if HARKEN_ENGINE_DEV
+#include <harken/HarkenDevelopment.h>
+#endif
 
 namespace {
 using namespace harkentest::musichost;
@@ -131,6 +134,36 @@ void WriteAt(Host& host, std::uint64_t at, VnVariableId id, float value) {
     ASSERT_EQ(VN_OK, Vn_SetValue(id, value));
 }
 
+#if HARKEN_ENGINE_DEV
+void CheckJournal(const Host& host, VnObjectId owner, VnObjectId source, VnObjectId target,
+                  VnMusicTransitionStage stage, std::uint64_t sync, std::uint64_t lock,
+                  std::uint64_t sourceEnd = UINT64_MAX) {
+    std::uint64_t cursor = 0;
+    VnMusicTransitionV1 found{};
+    for (;;) {
+        VnMusicTransitionV1 record{};
+        record.structSize = sizeof(record);
+        ASSERT_EQ(VN_OK, Vn_MonitorReadMusicTransition(cursor, &record));
+        if (!record.sequence) break;
+        ASSERT_GT(record.sequence, cursor);
+        ASSERT_EQ(0u, record.droppedBefore);
+        cursor = record.sequence;
+        if (record.firing == host.firing && record.ownerId == owner && record.stage == stage &&
+            record.sourceId == source && record.targetId == target) found = record;
+    }
+    ASSERT_NE(0u, found.sequence) << "stage " << stage << " records " << cursor;
+    EXPECT_EQ(VN_OK, found.result);
+    EXPECT_EQ(sync, found.syncFrame);
+    EXPECT_EQ(lock, found.lockFrame);
+    EXPECT_NE(0u, found.ownerInstance);
+    EXPECT_NE(found.sourceInstance, found.targetInstance);
+    if (sourceEnd != UINT64_MAX) EXPECT_EQ(sourceEnd, found.sourceEndFrame);
+    if (stage == VN_MUSIC_TRANSITION_SYNCED) EXPECT_EQ(sync, found.actualSyncFrame);
+    if (stage == VN_MUSIC_TRANSITION_STARTED) EXPECT_EQ(lock, found.actualStartFrame);
+    if (stage == VN_MUSIC_TRANSITION_CANCELLED) EXPECT_EQ(UINT64_MAX, found.actualStartFrame);
+}
+#endif
+
 TEST(MusicNestedHost, Case13BossDefeatAndPhaseResetShareTheSameInputCut) {
     Host host;
     Nested scene(host.pack);
@@ -154,6 +187,10 @@ TEST(MusicNestedHost, Case13BossDefeatAndPhaseResetShareTheSameInputCut) {
     Sample(host, start + frame(13.5), .375f, .125f);
     Sample(host, start + frame(14), .1875f, .125f);
     Sample(host, start + frame(14.5), 0, .125f);
+#if HARKEN_ENGINE_DEV
+    CheckJournal(host, scene.outer, scene.inside, scene.outside, VN_MUSIC_TRANSITION_SYNCED,
+        start + frame(13.5), start + frame(13.5), start + frame(14.5));
+#endif
     ASSERT_NO_FATAL_FAILURE(host.Stop());
 }
 
@@ -175,6 +212,11 @@ TEST(MusicNestedHost, Case14CaveLocksTheForestAndWithdrawalUsesTheLatestTime) {
         ASSERT_NO_FATAL_FAILURE(host.RenderTo(start + frame(25)));
         Sample(host, start, .125f, 0);
         Sample(host, start + frame(23.5) - 1, .125f, 0);
+#if HARKEN_ENGINE_DEV
+        CheckJournal(host, scene.outer, scene.inside, scene.outside,
+            returnToForest ? VN_MUSIC_TRANSITION_CANCELLED : VN_MUSIC_TRANSITION_SYNCED,
+            start + frame(24), start + frame(24));
+#endif
         if (returnToForest) {
             Sample(host, start + frame(23.5), .125f, 0);
             Sample(host, start + frame(24), .0625f, .125f);
@@ -208,6 +250,17 @@ TEST(MusicNestedHost, Case14LateReselectionRetainsOnlyTheOuterEntryRule) {
         Sample(host, start + at - 1, .375f, .125f);
         Sample(host, start + at, 0, .25f);
         Sample(host, start + at + frame(.25), 0, .25f);
+#if HARKEN_ENGINE_DEV
+        const auto pickup = std::find_if(host.right.begin(), host.right.end(), [](float value) {
+            return value > .01f;
+        });
+        ASSERT_NE(host.right.end(), pickup);
+        const auto lock = static_cast<std::uint64_t>(pickup - host.right.begin());
+        CheckJournal(host, scene.outer, scene.outside, scene.inside, VN_MUSIC_TRANSITION_STARTED,
+                     start + at, lock);
+        CheckJournal(host, scene.outer, scene.outside, scene.inside, VN_MUSIC_TRANSITION_SYNCED,
+                     start + at, lock);
+#endif
         ASSERT_NO_FATAL_FAILURE(host.Stop());
     }
 }
