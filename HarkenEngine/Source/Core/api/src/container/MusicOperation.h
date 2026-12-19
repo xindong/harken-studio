@@ -9,8 +9,7 @@ VnResult AppendMusicGain(harken::EngineMusicOperation& operation, std::size_t bi
 VnResult StageMusicOperations(harken::EngineMusicTree& tree, std::uint64_t now,
     std::vector<harken::music::MusicAudioOperation*>& pending);
 void ReleaseMusicHistory(harken::EngineMusicTree& tree, harken::music::SelectionHistory& history) noexcept;
-VnResult ReserveMusicHistory(const harken::music::TreePlan& plan, std::uint64_t through,
-    harken::music::SelectionHistory& history);
+VnResult ReserveMusicHistory(const harken::music::TreePlan& plan, harken::music::SelectionHistory& history);
 bool MusicLeafIncluded(const harken::music::TreePlan& plan, const harken::music::PlannedLeaf& leaf,
     std::uint64_t through) noexcept;
 

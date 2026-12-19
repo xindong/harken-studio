@@ -242,6 +242,14 @@ bool MusicLeafIncluded(const mu::TreePlan& plan, const mu::PlannedLeaf& leaf, U6
 }
 
 VnResult StageMusicOperations(Tree& tree, U64 now, std::vector<mu::MusicAudioOperation*>& pending) {
+    // Keep one clock even when the selected branch contains no physical leaves.
+    // A silent Match must still observe pause and resume on the audio thread.
+    if (!tree.activated) {
+        mu::Attempt clock{};
+        clock.op.root = tree.plan.origin.identity.root;
+        clock.transport = tree.plan.origin.identity.transport;
+        Operation(tree, clock, Purpose::Clock, mu::forever);
+    }
     for (const auto& change : tree.plan.changes) {
         const auto status = StageTransition(tree, change, now);
         if (status != VN_OK) return status;
@@ -263,23 +271,8 @@ VnResult StageMusicOperations(Tree& tree, U64 now, std::vector<mu::MusicAudioOpe
     return VN_OK;
 }
 
-VnResult ReserveMusicHistory(const mu::TreePlan& plan, U64 through, mu::SelectionHistory& history) {
-    if (plan.selections.empty()) return VN_OK;
-    if (std::all_of(plan.selections.begin(), plan.selections.end(),
-            [through](const auto& t) { return t.start < through; })) return mu::ReserveSelections(plan, history);
-    mu::TreePlan ready;
-    ready.origin = plan.origin;
-    ready.origin.service.through = through;
-    for (const auto& ticket : plan.selections) {
-        if (ticket.start >= through) continue;
-        const auto instance = std::find_if(plan.instances.begin(), plan.instances.end(), [&](const auto& i) {
-            return i.id == ticket.instance && i.attempt == ticket.attempt;
-        });
-        if (instance == plan.instances.end()) return VN_STALE_HANDLE;
-        ready.instances.push_back(*instance);
-        ready.selections.push_back(ticket);
-    }
-    return mu::ReserveSelections(ready, history);
+VnResult ReserveMusicHistory(const mu::TreePlan& plan, mu::SelectionHistory& history) {
+    return mu::ReserveSelections(plan, history);
 }
 
 void ReleaseMusicHistory(Tree& tree, mu::SelectionHistory& history) noexcept {

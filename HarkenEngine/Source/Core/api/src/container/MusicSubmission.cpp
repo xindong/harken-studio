@@ -81,7 +81,9 @@ void CollectReceipts(harken::EngineMusicSession& session) {
     std::sort(events.begin(), events.end(), [](const auto& a, const auto& b) { return a.Order() < b.Order(); });
     for (const auto& e : events) {
         const auto& event = e.operation->events[e.index];
-        const auto logical = e.tree->transport.ToLogicalFrame(e.mixFrame);
+        // A later resume may already have shifted the transport. This event
+        // owns its original logical coordinate and its separate mix receipt.
+        const auto logical = event.frame;
         const auto result = mu::ApplyReceipt(e.tree->plan, {event, logical}, session.history);
         if (result == VN_OUT_OF_MEMORY) return;
         if (result != VN_OK) {
@@ -106,9 +108,9 @@ bool Complete(const harken::EngineMusicOperation& op) noexcept {
     } else {
         const auto receipt = op.audio.Receipt();
         if (receipt.invalidated == mu::forever && receipt.stopped == mu::forever) return false;
-        // Keep a reversed fade for as long as the source can hear it.
+        if (!op.audio.RecoveryComplete() && receipt.stopped == mu::forever) return false;
         for (std::size_t i = 0; i < op.members.size(); ++i) {
-            if (op.bindings[i].role == mu::MusicVoiceRole::Source && op.members[i]->child &&
+            if (op.bindings[i].role == mu::MusicVoiceRole::Target && op.members[i]->child &&
                 !op.members[i]->child->resourcesReleased) return false;
         }
     }

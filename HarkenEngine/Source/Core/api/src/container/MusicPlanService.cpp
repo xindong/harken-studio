@@ -315,14 +315,14 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
     children.reserve(tree->plan.leaves.size());
     for (const auto& leaf : tree->plan.leaves) {
         if (!MusicLeafIncluded(tree->plan, leaf, tree->through) || leaf.need.required.last <= tree->base) continue;
-        const bool pending = leaf.need.required.first > tree->base &&
-            leaf.need.required.first >= engine.timelinePool.WindowEndFrame();
-        tree->needsAudio |= pending;
-        const auto created = MakeMusicRecord(engine, *tree, leaf, children.emplace_back(), pending);
+        // Arm the render in the same transaction that publishes its logical
+        // onset. The audio binding gates both mixing and source advancement.
+        const auto created = MakeMusicRecord(engine, *tree, leaf, children.emplace_back(), false);
+        children.back().startOffsetFrames = 0;
         if (created != VN_OK) return created;
     }
     session.trees.push_back(tree);
-    const auto reserved = ReserveMusicHistory(tree->plan, tree->through, session.history);
+    const auto reserved = ReserveMusicHistory(tree->plan, session.history);
     if (reserved != VN_OK) {
         session.trees.pop_back();
         return reserved;
@@ -411,7 +411,7 @@ VnResult ProveMedia(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 
         const auto& need = leaf.need;
         if (need.required.last <= now || CurrentLeaf(tree, need) ||
             !MusicLeafIncluded(proposed.plan, leaf, proposed.through)) continue;
-        const auto request = MediaRequest(engine, tree, need);
+        auto request = MediaRequest(engine, tree, need);
         auto item = std::find_if(proposed.media.begin(), proposed.media.end(),
             [&](const auto& existing) { return SameLeaf(existing.need, need); });
         VnResult status;
@@ -429,11 +429,14 @@ VnResult ProveMedia(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 
                 if (engine.packs.LookupExactClosureReference(need.resourceClosureToken,
                         need.leaf.sound, engine.registry, &reference) != VN_OK || !reference.Range())
                     return VN_BAD_PACK;
+                status = mu::BoundMusicMediaWindow(request, need.source.pcmFrameCount,
+                    engine.config.streamRingFrames, engine.config.blockFrames);
+                if (status != VN_OK) return status;
                 entry.reservation = std::make_unique<mu::MusicMediaReservation>();
                 status = entry.reservation->Prepare(engine.streams, request, reference.Range(), entry.proof);
             }
         }
-        if (status == VN_BACKPRESSURE || status == VN_NO_STREAM) {
+        if (status == VN_BACKPRESSURE) {
             waiting = true;
             proposed.deferred |= need.required.first <= earliest;
             continue;
@@ -466,7 +469,9 @@ VnResult MoveLateEntry(harken::Engine& engine, Tree& tree, Proposal& proposed, U
 }
 
 bool ContainsAttempt(const mu::TreePlan& plan, const mu::Attempt& attempt) noexcept {
-    for (const auto& instance : plan.instances) if (instance.attempt == attempt) return true;
+    if (!attempt.op.sequence && !attempt.op.owner) return true;
+    for (const auto& instance : plan.instances)
+        if (instance.attempt == attempt && instance.window.first < instance.window.last) return true;
     for (const auto& change : plan.changes)
         if (change.attempt == attempt && change.stage != mu::ChangeStage::Cancelled) return true;
     return false;
@@ -547,13 +552,14 @@ VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow&
             rollback();
             return VN_INVALID_ARG;
         }
-        child.startOffsetFrames = mix - row.startFrame;
+        const auto install = std::max(row.startFrame, QueueEarliestContinuationFrame(engine));
+        child.startOffsetFrames = std::min(install, mix) - row.startFrame;
         child.musicLeaf->proof = item->proof;
     }
     auto history = session.history;
     for (const auto& ticket : tree.plan.selections)
         if (!ContainsAttempt(candidate.plan, ticket.attempt)) mu::AbandonSelections(ticket.attempt, history);
-    auto status = ReserveMusicHistory(candidate.plan, candidate.through, history);
+    auto status = ReserveMusicHistory(candidate.plan, history);
     if (status == VN_OK) status = WithdrawSuperseded(tree, candidate.plan, now);
     if (status != VN_OK) {
         rollback();
