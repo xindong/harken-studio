@@ -417,12 +417,16 @@ bool PrepareTopologyActivity(Engine& engine, const TopologyPlanView& topology,
             signals = topology.signals->PrepareProjection(selection.signalNodes, topology.slotCount, busBindings);
             const bool continuous = signals != nullptr && previous != nullptr &&
                 topology.signals->SameContinuityDomain(*previous);
+            const auto* alternate = continuous ? engine.buses.AcceptedActivityAlternate() : nullptr;
             if (!signals || !signals->ConfigurePublication(engine.buses.NextActivitySignalPublication(previous),
                     topology.signals->ContentIdentity(), previous,
                     (static_cast<std::uint64_t>(engine.config.mixRate.SampleRate()) * 10 + 999) / 1000,
-                    continuous ? engine.buses.AcceptedActivityAlternate() : nullptr) ||
-                (continuous && (!engine.buses.PrepareDormantSignalContinuity(*signals, *previous) ||
-                    !engine.buses.PreparePendingSleepContinuity(*signals)))) return false;
+                    alternate)) return false;
+            // Previously acknowledged components can wake on either branch. The pending
+            // capture belongs only to the branch where audio accepts this sleep.
+            if (continuous && (!engine.buses.PrepareDormantSignalContinuity(*signals, *previous) ||
+                (alternate && !engine.buses.PrepareDormantSignalContinuity(*signals, *alternate)) ||
+                !engine.buses.PreparePendingSleepContinuity(*signals))) return false;
         }
         const bool replace = previous != nullptr &&
             (signals == nullptr || !signals->SameContinuityDomain(*previous));
