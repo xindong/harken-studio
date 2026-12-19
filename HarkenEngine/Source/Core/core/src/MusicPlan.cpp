@@ -27,23 +27,6 @@ bool Started(const Change& change) noexcept {
 
 bool Cancelled(const Change& change) noexcept { return change.stage == ChangeStage::Cancelled; }
 
-InstanceId CurrentChild(const TreePlan& p, InstanceId owner, U64 now, bool nested) {
-    InstanceId id = 0;
-    for (const auto& child : p.instances) {
-        if (child.parent != owner || child.window.first > now) continue;
-        if (!id || (child.window.Contains(now) && child.entry < Limit(now))) id = child.id;
-    }
-    for (const auto& change : p.changes) {
-        if (change.attempt.op.owner != owner || Cancelled(change)) continue;
-        if (nested) {
-            if (change.sync < now || (!change.source && change.lock <= now)) {
-                if (change.target || change.sourceEnd <= now) id = change.target;
-            } else if (change.source && change.sync == now) id = change.source;
-        } else if (Started(change)) id = change.target;
-    }
-    return id;
-}
-
 void SetClock(const Instance& i, Section& section) {
     if (i.ref.kind == Kind::Segment) {
         const auto& s = i.node.program->segments[i.node.handle->detail];
@@ -528,6 +511,9 @@ void RemoveTarget(TreePlan& plan, Continuation& c, const Change& change) {
     std::erase_if(plan.instances, [&](const auto& i) { return ids.contains(i.id); });
     std::erase_if(c.anchors, [&](const auto& a) { return ids.contains(a.id); });
     std::erase_if(c.emptyClips, [&](const auto& clip) { return ids.contains(clip.parent); });
+    std::erase_if(c.silentTargets, [&](const auto& silent) {
+        return silent.by == change.attempt || ids.contains(silent.by.op.owner);
+    });
     std::erase_if(c.queues, [&](const auto& q) { return ids.contains(q.owner); });
     std::erase_if(c.held, [&](const auto& held) { return ids.contains(held.by.op.owner); });
     for (auto& held : c.held) {
@@ -1324,6 +1310,13 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
         const auto pending = *prior;
         if (endpoint == pending.to) {
             bool changed = false;
+            if (!pending.target && pending.to.kind == EndpointKind::Child && pending.sync != forever) {
+                for (const auto& silent : c.silentTargets) if (silent.by == pending.attempt) {
+                    const auto rc = GridsChanged(read, silent.grids, changed);
+                    if (rc != VN_OK) return rc;
+                    break;
+                }
+            }
             const auto status = TargetChanged(read, p, c, pending.target, changed);
             if (status != VN_OK) return status;
             // A newer inner choice can have released this attempt's decoder

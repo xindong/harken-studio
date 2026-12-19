@@ -40,6 +40,7 @@ inline bool Under(const TreePlan& p, InstanceId child, InstanceId parent) noexce
     }
     return false;
 }
+InstanceId CurrentChild(const TreePlan&, InstanceId owner, U64 now, bool nested) noexcept;
 inline Attempt NewAttempt(TreePlan& p, const ReadContext& read, InstanceId owner) noexcept {
     return {{p.origin.identity.root, owner, p.nextSequence++}, p.origin.identity.transport, 1,
             read.contentRevision, read.ruleRevision};
@@ -216,6 +217,11 @@ VnResult RuleFor(const ReadContext&, U64 ownerClosureToken, const ResolvedNode& 
 struct Continuation {
     std::vector<detail::Anchor> anchors;
     std::vector<detail::ClipPreview> emptyClips;
+    struct SilentTarget {
+        Attempt by{};
+        std::vector<detail::GridPreview> grids;
+    };
+    std::vector<SilentTarget> silentTargets;
     std::vector<detail::ResumePoint> queues;
     std::shared_ptr<const detail::Layout> unfinished;
     U64 pausedAt = 0;

@@ -974,6 +974,7 @@ bool EndAt(Instant anchor, Instant end, U64& at) noexcept {
 
 VnResult Mount(const ReadContext& read, const SelectionHistory& history, const Layout& layout,
                const MountOptions& options, TreePlan& p, Continuation& c, InstanceId& root) {
+    const auto joinBegin = p.changes.size();
     const auto& nodes = layout.nodes;
     std::vector<Placement> positions(nodes.size());
     std::vector<std::size_t> previous(nodes.size(), SIZE_MAX);
@@ -1015,6 +1016,14 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         if (!EndAt(options.anchor, d.tail, tail) || !EndAt(options.anchor, d.exit, exit)) return VN_INVALID_ARG;
         if (limit != INT64_MAX) placed.hardEnd = std::min(placed.hardEnd, Nonnegative(limit));
         placed.window.last = std::min({parent.window.last, placed.hardEnd, tail});
+        const auto collectGrids = [&](std::vector<GridPreview>& grids) {
+            for (auto j = k; j < nodes.size() && (j == k || nodes[j].parent >= k); ++j) {
+                const auto& item = nodes[j];
+                if (const auto* mode = Config(item.node); mode && mode->mode == Mode::Match)
+                    grids.push_back({item.ref, item.resourceClosureToken, item.retained, item.selected});
+                grids.insert(grids.end(), item.grids.begin(), item.grids.end());
+            }
+        };
         if (d.end == EndKind::Empty && d.edge.ownerKind == Kind::Track && d.ref.kind == Kind::Container &&
             entry.frame >= Limit(p.origin.service.now) && Nonnegative(entry.frame) < placed.hardEnd) {
             // A silent preview is not an instance. Keep its occurrence until
@@ -1022,13 +1031,19 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
             ClipPreview clip{parent.id, d.edge, entry, placed.hardEnd, d.gains};
             for (auto& fade : clip.fades)
                 if (!Translate(options.anchor, fade)) return VN_INVALID_ARG;
-            for (auto j = k; j < nodes.size() && (j == k || nodes[j].parent >= k); ++j) {
-                const auto& item = nodes[j];
-                if (const auto* mode = Config(item.node); mode && mode->mode == Mode::Match)
-                    clip.grids.push_back({item.ref, item.resourceClosureToken, item.retained, item.selected});
-                clip.grids.insert(clip.grids.end(), item.grids.begin(), item.grids.end());
-            }
+            collectGrids(clip.grids);
             if (!clip.grids.empty()) c.emptyClips.push_back(std::move(clip));
+        } else if (d.end == EndKind::Empty && d.ref.kind == Kind::Container && parent.id) {
+            // No voice, clock or selection history is acquired for a silent preview.
+            if (!k && options.locks) {
+                Continuation::SilentTarget silent{options.attempt};
+                collectGrids(silent.grids);
+                if (!silent.grids.empty()) c.silentTargets.push_back(std::move(silent));
+            } else if (k && d.edge.ownerKind == Kind::Container) {
+                auto anchor = std::lower_bound(c.anchors.begin(), c.anchors.end(), parent.id,
+                    [](const auto& a, InstanceId id) { return a.id < id; });
+                if (anchor != c.anchors.end() && anchor->id == parent.id) collectGrids(anchor->grids);
+            }
         }
         if (placed.window.first >= placed.window.last && (k || options.parent)) continue;
         if (!k && !options.parent && placed.window.last <= placed.window.first)
@@ -1120,6 +1135,19 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
             const auto status = PlaceJoin(read, p, c, *d.leave, positions[d.parent].id,
                                           placed.id, 0, absent, options, placed);
             if (status != VN_OK) return status;
+        }
+    }
+    // A Queue pickup follows the same clock path as an explicit Match target.
+    for (std::size_t n = joinBegin; n < p.changes.size(); ++n) {
+        auto& join = p.changes[n];
+        if (!join.target || join.lock >= join.sync) continue;
+        for (auto child = Find(p, join.target); child != p.instances.end();) {
+            const auto* config = Config(child->node);
+            if (!config || config->mode == Mode::Blend || child->role == Role::Stem) break;
+            if (Live(config)) join.locked.push_back(child->id);
+            const auto parent = child->id;
+            ++child;
+            if (child == p.instances.end() || child->parent != parent) break;
         }
     }
     return VN_OK;
@@ -1503,6 +1531,22 @@ VnResult RevisitQueue(const ReadContext& read, const SelectionHistory& history, 
     return HoldBeyondCut(p, c, *hold, owner, firstNew, stop, exit.frame >= Limit(until));
 }
 
+InstanceId CurrentChild(const TreePlan& p, InstanceId owner, U64 now, bool nested) noexcept {
+    InstanceId id = 0;
+    for (const auto& child : p.instances) {
+        if (child.parent != owner || child.window.first > now) continue;
+        if (!id || (child.window.Contains(now) && child.entry < Limit(now))) id = child.id;
+    }
+    for (const auto& change : p.changes) {
+        if (change.attempt.op.owner != owner || change.stage == ChangeStage::Cancelled) continue;
+        if (nested) {
+            if (change.sync < now || (!change.source && change.lock <= now)) {
+                if (change.target || change.sourceEnd <= now) id = change.target;
+            } else if (change.source && change.sync == now) id = change.source;
+        } else if (change.actualStart != forever || change.actualSync != forever) id = change.target;
+    }
+    return id;
+}
 static void Retire(TreePlan& plan, Continuation& c, U64 now) {
     if (!now || plan.instances.empty()) return;
     const auto recovered = [now](const auto& g) {
@@ -1517,6 +1561,20 @@ static void Retire(TreePlan& plan, Continuation& c, U64 now) {
         return owner == plan.instances.end() || owner->hardEnd <= now;
     });
     for (const auto& cursor : c.queues) protectedIds.insert(cursor.previous);
+    // The outgoing clock owns the seam even if its audio faded out earlier.
+    for (const auto& change : plan.changes) {
+        if (change.stage == ChangeStage::Cancelled || !change.source ||
+            change.sourceEnd > now || change.sync < now || change.hardEnd <= now) continue;
+        auto id = change.source;
+        while (id) {
+            const auto i = Find(plan, id);
+            if (i == plan.instances.end() || i->hardEnd <= now) break;
+            protectedIds.insert(id);
+            const auto* config = Config(i->node);
+            if (!config || config->mode == Mode::Blend) break;
+            id = CurrentChild(plan, id, now, true);
+        }
+    }
     for (const auto& t : plan.selections) {
         const auto found = Find(plan, t.instance);
         if (found != plan.instances.end() && found->actualStart == forever) protectedIds.insert(t.instance);
@@ -1574,6 +1632,11 @@ static void Retire(TreePlan& plan, Continuation& c, U64 now) {
         return removed.contains(clip.parent) || clip.entry.frame < Limit(now);
     });
     std::erase_if(c.queues, [&](const auto& q) { return removed.contains(q.owner); });
+    std::erase_if(c.silentTargets, [&](const auto& silent) {
+        return std::none_of(plan.changes.begin(), plan.changes.end(), [&](const auto& change) {
+            return change.attempt == silent.by && change.stage == ChangeStage::Prepared;
+        });
+    });
 }
 
 VnResult Grow(const ReadContext& read, const SelectionHistory& history, TreePlan& plan, Continuation& c,

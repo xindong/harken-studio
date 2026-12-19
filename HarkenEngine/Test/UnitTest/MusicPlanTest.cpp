@@ -3609,6 +3609,60 @@ TEST(MusicSelection, QueueExpansionProjectsPendingNestedDraws) {
     EXPECT_EQ(1u, p.leaves[2].need.leaf.sound.low);
 }
 
+TEST(MusicPlan, QueueLocksTargetMatchOnlyUntilItsSync) {
+    Score s;
+    auto inside = s.Group(Mode::Match, {s.Part(8, .5), s.Part(8)}, {Switch(ExitAt::Immediate)});
+    const auto root = s.Group(Mode::Queue, {s.Part(2), inside});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 5), {}, p));
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 1.75));
+    EXPECT_NE(nullptr, Audible(p, 1, 1.95));
+    EXPECT_EQ(nullptr, Audible(p, 2, 1.95));
+    const auto syncAt = std::find_if(p.events.begin(), p.events.end(), [](const Event& e) {
+        return e.kind == EventKind::Sync && e.frame == At(2);
+    });
+    ASSERT_NE(p.events.end(), syncAt);
+    const auto sync = *syncAt;
+    SelectionHistory history;
+    ASSERT_EQ(VN_OK, ApplyReceipt(p, {sync, sync.frame}, history));
+    EXPECT_TRUE(NeedsUnlockRefresh(p, sync));
+    ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, {{sync.frame, At(2.1)}, sync.frame, sync.frame}, history, p));
+    EXPECT_EQ(nullptr, Audible(p, 1, 2.05));
+    EXPECT_NE(nullptr, Audible(p, 2, 2.05));
+}
+
+TEST(MusicPlan, ImmediateParentSwitchAtQueueSeamUsesOutgoingSection) {
+    for (int delta : {-1, 0, 1}) {
+        SCOPED_TRACE(delta);
+        Score s;
+        auto queue = s.Group(Mode::Queue, {s.Part(2), s.Part(2)});
+        auto root = s.Group(Mode::Match, {queue, s.Part(5)},
+                            {Switch(ExitAt::Immediate, EnterAt::SamePosition)});
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 5), {}, p));
+        ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 2.0 + delta / double(hz)));
+        ASSERT_FALSE(p.changes.empty());
+        EXPECT_EQ(delta > 0 ? 1 : At(2) + delta, p.changes.back().targetPosition);
+    }
+}
+
+TEST(MusicPlan, PendingEmptyFixedTargetReevaluatesBeforeItsPickup) {
+    Score s;
+    auto fixed = s.Group(Mode::Match, {s.Part(8, .5)}, {}, Response::Fixed);
+    auto root = s.Group(Mode::Match, {s.Part(8), fixed}, {Switch(ExitAt::NextMeasure)});
+    s.values[0] = 1;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 5), {}, p));
+    ASSERT_EQ(VN_OK, Set(s, p, 1, 1, .25));
+    ASSERT_FALSE(p.changes.empty());
+    const auto op = p.changes.back().attempt.op;
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 0, 1));
+    ASSERT_EQ(2u, p.leaves.size());
+    EXPECT_EQ(op, p.changes.back().attempt.op);
+    EXPECT_EQ(At(2), p.changes.back().sync);
+    EXPECT_EQ(At(1.5), p.leaves.back().need.required.first);
+}
+
 TEST(MusicPlan, RefreshAfterSourceAdvancedNeverUsesElasticToExcuseALateDecoder) {
     for (const bool media : {false, true}) {
         Score s;
