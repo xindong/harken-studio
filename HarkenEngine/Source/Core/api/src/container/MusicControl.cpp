@@ -61,14 +61,16 @@ VnResult ChangePause(harken::Engine& engine, const std::vector<Tree*>& trees, bo
     if (scheduled != VN_OK) return scheduled;
     for (std::size_t i = 0; i < trees.size(); ++i) {
         auto& tree = *trees[i];
-        if (pause) tree.pauseAt = tree.transport.ToLogicalFrame(at);
-        if (!pause) {
+        if (pause) {
+            tree.pauseAt = tree.transport.ToLogicalFrame(at);
+            tree.pausedMixFrame = at;
+        } else {
             // Seal deadlines passed during this pause before a new offset
             // can change their mapping. Later orders remain in mix time.
             const auto stamp = [&](auto& write) {
                 if (write.logicalDue != mu::forever || write.due > at) return;
                 write.logicalDue = tree.pauseAt - std::min(tree.pauseAt,
-                    tree.controlAt - std::min(tree.controlAt, write.due));
+                    tree.pausedMixFrame - std::min(tree.pausedMixFrame, write.due));
             };
             for (auto& write : tree.writes) stamp(write);
             if (tree.refresh) stamp(*tree.refresh);
@@ -143,6 +145,9 @@ VnResult SeekAll(harken::Engine& engine, harken::MusicSeekAction& action, bool& 
         old.selectionsReserved = false;
         old.proposal.reset();
         old.sourceWork.reset();
+        old.locations.clear();
+        old.locating.reset();
+        old.pendingRevision.reset();
         for (auto& leaf : old.leaves) {
             leaf->withdrawn = true;
             if (leaf->child) {
@@ -157,6 +162,7 @@ VnResult SeekAll(harken::Engine& engine, harken::MusicSeekAction& action, bool& 
         next.retiring.push_back(std::move(state.tree));
         state.tree = action.roots[i].fresh;
         session.trees.push_back(state.tree);
+        next.retryValues.clear();
         next.selectionsReserved = true;
         next.controlAt = at;
         next.controlState = VN_MUSIC_ACTION_SEEKING;

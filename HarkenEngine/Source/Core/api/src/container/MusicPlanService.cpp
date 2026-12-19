@@ -1385,6 +1385,10 @@ VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRo
         row->phase == harken::EnginePlayableStartPhase::Cancelling || at < row->startFrame)
         return VN_STALE_HANDLE;
     auto& tree = *root.fresh;
+    if (tree.observedGeneration != old.observedGeneration) {
+        root.progress = {};
+        tree.retryValues.clear();
+    }
     tree.service = old.service;
     tree.view = old.view;
     tree.lease = old.lease;
@@ -1395,25 +1399,47 @@ VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRo
     tree.base = at;
     tree.through = PreparationThrough(engine, at);
     tree.nextOrdinal = old.nextOrdinal;
+    if (old.plan.origin.identity.transport == mu::forever || position > INT64_MAX) return VN_INVALID_ARG;
     tree.plan.origin = old.plan.origin;
-    ++tree.plan.origin.identity.transport;
+    auto& origin = tree.plan.origin;
+    ++origin.identity.transport;
+    origin.identity.mixOffset = 0;
+    origin.mode = mu::StartMode::Position;
+    origin.position = static_cast<mu::I64>(position);
+    // Allow a control pass one layout step per frame of publication lead.
+    // A long random queue can yield without imposing any depth or time limit.
+    const U64 work = static_cast<U64>(engine.config.blockFrames) *
+        std::max<U64>(1, engine.timelinePool.PublishLeadQuanta());
+    origin.service = {at, tree.through, work};
+    for (const auto& [id, prior] : tree.retryValues) {
+        float current;
+        if (!engine.variables.ScheduledValue(origin.identity.emitter, id, at, &current)) return VN_UNKNOWN_ID;
+        if (current != prior) {
+            root.progress = {};
+            tree.retryValues.clear();
+            break;
+        }
+    }
     MusicInputs inputs(engine, tree, at);
+    inputs.retryable = true;
     auto& proposed = root.proposed;
     proposed.through = tree.through;
-    auto result = mu::Seek(inputs.Reader(), old.plan, static_cast<mu::I64>(position),
-        {at, tree.through}, history, proposed.plan);
+    // SeekAll has already removed the old generation's uncommitted draws
+    // from the private history. Keep the last unfinished cursor until every
+    // sibling and reader is ready, so only the final slice needs rebasing.
+    auto result = root.progress.moreWork ?
+        mu::Advance(inputs.Reader(), root.progress, origin.service, history, proposed.plan) :
+        mu::LocateAt(inputs.Reader(), origin, history, proposed.plan);
+    inputs.DiscardOtherOpens();
     if (result == VN_BACKPRESSURE && inputs.awaitingLocation) {
         waiting = true;
         return VN_OK;
     }
     if (result != VN_OK) return result;
-    if (proposed.plan.moreWork) return VN_BACKPRESSURE;
-    const bool paused = proposed.plan.paused;
-    if (paused) {
-        mu::TreePlan running;
-        result = mu::Resume(proposed.plan, at, running);
-        if (result != VN_OK) return result;
-        proposed.plan = std::move(running);
+    if (proposed.plan.moreWork) {
+        root.progress = std::move(proposed.plan);
+        waiting = true;
+        return VN_OK;
     }
     result = ReserveMusicHistory(proposed.plan, history);
     if (result != VN_OK) return result;
@@ -1427,6 +1453,14 @@ VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRo
     result = ProveMedia(engine, tree, proposed, at, at, busy);
     if (result != VN_OK) return result;
     waiting |= busy;
+    if (!busy) {
+        // The private tree was not subscribed while its readers were opening.
+        // Recollect future orders at the exact cut selected for publication.
+        tree.writes.clear();
+        tree.refresh.reset();
+        for (const auto& variable : tree.inputs)
+            engine.variables.VisitFutureWrites(variable, at, &tree, EnqueueMusicWrite);
+    }
     return VN_OK;
 }
 
@@ -1442,6 +1476,7 @@ VnResult MaterializeMusicSeek(harken::Engine& engine, harken::MusicSeekRoot& roo
         tree.plan = std::move(frozen);
         if (tree.transport.FreezeAt(tree.base) != VN_OK) return VN_IN_USE;
         tree.pauseAt = tree.base;
+        tree.pausedMixFrame = tree.base;
     }
     auto& batch = root.batch;
     batch = std::make_unique<harken::EngineMusicScheduleBatch>();
