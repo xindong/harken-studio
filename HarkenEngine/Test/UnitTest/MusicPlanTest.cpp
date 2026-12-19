@@ -2824,6 +2824,38 @@ const PlannedLeaf* Audible(const TreePlan& p, U64 id, double at) {
     return i == p.leaves.end() ? nullptr : &*i;
 }
 
+TEST(MusicSelection, UnheardSingleRereadsItsInnerMatchWithoutSpendingTheFirstChoice) {
+    Score s;
+    const auto first = s.Sound(3), second = s.Sound(3), next = s.Sound(3);
+    const auto match = s.Group(Mode::Match, {first, second}, {}, Response::Fixed);
+    const auto single = s.Group(Mode::Single, {match, next});
+    const auto root = s.Group(Mode::Match, {s.Part(8), single}, {Switch(ExitAt::NextMeasure)});
+    TreePlan p;
+    SelectionHistory h;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 3), h, p));
+    StartedThrough(p, 1, h);
+    s.values[1] = 1;
+    ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, {{At(.5), At(3)}, At(.5), At(.5)}, h, p));
+    ASSERT_TRUE(Audible(p, first.stableId.low, 2));
+    ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+    ASSERT_EQ(1u, h.pending.size());
+    const auto withdrawn = h.pending.front().attempt;
+    s.values[0] = 1;
+    ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, {{At(1), At(3)}, At(1), At(1)}, h, p));
+    AbandonSelections(withdrawn, h);
+    ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+    EXPECT_TRUE(h.committed.empty());
+    EXPECT_TRUE(Audible(p, second.stableId.low, 2));
+    EXPECT_FALSE(Audible(p, first.stableId.low, 2));
+    StartedThrough(p, At(2.5), h);
+    ASSERT_EQ(1u, h.committed.size());
+    EXPECT_EQ(1u, h.committed.front().draws);
+    auto replay = Firing(s, single, 2, p.origin.identity.emitter);
+    replay.service = {At(3), At(4)};
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), replay, h, p));
+    EXPECT_TRUE(Audible(p, next.stableId.low, 3));
+}
+
 TEST(MusicPlan, Case8RollingQueueCarriesOuterFadeAndEachInnerClipCurve) {
     Score s;
     const auto day = s.Group(Mode::Queue, {s.Part(.5)});

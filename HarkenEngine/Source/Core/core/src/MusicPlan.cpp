@@ -838,6 +838,20 @@ VnResult TargetChanged(const ReadContext& read, const TreePlan& p, const Continu
     return VN_OK;
 }
 
+// The caller still holds reservations for the old plan until the entire
+// replacement succeeds. Do not let those forecasts advance a replacement.
+const SelectionHistory& ActiveHistory(const TreePlan& p, const SelectionHistory& history,
+                                      std::optional<SelectionHistory>& trial) {
+    for (const auto& ticket : history.pending) {
+        if (ticket.attempt.op.root != p.origin.identity.root ||
+            ticket.attempt.transport != p.origin.identity.transport ||
+            Find(p, ticket.instance) != p.instances.end()) continue;
+        if (!trial) trial = history;
+        AbandonSelections(ticket.attempt, *trial);
+    }
+    return trial ? *trial : history;
+}
+
 VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Continuation& c,
                  const Instance& owner, Endpoint target, U32 row, const Motive& motive,
                  const Change* replacing = nullptr, U64 readyAt = 0) {
@@ -907,7 +921,9 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     Section section;
     const auto resolved = ResolveSection(p, c, owner, change.source, earliest, section, change.locked);
     if (resolved != VN_OK) return resolved;
-    const SourceGrid grid{read, history, p, c, owner, motive.service};
+    std::optional<SelectionHistory> trial;
+    const auto& active = replacing ? ActiveHistory(p, history, trial) : history;
+    const SourceGrid grid{read, active, p, c, owner, motive.service};
     const auto sync = SyncPoint(grid, section, earliest, change);
     if (sync != VN_OK) return sync;
     if (replacing && replacing->sync >= earliest) change.sync = replacing->sync;
@@ -958,7 +974,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
         if (in) options.gains.push_back(*in);
         options.lockPath = preview.locks;
         options.locks = &change.locked;
-        const auto rc = Mount(read, history, targetTree, options, p, c, change.target);
+        const auto rc = Mount(read, active, targetTree, options, p, c, change.target);
         if (rc != VN_OK) {
             change.target = 0;
             if (read.unavailableTarget) *read.unavailableTarget = change;
@@ -1058,20 +1074,6 @@ VnResult Blend(const ReadContext& read, const SelectionHistory& history, TreePla
     }
     for (auto& a : c.anchors) if (a.id == owner.id) a.regions = std::move(active);
     return VN_OK;
-}
-
-// The caller still holds reservations for the old plan until the entire
-// replacement succeeds. Do not let those forecasts advance a replacement.
-const SelectionHistory& ActiveHistory(const TreePlan& p, const SelectionHistory& history,
-                                      std::optional<SelectionHistory>& trial) {
-    for (const auto& ticket : history.pending) {
-        if (ticket.attempt.op.root != p.origin.identity.root ||
-            ticket.attempt.transport != p.origin.identity.transport ||
-            Find(p, ticket.instance) != p.instances.end()) continue;
-        if (!trial) trial = history;
-        AbandonSelections(ticket.attempt, *trial);
-    }
-    return trial ? *trial : history;
 }
 
 VnResult RemountClip(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Continuation& c,
