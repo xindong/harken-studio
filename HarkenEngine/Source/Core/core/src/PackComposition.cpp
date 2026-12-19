@@ -6,6 +6,7 @@
 #include "harken/core/PlayablePropertyCut.h"
 #include "harken/core/VariableExecutionFingerprint.h"
 #include "harken/core/detail/CurrentWorldValidation.h"
+#include "harken/core/detail/MusicProgramInstall.h"
 #include "harken/param/ParamTargetTable.h"
 #include "harken/param/VariableService.h"
 
@@ -3007,6 +3008,8 @@ VnResult BuildPlaybackOwnerStore(PackComposition::PublishedView& published,
     std::sort(store->programCapabilities.begin(), store->programCapabilities.end(), [](const auto& a, const auto& b) {
         return std::pair(a.kind, a.stableId) < std::pair(b.kind, b.stableId);
     });
+    const auto musicStatus = music::BuildMusicIndex(published, *store);
+    if (musicStatus != VN_OK) return musicStatus;
     published.playbackStore = std::move(store);
     return VN_OK;
 }

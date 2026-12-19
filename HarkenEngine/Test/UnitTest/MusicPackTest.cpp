@@ -33,7 +33,41 @@ TEST(MusicPack, MixedInitAndMusicContent) {
         harkentest::EngineSession session(config);
         ASSERT_EQ(VN_OK, session.InitResult());
         VnCanonicalPackSetActivationReportV1 report{};
-        EXPECT_EQ(VN_OK, Activate(f, report, f.streamed ? path.c_str() : nullptr));
+        ASSERT_EQ(VN_OK, Activate(f, report, f.streamed ? path.c_str() : nullptr));
+        auto& packs = session.Engine()->packComposition;
+        const auto action = packs.Lookup(f.actionId);
+        ASSERT_EQ(VN_OK, action.result);
+        PackPlaybackView world;
+        ASSERT_TRUE(packs.PlaybackViewAtLease(action.lease, &world));
+        m::ResolvedNode root;
+        const auto& ref = f.music.nodes.front().self;
+        ASSERT_EQ(VN_OK, ResolveMusicNode(world, ref, &root));
+        EXPECT_EQ(f.contentId, root.handle.source.ownerStableId);
+        EXPECT_EQ(kCurrentWorldBodyVintageV22, root.handle.source.sourceBodyVintage);
+        EXPECT_EQ(f.streamed, root.demand.hasStreams);
+        EXPECT_EQ(1u, root.demand.simultaneousVoices);
+        EXPECT_EQ(i ? 4u : 3u, root.demand.maxFullRows);
+        EXPECT_EQ(i ? 1u : 2u, root.demand.maxSignalRows);
+        std::vector<m::MusicPathStep> steps;
+        if (i) {
+            m::ResolvedNode track;
+            ASSERT_EQ(VN_OK, ResolveMusicNode(world, f.music.nodes.back().self, &track));
+            ASSERT_EQ(m::Role::Stem, track.role);
+            ASSERT_NE(nullptr, track.segmentContext);
+            EXPECT_EQ(f.rootId, track.segmentContext->segmentId);
+            steps = {{PlayableKindV1::Segment, f.rootId, 0},
+                     {PlayableKindV1::Track, f.trackId, 0, 0, f.clipId}};
+        } else steps = {{PlayableKindV1::Container, f.rootId, 0, 0}};
+        ResolvedPlayablePropertyCutStorageV1 cut;
+        ASSERT_TRUE(cut.Reset({}));
+        ASSERT_EQ(ResolvedPlayablePropertyCutStatusV1::Ok, cut.ResolveMusic(world, ref, steps));
+        EXPECT_EQ(root.demand.maxFullRows, cut.View().pathCount);
+        auto wrong = ref;
+        ++wrong.contentRevision;
+        EXPECT_EQ(VN_BAD_PACK, ResolveMusicNode(world, wrong, &root));
+        EXPECT_EQ(VN_UNKNOWN_ID, ResolveMusicNode(world, f.music.children.back().target, &root));
+        EXPECT_EQ(VN_OK, packs.ReleaseLease(action.lease));
+        EXPECT_FALSE(packs.PlaybackViewAtLease(action.lease, &world));
     }
 }
 } // namespace
