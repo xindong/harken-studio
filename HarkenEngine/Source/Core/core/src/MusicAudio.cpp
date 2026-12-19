@@ -81,7 +81,8 @@ struct Quantum {
     Frame first{}, last{}, offset{};
     Frame end{none}, undo{none}, target{none}, source{none}, sync{none};
     Frame stopped{none}, cancelled{none}, fault{none};
-    bool halted{}, unavailable{}, replacing{}, recovered{}, retiringTarget{};
+    Frame replaceAt{none};
+    bool halted{}, unavailable{}, recovered{}, retiringTarget{};
 };
 
 } // namespace
@@ -178,7 +179,7 @@ VnResult MusicAudioOperation::Prepare(const MusicAudioDesc& desc) noexcept {
     cancelled_.store(none);
     fault_.store(none);
     cancelledLogical_ = none;
-    replacing_ = false;
+    replaceAt_.store(none);
     recovered_.store(false);
     prepared_ = true;
     return VN_OK;
@@ -196,8 +197,14 @@ VnResult MusicAudioOperation::RequestCancel(const MusicPlaybackKey& key, Frame f
     if (!prepared_ || key != desc_.key) return VN_STALE_HANDLE;
     if (frame >= disarmed) return VN_INVALID_ARG;
     Frame expected = gate_.load();
+    // A second decision during a reversal can take over at a later
+    // sample without changing the already published withdrawal frame.
+    if (replace && expected < disarmed && frame >= expected) {
+        replaceAt_.store(std::min(frame, replaceAt_.load()));
+        return VN_OK;
+    }
     if (frame > desc_.targetFrame || (expected != none && expected != disarmed)) return VN_IN_USE;
-    replacing_ = replace;
+    replaceAt_.store(replace ? frame : none);
     return gate_.compare_exchange_strong(expected, frame) ? VN_OK : VN_IN_USE;
 }
 
@@ -441,7 +448,8 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready read
         q.stopped = q.end < last ? std::max(q.end, first) : none;
         q.target = Add(d.targetFrame, q.offset);
         q.source = q.sync = q.cancelled = q.fault = none;
-        q.halted = q.unavailable = q.replacing = q.recovered = false;
+        q.replaceAt = none;
+        q.halted = q.unavailable = q.recovered = false;
         q.undo = op.cancelledLogical_;
     }
 
@@ -523,12 +531,12 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready read
                 q.cancelled = std::max(q.first, Add(gate, q.offset));
                 op.cancelledLogical_ = Subtract(q.cancelled, q.offset);
             }
-            q.replacing = op.replacing_;
+            q.replaceAt = op.replaceAt_.load();
         }
         q.undo = op.cancelledLogical_;
         if (q.undo != none) {
             Frame remaining = 0;
-            if (!q.replacing && !op.recovered_.load()) {
+            if (q.replaceAt > q.undo && !op.recovered_.load()) {
                 for (const auto& b : d.bindings) {
                     if (b.role != MusicVoiceRole::Source) continue;
                     Frame begin = 0;
@@ -540,7 +548,8 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready read
                     }
                 }
             }
-            q.recovered = q.stopped != none || (q.first < q.last && Add(Add(q.undo, remaining), q.offset) <= q.last);
+            const auto restored = std::min(Add(q.undo, remaining), q.replaceAt);
+            q.recovered = q.stopped != none || (q.first < q.last && Add(restored, q.offset) <= q.last);
         }
         const auto until = std::min({q.last, q.end, Add(q.undo, q.offset)});
         if (q.first < until) {
@@ -607,7 +616,7 @@ float MusicVoiceView::Gain(Frame mix) const noexcept {
             const bool undo = head.reversible && logical >= q.undo;
             const auto first = j++;
             while (j < b.gains.size() && b.gains[j].curveId == head.curveId) ++j;
-            if (undo && q.replacing) continue;
+            if (undo && logical >= q.replaceAt) continue;
             const auto when = undo
                 ? Subtract(std::min(q.undo, b.gains[j - 1].endFrame), logical - q.undo)
                 : logical;

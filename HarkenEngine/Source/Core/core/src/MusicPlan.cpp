@@ -314,7 +314,8 @@ VnResult PositionAndLead(const Layout& target, const Section& section, U64 targe
 static void ContinueFade(TreePlan& plan, Continuation& c, const Change& change, GainWindow& fade, U64 now) {
     if (fade.first > Limit(now) || fade.last <= fade.first) return;
     auto matches = [&](const GainWindow& old) {
-        return old.transition && old.kind == GainKind::Restore && old.first == Limit(now) &&
+        return old.transition && old.kind == GainKind::Restore && old.first <= Limit(now) &&
+               Limit(now) < old.last &&
                old.owner.root == change.attempt.op.root && old.owner.owner == change.attempt.op.owner;
     };
     const GainWindow* undo = nullptr;

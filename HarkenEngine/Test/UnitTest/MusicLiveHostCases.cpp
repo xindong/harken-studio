@@ -984,4 +984,34 @@ TEST(MusicLiveHost, SeekingIntoAPostponedRowPreservesItsPickupAndFollowingSeam) 
         }
     }
 }
+
+TEST(MusicLiveHost, ANewExitDuringRecoveryStartsAtTheCurrentSourceLevel) {
+    Scene host;
+    auto& s = host.score;
+    s.Range(2);
+    const auto a = s.Part(.25f, 0, 8);
+    const auto b = s.Part(0, .25f, 8);
+    const auto c = s.Part(0, .125f, 8);
+    const auto root = s.Group({a, b, c}, host.pack.variableId, {
+        {.from = firstChild, .to = secondChild, .exitAt = Exit::NextMeasure,
+         .fadeOut = {.enabled = 1, .offsetNs = -1000000000, .durationNs = 1000000000}},
+        {.from = firstChild, .to = thirdChild, .exitAt = Exit::Immediate, .fadeOut = oneSecond}, {}});
+    ASSERT_NO_FATAL_FAILURE(host.Start(root));
+    ASSERT_NO_FATAL_FAILURE(host.Change(2.25, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Change(3.25, 0));
+    ASSERT_NO_FATAL_FAILURE(host.Change(3.375, 2));
+    ASSERT_NO_FATAL_FAILURE(host.Through(4.5));
+    const auto at = host.FirstRight();
+    ASSERT_GT(at, host.start + frame(3.375));
+    ASSERT_LT(at, host.start + frame(3.45));
+    const auto peak = host.pcm[at - 1] + .25f / rate;
+    ASSERT_LT(peak, .25f);
+    ASSERT_GT(peak, .19f);
+    for (std::uint64_t i = at; i < host.pcm.size(); ++i) {
+        const float level = std::max(0.f, peak - .25f * float(i - at) / rate);
+        ASSERT_NEAR(level, host.pcm[i], .00001f) << i;
+        ASSERT_FLOAT_EQ(.125f, host.right[i]) << i;
+    }
+    host.Stop();
+}
 } // namespace

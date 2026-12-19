@@ -979,8 +979,20 @@ VnResult WithdrawSuperseded(Tree& tree, const mu::TreePlan& next, U64 now) noexc
         if (op->audio.Receipt().locked) return VN_IN_USE;
     }
     for (auto& op : tree.operations) {
-        if (op->cancelled || op->retired || !op->published || op->anchor < now ||
-            ContainsAttempt(next, op->attempt)) continue;
+        if (op->retired || !op->published) continue;
+        if (op->cancelled) {
+            if (op->audio.RecoveryComplete()) continue;
+            for (const auto& event : next.events) {
+                if (event.kind != mu::EventKind::Fade || event.frame < now ||
+                    event.attempt.op.owner != op->attempt.op.owner ||
+                    event.attempt == op->attempt || !ReplacesFade(next, *op, event.frame)) continue;
+                const auto result = op->audio.CancelAndReplace(op->desc.key, event.frame);
+                if (result != VN_OK) return result;
+                break;
+            }
+            continue;
+        }
+        if (op->anchor < now || ContainsAttempt(next, op->attempt)) continue;
         if (op->purpose == harken::EngineMusicPurpose::Transition &&
             std::any_of(next.changes.begin(), next.changes.end(), [&](const auto& held) {
                 return held.targetReleased && held.attempt == op->attempt && held.stage == mu::ChangeStage::Prepared;
@@ -1330,6 +1342,20 @@ void ReconcileWaiting(harken::Engine& engine, Tree& tree, Proposal& next, U64 no
     }
 }
 
+VnResult ApplyWithdrawal(harken::Engine& engine, harken::EnginePlayableServiceRow& row, Tree& tree,
+    const mu::Attempt& attempt, U64 now, U64 earliest, mu::Withdrawal scope, Proposal* replacement) {
+    Proposal restored;
+    const auto result = mu::WithdrawUnstarted(tree.plan, attempt, earliest, restored.plan, scope);
+    if (result != VN_OK) return result;
+    restored.through = std::min(tree.through, earliest);
+    const auto adopted = AdoptProposal(engine, row, tree, restored, now);
+    if (adopted == VN_OK) {
+        tree.sourceWork.reset();
+        if (replacement) replacement->sourceAdvanced = true;
+    }
+    return adopted;
+}
+
 // Retire the old choice even when the replacement still needs I/O.
 // Continuing the previous plan here would start a superseded target at
 // its old beat. Restore only this listener, keeping all unrelated cuts.
@@ -1349,17 +1375,8 @@ VnResult WithdrawForReplacement(harken::Engine& engine, harken::EnginePlayableSe
                 op->purpose == harken::EngineMusicPurpose::Transition;
         });
     if (keepFade && prior->targetReleased) return VN_OK;
-    Proposal restored;
     const auto scope = keepFade ? mu::Withdrawal::UnheardTarget : mu::Withdrawal::EntireChange;
-    const auto result = mu::WithdrawUnstarted(tree.plan, prior->attempt, earliest, restored.plan, scope);
-    if (result != VN_OK) return result;
-    restored.through = std::min(tree.through, earliest);
-    const auto adopted = AdoptProposal(engine, row, tree, restored, now);
-    if (adopted == VN_OK) {
-        tree.sourceWork.reset();
-        if (replacement) replacement->sourceAdvanced = true;
-    }
-    return adopted;
+    return ApplyWithdrawal(engine, row, tree, prior->attempt, now, earliest, scope, replacement);
 }
 
 VnResult PlanNext(harken::Engine& engine, harken::EnginePlayableServiceRow& row, Tree& tree, U64 now, U64 earliest,
@@ -1536,15 +1553,10 @@ VnResult ContinueSource(harken::Engine& engine, harken::EnginePlayableServiceRow
             return c.stage == mu::ChangeStage::Prepared && c.targetReleased && c.lock <= earliest;
         });
         if (expired == tree.plan.changes.end()) break;
-        Proposal restored;
-        const auto result = mu::WithdrawUnstarted(tree.plan, expired->attempt, earliest, restored.plan);
-        if (result != VN_OK) return result;
-        restored.through = std::min(tree.through, earliest);
-        const auto adopted = AdoptProposal(engine, row, tree, restored, now);
+        const auto adopted = ApplyWithdrawal(engine, row, tree, expired->attempt, now, earliest,
+            mu::Withdrawal::EntireChange, tree.proposal.get());
         if (adopted == VN_BACKPRESSURE || adopted == VN_IN_USE || adopted == VN_STALE_HANDLE) return VN_OK;
         if (adopted != VN_OK) return adopted;
-        tree.sourceWork.reset();
-        if (tree.proposal) tree.proposal->sourceAdvanced = true;
     }
     auto& work = tree.sourceWork;
     if (!work) {
