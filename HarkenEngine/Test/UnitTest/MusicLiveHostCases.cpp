@@ -765,4 +765,139 @@ TEST(MusicLiveHost, ALastMomentElasticPickupRampsWithinTheRemainingSamples) {
         host.Stop();
     }
 }
+
+TEST(MusicLiveHost, NestedQueuesShareOneLeaveAndPreserveEveryPermittedTail) {
+    for (const bool nested : {true, false}) {
+        Scene host;
+        auto& s = host.score;
+        const auto a = s.Part(.125f, 0, 1, false, 3);
+        const auto b = s.Part(0, .25f, 1);
+        const auto row = nested ? s.Group({a}, {}, {{.to = {m::EndpointKind::None}, .postExit = 0}, {}}) : a;
+        ASSERT_NO_FATAL_FAILURE(host.Start(s.Group({row, b}, {}, {})));
+        ASSERT_NO_FATAL_FAILURE(host.Through(4.2));
+        host.Check(1, .125f, .25f);
+        host.Check(2, .125f, 0);
+        host.Check(4, .125f, 0, -1);
+        host.Check(4, 0, 0);
+        host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+    }
+}
+
+TEST(MusicLiveHost, RepetitionBodyContinuesThroughFadeEvenWhenTailIsForbidden) {
+    for (const bool post : {false, true}) {
+        Scene host;
+        auto& s = host.score;
+        const auto day = s.Loop(s.Part(.125f, 0, 2, false, 1));
+        const auto night = s.Part(0, .25f, 4);
+        const m::Rule rule{.from = firstChild, .to = secondChild, .exitAt = Exit::NextBeat,
+                           .postExit = post ? 1u : 0u, .fadeOut = halfSecond};
+        ASSERT_NO_FATAL_FAILURE(host.Start(s.Group({day, night}, host.pack.variableId, {rule, {}})));
+        ASSERT_NO_FATAL_FAILURE(host.Change(1.9, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Through(2.6));
+        host.Check(2, post ? .25f : .125f, .25f);
+        host.Check(2.25, post ? .125f : .0625f, .25f);
+        host.Check(2.5, 0, .25f);
+        host.Stop();
+    }
+}
+
+TEST(MusicLiveHost, OuterChangeDuringPickupFollowsTheAlreadyCommittedInnerClock) {
+    for (const auto exit : {Exit::ExitPoint, Exit::NextMeasure}) {
+        Scene host;
+        auto& s = host.score;
+        const auto a = s.Part(.125f, 0, 10);
+        const auto b = s.Part(0, .25f, 2, true);
+        const auto inner = s.Group({a, b}, s.inner, {{.exitAt = Exit::Immediate}});
+        const auto c = s.Part(.25f, 0, 4);
+        ASSERT_NO_FATAL_FAILURE(host.Start(s.Group({inner, c}, host.pack.variableId, {{.exitAt = exit}})));
+        ASSERT_NO_FATAL_FAILURE(WriteAt(host, host.start + frame(1), s.inner, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Change(1.25, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Through(4));
+        const auto pickup = host.FirstRight();
+        ASSERT_LT(pickup, host.start + frame(1.2));
+        Sample(host, pickup, .125f, .125f);
+        Sample(host, pickup + frame(.5), 0, .25f);
+        Sample(host, pickup + frame(2.5) - 1, 0, .25f);
+        Sample(host, pickup + frame(2.5), .25f, 0);
+        host.Stop();
+    }
+}
+
+TEST(MusicLiveHost, SeekingIntoAnEntranceUsesItsCurrentGain) {
+    for (const bool live : {false, true}) {
+        Scene host;
+        auto& s = host.score;
+        const auto a = s.Part(.25f, 0, 2);
+        const m::Rule enter{.from = {m::EndpointKind::None}, .exitAt = Exit::Immediate, .fadeIn = oneSecond};
+        ASSERT_NO_FATAL_FAILURE(host.Start(s.Group({a}, live ? host.pack.variableId : VnVariableId{}, {enter, {}})));
+        VnMusicActionControlV1 request{};
+        request.structSize = sizeof(request);
+        request.command = VN_MUSIC_ACTION_SEEK;
+        request.firing = host.firing;
+        request.positionFrame = frame(.5);
+        VnMusicActionStatusV1 status{};
+        status.structSize = sizeof(status);
+        ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&request, &status));
+        const auto first = status.effectiveMixFrame;
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(first + frame(.6)));
+        Sample(host, first, .125f, 0);
+        Sample(host, first + frame(.25), .1875f, 0);
+        Sample(host, first + frame(.5), .25f, 0);
+        host.Stop();
+    }
+}
+
+TEST(MusicLiveHost, LatestVariableCanRestoreTheSecondSkippedFixedItemBeforeTheSeam) {
+    Scene host;
+    auto& s = host.score;
+    auto skipped = [&](VnVariableId axis, float right) {
+        auto member = s.Group({s.Part(0, right, 1)}, axis, {});
+        s.music.containers.back().response = m::Response::Fixed;
+        s.music.matchCells.back().exact = 1;
+        return member;
+    };
+    const auto first = s.Part(.125f, 0, 2);
+    const auto b = skipped(s.inner, .125f);
+    const auto c = skipped(host.pack.variableId, .25f);
+    const auto end = s.Part(.25f, 0, 1);
+    const auto root = s.Group({first, b, c, end}, {}, {});
+    s.music.rows[s.music.containers.back().rows.first + 1].repeat = {0, 1};
+    ASSERT_NO_FATAL_FAILURE(host.Start(root));
+    ASSERT_NO_FATAL_FAILURE(host.Change(.75, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Change(2.5, 0));
+    ASSERT_NO_FATAL_FAILURE(host.Through(4.2));
+    host.Check(2, .125f, 0, -1);
+    host.Check(2, 0, .25f);
+    host.Check(3, 0, .25f, -1);
+    host.Check(3, .25f, 0);
+    host.Check(4, 0, 0);
+    host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+}
+
+TEST(MusicLiveHost, FixedClipUsesTheLastSelectionBeforeStartThenKeepsIt) {
+    for (const bool live : {false, true}) {
+        Scene host;
+        auto& s = host.score;
+        auto& music = s.music;
+        const auto start = s.Sound(2, .125f, 0);
+        const auto a = s.Sound(2, .25f, 0);
+        const auto b = s.Sound(2, 0, .25f);
+        const auto target = s.Group({a, b}, host.pack.variableId,
+            live ? std::initializer_list<m::Rule>{{.exitAt = Exit::Immediate}} : std::initializer_list<m::Rule>{});
+        if (!live) music.containers.back().response = m::Response::Fixed;
+        music.trackBounds.push_back({0, 4000000000, 4000000000});
+        music.tracks.push_back({0, {0, 2}});
+        music.clips.push_back({ObjectId(s.serial++), 1, 2, 0, 0, 0, 0, 2000000000});
+        music.clips.push_back({ObjectId(s.serial++), 1, 3, 1, 1, 1, 2000000000, 2000000000});
+        ASSERT_NO_FATAL_FAILURE(host.Start(s.Add(Kind::Track, 0, {start, target})));
+        ASSERT_NO_FATAL_FAILURE(host.Change(1, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Change(2.5, 0));
+        ASSERT_NO_FATAL_FAILURE(host.Through(4.2));
+        host.Check(2, .125f, 0, -1);
+        host.Check(2, 0, .25f);
+        host.Check(2.5, 0, .25f, -1);
+        host.Check(3, live ? .25f : 0, live ? 0 : .25f);
+        host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+    }
+}
 } // namespace
