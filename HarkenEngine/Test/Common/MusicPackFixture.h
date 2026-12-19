@@ -325,7 +325,7 @@ struct Fixture {
         }
         return true;
     }
-    bool Build(bool refresh = true) {
+    bool Build(bool refresh = true, const ActionProgramViewV1* extraAction = nullptr) {
         using namespace packfoundation;
         if (!BuildInit() || (refresh && !RefreshReferences())) return false;
         const auto view = music.View();
@@ -364,8 +364,10 @@ struct Fixture {
         world.signalRelationCount = static_cast<m::U32>(relations.size());
         world.signalReceivers = receivers.empty() ? nullptr : receivers.data();
         world.signalReceiverCount = static_cast<m::U32>(receivers.size());
-        world.actions = &program;
-        world.actionCount = 1;
+        ActionProgramViewV1 actions[2]{program, {}};
+        if (extraAction) actions[1] = *extraAction;
+        world.actions = actions;
+        world.actionCount = extraAction ? 2u : 1u;
         ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
         if (!AddPartition(builder, world, contentId, revision)) return false;
         builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},

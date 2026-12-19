@@ -10,7 +10,7 @@ using Frame = std::uint64_t;
 constexpr float source = .125f, head = .25f, body = .0625f, companion = .375f;
 constexpr Frame extent = rate / 2;
 enum class Layout { Queue, Track, Live, LoopingLive, Adjacent, Stems, InitialStems };
-enum class Supply { First, Second, Resident, Header };
+enum class Supply { First, Second, Resident, Header, SeekHeader };
 
 struct Boundary : Host {
     PackBytes init{pack.init}, content{pack.content}, external{pack.externalBytes};
@@ -42,7 +42,8 @@ struct Boundary : Host {
         return VN_OK;
     }
 
-    void Start(Layout layout, bool outside, Supply supply = Supply::First, unsigned ring = 0) {
+    void Start(Layout layout, bool outside, Supply supply = Supply::First, unsigned ring = 0,
+               const ActionProgramViewV1* extra = nullptr) {
         ScoreBuilder score(pack);
         const auto duration = layout == Layout::Stems ? 2. : layout == Layout::InitialStems ? 1. : .5;
         auto first = score.Sound(duration, source, 0);
@@ -87,7 +88,7 @@ struct Boundary : Host {
             pack.rootId = score.Group({first, second}, pack.variableId, {{.exitAt = m::ExitAt::Immediate}}).stableId;
         }
         if (outside) pack.externalMediaId = pack.secondSoundId;
-        ASSERT_TRUE(pack.Build());
+        ASSERT_TRUE(pack.Build(true, extra));
         target = outside ? &external : &content;
         ASSERT_NO_FATAL_FAILURE(target->Locate(pack.additionalMedia.front().planar));
         auto config = HostConfig();
@@ -101,19 +102,21 @@ struct Boundary : Host {
             ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
             resolverInstalled = true;
         }
+        const bool delayHeader = supply == Supply::Header || supply == Supply::SeekHeader;
         ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(*this, init, content,
-            supply == Supply::Resident || supply == Supply::Header ? nullptr : target, supply == Supply::Second));
+            supply == Supply::Resident || delayHeader ? nullptr : target, supply == Supply::Second));
         ASSERT_NO_FATAL_FAILURE(Render(20, true));
         if (layout == Layout::InitialStems) return;
         start = Onset();
         ASSERT_LT(start, pcm.size());
         seam = start + extent;
         ASSERT_NEAR(source, pcm.back(), .00001f);
-        if (supply == Supply::Header) {
+        if (delayHeader) {
             ASSERT_TRUE(outside);
             ASSERT_EQ(0u, opens.load());
             target->readOnCaller.store(false);
             target->holdHeader.store(true);
+            if (supply == Supply::SeekHeader) return;
         }
         if (layout == Layout::Live || layout == Layout::LoopingLive || layout == Layout::Stems)
             ASSERT_EQ(VN_OK, Vn_SetValue(pack.variableId, 1.f));
@@ -121,6 +124,58 @@ struct Boundary : Host {
 
     void Until(Frame mix) {
         if (mix > pcm.size()) Render(static_cast<unsigned>((mix - pcm.size() + block - 1) / block), true);
+    }
+
+    VnResult Control(VnMusicActionCommand command, VnMusicActionStatusV1& status, Frame position = 0) const {
+        VnMusicActionControlV1 request{};
+        request.structSize = sizeof(request);
+        request.firing = firing;
+        request.command = command;
+        request.positionFrame = position;
+        status = {};
+        status.structSize = sizeof(status);
+        return Vn_ControlMusicAction(&request, &status);
+    }
+
+    void BeginPausedSeek(Frame& paused, Frame& generation, const ActionProgramViewV1* extra = nullptr) {
+        ASSERT_NO_FATAL_FAILURE(Start(Layout::LoopingLive, true, Supply::SeekHeader, 0, extra));
+        VnMusicActionStatusV1 status{};
+        ASSERT_EQ(VN_OK, Control(VN_MUSIC_ACTION_PAUSE, status));
+        paused = status.effectiveMixFrame;
+        ASSERT_NO_FATAL_FAILURE(Render(12, true));
+        ASSERT_EQ(VN_OK, Control(VN_MUSIC_ACTION_QUERY, status));
+        ASSERT_EQ(VN_MUSIC_ACTION_PAUSED, status.state);
+        generation = status.transportGeneration;
+        ASSERT_EQ(VN_OK, Vn_SetValue(pack.variableId, 1.f));
+        ASSERT_NO_FATAL_FAILURE(Render(8, true));
+        ASSERT_EQ(0u, opens.load());
+        ASSERT_EQ(VN_OK, Control(VN_MUSIC_ACTION_SEEK, status));
+        ASSERT_EQ(VN_MUSIC_ACTION_SEEKING, status.state);
+        ASSERT_NO_FATAL_FAILURE(WaitForHeader());
+        ASSERT_EQ(VN_IN_USE, Control(VN_MUSIC_ACTION_RESUME, status));
+    }
+
+    void ResumeAfterSeek(Frame paused, Frame generation, Frame& resumed) {
+        VnMusicActionStatusV1 status{};
+        for (unsigned i = 0; i < 100; ++i) {
+            ASSERT_NO_FATAL_FAILURE(Render(1, true));
+            ASSERT_EQ(VN_OK, Control(VN_MUSIC_ACTION_QUERY, status));
+            if (status.state != VN_MUSIC_ACTION_SEEKING) break;
+        }
+        ASSERT_EQ(VN_MUSIC_ACTION_PAUSED, status.state);
+        ASSERT_EQ(VN_OK, status.result);
+        ASSERT_GT(status.transportGeneration, generation);
+        ASSERT_EQ(0u, status.positionFrame);
+        ASSERT_EQ(VN_OK, Control(VN_MUSIC_ACTION_RESUME, status));
+        resumed = status.effectiveMixFrame;
+        ASSERT_GE(resumed, pcm.size());
+        ASSERT_NO_FATAL_FAILURE(Render(12, true));
+        ASSERT_LT(resumed, pcm.size());
+        ASSERT_NO_FATAL_FAILURE(SourceOnly(paused));
+        for (Frame i = paused; i < resumed; ++i) {
+            ASSERT_EQ(0.f, pcm[i]) << i;
+            ASSERT_EQ(0.f, right[i]) << i;
+        }
     }
 
     void WaitForHeader() {
@@ -570,6 +625,82 @@ TEST(MusicBufferBoundaryHost, ARevisedPendingTargetUsesItsNewExternalReaderAndKe
     EXPECT_EQ(1u, scene.opens.load());
     EXPECT_EQ(1u, revision.opens.load());
     EXPECT_FALSE(revision.external.readOnCaller.load());
+    scene.Stop();
+}
+
+TEST(MusicBufferBoundaryHost, AnUnresolvedHeaderDoesNotOutliveAFiniteSource) {
+    Boundary scene;
+    ASSERT_NO_FATAL_FAILURE(scene.Start(Layout::Live, true, Supply::Header));
+    ASSERT_NO_FATAL_FAILURE(scene.WaitForHeader());
+    ASSERT_NO_FATAL_FAILURE(scene.Until(scene.seam + 4 * block));
+    ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(scene.seam));
+    scene.ExpectFailure(false, scene.seam);
+    EXPECT_TRUE(scene.target->cancelled.load());
+    scene.target->holdHeader.store(false);
+    ASSERT_NO_FATAL_FAILURE(scene.Render(36, true));
+    EXPECT_TRUE(std::all_of(scene.pcm.begin() + scene.seam, scene.pcm.end(), [](float v) { return v == 0; }));
+    EXPECT_EQ(0u, scene.target->heads.load());
+    scene.NoTarget();
+    scene.Stop();
+}
+
+TEST(MusicBufferBoundaryHost, RevertingAPausedSeekCancelsItsSupersededExternalHeader) {
+    Boundary scene;
+    Frame paused{}, generation{}, resumed{};
+    ASSERT_NO_FATAL_FAILURE(scene.BeginPausedSeek(paused, generation));
+    ASSERT_EQ(VN_OK, Vn_SetValue(scene.pack.variableId, 0.f));
+    ASSERT_NO_FATAL_FAILURE(scene.ResumeAfterSeek(paused, generation, resumed));
+    EXPECT_TRUE(scene.target->cancelled.load());
+    scene.target->holdHeader.store(false);
+    ASSERT_NO_FATAL_FAILURE(scene.Until(resumed + extent + 4 * block));
+    for (Frame i = resumed; i < scene.pcm.size(); ++i)
+        ASSERT_NEAR(source, scene.pcm[i], .00001f) << i;
+    EXPECT_EQ(1u, scene.opens.load());
+    EXPECT_EQ(0u, scene.target->heads.load());
+    scene.NoTarget();
+    scene.Stop();
+}
+
+TEST(MusicBufferBoundaryHost, ADelayedWriteAcceptedDuringTheHeaderReadSurvivesSeek) {
+    Boundary scene;
+    Frame paused{}, generation{}, resumed{};
+    // The second action writes only a value. No other play can mask a lost wakeup.
+    const auto step = Fixture::Set(scene.pack.variableId, 0.f, 400000000);
+    ActionProgramViewV1 restore{};
+    restore.actionStableId = ObjectId(harkentest::packfoundation::kActionBase + 1);
+    restore.steps = &step;
+    restore.stepCount = restore.expandedStepOccurrenceCount = restore.expandedFiringCount = 1;
+    restore.directFeatureMask = restore.transitiveFeatureMask = 1u;
+    restore.programSemanticFingerprint = ComputeActionProgramFingerprintV1(restore);
+    ASSERT_NO_FATAL_FAILURE(scene.BeginPausedSeek(paused, generation, &restore));
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = restore.actionStableId;
+    VnActionFiringHandle writer{};
+    const Frame sent = scene.pcm.size();
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &writer));
+    ASSERT_NE(0u, writer);
+    scene.target->holdHeader.store(false);
+    ASSERT_NO_FATAL_FAILURE(scene.ResumeAfterSeek(paused, generation, resumed));
+    ASSERT_LT(resumed + block, sent + frame(.4));
+    ASSERT_NO_FATAL_FAILURE(scene.Until(sent + frame(.5)));
+    VnActionFiringInfo info{};
+    info.structSize = sizeof(info);
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(writer, &info));
+    ASSERT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(writer));
+    Sample(scene, resumed, 0.f, head);
+    const auto first = std::find_if(scene.pcm.begin() + resumed, scene.pcm.end(), [](float v) { return v != 0; });
+    ASSERT_NE(first, scene.pcm.end());
+    const auto restored = static_cast<Frame>(first - scene.pcm.begin());
+    EXPECT_GE(restored, sent + frame(.4));
+    EXPECT_LT(restored, sent + frame(.45));
+    for (Frame i = resumed + 1; i < restored; ++i)
+        ASSERT_NEAR(body, scene.right[i], .00001f) << i;
+    for (Frame i = restored; i < scene.pcm.size(); ++i) {
+        ASSERT_NEAR(source, scene.pcm[i], .00001f) << i;
+        ASSERT_EQ(0.f, scene.right[i]) << i;
+    }
     scene.Stop();
 }
 } // namespace
