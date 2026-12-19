@@ -931,4 +931,57 @@ TEST(MusicLiveHost, WithdrawingAnOuterExitRejoinsTheUnheardQueuePickupInProgress
     host.Check(4.45, .5f, 0);
     host.Stop();
 }
+
+TEST(MusicLiveHost, SeekingIntoAPostponedRowPreservesItsPickupAndFollowingSeam) {
+    for (const bool split : {false, true}) {
+        SCOPED_TRACE(split);
+        for (double position : {0., .3, .9, 2.3}) {
+            SCOPED_TRACE(position);
+            Scene host;
+            auto& s = host.score;
+            auto& p = host.pack.music;
+            const auto a = s.Sound(.2, .125f, 0);
+            const auto b = s.Sound(split ? .5 : 2.5, 0, .25f);
+            auto& pcm = host.pack.additionalMedia.back().planar;
+            std::fill_n(pcm.begin() + pcm.size() / 2, frame(.25), .0625f);
+            std::fill_n(pcm.begin() + pcm.size() / 2 + frame(.25), frame(.25), .1875f);
+            p.trackBounds.push_back({-500000000, 2000000000, 2000000000});
+            p.tracks.push_back({0, {0, split ? 2u : 1u}});
+            p.clips.push_back({ObjectId(87001), 2, 3, 0, 0, 0, -500000000, split ? 500000000LL : 2500000000LL});
+            Ref track;
+            if (split) {
+                const auto body = s.Sound(2, 0, .25f);
+                p.clips.push_back({ObjectId(87002), 2, 4, 1, 1, 1, 0, 2000000000});
+                track = s.Add(Kind::Track, 0, {b, body});
+            } else track = s.Add(Kind::Track, 0, {b});
+            const auto c = s.Sound(.5, .375f, 0);
+            ASSERT_NO_FATAL_FAILURE(host.Start(s.Group({a, track, c}, {}, {{.whenLate = Late::Postpone}})));
+            auto start = host.start;
+            if (position) {
+                VnMusicActionControlV1 request{sizeof(request)};
+                request.command = VN_MUSIC_ACTION_SEEK;
+                request.firing = host.firing;
+                request.positionFrame = frame(position);
+                VnMusicActionStatusV1 status{sizeof(status)};
+                ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&request, &status));
+                start = status.effectiveMixFrame;
+            }
+            const auto at = [&](double t) { return start + (frame(t) - frame(position)); };
+            ASSERT_NO_FATAL_FAILURE(host.RenderTo(at(3.2)));
+            if (!position) {
+                Sample(host, start, .125f, .0625f);
+                Sample(host, at(.2), 0, .0625f);
+            } else Sample(host, start, 0, position < .5 ? .1875f : .25f);
+            if (position < .5) {
+                Sample(host, at(.5) - 1, 0, .1875f);
+                Sample(host, at(.5), 0, .25f);
+            }
+            Sample(host, at(2.5) - 1, 0, .25f);
+            Sample(host, at(2.5), .375f, 0);
+            Sample(host, at(3) - 1, .375f, 0);
+            Sample(host, at(3), 0, 0);
+            host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+        }
+    }
+}
 } // namespace
