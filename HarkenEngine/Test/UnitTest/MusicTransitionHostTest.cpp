@@ -1072,6 +1072,66 @@ TEST(MusicTransitionHost, RepeatedFractionalQuarterKeepsTheOriginalSampleClock) 
     host.Stop();
 }
 
+TEST(MusicTransitionHost, FiniteBlendReportsPendingExitThenOnePreparedSeam) {
+    for (const bool withdraw : {false, true}) {
+        SCOPED_TRACE(withdraw);
+        Host host;
+        auto& f = host.pack;
+        ScoreBuilder score(f);
+        const auto body = score.Group({score.Sound(1, .25f, 0)}, {}, {});
+        f.music.rows.back().repeat.total = 12;
+        const auto blend = score.Group({body}, score.inner, {});
+        f.music.containers.back().mode = m::Mode::Blend;
+        f.music.containers.back().response = m::Response::Fixed;
+        f.music.matchCells.clear();
+        f.music.blendCells.emplace_back();
+        const auto target = score.Part(0, .25f, 4, true);
+        const auto root = score.Group({blend, target}, f.variableId, {});
+        f.steps = {f.Play(root)};
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(WriteAt(host, rate / 4, f.variableId, 1));
+        const auto exit = host.Onset() + 12 * rate;
+        if (withdraw) {
+            ASSERT_NO_FATAL_FAILURE(WriteAt(host, rate / 2, f.variableId, 0));
+        }
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(exit + rate / 4));
+        Sample(host, exit - rate / 2 - 1, .25f, 0);
+        Sample(host, exit - rate / 2, .25f, withdraw ? 0 : .125f);
+        Sample(host, exit, 0, withdraw ? 0 : .25f);
+#if HARKEN_ENGINE_DEV
+        std::uint64_t cursor = 0;
+        unsigned waiting = 0, prepared = 0, synced = 0, cancelled = 0;
+        for (;;) {
+            VnMusicTransitionV1 row{};
+            row.structSize = sizeof(row);
+            ASSERT_EQ(VN_OK, Vn_MonitorReadMusicTransition(cursor, &row));
+            if (!row.sequence) break;
+            ASSERT_GT(row.sequence, cursor);
+            cursor = row.sequence;
+            if (row.ownerId != root.stableId || row.targetOrdinal != 1) continue;
+            if (row.stage == VN_MUSIC_TRANSITION_WAITING) {
+                ++waiting;
+                EXPECT_EQ(VN_MUSIC_REASON_NONE, row.timingReason);
+                EXPECT_EQ(UINT64_MAX, row.syncFrame);
+            } else if (row.stage == VN_MUSIC_TRANSITION_PREPARED) {
+                ++prepared;
+                EXPECT_EQ(exit, row.syncFrame);
+            } else if (row.stage == VN_MUSIC_TRANSITION_SYNCED) {
+                ++synced;
+                EXPECT_EQ(exit, row.actualSyncFrame);
+            } else if (row.stage == VN_MUSIC_TRANSITION_CANCELLED) ++cancelled;
+        }
+        EXPECT_EQ(1u, waiting);
+        EXPECT_EQ(withdraw ? 0u : 1u, prepared);
+        EXPECT_EQ(withdraw ? 0u : 1u, synced);
+        EXPECT_EQ(withdraw ? 1u : 0u, cancelled);
+#endif
+        host.Stop();
+    }
+}
+
 TEST(MusicTransitionHost, ActionQuantizationFollowsCurrentSegmentEntryAndTransport) {
     using Timing = ActionQuantizeTimingV1;
     enum Case { Beat, Pickup, Resumed, Seek, Marker, Frozen, Freezing, Restarting, ArmedSeek, ArmedGrid };

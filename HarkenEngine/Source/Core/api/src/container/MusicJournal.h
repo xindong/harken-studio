@@ -43,7 +43,11 @@ inline void Record(Session& session, const Tree& tree, const TreePlan& plan, con
     r = {};
     r.structSize = sizeof(r);
     r.sequence = ++log.last;
-    r.stage = static_cast<U32>(event);
+    // A rolling source can still be finding its exit. There is no target
+    // schedule yet and no evidence of a late media read.
+    const bool awaitingExit = event == Event::Prepared && !c.target && c.sync == forever &&
+        c.lock == forever && c.firstExecution == forever;
+    r.stage = static_cast<U32>(awaitingExit ? Event::Waiting : event);
     const auto& id = plan.origin.identity;
     r.firing = id.firing;
     r.executionOrdinal = id.executionOrdinal;

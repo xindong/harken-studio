@@ -1029,6 +1029,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     const auto sync = SyncPoint(grid, section, earliest, change, row, !replacing);
     if (sync != VN_OK) return sync;
     if (change.sync == forever) {
+        if (const auto rc = BindRevisions(read, change.rule, 0, change.attempt); rc != VN_OK) return rc;
         if (const auto rc = LockSource(p, c, change, earliest); rc != VN_OK) return rc;
         Find(p, owner.id)->selected = target;
         p.changes.push_back(std::move(change));
