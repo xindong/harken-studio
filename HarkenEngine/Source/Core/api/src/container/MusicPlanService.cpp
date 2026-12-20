@@ -5,6 +5,7 @@
 #include "QueueContinuation.h"
 #include "PreparationContext.h"
 #include "../control/VoiceControl.h"
+#include "../TimelineControl.h"
 #include "../playback/StreamPreparation.h"
 #include "harken/media/PackMediaRange.h"
 #include "harken/core/detail/MusicPath.h"
@@ -1299,6 +1300,28 @@ VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow&
     return VN_OK;
 }
 
+// Only a game update publishes variable pages to playing voices. A worker
+// can keep preparing the score, but it cannot forecast the new pitch from
+// an accepted write alone. Keep all writes in the same cut together, even
+// when another variable was the last write coalesced at that boundary.
+bool PendingPitchPage(harken::Engine& engine, const Tree& tree, const harken::EngineMusicWrite& write) noexcept {
+    if (!harken::detail::OnTimelineWorker() || write.variable == VnVariableId{}) return false;
+    for (const auto& leaf : tree.leaves) {
+        if (!leaf->receipt.followPitch || !leaf->installed || leaf->withdrawn) continue;
+        for (const auto* binding : leaf->bindings) {
+            if (binding->descriptor.targetId != harken::kTargetVoicePitch) continue;
+            const auto id = binding->descriptor.variableId;
+            if (id == write.variable) return true;
+            U64 requested{};
+            float value{};
+            if (write.due && engine.variables.ScheduledValue(tree.plan.origin.identity.emitter, id, write.due,
+                                                             &value, nullptr, &requested) &&
+                requested == write.due) return true;
+        }
+    }
+    return false;
+}
+
 bool NextWrite(Tree& tree, U64 limit, harken::EngineMusicWrite& result) noexcept {
     bool found = false;
     const auto earlier = [](const auto& a, const auto& b) {
@@ -2154,7 +2177,7 @@ VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceR
         return ContinueSource(engine, row, tree, now, earliest, through);
     if (followed != VN_OK) return followed;
     const bool revised = generation != tree.observedGeneration && tree.proposal;
-    bool changed = NextWrite(tree, physical, write);
+    bool changed = NextWrite(tree, physical, write) && !PendingPitchPage(engine, tree, write);
     const bool retry = !changed && !tree.locating.empty() && LookupReady(engine, tree, now, earliest) &&
                        tree.retryWrite;
     if (!changed && !retry && !tree.locating.empty() && !tree.proposal)
