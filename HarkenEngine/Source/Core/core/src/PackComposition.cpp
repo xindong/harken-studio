@@ -1686,9 +1686,7 @@ VnResult ValidateOwnerExternalRefs(
     }
     for (std::uint32_t i = 0; i < view.transitionCount; ++i) {
         const TransitionProgramViewV1& transition = view.transitions[i];
-        if (!PointerCountOk(transition.ruleCount, transition.rules) ||
-            !PointerCountOk(transition.downwardPathStepCount,
-                            transition.downwardPathSteps)) {
+        if (!PointerCountOk(transition.ruleCount, transition.rules)) {
             return VN_BAD_PACK;
         }
         for (std::uint32_t r = 0; r < transition.ruleCount; ++r) {
@@ -1706,20 +1704,6 @@ VnResult ValidateOwnerExternalRefs(
                 if (target != VN_OK) {
                     return target;
                 }
-            }
-            if (rule.bridgePresent != 0) {
-                const VnResult bridge = ValidatePlayableRefInClosure(
-                    published, member, rule.bridge);
-                if (bridge != VN_OK) {
-                    return bridge;
-                }
-            }
-        }
-        for (std::uint32_t p = 0; p < transition.downwardPathStepCount; ++p) {
-            const VnResult path = ValidatePlayableRefInClosure(
-                published, member, transition.downwardPathSteps[p].playable);
-            if (path != VN_OK) {
-                return path;
             }
         }
     }
@@ -1947,7 +1931,6 @@ WorldInstallStatus EncodeIdentityDefinition(const PackComposition::PublishedOwne
     std::vector<ScheduleTrackRefV1> tracks;
     std::vector<ContainerChildProgramViewV2> children;
     std::vector<TransitionRuleViewV1> rules;
-    std::vector<StableAuthoredPathStepV1> paths;
     const auto copyRows = [&](auto& destination, const auto* source, std::uint32_t count) {
         if (!PointerCountOk(count, source)) return false;
         detail::DecodeReserve(destination, count, scratch);
@@ -2018,17 +2001,13 @@ WorldInstallStatus EncodeIdentityDefinition(const PackComposition::PublishedOwne
         }
         if (slice.transitionCount != 0) {
             transition = *slice.transitions;
-            if (!copyRows(rules, transition.rules, transition.ruleCount) ||
-                !copyRows(paths, transition.downwardPathSteps, transition.downwardPathStepCount))
+            if (!copyRows(rules, transition.rules, transition.ruleCount))
                 return WorldInstallStatus::InvalidWorld;
             for (auto& rule : rules) {
                 normalizeRef(rule.source);
                 normalizeRef(rule.target);
-                normalizeRef(rule.bridge);
             }
-            for (auto& path : paths) normalizeRef(path.playable);
             transition.rules = rules.data();
-            transition.downwardPathSteps = paths.data();
             slice.transitions = &transition;
         }
     }

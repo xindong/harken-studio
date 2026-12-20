@@ -943,7 +943,6 @@ private:
 
     struct OwnedTransitionProgram {
         TransitionProgramViewV1 view{};
-        std::vector<StableAuthoredPathStepV1> downwardPathSteps;
         std::vector<TransitionRuleViewV1> rules;
 
         void Refresh() noexcept;

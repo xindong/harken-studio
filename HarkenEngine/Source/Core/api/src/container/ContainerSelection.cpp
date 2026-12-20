@@ -310,8 +310,6 @@ QueueRootPlanStatus PrepareSharedQueueRootPlan(
     if ((!out->randomQueue &&
          program.mode != harken::ContainerModeV1::SequenceQueue) ||
         program.childCount == 0 ||
-        (program.queueSplice != harken::QueueSpliceV1::Butt &&
-         program.queueSplice != harken::QueueSpliceV1::MarkerAligned) ||
         (!out->randomQueue &&
          program.initialSequenceCursor >= program.childCount)) {
         return QueueRootPlanStatus::CapabilityUnavailable;

@@ -376,10 +376,6 @@ void VariableServiceV1::OwnedSegmentScheduleProgram::Refresh() noexcept {
 }
 
 void VariableServiceV1::OwnedTransitionProgram::Refresh() noexcept {
-    view.downwardPathStepCount =
-        static_cast<std::uint32_t>(downwardPathSteps.size());
-    view.downwardPathSteps = downwardPathSteps.empty()
-        ? nullptr : downwardPathSteps.data();
     view.ruleCount = static_cast<std::uint32_t>(rules.size());
     view.rules = rules.empty() ? nullptr : rules.data();
 }
@@ -772,11 +768,6 @@ void VariableServiceV1::BuildCurrentWorldImageV1(
         auto& destination = nextTransitions[i];
         const auto& source = install.transitions[i];
         destination.view = source;
-        if (source.downwardPathStepCount != 0) {
-            destination.downwardPathSteps.assign(
-                source.downwardPathSteps,
-                source.downwardPathSteps + source.downwardPathStepCount);
-        }
         if (source.ruleCount != 0) {
             destination.rules.assign(source.rules, source.rules + source.ruleCount);
         }

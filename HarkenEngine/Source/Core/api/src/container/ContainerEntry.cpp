@@ -270,7 +270,6 @@ bool NeedsQueueEntryPublication(const World& world, const harken::Engine& engine
     const harken::PlayableExecutionAuthority& authority, const harken::ContainerProgramViewV3& program,
     const harken::PlayableRefV1& selected) noexcept {
     if (program.transitionProgramIndex != UINT32_MAX) return true;
-    if (program.queueSplice != harken::QueueSpliceV1::Butt) return false;
     return selected.kind == harken::PlayableKindV1::Sound || selected.kind == harken::PlayableKindV1::Container ||
            HasTransparentMusicSchedule(authority, world, selected) || HasDirectControlChild(world, program) ||
            std::any_of(program.children, program.children + program.childCount,
@@ -574,7 +573,7 @@ bool DelegatesInitialQueueChild(const ContainerPreparationContext& context,
     if (frontier.status != SharedInitialFrontierStatus::Ok || program == nullptr || context.engine == nullptr) return false;
     const bool pack = scratch.packLeaseOwned || scratch.packLeaseBorrowed;
     if (program->transitionProgramIndex == UINT32_MAX) {
-        if (!frontier.queueSelected || program->queueSplice != harken::QueueSpliceV1::Butt) return false;
+        if (!frontier.queueSelected) return false;
         if (frontier.queue.frontier.status != harken::QueueSequenceStepStatus::Successor &&
             !scratch.initialForestPublication && !context.parentService.Valid()) return false;
         const bool directSound = frontier.current.kind == harken::PlayableKindV1::Sound;
@@ -708,7 +707,7 @@ bool PrepareScheduleContainerQueueResources(ContainerPreparationContext& context
         scratch.row != nullptr && scratch.voiceStartCount == 1) {
         const auto& queue = scratch.storage.frontierQueues[0];
         const auto* child = queue.program == nullptr ? nullptr : FindQueueChild(*queue.program, queue.initial.currentChildOrdinal);
-        forwardedInline = child != nullptr && queue.hasSuccessor && queue.program->queueSplice == harken::QueueSpliceV1::Butt &&
+        forwardedInline = child != nullptr && queue.hasSuccessor &&
             queue.program->transitionProgramIndex == UINT32_MAX && queue.service.owner == scratch.frontierResourceService.owner &&
             child->timingHint.kind == harken::ChildTimingHintKindV2::InlineSound &&
             child->playable.kind == harken::PlayableKindV1::Sound && child->playable.stableId == scratch.row->leaf.stableId;

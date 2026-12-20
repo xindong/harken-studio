@@ -8653,7 +8653,6 @@ std::vector<std::uint8_t> ImmediateSequenceQueuePlayPartitionPayload(
     program.queueCycle = cycleCount == 1 ? QueueCycleV1::Once
                                          : QueueCycleV1::Loop;
     program.queueCycleCount = cycleCount == 1 ? 0 : cycleCount;
-    program.queueSplice = QueueSpliceV1::Butt;
     program.childCount = 2;
     program.children = children;
 
@@ -8804,7 +8803,6 @@ std::vector<std::uint8_t> ImmediateRandomQueuePlayPartitionPayload(
     program.randomDiscipline = RandomDisciplineV1::Rotation;
     program.memoryScope = MemoryScopeV1::Emitter;
     program.queueCycle = QueueCycleV1::Once;
-    program.queueSplice = QueueSpliceV1::Butt;
     program.childCount = 2;
     program.children = children;
 
@@ -18098,7 +18096,6 @@ std::vector<std::uint8_t> ImmediateNestedQueueContainerPlayPartitionPayload(
     queueProgram.memoryScope = queueMemoryScope;
     queueProgram.queueCycle = QueueCycleV1::Once;
     queueProgram.queueCycleCount = 0;
-    queueProgram.queueSplice = QueueSpliceV1::Butt;
     queueProgram.childCount = 2;
     queueProgram.children = queueChildren;
 
@@ -18433,7 +18430,6 @@ std::vector<std::uint8_t> ImmediateQueueCompositeChildPlayPartitionPayload(
     program.mode = ContainerModeV1::SequenceQueue;
     program.memoryScope = MemoryScopeV1::Emitter;
     program.queueCycle = QueueCycleV1::Once;
-    program.queueSplice = QueueSpliceV1::Butt;
     program.childCount = 2;
     program.children = children;
     if (mixedZeroWorkTrack || logicalOnlyTrack) {
@@ -20316,7 +20312,6 @@ struct ContainerMatrixWorld {
         containers[0].childCount = 1;
         containers[0].children = children.data();
         containers[0].queueCycle = QueueCycleV1::Once;
-        containers[0].queueSplice = QueueSpliceV1::Butt;
         if (nestedContainer) {
             containers[1] = MakeContainerProgram(
                 kNested,
@@ -26981,7 +26976,6 @@ TEST(PackComposition, NestedVariableTrackQueueCompletesWithPreparingPackLease) {
         containers[2].mode = ContainerModeV1::SequenceQueue;
         containers[2].memoryScope = MemoryScopeV1::Emitter;
         containers[2].queueCycle = QueueCycleV1::Once;
-        containers[2].queueSplice = QueueSpliceV1::Butt;
         containers[2].children = queueChildren.data();
         containers[2].childCount = static_cast<std::uint32_t>(queueChildren.size());
         image.occurrenceCount = 3;
@@ -27463,7 +27457,6 @@ static void CheckQueueReentersContainerClips(ContainerMatrixEntry entry,
         image.containers[1].mode = ContainerModeV1::SequenceQueue;
         image.containers[1].randomDiscipline = {};
         image.containers[1].queueCycle = QueueCycleV1::Once;
-        image.containers[1].queueSplice = QueueSpliceV1::Butt;
         image.children[2].frequencyWeight = 0;
         image.children[2].queueStopPolicy = QueueStopPolicyV1::AdvanceQueue;
         AuthoredCompletionLeafV1 leaf{};
@@ -28232,7 +28225,6 @@ void CheckMixedQueueWithNestedSound(std::uint32_t cycles, PlayableKindV1 first =
         sub.mode = ContainerModeV1::SequenceQueue;
         sub.randomDiscipline = {};
         sub.queueCycle = QueueCycleV1::Once;
-        sub.queueSplice = QueueSpliceV1::Butt;
         sub.children = nestedChildren.data();
         sub.childCount = nestedChildren.size();
         std::rotate(children.begin() + nestedPosition, children.end() - 1, children.end());

@@ -780,7 +780,6 @@ struct NestedQueueWorldImage {
             ? harken::QueueCycleV1::Once
             : harken::QueueCycleV1::Loop;
         containers[0].queueCycleCount = nestedOnce ? 0u : 2u;
-        containers[0].queueSplice = harken::QueueSpliceV1::Butt;
         containers[0].childCount = nestedChildren.size();
         containers[0].children = nestedChildren.data();
         if (nestedRandom) {
@@ -797,7 +796,6 @@ struct NestedQueueWorldImage {
         containers[1].mode = harken::ContainerModeV1::SequenceQueue;
         containers[1].memoryScope = harken::MemoryScopeV1::Emitter;
         containers[1].queueCycle = harken::QueueCycleV1::Once;
-        containers[1].queueSplice = harken::QueueSpliceV1::Butt;
         containers[1].childCount = rootChildren.size();
         containers[1].children = rootChildren.data();
 
@@ -1529,7 +1527,6 @@ struct SequenceQueueWorldImage {
             harken::AuthoredCompletionClassV1::FiniteMediaCandidate,
         harken::SignalOnlyPolicyV1 signalOnlyPolicy =
             harken::SignalOnlyPolicyV1::StopQueue,
-        harken::QueueSpliceV1 splice = harken::QueueSpliceV1::Butt,
         bool firstHasDelayTail = false,
         bool firstHasZeroTailGain = false) {
         const VnObjectId soundIds[] = {kSound, kSecondSound};
@@ -1624,7 +1621,6 @@ struct SequenceQueueWorldImage {
         container.mode = harken::ContainerModeV1::SequenceQueue;
         container.memoryScope = harken::MemoryScopeV1::Emitter;
         container.queueCycle = cycle;
-        container.queueSplice = splice;
         container.resumePosition = resumePosition ? 1u : 0u;
         container.childCount = children.size();
         container.children = children.data();
@@ -1801,7 +1797,6 @@ struct RandomQueueWorldImage {
         container.randomDiscipline = harken::RandomDisciplineV1::Draw;
         container.memoryScope = harken::MemoryScopeV1::Emitter;
         container.queueCycle = cycle;
-        container.queueSplice = harken::QueueSpliceV1::Butt;
         container.avoidLastN = 1;
         container.resumePosition = resumePosition ? 1u : 0u;
         container.childCount = children.size();
@@ -1909,7 +1904,6 @@ struct TwoChildRandomQueueWorldImage {
         container.randomDiscipline = harken::RandomDisciplineV1::Rotation;
         container.memoryScope = harken::MemoryScopeV1::Emitter;
         container.queueCycle = harken::QueueCycleV1::Loop;
-        container.queueSplice = harken::QueueSpliceV1::Butt;
         container.queueCycleCount = cycleCount;
         container.avoidLastN = 0;
         container.childCount = children.size();
@@ -2021,7 +2015,6 @@ struct OneChildQueueWorldImage {
         container.randomDiscipline = harken::RandomDisciplineV1::Draw;
         container.memoryScope = harken::MemoryScopeV1::Emitter;
         container.queueCycle = harken::QueueCycleV1::Loop;
-        container.queueSplice = harken::QueueSpliceV1::Butt;
         container.queueCycleCount = cycleCount;
         container.avoidLastN = 0;
         container.childCount = 1;
@@ -3444,7 +3437,6 @@ struct NestedQueueLogicalTrackWorldImage {
         containers[1].mode = harken::ContainerModeV1::SequenceQueue;
         containers[1].memoryScope = harken::MemoryScopeV1::Emitter;
         containers[1].queueCycle = harken::QueueCycleV1::Once;
-        containers[1].queueSplice = harken::QueueSpliceV1::Butt;
         containers[1].childCount = 1;
         containers[1].children = &outerChild;
 
@@ -12924,7 +12916,7 @@ TEST(PlayableStart,
         harken::QueueCycleV1::Once, false,
         harken::AuthoredCompletionClassV1::FiniteMediaCandidate,
         harken::SignalOnlyPolicyV1::StopQueue,
-        harken::QueueSpliceV1::Butt, true);
+        true);
     image.EnableImmediateTransition(64, 128);
     const std::uint32_t transitionBaseline =
         engine->transitionInstances.LiveCount();
@@ -13070,7 +13062,7 @@ TEST(PlayableStart,
         harken::QueueCycleV1::Once, false,
         harken::AuthoredCompletionClassV1::FiniteMediaCandidate,
         harken::SignalOnlyPolicyV1::StopQueue,
-        harken::QueueSpliceV1::Butt, false, true);
+        false, true);
     image.EnableImmediateTransition(64, 128);
     const std::uint32_t transitionBaseline =
         engine->transitionInstances.LiveCount();
@@ -13204,7 +13196,7 @@ TEST(PlayableStart, SequenceQueueTargetFadeUsesAuthoredCurve) {
         harken::QueueCycleV1::Once, false,
         harken::AuthoredCompletionClassV1::FiniteMediaCandidate,
         harken::SignalOnlyPolicyV1::StopQueue,
-        harken::QueueSpliceV1::Butt, false, true);
+        false, true);
     image.EnableImmediateTransition(0, 128);
     image.transitionCurves[1].curve.handles[0] = {
         1.0f / 3.0f, 0.0f, 2.0f / 3.0f, 0.0f};
@@ -13729,7 +13721,7 @@ TEST(PlayableStart,
         harken::QueueCycleV1::Once, false,
         harken::AuthoredCompletionClassV1::FiniteMediaCandidate,
         harken::SignalOnlyPolicyV1::StopQueue,
-        harken::QueueSpliceV1::Butt, true);
+        true);
     image.EnableImmediateTransition(1, 1);
 
     const std::uint64_t startFrame =
@@ -20822,11 +20814,12 @@ TEST(PlayableStart, MusicTransitionEntryAndNaturalEndUseActualBodyCount) {
         target.segment.bounds.contentEnd = silenceBeforeOut ? 48 : 64;
         target.segment.bounds.nominalStart = 16;
         target.segment.bounds.nominalEnd = silenceBeforeOut ? 64 : 48;
-        target.marker.markerKind = 1;
+        target.marker.markerKind = mode == 21 ? 0 : 1;
+        if (mode == 21) target.segment.bounds.nominalEnd = target.segment.bounds.contentEnd;
         target.marker.position = target.segment.bounds.nominalEnd;
         if (mode >= 18 && mode <= 20) {
             target.segment.meterNumerator = 2;
-            target.segment.meterDenominator = 256;
+            target.segment.meterDenominator = mode == 20 ? 7 : 256;
         }
         if (mode == 22) target.segment.microsPerQuarter = 400000;
         target.segment.scheduleSemanticFingerprint = harken::ComputeSegmentScheduleFingerprintV2(target.segment);
@@ -20937,13 +20930,10 @@ TEST(PlayableStart, MusicTransitionEntryAndNaturalEndUseActualBodyCount) {
             musicRules[1].authoredStableOrder = 1;
             musicRules[1].sourceAny = 0;
             musicRules[1].source = repeatedWrapper ? entryRoot : target.Root();
-            musicRules[1].sourceExit = immediate ? harken::TransitionSourceExitV1::Immediate : mode == 18 || mode == 20 ? harken::TransitionSourceExitV1::NextBeat
-                : mode == 19 ? harken::TransitionSourceExitV1::NextBar : harken::TransitionSourceExitV1::ExitMarker;
-            if (immediate) {}
-            else if (mode >= 18 && mode <= 20) musicRules[1].requiredClockFingerprint = harken::ComputeSegmentClockFingerprintV1(target.segment);
-            else musicRules[1].requiredMarkerStableId = target.marker.stableMarkerId;
-            if (mode == 20) ++musicRules[1].requiredClockFingerprint;
-            if (mode == 21) musicRules[1].requiredMarkerStableId = target.segment.entryMarker.stableMarkerId;
+            musicRules[1].sourceExit = immediate ? harken::TransitionSourceExitV1::Immediate
+                : mode == 18 || mode == 20 ? harken::TransitionSourceExitV1::NextBeat
+                : mode == 19 ? harken::TransitionSourceExitV1::NextBar
+                             : harken::TransitionSourceExitV1::ExitMarker;
         }
         transition.rules = musicRules.data();
         transition.ruleCount = early || immediate ? 2 : 1;
@@ -27991,62 +27981,6 @@ TEST(PlayableStart, SignalQueueAppliedContainerStopResumesItsSound) {
     CheckSignalQueueReceiptStop(true, true);
 }
 
-TEST(PlayableStart, SequenceQueueMarkerAlignedRequiresKnownCompletion) {
-    VnConfig config = harkentest::MakeNullConfig(2, 64, 48000);
-    harkentest::EngineSession session(config);
-    ASSERT_EQ(session.InitResult(), VN_OK);
-    harken::Engine* engine = session.Engine();
-    ASSERT_NE(engine, nullptr);
-
-    std::vector<float> first(512, 0.25f);
-    std::vector<float> second(512, -0.25f);
-    const VnPCMDesc firstPcm = harkentest::MonoDesc(first, 48000);
-    const VnPCMDesc secondPcm = harkentest::MonoDesc(second, 48000);
-    ASSERT_EQ(Vn_RegisterPCM(kSound, &firstPcm), VN_OK);
-    ASSERT_EQ(Vn_RegisterPCM(kSecondSound, &secondPcm), VN_OK);
-    SequenceQueueWorldImage known(
-        engine->registry.Lookup(kSound).contentRevision,
-        engine->registry.Lookup(kSecondSound).contentRevision,
-        harken::QueueCycleV1::Once, false,
-        harken::AuthoredCompletionClassV1::FiniteMediaCandidate,
-        harken::SignalOnlyPolicyV1::StopQueue,
-        harken::QueueSpliceV1::MarkerAligned);
-    harken::PlayableStartRequest request{};
-    request.root = known.Root();
-    const harken::PlayableStartResult accepted =
-        harken::StartPlayable(*engine, known.world, request);
-    ASSERT_EQ(harken::PlayableStartStatus::Accepted, accepted.status);
-
-    bool heardFirst = false;
-    bool heardSecond = false;
-    for (std::uint32_t block = 0; block < 32; ++block) {
-        ASSERT_EQ(VN_OK, Vn_Update());
-        engine->nullBackend.Pump(1);
-        const float* output = engine->nullBackend.LastBlock();
-        heardFirst = heardFirst || std::any_of(
-            output, output + 2u * engine->config.blockFrames,
-            [](float sample) { return sample > 0.0f; });
-        heardSecond = heardSecond || std::any_of(
-            output, output + 2u * engine->config.blockFrames,
-            [](float sample) { return sample < 0.0f; });
-    }
-    EXPECT_TRUE(heardFirst);
-    EXPECT_TRUE(heardSecond);
-
-    SequenceQueueWorldImage signal(
-        engine->registry.Lookup(kSound).contentRevision,
-        engine->registry.Lookup(kSecondSound).contentRevision,
-        harken::QueueCycleV1::Once, false,
-        harken::AuthoredCompletionClassV1::SignalOnly,
-        harken::SignalOnlyPolicyV1::StartNextAtEarliestSafeNoOverlap,
-        harken::QueueSpliceV1::MarkerAligned);
-    request.root = signal.Root();
-    const harken::PlayableStartResult refused =
-        harken::StartPlayable(*engine, signal.world, request);
-    EXPECT_EQ(harken::PlayableStartStatus::CapabilityUnavailable,
-              refused.status);
-}
-
 TEST(PlayableStart, SequenceQueueTailNeverBecomesCurrentAfterAdvance) {
     VnConfig config = harkentest::MakeNullConfig(3, 64, 48000);
     harkentest::EngineSession session(config);
@@ -28066,7 +28000,7 @@ TEST(PlayableStart, SequenceQueueTailNeverBecomesCurrentAfterAdvance) {
         harken::QueueCycleV1::Once, false,
         harken::AuthoredCompletionClassV1::FiniteMediaCandidate,
         harken::SignalOnlyPolicyV1::StopQueue,
-        harken::QueueSpliceV1::Butt, true);
+        true);
     harken::PlayableStartRequest request{};
     request.root = image.Root();
     const auto capture = harkentest::monitor::OpenIdentityEvents();
@@ -28309,7 +28243,7 @@ static void CheckQueueSuccessorPreservesEffectCut(bool actionEntry, bool signalO
         signalOnly ? harken::AuthoredCompletionClassV1::SignalOnly
                    : harken::AuthoredCompletionClassV1::FiniteMediaCandidate,
         harken::SignalOnlyPolicyV1::StartNextAtEarliestSafeNoOverlap,
-        harken::QueueSpliceV1::Butt, false, true);
+        false, true);
     image.delayParams[0].valueBits = std::bit_cast<std::uint32_t>(-6.0206f);
     harken::SendV1 send{1, 0, harkentest::ObjectId(2), -6.0206f, 0};
     image.properties[0].payload.presentMask |= UINT64_C(0x80);
@@ -28627,7 +28561,7 @@ TEST(PlayableStart, QueueSelectionPublishesInitialAndAdoptedSuccessorOnce) {
         engine->registry.Lookup(kSecondSound).contentRevision,
         harken::QueueCycleV1::Once, false,
         harken::AuthoredCompletionClassV1::FiniteMediaCandidate,
-        harken::SignalOnlyPolicyV1::StopQueue, harken::QueueSpliceV1::Butt);
+        harken::SignalOnlyPolicyV1::StopQueue);
     harken::PlayableStartRequest request{};
     request.root = image.Root();
     request.playbackRequest = engine->monitorRequests.Begin(
@@ -36434,7 +36368,8 @@ TEST(PlayableStart, QueueMusicTransitionStartsAtTargetEntryAndReclaims) {
             image.segment.meterNumerator = 2;
             image.segment.meterDenominator = 256;
         }
-        image.marker.markerKind = 1;
+        image.marker.markerKind = scenario == 37 ? 0 : 1;
+        if (scenario == 37) image.segment.bounds.nominalEnd = image.segment.bounds.contentEnd;
         image.marker.position = 48;
         image.segment.scheduleSemanticFingerprint = harken::ComputeSegmentScheduleFingerprintV2(image.segment);
         PlayableWorldImage wrapper(revision, harken::ContainerModeV1::Sequence);
@@ -36570,14 +36505,7 @@ TEST(PlayableStart, QueueMusicTransitionStartsAtTargetEntryAndReclaims) {
                 auto& rule = queue.transitionRules[0];
                 rule.sourceExit = scenario == 20 || scenario == 31 ? harken::TransitionSourceExitV1::NextBeat
                     : scenario == 21 || scenario == 32 ? harken::TransitionSourceExitV1::NextBar : harken::TransitionSourceExitV1::ExitMarker;
-                if (rule.sourceExit == harken::TransitionSourceExitV1::ExitMarker) rule.requiredMarkerStableId = image.marker.stableMarkerId;
-                else rule.requiredClockFingerprint = harken::ComputeSegmentClockFingerprintV1(image.segment);
-                if (scenario == 37) rule.requiredMarkerStableId = harkentest::ObjectId(999999);
-                if (scenario == 38) {
-                    rule.sourceExit = harken::TransitionSourceExitV1::Immediate;
-                    rule.requiredMarkerStableId = {};
-                    rule.requiredClockFingerprint = 0;
-                }
+                if (scenario == 38) rule.sourceExit = harken::TransitionSourceExitV1::Immediate;
             }
             if (musicSource && targetFadeFrames == 0) queue.container.curveCount = 1;
             if (sourceFadeFrames == 0 && targetFadeFrames != 0) {
@@ -36598,7 +36526,6 @@ TEST(PlayableStart, QueueMusicTransitionStartsAtTargetEntryAndReclaims) {
             mixedRules[1].source = image.Root();
             mixedRules[1].target = initialSound;
             mixedRules[1].sourceExit = silentTarget ? harken::TransitionSourceExitV1::NaturalEnd : harken::TransitionSourceExitV1::ExitMarker;
-            mixedRules[1].requiredMarkerStableId = silentTarget ? VnObjectId{} : image.marker.stableMarkerId;
             mixedRules[1].targetFade = {};
             if (silentTarget) mixedRules[1].sourceFade = {};
             // This self-edge is unreachable: Sequence advances or resets to Sound.
@@ -36607,8 +36534,6 @@ TEST(PlayableStart, QueueMusicTransitionStartsAtTargetEntryAndReclaims) {
             mixedRules[2].authoredStableOrder = 2;
             mixedRules[2].target = image.Root();
             mixedRules[2].sourceExit = harken::TransitionSourceExitV1::NextBeat;
-            mixedRules[2].requiredMarkerStableId = {};
-            mixedRules[2].requiredClockFingerprint = 123;
             mixedRules[3] = queue.transitionRules[1];
             mixedRules[3].stableRuleOrdinal = 4;
             mixedRules[3].authoredStableOrder = 3;

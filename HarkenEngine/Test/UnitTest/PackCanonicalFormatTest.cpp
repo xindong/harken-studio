@@ -409,7 +409,6 @@ std::vector<std::uint8_t> AdvancedTransitionPartitionPayload(
     rule.sourceAny = 1;
     rule.targetAny = 1;
     rule.sourceExit = TransitionSourceExitV1::NextMarker;
-    rule.requiredMarkerStableId = harkentest::ObjectId(0x1234);
     TransitionProgramViewV1 transition{};
     transition.ownerContainerStableId = properties[1].stableId;
     transition.ruleCount = 1;

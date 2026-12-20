@@ -156,39 +156,27 @@ void HashTransition(Fnv64& hash,
     hash.ObjectId(program.ownerContainerStableId);
     hash.U32(program.ruleCount);
     hash.U32(program.defaultRuleIndex);
-    hash.U32(program.downwardPathStepCount);
-    hash.U32(program.maxContainerDescent);
-    hash.U32(program.maxOwnerAscent);
-    hash.U32(program.watchFallback);
-    for (std::uint32_t i = 0; i < program.downwardPathStepCount; ++i) {
-        const auto& step = program.downwardPathSteps[i];
-        HashPlayableRef(hash, step.playable);
-        hash.U32(step.stableChildOrdinal);
-        hash.U32(step.reserved);
-        hash.ObjectId(step.trackId);
-        hash.ObjectId(step.clipId);
-        hash.U64(step.clipGuidHigh);
-        hash.U64(step.clipGuidLow);
-    }
+    // Pre-music world fingerprints retain their fixed reserved slots.
+    for (int i = 0; i < 4; ++i) hash.U32(0);
     for (std::uint32_t i = 0; i < program.ruleCount; ++i) {
         const auto& rule = program.rules[i];
         hash.U32(rule.stableRuleOrdinal);
         hash.Byte(rule.sourceAny);
         hash.Byte(rule.targetAny);
-        hash.Byte(rule.bridgePresent);
+        hash.Byte(0);
         hash.Byte(rule.reserved);
         HashPlayableRef(hash, rule.source);
         HashPlayableRef(hash, rule.target);
         hash.U32(static_cast<std::uint32_t>(rule.sourceExit));
         hash.U32(static_cast<std::uint32_t>(rule.targetEntry));
-        HashPlayableRef(hash, rule.bridge);
+        HashPlayableRef(hash, {});
         HashTransitionFade(hash, rule.sourceFade);
-        HashTransitionFade(hash, rule.bridgeFadeIn);
-        HashTransitionFade(hash, rule.bridgeFadeOut);
+        HashTransitionFade(hash, {});
+        HashTransitionFade(hash, {});
         HashTransitionFade(hash, rule.targetFade);
-        hash.U64(rule.requiredClockFingerprint);
-        hash.ObjectId(rule.requiredMarkerStableId);
-        hash.U64(rule.samePositionCompatibilityFingerprint);
+        hash.U64(0);
+        hash.ObjectId({});
+        hash.U64(0);
         hash.U32(rule.authoredStableOrder);
         hash.U32(rule.reserved2);
     }
@@ -768,7 +756,6 @@ bool ValidChildCompletionShape(const ContainerChildProgramViewV1& child,
 bool CanonicalInactiveHistoricalContainer(
     const ContainerProgramViewV2& row) noexcept {
     return row.queueCycle == QueueCycleV1::Once &&
-           row.queueSplice == QueueSpliceV1::Butt &&
            row.signalOnlyPolicy == SignalOnlyPolicyV1::StopQueue &&
            row.resumePosition == 0 && row.reservedBool == std::array<std::uint8_t, 3>{} &&
            row.discreteTiming == 0 && row.continuousNormalization == 0 &&
@@ -784,7 +771,6 @@ bool CanonicalInactiveCurrentContainer(
     const ContainerProgramViewV3& row) noexcept {
     return row.queueCycle == QueueCycleV1::Once &&
            row.queueCycleCount == 0 &&
-           row.queueSplice == QueueSpliceV1::Butt &&
            row.resumePosition == 0 &&
            row.discreteTiming == 0 && row.continuousTiming == 1 && row.continuousNormalization == 0 &&
            row.evaluationPeriodFrames == 0 && row.envelopeFrames == 0 &&
@@ -815,7 +801,6 @@ bool ValidHistoricalContainer(const ContainerProgramViewV2& row,
         static_cast<std::uint32_t>(row.retriggerPolicy) > 1 ||
         static_cast<std::uint32_t>(row.sequenceEndPolicy) > 1 ||
         static_cast<std::uint32_t>(row.queueCycle) > 1 ||
-        static_cast<std::uint32_t>(row.queueSplice) > 1 ||
         static_cast<std::uint32_t>(row.signalOnlyPolicy) > 1) {
         return false;
     }
@@ -838,13 +823,6 @@ bool ValidHistoricalContainer(const ContainerProgramViewV2& row,
             child.reserved != 0 ||
             static_cast<std::uint32_t>(child.queueStopPolicy) > 1 ||
             !completionValid ||
-            ((row.mode == ContainerModeV1::RandomQueue ||
-              row.mode == ContainerModeV1::SequenceQueue) &&
-             row.queueSplice == QueueSpliceV1::MarkerAligned &&
-             child.completion.source ==
-                 CompletionSourceV1::InlineTemplate &&
-             child.completion.payload.inlineTemplate.completionClass ==
-                 AuthoredCompletionClassV1::SignalOnly) ||
             (i != 0 && row.children[i - 1].stableChildOrdinal >=
                            child.stableChildOrdinal)) {
             return false;
@@ -943,7 +921,6 @@ bool ValidHistoricalContainer(const ContainerProgramViewV2& row,
         row.memoryScope != MemoryScopeV1::Emitter || row.avoidLastN != 0 ||
         row.sequenceEndPolicy != SequenceEndPolicyV1::Wrap ||
         row.initialSequenceCursor != 0 || row.queueCycle != QueueCycleV1::Once ||
-        row.queueSplice != QueueSpliceV1::Butt ||
         row.signalOnlyPolicy != SignalOnlyPolicyV1::StopQueue ||
         row.resumePosition != 0 ||
         row.reservedBool != std::array<std::uint8_t, 3>{} ||
@@ -1001,8 +978,7 @@ bool ValidCurrentContainer(const ContainerProgramViewV3& row) noexcept {
         static_cast<std::uint32_t>(row.memoryScope) > 1 ||
         static_cast<std::uint32_t>(row.retriggerPolicy) > 1 ||
         static_cast<std::uint32_t>(row.sequenceEndPolicy) > 1 ||
-        static_cast<std::uint32_t>(row.queueCycle) > 1 ||
-        static_cast<std::uint32_t>(row.queueSplice) > 1) {
+        static_cast<std::uint32_t>(row.queueCycle) > 1) {
         return false;
     }
     if (row.childCount == 0) {
@@ -1018,10 +994,6 @@ bool ValidCurrentContainer(const ContainerProgramViewV3& row) noexcept {
             child.reserved != 0 ||
             static_cast<std::uint32_t>(child.queueStopPolicy) > 1 ||
             !ValidChildTimingHintShape(child, row.mode) ||
-            ((row.mode == ContainerModeV1::RandomQueue ||
-              row.mode == ContainerModeV1::SequenceQueue) &&
-             row.queueSplice == QueueSpliceV1::MarkerAligned &&
-             child.timingHint.kind == ChildTimingHintKindV2::Unknown) ||
             (i != 0 && row.children[i - 1].stableChildOrdinal >=
                            child.stableChildOrdinal)) {
             return false;
@@ -1127,7 +1099,6 @@ bool ValidCurrentContainer(const ContainerProgramViewV3& row) noexcept {
         row.memoryScope != MemoryScopeV1::Emitter || row.avoidLastN != 0 ||
         row.sequenceEndPolicy != SequenceEndPolicyV1::Wrap ||
         row.initialSequenceCursor != 0 || row.queueCycle != QueueCycleV1::Once ||
-        row.queueSplice != QueueSpliceV1::Butt ||
         row.resumePosition != 0 ||
         (row.discreteRowCount == 0 && row.continuousRowCount == 0) ||
         ((row.discreteAxisCount == 0) != (row.discreteRowCount == 0)) ||
@@ -1340,8 +1311,7 @@ bool AccumulateBoundedTransitionEndpointLeaves(
             container->programSemanticFingerprint != endpoint.expectedProgramSemanticFingerprint ||
             (container->mode != ContainerModeV1::Random &&
              container->mode != ContainerModeV1::Sequence && !nativeQueue) ||
-            (nativeQueue && (container->queueSplice != QueueSpliceV1::Butt ||
-                             container->transitionProgramIndex != UINT32_MAX)) ||
+            (nativeQueue && container->transitionProgramIndex != UINT32_MAX) ||
             container->childCount == 0 || container->children == nullptr ||
             container->childCount > world.capacity.maxChildrenPerContainer) return false;
         using PropertyId = playableproperties::PlayablePropertyIdV1;
@@ -1432,7 +1402,6 @@ bool QueueTransitionEndpointSupported(const WorldView& world,
         return false;
     } else {
         if ((container.mode != ContainerModeV1::SequenceQueue && container.mode != ContainerModeV1::RandomQueue) ||
-            container.queueSplice != QueueSpliceV1::Butt ||
             (child.playable.kind != PlayableKindV1::Track && child.playable.kind != PlayableKindV1::Segment &&
              child.playable.kind != PlayableKindV1::Container) ||
             container.transitionProgramIndex >= world.transitionCount ||
@@ -1523,26 +1492,15 @@ TransitionProgramClassV1 ClassifyTransitionProgramShape(
     const TransitionProgramViewV1& program) noexcept {
     if (program.ownerContainerStableId == VnObjectId{} || program.ruleCount == 0 ||
         !PointerMatches(program.ruleCount, program.rules) ||
-        !PointerMatches(program.downwardPathStepCount,
-                        program.downwardPathSteps) ||
-        program.defaultRuleIndex >= program.ruleCount ||
-        program.watchFallback != 0) {
+        program.defaultRuleIndex >= program.ruleCount) {
         return TransitionProgramClassV1::Invalid;
     }
-    for (std::uint32_t i = 0; i < program.downwardPathStepCount; ++i) {
-        const auto& step = program.downwardPathSteps[i];
-        if (!ValidPlayableRef(step.playable) || step.reserved != 0) {
-            return TransitionProgramClassV1::Invalid;
-        }
-    }
-    bool advanced = program.downwardPathStepCount != 0 ||
-                    program.maxContainerDescent != 0 ||
-                    program.maxOwnerAscent != 0;
+    bool advanced = false;
     std::uint32_t defaultCount = 0;
     for (std::uint32_t i = 0; i < program.ruleCount; ++i) {
         const auto& rule = program.rules[i];
         if (rule.sourceAny > 1 || rule.targetAny > 1 ||
-            rule.bridgePresent > 1 || rule.reserved != 0 ||
+            rule.reserved != 0 ||
             rule.reserved2 != 0 ||
             static_cast<std::uint32_t>(rule.sourceExit) >
                 static_cast<std::uint32_t>(TransitionSourceExitV1::ExitMarker) ||
@@ -1550,30 +1508,11 @@ TransitionProgramClassV1 ClassifyTransitionProgramShape(
                 static_cast<std::uint32_t>(
                     TransitionTargetEntryV1::SamePositionAsIncumbent) ||
             !ValidTransitionFade(rule.sourceFade) ||
-            !ValidTransitionFade(rule.bridgeFadeIn) ||
-            !ValidTransitionFade(rule.bridgeFadeOut) ||
             !ValidTransitionFade(rule.targetFade) ||
             (rule.sourceAny ? !IsZeroPlayableRef(rule.source)
                             : !ValidPlayableRef(rule.source)) ||
             (rule.targetAny ? !IsZeroPlayableRef(rule.target)
-                            : !ValidPlayableRef(rule.target)) ||
-            (rule.bridgePresent ? !ValidPlayableRef(rule.bridge)
-                                : !IsZeroPlayableRef(rule.bridge)) ||
-            (rule.bridgePresent &&
-             rule.targetEntry ==
-                 TransitionTargetEntryV1::SamePositionAsIncumbent) ||
-            (!rule.bridgePresent &&
-             (rule.bridgeFadeIn.active != 0 ||
-              rule.bridgeFadeOut.active != 0)) ||
-            ((rule.sourceExit == TransitionSourceExitV1::NextBeat ||
-              rule.sourceExit == TransitionSourceExitV1::NextBar) !=
-             (rule.requiredClockFingerprint != 0)) ||
-            ((rule.sourceExit == TransitionSourceExitV1::NextMarker ||
-              rule.sourceExit == TransitionSourceExitV1::ExitMarker) !=
-             (rule.requiredMarkerStableId != VnObjectId{})) ||
-            ((rule.targetEntry ==
-              TransitionTargetEntryV1::SamePositionAsIncumbent) !=
-             (rule.samePositionCompatibilityFingerprint != 0))) {
+                            : !ValidPlayableRef(rule.target))) {
             return TransitionProgramClassV1::Invalid;
         }
         const bool isDefault = rule.sourceAny != 0 && rule.targetAny != 0;
@@ -1595,7 +1534,7 @@ TransitionProgramClassV1 ClassifyTransitionProgramShape(
                 return TransitionProgramClassV1::Invalid;
             }
         }
-        advanced = advanced || rule.bridgePresent != 0 ||
+        advanced = advanced ||
                    rule.sourceExit > TransitionSourceExitV1::NaturalEnd ||
                    rule.targetEntry != TransitionTargetEntryV1::FromEntryMarker;
     }
@@ -1821,8 +1760,6 @@ bool ValidContainerCurveReferences(
         for (std::uint32_t rule = 0; rule < transition.ruleCount; ++rule) {
             for (const TransitionFadeV1* fade :
                  {&transition.rules[rule].sourceFade,
-                  &transition.rules[rule].bridgeFadeIn,
-                  &transition.rules[rule].bridgeFadeOut,
                   &transition.rules[rule].targetFade}) {
                 if (fade->active != 0 &&
                     (fade->curveLocalId == UINT32_MAX ||
@@ -1984,34 +1921,16 @@ bool SupportsNativeMusicTransitionProgramV1(const TransitionProgramViewV1& progr
     const ContainerProgramViewV3& owner) noexcept {
     const bool variable = owner.mode == ContainerModeV1::VariableControl &&
         owner.discreteTiming == 1 && owner.discreteRowCount != 0;
-    const bool queue = (owner.mode == ContainerModeV1::SequenceQueue || owner.mode == ContainerModeV1::RandomQueue) &&
-        owner.queueSplice == QueueSpliceV1::Butt;
+    const bool queue = owner.mode == ContainerModeV1::SequenceQueue || owner.mode == ContainerModeV1::RandomQueue;
     if (ClassifyTransitionProgramV1(program) == TransitionProgramClassV1::Invalid ||
-        (!variable && !queue) || program.ownerContainerStableId != owner.containerStableId ||
-        program.maxContainerDescent != 0 || program.maxOwnerAscent != 0 || program.downwardPathStepCount != 0)
+        (!variable && !queue) || program.ownerContainerStableId != owner.containerStableId)
         return false;
     for (std::uint32_t index = 0; index < program.ruleCount; ++index) {
         const auto& rule = program.rules[index];
-        if (rule.bridgePresent || rule.targetEntry != TransitionTargetEntryV1::FromEntryMarker ||
+        if (rule.targetEntry != TransitionTargetEntryV1::FromEntryMarker ||
             rule.sourceExit == TransitionSourceExitV1::NextMarker) return false;
     }
     return true;
-}
-
-std::uint64_t ComputeSegmentClockFingerprintV1(const SegmentScheduleProgramViewV1& row) noexcept {
-    constexpr std::uint32_t ppq = 960;
-    if (row.timeKind != ScheduleTimeKindV1::MusicalTicks || row.microsPerQuarter <= 0 ||
-        row.microsPerQuarter > INT64_C(60000000000) ||
-        row.meterNumerator == 0 || row.meterDenominator == 0 ||
-        (ppq * 4u) % row.meterDenominator != 0 || row.meterNumerator > INT32_MAX ||
-        row.meterDenominator > INT32_MAX) return 0;
-    Fnv64 hash("HARKEN-SEGMENT-FIXED-CLOCK-V1");
-    hash.U32(ppq);
-    hash.U32(static_cast<std::uint32_t>(row.timeKind));
-    hash.I64(row.microsPerQuarter);
-    hash.U32(row.meterNumerator);
-    hash.U32(row.meterDenominator);
-    return hash.Finish();
 }
 
 bool NativeMusicTransitionSourceCompatibleV1(const TransitionRuleViewV1& rule,
@@ -2019,12 +1938,14 @@ bool NativeMusicTransitionSourceCompatibleV1(const TransitionRuleViewV1& rule,
     if (source.bounds.nominalEnd <= source.bounds.nominalStart ||
         source.entryMarker.stableMarkerId == VnObjectId{}) return false;
     if (rule.sourceExit == TransitionSourceExitV1::NextBeat || rule.sourceExit == TransitionSourceExitV1::NextBar)
-        return rule.requiredClockFingerprint != 0 &&
-            rule.requiredClockFingerprint == ComputeSegmentClockFingerprintV1(source);
+        return source.timeKind == ScheduleTimeKindV1::MusicalTicks && source.microsPerQuarter > 0 &&
+            source.microsPerQuarter <= INT64_C(60000000000) && source.meterNumerator > 0 &&
+            source.meterNumerator <= INT32_MAX && source.meterDenominator > 0 &&
+            (960u * 4u) % source.meterDenominator == 0;
     if (rule.sourceExit != TransitionSourceExitV1::ExitMarker) return false;
     for (std::uint32_t index = 0; index < source.markerCount; ++index) {
         const auto& marker = source.markers[index];
-        if (marker.markerKind == 1 && marker.stableMarkerId == rule.requiredMarkerStableId &&
+        if (marker.markerKind == 1 && marker.stableMarkerId != VnObjectId{} &&
             marker.position == source.bounds.nominalEnd) return true;
     }
     return false;
@@ -2264,7 +2185,7 @@ void HashContainer(Fnv64& hash, const ContainerProgramViewV2& row,
     hash.U32(static_cast<std::uint32_t>(row.resetPolicy));
     hash.U32(static_cast<std::uint32_t>(row.sequenceEndPolicy));
     hash.U32(static_cast<std::uint32_t>(row.queueCycle));
-    hash.U32(static_cast<std::uint32_t>(row.queueSplice));
+    hash.U32(0); // Preserve the historical default in the replay fingerprint.
     hash.U32(static_cast<std::uint32_t>(row.signalOnlyPolicy));
     hash.Byte(row.resumePosition);
     hash.Byte(row.reservedBool[0]);
@@ -2386,7 +2307,7 @@ void HashContainerV9(Fnv64& hash,
     hash.U32(static_cast<std::uint32_t>(row.resetPolicy));
     hash.U32(static_cast<std::uint32_t>(row.sequenceEndPolicy));
     hash.U32(static_cast<std::uint32_t>(row.queueCycle));
-    hash.U32(static_cast<std::uint32_t>(row.queueSplice));
+    hash.U32(0); // Preserve the historical default in the pack fingerprint.
     hash.U32(row.queueCycleCount);
     hash.Byte(row.resumePosition);
     hash.Byte(0);
@@ -3814,12 +3735,6 @@ WorldInstallStatus ValidateCurrentWorldImpl(
             const TransitionProgramClassV1 classification =
                 ClassifyTransitionProgramShape(transition);
             if (classification == TransitionProgramClassV1::Invalid ||
-                transition.maxContainerDescent >
-                    world.capacity.maxContainerDepth ||
-                transition.maxOwnerAscent >
-                    world.capacity.maxContainerDepth ||
-                transition.downwardPathStepCount >
-                    world.capacity.maxContainerDepth ||
                 (i != 0 && world.transitions[i - 1].ownerContainerStableId >=
                                transition.ownerContainerStableId)) {
                 return WorldInstallStatus::InvalidWorld;

@@ -9165,7 +9165,6 @@ static void CheckInheritedStopSuccessorLastCommand(bool nestedQueue) {
         image.containers[0].mode = harken::ContainerModeV1::SequenceQueue;
         image.containers[0].memoryScope = harken::MemoryScopeV1::Emitter;
         image.containers[0].queueCycle = harken::QueueCycleV1::Once;
-        image.containers[0].queueSplice = harken::QueueSpliceV1::Butt;
         image.containers[0].children = &nestedChild;
     } else {
         image.MakeImmediateSequenceContainerPlayAction();
@@ -11072,7 +11071,6 @@ static void CheckDeferredQueueCompletionAtFutureStop(bool compositeSuccessor, bo
         nestedChild.frequencyWeight = 0;
         image.containers[0].memoryScope = harken::MemoryScopeV1::Emitter;
         image.containers[0].queueCycle = harken::QueueCycleV1::Once;
-        image.containers[0].queueSplice = harken::QueueSpliceV1::Butt;
         image.containers[0].children = &nestedChild;
     } else {
         // A real source tail and a fade longer than the publication window keep
@@ -11458,7 +11456,6 @@ static void CheckTerminalNestedQueueOriginalStart(unsigned scenario, bool holdFo
     image.containers[0].mode = harken::ContainerModeV1::SequenceQueue;
     image.containers[0].memoryScope = harken::MemoryScopeV1::Emitter;
     image.containers[0].queueCycle = harken::QueueCycleV1::Once;
-    image.containers[0].queueSplice = harken::QueueSpliceV1::Butt;
     if (scenario == 2u) {
         image.containers[0].mode = harken::ContainerModeV1::Random;
         image.sequenceChild = terminalChild;
@@ -11467,7 +11464,6 @@ static void CheckTerminalNestedQueueOriginalStart(unsigned scenario, bool holdFo
         image.containers[1].mode = harken::ContainerModeV1::SequenceQueue;
         image.containers[1].memoryScope = harken::MemoryScopeV1::Emitter;
         image.containers[1].queueCycle = harken::QueueCycleV1::Once;
-        image.containers[1].queueSplice = harken::QueueSpliceV1::Butt;
         image.child.playable = {harken::PlayableKindV1::Container, 0,
             image.properties[3].stableId, image.properties[3].programSemanticFingerprint,
             image.properties[3].contentRevision, image.properties[3].routeStableId,
@@ -15761,7 +15757,6 @@ TEST(ActionFiringApi, PendingNestedQueueCancelRequiresExactSourceIdentity) {
         image.containers[0].mode = harken::ContainerModeV1::SequenceQueue;
         image.containers[0].memoryScope = harken::MemoryScopeV1::Emitter;
         image.containers[0].queueCycle = harken::QueueCycleV1::Once;
-        image.containers[0].queueSplice = harken::QueueSpliceV1::Butt;
         image.containers[0].childCount = 2;
         image.containers[0].children = innerChildren.data();
         image.occurrences[0].stableOccurrenceOrdinal = 8;
@@ -15885,7 +15880,6 @@ TEST(ActionFiringApi, PendingImmediateNestedQueueGatesSignalOnlyFrontier) {
     image.containers[0].mode = harken::ContainerModeV1::SequenceQueue;
     image.containers[0].memoryScope = harken::MemoryScopeV1::Emitter;
     image.containers[0].queueCycle = harken::QueueCycleV1::Once;
-    image.containers[0].queueSplice = harken::QueueSpliceV1::Butt;
     image.containers[0].childCount = 2;
     image.containers[0].children = innerChildren.data();
     image.occurrences[0].stableOccurrenceOrdinal = 8;
@@ -23602,7 +23596,6 @@ static void CheckVariableControlRetargetFromSoundCompletesNestedQueueTree(
     image.containers[0].mode = harken::ContainerModeV1::SequenceQueue;
     image.containers[0].memoryScope = harken::MemoryScopeV1::Emitter;
     image.containers[0].queueCycle = harken::QueueCycleV1::Once;
-    image.containers[0].queueSplice = harken::QueueSpliceV1::Butt;
     image.containers[0].children = &innerChild;
     image.MakeImmediateVariableControlPlayAction();
     image.containers[3].discreteTiming = 1;
@@ -23693,7 +23686,6 @@ static void CheckVariableControlRetargetFromSoundCompletesNestedQueueTree(
         auto& nested = image.containers[0];
         nested.mode = harken::ContainerModeV1::VariableControl;
         nested.queueCycle = {};
-        nested.queueSplice = {};
         nested.childCount = 2;
         nested.children = nestedChildren.data();
         nested.continuousAxisCount = 1;
@@ -76827,7 +76819,6 @@ static void CheckDefaultQueueFactoryLifetime(std::uint32_t shape, bool joinedTer
         image.containers[0].mode = harken::ContainerModeV1::SequenceQueue;
         image.containers[0].memoryScope = harken::MemoryScopeV1::Emitter;
         image.containers[0].queueCycle = harken::QueueCycleV1::Once;
-        image.containers[0].queueSplice = harken::QueueSpliceV1::Butt;
     }
     if (shape == 4u) image.MakeImmediateNestedQueueVariableControlPlayAction();
     image.world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image.world);

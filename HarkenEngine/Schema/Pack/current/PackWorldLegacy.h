@@ -43,7 +43,7 @@ typedef struct HkPackBodyWorldContainerHeader {
     uint32_t resetPolicy;
     uint32_t sequenceEndPolicy;
     uint32_t queueCycle;
-    uint32_t queueSplice;
+    uint32_t reservedAt52;
     uint32_t queueCycleCount;
     uint8_t resumePosition;
     uint8_t reserved[3];
@@ -76,7 +76,7 @@ HK_PACK_OFFSET(HkPackBodyWorldContainerHeader, retriggerPolicy, 36);
 HK_PACK_OFFSET(HkPackBodyWorldContainerHeader, resetPolicy, 40);
 HK_PACK_OFFSET(HkPackBodyWorldContainerHeader, sequenceEndPolicy, 44);
 HK_PACK_OFFSET(HkPackBodyWorldContainerHeader, queueCycle, 48);
-HK_PACK_OFFSET(HkPackBodyWorldContainerHeader, queueSplice, 52);
+HK_PACK_OFFSET(HkPackBodyWorldContainerHeader, reservedAt52, 52);
 HK_PACK_OFFSET(HkPackBodyWorldContainerHeader, queueCycleCount, 56);
 HK_PACK_OFFSET(HkPackBodyWorldContainerHeader, resumePosition, 60);
 HK_PACK_OFFSET(HkPackBodyWorldContainerHeader, reserved, 61);
@@ -230,24 +230,6 @@ HK_PACK_OFFSET(HkPackBodyWorldMarker, markerId, 16);
 HK_PACK_OFFSET(HkPackBodyWorldMarker, markerKind, 20);
 HK_PACK_OFFSET(HkPackBodyWorldMarker, position, 24);
 
-typedef struct HkPackBodyWorldPathStep {
-    HkPackBodyWorldPlayableRef playable;
-    uint32_t stableChildOrdinal;
-    uint32_t reserved;
-    HkPackObjectId trackId;
-    HkPackObjectId clipId;
-    uint64_t clipGuidHigh;
-    uint64_t clipGuidLow;
-} HkPackBodyWorldPathStep;
-HK_PACK_SIZE(HkPackBodyWorldPathStep, 120);
-HK_PACK_OFFSET(HkPackBodyWorldPathStep, playable, 0);
-HK_PACK_OFFSET(HkPackBodyWorldPathStep, stableChildOrdinal, 64);
-HK_PACK_OFFSET(HkPackBodyWorldPathStep, reserved, 68);
-HK_PACK_OFFSET(HkPackBodyWorldPathStep, trackId, 72);
-HK_PACK_OFFSET(HkPackBodyWorldPathStep, clipId, 88);
-HK_PACK_OFFSET(HkPackBodyWorldPathStep, clipGuidHigh, 104);
-HK_PACK_OFFSET(HkPackBodyWorldPathStep, clipGuidLow, 112);
-
 typedef struct HkPackBodyWorldPlacement {
     uint32_t stablePlacementOrdinal;
     uint32_t stableOccurrenceOrdinal;
@@ -354,38 +336,30 @@ typedef struct HkPackBodyWorldTransitionHeader {
     HkPackObjectId ownerContainerStableId;
     uint32_t ruleCount;
     uint32_t defaultRuleIndex;
-    uint32_t downwardPathStepCount;
-    uint32_t maxContainerDescent;
-    uint32_t maxOwnerAscent;
-    uint32_t watchFallback;
+    uint32_t reservedAt24[4];
 } HkPackBodyWorldTransitionHeader;
 HK_PACK_SIZE(HkPackBodyWorldTransitionHeader, 40);
 HK_PACK_OFFSET(HkPackBodyWorldTransitionHeader, ownerContainerStableId, 0);
 HK_PACK_OFFSET(HkPackBodyWorldTransitionHeader, ruleCount, 16);
 HK_PACK_OFFSET(HkPackBodyWorldTransitionHeader, defaultRuleIndex, 20);
-HK_PACK_OFFSET(HkPackBodyWorldTransitionHeader, downwardPathStepCount, 24);
-HK_PACK_OFFSET(HkPackBodyWorldTransitionHeader, maxContainerDescent, 28);
-HK_PACK_OFFSET(HkPackBodyWorldTransitionHeader, maxOwnerAscent, 32);
-HK_PACK_OFFSET(HkPackBodyWorldTransitionHeader, watchFallback, 36);
+HK_PACK_OFFSET(HkPackBodyWorldTransitionHeader, reservedAt24, 24);
 
 typedef struct HkPackBodyWorldTransitionRule {
     uint32_t stableRuleOrdinal;
     uint8_t sourceAny;
     uint8_t targetAny;
-    uint8_t bridgePresent;
+    uint8_t reservedAt6;
     uint8_t reserved;
     HkPackBodyWorldPlayableRef source;
     HkPackBodyWorldPlayableRef target;
     uint32_t sourceExit;
     uint32_t targetEntry;
-    HkPackBodyWorldPlayableRef bridge;
+    uint64_t reservedAt144[8];
     HkPackBodyWorldFade sourceFade;
-    HkPackBodyWorldFade bridgeFadeIn;
-    HkPackBodyWorldFade bridgeFadeOut;
+    // V21 stores UINT32_MAX in the third and sixth words.
+    uint32_t reservedAt220[6];
     HkPackBodyWorldFade targetFade;
-    uint64_t requiredClockFingerprint;
-    HkPackObjectId requiredMarkerStableId;
-    uint64_t samePositionCompatibilityFingerprint;
+    uint64_t reservedAt256[4];
     uint32_t authoredStableOrder;
     uint32_t reserved2;
 } HkPackBodyWorldTransitionRule;
@@ -393,20 +367,17 @@ HK_PACK_SIZE(HkPackBodyWorldTransitionRule, 296);
 HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, stableRuleOrdinal, 0);
 HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, sourceAny, 4);
 HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, targetAny, 5);
-HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, bridgePresent, 6);
+HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, reservedAt6, 6);
 HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, reserved, 7);
 HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, source, 8);
 HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, target, 72);
 HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, sourceExit, 136);
 HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, targetEntry, 140);
-HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, bridge, 144);
+HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, reservedAt144, 144);
 HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, sourceFade, 208);
-HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, bridgeFadeIn, 220);
-HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, bridgeFadeOut, 232);
+HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, reservedAt220, 220);
 HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, targetFade, 244);
-HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, requiredClockFingerprint, 256);
-HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, requiredMarkerStableId, 264);
-HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, samePositionCompatibilityFingerprint, 280);
+HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, reservedAt256, 256);
 HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, authoredStableOrder, 288);
 HK_PACK_OFFSET(HkPackBodyWorldTransitionRule, reserved2, 292);
 
@@ -462,7 +433,6 @@ HK_PACK_TABLE HkPackStreamStep hkPackStreamBodyWorldContainer[] = {
 
 HK_PACK_TABLE HkPackStreamStep hkPackStreamBodyWorldTransition[] = {
     HK_PACK_STREAM_RECORD(HkPackBodyWorldTransitionHeader),
-    HK_PACK_STREAM_RECORD_EACH(HkPackBodyWorldPathStep, HkPackBodyWorldTransitionHeader, downwardPathStepCount),
     HK_PACK_STREAM_RECORD_EACH(HkPackBodyWorldTransitionRule, HkPackBodyWorldTransitionHeader, ruleCount),
 };
 

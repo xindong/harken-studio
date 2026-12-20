@@ -548,7 +548,7 @@ engine.RequireRecreation(queueFrontier.queue.failureCategory);
         // let the real Sound supply its completion and keep every parent link.
         const bool staticQueueSound = !context.parentService.Valid() &&
             queueFrontier.queue.frontier.status == harken::QueueSequenceStepStatus::Successor &&
-            rootProgram->queueSplice == harken::QueueSpliceV1::Butt && rootProgram->transitionProgramIndex == UINT32_MAX &&
+            rootProgram->transitionProgramIndex == UINT32_MAX &&
             queueFrontier.authoredChild != nullptr &&
             queueFrontier.authoredChild->playable.kind == harken::PlayableKindV1::Container &&
             ((scratch->packLeaseOwned || scratch->packLeaseBorrowed)

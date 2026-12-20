@@ -59,8 +59,7 @@ bool PrepareContainerQueueRoot(
     }
     harken::Engine& engine = *context.engine;
     harken::EnginePlayableServiceRow& row = *scratch->row;
-    if (context.signalOnlyNoOverlap && hasContinuation &&
-        (program.queueSplice != harken::QueueSpliceV1::Butt || program.transitionProgramIndex != UINT32_MAX)) {
+    if (context.signalOnlyNoOverlap && hasContinuation && program.transitionProgramIndex != UINT32_MAX) {
         context.result = VN_CAPABILITY_UNAVAILABLE;
         return false;
     }
@@ -172,8 +171,7 @@ bool PrepareContainerQueueRoot(
     harken::KnownCompletionPredicateV1 completion{};
     const auto predictability = harken::MaterializeKnownCompletion(facts, &completion);
     if (predictability == harken::CompletionPredictability::SignalOnly) {
-        if (program.queueSplice != harken::QueueSpliceV1::Butt ||
-            program.transitionProgramIndex != UINT32_MAX) {
+        if (program.transitionProgramIndex != UINT32_MAX) {
             context.result = VN_CAPABILITY_UNAVAILABLE;
             (void)release(scratch);
             return false;

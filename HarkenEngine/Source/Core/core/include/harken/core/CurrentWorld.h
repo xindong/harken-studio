@@ -136,21 +136,14 @@ struct TransitionRuleViewV1 {
     std::uint32_t stableRuleOrdinal = 0;
     std::uint8_t sourceAny = 0;
     std::uint8_t targetAny = 0;
-    std::uint8_t bridgePresent = 0;
     std::uint8_t reserved = 0;
     PlayableRefV1 source{};
     PlayableRefV1 target{};
     TransitionSourceExitV1 sourceExit = TransitionSourceExitV1::Immediate;
     TransitionTargetEntryV1 targetEntry =
         TransitionTargetEntryV1::FromEntryMarker;
-    PlayableRefV1 bridge{};
     TransitionFadeV1 sourceFade{};
-    TransitionFadeV1 bridgeFadeIn{};
-    TransitionFadeV1 bridgeFadeOut{};
     TransitionFadeV1 targetFade{};
-    std::uint64_t requiredClockFingerprint = 0;
-    VnObjectId requiredMarkerStableId{};
-    std::uint64_t samePositionCompatibilityFingerprint = 0;
     std::uint32_t authoredStableOrder = 0;
     std::uint32_t reserved2 = 0;
 };
@@ -269,7 +262,6 @@ enum class RetriggerPolicyV1 : std::uint32_t {
 enum class ResetPolicyV1 : std::uint32_t { ExplicitTypedResetOnly = 0 };
 enum class SequenceEndPolicyV1 : std::uint32_t { Wrap = 0, StopAtEnd = 1 };
 enum class QueueCycleV1 : std::uint32_t { Once = 0, Loop = 1 };
-enum class QueueSpliceV1 : std::uint32_t { Butt = 0, MarkerAligned = 1 };
 enum class SignalOnlyPolicyV1 : std::uint32_t {
     StartNextAtEarliestSafeNoOverlap = 0,
     StopQueue = 1,
@@ -442,11 +434,6 @@ struct TransitionProgramViewV1 {
     VnObjectId ownerContainerStableId{};
     std::uint32_t ruleCount = 0;
     std::uint32_t defaultRuleIndex = 0;
-    std::uint32_t downwardPathStepCount = 0;
-    std::uint32_t maxContainerDescent = 0;
-    std::uint32_t maxOwnerAscent = 0;
-    std::uint32_t watchFallback = 0;
-    const StableAuthoredPathStepV1* downwardPathSteps = nullptr;
     const TransitionRuleViewV1* rules = nullptr;
 };
 
@@ -693,7 +680,6 @@ struct ContainerProgramViewV2 {
     ResetPolicyV1 resetPolicy = ResetPolicyV1::ExplicitTypedResetOnly;
     SequenceEndPolicyV1 sequenceEndPolicy = SequenceEndPolicyV1::Wrap;
     QueueCycleV1 queueCycle = QueueCycleV1::Once;
-    QueueSpliceV1 queueSplice = QueueSpliceV1::Butt;
     SignalOnlyPolicyV1 signalOnlyPolicy = SignalOnlyPolicyV1::StopQueue;
     std::uint8_t resumePosition = 0;
     std::array<std::uint8_t, 3> reservedBool{};
@@ -732,7 +718,6 @@ struct ContainerProgramViewV3 {
     SequenceEndPolicyV1 sequenceEndPolicy = SequenceEndPolicyV1::Wrap;
     QueueCycleV1 queueCycle = QueueCycleV1::Once;
     std::uint32_t queueCycleCount = 0;
-    QueueSpliceV1 queueSplice = QueueSpliceV1::Butt;
     std::uint8_t resumePosition = 0;
     std::uint32_t avoidLastN = 0;
     std::uint32_t initialSequenceCursor = 0;
@@ -1087,10 +1072,6 @@ std::uint64_t ComputeTrackScheduleFingerprintV1(
 std::uint64_t ComputeSegmentScheduleFingerprintV1(
     const SegmentScheduleProgramViewV1& row) noexcept;
 std::uint64_t ComputeSegmentScheduleFingerprintV2(
-    const SegmentScheduleProgramViewV1& row) noexcept;
-// Portable fixed tempo/meter compatibility; occurrence and transport are separate.
-// Returns zero for an invalid or non-musical clock.
-std::uint64_t ComputeSegmentClockFingerprintV1(
     const SegmentScheduleProgramViewV1& row) noexcept;
 bool SupportsNativeMusicTransitionProgramV1(const TransitionProgramViewV1& program,
     const ContainerProgramViewV3& owner) noexcept;

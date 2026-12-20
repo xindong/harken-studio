@@ -208,7 +208,7 @@ const harken::TransitionRuleViewV1* ResolveBasicTransitionRule(
          !harken::SupportsNativeMusicTransitionProgramV1(*transition, program))) return nullptr;
     const auto* rule = harken::ResolveTransitionRuleV1(*transition, source, target);
     return rule != nullptr && rule->sourceExit <= harken::TransitionSourceExitV1::NaturalEnd &&
-        rule->bridgePresent == 0 && rule->targetEntry == harken::TransitionTargetEntryV1::FromEntryMarker ? rule : nullptr;
+        rule->targetEntry == harken::TransitionTargetEntryV1::FromEntryMarker ? rule : nullptr;
 }
 
 const harken::TransitionRuleViewV1* ResolveBasicTransitionRule(
@@ -2571,8 +2571,7 @@ QueueContinuationPrepareStatus PrepareQueueContinuationReady(
     row.QueueFiling().queueSuccessorSignalOnlyNoOverlap = successorHasContinuation &&
         installed.completionPredictability == harken::CompletionPredictability::SignalOnly;
     if (row.QueueFiling().queueSuccessorSignalOnlyNoOverlap) {
-        if (program.queueSplice != harken::QueueSpliceV1::Butt ||
-            program.transitionProgramIndex != UINT32_MAX) {
+        if (program.transitionProgramIndex != UINT32_MAX) {
             abortPrepared();
             return QueueContinuationPrepareStatus::Failed;
         }
@@ -2990,7 +2989,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     row.QueueFiling().queueTransitionEndFrame = sourceControlRequired
         ? transitionEndFrame
         : targetFadeEndFrame;
-    if (program.queueSplice == harken::QueueSpliceV1::Butt && transitionRule == nullptr &&
+    if (transitionRule == nullptr &&
         !nestedVariableControlQueue && !row.queueParentInstance.Valid() &&
         !row.QueueFiling().queueSuccessorSignalOnlyNoOverlap && !materializedSchedule.hasZeroWorkCompletion &&
         harken::IsBoundKnownCompletionPredicate(row.QueuePayload().queueCurrentCompletion) &&
@@ -3016,7 +3015,7 @@ void PrepareQueueLookahead(harken::Engine& engine, harken::EnginePlayableService
     const harken::PlayableWorldViewV1& world, const harken::ContainerProgramViewV3& program) noexcept {
     if (!row.queueMode || row.QueuePayload().queuePreparingFollowing != nullptr || row.parentService.Valid() ||
         row.queueParentInstance.Valid() || row.variableControlInstance.Valid() ||
-        program.queueSplice != harken::QueueSpliceV1::Butt || program.transitionProgramIndex != UINT32_MAX ||
+        program.transitionProgramIndex != UINT32_MAX ||
         row.queueAbortRequested || row.phase == harken::EnginePlayableStartPhase::Cancelling ||
         row.QueuePayload().queueLookaheadRollbackOccurrence.generation != 0) return;
     if (row.queueInstance.slot < engine.originalQueueReplacementHolders.size()) {
@@ -3580,9 +3579,9 @@ QueueContinuationPrepareStatus StartSignalOnlyNoOverlapSuccessor(
             : ResolveBasicTransitionRule(world, program, currentChild->playable, child->playable);
         if (transitionRule == nullptr) return QueueContinuationPrepareStatus::Failed;
     }
-    if (!resumeKnown && (program.queueSplice != harken::QueueSpliceV1::Butt ||
-        (transitionRule != nullptr && (transitionRule->sourceFade.active != 0 ||
-         transitionRule->sourceExit > harken::TransitionSourceExitV1::NaturalEnd))))
+    if (!resumeKnown && transitionRule != nullptr &&
+        (transitionRule->sourceFade.active != 0 ||
+         transitionRule->sourceExit > harken::TransitionSourceExitV1::NaturalEnd))
         return QueueContinuationPrepareStatus::Failed;
     const bool targetFadeActive = transitionRule != nullptr && transitionRule->targetFade.active != 0;
     const auto targetEventCount = 1u + static_cast<std::uint32_t>(targetFadeActive);
@@ -3809,9 +3808,7 @@ QueueContinuationPrepareStatus StartSignalOnlyNoOverlapSuccessor(
     if (!RegisterFrontierPreparedOwner(scratch, &scratch.voiceStarts.Owners()[0],
             ValidatePreparedTimelineVoiceOwner, CommitPreparedTimelineVoiceOwner,
             CancelPreparedTimelineVoiceOwner)) return QueueContinuationPrepareStatus::Failed;
-    if (probeKnownCurrent && !prepareKnownCurrent &&
-        (program.queueSplice != harken::QueueSpliceV1::Butt ||
-         program.transitionProgramIndex != UINT32_MAX))
+    if (probeKnownCurrent && !prepareKnownCurrent && program.transitionProgramIndex != UINT32_MAX)
         return QueueContinuationPrepareStatus::Failed;
     harken::KnownCompletionPredicateV1 completion{};
     if (prepareKnownCurrent) {
