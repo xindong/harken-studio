@@ -112,6 +112,12 @@ public:
         std::atomic<bool> complete{false};
         VnResult result = VN_BACKPRESSURE;
     };
+    // The manager outlives both the I/O producers and the timeline consumer.
+    // Subscribe before checking readiness so a racing completion cannot be lost.
+    StreamServiceWake& TimelineWake() noexcept { return m_timelineWake; }
+    void WatchPreparation() noexcept { m_watchPreparation.exchange(true, std::memory_order_acq_rel); }
+    bool PreparationAdvanced() const noexcept { return !m_watchPreparation.load(std::memory_order_acquire); }
+
     // A hot source stays pinned between the admission decision and preparation.
     bool NeedsAsyncOpen(const std::shared_ptr<const PackMediaRange>& range,
                         std::shared_ptr<const PackMediaRange>& hotLease) const noexcept;
@@ -569,7 +575,8 @@ private:
                           const StreamByteSource& source);
     static bool SelectWindowChunk(const ChunkJob& job, ReadWindow& window) noexcept;
     static bool ValidateChunk(const ChunkJob& job, const ReadWindow& window);
-    void RecordRingHighWater(const StreamRing& ring) noexcept;
+    void FinishFeed(StreamSlot& slot, StreamTerminalReason reason) noexcept;
+    void RecordRingWrite(const StreamSlot& slot) noexcept;
     void CompleteChunk(StreamSlot& slot, const ChunkJob& job,
                               bool valid);
 
@@ -626,6 +633,11 @@ private:
     // Request transport between the logic and streaming threads. The
     // audio thread never touches any of this.
     mutable std::mutex m_mutex;
+    void NotifyPreparation() noexcept {
+        if (m_watchPreparation.exchange(false, std::memory_order_acq_rel)) m_timelineWake.Signal();
+    }
+    std::atomic<bool> m_watchPreparation{false};
+    StreamServiceWake m_timelineWake;
     StreamServiceWake m_serviceWake;
     std::condition_variable m_done;  // requesters wait here
     std::deque<Request*> m_requests;

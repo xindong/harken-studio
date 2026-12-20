@@ -505,6 +505,11 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             pool.LastCommittedPageEnd(floor, pageEnd(pool.PublishLeadQuanta())) > floor &&
             MusicHoldsAllVoicesThrough(engine, floor);
     };
+    auto* prebuffer = record.playInputs ? record.playInputs->prebuffer.get() : nullptr;
+    // Readiness can change a media wait into a voice retry. The original
+    // installation deadline still applies to the same private streams.
+    const bool installingStream = claim.intent.mediaWait == DeferredMediaWait::Opening ||
+        (claim.intent.notBeforeQuantum && prebuffer && prebuffer->HasStreams());
     const auto delayedPlayExpired = [&]() noexcept {
         if (record.step.opcode != ActionOpcodeV1::Play || !record.intendedBoundaryFrame) return false;
         const auto target = record.intendedBoundaryFrame / engine.config.blockFrames;
@@ -512,7 +517,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         if (rendered > target || claim.intent.mediaWait == DeferredMediaWait::Missed) return true;
         const auto reserve = std::max<std::uint64_t>(engine.timelinePool.PublishLeadQuanta(),
                                                      engine.controlUpdateQuanta + 1u);
-        return claim.intent.mediaWait == DeferredMediaWait::Opening && target - rendered < reserve;
+        return installingStream && target - rendered < reserve;
     };
     const auto blockNewPageStart = [&](
         const EnginePlayableServiceRow* row) noexcept {
@@ -633,6 +638,17 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             return TimelineDeferredMaterializeStatus::NotOwned;
         }
         if (prerequisiteHeld) return retry(true);
+        // Leave the last slot for an earlier music decision while another
+        // host interval still leaves this entry its full installation lead.
+        if (record.pendingMediaEntry && target > rendered && engine.musicSession) {
+            const auto interval = std::max<std::uint64_t>(1, engine.controlUpdateQuanta);
+            const auto lead = std::max<std::uint64_t>(engine.timelinePool.PublishLeadQuanta(), interval + 1);
+            const bool needsStream = prebuffer && !prebuffer->HasStreams();
+            if (target - rendered >= lead + interval &&
+                (EarlierMusicNeedsCapacity(engine, record.intendedBoundaryFrame, plan.playCount, needsStream) ||
+                 (needsStream && engine.config.maxStreams &&
+                  engine.streams.FreeSlotCount() <= engine.pendingStreamReservations))) return retry(true);
+        }
         const std::uint64_t targetFrame =
             record.intendedBoundaryFrame != 0
                 ? record.intendedBoundaryFrame
@@ -672,7 +688,6 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             }
         }
     }
-    auto* prebuffer = record.playInputs ? record.playInputs->prebuffer.get() : nullptr;
     if (prebuffer && prebuffer->HasReadiness()) {
         const auto ready = prebuffer->Readiness();
         if (ready == VN_BACKPRESSURE) return retry();
@@ -713,7 +728,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
 
     // Opening a source can overlap a host burst. Recheck after reservation,
     // while the new voices and their commands can still roll back together.
-    if (claim.intent.mediaWait == DeferredMediaWait::Opening &&
+    if (installingStream &&
         claim.intent.soundTiming == DeferredSoundTiming::Fixed && !ownsContainer &&
         delayedPlayExpired()) {
         ReleaseImmediateActionPlays(&plan, plan.playCount + plan.stopCount);

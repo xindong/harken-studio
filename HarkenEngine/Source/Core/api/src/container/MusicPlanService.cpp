@@ -2710,10 +2710,13 @@ VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceR
     const auto interval = engine.config.blockFrames * std::max<U64>(engine.controlUpdateQuanta, 1);
     const auto buffer = (static_cast<U64>(engine.config.prebufferMs) * engine.config.mixRate.SampleRate() + 999) / 1000;
     const auto ioLead = std::max<U64>(earliest - now, engine.config.blockFrames);
-    // Keep the original successor prepared through a skipped host tick.
-    // A pitch write can move it only while its handoff remains writable.
+    // The next two pulls can each span the publication lead. Bound the
+    // read window from below without adding that lead to an already
+    // sufficient buffer and occupying a stream before an earlier Play.
+    const auto pull = U64{engine.timelinePool.PublishLeadQuanta()} * engine.config.blockFrames;
     const auto lookahead = tree.root.demand.hasStreams ?
-        SaturatingAdd(SaturatingAdd(interval, interval), SaturatingAdd(ioLead, buffer)) :
+        std::max(SaturatingAdd(pull, pull),
+                 SaturatingAdd(SaturatingAdd(interval, interval), SaturatingAdd(ioLead, buffer))) :
         NeedsBindingLead(tree) ? std::max(harken::detail::HandoffReserve(engine),
                                         SaturatingAdd(ioLead, std::max(ioLead, interval))) : engine.config.blockFrames;
     const auto through = std::max(PreparationThrough(engine, now), SaturatingAdd(earliest, lookahead));
@@ -2904,6 +2907,21 @@ static std::optional<U64> NextMusicDecision(const harken::Engine& engine) noexce
         next = std::min(next.value_or(mu::forever), boundary);
     }
     return next;
+}
+
+bool EarlierMusicNeedsCapacity(const harken::Engine& engine, U64 frame, U32 voices, bool needsStream) noexcept {
+    if (!engine.musicSession) return false;
+    const bool lastVoices = voices && !engine.config.automaticRenderVoices &&
+        engine.voices.AvailableSlotCount() <= voices;
+    const bool lastStream = needsStream && engine.config.maxStreams &&
+        engine.streams.FreeSlotCount() <= U64{engine.pendingStreamReservations} + 1;
+    if (!lastVoices && !lastStream) return false;
+    for (const auto& tree : engine.musicSession->trees) {
+        if (!tree->activated || tree->cancelled || tree->failed || tree->plan.paused) continue;
+        if ((lastVoices || tree->root.demand.hasStreams) &&
+            tree->transport.ToMixFrame(tree->plan.nextBoundary) < frame) return true;
+    }
+    return false;
 }
 
 // A Queue may request its start only once. Keep the withheld request

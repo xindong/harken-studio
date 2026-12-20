@@ -269,16 +269,27 @@ TEST(MusicQueueHost, PendingFixedChoiceKeepsItsVoiceUntilInstallation) {
     }
 }
 
-TEST(MusicQueueHost, CompletedDelayedStreamSurvivesRepeatedReadinessChecks) {
+enum class StreamTiming { BeforePull, AfterUpdate, FailedRead, RepeatedCheck, EarlierDecision, EarlierStream, NoVoice };
+
+void CheckDelayedStreamPreparation(StreamTiming timing, unsigned streamPostBlock = 28) {
+    const bool tight = timing == StreamTiming::EarlierDecision || timing == StreamTiming::NoVoice;
+    const bool singleStream = timing == StreamTiming::EarlierStream;
+    const bool failed = timing == StreamTiming::FailedRead;
+    const unsigned postBlock = singleStream ? streamPostBlock : tight ? 34 : 36;
     Host host;
     QueueScore score{host.pack};
-    score.Queue({score.Tone(.2, .125f, 0), score.Tone(.1, .25f, 0)});
+    const auto intro = score.Tone(.2, .125f, 0);
+    const auto next = score.Tone(.1, .25f, 0);
+    if (singleStream) host.pack.additionalMedia.back().stream = true;
+    score.Queue({intro, tight ? score.Match({next, score.Tone(.1, .5f, 0)}) : next});
     auto hit = score.Tone(.06, 0, -.0625f);
     host.pack.additionalMedia.back().stream = true;
     score.Queue({hit}, &hit);
     ASSERT_TRUE(host.pack.RefreshReferences());
     hit = FindNode(host.pack.music.View(), hit.stableId)->self;
-    const auto step = Fixture::Play(hit, 43000000);
+    const auto delayMs = timing == StreamTiming::EarlierDecision || singleStream ? 200 :
+        timing == StreamTiming::RepeatedCheck ? 43 : 28;
+    const auto step = Fixture::Play(hit, delayMs * 1000000);
     ActionProgramViewV1 action{};
     action.actionStableId = ObjectId(harkentest::packfoundation::kActionBase + 1);
     action.steps = &step;
@@ -287,7 +298,7 @@ TEST(MusicQueueHost, CompletedDelayedStreamSurvivesRepeatedReadinessChecks) {
     action.programSemanticFingerprint = ComputeActionProgramFingerprintV1(action);
     PackBytes init{host.pack.init}, content{host.pack.content};
     auto config = HostConfig();
-    config.maxVoices = 3;
+    config.maxVoices = tight ? 2 : 3;
     config.maxStreams = 1;
     config.prebufferMs = 1;
     harkentest::EngineSession session(config);
@@ -295,12 +306,50 @@ TEST(MusicQueueHost, CompletedDelayedStreamSurvivesRepeatedReadinessChecks) {
     ASSERT_TRUE(host.pack.Build(true, &action));
     ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia.back().planar));
     ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
-    ASSERT_NO_FATAL_FAILURE(host.Render(36));
+    ASSERT_NO_FATAL_FAILURE(host.Render(postBlock));
     VnPostActionDesc post{};
     post.structSize = sizeof(post);
     post.actionId = action.actionStableId;
     VnActionFiringHandle firing{};
-    {
+    if (singleStream) {
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        for (unsigned i = postBlock; i < 76; i += 4) {
+            ASSERT_NO_FATAL_FAILURE(PullAndUpdate(host, 4 * block));
+            std::this_thread::sleep_for(std::chrono::milliseconds(8));
+        }
+    } else if (timing == StreamTiming::BeforePull || tight) {
+        // An idle host has not rendered or called Update since the post.
+        content.readOnCaller = false;
+        ASSERT_EQ(0u, content.heads.load());
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!content.heads.load() && std::chrono::steady_clock::now() < limit)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        ASSERT_EQ(1u, content.heads.load());
+        EXPECT_FALSE(content.readOnCaller.load());
+        if (!tight) ASSERT_NO_FATAL_FAILURE(PullAndUpdate(host, 4 * block));
+    } else if (timing == StreamTiming::AfterUpdate || failed) {
+        content.failPayload = failed;
+        content.hold = true;
+        const auto posted = Vn_PostAction(&post, &firing);
+        PullAndUpdate(host, 4 * block);
+        content.hold = false;
+        ASSERT_EQ(VN_OK, posted);
+        ASSERT_FALSE(::testing::Test::HasFatalFailure());
+        // Wait without pumping Update or advancing the audio clock.
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        for (;;) {
+            {
+                harken::detail::TimelineControlScope gate;
+                auto* engine = harken::detail::EngineForCurrentOperation();
+                ASSERT_NE(nullptr, engine);
+                if (!engine->actionDeferredRecords.LiveCount()) break;
+            }
+            ASSERT_LT(std::chrono::steady_clock::now(), limit);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        ASSERT_NO_FATAL_FAILURE(PullAndUpdate(host, 4 * block));
+    } else {
         harken::detail::TimelineControlScope gate;
         content.hold = true;
         const auto posted = Vn_PostAction(&post, &firing);
@@ -326,12 +375,51 @@ TEST(MusicQueueHost, CompletedDelayedStreamSurvivesRepeatedReadinessChecks) {
         ASSERT_EQ(VN_OK, Vn_Update());
         ASSERT_NO_FATAL_FAILURE(PullAndUpdate(host, 4 * block));
     }
-    ASSERT_NO_FATAL_FAILURE(host.Render(60));
-    EXPECT_EQ(host.Onset() + 36 * block + Frames(.043), FirstRight(host));
-    EXPECT_EQ(1u, content.heads.load());
-    EXPECT_EQ(Frames(.06), std::count(host.right.begin(), host.right.end(), -.0625f));
+    ASSERT_NO_FATAL_FAILURE(host.Render(tight ? 84 : 60));
+    if (failed || timing == StreamTiming::NoVoice) {
+        VnActionFiringInfo info{sizeof(info)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+        EXPECT_EQ(failed ? VN_ACTION_TERMINAL_RUNTIME_ERROR : VN_ACTION_TERMINAL_DEADLINE, info.terminalReason);
+        EXPECT_EQ(failed, content.rejected.load());
+        EXPECT_EQ(0, std::count(host.right.begin(), host.right.end(), -.0625f));
+    } else {
+        EXPECT_EQ(host.Onset() + postBlock * block + Frames(delayMs / 1000.), FirstRight(host));
+        EXPECT_EQ(1u, content.heads.load());
+        EXPECT_EQ(Frames(.06), std::count(host.right.begin(), host.right.end(), -.0625f));
+    }
     EXPECT_EQ(Frames(.1), std::count(host.pcm.begin(), host.pcm.end(), .25f));
     ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+}
+
+TEST(MusicQueueHost, CompletedDelayedStreamSurvivesRepeatedReadinessChecks) {
+    CheckDelayedStreamPreparation(StreamTiming::RepeatedCheck);
+}
+
+TEST(MusicQueueHost, DelayedStreamStartsReadingBeforeTheFirstHostPull) {
+    CheckDelayedStreamPreparation(StreamTiming::BeforePull);
+}
+
+TEST(MusicQueueHost, CompletedStreamResumesBetweenHostPulls) {
+    CheckDelayedStreamPreparation(StreamTiming::AfterUpdate);
+}
+
+TEST(MusicQueueHost, LaterStreamLeavesTheLastVoiceForAnEarlierDecision) {
+    CheckDelayedStreamPreparation(StreamTiming::EarlierDecision);
+}
+
+TEST(MusicQueueHost, LaterStreamYieldsTheOnlyStreamSlotToEarlierMusic) {
+    for (unsigned at : {28u, 30u, 31u}) {
+        SCOPED_TRACE(at);
+        CheckDelayedStreamPreparation(StreamTiming::EarlierStream, at);
+    }
+}
+
+TEST(MusicQueueHost, LateVoiceDoesNotReviveAnExpiredStream) {
+    CheckDelayedStreamPreparation(StreamTiming::NoVoice);
+}
+
+TEST(MusicQueueHost, FailedReadBetweenPullsIsNotADeadlineMiss) {
+    CheckDelayedStreamPreparation(StreamTiming::FailedRead);
 }
 
 TEST(MusicQueueHost, SamePageDelayedStartsCanReuseANaturallyReleasedVoice) {

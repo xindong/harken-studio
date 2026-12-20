@@ -22,6 +22,7 @@ public:
         return active_ && active_->engine_ == &engine ? active_ : nullptr;
     }
     bool cold = false;
+    StreamManager::ReplacementRequest* initial = nullptr;
 private:
     const Engine* engine_;
     ImmediateMediaProbe* outer_;

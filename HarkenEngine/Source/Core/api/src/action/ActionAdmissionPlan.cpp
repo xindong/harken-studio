@@ -2826,6 +2826,8 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 return false;
             }
             scratch.recordToken = prepared.token;
+            if (plan->stepCount == 1 && planned.pendingMediaEntry && planned.deferredFrame)
+                plan->coldEntry = prepared.token;
             harken::DeferredIntent intent{};
             intent.ownerDomain = harken::DeferredIntentOwnerDomain::Action;
             intent.ownerHandle = record.firing;
@@ -3453,6 +3455,7 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
                                std::uint64_t ownerPackStableId, harken::TraceCallScribe& trace) {
     bool refresh = false;
     bool deferSelectedMedia = false;
+    harken::StreamManager::ReplacementRequest initialRead{};
     const auto attempt = [&](bool first) -> VnResult {
         VnResult result = VN_DEVICE_ERROR;
         harken::PackPartitionLease packLease{};
@@ -3652,6 +3655,7 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
                 const bool reserved = [&] {
                     if (!singleComposite || deferSelectedMedia) return bundle.Reserve();
                     harken::detail::ImmediateMediaProbe probe(*engine);
+                    if (engine->actionStepPlanScratch[0].deferredFrame) probe.initial = &initialRead;
                     const bool ok = bundle.Reserve();
                     if (!ok && probe.cold && !engine->runtimeRecreateRequired) {
                         deferSelectedMedia = true;
@@ -3802,6 +3806,17 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
             if (released != VN_OK) {
                 result = released;
                 *outFiring = 0;
+            }
+        }
+        // The accepted record owns the silent ring. Its normal reservation
+        // rechecks the selection, start frame and admission before transfer.
+        if (result == VN_OK && initialRead.sourceGeneration && plan.coldEntry.Valid()) {
+            harken::ActionDeferredRecord held{};
+            if (engine->actionDeferredRecords.Capture(plan.coldEntry, &held) &&
+                held.playInputs && held.playInputs->prebuffer &&
+                !EarlierMusicNeedsCapacity(*engine, held.intendedBoundaryFrame, 0, true)) {
+                harken::StreamManager::PreparedStream silent{};
+                (void)held.playInputs->prebuffer->Borrow(initialRead, &silent);
             }
         }
         return result;

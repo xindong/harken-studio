@@ -61,6 +61,8 @@ public:
     void TransferToCaller() noexcept;
 
     void Arm() noexcept;
+    bool CanResumePreparation() const noexcept;
+    void WatchPreparation() noexcept;
 
     // During offline pulls several audio blocks can pass in the time
     // needed to prepare one successor. Do the costly preparation while
@@ -107,8 +109,9 @@ private:
     inline static thread_local DeferredScope* currentDeferred_ = nullptr;
     std::vector<PendingOpen> opens_;
     bool armed_ = false;
+    bool watchingPreparation_ = false;
     bool burst_ = false;
-    StreamServiceWake wake_;
+    StreamServiceWake& wake_ = engine_.streams.TimelineWake();
     std::atomic<bool> stopping_{false};
     std::thread thread_;
 };

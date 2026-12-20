@@ -154,6 +154,7 @@ void StreamManager::IoMain(std::size_t index) {
         if (lane.kind == IoLane::Kind::Open) {
             if (lane.exception) lane.open->result = VN_DEVICE_ERROR;
             lane.open->complete.store(true, std::memory_order_release);
+            NotifyPreparation();
             lane.open.reset();
         }
         lane.state.store(3, std::memory_order_release);

@@ -19,6 +19,7 @@ struct ImmediateActionPlan {
     const harken::PackPartitionLease* postedActionLease = nullptr;
     harken::PackPartitionLease targetPackLease{};
     std::shared_ptr<const harken::PackMediaRange> hotLease;
+    harken::ActionDeferredRecordToken coldEntry{};
     std::shared_ptr<InitialMusicAudio> initialMusic;
     std::shared_ptr<harken::music::SelectionHistory> musicHistory;
     std::vector<std::shared_ptr<const harken::PackMediaRange>> additionalHotLeases;

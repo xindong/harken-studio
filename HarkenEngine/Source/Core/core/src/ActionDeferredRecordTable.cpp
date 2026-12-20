@@ -556,7 +556,8 @@ bool ActionDeferredRecordTable::RefreshOpeningPlays(
     DeferredIntentPool& pool, std::uint64_t renderedQuantum,
     std::uint32_t blockFrames, std::uint64_t requiredQuanta,
     std::uint64_t installationQuanta, std::uint64_t requestedFrame,
-    const void* context, bool (*isReady)(const void*, ActionDeferredRecordToken)) noexcept {
+    const void* context, bool (*isReady)(const void*, ActionDeferredRecordToken),
+    bool canResumeOnCompletion) noexcept {
     if (!blockFrames || !liveCount_ || pool.m_firstOpeningFrame == UINT64_MAX) return false;
     const auto hasTime = [&](std::uint64_t target) {
         return target > renderedQuantum && target - renderedQuantum >= requiredQuanta;
@@ -585,7 +586,9 @@ bool ActionDeferredRecordTable::RefreshOpeningPlays(
             target - renderedQuantum >= installationQuanta;
         const bool completed = (polling || !canWait) && canInstall && (canWait || !hasPeer) &&
             isReady && isReady(context, {slot, row.generation});
-        if (!canWait && !completed) {
+        // A subscribed completion can still install before the next pull.
+        // Never hold a committed peer or shorten the actual install lead.
+        if (!canWait && !completed && !(canResumeOnCompletion && canInstall && !hasPeer)) {
             entry->intent.mediaWait = DeferredMediaWait::Missed;
             continue;
         }

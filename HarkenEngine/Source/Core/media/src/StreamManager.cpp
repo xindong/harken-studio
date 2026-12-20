@@ -184,6 +184,7 @@ void StreamManager::HandleTerminalWorkerFailure() noexcept {
     for (auto* request : m_batch) { request->result = VN_DEVICE_ERROR; request->done = true; }
     m_batch.clear();
     PublishWorkerState(StreamWorkerState::Failed);
+    NotifyPreparation();
 }
 
 void StreamManager::ReclaimAfterWorkerFailure() {
@@ -1632,8 +1633,17 @@ StreamManager::ServiceCursor StreamManager::BeginSlotService(StreamSlot& slot) c
     return {&slot, limit == 0 ? available : std::min(available, limit), 0, &slot};
 }
 
-void StreamManager::RecordRingHighWater(const StreamRing& ring) noexcept {
+void StreamManager::FinishFeed(StreamSlot& slot, StreamTerminalReason reason) noexcept {
+    slot.ring.MarkEndOfData(reason);
+    slot.feedStopped = true;
+    if (!slot.ring.startPromoted.load(std::memory_order_acquire)) NotifyPreparation();
+}
+
+void StreamManager::RecordRingWrite(const StreamSlot& slot) noexcept {
+    const auto& ring = slot.ring;
     const auto occupancy = ring.ReadAvailable();
+    if (!ring.startPromoted.load(std::memory_order_acquire) &&
+        occupancy >= ring.PrebufferTarget(slot.prebufferTargetFrames)) NotifyPreparation();
     auto seen = m_ringHighWaterFrames.load(std::memory_order_relaxed);
     while (occupancy > seen && !m_ringHighWaterFrames.compare_exchange_weak(
         seen, occupancy, std::memory_order_relaxed)) {}
@@ -1645,12 +1655,11 @@ void StreamManager::CompleteChunk(StreamSlot& slot, const ChunkJob& job,
         if (job.verifiedFrames) {
             slot.ring.PublishWrite(job.verifiedFrames);
             slot.nextFrame += job.verifiedFrames;
-            RecordRingHighWater(slot.ring);
+            RecordRingWrite(slot);
         }
         if (valid) {
             if (!slot.loopInfinite && slot.loopPassesRemaining <= 1 && slot.nextFrame == job.file->packRange->frameCount) {
-                slot.ring.MarkEndOfData(StreamTerminalReason::NaturalEnd);
-                slot.feedStopped = true;
+                FinishFeed(slot, StreamTerminalReason::NaturalEnd);
             }
             return;
         }
@@ -1659,8 +1668,7 @@ void StreamManager::CompleteChunk(StreamSlot& slot, const ChunkJob& job,
         slot.stagedChunk = job.chunkIndex;
     } else {
         // Already published material was verified and drains normally.
-        slot.ring.MarkEndOfData(StreamTerminalReason::IntegrityAbort);
-        slot.feedStopped = true;
+        FinishFeed(slot, StreamTerminalReason::IntegrityAbort);
     }
 }
 
@@ -1690,8 +1698,7 @@ bool StreamManager::AdvancePacketSlot(ServiceCursor& cursor, ChunkJob* job) {
     const auto& media = file.vorbis->Media();
     slot.packetCapacityLimited = false;
     const auto fail = [&]() {
-        ring.MarkEndOfData(StreamTerminalReason::IntegrityAbort);
-        slot.feedStopped = true;
+        FinishFeed(slot, StreamTerminalReason::IntegrityAbort);
         return false;
     };
     while (!slot.feedStopped) {
@@ -1704,8 +1711,7 @@ bool StreamManager::AdvancePacketSlot(ServiceCursor& cursor, ChunkJob* job) {
                 ResetPacketCursor(slot, file);
                 continue;
             }
-            ring.MarkEndOfData(StreamTerminalReason::NaturalEnd);
-            slot.feedStopped = true;
+            FinishFeed(slot, StreamTerminalReason::NaturalEnd);
             return false;
         }
         if (cursor.framesServed >= cursor.maxServeFrames) return false;
@@ -1736,7 +1742,8 @@ bool StreamManager::AdvancePacketSlot(ServiceCursor& cursor, ChunkJob* job) {
         const auto used = at - ring.packetRead.load(std::memory_order_acquire);
         if (recordBytes > ring.packetStorage.size() - used || frames > ring.WriteAvailable()) {
             const auto buffered = ring.ReadAvailable();
-            if (buffered) ring.filledFrameLimit.store(buffered, std::memory_order_release);
+            if (buffered && ring.filledFrameLimit.exchange(buffered, std::memory_order_acq_rel) != buffered &&
+            !ring.startPromoted.load(std::memory_order_acquire)) NotifyPreparation();
             slot.packetCapacityLimited = true;
             return false;
         }
@@ -1751,7 +1758,7 @@ bool StreamManager::AdvancePacketSlot(ServiceCursor& cursor, ChunkJob* job) {
         slot.packetOffset += std::uint64_t(bytes) + 4;
         slot.nextFrame += frames;
         cursor.framesServed += frames;
-        RecordRingHighWater(ring);
+        RecordRingWrite(slot);
     }
     return false;
 }
@@ -1790,8 +1797,7 @@ bool StreamManager::AdvanceSlot(ServiceCursor& cursor, ChunkJob* job) {
             }
             // Every real frame is in the ring; the consumer drains the
             // remainder and the source ends.
-            ring.MarkEndOfData(StreamTerminalReason::NaturalEnd);
-            slot.feedStopped = true;
+            FinishFeed(slot, StreamTerminalReason::NaturalEnd);
             return false;
         }
         if (cursor.framesServed >= cursor.maxServeFrames) return false;
@@ -1843,7 +1849,7 @@ bool StreamManager::AdvanceSlot(ServiceCursor& cursor, ChunkJob* job) {
         slot.nextFrame += n;
         cursor.framesServed += n;
 
-        RecordRingHighWater(ring);
+        RecordRingWrite(slot);
     }
 }
 

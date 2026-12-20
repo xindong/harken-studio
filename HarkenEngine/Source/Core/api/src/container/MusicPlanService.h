@@ -27,6 +27,8 @@ VnResult ReserveInitialMusicAudio(ImmediateActionPlan& plan) noexcept;
 void CommitInitialMusicAudio(ImmediateActionPlan& plan) noexcept;
 void ObserveMusicAudio(harken::Engine& engine) noexcept;
 std::uint64_t FirstWritableMusicFrame(const harken::Engine& engine) noexcept;
+bool EarlierMusicNeedsCapacity(const harken::Engine& engine, std::uint64_t frame,
+    std::uint32_t voices, bool needsStream) noexcept;
 bool MusicHoldsAllVoicesThrough(const harken::Engine& engine, std::uint64_t frame) noexcept;
 std::uint64_t MusicPublicationCutoff(harken::Engine& engine, std::uint64_t observed,
     std::uint64_t requested) noexcept;

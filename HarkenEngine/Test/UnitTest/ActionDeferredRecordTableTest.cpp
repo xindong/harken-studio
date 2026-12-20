@@ -856,8 +856,8 @@ TEST(ActionDeferredRecordTable, CompletedOpenCanUseTheLastInstallationPass) {
 
 TEST(ActionDeferredRecordTable, UnknownDependenciesKeepOrderButDoNotExtendAFixedMediaDeadline) {
     using namespace harken;
-    enum class Wait { Open, Completed, Peer, Ordered, Container, Capacity, Rollback };
-    for (auto reason : {Wait::Open, Wait::Completed, Wait::Peer, Wait::Ordered,
+    enum class Wait { Open, Subscribed, Completed, Peer, Ordered, Container, Capacity, Rollback };
+    for (auto reason : {Wait::Open, Wait::Subscribed, Wait::Completed, Wait::Peer, Wait::Ordered,
                         Wait::Container, Wait::Capacity, Wait::Rollback}) {
         SCOPED_TRACE(static_cast<int>(reason));
         ActionDeferredRecordTable table;
@@ -901,7 +901,8 @@ TEST(ActionDeferredRecordTable, UnknownDependenciesKeepOrderButDoNotExtendAFixed
         EXPECT_EQ(0u, pool.ClaimDue(128, instances, &peer, 1, nullptr, nullptr, 1));
         EXPECT_EQ(FixedPlayClaimStatus::None, table.ClaimFixedPlayPair(
             &pool, FixedPlayClaimMode::BeforeDeadline, 1, 16, 128, 16, &peer));
-        table.RefreshOpeningPlays(pool, 2, 16, 5, 4, reason == Wait::Peer ? 96 : 0, &reason, ready);
+        table.RefreshOpeningPlays(pool, 2, 16, 5, 4, reason == Wait::Peer ? 96 : 0, &reason, ready,
+                                  reason == Wait::Subscribed || reason == Wait::Peer);
         const bool missed = reason == Wait::Open || reason == Wait::Peer;
         ASSERT_EQ(missed ? 1u : 0u, pool.ClaimDue(128, instances, &peer, 1, nullptr, nullptr, 2));
         if (missed) {
@@ -911,7 +912,7 @@ TEST(ActionDeferredRecordTable, UnknownDependenciesKeepOrderButDoNotExtendAFixed
         EXPECT_EQ(missed ? UINT64_MAX : 100u, pool.EarliestHeldDueBefore(128));
         EXPECT_EQ(missed ? FixedPlayClaimStatus::Claimed : FixedPlayClaimStatus::None,
             table.ClaimFixedPlayPair(&pool, FixedPlayClaimMode::Expired, 2, 16, 128, 32, &peer));
-        if (reason == Wait::Completed) {
+        if (reason == Wait::Completed || reason == Wait::Subscribed) {
             // No claim was available while the completed source could still arm.
             table.RefreshOpeningPlays(pool, 5, 16, 5, 4, 0, &reason, ready);
             ASSERT_EQ(FixedPlayClaimStatus::Claimed, table.ClaimFixedPlayPair(

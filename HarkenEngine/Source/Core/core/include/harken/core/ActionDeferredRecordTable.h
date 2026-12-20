@@ -251,7 +251,8 @@ public:
                             std::uint64_t installationQuanta,
                             std::uint64_t requestedFrame,
                             const void* context,
-                            bool (*isReady)(const void*, ActionDeferredRecordToken)) noexcept;
+                            bool (*isReady)(const void*, ActionDeferredRecordToken),
+                            bool canResumeOnCompletion = false) noexcept;
     bool ClearFixedPlayPairRetryReservation(
         DeferredIntentPool* pool, DeferredIntentToken poolToken,
         ActionDeferredRecordToken recordToken) noexcept;

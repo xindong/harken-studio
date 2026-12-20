@@ -127,6 +127,7 @@ public:
         return VN_OUT_OF_MEMORY;
     }
 
+    bool HasStreams() const noexcept { return !entries_.empty(); }
     bool HasReadiness() const noexcept { return readiness_.has_value(); }
     bool Waiting() const noexcept { return readiness_ == VN_BACKPRESSURE; }
 

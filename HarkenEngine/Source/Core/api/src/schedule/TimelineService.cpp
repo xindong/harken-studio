@@ -561,12 +561,20 @@ void TimelineServiceCoordinator::Service() {
         const std::uint64_t lead = engine_.timelinePool.PublishLeadQuanta();
         const auto required = std::max(lead, 2 * interval);
         const auto installation = std::max(lead, interval + 1);
+        const bool canResume = worker && worker->CanResumePreparation();
         return engine_.actionDeferredRecords.RefreshOpeningPlays(
             engine_.timelineDeferred, engine_.mixer.BlocksRendered(), engine_.config.blockFrames,
             required, installation, requestedStart, worker, [](const void* context, ActionDeferredRecordToken token) {
                 auto* owner = static_cast<const detail::ActionTimelineWorker*>(context);
-                return owner && owner->OpenCompleted(token);
-            });
+                if (!owner) return false;
+                if (owner->OpenCompleted(token)) return true;
+                // Subscribe only for a pending read. Check again to close the
+                // gap between the first observation and the subscription.
+                auto* active = detail::ActionTimelineWorker::CurrentService();
+                if (active != owner || !active->CanResumePreparation()) return false;
+                active->WatchPreparation();
+                return active->OpenCompleted(token);
+            }, canResume);
     };
     if (!engine_.runtimeTransportResetActive && engine_.actionDeferredRecords.LiveCount() != 0) {
         refreshOpeningPlays();

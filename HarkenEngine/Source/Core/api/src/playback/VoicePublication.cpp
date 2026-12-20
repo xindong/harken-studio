@@ -823,6 +823,12 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
                 return result;
             }
             prebufferFrames = request.prebufferTargetFrames;
+            if (auto* probe = harken::detail::ImmediateMediaProbe::For(engine); probe && probe->initial) {
+                *probe->initial = request;
+                (void)engine.ledger.CancelPreparedPlayableOwned(ledgerSlot);
+                result.status = VN_BACKPRESSURE;
+                return result;
+            }
         }
         harken::StreamManager::PreparedToken token;
         harken::StreamManager::PreparedStream owned;
@@ -2126,7 +2132,10 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
                 // selected leaves reach this point during initial admission.
                 if (auto* probe = harken::detail::ImmediateMediaProbe::For(engine); probe && scope) {
                     probe->cold = true;
-                    return harken::PlayableStartStatus::Backpressure;
+                    // For an in-window fixed Play, carry the selected source
+                    // through validation to capture its exact startup window.
+                    // Cold files still stop at ResolveScheduledStream.
+                    if (!probe->initial) return harken::PlayableStartStatus::Backpressure;
                 }
                 resolved = harken::detail::ResolveScheduledStream(
                     engine, *leaseOrNull, range, &streamFacts, &source.facts.streamPreparation);
