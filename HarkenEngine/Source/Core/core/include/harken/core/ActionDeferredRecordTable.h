@@ -243,7 +243,8 @@ public:
                             bool reserveForRetryOwner = false,
                             bool waitingForOpen = false,
                             bool missedStart = false) noexcept;
-    void ExpireOpeningPlays(DeferredIntentPool& pool,
+    // Returns true when a completed open can be claimed in this quantum.
+    bool RefreshOpeningPlays(DeferredIntentPool& pool,
                             std::uint64_t renderedQuantum,
                             std::uint32_t blockFrames,
                             std::uint64_t requiredQuanta,

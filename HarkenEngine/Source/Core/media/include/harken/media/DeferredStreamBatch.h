@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <new>
+#include <optional>
 #include <vector>
 
 namespace harken {
@@ -29,7 +30,7 @@ class DeferredStreamBatch {
     StreamManager& streams_;
     std::vector<Entry> entries_;
     std::size_t cursor_ = 0;
-    bool waiting_ = false;
+    std::optional<VnResult> readiness_;
     inline static thread_local DeferredStreamBatch* active_ = nullptr;
 
     static bool Matches(const Request& a, const Request& b) noexcept {
@@ -58,7 +59,10 @@ public:
     struct Scope {
         explicit Scope(DeferredStreamBatch* batch) noexcept : previous(active_) {
             active_ = batch;
-            if (batch) batch->cursor_ = 0;
+            if (batch) {
+                batch->cursor_ = 0;
+                batch->Reselect();
+            }
         }
         Scope(const Scope&) = delete;
         Scope& operator=(const Scope&) = delete;
@@ -123,18 +127,34 @@ public:
         return VN_OUT_OF_MEMORY;
     }
 
-    bool Waiting() const noexcept { return waiting_; }
+    bool HasReadiness() const noexcept { return readiness_.has_value(); }
+    bool Waiting() const noexcept { return readiness_ == VN_BACKPRESSURE; }
 
     // The next reservation has to match the remaining requests before
     // readiness can be tested again. Borrow keeps their existing streams.
-    void Reselect() noexcept { waiting_ = false; }
+    void Reselect() noexcept { readiness_.reset(); }
 
+    // A completion belongs to this selection. Observers may poll it more
+    // than once before the action gets its turn to install the voices.
     VnResult Readiness() noexcept {
+        if (readiness_ && !Waiting()) return *readiness_;
         RetireFrom(cursor_);
-        waiting_ = false;
+        if (entries_.empty()) return VN_OK;
+        readiness_ = PollSelection();
+        return *readiness_;
+    }
+
+    void TransferToVoices() noexcept {
+        entries_.clear();
+        readiness_.reset();
+    }
+
+private:
+    VnResult PollSelection() noexcept {
+        bool waiting = false;
         for (auto& entry : entries_) {
             const auto state = streams_.PromoteTransferredStream(entry.stream);
-            if (state == StreamManager::PreparationState::Preparing) waiting_ = true;
+            if (state == StreamManager::PreparationState::Preparing) waiting = true;
             else if (state != StreamManager::PreparationState::Ready) return VN_DEVICE_ERROR;
             // A whole compressed packet may not fit the remaining space.
             // The ring then lowers its normal startup target, but that must
@@ -144,15 +164,13 @@ public:
             else if (entry.musicFirstBlockFrames && !entry.primed && entry.stream.ring->packetDecoder) {
                 std::uint32_t frames{};
                 const auto result = music::PrimeMusicStreamPacket(*entry.stream.ring, frames);
-                if (result == VN_BACKPRESSURE) waiting_ = true;
+                if (result == VN_BACKPRESSURE) waiting = true;
                 else if (result != VN_OK) return result;
                 else entry.primed = true;
             }
         }
-        return waiting_ ? VN_BACKPRESSURE : VN_OK;
+        return waiting ? VN_BACKPRESSURE : VN_OK;
     }
-
-    void TransferToVoices() noexcept { entries_.clear(); }
 };
 } // namespace harken
 #endif

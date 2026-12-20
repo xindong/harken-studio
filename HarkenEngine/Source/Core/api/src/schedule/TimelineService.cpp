@@ -554,14 +554,14 @@ void TimelineServiceCoordinator::Service() {
         engine_.hasDeferredPairFault = true;
         engine_.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     };
-    const auto expireOpeningPlays = [&] {
+    const auto refreshOpeningPlays = [&] {
         // A pending open still needs one pass to install the voice and another
         // to observe its audio acknowledgement. Keep the publication lead, too.
         const auto interval = std::max<std::uint64_t>(1, engine_.controlUpdateQuanta);
         const std::uint64_t lead = engine_.timelinePool.PublishLeadQuanta();
         const auto required = std::max(lead, 2 * interval);
         const auto installation = std::max(lead, interval + 1);
-        engine_.actionDeferredRecords.ExpireOpeningPlays(
+        return engine_.actionDeferredRecords.RefreshOpeningPlays(
             engine_.timelineDeferred, engine_.mixer.BlocksRendered(), engine_.config.blockFrames,
             required, installation, requestedStart, worker, [](const void* context, ActionDeferredRecordToken token) {
                 auto* owner = static_cast<const detail::ActionTimelineWorker*>(context);
@@ -569,7 +569,7 @@ void TimelineServiceCoordinator::Service() {
             });
     };
     if (!engine_.runtimeTransportResetActive && engine_.actionDeferredRecords.LiveCount() != 0) {
-        expireOpeningPlays();
+        refreshOpeningPlays();
         for (const harken::FixedPlayClaimMode mode :
              {harken::FixedPlayClaimMode::BeforeDeadline,
               harken::FixedPlayClaimMode::Expired}) {
@@ -605,6 +605,7 @@ void TimelineServiceCoordinator::Service() {
                 continue;
         }
     }
+    bool checkedCompletions = false;
     std::uint32_t dueMaterializations = 0;
     if (!engine_.runtimeTransportResetActive && engine_.timelineDeferred.Count() != 0) {
         engine_.timelinePlanner.DropStaleDeferred();
@@ -618,6 +619,13 @@ void TimelineServiceCoordinator::Service() {
             dueMaterializations =
                 std::max(dueMaterializations, passDueCount);
             if (claimed == 0) {
+                // A read can finish during the first reservation. Give it
+                // one chance to re-enter normal ordering before publication,
+                // using only the remaining materialization budget.
+                if (!checkedCompletions) {
+                    checkedCompletions = true;
+                    if (refreshOpeningPlays()) continue;
+                }
                 break;
             }
             ++materializationsUsed_;
@@ -677,7 +685,7 @@ void TimelineServiceCoordinator::Service() {
             desiredCutoff = std::min(windowEnd, std::max(desiredCutoff, target));
         }
     }
-    if (!engine_.runtimeTransportResetActive) expireOpeningPlays();
+    if (!engine_.runtimeTransportResetActive && !checkedCompletions) refreshOpeningPlays();
     const std::uint64_t rollingBlocker =
         engine_.runtimeTransportResetActive
             ? UINT64_MAX

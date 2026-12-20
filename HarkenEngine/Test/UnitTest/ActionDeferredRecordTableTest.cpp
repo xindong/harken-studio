@@ -810,6 +810,50 @@ TEST(ActionDeferredRecordTable, OnlyIndependentOpenWaitsYieldBothClaimPaths) {
     }
 }
 
+TEST(ActionDeferredRecordTable, CompletedOpenCanUseTheLastInstallationPass) {
+    using namespace harken;
+    for (const unsigned remaining : {4u, 6u, 8u, 10u}) {
+        SCOPED_TRACE(remaining);
+        ActionDeferredRecordTable table;
+        DeferredIntentPool pool(1, 1);
+        PlayableInstanceTable instances(1);
+        auto record = MakeRecord();
+        record.firstRowFrame = record.lastRowFrame = record.intendedBoundaryFrame = (2 + remaining) * 16;
+        record.step.target.kind = ActionTargetKindV1::Sound;
+        auto prepared = table.Prepare(record);
+        auto intent = MakeIntent(record, prepared.token);
+        intent.soundTiming = DeferredSoundTiming::Fixed;
+        const auto added = pool.AddPrepared(intent);
+        ASSERT_TRUE(table.CommitPreparedPair(&prepared.token, &pool, added.token));
+        DeferredIntentClaim claim{};
+        ASSERT_EQ(FixedPlayClaimStatus::Claimed, table.ClaimFixedPlayPair(
+            &pool, FixedPlayClaimMode::BeforeDeadline, 2, 16, 256, 32, &claim));
+        ActionDeferredRecordToken token{};
+        ActionDeferredRecord captured{};
+        ASSERT_TRUE(table.Claim(claim, &token, &captured));
+        ASSERT_TRUE(table.RetryFixedPlayPair(&pool, claim.token, token, 3, false, true));
+        ASSERT_EQ(0u, pool.ClaimDue(256, instances, &claim, 1, nullptr, nullptr, 2));
+
+        // Never use the previous pull size to postpone completed reads.
+        // A still-pending read keeps its original deadline.
+        if (remaining >= 6) {
+            const auto pending = [](const void*, ActionDeferredRecordToken) { return false; };
+            EXPECT_FALSE(table.RefreshOpeningPlays(pool, 2, 16, 6, 4, 0, nullptr, pending));
+            EXPECT_EQ(record.intendedBoundaryFrame, pool.EarliestHeldDueBefore(256));
+        }
+        const auto ready = [](const void*, ActionDeferredRecordToken) { return true; };
+        EXPECT_TRUE(table.RefreshOpeningPlays(pool, 2, 16, 6, 4, 0, nullptr, ready));
+        EXPECT_FALSE(table.RefreshOpeningPlays(pool, 2, 16, 6, 4, 0, nullptr, ready));
+        ASSERT_EQ(1u, pool.ClaimDue(256, instances, &claim, 1, nullptr, nullptr, 2));
+        EXPECT_EQ(added.token.slot, claim.token.slot);
+        EXPECT_EQ(added.token.generation, claim.token.generation);
+        ASSERT_TRUE(table.Claim(claim, &token, &captured));
+        ASSERT_TRUE(table.RetryFixedPlayPair(&pool, claim.token, token, 3));
+        table.RefreshOpeningPlays(pool, 2, 16, 6, 4, 0, nullptr, ready);
+        EXPECT_EQ(0u, pool.ClaimDue(256, instances, &claim, 1, nullptr, nullptr, 2));
+    }
+}
+
 TEST(ActionDeferredRecordTable, UnknownDependenciesKeepOrderButDoNotExtendAFixedMediaDeadline) {
     using namespace harken;
     enum class Wait { Open, Completed, Peer, Ordered, Container, Capacity, Rollback };
@@ -853,11 +897,11 @@ TEST(ActionDeferredRecordTable, UnknownDependenciesKeepOrderButDoNotExtendAFixed
             const auto wait = *static_cast<const Wait*>(context);
             return wait == Wait::Completed || wait == Wait::Peer;
         };
-        table.ExpireOpeningPlays(pool, 1, 16, 5, 4, 0, &reason, ready);
+        table.RefreshOpeningPlays(pool, 1, 16, 5, 4, 0, &reason, ready);
         EXPECT_EQ(0u, pool.ClaimDue(128, instances, &peer, 1, nullptr, nullptr, 1));
         EXPECT_EQ(FixedPlayClaimStatus::None, table.ClaimFixedPlayPair(
             &pool, FixedPlayClaimMode::BeforeDeadline, 1, 16, 128, 16, &peer));
-        table.ExpireOpeningPlays(pool, 2, 16, 5, 4, reason == Wait::Peer ? 96 : 0, &reason, ready);
+        table.RefreshOpeningPlays(pool, 2, 16, 5, 4, reason == Wait::Peer ? 96 : 0, &reason, ready);
         const bool missed = reason == Wait::Open || reason == Wait::Peer;
         ASSERT_EQ(missed ? 1u : 0u, pool.ClaimDue(128, instances, &peer, 1, nullptr, nullptr, 2));
         if (missed) {
@@ -869,7 +913,7 @@ TEST(ActionDeferredRecordTable, UnknownDependenciesKeepOrderButDoNotExtendAFixed
             table.ClaimFixedPlayPair(&pool, FixedPlayClaimMode::Expired, 2, 16, 128, 32, &peer));
         if (reason == Wait::Completed) {
             // No claim was available while the completed source could still arm.
-            table.ExpireOpeningPlays(pool, 5, 16, 5, 4, 0, &reason, ready);
+            table.RefreshOpeningPlays(pool, 5, 16, 5, 4, 0, &reason, ready);
             ASSERT_EQ(FixedPlayClaimStatus::Claimed, table.ClaimFixedPlayPair(
                 &pool, FixedPlayClaimMode::Expired, 5, 16, 128, 80, &peer));
             EXPECT_EQ(DeferredMediaWait::Missed, peer.intent.mediaWait);
@@ -947,9 +991,9 @@ TEST(ActionDeferredRecordTable, MissedOpensReleaseOnePageBeforeIndividualCleanup
         const auto& expected = *static_cast<const ActionDeferredRecordToken*>(context);
         return token.slot == expected.slot && token.generation == expected.generation;
     };
-    table.ExpireOpeningPlays(pool, 1, 16, 5, 4, 0, &completed, ready);
+    table.RefreshOpeningPlays(pool, 1, 16, 5, 4, 0, &completed, ready);
     EXPECT_EQ(100u, pool.EarliestHeldDueBefore(256));
-    table.ExpireOpeningPlays(pool, 2, 16, 5, 4, 0, &completed, ready);
+    table.RefreshOpeningPlays(pool, 2, 16, 5, 4, 0, &completed, ready);
     EXPECT_EQ(102u, pool.EarliestHeldDueBefore(256));
     EXPECT_EQ(4u, table.LiveCount());
     DeferredIntentClaim claim{};

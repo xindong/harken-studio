@@ -736,6 +736,8 @@ TEST(MusicMedia, InitialDeferredBatchPrimesOnlyMusicAndKeepsTheSameRingOnRetry) 
         ASSERT_NE(nullptr, stream.ring);
         auto& ring = *stream.ring;
         ASSERT_NE(nullptr, ring.packetDecoder);
+        ASSERT_TRUE(batch.HasReadiness());
+        EXPECT_FALSE(batch.Waiting());
         const auto packet = ring.packetRead.load();
         EXPECT_EQ(prime, packet != 0);
         EXPECT_EQ(0u, ring.readIndex.load());
@@ -747,6 +749,7 @@ TEST(MusicMedia, InitialDeferredBatchPrimesOnlyMusicAndKeepsTheSameRingOnRetry) 
             EXPECT_EQ(packet, ring.packetRead.load());
         }
         batch.TransferToVoices();
+        EXPECT_FALSE(batch.HasReadiness());
         PCMView view{};
         ASSERT_EQ(StreamDecodeResult::Ready, ring.packetDecoder->ReadStream(ring, 16, 0, view));
         ASSERT_EQ(16u, view.frames);
@@ -770,6 +773,10 @@ TEST(MusicMedia, InitialDeferredBatchPrimesOnlyMusicAndKeepsTheSameRingOnRetry) 
             ASSERT_GE(stream.ring->ReadAvailable(), 512u);
             ASSERT_LT(stream.ring->ReadAvailable(), full.prebufferTargetFrames);
             EXPECT_EQ(required == 4096 ? VN_NO_STREAM : VN_OK, result);
+            ASSERT_TRUE(batch.HasReadiness());
+            EXPECT_EQ(result, batch.Readiness());
+            batch.Reselect();
+            EXPECT_FALSE(batch.HasReadiness());
         }
         ASSERT_TRUE(Reclaimed(streams));
     }

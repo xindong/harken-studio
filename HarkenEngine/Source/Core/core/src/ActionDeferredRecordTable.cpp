@@ -550,18 +550,18 @@ bool ActionDeferredRecordTable::RetryFixedPlayPair(
     return true;
 }
 
-// Close the page for all missed independent opens at once. Pair ownership and
-// lease release stay with the ordinary per-rendered-quantum expiry claim.
-void ActionDeferredRecordTable::ExpireOpeningPlays(
+// Reconcile opening records before publishing. Ownership and lease release
+// stay with the ordinary claim path, including when a deadline was missed.
+bool ActionDeferredRecordTable::RefreshOpeningPlays(
     DeferredIntentPool& pool, std::uint64_t renderedQuantum,
     std::uint32_t blockFrames, std::uint64_t requiredQuanta,
     std::uint64_t installationQuanta, std::uint64_t requestedFrame,
     const void* context, bool (*isReady)(const void*, ActionDeferredRecordToken)) noexcept {
-    if (!blockFrames || !liveCount_ || pool.m_firstOpeningFrame == UINT64_MAX) return;
+    if (!blockFrames || !liveCount_ || pool.m_firstOpeningFrame == UINT64_MAX) return false;
     const auto hasTime = [&](std::uint64_t target) {
         return target > renderedQuantum && target - renderedQuantum >= requiredQuanta;
     };
-    if (hasTime(pool.m_firstOpeningFrame / blockFrames)) return;
+    bool resumed = false;
     pool.m_firstOpeningFrame = UINT64_MAX;
     for (std::uint32_t slot = 0; slot < rows_.size(); ++slot) {
         const auto& row = rows_[slot];
@@ -575,23 +575,29 @@ void ActionDeferredRecordTable::ExpireOpeningPlays(
             entry->intent.payload != slot || entry->intent.ownerHandle != row.record.firing ||
             entry->intent.ownerEpoch != row.record.ownerCancellationEpoch ||
             entry->intent.dueFrame != row.record.intendedBoundaryFrame) continue;
-        if (hasTime(target)) {
-            pool.m_firstOpeningFrame = std::min(pool.m_firstOpeningFrame, entry->intent.dueFrame);
+        // Completion and expiry are independent. The next host pull can
+        // be longer than the last one, even with a full lead remaining.
+        const bool canWait = hasTime(target);
+        const bool polling = target > renderedQuantum &&
+            entry->intent.notBeforeQuantum == renderedQuantum + 1;
+        const bool hasPeer = requestedFrame && requestedFrame / blockFrames >= target;
+        const bool canInstall = target > renderedQuantum &&
+            target - renderedQuantum >= installationQuanta;
+        const bool completed = (polling || !canWait) && canInstall && (canWait || !hasPeer) &&
+            isReady && isReady(context, {slot, row.generation});
+        if (!canWait && !completed) {
+            entry->intent.mediaWait = DeferredMediaWait::Missed;
             continue;
         }
-        // A completed read still has to be installed and acknowledged. Keep
-        // tracking it until it is actually claimed, even if this pass has
-        // already consumed its fixed-start quota.
-        // A ready peer already needs this page or one after it. Do not
-        // spend its last service interval on a newly opened voice.
-        const bool hasPeer = requestedFrame && requestedFrame / blockFrames >= target;
-        if (!hasPeer && target > renderedQuantum && target - renderedQuantum >= installationQuanta &&
-            isReady && isReady(context, {slot, row.generation})) {
-            pool.m_firstOpeningFrame = std::min(pool.m_firstOpeningFrame, entry->intent.dueFrame);
-        } else {
-            entry->intent.mediaWait = DeferredMediaWait::Missed;
+        // Only clear the one-quantum media polling delay. The normal
+        // claim path still checks ordering, ownership and the budget.
+        if (polling && completed) {
+            entry->intent.notBeforeQuantum = renderedQuantum;
+            resumed = true;
         }
+        pool.m_firstOpeningFrame = std::min(pool.m_firstOpeningFrame, entry->intent.dueFrame);
     }
+    return resumed;
 }
 
 bool ActionDeferredRecordTable::ClearFixedPlayPairRetryReservation(

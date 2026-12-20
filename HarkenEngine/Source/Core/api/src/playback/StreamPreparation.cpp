@@ -57,7 +57,7 @@ bool ActionTimelineWorker::OpenCompleted(ActionDeferredRecordToken record) const
     bool found = false;
     ActionDeferredRecord held{};
     if (record.Valid() && engine_.actionDeferredRecords.Capture(record, &held) &&
-        held.playInputs && held.playInputs->prebuffer && held.playInputs->prebuffer->Waiting()) {
+        held.playInputs && held.playInputs->prebuffer && held.playInputs->prebuffer->HasReadiness()) {
         // A completed header does not guarantee that every selected leaf has
         // enough decoded samples for this boundary. Faults settle on claim.
         if (held.playInputs->prebuffer->Readiness() == VN_BACKPRESSURE) return false;

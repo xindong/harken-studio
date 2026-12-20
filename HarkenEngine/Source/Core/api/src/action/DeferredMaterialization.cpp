@@ -673,7 +673,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         }
     }
     auto* prebuffer = record.playInputs ? record.playInputs->prebuffer.get() : nullptr;
-    if (prebuffer && prebuffer->Waiting()) {
+    if (prebuffer && prebuffer->HasReadiness()) {
         const auto ready = prebuffer->Readiness();
         if (ready == VN_BACKPRESSURE) return retry();
         if (ready != VN_OK) {

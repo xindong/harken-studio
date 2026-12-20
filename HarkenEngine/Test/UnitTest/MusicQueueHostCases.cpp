@@ -2,6 +2,9 @@
 #include "Common/MusicStreamSource.h"
 #include "Common/SignalTestSupport.h"
 #include "Common/VariableOutcomeCapture.h"
+#include "Engine.h"
+#include "TimelineControl.h"
+#include "schedule/TimelineWorker.h"
 #include <tuple>
 #if HARKEN_ENGINE_DEV
 #include <harken/HarkenDevelopment.h>
@@ -264,6 +267,71 @@ TEST(MusicQueueHost, PendingFixedChoiceKeepsItsVoiceUntilInstallation) {
         EXPECT_EQ(Frames(.1), std::count(host.right.begin(), host.right.end(), .25f));
         ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
     }
+}
+
+TEST(MusicQueueHost, CompletedDelayedStreamSurvivesRepeatedReadinessChecks) {
+    Host host;
+    QueueScore score{host.pack};
+    score.Queue({score.Tone(.2, .125f, 0), score.Tone(.1, .25f, 0)});
+    auto hit = score.Tone(.06, 0, -.0625f);
+    host.pack.additionalMedia.back().stream = true;
+    score.Queue({hit}, &hit);
+    ASSERT_TRUE(host.pack.RefreshReferences());
+    hit = FindNode(host.pack.music.View(), hit.stableId)->self;
+    const auto step = Fixture::Play(hit, 43000000);
+    ActionProgramViewV1 action{};
+    action.actionStableId = ObjectId(harkentest::packfoundation::kActionBase + 1);
+    action.steps = &step;
+    action.stepCount = action.expandedStepOccurrenceCount = action.expandedFiringCount = 1;
+    action.directFeatureMask = action.transitiveFeatureMask = 1;
+    action.programSemanticFingerprint = ComputeActionProgramFingerprintV1(action);
+    PackBytes init{host.pack.init}, content{host.pack.content};
+    auto config = HostConfig();
+    config.maxVoices = 3;
+    config.maxStreams = 1;
+    config.prebufferMs = 1;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_TRUE(host.pack.Build(true, &action));
+    ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia.back().planar));
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+    ASSERT_NO_FATAL_FAILURE(host.Render(36));
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = action.actionStableId;
+    VnActionFiringHandle firing{};
+    {
+        harken::detail::TimelineControlScope gate;
+        content.hold = true;
+        const auto posted = Vn_PostAction(&post, &firing);
+        // At page 40 the target is eight blocks away. Waiting for the
+        // next four-block pull would leave less than the installation lead.
+        PullAndUpdate(host, 4 * block);
+        content.hold = false;
+        ASSERT_EQ(VN_OK, posted);
+        ASSERT_FALSE(::testing::Test::HasFatalFailure());
+        auto& engine = *harken::detail::EngineForCurrentOperation();
+        auto* worker = harken::detail::TimelineWorkerFor(engine);
+        ASSERT_NE(nullptr, worker);
+        harken::ActionDeferredRecordToken token{};
+        harken::ActionDeferredRecord record{};
+        harken::ActionDeferredRecordState state{};
+        ASSERT_TRUE(engine.actionDeferredRecords.CaptureAt(0, &token, &record, &state));
+        ASSERT_EQ(firing, record.firing);
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!worker->OpenCompleted(token) && std::chrono::steady_clock::now() < limit)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        EXPECT_TRUE(worker->OpenCompleted(token));
+        EXPECT_TRUE(worker->OpenCompleted(token));
+        ASSERT_EQ(VN_OK, Vn_Update());
+        ASSERT_NO_FATAL_FAILURE(PullAndUpdate(host, 4 * block));
+    }
+    ASSERT_NO_FATAL_FAILURE(host.Render(60));
+    EXPECT_EQ(host.Onset() + 36 * block + Frames(.043), FirstRight(host));
+    EXPECT_EQ(1u, content.heads.load());
+    EXPECT_EQ(Frames(.06), std::count(host.right.begin(), host.right.end(), -.0625f));
+    EXPECT_EQ(Frames(.1), std::count(host.pcm.begin(), host.pcm.end(), .25f));
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
 }
 
 TEST(MusicQueueHost, SamePageDelayedStartsCanReuseANaturallyReleasedVoice) {
