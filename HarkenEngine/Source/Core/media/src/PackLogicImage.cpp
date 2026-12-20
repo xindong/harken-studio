@@ -1566,7 +1566,7 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
             if (!parsed) {
                 return VN_BAD_PACK;
             }
-            if (!IsReadableCurrentWorldBodyVintage(partitionHeader.bodyVintage)) {
+            if (!IsReadablePackBodyVintage(partitionHeader.bodyVintage)) {
                 return VN_PACK_INCOMPATIBLE;
             }
             CurrentWorldBodyImage body;
@@ -1574,7 +1574,7 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
                 payload + partitionHeader.headerBytes,
                 static_cast<std::size_t>(partitionHeader.bodyBytes),
                 partitionHeader.bodyVintage,
-                CurrentWorldDecodeMode::StrictArtifact, budget);
+                CurrentWorldDecodeMode::StrictPackPartition, budget);
             if (decoded != CurrentWorldBodyDecodeResult::Ok) {
                 return decoded == CurrentWorldBodyDecodeResult::Capacity
                            ? VN_PACK_RESIDENT_CAPACITY
@@ -1593,6 +1593,10 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
                 return VN_BAD_PACK;
             }
             const ContainerWorldInstallViewV1 decodedView = *body.ProductionView();
+            if (partitionHeader.bodyVintage == kCurrentWorldBodyVintageV21 &&
+                header.packKind != HK_PACK_KIND_INIT && decodedView.variableCount != 0) {
+                return VN_BAD_PACK;
+            }
             constexpr auto spatialSlot = HK_PACK_PROPERTY_SPATIAL_IS3D_ENABLED - 1;
             for (std::uint32_t j = 0; j < decodedView.playablePropertyCount; ++j) {
                 const auto& property = decodedView.playableProperties[j];
@@ -1849,12 +1853,6 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
                 VN_TARGET_SCOPE_BUS_EFFECT_PARAM) {
                 return VN_BAD_PACK;
             }
-            if (header.packKind == HK_PACK_KIND_INIT &&
-                (definition.desc.targetScopeKind == VN_TARGET_SCOPE_VOICE ||
-                 definition.desc.targetScopeKind ==
-                     VN_TARGET_SCOPE_VOICE_EFFECT_PARAM)) {
-                return VN_BAD_PACK;
-            }
             detail::DecodeAppend(image.bindingDefinitions, definition, image.staging, requestedSlots[7]);
             break;
         }
@@ -1872,12 +1870,6 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
                     VN_TARGET_SCOPE_BUS_EFFECT_PARAM) {
                 return VN_BAD_PACK;
             }
-            if (header.packKind == HK_PACK_KIND_INIT &&
-                attachment.scopeKind != VN_TARGET_SCOPE_BUS &&
-                attachment.scopeKind !=
-                    VN_TARGET_SCOPE_BUS_EFFECT_PARAM) {
-                return VN_BAD_PACK;
-            }
             detail::DecodeAppend(image.bindingAttachments, attachment, image.staging, requestedSlots[8]);
             break;
         }
@@ -1892,12 +1884,25 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
     if (!image.hasRequirement) {
         return VN_BAD_PACK;
     }
+    // The partition can follow the binding rows in the directory.
+    const bool v21 = image.hasPartition && image.partitionHeader.bodyVintage == kCurrentWorldBodyVintageV21;
+    if (v21) {
+        // Attachment lookup must be unambiguous. A null ID is an internal inheritance sentinel.
+        std::vector<VnBindingId> ids;
+        detail::DecodeReserve(ids, image.bindingDefinitions.size(), scratch);
+        for (const auto& definition : image.bindingDefinitions) {
+            if (definition.id == VnObjectId{}) return VN_BAD_PACK;
+            ids.push_back(definition.id);
+        }
+        std::sort(ids.begin(), ids.end());
+        if (std::adjacent_find(ids.begin(), ids.end()) != ids.end()) return VN_BAD_PACK;
+    }
     const std::uint32_t maxBindingScope = VN_TARGET_SCOPE_BUS_EFFECT_PARAM;
     for (const auto& definition : image.bindingDefinitions) {
         if (definition.desc.targetScopeKind > maxBindingScope) {
             return VN_BAD_PACK;
         }
-        if (header.packKind == HK_PACK_KIND_INIT &&
+        if (!image.AllowsVoiceBinding(definition.desc.targetScopeKind) &&
             (definition.desc.targetScopeKind == VN_TARGET_SCOPE_VOICE ||
              definition.desc.targetScopeKind ==
                  VN_TARGET_SCOPE_VOICE_EFFECT_PARAM)) {
@@ -1909,7 +1914,7 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
             attachment.scopeKind == VN_TARGET_SCOPE_VOICE_EFFECT_PARAM) {
             return VN_BAD_PACK;
         }
-        if (header.packKind == HK_PACK_KIND_INIT &&
+        if (!image.AllowsVoiceBinding(attachment.scopeKind) &&
             attachment.scopeKind != VN_TARGET_SCOPE_BUS &&
             attachment.scopeKind != VN_TARGET_SCOPE_BUS_EFFECT_PARAM) {
             return VN_BAD_PACK;
@@ -1946,6 +1951,7 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
         return VN_BAD_PACK;
     }
     const CanonicalBusTriple requirementT = RequirementBusTriple(image.requirement);
+    if (v21 && !CanonicalBusTripleFullyNonzero(requirementT)) return VN_BAD_PACK;
     if (image.hasBusDefinitionSnapshot) {
         const CanonicalBusTriple snapshotT =
             SnapshotBusTriple(image.busDefinitionSnapshotHeader);
@@ -1959,14 +1965,16 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
                                  requirementT)) {
         return VN_BAD_PACK;
     }
+    unsigned initEdges = 0;
     for (const PackDependencyEdge& edge : image.dependencyEdges) {
-        const bool initRequired =
-            edge.edgeKind == HK_PACK_DEPENDENCY_EDGE_KIND_INIT && edge.required01 == 1;
-        if (initRequired &&
-            !CanonicalBusTripleEqual(DependencyBusTriple(edge), requirementT)) {
+        if (edge.edgeKind != HK_PACK_DEPENDENCY_EDGE_KIND_INIT) continue;
+        if (v21 && !edge.required01) return VN_BAD_PACK;
+        ++initEdges;
+        if (edge.required01 && !CanonicalBusTripleEqual(DependencyBusTriple(edge), requirementT))
             return VN_BAD_PACK;
-        }
     }
+    if (v21 && initEdges != (image.packKind == HK_PACK_KIND_INIT ? 0u : 1u))
+        return VN_BAD_PACK;
     if (!image.embeddedMedia.empty() || !image.soundMediaReferences.empty()) {
         if (!image.media.empty() || image.soundMediaReferences.empty()) return VN_BAD_PACK;
         auto& refs = image.soundMediaReferences;

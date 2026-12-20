@@ -18,8 +18,7 @@ public:
     bool restore(ProjectPackExporter::ExportResult* result,
                  std::vector<ProjectPackExporter::PackBuildRecord>* records) const;
     QJsonObject publicationPlan() const;
-    void planPackMetadata(const QString& relativePackPath, const QJsonObject& metadata);
-    void planRetainedInitUpdate(const QString& relativePackPath, quint64 revision, const QJsonObject& metadata);
+    void planPack(const QString& relativePackPath, const QJsonObject& metadata, bool writePack, bool writeMetadata);
     void applyCounts(ProjectPackExporter::ExportResult& result) const;
     bool isCurrent(const QString& relativePackPath) const;
     QString externalMediaPath(const PackMediaReference& reference) const;
@@ -57,6 +56,7 @@ private:
     QMap<QString, QString> inputs_;
     QMap<QString, QString> publicationInputs_;
     QMap<QString, QString> metadataInputs_;
+    QSet<QString> writtenPaths_;
     QMap<QString, QJsonObject> embeddedByPack_;
     QMap<QString, QJsonObject> externalByPack_;
     QMap<QString, PackResidentMedia> residentByPack_;
@@ -72,7 +72,6 @@ private:
     int residentMediaCount_ = 0;
     int actionCount_ = 0;
     bool reusable_ = false;
-    bool retainedInitUpdated_ = false;
     bool inputsReady_ = false;
     bool legacyCleanup_ = true;
 };

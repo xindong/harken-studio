@@ -25,4 +25,4 @@
 
 ## 知识产权确认（DCO）
 
-本项目采用 [Developer Certificate of Origin 1.1](https://developercertificate.org/)（DCO）。提交贡献即表示你按 DCO 作出承诺：贡献内容为本人创作或你有权授权本项目使用，不包含未经授权的第三方代码或侵犯他人版权、专利、商业秘密的内容。每个 commit 须使用 `git commit -s` 附带 `Signed-off-by: 姓名 <邮箱>` 签署行，表明你同意 DCO。引入新的第三方依赖前，须确认其许可证符合仓库依赖政策（见 `.docs/quality/DEPENDENCY_POLICY.md`），并在 `NOTICE` 中登记。
+本项目采用 [Developer Certificate of Origin 1.1](https://developercertificate.org/)（DCO）。提交贡献即表示你按 DCO 作出承诺：贡献内容为本人创作或你有权授权本项目使用，不包含未经授权的第三方代码或侵犯他人版权、专利、商业秘密的内容。每个 commit 须使用 `git commit -s` 附带 `Signed-off-by: 姓名 <邮箱>` 签署行，表明你同意 DCO。引入新的第三方依赖前，须确认其许可证符合仓库依赖政策（见 `.docs/quality/dependency-policy.md`），并在 `NOTICE` 中登记。

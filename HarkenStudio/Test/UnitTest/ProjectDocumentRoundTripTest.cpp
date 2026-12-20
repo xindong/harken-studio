@@ -1447,7 +1447,7 @@ TEST(ProjectDocumentScaleRoundTripTest, TenThousandObjectProjectRoundTripsByteId
         const QString genOut = workDir.filePath(QStringLiteral("generated"));
         ASSERT_TRUE(QDir().mkpath(genOut));
         const QString scriptPath = QDir(QStringLiteral(HARKEN_STUDIO_SOURCE_DIR))
-            .filePath(QStringLiteral("../.scripts/generate_scale_project.py"));
+            .filePath(QStringLiteral("Test/Benchmark/generate_scale_project.py"));
         QProcess proc;
         proc.start(QStringLiteral(HARKEN_PYTHON_EXECUTABLE), {
             scriptPath,

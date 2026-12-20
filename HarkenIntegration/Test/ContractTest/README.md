@@ -35,7 +35,7 @@ This focused mode requires `Init.bytes` with `Init.json` and Action pairs,
 including any language directories. It starts the native Runtime, prepares and
 posts each Action, releases preparation and shuts down. Its version marker is
 the Pack metadata version this package accepts (`packMetadataVersion`).
-`.scripts/schema_release_audit.py` uses this entry point for development
+`.scripts/CD/schema_release_audit.py` uses this entry point for development
 validation; shipping builds do not depend on it.
 
 For the attenuation descriptor boundary, run `--attenuation-only` with

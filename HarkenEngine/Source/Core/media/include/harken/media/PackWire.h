@@ -2429,12 +2429,33 @@ template <class Visitor>
     return true;
 }
 
+template <class Buffer>
+struct PackWorldHeaderFields {
+    Buffer& buffer;
+    bool valid = true;
+
+    void U32(auto& value) noexcept { Transfer(value); }
+    void U64(auto& value) noexcept { Transfer(value); }
+
+    template <class T>
+    void Transfer(T& value) noexcept {
+        auto* bytes = buffer.Take(sizeof(T));
+        if (!bytes) valid = false;
+        else if constexpr (std::is_const_v<T>) std::memcpy(bytes, &value, sizeof(T));
+        else std::memcpy(&value, bytes, sizeof(T));
+    }
+};
+
 template <class Buffer, class Visitor>
 [[nodiscard]] bool AppendPackBodyWorldBodyHeader(Buffer& buffer, Visitor& visitor) noexcept {
     {
         static_assert(noexcept(visitor.Prefix()));
         auto&& row = visitor.Prefix();
-        if (!AppendPackRow<HkPackBodyWorldPrefix>(buffer, row)) return false;
+        if (visitor.Value().sourceBodyVintage == kCurrentWorldBodyVintageV21) {
+            PackWorldHeaderFields fields{buffer};
+            VisitCurrentWorldV3Prefix(row, fields, kCurrentWorldBodyVintageV21);
+            if (!fields.valid) return false;
+        } else if (!AppendPackRow<HkPackBodyWorldPrefix>(buffer, row)) return false;
     }
     {
         static_assert(noexcept(visitor.ActionCapacity()));
@@ -2449,7 +2470,11 @@ template <class Buffer, class Visitor>
     {
         static_assert(noexcept(visitor.Capacity()));
         auto&& row = visitor.Capacity();
-        if (!AppendPackRow<HkPackBodyWorldCapacity>(buffer, row)) return false;
+        if (visitor.Value().sourceBodyVintage == kCurrentWorldBodyVintageV21) {
+            PackWorldHeaderFields fields{buffer};
+            VisitWorldCapacitySummaryV1(row, fields, kCurrentWorldBodyVintageV21);
+            if (!fields.valid) return false;
+        } else if (!AppendPackRow<HkPackBodyWorldCapacity>(buffer, row)) return false;
     }
     {
         static_assert(noexcept(visitor.ProjectId()));
@@ -2465,7 +2490,11 @@ template <class Buffer, class Visitor>
     {
         static_assert(noexcept(visitor.Prefix()));
         auto&& row = visitor.Prefix();
-        if (!ReadPackRow<HkPackBodyWorldPrefix>(buffer, row)) return false;
+        if (visitor.Value().sourceBodyVintage == kCurrentWorldBodyVintageV21) {
+            PackWorldHeaderFields fields{buffer};
+            VisitCurrentWorldV3Prefix(row, fields, kCurrentWorldBodyVintageV21);
+            if (!fields.valid) return false;
+        } else if (!ReadPackRow<HkPackBodyWorldPrefix>(buffer, row)) return false;
     }
     {
         static_assert(noexcept(visitor.ActionCapacity()));
@@ -2480,7 +2509,11 @@ template <class Buffer, class Visitor>
     {
         static_assert(noexcept(visitor.Capacity()));
         auto&& row = visitor.Capacity();
-        if (!ReadPackRow<HkPackBodyWorldCapacity>(buffer, row)) return false;
+        if (visitor.Value().sourceBodyVintage == kCurrentWorldBodyVintageV21) {
+            PackWorldHeaderFields fields{buffer};
+            VisitWorldCapacitySummaryV1(row, fields, kCurrentWorldBodyVintageV21);
+            if (!fields.valid) return false;
+        } else if (!ReadPackRow<HkPackBodyWorldCapacity>(buffer, row)) return false;
     }
     {
         static_assert(noexcept(visitor.ProjectId()));
@@ -3577,8 +3610,14 @@ template <class Visitor>
     static_assert(noexcept(visitor.Value()));
     auto& value = visitor.Value();
     static_assert(std::is_same_v<std::remove_cvref_t<decltype(value)>, ContainerWorldInstallViewV1>);
-    if (size > UINT64_MAX - kPackBodyWorldBodyHeaderBytes) return false;
-    size += kPackBodyWorldBodyHeaderBytes;
+    auto headerBytes = kPackBodyWorldBodyHeaderBytes;
+    if (value.sourceBodyVintage == kCurrentWorldBodyVintageV21) {
+        headerBytes -= sizeof(std::uint32_t);
+        if (!(value.identity.capabilityMask & kWorldCapabilityVariableDefinitions))
+            headerBytes -= sizeof(std::uint32_t);
+    }
+    if (size > UINT64_MAX - headerBytes) return false;
+    size += headerBytes;
     const std::uint64_t variablesCount = static_cast<std::uint64_t>(value.variableCount);
     if (variablesCount > (UINT64_MAX - size) / kPackBytes<HkPackBodyWorldVariableHeader>) return false;
     size += variablesCount * kPackBytes<HkPackBodyWorldVariableHeader>;

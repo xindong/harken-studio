@@ -26,7 +26,6 @@
 #include "RuntimeCapabilityMatrix.h"
 #include "SoundSourceEditing.h"
 #include "SoundSourceSemantics.h"
-#include "VariableConsumerSemantics.h"
 #include "AssetPipeline/PathUtils.h"
 #include "AssetPipeline/WaveformCache.h"
 
@@ -121,14 +120,12 @@ std::vector<std::uint8_t> requirementPayload(std::uint64_t packStableId,
 
 std::vector<std::uint8_t> dependencyPayload(std::uint64_t prerequisiteId,
                                             std::uint32_t edgeKind,
-                                            std::uint64_t expectedRevision,
                                             harken::studio::build::CanonicalBusTriple busTriple)
 {
     harken::studio::build::PackDependencyEdge edge;
     edge.prerequisitePackStableId = prerequisiteId;
     edge.edgeKind = edgeKind;
     edge.required01 = 1;
-    edge.expectedPrerequisiteContentRevision = expectedRevision;
     if (edgeKind == HK_PACK_DEPENDENCY_EDGE_KIND_INIT)
         harken::studio::build::ApplyCanonicalBusTriple(&edge, busTriple);
     std::vector<std::uint8_t> payload(harken::studio::build::kPackBytes<HkPackDependencyEdge>, 0);
@@ -439,7 +436,6 @@ struct PackMeta
     std::uint64_t packStableId = 0;
     std::uint32_t packKind = 0;
     std::uint64_t contentRevision = 1;
-    std::uint64_t requiredInitRevision = 0;
     std::vector<std::uint64_t> dependencies;
     std::uint32_t ownedResources = 0;
     std::uint32_t ownedDefinitions = 0;
@@ -448,9 +444,6 @@ struct PackMeta
     std::vector<std::uint8_t> partitionPayload;
     std::vector<std::uint8_t> variablePolicyOverlayPayload;
     QJsonObject packMetadata;
-    std::vector<std::uint8_t> variableRequirementsPayload;
-    std::unordered_map<harken::studio::types::ObjectId, std::uint64_t> variableExecutionFingerprints;
-    std::unordered_map<harken::studio::types::ObjectId, std::uint64_t> variableLabelMappingFingerprints;
     std::vector<bridge::PackBuildSession::CanonicalPackEntry> resourceEntries;
     QJsonObject previousRow;
     std::vector<bridge::PackBuildSession::CanonicalPackEntry> previousEntries;
@@ -471,7 +464,6 @@ struct PackMeta
     qint64 fileSize = 0;
     std::unordered_map<harken::studio::types::ObjectId, std::uint64_t> soundContentRevisions;
     ProjectPackExporter::ExportResult mediaResult;
-    std::set<harken::studio::types::ObjectId> ownedPlayableIds;
     std::vector<std::vector<harken::studio::build::SendV1>> ownedSends;
     std::vector<std::vector<harken::studio::build::LayerAncestorRefV1>> ownedLayerAncestors;
     std::vector<std::vector<harken::studio::build::StructuralAncestorRefV1>> ownedStructuralAncestors;
@@ -642,24 +634,18 @@ bool appendCanonicalBindingEntries(
     if (!entries)
         return false;
     stripBindingEntries(entries);
-    const bool initPack = meta.packKind == HK_PACK_KIND_INIT;
     std::set<harken::studio::types::ObjectId> localObjectIds;
     for (const auto& entry : *entries) {
         if (entry.kind == HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE || entry.kind == HK_PACK_ENTRY_KIND_MEDIA
             || entry.kind == HK_PACK_ENTRY_KIND_BUS)
             localObjectIds.insert(entry.id);
     }
-    localObjectIds.insert(meta.ownedPlayableIds.begin(),
-                          meta.ownedPlayableIds.end());
+    for (const auto& playable : meta.slicedPlayables)
+        localObjectIds.insert(playable.stableId);
 
     std::vector<BindingRuntimeAttachment> kept;
     std::set<harken::studio::types::ObjectId> keptBindingIds;
     for (const BindingRuntimeAttachment& attachment : lowering.attachments) {
-        const bool global =
-            attachment.scopeKind == harken::studio::types::kTargetScopeBus
-            || attachment.scopeKind == harken::studio::types::kTargetScopeBusEffectParam;
-        if (global != initPack)
-            continue;
         if (localObjectIds.count(attachment.objectId) == 0)
             continue;
         kept.push_back(attachment);
@@ -699,8 +685,6 @@ bool encodeVariablePolicyOverlay(
     const harken::studio::build::ContainerWorldInstallViewV1& world,
     const ProjectData& project,
     std::vector<std::uint8_t>* outPayload,
-    std::unordered_map<harken::studio::types::ObjectId, std::uint64_t>* fingerprints,
-    std::unordered_map<harken::studio::types::ObjectId, std::uint64_t>* labelFingerprints,
     QString* error)
 {
     struct Row {
@@ -738,12 +722,10 @@ bool encodeVariablePolicyOverlay(
                              .arg(harken::studio::objectIdString(def.variableId));
             return false;
         }
-        (*fingerprints)[def.variableId] = fingerprint;
         std::vector<harken::studio::build::VariableLabelDefinitionV1> labels;
         for (const auto& label : VariableSemantics::effectiveLabels(*item->comp<VVariable>()))
             labels.push_back({label.anchor, {}, runtimeObjectId(label.id)});
         const auto mapping = harken::studio::build::ComputeVariableLabelMappingFingerprintV1(def.variableId, labels);
-        (*labelFingerprints)[def.variableId] = mapping;
         rows.push_back({def.variableId, writers, fingerprint, std::move(anchors), std::move(labels), mapping});
     }
     std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
@@ -1046,37 +1028,6 @@ bool fillWaveformPackMetadata(const CanonicalPackSetExportRequest& request,
     return true;
 }
 
-std::vector<std::uint8_t> encodeVariableRequirements(
-    const std::vector<std::pair<harken::studio::types::ObjectId, std::uint64_t>>& rows,
-    const std::unordered_map<harken::studio::types::ObjectId, std::uint64_t>& labelFingerprints)
-{
-    using namespace harken::studio::build;
-    std::vector<PackVariableRequirement> wires;
-    wires.reserve(rows.size());
-    for (const auto& row : rows)
-        wires.push_back({row.first, row.second, labelFingerprints.at(row.first)});
-    struct Record {
-        const PackVariableRequirement& wire;
-        const auto& Wire() const noexcept { return wire; }
-        bool Finish() const noexcept { return true; }
-    };
-    struct Visitor {
-        const std::vector<PackVariableRequirement>& wires;
-        PackVariableRequirementsHeader header;
-        const auto& Value() const noexcept { return header; }
-        const auto& Header() const noexcept { return header; }
-        bool PrepareRows(std::uint64_t count) const noexcept { return count == wires.size(); }
-        Record Rows(std::uint64_t index) const noexcept { return {wires[static_cast<std::size_t>(index)]}; }
-        bool Finish() const noexcept { return true; }
-    } visitor{wires, {static_cast<std::uint32_t>(rows.size())}};
-    std::uint64_t bytes = 0;
-    if (!MeasurePackVariableRequirementsPayload(visitor, bytes)) return {};
-    std::vector<std::uint8_t> payload(static_cast<std::size_t>(bytes), 0);
-    PackWireBuffer<std::uint8_t> buffer{payload.data(), payload.size()};
-    if (!AppendPackVariableRequirementsPayload(buffer, visitor) || buffer.offset != bytes) return {};
-    return payload;
-}
-
 bool claimIdentity(std::unordered_map<harken::studio::types::ObjectId, IdentityOwner>* owners,
                    harken::studio::types::ObjectId stableId, std::uint64_t packStableId,
                    std::uint32_t identityClass, QString* error)
@@ -1150,15 +1101,6 @@ bool ownedBy(const std::unordered_map<harken::studio::types::ObjectId, IdentityO
 {
     const auto it = owners.find(stableId);
     return it != owners.end() && it->second.packStableIds.count(packStableId) != 0;
-}
-
-bool hostOwnedByPack(const ProjectItem& host, const PackMeta& pack,
-                     const std::unordered_map<harken::studio::types::ObjectId, IdentityOwner>& owners)
-{
-    if (pack.actionStableIds.empty())
-        return false;
-    const harken::studio::types::ObjectId id = itemStableId(host);
-    return ownedBy(owners, id, pack.packStableId);
 }
 
 bool prepareOwnedPayload(harken::studio::build::PlayablePropertyPayloadViewV1* payload,
@@ -1599,9 +1541,7 @@ void setPartitionSignals(harken::studio::build::ContainerWorldInstallViewV1& sli
     slice.signalRelationCount = static_cast<std::uint32_t>(relations.size());
     slice.signalReceivers = receivers.empty() ? nullptr : receivers.data();
     slice.signalReceiverCount = static_cast<std::uint32_t>(receivers.size());
-    slice.sourceBodyVintage = relations.empty() && receivers.empty()
-        ? harken::studio::build::kCurrentWorldShippingBodyVintage
-        : harken::studio::build::kCurrentWorldBodyVintageV20;
+    slice.sourceBodyVintage = harken::studio::build::kCanonicalDefinitionPartitionBodyVintage;
     slice.identity.capabilityMask = harken::studio::build::detail::ComputeCurrentWorldLocalCapabilityMaskV1(slice);
     slice.identity.runtimeSemanticFingerprint = harken::studio::build::ComputeCurrentWorldBodyFingerprint(slice);
 }
@@ -1774,8 +1714,8 @@ bool mergeCapacity(harken::studio::build::WorldCapacitySummaryV1* target,
                    harken::studio::build::WorldCapacitySummaryV1 source)
 {
     CapacityFields destinationFields, sourceFields;
-    harken::studio::build::VisitWorldCapacitySummaryV1(*target, destinationFields);
-    harken::studio::build::VisitWorldCapacitySummaryV1(source, sourceFields);
+    harken::studio::build::VisitSharedWorldCapacity(*target, destinationFields);
+    harken::studio::build::VisitSharedWorldCapacity(source, sourceFields);
     bool changed = false;
     for (std::size_t i = 0; i < destinationFields.values.size(); ++i) {
         auto& value = *destinationFields.values[i];
@@ -1808,7 +1748,6 @@ std::set<harken::studio::types::ObjectId> effectPresetReferences(
 
 bool harmonizePublicationCapacity(std::vector<PackMeta>* packs,
                                   PackBuildState* buildState,
-                                  const std::map<harken::studio::types::ObjectId, std::vector<std::uint8_t>>& authoredPresets,
                                    std::map<harken::studio::types::ObjectId, harken::studio::build::SignalReceiverV1> receivers,
                                   QString* error)
 {
@@ -1816,15 +1755,11 @@ bool harmonizePublicationCapacity(std::vector<PackMeta>* packs,
     std::vector<harken::studio::build::PackCanonicalPartitionHeader> headers;
     harken::studio::build::WorldCapacitySummaryV1 common;
     QStringList languages{QString()};
-    std::map<harken::studio::types::ObjectId, std::vector<std::uint8_t>> presets;
+    std::set<harken::studio::types::ObjectId> presets;
     std::set<harken::studio::types::ObjectId> receiverTargets;
-    for (const auto& pack : *packs) {
-        if (pack.packKind != HK_PACK_KIND_INIT) continue;
-        const auto& entries = pack.retained ? pack.previousEntries : pack.resourceEntries;
-        for (const auto& entry : entries)
-            if (entry.kind == HK_PACK_ENTRY_KIND_EFFECT_PRESET)
-                presets.emplace(entry.id, entry.payload);
-    }
+    for (const auto& entry : packs->front().resourceEntries)
+        if (entry.kind == HK_PACK_ENTRY_KIND_EFFECT_PRESET)
+            presets.insert(entry.id);
     for (auto& pack : *packs) {
         auto body = std::make_unique<harken::studio::build::CurrentWorldBodyImage>();
         if (pack.retained) {
@@ -1838,10 +1773,6 @@ bool harmonizePublicationCapacity(std::vector<PackMeta>* packs,
             for (const auto& entry : pack.previousEntries) {
                 if (entry.kind == HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION)
                     pack.partitionPayload = entry.payload;
-                else if (entry.kind == HK_PACK_ENTRY_KIND_VARIABLE_POLICY_OVERLAY)
-                    pack.variablePolicyOverlayPayload = entry.payload;
-                else if (entry.kind == HK_PACK_ENTRY_KIND_VARIABLE_REQUIREMENTS)
-                    pack.variableRequirementsPayload = entry.payload;
                 else if (entry.kind == HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK) {
                     harken::studio::build::PackRequirementBlock requirement;
                     if (!harken::studio::build::ReadPackRequirementBlock(
@@ -1868,16 +1799,8 @@ bool harmonizePublicationCapacity(std::vector<PackMeta>* packs,
             return false;
         }
         for (const auto& presetId : effectPresetReferences(*body->ProductionView())) {
-            const auto preset = presets.find(presetId);
-            if (preset == presets.end()) {
+            if (!presets.contains(presetId)) {
                 *error = QStringLiteral("Pack '%1' references missing Effect preset %2; re-export Init with its Actions")
-                    .arg(pack.fileName, objectIdString(presetId));
-                return false;
-            }
-            if (pack.retained) continue;
-            const auto authored = authoredPresets.find(presetId);
-            if (authored == authoredPresets.end() || authored->second != preset->second) {
-                *error = QStringLiteral("Pack '%1' requires an updated Effect preset %2; re-export Init with its Actions")
                     .arg(pack.fileName, objectIdString(presetId));
                 return false;
             }
@@ -1902,14 +1825,13 @@ bool harmonizePublicationCapacity(std::vector<PackMeta>* packs,
         bodies.push_back(std::move(body));
     }
     for (const auto& language : languages) {
-        std::vector<harken::studio::build::VariableDefinitionV1> variables;
         std::vector<harken::studio::build::PlayablePropertyProgramViewV1> properties;
         std::vector<harken::studio::build::PlayableOccurrencePropertyViewV1> occurrences;
         std::vector<harken::studio::build::ContainerProgramViewV3> containers;
         std::vector<harken::studio::build::ActionProgramViewV1> actions;
         std::vector<harken::studio::build::TrackScheduleProgramViewV1> tracks;
         std::vector<harken::studio::build::SegmentScheduleProgramViewV1> segments;
-        std::set<harken::studio::types::ObjectId> variableIds, propertyIds, containerIds, actionIds;
+        std::set<harken::studio::types::ObjectId> propertyIds, containerIds, actionIds;
         std::set<harken::studio::types::ObjectId> trackIds, segmentIds;
         std::set<std::tuple<std::uint32_t, harken::studio::types::ObjectId, std::uint32_t>> occurrenceIds;
         const auto append = [](auto& rows, auto& ids, const auto* source,
@@ -1921,8 +1843,6 @@ bool harmonizePublicationCapacity(std::vector<PackMeta>* packs,
             const auto& pack = (*packs)[i];
             if (!pack.language.isEmpty() && pack.language != language) continue;
             const auto& world = *bodies[i]->ProductionView();
-            append(variables, variableIds, world.variables, world.variableCount,
-                   [](const auto& row) { return row.variableId; });
             append(properties, propertyIds, world.playableProperties, world.playablePropertyCount,
                    [](const auto& row) { return row.stableId; });
             append(occurrences, occurrenceIds, world.playableOccurrences, world.playableOccurrenceCount,
@@ -1938,8 +1858,7 @@ bool harmonizePublicationCapacity(std::vector<PackMeta>* packs,
             append(segments, segmentIds, world.segmentSchedules, world.segmentScheduleCount,
                    [](const auto& row) { return row.rootDefinition.stableId; });
         }
-        if (variables.size() > harken::studio::build::kHardVariableDefinitionCapacity
-            || properties.size() > harken::studio::build::kHardPlayablePropertyProgramCapacity
+        if (properties.size() > harken::studio::build::kHardPlayablePropertyProgramCapacity
             || occurrences.size() > harken::studio::build::kHardPlayableOccurrencePropertyCapacity
             || containers.size() > harken::studio::build::kHardContainerProgramCapacity
             || actions.size() > harken::studio::build::kHardActionDefinitionCapacity
@@ -1949,8 +1868,6 @@ bool harmonizePublicationCapacity(std::vector<PackMeta>* packs,
             return false;
         }
         harken::studio::build::ContainerWorldInstallViewV1 combined;
-        combined.variables = variables.empty() ? nullptr : variables.data();
-        combined.variableCount = static_cast<std::uint32_t>(variables.size());
         combined.playableProperties = properties.empty() ? nullptr : properties.data();
         combined.playablePropertyCount = static_cast<std::uint32_t>(properties.size());
         combined.playableOccurrences = occurrences.empty() ? nullptr : occurrences.data();
@@ -2515,7 +2432,8 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
     }
     std::vector<PackMeta> packs;
     auto recordUnit = [&](const PackMeta& pack, const ProjectPackExporter::ExportResult& unit) {
-        if (pack.retained && unit.success) return;
+        if (unit.success && (pack.retained || (request.options.updateSelectedOnly
+            && pack.packKind == HK_PACK_KIND_INIT && pack.skipped))) return;
         result.warnings.append(unit.warnings);
         if (!outRecords) return;
         ProjectPackExporter::PackBuildRecord record;
@@ -3218,18 +3136,6 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                             &pack.slicedTracks, &pack.slicedSegments, &pack.slicedContainers,
                             &pack.slicedTransitions, &pack.slicedActions, &pack, &compileError))
                 return fail(compileError);
-            pack.ownedPlayableIds.clear();
-            for (const auto& playable : pack.slicedPlayables) {
-                pack.ownedPlayableIds.insert(playable.stableId);
-                for (std::uint32_t i = 0;
-                     i < playable.organizationLayerAncestorCount; ++i) {
-                    if (playable.organizationLayerAncestors == nullptr) {
-                        break;
-                    }
-                    pack.ownedPlayableIds.insert(
-                        playable.organizationLayerAncestors[i].layerStableId);
-                }
-            }
             pack.ownedDefinitions = ownedDefinitionCount(owners, pack.packStableId);
             if (!pack.actionStableIds.empty() && pack.ownedDefinitions == 0)
                 return fail(QStringLiteral("Content Pack '%1' is missing owned definitions")
@@ -3420,49 +3326,12 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                 && pack.variablePolicyOverlayPayload.empty()
                 && world.variableCount > 0) {
                 if (!encodeVariablePolicyOverlay(
-                        world, project, &pack.variablePolicyOverlayPayload,
-                        &pack.variableExecutionFingerprints, &pack.variableLabelMappingFingerprints,
-                        &compileError))
+                        world, project, &pack.variablePolicyOverlayPayload, &compileError))
                     return fail(compileError);
-            }
-            if (!pack.actionStableIds.empty()
-                && pack.variableRequirementsPayload.empty()) {
-                const auto& fingerprints =
-                    packs.front().variableExecutionFingerprints;
-                std::set<harken::studio::types::ObjectId> referenced;
-                for (std::uint32_t i = 0; i < world.variableCount; ++i) {
-                    const harken::studio::types::ObjectId variableId = world.variables[i].variableId;
-                    const ProjectItem* variable =
-                        project.registry().item(authoringUuid(variableId));
-                    if (!variable)
-                        continue;
-                    for (const auto& consumer :
-                         VariableConsumerSemantics::consumersOf(
-                             &project, variable->guid())) {
-                        const ProjectItem* host =
-                            project.registry().item(consumer.hostGuid);
-                        if (host && hostOwnedByPack(*host, pack, owners))
-                            referenced.insert(variableId);
-                    }
-                }
-                std::vector<std::pair<harken::studio::types::ObjectId, std::uint64_t>> rows;
-                for (harken::studio::types::ObjectId variableId : referenced) {
-                    const auto found = fingerprints.find(variableId);
-                    if (found == fingerprints.end())
-                        continue;
-                    rows.push_back({variableId, found->second});
-                }
-                if (!rows.empty())
-                    pack.variableRequirementsPayload =
-                        encodeVariableRequirements(rows, packs.front().variableLabelMappingFingerprints);
             }
         }
     }
 
-    std::map<harken::studio::types::ObjectId, std::vector<std::uint8_t>> authoredPresets;
-    for (const auto& entry : packs.front().resourceEntries)
-        if (entry.kind == HK_PACK_ENTRY_KIND_EFFECT_PRESET)
-            authoredPresets.emplace(entry.id, entry.payload);
     if (request.options.updateSelectedOnly) {
         packs.erase(std::remove_if(packs.begin() + 1, packs.end(), [&](const auto& pack) {
             if (!request.options.onlyPackPaths.isEmpty())
@@ -3477,18 +3346,16 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             if (failedPaths.contains(it->fileName)
                 || std::any_of(it->actionStableIds.begin(), it->actionStableIds.end(),
                     [&](auto id) { return request.failedActionVariants.count({id, it->language}) != 0; })) continue;
-            if (it->packStableId != initId && std::any_of(packs.begin(), packs.end(), [&](const auto& pack) {
+            if (std::any_of(packs.begin(), packs.end(), [&](const auto& pack) {
                     return pack.packStableId == it->packStableId
                         || pack.fileName.compare(it->fileName, Qt::CaseInsensitive) == 0;
                 })) continue;
             auto retained = std::move(it.value());
             retained.retained = true;
-            if (retained.packStableId == initId) packs.front() = std::move(retained);
-            else packs.push_back(std::move(retained));
+            packs.push_back(std::move(retained));
         }
     }
-    if (!harmonizePublicationCapacity(&packs, request.options.packBuildState.get(), authoredPresets,
-                                      std::move(receivers), &compileError))
+    if (!harmonizePublicationCapacity(&packs, request.options.packBuildState.get(), std::move(receivers), &compileError))
         return fail(compileError);
     std::set<harken::studio::types::ObjectId> bindingIds;
     std::erase_if(lowering.programs, [&](const auto& program) {
@@ -3524,7 +3391,6 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         if (pack.current
             && samePayload(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, pack.partitionPayload)
             && samePayload(HK_PACK_ENTRY_KIND_VARIABLE_POLICY_OVERLAY, pack.variablePolicyOverlayPayload)
-            && samePayload(HK_PACK_ENTRY_KIND_VARIABLE_REQUIREMENTS, pack.variableRequirementsPayload)
             && std::all_of(globals.begin(), globals.end(), [&](const auto& entry) {
                 return std::any_of(pack.previousEntries.begin(), pack.previousEntries.end(), [&](const auto& previous) {
                     return entry.kind == previous.kind && entry.vintage == previous.vintage
@@ -3550,38 +3416,18 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             contentRevision = harken::studio::build::Fnv1a64(
                 entry.mediaData(), entry.mediaBytes(), contentRevision);
         }
-        for (const auto& row : {std::make_pair(HK_PACK_ENTRY_KIND_VARIABLE_POLICY_OVERLAY,
-                                              &pack.variablePolicyOverlayPayload),
-                                std::make_pair(HK_PACK_ENTRY_KIND_VARIABLE_REQUIREMENTS,
-                                              &pack.variableRequirementsPayload)}) {
-            if (row.second->empty()) continue;
+        if (!pack.variablePolicyOverlayPayload.empty()) {
+            constexpr auto kind = HK_PACK_ENTRY_KIND_VARIABLE_POLICY_OVERLAY;
             std::array<std::uint8_t, 16> header{};
-            harken::studio::build::StoreLE32(header.data(), row.first);
-            harken::studio::build::StoreLE32(header.data() + 4,
-                                       harken::studio::build::PackEntryVintage(row.first));
-            harken::studio::build::StoreLE64(header.data() + 8, 0);
+            harken::studio::build::StoreLE32(header.data(), kind);
+            harken::studio::build::StoreLE32(header.data() + 4, harken::studio::build::PackEntryVintage(kind));
             contentRevision = harken::studio::build::Fnv1a64(
                 header.data(), header.size(), contentRevision);
             contentRevision = harken::studio::build::Fnv1a64(
-                row.second->data(), row.second->size(), contentRevision);
+                pack.variablePolicyOverlayPayload.data(), pack.variablePolicyOverlayPayload.size(), contentRevision);
         }
         pack.contentRevision = contentRevision & INT64_MAX;
         if (pack.contentRevision == 0) pack.contentRevision = 1;
-    }
-    for (auto& pack : packs) {
-        pack.requiredInitRevision = packs.front().contentRevision;
-        if (pack.retained) {
-            for (const auto& entry : pack.previousEntries) {
-                if (entry.kind != HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE) continue;
-                harken::studio::build::PackDependencyEdge edge;
-                if (!harken::studio::build::ReadPackDependencyEdge(
-                        entry.payload.data(), entry.payload.size(), &edge))
-                    return fail(QStringLiteral("Invalid retained Pack dependency"));
-                if (edge.prerequisitePackStableId == initId
-                    && edge.expectedPrerequisiteContentRevision != pack.requiredInitRevision)
-                    pack.metadataUpdated = true;
-            }
-        }
     }
     QSet<QString> currentPaths;
     for (const auto& pack : packs) {
@@ -3617,24 +3463,10 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                     requirement.packContentRevision = meta.contentRevision;
                     harken::studio::build::SerializePackRow<HkPackRequirementBlock>(requirement, entry.payload.data());
                     harken::studio::build::StampRequirementCoverage(&entry.payload);
-                } else if (entry.kind == HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE) {
-                    harken::studio::build::PackDependencyEdge edge;
-                    if (!harken::studio::build::ReadPackDependencyEdge(
-                            entry.payload.data(), entry.payload.size(), &edge)) {
-                        unit.error = QStringLiteral("Invalid retained Pack dependency");
-                        return unit;
-                    }
-                    if (edge.prerequisitePackStableId == initId) {
-                        edge.expectedPrerequisiteContentRevision = meta.requiredInitRevision;
-                        harken::studio::build::SerializePackRow<HkPackDependencyEdge>(edge, entry.payload.data());
-                    }
                 }
             }
             unit.success = bridge::PackBuildSession::writeCanonicalPackFile(
-                path, meta.packKind == HK_PACK_KIND_INIT
-                    ? bridge::PackBuildSession::CanonicalPackKind::Init
-                    : bridge::PackBuildSession::CanonicalPackKind::CanonicalContent,
-                entries, &unit.error);
+                path, bridge::PackBuildSession::CanonicalPackKind::CanonicalContent, entries, &unit.error);
             unit.outputPath = path;
             unit.fileSize = QFileInfo(path).size();
             return unit;
@@ -3655,15 +3487,6 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             overlay.payload = meta.variablePolicyOverlayPayload;
             entries.push_back(std::move(overlay));
         }
-        if (meta.packKind == HK_PACK_KIND_CANONICAL_CONTENT
-            && !meta.variableRequirementsPayload.empty()) {
-            bridge::PackBuildSession::CanonicalPackEntry requirements;
-            requirements.kind = HK_PACK_ENTRY_KIND_VARIABLE_REQUIREMENTS;
-            requirements.vintage = HK_PACK_VARIABLE_REQUIREMENTS_VINTAGE;
-            requirements.id = {};
-            requirements.payload = meta.variableRequirementsPayload;
-            entries.push_back(std::move(requirements));
-        }
 
         std::uint32_t edgeOrdinal = 0;
         for (std::uint64_t dependency : meta.dependencies) {
@@ -3675,7 +3498,6 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                 dependency,
                 dependency == initId ? HK_PACK_DEPENDENCY_EDGE_KIND_INIT
                     : HK_PACK_DEPENDENCY_EDGE_KIND_CONTENT,
-                dependency == initId ? meta.requiredInitRevision : 0,
                 busTriple);
             entries.push_back(std::move(edge));
         }
@@ -3704,7 +3526,8 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                 && first.id == second.id && first.relationOrdinal == second.relationOrdinal
                 && first.payload == second.payload && sameMedia(first, second);
         };
-        if (meta.previousValid && !request.options.forceReexport
+        if (meta.previousValid
+            && (!request.options.forceReexport || (request.options.updateSelectedOnly && meta.packKind == HK_PACK_KIND_INIT))
             && entries.size() == meta.previousEntries.size()
             && std::all_of(entries.begin(), entries.end(), [&](const auto& entry) {
                 return std::any_of(meta.previousEntries.begin(), meta.previousEntries.end(),
@@ -3844,9 +3667,6 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             unit.error = QStringLiteral("Pack '%1' cannot be built because dependency %2 failed")
                 .arg(pack.name).arg(*failedDependency);
         } else {
-            if (pack.retained && pack.packKind == HK_PACK_KIND_INIT && pack.metadataUpdated
-                && request.options.packBuildState)
-                request.options.packBuildState->planRetainedInitUpdate(pack.fileName, pack.contentRevision, pack.packMetadata);
             reportProgress(pack, 60, PackGenerationStage::Writing);
             observeUnit(pack, PackBuildObservationStage::Writing);
             QElapsedTimer timer;
@@ -3901,27 +3721,6 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                             ids.insert(binding.variableId);
                         }
                     }
-                    if (!pack.variableRequirementsPayload.empty()) {
-                        const auto* data = pack.variableRequirementsPayload.data();
-                        harken::studio::build::PackVariableRequirementsHeader header;
-                        if (!harken::studio::build::ParsePackRow<HkPackVariableRequirementsHeader>(data,
-                                harken::studio::build::kPackBytes<HkPackVariableRequirementsHeader>, &header)) {
-                            unit.success = false;
-                            unit.error = QStringLiteral("Cannot read variable requirement metadata for '%1'").arg(pack.name);
-                            break;
-                        }
-                        for (std::uint32_t i = 0; i < header.rowCount; ++i) {
-                            harken::studio::build::PackVariableRequirement row;
-                            if (!harken::studio::build::ParsePackRow<HkPackVariableRequirement>(data +
-                                    harken::studio::build::kPackBytes<HkPackVariableRequirementsHeader> + i * harken::studio::build::kPackBytes<HkPackVariableRequirement>,
-                                    harken::studio::build::kPackBytes<HkPackVariableRequirement>, &row)) {
-                                unit.success = false;
-                                unit.error = QStringLiteral("Cannot read variable requirement metadata for '%1'").arg(pack.name);
-                                break;
-                            }
-                            ids.insert(row.stableId);
-                        }
-                    }
                     if (pack.packKind == HK_PACK_KIND_INIT)
                         for (const auto& bus : busProjection.buses) ids.insert(bus.busId);
                     ids.erase(harken::studio::types::ObjectId{});
@@ -3932,14 +3731,14 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             }
             if (unit.success) {
                 const QFileInfo binary(pack.fileName);
-                if (request.options.packBuildState)
-                    request.options.packBuildState->planPackMetadata(pack.fileName, pack.packMetadata);
                 const auto relative = QDir::cleanPath(QDir(binary.path()).filePath(binary.completeBaseName() + QStringLiteral(".json")));
                 const auto path = liveDir.filePath(relative);
                 const auto bytes = QJsonDocument(pack.packMetadata).toJson(QJsonDocument::Indented);
                 QFile current(path);
                 const bool unchanged = current.open(QIODevice::ReadOnly | QIODevice::Text) && current.readAll() == bytes;
                 current.close();
+                if (request.options.packBuildState)
+                    request.options.packBuildState->planPack(pack.fileName, pack.packMetadata, !pack.skipped, !unchanged);
                 if (!unchanged) unit.success = writeJson(path, pack.packMetadata, &unit.error);
             }
         }
@@ -3961,7 +3760,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         completed.insert(pack.packStableId);
         pack.fileSize = unit.fileSize;
         pack.formatVersion = HK_PACK_FORMAT_VERSION;
-        if (!pack.retained || pack.packKind == HK_PACK_KIND_INIT) {
+        if (!pack.retained) {
             result.fileSize += unit.fileSize;
             result.mediaCount += unit.mediaCount;
             result.residentMediaCount += static_cast<int>(pack.residentMedia.size());
@@ -3971,10 +3770,8 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             const auto path = liveDir.filePath(pack.fileName);
             result.artifacts.append({pack.unitKey, request.options.platform, pack.language,
                 pack.name, path, unit.fileSize, QFileInfo(path).lastModified(), pack.formatVersion});
-        }
-        if (!pack.retained) {
-            if (pack.skipped) ++result.skippedPackCount;
-            else ++result.builtPackCount;
+            if (!pack.skipped) ++result.builtPackCount;
+            else if (!request.options.updateSelectedOnly || pack.packKind != HK_PACK_KIND_INIT) ++result.skippedPackCount;
         }
         QJsonObject output{{QStringLiteral("key"), pack.unitKey},
                            {QStringLiteral("path"), pack.fileName}};

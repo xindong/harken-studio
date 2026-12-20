@@ -1160,18 +1160,20 @@ TEST(PackCanonicalFormat, RetiredProgramBodyVintageIsIncompatible) {
 }
 
 TEST(PackCanonicalFormat, UnknownProgramBodyVintageIsIncompatible) {
-    ImageBuilder builder(HK_PACK_KIND_INIT);
-    std::vector<std::uint8_t> requirement = RequirementPayload(11, 1, 1);
-    StampRequirementCoverage(&requirement);
-    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, 11,
-                     std::move(requirement));
-    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, 11,
-                     PartitionPayload(11, 1,
-                                      kCurrentWorldBodyVintageV20 + 1));
-    const std::vector<std::uint8_t> bytes = builder.Build();
-    PackCanonicalImage image;
-    EXPECT_EQ(VN_PACK_INCOMPATIBLE,
-              ParsePackCanonicalImage(bytes.data(), bytes.size(), &image));
+    const auto parseAs = [](std::uint32_t vintage) {
+        ImageBuilder builder(HK_PACK_KIND_INIT);
+        std::vector<std::uint8_t> requirement = RequirementPayload(11, 1, 1);
+        StampRequirementCoverage(&requirement);
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, 11,
+                         std::move(requirement));
+        builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, 11,
+                         PartitionPayload(11, 1, vintage));
+        const std::vector<std::uint8_t> bytes = builder.Build();
+        PackCanonicalImage image;
+        return ParsePackCanonicalImage(bytes.data(), bytes.size(), &image);
+    };
+    EXPECT_EQ(VN_PACK_INCOMPATIBLE, parseAs(kCurrentWorldBodyVintageV21 + 1));
+    EXPECT_EQ(VN_BAD_PACK, parseAs(kCurrentWorldBodyVintageV21));
 }
 
 TEST(PackCanonicalFormat, CurrentProgramBodyDamageIsBadPack) {

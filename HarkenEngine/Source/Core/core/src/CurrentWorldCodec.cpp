@@ -969,6 +969,12 @@ struct PackBodyReadHeader : PackBodyReadRow<ContainerWorldInstallViewV1> {
         const auto& prefix = state.prefix;
         if (!V9CapacityPrefixMatches(value.capacity, state.completeCapacity)) return false;
         value.capacity = state.completeCapacity;
+        if (state.bodyVintage == kCurrentWorldBodyVintageV21) {
+            // The shared capacity table no longer includes the Init-owned variables.
+            value.capacity.maxVariableDefinitions = kHardVariableDefinitionCapacity;
+            if (value.variableCount == 0 && (prefix.capabilityMask & kWorldCapabilityVariableDefinitions))
+                return false;
+        }
         return value.variableCount <= kHardVariableDefinitionCapacity &&
                value.playablePropertyCount <= kHardPlayablePropertyProgramCapacity &&
                value.playableOccurrenceCount <= kHardPlayableOccurrencePropertyCapacity &&
@@ -1308,22 +1314,32 @@ bool EncodeCurrentWorldBodyV19(
     return EncodeCurrentWorldBodyImpl(world, out, true);
 }
 
-bool EncodeCurrentWorldBodyV20(
+static bool EncodeSignalBody(
     const ContainerWorldInstallViewV1& world,
-    std::vector<std::uint8_t>& out) noexcept {
-    if (world.sourceBodyVintage != kCurrentWorldBodyVintageV20 ||
+    std::vector<std::uint8_t>& out, std::uint32_t vintage) noexcept {
+    const bool hasSignals = world.signalRelationCount != 0 || world.signalReceiverCount != 0;
+    if (world.sourceBodyVintage != vintage ||
+        (vintage == kCurrentWorldBodyVintageV21 &&
+         (((world.identity.capabilityMask & kWorldCapabilityVariableDefinitions) != 0) != (world.variableCount != 0) ||
+          ((world.identity.capabilityMask & kWorldCapabilitySignalRelations) != 0) != hasSignals)) ||
         !ValidateCurrentWorldSectionGroupsV1(world) ||
         !EncodeCurrentWorldBodyImpl(world, out, false, true)) {
         out.clear();
         return false;
     }
+    if (vintage == kCurrentWorldBodyVintageV21 && !hasSignals) return true;
     try {
         const auto offset = out.size();
         const auto relations = std::uint64_t{world.signalRelationCount};
         const auto receivers = std::uint64_t{world.signalReceiverCount};
-        out.resize(offset + kPackBytes<HkPackBodyWorldSignalCounts> +
-                   relations * kPackBytes<HkPackBodyWorldSignalRelation> +
-                   receivers * kPackBytes<HkPackBodyWorldSignalReceiver>);
+        const auto tailBytes = kPackBytes<HkPackBodyWorldSignalCounts> +
+            relations * kPackBytes<HkPackBodyWorldSignalRelation> +
+            receivers * kPackBytes<HkPackBodyWorldSignalReceiver>;
+        if (tailBytes > out.max_size() - offset) {
+            out.clear();
+            return false;
+        }
+        out.resize(offset + static_cast<std::size_t>(tailBytes));
         auto* cursor = out.data() + offset;
         SerializePackRow<HkPackBodyWorldSignalCounts>(world, cursor);
         cursor += kPackBytes<HkPackBodyWorldSignalCounts>;
@@ -1336,6 +1352,18 @@ bool EncodeCurrentWorldBodyV20(
         out.clear();
         return false;
     }
+}
+
+bool EncodeCurrentWorldBodyV20(
+    const ContainerWorldInstallViewV1& world,
+    std::vector<std::uint8_t>& out) noexcept {
+    return EncodeSignalBody(world, out, kCurrentWorldBodyVintageV20);
+}
+
+bool EncodeCurrentWorldBodyV21(
+    const ContainerWorldInstallViewV1& world,
+    std::vector<std::uint8_t>& out) noexcept {
+    return EncodeSignalBody(world, out, kCurrentWorldBodyVintageV21);
 }
 
 CurrentWorldBodyImage::CurrentWorldBodyImage() noexcept = default;
@@ -1352,21 +1380,13 @@ CurrentWorldBodyDecodeResult CurrentWorldBodyImage::DecodeWithBudget(
     const std::uint8_t* bytes, std::size_t byteCount,
     std::uint32_t worldTraceVintage, CurrentWorldDecodeMode mode,
     const detail::PackDecodeBudget& budget) noexcept {
-    const bool strictArtifact =
-        mode == CurrentWorldDecodeMode::StrictArtifact;
-    const bool replayRawAttempt =
-        mode == CurrentWorldDecodeMode::ReplayRawAttempt;
-    const bool replayCurrentAttempt =
-        mode == CurrentWorldDecodeMode::ReplayCurrentAttempt;
-    if (!strictArtifact && !replayRawAttempt && !replayCurrentAttempt) {
+    const bool partition = mode == CurrentWorldDecodeMode::StrictPackPartition;
+    const bool strictArtifact = partition || mode == CurrentWorldDecodeMode::StrictArtifact;
+    if (!strictArtifact && mode != CurrentWorldDecodeMode::ReplayCurrentAttempt)
         return CurrentWorldBodyDecodeResult::Invalid;
-    }
-    if (!IsReadableCurrentWorldBodyVintage(worldTraceVintage) || replayRawAttempt ||
-        (replayCurrentAttempt && worldTraceVintage != kCurrentWorldShippingBodyVintage &&
-         worldTraceVintage != kCurrentWorldBodyVintageV19 &&
-         worldTraceVintage != kCurrentWorldBodyVintageV20)) {
-        return CurrentWorldBodyDecodeResult::Invalid;
-    }
+    const bool readable = partition ? IsReadablePackBodyVintage(worldTraceVintage)
+                                    : IsReadableCurrentWorldBodyVintage(worldTraceVintage);
+    if (!readable) return CurrentWorldBodyDecodeResult::Invalid;
     if (bytes == nullptr && byteCount != 0) {
         return CurrentWorldBodyDecodeResult::Invalid;
     }
@@ -1385,7 +1405,9 @@ CurrentWorldBodyDecodeResult CurrentWorldBodyImage::DecodeWithBudget(
         state.staging = &decoded->staging;
         PackBodyReadWorld<Impl> visitor{{{}, world}, *decoded, state};
         if (!ReadPackBodyWorldBody(reader, visitor)) return state.result;
-        if (worldTraceVintage == kCurrentWorldBodyVintageV20) {
+        if (worldTraceVintage == kCurrentWorldBodyVintageV20 ||
+            (worldTraceVintage == kCurrentWorldBodyVintageV21 &&
+             (world.identity.capabilityMask & kWorldCapabilitySignalRelations))) {
             const auto* counts = reader.Take(kPackBytes<HkPackBodyWorldSignalCounts>);
             if (counts == nullptr ||
                 !ParsePackRow<HkPackBodyWorldSignalCounts>(counts, kPackBytes<HkPackBodyWorldSignalCounts>, &world))
@@ -1394,7 +1416,8 @@ CurrentWorldBodyDecodeResult CurrentWorldBodyImage::DecodeWithBudget(
             const auto receivers = world.signalReceiverCount;
             const auto tableBytes = std::uint64_t{relations} * kPackBytes<HkPackBodyWorldSignalRelation> +
                 std::uint64_t{receivers} * kPackBytes<HkPackBodyWorldSignalReceiver>;
-            if (tableBytes != reader.size - reader.offset ||
+            if ((worldTraceVintage == kCurrentWorldBodyVintageV21 && tableBytes == 0) ||
+                tableBytes != reader.size - reader.offset ||
                 relations > decoded->signalRelations.max_size() ||
                 receivers > decoded->signalReceivers.max_size())
                 return CurrentWorldBodyDecodeResult::Invalid;
