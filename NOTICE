@@ -18,7 +18,7 @@ file). This file and the Qt component inventory referenced below list the
 third-party dependencies, per the repository
 dependency policy (permissive-only for the runtime/integration closure; the Studio
 front end additionally admits weak-copyleft libraries under the conditions
-recorded in `.docs/quality/DEPENDENCY_POLICY.md`).
+recorded in `.docs/quality/dependency-policy.md`).
 
 ## Runtime / tooling / tests (permissive-only closure)
 
