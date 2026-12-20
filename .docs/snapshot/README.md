@@ -1,8 +1,8 @@
 # 产品现状快照
 
-| 分册 | 可查内容 |
+| 分册 | 查询范围 |
 |---|---|
-| [Studio](studio/README.md) | 工程创作、界面操作、命令与打包 |
-| [Engine](engine/README.md) | 播放、混音、媒体读取与结果码 |
-| [Unity Integration](integration/README.md) | 游戏接入、资源加载、语言与会话 |
-| [Hub](hub/README.md) | 版本分发、工程启动与集成包管理 |
+| [Studio](studio/) | 工程创作、界面操作、命令、Hub 调用的启动参数与打包交付 |
+| [Engine](engine/) | 播放与混音、媒体读取、运行时结果码与试听日志 |
+| [Unity Integration](integration/) | 集成包兼容性、资源加载、语言切换与游戏会话 |
+| [Hub](hub/) | 版本分发、工程启动、集成包管理与命令行操作 |

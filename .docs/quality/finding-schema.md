@@ -20,22 +20,7 @@
 | `file`、`line`、`evidence` | 仓库相对路径、行号与脱敏证据。无法提供的字段为 `null` |
 | `fingerprint` | 关联 Issue 的主键。用竖线依次拼接规则 ID、文件、证据。缺文件时中段留空。末段优先用证据，其次用行号，都缺失时留空 |
 
-以下为模拟的依赖归档检查结果。证据不变时，移动声明行不会改变主键。
-
-```json
-{
-  "rule_id": "DEP-001",
-  "severity": "medium",
-  "category": "supply-chain",
-  "title": "FetchContent 下载缺少 URL_HASH",
-  "detail": "依赖归档只按地址固定，无法核对下载内容。",
-  "recommendation": "为归档补充 URL_HASH SHA256。",
-  "file": "CMakeLists.txt",
-  "line": 42,
-  "evidence": "example: https://example.org/example.tar.gz",
-  "fingerprint": "DEP-001|CMakeLists.txt|example: https://example.org/example.tar.gz"
-}
-```
+例如，某条依赖归档声明缺少哈希校验时，若规则、文件和证据不变，移动声明行不会改变问题指纹。缺少证据时，行号变化会产生新指纹。
 
 ## 产品边界报告
 
