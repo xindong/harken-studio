@@ -189,7 +189,9 @@ void UndoStack::endMacro()
     if (macros_.empty()) return;
     const auto before = state();
     macros_.pop_back();
-    if (macros_.empty()) {
+    if (macros_.empty() && pendingMacro_->childCount() == 0) {
+        pendingMacro_.reset();
+    } else if (macros_.empty()) {
         discardRedo();
         commands_.push_back(std::move(pendingMacro_));
         ++index_;

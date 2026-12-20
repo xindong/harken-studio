@@ -353,7 +353,7 @@ void registerMixerActions(ActionManager& mgr,
         def.displayName = "Delete Bus";
         def.category = "mixer";
         def.paramSchema = commandInputSchema(def.id);
-        def.undoable = false;
+        def.undoable = true;
         def.handler = [](const QJsonObject& args) -> ActionResult {
             auto& pm = ProjectManager::instance();
             if (!pm.currentProject())
@@ -378,7 +378,7 @@ void registerMixerActions(ActionManager& mgr,
         def.displayName = "Move Bus";
         def.category = "mixer";
         def.paramSchema = commandInputSchema(def.id);
-        def.undoable = false;
+        def.undoable = true;
         def.handler = [](const QJsonObject& args) -> ActionResult {
             auto& pm = ProjectManager::instance();
             if (!pm.currentProject())
@@ -409,7 +409,7 @@ void registerMixerActions(ActionManager& mgr,
         def.displayName = "Rename Bus";
         def.category = "mixer";
         def.paramSchema = commandInputSchema(def.id);
-        def.undoable = false;
+        def.undoable = true;
         def.handler = [](const QJsonObject& args) -> ActionResult {
             auto& pm = ProjectManager::instance();
             if (!pm.currentProject())
@@ -560,7 +560,7 @@ void registerMixerActions(ActionManager& mgr,
         def.displayName = "Set Send Level";
         def.category = "mixer";
         def.paramSchema = commandInputSchema(def.id);
-        def.undoable = false;
+        def.undoable = true;
         def.handler = [](const QJsonObject& args) -> ActionResult {
             const auto selected = resolveObject(
                 ProjectManager::instance().currentProject(), args.value(QStringLiteral("id")).toString());

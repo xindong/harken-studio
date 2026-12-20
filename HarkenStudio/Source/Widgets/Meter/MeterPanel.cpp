@@ -300,7 +300,7 @@ void MeterPanel::restoreState(const QVariantMap& state)
 void MeterPanel::setBus(const QUuid& busGuid)
 {
     auto& projects = ProjectManager::instance();
-    auto* bus = projects.findBusItem(busGuid);
+    auto* bus = busGuid.isNull() ? projects.getMasterBusItem() : projects.findBusItem(busGuid);
     if (!busGuid.isNull() && !bus)
         return;
     setDisplayPaused(false);

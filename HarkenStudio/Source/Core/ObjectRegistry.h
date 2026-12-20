@@ -185,6 +185,7 @@ public:
 
     bool empty() const { return entries_.isEmpty(); }
     size_t size() const { return static_cast<size_t>(entries_.size()); }
+    QList<QUuid> guids() const { return entries_.keys(); }
 
     [[nodiscard]] std::shared_ptr<ProjectItem> create(ProjectItem::Type type, const QString& name,
                                                       const QUuid& guid = {});

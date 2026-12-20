@@ -65,6 +65,7 @@ public:
 
     QJsonObject projectItemToJson(const ProjectItem& item, bool includeChildren = true) const;
     bool projectItemFromJson(const QJsonObject& json, ProjectItem& item) const;
+    bool prepareReferenceRead(const QString& projectFilePath);
     bool prepareStandaloneReferenceRead(const QJsonArray& itemRoots);
 
     QJsonObject audioItemToJson(const ProjectItem& layer) const;
@@ -120,7 +121,6 @@ private:
         QString name;
     };
 
-    bool prepareReferenceRead(const QString& projectFilePath);
     void resetReferenceReadState();
     bool registerReferenceReadTree(const QJsonObject& node,
                                    const QUuid& documentId,

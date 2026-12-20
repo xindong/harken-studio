@@ -1392,9 +1392,9 @@ void ProjectManager::notifyProjectPlatformEdits(const QVector<ProjectItem*>& cha
     AssetRegistry::instance().setPlatforms(m_currentProject->platforms);
     const auto primary = PlatformContextService::instance().context().primary;
     for (auto* item : ProjectPlatformSemantics::referenceOwners(*m_currentProject)) {
-        if (item->comp<VSound>())
-            SoundSourceEditing::syncActiveProjection(*item, primary,
-                SoundSourceEditing::previewLanguage(*item, LanguageContextService::instance().language()));
+        if (item->comp<VSound>() && SoundSourceEditing::syncActiveProjection(*item, primary,
+                SoundSourceEditing::previewLanguage(*item, LanguageContextService::instance().language())))
+            ++m_currentProject->sourceProjectionRevision;
     }
     for (const auto& id : platformIds) {
         emit projectPlatformEdited(id);
@@ -1421,6 +1421,7 @@ void ProjectManager::refreshSoundSourceProjections(ProjectPlatformId primary, co
                 SoundSourceEditing::previewLanguage(*item, language)))
             changed.append(item);
     }
+    if (!changed.isEmpty()) ++m_currentProject->sourceProjectionRevision;
     for (auto* item : changed)
         emit itemPropertyChanged(item, QStringLiteral("sources"));
 }
@@ -1648,6 +1649,10 @@ bool ProjectManager::createMainProjectFile(const ProjectConfig& config, const QS
     project.platforms = config.platforms;
     project.sampleRate = config.sampleRate;
     project.channelConfig = config.channelConfig;
+    if (!serializer.prepareReferenceRead(project.projectPath)) {
+        error = serializer.lastError();
+        return false;
+    }
 
     const QDir buses(ProjectLoaderInternal::busFolderAbs(projectRoot));
     if (!buses.entryList({QStringLiteral("*.vp")}, QDir::Files).isEmpty()
@@ -2295,7 +2300,9 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
                 binding->filePath = projectRoot.filePath(stagedRoot.relativeFilePath(binding->filePath));
     } else {
         plan.directories = baseline->directories;
-        plan.acceptedItems = m_itemSaveState->candidates() | baseline->normalizedDocuments;
+        plan.acceptedItems = m_itemSaveState->candidates();
+        for (const auto& guid : baseline->normalizedDocuments)
+            if (m_itemSaveState->findItem(*m_currentProject, guid)) plan.acceptedItems.insert(guid);
         const auto& saved = baseline->validation;
         const auto savedContent = [&](const QUuid& guid) {
             return saved.documentById(guid.toString(QUuid::WithoutBraces))

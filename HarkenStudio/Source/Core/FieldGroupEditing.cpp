@@ -921,6 +921,7 @@ FieldGroupProjectValidation validateFieldGroupChanges(const ProjectData& project
         };
         validatePlatforms(item->fieldGroups.output);
         validatePlatforms(item->fieldGroups.send);
+        validatePlatforms(item->fieldGroups.sidechain);
         validatePlatforms(item->fieldGroups.spatialRating);
         validatePlatforms(item->fieldGroups.effects);
         validatePlatforms(item->fieldGroups.conversion);

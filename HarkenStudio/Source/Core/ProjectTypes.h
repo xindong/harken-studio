@@ -878,6 +878,7 @@ struct ProjectData
     QString projectPath;
 
     QMap<uint32_t, QString> sourceAssets;
+    quint64 sourceProjectionRevision = 0;
     
     std::vector<ProjectFolderBinding> folders;
     QHash<QUuid, ProjectDocumentBinding> documentBindings;

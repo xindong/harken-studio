@@ -89,6 +89,7 @@ void ObjectSearchIndex::clear()
 {
     boundInstanceId_ = 0;
     indexedRevision_ = 0;
+    indexedProjectionRevision_ = 0;
     docs_.clear();
     guidToDoc_.clear();
     postings_.clear();
@@ -192,12 +193,14 @@ void ObjectSearchIndex::rebuild(const ProjectData& project)
 
     boundInstanceId_ = registry.instanceId();
     indexedRevision_ = registry.revision();
+    indexedProjectionRevision_ = project.sourceProjectionRevision;
 }
 
 void ObjectSearchIndex::sync(const ProjectData& project)
 {
     const ObjectRegistry& registry = project.registry();
-    if (boundInstanceId_ != registry.instanceId()) {
+    if (boundInstanceId_ != registry.instanceId()
+        || indexedProjectionRevision_ != project.sourceProjectionRevision) {
         rebuild(project);
         return;
     }
@@ -267,7 +270,7 @@ ObjectQueryResult ObjectSearchIndex::search(const ProjectData& project, const QJ
 
     sync(project);
 
-    const QStringList tokens = queryLower.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    const QStringList tokens = queryLower.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     scratchTrigrams_.clear();
     appendTextTrigrams(queryLower, scratchTrigrams_);
     finalizeUniqueTrigrams(scratchTrigrams_);

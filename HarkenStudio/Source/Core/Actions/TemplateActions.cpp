@@ -68,8 +68,7 @@ void registerTemplateActions(ActionManager& mgr, ProjectManager* projectManager)
                 {"id",                sub.data.value(QStringLiteral("id")).toString()},
                 {"curve",             QStringLiteral("volume")},
                 {"points",            vol.value("points")},
-                {"max_distance",      maxD},
-                {"create_if_missing", false}
+                {"max_distance",      maxD}
             }, ActionSource::Internal);
             if (!cv.success)
                 return fail(CommandError::kAttenCurveFailed,

@@ -42,6 +42,7 @@ private:
 
     quint64 boundInstanceId_ = 0;
     quint64 indexedRevision_ = 0;
+    quint64 indexedProjectionRevision_ = 0;
 
     std::vector<Doc> docs_;
     QHash<QUuid, uint32_t> guidToDoc_;

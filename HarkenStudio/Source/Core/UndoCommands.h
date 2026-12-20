@@ -79,12 +79,15 @@ private:
     ~UndoRedoManager() override = default;
 
     bool replay(bool redo);
+    void commit(const std::function<void()>& operation, const UndoWriteSet& writes, bool forceIndexChanged = false);
     void refreshReplayAvailability();
     void refreshCleanState();
     
     UndoStack undoStack_;
     bool clean_ = true;
     int macroDepth_ = 0;
+    int commitDepth_ = 0;
+    bool indexChangePending_ = false;
 };
 
 class PropertyChangeCommand : public UndoCommand

@@ -151,6 +151,11 @@ void ProjectItemSaveState::sync(const ProjectData& project)
     if (registry.revision() == consumedRevision_) return;
     const ObjectChanges changes = registry.changesSince(consumedRevision_);
     consumedRevision_ = changes.toRevision;
+    for (const auto& guid : changes.removed) {
+        pending_.remove(guid);
+        candidates_.remove(guid);
+        dirty_.remove(guid);
+    }
     if (!changes.complete || changes.project) {
         requireFullSave();
         return;
@@ -158,11 +163,6 @@ void ProjectItemSaveState::sync(const ProjectData& project)
     if (changes.structural()) serializer_.reset();
     if (changes.folders) requiresFullSave_ = true;
     structuralChanges_ |= changes.created | changes.removed | changes.moved | changes.renamed;
-    for (const auto& guid : changes.removed) {
-        pending_.remove(guid);
-        candidates_.remove(guid);
-        dirty_.remove(guid);
-    }
     QSet<QUuid> affected = changes.created | changes.renamed | changes.touched;
     for (const auto& guid : changes.renamed)
         for (const auto& reference : registry.referencesTo(guid))
@@ -234,9 +234,8 @@ QList<ProjectItem*> ProjectItemSaveState::refresh(const ProjectData& project)
         };
         for (const auto* binding : project.allFileBindings())
             visit(visit, *binding->rootItem);
-        const QSet<QUuid> stale = pending_;
-        for (const auto& guid : stale)
-            if (!project.registry().item(guid)) pending_.remove(guid);
+        for (auto* tracked : {&pending_, &candidates_, &dirty_})
+            tracked->removeIf([&](const QUuid& guid) { return !project.registry().item(guid); });
     } else {
         items.reserve(pending_.size());
         const QSet<QUuid> pending = pending_;

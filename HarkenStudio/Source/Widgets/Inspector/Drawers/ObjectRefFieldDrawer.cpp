@@ -47,13 +47,14 @@ void ObjectRefFieldDrawer::bind(QWidget* widget, const QVariant& value, ProjectI
     w->setInheritSupport(false);
     w->setInherited(false);
     w->setSelectorEnabled(!busHost || !busRef);
-    const QString text = value.metaType().id() == QMetaType::QUuid
-        ? value.toUuid().toString(QUuid::WithoutBraces)
-        : value.toString();
-    const QUuid guid = value.metaType().id() == QMetaType::QUuid
-        ? value.toUuid() : QUuid::fromString(text);
+    const bool uuidValue = value.metaType().id() == QMetaType::QUuid;
+    const QString text = uuidValue ? QString() : value.toString();
+    const QUuid guid = uuidValue ? value.toUuid() : QUuid::fromString(text);
     if (guid.isNull()) {
-        if (!text.isEmpty() && text != QLatin1String("0"))
+        const bool nilText = text.isEmpty() || text == QLatin1String("0")
+            || QString(text).remove(QLatin1Char('{')).remove(QLatin1Char('}'))
+                == QUuid().toString(QUuid::WithoutBraces);
+        if (!nilText)
             w->setUnresolvedReference(text);
         else
             w->setCurrentGuid(QUuid());

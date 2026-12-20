@@ -601,7 +601,7 @@ const QMap<QString, Contract>& contracts()
         auto attenuationHandles = array(tuple(4));
         attenuationHandles.insert("maxItems", 7);
         put({"set_attenuation_curve"}, attenuationSelector({{"curve", dimension}, {"points", attenuationPoints},
-            {"handles", attenuationHandles}, {"max_distance", nonnegative()}, {"create_if_missing", withDefault(boolean(), false)}, {"undo_text", text()}}, {"curve", "points"}));
+            {"handles", attenuationHandles}, {"max_distance", nonnegative()}, {"undo_text", text()}}, {"curve", "points"}));
         put({"add_attenuation_dimension", "remove_attenuation_dimension"}, attenuationSelector({{"dimension", dimension}}, {"dimension"}));
 
         const QMap<QString, QString> descriptions{

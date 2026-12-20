@@ -2344,7 +2344,7 @@ void registerProjectActions(ActionManager& mgr,
         def.displayName = command;
         def.requiresDesktop = command == QLatin1String("select_folder");
         def.category = "project";
-        def.undoable = false;
+        def.undoable = command.endsWith(QLatin1String("_folder")) && command != QLatin1String("select_folder");
         def.paramSchema = def.requiresDesktop ? desktopCommandInputSchema(def.id) : commandInputSchema(def.id);
         def.handler = [projectManager, selectFolder, command](
                          const QJsonObject& args) -> ActionResult {
@@ -2747,7 +2747,7 @@ void registerProjectActions(ActionManager& mgr,
         def.paramSchema = commandInputSchema(def.id);
         def.displayName = (kind.second == ProjectManager::ClipboardOp::Copy) ? "Copy Item" : "Cut Item";
         def.category = "project";
-        def.undoable = true;
+        def.undoable = false;
         const ProjectManager::ClipboardOp op = kind.second;
         def.handler = [projectManager, op](const QJsonObject& args) -> ActionResult {
             if (!projectManager)
@@ -2856,7 +2856,7 @@ void registerProjectActions(ActionManager& mgr,
         def.id = "paste_properties";
         def.displayName = "Paste Properties";
         def.category = "project";
-        def.undoable = false;
+        def.undoable = true;
         def.paramSchema = commandInputSchema(def.id);
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             if (!projectManager)

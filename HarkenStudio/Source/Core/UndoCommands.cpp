@@ -158,7 +158,10 @@ UndoRedoManager::UndoRedoManager()
             this, &UndoRedoManager::refreshReplayAvailability);
     connect(&undoStack_, &UndoStack::cleanChanged, this, &UndoRedoManager::refreshCleanState);
     connect(&undoStack_, &UndoStack::indexChanged, this, &UndoRedoManager::refreshCleanState);
-    connect(&undoStack_, &UndoStack::indexChanged, this, &UndoRedoManager::indexChanged);
+    connect(&undoStack_, &UndoStack::indexChanged, this, [this](int index) {
+        if (commitDepth_ > 0) indexChangePending_ = true;
+        else emit indexChanged(index);
+    });
 }
 
 bool UndoRedoManager::canUndo() const
@@ -216,11 +219,23 @@ bool UndoRedoManager::replay(bool redo)
             return false;
         }
     }
-    const UndoWriteSet writes = command->writeSet();
-    if (redo) undoStack_.redo();
-    else undoStack_.undo();
-    applyCommandWrites(writes);
+    commit([this, redo] {
+        if (redo) undoStack_.redo();
+        else undoStack_.undo();
+    }, command->writeSet());
     return true;
+}
+
+void UndoRedoManager::commit(const std::function<void()>& operation, const UndoWriteSet& writes,
+                             bool forceIndexChanged)
+{
+    ++commitDepth_;
+    operation();
+    applyCommandWrites(writes);
+    indexChangePending_ = indexChangePending_ || forceIndexChanged;
+    if (--commitDepth_ > 0 || !indexChangePending_) return;
+    indexChangePending_ = false;
+    emit indexChanged(undoStack_.index());
 }
 
 void UndoRedoManager::refreshReplayAvailability()
@@ -237,9 +252,7 @@ void UndoRedoManager::push(UndoCommand* command)
         return;
     }
     if (macroDepth_ == 0 && isClean()) undoStack_.setClean();
-    const UndoWriteSet writes = command->writeSet();
-    undoStack_.push(command);
-    applyCommandWrites(writes);
+    commit([this, command] { undoStack_.push(command); }, command->writeSet());
 }
 
 void UndoRedoManager::beginMacro(const QString& text)
@@ -259,8 +272,7 @@ void UndoRedoManager::cancelMacro()
 {
     const UndoWriteSet writes = undoStack_.activeMacro() ? undoStack_.activeMacro()->writeSet() : UndoWriteSet{};
     if (macroDepth_ > 0) --macroDepth_;
-    undoStack_.cancelMacro();
-    applyCommandWrites(writes);
+    commit([this] { undoStack_.cancelMacro(); }, writes, true);
 }
 
 void UndoRedoManager::clear()

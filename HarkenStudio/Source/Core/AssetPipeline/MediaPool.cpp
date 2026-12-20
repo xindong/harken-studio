@@ -239,12 +239,15 @@ MediaStatus MediaPool::computeStatusInternal(uint32_t sourceID, ProjectPlatformI
 
 MediaStatus MediaPool::cachedStatus(uint32_t sourceID) const
 {
-    if (statusCacheMediaRevision_ != currentMediaRevision())
-        ensureStatusCacheValid(PlatformContextService::instance().context().primary);
     auto it = statusCache_.find(sourceID);
     if (statusCachePlatform_ == PlatformContextService::instance().context().primary
-        && it != statusCache_.end())
-        return it.value();
+        && it != statusCache_.end()) {
+        if (it.value() == MediaStatus::Missing || statusCacheMediaRevision_ == currentMediaRevision())
+            return it.value();
+        const AssetInfo* asset = AssetRegistry::instance().getAsset(sourceID);
+        return asset && !asset->isOrphaned && isReferencedByAnyObject(sourceID)
+            ? MediaStatus::Available : MediaStatus::Orphaned;
+    }
     return AssetRegistry::instance().contains(sourceID) ? MediaStatus::Available : MediaStatus::Missing;
 }
 

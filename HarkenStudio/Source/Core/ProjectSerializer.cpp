@@ -415,7 +415,9 @@ bool ProjectSerializer::prepareReferenceRead(const QString& projectFilePath)
     resetReferenceReadState();
     ingestedDocuments_.clear();
 
-    QStringList paths{QFileInfo(projectFilePath).absoluteFilePath()};
+    QStringList paths;
+    if (QFileInfo::exists(projectFilePath)) paths.append(QFileInfo(projectFilePath).absoluteFilePath());
+    const qsizetype objectStart = paths.size();
     const QDir projectDirectory(QFileInfo(projectFilePath).absolutePath());
     QDirIterator iterator(projectDirectory.absolutePath(),
                           {QStringLiteral("*.vp")}, QDir::Files,
@@ -426,7 +428,7 @@ bool ProjectSerializer::prepareReferenceRead(const QString& projectFilePath)
         if (relative.startsWith(QStringLiteral(".cache/folder-operations/"))) continue;
         paths.append(path);
     }
-    std::sort(paths.begin() + 1, paths.end(),
+    std::sort(paths.begin() + objectStart, paths.end(),
               [](const QString& left, const QString& right) {
                   return left.compare(right, Qt::CaseInsensitive) < 0;
               });

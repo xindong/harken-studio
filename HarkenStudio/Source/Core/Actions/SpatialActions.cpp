@@ -511,7 +511,7 @@ void registerSpatialActions(ActionManager& mgr,
         def.displayName = "Rename Attenuation";
         def.category = "spatial";
         def.paramSchema = commandInputSchema(def.id);
-        def.undoable = false;
+        def.undoable = true;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             auto* project = currentProjectFrom(projectManager);
             if (!project) return {false, {}, CommandError::kNoProjectOpen, "No project open"};
@@ -553,7 +553,7 @@ void registerSpatialActions(ActionManager& mgr,
         def.displayName = "Delete Attenuation";
         def.category = "spatial";
         def.paramSchema = commandInputSchema(def.id);
-        def.undoable = false;
+        def.undoable = true;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             auto* project = currentProjectFrom(projectManager);
             if (!project) return {false, {}, CommandError::kNoProjectOpen, "No project open"};
@@ -651,8 +651,6 @@ void registerSpatialActions(ActionManager& mgr,
             if (!args.value("points").isArray())
                 return {false, {}, CommandError::kInvalidArguments, "points array required"};
             auto* attenuation = selected.item->comp<VAttenuation>();
-            const bool existedBefore = attenuation != nullptr;
-            const QString name = attenuation ? attenuation->hostItem()->name() : QString();
             if (!attenuation)
                 return {false, {}, CommandError::kObjectNotFound, "Attenuation not found"};
 
@@ -668,9 +666,7 @@ void registerSpatialActions(ActionManager& mgr,
                 parseCurveHandles(args.value("handles"));
             attenuationNormalizeCurve(dimensionType, parsed, parsedHandles);
 
-            auto candidate = attenuation ? attenuation->snapshot() : AttenuationSnapshot{};
-            candidate.name = attenuation ? attenuation->hostItem()->name() : name;
-            candidate.guid = attenuation->hostItem()->guid();
+            auto candidate = attenuation->snapshot();
             auto& dimension = candidate.ensureDimension(dimensionType);
             dimension.curve = parsed;
             dimension.handles = parsedHandles;
@@ -685,31 +681,11 @@ void registerSpatialActions(ActionManager& mgr,
                 ? QStringLiteral("Set Attenuation Curve")
                 : undoText;
             const auto data = candidate.toJson();
-            if (!attenuation) {
-                VAttenuation validated;
-                if (!validated.setField("maxDistance", candidate.maxDistance)
-                    || !validated.setDimensions(data.value("dimensions").toArray()))
-                    return {false, {}, CommandError::kInvalidArguments, "Invalid Attenuation fields"};
-                attenuation = AttenuationStore::create(project, candidate, projectManager);
-                if (!attenuation)
-                    return {false, {}, CommandError::kInvalidArguments, "Invalid Attenuation definition"};
-            }
             auto* manager = projectManager ? projectManager : &ProjectManager::instance();
             ActionResult r = AttenuationStore::edit(manager, *attenuation,
                 {{"dimensions", data.value("dimensions")}, {"maxDistance", candidate.maxDistance}},
                 text, ActionManager::instance().executeOriginator());
             if (!r.success) return r;
-            if (!existedBefore) {
-                const auto created = attenuation->snapshot();
-                r.undoText = text;
-                r.undoFn = [projectManager, guid = created.guid, name = created.name] {
-                    eraseAttenuationByIdentity(currentProjectFrom(projectManager), guid, name, projectManager);
-                };
-                r.redoFn = [projectManager, created] {
-                    AttenuationStore::upsertJson(currentProjectFrom(projectManager), created.name,
-                                                created.toJson(), projectManager);
-                };
-            }
             auto resultData = r.data;
             resultData.insert("name", attenuation->hostItem()->name());
             resultData.insert("curve", QLatin1String(attenuationDimensionName(dimensionType)));

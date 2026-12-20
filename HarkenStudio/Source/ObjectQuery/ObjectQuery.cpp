@@ -212,7 +212,7 @@ bool jsonValuesEqual(const QJsonValue& a, const QJsonValue& b)
 bool evaluateWhere(const QJsonValue& lhs, const WhereClause& clause)
 {
     if (clause.op == FilterOp::Exists) {
-        const bool expected = !clause.hasValue || clause.value.toBool(true);
+        const bool expected = !clause.hasValue || clause.value.toBool();
         return (!lhs.isUndefined()) == expected;
     }
     if (lhs.isUndefined())
@@ -406,6 +406,9 @@ ObjectQueryResult queryObjects(const ProjectData& project, const QJsonObject& ar
             if (clause.op != FilterOp::Exists && !clause.hasValue)
                 return queryError(CommandError::kInvalidArguments,
                                   QStringLiteral("Operator '%1' requires a value").arg(obj.value(QStringLiteral("op")).toString()));
+            if (clause.op == FilterOp::Exists && clause.hasValue && !clause.value.isBool())
+                return queryError(CommandError::kInvalidArguments,
+                                  QStringLiteral("Operator 'exists' requires a boolean value"));
             if (clause.op == FilterOp::In && !clause.value.isArray())
                 return queryError(CommandError::kInvalidArguments,
                                   QStringLiteral("Operator 'in' requires an array value"));
@@ -485,17 +488,8 @@ ObjectQueryResult queryObjects(const ProjectData& project, const QJsonObject& ar
             }
         }
     } else {
-        const auto& allTypes = ItemTypeCatalog::allTypes();
-        size_t total = 0;
-        for (ProjectItem::Type type : allTypes)
-            total += registry.itemsOfType(type).size();
-        candidates.reserve(total);
-        for (ProjectItem::Type type : allTypes) {
-            for (const ProjectItem* item : registry.itemsOfType(type)) {
-                if (item)
-                    candidates.push_back(item->guid());
-            }
-        }
+        const QList<QUuid> all = registry.guids();
+        candidates.assign(all.cbegin(), all.cend());
     }
 
     for (const NavStep& step : navSteps) {

@@ -14,6 +14,7 @@
 #include "ItemTypeCatalog.h"
 #include "NameValidator.h"
 #include "PlayablePropertyAuthoringV1.h"
+#include "SoundSourceSemantics.h"
 #include "CommandErrors.h"
 
 #include <QDir>
@@ -2288,8 +2289,10 @@ void ObjectRegistry::refreshReferencesUnchecked(const ProjectItem* node)
 {
     if (!node || node->guid_.isNull()) return;
     std::vector<uint32_t> mediaIds;
-    for (const MediaFileRef& ref : mediaFilesForItem(*node))
-        mediaIds.push_back(ref.sourceID);
+    if (const auto* sound = node->type == ProjectItem::Type::Sound ? node->comp<VSound>() : nullptr)
+        for (const auto* set : SoundSourceSemantics::sourceSets(sound->sources))
+            for (const auto& source : set->entries)
+                mediaIds.push_back(source.sourceId);
     setMediaReferences(node->guid_, mediaIds);
 
     std::vector<ObjectReference> extracted;

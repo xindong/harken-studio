@@ -33,7 +33,7 @@ void registerContainerActions(ActionManager& mgr,
         def.displayName = "Add Child to Container";
         def.category = "container";
         def.paramSchema = commandInputSchema(def.id);
-        def.undoable = false;
+        def.undoable = true;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             if (!projectManager || !projectManager->isProjectOpen())
                 return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
@@ -80,7 +80,7 @@ void registerContainerActions(ActionManager& mgr,
         def.displayName = "Remove Child from Container";
         def.category = "container";
         def.paramSchema = commandInputSchema(def.id);
-        def.undoable = false;
+        def.undoable = true;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             if (!projectManager || !projectManager->isProjectOpen())
                 return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
@@ -145,7 +145,7 @@ void registerContainerActions(ActionManager& mgr,
         def.displayName = "Reorder Container Children";
         def.category = "container";
         def.paramSchema = commandInputSchema(def.id);
-        def.undoable = false;
+        def.undoable = true;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             if (!projectManager || !projectManager->isProjectOpen())
                 return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};

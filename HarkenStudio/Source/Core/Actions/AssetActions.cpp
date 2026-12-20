@@ -170,7 +170,7 @@ void registerAssetActions(ActionManager& mgr,
         def.displayName = "Import Audio";
         def.category = "asset";
         def.paramSchema = commandInputSchema(def.id);
-        def.undoable = false;
+        def.undoable = true;
         def.handler = [](const QJsonObject& args) -> ActionResult {
             if (!ProjectManager::instance().isProjectOpen())
                 return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
@@ -288,7 +288,7 @@ void registerAssetActions(ActionManager& mgr,
         def.displayName = "Import Audio Files";
         def.category = "asset";
         def.paramSchema = commandInputSchema(def.id);
-        def.undoable = false;
+        def.undoable = true;
         def.handler = [](const QJsonObject& args) -> ActionResult {
             QString error;
             if (!validateCommandArguments(args, commandInputSchema("import_audio_files"), &error))
