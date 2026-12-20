@@ -4,6 +4,7 @@
 #include "BucketFolderStore.h"
 #include "ItemTypeCatalog.h"
 #include "NameValidator.h"
+#include "ObjectRegistry.h"
 #include "SoundSourceSemantics.h"
 
 #include "Components/VMixNode.h"
@@ -34,6 +35,8 @@ const PhysicalFolder* findFolderChild(const PhysicalFolder* parent, const QStrin
     return nullptr;
 }
 
+}
+
 std::vector<MediaFileRef> mediaFilesForItem(const ProjectItem& item)
 {
     std::vector<MediaFileRef> result;
@@ -58,6 +61,131 @@ std::vector<MediaFileRef> mediaFilesForItem(const ProjectItem& item)
     return result;
 }
 
+ProjectData::RegistryHolder::RegistryHolder()
+    : value(std::make_unique<ObjectRegistry>())
+{
+}
+
+ProjectData::RegistryHolder::~RegistryHolder() = default;
+
+ProjectData::RegistryHolder::RegistryHolder(RegistryHolder&& other) noexcept = default;
+ProjectData::RegistryHolder& ProjectData::RegistryHolder::operator=(RegistryHolder&& other) noexcept = default;
+
+ProjectData::ProjectData()
+{
+    registry_.value->bindProject(this);
+}
+
+ProjectData::~ProjectData() = default;
+
+ProjectData::ProjectData(ProjectData&& other) noexcept
+    : projectId(std::move(other.projectId))
+    , documentHeader(std::move(other.documentHeader))
+    , name(std::move(other.name))
+    , projectPath(std::move(other.projectPath))
+    , sourceAssets(std::move(other.sourceAssets))
+    , folders(std::move(other.folders))
+    , documentBindings(std::move(other.documentBindings))
+    , projectLanguages(std::move(other.projectLanguages))
+    , defaultLanguage(std::move(other.defaultLanguage))
+    , platforms(std::move(other.platforms))
+    , sampleRate(other.sampleRate)
+    , channelConfig(other.channelConfig)
+    , defaultConversionRefs(std::move(other.defaultConversionRefs))
+    , packBuildOutputDir(std::move(other.packBuildOutputDir))
+    , buildAutoCleanRedundantExports(other.buildAutoCleanRedundantExports)
+    , buildExportProjectData(other.buildExportProjectData)
+    , buildExportPackMetadata(other.buildExportPackMetadata)
+    , buildExportWaveforms(other.buildExportWaveforms)
+    , buildWaveformOutputDir(std::move(other.buildWaveformOutputDir))
+    , audioSources(std::move(other.audioSources))
+    , actionNames(std::move(other.actionNames))
+    , audioFiles(std::move(other.audioFiles))
+    , root(std::move(other.root))
+    , layers_(std::move(other.layers_))
+    , actions_(std::move(other.actions_))
+    , attenuationItems_(std::move(other.attenuationItems_))
+    , effectItems_(std::move(other.effectItems_))
+    , conversionItems_(std::move(other.conversionItems_))
+    , busses_(std::move(other.busses_))
+    , variables_(std::move(other.variables_))
+    , fieldGroupDerivedRevision(other.fieldGroupDerivedRevision)
+    , registry_(std::move(other.registry_))
+{
+    if (!registry_.value) registry_.value = std::make_unique<ObjectRegistry>();
+    registry_.value->bindProject(this);
+}
+
+ProjectData& ProjectData::operator=(ProjectData&& other) noexcept
+{
+    if (this == &other) return *this;
+    if (registry_.value) registry_.value->clear();
+    projectId = std::move(other.projectId);
+    documentHeader = std::move(other.documentHeader);
+    name = std::move(other.name);
+    projectPath = std::move(other.projectPath);
+    sourceAssets = std::move(other.sourceAssets);
+    folders = std::move(other.folders);
+    documentBindings = std::move(other.documentBindings);
+    projectLanguages = std::move(other.projectLanguages);
+    defaultLanguage = std::move(other.defaultLanguage);
+    platforms = std::move(other.platforms);
+    sampleRate = other.sampleRate;
+    channelConfig = other.channelConfig;
+    defaultConversionRefs = std::move(other.defaultConversionRefs);
+    packBuildOutputDir = std::move(other.packBuildOutputDir);
+    buildAutoCleanRedundantExports = other.buildAutoCleanRedundantExports;
+    buildExportProjectData = other.buildExportProjectData;
+    buildExportPackMetadata = other.buildExportPackMetadata;
+    buildExportWaveforms = other.buildExportWaveforms;
+    buildWaveformOutputDir = std::move(other.buildWaveformOutputDir);
+    audioSources = std::move(other.audioSources);
+    actionNames = std::move(other.actionNames);
+    audioFiles = std::move(other.audioFiles);
+    root = std::move(other.root);
+    layers_ = std::move(other.layers_);
+    actions_ = std::move(other.actions_);
+    attenuationItems_ = std::move(other.attenuationItems_);
+    effectItems_ = std::move(other.effectItems_);
+    conversionItems_ = std::move(other.conversionItems_);
+    busses_ = std::move(other.busses_);
+    variables_ = std::move(other.variables_);
+    fieldGroupDerivedRevision = other.fieldGroupDerivedRevision;
+    registry_ = std::move(other.registry_);
+    if (!registry_.value) registry_.value = std::make_unique<ObjectRegistry>();
+    registry_.value->bindProject(this);
+    return *this;
+}
+
+ObjectRegistry& ProjectData::registry()
+{
+    return *registry_.value;
+}
+
+const ObjectRegistry& ProjectData::registry() const
+{
+    return *registry_.value;
+}
+
+const ProjectFileBinding* findFileBindingByRootGuid(ProjectData& project, const QString& guid)
+{
+    if (guid.isEmpty()) return nullptr;
+    const QUuid parsed = QUuid::fromString(guid);
+    if (parsed.isNull()) return nullptr;
+    ProjectItem* root = project.registry().item(parsed);
+    if (!root || root->parent() != nullptr) return nullptr;
+    const auto* bucket = project.getBucketForType(root->type);
+    if (!bucket) return nullptr;
+    if (const auto idx = project.registry().rootBindingIndex(parsed)) {
+        if (*idx < bucket->size() && (*bucket)[*idx].rootItem.get() == root)
+            return &(*bucket)[*idx];
+    }
+    for (size_t i = 0; i < bucket->size(); ++i) {
+        if ((*bucket)[i].rootItem.get() == root) {
+            return &(*bucket)[i];
+        }
+    }
+    return nullptr;
 }
 
 QString ProjectData::itemPath(const ProjectItem* item) const
@@ -65,73 +193,24 @@ QString ProjectData::itemPath(const ProjectItem* item) const
     if (!item) return {};
     QStringList segments;
     const ProjectItem* rootItem = item;
-    for (const ProjectItem* current = item; current; current = current->parent) {
-        segments.prepend(current->name);
+    for (const ProjectItem* current = item; current; current = current->parent()) {
+        segments.prepend(current->name());
         rootItem = current;
     }
-    for (const auto* binding : allFileBindings()) {
-        if (binding && binding->rootItem.get() == rootItem) {
-            const QString folderPath = folderRelPath(objectFolder(rootItem));
-            if (!folderPath.isEmpty()) segments.prepend(folderPath);
-            segments.prepend(binding->parentFolder);
-            break;
-        }
-    }
+    const QString prefix = rootPathPrefix(rootItem);
+    if (!prefix.isEmpty()) segments.prepend(prefix);
     return segments.join(QLatin1Char('/'));
 }
 
-std::vector<ProjectItem*> ProjectData::findItemsBySelector(
-    const QString& selector, std::optional<ProjectItem::Type> type) const
+QString ProjectData::rootPathPrefix(const ProjectItem* root) const
 {
-    std::vector<ProjectItem*> matches;
-    if (selector.isEmpty()) return matches;
-    QString key = selector.normalized(QString::NormalizationForm_C);
-    if (key.startsWith(QStringLiteral("Pack://"))) key.remove(0, 7);
-    const bool explicitGuid = key.startsWith(QStringLiteral("guid:"));
-    const QUuid guid = QUuid::fromString(explicitGuid ? key.mid(5) : key);
-    if (explicitGuid && guid.isNull()) return matches;
-    const bool isPath = key.contains(QLatin1Char('/')) || key.contains(QLatin1Char('\\'));
-    const QStringList segments = isPath
-        ? QDir::fromNativeSeparators(key).split(QLatin1Char('/'), Qt::SkipEmptyParts) : QStringList{};
-    const auto visit = [&](auto&& self, ProjectItem* item, qsizetype depth, bool parentMatches) -> void {
-        if (!item) return;
-        const auto sensitivity = (item->type == ProjectItem::Type::Attenuation
-            || item->type == ProjectItem::Type::Effect
-            || item->type == ProjectItem::Type::Conversion) ? Qt::CaseInsensitive : Qt::CaseSensitive;
-        const QString name = item->name.normalized(QString::NormalizationForm_C);
-        const bool pathMatches = parentMatches && depth < segments.size()
-            && name.compare(segments[depth], sensitivity) == 0;
-        if ((!type || item->type == *type)
-            && (!guid.isNull() ? item->guid == guid
-                : (isPath ? pathMatches && depth + 1 == segments.size()
-                          : name.compare(key, sensitivity) == 0)))
-            matches.push_back(item);
-        for (const auto& child : item->children) self(self, child.get(), depth + 1, pathMatches);
-    };
-    const auto visitRoot = [&](ProjectItem* root, const QString& parentPath) {
-        const auto folders = parentPath.normalized(QString::NormalizationForm_C)
-            .split(QLatin1Char('/'), Qt::SkipEmptyParts);
-        bool parentMatches = folders.size() < segments.size();
-        for (qsizetype i = 0; parentMatches && i < folders.size(); ++i)
-            parentMatches = folders[i].compare(segments[i], Qt::CaseInsensitive) == 0;
-        visit(visit, root, folders.size(), parentMatches);
-    };
-    for (const auto* binding : allFileBindings()) {
-        if (!binding || !binding->rootItem) continue;
-        QString parentPath = binding->parentFolder;
-        const QString folderPath = folderRelPath(objectFolder(binding->rootItem.get()));
-        if (!folderPath.isEmpty())
-            parentPath += QLatin1Char('/') + folderPath;
-        visitRoot(binding->rootItem.get(), parentPath);
-    }
-    return matches;
-}
-
-ProjectItem* ProjectData::findItemBySelector(
-    const QString& selector, std::optional<ProjectItem::Type> type) const
-{
-    const auto matches = findItemsBySelector(selector, type);
-    return matches.size() == 1 ? matches.front() : nullptr;
+    const auto* bucket = getBucketForType(root->type);
+    const auto index = registry().rootBindingIndex(root->guid());
+    if (!bucket || !index || *index >= bucket->size() || (*bucket)[*index].rootItem.get() != root)
+        return {};
+    const QString& parentFolder = (*bucket)[*index].parentFolder;
+    const QString folderPath = folderRelPath(objectFolder(root));
+    return folderPath.isEmpty() ? parentFolder : parentFolder + QLatin1Char('/') + folderPath;
 }
 
 std::vector<const PhysicalFolder*> ProjectData::folderRootsForBucket(
@@ -237,15 +316,10 @@ QString ProjectData::folderRelPath(const PhysicalFolder* folder) const
 QString ProjectData::folderBucket(const PhysicalFolder* folder) const
 {
     if (!folder) return {};
-    const auto contains = [&](auto&& self, const PhysicalFolder* current) -> bool {
-        if (!current) return false;
-        if (current == folder) return true;
-        for (const auto& child : current->children)
-            if (self(self, child.get())) return true;
-        return false;
-    };
+    const PhysicalFolder* top = folder;
+    while (top->parent) top = top->parent;
     for (const ProjectFolderBinding& binding : folders)
-        if (contains(contains, binding.rootFolder.get())) return binding.parentFolder;
+        if (binding.rootFolder.get() == top) return binding.parentFolder;
     return {};
 }
 
@@ -257,27 +331,27 @@ const PhysicalFolder* ProjectData::folderForItem(const ProjectItem* item) const
 QString ProjectData::objectFilePath(const ProjectItem* item) const
 {
     if (!item) return {};
-    const auto it = documentBindings.constFind(item->guid);
+    const auto it = documentBindings.constFind(item->guid());
     return it == documentBindings.cend() ? QString() : it->filePath;
 }
 
 PhysicalFolder* ProjectData::objectFolder(const ProjectItem* item) const
 {
     if (!item) return nullptr;
-    const auto it = documentBindings.constFind(item->guid);
+    const auto it = documentBindings.constFind(item->guid());
     return it == documentBindings.cend() ? nullptr : it->folder;
 }
 
 void ProjectData::setObjectFileLocation(const ProjectItem* item, PhysicalFolder* folder,
                                       const QString& filePath)
 {
-    if (!item || item->guid.isNull()) return;
+    if (!item || item->guid().isNull()) return;
     ProjectDocumentBinding binding;
-    binding.guid = item->guid;
+    binding.guid = item->guid();
     binding.parentFolder = ItemTypeCatalog::folderNameOf(ItemTypeCatalog::bucketOf(item->type));
     binding.folder = folder;
     binding.filePath = filePath.isEmpty() ? QString() : QDir::cleanPath(filePath);
-    documentBindings.insert(item->guid, std::move(binding));
+    documentBindings.insert(item->guid(), std::move(binding));
 }
 
 std::vector<ProjectDocumentBinding*> ProjectData::allDocumentBindings()
@@ -351,17 +425,6 @@ std::vector<const ProjectFileBinding*> ProjectData::fileBindingsUnderFolder(
     return result;
 }
 
-std::vector<ProjectFileBinding*> ProjectData::fileBindingsUnderFolder(
-    const PhysicalFolder* folder)
-{
-    std::vector<ProjectFileBinding*> result;
-    for (const ProjectFileBinding* binding :
-         static_cast<const ProjectData&>(*this).fileBindingsUnderFolder(folder)) {
-        result.push_back(const_cast<ProjectFileBinding*>(binding));
-    }
-    return result;
-}
-
 std::vector<MediaFileRef> collectMediaFiles(const ProjectItem* root)
 {
     std::vector<MediaFileRef> result;
@@ -371,7 +434,7 @@ std::vector<MediaFileRef> collectMediaFiles(const ProjectItem* root)
             auto refs = mediaFilesForItem(*item);
             result.insert(result.end(), refs.begin(), refs.end());
         }
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             collect(child.get());
     };
     collect(root);
@@ -402,117 +465,5 @@ const MediaFileRef* getMediaRef(const ProjectItem* root, uint32_t sourceID)
         if (ref.sourceID == sourceID) return &ref;
     return nullptr;
 }
-
-QString ProjectItem::objectPath() const
-{
-    QStringList names;
-    for (const auto* item = this; item; item = item->parent)
-        names.prepend(item->name);
-    return QLatin1Char('\\') + names.join(QLatin1Char('\\'));
-}
-
-bool validateProjectObjectIdentities(const ProjectData& project, QString* error)
-{
-    QSet<QUuid> identities;
-    QSet<const ProjectItem*> visited;
-    auto claim = [&](const QUuid& guid) {
-        if (runtimeObjectId(guid) == harken::studio::types::kMasterBusObjectId) {
-            if (error) *error = QStringLiteral("The Runtime output root UUID is reserved");
-            return false;
-        }
-        if (guid.isNull() || identities.contains(guid)) {
-            if (error) *error = QStringLiteral("Project contains a missing or duplicate object UUID: %1")
-                                    .arg(guid.toString(QUuid::WithoutBraces));
-            return false;
-        }
-        identities.insert(guid);
-        return true;
-    };
-    std::function<bool(const ProjectItem*)> visit = [&](const ProjectItem* item) {
-        if (!item || visited.contains(item)) return true;
-        visited.insert(item);
-        if (!claim(item->guid)) return false;
-        if (const auto* mix = item->comp<VMixNode>()) {
-            for (const auto& binding : mix->bindings.entries()) {
-                if (!binding.typed) {
-                    if (error) *error = QStringLiteral("Project contains an invalid binding in %1").arg(item->name);
-                    return false;
-                }
-                if (!claim(binding.guid)) return false;
-            }
-            QSet<QUuid> effectGuids;
-            bool validEffects = true;
-            const auto claimEffects = [&](const EffectChainLedger& effects, FieldGroupScope) {
-                QSet<QUuid> chainGuids;
-                for (const auto& effect : effects.entries()) {
-                    if (!validEffects) return;
-                    if (!effect.typed || chainGuids.contains(effect.guid)) {
-                        if (error) *error = QStringLiteral("Project contains an invalid effect in %1").arg(item->name);
-                        validEffects = false;
-                        return;
-                    }
-                    chainGuids.insert(effect.guid);
-                    if (effectGuids.contains(effect.guid)) continue;
-                    validEffects = claim(effect.guid);
-                    effectGuids.insert(effect.guid);
-                }
-            };
-            claimEffects(mix->effects, {});
-            for (const auto& [platform, effects] : mix->effectPlatforms)
-                claimEffects(effects, {});
-            VisitAuthoredEffectChains(item->fieldGroups, claimEffects);
-            if (!validEffects) return false;
-        }
-        if (const auto* timeline = item->comp<VTrack>())
-            for (const auto& clip : timeline->clips.items)
-                if (!claim(clip.clipGuid)) return false;
-        if (const auto* timeline = item->comp<VSegment>())
-            for (const auto& marker : timeline->markers.items)
-                if (!claim(marker.markerGuid)) return false;
-        for (const auto& child : item->children)
-            if (!visit(child.get())) return false;
-        return true;
-    };
-    if (!visit(project.root.get())) return false;
-    for (const auto* binding : project.allFileBindings())
-        if (binding && !visit(binding->rootItem.get())) return false;
-    return true;
-}
-
-ProjectItem* findItemByObjectID(ProjectItem* root, uint32_t objectID)
-{
-    if (!root) return nullptr;
-    if (root->objectID == objectID) return root;
-
-    for (const auto& child : root->children)
-    {
-        if (ProjectItem* found = findItemByObjectID(child.get(), objectID))
-        {
-            return found;
-        }
-    }
-    return nullptr;
-}
-
-ProjectItem* findItemByAuthoringHandle(ProjectItem* root, uint32_t authoringHandle)
-{
-    return findItemByObjectID(root, authoringHandle);
-}
-
-ProjectItem* findItemByAuthoringHandleInProject(ProjectData* project, uint32_t authoringHandle)
-{
-    if (!project || authoringHandle == 0) return nullptr;
-
-    for (const auto* binding : project->allFileBindings())
-    {
-        if (!binding || !binding->rootItem) continue;
-        if (ProjectItem* found = findItemByAuthoringHandle(binding->rootItem.get(), authoringHandle))
-        {
-            return found;
-        }
-    }
-    return nullptr;
-}
-
 
 }

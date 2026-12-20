@@ -1,6 +1,5 @@
 
 #include "PropertyEditorEngine.h"
-#include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapterPrivate.h"
 #include "WidgetFactory.h"
 #include "Widgets/Common/InspectorTabContainer.h"
 #include "InspectorLayout.h"
@@ -150,13 +149,19 @@ std::optional<QJsonValue> editorWireValue(
 {
     if (!objectReferenceRole(field.referenceRole))
         return PlayablePropertyAuthoringV1::wireValueFromVariant(field.id, value);
-    bool ok = false;
-    const qulonglong authoredId = value.toULongLong(&ok);
-    if (!ok || authoredId > std::numeric_limits<uint32_t>::max())
+    QUuid guid;
+    if (value.metaType().id() == QMetaType::QUuid) {
+        guid = value.toUuid();
+    } else if (value.metaType().id() == QMetaType::QString) {
+        const QString text = value.toString();
+        if (text.isEmpty()) return QJsonValue(objectIdString({}));
+        guid = QUuid::fromString(text);
+        if (guid.isNull()) return std::nullopt;
+    } else {
         return std::nullopt;
-    if (authoredId == 0) return QJsonValue(objectIdString({}));
-    ProjectItem* item = ProjectManager::instance().findItemByObjectID(
-        static_cast<uint32_t>(authoredId));
+    }
+    if (guid.isNull()) return QJsonValue(objectIdString({}));
+    ProjectItem* item = ProjectManager::instance().findItemByGuid(guid);
     if (!item || harken::studio::types::IsNull(item->runtimeId())
         || !itemMatchesReferenceRole(*item, field.referenceRole)
         || ProjectManager::instance().findItemByRuntimeStableId(
@@ -172,11 +177,11 @@ std::optional<QVariant> editorValue(
     if (!value.isString()) return std::nullopt;
     harken::studio::types::ObjectId stableId{};
     if (!parseObjectIdJson(value, &stableId)) return std::nullopt;
-    if (harken::studio::types::IsNull(stableId)) return QVariant::fromValue(static_cast<uint32_t>(0));
+    if (harken::studio::types::IsNull(stableId)) return QVariant(QString());
     ProjectItem* item = ProjectManager::instance().findItemByRuntimeStableId(stableId);
     if (!item || !itemMatchesReferenceRole(*item, field.referenceRole))
         return QVariant(value.toString());
-    return QVariant::fromValue(item->objectID);
+    return QVariant(item->guid().toString(QUuid::WithoutBraces));
 }
 
 QVariant playableBaseEditorValue(ProjectItem& owner,
@@ -184,11 +189,6 @@ QVariant playableBaseEditorValue(ProjectItem& owner,
                                  const PlayablePropertyAuthoringV1::Field& property)
 {
     if (PlayablePropertyAuthoringV1::isComponentStored(property.id)) {
-        if (const auto* project = ProjectManager::instance().currentProject()) {
-            const auto index = harken::studio::bridge::canonicalRuntimeProjectSourceIndex(*project);
-            if (index && index->valid)
-                return harken::studio::bridge::resolvedStudioSpatializationMix(owner, *index);
-        }
         const auto source = PlayablePropertyAuthoringV1::resolveSpatializationMix(owner);
         return source ? source->state.value.toVariant() : QVariant(1.0f);
     }
@@ -295,8 +295,7 @@ QJsonObject PropertyEditorEngine::buildSetItemPropertyArgs(const QString& field,
         ? editablePlayableLocator(field, &owner)
         : std::nullopt;
     QJsonObject args{
-        {QStringLiteral("authoring_handle"),
-         owner ? static_cast<qint64>(owner->objectID) : 0},
+        {QStringLiteral("id"), owner ? owner->guid().toString(QUuid::WithoutBraces) : QString()},
         {QStringLiteral("property"), field},
         {QStringLiteral("value"), QJsonValue::fromVariant(value)}};
     if (const auto platform = fieldEditScope(field))
@@ -405,14 +404,14 @@ QWidget* PropertyEditorEngine::buildField(const PropertyDescriptor& d, QWidget* 
         drawer = nullptr;
         connect(preview, &PreviewField::clicked, this, [this] {
             if (currentItem_)
-                emit externalEditorRequested(ExternalEditorSelection::filter(currentItem_->guid));
+                emit externalEditorRequested(ExternalEditorSelection::filter(currentItem_->guid()));
         });
     }
     else if (drawer)
     {
         auto descriptor = d;
         if (fieldGroup(field)) {
-            const auto selectable = [self = QPointer<PropertyEditorEngine>(this), field](uint32_t, uint32_t candidate) {
+            const auto selectable = [self = QPointer<PropertyEditorEngine>(this), field](const QUuid&, const QUuid& candidate) {
                 return self && self->groupReferenceSelectable(field, candidate);
             };
             if (d.type == PropType::ObjectRef) descriptor.refSelectable = selectable;
@@ -423,7 +422,7 @@ QWidget* PropertyEditorEngine::buildField(const PropertyDescriptor& d, QWidget* 
                     element.refSelectable = {};
                     element.refSelectableForElement =
                         [self = QPointer<PropertyEditorEngine>(this), field, type]
-                        (uint32_t, const QVariantMap& row, uint32_t candidate) {
+                        (const QUuid&, const QVariantMap& row, const QUuid& candidate) {
                             return self && self->groupReferenceSelectable(
                                 field, candidate, type, row.value(QStringLiteral("duckTarget")).toBool());
                         };
@@ -711,9 +710,9 @@ void PropertyEditorEngine::tagFieldTopic(const FieldBinding& binding, ProjectIte
 
     ContextInfo::tag(binding.topicHost,
                      ContextTopic::forField(binding.ownerComponent, binding.widget->property("inspectorField").toString(), binding.fieldLabel,
-                                            owner ? owner->guid : QUuid(),
+                                            owner ? owner->guid() : QUuid(),
                                             owner ? owner->type : itemType_,
-                                            owner ? owner->name : QString()));
+                                            owner ? owner->name() : QString()));
 }
 
 void PropertyEditorEngine::tagCustomFields(ProjectItem* owner)
@@ -735,8 +734,8 @@ void PropertyEditorEngine::tagCustomFields(ProjectItem* owner)
                 throw std::invalid_argument("Custom Inspector field has no editor");
             ContextInfo::tag(*found, ContextTopic::forField(
                 field.ownerComponent, field.field, field.label,
-                owner ? owner->guid : QUuid(), owner ? owner->type : itemType_,
-                owner ? owner->name : QString()));
+                owner ? owner->guid() : QUuid(), owner ? owner->type : itemType_,
+                owner ? owner->name() : QString()));
         }
     }
 }
@@ -1362,7 +1361,7 @@ void PropertyEditorEngine::bindItem(ProjectItem* item)
             // bound object, so the context lands before the value does.
             if (auto* seg = qobject_cast<ValueSegmentedControl*>(b.widget.data()))
                 seg->setContext(item
-                    ? item->guid.toString(QUuid::WithoutBraces) + QLatin1Char('/') + b.field
+                    ? item->guid().toString(QUuid::WithoutBraces) + QLatin1Char('/') + b.field
                     : QString());
             const bool handled = (PlayablePropertyAuthoringV1::fieldByName(b.field) || FilterAuthoring::isField(b.field))
                 && !preserveActiveEdit
@@ -1490,9 +1489,9 @@ bool PropertyEditorEngine::playablePropertyEventRelated(
         && (field == QLatin1String("fieldGroups") || field == QLatin1String("mediaLoading") || fieldGroup(field))) {
         for (const auto& guid : fieldGroupSelection_)
             for (auto* ancestor = ProjectManager::instance().findItemByGuid(guid);
-                 ancestor; ancestor = ancestor->parent)
+                 ancestor; ancestor = ancestor->parent())
                 if (ancestor == owner) return true;
-        for (auto* ancestor = currentItem_; ancestor; ancestor = ancestor->parent)
+        for (auto* ancestor = currentItem_; ancestor; ancestor = ancestor->parent())
             if (ancestor == owner) return true;
         return false;
     }
@@ -1500,14 +1499,8 @@ bool PropertyEditorEngine::playablePropertyEventRelated(
     if (!owner || !currentItem_ || !property)
         return false;
     if (PlayablePropertyAuthoringV1::isComponentStored(property->id)) {
-        const auto* project = ProjectManager::instance().currentProject();
-        if (!project) return owner == currentItem_;
-        const auto index = harken::studio::bridge::canonicalRuntimeProjectSourceIndex(*project);
-        if (!index || !index->valid) return false;
-        for (auto* ancestor = currentItem_; ancestor;) {
+        for (auto* ancestor = currentItem_; ancestor; ancestor = ancestor->parent()) {
             if (ancestor == owner) return true;
-            const auto parent = index->parentDefinition.find(ancestor);
-            ancestor = parent == index->parentDefinition.end() ? nullptr : parent->second;
         }
         return false;
     }

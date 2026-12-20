@@ -22,7 +22,7 @@ AudioImportTarget resolveAudioImportTarget(ProjectItem* target)
         return reject(QObject::tr("No project is currently open"));
     if (!target)
         return {AudioImportKind::Root, nullptr, {}, {}};
-    if (manager.findItemByObjectID(target->objectID) != target)
+    if (manager.findItemByGuid(target->guid()) != target)
         return reject(QObject::tr("The drop target no longer exists"));
     if (target->type == ProjectItem::Type::Bus)
         return {AudioImportKind::RootOutput, target, {}, {}};
@@ -48,8 +48,7 @@ AudioImportTarget resolveAudioImportTarget(ProjectItem* target)
     ProjectItem candidate(QStringLiteral("Imported Sound"), ProjectItem::Type::Sound);
     candidate.attachDefaultComponents();
     const auto authoring = AuthoringPolicy::validateNewSubtree(candidate, target,
-        [&manager](const QUuid& guid) { return manager.findItemByGuid(guid); },
-        [&manager](uint32_t id) { return manager.findItemByObjectID(id); });
+        [&manager](const QUuid& guid) { return manager.findItemByGuid(guid); });
     if (!authoring)
         return reject(authoring.message);
     return {AudioImportKind::Parent, target, {}, {}};

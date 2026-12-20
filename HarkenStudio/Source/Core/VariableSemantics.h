@@ -1,6 +1,7 @@
 
 #pragma once
 
+#include <QHash>
 #include <QString>
 #include <QStringList>
 #include <QSet>
@@ -89,8 +90,9 @@ NormalizedDeclaration normalizeDeclarationForKind(VariableKind kind,
                                                   float rangeMax,
                                                   float defaultValue);
 
-std::vector<ProjectItem*> fileBoundVariables(ProjectData* project);
-QStringList restoreLoadedLabelReferences(ProjectData& project);
+void restoreItemLabelReferences(ProjectItem& item, const QHash<QUuid, VVariable*>& variables,
+                                QStringList& diagnostics);
+void appendVariableLabelDiagnostics(const std::vector<ProjectItem*>& variables, QStringList& diagnostics);
 
 }
 }

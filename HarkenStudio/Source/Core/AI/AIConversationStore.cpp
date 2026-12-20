@@ -1,4 +1,5 @@
 #include "AIConversationStore.h"
+#include "../CommandErrors.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -12,8 +13,8 @@
 namespace harken::studio {
 namespace {
 
-constexpr auto kInvalidCode = "AI_MEMORY_INVALID";
-constexpr auto kIoCode = "AI_MEMORY_IO_ERROR";
+constexpr auto kInvalidCode = CommandError::kAiMemoryInvalid;
+constexpr auto kIoCode = CommandError::kAiMemoryIoError;
 
 IAIConversationStore::LoadResult invalidLoad(const QString& message)
 {

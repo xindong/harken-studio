@@ -2,6 +2,7 @@
 
 #include "FieldGroupEditing.h"
 #include "FieldGroupProjectAdapter.h"
+#include "ObjectRegistry.h"
 #include "ProjectManager.h"
 #include "PropertyEditSession.h"
 #include "UndoCommands.h"
@@ -39,8 +40,7 @@ private:
         if (!conversion || conversion->config != expected || !validateConversionConfig(replacement))
             return false;
         conversion->config = replacement;
-        item->markDirty();
-        emit manager_.itemPropertyChanged(item, QStringLiteral("conversion"), originator_);
+        manager_.notifyItemPropertyChanged(item, QStringLiteral("conversion"), originator_);
         originator_ = nullptr;
         return true;
     }
@@ -118,7 +118,7 @@ bool setObjects(ProjectManager& manager, const QVector<QUuid>& objects,
                 return fail(error, QStringLiteral("Expected Conversion state does not include every object"));
             request.expectedBefore = expected->groups;
         }
-        const bool root = !item->parent;
+        const bool root = !item->parent();
         const auto prepared = item->fieldGroups.conversion.shared.mode == mode
             || (root && mode == FieldGroupMode::Local)
             ? prepareFieldGroupRestore(*project, object, item->fieldGroups, request.expectedBefore)

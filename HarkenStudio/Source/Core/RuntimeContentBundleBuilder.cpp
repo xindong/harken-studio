@@ -79,9 +79,9 @@ std::vector<RuntimeContentAction> actions(const ProjectData& project,
         if (item->type == ProjectItem::Type::Action
             && !harken::studio::types::IsNull(item->runtimeId()) && included.count(item->runtimeId()) != 0
             && item->comp<VAction>() != nullptr) {
-            result.push_back({item->name, item->runtimeId()});
+            result.push_back({item->name(), item->runtimeId()});
         }
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             visit(child.get());
     };
     if (project.root)

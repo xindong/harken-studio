@@ -213,7 +213,7 @@ protected:
     harken::studio::ActionResult setField(const QString& field, double value,
                               harken::studio::PlatformScope platform = std::nullopt)
     {
-        QJsonObject args{{QStringLiteral("authoring_handle"), static_cast<qint64>(item_->objectID)},
+        QJsonObject args{{QStringLiteral("id"), item_->guid().toString(QUuid::WithoutBraces)},
             {QStringLiteral("property"), field}, {QStringLiteral("value"), value}};
         if (platform)
             args.insert(QStringLiteral("platform_ids"), QJsonArray{harken::studio::ProjectPlatformSemantics::idString(*platform)});

@@ -29,24 +29,27 @@ namespace {
 class ProjectObjectAdapter final : public IRefDomainAdapter
 {
 public:
-    bool exists(uint32_t id) const override
+    bool exists(const RefId& id) const override
     {
-        return ProjectManager::instance().findItemByObjectID(id) != nullptr;
+        return id.domain == RefDomain::ProjectObject
+            && ProjectManager::instance().findItemByGuid(id.guid) != nullptr;
     }
 
-    QString displayName(uint32_t id) const override
+    QString displayName(const RefId& id) const override
     {
-        ProjectItem* item = ProjectManager::instance().findItemByObjectID(id);
-        return item ? item->name : QString();
+        ProjectItem* item = id.domain == RefDomain::ProjectObject
+            ? ProjectManager::instance().findItemByGuid(id.guid) : nullptr;
+        return item ? item->name() : QString();
     }
 
-    QString tooltip(uint32_t id) const override
+    QString tooltip(const RefId& id) const override
     {
-        ProjectItem* item = ProjectManager::instance().findItemByObjectID(id);
+        ProjectItem* item = id.domain == RefDomain::ProjectObject
+            ? ProjectManager::instance().findItemByGuid(id.guid) : nullptr;
         if (!item)
             return {};
         const auto* project = ProjectManager::instance().currentProject();
-        QString tip = project ? project->itemPath(item) : item->name;
+        QString tip = project ? project->itemPath(item) : item->name();
         if (const auto* sound = item->comp<VSound>()) {
             const auto appendSources = [&](const SoundSourceSet& sources, const QString& language) {
                 for (const auto& source : sources.entries) {
@@ -69,40 +72,42 @@ public:
         return tip;
     }
 
-    QIcon icon(uint32_t id, const QColor& tint) const override
+    QIcon icon(const RefId& id, const QColor& tint) const override
     {
-        ProjectItem* item = ProjectManager::instance().findItemByObjectID(id);
+        ProjectItem* item = id.domain == RefDomain::ProjectObject
+            ? ProjectManager::instance().findItemByGuid(id.guid) : nullptr;
         if (!item)
             return {};
         return tint.isValid() ? iconForItem(*item, tint) : iconForItem(*item);
     }
 
-    bool matchesFilter(uint32_t id, const RefFilter& filter) const override
+    bool matchesFilter(const RefId& id, const RefFilter& filter) const override
     {
-        ProjectItem* item = ProjectManager::instance().findItemByObjectID(id);
+        ProjectItem* item = id.domain == RefDomain::ProjectObject
+            ? ProjectManager::instance().findItemByGuid(id.guid) : nullptr;
         if (!item)
             return false;
         return TypeFilter::matches(item->type, filter.single, filter.multi)
             && (filter.directChildParentGuid.isNull()
-                || (item->parent && item->parent->guid == filter.directChildParentGuid))
+                || (item->parent() && item->parent()->guid() == filter.directChildParentGuid))
             && AuthoringPolicy::validateNewSubtree(*item, nullptr, [](const QUuid& guid) {
                 return ProjectManager::instance().findItemByGuid(guid);
-            }, [](uint32_t objectID) {
-                return ProjectManager::instance().findItemByObjectID(objectID);
             });
     }
 
     std::unique_ptr<QObject> connectChanged(
         QObject* ctx, std::function<void()> onChanged,
-        std::optional<uint32_t> objectID) const override
+        std::optional<RefId> target) const override
     {
+        const std::optional<QUuid> targetGuid = target && target->domain == RefDomain::ProjectObject
+            ? std::optional<QUuid>(target->guid) : std::nullopt;
         auto subscription = std::make_unique<QObject>(ctx);
         auto* receiver = subscription.get();
         auto* pm = &ProjectManager::instance();
         auto* registry = &AssetRegistry::instance();
-        const auto refreshSources = [objectID, cb = onChanged](uint32_t sourceID) {
-            if (objectID) {
-                const auto* item = ProjectManager::instance().findItemByObjectID(*objectID);
+        const auto refreshSources = [targetGuid, cb = onChanged](uint32_t sourceID) {
+            if (targetGuid) {
+                const auto* item = ProjectManager::instance().findItemByGuid(*targetGuid);
                 const auto* sound = item ? item->comp<VSound>() : nullptr;
                 if (!sound)
                     return;
@@ -123,8 +128,8 @@ public:
         QObject::connect(registry, &AssetRegistry::assetModified, receiver, refreshSources);
         QObject::connect(registry, &AssetRegistry::assetUnregistered, receiver, refreshSources);
         QObject::connect(pm, &ProjectManager::itemPropertyChanged, receiver,
-            [objectID, cb = onChanged](ProjectItem* item, const QString& property, const QObject*) {
-                if (item && (!objectID || item->objectID == *objectID)
+            [targetGuid, cb = onChanged](ProjectItem* item, const QString& property, const QObject*) {
+                if (item && (!targetGuid || item->guid() == *targetGuid)
                     && (property == QStringLiteral("mode")
                         || property == QStringLiteral("playType")
                         || property == QStringLiteral("kind")
@@ -153,8 +158,8 @@ public:
         std::function<QTreeWidgetItem*(ProjectItem*)> build =
             [&](ProjectItem* item) -> QTreeWidgetItem* {
             std::vector<QTreeWidgetItem*> childRows;
-            if (request.directChildParentGuid.isNull() || item->guid == request.directChildParentGuid) {
-                for (const auto& child : item->children)
+            if (request.directChildParentGuid.isNull() || item->guid() == request.directChildParentGuid) {
+                for (const auto& child : item->children())
                     if (auto* row = build(child.get()))
                         childRows.push_back(row);
             }
@@ -162,7 +167,7 @@ public:
             const bool matchesFilter =
                 TypeFilter::matches(item->type, request.filterType, request.filterTypes)
                 && (request.directChildParentGuid.isNull()
-                    || (item->parent && item->parent->guid == request.directChildParentGuid));
+                    || (item->parent() && item->parent()->guid() == request.directChildParentGuid));
             if (!matchesFilter && childRows.empty())
                 return nullptr;
 
@@ -170,23 +175,22 @@ public:
                 ? TimelineValidation::success()
                 : AuthoringPolicy::validateNewSubtree(*item, nullptr, [](const QUuid& guid) {
                     return ProjectManager::instance().findItemByGuid(guid);
-                }, [](uint32_t objectID) {
-                    return ProjectManager::instance().findItemByObjectID(objectID);
                 });
+            const RefId ref = RefId::projectObject(item->guid());
             const QString selectionError = matchesFilter && authoring && request.selectionError
-                ? request.selectionError(item->objectID) : QString();
+                ? request.selectionError(ref) : QString();
             const bool selectable = matchesFilter && authoring && selectionError.isEmpty()
-                && (!request.isSelectable || request.isSelectable(item->objectID));
+                && (!request.isSelectable || request.isSelectable(ref));
 
             auto* row = new QTreeWidgetItem;
-            row->setText(0, item->name);
-            row->setToolTip(0, tooltip(item->objectID));
+            row->setText(0, item->name());
+            row->setToolTip(0, tooltip(ref));
             if (!authoring)
                 row->setToolTip(0, row->toolTip(0) + QLatin1Char('\n') + authoring.message);
             if (!selectionError.isEmpty())
                 row->setToolTip(0, row->toolTip(0) + QLatin1Char('\n') + selectionError);
             row->setIcon(0, iconForItem(*item));
-            row->setData(0, kRoleObjectID, item->objectID);
+            row->setData(0, kRoleRefId, QVariant::fromValue(ref));
             row->setData(0, kRoleSelectable, selectable);
             row->setData(0, kRoleSearchPath, project->itemPath(item));
             if (!selectable) {
@@ -276,45 +280,49 @@ public:
 class AudioAssetAdapter final : public IRefDomainAdapter
 {
 public:
-    bool exists(uint32_t id) const override
+    bool exists(const RefId& id) const override
     {
-        return AssetRegistry::instance().contains(id);
+        return id.domain == RefDomain::AudioAsset && AssetRegistry::instance().contains(id.sourceId);
     }
 
-    bool isAvailable(uint32_t id) const override
+    bool isAvailable(const RefId& id) const override
     {
-        return AssetRegistry::instance().sourceFileExists(id);
+        return id.domain == RefDomain::AudioAsset && AssetRegistry::instance().sourceFileExists(id.sourceId);
     }
 
-    QString displayName(uint32_t id) const override
+    QString displayName(const RefId& id) const override
     {
-        const AssetInfo* asset = AssetRegistry::instance().getAsset(id);
+        const AssetInfo* asset = id.domain == RefDomain::AudioAsset
+            ? AssetRegistry::instance().getAsset(id.sourceId) : nullptr;
         return asset ? assetDisplayName(*asset) : QString();
     }
 
-    QString tooltip(uint32_t id) const override
+    QString tooltip(const RefId& id) const override
     {
-        const AssetInfo* asset = AssetRegistry::instance().getAsset(id);
+        const AssetInfo* asset = id.domain == RefDomain::AudioAsset
+            ? AssetRegistry::instance().getAsset(id.sourceId) : nullptr;
         return asset ? assetTooltip(*asset) : QString();
     }
 
-    QIcon icon(uint32_t, const QColor& tint) const override
+    QIcon icon(const RefId&, const QColor& tint) const override
     {
         return ThemeManager::instance().resolveIcon(
             QString::fromLatin1(ThemeAssetIds::AudioSource),
             ThemeAssetVariant{QSize(), 1.0, 0, tint}).icon;
     }
 
-    bool matchesFilter(uint32_t id, const RefFilter&) const override { return isAvailable(id); }
+    bool matchesFilter(const RefId& id, const RefFilter&) const override { return isAvailable(id); }
 
     std::unique_ptr<QObject> connectChanged(
         QObject* ctx, std::function<void()> onChanged,
-        std::optional<uint32_t> objectID) const override
+        std::optional<RefId> target) const override
     {
+        const std::optional<uint32_t> targetSourceId = target && target->domain == RefDomain::AudioAsset
+            ? std::optional<uint32_t>(target->sourceId) : std::nullopt;
         auto subscription = std::make_unique<QObject>(ctx);
         auto* registry = &AssetRegistry::instance();
-        auto invoke = [objectID, cb = std::move(onChanged)](uint32_t id) {
-            if (!objectID || id == *objectID)
+        auto invoke = [targetSourceId, cb = std::move(onChanged)](uint32_t id) {
+            if (!targetSourceId || id == *targetSourceId)
                 cb();
         };
         QObject::connect(registry, &AssetRegistry::assetRegistered, subscription.get(), invoke);
@@ -358,20 +366,22 @@ public:
         };
 
         for (const AssetInfo* asset : assets) {
-            if (!asset || !isAvailable(asset->sourceID))
+            if (!asset)
                 continue;
-            const uint32_t id = asset->sourceID;
+            const RefId ref = RefId::audioAsset(asset->sourceID);
+            if (!isAvailable(ref))
+                continue;
             const QString selectionError = request.selectionError
-                ? request.selectionError(id) : QString();
+                ? request.selectionError(ref) : QString();
             const bool selectable = selectionError.isEmpty()
-                && (!request.isSelectable || request.isSelectable(id));
+                && (!request.isSelectable || request.isSelectable(ref));
             auto* row = new QTreeWidgetItem;
             row->setText(0, assetDisplayName(*asset));
-            row->setToolTip(0, tooltip(id));
+            row->setToolTip(0, tooltip(ref));
             if (!selectionError.isEmpty())
                 row->setToolTip(0, row->toolTip(0) + QLatin1Char('\n') + selectionError);
-            row->setIcon(0, icon(id, QColor()));
-            row->setData(0, kRoleObjectID, id);
+            row->setIcon(0, icon(ref, QColor()));
+            row->setData(0, kRoleRefId, QVariant::fromValue(ref));
             row->setData(0, kRoleSelectable, selectable);
             row->setData(0, kRoleSearchPath, assetDisplayPath(*asset));
             if (!selectable)

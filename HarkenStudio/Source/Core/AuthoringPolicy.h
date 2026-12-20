@@ -6,8 +6,6 @@
 
 namespace harken::studio::AuthoringPolicy {
 
-using ObjectResolver = std::function<const ProjectItem*(uint32_t)>;
-
 bool supportsObjectColorEditing();
 bool supportsMusicalTime();
 const std::vector<TransitionExitTiming>& allowedTransitionExitTimings();
@@ -18,12 +16,10 @@ TimelineValidation validateSegmentTime(const SegmentTimeSpec& time);
 TimelineValidation validateSegmentTime(const QJsonObject& time);
 TimelineValidation validateTemplate(const QJsonObject& templateData);
 TimelineValidation validateTimeline(const ProjectItem& item,
-                                    const TimelineItemResolver& resolve,
-                                    const ObjectResolver& resolveObject = {});
+                                    const TimelineItemResolver& resolve);
 TimelineValidation validateNewSubtree(const ProjectItem& item,
                                       const ProjectItem* destinationParent,
-                                      const TimelineItemResolver& resolve,
-                                      const ObjectResolver& resolveObject = {});
+                                      const TimelineItemResolver& resolve);
 TimelineValidation validateTransitions(const TransitionTableDef& replacement,
                                        const TransitionTableDef* previous = nullptr);
 TimelineValidation validateTransitionActivation(const ProjectItem& container,

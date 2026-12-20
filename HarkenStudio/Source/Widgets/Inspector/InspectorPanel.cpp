@@ -43,24 +43,11 @@
 
 #include "Core/Components/VAudio.h"
 #include "Core/Components/VBus.h"
+#include "Core/CommandErrors.h"
 
 namespace harken::studio {
 
 namespace {
-
-inline ProjectItem* findItemByObjectId(ProjectData* project, uint32_t objectId)
-{
-    if (!project || objectId == 0) return nullptr;
-    ProjectItem* hit = nullptr;
-    std::function<void(ProjectItem*)> walk = [&](ProjectItem* pi) {
-        if (!pi || hit) return;
-        if (pi->objectID == objectId) { hit = pi; return; }
-        for (auto& c : pi->children) walk(c.get());
-    };
-    for (auto* wu : project->allFileBindings())
-        if (wu && wu->rootItem && !hit) walk(wu->rootItem.get());
-    return hit;
-}
 
 QString variableRangeConflictDetails(const QJsonArray& references)
 {
@@ -122,11 +109,11 @@ InspectorPanel::InspectorPanel(QWidget* parent)
         d->refreshBoundPages(item, prop);
     });
     connect(&ProjectManager::instance(), &ProjectManager::busChanged,
-            this, [this](uint32_t busID, const QString& prop, const QObject* origin) {
+            this, [this](const QUuid& busGuid, const QString& prop, const QObject* origin) {
         if ((prop != QLatin1String("sends") && prop != QLatin1String("sidechains")
              && prop != QLatin1String("send") && prop != QLatin1String("outputBusVolume"))
             || (origin && ownsEditorOrigin(origin))) return;
-        auto* item = ProjectManager::instance().findBusItem(busID);
+        auto* item = ProjectManager::instance().findBusItem(busGuid);
         if (!item) return;
         if (prop != QLatin1String("send")) {
             d->refreshBoundPages(item, prop);
@@ -212,7 +199,7 @@ void InspectorPanelPrivate::refreshBoundPages(ProjectItem* item, const QString& 
             related = engine->playablePropertyEventRelated(item, prop);
         if (!related && (prop == QLatin1String("bindings")
                          || prop.startsWith(QLatin1String("bindings.")))) {
-            for (ProjectItem* ancestor = current->parent; ancestor; ancestor = ancestor->parent)
+            for (ProjectItem* ancestor = current->parent(); ancestor; ancestor = ancestor->parent())
                 if (ancestor == item) {
                     related = true;
                     break;
@@ -252,7 +239,7 @@ void InspectorPanelPrivate::rebindHierarchyPages(ProjectItem* createdChild)
 {
     const auto rebind = [&](PropertyEditorEngine* engine, ProjectItem* current) {
         if (!engine || !current) return;
-        if (createdChild && createdChild->parent != current
+        if (createdChild && createdChild->parent() != current
             && current->type != ProjectItem::Type::Bus) return;
         engine->bindItem(current);
     };
@@ -294,7 +281,7 @@ bool InspectorPanelPrivate::currentContextContains(ProjectItem* item) const
     if (!item) return false;
     ProjectItem* current = q_ptr->currentContextItem();
     if (!current) return false;
-    for (ProjectItem* ancestor = current; ancestor; ancestor = ancestor->parent)
+    for (ProjectItem* ancestor = current; ancestor; ancestor = ancestor->parent())
         if (ancestor == item) return true;
     return false;
 }
@@ -313,7 +300,7 @@ void InspectorPanelPrivate::wireAuthoringCommit(PropertyEditorEngine* engine)
             ActionResult result = ActionManager::instance().execute(
                 "set_item_property", actionArgs, ActionSource::Internal, engine);
             if (!result.success
-                && result.errorCode == QLatin1String("VARIABLE_RANGE_POLICY_REQUIRED")) {
+                && result.errorCode == CommandError::kVariableRangePolicyRequired) {
                 if (const auto choice = chooseVariableRangePolicy(q_ptr, result.data)) {
                     actionArgs[QStringLiteral("range_policy")] = *choice;
                     result = ActionManager::instance().execute(
@@ -321,7 +308,7 @@ void InspectorPanelPrivate::wireAuthoringCommit(PropertyEditorEngine* engine)
                 }
             }
             if (!result.success
-                && result.errorCode == QLatin1String("VARIABLE_RANGE_CONFLICT")) {
+                && result.errorCode == CommandError::kVariableRangeConflict) {
                 const QJsonArray references = result.data.value(
                     QStringLiteral("invalid_references")).toArray();
                 const QString summary = result.errorMessage
@@ -341,8 +328,8 @@ void InspectorPanelPrivate::wireAuthoringCommit(PropertyEditorEngine* engine)
                 }
             }
             if (!result.success
-                && (result.errorCode == QLatin1String("VARIABLE_RANGE_CURVE_CONFLICT")
-                    || result.errorCode == QLatin1String("INVALID_VARIABLE_RANGE")))
+                && (result.errorCode == CommandError::kVariableRangeCurveConflict
+                    || result.errorCode == CommandError::kInvalidVariableRange))
                 showWarningMessage(q_ptr, QObject::tr("Cannot Change Variable Range"), result.errorMessage);
             if (!result.success || field == QLatin1String("outputBusId")
                 || field == QLatin1String("range")
@@ -576,7 +563,7 @@ void InspectorPanel::setFieldGroupSelection(const QList<ProjectItem*>& items)
 {
     fieldGroupSelection_.clear();
     for (const auto* item : items)
-        if (item) fieldGroupSelection_.append(item->guid);
+        if (item) fieldGroupSelection_.append(item->guid());
     for (auto* engine : {d->soundEngine_, d->layerEngine_, d->containerEngine_,
                         d->trackEngine_, d->segmentEngine_})
         if (engine && engine->currentItem()) engine->setFieldGroupSelection(items);
@@ -587,7 +574,7 @@ void InspectorPanel::showItemInspectorImpl(ProjectItem* item)
     if (!item) { showEmpty(); return; }
 
     if (item->type == ProjectItem::Type::Bus) {
-        showBusInspector(item->objectID);
+        showBusInspector(item->guid());
         return;
     }
 
@@ -602,7 +589,7 @@ void InspectorPanel::showItemInspectorImpl(ProjectItem* item)
     }
 
     d->ensurePageBuilt(page);
-    d->updateContext(ItemTypeCatalog::displayName(item->type), item->name);
+    d->updateContext(ItemTypeCatalog::displayName(item->type), item->name());
     d->stack_->setCurrentIndex(page);
 
     PropertyEditorEngine* engine = nullptr;
@@ -630,28 +617,19 @@ const PlacementContext* InspectorPanel::placementContext() const
     return placementContext_ ? &*placementContext_ : nullptr;
 }
 
-void InspectorPanel::showCanvasNode(uint32_t anchorId)
+void InspectorPanel::showCanvasNode(const QUuid& anchorGuid)
 {
-    if (anchorId == 0) { showEmpty(); return; }
-    auto* project = ProjectManager::instance().currentProject();
-    if (!project) { showEmpty(); return; }
+    if (anchorGuid.isNull()) { showEmpty(); return; }
+    auto& pm = ProjectManager::instance();
+    auto* item = pm.findItemByGuid(anchorGuid);
+    if (!item) { showEmpty(); return; }
 
-    if (auto* item = findItemByObjectId(project, anchorId)) {
-        showItemInspector(item);
+    if (item->type == ProjectItem::Type::Bus && item->comp<harken::studio::VBus>()) {
+        showBusInspector(item->guid());
         return;
     }
 
-    {
-        auto& pm = ProjectManager::instance();
-        if (auto* busItem = pm.findBusItem(anchorId)) {
-            if (auto* bc = busItem->comp<harken::studio::VBus>()) {
-                showBusInspector(busItem->objectID);
-                return;
-            }
-        }
-    }
-
-    showEmpty();
+    showItemInspector(item);
 }
 
 void InspectorPanelPrivate::updateContext(const QString& type, const QString& name)
@@ -705,7 +683,7 @@ ProjectItem* InspectorPanel::currentContextItem() const
 QString InspectorPanel::pinnedObjectGuid() const
 {
     ProjectItem* item = currentContextItem();
-    return item ? item->guid.toString(QUuid::WithoutBraces) : QString();
+    return item ? item->guid().toString(QUuid::WithoutBraces) : QString();
 }
 
 void InspectorPanel::wireEngineLaunch(PropertyEditorEngine* engine)
@@ -752,8 +730,8 @@ void InspectorPanel::showEmbeddedEffectEditor()
         d->effectEditor_->hide();
     }
     const bool wasHidden = d->effectEditor_->isHidden();
-    if (d->effectEditor_->ownerGuid() != item->guid)
-        d->effectEditor_->bindEffect(item->guid);
+    if (d->effectEditor_->ownerGuid() != item->guid())
+        d->effectEditor_->bindEffect(item->guid());
     d->effectEditor_->show();
     if (wasHidden)
         d->contentSplitter_->setSizes(d->effectEditorSizes_.isEmpty()

@@ -263,7 +263,6 @@ private:
 
     struct LaneView {
         QUuid guid;
-        uint32_t objectID = 0;
         QString name;
         ProjectItem* item = nullptr;
     };

@@ -34,17 +34,17 @@ public:
     std::vector<BlueprintNodeDesc> buildNodes() override;
     std::vector<BlueprintEdgeDesc> buildEdges() override;
     bool                           supportsEditing() const override { return true; }
-    bool onConnect(uint32_t fromId, uint32_t toId, const QString& edgeType,
+    bool onConnect(const QUuid& fromId, const QUuid& toId, const QString& edgeType,
                    const QString& fromKind, const QString& toKind, SendType sendType, bool duckTarget) override;
-    bool onDisconnect(uint32_t fromId, uint32_t toId, const QString& edgeType,
+    bool onDisconnect(const QUuid& fromId, const QUuid& toId, const QString& edgeType,
                       const QString& fromKind, const QString& toKind, SendType sendType, bool duckTarget) override;
-    bool onDelete(BlueprintNodeKind kind, uint32_t id) override;
+    bool onDelete(BlueprintNodeKind kind, const QUuid& id) override;
 
     void                   loadItem(ProjectItem* item);
     void                   loadItem(ProjectItem* item, const PlacementContext& placement);
     void                   clear();
     ProjectItem*           currentItem() const { return currentItem_; }
-    uint32_t               currentItemObjectID() const { return currentItemObjectID_; }
+    QUuid                  currentItemGuid() const { return currentItemGuid_; }
     const PlacementContext* placementContext() const
     {
         return placementContext_ ? &*placementContext_ : nullptr;
@@ -62,8 +62,8 @@ public:
     bool isLayerVisible(NodeGraphLayer layer) const;
     void loadPersistedLayerVisibility();
 
-    void           loadBus(uint32_t busID);
-    uint32_t       currentBusID() const { return currentBusID_; }
+    void           loadBus(const QUuid& busGuid);
+    QUuid          currentBusGuid() const { return currentBusGuid_; }
 
     QString        lastError() const { return lastResult_.error; }
     const BlueprintConnectResult& lastConnectResult() const { return lastResult_; }
@@ -76,11 +76,11 @@ public:
 
 
 private:
-    BlueprintConnectResult doConnect(uint32_t fromId, uint32_t toId,
+    BlueprintConnectResult doConnect(const QUuid& fromId, const QUuid& toId,
                                      const QString& edgeType,
                                      const QString& fromKind,
                                      const QString& toKind, SendType sendType, bool duckTarget);
-    bool                   doDisconnect(uint32_t fromId, uint32_t toId,
+    bool                   doDisconnect(const QUuid& fromId, const QUuid& toId,
                                         const QString& edgeType,
                                         const QString& fromKind,
                                         const QString& toKind, SendType sendType, bool duckTarget);
@@ -93,8 +93,7 @@ private:
 
     ProjectItem*  currentItem_         = nullptr;
     QUuid         currentItemGuid_;
-    uint32_t      currentItemObjectID_ = 0;
-    uint32_t      currentBusID_        = 0;
+    QUuid         currentBusGuid_;
     std::optional<PlacementContext> placementContext_;
     BlueprintConnectResult lastResult_;
 };

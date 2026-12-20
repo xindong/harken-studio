@@ -23,27 +23,27 @@ def to_db(linear: float) -> float:
 def author(studio, project, work):
     for name in ("Music", "Dialogue"):
         studio.call(project, "create_bus", {"name": name}, save=True)
-    buses = {bus["name"]: bus for bus in studio.call(project, "list_buses")["buses"]}
+    buses = {bus["name"]: bus for bus in studio.call(project, "list_buses")["items"]}
     layers, sounds = {}, {}
     for bus, name, frequency in (("Music", "Bed", 440), ("Dialogue", "Voice", 660)):
         layer = studio.call(project, "create_item", {"name": name + "Layer", "type": "Layer"}, save=True)
-        layers[name] = layer["guid"]
-        sound = studio.call(project, "create_item", {"parent": layer["path"], "name": name, "type": "Sound"}, save=True)
-        sounds[name] = sound["guid"]
+        layers[name] = layer["id"]
+        sound = studio.call(project, "create_item", {"parent_id": layer["id"], "name": name, "type": "Sound"},
+                            save=True)
+        sounds[name] = sound["id"]
         tone = write_tone(work / f"{name}.wav", frequency, TONE_SECONDS)
-        output = {"definition_guid": sound["guid"], "group": "output", "scope": "Shared"}
+        output = {"definition_id": sound["id"], "group": "output", "scope": "Shared"}
         studio.run(project, [
-            {"cmd": "import_audio", "args": {"path": str(tone), "pack": name + "Layer",
-                                             "target_parent_path": sound["path"]}},
+            {"cmd": "import_audio", "args": {"path": str(tone), "parent_id": sound["id"]}},
             {"cmd": "set_field_group_mode", "args": {**output, "mode": "Local"}},
-            {"cmd": "set_field_group_field", "args": {**output, "field": "outputBusRef", "value": buses[bus]["bus_id"]}},
+            {"cmd": "set_field_group_field", "args": {**output, "field": "outputBusRef", "value": buses[bus]["id"]}},
         ], save=True)
     studio.run(project, [
-        {"cmd": "set_bus_volume_db", "args": {"bus_name": "Music", "db": MUSIC_BUS_VOLUME_DB}},
-        {"cmd": "set_item_property", "args": {"path": "Bed", "property": "volume", "value": SOUND_VOLUME_DB}},
+        {"cmd": "set_bus_volume_db", "args": {"id": buses["Music"]["id"], "db": MUSIC_BUS_VOLUME_DB}},
+        {"cmd": "set_item_property", "args": {"id": sounds["Bed"], "property": "volume", "value": SOUND_VOLUME_DB}},
         {"cmd": "create_action", "args": {"name": "PlayMix"}},
-        {"cmd": "set_item_property", "args": {"path": "PlayMix", "property": "steps",
-                                              "value": [{"type": "Play", "targetName": name} for name in sounds]}},
+        {"cmd": "set_item_property", "args": {"id": "Action:PlayMix", "property": "steps",
+                                              "value": [{"type": "Play", "target_id": guid} for guid in sounds.values()]}},
     ], save=True)
     return buses, layers["Voice"], sounds["Voice"]
 
@@ -82,7 +82,7 @@ def compare(ctx, studio, project, buses, stage):
     result = session["actions"][0]["bus_peaks"]
     exported = {}
     for name, bus in buses.items():
-        key = bus["bus_id"].replace("-", "").lower() if bus["parent_bus_ref"].strip("0-") else session["master_bus"]
+        key = bus["id"].replace("-", "").lower() if bus["path"].count("/") > 1 else session["master_bus"]
         exported[name] = to_db(result.get(key, 0.0))
     ctx.details[stage] = {"preview_db": preview, "exported_db": exported}
     mismatched = {name: (preview.get(name), level) for name, level in exported.items()
@@ -104,9 +104,9 @@ def run(ctx) -> None:
     if abs(baseline - expected) > TOLERANCE_DB:
         raise AssertionError(f"Music bus peaked at {baseline:.2f} dB, expected {expected:.2f}")
 
-    sidechain = {"id": str(uuid.uuid4()), "duckTarget": False, "targetBusID": buses["Music"]["bus_id"],
+    sidechain = {"id": str(uuid.uuid4()), "duckTarget": False, "targetBusID": buses["Music"]["id"],
                  "sendLevel": LOW_SEND_DB}
-    inherited = {"definition_guid": voice_layer, "group": "sidechain", "scope": "Shared"}
+    inherited = {"definition_id": voice_layer, "group": "sidechain", "scope": "Shared"}
     studio.call(project, "replace_field_group_sidechains", {**inherited, "sidechains": [sidechain]}, save=True)
     if abs(compare(ctx, studio, project, buses, "sidechain_unchecked") - baseline) > TOLERANCE_DB:
         raise AssertionError("an unchecked sidechain changed the music level")
@@ -121,7 +121,7 @@ def run(ctx) -> None:
             raise AssertionError(f"raising the inherited send to {gain:g} dB left music at {level:.2f} dB")
         previous = level
 
-    local = {"definition_guid": voice, "group": "sidechain", "scope": "Shared"}
+    local = {"definition_id": voice, "group": "sidechain", "scope": "Shared"}
     studio.run(project, [
         {"cmd": "set_field_group_mode", "args": {**local, "mode": "Local"}},
         {"cmd": "replace_field_group_sidechains", "args": {**local, "sidechains": []}},
@@ -130,9 +130,9 @@ def run(ctx) -> None:
         raise AssertionError("empty local sends did not restore the music level")
 
     platform = studio.call(project, "list_project_platforms")["platforms"][0]["id"]
-    bus_sidechains = {"path": buses["Dialogue"]["bus_id"], "property": "sidechains"}
+    bus_sidechains = {"id": buses["Dialogue"]["id"], "property": "sidechains"}
     with studio.session(project) as edit:
-        music = next(bus for bus in edit.call("list_buses")["buses"] if bus["name"] == "Music")
+        music = next(bus for bus in edit.call("list_buses")["items"] if bus["name"] == "Music")
         bus_route = {"id": str(uuid.uuid4()), "targetBusID": music["id"], "sendLevel": HIGH_SEND_DB,
                      "duckTarget": False, "platforms": {platform: {"duckTarget": True}}}
         edit.call("set_item_property", {**bus_sidechains, "value": [bus_route]})

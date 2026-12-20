@@ -77,8 +77,8 @@ SlotResolution resolveOutputBusSlot(const ResolutionScope& scope);
 const ProjectItem* resolveOutputBusSlotOwner(const ResolutionScope& scope);
 const ProjectItem* resolveOutputBusSlotOwner(const ProjectItem* item);
 
-uint32_t resolveEffectiveOutputBusId(const ResolutionScope& scope);
-uint32_t resolveEffectiveOutputBusId(const ProjectItem* item);
+QUuid resolveEffectiveOutputBusGuid(const ResolutionScope& scope);
+QUuid resolveEffectiveOutputBusGuid(const ProjectItem* item);
 
 struct AttenuationSlot : SlotResolution
 {

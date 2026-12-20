@@ -1,5 +1,6 @@
 #include "Core/Components/VSelection.h"
 #include "Core/PlayablePropertyAuthoringV1.h"
+#include "Core/ObjectRegistry.h"
 #include "Core/ProjectManager.h"
 #include "Core/ProjectSerializer.h"
 #include "Core/UndoCommands.h"
@@ -85,28 +86,28 @@ TEST_F(PlayablePropertyOccurrenceLifecycleTest,
     ASSERT_NE(first, nullptr);
     ASSERT_NE(second, nullptr);
     ASSERT_EQ(firstContainer_->comp<harken::studio::VSelection>()->selections.random.shared.occurrenceRows().size(), 2u);
-    auto firstRow = occurrenceFor(firstContainer_, first->guid);
-    auto secondRow = occurrenceFor(firstContainer_, second->guid);
+    auto firstRow = occurrenceFor(firstContainer_, first->guid());
+    auto secondRow = occurrenceFor(firstContainer_, second->guid());
     ASSERT_NE(firstRow, std::nullopt);
     ASSERT_NE(secondRow, std::nullopt);
     EXPECT_NE(firstRow->stableOccurrenceOrdinal, secondRow->stableOccurrenceOrdinal);
 
     UndoRedoManager::instance().clear();
     ASSERT_TRUE(manager.deleteItem(first));
-    EXPECT_EQ(occurrenceFor(firstContainer_, first->guid), std::nullopt);
+    EXPECT_EQ(occurrenceFor(firstContainer_, first->guid()), std::nullopt);
     UndoRedoManager::instance().undoStack()->undo();
-    ASSERT_NE(occurrenceFor(firstContainer_, first->guid), std::nullopt);
-    EXPECT_EQ(occurrenceFor(firstContainer_, first->guid)->stableOccurrenceOrdinal,
+    ASSERT_NE(occurrenceFor(firstContainer_, first->guid()), std::nullopt);
+    EXPECT_EQ(occurrenceFor(firstContainer_, first->guid())->stableOccurrenceOrdinal,
               firstRow->stableOccurrenceOrdinal);
     UndoRedoManager::instance().undoStack()->redo();
 
     ProjectItem* fresh = manager.createItem(
         firstContainer_, QStringLiteral("FreshSound"), ProjectItem::Type::Sound);
     ASSERT_NE(fresh, nullptr);
-    ASSERT_NE(occurrenceFor(firstContainer_, fresh->guid), std::nullopt);
-    EXPECT_NE(occurrenceFor(firstContainer_, fresh->guid)->stableOccurrenceOrdinal,
+    ASSERT_NE(occurrenceFor(firstContainer_, fresh->guid()), std::nullopt);
+    EXPECT_NE(occurrenceFor(firstContainer_, fresh->guid())->stableOccurrenceOrdinal,
               firstRow->stableOccurrenceOrdinal);
-    EXPECT_NE(occurrenceFor(firstContainer_, fresh->guid)->stableOccurrenceOrdinal,
+    EXPECT_NE(occurrenceFor(firstContainer_, fresh->guid())->stableOccurrenceOrdinal,
               secondRow->stableOccurrenceOrdinal);
 }
 
@@ -118,28 +119,28 @@ TEST_F(PlayablePropertyOccurrenceLifecycleTest,
         firstContainer_, QStringLiteral("MovingDup"), ProjectItem::Type::Sound);
     ASSERT_NE(moving, nullptr);
     ASSERT_TRUE(PlayablePropertyAuthoringV1::addContainerChildOccurrence(
-        *firstContainer_, moving->guid));
+        *firstContainer_, moving->guid()));
     ASSERT_EQ(firstContainer_->comp<harken::studio::VSelection>()->selections.random.shared.occurrenceRows().size(), 2u);
 
     UndoRedoManager::instance().clear();
     ASSERT_TRUE(manager.moveItem(moving, secondContainer_));
-    EXPECT_EQ(occurrenceFor(firstContainer_, moving->guid), std::nullopt);
+    EXPECT_EQ(occurrenceFor(firstContainer_, moving->guid()), std::nullopt);
     EXPECT_EQ(firstContainer_->comp<harken::studio::VSelection>()->selections.random.shared.occurrenceRows().size(), 0u);
-    EXPECT_EQ(moving->parent, secondContainer_);
-    ASSERT_NE(occurrenceFor(secondContainer_, moving->guid), std::nullopt);
-    EXPECT_EQ(occurrenceFor(secondContainer_, moving->guid)->childGuid, moving->guid);
+    EXPECT_EQ(moving->parent(), secondContainer_);
+    ASSERT_NE(occurrenceFor(secondContainer_, moving->guid()), std::nullopt);
+    EXPECT_EQ(occurrenceFor(secondContainer_, moving->guid())->childGuid, moving->guid());
 
     UndoRedoManager::instance().undoStack()->undo();
-    EXPECT_EQ(moving->parent, firstContainer_);
+    EXPECT_EQ(moving->parent(), firstContainer_);
     EXPECT_EQ(secondContainer_->comp<harken::studio::VSelection>()->selections.random.shared.occurrenceRows().size(), 0u);
     ASSERT_EQ(firstContainer_->comp<harken::studio::VSelection>()->selections.random.shared.occurrenceRows().size(), 2u);
-    EXPECT_EQ(firstContainer_->comp<harken::studio::VSelection>()->selections.random.shared.occurrenceRows()[0].childGuid, moving->guid);
-    EXPECT_EQ(firstContainer_->comp<harken::studio::VSelection>()->selections.random.shared.occurrenceRows()[1].childGuid, moving->guid);
+    EXPECT_EQ(firstContainer_->comp<harken::studio::VSelection>()->selections.random.shared.occurrenceRows()[0].childGuid, moving->guid());
+    EXPECT_EQ(firstContainer_->comp<harken::studio::VSelection>()->selections.random.shared.occurrenceRows()[1].childGuid, moving->guid());
 
     UndoRedoManager::instance().undoStack()->redo();
-    EXPECT_EQ(moving->parent, secondContainer_);
-    EXPECT_EQ(occurrenceFor(firstContainer_, moving->guid), std::nullopt);
-    ASSERT_NE(occurrenceFor(secondContainer_, moving->guid), std::nullopt);
+    EXPECT_EQ(moving->parent(), secondContainer_);
+    EXPECT_EQ(occurrenceFor(firstContainer_, moving->guid()), std::nullopt);
+    ASSERT_NE(occurrenceFor(secondContainer_, moving->guid()), std::nullopt);
 }
 
 TEST_F(PlayablePropertyOccurrenceLifecycleTest,
@@ -152,11 +153,12 @@ TEST_F(PlayablePropertyOccurrenceLifecycleTest,
         firstContainer_, QStringLiteral("SecondSound"), ProjectItem::Type::Sound);
     ASSERT_NE(first, nullptr);
     ASSERT_NE(second, nullptr);
-    const auto firstRow = occurrenceFor(firstContainer_, first->guid);
-    const auto secondRow = occurrenceFor(firstContainer_, second->guid);
+    const auto firstRow = occurrenceFor(firstContainer_, first->guid());
+    const auto secondRow = occurrenceFor(firstContainer_, second->guid());
     ASSERT_NE(firstRow, std::nullopt);
     ASSERT_NE(secondRow, std::nullopt);
-    std::swap(firstContainer_->children[0], firstContainer_->children[1]);
+    ASSERT_TRUE(manager.currentProject()->registry().reorderChildren(
+        firstContainer_->guid(), {firstContainer_->children()[1], firstContainer_->children()[0]}));
 
     ProjectSerializer serializer;
     ASSERT_TRUE(serializer.prepareReferenceWrite(*manager.currentProject()));
@@ -164,9 +166,9 @@ TEST_F(PlayablePropertyOccurrenceLifecycleTest,
     ASSERT_FALSE(json.isEmpty()) << serializer.lastError().toStdString();
     ProjectItem restored;
     ASSERT_TRUE(serializer.projectItemFromJson(json, restored));
-    ASSERT_EQ(restored.children.size(), 2u);
-    auto restoredFirst = occurrenceFor(&restored, first->guid);
-    auto restoredSecond = occurrenceFor(&restored, second->guid);
+    ASSERT_EQ(restored.children().size(), 2u);
+    auto restoredFirst = occurrenceFor(&restored, first->guid());
+    auto restoredSecond = occurrenceFor(&restored, second->guid());
     ASSERT_NE(restoredFirst, std::nullopt);
     ASSERT_NE(restoredSecond, std::nullopt);
     EXPECT_EQ(restoredFirst->stableOccurrenceOrdinal, firstRow->stableOccurrenceOrdinal);
@@ -174,10 +176,10 @@ TEST_F(PlayablePropertyOccurrenceLifecycleTest,
 
     ProjectItem* clone = manager.duplicateItem(firstContainer_);
     ASSERT_NE(clone, nullptr);
-    ASSERT_EQ(clone->children.size(), 2u);
+    ASSERT_EQ(clone->children().size(), 2u);
     ASSERT_EQ(clone->comp<harken::studio::VSelection>()->selections.random.shared.occurrenceRows().size(), 2u);
-    for (const auto& child : clone->children) {
-        ASSERT_NE(occurrenceFor(clone, child->guid), std::nullopt);
+    for (const auto& child : clone->children()) {
+        ASSERT_NE(occurrenceFor(clone, child->guid()), std::nullopt);
     }
 }
 

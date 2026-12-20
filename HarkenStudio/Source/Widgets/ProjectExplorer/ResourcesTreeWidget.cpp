@@ -159,7 +159,7 @@ QMimeData* ResourcesTreeWidget::mimeData(const QList<QTreeWidgetItem*>& items) c
                 urls.append(QUrl::fromLocalFile(absolute));
         }
     }
-    RefIdMime::write(mime, RefDomain::AudioAsset, ids);
+    RefIdMime::writeSourceIds(mime, ids);
     if (!urls.isEmpty())
         mime->setUrls(urls);
     if (!paths.isEmpty())

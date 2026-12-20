@@ -8,6 +8,7 @@
 #include "DesktopCommandSchemas.h"
 #include "PackGenerationRecord.h"
 #include "RuntimeSyncCoordinator.h"
+#include "../CommandErrors.h"
 #include <QFileInfo>
 #include <QSet>
 #include <QThread>
@@ -40,22 +41,6 @@ struct DispatchContextGuard
     }
 };
 
-struct TransactionContextGuard
-{
-    ActionManager& actionManager;
-    TransactionExecutionContext previous;
-    TransactionContextGuard(ActionManager& manager,
-                            const TransactionExecutionContext& context)
-        : actionManager(manager),
-          previous(manager.transactionExecutionContext())
-    {
-        actionManager.setTransactionExecutionContext(context);
-    }
-    ~TransactionContextGuard()
-    {
-        actionManager.setTransactionExecutionContext(previous);
-    }
-};
 }
 
 
@@ -63,7 +48,7 @@ IPCServer::IPCServer(AudioEngine* engine, QObject* parent, CommandHost host)
     : QObject(parent)
     , commandHost_(host)
     , engine_(engine)
-    , vqlEngine_(std::make_unique<VQLEngine>())
+    , searchIndex_(std::make_unique<ObjectSearchIndex>())
 {
     registerCommandHandlers();
 
@@ -84,36 +69,9 @@ IPCServer::IPCServer(AudioEngine* engine, QObject* parent, CommandHost host)
     }
 }
 
-VQLEngine* IPCServer::vqlEngine() const
-{
-    return vqlEngine_.get();
-}
-
 void IPCServer::setProjectManager(ProjectManager* projectManager)
 {
     projectManager_ = projectManager;
-    if (projectManager_)
-    {
-        connect(projectManager_, &ProjectManager::itemCreated, this,
-                [this](ProjectItem*) { if (vqlEngine_) vqlEngine_->notifyProjectChanged(); });
-        connect(projectManager_, &ProjectManager::itemMoved, this,
-                [this](ProjectItem* item, ProjectItem*, ProjectItem*) {
-            if (!vqlEngine_) return;
-            vqlEngine_->indexObjectChanged(item);
-            vqlEngine_->notifyProjectChanged();
-        });
-        connect(projectManager_, &ProjectManager::itemDeleted, this,
-                [this](ProjectItem*) { if (vqlEngine_) vqlEngine_->notifyProjectChanged(); });
-        connect(projectManager_, &ProjectManager::itemRenamed, this,
-                [this](ProjectItem*, const QString&) { if (vqlEngine_) vqlEngine_->notifyProjectChanged(); });
-        connect(projectManager_, &ProjectManager::folderMoved, this,
-                [this](PhysicalFolder* folder) { if (vqlEngine_) vqlEngine_->notifyFolderChanged(folder); });
-        connect(projectManager_, &ProjectManager::folderRenamed, this,
-                [this](PhysicalFolder* folder, const QString&) { if (vqlEngine_) vqlEngine_->notifyFolderChanged(folder); });
-        connect(projectManager_, &ProjectManager::itemPropertyChanged, this,
-                [this](ProjectItem*, const QString&) { if (vqlEngine_) vqlEngine_->notifyProjectChanged(); });
-
-    }
 }
 
 IPCServer::~IPCServer()
@@ -258,7 +216,7 @@ void IPCServer::onClientReadyRead()
             if (parseError.error != QJsonParseError::NoError)
             {
                 qWarning() << "Invalid JSON from client:" << parseError.errorString();
-                sendResponse(client, errorResponse("INVALID_JSON", parseError.errorString()));
+                sendResponse(client, errorResponse(CommandError::kInvalidJson, parseError.errorString()));
                 continue;
             }
 
@@ -272,7 +230,7 @@ void IPCServer::onClientReadyRead()
             };
             QString envelopeError;
             if (!doc.isObject() || !validateCommandArguments(request, envelopeSchema, &envelopeError)) {
-                auto response = errorResponse("INVALID_ARGUMENTS", doc.isObject()
+                auto response = errorResponse(CommandError::kInvalidArguments, doc.isObject()
                     ? envelopeError : "Request must be a JSON object with cmd and optional args and request_id.");
                 const auto id = request.value("request_id");
                 if (id.isString() || id.isDouble()) response.insert("request_id", id);
@@ -293,7 +251,7 @@ void IPCServer::onClientReadyRead()
                 };
                 QString roleError;
                 if (!validateCommandArguments(args, roleSchema, &roleError)) {
-                    auto response = errorResponse("INVALID_ARGUMENTS", roleError);
+                    auto response = errorResponse(CommandError::kInvalidArguments, roleError);
                     if (!requestId.isUndefined()) response.insert("request_id", requestId);
                     sendResponse(client, response);
                     continue;
@@ -370,7 +328,6 @@ void IPCServer::registerCommandHandlers()
         else ++it;
     }
 
-    harken::studio::setupTransactionCallbacks(this);
 }
 
 QJsonObject IPCServer::handleCommand(const QString& cmd, const QJsonObject& args)
@@ -403,13 +360,11 @@ QJsonObject IPCServer::dispatchCommand(const QString& cmd, const QJsonObject& ar
     IpcDispatchDepthGuard dispatchGuard(ipcDispatchDepth_);
     DispatchContextGuard contextGuard(dispatchContextStack_, context);
     ActionManager& actionManager = ActionManager::instance();
-    TransactionContextGuard transactionContextGuard(
-        actionManager, transactionContextFor(context));
     const auto withRequestId = [&](QJsonObject response) {
         if (response.value("status") == "error") {
             const auto details = response.value("result").toObject();
             if (response.value("code").toString().isEmpty())
-                response.insert("code", details.value("code").toString("COMMAND_FAILED"));
+                response.insert("code", details.value("code").toString(CommandError::kCommandFailed));
             if (response.value("message").toString().isEmpty())
                 response.insert("message", details.value("message").toString(
                     QString("Command '%1' failed.").arg(cmd)));
@@ -421,7 +376,7 @@ QJsonObject IPCServer::dispatchCommand(const QString& cmd, const QJsonObject& ar
 
     if (!commandSupportedByHost(commandHost_, cmd, commandRequiresDesktop(cmd))
         || (!actionManager.hasAction(cmd) && !hasCommandHandler(cmd)))
-        return withRequestId(errorResponse("UNKNOWN_COMMAND", QString("Unknown command: %1").arg(cmd),
+        return withRequestId(errorResponse(CommandError::kUnknownCommand, QString("Unknown command: %1").arg(cmd),
             "Use list_commands to discover commands available in this host."));
 
     if (context.origin == DispatchOrigin::AI)
@@ -437,26 +392,26 @@ QJsonObject IPCServer::dispatchCommand(const QString& cmd, const QJsonObject& ar
         if (action && action->paramSchema.value("type") == "object") schema = action->paramSchema;
     }
     if (schema.isEmpty())
-        return withRequestId(errorResponse("COMMAND_CONTRACT_MISSING",
+        return withRequestId(errorResponse(CommandError::kCommandContractMissing,
             QString("Command '%1' has no declared argument contract.").arg(cmd)));
     QString argumentError;
     if (!validateCommandArguments(args, schema, &argumentError))
-        return withRequestId(errorResponse("INVALID_ARGUMENTS", argumentError,
+        return withRequestId(errorResponse(CommandError::kInvalidArguments, argumentError,
             QString("Use get_command_schema with command '%1' to inspect accepted arguments.").arg(cmd)));
 
     if (!isJsonCommandAvailableInCurrentState(cmd))
         return withRequestId(commandUnavailableInCurrentStateResponse(cmd));
 
     if (context.origin == DispatchOrigin::CLI && commandHost_ == CommandHost::Desktop
-        && projectManager_ && projectManager_->hasUnsavedChanges()
         && (cmd == QLatin1String("open_project") || cmd == QLatin1String("create_project")
-            || cmd == QLatin1String("close_project")))
-        return withRequestId(errorResponse("UNSAVED_CHANGES",
+            || cmd == QLatin1String("close_project"))
+        && projectManager_ && projectManager_->hasUnsavedChanges())
+        return withRequestId(errorResponse(CommandError::kUnsavedChanges,
             "Save with save_project before switching or closing the Studio project."));
 
     if (commandRequiresDesktop(cmd)
         && !mainWindow_)
-        return withRequestId(errorResponse("DESKTOP_REQUIRED",
+        return withRequestId(errorResponse(CommandError::kDesktopRequired,
             "This command requires the desktop editor. Use the corresponding project operation for headless authoring."));
 
     if (PackGenerationRecordStore::instance().isExporting()
@@ -467,7 +422,7 @@ QJsonObject IPCServer::dispatchCommand(const QString& cmd, const QJsonObject& ar
         && cmd != QLatin1String("find_widget")
         && cmd != QLatin1String("grab_widget")
         && cmd != QLatin1String("validate_pack")) {
-        return withRequestId(errorResponse("PACK_BUILD_IN_PROGRESS",
+        return withRequestId(errorResponse(CommandError::kPackBuildInProgress,
             "The project is read-only while packs are being exported. Wait for completion or cancel_pack_build."));
     }
 
@@ -481,7 +436,7 @@ QJsonObject IPCServer::dispatchCommand(const QString& cmd, const QJsonObject& ar
         && cmd != QLatin1String("create_project")
         && cmd != QLatin1String("open_project"))
     {
-        return withRequestId(errorResponse("PROJECT_CLOSING",
+        return withRequestId(errorResponse(CommandError::kProjectClosing,
                                            "Project is being closed, command rejected."));
     }
 
@@ -490,69 +445,22 @@ QJsonObject IPCServer::dispatchCommand(const QString& cmd, const QJsonObject& ar
             || cmd == QLatin1String("open_project"))) {
         return withRequestId(errorResponse(
             cmd == QLatin1String("create_project")
-                ? "CREATE_PROJECT_FAILED" : "OPEN_PROJECT_FAILED",
+                ? CommandError::kCreateProjectFailed : CommandError::kOpenProjectFailed,
             "Another project is already being opened. Please try again when it finishes."));
-    }
-
-    const bool previewRequested = context.preview || args.value("preview").toBool(false);
-    if (previewRequested &&
-        cmd != QLatin1String("preview_actions") &&
-        cmd != QLatin1String("confirm_actions") &&
-        cmd != QLatin1String("apply_actions") &&
-        cmd != QLatin1String("rollback_actions") &&
-        cmd != QLatin1String("get_action_tx"))
-    {
-        QJsonObject normalizedArgs = args;
-        normalizedArgs.remove("preview");
-
-        if (isReadOnlyCommand(cmd))
-        {
-            if (ActionManager::instance().hasAction(cmd))
-                return withRequestId(executeActionManagerCommand(
-                    cmd, normalizedArgs, context.source));
-            auto legacyIt = commandHandlers_.find(cmd);
-            if (legacyIt != commandHandlers_.end())
-            {
-                try { return withRequestId(legacyIt.value()(normalizedArgs)); }
-                catch (const std::exception& e) { return withRequestId(errorResponse("COMMAND_EXCEPTION", e.what())); }
-                catch (...) { return withRequestId(errorResponse("COMMAND_EXCEPTION", "Command handler threw an unknown exception.")); }
-            }
-            return withRequestId(errorResponse("UNKNOWN_COMMAND", QString("Unknown command: %1").arg(cmd)));
-        }
-
-        if (!isPreviewSupportedCommand(cmd))
-        {
-            return withRequestId(errorResponse(
-                "PREVIEW_NOT_SUPPORTED",
-                QString("Command '%1' does not support preview mode yet").arg(cmd),
-                "Use preview_actions with supported commands, or execute command directly without preview."));
-        }
-
-        QJsonArray actions;
-        actions.append(QJsonObject{
-            {"cmd", cmd},
-            {"args", normalizedArgs}
-        });
-
-        QJsonObject previewArgs;
-        previewArgs["actions"] = actions;
-        previewArgs["label"] = QString("inline_preview:%1").arg(cmd);
-        previewArgs["source"] = "inline_preview";
-        return withRequestId(ActionManager::instance().preview(previewArgs));
     }
 
     if (!context.expectedProjectSession.isEmpty()
         && (!projectManager_ || !projectManager_->isProjectOpen() || !engine_
             || QString::number(engine_->currentWorldPlaybackBarrier().projectSessionId)
                 != context.expectedProjectSession))
-        return withRequestId(errorResponse("PROJECT_CHANGED", "The project changed while preparing playback."));
+        return withRequestId(errorResponse(CommandError::kProjectChanged, "The project changed while preparing playback."));
 
     if ((cmd == QLatin1String("post_action") || cmd == QLatin1String("post_action_3d")
          || cmd == QLatin1String("audition_play") || cmd == QLatin1String("audition_reset"))
         && projectManager_ && projectManager_->isProjectOpen()
         && engine_ && engine_->isInitialized() && !engine_->isSimulationMode()) {
         if (cmd == QLatin1String("audition_play") && !engine_->isPlaying() && !engine_->startOutput())
-            return withRequestId(errorResponse("START_OUTPUT_FAILED", "Failed to start audio output."));
+            return withRequestId(errorResponse(CommandError::kStartOutputFailed, "Failed to start audio output."));
         auto& coordinator = engine_->runtimeSyncCoordinator();
         coordinator.flushPendingMutationNow();
         const auto barrier = engine_->currentWorldPlaybackBarrier();
@@ -560,10 +468,10 @@ QJsonObject IPCServer::dispatchCommand(const QString& cmd, const QJsonObject& ar
         if (barrier.state != Barrier::Ready) {
             const bool reset = cmd == QLatin1String("audition_reset");
             auto response = barrier.state == Barrier::Pending
-                ? errorResponse("RUNTIME_SYNC_PENDING", reset
+                ? errorResponse(CommandError::kRuntimeSyncPending, reset
                     ? "The current project is still being prepared for reset. The reset has not been applied."
                     : "The current project is still being prepared for playback. Playback has not started.")
-                : errorResponse("RUNTIME_SYNC_FAILED", reset
+                : errorResponse(CommandError::kRuntimeSyncFailed, reset
                     ? "The current project could not be prepared for reset."
                     : "The current project could not be prepared for playback.");
             response.insert("result", QJsonObject{
@@ -641,20 +549,6 @@ void IPCServer::assertAIPolicyThread() const
     Q_ASSERT(QThread::currentThread() == QCoreApplication::instance()->thread());
 }
 
-TransactionExecutionContext IPCServer::transactionContextFor(
-    const IPCDispatchContext& context) const
-{
-    return {std::make_shared<const IPCDispatchContext>(context)};
-}
-
-IPCServer::IPCDispatchContext IPCServer::dispatchContextFrom(
-    const TransactionExecutionContext& context) const
-{
-    if (!context.token)
-        return {};
-    return *std::static_pointer_cast<const IPCDispatchContext>(context.token);
-}
-
 QJsonObject IPCServer::executeActionManagerCommand(const QString& cmd, const QJsonObject& args,
                                                    ActionSource source)
 {
@@ -676,11 +570,11 @@ QJsonObject IPCServer::executeActionManagerCommand(const QString& cmd, const QJs
     }
     catch (const std::exception& e)
     {
-        return errorResponse("COMMAND_EXCEPTION", e.what());
+        return errorResponse(CommandError::kCommandException, e.what());
     }
     catch (...)
     {
-        return errorResponse("COMMAND_EXCEPTION", "Command handler threw an unknown exception.");
+        return errorResponse(CommandError::kCommandException, "Command handler threw an unknown exception.");
     }
 }
 
@@ -689,7 +583,7 @@ QJsonObject IPCServer::invokeCommandHandler(const QString& cmd, const QJsonObjec
     auto it = commandHandlers_.find(cmd);
     if (it == commandHandlers_.end())
     {
-        return errorResponse("UNKNOWN_COMMAND",
+        return errorResponse(CommandError::kUnknownCommand,
                              QString("Unknown command: %1").arg(cmd),
                              "Check the available commands in the documentation.");
     }
@@ -700,7 +594,7 @@ QJsonObject IPCServer::invokeCommandHandler(const QString& cmd, const QJsonObjec
     }
     catch (const std::exception& e)
     {
-        return errorResponse("COMMAND_EXCEPTION", e.what());
+        return errorResponse(CommandError::kCommandException, e.what());
     }
 }
 
@@ -715,7 +609,7 @@ void IPCServer::registerDesktopHandler(const QString& name, CommandHandler handl
     desktopCommands_.insert(name);
     if (!handler)
         handler = [this](const QJsonObject&) {
-            return errorResponse("DESKTOP_REQUIRED", "This command requires the desktop editor.");
+            return errorResponse(CommandError::kDesktopRequired, "This command requires the desktop editor.");
         };
     commandHandlers_.insert(name, std::move(handler));
 }
@@ -767,7 +661,7 @@ bool IPCServer::isBinaryCommandAvailableInCurrentState(IPCBinaryCommandType) con
 
 QJsonObject IPCServer::commandUnavailableInCurrentStateResponse(const QString& cmd)
 {
-    return errorResponse("INVALID_STATE",
+    return errorResponse(CommandError::kInvalidState,
                          QString("Command '%1' is not available in the current application state").arg(cmd),
                          "Open or create a project before using this command.");
 }
@@ -777,38 +671,13 @@ bool IPCServer::isReadOnlyCommand(const QString& cmd) const
     return commandIsReadOnly(cmd) || desktopCommandIsReadOnly(cmd);
 }
 
-bool IPCServer::isPreviewSupportedCommand(const QString& cmd) const
-{
-    static const QSet<QString> kSupported = {
-        QStringLiteral("set_bus_properties"),
-        QStringLiteral("set_bus_lpf"),
-        QStringLiteral("set_bus_hpf"),
-        QStringLiteral("create_bus"),
-        QStringLiteral("set_send"),
-        QStringLiteral("remove_send"),
-        QStringLiteral("set_send_level"),
-        QStringLiteral("set_send_filter"),
-        QStringLiteral("get_send_filter"),
-        QStringLiteral("add_child_to_container"),
-        QStringLiteral("remove_child_from_container"),
-        QStringLiteral("set_container_property"),
-        QStringLiteral("reorder_container_children"),
-    };
-    return kSupported.contains(cmd);
-}
-
-
 void IPCServer::sendResponse(QTcpSocket* client, const QJsonObject& response)
 {
     if (!client || client->state() != QAbstractSocket::ConnectedState) return;
 
     QJsonObject normalized = response;
     const QString status = normalized.value("status").toString();
-    if (status == "ok") {
-        if (!normalized.contains("action_id")) {
-            normalized["action_id"] = QString("act_%1").arg(++actionCounter_);
-        }
-    } else if (status == "error") {
+    if (status == "error") {
         if (!normalized.contains("code") || !normalized.contains("message")) {
             const QJsonObject legacy = normalized.value("result").toObject();
             if (!normalized.contains("code") && legacy.contains("code")) {
@@ -1020,56 +889,6 @@ void IPCServer::sendBinaryResponse(QTcpSocket* client, IPCBinaryStatus status,
     if (!payload.isEmpty())
         client->write(payload);
     client->flush();
-}
-
-
-void setupTransactionCallbacks(IPCServer* ipc)
-{
-    TransactionCallbacks cb;
-
-    cb.commandExecutor = [ipc](const QString& cmd, const QJsonObject& args,
-                               const TransactionExecutionContext& context) -> QJsonObject {
-        return ipc->dispatchCommand(cmd, args, ipc->dispatchContextFrom(context));
-    };
-
-    cb.rollbackPreparer = [ipc](const QString& cmd, const QJsonObject& args,
-                                QJsonObject* rollbackStep, QJsonObject* previewEntry,
-                                QString* error,
-                                const TransactionExecutionContext&) -> bool {
-        return ipc->prepareRollbackStepForAction(cmd, args, rollbackStep, previewEntry, error);
-    };
-
-    cb.rollbackExecutor = [ipc](const QJsonObject& step, QString* error,
-                                const TransactionExecutionContext& context) -> bool {
-        if (step.value("kind").toString() == QLatin1String("command"))
-        {
-            const QString cmd = step.value("cmd").toString();
-            QJsonObject args = step.value("args").toObject();
-            args.remove("preview");
-            const QJsonObject response = ipc->dispatchCommand(
-                cmd, args, ipc->dispatchContextFrom(context));
-            if (response.value("status").toString() == QLatin1String("ok"))
-                return true;
-            if (error)
-            {
-                *error = QString("Rollback command '%1' failed: [%2] %3")
-                             .arg(cmd, response.value("code").toString(),
-                                  response.value("message").toString());
-            }
-            return false;
-        }
-        return ipc->executeRollbackStep(step, error);
-    };
-
-    cb.isPreviewSupported = [ipc](const QString& cmd) -> bool {
-        return ipc->isPreviewSupportedCommand(cmd);
-    };
-
-    cb.isKnownCommand = [ipc](const QString& cmd) -> bool {
-        return ActionManager::instance().hasAction(cmd) || ipc->commandHandlers_.contains(cmd);
-    };
-
-    ActionManager::instance().setTransactionCallbacks(cb);
 }
 
 }

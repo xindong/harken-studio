@@ -9,6 +9,7 @@
 #include "../Components/VTrack.h"
 #include "../Components/VMixNode.h"
 #include "../SoundSourceSemantics.h"
+#include "../CommandErrors.h"
 
 namespace harken::studio {
 namespace {
@@ -66,7 +67,7 @@ RootState captureRoot(const ProjectData& project)
 OwnerState captureOwner(const ProjectItem& item)
 {
     OwnerState state;
-    state.guid = item.guid;
+    state.guid = item.guid();
     state.definition = item.platformOverrides;
     state.fieldGroups = item.fieldGroups;
     if (const auto* mix = item.comp<VMixNode>(); mix && item.type == ProjectItem::Type::Bus)
@@ -205,7 +206,7 @@ void apply(ProjectManager& manager, const EditState& state, const QStringList& p
             }
         }
         if (owner.sources) item->comp<VSound>()->sources = *owner.sources;
-        item->markDirty();
+        item->touch();
         changed.append(item);
     }
     if (membershipChanged) {
@@ -274,13 +275,16 @@ ActionResult commitEdit(ProjectManager* manager, EditState before, EditState aft
         : operation == Operation::Base ? QStringLiteral("Change Base Platform")
         : QStringLiteral("Apply Project Platforms");
     result.data.insert("affected_item_count", history->second.owners.size());
+    result.projectMetadataWrite = true;
+    for (const auto& owner : history->second.owners)
+        result.authoringWriteSet.insert(owner.guid);
     return result;
 }
 
 ActionResult executeEdit(ProjectManager* manager, Operation operation, const QJsonObject& args)
 {
     if (!manager || !manager->isProjectOpen())
-        return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
+        return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
 
     QStringList allowed;
     if (operation == Operation::Create) allowed = {"name", "base_platform"};
@@ -289,35 +293,35 @@ ActionResult executeEdit(ProjectManager* manager, Operation operation, const QJs
     if (operation == Operation::Base) allowed = {"platform_id", "base_platform"};
     for (const auto& key : args.keys()) {
         if (!allowed.contains(key))
-            return {false, {}, "INVALID_ARGS", QStringLiteral("Unknown platform argument: %1").arg(key)};
+            return {false, {}, CommandError::kInvalidArguments, QStringLiteral("Unknown platform argument: %1").arg(key)};
     }
 
     const auto project = manager->currentProjectLease();
     QString error;
     if (!Platforms::validateProject(*project, &error))
-        return {false, {}, "INVALID_PROJECT", error};
+        return {false, {}, CommandError::kInvalidProject, error};
     EditState before{captureRoot(*project), {}};
     EditState after = before;
     ProjectPlatform definition;
     qsizetype index = -1;
     if (operation != Operation::Create) {
         const auto id = Platforms::parseId(args.value("platform_id").toString());
-        if (!id) return {false, {}, "INVALID_ARGS", "platform_id must be a project platform UUID"};
+        if (!id) return {false, {}, CommandError::kInvalidArguments, "platform_id must be a project platform UUID"};
         for (qsizetype i = 0; i < after.root.platforms.size(); ++i) {
             if (after.root.platforms[i].id == *id) index = i;
         }
-        if (index < 0) return {false, {}, "PLATFORM_NOT_FOUND", "Platform ID is not defined in this project"};
+        if (index < 0) return {false, {}, CommandError::kPlatformNotFound, "Platform ID is not defined in this project"};
         definition = after.root.platforms[index];
     }
 
     if (operation == Operation::Create || operation == Operation::Rename) {
         if (!args.value("name").isString() || !Platforms::validateName(args.value("name").toString(), &error))
-            return {false, {}, "INVALID_ARGS", error.isEmpty() ? QStringLiteral("name must be a string") : error};
+            return {false, {}, CommandError::kInvalidArguments, error.isEmpty() ? QStringLiteral("name must be a string") : error};
         definition.name = args.value("name").toString();
     }
     if (operation == Operation::Create || operation == Operation::Base) {
         const auto base = Platforms::parseBasePlatform(args.value("base_platform").toString());
-        if (!base) return {false, {}, "INVALID_ARGS", "base_platform must be Windows, macOS, Linux, Android, or iOS"};
+        if (!base) return {false, {}, CommandError::kInvalidArguments, "base_platform must be Windows, macOS, Linux, Android, or iOS"};
         if (operation == Operation::Create) definition.id = QUuid::createUuid();
         definition.basePlatform = *base;
     }
@@ -327,7 +331,7 @@ ActionResult executeEdit(ProjectManager* manager, Operation operation, const QJs
         after.root.selected.append(id);
     } else if (operation == Operation::Delete) {
         if (after.root.platforms.size() == 1)
-            return {false, {}, "LAST_PLATFORM", "The last project platform cannot be deleted"};
+            return {false, {}, CommandError::kLastPlatform, "The last project platform cannot be deleted"};
         after.root.platforms.removeAt(index);
         after.root.selected.removeAll(id);
         if (after.root.current == id) after.root.current = Platforms::idString(after.root.platforms.first().id);
@@ -336,7 +340,7 @@ ActionResult executeEdit(ProjectManager* manager, Operation operation, const QJs
         after.root.platforms[index] = definition;
     }
     if (!Platforms::validatePlatforms(after.root.platforms, &error))
-        return {false, {}, "INVALID_ARGS", error};
+        return {false, {}, CommandError::kInvalidArguments, error};
     ActionResult result;
     result.success = true;
     result.data = {{"platform_id", id}, {"platform", definition.toJson()}};
@@ -349,31 +353,31 @@ ActionResult executeEdit(ProjectManager* manager, Operation operation, const QJs
 ActionResult applyPlatforms(ProjectManager* manager, const QJsonObject& args)
 {
     if (!manager || !manager->isProjectOpen())
-        return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
+        return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
     if (args.keys() != QStringList{"expected_platforms", "platforms"}
         || !args.value("platforms").isArray() || !args.value("expected_platforms").isArray())
-        return {false, {}, "INVALID_ARGS", "Provide platforms and expected_platforms arrays"};
+        return {false, {}, CommandError::kInvalidArguments, "Provide platforms and expected_platforms arrays"};
     const auto* project = manager->currentProject();
     if (args.value("expected_platforms").toArray() != Platforms::platformsToJson(project->platforms))
-        return {false, {}, "PLATFORM_EDIT_CONFLICT", "Project platforms changed. Reload settings before applying."};
+        return {false, {}, CommandError::kPlatformEditConflict, "Project platforms changed. Reload settings before applying."};
     QString error;
     if (!Platforms::validateProject(*project, &error))
-        return {false, {}, "INVALID_PROJECT", error};
+        return {false, {}, CommandError::kInvalidProject, error};
     QJsonArray rows;
     for (const auto& value : args.value("platforms").toArray()) {
-        if (!value.isObject()) return {false, {}, "INVALID_ARGS", "Platform definitions must be objects"};
+        if (!value.isObject()) return {false, {}, CommandError::kInvalidArguments, "Platform definitions must be objects"};
         auto row = value.toObject();
         if (!row.contains("id")) row.insert("id", Platforms::idString(QUuid::createUuid()));
         else {
             const auto* existing = Platforms::find(project->platforms, QUuid(row.value("id").toString()));
             if (!existing)
-                return {false, {}, "PLATFORM_NOT_FOUND", "Omit id when creating a platform"};
+                return {false, {}, CommandError::kPlatformNotFound, "Omit id when creating a platform"};
         }
         rows.append(row);
     }
     QVector<ProjectPlatform> platforms;
     if (!Platforms::platformsFromJson(rows, &platforms, &error))
-        return {false, {}, "INVALID_ARGS", error};
+        return {false, {}, CommandError::kInvalidArguments, error};
     ActionResult result{true, {{"platforms", rows}}};
     if (rows == Platforms::platformsToJson(project->platforms)) return result;
     EditState before{captureRoot(*project), {}};
@@ -411,9 +415,9 @@ void registerProjectPlatformActions(ActionManager& manager, ProjectManager* proj
     list.undoable = false;
     list.paramSchema = projectPlatformCommandSchema(list.id);
     list.handler = [projectManager](const QJsonObject& args) -> ActionResult {
-        if (!args.isEmpty()) return {false, {}, "INVALID_ARGS", "This query takes no arguments"};
+        if (!args.isEmpty()) return {false, {}, CommandError::kInvalidArguments, "This query takes no arguments"};
         if (!projectManager || !projectManager->isProjectOpen())
-            return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
+            return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
         const auto& platforms = projectManager->currentProject()->platforms;
         return {true, {{"platforms", Platforms::platformsToJson(platforms)},
                        {"base_platforms", QJsonArray{"Windows", "macOS", "Linux", "Android", "iOS"}}}, {}, {}};

@@ -25,7 +25,7 @@ const PropertySchema& actionInspectorSchema()
             {.field="order", .type=PropType::Int, .label="#",
              .flags={.serialize=false, .settableByName=false, .state=true}},
             {.field="type", .type=PropType::Enum, .label="Type"},
-            {.field="targetObjectID", .type=PropType::ObjectRef, .label="Target"},
+            {.field="targetGuid", .type=PropType::ObjectRef, .label="Target"},
             {.field="delaySec", .type=PropType::Float, .label="Delay", .unit=" s"},
             {.field="details", .type=PropType::Struct,
              .flags={.serialize=false, .settableByName=false, .state=true}},

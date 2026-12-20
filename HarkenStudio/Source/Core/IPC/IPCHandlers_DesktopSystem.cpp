@@ -1,4 +1,5 @@
 #include "IPCDesktopInternal.h"
+#include "../ObjectCommand.h"
 #include "DesktopWidgetTargets.h"
 #include "ThemeManager.h"
 #include "RuntimeBridge/RemoteConnection.h"
@@ -6,6 +7,7 @@
 #include "../NamedLayoutStore.h"
 #include "../SelectionRouter.h"
 #include "../../Widgets/Inspector/InspectorPanel.h"
+#include "../CommandErrors.h"
 #include <QCoreApplication>
 #include <QStandardPaths>
 #include <QThread>
@@ -21,7 +23,7 @@ void IPCServer::registerDesktopSystemHandlers()
         if (themeId == QStringLiteral("dark"))
             themeId = builtinThemeId();
         if (themeId.isEmpty())
-            return errorResponse("INVALID_ARGS", "theme is required");
+            return errorResponse(CommandError::kInvalidArguments, "theme is required");
 
         ThemeManager& manager = ThemeManager::instance();
         ThemeManagerOperationResult result;
@@ -50,7 +52,7 @@ void IPCServer::registerDesktopSystemHandlers()
     });
     registerDesktopHandler("get_remote_connection_status", [this](const QJsonObject&) -> QJsonObject {
         if (!mainWindow_ || !mainWindow_->remoteConnection())
-            return errorResponse("REMOTE_NOT_AVAILABLE", "Remote connection controller is unavailable");
+            return errorResponse(CommandError::kRemoteNotAvailable, "Remote connection controller is unavailable");
         const auto* remote = mainWindow_->remoteConnection();
         const auto target = remote->target();
         const auto snapshot = remote->snapshot();
@@ -72,17 +74,18 @@ void IPCServer::registerDesktopSystemHandlers()
     });
     registerDesktopHandler("get_selected_bus", [this](const QJsonObject&) {
         if (!mainWindow_)
-            return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+            return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
         if (!projectManager_ || !projectManager_->isProjectOpen())
-            return errorResponse("NO_PROJECT_OPEN", "No project is currently open");
+            return errorResponse(CommandError::kNoProjectOpen, "No project is currently open");
         const auto* router = mainWindow_->findChild<SelectionRouter*>();
         if (!router)
-            return errorResponse("SELECTION_NOT_AVAILABLE", "Selection controller is unavailable");
+            return errorResponse(CommandError::kSelectionNotAvailable, "Selection controller is unavailable");
         const auto* item = router->activeItem();
         if (!item || item->type != ProjectItem::Type::Bus)
             return successResponse(QJsonObject{{"selected", false}});
-        return successResponse(QJsonObject{{"selected", true},
-            {"bus_id", static_cast<qint64>(item->objectID)}, {"name", item->name}});
+        QJsonObject data = objectIdentity(projectManager_->currentProject(), item);
+        data.insert(QStringLiteral("selected"), true);
+        return successResponse(data);
     });
     registerDesktopHandler("get_panel_rect", [this](const QJsonObject& args) { return handleGetPanelRect(args); });
     registerDesktopHandler("get_current_layout", [this](const QJsonObject& args) { return handleGetCurrentLayout(args); });
@@ -90,26 +93,26 @@ void IPCServer::registerDesktopSystemHandlers()
     registerDesktopHandler("get_inspector_context", [this](const QJsonObject& args) { return handleGetInspectorContext(args); });
     registerDesktopHandler("create_inspector_panel", [this](const QJsonObject& args) -> QJsonObject {
         if (!mainWindow_)
-            return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+            return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
 
-        const QString path = args.value("path").toString();
         int panelId = 0;
-        if (!path.isEmpty()) {
+        if (args.contains(QStringLiteral("id"))) {
             auto* project = ProjectManager::instance().currentProject();
-            if (!project) return errorResponse("NO_PROJECT", "No project open");
-            auto* item = findItemByPathInProject(project, path);
-            if (!item) return errorResponse("NOT_FOUND", "Object not found: " + path);
+            if (!project) return errorResponse(CommandError::kNoProjectOpen, "No project open");
+            const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
+            auto* item = resolved.item;
+            if (!item) return errorResponse(resolved.code, resolved.message);
             mainWindow_->openItemInNewInspector(item, MainWindow::PreferredOpenArea::CentralTab);
             panelId = mainWindow_->lastFocusedInspectorPanelId();
         } else {
             auto* panel = mainWindow_->createInspectorPanel();
-            if (!panel) return errorResponse("CREATE_FAILED", "Failed to create inspector panel");
+            if (!panel) return errorResponse(CommandError::kCreateFailed, "Failed to create inspector panel");
             panelId = panel->panelId();
         }
 
         auto* ip = mainWindow_->findInspectorPanel(panelId);
         if (!ip)
-            return errorResponse("CREATE_FAILED", "Failed to create inspector panel");
+            return errorResponse(CommandError::kCreateFailed, "Failed to create inspector panel");
         return successResponse(QJsonObject{
             {"panel_id", panelId},
             {"widget_id", desktopWidgetId(ip)},
@@ -120,11 +123,11 @@ void IPCServer::registerDesktopSystemHandlers()
     });
     registerDesktopHandler("create_editor", [this](const QJsonObject& args) -> QJsonObject {
         if (!mainWindow_)
-            return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+            return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
 
         const QString want = args.value("type").toString().trimmed();
         if (want.isEmpty())
-            return errorResponse("INVALID_ARGS", "type is required",
+            return errorResponse(CommandError::kInvalidArguments, "type is required",
                 "Pass a creatable editor type string or label, e.g. \"ExternalEditor\" or \"External Editor\".");
 
         QString resolved;
@@ -140,14 +143,14 @@ void IPCServer::registerDesktopSystemHandlers()
             }
         }
         if (resolved.isEmpty())
-            return errorResponse("UNKNOWN_EDITOR_TYPE",
+            return errorResponse(CommandError::kUnknownEditorType,
                 QStringLiteral("No creatable editor type '%1'").arg(want),
                 QStringLiteral("Available: %1").arg(available.join(QStringLiteral(", "))));
 
         const QList<int> before = mainWindow_->workspacePanelInstanceIds(resolved);
 
         if (!mainWindow_->createWorkspacePanel(resolved))
-            return errorResponse("CREATE_FAILED",
+            return errorResponse(CommandError::kCreateFailed,
                 QStringLiteral("Failed to create editor type '%1'").arg(resolved));
 
         int newId = -1;
@@ -175,15 +178,15 @@ void IPCServer::registerDesktopSystemHandlers()
     });
     registerDesktopHandler("set_inspector_pinned", [this](const QJsonObject& args) -> QJsonObject {
         if (!mainWindow_)
-            return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+            return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
         if (!args.contains("panel_id"))
-            return errorResponse("INVALID_ARGS", "panel_id required");
+            return errorResponse(CommandError::kInvalidArguments, "panel_id required");
         const int panelId = args["panel_id"].toInt();
         const bool pinned = args.value("pinned").toBool(true);
 
         auto* ip = mainWindow_->findInspectorPanel(panelId);
         if (!ip)
-            return errorResponse("PANEL_NOT_FOUND",
+            return errorResponse(CommandError::kPanelNotFound,
                 QStringLiteral("No Inspector panel with panel_id=%1").arg(panelId));
 
         ip->setPinned(pinned);
@@ -191,7 +194,7 @@ void IPCServer::registerDesktopSystemHandlers()
     });
     registerDesktopHandler("list_inspector_panels", [this](const QJsonObject&) -> QJsonObject {
         if (!mainWindow_)
-            return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+            return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
         QJsonArray panels;
         for (InspectorPanel* ip : mainWindow_->allInspectorPanels()) {
             if (!ip) continue;
@@ -207,12 +210,12 @@ void IPCServer::registerDesktopSystemHandlers()
     });
     registerDesktopHandler("close_inspector_panel", [this](const QJsonObject& args) -> QJsonObject {
         if (!mainWindow_)
-            return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+            return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
         if (!args.contains("panel_id"))
-            return errorResponse("INVALID_ARGS", "panel_id required");
+            return errorResponse(CommandError::kInvalidArguments, "panel_id required");
         const int panelId = args["panel_id"].toInt();
         if (!mainWindow_->findInspectorPanel(panelId))
-            return errorResponse("PANEL_NOT_FOUND", QString("No Inspector panel with panel_id=%1").arg(panelId));
+            return errorResponse(CommandError::kPanelNotFound, QString("No Inspector panel with panel_id=%1").arg(panelId));
         mainWindow_->closeInspectorPanel(panelId);
         return successResponse(QJsonObject{{"panel_id", panelId}, {"closed", true}});
     });
@@ -223,10 +226,10 @@ void IPCServer::registerDesktopSystemHandlers()
 QJsonObject IPCServer::handleGetPanelRect(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+        return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
     const QString name = args.value("name").toString().trimmed();
     if (name.isEmpty())
-        return errorResponse("INVALID_ARGS", "name is required; use list_panels to discover panel names");
+        return errorResponse(CommandError::kInvalidArguments, "name is required; use list_panels to discover panel names");
     QWidget* panel = nullptr;
     for (const auto& summary : mainWindow_->workspaceWindowSummaries()) {
         if (!workspaceWindowSelectorMatches(name,
@@ -234,13 +237,13 @@ QJsonObject IPCServer::handleGetPanelRect(const QJsonObject& args)
                 summary.value("title").toString(), summary.value("instanceId").toInt()))
             continue;
         if (panel)
-            return errorResponse("AMBIGUOUS_PANEL", "Use a unique panel name from list_panels");
+            return errorResponse(CommandError::kAmbiguousPanel, "Use a unique panel name from list_panels");
         panel = mainWindow_->findChild<ads::CDockWidget*>(summary.value("name").toString());
     }
     if (!panel)
-        return errorResponse("PANEL_NOT_FOUND", QString("Panel '%1' not found").arg(name));
+        return errorResponse(CommandError::kPanelNotFound, QString("Panel '%1' not found").arg(name));
     if (!panel->isVisible())
-        return errorResponse("PANEL_NOT_VISIBLE", QString("Panel '%1' is not visible").arg(name));
+        return errorResponse(CommandError::kPanelNotVisible, QString("Panel '%1' is not visible").arg(name));
     const QRect rect(panel->mapToGlobal(QPoint(0, 0)), panel->size());
     return successResponse(QJsonObject{{"name", panel->objectName()},
         {"widget_id", desktopWidgetId(panel)},
@@ -253,7 +256,7 @@ QJsonObject IPCServer::handleSwitchView(const QJsonObject& args)
 
     if (viewName.isEmpty())
     {
-        return errorResponse("INVALID_ARGS",
+        return errorResponse(CommandError::kInvalidArguments,
                              "View name is required",
                              QStringLiteral("Valid views: %1")
                                  .arg(BuiltinLayouts::ids().join(QStringLiteral(", "))));
@@ -262,7 +265,7 @@ QJsonObject IPCServer::handleSwitchView(const QJsonObject& args)
     const BuiltinLayouts::Entry* builtin = BuiltinLayouts::findByToken(viewName);
     if (!builtin)
     {
-        return errorResponse("INVALID_VIEW",
+        return errorResponse(CommandError::kInvalidView,
                              QString("Unknown view: %1").arg(viewName),
                              QStringLiteral("Valid views: %1")
                                  .arg(BuiltinLayouts::ids().join(QStringLiteral(", "))));
@@ -271,7 +274,7 @@ QJsonObject IPCServer::handleSwitchView(const QJsonObject& args)
 
     if (!mainWindow_)
     {
-        return errorResponse("MAIN_WINDOW_NOT_AVAILABLE",
+        return errorResponse(CommandError::kMainWindowNotAvailable,
                              "MainWindow is not available",
                              "Ensure IPCServer.setMainWindow() is called.");
     }
@@ -287,7 +290,7 @@ QJsonObject IPCServer::handleSwitchView(const QJsonObject& args)
     }
     else
     {
-        return errorResponse("SWITCH_VIEW_FAILED",
+        return errorResponse(CommandError::kSwitchViewFailed,
                              QString("Failed to switch to view: %1").arg(viewName));
     }
 }
@@ -298,7 +301,7 @@ QJsonObject IPCServer::handleGetCurrentLayout(const QJsonObject& args)
 
     if (!mainWindow_)
     {
-        return errorResponse("MAIN_WINDOW_NOT_AVAILABLE",
+        return errorResponse(CommandError::kMainWindowNotAvailable,
                              "MainWindow is not available",
                              "Ensure IPCServer.setMainWindow() is called.");
     }
@@ -315,7 +318,7 @@ QJsonObject IPCServer::handleGetLayoutState(const QJsonObject& args)
     Q_UNUSED(args);
 
     if (!mainWindow_)
-        return errorResponse("MAIN_WINDOW_NOT_AVAILABLE",
+        return errorResponse(CommandError::kMainWindowNotAvailable,
                              "MainWindow is not available");
 
     QString currentView = mainWindow_->currentView();
@@ -337,13 +340,13 @@ QJsonObject IPCServer::handleGetLayoutState(const QJsonObject& args)
 QJsonObject IPCServer::handleResetLayout(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("MAIN_WINDOW_NOT_AVAILABLE",
+        return errorResponse(CommandError::kMainWindowNotAvailable,
                              "MainWindow is not available");
 
     const auto resolved = BuiltinLayouts::resolveResetTarget(
         args["layout"].toString(), mainWindow_->currentView());
     if (resolved.kind == BuiltinLayouts::ResetTargetKind::Invalid)
-        return errorResponse("INVALID_VIEW",
+        return errorResponse(CommandError::kInvalidView,
                              QString("Unknown view: %1").arg(resolved.canonical),
                              QStringLiteral("Valid views: %1")
                                  .arg(BuiltinLayouts::ids().join(QStringLiteral(", "))));
@@ -353,7 +356,7 @@ QJsonObject IPCServer::handleResetLayout(const QJsonObject& args)
         mainWindow_->switchToView(resolved.canonical);
 
     if (!mainWindow_->resetCurrentLayout())
-        return errorResponse("RESET_FAILED",
+        return errorResponse(CommandError::kResetFailed,
                              QString("Failed to reset layout: %1").arg(resolved.canonical));
 
     return successResponse(QJsonObject{
@@ -369,7 +372,7 @@ InspectorPanel* IPCServer::resolveInspectorForRouting(const QJsonObject& args, Q
         InspectorPanel* panel = mainWindow_ ? mainWindow_->findInspectorPanel(id) : nullptr;
         if (panel)
             return panel;
-        errOut = errorResponse("PANEL_NOT_FOUND",
+        errOut = errorResponse(CommandError::kPanelNotFound,
             QStringLiteral("No Inspector panel with panel_id=%1").arg(id));
         return nullptr;
     }
@@ -379,14 +382,14 @@ InspectorPanel* IPCServer::resolveInspectorForRouting(const QJsonObject& args, Q
 QJsonObject IPCServer::handleGetInspectorContext(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("INSPECTOR_NOT_AVAILABLE",
+        return errorResponse(CommandError::kInspectorNotAvailable,
                              "InspectorPanel is not available");
 
     QJsonObject errOut;
     auto* ip = resolveInspectorForRouting(args, errOut);
     if (!ip) {
         if (!errOut.isEmpty()) return errOut;
-        return errorResponse("INSPECTOR_NOT_AVAILABLE",
+        return errorResponse(CommandError::kInspectorNotAvailable,
                              "InspectorPanel is not available");
     }
 
@@ -399,15 +402,15 @@ QJsonObject IPCServer::handleGetInspectorContext(const QJsonObject& args)
 QJsonObject IPCServer::handleSaveNamedLayout(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("MAIN_WINDOW_NOT_AVAILABLE", "MainWindow not available");
+        return errorResponse(CommandError::kMainWindowNotAvailable, "MainWindow not available");
 
     QString name = args["name"].toString().trimmed();
     if (name.isEmpty())
-        return errorResponse("INVALID_ARGS", "name is required");
+        return errorResponse(CommandError::kInvalidArguments, "name is required");
 
     QString filePath;
     if (!mainWindow_->saveNamedLayout(name, &filePath))
-        return errorResponse("FILE_WRITE_ERROR", "Cannot write layout file");
+        return errorResponse(CommandError::kFileWriteError, "Cannot write layout file");
 
     return successResponse(QJsonObject{{"name", name}, {"path", filePath}});
 }
@@ -415,14 +418,14 @@ QJsonObject IPCServer::handleSaveNamedLayout(const QJsonObject& args)
 QJsonObject IPCServer::handleLoadNamedLayout(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("MAIN_WINDOW_NOT_AVAILABLE", "MainWindow not available");
+        return errorResponse(CommandError::kMainWindowNotAvailable, "MainWindow not available");
 
     QString name = args["name"].toString().trimmed();
     if (name.isEmpty())
-        return errorResponse("INVALID_ARGS", "name is required");
+        return errorResponse(CommandError::kInvalidArguments, "name is required");
 
     if (!mainWindow_->loadNamedLayout(name))
-        return errorResponse("LAYOUT_NOT_FOUND", QString("Named layout '%1' not found").arg(name));
+        return errorResponse(CommandError::kLayoutNotFound, QString("Named layout '%1' not found").arg(name));
 
     return successResponse(QJsonObject{{"name", name}, {"loaded", true}});
 }
@@ -431,18 +434,18 @@ QJsonObject IPCServer::handleDeleteNamedLayout(const QJsonObject& args)
 {
     QString name = args["name"].toString().trimmed();
     if (name.isEmpty())
-        return errorResponse("INVALID_ARGS", "name is required");
+        return errorResponse(CommandError::kInvalidArguments, "name is required");
 
     if (mainWindow_ && mainWindow_->deleteNamedLayout(name))
         return successResponse(QJsonObject{{"name", name}, {"deleted", true}});
 
-    return errorResponse("LAYOUT_NOT_FOUND", QString("Named layout '%1' not found").arg(name));
+    return errorResponse(CommandError::kLayoutNotFound, QString("Named layout '%1' not found").arg(name));
 }
 
 QJsonObject IPCServer::handleListPanels(const QJsonObject& )
 {
     if (!mainWindow_)
-        return errorResponse("MAIN_WINDOW_NOT_AVAILABLE", "MainWindow not available");
+        return errorResponse(CommandError::kMainWindowNotAvailable, "MainWindow not available");
 
     QJsonArray panels;
     for (const QVariantMap& summary : mainWindow_->workspaceWindowSummaries()) {
@@ -458,11 +461,11 @@ QJsonObject IPCServer::handleListPanels(const QJsonObject& )
 QJsonObject IPCServer::handleTogglePanel(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("MAIN_WINDOW_NOT_AVAILABLE", "MainWindow not available");
+        return errorResponse(CommandError::kMainWindowNotAvailable, "MainWindow not available");
 
     QString panelName = args["name"].toString().trimmed();
     if (panelName.isEmpty())
-        return errorResponse("INVALID_ARGS", "name is required (panel objectName)");
+        return errorResponse(CommandError::kInvalidArguments, "name is required (panel objectName)");
 
     QVariantMap current;
     for (const QVariantMap& summary : mainWindow_->workspaceWindowSummaries()) {
@@ -473,12 +476,12 @@ QJsonObject IPCServer::handleTogglePanel(const QJsonObject& args)
                 summary.value(QStringLiteral("title")).toString(),
                 summary.value(QStringLiteral("instanceId")).toInt())) {
             if (!current.isEmpty())
-                return errorResponse("AMBIGUOUS_PANEL", "Several panels match. Use a unique name from list_panels.");
+                return errorResponse(CommandError::kAmbiguousPanel, "Several panels match. Use a unique name from list_panels.");
             current = summary;
         }
     }
     if (current.isEmpty())
-        return errorResponse("PANEL_NOT_FOUND", QString("Panel '%1' not found").arg(panelName));
+        return errorResponse(CommandError::kPanelNotFound, QString("Panel '%1' not found").arg(panelName));
 
     bool newState;
     if (args.contains("visible"))
@@ -488,7 +491,7 @@ QJsonObject IPCServer::handleTogglePanel(const QJsonObject& args)
 
     QVariantMap updated;
     if (!mainWindow_->setWorkspaceWindowVisible(panelName, newState, &updated))
-        return errorResponse("PANEL_TOGGLE_FAILED",
+        return errorResponse(CommandError::kPanelToggleFailed,
             QString("Failed to set panel '%1' visible=%2").arg(panelName).arg(newState));
 
     return successResponse(QJsonObject::fromVariantMap(updated));
@@ -498,7 +501,7 @@ QJsonObject IPCServer::handleGetRecentLogs(const QJsonObject& args)
 {
     if (!mainWindow_)
     {
-        return errorResponse("MAIN_WINDOW_NOT_AVAILABLE",
+        return errorResponse(CommandError::kMainWindowNotAvailable,
                              "MainWindow is not available");
     }
 

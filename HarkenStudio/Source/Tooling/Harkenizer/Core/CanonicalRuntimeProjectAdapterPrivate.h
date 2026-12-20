@@ -26,7 +26,6 @@ struct CanonicalRuntimeProjectSourceIndexV1
     std::vector<harken::studio::ProjectItem*> definitions;
     std::vector<harken::studio::ProjectItem*> actions;
     std::vector<harken::studio::ProjectItem*> buses;
-    std::unordered_map<std::uint32_t, harken::studio::ProjectItem*> byObjectId;
     std::map<QUuid, harken::studio::ProjectItem*> byQtGuid;
     std::map<harken::studio::project_schema::AuthoringGuid, harken::studio::ProjectItem*> byGuid;
     std::unordered_map<harken::studio::ProjectItem*, harken::studio::ProjectItem*> parentDefinition;

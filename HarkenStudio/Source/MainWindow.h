@@ -159,12 +159,12 @@ public:
     Q_INVOKABLE bool loadNamedLayout(const QString& name);
     Q_INVOKABLE bool deleteNamedLayout(const QString& name);
     Q_INVOKABLE void rebuildLayoutsMenu();
-    Q_INVOKABLE void selectBus(uint32_t busID, bool reveal = false);
+    Q_INVOKABLE void selectBus(const QUuid& busGuid, bool reveal = false);
 
     void revealDock(ads::CDockWidget* dock);
     bool isDockLocked(ads::CDockWidget* dock) const;
-    void loadBusSignalChain(uint32_t busID);
-    void syncBusSelectionViews(uint32_t busID);
+    void loadBusSignalChain(const QUuid& busGuid);
+    void syncBusSelectionViews(const QUuid& busGuid);
 
     bool loadProject(
         const QString& path,
@@ -347,7 +347,7 @@ private:
                               const QStringList& packPaths = {},
                                bool includeUnchecked = false,
                                bool forceReexport = false);
-    void recordPackGenerationResult(const QString& packName, uint32_t objectID,
+    void recordPackGenerationResult(const QString& packName, const QUuid& objectGuid,
                                     bool success, const QString& outputPath,
                                     const QString& error, qint64 bytes,
                                     qint64 elapsedMs, const QString& platform,
@@ -426,7 +426,7 @@ private:
     void wireInspectorDockCloseHandler(ads::CDockWidget* dock);
 
     void wireInspectorPanelSignals(InspectorPanel* panel);
-    void locateProjectItem(uint32_t objectID);
+    void locateProjectItem(const QUuid& itemGuid);
 
     void openEditorForSlot(const QString& slot, ProjectItem* item,
                            const PlacementContext* placement);

@@ -38,8 +38,8 @@ public:
 
 public slots:
     void onProjectItemSelected(ProjectItem* item);
-    void onBlueprintNodeSelected(uint32_t anchorId);
-    void onBlueprintNodeDoubleClicked(uint32_t anchorId);
+    void onBlueprintNodeSelected(const QUuid& anchorGuid);
+    void onBlueprintNodeDoubleClicked(const QUuid& anchorGuid);
     void onBlueprintSelectionCleared();
     void onProjectItemDoubleClicked(ProjectItem* item);
     void onAudioFileSelected(const QString& path);

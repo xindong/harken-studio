@@ -82,14 +82,14 @@ public:
     std::optional<PlacementContext> selectedPlacementContext() const;
     IBlueprintSource::Scope currentScope() const;
 
-    void useSignalChainForBus(uint32_t busID);
+    void useSignalChainForBus(const QUuid& busGuid);
 
     void clear();
 
     SignalChainSource* activeSignalChainSource() const;
     SignalPathSource* activeSignalPathSource() const;
     NodeItem* signalPathNode(size_t occurrenceIndex) const;
-    std::optional<QPointF> nodePosition(uint32_t objectId) const;
+    std::optional<QPointF> nodePosition(const QUuid& objectGuid) const;
     ConnectionPath* signalPathEdge(size_t edgeIndex) const;
     NodeItem* signalPathGainNode(size_t edgeIndex) const;
     ConnectionPath* signalPathGainOutputEdge(size_t edgeIndex) const;
@@ -97,7 +97,7 @@ public:
 
     using ConnectResult = BlueprintConnectResult;
 
-    ConnectResult connectNodes(uint32_t fromId, uint32_t toId,
+    ConnectResult connectNodes(const QUuid& fromGuid, const QUuid& toGuid,
                                QString edgeType = QString(),
                                QString fromKind = QString(),
                                QString toKind = QString(),
@@ -105,12 +105,12 @@ public:
     ConnectResult connectSignalPathNodes(SignalPathEndpoint from, SignalPathEndpoint to,
                                          bool addSend = false);
     ConnectResult disconnectSignalPathEdges(const std::vector<size_t>& edgeIndices);
-    bool disconnectNodes(uint32_t fromId, uint32_t toId,
+    bool disconnectNodes(const QUuid& fromGuid, const QUuid& toGuid,
                          QString edgeType = QString(),
                          QString fromKind = QString(),
                          QString toKind = QString(),
                          SendType sendType = SendType::Send, bool duckTarget = false);
-    bool setNodeOverride(uint32_t itemId, bool override);
+    bool setNodeOverride(const QUuid& itemGuid, bool override);
 
     void                setFlowDirection(CanvasFlowDirection dir);
     CanvasFlowDirection flowDirection() const;
@@ -125,19 +125,19 @@ public:
     bool soundsFiltered() const { return soundsFiltered_; }
 
     static bool supportsHierarchyCollapse(ProjectItemType type);
-    void setHierarchyVisible(uint32_t objectId, bool visible);
-    Qt::CheckState hierarchyVisibility(uint32_t objectId) const;
+    void setHierarchyVisible(const QUuid& objectGuid, bool visible);
+    Qt::CheckState hierarchyVisibility(const QUuid& objectGuid) const;
     bool hasCollapsedHierarchy() const;
     const QSet<QUuid>& hiddenHierarchyRoots() const { return hiddenHierarchyRoots_; }
 
-    void setBusVisible(uint32_t busObjectId, bool visible);
-    Qt::CheckState busVisibility(uint32_t busObjectId) const;
+    void setBusVisible(const QUuid& busGuid, bool visible);
+    Qt::CheckState busVisibility(const QUuid& busGuid) const;
     bool hasCollapsedBuses() const;
     const QSet<QUuid>& hiddenBuses() const { return hiddenBuses_; }
 
-    void setChainVisible(uint32_t objectId, bool visible, bool recursive = true);
-    Qt::CheckState chainVisibility(uint32_t objectId) const;
-    bool canCollapseChain(uint32_t objectId) const;
+    void setChainVisible(const QUuid& objectGuid, bool visible, bool recursive = true);
+    Qt::CheckState chainVisibility(const QUuid& objectGuid) const;
+    bool canCollapseChain(const QUuid& objectGuid) const;
 
     void resetNodeLayout();
     // Scales the view so all items fit the viewport.
@@ -145,8 +145,8 @@ public:
 
 signals:
     void auditionTargetLockRequested(const QUuid& target);
-    void nodeSelected(uint32_t anchorId);
-    void nodeDoubleClicked(uint32_t anchorId);
+    void nodeSelected(const QUuid& anchorGuid);
+    void nodeDoubleClicked(const QUuid& anchorGuid);
     void selectionCleared();
     void signalChainViewChanged();
 
@@ -184,7 +184,7 @@ private slots:
     void onItemMoved(ProjectItem* item, ProjectItem* oldParent, ProjectItem* newParent);
     void onItemRenamed(ProjectItem* item, const QString& oldName);
     void onItemPropertyChanged(ProjectItem* item, const QString& propertyName);
-    void onBusChanged(uint32_t busID, const QString& propertyName);
+    void onBusChanged(const QUuid& busGuid, const QString& propertyName);
 
     void onSceneSelectionChanged();
 
@@ -199,7 +199,7 @@ private:
     enum class NodeKind : uint8_t { ProjectItem, Bus };
     struct NodeKey {
         NodeKind kind;
-        uint32_t id;
+        QUuid id;
         std::optional<size_t> occurrenceIndex{};
         bool operator==(NodeKey const& rhs) const {
             return kind == rhs.kind && id == rhs.id && occurrenceIndex == rhs.occurrenceIndex;
@@ -261,7 +261,7 @@ private:
         bool operator==(const CollapseReveal&) const = default;
     };
     std::map<QUuid, CollapseReveal> collapseReveals_;
-    std::unordered_map<uint32_t, Qt::CheckState> inputVisibility_;
+    QHash<QUuid, Qt::CheckState> inputVisibility_;
 
     using LayoutPositions = std::vector<std::pair<QString, QVariant>>;
     void layoutPathNodes_();
@@ -327,7 +327,7 @@ private:
     void paintLocationPing_(QPainter* painter);
 
     QVariantAnimation* locationPing_ = nullptr;
-    uint32_t locationPingObjectID_ = 0;
+    QUuid locationPingObjectGuid_;
     QMargins navigationViewportMargins_;
     QUuid auditionTarget_;
     QUuid auditionMarkerPressed_;
@@ -356,7 +356,7 @@ private:
     QString connectHintText_;
     NodeItem* nodeDragOrigin_ = nullptr;
     QPoint nodeDragStart_;
-    uint32_t selectionClickObjectID_ = 0;
+    QUuid selectionClickObjectGuid_;
     QPoint selectionClickStart_;
     std::vector<SignalPathEndpoint> nodeDragSources_;
 

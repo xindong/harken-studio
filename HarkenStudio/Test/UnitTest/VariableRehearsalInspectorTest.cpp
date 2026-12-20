@@ -3,6 +3,7 @@
 #include "Components/VMixNode.h"
 #include "Components/VSelection.h"
 #include "Components/VVariable.h"
+#include "ObjectRegistry.h"
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
 #include "UndoCommands.h"
@@ -83,10 +84,11 @@ protected:
         auto* selection = container_->compOrCreate<harken::studio::VSelection>();
         selection->mode = harken::studio::SelectionMode::Match;
         auto grid = selection->matchGrid();
-        ASSERT_TRUE(grid.addAxis(smooth_->guid));
-        ASSERT_TRUE(grid.addRow(child_->guid));
+        ASSERT_TRUE(grid.addAxis(smooth_->guid()));
+        ASSERT_TRUE(grid.addRow(child_->guid()));
         ASSERT_TRUE(grid.setCell(0, 0, harken::studio::DiscreteGridCell(smoothVariable->labels.front().id)));
         ASSERT_TRUE(selection->selections.setMatchGrid(grid));
+        projectManager.currentProject()->registry().touch(container_->guid());
 
         harken::studio::UndoRedoManager::instance().clear();
     }
@@ -134,10 +136,10 @@ TEST_F(VariableRehearsalInspectorTest, RangeChangesPreserveConsumerShapeAndUndoA
     auto* selection = container_->comp<harken::studio::VSelection>();
     selection->mode = harken::studio::SelectionMode::Blend;
     selection->selections = {};
-    harken::studio::MixingChildDef curve{child_->guid,
+    harken::studio::MixingChildDef curve{child_->guid(),
         {{0.0f, 0.0f}, {40.0f, 0.8f}, {100.0f, 0.2f}},
         {{10.0f, 0.1f, 30.0f, 0.7f}, {55.0f, 0.9f, 80.0f, 0.4f}}};
-    harken::studio::MixingDef mixing{{{smooth_->guid, {curve}}}};
+    harken::studio::MixingDef mixing{{{smooth_->guid(), {curve}}}};
     ASSERT_TRUE(selection->selections.setMixing(mixing));
     const auto platform = manager.currentProject()->platforms.front().id;
     auto platformMixing = selection->selections.mixing();
@@ -152,8 +154,9 @@ TEST_F(VariableRehearsalInspectorTest, RangeChangesPreserveConsumerShapeAndUndoA
     ASSERT_NE(otherChild, nullptr);
     auto* otherSelection = otherContainer->comp<harken::studio::VSelection>();
     auto otherMixing = mixing;
-    otherMixing.rows.front().children.front().target = otherChild->guid;
+    otherMixing.rows.front().children.front().target = otherChild->guid();
     ASSERT_TRUE(otherSelection->selections.setMixing(otherMixing));
+    manager.currentProject()->registry().touch({container_->guid(), otherContainer->guid()});
     const auto otherBefore = otherSelection->selections.toJson();
 
     harken::studio::MixingEditorWidget editor;
@@ -161,7 +164,7 @@ TEST_F(VariableRehearsalInspectorTest, RangeChangesPreserveConsumerShapeAndUndoA
     editor.selectChild(0, 0);
     harken::studio::UndoRedoManager::instance().clear();
     const auto result = harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        QJsonObject{{"authoring_handle", static_cast<qint64>(smooth_->objectID)},
+        QJsonObject{{"id", smooth_->guid().toString(QUuid::WithoutBraces)},
                     {"property", "range"}, {"value", QJsonArray{10.0, 10.01}},
                     {"range_policy", "stretch"}});
     ASSERT_TRUE(result.success) << result.errorMessage.toStdString();
@@ -200,15 +203,16 @@ TEST_F(VariableRehearsalInspectorTest, UnrepresentableRangeChangesLeaveNoPartial
 {
     auto* selection = container_->comp<harken::studio::VSelection>();
     selection->selections = {};
-    harken::studio::MixingChildDef curve{child_->guid,
+    harken::studio::MixingChildDef curve{child_->guid(),
         {{0.0f, 0.0f}, {50.0f, 1.0f}, {100.0f, 0.0f}}, {}};
     curve.normalize();
-    ASSERT_TRUE(selection->selections.setMixing({{{smooth_->guid, {curve}}}}));
+    ASSERT_TRUE(selection->selections.setMixing({{{smooth_->guid(), {curve}}}}));
+    harken::studio::ProjectManager::instance().currentProject()->registry().touch(container_->guid());
     const auto before = selection->selections.toJson();
     const auto declaration = smooth_->comp<harken::studio::VVariable>()->toJson();
     harken::studio::UndoRedoManager::instance().clear();
     const auto result = harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        QJsonObject{{"authoring_handle", static_cast<qint64>(smooth_->objectID)},
+        QJsonObject{{"id", smooth_->guid().toString(QUuid::WithoutBraces)},
                     {"property", "range"}, {"value", QJsonArray{16777216.0, 16777218.0}},
                     {"range_policy", "stretch"}});
     EXPECT_FALSE(result.success);
@@ -228,16 +232,16 @@ TEST_F(VariableRehearsalInspectorTest, RehearsalDoesNotTouchDirtyUndoOrProjectBy
     undo->setClean();
     const int count = undo->count();
     const int index = undo->index();
-    const bool containerDirty = container_->isDirtyObject();
-    const bool variableDirty = smooth_->isDirtyObject();
+    const bool containerDirty = harken::studio::ProjectManager::instance().isItemDirty(*container_);
+    const bool variableDirty = harken::studio::ProjectManager::instance().isItemDirty(*smooth_);
 
-    ASSERT_TRUE(projectManager.variableRehearsal().setOverride(smooth_->guid, 62.5f));
+    ASSERT_TRUE(projectManager.variableRehearsal().setOverride(smooth_->guid(), 62.5f));
 
     EXPECT_EQ(undo->count(), count);
     EXPECT_EQ(undo->index(), index);
     EXPECT_TRUE(undo->isClean());
-    EXPECT_EQ(container_->isDirtyObject(), containerDirty);
-    EXPECT_EQ(smooth_->isDirtyObject(), variableDirty);
+    EXPECT_EQ(harken::studio::ProjectManager::instance().isItemDirty(*container_), containerDirty);
+    EXPECT_EQ(harken::studio::ProjectManager::instance().isItemDirty(*smooth_), variableDirty);
     ASSERT_TRUE(projectManager.saveProject());
     EXPECT_EQ(readFile(projectPath), before);
 }
@@ -250,10 +254,10 @@ TEST_F(VariableRehearsalInspectorTest, RangePoliciesPreserveConsumerFunctionsAnd
     variable->defaultValue = 75.0f;
     selection->mode = harken::studio::SelectionMode::Blend;
     selection->selections = {};
-    harken::studio::MixingChildDef curve{child_->guid,
+    harken::studio::MixingChildDef curve{child_->guid(),
         {{0.0f, 0.1f}, {40.0f, 0.8f}, {100.0f, 0.3f}},
         {{10.0f, 0.2f, 30.0f, 0.7f}, {55.0f, 0.9f, 80.0f, 0.4f}}};
-    ASSERT_TRUE(selection->selections.setMixing({{{smooth_->guid, {curve}}}}));
+    ASSERT_TRUE(selection->selections.setMixing({{{smooth_->guid(), {curve}}}}));
     const auto platform = manager.currentProject()->platforms.front().id;
     auto outside = curve;
     outside.points = {{70.0f, 1.0f}, {100.0f, 0.5f}};
@@ -265,7 +269,7 @@ TEST_F(VariableRehearsalInspectorTest, RangePoliciesPreserveConsumerFunctionsAnd
     const auto oldSelection = selection->selections;
 
     auto* mix = child_->comp<harken::studio::VMixNode>();
-    auto binding = harken::studio::BindingSemantics::defaultBinding(harken::studio::BindingSemantics::volumeAddress(), smooth_->guid);
+    auto binding = harken::studio::BindingSemantics::defaultBinding(harken::studio::BindingSemantics::volumeAddress(), smooth_->guid());
     binding.guid = QUuid::createUuid();
     binding.curve = {{0.0f, -48.0f}, {0.4f, -6.0f}, {1.0f, -24.0f}};
     binding.handles = {{0.1f, -72.0f, 0.3f, 0.0f}, {0.5f, -3.0f, 0.8f, -48.0f}};
@@ -281,10 +285,11 @@ TEST_F(VariableRehearsalInspectorTest, RangePoliciesPreserveConsumerFunctionsAnd
     for (float value : {80.0f, 50.0f, 10.0f}) {
         harken::studio::VActionStep step;
         step.type = harken::studio::VActionStep::Type::SetVariable;
-        step.targetObjectID = smooth_->objectID;
+        step.targetGuid = smooth_->guid();
         step.value = value;
         action->steps.push_back(step);
     }
+    manager.currentProject()->registry().touch({container_->guid(), child_->guid(), actionItem->guid()});
     const auto snapshot = [&] {
         return QJsonObject{{"variable", variable->toJson()}, {"selection", selection->selections.toJson()},
                            {"bindings", mix->bindings.toJson()}, {"action", action->toJson()}};
@@ -295,7 +300,7 @@ TEST_F(VariableRehearsalInspectorTest, RangePoliciesPreserveConsumerFunctionsAnd
     const auto connection = QObject::connect(&manager, &harken::studio::ProjectManager::itemPropertyChanged,
         &manager, [&](harken::studio::ProjectItem*, const QString&, const QObject*) { observations.push_back(snapshot()); });
     const auto disconnect = qScopeGuard([&] { QObject::disconnect(connection); });
-    QJsonObject args{{"authoring_handle", static_cast<qint64>(smooth_->objectID)},
+    QJsonObject args{{"id", smooth_->guid().toString(QUuid::WithoutBraces)},
                      {"property", "range"}, {"value", QJsonArray{20.0, 60.0}}};
     const auto pending = harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"), args);
     EXPECT_FALSE(pending.success);
@@ -353,15 +358,16 @@ TEST_F(VariableRehearsalInspectorTest, InspectorCancelIsReadOnlyAndEachChoiceCom
     auto* selection = container_->comp<harken::studio::VSelection>();
     selection->selections = {};
     selection->mode = harken::studio::SelectionMode::Blend;
-    auto curve = harken::studio::MixingChildDef::unity(child_->guid, 0.0f, 100.0f);
+    auto curve = harken::studio::MixingChildDef::unity(child_->guid(), 0.0f, 100.0f);
     curve.points.back().value = 0.0f;
     curve.handles = {{0.0f, 1.0f, 100.0f, 0.0f}};
-    ASSERT_TRUE(selection->selections.setMixing({{{smooth_->guid, {curve}}}}));
+    ASSERT_TRUE(selection->selections.setMixing({{{smooth_->guid(), {curve}}}}));
+    manager.currentProject()->registry().touch(container_->guid());
     ASSERT_TRUE(manager.saveProject());
     harken::studio::UndoRedoManager::instance().clear();
     const auto before = selection->selections.toJson();
-    const bool wasDirty = smooth_->isDirtyObject();
-    const bool containerWasDirty = container_->isDirtyObject();
+    const bool wasDirty = harken::studio::ProjectManager::instance().isItemDirty(*smooth_);
+    const bool containerWasDirty = harken::studio::ProjectManager::instance().isItemDirty(*container_);
     harken::studio::InspectorPanel inspector;
     inspector.showItemInspector(smooth_);
     auto* range = inspector.findChild<harken::studio::RangeField*>(QStringLiteral("prop_range"));
@@ -393,8 +399,8 @@ TEST_F(VariableRehearsalInspectorTest, InspectorCancelIsReadOnlyAndEachChoiceCom
         if (choice == QLatin1String("cancel")) {
             EXPECT_EQ(commits, 0);
             EXPECT_EQ(range->highValue(), 100.0);
-            EXPECT_EQ(smooth_->isDirtyObject(), wasDirty);
-            EXPECT_EQ(container_->isDirtyObject(), containerWasDirty);
+            EXPECT_EQ(harken::studio::ProjectManager::instance().isItemDirty(*smooth_), wasDirty);
+            EXPECT_EQ(harken::studio::ProjectManager::instance().isItemDirty(*container_), containerWasDirty);
             EXPECT_FALSE(harken::studio::UndoRedoManager::instance().canUndo());
         } else {
             EXPECT_EQ(harken::studio::UndoRedoManager::instance().undoStack()->count(), 1);
@@ -417,15 +423,16 @@ TEST_F(VariableRehearsalInspectorTest, FixedBindingDomainsPreserveEndpointExtens
     variable->defaultValue = 150.0f;
     container_->comp<harken::studio::VSelection>()->selections = {};
     auto* mix = child_->comp<harken::studio::VMixNode>();
-    auto binding = harken::studio::BindingSemantics::defaultBinding(harken::studio::BindingSemantics::pitchAddress(), smooth_->guid);
+    auto binding = harken::studio::BindingSemantics::defaultBinding(harken::studio::BindingSemantics::pitchAddress(), smooth_->guid());
     binding.guid = QUuid::createUuid();
     binding.curve = {{0.0f, -100.0f}, {0.5f, 50.0f}, {1.0f, 100.0f}};
     binding.handles = {{0.0f, -100.0f, 0.3f, 50.0f}, {0.7f, -50.0f, 1.0f, 100.0f}};
     ASSERT_TRUE(mix->bindings.upsert(binding));
+    harken::studio::ProjectManager::instance().currentProject()->registry().touch({container_->guid(), child_->guid()});
     const auto original = *mix->bindings.find(binding.runtimeId());
     for (const auto bounds : {QJsonArray{0.0, 300.0}, QJsonArray{10.0, 20.0}, QJsonArray{250.0, 300.0}}) {
         const auto result = harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-            QJsonObject{{"authoring_handle", static_cast<qint64>(smooth_->objectID)},
+            QJsonObject{{"id", smooth_->guid().toString(QUuid::WithoutBraces)},
                          {"property", "range"}, {"value", bounds}, {"range_policy", "fix"}});
         ASSERT_TRUE(result.success) << result.errorMessage.toStdString();
         const auto* updated = mix->bindings.find(binding.runtimeId());
@@ -449,7 +456,7 @@ TEST_F(VariableRehearsalInspectorTest, FixedBindingDomainsPreserveEndpointExtens
     ASSERT_TRUE(mix->bindings.upsert(binding));
     const auto before = mix->bindings.toJson();
     const auto declaration = variable->toJson();
-    QJsonObject args{{"authoring_handle", static_cast<qint64>(smooth_->objectID)},
+    QJsonObject args{{"id", smooth_->guid().toString(QUuid::WithoutBraces)},
                      {"property", "range"}, {"value", QJsonArray{0.0, 300.0}}};
     const auto pending = harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"), args);
     EXPECT_EQ(pending.errorCode, QStringLiteral("VARIABLE_RANGE_POLICY_REQUIRED"));
@@ -476,13 +483,14 @@ TEST_F(VariableRehearsalInspectorTest, RangePoliciesKeepDiscreteWritesLegalWitho
     auto* action = actionItem->comp<harken::studio::VAction>();
     harken::studio::VActionStep step;
     step.type = harken::studio::VActionStep::Type::SetVariable;
-    step.targetObjectID = smooth_->objectID;
+    step.targetGuid = smooth_->guid();
     step.value = 50.0f;
     action->steps = {step};
+    manager.currentProject()->registry().touch(actionItem->guid());
     harken::studio::UndoRedoManager::instance().clear();
     for (const auto& policy : {QStringLiteral("stretch"), QStringLiteral("fix")}) {
         const auto declaration = variable->toJson();
-        QJsonObject args{{"authoring_handle", static_cast<qint64>(smooth_->objectID)},
+        QJsonObject args{{"id", smooth_->guid().toString(QUuid::WithoutBraces)},
                          {"property", "range"}, {"value", QJsonArray{1.0, 8.0}}, {"range_policy", policy}};
         const auto blocked = harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"), args);
         EXPECT_EQ(blocked.errorCode, QStringLiteral("VARIABLE_RANGE_CONFLICT"));

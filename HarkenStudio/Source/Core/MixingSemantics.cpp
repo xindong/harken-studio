@@ -178,7 +178,7 @@ bool validateTargets(const ProjectItem& owner, const MixingDef& mixing, QString*
         for (const auto& child : row.children)
             if (!GridSemantics::isGridTargetCandidate(owner, child.target)) {
                 if (error) *error = QStringLiteral("Container '%1' Mixing target %2 is not a direct child")
-                    .arg(owner.name, child.target.toString(QUuid::WithoutBraces));
+                    .arg(owner.name(), child.target.toString(QUuid::WithoutBraces));
                 return false;
             }
     return true;

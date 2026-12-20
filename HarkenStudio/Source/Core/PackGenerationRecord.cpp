@@ -6,7 +6,7 @@ namespace harken::studio {
 QJsonObject PackGenerationRecord::toJson() const
 {
     return {{QStringLiteral("packName"), packName},
-            {QStringLiteral("objectID"), static_cast<qint64>(objectID)},
+            {QStringLiteral("objectGuid"), objectGuid.isNull() ? QString() : objectGuid.toString(QUuid::WithoutBraces)},
             {QStringLiteral("source"), source},
             {QStringLiteral("unitKey"), resolvedUnitKey()},
             {QStringLiteral("platform_id"), platform},
@@ -26,8 +26,8 @@ QJsonObject PackGenerationRecord::toJson() const
 QString PackGenerationRecord::resolvedUnitKey() const
 {
     if (!unitKey.isEmpty()) return unitKey;
-    if (source == QLatin1String("Action") && objectID != 0)
-        return QStringLiteral("a:") + QString::number(objectID);
+    if (source == QLatin1String("Action") && !objectGuid.isNull())
+        return QStringLiteral("a:") + objectGuid.toString(QUuid::WithoutBraces);
     return source + QLatin1Char(':') + packName;
 }
 

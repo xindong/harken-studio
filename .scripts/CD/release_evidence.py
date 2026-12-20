@@ -52,8 +52,6 @@ COMPONENT_INPUTS = (
     {"id": "pffft", "notice": "PFFFT, embedded in r8brain-free-src", "parent": "r8brain", "scope": "source-only",
      "url": "https://github.com/avaneev/r8brain-free-src",
      "evidence": ["HarkenStudio/ThirdParty/r8brain-free-src/fft/pffft.h"]},
-    {"id": "lmdb", "notice": "LMDB", "path": "HarkenStudio/ThirdParty/lmdb",
-     "url": "https://www.openldap.org/software/repo.html", "legalFiles": ["LMDB-LICENSE.txt"]},
     {"id": "dr-wav", "notice": "dr_wav (dr_libs)", "path": "HarkenStudio/ThirdParty/dr_wav", "products": ["studio"],
      "url": "https://github.com/mackron/dr_libs", "evidence": ["HarkenStudio/ThirdParty/dr_wav/dr_wav.h"]},
     {"id": "qwindowkit", "notice": "QWindowKit", "sourceDirectory": "qwindowkit-src",
@@ -251,7 +249,7 @@ def build_model(build_dir: Path, product: str, configuration: str, extra_targets
         record_runtime_install(build_dir, install_prefix, reply, configs[0], artifacts)
     cache = {entry["name"]: entry["value"] for entry in objects["cache"]["entries"]}
     option_names = {"CMAKE_OSX_ARCHITECTURES", "CMAKE_OSX_DEPLOYMENT_TARGET", "CMAKE_MSVC_RUNTIME_LIBRARY",
-                    "ANDROID_ABI", "ANDROID_PLATFORM", "ANDROID_STL", "HARKEN_DISABLE_LMDB",
+                    "ANDROID_ABI", "ANDROID_PLATFORM", "ANDROID_STL",
                     "BUILD_SHARED_LIBS", "BUILD_STATIC", "MZ_LIBCOMP", "MZ_ZLIB_FLAVOR"}
     return {"identity": identity, "sourceState": source_state, "paths": paths, "artifacts": artifacts,
             "targets": sorted(target["name"] for target in targets.values()), "cache": cache,

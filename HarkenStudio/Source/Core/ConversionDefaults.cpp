@@ -1,6 +1,7 @@
 #include "ConversionDefaults.h"
 
 #include "FieldGroupProjectAdapter.h"
+#include "ObjectRegistry.h"
 #include "ProjectTypes.h"
 
 #include <memory>
@@ -11,18 +12,12 @@ namespace harken::studio::ConversionDefaults {
 void createProjectPresets(ProjectData& project)
 {
     const auto addPreset = [&project](const QString& name, ConversionConfig config) {
-        auto item = std::make_shared<ProjectItem>(name, ProjectItem::Type::Conversion);
-        item->attachDefaultComponents();
-        item->objectID = project.generateObjectID();
-        item->guid = QUuid::createUuid();
+        auto item = project.registry().create(ProjectItem::Type::Conversion, name);
+        Q_ASSERT(item != nullptr);
         item->comp<VConversion>()->config = std::move(config);
-
-        ProjectFileBinding binding;
-        binding.parentFolder = QStringLiteral("Conversions");
-        binding.rootItem = item;
-        project.conversionItems.push_back(std::move(binding));
-        project.setObjectFileLocation(item.get(), nullptr, {});
-        return item->guid;
+        const bool attached = project.registry().attachRoot(item, ItemTypeCatalog::Bucket::Conversions);
+        Q_ASSERT(attached);
+        return item->guid();
     };
 
     constexpr std::uint64_t KiB = 1024;

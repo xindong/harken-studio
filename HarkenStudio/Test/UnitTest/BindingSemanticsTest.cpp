@@ -37,9 +37,9 @@ TEST(BindingSemantics, TypedLedgerRoundtripsCurveAndExtensions)
                   .toObject()[QStringLiteral("interpolation")].toString(),
               QStringLiteral("future"));
     QString error;
-    EXPECT_TRUE(harken::studio::validateCommandArguments({{"path", "Sound"}, {"binding", saved.first()}},
+    EXPECT_TRUE(harken::studio::validateCommandArguments({{"id", "Sound"}, {"binding", saved.first()}},
         harken::studio::commandInputSchema("set_binding"), &error)) << error.toStdString();
-    EXPECT_TRUE(harken::studio::validateCommandArguments({{"path", "Sound"}, {"bindings", saved}},
+    EXPECT_TRUE(harken::studio::validateCommandArguments({{"id", "Sound"}, {"bindings", saved}},
         harken::studio::commandInputSchema("set_modulator_binding"), &error)) << error.toStdString();
 }
 

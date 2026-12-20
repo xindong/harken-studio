@@ -139,7 +139,7 @@ def worker(work: Path, host: str, cli: Path, studio: Path):
         last = None
         while time.monotonic() < deadline:
             assert process.poll() is None, (process.returncode, screen())
-            code, last = execute(instance, "get_item_info", {"path": name})
+            code, last = execute(instance, "get_item_info", {"id": name})
             if code == 0:
                 return last
             time.sleep(0.1)
@@ -195,20 +195,20 @@ def worker(work: Path, host: str, cli: Path, studio: Path):
         record("Studio attached to the existing hidden console; no new console was allocated")
 
         send('create_action {"name":"ConsoleFirstCommand"}')
-        await_action(instance, "ConsoleFirstCommand")
+        await_action(instance, "Action:ConsoleFirstCommand")
         record("Native ReadConsoleW input executed a shared core command in the live GUI project")
 
         send('create_action {"name":"ConsoleSecondCommand"}')
-        await_action(instance, "ConsoleSecondCommand")
+        await_action(instance, "Action:ConsoleSecondCommand")
         record("The interactive terminal continues accepting subsequent commands")
 
         send('create_conversion {"name":"ConsoleConversion"}')
-        conversion = await_action(instance, "ConsoleConversion")["result"]["runtime_stable_id"]
-        send('set_conversion_fields ' + json.dumps({"conversion": conversion,
+        conversion = await_action(instance, "Conversions/ConsoleConversion")["result"]["id"]
+        send('set_conversion_fields ' + json.dumps({"id": conversion,
             "rules": [{"max_bytes": None, "sample_rate": 24000, "format": "PCM"}]}))
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
-            code, converted = execute(instance, "get_item_info", {"path": "ConsoleConversion"})
+            code, converted = execute(instance, "get_item_info", {"id": "Conversions/ConsoleConversion"})
             row = converted.get("result", {}).get("components", {}).get("conversion", {})
             if code == 0 and row.get("rules") == [{"maxBytes": None, "sampleRate": 24000, "format": "PCM"}]:
                 break

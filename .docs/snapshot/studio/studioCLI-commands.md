@@ -11,9 +11,9 @@ Windows 使用 `HarkenStudioCLI.exe`，macOS 使用 `HarkenStudioCLI`。独立�
 | `instances` | 列出各版本正在运行的 Studio、工程、实例 ID 与可用状态 |
 | `init <目录>` | 创建并保存新工程，以目录名为工程名。目标目录已存在时拒绝 |
 | `exec <名称>` | 执行一条命令，参数为 JSON 对象，省略时使用空对象 |
-| `run` | 输入由 `cmd` 和 `args` 组成的 JSON 请求数组。先校验全部请求，再在同一会话按序执行，遇错停止 |
+| `run` | 输入由 `cmd` 和 `args` 组成的 JSON 请求数组。先校验全部请求，再在同一会话按序执行，遇错停止；需要原子回滚时在会话中使用 `batch` 命令 |
 | `shell` | 保持工程与播放会话。每行输入命令名和可选 JSON 对象，`help` 或 `help <名称>` 查帮助 |
-| `list-targets --project <工程.hsp>` | 读取已保存工程的平台 UUID、语言与 Action |
+| `list-targets --project <工程.hsp>` | 读取已保存工程的 `project_id`、平台（`id`/`name`/`base_platform`）、语言与 Action（`id`/`name`） |
 | `build --project <工程.hsp> --all --platform-id <UUID>` | 对已保存工程导出全部包。重复指定不同的平台 ID 可构建多个平台 |
 
 ## 常用调用
@@ -25,6 +25,7 @@ Windows 使用 `HarkenStudioCLI.exe`，macOS 使用 `HarkenStudioCLI`。独立�
 | 查只读命令 | `HarkenStudioCLI commands --search audio --read-only` |
 | 查单条参数 | `HarkenStudioCLI exec set_item_property --help --json` |
 | 查询已保存工程 | `HarkenStudioCLI exec list_items --project ./GameAudio --json` |
+| 查询与全文搜索 | `HarkenStudioCLI exec search_objects --project ./GameAudio --args '{"text":"Footstep"}' --json` |
 | 查询桌面命令 | `HarkenStudioCLI commands --instance <id> --search widget` |
 | 批量编辑并保存 | `HarkenStudioCLI run --project ./GameAudio --input workflow.json --save --json` |
 | 保留试听会话 | `HarkenStudioCLI shell --project ./GameAudio` |

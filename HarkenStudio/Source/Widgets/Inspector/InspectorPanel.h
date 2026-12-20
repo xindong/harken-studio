@@ -43,8 +43,8 @@ public:
     void requestEffectSelection(const QUuid& ownerGuid, const QUuid& rowGuid);
     void requestEffectEditorDetach(const QUuid& ownerGuid, const QUuid& rowGuid = {});
     void showEmbeddedEffectEditor();
-    void showBusInspector(uint32_t busID);
-    void showCanvasNode(uint32_t anchorId);
+    void showBusInspector(const QUuid& busGuid);
+    void showCanvasNode(const QUuid& anchorGuid);
     QJsonObject getInspectorSchema(const QString& schemaId) const;
     void refreshBusInspector();
     void reapplySearchFilter();
@@ -64,7 +64,7 @@ public:
 
 signals:
     void propertyChanged();
-    void navigateToAction(uint32_t eventObjectID);
+    void navigateToAction(const QUuid& actionGuid);
     void navigateToAttenuation(const QString& attenuationName);
     void navigateToAttenuationByGuid(const QUuid& attenuationGuid, const QString& fallbackName);
     void curveSelectionRequested(const CurveSelection& selection);

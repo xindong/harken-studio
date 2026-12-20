@@ -103,7 +103,7 @@ void resolveMediaReferences(PackBuildPlan& plan, const MediaBuildSnapshot& snaps
         for (const auto* members : {&variant.closure.objects, &variant.closure.controlObjects})
             for (const auto& member : *members)
                 if (member.type == ProjectItem::Type::Sound)
-                    sounds.insert(member.stableId, closures.findObject(member.objectId));
+                    sounds.insert(member.stableId, closures.findObject(member.guid));
         for (const auto* entries : {&variant.closure.media, &variant.closure.controlMedia}) {
             for (const auto& entry : *entries) {
                 const auto key = std::make_tuple(entry.platform, entry.language, entry.soundStableId, entry.sourceEntryId);
@@ -114,7 +114,7 @@ void resolveMediaReferences(PackBuildPlan& plan, const MediaBuildSnapshot& snaps
                     const auto* source = sound ? SoundSourceSemantics::findEntry(*sound, entry.sourceEntryId) : nullptr;
                     QString error;
                     const auto input = source ? snapshot.inspectRequest(
-                        item->guid, source->sourceId, variant.platformDefinition.id, &error) : std::nullopt;
+                        item->guid(), source->sourceId, variant.platformDefinition.id, &error) : std::nullopt;
                     QString conversionKey;
                     if (input)
                         conversionKey = SoundSourceDerivative::cacheKey(input->asset.contentHash,
@@ -148,7 +148,7 @@ std::vector<const ProjectItem*> actions(const ProjectData& project,
             if (item->type == ProjectItem::Type::Action && !harken::studio::types::IsNull(item->runtimeId())
                 && (harken::studio::types::IsNull(actionStableId) || item->runtimeId() == actionStableId))
                 result.push_back(item);
-            for (const auto& child : item->children) visit(child.get());
+            for (const auto& child : item->children()) visit(child.get());
         };
         visit(binding->rootItem.get());
     }
@@ -184,7 +184,7 @@ bool localizedClosure(const ActionClosurePlan& closure, const ActionClosureBuild
     const auto localized = [&](const auto& members) {
         return std::any_of(members.begin(), members.end(), [&](const auto& member) {
             if (member.type != ProjectItem::Type::Sound) return false;
-            const ProjectItem* item = context.findObject(member.objectId);
+            const ProjectItem* item = context.findObject(member.guid);
             const auto* sound = item ? item->comp<VSound>() : nullptr;
             return sound && sound->distinguishLanguage;
         });
@@ -234,7 +234,7 @@ PackBuildPlan buildImpl(const ProjectData& project, harken::studio::types::Objec
     const auto localization = localizedActionsFor(actionItems, *closures);
     for (const auto* action : actionItems) {
         const QString artifactName = singleActionArtifactName.isEmpty()
-            ? action->name : singleActionArtifactName;
+            ? action->name() : singleActionArtifactName;
         const bool localized = localization.at(action->runtimeId());
         const QStringList variantLanguages = localized ? languages : QStringList{QString()};
         if (!includeUnchecked && std::none_of(platforms.begin(), platforms.end(), [&](const auto& platform) {

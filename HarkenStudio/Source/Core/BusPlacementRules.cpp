@@ -24,15 +24,15 @@ bool validateBusHierarchyPlacement(const ProjectItem* parent,
     uint32_t depth = 0;
     for (const ProjectItem* current = parent; current;) {
         ++depth;
-        if (current == master || !current->parent)
+        if (current == master || !current->parent())
             break;
-        current = current->parent;
+        current = current->parent();
     }
     if (depth >= 8)
         return fail(QStringLiteral("Bus hierarchy depth limit (8) exceeded."));
 
     size_t busChildCount = 0;
-    for (const auto& child : parent->children) {
+    for (const auto& child : parent->children()) {
         if (child && child->comp<VBus>())
             ++busChildCount;
     }

@@ -55,21 +55,22 @@ QString groupName(FieldGroupId group)
 QVariant referenceEditorValue(const QVariant& value)
 {
     const auto guid = value.toUuid();
-    if (guid.isNull()) return QVariant::fromValue(uint32_t{0});
-    const auto* target = ProjectManager::instance().findItemByGuid(guid);
-    return target ? QVariant::fromValue(target->objectID)
-                  : QVariant(guid.toString(QUuid::WithoutBraces));
+    return guid.isNull() ? QVariant(QString()) : QVariant(guid.toString(QUuid::WithoutBraces));
 }
 
 std::optional<QJsonValue> referenceActionValue(const QVariant& value)
 {
-    bool ok = false;
-    const uint id = value.toUInt(&ok);
-    if (!ok) return {};
-    if (id == 0) return QJsonValue(QUuid().toString(QUuid::WithoutBraces));
-    const auto* item = ProjectManager::instance().findItemByObjectID(id);
-    if (!item) return {};
-    return QJsonValue(item->guid.toString(QUuid::WithoutBraces));
+    if (value.metaType().id() == QMetaType::QUuid)
+        return QJsonValue(value.toUuid().toString(QUuid::WithoutBraces));
+    if (value.metaType().id() == QMetaType::QString) {
+        const QString text = value.toString();
+        if (text.isEmpty())
+            return QJsonValue(QUuid().toString(QUuid::WithoutBraces));
+        const QUuid guid = QUuid::fromString(text);
+        if (guid.isNull()) return {};
+        return QJsonValue(guid.toString(QUuid::WithoutBraces));
+    }
+    return {};
 }
 
 const QString kRouteTarget = QStringLiteral("targetBusID");
@@ -304,7 +305,7 @@ bool PropertyEditorEngine::groupContextMatches(
     const FieldGroupInspectorView& view, quint64 revision) const
 {
     if (!view.valid || revision != groupEditRevision_ || !currentItem_
-        || view.definition != currentItem_->guid
+        || view.definition != currentItem_->guid()
         || view.context != PlatformContextService::instance().context())
         return false;
     const auto& manager = ProjectManager::instance();
@@ -321,8 +322,8 @@ void PropertyEditorEngine::setFieldGroupSelection(const QList<ProjectItem*>& ite
 {
     QVector<QUuid> selected;
     for (const auto* item : items)
-        if (item && !selected.contains(item->guid)) selected.append(item->guid);
-    if (!currentItem_ || !selected.contains(currentItem_->guid)) selected.clear();
+        if (item && !selected.contains(item->guid())) selected.append(item->guid());
+    if (!currentItem_ || !selected.contains(currentItem_->guid())) selected.clear();
     if (selected == fieldGroupSelection_) return;
     fieldGroupSelection_ = std::move(selected);
     refreshFieldGroups();
@@ -360,7 +361,7 @@ void PropertyEditorEngine::previewGroupField(FieldBinding& binding, double value
     const auto preview = binding.groupPreviewActive
         ? previewFieldGroupNumber(*project.currentProject(), *currentItem_, scopes,
               id, static_cast<float>(value), previewAncestry(view, false))
-        : prepareFieldGroupEdit(*project.currentProject(), {currentItem_->guid, *group, scopes,
+        : prepareFieldGroupEdit(*project.currentProject(), {currentItem_->guid(), *group, scopes,
               SetFieldGroupField{id, static_cast<float>(value)}, view.expectedBefore}).after;
     if (!preview) return;
     binding.groupPreviewActive = true;
@@ -414,7 +415,7 @@ void PropertyEditorEngine::previewGroupRoutes(FieldBinding& binding, const QVari
     FieldGroupEditScopes shared;
     shared.shared = true;
     const auto prepared = prepareFieldGroupEdit(*manager.currentProject(), {
-        currentItem_->guid, *group, shared, std::move(operation), groupBindings_.at(*group).view.expectedBefore});
+        currentItem_->guid(), *group, shared, std::move(operation), groupBindings_.at(*group).view.expectedBefore});
     if (!prepared.ok()) return;
     binding.groupPreviewActive = true;
     emit manager.fieldGroupsPreviewed(currentItem_, *prepared.after);
@@ -443,7 +444,7 @@ void PropertyEditorEngine::refreshFieldGroups()
     const auto context = PlatformContextService::instance().context();
     const bool sameContext = currentItem_ && std::all_of(
         groupBindings_.begin(), groupBindings_.end(), [&](const auto& entry) {
-            return entry.second.view.definition == currentItem_->guid
+            return entry.second.view.definition == currentItem_->guid()
                 && entry.second.view.context == context;
         });
     cancelGroupEdits(sameContext);
@@ -454,7 +455,7 @@ void PropertyEditorEngine::refreshFieldGroups()
     if (project && currentItem_ && !groupBindings_.empty()) reader.emplace(*project);
     for (auto& [group, binding] : groupBindings_) {
         binding.view = reader
-            ? reader->read(currentItem_->guid, group, context)
+            ? reader->read(currentItem_->guid(), group, context)
             : FieldGroupInspectorView{};
         binding.selection.clear();
         if (supportsSelection(group) && project && currentItem_
@@ -505,18 +506,18 @@ std::vector<FieldGroupDefinitionView> PropertyEditorEngine::previewAncestry(
     std::vector<FieldGroupDefinitionView> definitions;
     auto* item = currentItem_;
     for (qsizetype i = 0; i < view.ancestry.size(); ++i) {
-        if (!item || item->guid != view.ancestry[i])
+        if (!item || item->guid() != view.ancestry[i])
             item = ProjectManager::instance().findItemByGuid(view.ancestry[i]);
         if (!item) return {};
         auto definition = fieldGroupDefinitionView(*item);
         definition.parentGuid = i + 1 < view.ancestry.size() ? toFieldGroupGuid(view.ancestry[i + 1])
             : project_schema::AuthoringGuid{};
         if (includePreviews) {
-            const auto found = groupPreviews_.find(item->guid);
+            const auto found = groupPreviews_.find(item->guid());
             if (found != groupPreviews_.end()) definition.groups = &found->second;
         }
         definitions.push_back(definition);
-        item = item->parent;
+        item = item->parent();
     }
     return definitions;
 }
@@ -528,15 +529,15 @@ void PropertyEditorEngine::refreshFieldGroupPreview(
     if (!currentItem_ || !provider || !project || groupBindings_.empty()) return;
     const auto route = std::find_if(groupBindings_.begin(), groupBindings_.end(),
         [](const auto& entry) { return entry.second.view.valid; });
-    if (route == groupBindings_.end() || !route->second.view.ancestry.contains(provider->guid)) return;
-    if (groups == provider->fieldGroups) groupPreviews_.erase(provider->guid);
-    else groupPreviews_[provider->guid] = groups;
+    if (route == groupBindings_.end() || !route->second.view.ancestry.contains(provider->guid())) return;
+    if (groups == provider->fieldGroups) groupPreviews_.erase(provider->guid());
+    else groupPreviews_[provider->guid()] = groups;
     if (updating_) return;
     const auto* master = ProjectManager::instance().getMasterBusItem();
     if (!master) return;
     const auto ancestors = previewAncestry(route->second.view, true);
     if (ancestors.empty()) return;
-    const FieldGroupResolver resolver(ancestors, toFieldGroupGuid(master->guid));
+    const FieldGroupResolver resolver(ancestors, toFieldGroupGuid(master->guid()));
     if (!resolver.ok()) return;
     for (auto& binding : bindings_) {
         if ((binding.field != QLatin1String("outputBusVolume") && binding.field != QLatin1String("sends")
@@ -552,7 +553,7 @@ void PropertyEditorEngine::refreshFieldGroupPreview(
         const auto found = groupBindings_.find(*group);
         if (found == groupBindings_.end() || !found->second.view.valid) continue;
         auto view = found->second.view;
-        const auto preview = groupPreviews_.find(currentItem_->guid);
+        const auto preview = groupPreviews_.find(currentItem_->guid());
         if (preview != groupPreviews_.end()) view.expectedBefore = preview->second;
         for (auto& entry : view.perScope) {
             const auto effective = resolver.Resolve(ancestors.front().guid, entry.scope, *group);
@@ -585,10 +586,10 @@ QVariant PropertyEditorEngine::groupFieldValue(
     return *convertRouteTargets(value.value.toList(), editorTarget);
 }
 
-bool PropertyEditorEngine::groupReferenceSelectable(const QString& field, uint32_t candidate, SendType type, bool duckTarget) const
+bool PropertyEditorEngine::groupReferenceSelectable(const QString& field, const QUuid& candidate, SendType type, bool duckTarget) const
 {
     const auto group = fieldGroup(field);
-    const auto* target = ProjectManager::instance().findItemByObjectID(candidate);
+    const auto* target = ProjectManager::instance().findItemByGuid(candidate);
     if (!group || !target) return false;
     if (*group == FieldGroupId::SpatialRating)
         return target->type == ProjectItem::Type::Attenuation;
@@ -606,7 +607,7 @@ bool PropertyEditorEngine::groupReferenceSelectable(const QString& field, uint32
         const auto output = peerField(FieldGroupId::Output, QStringLiteral("outputBusRef"));
         if (!output) return false;
         return std::none_of(output->perScope.begin(), output->perScope.end(),
-            [&](const auto& scope) { return scope.second.toUuid() == target->guid; });
+            [&](const auto& scope) { return scope.second.toUuid() == target->guid(); });
     }
     for (const auto& [peer, name] : {std::pair{FieldGroupId::Send, QStringLiteral("sends")},
                                      std::pair{FieldGroupId::Sidechain, QStringLiteral("sidechains")}}) {
@@ -616,7 +617,7 @@ bool PropertyEditorEngine::groupReferenceSelectable(const QString& field, uint32
             for (const auto& entry : scope.second.toList()) {
                 const auto row = entry.toMap();
                 if ((peer == FieldGroupId::Send || row.value(QStringLiteral("duckTarget")).toBool())
-                    && row.value(QStringLiteral("targetBusID")).toUuid() == target->guid)
+                    && row.value(QStringLiteral("targetBusID")).toUuid() == target->guid())
                     return false;
             }
     }

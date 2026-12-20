@@ -1,5 +1,6 @@
 
 #include "ImportAssetsCommand.h"
+#include "../ObjectRegistry.h"
 #include "AssetImporter.h"
 #include "AssetRegistry.h"
 #include "AudioImportGate.h"
@@ -24,14 +25,14 @@
 namespace harken::studio {
 
 
-static ProjectItem* findItemByObjectIDRecursive(ProjectItem* root, uint32_t objectID)
+static ProjectItem* findItemByGuidRecursive(ProjectItem* root, const QUuid& guid)
 {
-    if (!root || objectID == 0) return nullptr;
-    if (root->objectID == objectID) return root;
+    if (!root || guid.isNull()) return nullptr;
+    if (root->guid() == guid) return root;
 
-    for (const auto& child : root->children)
+    for (const auto& child : root->children())
     {
-        if (ProjectItem* found = findItemByObjectIDRecursive(child.get(), objectID))
+        if (ProjectItem* found = findItemByGuidRecursive(child.get(), guid))
         {
             return found;
         }
@@ -53,13 +54,13 @@ static ImportAssetsCommand* pushCollected(std::unique_ptr<ImportAssetsCommand> c
 }
 
 ImportAssetsCommand::ImportAssetsCommand(const QStringList& externalPaths,
-                                         ProjectFileBinding* targetBinding,
+                                         const ProjectFileBinding* targetBinding,
                                          ProjectItem* targetParent,
                                          UndoCommand* parent)
     : TransactionalUndoCommand({}, parent, false)
     , externalPaths_(externalPaths)
     , targetBinding_(targetBinding)
-    , targetParentObjectID_(targetParent ? targetParent->objectID : 0)
+    , targetParentGuid_(targetParent ? targetParent->guid() : QUuid())
 {
     if (externalPaths.size() == 1) {
         setText(QObject::tr("Import %1").arg(QFileInfo(externalPaths.first()).fileName()));
@@ -84,20 +85,24 @@ ImportAssetsCommand::ImportAssetsCommand(const QStringList& externalPaths,
 ImportAssetsCommand::~ImportAssetsCommand() = default;
 
 ImportAssetsCommand* ImportAssetsCommand::pushImport(const QStringList& externalPaths,
-                                                     ProjectFileBinding* targetBinding,
-                                                     ProjectItem* targetParent)
+                                                     const ProjectFileBinding* targetBinding,
+                                                     ProjectItem* targetParent,
+                                                     const QList<QUuid>& itemGuids)
 {
     auto command = std::make_unique<ImportAssetsCommand>(
         externalPaths, targetBinding, targetParent);
+    command->itemGuids_ = itemGuids;
     command->collectParentEntries();
     return pushCollected(std::move(command));
 }
 
 ImportAssetsCommand* ImportAssetsCommand::pushImportAtRoot(const QStringList& externalPaths,
-                                                        const QUuid& outputBusGuid)
+                                                        const QUuid& outputBusGuid,
+                                                        const QList<QUuid>& itemGuids)
 {
     auto command = std::make_unique<ImportAssetsCommand>(externalPaths);
     command->rootOutputBusGuid_ = outputBusGuid;
+    command->itemGuids_ = itemGuids;
     command->collectRootEntries();
     return pushCollected(std::move(command));
 }
@@ -107,7 +112,7 @@ ImportAssetsCommand* ImportAssetsCommand::pushImportResources(const QStringList&
                                                               const QMap<QString, QString>& replacements)
 {
     auto command = std::make_unique<ImportAssetsCommand>(
-        externalPaths, static_cast<ProjectFileBinding*>(nullptr));
+        externalPaths, static_cast<const ProjectFileBinding*>(nullptr));
     command->resourceFolder_ = resourceFolder;
     command->resourcesOnly_ = true;
     QString recoveryError;
@@ -158,6 +163,14 @@ QList<uint32_t> ImportAssetsCommand::importedIDs() const
     return ids;
 }
 
+UndoWriteSet ImportAssetsCommand::writeSet() const
+{
+    UndoWriteSet writes;
+    for (const ImportedEntry& entry : entries_) writes.objects.insert(entry.itemGuid);
+    if (!targetParentGuid_.isNull()) writes.objects.insert(targetParentGuid_);
+    return writes;
+}
+
 QList<QUuid> ImportAssetsCommand::importedItemGuids() const
 {
     QList<QUuid> guids;
@@ -174,7 +187,7 @@ ProjectItem* ImportAssetsCommand::resolveParentForRedo() const
         return nullptr;
     }
     ProjectItem* root = targetBinding_->rootItem.get();
-    ProjectItem* preferred = findItemByObjectIDRecursive(root, targetParentObjectID_);
+    ProjectItem* preferred = findItemByGuidRecursive(root, targetParentGuid_);
     const auto placement = AudioImportGate::resolveImportParent(preferred ? preferred : root);
     return placement.kind == ImportPlacementKind::Parent ? placement.parent : nullptr;
 }
@@ -188,8 +201,7 @@ void ImportAssetsCommand::collectParentEntries()
         candidate.attachDefaultComponents();
         const auto authoring = AuthoringPolicy::validateNewSubtree(
             candidate, importParent,
-            [&manager](const QUuid& guid) { return manager.findItemByGuid(guid); },
-            [&manager](uint32_t objectID) { return manager.findItemByObjectID(objectID); });
+            [&manager](const QUuid& guid) { return manager.findItemByGuid(guid); });
         if (!authoring) {
             failCount_ = externalPaths_.size();
             setObsolete(true);
@@ -211,7 +223,8 @@ void ImportAssetsCommand::collectParentEntries()
     successCount_ = 0;
     failCount_ = 0;
     duplicateCount_ = 0;
-    for (const QString& path : externalPaths_) {
+    for (qsizetype index = 0; index < externalPaths_.size(); ++index) {
+        const QString& path = externalPaths_[index];
         qDebug() << "[ImportAssetsCommand] Importing file:" << path;
 
         if (importParent) {
@@ -251,22 +264,23 @@ void ImportAssetsCommand::collectParentEntries()
                 importParent,
                 entry.itemName,
                 entry.relativePath,
-                entry.sourceID
+                entry.sourceID,
+                itemGuids_.value(index)
             );
 
             if (!newItem) {
                 ++failCount_;
                 LogService::logError(LogCategory::Import,
                     QString("Failed: %1 - the object could not be created under '%2'")
-                        .arg(path, importParent->name));
+                        .arg(path, importParent->name()));
                 if (result.fileChange)
                     result.fileChange->tryReplay(false);
                 continue;
             }
 
-            entry.itemGuid = newItem->guid;
-            entry.itemName = newItem->name;
-            const auto item = std::find_if(importParent->children.begin(), importParent->children.end(),
+            entry.itemGuid = newItem->guid();
+            entry.itemName = newItem->name();
+            const auto item = std::find_if(importParent->children().begin(), importParent->children().end(),
                 [newItem](const auto& child) { return child.get() == newItem; });
             entry.itemCreation = std::make_shared<CreateProjectItemCommand>(importParent, *item);
             entry.itemCreation->redo();
@@ -298,10 +312,10 @@ void ImportAssetsCommand::collectParentEntries()
     }
 
     if (targetBinding_ && targetBinding_->rootItem) {
-        targetBinding_->rootItem->markDirty();
+        targetBinding_->rootItem->touch();
         qDebug() << "[ImportAssetsCommand] Marked binding root dirty:"
-                 << targetBinding_->rootItem->name
-                 << "rootItem children count:" << targetBinding_->rootItem->children.size()
+                 << targetBinding_->rootItem->name()
+                 << "rootItem children count:" << targetBinding_->rootItem->children().size()
                  << "filePath:" << ProjectManager::instance().currentProject()->objectFilePath(targetBinding_->rootItem.get());
     }
 }
@@ -330,7 +344,8 @@ void ImportAssetsCommand::collectRootEntries()
     failCount_ = 0;
     duplicateCount_ = 0;
 
-    for (const QString& path : externalPaths_) {
+    for (qsizetype index = 0; index < externalPaths_.size(); ++index) {
+        const QString& path = externalPaths_[index];
         NameValidator::Result vr;
         if (!NameValidator::validateDisplayName(QFileInfo(path).completeBaseName(), &vr)) {
             ++failCount_;
@@ -358,7 +373,7 @@ void ImportAssetsCommand::collectRootEntries()
             QFileInfo(result.absolutePath).completeBaseName());
 
         ProjectItem* newItem = ProjectManager::instance().createRootAudioItem(
-            entry.itemName, entry.relativePath, entry.sourceID);
+            entry.itemName, entry.relativePath, entry.sourceID, itemGuids_.value(index));
 
         if (newItem && !rootOutputBusGuid_.isNull()) {
             auto groups = newItem->fieldGroups;
@@ -382,11 +397,11 @@ void ImportAssetsCommand::collectRootEntries()
             continue;
         }
 
-        entry.itemGuid = newItem->guid;
+        entry.itemGuid = newItem->guid();
 
         if (!result.deduplicated) {
             if (AssetInfo* info = AssetRegistry::instance().getAsset(entry.sourceID)) {
-                info->ownerObjectGuid = newItem->guid.toString(QUuid::WithoutBraces);
+                info->ownerObjectGuid = newItem->guid().toString(QUuid::WithoutBraces);
             }
         }
 
@@ -446,7 +461,7 @@ void ImportAssetsCommand::redoEntries()
     }
 
     if (targetBinding_ && targetBinding_->rootItem) {
-        targetBinding_->rootItem->markDirty();
+        targetBinding_->rootItem->touch();
     }
 }
 
@@ -464,7 +479,7 @@ void ImportAssetsCommand::undoEntries()
     }
 
     if (targetBinding_ && targetBinding_->rootItem) {
-        targetBinding_->rootItem->markDirty();
+        targetBinding_->rootItem->touch();
     }
 
     qDebug() << "Undo import: rolled back" << entries_.size() << "imported entries";
@@ -541,7 +556,7 @@ void DeleteAssetsCommand::redo()
             if (project) {
                 if (auto* binding = findFileBindingByRootGuid(*project, info->ownerObjectGuid)) {
                     if (binding->rootItem) {
-                        binding->rootItem->markDirty();
+                        binding->rootItem->touch();
                     }
                 }
             }
@@ -563,7 +578,7 @@ void DeleteAssetsCommand::undo()
         if (info && project) {
             if (auto* binding = findFileBindingByRootGuid(*project, info->ownerObjectGuid)) {
                 if (binding->rootItem) {
-                    binding->rootItem->markDirty();
+                    binding->rootItem->touch();
                 }
             }
         }

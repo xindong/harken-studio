@@ -114,7 +114,7 @@ TimelineValidation inspectSegment(const ProjectItem& segment,
     if (!timeValidity) return timeValidity;
     const TimelineValidation markerValidity = timeline->markers.validate();
     if (!markerValidity) return markerValidity;
-    for (const auto& child : segment.children) {
+    for (const auto& child : segment.children()) {
         if (!child)
             return TimelineValidation::failure(
                 TimelineError::InvalidTargetType,
@@ -212,7 +212,7 @@ TimelineSemanticsResult resolveSegment(const ProjectItem& segment,
     const VSegment* timeline = segment.comp<VSegment>();
     TimelineSpan content;
     bool hasContent = false;
-    for (const auto& child : segment.children) {
+    for (const auto& child : segment.children()) {
         const VTrack* trackTimeline = child->comp<VTrack>();
         const TimelineSemanticsResult track = TimelineSemantics::contentBounds(
             trackTimeline->clips, timeline->segmentTime);
@@ -410,8 +410,8 @@ QueuePreviewResult queuePreview(const ProjectItem& queue,
     result.validation = TimelineValidation::success();
     int64_t cursor = 0;
     QString blockingReason;
-    result.items.reserve(queue.children.size());
-    for (const auto& child : queue.children) {
+    result.items.reserve(queue.children().size());
+    for (const auto& child : queue.children()) {
         QueuePreviewItem item;
         if (!child) {
             item.validation = TimelineValidation::failure(
@@ -421,7 +421,7 @@ QueuePreviewResult queuePreview(const ProjectItem& queue,
             result.items.push_back(std::move(item));
             continue;
         }
-        item.itemGuid = child->guid;
+        item.itemGuid = child->guid();
         if (const auto* audio = child->comp<VAudio>()) {
             item.loopCount = audio->loopCount;
             item.loopKind = audio->loopCount == 0 ? LoopPreviewKind::Infinite
@@ -677,15 +677,15 @@ TimelineValidation validateProjectTimelineIdentities(
         stack.pop_back();
         if (!item || visited.contains(item)) continue;
         visited.insert(item);
-        if (item->guid.isNull())
+        if (item->guid().isNull())
             return TimelineValidation::failure(
                 TimelineError::EmptyGuid,
                 QStringLiteral("Project item GUID must not be empty"));
-        if (identities.contains(item->guid))
+        if (identities.contains(item->guid()))
             return TimelineValidation::failure(
                 TimelineError::DuplicateGuid,
                 QStringLiteral("Timeline entity GUIDs must be project-wide unique"));
-        identities.insert(item->guid);
+        identities.insert(item->guid());
         if (const VTrack* track = item->comp<VTrack>()) {
             const TimelineValidation validity = track->clips.validateStructure();
             if (!validity) return validity;
@@ -708,7 +708,7 @@ TimelineValidation validateProjectTimelineIdentities(
                 identities.insert(marker.markerGuid);
             }
         }
-        for (const auto& child : item->children) stack.push_back(child.get());
+        for (const auto& child : item->children()) stack.push_back(child.get());
     }
     return TimelineValidation::success();
 }

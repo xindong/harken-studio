@@ -21,7 +21,7 @@ struct SignalPathIdentity
 
 struct SignalPathSend
 {
-    uint32_t targetBusID = 0;
+    QUuid targetBusGuid;
     float sendLevel = 0.0f;
     SendType type = SendType::Send;
     bool duckTarget = false;
@@ -31,7 +31,7 @@ struct SignalPathSend
 
 struct SignalPathRouting
 {
-    uint32_t outputBusID = 0;
+    QUuid outputBusGuid;
     std::vector<SignalPathSend> sends;
 
     bool operator==(const SignalPathRouting&) const = default;
@@ -53,7 +53,6 @@ struct SignalPathPortPair
 struct SignalPathNode
 {
     SignalPathNodeKey key;
-    uint32_t objectID = 0;
     ProjectItemType type = ProjectItemType::None;
     QString name;
     std::vector<SignalPathPortPair> portPairs;
@@ -122,7 +121,7 @@ struct SignalPathGraph
 
 SignalPathGraph buildSignalPathGraph(
     const ProjectData& project, const std::vector<SignalPathIdentity>& sources,
-    FieldGroupScope platform = {}, const std::vector<uint32_t>& busRoots = {},
+    FieldGroupScope platform = {}, const std::vector<QUuid>& busRoots = {},
     std::shared_ptr<const FieldGroupEffectiveSnapshot> groups = {});
 
 }

@@ -133,7 +133,6 @@ protected:
         if (window_)
             QObject::disconnect(&harken::studio::UndoRedoManager::instance(), nullptr, window_.get(), nullptr);
         window_.reset();
-        harken::studio::ActionManager::instance().setTransactionCallbacks({});
         harken::studio::ActionManager::instance().clearAllForTesting();
         auto& pm = harken::studio::ProjectManager::instance();
         if (pm.isProjectOpen()) pm.closeProject();
@@ -407,7 +406,7 @@ TEST_F(EditorDockLayoutTest, BlueprintEditingKeepsTransactionsIsolatedAcrossNode
     drainEvents();
     const auto findNode = [&](const harken::studio::ProjectItem* target) -> harken::studio::NodeItem* {
         for (auto* item : canvas->scene()->items())
-            if (auto* node = dynamic_cast<harken::studio::NodeItem*>(item); node && node->objectID() == target->objectID)
+            if (auto* node = dynamic_cast<harken::studio::NodeItem*>(item); node && node->objectGuid() == target->guid())
                 return node;
         return nullptr;
     };
@@ -487,8 +486,7 @@ TEST_F(EditorDockLayoutTest, LocalBlueprintLayoutPreservesProjectSavePointsAcros
     auto& undo = harken::studio::UndoRedoManager::instance();
     auto* sound = manager.createItem(nullptr, QStringLiteral("LayoutNode"), harken::studio::ProjectItem::Type::Sound);
     ASSERT_NE(sound, nullptr);
-    const auto guid = sound->guid;
-    const auto id = sound->objectID;
+    const auto guid = sound->guid();
     ASSERT_TRUE(manager.saveProject());
     undo.clearHistory();
     const QString projectPath = manager.currentProject()->projectPath;
@@ -519,7 +517,7 @@ TEST_F(EditorDockLayoutTest, LocalBlueprintLayoutPreservesProjectSavePointsAcros
     harken::studio::NodeItem* node = nullptr;
     for (auto* item : canvas->scene()->items()) {
         auto* candidate = dynamic_cast<harken::studio::NodeItem*>(item);
-        if (candidate && candidate->objectID() == id) node = candidate;
+        if (candidate && candidate->objectGuid() == guid) node = candidate;
     }
     ASSERT_NE(node, nullptr);
     const auto original = node->pos();
@@ -533,40 +531,40 @@ TEST_F(EditorDockLayoutTest, LocalBlueprintLayoutPreservesProjectSavePointsAcros
     release.setButton(Qt::LeftButton);
     canvas->scene()->sendEvent(node, &release);
     drainEvents();
-    EXPECT_EQ(canvas->nodePosition(id), moved);
+    EXPECT_EQ(canvas->nodePosition(guid), moved);
     EXPECT_TRUE(undo.isClean());
-    EXPECT_FALSE(sound->isDirtyObject());
+    EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*sound));
     ASSERT_TRUE(undo.undo());
     drainEvents();
-    EXPECT_EQ(canvas->nodePosition(id), original);
+    EXPECT_EQ(canvas->nodePosition(guid), original);
     EXPECT_TRUE(undo.isClean());
     ASSERT_TRUE(undo.redo());
     drainEvents();
-    EXPECT_EQ(canvas->nodePosition(id), moved);
+    EXPECT_EQ(canvas->nodePosition(guid), moved);
     EXPECT_TRUE(undo.isClean());
 
     ASSERT_TRUE(manager.renameItem(sound, QStringLiteral("RenamedNode")));
     EXPECT_FALSE(undo.isClean());
-    EXPECT_TRUE(sound->isDirtyObject());
+    EXPECT_TRUE(harken::studio::ProjectManager::instance().isItemDirty(*sound));
     canvas->resetNodeLayout();
     drainEvents();
-    EXPECT_EQ(canvas->nodePosition(id), original);
+    EXPECT_EQ(canvas->nodePosition(guid), original);
     EXPECT_FALSE(undo.isClean());
     ASSERT_TRUE(undo.undo());
     drainEvents();
-    EXPECT_EQ(canvas->nodePosition(id), moved);
+    EXPECT_EQ(canvas->nodePosition(guid), moved);
     EXPECT_FALSE(undo.isClean());
     ASSERT_TRUE(undo.undo());
     drainEvents();
     EXPECT_TRUE(undo.isClean());
-    EXPECT_FALSE(sound->isDirtyObject());
+    EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*sound));
     canvas->resetNodeLayout();
     drainEvents();
-    EXPECT_EQ(canvas->nodePosition(id), original);
+    EXPECT_EQ(canvas->nodePosition(guid), original);
     EXPECT_TRUE(undo.isClean());
     ASSERT_TRUE(undo.undo());
     drainEvents();
-    EXPECT_EQ(canvas->nodePosition(id), moved);
+    EXPECT_EQ(canvas->nodePosition(guid), moved);
     EXPECT_TRUE(undo.isClean());
     ASSERT_TRUE(manager.saveProject());
     EXPECT_EQ(documents(), saved);
@@ -574,14 +572,14 @@ TEST_F(EditorDockLayoutTest, LocalBlueprintLayoutPreservesProjectSavePointsAcros
     undo.clearHistory();
     canvas = std::make_unique<harken::studio::BlueprintCanvasWidget>();
     canvas->useSignalChain(sound);
-    EXPECT_EQ(canvas->nodePosition(id), moved);
+    EXPECT_EQ(canvas->nodePosition(guid), moved);
     ASSERT_TRUE(manager.closeProject());
     ASSERT_TRUE(manager.loadProject(projectPath));
     ASSERT_TRUE(harken::studio::TestSupport::spinUntil([&] { return manager.findItemByGuid(guid) != nullptr; }));
     sound = manager.findItemByGuid(guid);
     ASSERT_NE(sound, nullptr);
     canvas->useSignalChain(sound);
-    EXPECT_EQ(canvas->nodePosition(sound->objectID), moved);
+    EXPECT_EQ(canvas->nodePosition(sound->guid()), moved);
     EXPECT_TRUE(undo.isClean());
     ASSERT_TRUE(manager.saveProject());
     EXPECT_EQ(documents(), saved);
@@ -605,18 +603,18 @@ TEST_F(EditorDockLayoutTest, AuditionTargetInvalidatesWithDeletedSubtreesAndProj
     auto* panel = qobject_cast<harken::studio::GridEditorPanel*>(
         window_->activeStandaloneEditorPanel(QStringLiteral("GridEditor")));
     ASSERT_NE(panel, nullptr);
-    panel->drillInto(nested->guid);
+    panel->drillInto(nested->guid());
     drainEvents();
     selectChildRow(panel, 0);
     ASSERT_EQ(window_->auditionTarget(), child);
     auto* hierarchy = window_->createHierarchyPanel();
     ASSERT_NE(hierarchy, nullptr);
-    emit hierarchy->auditionTargetLockRequested(child->guid);
+    emit hierarchy->auditionTargetLockRequested(child->guid());
     selectChildRow(panel, 1);
     ASSERT_EQ(window_->auditionTarget(), child);
-    emit hierarchy->auditionTargetLockRequested(child->guid);
+    emit hierarchy->auditionTargetLockRequested(child->guid());
     ASSERT_EQ(window_->auditionTarget(), otherChild);
-    emit hierarchy->auditionTargetLockRequested(otherChild->guid);
+    emit hierarchy->auditionTargetLockRequested(otherChild->guid());
     ASSERT_TRUE(manager.deleteItem(nested));
     drainEvents();
     EXPECT_EQ(window_->auditionTarget(), nullptr);
@@ -629,7 +627,7 @@ TEST_F(EditorDockLayoutTest, AuditionTargetInvalidatesWithDeletedSubtreesAndProj
     const auto items = blueprint->scene()->items();
     const auto auditioned = std::find_if(items.begin(), items.end(), [parent](const QGraphicsItem* item) {
         const auto* node = dynamic_cast<const harken::studio::NodeItem*>(item);
-        return node && node->objectID() == parent->objectID;
+        return node && node->objectGuid() == parent->guid();
     });
     ASSERT_NE(auditioned, items.end());
     EXPECT_FALSE(static_cast<const harken::studio::NodeItem*>(*auditioned)->auditionIconRect().isEmpty());
@@ -698,7 +696,7 @@ TEST_F(EditorDockLayoutTest, AuditionTargetMarkerLocksAndResumesFollowingAcrossV
         movePointer(tree->viewport(), namePos);
         EXPECT_EQ(tree->viewport()->grab(treeBadge).toImage(), followingBadge);
         sendHelp(tree->viewport(), namePos);
-        EXPECT_TRUE(ToolTip::text().contains(first->name));
+        EXPECT_TRUE(ToolTip::text().contains(first->name()));
 
         const auto selection = panel->selectedItems();
         clickWidget(tree->viewport(), treeBadge.center());
@@ -721,14 +719,14 @@ TEST_F(EditorDockLayoutTest, AuditionTargetMarkerLocksAndResumesFollowingAcrossV
         EXPECT_EQ(router->activeItem(), second);
         EXPECT_EQ(window_->auditionTarget(), second);
         sendHelp(tree->viewport(), treeBadge.center());
-        EXPECT_TRUE(ToolTip::text().contains(first->name));
+        EXPECT_TRUE(ToolTip::text().contains(first->name()));
     }
     router->selectItem(first, false);
     drainEvents();
 
     const auto findNode = [&](const ProjectItem* target) -> NodeItem* {
         for (auto* item : blueprint->scene()->items())
-            if (auto* node = dynamic_cast<NodeItem*>(item); node && node->objectID() == target->objectID)
+            if (auto* node = dynamic_cast<NodeItem*>(item); node && node->objectGuid() == target->guid())
                 return node;
         return nullptr;
     };
@@ -813,7 +811,7 @@ TEST_F(EditorDockLayoutTest, NavigationViewsKeepLocalSelectionsAcrossActiveObjec
     ASSERT_NE(bus, nullptr);
     blueprint->setSoundsFiltered(false);
     blueprint->rebuildFromProject();
-    blueprint->setBusVisible(bus->objectID, true);
+    blueprint->setBusVisible(bus->guid(), true);
     drainEvents();
 
     ASSERT_TRUE(second->selectProjectItem(secondItem));
@@ -951,7 +949,7 @@ TEST_F(EditorDockLayoutTest, NavigationViewsKeepLocalSelectionsAcrossActiveObjec
         ASSERT_EQ(blueprint->scene()->selectedItems().size(), 1);
         auto* node = dynamic_cast<harken::studio::NodeItem*>(blueprint->scene()->selectedItems().front());
         ASSERT_NE(node, nullptr);
-        ASSERT_EQ(node->objectID(), target->objectID);
+        ASSERT_EQ(node->objectGuid(), target->guid());
         const QPoint nodePosition = blueprint->mapFromScene(node->mapToScene(node->titleRect().center()));
         ASSERT_TRUE(blueprint->viewport()->rect().contains(nodePosition));
         ASSERT_EQ(blueprint->itemAt(nodePosition), node);
@@ -1175,7 +1173,7 @@ TEST_F(EditorDockLayoutTest, UndoRedoRestoresObjectsWithoutRestoringActiveContex
         QStringLiteral("create_attenuation"),
         QJsonObject{{QStringLiteral("name"), QStringLiteral("ActiveAttenuation")}});
     ASSERT_TRUE(created.success) << created.errorMessage.toStdString();
-    const QUuid guid(created.data.value(QStringLiteral("guid")).toString());
+    const QUuid guid(created.data.value(QStringLiteral("id")).toString());
     ASSERT_FALSE(guid.isNull());
     auto* active = manager.findItemByGuid(guid);
     ASSERT_NE(active, nullptr);
@@ -1232,7 +1230,7 @@ TEST_F(EditorDockLayoutTest, LocalTimelineSelectionPreservesNavigationUntilExpli
     ASSERT_TRUE(timeline->placeItem(sound, 0, 0, true));
     ASSERT_EQ(timeline->clipCount(0), 1);
     const QUuid clip = timeline->clipGuid(0, 0);
-    ASSERT_TRUE(timeline->selectLane(track->guid));
+    ASSERT_TRUE(timeline->selectLane(track->guid()));
     timeline->setEditCursorVisible(false);
     timeline->fitClips();
     ASSERT_TRUE(explorer->selectProjectItem(parked));
@@ -1290,25 +1288,25 @@ TEST_F(EditorDockLayoutTest, EventIdentityIndexSurvivesObjectEdits)
     ASSERT_NE(variable, nullptr);
     harken::studio::Monitor::CapturedEvent event;
     event.header.stableId = variable->runtimeId();
-    event.objectGuid = variable->guid;
+    event.objectGuid = variable->guid();
     event.projectGuid = QUuid(manager.currentProject()->projectId);
     auto* capture = window_->eventCaptureController();
     ASSERT_NE(capture, nullptr);
-    EXPECT_EQ(capture->matchingProjectObject(event), variable->objectID);
+    EXPECT_EQ(capture->matchingProjectObject(event), variable->guid());
     ASSERT_TRUE(manager.renameItem(variable, QStringLiteral("Intensity_Renamed")));
-    EXPECT_EQ(capture->matchingProjectObject(event), variable->objectID);
+    EXPECT_EQ(capture->matchingProjectObject(event), variable->guid());
     auto* copy = manager.duplicateItem(variable);
     ASSERT_NE(copy, nullptr);
     EXPECT_NE(copy->runtimeId(), event.header.stableId);
     auto copiedEvent = event;
     copiedEvent.header.stableId = copy->runtimeId();
-    copiedEvent.objectGuid = copy->guid;
-    EXPECT_EQ(capture->matchingProjectObject(copiedEvent), copy->objectID);
+    copiedEvent.objectGuid = copy->guid();
+    EXPECT_EQ(capture->matchingProjectObject(copiedEvent), copy->guid());
     ASSERT_TRUE(manager.deleteItem(variable));
-    EXPECT_EQ(capture->matchingProjectObject(event), 0u);
-    EXPECT_EQ(capture->matchingProjectObject(copiedEvent), copy->objectID);
+    EXPECT_TRUE(capture->matchingProjectObject(event).isNull());
+    EXPECT_EQ(capture->matchingProjectObject(copiedEvent), copy->guid());
     copiedEvent.projectGuid = QUuid::createUuid();
-    EXPECT_EQ(capture->matchingProjectObject(copiedEvent), 0u);
+    EXPECT_TRUE(capture->matchingProjectObject(copiedEvent).isNull());
 }
 
 TEST(StandaloneEditorIpcEventTest,
@@ -1329,7 +1327,6 @@ TEST(StandaloneEditorIpcEventTest,
             projects.closeProject();
         QObject::disconnect(&harken::studio::UndoRedoManager::instance(), nullptr, window.get(), nullptr);
         window.reset();
-        harken::studio::ActionManager::instance().setTransactionCallbacks({});
         harken::studio::ActionManager::instance().clearAllForTesting();
         QApplication::processEvents();
         QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);

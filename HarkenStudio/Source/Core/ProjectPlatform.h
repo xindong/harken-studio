@@ -47,7 +47,10 @@ bool platformsFromJson(const QJsonValue& value, QVector<ProjectPlatform>* platfo
                        QString* error = nullptr);
 QJsonArray platformsToJson(const QVector<ProjectPlatform>& platforms);
 QVector<ProjectItem*> referenceOwners(const ProjectData& project);
+void collectPlatformReferenceDocument(const ProjectItem& item, QMap<QString, QJsonObject>& documents);
 bool validateProject(const ProjectData& project, QString* error = nullptr);
+bool validateItems(const ProjectData& project, const QVector<ProjectItem*>& items,
+                   QString* error = nullptr);
 QStringList validateDocuments(const QJsonObject& rootContent,
                               const QMap<QString, QJsonObject>& documents);
 

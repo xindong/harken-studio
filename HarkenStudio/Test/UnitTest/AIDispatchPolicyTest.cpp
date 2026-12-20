@@ -13,7 +13,7 @@ AIDispatchPolicy::Request writeRequest()
     return {
         QStringLiteral("set_item_property"),
         QJsonObject{
-            {QStringLiteral("object_id"), 7},
+            {QStringLiteral("id"), 7},
             {QStringLiteral("property"), QStringLiteral("volume")},
             {QStringLiteral("value"), -6.0}
         },
@@ -30,7 +30,7 @@ TEST(AIDispatchPolicyTest, CanonicalBindingSortsObjectsAndPreservesArrayOrder)
     AIDispatchPolicy policy;
     auto first = writeRequest();
     first.args = QJsonObject{
-        {QStringLiteral("object_id"), 7},
+        {QStringLiteral("id"), 7},
         {QStringLiteral("nested"), QJsonObject{
             {QStringLiteral("b"), 2}, {QStringLiteral("a"), 1}}},
         {QStringLiteral("array"), QJsonArray{1, 2}}
@@ -40,7 +40,7 @@ TEST(AIDispatchPolicyTest, CanonicalBindingSortsObjectsAndPreservesArrayOrder)
         {QStringLiteral("array"), QJsonArray{1, 2}},
         {QStringLiteral("nested"), QJsonObject{
             {QStringLiteral("a"), 1}, {QStringLiteral("b"), 2}}},
-        {QStringLiteral("object_id"), 7}
+        {QStringLiteral("id"), 7}
     };
     EXPECT_EQ(policy.bindingFor(first), policy.bindingFor(reordered));
 

@@ -37,6 +37,7 @@
       "HarkenStudio/Source/Core/ProjectPreflight/**",
       "HarkenStudio/Source/Core/ProjectSchemaRules.h",
       "HarkenStudio/Source/Core/ProjectSchemaValidator.*",
+      "HarkenStudio/Source/Core/ProjectLoader*",
       "HarkenStudio/Source/Core/ProjectSerializer.*",
       "HarkenStudio/Source/Core/ProjectTemplateLoader.*",
       "HarkenStudio/Source/Core/ProjectTransaction.*",
@@ -51,7 +52,6 @@
       "HarkenStudio/Source/Core/TransitionSemantics.*",
       "HarkenStudio/Source/Main.cpp",
       "HarkenStudio/Source/MainWindow.cpp",
-      "HarkenStudio/Source/Tooling/Harkenizer/Core/ProjectLoader*",
       "HarkenStudio/Source/Widgets/Inspector/**/*Schema*",
       "HarkenStudio/Test/UnitTest/ProjectDocumentRoundTripTest.cpp",
       "HarkenStudio/Test/UnitTest/ProjectMigrationTest.cpp"

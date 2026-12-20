@@ -2,6 +2,7 @@
 #include "ListFieldDrawer.h"
 #include "Widgets/Inspector/InspectorLayout.h"
 
+#include "Core/ProjectManager.h"
 #include "Core/ThemeManager.h"
 #include "Core/QtControlSkin.h"
 #include "Widgets/Common/TableWidget.h"
@@ -193,9 +194,9 @@ public:
 
     void setBoundItem(ProjectItem* item)
     {
-        const uint32_t objectID = item ? item->objectID : 0;
-        if (boundObjectID_ != objectID) {
-            boundObjectID_ = objectID;
+        const QUuid guid = item ? item->guid() : QUuid();
+        if (boundObjectGuid_ != guid) {
+            boundObjectGuid_ = guid;
             cancelEdits();
         }
     }
@@ -588,9 +589,9 @@ private:
             auto* action = addMenu_->addAction(option.addActionText.isEmpty() ? option.text : option.addActionText);
             action->setData(option.value);
             QObject::connect(action, &QAction::triggered, this,
-                [this, generation, ownerAtOpen = boundObjectID_, field = choice->field, value = option.value] {
+                [this, generation, ownerAtOpen = boundObjectGuid_, field = choice->field, value = option.value] {
                     QMetaObject::invokeMethod(this, [this, generation, ownerAtOpen, field, value] {
-                        if (generation != selectionGeneration_ || ownerAtOpen != boundObjectID_ || !canEdit()) return;
+                        if (generation != selectionGeneration_ || ownerAtOpen != boundObjectGuid_ || !canEdit()) return;
                         auto element = defaultElement();
                         element[field] = value;
                         addElement(element);
@@ -626,22 +627,25 @@ private:
         req.filterType = static_cast<ProjectItem::Type>(refEd->refFilter);
         if (refEd->refSelectable || refEd->refSelectableForElement || desc_.validateElement)
             req.isSelectable = [self, pred = refEd->refSelectable, field = refEd->field,
-                                initialElement](uint32_t id) {
-                return self && (!pred || (self->boundObjectID_ != 0 && pred(self->boundObjectID_, id)))
-                    && self->elementError(self->value_.size(), field, id, initialElement).isEmpty();
+                                initialElement](const RefId& ref) {
+                if (!self || ref.domain != RefDomain::ProjectObject || ref.guid.isNull()) return false;
+                const QString guidStr = ref.guid.toString(QUuid::WithoutBraces);
+                return (!pred || (!self->boundObjectGuid_.isNull() && pred(self->boundObjectGuid_, ref.guid)))
+                    && self->elementError(self->value_.size(), field, guidStr, initialElement).isEmpty();
             };
         const uint64_t generation = ++selectionGeneration_;
-        req.onSelected = [self, generation, ownerAtOpen = boundObjectID_,
+        req.onSelected = [self, generation, ownerAtOpen = boundObjectGuid_,
                           filter = req.filterType, predicate = req.isSelectable,
-                          field = refEd->field, initialElement](uint32_t id) {
-            if (!self || self->boundObjectID_ != ownerAtOpen
+                          field = refEd->field, initialElement](const RefId& ref) {
+            if (!self || self->boundObjectGuid_ != ownerAtOpen
                 || self->selectionGeneration_ != generation || !self->canEdit())
                 return;
             const auto& adapter = refDomainAdapter(RefDomain::ProjectObject);
-            if (id == 0 || !adapter.exists(id) || !adapter.matchesFilter(id, {filter, {}})
-                || (predicate && !predicate(id)))
+            if (ref.isNull() || !adapter.exists(ref) || !adapter.matchesFilter(ref, {filter, {}})
+                || (predicate && !predicate(ref)))
                 return;
-            const auto elem = self->editedElement(initialElement, field, id);
+            const auto elem = self->editedElement(
+                initialElement, field, ref.guid.toString(QUuid::WithoutBraces));
             self->value_.append(elem);
             self->rebuildRows();
             self->notify();
@@ -691,10 +695,14 @@ private:
             ? (initialElement.isEmpty() ? defaultElement() : initialElement) : candidate[row].toMap();
         element = editedElement(std::move(element), field, value);
         for (const auto& descriptor : desc_.elementSchema)
-            if (descriptor.type == PropType::ObjectRef && descriptor.refSelectableForElement
-                && (boundObjectID_ == 0 || !descriptor.refSelectableForElement(boundObjectID_, element,
-                    element.value(descriptor.field).toUInt())))
-                return QObject::tr("The selected target is not available for these row settings.");
+            if (descriptor.type == PropType::ObjectRef && descriptor.refSelectableForElement) {
+                const QVariant raw = element.value(descriptor.field);
+                const QUuid targetGuid = raw.metaType().id() == QMetaType::QUuid
+                    ? raw.toUuid() : QUuid::fromString(raw.toString());
+                if (boundObjectGuid_.isNull()
+                    || !descriptor.refSelectableForElement(boundObjectGuid_, element, targetGuid))
+                    return QObject::tr("The selected target is not available for these row settings.");
+            }
         if (row == candidate.size())
             candidate.append(element);
         else
@@ -975,9 +983,11 @@ private:
                         return self && self->rowGeneration_ == generation && self->canEdit();
                     });
                     if (ed.refSelectable || ed.refSelectableForElement || desc_.validateElement)
-                        orw->setIsSelectable([self, pred = ed.refSelectable, row, field = ed.field](uint32_t id) {
-                            return self && (!pred || (self->boundObjectID_ != 0 && pred(self->boundObjectID_, id)))
-                                && self->elementError(row, field, id).isEmpty();
+                        orw->setIsSelectable([self, pred = ed.refSelectable, row, field = ed.field](const RefId& ref) {
+                            if (!self || ref.domain != RefDomain::ProjectObject || ref.guid.isNull()) return false;
+                            const QString guidStr = ref.guid.toString(QUuid::WithoutBraces);
+                            return (!pred || (!self->boundObjectGuid_.isNull() && pred(self->boundObjectGuid_, ref.guid)))
+                                && self->elementError(row, field, guidStr).isEmpty();
                         });
                 }
                 return w;
@@ -1156,7 +1166,7 @@ private:
     int selected_ = -1;
     bool hasRowOrder_ = false;
     QVariantList value_;
-    uint32_t boundObjectID_ = 0;
+    QUuid boundObjectGuid_;
     uint64_t selectionGeneration_ = 0;
     uint64_t rowGeneration_ = 0;
     bool runtimeReadOnly_ = false;

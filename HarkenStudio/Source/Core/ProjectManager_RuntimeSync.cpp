@@ -95,7 +95,7 @@ void ProjectManager::initializeRuntimeSync()
         const auto remove = [this](const ProjectItem* node, const auto& self) -> void {
             m_runtimeSoundPreparation.remove(node->runtimeId());
             m_previewConversions.remove(node->runtimeId());
-            for (const auto& child : node->children) self(child.get(), self);
+            for (const auto& child : node->children()) self(child.get(), self);
         };
         if (item) remove(item, remove);
     });
@@ -135,8 +135,8 @@ void ProjectManager::initializeRuntimeSync()
         if (item == nullptr)
             return;
         resyncItemToRuntime(item);
-        if (needsParentResync(item->parent))
-            resyncItemToRuntime(item->parent);
+        if (needsParentResync(item->parent()))
+            resyncItemToRuntime(item->parent());
     });
     connect(this, &ProjectManager::itemMoved, this,
             [needsParentResync](ProjectItem* item, ProjectItem* oldParent,
@@ -154,9 +154,9 @@ void ProjectManager::initializeRuntimeSync()
         if (item == nullptr)
             return;
         unregisterItemFromRuntime(item);
-        if (item->parent != nullptr
-            && item->parent->type == ProjectItem::Type::Layer) {
-            resyncItemToRuntime(item->parent);
+        if (item->parent() != nullptr
+            && item->parent()->type == ProjectItem::Type::Layer) {
+            resyncItemToRuntime(item->parent());
             return;
         }
         const auto subtreeAffectsCurrentWorld =
@@ -167,7 +167,7 @@ void ProjectManager::initializeRuntimeSync()
                     root->type, CurrentWorldMutationKind::Structure)) {
                 return true;
             }
-            for (const auto& child : root->children) {
+            for (const auto& child : root->children()) {
                 if (self(child.get(), self))
                     return true;
             }
@@ -242,7 +242,7 @@ static std::optional<bridge::SoundDesc> soundDescriptor(
     const QString language = SoundSourceEditing::previewLanguage(
         *item, LanguageContextService::instance().language());
 
-    const auto effective = snapshot.definitions.find(toFieldGroupGuid(item->guid));
+    const auto effective = snapshot.definitions.find(toFieldGroupGuid(item->guid()));
     if (effective == snapshot.definitions.end())
         return std::nullopt;
     const auto& rating = effective->second.spatialRating;
@@ -250,7 +250,7 @@ static std::optional<bridge::SoundDesc> soundDescriptor(
     bridge::SoundDesc desc;
     desc.objectId = runtimeStableIdForItem(item);
     desc.parentObjectId = parentRuntimeId;
-    desc.name = item->name;
+    desc.name = item->name();
     desc.soundId = desc.objectId;
     const uint32_t sourceID = SoundSourceEditing::activeSourceId(
         *item, platform, language);
@@ -283,7 +283,7 @@ static harken::studio::types::ObjectId syncSound(const ProjectItem* item, harken
 static harken::studio::types::ObjectId syncLayer(const ProjectItem* item, harken::studio::types::ObjectId parentRuntimeId, AudioEngine&,
                           const FieldGroupEffectiveSnapshot& snapshot)
 {
-    const auto effective = snapshot.definitions.find(toFieldGroupGuid(item->guid));
+    const auto effective = snapshot.definitions.find(toFieldGroupGuid(item->guid()));
     if (effective == snapshot.definitions.end())
         return {};
     const auto& rating = effective->second.spatialRating;
@@ -291,7 +291,7 @@ static harken::studio::types::ObjectId syncLayer(const ProjectItem* item, harken
     bridge::LayerDesc desc;
     desc.objectId = runtimeStableIdForItem(item);
     desc.parentObjectId = parentRuntimeId;
-    desc.name = item->name;
+    desc.name = item->name();
     desc.spatialized3D = rating.spatialIs3DEnabled;
     if (!harken::studio::project_schema::IsNull(rating.spatialAttenuationRef))
         desc.attenuationId = snapshot.objects.at(rating.spatialAttenuationRef)->runtimeId();
@@ -358,28 +358,28 @@ static void syncGeneralAudioProperties(ProjectItem* item, harken::studio::types:
 {
     auto& manager = ProjectManager::instance();
     auto& engine = AudioEngine::instance();
-    const auto& groups = snapshot.definitions.at(toFieldGroupGuid(item->guid));
+    const auto& groups = snapshot.definitions.at(toFieldGroupGuid(item->guid()));
     if (item->comp<VMixNode>())
         manager.pushItemPitchLive(item, snapshot);
     bridge::setObjectOutputBus(objectId,
-        manager.busRuntimeHandleForId(
-            snapshot.objects.at(groups.output.outputBusRef)->objectID));
-    engine.setVoiceVolumeByName(item->name, manager.aggregateVolumeDbForItem(item));
-    engine.setVoiceOutputVolumeByName(item->name, groups.output.outputBusVolume);
+        manager.busRuntimeHandleForGuid(
+            snapshot.objects.at(groups.output.outputBusRef)->guid()));
+    engine.setVoiceVolumeByName(item->name(), manager.aggregateVolumeDbForItem(item));
+    engine.setVoiceOutputVolumeByName(item->name(), groups.output.outputBusVolume);
     if (item->type == ProjectItem::Type::Sound) {
         std::vector<std::pair<harken::studio::types::ObjectId, float>> sends;
         for (const auto& send : groups.send.sends) {
-            sends.emplace_back(manager.busRuntimeHandleForId(
-                snapshot.objects.at(send.targetBusID)->objectID), send.sendLevel);
+            sends.emplace_back(manager.busRuntimeHandleForGuid(
+                snapshot.objects.at(send.targetBusID)->guid()), send.sendLevel);
         }
-        engine.setVoiceSendsByName(item->name, sends);
+        engine.setVoiceSendsByName(item->name(), sends);
     }
 
     if (item->comp<VSpatial>())
     {
         if (item->type == ProjectItem::Type::Sound)
             engine.setVoiceDistanceScaleByName(
-                item->name, groups.spatialRating.spatialAttenuationDistanceScaling);
+                item->name(), groups.spatialRating.spatialAttenuationDistanceScaling);
     }
 }
 
@@ -390,7 +390,7 @@ static harken::studio::types::ObjectId syncItemToRuntimeOne(ProjectItem* item, h
     if (!item)
         return parentRuntimeId;
 
-    if (item->objectID == 0)
+    if (item->guid().isNull())
         return parentRuntimeId;
 
     auto& engine = AudioEngine::instance();
@@ -410,7 +410,7 @@ static void syncItemToRuntime(ProjectItem* item, harken::studio::types::ObjectId
     if (!item) return;
 
     const harken::studio::types::ObjectId childParentId = syncItemToRuntimeOne(item, parentRuntimeId, snapshot);
-    for (const auto& child : item->children)
+    for (const auto& child : item->children())
         syncItemToRuntime(child.get(), childParentId, snapshot);
 }
 
@@ -425,7 +425,7 @@ void ProjectManager::unregisterItemFromRuntime(ProjectItem* item)
     if (!item) return;
     Q_ASSERT(QThread::currentThread() == QCoreApplication::instance()->thread());
 
-    for (const auto& child : item->children)
+    for (const auto& child : item->children())
         unregisterItemFromRuntime(child.get());
 
     switch (runtimePresenceEntry(item->type).teardown) {
@@ -542,10 +542,10 @@ void ProjectManager::syncPlayablePropertyToRuntime(ProjectItem* item, uint8_t pr
     const auto* project = manager.currentProject();
     if (!item || !project) return;
     const auto registered = [&](const ProjectItem* node, const auto& self) -> bool {
-        if (node->objectID != 0 && findSyncHandler(node->type)
+        if (!node->guid().isNull() && findSyncHandler(node->type)
             && !bridge::runtimeObjectExists(runtimeStableIdForItem(node)))
             return false;
-        return std::all_of(node->children.begin(), node->children.end(),
+        return std::all_of(node->children().begin(), node->children().end(),
             [&](const auto& child) { return self(child.get(), self); });
     };
     if (!registered(item, registered)) {
@@ -559,9 +559,9 @@ void ProjectManager::syncPlayablePropertyToRuntime(ProjectItem* item, uint8_t pr
         return;
     }
     const auto update = [&](ProjectItem* node, const auto& self) -> void {
-        if (node->objectID != 0 && findSyncHandler(node->type))
+        if (!node->guid().isNull() && findSyncHandler(node->type))
             syncGeneralAudioProperties(node, runtimeStableIdForItem(node), snapshot);
-        for (const auto& child : node->children)
+        for (const auto& child : node->children())
             self(child.get(), self);
     };
     update(item, update);
@@ -573,7 +573,7 @@ void ProjectManager::resyncItemsToRuntime(std::span<ProjectItem* const> items)
 
     std::optional<FieldGroupEffectiveSnapshot> snapshot;
     for (auto* item : items) {
-        if (!item || item->objectID == 0) continue;
+        if (!item || item->guid().isNull()) continue;
 
         if (item->type == ProjectItem::Type::Action)
         {
@@ -597,7 +597,7 @@ void ProjectManager::resyncItemsToRuntime(std::span<ProjectItem* const> items)
         ae.removeRuntimeObject(runtimeID);
 
         harken::studio::types::ObjectId parentRuntimeId = {};
-        ProjectItem* parentItem = item->parent;
+        ProjectItem* parentItem = item->parent();
         while (parentItem) {
             if (!harken::studio::types::IsNull(parentItem->runtimeId())) {
                 const harken::studio::types::ObjectId candidateId = runtimeStableIdForItem(parentItem);
@@ -606,17 +606,17 @@ void ProjectManager::resyncItemsToRuntime(std::span<ProjectItem* const> items)
                     break;
                 }
             }
-            parentItem = parentItem->parent;
+            parentItem = parentItem->parent();
         }
 
         syncItemToRuntime(item, parentRuntimeId, *snapshot);
 
         if (findSyncHandler(item->type))
-            qDebug() << "[IncrementalSync] Re-synced" << item->name
-                     << "(objectID:" << item->objectID << ") to Runtime";
+            qDebug() << "[IncrementalSync] Re-synced" << item->name()
+                     << "(guid:" << item->guid() << ") to Runtime";
         else
-            qDebug() << "[IncrementalSync] Skipped (no sync handler)" << item->name
-                     << "(objectID:" << item->objectID << ")";
+            qDebug() << "[IncrementalSync] Skipped (no sync handler)" << item->name()
+                     << "(guid:" << item->guid() << ")";
 
         if (affectsCurrentWorld(item->type,
                                 CurrentWorldMutationKind::Structure)) {
@@ -637,15 +637,15 @@ void ProjectManager::syncActionNameForPreview(ProjectItem* actionItem)
 
     bridge::ActionNameMapping mapping;
     mapping.id = runtimeStableIdForItem(actionItem);
-    mapping.name = actionItem->name;
+    mapping.name = actionItem->name();
 
     if (!bridge::registerActionNameForPreview(mapping))
     {
-        qWarning() << "[PreviewActionName] registration failed:" << actionItem->name;
+        qWarning() << "[PreviewActionName] registration failed:" << actionItem->name();
         return;
     }
 
-    qDebug() << "[PreviewActionName]" << actionItem->name << "-> stable id";
+    qDebug() << "[PreviewActionName]" << actionItem->name() << "-> stable id";
 }
 
 void ProjectManager::bindPreviewMediaContext()
@@ -698,7 +698,7 @@ void ProjectManager::invalidatePreviewMedia(const QVector<ProjectItem*>& sounds)
         m_runtimeSoundPreparation.remove(sound->runtimeId());
     AudioEngine::instance().runtimeSyncCoordinator().markCurrentWorldMutation();
     for (const auto* sound : sounds)
-        emit previewMediaInvalidated(sound->guid);
+        emit previewMediaInvalidated(sound->guid());
 }
 
 QSet<harken::studio::types::ObjectId> ProjectManager::prepareRuntimePreview(const ProjectItem& root)
@@ -810,7 +810,7 @@ bool ProjectManager::prepareRuntimeSounds(const FieldGroupEffectiveSnapshot& sna
         if (revision == 0) {
             if (source) {
                 const QString reason = QStringLiteral("Sound '%1' is unavailable for preview: %2")
-                    .arg(item->name, mediaError.isEmpty()
+                    .arg(item->name(), mediaError.isEmpty()
                         ? QStringLiteral("source media is unavailable") : mediaError);
                 LogService::logWarning(LogCategory::RuntimeSync, reason);
             }
@@ -892,15 +892,10 @@ void ProjectManager::syncProjectToRuntimeAsync(ProjectData* project,
         if (!binding || !binding->rootItem)
             continue;
         state->nodes.append(PendingNode{binding->rootItem.get(), {}});
-        std::function<void(ProjectItem*)> collectActions = [&](ProjectItem* item) {
-            if (!item)
-                return;
-            if (item->type == ProjectItem::Type::Action && item->objectID != 0)
-                state->actions.append(item);
-            for (const auto& child : item->children)
-                collectActions(child.get());
-        };
-        collectActions(binding->rootItem.get());
+    }
+    for (ProjectItem* item : project->registry().itemsOfType(ProjectItem::Type::Action)) {
+        if (item && !item->guid().isNull())
+            state->actions.append(item);
     }
 
     state->step = std::make_shared<std::function<void()>>();
@@ -942,7 +937,7 @@ void ProjectManager::syncProjectToRuntimeAsync(ProjectData* project,
                 const PendingNode pending = state->nodes.takeFirst();
                 const harken::studio::types::ObjectId childParentId =
                     syncItemToRuntimeOne(pending.item, pending.parentRuntimeId, state->snapshot);
-                for (const auto& child : pending.item->children)
+                for (const auto& child : pending.item->children())
                     state->nodes.append({child.get(), childParentId});
                 continue;
             }
@@ -1032,11 +1027,11 @@ void ProjectManager::syncProjectToRuntime(ProjectData* project)
     startupTrace(QStringLiteral("RuntimeSync: before sync action names"));
     std::function<void(const ProjectItem*)> syncActionNames = [&](const ProjectItem* item) {
         if (!item) return;
-        if (item->type == ProjectItem::Type::Action && item->objectID != 0)
+        if (item->type == ProjectItem::Type::Action && !item->guid().isNull())
         {
             ProjectManager::syncActionNameForPreview(const_cast<ProjectItem*>(item));
         }
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             syncActionNames(child.get());
     };
     for (const auto* binding : project->allFileBindings())
@@ -1087,7 +1082,7 @@ void ProjectManager::requestResync(ProjectItem* item)
         m_resyncTimerScheduled = false;
         return;
     }
-    if (!item || item->objectID == 0) return;
+    if (!item || item->guid().isNull()) return;
 
     m_pendingResyncs.insert(item);
 
@@ -1112,7 +1107,7 @@ void ProjectManager::flushPendingResyncs()
     QList<ProjectItem*> roots;
     for (ProjectItem* item : m_pendingResyncs) {
         bool coveredByAnother = false;
-        for (ProjectItem* ancestor = item->parent; ancestor; ancestor = ancestor->parent) {
+        for (ProjectItem* ancestor = item->parent(); ancestor; ancestor = ancestor->parent()) {
             if (m_pendingResyncs.contains(ancestor)) {
                 coveredByAnother = true;
                 break;

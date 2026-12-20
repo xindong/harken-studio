@@ -68,8 +68,8 @@ struct CurveSelection
         if (!hasAttenuation())
             return false;
         if (!attenuationGuid.isNull())
-            return attenuationGuid == item.guid;
-        return attenuationName.trimmed() == item.name.trimmed();
+            return attenuationGuid == item.guid();
+        return attenuationName.trimmed() == item.name().trimmed();
     }
 };
 

@@ -27,7 +27,7 @@ std::optional<ConversionPresetSnapshot> captureConversionPreset(
         return std::nullopt;
     }
     if (!validateConversionConfig(conversion->config, error)) return std::nullopt;
-    return ConversionPresetSnapshot{resolved.target->guid, conversion->config};
+    return ConversionPresetSnapshot{resolved.target->guid(), conversion->config};
 }
 
 std::optional<ResolvedConversion> resolveConversion(

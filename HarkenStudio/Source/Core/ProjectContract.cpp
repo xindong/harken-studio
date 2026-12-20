@@ -370,6 +370,68 @@ void ProjectContractValidationBaseline::indexDocument(const QString& path, const
     parentPaths_.insert(path, pathsByGuid_.value(parent.toString(QUuid::WithoutBraces)));
 }
 
+void ProjectContractValidationBaseline::acceptChangedDocuments(
+    const QJsonObject& projectRoot, const QHash<QString, QJsonObject>& documents,
+    const QSet<QString>& removedPaths)
+{
+    const auto contentGuid = [](const QJsonObject& document) {
+        return QUuid::fromString(document.value(QStringLiteral("content")).toObject()
+            .value(QStringLiteral("guid")).toString()).toString(QUuid::WithoutBraces);
+    };
+    rootDocument_ = projectRoot;
+    QHash<QString, QString> removedGuids;
+    for (const QString& path : removedPaths) {
+        const QString guid = contentGuid(documents_.take(path));
+        if (pathsByGuid_.value(guid) == path) {
+            pathsByGuid_.remove(guid);
+            removedGuids.insert(guid, path);
+        }
+        semanticProjections_.remove(path);
+        dependencies_.remove(path);
+        inheritedDependencies_.remove(path);
+        parentPaths_.remove(path);
+        if (rootBusPath_ == path) rootBusPath_.clear();
+    }
+    QHash<QString, QString> relocated;
+    QStringList reindexed;
+    for (auto document = documents.cbegin(); document != documents.cend(); ++document) {
+        const QJsonObject previous = documents_.value(document.key());
+        const QString guid = contentGuid(document.value());
+        if (const auto removed = removedGuids.constFind(guid); removed != removedGuids.cend())
+            relocated.insert(removed.value(), document.key());
+        if (!previous.isEmpty() && pathsByGuid_.value(contentGuid(previous)) == document.key())
+            pathsByGuid_.remove(contentGuid(previous));
+        pathsByGuid_.insert(guid, document.key());
+        const bool rootBus = document->value(QStringLiteral("harkenDocument")).toObject()
+                .value(QStringLiteral("type")).toString() == QLatin1String("project.bus")
+            && valueAt(document.value(), {QStringLiteral("content"), QStringLiteral("parentRef"),
+                                          QStringLiteral("kind")}).toString() == QLatin1String("root");
+        if (rootBus) rootBusPath_ = document.key();
+        else if (rootBusPath_ == document.key()) rootBusPath_.clear();
+        const bool fieldGroupsChanged = document->value(QStringLiteral("content")).toObject()
+            .value(QStringLiteral("fieldGroups"))
+            != previous.value(QStringLiteral("content")).toObject().value(QStringLiteral("fieldGroups"));
+        documents_.insert(document.key(), document.value());
+        if (fieldGroupsChanged || previous.isEmpty()
+            || documentSemanticProjection(document.value(), schemaVersion_)
+                != semanticProjections_.value(document.key()))
+            reindexed.append(document.key());
+    }
+    if (!relocated.isEmpty()) {
+        const auto relocate = [&](QHash<QString, QSet<QString>>& index) {
+            for (auto entry = index.begin(); entry != index.end(); ++entry)
+                for (auto path = relocated.cbegin(); path != relocated.cend(); ++path)
+                    if (entry->remove(path.key())) entry->insert(path.value());
+        };
+        relocate(dependencies_);
+        relocate(inheritedDependencies_);
+        for (auto parent = parentPaths_.begin(); parent != parentPaths_.end(); ++parent)
+            if (const auto path = relocated.constFind(parent.value()); path != relocated.cend())
+                parent.value() = path.value();
+    }
+    for (const QString& path : std::as_const(reindexed)) indexDocument(path, documents_.value(path));
+}
+
 QStringList ProjectContractValidationBaseline::dependencyPaths(
     const QStringList& changedPaths) const
 {
@@ -632,22 +694,68 @@ QStringList ProjectContractRegistry::validateIncrementalSnapshot(
     }
 
     ProjectContractValidationBaseline candidate;
+    const bool incrementalRules = !reuseGlobalValidation
+        && baseline.requireCurrentSchema_ == requireCurrentSchema
+        && projectRootDocument == baseline.rootDocument_;
     if (reuseGlobalValidation) {
         errors = validateTreeImpl(projectDirectory, projectRootDocument, requireCurrentSchema,
             changedDocuments, context, true, nullptr, false, changedFieldGroups.isEmpty()
                 ? ValidationScope::ChangedDocuments : ValidationScope::ChangedDocumentsAndLayout,
             baseline.rootRelativePath_);
-        if (errors.isEmpty() && validatedBaseline) {
-            candidate = baseline;
-            candidate.rootDocument_ = projectRootDocument;
-            for (auto document = changedDocuments.cbegin(); document != changedDocuments.cend(); ++document) {
-                candidate.documents_.insert(document.key(), document.value());
-                if (changedFieldGroups.contains(document.key()))
-                    candidate.indexDocument(document.key(), document.value());
-            }
-        }
+        if (details) details->reusedBaseline = errors.isEmpty();
         if (details && changedFieldGroups.isEmpty())
             details->readPaths = baseline.dependencyPaths(changedDocuments.keys());
+    } else if (incrementalRules) {
+        const auto contentGuid = [](const QJsonObject& document) {
+            return QUuid::fromString(document.value(QStringLiteral("content")).toObject()
+                .value(QStringLiteral("guid")).toString()).toString(QUuid::WithoutBraces);
+        };
+        const auto identity = [](const QJsonObject& document) {
+            return std::pair{document.value(QStringLiteral("content")).toObject().value(QStringLiteral("type")),
+                             document.value(QStringLiteral("harkenDocument")).toObject().value(QStringLiteral("id"))};
+        };
+        QSet<QString> superseded = removedPaths;
+        QHash<QString, QJsonObject> replacements;
+        for (auto document = changedDocuments.cbegin(); document != changedDocuments.cend(); ++document) {
+            if (baseline.documents_.contains(document.key())) superseded.insert(document.key());
+            replacements.insert(contentGuid(document.value()), document.value());
+        }
+        QSet<QString> lostPaths;
+        for (const QString& path : std::as_const(superseded)) {
+            const QJsonObject previous = baseline.documents_.value(path);
+            const auto replacement = replacements.constFind(contentGuid(previous));
+            if (replacement == replacements.cend() || identity(replacement.value()) != identity(previous))
+                lostPaths.insert(path);
+        }
+        QHash<QString, QJsonObject> documents = changedDocuments;
+        if (!lostPaths.isEmpty())
+            for (auto dependency = baseline.dependencies_.cbegin(); dependency != baseline.dependencies_.cend(); ++dependency)
+                if (!superseded.contains(dependency.key()) && dependency.value().intersects(lostPaths))
+                    documents.insert(dependency.key(), baseline.documents_.value(dependency.key()));
+        errors = validateTreeImpl(projectDirectory, projectRootDocument, requireCurrentSchema,
+            documents, context, true, nullptr, false, ValidationScope::ChangedDocumentsAndProjectRules,
+            baseline.rootRelativePath_, &baseline, superseded);
+        if (details) {
+            details->reusedBaseline = errors.isEmpty();
+            details->fullValidation = true;
+            QStringList dependencies;
+            for (auto document = documents.cbegin(); document != documents.cend(); ++document) {
+                if (baseline.documents_.contains(document.key())) {
+                    dependencies.append(document.key());
+                    continue;
+                }
+                QList<ProjectSchemaReferenceRule> rules;
+                documentSemanticProjection(document.value(), baseline.schemaVersion_, &rules);
+                for (const QString& path : referencedDocumentPaths(document.value(), rules,
+                         baseline.pathsByGuid_, baseline.rootBusPath_))
+                    dependencies.append(path);
+                const QString parent = baseline.pathsByGuid_.value(QUuid::fromString(
+                    valueAt(document.value(), {QStringLiteral("content"), QStringLiteral("parentRef"),
+                                               QStringLiteral("id")}).toString()).toString(QUuid::WithoutBraces));
+                if (!parent.isEmpty()) dependencies.append(parent);
+            }
+            details->readPaths = baseline.dependencyPaths(dependencies);
+        }
     } else {
         QHash<QString, QJsonObject> documents = baseline.documents_;
         for (const QString& path : removedPaths) documents.remove(path);
@@ -657,7 +765,7 @@ QStringList ProjectContractRegistry::validateIncrementalSnapshot(
             documents, context, true, validatedBaseline ? &candidate : nullptr,
             false, ValidationScope::Project, baseline.rootRelativePath_, &baseline);
     }
-    if (details && (!reuseGlobalValidation || !changedFieldGroups.isEmpty())) {
+    if (details && !incrementalRules && (!reuseGlobalValidation || !changedFieldGroups.isEmpty())) {
         details->fullValidation = true;
         QSet<QString> paths{baseline.rootRelativePath_};
         for (auto document = baseline.documents_.cbegin(); document != baseline.documents_.cend(); ++document)
@@ -677,10 +785,11 @@ QStringList ProjectContractRegistry::validateTreeImpl(
     ProjectContractReadContext* context, bool includeVirtualDocuments,
     ProjectContractValidationBaseline* baseline, bool includePhysicalDocuments,
     ValidationScope scope, const QString& knownRootRelativePath,
-    const ProjectContractValidationBaseline* previous) const
+    const ProjectContractValidationBaseline* previous, const QSet<QString>& supersededPaths) const
 {
     QStringList errors;
     const QDir directory(projectDirectory);
+    const bool projectRulesOnChanges = scope == ValidationScope::ChangedDocumentsAndProjectRules;
     QString rootRelativePath = knownRootRelativePath;
     if (rootRelativePath.isEmpty()) {
         const QStringList projectFiles = directory.entryList(
@@ -936,8 +1045,33 @@ QStringList ProjectContractRegistry::validateTreeImpl(
         }
     }
 
-    const auto rejectCycles = [&errors](const QHash<QString, QString>& parents,
-                                        const QString& label) {
+    const auto previousPath = [&](const QString& id) {
+        if (!projectRulesOnChanges) return QString();
+        const QString path = previous->pathsByGuid_.value(id);
+        return path.isEmpty() || supersededPaths.contains(path) || overrides.contains(path)
+            ? QString() : path;
+    };
+    const auto previousDocument = [&](const QString& id) {
+        const QString path = previousPath(id);
+        return path.isEmpty() ? QJsonObject() : previous->documents_.value(path);
+    };
+    const auto knownGuid = [&](const QString& id) {
+        return guids.contains(id) || !previousPath(id).isEmpty();
+    };
+    const auto guidType = [&](const QString& id) {
+        const auto local = typeByGuid.constFind(id);
+        return local != typeByGuid.cend() ? local.value()
+            : previousDocument(id).value(QStringLiteral("content")).toObject()
+                .value(QStringLiteral("type")).toString();
+    };
+    const auto guidDocument = [&](const QString& id) {
+        const auto local = documentByGuid.constFind(id);
+        return local != documentByGuid.cend() ? local.value()
+            : previousDocument(id).value(QStringLiteral("harkenDocument")).toObject()
+                .value(QStringLiteral("id")).toString();
+    };
+    const auto rejectCycles = [&](const QHash<QString, QString>& parents,
+                                  const QString& label, const QString& parentKind) {
         QHash<QString, int> marks;
         std::function<bool(const QString&)> visit = [&](const QString& id) {
             if (id.isEmpty()) return true;
@@ -949,7 +1083,14 @@ QStringList ProjectContractRegistry::validateTreeImpl(
             }
             if (mark == 2) return true;
             marks.insert(id, 1);
-            const QString parent = parents.value(id);
+            QString parent = parents.value(id);
+            if (!parents.contains(id)) {
+                const QJsonObject parentRef = previousDocument(id).value(QStringLiteral("content"))
+                    .toObject().value(QStringLiteral("parentRef")).toObject();
+                if (parentRef.value(QStringLiteral("kind")).toString() == parentKind)
+                    parent = QUuid::fromString(parentRef.value(QStringLiteral("id")).toString())
+                        .toString(QUuid::WithoutBraces);
+            }
             if (!parent.isEmpty() && !visit(parent)) return false;
             marks.insert(id, 2);
             return true;
@@ -970,11 +1111,11 @@ QStringList ProjectContractRegistry::validateTreeImpl(
         const QString id = QUuid::fromString(
             reference.value(QStringLiteral("id")).toString())
                                .toString(QUuid::WithoutBraces);
-        if (id.isEmpty() || !guids.contains(id)) {
+        if (id.isEmpty() || !knownGuid(id)) {
             errors.append(QStringLiteral("Reference target is missing in %1").arg(path));
             return;
         }
-        if (!allowedTypes.isEmpty() && !allowedTypes.contains(typeByGuid.value(id))) {
+        if (!allowedTypes.isEmpty() && !allowedTypes.contains(guidType(id))) {
             errors.append(QStringLiteral("Reference target has the wrong type in %1")
                               .arg(path));
         }
@@ -982,7 +1123,7 @@ QStringList ProjectContractRegistry::validateTreeImpl(
             const QString documentId = QUuid::fromString(
                 reference.value(QStringLiteral("documentId")).toString())
                                            .toString(QUuid::WithoutBraces);
-            if (documentId.isEmpty() || documentId != documentByGuid.value(id))
+            if (documentId.isEmpty() || documentId != guidDocument(id))
                 errors.append(QStringLiteral("Reference document does not match its target in %1")
                                   .arg(path));
         }
@@ -1006,20 +1147,25 @@ QStringList ProjectContractRegistry::validateTreeImpl(
                                playbackKind, path, value.toString(), reason));
             }
         };
-        if (!value.isString() || id.isEmpty() || !guids.contains(id)) {
+        if (!value.isString() || id.isEmpty() || !knownGuid(id)) {
             report(QStringLiteral("Reference target is missing"));
             return;
         }
-        if (!allowedTypes.isEmpty() && !allowedTypes.contains(typeByGuid.value(id)))
+        if (!allowedTypes.isEmpty() && !allowedTypes.contains(guidType(id)))
             report(QStringLiteral("Reference target has the wrong type"));
     };
 
     ContractRuleExecutor executor;
     executor.uniqueAcrossProjectCheck = [&](const QStringList& fields) {
         const auto appendDuplicates = [&](const QMap<QString, QStringList>& paths,
-                                           const QString& message) {
+                                           const QString& message, bool contentPaths) {
             for (auto it = paths.cbegin(); it != paths.cend(); ++it) {
                 QStringList values = it.value();
+                if (const QString path = previousPath(it.key()); !path.isEmpty()) {
+                    const bool layer = previous->documents_.value(path).value(QStringLiteral("harkenDocument"))
+                        .toObject().value(QStringLiteral("type")).toString() == QLatin1String("project.layer");
+                    values.append(contentPaths && layer ? path + QStringLiteral(".content") : path);
+                }
                 std::sort(values.begin(), values.end());
                 for (qsizetype i = 1; i < values.size(); ++i)
                     errors.append(QStringLiteral("%1 in %2").arg(message, values.at(i)));
@@ -1027,10 +1173,10 @@ QStringList ProjectContractRegistry::validateTreeImpl(
         };
         for (const QString& field : fields) {
             if (field == QLatin1String("guid"))
-                appendDuplicates(guidPaths, QStringLiteral("Duplicate guid"));
+                appendDuplicates(guidPaths, QStringLiteral("Duplicate guid"), true);
             else if (field == QLatin1String("documentId"))
                 appendDuplicates(documentIdPaths,
-                                 QStringLiteral("Duplicate document identity"));
+                                 QStringLiteral("Duplicate document identity"), false);
         }
     };
     executor.documentIdMirrorsRootCheck = [&](const QStringList& documentTypes) {
@@ -1086,8 +1232,8 @@ QStringList ProjectContractRegistry::validateTreeImpl(
         }
         for (const NodeRecord& node : nodes)
             addParent(node.object, layerParents, QStringLiteral("item"));
-        rejectCycles(layerParents, QStringLiteral("Layer"));
-        rejectCycles(busParents, QStringLiteral("Bus"));
+        rejectCycles(layerParents, QStringLiteral("Layer"), QStringLiteral("item"));
+        rejectCycles(busParents, QStringLiteral("Bus"), QStringLiteral("bus"));
     };
     executor.referencesResolveCheck = [&](const QList<ProjectSchemaReferenceRule>& references) {
         for (const ProjectSchemaReferenceRule& reference : references) {
@@ -1164,7 +1310,7 @@ QStringList ProjectContractRegistry::validateTreeImpl(
                     const QString parentGuid =
                         QUuid::fromString(parentRef.value(QStringLiteral("id")).toString())
                             .toString(QUuid::WithoutBraces);
-                    if (parentGuid.isEmpty() || !guids.contains(parentGuid))
+                    if (parentGuid.isEmpty() || !knownGuid(parentGuid))
                         errors.append(QStringLiteral("Layer pack parent is missing in %1")
                                           .arg(pack.path));
                 }
@@ -1176,8 +1322,8 @@ QStringList ProjectContractRegistry::validateTreeImpl(
                     const QString id = QUuid::fromString(
                         parentRef.value(QStringLiteral("id")).toString())
                                            .toString(QUuid::WithoutBraces);
-                    if (id.isEmpty() || !guids.contains(id)
-                        || typeByGuid.value(id) != QLatin1String("Bus"))
+                    if (id.isEmpty() || !knownGuid(id)
+                        || guidType(id) != QLatin1String("Bus"))
                         errors.append(QStringLiteral("Bus pack parent is missing in %1")
                                           .arg(pack.path));
                 }
@@ -1204,7 +1350,7 @@ QStringList ProjectContractRegistry::validateTreeImpl(
                 const QString parentGuid =
                     QUuid::fromString(parentRef.value(QStringLiteral("id")).toString())
                         .toString(QUuid::WithoutBraces);
-                if (parentGuid.isEmpty() || !guids.contains(parentGuid))
+                if (parentGuid.isEmpty() || !knownGuid(parentGuid))
                     errors.append(QStringLiteral("Layer item parent is missing in %1")
                                       .arg(node.path));
             }
@@ -1220,17 +1366,27 @@ QStringList ProjectContractRegistry::validateTreeImpl(
                 && valueAt(pack.object, predicatePath).toString() == expectedValue)
                 ++matchingCount;
         }
+        if (projectRulesOnChanges && !previous->rootBusPath_.isEmpty()
+            && !supersededPaths.contains(previous->rootBusPath_)
+            && !overrides.contains(previous->rootBusPath_)) {
+            const QJsonObject document = previous->documents_.value(previous->rootBusPath_);
+            if (document.value(QStringLiteral("harkenDocument")).toObject()
+                    .value(QStringLiteral("type")).toString() == documentType
+                && valueAt(document.value(QStringLiteral("content")), predicatePath).toString()
+                    == expectedValue)
+                ++matchingCount;
+        }
         if (matchingCount != 1)
             errors.append(message);
     };
 
-    if (scope == ValidationScope::Project) {
+    if (scope == ValidationScope::Project || projectRulesOnChanges) {
         QStringList ruleDispatchErrors;
         GeneratedSchemaRegistry::validateProjectRules(schemaVersion, executor,
                                                       ruleDispatchErrors);
         errors.append(ruleDispatchErrors);
     }
-    if (scope != ValidationScope::ChangedDocuments) {
+    if (scope != ValidationScope::ChangedDocuments && !projectRulesOnChanges) {
         QStringList unmanagedFiles;
         QDirIterator allEntries(projectDirectory,
                                 QDir::AllEntries | QDir::Hidden | QDir::System,
