@@ -12,6 +12,10 @@ struct TraceRuntimeMediaImage {
     explicit TraceRuntimeMediaImage(std::size_t size) : bytes(size) {}
     std::vector<std::uint8_t> bytes;
     std::mutex mutex;
+    // Background observations outlive the recorder when a trace stops mid-read.
+    std::weak_ptr<const StreamByteSource> backgroundReader;
+    VnResult openResult = VN_CONTENT_NOT_LOADED;
+    bool captureFailed = false;
     bool readFailed = false;
     bool checksumFailed = false;
 };

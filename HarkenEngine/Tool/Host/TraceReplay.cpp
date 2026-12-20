@@ -361,8 +361,11 @@ struct BlobStore {
         return range;
     }
 
+    bool asyncMedia = false;
     bool IndexRuntimeMediaOpens(ByteReader records) {
         // Opens can occur inside Update, whose begin barrier replays the entire call.
+        // Check both kinds of Pack images even if the I/O clock prevents playback.
+        std::uint64_t nextPack = 1;
         while (records.Remaining() >= harken::kTraceRecordHeaderBytes) {
             const auto size = records.U32();
             const auto type = records.U16();
@@ -370,20 +373,27 @@ struct BlobStore {
             (void)records.Bytes(harken::kTraceRecordHeaderBytes - 8);
             const auto* payload = records.Bytes(size);
             if (!payload) break;
+            if (flags & harken::kTraceFlagAsyncMedia) {
+                if (type != harken::kTraceRecordApiCall && type != harken::kTraceRecordEnd) return false;
+                asyncMedia = true;
+            }
             if (type == harken::kTraceRecordEnd && (flags & harken::kTraceFlagArgsUnreplayable)) {
                 std::fprintf(stderr, "error: external runtime media changed during a recorded stream read\n");
                 return false;
             }
-            if (type == harken::kTraceRecordPackBytes && (flags & harken::kTraceFlagRuntimeMediaObservedReads)) {
+            if (type == harken::kTraceRecordPackBytes) {
                 ByteReader record{payload, size};
                 const auto token = record.U64();
                 const auto hash = record.U64();
                 const auto count = record.U64();
-                if (record.failed || !(token & harken::kTracePackObserved) || count != record.Remaining()) return false;
+                if (record.failed || count != record.Remaining()) return false;
                 const auto* bytes = record.Bytes(static_cast<std::size_t>(count));
-                const VnPackByteSpan span{sizeof(VnPackByteSpan), 0, bytes, count};
-                if (hash != harken::Fnv1a64(bytes, static_cast<std::size_t>(count)) ||
-                    !observedPacks.emplace(token, span).second) return false;
+                if (hash != harken::Fnv1a64(bytes, static_cast<std::size_t>(count))) return false;
+                if (flags & harken::kTraceFlagRuntimeMediaObservedReads) {
+                    const VnPackByteSpan span{sizeof(VnPackByteSpan), 0, bytes, count};
+                    if (!(token & harken::kTracePackObserved) || !observedPacks.emplace(token, span).second)
+                        return false;
+                } else if (!count || token != nextPack++) return false;
                 continue;
             }
             if (type != harken::kTraceRecordRuntimeMediaOpen) continue;
@@ -3597,6 +3607,20 @@ int RunTraceReplay(int argc, char** argv) {
     config.logCallback = nullptr;
     config.logUserData = nullptr;
 
+    BlobStore blobs;
+    if (!blobs.IndexRuntimeMediaOpens(r)) {
+        std::fprintf(stderr, "error: invalid Pack or runtime media record\n");
+        return 1;
+    }
+    if (blobs.asyncMedia) {
+        // A partial image may contain an unfinished header at TraceStop.
+        // Reissuing that open synchronously would manufacture a different
+        // result. Validate the recorded media first, then decline execution.
+        std::fprintf(stderr, "trace-replay: asynchronous I/O clock unavailable; "
+                             "limited to media inspection, NOT ordinary replay proof\n");
+        return 3;
+    }
+
     const VnResult initResult = Vn_Init(&config);
     if (initResult != VN_OK) {
         std::fprintf(stderr, "error: Vn_Init failed (%d) replaying '%s'\n",
@@ -3643,12 +3667,6 @@ int RunTraceReplay(int argc, char** argv) {
     }
 
     ReplayStats stats;
-    BlobStore blobs;
-    if (!blobs.IndexRuntimeMediaOpens(r)) {
-        std::fprintf(stderr, "error: invalid external runtime media open record\n");
-        Vn_Term();
-        return 1;
-    }
     VoiceHandleMap voiceHandles;
     PackHandleMap packHandles;
     ActionFiringHandleMap actionFiringHandles;
@@ -3762,17 +3780,13 @@ int RunTraceReplay(int argc, char** argv) {
         case harken::kTraceRecordPackBytes: {
             if (flags & harken::kTraceFlagRuntimeMediaObservedReads) break; // Indexed before playback.
             const auto id = rec.U64();
-            const auto hash = rec.U64();
+            (void)rec.U64(); // Content hash checked during media indexing.
             const auto count = rec.U64();
             if (rec.failed || id != blobs.packs.size() + 1 || count == 0 || count != rec.Remaining()) {
                 exitCode = 1;
                 break;
             }
             const auto* bytes = rec.Bytes(static_cast<std::size_t>(count));
-            if (rec.failed || harken::Fnv1a64(bytes, static_cast<std::size_t>(count)) != hash) {
-                exitCode = 1;
-                break;
-            }
             blobs.packs.push_back({sizeof(VnPackByteSpan), 0, bytes, count});
             break;
         }

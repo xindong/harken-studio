@@ -99,6 +99,7 @@ public:
     // Only mark calls refused before observable command/state mutation;
     // replay skips the entire call, so this must never hide an applied effect.
     void MarkUnreplayable() noexcept;
+    void MarkAsyncMedia() noexcept;
 
 private:
     void Append(const void* bytes, std::size_t count) noexcept;
@@ -121,6 +122,7 @@ bool Active(const TraceRecorder* recorder) noexcept;
 void Stop(TraceRecorder* recorder) noexcept;
 void UpdateBegin(TraceRecorder* recorder) noexcept;
 void UpdateEnd(TraceRecorder* recorder) noexcept;
+void MarkAsyncMedia(TraceRecorder*) noexcept;
 bool DiscardUnreadablePack(TraceRecorder*, std::uint64_t) noexcept;
 std::uint64_t ObservePackSource(TraceRecorder*, std::shared_ptr<const StreamByteSource>&) noexcept;
 std::uint64_t ObserveRuntimeMediaOpens(TraceRecorder* recorder, const ExternalMediaLocator& locator) noexcept;
@@ -207,6 +209,7 @@ public:
     TraceCallScribe& PackDesc(const VnPackDesc*) noexcept { return *this; }
     TraceCallScribe& FileRef(const char*) noexcept { return *this; }
     void MarkUnreplayable() noexcept {}
+    void MarkAsyncMedia() noexcept {}
 };
 
 namespace tracing {
@@ -215,6 +218,7 @@ inline bool Active(const TraceRecorder*) noexcept { return false; }
 inline void Stop(TraceRecorder*) noexcept {}
 inline void UpdateBegin(TraceRecorder*) noexcept {}
 inline void UpdateEnd(TraceRecorder*) noexcept {}
+inline void MarkAsyncMedia(TraceRecorder*) noexcept {}
 inline bool DiscardUnreadablePack(TraceRecorder*, std::uint64_t) noexcept { return false; }
 inline std::uint64_t ObservePackSource(TraceRecorder*, std::shared_ptr<const StreamByteSource>&) noexcept { return 0; }
 inline std::uint64_t ObserveRuntimeMediaOpens(TraceRecorder*, const ExternalMediaLocator&) noexcept { return 0; }

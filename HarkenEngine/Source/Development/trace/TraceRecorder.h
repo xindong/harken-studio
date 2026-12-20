@@ -123,6 +123,7 @@ public:
     // emits the block barriers observed since the previous record first.
     void UpdateBegin() noexcept;
     void UpdateEnd() noexcept;
+    void MarkAsyncMedia() noexcept { m_asyncMedia = true; }
     void RecordCurrentWorldInstall(
         const ContainerWorldInstallViewV1& install,
         const WorldInstallResult& result, std::uint32_t encoding = 0,
@@ -210,9 +211,13 @@ private:
         VnResult result;
         std::shared_ptr<TraceRuntimeMediaImage> image;
         std::weak_ptr<const StreamByteSource> reader;
+        std::weak_ptr<ExternalMediaLocator::Observer> opening;
+        bool asynchronous = false;
     };
     std::map<std::uint64_t, std::deque<PendingRuntimeMediaOpen>> m_pendingRuntimeMediaOpens;
     bool m_runtimeMediaReadMismatch = false;
+    bool m_asyncMedia = false;
+    std::shared_ptr<ExternalMediaLocator::Observer> BeginBackgroundOpen(std::uint64_t token) noexcept;
     unsigned m_openScribes = 0;
     void FlushRuntimeMediaOpens(bool stopping = false) noexcept;
     void RecordRuntimeMediaOpen(std::uint64_t locator, VnResult result, std::shared_ptr<const StreamByteSource>& file) noexcept;

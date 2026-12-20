@@ -42,6 +42,8 @@ VnResult ActionTimelineWorker::ResolveStream(const PackPartitionLease& lease, co
     std::shared_ptr<StreamManager::SourceOpen> job;
     const auto result = resolve(job);
     if (job) {
+        // Delayed actions and embedded codecs may open only during service.
+        tracing::MarkAsyncMedia(engine_.trace.get());
         try { opens_.push_back({record, lease, job}); }
         catch (...) {
             job->cancelled.store(true, std::memory_order_release);

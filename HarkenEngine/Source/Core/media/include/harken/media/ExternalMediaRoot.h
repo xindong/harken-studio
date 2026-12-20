@@ -56,12 +56,16 @@ public:
     struct Observer {
         std::function<void(std::uint64_t, VnResult, std::shared_ptr<const StreamByteSource>&)> onOpen;
         std::function<void(std::uint64_t, VnResult)> onPrepareFailure;
+        // Reserve the observation in request order on the control thread.
+        // Only the detached observation may be called by an I/O worker.
+        std::function<std::shared_ptr<Observer>(std::uint64_t)> beginBackground;
     };
     using ReplayOpen = std::function<VnResult(std::shared_ptr<const StreamByteSource>&)>;
     explicit ExternalMediaLocator(ReplayOpen replayOpen) : replayOpen_(std::move(replayOpen)) {}
     std::uint64_t Observe(const std::shared_ptr<Observer>& observer, std::uint64_t candidate) const;
     VnResult Acquire(VorbisCodec* codec, std::size_t budget, std::shared_ptr<const PackMediaRange>& out,
-                     StreamReadCancellation cancellation = {}) const;
+                     StreamReadCancellation cancellation = {}, std::shared_ptr<Observer> observer = {}) const;
+    std::shared_ptr<Observer> BeginBackgroundObservation() const;
 private:
     std::shared_ptr<const ExternalMediaRoot> root_;
     VnObjectId id_{};

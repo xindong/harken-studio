@@ -414,8 +414,7 @@ static bool UsesAsyncPackMedia(const ImmediateActionPlan& plan,
     const harken::ActionFiringOwnerStamp& owner) noexcept {
     const auto& engine = *plan.engine;
     return !plan.materializingDeferred && owner.kind == harken::ActionFiringOwnerKind::Pack &&
-        !engine.callerOwnsTimeline && harken::detail::HasTimelineWorker(engine) &&
-        !(engine.trace && harken::tracing::Active(engine.trace.get()));
+        !engine.callerOwnsTimeline && harken::detail::HasTimelineWorker(engine);
 }
 
 static bool NeedsAsyncMediaOpen(const harken::Engine& engine,
@@ -3731,6 +3730,13 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
                     return engine->logicCommits.Exhausted()
                                ? VN_RUNTIME_RECREATE_REQUIRED
                                : VN_DEVICE_ERROR;
+                }
+                if (engine->trace && harken::tracing::Active(engine->trace.get())) {
+                    for (std::uint32_t i = 0; i < plan.stepCount; ++i) {
+                        if (!engine->actionStepPlanScratch[i].pendingMediaEntry) continue;
+                        trace.MarkAsyncMedia();
+                        break;
+                    }
                 }
                 if (!plan.originalActionFiringCommitSucceeded) {
                     engine->RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);

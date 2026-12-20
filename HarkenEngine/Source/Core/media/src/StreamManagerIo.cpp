@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <new>
+#include <span>
 
 namespace harken {
 void StreamManager::QueueCleanup(std::unique_ptr<StreamFile> file) noexcept {
@@ -65,6 +66,7 @@ void StreamManager::DrainCleanupAfterStop() noexcept {
 
 void StreamManager::CancelIo() noexcept {
     for (auto& lane : m_ioLanes) {
+        if (!lane) continue;
         lane->cancelled.store(true, std::memory_order_release);
         if (auto job = lane->runningOpen.lock()) job->cancelled.store(true, std::memory_order_release);
     }
@@ -77,22 +79,24 @@ void StreamManager::StopIo() noexcept {
         std::lock_guard<std::mutex> lock(m_ioMutex);
         m_ioStop.store(true, std::memory_order_release);
     }
-    m_ioWake.notify_all();
+    for (auto& lane : m_ioLanes) if (lane) lane->wake.notify_one();
     m_steadyWake.notify_all();
     for (std::size_t i = 1; i < m_ioLanes.size(); ++i)
-        if (m_ioLanes[i]->thread.joinable()) m_ioLanes[i]->thread.join();
+        if (m_ioLanes[i] && m_ioLanes[i]->thread.joinable()) m_ioLanes[i]->thread.join();
     {
         std::lock_guard<std::mutex> lock(m_ioMutex);
         m_ioShutdownReady.store(true, std::memory_order_release);
     }
-    m_ioWake.notify_all();
-    if (!m_ioLanes.empty() && m_ioLanes[0]->thread.joinable()) m_ioLanes[0]->thread.join();
+    if (!m_ioLanes.empty() && m_ioLanes[0] && m_ioLanes[0]->thread.joinable()) {
+        m_ioLanes[0]->wake.notify_one();
+        m_ioLanes[0]->thread.join();
+    }
 }
 
 VnResult StreamManager::OpenSource(SourceOpen& job) {
     const StreamReadCancellation cancel{&job.cancelled};
     if (job.input->external) {
-        const auto result = job.input->external->Acquire(m_codec, m_externalDecodeBudget, job.opened, cancel);
+        const auto result = job.input->external->Acquire(m_codec, m_externalDecodeBudget, job.opened, cancel, std::move(job.observation));
         if (result != VN_OK) return result;
     } else {
         // Keep the original Pack identity for reuse even after reading its lazy prefix.
@@ -122,8 +126,8 @@ void StreamManager::IoMain(std::size_t index) {
     for (;;) {
         {
             std::unique_lock<std::mutex> lock(m_ioMutex);
-            m_ioWake.wait(lock, [&] {
-                return m_ioStop.load(std::memory_order_acquire) ||
+            lane.wake.wait(lock, [&] {
+                return lane.retire || m_ioStop.load(std::memory_order_acquire) ||
                        lane.state.load(std::memory_order_acquire) == 1;
             });
             if (lane.state.load(std::memory_order_acquire) != 1) break;
@@ -157,7 +161,7 @@ void StreamManager::IoMain(std::size_t index) {
     }
     if (index == 0) {
         std::unique_lock<std::mutex> lock(m_ioMutex);
-        m_ioWake.wait(lock, [&] { return m_ioShutdownReady.load(std::memory_order_acquire); });
+        lane.wake.wait(lock, [&] { return m_ioShutdownReady.load(std::memory_order_acquire); });
         lock.unlock();
         DrainCleanupAfterStop();
     }
@@ -237,6 +241,7 @@ void StreamManager::SharePreparedChunk(const StreamSlot& owner, const ChunkJob& 
 
 void StreamManager::SettleIo() {
     for (auto& pointer : m_ioLanes) {
+        if (!pointer) continue;
         auto& lane = *pointer;
         if (lane.state.load(std::memory_order_acquire) != 3) continue;
         if (lane.kind == IoLane::Kind::Chunk) {
@@ -259,6 +264,7 @@ void StreamManager::SettleIo() {
         } else if (lane.kind == IoLane::Kind::Open) {
             lane.runningOpen.reset();
         }
+        lane.idleSince = std::chrono::steady_clock::now();
         lane.state.store(0, std::memory_order_release);
     }
     for (auto& slot : m_slots) {
@@ -401,8 +407,7 @@ void StreamManager::DispatchIo() {
             lane.cancelled.store(false, std::memory_order_relaxed);
             lane.state.store(1, std::memory_order_release);
         }
-        // These mailboxes share a condition variable but have different predicates.
-        m_ioWake.notify_all();
+        lane.wake.notify_one();
     };
     QueueDrainedAdoptedSources();
     auto& cleanupLane = *m_ioLanes[kCleanupIoLane];
@@ -413,7 +418,9 @@ void StreamManager::DispatchIo() {
         dispatch(cleanupLane);
     }
     if (WorkerState() != StreamWorkerState::Ready) return;
-    for (int i = kFirstOpenLane; i < FirstPreparationLane() && !m_sourceOpens.empty(); ++i) {
+    m_openReaders.waiting = m_prepareReaders.waiting = false;
+    for (int i = kFirstOpenLane; i < kFirstOpenLane + m_startWidthLimit && !m_sourceOpens.empty(); ++i) {
+        if (!m_ioLanes[i]) continue;
         auto& lane = *m_ioLanes[i];
         if (lane.state.load(std::memory_order_acquire) != 0) continue;
         while (!m_sourceOpens.empty()) {
@@ -427,10 +434,24 @@ void StreamManager::DispatchIo() {
             break;
         }
     }
+    while (!m_sourceOpens.empty()) {
+        const auto next = m_sourceOpens.front().lock();
+        if (next && !next->cancelled.load(std::memory_order_acquire)) {
+            m_openReaders.waiting = true;
+            break;
+        }
+        m_sourceOpens.pop_front();
+    }
     if (m_slots.size() == 0) return;
     std::size_t queuedSteady = 0;
     m_refillCandidates.clear();
-    std::array<RefillCandidate, kMaxIoWidth> preparations{};
+    // Keep one overflow candidate to distinguish saturation from a full but
+    // sufficient service pass. Shared chunks only count once.
+    auto preparations = std::span(m_prepareCandidates).first(m_prepareReaders.width + 1);
+    std::fill(preparations.begin(), preparations.end(), RefillCandidate{});
+    // Retired slots leave holes. Trim the unused tail once before walking all candidates.
+    int prepareEnd = FirstPreparationLane() + (m_prepareReaders.width == BaseWidth() ? BaseWidth() : m_startWidthLimit);
+    while (prepareEnd > FirstPreparationLane() + BaseWidth() && !m_ioLanes[prepareEnd - 1]) --prepareEnd;
     for (std::size_t n = 0; n < m_slots.size(); ++n) {
         auto& slot = m_slots[(m_slotCursor + n) % m_slots.size()];
         if (slot.ioLane >= 0 || slot.feedStopped || slot.packetCapacityLimited ||
@@ -450,8 +471,8 @@ void StreamManager::DispatchIo() {
                     other->ring.state.load(std::memory_order_acquire) == StreamSlotState::Active;
             };
             bool inFlight = false;
-            for (int i = FirstPreparationLane(); i < FirstSteadyLane(); ++i)
-                if (same(m_ioLanes[i]->slot)) inFlight = true;
+            for (int i = FirstPreparationLane(); i < prepareEnd; ++i)
+                if (m_ioLanes[i] && same(m_ioLanes[i]->slot)) inFlight = true;
             if (inFlight) continue;
             const auto prior = std::find_if(preparations.begin(), preparations.end(),
                 [&](const auto& item) { return same(item.slot); });
@@ -504,11 +525,12 @@ void StreamManager::DispatchIo() {
         }
     };
     auto next = preparations.begin();
-    for (int i = FirstPreparationLane(); i < FirstSteadyLane() && next != preparations.end() && next->slot; ++i) {
-        if (m_ioLanes[i]->state.load(std::memory_order_acquire) != 0) continue;
+    for (int i = FirstPreparationLane(); i < prepareEnd && next != preparations.end() && next->slot; ++i) {
+        if (!m_ioLanes[i] || m_ioLanes[i]->state.load(std::memory_order_acquire) != 0) continue;
         submit(*next->slot, i);
         ++next;
     }
+    m_prepareReaders.waiting = next != preparations.end() && next->slot;
     for (auto begin = m_refillCandidates.begin(); begin != m_refillCandidates.end();) {
         const auto end = std::find_if(begin + 1, m_refillCandidates.end(),
             [&](const auto& c) { return c.remainingSeconds != begin->remainingSeconds; });

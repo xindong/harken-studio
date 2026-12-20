@@ -77,7 +77,12 @@ StreamManager::StreamManager(const EngineConfig& config, VorbisCodec* codec)
       m_ringFrames(static_cast<std::uint32_t>(
           RoundUpPow2(config.streamRingFrames))),
       m_prebufferMs(config.prebufferMs),
-      m_slotLimit(config.maxStreams == 0 ? UINT32_MAX / m_ringFrames : config.maxStreams) {
+      m_slotLimit(config.maxStreams == 0 ? UINT32_MAX / m_ringFrames : config.maxStreams),
+      // A source callback can block until cancellation. Split one hardware concurrency
+      // budget between header and initial data reads. Even on a small or unknown
+      // CPU allow a third request past two blocked readers, within the stream limit.
+      m_startWidthLimit(static_cast<int>(std::min(m_slotLimit,
+          std::max(3u, std::thread::hardware_concurrency() / 2)))) {
     for (auto& column : m_ringStorage) column.AlignSegments(m_ringFrames);
     if (!m_slots.ConstructThrough(config.maxStreams)) throw detail::LogicPreparationFailure{};
     for (std::uint32_t i = 0; i < m_slots.size(); ++i) {
@@ -88,10 +93,15 @@ StreamManager::StreamManager(const EngineConfig& config, VorbisCodec* codec)
     try {
         // Cleanup, source opens, prebuffer and steady refill cannot borrow
         // one another's workers. Each read pool is bounded by stream capacity.
-        const auto lanes = FirstSteadyLane() + IoWidth();
-        for (int i = 0; i < lanes; ++i) m_ioLanes.push_back(std::make_unique<IoLane>());
-        for (int i = 0; i < lanes; ++i)
-            m_ioLanes[i]->thread = std::thread(&StreamManager::IoMain, this, i);
+        m_ioLanes.resize(FirstSteadyLane() + BaseWidth());
+        m_prepareCandidates.resize(m_startWidthLimit + 1);
+        m_openReaders.width = m_prepareReaders.width = BaseWidth();
+        StartIoLane(kCleanupIoLane);
+        for (int i = 0; i < BaseWidth(); ++i) {
+            StartIoLane(kFirstOpenLane + i);
+            StartIoLane(FirstPreparationLane() + i);
+            StartIoLane(FirstSteadyLane() + i);
+        }
         m_thread = std::thread(&StreamManager::ThreadMain, this);
     } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::StreamStorage); StopIo(); throw; }
 
@@ -270,6 +280,9 @@ VnResult StreamManager::ResolvePackSource(
                     std::erase_if(m_sourceOpens, [](const auto& entry) { return entry.expired(); });
                     if (m_sourceOpens.size() >= m_slotLimit) return VN_BACKPRESSURE;
                     m_sourceOpens.emplace_back(job);
+#if HARKEN_ENGINE_DEV
+                    if (range->external) job->observation = range->external->BeginBackgroundObservation();
+#endif
                 }
                 *pending = std::move(job);
                 m_serviceWake.Signal();
@@ -988,7 +1001,60 @@ VnResult StreamManager::PostAndWait(Request& request) {
     return request.result;
 }
 
+void StreamManager::StartIoLane(int index) {
+    auto& lane = m_ioLanes[index];
+    lane = std::make_unique<IoLane>();
+    lane->idleSince = std::chrono::steady_clock::now();
+    lane->thread = std::thread(&StreamManager::IoMain, this, index);
+}
+
+void StreamManager::AdjustStartReaders(StartReaders& pool, int first) {
+    // Only the manager changes pool membership. No engine mutex is held during
+    // thread creation or join. Never interrupt a partial read to free a worker.
+    const auto now = std::chrono::steady_clock::now();
+    if (pool.waiting) {
+        if (pool.width == m_startWidthLimit) return;
+        if (pool.saturatedSince == std::chrono::steady_clock::time_point{}) pool.saturatedSince = now;
+        if (now - pool.saturatedSince < kServiceInterval) return;
+        pool.saturatedSince = now;
+        int index = first + BaseWidth();
+        while (index < first + m_startWidthLimit && m_ioLanes[index]) ++index;
+        if (index == first + m_startWidthLimit) return;
+        try {
+            StartIoLane(index);
+        } catch (...) {
+            // Keep existing readers and deadlines. Do not retry thread creation
+            // on every service tick while system resources are exhausted.
+            m_ioLanes[index].reset();
+            pool.saturatedSince = std::chrono::steady_clock::now() + std::chrono::milliseconds(128);
+            return;
+        }
+        ++pool.width;
+        m_serviceWake.Signal();
+        return;
+    }
+    // A future timestamp carries a creation backoff across short idle gaps.
+    if (now >= pool.saturatedSince) pool.saturatedSince = {};
+    // A blocked high-numbered reader must not pin earlier idle readers.
+    // Preserve physical lane IDs while a slot still owns an in-flight read.
+    for (int i = BaseWidth(); pool.width > BaseWidth() && i < m_startWidthLimit; ++i) {
+        auto& lane = m_ioLanes[first + i];
+        if (!lane || lane->state.load(std::memory_order_acquire) != 0 ||
+            now - lane->idleSince < std::chrono::milliseconds(128)) continue;
+        {
+            std::lock_guard lock(m_ioMutex);
+            lane->retire = true;
+        }
+        lane->wake.notify_one();
+        lane->thread.join();
+        lane.reset();
+        --pool.width;
+    }
+}
+
 std::chrono::milliseconds StreamManager::ServiceWaitInterval() const noexcept {
+    if (m_openReaders.waiting && m_openReaders.width < m_startWidthLimit &&
+        std::chrono::steady_clock::now() >= m_openReaders.saturatedSince) return kServiceInterval;
     bool buffered = false;
     for (const auto& slot : m_slots) {
         if (slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active)
@@ -1016,6 +1082,8 @@ void StreamManager::ThreadMain() {
             if (StreamRequestFaultForTests() == StreamRequestFault::WorkerLoop) throw std::bad_alloc{};
             const auto interval = ServiceWaitInterval();
             lock.unlock();
+            AdjustStartReaders(m_openReaders, kFirstOpenLane);
+            AdjustStartReaders(m_prepareReaders, FirstPreparationLane());
             m_serviceWake.Wait(interval);
             lock.lock();
             if (m_shutdown) {

@@ -281,6 +281,7 @@ void TraceRecorder::Stop() noexcept {
     if (m_active) {
         const std::size_t start = BeginRecord(kTraceRecordEnd);
         if (m_runtimeMediaReadMismatch) SetFlag(start, kTraceFlagArgsUnreplayable);
+        if (m_asyncMedia) SetFlag(start, kTraceFlagAsyncMedia);
         if (m_sawCallbackContextCall) {
             // Aggregate marker: analysis tooling can classify the journal
             // from its end record without walking every call.
@@ -868,6 +869,8 @@ std::uint64_t TraceRecorder::ObserveRuntimeMediaOpens(const ExternalMediaLocator
                 const auto it = m_pendingRuntimeMediaOpens.find(token);
                 if (it == m_pendingRuntimeMediaOpens.end()) return;
                 auto& row = it->second.back();
+                if (row.asynchronous) return;
+                std::lock_guard lock(row.image->mutex);
                 if (row.image->readFailed || row.image->checksumFailed) {
                     row.result = result;
                     row.image->bytes.clear();
@@ -875,6 +878,7 @@ std::uint64_t TraceRecorder::ObserveRuntimeMediaOpens(const ExternalMediaLocator
                     row.image->checksumFailed = false;
                 }
             };
+            observer->beginBackground = [this](std::uint64_t token) { return BeginBackgroundOpen(token); };
             m_runtimeMediaObserver = std::move(observer);
         }
         return locator.Observe(m_runtimeMediaObserver, m_nextRuntimeMediaLocator++);
@@ -925,16 +929,68 @@ void TraceRecorder::RecordRuntimeMediaOpen(std::uint64_t locator, VnResult resul
     }
 }
 
+std::shared_ptr<ExternalMediaLocator::Observer> TraceRecorder::BeginBackgroundOpen(std::uint64_t token) noexcept {
+    if (!m_active) return {};
+    detail::LogicAllocCallScope recordingAllocation;
+    try {
+        // The I/O lane owns only its detached image. Neither a late read nor
+        // cancellation can dereference the recorder after Stop or Term.
+        auto image = std::make_shared<TraceRuntimeMediaImage>(0);
+        auto observer = std::make_shared<ExternalMediaLocator::Observer>();
+        observer->onOpen = [image](std::uint64_t, VnResult result, auto& source) noexcept {
+            try {
+                const auto size = source ? source->ByteCount() : 0;
+                if (size <= UINT32_MAX - 20u && (result == VN_OK) == bool(source)) {
+                    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+                    auto reader = source ? std::make_shared<TraceRuntimeMediaSource>(source, image) : nullptr;
+                    std::lock_guard lock(image->mutex);
+                    image->bytes.swap(bytes);
+                    image->openResult = result;
+                    image->backgroundReader = reader;
+                    if (reader) source = std::move(reader);
+                    return;
+                }
+            } catch (...) {}
+            std::lock_guard lock(image->mutex);
+            image->captureFailed = true;
+        };
+        observer->onPrepareFailure = [image](std::uint64_t, VnResult result) {
+            std::lock_guard lock(image->mutex);
+            image->openResult = result;
+            image->bytes.clear();
+            image->readFailed = image->checksumFailed = false;
+        };
+        m_pendingRuntimeMediaOpens[token].push_back({VN_OK, std::move(image), {}, observer, true});
+        m_asyncMedia = true;
+        return observer;
+    } catch (...) {
+        FailTrace();
+        return {};
+    }
+}
+
 void TraceRecorder::FlushRuntimeMediaOpens(bool stopping) noexcept {
     for (auto it = m_pendingRuntimeMediaOpens.begin(); it != m_pendingRuntimeMediaOpens.end();) {
         const auto token = it->first;
         auto& pending = it->second;
-        while (!pending.empty() && (stopping || pending.front().reader.expired())) {
+        while (!pending.empty()) {
+            const auto& first = pending.front();
+            if (!stopping && (!first.opening.expired() || !first.reader.expired())) break;
+            std::unique_lock lock(first.image->mutex);
+            if (first.asynchronous && !stopping && !first.image->backgroundReader.expired()) break;
             auto row = std::move(pending.front());
             pending.pop_front();
-            std::lock_guard lock(row.image->mutex);
+            if (row.image->captureFailed) {
+                lock.unlock();
+                FailTrace();
+                return;
+            }
+            if (row.asynchronous) row.result = row.image->openResult;
             m_runtimeMediaReadMismatch |= row.image->readFailed || row.image->checksumFailed;
-            const auto& bytes = row.image->bytes;
+            // Transfers the observed prefix without holding the image mutex
+            // across hashing, file writes, or destruction of its owning row.
+            auto bytes = std::move(row.image->bytes);
+            lock.unlock();
             const bool pack = (token & kTracePackObserved) != 0;
             const auto start = BeginRecord(pack ? kTraceRecordPackBytes : kTraceRecordRuntimeMediaOpen);
             SetFlag(start, kTraceFlagRuntimeMediaObservedReads);
@@ -1204,6 +1260,12 @@ void TraceCallScribe::AppendFloats(const float* values,
 #else
     Append(values, count * sizeof(float));
 #endif
+}
+
+void TraceCallScribe::MarkAsyncMedia() noexcept {
+    if (!m_recorder || !m_recorder->m_active) return;
+    m_recorder->SetFlag(m_recordStart, kTraceFlagAsyncMedia);
+    m_recorder->MarkAsyncMedia();
 }
 
 void TraceCallScribe::MarkUnreplayable() noexcept {
@@ -1630,6 +1692,9 @@ bool Active(const TraceRecorder* recorder) noexcept {
 void Stop(TraceRecorder* recorder) noexcept { recorder->Stop(); }
 void UpdateBegin(TraceRecorder* recorder) noexcept { recorder->UpdateBegin(); }
 void UpdateEnd(TraceRecorder* recorder) noexcept { recorder->UpdateEnd(); }
+void MarkAsyncMedia(TraceRecorder* recorder) noexcept {
+    if (Active(recorder)) recorder->MarkAsyncMedia();
+}
 
 std::uint64_t ObserveRuntimeMediaOpens(TraceRecorder* recorder, const ExternalMediaLocator& locator) noexcept {
     return recorder->ObserveRuntimeMediaOpens(locator);

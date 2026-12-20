@@ -42,8 +42,8 @@ public:
 
     struct ServiceScope {
         explicit ServiceScope(ActionTimelineWorker* worker) : previous(currentService_) {
-            currentService_ = worker && (worker->armed_ || !worker->opens_.empty()) &&
-                !(worker->engine_.trace && tracing::Active(worker->engine_.trace.get())) ? worker : nullptr;
+            // Trace controls when service runs, not where an external read executes.
+            currentService_ = worker && (worker->armed_ || !worker->opens_.empty()) ? worker : nullptr;
         }
         ~ServiceScope() { currentService_ = previous; }
         ActionTimelineWorker* previous;

@@ -13,11 +13,14 @@
 #include "harken/core/EngineConfig.h"
 #include "harken/core/StreamRing.h"
 #include "harken/media/PackMediaRange.h"
+#include "harken/media/ExternalMediaRoot.h"
 #include "harken/media/PackFormatV2.h"
 #include "harken/media/StreamByteSource.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -100,6 +103,7 @@ public:
     // The control owner retains each request until adoption or cancellation.
     // The I/O lane publishes result and opened with a release store to complete.
     struct SourceOpen {
+        std::shared_ptr<ExternalMediaLocator::Observer> observation;
         std::shared_ptr<const PackMediaRange> input;
         std::shared_ptr<const PackMediaRange> opened;
         std::shared_ptr<const VorbisStreamMedia> vorbis;
@@ -401,11 +405,17 @@ private:
 
     static constexpr int kCleanupIoLane = 0;
     static constexpr int kFirstOpenLane = 1;
-    static constexpr int kMaxIoWidth = 2;
     static constexpr int kSteadyIoOwner = 0; // Per-slot mailbox, never a preparation lane.
-    int IoWidth() const noexcept { return m_slotLimit < kMaxIoWidth ? static_cast<int>(m_slotLimit) : kMaxIoWidth; }
-    int FirstPreparationLane() const noexcept { return kFirstOpenLane + IoWidth(); }
-    int FirstSteadyLane() const noexcept { return FirstPreparationLane() + IoWidth(); }
+    int BaseWidth() const noexcept { return std::min(2, m_startWidthLimit); }
+    int FirstPreparationLane() const noexcept { return kFirstOpenLane + m_startWidthLimit; }
+    int FirstSteadyLane() const noexcept { return FirstPreparationLane() + m_startWidthLimit; }
+    struct StartReaders {
+        int width = 0;
+        bool waiting = false;
+        std::chrono::steady_clock::time_point saturatedSince{};
+    };
+    void AdjustStartReaders(StartReaders& pool, int first);
+    void StartIoLane(int index);
 
     struct StreamSlot {
         std::uint32_t index = 0;
@@ -526,6 +536,9 @@ private:
         // The worker owns open until completion. The manager keeps only
         // a cancellation handle so it never races the worker's release.
         std::weak_ptr<SourceOpen> runningOpen;
+        std::condition_variable wake;
+        bool retire = false; // Under m_ioMutex, only after the manager has settled the job.
+        std::chrono::steady_clock::time_point idleSince{};
         std::atomic<unsigned> state{0}; // idle, queued, running, completed
         std::atomic<bool> cancelled{false};
         ChunkJob chunk;
@@ -583,11 +596,12 @@ private:
     const std::uint32_t m_slotLimit;
     GrowingRowStorage<StreamSlot> m_slots;
     std::uint32_t m_pendingPromotionCount = 0;
+    const int m_startWidthLimit;
+    StartReaders m_openReaders, m_prepareReaders;
     std::vector<std::unique_ptr<IoLane>> m_ioLanes;
     std::atomic<bool> m_ioStop{false};
     std::atomic<bool> m_ioShutdownReady{false};
     std::mutex m_ioMutex;
-    std::condition_variable m_ioWake;
     std::condition_variable m_steadyWake;
     std::deque<StreamSlot*> m_readySteady; // one entry per outstanding steady slot
     VnResult OpenSource(SourceOpen& job);
@@ -597,7 +611,7 @@ private:
         StreamSlot* slot;
         double remainingSeconds;
     };
-    std::vector<RefillCandidate> m_refillCandidates;
+    std::vector<RefillCandidate> m_refillCandidates, m_prepareCandidates;
     std::vector<std::shared_ptr<const StreamByteSource>> m_adoptedSources;
     std::size_t m_slotCursor = 0;
     friend struct detail::StreamManagerTestAccess;

@@ -2119,6 +2119,10 @@ VnResult Vn_CaptureCompressorRuntimeInfo(VnCompressorRuntimeInfo* out,
  * and exits with a distinct status (0 = ordinary deterministic replay,
  * 3 = limited replay, 4 = content-hash refusal), so automation can never
  * read a limited run as ordinary proof of the recorded interleaving.
+ * Host and real sessions keep cold media reads asynchronous. Traces using
+ * this path retain observed bytes, but a null replay cannot reproduce the
+ * real-time I/O completion clock. The host inspects recorded media and
+ * returns 3 without executing the journal in this case.
  * Logic thread only. */
 VnResult Vn_TraceStart(const char* utf8Path);
 
