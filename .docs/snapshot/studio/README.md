@@ -4,6 +4,7 @@
 |---|---|
 | [对象树与右键菜单](object-context-menus.md) | 父子关系、菜单启用条件、批量操作、命名与删除影响 |
 | [快捷键与试听](shortcuts.md) | 默认键位、冲突、焦点与试听目标跟随 |
+| [试听反馈](preview-feedback.md) | 起播提示、日志错误码映射、同步等待、重试与停止 |
 | [编辑器表格](tables.md) | 表格位置、行操作、Match 与 Blend、转换规则与 Publisher |
 | [Inspector](inspector-tables.md) | 对象字段、效果与路由、平台覆盖、变量范围与步骤 |
 | [外观设置](colors.md) | 主题、默认色值、局部配色、字体与缩放 |

@@ -1,6 +1,8 @@
 # Preview 试听状态码
 
-适用于 Sound、Container、Track、Segment 的试听请求。`0` 表示成功，正数为本次请求的状态。Studio 记录 `engine result` 时会把多个起播错误合并到同一负数。
+## 试听请求
+
+适用于 Sound、Container、Track、Segment 的试听请求。`0` 表示成功，正数为本次请求的状态。
 
 | 值 | 状态 | 含义 |
 |---:|---|---|
