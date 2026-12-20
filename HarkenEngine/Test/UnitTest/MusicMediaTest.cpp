@@ -776,7 +776,7 @@ TEST(MusicMedia, InitialDeferredBatchPrimesOnlyMusicAndKeepsTheSameRingOnRetry) 
     EXPECT_EQ(0u, file->ownerReads.load());
 }
 
-TEST(MusicMedia, ColdVorbisPrimePreservesFirstSampleAndLoopForTheRealDecoder) {
+void CheckVorbisLoopStart(bool postponed) {
     const auto fixture = test::MakeVorbisFixture(1, false, 8001, 10037,
         HK_PACK_VORBIS_SEEK_GRAIN, true, 31);
     VorbisCodec codec(1);
@@ -808,8 +808,21 @@ TEST(MusicMedia, ColdVorbisPrimePreservesFirstSampleAndLoopForTheRealDecoder) {
     ASSERT_EQ(VN_OK, loan.Rebase(next, proof));
     EXPECT_EQ(token, proof.ringToken);
     EXPECT_EQ(4u, proof.decodedSourceFrames);
+    std::unique_ptr<MusicMediaReservation> saved;
+    if (postponed) {
+        ++next.key.attempt;
+        ++next.decodeEpoch;
+        next.firstFrame += 4096;
+        next.requiredThroughExclusive += 4096;
+        saved = loan.SaveUnheard(next, proof);
+        ASSERT_TRUE(saved);
+        loan.Cancel();
+        ASSERT_TRUE(Reclaimed(streams));
+        ASSERT_EQ(VN_OK, Await(*saved, proof));
+        EXPECT_NE(token, proof.ringToken);
+    }
     StreamManager::PreparedStream prepared;
-    ASSERT_EQ(VN_OK, loan.Take(proof, prepared));
+    ASSERT_EQ(VN_OK, (saved ? *saved : loan).Take(proof, prepared));
     ASSERT_TRUE(prepared.ring);
     auto& ring = *prepared.ring;
     ASSERT_TRUE(ring.packetDecoder);
@@ -831,6 +844,14 @@ TEST(MusicMedia, ColdVorbisPrimePreservesFirstSampleAndLoopForTheRealDecoder) {
     EXPECT_TRUE(Reclaimed(streams));
     codec.states.Collect();
     EXPECT_EQ(0u, codec.states.ActiveBytes());
+}
+
+TEST(MusicMedia, ColdVorbisPrimePreservesFirstSampleAndLoopForTheRealDecoder) {
+    CheckVorbisLoopStart(false);
+}
+
+TEST(MusicMedia, PostponedVorbisRestoresLoopAndPrimesANewDecoder) {
+    CheckVorbisLoopStart(true);
 }
 
 } // namespace

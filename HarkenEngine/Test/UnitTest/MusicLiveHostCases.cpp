@@ -18,9 +18,9 @@ struct Scene : Host {
     std::uint64_t start = 0;
     std::unique_ptr<harkentest::EngineSession> session;
 
-    void Start(Ref music) {
+    void Start(Ref music, VnConfig config = HostConfig()) {
         pack.rootId = music.stableId;
-        session = std::make_unique<harkentest::EngineSession>(HostConfig());
+        session = std::make_unique<harkentest::EngineSession>(config);
         ASSERT_EQ(VN_OK, session->InitResult());
         ASSERT_NE(nullptr, harken::detail::ActiveEngine());
         ASSERT_NO_FATAL_FAILURE(ActivateAndPlay());
@@ -72,6 +72,161 @@ struct Scene : Host {
         Start(world);
     }
 };
+
+struct PitchScene : Scene {
+    void Begin(unsigned loops, float cents, bool queue, m::Rule rule = {}, unsigned ramp = 0,
+               VnConfig config = HostConfig()) {
+        const auto a = score.Sound(1, .125f, 0);
+        auto& sound = pack.properties.front().payload;
+        sound.presentMask |= 1ull << 3;
+        sound.values[3].bits = loops;
+        auto marker = Fixture::Stereo(rate * 2, 0, .125f);
+        for (unsigned i = 0; i < 2 * rate; ++i) marker[2 * rate + i] += i / 262144.f;
+        const auto b = pack.AddSound(ObjectId(score.serial++), std::move(marker));
+        BindVoice(pack, pack.soundId, VN_TARGET_VOICE_PITCH, 0, cents, 0, ramp, score.inner);
+        Start(score.Group({a, b}, queue ? VnVariableId{} : pack.variableId, {rule}), config);
+    }
+
+    void SetAt(unsigned blocks, VnVariableId variable, float value = 1) {
+        ASSERT_NO_FATAL_FAILURE(RenderTo(blocks * block));
+        ASSERT_EQ(VN_OK, Vn_SetValue(variable, value));
+    }
+};
+
+TEST(MusicLiveHost, PitchExitFollowsOnePassEvenWhenAlreadyWaitingButQueuePlaysAllPasses) {
+    for (float cents : {1200.f, -1200.f}) for (unsigned ramp : {0u, 100u}) {
+        SCOPED_TRACE(ramp);
+        // The single-pass Queue is the rendered reference, independent
+        // of the parameter page on which this host applies the change.
+        std::size_t first = 0;
+        for (unsigned loops : {1u, 3u}) {
+            PitchScene host;
+            ASSERT_NO_FATAL_FAILURE(host.Begin(loops, cents, true, {}, ramp));
+            ASSERT_NO_FATAL_FAILURE(host.SetAt(48, host.score.inner));
+            ASSERT_NO_FATAL_FAILURE(host.Through(8));
+            if (loops == 1) first = host.FirstRight();
+            ASSERT_LT(first, host.right.size());
+            EXPECT_EQ(first + (loops - 1) * (cents > 0 ? rate / 2 : rate * 2), host.FirstRight());
+            EXPECT_EQ(host.FirstRight(), host.start + host.Audible());
+            ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+        }
+        for (unsigned loops : {0u, 1u, 2u, 3u}) for (unsigned when : {24u, 48u, 64u}) {
+            SCOPED_TRACE(::testing::Message() << cents << "/" << loops << "/" << when);
+            PitchScene host;
+            ASSERT_NO_FATAL_FAILURE(host.Begin(loops, cents, false, {.exitAt = Exit::ExitPoint}, ramp));
+            if (when < 48) ASSERT_NO_FATAL_FAILURE(host.SetAt(when, host.pack.variableId));
+            ASSERT_NO_FATAL_FAILURE(host.SetAt(48, host.score.inner));
+            if (when >= 48) ASSERT_NO_FATAL_FAILURE(host.SetAt(when, host.pack.variableId));
+            ASSERT_NO_FATAL_FAILURE(host.Through(2));
+            EXPECT_EQ(first, host.FirstRight());
+            EXPECT_EQ(first, host.start + host.Audible());
+            ASSERT_NO_FATAL_FAILURE(host.Stop());
+        }
+    }
+}
+
+TEST(MusicLiveHost, RepeatedRateChangesDuringFadeKeepTheSameSeamAtCapacity) {
+    for (bool queue : {false, true}) {
+        std::size_t reference = 0;
+        for (auto capacity : {8u, 2u}) {
+            PitchScene host;
+            auto config = HostConfig();
+            config.maxVoices = capacity;
+            ASSERT_NO_FATAL_FAILURE(host.Begin(1, -1200, queue,
+                {.exitAt = Exit::ExitPoint, .fadeOut = beatOut}, 0, config));
+            if (!queue) ASSERT_NO_FATAL_FAILURE(host.SetAt(24, host.pack.variableId));
+            for (unsigned i = 0; i < 4; ++i)
+                ASSERT_NO_FATAL_FAILURE(host.SetAt(116 + 4 * i, host.score.inner, i % 2 ? 0.f : 1.f));
+            ASSERT_NO_FATAL_FAILURE(host.Through(1.7));
+            ASSERT_LT(host.FirstRight(), host.right.size());
+            if (!reference) reference = host.FirstRight();
+            EXPECT_EQ(reference, host.FirstRight());
+            ASSERT_NO_FATAL_FAILURE(host.Stop());
+        }
+    }
+}
+
+TEST(MusicLiveHost, MovingAnUnheardTargetPreservesTheRunningSourceFade) {
+    const m::Rule rule{.exitAt = Exit::ExitPoint, .fadeOut = beatOut};
+    for (auto when : {116u, 165u}) for (float cents : {-1200.f, 1200.f}) {
+        SCOPED_TRACE(::testing::Message() << when << "/" << cents);
+        std::size_t sync = 0;
+        std::vector<float> reference;
+        for (auto loops : {0u, 1u, 3u}) {
+            SCOPED_TRACE(loops);
+            PitchScene host;
+            auto config = HostConfig();
+            config.maxVoices = loops ? 2 : 8;
+            ASSERT_NO_FATAL_FAILURE(host.Begin(loops, cents, false, rule, 0, config));
+            ASSERT_NO_FATAL_FAILURE(host.SetAt(24, host.pack.variableId));
+            ASSERT_NO_FATAL_FAILURE(host.SetAt(when, host.score.inner));
+            ASSERT_NO_FATAL_FAILURE(host.Through(1.6));
+            ASSERT_LT(host.FirstRight(), host.right.size());
+            const auto end = host.pcm.begin() + host.FirstRight();
+            const auto jump = std::adjacent_find(host.pcm.begin() + host.start, end,
+                [](float a, float b) { return std::abs(a - b) > .0001f; });
+            EXPECT_EQ(end - host.pcm.begin(), jump - host.pcm.begin());
+            if (!loops) {
+                sync = host.FirstRight();
+                reference = host.pcm;
+            } else {
+                EXPECT_EQ(sync, host.FirstRight());
+                ASSERT_EQ(reference.size(), host.pcm.size());
+                const auto mismatch = std::mismatch(reference.begin(), reference.begin() + sync,
+                    host.pcm.begin(), [](float a, float b) { return std::abs(a - b) < .00001f; });
+                EXPECT_EQ(sync, mismatch.first - reference.begin());
+            }
+            ASSERT_NO_FATAL_FAILURE(host.Stop());
+        }
+    }
+}
+
+
+TEST(MusicLiveHost, WithdrawingRetimedExitKeepsTheNextLoopAudible) {
+    PitchScene host;
+    ASSERT_NO_FATAL_FAILURE(host.Begin(3, 1200, false, {.exitAt = Exit::ExitPoint}, 100));
+    ASSERT_NO_FATAL_FAILURE(host.SetAt(24, host.pack.variableId));
+    ASSERT_NO_FATAL_FAILURE(host.SetAt(48, host.score.inner));
+    ASSERT_NO_FATAL_FAILURE(host.SetAt(64, host.pack.variableId, 0));
+    ASSERT_NO_FATAL_FAILURE(host.Through(.85));
+    EXPECT_EQ(host.right.size(), host.FirstRight());
+    EXPECT_EQ(host.pcm.size(), host.start + host.Audible());
+    ASSERT_NO_FATAL_FAILURE(host.SetAt(170, host.pack.variableId));
+    ASSERT_NO_FATAL_FAILURE(host.Through(1.3));
+    const auto second = host.FirstRight();
+    ASSERT_LT(second, host.right.size());
+    EXPECT_EQ(second, host.start + host.Audible());
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
+
+TEST(MusicLiveHost, PitchSamePositionUsesOutputTimeSinceTheActualWrap) {
+    for (float cents : {1200.f, -1200.f}) for (unsigned ramp : {0u, 100u}) {
+        std::size_t first = 0;
+        {
+            PitchScene host;
+            ASSERT_NO_FATAL_FAILURE(host.Begin(1, cents, true, {}, ramp));
+            ASSERT_NO_FATAL_FAILURE(host.SetAt(48, host.score.inner));
+            ASSERT_NO_FATAL_FAILURE(host.Through(2));
+            first = host.FirstRight();
+            ASSERT_LT(first, host.right.size());
+            ASSERT_NO_FATAL_FAILURE(host.Stop());
+        }
+        for (unsigned loops : {0u, 2u, 3u}) {
+            SCOPED_TRACE(::testing::Message() << cents << "/" << loops << "/" << ramp);
+            PitchScene host;
+            const m::Rule rule{.exitAt = Exit::Immediate, .enterAt = Enter::SamePosition};
+            ASSERT_NO_FATAL_FAILURE(host.Begin(loops, cents, false, rule, ramp));
+            ASSERT_NO_FATAL_FAILURE(host.SetAt(48, host.score.inner));
+            ASSERT_NO_FATAL_FAILURE(host.SetAt(cents > 0 ? 150 : 210, host.pack.variableId));
+            ASSERT_NO_FATAL_FAILURE(host.Through(1.5));
+            const auto sync = host.FirstRight();
+            ASSERT_LT(sync, host.right.size());
+            const auto entry = sync > first ? first : host.start;
+            EXPECT_EQ(sync - entry, static_cast<unsigned>((host.right[sync] - .125f) * 262144));
+            ASSERT_NO_FATAL_FAILURE(host.Stop());
+        }
+    }
+}
 
 #if HARKEN_ENGINE_DEV
 TEST(MusicLiveHost, StopAndSeekCancelOnlyUnsyncedTransitions) {

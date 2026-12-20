@@ -1039,14 +1039,25 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     std::optional<SelectionHistory> trial;
     const auto& active = replacing ? ActiveHistory(p, history, trial) : history;
     const SourceGrid grid{read, active, p, c, owner, motive.service};
-    // For an infinite Sound the cursor reports an Exit Point for this
-    // handoff only. Its natural lifetime remains continuous.
-    if (section.sound && section.id && change.requestedExit == ExitAt::ExitPoint) {
-        const auto* anchor = GetAnchor(c, section.id);
-        if (anchor && anchor->source && !anchor->source->source.loopCount) {
-            for (const auto& boundary : motive.pitchBoundaries)
-                if (boundary.instance == section.id && boundary.end >= earliest)
-                    section.exit = section.tail = boundary.end;
+    // The current pass supplies both the Live exit and the elapsed
+    // position. A Queue still sees the natural end of the final pass.
+    if (section.sound) {
+        for (const auto& boundary : motive.pitchBoundaries) {
+            if (boundary.instance != section.id || boundary.cycleExit == forever ||
+                boundary.cycleExit < earliest) continue;
+            const auto* anchor = GetAnchor(c, section.id);
+            if (boundary.cycleEntry != forever) section.entry = {Limit(boundary.cycleEntry)};
+            else {
+                // A seek can admit a leaf in a later pass. Keep that
+                // authored pass until the first wrap after admission.
+                const auto sound = Find(p, section.id);
+                section.entry = anchor->entry;
+                if (sound->actualStart != forever && Limit(sound->actualStart) > section.entry.frame) {
+                    const auto rc = SoundCycle(*anchor->source, sound->actualStart + 1, section);
+                    if (rc != VN_OK) return rc;
+                }
+            }
+            section.exit = section.tail = boundary.cycleExit;
         }
     }
     const auto sync = SyncPoint(grid, section, earliest, change, row, !replacing);
@@ -1472,6 +1483,23 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
                 if (waiting.attempt.op == pending.attempt.op &&
                     waiting.attempt.attempt > previous.attempt.attempt)
                     previous.attempt.attempt = waiting.attempt.attempt;
+            }
+            // A pending Exit Point is tied to the selected pass. Before
+            // the target starts, a rate change can move that same point.
+            if (pending.actualExit == ExitAt::ExitPoint && pending.sync >= now &&
+                pending.timingReason != Reason::Postponed && pending.timingReason != Reason::LateMedia &&
+                !motive.pitchBoundaries.empty()) {
+                Section section;
+                std::vector<InstanceId> locks;
+                const auto rc = ResolveSection(p, c, owner, pending.source, now, section, locks);
+                if (rc != VN_OK) return rc;
+                for (const auto& boundary : motive.pitchBoundaries) {
+                    if (boundary.instance != section.id) continue;
+                    const auto exit = boundary.cycleExit;
+                    if (exit < now || exit == forever || exit == pending.sync) continue;
+                    previous.sync = exit;
+                    changed = true;
+                }
             }
             if (!changed && !pending.targetReleased && previous.attempt == pending.attempt) return VN_OK;
             if (const auto rc = Cancel(p, c, pending, now); rc != VN_OK) return rc;

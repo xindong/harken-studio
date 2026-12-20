@@ -2490,6 +2490,25 @@ TEST(CurrentWorldInstall,
               harken::ValidateCurrentWorldV1(image.world));
 }
 
+TEST(CurrentWorldInstall, RejectsUnplayableQueueEntryBeforePublication) {
+    for (const bool random : {false, true}) {
+        RunnableWorld image;
+        auto& queue = image.container;
+        queue.mode = random ? harken::ContainerModeV1::RandomQueue : harken::ContainerModeV1::SequenceQueue;
+        queue.memoryScope = harken::MemoryScopeV1::Emitter;
+        image.child.frequencyWeight = 0;
+        image.child.orderWeight = random ? 1u : 0u;
+        image.world.identity.capabilityMask = harken::kWorldCapabilityPlayableProperties |
+            (random ? harken::kWorldCapabilityRandomQueue : harken::kWorldCapabilitySequenceQueue);
+        image.RefreshWorldFingerprint();
+        ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::ValidateCurrentWorldV1(image.world));
+        if (random) queue.avoidLastN = queue.childCount;
+        else queue.initialSequenceCursor = queue.childCount;
+        image.RefreshWorldFingerprint();
+        EXPECT_EQ(harken::WorldInstallStatus::InvalidWorld, harken::ValidateCurrentWorldV1(image.world));
+    }
+}
+
 TEST(CurrentWorldInstall, SequenceQueueTransitionsFollowAuthoredOrderForAdvanceWrapAndReset) {
     std::array<harken::ContainerChildProgramViewV2, 3> children{};
     children[0].authoredStableOrder = 30;

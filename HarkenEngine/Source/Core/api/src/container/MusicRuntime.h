@@ -31,8 +31,12 @@ struct EngineMusicLeaf {
     bool installed = false;
     bool withdrawn = false;
     bool scheduledExit = false;
+    // A pending child can retry until the admission window closes.
+    VnResult admissionResult = VN_OK;
     // The latest accepted parameter page may precede its audio receipt.
     music::MusicPitchCursor projectedPitch{};
+    // Logical frame of the last loop wrap at the saved cursor.
+    std::uint64_t cycleEntry = music::forever;
 };
 
 enum class EngineMusicPurpose { Entry, Transition, SourceContinuation, Region, Recovery, Clock };
@@ -183,6 +187,7 @@ struct EngineMusicTree : EngineMusicSource {
     std::uint64_t nextService = 0;
     bool needsAudio = false;
     bool hasVoiceBindings = false;
+    VnResult failureResult = VN_OK;
     std::uint64_t nextOperation = 1;
     std::uint32_t nextOrdinal = 0;
     bool selectionsReserved = false;

@@ -1956,6 +1956,7 @@ PendingScheduleEntryStatus PreparePendingScheduleVariableEntry(harken::Engine& e
         prepared = PrepareContainerSingleLeaf(context, operations, scratch, context.root,
             nullptr, 0, harken::PlayableKind::Sound, false, false);
     } else prepared = PrepareMixedScheduleExecution(context, *scratch);
+    if (musicLeaf) pending.musicLeaf->admissionResult = prepared ? VN_OK : failure;
     if (!prepared || scratch->row == nullptr)
         return fail(failure == VN_BACKPRESSURE || failure == VN_NO_VOICE ||
             (pending.sourceCohort != nullptr && failure == VN_NO_STREAM) ? Status::Waiting : Status::Failed);

@@ -65,13 +65,14 @@ struct QueueScore {
         }
         return Node(Kind::Container, 0, choices);
     }
-    m::Container& Queue(std::initializer_list<Ref> inputs) {
+    m::Container& Queue(std::initializer_list<Ref> inputs, Ref* other = nullptr) {
         auto& music = pack.music;
         auto& c = music.containers.emplace_back();
         c.mode = m::Mode::Queue;
         c.rows = {static_cast<m::U32>(music.rows.size()), static_cast<m::U32>(inputs.size())};
         for (m::U32 i = 0; i < inputs.size(); ++i) music.rows.push_back({i, i, i, i});
-        Node(Kind::Container, static_cast<m::U32>(music.containers.size() - 1), inputs, true);
+        const auto ref = Node(Kind::Container, static_cast<m::U32>(music.containers.size() - 1), inputs, !other);
+        if (other) *other = ref;
         std::sort(music.nodes.begin(), music.nodes.end(), [](const auto& a, const auto& b) {
             return a.self.stableId < b.self.stableId;
         });
@@ -83,36 +84,6 @@ void CheckSample(const Host& host, std::uint64_t frame, float left, float right)
     ASSERT_LT(frame, host.pcm.size());
     EXPECT_NEAR(left, host.pcm[frame], 0.00001f) << "left frame " << frame;
     EXPECT_NEAR(right, host.right[frame], 0.00001f) << "right frame " << frame;
-}
-
-void BindVoice(Fixture& pack, VnObjectId id, unsigned target, float initial, float final,
-               unsigned ordinal, unsigned transitionMs = 0, VnVariableId variable = {}) {
-    if (variable == VnVariableId{}) variable = pack.variableId;
-    pack.configureContent = [=, previous = pack.configureContent](auto& builder) {
-        if (previous) previous(builder);
-        VnBindingDesc desc{};
-        desc.structSize = sizeof(desc);
-        desc.variableId = variable;
-        desc.targetScopeKind = VN_TARGET_SCOPE_VOICE;
-        desc.targetId = target;
-        desc.transitionMs = transitionMs;
-        desc.curve.structSize = sizeof(desc.curve);
-        desc.curve.pointCount = 2;
-        desc.curve.points[0] = {0, initial};
-        desc.curve.points[1] = {1, final};
-        desc.curve.handles[0] = harkentest::EndpointHandles(desc.curve.points[0], desc.curve.points[1]);
-        PackBindingAttachmentEntry attachment{};
-        attachment.bindingId = ObjectId(9200 + ordinal);
-        attachment.objectId = id;
-        attachment.scopeKind = desc.targetScopeKind;
-        std::vector<std::uint8_t> definition(kPackBytes<HkPackBindingDefinition>);
-        WritePackBindingDefinition(attachment.bindingId, desc, definition.data());
-        builder.AddEntry(HK_PACK_ENTRY_KIND_BINDING_DEFINITION, attachment.bindingId, std::move(definition));
-        std::vector<std::uint8_t> bytes(kPackBytes<HkPackBindingAttachment>);
-        SerializePackRow<HkPackBindingAttachment>(attachment, bytes.data());
-        const auto index = builder.AddEntry(HK_PACK_ENTRY_KIND_BINDING_ATTACHMENT, VnObjectId{}, std::move(bytes));
-        builder.SetRelationOrdinal(index, ordinal);
-    };
 }
 
 void BindPitch(Fixture& pack, VnObjectId id, float initial, float final,
@@ -529,6 +500,95 @@ TEST(MusicQueueHost, ABufferedSuccessorSurvivesItsStartMovingOutsideTheReadWindo
         EXPECT_EQ(Frames(reverse ? .5 : .25), std::count_if(host.right.begin(), host.right.end(),
             [](float v) { return std::abs(v) > .00001f; }));
         ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    }
+}
+
+TEST(MusicQueueHost, PostponedStreamYieldsCapacityWithoutReadingTheHeadAgain) {
+    struct Case { bool streamHit, pending, overlap, secondQueue = false, streamIntro = false; };
+    constexpr Case cases[] = {
+        {false, false, false}, {true, false, false}, {true, true, false},
+        {false, false, true}, {true, false, true}, {false, true, true},
+        {true, false, true, true}, {true, false, false, true},
+        {false, false, true, true}, {true, false, true, true, true}
+    };
+    for (auto [streamHit, pending, overlap, secondQueue, streamIntro] : cases) {
+        SCOPED_TRACE(::testing::Message() << streamHit << " pending " << pending << " overlap " << overlap
+                                         << " queue " << secondQueue << " streamed intro " << streamIntro);
+        Host host;
+        QueueScore score{host.pack};
+        const auto a = score.Tone(1, .125f, 0);
+        const auto b = score.Tone(.25, 0, .25f);
+        score.Queue({a, b});
+        BindPitch(host.pack, a.stableId, 0, -1200);
+        BindVoice(host.pack, b.stableId, VN_TARGET_VOICE_PITCH, 0, -1200, 1);
+        host.pack.additionalMedia.front().stream = true;
+        const auto hit = score.Tone(overlap ? .6 : .01, 0, -.0625f);
+        host.pack.additionalMedia.back().stream = streamHit;
+        auto target = hit;
+        if (secondQueue) {
+            score.Queue({score.Tone(.09, 0, 0), hit}, &target);
+            host.pack.additionalMedia.back().stream = streamIntro;
+            ASSERT_TRUE(host.pack.RefreshReferences());
+            target = FindNode(host.pack.music.View(), target.stableId)->self;
+        }
+        const auto step = Fixture::Play(target);
+        ActionProgramViewV1 action{};
+        action.actionStableId = ObjectId(harkentest::packfoundation::kActionBase + 1);
+        action.steps = &step;
+        action.stepCount = action.expandedStepOccurrenceCount = action.expandedFiringCount = 1;
+        action.programSemanticFingerprint = ComputeActionProgramFingerprintV1(action);
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        auto config = HostConfig();
+        config.maxStreams = streamIntro ? 2 : 1;
+        config.maxVoices = streamIntro ? 4 : (streamHit || secondQueue ? 3 : 2);
+        config.prebufferMs = 200;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_TRUE(host.pack.Build(true, &action));
+        ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia.front().planar));
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+        content.hold.store(pending);
+        ASSERT_NO_FATAL_FAILURE(host.Render(126));
+        ASSERT_NO_FATAL_FAILURE(host.Render(24, true));
+        ASSERT_EQ(pending ? 0u : 1u, content.heads.load());
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        if (overlap) ASSERT_NO_FATAL_FAILURE(PullMusicWithoutUpdate(host, 3, false));
+        ASSERT_NO_FATAL_FAILURE(host.Render(10, true));
+        if (pending) ASSERT_TRUE(content.entered.load());
+        if (pending && !overlap) {
+            content.hold.store(false);
+            ASSERT_NO_FATAL_FAILURE(host.Render(18, true));
+            EXPECT_FALSE(content.cancelled.load());
+        }
+        VnPostActionDesc post{};
+        post.structSize = sizeof(post);
+        post.actionId = action.actionStableId;
+        VnActionFiringHandle firing{};
+        const auto expected = overlap && !secondQueue ? (streamHit ? VN_NO_STREAM : VN_NO_VOICE) : VN_OK;
+        const auto posted = Vn_PostAction(&post, &firing);
+        content.hold.store(false);
+        ASSERT_EQ(expected, posted);
+        ASSERT_NO_FATAL_FAILURE(host.Render(110, true));
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(2)));
+        EXPECT_EQ(1u, content.heads.load());
+        const auto rejected = overlap && (!secondQueue || (streamHit && !streamIntro));
+        // Count both tones independently, including their exact sum during overlap.
+        constexpr float mixed = .25f - .0625f;
+        EXPECT_EQ(rejected ? 0u : Frames(overlap ? .6 : .01),
+            std::count_if(host.right.begin(), host.right.end(),
+                [](float v) { return v == -.0625f || v == mixed; }));
+        const auto seam = host.Onset() + host.Audible();
+        // At half speed the final sample interpolates to silence.
+        EXPECT_EQ(Frames(.5) - 1, std::count_if(host.right.begin(), host.right.end(),
+            [](float v) { return v == .25f || v == mixed; }));
+        CheckSample(host, seam, 0, overlap && !rejected ? mixed : .25f);
+        CheckSample(host, seam + Frames(.5) - 1, 0, .125f);
+        CheckSample(host, seam + Frames(.5), 0, 0);
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+        if (secondQueue) {
+            host.firing = firing;
+            ASSERT_NO_FATAL_FAILURE(host.CheckEnd(rejected ? VN_ACTION_OUTCOME_FAILED : VN_ACTION_OUTCOME_SUCCEEDED));
+        }
     }
 }
 

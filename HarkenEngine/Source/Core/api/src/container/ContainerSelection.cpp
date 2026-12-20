@@ -351,8 +351,7 @@ QueueRootPlanStatus PrepareSharedQueueRootPlan(
                 if (!checkpoint.randomSeedValid ||
                     checkpoint.randomSeed.worldSemanticFingerprint !=
                         out->randomSeed.worldSemanticFingerprint ||
-                    checkpoint.randomSeed.rootStableId !=
-                        out->randomSeed.rootStableId ||
+                    checkpoint.randomSeed.rootStableId == VnObjectId{} ||
                     checkpoint.randomSeed.emitterSlot !=
                         out->randomSeed.emitterSlot ||
                     checkpoint.randomSeed.emitterGeneration !=
@@ -361,6 +360,7 @@ QueueRootPlanStatus PrepareSharedQueueRootPlan(
                         out->randomSeed.resetEpoch) {
                     return QueueRootPlanStatus::RuntimeRecreateRequired;
                 }
+                // The queue owns the checkpoint. Its original root seeds the saved permutation.
                 out->randomSeed = checkpoint.randomSeed;
             }
             if (!checkpoint.replayCurrent ||

@@ -13,6 +13,36 @@ namespace harkentest::musichost {
 using namespace harkentest::musicpack;
 constexpr unsigned rate = 48000, block = 256;
 
+inline void BindVoice(Fixture& pack, VnObjectId id, unsigned target, float initial, float final,
+                      unsigned ordinal, unsigned transitionMs = 0, VnVariableId variable = {}) {
+    if (variable == VnVariableId{}) variable = pack.variableId;
+    pack.configureContent = [=, previous = pack.configureContent](auto& builder) {
+        if (previous) previous(builder);
+        VnBindingDesc desc{};
+        desc.structSize = sizeof(desc);
+        desc.variableId = variable;
+        desc.targetScopeKind = VN_TARGET_SCOPE_VOICE;
+        desc.targetId = target;
+        desc.transitionMs = transitionMs;
+        desc.curve.structSize = sizeof(desc.curve);
+        desc.curve.pointCount = 2;
+        desc.curve.points[0] = {0, initial};
+        desc.curve.points[1] = {1, final};
+        desc.curve.handles[0] = harkentest::EndpointHandles(desc.curve.points[0], desc.curve.points[1]);
+        PackBindingAttachmentEntry attachment{};
+        attachment.bindingId = ObjectId(9200 + ordinal);
+        attachment.objectId = id;
+        attachment.scopeKind = desc.targetScopeKind;
+        std::vector<std::uint8_t> definition(kPackBytes<HkPackBindingDefinition>);
+        WritePackBindingDefinition(attachment.bindingId, desc, definition.data());
+        builder.AddEntry(HK_PACK_ENTRY_KIND_BINDING_DEFINITION, attachment.bindingId, std::move(definition));
+        std::vector<std::uint8_t> bytes(kPackBytes<HkPackBindingAttachment>);
+        SerializePackRow<HkPackBindingAttachment>(attachment, bytes.data());
+        const auto index = builder.AddEntry(HK_PACK_ENTRY_KIND_BINDING_ATTACHMENT, VnObjectId{}, std::move(bytes));
+        builder.SetRelationOrdinal(index, ordinal);
+    };
+}
+
 inline VnConfig HostConfig() {
     auto config = harkentest::MakeNullConfigLayout(0, block, rate, VN_CHANNEL_LAYOUT_STEREO, VN_CHANNEL_LAYOUT_STEREO);
     config.maxTriggerDepth = 2;

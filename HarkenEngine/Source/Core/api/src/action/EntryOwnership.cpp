@@ -1286,6 +1286,11 @@ harken::EngineImmediateEntryAttempt* AcquireImmediateEntryAttempt(
         attempt.generation = generation;
         attempt.root = root;
         attempt.initialService = {};
+        if (attempt.HasQueueCoordinators()) {
+            auto& coordinators = attempt.PreparedQueueCoordinators();
+            coordinators.initialQueueDescriptor = {};
+            coordinators.queueContinuationDescriptor = {};
+        }
         for (std::uint32_t source = 0; source < attempt.plainSourceCount; ++source) {
             assert(!attempt.plainSources[source].bindingReader.Valid());
             attempt.plainSources[source] = {};

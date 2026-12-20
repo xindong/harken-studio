@@ -37030,6 +37030,85 @@ TEST(PlayableStart, QueueMusicTransitionStartsAtTargetEntryAndReclaims) {
     }
 }
 
+TEST(PlayableStart, RandomQueueResumeAcrossActionRootsReplaysCurrentCycleUnlessReset) {
+    for (const bool nestedFirst : {false, true})
+    for (const bool reset : {false, true}) {
+        SCOPED_TRACE(nestedFirst);
+        SCOPED_TRACE(reset);
+        harkentest::EngineSession session(harkentest::MakeNullConfig(6, 64, 48000));
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        std::vector<float> samples(512, 0.25f);
+        const auto pcm = harkentest::MonoDesc(samples, 48000);
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(kSound, &pcm));
+        NestedQueueWorldImage image(engine.registry.Lookup(kSound).contentRevision, true);
+        image.containers[0].resumePosition = 1;
+        harken::ActionStepProgramViewV1 steps[3]{};
+        harken::ActionProgramViewV1 actions[3]{};
+        for (unsigned i = 0; i < 3; ++i) {
+            auto& step = steps[i];
+            step.opcode = i == 2 ? harken::ActionOpcodeV1::Reset : harken::ActionOpcodeV1::Play;
+            step.scope = i == 2 ? harken::ActionScopeV1::Emitter : harken::ActionScopeV1::Global;
+            const auto target = i == 1 ? image.Root() : image.rootChildren[0].playable;
+            step.target = {harken::ActionTargetKindV1::Container, 0, target.stableId,
+                target.expectedProgramSemanticFingerprint};
+            harkentest::packfoundation::SetAbsoluteTime(&step.delay);
+            harkentest::packfoundation::SetAbsoluteTime(&step.fade);
+            harkentest::packfoundation::SetAbsoluteTime(&step.cooldown);
+            auto& action = actions[i];
+            action.actionStableId = harkentest::ObjectId(990003 + i);
+            action.steps = &step;
+            action.stepCount = action.expandedStepOccurrenceCount = action.expandedFiringCount = 1;
+            action.programSemanticFingerprint = harken::ComputeActionProgramFingerprintV1(action);
+        }
+        auto& world = image.world;
+        world.sourceBodyVintage = harken::kCurrentWorldBodyVintageV19;
+        world.actions = actions;
+        world.actionCount = 3;
+        world.identity.capabilityMask = harken::detail::ComputeCurrentWorldLocalCapabilityMaskV1(world);
+        world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV6(world);
+        ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(engine, world).status);
+
+        VnPostActionDesc post{};
+        post.structSize = sizeof(post);
+        ASSERT_EQ(VN_OK, Vn_CreateEmitter(&post.emitter));
+        VnActionFiringHandle firing = 0;
+        post.actionId = actions[nestedFirst ? 1 : 0].actionStableId;
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        unsigned heard = 0;
+        for (unsigned block = 0; block < 64 && heard <= samples.size(); ++block) {
+            ASSERT_TRUE(PumpBlocks(engine, 1));
+            for (unsigned i = 0; i < 64; ++i) heard += engine.nullBackend.LastBlock()[2 * i] > 0.0f;
+        }
+        ASSERT_GT(heard, samples.size());
+        ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+        ASSERT_TRUE(PumpBlocks(engine, 32));
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        ASSERT_EQ(1u, engine.queueCheckpoints.LiveCount());
+        if (reset) {
+            post.actionId = actions[2].actionStableId;
+            ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+            ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+            ASSERT_EQ(0u, engine.queueCheckpoints.LiveCount());
+        }
+
+        post.actionId = actions[nestedFirst ? 0 : 1].actionStableId;
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        heard = 0;
+        for (unsigned block = 0; block < 64; ++block) {
+            ASSERT_TRUE(PumpBlocks(engine, 1));
+            for (unsigned i = 0; i < 64; ++i) heard += engine.nullBackend.LastBlock()[2 * i] > 0.0f;
+        }
+        EXPECT_EQ((reset ? 2u : 1u) * samples.size(), heard);
+        EXPECT_EQ(0u, engine.queueCheckpoints.LiveCount());
+        EXPECT_EQ(0u, engine.queueInstances.LiveCount());
+        EXPECT_EQ(0u, engine.playableInstances.LiveCount());
+        EXPECT_FALSE(engine.runtimeRecreateRequired);
+        EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        EXPECT_EQ(VN_OK, Vn_DestroyEmitter(post.emitter));
+    }
+}
+
 TEST(PlayableStart, ActionQueueResumeResetUsesAuthoredOrderForCurrentAndNext) {
     for (const bool refusePublication : {false, true})
     for (const unsigned nesting : {0u, 1u, 2u, 3u})

@@ -635,7 +635,7 @@ float MusicVoiceView::Gain(Frame mix) const noexcept {
     for (std::uint32_t i = 0; i < count; ++i) {
         const auto& b = *parts[i].binding;
         const auto& q = *parts[i].q;
-        if (q.holdingTarget) continue;
+        if (q.holdingTarget && b.role == MusicVoiceRole::Target) continue;
         const Frame logical = Subtract(mix, q.offset);
         if (b.role == MusicVoiceRole::Gain && (logical < b.beginFrame || logical >= b.endFrame ||
             logical >= q.undo)) continue;

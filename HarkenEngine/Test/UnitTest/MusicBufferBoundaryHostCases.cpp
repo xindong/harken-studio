@@ -234,6 +234,94 @@ struct Boundary : Host {
     }
 };
 
+void ExpectTerminalFailure(Host& host, VnResult result, VnActionTerminalReason reason) {
+    VnActionFiringInfo info{};
+    info.structSize = sizeof(info);
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(host.firing, &info));
+    EXPECT_EQ(VN_ACTION_OUTCOME_FAILED, info.outcome);
+    EXPECT_EQ(reason, info.terminalReason);
+    VnActionStepResult step{};
+    step.structSize = sizeof(step);
+    ASSERT_EQ(VN_OK, Vn_QueryActionStep(host.firing, 0, &step));
+    EXPECT_EQ(VN_ACTION_STEP_FAILED, step.state);
+    EXPECT_EQ(result, step.result);
+    VnRuntimeFaultInfoV1 fault{};
+    fault.structSize = sizeof(fault);
+    ASSERT_EQ(VN_OK, Vn_GetRuntimeFaultInfo(&fault));
+    EXPECT_EQ(VN_RUNTIME_FAULT_NONE, fault.category);
+}
+
+void ExpectCapacityPrefix(Host& host, unsigned length, VnResult failure) {
+    const auto start = host.Onset();
+    const auto seam = start + length;
+    ASSERT_LT(seam, host.pcm.size());
+    EXPECT_NE(0u, seam % block);
+    EXPECT_EQ(length, host.Audible());
+    for (auto i = start; i < seam; ++i)
+        ASSERT_NEAR(source, host.pcm[i], .00001f) << i;
+    EXPECT_TRUE(std::all_of(host.pcm.begin() + seam, host.pcm.end(), [](float v) { return v == 0; }));
+    EXPECT_TRUE(std::all_of(host.right.begin(), host.right.end(), [](float v) { return v == 0; }));
+    ExpectTerminalFailure(host, failure, VN_ACTION_TERMINAL_CAPACITY);
+    host.CheckEnd(VN_ACTION_OUTCOME_FAILED);
+}
+
+TEST(MusicBufferBoundaryHost, QueueSuccessorReportsTheExhaustedResourceWithoutFaultingTheEngine) {
+    for (const auto [streamA, streamB] : {std::pair{false, false}, {false, true}, {true, false}, {true, true}}) {
+        SCOPED_TRACE(::testing::Message() << "stream A " << streamA << ", B " << streamB);
+        Host host;
+        ScoreBuilder score(host.pack);
+        const auto a = score.Sound(.25, source, 0);
+        const auto b = score.Sound(.25, 0, body);
+        host.pack.streamed = streamA;
+        host.pack.additionalMedia.front().stream = streamB;
+        host.pack.rootId = score.Group({a, b}, {}, {}).stableId;
+        ASSERT_TRUE(host.pack.Build());
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        auto config = HostConfig();
+        config.maxVoices = streamA && streamB ? 2 : 1;
+        config.maxStreams = 1;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+        ASSERT_NO_FATAL_FAILURE(host.Render(90, streamA || streamB));
+        // A failed reservation for B must not truncate A to its install
+        // boundary. Its last 224 frames lie in the block containing the seam.
+        ExpectCapacityPrefix(host, rate / 4, streamA && streamB ? VN_NO_STREAM : VN_NO_VOICE);
+        EXPECT_EQ(config.maxVoices, session.Engine()->voices.AvailableSlotCount());
+        EXPECT_EQ(config.maxStreams, session.Engine()->streams.FreeSlotCount());
+    }
+}
+
+TEST(MusicBufferBoundaryHost, FailedSecondTrackCutsTheLongTrackAtItsExactDecisionFrame) {
+    for (const bool stream : {false, true}) {
+        SCOPED_TRACE(stream);
+        Host host;
+        ScoreBuilder score(host.pack);
+        const auto a = score.Sound(1, source, 0);
+        const auto b = score.Sound(.25, 0, body);
+        host.pack.additionalMedia.front().stream = stream;
+        auto& music = host.pack.music;
+        music.tracks.push_back({m::absent, {0, 1}});
+        music.clips.push_back({ObjectId(15810), 3, 5, 0, 0, 0, 0, 1920});
+        const auto first = score.Add(Kind::Track, 0, {a});
+        music.tracks.push_back({m::absent, {1, 1}});
+        music.clips.push_back({ObjectId(15811), 3, 6, 0, 0, 0, 481, 480});
+        const auto second = score.Add(Kind::Track, 1, {b});
+        music.segments.push_back({{0, 1920, 1920}, {}});
+        host.pack.rootId = score.Add(Kind::Segment, 0, {first, second}).stableId;
+        ASSERT_TRUE(host.pack.Build());
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        auto config = HostConfig();
+        config.maxVoices = 1;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+        ASSERT_NO_FATAL_FAILURE(host.Render(90, stream));
+        ExpectCapacityPrefix(host, 481 * 25, VN_NO_VOICE);
+        EXPECT_EQ(config.maxVoices, session.Engine()->voices.AvailableSlotCount());
+    }
+}
+
 TEST(MusicBufferBoundaryHost, QueueSecondItemHasNoGapAndNeverReopensItsExternalMedia) {
     for (const auto supply : {Supply::Resident, Supply::First}) {
         SCOPED_TRACE(static_cast<int>(supply));
@@ -264,6 +352,7 @@ void CheckLateFixed(Layout kind) {
     ASSERT_NO_FATAL_FAILURE(scene.Render(36, true));
     scene.NoTarget();
     EXPECT_TRUE(std::all_of(scene.pcm.begin() + scene.seam, scene.pcm.end(), [](float v) { return v == 0; }));
+    ExpectTerminalFailure(scene, VN_BACKPRESSURE, VN_ACTION_TERMINAL_DEADLINE);
     scene.CheckEnd(VN_ACTION_OUTCOME_FAILED);
 }
 
@@ -367,6 +456,7 @@ TEST(MusicBufferBoundaryHost, StarvationAfterTheFirstChunkIsReportedAtTheFirstMi
     scene.ExpectFailure(true, missing);
     scene.target->holdSeek.store(false);
     ASSERT_NO_FATAL_FAILURE(scene.Render(16, true));
+    ExpectTerminalFailure(scene, VN_DEVICE_ERROR, VN_ACTION_TERMINAL_RUNTIME_ERROR);
     scene.CheckEnd(VN_ACTION_OUTCOME_FAILED);
 }
 

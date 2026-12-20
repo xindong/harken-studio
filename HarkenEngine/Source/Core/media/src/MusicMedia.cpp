@@ -152,6 +152,7 @@ void MusicMediaReservation::Drop() noexcept {
     open_.reset();
     lease_.reset();
     range_.reset();
+    prefix_.reset();
     streams_ = nullptr;
 }
 
@@ -199,6 +200,11 @@ VnResult MusicMediaReservation::Prepare(StreamManager& streams, const MusicMedia
 }
 
 VnResult MusicMediaReservation::Poll(const MusicPlaybackKey& key, MusicMediaProof& proof) noexcept {
+    return Poll(key, proof, request_.pendingSlotReservations);
+}
+
+VnResult MusicMediaReservation::Poll(const MusicPlaybackKey& key, MusicMediaProof& proof,
+    std::uint32_t pendingSlots) noexcept {
     if (key != request_.key || proof_.state == MusicMediaState::Empty ||
         proof_.state == MusicMediaState::Cancelled || proof_.state == MusicMediaState::Taken)
         return VN_STALE_HANDLE;
@@ -235,13 +241,15 @@ VnResult MusicMediaReservation::Poll(const MusicPlaybackKey& key, MusicMediaProo
         if (!window.Init(facts_.frameCount)) return fail(VN_INVALID_ARG);
         if (window.frames > streams_->RingFrames()) return fail(VN_NO_STREAM);
         if (!token_.generation) {
+            request_.pendingSlotReservations = pendingSlots;
             const auto target = std::max(static_cast<std::uint32_t>(window.frames),
                                          request_.preferredPrebufferFrames);
             const StreamManager::ReplacementRequest start{
                 facts_.fileIndex, facts_.sourceGeneration, facts_.contentRevision,
                 request_.sourceStartFrame, request_.loopStartFrame, request_.loopEndFrame,
                 request_.loopCount, target, request_.pendingSlotReservations};
-            const auto result = streams_->BeginReplacement(start, &token_);
+            const auto result = streams_->BeginReplacement(start, &token_, prefix_.get());
+            if (result == VN_OK) prefix_.reset();
             if (result == VN_BACKPRESSURE) return finish(MusicMediaState::Capacity, result);
             if (result != VN_OK) return fail(result);
         }
@@ -325,22 +333,51 @@ static bool SameCursor(const MusicMediaRequest& prior, const MusicMediaRequest& 
         next.lookaheadFrames == prior.lookaheadFrames;
 }
 
+std::unique_ptr<MusicMediaReservation> MusicMediaReservation::SaveUnheard(
+    const MusicMediaRequest& next, MusicMediaProof& proof) const {
+    if (!streams_ || !proof_.ringToken || prefix_ ||
+        (proof_.state != MusicMediaState::Taken && proof_.state != MusicMediaState::Covered &&
+         proof_.state != MusicMediaState::Buffering)) return {};
+    const StreamManager::ReplacementRequest source{
+        facts_.fileIndex, facts_.sourceGeneration, facts_.contentRevision, request_.sourceStartFrame,
+        request_.loopStartFrame, request_.loopEndFrame, request_.loopCount};
+    auto prefix = streams_->SaveUnheardPrefix(proof_.ringToken, source);
+    if (!prefix) return {};
+    auto saved = std::make_unique<MusicMediaReservation>();
+    saved->streams_ = streams_;
+    saved->range_ = range_;
+    saved->lease_ = lease_;
+    saved->facts_ = facts_;
+    saved->request_ = request_;
+    saved->prefix_ = std::move(prefix);
+    saved->proof_ = Initial(request_);
+    saved->proof_.fileIndex = facts_.fileIndex;
+    // A completed read needs no second prefetch interval. Coverage and
+    // decoder readiness still have to be proved again on the new ring.
+    if (proof_.state == MusicMediaState::Taken || proof_.state == MusicMediaState::Covered)
+        saved->proof_.contiguousSourceFrames = proof_.contiguousSourceFrames;
+    saved->proof_.state = MusicMediaState::Buffering;
+    if (!saved->Retime(next, proof)) return {};
+    return saved;
+}
+
 bool MusicMediaReservation::Retime(const MusicMediaRequest& next, MusicMediaProof& proof) noexcept {
     auto key = request_.key;
     key.attempt = next.key.attempt;
-    if (!token_.generation || (proof_.state != MusicMediaState::Buffering && proof_.state != MusicMediaState::Covered) ||
+    if ((!prefix_ && (!token_.generation || (proof_.state != MusicMediaState::Buffering &&
+        proof_.state != MusicMediaState::Covered))) ||
         next.key != key || next.key.attempt < request_.key.attempt ||
         !SameCursor(request_, next, facts_.frameCount)) return false;
     Window window{.r = next};
     if (!window.Init(facts_.frameCount)) return false;
     StreamManager::PlaybackObservation current{};
-    if (!streams_->CapturePlayback(proof_.ringToken, &current) ||
+    if (!prefix_ && (!streams_->CapturePlayback(proof_.ringToken, &current) ||
         current.preparationGeneration != token_.generation || current.sourceGeneration != request_.sourceGeneration ||
         current.contentRevision != request_.contentRevision ||
         (current.state != StreamManager::PreparationState::Preparing &&
          current.state != StreamManager::PreparationState::Ready) ||
         std::max(window.frames, Frame{next.preferredPrebufferFrames}) >
-            std::max(current.bufferedFrames, current.prebufferTargetFrames)) return false;
+            std::max(current.bufferedFrames, current.prebufferTargetFrames))) return false;
 
     request_ = next;
     request_.sourceGeneration = facts_.sourceGeneration;

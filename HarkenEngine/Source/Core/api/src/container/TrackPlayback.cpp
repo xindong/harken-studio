@@ -28,7 +28,9 @@
 #include "../schedule/SchedulePublication.h"
 #include "FrontierPath.h"
 #include "MusicPlayback.h"
+#include "MusicJournal.h"
 #include "MusicPlanService.h"
+#include "MusicRuntime.h"
 #include "OrdinarySuccessor.h"
 #include "QueueContinuation.h"
 
@@ -595,6 +597,27 @@ bool ResolveTrackMemberEnd(harken::Engine& engine, const harken::EnginePlayableS
     return *endOffset > child.startOffsetFrames;
 }
 
+// A fixed successor's install frame can precede its musical decision frame.
+// If admission failed, leave the already committed prefix to the same clock
+// and failure path as a fixed entry rejected during media preparation.
+static bool WaitForMusicPrefix(harken::Engine& engine, harken::EngineMusicTree& tree,
+    const harken::EngineMusicLeaf& leaf, std::uint64_t frame) noexcept {
+    if (leaf.admissionResult != VN_NO_VOICE && leaf.admissionResult != VN_NO_STREAM) return false;
+    const auto& need = leaf.planned.need;
+    harken::music::MediaDeadline deadline;
+    if (harken::music::CheckMediaDeadline(tree.plan, need.attempt, deadline, need.leaf.id) != VN_OK ||
+        deadline.liveTarget || deadline.canDefer || deadline.decisionBy <= tree.transport.ToLogicalFrame(frame))
+        return false;
+    if (deadline.decisionBy < tree.failureAt) {
+        tree.failureAt = deadline.decisionBy;
+        tree.failureResult = leaf.admissionResult;
+        tree.through = std::min(tree.through, tree.failureAt);
+        tree.needsAudio = true;
+        music_log::MediaFailure(*engine.musicSession, tree, tree.plan, need, frame, leaf.admissionResult);
+    }
+    return true;
+}
+
 bool ServiceScheduleAggregate(
     harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     std::uint64_t observedAudioSequence, std::uint64_t* blockingFrame,
@@ -676,8 +699,40 @@ bool ServiceScheduleAggregate(
         *requiredPublicationFrame = std::max(*requiredPublicationFrame,
             RollingPlayablePublicationFrame(engine, observedAudioSequence, UINT64_MAX));
     const bool cancelling = row.phase == harken::EnginePlayableStartPhase::Cancelling;
-    if (aggregate.musicTree && AdvanceMusicTree(engine, row, frame, cancelling) != VN_OK)
+    // A music successor can be refused after the root was admitted. Keep
+    // its first concrete failure through the ordinary cancellation drain.
+    const auto failMusic = [&](VnResult result) {
+        if (result == VN_OK) return;
         aggregate.failureReason = harken::PlayableControlReason::StartRefused;
+        using Reason = harken::ActionTerminalReason;
+        auto& invocation = row.Invocation();
+        if (invocation.actionTerminalReason != Reason::None) return;
+        invocation.actionTerminalResult = result;
+        switch (result) {
+        case VN_NO_VOICE:
+        case VN_NO_STREAM:
+        case VN_OUT_OF_MEMORY:
+            invocation.actionTerminalReason = Reason::Capacity;
+            break;
+        case VN_BACKPRESSURE:
+            invocation.actionTerminalReason = Reason::Deadline;
+            break;
+        case VN_BAD_STREAM_FILE:
+        case VN_CONTENT_NOT_LOADED:
+            invocation.actionTerminalReason = Reason::MediaNotReady;
+            break;
+        case VN_STALE_HANDLE:
+        case VN_UNKNOWN_ID:
+            invocation.actionTerminalReason = Reason::TargetGone;
+            break;
+        case VN_CAPABILITY_UNAVAILABLE:
+            invocation.actionTerminalReason = Reason::CapabilityUnavailable;
+            break;
+        default:
+            invocation.actionTerminalReason = Reason::RuntimeError;
+        }
+    };
+    if (aggregate.musicTree) failMusic(AdvanceMusicTree(engine, row, frame, cancelling));
     if (!aggregate.sourceCohorts.empty()) (void)ServiceScheduleSourceCohorts(engine, row, cancelling, blockingFrame);
     if (!cancelling && aggregate.music != nullptr) {
         auto& music = *aggregate.music;
@@ -832,13 +887,19 @@ bool ServiceScheduleAggregate(
             const bool localSource = failure == harken::PlayableControlReason::StartRefused &&
                 sourceOwner != nullptr && IsPlayableServiceDescendant(engine, row, *sourceOwner);
             if (localSource) row.sourceCohortFailureOwner = child.sourceCohortFailureOwner;
-            else if (child.sourceCohort == nullptr) aggregate.failureReason = failure;
+            else if (child.sourceCohort == nullptr) {
+                if (aggregate.musicTree && child.musicLeaf && failure == harken::PlayableControlReason::StartRefused &&
+                    WaitForMusicPrefix(engine, *aggregate.musicTree->tree, *child.musicLeaf, frame)) return true;
+                aggregate.failureReason = failure;
+                if (child.musicLeaf && failure == harken::PlayableControlReason::StartRefused)
+                    failMusic(child.musicLeaf->admissionResult != VN_OK ? child.musicLeaf->admissionResult :
+                        static_cast<VnResult>(child.outcome.resultCode));
+            }
         }
         return true;
     })) return true;
-    if (aggregate.musicTree && !cancelling && aggregate.failureReason == harken::PlayableControlReason::None &&
-        PublishMusicTree(engine, row, frame) != VN_OK)
-        aggregate.failureReason = harken::PlayableControlReason::StartRefused;
+    if (aggregate.musicTree && !cancelling && aggregate.failureReason == harken::PlayableControlReason::None)
+        failMusic(PublishMusicTree(engine, row, frame));
     const auto reclaimBatches = [&](auto& batches) {
         // Only successor batches are reclaimable here. Initial attempt owners
         // may still borrow the original children until their forest transfers.

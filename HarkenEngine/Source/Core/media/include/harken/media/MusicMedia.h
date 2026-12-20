@@ -53,11 +53,14 @@ public:
     VnResult Prepare(StreamManager& streams, const MusicMediaRequest& request,
                      const std::shared_ptr<const PackMediaRange>& range, MusicMediaProof& proof) noexcept;
     VnResult Poll(const MusicPlaybackKey& key, MusicMediaProof& proof) noexcept;
+    VnResult Poll(const MusicPlaybackKey& key, MusicMediaProof& proof, std::uint32_t pendingSlots) noexcept;
+    bool HasSavedPrefix() const noexcept { return prefix_ != nullptr; }
     // A postponed handoff may keep its private stream, never another target's.
     VnResult Rebase(const MusicMediaRequest& next, MusicMediaProof& proof) noexcept;
     // Keep a private read at the same source cursor. Poll must prove the
     // new output window before Take can transfer it to a voice.
     bool Retime(const MusicMediaRequest& next, MusicMediaProof& proof) noexcept;
+    std::unique_ptr<MusicMediaReservation> SaveUnheard(const MusicMediaRequest& next, MusicMediaProof& proof) const;
     // A still-private target can follow its original write when an active
     // queue advances first. The planner establishes the write identity.
     VnResult Retarget(const MusicMediaRequest& next, MusicMediaProof& proof) noexcept;
@@ -78,6 +81,7 @@ private:
     StreamManager::StreamFacts facts_{};
     StreamManager::PreparedToken token_{};
     std::shared_ptr<const PackMediaRange> range_, lease_;
+    std::shared_ptr<const StreamManager::BufferedPrefix> prefix_;
     std::shared_ptr<StreamManager::SourceOpen> open_;
 };
 

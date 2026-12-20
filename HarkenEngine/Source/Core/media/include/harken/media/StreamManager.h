@@ -219,7 +219,11 @@ public:
     // A live token pins the exact source until cancellation/retirement or Take.
     // Take transfers the Active ring exactly once; its recipient then owns the
     // existing RetirePreparedSlot/render retirement obligation.
-    VnResult BeginReplacement(const ReplacementRequest& request, PreparedToken* out);
+    struct BufferedPrefix;
+    std::shared_ptr<const BufferedPrefix> SaveUnheardPrefix(std::uint64_t ringToken,
+        const ReplacementRequest& request) const;
+    VnResult BeginReplacement(const ReplacementRequest& request, PreparedToken* out,
+        const BufferedPrefix* prefix = nullptr);
     PreparationState QueryReplacement(PreparedToken token) const noexcept;
 
     // A coherent manager-owned identity/readiness projection. Logic thread only;

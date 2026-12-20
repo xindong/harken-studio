@@ -94,6 +94,44 @@ TEST(MusicBlendHost, LiveRegionsKeepExistingPhaseStopDeparturesAndReenterFromEnt
     host.Stop();
 }
 
+TEST(MusicBlendHost, ReplanningOnTheExitFrameStillStopsEachDepartedRegion) {
+    for (const auto period : {1u, 2u}) {
+        SCOPED_TRACE(period);
+        Host host;
+        Blend(host.pack);
+        auto config = HostConfig();
+        config.maxVoices = 8;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.Render(15));
+        ASSERT_GT(host.Audible(), 0u);
+
+        // The next edit coincides with a previous member's last exclusive
+        // frame. Its stop must reach the mixer even after the plan forgets it.
+        for (unsigned i = 0; i < 4; ++i) {
+            ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+            ASSERT_NO_FATAL_FAILURE(host.Render(period));
+            ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 2));
+            ASSERT_NO_FATAL_FAILURE(host.Render(period));
+        }
+        ASSERT_NO_FATAL_FAILURE(host.Render(24));
+        EXPECT_EQ(4 * period * block, std::count_if(host.right.begin(), host.right.end(),
+            [](float value) { return std::abs(value) > tolerance; }));
+        EXPECT_EQ(host.right.size(), AudibleFrom(host.right, host.right.size() - block * 4));
+        EXPECT_EQ(config.maxVoices, session.Engine()->voices.AvailableSlotCount());
+
+        const auto reentry = host.pcm.size();
+        ASSERT_NO_FATAL_FAILURE(Change(host, .5f));
+        const auto origin = host.Onset(reentry);
+        ASSERT_LT(origin, host.pcm.size());
+        EXPECT_EQ(origin, AudibleFrom(host.right, reentry));
+        ExpectPhase(host.pcm, origin, origin);
+        ExpectPhase(host.right, origin, origin);
+        host.Stop();
+    }
+}
+
 TEST(MusicBlendHost, LiveRegionsCanStartSilentAndWaitForTheirFirstMember) {
     Host host;
     Blend(host.pack);

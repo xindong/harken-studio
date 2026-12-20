@@ -241,6 +241,59 @@ VnResult StageTransition(Tree& tree, const mu::Change& change, U64 now) {
     return VN_OK;
 }
 
+VnResult StageRecovery(Tree& tree, Leaf& leaf, const mu::GainWindow& gain) {
+    auto attempt = leaf.planned.need.attempt;
+    attempt.op = gain.owner;
+    auto& recovery = Operation(tree, attempt, Purpose::Recovery, tree.nextOperation);
+    recovery.desc.targetFrame = mu::forever;
+    recovery.members.push_back(&leaf);
+    auto& binding = recovery.bindings.emplace_back(leaf.binding);
+    binding.role = mu::MusicVoiceRole::Gain;
+    binding.receipt = nullptr;
+    if (gain.first > 0) binding.beginFrame = std::max(binding.beginFrame, static_cast<U64>(gain.first));
+    binding.endFrame = static_cast<U64>(gain.last);
+    recovery.gains.emplace_back();
+    return AppendMusicGain(recovery, 0, gain, 0, false);
+}
+
+// Reusing an unheard target replaces its whole operation. Keep the
+// source envelope through the planned withdrawal, including earlier
+// prefixes when several edits share a publication window.
+VnResult CarrySourceFade(Tree& tree, Op& next, const Op& previous, U64 now) {
+    const auto withdrawal = std::find_if(tree.plan.events.begin(), tree.plan.events.end(), [&](const auto& e) {
+        return e.kind == mu::EventKind::Withdraw && e.attempt == previous.attempt;
+    });
+    if (withdrawal == tree.plan.events.end()) return VN_OK;
+    for (std::size_t i = 0; i < previous.members.size(); ++i) {
+        auto binding = previous.bindings[i];
+        if (binding.role == mu::MusicVoiceRole::Target || binding.gains.empty()) continue;
+        auto& leaf = *previous.members[i];
+        if (leaf.withdrawn || leaf.child->resourcesReleased) continue;
+        if (binding.role == mu::MusicVoiceRole::Source) {
+            binding.beginFrame = std::max(binding.beginFrame, previous.desc.sourceFrame);
+            for (const auto& planned : tree.plan.leaves) {
+                if (planned.need.instance != leaf.planned.need.instance ||
+                    planned.need.leaf.id != leaf.planned.need.leaf.id) continue;
+                for (const auto& gain : planned.gains) {
+                    if (gain.kind != mu::GainKind::Restore || gain.owner != previous.attempt.op ||
+                        gain.first != static_cast<I64>(withdrawal->frame) || gain.last <= static_cast<I64>(now)) continue;
+                    if (const auto rc = StageRecovery(tree, leaf, gain); rc != VN_OK) return rc;
+                }
+            }
+        }
+        binding.role = mu::MusicVoiceRole::Gain;
+        binding.endFrame = std::min(binding.endFrame, withdrawal->frame);
+        if (binding.endFrame <= std::max(binding.beginFrame, now)) continue;
+        next.members.push_back(&leaf);
+        next.bindings.push_back(binding);
+        // The previous operation owns its curve points until retirement.
+        auto& gains = next.gains.emplace_back(binding.gains.begin(), binding.gains.end());
+        for (auto& gain : gains) if (!gain.points.empty())
+            gain.points = next.points.emplace_back(gain.points.begin(), gain.points.end());
+    }
+    return VN_OK;
+}
+
 VnResult StageEntry(Tree& tree, const mu::PlannedLeaf& planned, U64 now, bool included) {
     auto* leaf = FindMember(tree, planned);
     if (!leaf || leaf->installed || !leaf->binding.render) return VN_OK;
@@ -265,7 +318,10 @@ VnResult StageEntry(Tree& tree, const mu::PlannedLeaf& planned, U64 now, bool in
     if (need.required.first < now) return VN_BACKPRESSURE;
     auto& op = Operation(tree, need.attempt, atLock ? Purpose::Transition : Purpose::Entry, need.required.first);
     if (op.published) return VN_STALE_HANDLE;
-    if (previous) op.replaces = previous;
+    if (previous) {
+        op.replaces = previous;
+        if (const auto rc = CarrySourceFade(tree, op, *previous, now); rc != VN_OK) return rc;
+    }
     const auto status = AddBinding(op, *leaf, planned, mu::MusicVoiceRole::Target, leaf->binding.endFrame, tree.plan);
     if (status != VN_OK) return status;
     // A clip first installed during a reversal has no original Source
@@ -273,18 +329,7 @@ VnResult StageEntry(Tree& tree, const mu::PlannedLeaf& planned, U64 now, bool in
     for (const auto& gain : planned.gains) {
         if (gain.kind != mu::GainKind::Restore || gain.last <= 0 ||
             static_cast<U64>(gain.last) <= need.required.first) continue;
-        auto attempt = need.attempt;
-        attempt.op = gain.owner;
-        auto& recovery = Operation(tree, attempt, Purpose::Recovery, tree.nextOperation);
-        recovery.desc.targetFrame = mu::forever;
-        recovery.members.push_back(leaf);
-        auto& binding = recovery.bindings.emplace_back(leaf->binding);
-        binding.role = mu::MusicVoiceRole::Gain;
-        binding.receipt = nullptr;
-        binding.endFrame = static_cast<U64>(gain.last);
-        recovery.gains.emplace_back();
-        const auto rc = AppendMusicGain(recovery, 0, gain, 0, false);
-        if (rc != VN_OK) return rc;
+        if (const auto rc = StageRecovery(tree, *leaf, gain); rc != VN_OK) return rc;
     }
     return VN_OK;
 }
@@ -407,7 +452,9 @@ VnResult StageMusicOperations(Tree& tree, U64 now, std::vector<mu::MusicAudioOpe
     // A replacement for an already armed future Play may still be waiting
     // for its schedule child. Never publish its logical Start in an empty
     // operation which a later render binding can no longer join.
-    auto through = tree.through;
+    const bool capacityCut = tree.failureAt != mu::forever &&
+        (tree.failureResult == VN_NO_VOICE || tree.failureResult == VN_NO_STREAM);
+    auto through = capacityCut ? std::min(tree.through, tree.failureAt) : tree.through;
     for (const auto& leaf : tree.leaves) {
         if (leaf->installed || leaf->binding.render || leaf->withdrawn ||
             !leaf->child || !leaf->child->pendingEntry) continue;
@@ -429,8 +476,30 @@ VnResult StageMusicOperations(Tree& tree, U64 now, std::vector<mu::MusicAudioOpe
         if (status != VN_OK) return status;
     }
     for (const auto& event : tree.plan.events) AttachEvent(tree, event, now, through);
+    // A fixed child may fail partway through an already playing sibling.
+    // Published bindings are immutable. Give those renders a shared logical
+    // cut, and bound any remaining prefix entries in this same publication.
+    if (capacityCut) {
+        mu::Attempt clock{};
+        clock.op.root = tree.plan.origin.identity.root;
+        clock.transport = tree.plan.origin.identity.transport;
+        auto& cut = Operation(tree, clock, Purpose::Clock, tree.failureAt);
+        if (!cut.published) {
+            for (const auto& leaf : tree.leaves) {
+                if (!leaf->installed || leaf->withdrawn || !leaf->binding.render ||
+                    leaf->child->resourcesReleased || leaf->binding.endFrame <= tree.failureAt) continue;
+                cut.members.push_back(leaf.get());
+                auto& binding = cut.bindings.emplace_back();
+                binding.render = leaf->binding.render;
+                binding.role = mu::MusicVoiceRole::Source;
+                binding.endFrame = tree.failureAt;
+                cut.gains.emplace_back();
+            }
+        }
+    }
     for (const auto& op : tree.operations) {
         if (op->published || op->cancelled || op->retired) continue;
+        if (capacityCut) op->desc.hardEndFrame = std::min(op->desc.hardEndFrame, tree.failureAt);
         for (std::size_t i = 0; i < op->bindings.size(); ++i) op->bindings[i].gains = op->gains[i];
         op->desc.bindings = op->bindings;
         if (op->desc.key.sequence == 0) return VN_BACKPRESSURE;

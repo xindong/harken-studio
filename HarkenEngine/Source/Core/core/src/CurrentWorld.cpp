@@ -887,6 +887,7 @@ bool ValidHistoricalContainer(const ContainerProgramViewV2& row,
     }
     if (row.mode == ContainerModeV1::RandomQueue) {
         if (row.sequenceEndPolicy != SequenceEndPolicyV1::Wrap ||
+            row.avoidLastN >= row.childCount ||
             row.initialSequenceCursor != 0 || row.memoryScope != MemoryScopeV1::Emitter ||
             row.discreteAxisCount != 0 || row.discreteRowCount != 0 ||
             row.continuousAxisCount != 0 || row.continuousRowCount != 0) {
@@ -902,7 +903,7 @@ bool ValidHistoricalContainer(const ContainerProgramViewV2& row,
     }
     if (row.mode == ContainerModeV1::SequenceQueue) {
         if (row.randomDiscipline != RandomDisciplineV1::Draw ||
-            row.avoidLastN != 0 ||
+            row.avoidLastN != 0 || row.initialSequenceCursor >= row.childCount ||
             (row.memoryScope != MemoryScopeV1::Emitter &&
              row.memoryScope != MemoryScopeV1::Global) ||
             row.discreteAxisCount != 0 || row.discreteRowCount != 0 ||
@@ -1065,6 +1066,7 @@ bool ValidCurrentContainer(const ContainerProgramViewV3& row) noexcept {
     }
     if (row.mode == ContainerModeV1::RandomQueue) {
         if (row.sequenceEndPolicy != SequenceEndPolicyV1::Wrap ||
+            row.avoidLastN >= row.childCount ||
             row.initialSequenceCursor != 0 || row.memoryScope != MemoryScopeV1::Emitter ||
             row.discreteAxisCount != 0 || row.discreteRowCount != 0 ||
             row.continuousAxisCount != 0 || row.continuousRowCount != 0) {
@@ -1080,7 +1082,7 @@ bool ValidCurrentContainer(const ContainerProgramViewV3& row) noexcept {
     }
     if (row.mode == ContainerModeV1::SequenceQueue) {
         if (row.randomDiscipline != RandomDisciplineV1::Draw ||
-            row.avoidLastN != 0 ||
+            row.avoidLastN != 0 || row.initialSequenceCursor >= row.childCount ||
             (row.memoryScope != MemoryScopeV1::Emitter &&
              row.memoryScope != MemoryScopeV1::Global) ||
             row.discreteAxisCount != 0 || row.discreteRowCount != 0 ||

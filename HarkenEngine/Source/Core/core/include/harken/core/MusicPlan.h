@@ -125,6 +125,9 @@ struct PitchBoundary {
     // A projected parameter page can prove a shorter lead for this row.
     // Without that proof the normal immutable boundary still applies.
     U64 writableFrom = forever;
+    // A Live handoff uses the current pass, not the full Queue lifetime.
+    // No wrap since admission leaves the authored entry in force.
+    U64 cycleEntry = forever, cycleExit = forever;
 };
 struct Motive {
     Service service{};

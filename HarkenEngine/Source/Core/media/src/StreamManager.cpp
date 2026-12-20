@@ -678,8 +678,52 @@ std::uint64_t StreamManager::InitializeSlot(
     return RingToken(slot, ringGeneration);
 }
 
+// A postponed start keeps validated input and its producer cursor, never a
+// decoder, a live ring, or a claim on the next slot generation.
+struct StreamManager::BufferedPrefix {
+    ReplacementRequest source;
+    std::vector<float> pcm;
+    std::vector<std::uint8_t> packets;
+    std::uint64_t nextFrame{}, packetOffset{}, packetDiscard{};
+    std::uint32_t frames{}, loopPassesRemaining{}, packetPreviousBlock{};
+    bool ended{};
+};
+
+std::shared_ptr<const StreamManager::BufferedPrefix> StreamManager::SaveUnheardPrefix(
+    std::uint64_t token, const ReplacementRequest& request) const {
+    std::lock_guard lock(m_mutex);
+    const auto index = static_cast<std::uint32_t>(token);
+    if (index >= m_slots.size()) return {};
+    const auto& slot = m_slots[index];
+    const auto& ring = slot.ring;
+    if (ring.state.load() != StreamSlotState::Active || RingToken(index, ring.generation.load()) != token ||
+        slot.fileIndex != request.fileIndex || ring.sourceGeneration != request.sourceGeneration ||
+        ring.contentRevision != request.contentRevision || ring.readIndex.load() != 0 ||
+        !ring.writeIndex.load() || ring.writeIndex.load() > ring.capacity ||
+        (slot.feedStopped && ring.TerminalReason() != StreamTerminalReason::NaturalEnd)) return {};
+    auto prefix = std::make_shared<BufferedPrefix>();
+    prefix->source = request;
+    prefix->frames = static_cast<std::uint32_t>(ring.writeIndex.load());
+    prefix->nextFrame = slot.nextFrame;
+    prefix->loopPassesRemaining = slot.loopPassesRemaining;
+    prefix->ended = slot.feedStopped;
+    if (ring.packetDecoder) {
+        const auto bytes = ring.packetWrite.load();
+        if (bytes > ring.packetStorage.size()) return {};
+        prefix->packets.assign(ring.packetStorage.begin(), ring.packetStorage.begin() + bytes);
+        prefix->packetOffset = slot.packetOffset;
+        prefix->packetDiscard = slot.packetDiscard;
+        prefix->packetPreviousBlock = slot.packetPreviousBlock;
+    } else {
+        prefix->pcm.reserve(std::size_t{ring.channelCount} * prefix->frames);
+        for (std::uint32_t ch = 0; ch < ring.channelCount; ++ch)
+            prefix->pcm.insert(prefix->pcm.end(), ring.planes[ch], ring.planes[ch] + prefix->frames);
+    }
+    return prefix;
+}
+
 VnResult StreamManager::BeginReplacement(
-    const ReplacementRequest& request, PreparedToken* out) {
+    const ReplacementRequest& request, PreparedToken* out, const BufferedPrefix* prefix) {
     if (out == nullptr) return VN_INVALID_ARG;
     *out = {};
     {
@@ -721,6 +765,35 @@ VnResult StreamManager::BeginReplacement(
             return VN_BACKPRESSURE;
         }
         auto& prepared = m_slots[slot];
+        if (prefix) {
+            auto& ring = prepared.ring;
+            const auto& prior = prefix->source;
+            if (prior.fileIndex == request.fileIndex && prior.sourceGeneration == request.sourceGeneration &&
+                prior.contentRevision == request.contentRevision && prior.targetFrame == request.targetFrame &&
+                prior.loopStartFrame == request.loopStartFrame && prior.loopEndFrame == request.loopEndFrame &&
+                prior.loopCount == request.loopCount && prefix->frames <= ring.capacity &&
+                (ring.packetDecoder ? !prefix->packets.empty() && prefix->packets.size() <= ring.packetStorage.size()
+                                    : prefix->pcm.size() == std::size_t{ring.channelCount} * prefix->frames)) {
+                if (ring.packetDecoder) {
+                    ring.CopyIn(0, prefix->packets.data(), prefix->packets.size());
+                    ring.packetWrite.store(prefix->packets.size());
+                    prepared.packetOffset = prefix->packetOffset;
+                    prepared.packetDiscard = prefix->packetDiscard;
+                    prepared.packetPreviousBlock = prefix->packetPreviousBlock;
+                } else {
+                    for (std::uint32_t ch = 0; ch < ring.channelCount; ++ch)
+                        std::copy_n(prefix->pcm.data() + std::size_t{ch} * prefix->frames, prefix->frames, ring.planes[ch]);
+                }
+                prepared.nextFrame = prefix->nextFrame;
+                prepared.loopPassesRemaining = prefix->loopPassesRemaining;
+                ring.PublishWrite(prefix->frames);
+                SetPcmRefillInterval(prepared, file);
+                if (prefix->ended) {
+                    ring.MarkEndOfData(StreamTerminalReason::NaturalEnd);
+                    prepared.feedStopped = true;
+                }
+            }
+        }
         prepared.preparationGeneration = ++m_lastPreparationGeneration;
         prepared.preparationOwner = StreamSlot::PreparationOwner::Prepared;
         prepared.preparedRingToken = ringToken;

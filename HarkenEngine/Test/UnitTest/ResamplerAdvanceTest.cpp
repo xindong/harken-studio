@@ -50,6 +50,36 @@ harken::ResamplerAdvanceState UnityPass(std::uint64_t frames,
     return state;
 }
 
+TEST(ResamplerAdvance, LoopExitDuringLongRampsMatchesEveryRenderedStep) {
+    for (const auto& [from, to] : {std::pair{.125, 3.7}, {2.1, .33}, {1., .5}, {.999, 1.001},
+                                   {1., 1. + 0x1p-37}, {1.25, 1.25}}) {
+        auto state = UnityPass(1000000);
+        state.sourcePhase = {UINT64_MAX, UINT64_MAX};
+        state.currentRatio = from;
+        state.targetRatio = to;
+        state.rampRemaining = 65536;
+        state.rampStep = (to - from) / state.rampRemaining;
+        state.loopInfinite = true;
+        auto phase = state.sourcePhase;
+        double ratio = from;
+        std::uint64_t consumed = 0;
+        for (unsigned i = 1; i <= state.rampRemaining; ++i) {
+            ratio = i == state.rampRemaining ? to : ratio + state.rampStep;
+            harken::SourcePhaseStep step{};
+            ASSERT_TRUE(harken::DecodeSourcePhaseStep(ratio, &step));
+            const auto whole = harken::StepSourcePhase(step, &phase);
+            consumed += whole;
+            if (!whole || (i % 503 && i < state.rampRemaining - 4)) continue;
+            state.loopEndFrame = consumed;
+            harken::ResamplerBoundaryResult result{};
+            ASSERT_TRUE(harken::ResolveResamplerBoundary(state,
+                harken::ResamplerBoundaryKind::CurrentLoopEnd, 0, &result));
+            ASSERT_TRUE(result.available);
+            EXPECT_EQ(i, result.outputFrame);
+        }
+    }
+}
+
 TEST(ResamplerAdvance, NaturalEndAtUnityRateUsesRemainingSource) {
     harken::ResamplerBoundaryResult result{};
     ASSERT_TRUE(harken::ResolveResamplerBoundary(

@@ -1,6 +1,7 @@
 #include "harken/core/ResamplerAdvance.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace harken {
@@ -85,6 +86,36 @@ bool DescribeBoundary(const ResamplerAdvanceState& state, ResamplerBoundaryKind 
     }
     out->available = out->first != 0;
     return true;
+}
+
+// Within one binary exponent, repeated additions advance by a constant
+// number of ULPs after the first rounding (including ties to even).
+// Pair the endpoints in exact source phase. Leave crossings of either
+// an exponent or a loop, and the ramp's final snap, to the scalar step.
+std::uint32_t SkipRampInterior(ResamplerAdvanceState& state, std::uint64_t distance) noexcept {
+    const double first = state.currentRatio + state.rampStep;
+    const double second = first + state.rampStep;
+    const auto exponent = [](double value) { return std::bit_cast<std::uint64_t>(value) >> 52; };
+    const auto bin = exponent(first);
+    if (bin != exponent(state.currentRatio) || bin != exponent(second)) return 0;
+    SourcePhaseStep a{}, b{};
+    if (!DecodeSourcePhaseStep(first, &a)) return 0;
+    for (auto count = std::bit_floor(state.rampRemaining - 1u); count >= 16; count >>= 1) {
+        const double last = first + (second - first) * (count - 1u);
+        if (exponent(last) != bin || (second < first && !(std::bit_cast<std::uint64_t>(last) << 12)) ||
+            !DecodeSourcePhaseStep(last, &b)) continue;
+        ExactSourcePhase phase{};
+        std::uint64_t left{}, right{};
+        if (!TryJumpSourcePhase(a, state.sourcePhase, count / 2, &left, &phase) ||
+            !TryJumpSourcePhase(b, phase, count / 2, &right, &phase) ||
+            left >= distance || right >= distance - left) continue;
+        state.sourceIntegerFrame += left + right;
+        state.sourcePhase = phase;
+        state.currentRatio = last;
+        state.rampRemaining -= count;
+        return count;
+    }
+    return 0;
 }
 
 bool AdvanceOneOutput(ResamplerAdvanceState* state, std::uint64_t* whole) noexcept {
@@ -200,6 +231,12 @@ bool ResolveResamplerBoundary(ResamplerAdvanceState state,
         BoundaryShape boundary{};
         if (!DescribeBoundary(state, kind, &boundary)) return false;
         if (!boundary.available) return true;
+        if (kind == ResamplerBoundaryKind::CurrentLoopEnd && state.rampRemaining > 32) {
+            if (const auto skipped = SkipRampInterior(state, boundary.first)) {
+                if (!AddU64(produced, skipped, &produced)) return false;
+                continue;
+            }
+        }
         std::uint64_t whole = 0;
         if (!AdvanceOneOutput(&state, &whole) || !AddU64(produced, 1, &produced)) return false;
         if (whole >= boundary.first && produced > delayedFrame) {
