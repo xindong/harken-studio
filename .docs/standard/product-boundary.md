@@ -13,7 +13,7 @@
 
 本仓只有特定区域内包含规范的跨产品测试与 review、QA 流程，用于验证产品链路和实际的功能使用。除此之外，任何产品的源码以及自身测试都严格限制在自身源码区域内，不能在自己的区域内引用、调用其他产品区域的文件路径，造成维护困难。
 
-> Studio 源码仅限于 HarkenStudio；Engine 源码仅限于 HarkenEngine；Integration 源码仅限于 HarkenIntegration；Hub 源码仅限于 HarkenHub。
+> Studio 源码仅限于仓库根目录 `HarkenStudio/`; Engine 源码仅限于仓库根目录 `HarkenEngine/`; Integration 源码仅限于仓库根目录 `HarkenIntegration/`; Hub 源码仅限于仓库根目录 `HarkenHub/`。
 
 ### Studio
 
