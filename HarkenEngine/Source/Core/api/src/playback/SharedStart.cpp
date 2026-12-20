@@ -22,6 +22,7 @@
 #include "../container/FrontierPath.h"
 #include "../container/MusicPlayback.h"
 #include "../container/MusicOperation.h"
+#include "../container/MusicPlanService.h"
 #include "../container/NestedVariableFrontier.h"
 #include "../container/OrdinarySoundTree.h"
 #include "../container/OrdinarySuccessor.h"
@@ -1731,16 +1732,17 @@ PendingScheduleEntryStatus PreparePendingScheduleVariableEntry(harken::Engine& e
     const bool musicEntry = ordinaryEntry || (parent.scheduleAggregate != nullptr && parent.scheduleAggregate->ordinary != nullptr) ||
         HasMusicScheduleAncestor(engine, parent);
     const auto musicAdmission = [&](bool recheck = false) noexcept {
-        const auto completed = engine.mixer.BlocksRendered();
-        if (completed >= UINT64_MAX / block) return Status::Failed;
-        const auto safeFirst = std::max(engine.timelinePool.PublishCutoffFrame(), (completed + 1u) * block);
-        if (start < safeFirst) return Status::Failed;
+        const auto missed = [&]() noexcept {
+            if (auto* leaf = pending.musicLeaf; leaf && leaf->admissionResult == VN_OK) {
+                leaf->admissionResult = VN_BACKPRESSURE;
+                leaf->missedAdmission = true;
+            }
+            return Status::Failed;
+        };
+        if (start < FirstWritableMusicFrame(engine)) return missed();
         std::uint64_t admitted = 0;
         const bool reachable = EnsurePlayableTimelineWindowAtFrame(engine, start, &admitted, recheck);
-        const auto freshCompleted = engine.mixer.BlocksRendered();
-        if (freshCompleted >= UINT64_MAX / block ||
-            start < std::max(engine.timelinePool.PublishCutoffFrame(), (freshCompleted + 1u) * block))
-            return Status::Failed;
+        if (start < FirstWritableMusicFrame(engine)) return missed();
         return reachable && admitted == start ? Status::Published : Status::Waiting;
     };
     if (start >= end || (start >= engine.timelinePool.WindowEndFrame() &&

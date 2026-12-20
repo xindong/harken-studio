@@ -603,20 +603,21 @@ bool ResolveTrackMemberEnd(harken::Engine& engine, const harken::EnginePlayableS
 // and failure path as a fixed entry rejected during media preparation.
 static bool WaitForMusicPrefix(harken::Engine& engine, harken::EngineMusicTree& tree,
     const harken::EngineMusicLeaf& leaf, std::uint64_t frame) noexcept {
-    if (leaf.admissionResult == VN_OK) return false;
+    if (tree.failed || leaf.admissionResult == VN_OK) return false;
     const auto& need = leaf.planned.need;
     harken::music::MediaDeadline deadline;
     if (harken::music::CheckMediaDeadline(tree.plan, need.attempt, deadline, need.leaf.id) != VN_OK ||
-        deadline.liveTarget || deadline.canDefer || deadline.decisionBy <= tree.transport.ToLogicalFrame(frame))
+        deadline.liveTarget || deadline.canDefer)
         return false;
     if (deadline.decisionBy < tree.failureAt) {
         tree.failureAt = deadline.decisionBy;
         tree.failureResult = leaf.admissionResult;
         tree.through = std::min(tree.through, tree.failureAt);
         tree.needsAudio = true;
-        music_log::MediaFailure(*engine.musicSession, tree, tree.plan, need, frame, leaf.admissionResult);
+        music_log::LeafFailure(*engine.musicSession, tree, tree.plan, need, frame, leaf.admissionResult,
+                               leaf.missedAdmission ? music_log::Cause::Plan : music_log::Cause::MediaFailure);
     }
-    return true;
+    return tree.failureAt > tree.transport.ToLogicalFrame(frame);
 }
 
 bool ServiceScheduleAggregate(

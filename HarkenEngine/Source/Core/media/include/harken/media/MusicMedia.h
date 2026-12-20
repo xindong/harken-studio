@@ -110,6 +110,7 @@ public:
     const MusicMediaReservation* Reservation() const noexcept { return reservation_; }
     double SourcePerOutput() const noexcept { return sourcePerOutput_; }
     std::uint64_t MixEnd() const noexcept { return mixEnd_; }
+    bool Binds(const MusicAudioBinding& binding) const noexcept { return binding_ == &binding; }
     VnResult InitialBuffer(StreamManager::ReplacementRequest& request, ExactSourcePhase phase,
                            std::uint64_t sourceFrames, const EngineConfig& config,
                            const StreamManager& streams, std::uint32_t& firstBlockFrames) const noexcept;

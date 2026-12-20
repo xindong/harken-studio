@@ -257,7 +257,20 @@ enum class StemRead { Resident, Delayed, Failed, Header, FailedHeader };
 
 enum class Companion { Resident, Unchanged, Stream };
 
-void CheckIndependentStems(StemRead read, Companion companion = Companion::Resident) {
+void RenderWithBatchedReads(Host& host, PackBytes& content, unsigned batch, unsigned blocks, bool repeatWrite) {
+    for (unsigned i = 0; i < blocks; i += batch) {
+        if (repeatWrite && host.right.back() == 0) ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        content.hold.store(true);
+        host.Render(batch);
+        content.hold.store(false);
+        ASSERT_FALSE(testing::Test::HasFatalFailure());
+        std::this_thread::sleep_for(std::chrono::microseconds(batch * block * 1000000ULL / rate));
+    }
+    EXPECT_TRUE(content.entered.load());
+    EXPECT_FALSE(content.failed.load());
+}
+
+void CheckIndependentStems(StemRead read, Companion companion = Companion::Resident, bool batched = false) {
     Host host;
     auto& f = host.pack;
     ScoreBuilder score(f);
@@ -322,7 +335,12 @@ void CheckIndependentStems(StemRead read, Companion companion = Companion::Resid
     else EXPECT_NEAR(phase(released - 1 - start), host.pcm.back(), .000001f);
     (header ? delayed.failHeader : delayed.failPayload).store(fail);
     (header ? delayed.holdHeader : delayed.hold).store(false);
-    ASSERT_NO_FATAL_FAILURE(host.Render(36, true));
+    if (batched) {
+        content.entered.store(false);
+        ASSERT_NO_FATAL_FAILURE(RenderWithBatchedReads(host, content, 4, 36, false));
+    } else {
+        ASSERT_NO_FATAL_FAILURE(host.Render(36, true));
+    }
     EXPECT_EQ(fail, delayed.rejected.load());
     // Find the first new sample separately from a possible intervening gap.
     const auto entered = [&](const auto& channel) {
@@ -365,6 +383,10 @@ TEST(MusicStreamHost, AFailedLiveStemCannotDiscardItsIndependentSibling) {
 
 TEST(MusicStreamHost, DelayedLiveStemCatchesTheClockWithNoOtherPendingListener) {
     CheckIndependentStems(StemRead::Delayed, Companion::Unchanged);
+}
+
+TEST(MusicStreamHost, LateStemCatchesTheSegmentWithBatchedReads) {
+    CheckIndependentStems(StemRead::Delayed, Companion::Stream, true);
 }
 
 TEST(MusicStreamHost, IndependentlyStreamingLiveStemsCanCatchTheClockAtDifferentTimes) {
@@ -984,12 +1006,19 @@ std::array<Ref, 3> AddListenerStems(Fixture& f, unsigned count, unsigned streamM
     return owners;
 }
 
-void CheckListenerCapacity(unsigned count, unsigned spareVoices, unsigned streamMask, m::ExitAt exit) {
+void CheckListenerCapacity(unsigned count, unsigned spareVoices, unsigned streamMask, m::ExitAt exit, bool batched = false) {
     Host host;
     auto& f = host.pack;
     const auto owners = AddListenerStems(f, count, streamMask, exit);
     ASSERT_TRUE(f.Build());
     PackBytes init{f.init}, content{f.content};
+    if (batched) {
+        PackBytes other{f.content};
+        ASSERT_NO_FATAL_FAILURE(content.Locate(f.additionalMedia[0].planar));
+        ASSERT_NO_FATAL_FAILURE(other.Locate(f.additionalMedia[2].planar));
+        content.first = std::min(content.first, other.first);
+        content.last = std::max(content.last, other.last);
+    }
     auto config = HostConfig();
     config.prebufferMs = 1;
     config.maxStreams = 1;
@@ -1002,7 +1031,11 @@ void CheckListenerCapacity(unsigned count, unsigned spareVoices, unsigned stream
     const auto sent = host.pcm.size();
     Sample(host, sent - 1, all * otherSource, 0);
     ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
-    ASSERT_NO_FATAL_FAILURE(host.Render(exit == m::ExitAt::Immediate ? 56 : 120, streamMask != 0));
+    if (batched) {
+        ASSERT_NO_FATAL_FAILURE(RenderWithBatchedReads(host, content, 8, 96, true));
+    } else {
+        ASSERT_NO_FATAL_FAILURE(host.Render(exit == m::ExitAt::Immediate ? 56 : 120, streamMask != 0));
+    }
 
     // Do not prescribe a winner between independent listeners. Each can
     // move at most once, and all Source bits must survive until that move.
@@ -1049,6 +1082,10 @@ TEST(MusicStreamHost, ThreeIndependentListenersUseEveryAvailableVoiceAndReportEa
         SCOPED_TRACE(extra);
         ASSERT_NO_FATAL_FAILURE(CheckListenerCapacity(3, extra, 0, m::ExitAt::Immediate));
     }
+}
+
+TEST(MusicStreamHost, TheOnlyStreamSlotMakesProgressWithBatchedReads) {
+    CheckListenerCapacity(2, 2, 3, m::ExitAt::Immediate, true);
 }
 
 TEST(MusicStreamHost, LosingOneStreamSlotDoesNotDiscardTheOtherListenersRead) {

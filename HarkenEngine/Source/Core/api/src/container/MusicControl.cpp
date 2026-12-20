@@ -20,7 +20,7 @@ U64 MixFrame(const harken::Engine& engine) noexcept {
 void Refresh(Tree& tree, U64 frame) noexcept {
     if (tree.failed) {
         tree.controlState = VN_MUSIC_ACTION_FAILED;
-        tree.controlResult = VN_DEVICE_ERROR;
+        tree.controlResult = tree.failureResult;
     } else if (tree.controlAt != mu::forever && frame > tree.controlAt) {
         const bool changing = tree.controlState == VN_MUSIC_ACTION_PAUSING ||
                               tree.controlState == VN_MUSIC_ACTION_RESUMING;

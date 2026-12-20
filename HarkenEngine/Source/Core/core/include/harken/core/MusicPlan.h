@@ -147,6 +147,8 @@ struct Motive {
     // A terminal refusal is retried only after its own selection changes.
     RowsView<InstanceId> refused{};
     RowsView<PitchBoundary> pitchBoundaries{};
+    // A fixed entry can still change its choice on an unpublished page.
+    U64 fixedWritableFrom = forever;
 };
 
 struct SelectionKey {

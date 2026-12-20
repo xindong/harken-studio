@@ -91,7 +91,7 @@ TEST(MusicAudio, MissingTargetPreventsWholeGroupAndRestoresTheSource) {
     MusicAudioQueue queue;
     ASSERT_EQ(VN_OK, op.Prepare({Key(1), 0, 6, 9, never, bindings}));
     ASSERT_EQ(VN_OK, queue.Publish(op));
-    queue.BeginQuantum(0, 16, [](void*, VnVoiceHandle h, Frame) noexcept { return h == target; });
+    queue.BeginQuantum(0, 16, [](void*, VnVoiceHandle h, Frame) noexcept { return h == target ? MusicAudioFault::None : MusicAudioFault::Unavailable; });
     Frame begin = 0, end = 16;
     bool terminal = false;
     queue.View(target).Window(begin, end, terminal);
@@ -110,6 +110,7 @@ TEST(MusicAudio, MissingTargetPreventsWholeGroupAndRestoresTheSource) {
     queue.EndQuantum();
     EXPECT_FALSE(op.Receipt().locked);
     EXPECT_EQ(6u, op.Receipt().faultFrame);
+    EXPECT_EQ(VN_DEVICE_ERROR, op.Receipt().Result());
     EXPECT_EQ(never, op.Receipt().targetStarted);
     EXPECT_EQ(never, op.Receipt().synced);
 }
@@ -547,6 +548,7 @@ TEST(MusicAudio, MultiSegmentCurveAndLeafReceiptUseNoMixerAllocations) {
     EXPECT_EQ(0u, receipt.firstRendered.load());
     EXPECT_EQ(2u, receipt.firstNonzero.load());
     EXPECT_EQ(21u, op.Receipt().faultFrame);
+    EXPECT_EQ(VN_DEVICE_ERROR, op.Receipt().Result());
 }
 
 TEST(MusicAudio, FailedPublicationDoesNotReplaceOrPinOtherBindings) {
@@ -690,6 +692,41 @@ TEST(MusicAudio, CancellationOnTheSeamCanRestoreAndReleaseAnInfiniteSource) {
     EXPECT_TRUE(op.Reusable());
 }
 
+TEST(MusicAudio, RejectedStartPublishesItsFaultBeforeInvalidation) {
+    MusicAudioOperation op;
+    MusicAudioQueue queue;
+    std::barrier rendezvous(2);
+    constexpr unsigned rounds = 2048;
+    std::thread render([&] {
+        for (unsigned i = 0; i < rounds; ++i) {
+            rendezvous.arrive_and_wait();
+            queue.BeginQuantum(i * 16, 16, [](void*, VnVoiceHandle, Frame) noexcept {
+                return MusicAudioFault::Deadline;
+            });
+            queue.EndQuantum();
+            rendezvous.arrive_and_wait();
+        }
+    });
+    unsigned missing = 0;
+    for (unsigned i = 0; i < rounds; ++i) {
+        const Frame at = i * 16 + 5;
+        const MusicAudioBinding b{target, MusicVoiceRole::Target, at};
+        EXPECT_EQ(VN_OK, op.Prepare({Key(i + 1), never, at, at, never, {&b, 1}}));
+        EXPECT_EQ(VN_OK, queue.Publish(op));
+        EXPECT_EQ(VN_OK, op.Receipt().Result());
+        rendezvous.arrive_and_wait();
+        for (unsigned j = 0; j < 32; ++j) {
+            const auto r = op.Receipt();
+            if (r.invalidated != never && (r.faultFrame != at || r.Result() != VN_BACKPRESSURE)) ++missing;
+        }
+        rendezvous.arrive_and_wait();
+        EXPECT_EQ(VN_BACKPRESSURE, op.Receipt().Result());
+        EXPECT_EQ(VN_OK, queue.Retire(op));
+    }
+    render.join();
+    EXPECT_EQ(0u, missing);
+}
+
 TEST(MusicAudio, CancellationOrStopWinsWhileReadinessIsStillBeingChecked) {
     struct Race {
         std::latch entered{1};
@@ -709,7 +746,7 @@ TEST(MusicAudio, CancellationOrStopWinsWhileReadinessIsStillBeingChecked) {
                 auto& signals = *static_cast<Race*>(ctx);
                 signals.entered.count_down();
                 signals.release.wait();
-                return true;
+                return MusicAudioFault::Deadline;
             }, &race);
             queue.EndQuantum();
         });
@@ -721,6 +758,7 @@ TEST(MusicAudio, CancellationOrStopWinsWhileReadinessIsStillBeingChecked) {
         ASSERT_EQ(VN_OK, status);
         const auto receipt = op.Receipt();
         EXPECT_FALSE(receipt.locked);
+        EXPECT_EQ(VN_OK, receipt.Result());
         EXPECT_EQ(never, receipt.targetStarted);
         EXPECT_EQ(never, receipt.synced);
         EXPECT_EQ(17u, command == Command::Stop ? receipt.stopped : receipt.invalidated);

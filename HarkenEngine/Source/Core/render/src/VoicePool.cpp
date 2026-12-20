@@ -3891,25 +3891,27 @@ void VoicePool::BeginMusicAudio(std::uint64_t first, std::uint32_t frames) noexc
         std::uint64_t first;
         std::uint32_t frames;
     } batch{*this, first, frames};
+    using Fault = music::MusicAudioFault;
     m_music.BeginQuantum(first, frames, [](void* context, VnVoiceHandle handle, std::uint64_t at) noexcept {
         auto& [voices, begin, count] = *static_cast<Batch*>(context);
         const auto* slot = voices.SlotFor(handle);
-        if (!slot || !IsAudioRenderingState(slot->state.load(std::memory_order_acquire))) return false;
+        if (!slot || !IsAudioRenderingState(slot->state.load(std::memory_order_acquire))) return Fault::Unavailable;
         const auto& ctx = slot->render;
         const auto& events = ctx.timelineEvents;
         const auto stop = SelectAuthoredRootStop(events, count, ctx.authoredRootStopFrame);
         if (ctx.phase == SourcePhase::Done || ctx.mediaDecodeFailed || stop.frame <= at ||
-            (ctx.timelineStopPending && ctx.timelineStopFrame <= at)) return false;
+            (ctx.timelineStopPending && ctx.timelineStopFrame <= at)) return Fault::Unavailable;
         if (ctx.streamRing && !ctx.streamGateOpen &&
             !voices.TimelineStreamStartReady(static_cast<std::uint32_t>(handle),
-                                             static_cast<std::uint32_t>(handle >> 32u))) return false;
-        if (!ctx.timelineGated) return !ctx.firstBlock || begin + ctx.startOffsetFrames <= at;
+                                             static_cast<std::uint32_t>(handle >> 32u))) return Fault::Unavailable;
+        if (!ctx.timelineGated)
+            return !ctx.firstBlock || begin + ctx.startOffsetFrames <= at ? Fault::None : Fault::Deadline;
         for (std::uint32_t index = 0; index < events.eventCount; ++index) {
             const auto& event = events.events[index];
             if (event.Kind() == TimelineEventKind::Start && begin + event.offset <= at &&
-                TimelineEventPrecedesRootStop(events, index, count, stop, ctx.authoredRootStopApplied)) return true;
+                TimelineEventPrecedesRootStop(events, index, count, stop, ctx.authoredRootStopApplied)) return Fault::None;
         }
-        return false;
+        return Fault::Deadline;
     }, &batch);
 }
 

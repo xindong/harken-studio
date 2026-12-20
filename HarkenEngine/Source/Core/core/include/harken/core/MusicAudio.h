@@ -109,12 +109,20 @@ struct MusicAudioDesc {
     MusicTransport* transport{};
 };
 
+enum class MusicAudioFault : std::uint8_t { None, Deadline, Unavailable };
+
 struct MusicAudioReceipt {
     MusicPlaybackKey key{};
     std::uint64_t sourceApplied{kNoMusicFrame}, targetStarted{kNoMusicFrame};
     std::uint64_t synced{kNoMusicFrame}, stopped{kNoMusicFrame};
     std::uint64_t invalidated{kNoMusicFrame}, faultFrame{kNoMusicFrame};
     bool locked{};
+    MusicAudioFault fault{};
+
+    VnResult Result() const noexcept {
+        if (fault == MusicAudioFault::None) return VN_OK;
+        return fault == MusicAudioFault::Deadline ? VN_BACKPRESSURE : VN_DEVICE_ERROR;
+    }
 };
 
 class MusicAudioOperation {
@@ -150,6 +158,7 @@ private:
     std::uint32_t pins_{};
     std::atomic<bool> recovered_{false};
     bool prepared_{}, published_{};
+    MusicAudioFault faultType_{};
 };
 
 struct MusicVoicePart;
@@ -210,9 +219,9 @@ public:
                                bool pause, std::uint64_t mixFrame) noexcept;
 
     // Single mixer owner. Deferred worker batches retain this exact snapshot.
-    using Ready = bool (*)(void*, VnVoiceHandle, std::uint64_t frame) noexcept;
+    using CheckStart = MusicAudioFault (*)(void*, VnVoiceHandle, std::uint64_t frame) noexcept;
     void BeginQuantum(std::uint64_t first, std::uint32_t frames,
-                      Ready ready = nullptr, void* context = nullptr) noexcept;
+                      CheckStart check = nullptr, void* context = nullptr) noexcept;
     MusicVoiceView View(VnVoiceHandle render) const noexcept;
     void EndQuantum() noexcept;
 

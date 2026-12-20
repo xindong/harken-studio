@@ -41,7 +41,7 @@ inline void Record(Session& session, const Tree& tree, const TreePlan& plan, con
     if (log.records.empty() || log.last == forever) return;
     // A transition is no longer pending at Sync, even if its source tail
     // is still playing or it had no source to send an End receipt.
-    if (event == Event::Cancelled && c.actualSync != forever) return;
+    if (event == Event::Cancelled && (c.actualSync != forever || tree.failedAttempt == c.attempt)) return;
     MusicAudioReceipt applied{};
     for (const auto& op : tree.operations) {
         if (op->attempt != c.attempt || op->purpose != harken::EngineMusicPurpose::Transition) continue;
@@ -120,12 +120,13 @@ inline void Record(Session& session, const Tree& tree, const TreePlan& plan, con
 #endif
 }
 
-inline void MediaFailure(Session& session, const Tree& tree, const TreePlan& plan, const Need& need,
-                         U64 frame, VnResult result, U64 started = forever) noexcept {
+inline void LeafFailure(Session& session, Tree& tree, const TreePlan& plan, const Need& need,
+                        U64 frame, VnResult result, Cause cause, U64 started = forever) noexcept {
 #if HARKEN_ENGINE_DEV
+    if (tree.failed || tree.failureAt != forever) tree.failedAttempt = need.attempt;
     for (const auto& change : plan.changes) {
         if (change.attempt != need.attempt || change.stage == ChangeStage::Cancelled) continue;
-        Record(session, tree, plan, change, Event::Failed, frame, Cause::MediaFailure, result, &need, started);
+        Record(session, tree, plan, change, Event::Failed, frame, cause, result, &need, started);
         return;
     }
     Change leaf{};
@@ -133,7 +134,7 @@ inline void MediaFailure(Session& session, const Tree& tree, const TreePlan& pla
     leaf.target = need.instance;
     leaf.firstExecution = leaf.lock = leaf.sync = need.required.first;
     leaf.hardEnd = need.required.last;
-    Record(session, tree, plan, leaf, Event::Failed, frame, Cause::MediaFailure, result, &need, started);
+    Record(session, tree, plan, leaf, Event::Failed, frame, cause, result, &need, started);
 #endif
 }
 
@@ -161,7 +162,7 @@ inline void Adopted(Session& session, const Tree& tree, const TreePlan& next, U6
 #endif
 }
 
-inline void OperationFailure(harken::Engine& engine, const Tree& tree, const Attempt& attempt,
+inline void OperationFailure(harken::Engine& engine, Tree& tree, const Attempt& attempt,
                              const MusicAudioReceipt& receipt) noexcept {
 #if HARKEN_ENGINE_DEV
     // Stop can invalidate the target voice between service passes. Only
@@ -171,13 +172,14 @@ inline void OperationFailure(harken::Engine& engine, const Tree& tree, const Att
         engine.actionFirings.Capture(tree.plan.origin.identity.firing, &firing) &&
         (firing.state == harken::ActionFiringState::Stopping ||
          firing.outcome == harken::ActionFiringOutcome::Cancelled)) return;
-    // A failed operation belongs to one attempt, not the whole score.
+    tree.failedAttempt = attempt;
     const auto it = std::find_if(tree.plan.changes.begin(), tree.plan.changes.end(),
         [&](const auto& change) { return change.attempt == attempt; });
     Change fallback{};
     fallback.attempt = attempt;
     Record(*engine.musicSession, tree, tree.plan, it == tree.plan.changes.end() ? fallback : *it,
-           Event::Failed, receipt.faultFrame, Cause::MediaFailure, VN_DEVICE_ERROR);
+           Event::Failed, receipt.faultFrame,
+           receipt.fault == MusicAudioFault::Deadline ? Cause::Plan : Cause::MediaFailure, receipt.Result());
 #endif
 }
 

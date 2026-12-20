@@ -85,21 +85,15 @@ void CollectReceipts(harken::Engine& engine, mu::U64 rendered) {
     std::vector<ObservedEvent> events;
     for (auto& tree : session.trees) {
         if (!tree->activated || (tree->cancelled && !tree->replacedAt) || tree->failed) continue;
+        mu::MusicAudioReceipt firstFault{};
+        const harken::EngineMusicOperation* failed = nullptr;
         for (auto& op : tree->operations) {
             if (!op->published || op->cancelled || op->retired) continue;
             const auto receipt = op->audio.Receipt();
-            if (receipt.faultFrame != mu::forever && !tree->failed) {
-                tree->failed = true;
-                bool identified = false;
-                for (const auto& leaf : tree->leaves) {
-                    const auto at = leaf->receipt.faultFrame.load(std::memory_order_acquire);
-                    if (at == mu::forever) continue;
-                    music_log::MediaFailure(session, *tree, tree->plan, leaf->planned.need, at,
-                        VN_DEVICE_ERROR, leaf->receipt.firstRendered.load(std::memory_order_acquire));
-                    identified = true;
-                }
-                if (!identified)
-                    music_log::OperationFailure(engine, *tree, op->attempt, receipt);
+            if (receipt.faultFrame < firstFault.faultFrame ||
+                (receipt.faultFrame == firstFault.faultFrame && receipt.fault > firstFault.fault)) {
+                firstFault = receipt;
+                failed = op.get();
             }
             for (std::size_t j = 0; j < op->events.size(); ++j) {
                 if (op->acknowledged[j]) continue;
@@ -108,6 +102,18 @@ void CollectReceipts(harken::Engine& engine, mu::U64 rendered) {
                 if (at != mu::forever) events.push_back({tree.get(), op.get(), j, at});
             }
         }
+        if (!failed) continue;
+        tree->Fail(firstFault.Result());
+        bool identified = false;
+        for (const auto& leaf : tree->leaves) {
+            const auto at = leaf->receipt.faultFrame.load(std::memory_order_acquire);
+            if (at == mu::forever) continue;
+            music_log::LeafFailure(session, *tree, tree->plan, leaf->planned.need, at,
+                VN_DEVICE_ERROR, music_log::Cause::MediaFailure, leaf->receipt.firstRendered.load(std::memory_order_acquire));
+            identified |= at == firstFault.faultFrame;
+        }
+        if (!identified)
+            music_log::OperationFailure(engine, *tree, failed->attempt, firstFault);
     }
     // Service slots can be recycled. Their order must not be the tie-breaker
     // for two starts sharing a sequence or random history.
@@ -131,7 +137,7 @@ void CollectReceipts(harken::Engine& engine, mu::U64 rendered) {
             };
             if (result != VN_STALE_HANDLE ||
                 std::any_of(e.tree->plan.events.begin(), e.tree->plan.events.end(), matches))
-                e.tree->failed = true;
+                e.tree->Fail(VN_DEVICE_ERROR);
         }
         if (result == VN_OK) {
             music_log::Applied(session, *e.tree, event, e.mixFrame);
@@ -389,7 +395,7 @@ void ObserveMusicAudio(harken::Engine& engine) noexcept try {
 VnResult PublishMusicTree(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     std::uint64_t frame) noexcept try {
     auto& tree = *row.scheduleAggregate->musicTree->tree;
-    if (tree.failed) return VN_DEVICE_ERROR;
+    if (tree.failed) return tree.failureResult;
     if (!tree.activated || tree.cancelled || tree.plan.paused || !tree.needsAudio) return VN_OK;
     tree.needsAudio = false;
     for (const auto& leaf : tree.leaves)

@@ -86,7 +86,8 @@ struct Quantum {
     Frame end{none}, undo{none}, target{none}, source{none}, sync{none};
     Frame stopped{none}, cancelled{none}, fault{none};
     Frame replaceAt{none};
-    bool halted{}, unavailable{}, recovered{}, retiringTarget{}, holdingTarget{};
+    bool halted{}, recovered{}, retiringTarget{}, holdingTarget{};
+    MusicAudioFault faultType{};
 };
 
 } // namespace
@@ -239,8 +240,11 @@ VnResult MusicAudioOperation::Stop(const MusicPlaybackKey& key, Frame frame) noe
 }
 
 MusicAudioReceipt MusicAudioOperation::Receipt() const noexcept {
-    return {desc_.key, source_.load(), target_.load(), sync_.load(), stopped_.load(),
-            cancelled_.load(), fault_.load(), gate_.load() == claimed};
+    // EndQuantum publishes a failed start before its invalidation.
+    MusicAudioReceipt receipt{desc_.key, source_.load(), target_.load(), sync_.load(), stopped_.load(),
+                              cancelled_.load(), fault_.load(std::memory_order_acquire), gate_.load() == claimed};
+    if (receipt.faultFrame != none) receipt.fault = faultType_;
+    return receipt;
 }
 
 struct MusicVoicePart {
@@ -432,7 +436,7 @@ VnResult MusicAudioQueue::ScheduleTransport(std::span<MusicTransport* const> tra
     return VN_BACKPRESSURE;
 }
 
-void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready ready, void* context) noexcept {
+void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, CheckStart check, void* context) noexcept {
     assert(claimedThrough_.load() != none && !current_);
     const Frame last = Add(first, frames);
     claimedThrough_.store(none);
@@ -465,7 +469,8 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready read
         q.target = Add(d.targetFrame, q.offset);
         q.source = q.sync = q.cancelled = q.fault = none;
         q.replaceAt = none;
-        q.halted = q.unavailable = q.recovered = false;
+        q.halted = q.recovered = false;
+        q.faultType = MusicAudioFault::None;
         q.undo = op.cancelledLogical_;
     }
 
@@ -492,7 +497,7 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready read
             const auto start = std::max(q.target, Add(p.binding->beginFrame, q.offset));
             if (start >= q.last) continue;
             if (cut <= start) q.halted = true;
-            else if (ready && !ready(context, render, start)) q.unavailable = true;
+            else if (check) q.faultType = std::max(q.faultType, check(context, render, start));
         }
     }
     // A control stop can arrive while a live target's readiness is being
@@ -529,7 +534,8 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready read
             // is DisarmTarget winning between the load and the first CAS.
             for (unsigned turn = 0; turn < 2 && (gate == none || gate == disarmed); ++turn) {
                 const bool cut = gate == disarmed || q.halted || due >= q.end;
-                const bool fail = !cut && (q.unavailable || due < q.first);
+                if (due < q.first) q.faultType = MusicAudioFault::Deadline;
+                const bool fail = !cut && q.faultType != MusicAudioFault::None;
                 const auto next = cut || fail ? blocked : claimed;
                 if (!op.gate_.compare_exchange_strong(gate, next)) continue;
                 gate = next;
@@ -722,12 +728,18 @@ void MusicAudioQueue::EndQuantum() noexcept {
                 Stamp(r->faultFrame, p.fault);
                 if (p.pitch.after && p.fault == none) r->PublishPitch(p.pitch);
             }
-            p.q->fault = std::min(p.q->fault, p.fault);
+            if (p.fault != none && p.fault <= p.q->fault) {
+                p.q->fault = p.fault;
+                p.q->faultType = MusicAudioFault::Unavailable;
+            }
         }
         for (const auto& q : current_->quanta) {
             auto& op = *q.op;
             Stamp(op.source_, q.source);
-            Stamp(op.fault_, q.fault);
+            if (q.fault != none && op.fault_.load(std::memory_order_relaxed) == none) {
+                op.faultType_ = q.faultType;
+                op.fault_.store(q.fault, std::memory_order_release);
+            }
             Stamp(op.cancelled_, q.cancelled);
             Stamp(op.stopped_, q.stopped);
             Stamp(op.target_, q.target);

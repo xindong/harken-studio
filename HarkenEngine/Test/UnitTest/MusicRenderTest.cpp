@@ -203,6 +203,31 @@ TEST(MusicRender, LongBezierFadesPreserveBothHandlesAcrossTheSyncSplitWithoutMix
     }
 }
 
+TEST(MusicRender, MissingTimelineStartIsADeadlineMissWithoutAMediaFault) {
+    auto config = harkentest::MakeNullConfig(1, quantum, 48000);
+    config.maxTriggerDepth = 2;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    auto& queue = engine.voices.MusicAudio();
+    std::array<float, 257> pcm{};
+    pcm.fill(0.3f);
+    RenderVoice future;
+    ASSERT_NO_FATAL_FAILURE(future.Install(engine, pcm, 48000, 1.0f, 0, {}, 17));
+    MusicLeafReceipt leaf;
+    const MusicAudioBinding binding{future.handle, MusicVoiceRole::Target, 17, 128, {}, &leaf};
+    MusicAudioOperation op;
+    ASSERT_EQ(VN_OK, op.Prepare({Identity(2), noFrame, 17, 32, noFrame, {&binding, 1}}));
+    ASSERT_EQ(VN_OK, queue.Publish(op));
+    engine.nullBackend.Pump(1);
+    const auto receipt = op.Receipt();
+    EXPECT_EQ(17u, receipt.faultFrame);
+    EXPECT_EQ(VN_BACKPRESSURE, receipt.Result());
+    EXPECT_EQ(noFrame, receipt.targetStarted);
+    EXPECT_EQ(noFrame, leaf.faultFrame.load());
+    ASSERT_EQ(VN_OK, queue.Retire(op));
+}
+
 TEST(MusicRender, CancellationOfUnstartedTimelineLeafReturnsItsNativeSlotWithoutAudio) {
     auto config = harkentest::MakeNullConfig(1, quantum, 48000);
     config.maxTriggerDepth = 2;

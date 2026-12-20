@@ -32,6 +32,8 @@ struct EngineMusicLeaf {
     bool installed = false;
     bool withdrawn = false;
     bool scheduledExit = false;
+    bool missedAdmission = false;
+    bool pendingVoice = false;
     // A pending child can retry until the admission window closes.
     VnResult admissionResult = VN_OK;
     // The latest accepted parameter page may precede its audio receipt.
@@ -80,6 +82,7 @@ struct EngineMusicPrebuffer {
     // A replan may land in another Clip. The old plan must poll this
     // listener's new read without using it as proof for the old Clip.
     music::InstanceId pollingFor = 0;
+    std::uint64_t readAt = 0, retryAt = 0;
 };
 
 struct EngineMusicRefusal {
@@ -105,7 +108,7 @@ struct EngineMusicProposal {
     std::vector<music::Attempt> refused;
     // A clock-aligned sibling may need a new source offset. Its private
     // window survives service ticks without holding the other decoders.
-    std::uint64_t independentAt = 0;
+    std::uint64_t retryAt = 0, independentAt = 0;
     std::vector<EngineMusicPrebuffer> independentMedia;
 };
 
@@ -195,6 +198,15 @@ struct EngineMusicTree : EngineMusicSource {
     bool activated = false;
     bool failed = false;
     bool cancelled = false;
+#if HARKEN_ENGINE_DEV
+    std::optional<music::Attempt> failedAttempt;
+#endif
+
+    void Fail(VnResult result) noexcept {
+        if (failed) return;
+        failureResult = result;
+        failed = true;
+    }
 };
 
 #if HARKEN_ENGINE_DEV

@@ -1283,7 +1283,8 @@ VnResult ReplaceClip(const ReadContext& read, const SelectionHistory& history, T
 VnResult ReconsiderClips(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
                          Continuation& c, const Motive& motive) {
     auto service = motive.service;
-    service.now = std::max({service.now, motive.due, motive.immutableThroughExclusive});
+    service.now = std::max({service.now, motive.due,
+        std::min(motive.immutableThroughExclusive, motive.fixedWritableFrom)});
     // Instances are parent-first. Check each pending descendant only once,
     // even on a track containing many clips with independent selectors.
     struct Candidate { InstanceId id; bool changed; };
@@ -1328,7 +1329,9 @@ VnResult ReconsiderRow(const ReadContext& read, const SelectionHistory& history,
                        Continuation& c, InstanceId owner, const Motive& motive, U64 now,
                        bool force, InstanceId moved) {
     const auto source = std::find_if(p.instances.rbegin(), p.instances.rend(), [&](const auto& i) {
-        return i.parent == owner && i.actualStart != forever;
+        // The initial row can own the cursor before its first render receipt.
+        return i.parent == owner && (i.actualStart != forever ||
+            (motive.fixedWritableFrom != forever && i.window.Contains(motive.service.now)));
     });
     if (source == p.instances.rend() || source->exit < now) return VN_OK;
     const auto sourceId = source->id;
@@ -1453,11 +1456,13 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
     auto found = Find(p, id);
     if (found == p.instances.end()) return VN_OK;
     const Instance owner = *found;
-    const auto now = std::max({motive.due, motive.service.now, motive.immutableThroughExclusive,
-                               motive.mediaReadyAt});
+    const auto mode = Config(owner.node)->mode;
+    const auto writable = mode == Mode::Queue ? std::min(motive.immutableThroughExclusive, motive.fixedWritableFrom)
+                                              : motive.immutableThroughExclusive;
+    const auto now = std::max({motive.due, motive.service.now, writable, motive.mediaReadyAt});
     if (!owner.window.Contains(now) || Blocked(p, id, now)) return VN_OK;
-    if (Config(owner.node)->mode == Mode::Blend) return Blend(read, history, p, c, owner, motive, now);
-    if (Config(owner.node)->mode == Mode::Queue) return ReconsiderQueue(read, history, p, c, owner, motive, now);
+    if (mode == Mode::Blend) return Blend(read, history, p, c, owner, motive, now);
+    if (mode == Mode::Queue) return ReconsiderQueue(read, history, p, c, owner, motive, now);
     Endpoint endpoint;
     U32 row;
     const auto rc = GridSelection(read, owner, endpoint, row);

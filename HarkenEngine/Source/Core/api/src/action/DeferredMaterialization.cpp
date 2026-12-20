@@ -7,6 +7,7 @@
 #include "../Engine.h"
 #include "../HarkenApiInternal.h"
 #include "../PrivateVcPageCohortFaultForTest.h"
+#include "../container/MusicPlanService.h"
 #include "../container/TraversalPlan.h"
 #include "../playback/ChildHandoff.h"
 #include "../playback/PlaybackControl.h"
@@ -486,6 +487,24 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         });
     };
+    const auto blocksCommittedPage = [&]() noexcept {
+        if (!record.intendedBoundaryFrame) return false;
+        const auto block = engine.config.blockFrames;
+        const auto current = engine.mixer.BlocksRendered();
+        const auto floor = target * block;
+        const auto pageEnd = [&](std::uint64_t count) noexcept {
+            return current >= UINT64_MAX / block - count ? UINT64_MAX : (current + count) * block;
+        };
+        // A retry holds every page from the target onwards. After another
+        // render quantum the current and next pages can no longer be armed.
+        const auto& pool = engine.timelinePool;
+        if (pool.LastCommittedPageEnd(floor, pageEnd(2)) > floor) return true;
+        // A fixed music binding cannot return its slot in the middle of
+        // a page. Do not withhold a committed start for an impossible retry.
+        return plan.result == VN_NO_VOICE &&
+            pool.LastCommittedPageEnd(floor, pageEnd(pool.PublishLeadQuanta())) > floor &&
+            MusicHoldsAllVoicesThrough(engine, floor);
+    };
     const auto delayedPlayExpired = [&]() noexcept {
         if (record.step.opcode != ActionOpcodeV1::Play || !record.intendedBoundaryFrame) return false;
         const auto target = record.intendedBoundaryFrame / engine.config.blockFrames;
@@ -507,13 +526,13 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                                         row->startFrame);
     };
     const auto failOwnedContainer = [&](EngineActionPlayScratch* owned,
-                                        VnResult result) noexcept {
+                                        VnResult result, ActionTerminalReason reason) noexcept {
         if (owned == nullptr ||
             !owned->storage.deferredContainerOwner.active) {
             engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             return TimelineDeferredMaterializeStatus::NotOwned;
         }
-        failPlay(result, ActionDeferredTerminalReason(result));
+        failPlay(result, reason);
         owned->storage.deferredContainerOwner.allowFinalization = true;
         (void)ReleaseImmediateActionPlay(engine, owned, &plan);
         if (owned->storage.deferredContainerOwner.active) {
@@ -683,15 +702,12 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                            ActionDeferredTerminalReason(plan.result));
             return finalize();
         }
-        if (ownsContainer &&
-            (plan.queueProgramCapacityRefused ||
-             !boundedBackpressure(plan.result))) {
-            return failOwnedContainer(container, plan.result);
-        }
-        if (!plan.queueProgramCapacityRefused && boundedBackpressure(plan.result)) {
-            return retryOwnedContainer(container);
-        }
-        failPlay(plan.result, ActionDeferredTerminalReason(plan.result));
+        const bool retryable = !plan.queueProgramCapacityRefused && boundedBackpressure(plan.result);
+        if (retryable && !blocksCommittedPage()) return retryOwnedContainer(container);
+        const VnResult result = retryable ? VN_BACKPRESSURE : plan.result;
+        const auto reason = retryable ? ActionTerminalReason::Deadline : ActionDeferredTerminalReason(result);
+        if (ownsContainer) return failOwnedContainer(container, result, reason);
+        failPlay(result, reason);
         return finalize();
     }
 
@@ -745,7 +761,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             return retryOwnedContainer(FindImmediateActionPlay(plan, 0));
         }
         if (retagged != VN_OK) {
-            if (ownsContainer) return failOwnedContainer(container, retagged);
+            if (ownsContainer) return failOwnedContainer(container, retagged, ActionDeferredTerminalReason(retagged));
             ReleaseImmediateActionPlays(&plan, plan.playCount + plan.stopCount);
             failPlay(retagged, ActionDeferredTerminalReason(retagged));
             return finalize();
