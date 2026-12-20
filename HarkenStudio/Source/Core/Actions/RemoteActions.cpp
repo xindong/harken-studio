@@ -1,11 +1,12 @@
 #include "../ActionManager.h"
 #include "../CommandSchemas.h"
+#include "../ObjectRegistry.h"
 #include "../ProjectManager.h"
-#include "../ProjectObjectIndex.h"
 #include "../RemoteSession.h"
 #include "Monitor/EventCaptureController.h"
 #include "RuntimeBridge/RemoteConnection.h"
 #include "Utils/ObjectId.h"
+#include "../CommandErrors.h"
 
 #include <QJsonArray>
 
@@ -114,12 +115,14 @@ void registerRemoteActions(ActionManager& mgr)
         return {true, statusJson()};
     });
     add("get_remote_catalog", "Get Remote Catalog", [](const QJsonObject&) -> ActionResult {
-        const auto objects = ProjectObjectIndex::fromProject(ProjectManager::instance().currentProject());
+        const ProjectData* project = ProjectManager::instance().currentProject();
         QJsonArray rows;
         for (const auto& entry : RemoteSession::instance().connection().catalog()) {
-            const auto* found = objects.find(entry.id);
+            const QString name = project
+                ? project->registry().displayName(authoringUuid(entry.id))
+                : QString();
             rows.append(QJsonObject{{"id", objectIdString(entry.id)}, {"kind", static_cast<qint64>(entry.kind)},
-                                    {"name", found ? found->name : QString()}});
+                                    {"name", name}});
         }
         return {true, QJsonObject{{"entries", rows}, {"count", rows.size()}}};
     });
@@ -136,7 +139,7 @@ void registerRemoteActions(ActionManager& mgr)
             events.append(QJsonObject{
                 {"cursor", index}, {"type", eventTypeName(event.type())},
                 {"timestamp_ns", static_cast<qint64>(event.timestampNs())},
-                {"object_id", objectIdString(event.objectId())}, {"object_name", event.objectName},
+                {"runtime_object_id", objectIdString(event.objectId())}, {"object_name", event.objectName},
                 {"action_name", event.actionName}, {"game_object", event.gameObjectName},
                 {"description", event.playbackDescription}});
         }
@@ -151,10 +154,10 @@ void registerRemoteActions(ActionManager& mgr)
         auto& session = RemoteSession::instance();
         auto& capture = session.capture();
         if (session.connection().state() != RemoteConnectionState::Connected || !capture.canStart())
-            return {false, statusJson(), "CAPTURE_UNAVAILABLE", capture.availableTargetText()};
+            return {false, statusJson(), CommandError::kCaptureUnavailable, capture.availableTargetText()};
         const QString output = args.value("output_path").toString();
         if (!output.isEmpty() && !session.startRecording(output))
-            return {false, statusJson(), "RECORDING_FAILED", QStringLiteral("Cannot write %1").arg(output)};
+            return {false, statusJson(), CommandError::kRecordingFailed, QStringLiteral("Cannot write %1").arg(output)};
         capture.start();
         return {true, statusJson()};
     });

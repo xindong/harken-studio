@@ -99,4 +99,8 @@ FieldGroupEffectiveSnapshot buildFieldGroupEffectiveSnapshot(
     const harken::studio::bridge::CanonicalRuntimeProjectSourceIndexV1& source,
     const std::function<const DefinitionFieldGroups*(const ProjectItem&)>& groupsForDefinition);
 
+FieldGroupEffectiveSnapshot buildFieldGroupEffectiveSnapshotForItems(
+    const ProjectData& project, FieldGroupScope scope,
+    const std::vector<const ProjectItem*>& items);
+
 }

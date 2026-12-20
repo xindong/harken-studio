@@ -38,7 +38,7 @@ AttenuationFieldDecorator::AttenuationFieldDecorator(
     connect(&project, &ProjectManager::itemDeleted, this,
             [this](ProjectItem* item) {
         if (item == item_) bind(nullptr);
-        else if (item && item->guid == attenuationGuid_)
+        else if (item && item->guid() == attenuationGuid_)
             QMetaObject::invokeMethod(this, [this] { refreshPresentation(); }, Qt::QueuedConnection);
     });
     connect(&project, &ProjectManager::projectClosed, this,
@@ -74,11 +74,11 @@ void AttenuationFieldDecorator::refreshPresentation(const FieldGroupInspectorVie
     const auto* project = ProjectManager::instance().currentProject();
     if (item_ && project) {
         const auto& view = supplied ? *supplied : buildFieldGroupInspectorView(
-            *project, item_->guid, FieldGroupId::SpatialRating, PlatformContextService::instance().context());
+            *project, item_->guid(), FieldGroupId::SpatialRating, PlatformContextService::instance().context());
         const auto references = view.field(QStringLiteral("spatialAttenuationRef"));
         if (const auto* attenuation = AttenuationStore::findByGuid(project, references.value.toUuid())) {
-            attenuationGuid_ = attenuation->hostItem()->guid;
-            if (attenuation->dimension(dimension_)) names.append(attenuation->hostItem()->name);
+            attenuationGuid_ = attenuation->hostItem()->guid();
+            if (attenuation->dimension(dimension_)) names.append(attenuation->hostItem()->name());
         }
         if (!view.valid) {
             setBound(false);
@@ -113,7 +113,7 @@ void AttenuationFieldDecorator::activate()
         refreshPresentation();
         if (isReadOnly() || attenuationGuid_ != target) return;
         ActionManager::instance().execute(QStringLiteral("add_attenuation_dimension"),
-            {{QStringLiteral("attenuation_guid"), target.toString(QUuid::WithoutBraces)},
+            {{QStringLiteral("id"), target.toString(QUuid::WithoutBraces)},
              {QStringLiteral("dimension"), QLatin1String(attenuationDimensionName(dimension_))}},
             ActionSource::GUI, this);
         refreshPresentation();
@@ -130,7 +130,7 @@ void AttenuationFieldDecorator::openEditor()
         auto* inspector = qobject_cast<InspectorPanel*>(current);
         if (!inspector) continue;
         inspector->requestExternalEditor(ExternalEditorSelection::fromCurve(
-            CurveSelection::attenuation(definition->hostItem()->guid, definition->hostItem()->name, dimension_), item_->guid));
+            CurveSelection::attenuation(definition->hostItem()->guid(), definition->hostItem()->name(), dimension_), item_->guid()));
         return;
     }
 }

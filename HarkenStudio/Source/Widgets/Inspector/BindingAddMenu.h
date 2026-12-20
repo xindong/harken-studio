@@ -29,7 +29,7 @@ signals:
 
 private:
     void openVariableSelector();
-    QString addBinding(uint32_t objectId, harken::studio::UndoCommand* undoParent = nullptr);
+    QString addBinding(const QUuid& variableGuid, harken::studio::UndoCommand* undoParent = nullptr);
     void openVariableCreation(VariableKind kind);
 
     QWidget* anchor_ = nullptr;

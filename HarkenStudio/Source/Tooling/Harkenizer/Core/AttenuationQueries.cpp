@@ -7,8 +7,8 @@ namespace harken::studio {
 std::vector<const VAttenuation*> AttenuationStore::all(const ProjectData& project)
 {
     std::vector<const VAttenuation*> out;
-    out.reserve(project.attenuationItems.size());
-    for (const auto& binding : project.attenuationItems)
+    out.reserve(project.attenuationItems().size());
+    for (const auto& binding : project.attenuationItems())
     {
         const ProjectItem* item = binding.rootItem.get();
         if (!item || item->type != ProjectItem::Type::Attenuation)
@@ -21,7 +21,7 @@ std::vector<const VAttenuation*> AttenuationStore::all(const ProjectData& projec
 
 harken::studio::types::ObjectId AttenuationStore::runtimeId(const ProjectData& project, const VAttenuation& attenuation)
 {
-    for (const auto& binding : project.attenuationItems)
+    for (const auto& binding : project.attenuationItems())
     {
         const auto* item = binding.rootItem.get();
         if (item && item->type == ProjectItem::Type::Attenuation

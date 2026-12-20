@@ -322,21 +322,21 @@ void PropertyEditSession::preview(const QVariant& newValue)
         if (item_->comp<VMixNode>()->setField(propertyName_, newValue)) {
             currentValue_ = newValue;
             ProjectManager::instance().applyBusRuntimeState(item_);
-            emit ProjectManager::instance().itemPropertyPreviewed(item_, propertyName_, originator_);
+            ProjectManager::instance().notifyItemPropertyPreviewed(item_, propertyName_, originator_);
         }
         return;
     }
     if (effectStartState_) {
         if (previewEffects(newValue)) {
             currentValue_ = newValue;
-            emit ProjectManager::instance().itemPropertyPreviewed(item_, propertyName_, originator_);
+            ProjectManager::instance().notifyItemPropertyPreviewed(item_, propertyName_, originator_);
         }
         return;
     }
     if (filterStartState_) {
         if (previewFilter(QJsonValue::fromVariant(newValue))) {
             currentValue_ = newValue;
-            emit ProjectManager::instance().itemPropertyPreviewed(item_, propertyName_, originator_);
+            ProjectManager::instance().notifyItemPropertyPreviewed(item_, propertyName_, originator_);
         }
         return;
     }
@@ -347,14 +347,14 @@ void PropertyEditSession::preview(const QVariant& newValue)
             currentValue_ = newValue;
             if (item_->type == ProjectItem::Type::Bus)
                 ProjectManager::instance().pushBusPropertyLive(item_, propertyName_);
-            emit ProjectManager::instance().itemPropertyPreviewed(item_, propertyName_, originator_);
+            ProjectManager::instance().notifyItemPropertyPreviewed(item_, propertyName_, originator_);
         }
         return;
     }
     auto& pm = ProjectManager::instance();
     if (applyValue(newValue, true)) {
         currentValue_ = newValue;
-        emit pm.itemPropertyPreviewed(item_, propertyName_, originator_);
+        pm.notifyItemPropertyPreviewed(item_, propertyName_, originator_);
     }
 }
 
@@ -368,7 +368,7 @@ void PropertyEditSession::commit()
         if (currentValue_ == startValue_) return;
         ActionManager::instance().execute(QStringLiteral("set_item_property"),
             QJsonObject{
-                {QStringLiteral("authoring_handle"), static_cast<qint64>(item_->objectID)},
+                {QStringLiteral("id"), item_->guid().toString(QUuid::WithoutBraces).toLower()},
                 {QStringLiteral("property"), propertyName_},
                 {QStringLiteral("value"), QJsonValue::fromVariant(currentValue_)}},
             ActionSource::Internal, originator_);
@@ -409,13 +409,13 @@ void PropertyEditSession::commit()
     if (isBusEdit()) {
         ActionManager::instance().execute(QStringLiteral("set_bus_properties"),
             QJsonObject{
-                {QStringLiteral("bus_id"), static_cast<qint64>(item_->objectID)},
+                {QStringLiteral("id"), item_->guid().toString(QUuid::WithoutBraces).toLower()},
                 {propertyName_, QJsonValue::fromVariant(currentValue_)}},
             ActionSource::Internal, originator_);
     } else {
         ActionManager::instance().execute(QStringLiteral("set_item_property"),
             QJsonObject{
-                {QStringLiteral("authoring_handle"), static_cast<qint64>(item_->objectID)},
+                {QStringLiteral("id"), item_->guid().toString(QUuid::WithoutBraces).toLower()},
                 {QStringLiteral("property"), propertyName_},
                 {QStringLiteral("value"), QJsonValue::fromVariant(currentValue_)}},
             ActionSource::Internal, originator_);
@@ -431,20 +431,20 @@ void PropertyEditSession::cancel()
         item_->comp<VMixNode>()->setField(propertyName_, startValue_);
         currentValue_ = startValue_;
         ProjectManager::instance().applyBusRuntimeState(item_);
-        emit ProjectManager::instance().itemPropertyPreviewed(item_, propertyName_, originator_);
+        ProjectManager::instance().notifyItemPropertyPreviewed(item_, propertyName_, originator_);
         return;
     }
     if (effectStartState_) {
         restoreEffectStart();
         currentValue_ = startValue_;
-        emit ProjectManager::instance().itemPropertyPreviewed(item_, propertyName_, originator_);
+        ProjectManager::instance().notifyItemPropertyPreviewed(item_, propertyName_, originator_);
         return;
     }
     if (filterStartState_) {
         if (!filterStateChanged()) return;
         restoreFilterStart();
         currentValue_ = startValue_;
-        emit ProjectManager::instance().itemPropertyPreviewed(item_, propertyName_, originator_);
+        ProjectManager::instance().notifyItemPropertyPreviewed(item_, propertyName_, originator_);
         return;
     }
     if (playableLocator_ && playableStartState_) {
@@ -452,7 +452,7 @@ void PropertyEditSession::cancel()
         currentValue_ = startValue_;
         if (item_->type == ProjectItem::Type::Bus)
             ProjectManager::instance().pushBusPropertyLive(item_, propertyName_);
-        emit ProjectManager::instance().itemPropertyPreviewed(item_, propertyName_, originator_);
+        ProjectManager::instance().notifyItemPropertyPreviewed(item_, propertyName_, originator_);
         return;
     }
     if (currentValue_ == startValue_) return;
@@ -460,15 +460,14 @@ void PropertyEditSession::cancel()
     auto& pm = ProjectManager::instance();
     applyValue(startValue_, true);
     currentValue_ = startValue_;
-    emit pm.itemPropertyPreviewed(item_, propertyName_, originator_);
+    pm.notifyItemPropertyPreviewed(item_, propertyName_, originator_);
 }
 
 QJsonObject PropertyEditSession::playableActionArgs(
     const QString& operation, const QJsonValue& value) const
 {
     QJsonObject args{
-        {QStringLiteral("authoring_handle"),
-         item_ ? static_cast<qint64>(item_->objectID) : 0},
+        {QStringLiteral("id"), item_->guid().toString(QUuid::WithoutBraces).toLower()},
         {QStringLiteral("property"), propertyName_},
         {QStringLiteral("override_operation"), operation},
         {QStringLiteral("value"), value}};
@@ -481,9 +480,9 @@ QJsonObject PropertyEditSession::playableActionArgs(
     args[QStringLiteral("occurrence_kind")] = playableLocator_->kind
             == PlayablePropertyTargetKindV1::TrackClip
         ? QStringLiteral("track_clip") : QStringLiteral("container_child");
-    args[QStringLiteral("occurrence_guid")] =
+    args[QStringLiteral("occurrence_id")] =
         playableLocator_->occurrenceGuid.toString(QUuid::WithoutBraces);
-    args[QStringLiteral("occurrence_target_guid")] =
+    args[QStringLiteral("occurrence_target_id")] =
         playableLocator_->targetGuid.toString(QUuid::WithoutBraces);
     args[QStringLiteral("occurrence_ordinal")] = static_cast<qint64>(
         playableLocator_->stableOccurrenceOrdinal);

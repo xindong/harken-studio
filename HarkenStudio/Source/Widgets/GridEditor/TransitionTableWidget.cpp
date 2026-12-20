@@ -130,11 +130,11 @@ TransitionTableWidget::TransitionTableWidget(QWidget* parent)
             rebuildRows();
     }, Qt::QueuedConnection);
     connect(&manager, &ProjectManager::itemRenamed, this, [this](ProjectItem* item, const QString&) {
-        if (boundItem_ && item && item->parent == boundItem_)
+        if (boundItem_ && item && item->parent() == boundItem_)
             rebuildRows();
     }, Qt::QueuedConnection);
     connect(&manager, &ProjectManager::itemCreated, this, [this](ProjectItem* item) {
-        if (boundItem_ && item && item->parent == boundItem_)
+        if (boundItem_ && item && item->parent() == boundItem_)
             refreshFooter();
     }, Qt::QueuedConnection);
     connect(&manager, &ProjectManager::itemMoved, this,
@@ -145,7 +145,7 @@ TransitionTableWidget::TransitionTableWidget(QWidget* parent)
     connect(&manager, &ProjectManager::itemDeleted, this, [this](ProjectItem* item) {
         if (item == boundItem_)
             setBoundItem(nullptr);
-        else if (boundItem_ && item && item->parent == boundItem_)
+        else if (boundItem_ && item && item->parent() == boundItem_)
             rebuildRows();
     });
 }
@@ -269,23 +269,25 @@ QWidget* TransitionTableWidget::buildEndpointCell(QWidget* row, const Transition
     reference->setSupplementalToolTip(endpoint ? QString() : tr("* (Any)"));
     reference->setSelectorTitle(source ? tr("Select Source") : tr("Select Target"));
     reference->setFilterTypes(EditorUtils::userFacingActionStepTargetTypes(VActionStep::Type::Play));
-    reference->setDirectChildParentGuid(boundItem_->guid);
+    reference->setDirectChildParentGuid(boundItem_->guid());
     reference->setEditGuard([this, generation = generation_] { return boundItem_ && generation == generation_; });
-    reference->setIsSelectable([this](uint32_t id) {
-        const ProjectItem* item = ProjectManager::instance().findItemByObjectID(id);
+    reference->setIsSelectable([this](const RefId& ref) {
+        if (ref.domain != RefDomain::ProjectObject) return false;
+        const ProjectItem* item = ProjectManager::instance().findItemByGuid(ref.guid);
         return boundItem_ && item && ItemTypeCatalog::isUserFacingType(item->type)
             && TransitionSemantics::isEndpointCandidate(*boundItem_, *item);
     });
     if (endpoint && !findItem(endpoint))
         reference->setUnresolvedReference(endpoint->toString(QUuid::WithoutBraces));
     else
-        reference->setCurrentObjectID(endpoint ? findItem(endpoint)->objectID : 0);
-    connect(reference, &ObjectRefWidget::objectChanged, this,
-            [this, endpoints, source, generation = generation_](uint32_t id) {
+        reference->setCurrentGuid(endpoint ? findItem(endpoint)->guid() : QUuid());
+    connect(reference, &ObjectRefWidget::refChanged, this,
+            [this, endpoints, source, generation = generation_](const RefId& ref) {
         if (generation != generation_)
             return;
-        const ProjectItem* item = id ? ProjectManager::instance().findItemByObjectID(id) : nullptr;
-        const std::optional<QUuid> guid = item ? std::make_optional(item->guid) : std::nullopt;
+        const ProjectItem* item = ref.domain == RefDomain::ProjectObject && !ref.guid.isNull()
+            ? ProjectManager::instance().findItemByGuid(ref.guid) : nullptr;
+        const std::optional<QUuid> guid = item ? std::make_optional(item->guid()) : std::nullopt;
         if (updateRule(endpoints, [&](TransitionRuleDef& rule) {
                 (source ? rule.source : rule.target) = guid;
             }, tr("Set Transition Endpoints")))
@@ -470,7 +472,7 @@ bool TransitionTableWidget::commit(const TransitionTableDef& candidate, const QS
     const ActionResult result = ActionManager::instance().execute(
         QStringLiteral("set_item_property"),
         QJsonObject{
-            {QStringLiteral("authoring_handle"), static_cast<qint64>(boundItem_->objectID)},
+            {QStringLiteral("id"), boundItem_->guid().toString(QUuid::WithoutBraces)},
             {QStringLiteral("property"), QStringLiteral("transitions")},
             {QStringLiteral("value"), candidate.toJson()},
             {QStringLiteral("undo_text"), undoText}},
@@ -491,7 +493,7 @@ void TransitionTableWidget::openFadePopup(const Endpoints& endpoints, FadeSlot s
     const std::optional<QUuid>& owner = slot == FadeSlot::SourceOut ? endpoints.first : endpoints.second;
     TransitionFadePopupContext context;
     if (const ProjectItem* item = findItem(owner)) {
-        context.objectName = item->name;
+        context.objectName = item->name();
         context.objectIcon = iconForItem(*item);
     } else {
         context.objectName = tr("* (Any)");

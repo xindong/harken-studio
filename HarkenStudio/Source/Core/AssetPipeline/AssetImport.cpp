@@ -31,7 +31,7 @@ void AssetImporter::setProjectRoot(const QString& root)
 }
 
 ImportResult AssetImporter::importFile(const QString& externalPath,
-                                        ProjectFileBinding* targetBinding,
+                                        const ProjectFileBinding* targetBinding,
                                         const QString& sourceFolder,
                                         bool allowRename,
                                         uint32_t restoreSourceID)
@@ -154,7 +154,7 @@ ImportResult AssetImporter::importFile(const QString& externalPath,
     info.absolutePath = destPath;
     info.contentHash = contentHash;
     info.ownerObjectGuid = (targetBinding && targetBinding->rootItem)
-        ? targetBinding->rootItem->guid.toString(QUuid::WithoutBraces)
+        ? targetBinding->rootItem->guid().toString(QUuid::WithoutBraces)
         : QString();
     info.metadata = metadata;
     info.lastModified = QFileInfo(destPath).lastModified().toSecsSinceEpoch();

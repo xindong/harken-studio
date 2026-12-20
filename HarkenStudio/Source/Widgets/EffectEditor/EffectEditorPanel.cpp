@@ -59,13 +59,13 @@ std::unique_ptr<EffectEditorPanel::Selection> EffectEditorPanel::resolveSelectio
 {
     if (!item) return {};
     auto selection = std::make_unique<Selection>();
-    selection->ownerGuid = item->guid;
+    selection->ownerGuid = item->guid();
     selection->rowGuid = rowGuid;
     selection->context = PlatformContextService::instance().context();
     if (rowGuid.isNull()) {
         const auto* effect = item->type == ProjectItem::Type::Effect ? item->comp<VEffect>() : nullptr;
         if (!effect || !EffectChainSemantics::validate(effect->definition)) return {};
-        selection->presetGuid = item->guid;
+        selection->presetGuid = item->guid();
         selection->definition = effect->definition;
         selection->editable = true;
         return selection;
@@ -78,7 +78,7 @@ std::unique_ptr<EffectEditorPanel::Selection> EffectEditorPanel::resolveSelectio
     selection->editable = context.primary != ProjectPlatformId{};
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
         selection->grouped = true;
-        selection->groupView = buildFieldGroupInspectorView(*project, item->guid,
+        selection->groupView = buildFieldGroupInspectorView(*project, item->guid(),
             FieldGroupId::Effect, context);
         const auto effective = selection->groupView.effectChain();
         if (!effective) return {};
@@ -196,8 +196,8 @@ EffectEditorPanel::EffectEditorPanel(QWidget* parent, Presentation presentation)
     connect(&project, &ProjectManager::propertyEditsCancelling, this,
         [this](ProjectItem* item, const QString& field) {
             if (!item || !selection_) return;
-            if ((!selection_->presetGuid.isNull() && item->guid == selection_->presetGuid)
-                || (selection_->presetGuid.isNull() && item->guid == ownerGuid_
+            if ((!selection_->presetGuid.isNull() && item->guid() == selection_->presetGuid)
+                || (selection_->presetGuid.isNull() && item->guid() == ownerGuid_
                     && field == QLatin1String("effects"))) cancelPendingEdits();
         });
     connect(&project, &ProjectManager::activePropertyEditsFinishing, this,
@@ -218,7 +218,7 @@ EffectEditorPanel::EffectEditorPanel(QWidget* parent, Presentation presentation)
     connect(&project, &ProjectManager::itemPropertyChanged, this,
             [this](ProjectItem* item, const QString& property, const QObject*) {
         if (item && (property == QLatin1String("fieldGroups")
-            || (item->guid == ownerGuid_ && property == QLatin1String("effects"))
+            || (item->guid() == ownerGuid_ && property == QLatin1String("effects"))
             || item->type == ProjectItem::Type::Effect))
             QMetaObject::invokeMethod(this, &EffectEditorPanel::refreshEffect, Qt::QueuedConnection);
     });
@@ -278,8 +278,8 @@ void EffectEditorPanel::refreshEffect()
     if (selection) {
         const auto* preset = rowGuid_.isNull() ? nullptr
             : ProjectManager::instance().findItemByGuid(selection->presetGuid);
-        title += QStringLiteral(" - %1/%2").arg(item->name,
-            preset ? preset->name : EffectChainSemantics::displayName(selection->definition.type));
+        title += QStringLiteral(" - %1/%2").arg(item->name(),
+            preset ? preset->name() : EffectChainSemantics::displayName(selection->definition.type));
     }
     setWindowTitle(title);
     if (detachButton_) detachButton_->setEnabled(static_cast<bool>(selection));
@@ -347,7 +347,7 @@ void EffectEditorPanel::previewParameter(size_t index, double value)
     if (selection_->grouped) {
         const auto& view = selection_->groupView;
         const auto prepared = prepareFieldGroupEdit(*manager.currentProject(), {
-            item->guid, FieldGroupId::Effect, fieldGroupEditScopes(selection_->editPlatform),
+            item->guid(), FieldGroupId::Effect, fieldGroupEditScopes(selection_->editPlatform),
             ReplaceFieldGroupEffects{std::move(group)}, view.expectedBefore});
         if (!prepared.ok()) return;
         groupPreviewActive_ = true;
@@ -380,7 +380,7 @@ void EffectEditorPanel::commitParameter(size_t index, double value)
     if (!current->presetGuid.isNull()) {
         const auto* preset = ProjectManager::instance().findItemByGuid(current->presetGuid);
         if (!preset) return;
-        args = {{QStringLiteral("authoring_handle"), static_cast<qint64>(preset->objectID)},
+        args = {{QStringLiteral("id"), preset->guid().toString(QUuid::WithoutBraces)},
                 {QStringLiteral("property"), VEffect::schema()[index].field},
                 {QStringLiteral("value"), value}};
     } else {
@@ -396,7 +396,7 @@ void EffectEditorPanel::commitParameter(size_t index, double value)
             args = current->groupView.actionArgs(current->editPlatform);
             args.insert(QStringLiteral("effects"), chain.toJson());
         } else {
-            args = {{QStringLiteral("authoring_handle"), static_cast<qint64>(boundItem()->objectID)},
+            args = {{QStringLiteral("id"), boundItem()->guid().toString(QUuid::WithoutBraces)},
                     {QStringLiteral("property"), QStringLiteral("effects")},
                     {QStringLiteral("value"), chain.toJson()}};
             if (current->editPlatform)

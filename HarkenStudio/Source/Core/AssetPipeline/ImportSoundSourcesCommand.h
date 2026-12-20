@@ -19,13 +19,13 @@ class ImportSoundSourcesCommand : public TransactionalUndoCommand
 {
 public:
     ImportSoundSourcesCommand(const QStringList& externalPaths,
-                              ProjectFileBinding* targetBinding,
+                              const ProjectFileBinding* targetBinding,
                               ProjectItem* targetSound,
                               QString language = {},
                               UndoCommand* parent = nullptr);
 
     static ImportSoundSourcesCommand* pushImport(const QStringList& externalPaths,
-                                                  ProjectFileBinding* targetBinding,
+                                                  const ProjectFileBinding* targetBinding,
                                                   ProjectItem* targetSound,
                                                   const QString& language = {},
                                                   const QUuid& targetEntry = {});
@@ -34,6 +34,7 @@ public:
     int successCount() const { return successCount_; }
     int failCount() const { return failCount_; }
     int duplicateCount() const { return duplicateCount_; }
+    UndoWriteSet writeSet() const override { return {{targetGuid_}}; }
 
 private:
     struct ImportedEntry {
@@ -50,8 +51,8 @@ private:
     void undoEntries();
 
     QStringList externalPaths_;
-    ProjectFileBinding* targetBinding_ = nullptr;
-    uint32_t targetObjectID_ = 0;
+    const ProjectFileBinding* targetBinding_ = nullptr;
+    QUuid targetGuid_;
     QString language_;
     QUuid targetEntry_;
     QList<std::shared_ptr<TransactionalUndoCommand>> fileChanges_;

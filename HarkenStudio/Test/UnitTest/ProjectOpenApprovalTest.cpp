@@ -268,7 +268,7 @@ TEST(StudioProjectOpen, SaveAsKeepsTheActiveProjectSessionAndFileObservationCons
     EXPECT_EQ(projects.currentProject(), project);
     EXPECT_EQ(project->projectPath, path);
     EXPECT_EQ(project->name, originalName);
-    EXPECT_EQ(projects.findItemByGuid(pending->guid), pending);
+    EXPECT_EQ(projects.findItemByGuid(pending->guid()), pending);
     EXPECT_FALSE(undo.isClean());
     EXPECT_EQ(undo.undoStack()->count(), undoCount);
     EXPECT_TRUE(projects.fileWatcher()->isWatching());
@@ -297,7 +297,7 @@ TEST(StudioProjectOpen, SaveAsKeepsTheActiveProjectSessionAndFileObservationCons
     EXPECT_EQ(projects.currentProject(), project);
     EXPECT_EQ(project->projectPath, destination);
     EXPECT_EQ(project->name, QStringLiteral("Copy"));
-    EXPECT_EQ(projects.findItemByGuid(pending->guid), pending);
+    EXPECT_EQ(projects.findItemByGuid(pending->guid()), pending);
     EXPECT_TRUE(undo.isClean());
     EXPECT_TRUE(originalInstance.expired());
     EXPECT_TRUE(QFileInfo::exists(destination));
@@ -307,7 +307,7 @@ TEST(StudioProjectOpen, SaveAsKeepsTheActiveProjectSessionAndFileObservationCons
     EXPECT_EQ(projects.fileWatcher()->sourceFiles(), QStringList{destinationSource});
     ASSERT_TRUE(projects.saveProject());
     EXPECT_EQ(projects.fileWatcher()->sourceFiles(), QStringList{destinationSource});
-    const auto pendingGuid = pending->guid;
+    const auto pendingGuid = pending->guid();
     ASSERT_TRUE(projects.closeProject());
     ASSERT_TRUE(projects.loadProject(destination));
     ASSERT_TRUE(harken::studio::TestSupport::spinUntil([&] {

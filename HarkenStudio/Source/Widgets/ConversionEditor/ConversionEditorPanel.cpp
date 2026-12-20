@@ -212,7 +212,7 @@ ConversionEditorPanel::ConversionEditorPanel(QWidget* parent) : QWidget(parent)
     connect(&projects, &ProjectManager::projectClosed, this, &ConversionEditorPanel::clearEditor);
     connect(&projects, &ProjectManager::itemPropertyChanged, this,
         [this](ProjectItem* item, const QString& property, const QObject*) {
-            if (item && item->guid == itemGuid_)
+            if (item && item->guid() == itemGuid_)
                 QMetaObject::invokeMethod(this, &ConversionEditorPanel::refreshPreset, Qt::QueuedConnection);
             if (property == QStringLiteral("fieldGroups") || property == QStringLiteral("sources")
                 || property == QStringLiteral("sourceName")
@@ -261,7 +261,7 @@ ProjectItem* ConversionEditorPanel::boundItem() const
 
 void ConversionEditorPanel::bindItem(ProjectItem* item)
 {
-    const auto guid = acceptsItem(item) ? item->guid : QUuid{};
+    const auto guid = acceptsItem(item) ? item->guid() : QUuid{};
     if (guid != itemGuid_) {
         cancelConversion();
         rulesTable_->clearSelection();
@@ -297,7 +297,7 @@ void ConversionEditorPanel::refreshPreset()
     const QScopedValueRollback refreshing(refreshing_, true);
     const auto* item = boundItem();
     const auto* project = ProjectManager::instance().currentProject();
-    setWindowTitle(item ? tr("Conversion Editor - %1").arg(item->name) : tr("Conversion Editor"));
+    setWindowTitle(item ? tr("Conversion Editor - %1").arg(item->name()) : tr("Conversion Editor"));
     displayed_ = item && project ? std::optional{item->comp<VConversion>()->config} : std::nullopt;
     refreshRules();
     sections_->setVisible(displayed_.has_value());
@@ -560,7 +560,7 @@ void ConversionEditorPanel::refreshResults()
         reference->setSelectorEnabled(false);
         reference->setClearSupport(false);
         if (const auto* sound = ProjectManager::instance().findItemByGuid(row.soundGuid))
-            reference->setCurrentObjectID(sound->objectID);
+            reference->setCurrentGuid(sound->guid());
         results_->setItemWidget(item, 0, reference);
         item->setToolTip(1, row.source.name + QLatin1Char('\n') + row.sourcePath);
     }

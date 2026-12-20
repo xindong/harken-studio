@@ -1,5 +1,6 @@
 #include "AICommandValidator.h"
 #include "../CommandArgumentValidator.h"
+#include "../CommandErrors.h"
 
 #include <QJsonArray>
 #include <QJsonValue>
@@ -84,42 +85,42 @@ std::optional<QJsonObject> AICommandValidator::normalizeAndValidate(
     const QJsonValue cmdValue = modelCommand.value(QStringLiteral("cmd"));
     if (!cmdValue.isString() || cmdValue.toString().isEmpty())
     {
-        setError(errorCode, errorMessage, QStringLiteral("INVALID_ARGUMENTS"), QStringLiteral("A non-empty cmd field is required."));
+        setError(errorCode, errorMessage, CommandError::kInvalidArguments, QStringLiteral("A non-empty cmd field is required."));
         return std::nullopt;
     }
     const auto it = catalog_.constFind(cmdValue.toString());
     if (it == catalog_.constEnd())
     {
-        setError(errorCode, errorMessage, QStringLiteral("INVALID_ARGUMENTS"), QStringLiteral("The requested command is not in the AI command catalog."));
+        setError(errorCode, errorMessage, CommandError::kInvalidArguments, QStringLiteral("The requested command is not in the AI command catalog."));
         return std::nullopt;
     }
     const AICommandSpec& spec = it.value();
     if (spec.availability != AICommandSpec::Availability::Enabled)
     {
-        setError(errorCode, errorMessage, QStringLiteral("AI_COMMAND_DISABLED"), QStringLiteral("The requested AI command is disabled."));
+        setError(errorCode, errorMessage, CommandError::kAiCommandDisabled, QStringLiteral("The requested AI command is disabled."));
         return std::nullopt;
     }
     if (containsCredentialKey(modelCommand))
     {
-        setError(errorCode, errorMessage, QStringLiteral("INVALID_ARGUMENTS"), QStringLiteral("Credential-shaped fields are not allowed in AI commands."));
+        setError(errorCode, errorMessage, CommandError::kInvalidArguments, QStringLiteral("Credential-shaped fields are not allowed in AI commands."));
         return std::nullopt;
     }
     if (spec.effect != AICommandSpec::Effect::Query && !allowsWrites(policy.permission))
     {
-        setError(errorCode, errorMessage, QStringLiteral("INVALID_ARGUMENTS"), QStringLiteral("The active permission profile does not allow writes."));
+        setError(errorCode, errorMessage, CommandError::kInvalidArguments, QStringLiteral("The active permission profile does not allow writes."));
         return std::nullopt;
     }
     static const QStringList canonicalKeys = {QStringLiteral("cmd"), QStringLiteral("args"), QStringLiteral("request_id")};
     if (modelCommand.size() != canonicalKeys.size() || modelCommand.contains(QStringLiteral("command")))
     {
-        setError(errorCode, errorMessage, QStringLiteral("INVALID_ARGUMENTS"), QStringLiteral("The command envelope must contain exactly cmd, args, and request_id."));
+        setError(errorCode, errorMessage, CommandError::kInvalidArguments, QStringLiteral("The command envelope must contain exactly cmd, args, and request_id."));
         return std::nullopt;
     }
     for (const auto& key : canonicalKeys)
     {
         if (!modelCommand.contains(key))
         {
-            setError(errorCode, errorMessage, QStringLiteral("INVALID_ARGUMENTS"), QStringLiteral("The command envelope is missing a required field."));
+            setError(errorCode, errorMessage, CommandError::kInvalidArguments, QStringLiteral("The command envelope is missing a required field."));
             return std::nullopt;
         }
     }
@@ -127,18 +128,18 @@ std::optional<QJsonObject> AICommandValidator::normalizeAndValidate(
     const QJsonValue requestIdValue = modelCommand.value(QStringLiteral("request_id"));
     if (!argsValue.isObject() || !requestIdValue.isString() || requestIdValue.toString().isEmpty())
     {
-        setError(errorCode, errorMessage, QStringLiteral("INVALID_ARGUMENTS"), QStringLiteral("args must be an object and request_id must be a non-empty string."));
+        setError(errorCode, errorMessage, CommandError::kInvalidArguments, QStringLiteral("args must be an object and request_id must be a non-empty string."));
         return std::nullopt;
     }
     QString schemaMessage;
     if (!validateArguments(argsValue.toObject(), spec.argumentSchema, &schemaMessage))
     {
-        setError(errorCode, errorMessage, QStringLiteral("INVALID_ARGUMENTS"), schemaMessage);
+        setError(errorCode, errorMessage, CommandError::kInvalidArguments, schemaMessage);
         return std::nullopt;
     }
     if (requiresConfirmation(policy.permission, spec.confirmation) && !policy.confirmationGranted)
     {
-        setError(errorCode, errorMessage, QStringLiteral("AI_CONFIRMATION_REQUIRED"), QStringLiteral("The requested command requires explicit confirmation."));
+        setError(errorCode, errorMessage, CommandError::kAiConfirmationRequired, QStringLiteral("The requested command requires explicit confirmation."));
         return std::nullopt;
     }
     return QJsonObject{{QStringLiteral("cmd"), spec.cmd}, {QStringLiteral("args"), argsValue.toObject()}, {QStringLiteral("request_id"), requestIdValue.toString()}};

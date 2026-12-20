@@ -3,6 +3,7 @@
 #include "Core/CommandArgumentValidator.h"
 #include "Core/ProjectManager.h"
 #include "harken_buildinfo.h"
+#include "../CommandErrors.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -133,11 +134,11 @@ QJsonObject readResponse(QLocalSocket& socket, QDeadlineTimer& deadline,
     while (!deadline.hasExpired() && !canceledNow(canceled)) {
         bytes.append(socket.readAll());
         if (bytes.size() > maxResponseBytes)
-            return failure(QStringLiteral("INVALID_RESPONSE"), QStringLiteral("Studio response exceeds the size limit."));
+            return failure(harken::studio::CommandError::kInvalidResponse, QStringLiteral("Studio response exceeds the size limit."));
         const auto newline = bytes.indexOf('\n');
         if (newline >= 0) {
             if (newline != bytes.size() - 1)
-                return failure(QStringLiteral("INVALID_RESPONSE"), QStringLiteral("Unexpected extra Studio response data."));
+                return failure(harken::studio::CommandError::kInvalidResponse, QStringLiteral("Unexpected extra Studio response data."));
             QJsonParseError error;
             const auto document = QJsonDocument::fromJson(bytes, &error);
             const auto response = document.object();
@@ -145,11 +146,11 @@ QJsonObject readResponse(QLocalSocket& socket, QDeadlineTimer& deadline,
                 || response.value(QStringLiteral("protocolVersion")).toInt() != protocolVersion
                 || (response.value(QStringLiteral("status")) != QStringLiteral("ok")
                     && response.value(QStringLiteral("status")) != QStringLiteral("error")))
-                return failure(QStringLiteral("INVALID_RESPONSE"), QStringLiteral("Studio returned an invalid command response."));
+                return failure(harken::studio::CommandError::kInvalidResponse, QStringLiteral("Studio returned an invalid command response."));
             return response;
         }
         if (socket.state() != QLocalSocket::ConnectedState)
-            return failure(QStringLiteral("INSTANCE_DISCONNECTED"), QStringLiteral("The Studio instance disconnected."));
+            return failure(harken::studio::CommandError::kInstanceDisconnected, QStringLiteral("The Studio instance disconnected."));
         socket.waitForReadyRead(waitInterval(deadline));
     }
     return canceledNow(canceled)
@@ -162,15 +163,15 @@ QJsonObject connectInstance(QLocalSocket& socket, const QString& id, QDeadlineTi
                            bool requireSameVersion = true)
 {
     if (!validId(id))
-        return failure(QStringLiteral("INVALID_ARGUMENTS"), QStringLiteral("Instance ID must be an ID returned by instances."));
+        return failure(harken::studio::CommandError::kInvalidArguments, QStringLiteral("Instance ID must be an ID returned by instances."));
     const auto entry = readRegistry(id);
     if (entry.isEmpty())
-        return failure(QStringLiteral("INSTANCE_NOT_FOUND"), QStringLiteral("Studio instance not found. Run HarkenStudioCLI instances."));
+        return failure(harken::studio::CommandError::kInstanceNotFound, QStringLiteral("Studio instance not found. Run HarkenStudioCLI instances."));
     if (requireSameVersion && entry.value(QStringLiteral("version")) != version())
-        return failure(QStringLiteral("VERSION_MISMATCH"), QStringLiteral("The Studio instance uses a different software version."));
+        return failure(harken::studio::CommandError::kVersionMismatch, QStringLiteral("The Studio instance uses a different software version."));
     const auto endpoint = entry.value(QStringLiteral("endpoint")).toString();
     if (endpoint.isEmpty())
-        return failure(QStringLiteral("INSTANCE_NOT_FOUND"), QStringLiteral("The Studio instance has no command endpoint."));
+        return failure(harken::studio::CommandError::kInstanceNotFound, QStringLiteral("The Studio instance has no command endpoint."));
     socket.setReadBufferSize(maxResponseBytes + 1);
     socket.connectToServer(endpoint);
     while (socket.state() == QLocalSocket::ConnectingState && !deadline.hasExpired() && !canceledNow(canceled))
@@ -180,15 +181,15 @@ QJsonObject connectInstance(QLocalSocket& socket, const QString& id, QDeadlineTi
             return failure(QStringLiteral("CANCELED"), QStringLiteral("Interrupted while connecting to Studio."));
         if (deadline.hasExpired())
             return failure(QStringLiteral("TIMEOUT"), QStringLiteral("Timed out connecting to Studio."));
-        return failure(QStringLiteral("INSTANCE_NOT_FOUND"), QStringLiteral("The Studio instance is no longer available: %1").arg(socket.errorString()));
+        return failure(harken::studio::CommandError::kInstanceNotFound, QStringLiteral("The Studio instance is no longer available: %1").arg(socket.errorString()));
     }
     const auto hello = readResponse(socket, deadline, canceled);
     if (!succeeded(hello)) return hello;
     const auto live = hello.value(QStringLiteral("result")).toObject().value(QStringLiteral("instance")).toObject();
     if (live.value(QStringLiteral("id")) != id)
-        return failure(QStringLiteral("INSTANCE_CHANGED"), QStringLiteral("The connected Studio instance does not match the selected instance."));
+        return failure(harken::studio::CommandError::kInstanceChanged, QStringLiteral("The connected Studio instance does not match the selected instance."));
     if (requireSameVersion && live.value(QStringLiteral("version")) != version())
-        return failure(QStringLiteral("VERSION_MISMATCH"), QStringLiteral("The connected Studio uses a different software version."));
+        return failure(harken::studio::CommandError::kVersionMismatch, QStringLiteral("The connected Studio uses a different software version."));
     *descriptor = live;
     return success();
 }
@@ -199,7 +200,7 @@ void sendResponse(QLocalSocket* socket, QJsonObject response)
     auto bytes = QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n';
     if (bytes.size() > maxResponseBytes) {
         const auto requestId = response.value(QStringLiteral("request_id"));
-        response = failure(QStringLiteral("RESPONSE_TOO_LARGE"), QStringLiteral("Command response exceeds the size limit. Narrow the query."));
+        response = failure(harken::studio::CommandError::kResponseTooLarge, QStringLiteral("Command response exceeds the size limit. Narrow the query."));
         response.insert(QStringLiteral("protocolVersion"), protocolVersion);
         if (!requestId.isUndefined()) response.insert(QStringLiteral("request_id"), requestId);
         bytes = QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n';
@@ -242,13 +243,13 @@ StudioInstanceServer::StudioInstanceServer(IPCServer* dispatcher, QObject* paren
             });
             connect(client, &QLocalSocket::readyRead, this, [this, client]() {
                 if (client->bytesAvailable() > maxRequestBytes) {
-                    sendResponse(client, failure(QStringLiteral("INVALID_ARGUMENTS"), QStringLiteral("Command request exceeds the size limit.")));
+                    sendResponse(client, failure(harken::studio::CommandError::kInvalidArguments, QStringLiteral("Command request exceeds the size limit.")));
                     client->disconnectFromServer();
                     return;
                 }
                 if (!client->canReadLine()) return;
                 if (client->property("dispatching").toBool()) {
-                    sendResponse(client, failure(QStringLiteral("REQUEST_IN_PROGRESS"), QStringLiteral("Wait for the current command response before sending another command.")));
+                    sendResponse(client, failure(harken::studio::CommandError::kRequestInProgress, QStringLiteral("Wait for the current command response before sending another command.")));
                     client->disconnectFromServer();
                     return;
                 }
@@ -272,12 +273,12 @@ StudioInstanceServer::StudioInstanceServer(IPCServer* dispatcher, QObject* paren
                 QJsonObject rejected;
                 if (parseError.error != QJsonParseError::NoError || !document.isObject()
                     || !validateCommandArguments(request, schema, &error))
-                    rejected = failure(QStringLiteral("INVALID_ARGUMENTS"), error.isEmpty()
+                    rejected = failure(harken::studio::CommandError::kInvalidArguments, error.isEmpty()
                         ? QStringLiteral("Expected a valid JSON command envelope.") : error);
                 else if (request.value(QStringLiteral("version")) != version())
-                    rejected = failure(QStringLiteral("VERSION_MISMATCH"), QStringLiteral("CLI and Studio software versions must match."));
+                    rejected = failure(harken::studio::CommandError::kVersionMismatch, QStringLiteral("CLI and Studio software versions must match."));
                 else if (request.value(QStringLiteral("instance")) != state_->id)
-                    rejected = failure(QStringLiteral("INSTANCE_CHANGED"), QStringLiteral("The request targets a different Studio instance."));
+                    rejected = failure(harken::studio::CommandError::kInstanceChanged, QStringLiteral("The request targets a different Studio instance."));
                 if (!rejected.isEmpty()) {
                     rejected.insert(QStringLiteral("request_id"), request.value(QStringLiteral("request_id")));
                     sendResponse(client, rejected);
@@ -296,7 +297,7 @@ StudioInstanceServer::StudioInstanceServer(IPCServer* dispatcher, QObject* paren
                     auto response = state_->dispatcher
                         ? state_->dispatcher->dispatchCommand(request.value(QStringLiteral("cmd")).toString(),
                             request.value(QStringLiteral("args")).toObject(), context)
-                        : failure(QStringLiteral("INSTANCE_CLOSING"), QStringLiteral("Studio is closing."));
+                        : failure(harken::studio::CommandError::kInstanceClosing, QStringLiteral("Studio is closing."));
                     if (!guardedClient) return;
                     response.insert(QStringLiteral("request_id"), context.requestId);
                     sendResponse(guardedClient, response);
@@ -546,10 +547,10 @@ QJsonObject StudioInstanceClient::execute(const QString& name, const QJsonObject
         request.insert(QStringLiteral("project_session_id"), expectedProjectSession);
     const auto bytes = QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n';
     if (bytes.size() > maxRequestBytes)
-        return failure(QStringLiteral("INVALID_ARGUMENTS"), QStringLiteral("Command request exceeds the size limit."));
+        return failure(harken::studio::CommandError::kInvalidArguments, QStringLiteral("Command request exceeds the size limit."));
     if (state_->socket.write(bytes) != bytes.size()) {
         state_->socket.abort();
-        return failure(QStringLiteral("INSTANCE_DISCONNECTED"), QStringLiteral("Cannot send the command to Studio."));
+        return failure(harken::studio::CommandError::kInstanceDisconnected, QStringLiteral("Cannot send the command to Studio."));
     }
     while (state_->socket.bytesToWrite() > 0 && !deadline.hasExpired() && !canceledNow(canceled)
         && state_->socket.state() == QLocalSocket::ConnectedState)
@@ -557,7 +558,7 @@ QJsonObject StudioInstanceClient::execute(const QString& name, const QJsonObject
     auto response = readResponse(state_->socket, deadline, canceled);
     if (response.value(QStringLiteral("request_id")) != requestId) {
         if (response.contains(QStringLiteral("request_id")) || succeeded(response))
-            response = failure(QStringLiteral("INVALID_RESPONSE"), QStringLiteral("Studio returned a response for a different request."));
+            response = failure(harken::studio::CommandError::kInvalidResponse, QStringLiteral("Studio returned a response for a different request."));
         state_->socket.abort();
         response.insert(QStringLiteral("suggestion"), QStringLiteral("The command may still complete in Studio. Check its state before retrying."));
     }
@@ -582,10 +583,10 @@ QJsonObject StudioInstanceClient::validate(const QString& name, const QJsonObjec
     if (!succeeded(response)) return response;
     const auto schema = response.value(QStringLiteral("result")).toObject().value(QStringLiteral("inputSchema")).toObject();
     if (schema.isEmpty())
-        return failure(QStringLiteral("COMMAND_CONTRACT_MISSING"), QStringLiteral("The Studio command has no argument contract."));
+        return failure(harken::studio::CommandError::kCommandContractMissing, QStringLiteral("The Studio command has no argument contract."));
     QString error;
     if (!harken::studio::validateCommandArguments(args, schema, &error)) {
-        auto invalid = failure(QStringLiteral("INVALID_ARGUMENTS"), error);
+        auto invalid = failure(harken::studio::CommandError::kInvalidArguments, error);
         invalid.insert(QStringLiteral("command"), name);
         return invalid;
     }

@@ -19,9 +19,9 @@ QString viaText(ResolutionSource source, const ProjectItem* item)
     case ResolutionSource::Self:
         return QStringLiteral("via self");
     case ResolutionSource::Placement:
-        return QStringLiteral("via placement %1").arg(item ? item->name : QString());
+        return QStringLiteral("via placement %1").arg(item ? item->name() : QString());
     case ResolutionSource::Organization:
-        return QStringLiteral("via organization %1").arg(item ? item->name : QString());
+        return QStringLiteral("via organization %1").arg(item ? item->name() : QString());
     case ResolutionSource::None:
         return {};
     }
@@ -45,14 +45,14 @@ public:
 private:
     bool seen(const ProjectItem* item) const
     {
-        return item->guid.isNull() ? pointerIds_.contains(item)
-                                   : guids_.contains(item->guid);
+        return item->guid().isNull() ? pointerIds_.contains(item)
+                                   : guids_.contains(item->guid());
     }
 
     void remember(const ProjectItem* item)
     {
-        if (item->guid.isNull()) pointerIds_.insert(item);
-        else guids_.insert(item->guid);
+        if (item->guid().isNull()) pointerIds_.insert(item);
+        else guids_.insert(item->guid());
     }
 
     QSet<QUuid> guids_;
@@ -82,11 +82,11 @@ PlacementMaterialization materializePlacement(
         return result;
     }
 
-    QUuid expectedTarget = subject->guid;
-    if (subject->type == ProjectItem::Type::Track && subject->parent
-        && subject->parent->type == ProjectItem::Type::Segment) {
-        result.items.push_back(subject->parent);
-        expectedTarget = subject->parent->guid;
+    QUuid expectedTarget = subject->guid();
+    if (subject->type == ProjectItem::Type::Track && subject->parent()
+        && subject->parent()->type == ProjectItem::Type::Segment) {
+        result.items.push_back(subject->parent());
+        expectedTarget = subject->parent()->guid();
     }
 
     const auto& occurrences = placement.occurrences();
@@ -141,9 +141,9 @@ PlacementMaterialization materializePlacement(
         }
 
         result.items.push_back(track);
-        const ProjectItem* segment = track->parent
-            && track->parent->type == ProjectItem::Type::Segment
-            ? track->parent : nullptr;
+        const ProjectItem* segment = track->parent()
+            && track->parent()->type == ProjectItem::Type::Segment
+            ? track->parent() : nullptr;
         if (segment) result.items.push_back(segment);
 
         if (index + 1 < occurrences.size()) {
@@ -153,7 +153,7 @@ PlacementMaterialization materializePlacement(
                 result.items.clear();
                 return result;
             }
-            expectedTarget = segment->guid;
+            expectedTarget = segment->guid();
         }
     }
     return result;
@@ -179,8 +179,8 @@ ResolutionScope makeScope(const ProjectItem* item,
     }
 
     QSet<const ProjectItem*> ancestors;
-    for (const ProjectItem* current = item ? item->parent : nullptr;
-         current; current = current->parent) {
+    for (const ProjectItem* current = item ? item->parent() : nullptr;
+         current; current = current->parent()) {
         if (ancestors.contains(current)) break;
         ancestors.insert(current);
         if (ItemTypeCatalog::hasMixingCapability(current->type))
@@ -215,7 +215,7 @@ const EffectiveDefinitionFieldGroups* effectiveDefinition(
         result.error = snapshot.diagnostics.front().message;
         return nullptr;
     }
-    const auto guid = toFieldGroupGuid(scope.subject->guid);
+    const auto guid = toFieldGroupGuid(scope.subject->guid());
     const auto object = snapshot.objects.find(guid);
     const auto definition = snapshot.definitions.find(guid);
     if (object == snapshot.objects.end() || object->second != scope.subject
@@ -308,7 +308,7 @@ SlotResolution resolveOutputBusSlot(const ResolutionScope& scope)
     }
     return resolveSlot(scope, [](const ProjectItem& candidate) {
         const auto* mix = candidate.comp<VMixNode>();
-        return mix && mix->outputBusId != 0;
+        return mix && !mix->outputBusGuid.isNull();
     });
 }
 
@@ -317,13 +317,13 @@ const ProjectItem* resolveOutputBusSlotOwner(const ResolutionScope& scope)
     return resolveOutputBusSlot(scope).owner;
 }
 
-uint32_t resolveEffectiveOutputBusId(const ResolutionScope& scope)
+QUuid resolveEffectiveOutputBusGuid(const ResolutionScope& scope)
 {
     const auto resolved = resolveOutputBusSlot(scope);
-    if (!resolved.valid) return 0;
-    if (resolved.target) return resolved.target->objectID;
+    if (!resolved.valid) return {};
+    if (resolved.target) return resolved.target->guid();
     const ProjectItem* owner = resolved.owner;
-    return owner ? owner->comp<VMixNode>()->outputBusId : kMasterBusID;
+    return owner ? owner->comp<VMixNode>()->outputBusGuid : QUuid();
 }
 
 AttenuationSlot resolveEffectiveAttenuation(const ResolutionScope& scope)
@@ -379,11 +379,11 @@ SendSlot resolveEffectiveSends(const ResolutionScope& scope)
         applySource(scope, effective->sendSource, result);
         for (const auto& row : effective->send.sends) {
             const auto* target = scope.effectiveGroups->objects.at(row.targetBusID);
-            result.sends.push_back({target->objectID, VMixNode::dbToLinear(row.sendLevel), SendType::Send, false});
+            result.sends.push_back({target->guid(), VMixNode::dbToLinear(row.sendLevel), SendType::Send, false});
         }
         for (const auto& row : effective->sidechain.sidechains) {
             const auto* target = scope.effectiveGroups->objects.at(row.targetBusID);
-            result.sends.push_back({target->objectID, VMixNode::dbToLinear(row.sendLevel),
+            result.sends.push_back({target->guid(), VMixNode::dbToLinear(row.sendLevel),
                                     SendType::Sidechain, row.duckTarget});
         }
     } else if (const auto* mix = scope.subject ? scope.subject->comp<VMixNode>() : nullptr) {

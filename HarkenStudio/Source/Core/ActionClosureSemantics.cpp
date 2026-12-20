@@ -9,6 +9,7 @@
 #include "Components/VSpatial.h"
 #include "Components/VTrack.h"
 #include "ItemTypeCatalog.h"
+#include "ObjectRegistry.h"
 #include "PlaybackReferenceValidation.h"
 #include "ReferenceSlotResolution.h"
 
@@ -42,53 +43,6 @@ bool isContentType(ProjectItem::Type type)
         || type == ProjectItem::Type::Segment;
 }
 
-struct Index
-{
-    std::map<harken::studio::types::ObjectId, const ProjectItem*> stable;
-    std::map<uint32_t, const ProjectItem*> object;
-    std::map<QUuid, const ProjectItem*> guid;
-    std::set<uint32_t> duplicateObjectIds;
-    std::set<QUuid> duplicateGuids;
-    std::vector<ActionClosureDiagnostic> diagnostics;
-};
-
-void indexItem(const ProjectItem* item, Index& index, std::set<const ProjectItem*>& seen)
-{
-    if (!item || !seen.insert(item).second)
-        return;
-    if (harken::studio::types::IsNull(item->runtimeId())) {
-        index.diagnostics.push_back({
-            ActionClosureDiagnosticCode::MissingStableIdentity,
-            QStringLiteral("%1 '%2' has no runtimeStableId")
-                .arg(itemTypeName(item->type), item->name),
-            {}, -1, {}, QStringLiteral("runtimeStableId"), {}});
-    } else if (!index.stable.emplace(item->runtimeId(), item).second) {
-        index.diagnostics.push_back({
-            ActionClosureDiagnosticCode::DuplicateStableIdentity,
-            QStringLiteral("Duplicate runtimeStableId %1").arg(objectIdString(item->runtimeId())),
-            {}, -1, item->runtimeId(), QStringLiteral("runtimeStableId"), {}});
-    }
-    if (item->objectID != 0
-        && !index.object.emplace(item->objectID, item).second)
-        index.duplicateObjectIds.insert(item->objectID);
-    if (!item->guid.isNull()
-        && !index.guid.emplace(item->guid, item).second)
-        index.duplicateGuids.insert(item->guid);
-    for (const auto& child : item->children)
-        indexItem(child.get(), index, seen);
-}
-
-Index buildIndex(const ProjectData& project)
-{
-    Index index;
-    std::set<const ProjectItem*> seen;
-    indexItem(project.root.get(), index, seen);
-    for (const ProjectFileBinding* binding : project.allFileBindings())
-        if (binding)
-            indexItem(binding->rootItem.get(), index, seen);
-    return index;
-}
-
 struct Builder
 {
     const ProjectData& project;
@@ -96,8 +50,6 @@ struct Builder
     RuntimeCapabilityContext capabilityContext;
     bool contentReferencesOnly;
     bool playbackReferencesOnly = false;
-    std::shared_ptr<const Index> indexOwner;
-    const Index& index;
     std::shared_ptr<const FieldGroupEffectiveSnapshot> effectiveGroups;
     std::shared_ptr<const EditorUtils::ActionTargetLookup> targetLookupOwner;
     const EditorUtils::ActionTargetLookup& targetLookup;
@@ -112,19 +64,15 @@ struct Builder
 
     Builder(const ProjectData& projectValue, BuildVariant variantValue,
             RuntimeCapabilityContext context, bool contentReferencesOnlyValue = false,
-            std::shared_ptr<const Index> sharedIndex = {},
             std::shared_ptr<const EditorUtils::ActionTargetLookup> sharedLookup = {})
         : project(projectValue), variant(std::move(variantValue)),
           capabilityContext(std::move(context)),
           contentReferencesOnly(contentReferencesOnlyValue),
-          indexOwner(sharedIndex ? std::move(sharedIndex) : std::make_shared<Index>(buildIndex(projectValue))),
-          index(*indexOwner),
           targetLookupOwner(sharedLookup ? std::move(sharedLookup)
               : std::make_shared<EditorUtils::ActionTargetLookup>(EditorUtils::makeProjectTargetLookup(projectValue))),
           targetLookup(*targetLookupOwner)
     {
         plan.variant = variant;
-        plan.diagnostics = index.diagnostics;
         if (contentReferencesOnly)
             return;
         FieldGroupScope scope;
@@ -144,10 +92,11 @@ struct Builder
             : std::make_shared<FieldGroupEffectiveSnapshot>(
                 buildFieldGroupEffectiveSnapshot(project, scope));
         capabilityContext.fieldGroups = effectiveGroups.get();
+        const auto& registry = project.registry();
         for (const auto& error : effectiveGroups->diagnostics) {
-            const auto object = index.guid.find(error.itemGuid);
+            const ProjectItem* object = registry.item(error.itemGuid);
             diagnostic(ActionClosureDiagnosticCode::SchemaMismatch, error.message,
-                       {}, -1, object == index.guid.end() ? harken::studio::types::ObjectId{} : object->second->runtimeId(),
+                       {}, -1, object ? object->runtimeId() : harken::studio::types::ObjectId{},
                        error.field, {});
         }
     }
@@ -176,10 +125,9 @@ struct Builder
         if (!capabilityKeys.emplace(feature, objectId, field).second)
             return;
         QString reason;
-        const auto object = index.stable.find(objectId);
-        if (object != index.stable.end()) {
+        if (const ProjectItem* object = project.registry().item(authoringUuid(objectId))) {
             const auto assessment = RuntimeCapabilityMatrix::evaluateForContext(
-                *object->second, project, RuntimeCapabilityOperation::PackBuild, feature, variant,
+                *object, project, RuntimeCapabilityOperation::PackBuild, feature, variant,
                 capabilityContext);
             state = assessment.state;
             reason = assessment.diagnostic;
@@ -199,50 +147,38 @@ struct Builder
     ActionClosureMember member(const ProjectItem& item,
                                const std::vector<harken::studio::types::ObjectId>& path) const
     {
-        return {item.runtimeId(), item.objectID, item.guid, item.type,
-                item.name, path};
+        return {item.runtimeId(), item.guid(), item.type,
+                item.name(), path};
     }
 
-    const ProjectItem* byObject(uint32_t objectId, harken::studio::types::ObjectId actionId,
-                                int stepIndex, const QString& field,
-                                const std::vector<harken::studio::types::ObjectId>& path)
+    const ProjectItem* byActionGuid(const QUuid& guid, harken::studio::types::ObjectId actionId,
+                                    int stepIndex, const QString& field,
+                                    const std::vector<harken::studio::types::ObjectId>& path)
     {
-        if (objectId != 0 && index.duplicateObjectIds.contains(objectId)) {
-            diagnostic(ActionClosureDiagnosticCode::SchemaMismatch,
-                       QStringLiteral("Object reference %1 is ambiguous").arg(objectId),
-                       actionId, stepIndex, {}, field, path);
-            return nullptr;
-        }
-        const auto it = index.object.find(objectId);
-        if (objectId == 0 || it == index.object.end()) {
+        const ProjectItem* item = project.registry().item(guid);
+        if (!item) {
             diagnostic(ActionClosureDiagnosticCode::DanglingReference,
-                       QStringLiteral("Reference %1 does not resolve").arg(objectId),
+                       QStringLiteral("Reference '%1' does not resolve")
+                           .arg(guid.toString(QUuid::WithoutBraces)),
                        actionId, stepIndex, {}, field, path);
             return nullptr;
         }
-        return it->second;
+        return item;
     }
 
     const ProjectItem* byGuid(const QUuid& guid, harken::studio::types::ObjectId ownerId,
                               const QString& field,
                               const std::vector<harken::studio::types::ObjectId>& path)
     {
-        if (!guid.isNull() && index.duplicateGuids.contains(guid)) {
-            diagnostic(ActionClosureDiagnosticCode::SchemaMismatch,
-                       QStringLiteral("GUID reference '%1' is ambiguous")
-                           .arg(guid.toString(QUuid::WithoutBraces)),
-                       plan.rootActionStableId, -1, ownerId, field, path);
-            return nullptr;
-        }
-        const auto it = index.guid.find(guid);
-        if (guid.isNull() || it == index.guid.end()) {
+        const ProjectItem* item = project.registry().item(guid);
+        if (!item) {
             diagnostic(ActionClosureDiagnosticCode::DanglingReference,
                        QStringLiteral("GUID reference '%1' does not resolve")
                            .arg(guid.toString(QUuid::WithoutBraces)),
                        plan.rootActionStableId, -1, ownerId, field, path);
             return nullptr;
         }
-        return it->second;
+        return item;
     }
 
     void addDependencies(const ProjectItem& item, const std::vector<harken::studio::types::ObjectId>& path)
@@ -261,8 +197,8 @@ struct Builder
                   ActionClosureEdgeReason::EffectiveAttenuation,
                   QStringLiteral("attenuation"), path);
         for (const auto& send : ReferenceSlotResolution::resolveEffectiveSends(scope).sends) {
-            const auto* target = byObject(send.targetBusID, plan.rootActionStableId, -1,
-                                          QStringLiteral("sends.targetBusID"), path);
+            const auto* target = byGuid(send.targetBusGuid, plan.rootActionStableId,
+                                        QStringLiteral("sends.targetBusID"), path);
             if (target)
                 edge(item.runtimeId(), target->runtimeId(),
                      ActionClosureEdgeReason::EffectiveSend,
@@ -288,7 +224,7 @@ struct Builder
             }
         }
         if (const auto* mix = item.comp<VMixNode>()) {
-            const auto definition = effectiveGroups->definitions.find(toFieldGroupGuid(item.guid));
+            const auto definition = effectiveGroups->definitions.find(toFieldGroupGuid(item.guid()));
             const auto platform = effectiveGroups->scope
                 ? PlatformScope{fromFieldGroupGuid(*effectiveGroups->scope)} : PlatformScope{};
             const auto& effects = definition == effectiveGroups->definitions.end()
@@ -459,7 +395,7 @@ struct Builder
     {
         if (!isContentType(item.type)) {
             diagnostic(ActionClosureDiagnosticCode::InvalidReferenceType,
-                       QStringLiteral("%1 is not a content object").arg(item.name),
+                       QStringLiteral("%1 is not a content object").arg(item.name()),
                        plan.rootActionStableId, -1, item.runtimeId(),
                        QStringLiteral("content"), path);
             return;
@@ -481,7 +417,7 @@ struct Builder
             visitTrack(item, path, control);
             break;
         case ProjectItem::Type::Segment:
-            for (const auto& child : item.children) {
+            for (const auto& child : item.children()) {
                 if (!child || child->type != ProjectItem::Type::Track)
                     continue;
                 std::vector<harken::studio::types::ObjectId> childPath = path;
@@ -503,7 +439,7 @@ struct Builder
             return;
         if (actionActive.count(action.runtimeId())) {
             diagnostic(ActionClosureDiagnosticCode::PostActionCycle,
-                       QStringLiteral("PostAction cycle reaches '%1'").arg(action.name),
+                       QStringLiteral("PostAction cycle reaches '%1'").arg(action.name()),
                        action.runtimeId(), -1, action.runtimeId(),
                        QStringLiteral("steps"), path);
             return;
@@ -529,15 +465,13 @@ struct Builder
                                     || step.type == VActionStep::Type::Stop
                                     || step.type == VActionStep::Type::PostAction)
                 && step.quantize.timing != QuantizeTiming::Immediate;
-            if (quantized && (step.quantize.referenceObjectID != 0
-                              || !step.quantize.referenceName.isEmpty())) {
-                const QString field = QStringLiteral("steps[%1].quantize.referenceObjectID").arg(i);
+            if (quantized && !step.quantize.referenceGuid.isNull()) {
+                const QString field = QStringLiteral("steps[%1].quantize.referenceGuid").arg(i);
                 const auto resolved = EditorUtils::resolveActionStepTarget(
-                    VActionStep::Type::Play, step.quantize.referenceObjectID,
-                    step.quantize.referenceName, targetLookup);
-                const ProjectItem* reference = byObject(
+                    VActionStep::Type::Play, step.quantize.referenceGuid, targetLookup);
+                const ProjectItem* reference = byActionGuid(
                     resolved.state == EditorUtils::ActionTargetState::Resolved
-                        ? resolved.objectID : step.quantize.referenceObjectID,
+                        ? resolved.guid : step.quantize.referenceGuid,
                     action.runtimeId(), static_cast<int>(i), field, path);
                 if (reference) {
                     std::vector<harken::studio::types::ObjectId> referencePath = path;
@@ -570,12 +504,12 @@ struct Builder
                 continue;
             }
             const auto resolution = EditorUtils::resolveActionStepTarget(
-                step.type, step.targetObjectID, step.targetName, targetLookup);
-            const uint32_t targetObjectId = resolution.state == EditorUtils::ActionTargetState::Resolved
-                ? resolution.objectID : step.targetObjectID;
-            const ProjectItem* target = byObject(targetObjectId, action.runtimeId(),
-                                                 static_cast<int>(i),
-                                                 QStringLiteral("steps.targetObjectID"), path);
+                step.type, step.targetGuid, targetLookup);
+            const QUuid targetGuid = resolution.state == EditorUtils::ActionTargetState::Resolved
+                ? resolution.guid : step.targetGuid;
+            const ProjectItem* target = byActionGuid(targetGuid, action.runtimeId(),
+                                                     static_cast<int>(i),
+                                                     QStringLiteral("steps.targetGuid"), path);
             if (!target)
                 continue;
             std::vector<harken::studio::types::ObjectId> targetPath = path;
@@ -607,7 +541,7 @@ struct Builder
                      QStringLiteral("steps[%1]").arg(i), targetPath);
                 if (actionActive.count(target->runtimeId())) {
                     diagnostic(ActionClosureDiagnosticCode::PostActionCycle,
-                               QStringLiteral("PostAction cycle reaches '%1'").arg(target->name),
+                               QStringLiteral("PostAction cycle reaches '%1'").arg(target->name()),
                                action.runtimeId(), static_cast<int>(i),
                                target->runtimeId(), QStringLiteral("steps"), targetPath);
                     continue;
@@ -642,10 +576,10 @@ struct Builder
                 return finish();
             }
         }
-        const auto it = index.stable.find(actionStableId);
-        if (harken::studio::types::IsNull(actionStableId) || it == index.stable.end()
-            || !it->second || (it->second->type != ProjectItem::Type::Action
-                && !(allowContentRoot && isContentType(it->second->type)))) {
+        const ProjectItem* rootItem = harken::studio::types::IsNull(actionStableId)
+            ? nullptr : project.registry().item(authoringUuid(actionStableId));
+        if (!rootItem || (rootItem->type != ProjectItem::Type::Action
+                && !(allowContentRoot && isContentType(rootItem->type)))) {
             diagnostic(ActionClosureDiagnosticCode::MissingRootAction,
                        QStringLiteral("Action stable identity %1 does not resolve")
                            .arg(objectIdString(actionStableId)),
@@ -653,10 +587,10 @@ struct Builder
                        QStringLiteral("rootActionStableId"), {});
             return finish();
         }
-        if (it->second->type == ProjectItem::Type::Action)
-            visitAction(*it->second, {});
+        if (rootItem->type == ProjectItem::Type::Action)
+            visitAction(*rootItem, {});
         else
-            visitContent(*it->second, {});
+            visitContent(*rootItem, {});
         return finish();
     }
 
@@ -696,11 +630,10 @@ struct Builder
 struct ActionClosureBuildContext::Impl
 {
     const ProjectData& project;
-    std::shared_ptr<const Index> index;
     std::shared_ptr<const EditorUtils::ActionTargetLookup> targetLookup;
 
     explicit Impl(const ProjectData& value)
-        : project(value), index(std::make_shared<Index>(buildIndex(value))),
+        : project(value),
           targetLookup(std::make_shared<EditorUtils::ActionTargetLookup>(EditorUtils::makeProjectTargetLookup(value)))
     {
     }
@@ -717,19 +650,18 @@ ActionClosurePlan ActionClosureBuildContext::build(harken::studio::types::Object
     const BuildVariant& variant, const RuntimeCapabilityContext& context) const
 {
     return Builder(impl_->project, variant, context, false,
-        impl_->index, impl_->targetLookup).build(actionStableId);
+        impl_->targetLookup).build(actionStableId);
 }
 
 ActionClosurePlan ActionClosureBuildContext::contentReferences(harken::studio::types::ObjectId actionStableId) const
 {
     return Builder(impl_->project, {}, {}, true,
-        impl_->index, impl_->targetLookup).build(actionStableId);
+        impl_->targetLookup).build(actionStableId);
 }
 
-const ProjectItem* ActionClosureBuildContext::findObject(uint32_t objectId) const
+const ProjectItem* ActionClosureBuildContext::findObject(const QUuid& guid) const
 {
-    const auto found = impl_->index->object.find(objectId);
-    return found == impl_->index->object.end() ? nullptr : found->second;
+    return !guid.isNull() ? impl_->project.registry().item(guid) : nullptr;
 }
 
 const EditorUtils::ActionTargetLookup& ActionClosureBuildContext::targetLookup() const
@@ -739,49 +671,47 @@ const EditorUtils::ActionTargetLookup& ActionClosureBuildContext::targetLookup()
 
 QJsonObject ActionClosureMember::toJson() const
 {
-    return {{QStringLiteral("stableId"), objectIdString(stableId)},
-            {QStringLiteral("objectId"), static_cast<qint64>(objectId)},
-            {QStringLiteral("guid"), guid.toString(QUuid::WithoutBraces)},
+    return {{QStringLiteral("id"), guid.toString(QUuid::WithoutBraces).toLower()},
             {QStringLiteral("type"), itemTypeName(type)},
             {QStringLiteral("name"), name},
-            {QStringLiteral("referencePath"), pathJson(referencePath)}};
+            {QStringLiteral("reference_path"), pathJson(referencePath)}};
 }
 
 QJsonObject ActionClosureMedia::toJson() const
 {
-    return {{QStringLiteral("soundStableId"), objectIdString(soundStableId)},
-            {QStringLiteral("sourceEntryId"), sourceEntryId.toString(QUuid::WithoutBraces)},
-            {QStringLiteral("authoringSourceId"), static_cast<qint64>(authoringSourceId)},
+    return {{QStringLiteral("sound_id"), objectIdString(soundStableId)},
+            {QStringLiteral("source_entry_id"), sourceEntryId.toString(QUuid::WithoutBraces)},
+            {QStringLiteral("source_id"), static_cast<qint64>(authoringSourceId)},
             {QStringLiteral("platform_id"), platform},
             {QStringLiteral("language"), language},
-            {QStringLiteral("artifactId"), artifactId}};
+            {QStringLiteral("artifact_id"), artifactId}};
 }
 
 QJsonObject ActionClosureEdge::toJson() const
 {
-    return {{QStringLiteral("fromStableId"), objectIdString(fromStableId)},
-            {QStringLiteral("toStableId"), objectIdString(toStableId)},
+    return {{QStringLiteral("from_id"), objectIdString(fromStableId)},
+            {QStringLiteral("to_id"), objectIdString(toStableId)},
             {QStringLiteral("reason"), ActionClosureSemantics::edgeReasonName(reason)},
             {QStringLiteral("field"), field},
-            {QStringLiteral("referencePath"), pathJson(referencePath)}};
+            {QStringLiteral("reference_path"), pathJson(referencePath)}};
 }
 
 QJsonObject ActionClosureDiagnostic::toJson() const
 {
     return {{QStringLiteral("code"), ActionClosureSemantics::diagnosticCodeName(code)},
             {QStringLiteral("message"), message},
-            {QStringLiteral("actionStableId"), objectIdString(actionStableId)},
-            {QStringLiteral("stepIndex"), stepIndex},
-            {QStringLiteral("objectStableId"), objectIdString(objectStableId)},
+            {QStringLiteral("action_id"), objectIdString(actionStableId)},
+            {QStringLiteral("step_index"), stepIndex},
+            {QStringLiteral("target_id"), objectIdString(objectStableId)},
             {QStringLiteral("field"), field},
-            {QStringLiteral("referencePath"), pathJson(referencePath)}};
+            {QStringLiteral("reference_path"), pathJson(referencePath)}};
 }
 
 QJsonObject ActionClosureCapabilityRequirement::toJson() const
 {
     return {{QStringLiteral("feature"), RuntimeCapabilityMatrix::featureName(feature)},
             {QStringLiteral("state"), RuntimeCapabilityMatrix::stateName(state)},
-            {QStringLiteral("objectStableId"), objectIdString(objectStableId)},
+            {QStringLiteral("target_id"), objectIdString(objectStableId)},
             {QStringLiteral("field"), field}};
 }
 
@@ -796,14 +726,13 @@ bool ActionClosurePlan::ready() const
 
 QJsonObject ActionClosurePlan::toJson(const ProjectData& project) const
 {
-    const auto index = buildIndex(project);
-    const auto members = [&index](const std::vector<ActionClosureMember>& source) {
+    const auto& registry = project.registry();
+    const auto members = [&registry](const std::vector<ActionClosureMember>& source) {
         QJsonArray result;
         for (const auto& member : source) {
             auto value = member.toJson();
-            const auto found = index.guid.find(member.guid);
-            if (found != index.guid.end())
-                value.insert(QStringLiteral("objectPath"), found->second->objectPath());
+            if (registry.item(member.guid))
+                value.insert(QStringLiteral("path"), registry.path(member.guid));
             result.append(value);
         }
         return result;
@@ -817,12 +746,12 @@ QJsonObject ActionClosurePlan::toJson(const ProjectData& project) const
     return {{QStringLiteral("variant"), QJsonObject{
                 {QStringLiteral("platform_id"), variant.platform},
                 {QStringLiteral("language"), variant.language}}},
-            {QStringLiteral("rootActionStableId"), objectIdString(rootActionStableId)},
+            {QStringLiteral("action_id"), objectIdString(rootActionStableId)},
             {QStringLiteral("actions"), members(actions)},
             {QStringLiteral("objects"), members(objects)},
             {QStringLiteral("media"), values(media)},
-            {QStringLiteral("controlObjects"), members(controlObjects)},
-            {QStringLiteral("controlMedia"), values(controlMedia)},
+            {QStringLiteral("control_objects"), members(controlObjects)},
+            {QStringLiteral("control_media"), values(controlMedia)},
             {QStringLiteral("edges"), values(edges)},
             {QStringLiteral("diagnostics"), values(diagnostics)},
             {QStringLiteral("capabilities"), values(capabilities)},

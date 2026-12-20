@@ -128,14 +128,14 @@ inline void writeSendRoute(QJsonObject& row, SendType type, bool duckTarget)
 
 struct Send
 {
-    uint32_t targetBusID = 0;
+    QUuid targetBusGuid;
     float sendLevel = 0.0f;
     SendType type = SendType::Send;
     bool duckTarget = false;
 
     QJsonObject toJson() const {
         QJsonObject obj;
-        obj["targetBusID"] = static_cast<qint64>(targetBusID);
+        obj["targetBusID"] = targetBusGuid.toString(QUuid::WithoutBraces);
         obj["sendLevel"] = sendLevel;
         writeSendRoute(obj, type, duckTarget);
         return obj;
@@ -143,7 +143,7 @@ struct Send
 
     static std::optional<Send> fromJson(const QJsonObject& obj) {
         Send send;
-        send.targetBusID = static_cast<uint32_t>(obj["targetBusID"].toInteger());
+        send.targetBusGuid = QUuid::fromString(obj["targetBusID"].toString());
         send.sendLevel = static_cast<float>(obj["sendLevel"].toDouble());
         if (!readSendRoute(obj, send.type, send.duckTarget))
             return std::nullopt;
@@ -162,7 +162,7 @@ struct BusRouteCells
 struct BusRoute
 {
     QUuid id;
-    uint32_t targetBusID = 0;
+    QUuid targetBusGuid;
     float sendLevelDb = 0.0f;
     bool duckTarget = false;
     std::map<QUuid, BusRouteCells> platforms;
@@ -184,7 +184,7 @@ struct BusRoute
     QJsonObject toJson(bool sidechain) const
     {
         QJsonObject row{{QStringLiteral("id"), id.toString(QUuid::WithoutBraces)},
-                        {QStringLiteral("targetBusID"), static_cast<qint64>(targetBusID)},
+                        {QStringLiteral("targetBusID"), targetBusGuid.toString(QUuid::WithoutBraces)},
                         {QStringLiteral("sendLevel"), sendLevelDb}};
         if (sidechain) row[QStringLiteral("duckTarget")] = duckTarget;
         if (platforms.empty()) return row;
@@ -201,11 +201,11 @@ struct BusRoute
 
     static std::optional<BusRoute> fromJson(const QJsonObject& row, bool sidechain)
     {
-        const auto readTarget = [](const QJsonValue& value) -> std::optional<uint32_t> {
-            const double number = value.toDouble(-1.0);
-            if (!value.isDouble() || !std::isfinite(number) || std::trunc(number) != number || number <= 0.0
-                || number > static_cast<double>(std::numeric_limits<uint32_t>::max())) return std::nullopt;
-            return static_cast<uint32_t>(number);
+        const auto readTarget = [](const QJsonValue& value) -> std::optional<QUuid> {
+            if (!value.isString()) return std::nullopt;
+            const QUuid guid = QUuid::fromString(value.toString());
+            if (guid.isNull()) return std::nullopt;
+            return guid;
         };
         const auto readLevel = [](const QJsonValue& value) -> std::optional<float> {
             if (!value.isDouble() || !std::isfinite(value.toDouble())
@@ -222,7 +222,7 @@ struct BusRoute
         const auto level = readLevel(row.value(QStringLiteral("sendLevel")));
         const auto duck = row.value(QStringLiteral("duckTarget"));
         if (route.id.isNull() || !target || !level || (!duck.isUndefined() && !duck.isBool())) return std::nullopt;
-        route.targetBusID = *target;
+        route.targetBusGuid = *target;
         route.sendLevelDb = *level;
         route.duckTarget = duck.toBool();
         const auto platforms = row.value(QStringLiteral("platforms"));
@@ -259,38 +259,41 @@ struct DeletedSubtreeRefLog {
     };
     std::vector<FieldGroupRef> fieldGroups;
     struct ClipRef {
-        uint32_t ownerObjectID = 0;
+        QUuid ownerGuid;
         int originalIndex = -1;
         Clip clip;
     };
     struct ActionTargetRef {
-        uint32_t ownerObjectID = 0;
+        QUuid ownerGuid;
         size_t stepIndex = 0;
-        uint32_t targetObjectID = 0;
-        QString targetName;
+        QUuid targetGuid;
     };
-    struct FolderComponentRef {
-        uint32_t ownerObjectID = 0;
-        QJsonObject before;
-        QJsonObject after;
+    struct EffectRef {
+        QUuid ownerGuid;
+        EffectChainLedger effectsBefore;
+        std::map<ProjectPlatformId, EffectChainLedger> platformsBefore;
+    };
+    struct BindingRef {
+        QUuid ownerGuid;
+        QJsonArray bindingsBefore;
     };
     struct SendRef {
-        uint32_t ownerObjectID = 0;
+        QUuid ownerGuid;
         std::vector<BusRoute> sendsBefore;
         std::vector<BusRoute> sidechainsBefore;
         std::vector<BusRoute> sendsAfter;
         std::vector<BusRoute> sidechainsAfter;
     };
     struct OutputBusRef {
-        uint32_t itemObjectID = 0;
-        uint32_t oldBusID = 0;
+        QUuid itemGuid;
+        QUuid oldBusGuid;
     };
     struct SelectionRef {
-        uint32_t ownerObjectID = 0;
+        QUuid ownerGuid;
         SelectionData selections;
     };
     struct TransitionRef {
-        uint32_t ownerObjectID = 0;
+        QUuid ownerGuid;
         TransitionTableDef table;
     };
     std::vector<SendRef>    sends;
@@ -298,7 +301,8 @@ struct DeletedSubtreeRefLog {
     std::vector<ClipRef> clips;
     std::vector<ActionTargetRef> actionTargetRefs;
     std::vector<ActionTargetRef> actionTimingRefs;
-    std::vector<FolderComponentRef> folderComponentRefs;
+    std::vector<EffectRef> effects;
+    std::vector<BindingRef> bindings;
     QJsonObject folderProjectReferencesBefore;
     QJsonObject folderProjectReferencesAfter;
     std::vector<SelectionRef> selections;
@@ -307,7 +311,8 @@ struct DeletedSubtreeRefLog {
     bool empty() const
     {
         return fieldGroups.empty() && sends.empty() && outputBusRefs.empty()
-            && actionTargetRefs.empty() && actionTimingRefs.empty() && folderComponentRefs.empty()
+            && actionTargetRefs.empty() && actionTimingRefs.empty()
+            && effects.empty() && bindings.empty()
             && folderProjectReferencesBefore.isEmpty()
             && clips.empty() && selections.empty()
             && transitions.empty() && containerChildOccurrences.empty();
@@ -317,7 +322,7 @@ struct DeletedSubtreeRefLog {
 
 struct SignalChainNode
 {
-    uint32_t objectID = 0;
+    QUuid    guid;
     QString  name;
     QString  type;
     ProjectItemType itemType = ProjectItemType::None;
@@ -326,42 +331,19 @@ struct SignalChainNode
     float    pitch = 0.0f;
     int      childCount = 0;
     QString  mediaPath;
-
-    QJsonObject toJson() const {
-        QJsonObject obj;
-        obj["objectID"] = static_cast<qint64>(objectID);
-        obj["name"] = name;
-        obj["type"] = type;
-        obj["volume"] = volume;
-        obj["pitch"] = pitch;
-        obj["childCount"] = childCount;
-        if (!mediaPath.isEmpty())
-            obj["mediaPath"] = mediaPath;
-        return obj;
-    }
 };
 
 struct SendViewInfo
 {
-    uint32_t targetBusID = 0;
+    QUuid    targetBusGuid;
     QString  targetBusName;
     float    sendLevel = 0.0f;
     SendType type = SendType::Send;
     bool duckTarget = false;
-
-    QJsonObject toJson() const {
-        QJsonObject obj;
-        obj["targetBusID"] = static_cast<qint64>(targetBusID);
-        obj["targetBusName"] = targetBusName;
-        obj["sendLevel"] = sendLevel;
-        writeSendRoute(obj, type, duckTarget);
-        return obj;
-    }
 };
 
 struct MainInputInfo
 {
-    uint32_t sourceID = 0;
     float levelDb = 0.0f;
     QUuid sourceGuid;
     QString sourceName;
@@ -369,7 +351,6 @@ struct MainInputInfo
 
 struct IncomingSendInfo
 {
-    uint32_t fromBusID = 0;
     QUuid sourceGuid;
     QString  fromName;
     float    level = 0.0f;
@@ -379,24 +360,11 @@ struct IncomingSendInfo
 
 struct BusChainNode
 {
-    uint32_t busID = 0;
+    QUuid    busGuid;
     QString  name;
     QString  type;
     float    volume = 0.0f;
     std::vector<SendViewInfo> sends;
-
-    QJsonObject toJson() const {
-        QJsonObject obj;
-        obj["busID"] = static_cast<qint64>(busID);
-        obj["name"] = name;
-        obj["type"] = type;
-        obj["volume"] = volume;
-        QJsonArray sendArr;
-        for (const auto& s : sends)
-            sendArr.append(s.toJson());
-        obj["sends"] = sendArr;
-        return obj;
-    }
 };
 
 struct SignalChainView
@@ -415,74 +383,22 @@ struct SignalChainView
 
     std::vector<QString> breadcrumb;
 
-    // Object that actually declares the output bus for `self`, resolved by
-    // ReferenceSlotResolution; 0 when nothing along the chain declares one.
-    uint32_t busSlotOwnerObjectID = 0;
+    QUuid busSlotOwnerGuid;
 
     struct SlotSource
     {
         QString slot;
-        uint32_t ownerObjectID = 0;
+        QUuid ownerGuid;
         QString ownerName;
         QString source;
         QString via;
-
-        QJsonObject toJson() const {
-            QJsonObject obj;
-            obj["slot"] = slot;
-            obj["ownerObjectID"] = static_cast<qint64>(ownerObjectID);
-            obj["ownerName"] = ownerName;
-            obj["source"] = source;
-            obj["via"] = via;
-            return obj;
-        }
     };
 
     std::vector<SlotSource> slotSources;
 
     bool placementContextValid = true;
     QString placementContextError;
-
-    QJsonObject toJson() const {
-        QJsonObject obj;
-        obj["self"] = self.toJson();
-
-        QJsonArray childArr;
-        for (const auto& c : children) childArr.append(c.toJson());
-        obj["children"] = childArr;
-
-        QJsonArray placementArr;
-        for (const auto& p : placementChain) placementArr.append(p.toJson());
-        obj["placementChain"] = placementArr;
-
-        QJsonArray organizationArr;
-        for (const auto& p : organizationChain) organizationArr.append(p.toJson());
-        obj["organizationChain"] = organizationArr;
-
-        QJsonArray busArr;
-        for (const auto& b : busChain) busArr.append(b.toJson());
-        obj["busChain"] = busArr;
-
-        QJsonArray crumbs;
-        for (const auto& s : breadcrumb) crumbs.append(s);
-        obj["breadcrumb"] = crumbs;
-
-        obj["busSlotOwnerObjectID"] = static_cast<qint64>(busSlotOwnerObjectID);
-
-        QJsonArray sources;
-        for (const auto& source : slotSources) sources.append(source.toJson());
-        obj["slotSources"] = sources;
-
-        obj["placementContextValid"] = placementContextValid;
-        if (!placementContextError.isEmpty())
-            obj["placementContextError"] = placementContextError;
-
-        return obj;
-    }
 };
-
-inline constexpr uint32_t kMasterBusID = 0;
-
 
 constexpr int MAX_CONTAINER_DEPTH = 32;
 
@@ -523,8 +439,7 @@ enum class ResetScope : uint8_t { Emitter, Global };
 
 struct ActionQuantizeDef
 {
-    uint32_t referenceObjectID = 0;
-    QString referenceName;
+    QUuid referenceGuid;
     QuantizeTiming timing = QuantizeTiming::Immediate;
     QuantizeIfSilent ifSilent = QuantizeIfSilent::Immediate;
 };
@@ -540,8 +455,7 @@ struct VActionStep
     };
 
     Type type = Type::Play;
-    uint32_t targetObjectID = 0;
-    QString targetName;
+    QUuid targetGuid;
     float delay = 0.0f;
     float fadeTime = 0.0f;
     ActionQuantizeDef quantize;
@@ -626,21 +540,25 @@ struct ParentRef
     }
 };
 
+class DetachedItemBuilder;
+class ObjectRegistry;
+class ProjectSerializer;
+
 struct ProjectItem
 {
     using Type = ProjectItemType;
 
-    QString name;
+    const QString& name() const { return name_; }
+    const QUuid& guid() const { return guid_; }
+    ProjectItem* parent() const { return parent_; }
+    const std::vector<std::shared_ptr<ProjectItem>>& children() const { return children_; }
+
     Type type;
     QString sourcePath;
     uint32_t sourceID = 0;
-    uint32_t objectID = 0;
-    harken::studio::types::ObjectId runtimeId() const { return runtimeObjectId(guid); }
+    harken::studio::types::ObjectId runtimeId() const { return runtimeObjectId(guid_); }
 
-    QUuid    guid;
     QJsonObject documentHeader;
-
-    QString objectPath() const;
 
     QString  notes;
 
@@ -649,21 +567,10 @@ struct ProjectItem
     harkenplayableproperties::ChassisPresenceV1 playablePropertyPresence;
     DefinitionFieldGroups fieldGroups;
     PlatformOverrideLedgerV1 platformOverrides;
-    std::vector<std::shared_ptr<ProjectItem>> children;
-    ProjectItem* parent = nullptr;
 
     ParentRef parentRef;
 
-    bool dirtyBit = false;
-
-    void markDirty()        { dirtyBit = true;  }
-    void clearDirty()
-    {
-        dirtyBit = false;
-        for (auto& child : children)
-            if (child) child->clearDirty();
-    }
-    bool isDirtyObject() const { return dirtyBit; }
+    void touch();
 
     bool outputBusOverride = false;
     bool isOutputBusOverride() const { return outputBusOverride; }
@@ -683,12 +590,14 @@ struct ProjectItem
     ProjectItem() : type(Type::None) {}
 
     ProjectItem(const QString& n, Type t, const QString& source = QString(), uint32_t sid = 0)
-        : name(n), type(t), sourcePath(source), sourceID(sid) {}
+        : type(t), sourcePath(source), sourceID(sid), name_(n) {}
         
     virtual ~ProjectItem() = default;
 
-    ProjectItem(ProjectItem&&) = default;
-    ProjectItem& operator=(ProjectItem&&) = default;
+    ProjectItem(const ProjectItem&) = delete;
+    ProjectItem& operator=(const ProjectItem&) = delete;
+    ProjectItem(ProjectItem&&) = delete;
+    ProjectItem& operator=(ProjectItem&&) = delete;
 
 
     bool isSpatialObject() const {
@@ -696,6 +605,17 @@ struct ProjectItem
     }
 
     void attachDefaultComponents();
+
+private:
+    friend class DetachedItemBuilder;
+    friend class ObjectRegistry;
+    friend class ProjectSerializer;
+
+    QString name_;
+    QUuid guid_;
+    std::vector<std::shared_ptr<ProjectItem>> children_;
+    ProjectItem* parent_ = nullptr;
+    ObjectRegistry* ownerRegistry_ = nullptr;
 };
 
 
@@ -919,6 +839,37 @@ struct AttenuationSnapshot
 
 struct ProjectData
 {
+    struct RegistryHolder
+    {
+        RegistryHolder();
+        ~RegistryHolder();
+        RegistryHolder(const RegistryHolder&) = delete;
+        RegistryHolder& operator=(const RegistryHolder&) = delete;
+        RegistryHolder(RegistryHolder&& other) noexcept;
+        RegistryHolder& operator=(RegistryHolder&& other) noexcept;
+
+        std::unique_ptr<ObjectRegistry> value;
+    };
+
+    ProjectData();
+    ~ProjectData();
+    ProjectData(const ProjectData&) = delete;
+    ProjectData& operator=(const ProjectData&) = delete;
+    ProjectData(ProjectData&& other) noexcept;
+    ProjectData& operator=(ProjectData&& other) noexcept;
+
+    ObjectRegistry& registry();
+    const ObjectRegistry& registry() const;
+    quint64 fieldGroupDerivedRevision = 0;
+
+    const std::vector<ProjectFileBinding>& layers() const { return layers_; }
+    const std::vector<ProjectFileBinding>& actions() const { return actions_; }
+    const std::vector<ProjectFileBinding>& attenuationItems() const { return attenuationItems_; }
+    const std::vector<ProjectFileBinding>& effectItems() const { return effectItems_; }
+    const std::vector<ProjectFileBinding>& conversionItems() const { return conversionItems_; }
+    const std::vector<ProjectFileBinding>& busses() const { return busses_; }
+    const std::vector<ProjectFileBinding>& variables() const { return variables_; }
+
     QString projectId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QJsonObject documentHeader;
 
@@ -928,17 +879,9 @@ struct ProjectData
 
     QMap<uint32_t, QString> sourceAssets;
     
-    std::vector<ProjectFileBinding> layers;
-    std::vector<ProjectFileBinding> actions;
-    std::vector<ProjectFileBinding> attenuationItems;
-    std::vector<ProjectFileBinding> effectItems;
-    std::vector<ProjectFileBinding> conversionItems;
-    std::vector<ProjectFileBinding> busses;
-    std::vector<ProjectFileBinding> variables;
     std::vector<ProjectFolderBinding> folders;
     QHash<QUuid, ProjectDocumentBinding> documentBindings;
 
-    std::vector<ProjectFileBinding*>       allFileBindings();
     std::vector<const ProjectFileBinding*> allFileBindings() const;
     std::vector<ProjectDocumentBinding*> allDocumentBindings();
     std::vector<const ProjectDocumentBinding*> allDocumentBindings() const;
@@ -949,12 +892,9 @@ struct ProjectData
     std::vector<ProjectDocumentBinding*> documentBindingsUnderFolder(const PhysicalFolder* folder);
     std::vector<const ProjectDocumentBinding*> documentBindingsUnderFolder(const PhysicalFolder* folder) const;
     QString itemPath(const ProjectItem* item) const;
-    std::vector<ProjectItem*> findItemsBySelector(
-        const QString& selector, std::optional<ProjectItem::Type> type = std::nullopt) const;
-    ProjectItem* findItemBySelector(
-        const QString& selector, std::optional<ProjectItem::Type> type = std::nullopt) const;
-    std::vector<ProjectFileBinding>*       getBucketForType(ProjectItem::Type t);
-    std::vector<ProjectFileBinding>*       getBucketForFolder(const QString& parentFolder);
+    QString rootPathPrefix(const ProjectItem* root) const;
+    const std::vector<ProjectFileBinding>* getBucketForType(ProjectItem::Type t) const;
+    const std::vector<ProjectFileBinding>* getBucketForFolder(const QString& parentFolder) const;
 
     std::vector<PhysicalFolder*>           folderRootsForBucket(const QString& parentFolder);
     std::vector<const PhysicalFolder*>     folderRootsForBucket(const QString& parentFolder) const;
@@ -968,7 +908,6 @@ struct ProjectData
     QString                                folderBucket(const PhysicalFolder* folder) const;
     const PhysicalFolder*                  folderForItem(const ProjectItem* item) const;
     QString                                itemFolderPath(const ProjectItem* item) const;
-    std::vector<ProjectFileBinding*>       fileBindingsUnderFolder(const PhysicalFolder* folder);
     std::vector<const ProjectFileBinding*> fileBindingsUnderFolder(const PhysicalFolder* folder) const;
 
     QString                                folderNameForBucket(const std::vector<ProjectFileBinding>* bucket) const;
@@ -1002,64 +941,36 @@ struct ProjectData
     
     std::shared_ptr<ProjectItem> root;
 
-    uint32_t nextObjectID = 1;
+private:
+    friend class ObjectRegistry;
 
-    uint32_t generateObjectID() {
-        return nextObjectID++;
-    }
-
+    std::vector<ProjectFileBinding> layers_;
+    std::vector<ProjectFileBinding> actions_;
+    std::vector<ProjectFileBinding> attenuationItems_;
+    std::vector<ProjectFileBinding> effectItems_;
+    std::vector<ProjectFileBinding> conversionItems_;
+    std::vector<ProjectFileBinding> busses_;
+    std::vector<ProjectFileBinding> variables_;
+    RegistryHolder registry_;
 };
 
-struct ObjectIdRemap
-{
-    uint32_t oldObjectID = 0;
-    uint32_t newObjectID = 0;
-    QString  itemName;
-};
-
-struct ObjectIdRepairResult
-{
-    uint32_t nextObjectID = 1;
-    std::vector<ObjectIdRemap> remaps;
-};
-
-inline void collectDirtyObjects(ProjectItem* root, std::vector<ProjectItem*>& out)
-{
-    if (!root) return;
-    if (root->isDirtyObject()) {
-        out.push_back(root);
-    }
-    for (auto& child : root->children) {
-        collectDirtyObjects(child.get(), out);
-    }
-}
-
-inline ProjectFileBinding* findFileBindingByRootGuid(ProjectData& project, const QString& guid)
-{
-    if (guid.isEmpty()) return nullptr;
-    for (auto* binding : project.allFileBindings()) {
-        if (binding && binding->rootItem
-            && binding->rootItem->guid.toString(QUuid::WithoutBraces) == guid) {
-            return binding;
-        }
-    }
-    return nullptr;
-}
+const ProjectFileBinding* findFileBindingByRootGuid(ProjectData& project, const QString& guid);
 
 inline ProjectItem* findPackRoot(ProjectItem* item)
 {
     if (!item) return nullptr;
-    while (item->parent) item = item->parent;
+    while (item->parent()) item = item->parent();
     return item;
 }
 
-inline ProjectFileBinding* findFileBindingForItem(ProjectData& project, ProjectItem* item)
+inline const ProjectFileBinding* findFileBindingForItem(ProjectData& project, ProjectItem* item)
 {
     ProjectItem* root = findPackRoot(item);
     if (!root) return nullptr;
-    return findFileBindingByRootGuid(project, root->guid.toString(QUuid::WithoutBraces));
+    return findFileBindingByRootGuid(project, root->guid().toString(QUuid::WithoutBraces));
 }
 
+std::vector<MediaFileRef> mediaFilesForItem(const ProjectItem& item);
 std::vector<MediaFileRef> collectMediaFiles(const ProjectItem* root);
 std::vector<uint32_t> getOwnedMedia(const ProjectItem* root);
 bool ownsMedia(const ProjectItem* root, uint32_t sourceID);
@@ -1072,78 +983,17 @@ inline bool validateProjectTree(const ProjectItem* root)
     std::function<bool(const std::shared_ptr<ProjectItem>&, const ProjectItem*)> checkParents =
         [&](const std::shared_ptr<ProjectItem>& item, const ProjectItem* expectedParent) -> bool {
         if (!item) return false;
-        if (item->parent != expectedParent) return false;
-        for (const auto& child : item->children) {
+        if (item->parent() != expectedParent) return false;
+        for (const auto& child : item->children()) {
             if (!checkParents(child, item.get())) return false;
         }
         return true;
     };
 
-    for (const auto& child : root->children) {
+    for (const auto& child : root->children()) {
         if (!checkParents(child, root)) return false;
     }
     return true;
-}
-
-ProjectItem* findItemByObjectID(ProjectItem* root, uint32_t objectID);
-ProjectItem* findItemByAuthoringHandle(ProjectItem* root, uint32_t authoringHandle);
-ProjectItem* findItemByAuthoringHandleInProject(ProjectData* project, uint32_t authoringHandle);
-
-bool validateProjectObjectIdentities(const ProjectData& project, QString* error = nullptr);
-
-inline ObjectIdRepairResult ensureUniqueObjectIds(ProjectData& project)
-{
-    ObjectIdRepairResult result;
-
-    const auto forEachRootInLoadOrder = [&project](auto&& fn) {
-        if (project.root) fn(project.root.get());
-        std::vector<ProjectFileBinding>* buckets[] = {
-            &project.busses, &project.actions,
-            &project.attenuationItems, &project.effectItems, &project.conversionItems, &project.variables,
-            &project.layers };
-        for (auto* bucket : buckets)
-            for (auto& binding : *bucket) {
-                if (!binding.rootItem) continue;
-                if (binding.rootItem->parentRef.hasGuid())
-                    continue;
-                fn(binding.rootItem.get());
-            }
-    };
-
-    uint32_t maxExisting = 0;
-    auto visitMax = [&maxExisting](ProjectItem* item, auto&& visitRef) -> void {
-        if (!item) return;
-        if (item->objectID > maxExisting) maxExisting = item->objectID;
-        for (auto& child : item->children) visitRef(child.get(), visitRef);
-    };
-    forEachRootInLoadOrder([&](ProjectItem* root) { visitMax(root, visitMax); });
-
-    if (project.nextObjectID <= maxExisting)
-        project.nextObjectID = maxExisting + 1;
-    if (project.nextObjectID == 0)
-        project.nextObjectID = 1;
-
-    std::map<uint32_t, const ProjectItem*> used;
-    auto repair = [&](ProjectItem* item, auto&& repairRef) -> void {
-        if (!item) return;
-        if (item->objectID != 0) {
-            const auto ins = used.emplace(item->objectID, item);
-            if (!ins.second && ins.first->second != item) {
-                ObjectIdRemap remap;
-                remap.oldObjectID = item->objectID;
-                remap.itemName = item->name;
-                item->objectID = project.generateObjectID();
-                used.emplace(item->objectID, item);
-                remap.newObjectID = item->objectID;
-                result.remaps.push_back(std::move(remap));
-            }
-        }
-        for (auto& child : item->children) repairRef(child.get(), repairRef);
-    };
-    forEachRootInLoadOrder([&](ProjectItem* root) { repair(root, repair); });
-
-    result.nextObjectID = project.nextObjectID;
-    return result;
 }
 
 }

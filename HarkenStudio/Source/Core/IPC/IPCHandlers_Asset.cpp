@@ -2,12 +2,15 @@
 #include "Tooling/Harkenizer/Core/ProjectBuildSnapshot.h"
 #include "Tooling/Harkenizer/Core/ProjectPackBuildService.h"
 #include "IPCServerInternal.h"
+#include "../ObjectCommand.h"
+#include "../ObjectRegistry.h"
 #include "AudioEngine.h"
 #include "AssetPipeline/PathUtils.h"
 #include "AssetPipeline/WaveformCache.h"
 #include "PackGenerationRecord.h"
 #include "PackArtifactCache.h"
 #include "ProjectPlatformActivity.h"
+#include "../CommandErrors.h"
 #include <harken_studio_build/PackImage.h>
 
 #include <QDir>
@@ -24,15 +27,6 @@ namespace harken::studio {
 
 
 namespace {
-
-QJsonArray sourceIDArrayFromArgs(const QJsonObject& args)
-{
-    QJsonArray arr = args.value(QStringLiteral("source_ids")).toArray();
-    if (arr.isEmpty()) {
-        arr = args.value(QStringLiteral("sourceIDs")).toArray();
-    }
-    return arr;
-}
 
 QMap<uint32_t, QString> replacementMapFromArgs(const QJsonObject& args)
 {
@@ -51,9 +45,6 @@ QMap<uint32_t, QString> replacementMapFromArgs(const QJsonObject& args)
     for (const QJsonValue& value : items) {
         const QJsonObject item = value.toObject();
         uint32_t id = static_cast<uint32_t>(item.value(QStringLiteral("source_id")).toInteger());
-        if (id == 0) {
-            id = static_cast<uint32_t>(item.value(QStringLiteral("sourceID")).toInteger());
-        }
         const QString path = item.value(QStringLiteral("path")).toString(
             item.value(QStringLiteral("new_path")).toString());
         if (id != 0 && !path.isEmpty()) {
@@ -103,19 +94,22 @@ void IPCServer::registerAssetHandlers()
         return successResponse(QJsonObject{{"languages", arr}});
     };
 
-    commandHandlers_["list_project_languages"] = [this](const QJsonObject&) -> QJsonObject {
+    commandHandlers_["list_project_languages"] = [this](const QJsonObject& args) -> QJsonObject {
         if (!ProjectManager::instance().isProjectOpen())
-            return errorResponse("NO_PROJECT", "No project open");
+            return errorResponse(CommandError::kNoProjectOpen, "No project open");
         QJsonArray arr;
         for (const auto& lang : ProjectManager::instance().getProjectLanguages())
             arr.append(lang);
-        return successResponse(QJsonObject{
-            {"languages", arr},
-            {"defaultLanguage", ProjectManager::instance().getDefaultLanguage()}
-        });
+        auto* project = ProjectManager::instance().currentProject();
+        const quint64 revision = project ? project->registry().revision() : 0;
+        const auto page = readPage(args, revision);
+        if (page.revisionChanged)
+            return errorResponse(CommandError::kRevisionChanged, QStringLiteral("The project revision changed"));
+        QJsonObject result = paginateItems(arr, page, revision);
+        result.insert(QStringLiteral("default_language"), ProjectManager::instance().getDefaultLanguage());
+        return successResponse(result);
     };
 
-    commandHandlers_["import_audio"] = [this](const QJsonObject& args) { return handleImportAudio(args); };
     commandHandlers_["get_asset_info"] = [this](const QJsonObject& args) { return handleGetAssetInfo(args); };
     commandHandlers_["list_assets"] = [this](const QJsonObject& args) { return handleListAssets(args); };
 
@@ -129,11 +123,11 @@ void IPCServer::registerAssetHandlers()
             bool ok = WaveformCache::generate(path);
             return ok
                 ? successResponse(QJsonObject{{"path", path}, {"regenerated", true}})
-                : errorResponse("GENERATE_FAILED", "Failed to regenerate VKD for: " + path);
+                : errorResponse(CommandError::kGenerateFailed, "Failed to regenerate VKD for: " + path);
         }
 
         if (!projectManager_ || !projectManager_->isProjectOpen())
-            return errorResponse("NO_PROJECT", "No project open");
+            return errorResponse(CommandError::kNoProjectOpen, "No project open");
 
         ProjectData* project = projectManager_->currentProject();
         QString projectDir = QFileInfo(project->projectPath).absolutePath();
@@ -151,11 +145,11 @@ void IPCServer::registerAssetHandlers()
 
     commandHandlers_["get_pack_export_settings"] = [this](const QJsonObject&) -> QJsonObject {
         if (!projectManager_ || !projectManager_->isProjectOpen())
-            return errorResponse("NO_PROJECT_OPEN", "No project is currently open");
+            return errorResponse(CommandError::kNoProjectOpen, "No project is currently open");
 
         ProjectData* project = projectManager_->currentProject();
         if (!project)
-            return errorResponse("NO_PROJECT_OPEN", "No project is currently open");
+            return errorResponse(CommandError::kNoProjectOpen, "No project is currently open");
 
         auto effective = [](const QString& v, const QString& def) {
             return v.isEmpty() ? def : v;
@@ -173,10 +167,10 @@ void IPCServer::registerAssetHandlers()
 
     commandHandlers_["validate_pack_build_readiness"] = [this](const QJsonObject& args) -> QJsonObject {
         if (!projectManager_ || !projectManager_->isProjectOpen())
-            return errorResponse("NO_PROJECT_OPEN", "No project is currently open");
+            return errorResponse(CommandError::kNoProjectOpen, "No project is currently open");
         ProjectData* project = projectManager_->currentProject();
         if (!project)
-            return errorResponse("NO_PROJECT_OPEN", "No project is currently open");
+            return errorResponse(CommandError::kNoProjectOpen, "No project is currently open");
 
         Q_UNUSED(args);
         const QString outputDir = PathUtils::packBuildOutputRoot(
@@ -186,8 +180,8 @@ void IPCServer::registerAssetHandlers()
 
         QJsonObject result;
         result["valid"]        = vr.valid;
-        result["errorCount"]   = vr.errorCount;
-        result["warningCount"] = vr.warningCount;
+        result["error_count"]   = vr.errorCount;
+        result["warning_count"] = vr.warningCount;
         QJsonArray issues;
         for (const auto& issue : vr.issues) {
             QJsonObject obj;
@@ -195,8 +189,8 @@ void IPCServer::registerAssetHandlers()
                             : (issue.severity == ProjectPackExporter::ValidationIssue::Warning) ? "warning"
                             : "info";
             obj["message"] = issue.message;
-            if (issue.objectID != 0)
-                obj["objectID"] = QString("0x%1").arg(issue.objectID, 8, 16, QChar('0'));
+            if (!issue.objectGuid.isNull())
+                obj["target_id"] = issue.objectGuid.toString(QUuid::WithoutBraces);
             issues.append(obj);
         }
         result["issues"] = issues;
@@ -210,20 +204,20 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
 {
     if (!projectManager_)
     {
-        return errorResponse("NO_PROJECT_OPEN",
+        return errorResponse(CommandError::kNoProjectOpen,
                              "No project is currently open");
     }
 
     const auto project = projectManager_->currentProjectLease();
-    if (!project) return errorResponse("NO_PROJECT_OPEN", "Project closed during command");
+    if (!project) return errorResponse(CommandError::kNoProjectOpen, "Project closed during command");
 
     for (const auto& key : {QStringLiteral("all"), QStringLiteral("force"), QStringLiteral("clean_redundant")}) {
         if (args.contains(key) && !args.value(key).isBool())
-            return errorResponse("INVALID_ARGS", QStringLiteral("%1 must be a boolean").arg(key));
+            return errorResponse(CommandError::kInvalidArguments, QStringLiteral("%1 must be a boolean").arg(key));
     }
     for (const auto& key : {QStringLiteral("output_path"), QStringLiteral("action_name"), QStringLiteral("language")}) {
         if (args.contains(key) && !args.value(key).isString())
-            return errorResponse("INVALID_ARGS", QStringLiteral("%1 must be a string").arg(key));
+            return errorResponse(CommandError::kInvalidArguments, QStringLiteral("%1 must be a string").arg(key));
     }
     const bool exportAll = args.value(QStringLiteral("all")).toBool();
     const bool forceReexport = args.value(QStringLiteral("force")).toBool();
@@ -237,26 +231,26 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
             outputPath, QFileInfo(project->projectPath).absolutePath());
     const QFileInfo outputInfo(outputPath);
     if (PathUtils::isProtectedPackOutputPath(outputPath, project->projectPath))
-        return errorResponse("INVALID_ARGS", PathUtils::packBuildOutputLocationError());
+        return errorResponse(CommandError::kInvalidArguments, PathUtils::packBuildOutputLocationError());
     if (outputInfo.isFile()
         || (!args["output_path"].toString().trimmed().isEmpty()
             && (outputInfo.fileName().endsWith(bridge::packArtifactExtension(), Qt::CaseInsensitive)
                 || outputInfo.fileName().endsWith(QStringLiteral(".pack"), Qt::CaseInsensitive))))
     {
-        return errorResponse("INVALID_ARGS",
+        return errorResponse(CommandError::kInvalidArguments,
                              "output_path must be an output directory; single pack files are not supported");
     }
 
     if (packBuildInProgress_ || PackGenerationRecordStore::instance().isExporting())
     {
-        return errorResponse("PACK_BUILD_IN_PROGRESS",
+        return errorResponse(CommandError::kPackBuildInProgress,
                              "A pack build is already running. Poll get_pack_build_status.");
     }
 
     const QString actionName = args["action_name"].toString().trimmed();
     const auto cleanOverride = args.value(QStringLiteral("clean_redundant"));
     if (!actionName.isEmpty() && (exportAll || cleanOverride.toBool()))
-        return errorResponse("INVALID_ARGS", "action_name cannot be combined with all=true or clean_redundant=true");
+        return errorResponse(CommandError::kInvalidArguments, "action_name cannot be combined with all=true or clean_redundant=true");
     harken::studio::types::ObjectId actionStableId = {};
     if (!actionName.isEmpty()) {
         const auto units = ProjectPackExporter::CollectActionPackUnits(*project);
@@ -264,37 +258,37 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
             if (unit.name != actionName)
                 continue;
             if (!harken::studio::types::IsNull(actionStableId)) {
-                return errorResponse("INVALID_ARGS",
+                return errorResponse(CommandError::kInvalidArguments,
                                      "action_name is ambiguous; use a unique Action name: " + actionName);
             }
             actionStableId = unit.stableId;
         }
         if (harken::studio::types::IsNull(actionStableId)) {
-            return errorResponse("INVALID_ARGS",
+            return errorResponse(CommandError::kInvalidArguments,
                                  "action_name does not identify an Action: " + actionName);
         }
     }
 
     if (args.contains("platform") || args.contains("platforms"))
-        return errorResponse("INVALID_PLATFORM", "Use platform_id or platform_ids with project platform UUIDs, or omit both for the export selection");
+        return errorResponse(CommandError::kInvalidPlatform, "Use platform_id or platform_ids with project platform UUIDs, or omit both for the export selection");
     if (args.contains("platform_id") && args.contains("platform_ids"))
-        return errorResponse("INVALID_ARGS", "platform_id and platform_ids are mutually exclusive");
+        return errorResponse(CommandError::kInvalidArguments, "platform_id and platform_ids are mutually exclusive");
     QStringList requestedPlatforms;
     if (args.contains("platform_id")) {
         const auto value = args.value(QStringLiteral("platform_id"));
         if (!value.isString() || !ProjectPlatformSemantics::parseId(value.toString()))
-            return errorResponse("INVALID_PLATFORM", "platform_id must be a project platform UUID");
+            return errorResponse(CommandError::kInvalidPlatform, "platform_id must be a project platform UUID");
         requestedPlatforms.append(value.toString());
     } else if (args.contains("platform_ids")) {
         const auto value = args.value(QStringLiteral("platform_ids"));
         if (!value.isArray() || value.toArray().isEmpty())
-            return errorResponse("INVALID_PLATFORM", "platform_ids must be a nonempty array of project platform UUIDs");
+            return errorResponse(CommandError::kInvalidPlatform, "platform_ids must be a nonempty array of project platform UUIDs");
         for (const auto& entry : value.toArray()) {
             if (!entry.isString() || !ProjectPlatformSemantics::parseId(entry.toString()))
-                return errorResponse("INVALID_PLATFORM", "platform_ids must contain only project platform UUIDs");
+                return errorResponse(CommandError::kInvalidPlatform, "platform_ids must contain only project platform UUIDs");
             const QString platform = entry.toString();
             if (requestedPlatforms.contains(platform))
-                return errorResponse("INVALID_PLATFORM", "platform_ids contains a duplicate platform: " + platform);
+                return errorResponse(CommandError::kInvalidPlatform, "platform_ids contains a duplicate platform: " + platform);
             requestedPlatforms.append(platform);
         }
     }
@@ -306,26 +300,26 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
         platforms = ProjectPackExporter::resolveExportPlatforms(
             *project, {}, exportSelection, &platformError);
         if (platforms.isEmpty())
-            return errorResponse("NO_EXPORT_PLATFORMS", platformError);
+            return errorResponse(CommandError::kNoExportPlatforms, platformError);
     } else {
         for (const auto& platform : requestedPlatforms) {
             const auto resolved = ProjectPackExporter::resolveExportPlatforms(
                 *project, platform, exportSelection, &platformError);
-            if (resolved.isEmpty()) return errorResponse("INVALID_PLATFORM", platformError);
+            if (resolved.isEmpty()) return errorResponse(CommandError::kInvalidPlatform, platformError);
             platforms.append(resolved);
         }
     }
     PropertyEditSession::finishAllActive(true);
     QString snapshotError;
     const auto snapshot = ProjectBuildSnapshot::capture(*project, &snapshotError);
-    if (!snapshot) return errorResponse("INVALID_PROJECT", snapshotError);
+    if (!snapshot) return errorResponse(CommandError::kInvalidProject, snapshotError);
     QString outputLockError;
     const auto outputLock = ProjectPackExporter::LockPackOutputRoot(outputPath, &outputLockError);
-    if (!outputLock) return errorResponse("OUTPUT_BUSY", outputLockError);
+    if (!outputLock) return errorResponse(CommandError::kOutputBusy, outputLockError);
     const auto cancel = std::make_shared<std::atomic_bool>(false);
     const quint64 runId = PackGenerationRecordStore::instance().beginProgress(cancel);
     if (runId == 0)
-        return errorResponse("PACK_BUILD_IN_PROGRESS",
+        return errorResponse(CommandError::kPackBuildInProgress,
                              "A pack build is already running. Poll get_pack_build_status.");
     packBuildProject_ = project;
     packBuildInProgress_ = true;
@@ -419,7 +413,7 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
                     break;
                 }
                 generationRecords.push_back({
-                    record.packName, record.objectID, source, record.platform,
+                    record.packName, record.objectGuid, source, record.platform,
                     record.language,
                     record.success,
                     record.omitted ? QStringLiteral("Skipped")
@@ -438,7 +432,7 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
                 })) {
                 generationRecords.push_back({
                     actionName.isEmpty() ? QStringLiteral("Pack export") : actionName,
-                    0u, actionName.isEmpty() ? QStringLiteral("Export") : QStringLiteral("Action"),
+                    QUuid(), actionName.isEmpty() ? QStringLiteral("Export") : QStringLiteral("Action"),
                     platform, exportOpts.language, false,
                     result.canceled ? QStringLiteral("Canceled") : QStringLiteral("Failed"),
                     platformDir, result.globalWarnings.join(QLatin1Char('\n')),
@@ -463,7 +457,7 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
                 {"media_cache_hits", result.mediaCacheHits},
                 {"media_conversions", result.mediaConversions},
                 {"media", result.media},
-                {"publicationPlan", result.publicationPlan},
+                {"publication_plan", result.publicationPlan},
                 {"warnings", QJsonArray::fromStringList(result.warnings)},
                 {"global_warnings", QJsonArray::fromStringList(result.globalWarnings)}
             };
@@ -540,7 +534,7 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
             {
                 packBuildResult_ = QJsonObject{
                     {"status", "error"},
-                    {"code", preflightSucceeded ? "EXPORT_PACK_FAILED" : "PACK_BUILD_PREFLIGHT_FAILED"},
+                    {"code", preflightSucceeded ? CommandError::kExportPackFailed : CommandError::kPackBuildPreflightFailed},
                     {"message", firstError}
                 };
             }
@@ -598,7 +592,7 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
 
 QJsonObject IPCServer::handleGetPackBuildStatus(const QJsonObject& args)
 {
-    if (!args.isEmpty()) return errorResponse("INVALID_ARGS", "This query takes no arguments");
+    if (!args.isEmpty()) return errorResponse(CommandError::kInvalidArguments, "This query takes no arguments");
     const auto project = packBuildProject_.lock();
     const bool current = project && projectManager_ && projectManager_->currentProject() == project.get();
     return successResponse(QJsonObject{
@@ -630,22 +624,22 @@ QJsonObject IPCServer::handleGetPackInfo(const QJsonObject& args)
 {
     const QString path = args.value("path").toString();
     if (path.isEmpty())
-        return errorResponse("INVALID_ARGS", "Pack path is required");
+        return errorResponse(CommandError::kInvalidArguments, "Pack path is required");
     const QFileInfo info(path);
     if (!info.isFile())
-        return errorResponse("PACK_NOT_FOUND", QString("Pack file '%1' not found").arg(path));
+        return errorResponse(CommandError::kPackNotFound, QString("Pack file '%1' not found").arg(path));
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
-        return errorResponse("PACK_READ_FAILED", file.errorString());
+        return errorResponse(CommandError::kPackReadFailed, file.errorString());
     const QByteArray bytes = file.readAll();
     if (file.error() != QFileDevice::NoError)
-        return errorResponse("PACK_READ_FAILED", file.errorString());
+        return errorResponse(CommandError::kPackReadFailed, file.errorString());
 
     using namespace harken::studio::build;
     const auto* data = reinterpret_cast<const uint8_t*>(bytes.constData());
     PackFileHeader header;
     if (bytes.size() < kPackBytes<HkPackFileHeader> || !ReadPackFileHeader(data, &header))
-        return errorResponse("INVALID_PACK", "Invalid pack header");
+        return errorResponse(CommandError::kInvalidPack, "Invalid pack header");
     PackCanonicalImage canonical;
     PackLogicImage logic;
     const bool isCanonical = header.packKind == HK_PACK_KIND_INIT
@@ -654,7 +648,7 @@ QJsonObject IPCServer::handleGetPackInfo(const QJsonObject& args)
         ? ParsePackCanonicalImage(data, bytes.size(), &canonical)
         : ParsePackV2Image(data, bytes.size(), &logic);
     if (parsed != kPackOk)
-        return errorResponse("INVALID_PACK", QString("Pack validation failed: %1").arg(static_cast<int>(parsed)));
+        return errorResponse(CommandError::kInvalidPack, QString("Pack validation failed: %1").arg(static_cast<int>(parsed)));
 
     QJsonArray sections;
     for (uint32_t index = 0; index < header.entryCount; ++index) {
@@ -663,7 +657,7 @@ QJsonObject IPCServer::handleGetPackInfo(const QJsonObject& args)
         sections.append(QJsonObject{
             {"kind", static_cast<qint64>(entry.kind)},
             {"vintage", static_cast<qint64>(entry.vintage)},
-            {"object_id", objectIdString(entry.id)},
+            {"runtime_object_id", objectIdString(entry.id)},
             {"offset", static_cast<qint64>(entry.offset)},
             {"size", static_cast<qint64>(entry.size)},
             {"checksum", QString::number(entry.payloadChecksum, 16)}});
@@ -674,14 +668,14 @@ QJsonObject IPCServer::handleGetPackInfo(const QJsonObject& args)
         {"last_modified", info.lastModified().toString(Qt::ISODate)},
         {"magic", QString::fromLatin1(bytes.first(4))},
         {"version", static_cast<qint64>(header.formatVersion)},
-        {"packKind", static_cast<qint64>(header.packKind)},
-        {"sectionCount", static_cast<qint64>(header.entryCount)},
-        {"directoryChecksum", QString::number(header.directoryChecksum, 16)},
-        {"isInitPack", header.packKind == HK_PACK_KIND_INIT},
+        {"pack_kind", static_cast<qint64>(header.packKind)},
+        {"section_count", static_cast<qint64>(header.entryCount)},
+        {"directory_checksum", QString::number(header.directoryChecksum, 16)},
+        {"is_init_pack", header.packKind == HK_PACK_KIND_INIT},
         {"media_count", static_cast<qint64>(isCanonical ? canonical.media.size() : logic.media.size())},
         {"sections", sections}};
     if (isCanonical)
-        result.insert("packStableId", QString::number(canonical.packStableId, 16));
+        result.insert("runtime_pack_id", QString::number(canonical.packStableId, 16));
     return successResponse(result);
 }
 
@@ -690,15 +684,15 @@ QJsonObject IPCServer::handleValidatePack(const QJsonObject& )
 {
     auto* project = ProjectManager::instance().currentProject();
     if (!project)
-        return errorResponse("NO_PROJECT", "No project is open");
+        return errorResponse(CommandError::kNoProjectOpen, "No project is open");
 
     ProjectPackExporter exporter;
     auto validation = exporter.ValidateBeforeBuild(*project);
 
     QJsonObject result;
     result["valid"] = validation.valid;
-    result["errorCount"] = validation.errorCount;
-    result["warningCount"] = validation.warningCount;
+    result["error_count"] = validation.errorCount;
+    result["warning_count"] = validation.warningCount;
 
     QJsonArray issues;
     for (const auto& issue : validation.issues)
@@ -708,8 +702,8 @@ QJsonObject IPCServer::handleValidatePack(const QJsonObject& )
                         : (issue.severity == ProjectPackExporter::ValidationIssue::Warning) ? "warning"
                         : "info";
         obj["message"] = issue.message;
-        if (issue.objectID != 0)
-            obj["objectID"] = QString("0x%1").arg(issue.objectID, 8, 16, QChar('0'));
+        if (!issue.objectGuid.isNull())
+            obj["target_id"] = issue.objectGuid.toString(QUuid::WithoutBraces);
         issues.append(obj);
     }
     result["issues"] = issues;
@@ -722,237 +716,56 @@ QJsonObject IPCServer::handleGetPackDependencies(const QJsonObject& )
 {
     auto* project = ProjectManager::instance().currentProject();
     if (!project)
-        return errorResponse("NO_PROJECT", "No project is open");
+        return errorResponse(CommandError::kNoProjectOpen, "No project is open");
 
     ProjectPackExporter exporter;
-    QJsonArray tree = exporter.GetDependencyTreeJson(*project);
+    std::function<QJsonObject(const ProjectPackExporter::DependencyNode&)> nodeJson =
+        [&](const ProjectPackExporter::DependencyNode& node) {
+            QJsonObject obj = objectIdentity(project, project->registry().item(node.guid));
+            if (!node.children.empty()) {
+                QJsonArray children;
+                for (const auto& child : node.children)
+                    children.append(nodeJson(child));
+                obj["children"] = children;
+            }
+            return obj;
+        };
+    QJsonArray tree;
+    for (const auto& root : exporter.GetDependencyTree(*project))
+        tree.append(nodeJson(root));
 
     QJsonObject result;
     result["dependencies"] = tree;
-    result["rootCount"] = tree.size();
+    result["root_count"] = tree.size();
     return successResponse(result);
 }
 
 
-QJsonObject IPCServer::handleGetUnusedAssets(const QJsonObject& )
+QJsonObject IPCServer::handleGetUnusedAssets(const QJsonObject& args)
 {
     auto* project = ProjectManager::instance().currentProject();
     if (!project)
-        return errorResponse("NO_PROJECT", "No project is open");
+        return errorResponse(CommandError::kNoProjectOpen, "No project is open");
 
-    ProjectPackExporter exporter;
-    QJsonArray unused = exporter.FindUnusedAssetsJson(*project);
-
-    QJsonObject result;
-    result["unusedAssets"] = unused;
-    result["count"] = unused.size();
-    return successResponse(result);
-}
-
-
-
-
-QJsonObject IPCServer::handleImportAudio(const QJsonObject& args)
-{
-    if (!projectManager_ || !projectManager_->isProjectOpen())
-    {
-        return errorResponse("NO_PROJECT_OPEN",
-                             "No project is currently open",
-                             "Open or create a project first");
-    }
-
-    QString path = args["path"].toString();
-    QString packName = args["pack"].toString();
-    QString targetParentPath = args["target_parent_path"].toString().trimmed();
-    uint32_t targetParentID = static_cast<uint32_t>(args["target_parent_id"].toInteger(0));
-
-    if (path.isEmpty())
-    {
-        return errorResponse("HARKEN_ERR_MISSING_PARAM",
-                             "Audio file path is required",
-                             "Provide 'path' parameter");
-    }
-
-    ProjectData* project = projectManager_->currentProject();
-    if (!project) return errorResponse("NO_PROJECT_OPEN", "Project closed during command");
-
-    const bool hasExplicitTarget =
-        !packName.isEmpty() || targetParentID != 0 || !targetParentPath.isEmpty();
-
-    if (!hasExplicitTarget)
-    {
-        QStringList files;
-        files << path;
-
-        auto* cmd = ImportAssetsCommand::pushImportAtRoot(files);
-
-        if (cmd->successCount() <= 0)
-        {
-            return errorResponse("IMPORT_FAILED",
-                                 "Failed to import audio file",
-                                 "Check if the file exists and is a valid audio file");
-        }
-
-        QList<uint32_t> ids = cmd->importedIDs();
-        QList<QUuid> itemGuids = cmd->importedItemGuids();
-        if (!ids.isEmpty())
-        {
-            uint32_t sourceID = ids.first();
-            AssetInfo* info = AssetRegistry::instance().getAsset(sourceID);
-            if (info)
-            {
-                ProjectItem* rootItem = nullptr;
-                if (!itemGuids.isEmpty() && !itemGuids.first().isNull())
-                    rootItem = ProjectManager::instance().findItemByGuid(itemGuids.first());
-                return successResponse(QJsonObject{
-                    {"source_id", static_cast<qint64>(sourceID)},
-                    {"relative_path", info->relativePath},
-                    {"absolute_path", info->absolutePath},
-                    {"sample_rate", static_cast<qint64>(info->metadata.sampleRate)},
-                    {"channels", info->metadata.channels},
-                    {"duration_sec", info->metadata.durationSec},
-                    {"target_parent_id", static_cast<qint64>(rootItem ? itemShortID(rootItem) : 0)},
-                    {"target_parent_authoring_handle", static_cast<qint64>(rootItem ? rootItem->objectID : 0)},
-                    {"target_parent_name", rootItem ? rootItem->name : QString()}
-                });
-            }
-        }
-
-        return successResponse(QJsonObject{
-            {"success", true},
-            {"count", cmd->successCount()}
+    const ObjectRegistry& registry = project->registry();
+    const auto media = AssetRegistry::instance().buildSnapshot(
+        QFileInfo(project->projectPath).absolutePath(), project->platforms);
+    QJsonArray unused;
+    for (const auto& asset : media.assets) {
+        if (registry.isMediaReferenced(asset.sourceID))
+            continue;
+        unused.append(QJsonObject{
+            {QStringLiteral("source_id"), static_cast<qint64>(asset.sourceID)},
+            {QStringLiteral("path"), asset.relativePath}
         });
     }
 
-    if (packName.isEmpty())
-    {
-        return errorResponse("HARKEN_ERR_MISSING_PARAM",
-                             "Pack name is required",
-                             "Provide 'pack' parameter");
-    }
-
-    ProjectFileBinding* targetBinding = nullptr;
-    const auto matches = project->findItemsBySelector(packName);
-    if (matches.size() > 1)
-        return errorResponse("AMBIGUOUS_SELECTOR", "Multiple objects match this pack name; provide its GUID.");
-    for (auto* binding : project->allFileBindings())
-    {
-        if (matches.size() == 1 && binding && binding->rootItem.get() == matches.front())
-        {
-            targetBinding = binding;
-            break;
-        }
-    }
-
-    if (!targetBinding)
-    {
-        return errorResponse("HARKEN_ERR_NOT_FOUND",
-                             QString("Pack '%1' not found").arg(packName),
-                             "Use list_packs to see available Packs");
-    }
-
-    ProjectItem* targetParentByID = nullptr;
-    ProjectItem* targetParentByPath = nullptr;
-    if (targetParentID != 0)
-    {
-        targetParentByID = findItemByObjectIDInProject(project, targetParentID);
-        if (!targetParentByID)
-        {
-            return errorResponse("PARENT_NOT_FOUND",
-                                 QString("target_parent_id '%1' not found").arg(targetParentID));
-        }
-    }
-    if (!targetParentPath.isEmpty())
-    {
-        targetParentByPath = findItemByPathInProject(project, targetParentPath);
-        if (!targetParentByPath)
-        {
-            return errorResponse("PARENT_NOT_FOUND",
-                                 QString("target_parent_path '%1' not found").arg(targetParentPath));
-        }
-    }
-    if (targetParentByID && targetParentByPath && targetParentByID != targetParentByPath)
-    {
-        return errorResponse("INVALID_ARGS",
-                             "target_parent_id and target_parent_path point to different items");
-    }
-
-    ProjectItem* targetParent = targetBinding->rootItem ? targetBinding->rootItem.get() : nullptr;
-    if (targetParentByID) {
-        targetParent = targetParentByID;
-    } else if (targetParentByPath) {
-        targetParent = targetParentByPath;
-    }
-
-    if (!targetParent)
-    {
-        return errorResponse("PARENT_NOT_FOUND",
-                             "Target binding root is not available");
-    }
-
-    ProjectFileBinding* parentBinding = nullptr;
-    if (ProjectData* curProject = projectManager_->currentProject())
-    {
-        parentBinding = findFileBindingForItem(*curProject, targetParent);
-    }
-    if (parentBinding != targetBinding)
-    {
-        return errorResponse("INVALID_PARENT",
-                             "Import target parent must belong to the target Pack");
-    }
-
-    if (!ProjectManager::canAcceptImportedAudioParent(targetParent))
-    {
-        return errorResponse("INVALID_PARENT",
-                             QString("Item '%1' cannot contain imported audio children")
-                                 .arg(targetParent->name));
-    }
-
-    QStringList files;
-    files << path;
-
-    auto* cmd = ImportAssetsCommand::pushImport(files, targetBinding, targetParent);
-
-    if (cmd->successCount() > 0)
-    {
-
-        QList<uint32_t> ids = cmd->importedIDs();
-        if (!ids.isEmpty())
-        {
-            uint32_t sourceID = ids.first();
-            AssetInfo* info = AssetRegistry::instance().getAsset(sourceID);
-            if (info)
-            {
-                return successResponse(QJsonObject{
-                    {"source_id", static_cast<qint64>(sourceID)},
-                    {"relative_path", info->relativePath},
-                    {"absolute_path", info->absolutePath},
-                    {"sample_rate", static_cast<qint64>(info->metadata.sampleRate)},
-                    {"channels", info->metadata.channels},
-                    {"duration_sec", info->metadata.durationSec},
-                    {"target_parent_id", static_cast<qint64>(itemShortID(targetParent))},
-                    {"target_parent_authoring_handle", static_cast<qint64>(targetParent->objectID)},
-                    {"target_parent_name", targetParent->name}
-                });
-            }
-        }
-
-        return successResponse(QJsonObject{
-            {"success", true},
-            {"count", cmd->successCount()},
-            {"target_parent_id", static_cast<qint64>(itemShortID(targetParent))},
-            {"target_parent_authoring_handle", static_cast<qint64>(targetParent->objectID)},
-            {"target_parent_name", targetParent->name}
-        });
-    }
-    else
-    {
-        return errorResponse("IMPORT_FAILED",
-                             "Failed to import audio file",
-                             "Check if the file exists and is a valid audio file");
-    }
+    const quint64 revision = project->registry().revision();
+    const auto page = readPage(args, revision);
+    if (page.revisionChanged)
+        return errorResponse(CommandError::kRevisionChanged, QStringLiteral("The project revision changed"));
+    return successResponse(paginateItems(unused, page, revision));
 }
-
 
 QJsonObject IPCServer::handleGetAssetInfo(const QJsonObject& args)
 {
@@ -960,7 +773,7 @@ QJsonObject IPCServer::handleGetAssetInfo(const QJsonObject& args)
 
     if (sourceID == 0)
     {
-        return errorResponse("HARKEN_ERR_MISSING_PARAM",
+        return errorResponse(CommandError::kInvalidArguments,
                              "source_id is required");
     }
 
@@ -968,7 +781,7 @@ QJsonObject IPCServer::handleGetAssetInfo(const QJsonObject& args)
     const AssetInfo* asset = registry.getAsset(sourceID);
     if (!asset)
     {
-        return errorResponse("HARKEN_ERR_NOT_FOUND",
+        return errorResponse(CommandError::kObjectNotFound,
                              QString("Asset with source_id %1 not found (registry has %2 assets)")
                                  .arg(sourceID).arg(registry.count()));
     }
@@ -1003,12 +816,16 @@ QJsonObject IPCServer::handleCleanupCache(const QJsonObject& args)
 
 QJsonObject IPCServer::handleListAssets(const QJsonObject& args)
 {
-    Q_UNUSED(args)
 
-    QJsonArray assetArray;
-    for (const AssetInfo* asset : AssetRegistry::instance().getAllAssets())
-    {
-        assetArray.append(QJsonObject{
+    const auto assets = AssetRegistry::instance().getAllAssets();
+
+    auto* project = ProjectManager::instance().currentProject();
+    const quint64 revision = project ? project->registry().revision() : 0;
+    const auto page = readPage(args, revision);
+    if (page.revisionChanged)
+        return errorResponse(CommandError::kRevisionChanged, QStringLiteral("The project revision changed"));
+    return successResponse(paginateItems(assets, page, revision, [](const AssetInfo* asset) {
+        return QJsonObject{
             {"source_id", static_cast<qint64>(asset->sourceID)},
             {"relative_path", asset->relativePath},
             {"format", asset->metadata.originalFormat},
@@ -1016,22 +833,17 @@ QJsonObject IPCServer::handleListAssets(const QJsonObject& args)
             {"sample_rate", static_cast<qint64>(asset->metadata.sampleRate)},
             {"channels", asset->metadata.channels},
             {"is_orphaned", asset->isOrphaned}
-        });
-    }
-
-    return successResponse(QJsonObject{
-        {"count", assetArray.size()},
-        {"assets", assetArray}
-    });
+        };
+    }));
 }
 
 
 
 QJsonObject IPCServer::handleGetMediaStatus(const QJsonObject& args)
 {
-    QJsonArray sourceIDsArr = sourceIDArrayFromArgs(args);
+    QJsonArray sourceIDsArr = args.value(QStringLiteral("source_ids")).toArray();
     if (sourceIDsArr.isEmpty()) {
-        return errorResponse("HARKEN_ERR_MISSING_PARAM",
+        return errorResponse(CommandError::kInvalidArguments,
                              "source_ids array is required",
                              "Provide an array of source_id integers");
     }
@@ -1041,7 +853,7 @@ QJsonObject IPCServer::handleGetMediaStatus(const QJsonObject& args)
     const auto* project = projectManager_ ? projectManager_->currentProject() : nullptr;
     if (args.contains("platform") || !id || !project
         || !ProjectPlatformSemantics::find(project->platforms, *id))
-        return errorResponse("INVALID_PLATFORM", "platform_id must identify a platform in the current project");
+        return errorResponse(CommandError::kInvalidPlatform, "platform_id must identify a platform in the current project");
     const auto platform = *id;
 
     QJsonObject statusMap;
@@ -1068,7 +880,7 @@ QJsonObject IPCServer::handleRescanMediaSources(const QJsonObject& args)
     const auto* project = projectManager_ ? projectManager_->currentProject() : nullptr;
     if (args.contains("platform") || !id || !project
         || !ProjectPlatformSemantics::find(project->platforms, *id))
-        return errorResponse("INVALID_PLATFORM", "platform_id must identify a platform in the current project");
+        return errorResponse(CommandError::kInvalidPlatform, "platform_id must identify a platform in the current project");
     const auto platform = *id;
     const int queued = pool.rescan(platform);
 
@@ -1084,7 +896,7 @@ QJsonObject IPCServer::handleBatchReplaceMedia(const QJsonObject& args)
 {
     QMap<uint32_t, QString> replacements = replacementMapFromArgs(args);
     if (replacements.isEmpty()) {
-        return errorResponse("HARKEN_ERR_MISSING_PARAM",
+        return errorResponse(CommandError::kInvalidArguments,
                              "replacements object is required",
                              "Provide replacements {\"123\": \"/path.wav\"} or items [{source_id, path}]");
     }
@@ -1097,7 +909,6 @@ QJsonObject IPCServer::handleBatchReplaceMedia(const QJsonObject& args)
     for (const auto& r : results) {
         QJsonObject entry;
         entry["source_id"] = static_cast<qint64>(r.sourceID);
-        entry["sourceID"] = static_cast<qint64>(r.sourceID);
         entry["success"] = r.success;
         if (!r.success)
             entry["error"] = r.errorMessage;

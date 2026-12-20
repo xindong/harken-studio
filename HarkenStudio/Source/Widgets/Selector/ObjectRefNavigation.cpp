@@ -18,16 +18,16 @@ ObjectRefNavigation* ObjectRefNavigation::forWidget(QWidget* source)
     return nullptr;
 }
 
-void ObjectRefNavigation::locate(QWidget* source, RefDomain domain, uint32_t id)
+void ObjectRefNavigation::locate(QWidget* source, const RefId& id)
 {
     if (auto* navigation = forWidget(source))
-        emit navigation->locateRequested(domain, id);
+        emit navigation->locateRequested(id);
 }
 
-void ObjectRefNavigation::navigate(QWidget* source, RefDomain domain, uint32_t id)
+void ObjectRefNavigation::navigate(QWidget* source, const RefId& id)
 {
     if (auto* navigation = forWidget(source))
-        emit navigation->navigateRequested(domain, id);
+        emit navigation->navigateRequested(id);
 }
 
 }

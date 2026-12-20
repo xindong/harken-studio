@@ -8,6 +8,7 @@
 #include "Widgets/Common/AxisCrosshair.h"
 
 #include <QElapsedTimer>
+#include <QUuid>
 #include <QWidget>
 #include <QVariantMap>
 #include <harken_studio/ObjectId.h>
@@ -43,7 +44,7 @@ public:
     float heldPeakDb(int channel = 0) const { return displayState().peakBallistics[channel].peakDb; }
     bool clipped(int channel = 0) const { return displayState().clipped[channel]; }
     bool levelAvailable() const { return displayState().levelAvailable; }
-    uint32_t busObjectID() const { return busObjectID_; }
+    QUuid busGuid() const { return busGuid_; }
     Mode mode() const { return mode_; }
     LoudnessMeasurement loudnessMeasurement() const { return loudnessMeasurement_; }
     float loudnessDb() const { return displayState().loudnessBallistics.levelDb; }
@@ -63,7 +64,7 @@ public:
     void setEmbeddedPreferredWidth(int width);
 
 public slots:
-    void setBus(uint32_t objectID);
+    void setBus(const QUuid& busGuid);
     void setMode(Mode mode);
     void setLoudnessMeasurement(LoudnessMeasurement measurement);
     void acceptPeak(float left, float right);
@@ -141,7 +142,7 @@ private:
     std::optional<DisplayState> pausedDisplay_;
     std::array<MeterBallistics, kSpectrumMeterDisplayPoints> spectrumBallistics_{};
     double spectrogramSpeed_ = 2.0;
-    uint32_t busObjectID_ = 0;
+    QUuid busGuid_;
     harken::studio::types::ObjectId busRuntimeId_{};
     QElapsedTimer elapsed_;
 };

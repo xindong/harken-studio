@@ -53,8 +53,8 @@ signals:
     void auditionTargetRequested(const QUuid& target);
     void panelFocused(int panelId);
     void pinToggled(bool pinned);
-    void navigateToItem(uint32_t objectID);
-    void locateItem(uint32_t objectID);
+    void navigateToItem(const QUuid& itemGuid);
+    void locateItem(const QUuid& itemGuid);
     void sourceEditorRequested(const QUuid& soundGuid, const QUuid& entryId);
 
 protected:

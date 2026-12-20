@@ -42,7 +42,7 @@ PlatformLocalMarker::PlatformLocalMarker(QWidget* parent, Surface surface)
     });
     auto& manager = ProjectManager::instance();
     const auto changed = [this](const ProjectItem* item) {
-        if (item && item->guid == item_) refresh();
+        if (item && item->guid() == item_) refresh();
     };
     connect(&manager, &ProjectManager::itemPropertyChanged, this, changed);
     connect(&manager, &ProjectManager::itemPropertyPreviewed, this, changed);
@@ -50,7 +50,7 @@ PlatformLocalMarker::PlatformLocalMarker(QWidget* parent, Surface surface)
     connect(&manager, &ProjectManager::targetPlatformsChanged, this, [this] { refresh(); });
     connect(&manager, &ProjectManager::projectClosed, this, [this] { bind(nullptr, {}); });
     connect(&manager, &ProjectManager::itemDeleted, this, [this](const ProjectItem* item) {
-        if (item && item->guid == item_) bind(nullptr, {});
+        if (item && item->guid() == item_) bind(nullptr, {});
     });
     connect(&PlatformContextService::instance(), &PlatformContextService::contextChanged,
             this, [this] { refresh(); });
@@ -69,7 +69,7 @@ void PlatformLocalMarker::setValuesView(PlatformValuesView view)
 
 void PlatformLocalMarker::bind(const ProjectItem* item, const std::optional<PlatformLocalAddress>& address)
 {
-    item_ = item && address ? item->guid : QUuid{};
+    item_ = item && address ? item->guid() : QUuid{};
     address_ = address;
     refresh();
 }
@@ -267,14 +267,10 @@ std::function<QString(const QVariant&)> PlatformLocalMarker::formatterFor(const 
 {
     return [descriptor](const QVariant& value) -> QString {
         if (descriptor.type == PropType::ObjectRef) {
-            auto& manager = ProjectManager::instance();
-            const bool byGuid = value.metaType().id() == QMetaType::QUuid
-                || value.metaType().id() == QMetaType::QString;
             const auto guid = value.metaType().id() == QMetaType::QUuid ? value.toUuid() : QUuid(value.toString());
-            const auto* target = byGuid ? (guid.isNull() ? nullptr : manager.findItemByGuid(guid))
-                                        : manager.findItemByObjectID(value.toUInt());
-            if (target) return target->name;
-            return (byGuid ? guid.isNull() : value.toUInt() == 0) ? tr("None") : tr("Missing");
+            if (guid.isNull()) return tr("None");
+            const auto* target = ProjectManager::instance().findItemByGuid(guid);
+            return target ? target->name() : tr("Missing");
         }
         if (descriptor.type == PropType::Bool) return value.toBool() ? tr("On") : tr("Off");
         for (const auto& segment : descriptor.segments)

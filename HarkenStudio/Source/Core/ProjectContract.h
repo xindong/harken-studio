@@ -65,7 +65,11 @@ public:
     const QJsonObject& projectRoot() const { return rootDocument_; }
     const QHash<QString, QJsonObject>& documents() const { return documents_; }
     QJsonObject documentById(const QString& id) const { return documents_.value(pathsByGuid_.value(id)); }
+    QString documentPath(const QString& id) const { return pathsByGuid_.value(id); }
     QStringList dependencyPaths(const QStringList& changedPaths) const;
+    void acceptChangedDocuments(const QJsonObject& projectRoot,
+                                const QHash<QString, QJsonObject>& documents,
+                                const QSet<QString>& removedPaths = {});
 
 private:
     friend class ProjectContractRegistry;
@@ -87,6 +91,7 @@ private:
 struct ProjectContractValidationDetails
 {
     bool fullValidation = false;
+    bool reusedBaseline = false;
     QStringList readPaths;
 };
 
@@ -123,7 +128,7 @@ public:
 
 private:
     ProjectContractRegistry() = default;
-    enum class ValidationScope { ChangedDocuments, ChangedDocumentsAndLayout, Project };
+    enum class ValidationScope { ChangedDocuments, ChangedDocumentsAndLayout, ChangedDocumentsAndProjectRules, Project };
     static bool readJsonObject(const QString& path, QJsonObject* object, QString* error,
                                ProjectContractReadContext* context);
     static QStringList validateDocument(int schemaVersion, const QString& documentType,
@@ -143,7 +148,8 @@ private:
                                  bool includePhysicalDocuments = true,
                                  ValidationScope scope = ValidationScope::Project,
                                  const QString& knownRootRelativePath = {},
-                                 const ProjectContractValidationBaseline* previous = nullptr) const;
+                                 const ProjectContractValidationBaseline* previous = nullptr,
+                                 const QSet<QString>& supersededPaths = {}) const;
 };
 
 }

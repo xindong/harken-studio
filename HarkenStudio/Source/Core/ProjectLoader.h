@@ -13,7 +13,6 @@ namespace harken::studio {
 
 class ProjectInstance;
 class FolderSaveState;
-class ProjectIndex;
 
 struct PreparedProject
 {
@@ -30,7 +29,6 @@ struct PreparedProject
     std::shared_ptr<ProjectInstance> instance;
     std::unique_ptr<ProjectData> project;
     std::unique_ptr<FolderSaveState> folderSaveState;
-    std::unique_ptr<ProjectIndex> index;
     std::unique_ptr<IntegrityScanner> integrityScanner;
     IntegrityScanner::Report integrityReport;
     QList<AssetInfo> assets;

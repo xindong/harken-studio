@@ -2,28 +2,25 @@
 #include "../CommandSchemas.h"
 #include "../IPC/DesktopCommandSchemas.h"
 #include "../ActionManager.h"
+#include "../ObjectCommand.h"
 #include "../AttenuationStore.h"
 #include "../AudioEngine.h"
 #include "../NameValidator.h"
 #include "../PlayablePropertyAuthoringV1.h"
 #include "../ProjectManager.h"
-#include "ActionSelectors.h"
 #include "../Components/VSpatial.h"
+#include "../CommandErrors.h"
 #include <QFile>
 #include <QJsonArray>
 #include <algorithm>
 #include <vector>
-
-namespace harken::studio { ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path); }
-namespace harken::studio { ProjectItem* findItemByObjectIDInProject(ProjectData* project, uint32_t objectID); }
-namespace harken::studio { uint32_t itemShortID(const ProjectItem* item); }
 
 namespace harken::studio {
 
 
 static ActionResult engineNotAvailable()
 {
-    return {false, {}, "ENGINE_NOT_AVAILABLE", "AudioEngine not available"};
+    return {false, {}, CommandError::kEngineNotAvailable, "AudioEngine not available"};
 }
 
 static ProjectData* currentProjectFrom(ProjectManager* projectManager)
@@ -58,21 +55,6 @@ static void ensureAttenuationGuid(AttenuationSnapshot& def)
     AttenuationStore::ensureGuid(def);
 }
 
-static QUuid firstGuidArg(const QJsonObject& args, std::initializer_list<const char*> keys)
-{
-    for (const char* key : keys)
-    {
-        const QString qkey = QString::fromLatin1(key);
-        if (args.contains(qkey))
-        {
-            const QUuid value = QUuid::fromString(args.value(qkey).toString().trimmed());
-            if (!value.isNull())
-                return value;
-        }
-    }
-    return {};
-}
-
 static VAttenuation* findAttenuationByGuid(ProjectData* project, const QUuid& guid)
 {
     return AttenuationStore::findByGuid(project, guid);
@@ -98,19 +80,18 @@ static QJsonArray attenuationReferences(
 }
 
 static void applyAttenuationDistanceScaling(ProjectManager* projectManager,
-                                            uint32_t objectID, float scaling)
+                                            const QUuid& itemGuid, float scaling)
 {
     auto* project = currentProjectFrom(projectManager);
     if (!project) return;
-    auto* item = findItemByObjectIDInProject(project, objectID);
+    auto* item = project->registry().item(itemGuid);
     if (!item) return;
     auto* spatialComp = item->comp<VSpatial>();
     if (!spatialComp) return;
     spatialComp->attenuationDistanceScaling = scaling;
-    item->markDirty();
     ProjectManager::resyncItemToRuntime(item);
     if (projectManager)
-        emit projectManager->itemPropertyChanged(item, QStringLiteral("attenuationDistanceScaling"));
+        projectManager->notifyItemPropertyChanged(item, QStringLiteral("attenuationDistanceScaling"));
 }
 
 static QJsonObject attenuationSummary(const VAttenuation& def)
@@ -323,7 +304,7 @@ void registerSpatialActions(ActionManager& mgr,
             uint32_t maxReflOrder = static_cast<uint32_t>(args["max_reflection_order"].toInt(2));
             uint32_t maxDiffOrder = static_cast<uint32_t>(args["max_diffraction_order"].toInt(4));
             bool ok = engine->initSpatialAudio(maxPropDepth, numRays, maxReflOrder, maxDiffOrder);
-            if (!ok) return {false, {}, "INIT_FAILED", "Failed to initialize spatial audio"};
+            if (!ok) return {false, {}, CommandError::kInitFailed, "Failed to initialize spatial audio"};
             return {true, QJsonObject{{"initialized", true}}};
         };
         mgr.registerAction(def);
@@ -341,19 +322,19 @@ void registerSpatialActions(ActionManager& mgr,
             if (!engine) return engineNotAvailable();
             QString path = args["path"].toString();
             if (path.isEmpty())
-                return {false, {}, "MISSING_PARAM", "path is required (path to .vhrtf file)"};
+                return {false, {}, CommandError::kInvalidArguments, "path is required (path to .vhrtf file)"};
             QFile file(path);
             if (!file.open(QIODevice::ReadOnly))
-                return {false, {}, "FILE_NOT_FOUND",
+                return {false, {}, CommandError::kFileNotFound,
                     QString("Cannot open HRTF file: %1").arg(path)};
             QByteArray data = file.readAll();
             if (data.isEmpty())
-                return {false, {}, "FILE_EMPTY", "HRTF file is empty"};
+                return {false, {}, CommandError::kFileEmpty, "HRTF file is empty"};
             bool ok = engine->loadHRTFDatabase(
                 reinterpret_cast<const uint8_t*>(data.constData()),
                 static_cast<uint32_t>(data.size()));
             if (!ok)
-                return {false, {}, "INVALID_FORMAT",
+                return {false, {}, CommandError::kInvalidFormat,
                     "Failed to parse .vhrtf file (check magic/version/data)"};
             return {true, QJsonObject{{"loaded", true}, {"size_bytes", data.size()}}};
         };
@@ -419,7 +400,7 @@ void registerSpatialActions(ActionManager& mgr,
         def.handler = [engine](const QJsonObject& args) -> ActionResult {
             if (!engine) return engineNotAvailable();
             uint64_t goID = static_cast<uint64_t>(args["game_object_id"].toInteger(0));
-            if (goID == 0) return {false, {}, "INVALID_PARAM", "game_object_id required"};
+            if (goID == 0) return {false, {}, CommandError::kInvalidArguments, "game_object_id required"};
             float x = static_cast<float>(args["x"].toDouble(0.0));
             float y = static_cast<float>(args["y"].toDouble(0.0));
             float z = static_cast<float>(args["z"].toDouble(0.0));
@@ -442,7 +423,7 @@ void registerSpatialActions(ActionManager& mgr,
         def.handler = [engine](const QJsonObject& args) -> ActionResult {
             if (!engine) return engineNotAvailable();
             uint64_t goID = static_cast<uint64_t>(args["game_object_id"].toInteger(0));
-            if (goID == 0) return {false, {}, "INVALID_PARAM", "game_object_id required"};
+            if (goID == 0) return {false, {}, CommandError::kInvalidArguments, "game_object_id required"};
             float fwdX = static_cast<float>(args["forward_x"].toDouble(0.0));
             float fwdY = static_cast<float>(args["forward_y"].toDouble(0.0));
             float fwdZ = static_cast<float>(args["forward_z"].toDouble(-1.0));
@@ -465,24 +446,26 @@ void registerSpatialActions(ActionManager& mgr,
         def.undoable = true;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             auto* project = currentProjectFrom(projectManager);
-            if (!project) return {false, {}, "NO_PROJECT", "No project open"};
+            if (!project) return {false, {}, CommandError::kNoProjectOpen, "No project open"};
 
             const QString name = firstStringArg(args, {"name", "attenuation"});
             if (name.isEmpty())
-                return {false, {}, "INVALID_PARAM", "name required"};
+                return {false, {}, CommandError::kInvalidArguments, "name required"};
             NameValidator::Result nameCheck;
             if (!NameValidator::validateItemName(name, ProjectItem::Type::Attenuation, &nameCheck))
-                return {false, {}, "INVALID_NAME", NameValidator::resultMessage(nameCheck)};
+                return {false, {}, CommandError::kInvalidName, NameValidator::resultMessage(nameCheck)};
             AttenuationSnapshot attenuation;
             const bool hasExplicitDefinition = args.value("definition").isObject();
             if (hasExplicitDefinition)
                 attenuation = AttenuationSnapshot::fromJson(args.value("definition").toObject());
-            const QUuid explicitGuid = firstGuidArg(args, {"guid", "attenuation_guid"});
-            if (!explicitGuid.isNull())
-                attenuation.guid = explicitGuid;
+            const auto requested = readCreateGuid(project, args.value(QStringLiteral("id")));
+            if (!requested.code.isEmpty())
+                return {false, {}, requested.code, requested.message};
+            if (requested.present)
+                attenuation.guid = requested.guid;
             ensureAttenuationGuid(attenuation);
             if (findAttenuationByGuid(project, attenuation.guid))
-                return {false, {}, "ALREADY_EXISTS", "Attenuation guid already exists: " + attenuationGuidString(attenuation.guid)};
+                return {false, {}, CommandError::kAlreadyExists, "Attenuation guid already exists: " + attenuationGuidString(attenuation.guid)};
             attenuation.name = name;
             if (args.contains("max_distance"))
                 attenuation.maxDistance = std::max(0.0f, static_cast<float>(args.value("max_distance").toDouble(attenuation.maxDistance)));
@@ -498,13 +481,15 @@ void registerSpatialActions(ActionManager& mgr,
 
             const auto* created = AttenuationStore::create(project, attenuation, projectManager);
             if (!created)
-                return {false, {}, "INVALID_PARAM", "Invalid Attenuation definition"};
+                return {false, {}, CommandError::kInvalidArguments, "Invalid Attenuation definition"};
 
             const QJsonObject createdJson = created->snapshot().toJson();
-            const QString createdName = created->hostItem()->name;
+            const QString createdName = created->hostItem()->name();
             ActionResult r;
             r.success = true;
-            r.data = QJsonObject{{"name", createdName}, {"guid", attenuationGuidString(attenuation.guid)}, {"definition", createdJson}};
+            QJsonObject data = objectIdentity(project, created->hostItem());
+            data.insert(QStringLiteral("definition"), createdJson);
+            r.data = data;
             r.undoText = QStringLiteral("Create Attenuation");
             r.undoFn = [projectManager, name = createdName, guid = attenuation.guid]() {
                 auto* proj = currentProjectFrom(projectManager);
@@ -514,6 +499,7 @@ void registerSpatialActions(ActionManager& mgr,
                 auto* proj = currentProjectFrom(projectManager);
                 upsertAttenuation(proj, name, createdJson, projectManager);
             };
+            r.authoringWriteSet = QSet<QUuid>{attenuation.guid};
             return r;
         };
         mgr.registerAction(def);
@@ -525,42 +511,37 @@ void registerSpatialActions(ActionManager& mgr,
         def.displayName = "Rename Attenuation";
         def.category = "spatial";
         def.paramSchema = commandInputSchema(def.id);
-        def.undoable = false;
+        def.undoable = true;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             auto* project = currentProjectFrom(projectManager);
-            if (!project) return {false, {}, "NO_PROJECT", "No project open"};
+            if (!project) return {false, {}, CommandError::kNoProjectOpen, "No project open"};
 
-            const QString oldName = firstStringArg(args, {"guid", "path", "old_name", "oldName", "from", "name", "attenuation"});
-            const QString newName = firstStringArg(args, {"new_name", "newName", "to"});
-            if (oldName.isEmpty())
-                return {false, {}, "INVALID_PARAM", "old_name required"};
+            const QString newName = args.value(QStringLiteral("new_name")).toString();
             if (newName.isEmpty())
-                return {false, {}, "INVALID_PARAM", "new_name required"};
-            const auto selected = resolveProjectSelector(project, oldName, ProjectItem::Type::Attenuation);
-            if (!selected.ok)
-                return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
-            const QString previousName = selected.item->name;
+                return {false, {}, CommandError::kInvalidArguments, "new_name required"};
+            const auto selected = resolveObject(project, args.value(QStringLiteral("id")).toString());
+            if (!selected.item || selected.item->type != ProjectItem::Type::Attenuation)
+                return {false, {}, selected.item ? CommandError::kInvalidArguments : selected.code,
+                        selected.item ? QStringLiteral("Object is not an Attenuation") : selected.message};
+            const QString previousName = selected.item->name();
             if (previousName == newName)
-                return {false, {}, "NO_CHANGE", "New Attenuation name matches the old name"};
+                return {false, {}, CommandError::kNoChange, "New Attenuation name matches the old name"};
             auto* attenuation = selected.item->comp<VAttenuation>();
-            const QUuid guid = attenuation->hostItem()->guid;
             QString referenceError;
             const QJsonArray references = attenuationReferences(project, *attenuation, &referenceError);
             if (!referenceError.isEmpty())
-                return {false, {}, "INVALID_PROJECT", referenceError};
+                return {false, {}, CommandError::kInvalidProject, referenceError};
             auto& pm = projectManager ? *projectManager : ProjectManager::instance();
             if (!pm.renameItem(attenuation->hostItem(), newName))
-                return {false, {}, "RENAME_FAILED", "Could not rename Attenuation: " + oldName};
+                return {false, {}, CommandError::kRenameFailed, "Could not rename Attenuation: " + previousName};
 
             ActionResult r;
             r.success = true;
-            r.data = QJsonObject{
-                {"old_name", previousName},
-                {"new_name", attenuation->hostItem()->name},
-                {"guid", attenuationGuidString(guid)},
-                {"updated_reference_count", references.size()},
-                {"references", references}
-            };
+            QJsonObject data = objectIdentity(project, attenuation->hostItem());
+            data.insert(QStringLiteral("old_name"), previousName);
+            data.insert(QStringLiteral("updated_reference_count"), references.size());
+            data.insert(QStringLiteral("references"), references);
+            r.data = data;
             return r;
         };
         mgr.registerAction(def);
@@ -572,34 +553,32 @@ void registerSpatialActions(ActionManager& mgr,
         def.displayName = "Delete Attenuation";
         def.category = "spatial";
         def.paramSchema = commandInputSchema(def.id);
-        def.undoable = false;
+        def.undoable = true;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             auto* project = currentProjectFrom(projectManager);
-            if (!project) return {false, {}, "NO_PROJECT", "No project open"};
+            if (!project) return {false, {}, CommandError::kNoProjectOpen, "No project open"};
 
-            const QString name = firstStringArg(args, {"guid", "path", "name", "attenuation"});
-            if (name.isEmpty())
-                return {false, {}, "INVALID_PARAM", "name required"};
-            const auto selected = resolveProjectSelector(project, name, ProjectItem::Type::Attenuation);
-            if (!selected.ok)
-                return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
+            const auto selected = resolveObject(project, args.value(QStringLiteral("id")).toString());
+            if (!selected.item || selected.item->type != ProjectItem::Type::Attenuation)
+                return {false, {}, selected.item ? CommandError::kInvalidArguments : selected.code,
+                        selected.item ? QStringLiteral("Object is not an Attenuation") : selected.message};
             auto* attenuation = selected.item->comp<VAttenuation>();
 
             QString referenceError;
             attenuationReferences(project, *attenuation, &referenceError);
             if (!referenceError.isEmpty())
-                return {false, {}, "INVALID_PROJECT", referenceError};
+                return {false, {}, CommandError::kInvalidProject, referenceError};
 
-            const QString resolvedName = attenuation->hostItem()->name;
-            const QUuid resolvedGuid = attenuation->hostItem()->guid;
             const QJsonObject deletedJson = attenuation->snapshot().toJson();
+            QJsonObject data = objectIdentity(project, attenuation->hostItem());
+            data.insert(QStringLiteral("definition"), deletedJson);
             auto& manager = projectManager ? *projectManager : ProjectManager::instance();
             if (!manager.deleteItem(attenuation->hostItem()))
-                return {false, {}, "DELETE_FAILED", "Could not delete Attenuation"};
+                return {false, {}, CommandError::kDeleteFailed, "Could not delete Attenuation"};
 
             ActionResult r;
             r.success = true;
-            r.data = QJsonObject{{"name", resolvedName}, {"guid", attenuationGuidString(resolvedGuid)}, {"definition", deletedJson}};
+            r.data = data;
             return r;
         };
         mgr.registerAction(def);
@@ -612,14 +591,18 @@ void registerSpatialActions(ActionManager& mgr,
         def.displayName = "List Attenuations";
         def.category = "spatial";
         def.undoable = false;
-        def.handler = [projectManager](const QJsonObject&) -> ActionResult {
+        def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             auto* project = currentProjectFrom(projectManager);
-            if (!project) return {false, {}, "NO_PROJECT", "No project open"};
+            if (!project) return {false, {}, CommandError::kNoProjectOpen, "No project open"};
 
-            QJsonArray items;
-            for (const auto* attenuation : AttenuationStore::all(*project))
-                items.append(attenuationSummary(*attenuation));
-            return {true, QJsonObject{{"count", items.size()}, {"attenuations", items}}};
+            const auto attenuations = AttenuationStore::all(*project);
+            const quint64 revision = project->registry().revision();
+            const auto page = readPage(args, revision);
+            if (page.revisionChanged)
+                return {false, {}, CommandError::kRevisionChanged, "The project revision changed"};
+            return {true, paginateItems(attenuations, page, revision, [](const VAttenuation* attenuation) {
+                return attenuationSummary(*attenuation);
+            })};
         };
         mgr.registerAction(def);
     }
@@ -633,18 +616,16 @@ void registerSpatialActions(ActionManager& mgr,
         def.undoable = false;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             auto* project = currentProjectFrom(projectManager);
-            if (!project) return {false, {}, "NO_PROJECT", "No project open"};
+            if (!project) return {false, {}, CommandError::kNoProjectOpen, "No project open"};
 
-            const QString name = firstStringArg(args, {"name", "attenuation"});
-            const QUuid guid = firstGuidArg(args, {"guid", "attenuation_guid"});
-            if (name.isEmpty() && guid.isNull())
-                return {false, {}, "INVALID_PARAM", "name or guid required"};
-            const auto selected = resolveProjectSelector(project,
-                guid.isNull() ? name : attenuationGuidString(guid), ProjectItem::Type::Attenuation);
-            if (!selected.ok)
-                return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
+            const auto selected = resolveObject(project, args.value(QStringLiteral("id")).toString());
+            if (!selected.item || selected.item->type != ProjectItem::Type::Attenuation)
+                return {false, {}, selected.item ? CommandError::kInvalidArguments : selected.code,
+                        selected.item ? QStringLiteral("Object is not an Attenuation") : selected.message};
             auto* attenuation = selected.item->comp<VAttenuation>();
-            return {true, QJsonObject{{"definition", attenuation->snapshot().toJson()}}};
+            QJsonObject data = objectIdentity(project, selected.item);
+            data.insert(QStringLiteral("definition"), attenuation->snapshot().toJson());
+            return {true, data};
         };
         mgr.registerAction(def);
     }
@@ -658,47 +639,34 @@ void registerSpatialActions(ActionManager& mgr,
         def.undoable = true;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             auto* project = currentProjectFrom(projectManager);
-            if (!project) return {false, {}, "NO_PROJECT", "No project open"};
+            if (!project) return {false, {}, CommandError::kNoProjectOpen, "No project open"};
 
-            const QString name = firstStringArg(args, {"name", "attenuation"});
-            const QUuid guid = firstGuidArg(args, {"guid", "attenuation_guid"});
-            if (name.isEmpty() && guid.isNull())
-                return {false, {}, "INVALID_PARAM", "name or guid required"};
-            const QString curveName = firstStringArg(args, {"curve", "curve_type", "type"});
+            const auto selected = resolveObject(project, args.value(QStringLiteral("id")).toString());
+            if (!selected.item || selected.item->type != ProjectItem::Type::Attenuation)
+                return {false, {}, selected.item ? CommandError::kInvalidArguments : selected.code,
+                        selected.item ? QStringLiteral("Object is not an Attenuation") : selected.message};
+            const QString curveName = args.value(QStringLiteral("curve")).toString();
             if (curveName.isEmpty())
-                return {false, {}, "INVALID_PARAM", "curve required (volume)"};
+                return {false, {}, CommandError::kInvalidArguments, "curve required (volume)"};
             if (!args.value("points").isArray())
-                return {false, {}, "INVALID_PARAM", "points array required"};
-
-            const auto selected = resolveProjectSelector(project,
-                guid.isNull() ? name : attenuationGuidString(guid), ProjectItem::Type::Attenuation);
-            if (!selected.ok && selected.errorCode == QStringLiteral("AMBIGUOUS_SELECTOR"))
-                return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
-            auto* attenuation = selected.item ? selected.item->comp<VAttenuation>() : nullptr;
-            const bool existedBefore = (attenuation != nullptr);
+                return {false, {}, CommandError::kInvalidArguments, "points array required"};
+            auto* attenuation = selected.item->comp<VAttenuation>();
             if (!attenuation)
-            {
-                if (!args.value("create_if_missing").toBool(false))
-                    return {false, {}, "NOT_FOUND", "Attenuation not found: " + (name.isEmpty() ? attenuationGuidString(guid) : name)};
-                if (name.isEmpty())
-                    return {false, {}, "INVALID_PARAM", "name required when create_if_missing is true"};
-            }
+                return {false, {}, CommandError::kObjectNotFound, "Attenuation not found"};
 
             AttenuationDimension dimensionType = AttenuationDimension::Volume;
             if (!attenuationDimensionFromName(curveName, &dimensionType))
-                return {false, {}, "INVALID_PARAM", "Unknown curve: " + curveName};
+                return {false, {}, CommandError::kInvalidArguments, "Unknown curve: " + curveName};
 
             QString error;
             QVector<CurvePointDef> parsed = parseCurvePoints(args.value("points").toArray(), &error);
             if (!error.isEmpty())
-                return {false, {}, "INVALID_PARAM", error};
+                return {false, {}, CommandError::kInvalidArguments, error};
             QVector<CurveHandlePairDef> parsedHandles =
                 parseCurveHandles(args.value("handles"));
             attenuationNormalizeCurve(dimensionType, parsed, parsedHandles);
 
-            auto candidate = attenuation ? attenuation->snapshot() : AttenuationSnapshot{};
-            candidate.name = attenuation ? attenuation->hostItem()->name : name;
-            candidate.guid = attenuation ? attenuation->hostItem()->guid : guid;
+            auto candidate = attenuation->snapshot();
             auto& dimension = candidate.ensureDimension(dimensionType);
             dimension.curve = parsed;
             dimension.handles = parsedHandles;
@@ -713,33 +681,13 @@ void registerSpatialActions(ActionManager& mgr,
                 ? QStringLiteral("Set Attenuation Curve")
                 : undoText;
             const auto data = candidate.toJson();
-            if (!attenuation) {
-                VAttenuation validated;
-                if (!validated.setField("maxDistance", candidate.maxDistance)
-                    || !validated.setDimensions(data.value("dimensions").toArray()))
-                    return {false, {}, "INVALID_PARAM", "Invalid Attenuation fields"};
-                attenuation = AttenuationStore::create(project, candidate, projectManager);
-                if (!attenuation)
-                    return {false, {}, "INVALID_PARAM", "Invalid Attenuation definition"};
-            }
             auto* manager = projectManager ? projectManager : &ProjectManager::instance();
             ActionResult r = AttenuationStore::edit(manager, *attenuation,
                 {{"dimensions", data.value("dimensions")}, {"maxDistance", candidate.maxDistance}},
                 text, ActionManager::instance().executeOriginator());
             if (!r.success) return r;
-            if (!existedBefore) {
-                const auto created = attenuation->snapshot();
-                r.undoText = text;
-                r.undoFn = [projectManager, guid = created.guid, name = created.name] {
-                    eraseAttenuationByIdentity(currentProjectFrom(projectManager), guid, name, projectManager);
-                };
-                r.redoFn = [projectManager, created] {
-                    AttenuationStore::upsertJson(currentProjectFrom(projectManager), created.name,
-                                                created.toJson(), projectManager);
-                };
-            }
             auto resultData = r.data;
-            resultData.insert("name", attenuation->hostItem()->name);
+            resultData.insert("name", attenuation->hostItem()->name());
             resultData.insert("curve", QLatin1String(attenuationDimensionName(dimensionType)));
             resultData.insert("point_count", parsed.size());
             r.data = resultData;
@@ -757,24 +705,20 @@ void registerSpatialActions(ActionManager& mgr,
         def.undoable = true;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             auto* project = currentProjectFrom(projectManager);
-            if (!project) return {false, {}, "NO_PROJECT", "No project open"};
+            if (!project) return {false, {}, CommandError::kNoProjectOpen, "No project open"};
 
-            const QString name = firstStringArg(args, {"name", "attenuation"});
-            const QUuid guid = firstGuidArg(args, {"guid", "attenuation_guid"});
-            if (name.isEmpty() && guid.isNull())
-                return {false, {}, "INVALID_PARAM", "name or guid required"};
-            const QString dimensionName = firstStringArg(args, {"dimension", "curve", "type"});
+            const auto selected = resolveObject(project, args.value(QStringLiteral("id")).toString());
+            if (!selected.item || selected.item->type != ProjectItem::Type::Attenuation)
+                return {false, {}, selected.item ? CommandError::kInvalidArguments : selected.code,
+                        selected.item ? QStringLiteral("Object is not an Attenuation") : selected.message};
+            const QString dimensionName = args.value(QStringLiteral("dimension")).toString();
             AttenuationDimension dimensionType = AttenuationDimension::Volume;
             if (dimensionName.isEmpty() || !attenuationDimensionFromName(dimensionName, &dimensionType))
-                return {false, {}, "INVALID_PARAM", "dimension required (volume or pitch)"};
+                return {false, {}, CommandError::kInvalidArguments, "dimension required (volume or pitch)"};
 
-            const auto selected = resolveProjectSelector(project,
-                guid.isNull() ? name : attenuationGuidString(guid), ProjectItem::Type::Attenuation);
-            if (!selected.ok)
-                return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
             auto* attenuation = selected.item->comp<VAttenuation>();
             if (attenuation->dimension(dimensionType))
-                return {false, {}, "ALREADY_EXISTS",
+                return {false, {}, CommandError::kAlreadyExists,
                         QString("Dimension already exists: %1").arg(QLatin1String(attenuationDimensionName(dimensionType)))};
 
             auto candidate = attenuation->snapshot();
@@ -787,7 +731,7 @@ void registerSpatialActions(ActionManager& mgr,
                 QStringLiteral("Add Attenuation Dimension"), ActionManager::instance().executeOriginator());
             if (!r.success) return r;
             auto data = r.data;
-            data.insert("name", attenuation->hostItem()->name);
+            data.insert("name", attenuation->hostItem()->name());
             data.insert("dimension", QLatin1String(attenuationDimensionName(dimensionType)));
             r.data = data;
             return r;
@@ -804,24 +748,20 @@ void registerSpatialActions(ActionManager& mgr,
         def.undoable = true;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             auto* project = currentProjectFrom(projectManager);
-            if (!project) return {false, {}, "NO_PROJECT", "No project open"};
+            if (!project) return {false, {}, CommandError::kNoProjectOpen, "No project open"};
 
-            const QString name = firstStringArg(args, {"name", "attenuation"});
-            const QUuid guid = firstGuidArg(args, {"guid", "attenuation_guid"});
-            if (name.isEmpty() && guid.isNull())
-                return {false, {}, "INVALID_PARAM", "name or guid required"};
-            const QString dimensionName = firstStringArg(args, {"dimension", "curve", "type"});
+            const auto selected = resolveObject(project, args.value(QStringLiteral("id")).toString());
+            if (!selected.item || selected.item->type != ProjectItem::Type::Attenuation)
+                return {false, {}, selected.item ? CommandError::kInvalidArguments : selected.code,
+                        selected.item ? QStringLiteral("Object is not an Attenuation") : selected.message};
+            const QString dimensionName = args.value(QStringLiteral("dimension")).toString();
             AttenuationDimension dimensionType = AttenuationDimension::Volume;
             if (dimensionName.isEmpty() || !attenuationDimensionFromName(dimensionName, &dimensionType))
-                return {false, {}, "INVALID_PARAM", "dimension required (volume or pitch)"};
+                return {false, {}, CommandError::kInvalidArguments, "dimension required (volume or pitch)"};
 
-            const auto selected = resolveProjectSelector(project,
-                guid.isNull() ? name : attenuationGuidString(guid), ProjectItem::Type::Attenuation);
-            if (!selected.ok)
-                return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
             auto* attenuation = selected.item->comp<VAttenuation>();
             if (!attenuation->dimension(dimensionType))
-                return {false, {}, "NOT_FOUND",
+                return {false, {}, CommandError::kNotFound,
                         QString("Dimension not found: %1").arg(QLatin1String(attenuationDimensionName(dimensionType)))};
 
             auto candidate = attenuation->snapshot();
@@ -832,7 +772,7 @@ void registerSpatialActions(ActionManager& mgr,
                 QStringLiteral("Remove Attenuation Dimension"), ActionManager::instance().executeOriginator());
             if (!r.success) return r;
             auto data = r.data;
-            data.insert("name", attenuation->hostItem()->name);
+            data.insert("name", attenuation->hostItem()->name());
             data.insert("dimension", QLatin1String(attenuationDimensionName(dimensionType)));
             r.data = data;
             return r;
@@ -845,43 +785,30 @@ void registerSpatialActions(ActionManager& mgr,
         def.id = "bind_attenuation_to_object";
         def.displayName = "Bind Attenuation to Object";
         def.category = "spatial";
-        def.paramSchema = QJsonObject{{"path", "string"}, {"object_id", "uint32"}, {"attenuation", "string"}, {"attenuation_guid", "string"}};
+        def.paramSchema = QJsonObject{};
         def.undoable = true;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             auto* project = currentProjectFrom(projectManager);
-            if (!project) return {false, {}, "NO_PROJECT", "No project open"};
+            if (!project) return {false, {}, CommandError::kNoProjectOpen, "No project open"};
 
-            const QString path = firstStringArg(args, {"path", "object_path", "target_object"});
-            const uint32_t objectID = static_cast<uint32_t>(args.value("object_id").toInteger(
-                static_cast<qint64>(args.value("object_id").toDouble(0))));
-            if (path.isEmpty() && objectID == 0)
-                return {false, {}, "INVALID_PARAM", "path or object_id required"};
-            auto* item = objectID != 0
-                ? findItemByObjectIDInProject(project, objectID)
-                : findItemByPathInProject(project, path);
-            if (!item)
-                return {false, {}, "NOT_FOUND",
-                    objectID != 0
-                        ? QString("Item not found: object_id=%1").arg(objectID)
-                        : QString("Item not found: %1").arg(path)};
+            const auto object = resolveObject(project, args.value(QStringLiteral("id")).toString());
+            if (!object.item)
+                return {false, {}, object.code, object.message};
+            auto* item = object.item;
             if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type))
-                return {false, {}, "FIELD_GROUP_COMMAND_REQUIRED",
+                return {false, {}, CommandError::kFieldGroupCommandRequired,
                         "Use field group commands to edit Spatial Rating"};
 
-            const QString name = firstStringArg(args, {"attenuation", "name"});
-            const QUuid guid = firstGuidArg(args, {"guid", "attenuation_guid"});
-            if (name.isEmpty() && guid.isNull())
-                return {false, {}, "INVALID_PARAM", "attenuation or attenuation_guid required"};
-            const auto selected = resolveProjectSelector(project,
-                guid.isNull() ? name : attenuationGuidString(guid), ProjectItem::Type::Attenuation);
-            if (!selected.ok)
-                return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
-            auto* attenuation = selected.item->comp<VAttenuation>();
-            const QString resolvedName = attenuation->hostItem()->name;
+            const auto attenuationObject = resolveObject(project, args.value(QStringLiteral("attenuation_id")).toString());
+            if (!attenuationObject.item || attenuationObject.item->type != ProjectItem::Type::Attenuation)
+                return {false, {}, attenuationObject.item ? CommandError::kInvalidReference : attenuationObject.code,
+                        attenuationObject.item ? QStringLiteral("attenuation_id must identify an Attenuation") : attenuationObject.message};
+            auto* attenuation = attenuationObject.item->comp<VAttenuation>();
+            const QString resolvedName = attenuation->hostItem()->name();
 
             auto* spatialComp = item->comp<VSpatial>();
             if (!spatialComp)
-                return {false, {}, "NO_COMPONENT", "Item has no VSpatial"};
+                return {false, {}, CommandError::kNoComponent, "Item has no VSpatial"};
             constexpr auto propertyId = static_cast<uint8_t>(
                 harkenplayableproperties::PlayablePropertyIdV1::SpatialAttenuationRef);
             const auto locator = PlayablePropertyAuthoringV1::definitionLocator(*item);
@@ -889,28 +816,26 @@ void registerSpatialActions(ActionManager& mgr,
                 *item, *locator, propertyId, std::nullopt) : std::nullopt;
             const harken::studio::types::ObjectId stableId = AttenuationStore::runtimeId(*project, *attenuation);
             if (!previous || harken::studio::types::IsNull(stableId))
-                return {false, {}, "INVALID_STATE", "Attenuation binding has no canonical identity"};
-            const uint32_t capObjectID = item->objectID;
+                return {false, {}, CommandError::kInvalidState, "Attenuation binding has no canonical identity"};
+            const QUuid capGuid = item->guid();
             const PlayablePropertyStateV1 bound{true, objectIdString(stableId)};
-            if (!AttenuationStore::applyBinding(projectManager, capObjectID, bound))
-                return {false, {}, "INVALID_STATE", "Attenuation override could not be written"};
+            if (!AttenuationStore::applyBinding(projectManager, capGuid, bound))
+                return {false, {}, CommandError::kInvalidState, "Attenuation override could not be written"};
 
             ActionResult r;
             r.success = true;
-            r.data = QJsonObject{
-                {"path", path},
-                {"object_id", static_cast<qint64>(itemShortID(item))},
-                {"authoring_handle", static_cast<qint64>(capObjectID)},
-                {"attenuation", resolvedName},
-                {"attenuation_guid", attenuationGuidString(attenuation->hostItem()->guid)}
-            };
+            r.data = objectIdentity(project, item);
+            r.data.insert(QStringLiteral("attenuation_id"),
+                attenuation->hostItem()->guid().toString(QUuid::WithoutBraces).toLower());
+            r.data.insert(QStringLiteral("attenuation"), resolvedName);
             r.undoText = QStringLiteral("Bind Attenuation");
-            r.undoFn = [projectManager, capObjectID, previous = *previous]() {
-                AttenuationStore::applyBinding(projectManager, capObjectID, previous);
+            r.undoFn = [projectManager, capGuid, previous = *previous]() {
+                AttenuationStore::applyBinding(projectManager, capGuid, previous);
             };
-            r.redoFn = [projectManager, capObjectID, bound]() {
-                AttenuationStore::applyBinding(projectManager, capObjectID, bound);
+            r.redoFn = [projectManager, capGuid, bound]() {
+                AttenuationStore::applyBinding(projectManager, capGuid, bound);
             };
+            r.authoringWriteSet = QSet<QUuid>{item->guid()};
             return r;
         };
         mgr.registerAction(def);
@@ -921,65 +846,52 @@ void registerSpatialActions(ActionManager& mgr,
         def.id = "unbind_attenuation_from_object";
         def.displayName = "Unbind Attenuation from Object";
         def.category = "spatial";
-        def.paramSchema = QJsonObject{{"path", "string"}, {"object_id", "uint32"}};
+        def.paramSchema = commandInputSchema(QStringLiteral("delete_item"));
         def.undoable = true;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             auto* project = currentProjectFrom(projectManager);
-            if (!project) return {false, {}, "NO_PROJECT", "No project open"};
+            if (!project) return {false, {}, CommandError::kNoProjectOpen, "No project open"};
 
-            const QString path = firstStringArg(args, {"path", "object_path", "target_object"});
-            const uint32_t objectID = static_cast<uint32_t>(args.value("object_id").toInteger(
-                static_cast<qint64>(args.value("object_id").toDouble(0))));
-            if (path.isEmpty() && objectID == 0)
-                return {false, {}, "INVALID_PARAM", "path or object_id required"};
-
-            auto* item = objectID != 0
-                ? findItemByObjectIDInProject(project, objectID)
-                : findItemByPathInProject(project, path);
-            if (!item)
-                return {false, {}, "NOT_FOUND",
-                    objectID != 0
-                        ? QString("Item not found: object_id=%1").arg(objectID)
-                        : QString("Item not found: %1").arg(path)};
+            const auto object = resolveObject(project, args.value(QStringLiteral("id")).toString());
+            if (!object.item)
+                return {false, {}, object.code, object.message};
+            auto* item = object.item;
             if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type))
-                return {false, {}, "FIELD_GROUP_COMMAND_REQUIRED",
+                return {false, {}, CommandError::kFieldGroupCommandRequired,
                         "Use field group commands to edit Spatial Rating"};
 
             auto* spatialComp = item->comp<VSpatial>();
             if (!spatialComp)
-                return {false, {}, "NO_COMPONENT", "Item has no VSpatial"};
+                return {false, {}, CommandError::kNoComponent, "Item has no VSpatial"};
             constexpr auto propertyId = static_cast<uint8_t>(
                 harkenplayableproperties::PlayablePropertyIdV1::SpatialAttenuationRef);
             const auto locator = PlayablePropertyAuthoringV1::definitionLocator(*item);
             const auto previous = locator ? PlayablePropertyAuthoringV1::readProperty(
                 *item, *locator, propertyId, std::nullopt) : std::nullopt;
             if (!previous || !previous->present)
-                return {false, {}, "NOT_FOUND", "No attenuation bound to object"};
+                return {false, {}, CommandError::kNotFound, "No attenuation bound to object"};
 
             const auto* attenuation = AttenuationStore::findByStableId(
                 project, spatialComp->attenuationRef);
-            const QString oldName = attenuation ? attenuation->hostItem()->name : QString();
-            const QUuid oldGuid = attenuation ? attenuation->hostItem()->guid : QUuid();
-            const uint32_t capObjectID = item->objectID;
-            if (!AttenuationStore::applyBinding(projectManager, capObjectID, {}))
-                return {false, {}, "INVALID_STATE", "Attenuation override could not be cleared"};
+            const QString oldName = attenuation ? attenuation->hostItem()->name() : QString();
+            const QUuid oldGuid = attenuation ? attenuation->hostItem()->guid() : QUuid();
+            const QUuid capGuid = item->guid();
+            if (!AttenuationStore::applyBinding(projectManager, capGuid, {}))
+                return {false, {}, CommandError::kInvalidState, "Attenuation override could not be cleared"};
 
             ActionResult r;
             r.success = true;
-            r.data = QJsonObject{
-                {"path", path},
-                {"object_id", static_cast<qint64>(itemShortID(item))},
-                {"authoring_handle", static_cast<qint64>(capObjectID)},
-                {"attenuation", oldName},
-                {"attenuation_guid", attenuationGuidString(oldGuid)}
-            };
+            r.data = objectIdentity(project, item);
+            r.data.insert(QStringLiteral("attenuation_id"), oldGuid.toString(QUuid::WithoutBraces).toLower());
+            r.data.insert(QStringLiteral("attenuation"), oldName);
             r.undoText = QStringLiteral("Unbind Attenuation");
-            r.undoFn = [projectManager, capObjectID, previous = *previous]() {
-                AttenuationStore::applyBinding(projectManager, capObjectID, previous);
+            r.undoFn = [projectManager, capGuid, previous = *previous]() {
+                AttenuationStore::applyBinding(projectManager, capGuid, previous);
             };
-            r.redoFn = [projectManager, capObjectID]() {
-                AttenuationStore::applyBinding(projectManager, capObjectID, {});
+            r.redoFn = [projectManager, capGuid]() {
+                AttenuationStore::applyBinding(projectManager, capGuid, {});
             };
+            r.authoringWriteSet = QSet<QUuid>{item->guid()};
             return r;
         };
         mgr.registerAction(def);
@@ -990,59 +902,44 @@ void registerSpatialActions(ActionManager& mgr,
         def.id = "set_attenuation_distance_scaling";
         def.displayName = "Set Attenuation Distance Scaling";
         def.category = "spatial";
-        def.paramSchema = QJsonObject{{"path", "string"}, {"object_id", "uint32"}, {"scaling", "float"}};
         def.undoable = true;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             auto* project = currentProjectFrom(projectManager);
-            if (!project) return {false, {}, "NO_PROJECT", "No project open"};
+            if (!project) return {false, {}, CommandError::kNoProjectOpen, "No project open"};
 
-            const QString path = firstStringArg(args, {"path", "object_path", "target_object"});
-            const uint32_t objectID = static_cast<uint32_t>(args.value("object_id").toInteger(
-                static_cast<qint64>(args.value("object_id").toDouble(0))));
-            if (path.isEmpty() && objectID == 0)
-                return {false, {}, "INVALID_PARAM", "path or object_id required"};
+            const auto object = resolveObject(project, args.value(QStringLiteral("id")).toString());
+            if (!object.item)
+                return {false, {}, object.code, object.message};
+            auto* item = object.item;
             if (!args.contains("scaling"))
-                return {false, {}, "INVALID_PARAM", "scaling required (0.01-100, 1.0=100%)"};
-
-            auto* item = objectID != 0
-                ? findItemByObjectIDInProject(project, objectID)
-                : findItemByPathInProject(project, path);
-            if (!item)
-                return {false, {}, "NOT_FOUND",
-                    objectID != 0
-                        ? QString("Item not found: object_id=%1").arg(objectID)
-                        : QString("Item not found: %1").arg(path)};
+                return {false, {}, CommandError::kInvalidArguments, "scaling required (0.01-100, 1.0=100%)"};
             if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type))
-                return {false, {}, "FIELD_GROUP_COMMAND_REQUIRED",
+                return {false, {}, CommandError::kFieldGroupCommandRequired,
                         "Use field group commands to edit Spatial Rating"};
 
             auto* spatialComp = item->comp<VSpatial>();
             if (!spatialComp)
-                return {false, {}, "NO_COMPONENT", "Item has no VSpatial"};
+                return {false, {}, CommandError::kNoComponent, "Item has no VSpatial"};
             const float clamped = std::clamp(static_cast<float>(args.value("scaling").toDouble(1.0)), 0.01f, 100.0f);
             const float oldScaling = spatialComp->attenuationDistanceScaling;
-            const uint32_t capObjectID = item->objectID;
+            const QUuid capGuid = item->guid();
             spatialComp->attenuationDistanceScaling = clamped;
-            item->markDirty();
             ProjectManager::resyncItemToRuntime(item);
             if (projectManager)
-                emit projectManager->itemPropertyChanged(item, QStringLiteral("attenuationDistanceScaling"));
+                projectManager->notifyItemPropertyChanged(item, QStringLiteral("attenuationDistanceScaling"));
 
             ActionResult r;
             r.success = true;
-            r.data = QJsonObject{
-                {"path", path},
-                {"object_id", static_cast<qint64>(itemShortID(item))},
-                {"authoring_handle", static_cast<qint64>(capObjectID)},
-                {"attenuation_distance_scaling", static_cast<double>(clamped)}
-            };
+            r.data = objectIdentity(project, item);
+            r.data.insert(QStringLiteral("attenuation_distance_scaling"), static_cast<double>(clamped));
             r.undoText = QStringLiteral("Set Attenuation Distance Scaling");
-            r.undoFn = [projectManager, capObjectID, oldScaling]() {
-                applyAttenuationDistanceScaling(projectManager, capObjectID, oldScaling);
+            r.undoFn = [projectManager, capGuid, oldScaling]() {
+                applyAttenuationDistanceScaling(projectManager, capGuid, oldScaling);
             };
-            r.redoFn = [projectManager, capObjectID, clamped]() {
-                applyAttenuationDistanceScaling(projectManager, capObjectID, clamped);
+            r.redoFn = [projectManager, capGuid, clamped]() {
+                applyAttenuationDistanceScaling(projectManager, capGuid, clamped);
             };
+            r.authoringWriteSet = QSet<QUuid>{item->guid()};
             return r;
         };
         mgr.registerAction(def);

@@ -8,6 +8,7 @@
 #include "Core/Build/CurrentWorldCompile.h"
 #include "RuntimeBridge/CurrentWorldSyncBridgeInternal.h"
 #include "PlayablePropertyAuthoringV1.h"
+#include "ObjectRegistry.h"
 #include "ProjectTypes.h"
 #include "FieldGroupProjectAdapter.h"
 #include "ContainerBehaviorSemantics.h"
@@ -30,23 +31,14 @@
 namespace harken::studio {
 namespace {
 
-std::shared_ptr<ProjectItem> makeItem(const QString& name,
+std::shared_ptr<ProjectItem> makeItem(ObjectRegistry& registry,
+                                      const QString& name,
                                       ProjectItem::Type type,
-                                      uint32_t objectId,
+                                      uint32_t,
                                       harken::studio::types::ObjectId stableId)
 {
-    auto item = std::make_shared<ProjectItem>(name, type);
-    item->objectID = objectId;
-    item->guid = harken::studio::authoringUuid(harkentest::StudioObjectId(stableId));
-    item->attachDefaultComponents();
-    return item;
-}
-
-void appendChild(const std::shared_ptr<ProjectItem>& parent,
-                 const std::shared_ptr<ProjectItem>& child)
-{
-    child->parent = parent.get();
-    parent->children.push_back(child);
+    return registry.create(
+        type, name, harken::studio::authoringUuid(harkentest::StudioObjectId(stableId)));
 }
 
 ProjectData makeRandomProject(std::shared_ptr<ProjectItem>* outContainer,
@@ -54,32 +46,31 @@ ProjectData makeRandomProject(std::shared_ptr<ProjectItem>* outContainer,
 {
     ProjectData project = HarkenTest::projectWithPlatforms(
         {QStringLiteral("Windows"), QStringLiteral("Android")});
-    project.nextObjectID = 6;
 
-    auto master = makeItem(QStringLiteral("Master"), ProjectItem::Type::Bus,
+    auto& registry = project.registry();
+    auto master = makeItem(registry, QStringLiteral("Master"), ProjectItem::Type::Bus,
                            5, harkentest::StudioObjectId(0x4d4153544552));
-    ProjectFileBinding busBinding;
-    busBinding.rootItem = master;
-    project.busses.push_back(std::move(busBinding));
+    EXPECT_TRUE(registry.attachRoot(master, ItemTypeCatalog::Bucket::Busses));
 
-    auto layer = makeItem(QStringLiteral("Layer"), ProjectItem::Type::Layer,
+    auto layer = makeItem(registry, QStringLiteral("Layer"), ProjectItem::Type::Layer,
                           1, harkentest::StudioObjectId(2));
-    layer->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid));
-    auto container = makeItem(QStringLiteral("Random"),
+    layer->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid()));
+    auto container = makeItem(registry, QStringLiteral("Random"),
                               ProjectItem::Type::Container, 2, harkentest::StudioObjectId(3));
-    auto first = makeItem(QStringLiteral("First"), ProjectItem::Type::Sound,
+    auto first = makeItem(registry, QStringLiteral("First"), ProjectItem::Type::Sound,
                           3, harkentest::StudioObjectId(4));
-    auto second = makeItem(QStringLiteral("Second"), ProjectItem::Type::Sound,
+    auto second = makeItem(registry, QStringLiteral("Second"), ProjectItem::Type::Sound,
                            4, harkentest::StudioObjectId(5));
-    appendChild(layer, container);
-    appendChild(container, first);
-    appendChild(container, second);
+    EXPECT_TRUE(registry.attachRoot(layer, ItemTypeCatalog::Bucket::Layers));
+    EXPECT_TRUE(registry.attach(container, layer->guid()));
+    EXPECT_TRUE(registry.attach(first, container->guid()));
+    EXPECT_TRUE(registry.attach(second, container->guid()));
     HarkenTest::setSharedSoundSource(*first, 101);
     HarkenTest::setSharedSoundSource(*second, 102);
     EXPECT_TRUE(PlayablePropertyAuthoringV1::addContainerChildOccurrence(
-        *container, first->guid));
+        *container, first->guid()));
     EXPECT_TRUE(PlayablePropertyAuthoringV1::addContainerChildOccurrence(
-        *container, second->guid));
+        *container, second->guid()));
 
     auto* selection = container->comp<harken::studio::VSelection>();
     EXPECT_NE(selection, nullptr);
@@ -89,9 +80,6 @@ ProjectData makeRandomProject(std::shared_ptr<ProjectItem>* outContainer,
     selection->selections.random.shared.find(0)->weight = 0;
     selection->selections.random.shared.find(1)->weight = 3;
 
-    ProjectFileBinding binding;
-    binding.rootItem = layer;
-    project.layers.push_back(std::move(binding));
     if (outContainer != nullptr) *outContainer = container;
     if (outFirstSound != nullptr) *outFirstSound = first;
     return project;
@@ -159,16 +147,16 @@ TEST(CurrentWorldProjectAdapter, BusDuckingUsesSelectedPlatformAndFullWidthHandl
 {
     std::shared_ptr<ProjectItem> container, sound;
     auto project = makeRandomProject(&container, &sound);
-    auto master = project.busses.front().rootItem;
-    auto source = makeItem(QStringLiteral("Source"), ProjectItem::Type::Bus,
+    auto master = project.busses().front().rootItem;
+    auto source = makeItem(project.registry(), QStringLiteral("Source"), ProjectItem::Type::Bus,
                            70, harkentest::StudioObjectId(70));
-    auto target = makeItem(QStringLiteral("Target"), ProjectItem::Type::Bus,
+    auto target = makeItem(project.registry(), QStringLiteral("Target"), ProjectItem::Type::Bus,
                            0x80000001u, harkentest::StudioObjectId(71));
-    appendChild(master, source);
-    appendChild(master, target);
+    ASSERT_TRUE(project.registry().attach(source, master->guid()));
+    ASSERT_TRUE(project.registry().attach(target, master->guid()));
     const auto windows = HarkenTest::PlatformIds::Windows;
     source->comp<VMixNode>()->sidechains = {
-        {QUuid::createUuid(), target->objectID, -6.0f, true, {{windows, {.sendLevelDb = -12.0f}}}}};
+        {QUuid::createUuid(), target->guid(), -6.0f, true, {{windows, {.sendLevelDb = -12.0f}}}}};
     CurrentWorldBuildOptions options;
     QString error;
     const auto shared = buildCurrentWorldSyncRequest(project, std::nullopt, &error, nullptr, &options, 1);
@@ -190,7 +178,7 @@ TEST(CurrentWorldProjectAdapter, BusIdentityIndexIgnoresHandleValueAndSiblingOrd
     std::shared_ptr<ProjectItem> container;
     std::shared_ptr<ProjectItem> sound;
     ProjectData project = makeRandomProject(&container, &sound);
-    auto master = project.busses.front().rootItem;
+    auto master = project.busses().front().rootItem;
     ASSERT_NE(master, nullptr);
 
     constexpr std::uint32_t kMatchingHandle = 71;
@@ -198,41 +186,37 @@ TEST(CurrentWorldProjectAdapter, BusIdentityIndexIgnoresHandleValueAndSiblingOrd
     constexpr harken::studio::types::ObjectId kMatchingId{0, kMatchingHandle};
     constexpr harken::studio::types::ObjectId kDistinctId{
         UINT64_C(0x3da91a64b9474560), UINT64_C(0x100000048)};
-    auto matching = makeItem(QStringLiteral("Matching"), ProjectItem::Type::Bus,
+    auto matching = makeItem(project.registry(), QStringLiteral("Matching"), ProjectItem::Type::Bus,
                              kMatchingHandle, kMatchingId);
-    auto distinct = makeItem(QStringLiteral("Distinct"), ProjectItem::Type::Bus,
+    auto distinct = makeItem(project.registry(), QStringLiteral("Distinct"), ProjectItem::Type::Bus,
                              kDistinctHandle, kDistinctId);
     ASSERT_EQ(matching->runtimeId(), kMatchingId);
     ASSERT_EQ(distinct->runtimeId(), kDistinctId);
     ASSERT_NE(kDistinctId, harken::studio::types::ObjectId(0, kDistinctHandle));
-    appendChild(master, matching);
-    appendChild(master, distinct);
+    ASSERT_TRUE(project.registry().attach(matching, master->guid()));
+    ASSERT_TRUE(project.registry().attach(distinct, master->guid()));
 
-    const auto verify = [&](std::uint32_t handle,
-                            harken::studio::types::ObjectId expectedId) {
+    const auto verify = [&](harken::studio::types::ObjectId expectedId) {
         QString error;
         const auto request = buildCurrentWorldSyncRequest(project, std::nullopt, &error);
         ASSERT_NE(request, nullptr) << error.toStdString();
         ASSERT_NE(request->identityIndex, nullptr);
-        const auto* byHandle = request->identityIndex->findBySourceHandle(
-            harken::studio::project_schema::RuntimeIdentityKindV1::Bus, handle);
         const auto* byStableId = request->identityIndex->find(expectedId);
-        ASSERT_NE(byHandle, nullptr);
         ASSERT_NE(byStableId, nullptr);
-        EXPECT_EQ(byHandle, byStableId);
-        EXPECT_EQ(byHandle->stableId, expectedId);
-        EXPECT_EQ(byHandle->authoringGuid, expectedId);
+        EXPECT_EQ(byStableId->stableId, expectedId);
+        EXPECT_EQ(byStableId->authoringGuid, expectedId);
         ASSERT_NE(request->busResult, nullptr);
         EXPECT_NE(std::find(request->busResult->idSet.ids.begin(),
                             request->busResult->idSet.ids.end(), expectedId),
                   request->busResult->idSet.ids.end());
     };
-    verify(kMatchingHandle, kMatchingId);
-    verify(kDistinctHandle, kDistinctId);
+    verify(kMatchingId);
+    verify(kDistinctId);
 
-    std::swap(master->children[0], master->children[1]);
-    verify(kMatchingHandle, kMatchingId);
-    verify(kDistinctHandle, kDistinctId);
+    ASSERT_TRUE(project.registry().reorderChildren(
+        master->guid(), {master->children()[1], master->children()[0]}));
+    verify(kMatchingId);
+    verify(kDistinctId);
 }
 
 TEST(CurrentWorldProjectAdapter, SelectionHistoryAndOccurrencesSurviveAuthoringBeyondDefaultCapacity)
@@ -243,7 +227,7 @@ TEST(CurrentWorldProjectAdapter, SelectionHistoryAndOccurrencesSurviveAuthoringB
     auto* selection = container->comp<VSelection>();
     selection->selections.random.shared.find(0)->weight = 1;
     for (unsigned index = 2; index < 65; ++index)
-        ASSERT_TRUE(PlayablePropertyAuthoringV1::addContainerChildOccurrence(*container, sound->guid));
+        ASSERT_TRUE(PlayablePropertyAuthoringV1::addContainerChildOccurrence(*container, sound->guid()));
     selection->behavior.avoidRepeat = 64;
     const auto json = ContainerBehaviorSemantics::toJson(selection->behavior);
     const auto restored = ContainerBehaviorSemantics::fromJson(json);
@@ -251,7 +235,8 @@ TEST(CurrentWorldProjectAdapter, SelectionHistoryAndOccurrencesSurviveAuthoringB
     selection->behavior = *restored;
     EXPECT_EQ(64, ContainerBehaviorSemantics::effectiveAvoidRepeat(*selection, std::nullopt));
     std::unordered_map<harken::studio::types::ObjectId, std::uint64_t> revisions;
-    for (const auto& child : container->children) revisions.emplace(child->runtimeId(), 100 + child->objectID);
+    std::uint64_t rev = 100;
+    for (const auto& child : container->children()) revisions.emplace(child->runtimeId(), ++rev);
     CurrentWorldBuildOptions options;
     options.soundContentRevisions = &revisions;
     QString error;
@@ -294,8 +279,9 @@ TEST(CurrentWorldProjectAdapter, PublicationSettingsPreservePreviewWorld)
     std::shared_ptr<ProjectItem> sound;
     auto project = makeRandomProject(&container, &sound);
     std::unordered_map<harken::studio::types::ObjectId, std::uint64_t> revisions;
-    for (const auto& child : container->children)
-        revisions.emplace(child->runtimeId(), 100 + child->objectID);
+    std::uint64_t rev = 100;
+    for (const auto& child : container->children())
+        revisions.emplace(child->runtimeId(), ++rev);
     CurrentWorldBuildOptions options;
     options.soundContentRevisions = &revisions;
     const auto scope = HarkenTest::PlatformIds::Windows;
@@ -335,8 +321,9 @@ TEST(CurrentWorldProjectAdapter, ScalarUpdatesMatchFullCompilationAcrossPlatform
     const auto original = Authoring::readProperty(*sound, *soundLocator, volume, std::nullopt);
     ASSERT_TRUE(original);
     std::unordered_map<harken::studio::types::ObjectId, std::uint64_t> revisions;
-    for (const auto& child : container->children)
-        revisions.emplace(child->runtimeId(), 100 + child->objectID);
+    std::uint64_t rev = 100;
+    for (const auto& child : container->children())
+        revisions.emplace(child->runtimeId(), ++rev);
     CurrentWorldBuildOptions options;
     options.soundContentRevisions = &revisions;
     bridge::CurrentWorldSyncToken token{17, 1, 3, 1};

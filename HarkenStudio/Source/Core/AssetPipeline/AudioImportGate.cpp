@@ -84,7 +84,7 @@ ImportPlacement AudioImportGate::resolveImportParent(ProjectItem* context)
     // root level when the Sound itself is a root object.
     if (context->type == ProjectItem::Type::Sound)
     {
-        if (ProjectItem* parent = context->parent)
+        if (ProjectItem* parent = context->parent())
             return { ImportPlacementKind::Parent, parent };
         return { ImportPlacementKind::RootSound, nullptr };
     }

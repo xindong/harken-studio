@@ -7,6 +7,7 @@
 #include "ItemTypeCatalog.h"
 
 #include "Platform/SecretStore.h"
+#include "../CommandErrors.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -349,10 +350,13 @@ QString unrestrictedSystemPrompt()
         "Actions and assets. Volume is always in decibels (dB).\n\n"
 
         "IDENTIFYING OBJECTS. Persistent object identity is the full GUID. Names "
-        "and slash-separated logical paths can match multiple objects. Prefer "
-        "the GUID returned by read commands; pass it in a GUID parameter or in "
-        "the command's path selector. An ambiguous selector must be resolved "
-        "before writing. Never invent or hash an id yourself. A phrase like \"delete the "
+        "and slash-separated logical paths can match multiple objects. Pass the "
+        "target object in the command's id parameter and every other object in a "
+        "<role>_id parameter such as parent_id or target_bus_id. Each accepts the "
+        "GUID returned by read commands or a full slash-separated path; prefer the "
+        "GUID. An ambiguous path must be resolved before writing. Never invent or "
+        "hash an id yourself. List results are paged: check total and has_more, "
+        "and read further pages with skip and take. A phrase like \"delete the "
         "SFX Sound\" means the object named 'SFX' of type Sound - never fuse the "
         "type into the name (not 'SFXSound'). Ordinary object names allow Unicode "
         "and punctuation, but not blank names, controls, line breaks, or path "
@@ -364,7 +368,7 @@ QString unrestrictedSystemPrompt()
 
         "COMMAND MAP. Commands are grouped by category; use describe_command to get "
         "one command's parameters before calling it. Read-only categories (safe, "
-        "prefixed get_/list_/can_/query_/find_): project, mixer, spatial, asset, "
+        "prefixed get_/list_/can_/query_/find_/search_): project, mixer, spatial, asset, "
         "container, editor, meter (level/spectrum data), ui, audition, undo. "
         "Write/authoring categories: project (canonical object tree: create_item, "
         "delete_item, rename_item, move_item, set_item_property; pack metadata: "
@@ -387,9 +391,15 @@ QString unrestrictedSystemPrompt()
 
         "HOW TO WORK. 1) Explore before you write: confirm a target exists and read "
         "its identity with list_items or get_item_info (or the matching list_/get_ "
-        "for buses, attenuations, etc.) before create/modify/delete. 2) For a broad "
+        "for buses, attenuations, etc.) before create/modify/delete. Use "
+        "search_objects to find objects by text, query_objects to filter objects "
+        "by type, field, or relationship, and get_references to see what refers "
+        "to an object. 2) For a broad "
         "or batch request, list the relevant objects first, plan on the result, "
-        "then execute one step at a time and read each result to confirm. 3) "
+        "then execute one step at a time and read each result to confirm. When "
+        "several edits must succeed or fail together, run them in one batch "
+        "command: a failed step rolls the whole batch back, and a successful "
+        "batch undoes as one step. 3) "
         "Destructive commands (delete_/remove_/batch_) require that you have "
         "already confirmed the exact target. Do not issue runtime side-effect "
         "commands just to check state. 4) If a command returns an error, read its "
@@ -651,7 +661,7 @@ void AIAssistantService::submitUserMessage(const QString& text)
     }
     else if (turnState_ != TurnState::Idle)
     {
-        emit failed(activeRequestId_, QStringLiteral("INVALID_ARGUMENTS"),
+        emit failed(activeRequestId_, CommandError::kInvalidArguments,
                    QStringLiteral("An AI turn is already active."));
         return;
     }
@@ -659,13 +669,13 @@ void AIAssistantService::submitUserMessage(const QString& text)
     const QString requestId = QStringLiteral("ai-%1").arg(nextRequestNumber_++, 4, 10, QLatin1Char('0'));
     if (!provider_)
     {
-        finishWithFailure(requestId, QStringLiteral("PROVIDER_NOT_FOUND"),
+        finishWithFailure(requestId, CommandError::kProviderNotFound,
                           QStringLiteral("No LLM provider is configured."));
         return;
     }
     if (text.trimmed().isEmpty())
     {
-        finishWithFailure(requestId, QStringLiteral("INVALID_ARGUMENTS"),
+        finishWithFailure(requestId, CommandError::kInvalidArguments,
                           QStringLiteral("The user message must not be empty."));
         return;
     }
@@ -679,7 +689,7 @@ void AIAssistantService::submitUserMessage(const QString& text)
 
     if (!isValidAIEndpoint(baseUrl, activeModel_, &activeEndpoint_))
     {
-        finishWithFailure(requestId, QStringLiteral("INVALID_ARGUMENTS"),
+        finishWithFailure(requestId, CommandError::kInvalidArguments,
                           QStringLiteral(
                               "The AI Base URL must use HTTPS and the model must be set. Open %1 "
                               "to review the Base URL and model, then try again.")
@@ -699,7 +709,7 @@ void AIAssistantService::submitUserMessage(const QString& text)
         if (activeApiKey_.isEmpty())
         {
             finishWithFailure(
-                requestId, QStringLiteral("AUTH_MISSING"),
+                requestId, CommandError::kAuthMissing,
                 QStringLiteral(
                     "The configured LLM provider requires an API key. Open %1 "
                     "to enter the API key, then try again.")
@@ -746,7 +756,7 @@ void AIAssistantService::submitModelRound()
             activeBaseSystemPrompt_, activeTools_, &activeSystemPrompt_))
     {
         finishWithFailure(
-            activeRequestId_, QStringLiteral("CONTEXT_LIMIT_EXCEEDED"),
+            activeRequestId_, CommandError::kContextLimitExceeded,
             QStringLiteral(
                 "The AI request exceeds the configured context window. "
                 "Open %1 to increase Context Window, or shorten the "
@@ -784,7 +794,7 @@ void AIAssistantService::submitModelRound()
     }
     catch (...)
     {
-        finishWithFailure(activeRequestId_, QStringLiteral("INTERNAL_ERROR"),
+        finishWithFailure(activeRequestId_, CommandError::kInternalError,
                           QStringLiteral("The LLM provider rejected the request unexpectedly."));
     }
 }
@@ -798,7 +808,7 @@ void AIAssistantService::requestForcedSummary()
     // and never reach here.
     if (awaitingForcedSummary_ || !provider_)
     {
-        finishWithFailure(activeRequestId_, QStringLiteral("AI_LOOP_LIMIT"),
+        finishWithFailure(activeRequestId_, CommandError::kAiLoopLimit,
                           QStringLiteral("The AI turn exceeded its model-round or time limit."));
         return;
     }
@@ -839,7 +849,7 @@ void AIAssistantService::requestForcedSummary()
             &request.systemPrompt))
     {
         finishWithFailure(
-            activeRequestId_, QStringLiteral("CONTEXT_LIMIT_EXCEEDED"),
+            activeRequestId_, CommandError::kContextLimitExceeded,
             QStringLiteral(
                 "The AI summary request exceeds the configured context window. "
                 "Open %1 to increase Context Window, or start a new "
@@ -861,7 +871,7 @@ void AIAssistantService::requestForcedSummary()
     }
     catch (...)
     {
-        finishWithFailure(activeRequestId_, QStringLiteral("INTERNAL_ERROR"),
+        finishWithFailure(activeRequestId_, CommandError::kInternalError,
                           QStringLiteral("The LLM provider rejected the summary request."));
     }
 }
@@ -916,8 +926,7 @@ void AIAssistantService::createConversationSession()
             {
                 return conversationSessionFailure(
                     current.code.isEmpty()
-                        ? QStringLiteral(
-                              "AI_CONVERSATION_SESSIONS_UNAVAILABLE")
+                        ? CommandError::kAiConversationSessionsUnavailable
                         : current.code,
                     current.message.isEmpty()
                         ? QStringLiteral(
@@ -928,7 +937,7 @@ void AIAssistantService::createConversationSession()
                 >= AIConversationSessionLimits::kMaximumSessions)
             {
                 return conversationSessionFailure(
-                    QStringLiteral("AI_CONVERSATION_SESSION_LIMIT"),
+                    CommandError::kAiConversationSessionLimit,
                     QStringLiteral(
                         "The conversation session limit has been reached."));
             }
@@ -941,7 +950,7 @@ void AIAssistantService::createConversationSession()
             if (collision != current.catalog.sessions.cend())
             {
                 return conversationSessionFailure(
-                    QStringLiteral("AI_CONVERSATION_SESSION_CONFLICT"),
+                    CommandError::kAiConversationSessionConflict,
                     QStringLiteral(
                         "The new conversation session ID already exists."));
             }
@@ -990,8 +999,7 @@ void AIAssistantService::switchConversationSession(
             {
                 return conversationSessionFailure(
                     current.code.isEmpty()
-                        ? QStringLiteral(
-                              "AI_CONVERSATION_SESSIONS_UNAVAILABLE")
+                        ? CommandError::kAiConversationSessionsUnavailable
                         : current.code,
                     current.message.isEmpty()
                         ? QStringLiteral(
@@ -1008,8 +1016,7 @@ void AIAssistantService::switchConversationSession(
             if (found == current.catalog.sessions.cend())
             {
                 return conversationSessionFailure(
-                    QStringLiteral(
-                        "AI_CONVERSATION_SESSION_NOT_FOUND"),
+                    CommandError::kAiConversationSessionNotFound,
                     QStringLiteral(
                         "The selected conversation session was not found."));
             }
@@ -1077,7 +1084,7 @@ void AIAssistantService::handleCompleted(const ILLMProvider::Response& response)
         if (!legacyRequestId.isString()
             || legacyRequestId.toString() != activeRequestId_)
         {
-            finishWithFailure(activeRequestId_, QStringLiteral("INVALID_RESPONSE"),
+            finishWithFailure(activeRequestId_, CommandError::kInvalidResponse,
                               QStringLiteral("The structured command request_id does not match the active turn."));
             return;
         }
@@ -1106,7 +1113,7 @@ void AIAssistantService::handleCompleted(const ILLMProvider::Response& response)
     }
     if (calls.size() > kMaximumCallsPerResponse)
     {
-        finishWithFailure(activeRequestId_, QStringLiteral("INVALID_RESPONSE"),
+        finishWithFailure(activeRequestId_, CommandError::kInvalidResponse,
                           QStringLiteral("The AI provider returned too many tool calls."));
         return;
     }
@@ -1117,7 +1124,7 @@ void AIAssistantService::handleCompleted(const ILLMProvider::Response& response)
         if (call.callId.isEmpty() || call.name.isEmpty() || ids.contains(call.callId))
         {
             finishWithFailure(
-                activeRequestId_, QStringLiteral("INVALID_RESPONSE"),
+                activeRequestId_, CommandError::kInvalidResponse,
                 QStringLiteral("The AI provider returned malformed tool calls."));
             return;
         }
@@ -1162,7 +1169,7 @@ void AIAssistantService::processToolQueue()
         const auto command = validator_.normalizeAndValidate(envelope, policy, &code, &message);
         if (!command)
         {
-            if (code == QLatin1String("AI_CONFIRMATION_REQUIRED"))
+            if (code == CommandError::kAiConfirmationRequired)
             {
                 const IPCServer::IPCDispatchContext context = makeAIDispatchContext(
                     activeRequestId_, activePermissionProfile_);
@@ -1190,7 +1197,7 @@ void AIAssistantService::processToolQueue()
             && repeatedReadExceeded(call.name, call.arguments))
         {
             finishWithFailure(
-                activeRequestId_, QStringLiteral("AI_LOOP_LIMIT"),
+                activeRequestId_, CommandError::kAiLoopLimit,
                 QStringLiteral("The AI turn repeated the same read tool call."));
             return;
         }
@@ -1224,7 +1231,7 @@ bool AIAssistantService::executeUnrestrictedCall(const ILLMProvider::ToolCall& c
         if (!commandValue.isString() || commandValue.toString().isEmpty())
         {
             ++toolExecutions_;
-            return appendToolResult(call, errorEnvelope(QStringLiteral("INVALID_ARGUMENTS"),
+            return appendToolResult(call, errorEnvelope(CommandError::kInvalidArguments,
                 QStringLiteral("dispatch_ipc requires a non-empty command string.")));
         }
         cmd = commandValue.toString();
@@ -1240,7 +1247,7 @@ bool AIAssistantService::executeUnrestrictedCall(const ILLMProvider::ToolCall& c
         || (ipc_ && ipc_->isReadOnlyCommand(cmd));
     if (readLike && repeatedReadExceeded(cmd, args))
     {
-        finishWithFailure(activeRequestId_, QStringLiteral("AI_LOOP_LIMIT"),
+        finishWithFailure(activeRequestId_, CommandError::kAiLoopLimit,
                           QStringLiteral("The AI turn repeated the same read tool call."));
         return false;
     }
@@ -1347,7 +1354,7 @@ bool AIAssistantService::executeMemoryCall(
     {
         return appendToolResult(
             call, errorEnvelope(
-                QStringLiteral("INVALID_ARGUMENTS"),
+                CommandError::kInvalidArguments,
                 QStringLiteral("Memory scope must be user or project.")));
     }
     const QString scopeName = scopeValue.toString();
@@ -1356,7 +1363,7 @@ bool AIAssistantService::executeMemoryCall(
     {
         return appendToolResult(
             call, errorEnvelope(
-                QStringLiteral("AI_DURABLE_MEMORY_SCOPE_UNAVAILABLE"),
+                CommandError::kAiDurableMemoryScopeUnavailable,
                 scopeName == QLatin1String("project")
                     ? QStringLiteral(
                         "Project memory requires an open saved project.")
@@ -1367,7 +1374,7 @@ bool AIAssistantService::executeMemoryCall(
     {
         return appendToolResult(
             call, errorEnvelope(
-                QStringLiteral("AI_DURABLE_MEMORY_UNAVAILABLE"),
+                CommandError::kAiDurableMemoryUnavailable,
                 QStringLiteral("Durable memory storage is unavailable.")));
     }
 
@@ -1401,8 +1408,7 @@ bool AIAssistantService::executeMemoryCall(
         {
             return appendToolResult(
                 call, errorEnvelope(
-                    QStringLiteral(
-                        "AI_DURABLE_MEMORY_MUTATION_PENDING"),
+                    CommandError::kAiDurableMemoryMutationPending,
                     QStringLiteral(
                         "Only one durable memory mutation is allowed per turn.")));
         }
@@ -1412,7 +1418,7 @@ bool AIAssistantService::executeMemoryCall(
         {
             return appendToolResult(
                 call, errorEnvelope(
-                    QStringLiteral("INVALID_ARGUMENTS"),
+                    CommandError::kInvalidArguments,
                     QStringLiteral(
                         "Memory key and value must be strings.")));
         }
@@ -1428,7 +1434,7 @@ bool AIAssistantService::executeMemoryCall(
         {
             return appendToolResult(
                 call, errorEnvelope(
-                    QStringLiteral("AI_DURABLE_MEMORY_INVALID"),
+                    CommandError::kAiDurableMemoryInvalid,
                     QStringLiteral(
                         "Memory key or value is invalid.")));
         }
@@ -1487,8 +1493,7 @@ bool AIAssistantService::executeMemoryCall(
         {
             return appendToolResult(
                 call, errorEnvelope(
-                    QStringLiteral(
-                        "AI_DURABLE_MEMORY_MUTATION_PENDING"),
+                    CommandError::kAiDurableMemoryMutationPending,
                     QStringLiteral(
                         "Only one durable memory mutation is allowed per turn.")));
         }
@@ -1497,7 +1502,7 @@ bool AIAssistantService::executeMemoryCall(
         {
             return appendToolResult(
                 call, errorEnvelope(
-                    QStringLiteral("INVALID_ARGUMENTS"),
+                    CommandError::kInvalidArguments,
                     QStringLiteral("Memory ID must be a string.")));
         }
         const QString id =
@@ -1509,7 +1514,7 @@ bool AIAssistantService::executeMemoryCall(
         {
             return appendToolResult(
                 call, errorEnvelope(
-                    QStringLiteral("AI_DURABLE_MEMORY_INVALID"),
+                    CommandError::kAiDurableMemoryInvalid,
                     QStringLiteral("Memory ID is invalid.")));
         }
         const AIDurableMemoryLoadResult loaded =
@@ -1534,8 +1539,7 @@ bool AIAssistantService::executeMemoryCall(
         {
             return appendToolResult(
                 call, errorEnvelope(
-                    QStringLiteral(
-                        "AI_DURABLE_MEMORY_NOT_FOUND"),
+                    CommandError::kAiDurableMemoryNotFound,
                     QStringLiteral(
                         "Durable memory entry was not found.")));
         }
@@ -1558,8 +1562,7 @@ bool AIAssistantService::executeMemoryCall(
     {
         return appendToolResult(
             call, errorEnvelope(
-                QStringLiteral(
-                    "AI_DURABLE_MEMORY_MUTATION_PENDING"),
+                CommandError::kAiDurableMemoryMutationPending,
                 QStringLiteral(
                     "Only one durable memory mutation is allowed per turn.")));
     }
@@ -1586,7 +1589,7 @@ bool AIAssistantService::commitPendingMemoryMutation(
         if (errorCode)
         {
             *errorCode =
-                QStringLiteral("AI_DURABLE_MEMORY_UNAVAILABLE");
+                CommandError::kAiDurableMemoryUnavailable;
         }
         if (errorMessage)
         {
@@ -1646,7 +1649,7 @@ QJsonObject AIAssistantService::describeCommandEnvelope(const QString& name) con
 {
     const QString trimmed = name.trimmed();
     if (trimmed.isEmpty())
-        return errorEnvelope(QStringLiteral("INVALID_ARGUMENTS"),
+        return errorEnvelope(CommandError::kInvalidArguments,
                              QStringLiteral("describe_command requires a non-empty name string."));
 
     return successEnvelope(describeEditorCommand(trimmed, ipc_));
@@ -1659,7 +1662,7 @@ bool AIAssistantService::executeResolvedCall(const ILLMProvider::ToolCall& call,
     emitStepEvent(AIStepPhase::ToolExecution, cmd);
     lastToolResponse_ = ipc_
         ? ipc_->dispatchCommand(cmd, args, context)
-        : errorEnvelope(QStringLiteral("IPC_ERROR"),
+        : errorEnvelope(CommandError::kIpcError,
                         QStringLiteral("The Editor command dispatcher is unavailable."));
     return appendToolResult(call, lastToolResponse_);
 }
@@ -1672,7 +1675,7 @@ bool AIAssistantService::appendToolResult(const ILLMProvider::ToolCall& call, co
         QJsonDocument(normalized).toJson(QJsonDocument::Compact);
     if (aggregateResultBytes_ + serialized.size() > kMaximumAggregateResultBytes)
     {
-        finishWithFailure(activeRequestId_, QStringLiteral("AI_LOOP_LIMIT"),
+        finishWithFailure(activeRequestId_, CommandError::kAiLoopLimit,
                           QStringLiteral("The AI turn exceeded its tool result budget."));
         return false;
     }
@@ -1710,7 +1713,7 @@ void AIAssistantService::resolveConfirmation(const QString& requestId, bool appr
         || requestId != activeRequestId_
         || pendingConfirmation_.command.isEmpty())
     {
-        emit failed(requestId, QStringLiteral("AI_CONFIRMATION_EXPIRED"),
+        emit failed(requestId, CommandError::kAiConfirmationExpired,
                    QStringLiteral("The confirmation request is unknown or has expired."));
         return;
     }
@@ -1729,11 +1732,11 @@ void AIAssistantService::resolveConfirmation(const QString& requestId, bool appr
     {
         appendToolResult(
             pending.call,
-            errorEnvelope(QStringLiteral("AI_CONFIRMATION_EXPIRED"),
+            errorEnvelope(CommandError::kAiConfirmationExpired,
                           QStringLiteral("The confirmation request expired.")));
         if (legacyOneShot_)
         {
-            finishWithFailure(requestId, QStringLiteral("AI_CONFIRMATION_EXPIRED"),
+            finishWithFailure(requestId, CommandError::kAiConfirmationExpired,
                               QStringLiteral("The confirmation request expired."));
         }
         else
@@ -1747,11 +1750,11 @@ void AIAssistantService::resolveConfirmation(const QString& requestId, bool appr
     {
         appendToolResult(
             pending.call,
-            errorEnvelope(QStringLiteral("AI_CONFIRMATION_REJECTED"),
+            errorEnvelope(CommandError::kAiConfirmationRejected,
                           QStringLiteral("The requested command was rejected.")));
         if (legacyOneShot_)
         {
-            finishWithFailure(requestId, QStringLiteral("AI_CONFIRMATION_REJECTED"),
+            finishWithFailure(requestId, CommandError::kAiConfirmationRejected,
                               QStringLiteral("The requested command was rejected."));
         }
         else
@@ -1779,13 +1782,13 @@ void AIAssistantService::resolveConfirmation(const QString& requestId, bool appr
         appendToolResult(
             pending.call,
             errorEnvelope(
-                code.isEmpty() ? QStringLiteral("AI_GRANT_INVALID") : code,
+                code.isEmpty() ? CommandError::kAiGrantInvalid : code,
                 message.isEmpty()
                     ? QStringLiteral("The confirmed command no longer matches its approval.")
                     : message));
         if (legacyOneShot_)
         {
-            finishWithFailure(requestId, QStringLiteral("AI_GRANT_INVALID"),
+            finishWithFailure(requestId, CommandError::kAiGrantInvalid,
                               QStringLiteral("The confirmed command no longer matches its approval."));
         }
         else
@@ -1812,7 +1815,7 @@ void AIAssistantService::finishWithFailure(const QString& requestId,
         ipc_->revokeAIGrants(requestId);
     clearActiveTurn();
     emit failed(requestId,
-                code.isEmpty() ? QStringLiteral("INTERNAL_ERROR") : code,
+                code.isEmpty() ? CommandError::kInternalError : code,
                 boundedErrorMessage(message));
 }
 bool AIAssistantService::fitActiveRequestToContext(
@@ -2000,8 +2003,7 @@ void AIAssistantService::updateActiveConversationMetadata(
             {
                 return conversationSessionFailure(
                     current.code.isEmpty()
-                        ? QStringLiteral(
-                              "AI_CONVERSATION_SESSIONS_UNAVAILABLE")
+                        ? CommandError::kAiConversationSessionsUnavailable
                         : current.code,
                     current.message.isEmpty()
                         ? QStringLiteral(
@@ -2020,8 +2022,7 @@ void AIAssistantService::updateActiveConversationMetadata(
             if (found == persisted.sessions.end())
             {
                 return conversationSessionFailure(
-                    QStringLiteral(
-                        "AI_CONVERSATION_SESSION_NOT_FOUND"),
+                    CommandError::kAiConversationSessionNotFound,
                     QStringLiteral(
                         "The active conversation session was not found."));
             }

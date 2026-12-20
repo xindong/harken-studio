@@ -44,20 +44,13 @@ void BlueprintCanvasWidget::refreshNodeTitles_()
     const auto platform = PlatformContextService::instance().context().primary;
     const auto& contextLanguage = LanguageContextService::instance().language();
     const auto& colors = ThemeManager::instance().colors();
-    std::vector<uint32_t> objectIDs;
-    objectIDs.reserve(nodeMap_.size());
-    for (const auto& [key, node] : nodeMap_)
-        if (key.kind != NodeKind::Bus) objectIDs.push_back(key.id);
-    const auto items = manager.findItemsByObjectID(objectIDs);
-    size_t itemIndex = 0;
     for (const auto& [key, node] : nodeMap_) {
-        const auto* item = key.kind == NodeKind::Bus ? manager.findBusItem(key.id)
-            : items[itemIndex++];
-        const bool isTarget = item && !auditionTarget_.isNull() && item->guid == auditionTarget_;
+        const auto* item = manager.findItemByGuid(key.id);
+        const bool isTarget = item && !auditionTarget_.isNull() && item->guid() == auditionTarget_;
         node->setAuditionTarget(isTarget, isTarget && auditionTargetLocked_);
         if (!item) continue;
-        node->setTitle(item->name);
-        node->setTitleDirty(item->isDirtyObject());
+        node->setTitle(item->name());
+        node->setTitleDirty(manager.isItemDirty(*item));
         QColor color;
         if (item->type == ProjectItemType::Sound) {
             const auto language = SoundSourceEditing::previewLanguage(*item, contextLanguage);

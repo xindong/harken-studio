@@ -50,15 +50,17 @@ public:
     {
         if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick) {
             const auto* mouse = static_cast<QMouseEvent*>(event);
-            const auto id = index.data(MonitorCatalogModel::ProjectObjectIdRole).toUInt();
-            if (mouse->button() == Qt::LeftButton && id && refDomainAdapter(RefDomain::ProjectObject).exists(id)) {
+            const QUuid guid = index.data(MonitorCatalogModel::ProjectObjectGuidRole).toUuid();
+            const RefId ref = RefId::projectObject(guid);
+            if (mouse->button() == Qt::LeftButton && !guid.isNull() && refDomainAdapter(RefDomain::ProjectObject).exists(ref)) {
                 if (event->type() == QEvent::MouseButtonPress) {
-                    ObjectRefNavigation::locate(view_, RefDomain::ProjectObject, id);
+                    ObjectRefNavigation::locate(view_, ref);
                 } else {
-                    QMetaObject::invokeMethod(this, [this, reference = QPersistentModelIndex(index), id] {
-                        if (reference.isValid() && reference.data(MonitorCatalogModel::ProjectObjectIdRole).toUInt() == id
-                            && refDomainAdapter(RefDomain::ProjectObject).exists(id))
-                            ObjectRefNavigation::navigate(view_, RefDomain::ProjectObject, id);
+                    QMetaObject::invokeMethod(this, [this, reference = QPersistentModelIndex(index), guid] {
+                        const RefId current = RefId::projectObject(guid);
+                        if (reference.isValid() && reference.data(MonitorCatalogModel::ProjectObjectGuidRole).toUuid() == guid
+                            && refDomainAdapter(RefDomain::ProjectObject).exists(current))
+                            ObjectRefNavigation::navigate(view_, current);
                     }, Qt::QueuedConnection);
                 }
             }
@@ -69,8 +71,8 @@ public:
 protected:
     void paintContents(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
     {
-        const auto id = index.data(MonitorCatalogModel::ProjectObjectIdRole).toUInt();
-        if (!id) {
+        const QUuid guid = index.data(MonitorCatalogModel::ProjectObjectGuidRole).toUuid();
+        if (guid.isNull()) {
             TableItemDelegate::paintContents(painter, option, index);
             return;
         }
@@ -299,7 +301,7 @@ void MonitorPanel::refreshJumpButton()
     const auto index = filter_->mapToSource(table_->currentIndex());
     const auto* event = model_->eventAt(index.row());
     jumpButton_->setEnabled(locator_ && event && table_->selectionModel()->hasSelection() &&
-                             capture_->matchingProjectObject(*event) != 0);
+                             !capture_->matchingProjectObject(*event).isNull());
     jumpButton_->setToolTip(jumpButton_->isEnabled() ? tr("Show object in project")
         : tr("No matching object in the current project"));
 }
@@ -309,7 +311,7 @@ bool MonitorPanel::jumpCurrentRow()
     if (!capture_ || !filter_ || !table_->currentIndex().isValid()) return false;
     const auto index = filter_->mapToSource(table_->currentIndex());
     const auto* event = model_->eventAt(index.row());
-    if (!event || !locator_ || capture_->matchingProjectObject(*event) == 0) return false;
+    if (!event || !locator_ || capture_->matchingProjectObject(*event).isNull()) return false;
     locator_(event->objectId());
     return true;
 }

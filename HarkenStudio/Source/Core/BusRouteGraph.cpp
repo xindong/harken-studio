@@ -1,6 +1,7 @@
 
 #include "BusRouteGraph.h"
 #include "Components/VMixNode.h"
+#include "ObjectRegistry.h"
 
 #include <QSet>
 
@@ -14,22 +15,22 @@ std::optional<BusSendState> captureBusSendState(const ProjectItem& bus)
 {
     if (bus.type != ProjectItemType::Bus) return {};
     const auto* mix = bus.comp<VMixNode>();
-    if (!mix) return BusSendState{bus.guid, {}, {}};
-    return BusSendState{bus.guid, mix->sends, mix->sidechains};
+    if (!mix) return BusSendState{bus.guid(), {}, {}};
+    return BusSendState{bus.guid(), mix->sends, mix->sidechains};
 }
 
-std::optional<BusRoute> findBusRoute(const BusSendState& state, uint32_t targetBusID, SendType type, bool duckTarget)
+std::optional<BusRoute> findBusRoute(const BusSendState& state, const QUuid& targetBusGuid, SendType type, bool duckTarget)
 {
     const auto& rows = type == SendType::Sidechain ? state.sidechains : state.sends;
     const auto found = std::find_if(rows.begin(), rows.end(), [&](const BusRoute& row) {
-        return row.targetBusID == targetBusID && row.duckTarget == duckTarget;
+        return row.targetBusGuid == targetBusGuid && row.duckTarget == duckTarget;
     });
     return found == rows.end() ? std::nullopt : std::optional{*found};
 }
 
 bool restoreBusSendState(ProjectItem& bus, const BusSendState& state)
 {
-    if (bus.type != ProjectItemType::Bus || bus.guid != state.bus) return false;
+    if (bus.type != ProjectItemType::Bus || bus.guid() != state.bus) return false;
     auto* mix = bus.compOrCreate<VMixNode>();
     mix->setHostItem(&bus);
     mix->sends = state.sends;
@@ -42,11 +43,11 @@ bool restoreBusSendState(ProjectItem& bus, const BusSendState& state)
     return true;
 }
 
-BusSendState withoutOutputConflicts(BusSendState state, uint32_t outputBusID)
+BusSendState withoutOutputConflicts(BusSendState state, const QUuid& outputBusGuid)
 {
     for (const bool sidechain : {false, true}) {
         const auto conflicts = [&](const BusRoute& route) {
-            return route.targetBusID == outputBusID && (!sidechain || route.duckTarget);
+            return !outputBusGuid.isNull() && route.targetBusGuid == outputBusGuid && (!sidechain || route.duckTarget);
         };
         auto& rows = sidechain ? state.sidechains : state.sends;
         std::erase_if(rows, [&](const BusRoute& row) { return conflicts(row.forPlatform({})); });
@@ -76,26 +77,39 @@ std::vector<PlatformScope> busRoutingScopes(const ProjectData& project)
 QString validateBusRouting(const ProjectData& project, const std::vector<BusSendState>& replacements,
                           const QHash<QUuid, QUuid>& parentOverrides)
 {
-    QHash<uint32_t, const ProjectItem*> buses;
     QHash<QUuid, const ProjectItem*> byGuid;
-    QSet<const ProjectItem*> visited;
-    std::function<void(const ProjectItem*)> collect = [&](const ProjectItem* item) {
-        if (!item || visited.contains(item)) return;
-        visited.insert(item);
-        if (item->type == ProjectItemType::Bus) {
-            buses.insert(item->objectID, item);
-            byGuid.insert(item->guid, item);
+    if (!project.registry().empty()) {
+        for (const ProjectItem* bus : project.registry().itemsOfType(ProjectItemType::Bus)) {
+            if (bus)
+                byGuid.insert(bus->guid(), bus);
         }
-        for (const auto& child : item->children) collect(child.get());
-    };
-    collect(project.root.get());
-    for (const auto* binding : project.allFileBindings())
-        if (binding) collect(binding->rootItem.get());
+    } else {
+        QSet<const ProjectItem*> visited;
+        std::vector<const ProjectItem*> stack;
+        if (project.root)
+            stack.push_back(project.root.get());
+        for (const auto& binding : project.busses()) {
+            if (binding.rootItem)
+                stack.push_back(binding.rootItem.get());
+        }
+        while (!stack.empty()) {
+            const ProjectItem* item = stack.back();
+            stack.pop_back();
+            if (!item || visited.contains(item)) continue;
+            visited.insert(item);
+            if (item->type == ProjectItemType::Bus)
+                byGuid.insert(item->guid(), item);
+            for (const auto& child : item->children()) {
+                if (child)
+                    stack.push_back(child.get());
+            }
+        }
+    }
     for (const auto& state : replacements)
         if (!byGuid.contains(state.bus)) return QStringLiteral("Bus Send owner is unavailable");
     const auto stateFor = [&](const ProjectItem& bus) -> std::optional<BusSendState> {
         const auto found = std::find_if(replacements.begin(), replacements.end(), [&](const auto& state) {
-            return state.bus == bus.guid;
+            return state.bus == bus.guid();
         });
         return found == replacements.end() ? captureBusSendState(bus) : std::optional{*found};
     };
@@ -109,38 +123,39 @@ QString validateBusRouting(const ProjectData& project, const std::vector<BusSend
         }
         return true;
     };
-    for (const auto* bus : buses) {
+    for (const auto* bus : byGuid) {
         const auto state = stateFor(*bus);
         if (!state || !rowsValid(state->sends) || !rowsValid(state->sidechains))
             return QStringLiteral("Bus Send rows are invalid");
     }
     for (const auto& scope : busRoutingScopes(project)) {
         BusRouteSnapshot routes;
-        for (const auto* bus : buses) {
-            const auto parentOverride = parentOverrides.constFind(bus->guid);
-            const auto* parent = parentOverride == parentOverrides.constEnd() ? bus->parent
+        for (const auto* bus : byGuid) {
+            const auto parentOverride = parentOverrides.constFind(bus->guid());
+            const auto* parent = parentOverride == parentOverrides.constEnd() ? bus->parent()
                 : byGuid.value(parentOverride.value(), nullptr);
-            const uint32_t output = parent && parent->type == ProjectItemType::Bus ? parent->objectID : 0u;
-            routes.parentOf.insert(bus->objectID, output);
+            const QUuid output = parent && parent->type == ProjectItemType::Bus ? parent->guid() : QUuid();
+            routes.parentOf.insert(bus->guid(), output);
             const auto state = stateFor(*bus);
             const auto routeValid = [&](const BusRoute& route) {
-                return buses.contains(route.targetBusID) && route.targetBusID != bus->objectID
+                return !route.targetBusGuid.isNull() && byGuid.contains(route.targetBusGuid)
+                    && route.targetBusGuid != bus->guid()
                     && std::isfinite(route.sendLevelDb) && route.sendLevelDb >= -96.0f && route.sendLevelDb <= 24.0f;
             };
-            std::set<uint32_t> sendTargets;
+            std::set<QUuid> sendTargets;
             for (const auto& row : state->sends) {
                 const auto route = row.forPlatform(scope);
-                if (!routeValid(route) || route.targetBusID == output || !sendTargets.insert(route.targetBusID).second)
+                if (!routeValid(route) || route.targetBusGuid == output || !sendTargets.insert(route.targetBusGuid).second)
                     return QStringLiteral("Bus Send has an invalid target, volume, or output conflict");
-                routes.sendTargets[bus->objectID].push_back(route.targetBusID);
+                routes.sendTargets[bus->guid()].push_back(route.targetBusGuid);
             }
-            std::set<std::pair<uint32_t, bool>> sidechainTargets;
+            std::set<std::pair<QUuid, bool>> sidechainTargets;
             for (const auto& row : state->sidechains) {
                 const auto route = row.forPlatform(scope);
-                if (!routeValid(route) || (route.duckTarget && route.targetBusID == output)
-                    || !sidechainTargets.emplace(route.targetBusID, route.duckTarget).second)
+                if (!routeValid(route) || (route.duckTarget && route.targetBusGuid == output)
+                    || !sidechainTargets.emplace(route.targetBusGuid, route.duckTarget).second)
                     return QStringLiteral("Bus Sidechain has an invalid target, Target Ducking setting, volume, or output conflict");
-                routes.sendTargets[bus->objectID].push_back(route.targetBusID);
+                routes.sendTargets[bus->guid()].push_back(route.targetBusGuid);
             }
         }
         if (!findBusRouteCycle(routes).isEmpty()) return QStringLiteral("Bus routing would create a cycle");
@@ -150,32 +165,32 @@ QString validateBusRouting(const ProjectData& project, const std::vector<BusSend
 
 namespace {
 
-void appendOutEdges(const BusRouteSnapshot& g, uint32_t busID, QVector<uint32_t>& out)
+void appendOutEdges(const BusRouteSnapshot& g, const QUuid& busGuid, QVector<QUuid>& out)
 {
-    const uint32_t parent = g.parentOf.value(busID, 0u);
-    if (parent != 0u) out.push_back(parent);
-    auto it = g.sendTargets.constFind(busID);
+    const QUuid parent = g.parentOf.value(busGuid);
+    if (!parent.isNull()) out.push_back(parent);
+    auto it = g.sendTargets.constFind(busGuid);
     if (it != g.sendTargets.constEnd()) out.append(it.value());
 }
 
 }
 
-bool busFlowReaches(const BusRouteSnapshot& g, uint32_t startBusID, uint32_t targetBusID)
+bool busFlowReaches(const BusRouteSnapshot& g, const QUuid& startBusGuid, const QUuid& targetBusGuid)
 {
-    if (startBusID == 0u || targetBusID == 0u) return false;
-    if (startBusID == targetBusID) return true;
+    if (startBusGuid.isNull() || targetBusGuid.isNull()) return false;
+    if (startBusGuid == targetBusGuid) return true;
 
-    QSet<uint32_t> visited;
-    QVector<uint32_t> stack;
-    stack.push_back(startBusID);
-    visited.insert(startBusID);
+    QSet<QUuid> visited;
+    QVector<QUuid> stack;
+    stack.push_back(startBusGuid);
+    visited.insert(startBusGuid);
 
     while (!stack.isEmpty()) {
-        const uint32_t cur = stack.takeLast();
-        QVector<uint32_t> next;
+        const QUuid cur = stack.takeLast();
+        QVector<QUuid> next;
         appendOutEdges(g, cur, next);
-        for (uint32_t n : next) {
-            if (n == targetBusID) return true;
+        for (const QUuid& n : next) {
+            if (n == targetBusGuid) return true;
             if (visited.contains(n)) continue;
             visited.insert(n);
             stack.push_back(n);
@@ -184,41 +199,41 @@ bool busFlowReaches(const BusRouteSnapshot& g, uint32_t startBusID, uint32_t tar
     return false;
 }
 
-QVector<uint32_t> findBusRouteCycle(const BusRouteSnapshot& g)
+QVector<QUuid> findBusRouteCycle(const BusRouteSnapshot& g)
 {
-    QSet<uint32_t> nodes;
+    QSet<QUuid> nodes;
     for (auto it = g.parentOf.constBegin(); it != g.parentOf.constEnd(); ++it)
         nodes.insert(it.key());
     for (auto it = g.sendTargets.constBegin(); it != g.sendTargets.constEnd(); ++it)
         nodes.insert(it.key());
 
-    QHash<uint32_t, int> inDegree;
-    for (uint32_t n : nodes) inDegree.insert(n, 0);
-    for (uint32_t n : nodes) {
-        QVector<uint32_t> next;
+    QHash<QUuid, int> inDegree;
+    for (const QUuid& n : nodes) inDegree.insert(n, 0);
+    for (const QUuid& n : nodes) {
+        QVector<QUuid> next;
         appendOutEdges(g, n, next);
-        for (uint32_t t : next) {
+        for (const QUuid& t : next) {
             if (nodes.contains(t)) ++inDegree[t];
         }
     }
 
-    QVector<uint32_t> queue;
+    QVector<QUuid> queue;
     for (auto it = inDegree.constBegin(); it != inDegree.constEnd(); ++it)
         if (it.value() == 0) queue.push_back(it.key());
 
-    QSet<uint32_t> remaining = nodes;
+    QSet<QUuid> remaining = nodes;
     while (!queue.isEmpty()) {
-        const uint32_t cur = queue.takeLast();
+        const QUuid cur = queue.takeLast();
         remaining.remove(cur);
-        QVector<uint32_t> next;
+        QVector<QUuid> next;
         appendOutEdges(g, cur, next);
-        for (uint32_t t : next) {
+        for (const QUuid& t : next) {
             if (!remaining.contains(t)) continue;
             if (--inDegree[t] == 0) queue.push_back(t);
         }
     }
 
-    QVector<uint32_t> cycle(remaining.begin(), remaining.end());
+    QVector<QUuid> cycle(remaining.begin(), remaining.end());
     std::sort(cycle.begin(), cycle.end());
     return cycle;
 }

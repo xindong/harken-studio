@@ -12,6 +12,7 @@
 #include "Core/ProjectManager.h"
 #include "Core/RemoteSession.h"
 #include "Core/SchemaArchive.h"
+#include "Core/CommandErrors.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -83,28 +84,28 @@ QJsonObject StudioSession::open(const QString& path, int timeoutMs, const std::f
     if (isAttached()) return execute(QStringLiteral("open_project"),
         {{QStringLiteral("path"), path}}, timeoutMs, canceled);
     if (path.trimmed().isEmpty())
-        return failure(QStringLiteral("INVALID_ARGS"), QStringLiteral("Project path is required."));
+        return failure(CommandError::kInvalidArguments, QStringLiteral("Project path is required."));
     const auto location = harken::studio::ProjectLocator::locate(path);
     if (!location.ok())
         return failure(harken::studio::projectIssueCode(location.issue), QStringLiteral("Cannot locate a unique Harken project: %1").arg(path));
     auto acquisition = harken::studio::ProjectInstance::acquire(location.projectFilePath,
         harken::studio::ProjectInstance::ActivationPolicy::Deny);
     if (acquisition.status != harken::studio::ProjectInstance::Status::Acquired)
-        return failure(QStringLiteral("PROJECT_IN_USE"), acquisition.error);
+        return failure(CommandError::kProjectInUse, acquisition.error);
     QString error;
     if (!harken::studio::SchemaArchive::instance().verifyBuildSnapshot(&error))
-        return failure(QStringLiteral("SCHEMA_UNAVAILABLE"), error);
+        return failure(CommandError::kSchemaUnavailable, error);
     auto prepared = harken::studio::ProjectManager::prepareProject(location.projectFilePath, false, {}, {}, canceled);
     if (canceled()) return failure(QStringLiteral("CANCELED"), QStringLiteral("Interrupted while opening the project."));
     if (!prepared.project)
-        return failure(QStringLiteral("OPEN_PROJECT_FAILED"), prepared.error);
+        return failure(CommandError::kOpenProjectFailed, prepared.error);
     prepared.instance = acquisition.instance;
     if (state_->project.isProjectOpen() && !state_->project.closeProject())
-        return failure(QStringLiteral("CLOSE_PROJECT_FAILED"), QStringLiteral("Cannot close the active project."));
+        return failure(CommandError::kCloseProjectFailed, QStringLiteral("Cannot close the active project."));
     const auto closed = waitForProjectClose(timeoutMs, canceled);
     if (!succeeded(closed)) return closed;
     if (!state_->project.commitPreparedProject(std::move(prepared)))
-        return failure(QStringLiteral("OPEN_PROJECT_FAILED"), QStringLiteral("Cannot activate the prepared project."));
+        return failure(CommandError::kOpenProjectFailed, QStringLiteral("Cannot activate the prepared project."));
     state_->project.startWatchingCurrentProject();
     state_->project.publishProjectOpened();
     return state_->dispatcher.dispatchCommand(QStringLiteral("get_project_info"), {});
@@ -128,7 +129,7 @@ QJsonObject StudioSession::validate(const QString& name, const QJsonObject& args
 {
     if (instance_) return instance_->validate(name, args, timeoutMs_, canceled_);
     if (state_ && !state_->dispatcher.allCommandNames().contains(name))
-        return failure(QStringLiteral("UNKNOWN_COMMAND"),
+        return failure(CommandError::kUnknownCommand,
             QStringLiteral("Unknown command '%1'. Run HarkenStudioCLI commands to discover available commands.").arg(name));
     QJsonObject schema;
     if (isAttached()) {
@@ -139,11 +140,11 @@ QJsonObject StudioSession::validate(const QString& name, const QJsonObject& args
         schema = harken::studio::commandInputSchema(name);
     }
     if (schema.isEmpty())
-        return failure(QStringLiteral("COMMAND_CONTRACT_MISSING"),
+        return failure(CommandError::kCommandContractMissing,
             QStringLiteral("Command '%1' has no argument contract.").arg(name));
     QString error;
     if (!harken::studio::validateCommandArguments(args, schema, &error)) {
-        auto response = failure(QStringLiteral("INVALID_ARGUMENTS"), error);
+        auto response = failure(CommandError::kInvalidArguments, error);
         response.insert(QStringLiteral("command"), name);
         response.insert(QStringLiteral("suggestion"),
             QStringLiteral("Run HarkenStudioCLI commands %1 for parameter requirements.").arg(name));
@@ -159,7 +160,7 @@ QJsonObject StudioSession::dispatchDesktop(const QString& name, const QJsonObjec
     if (instance_) return instance_->execute(name, args, timeoutMs, canceled, expectedProjectSession);
     if (canceled && canceled()) return failure(QStringLiteral("CANCELED"), QStringLiteral("Interrupted."));
     if (!desktopDispatcher_)
-        return failure(QStringLiteral("SESSION_CLOSED"), QStringLiteral("The Studio command session has ended."));
+        return failure(CommandError::kSessionClosed, QStringLiteral("The Studio command session has ended."));
     harken::studio::IPCServer::IPCDispatchContext context;
     context.source = harken::studio::ActionSource::IPC;
     context.origin = harken::studio::IPCServer::DispatchOrigin::CLI;
@@ -177,7 +178,7 @@ QJsonObject StudioSession::execute(const QString& name, const QJsonObject& args,
         if (canceled && canceled())
             return failure(QStringLiteral("CANCELED"), QStringLiteral("Interrupted before executing the command."));
         auto response = executeOnce(name, args, qMax(1, timeoutMs - static_cast<int>(timer.elapsed())), canceled, projectSession);
-        if (response.value(QStringLiteral("code")) != QStringLiteral("RUNTIME_SYNC_PENDING")) return response;
+        if (response.value(QStringLiteral("code")) != CommandError::kRuntimeSyncPending) return response;
         projectSession = response.value(QStringLiteral("result")).toObject()
             .value(QStringLiteral("project_session_id")).toString();
         if (timer.elapsed() >= timeoutMs)
@@ -217,21 +218,21 @@ QJsonObject StudioSession::executeOnce(const QString& name, const QJsonObject& a
     if (name == QStringLiteral("create_project")) {
         QString schemaError;
         if (!harken::studio::SchemaArchive::instance().verifyBuildSnapshot(&schemaError))
-            return failure(QStringLiteral("SCHEMA_UNAVAILABLE"), schemaError);
+            return failure(CommandError::kSchemaUnavailable, schemaError);
         const QString projectName = args.value(QStringLiteral("name")).toString();
         const QString location = args.value(QStringLiteral("location")).toString();
         if (projectName.isEmpty() || location.isEmpty())
-            return failure(QStringLiteral("INVALID_ARGS"), QStringLiteral("name and location are required."));
+            return failure(CommandError::kInvalidArguments, QStringLiteral("name and location are required."));
         if (projectName == QStringLiteral(".") || projectName == QStringLiteral("..")
             || projectName.contains('/') || projectName.contains('\\'))
-            return failure(QStringLiteral("INVALID_ARGS"), QStringLiteral("name must be a single directory name."));
+            return failure(CommandError::kInvalidArguments, QStringLiteral("name must be a single directory name."));
         const QString root = QDir(location).filePath(projectName);
         if (QFileInfo::exists(root))
-            return failure(QStringLiteral("PROJECT_EXISTS"), QStringLiteral("The project directory already exists: %1").arg(root));
+            return failure(CommandError::kProjectExists, QStringLiteral("The project directory already exists: %1").arg(root));
         auto acquisition = harken::studio::ProjectInstance::acquire(QDir(root).filePath(projectName + QStringLiteral(".hsp")),
             harken::studio::ProjectInstance::ActivationPolicy::Deny);
         if (acquisition.status != harken::studio::ProjectInstance::Status::Acquired)
-            return failure(QStringLiteral("PROJECT_IN_USE"), acquisition.error);
+            return failure(CommandError::kProjectInUse, acquisition.error);
         creationInstance = std::move(acquisition.instance);
     }
     harken::studio::IPCServer::IPCDispatchContext context;
@@ -251,7 +252,7 @@ QJsonObject StudioSession::executeOnce(const QString& name, const QJsonObject& a
         if (!succeeded(closed)) return closed;
         const auto* project = state_->project.currentProject();
         if (!project)
-            return failure(QStringLiteral("CREATE_PROJECT_FAILED"), QStringLiteral("The created project could not be opened."));
+            return failure(CommandError::kCreateProjectFailed, QStringLiteral("The created project could not be opened."));
         auto result = response.value(QStringLiteral("result")).toObject();
         result.insert(QStringLiteral("path"), project->projectPath);
         result.insert(QStringLiteral("closing"), false);
@@ -296,7 +297,7 @@ QJsonObject StudioSession::finishOperation(QJsonObject response, int timeoutMs,
     if (result.value(QStringLiteral("success")).isBool()
         && !result.value(QStringLiteral("success")).toBool()) {
         response.insert(QStringLiteral("status"), QStringLiteral("error"));
-        response.insert(QStringLiteral("code"), QStringLiteral("COMMAND_FAILED"));
+        response.insert(QStringLiteral("code"), CommandError::kCommandFailed);
         return response;
     }
     if (!result.value(QStringLiteral("async")).toBool()) return response;
@@ -304,7 +305,7 @@ QJsonObject StudioSession::finishOperation(QJsonObject response, int timeoutMs,
     const QString statusCommand = operation.value(QStringLiteral("status_command")).toString();
     const auto statusArgs = operation.value(QStringLiteral("status_args")).toObject();
     if (statusCommand.isEmpty())
-        return failure(QStringLiteral("ASYNC_PROTOCOL_REQUIRED"), QStringLiteral("The command has no discoverable completion query."));
+        return failure(CommandError::kAsyncProtocolRequired, QStringLiteral("The command has no discoverable completion query."));
     QElapsedTimer timer;
     timer.start();
     harken::studio::IPCServer::IPCDispatchContext context;
@@ -346,7 +347,7 @@ QJsonObject StudioSession::finishOperation(QJsonObject response, int timeoutMs,
             if (succeeded(completed)
                 && completed.value(QStringLiteral("result")).toObject().value(QStringLiteral("success")) == false) {
                 completed.insert(QStringLiteral("status"), QStringLiteral("error"));
-                completed.insert(QStringLiteral("code"), QStringLiteral("COMMAND_FAILED"));
+                completed.insert(QStringLiteral("code"), CommandError::kCommandFailed);
                 completed.insert(QStringLiteral("message"), QStringLiteral("One or more operation targets failed."));
             }
             return completed;
@@ -383,7 +384,7 @@ QJsonObject StudioSession::save()
 {
     if (isAttached()) return dispatchDesktop(QStringLiteral("save_project"), {}, timeoutMs_, canceled_);
     if (!state_->project.isProjectOpen())
-        return failure(QStringLiteral("NO_PROJECT_OPEN"), QStringLiteral("No project is open to save."));
+        return failure(CommandError::kNoProjectOpen, QStringLiteral("No project is open to save."));
     return state_->dispatcher.dispatchCommand(QStringLiteral("save_project"), {});
 }
 

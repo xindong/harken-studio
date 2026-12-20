@@ -153,7 +153,6 @@ private:
     QThreadPool* verificationPool_ = nullptr;
     bool active_ = false;
     bool delta_ = false;
-    bool parallelFileOperations_ = false;
 };
 
 }

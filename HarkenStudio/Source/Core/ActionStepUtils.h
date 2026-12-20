@@ -33,8 +33,8 @@ std::vector<harken::studio::ProjectItem::Type> userFacingActionStepTargetTypes(
 
 bool canActionStepReferenceObject(harken::studio::VActionStep::Type type,
                                   harken::studio::ProjectItem::Type targetType,
-                                  uint32_t targetObjectID = 0,
-                                  uint32_t currentActionObjectID = 0);
+                                  const QUuid& targetGuid = {},
+                                  const QUuid& currentActionGuid = {});
 
 bool defaultActionStepTypeForTarget(harken::studio::ProjectItem::Type targetType,
                                     harken::studio::VActionStep::Type& outType);
@@ -63,14 +63,14 @@ enum class ActionTargetState { Empty, Resolved, Dangling };
 struct ActionStepTargetResolution
 {
     ActionTargetState state = ActionTargetState::Empty;
-    uint32_t objectID = 0;
+    QUuid guid;
     QString displayName;
     bool ambiguous = false;
 };
 
 struct ActionTargetRecord
 {
-    uint32_t objectID = 0;
+    QUuid guid;
     harken::studio::ProjectItem::Type type = harken::studio::ProjectItem::Type::None;
     QString name;
 };
@@ -79,28 +79,27 @@ class ActionTargetLookup
 {
 public:
     void add(const harken::studio::ProjectItem& item);
-    void renameObject(uint32_t objectID, const QString& name);
-    const ActionTargetRecord* findByObjectID(uint32_t objectID) const;
+    void renameObject(const QUuid& guid, const QString& name);
+    const ActionTargetRecord* findByGuid(const QUuid& guid) const;
     const std::vector<ActionTargetRecord>& findByLeafName(const QString& leafName) const;
-    const std::vector<harken::studio::VActionStep>& postActionSteps(uint32_t objectID) const;
+    const std::vector<harken::studio::VActionStep>& postActionSteps(const QUuid& guid) const;
 
 private:
-    QHash<uint32_t, ActionTargetRecord> byObjectID_;
+    QHash<QUuid, ActionTargetRecord> byGuid_;
     QHash<QString, std::vector<ActionTargetRecord>> byLeafName_;
-    QHash<uint32_t, std::vector<harken::studio::VActionStep>> postActionSteps_;
+    QHash<QUuid, std::vector<harken::studio::VActionStep>> postActionSteps_;
 };
 
 ActionTargetLookup makeProjectTargetLookup(const harken::studio::ProjectData& project);
 
 ActionStepTargetResolution resolveActionStepTarget(
     harken::studio::VActionStep::Type stepType,
-    uint32_t targetObjectID,
-    const QString& targetName,
+    const QUuid& targetGuid,
     const ActionTargetLookup& lookup,
-    uint32_t currentActionObjectID = 0);
+    const QUuid& currentActionGuid = {});
 
 QString postActionCycleError(
-    uint32_t currentActionObjectID,
+    const QUuid& currentActionGuid,
     const std::vector<harken::studio::VActionStep>& replacementSteps,
     const ActionTargetLookup& lookup);
 
@@ -108,6 +107,6 @@ void applyActionStepTypeChange(
     harken::studio::VActionStep& step,
     harken::studio::VActionStep::Type newType,
     const ActionTargetLookup& lookup,
-    uint32_t currentActionObjectID = 0);
+    const QUuid& currentActionGuid = {});
 
 }

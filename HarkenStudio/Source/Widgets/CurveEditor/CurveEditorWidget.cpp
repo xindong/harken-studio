@@ -128,7 +128,7 @@ CurveEditorWidget::CurveEditorWidget(QWidget* parent)
                     refreshFromProject();
                 else if (selection_.hasBinding()
                          && item
-                         && (item->guid == selection_.hostGuid
+                         && (item->guid() == selection_.hostGuid
                              || item->type == ProjectItem::Type::Variable))
                     refreshFromProject();
             }, Qt::QueuedConnection);
@@ -235,13 +235,13 @@ void CurveEditorWidget::refreshFromProject()
     }
 
     const bool reloadingSame =
-        (!attenuation_.guid.isNull() && attenuation_.guid == def->hostItem()->guid)
+        (!attenuation_.guid.isNull() && attenuation_.guid == def->hostItem()->guid())
         || (!attenuation_.name.isEmpty()
-            && attenuation_.name.compare(def->hostItem()->name, Qt::CaseInsensitive) == 0);
+            && attenuation_.name.compare(def->hostItem()->name(), Qt::CaseInsensitive) == 0);
 
     attenuation_ = def->snapshot();
-    selection_.attenuationGuid = def->hostItem()->guid;
-    selection_.attenuationName = def->hostItem()->name;
+    selection_.attenuationGuid = def->hostItem()->guid();
+    selection_.attenuationName = def->hostItem()->name();
     reloadAttenuationView(reloadingSame);
 }
 
@@ -489,9 +489,10 @@ void CurveEditorWidget::onOutputRangeCommitted(float low, float high)
     if (binding.outputMin > binding.outputMax)
         std::swap(low, high);
     BindingSemantics::remapOutputDomain(binding, low, high);
+    auto args = BindingEditing::upsertArgs(host, binding, tr("Edit Binding Output"));
     ActionManager::instance().execute(
         QStringLiteral("set_binding"),
-        BindingEditing::upsertArgs(host, binding, tr("Edit Binding Output")),
+        args,
         ActionSource::GUI, this);
 }
 
@@ -517,8 +518,7 @@ bool CurveEditorWidget::executeCurveUpdate(const QVector<CurvePointDef>& points,
     const auto result = ActionManager::instance().execute(
         QStringLiteral("set_attenuation_curve"),
         QJsonObject{
-            {"name", attenuation_.name},
-            {"attenuation_guid", attenuation_.guid.toString(QUuid::WithoutBraces)},
+            {"id", attenuation_.guid.toString(QUuid::WithoutBraces)},
             {"curve", QLatin1String(attenuationDimensionName(dimension_))},
             {"points", pointsToJson(points, QStringLiteral("distance"))},
             {"handles", handlesToJson(handles)},
@@ -537,9 +537,10 @@ bool CurveEditorWidget::executeBindingUpdate(
     const auto binding = bindingWithCurve(displayPoints, displayHandles);
     if (!binding) return false;
     ProjectItem* host = ProjectManager::instance().findItemByGuid(selection_.hostGuid);
+    auto args = BindingEditing::upsertArgs(host, *binding, undoText);
     return ActionManager::instance().execute(
         QStringLiteral("set_binding"),
-        BindingEditing::upsertArgs(host, *binding, undoText),
+        args,
         ActionSource::GUI, this).success;
 }
 

@@ -33,10 +33,10 @@ PropertyDescriptor inputsDescriptor()
             const ProjectItem* host = c ? c->hostItem() : nullptr;
             if (!host) return {};
             QVariantList out;
-            for (const auto& input : ProjectManager::instance().collectMainInputs(host->objectID))
+            for (const auto& input : ProjectManager::instance().collectMainInputs(host->guid()))
             {
                 out.push_back(QVariantMap{
-                    { QStringLiteral("source"), input.sourceID },
+                    { QStringLiteral("source"), input.sourceGuid.toString(QUuid::WithoutBraces) },
                     { QStringLiteral("level"),  input.levelDb } });
             }
             return QVariant(out);
@@ -64,11 +64,11 @@ PropertyDescriptor receivesDescriptor()
             const ProjectItem* host = c ? c->hostItem() : nullptr;
             if (!host) return {};
             QVariantList out;
-            for (const auto& in : ProjectManager::instance().collectIncomingSends(host->objectID))
+            for (const auto& in : ProjectManager::instance().collectIncomingSends(host->guid()))
                 out.push_back(QVariantMap{
                     { QStringLiteral("type"), sendTypeName(in.type) },
                     { QStringLiteral("duckTarget"), in.type == SendType::Sidechain ? QVariant(in.duckTarget) : QVariant{} },
-                    { QStringLiteral("source"), in.fromBusID },
+                    { QStringLiteral("source"), in.sourceGuid.toString(QUuid::WithoutBraces) },
                     { QStringLiteral("level"),  VMixNode::linearToDb(in.level) } });
             return QVariant(out);
         },

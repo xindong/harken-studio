@@ -2,7 +2,7 @@
 #include "Core/FileWatcher.h"
 #include "Core/ProjectTransaction.h"
 #include "Core/ProjectSaveSnapshot.h"
-#include "Tooling/Harkenizer/Core/ProjectLoader.h"
+#include "Core/ProjectLoader.h"
 #include "Core/FieldGroupJson.h"
 #include "Core/FieldGroupProjectAdapter.h"
 #include "Core/SelectionData.h"
@@ -381,14 +381,27 @@ TEST(ProjectContract, SnapshotDiskAndIncrementalValidationRemainEquivalentAcross
         const auto previousRoot = baseline.projectRoot();
         const auto previousDocuments = baseline.documents();
         harken::studio::ProjectContractValidationBaseline candidate;
+        harken::studio::ProjectContractValidationDetails details;
         auto incremental = harken::studio::ProjectContractRegistry::instance().validateIncrementalSnapshot(
-            staging.path(), root, true, changed, removed, baseline, &candidate, &incrementalContext);
+            staging.path(), root, true, changed, removed, baseline, &candidate, &incrementalContext, &details);
         incremental.sort();
-        EXPECT_EQ(incremental, expected);
-        EXPECT_EQ(candidate.isValid(), valid);
+        EXPECT_EQ(incremental.join(QLatin1Char('|')).toStdString(), expected.join(QLatin1Char('|')).toStdString());
         EXPECT_EQ(baseline.projectRoot(), previousRoot);
         EXPECT_EQ(baseline.documents(), previousDocuments);
-        if (candidate.isValid()) baseline = std::move(candidate);
+        if (details.reusedBaseline) {
+            candidate = baseline;
+            candidate.acceptChangedDocuments(root, changed, removed);
+        }
+        EXPECT_EQ(candidate.isValid(), valid);
+        if (!candidate.isValid()) return;
+        harken::studio::ProjectContractValidationBaseline rebuilt;
+        EXPECT_TRUE(harken::studio::ProjectContractRegistry::instance().validateSnapshot(
+            staging.path(), root, true, documents, nullptr, &rebuilt).isEmpty());
+        EXPECT_EQ(candidate.documents(), rebuilt.documents());
+        for (auto document = documents.cbegin(); document != documents.cend(); ++document)
+            EXPECT_EQ(candidate.dependencyPaths({document.key()}), rebuilt.dependencyPaths({document.key()}))
+                << document.key().toStdString();
+        baseline = std::move(candidate);
     };
     compare(true);
 
@@ -462,6 +475,47 @@ TEST(ProjectContract, SnapshotDiskAndIncrementalValidationRemainEquivalentAcross
     documents.insert(QStringLiteral("Layers/Parent.vp"), parent);
     compare(true);
 
+    documents.insert(QStringLiteral("Layers/Duplicate.vp"), parent);
+    compare(false);
+    documents.remove(QStringLiteral("Layers/Duplicate.vp"));
+    compare(true);
+
+    documents.insert(QStringLiteral("Layers/Renamed.vp"), documents.take(QStringLiteral("Layers/Parent.vp")));
+    compare(true);
+    documents.insert(QStringLiteral("Layers/Parent.vp"), documents.take(QStringLiteral("Layers/Renamed.vp")));
+    compare(true);
+
+    QJsonObject cyclic = parent;
+    content = HarkenTest::projectContent(cyclic);
+    content.insert(QStringLiteral("parentRef"), QJsonObject{
+        {QStringLiteral("kind"), QStringLiteral("item")},
+        {QStringLiteral("id"), HarkenTest::projectContent(main).value(QStringLiteral("guid"))},
+    });
+    cyclic.insert(QStringLiteral("content"), content);
+    documents.insert(QStringLiteral("Layers/Parent.vp"), cyclic);
+    compare(false);
+    documents.insert(QStringLiteral("Layers/Parent.vp"), parent);
+    compare(true);
+
+    const QJsonObject rootBus = documents.value(busPath);
+    const QString secondBusId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QJsonObject secondBus = rootBus;
+    header = HarkenTest::projectHeader(secondBus);
+    header.insert(QStringLiteral("id"), secondBusId);
+    secondBus.insert(QStringLiteral("harkenDocument"), header);
+    content = HarkenTest::projectContent(secondBus);
+    content.insert(QStringLiteral("guid"), secondBusId);
+    content.insert(QStringLiteral("name"), QStringLiteral("Second"));
+    secondBus.insert(QStringLiteral("content"), content);
+    documents.insert(QStringLiteral("Busses/Second.vp"), secondBus);
+    compare(false);
+    documents.remove(QStringLiteral("Busses/Second.vp"));
+    compare(true);
+    documents.remove(busPath);
+    compare(false);
+    documents.insert(busPath, rootBus);
+    compare(true);
+
     header = HarkenTest::projectHeader(root);
     const QString otherProject = QUuid::createUuid().toString(QUuid::WithoutBraces);
     header.insert(QStringLiteral("id"), otherProject);
@@ -512,6 +566,9 @@ TEST(ProjectContract, IncrementalDependenciesFollowReferencesWithoutPullingInUnr
     EXPECT_TRUE(details.readPaths.contains(mainPath));
     EXPECT_FALSE(details.readPaths.contains(QStringLiteral("Layers/Other.vp")));
     EXPECT_FALSE(details.readPaths.contains(QStringLiteral("A.hsp")));
+    ASSERT_TRUE(details.reusedBaseline);
+    candidate = baseline;
+    candidate.acceptChangedDocuments(root, {{mainPath, main}});
     EXPECT_NE(candidate.documents().value(mainPath), baseline.documents().value(mainPath));
 
     QTemporaryDir emptyDirectory;
@@ -531,7 +588,7 @@ TEST(ProjectContract, IncrementalDependenciesFollowReferencesWithoutPullingInUnr
         directory.path(), root, true, {{mainPath, main}}, {}, baseline,
         &candidate, nullptr, &details).isEmpty());
     EXPECT_TRUE(details.fullValidation);
-    EXPECT_TRUE(details.readPaths.contains(QStringLiteral("Layers/Other.vp")));
+    EXPECT_FALSE(details.readPaths.contains(QStringLiteral("Layers/Other.vp")));
     EXPECT_FALSE(candidate.isValid());
     EXPECT_TRUE(baseline.isValid());
 }
@@ -649,6 +706,10 @@ TEST(ProjectContract, ParentDependenciesKeepInheritedTargetsWithoutExpandingPlay
         const auto& registry = harken::studio::ProjectContractRegistry::instance();
         ASSERT_TRUE(registry.validateIncrementalSnapshot(directory.path(), root, true,
             {{parentPath, replacement}}, {}, previous, &updated, nullptr, &details).isEmpty());
+        if (details.reusedBaseline) {
+            updated = previous;
+            updated.acceptChangedDocuments(root, {{parentPath, replacement}});
+        }
         auto snapshot = documents;
         snapshot.insert(parentPath, replacement);
         ASSERT_TRUE(registry.validateSnapshot(directory.path(), root, true, snapshot, nullptr,

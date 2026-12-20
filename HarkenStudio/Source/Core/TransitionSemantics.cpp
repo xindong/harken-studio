@@ -281,13 +281,13 @@ public:
     bool enter(const ProjectItem* item)
     {
         if (!item) return false;
-        if (item->guid.isNull()) {
+        if (item->guid().isNull()) {
             if (pointers_.contains(item)) return false;
             pointers_.insert(item);
             return true;
         }
-        if (guids_.contains(item->guid)) return false;
-        guids_.insert(item->guid);
+        if (guids_.contains(item->guid())) return false;
+        guids_.insert(item->guid());
         return true;
     }
 
@@ -310,7 +310,7 @@ DownResult resolveDown(const ProjectItem* item,
 {
     if (!item) return {};
     if (!visited.enter(item)) return {nullptr, {}, true};
-    path.push_back(item->guid);
+    path.push_back(item->guid());
     if (item->type == ProjectItem::Type::Segment)
         return {item, std::move(path), false};
     if (item->type == ProjectItem::Type::Sound) return {};
@@ -334,7 +334,7 @@ DownResult resolveDown(const ProjectItem* item,
         return {nullptr, {}, cycle};
     }
     bool cycle = false;
-    for (const auto& child : item->children) {
+    for (const auto& child : item->children()) {
         DownResult result = resolveDown(child.get(), resolve, visited, path);
         if (result.segment) return result;
         cycle = cycle || result.cycle;
@@ -526,7 +526,7 @@ bool isEndpointCandidate(const ProjectItem& container,
                          const ProjectItem& candidate)
 {
     return container.type == ProjectItem::Type::Container
-        && validateDirectPlaybackTarget(container, candidate.guid, &candidate);
+        && validateDirectPlaybackTarget(container, candidate.guid(), &candidate);
 }
 
 int ruleSpecificity(const TransitionRuleDef& rule)
@@ -587,10 +587,10 @@ TransitionWatchResult resolveWatchReference(
         if (!scope.placementContextValid)
             result.failureReason = scope.placementContextError;
         else {
-            result.path.push_back(container.guid);
+            result.path.push_back(container.guid());
             for (const ProjectItem* candidate : scope.placementChain) {
                 if (!candidate) continue;
-                result.path.push_back(candidate->guid);
+                result.path.push_back(candidate->guid());
                 if (candidate->type == ProjectItem::Type::Segment) {
                     result.referenceSegment = candidate;
                     result.direction = TransitionWatchDirection::UpPlacement;
@@ -602,16 +602,16 @@ TransitionWatchResult resolveWatchReference(
     }
 
     VisitSet upwardVisited;
-    result.path = {container.guid};
+    result.path = {container.guid()};
     upwardVisited.enter(&container);
-    for (const ProjectItem* candidate = container.parent;
-         candidate; candidate = candidate->parent) {
+    for (const ProjectItem* candidate = container.parent();
+         candidate; candidate = candidate->parent()) {
         if (!upwardVisited.enter(candidate)) {
             result.path.clear();
             result.failureReason = QStringLiteral("Cycle detected while resolving upward");
             return result;
         }
-        result.path.push_back(candidate->guid);
+        result.path.push_back(candidate->guid());
         if (candidate->type == ProjectItem::Type::Segment) {
             result.referenceSegment = candidate;
             result.direction = TransitionWatchDirection::UpOrganization;

@@ -72,6 +72,7 @@ target_include_directories(harken_editor_monitor_data PUBLIC
 
 target_link_libraries(harken_editor_monitor_data PUBLIC
     Qt6::Core
+    harkenizer_core
     harken_runtime_bridge
     harken_buildinfo
 )

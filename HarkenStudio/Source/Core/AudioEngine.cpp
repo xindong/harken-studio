@@ -210,10 +210,6 @@ bool sameBindingProgram(const BindingRuntimeProgram& a, const BindingRuntimeProg
 
 }
 
-ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path);
-
-ProjectItem* findItemByShortIDInProject(ProjectData* project, uint32_t shortID);
-
 AudioEngine* AudioEngine::instance_ = nullptr;
 
 AudioEngine& AudioEngine::instance()
@@ -447,7 +443,7 @@ void AudioEngine::bindCurrentWorldPlatformContext()
                         ? item->comp<VSound>() : nullptr;
                     if (sound && sound->distinguishLanguage)
                         sounds.push_back(item);
-                    for (const auto& child : item->children)
+                    for (const auto& child : item->children())
                         self(child.get(), self);
                 };
                 for (auto* binding : project->allFileBindings())
@@ -1246,14 +1242,6 @@ void AudioEngine::consumeRuntimeNotifications()
     if (notifications.empty())
         return;
 
-    auto* project = ProjectManager::instance().currentProject();
-    auto resolveName = [project](uint32_t shortID) -> QString {
-        if (project && shortID != 0)
-            if (auto* item = findItemByShortIDInProject(project, shortID))
-                return item->name;
-        return QString();
-    };
-
     using Kind = bridge::EngineNotification::Kind;
     for (const auto& n : notifications)
     {
@@ -1261,7 +1249,7 @@ void AudioEngine::consumeRuntimeNotifications()
         {
         case Kind::ExecError:
             addExecError(static_cast<ExecErrorDomain>(n.domain), n.severity,
-                         n.objectId, n.playingId, resolveName(n.objectId),
+                         n.objectId, n.playingId, QString(),
                          n.errorType, n.message);
             break;
         case Kind::PlaybackEnded:

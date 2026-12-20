@@ -35,8 +35,8 @@
 #include "Components/VAction.h"
 #include "Components/VBus.h"
 
-#include "../../Query/VQLEngine.h"
-#include "../../Query/VQLObserver.h"
+#include "../../ObjectQuery/ObjectQuery.h"
+#include "../../ObjectQuery/ObjectSearchIndex.h"
 
 #include <QDebug>
 #include <QJsonArray>
@@ -51,23 +51,8 @@
 
 namespace harken::studio {
 
-inline uint32_t fnv1a_hash(const char* str) { return harken::studio::hashString(str); }
-inline uint32_t fnv1a_hash(const QString& str) { return harken::studio::hashString(str.toUtf8().constData()); }
-
-ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path);
-
 ProjectItem* findItemByPath(ProjectItem* root, const QString& path);
 ProjectItem* findItemByNameRecursive(ProjectItem* item, const QString& name);
-ProjectFileBinding* findBindingByFolder(ProjectData* project, const QString& folder);
-ProjectItem* findItemByObjectIDInProject(ProjectData* project, uint32_t objectID);
-uint32_t itemShortID(const ProjectItem* item);
-ProjectItem* findItemByShortID(ProjectItem* root, uint32_t shortID);
-ProjectItem* findItemByShortIDInProject(ProjectData* project, uint32_t shortID);
-bool containsProjectItemPointer(const ProjectItem* root, const ProjectItem* target);
-ProjectFileBinding* findOwnerBindingForItem(ProjectData* project, ProjectItem* item);
-QString buildItemFullPath(ProjectData* project, ProjectItem* item);
-ProjectItem* resolveItemByPathOrObjectID(ProjectData* project,
-                                          const QString& path, uint32_t objectID);
 QString itemTypeToString(ProjectItem::Type type);
 std::optional<ProjectItem::Type> stringToItemType(const QString& typeStr);
 

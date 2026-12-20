@@ -157,7 +157,7 @@ protected:
         ASSERT_NE(sound, nullptr);
         ASSERT_NE(action, nullptr);
         VActionStep step;
-        step.targetObjectID = sound->objectID;
+        step.targetGuid = sound->guid();
         action->comp<VAction>()->steps.push_back(step);
         source = addAsset(101, 0.3f);
         auto* component = sound->comp<VSound>();
@@ -215,8 +215,8 @@ protected:
         auto* item = manager().createItem(nullptr, QStringLiteral("Rate%1").arg(rate), ProjectItem::Type::Conversion);
         ASSERT_NE(item, nullptr);
         item->comp<VConversion>()->config.rules = {{std::nullopt, rate}};
-        item->markDirty();
-        ASSERT_TRUE(manager().setDefaultConversion(id, item->guid));
+        item->touch();
+        ASSERT_TRUE(manager().setDefaultConversion(id, item->guid()));
     }
     ProjectPackExporter::ExportResult exportPlatform(ProjectPlatformId id, const QString& path,
         std::vector<ProjectPackExporter::PackBuildRecord>& records)
@@ -229,7 +229,7 @@ protected:
     QString contentPath(const std::vector<ProjectPackExporter::PackBuildRecord>& records)
     {
         for (const auto& record : records)
-            if (record.objectID == action->objectID) return record.outputPath;
+            if (record.objectGuid == action->guid()) return record.outputPath;
         return {};
     }
 
@@ -259,7 +259,7 @@ TEST_F(ProjectPlatformBuild, LeasedProjectBuildsAfterTheActiveProjectCloses)
     const auto projectLease = manager().currentProjectLease();
     const auto snapshot = ProjectBuildSnapshot::capture(*projectLease);
     ASSERT_TRUE(snapshot);
-    const auto oldActionId = action->objectID;
+    const auto oldActionGuid = action->guid();
     ASSERT_TRUE(manager().closeProject());
     sound = nullptr;
     action = nullptr;
@@ -270,8 +270,8 @@ TEST_F(ProjectPlatformBuild, LeasedProjectBuildsAfterTheActiveProjectCloses)
     std::vector<ProjectPackExporter::PackBuildRecord> records;
     const auto result = exporter.ExportAllPacks(snapshot->project, directory.filePath("Closed"), options, &records);
     ASSERT_TRUE(result.success) << result.error.toStdString();
-    const auto record = std::find_if(records.begin(), records.end(), [oldActionId](const auto& value) {
-        return value.objectID == oldActionId;
+    const auto record = std::find_if(records.begin(), records.end(), [oldActionGuid](const auto& value) {
+        return value.objectGuid == oldActionGuid;
     });
     ASSERT_NE(record, records.end());
     const auto content = bytes(record->outputPath);
@@ -386,13 +386,13 @@ TEST_F(ProjectPlatformBuild, BuildingPreservesAuthoredComponentsAndParentAliases
         harkenplayableproperties::PlayablePropertyIdV1::Volume, -6.0f));
     sound->platformOverrides = ledger;
     auto& random = container->comp<harken::studio::VSelection>()->selections.random;
-    EXPECT_TRUE(random.shared.setOccurrenceRows({{child->guid, 0, 50}}));
+    EXPECT_TRUE(random.shared.setOccurrenceRows({{child->guid(), 0, 50}}));
     random.platforms[low] = random.shared;
     random.platforms[low].entries.front().occurrences.front().weight = 25;
     const auto selectionsJson = container->comp<harken::studio::VSelection>()->selections.toJson();
     Clip clip;
     clip.clipGuid = QUuid::createUuid();
-    clip.targetGuid = container->guid;
+    clip.targetGuid = container->guid();
     clip.duration = 4800;
     clip.platformOverrides = ledger;
     track->comp<VTrack>()->clips.items.push_back(clip);
@@ -408,8 +408,8 @@ TEST_F(ProjectPlatformBuild, BuildingPreservesAuthoredComponentsAndParentAliases
     ASSERT_TRUE(result.success) << result.error.toStdString();
     for (const auto* item : {sound, track, container, child}) {
         const auto* parent = item == child ? container : item == container ? track : layer;
-        EXPECT_EQ(item->parent, parent);
-        EXPECT_TRUE(std::any_of(parent->children.begin(), parent->children.end(),
+        EXPECT_EQ(item->parent(), parent);
+        EXPECT_TRUE(std::any_of(parent->children().begin(), parent->children().end(),
             [item](const auto& child) { return child.get() == item; }));
     }
     EXPECT_EQ(sound->comp<VSound>()->hostItem(), sound);

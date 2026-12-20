@@ -1,5 +1,7 @@
 #include "IPCServerInternal.h"
+#include "../ObjectCommand.h"
 #include "Widgets/Inspector/PropertySchemaJson.h"
+#include "../CommandErrors.h"
 #include <QCoreApplication>
 #include <QStandardPaths>
 #include <QThread>
@@ -8,35 +10,20 @@
 namespace harken::studio {
 
 
-VBus* IPCServer::resolveBusByName(const QString& rawName) const
-{
-    const QString busName = rawName.trimmed();
-    if (busName.isEmpty()) {
-        return nullptr;
-    }
-
-    auto& pm = ProjectManager::instance();
-    if (auto* item = pm.findBusItemByName(busName)) {
-        if (auto* bc = item->comp<VBus>())
-            return bc;
-    }
-    return nullptr;
-}
-
 void IPCServer::registerSystemHandlers()
 {
     commandHandlers_["list_commands"] = [this](const QJsonObject& args) {
         if (!args.isEmpty())
-            return errorResponse("INVALID_ARGS", "list_commands does not accept arguments.");
+            return errorResponse(CommandError::kInvalidArguments, "list_commands does not accept arguments.");
         return successResponse(listEditorCommands(this));
     };
     commandHandlers_["get_command_schema"] = [this](const QJsonObject& args) {
         const QString name = args.value("command").toString();
         if (args.size() != 1 || name.isEmpty())
-            return errorResponse("INVALID_ARGS", "command must be a non-empty string.");
+            return errorResponse(CommandError::kInvalidArguments, "command must be a non-empty string.");
         const auto description = describeEditorCommand(name, this);
         if (!description.value("registered").toBool())
-            return errorResponse("UNKNOWN_COMMAND", QString("Unknown command: %1").arg(name));
+            return errorResponse(CommandError::kUnknownCommand, QString("Unknown command: %1").arg(name));
         return successResponse(description);
     };
     commandHandlers_["ping"] = [this](const QJsonObject& args) { return handlePing(args); };
@@ -49,16 +36,16 @@ void IPCServer::registerSystemHandlers()
 
     commandHandlers_["get_3d_scene"] = [this](const QJsonObject& args) { return handleGet3DScene(args); };
     commandHandlers_["get_listener_info"] = [this](const QJsonObject& args) {
-        if (!engine_) return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine is not available");
+        if (!engine_) return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine is not available");
         const auto requestedId = args.contains("listener_id") ? args.value("listener_id").toInteger(-1) : 1;
         if (requestedId < 0 || requestedId > UINT32_MAX)
-            return errorResponse("INVALID_PARAM", "listener_id must be an unsigned integer");
+            return errorResponse(CommandError::kInvalidArguments, "listener_id must be an unsigned integer");
         const auto listenerId = static_cast<uint32_t>(requestedId);
         float x = 0, y = 0, z = 0, fwdX = 0, fwdY = 0, fwdZ = 0;
         bool active = engine_->getListenerInfo(listenerId, &x, &y, &z,
                                                 &fwdX, &fwdY, &fwdZ);
         if (!active)
-            return errorResponse("LISTENER_NOT_ACTIVE",
+            return errorResponse(CommandError::kListenerNotActive,
                                  "Listener " + QString::number(listenerId) + " is not active");
         QJsonObject result;
         result["listener_id"] = static_cast<int>(listenerId);
@@ -96,10 +83,10 @@ void IPCServer::registerSystemHandlers()
 
     commandHandlers_["get_session_recap"] = [this](const QJsonObject&) {
         if (!engine_)
-            return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine not available");
+            return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine not available");
         AudioEngine::SessionRecapData recap;
         if (!engine_->getSessionRecap(recap))
-            return errorResponse("COLLECT_FAILED", "Failed to collect session recap");
+            return errorResponse(CommandError::kCollectFailed, "Failed to collect session recap");
         QJsonObject result;
         result["peak_active_voices"] = static_cast<int>(recap.peakActiveVoices);
         result["peak_virtual_voices"] = static_cast<int>(recap.peakVirtualVoices);
@@ -124,10 +111,10 @@ void IPCServer::registerSystemHandlers()
     commandHandlers_["get_inspector_schema"] = [this](const QJsonObject& args) {
         const QString schemaId = args.value("schema_id").toString();
         if (schemaId.isEmpty())
-            return errorResponse("MISSING_PARAM", "Required: schema_id");
+            return errorResponse(CommandError::kInvalidArguments, "Required: schema_id");
         const auto schema = inspectorSchemaToJson(schemaId);
         if (schema.isEmpty())
-            return errorResponse("SCHEMA_NOT_FOUND", QString("No schema found for '%1'").arg(schemaId));
+            return errorResponse(CommandError::kSchemaNotFound, QString("No schema found for '%1'").arg(schemaId));
         return successResponse(QJsonObject{{"schema_id", schemaId}, {"schema", schema}});
     };
 
@@ -157,7 +144,7 @@ void IPCServer::registerSystemHandlers()
     commandHandlers_["get_modulator_presets"] = [this](const QJsonObject& args) { return handleGetModulatorPresets(args); };
 
     commandHandlers_["get_buffer_config"] = [this](const QJsonObject&) -> QJsonObject {
-        if (!engine_) return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine not available");
+        if (!engine_) return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine not available");
         int32_t blockSize = engine_->getBufferSize();
         int32_t sr = bridge::mixerSampleRate();
         return successResponse(QJsonObject{
@@ -168,11 +155,10 @@ void IPCServer::registerSystemHandlers()
 
     commandHandlers_["get_modulator_binding"] = [this](const QJsonObject& args) -> QJsonObject {
         auto* project = ProjectManager::instance().currentProject();
-        if (!project) return errorResponse("NO_PROJECT", "No project open");
-        QString path = args["path"].toString();
-        if (path.isEmpty()) return errorResponse("MISSING_PARAM", "Missing 'path' parameter");
-        auto* item = findItemByPathInProject(project, path);
-        if (!item) return errorResponse("NOT_FOUND", "Object not found: " + path);
+        if (!project) return errorResponse(CommandError::kNoProjectOpen, "No project open");
+        const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
+        auto* item = resolved.item;
+        if (!item) return errorResponse(resolved.code, resolved.message);
         const auto* mix = item->comp<VMixNode>();
         return successResponse(QJsonObject{
             {"modulators", mix ? mix->bindings.toJson() : QJsonArray{}}
@@ -206,7 +192,7 @@ QJsonObject IPCServer::handleGetStatus(const QJsonObject& args)
     
     if (!engine_)
     {
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine is not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine is not available");
     }
     
     bool isPlaying = engine_->isPlaying() || engine_->activeVoiceCount() > 0;
@@ -230,7 +216,7 @@ QJsonObject IPCServer::handleInit(const QJsonObject& args)
 {
     if (!engine_)
     {
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine is not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine is not available");
     }
     
     int sampleRate = args["sample_rate"].toInt(0);
@@ -245,7 +231,7 @@ QJsonObject IPCServer::handleInit(const QJsonObject& args)
     }
     else
     {
-        return errorResponse("INIT_FAILED", "Failed to initialize audio engine");
+        return errorResponse(CommandError::kInitFailed, "Failed to initialize audio engine");
     }
 }
 
@@ -256,7 +242,7 @@ QJsonObject IPCServer::handleShutdown(const QJsonObject& args)
     
     if (!engine_)
     {
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine is not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine is not available");
     }
     
     engine_->shutdown();
@@ -270,12 +256,12 @@ QJsonObject IPCServer::handleStartOutput(const QJsonObject& args)
     
     if (!engine_)
     {
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine is not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine is not available");
     }
     
     if (!engine_->isInitialized())
     {
-        return errorResponse("NOT_INITIALIZED", 
+        return errorResponse(CommandError::kNotInitialized, 
                              "Audio engine is not initialized",
                              "Call 'init_engine' command first.");
     }
@@ -288,7 +274,7 @@ QJsonObject IPCServer::handleStartOutput(const QJsonObject& args)
     }
     else
     {
-        return errorResponse("START_OUTPUT_FAILED", "Failed to start audio output");
+        return errorResponse(CommandError::kStartOutputFailed, "Failed to start audio output");
     }
 }
 
@@ -299,7 +285,7 @@ QJsonObject IPCServer::handleStopOutput(const QJsonObject& args)
     
     if (!engine_)
     {
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine is not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine is not available");
     }
     
     engine_->stopOutput();
@@ -314,7 +300,7 @@ QJsonObject IPCServer::handleStopAll(const QJsonObject& args)
 {
     if (!engine_)
     {
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine is not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine is not available");
     }
     
     float fadeMs = static_cast<float>(args["fade_ms"].toDouble(0.0));
@@ -332,7 +318,7 @@ QJsonObject IPCServer::handleSetMasterVolume(const QJsonObject& args)
 {
     if (!engine_)
     {
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine is not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine is not available");
     }
 
     float volume = args["volume"].toDouble(1.0);
@@ -350,12 +336,12 @@ QJsonObject IPCServer::handleSetListener(const QJsonObject& args)
 {
     if (!engine_)
     {
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine is not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine is not available");
     }
     
     QJsonArray posArray = args["pos"].toArray();
     if (posArray.size() < 3)
-        return errorResponse("INVALID_PARAM", "pos must be an array of 3 numbers [x, y, z]");
+        return errorResponse(CommandError::kInvalidArguments, "pos must be an array of 3 numbers [x, y, z]");
 
     QJsonArray fwdArray = args["forward"].toArray();
     QJsonArray upArray = args["up"].toArray();
@@ -387,7 +373,7 @@ QJsonObject IPCServer::handleGet3DScene(const QJsonObject& args)
     
     if (!engine_)
     {
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine is not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine is not available");
     }
     
     QJsonArray objects;
@@ -413,13 +399,13 @@ QJsonObject IPCServer::handleLoadPack(const QJsonObject& args)
 {
     if (!engine_)
     {
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine is not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine is not available");
     }
     
     QString path = args["path"].toString();
     if (path.isEmpty())
     {
-        return errorResponse("INVALID_ARGS", "Pack path is required");
+        return errorResponse(CommandError::kInvalidArguments, "Pack path is required");
     }
     
     bool success = engine_->loadPack(path);
@@ -433,7 +419,7 @@ QJsonObject IPCServer::handleLoadPack(const QJsonObject& args)
     }
     else
     {
-        return errorResponse("LOAD_PACK_FAILED", 
+        return errorResponse(CommandError::kLoadPackFailed, 
                              QString("Failed to load pack: %1").arg(path),
                              "Check if the pack file exists and is valid.");
     }
@@ -444,13 +430,13 @@ QJsonObject IPCServer::handleUnloadPack(const QJsonObject& args)
 {
     if (!engine_)
     {
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine is not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine is not available");
     }
     
     QString path = args["path"].toString();
     if (path.isEmpty())
     {
-        return errorResponse("INVALID_ARGS", "Pack path is required");
+        return errorResponse(CommandError::kInvalidArguments, "Pack path is required");
     }
     
     engine_->unloadPack(path);
@@ -481,15 +467,15 @@ QJsonObject IPCServer::handleGetLoadedPacks(const QJsonObject& args)
 QJsonObject IPCServer::handleSetPackRoutingPriority(const QJsonObject& args)
 {
     if (!engine_)
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine not available");
 
     QString packName = args["pack_name"].toString();
     if (packName.isEmpty())
-        return errorResponse("INVALID_ARGS", "pack_name is required");
+        return errorResponse(CommandError::kInvalidArguments, "pack_name is required");
 
     int priority = args["priority"].toInt(0);
     if (!engine_->setPackRoutingPriority(packName, priority))
-        return errorResponse("ENGINE_NOT_AVAILABLE", "PackManager not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "PackManager not available");
 
     return successResponse(QJsonObject{
         {"pack_name", packName},
@@ -503,7 +489,7 @@ QJsonObject IPCServer::handleGetProjectState(const QJsonObject& args)
     
     if (!projectManager_)
     {
-        return errorResponse("PROJECT_MANAGER_NOT_AVAILABLE", "ProjectManager is not available");
+        return errorResponse(CommandError::kProjectManagerNotAvailable, "ProjectManager is not available");
     }
     
     QJsonObject state;
@@ -546,7 +532,7 @@ QJsonObject IPCServer::handleGetPlaybacks(const QJsonObject& args)
     
     if (!engine_)
     {
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine is not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine is not available");
     }
     
     QJsonArray playbacks;
@@ -624,7 +610,7 @@ QJsonObject IPCServer::handleGetEngineSnapshot(const QJsonObject& args)
 {
     Q_UNUSED(args);
     if (!engine_)
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine not available");
 
     QJsonObject result;
 
@@ -651,7 +637,7 @@ QJsonObject IPCServer::handleGetEngineSnapshot(const QJsonObject& args)
         for (const auto& v : voices)
         {
             QJsonObject vj;
-            vj["object_id"]    = bridge::jsonIntIfAvailable(v.objectIDAvailable, static_cast<int>(v.objectID));
+            vj["runtime_object_id"]    = bridge::jsonIntIfAvailable(v.objectIDAvailable, static_cast<int>(v.objectID));
             vj["bus_id"]       = bridge::jsonStringIfAvailable(v.busIdAvailable, objectIdString(v.busId));
             vj["priority"]     = bridge::jsonIntIfAvailable(v.priorityAvailable, v.priority);
             vj["state"]        = bridge::jsonIntIfAvailable(v.stateAvailable, v.state);
@@ -660,7 +646,7 @@ QJsonObject IPCServer::handleGetEngineSnapshot(const QJsonObject& args)
             vj["peak_level"]   = bridge::jsonNumberIfAvailable(v.peakLevelAvailable, static_cast<double>(v.peakLevel));
             vj["playing_id"]   = bridge::isAvailable(v.playingIDAvailable)
                 ? QJsonValue(static_cast<qint64>(v.playingID)) : QJsonValue();
-            vj["container_id"] = bridge::jsonIntIfAvailable(v.containerIdAvailable, v.containerId);
+            vj["runtime_container_id"] = bridge::jsonIntIfAvailable(v.containerIdAvailable, v.containerId);
             vj["is_muted"]     = bridge::jsonBoolIfAvailable(v.isMutedAvailable, v.isMuted);
             vj["hdr_gain_db"]  = bridge::jsonNumberIfAvailable(v.hdrGainDbAvailable, static_cast<double>(v.hdrGainDb));
             vj["insert_fx"]    = bridge::jsonIntIfAvailable(v.insertEffectCountAvailable, static_cast<int>(v.insertEffectCount));
@@ -705,18 +691,18 @@ QJsonObject IPCServer::handleGetActiveVoices(const QJsonObject& args)
 {
     Q_UNUSED(args);
     if (!engine_)
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine not available");
 
     std::vector<AudioEngine::DebugVoiceData> voices;
     AudioEngine::DebugPerfData performance;
     if (!engine_->getDebugVoices(voices) || !engine_->getDebugPerformance(performance))
-        return errorResponse("COLLECT_FAILED", "Failed to collect voice data");
+        return errorResponse(CommandError::kCollectFailed, "Failed to collect voice data");
 
     QJsonArray arr;
     for (const auto& v : voices)
     {
         QJsonObject vj;
-        vj["object_id"]    = bridge::jsonIntIfAvailable(v.objectIDAvailable, static_cast<int>(v.objectID));
+        vj["runtime_object_id"]    = bridge::jsonIntIfAvailable(v.objectIDAvailable, static_cast<int>(v.objectID));
         vj["bus_id"]       = bridge::jsonStringIfAvailable(v.busIdAvailable, objectIdString(v.busId));
         vj["priority"]     = bridge::jsonIntIfAvailable(v.priorityAvailable, v.priority);
         vj["state"]        = bridge::jsonIntIfAvailable(v.stateAvailable, v.state);
@@ -725,7 +711,7 @@ QJsonObject IPCServer::handleGetActiveVoices(const QJsonObject& args)
         vj["peak_level"]   = bridge::jsonNumberIfAvailable(v.peakLevelAvailable, static_cast<double>(v.peakLevel));
         vj["playing_id"]   = bridge::isAvailable(v.playingIDAvailable)
             ? QJsonValue(static_cast<qint64>(v.playingID)) : QJsonValue();
-        vj["container_id"]    = bridge::jsonIntIfAvailable(v.containerIdAvailable, v.containerId);
+        vj["runtime_container_id"]    = bridge::jsonIntIfAvailable(v.containerIdAvailable, v.containerId);
         vj["is_muted"]        = bridge::jsonBoolIfAvailable(v.isMutedAvailable, v.isMuted);
         vj["hdr_gain_db"]     = bridge::jsonNumberIfAvailable(v.hdrGainDbAvailable, static_cast<double>(v.hdrGainDb));
         vj["insert_fx"]       = bridge::jsonIntIfAvailable(v.insertEffectCountAvailable, static_cast<int>(v.insertEffectCount));
@@ -744,13 +730,13 @@ QJsonObject IPCServer::handleGetVoiceNodeVirtualStates(const QJsonObject& args)
 {
 
     if (!engine_)
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine not available");
 
     const uint32_t filterVoiceId = static_cast<uint32_t>(args.value("voice_id").toDouble(0));
 
     std::vector<AudioEngine::DebugVoiceData> voices;
     if (!engine_->getDebugVoices(voices))
-        return errorResponse("COLLECT_FAILED", "Failed to collect voice data");
+        return errorResponse(CommandError::kCollectFailed, "Failed to collect voice data");
 
     static const char* kVirtualStateNames[] = {
         "Active",
@@ -772,7 +758,7 @@ QJsonObject IPCServer::handleGetVoiceNodeVirtualStates(const QJsonObject& args)
         result.append(QJsonObject{
             {"voice_id",  bridge::isAvailable(v.playingIDAvailable)
                 ? QJsonValue(static_cast<qint64>(v.playingID)) : QJsonValue()},
-            {"object_id", bridge::jsonIntIfAvailable(v.objectIDAvailable, static_cast<int>(v.objectID))},
+            {"runtime_object_id", bridge::jsonIntIfAvailable(v.objectIDAvailable, static_cast<int>(v.objectID))},
             {"nodes",     nodes},
             {"note",      "per-node virtual states are unavailable (no runtime data source)"}
         });
@@ -792,11 +778,11 @@ QJsonObject IPCServer::handleGetBusTopologyPlanCount(const QJsonObject& args)
     Q_UNUSED(args);
 
     if (!engine_)
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine not available");
 
     uint64_t count = 0;
     if (!engine_->getBusTopologyPlanCount(count))
-        return errorResponse("RUNTIME_SNAPSHOT_UNAVAILABLE", "Runtime snapshot unavailable");
+        return errorResponse(CommandError::kRuntimeSnapshotUnavailable, "Runtime snapshot unavailable");
 
     return successResponse(QJsonObject{
         {"count", static_cast<qint64>(count)}
@@ -808,13 +794,13 @@ QJsonObject IPCServer::handleGetVoiceMetadataChain(const QJsonObject& args)
 {
 
     if (!engine_)
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine not available");
 
     const uint32_t filterVoiceId = static_cast<uint32_t>(args.value("voice_id").toDouble(0));
 
     std::vector<AudioEngine::DebugVoiceData> voices;
     if (!engine_->getDebugVoices(voices))
-        return errorResponse("COLLECT_FAILED", "Failed to collect voice data");
+        return errorResponse(CommandError::kCollectFailed, "Failed to collect voice data");
 
     QJsonArray result;
     for (const auto& v : voices)
@@ -872,11 +858,11 @@ QJsonObject IPCServer::handleGetBusInfo(const QJsonObject& args)
 {
     Q_UNUSED(args);
     if (!engine_)
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine not available");
 
     std::vector<AudioEngine::DebugBusData> buses;
     if (!engine_->getDebugBuses(buses))
-        return errorResponse("COLLECT_FAILED", "Failed to collect bus data");
+        return errorResponse(CommandError::kCollectFailed, "Failed to collect bus data");
 
     QJsonArray arr;
     for (const auto& b : buses)
@@ -913,11 +899,11 @@ QJsonObject IPCServer::handleGetPerformance(const QJsonObject& args)
 {
     Q_UNUSED(args);
     if (!engine_)
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine not available");
 
     AudioEngine::DebugPerfData perf;
     if (!engine_->getDebugPerformance(perf))
-        return errorResponse("COLLECT_FAILED", "Failed to collect performance data");
+        return errorResponse(CommandError::kCollectFailed, "Failed to collect performance data");
 
     QJsonObject result;
     result["cpu_percent"]    = static_cast<double>(perf.audioCpuPercent);
@@ -946,11 +932,11 @@ QJsonObject IPCServer::handleGetCpuBudgetState(const QJsonObject& args)
 {
     Q_UNUSED(args);
     if (!engine_)
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine not available");
 
     AudioEngine::CpuBudgetState state;
     if (!engine_->getCpuBudgetState(state))
-        return errorResponse("NOT_AVAILABLE", "CPUBudgetManager not available");
+        return errorResponse(CommandError::kNotAvailable, "CPUBudgetManager not available");
 
     static const char* levelNames[] = {
         "Normal", "VirtualizeLowPriority", "ReduceEffectQuality",
@@ -968,22 +954,22 @@ QJsonObject IPCServer::handleGetCpuBudgetState(const QJsonObject& args)
 QJsonObject IPCServer::handleSetCpuBudgetConfig(const QJsonObject& args)
 {
     if (!engine_)
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine not available");
 
     const auto budgetStatus = bridge::cpuBudgetManagerStatus();
     if (budgetStatus == bridge::IpcQueryStatus::NoEngine)
-        return errorResponse("ENGINE_NOT_INITIALIZED", "Engine not initialized");
+        return errorResponse(CommandError::kEngineNotInitialized, "Engine not initialized");
     if (budgetStatus != bridge::IpcQueryStatus::Ok)
-        return errorResponse("NOT_AVAILABLE", "MixerThread not available");
+        return errorResponse(CommandError::kNotAvailable, "MixerThread not available");
 
     float escalation = static_cast<float>(args.value("escalation_pct").toDouble(80.0));
     float recovery   = static_cast<float>(args.value("recovery_pct").toDouble(60.0));
 
     if (escalation <= recovery || escalation > 100.0f || recovery < 0.0f)
-        return errorResponse("INVALID_PARAM", "escalation_pct must be > recovery_pct, both in [0,100]");
+        return errorResponse(CommandError::kInvalidArguments, "escalation_pct must be > recovery_pct, both in [0,100]");
 
     if (!engine_->setCpuBudgetConfig(escalation, recovery))
-        return errorResponse("NOT_AVAILABLE", "MixerThread not available");
+        return errorResponse(CommandError::kNotAvailable, "MixerThread not available");
 
     return successResponse(QJsonObject{
         {"escalation_pct", static_cast<double>(escalation)},
@@ -996,11 +982,11 @@ QJsonObject IPCServer::handleGetRenderPlan(const QJsonObject& args)
 {
     Q_UNUSED(args);
     if (!engine_)
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine not available");
 
     AudioEngine::RenderPlanInfo rp;
     if (!engine_->getRenderPlan(rp))
-        return errorResponse("NOT_AVAILABLE", "RenderPlan not valid");
+        return errorResponse(CommandError::kNotAvailable, "RenderPlan not valid");
 
     QJsonArray orderArr;
     for (uint32_t i = 0; i < rp.busCount; ++i)
@@ -1020,11 +1006,11 @@ QJsonObject IPCServer::handleGetJobStats(const QJsonObject& args)
 {
     Q_UNUSED(args);
     if (!engine_)
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine not available");
 
     AudioEngine::JobStatsInfo js;
     if (!engine_->getJobStats(js))
-        return errorResponse("NOT_AVAILABLE", "Render worker diagnostics are not available");
+        return errorResponse(CommandError::kNotAvailable, "Render worker diagnostics are not available");
 
     QJsonObject result;
     result["active_worker_count"] = static_cast<int>(js.activeWorkerCount);
@@ -1041,11 +1027,11 @@ QJsonObject IPCServer::handleGetObjectAudioStatus(const QJsonObject& args)
 {
     Q_UNUSED(args);
     if (!engine_)
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine not available");
 
     AudioEngine::ObjectAudioStatusInfo info;
     if (!engine_->getObjectAudioStatus(info))
-        return errorResponse("OBJECT_AUDIO_UNAVAILABLE", "Failed to query object audio status");
+        return errorResponse(CommandError::kObjectAudioUnavailable, "Failed to query object audio status");
 
     static const char* policyNames[] = {"retry", "channel_fallback", "silent"};
 
@@ -1065,10 +1051,10 @@ QJsonObject IPCServer::handleGetObjectAudioStatus(const QJsonObject& args)
 QJsonObject IPCServer::handleSetSpatialFallbackPolicy(const QJsonObject& args)
 {
     if (!engine_)
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine not available");
 
     if (!args.contains("policy"))
-        return errorResponse("INVALID_ARGS",
+        return errorResponse(CommandError::kInvalidArguments,
             "Required: policy",
             "hint: valid policies: retry, channel_fallback, silent");
 
@@ -1079,12 +1065,12 @@ QJsonObject IPCServer::handleSetSpatialFallbackPolicy(const QJsonObject& args)
     else if (policyStr == "channel_fallback") policy = 1;
     else if (policyStr == "silent") policy = 2;
     else
-        return errorResponse("INVALID_ARGS",
+        return errorResponse(CommandError::kInvalidArguments,
             "Unknown policy: " + policyStr,
             "hint: valid policies: retry, channel_fallback, silent");
 
     if (!engine_->setSpatialFallbackPolicy(policy))
-        return errorResponse("OBJECT_ROUTER_UNAVAILABLE",
+        return errorResponse(CommandError::kObjectRouterUnavailable,
             "ObjectRouter not initialized");
 
     QJsonObject result;
@@ -1098,19 +1084,19 @@ QJsonObject IPCServer::handleSetSpatialFallbackPolicy(const QJsonObject& args)
 
 QJsonObject IPCServer::handleListModulators(const QJsonObject& args)
 {
-    if (!engine_) return errorResponse("NOT_INIT", "Audio engine not initialized");
+    if (!engine_) return errorResponse(CommandError::kNotInit, "Audio engine not initialized");
 
     std::vector<bridge::ActiveModulatorInfo> active;
     const auto status = bridge::listActiveModulators(active);
     if (status == bridge::IpcQueryStatus::NoEngine)
-        return errorResponse("NOT_INIT", "HarkenSystem not available");
+        return errorResponse(CommandError::kNotInit, "HarkenSystem not available");
     if (status != bridge::IpcQueryStatus::Ok)
-        return errorResponse("NOT_INIT", "ModulatorManager not available");
+        return errorResponse(CommandError::kNotInit, "ModulatorManager not available");
 
     QJsonArray modulators;
     for (const auto& m : active) {
         QJsonObject entry;
-        entry["owner_id"] = static_cast<qint64>(m.ownerId);
+        entry["runtime_owner_id"] = static_cast<qint64>(m.ownerId);
 
         const char* scopeNames[] = {"voice", "note", "game_object", "global"};
         entry["scope"] = (m.scope < 4) ? scopeNames[m.scope] : "unknown";
@@ -1137,20 +1123,20 @@ QJsonObject IPCServer::handleListModulators(const QJsonObject& args)
 
 QJsonObject IPCServer::handleListModulatorChains(const QJsonObject& )
 {
-    if (!engine_) return errorResponse("NOT_INIT", "Audio engine not initialized");
+    if (!engine_) return errorResponse(CommandError::kNotInit, "Audio engine not initialized");
 
     std::vector<bridge::ActiveModulatorChainInfo> active;
     const auto status = bridge::listActiveModulatorChains(active);
     if (status == bridge::IpcQueryStatus::NoEngine)
-        return errorResponse("NOT_INIT", "HarkenSystem not available");
+        return errorResponse(CommandError::kNotInit, "HarkenSystem not available");
     if (status != bridge::IpcQueryStatus::Ok)
-        return errorResponse("NOT_INIT", "ModulatorChainManager not available");
+        return errorResponse(CommandError::kNotInit, "ModulatorChainManager not available");
 
     QJsonArray chains;
     for (const auto& chain : active) {
         QJsonObject entry;
         entry["chain_id"] = static_cast<qint64>(chain.chainId);
-        entry["owner_id"] = static_cast<qint64>(chain.ownerId);
+        entry["runtime_owner_id"] = static_cast<qint64>(chain.ownerId);
 
         const char* scopeNames[] = {"voice", "note", "game_object", "global"};
         entry["scope"] = (chain.scope < 4) ? scopeNames[chain.scope] : "unknown";
@@ -1195,7 +1181,7 @@ QJsonObject IPCServer::handleGetModulatorPresets(const QJsonObject& args)
         else if (typeName == "envelope") typeFilter = 1;
         else if (typeName == "time")     typeFilter = 2;
         else if (typeName == "step")     typeFilter = 3;
-        else return errorResponse("INVALID_PARAM",
+        else return errorResponse(CommandError::kInvalidArguments,
             "type must be: lfo, envelope, time, step",
             "hint: omit type to list all presets");
     }
@@ -1244,11 +1230,11 @@ QJsonObject IPCServer::handleApplyModulatorPreset(const QJsonObject& args)
 {
     QString presetName = args["preset_name"].toString();
     if (presetName.isEmpty())
-        return errorResponse("INVALID_PARAM", "preset_name required");
+        return errorResponse(CommandError::kInvalidArguments, "preset_name required");
 
     bridge::ModulatorPresetDesc preset;
     if (!bridge::findModulatorPreset(presetName, preset))
-        return errorResponse("NOT_FOUND",
+        return errorResponse(CommandError::kNotFound,
             QString("Modulator preset '%1' not found").arg(presetName)
                 .toStdString().c_str());
 
@@ -1313,7 +1299,7 @@ QJsonObject IPCServer::handleSaveModulatorUserPreset(const QJsonObject& args)
 {
     QString presetName = args["preset_name"].toString();
     if (presetName.isEmpty())
-        return errorResponse("INVALID_PARAM", "preset_name required");
+        return errorResponse(CommandError::kInvalidArguments, "preset_name required");
 
     QString typeName = args["type"].toString();
     uint8_t modType = 255;
@@ -1323,7 +1309,7 @@ QJsonObject IPCServer::handleSaveModulatorUserPreset(const QJsonObject& args)
     else if (typeName == "step")     modType = 3;
 
     if (modType > 3)
-        return errorResponse("INVALID_PARAM",
+        return errorResponse(CommandError::kInvalidArguments,
             "type required: lfo, envelope, time, step");
 
     bridge::ModulatorPresetDesc preset;
@@ -1376,7 +1362,7 @@ QJsonObject IPCServer::handleSaveModulatorUserPreset(const QJsonObject& args)
     preset.bindMappedMax   = static_cast<float>(bindingObj["mapped_max"].toDouble(1.0));
 
     if (!bridge::saveModulatorUserPreset(preset))
-        return errorResponse("PRESET_FULL", "Max user presets reached for this modulator type");
+        return errorResponse(CommandError::kPresetFull, "Max user presets reached for this modulator type");
 
     QJsonObject result;
     result["preset_name"] = presetName;
@@ -1389,7 +1375,7 @@ QJsonObject IPCServer::handleDeleteModulatorUserPreset(const QJsonObject& args)
 {
     QString presetName = args["preset_name"].toString();
     if (presetName.isEmpty())
-        return errorResponse("INVALID_PARAM", "preset_name required");
+        return errorResponse(CommandError::kInvalidArguments, "preset_name required");
 
     QString typeName = args["type"].toString();
     uint8_t modType = 255;
@@ -1399,11 +1385,11 @@ QJsonObject IPCServer::handleDeleteModulatorUserPreset(const QJsonObject& args)
     else if (typeName == "step")     modType = 3;
 
     if (modType > 3)
-        return errorResponse("INVALID_PARAM",
+        return errorResponse(CommandError::kInvalidArguments,
             "type required: lfo, envelope, time, step");
 
     if (!bridge::deleteModulatorUserPreset(modType, presetName))
-        return errorResponse("NOT_FOUND", "Preset not found or is a factory preset");
+        return errorResponse(CommandError::kNotFound, "Preset not found or is a factory preset");
 
     QJsonObject result;
     result["preset_name"] = presetName;
@@ -1416,20 +1402,20 @@ QJsonObject IPCServer::handleDeleteModulatorUserPreset(const QJsonObject& args)
 QJsonObject IPCServer::handleSetMemoryBudgetLimit(const QJsonObject& args)
 {
     if (!engine_)
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine not available");
 
     if (!bridge::engineSessionActive())
-        return errorResponse("ENGINE_NOT_INITIALIZED", "Engine not initialized");
+        return errorResponse(CommandError::kEngineNotInitialized, "Engine not initialized");
 
     uint32_t category = static_cast<uint32_t>(args.value("category").toInt(-1));
     double maxBytesD  = args.value("max_bytes").toDouble(0.0);
     if (category >= 8)
-        return errorResponse("INVALID_PARAM", "category must be 0-7",
+        return errorResponse(CommandError::kInvalidArguments, "category must be 0-7",
                              "0=General,1=Media,2=Streaming,3=DSP,4=Voice,5=Object,6=SpatialAudio,7=Debug");
     uint64_t maxBytes = static_cast<uint64_t>(maxBytesD);
 
     if (engine_->setMemoryBudgetLimit(category, maxBytes) != harken::studio::bridge::kEngineOk)
-        return errorResponse("SET_FAILED", "Failed to set memory budget limit");
+        return errorResponse(CommandError::kSetFailed, "Failed to set memory budget limit");
 
     return successResponse(QJsonObject{
         {"category", static_cast<int>(category)},
@@ -1441,18 +1427,18 @@ QJsonObject IPCServer::handleSetMemoryBudgetLimit(const QJsonObject& args)
 QJsonObject IPCServer::handleSetListenerOutputBus(const QJsonObject& args)
 {
     if (!engine_)
-        return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine not available");
+        return errorResponse(CommandError::kEngineNotAvailable, "AudioEngine not available");
 
     if (!bridge::engineSessionActive())
-        return errorResponse("ENGINE_NOT_INITIALIZED", "Engine not initialized");
+        return errorResponse(CommandError::kEngineNotInitialized, "Engine not initialized");
 
     uint32_t listenerId = static_cast<uint32_t>(args.value("listener_id").toInt(-1));
     harken::studio::types::ObjectId busId{};
     if (!parseObjectIdJson(args.value("bus_id"), &busId))
-        return errorResponse("INVALID_ARGS", "bus_id must be an object UUID");
+        return errorResponse(CommandError::kInvalidArguments, "bus_id must be an object UUID");
 
     if (engine_->setListenerOutputBus(listenerId, busId) != harken::studio::bridge::kEngineOk)
-        return errorResponse("SET_FAILED", "Failed to set listener output bus");
+        return errorResponse(CommandError::kSetFailed, "Failed to set listener output bus");
 
     return successResponse(QJsonObject{
         {"listener_id", static_cast<int>(listenerId)},

@@ -1,4 +1,5 @@
 #include "AIDurableMemoryStore.h"
+#include "../CommandErrors.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -18,9 +19,9 @@
 namespace harken::studio {
 namespace {
 
-constexpr auto kInvalidCode = "AI_DURABLE_MEMORY_INVALID";
-constexpr auto kIoCode = "AI_DURABLE_MEMORY_IO_ERROR";
-constexpr auto kBusyCode = "AI_DURABLE_MEMORY_BUSY";
+constexpr auto kInvalidCode = CommandError::kAiDurableMemoryInvalid;
+constexpr auto kIoCode = CommandError::kAiDurableMemoryIoError;
+constexpr auto kBusyCode = CommandError::kAiDurableMemoryBusy;
 constexpr qint64 kMaximumExactJsonInteger = 9007199254740991LL;
 constexpr int kLockTimeoutMs = 5000;
 

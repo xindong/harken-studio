@@ -38,7 +38,7 @@ public:
 
 
     ImportResult importFile(const QString& externalPath,
-                            ProjectFileBinding* targetBinding,
+                            const ProjectFileBinding* targetBinding,
                             const QString& sourceFolder = {},
                             bool allowRename = true,
                             uint32_t restoreSourceID = 0);

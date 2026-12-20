@@ -5,27 +5,29 @@
 #include "Core/BucketFolderStore.h"
 #include "Core/Components/VBus.h"
 #include "Core/Components/VSound.h"
+#include "Core/Components/VVariable.h"
 #include "Core/FieldGroupDerivedView.h"
 #include "Core/FieldGroupEditing.h"
 #include "Core/FieldGroupProjectAdapter.h"
 #include "Core/FolderSaveState.h"
+#include "Core/DetachedItemBuilder.h"
 #include "Core/ItemTypeCatalog.h"
+#include "Core/ObjectRegistry.h"
 #include "Core/PlaybackReferenceValidation.h"
 #include "Core/ProjectContract.h"
 #include "Core/ProjectDocument.h"
-#include "Core/ProjectIndex.h"
+#include "Core/ProjectIssue.h"
+#include "Core/ProjectPlatform.h"
 #include "Core/ProjectUpgradeManager.h"
-#include "Core/SoundSourceSemantics.h"
 #include "Core/VariableSemantics.h"
 
 #include <QDebug>
 #include <QDir>
 #include <QDirIterator>
-#include <QFile>
 #include <QFileInfo>
 #include <QHash>
-#include <QJsonDocument>
 #include <QJsonObject>
+#include <QMap>
 #include <QSet>
 #include <algorithm>
 #include <iterator>
@@ -34,7 +36,28 @@
 #include <utility>
 
 namespace harken::studio {
+
+struct ProjectLoaderAccess
+{
+    static bool appendLoadedRoot(ObjectRegistry& registry, std::shared_ptr<ProjectItem> item,
+                                 ItemTypeCatalog::Bucket bucket)
+    {
+        return registry.appendLoadedRoot(std::move(item), bucket);
+    }
+
+    static void clearBucket(ObjectRegistry& registry, ItemTypeCatalog::Bucket bucket)
+    {
+        registry.clearBucket(bucket);
+    }
+};
+
 namespace ProjectLoaderInternal {
+
+bool takeDocument(ProjectSerializer& serializer, const QString& path,
+                  QByteArray* bytes, QJsonObject* object)
+{
+    return serializer.takeCachedDocument(path, bytes, object);
+}
 
 constexpr const char* kActionsFolder = ItemTypeCatalog::kActionsFolderName;
 
@@ -46,24 +69,15 @@ QString actionsRootDir(const QString& projectRoot)
 std::shared_ptr<ProjectItem> loadOneActionFile(const QFileInfo& fileInfo,
                                               ProjectSerializer& serializer)
 {
-    QFile file(fileInfo.absoluteFilePath());
-    if (!file.open(QIODevice::ReadOnly)) {
+    QByteArray data;
+    QJsonObject documentObject;
+    if (!takeDocument(serializer, fileInfo.absoluteFilePath(), &data, &documentObject)) {
         qWarning() << "[ActionLoader] Failed to open" << fileInfo.absoluteFilePath();
-        return nullptr;
-    }
-    const QByteArray data = file.readAll();
-    file.close();
-
-    QJsonParseError parseErr;
-    const QJsonDocument doc = QJsonDocument::fromJson(data, &parseErr);
-    if (doc.isNull() || !doc.isObject()) {
-        qWarning() << "[ActionLoader] JSON parse failed for"
-                   << fileInfo.absoluteFilePath() << ":" << parseErr.errorString();
         return nullptr;
     }
     ProjectDocumentData document;
     QString documentError;
-    if (!ProjectDocument::parse(doc.object(), QStringLiteral("project.action"),
+    if (!ProjectDocument::parse(documentObject, QStringLiteral("project.action"),
                                 &document, &documentError)) {
         qWarning() << "[ActionLoader]" << documentError << "in"
                    << fileInfo.absoluteFilePath();
@@ -112,17 +126,14 @@ bool loadActions(const QString& projectRoot, ProjectData& project,
             ++failed;
             continue;
         }
-        ev->parent = nullptr;
         ev->parentRef = ParentRef{};
-
-        ProjectFileBinding binding;
-        binding.parentFolder = QString::fromLatin1(kActionsFolder);
-        binding.rootItem     = std::move(ev);
         PhysicalFolder* folder = project.findFolderByPath(
-            binding.parentFolder, QDir(rootDir).relativeFilePath(fi.absolutePath()));
-        project.setObjectFileLocation(binding.rootItem.get(), folder, fi.absoluteFilePath());
-        project.actions.push_back(std::move(binding));
-        ++loaded;
+            QString::fromLatin1(kActionsFolder), QDir(rootDir).relativeFilePath(fi.absolutePath()));
+        project.setObjectFileLocation(ev.get(), folder, fi.absoluteFilePath());
+        if (!ProjectLoaderAccess::appendLoadedRoot(project.registry(), std::move(ev), ItemTypeCatalog::Bucket::Actions))
+            ++failed;
+        else
+            ++loaded;
     }
 
     qDebug() << "[ActionLoader] Loaded" << loaded << "actions as bindings under" << rootDir;
@@ -165,10 +176,8 @@ QString s3DocumentType(const SingleObjHierarchySpec& spec)
 
 void rebindOwner(ProjectItem& node, ProjectItem* parent)
 {
-    node.parent = parent;
-    for (const auto& c : node.children) {
-        if (c) rebindOwner(*c, &node);
-    }
+    const bool ok = DetachedItemBuilder::rebindTree(node, parent);
+    Q_ASSERT(ok);
 }
 
 bool loadS3PayloadByType(const SingleObjHierarchySpec& spec,
@@ -196,24 +205,15 @@ std::shared_ptr<ProjectItem> loadOneS3File(const SingleObjHierarchySpec& spec,
                                            const QFileInfo& fileInfo,
                                            ProjectSerializer& serializer)
 {
-    QFile file(fileInfo.absoluteFilePath());
-    if (!file.open(QIODevice::ReadOnly)) {
+    QByteArray data;
+    QJsonObject documentObject;
+    if (!takeDocument(serializer, fileInfo.absoluteFilePath(), &data, &documentObject)) {
         qWarning() << "[S3Loader]" << spec.folderName << "open failed:" << fileInfo.absoluteFilePath();
-        return nullptr;
-    }
-    const QByteArray data = file.readAll();
-    file.close();
-
-    QJsonParseError parseErr;
-    const QJsonDocument doc = QJsonDocument::fromJson(data, &parseErr);
-    if (doc.isNull() || !doc.isObject()) {
-        qWarning() << "[S3Loader]" << spec.folderName << "JSON parse failed for"
-                   << fileInfo.absoluteFilePath() << ":" << parseErr.errorString();
         return nullptr;
     }
     ProjectDocumentData document;
     QString documentError;
-    if (!ProjectDocument::parse(doc.object(), s3DocumentType(spec),
+    if (!ProjectDocument::parse(documentObject, s3DocumentType(spec),
                                 &document, &documentError)) {
         qWarning() << "[S3Loader]" << documentError << "in"
                    << fileInfo.absoluteFilePath();
@@ -236,7 +236,6 @@ std::shared_ptr<ProjectItem> loadOneS3File(const SingleObjHierarchySpec& spec,
 
     item->documentHeader = document.header;
 
-    rebindOwner(*item, nullptr);
     serializer.recordLoadedDocument(fileInfo.absoluteFilePath(), data);
     return item;
 }
@@ -257,12 +256,13 @@ bool loadS3Hierarchy(const QString& projectRoot,
                            std::make_move_iterator(folders.begin()),
                            std::make_move_iterator(folders.end()));
 
-    auto* bucket = project.getBucketForFolder(spec.folderName);
+    const auto* bucket = project.getBucketForFolder(spec.folderName);
     if (!bucket) {
         qCritical() << "[S3Loader] No bucket for folder" << spec.folderName
                     << "-- bindings would be dropped on the floor.";
         return false;
     }
+    const ItemTypeCatalog::Bucket targetBucket = ItemTypeCatalog::bucketOf(spec.topType);
 
     QDirIterator it(rootDir,
                     QStringList() << QStringLiteral("*.vp"),
@@ -278,17 +278,15 @@ bool loadS3Hierarchy(const QString& projectRoot,
             ++failed;
             continue;
         }
-        top->parent = nullptr;
+        rebindOwner(*top, nullptr);
         top->parentRef = ParentRef{};
-
-        ProjectFileBinding binding;
-        binding.parentFolder = spec.folderName;
-        binding.rootItem     = std::move(top);
         PhysicalFolder* folder = project.findFolderByPath(
-            binding.parentFolder, QDir(rootDir).relativeFilePath(fi.absolutePath()));
-        project.setObjectFileLocation(binding.rootItem.get(), folder, fi.absoluteFilePath());
-        bucket->push_back(std::move(binding));
-        ++loaded;
+            spec.folderName, QDir(rootDir).relativeFilePath(fi.absolutePath()));
+        project.setObjectFileLocation(top.get(), folder, fi.absoluteFilePath());
+        if (!ProjectLoaderAccess::appendLoadedRoot(project.registry(), std::move(top), targetBucket))
+            ++failed;
+        else
+            ++loaded;
     }
     qDebug() << "[S3Loader]" << spec.folderName << "loaded" << loaded << "top-level objects";
     if (failed > 0) {
@@ -313,26 +311,17 @@ LoadOneBusPackResult loadOneBusPack(const QFileInfo& fileInfo,
                    ProjectItem& scratchRoot,
                    ProjectData& project,
                    ProjectSerializer& serializer,
-                   std::unordered_map<uint32_t, uint32_t>& outParentEdges)
+                   QHash<QUuid, QUuid>& outParentEdges)
 {
-    QFile file(fileInfo.absoluteFilePath());
-    if (!file.open(QIODevice::ReadOnly)) {
+    QByteArray bytes;
+    QJsonObject documentObject;
+    if (!takeDocument(serializer, fileInfo.absoluteFilePath(), &bytes, &documentObject)) {
         qWarning() << "[BussesPack] open failed:" << fileInfo.absoluteFilePath();
-        return LoadOneBusPackResult::Fail;
-    }
-    const QByteArray bytes = file.readAll();
-    file.close();
-
-    QJsonParseError perr{};
-    const QJsonDocument doc = QJsonDocument::fromJson(bytes, &perr);
-    if (doc.isNull() || !doc.isObject()) {
-        qWarning() << "[BussesPack] JSON parse failed for"
-                   << fileInfo.absoluteFilePath() << ":" << perr.errorString();
         return LoadOneBusPackResult::Fail;
     }
     ProjectDocumentData document;
     QString documentError;
-    if (!ProjectDocument::parse(doc.object(), QStringLiteral("project.bus"),
+    if (!ProjectDocument::parse(documentObject, QStringLiteral("project.bus"),
                                 &document, &documentError)) {
         qWarning() << "[BussesPack]" << documentError << "in"
                    << fileInfo.absoluteFilePath();
@@ -360,7 +349,7 @@ bool loadBussesPacksImpl(const QString& projectRoot,
                               ProjectSerializer& serializer,
                               QString* errOut)
 {
-    project.busses.clear();
+    ProjectLoaderAccess::clearBucket(project.registry(), ItemTypeCatalog::Bucket::Busses);
 
     QDir dir(busFolderAbs(projectRoot));
     if (!dir.exists()) {
@@ -373,7 +362,7 @@ bool loadBussesPacksImpl(const QString& projectRoot,
     auto scratchRoot = std::make_shared<ProjectItem>(
         QStringLiteral("__bus_scratch__"), ProjectItem::Type::None);
 
-    std::unordered_map<uint32_t, uint32_t> parentEdges;
+    QHash<QUuid, QUuid> parentEdges;
 
     int loaded = 0;
     int failed = 0;
@@ -394,51 +383,32 @@ bool loadBussesPacksImpl(const QString& projectRoot,
     }
 
     auto isEdgeRoot = [&parentEdges](const ProjectItem* p) -> bool {
-        return p && parentEdges.find(p->objectID) == parentEdges.end();
+        return p && !parentEdges.contains(p->guid());
     };
 
-    std::unordered_map<uint32_t, std::shared_ptr<ProjectItem>> byObjectID;
-    QSet<QString> seenGuids;
+    QHash<QUuid, std::shared_ptr<ProjectItem>> byGuid;
     std::shared_ptr<ProjectItem> masterPtr;
     int rootCount = 0;
-    for (const auto& child : scratchRoot->children) {
+    for (const auto& child : scratchRoot->children()) {
         if (!child) continue;
         if (!child->comp<harken::studio::VBus>()) continue;
-        if (child->objectID == 0 || !byObjectID.emplace(child->objectID, child).second) {
-            ++failed;
-            if (errOut)
-                *errOut = QStringLiteral("Busses contains a missing or duplicate object ID");
-            continue;
-        }
-        const QString guid = child->guid.toString(QUuid::WithoutBraces);
-        if (child->guid.isNull() || seenGuids.contains(guid)) {
+        const QUuid guid = child->guid();
+        if (guid.isNull() || byGuid.contains(guid)) {
             ++failed;
             if (errOut)
                 *errOut = QStringLiteral("Busses contains a missing or duplicate guid");
             continue;
         }
-        seenGuids.insert(guid);
+        byGuid.insert(guid, child);
         if (isEdgeRoot(child.get())) {
             ++rootCount;
             if (!masterPtr) masterPtr = child;
         }
     }
 
-    std::function<void(const ProjectItem*)> walkMaxObjId =
-        [&](const ProjectItem* node)
-    {
-        if (!node) return;
-        if (node->objectID >= project.nextObjectID)
-            project.nextObjectID = node->objectID + 1;
-        for (const auto& child : node->children) walkMaxObjId(child.get());
-    };
-    walkMaxObjId(scratchRoot.get());
-    if (project.nextObjectID == 0) project.nextObjectID = 1;
-
     qDebug() << "[BussesPack] loadBussesPacks scanned" << files.size()
               << "files, loaded" << loaded << "Bus Packs;"
-              << "rootCount=" << rootCount
-              << "; nextObjectID=" << project.nextObjectID;
+              << "rootCount=" << rootCount;
 
     if (loaded != files.size() || failed > 0) {
         if (errOut)
@@ -457,32 +427,28 @@ bool loadBussesPacksImpl(const QString& projectRoot,
 
     if (masterPtr) {
         std::vector<std::shared_ptr<ProjectItem>> packs(
-            scratchRoot->children.begin(), scratchRoot->children.end());
-        scratchRoot->children.clear();
+            scratchRoot->children().begin(), scratchRoot->children().end());
+        if (!DetachedItemBuilder::clearChildren(*scratchRoot))
+            return false;
         for (auto& pack : packs) {
             if (pack.get() == masterPtr.get()) continue;
-            auto eit = parentEdges.find(pack->objectID);
-            const uint32_t parentObjId = (eit != parentEdges.end()) ? eit->second : 0u;
-            auto pit = byObjectID.find(parentObjId);
+            const QUuid parentGuid = parentEdges.value(pack->guid());
+            const auto pit = byGuid.constFind(parentGuid);
             const bool resolved =
-                (pit != byObjectID.end() && pit->second.get() != pack.get());
+                (pit != byGuid.cend() && pit.value().get() != pack.get());
             if (!resolved) {
-                qWarning() << "[BussesPack] Bus" << pack->name
-                           << "has unresolved parent objectID" << parentObjId;
+                qWarning() << "[BussesPack] Bus" << pack->name()
+                           << "has unresolved parent guid" << parentGuid;
                 if (errOut)
-                    *errOut = QStringLiteral("Busses contains an unresolved parent object ID");
+                    *errOut = QStringLiteral("Busses contains an unresolved parent reference");
                 return false;
             }
-            ProjectItem* parentItem = pit->second.get();
-            pack->parent = parentItem;
-            parentItem->children.push_back(pack);
+            ProjectItem* parentItem = pit.value().get();
+            if (!DetachedItemBuilder::attachChild(*parentItem, pack))
+                return false;
         }
-        masterPtr->parent = nullptr;
-
-        ProjectFileBinding binding;
-        binding.parentFolder = QStringLiteral("Busses");
-        binding.rootItem     = masterPtr;
-        project.busses.push_back(std::move(binding));
+        if (!ProjectLoaderAccess::appendLoadedRoot(project.registry(), masterPtr, ItemTypeCatalog::Bucket::Busses))
+            return false;
     }
 
     return true;
@@ -499,6 +465,7 @@ bool isLayersBucketRootType(ProjectItem::Type t)
 }
 
 bool loadOneLayerPack(const QFileInfo& fileInfo,
+                          ObjectRegistry& registry,
                           ProjectSerializer& serializer,
                           std::shared_ptr<ProjectItem>& outLayer,
                           QUuid& outParentGuid,
@@ -510,24 +477,15 @@ bool loadOneLayerPack(const QFileInfo& fileInfo,
     outIsRoot = false;
     outOrder = std::numeric_limits<int>::max();
 
-    QFile file(fileInfo.absoluteFilePath());
-    if (!file.open(QIODevice::ReadOnly)) {
+    QByteArray bytes;
+    QJsonObject documentObject;
+    if (!takeDocument(serializer, fileInfo.absoluteFilePath(), &bytes, &documentObject)) {
         qWarning() << "[LayersPack] open failed:" << fileInfo.absoluteFilePath();
-        return false;
-    }
-    const QByteArray bytes = file.readAll();
-    file.close();
-
-    QJsonParseError perr{};
-    const QJsonDocument doc = QJsonDocument::fromJson(bytes, &perr);
-    if (doc.isNull() || !doc.isObject()) {
-        qWarning() << "[LayersPack] JSON parse failed for"
-                   << fileInfo.absoluteFilePath() << ":" << perr.errorString();
         return false;
     }
     ProjectDocumentData document;
     QString documentError;
-    if (!ProjectDocument::parse(doc.object(), QStringLiteral("project.layer"),
+    if (!ProjectDocument::parse(documentObject, QStringLiteral("project.layer"),
                                 &document, &documentError)) {
         qWarning() << "[LayersPack]" << documentError << "in"
                    << fileInfo.absoluteFilePath();
@@ -574,8 +532,10 @@ bool loadOneLayerPack(const QFileInfo& fileInfo,
                    << fileInfo.absoluteFilePath();
         return false;
     }
-    layer->guid = QUuid::fromString(root.value(QStringLiteral("guid")).toString());
-    if (layer->guid.isNull()) {
+    const QUuid parsedGuid = QUuid::fromString(root.value(QStringLiteral("guid")).toString());
+    if (!DetachedItemBuilder::setIdentity(*layer, parsedGuid, layer->name()))
+        return false;
+    if (layer->guid().isNull()) {
         qWarning() << "[LayersPack] Invalid Layer guid in"
                    << fileInfo.absoluteFilePath();
         return false;
@@ -658,7 +618,7 @@ bool loadLayersPacksImpl(const QString& projectRoot,
     int failed = 0;
     for (const QFileInfo& fi : files) {
         LoadedLayer ll;
-        if (!loadOneLayerPack(fi, serializer, ll.layer, ll.parentGuid, ll.isRoot,
+        if (!loadOneLayerPack(fi, project.registry(), serializer, ll.layer, ll.parentGuid, ll.isRoot,
                               ll.order)) {
             ++failed;
             continue;
@@ -667,7 +627,7 @@ bool loadLayersPacksImpl(const QString& projectRoot,
             ++failed;
             continue;
         }
-        const QString key = ll.layer->guid.toString(QUuid::WithoutBraces);
+        const QString key = ll.layer->guid().toString(QUuid::WithoutBraces);
         if (guidToItem.contains(key)) {
             qWarning() << "[LayersPack] Duplicate Layer GUID" << key
                        << "in" << fi.absoluteFilePath();
@@ -686,7 +646,10 @@ bool loadLayersPacksImpl(const QString& projectRoot,
     int orphanCount = 0;
     for (auto& ll : loaded) {
         if (ll.isRoot) {
-            ll.layer->parent = nullptr;
+            if (!DetachedItemBuilder::setParent(*ll.layer, nullptr)) {
+                ++failed;
+                continue;
+            }
             ++rootCount;
             continue;
         }
@@ -694,12 +657,14 @@ bool loadLayersPacksImpl(const QString& projectRoot,
         auto it = guidToItem.find(key);
         if (it != guidToItem.end()) {
             ProjectItem* parent = it.value();
-            ll.layer->parent = parent;
-            parent->children.push_back(ll.layer);
+            if (!DetachedItemBuilder::attachChild(*parent, ll.layer)) {
+                ++failed;
+                continue;
+            }
             ++childCount;
         } else {
-            qWarning() << "[LayersPack] Orphan Layer" << ll.layer->name
-                       << "guid=" << ll.layer->guid.toString(QUuid::WithoutBraces)
+            qWarning() << "[LayersPack] Orphan Layer" << ll.layer->name()
+                       << "guid=" << ll.layer->guid().toString(QUuid::WithoutBraces)
                        << "missing parent_guid=" << key;
             ++orphanCount;
         }
@@ -715,12 +680,12 @@ bool loadLayersPacksImpl(const QString& projectRoot,
              < orderOf.value(b.get(), std::numeric_limits<int>::max());
     };
     for (auto& ll : loaded) {
-        std::stable_sort(ll.layer->children.begin(), ll.layer->children.end(),
-                         byOrder);
+        const bool sorted = DetachedItemBuilder::sortChildren(*ll.layer, byOrder);
+        Q_ASSERT(sorted);
     }
 
     for (auto& ll : loaded) {
-        rebindOwner(*ll.layer, ll.layer->parent);
+        rebindOwner(*ll.layer, ll.layer->parent());
     }
 
     std::vector<LoadedLayer*> rootPacks;
@@ -733,10 +698,8 @@ bool loadLayersPacksImpl(const QString& projectRoot,
                      });
 
     for (LoadedLayer* ll : rootPacks) {
-        ProjectFileBinding binding;
-        binding.parentFolder = QString::fromLatin1(ItemTypeCatalog::kLayersFolderName);
-        binding.rootItem     = std::move(ll->layer);
-        project.layers.push_back(std::move(binding));
+        if (!ProjectLoaderAccess::appendLoadedRoot(project.registry(), std::move(ll->layer), ItemTypeCatalog::Bucket::Layers))
+            ++failed;
     }
 
     qDebug() << "[LayersPack] loadLayersPacks scanned" << files.size()
@@ -761,60 +724,57 @@ bool loadLayersPacksImpl(const QString& projectRoot,
     return true;
 }
 
-bool validateLoadedProjectIdentities(const ProjectData& project, QString* error)
+}
+
+bool reviewRegisteredProject(ProjectData& project, QString* error, QStringList* diagnostics)
 {
-    if (!validateProjectObjectIdentities(project, error))
-        return false;
-    QSet<QString> guids;
-    QSet<uint32_t> objectIds;
-    QSet<const ProjectItem*> visited;
-    uint32_t maxObjectId = 0;
-
-    std::function<bool(const ProjectItem*, const ProjectItem*)> visit =
-        [&](const ProjectItem* item, const ProjectItem* expectedParent) {
-            if (!item || visited.contains(item)) {
-                if (error) *error = QStringLiteral("Project contains a null or cyclic item");
-                return false;
-            }
-            visited.insert(item);
-            if (item->parent != expectedParent) {
-                if (error) *error = QStringLiteral("Project item parent links are inconsistent");
-                return false;
-            }
-            const QString guid = item->guid.toString(QUuid::WithoutBraces);
-            if (item->guid.isNull() || guids.contains(guid)) {
-                if (error) *error = QStringLiteral("Project contains a missing or duplicate guid");
-                return false;
-            }
-            guids.insert(guid);
-            if (item->objectID == 0 || objectIds.contains(item->objectID)) {
-                if (error) *error = QStringLiteral("Project contains a missing or duplicate object ID");
-                return false;
-            }
-            objectIds.insert(item->objectID);
-            maxObjectId = std::max(maxObjectId, item->objectID);
-            for (const auto& child : item->children) {
-                if (!visit(child.get(), item)) return false;
-            }
-            return true;
-        };
-
-    if (project.root && !visit(project.root.get(), nullptr)) return false;
-    for (const ProjectFileBinding* binding : project.allFileBindings()) {
-        if (!binding || !binding->rootItem) {
-            if (error) *error = QStringLiteral("Project contains an empty file binding");
+    if (!ProjectPlatformSemantics::validatePlatforms(project.platforms, error)) return false;
+    for (auto it = project.defaultConversionRefs.cbegin(); it != project.defaultConversionRefs.cend(); ++it) {
+        if (!ProjectPlatformSemantics::find(project.platforms, it.key())) {
+            if (error) *error = QStringLiteral("Default Conversion references an unknown platform");
             return false;
         }
-        if (!visit(binding->rootItem.get(), nullptr)) return false;
     }
 
-    if (project.nextObjectID == 0 || project.nextObjectID <= maxObjectId) {
-        if (error) *error = QStringLiteral("Project identity counters are behind loaded data");
+    QHash<QUuid, VVariable*> variables;
+    std::vector<ProjectItem*> variableItems;
+    for (ProjectItem* item : project.registry().itemsOfType(ProjectItem::Type::Variable)) {
+        if (!item || !item->comp<VVariable>()) continue;
+        variables.insert(item->guid(), item->comp<VVariable>());
+        variableItems.push_back(item);
+    }
+    std::sort(variableItems.begin(), variableItems.end(), [](const ProjectItem* left, const ProjectItem* right) {
+        return left->name().localeAwareCompare(right->name()) < 0;
+    });
+
+    std::vector<const ProjectItem*> owners;
+    QMap<QString, QJsonObject> platformDocuments;
+    QStringList labelDiagnostics;
+    const auto visit = [&](auto&& self, ProjectItem* item) -> void {
+        owners.push_back(item);
+        VariableSemantics::restoreItemLabelReferences(*item, variables, labelDiagnostics);
+        ProjectPlatformSemantics::collectPlatformReferenceDocument(*item, platformDocuments);
+        for (const auto& child : item->children()) self(self, child.get());
+    };
+    for (const auto* binding : project.allFileBindings()) visit(visit, binding->rootItem.get());
+    VariableSemantics::appendVariableLabelDiagnostics(variableItems, labelDiagnostics);
+    if (diagnostics) diagnostics->append(labelDiagnostics);
+    if (!validatePlaybackIndex(owners, project.registry(), error, nullptr)) {
+        if (error) {
+            *error = projectIssueCode(ProjectIssue::InvalidPlaybackReference)
+                + QStringLiteral(": ") + *error;
+        }
+        return false;
+    }
+    if (error) error->clear();
+    const QJsonObject root{{QStringLiteral("deployPlatforms"),
+                            ProjectPlatformSemantics::platformsToJson(project.platforms)}};
+    const QStringList platformErrors = ProjectPlatformSemantics::validateDocuments(root, platformDocuments);
+    if (!platformErrors.isEmpty()) {
+        if (error) *error = platformErrors.first();
         return false;
     }
     return true;
-}
-
 }
 
 PreparedProject::PreparedProject() = default;
@@ -823,7 +783,6 @@ PreparedProject::PreparedProject(PreparedProject&& other) noexcept
     : instance(std::move(other.instance)),
       project(std::move(other.project)),
       folderSaveState(std::move(other.folderSaveState)),
-      index(std::move(other.index)),
       integrityScanner(std::move(other.integrityScanner)),
       integrityReport(std::move(other.integrityReport)),
       assets(std::move(other.assets)),
@@ -846,7 +805,6 @@ PreparedProject& PreparedProject::operator=(PreparedProject&& other) noexcept
     rollbackUpgrade();
     project = std::move(other.project);
     folderSaveState = std::move(other.folderSaveState);
-    index = std::move(other.index);
     integrityScanner = std::move(other.integrityScanner);
     integrityReport = std::move(other.integrityReport);
     assets = std::move(other.assets);
@@ -915,19 +873,6 @@ PreparedProject ProjectLoader::prepareProject(const QString& filePath,
     if (cancelled && cancelled())
         return {};
 
-    if (mode == ProjectSerializer::LoadMode::RecoverTransactions) {
-        prepared.index = std::make_unique<ProjectIndex>();
-        if (!prepared.upgradePending)
-            prepared.index->loadFromCache(projectRoot);
-        const auto scanResult = prepared.index->scanProjectRoot(projectRoot);
-        if (scanResult != ProjectIndex::ScanResult::Ok) {
-            qWarning() << "[ProjectManager] ProjectIndex scan returned non-Ok:"
-                       << static_cast<int>(scanResult);
-        }
-    }
-    if (cancelled && cancelled())
-        return {};
-
     QString busError;
     if (!ProjectLoaderInternal::loadBussesPacksImpl(projectRoot, *prepared.project, serializer, &busError)) {
         prepared.error = busError.isEmpty()
@@ -976,23 +921,14 @@ PreparedProject ProjectLoader::prepareProject(const QString& filePath,
     }
 
     QString identityError;
-    if (!validateProjectObjectIdentities(*prepared.project, &prepared.error)) {
-        prepared.project.reset();
-        return prepared;
-    }
-    if (!ProjectLoaderInternal::validateLoadedProjectIdentities(*prepared.project, &identityError)
-        || !ProjectPlatformSemantics::validateProject(*prepared.project, &identityError)) {
+    QStringList labelDiagnostics;
+    if (!prepared.project->registry().loadFromProject(*prepared.project, &identityError, true)
+        || !reviewRegisteredProject(*prepared.project, &identityError, &labelDiagnostics)) {
         prepared.error = identityError;
         prepared.project.reset();
         return prepared;
     }
-    prepared.diagnostics.append(VariableSemantics::restoreLoadedLabelReferences(*prepared.project));
-    if (!validatePlaybackReferences(*prepared.project, &prepared.error)) {
-        prepared.error = projectIssueCode(ProjectIssue::InvalidPlaybackReference)
-            + QStringLiteral(": ") + prepared.error;
-        prepared.project.reset();
-        return prepared;
-    }
+    prepared.diagnostics.append(labelDiagnostics);
     const auto groupValidation = validateFieldGroupProject(*prepared.project);
     if (!groupValidation.ok()) {
         prepared.error = groupValidation.diagnostics.front().message;
@@ -1022,35 +958,27 @@ PreparedProject ProjectLoader::prepareProject(const QString& filePath,
     {
         QHash<uint32_t, AssetInfo*> assets;
         for (auto& asset : prepared.assets) assets.insert(asset.sourceID, &asset);
-        QSet<uint32_t> referenced;
-        std::function<void(const ProjectItem*, const QString&)> collect =
-            [&](const ProjectItem* item, const QString& ownerGuid) {
-                if (!item) return;
-                const auto* sound = item->type == ProjectItem::Type::Sound
-                    ? item->comp<VSound>() : nullptr;
-                if (sound) {
-                    for (const auto* set : SoundSourceSemantics::sourceSets(sound->sources))
-                    for (const SoundSourceDef& source : set->entries) {
-                        if (source.sourceId == 0) continue;
-                        referenced.insert(source.sourceId);
-                        auto* asset = assets.value(source.sourceId);
-                        if (asset && asset->ownerObjectGuid.isEmpty())
-                            asset->ownerObjectGuid = ownerGuid;
-                    }
-                }
-                for (const auto& child : item->children)
-                    collect(child.get(), ownerGuid);
-            };
-        for (const auto* binding : prepared.project->allFileBindings()) {
-            if (!binding || !binding->rootItem)
-                continue;
-            collect(binding->rootItem.get(),
-                    binding->rootItem->guid.toString(QUuid::WithoutBraces));
-        }
-        QList<uint32_t> sourceIds = referenced.values();
+        const ObjectRegistry& registry = prepared.project->registry();
+        const auto& buckets = ItemTypeCatalog::allBuckets();
+        const auto bindingOrder = [&](const ProjectItem* root) {
+            const auto bucket = std::find(buckets.begin(), buckets.end(),
+                                          ItemTypeCatalog::bucketOf(root->type)) - buckets.begin();
+            return std::pair{bucket, *registry.rootBindingIndex(root->guid())};
+        };
+        QList<uint32_t> sourceIds = registry.referencedMedia();
         std::sort(sourceIds.begin(), sourceIds.end());
         for (const uint32_t sourceId : sourceIds) {
-            if (!assets.contains(sourceId))
+            auto* asset = assets.value(sourceId);
+            if (asset && asset->ownerObjectGuid.isEmpty()) {
+                const ProjectItem* owner = nullptr;
+                for (const QUuid& guid : registry.mediaOwners(sourceId)) {
+                    const ProjectItem* root = registry.item(guid);
+                    while (root->parent()) root = root->parent();
+                    if (!owner || bindingOrder(root) < bindingOrder(owner)) owner = root;
+                }
+                asset->ownerObjectGuid = owner->guid().toString(QUuid::WithoutBraces);
+            }
+            if (!asset)
                 prepared.diagnostics.append(QStringLiteral(
                     "No persisted file reference for audio source %1. "
                     "Its reference and audio files were preserved.").arg(sourceId));
@@ -1063,7 +991,7 @@ PreparedProject ProjectLoader::prepareProject(const QString& filePath,
     IntegrityScanner::Report cached;
     const bool hasCached = !prepared.upgradePending && mode == ProjectSerializer::LoadMode::RecoverTransactions
         && prepared.integrityScanner->loadFromCache(projectRoot, cached);
-    const QByteArray indexHash = prepared.index->contentHash();
+    const QByteArray indexHash = ProjectSerializer::hashLoadedDocuments(prepared.loadedDocuments);
     if (!prepared.rebuildAssetRegistry && hasCached
         && !indexHash.isEmpty() && cached.indexHash == indexHash) {
         prepared.integrityReport = std::move(cached);

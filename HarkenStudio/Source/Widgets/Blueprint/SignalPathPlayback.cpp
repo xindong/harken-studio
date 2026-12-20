@@ -18,8 +18,8 @@ SignalPathActivity projectSignalPathActivity(
 
     QHash<QUuid, const ProjectItem*> items;
     const std::function<void(const ProjectItem&)> collect = [&](const ProjectItem& item) {
-        items.insert(item.guid, &item);
-        for (const auto& child : item.children) collect(*child);
+        items.insert(item.guid(), &item);
+        for (const auto& child : item.children()) collect(*child);
     };
     for (const auto* binding : project.allFileBindings())
         if (binding->rootItem) collect(*binding->rootItem);

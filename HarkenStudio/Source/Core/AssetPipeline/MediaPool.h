@@ -35,11 +35,11 @@ struct PoolStats {
 
     QJsonObject toJson() const {
         QJsonObject obj;
-        obj["totalMedia"]        = static_cast<qint64>(totalMedia);
-        obj["availableCount"]     = static_cast<qint64>(availableCount);
-        obj["missingCount"]      = static_cast<qint64>(missingCount);
-        obj["orphanedCount"]     = static_cast<qint64>(orphanedCount);
-        obj["totalOriginalBytes"] = static_cast<qint64>(totalOriginalBytes);
+        obj["total_media"] = static_cast<qint64>(totalMedia);
+        obj["available_count"] = static_cast<qint64>(availableCount);
+        obj["missing_count"] = static_cast<qint64>(missingCount);
+        obj["orphaned_count"] = static_cast<qint64>(orphanedCount);
+        obj["total_original_bytes"] = static_cast<qint64>(totalOriginalBytes);
         return obj;
     }
 };
@@ -154,11 +154,7 @@ private:
 
     bool isSourceFileMissing(const AssetInfo& info) const;
     bool isReferencedByAnyObject(uint32_t sourceID) const;
-
-    void rebuildReferenceCache() const;
-    void invalidateReferenceCache();
-    mutable QHash<uint32_t, bool> referenceCache_;
-    mutable bool referenceCacheValid_ = false;
+    quint64 currentMediaRevision() const;
 
     MediaStatus computeStatusInternal(uint32_t sourceID, ProjectPlatformId platform) const;
     void rebuildStatusCache(ProjectPlatformId platform = {}) const;
@@ -166,6 +162,7 @@ private:
     mutable QHash<uint32_t, MediaStatus> statusCache_;
     mutable bool statusCacheValid_ = false;
     mutable ProjectPlatformId statusCachePlatform_ = {};
+    mutable quint64 statusCacheMediaRevision_ = 0;
 
     std::atomic<bool> asyncRefreshRunning_{false};
     QFutureWatcherBase* sourceRefreshWatcher_ = nullptr;

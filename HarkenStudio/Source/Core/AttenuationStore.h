@@ -73,7 +73,7 @@ public:
                                         const QStringList& propertyNames,
                                         const QObject* originator = nullptr);
     static bool applyBinding(ProjectManager* projectManager,
-                             uint32_t objectID,
+                             const QUuid& itemGuid,
                              const PlayablePropertyStateV1& state);
 
     static QJsonObject summaryJson(const VAttenuation& attenuation);
