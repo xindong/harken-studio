@@ -29,7 +29,7 @@ class ProjectManager;
 class AssetImporter;
 struct ProjectData;
 class InspectorPanel;
-class VQLEngine;
+class ObjectSearchIndex;
 class VBus;
 }
 
@@ -102,8 +102,6 @@ public:
     // Membership test against the legacy handler table without materializing the key list.
     bool hasCommandHandler(const QString& cmd) const { return commandHandlers_.contains(cmd); }
     bool isReadOnlyCommand(const QString& cmd) const;
-
-    VQLEngine* vqlEngine() const;
 
 signals:
     void runningChanged(bool running);
@@ -275,7 +273,6 @@ private:
     QJsonObject handleGetSignalChain(const QJsonObject& args);
     QJsonObject handleSetBlueprintLayer(const QJsonObject& args);
     QJsonObject handleGetBlueprintLayers(const QJsonObject& args);
-    QJsonObject handleGetReferencingActions(const QJsonObject& args);
 
 
 
@@ -301,7 +298,9 @@ private:
     QJsonObject handleRescanMediaSources(const QJsonObject& args);
     QJsonObject handleBatchReplaceMedia(const QJsonObject& args);
 
-    QJsonObject handleQuery(const QJsonObject& args);
+    QJsonObject handleQueryObjects(const QJsonObject& args);
+    QJsonObject handleSearchObjects(const QJsonObject& args);
+    QJsonObject handleGetReferences(const QJsonObject& args);
     QJsonObject handleBatch(const QJsonObject& args);
 
     void handleBinaryFrame(QTcpSocket* client, const QByteArray& frameData);
@@ -336,7 +335,7 @@ private:
     std::weak_ptr<ProjectData> packBuildProject_;
     QThread* packBuildThread_ = nullptr;
     std::shared_ptr<std::atomic_bool> packBuildCancel_;
-    std::unique_ptr<VQLEngine> vqlEngine_;
+    std::unique_ptr<ObjectSearchIndex> searchIndex_;
     QMap<QTcpSocket*, QByteArray> binaryBuffers_;
 };
 

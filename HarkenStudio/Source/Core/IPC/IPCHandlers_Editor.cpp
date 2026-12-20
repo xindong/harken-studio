@@ -6,9 +6,6 @@
 #include "../ActionStepEditing.h"
 #include "../Components/VAudio.h"
 #include "../Components/VMixNode.h"
-#include "../../Query/LMDBService.h"
-#include "../../Query/LMDBQueryPipeline.h"
-#include "../../Query/LMDBBenchmark.h"
 #include "../CommandErrors.h"
 #include <QElapsedTimer>
 #include <QDateTime>
@@ -24,7 +21,6 @@ void IPCServer::registerEditorHandlers()
     commandHandlers_["get_signal_chain"] = [this](const QJsonObject& args) { return handleGetSignalChain(args); };
     registerDesktopHandler("set_blueprint_layer");
     registerDesktopHandler("get_blueprint_layers");
-    commandHandlers_["get_referencing_actions"] = [this](const QJsonObject& args) { return handleGetReferencingActions(args); };
 
 
     commandHandlers_["get_action_definition"] = [this](const QJsonObject& args) { return handleGetActionDefinition(args); };
@@ -34,81 +30,10 @@ void IPCServer::registerEditorHandlers()
     commandHandlers_["redo"] = [this](const QJsonObject& args) { return handleRedo(args); };
     commandHandlers_["can_undo"] = [this](const QJsonObject& args) { return handleCanUndo(args); };
     commandHandlers_["can_redo"] = [this](const QJsonObject& args) { return handleCanRedo(args); };
-    commandHandlers_["query"] = [this](const QJsonObject& args) { return handleQuery(args); };
+    commandHandlers_["query_objects"] = [this](const QJsonObject& args) { return handleQueryObjects(args); };
+    commandHandlers_["search_objects"] = [this](const QJsonObject& args) { return handleSearchObjects(args); };
+    commandHandlers_["get_references"] = [this](const QJsonObject& args) { return handleGetReferences(args); };
     commandHandlers_["batch"] = [this](const QJsonObject& args) { return handleBatch(args); };
-
-    commandHandlers_["search_fulltext"] = [this](const QJsonObject& args) -> QJsonObject {
-        QString query = args["query"].toString();
-        if (query.isEmpty())
-            return errorResponse(CommandError::kInvalidArguments, "query is required");
-        int maxResults = args["max_results"].toInt(100);
-
-        auto* project = ProjectManager::instance().currentProject();
-        if (!project)
-            return errorResponse(CommandError::kNoProjectOpen, "No project open");
-
-        if (!vqlEngine_)
-            return errorResponse(CommandError::kNoEngine, "VQL engine not available");
-
-        vqlEngine_->setProject(project);
-
-#ifdef HARKEN_HAS_LMDB
-        auto* svc = vqlEngine_->lmdbService();
-        if (!svc || !svc->isOpen())
-            return errorResponse(CommandError::kSearchUnavailable, "The project search index could not be initialized or rebuilt");
-
-        LMDBQueryPipeline pipeline(svc);
-        pipeline.setQuery(query);
-        pipeline.setMaxResults(maxResults);
-        while (!pipeline.isFinished()) {
-            auto status = pipeline.step(256);
-            if (status == PipelineStatus::Error)
-                return errorResponse(CommandError::kSearchError, "Pipeline error at stage: " + pipeline.stageName());
-        }
-
-        QJsonArray items;
-        for (const auto& r : pipeline.results()) {
-            QJsonObject obj;
-            obj["objectID"] = static_cast<qint64>(r.objectID);
-            obj["name"] = r.name;
-            obj["type"] = r.type;
-            obj["score"] = static_cast<double>(r.score);
-            items.append(obj);
-        }
-
-        return successResponse(QJsonObject{
-            {"items", items},
-            {"count", items.size()},
-            {"query", query}
-        });
-#else
-        return errorResponse(CommandError::kSearchUnavailable, "This build does not include the full-text search backend");
-#endif
-    };
-
-    commandHandlers_["search_status"] = [this](const QJsonObject&) -> QJsonObject {
-        if (!vqlEngine_)
-            return errorResponse(CommandError::kNoEngine, "VQL engine not available");
-        bool searching = vqlEngine_->isSearching();
-        return successResponse(QJsonObject{
-            {"searching", searching}
-        });
-    };
-
-    commandHandlers_["run_search_benchmark"] = [this](const QJsonObject& args) -> QJsonObject {
-        Q_UNUSED(this);
-        int count = args["object_count"].toInt(1000);
-        if (count < 1) count = 1;
-        if (count > 500000) count = 500000;
-
-        auto benchResult = LMDBBenchmark::runSynthetic(count);
-        if (!benchResult.complete) {
-            auto response = errorResponse(CommandError::kSearchBenchmarkFailed, "The search benchmark could not complete");
-            response.insert("result", benchResult.toJson());
-            return response;
-        }
-        return successResponse(benchResult.toJson());
-    };
 
     registerDesktopHandler("list_open_dialogs");
 
@@ -132,34 +57,13 @@ QJsonObject IPCServer::handleGetActionDefinition(const QJsonObject& args)
                              "No project is currently open");
     }
 
-    QString name = args["name"].toString();
-    if (name.isEmpty())
-    {
-        return errorResponse(CommandError::kInvalidArguments,
-                             "Action name is required",
-                             "Provide a 'name' parameter with the action path or name.");
-    }
-
     ProjectData* project = projectManager_->currentProject();
-    if (!project) return errorResponse(CommandError::kNoProjectOpen, "Project closed during command");
-
-    ProjectItem* actionItem = nullptr;
-    const auto resolved = resolveObject(project, name);
-    if (resolved.item)
-        actionItem = resolved.item;
-    else if (resolved.code == CommandError::kInvalidReference)
-        actionItem = const_cast<ProjectItem*>(project->registry().callable(ProjectItem::Type::Action, name));
-    else
+    const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
+    if (!resolved.item)
         return errorResponse(resolved.code, resolved.message);
-    if (!actionItem ||
-        actionItem->type != ProjectItem::Type::Action)
-    {
-        return successResponse(QJsonObject{
-            {"name", name},
-            {"found", false},
-            {"actions", QJsonArray{}}
-        });
-    }
+    ProjectItem* actionItem = resolved.item;
+    if (actionItem->type != ProjectItem::Type::Action)
+        return errorResponse(CommandError::kInvalidArguments, "id must reference an Action");
 
     QJsonArray actionsArray;
     auto* actionComponent = actionItem->comp<VAction>();
@@ -179,7 +83,6 @@ QJsonObject IPCServer::handleGetActionDefinition(const QJsonObject& args)
     }
 
     QJsonObject info = objectIdentity(project, actionItem);
-    info.insert(QStringLiteral("found"), true);
     info.insert(QStringLiteral("actions"), actionsArray);
     info.insert(QStringLiteral("steps"), actionComponent ? ActionStepEditing::stepsToJson(actionComponent->steps) : QJsonArray{});
     return successResponse(info);
@@ -198,17 +101,8 @@ QJsonObject IPCServer::handleListActions(const QJsonObject& args)
     ProjectData* project = projectManager_->currentProject();
     if (!project) return errorResponse(CommandError::kNoProjectOpen, "Project closed during command");
     
-    std::vector<const ProjectItem*> actions;
-    std::function<void(const ProjectItem*)> collect = [&](const ProjectItem* item) {
-        if (!item) return;
-        if (item->type == ProjectItem::Type::Action)
-            actions.push_back(item);
-        for (const auto& child : item->children())
-            collect(child.get());
-    };
-    for (const auto* binding : project->allFileBindings()) {
-        if (binding && binding->rootItem) collect(binding->rootItem.get());
-    }
+    std::vector<ProjectItem*> actions = project->registry().itemsOfType(ProjectItem::Type::Action);
+    project->registry().sortInTreeOrder(actions);
 
     const quint64 revision = project->registry().revision();
     const auto page = readPage(args, revision);
@@ -294,35 +188,42 @@ QJsonObject IPCServer::handleCanRedo(const QJsonObject& args)
 
 
 
-QJsonObject IPCServer::handleQuery(const QJsonObject& args)
+QJsonObject IPCServer::handleQueryObjects(const QJsonObject& args)
 {
-    QString vql = args["vql"].toString();
-    if (vql.isEmpty())
-        return errorResponse(CommandError::kInvalidQuery, "Missing 'vql' parameter",
-                             "Provide a VQL query string, e.g. $ type:Sound where volume < -6");
-
-    auto* project = ProjectManager::instance().currentProject();
+    auto* project = projectManager_ ? projectManager_->currentProject()
+                                    : ProjectManager::instance().currentProject();
     if (!project)
-        return errorResponse(CommandError::kNoProjectOpen, "No project is loaded");
+        return errorResponse(CommandError::kNoProjectOpen, "No project is currently open");
+    const auto result = queryObjects(*project, args);
+    if (!result.ok)
+        return errorResponse(result.errorCode, result.errorMessage);
+    return successResponse(result.data);
+}
 
-    vqlEngine_->setProject(project);
+QJsonObject IPCServer::handleSearchObjects(const QJsonObject& args)
+{
+    auto* project = projectManager_ ? projectManager_->currentProject()
+                                    : ProjectManager::instance().currentProject();
+    if (!project)
+        return errorResponse(CommandError::kNoProjectOpen, "No project is currently open");
+    if (!searchIndex_)
+        searchIndex_ = std::make_unique<ObjectSearchIndex>();
+    const auto result = searchIndex_->search(*project, args);
+    if (!result.ok)
+        return errorResponse(result.errorCode, result.errorMessage);
+    return successResponse(result.data);
+}
 
-    std::vector<QString> returnFields;
-    QJsonArray retArr = args["return"].toArray();
-    for (const auto& v : retArr)
-        returnFields.push_back(v.toString());
-
-    VQLError error;
-    QJsonArray results = vqlEngine_->queryJson(vql, returnFields, &error);
-
-    if (error.isError())
-        return errorResponse(CommandError::kQueryError, error.toString());
-
-    QJsonObject result;
-    result["items"]  = results;
-    result["count"]  = results.size();
-    result["vql"]    = vql;
-    return successResponse(result);
+QJsonObject IPCServer::handleGetReferences(const QJsonObject& args)
+{
+    auto* project = projectManager_ ? projectManager_->currentProject()
+                                    : ProjectManager::instance().currentProject();
+    if (!project)
+        return errorResponse(CommandError::kNoProjectOpen, "No project is currently open");
+    const auto result = getObjectReferences(*project, args);
+    if (!result.ok)
+        return errorResponse(result.errorCode, result.errorMessage);
+    return successResponse(result.data);
 }
 
 
@@ -383,6 +284,78 @@ QJsonObject IPCServer::handleBatch(const QJsonObject& args)
     });
 }
 
+namespace {
+
+QJsonObject signalChainNodeJson(const ProjectData& project, const SignalChainNode& node)
+{
+    QJsonObject obj = objectIdentity(&project, project.registry().item(node.guid));
+    obj[QStringLiteral("volume")] = node.volume;
+    obj[QStringLiteral("pitch")] = node.pitch;
+    obj[QStringLiteral("child_count")] = node.childCount;
+    if (!node.mediaPath.isEmpty())
+        obj[QStringLiteral("media_path")] = node.mediaPath;
+    return obj;
+}
+
+QJsonArray signalChainNodesJson(const ProjectData& project, const std::vector<SignalChainNode>& nodes)
+{
+    QJsonArray array;
+    for (const auto& node : nodes)
+        array.append(signalChainNodeJson(project, node));
+    return array;
+}
+
+QJsonObject signalChainJson(const ProjectData& project, const SignalChainView& view)
+{
+    QJsonArray busChain;
+    for (const auto& bus : view.busChain) {
+        QJsonObject busObj = objectIdentity(&project, project.registry().item(bus.busGuid));
+        busObj[QStringLiteral("bus_type")] = bus.type;
+        busObj[QStringLiteral("volume")] = bus.volume;
+        QJsonArray sends;
+        for (const auto& send : bus.sends) {
+            sends.append(QJsonObject{
+                {QStringLiteral("target_bus_id"), send.targetBusGuid.toString(QUuid::WithoutBraces)},
+                {QStringLiteral("target_bus_name"), send.targetBusName},
+                {QStringLiteral("send_level"), send.sendLevel},
+                {QStringLiteral("type"), sendTypeName(send.type)},
+                {QStringLiteral("duck_target"), send.duckTarget}});
+        }
+        busObj[QStringLiteral("sends")] = sends;
+        busChain.append(busObj);
+    }
+
+    QJsonArray slotSources;
+    for (const auto& source : view.slotSources) {
+        slotSources.append(QJsonObject{
+            {QStringLiteral("slot"), source.slot},
+            {QStringLiteral("slot_owner_id"), source.ownerGuid.toString(QUuid::WithoutBraces)},
+            {QStringLiteral("slot_owner_name"), source.ownerName},
+            {QStringLiteral("source"), source.source},
+            {QStringLiteral("via"), source.via}});
+    }
+
+    QJsonArray breadcrumb;
+    for (const auto& crumb : view.breadcrumb)
+        breadcrumb.append(crumb);
+
+    QJsonObject obj{
+        {QStringLiteral("self"), signalChainNodeJson(project, view.self)},
+        {QStringLiteral("children"), signalChainNodesJson(project, view.children)},
+        {QStringLiteral("placement_chain"), signalChainNodesJson(project, view.placementChain)},
+        {QStringLiteral("organization_chain"), signalChainNodesJson(project, view.organizationChain)},
+        {QStringLiteral("bus_chain"), busChain},
+        {QStringLiteral("breadcrumb"), breadcrumb},
+        {QStringLiteral("bus_slot_owner_id"), view.busSlotOwnerGuid.toString(QUuid::WithoutBraces)},
+        {QStringLiteral("slot_sources"), slotSources},
+        {QStringLiteral("placement_context_valid"), view.placementContextValid}};
+    if (!view.placementContextError.isEmpty())
+        obj[QStringLiteral("placement_context_error")] = view.placementContextError;
+    return obj;
+}
+
+}
+
 QJsonObject IPCServer::handleGetSignalChain(const QJsonObject& args)
 {
     QJsonObject result;
@@ -406,7 +379,7 @@ QJsonObject IPCServer::handleGetSignalChain(const QJsonObject& args)
     auto view = ProjectManager::buildSignalChainView(project, item);
 
     result["status"] = "ok";
-    result["result"] = view.toJson();
+    result["result"] = signalChainJson(*project, view);
     return result;
 }
 
@@ -418,46 +391,5 @@ QJsonObject deprecateCommand(QJsonObject response, const char* replacement)
     }
     return response;
 }
-
-
-
-
-
-QJsonObject IPCServer::handleGetReferencingActions(const QJsonObject& args)
-{
-    auto* project = ProjectManager::instance().currentProject();
-    if (!project) {
-        return errorResponse(CommandError::kNoProjectOpen, "No project is open");
-    }
-
-    const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
-    ProjectItem* targetItem = resolved.item;
-    if (!targetItem)
-        return errorResponse(resolved.code, resolved.message);
-
-    const auto refs = targetItem
-        ? ProjectManager::findReferencingActions(project, targetItem->guid())
-        : std::vector<ProjectManager::ActionReference>{};
-
-    QJsonArray actions;
-    for (const auto& ref : refs) {
-        QJsonObject action;
-        action["actionName"] = ref.actionName;
-        if (const auto* actionItem = project->registry().item(ref.actionGuid))
-            action["action"] = objectIdentity(project, actionItem);
-        action["actionType"] = ref.actionType;
-        actions.append(action);
-    }
-
-    QJsonObject result;
-    result["status"] = "ok";
-    result["result"] = QJsonObject{
-        {"id", targetItem->guid().toString(QUuid::WithoutBraces).toLower()},
-        {"count", static_cast<int>(refs.size())},
-        {"actions", actions}
-    };
-    return result;
-}
-
 
 }

@@ -5,7 +5,7 @@
 
 # Editor tree opts into C++ exceptions. Runtime stays exception-disabled
 # (Audio Thread no-throw discipline); Editor is Qt6 GUI and uses try/catch
-# for LMDB recovery + QtConcurrent async safety. clang-cl defaults EH off,
+# for QtConcurrent async safety. clang-cl defaults EH off,
 # so  this must be explicit; MSVC accepts /EHsc as a harmless duplicate.
 # /permissive- and _CRT_SECURE_NO_WARNINGS mirror the reference project's
 # global settings, scoped here so the runtime tree keeps its own flags.
@@ -72,12 +72,6 @@ endfunction()
 add_subdirectory(ThirdParty/libogg)
 add_subdirectory(ThirdParty/libvorbis)
 add_subdirectory(ThirdParty/r8brain-free-src)
-
-# LMDB support (optional — persistent search index backend)
-option(HARKEN_DISABLE_LMDB "Disable LMDB search backend (fallback to memory)" OFF)
-if(NOT HARKEN_DISABLE_LMDB)
-    add_subdirectory(ThirdParty/lmdb)
-endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Core Network Concurrent)
 
@@ -485,11 +479,6 @@ target_link_libraries(harken_editor_lib PUBLIC
 )
 
 target_compile_definitions(harken_editor_lib PUBLIC HARKEN_HAS_QWINDOWKIT)
-
-if(NOT HARKEN_DISABLE_LMDB)
-    target_link_libraries(harken_editor_lib PUBLIC lmdb)
-    target_compile_definitions(harken_editor_lib PUBLIC HARKEN_HAS_LMDB)
-endif()
 
 # SecretStore backend on macOS uses Keychain Services + CoreFoundation.
 # Windows side links Advapi32 via #pragma comment inside SecretStore_Win.cpp.

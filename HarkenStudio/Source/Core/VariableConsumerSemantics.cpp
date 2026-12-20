@@ -112,8 +112,7 @@ std::vector<VariableConsumerRef> consumersOf(
             owners.push_back(owner);
         }
     }
-    std::sort(owners.begin(), owners.end(),
-              [](const ProjectItem* a, const ProjectItem* b) { return a->guid() < b->guid(); });
+    registry.sortInTreeOrder(owners);
     for (const ProjectItem* owner : owners)
         visitSingleItem(owner, variableId, out);
     return out;

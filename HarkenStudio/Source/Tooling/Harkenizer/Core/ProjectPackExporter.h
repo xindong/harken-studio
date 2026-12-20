@@ -237,14 +237,11 @@ public:
 
     struct DependencyNode
     {
-        QUuid    guid;
-        QString  name;
-        QString  type;
+        QUuid guid;
         std::vector<DependencyNode> children;
     };
 
     std::vector<DependencyNode> GetDependencyTree(const ProjectData& project);
-    QJsonArray GetDependencyTreeJson(const ProjectData& project);
 
 signals:
     void progressChanged(int percent, const QString& message);

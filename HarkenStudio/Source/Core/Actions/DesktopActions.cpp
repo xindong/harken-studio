@@ -65,15 +65,8 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
         if (!projectExplorer)
             return {false, {}, CommandError::kProjectExplorerNotAvailable, "Explorer is not available"};
 
-        QString path = args["path"].toString().trimmed();
-        if (path.isEmpty())
-            return {false, {}, CommandError::kInvalidArguments, "path is required"};
-
         ProjectData* project = projectManager->currentProject();
-        if (!project)
-            return {false, {}, CommandError::kNoProjectOpen, "Project closed during command"};
-
-        const auto resolved = resolveObject(project, path);
+        const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
         ProjectItem* item = resolved.item;
         if (!item)
             return {false, {}, resolved.code, resolved.message};
@@ -83,17 +76,13 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
         if (!projectExplorer->selectProjectItem(item))
         {
             return {false, {}, CommandError::kItemNotVisible,
-                    QString("Item '%1' exists but is not visible in Explorer").arg(path)};
+                    QString("Item '%1' exists but is not visible in Explorer").arg(project->itemPath(item))};
         }
 
         ActionResult r;
         r.success = true;
-        r.data = QJsonObject{
-            {"path", path},
-            {"name", item->name()},
-            {"type", itemTypeToString(item->type)},
-            {"selected", true}
-        };
+        r.data = objectIdentity(project, item);
+        r.data.insert(QStringLiteral("selected"), true);
         return r;
     };
 
@@ -108,10 +97,10 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
             if (!project)
                 return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
 
-            const auto fromResolved = resolveObject(project, args.value(QStringLiteral("output_node")).toString());
+            const auto fromResolved = resolveObject(project, args.value(QStringLiteral("output_node_id")).toString());
             if (!fromResolved.item)
                 return {false, {}, fromResolved.code, fromResolved.message};
-            const auto toResolved = resolveObject(project, args.value(QStringLiteral("input_node")).toString());
+            const auto toResolved = resolveObject(project, args.value(QStringLiteral("input_node_id")).toString());
             if (!toResolved.item)
                 return {false, {}, toResolved.code, toResolved.message};
 
@@ -130,8 +119,8 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
                 return {false, {}, CommandError::kBlueprintConnectFailed, r.error};
             return {true, QJsonObject{
                 {"success", true},
-                {"output_node", fromResolved.item->guid().toString(QUuid::WithoutBraces).toLower()},
-                {"input_node", toResolved.item->guid().toString(QUuid::WithoutBraces).toLower()},
+                {"output_node_id", fromResolved.item->guid().toString(QUuid::WithoutBraces).toLower()},
+                {"input_node_id", toResolved.item->guid().toString(QUuid::WithoutBraces).toLower()},
                 {"effective_type", r.effectiveType}
             }};
         });
@@ -147,10 +136,10 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
             if (!project)
                 return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
 
-            const auto fromResolved = resolveObject(project, args.value(QStringLiteral("output_node")).toString());
+            const auto fromResolved = resolveObject(project, args.value(QStringLiteral("output_node_id")).toString());
             if (!fromResolved.item)
                 return {false, {}, fromResolved.code, fromResolved.message};
-            const auto toResolved = resolveObject(project, args.value(QStringLiteral("input_node")).toString());
+            const auto toResolved = resolveObject(project, args.value(QStringLiteral("input_node_id")).toString());
             if (!toResolved.item)
                 return {false, {}, toResolved.code, toResolved.message};
 
@@ -171,8 +160,8 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
             }
             return {true, QJsonObject{
                 {"success", true},
-                {"output_node", fromResolved.item->guid().toString(QUuid::WithoutBraces).toLower()},
-                {"input_node", toResolved.item->guid().toString(QUuid::WithoutBraces).toLower()}
+                {"output_node_id", fromResolved.item->guid().toString(QUuid::WithoutBraces).toLower()},
+                {"input_node_id", toResolved.item->guid().toString(QUuid::WithoutBraces).toLower()}
             }};
         });
 
@@ -241,11 +230,11 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
             if (!mainWindow) return mainWindowNotAvailable();
             auto& pm = ProjectManager::instance();
             auto* project = pm.currentProject();
-            const auto resolved = resolveObject(project, args.value(QStringLiteral("bus_id")).toString());
+            const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
             if (!resolved.item)
                 return {false, {}, resolved.code, resolved.message};
             if (!resolved.item->comp<VBus>())
-                return {false, {}, CommandError::kInvalidArguments, "bus_id must identify a Bus"};
+                return {false, {}, CommandError::kInvalidArguments, "id must identify a Bus"};
             mainWindow->selectBus(resolved.item->guid(), true);
             QJsonObject data = objectIdentity(project, resolved.item);
             data.insert(QStringLiteral("selected"), true);

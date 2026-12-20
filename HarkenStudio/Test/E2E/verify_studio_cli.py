@@ -259,7 +259,7 @@ def verify_bus_inputs(call, project, child_name, child_id, parent_id) -> None:
                      data={"name": "Alternate", "base_platform": "Windows"})["result"]["platform_id"]
     gain = {"id": child_id, "property": "outputBusVolume"}
     scoped = {**gain, "platform_ids": [alternate]}
-    inputs = {"cmd": "get_bus_properties", "args": {"bus_id": parent_id}}
+    inputs = {"cmd": "get_bus_properties", "args": {"id": parent_id}}
     alternate_preview = {"cmd": "set_preview_context", "args": {"platform_id": alternate}}
     main_preview = {"cmd": "set_preview_context", "args": {"platform_id": platforms[0]["id"]}}
     edits = [
@@ -313,7 +313,10 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
     names = {entry["command"] for entry in catalog}
     assert len(names) == len(catalog) and {"create_project", "set_item_property", "export_pack",
         "create_conversion", "set_conversion_fields", "set_object_conversion", "set_default_conversion",
-        "get_effective_conversion", "get_conversion_results", "convert"} <= names
+        "get_effective_conversion", "get_conversion_results", "convert",
+        "query_objects", "search_objects", "get_references"} <= names
+    assert not ({"query", "search_fulltext", "search_status", "run_search_benchmark",
+        "get_referencing_actions"} & names), names
     for entry in catalog:
         assert entry["registered"] and entry["inputSchema"]["type"] == "object", entry
         assert entry["schemaSource"] == "declared" and entry["inputSchema"]["additionalProperties"] is False, entry
@@ -543,7 +546,28 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         ]), encoding="utf-8")
         call("run", "--project", str(project), "--input", str(workflow), "--save")
         execute("get_item_info", {"id": "Action:PlayTone"})
-        execute("get_action_definition", {"name": "PlayTone"})
+        execute("get_action_definition", {"id": "Action:PlayTone"})
+        queried_actions = execute("query_objects", {
+            "types": ["Action"],
+            "where": [{"field": "name", "op": "starts_with", "value": "Play"}],
+            "select": ["id", "name", "type", "path"]})["result"]
+        assert any(row["name"] == "PlayTone" for row in queried_actions["items"]), queried_actions
+        navigated = execute("query_objects", {
+            "from": ["Action:PlayTone"],
+            "navigate": [{"axis": "references_from", "roles": ["action_target"]}],
+            "where": [{"field": "/components/mixnode/volume", "op": "lt", "value": 0}],
+            "select": ["id", "name", "/components/mixnode/volume"]})["result"]
+        assert len(navigated["items"]) == 1 and navigated["items"][0]["id"] == tone_guid and navigated["items"][0]["/components/mixnode/volume"] == -6, navigated
+        refs = execute("get_references", {
+            "id": tone_guid, "direction": "to", "roles": ["action_target"]})["result"]
+        assert any(row["referrer"]["name"] == "PlayTone" and row["role"] == "action_target"
+                   for row in refs["items"]), refs
+        searched = execute("search_objects", {"text": "PlayTone", "types": ["Action"]})["result"]
+        assert searched["items"] and searched["items"][0]["name"] == "PlayTone", searched
+        typo = execute("search_objects", {"text": "PlayTon", "types": ["Action"]})["result"]
+        assert any(row["name"] == "PlayTone" for row in typo["items"]), typo
+        for retired in ("query", "search_fulltext", "search_status", "run_search_benchmark", "get_referencing_actions"):
+            assert call("exec", retired, "--project", str(project), exit_code=1)["code"] == "UNKNOWN_COMMAND"
         if audio_output:
             playback = call("run", "--project", str(project), "--input", "-", data=[
                 {"cmd": "init_engine", "args": {"sample_rate": 48000, "buffer_size": 480}},

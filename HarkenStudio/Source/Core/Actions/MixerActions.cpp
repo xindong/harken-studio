@@ -61,7 +61,7 @@ void restoreSendState(const BusSendState& state)
 QString unsupportedBusPropertiesKey(const QJsonObject& args)
 {
     static const QSet<QString> supported{
-        QStringLiteral("bus_id"), QStringLiteral("preview"), QStringLiteral("volume"),
+        QStringLiteral("id"), QStringLiteral("preview"), QStringLiteral("volume"),
         QStringLiteral("pitch"), QStringLiteral("pan"),
         QStringLiteral("mute"), QStringLiteral("solo"),
         QStringLiteral("outputBusVolume")};
@@ -81,14 +81,14 @@ ActionResult applyBusPropertiesArgs(const QJsonObject& args, const QObject* orig
                 QString("Bus property '%1' is not supported by set_bus_properties")
                     .arg(unsupportedKey)};
 
-    const auto resolved = resolveObject(pm.currentProject(), args.value("bus_id").toString());
+    const auto resolved = resolveObject(pm.currentProject(), args.value("id").toString());
     if (!resolved.item)
         return {false, {}, resolved.code, resolved.message};
     auto* busItem = resolved.item;
     auto* bus = busItem->comp<VBus>();
     auto* mix = busItem->comp<VMixNode>();
     if (!bus || !mix)
-        return {false, {}, CommandError::kInvalidArguments, "bus_id must identify a Bus"};
+        return {false, {}, CommandError::kInvalidArguments, "id must identify a Bus"};
 
     const bool hasVolume = args.contains("volume");
     const bool hasPitch  = args.contains("pitch");
@@ -360,7 +360,7 @@ void registerMixerActions(ActionManager& mgr,
                 return {false, {}, CommandError::kNoProjectOpen, "No project open"};
 
             ProjectItem* busItem = nullptr;
-            const auto resolved = resolveBus(args.value(QStringLiteral("bus_id")), busItem);
+            const auto resolved = resolveBus(args.value(QStringLiteral("id")), busItem);
             if (!resolved.success)
                 return resolved;
             QJsonObject data = objectIdentity(pm.currentProject(), busItem);
@@ -385,7 +385,7 @@ void registerMixerActions(ActionManager& mgr,
                 return {false, {}, CommandError::kNoProjectOpen, "No project open"};
 
             ProjectItem* busItem = nullptr;
-            const auto resolved = resolveBus(args.value(QStringLiteral("bus_id")), busItem);
+            const auto resolved = resolveBus(args.value(QStringLiteral("id")), busItem);
             if (!resolved.success)
                 return resolved;
             ProjectItem* newParent = nullptr;
@@ -417,7 +417,7 @@ void registerMixerActions(ActionManager& mgr,
 
             QString newName = args["new_name"].toString();
             ProjectItem* busItem = nullptr;
-            const auto resolved = resolveBus(args.value(QStringLiteral("bus_id")), busItem);
+            const auto resolved = resolveBus(args.value(QStringLiteral("id")), busItem);
             if (!resolved.success)
                 return resolved;
 
@@ -658,7 +658,7 @@ void registerMixerActions(ActionManager& mgr,
             const auto busResolved = resolveBus(args.value(QStringLiteral("id")), busItem);
             if (!busResolved.success) return busResolved;
             QJsonObject busArgs;
-            busArgs.insert("bus_id", busItem->guid().toString(QUuid::WithoutBraces));
+            busArgs.insert("id", busItem->guid().toString(QUuid::WithoutBraces));
             busArgs.insert("pitch", cents);
             ActionResult r = applyBusPropertiesArgs(
                 busArgs, ActionManager::instance().executeOriginator());
@@ -691,7 +691,7 @@ void registerMixerActions(ActionManager& mgr,
             if (!dbValue.isDouble() || !std::isfinite(db))
                 return {false, {}, CommandError::kInvalidArguments, "db is required and must be a finite number"};
             ActionResult r = applyBusPropertiesArgs(
-                {{"bus_id", busItem->guid().toString(QUuid::WithoutBraces)}, {"volume", db}},
+                {{"id", busItem->guid().toString(QUuid::WithoutBraces)}, {"volume", db}},
                 ActionManager::instance().executeOriginator());
             if (!r.success) return r;
             QJsonObject data = objectIdentity(pm.currentProject(), busItem);
@@ -776,7 +776,7 @@ void registerMixerActions(ActionManager& mgr,
                 return {false, {}, CommandError::kNoAudioComponent, "Item has no VMixNode"};
 
             ActionResult r = applyBusPropertiesArgs(
-                {{"bus_id", item->guid().toString(QUuid::WithoutBraces)}, {"outputBusVolume", volume}},
+                {{"id", item->guid().toString(QUuid::WithoutBraces)}, {"outputBusVolume", volume}},
                 ActionManager::instance().executeOriginator());
             if (!r.success) return r;
 

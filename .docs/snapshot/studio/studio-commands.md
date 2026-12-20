@@ -79,7 +79,7 @@ HarkenStudioCLI --instance <id> exec list_ui_windows --json
 
 参数契约由共享 `CommandSchemas` 与桌面 `DesktopCommandSchemas` 定义，发现接口、普通 IPC、CLI 和 AI 使用同一份规则。执行前递归检查必填项、类型、枚举、范围、互斥形状及嵌套对象/数组；不把字符串、布尔值或小数静默转成默认数值。错误返回 `INVALID_ARGUMENTS`，消息定位参数路径。对象存在性、工程状态和业务语义继续由相应处理器检查。只读属性显式声明，不按命令名前缀猜测。
 
-完整目录受构建特性影响，例如禁用 LMDB 时不暴露全文检索命令；以运行产物的 `list_commands` 为准。共享项在两种宿主必须逐字段相同，此约束由通用回归检测保护。
+完整目录以运行产物的 `list_commands` 为准。共享项在两种宿主必须逐字段相同，此约束由通用回归检测保护。
 
 本轮新增共享 `audition_get_seek_status`，公开目录以运行产物为准，全部声明参数契约；真实桌面会话与独立 CLI 的共享描述逐字段相同。
 
@@ -102,7 +102,7 @@ HarkenStudioCLI --instance <id> exec list_ui_windows --json
 | 批量音频导入 | `import_audio_files`；接收 `files` 和可选 `parent_id`，不接收画布坐标；部分失败返回错误并保留成功项和计数 |
 | 总线增益 | `set_bus_volume_db(id, db)` 修改总线增益；`set_output_bus_gain(id, db)` 修改总线输出增益，`get_output_bus_gain` 读回；不更换目的地 |
 | 总线静音与独奏 | `set_bus_mute(id, mute)`、`set_bus_solo(id, solo)`；布尔参数须显式提供 |
-| 总线 Receive | `get_bus_properties(bus_id)` 的 `receives` 返回当前试听平台的有效来源、创作句柄、dB 电平、Send 类型与 `duckTarget` |
+| 总线 Receive | `get_bus_properties(id)` 的 `receives` 返回当前试听平台的有效来源、创作句柄、dB 电平、Send 类型与 `duckTarget` |
 | 可播放定义输出 | 使用字段组 `outputBusRef`、`outputBusVolume`；Bus 层级使用 `move_bus` 与层级查询 |
 | 引擎与播放 | `init_engine`、`shutdown_engine`、`start_output`、`stop_output`、`post_action`；与 CLI 顶层创建工程的 `init` 区分 |
 | 播放与重置就绪 | AudioEngine 对对象试听、Action 播放和容器重置统一检查当前创作版本；GUI 试听在同步期间排队，完成后校验项目、运行时与目标身份。`post_action/post_action_3d/audition_play/audition_reset` 在共享分发器复用检查，未就绪返回 `RUNTIME_SYNC_PENDING` 且不提交操作；三种 CLI 会话等待，工程改变时拒绝继续原请求。GUI 重置未就绪时明确拒绝；已有实例的停止、定位与原始音频试听不受该等待限制 |
@@ -148,7 +148,7 @@ Studio、CLI、IPC 与 AI 使用同一组命令、参数校验和创作入口：
 | 范围 | 命令及完成语义 |
 |---|---|
 | 当前选择 | `select_item`、`select_project_item`、`select_bus`、`get_selected_bus`、`select_folder`；总线选择同步完成，查询返回实际选中状态 |
-| 画布 | `get_blueprint`、`set_blueprint_layer`、`get_blueprint_layers`、`connect_nodes`、`disconnect_nodes`。画布数据和手势归桌面，内容关系使用共享业务入口。连接和断开 Bus 的 Send 边时，`edge_type` 填 `send`，`send_type` 默认为 `Send`，`duck_target` 默认为 `false`。侧链填 `Sidechain`，开启目标 Ducking 时填 `duck_target: true`。查询结果使用相同的两个 Send 字段。 |
+| 画布 | `get_blueprint`、`set_blueprint_layer`、`get_blueprint_layers`、`connect_nodes`、`disconnect_nodes`。画布数据和手势归桌面，内容关系使用共享业务入口。`connect_nodes` / `disconnect_nodes` 以 `output_node_id`、`input_node_id`（对象引用）指定两端，`get_blueprint` 的连线以同名字段给出两端对象。连接和断开 Bus 的 Send 边时，`edge_type` 填 `send`，`send_type` 默认为 `Send`，`duck_target` 默认为 `false`。侧链填 `Sidechain`，开启目标 Ducking 时填 `duck_target: true`。查询结果使用相同的两个 Send 字段。 |
 | 布局 | `switch_layout`、`get_current_layout`、`reset_layout`；统一使用 `layout` 参数；命名布局使用 `list_named_layouts` 等命令 |
 | 面板几何 | `get_panel_rect` 读取真实可见面板；名称由 `list_panels` 提供，可用 name/typeId/title；多义名称返回 `AMBIGUOUS_PANEL`，隐藏面板返回 `PANEL_NOT_VISIBLE` |
 | 控件发现 | `list_ui_windows` 枚举实际顶层窗口，包括独立窗口与对话框；`find_widget` 支持名称、文字、类型、作用域及数量上限，返回总量与截断标志 |
@@ -205,7 +205,8 @@ Studio、CLI、IPC 与 AI 使用同一组命令、参数校验和创作入口：
 | `trigger_menu_action(button)` | 使用统一控件目标 `name` 或 `widget_id` |
 | `batch` | 全部成功后一次撤销；任一步失败则撤销本批次 |
 | `open_curve_editor(attenuation/attenuation_guid)` | 使用 `id`（Attenuation 对象引用） |
-| `observe` / `unobserve` | 删除未投递观测结果的空接口；需要当前结果时使用 `query` |
+| `observe` / `unobserve` | 删除未投递观测结果的空接口；需要当前结果时使用 `query_objects` |
+| `query` / `search_fulltext` / `search_status` / `run_search_benchmark` / `get_referencing_actions` | 已删除；使用 `query_objects`、`search_objects` 与 `get_references` |
 | `ai_event` / `ai_response` | 删除没有接收端的旧注入入口 |
 | `apply_template_from_data` | 删除仅完成部分行为的旧入口；创建时使用 `create_project`，成对传入 `template_id` 和 `template_data` |
 

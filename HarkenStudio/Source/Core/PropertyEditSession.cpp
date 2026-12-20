@@ -409,7 +409,7 @@ void PropertyEditSession::commit()
     if (isBusEdit()) {
         ActionManager::instance().execute(QStringLiteral("set_bus_properties"),
             QJsonObject{
-                {QStringLiteral("bus_id"), item_->guid().toString(QUuid::WithoutBraces).toLower()},
+                {QStringLiteral("id"), item_->guid().toString(QUuid::WithoutBraces).toLower()},
                 {propertyName_, QJsonValue::fromVariant(currentValue_)}},
             ActionSource::Internal, originator_);
     } else {

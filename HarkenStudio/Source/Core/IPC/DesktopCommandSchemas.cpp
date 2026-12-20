@@ -103,14 +103,15 @@ const QMap<QString, QJsonObject>& schemas()
         result["set_theme"] = object({{"theme", text()}}, {"theme"});
         result["get_panel_rect"] = object({{"name", text("Unique name from list_panels.")}}, {"name"});
         result["get_inspector_context"] = object({{"panel_id", integer()}});
-        result["create_inspector_panel"] = object({{"path", text()}});
+        result["create_inspector_panel"] = object({{"id", text("Object reference: guid, project path, Action:Name, or Variable:Name.")}});
         result["create_editor"] = object({{"type", text("Creatable workspace panel type or label.")}}, {"type"});
         result["set_inspector_pinned"] = object({{"panel_id", integer()}, {"pinned", flag(true)}}, {"panel_id"});
         result["close_inspector_panel"] = object({{"panel_id", integer()}}, {"panel_id"});
         result["get_recent_logs"] = object({{"count", integer(1, 10000)}, {"level", text()}});
-        result["select_bus"] = object({{"bus_id", text("Object reference: guid, project path, Action:Name, or Variable:Name.")}}, {"bus_id"});
-        for (const auto* name : {"select_item", "select_project_item", "select_folder"})
-            result[name] = object({{"path", text()}}, {"path"});
+        result["select_bus"] = object({{"id", text("Object reference: guid, project path, Action:Name, or Variable:Name.")}}, {"id"});
+        for (const auto* name : {"select_item", "select_project_item"})
+            result[name] = object({{"id", text("Object reference: guid, project path, Action:Name, or Variable:Name.")}}, {"id"});
+        result["select_folder"] = object({{"path", text()}}, {"path"});
         result["switch_layout"] = object({{"layout", text("Built-in layout ID from get_layout_state.")}}, {"layout"});
         result["reset_layout"] = object({{"layout", text("Omit to reset the current layout.")}});
         result["toggle_panel"] = object({{"name", text("Unique name from list_panels.")}, {"visible", QJsonObject{{"type", "boolean"}}}}, {"name"});
@@ -119,10 +120,10 @@ const QMap<QString, QJsonObject>& schemas()
         result["open_curve_editor"] = object({{"id", text("Object reference: guid, project path, Action:Name, or Variable:Name.")},
             {"dimension", choice({"volume", "pitch"})}}, {"id"});
         for (const auto* name : {"connect_nodes", "disconnect_nodes"})
-            result[name] = object({{"output_node", text("Object reference: guid, project path, Action:Name, or Variable:Name.")},
-                {"input_node", text("Object reference: guid, project path, Action:Name, or Variable:Name.")},
+            result[name] = object({{"output_node_id", text("Object reference: guid, project path, Action:Name, or Variable:Name.")},
+                {"input_node_id", text("Object reference: guid, project path, Action:Name, or Variable:Name.")},
                 {"edge_type", text("Connection kind supported by the active Blueprint source.")},
-                {"send_type", choice({"Send", "Sidechain"})}, {"duck_target", flag(false)}}, {"output_node", "input_node"});
+                {"send_type", choice({"Send", "Sidechain"})}, {"duck_target", flag(false)}}, {"output_node_id", "input_node_id"});
         result["set_node_override"] = object({{"id", text("Object reference: guid, project path, Action:Name, or Variable:Name.")},
             {"override", QJsonObject{{"type", "boolean"}}}}, {"id", "override"});
         result["set_canvas_flow"] = object({{"direction", choice({"LR", "RL", "TB", "BT"})}}, {"direction"});

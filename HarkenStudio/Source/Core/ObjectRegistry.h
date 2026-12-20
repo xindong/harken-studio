@@ -12,6 +12,7 @@
 #include <QUuid>
 #include <QVector>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -201,6 +202,7 @@ public:
     void touchFolders(const QSet<QUuid>& movedRoots);
     void touchAll();
     quint64 revision() const { return revision_; }
+    quint64 instanceId() const { return instanceId_; }
     ObjectChanges changesSince(quint64 revision) const;
 
     bool loadFromProject(const ProjectData& project, QString* error = nullptr,
@@ -214,6 +216,20 @@ public:
     void clear();
     void refreshSubobjects(ProjectItem* item);
     std::optional<size_t> rootBindingIndex(const QUuid& guid) const;
+    std::vector<size_t> treeOrderKey(const ProjectItem& item) const;
+
+    template <typename Item>
+    void sortInTreeOrder(std::vector<Item*>& items) const
+    {
+        std::vector<std::pair<std::vector<size_t>, Item*>> keyed;
+        keyed.reserve(items.size());
+        for (Item* item : items)
+            keyed.emplace_back(treeOrderKey(*item), item);
+        std::sort(keyed.begin(), keyed.end(),
+                  [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (size_t i = 0; i < items.size(); ++i)
+            items[i] = keyed[i].second;
+    }
 
 private:
     friend struct ProjectLoaderAccess;
@@ -298,6 +314,7 @@ private:
     QHash<QUuid, std::vector<uint32_t>> mediaFrom_;
     QHash<uint32_t, std::vector<QUuid>> mediaOwners_;
     quint64 mediaRevision_ = 0;
+    quint64 instanceId_ = 0;
     quint64 revision_ = 0;
     quint64 horizon_ = 0;
     std::deque<JournalEntry> journal_;

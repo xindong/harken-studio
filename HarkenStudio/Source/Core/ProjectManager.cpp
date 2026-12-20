@@ -1065,28 +1065,8 @@ const ProjectItem* ProjectManager::findNameConflict(const QString& name,
     if (!m_currentProject) return nullptr;
     const NameNamespace ns = namespaceForType(type);
     if (ns != NameNamespace::Action && ns != NameNamespace::Variable) return nullptr;
-
-    const ProjectItem* conflict = nullptr;
-    std::function<void(const ProjectItem*)> walk = [&](const ProjectItem* item) {
-        if (conflict || !item) return;
-        if (item != excludeItem
-            && namespaceForType(item->type) == ns
-            && item->name() == name) {
-            conflict = item;
-            return;
-        }
-        for (const auto& child : item->children()) {
-            if (conflict) return;
-            walk(child.get());
-        }
-    };
-
-    for (auto* binding : m_currentProject->allFileBindings()) {
-        if (conflict) break;
-        if (!binding || !binding->rootItem) continue;
-        walk(binding->rootItem.get());
-    }
-    return conflict;
+    const ProjectItem* existing = m_currentProject->registry().callable(type, name);
+    return (existing && existing != excludeItem) ? existing : nullptr;
 }
 
 QString ProjectManager::nameConflictMessage(const QString& name,
@@ -4967,8 +4947,7 @@ std::vector<DeletedSubtreeRefLog::FieldGroupRef> fieldGroupReferenceRemovals(
         }
     }
     if (candidates.empty()) return {};
-    std::sort(candidates.begin(), candidates.end(),
-              [](const ProjectItem* a, const ProjectItem* b) { return a->guid() < b->guid(); });
+    registry.sortInTreeOrder(candidates);
     const ProjectItem* effectiveParent = fallbackParent ? fallbackParent : deletedRoot->parent();
     const auto* fallback = effectiveParent && effectiveParent->type == ProjectItem::Type::Bus
         ? effectiveParent : (project.busses().empty() ? nullptr : project.busses().front().rootItem.get());
@@ -5151,22 +5130,16 @@ DeletedSubtreeRefLog ProjectManager::cleanupIllegalPlaybackReferences(
                 }
             }
         }
-        std::sort(candidates.begin(), candidates.end(),
-                  [](const ProjectItem* a, const ProjectItem* b) { return a->guid() < b->guid(); });
+        registry.sortInTreeOrder(candidates);
         for (ProjectItem* owner : candidates)
             scrubOwner(owner);
     } else {
         const auto& registry = project->registry();
-        std::vector<ProjectItem*> tracks = registry.itemsOfType(ProjectItem::Type::Track);
-        std::vector<ProjectItem*> containers = registry.itemsOfType(ProjectItem::Type::Container);
-        const auto byGuid = [](const ProjectItem* a, const ProjectItem* b) {
-            return a->guid() < b->guid();
-        };
-        std::sort(tracks.begin(), tracks.end(), byGuid);
-        std::sort(containers.begin(), containers.end(), byGuid);
-        for (ProjectItem* owner : tracks)
-            scrubOwner(owner);
-        for (ProjectItem* owner : containers)
+        std::vector<ProjectItem*> owners = registry.itemsOfType(ProjectItem::Type::Track);
+        const auto& containers = registry.itemsOfType(ProjectItem::Type::Container);
+        owners.insert(owners.end(), containers.begin(), containers.end());
+        registry.sortInTreeOrder(owners);
+        for (ProjectItem* owner : owners)
             scrubOwner(owner);
     }
     return log;
@@ -5262,11 +5235,16 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(
                 candidates[idx].roleMask |= 1u << static_cast<uint32_t>(ref.role);
             }
         }
-        std::sort(candidates.begin(), candidates.end(),
-                  [](const ReferencerRoles& a, const ReferencerRoles& b) {
-                      return a.item->guid() < b.item->guid();
-                  });
-        return candidates;
+        std::vector<ProjectItem*> owners;
+        owners.reserve(candidates.size());
+        for (const ReferencerRoles& candidate : candidates)
+            owners.push_back(candidate.item);
+        registry.sortInTreeOrder(owners);
+        std::vector<ReferencerRoles> ordered;
+        ordered.reserve(owners.size());
+        for (ProjectItem* owner : owners)
+            ordered.push_back(candidates[indexByGuid.value(owner->guid())]);
+        return ordered;
     };
 
     log.fieldGroups = fieldGroupReferenceRemovals(*project, deletedRoot, fallbackParent);
@@ -6196,12 +6174,18 @@ std::vector<IncomingSendInfo> ProjectManager::collectIncomingSends(const QUuid& 
         }
     }
     if (sources.empty()) return out;
-    std::sort(sources.begin(), sources.end(),
-              [](const ProjectItem* a, const ProjectItem* b) { return a->guid() < b->guid(); });
+    registry.sortInTreeOrder(sources);
     const auto scope = currentWorldPlatformScope(PlatformContextService::instance().context());
     std::optional<FieldGroupEffectiveSnapshot> snapshot;
-    if (hasFieldGroupSource)
-        snapshot = buildFieldGroupEffectiveSnapshot(*m_currentProject, toFieldGroupScope(scope));
+    if (hasFieldGroupSource) {
+        std::vector<const ProjectItem*> fgSources;
+        fgSources.reserve(sources.size());
+        for (const ProjectItem* item : sources) {
+            if (!item->comp<VBus>())
+                fgSources.push_back(item);
+        }
+        snapshot = buildFieldGroupEffectiveSnapshotForItems(*m_currentProject, toFieldGroupScope(scope), fgSources);
+    }
     for (ProjectItem* item : sources) {
         if (item->comp<VBus>()) {
             const auto sends = effectiveBusSends(*item, scope);
@@ -6256,8 +6240,7 @@ std::vector<MainInputInfo> ProjectManager::collectMainInputs(const QUuid& busGui
         }
     }
     if (sources.empty()) return out;
-    std::sort(sources.begin(), sources.end(),
-              [](const ProjectItem* a, const ProjectItem* b) { return a->guid() < b->guid(); });
+    registry.sortInTreeOrder(sources);
     const auto snapshot = buildFieldGroupEffectiveSnapshot(*m_currentProject, toFieldGroupScope(scope));
     for (ProjectItem* item : sources) {
         const auto guid = toFieldGroupGuid(item->guid());
@@ -6512,23 +6495,14 @@ void ProjectManager::propagateBusPitchLive(ProjectItem* busItem)
     if (!busItem || !m_currentProject) return;
     const QUuid changedBusGuid = busItem->guid();
     const auto snapshot = currentFieldGroupSnapshot(m_currentProject.get());
-    std::function<void(ProjectItem*)> visit = [&](ProjectItem* item) {
-        if (!item) return;
-        if (item->type == ProjectItem::Type::Sound) {
-            const ProjectItem* routed = findBusItem(outputBusGuidFromSnapshot(item, snapshot));
-            if (routed && (routed == busItem ||
-                           isDescendantOfBus(routed->guid(), changedBusGuid)))
-                AudioEngine::instance().setVoicePitchByName(
-                    item->name(), aggregatePitchForItem(item, routed));
-        }
-        for (auto& child : item->children())
-            visit(child.get());
-    };
-    if (m_currentProject->root)
-        visit(m_currentProject->root.get());
-    for (auto* binding : m_currentProject->allFileBindings())
-        if (binding && binding->rootItem)
-            visit(binding->rootItem.get());
+    for (ProjectItem* item : m_currentProject->registry().itemsOfType(ProjectItem::Type::Sound)) {
+        if (!item) continue;
+        const ProjectItem* routed = findBusItem(outputBusGuidFromSnapshot(item, snapshot));
+        if (routed && (routed == busItem ||
+                       isDescendantOfBus(routed->guid(), changedBusGuid)))
+            AudioEngine::instance().setVoicePitchByName(
+                item->name(), aggregatePitchForItem(item, routed));
+    }
 }
 
 bool ProjectManager::applyBusPropertyLive(ProjectItem* busItem, const QString& propertyName, const QVariant& value)
@@ -6916,24 +6890,48 @@ SignalChainView ProjectManager::buildSignalChainView(
 SignalChainView ProjectManager::buildSignalChainView(const ProjectData* project,
                                                      const ProjectItem* item)
 {
-    if (!project)
+    if (!project || !item)
         return {};
+    std::vector<const ProjectItem*> needed{item};
+    for (const auto& child : item->children()) {
+        if (child)
+            needed.push_back(child.get());
+    }
+    const auto effective = std::make_shared<FieldGroupEffectiveSnapshot>(
+        buildFieldGroupEffectiveSnapshotForItems(
+            *project,
+            toFieldGroupScope(currentWorldPlatformScope(PlatformContextService::instance().context())),
+            needed));
     return buildSignalChainViewFromScope(
-        project, item, ReferenceSlotResolution::buildResolutionScope(
-            *project, item,
-            toFieldGroupScope(currentWorldPlatformScope(PlatformContextService::instance().context()))));
+        project, item, ReferenceSlotResolution::buildResolutionScope(item, effective));
 }
 
 SignalChainView ProjectManager::buildSignalChainView(
     const ProjectData* project, const ProjectItem* item,
     const PlacementContext& placement)
 {
-    if (!project)
+    if (!project || !item)
         return {};
+    std::vector<const ProjectItem*> needed{item};
+    for (const auto& child : item->children()) {
+        if (child)
+            needed.push_back(child.get());
+    }
+    for (const PlacementOccurrence& occ : placement.occurrences()) {
+        if (const ProjectItem* track = project->registry().item(occ.trackGuid))
+            needed.push_back(track);
+        if (const ProjectItem* target = project->registry().item(occ.targetGuid))
+            needed.push_back(target);
+    }
+    const auto effective = std::make_shared<FieldGroupEffectiveSnapshot>(
+        buildFieldGroupEffectiveSnapshotForItems(
+            *project,
+            toFieldGroupScope(currentWorldPlatformScope(PlatformContextService::instance().context())),
+            needed));
     const auto scope = ReferenceSlotResolution::buildResolutionScope(
-        *project, item, placement, [project](const QUuid& guid) {
-            return findItemByGuidInProject(const_cast<ProjectData*>(project), guid);
-        }, toFieldGroupScope(currentWorldPlatformScope(PlatformContextService::instance().context())));
+        item, placement, [project](const QUuid& guid) {
+            return project->registry().item(guid);
+        }, effective);
     return buildSignalChainViewFromScope(project, item, scope);
 }
 
@@ -6978,8 +6976,7 @@ ProjectManager::findReferencingActions(const ProjectData* project, const QUuid& 
         seen.insert(entry.source);
         owners.push_back(item);
     }
-    std::sort(owners.begin(), owners.end(),
-              [](const ProjectItem* a, const ProjectItem* b) { return a->guid() < b->guid(); });
+    registry.sortInTreeOrder(owners);
     for (const ProjectItem* item : owners) {
         const auto* actionComponent = item->comp<VAction>();
         if (!actionComponent) continue;

@@ -236,8 +236,7 @@ void AudioEngine::applyLivePropertyPreview()
         }
         preview.busEffects.clear();
         std::vector<ProjectItem*> buses = registry.itemsOfType(ProjectItem::Type::Bus);
-        std::sort(buses.begin(), buses.end(),
-                  [](const ProjectItem* a, const ProjectItem* b) { return a->guid() < b->guid(); });
+        registry.sortInTreeOrder(buses);
         for (const auto* item : buses) {
             const auto* mix = item->comp<VMixNode>();
             if (!mix) continue;

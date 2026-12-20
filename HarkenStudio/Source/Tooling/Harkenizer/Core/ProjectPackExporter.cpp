@@ -1734,9 +1734,7 @@ ProjectPackExporter::GetDependencyTree(const ProjectData& project)
     std::function<DependencyNode(const ProjectItem*)> buildNode;
     buildNode = [&](const ProjectItem* item) -> DependencyNode {
         DependencyNode node;
-        node.guid     = item->guid();
-        node.name     = item->name();
-        node.type     = typeToString(item->type);
+        node.guid = item->guid();
 
         for (const auto& child : item->children()) {
             if (!child) continue;
@@ -1756,31 +1754,6 @@ ProjectPackExporter::GetDependencyTree(const ProjectData& project)
     }
 
     return roots;
-}
-
-QJsonArray ProjectPackExporter::GetDependencyTreeJson(const ProjectData& project)
-{
-    auto tree = GetDependencyTree(project);
-
-    std::function<QJsonObject(const DependencyNode&)> toJson;
-    toJson = [&](const DependencyNode& node) -> QJsonObject {
-        QJsonObject obj;
-        obj["guid"] = node.guid.toString(QUuid::WithoutBraces);
-        obj["name"] = node.name;
-        obj["type"] = node.type;
-        if (!node.children.empty()) {
-            QJsonArray arr;
-            for (const auto& child : node.children)
-                arr.append(toJson(child));
-            obj["children"] = arr;
-        }
-        return obj;
-    };
-
-    QJsonArray arr;
-    for (const auto& root : tree)
-        arr.append(toJson(root));
-    return arr;
 }
 
 }

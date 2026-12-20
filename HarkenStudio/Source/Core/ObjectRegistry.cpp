@@ -22,11 +22,19 @@
 #include <QSet>
 
 #include <algorithm>
+#include <atomic>
 #include <functional>
 
 namespace harken::studio {
 
 namespace {
+
+std::atomic<quint64> gNextRegistryInstanceId{1};
+
+quint64 nextRegistryInstanceId()
+{
+    return gNextRegistryInstanceId.fetch_add(1, std::memory_order_relaxed);
+}
 
 const std::vector<ProjectItem*> kEmptyItems;
 const std::vector<ObjectReference> kEmptyReferences;
@@ -1342,6 +1350,7 @@ std::span<const RefFieldSpec> refFieldSpecs()
 
 ObjectRegistry::ObjectRegistry(ProjectData* project)
     : project_(project)
+    , instanceId_(nextRegistryInstanceId())
 {
 }
 
@@ -1364,9 +1373,11 @@ ObjectRegistry::ObjectRegistry(ObjectRegistry&& other) noexcept
     , mediaFrom_(std::move(other.mediaFrom_))
     , mediaOwners_(std::move(other.mediaOwners_))
     , mediaRevision_(other.mediaRevision_)
+    , instanceId_(other.instanceId_)
 {
     other.project_ = nullptr;
     other.mediaRevision_ = 0;
+    other.instanceId_ = nextRegistryInstanceId();
     restartJournal(other.revision_);
     for (auto it = entries_.cbegin(); it != entries_.cend(); ++it) {
         if (it->kind == ObjectKind::Item && it->item && it->item->ownerRegistry_ == &other)
@@ -1391,8 +1402,10 @@ ObjectRegistry& ObjectRegistry::operator=(ObjectRegistry&& other) noexcept
     mediaFrom_ = std::move(other.mediaFrom_);
     mediaOwners_ = std::move(other.mediaOwners_);
     mediaRevision_ = other.mediaRevision_;
+    instanceId_ = other.instanceId_;
     other.project_ = nullptr;
     other.mediaRevision_ = 0;
+    other.instanceId_ = nextRegistryInstanceId();
     restartJournal(other.revision_);
     for (auto it = entries_.cbegin(); it != entries_.cend(); ++it) {
         if (it->kind == ObjectKind::Item && it->item && it->item->ownerRegistry_ == &other)
@@ -2403,6 +2416,25 @@ std::optional<size_t> ObjectRegistry::rootBindingIndex(const QUuid& guid) const
     const auto it = rootBindingIndices_.constFind(guid);
     if (it == rootBindingIndices_.cend()) return std::nullopt;
     return it.value();
+}
+
+std::vector<size_t> ObjectRegistry::treeOrderKey(const ProjectItem& item) const
+{
+    std::vector<size_t> key;
+    const ProjectItem* node = &item;
+    while (const ProjectItem* parent = node->parent()) {
+        const auto& siblings = parent->children();
+        const auto it = std::find_if(siblings.begin(), siblings.end(),
+                                     [node](const auto& child) { return child.get() == node; });
+        key.push_back(static_cast<size_t>(it - siblings.begin()));
+        node = parent;
+    }
+    const auto& buckets = ItemTypeCatalog::allBuckets();
+    const auto bucket = std::find(buckets.begin(), buckets.end(), ItemTypeCatalog::bucketOf(node->type));
+    key.push_back(rootBindingIndex(node->guid()).value_or(0));
+    key.push_back(bucket == buckets.end() ? 0 : static_cast<size_t>(bucket - buckets.begin()) + 1);
+    std::reverse(key.begin(), key.end());
+    return key;
 }
 
 bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,

@@ -23,10 +23,7 @@ void IPCServer::registerSpatialHandlers()
         auto* project = ProjectManager::instance().currentProject();
         if (!project) return errorResponse(CommandError::kNoProjectOpen, "No project open");
 
-        QString path = args["path"].toString();
-        if (path.isEmpty()) return errorResponse(CommandError::kInvalidArguments, "path required");
-
-        const auto resolved = resolveObject(project, path);
+        const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
         auto* item = resolved.item;
         if (!item) return errorResponse(resolved.code, resolved.message);
 
@@ -43,8 +40,8 @@ void IPCServer::registerSpatialHandlers()
         const auto definition = snapshot.definitions.find(toFieldGroupGuid(item->guid()));
         if (definition == snapshot.definitions.end())
             return errorResponse(CommandError::kNoComponent, "Item has no spatial field group");
-        QJsonObject result{{"path", path},
-            {"attenuation_distance_scaling", definition->second.spatialRating.spatialAttenuationDistanceScaling}};
+        QJsonObject result = objectIdentity(project, item);
+        result.insert("attenuation_distance_scaling", definition->second.spatialRating.spatialAttenuationDistanceScaling);
         if (scope)
             result.insert("platform_id", args.value("platform_id"));
         else

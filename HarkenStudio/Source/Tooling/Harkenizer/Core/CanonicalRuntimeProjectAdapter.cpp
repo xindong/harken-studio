@@ -7,6 +7,7 @@
 #include "Components/VAudio.h"
 #include "Components/VMixNode.h"
 #include "Components/VBus.h"
+#include "ObjectRegistry.h"
 #include "Components/VEffect.h"
 #include "Components/VSegment.h"
 #include "Components/VSpatial.h"
@@ -288,12 +289,7 @@ std::shared_ptr<CanonicalRuntimeProjectSourceIndexV1> buildSourceIndex(
             return a->runtimeId() < b->runtimeId();
         return a->guid().toString() < b->guid().toString();
     });
-    std::sort(index->buses.begin(), index->buses.end(),
-              [](const auto* a, const auto* b) {
-        if (a->runtimeId() != b->runtimeId())
-            return a->runtimeId() < b->runtimeId();
-        return a->guid().toString() < b->guid().toString();
-    });
+    project.registry().sortInTreeOrder(index->buses);
     return index;
 }
 

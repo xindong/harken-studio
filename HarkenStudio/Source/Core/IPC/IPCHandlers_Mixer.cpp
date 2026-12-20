@@ -98,13 +98,13 @@ void IPCServer::registerMixerHandlers()
             return result;
         }
 
-        const auto resolved = resolveObject(pm.currentProject(), args.value(QStringLiteral("bus_id")).toString());
+        const auto resolved = resolveObject(pm.currentProject(), args.value(QStringLiteral("id")).toString());
         ProjectItem* item = resolved.item;
         if (!item || !item->comp<VBus>()) {
             result["status"] = "error";
             result["result"] = QJsonObject{
                 {"code", item ? CommandError::kInvalidArguments : resolved.code},
-                {"message", item ? QStringLiteral("bus_id must identify a Bus") : resolved.message}};
+                {"message", item ? QStringLiteral("id must identify a Bus") : resolved.message}};
             return result;
         }
         const auto* bc   = item ? item->comp<VBus>() : nullptr;

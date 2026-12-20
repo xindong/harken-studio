@@ -165,7 +165,7 @@ TEST_F(OutputSendExclusionTest, UnsupportedCommandFieldsRejectBeforeAuthoringOrA
     undo.clear();
     for (const auto* unsupported : {"unknownProperty", "makeUpGain", "makeup_gain"}) {
         SCOPED_TRACE(unsupported);
-        QJsonObject args{{"bus_id", bus->guid().toString(QUuid::WithoutBraces)},
+        QJsonObject args{{"id", bus->guid().toString(QUuid::WithoutBraces)},
             {"volume", -6.0}, {"pan", 0.5}, {"mute", !muted},
             {QLatin1String(unsupported), 3.0}};
         const auto rejected = actions.execute(QStringLiteral("set_bus_properties"), args);
@@ -183,7 +183,7 @@ TEST_F(OutputSendExclusionTest, UnsupportedCommandFieldsRejectBeforeAuthoringOrA
         }
     }
     ASSERT_TRUE(actions.execute(QStringLiteral("set_bus_properties"), {
-        {"bus_id", bus->guid().toString(QUuid::WithoutBraces)}, {"volume", -6.0}}).success);
+        {"id", bus->guid().toString(QUuid::WithoutBraces)}, {"volume", -6.0}}).success);
     EXPECT_NE(serializer.projectItemToJson(*bus), before);
     ASSERT_TRUE(undo.undo());
     EXPECT_EQ(serializer.projectItemToJson(*bus), before);

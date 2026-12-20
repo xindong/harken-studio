@@ -81,8 +81,8 @@ void IPCServer::registerAdvancedHandlers()
         if (!project)
             return errorResponse(CommandError::kNoProjectOpen, "No project is open");
         QJsonObject r;
-        r["schemaVersion"] = MigrationManager::CURRENT_PROJECT_SCHEMA_VERSION;
-        r["currentSchemaVersion"] = MigrationManager::CURRENT_PROJECT_SCHEMA_VERSION;
+        r["schema_version"] = MigrationManager::CURRENT_PROJECT_SCHEMA_VERSION;
+        r["current_schema_version"] = MigrationManager::CURRENT_PROJECT_SCHEMA_VERSION;
         return successResponse(r);
     };
 
@@ -90,7 +90,7 @@ void IPCServer::registerAdvancedHandlers()
         auto* fw = ProjectManager::instance().fileWatcher();
         QJsonObject r;
         r["watching"] = fw->isWatching();
-        r["debounceMs"] = fw->debounceInterval();
+        r["debounce_ms"] = fw->debounceInterval();
         return successResponse(r);
     };
 

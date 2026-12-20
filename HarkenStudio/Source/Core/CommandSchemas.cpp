@@ -2,6 +2,8 @@
 #include "Components/VConversion.h"
 #include "EffectChainSemantics.h"
 #include "ItemPropertySchema.h"
+#include "ItemTypeCatalog.h"
+#include "ObjectRegistry.h"
 #include "ProjectPlatformCommandSchema.h"
 #include "VariableSemantics.h"
 
@@ -190,7 +192,7 @@ const QMap<QString, Contract>& contracts()
              "get_pack_dependencies", "get_unused_assets", "get_available_languages", "get_pack_export_settings",
              "get_format_version", "get_file_watch_status", "can_undo", "can_redo", "audition_get_state",
              "list_commands", "list_buses", "list_assets", "list_attenuations", "list_actions",
-             "list_packs", "list_project_languages", "search_status", "validate_pack", "validate_pack_build_readiness"},
+             "list_packs", "list_project_languages", "validate_pack", "validate_pack_build_readiness"},
             object(), true);
         put({"save_project", "close_project", "shutdown_engine", "start_output", "stop_output", "undo", "redo"}, object());
         put({"batch"}, object({{"commands", array(object({{"cmd", text()}, {"args", QJsonObject{{"type", "object"}}}}, {"cmd"}), 1)},
@@ -211,24 +213,61 @@ const QMap<QString, Contract>& contracts()
                                             {"max", withDefault(integer(1, 1000), 100)}}), true);
         put({"get_command_schema"}, object({{"command", text()}}, {"command"}), true);
         put({"open_project", "load_pack", "unload_pack"}, object({{"path", text()}}, {"path"}));
-        put({"get_pack_info", "get_folder_info", "list_folders", "get_modulator_binding"}, object({{"path", text()}}, {"path"}), true);
+        put({"get_pack_info", "get_folder_info", "list_folders"}, object({{"path", text()}}, {"path"}), true);
+        put({"get_modulator_binding"}, object({{"id", objectReference()}}, {"id"}), true);
         put({"list_items"}, object({{"parent_id", objectReference()}}), true);
-        put({"get_item_info", "get_container_info", "get_signal_chain", "get_referencing_actions"}, itemSelector(), true);
+        put({"get_item_info", "get_container_info", "get_signal_chain"}, itemSelector(), true);
         put({"get_inspector_schema"}, object({{"schema_id", choice({"Sound", "Container", "Track", "Segment", "Layer",
             "Bus", "Action", "Variable", "Attenuation", "Effect"})}}, {"schema_id"}), true);
         put({"get_asset_info"}, object({{"source_id", uint32()}}, {"source_id"}), true);
-        put({"get_bus_properties"}, object({{"bus_id", objectReference()}}, {"bus_id"}), true);
+        put({"get_bus_properties"}, object({{"id", objectReference()}}, {"id"}), true);
         put({"get_bus_pitch", "get_bus_volume_db", "get_output_bus_gain"}, itemSelector(), true);
-        put({"get_action_definition"}, object({{"name", text()}}, {"name"}), true);
+        put({"get_action_definition"}, object({{"id", objectReference()}}, {"id"}), true);
         put({"get_listener_info"}, object({{"listener_id", withDefault(uint32(false), 1)}}), true);
         put({"compare_files"}, object({{"reference_path", text()}, {"candidate_path", text()}}, {"reference_path", "candidate_path"}), true);
         const auto domain = choice({"Music", "Stop", "Lifecycle", "Dispatch", "Gate"});
         put({"get_exec_errors"}, object({{"domain", domain}, {"max_count", withDefault(integer(), 50)}}), true);
         put({"clear_exec_errors"}, object({{"domain", domain}}));
-        put({"get_attenuation_distance_scaling"}, object({{"path", text()}, {"platform_id", projectPlatformIdSchema()}}, {"path"}), true);
-        put({"search_fulltext"}, object({{"query", text()}, {"max_results", withDefault(integer(1), 100)}}, {"query"}), true);
-        put({"run_search_benchmark"}, object({{"object_count", withDefault(integer(1, 500000), 1000)}}));
-        put({"query"}, object({{"vql", text()}, {"return", array(text(), 0, true)}}, {"vql"}), true);
+        put({"get_attenuation_distance_scaling"}, object({{"id", objectReference()}, {"platform_id", projectPlatformIdSchema()}}, {"id"}), true);
+        QJsonArray typeNames;
+        for (ProjectItem::Type type : ItemTypeCatalog::allTypes())
+            typeNames.append(ItemTypeCatalog::canonicalName(type));
+        const auto itemTypeChoice = choice(typeNames);
+        QJsonArray roleNames;
+        for (const RefFieldSpec& spec : refFieldSpecs())
+            roleNames.append(QLatin1String(spec.name));
+        const auto roleChoice = choice(roleNames);
+        const auto queryField = described(text(),
+            "Built-in field (id, name, type, path, notes, owner_id) or JSON Pointer starting with '/' into get_item_info.");
+        const auto navStep = object({
+            {"axis", choice({"children", "descendants", "parent", "ancestors", "references_from", "references_to"})},
+            {"roles", array(roleChoice, 0, true)}
+        }, {"axis"});
+        const auto whereClause = object({
+            {"field", queryField},
+            {"op", choice({"eq", "ne", "lt", "le", "gt", "ge", "in", "contains", "starts_with", "ends_with", "exists"})},
+            {"value", described(QJsonObject{}, "Comparison value; optional for exists (defaults to true).")}
+        }, {"field", "op"});
+        const auto orderClause = object({
+            {"field", queryField},
+            {"desc", withDefault(boolean(), false)}
+        }, {"field"});
+        put({"query_objects"}, described(object({
+            {"from", array(objectReference(), 0, true)},
+            {"types", array(itemTypeChoice, 0, true)},
+            {"navigate", array(navStep)},
+            {"where", array(whereClause)},
+            {"order_by", array(orderClause)},
+            {"select", array(queryField, 1, true)}
+        }), "Query project objects with optional starting references, type filter, graph navigation, built-in or JSON Pointer filters, ordering and projection."), true);
+        put({"search_objects"}, described(object({
+            {"text", text()},
+            {"types", array(itemTypeChoice, 0, true)}
+        }, {"text"}), "Full-text trigram search across object names, paths, notes and Sound source filenames."), true);
+        put({"get_references"}, described(itemSelector({
+            {"direction", withDefault(choice({"to", "from", "both"}), "both")},
+            {"roles", array(roleChoice, 0, true)}
+        }), "Read forward and/or reverse object references from ObjectRegistry."), true);
         const auto operation = choice({"packBuild", "liveSync", "actionRegistration", "projectInputCompile", "compiledPreview", "auditionPlay", "delete"});
         auto capability = object({{"id", objectReference()}, {"action_id", objectReference()}, {"operation", operation},
             {"variant", object({{"platform", projectPlatformIdSchema()}, {"language", text(false)}})}});
@@ -376,15 +415,15 @@ const QMap<QString, Contract>& contracts()
         put({"add_project_language", "remove_project_language", "set_default_language"}, object({{"name", text()}}, {"name"}));
 
         put({"create_bus"}, object({{"id", uuid()}, {"name", withDefault(text(), "New Bus")}, {"parent_id", objectReference()}}));
-        put({"delete_bus"}, object({{"bus_id", objectReference()}}, {"bus_id"}));
-        put({"move_bus"}, object({{"bus_id", objectReference()}, {"parent_id", objectReference()}}, {"bus_id", "parent_id"}));
-        put({"rename_bus"}, object({{"bus_id", objectReference()}, {"new_name", text()}}, {"bus_id", "new_name"}));
+        put({"delete_bus"}, object({{"id", objectReference()}}, {"id"}));
+        put({"move_bus"}, object({{"id", objectReference()}, {"parent_id", objectReference()}}, {"id", "parent_id"}));
+        put({"rename_bus"}, object({{"id", objectReference()}, {"new_name", text()}}, {"id", "new_name"}));
         for (const auto* flag : {"mute", "solo"})
             result.insert(QStringLiteral("set_bus_") + QLatin1String(flag), {itemSelector({{QLatin1String(flag), boolean()}}, {QLatin1String(flag)}), false});
         put({"set_bus_pitch"}, itemSelector({{"cents", number()}}, {"cents"}));
         put({"set_bus_volume_db", "set_output_bus_gain"}, itemSelector({{"db", number()}}, {"db"}));
-        put({"set_bus_properties"}, requireAny(object({{"bus_id", objectReference()}, {"volume", number()}, {"pitch", number()},
-            {"pan", number()}, {"mute", boolean()}, {"solo", boolean()}, {"outputBusVolume", number()}}, {"bus_id"}),
+        put({"set_bus_properties"}, requireAny(object({{"id", objectReference()}, {"volume", number()}, {"pitch", number()},
+            {"pan", number()}, {"mute", boolean()}, {"solo", boolean()}, {"outputBusVolume", number()}}, {"id"}),
             {"volume", "pitch", "pan", "mute", "solo", "outputBusVolume"}));
         const auto sendType = withDefault(choice({"Send", "Sidechain"}), "Send");
         const auto duckTarget = withDefault(boolean(), false);
@@ -599,7 +638,8 @@ const QMap<QString, Contract>& contracts()
 
         for (const auto* name : {"list_items", "list_folders", "list_packs", "list_actions", "list_attenuations",
                                 "get_unused_assets", "list_project_templates", "list_buses", "list_assets",
-                                "list_project_languages", "list_audio_resources"}) {
+                                "list_project_languages", "list_audio_resources",
+                                "query_objects", "search_objects", "get_references"}) {
             auto contract = result.value(QLatin1String(name));
             insertPageFields(contract.schema);
             result.insert(QLatin1String(name), contract);

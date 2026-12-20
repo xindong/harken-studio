@@ -35,8 +35,8 @@
 #include "Components/VAction.h"
 #include "Components/VBus.h"
 
-#include "../../Query/VQLEngine.h"
-#include "../../Query/VQLObserver.h"
+#include "../../ObjectQuery/ObjectQuery.h"
+#include "../../ObjectQuery/ObjectSearchIndex.h"
 
 #include <QDebug>
 #include <QJsonArray>

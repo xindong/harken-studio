@@ -251,7 +251,7 @@ TEST(AICommandCatalogTest, QueryAdaptersPreserveStructuredFailures)
     manager.clearAllForTesting();
     IPCServer server(nullptr, nullptr, CommandHost::Cli);
     registerEditorCommands({nullptr, nullptr, &server});
-    QMap<QString, QJsonObject> requests{{"get_bus_properties", {{"bus_id", 1}}}};
+    QMap<QString, QJsonObject> requests{{"get_bus_properties", {{"id", 1}}}};
     for (const auto& name : server.allCommandNames()) {
         const auto schema = describeEditorCommand(name, &server).value("inputSchema").toObject();
         if (server.isReadOnlyCommand(name) && server.hasCommandHandler(name)

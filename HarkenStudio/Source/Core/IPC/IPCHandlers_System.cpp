@@ -156,9 +156,7 @@ void IPCServer::registerSystemHandlers()
     commandHandlers_["get_modulator_binding"] = [this](const QJsonObject& args) -> QJsonObject {
         auto* project = ProjectManager::instance().currentProject();
         if (!project) return errorResponse(CommandError::kNoProjectOpen, "No project open");
-        QString path = args["path"].toString();
-        if (path.isEmpty()) return errorResponse(CommandError::kInvalidArguments, "Missing 'path' parameter");
-        const auto resolved = resolveObject(project, path);
+        const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
         auto* item = resolved.item;
         if (!item) return errorResponse(resolved.code, resolved.message);
         const auto* mix = item->comp<VMixNode>();

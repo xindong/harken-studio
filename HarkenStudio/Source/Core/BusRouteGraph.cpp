@@ -1,6 +1,7 @@
 
 #include "BusRouteGraph.h"
 #include "Components/VMixNode.h"
+#include "ObjectRegistry.h"
 
 #include <QSet>
 
@@ -77,17 +78,33 @@ QString validateBusRouting(const ProjectData& project, const std::vector<BusSend
                           const QHash<QUuid, QUuid>& parentOverrides)
 {
     QHash<QUuid, const ProjectItem*> byGuid;
-    QSet<const ProjectItem*> visited;
-    std::function<void(const ProjectItem*)> collect = [&](const ProjectItem* item) {
-        if (!item || visited.contains(item)) return;
-        visited.insert(item);
-        if (item->type == ProjectItemType::Bus)
-            byGuid.insert(item->guid(), item);
-        for (const auto& child : item->children()) collect(child.get());
-    };
-    collect(project.root.get());
-    for (const auto* binding : project.allFileBindings())
-        if (binding) collect(binding->rootItem.get());
+    if (!project.registry().empty()) {
+        for (const ProjectItem* bus : project.registry().itemsOfType(ProjectItemType::Bus)) {
+            if (bus)
+                byGuid.insert(bus->guid(), bus);
+        }
+    } else {
+        QSet<const ProjectItem*> visited;
+        std::vector<const ProjectItem*> stack;
+        if (project.root)
+            stack.push_back(project.root.get());
+        for (const auto& binding : project.busses()) {
+            if (binding.rootItem)
+                stack.push_back(binding.rootItem.get());
+        }
+        while (!stack.empty()) {
+            const ProjectItem* item = stack.back();
+            stack.pop_back();
+            if (!item || visited.contains(item)) continue;
+            visited.insert(item);
+            if (item->type == ProjectItemType::Bus)
+                byGuid.insert(item->guid(), item);
+            for (const auto& child : item->children()) {
+                if (child)
+                    stack.push_back(child.get());
+            }
+        }
+    }
     for (const auto& state : replacements)
         if (!byGuid.contains(state.bus)) return QStringLiteral("Bus Send owner is unavailable");
     const auto stateFor = [&](const ProjectItem& bus) -> std::optional<BusSendState> {

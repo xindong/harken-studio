@@ -331,19 +331,6 @@ struct SignalChainNode
     float    pitch = 0.0f;
     int      childCount = 0;
     QString  mediaPath;
-
-    QJsonObject toJson() const {
-        QJsonObject obj;
-        obj["guid"] = guid.toString(QUuid::WithoutBraces);
-        obj["name"] = name;
-        obj["type"] = type;
-        obj["volume"] = volume;
-        obj["pitch"] = pitch;
-        obj["childCount"] = childCount;
-        if (!mediaPath.isEmpty())
-            obj["mediaPath"] = mediaPath;
-        return obj;
-    }
 };
 
 struct SendViewInfo
@@ -353,15 +340,6 @@ struct SendViewInfo
     float    sendLevel = 0.0f;
     SendType type = SendType::Send;
     bool duckTarget = false;
-
-    QJsonObject toJson() const {
-        QJsonObject obj;
-        obj["targetBusGuid"] = targetBusGuid.toString(QUuid::WithoutBraces);
-        obj["targetBusName"] = targetBusName;
-        obj["sendLevel"] = sendLevel;
-        writeSendRoute(obj, type, duckTarget);
-        return obj;
-    }
 };
 
 struct MainInputInfo
@@ -387,19 +365,6 @@ struct BusChainNode
     QString  type;
     float    volume = 0.0f;
     std::vector<SendViewInfo> sends;
-
-    QJsonObject toJson() const {
-        QJsonObject obj;
-        obj["busGuid"] = busGuid.toString(QUuid::WithoutBraces);
-        obj["name"] = name;
-        obj["type"] = type;
-        obj["volume"] = volume;
-        QJsonArray sendArr;
-        for (const auto& s : sends)
-            sendArr.append(s.toJson());
-        obj["sends"] = sendArr;
-        return obj;
-    }
 };
 
 struct SignalChainView
@@ -427,59 +392,12 @@ struct SignalChainView
         QString ownerName;
         QString source;
         QString via;
-
-        QJsonObject toJson() const {
-            QJsonObject obj;
-            obj["slot"] = slot;
-            obj["ownerGuid"] = ownerGuid.toString(QUuid::WithoutBraces);
-            obj["ownerName"] = ownerName;
-            obj["source"] = source;
-            obj["via"] = via;
-            return obj;
-        }
     };
 
     std::vector<SlotSource> slotSources;
 
     bool placementContextValid = true;
     QString placementContextError;
-
-    QJsonObject toJson() const {
-        QJsonObject obj;
-        obj["self"] = self.toJson();
-
-        QJsonArray childArr;
-        for (const auto& c : children) childArr.append(c.toJson());
-        obj["children"] = childArr;
-
-        QJsonArray placementArr;
-        for (const auto& p : placementChain) placementArr.append(p.toJson());
-        obj["placementChain"] = placementArr;
-
-        QJsonArray organizationArr;
-        for (const auto& p : organizationChain) organizationArr.append(p.toJson());
-        obj["organizationChain"] = organizationArr;
-
-        QJsonArray busArr;
-        for (const auto& b : busChain) busArr.append(b.toJson());
-        obj["busChain"] = busArr;
-
-        QJsonArray crumbs;
-        for (const auto& s : breadcrumb) crumbs.append(s);
-        obj["breadcrumb"] = crumbs;
-
-        obj["busSlotOwnerGuid"] = busSlotOwnerGuid.toString(QUuid::WithoutBraces);
-
-        QJsonArray sources;
-        for (const auto& source : slotSources) sources.append(source.toJson());
-        obj["slotSources"] = sources;
-
-        obj["placementContextValid"] = placementContextValid;
-        if (!placementContextError.isEmpty())
-            obj["placementContextError"] = placementContextError;
-
-        return obj;
-    }
 };
 
 constexpr int MAX_CONTAINER_DEPTH = 32;

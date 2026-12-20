@@ -892,15 +892,10 @@ void ProjectManager::syncProjectToRuntimeAsync(ProjectData* project,
         if (!binding || !binding->rootItem)
             continue;
         state->nodes.append(PendingNode{binding->rootItem.get(), {}});
-        std::function<void(ProjectItem*)> collectActions = [&](ProjectItem* item) {
-            if (!item)
-                return;
-            if (item->type == ProjectItem::Type::Action && !item->guid().isNull())
-                state->actions.append(item);
-            for (const auto& child : item->children())
-                collectActions(child.get());
-        };
-        collectActions(binding->rootItem.get());
+    }
+    for (ProjectItem* item : project->registry().itemsOfType(ProjectItem::Type::Action)) {
+        if (item && !item->guid().isNull())
+            state->actions.append(item);
     }
 
     state->step = std::make_shared<std::function<void()>>();

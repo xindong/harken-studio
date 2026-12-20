@@ -617,7 +617,7 @@ ActionResult handleBusItemProperty(ProjectManager* projectManager, ProjectItem* 
             || args.contains(QStringLiteral("override_operation"))))
         return handlePlayableItemProperty(projectManager, item, propertyName, args, originator);
     QJsonObject busArgs;
-    busArgs.insert(QStringLiteral("bus_id"), item->guid().toString(QUuid::WithoutBraces));
+    busArgs.insert(QStringLiteral("id"), item->guid().toString(QUuid::WithoutBraces));
     QJsonValue value = args.value(QStringLiteral("value"));
     if (propertyName == QStringLiteral("outputBusVolume")
         && (value.isUndefined() || value.isNull()))

@@ -1,5 +1,6 @@
 #include "IPCServerInternal.h"
 #include "../ObjectCommand.h"
+#include "../../ObjectQuery/ObjectDocument.h"
 #include "ComponentCatalog.h"
 #include "ItemTypeCatalog.h"
 #include "../FieldGroupJson.h"
@@ -569,13 +570,6 @@ QJsonObject IPCServer::handleListItems(const QJsonObject& args)
 }
 
 
-namespace {
-QString componentTagName(ComponentType type)
-{
-    return ComponentCatalog::componentName(type);
-}
-}
-
 QJsonObject IPCServer::handleGetItemInfo(const QJsonObject& args)
 {
     if (!projectManager_)
@@ -597,44 +591,11 @@ QJsonObject IPCServer::handleGetItemInfo(const QJsonObject& args)
         return errorResponse(resolved.code, resolved.message);
     ProjectItem* item = resolved.item;
 
-    QJsonArray children;
-    for (const auto& child : item->children())
-    {
-        QJsonObject listed = objectIdentity(project, child.get());
-        listed.insert(QStringLiteral("source_id"), static_cast<qint64>(child->sourceID));
-        children.append(listed);
-    }
-
-    QJsonObject info = objectIdentity(project, item);
-    info.insert(QStringLiteral("notes"), item->notes);
-    info.insert(QStringLiteral("asset_path"), item->type == ProjectItem::Type::Sound
-        ? item->sourcePath
-        : item->parent() ? QString{} : project->itemFolderPath(item));
-    info.insert(QStringLiteral("source_id"), static_cast<qint64>(item->sourceID));
-    info.insert(QStringLiteral("children"), children);
-
-    QJsonObject components;
-    item->components.forEach([&](const IComponent& c) {
-        components.insert(componentTagName(c.getType()), c.toJson());
-    });
-    if (!components.isEmpty())
-        info.insert("components", components);
-
-    if (PlayablePropertyAuthoringV1::isDefinitionType(item->type))
-        info.insert(QLatin1String(harkenplayableproperties::studio::kEnvelopeJsonKeyV1),
-                    PlayablePropertyAuthoringV1::definitionToJson(*item));
-
-    if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
-        std::string fieldGroups;
-        std::string error;
-        if (!WriteFieldGroupsJson(item->fieldGroups, fieldGroups, error))
-            return errorResponse(CommandError::kInvalidFieldGroups, QString::fromStdString(error));
-        const auto groups = QJsonDocument::fromJson(QByteArray::fromStdString(fieldGroups)).object();
-        info.insert("fieldGroups", groups);
-        info.insert("conversion", groups.value(QStringLiteral("shared")).toObject().value(QStringLiteral("conversion")));
-    }
-
-    return successResponse(info);
+    QString docError;
+    const auto doc = buildObjectDocument(*project, *item, &docError);
+    if (!doc)
+        return errorResponse(CommandError::kInvalidFieldGroups, docError);
+    return successResponse(*doc);
 }
 
 

@@ -12,11 +12,6 @@ namespace harken::studio {
 bool commandSupportedByHost(CommandHost host, const QString& name, bool requiresDesktop)
 {
     if (host == CommandHost::Cli && requiresDesktop) return false;
-#ifndef HARKEN_HAS_LMDB
-    if (name == QStringLiteral("search_fulltext") || name == QStringLiteral("search_status")
-        || name == QStringLiteral("run_search_benchmark"))
-        return false;
-#endif
     static const QSet<QString> unavailable{
         "apply_template_from_data",
         "set_voice_language",

@@ -48,7 +48,7 @@ IPCServer::IPCServer(AudioEngine* engine, QObject* parent, CommandHost host)
     : QObject(parent)
     , commandHost_(host)
     , engine_(engine)
-    , vqlEngine_(std::make_unique<VQLEngine>())
+    , searchIndex_(std::make_unique<ObjectSearchIndex>())
 {
     registerCommandHandlers();
 
@@ -69,36 +69,9 @@ IPCServer::IPCServer(AudioEngine* engine, QObject* parent, CommandHost host)
     }
 }
 
-VQLEngine* IPCServer::vqlEngine() const
-{
-    return vqlEngine_.get();
-}
-
 void IPCServer::setProjectManager(ProjectManager* projectManager)
 {
     projectManager_ = projectManager;
-    if (projectManager_)
-    {
-        connect(projectManager_, &ProjectManager::itemCreated, this,
-                [this](ProjectItem*) { if (vqlEngine_) vqlEngine_->notifyProjectChanged(); });
-        connect(projectManager_, &ProjectManager::itemMoved, this,
-                [this](ProjectItem* item, ProjectItem*, ProjectItem*) {
-            if (!vqlEngine_) return;
-            vqlEngine_->indexObjectChanged(item);
-            vqlEngine_->notifyProjectChanged();
-        });
-        connect(projectManager_, &ProjectManager::itemDeleted, this,
-                [this](ProjectItem*) { if (vqlEngine_) vqlEngine_->notifyProjectChanged(); });
-        connect(projectManager_, &ProjectManager::itemRenamed, this,
-                [this](ProjectItem*, const QString&) { if (vqlEngine_) vqlEngine_->notifyProjectChanged(); });
-        connect(projectManager_, &ProjectManager::folderMoved, this,
-                [this](PhysicalFolder* folder) { if (vqlEngine_) vqlEngine_->notifyFolderChanged(folder); });
-        connect(projectManager_, &ProjectManager::folderRenamed, this,
-                [this](PhysicalFolder* folder, const QString&) { if (vqlEngine_) vqlEngine_->notifyFolderChanged(folder); });
-        connect(projectManager_, &ProjectManager::itemPropertyChanged, this,
-                [this](ProjectItem*, const QString&) { if (vqlEngine_) vqlEngine_->notifyProjectChanged(); });
-
-    }
 }
 
 IPCServer::~IPCServer()
@@ -430,9 +403,9 @@ QJsonObject IPCServer::dispatchCommand(const QString& cmd, const QJsonObject& ar
         return withRequestId(commandUnavailableInCurrentStateResponse(cmd));
 
     if (context.origin == DispatchOrigin::CLI && commandHost_ == CommandHost::Desktop
-        && projectManager_ && projectManager_->hasUnsavedChanges()
         && (cmd == QLatin1String("open_project") || cmd == QLatin1String("create_project")
-            || cmd == QLatin1String("close_project")))
+            || cmd == QLatin1String("close_project"))
+        && projectManager_ && projectManager_->hasUnsavedChanges())
         return withRequestId(errorResponse(CommandError::kUnsavedChanges,
             "Save with save_project before switching or closing the Studio project."));
 

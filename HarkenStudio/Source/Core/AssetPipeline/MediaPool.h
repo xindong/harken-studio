@@ -35,11 +35,11 @@ struct PoolStats {
 
     QJsonObject toJson() const {
         QJsonObject obj;
-        obj["totalMedia"]        = static_cast<qint64>(totalMedia);
-        obj["availableCount"]     = static_cast<qint64>(availableCount);
-        obj["missingCount"]      = static_cast<qint64>(missingCount);
-        obj["orphanedCount"]     = static_cast<qint64>(orphanedCount);
-        obj["totalOriginalBytes"] = static_cast<qint64>(totalOriginalBytes);
+        obj["total_media"] = static_cast<qint64>(totalMedia);
+        obj["available_count"] = static_cast<qint64>(availableCount);
+        obj["missing_count"] = static_cast<qint64>(missingCount);
+        obj["orphaned_count"] = static_cast<qint64>(orphanedCount);
+        obj["total_original_bytes"] = static_cast<qint64>(totalOriginalBytes);
         return obj;
     }
 };

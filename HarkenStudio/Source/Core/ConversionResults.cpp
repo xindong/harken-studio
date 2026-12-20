@@ -59,8 +59,7 @@ SourceSelection selectedSources(const ProjectData& project, const QUuid& presetG
     const auto effective = std::make_shared<const FieldGroupEffectiveSnapshot>(
         buildFieldGroupEffectiveSnapshot(project, toFieldGroupGuid(platform)));
     std::vector<ProjectItem*> sounds = registry.itemsOfType(ProjectItem::Type::Sound);
-    std::sort(sounds.begin(), sounds.end(),
-              [](const ProjectItem* a, const ProjectItem* b) { return a->guid() < b->guid(); });
+    registry.sortInTreeOrder(sounds);
     for (const auto* item : sounds) {
         const auto* sound = item->comp<VSound>();
         if (!sound) continue;

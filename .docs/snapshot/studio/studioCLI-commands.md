@@ -151,14 +151,14 @@ harken> help exit
 | 字段组 | `definition_id` 加 `scope:"Shared"` 或 `platform_ids`；根定义直接编辑字段，继承模式使用共享字段组命令 |
 | 总线 | `set_bus_volume_db/get_bus_volume_db` 使用创作 dB。`set_output_bus_gain/get_output_bus_gain` 读写 Bus 的 Shared 输出增益。用 `set_item_property` 设置 `outputBusVolume` 时，传入 `platform_ids` 可按平台写入 dB，传入同一组 ID 和 `override_operation="clear_platform_override"` 可恢复 Shared 值。父 Bus 的 `get_bus_properties.inputs[].level_db` 返回当前试听平台的有效增益。路由目的地使用 Bus 层级或可播放定义字段组。 |
 | Send / Sidechain | `set_send`、`set_send_level` 和 `remove_send` 通过共享目标、`type`（`Send` 或 `Sidechain`）及布尔值 `duckTarget` 定位 Bus 的路由行，并修改共享值。默认操作 Send。Bus 命令的 `level` 是非负线性增益，1 为单位增益。完整路由行通过 Bus 的 `set_item_property(property=sends|sidechains)` 或可播放定义的 `replace_field_group_sends`／`replace_field_group_sidechains`（`scope:"Shared"`）提交；每行带 `id`、`targetBusID`、dB 单位的 `sendLevel`，Sidechain 另有 `duckTarget`。`targetBusID` 由所有平台共享；按平台不同的 `sendLevel`、`duckTarget` 写在 `platforms.<平台 ID>`，其中出现 `targetBusID` 会被拒绝。可播放定义的 Output `outputBusRef` 同样只能以 `scope:"Shared"` 修改，`outputBusVolume` 可按平台写入 |
-| Input / Receive 来源 | 在目标 Bus 上调用 `get_bus_properties {"bus_id":"<Bus GUID>"}`。`inputs` 列出子 Bus 和向该 Bus 主输出的可播放定义，`receives` 列出有效的 Send 和 Sidechain 来源。两组均使用当前试听平台，每行是来源对象的 `id`、`name`、`type`、`path`，另有 `level_db`。`receives` 还包含 `type` 和 `duckTarget`。工程重开后可用来源的 `id` 定位同一来源 |
+| Input / Receive 来源 | 在目标 Bus 上调用 `get_bus_properties {"id":"<Bus GUID>"}`。`inputs` 列出子 Bus 和向该 Bus 主输出的可播放定义，`receives` 列出有效的 Send 和 Sidechain 来源。两组均使用当前试听平台，每行是来源对象的 `id`、`name`、`type`、`path`，另有 `level_db`。`receives` 还包含 `type` 和 `duckTarget`。工程重开后可用来源的 `id` 定位同一来源 |
 | 试听上下文 | `set_preview_context` 接受 `platform_id`、`language` 和 `media_mode` 中的一项或多项，`get_preview_context` 读回完整选择。`platform_id` 选择当前编辑与试听平台。平台 ID 和语言取自 `list_project_platforms` 和 `list_project_languages`。媒体模式使用 `Original` 或 `Converted`。选择按工程保存在本机，无需 `--save` |
 | 播放 | 在同一会话调用 `init_engine`、所需输出启动及 `post_action/audition_play`；播放前等待当前工程运行时同步。`device_mode` 默认为 `real`；无物理设备的自动化会话可使用 `null`（只在显式推进时前进）或 `null_realtime`（输出启动后按真实时间推进，电平与预览可观测） |
 | 试听定位 | `audition_set_position` 等待所返回请求的实际 `applied/failed` 结果；`audition_get_seek_status` 使用 `audition_seek_request_id` 查询相同请求 |
 | Voice 查询 | `get_active_voices.count` 是原生活跃 Voice 数，`reported_count` 是公开明细行数，二者可能不同 |
 | 电平 | `get_performance.master_peak_l/r` 是线性幅度；mixer/metering 快照使用 dB，测量位于主输出增益之前 |
 | Vorbis 性能 | `get_performance` 和 `get_engine_snapshot.performance` 提供 `vorbis_decode_last_us`（上一个音频块的常驻 Vorbis 解码工作时间，各渲染线程累加，单位为微秒）与 `vorbis_decoder_count`（当前持有解码状态的实例数） |
-| 搜索 | `search_fulltext` 查询当前工程索引；不可用返回 `SEARCH_UNAVAILABLE`，不伪装为空结果 |
+| 搜索与查询 | `query_objects` 按对象图、内置字段或 `get_item_info` 的 JSON Pointer 结构化过滤并分页；`search_objects` 提供内存三元组全文检索；`get_references` 直接查询 ObjectRegistry 正向与反向引用 |
 | 文件比较 | `compare_files` 的 `reference_path/candidate_path` 为两个文件；结果 `identical/compared_bytes/different_bytes/length_match` 均按原始字节解释 |
 
 `init_engine` 返回实际的设备模式。运行时不可用时返回 `ENGINE_UNAVAILABLE`，不会把编辑器模拟模式当作初始化成功。已初始化后，无参数调用复用当前运行时；带配置再次调用会提示先 `shutdown_engine`，避免把未生效的设置当作已应用。

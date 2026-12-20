@@ -13,6 +13,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSet>
@@ -250,6 +251,13 @@ int main(int argc, char* argv[])
     double resolvePathTotalMs = 0.0;
     int resolvePathHits = 0;
     double listItemsFirstPageMs = 0.0;
+    double searchObjectsFirstMs = 0.0;
+    double searchObjectsWarmMs = 0.0;
+    int searchObjectsFirstTotal = 0;
+    int searchObjectsWarmTotal = 0;
+    double queryObjectsMs = 0.0;
+    int queryObjectsTotal = 0;
+    MemorySnapshot memAfterSearch{};
     if (!fieldGroupOnly) {
         std::mt19937_64 rng(20261215ULL);
         std::uniform_int_distribution<size_t> dist(0, guids.size() - 1);
@@ -298,6 +306,51 @@ int main(int argc, char* argv[])
             QTextStream(stderr) << "No Sound item found for property save benchmark\n";
             return 1;
         }
+        const QString soundPrefix = targetSound->name().left(
+            std::min<qsizetype>(5, targetSound->name().size()));
+        const QJsonObject searchArgs{
+            {QStringLiteral("text"), soundPrefix},
+            {QStringLiteral("take"), 100}
+        };
+        timer.restart();
+        const QJsonObject searchFirst = server.dispatchCommand(QStringLiteral("search_objects"), searchArgs);
+        searchObjectsFirstMs = elapsedMs(timer);
+        if (searchFirst.value(QStringLiteral("status")).toString() != QStringLiteral("ok")) {
+            QTextStream(stderr) << "search_objects (first) failed\n";
+            return 1;
+        }
+        searchObjectsFirstTotal = searchFirst.value(QStringLiteral("result")).toObject()
+            .value(QStringLiteral("total")).toInt();
+
+        timer.restart();
+        const QJsonObject searchWarm = server.dispatchCommand(QStringLiteral("search_objects"), searchArgs);
+        searchObjectsWarmMs = elapsedMs(timer);
+        if (searchWarm.value(QStringLiteral("status")).toString() != QStringLiteral("ok")) {
+            QTextStream(stderr) << "search_objects (warm) failed\n";
+            return 1;
+        }
+        searchObjectsWarmTotal = searchWarm.value(QStringLiteral("result")).toObject()
+            .value(QStringLiteral("total")).toInt();
+        memAfterSearch = currentMemoryMb();
+
+        const QJsonObject queryArgs{
+            {QStringLiteral("types"), QJsonArray{QStringLiteral("Sound")}},
+            {QStringLiteral("where"), QJsonArray{QJsonObject{
+                {QStringLiteral("field"), QStringLiteral("name")},
+                {QStringLiteral("op"), QStringLiteral("starts_with")},
+                {QStringLiteral("value"), soundPrefix}
+            }}},
+            {QStringLiteral("take"), 100}
+        };
+        timer.restart();
+        const QJsonObject queryRes = server.dispatchCommand(QStringLiteral("query_objects"), queryArgs);
+        queryObjectsMs = elapsedMs(timer);
+        if (queryRes.value(QStringLiteral("status")).toString() != QStringLiteral("ok")) {
+            QTextStream(stderr) << "query_objects failed\n";
+            return 1;
+        }
+        queryObjectsTotal = queryRes.value(QStringLiteral("result")).toObject()
+            .value(QStringLiteral("total")).toInt();
         const uint32_t nextColor = (targetSound->color == 0xFF336699u) ? 0xFF669933u : 0xFF336699u;
         if (!pm.setItemColor(targetSound, nextColor)) {
             QTextStream(stderr) << "Failed to modify Sound property\n";
@@ -362,6 +415,13 @@ int main(int argc, char* argv[])
         result.insert(QStringLiteral("resolve_path_hits"), resolvePathHits);
         result.insert(QStringLiteral("resolve_path_total_ms"), resolvePathTotalMs);
         result.insert(QStringLiteral("list_items_first_page_ms"), listItemsFirstPageMs);
+        result.insert(QStringLiteral("search_objects_first_ms"), searchObjectsFirstMs);
+        result.insert(QStringLiteral("search_objects_first_total"), searchObjectsFirstTotal);
+        result.insert(QStringLiteral("search_objects_warm_ms"), searchObjectsWarmMs);
+        result.insert(QStringLiteral("search_objects_warm_total"), searchObjectsWarmTotal);
+        result.insert(QStringLiteral("peak_rss_after_search_mb"), memAfterSearch.peakWorkingSetMb);
+        result.insert(QStringLiteral("query_objects_ms"), queryObjectsMs);
+        result.insert(QStringLiteral("query_objects_total"), queryObjectsTotal);
     }
     for (auto it = fieldGroup.begin(); it != fieldGroup.end(); ++it)
         result.insert(it.key(), it.value());

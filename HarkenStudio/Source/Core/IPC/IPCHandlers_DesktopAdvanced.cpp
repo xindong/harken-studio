@@ -776,14 +776,14 @@ QJsonObject IPCServer::handleGetTableData(const QJsonObject& args)
     result["name"] = name;
     result["headers"] = headers;
     result["rows"] = rows;
-    result["rowCount"] = rowCount;
-    result["columnCount"] = table->columnCount();
-    result["returnedRows"] = returnRows;
+    result["row_count"] = rowCount;
+    result["column_count"] = table->columnCount();
+    result["returned_rows"] = returnRows;
     if (returnRows < rowCount)
         result["truncated"] = true;
-    result["currentRow"] = table->currentRow();
-    result["currentColumn"] = table->currentColumn();
-    result["selectedRows"] = selectedRows;
+    result["current_row"] = table->currentRow();
+    result["current_column"] = table->currentColumn();
+    result["selected_rows"] = selectedRows;
 
     return successResponse(result);
 }
@@ -826,10 +826,10 @@ QJsonObject IPCServer::handleGetListItems(const QJsonObject& args)
     result["name"] = name;
     result["items"] = items;
     result["count"] = itemCount;
-    result["returnedCount"] = returnCount;
+    result["returned_count"] = returnCount;
     if (returnCount < itemCount)
         result["truncated"] = true;
-    result["currentRow"] = list->currentRow();
+    result["current_row"] = list->currentRow();
 
     return successResponse(result);
 }
@@ -863,9 +863,9 @@ static QJsonObject serializeTreeItem(QTreeWidgetItem* item, int treeColumnCount,
         for (int i = 0; i < item->childCount(); ++i)
             children.append(serializeTreeItem(item->child(i), treeColumnCount, depth + 1, maxDepth));
         obj["children"] = children;
-        obj["childCount"] = item->childCount();
+        obj["child_count"] = item->childCount();
     } else if (item->childCount() > 0) {
-        obj["childCount"] = item->childCount();
+        obj["child_count"] = item->childCount();
     }
 
     return obj;
@@ -903,8 +903,8 @@ QJsonObject IPCServer::handleGetTreeData(const QJsonObject& args)
     QJsonObject result;
     result["name"] = name;
     result["headers"] = headers;
-    result["columnCount"] = tree->columnCount();
-    result["topLevelItemCount"] = tree->topLevelItemCount();
+    result["column_count"] = tree->columnCount();
+    result["top_level_item_count"] = tree->topLevelItemCount();
     result["items"] = items;
 
     return successResponse(result);

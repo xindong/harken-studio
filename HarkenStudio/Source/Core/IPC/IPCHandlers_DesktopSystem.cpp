@@ -95,12 +95,11 @@ void IPCServer::registerDesktopSystemHandlers()
         if (!mainWindow_)
             return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
 
-        const QString path = args.value("path").toString();
         int panelId = 0;
-        if (!path.isEmpty()) {
+        if (args.contains(QStringLiteral("id"))) {
             auto* project = ProjectManager::instance().currentProject();
             if (!project) return errorResponse(CommandError::kNoProjectOpen, "No project open");
-            const auto resolved = resolveObject(project, path);
+            const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
             auto* item = resolved.item;
             if (!item) return errorResponse(resolved.code, resolved.message);
             mainWindow_->openItemInNewInspector(item, MainWindow::PreferredOpenArea::CentralTab);

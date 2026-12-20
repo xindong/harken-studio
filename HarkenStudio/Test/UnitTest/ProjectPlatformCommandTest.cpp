@@ -390,16 +390,16 @@ TEST_F(ProjectPlatformCommand, TransactionRollbackPreservesAuthoredPropertiesAcr
             }
         }
         const auto initialized = server.dispatchCommand("set_bus_properties", {
-            {"bus_id", bus->guid().toString(QUuid::WithoutBraces)}, {"pan", initial ? -0.25 : 0.0},
+            {"id", bus->guid().toString(QUuid::WithoutBraces)}, {"pan", initial ? -0.25 : 0.0},
             {"mute", initial != 0}, {"solo", initial != 0}});
         ASSERT_EQ(initialized.value("status"), "ok") << QJsonDocument(initialized).toJson().toStdString();
         QVector<QJsonArray> cases;
         QJsonArray combined;
-        QJsonObject allBusFields{{"bus_id", bus->guid().toString(QUuid::WithoutBraces)}};
+        QJsonObject allBusFields{{"id", bus->guid().toString(QUuid::WithoutBraces)}};
         for (auto it = busPatch.begin(); it != busPatch.end(); ++it) {
             const QJsonValue value = it.value().isBool() ? QJsonValue(initial == 0) : it.value();
             const QJsonObject request{{"cmd", "set_bus_properties"},
-                {"args", QJsonObject{{"bus_id", bus->guid().toString(QUuid::WithoutBraces)}, {it.key(), value}}}};
+                {"args", QJsonObject{{"id", bus->guid().toString(QUuid::WithoutBraces)}, {it.key(), value}}}};
             cases.append(QJsonArray{request});
             allBusFields.insert(it.key(), value);
         }

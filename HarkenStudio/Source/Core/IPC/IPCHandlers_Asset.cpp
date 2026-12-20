@@ -106,7 +106,7 @@ void IPCServer::registerAssetHandlers()
         if (page.revisionChanged)
             return errorResponse(CommandError::kRevisionChanged, QStringLiteral("The project revision changed"));
         QJsonObject result = paginateItems(arr, page, revision);
-        result.insert(QStringLiteral("defaultLanguage"), ProjectManager::instance().getDefaultLanguage());
+        result.insert(QStringLiteral("default_language"), ProjectManager::instance().getDefaultLanguage());
         return successResponse(result);
     };
 
@@ -457,7 +457,7 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
                 {"media_cache_hits", result.mediaCacheHits},
                 {"media_conversions", result.mediaConversions},
                 {"media", result.media},
-                {"publicationPlan", result.publicationPlan},
+                {"publication_plan", result.publicationPlan},
                 {"warnings", QJsonArray::fromStringList(result.warnings)},
                 {"global_warnings", QJsonArray::fromStringList(result.globalWarnings)}
             };
@@ -719,11 +719,24 @@ QJsonObject IPCServer::handleGetPackDependencies(const QJsonObject& )
         return errorResponse(CommandError::kNoProjectOpen, "No project is open");
 
     ProjectPackExporter exporter;
-    QJsonArray tree = exporter.GetDependencyTreeJson(*project);
+    std::function<QJsonObject(const ProjectPackExporter::DependencyNode&)> nodeJson =
+        [&](const ProjectPackExporter::DependencyNode& node) {
+            QJsonObject obj = objectIdentity(project, project->registry().item(node.guid));
+            if (!node.children.empty()) {
+                QJsonArray children;
+                for (const auto& child : node.children)
+                    children.append(nodeJson(child));
+                obj["children"] = children;
+            }
+            return obj;
+        };
+    QJsonArray tree;
+    for (const auto& root : exporter.GetDependencyTree(*project))
+        tree.append(nodeJson(root));
 
     QJsonObject result;
     result["dependencies"] = tree;
-    result["rootCount"] = tree.size();
+    result["root_count"] = tree.size();
     return successResponse(result);
 }
 

@@ -117,7 +117,7 @@ void registerAssetActions(ActionManager& mgr,
             if (!ProjectManager::instance().getProjectLanguages().contains(name))
                 return {false, {}, CommandError::kLanguageNotFound, "The default language must be in the project"};
             ProjectManager::instance().setDefaultLanguage(name);
-            return {true, QJsonObject{{"success", true}, {"defaultLanguage", name}}};
+            return {true, QJsonObject{{"success", true}, {"default_language", name}}};
         };
         mgr.registerAction(def);
     }

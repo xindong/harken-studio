@@ -1,11 +1,14 @@
 #include "FieldGroupProjectAdapter.h"
 
+#include "ObjectRegistry.h"
+#include "PlayablePropertyAuthoringV1.h"
 #include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapterPrivate.h"
 #include "ProjectTypes.h"
 
-#include <map>
 #include <QJsonObject>
+#include <QSet>
 #include <QtEndian>
+#include <map>
 
 namespace harken::studio {
 namespace {
@@ -393,6 +396,149 @@ FieldGroupEffectiveSnapshot buildFieldGroupEffectiveSnapshot(
         return result;
     }
     result.objects.insert(source.byGuid.begin(), source.byGuid.end());
+    return result;
+}
+
+FieldGroupEffectiveSnapshot buildFieldGroupEffectiveSnapshotForItems(
+    const ProjectData& project, FieldGroupScope scope,
+    const std::vector<const ProjectItem*>& items)
+{
+    using namespace harken::studio::project_schema;
+    using namespace harken::studio::bridge;
+    FieldGroupEffectiveSnapshot result;
+    result.scope = scope;
+    const auto fail = [&](const QString& message, AuthoringGuid definition = {},
+                          const QString& field = QStringLiteral("fieldGroups")) {
+        result.diagnostics.push_back({ProjectInputDiagnosticCode::FrontEndRejected,
+            message, fromFieldGroupGuid(definition), {}, field});
+    };
+    if (!IsFieldGroupScopeValid(scope)
+        || (scope && !ProjectPlatformSemantics::find(project.platforms, fromFieldGroupGuid(*scope)))) {
+        fail(QStringLiteral("Field group platform is invalid"));
+        return result;
+    }
+    const auto* master = project.busses().empty() ? nullptr : project.busses().front().rootItem.get();
+    if (!master || master->type != ProjectItem::Type::Bus || master->guid().isNull()) {
+        fail(QStringLiteral("Project Master Bus must have a valid persistent GUID"));
+        return result;
+    }
+    const auto& registry = project.registry();
+    const auto masterGuid = toFieldGroupGuid(master->guid());
+    result.objects.emplace(masterGuid, master);
+
+    const auto definitionParent = [](const ProjectItem* item) -> const ProjectItem* {
+        for (const ProjectItem* parent = item ? item->parent() : nullptr; parent; parent = parent->parent()) {
+            if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(parent->type))
+                return parent;
+        }
+        return nullptr;
+    };
+
+    QSet<const ProjectItem*> contextItems;
+    for (const ProjectItem* item : items) {
+        for (const ProjectItem* current = item; current; current = current->parent()) {
+            if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(current->type))
+                contextItems.insert(current);
+        }
+    }
+    if (contextItems.isEmpty())
+        return result;
+
+    std::vector<FieldGroupDefinitionView> views;
+    views.reserve(static_cast<size_t>(contextItems.size()));
+    for (const ProjectItem* item : contextItems) {
+        if (item->guid().isNull()) {
+            fail(QStringLiteral("Field group definition has no authoring GUID"), {}, QStringLiteral("guid"));
+            continue;
+        }
+        const auto guid = toFieldGroupGuid(item->guid());
+        result.objects.emplace(guid, item);
+        auto definition = fieldGroupDefinitionView(*item);
+        const ProjectItem* parent = definitionParent(item);
+        definition.parentGuid = parent ? toFieldGroupGuid(parent->guid()) : AuthoringGuid{};
+        views.push_back(definition);
+    }
+    if (!result.ok())
+        return result;
+
+    const auto append = [&](const std::vector<FieldGroupDiagnostic>& diagnostics,
+                            AuthoringGuid definition) {
+        for (const auto& diagnostic : diagnostics) {
+            fail(QStringLiteral("Field group resolution failed (%1)")
+                     .arg(static_cast<unsigned>(diagnostic.code)),
+                 IsNull(diagnostic.definition) ? definition : diagnostic.definition,
+                 QString::fromUtf8(diagnostic.field.data(),
+                                   static_cast<qsizetype>(diagnostic.field.size())));
+        }
+    };
+    const auto recordTarget = [&](AuthoringGuid targetGuid, ProjectItem::Type expectedType,
+                                  AuthoringGuid definition, const QString& field) {
+        if (IsNull(targetGuid))
+            return;
+        const ProjectItem* target = registry.item(fromFieldGroupGuid(targetGuid));
+        if (!target || target->type != expectedType) {
+            fail(QStringLiteral("Field group reference target is missing or invalid"), definition, field);
+            return;
+        }
+        result.objects.emplace(targetGuid, target);
+    };
+
+    const FieldGroupResolver resolver(views, masterGuid);
+    append(resolver.diagnostics(), {});
+    if (!result.ok())
+        return result;
+
+    for (const auto& definition : views) {
+        const auto output = resolver.Resolve(definition.guid, scope, FieldGroupId::Output);
+        const auto send = resolver.Resolve(definition.guid, scope, FieldGroupId::Send);
+        const auto sidechain = resolver.Resolve(definition.guid, scope, FieldGroupId::Sidechain);
+        const auto spatial = resolver.Resolve(definition.guid, scope, FieldGroupId::SpatialRating);
+        const auto effects = resolver.Resolve(definition.guid, scope, FieldGroupId::Effect);
+        const auto conversion = resolver.Resolve(definition.guid, scope, FieldGroupId::Conversion);
+        const auto mediaLoading = resolver.Resolve(definition.guid, scope, FieldGroupId::MediaLoading);
+        for (const auto* resolved : {&output, &send, &sidechain, &spatial, &effects, &conversion, &mediaLoading})
+            append(resolved->diagnostics, definition.guid);
+        if (!output.ok() || !send.ok() || !sidechain.ok() || !spatial.ok() || !effects.ok()
+            || !conversion.ok() || !mediaLoading.ok())
+            continue;
+        EffectiveDefinitionFieldGroups groups{
+            std::get<OutputFieldGroup>(output.value->payload),
+            std::get<SendFieldGroup>(send.value->payload),
+            std::get<SpatialRatingFieldGroup>(spatial.value->payload),
+            output.value->source, send.value->source, spatial.value->source,
+            std::get<EffectFieldGroup>(effects.value->payload), effects.value->source,
+            std::get<ConversionFieldGroup>(conversion.value->payload), conversion.value->source,
+            std::get<SidechainFieldGroup>(sidechain.value->payload), sidechain.value->source,
+            std::get<MediaLoadingValues>(mediaLoading.value->payload), mediaLoading.value->source};
+        recordTarget(groups.output.outputBusRef, ProjectItem::Type::Bus,
+                     definition.guid, QStringLiteral("outputBusRef"));
+        recordTarget(groups.spatialRating.spatialAttenuationRef, ProjectItem::Type::Attenuation,
+                     definition.guid, QStringLiteral("spatial.attenuationRef"));
+        recordTarget(groups.conversion.settingsRef, ProjectItem::Type::Conversion,
+                     definition.guid, QStringLiteral("settingsRef"));
+        for (const auto& entry : groups.effects.effects.entries()) {
+            if (entry.mode == EffectMode::Preset && !entry.effectGuid.isNull())
+                recordTarget(toFieldGroupGuid(entry.effectGuid), ProjectItem::Type::Effect,
+                             definition.guid, QStringLiteral("effectRef"));
+        }
+        for (const auto& row : groups.send.sends) {
+            recordTarget(row.targetBusID, ProjectItem::Type::Bus,
+                         definition.guid, QStringLiteral("targetBusID"));
+            if (row.targetBusID == groups.output.outputBusRef)
+                fail(QStringLiteral("A Send cannot target the effective Output"),
+                     definition.guid, QStringLiteral("targetBusID"));
+        }
+        for (const auto& row : groups.sidechain.sidechains) {
+            recordTarget(row.targetBusID, ProjectItem::Type::Bus,
+                         definition.guid, QStringLiteral("targetBusID"));
+            if (row.duckTarget && row.targetBusID == groups.output.outputBusRef)
+                fail(QStringLiteral("Only a Sidechain with Target Ducking off can target the effective Output"),
+                     definition.guid, QStringLiteral("targetBusID"));
+        }
+        result.definitions.emplace(definition.guid, std::move(groups));
+    }
+    if (!result.ok())
+        result.definitions.clear();
     return result;
 }
 
