@@ -80,7 +80,8 @@ void ApplyResetsBefore(mu::SelectionHistory& history, mu::U64 frame, mu::U64 seq
     }
 }
 
-void CollectReceipts(harken::EngineMusicSession& session, mu::U64 rendered) {
+void CollectReceipts(harken::Engine& engine, mu::U64 rendered) {
+    auto& session = *engine.musicSession;
     std::vector<ObservedEvent> events;
     for (auto& tree : session.trees) {
         if (!tree->activated || (tree->cancelled && !tree->replacedAt) || tree->failed) continue;
@@ -98,7 +99,7 @@ void CollectReceipts(harken::EngineMusicSession& session, mu::U64 rendered) {
                     identified = true;
                 }
                 if (!identified)
-                    music_log::End(session, *tree, receipt.faultFrame, music_log::Cause::MediaFailure, VN_DEVICE_ERROR);
+                    music_log::OperationFailure(engine, *tree, op->attempt, receipt);
             }
             for (std::size_t j = 0; j < op->events.size(); ++j) {
                 if (op->acknowledged[j]) continue;
@@ -153,6 +154,7 @@ void CollectReceipts(harken::EngineMusicSession& session, mu::U64 rendered) {
     // They are projected again when the new transport offset is known.
     for (auto& tree : session.trees) {
         if (tree->replacedAt && rendered >= tree->replacedAt) {
+            music_log::End(session, *tree, tree->replacedAt, music_log::Cause::Seek, true);
             ReleaseMusicHistory(*tree, session.history);
             tree->replacedAt = 0;
         }
@@ -374,7 +376,7 @@ void CommitInitialMusicAudio(ImmediateActionPlan& plan) noexcept {
 void ObserveMusicAudio(harken::Engine& engine) noexcept try {
     if (!engine.musicSession) return;
     const auto resets = engine.musicSession->history.pendingResets.size();
-    CollectReceipts(*engine.musicSession, engine.mixer.BlocksRendered() * engine.config.blockFrames);
+    CollectReceipts(engine, engine.mixer.BlocksRendered() * engine.config.blockFrames);
     if (resets != engine.musicSession->history.pendingResets.size()) engine.musicSession->historyDirty = true;
     ServiceMusicControls(engine);
     RetireFinished(engine);

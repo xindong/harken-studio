@@ -39,6 +39,18 @@ inline void Record(Session& session, const Tree& tree, const TreePlan& plan, con
 #if HARKEN_ENGINE_DEV
     auto& log = session.journal;
     if (log.records.empty() || log.last == forever) return;
+    // A transition is no longer pending at Sync, even if its source tail
+    // is still playing or it had no source to send an End receipt.
+    if (event == Event::Cancelled && c.actualSync != forever) return;
+    MusicAudioReceipt applied{};
+    for (const auto& op : tree.operations) {
+        if (op->attempt != c.attempt || op->purpose != harken::EngineMusicPurpose::Transition) continue;
+        applied = op->audio.Receipt();
+        break;
+    }
+    // Stop or Seek can reach the journal before the next control pass
+    // acknowledges a Sync already published by the audio thread.
+    if (event == Event::Cancelled && applied.synced != forever) return;
     auto& r = log.records[log.last % log.records.size()];
     r = {};
     r.structSize = sizeof(r);
@@ -88,19 +100,13 @@ inline void Record(Session& session, const Tree& tree, const TreePlan& plan, con
     r.syncFrame = toMix(c.sync);
     r.sourceEndFrame = toMix(c.sourceEnd);
     r.hardEndFrame = toMix(c.hardEnd);
-    r.actualFadeFrame = r.actualStartFrame = r.actualSyncFrame = forever;
+    r.actualFadeFrame = applied.sourceApplied;
+    r.actualStartFrame = applied.targetStarted;
+    r.actualSyncFrame = applied.synced;
     r.observedFrame = observed;
     r.beforeEntry = c.targetPosition < 0;
     const auto position = static_cast<U64>(c.targetPosition);
     r.targetPositionFrame = r.beforeEntry ? U64{0} - position : position;
-    for (const auto& op : tree.operations) {
-        if (op->attempt != c.attempt || op->purpose != harken::EngineMusicPurpose::Transition) continue;
-        const auto applied = op->audio.Receipt();
-        r.actualFadeFrame = applied.sourceApplied;
-        r.actualStartFrame = applied.targetStarted;
-        r.actualSyncFrame = applied.synced;
-        break;
-    }
     if (event == Event::Started) r.actualStartFrame = observed;
     if (event == Event::Synced) r.actualSyncFrame = observed;
     if (event == Event::Fade) r.actualFadeFrame = observed;
@@ -155,17 +161,41 @@ inline void Adopted(Session& session, const Tree& tree, const TreePlan& next, U6
 #endif
 }
 
-inline void End(Session& session, const Tree& tree, U64 frame, Cause cause, VnResult result = VN_OK) noexcept {
+inline void OperationFailure(harken::Engine& engine, const Tree& tree, const Attempt& attempt,
+                             const MusicAudioReceipt& receipt) noexcept {
+#if HARKEN_ENGINE_DEV
+    // Stop can invalidate the target voice between service passes. Only
+    // classify a rejected start here. Leaf faults are reported separately.
+    harken::ActionFiringSnapshot firing{};
+    if (receipt.invalidated == receipt.faultFrame &&
+        engine.actionFirings.Capture(tree.plan.origin.identity.firing, &firing) &&
+        (firing.state == harken::ActionFiringState::Stopping ||
+         firing.outcome == harken::ActionFiringOutcome::Cancelled)) return;
+    // A failed operation belongs to one attempt, not the whole score.
+    const auto it = std::find_if(tree.plan.changes.begin(), tree.plan.changes.end(),
+        [&](const auto& change) { return change.attempt == attempt; });
+    Change fallback{};
+    fallback.attempt = attempt;
+    Record(*engine.musicSession, tree, tree.plan, it == tree.plan.changes.end() ? fallback : *it,
+           Event::Failed, receipt.faultFrame, Cause::MediaFailure, VN_DEVICE_ERROR);
+#endif
+}
+
+inline void End(Session& session, const Tree& tree, U64 frame, Cause cause, bool reachedSeekCut = false) noexcept {
 #if HARKEN_ENGINE_DEV
     for (const auto& change : tree.plan.changes) {
         if (change.stage == ChangeStage::Complete || change.stage == ChangeStage::Cancelled) continue;
-        Record(session, tree, tree.plan, change, result == VN_OK ? Event::Cancelled : Event::Failed,
-               frame, cause, result);
+        // The old tree can still reach Sync before a future Seek cut. Let
+        // its last receipts settle before deciding which changes it lost.
+        const bool beforeCut = cause == Cause::Seek && tree.replacedAt &&
+            tree.transport.ToMixFrame(change.sync) < tree.replacedAt;
+        if (beforeCut != reachedSeekCut) continue;
+        Record(session, tree, tree.plan, change, Event::Cancelled, frame, cause);
     }
+    if (reachedSeekCut) return;
     for (const auto& change : tree.waiting) {
         const auto& plan = tree.proposal ? tree.proposal->plan : tree.plan;
-        Record(session, tree, plan, change, result == VN_OK ? Event::Cancelled : Event::Failed,
-               frame, cause, result);
+        Record(session, tree, plan, change, Event::Cancelled, frame, cause);
     }
 #endif
 }

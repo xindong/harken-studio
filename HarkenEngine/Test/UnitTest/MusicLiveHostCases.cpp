@@ -1,6 +1,7 @@
 #include "Common/MusicScore.h"
 #if HARKEN_ENGINE_DEV
 #include <harken/HarkenDevelopment.h>
+#include "TimelineControl.h"
 #endif
 
 namespace {
@@ -71,6 +72,63 @@ struct Scene : Host {
         Start(world);
     }
 };
+
+#if HARKEN_ENGINE_DEV
+TEST(MusicLiveHost, StopAndSeekCancelOnlyUnsyncedTransitions) {
+    enum class At { Pending, BeforeSync, AfterSync, Tail };
+    for (const bool seek : {false, true}) for (const auto at : {At::Pending, At::BeforeSync, At::AfterSync, At::Tail}) {
+        SCOPED_TRACE(::testing::Message() << seek << "/" << int(at));
+        Scene host;
+        auto& score = host.score;
+        const auto a = score.Part(.25f, 0, 4);
+        const auto b = score.Part(0, .25f, 4);
+        const m::Rule rule{.from = firstChild, .to = secondChild, .exitAt = Exit::NextBeat,
+                           .fadeOut = halfSecond};
+        ASSERT_NO_FATAL_FAILURE(host.Start(score.Group({a, b}, host.pack.variableId, {rule, {}})));
+        ASSERT_NO_FATAL_FAILURE(host.Change(.15, 1));
+        const auto sync = host.start + frame(.5);
+        harken::detail::TimelineControlScope gate;
+        if (at == At::BeforeSync || at == At::AfterSync) {
+            // Deliver the command without an intervening service pass.
+            ASSERT_NO_FATAL_FAILURE(host.RenderTo(sync / block * block - block));
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(host.output.data(), block, 2));
+            if (at == At::AfterSync) ASSERT_EQ(VN_OK, Vn_RenderHostOutput(host.output.data(), block, 2));
+        } else {
+            ASSERT_NO_FATAL_FAILURE(host.Through(at == At::Pending ? .3 : .65));
+        }
+        if (seek) {
+            VnMusicActionControlV1 request{};
+            request.structSize = sizeof(request);
+            request.firing = host.firing;
+            request.command = VN_MUSIC_ACTION_SEEK;
+            VnMusicActionStatusV1 status{};
+            status.structSize = sizeof(status);
+            ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&request, &status));
+            if (at == At::BeforeSync) ASSERT_GT(status.effectiveMixFrame, sync);
+            ASSERT_NO_FATAL_FAILURE(host.Render(16));
+        } else {
+            ASSERT_NO_FATAL_FAILURE(host.Stop());
+        }
+        const auto log = host.Journal();
+        ASSERT_FALSE(log.empty());
+        unsigned synced = 0, cancelled = 0;
+        for (const auto& row : log) {
+            if (row.transportGeneration != log.front().transportGeneration) continue;
+            EXPECT_NE(VN_MUSIC_TRANSITION_FAILED, row.stage);
+            if (row.stage == VN_MUSIC_TRANSITION_SYNCED) ++synced;
+            if (row.stage != VN_MUSIC_TRANSITION_CANCELLED) continue;
+            ++cancelled;
+            EXPECT_EQ(1u, row.targetOrdinal);
+            EXPECT_EQ(UINT64_MAX, row.actualSyncFrame);
+            EXPECT_EQ(seek ? VN_MUSIC_REASON_SOUGHT : VN_MUSIC_REASON_STOPPED, row.timingReason);
+        }
+        const bool pending = at == At::Pending || (!seek && at == At::BeforeSync);
+        EXPECT_EQ(pending ? 1u : 2u, synced);
+        EXPECT_EQ(pending ? 1u : 0u, cancelled);
+        if (seek) host.Stop();
+    }
+}
+#endif
 
 TEST(MusicLiveHost, Case5PickupMeetsTheMeasureAndReturnUsesTheSecondBattleExit) {
     for (const bool late : {false, true}) {
