@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
-import datetime as dt
 import html
 import json
 import os
@@ -19,6 +18,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Iterable
+
+import publish_report_to_github as github
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -1454,29 +1455,32 @@ def highest_severity(findings: list[Finding]) -> str:
     return min(findings, key=lambda f: SEVERITY_ORDER.get(f.severity, 99)).severity
 
 
-def render_markdown(payload: dict) -> str:
-    summary = payload["summary"]
-    findings = payload["findings"]
+def render_markdown(
+    findings: list[Finding], summary: dict[str, int], pull_request: bool, run_link: str
+) -> str:
+    scope = "完整已跟踪文件树和本地安全检查"
+    if pull_request:
+        scope += "，另核验 PR 描述及本次引入提交的 DCO 签署"
+    counts = "，".join(f"{label} {summary[level]}" for level, label in SEVERITY_LABELS.items())
     lines = [
         "# 全量审查问题明细",
         "",
-        f"- 当前结论：**{audit_decision(summary, payload.get('scope') == 'full_tracked_tree_and_pull_request')}**",
-        f"- 风险统计：严重 {summary.get('critical', 0)}，高 {summary.get('high', 0)}，中 {summary.get('medium', 0)}，低 {summary.get('low', 0)}，信息 {summary.get('info', 0)}",
-        f"- 生成时间：{payload['generated_at']}",
-        "- 检查范围：完整已跟踪代码树（`git ls-files`），并包含部分本地安全检查",
+        f"- **当前结论**　{audit_decision(summary, pull_request)}",
+        f"- **风险统计**　{counts}",
+        f"- **检查范围**　{scope}",
+        "",
     ]
-    if payload.get("scope") == "full_tracked_tree_and_pull_request":
-        lines.append("- PR 检查：按目标分支模板校验 PR 描述，核验本次引入提交的 DCO 签署")
-    lines.append("")
-
     if not findings:
         lines.extend(["未发现问题。", ""])
     for severity, label in SEVERITY_LABELS.items():
-        items = [item for item in findings if item["severity"] == severity]
+        items = [item for item in findings if item.severity == severity]
         if items:
-            lines.extend([f"## {label}", ""])
+            heading = "信息" if severity == "info" else f"{label}风险"
+            lines.extend([f"## {heading}", ""])
             for item in items:
                 lines.extend(render_finding_record(item))
+    if run_link:
+        lines.extend([f"[查看本次巡检详情]({run_link})", ""])
     return "\n".join(lines)
 
 
@@ -1490,117 +1494,33 @@ def audit_decision(summary: dict[str, int], pull_request: bool) -> str:
     return "未发现阻断性合规风险"
 
 
-def render_finding_record(item: dict) -> list[str]:
-    title = html.escape(str(item.get("title") or "未命名问题"))
-    lines = [
+def render_finding_record(item: Finding) -> list[str]:
+    location = item.file or "仓库整体"
+    if item.line is not None:
+        location += f":{item.line}"
+    evidence = f"`{location}`"
+    if item.evidence:
+        evidence += f" — {html.escape(item.evidence, quote=False)}"
+    return [
         "<details>",
-        f"<summary><strong>{title}</strong></summary>",
+        f"<summary><strong>{item.rule_id}｜{html.escape(item.title)}</strong></summary>",
         "",
-        f"**编号：** `{item.get('rule_id', '?')}`",
+        f"**问题详情**　{html.escape(item.detail, quote=False)}",
         "",
-        f"**问题详情：** {item.get('detail', '')}",
+        f"**判定依据**　{html.escape(RULE_STANDARDS[item.rule_id], quote=False)}",
         "",
-        f"**判定依据：** {judgement_basis(item)}",
+        f"**证据来源**　{evidence}",
         "",
-        f"**证据来源：** {evidence_source(item)}",
+        f"**整改建议**　{html.escape(item.recommendation, quote=False)}",
         "",
-    ]
-    lines.extend([f"**影响说明：** {impact_description(item)}", "", "</details>", ""])
-    return lines
-
-
-def judgement_basis(item: dict) -> str:
-    rule_id = str(item.get("rule_id") or "")
-    standard = RULE_STANDARDS.get(rule_id)
-    if standard:
-        return f"命中 `{rule_id}` 规则。{standard}"
-    return f"命中 `{rule_id}` 规则；该规则属于 {CATEGORY_LABELS.get(item.get('category'), item.get('category', '未分类'))} 检查项。"
-
-
-def evidence_source(item: dict) -> str:
-    location = format_location(item)
-    evidence = item.get("evidence")
-    if evidence:
-        return f"{location}；命中内容：{evidence}"
-    return location
-
-
-def impact_description(item: dict) -> str:
-    rule_id = str(item.get("rule_id") or "")
-    category = str(item.get("category") or "")
-    if rule_id.startswith("GOV-"):
-        return "该项影响 PR 审查信息的完整性；补齐模板要求后，维护者才能准确判断变更范围、验证情况和待确认事项。"
-    if rule_id.startswith("LIC-"):
-        return "该项表示许可证或第三方授权材料尚不足以自动确认发布边界；需要补齐登记、许可证文本或依赖闭包核对。"
-    if rule_id == "PRIV-001":
-        return "该项表示构建产物可能包含本地主机名、用户名等个人环境信息；应清理相关标识并复核发布内容。"
-    if rule_id.startswith("TEL-") or category == "privacy":
-        return "该项表示数据处理行为需要进一步确认告知、同意、最小化和留存边界；应结合真实数据流和发布配置复核。"
-    if rule_id.startswith("REL-"):
-        return "该项表示发布范围可能包含非产品内容；应核对文件用途、公开必要性以及其中的个人或内部信息。"
-    if rule_id.startswith("DEP-"):
-        return "该项影响依赖的可复现性、完整性或声明准确性；应补充版本固定、哈希校验或第三方依赖说明。"
-    if rule_id.startswith("SEC-"):
-        return "若命中内容为真实凭据，应立即轮换并核查使用记录；自动扫描结果仍需人工排除示例值和误报。"
-    if rule_id.startswith("LOCAL-"):
-        return "该项通常不阻断发布；应确认本地配置或私有目录不会进入提交、构建产物和发布包。"
-    return "该项需要按对应规则补充确认或整改；自动化结果仅作为工程审查输入。"
-
-
-def render_priority_section(findings: list[dict]) -> list[str]:
-    priority_items = [
-        item
-        for item in findings
-        if SEVERITY_ORDER.get(item.get("severity", "info"), 99) <= SEVERITY_ORDER["high"]
-    ]
-    if not priority_items:
-        return []
-
-    lines = [
-        "## 优先处理清单",
-        "",
-        "以下仅列严重和高风险项，用于安排整改顺序；完整说明见后文问题明细。",
+        "</details>",
         "",
     ]
-    for index, item in enumerate(priority_items, start=1):
-        category = CATEGORY_LABELS.get(item.get("category"), item.get("category", "未分类"))
-        lines.append(
-            f"{index}. **{SEVERITY_LABELS.get(item.get('severity'), item.get('severity'))}｜{category}｜`{item.get('rule_id')}` {item.get('title')}**"
-        )
-        lines.append(f"   位置：{format_location(item)}")
-        lines.append(f"   处理方向：{item.get('recommendation')}")
-    lines.append("")
-    return lines
 
 
-def format_location(item: dict) -> str:
-    location = item.get("file") or "仓库整体"
-    if item.get("line"):
-        location += f":{item['line']}"
-    return f"`{location}`"
-
-
-def build_payload(
-    findings: list[Finding],
-    pull_request: PullRequestContext | None,
-) -> dict:
-    sorted_findings = sort_findings(findings)
-    payload = {
-        "schema_version": 1,
-        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-        "project": "harken",
-        "scope": "full_tracked_tree_and_pull_request" if pull_request else "full_tracked_tree",
-        "highest_severity": highest_severity(sorted_findings),
-        "summary": summarize(sorted_findings),
-        "findings": [dataclasses.asdict(finding) for finding in sorted_findings],
-    }
-    return payload
-
-
-def run_audit() -> dict:
+def run_audit(pull_request: PullRequestContext | None) -> list[Finding]:
     files = tracked_files()
     findings: list[Finding] = []
-    pull_request = load_pull_request_context()
     rule_pull_request_governance(pull_request, findings)
     rule_pull_request_dco(pull_request, findings)
     rule_license(files, findings)
@@ -1613,12 +1533,12 @@ def run_audit() -> dict:
     rule_build_identity(files, findings)
     rule_miniaudio_scope(files, findings)
     rule_local_files(findings)
-    return build_payload(findings, pull_request)
+    return sort_findings(findings)
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--json-out", default=".temp/compliance/compliance-report.json")
+    parser.add_argument("--publish-github", action="store_true", help="Publish this run to GitHub Actions.")
     parser.add_argument("--markdown-out", default=".temp/compliance/compliance-report.md")
     parser.add_argument(
         "--fail-on",
@@ -1632,34 +1552,34 @@ def main(argv: list[str]) -> int:
     )
     args = parser.parse_args(argv)
 
-    payload = run_audit()
-    json_path = REPO_ROOT / args.json_out
+    pull_request = load_pull_request_context()
+    findings = run_audit(pull_request)
+    summary = summarize(findings)
+    run_link = github.run_url() if args.publish_github else ""
+    markdown = render_markdown(findings, summary, pull_request is not None, run_link)
     md_path = REPO_ROOT / args.markdown_out
-    json_path.parent.mkdir(parents=True, exist_ok=True)
     md_path.parent.mkdir(parents=True, exist_ok=True)
-    json_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    md_path.write_text(render_markdown(payload), encoding="utf-8")
+    md_path.write_text(markdown, encoding="utf-8")
 
-    summary = payload["summary"]
-    print(
-        "compliance audit complete: "
-        f"highest={payload['highest_severity']} "
-        f"critical={summary.get('critical', 0)} high={summary.get('high', 0)} "
-        f"medium={summary.get('medium', 0)} low={summary.get('low', 0)} "
-        f"info={summary.get('info', 0)}"
-    )
-    print(f"json: {json_path}")
+    counts = " ".join(f"{level}={count}" for level, count in summary.items())
+    print(f"compliance audit complete: highest={highest_severity(findings)} {counts}")
     print(f"markdown: {md_path}")
+    if args.publish_github:
+        github.publish(markdown, findings, run_link)
     if args.fail_on:
         threshold = SEVERITY_ORDER[args.fail_on]
         if any(
-            SEVERITY_ORDER[item["severity"]] <= threshold
-            and (not args.fail_category or item["category"] == args.fail_category)
-            for item in payload["findings"]
+            SEVERITY_ORDER[item.severity] <= threshold
+            and (not args.fail_category or item.category == args.fail_category)
+            for item in findings
         ):
             return 1
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+    try:
+        raise SystemExit(main(sys.argv[1:]))
+    except github.PublishError as exc:
+        print(f"github publish error: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc

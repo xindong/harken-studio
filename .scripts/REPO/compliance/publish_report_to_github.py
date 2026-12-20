@@ -1,24 +1,23 @@
-#!/usr/bin/env python3
 """Publish a compliance audit to the Actions summary, a PR or GitHub Issues."""
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import os
-import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+if TYPE_CHECKING:
+    from compliance_audit import Finding
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
 
 PR_REPORT_MARKER = "<!-- harken_quality_pr_report "
 GITHUB_COMMENT_LIMIT = 65_536
+STEP_SUMMARY_BYTES = 1024 * 1024
 ISSUE_LABELS = ["qa", "qa/report/compliance"]
 
 SEVERITY_LABELS = {
@@ -169,12 +168,6 @@ def next_link(header: str) -> str | None:
     return None
 
 
-def load_payload(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        raise PublishError(f"Report JSON does not exist: {path}")
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
 def run_url() -> str:
     explicit = os.environ.get("GITHUB_RUN_URL", "").strip()
     if explicit:
@@ -187,14 +180,6 @@ def run_url() -> str:
     return ""
 
 
-def markdown_summary_line(payload: dict[str, Any]) -> str:
-    counts = payload["summary"]
-    return (
-        f"critical {counts['critical']} | high {counts['high']} | "
-        f"medium {counts['medium']} | low {counts['low']} | info {counts['info']}"
-    )
-
-
 def compact(value: Any, limit: int = 160) -> str:
     text = " ".join(str(value or "").split())
     if len(text) <= limit:
@@ -202,50 +187,34 @@ def compact(value: Any, limit: int = 160) -> str:
     return text[: max(0, limit - 1)] + "..."
 
 
-def table_value(value: Any) -> str:
-    text = str(value if value is not None else "").replace("\r", " ").replace("\n", "<br>")
-    return text.replace("|", "\\|") or "-"
-
-
-def plain_value(value: Any) -> str:
-    text = str(value if value is not None else "").strip()
-    return text or "-"
-
-
-def location_text(item: dict[str, Any]) -> str:
-    file_path = str(item.get("file") or "").strip()
-    if not file_path:
-        return "repository"
-    if item.get("line") is not None:
-        return f"{file_path}:{item.get('line')}"
-    return file_path
-
-
-def issue_marker(item: dict[str, Any]) -> str:
-    key = [item["rule_id"], item.get("file"), item.get("evidence") or item.get("line")]
+def issue_marker(item: Finding) -> str:
+    key = [item.rule_id, item.file, item.evidence or item.line]
     digest = hashlib.sha256(json.dumps(key).encode("utf-8")).hexdigest()
     return f"<!-- harken_quality_finding {digest} -->"
 
 
-def issue_body(item: dict[str, Any], marker: str, run_link: str) -> str:
+def issue_body(item: Finding, marker: str, run_link: str) -> str:
+    location = item.file or "repository"
+    if item.line is not None:
+        location += f":{item.line}"
     lines = [
         marker,
         "",
-        f"- Rule: `{item['rule_id']}`",
-        f"- Severity: `{item['severity']}`",
-        f"- Location: `{location_text(item)}`",
-        f"- Commit: `{plain_value(os.environ.get('GITHUB_SHA'))}`",
+        f"- Rule: `{item.rule_id}`",
+        f"- Severity: `{item.severity}`",
+        f"- Location: `{location}`",
+        f"- Commit: `{os.environ.get('GITHUB_SHA', '-')}`",
     ]
     if run_link:
         lines.append(f"- Run: {run_link}")
-    lines.extend(["", "## Detail", "", item["detail"]])
-    if item.get("evidence"):
-        lines.extend(["", "## Evidence", "", item["evidence"]])
-    lines.extend(["", "## Recommendation", "", item["recommendation"]])
+    lines.extend(["", "## Detail", "", item.detail])
+    if item.evidence:
+        lines.extend(["", "## Evidence", "", item.evidence])
+    lines.extend(["", "## Recommendation", "", item.recommendation])
     return "\n".join(lines)
 
 
-def sync_issues(client: GitHubClient, findings: list[dict[str, Any]], run_link: str) -> int:
+def sync_issues(client: GitHubClient, findings: list[Finding], run_link: str) -> int:
     if not findings:
         return 0
     existing = {(issue.get("body") or "").partition("\n")[0].strip() for issue in client.list_open_issues()}
@@ -255,71 +224,37 @@ def sync_issues(client: GitHubClient, findings: list[dict[str, Any]], run_link: 
         marker = issue_marker(item)
         if marker in existing:
             continue
-        severity = item["severity"]
+        severity = item.severity
         labels = [*ISSUE_LABELS, f"severity/{severity}"]
         for label in labels:
             if label not in ensured_labels:
                 client.ensure_label(label)
                 ensured_labels.add(label)
-        title = f"[Compliance Audit][{SEVERITY_LABELS[severity]}] {compact(item['title'], 120)}"
+        title = f"[Compliance Audit][{SEVERITY_LABELS[severity]}] {compact(item.title, 120)}"
         client.create_issue(title, issue_body(item, marker, run_link), labels)
         existing.add(marker)
         created += 1
     return created
 
 
-def summary_markdown(payload: dict[str, Any], run_link: str) -> str:
-    lines = [
-        "## Compliance Audit",
-        "",
-        f"- Result: {markdown_summary_line(payload)}",
-        f"- Generated at: {payload['generated_at']}",
-        f"- Commit: `{plain_value(os.environ.get('GITHUB_SHA'))}`",
-    ]
+def fit_report(markdown: str, run_link: str, limit: int, *, by_bytes: bool = False) -> str:
+    def size(text: str) -> int:
+        return len(text.encode("utf-8")) if by_bytes else len(text)
+
+    if size(markdown) <= limit:
+        return markdown
+    footer = "\n\n> 报告过长，完整报告见本次运行的 `compliance-audit` 附件。\n"
     if run_link:
-        lines.append(f"- Run: {run_link}")
-    lines.extend(["- Artifact: `compliance-audit`", ""])
-    findings = payload["findings"]
-    if findings:
-        lines.extend(["### All Findings", "", "| Severity | Source | Title | Location |", "| --- | --- | --- | --- |"])
-        for item in findings:
-            lines.append(
-                f"| `{table_value(item['severity'])}` | `{table_value(item['rule_id'])}` | "
-                f"{table_value(compact(item['title'], 100))} | `{table_value(location_text(item))}` |"
-            )
-        lines.append("")
+        footer += f"\n[查看本次巡检详情]({run_link})\n"
+    budget = limit - size(footer)
+    if by_bytes:
+        prefix = markdown.encode("utf-8")[:budget].decode("utf-8", errors="ignore")
     else:
-        lines.extend(["No confirmed findings in this run.", ""])
-    return "\n".join(lines)
-
-
-def append_step_summary(markdown: str) -> None:
-    summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
-    if summary_path:
-        with Path(summary_path).open("a", encoding="utf-8") as out:
-            print(markdown, file=out)
-    else:
-        print(markdown)
-
-
-def pr_comment_body(report_markdown: str, run_link: str) -> str:
-    lines = [
-        f"{PR_REPORT_MARKER}-->",
-        "",
-        f"- Commit: `{plain_value(os.environ.get('GITHUB_SHA'))}`",
-    ]
-    if run_link:
-        lines.append(f"- Run: {run_link}")
-    lines.extend(["- Artifact: `compliance-audit`", "", report_markdown.strip(), ""])
-    rendered = "\n".join(lines)
-    if len(rendered) <= GITHUB_COMMENT_LIMIT:
-        return rendered
-
-    footer = "\n\n> The report exceeded GitHub's comment size limit and was truncated."
-    if run_link:
-        footer += f" The complete artifact is available from {run_link}."
-    available = GITHUB_COMMENT_LIMIT - len(footer)
-    return rendered[:available].rstrip() + footer
+        prefix = markdown[:budget]
+    before, closing, _ = prefix.rpartition("</details>")
+    if closing:
+        return before + closing + footer
+    return prefix.partition("\n## ")[0].rstrip() + footer
 
 
 def comment_pull_request(client: GitHubClient, pr_number: int, body: str) -> None:
@@ -330,50 +265,29 @@ def comment_pull_request(client: GitHubClient, pr_number: int, body: str) -> Non
     client.create_comment(pr_number, body)
 
 
-def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--report-json", required=True)
-    parser.add_argument("--report-markdown")
-    parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
-    parser.add_argument("--token", default=os.environ.get("GITHUB_TOKEN", ""))
-    parser.add_argument("--api-url", default=os.environ.get("GITHUB_API_URL", "https://api.github.com"))
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--sync-issues", action="store_true")
-    mode.add_argument("--comment-pr", type=int)
-    parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args(argv)
+def publish(markdown: str, findings: list[Finding], run_link: str) -> None:
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with Path(summary_path).open("a", encoding="utf-8") as out:
+            out.write(fit_report(markdown, run_link, STEP_SUMMARY_BYTES, by_bytes=True))
 
-    if args.sync_issues and os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
-        parser.error("--sync-issues is only available for workflow_dispatch")
-    if args.comment_pr is not None and (args.comment_pr <= 0 or not args.report_markdown):
-        parser.error("--comment-pr requires a positive PR number and --report-markdown")
+    event = os.environ.get("GITHUB_EVENT_NAME")
+    pr_number = os.environ.get("COMMENT_PR_NUMBER")
+    if event == "pull_request":
+        if not pr_number:
+            return
+    elif event not in {"schedule", "workflow_dispatch"} or not findings:
+        return
 
-    payload = load_payload(REPO_ROOT / args.report_json)
-    link = run_url()
-    if not args.sync_issues:
-        append_step_summary(summary_markdown(payload, link))
-        if args.comment_pr is None:
-            return 0
-        markdown = (REPO_ROOT / args.report_markdown).read_text(encoding="utf-8")
-        body = pr_comment_body(markdown, link)
-
-    if args.dry_run:
-        print("Dry run: skipping GitHub writes.")
-        return 0
-    if not args.repo or not args.token:
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    token = os.environ.get("GITHUB_TOKEN")
+    if not repo or not token:
         raise PublishError("GITHUB_REPOSITORY and GITHUB_TOKEN are required for GitHub publishing.")
-    client = GitHubClient(repo=args.repo, token=args.token, api_url=args.api_url)
-    if args.sync_issues:
-        created = sync_issues(client, payload["findings"], link)
-        append_step_summary(f"Created {created} compliance issue(s).")
+    client = GitHubClient(repo=repo, token=token, api_url=os.environ.get("GITHUB_API_URL", "https://api.github.com"))
+    if event == "pull_request":
+        marker = f"{PR_REPORT_MARKER}-->\n\n"
+        body = marker + fit_report(markdown, run_link, GITHUB_COMMENT_LIMIT - len(marker))
+        comment_pull_request(client, int(pr_number), body)
     else:
-        comment_pull_request(client, args.comment_pr, body)
-    return 0
-
-
-if __name__ == "__main__":
-    try:
-        raise SystemExit(main(sys.argv[1:]))
-    except PublishError as exc:
-        print(f"github publish error: {exc}", file=sys.stderr)
-        raise SystemExit(2) from exc
+        created = sync_issues(client, findings, run_link)
+        print(f"Created {created} compliance issue(s).")
