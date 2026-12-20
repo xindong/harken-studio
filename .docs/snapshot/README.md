@@ -10,5 +10,5 @@
 |---|---|
 | [Studio](studio/) | 工程创作、界面操作、试听反馈、命令、Hub 调用的启动参数与打包交付 |
 | [Engine](engine/) | Pack 媒体加载、运行时结果码与试听状态码 |
-| [Unity Integration](integration/) | 集成包兼容性、资源加载、语言切换与游戏会话 |
-| [Hub](hub/) | 版本分发、工程启动、集成包管理与命令行操作 |
+| [Unity Integration](integration/) | 兼容性、资源加载与语言切换、场景组件、会话状态 |
+| [Hub](hub/) | 版本安装与更新、工程登记与启动、Unity 集成包管理、命令行操作 |
