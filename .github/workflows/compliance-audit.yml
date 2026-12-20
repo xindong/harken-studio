@@ -14,15 +14,13 @@ on:
 
 jobs:
   compliance-audit:
-    name: Full-tree compliance audit
-    if: github.event_name == 'pull_request'
+    name: compliance-audit
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: write
-    env:
-      COMMENT_PR_NUMBER: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.number || '' }}
-    steps: &audit_steps
+      issues: write
+    concurrency: compliance-${{ github.event_name == 'pull_request' && github.run_id || 'issues' }}
+    steps:
       - name: Checkout full repository tree
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -36,6 +34,10 @@ jobs:
       - name: Run and publish compliance audit
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMENT_PR_NUMBER: >-
+            ${{ github.event_name == 'pull_request' &&
+                github.event.pull_request.head.repo.full_name == github.repository &&
+                github.event.pull_request.number || '' }}
         run: python .scripts/REPO/compliance/compliance_audit.py --publish-github
 
       - name: Upload audit artifact
@@ -46,13 +48,3 @@ jobs:
           path: .temp/compliance/compliance-report.md
           include-hidden-files: true
           if-no-files-found: error
-
-  repository-audit:
-    name: Repository compliance audit
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      issues: write
-    concurrency: compliance-issues
-    steps: *audit_steps
