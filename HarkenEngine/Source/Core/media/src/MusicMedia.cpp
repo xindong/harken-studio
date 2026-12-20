@@ -313,20 +313,53 @@ VnResult MusicMediaReservation::Rebase(const MusicMediaRequest& next, MusicMedia
     return MoveCoverage(next, proof);
 }
 
+static bool SameCursor(const MusicMediaRequest& prior, const MusicMediaRequest& next, Frame frames) noexcept {
+    return next.leaf && next.sound != VnObjectId{} && next.sound == prior.sound &&
+        next.resourceClosureToken == prior.resourceClosureToken && next.contentRevision == prior.contentRevision &&
+        (!next.sourceGeneration || next.sourceGeneration == prior.sourceGeneration) &&
+        (next.decodeEpoch == prior.decodeEpoch ||
+         (prior.decodeEpoch == prior.key.attempt && next.decodeEpoch == next.key.attempt)) &&
+        next.sourceStartFrame == prior.sourceStartFrame && next.sourcePhase.low == prior.sourcePhase.low &&
+        next.sourcePhase.high == prior.sourcePhase.high && next.loopStartFrame == prior.loopStartFrame &&
+        next.loopCount == prior.loopCount && (next.loopEndFrame ? next.loopEndFrame : frames) == prior.loopEndFrame &&
+        next.lookaheadFrames == prior.lookaheadFrames;
+}
+
+bool MusicMediaReservation::Retime(const MusicMediaRequest& next, MusicMediaProof& proof) noexcept {
+    auto key = request_.key;
+    key.attempt = next.key.attempt;
+    if (!token_.generation || (proof_.state != MusicMediaState::Buffering && proof_.state != MusicMediaState::Covered) ||
+        next.key != key || next.key.attempt < request_.key.attempt ||
+        !SameCursor(request_, next, facts_.frameCount)) return false;
+    Window window{.r = next};
+    if (!window.Init(facts_.frameCount)) return false;
+    StreamManager::PlaybackObservation current{};
+    if (!streams_->CapturePlayback(proof_.ringToken, &current) ||
+        current.preparationGeneration != token_.generation || current.sourceGeneration != request_.sourceGeneration ||
+        current.contentRevision != request_.contentRevision ||
+        (current.state != StreamManager::PreparationState::Preparing &&
+         current.state != StreamManager::PreparationState::Ready) ||
+        std::max(window.frames, Frame{next.preferredPrebufferFrames}) >
+            std::max(current.bufferedFrames, current.prebufferTargetFrames)) return false;
+
+    request_ = next;
+    request_.sourceGeneration = facts_.sourceGeneration;
+    request_.loopEndFrame = window.loopEnd;
+    proof_.key = next.key;
+    proof_.leaf = next.leaf;
+    proof_.decodeEpoch = next.decodeEpoch;
+    proof_.firstFrame = proof_.coveredThroughExclusive = next.firstFrame;
+    proof_.state = MusicMediaState::Buffering;
+    proof_.result = VN_BACKPRESSURE;
+    proof = proof_;
+    return true;
+}
+
 VnResult MusicMediaReservation::MoveCoverage(const MusicMediaRequest& next, MusicMediaProof& proof) noexcept {
     const auto& prior = request_;
     if (proof_.state != MusicMediaState::Covered || !streams_ || !proof_.decoded ||
-        !proof_.decodedSourceFrames || !next.leaf ||
-        next.sound == VnObjectId{} || next.sound != prior.sound ||
-        next.resourceClosureToken != prior.resourceClosureToken || next.contentRevision != prior.contentRevision ||
-        (next.sourceGeneration && next.sourceGeneration != prior.sourceGeneration) ||
-        (next.decodeEpoch != prior.decodeEpoch &&
-            (prior.decodeEpoch != prior.key.attempt || next.decodeEpoch != next.key.attempt)) ||
-        next.sourceStartFrame != prior.sourceStartFrame || next.sourcePhase.low != prior.sourcePhase.low ||
-        next.sourcePhase.high != prior.sourcePhase.high || next.sourcePerOutput != prior.sourcePerOutput ||
-        next.loopStartFrame != prior.loopStartFrame || next.loopCount != prior.loopCount ||
-        (next.loopEndFrame ? next.loopEndFrame : facts_.frameCount) != prior.loopEndFrame ||
-        next.lookaheadFrames != prior.lookaheadFrames ||
+        !proof_.decodedSourceFrames || !SameCursor(prior, next, facts_.frameCount) ||
+        next.sourcePerOutput != prior.sourcePerOutput ||
         (next.preferredPrebufferFrames > prior.preferredPrebufferFrames &&
             next.preferredPrebufferFrames > proof_.contiguousSourceFrames) ||
         next.firstFrame < prior.firstFrame || next.requiredThroughExclusive <= next.firstFrame ||

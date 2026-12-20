@@ -499,6 +499,60 @@ TEST(MusicMedia, RetargetAfterQueueAdvanceKeepsOnlyTheExactPrivateCoverage) {
     EXPECT_TRUE(Reclaimed(streams));
 }
 
+TEST(MusicMedia, RetimeReprovesAnUnconsumedReadWithoutChangingItsRing) {
+    StreamManager streams(Config());
+    const auto file = std::make_shared<Bytes>();
+    const auto range = Pcm(file);
+    ASSERT_TRUE(range);
+    auto request = Request(*range);
+    MusicMediaReservation loan;
+    MusicMediaProof proof;
+    file->stall = true;
+    ASSERT_EQ(VN_BACKPRESSURE, loan.Prepare(streams, request, range, proof));
+    ASSERT_TRUE(Until([&] { return file->allReads.load() != 0; }));
+    const auto first = proof;
+    auto next = request;
+    next.firstFrame += 8192;
+    next.requiredThroughExclusive += 8192;
+    next.sourcePerOutput = .5;
+    ++next.key.attempt;
+    ++next.decodeEpoch;
+    ++next.leaf;
+    const auto retained = loan.Retime(next, proof);
+    file->stall = false;
+    ASSERT_TRUE(retained);
+    EXPECT_EQ(VN_STALE_HANDLE, loan.Poll(request.key, proof));
+    ASSERT_EQ(VN_OK, Await(loan, proof));
+    EXPECT_EQ(first.ringToken, proof.ringToken);
+    EXPECT_EQ(first.preparationGeneration, proof.preparationGeneration);
+    const auto ready = proof;
+    const auto reads = file->allReads.load();
+    auto invalid = next;
+    ++invalid.sourceStartFrame;
+    EXPECT_FALSE(loan.Retime(invalid, proof));
+    invalid = next;
+    ++invalid.key.transportEpoch;
+    EXPECT_FALSE(loan.Retime(invalid, proof));
+    invalid = next;
+    invalid.preferredPrebufferFrames = UINT32_MAX;
+    EXPECT_FALSE(loan.Retime(invalid, proof));
+    EXPECT_EQ(ready.key, proof.key);
+    request.key.attempt = next.key.attempt + 1;
+    request.decodeEpoch = request.key.attempt;
+    request.leaf = next.leaf + 1;
+    ASSERT_TRUE(loan.Retime(request, proof));
+    StreamManager::PreparedStream stream;
+    EXPECT_EQ(VN_STALE_HANDLE, loan.Take(ready, stream));
+    EXPECT_EQ(VN_STALE_HANDLE, loan.Take(proof, stream));
+    ASSERT_EQ(VN_OK, Await(loan, proof));
+    EXPECT_EQ(request.requiredThroughExclusive, proof.coveredThroughExclusive);
+    EXPECT_EQ(first.ringToken, proof.ringToken);
+    EXPECT_EQ(reads, file->allReads.load());
+    loan.Cancel();
+    EXPECT_FALSE(loan.Retime(next, proof));
+    EXPECT_TRUE(Reclaimed(streams));
+}
+
 TEST(MusicMedia, SlowReadCancellationCannotTransferIntoReusedSlot) {
     StreamManager streams(Config());
     const auto file = std::make_shared<Bytes>();

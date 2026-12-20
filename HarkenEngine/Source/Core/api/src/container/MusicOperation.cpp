@@ -207,10 +207,9 @@ bool RetainedTarget(const mu::TreePlan& plan, const mu::Change& change) noexcept
     return false;
 }
 
-VnResult StageTransition(Tree& tree, const mu::Change& change, U64 now, U64 through) {
+VnResult StageTransition(Tree& tree, const mu::Change& change, U64 now) {
     const auto lock = LockFrame(change);
-    if (change.stage == mu::ChangeStage::Cancelled || change.stage == mu::ChangeStage::Complete ||
-        std::min(change.firstExecution, lock) >= through) return VN_OK;
+    if (change.stage == mu::ChangeStage::Cancelled || change.stage == mu::ChangeStage::Complete) return VN_OK;
     Op* group = nullptr;
     if (!change.targetReleased && lock >= now && RetainedTarget(tree.plan, change)) {
         auto& op = Operation(tree, change.attempt, Purpose::Transition, lock);
@@ -242,24 +241,31 @@ VnResult StageTransition(Tree& tree, const mu::Change& change, U64 now, U64 thro
     return VN_OK;
 }
 
-VnResult StageEntry(Tree& tree, const mu::PlannedLeaf& planned, U64 now) {
+VnResult StageEntry(Tree& tree, const mu::PlannedLeaf& planned, U64 now, bool included) {
     auto* leaf = FindMember(tree, planned);
     if (!leaf || leaf->installed || !leaf->binding.render) return VN_OK;
     const auto& need = planned.need;
-    if (need.required.first < now) return VN_BACKPRESSURE;
     const auto* change = Transition(tree.plan, need.attempt.op);
     const bool atLock = change && change->attempt == need.attempt && LockFrame(*change) == need.required.first;
-    auto& op = Operation(tree, need.attempt, atLock ? Purpose::Transition : Purpose::Entry, need.required.first);
-    if (op.published) return VN_STALE_HANDLE;
-    // Replace the old descriptor and the new binding in one snapshot.
-    // Their shared decoder and voice must never see both start gates.
+    Op* previous = nullptr;
     if (atLock) {
         for (const auto& old : tree.operations) {
-            if (old->retired || !old->published || !old->cancelled || old->attempt.op != op.attempt.op) continue;
+            if (old->retired || !old->published || !old->cancelled || old->attempt.op != need.attempt.op) continue;
             if (std::find(old->members.begin(), old->members.end(), leaf) != old->members.end())
-                op.replaces = old.get();
+                previous = old.get();
         }
     }
+    // Replace both sides of a held gate in one snapshot even when the
+    // new sync lies outside the window for admitting new voices.
+    if (!included) {
+        if (!previous) return VN_OK;
+        const auto status = StageTransition(tree, *change, now);
+        if (status != VN_OK) return status;
+    }
+    if (need.required.first < now) return VN_BACKPRESSURE;
+    auto& op = Operation(tree, need.attempt, atLock ? Purpose::Transition : Purpose::Entry, need.required.first);
+    if (op.published) return VN_STALE_HANDLE;
+    if (previous) op.replaces = previous;
     const auto status = AddBinding(op, *leaf, planned, mu::MusicVoiceRole::Target, leaf->binding.endFrame, tree.plan);
     if (status != VN_OK) return status;
     // A clip first installed during a reversal has no original Source
@@ -343,10 +349,12 @@ VnResult StageRegion(Tree& tree, const mu::PlannedLeaf& planned, U64 now) {
 void AttachEvent(Tree& tree, const mu::Event& event, U64 now, U64 through) {
     if (event.frame < now || event.frame == mu::forever) return;
     const auto* change = Transition(tree.plan, event.attempt.op);
-    const bool associated = change && change->attempt == event.attempt &&
+    bool associated = change && change->attempt == event.attempt &&
         std::min(change->firstExecution, LockFrame(*change)) < through;
     for (const auto& op : tree.operations) {
         if (op->cancelled || op->retired) continue;
+        if (op->replaces && change && op->attempt == event.attempt && change->attempt == event.attempt)
+            associated = true;
         if (std::any_of(op->events.begin(), op->events.end(),
                 [&](const auto& known) { return SameEvent(event, known); })) return;
     }
@@ -410,13 +418,14 @@ VnResult StageMusicOperations(Tree& tree, U64 now, std::vector<mu::MusicAudioOpe
             through = std::min(through, change->firstExecution);
     }
     for (const auto& change : tree.plan.changes) {
-        const auto status = StageTransition(tree, change, now, through);
+        if (std::min(change.firstExecution, LockFrame(change)) >= through) continue;
+        const auto status = StageTransition(tree, change, now);
         if (status != VN_OK) return status;
     }
     for (const auto& leaf : tree.plan.leaves) {
-        if (!MusicLeafIncluded(tree.plan, leaf, through)) continue;
-        auto status = StageEntry(tree, leaf, now);
-        if (status == VN_OK) status = StageRegion(tree, leaf, now);
+        const bool included = MusicLeafIncluded(tree.plan, leaf, through);
+        auto status = StageEntry(tree, leaf, now, included);
+        if (status == VN_OK && included) status = StageRegion(tree, leaf, now);
         if (status != VN_OK) return status;
     }
     for (const auto& event : tree.plan.events) AttachEvent(tree, event, now, through);

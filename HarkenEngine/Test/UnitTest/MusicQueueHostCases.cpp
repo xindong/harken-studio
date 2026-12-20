@@ -473,6 +473,91 @@ TEST(MusicQueueHost, UnheardStreamChangesRateWithoutOpeningASecondDecoder) {
     }
 }
 
+TEST(MusicQueueHost, ABufferedSuccessorSurvivesItsStartMovingOutsideTheReadWindow) {
+    for (const auto& [prebuffer, pending] : {std::pair{100u, false}, {144u, false}, {145u, false},
+                                            {100u, true}}) {
+        SCOPED_TRACE(::testing::Message() << prebuffer << " pending " << pending);
+        Host host;
+        QueueScore score{host.pack};
+        const auto a = score.Tone(1, .125f, 0);
+        const auto b = score.Tone(.25, 0, .25f);
+        score.Queue({a, b});
+        BindPitch(host.pack, a.stableId, 0, -1200);
+        const bool reverse = pending || prebuffer != 100;
+        if (reverse) BindVoice(host.pack, b.stableId, VN_TARGET_VOICE_PITCH, 0, -1200, 1);
+        host.pack.additionalMedia.front().stream = true;
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        auto config = HostConfig();
+        config.maxStreams = 1;
+        config.maxVoices = 2;
+        config.prebufferMs = prebuffer;
+        if (prebuffer == 144) config.scheduleHorizonFrames = 8192;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_TRUE(host.pack.Build());
+        ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia.front().planar));
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+        content.hold.store(pending);
+        ASSERT_NO_FATAL_FAILURE(host.Render(156));
+        ASSERT_NO_FATAL_FAILURE(host.Render(14, true));
+        ASSERT_EQ(pending ? 0u : 1u, content.heads.load());
+        ASSERT_EQ(pending, content.entered.load());
+        // The entire successor fits in its ring. Delay either the first
+        // read or any accidental second read across a queue replan.
+        content.hold.store(true);
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        if (reverse) {
+            for (unsigned i = 0; i < 10; ++i) {
+                ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
+                if (pending && i == 5) content.hold.store(false);
+                ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, static_cast<float>(i % 2)));
+            }
+        }
+        ASSERT_NO_FATAL_FAILURE(host.Render(54, true));
+        content.hold.store(false);
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(2)));
+        EXPECT_EQ(pending, content.entered.load());
+        EXPECT_FALSE(content.cancelled.load());
+        EXPECT_EQ(1u, content.heads.load());
+        const auto seam = host.Onset() + host.Audible();
+        EXPECT_GT(seam, host.Onset() + rate);
+        EXPECT_EQ(seam, FirstRight(host));
+        // At half speed the last sample interpolates toward the end of A.
+        CheckSample(host, seam - 2, .125f, 0);
+        CheckSample(host, seam - 1, .0625f, 0);
+        CheckSample(host, seam, 0, .25f);
+        EXPECT_EQ(Frames(reverse ? .5 : .25), std::count_if(host.right.begin(), host.right.end(),
+            [](float v) { return std::abs(v) > .00001f; }));
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    }
+}
+
+TEST(MusicQueueHost, StreamingLookaheadLeavesRoomForTheNextSerialVoice) {
+    Host host;
+    QueueScore score{host.pack};
+    score.Queue({score.Tone(1, .125f, 0), score.Tone(.05, 0, .25f), score.Tone(.025, -.0625f, 0)});
+    host.pack.additionalMedia.front().stream = true;
+    PackBytes init{host.pack.init}, content{host.pack.content};
+    auto config = HostConfig();
+    config.maxStreams = 1;
+    config.maxVoices = 2;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_TRUE(host.pack.Build());
+    ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia.front().planar));
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+    ASSERT_NO_FATAL_FAILURE(host.Render(156));
+    ASSERT_NO_FATAL_FAILURE(host.Render(68, true));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(1.5)));
+    EXPECT_EQ(1u, content.heads.load());
+    const auto seam = host.Onset() + rate;
+    CheckSample(host, seam - 1, .125f, 0);
+    CheckSample(host, seam, 0, .25f);
+    CheckSample(host, seam + Frames(.05) - 1, 0, .25f);
+    CheckSample(host, seam + Frames(.05), -.0625f, 0);
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+}
+
 TEST(MusicQueueHost, LatePitchChangeReusesTheUnheardStreamAtTheNewSeam) {
     for (float cents : {1200.f, -1200.f}) {
         SCOPED_TRACE(cents);

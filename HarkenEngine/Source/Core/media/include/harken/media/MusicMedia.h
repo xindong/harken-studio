@@ -55,6 +55,9 @@ public:
     VnResult Poll(const MusicPlaybackKey& key, MusicMediaProof& proof) noexcept;
     // A postponed handoff may keep its private stream, never another target's.
     VnResult Rebase(const MusicMediaRequest& next, MusicMediaProof& proof) noexcept;
+    // Keep a private read at the same source cursor. Poll must prove the
+    // new output window before Take can transfer it to a voice.
+    bool Retime(const MusicMediaRequest& next, MusicMediaProof& proof) noexcept;
     // A still-private target can follow its original write when an active
     // queue advances first. The planner establishes the write identity.
     VnResult Retarget(const MusicMediaRequest& next, MusicMediaProof& proof) noexcept;
