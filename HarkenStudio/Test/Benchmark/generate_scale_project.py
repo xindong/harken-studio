@@ -172,19 +172,15 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
         source_id = imported["source_ids"][0]
 
         mix_bus = shell.call("create_bus", {"name": "MixBus"})
-        mix_bus_id = mix_bus["bus_id"]
+        mix_bus_guid = mix_bus["id"]
         aux_bus = shell.call("create_bus", {"name": "AuxBus"})
-        aux_bus_id = aux_bus["bus_id"]
-        buses_list = shell.call("list_buses", {})["buses"]
-        mix_bus_guid = next(
-            b["bus_id"] for b in buses_list if b["id"] == mix_bus_id
-        )
+        aux_bus_guid = aux_bus["id"]
 
         shell.call(
             "set_send",
             {
-                "src_bus": "MixBus",
-                "target_bus_id": aux_bus_id,
+                "id": mix_bus_guid,
+                "bus_id": aux_bus_guid,
                 "level": 0.5,
                 "type": "Send",
             },
@@ -193,11 +189,11 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
         atten = shell.call(
             "create_attenuation", {"name": "SeedAtten", "max_distance": 100.0}
         )
-        atten_guid = atten["guid"]
+        atten_guid = atten["id"]
         shell.call(
             "set_attenuation_curve",
             {
-                "guid": atten_guid,
+                "id": atten_guid,
                 "curve": "volume",
                 "points": [
                     {"distance": 0.0, "value": 0.0},
@@ -207,25 +203,25 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
         )
 
         effect = shell.call("create_item", {"type": "Effect", "name": "SeedEffect"})
-        effect_guid = effect["guid"]
+        effect_guid = effect["id"]
 
         var_smooth = shell.call(
             "create_item",
             {"type": "Variable", "name": "VarSmooth", "kind": "Smooth"},
         )
-        var_smooth_guid = var_smooth["guid"]
-        shell.call(
+        var_smooth_guid = var_smooth["id"]
+        var_step_guid = shell.call(
             "create_item",
             {"type": "Variable", "name": "VarStep", "kind": "Step"},
-        )
+        )["id"]
 
         conv = shell.call("create_item", {"type": "Conversion", "name": "SeedConv"})
-        conv_guid = conv["guid"]
+        conv_guid = conv["id"]
 
         shell.call(
             "set_binding",
             {
-                "guid": mix_bus_guid,
+                "id": mix_bus_guid,
                 "binding": {
                     "address": {
                         "hostClass": "bus",
@@ -243,11 +239,11 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
         )
 
         unit_layer = shell.call("create_item", {"type": "Layer", "name": "UnitLayer"})
-        unit_layer_guid = unit_layer["guid"]
+        unit_layer_guid = unit_layer["id"]
         shell.call(
             "set_field_group_field",
             {
-                "definition_guid": unit_layer_guid,
+                "definition_id": unit_layer_guid,
                 "group": "output",
                 "scope": "Shared",
                 "field": "outputBusRef",
@@ -257,7 +253,7 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
         shell.call(
             "set_field_group_field",
             {
-                "definition_guid": unit_layer_guid,
+                "definition_id": unit_layer_guid,
                 "group": "conversion",
                 "scope": "Shared",
                 "field": "settingsRef",
@@ -267,7 +263,7 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
         shell.call(
             "replace_field_group_effects",
             {
-                "definition_guid": unit_layer_guid,
+                "definition_id": unit_layer_guid,
                 "group": "effect",
                 "scope": "Shared",
                 "effects": [
@@ -287,8 +283,8 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
             ("DialogueLayer", ["VoiceContainer", "RadioContainer"]),
         ]
         container_guids: dict[str, str] = {}
-        container_ids: dict[str, int] = {}
-        sound_guids: list[tuple[str, str, int]] = []
+        container_ids: dict[str, str] = {}
+        sound_guids: list[tuple[str, str, str]] = []
         bus_ref_sound_budget = 11
 
         for child_layer_name, containers in layer_specs:
@@ -297,14 +293,14 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
                 {
                     "type": "Layer",
                     "name": child_layer_name,
-                    "parent": "Layers/UnitLayer",
+                    "parent_id": "Layers/UnitLayer",
                 },
             )
-            cl_guid = cl["guid"]
+            cl_guid = cl["id"]
             shell.call(
                 "set_field_group_mode",
                 {
-                    "definition_guid": cl_guid,
+                    "definition_id": cl_guid,
                     "group": "output",
                     "scope": "Shared",
                     "mode": "Local",
@@ -313,7 +309,7 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
             shell.call(
                 "set_field_group_field",
                 {
-                    "definition_guid": cl_guid,
+                    "definition_id": cl_guid,
                     "group": "output",
                     "scope": "Shared",
                     "field": "outputBusRef",
@@ -328,16 +324,16 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
                     {
                         "type": "Container",
                         "name": container_name,
-                        "parent": c_path,
+                        "parent_id": c_path,
                     },
                 )
-                cont_guid = cont["guid"]
+                cont_guid = cont["id"]
                 container_guids[container_name] = cont_guid
-                container_ids[container_name] = cont["authoring_handle"]
+                container_ids[container_name] = cont_guid
                 shell.call(
                     "set_field_group_mode",
                     {
-                        "definition_guid": cont_guid,
+                        "definition_id": cont_guid,
                         "group": "output",
                         "scope": "Shared",
                         "mode": "Local",
@@ -346,7 +342,7 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
                 shell.call(
                     "set_field_group_field",
                     {
-                        "definition_guid": cont_guid,
+                        "definition_id": cont_guid,
                         "group": "output",
                         "scope": "Shared",
                         "field": "outputBusRef",
@@ -363,18 +359,18 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
                         {
                             "type": "Sound",
                             "name": s_name,
-                            "parent": sound_parent,
+                            "parent_id": sound_parent,
                         },
                     )
-                    s_guid = snd["guid"]
-                    s_oid = snd["authoring_handle"]
+                    s_guid = snd["id"]
+                    s_oid = s_guid
                     sound_guids.append((s_name, s_guid, s_oid))
 
                     entry_id = str(uuid.uuid4())
                     shell.call(
                         "set_item_property",
                         {
-                            "path": s_guid,
+                            "id": s_guid,
                             "property": "sources",
                             "value": {
                                 "plain": {
@@ -394,7 +390,7 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
                     shell.call(
                         "set_item_property",
                         {
-                            "path": s_guid,
+                            "id": s_guid,
                             "property": "volume",
                             "value": -1.5 if idx % 2 == 0 else -3.0,
                         },
@@ -403,7 +399,7 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
                         shell.call(
                             "set_item_property",
                             {
-                                "path": s_guid,
+                                "id": s_guid,
                                 "property": "notes",
                                 "value": f"Scale seed {stem} variation {idx:02d}",
                             },
@@ -414,7 +410,7 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
                         shell.call(
                             "set_field_group_mode",
                             {
-                                "definition_guid": s_guid,
+                                "definition_id": s_guid,
                                 "group": "output",
                                 "scope": "Shared",
                                 "mode": "Local",
@@ -423,7 +419,7 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
                         shell.call(
                             "set_field_group_field",
                             {
-                                "definition_guid": s_guid,
+                                "definition_id": s_guid,
                                 "group": "output",
                                 "scope": "Shared",
                                 "field": "outputBusRef",
@@ -435,7 +431,7 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
                         shell.call(
                             "set_field_group_mode",
                             {
-                                "definition_guid": s_guid,
+                                "definition_id": s_guid,
                                 "group": "spatialRating",
                                 "scope": "Shared",
                                 "mode": "Local",
@@ -444,7 +440,7 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
                         shell.call(
                             "set_field_group_field",
                             {
-                                "definition_guid": s_guid,
+                                "definition_id": s_guid,
                                 "group": "spatialRating",
                                 "scope": "Shared",
                                 "field": "spatial.is3DEnabled",
@@ -454,7 +450,7 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
                         shell.call(
                             "set_field_group_field",
                             {
-                                "definition_guid": s_guid,
+                                "definition_id": s_guid,
                                 "group": "spatialRating",
                                 "scope": "Shared",
                                 "field": "spatial.attenuationRef",
@@ -466,7 +462,7 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
                         shell.call(
                             "set_binding",
                             {
-                                "guid": s_guid,
+                                "id": s_guid,
                                 "binding": {
                                     "address": {
                                         "hostClass": "voice",
@@ -489,21 +485,21 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
             shell.call(
                 "set_item_property",
                 {
-                    "path": act_play["guid"],
+                    "id": act_play["id"],
                     "property": "steps",
-                    "value": [{"type": "Play", "targetObjectID": cont_oid}],
+                    "value": [{"type": "Play", "target_id": cont_oid}],
                 },
             )
             act_stop = shell.call("create_action", {"name": f"Stop_{stem}"})
             shell.call(
                 "set_item_property",
                 {
-                    "path": act_stop["guid"],
+                    "id": act_stop["id"],
                     "property": "steps",
                     "value": [
                         {
                             "type": "Stop",
-                            "targetObjectID": cont_oid,
+                            "target_id": cont_oid,
                             "fadeTime": 120.0,
                         }
                     ],
@@ -516,9 +512,9 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
             shell.call(
                 "set_item_property",
                 {
-                    "path": act["guid"],
+                    "id": act["id"],
                     "property": "steps",
-                    "value": [{"type": "Play", "targetObjectID": s_oid}],
+                    "value": [{"type": "Play", "target_id": s_oid}],
                 },
             )
 
@@ -527,12 +523,12 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
             shell.call(
                 "set_item_property",
                 {
-                    "path": act["guid"],
+                    "id": act["id"],
                     "property": "steps",
                     "value": [
                         {
                             "type": "SetVariable",
-                            "targetName": "VarStep",
+                            "target_id": var_step_guid,
                             "value": val,
                             "scope": "Global",
                         }
@@ -714,10 +710,6 @@ def generate_scale_project(
             new_name = f"{name}{suffix}" if rename_on_replica else name
             if rename_on_replica:
                 text = text.replace(f'"name": "{name}"', f'"name": "{new_name}"', 1)
-            if bucket == "Actions":
-                text = text.replace(
-                    '"targetName": "VarStep"', f'"targetName": "VarStep{suffix}"'
-                )
             if bucket == "Layers" and rename_on_replica:
                 text = text.replace('"order": 0,', f'"order": {r},', 1)
 

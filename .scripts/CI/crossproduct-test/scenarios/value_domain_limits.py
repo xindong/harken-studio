@@ -26,7 +26,7 @@ def stored_value(studio, project, path: str, field: str):
             for value in node:
                 walk(value)
 
-    walk(studio.call(project, "get_item_info", {"path": path}).get("components", {}))
+    walk(studio.call(project, "get_item_info", {"id": path}).get("components", {}))
     if len(found) != 1:
         raise AssertionError(f"{path}.{field} is not uniquely readable from get_item_info: {found}")
     return found[0]
@@ -45,25 +45,25 @@ def run(ctx) -> None:
         fields = bounded_fields(studio, project, schema_id, settable)
         for edge, pick in (("Min", 0), ("Max", 1)):
             name = f"{schema_id}{edge}"
-            path = studio.call(project, "create_item", {"parent": layer, "name": name, "type": schema_id},
-                               save=True)["path"]
+            created = studio.call(project, "create_item", {"parent_id": layer, "name": name, "type": schema_id},
+                                  save=True)
+            path = created["path"]
             sound_parent = path
             if schema_id == "Container":
-                sound_parent = studio.call(project, "create_item", {"parent": path, "name": f"{name}_Child",
+                sound_parent = studio.call(project, "create_item", {"parent_id": path, "name": f"{name}_Child",
                                                                     "type": "Sound"}, save=True)["path"]
-            studio.call(project, "import_audio", {"path": str(tone), "pack": "Limits",
-                                                  "target_parent_path": sound_parent}, save=True)
+            studio.call(project, "import_audio", {"path": str(tone), "parent_id": sound_parent}, save=True)
             for field in list(fields):
                 bound = fields[field][pick]
                 outside = bound - abs(bound or 1) if pick == 0 else bound + abs(bound or 1)
                 try:
                     studio.call(project, "set_item_property",
-                                {"path": path, "property": field, "value": outside}, save=True)
+                                {"id": path, "property": field, "value": outside}, save=True)
                 except StudioCommandError as error:
                     if error.code == "INVALID_ARGUMENTS":
                         contract_refused.append(f"{schema_id}.{field}={outside}")
                         studio.call(project, "set_item_property",
-                                    {"path": path, "property": field, "value": bound}, save=True)
+                                    {"id": path, "property": field, "value": bound}, save=True)
                         continue
                     if error.code != "FIELD_GROUP_COMMAND_REQUIRED":
                         raise
@@ -77,14 +77,14 @@ def run(ctx) -> None:
             names.append(name)
             studio.run(project, [
                 {"cmd": "create_action", "args": {"name": f"Play{name}"}},
-                {"cmd": "set_item_property", "args": {"path": f"Play{name}", "property": "steps",
-                                                      "value": [{"type": "Play", "targetName": name}]}},
+                {"cmd": "set_item_property", "args": {"id": f"Action:Play{name}", "property": "steps",
+                                                      "value": [{"type": "Play", "target_id": created["id"]}]}},
             ], save=True)
-    studio.call(project, "create_bus", {"name": "LimitBus"}, save=True)
+    limit_bus = studio.call(project, "create_bus", {"name": "LimitBus"}, save=True)["id"]
     bus_range = inspector_fields(studio, project, "Bus")["volume"]
     for bound, outside in ((bus_range["max"], bus_range["max"] + 100), (bus_range["min"], bus_range["min"] - 100)):
-        studio.call(project, "set_bus_volume_db", {"bus_name": "LimitBus", "db": outside}, save=True)
-        stored = next(bus["volume"] for bus in studio.call(project, "list_buses")["buses"] if bus["name"] == "LimitBus")
+        studio.call(project, "set_bus_volume_db", {"id": limit_bus, "db": outside}, save=True)
+        stored = next(bus["volume"] for bus in studio.call(project, "list_buses")["items"] if bus["id"] == limit_bus)
         if not math.isclose(stored, bound, abs_tol=1e-6):
             unclamped.append(f"Bus.volume: wrote {outside}, stored {stored}, bound {bound}")
     ctx.details.update(limits=limits, unclamped=unclamped, refused_by_command_contract=contract_refused,

@@ -31,30 +31,33 @@ def find_key(document, key: str):
 def _create(studio, project, parent, name, kind) -> str:
     arguments = {"name": name, "type": kind}
     if parent:
-        arguments["parent"] = parent
+        arguments["parent_id"] = parent
     return studio.call(project, "create_item", arguments, save=True)["path"]
 
 
 def _sound(studio, project, layer, name, tone, spatial: bool = False) -> str:
-    sound = studio.call(project, "create_item", {"parent": layer, "name": name, "type": "Sound"}, save=True)
-    studio.call(project, "import_audio", {"path": str(tone), "pack": "Content", "target_parent_path": sound["path"]},
-                save=True)
+    sound = studio.call(project, "create_item", {"parent_id": layer, "name": name, "type": "Sound"}, save=True)
+    studio.call(project, "import_audio", {"path": str(tone), "parent_id": sound["id"]}, save=True)
     if spatial:
         studio.run(project, [
-            {"cmd": "set_field_group_mode", "args": {"definition_guid": sound["guid"], "group": "spatialRating",
+            {"cmd": "set_field_group_mode", "args": {"definition_id": sound["id"], "group": "spatialRating",
                                                      "mode": "Local", "scope": "Shared"}},
-            {"cmd": "set_field_group_field", "args": {"definition_guid": sound["guid"], "group": "spatialRating",
+            {"cmd": "set_field_group_field", "args": {"definition_id": sound["id"], "group": "spatialRating",
                                                       "field": "spatial.is3DEnabled", "value": True,
                                                       "scope": "Shared"}},
         ], save=True)
     return sound["path"]
 
 
+def _id(studio, project, reference: str) -> str:
+    return studio.call(project, "get_item_info", {"id": reference})["id"]
+
+
 def _action(studio, project, name, target) -> None:
     studio.run(project, [
         {"cmd": "create_action", "args": {"name": name}},
-        {"cmd": "set_item_property", "args": {"path": name, "property": "steps",
-                                              "value": [{"type": "Play", "targetName": target}]}},
+        {"cmd": "set_item_property", "args": {"id": f"Action:{name}", "property": "steps",
+                                              "value": [{"type": "Play", "target_id": _id(studio, project, target)}]}},
     ], save=True)
 
 
@@ -90,28 +93,28 @@ def build(studio, work: Path) -> dict:
     _sound(studio, project, layer, "Short", tones["short"])
     for name, value in (("Spatial", mix["max"]), ("Flat", mix["min"])):
         path = _sound(studio, project, layer, name, tones["spatial"], spatial=name == "Spatial")
-        studio.call(project, "set_item_property", {"path": path, "property": "spatializationMix", "value": value},
+        studio.call(project, "set_item_property", {"id": path, "property": "spatializationMix", "value": value},
                     save=True)
     for language in LANGUAGES:
         studio.call(project, "add_project_language", {"name": language}, save=True)
     voice = _create(studio, project, layer, "Voice", "Sound")
-    studio.call(project, "set_item_property", {"path": voice, "property": "distinguishLanguage", "value": True},
+    studio.call(project, "set_item_property", {"id": voice, "property": "distinguishLanguage", "value": True},
                 save=True)
     for language in LANGUAGES:
-        studio.call(project, "import_audio", {"path": str(tones[language.lower()]), "pack": "Content",
-                                              "target_parent_path": voice}, save=True)
-    sources = find_key(studio.call(project, "get_item_info", {"path": voice}), "sources")
+        studio.call(project, "import_audio", {"path": str(tones[language.lower()]), "parent_id": voice}, save=True)
+    sources = find_key(studio.call(project, "get_item_info", {"id": voice}), "sources")
     imported = sources["localized"][LANGUAGES[0]]["entries"]
     sources["localized"] = {language: {"active": entry["entryId"], "entries": [entry], "platforms": {}}
                             for language, entry in zip(LANGUAGES, imported)}
-    studio.call(project, "set_item_property", {"path": voice, "property": "sources", "value": sources}, save=True)
+    studio.call(project, "set_item_property", {"id": voice, "property": "sources", "value": sources}, save=True)
     for key, target in (("tone", "Tone"), ("short", "Short"), ("spatial", "Spatial"), ("flat", "Flat"),
                         ("localized", "Voice")):
-        _action(studio, project, ACTIONS[key], target)
+        _action(studio, project, ACTIONS[key], f"{layer}/{target}")
     studio.run(project, [
         {"cmd": "create_action", "args": {"name": "PlayVoiceCaller"}},
-        {"cmd": "set_item_property", "args": {"path": "PlayVoiceCaller", "property": "steps", "value": [
-            {"type": "Play", "targetName": "Voice"}, {"type": "PostAction", "targetName": ACTIONS["localized"]}]}},
+        {"cmd": "set_item_property", "args": {"id": "Action:PlayVoiceCaller", "property": "steps", "value": [
+            {"type": "Play", "target_id": _id(studio, project, voice)},
+            {"type": "PostAction", "target_id": _id(studio, project, f"Action:{ACTIONS['localized']}")}]}},
     ], save=True)
     _create(studio, project, None, VARIABLE, "Variable")
     for setting in ("set_build_project_data_export", "set_build_pack_metadata_export"):
@@ -127,13 +130,13 @@ def build(studio, work: Path) -> dict:
         shutil.copytree(exported, platforms_root / platform)
 
     tone_metadata = json.loads((main / f"{ACTIONS['tone']}.json").read_text(encoding="utf-8"))
-    studio.call(project, "rename_item", {"path": ACTIONS["tone"], "new_name": RENAMED}, save=True)
+    studio.call(project, "rename_item", {"id": f"Action:{ACTIONS['tone']}", "new_name": RENAMED}, save=True)
     renamed = _export(studio, project, default_platform, work / "Export" / "Renamed")
 
     other = studio.create_project(work / "OtherGame")
     other_layer = _create(studio, other, None, "Content", "Layer")
     _sound(studio, other, other_layer, "Tone", tones["tone"])
-    _action(studio, other, ACTIONS["tone"], "Tone")
+    _action(studio, other, ACTIONS["tone"], f"{other_layer}/Tone")
     other_main = _export(studio, other, studio.call(other, "list_project_platforms")["platforms"][0]["id"],
                          work / "Export" / "Other")
 

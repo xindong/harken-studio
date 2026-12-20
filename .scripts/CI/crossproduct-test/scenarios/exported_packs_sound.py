@@ -10,16 +10,19 @@ def author(studio, project, work) -> list[str]:
     tones = [write_tone(work / f"tone_{hz}.wav", hz, TONE_SECONDS) for hz in (440, 660)]
     container = inspector_fields(studio, project, "Container")
 
+    ids = {}
+
     def create(parent, name, kind):
         arguments = {"name": name, "type": kind}
         if parent:
-            arguments["parent"] = parent
-        return studio.call(project, "create_item", arguments, save=True)["path"]
+            arguments["parent_id"] = parent
+        created = studio.call(project, "create_item", arguments, save=True)
+        ids[name] = created["id"]
+        return created["path"]
 
     def sound(parent, name, tone):
         path = create(parent, name, "Sound")
-        studio.call(project, "import_audio", {"path": str(tone), "pack": layer_name, "target_parent_path": path},
-                    save=True)
+        studio.call(project, "import_audio", {"path": str(tone), "parent_id": path}, save=True)
 
     layer_name = "Content"
     layer = create(None, layer_name, "Layer")
@@ -29,9 +32,9 @@ def author(studio, project, work) -> list[str]:
         name = f"{mode}{play_type}"
         path = create(layer, name, "Container")
         studio.run(project, [
-            {"cmd": "set_item_property", "args": {"path": path, "property": "mode",
+            {"cmd": "set_item_property", "args": {"id": path, "property": "mode",
                                                   "value": option(container, "mode", mode)}},
-            {"cmd": "set_item_property", "args": {"path": path, "property": "playType",
+            {"cmd": "set_item_property", "args": {"id": path, "property": "playType",
                                                   "value": option(container, "playType", play_type)}},
         ], save=True)
         for index, tone in enumerate(tones):
@@ -41,8 +44,8 @@ def author(studio, project, work) -> list[str]:
     for target in targets:
         requests += [
             {"cmd": "create_action", "args": {"name": f"Play{target}"}},
-            {"cmd": "set_item_property", "args": {"path": f"Play{target}", "property": "steps",
-                                                  "value": [{"type": "Play", "targetName": target}]}},
+            {"cmd": "set_item_property", "args": {"id": f"Action:Play{target}", "property": "steps",
+                                                  "value": [{"type": "Play", "target_id": ids[target]}]}},
         ]
     studio.run(project, requests, save=True)
     return [f"Play{target}" for target in targets]
