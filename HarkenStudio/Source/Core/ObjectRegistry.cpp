@@ -1466,11 +1466,12 @@ const ObjectEntry* ObjectRegistry::entry(const QUuid& guid) const
     return it == entries_.cend() ? nullptr : &it.value();
 }
 
-bool ObjectRegistry::subobjectIdsAvailable(const QList<QUuid>& guids, const QUuid& owner) const
+bool ObjectRegistry::subobjectIdsAvailable(const QList<QUuid>& guids, const QUuid& owner,
+                                           ObjectKind kind) const
 {
     return std::ranges::all_of(guids, [&](const QUuid& guid) {
         const ObjectEntry* found = entry(guid);
-        return !found || (found->kind != ObjectKind::Item && found->owner == owner);
+        return !found || (found->kind == kind && found->owner == owner);
     });
 }
 

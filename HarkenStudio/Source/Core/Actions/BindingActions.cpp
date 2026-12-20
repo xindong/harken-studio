@@ -129,8 +129,8 @@ ActionResult replaceLedger(ProjectItem* item, const QJsonArray& input, const QSt
     BindingLedger replacement = BindingLedger::fromJson(input);
     QList<QUuid> bindingIds;
     for (const auto& binding : replacement.entries()) bindingIds.append(binding.guid);
-    if (!projectManager->currentProject()->registry().subobjectIdsAvailable(bindingIds, item->guid()))
-        return {false, {}, CommandError::kIdInUse, "Binding guid is already used by another object"};
+    if (!projectManager->currentProject()->registry().subobjectIdsAvailable(bindingIds, item->guid(), ObjectKind::Binding))
+        return {false, {}, CommandError::kIdInUse, "Binding guid is already in use"};
     if (!BindingEditing::apply(
             item, replacement, ActionManager::instance().executeOriginator()))
         return {false, {}, CommandError::kInvalidArguments, "Invalid binding ledger"};
@@ -159,8 +159,8 @@ void registerBindingActions(ActionManager& mgr)
             if (!binding.typed || !isBindableAddress(binding.address))
                 return {false, {}, CommandError::kInvalidArguments, "Invalid binding"};
             if (!ProjectManager::instance().currentProject()->registry().subobjectIdsAvailable(
-                    {binding.guid}, item->guid()))
-                return {false, {}, CommandError::kIdInUse, "Binding guid is already used by another object"};
+                    {binding.guid}, item->guid(), ObjectKind::Binding))
+                return {false, {}, CommandError::kIdInUse, "Binding guid is already in use"};
             const BindingLedger oldLedger = mix->bindings;
             if (!BindingEditing::upsert(
                     item, std::move(binding),

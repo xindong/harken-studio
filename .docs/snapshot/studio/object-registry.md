@@ -38,7 +38,7 @@ GUI、命令层、IPC、CLI 与 AI 助手共用同一套对象引用格式。对
 | 约定 | 规则 |
 |---|---|
 | 字段命名 | 参数与响应字段统一使用 `snake_case`；主对象参数为 `id`（多对象为 `ids`），关联对象参数为 `<角色>_id`（如 `parent_id`、`target_id`、`child_id`、`bus_id`、`clip_id`、`binding_id`、`conversion_id`、`definition_id`） |
-| 预指定 ID | 创建类命令接受可选 `id`（UUID）用于批量编排；已被占用返回 `ID_IN_USE`。写入绑定、效果、Clip、Marker 台账时，调用方给出的子对象 GUID 若已被其他对象或其他所属对象的子对象占用，同样返回 `ID_IN_USE` |
+| 预指定 ID | 创建类命令接受可选 `id`（UUID）用于批量编排；已被占用返回 `ID_IN_USE`。写入绑定、效果、Clip、Marker 台账时，调用方给出的子对象 GUID 只能沿用同一所属对象下同类子对象的原有 GUID，已被其他对象或其他子对象占用时同样返回 `ID_IN_USE` |
 | 标准身份响应 | 对象统一返回 `id`、`name`、`type`、`path`，子对象另含 `owner_id` |
 | 非对象标识 | 媒体与上下文标识保持语义：`source_id`、`platform_id`、`listener_id`、`audition_id`、`template_id`、`schema_id`、`seek_operation_id`；运行时诊断事件中的引擎对象 ID 显式命名为 `runtime_object_id`、`game_object_id` |
 | 列表与查询分页 | 统一参数 `skip`（默认 `0`）、`take`（默认 `100`，范围 `1..1000`）、可选 `revision`；统一响应 `items`、`total`、`has_more`、`revision`；请求 `revision` 与当前不一致返回 `REVISION_CHANGED` |

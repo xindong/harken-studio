@@ -1959,8 +1959,8 @@ ActionResult handleTimelineItemProperty(ProjectManager* projectManager, ProjectI
             return {false, {}, CommandError::kInvalidArguments, error};
         QList<QUuid> clipIds;
         for (const auto& clip : clips->items) clipIds.append(clip.clipGuid);
-        if (!projectManager->currentProject()->registry().subobjectIdsAvailable(clipIds, item->guid()))
-            return {false, {}, CommandError::kIdInUse, "Clip guid is already used by another object"};
+        if (!projectManager->currentProject()->registry().subobjectIdsAvailable(clipIds, item->guid(), ObjectKind::Clip))
+            return {false, {}, CommandError::kIdInUse, "Clip guid is already in use"};
         return TimelineEditing::replaceClips(
             projectManager, item, *clips, originator, undoText);
     }
@@ -1974,8 +1974,8 @@ ActionResult handleTimelineItemProperty(ProjectManager* projectManager, ProjectI
             return {false, {}, CommandError::kInvalidArguments, error};
         QList<QUuid> markerIds;
         for (const auto& marker : markers->items) markerIds.append(marker.markerGuid);
-        if (!projectManager->currentProject()->registry().subobjectIdsAvailable(markerIds, item->guid()))
-            return {false, {}, CommandError::kIdInUse, "Marker guid is already used by another object"};
+        if (!projectManager->currentProject()->registry().subobjectIdsAvailable(markerIds, item->guid(), ObjectKind::Marker))
+            return {false, {}, CommandError::kIdInUse, "Marker guid is already in use"};
         return TimelineEditing::replaceMarkers(
             projectManager, item, *markers, originator, undoText);
     }
@@ -2014,8 +2014,8 @@ ActionResult handleEffectsItemProperty(ProjectManager* projectManager, ProjectIt
     }
     QList<QUuid> effectIds;
     for (const EffectEntry& effect : entries) effectIds.append(effect.guid);
-    if (!project->registry().subobjectIdsAvailable(effectIds, item->guid()))
-        return {false, {}, CommandError::kIdInUse, "Effect guid is already used by another object"};
+    if (!project->registry().subobjectIdsAvailable(effectIds, item->guid(), ObjectKind::Effect))
+        return {false, {}, CommandError::kIdInUse, "Effect guid is already in use"};
     EffectChainLedger checked;
     if (!checked.replace(std::move(entries)))
         return {false, {}, CommandError::kInvalidArguments, "Invalid typed effect chain"};

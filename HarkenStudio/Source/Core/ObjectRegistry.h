@@ -171,7 +171,7 @@ public:
 
     ProjectItem* item(const QUuid& guid) const;
     const ObjectEntry* entry(const QUuid& guid) const;
-    bool subobjectIdsAvailable(const QList<QUuid>& guids, const QUuid& owner) const;
+    bool subobjectIdsAvailable(const QList<QUuid>& guids, const QUuid& owner, ObjectKind kind) const;
     const std::vector<ProjectItem*>& itemsOfType(ProjectItem::Type type) const;
     ProjectItem* callable(ProjectItem::Type type, const QString& name) const;
     const std::vector<ObjectReference>& referencesFrom(const QUuid& guid) const;
