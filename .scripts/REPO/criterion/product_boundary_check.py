@@ -6,7 +6,7 @@ product only through the edges listed in ``ALLOWED_EDGES``; everything else is
 reported. The repository root CMake and ``cmake/`` are shared infrastructure and
 may only select products, never carry their logic.
 
-  python .scripts/REPO/compliance/product_boundary_check.py [--json-out PATH] [--strict]
+  python .scripts/REPO/criterion/product_boundary_check.py [--json-out PATH] [--strict]
 """
 
 from __future__ import annotations

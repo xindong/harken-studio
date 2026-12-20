@@ -75,39 +75,6 @@ CATEGORY_LABELS = {
     "local-working-tree": "本地工作区",
 }
 
-THEME_GROUPS = [
-    (
-        "授权与来源",
-        "直接影响开源商用授权边界，包括项目许可证、第三方/历史代码来源、资产来源记录。",
-        {"license"},
-    ),
-    (
-        "隐私与数据处理",
-        "涉及遥测、设备/账号标识、隐藏持久化、构建身份、对话记录等个人信息或敏感数据处理。",
-        {"privacy"},
-    ),
-    (
-        "发布边界与私有资料",
-        "涉及个人自动化、私有工作流、本地状态目录等是否应随项目公开发布的问题。",
-        {"release-boundary", "local-working-tree"},
-    ),
-    (
-        "供应链与第三方依赖",
-        "涉及依赖固定、下载完整性、第三方能力范围与声明一致性。",
-        {"supply-chain"},
-    ),
-    (
-        "仓库治理",
-        "涉及 PR 描述、commit DCO 签名、受保护文件与仓库结构边界，防止审查约束在提交中被削弱或绕过。",
-        {"repository-governance"},
-    ),
-    (
-        "密钥与本地配置",
-        "涉及产品凭据存储行为和本地配置状态。",
-        {"secret", "local-secret"},
-    ),
-]
-
 TEXT_SUFFIXES = {
     ".bat",
     ".c",
@@ -221,11 +188,6 @@ class Finding:
     file: str | None = None
     line: int | None = None
     evidence: str | None = None
-
-    def as_dict(self) -> dict:
-        data = dataclasses.asdict(self)
-        data["fingerprint"] = finding_fingerprint(data)
-        return data
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1472,15 +1434,6 @@ def redact(value: str) -> str:
     return value[:12] + "...<redacted>..." + value[-6:]
 
 
-def finding_fingerprint(item: dict) -> str:
-    parts = [
-        str(item.get("rule_id") or ""),
-        str(item.get("file") or ""),
-        str(item.get("evidence") or item.get("line") or ""),
-    ]
-    return "|".join(parts)
-
-
 def sort_findings(findings: list[Finding]) -> list[Finding]:
     return sorted(
         findings,
@@ -1513,32 +1466,17 @@ def render_markdown(payload: dict) -> str:
         "- 检查范围：完整已跟踪代码树（`git ls-files`），并包含部分本地安全检查",
     ]
     if payload.get("scope") == "full_tracked_tree_and_pull_request":
-        lines.append("- PR 检查：按目标分支模板校验 PR 描述")
-    history_summary = render_inline_history_summary(payload)
-    if history_summary:
-        lines.append(f"- 历史对比：{history_summary}")
+        lines.append("- PR 检查：按目标分支模板校验 PR 描述，核验本次引入提交的 DCO 签署")
     lines.append("")
 
     if not findings:
         lines.extend(["未发现问题。", ""])
-        lines.extend(render_machine_state(payload))
-        return "\n".join(lines)
-
-    status_by_fingerprint = history_status_by_fingerprint(payload)
-    lines.extend(render_status_table(findings, status_by_fingerprint))
-
-    severity_sections = [
-        ("critical", "严重"),
-        ("high", "高"),
-        ("medium", "中"),
-        ("low", "低"),
-        ("info", "信息"),
-    ]
-    for severity, label in severity_sections:
-        items = [item for item in findings if item.get("severity") == severity]
-        lines.extend(render_severity_detail_section(label, items, status_by_fingerprint))
-
-    lines.extend(render_machine_state(payload))
+    for severity, label in SEVERITY_LABELS.items():
+        items = [item for item in findings if item["severity"] == severity]
+        if items:
+            lines.extend([f"## {label}", ""])
+            for item in items:
+                lines.extend(render_finding_record(item))
     return "\n".join(lines)
 
 
@@ -1552,86 +1490,13 @@ def audit_decision(summary: dict[str, int], pull_request: bool) -> str:
     return "未发现阻断性合规风险"
 
 
-def render_inline_history_summary(payload: dict) -> str:
-    history = payload.get("history")
-    if not history:
-        return ""
-    previous = history.get("previous_document") or {}
-    previous_title = previous.get("title") or "未找到上一份报告"
-    return (
-        f"上一份报告：{previous_title}；"
-        f"新增 {len(history.get('new', []))}；"
-        f"持续 {len(history.get('persistent', []))}；"
-        f"已解决 {len(history.get('resolved', []))}。"
-    )
-
-
-def render_severity_detail_section(
-    label: str,
-    items: list[dict],
-    status_by_fingerprint: dict[str, str],
-) -> list[str]:
-    lines = [
-        f"## {label}",
-        "",
-    ]
-    if not items:
-        lines.extend(["本级别无问题。", ""])
-        return lines
-
-    for item in items:
-        status = status_by_fingerprint.get(str(item.get("fingerprint") or finding_fingerprint(item)), "新增")
-        lines.extend(render_finding_record(item, status))
-    return lines
-
-
-def render_status_table(findings: list[dict], status_by_fingerprint: dict[str, str]) -> list[str]:
-    rows = []
-    for item in findings:
-        fingerprint = str(item.get("fingerprint") or finding_fingerprint(item))
-        status = status_by_fingerprint.get(fingerprint, "新增")
-        severity = SEVERITY_LABELS.get(item.get("severity"), item.get("severity", "未知"))
-        title = str(item.get("title") or "未命名问题")
-        rows.append((status, severity, title))
-
-    status_width = max([display_width("状态"), *(display_width(status) for status, _, _ in rows)])
-    severity_width = max([display_width("风险等级"), *(display_width(severity) for _, severity, _ in rows)])
-    title_width = max([display_width("标题"), *(display_width(title) for _, _, title in rows)])
-    lines = [
-        "## 问题状态统计",
-        "",
-        "```text",
-        f"{pad_display('状态', status_width)}  {pad_display('风险等级', severity_width)}  {pad_display('标题', title_width)}",
-        f"{'-' * status_width}  {'-' * severity_width}  {'-' * title_width}",
-    ]
-    for status, severity, title in rows:
-        lines.append(
-            f"{pad_display(status, status_width)}  {pad_display(severity, severity_width)}  {pad_display(title, title_width)}"
-        )
-    lines.extend(["```", ""])
-    return lines
-
-
-def display_width(value: str) -> int:
-    width = 0
-    for char in value:
-        width += 2 if ord(char) > 127 else 1
-    return width
-
-
-def pad_display(value: str, width: int) -> str:
-    return value + " " * max(0, width - display_width(value))
-
-
-def render_finding_record(item: dict, status: str) -> list[str]:
+def render_finding_record(item: dict) -> list[str]:
     title = html.escape(str(item.get("title") or "未命名问题"))
     lines = [
         "<details>",
         f"<summary><strong>{title}</strong></summary>",
         "",
         f"**编号：** `{item.get('rule_id', '?')}`",
-        "",
-        f"**状态：** {status}",
         "",
         f"**问题详情：** {item.get('detail', '')}",
         "",
@@ -1682,47 +1547,6 @@ def impact_description(item: dict) -> str:
     return "该项需要按对应规则补充确认或整改；自动化结果仅作为工程审查输入。"
 
 
-def render_history_section(payload: dict) -> list[str]:
-    history = payload.get("history")
-    if not history:
-        return []
-
-    previous = history.get("previous_document") or {}
-    previous_title = previous.get("title") or "未找到"
-    previous_url = previous.get("url")
-    if previous_url and previous_title != "未找到":
-        previous_title = f"[{previous_title}]({previous_url})"
-
-    lines = [
-        "## 历史变化",
-        "",
-        f"- 上一份报告：{previous_title}",
-        f"- 新增问题：{len(history.get('new', []))}",
-        f"- 持续问题：{len(history.get('persistent', []))}",
-        f"- 已解决问题：{len(history.get('resolved', []))}",
-        "",
-    ]
-    for label, key in (("新增问题", "new"), ("已解决问题", "resolved")):
-        items = history.get(key, [])
-        if not items:
-            continue
-        lines.append(f"### {label}")
-        lines.append("")
-        for item in items[:10]:
-            lines.append(format_compact_finding(item))
-        if len(items) > 10:
-            lines.append(f"- 另有 {len(items) - 10} 项")
-        lines.append("")
-    if history.get("persistent"):
-        lines.extend(
-            [
-                "持续问题不在本节逐项展开，请在下面的“问题明细”中按主题查看。",
-                "",
-            ]
-        )
-    return lines
-
-
 def render_priority_section(findings: list[dict]) -> list[str]:
     priority_items = [
         item
@@ -1749,127 +1573,11 @@ def render_priority_section(findings: list[dict]) -> list[str]:
     return lines
 
 
-def render_theme_sections(payload: dict) -> list[str]:
-    findings = payload["findings"]
-    status_by_fingerprint = history_status_by_fingerprint(payload)
-    lines = [
-        "## 问题明细",
-        "",
-        "问题按合规主题分组；每个问题只在这里展开一次，避免重复阅读。",
-        "",
-    ]
-    used: set[str] = set()
-    for theme, description, categories in THEME_GROUPS:
-        items = [item for item in findings if item.get("category") in categories]
-        if not items:
-            continue
-        used.update(str(item.get("fingerprint") or finding_fingerprint(item)) for item in items)
-        lines.extend(render_theme_group(theme, description, items, status_by_fingerprint))
-
-    remaining = [
-        item
-        for item in findings
-        if str(item.get("fingerprint") or finding_fingerprint(item)) not in used
-    ]
-    if remaining:
-        lines.extend(render_theme_group("其他", "未归入固定主题的发现项。", remaining, status_by_fingerprint))
-    return lines
-
-
-def render_theme_group(
-    theme: str,
-    description: str,
-    items: list[dict],
-    status_by_fingerprint: dict[str, str],
-) -> list[str]:
-    counts = summarize_dict_findings(items)
-    lines = [
-        f"### {theme}",
-        "",
-        description,
-        "",
-        f"本组统计：严重 {counts.get('critical', 0)}，高 {counts.get('high', 0)}，中 {counts.get('medium', 0)}，低 {counts.get('low', 0)}，信息 {counts.get('info', 0)}。",
-        "",
-    ]
-    for item in items:
-        status = status_by_fingerprint.get(str(item.get("fingerprint") or finding_fingerprint(item)), "本次发现")
-        severity = SEVERITY_LABELS.get(item.get("severity"), item.get("severity", "未知"))
-        lines.append(f"#### {severity}｜{status}｜`{item.get('rule_id')}` {item.get('title')}")
-        lines.append("")
-        lines.append(f"- 位置：{format_location(item)}")
-        lines.append(f"- 说明：{item.get('detail')}")
-        lines.append(f"- 建议：{item.get('recommendation')}")
-        if item.get("evidence"):
-            lines.append(f"- 证据：`{item['evidence']}`")
-        lines.append("")
-    return lines
-
-
-def summarize_dict_findings(findings: list[dict]) -> dict[str, int]:
-    counts = {key: 0 for key in SEVERITY_ORDER}
-    for item in findings:
-        severity = item.get("severity", "info")
-        counts[severity] = counts.get(severity, 0) + 1
-    return counts
-
-
-def history_status_by_fingerprint(payload: dict) -> dict[str, str]:
-    history = payload.get("history") or {}
-    out: dict[str, str] = {}
-    for key, label in (("new", "新增"), ("persistent", "持续"), ("resolved", "已解决")):
-        for item in history.get(key, []):
-            out[str(item.get("fingerprint") or finding_fingerprint(item))] = label
-    return out
-
-
-def format_compact_finding(item: dict) -> str:
-    severity = SEVERITY_LABELS.get(item.get("severity"), item.get("severity", "未知"))
-    return f"- {severity}｜`{item.get('rule_id', '?')}` {item.get('title', '未命名问题')}（{format_location(item)}）"
-
-
 def format_location(item: dict) -> str:
     location = item.get("file") or "仓库整体"
     if item.get("line"):
         location += f":{item['line']}"
     return f"`{location}`"
-
-
-def render_machine_state(payload: dict) -> list[str]:
-    return [
-        "**自动化状态（供脚本读取，请勿编辑）：**",
-        "",
-        "以下 JSON 区块供下一次巡检自动读取，用于判断问题是否新增、持续或已解决；人工阅读时可忽略。",
-        "",
-        "```json",
-        json.dumps({"harken_compliance_state": compact_machine_state(payload)}, ensure_ascii=False, separators=(",", ":")),
-        "```",
-        "",
-    ]
-
-
-def compact_machine_state(payload: dict) -> dict:
-    keys = (
-        "rule_id",
-        "severity",
-        "category",
-        "title",
-        "file",
-        "line",
-        "evidence",
-        "fingerprint",
-    )
-    findings = []
-    for item in payload.get("findings", []):
-        findings.append({key: item.get(key) for key in keys if item.get(key) is not None})
-    return {
-        "schema_version": payload.get("schema_version"),
-        "generated_at": payload.get("generated_at"),
-        "project": payload.get("project"),
-        "scope": payload.get("scope"),
-        "highest_severity": payload.get("highest_severity"),
-        "summary": payload.get("summary"),
-        "findings": findings,
-    }
 
 
 def build_payload(
@@ -1884,7 +1592,7 @@ def build_payload(
         "scope": "full_tracked_tree_and_pull_request" if pull_request else "full_tracked_tree",
         "highest_severity": highest_severity(sorted_findings),
         "summary": summarize(sorted_findings),
-        "findings": [finding.as_dict() for finding in sorted_findings],
+        "findings": [dataclasses.asdict(finding) for finding in sorted_findings],
     }
     return payload
 
