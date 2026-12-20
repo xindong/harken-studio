@@ -1,7 +1,10 @@
 #ifndef HARKEN_PACK_WORLD_BODY_H
 #define HARKEN_PACK_WORLD_BODY_H
 
-#include "PackWorldLegacy.h"
+#include "PackWorldTypes.h"
+
+// Shared definitions only. V22 uses PackMusicBody.h. Pre-music table
+// layouts and their stream descriptors are in PackWorldLegacy.h.
 
 #define HK_PACK_BODY_WORLD_VARIABLE_HEADER_SCOPE 1u
 
@@ -565,52 +568,6 @@ HK_PACK_TABLE HkPackStreamStep hkPackStreamBodyWorldOccurrence[] = {
 HK_PACK_TABLE HkPackStreamStep hkPackStreamBodyWorldAction[] = {
     HK_PACK_STREAM_RECORD(HkPackBodyWorldActionHeader),
     HK_PACK_STREAM_RECORD_EACH(HkPackBodyWorldActionStep, HkPackBodyWorldActionHeader, stepCount),
-};
-
-HK_PACK_TABLE HkPackStreamStep hkPackStreamBodyWorld[] = {
-    HK_PACK_STREAM_RECORD(HkPackBodyWorldPrefix),
-    HK_PACK_STREAM_RECORD(HkPackBodyWorldActionCapacity),
-    HK_PACK_STREAM_RECORD(HkPackBodyWorldStructuralCount),
-    HK_PACK_STREAM_RECORD(HkPackBodyWorldCapacity),
-    HK_PACK_STREAM_RECORD(HkPackBodyWorldProjectId),
-    HK_PACK_STREAM_RECORD_EACH(HkPackBodyWorldVariableHeader, HkPackBodyWorldPrefix, variableCount),
-    HK_PACK_STREAM_NESTED_EACH(hkPackStreamBodyWorldProperty, HkPackBodyWorldPrefix, playablePropertyProgramCount),
-    HK_PACK_STREAM_NESTED_EACH(hkPackStreamBodyWorldOccurrence, HkPackBodyWorldPrefix, playableOccurrencePropertyCount),
-    HK_PACK_STREAM_NESTED_EACH(hkPackStreamBodyWorldTrack, HkPackBodyWorldPrefix, trackScheduleCount),
-    HK_PACK_STREAM_NESTED_EACH(hkPackStreamBodyWorldSegment, HkPackBodyWorldPrefix, segmentScheduleCount),
-    HK_PACK_STREAM_NESTED_EACH(hkPackStreamBodyWorldContainer, HkPackBodyWorldPrefix, containerCount),
-    HK_PACK_STREAM_NESTED_EACH(hkPackStreamBodyWorldTransition, HkPackBodyWorldPrefix, transitionProgramCount),
-    HK_PACK_STREAM_NESTED_EACH(hkPackStreamBodyWorldAction, HkPackBodyWorldActionCapacity, actionCount),
-};
-
-HK_PACK_TABLE HkPackStreamStep hkPackStreamBodyWorldEntryScheduling[] = {
-    HK_PACK_STREAM_RECORD(HkPackBodyWorldPrefix),
-    HK_PACK_STREAM_RECORD(HkPackBodyWorldActionCapacity),
-    HK_PACK_STREAM_RECORD(HkPackBodyWorldStructuralCount),
-    HK_PACK_STREAM_RECORD(HkPackBodyWorldCapacity),
-    HK_PACK_STREAM_RECORD(HkPackBodyWorldProjectId),
-    HK_PACK_STREAM_RECORD_EACH(HkPackBodyWorldVariableHeader, HkPackBodyWorldPrefix, variableCount),
-    HK_PACK_STREAM_NESTED_EACH(hkPackStreamBodyWorldProperty, HkPackBodyWorldPrefix, playablePropertyProgramCount),
-    HK_PACK_STREAM_NESTED_EACH(hkPackStreamBodyWorldOccurrence, HkPackBodyWorldPrefix, playableOccurrencePropertyCount),
-    HK_PACK_STREAM_NESTED_EACH(hkPackStreamBodyWorldTrack, HkPackBodyWorldPrefix, trackScheduleCount),
-    HK_PACK_STREAM_NESTED_EACH(hkPackStreamBodyWorldSegmentEntryScheduling, HkPackBodyWorldPrefix, segmentScheduleCount),
-    HK_PACK_STREAM_NESTED_EACH(hkPackStreamBodyWorldContainer, HkPackBodyWorldPrefix, containerCount),
-    HK_PACK_STREAM_NESTED_EACH(hkPackStreamBodyWorldTransition, HkPackBodyWorldPrefix, transitionProgramCount),
-    HK_PACK_STREAM_NESTED_EACH(hkPackStreamBodyWorldAction, HkPackBodyWorldActionCapacity, actionCount),
-};
-
-HK_PACK_TABLE HkPackStreamStep hkPackStreamBodyWorldSignalRelations[] = {
-    HK_PACK_STREAM_NESTED(hkPackStreamBodyWorld),
-    HK_PACK_STREAM_RECORD(HkPackBodyWorldSignalCounts),
-    HK_PACK_STREAM_RECORD_EACH(HkPackBodyWorldSignalRelation, HkPackBodyWorldSignalCounts, signalRelationCount),
-    HK_PACK_STREAM_RECORD_EACH(HkPackBodyWorldSignalReceiver, HkPackBodyWorldSignalCounts, signalReceiverCount),
-};
-
-HK_PACK_TABLE HkPackStreamStep hkPackStreamCanonicalDefinitionPartition[] = {
-    HK_PACK_STREAM_RECORD(HkPackCanonicalPartitionHeader),
-    HK_PACK_STREAM_NESTED_WHEN(hkPackStreamBodyWorld, HkPackCanonicalPartitionHeader, bodyVintage, HK_PACK_SHIPPING_BODY_VINTAGE),
-    HK_PACK_STREAM_NESTED_WHEN(hkPackStreamBodyWorldEntryScheduling, HkPackCanonicalPartitionHeader, bodyVintage, HK_PACK_ENTRY_SCHEDULING_BODY_VINTAGE),
-    HK_PACK_STREAM_NESTED_WHEN(hkPackStreamBodyWorldSignalRelations, HkPackCanonicalPartitionHeader, bodyVintage, HK_PACK_SIGNAL_RELATIONS_BODY_VINTAGE),
 };
 
 #endif

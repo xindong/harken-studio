@@ -1,3 +1,10 @@
+// The V22 schema must be consumable without legacy queue or transition layouts.
+#include <harken_pack/PackWorldBody.h>
+#include <harken_pack/PackMusicBody.h>
+#ifdef HARKEN_PACK_WORLD_LEGACY_H
+#error "V22 imported the legacy world schema"
+#endif
+
 #include "Common/MusicPackFixture.h"
 #include "harken/core/detail/MusicPath.h"
 #include "music/MusicRevision.h"

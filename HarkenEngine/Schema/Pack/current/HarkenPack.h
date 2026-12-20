@@ -11,6 +11,7 @@
 #include "PackVariable.h"
 #include "PackWorldBody.h"
 #include "PackMusicBody.h"
+#include "PackWorldLegacy.h"
 #include "PackEffects.h"
 #include "PackProperties.h"
 #include "PackSlots.h"
