@@ -11,6 +11,6 @@
 | [音频源与转换](audio-source-lifecycle.md) | 导入落点、同名冲突、缺失恢复、移动、裁剪与转换预设 |
 | [Segment、Track 与 Transition](segment-track-authoring.md) | 时间尺、定位与选择、跨轨移动、标记与过渡限制 |
 | [打包输出](pack-output.md) | 导出范围、交付文件、元数据字段、复用与清理、部分失败 |
-| [对象身份与查询](object-registry.md) | ObjectRegistry 身份权威、寻址与命令参数、引用角色、变更日志、原子批量与查询 |
+| [对象身份与查询](object-registry.md) | 对象身份、写入原语、寻址与命令契约、引用角色、变更日志、原子批量与查询 |
 | [Studio 命令](studio-commands.md) | 对象与参数、查询与批量、异步结果、窗口与控件定位、Hub 使用的启动参数 |
 | [Studio CLI](studioCLI-commands.md) | 独立调用、连接实例、批处理、会话保存、输入输出与退出码 |

@@ -28,7 +28,7 @@ HarkenStudioCLI 的 `commands <命令名>` 显示参数与限制。连接运行�
 
 | 查询或修改 | 输入与结果 |
 |---|---|
-| 对象定位 | 所有命令统一使用对象引用（GUID、`/` 分隔工程路径，或 `Action:名称` / `Variable:名称`），主对象参数名为 `id`，关联对象为 `<角色>_id`。标准响应返回 `{id, name, type, path}`（子对象另含 `owner_id`），详见[对象身份与查询](object-registry.md)。超过 9007199254740991 的 64 位播放句柄用十进制字符串传入 |
+| 对象定位 | 所有命令统一使用对象引用（GUID、`/` 分隔工程路径，或 `Action:名称` / `Variable:名称`），主对象参数名为 `id`，关联对象为 `<角色>_id`。标准响应返回 `{id, name, type, path}`（子对象另含 `owner_id`）。超过 9007199254740991 的 64 位播放句柄用十进制字符串传入 |
 | 分页与修订号 | 列表与查询命令统一接收 `skip`（默认 `0`）、`take`（默认 `100`，上限 `1000`）和可选 `revision`，返回 `{items, total, has_more, revision}`；`revision` 变化时返回 `REVISION_CHANGED` |
 | 查询与全文搜索 | `query_objects` 按起始集合、类型、图导航、内置字段或 `get_item_info` 的 JSON Pointer 过滤并分页；`search_objects` 对名称、路径、备注与当前源文件名做内存三元组检索；`get_references` 直接查询正向与反向引用 |
 | 原子批量 | `batch` 接收 `{commands: [{cmd, args}], label?}`，仅允许只读命令与 `undoable` 写命令且禁止嵌套。全部成功合为一次撤销，任一步失败即逆序回滚并返回 `BATCH_FAILED`；创建类命令支持预指定 `id`（冲突返回 `ID_IN_USE`） |
