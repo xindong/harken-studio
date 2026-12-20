@@ -210,6 +210,7 @@ struct MusicInputs {
         std::vector<const harken::PackVoiceBinding*> bindings;
         const auto status = MusicBindings(tree, score, path, cut, bindings);
         if (status != VN_OK || bindings.empty()) return status;
+        tree.hasVoiceBindings = true;
         return ResolvePitch(bindings, source);
     } catch (...) {
         harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
@@ -873,12 +874,35 @@ bool PitchSeam(const mu::TreePlan& plan, const mu::Need& need, mu::RowsView<mu::
     });
 }
 
-// The installed voice owns the prepared audio. Transfer its unopened
-// gate only when the same sound will read exactly the same samples.
-Leaf* ReusablePitchTarget(Tree& tree, const mu::TreePlan& plan, const mu::PlannedLeaf& planned,
-                    harken::EngineMusicOperation** previous = nullptr) noexcept {
+bool CoversPitchChange(harken::Engine& engine, Tree& tree, const Leaf& target, const mu::Need& next) noexcept {
+    if (next.source.residentExactMedia) return true;
+    auto request = MediaRequest(engine, tree, next);
+    if (mu::BoundMusicMediaWindow(request, next.source.pcmFrameCount,
+            engine.streams.RingFrames(), engine.config.blockFrames) != VN_OK) return false;
+    harken::StreamManager::PlaybackObservation current{};
+    const auto& proof = target.proof;
+    return proof.decoded && engine.streams.CapturePlayback(proof.ringToken, &current) &&
+        current.preparationGeneration == proof.preparationGeneration &&
+        current.sourceGeneration == proof.sourceGeneration && current.contentRevision == proof.contentRevision &&
+        current.state == harken::StreamManager::PreparationState::Ready &&
+        current.bufferedFrames >= request.preferredPrebufferFrames;
+}
+
+bool HasOnlyEntryFade(const mu::PlannedLeaf& leaf) noexcept {
+    return std::all_of(leaf.gains.begin(), leaf.gains.end(), [&](const auto& gain) {
+        return gain.kind == mu::GainKind::FadeIn && gain.transition &&
+            gain.owner == leaf.need.attempt.op && gain.first >= gain.sync;
+    });
+}
+
+// Before the first sample the decoder still owns the original cursor. A
+// binding can change the output duration without changing that cursor.
+Leaf* ReusablePitchTarget(harken::Engine& engine, Tree& tree, const mu::TreePlan& plan,
+                          const mu::PlannedLeaf& planned, bool moved,
+                          harken::EngineMusicOperation** previous = nullptr) noexcept {
     const auto& next = planned.need;
-    if (next.rejoinOwner || !planned.gains.empty()) return nullptr;
+    if (next.rejoinOwner || !HasOnlyEntryFade(planned)) return nullptr;
+    if (!moved && !next.source.endMutationPossible) return nullptr;
     if (std::none_of(plan.changes.begin(), plan.changes.end(), [&](const auto& change) {
         return change.attempt == next.attempt && change.target == next.instance &&
             change.sync == next.required.first && change.stage == mu::ChangeStage::Prepared &&
@@ -889,7 +913,7 @@ Leaf* ReusablePitchTarget(Tree& tree, const mu::TreePlan& plan, const mu::Planne
             op->attempt.op != next.attempt.op || op->attempt.transport != next.attempt.transport ||
             op->attempt.contentRevision != next.attempt.contentRevision || op->attempt.ruleRevision != next.attempt.ruleRevision ||
             op->attempt.attempt >= next.attempt.attempt || op->desc.syncFrame != op->anchor ||
-            op->anchor == next.required.first || op->audio.Receipt().locked) continue;
+            op->audio.Receipt().locked) continue;
         Leaf* target = nullptr;
         bool followsPitch = false;
         for (std::size_t i = 0; i < op->members.size(); ++i) {
@@ -900,28 +924,40 @@ Leaf* ReusablePitchTarget(Tree& tree, const mu::TreePlan& plan, const mu::Planne
             if (target) return nullptr;
             target = member;
         }
-        if (!target || !followsPitch || !target->installed || target->withdrawn || !target->binding.render ||
+        if (!target || !target->installed || target->withdrawn || !target->binding.render ||
             !target->child || target->child->resourcesReleased ||
             target->receipt.firstRendered.load() != mu::forever ||
-            SaturatingAdd(tree.base, target->child->startOffsetFrames) > tree.transport.ToMixFrame(next.required.first) ||
-            !target->planned.gains.empty()) continue;
+            !HasOnlyEntryFade(target->planned)) continue;
+        const auto install = SaturatingAdd(tree.base, target->child->startOffsetFrames);
+        const auto onset = tree.transport.ToMixFrame(next.required.first);
+        if (install > onset) continue;
         const auto& old = target->planned.need;
+        const bool rateChanged = old.source.resolvedSourceRatio != next.source.resolvedSourceRatio;
+        if (rateChanged) {
+            if (!target->receipt.followPitch || !next.source.endMutationPossible || install == onset) continue;
+        } else if (!moved || !followsPitch || op->anchor == next.required.first ||
+                   old.required.last - old.required.first != next.required.last - next.required.first) continue;
         auto adjusted = old;
+        adjusted.source.resolvedSourceRatio = next.source.resolvedSourceRatio;
         adjusted.attempt = next.attempt;
         adjusted.instance = next.instance;
         adjusted.leaf.id = next.leaf.id;
         if (old.attempt != op->attempt || old.required.first != op->anchor || !SameMedia(adjusted, next) ||
-            old.required.last - old.required.first != next.required.last - next.required.first ||
             !std::equal(planned.path.begin(), planned.path.end(), target->planned.path.begin(),
                 target->planned.path.end(), [](const auto& a, const auto& b) {
                     return a.ownerKind == b.ownerKind && a.ownerId == b.ownerId &&
                         a.childOrdinal == b.childOrdinal && a.occurrenceOrdinal == b.occurrenceOrdinal &&
                         a.clipId == b.clipId && a.ownerClosureToken == b.ownerClosureToken;
                 })) continue;
+        if (rateChanged && !CoversPitchChange(engine, tree, *target, next)) continue;
         if (previous) *previous = op.get();
         return target;
     }
     return nullptr;
+}
+
+bool NeedsBindingLead(const Tree& tree) noexcept {
+    return !tree.root.demand.hasStreams && tree.hasVoiceBindings;
 }
 
 VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 now,
@@ -967,8 +1003,8 @@ VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64
         }
         if (need.required.last <= now && std::none_of(proposed.media.begin(), proposed.media.end(),
             [&](const auto& item) { return SameLeaf(item.need, need); })) continue;
-        if (opening && PitchSeam(proposed.plan, need, pitch, earliest) &&
-            ReusablePitchTarget(tree, proposed.plan, leaf) &&
+        if (opening && ReusablePitchTarget(engine, tree, proposed.plan, leaf,
+                PitchSeam(proposed.plan, need, pitch, earliest)) &&
             need.required.first >= tree.transport.ToLogicalFrame(engine.variables.EarliestReadCutFrame(engine))) continue;
         // A source remains live until its target has actually started.
         // Reject this listener before adopting a cut without the necessary voice slots.
@@ -976,8 +1012,19 @@ VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64
             if (!available) available = engine.voices.AvailableSlotCount();
             if (++newVoices > *available) {
                 mu::MediaDeadline scope;
-                if (mu::CheckMediaDeadline(proposed.plan, need.attempt, scope, need.leaf.id) == VN_OK &&
-                    scope.liveTarget) {
+                const bool known = mu::CheckMediaDeadline(proposed.plan, need.attempt, scope, need.leaf.id) == VN_OK;
+                // Defer the first speculative decision that cannot fit. Keep
+                // earlier armed successors and the entire writable window.
+                if (known && NeedsBindingLead(tree)) {
+                    const auto boundary = std::max({scope.decisionBy, PreparationThrough(engine, now),
+                        SaturatingAdd(earliest, engine.config.blockFrames)});
+                    if (boundary < proposed.through && !MusicLeafIncluded(proposed.plan, leaf, boundary)) {
+                        proposed.through = proposed.plan.origin.service.through = boundary;
+                        proposed.plan.nextBoundary = std::min(proposed.plan.nextBoundary, boundary);
+                        continue;
+                    }
+                }
+                if (known && scope.liveTarget) {
                     if (!ReleasingTarget(tree, proposed.plan, scope.owner, false) || earliest > scope.sourceLimit)
                         return RejectMedia(engine, tree, proposed, need, scope, now, VN_NO_VOICE);
                     if (blocked) Remember(*blocked, scope.owner);
@@ -1282,11 +1329,20 @@ void ReleaseSupersededBuffers(Tree& tree, const mu::TreePlan& plan) {
     });
 }
 
-bool NeedsPitchLead(const Tree& tree) noexcept {
-    return !tree.root.demand.hasStreams &&
-        std::any_of(tree.leaves.begin(), tree.leaves.end(), [](const auto& leaf) {
-            return leaf->receipt.followPitch && !leaf->withdrawn && leaf->planned.need.source.loopCount;
-        });
+U64 InstallFrame(harken::Engine& engine, const Tree& tree, const Leaf& leaf) noexcept {
+    const auto full = QueueEarliestContinuationFrame(engine);
+    if (!NeedsBindingLead(tree)) return full;
+    // Speculative voices can arm on the rolling page. A pending variable
+    // must have a publishable page before its value can seed the voice.
+    for (const auto* binding : leaf.bindings) {
+        float value{};
+        U64 requested{};
+        if (engine.variables.ScheduledValue(tree.plan.origin.identity.emitter,
+                binding->descriptor.variableId, full, &value, nullptr, &requested) && requested)
+            return std::max(full, engine.variables.EarliestReadCutFrame(engine));
+    }
+    return std::max(engine.timelinePool.PublishCutoffFrame(),
+                    RollingPlayablePublicationFrame(engine, engine.mixer.BlocksRendered(), mu::forever));
 }
 
 VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
@@ -1298,9 +1354,6 @@ VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow&
         candidate.plan = tree.plan;
         candidate.plan.origin.service.through = candidate.through;
     }
-    // Arm pitch-sensitive successors on the current rolling page. The
-    // music gate still owns the exact onset, independent of the next tick.
-    const bool pitchLead = NeedsPitchLead(tree);
     const auto firstNew = tree.leaves.size();
     const auto savedOrdinal = tree.nextOrdinal;
     auto batch = std::make_unique<harken::EngineMusicScheduleBatch>();
@@ -1319,9 +1372,14 @@ VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow&
             !MusicLeafIncluded(candidate.plan, planned, candidate.through)) continue;
         auto item = std::find_if(candidate.media.begin(), candidate.media.end(),
             [&](const auto& prepared) { return SameLeaf(prepared.need, need); });
-        if (item == candidate.media.end() && PitchSeam(candidate.plan, need, pitch, 0)) {
+        if (item == candidate.media.end()) {
+            const bool moved = PitchSeam(candidate.plan, need, pitch, 0);
+            if (!moved && !need.source.endMutationPossible) {
+                rollback();
+                return VN_BACKPRESSURE;
+            }
             harken::EngineMusicOperation* previous = nullptr;
-            auto* target = ReusablePitchTarget(tree, candidate.plan, planned, &previous);
+            auto* target = ReusablePitchTarget(engine, tree, candidate.plan, planned, moved, &previous);
             if (!target || std::any_of(retimed.begin(), retimed.end(),
                     [&](const auto& held) { return held.leaf == target; })) {
                 rollback();
@@ -1330,7 +1388,7 @@ VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow&
             retimed.push_back({target, previous, planned});
             continue;
         }
-        if (item == candidate.media.end() || item->preflight || item->proof.state != mu::MusicMediaState::Covered) {
+        if (item->preflight || item->proof.state != mu::MusicMediaState::Covered) {
             rollback();
             return VN_BACKPRESSURE;
         }
@@ -1345,10 +1403,7 @@ VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow&
             rollback();
             return VN_INVALID_ARG;
         }
-        const auto install = pitchLead
-            ? std::max({row.startFrame, engine.timelinePool.PublishCutoffFrame(),
-                        RollingPlayablePublicationFrame(engine, engine.mixer.BlocksRendered(), mu::forever)})
-            : std::max(row.startFrame, QueueEarliestContinuationFrame(engine));
+        const auto install = std::max(row.startFrame, InstallFrame(engine, tree, *child.musicLeaf));
         child.startOffsetFrames = std::min(install, mix) - row.startFrame;
         child.musicLeaf->proof = item->proof;
     }
@@ -1693,7 +1748,7 @@ VnResult WithdrawForReplacement(harken::Engine& engine, harken::EnginePlayableSe
 // A write is visible to the score before the voice's property page can
 // render. Project the old phase up to that page, then use the same ramp
 // convention as the resampler. A rendered cursor supersedes the forecast.
-bool ProjectPitch(MusicInputs& inputs, harken::EngineMusicLeaf& leaf, U64 at, mu::MusicPitchCursor& cursor) {
+bool ProjectPitch(MusicInputs& inputs, harken::EngineMusicLeaf& leaf, U64 due, U64 at, mu::MusicPitchCursor& cursor) {
     auto source = leaf.planned.need.source;
     if (inputs.ResolvePitch(leaf.bindings, source) != VN_OK || source.resolvedSourceRatio == cursor.target)
         return false;
@@ -1723,8 +1778,10 @@ bool ProjectPitch(MusicInputs& inputs, harken::EngineMusicLeaf& leaf, U64 at, mu
         const auto emitter = inputs.tree.plan.origin.identity.emitter;
         const auto id = input->descriptor.variableId;
         float before{}, after{};
-        if (inputs.frame && inputs.engine.variables.ScheduledValue(emitter, id, inputs.frame - 1, &before) &&
-            inputs.engine.variables.ScheduledValue(emitter, id, inputs.frame, &after) &&
+        // Binding changes are ordered by the requested frame, even when
+        // the actual ramp begins on a later writable page.
+        if (due && inputs.engine.variables.ScheduledValue(emitter, id, due - 1, &before) &&
+            inputs.engine.variables.ScheduledValue(emitter, id, due, &after) &&
             input->curve.Eval(before) == input->curve.Eval(after)) continue;
         rampMs = std::max<U64>(rampMs, input->descriptor.transitionMs);
     }
@@ -1764,7 +1821,7 @@ void CollectPitchBoundaries(harken::Engine& engine, Tree& tree, U64 earliest,
             cursor = leaf->projectedPitch;
         }
         const bool projected = write && write->variable != VnVariableId{} &&
-            ProjectPitch(inputs, *leaf, tree.transport.ToLogicalFrame(page), cursor);
+            ProjectPitch(inputs, *leaf, write->due, tree.transport.ToLogicalFrame(page), cursor);
         const auto& s = need.source;
         harken::ResamplerAdvanceState state;
         state.pcmFrameCount = s.pcmFrameCount;
@@ -1781,8 +1838,7 @@ void CollectPitchBoundaries(harken::Engine& engine, Tree& tree, U64 earliest,
         state.absoluteStartFrame = cursor.after;
         // Bound ramp stepping by the writable lookahead. For a distant
         // seam, a fastest-rate lower bound is enough to defer the work.
-        const auto horizon = SaturatingAdd(earliest, earliest - std::min(earliest, cursor.after) +
-                                                  2ull * engine.config.blockFrames);
+        const auto horizon = PreparationThrough(engine, earliest);
         const bool distantRamp = state.rampRemaining && cursor.after < horizon &&
                                  state.rampRemaining > horizon - cursor.after;
         if (distantRamp) {
@@ -2286,7 +2342,7 @@ VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceR
     // A pitch write can move it only while its handoff remains writable.
     const auto lookahead = tree.root.demand.hasStreams ?
         SaturatingAdd(SaturatingAdd(interval, interval), SaturatingAdd(ioLead, buffer)) :
-        NeedsPitchLead(tree) ? std::max(harken::detail::HandoffReserve(engine),
+        NeedsBindingLead(tree) ? std::max(harken::detail::HandoffReserve(engine),
                                         SaturatingAdd(ioLead, std::max(ioLead, interval))) : engine.config.blockFrames;
     const auto through = std::max(PreparationThrough(engine, now), SaturatingAdd(earliest, lookahead));
     if (observed >= tree.base && !tree.plan.instances.empty() &&

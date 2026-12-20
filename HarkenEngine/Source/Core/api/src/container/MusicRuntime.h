@@ -182,6 +182,7 @@ struct EngineMusicTree : EngineMusicSource {
     std::uint64_t coalesced = 0;
     std::uint64_t nextService = 0;
     bool needsAudio = false;
+    bool hasVoiceBindings = false;
     std::uint64_t nextOperation = 1;
     std::uint32_t nextOrdinal = 0;
     bool selectionsReserved = false;

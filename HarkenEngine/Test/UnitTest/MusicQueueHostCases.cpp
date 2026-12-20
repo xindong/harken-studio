@@ -2,6 +2,7 @@
 #include "Common/MusicStreamSource.h"
 #include "Common/SignalTestSupport.h"
 #include "Common/VariableOutcomeCapture.h"
+#include <tuple>
 #if HARKEN_ENGINE_DEV
 #include <harken/HarkenDevelopment.h>
 #endif
@@ -84,15 +85,16 @@ void CheckSample(const Host& host, std::uint64_t frame, float left, float right)
     EXPECT_NEAR(right, host.right[frame], 0.00001f) << "right frame " << frame;
 }
 
-void BindPitch(Fixture& pack, VnObjectId id, float initial, float final,
-               unsigned transitionMs = 0, VnVariableId variable = {}) {
+void BindVoice(Fixture& pack, VnObjectId id, unsigned target, float initial, float final,
+               unsigned ordinal, unsigned transitionMs = 0, VnVariableId variable = {}) {
     if (variable == VnVariableId{}) variable = pack.variableId;
-    pack.configureContent = [=](auto& builder) {
+    pack.configureContent = [=, previous = pack.configureContent](auto& builder) {
+        if (previous) previous(builder);
         VnBindingDesc desc{};
         desc.structSize = sizeof(desc);
         desc.variableId = variable;
         desc.targetScopeKind = VN_TARGET_SCOPE_VOICE;
-        desc.targetId = VN_TARGET_VOICE_PITCH;
+        desc.targetId = target;
         desc.transitionMs = transitionMs;
         desc.curve.structSize = sizeof(desc.curve);
         desc.curve.pointCount = 2;
@@ -100,7 +102,7 @@ void BindPitch(Fixture& pack, VnObjectId id, float initial, float final,
         desc.curve.points[1] = {1, final};
         desc.curve.handles[0] = harkentest::EndpointHandles(desc.curve.points[0], desc.curve.points[1]);
         PackBindingAttachmentEntry attachment{};
-        attachment.bindingId = ObjectId(9200);
+        attachment.bindingId = ObjectId(9200 + ordinal);
         attachment.objectId = id;
         attachment.scopeKind = desc.targetScopeKind;
         std::vector<std::uint8_t> definition(kPackBytes<HkPackBindingDefinition>);
@@ -109,8 +111,13 @@ void BindPitch(Fixture& pack, VnObjectId id, float initial, float final,
         std::vector<std::uint8_t> bytes(kPackBytes<HkPackBindingAttachment>);
         SerializePackRow<HkPackBindingAttachment>(attachment, bytes.data());
         const auto index = builder.AddEntry(HK_PACK_ENTRY_KIND_BINDING_ATTACHMENT, VnObjectId{}, std::move(bytes));
-        builder.SetRelationOrdinal(index, 0);
+        builder.SetRelationOrdinal(index, ordinal);
     };
+}
+
+void BindPitch(Fixture& pack, VnObjectId id, float initial, float final,
+               unsigned transitionMs = 0, VnVariableId variable = {}) {
+    BindVoice(pack, id, VN_TARGET_VOICE_PITCH, initial, final, 0, transitionMs, variable);
 }
 
 void ConfigurePitch(Fixture& pack, float initial, float final, unsigned transitionMs = 0) {
@@ -124,14 +131,14 @@ std::size_t FirstRight(const Host& host) {
         [](float sample) { return std::abs(sample) > 0.00001f; }) - host.right.begin();
 }
 
-void PullMusicWithoutUpdate(Host& host, unsigned blocks) {
+void PullMusicWithoutUpdate(Host& host, unsigned blocks, bool realtime = true) {
     for (unsigned i = 0; i < blocks; ++i) {
         ASSERT_EQ(VN_OK, Vn_RenderHostOutput(host.output.data(), block, 2));
         for (unsigned j = 0; j < block; ++j) {
             host.pcm.push_back(host.output[2 * j]);
             host.right.push_back(host.output[2 * j + 1]);
         }
-        std::this_thread::sleep_for(std::chrono::microseconds(5334));
+        if (realtime) std::this_thread::sleep_for(std::chrono::microseconds(5334));
     }
 }
 
@@ -255,13 +262,7 @@ TEST(MusicQueueHost, PitchWriteAfterSkippedUpdatesRespectsThePublishedSeam) {
         ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
         ASSERT_NO_FATAL_FAILURE(host.Render(before));
         ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
-        for (unsigned i = 1; i < engine->timelinePool.PublishLeadQuanta(); ++i) {
-            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(host.output.data(), block, 2));
-            for (unsigned j = 0; j < block; ++j) {
-                host.pcm.push_back(host.output[2 * j]);
-                host.right.push_back(host.output[2 * j + 1]);
-            }
-        }
+        ASSERT_NO_FATAL_FAILURE(PullMusicWithoutUpdate(host, engine->timelinePool.PublishLeadQuanta() - 1, false));
         ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(3.5)));
         EXPECT_EQ(host.Onset() + host.Audible(), FirstRight(host));
         if (before == 180) EXPECT_LT(host.Audible(), rate);
@@ -285,13 +286,7 @@ TEST(MusicQueueHost, EarlySuccessorSurvivesALateArmAcknowledgement) {
             ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
             ASSERT_NO_FATAL_FAILURE(host.Render(before));
             if (cents != 0) ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
-            for (unsigned i = 1; i < lead + extra; ++i) {
-                ASSERT_EQ(VN_OK, Vn_RenderHostOutput(host.output.data(), block, 2));
-                for (unsigned j = 0; j < block; ++j) {
-                    host.pcm.push_back(host.output[2 * j]);
-                    host.right.push_back(host.output[2 * j + 1]);
-                }
-            }
+            ASSERT_NO_FATAL_FAILURE(PullMusicWithoutUpdate(host, lead + extra - 1, false));
             ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(3.5)));
             const auto seam = FirstRight(host);
             ASSERT_LT(seam, host.right.size());
@@ -307,6 +302,174 @@ TEST(MusicQueueHost, EarlySuccessorSurvivesALateArmAcknowledgement) {
             }
             ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
         }
+    }
+}
+
+TEST(MusicQueueHost, PendingSuccessorStartsAtItsUpdatedPitchWithoutInterruptingTheQueue) {
+    for (const auto& [both, before, extra] : {std::tuple{true, 180u, 0u}, {false, 186u, 0u}, {false, 185u, 1u}})
+    for (float cents : {1200.f, -1200.f}) {
+        SCOPED_TRACE(::testing::Message() << before << " " << cents);
+        Host host;
+        QueueScore score{host.pack};
+        const auto a = score.Tone(1, .125f, 0);
+        const auto b = score.Tone(.5, 0, .25f);
+        score.Queue({a, b});
+        if (both) BindPitch(host.pack, a.stableId, 0, cents);
+        BindVoice(host.pack, b.stableId, VN_TARGET_VOICE_PITCH, 0, cents, both ? 1 : 0);
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.Render(before));
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(PullMusicWithoutUpdate(host, extra, false));
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(2.5)));
+        const auto seam = FirstRight(host);
+        EXPECT_EQ(host.Onset() + host.Audible(), seam);
+        if (!both) EXPECT_EQ(host.Onset() + rate, seam);
+        else if (cents > 0) EXPECT_LT(seam, host.Onset() + rate);
+        else EXPECT_GT(seam, host.Onset() + rate);
+        EXPECT_EQ(Frames(cents > 0 ? .25 : 1.), std::count_if(host.right.begin(), host.right.end(),
+            [](float v) { return std::abs(v) > .00001f; }));
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    }
+}
+
+TEST(MusicQueueHost, BindingLookaheadLeavesRoomForSerialQueueItems) {
+    for (double seconds : {.04, 1.}) {
+        SCOPED_TRACE(seconds);
+        Host host;
+        QueueScore score{host.pack};
+        const auto a = score.Tone(seconds, .125f, 0);
+        const auto b = score.Tone(.05, 0, .25f);
+        score.Queue({a, b, score.Tone(.25, -.0625f, 0)});
+        BindVoice(host.pack, b.stableId, VN_TARGET_VOICE_VOLUME, 0, -6.0206f, 0);
+        auto config = HostConfig();
+        config.maxVoices = 2;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(1.5)));
+        const auto pivot = host.Onset() + Frames(seconds);
+        CheckSample(host, pivot - 1, .125f, 0);
+        CheckSample(host, pivot, 0, .25f);
+        CheckSample(host, pivot + Frames(.05) - 1, 0, .25f);
+        CheckSample(host, pivot + Frames(.05), -.0625f, 0);
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    }
+}
+
+TEST(MusicQueueHost, PreparedSuccessorUsesLatestVolumeFromFirstSample) {
+    for (bool retime : {false, true}) for (bool fade : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << retime << " " << fade);
+        Host host;
+        QueueScore score{host.pack};
+        const auto a = score.Tone(1, .125f, 0);
+        const auto b = score.Tone(.5, 0, .25f);
+        auto& queue = score.Queue({a, b});
+        if (fade) {
+            queue.rules = {0, 1};
+            host.pack.music.rules.push_back({.stableRuleOrdinal = 0, .exitAt = m::ExitAt::ExitPoint,
+                .fadeIn = {.enabled = 1, .durationNs = 50000000}});
+        }
+        if (retime) BindPitch(host.pack, a.stableId, 0, 1200);
+        BindVoice(host.pack, b.stableId, VN_TARGET_VOICE_VOLUME, 0, -6.0206f, retime ? 1 : 0);
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.Render(retime ? 170 : 186));
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(2)));
+        const auto seam = host.Onset() + host.Audible();
+        // The entry rule fades both children, including the first sample of A.
+        if (retime) EXPECT_LT(seam, host.Onset() + rate);
+        else EXPECT_EQ(host.Onset() + rate, FirstRight(host));
+        EXPECT_EQ(seam + (fade ? 1 : 0), FirstRight(host));
+        CheckSample(host, seam, 0, fade ? 0 : .125f);
+        CheckSample(host, seam + Frames(.05), 0, .125f);
+        EXPECT_NEAR(.125f, *std::max_element(host.right.begin(), host.right.end()), .00001f);
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    }
+}
+
+TEST(MusicQueueHost, RepeatedPitchWritesRetainTheArmedMiddleItemAtVoiceCapacity) {
+    Host host;
+    QueueScore score{host.pack};
+    const auto a = score.Tone(1, .125f, 0);
+    const auto b = score.Tone(.08, 0, .25f);
+    score.Queue({a, b, score.Tone(.25, -.0625f, 0)});
+    BindPitch(host.pack, a.stableId, 0, 1200);
+    BindVoice(host.pack, b.stableId, VN_TARGET_VOICE_PITCH, 0, 1200, 1);
+    auto config = HostConfig();
+    config.maxVoices = 2;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(180));
+    for (float value : {1.f, 0.f, 1.f}) {
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, value));
+        ASSERT_NO_FATAL_FAILURE(host.Render(1));
+    }
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(1.5)));
+    const auto seam = FirstRight(host);
+    ASSERT_LT(seam, host.Onset() + rate);
+    CheckSample(host, seam - 1, .125f, 0);
+    CheckSample(host, seam, 0, .25f);
+    CheckSample(host, seam + Frames(.04) - 1, 0, .25f);
+    CheckSample(host, seam + Frames(.04), -.0625f, 0);
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+}
+
+TEST(MusicQueueHost, LatePitchRampKeepsTheActualResamplerSeam) {
+    for (float cents : {-1200.f, 1200.f}) {
+        Host host;
+        ConfigurePitch(host.pack, 0, cents, 50);
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.Render(184));
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(3.5)));
+        EXPECT_EQ(host.Onset() + host.Audible(), FirstRight(host));
+        if (cents < 0) EXPECT_GT(host.Audible(), rate);
+        else EXPECT_LT(host.Audible(), rate);
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    }
+}
+
+TEST(MusicQueueHost, UnheardStreamChangesRateWithoutOpeningASecondDecoder) {
+    for (bool fade : {false, true}) {
+        Host host;
+        QueueScore score{host.pack};
+        const auto a = score.Tone(1, .125f, 0);
+        const auto b = score.Tone(.5, 0, .25f);
+        auto& queue = score.Queue({a, b});
+        if (fade) {
+            queue.rules = {0, 1};
+            host.pack.music.rules.push_back({.stableRuleOrdinal = 0, .exitAt = m::ExitAt::ExitPoint,
+                .fadeIn = {.enabled = 1, .durationNs = 50000000}});
+            BindPitch(host.pack, a.stableId, 0, 1200);
+        }
+        BindVoice(host.pack, b.stableId, VN_TARGET_VOICE_PITCH, 0, 1200, fade ? 1 : 0);
+        host.pack.additionalMedia.front().stream = true;
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        auto config = HostConfig();
+        config.maxStreams = 1;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_TRUE(host.pack.Build());
+        ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia.front().planar));
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+        ASSERT_NO_FATAL_FAILURE(host.Render(160));
+        ASSERT_NO_FATAL_FAILURE(host.Render(26, true));
+        ASSERT_EQ(1u, content.heads.load());
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Render(80, true));
+        EXPECT_EQ(1u, content.heads.load());
+        const auto seam = host.Onset() + host.Audible();
+        EXPECT_EQ(seam + (fade ? 1 : 0), FirstRight(host));
+        CheckSample(host, seam + Frames(.25) - 1, 0, .25f);
+        CheckSample(host, seam + Frames(.25), 0, 0);
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
     }
 }
 

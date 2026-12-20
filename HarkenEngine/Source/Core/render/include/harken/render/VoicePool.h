@@ -1192,9 +1192,10 @@ private:
     void SupersedeDeferredFirstOutput(const CommandRecord& command,
         VnVoiceHandle initializingVoice = 0) noexcept;
     void ApplyDeferredFirstOutput(Slot& slot) noexcept;
+    void ApplyDeferredEndpoints(Slot& slot, std::uint64_t through) noexcept;
     DeferredFirstOutputWeight* FindFirstOutputWeightEndpoint(Slot& slot,
         VariableWeightControlIdentity owner, bool create) noexcept;
-    void PrepareFirstOutputTimelineWeights(Slot& slot) noexcept;
+    void PrepareFirstOutput(Slot& slot) noexcept;
     static bool FirstOutputProtected(const Slot& slot) noexcept;
     void ServiceStreamResync(std::uint32_t slotIndex, Slot& slot,
                              std::uint32_t blockFrames) noexcept;

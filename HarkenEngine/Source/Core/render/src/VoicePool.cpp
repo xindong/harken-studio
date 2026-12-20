@@ -2512,13 +2512,11 @@ bool VoicePool::DeferVariableCommandUntilFirstOutput(const CommandRecord& comman
     return true;
 }
 
-void VoicePool::ApplyDeferredFirstOutput(Slot& slot) noexcept {
-    if (slot.firstOutputPhase != FirstOutputPhase::FirstFolded) return;
-    slot.firstOutputPhase = FirstOutputPhase::Live;
+void VoicePool::ApplyDeferredEndpoints(Slot& slot, std::uint64_t through) noexcept {
     const auto base = static_cast<std::size_t>(&slot - m_slots.data()) * m_firstOutputStride;
     for (std::uint32_t index = 0; index < m_firstOutputStride; ++index) {
         auto& endpoint = m_firstOutputEndpoints[base + index];
-        if (!endpoint.valid) continue;
+        if (!endpoint.valid || endpoint.order.frame > through) continue;
         endpoint.valid = false;
         if (endpoint.nativeEffect.generation != 0) {
             const auto effectSlot = endpoint.command.flags == kCommandFlagPreparedCompressor
@@ -2551,8 +2549,19 @@ void VoicePool::ApplyDeferredFirstOutput(Slot& slot) noexcept {
                 tone->highShelfEverActive = tone->highShelfEverActive || band.gainDb != 0.0f;
             }
         }
-        m_firstOutputCommandConsumer(m_firstOutputCommandContext, endpoint.command);
+        auto& command = endpoint.command;
+        if (slot.render.firstBlock && command.flags == 0) {
+            if (command.opcode == kOpcodeSetVoiceVolume) command.payload.setVoiceVolume.rampMs = 0;
+            if (command.opcode == kOpcodeSetVoicePitch) command.payload.setVoicePitch.rampMs = 0;
+        }
+        m_firstOutputCommandConsumer(m_firstOutputCommandContext, command);
     }
+}
+
+void VoicePool::ApplyDeferredFirstOutput(Slot& slot) noexcept {
+    if (slot.firstOutputPhase != FirstOutputPhase::FirstFolded) return;
+    slot.firstOutputPhase = FirstOutputPhase::Live;
+    ApplyDeferredEndpoints(slot, UINT64_MAX);
     const auto weightBase = static_cast<std::size_t>(&slot - m_slots.data()) * kSelectionPathNodeCapacity;
     for (std::uint32_t index = 0; index < kSelectionPathNodeCapacity; ++index) {
         auto& endpoint = m_firstOutputWeights[weightBase + index];
@@ -2591,9 +2600,19 @@ VoicePool::DeferredFirstOutputWeight* VoicePool::FindFirstOutputWeightEndpoint(
     return create ? empty : nullptr;
 }
 
-void VoicePool::PrepareFirstOutputTimelineWeights(Slot& slot) noexcept {
+void VoicePool::PrepareFirstOutput(Slot& slot) noexcept {
     if (!FirstOutputProtected(slot)) return;
     auto& span = slot.render.timelineEvents;
+    // Music can arm a voice before its audible start. Fold published changes
+    // through the actual opening of the gate into its initial parameter values.
+    if (slot.firstOutputPhase == FirstOutputPhase::AwaitingFirstFold && slot.render.musicView.Valid()) {
+        auto begin = span.quantumIndex * m_blockFrames;
+        auto end = begin + m_blockFrames;
+        bool terminal = false;
+        slot.render.musicView.Window(begin, end, terminal);
+        if (begin < end && begin > slot.firstOutputOrder.frame)
+            ApplyDeferredEndpoints(slot, begin);
+    }
     const auto cutoff = SelectAuthoredRootStop(span, m_blockFrames, slot.render.authoredRootStopFrame,
         slot.render.authoredRootStopControl.Stop().authoredStopOperation);
     const auto handle = MakeHandle(static_cast<std::uint32_t>(&slot - m_slots.data()),
@@ -5070,7 +5089,7 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
             slot.render.signalMemberActive = false;
             slot.render.musicView = m_music.View(MakeHandle(i, slot.generation.load(std::memory_order_relaxed)));
             ServiceStreamResync(i, slot, blockFrames);
-            PrepareFirstOutputTimelineWeights(slot);
+            PrepareFirstOutput(slot);
             beginEffects(slot.render);
 #if HARKEN_ENGINE_DEV
             slot.render.monitorRenderSlot = i;
@@ -5148,7 +5167,7 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
             }
             slot.render.musicView = m_music.View(MakeHandle(i, slot.generation.load(std::memory_order_relaxed)));
             ServiceStreamResync(i, slot, blockFrames);
-            PrepareFirstOutputTimelineWeights(slot);
+            PrepareFirstOutput(slot);
             beginEffects(slot.render);
 #if HARKEN_ENGINE_DEV
             slot.render.monitorRenderSlot = i;
