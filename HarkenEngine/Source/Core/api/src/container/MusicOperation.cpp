@@ -251,6 +251,15 @@ VnResult StageEntry(Tree& tree, const mu::PlannedLeaf& planned, U64 now) {
     const bool atLock = change && change->attempt == need.attempt && LockFrame(*change) == need.required.first;
     auto& op = Operation(tree, need.attempt, atLock ? Purpose::Transition : Purpose::Entry, need.required.first);
     if (op.published) return VN_STALE_HANDLE;
+    // Replace the old descriptor and the new binding in one snapshot.
+    // Their shared decoder and voice must never see both start gates.
+    if (atLock) {
+        for (const auto& old : tree.operations) {
+            if (old->retired || !old->published || !old->cancelled || old->attempt.op != op.attempt.op) continue;
+            if (std::find(old->members.begin(), old->members.end(), leaf) != old->members.end())
+                op.replaces = old.get();
+        }
+    }
     const auto status = AddBinding(op, *leaf, planned, mu::MusicVoiceRole::Target, leaf->binding.endFrame, tree.plan);
     if (status != VN_OK) return status;
     // A clip first installed during a reversal has no original Source

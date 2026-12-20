@@ -15,6 +15,7 @@ constexpr Frame none = kNoMusicFrame;
 constexpr Frame claimed = none - 1;
 constexpr Frame blocked = none - 2;
 constexpr Frame disarmed = none - 3;
+constexpr Frame held = none - 4;
 
 Frame Add(Frame value, Frame delta) noexcept {
     return value > none - delta ? none : value + delta;
@@ -85,7 +86,7 @@ struct Quantum {
     Frame end{none}, undo{none}, target{none}, source{none}, sync{none};
     Frame stopped{none}, cancelled{none}, fault{none};
     Frame replaceAt{none};
-    bool halted{}, unavailable{}, recovered{}, retiringTarget{};
+    bool halted{}, unavailable{}, recovered{}, retiringTarget{}, holdingTarget{};
 };
 
 } // namespace
@@ -196,13 +197,24 @@ VnResult MusicAudioOperation::DisarmTarget(const MusicPlaybackKey& key) noexcept
     return gate_.compare_exchange_strong(expected, disarmed) || expected == disarmed ? VN_OK : VN_IN_USE;
 }
 
+VnResult MusicAudioOperation::HoldTarget(const MusicPlaybackKey& key) noexcept {
+    if (!prepared_ || key != desc_.key) return VN_STALE_HANDLE;
+    Frame expected = none;
+    return gate_.compare_exchange_strong(expected, held) ? VN_OK : VN_IN_USE;
+}
+
+void MusicAudioOperation::ReleaseTargetHold() noexcept {
+    Frame expected = held;
+    gate_.compare_exchange_strong(expected, none);
+}
+
 VnResult MusicAudioOperation::RequestCancel(const MusicPlaybackKey& key, Frame frame, bool replace) noexcept {
     if (!prepared_ || key != desc_.key) return VN_STALE_HANDLE;
-    if (frame >= disarmed) return VN_INVALID_ARG;
+    if (frame >= held) return VN_INVALID_ARG;
     Frame expected = gate_.load();
     // A second decision during a reversal can take over at a later
     // sample without changing the already published withdrawal frame.
-    if (replace && expected < disarmed && frame >= expected) {
+    if (replace && expected < held && frame >= expected) {
         replaceAt_.store(std::min(frame, replaceAt_.load()));
         return VN_OK;
     }
@@ -531,7 +543,11 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready read
             }
         }
         q.retiringTarget = gate == disarmed;
-        if (gate < disarmed && q.first < q.last && Add(gate, q.offset) < q.last) {
+        // A replacement may already be published while this quantum
+        // still owns the previous descriptor. Neither gate may fire here.
+        q.holdingTarget = gate == held;
+        if (q.holdingTarget) continue;
+        if (gate < held && q.first < q.last && Add(gate, q.offset) < q.last) {
             if (op.cancelledLogical_ == none) {
                 q.cancelled = std::max(q.first, Add(gate, q.offset));
                 op.cancelledLogical_ = Subtract(q.cancelled, q.offset);
@@ -590,6 +606,10 @@ void MusicVoiceView::Window(Frame& begin, Frame& end, bool& terminal, bool* natu
         begin = std::max(begin, q.first);
         end = std::min(end, q.last);
         cut = std::min(cut, q.end);
+        if (q.holdingTarget) {
+            if (b.role == MusicVoiceRole::Target) begin = std::max(begin, q.last);
+            continue;
+        }
         if (b.role == MusicVoiceRole::Target) {
             begin = std::max({begin, Add(b.beginFrame, q.offset), Add(q.op->desc_.targetFrame, q.offset)});
             cut = std::min(cut, q.retiringTarget ? q.first : Add(q.undo, q.offset));
@@ -615,6 +635,7 @@ float MusicVoiceView::Gain(Frame mix) const noexcept {
     for (std::uint32_t i = 0; i < count; ++i) {
         const auto& b = *parts[i].binding;
         const auto& q = *parts[i].q;
+        if (q.holdingTarget) continue;
         const Frame logical = Subtract(mix, q.offset);
         if (b.role == MusicVoiceRole::Gain && (logical < b.beginFrame || logical >= b.endFrame ||
             logical >= q.undo)) continue;

@@ -1408,7 +1408,9 @@ VnResult FollowPitch(const ReadContext& read, const SelectionHistory& history, T
     if (sound == p.instances.end() || sound->actualStart == forever ||
         sound->ref.kind != Kind::Sound || sound->end != EndKind::Finite ||
         sound->exit == boundary.end) return VN_OK;
-    const auto now = std::max(motive.service.now, motive.immutableThroughExclusive);
+    // A confirmed pitch cut can leave a shorter writable interval than
+    // the ordinary queue lead. Only this playing row gets that interval.
+    const auto now = std::max(motive.service.now, std::min(motive.immutableThroughExclusive, boundary.writableFrom));
     if (boundary.end < now || boundary.end > INT64_MAX || Blocked(p, sound->id, now)) return VN_OK;
 
     auto row = sound;

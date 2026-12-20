@@ -124,6 +124,10 @@ public:
     // Release an unheard target while retaining the source's scheduled
     // fade. A subsequent cancellation chooses replacement or recovery.
     VnResult DisarmTarget(const MusicPlaybackKey& key) noexcept;
+    // Keep an unheard render alive while replacing its published handoff.
+    // A failed control transaction must release the hold before retrying.
+    VnResult HoldTarget(const MusicPlaybackKey& key) noexcept;
+    void ReleaseTargetHold() noexcept;
     // Cancel uses the transport clock. Stop always uses absolute mixer time.
     VnResult Cancel(const MusicPlaybackKey& key, std::uint64_t frame) noexcept;
     VnResult CancelAndReplace(const MusicPlaybackKey& key, std::uint64_t frame) noexcept;

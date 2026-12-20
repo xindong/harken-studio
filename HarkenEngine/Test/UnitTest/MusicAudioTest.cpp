@@ -114,6 +114,78 @@ TEST(MusicAudio, MissingTargetPreventsWholeGroupAndRestoresTheSource) {
     EXPECT_EQ(never, op.Receipt().synced);
 }
 
+TEST(MusicAudio, HoldingAnUnheardVoiceSurvivesAnOldSnapshotDuringReplacement) {
+    MusicAudioBinding oldBindings[]{{source, MusicVoiceRole::Source, 0, 6}, {target, MusicVoiceRole::Target, 6, 7}};
+    MusicAudioBinding newBindings[]{{source, MusicVoiceRole::Source, 0, 9}, {target, MusicVoiceRole::Target, 9, 20}};
+    MusicAudioOperation old, next;
+    MusicAudioQueue queue;
+    ASSERT_EQ(VN_OK, old.Prepare({Key(1), 6, 6, 6, never, oldBindings}));
+    ASSERT_EQ(VN_OK, next.Prepare({Key(2), 9, 9, 9, never, newBindings}));
+    ASSERT_EQ(VN_OK, queue.Publish(old));
+    ASSERT_EQ(VN_OK, old.HoldTarget(Key(1)));
+    EXPECT_EQ(VN_IN_USE, old.HoldTarget(Key(1)));
+    old.ReleaseTargetHold();
+    ASSERT_EQ(VN_OK, old.HoldTarget(Key(1)));
+    MusicAudioPublication ticket;
+    MusicAudioOperation* add[]{&next};
+    MusicAudioOperation* remove[]{&old};
+    ASSERT_EQ(VN_OK, queue.PreparePublish(add, ticket, {}, remove));
+    queue.BeginQuantum(0, 8);
+    queue.Commit(std::move(ticket));
+    Frame first = 0, last = 8;
+    bool terminal = false;
+    queue.View(source).Window(first, last, terminal);
+    EXPECT_EQ(8u, last);
+    EXPECT_FALSE(terminal);
+    queue.View(target).Window(first, last, terminal);
+    EXPECT_EQ(first, last);
+    EXPECT_FALSE(terminal);
+    EXPECT_FALSE(old.Reusable());
+    queue.EndQuantum();
+    EXPECT_EQ(never, old.Receipt().targetStarted);
+    EXPECT_EQ(never, old.Receipt().synced);
+    queue.Collect();
+    EXPECT_TRUE(old.Reusable());
+    queue.BeginQuantum(8, 8);
+    EXPECT_EQ(VN_IN_USE, next.HoldTarget(Key(2)));
+    first = 8;
+    last = 16;
+    queue.View(target).Window(first, last, terminal);
+    EXPECT_EQ(9u, first);
+    EXPECT_FALSE(terminal);
+    queue.EndQuantum();
+    EXPECT_EQ(9u, next.Receipt().targetStarted);
+}
+
+TEST(MusicAudio, HoldingAnUnheardVoiceStillHonorsStopAndRollback) {
+    for (const bool rollback : {false, true}) {
+        MusicAudioBinding b{target, MusicVoiceRole::Target, 12};
+        MusicAudioOperation op;
+        MusicAudioQueue queue;
+        ASSERT_EQ(VN_OK, op.Prepare({Key(1), 12, 12, 12, never, {&b, 1}}));
+        ASSERT_EQ(VN_OK, queue.Publish(op));
+        ASSERT_EQ(VN_OK, op.HoldTarget(Key(1)));
+        if (rollback) {
+            op.ReleaseTargetHold();
+            ASSERT_EQ(VN_OK, op.Cancel(Key(1), 5));
+        } else {
+            ASSERT_EQ(VN_OK, op.Stop(Key(1), 5));
+        }
+        queue.BeginQuantum(0, 8);
+        Frame first = 0, last = 8;
+        bool terminal = false;
+        queue.View(target).Window(first, last, terminal);
+        EXPECT_TRUE(terminal);
+        EXPECT_EQ(first, last);
+        queue.EndQuantum();
+        EXPECT_EQ(5u, rollback ? op.Receipt().invalidated : op.Receipt().stopped);
+        EXPECT_EQ(never, op.Receipt().targetStarted);
+        ASSERT_EQ(VN_OK, queue.Retire(op));
+        queue.Collect();
+        EXPECT_TRUE(op.Reusable());
+    }
+}
+
 TEST(MusicAudio, ReleasingTheOldTargetDoesNotReverseItsSourceUntilTheDeadline) {
     for (const bool ready : {false, true}) {
         SCOPED_TRACE(ready);

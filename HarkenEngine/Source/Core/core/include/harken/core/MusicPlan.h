@@ -122,6 +122,9 @@ struct DecisionFrames {
 struct PitchBoundary {
     InstanceId instance{};
     U64 end{};
+    // A projected parameter page can prove a shorter lead for this row.
+    // Without that proof the normal immutable boundary still applies.
+    U64 writableFrom = forever;
 };
 struct Motive {
     Service service{};

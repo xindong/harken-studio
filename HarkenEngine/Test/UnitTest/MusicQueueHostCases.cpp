@@ -271,41 +271,72 @@ TEST(MusicQueueHost, PitchWriteAfterSkippedUpdatesRespectsThePublishedSeam) {
 }
 
 TEST(MusicQueueHost, EarlySuccessorSurvivesALateArmAcknowledgement) {
-    for (unsigned extra : {1u, 2u}) for (float cents : {0.f, 1200.f, -1200.f}) {
-        SCOPED_TRACE(::testing::Message() << extra << "/" << cents);
+    for (const auto& [before, extra] : {std::pair{180u, 1u}, {180u, 2u}, {180u, 4u},
+                                       {180u, 5u}, {179u, 6u}, {180u, 10u}}) {
+        for (float cents : {0.f, 1200.f, -1200.f}) {
+            SCOPED_TRACE(::testing::Message() << before << "/" << extra << "/" << cents);
+            Host host;
+            ConfigurePitch(host.pack, 0, cents == 0 ? 1200.f : cents);
+            harkentest::EngineSession session(HostConfig());
+            ASSERT_EQ(VN_OK, session.InitResult());
+            auto* engine = harken::detail::ActiveEngine();
+            ASSERT_NE(nullptr, engine);
+            const auto lead = engine->timelinePool.PublishLeadQuanta();
+            ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+            ASSERT_NO_FATAL_FAILURE(host.Render(before));
+            if (cents != 0) ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+            for (unsigned i = 1; i < lead + extra; ++i) {
+                ASSERT_EQ(VN_OK, Vn_RenderHostOutput(host.output.data(), block, 2));
+                for (unsigned j = 0; j < block; ++j) {
+                    host.pcm.push_back(host.output[2 * j]);
+                    host.right.push_back(host.output[2 * j + 1]);
+                }
+            }
+            ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(3.5)));
+            const auto seam = FirstRight(host);
+            ASSERT_LT(seam, host.right.size());
+            EXPECT_EQ(2 * rate, std::count_if(host.right.begin(), host.right.end(),
+                [](float sample) { return std::abs(sample) > 0.00001f; }));
+            EXPECT_EQ(host.Onset() + host.Audible(), seam);
+            if (cents == 0 || (before + lead + extra - 1) * block >= host.Onset() + rate) {
+                EXPECT_EQ(rate, host.Audible());
+            } else if (cents > 0) {
+                EXPECT_LT(host.Audible(), rate);
+            } else {
+                EXPECT_GT(host.Audible(), rate);
+            }
+            ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+        }
+    }
+}
+
+TEST(MusicQueueHost, LatePitchChangeReusesTheUnheardStreamAtTheNewSeam) {
+    for (float cents : {1200.f, -1200.f}) {
+        SCOPED_TRACE(cents);
         Host host;
-        ConfigurePitch(host.pack, 0, cents == 0 ? 1200.f : cents);
+        QueueScore score{host.pack};
+        score.Queue({score.Tone(1, .125f, 0), score.Tone(.5, 0, .25f)});
+        host.pack.additionalMedia.front().stream = true;
+        BindPitch(host.pack, host.pack.soundId, 0, cents);
+        PackBytes init{host.pack.init}, content{host.pack.content};
         harkentest::EngineSession session(HostConfig());
         ASSERT_EQ(VN_OK, session.InitResult());
         auto* engine = harken::detail::ActiveEngine();
         ASSERT_NE(nullptr, engine);
-        const auto lead = engine->timelinePool.PublishLeadQuanta();
-        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
-        // Stop servicing just after the original successor is prepared.
-        // Its audible boundary is still in the future on the next update.
-        ASSERT_NO_FATAL_FAILURE(host.Render(180));
-        if (cents != 0) ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
-        for (unsigned i = 1; i < lead + extra; ++i) {
-            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(host.output.data(), block, 2));
-            for (unsigned j = 0; j < block; ++j) {
-                host.pcm.push_back(host.output[2 * j]);
-                host.right.push_back(host.output[2 * j + 1]);
-            }
-        }
-        ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(3.5)));
+        ASSERT_TRUE(host.pack.Build());
+        ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia.front().planar));
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+        ASSERT_NO_FATAL_FAILURE(host.Render(160));
+        ASSERT_NO_FATAL_FAILURE(host.Render(20, true));
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(PullMusicWithoutUpdate(host, engine->timelinePool.PublishLeadQuanta() + 1));
+        ASSERT_NO_FATAL_FAILURE(host.Render(144, true));
         const auto seam = FirstRight(host);
-        ASSERT_LT(seam, host.right.size());
-        EXPECT_EQ(2 * rate, std::count_if(host.right.begin(), host.right.end(),
-            [](float sample) { return std::abs(sample) > 0.00001f; }));
-        if (cents == 0) {
-            EXPECT_EQ(rate, host.Audible());
-            EXPECT_EQ(host.Onset() + rate, seam);
-        } else {
-            if (cents > 0) EXPECT_LT(host.Audible(), rate);
-            else EXPECT_GT(host.Audible(), rate);
-            EXPECT_GE(seam, host.Onset() + host.Audible());
-            EXPECT_LT(seam - host.Onset() - host.Audible(), block);
-        }
+        EXPECT_EQ(host.Onset() + host.Audible(), seam);
+        if (cents > 0) EXPECT_LT(host.Audible(), rate);
+        else EXPECT_GT(host.Audible(), rate);
+        EXPECT_EQ(Frames(.5), std::count_if(host.right.begin(), host.right.end(),
+            [](float v) { return std::abs(v) > .00001f; }));
         ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
     }
 }
