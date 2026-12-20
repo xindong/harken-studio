@@ -710,10 +710,16 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
     }
     auto* musicInstall = prepareOnly ? harken::music::MusicInstallScope::Current() : nullptr;
     const auto* reservedMusic = musicInstall ? musicInstall->Reservation() : nullptr;
-    if (!reservedMusic && engine.musicSession && !engine.musicSession->trees.empty() &&
-        (!engine.config.automaticRenderVoices || (install.streamed && engine.config.maxStreams))) {
-        const auto admission = CheckPostponedMusicCapacity(engine,
-            CompletionFactsForVoice(engine, resolvedInput, view), startFrame, install.streamed);
+    auto* batch = install.streamed && prepareOnly && !reservedMusic
+        ? harken::DeferredStreamBatch::Current(engine.streams) : nullptr;
+    const auto admit = [&](bool needsStream) noexcept -> VnResult {
+        if (!engine.musicSession || engine.musicSession->trees.empty() ||
+            (engine.config.automaticRenderVoices && !(needsStream && engine.config.maxStreams))) return VN_OK;
+        return CheckPostponedMusicCapacity(engine, CompletionFactsForVoice(engine, resolvedInput, view),
+            startFrame, needsStream, musicInstall);
+    };
+    if (!batch && !reservedMusic) {
+        const auto admission = admit(install.streamed);
         if (admission != VN_OK) {
             result.status = admission;
             return result;
@@ -820,7 +826,6 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         }
         harken::StreamManager::PreparedToken token;
         harken::StreamManager::PreparedStream owned;
-        auto* batch = prepareOnly && !reservedMusic ? harken::DeferredStreamBatch::Current(engine.streams) : nullptr;
         if (reservedMusic) {
             // Take is one-shot. Keep the decoder private across voice-capacity
             // retries so the next attempt can still consume the same proof.
@@ -830,7 +835,7 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
             // A longer default startup buffer must not hold this gate again.
             if (play == VN_OK) prebufferFrames = std::min(prebufferFrames, owned.ring->ReadAvailable());
         } else if (batch) {
-            play = batch->Borrow(request, &owned, musicFirstBlockFrames);
+            play = batch->Borrow(request, &owned, musicFirstBlockFrames, admit);
         } else {
             play = engine.streams.FreeSlotCount() <= engine.pendingStreamReservations
                 ? VN_NO_STREAM : engine.streams.BeginReplacement(request, &token);

@@ -64,6 +64,9 @@ ActionTerminalReason ActionDeferredTerminalReason(VnResult result) noexcept {
         return ActionTerminalReason::TargetGone;
     case VN_NO_VARIABLE:
     case VN_VARIABLE_TRANSACTION_EXHAUSTED:
+    case VN_NO_VOICE:
+    case VN_NO_STREAM:
+    case VN_OUT_OF_MEMORY:
     case VN_BACKPRESSURE:
         return ActionTerminalReason::Capacity;
     case VN_CAPABILITY_UNAVAILABLE:

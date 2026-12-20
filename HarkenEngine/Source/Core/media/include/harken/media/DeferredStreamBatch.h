@@ -78,7 +78,13 @@ public:
             });
     }
 
-    VnResult Borrow(const Request& request, Stream* result, std::uint32_t musicFirstBlockFrames = 0) noexcept try {
+    VnResult Borrow(const Request& request, Stream* result, std::uint32_t musicFirstBlockFrames = 0) noexcept {
+        return Borrow(request, result, musicFirstBlockFrames, [](bool) { return VN_OK; });
+    }
+
+    template<class Admit>
+    VnResult Borrow(const Request& request, Stream* result, std::uint32_t musicFirstBlockFrames,
+                    Admit admit) noexcept try {
         if (musicFirstBlockFrames > request.prebufferTargetFrames) return VN_INVALID_ARG;
         if (cursor_ < entries_.size() && !Matches(entries_[cursor_].request, request)) {
             // An authored Stop can remove a preceding Play while its
@@ -90,7 +96,11 @@ public:
             if (found != entries_.end()) std::iter_swap(next, found);
             else RetireFrom(cursor_);
         }
-        if (cursor_ == entries_.size()) {
+        // A retry needs a new voice, but matching reads already own their slots.
+        const bool needsStream = cursor_ == entries_.size();
+        const auto admission = admit(needsStream);
+        if (admission != VN_OK) return admission;
+        if (needsStream) {
             if (streams_.FreeSlotCount() <= request.pendingSlotReservations) return VN_NO_STREAM;
             entries_.push_back({request, {}});
             StreamManager::PreparedToken token{};

@@ -592,6 +592,223 @@ TEST(MusicQueueHost, PostponedStreamYieldsCapacityWithoutReadingTheHeadAgain) {
     }
 }
 
+enum class Handoff { Slow, Restore, Steady, FasterPulse, SlowerPulse, AdjacentTracks, BriefStall, Paused, SparseUpdates };
+struct HandoffCase {
+    unsigned delayMs = 0;
+    Handoff mode = Handoff::Slow;
+    bool streamNext = true, streamHit = false;
+    unsigned clipTick = 0, clipTicks = 0, secondClipTicks = 0, voices = 8, streams = 8;
+    bool rejected = false;
+};
+
+void CheckConcurrentHandoff(const HandoffCase& test) {
+    SCOPED_TRACE(::testing::Message() << test.delayMs << "ms, mode " << static_cast<int>(test.mode)
+        << ", next stream " << test.streamNext
+        << ", hit stream " << test.streamHit << ", clip " << test.clipTick << "+" << test.clipTicks
+        << ", slots " << test.voices << "/" << test.streams);
+    Host host;
+    QueueScore score{host.pack};
+    const auto a = score.Tone(1, .125f, 0);
+    const auto b = score.Tone(.25, 0, .25f);
+    const bool retime = test.mode == Handoff::Slow || test.mode == Handoff::Restore;
+    const bool pulse = test.mode == Handoff::FasterPulse || test.mode == Handoff::SlowerPulse;
+    const bool adjacent = test.mode == Handoff::AdjacentTracks;
+    if (adjacent) {
+        auto& music = host.pack.music;
+        music.tracks.push_back({m::absent, {0, 1}});
+        music.clips.push_back({ObjectId(15811), 3, 5, 0, 0, 0, 1920, 480});
+        const auto first = score.Node(QueueScore::Kind::Track, 0, {a});
+        music.tracks.push_back({m::absent, {1, 1}});
+        music.clips.push_back({ObjectId(15812), 3, 6, 0, 0, 0, 1921, 480});
+        const auto second = score.Node(QueueScore::Kind::Track, 1, {b});
+        music.segments.push_back({{0, 2440, 2440}, {}});
+        score.Node(QueueScore::Kind::Segment, 0, {first, second}, true);
+        std::sort(music.nodes.begin(), music.nodes.end(), [](const auto& x, const auto& y) {
+            return x.self.stableId < y.self.stableId;
+        });
+    } else {
+        score.Queue({a, b});
+    }
+    if (test.mode == Handoff::SparseUpdates) BindPitch(host.pack, a.stableId, 0, 1200);
+    if (pulse) BindPitch(host.pack, a.stableId, 0, test.mode == Handoff::FasterPulse ? 1200 : -1200);
+    if (retime) {
+        BindPitch(host.pack, a.stableId, 0, -1200);
+        BindVoice(host.pack, b.stableId, VN_TARGET_VOICE_PITCH, 0, -1200, 1);
+    }
+    host.pack.additionalMedia.front().stream = test.streamNext;
+    auto target = score.Tone(test.clipTicks ? .5 : .01, 0, -.0625f);
+    host.pack.additionalMedia.back().stream = test.streamHit;
+    if (test.clipTicks) {
+        auto& music = host.pack.music;
+        music.tracks.push_back({m::absent, {0, 1}});
+        music.clips.push_back({ObjectId(15810), 3, 5, 0, 0, 0, test.clipTick, test.clipTicks});
+        const auto track = score.Node(QueueScore::Kind::Track, 0, {target});
+        music.segments.push_back({{0, 1920, 1920}, {}});
+        if (test.secondClipTicks) {
+            music.tracks.push_back({m::absent, {1, 1}});
+            music.clips.push_back({ObjectId(15811), 3, 6, 0, 0, 0, 200, test.secondClipTicks});
+            const auto second = score.Node(QueueScore::Kind::Track, 1, {target});
+            target = score.Node(QueueScore::Kind::Segment, 0, {track, second});
+        } else {
+            target = score.Node(QueueScore::Kind::Segment, 0, {track});
+        }
+        std::sort(music.nodes.begin(), music.nodes.end(), [](const auto& x, const auto& y) {
+            return x.self.stableId < y.self.stableId;
+        });
+        ASSERT_TRUE(host.pack.RefreshReferences());
+        target = FindNode(music.View(), target.stableId)->self;
+    }
+    const auto step = Fixture::Play(target, test.delayMs * 1000000ull);
+    ActionProgramViewV1 action{};
+    action.actionStableId = ObjectId(harkentest::packfoundation::kActionBase + 1);
+    action.steps = &step;
+    action.stepCount = action.expandedStepOccurrenceCount = action.expandedFiringCount = 1;
+    action.directFeatureMask = action.transitiveFeatureMask = test.delayMs ? 1u : 0u;
+    action.programSemanticFingerprint = ComputeActionProgramFingerprintV1(action);
+    PackBytes init{host.pack.init}, content{host.pack.content};
+    auto config = HostConfig();
+    config.maxStreams = test.streams;
+    config.maxVoices = test.voices;
+    config.prebufferMs = 200;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_TRUE(host.pack.Build(true, &action));
+    if (test.streamNext) {
+        ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia.front().planar));
+    }
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+    if (retime) {
+        ASSERT_NO_FATAL_FAILURE(host.Render(126));
+        ASSERT_NO_FATAL_FAILURE(host.Render(24, true));
+        ASSERT_EQ(1u, content.heads.load());
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Render(10, true));
+    } else {
+        ASSERT_NO_FATAL_FAILURE(host.Render(68));
+    }
+    const auto control = [&](VnMusicActionCommand command) {
+        VnMusicActionControlV1 request{};
+        request.structSize = sizeof(request);
+        request.firing = host.firing;
+        request.command = command;
+        VnMusicActionStatusV1 status{sizeof(status)};
+        return Vn_ControlMusicAction(&request, &status);
+    };
+    if (test.mode == Handoff::Paused) {
+        ASSERT_EQ(VN_OK, control(VN_MUSIC_ACTION_PAUSE));
+        ASSERT_NO_FATAL_FAILURE(host.Render(10));
+    }
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = action.actionStableId;
+    VnActionFiringHandle firing{};
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    const auto posted = host.pcm.size();
+    const auto lead = session.Engine()->timelinePool.PublishLeadQuanta();
+    VnActionFiringHandle secondHit{};
+    if (test.mode == Handoff::SparseUpdates) {
+        // The music handoff and the short Action can both retire between updates.
+        for (unsigned i = 1; i <= 155; ++i) {
+            ASSERT_NO_FATAL_FAILURE(PullMusicWithoutUpdate(host, 1, false));
+            if (i % 5 == 0) ASSERT_EQ(VN_OK, Vn_Update());
+            if (i == 19 || i == 28) ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, i == 19 ? 1 : 0));
+        }
+    } else if (test.mode == Handoff::BriefStall) {
+        // The later request must not hide the first hit's pending page.
+        ASSERT_NO_FATAL_FAILURE(host.Render(10));
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &secondHit));
+        ASSERT_NO_FATAL_FAILURE(host.Render(test.delayMs * rate / 1000 / block - 10));
+        ASSERT_NO_FATAL_FAILURE(PullMusicWithoutUpdate(host, lead + 1));
+        ASSERT_EQ(VN_OK, Vn_Update());
+    } else if (test.mode == Handoff::Paused) {
+        ASSERT_NO_FATAL_FAILURE(host.Render(19));
+        ASSERT_EQ(VN_OK, control(VN_MUSIC_ACTION_RESUME));
+    } else if (pulse) {
+        ASSERT_NO_FATAL_FAILURE(host.Render(19));
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Render(9));
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 0));
+    } else if (test.mode == Handoff::Restore) {
+        ASSERT_NO_FATAL_FAILURE(host.Render(4, true));
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 0));
+    }
+    ASSERT_NO_FATAL_FAILURE(host.Render(retime ? 110 : 150, test.streamHit || test.streamNext));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(2.25)));
+    if (test.streamNext) EXPECT_EQ(1u, content.heads.load());
+    const auto hit = std::count_if(host.right.begin(), host.right.end(),
+        [](float v) { return v == -.0625f || v == .1875f; });
+    const auto expectedHit = test.clipTicks ? 25u * (test.clipTicks + test.secondClipTicks) : Frames(.01);
+    const auto beforeFailure = test.secondClipTicks ? 25u * test.clipTicks : 0u;
+    EXPECT_EQ(test.rejected ? beforeFailure : expectedHit * (secondHit ? 2 : 1), hit);
+    if (test.delayMs) {
+        const auto start = std::find_if(host.right.begin(), host.right.end(),
+            [](float v) { return v == -.0625f || v == .1875f; });
+        EXPECT_EQ(posted + lead * block + test.delayMs * rate / 1000, start - host.right.begin());
+    }
+    if (test.mode == Handoff::FasterPulse) EXPECT_EQ(Frames(1) - 9 * block, host.Audible());
+    if (test.mode == Handoff::SlowerPulse) EXPECT_EQ(Frames(1) + 9 * block / 2, host.Audible());
+    if (test.mode == Handoff::Restore) EXPECT_EQ(Frames(1) + 14 * block / 2, host.Audible());
+    if (adjacent) EXPECT_EQ(Frames(.25), host.Audible());
+    const auto length = test.mode == Handoff::Slow ? Frames(.5) : Frames(.25);
+    const auto pause = test.mode == Handoff::Paused ? 29 * block : 0;
+    const auto seam = host.Onset() + (adjacent ? 25 : host.Audible() + pause);
+    ASSERT_LT(seam + length, host.right.size());
+    EXPECT_EQ(length, std::count_if(host.right.begin(), host.right.end(), [](float v) { return v > .01f; }));
+    EXPECT_TRUE(std::all_of(host.right.begin() + seam, host.right.begin() + seam + length,
+        [](float v) { return v > .01f; }));
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    if (test.rejected) {
+        VnActionFiringInfo info{sizeof(info)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+        EXPECT_EQ(VN_ACTION_TERMINAL_CAPACITY, info.terminalReason);
+        VnActionStepResult result{sizeof(result)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 0, &result));
+        EXPECT_EQ(VN_NO_STREAM, result.result);
+    }
+    host.firing = firing;
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(test.rejected ? VN_ACTION_OUTCOME_FAILED : VN_ACTION_OUTCOME_SUCCEEDED));
+    if (secondHit) {
+        host.firing = secondHit;
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    }
+    EXPECT_EQ(test.voices, session.Engine()->voices.AvailableSlotCount());
+    EXPECT_EQ(test.streams, session.Engine()->streams.FreeSlotCount());
+}
+
+TEST(MusicQueueHost, DelayedActionsCannotPublishPastAnUnarmedSuccessor) {
+    CheckConcurrentHandoff({.delayMs = 336});
+    CheckConcurrentHandoff({.delayMs = 337});
+    CheckConcurrentHandoff({.delayMs = 900, .streamHit = true});
+    for (bool stream : {false, true})
+        CheckConcurrentHandoff({.delayMs = 800, .mode = Handoff::Steady, .streamNext = stream});
+}
+
+TEST(MusicQueueHost, DelayedActionsKeepPitchWritesAndAdjacentTracksOnTime) {
+    CheckConcurrentHandoff({.delayMs = 599, .mode = Handoff::SparseUpdates, .streamNext = false});
+    CheckConcurrentHandoff({.delayMs = 200, .mode = Handoff::BriefStall, .streamNext = false});
+    CheckConcurrentHandoff({.delayMs = 720, .mode = Handoff::Paused, .streamNext = false});
+    for (auto mode : {Handoff::FasterPulse, Handoff::SlowerPulse, Handoff::AdjacentTracks})
+        CheckConcurrentHandoff({.delayMs = 800, .mode = mode});
+}
+
+TEST(MusicQueueHost, RestoringPitchKeepsTheGapAvailableToOtherClips) {
+    CheckConcurrentHandoff({.mode = Handoff::Restore, .clipTick = 96, .clipTicks = 24,
+        .voices = 2, .streams = 1});
+    for (auto slots : {1u, 2u})
+        CheckConcurrentHandoff({.mode = Handoff::Restore, .streamHit = true, .clipTick = 96, .clipTicks = 24,
+            .secondClipTicks = 720, .streams = slots, .rejected = slots == 1});
+}
+
+TEST(MusicQueueHost, ConcurrentClipsUseTheirCropAndOnlyClaimNewDecodersOnce) {
+    for (auto offset : {0u, 192u}) {
+        CheckConcurrentHandoff({.clipTick = offset, .clipTicks = 24, .voices = 2});
+        CheckConcurrentHandoff({.streamHit = true, .clipTick = offset, .clipTicks = 24, .streams = 1});
+        CheckConcurrentHandoff({.streamHit = true, .clipTick = offset, .clipTicks = 960, .streams = 2});
+        CheckConcurrentHandoff({.streamHit = true, .clipTick = offset, .clipTicks = 960,
+            .streams = 1, .rejected = true});
+    }
+}
+
 TEST(MusicQueueHost, StreamingLookaheadLeavesRoomForTheNextSerialVoice) {
     Host host;
     QueueScore score{host.pack};
@@ -1163,7 +1380,7 @@ TEST(MusicQueueHost, LongRandomSeekYieldsWhileOldRowsContinueAcrossSeams) {
     host.Stop();
 }
 
-void BuildLegacySequence(Fixture& legacy) {
+void BuildLegacySequence(Fixture& legacy, unsigned delayMs = 0) {
     namespace pf = harkentest::packfoundation;
     legacy.actionId = ObjectId(pf::kActionBase + 1);
     legacy.contentId = PackId("action_" + ObjectIdString(legacy.actionId));
@@ -1190,8 +1407,9 @@ void BuildLegacySequence(Fixture& legacy) {
     queue.authoredStableOrder = legacy.properties.back().authoredStableOrder;
     queue.childCount = 2;
     queue.children = children;
-    const auto play = Fixture::Play(root);
+    const auto play = Fixture::Play(root, delayMs * 1000000ull);
     ActionProgramViewV1 action{};
+    action.directFeatureMask = action.transitiveFeatureMask = delayMs ? 1u : 0u;
     action.actionStableId = legacy.actionId;
     action.steps = &play;
     action.stepCount = action.expandedStepOccurrenceCount = action.expandedFiringCount = 1;
@@ -1258,6 +1476,48 @@ void ActivateLegacyAndMusicSet(Fixture& legacy, Fixture& music) {
     report.structSize = sizeof(report);
     ASSERT_EQ(VN_OK, Vn_ActivateCanonicalPackSetV2(&set, &report));
     ASSERT_EQ(3u, report.memberCount);
+}
+
+TEST(MusicQueueHost, FiledLegacyQueueSurvivesAnotherDelayedQueueAndAHostGap) {
+    Fixture legacy;
+    ASSERT_NO_FATAL_FAILURE(BuildLegacySequence(legacy, 200));
+    Host host;
+    auto& pack = host.pack;
+    QueueScore score{pack};
+    const auto a = score.Tone(2, 0, .375f);
+    const auto b = score.Tone(2, 0, .25f);
+    score.Queue({a, b}).queueLoop = {0, 1};
+    for (auto& property : pack.properties)
+        property.authoredStableOrder += static_cast<m::U32>(legacy.properties.size());
+    ASSERT_TRUE(pack.Build());
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(ActivateLegacyAndMusicSet(legacy, pack));
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = pack.actionId;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &host.firing));
+    ASSERT_NO_FATAL_FAILURE(host.Render(68));
+    const auto lead = session.Engine()->timelinePool.PublishLeadQuanta();
+    const auto onset = host.pcm.size() + lead * block + rate / 5;
+    post.actionId = legacy.actionId;
+    VnActionFiringHandle first{}, second{};
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &first));
+    ASSERT_NO_FATAL_FAILURE(host.Render(3));
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &second));
+    ASSERT_NO_FATAL_FAILURE(host.Render(rate / 5 / block - 3));
+    ASSERT_EQ(VN_OK, Vn_StopActionFiring(second, 0));
+    ASSERT_NO_FATAL_FAILURE(PullMusicWithoutUpdate(host, lead + 1, false));
+    ASSERT_EQ(VN_OK, Vn_Update());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(onset + Frames(1.4)));
+    EXPECT_EQ(onset, host.Onset());
+    EXPECT_EQ(Frames(1.25), host.Audible());
+    CheckSample(host, onset + rate / 4, .25f, .375f);
+    host.Stop();
+    host.firing = first;
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    host.firing = second;
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_CANCELLED));
 }
 
 TEST(MusicQueueHost, V21InitServesLegacyQueueAndV22LiveMusicInTheSameActiveSet) {

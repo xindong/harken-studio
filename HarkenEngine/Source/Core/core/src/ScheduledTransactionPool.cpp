@@ -4718,6 +4718,19 @@ bool ScheduledTransactionPool::IsFrozen(std::uint32_t page) const {
     return pageHeaders_[RingIndex(page)].frozen;
 }
 
+std::uint64_t ScheduledTransactionPool::LastCommittedPageEnd(
+    std::uint64_t floor, std::uint64_t through) const noexcept {
+    if (!Valid() || through <= baseFrame_ || through <= floor) return floor;
+    auto pages = (std::min(through, WindowEndFrame()) - baseFrame_) / quantumFrames_;
+    while (pages && baseFrame_ + pages * quantumFrames_ > floor) {
+        const auto ring = RingIndex(static_cast<std::uint32_t>(pages - 1));
+        if (pageEventCount_[ring] || pageScheduleGroupCount_[ring] || pageCurrentSliceCount_[ring])
+            return baseFrame_ + pages * quantumFrames_;
+        --pages;
+    }
+    return floor;
+}
+
 void ScheduledTransactionPool::Publish(
     std::uint64_t cutoffFrame, const PlayableInstanceTable* instances,
     const OccurrenceStatePool* occurrences, TimelineArmTable* armTable) {

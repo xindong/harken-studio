@@ -463,6 +463,7 @@ VnResult MakeMusicRecord(harken::Engine& engine, harken::EngineMusicTree& tree,
     child.properties.propertyRoot = source->root.handle->self;
     leaf->child = &child;
     leaf->planned = planned;
+    leaf->transport = &tree.transport;
     leaf->binding.beginFrame = need.required.first;
     leaf->receipt.followPitch = need.source.endMutationPossible;
     // A binding's initial forecast must not cut off a slowed voice.
@@ -580,8 +581,12 @@ VnResult CheckPostponedCapacity(const harken::Engine& engine, const MusicTree* c
 } // namespace
 
 VnResult CheckPostponedMusicCapacity(const harken::Engine& engine,
-    const harken::KnownCompletionFactsV1& incoming, U64 start, bool streamed) noexcept {
-    return CheckPostponedCapacity(engine, nullptr, 1, streamed, [&] {
+    const harken::KnownCompletionFactsV1& incoming, U64 start, bool needsStream,
+    const mu::MusicInstallScope* music) noexcept {
+    return CheckPostponedCapacity(engine, nullptr, 1, needsStream, [&] {
+        // A music binding can start later than its physical installation
+        // and end before the source. The tree owns both times.
+        if (music) return music->MixEnd();
         auto duration = incoming.authoredDurationFrames;
         if (incoming.pitchFixed && incoming.loopCount && incoming.mixRate) {
             harken::ResamplerAdvanceState state{};
@@ -723,7 +728,7 @@ void BindMusicInstallation(harken::EngineMusicLeaf& leaf, harken::TimelineSemant
         }
     }
     scope.emplace(leaf.media.get(), leaf.media ? &leaf.proof : nullptr, &leaf.binding,
-        leaf.planned.need.source.resolvedSourceRatio);
+        leaf.planned.need.source.resolvedSourceRatio, leaf.transport->ToMixFrame(leaf.binding.endFrame));
 }
 
 namespace {
@@ -843,7 +848,7 @@ VnResult RejectMedia(harken::Engine& engine, Tree& tree, Proposal& proposed,
         if (deadline.decisionBy < tree.failureAt) {
             tree.failureAt = deadline.decisionBy;
             tree.failureResult = result;
-            if (result == VN_NO_VOICE || result == VN_NO_STREAM) tree.needsAudio = true;
+            tree.needsAudio = true;
         }
     } else {
         for (const auto& change : proposed.plan.changes) {
@@ -1047,7 +1052,7 @@ bool NeedsBindingLead(const Tree& tree) noexcept {
 // prefetch window if any sibling still has to fetch its source.
 void LimitCachedLookahead(const harken::Engine& engine, Tree& tree, Proposal& proposed,
     U64 now, U64 earliest) {
-    if (proposed.write || tree.buffered.empty() || !proposed.media.empty()) return;
+    if (tree.buffered.empty() || !proposed.media.empty()) return;
     const auto interval = engine.config.blockFrames * std::max<U64>(engine.controlUpdateQuanta, 1);
     const auto lead = SaturatingAdd(interval * 2, std::max<U64>(earliest - now, engine.config.blockFrames));
     const auto boundary = std::max(PreparationThrough(engine, now), SaturatingAdd(earliest, lead));
@@ -1062,7 +1067,7 @@ void LimitCachedLookahead(const harken::Engine& engine, Tree& tree, Proposal& pr
                 held.proof.contiguousSourceFrames >= held.reservation->Request().preferredPrebufferFrames &&
                 SameMedia(held.need, need) && held.need.required == need.required;
         });
-        if (saved == tree.buffered.end()) return;
+        if (saved == tree.buffered.end() || AnticipateStream(proposed, need)) return;
         first = std::min(first, need.required.first);
     }
     if (first == proposed.through) return;
@@ -1084,6 +1089,10 @@ VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64
     for (const auto& leaf : proposed.plan.leaves) {
         const auto& need = leaf.need;
         if (CurrentLeaf(tree, need) || need.required.first >= need.required.last) continue;
+        // A completed prefix may have retired its leaf and decoder while
+        // another start in the same proposal was waiting for capacity.
+        if (proposed.hasPrefix && need.required.last <= now &&
+            MusicLeafIncluded(proposed.plan, leaf, tree.through)) continue;
         const bool opening = MusicLeafIncluded(proposed.plan, leaf, proposed.through);
         if (!opening && !AnticipateStream(proposed, need)) continue;
         if (hasReplannedReads || !proposed.listeners.empty()) {
@@ -2273,10 +2282,17 @@ VnResult PublishCoveredPrefix(harken::Engine& engine, harken::EnginePlayableServ
     Tree& tree, Proposal& proposal, U64 now) {
     if (proposal.write || proposal.media.empty()) return VN_OK;
     auto boundary = std::min(proposal.through, tree.failureAt);
-    for (const auto& item : proposal.media) {
-        if (item.proof.state == mu::MusicMediaState::Covered || CurrentLeaf(tree, item.need)) continue;
+    // Admission may wait before allocating a media entry. Such a start
+    // still bounds the prefix, just like a decoder waiting for bytes.
+    for (const auto& leaf : proposal.plan.leaves) {
+        const auto& need = leaf.need;
+        if (CurrentLeaf(tree, need) || need.required.last <= now ||
+            !MusicLeafIncluded(proposal.plan, leaf, proposal.through)) continue;
+        const auto item = std::find_if(proposal.media.begin(), proposal.media.end(),
+            [&](const auto& entry) { return SameLeaf(need, entry.need); });
+        if (item != proposal.media.end() && item->proof.state == mu::MusicMediaState::Covered) continue;
         mu::MediaDeadline deadline;
-        if (mu::CheckMediaDeadline(proposal.plan, item.need.attempt, deadline, item.need.leaf.id) != VN_OK ||
+        if (mu::CheckMediaDeadline(proposal.plan, need.attempt, deadline, need.leaf.id) != VN_OK ||
             deadline.liveTarget) return VN_OK;
         boundary = std::min(boundary, deadline.decisionBy);
     }
@@ -2296,6 +2312,7 @@ VnResult PublishCoveredPrefix(harken::Engine& engine, harken::EnginePlayableServ
     prefix.plan = proposal.hasPrefix ? tree.plan : proposal.plan;
     prefix.through = boundary;
     prefix.plan.origin.service.through = boundary;
+    prefix.plan.nextBoundary = std::min(prefix.plan.nextBoundary, boundary);
     prefix.media.swap(proposal.media);
     const auto status = AdoptProposal(engine, row, tree, prefix, now);
     proposal.media.swap(prefix.media);
@@ -2786,6 +2803,44 @@ std::optional<std::uint64_t> MusicSegmentBoundary(const harken::EnginePlayableSe
 
 bool MusicExitExpected(const harken::EngineMusicLeaf& leaf) noexcept {
     return leaf.withdrawn || leaf.scheduledExit;
+}
+
+// Paused trees also need writable pages for a resume, but do not have
+// a physical deadline until the transport starts moving again.
+static std::optional<U64> NextMusicDecision(const harken::Engine& engine) noexcept {
+    std::optional<U64> next;
+    for (const auto& tree : engine.musicSession->trees) {
+        if (!tree->activated || tree->cancelled || tree->failed) continue;
+        const auto boundary = tree->plan.paused ? mu::forever : tree->transport.ToMixFrame(tree->plan.nextBoundary);
+        next = std::min(next.value_or(mu::forever), boundary);
+    }
+    return next;
+}
+
+// A Queue may request its start only once. Keep the withheld request
+// with the music session, never with individual playback rows. Recheck
+// actual committed pages and all timeline blockers on every pass.
+U64 MusicPublicationCutoff(harken::Engine& engine, U64 observed, U64 requested) noexcept {
+    if (!engine.musicSession) return requested;
+    auto& session = *engine.musicSession;
+    auto& pending = session.pendingPublicationThrough;
+    const auto decision = NextMusicDecision(engine);
+    if (!decision) {
+        pending = 0;
+        return requested;
+    }
+    const auto& pool = engine.timelinePool;
+    const auto frame = RollingPlayablePublicationFrame(engine, observed, mu::forever);
+    const auto rolling = SaturatingAdd(frame, pool.QuantumFrames());
+    if (session.publicationEpoch != pool.Epoch() || pending <= std::max(rolling, pool.PublishCutoffFrame())) {
+        session.publicationEpoch = pool.Epoch();
+        pending = 0;
+    }
+    const auto arm = SaturatingAdd(pool.WindowStartFrame(), harken::detail::HandoffArmLead(engine));
+    const auto through = std::min(arm, *decision);
+    const auto floor = requested <= through ? requested : std::min(rolling, requested);
+    if (requested > floor) pending = std::max(pending, requested);
+    return pool.LastCommittedPageEnd(floor, std::min(pending, through));
 }
 
 bool MusicTreeFinished(harken::EnginePlayableServiceRow& row, std::uint64_t frame) noexcept {

@@ -26,6 +26,8 @@ VnResult ControlMusicAction(harken::Engine& engine, const VnMusicActionControlV1
 VnResult ReserveInitialMusicAudio(ImmediateActionPlan& plan) noexcept;
 void CommitInitialMusicAudio(ImmediateActionPlan& plan) noexcept;
 void ObserveMusicAudio(harken::Engine& engine) noexcept;
+std::uint64_t MusicPublicationCutoff(harken::Engine& engine, std::uint64_t observed,
+    std::uint64_t requested) noexcept;
 VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     std::uint64_t frame, bool cancelling) noexcept;
 VnResult PublishMusicTree(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
@@ -36,7 +38,8 @@ std::optional<std::uint64_t> MusicSegmentBoundary(const harken::EnginePlayableSe
     std::uint32_t rate, harken::ActionQuantizeTimingV1 timing, std::uint64_t after) noexcept;
 
 VnResult CheckPostponedMusicCapacity(const harken::Engine& engine,
-    const harken::KnownCompletionFactsV1& incoming, std::uint64_t start, bool streamed) noexcept;
+    const harken::KnownCompletionFactsV1& incoming, std::uint64_t start, bool needsStream,
+    const harken::music::MusicInstallScope* music) noexcept;
 
 VnResult PrepareMusicTree(ContainerPreparationContext& context,
     const harken::music::ResolvedNode& node, harken::EngineActionPlayScratch& scratch) noexcept;

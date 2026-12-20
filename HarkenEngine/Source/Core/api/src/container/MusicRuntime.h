@@ -24,6 +24,7 @@ struct EngineMusicLeaf {
     ResolvedPlayablePropertyCutStorageV1 cut;
     std::vector<const PackVoiceBinding*> bindings;
     music::MusicAudioBinding binding;
+    const music::MusicTransport* transport = nullptr; // Owned by the tree containing this leaf.
     music::MusicLeafReceipt receipt;
     std::unique_ptr<music::MusicMediaReservation> media;
     music::MusicMediaProof proof;
@@ -231,6 +232,8 @@ struct EngineMusicSession {
     std::uint64_t historyWorld = 0;
     std::uint32_t historyLeaseRevision = 0;
     bool historyDirty = false;
+    TransportEpoch publicationEpoch = kInvalidTransportEpoch;
+    std::uint64_t pendingPublicationThrough = 0;
 };
 
 } // namespace harken

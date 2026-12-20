@@ -12,6 +12,7 @@
 #include "../PlayableRuntime.h"
 #include "../PrivateVcPageCohortFaultForTest.h"
 #include "../action/ActionStop.h"
+#include "../action/DeferredExecution.h"
 #include "../container/RandomSequencePlayback.h"
 #include "../playback/ChildHandoff.h"
 #include "../playback/CompletionRecords.h"
@@ -602,7 +603,7 @@ bool ResolveTrackMemberEnd(harken::Engine& engine, const harken::EnginePlayableS
 // and failure path as a fixed entry rejected during media preparation.
 static bool WaitForMusicPrefix(harken::Engine& engine, harken::EngineMusicTree& tree,
     const harken::EngineMusicLeaf& leaf, std::uint64_t frame) noexcept {
-    if (leaf.admissionResult != VN_NO_VOICE && leaf.admissionResult != VN_NO_STREAM) return false;
+    if (leaf.admissionResult == VN_OK) return false;
     const auto& need = leaf.planned.need;
     harken::music::MediaDeadline deadline;
     if (harken::music::CheckMediaDeadline(tree.plan, need.attempt, deadline, need.leaf.id) != VN_OK ||
@@ -709,11 +710,6 @@ bool ServiceScheduleAggregate(
         if (invocation.actionTerminalReason != Reason::None) return;
         invocation.actionTerminalResult = result;
         switch (result) {
-        case VN_NO_VOICE:
-        case VN_NO_STREAM:
-        case VN_OUT_OF_MEMORY:
-            invocation.actionTerminalReason = Reason::Capacity;
-            break;
         case VN_BACKPRESSURE:
             invocation.actionTerminalReason = Reason::Deadline;
             break;
@@ -721,15 +717,8 @@ bool ServiceScheduleAggregate(
         case VN_CONTENT_NOT_LOADED:
             invocation.actionTerminalReason = Reason::MediaNotReady;
             break;
-        case VN_STALE_HANDLE:
-        case VN_UNKNOWN_ID:
-            invocation.actionTerminalReason = Reason::TargetGone;
-            break;
-        case VN_CAPABILITY_UNAVAILABLE:
-            invocation.actionTerminalReason = Reason::CapabilityUnavailable;
-            break;
         default:
-            invocation.actionTerminalReason = Reason::RuntimeError;
+            invocation.actionTerminalReason = harken::ActionDeferredTerminalReason(result);
         }
     };
     if (aggregate.musicTree) failMusic(AdvanceMusicTree(engine, row, frame, cancelling));

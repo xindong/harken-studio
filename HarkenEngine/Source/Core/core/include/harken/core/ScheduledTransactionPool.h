@@ -1570,6 +1570,9 @@ public:
         std::uint32_t* prepared) const noexcept;
 #endif
     bool IsFrozen(std::uint32_t page) const;
+    // On the control lane, find the last complete page with committed
+    // work in the requested interval. Returns floor when none exists.
+    std::uint64_t LastCommittedPageEnd(std::uint64_t floor, std::uint64_t through) const noexcept;
     std::uint64_t PublishCutoffFrame() const { return publishCutoffFrame_; }
 
     // Freezes every page whose whole frame range is below cutoffFrame, recording

@@ -155,7 +155,7 @@ void TimelineServiceCoordinator::Service() {
         if (desiredCutoff > windowEnd) {
             desiredCutoff = windowEnd;
         }
-        return desiredCutoff;
+        return MusicPublicationCutoff(engine_, observedAudioSequence, desiredCutoff);
     };
     const auto publish = [&](std::uint64_t desiredCutoff) {
         harken::Engine::PlayableServiceWorkIdentity pendingAggregate{};

@@ -439,9 +439,10 @@ VnResult MusicMediaReservation::Take(const MusicMediaProof& proof,
 }
 
 MusicInstallScope::MusicInstallScope(MusicMediaReservation* reservation, const MusicMediaProof* proof,
-                                     MusicAudioBinding* binding, double sourcePerOutput) noexcept
+                                     MusicAudioBinding* binding, double sourcePerOutput, Frame mixEnd) noexcept
     : previous_(currentScope), reservation_(reservation), proof_(proof), binding_(binding),
-      sourcePerOutput_(reservation ? reservation->Request().sourcePerOutput : sourcePerOutput) {
+      sourcePerOutput_(reservation ? reservation->Request().sourcePerOutput : sourcePerOutput),
+      mixEnd_(mixEnd) {
     currentScope = this;
 }
 MusicInstallScope::~MusicInstallScope() { currentScope = previous_; }

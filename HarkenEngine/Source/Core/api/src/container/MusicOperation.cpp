@@ -452,9 +452,7 @@ VnResult StageMusicOperations(Tree& tree, U64 now, std::vector<mu::MusicAudioOpe
     // A replacement for an already armed future Play may still be waiting
     // for its schedule child. Never publish its logical Start in an empty
     // operation which a later render binding can no longer join.
-    const bool capacityCut = tree.failureAt != mu::forever &&
-        (tree.failureResult == VN_NO_VOICE || tree.failureResult == VN_NO_STREAM);
-    auto through = capacityCut ? std::min(tree.through, tree.failureAt) : tree.through;
+    auto through = std::min(tree.through, tree.failureAt);
     for (const auto& leaf : tree.leaves) {
         if (leaf->installed || leaf->binding.render || leaf->withdrawn ||
             !leaf->child || !leaf->child->pendingEntry) continue;
@@ -479,7 +477,7 @@ VnResult StageMusicOperations(Tree& tree, U64 now, std::vector<mu::MusicAudioOpe
     // A fixed child may fail partway through an already playing sibling.
     // Published bindings are immutable. Give those renders a shared logical
     // cut, and bound any remaining prefix entries in this same publication.
-    if (capacityCut) {
+    if (tree.failureAt != mu::forever) {
         mu::Attempt clock{};
         clock.op.root = tree.plan.origin.identity.root;
         clock.transport = tree.plan.origin.identity.transport;
@@ -499,7 +497,7 @@ VnResult StageMusicOperations(Tree& tree, U64 now, std::vector<mu::MusicAudioOpe
     }
     for (const auto& op : tree.operations) {
         if (op->published || op->cancelled || op->retired) continue;
-        if (capacityCut) op->desc.hardEndFrame = std::min(op->desc.hardEndFrame, tree.failureAt);
+        op->desc.hardEndFrame = std::min(op->desc.hardEndFrame, tree.failureAt);
         for (std::size_t i = 0; i < op->bindings.size(); ++i) op->bindings[i].gains = op->gains[i];
         op->desc.bindings = op->bindings;
         if (op->desc.key.sequence == 0) return VN_BACKPRESSURE;

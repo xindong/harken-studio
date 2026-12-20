@@ -251,7 +251,7 @@ void ExpectTerminalFailure(Host& host, VnResult result, VnActionTerminalReason r
     EXPECT_EQ(VN_RUNTIME_FAULT_NONE, fault.category);
 }
 
-void ExpectCapacityPrefix(Host& host, unsigned length, VnResult failure) {
+void ExpectFailedPrefix(Host& host, unsigned length, VnResult failure, VnActionTerminalReason reason) {
     const auto start = host.Onset();
     const auto seam = start + length;
     ASSERT_LT(seam, host.pcm.size());
@@ -261,7 +261,7 @@ void ExpectCapacityPrefix(Host& host, unsigned length, VnResult failure) {
         ASSERT_NEAR(source, host.pcm[i], .00001f) << i;
     EXPECT_TRUE(std::all_of(host.pcm.begin() + seam, host.pcm.end(), [](float v) { return v == 0; }));
     EXPECT_TRUE(std::all_of(host.right.begin(), host.right.end(), [](float v) { return v == 0; }));
-    ExpectTerminalFailure(host, failure, VN_ACTION_TERMINAL_CAPACITY);
+    ExpectTerminalFailure(host, failure, reason);
     host.CheckEnd(VN_ACTION_OUTCOME_FAILED);
 }
 
@@ -286,15 +286,23 @@ TEST(MusicBufferBoundaryHost, QueueSuccessorReportsTheExhaustedResourceWithoutFa
         ASSERT_NO_FATAL_FAILURE(host.Render(90, streamA || streamB));
         // A failed reservation for B must not truncate A to its install
         // boundary. Its last 224 frames lie in the block containing the seam.
-        ExpectCapacityPrefix(host, rate / 4, streamA && streamB ? VN_NO_STREAM : VN_NO_VOICE);
+        ExpectFailedPrefix(host, rate / 4, streamA && streamB ? VN_NO_STREAM : VN_NO_VOICE,
+                           VN_ACTION_TERMINAL_CAPACITY);
         EXPECT_EQ(config.maxVoices, session.Engine()->voices.AvailableSlotCount());
         EXPECT_EQ(config.maxStreams, session.Engine()->streams.FreeSlotCount());
     }
 }
 
 TEST(MusicBufferBoundaryHost, FailedSecondTrackCutsTheLongTrackAtItsExactDecisionFrame) {
-    for (const bool stream : {false, true}) {
-        SCOPED_TRACE(stream);
+    struct Case { bool stream; int tick; VnResult failure; VnActionTerminalReason reason; };
+    constexpr Case cases[]{
+        {false, 481, VN_NO_VOICE, VN_ACTION_TERMINAL_CAPACITY},
+        {true, 481, VN_NO_VOICE, VN_ACTION_TERMINAL_CAPACITY},
+        {true, 482, VN_BAD_STREAM_FILE, VN_ACTION_TERMINAL_MEDIA_NOT_READY},
+        {true, 482, VN_BACKPRESSURE, VN_ACTION_TERMINAL_DEADLINE},
+    };
+    for (const auto [stream, tick, failure, reason] : cases) {
+        SCOPED_TRACE(::testing::Message() << "stream " << stream << ", failure " << failure);
         Host host;
         ScoreBuilder score(host.pack);
         const auto a = score.Sound(1, source, 0);
@@ -305,19 +313,26 @@ TEST(MusicBufferBoundaryHost, FailedSecondTrackCutsTheLongTrackAtItsExactDecisio
         music.clips.push_back({ObjectId(15810), 3, 5, 0, 0, 0, 0, 1920});
         const auto first = score.Add(Kind::Track, 0, {a});
         music.tracks.push_back({m::absent, {1, 1}});
-        music.clips.push_back({ObjectId(15811), 3, 6, 0, 0, 0, 481, 480});
+        music.clips.push_back({ObjectId(15811), 3, 6, 0, 0, 0, tick, 480});
         const auto second = score.Add(Kind::Track, 1, {b});
         music.segments.push_back({{0, 1920, 1920}, {}});
         host.pack.rootId = score.Add(Kind::Segment, 0, {first, second}).stableId;
         ASSERT_TRUE(host.pack.Build());
         PackBytes init{host.pack.init}, content{host.pack.content};
         auto config = HostConfig();
-        config.maxVoices = 1;
+        config.maxVoices = failure == VN_NO_VOICE ? 1 : 2;
         harkentest::EngineSession session(config);
         ASSERT_EQ(VN_OK, session.InitResult());
+        if (stream) ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia.front().planar));
         ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
-        ASSERT_NO_FATAL_FAILURE(host.Render(90, stream));
-        ExpectCapacityPrefix(host, 481 * 25, VN_NO_VOICE);
+        content.failPayload.store(failure == VN_BAD_STREAM_FILE);
+        content.hold.store(failure == VN_BACKPRESSURE);
+        host.Render(90, stream);
+        content.hold.store(false);
+        ASSERT_FALSE(::testing::Test::HasFatalFailure());
+        if (failure == VN_BAD_STREAM_FILE) EXPECT_TRUE(content.rejected.load());
+        if (failure == VN_BACKPRESSURE) EXPECT_TRUE(content.entered.load());
+        ExpectFailedPrefix(host, tick * 25, failure, reason);
         EXPECT_EQ(config.maxVoices, session.Engine()->voices.AvailableSlotCount());
     }
 }
