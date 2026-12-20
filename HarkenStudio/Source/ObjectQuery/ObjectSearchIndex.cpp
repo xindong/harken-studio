@@ -89,7 +89,6 @@ void ObjectSearchIndex::clear()
 {
     boundInstanceId_ = 0;
     indexedRevision_ = 0;
-    indexedProjectionRevision_ = 0;
     docs_.clear();
     guidToDoc_.clear();
     postings_.clear();
@@ -193,14 +192,12 @@ void ObjectSearchIndex::rebuild(const ProjectData& project)
 
     boundInstanceId_ = registry.instanceId();
     indexedRevision_ = registry.revision();
-    indexedProjectionRevision_ = project.sourceProjectionRevision;
 }
 
 void ObjectSearchIndex::sync(const ProjectData& project)
 {
     const ObjectRegistry& registry = project.registry();
-    if (boundInstanceId_ != registry.instanceId()
-        || indexedProjectionRevision_ != project.sourceProjectionRevision) {
+    if (boundInstanceId_ != registry.instanceId()) {
         rebuild(project);
         return;
     }
@@ -209,7 +206,7 @@ void ObjectSearchIndex::sync(const ProjectData& project)
         return;
 
     const ObjectChanges changes = registry.changesSince(indexedRevision_);
-    if (!changes.complete || changes.folders) {
+    if (!changes.complete || changes.folders || changes.projection) {
         rebuild(project);
         return;
     }

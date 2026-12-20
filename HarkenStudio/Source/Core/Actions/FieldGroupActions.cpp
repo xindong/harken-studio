@@ -89,6 +89,10 @@ ActionResult executeGroupEdit(ProjectManager* manager, const QString& action,
         EffectFieldGroup effects{EffectChainLedger::fromJson(args.value(QStringLiteral("effects")).toArray())};
         if (!ValidateFieldGroupPayload(FieldGroupId::Effect, effects).empty())
             return invalid(QStringLiteral("Invalid effect chain"));
+        QList<QUuid> effectIds;
+        for (const auto& effect : effects.effects.entries()) effectIds.append(effect.guid);
+        if (!project.registry().subobjectIdsAvailable(effectIds, request.definition))
+            return {false, {}, CommandError::kIdInUse, QStringLiteral("Effect guid is already used by another object")};
         request.operation = ReplaceFieldGroupEffects{std::move(effects)};
     } else if (request.group == FieldGroupId::MediaLoading) {
         const auto name = args.value(QStringLiteral("field")).toString();

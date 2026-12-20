@@ -1386,11 +1386,13 @@ void ProjectManager::notifyProjectPlatformEdits(const QVector<ProjectItem*>& cha
     if (!m_currentProject) return;
     AssetRegistry::instance().setPlatforms(m_currentProject->platforms);
     const auto primary = PlatformContextService::instance().context().primary;
+    bool projected = false;
     for (auto* item : ProjectPlatformSemantics::referenceOwners(*m_currentProject)) {
         if (item->comp<VSound>() && SoundSourceEditing::syncActiveProjection(*item, primary,
                 SoundSourceEditing::previewLanguage(*item, LanguageContextService::instance().language())))
-            ++m_currentProject->sourceProjectionRevision;
+            projected = true;
     }
+    if (projected) m_currentProject->registry().touchProjection();
     for (const auto& id : platformIds) {
         emit projectPlatformEdited(id);
     }
@@ -1416,7 +1418,7 @@ void ProjectManager::refreshSoundSourceProjections(ProjectPlatformId primary, co
                 SoundSourceEditing::previewLanguage(*item, language)))
             changed.append(item);
     }
-    if (!changed.isEmpty()) ++m_currentProject->sourceProjectionRevision;
+    if (!changed.isEmpty()) m_currentProject->registry().touchProjection();
     for (auto* item : changed)
         emit itemPropertyChanged(item, QStringLiteral("sources"));
 }

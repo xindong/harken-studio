@@ -100,9 +100,6 @@ ProjectItem* findFirstOfType(const ProjectData& project, ProjectItem::Type type)
     return found;
 }
 
-constexpr double kCreateSoundRefreshCalls = 1.0;
-constexpr double kMoveSoundRefreshCalls = 2.0;
-
 bool measureFieldGroupOps(ProjectManager& pm, ProjectData& project, QJsonObject& out)
 {
     QElapsedTimer timer;
@@ -164,18 +161,9 @@ bool measureFieldGroupOps(ProjectManager& pm, ProjectData& project, QJsonObject&
     }
     const double editAfterFolderRenameMs = elapsedMs(timer);
 
-    const auto ratio = [](double part, double total) {
-        return total > 0.0 ? part / total : 0.0;
-    };
     out.insert(QStringLiteral("field_group_refresh_ms"), refreshMs);
     out.insert(QStringLiteral("create_sound_ms"), createMs);
-    out.insert(QStringLiteral("create_sound_refresh_ms"), kCreateSoundRefreshCalls * refreshMs);
-    out.insert(QStringLiteral("create_sound_refresh_ratio"),
-               ratio(kCreateSoundRefreshCalls * refreshMs, createMs));
     out.insert(QStringLiteral("move_sound_ms"), moveMs);
-    out.insert(QStringLiteral("move_sound_refresh_ms"), kMoveSoundRefreshCalls * refreshMs);
-    out.insert(QStringLiteral("move_sound_refresh_ratio"),
-               ratio(kMoveSoundRefreshCalls * refreshMs, moveMs));
     out.insert(QStringLiteral("edit_after_folder_rename_ms"), editAfterFolderRenameMs);
     return true;
 }

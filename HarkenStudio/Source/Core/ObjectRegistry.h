@@ -142,6 +142,7 @@ struct ObjectChanges
     QSet<QUuid> touched;
     bool project = false;
     bool folders = false;
+    bool projection = false;
     bool complete = true;
 
     bool empty() const;
@@ -170,6 +171,7 @@ public:
 
     ProjectItem* item(const QUuid& guid) const;
     const ObjectEntry* entry(const QUuid& guid) const;
+    bool subobjectIdsAvailable(const QList<QUuid>& guids, const QUuid& owner) const;
     const std::vector<ProjectItem*>& itemsOfType(ProjectItem::Type type) const;
     ProjectItem* callable(ProjectItem::Type type, const QString& name) const;
     const std::vector<ObjectReference>& referencesFrom(const QUuid& guid) const;
@@ -200,6 +202,7 @@ public:
     void touch(const QUuid& guid);
     void touch(const QSet<QUuid>& guids);
     void touchProject();
+    void touchProjection();
     void touchFolders(const QSet<QUuid>& movedRoots);
     void touchAll();
     quint64 revision() const { return revision_; }
@@ -251,7 +254,8 @@ private:
         Renamed,
         Touched,
         Project,
-        Folders
+        Folders,
+        Projection
     };
 
     struct JournalEntry

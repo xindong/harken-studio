@@ -37,7 +37,7 @@
       "HarkenStudio/Source/Core/ProjectPreflight/**",
       "HarkenStudio/Source/Core/ProjectSchemaRules.h",
       "HarkenStudio/Source/Core/ProjectSchemaValidator.*",
-      "HarkenStudio/Source/Core/ProjectLoader.*",
+      "HarkenStudio/Source/Core/ProjectLoader*",
       "HarkenStudio/Source/Core/ProjectSerializer.*",
       "HarkenStudio/Source/Core/ProjectTemplateLoader.*",
       "HarkenStudio/Source/Core/ProjectTransaction.*",

@@ -1957,6 +1957,10 @@ ActionResult handleTimelineItemProperty(ProjectManager* projectManager, ProjectI
         auto clips = ClipLedger::fromJson(value.toObject(), &error);
         if (!clips)
             return {false, {}, CommandError::kInvalidArguments, error};
+        QList<QUuid> clipIds;
+        for (const auto& clip : clips->items) clipIds.append(clip.clipGuid);
+        if (!projectManager->currentProject()->registry().subobjectIdsAvailable(clipIds, item->guid()))
+            return {false, {}, CommandError::kIdInUse, "Clip guid is already used by another object"};
         return TimelineEditing::replaceClips(
             projectManager, item, *clips, originator, undoText);
     }
@@ -1968,6 +1972,10 @@ ActionResult handleTimelineItemProperty(ProjectManager* projectManager, ProjectI
         auto markers = MarkerLedger::fromJson(value.toArray(), &error);
         if (!markers)
             return {false, {}, CommandError::kInvalidArguments, error};
+        QList<QUuid> markerIds;
+        for (const auto& marker : markers->items) markerIds.append(marker.markerGuid);
+        if (!projectManager->currentProject()->registry().subobjectIdsAvailable(markerIds, item->guid()))
+            return {false, {}, CommandError::kIdInUse, "Marker guid is already used by another object"};
         return TimelineEditing::replaceMarkers(
             projectManager, item, *markers, originator, undoText);
     }
@@ -2004,6 +2012,10 @@ ActionResult handleEffectsItemProperty(ProjectManager* projectManager, ProjectIt
         if (!project || !EffectChainSemantics::resolve(effect, *project))
             return {false, {}, CommandError::kInvalidArguments, "Effect reference does not resolve"};
     }
+    QList<QUuid> effectIds;
+    for (const EffectEntry& effect : entries) effectIds.append(effect.guid);
+    if (!project->registry().subobjectIdsAvailable(effectIds, item->guid()))
+        return {false, {}, CommandError::kIdInUse, "Effect guid is already used by another object"};
     EffectChainLedger checked;
     if (!checked.replace(std::move(entries)))
         return {false, {}, CommandError::kInvalidArguments, "Invalid typed effect chain"};

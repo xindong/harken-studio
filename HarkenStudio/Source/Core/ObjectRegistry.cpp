@@ -1466,6 +1466,14 @@ const ObjectEntry* ObjectRegistry::entry(const QUuid& guid) const
     return it == entries_.cend() ? nullptr : &it.value();
 }
 
+bool ObjectRegistry::subobjectIdsAvailable(const QList<QUuid>& guids, const QUuid& owner) const
+{
+    return std::ranges::all_of(guids, [&](const QUuid& guid) {
+        const ObjectEntry* found = entry(guid);
+        return !found || (found->kind != ObjectKind::Item && found->owner == owner);
+    });
+}
+
 const std::vector<ProjectItem*>& ObjectRegistry::itemsOfType(ProjectItem::Type type) const
 {
     const size_t idx = typeIndex(type);
@@ -1653,7 +1661,7 @@ void ObjectRegistry::clear()
 
 bool ObjectChanges::empty() const
 {
-    return complete && !project && !folders && created.isEmpty() && removed.isEmpty()
+    return complete && !project && !folders && !projection && created.isEmpty() && removed.isEmpty()
         && moved.isEmpty() && renamed.isEmpty() && touched.isEmpty();
 }
 
@@ -1670,7 +1678,8 @@ void ObjectRegistry::beginChange()
 
 void ObjectRegistry::record(ChangeKind kind, const QUuid& guid)
 {
-    if (guid.isNull() && kind != ChangeKind::Project && kind != ChangeKind::Folders) return;
+    if (guid.isNull() && kind != ChangeKind::Project && kind != ChangeKind::Folders
+        && kind != ChangeKind::Projection) return;
     journal_.push_back({revision_, kind, guid});
     while (journal_.size() > kJournalCapacity) {
         horizon_ = journal_.front().revision;
@@ -1697,6 +1706,12 @@ void ObjectRegistry::touchProject()
 {
     beginChange();
     record(ChangeKind::Project, {});
+}
+
+void ObjectRegistry::touchProjection()
+{
+    beginChange();
+    record(ChangeKind::Projection, {});
 }
 
 void ObjectRegistry::touchFolders(const QSet<QUuid>& movedRoots)
@@ -1731,6 +1746,7 @@ ObjectChanges ObjectRegistry::changesSince(quint64 revision) const
         case ChangeKind::Touched: changes.touched.insert(it->guid); break;
         case ChangeKind::Project: changes.project = true; break;
         case ChangeKind::Folders: changes.folders = true; break;
+        case ChangeKind::Projection: changes.projection = true; break;
         }
     }
     return changes;
@@ -2026,9 +2042,11 @@ bool ObjectRegistry::reorderChildren(
         remaining.erase(it);
     }
     if (!remaining.empty()) return false;
-    parent->children_ = orderedChildren;
+    const auto previous = std::exchange(parent->children_, orderedChildren);
     beginChange();
     record(ChangeKind::Touched, parentGuid);
+    for (size_t i = 0; i < orderedChildren.size(); ++i)
+        if (orderedChildren[i] != previous[i]) record(ChangeKind::Moved, orderedChildren[i]->guid_);
     return true;
 }
 
