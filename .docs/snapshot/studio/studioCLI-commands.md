@@ -30,9 +30,9 @@
 |---|---|
 | 模板与工程设置 | `list_project_templates` 列出已安装模板。给 `create_project` 传 `template_id` 使用该模板，也可同时传 `template_data` 使用自带的模板内容。首次创建即保存模板的总线层级、对象及对象间引用。平台、语言、默认转换、发布目录及导出选项均可在工程会话配置 |
 | 物理目录与对象层级 | `create_folder` 创建桶内目录。`create_item` 的 `folder` 接受已有目录（如 `Layers/Ambience`），`parent_id` 用于业务父对象。`move_item` 的 `folder` 可将对象移入目录或移回桶根，`parent_id` 用于调整父对象 |
-| 分组与复制 | `create_parent {"items":["Footstep","Landing"],"type":"Container","name":"Movement"}` 将已有同级对象放入新父对象。`duplicate_items {"items":["Movement"]}` 在原位置复制整棵子树，两者均返回新对象的 GUID |
+| 分组与复制 | `create_parent {"items":["Layers/Player/Footstep","Layers/Player/Landing"],"type":"Container","name":"Movement"}` 将已有同级对象放入新父对象。`duplicate_items {"items":["Layers/Player/Movement"]}` 在原位置复制整棵子树，两者均返回新对象的 GUID |
 | 工程内剪贴板 | 在同一次 `shell` 或 `run` 中使用 `copy_item`、`cut_item` 和 `paste_item`。`items` 可指定多个对象。`paste_item {"target_bucket":"Variables"}` 将复制时的快照粘贴到 Variables 桶根，`target_id` 可将复制或剪切的对象粘贴到兼容的父对象 |
-| 粘贴属性 | 复制单个来源后，`paste_properties {"targets":["Walk","Run"]}` 将剪贴板中的属性应用到多个兼容目标。显式传 `source_item_id` 时使用该来源此刻的属性 |
+| 粘贴属性 | 复制单个来源后，`paste_properties {"targets":["Layers/Player/Walk","Layers/Player/Run"]}` 将剪贴板中的属性应用到多个兼容目标。显式传 `source_item_id` 时使用该来源此刻的属性 |
 | 另存工程 | `save_project_as {"path":"../Variant/Variant.hsp"}` 保存当前会话中的工程和已登记的音频原件。目标可以是当前工程文件，制作副本时须选择尚无 `.hsp` 工程的目录。成功后同一会话的查询与后续编辑都使用目标工程 |
 | Action | `create_action` 创建对象，`set_item_property(property=steps)` 编辑有序步骤。`get_action_definition.steps` 返回可直接写回的步骤数组，包括目标、延迟、Stop 淡出、SetVariable 值与作用域、Reset 作用域及适用的量化参数 |
 | 播放和发布 | 工程内可试听并查询电平，`export_pack` 导出当前会话，`build` 按已保存的工程构建。下文列出资源、转换、总线、字段组与时间线的具体参数 |
@@ -71,7 +71,7 @@ HarkenStudioCLI run --project ./GameAudio/GameAudio.hsp --input edit.json --save
 ```json
 [
   {"cmd":"create_action","args":{"name":"PlayFootstep"}},
-  {"cmd":"rename_item","args":{"id":"PlayFootstep","new_name":"PlayPlayerFootstep"}}
+  {"cmd":"rename_item","args":{"id":"Action:PlayFootstep","new_name":"PlayPlayerFootstep"}}
 ]
 ```
 
@@ -141,7 +141,7 @@ harken> help exit
 | 任务 | 命令与边界 |
 |---|---|
 | 业务发现 | `list_commands`、`get_command_schema {"command":"..."}`；与顶层 `commands` 完全相同 |
-| 内容与身份 | 对象查询/编辑显式指定 GUID、路径或命令声明的对象身份；创作句柄与运行时 short ID 不可混用 |
+| 内容与身份 | 对象参数为 `id` 或 `<角色>_id`，取值为 GUID、`/` 分隔的完整路径，或 `Action:名称` / `Variable:名称`；裸名称不被接受 |
 | 批量导入 | `import_audio_files {"files":[...],"parent_id":...}`；目标可为容器、Sound 或输出 Bus，省略则导入根；部分失败返回错误及成功项，不吞掉非法数组元素 |
 | 属性定义 | `get_inspector_schema` 使用 `schema_id`，无需 Inspector 面板 |
 | Variable | `create_item` 按 `Step` 或 `Smooth` 创建变量。`set_item_property` 支持 `kind`（0 为 Step，1 为 Smooth）、`range`、`defaultValue` 和 `labels`。修改范围时以 `range_policy` 指定 `stretch` 或 `fix`。标签使用 `anchor` 和 `name`，可从 `get_item_info` 读回并保留标签的 `id` |
@@ -205,13 +205,13 @@ Conversion 是 Conversions 桶内的独立预设，按源文件大小为每条�
 | 命令 | 参数 |
 |---|---|
 | `create_conversion` | `name`；可选 `folder`，为桶内已有相对目录或 `Conversions/` 开头的路径 |
-| `get_conversion_fields` | `conversion`。返回预设身份和完整 `rules`，可直接将该数组传给 `set_conversion_fields` |
-| `set_conversion_fields` | `conversion` 和完整的 `rules` 数组 |
-| `set_conversion_rule_range` | `conversion`、从 0 开始的 `rule_index`，以及 `min_bytes`、`max_bytes` 中至少一项。大小等于 `min_bytes` 的文件归前一行，等于 `max_bytes` 的文件归本行。首行从 0 开始，末行延伸到无穷，相应参数须省略 |
-| `set_object_conversion` | `object`、`inherit`；可选 `settings` 为预设选择器或 `null`；可选 `platform_id` 改写该平台覆写，缺省为 Shared（写入 Shared 引用同时清除各平台覆写） |
-| `set_default_conversion` | `platform_id`；`conversion` 为预设选择器或 `null` |
-| `get_effective_conversion` | `object`；可选 `platform_id` |
-| `get_conversion_results` / `convert` | `conversion`；可选 `platform_id` |
+| `get_conversion_fields` | `id`（Conversion 预设）。返回预设身份和完整 `rules`，可直接将该数组传给 `set_conversion_fields` |
+| `set_conversion_fields` | `id` 和完整的 `rules` 数组 |
+| `set_conversion_rule_range` | `id`、从 0 开始的 `rule_index`，以及 `min_bytes`、`max_bytes` 中至少一项。大小等于 `min_bytes` 的文件归前一行，等于 `max_bytes` 的文件归本行。首行从 0 开始，末行延伸到无穷，相应参数须省略 |
+| `set_object_conversion` | `id`、`inherit`；可选 `conversion_id` 为预设引用或 `null`；可选 `platform_id` 改写该平台覆写，缺省为 Shared（写入 Shared 引用同时清除各平台覆写） |
+| `set_default_conversion` | `platform_id`；`conversion_id` 为预设引用或 `null` |
+| `get_effective_conversion` | `id`；可选 `platform_id` |
+| `get_conversion_results` / `convert` | `id`（Conversion 预设）；可选 `platform_id` |
 
 对象与预设引用接受 guid 或工程路径（如 `Conversions/PreviewPCM`）；Action 与 Variable 还可写作 `Action:名称`、`Variable:名称`。查询与转换命令省略 `platform_id` 时使用当前主平台。`set_conversion_fields` 的 `rules` 完整替换规则表。每项包含 `max_bytes`、`sample_rate` 和 `format`。Vorbis 行还需要 `quality`（0–10 的整数，默认档位为 4），PCM 行省略质量。有限字节上限严格递增，最后一行的上限为 `null`（`Inf`）。每个 Source 按原始文件大小匹配首个包含该大小的上限，取该行的全部设置。格式和质量一致的预设也接受旧命令参数 `format/quality/sample_rate_tiers`。采样率为 `0/8000/11025/16000/22050/24000/32000/44100/48000`，`0` 或不低于原始采样率的目标保留原始采样率。
 
@@ -248,8 +248,8 @@ harken> save_project
 用 `move_track_clips` 整体移动一个或多个片段。每行指定源 Track、目标 Track、片段 GUID 和目标起点，跨轨移动要求两个 Track 属于同一 Segment。移动后片段保留原 GUID。若源 Track 还有其他片段使用同一目标对象，Studio 会在目标 Track 创建副本，否则将该对象一同移入目标 Track。一条命令对应一次撤销。以下命令在已打开工程的 shell 中执行，片段 GUID 来自第一条查询。
 
 ```text
-harken> get_item_info {"id":"Lead"}
-harken> move_track_clips {"moves":[{"source_track_id":"Lead","destination_track_id":"AlternateLead","clip_id":"<clipGuid>","start":480}]}
+harken> get_item_info {"id":"<leadTrackGuid>"}
+harken> move_track_clips {"moves":[{"source_track_id":"<leadTrackGuid>","destination_track_id":"<alternateLeadTrackGuid>","clip_id":"<clipGuid>","start":480}]}
 harken> save_project
 ```
 

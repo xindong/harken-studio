@@ -345,7 +345,7 @@ private:
             ? ProjectManager::instance().findItemByGuid(res.guid)
             : ProjectManager::instance().findItemByGuid(step.targetGuid);
         orw->setCurrentGuid(resolvedItem ? resolvedItem->guid() : QUuid());
-        if (res.state == EditorUtils::ActionTargetState::Dangling && !step.targetGuid.isNull())
+        if (!resolvedItem && !step.targetGuid.isNull())
             orw->setUnresolvedReference(step.targetGuid.toString(QUuid::WithoutBraces));
         updateTargetValidation(orw, step, lookup);
     }

@@ -369,9 +369,12 @@ void ObjectRefWidget::refreshToolTip()
                 ? tr("Inherited routing: %1\nSelect a bus to override.").arg(target)
                 : inheritedTooltip_.arg(target);
     } else if (!unresolvedReference_.isEmpty() || !ref_.isNull()) {
-        tip = unresolvedReference_.isEmpty()
+        const QString missing = !unresolvedReference_.isEmpty() ? unresolvedReference_
+            : ref_.domain == RefDomain::ProjectObject ? ref_.guid.toString(QUuid::WithoutBraces)
+                                                       : QString();
+        tip = missing.isEmpty()
             ? tr("The referenced object no longer exists.")
-            : tr("Missing: %1").arg(unresolvedReference_);
+            : tr("Missing: %1").arg(missing);
     } else if (required_ && !inherited_) {
         tip = tr("No object selected.");
     }

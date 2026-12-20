@@ -102,7 +102,7 @@ HarkenStudioCLI --instance <id> exec list_ui_windows --json
 | 批量音频导入 | `import_audio_files`；接收 `files` 和可选 `parent_id`，不接收画布坐标；部分失败返回错误并保留成功项和计数 |
 | 总线增益 | `set_bus_volume_db(id, db)` 修改总线增益；`set_output_bus_gain(id, db)` 修改总线输出增益，`get_output_bus_gain` 读回；不更换目的地 |
 | 总线静音与独奏 | `set_bus_mute(id, mute)`、`set_bus_solo(id, solo)`；布尔参数须显式提供 |
-| 总线 Receive | `get_bus_properties(id)` 的 `receives` 返回当前试听平台的有效来源、创作句柄、dB 电平、Send 类型与 `duckTarget` |
+| 总线 Receive | `get_bus_properties(id)` 的 `receives` 返回当前试听平台的有效来源（`id`、`name`、`type`、`path`）、`level_db`、Send 类型与 `duckTarget` |
 | 可播放定义输出 | 使用字段组 `outputBusRef`、`outputBusVolume`；Bus 层级使用 `move_bus` 与层级查询 |
 | 引擎与播放 | `init_engine`、`shutdown_engine`、`start_output`、`stop_output`、`post_action`；与 CLI 顶层创建工程的 `init` 区分 |
 | 播放与重置就绪 | AudioEngine 对对象试听、Action 播放和容器重置统一检查当前创作版本；GUI 试听在同步期间排队，完成后校验项目、运行时与目标身份。`post_action/post_action_3d/audition_play/audition_reset` 在共享分发器复用检查，未就绪返回 `RUNTIME_SYNC_PENDING` 且不提交操作；三种 CLI 会话等待，工程改变时拒绝继续原请求。GUI 重置未就绪时明确拒绝；已有实例的停止、定位与原始音频试听不受该等待限制 |
@@ -126,14 +126,14 @@ Studio、CLI、IPC 与 AI 使用同一组命令、参数校验和创作入口：
 | 命令 | 参数与结果 | 撤销 |
 |---|---|---|
 | `create_conversion` | 必填 `name`；可选 `folder` 指向 Conversions 桶中已有目录。新预设为 Vorbis 质量 4、Original；返回预设 GUID、名称、路径与配置 | 是 |
-| `get_conversion_fields` | `conversion`，返回预设的 GUID、名称、路径和与写入命令同格式的完整规则表 | 只读 |
-| `set_conversion_fields` | `conversion` 和完整的 `rules` 数组 | 是 |
-| `set_conversion_rule_range` | `conversion` 和从 0 开始的 `rule_index`。可同时给出下界 `min_bytes` 和上界 `max_bytes`，或只移动一个边界。首行下界和末行上界固定 | 是 |
-| `set_object_conversion` | `object`、`inherit`，可选 `settings` 指定预设或 `null`，可选 `platform_id` 改写该平台覆写（缺省为 Shared，写入 Shared 引用同时清除各平台覆写）；省略 `settings` 沿用字段组的本地历史，`inherit:true` 不接受 `settings` | 是 |
-| `set_default_conversion` | `platform_id` 与 `conversion`：指定该平台的默认预设，`null` 清空 | 是 |
-| `get_effective_conversion` | `object`，可选 `platform_id`；返回生效预设、来源对象、平台，以及 Sound 当前语言 Source 的最终采样率 | 只读 |
-| `get_conversion_results` | `conversion`，可选 `platform_id`；列出实际引用该预设的各语言有效 Source、原始属性及已有转换产物 | 只读 |
-| `convert` | `conversion`，可选 `platform_id`；转换相同范围的 Source，返回 `conversion_result` 计数、错误与 `sources` 结果 | 否 |
+| `get_conversion_fields` | `id`（Conversion 预设），返回预设的 GUID、名称、路径和与写入命令同格式的完整规则表 | 只读 |
+| `set_conversion_fields` | `id` 和完整的 `rules` 数组 | 是 |
+| `set_conversion_rule_range` | `id` 和从 0 开始的 `rule_index`。可同时给出下界 `min_bytes` 和上界 `max_bytes`，或只移动一个边界。首行下界和末行上界固定 | 是 |
+| `set_object_conversion` | `id`、`inherit`，可选 `conversion_id` 指定预设或 `null`，可选 `platform_id` 改写该平台覆写（缺省为 Shared，写入 Shared 引用同时清除各平台覆写）；省略 `conversion_id` 沿用字段组的本地历史，`inherit:true` 不接受 `conversion_id` | 是 |
+| `set_default_conversion` | `platform_id` 与 `conversion_id`：指定该平台的默认预设，`null` 清空 | 是 |
+| `get_effective_conversion` | `id`，可选 `platform_id`；返回生效预设、来源对象、平台，以及 Sound 当前语言 Source 的最终采样率 | 只读 |
+| `get_conversion_results` | `id`（Conversion 预设），可选 `platform_id`；列出实际引用该预设的各语言有效 Source、原始属性及已有转换产物 | 只读 |
+| `convert` | `id`（Conversion 预设），可选 `platform_id`；转换相同范围的 Source，返回 `conversion_result` 计数、错误与 `sources` 结果 | 否 |
 
 对象和预设引用接受 guid 或工程路径；Action 与 Variable 还可写作 `Action:名称`、`Variable:名称`。查询与转换命令的可选 `platform_id` 缺省为当前主平台。预设只保存一份配置；平台差异由对象的 Conversion 字段组平台覆写承担，与其他字段组一致。
 
@@ -189,9 +189,9 @@ Studio、CLI、IPC 与 AI 使用同一组命令、参数校验和创作入口：
 | `init` / `shutdown`（业务命令） | `init_engine` / `shutdown_engine`；CLI 顶层 `init <directory>` 保留 |
 | `trigger_action` | `post_action` |
 | `import_audio_to_canvas` | `import_audio_files`；删除 `drop_x/drop_y` |
-| `set_mixer_volume` | `set_bus_volume_db`；参数 `bus/volume_db` → `bus_name/db` |
-| `set_mixer_mute` / `set_mixer_solo` | `set_bus_mute` / `set_bus_solo`；参数 `bus` → `bus_name` |
-| `set_output_bus_routing` / `get_output_bus_routing` | `set_output_bus_gain` / `get_output_bus_gain`，仅 Bus；参数 `path/volume_db` → `bus_name/db` |
+| `set_mixer_volume` | `set_bus_volume_db`；参数 `bus/volume_db` → `id/db` |
+| `set_mixer_mute` / `set_mixer_solo` | `set_bus_mute` / `set_bus_solo`；参数 `bus` → `id` |
+| `set_output_bus_routing` / `get_output_bus_routing` | `set_output_bus_gain` / `get_output_bus_gain`，仅 Bus；参数 `path/volume_db` → `id/db` |
 | `replay_verify` | `compare_files`；`replay_path` → `candidate_path`，样本数与伪音频指标改为字节结果 |
 | `get_node_graph` / `set_nodegraph_layer` / `get_nodegraph_layers` | `get_blueprint` / `set_blueprint_layer` / `get_blueprint_layers` |
 | `switch_view` / `get_current_view` | `switch_layout` / `get_current_layout`；`view` → `layout`，包括 `reset_layout` |
@@ -236,6 +236,6 @@ Studio、CLI、IPC 与 AI 使用同一组命令、参数校验和创作入口：
 
 本轮真实 Windows 桌面会话验证通过：请求外层结构及参数类型拒绝并保留 request_id、完整合同对齐、顶层窗口身份、隐藏控件读取与交互限制、同名候选身份、面板生命周期、队列完成查询、批次参数预检无先行副作用，以及真实未保存确认框阻塞背景交互、取消后原队列操作完成。最终临时报告为 `harken-desktop-contracts-t4kxs3y0/report.json`，仓库本地日志为 `.temp/desktop-contracts-release-smoke.log`。
 
-最终相关原生回归 128/128 通过，结果保存在 `.temp/cli-contracts-release-tests.xml`。其中事务回归覆盖 27 组总线与容器属性的单独/组合修改，验证预览不修改数据、执行确实修改数据，以及回滚完整恢复 Shared 缺省、显式值、平台覆盖和试听状态。总线音高/输出增益及容器音量/音高的事务支持已与实际执行对齐；不会仅恢复当前数值而遗失原有覆盖关系。真实音频与无声设备两套 CLI 流程分别保存在 `.temp/cli-contracts-release-real.log` 和 `.temp/cli-contracts-release-null.log`。
+最终相关原生回归 128/128 通过，结果保存在 `.temp/cli-contracts-release-tests.xml`。其中批量回归覆盖 27 组总线与容器属性的单独/组合修改，验证 `batch` 中任一命令失败后完整恢复 Shared 缺省、显式值、平台覆盖和试听状态，不会仅恢复当前数值而遗失原有覆盖关系。真实音频与无声设备两套 CLI 流程分别保存在 `.temp/cli-contracts-release-real.log` 和 `.temp/cli-contracts-release-null.log`。
 
 本地验证环境为 Windows。联合构建、禁用 Qt 图形模块的独立 CLI 构建、原生测试和 CLI 流程分别执行；macOS 和其他音频硬件组合尚未验证。
