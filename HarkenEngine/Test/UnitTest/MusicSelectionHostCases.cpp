@@ -1,4 +1,6 @@
 #include "Common/MusicScore.h"
+#include "container/MusicRuntime.h"
+#include "TimelineControl.h"
 
 namespace {
 using namespace harkentest::musichost;
@@ -29,6 +31,92 @@ struct Choices : Host {
         ASSERT_NE(0u, firing);
     }
 };
+
+void ExpectHistorySize(std::size_t count) {
+    harken::detail::TimelineControlScope scope;
+    const auto& state = *harken::detail::ActiveEngine()->musicSession;
+    EXPECT_EQ(count, state.history.committed.size());
+    EXPECT_EQ(count, state.history.revisions.size());
+    EXPECT_TRUE(state.history.pending.empty());
+    EXPECT_TRUE(state.history.pendingResets.empty());
+}
+
+TEST(MusicSelectionHost, DetachedSequenceSurvivesUntilRetirementWithoutLeakingIntoReusedEmitters) {
+    Choices host;
+    host.Pick();
+    host.pack.music.containers.back().memoryScope = MemoryScopeV1::Emitter;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_TRUE(host.pack.Build());
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(host.pack, report));
+    VnPostActionDesc post{sizeof(post)};
+    post.actionId = host.pack.actionId;
+    VnEmitterHandle survivor{};
+    ASSERT_EQ(VN_OK, Vn_CreateEmitter(&survivor));
+    post.emitter = survivor;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &host.firing));
+    ASSERT_NO_FATAL_FAILURE(host.Render(32));
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    for (unsigned i = 0; i < 32; ++i) {
+        ASSERT_EQ(VN_OK, Vn_CreateEmitter(&post.emitter));
+        const auto first = host.pcm.size();
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &host.firing));
+        ASSERT_NO_FATAL_FAILURE(host.Render(8));
+        ASSERT_EQ(VN_OK, Vn_DestroyEmitter(post.emitter));
+        ASSERT_NO_FATAL_FAILURE(host.Render(1));
+        ExpectHistorySize(2);
+        ASSERT_NO_FATAL_FAILURE(host.Render(24));
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+        Sample(host, host.Onset(first), .125f, 0);
+        ExpectHistorySize(1);
+    }
+    post.emitter = survivor;
+    const auto next = host.pcm.size();
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &host.firing));
+    ASSERT_NO_FATAL_FAILURE(host.Render(32));
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    EXPECT_EQ(host.pcm.size(), host.Onset(next));
+    EXPECT_NE(host.right.end(), std::find_if(host.right.begin() + next, host.right.end(),
+        [](float value) { return value > .1f; }));
+    ASSERT_EQ(VN_OK, Vn_DestroyEmitter(survivor));
+    ASSERT_NO_FATAL_FAILURE(host.Render(2));
+    ExpectHistorySize(0);
+}
+
+TEST(MusicSelectionHost, ReplacingTheWorldRetainsHistoryForAnUnmaterializedSuccessorOnlyUntilRelease) {
+    Choices host;
+    const auto root = host.Pick();
+    host.pack.steps = {host.pack.Play(root), host.pack.Play(root, 1000000000ull)};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_TRUE(host.pack.Build());
+    VnCanonicalPackSetActivationReportV1 report{};
+    VnPackHandle content{};
+    ASSERT_EQ(VN_OK, Activate(host.pack, report, nullptr, &content));
+    ASSERT_NO_FATAL_FAILURE(host.Again());
+    ASSERT_NO_FATAL_FAILURE(host.Render(32));
+    const auto first = host.Onset();
+    ASSERT_LT(first, host.pcm.size());
+    Sample(host, first, .125f, 0);
+    ++host.pack.revision;
+    host.pack.steps.resize(1);
+    ASSERT_TRUE(host.pack.Build());
+    ASSERT_EQ(VN_OK, Activate(host.pack, report, nullptr, &content));
+    ASSERT_NO_FATAL_FAILURE(host.Render(8));
+    ExpectHistorySize(1);
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(first + rate + 32 * block));
+    Sample(host, first + rate, 0, .125f);
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    ASSERT_NO_FATAL_FAILURE(host.Render(8));
+    ExpectHistorySize(0);
+    const auto restart = host.pcm.size();
+    ASSERT_NO_FATAL_FAILURE(host.Again());
+    ASSERT_NO_FATAL_FAILURE(host.Render(32));
+    Sample(host, host.Onset(restart), .125f, 0);
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    ExpectHistorySize(1);
+}
 
 TEST(MusicSelectionHost, SameFrameStartsAdvanceSequenceInExecutionOrder) {
     Choices host;

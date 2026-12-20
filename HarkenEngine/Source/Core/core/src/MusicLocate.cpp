@@ -954,6 +954,7 @@ VnResult PlaceLeaf(const Draft& d, const Placement& placed, const Instance& i, T
     leaf.path = Path(p, c, i.id);
     leaf.gains = placed.gains;
     leaf.originalLast = placed.window.last;
+    leaf.hardEnd = placed.hardEnd;
     auto& n = leaf.need;
     n.required = placed.window;
     n.instance = i.id;
@@ -1309,15 +1310,18 @@ Instant AudibleTail(const Continuation& c, const Instance& child) {
     return {Limit(child.window.last)};
 }
 
+} // namespace
+
 void BoundOwner(TreePlan& plan, Continuation& c, InstanceId id, EndKind end, Instant exit, Instant tail) {
     const auto initial = id;
     while (id) {
         auto instance = Find(plan, id);
         if (instance == plan.instances.end()) break;
         const auto* config = Config(instance->node);
-        if (!config || Live(config) || instance->role == Role::Stem ||
-            (id != initial && config->mode == Mode::Queue)) break;
-        if (config->mode == Mode::Blend) {
+        const bool sound = id == initial && instance->ref.kind == Kind::Sound;
+        if (!sound && (!config || Live(config) || instance->role == Role::Stem ||
+            (id != initial && config->mode == Mode::Queue))) break;
+        if (config && config->mode == Mode::Blend) {
             // The parent queue can advance only once every simultaneous
             // child has a known end, including any audible tails.
             for (const auto& sibling : plan.instances) {
@@ -1348,6 +1352,8 @@ void BoundOwner(TreePlan& plan, Continuation& c, InstanceId id, EndKind end, Ins
         id = instance->parent;
     }
 }
+
+namespace {
 
 // Resume the track itself, retaining its clock, cut and closure. The cursor
 // is a time boundary, not a row index: authoring order need not be temporal.
@@ -1884,6 +1890,7 @@ VnResult Resume(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
         shift(leaf.need.required.first);
         shift(leaf.need.required.last);
         shift(leaf.originalLast);
+        shift(leaf.hardEnd);
         shift(leaf.need.source.absoluteLogicalStartFrame);
         for (auto& g : leaf.gains) if (!Translate(moved, g)) return VN_INVALID_ARG;
     }

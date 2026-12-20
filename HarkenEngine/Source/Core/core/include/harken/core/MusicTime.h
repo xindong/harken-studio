@@ -19,6 +19,10 @@ bool Subtract(Instant a, Instant b, Instant& out) noexcept;
 bool Scale(Instant span, U64 count, Instant& out) noexcept;
 bool NextGrid(const Clock&, I64 exitTick, Instant entry, U32 mixRate, I64 after,
               bool measure, Instant& out) noexcept;
+inline bool ForecastablePitch(const KnownCompletionFactsV1& source) noexcept {
+    if (source.pitchFixed) return !source.endMutationPossible;
+    return source.endMutationPossible && source.resolvedSourceRatio > 0;
+}
 VnResult MapSource(const SoundFacts&, U64 elapsedFrames, Need&) noexcept;
 VnResult Duration(const SoundFacts&, U64& frames) noexcept;
 

@@ -72,7 +72,20 @@ struct MusicGainSegment {
 
 enum class MusicVoiceRole : std::uint8_t { Source, Target, Gain };
 
+struct MusicPitchCursor {
+    std::uint64_t after{}, consumed{}, phaseHigh{}, phaseLow{};
+    double ratio{}, target{}, step{};
+    std::uint32_t ramp{};
+};
+
 struct MusicLeafReceipt {
+    // One quantum writer. A racing control read retries on the next service tick.
+    bool followPitch{};
+    void PublishPitch(const MusicPitchCursor&) noexcept;
+    bool ReadPitch(MusicPitchCursor&) const noexcept;
+    std::atomic<std::uint64_t> revision{}, after{}, consumed{}, phaseHigh{}, phaseLow{};
+    std::atomic<double> ratio{}, target{}, step{};
+    std::atomic<std::uint32_t> ramp{};
     std::atomic<std::uint64_t> firstRendered{kNoMusicFrame};
     std::atomic<std::uint64_t> firstNonzero{kNoMusicFrame};
     std::atomic<std::uint64_t> faultFrame{kNoMusicFrame};
@@ -145,6 +158,7 @@ struct MusicVoiceView {
     void Window(std::uint64_t& begin, std::uint64_t& end, bool& terminal,
                 bool* natural = nullptr) const noexcept;
     float Gain(std::uint64_t mixFrame) const noexcept;
+    void ObservePitch(MusicPitchCursor cursor) const noexcept;
     void Observe(std::uint64_t firstFrame, std::uint64_t firstNonzero, bool failed) const noexcept;
 };
 

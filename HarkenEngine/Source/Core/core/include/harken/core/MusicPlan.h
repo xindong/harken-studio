@@ -119,6 +119,10 @@ struct Locate {
 struct DecisionFrames {
     U64 received = forever, due = forever, decided = forever, immutable = forever;
 };
+struct PitchBoundary {
+    InstanceId instance{};
+    U64 end{};
+};
 struct Motive {
     Service service{};
     U64 received = 0, due = 0, immutableThroughExclusive = 0;
@@ -136,6 +140,7 @@ struct Motive {
     RowsView<Change> waiting{};
     // A terminal refusal is retried only after its own selection changes.
     RowsView<InstanceId> refused{};
+    RowsView<PitchBoundary> pitchBoundaries{};
 };
 
 struct SelectionKey {
@@ -203,6 +208,7 @@ struct PlannedLeaf {
     std::vector<GainWindow> gains;
     // The media lease covers the uncut window so withdrawal can restore it.
     U64 originalLast = forever;
+    U64 hardEnd = forever;
 };
 enum class EndKind : U32 { Empty, Finite, Continuous, Unknown };
 struct Instance {

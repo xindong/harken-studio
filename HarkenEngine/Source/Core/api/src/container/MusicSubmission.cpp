@@ -248,6 +248,45 @@ void ReclaimLeaves(harken::EngineMusicTree& tree, mu::U64 frame) {
     });
 }
 
+void PruneSelectionHistory(harken::Engine& engine) noexcept {
+    auto& session = *engine.musicSession;
+    const auto& packs = engine.packComposition;
+    const auto world = packs.CompositeGeneration();
+    if (!session.historyDirty && session.historyWorld == world &&
+        session.historyLeaseRevision == packs.RetiredLeaseRevision()) return;
+    session.historyDirty = false;
+    session.historyWorld = world;
+    session.historyLeaseRevision = packs.RetiredLeaseRevision();
+
+    auto& history = session.history;
+    auto checkedWorld = world;
+    bool retained = true;
+    const auto expired = [&](const auto& row) {
+        const auto& key = row.key;
+        const bool detached = key.scope && !engine.emitters.IsLive(key.scope);
+        if (!detached) {
+            if (key.world == world) return false;
+            // A delayed action may still enter the old world without a tree.
+            if (key.world != checkedWorld) {
+                checkedWorld = key.world;
+                retained = packs.HasRetainedGeneration(key.world);
+            }
+            if (retained) return false;
+        }
+        // Destruction cancels deferred actions but lets attached music finish.
+        // Keep its exact generation through seeks, future draws and receipts.
+        for (const auto& tree : session.trees) {
+            const auto& id = tree->plan.origin.identity;
+            if (id.world == key.world && (!key.scope || id.emitter == key.scope)) return false;
+        }
+        for (const auto& ticket : history.pending) if (ticket.proposed.key == key) return false;
+        for (const auto& reset : history.pendingResets) if (reset.key == key) return false;
+        return true;
+    };
+    std::erase_if(history.committed, expired);
+    std::erase_if(history.revisions, expired);
+}
+
 void RetireFinished(harken::Engine& engine) {
     auto& queue = engine.voices.MusicAudio();
     auto& session = *engine.musicSession;
@@ -276,7 +315,11 @@ void RetireFinished(harken::Engine& engine) {
         });
         if (!orphan && HasParent(engine, *tree))
             ReclaimLeaves(*tree, engine.mixer.BlocksRendered() * engine.config.blockFrames);
-        return orphan && tree->operations.empty();
+        if (!orphan || !tree->operations.empty()) return false;
+        const auto& id = tree->plan.origin.identity;
+        if (id.world != engine.packComposition.CompositeGeneration() ||
+            (id.emitter && !engine.emitters.IsLive(id.emitter))) session.historyDirty = true;
+        return true;
     });
     std::erase_if(session.versions, [&](auto& version) {
         return version.use_count() == 1 && mu::ReleaseMusicRevision(engine, version->pin) == VN_OK;
@@ -330,9 +373,12 @@ void CommitInitialMusicAudio(ImmediateActionPlan& plan) noexcept {
 
 void ObserveMusicAudio(harken::Engine& engine) noexcept try {
     if (!engine.musicSession) return;
+    const auto resets = engine.musicSession->history.pendingResets.size();
     CollectReceipts(*engine.musicSession, engine.mixer.BlocksRendered() * engine.config.blockFrames);
+    if (resets != engine.musicSession->history.pendingResets.size()) engine.musicSession->historyDirty = true;
     ServiceMusicControls(engine);
     RetireFinished(engine);
+    PruneSelectionHistory(engine);
 } catch (...) {
     // Both snapshots and unread acknowledgements remain owned until a retry.
     harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);

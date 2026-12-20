@@ -3852,7 +3852,10 @@ std::size_t& PackComposition::SliceOccupied(PackLeaseSlice slice) const noexcept
 }
 
 void PackComposition::ClearLeaseRow(LeaseRow& row) const noexcept {
-    if (row.state != LeaseState::Free) retainedDefinitionsChanged_ = true;
+    if (row.state != LeaseState::Free) {
+        retainedDefinitionsChanged_ = true;
+        if (row.lease.compositeGeneration != CompositeGeneration()) ++retiredLeaseRevision_;
+    }
     const auto index = LeaseIndex(row);
     if (index < originalLeaseRecords_.size() && originalLeaseRecords_[index].active) {
         FrozenClosure(row) = PackFrozenClosure{};
@@ -4391,6 +4394,14 @@ bool PackComposition::RequiredConsumerExists(std::uint64_t providerStableId,
                 return true;
             }
         }
+    }
+    return false;
+}
+
+bool PackComposition::HasRetainedGeneration(std::uint64_t generation) const noexcept {
+    for (const auto& row : leases_) {
+        if (row.lease.compositeGeneration == generation &&
+            (row.state == LeaseState::Prepared || (row.state == LeaseState::Live && row.refs))) return true;
     }
     return false;
 }

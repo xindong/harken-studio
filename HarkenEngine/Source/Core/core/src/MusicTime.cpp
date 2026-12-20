@@ -118,9 +118,12 @@ VnResult Duration(const SoundFacts& facts, U64& frames) noexcept {
     const auto& s = facts.source;
     double ratio{};
     if (!SourceRate(s, ratio)) return VN_INVALID_ARG;
-    if (!s.pitchFixed || s.endMutationPossible) return VN_CAPABILITY_UNAVAILABLE;
+    // A sampled binding gives the planner a revocable forecast. It cannot
+    // certify fixed completion for the activation or media lifetime.
+    if (!ForecastablePitch(s))
+        return VN_CAPABILITY_UNAVAILABLE;
     if (s.loopCount == 0) { frames = s.authoredDurationFrames; return VN_OK; }
-    if (s.residentExactMedia) {
+    if (s.residentExactMedia && s.pitchFixed && !s.endMutationPossible) {
         return ResolveFixedSourceDuration(s, &frames) == CompletionPredictability::KnownFinite
             ? VN_OK : VN_INVALID_ARG;
     }
@@ -141,7 +144,7 @@ VnResult MapSource(const SoundFacts& facts, U64 elapsed, Need& need) noexcept {
     auto source = facts.source;
     double ratio{};
     if (!SourceRate(source, ratio) || elapsed >= source.authoredDurationFrames) return VN_INVALID_ARG;
-    if (elapsed && (!source.pitchFixed || source.endMutationPossible) && !source.resolvedSourceRatio)
+    if (elapsed && !ForecastablePitch(source))
         return VN_CAPABILITY_UNAVAILABLE;
     SourcePhaseStep step{};
     U64 consumed{};

@@ -1890,8 +1890,15 @@ void RunVoiceCascade(VoiceRenderContext& ctx, std::uint32_t blockFrames) {
                     firstNonzero = sourceBlockStart + i;
             }
         }
-        if (sourcePrefix < std::min(actualSourceEnd, produced))
+        if (sourcePrefix < std::min(actualSourceEnd, produced)) {
             ctx.musicView.Observe(sourceBlockStart + sourcePrefix, firstNonzero, false);
+            const auto& resampler = ctx.resampler;
+            const auto read = resampler.SourceFrame();
+            ctx.musicView.ObservePitch({sourceBlockStart + actualSourceEnd,
+                read > kResampleHistoryPad ? read - kResampleHistoryPad : 0u,
+                resampler.phaseHigh, resampler.phaseLow, resampler.CurrentRatio(),
+                resampler.TargetRatio(), resampler.RampStep(), resampler.RampFramesRemaining()});
+        }
         if (ctx.mediaDecodeFailed || sourceResult == SourceTerminalKind::ProducerFailure ||
             sourceResult == SourceTerminalKind::IntegrityAbort || ctx.starvedThisBlock)
             ctx.musicView.Observe(sourceBlockStart + actualSourceEnd, UINT64_MAX, true);

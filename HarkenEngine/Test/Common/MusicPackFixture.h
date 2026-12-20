@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <bit>
 #include <tuple>
+#include <functional>
 
 namespace harkentest::musicpack {
 using namespace harken;
@@ -54,6 +55,7 @@ inline bool AddPartition(packfoundation::ImageBuilder& image, ContainerWorldInst
 }
 
 struct Fixture {
+    std::function<void(packfoundation::ImageBuilder&)> configureContent;
     VnObjectId project{0x0102030405060708, 0x090a0b0c0d0e0f10};
     VnObjectId actionId = ObjectId(packfoundation::kActionBase);
     VnObjectId variableId = ObjectId(9900), rootId = ObjectId(9901), soundId = ObjectId(9903);
@@ -406,6 +408,7 @@ struct Fixture {
         if (!samples.empty() && !AttachMedia(builder, soundId, samples, streamed, explicitRefs)) return false;
         for (const auto& media : additionalMedia)
             if (!AttachMedia(builder, media.id, media.planar, media.stream, explicitRefs)) return false;
+        if (configureContent) configureContent(builder);
         content = builder.Build();
         return true;
     }

@@ -204,6 +204,7 @@ VnResult LayoutTree(const ReadContext&, const Identity&, const SelectionHistory&
 VnResult Mount(const ReadContext&, const SelectionHistory&, const Layout&, const MountOptions&,
                TreePlan&, Continuation&, InstanceId& out);
 VnResult Finalize(TreePlan&, Service, std::shared_ptr<Continuation>);
+void BoundOwner(TreePlan&, Continuation&, InstanceId, EndKind, Instant, Instant);
 VnResult Grow(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service);
 VnResult ExtendBlend(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service,
                      InstanceId blend, U64 lead, bool first, U64& boundary);

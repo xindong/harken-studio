@@ -31,6 +31,8 @@ struct EngineMusicLeaf {
     bool installed = false;
     bool withdrawn = false;
     bool scheduledExit = false;
+    // The latest accepted parameter page may precede its audio receipt.
+    music::MusicPitchCursor projectedPitch{};
 };
 
 enum class EngineMusicPurpose { Entry, Transition, SourceContinuation, Region, Recovery, Clock };
@@ -220,6 +222,9 @@ struct EngineMusicSession {
     music::SelectionHistory history;
     std::uint64_t nextTree = 1;
     std::vector<std::shared_ptr<EngineMusicTree>> trees;
+    std::uint64_t historyWorld = 0;
+    std::uint32_t historyLeaseRevision = 0;
+    bool historyDirty = false;
 };
 
 } // namespace harken

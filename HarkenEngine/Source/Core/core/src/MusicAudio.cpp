@@ -235,6 +235,7 @@ struct MusicVoicePart {
     const MusicAudioBinding* binding{};
     Quantum* q{};
     mutable Frame rendered{none}, nonzero{none}, fault{none};
+    mutable MusicPitchCursor pitch{};
 };
 
 struct MusicAudioQueue::Snapshot {
@@ -466,6 +467,7 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, Ready read
         for (; j < parts.size() && parts[j].binding->render == render; ++j) {
             auto& p = parts[j];
             p.rendered = p.nonzero = p.fault = none;
+            p.pitch.after = 0;
             cut = std::min(cut, p.q->end);
             if (p.binding->role == MusicVoiceRole::Target)
                 cut = std::min(cut, Add(p.binding->endFrame, p.q->offset));
@@ -654,6 +656,42 @@ void MusicVoiceView::Observe(Frame firstFrame, Frame firstNonzero, bool failed) 
     }
 }
 
+void MusicVoiceView::ObservePitch(MusicPitchCursor cursor) const noexcept {
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto& part = parts[i];
+        const auto* receipt = part.binding->receipt;
+        if (!receipt || !receipt->followPitch) continue;
+        part.pitch = cursor;
+        part.pitch.after = Subtract(cursor.after, part.q->offset);
+    }
+}
+
+void MusicLeafReceipt::PublishPitch(const MusicPitchCursor& cursor) noexcept {
+    const auto previous = revision.load(std::memory_order_relaxed);
+    revision.store(previous + 1, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
+    after.store(cursor.after, std::memory_order_relaxed);
+    consumed.store(cursor.consumed, std::memory_order_relaxed);
+    phaseHigh.store(cursor.phaseHigh, std::memory_order_relaxed);
+    phaseLow.store(cursor.phaseLow, std::memory_order_relaxed);
+    ratio.store(cursor.ratio, std::memory_order_relaxed);
+    target.store(cursor.target, std::memory_order_relaxed);
+    step.store(cursor.step, std::memory_order_relaxed);
+    ramp.store(cursor.ramp, std::memory_order_relaxed);
+    revision.store(previous + 2, std::memory_order_release);
+}
+
+bool MusicLeafReceipt::ReadPitch(MusicPitchCursor& cursor) const noexcept {
+    const auto before = revision.load(std::memory_order_acquire);
+    if (!before || (before & 1)) return false;
+    cursor = {after.load(std::memory_order_relaxed), consumed.load(std::memory_order_relaxed),
+              phaseHigh.load(std::memory_order_relaxed), phaseLow.load(std::memory_order_relaxed),
+              ratio.load(std::memory_order_relaxed), target.load(std::memory_order_relaxed),
+              step.load(std::memory_order_relaxed), ramp.load(std::memory_order_relaxed)};
+    std::atomic_thread_fence(std::memory_order_acquire);
+    return before == revision.load(std::memory_order_relaxed);
+}
+
 void MusicAudioQueue::EndQuantum() noexcept {
     if (current_) {
         for (const auto& p : current_->parts) {
@@ -661,6 +699,7 @@ void MusicAudioQueue::EndQuantum() noexcept {
                 Stamp(r->firstRendered, p.rendered);
                 Stamp(r->firstNonzero, p.nonzero);
                 Stamp(r->faultFrame, p.fault);
+                if (p.pitch.after && p.fault == none) r->PublishPitch(p.pitch);
             }
             p.q->fault = std::min(p.q->fault, p.fault);
         }

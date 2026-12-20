@@ -13,6 +13,7 @@
 #include "../action/DeferredExecution.h"
 #include "../action/GuardedVoiceStop.h"
 #include "../action/StopControl.h"
+#include "../container/MusicRuntime.h"
 #include "../resources/ReloadObservation.h"
 #include "Audibility.h"
 #include "DiagnosticsSupport.h"
@@ -644,6 +645,7 @@ VnResult DestroyEmitter(VnEmitterHandle handle) {
         return VN_RUNTIME_RECREATE_REQUIRED;
     }
     engine->spatial.NoteEmitterDestroyed(handle);
+    if (engine->musicSession) engine->musicSession->historyDirty = true;
     (void)engine->actionCooldowns.RemoveEmitter(handle);
     engine->queueCheckpoints.RetireEmitter(static_cast<std::uint32_t>(handle), static_cast<std::uint32_t>(handle >> 32));
     engine->selectionMemory.RetireEmitter(

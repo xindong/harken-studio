@@ -42,7 +42,7 @@ VnResult SoundCycle(const SoundFacts& facts, U64 now, Section& section) {
     section.sound = true;
     const auto& s = facts.source;
     if (s.loopCount == 1) return VN_OK;
-    if (!s.pitchFixed || s.endMutationPossible) return VN_CAPABILITY_UNAVAILABLE;
+    if (!ForecastablePitch(s)) return VN_CAPABILITY_UNAVAILABLE;
     Need start;
     if (const auto rc = MapSource(facts, 0, start); rc != VN_OK) return rc;
     const auto ratio = start.source.resolvedSourceRatio;
@@ -883,13 +883,26 @@ VnResult GridsChanged(const ReadContext& read, RowsView<GridPreview> checks, boo
     return VN_OK;
 }
 
-VnResult PendingChoiceChanged(const ReadContext& read, const Continuation& c, const Instance& i, bool& changed) {
+VnResult PendingChoiceChanged(const ReadContext& read, const TreePlan& plan, const Continuation& c,
+                             const Instance& i, bool& changed) {
     const auto* anchor = GetAnchor(c, i.id);
     if (!anchor) return VN_STALE_HANDLE;
     if (HasLatest(read) && !anchor->retained) {
         Instance current;
         const auto status = Latest(read, i, current, changed);
         if (status != VN_OK || changed) return status;
+    }
+    if (anchor->source && anchor->source->source.endMutationPossible) {
+        auto ref = i.ref;
+        ReadContext reader;
+        const auto rc = SelectTargetReader(read, i.resourceClosureToken, ref, reader, anchor->retained);
+        if (rc != VN_OK) return rc;
+        if (!reader.sound) return VN_INVALID_ARG;
+        SoundFacts facts;
+        const auto path = Path(plan, c, i.id);
+        if (const auto status = reader.sound(reader.context, ref, path, facts); status != VN_OK) return status;
+        changed = facts.source.resolvedSourceRatio != anchor->source->source.resolvedSourceRatio;
+        if (changed) return VN_OK;
     }
     if (const auto rc = GridsChanged(read, anchor->grids, changed); rc != VN_OK || changed) return rc;
     if (anchor->after) {
@@ -912,7 +925,7 @@ VnResult TargetChanged(const ReadContext& read, const TreePlan& p, const Continu
     const auto ids = Branch(p, target);
     for (const auto& i : p.instances) {
         if (!ids.contains(i.id) || i.actualStart != forever) continue;
-        const auto rc = PendingChoiceChanged(read, c, i, changed);
+        const auto rc = PendingChoiceChanged(read, p, c, i, changed);
         if (rc != VN_OK || changed) return rc;
     }
     return VN_OK;
@@ -1026,6 +1039,16 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     std::optional<SelectionHistory> trial;
     const auto& active = replacing ? ActiveHistory(p, history, trial) : history;
     const SourceGrid grid{read, active, p, c, owner, motive.service};
+    // For an infinite Sound the cursor reports an Exit Point for this
+    // handoff only. Its natural lifetime remains continuous.
+    if (section.sound && section.id && change.requestedExit == ExitAt::ExitPoint) {
+        const auto* anchor = GetAnchor(c, section.id);
+        if (anchor && anchor->source && !anchor->source->source.loopCount) {
+            for (const auto& boundary : motive.pitchBoundaries)
+                if (boundary.instance == section.id && boundary.end >= earliest)
+                    section.exit = section.tail = boundary.end;
+        }
+    }
     const auto sync = SyncPoint(grid, section, earliest, change, row, !replacing);
     if (sync != VN_OK) return sync;
     if (change.sync == forever) {
@@ -1270,7 +1293,7 @@ VnResult ReconsiderClips(const ReadContext& read, const SelectionHistory& histor
         branch.emplace(i.id, index);
         auto& target = targets[index];
         if (target.changed) continue;
-        if (const auto rc = PendingChoiceChanged(read, c, i, target.changed); rc != VN_OK) return rc;
+        if (const auto rc = PendingChoiceChanged(read, p, c, i, target.changed); rc != VN_OK) return rc;
     }
     std::vector<ClipPreview> silent;
     for (const auto& clip : c.emptyClips) {
@@ -1342,8 +1365,8 @@ VnResult ReconsiderRow(const ReadContext& read, const SelectionHistory& history,
 
 VnResult ReconsiderQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
                          Continuation& c, const Instance& owner, const Motive& motive, U64 now,
-                         bool force = false) {
-    InstanceId row = 0, queue = owner.id;
+                         bool force = false, InstanceId row = 0) {
+    InstanceId queue = owner.id;
     while (queue) {
         // BoundOwner carries a changed end through transparent selectors.
         // Revisit the next outer queue only when its playing row moved.
@@ -1377,6 +1400,39 @@ VnResult ReconsiderQueue(const ReadContext& read, const SelectionHistory& histor
         queue = ancestor;
     }
     return VN_OK;
+}
+
+VnResult FollowPitch(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
+                     Continuation& c, const Motive& motive, const PitchBoundary& boundary) {
+    const auto sound = Find(p, boundary.instance);
+    if (sound == p.instances.end() || sound->actualStart == forever ||
+        sound->ref.kind != Kind::Sound || sound->end != EndKind::Finite ||
+        sound->exit == boundary.end) return VN_OK;
+    const auto now = std::max(motive.service.now, motive.immutableThroughExclusive);
+    if (boundary.end < now || boundary.end > INT64_MAX || Blocked(p, sound->id, now)) return VN_OK;
+
+    auto row = sound;
+    auto queue = p.instances.end();
+    while (row->parent) {
+        const auto parent = Find(p, row->parent);
+        if (parent == p.instances.end()) break;
+        const auto* config = Config(parent->node);
+        if (!config || Live(config) || parent->role == Role::Stem) break;
+        if (config->mode == Mode::Queue) {
+            queue = parent;
+            break;
+        }
+        row = parent;
+    }
+    if (queue != p.instances.end() && std::any_of(p.changes.begin(), p.changes.end(),
+        [&](const auto& ch) { return ch.source == row->id && Started(ch) && !Cancelled(ch); }))
+        return VN_OK;
+    const Instant end{Limit(boundary.end)};
+    BoundOwner(p, c, sound->id, EndKind::Finite, end, end);
+    for (auto& leaf : p.leaves) if (leaf.need.instance == boundary.instance)
+        leaf.originalLast = leaf.need.required.last = sound->window.last;
+    if (queue == p.instances.end()) return VN_OK;
+    return ReconsiderQueue(read, history, p, c, *queue, motive, now, true, row->id);
 }
 
 VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
@@ -1512,6 +1568,10 @@ VnResult Reconcile(const ReadContext& read, const TreePlan& plan, const Motive& 
     TreePlan next = plan;
     next.origin.service = motive.service;
     auto c = std::make_shared<Continuation>(*plan.continuation);
+    for (const auto& boundary : motive.pitchBoundaries) {
+        const auto rc = FollowPitch(read, history, next, *c, motive, boundary);
+        if (rc != VN_OK) return rc;
+    }
     const auto grown = detail::Grow(read, history, next, *c, motive.service);
     if (grown != VN_OK) return grown;
     std::vector<InstanceId> listeners;
