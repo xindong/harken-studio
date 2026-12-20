@@ -6,7 +6,7 @@
 
 | 检查 | 脚本 | 参数与失败条件 |
 |---|---|---|
-| 合规巡检 | `.scripts/REPO/compliance/compliance_audit.py` | `--fail-on high` 遇到高风险或严重问题时返回失败 |
+| 合规巡检 | `.scripts/REPO/compliance/compliance_audit.py` | 无需参数。遇到高风险或严重问题时返回失败 |
 | 产品边界 | `.scripts/REPO/criterion/product_boundary_check.py` | `--strict` 遇到任何边界违规时返回失败。仅供单独运行，未接入 GitHub 检查 |
 
 本地巡检默认只生成 `.temp/compliance/compliance-report.md`。复现 PR 描述与 DCO 检查需要用 `GITHUB_EVENT_PATH` 指定 PR 事件文件，并保留目标提交和来源提交的 Git 历史。
@@ -20,13 +20,13 @@
 | PR 新建、推送更新、重开或编辑 | `Full-tree compliance audit` 按目标分支模板检查描述，核验本次引入提交的 DCO 签署。同仓 PR 更新同一条报告评论，fork PR 不写评论。均不创建 Issue |
 | 每日北京时间 09:00 或 Actions 手动运行 | `Repository compliance audit` 根据本轮全仓巡检结果自动创建 Issue |
 
-Actions Summary 和 PR 评论共用一份 Markdown 报告，按风险等级列出问题、判定依据、证据和整改建议。报告末尾链接到本次运行。若正文超出展示上限，可下载 `compliance-audit` 附件查看完整的 `compliance-report.md`。
+Actions Summary 和 PR 评论共用一份 Markdown 报告。未发现问题时只显示通过结论、检查范围和本次运行链接。有发现时按风险等级、规则编号和文件排序，列出问题详情、判定依据、证据和整改建议。若正文超出展示上限，可下载 `compliance-audit` 附件查看完整的 `compliance-report.md`。
 
 ## 定时和手动巡检自动创建 Issue
 
 定时和手动巡检共用一个有 Issue 写入权限的任务，串行执行。任务直接使用本轮发现项，按规则编号、文件和证据去重，缺少证据时使用行号。提单覆盖所有风险等级。
 
-新建的 Issue 带有 `qa`、`qa/report/compliance` 和 `severity/<等级>` 标签。若已存在同一问题的未关闭自动提单，任务会跳过该项。已有 Issue 由维护者处理，巡检不会改写、关闭或重开。
+Issue 标题采用 `[规则编号] 问题标题`，标签为 `compliance` 和 `severity/<等级>`。正文复用报告中该项的完整描述，并附提交和运行链接。若同一问题已有未关闭的自动提单，任务会跳过该项。已有 Issue 由维护者处理，巡检不会改写、关闭或重开。
 
 ## 审核通知
 

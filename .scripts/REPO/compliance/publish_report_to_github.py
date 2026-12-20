@@ -18,23 +18,14 @@ if TYPE_CHECKING:
 PR_REPORT_MARKER = "<!-- harken_quality_pr_report "
 GITHUB_COMMENT_LIMIT = 65_536
 STEP_SUMMARY_BYTES = 1024 * 1024
-ISSUE_LABELS = ["qa", "qa/report/compliance"]
+COMPLIANCE_LABEL = "compliance"
 
-SEVERITY_LABELS = {
-    "critical": "P0 critical",
-    "high": "P1 high",
-    "medium": "P2 medium",
-    "low": "P3 low",
-    "info": "info",
-}
 LABEL_DEFS = {
-    "qa": ("0E8A16", "Quality automation finding or report."),
-    "qa/report/compliance": ("D0D7DE", "Compliance audit finding."),
+    COMPLIANCE_LABEL: ("D0D7DE", "Compliance audit finding."),
     "severity/critical": ("B60205", "Critical QA finding."),
     "severity/high": ("D93F0B", "High-severity QA finding."),
     "severity/medium": ("FBCA04", "Medium-severity QA finding."),
     "severity/low": ("C2E0C6", "Low-severity QA finding."),
-    "severity/info": ("D0D7DE", "Informational QA finding."),
 }
 
 
@@ -106,7 +97,7 @@ class GitHubClient:
                 raise
 
     def list_open_issues(self) -> list[dict[str, Any]]:
-        query = urllib.parse.urlencode({"state": "open", "labels": ",".join(ISSUE_LABELS), "per_page": 100})
+        query = urllib.parse.urlencode({"state": "open", "labels": COMPLIANCE_LABEL, "per_page": 100})
         return [
             issue
             for issue in self.paged(f"/repos/{self.repo}/issues?{query}")
@@ -169,9 +160,6 @@ def next_link(header: str) -> str | None:
 
 
 def run_url() -> str:
-    explicit = os.environ.get("GITHUB_RUN_URL", "").strip()
-    if explicit:
-        return explicit
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
     repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
     run_id = os.environ.get("GITHUB_RUN_ID", "").strip()
@@ -194,23 +182,9 @@ def issue_marker(item: Finding) -> str:
 
 
 def issue_body(item: Finding, marker: str, run_link: str) -> str:
-    location = item.file or "repository"
-    if item.line is not None:
-        location += f":{item.line}"
-    lines = [
-        marker,
-        "",
-        f"- Rule: `{item.rule_id}`",
-        f"- Severity: `{item.severity}`",
-        f"- Location: `{location}`",
-        f"- Commit: `{os.environ.get('GITHUB_SHA', '-')}`",
-    ]
+    lines = [marker, "", item.description(), "", f"**提交**　`{os.environ.get('GITHUB_SHA', '-')}`"]
     if run_link:
-        lines.append(f"- Run: {run_link}")
-    lines.extend(["", "## Detail", "", item.detail])
-    if item.evidence:
-        lines.extend(["", "## Evidence", "", item.evidence])
-    lines.extend(["", "## Recommendation", "", item.recommendation])
+        lines.extend(["", f"[查看本次巡检详情]({run_link})"])
     return "\n".join(lines)
 
 
@@ -224,13 +198,12 @@ def sync_issues(client: GitHubClient, findings: list[Finding], run_link: str) ->
         marker = issue_marker(item)
         if marker in existing:
             continue
-        severity = item.severity
-        labels = [*ISSUE_LABELS, f"severity/{severity}"]
+        labels = [COMPLIANCE_LABEL, f"severity/{item.severity}"]
         for label in labels:
             if label not in ensured_labels:
                 client.ensure_label(label)
                 ensured_labels.add(label)
-        title = f"[Compliance Audit][{SEVERITY_LABELS[severity]}] {compact(item.title, 120)}"
+        title = f"[{item.rule_id}] {compact(item.title, 120)}"
         client.create_issue(title, issue_body(item, marker, run_link), labels)
         existing.add(marker)
         created += 1

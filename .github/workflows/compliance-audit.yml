@@ -36,7 +36,7 @@ jobs:
       - name: Run and publish compliance audit
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python .scripts/REPO/compliance/compliance_audit.py --publish-github --fail-on high
+        run: python .scripts/REPO/compliance/compliance_audit.py --publish-github
 
       - name: Upload audit artifact
         if: "!cancelled()"

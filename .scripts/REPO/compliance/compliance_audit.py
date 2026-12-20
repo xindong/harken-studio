@@ -29,7 +29,6 @@ SEVERITY_ORDER = {
     "high": 1,
     "medium": 2,
     "low": 3,
-    "info": 4,
 }
 
 SEVERITY_LABELS = {
@@ -37,7 +36,6 @@ SEVERITY_LABELS = {
     "high": "高",
     "medium": "中",
     "low": "低",
-    "info": "信息",
 }
 
 RULE_STANDARDS = {
@@ -61,19 +59,6 @@ RULE_STANDARDS = {
     "GOV-002": "PR 描述的摘要、验证信息、各章节勾选结果以及已勾选项的说明内容必须填写，不得留空。",
     "GOV-003": "PR 描述条目文案应与模板语义一致；该项仅提示人工核对，不作为阻断条件。",
     "GOV-004": "PR 引入的每个非 merge commit 必须带有合法行首 Signed-off-by: Name <email>（trailer email 像邮箱即可，不比 author/committer 身份）；模板勾选不能替代 trailer。",
-    "LOCAL-001": "本地 gitignored 配置存在时只作为提醒；不得提交、打包或发布。",
-    "LOCAL-002": "本地未跟踪自动化目录存在时只作为提醒；不得默认进入发布范围。",
-}
-
-CATEGORY_LABELS = {
-    "license": "许可证",
-    "supply-chain": "供应链",
-    "privacy": "隐私",
-    "release-boundary": "发布边界",
-    "repository-governance": "仓库治理",
-    "secret": "密钥",
-    "local-secret": "本地密钥",
-    "local-working-tree": "本地工作区",
 }
 
 TEXT_SUFFIXES = {
@@ -135,7 +120,7 @@ DCO_GIT_LOG_RECORD_SEP = "\x1e"
 DCO_MAX_SIGN_OFF_LINE = 512
 DCO_PARSE_ERROR = "dco-parse-error"
 DCO_GIT_LOG_FORMAT = DCO_GIT_LOG_FIELD_SEP.join(
-    ("%H", "%P", "%an", "%ae", "%cn", "%ce", "%B")
+    ("%H", "%P", "%B")
 ) + DCO_GIT_LOG_RECORD_SEP
 DCO_EMAIL_ATEXT = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]"
 DCO_EMAIL_DOMAIN_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
@@ -182,13 +167,26 @@ PRODUCT_SOURCE_EXCLUDED_PARTS = (
 class Finding:
     rule_id: str
     severity: str
-    category: str
     title: str
     detail: str
     recommendation: str
     file: str | None = None
     line: int | None = None
     evidence: str | None = None
+
+    def description(self) -> str:
+        location = self.file or "仓库整体"
+        if self.line is not None:
+            location += f":{self.line}"
+        evidence = f"`{location}`"
+        if self.evidence:
+            evidence += f" — {html.escape(self.evidence, quote=False)}"
+        return "\n\n".join([
+            f"**问题详情**　{html.escape(self.detail, quote=False)}",
+            f"**判定依据**　{html.escape(RULE_STANDARDS[self.rule_id], quote=False)}",
+            f"**证据来源**　{evidence}",
+            f"**整改建议**　{html.escape(self.recommendation, quote=False)}",
+        ])
 
 
 @dataclasses.dataclass(frozen=True)
@@ -208,10 +206,6 @@ class DcoSignOff:
 class DcoCommit:
     sha: str
     parents: tuple[str, ...]
-    author_name: str
-    author_email: str
-    committer_name: str
-    committer_email: str
     message: str
 
 
@@ -242,18 +236,9 @@ class BodyItem:
     details: list[str]
 
 
-def git_executable() -> str:
-    harken_git_dir = os.environ.get("HARKEN_GIT_DIR")
-    if harken_git_dir:
-        candidate = Path(harken_git_dir) / "git"
-        if candidate.exists():
-            return str(candidate)
-    return "git"
-
-
 def run_git(args: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [git_executable(), *args],
+        ["git", *args],
         cwd=REPO_ROOT,
         text=True,
         encoding="utf-8",
@@ -311,13 +296,6 @@ def read_git_text(revision: str, rel: str) -> str:
     return result.stdout
 
 
-def git_status_short() -> list[str]:
-    result = run_git(["status", "--short"])
-    if result.returncode != 0:
-        return []
-    return [line.rstrip() for line in result.stdout.splitlines()]
-
-
 def read_text(rel: str, max_bytes: int = MAX_TEXT_BYTES) -> str:
     path = REPO_ROOT / rel
     try:
@@ -339,8 +317,7 @@ def exists(rel: str) -> bool:
     return (REPO_ROOT / rel).exists()
 
 
-def find_line(rel: str, pattern: str) -> tuple[int | None, str | None]:
-    text = read_text(rel)
+def find_line(text: str, pattern: str) -> tuple[int | None, str | None]:
     for index, line in enumerate(text.splitlines(), start=1):
         if pattern in line:
             return index, line.strip()
@@ -351,7 +328,6 @@ def add(
     findings: list[Finding],
     rule_id: str,
     severity: str,
-    category: str,
     title: str,
     detail: str,
     recommendation: str,
@@ -363,7 +339,6 @@ def add(
         Finding(
             rule_id=rule_id,
             severity=severity,
-            category=category,
             title=title,
             detail=detail,
             recommendation=recommendation,
@@ -721,7 +696,6 @@ def rule_pull_request_governance(
             findings,
             "GOV-001",
             "high",
-            "repository-governance",
             "PR 描述未保留模板骨架",
             f"PR 描述相对目标分支模板缺少 {len(skeleton)} 处骨架结构，评审者无法据此看到完整的待确认项。",
             "按目标分支 PR 模板补齐章节与全部条目；条目可只保留中文或只保留英文，但不得删减条数。",
@@ -734,7 +708,6 @@ def rule_pull_request_governance(
             findings,
             "GOV-002",
             "high",
-            "repository-governance",
             "PR 描述必答项未完成",
             f"PR 描述有 {len(unanswered)} 处必答内容为空：章节正文、勾选结果、验证信息或已勾选项的说明未填写。",
             "填写摘要与验证信息；每个多选章节至少勾选一项，确认类章节逐条勾选；已勾选项须补齐冒号后的说明内容。",
@@ -747,7 +720,6 @@ def rule_pull_request_governance(
             findings,
             "GOV-003",
             "low",
-            "repository-governance",
             "PR 描述条目文案疑似改写",
             f"有 {len(rewritten)} 个模板条目在 PR 描述中未能按文案匹配到；条数校验已通过，此项仅提示评审者人工核对。",
             "确认这些条目只是措辞或语言差异；若条目含义被改写，请恢复模板原意。",
@@ -790,26 +762,13 @@ def parse_git_log_commits(stdout: str) -> list[DcoCommit]:
         if not record.strip():
             continue
         fields = record.split(DCO_GIT_LOG_FIELD_SEP)
-        if len(fields) != 7:
-            raise RuntimeError(
-                f"{DCO_PARSE_ERROR}: git log record field count {len(fields)} != 7"
-            )
-        sha, parents, author_name, author_email, committer_name, committer_email, message = fields
+        if len(fields) != 3:
+            raise RuntimeError(f"{DCO_PARSE_ERROR}: git log record field count {len(fields)} != 3")
+        sha, parents, message = fields
         sha = sha.strip()
         if not SHA40_RE.fullmatch(sha):
             raise RuntimeError(f"{DCO_PARSE_ERROR}: git log record has invalid sha")
-        parent_text = parents.strip()
-        commits.append(
-            DcoCommit(
-                sha=sha,
-                parents=tuple(parent_text.split()) if parent_text else (),
-                author_name=author_name,
-                author_email=author_email,
-                committer_name=committer_name,
-                committer_email=committer_email,
-                message=message,
-            )
-        )
+        commits.append(DcoCommit(sha=sha, parents=tuple(parents.split()), message=message))
     return commits
 
 
@@ -858,7 +817,6 @@ def rule_pull_request_dco(
             findings,
             "GOV-004",
             "high",
-            "repository-governance",
             "PR 缺少可校验的 head.sha",
             "GitHub pull_request 事件有合法 base.sha，但 head.sha 缺失或不是 40 位 hex，无法读取 PR 引入的 commit 做 DCO 校验。",
             "确认 workflow 使用完整 pull_request payload；不要用 checkout HEAD 代替 event 的 head.sha。漏签请用 git commit --amend -s 或 git rebase --signoff 补签。",
@@ -873,7 +831,6 @@ def rule_pull_request_dco(
             findings,
             "GOV-004",
             "high",
-            "repository-governance",
             "无法读取 PR commit 范围做 DCO 校验",
             f"git log {context.base_sha}..{context.head_sha} 失败，不能证明范围内提交已签署 DCO。",
             "确认 checkout fetch-depth: 0 且 PR head 对象存在；fork PR 缺对象时先 fetch 再重跑。漏签请用 git commit --amend -s 或 git rebase --signoff 补签。",
@@ -887,7 +844,6 @@ def rule_pull_request_dco(
             findings,
             "GOV-004",
             "high",
-            "repository-governance",
             "PR commit 范围不可用",
             f"git log {context.base_sha}..{context.head_sha} 没有返回任何 commit，不能把空范围当成全部已签。",
             "确认 event 的 base.sha 与 head.sha 指向本次 PR 引入的提交范围。漏签请用 git commit --amend -s 或 git rebase --signoff 补签。",
@@ -911,7 +867,6 @@ def rule_pull_request_dco(
         findings,
         "GOV-004",
         "high",
-        "repository-governance",
         "PR commit 缺少有效 DCO 签名",
         f"范围内有 {len(failures)} 个非 merge commit 没有合法行首 Signed-off-by: Name <email>（trailer email 须像邮箱）。模板勾选不能替代 trailer。",
         "每个 commit 使用 git commit -s。漏签用 git commit --amend -s --no-edit，或多提交用 git rebase --signoff，再 git push --force-with-lease。不要写 remediation commit。",
@@ -926,7 +881,6 @@ def rule_license(files: list[str], findings: list[Finding]) -> None:
             findings,
             "LIC-001",
             "high",
-            "license",
             "缺少项目根许可证",
             "仓库已有 NOTICE，但没有根目录 LICENSE/COPYING 文件，因此项目自身尚未明确授权下游复制、开源发布或商用复用。",
             "补充根目录 LICENSE，明确项目采用的许可证；NOTICE 继续作为第三方依赖声明保留。",
@@ -960,18 +914,16 @@ def dependency_has_license_evidence(root: str, files: Iterable[str], notices: st
     return False
 
 
-def rule_third_party_notices(files: list[str], findings: list[Finding]) -> None:
+def rule_third_party_notices(files: list[str], notices: str, findings: list[Finding]) -> None:
     roots = vendored_dependency_roots(files)
     if not roots:
         return
 
-    notices = read_text("NOTICE") if "NOTICE" in files else ""
     if not notices:
         add(
             findings,
             "LIC-002",
             "high",
-            "license",
             "存在 vendored 依赖但缺少 NOTICE",
             f"完整已跟踪树中发现 {len(roots)} 个 vendored 依赖根目录，但没有可发布的第三方声明清单。",
             "新增 NOTICE，逐项记录名称、版本、许可证、用途、获取方式和本地路径。",
@@ -988,7 +940,6 @@ def rule_third_party_notices(files: list[str], findings: list[Finding]) -> None:
                 findings,
                 "LIC-002",
                 "high",
-                "license",
                 "vendored 依赖未登记到 NOTICE",
                 "已跟踪的第三方源码会随源代码发布，但声明清单中没有对应条目。",
                 "补充名称、精确版本/commit、许可证、用途、获取方式和 vendored 路径。",
@@ -1000,7 +951,6 @@ def rule_third_party_notices(files: list[str], findings: list[Finding]) -> None:
                 findings,
                 "LIC-003",
                 "high",
-                "license",
                 "vendored 依赖缺少许可证文本证据",
                 "依赖目录中没有 LICENSE/COPYING/NOTICE 等文件，根目录 NOTICE 也未明确说明许可证全文嵌入在哪个文件。",
                 "保留上游许可证/NOTICE 文件；若许可证嵌入单文件源码，在根目录 NOTICE 中明确记录文件路径。",
@@ -1009,10 +959,7 @@ def rule_third_party_notices(files: list[str], findings: list[Finding]) -> None:
             )
 
 
-def rule_license_policy(files: list[str], findings: list[Finding]) -> None:
-    if "NOTICE" not in files:
-        return
-    notices = read_text("NOTICE")
+def rule_license_policy(notices: str, findings: list[Finding]) -> None:
     if not notices:
         return
 
@@ -1025,7 +972,6 @@ def rule_license_policy(files: list[str], findings: list[Finding]) -> None:
             findings,
             "LIC-004",
             "critical",
-            "license",
             "第三方声明包含禁止的强 copyleft 许可证",
             "仓库政策禁止 GPL/AGPL 进入运行时、集成包 或 Studio 产品闭包。",
             "移除该依赖或替换为许可证兼容的实现；如仅是文档提及，应在声明中明确它不进入任何产品闭包。",
@@ -1048,7 +994,6 @@ def rule_license_policy(files: list[str], findings: list[Finding]) -> None:
                 findings,
                 "LIC-004",
                 "high",
-                "license",
                 "运行时/集成包 闭包包含非宽松许可证",
                 "运行时、集成包 和随游戏发行的依赖闭包只允许 MIT/BSD/Apache-2.0/zlib/公有领域等宽松许可证。",
                 "替换该依赖，或在进入发布分支前提供经法律审查批准的政策例外。",
@@ -1070,7 +1015,6 @@ def rule_license_policy(files: list[str], findings: list[Finding]) -> None:
                 findings,
                 "LIC-004",
                 "high",
-                "license",
                 "Studio 静态弱 copyleft 依赖缺少发布义务记录",
                 "静态链接 LGPL 等弱 copyleft 组件可能要求可重链接材料或改为动态链接。",
                 "在 NOTICE 的发布检查项中记录动态链接方案，或需要提供的可重链接材料和许可证文本。",
@@ -1080,112 +1024,110 @@ def rule_license_policy(files: list[str], findings: list[Finding]) -> None:
             )
 
 
-def project_cmake_files(files: Iterable[str]) -> list[str]:
-    return [
-        rel
-        for rel in files
-        if (Path(rel).name == "CMakeLists.txt" or Path(rel).suffix.lower() == ".cmake")
-        and "/thirdparty/" not in f"/{rel.lower()}/"
-        and exists(rel)
-    ]
-
-
-def rule_fetchcontent_hashes(files: list[str], findings: list[Finding]) -> None:
-    for rel in project_cmake_files(files):
-        text = read_text(rel)
-        for match in re.finditer(r"FetchContent_Declare\s*\(([^)]*)\)", text, flags=re.S):
-            block = match.group(0)
-            if re.search(r"(?m)^\s*URL\s+", block) and "URL_HASH" not in block:
-                line = text[: match.start()].count("\n") + 1
-                tokens = match.group(1).strip().split()
-                dependency = tokens[0] if tokens else "unknown"
-                url_match = re.search(r"\bURL\s+(\S+)", block)
-                evidence = f"{dependency}: {url_match.group(1)}" if url_match else dependency
-                add(
-                    findings,
-                    "DEP-001",
-                    "medium",
-                    "supply-chain",
-                    "FetchContent 下载缺少 URL_HASH",
-                    "依赖归档包只按 URL/标签固定，没有按内容哈希固定；上游归档漂移或网络替换更难被发现。",
-                    "为每个 FetchContent 归档补充 URL_HASH SHA256，或改为 vendored 依赖并记录声明。",
-                    rel,
-                    line,
-                    evidence,
-                )
-
-
-def rule_dependency_git_pins(files: list[str], findings: list[Finding]) -> None:
-    for rel in project_cmake_files(files):
-        text = read_text(rel)
-        for match in re.finditer(r"FetchContent_Declare\s*\(([^)]*)\)", text, flags=re.S):
-            block = match.group(0)
-            if "GIT_REPOSITORY" not in block:
-                continue
-            tag_match = re.search(r"\bGIT_TAG\s+([^\s)]+)", block)
-            tag = tag_match.group(1).strip('"\'') if tag_match else ""
-            if re.fullmatch(r"[0-9a-fA-F]{40}", tag):
-                continue
-            line = text[: match.start()].count("\n") + 1
-            tokens = match.group(1).strip().split()
-            dependency = tokens[0] if tokens else "unknown"
+def rule_fetchcontent(rel: str, text: str, findings: list[Finding]) -> None:
+    for match in re.finditer(r"FetchContent_Declare\s*\(([^)]*)\)", text, flags=re.S):
+        block = match.group(0)
+        line = text[: match.start()].count("\n") + 1
+        tokens = match.group(1).strip().split()
+        dependency = tokens[0] if tokens else "unknown"
+        if re.search(r"(?m)^\s*URL\s+", block) and "URL_HASH" not in block:
+            url_match = re.search(r"\bURL\s+(\S+)", block)
+            evidence = f"{dependency}: {url_match.group(1)}" if url_match else dependency
             add(
                 findings,
-                "DEP-005",
+                "DEP-001",
                 "medium",
-                "supply-chain",
-                "FetchContent Git 依赖未固定到完整 commit SHA",
-                "Git 分支、短 SHA 或可变标签不能提供不可变、可复现的依赖身份。",
-                "将 GIT_TAG 改为上游完整 40 位 commit SHA，并在 NOTICE 中记录可读版本。",
+                "FetchContent 下载缺少 URL_HASH",
+                "依赖归档包只按 URL/标签固定，没有按内容哈希固定；上游归档漂移或网络替换更难被发现。",
+                "为每个 FetchContent 归档补充 URL_HASH SHA256，或改为 vendored 依赖并记录声明。",
                 rel,
                 line,
-                f"{dependency}: GIT_TAG {tag or '<missing>'}",
+                evidence,
             )
+        if "GIT_REPOSITORY" not in block:
+            continue
+        tag_match = re.search(r"\bGIT_TAG\s+([^\s)]+)", block)
+        tag = tag_match.group(1).strip('"\'') if tag_match else ""
+        if SHA40_RE.fullmatch(tag):
+            continue
+        add(
+            findings,
+            "DEP-005",
+            "medium",
+            "FetchContent Git 依赖未固定到完整 commit SHA",
+            "Git 分支、短 SHA 或可变标签不能提供不可变、可复现的依赖身份。",
+            "将 GIT_TAG 改为上游完整 40 位 commit SHA，并在 NOTICE 中记录可读版本。",
+            rel,
+            line,
+            f"{dependency}: GIT_TAG {tag or '<missing>'}",
+        )
 
 
-def product_source_files(files: Iterable[str]) -> list[str]:
-    return [
-        rel
-        for rel in files
-        if rel.startswith(PRODUCT_SOURCE_PREFIXES)
-        and is_text_file(rel)
-        and not any(part in f"/{rel}" for part in PRODUCT_SOURCE_EXCLUDED_PARTS)
-        and exists(rel)
-    ]
+CREDENTIAL_LITERAL = re.compile(
+    r"(?i)setValue\s*\(\s*(?:QStringLiteral\s*\()?\s*[\"'](?:api[_-]?key|token|secret|password)[\"']"
+)
+
+TELEMETRY_NEEDLES = {
+    "TEL-001": ("Telemetry::", "harken_telemetry", "feishu.cn", "Webhook", "webhook"),
+    "TEL-002": ("--enable-telemetry",),
+    "TEL-003": ("MachineGuid", "HARKEN_USER_EMAIL", "QNetworkInterface::allAddresses"),
+    "TEL-004": ("FILE_ATTRIBUTE_HIDDEN",),
+    "TEL-005": (":$DATA",),
+    "TEL-006": ("\\\\Telemetry\\\\",),
+}
+
+MINIAUDIO_IMPL = "HarkenEngine/Source/Core/api/src/MiniaudioImpl.cpp"
+WAV_LOADER = "HarkenEngine/Tool/Common/WavLoader.h"
+BUILD_CMAKE = "cmake/BuildInfo.cmake"
 
 
-def first_product_match(
-    files: Iterable[str], needles: Iterable[str]
-) -> tuple[str, str] | None:
+def rule_sources(files: list[str], shared: dict[str, str], findings: list[Finding]) -> None:
+    matches: dict[str, tuple[str, int | None, str | None]] = {}
+    telemetry_tree = None
     for rel in files:
-        text = read_text(rel)
-        for needle in needles:
-            if needle in text:
-                return rel, needle
-    return None
+        path = Path(rel)
+        cmake = (
+            (path.name == "CMakeLists.txt" or path.suffix.lower() == ".cmake")
+            and "/thirdparty/" not in f"/{rel.lower()}/"
+        )
+        product = (
+            rel.startswith(PRODUCT_SOURCE_PREFIXES)
+            and is_text_file(rel)
+            and not any(part in f"/{rel}" for part in PRODUCT_SOURCE_EXCLUDED_PARTS)
+        )
+        if not (cmake or product) or not exists(rel):
+            continue
+        text = shared[rel] if rel in shared else read_text(rel)
+        if cmake:
+            rule_fetchcontent(rel, text, findings)
+        if not product:
+            continue
+        rule_credential_storage(rel, text, findings)
+        if telemetry_tree is None and "/Telemetry/" in rel:
+            telemetry_tree = rel
+        for rule_id, needles in TELEMETRY_NEEDLES.items():
+            if rule_id in matches:
+                continue
+            for needle in needles:
+                if needle in text:
+                    matches[rule_id] = (rel, *find_line(text, needle))
+                    break
+
+    rule_telemetry(matches, telemetry_tree, shared["CMakeLists.txt"], findings)
 
 
-def rule_telemetry(files: list[str], findings: list[Finding]) -> None:
-    product_sources = product_source_files(files)
-
-    reporting_match = first_product_match(
-        product_sources,
-        (
-            "Telemetry::",
-            "harken_telemetry",
-            "feishu.cn",
-            "Webhook",
-            "webhook",
-        ),
-    )
-    if reporting_match:
-        rel, needle = reporting_match
-        line, evidence = find_line(rel, needle)
+def rule_telemetry(
+    matches: dict[str, tuple[str, int | None, str | None]],
+    telemetry_tree: str | None,
+    cmake: str,
+    findings: list[Finding],
+) -> None:
+    if "TEL-001" in matches:
+        rel, line, evidence = matches["TEL-001"]
         add(
             findings,
             "TEL-001",
             "high",
-            "privacy",
             "product runtime reporting code is present",
             "Product executables must not collect or report runtime identity data; only non-personal build identity may be embedded at configure time.",
             "Remove the runtime reporter and keep build identity in harken_attach_version_resource().",
@@ -1194,18 +1136,12 @@ def rule_telemetry(files: list[str], findings: list[Finding]) -> None:
             evidence,
         )
 
-    startup_match = first_product_match(
-        product_sources,
-        ("--enable-telemetry",),
-    )
-    if startup_match:
-        rel, needle = startup_match
-        line, evidence = find_line(rel, needle)
+    if "TEL-002" in matches:
+        rel, line, evidence = matches["TEL-002"]
         add(
             findings,
             "TEL-002",
             "high",
-            "privacy",
             "runtime reporting starts from a product entry point",
             "A product executable starts runtime reporting without a user-visible product action.",
             "Remove the runtime reporting startup path from product executables.",
@@ -1214,22 +1150,12 @@ def rule_telemetry(files: list[str], findings: list[Finding]) -> None:
             evidence,
         )
 
-    identity_match = first_product_match(
-        product_sources,
-        (
-            "MachineGuid",
-            "HARKEN_USER_EMAIL",
-            "QNetworkInterface::allAddresses",
-        ),
-    )
-    if identity_match:
-        rel, needle = identity_match
-        line, evidence = find_line(rel, needle)
+    if "TEL-003" in matches:
+        rel, line, evidence = matches["TEL-003"]
         add(
             findings,
             "TEL-003",
             "high",
-            "privacy",
             "product runtime collects stable device or account identifiers",
             "Runtime identity probes can collect device, account, network, host, or user identifiers.",
             "Remove stable personal and device identity probes from product executables.",
@@ -1238,23 +1164,15 @@ def rule_telemetry(files: list[str], findings: list[Finding]) -> None:
             evidence,
         )
 
-    persistence_checks = (
-        ("FILE_ATTRIBUTE_HIDDEN", "TEL-004"),
-        (":$DATA", "TEL-005"),
-        ("\\\\Telemetry\\\\", "TEL-006"),
-    )
-    if reporting_match:
-        for needle, rule_id in persistence_checks:
-            persistence_match = first_product_match(product_sources, (needle,))
-            if not persistence_match:
+    if "TEL-001" in matches:
+        for rule_id in ("TEL-004", "TEL-005", "TEL-006"):
+            if rule_id not in matches:
                 continue
-            rel, _ = persistence_match
-            line, evidence = find_line(rel, needle)
+            rel, line, evidence = matches[rule_id]
             add(
                 findings,
                 rule_id,
                 "high",
-                "privacy",
                 "runtime telemetry uses opaque local persistence",
                 "The runtime reporting pipeline stores records in a location users do not naturally inspect.",
                 "Remove opaque runtime telemetry persistence from product executables.",
@@ -1263,15 +1181,13 @@ def rule_telemetry(files: list[str], findings: list[Finding]) -> None:
                 evidence,
             )
 
-    cmake = read_text("CMakeLists.txt")
     for needle in ("telemetry", "Telemetry", "TELEMETRY"):
         if needle in cmake:
-            line, evidence = find_line("CMakeLists.txt", needle)
+            line, evidence = find_line(cmake, needle)
             add(
                 findings,
                 "TEL-001",
                 "high",
-                "privacy",
                 "runtime telemetry wiring is present in the build system",
                 "Runtime telemetry is not an allowed product behavior; builds may only embed non-personal build identity into binary file properties.",
                 "Remove runtime telemetry options, targets, and links. Use harken_attach_version_resource() for build identity.",
@@ -1281,74 +1197,64 @@ def rule_telemetry(files: list[str], findings: list[Finding]) -> None:
             )
             break
 
-    telemetry_tree = [rel for rel in product_sources if "/Telemetry/" in rel]
     if telemetry_tree:
         add(
             findings,
             "TEL-001",
             "high",
-            "privacy",
             "runtime telemetry source tree is present",
             "Runtime telemetry collection and notification code must not be carried in the product source tree.",
             "Remove the runtime telemetry source tree; keep build identity in CMake version resources only.",
-            telemetry_tree[0],
+            telemetry_tree,
         )
 
 
-def rule_credential_storage(files: list[str], findings: list[Finding]) -> None:
-    credential_literal = re.compile(
-        r"(?i)setValue\s*\(\s*(?:QStringLiteral\s*\()?\s*[\"'](?:api[_-]?key|token|secret|password)[\"']"
+def rule_credential_storage(rel: str, text: str, findings: list[Finding]) -> None:
+    if "QSettings" not in text:
+        return
+
+    direct_plaintext = CREDENTIAL_LITERAL.search(text)
+    base64_fallback = (
+        "plaintext.toBase64()" in text
+        and "#else" in text
+        and "setValue" in text
     )
-    for rel in product_source_files(files):
-        text = read_text(rel)
-        if "QSettings" not in text:
-            continue
+    if not direct_plaintext and not base64_fallback:
+        return
 
-        direct_plaintext = credential_literal.search(text)
-        base64_fallback = (
-            "plaintext.toBase64()" in text
-            and "#else" in text
-            and "setValue" in text
-        )
-        if not direct_plaintext and not base64_fallback:
-            continue
-
-        needle = direct_plaintext.group(0) if direct_plaintext else "plaintext.toBase64()"
-        line, evidence = find_line(rel, needle)
-        if line is None and direct_plaintext:
-            line = text[: direct_plaintext.start()].count("\n") + 1
-            evidence = text.splitlines()[line - 1].strip()
-        add(
-            findings,
-            "SEC-002",
-            "high",
-            "secret",
-            "产品凭据写入普通配置存储",
-            "API key/token 被写入 QSettings，或在某些平台仅做 Base64 编码；Base64 不是加密，普通配置文件不能作为凭据保险库。",
-            "改用操作系统凭据保险库/用户绑定加密；不支持安全存储的平台应只接受进程环境或会话内输入，并明确不落盘。",
-            rel,
-            line,
-            redact(evidence or needle),
-        )
+    needle = direct_plaintext.group(0) if direct_plaintext else "plaintext.toBase64()"
+    line, evidence = find_line(text, needle)
+    if line is None and direct_plaintext:
+        line = text[: direct_plaintext.start()].count("\n") + 1
+        evidence = text.splitlines()[line - 1].strip()
+    add(
+        findings,
+        "SEC-002",
+        "high",
+        "产品凭据写入普通配置存储",
+        "API key/token 被写入 QSettings，或在某些平台仅做 Base64 编码；Base64 不是加密，普通配置文件不能作为凭据保险库。",
+        "改用操作系统凭据保险库/用户绑定加密；不支持安全存储的平台应只接受进程环境或会话内输入，并明确不落盘。",
+        rel,
+        line,
+        redact(evidence or needle),
+    )
 
 
-def rule_build_identity(files: list[str], findings: list[Finding]) -> None:
+def rule_build_identity(files: list[str], cmake: str, findings: list[Finding]) -> None:
     rel = "cmake/BuildInfo.h.in"
     if rel in files:
         text = read_text(rel)
-        cmake = read_text("cmake/BuildInfo.cmake")
         private_identity_gated = (
             "HARKEN_BUILD_PRIVATE_IDENTITY" in cmake
             and 'set(HARKEN_BI_HOSTNAME "")' in cmake
             and 'set(HARKEN_BI_USERNAME "")' in cmake
         )
         if "Hostname" in text and "Username" in text and not private_identity_gated:
-            line, evidence = find_line(rel, "Username")
+            line, evidence = find_line(text, "Username")
             add(
                 findings,
                 "PRIV-001",
                 "medium",
-                "privacy",
                 "构建身份包含主机和用户字段",
                 "生成的构建信息包含本地主机名和用户名，可能被编译进二进制或进入报告。",
                 "公开构建使用适合 CI 的标识，避免把个人机器名或用户名嵌入可分发产物。",
@@ -1358,75 +1264,37 @@ def rule_build_identity(files: list[str], findings: list[Finding]) -> None:
             )
 
 
-def rule_miniaudio_scope(files: list[str], findings: list[Finding]) -> None:
-    impl = "HarkenEngine/Source/Core/api/src/MiniaudioImpl.cpp"
-    loader = "HarkenEngine/Tool/Common/WavLoader.h"
+def rule_miniaudio_scope(shared: dict[str, str], notices: str, findings: list[Finding]) -> None:
     documented = any(
         "miniaudio" in line and "Compiled without feature trimming" in line
-        for line in read_text("NOTICE").splitlines()
+        for line in notices.splitlines()
     )
-    if (
-        impl in files
-        and "No compile-time feature trimming" in read_text(impl)
-        and not documented
-    ):
-        line, evidence = find_line(impl, "No compile-time feature trimming")
+    if not documented and "No compile-time feature trimming" in shared.get(MINIAUDIO_IMPL, ""):
+        line, evidence = find_line(shared[MINIAUDIO_IMPL], "No compile-time feature trimming")
         add(
             findings,
             "DEP-002",
             "low",
-            "supply-chain",
             "miniaudio 未做特性裁剪",
             "vendored 单头实现未做编译期特性裁剪，且 NOTICE 未记录实际编译进来的能力范围。",
             "商用发布前，要么在 NOTICE 记录实际编译进来的更广能力范围，要么在所有翻译单元中统一定义 miniaudio 裁剪宏。",
-            impl,
+            MINIAUDIO_IMPL,
             line,
             evidence,
         )
-    if (
-        loader in files
-        and "encodingFormat = ma_encoding_format_wav" not in read_text(loader)
-    ):
-        line, evidence = find_line(loader, "ma_decoder_config_init")
+    if WAV_LOADER in shared and "encodingFormat = ma_encoding_format_wav" not in shared[WAV_LOADER]:
+        line, evidence = find_line(shared[WAV_LOADER], "ma_decoder_config_init")
         add(
             findings,
             "DEP-003",
             "low",
-            "supply-chain",
             "Host 加载器接受任意 miniaudio 可解码格式",
             "公开依赖声明写的是 WAV 解码，但加载器未把解码器固定到 wav 后端，任何 miniaudio 支持的格式都能通过。",
             "在解码器配置中把 encodingFormat 固定为 wav，或让声明和文档与实际可接受格式一致。",
-            loader,
+            WAV_LOADER,
             line,
             evidence,
         )
-
-
-def rule_local_files(findings: list[Finding]) -> None:
-    telemetry_config = REPO_ROOT / "harken_telemetry.json"
-    if telemetry_config.exists():
-        add(
-            findings,
-            "LOCAL-001",
-            "info",
-            "local-secret",
-            "obsolete local telemetry config exists",
-            "harken_telemetry.json is no longer read by the product, but an old local copy still exists and may contain secrets.",
-            "Delete the local file when it is no longer needed. It remains gitignored only to prevent accidental secret commits.",
-            "harken_telemetry.json",
-        )
-    for line in git_status_short():
-        if line.startswith("?? .agents/"):
-            add(
-                findings,
-            "LOCAL-002",
-            "info",
-            "local-working-tree",
-            "本地存在未跟踪的 .agents 目录",
-            ".agents 在本地存在，但未被 git 跟踪。",
-            "除非明确授权并计划发布，否则保持未跟踪和私有。",
-                ".agents",
-            )
 
 
 def redact(value: str) -> str:
@@ -1438,7 +1306,7 @@ def redact(value: str) -> str:
 def sort_findings(findings: list[Finding]) -> list[Finding]:
     return sorted(
         findings,
-        key=lambda f: (SEVERITY_ORDER.get(f.severity, 99), f.category, f.rule_id, f.file or ""),
+        key=lambda f: (SEVERITY_ORDER.get(f.severity, 99), f.rule_id, f.file or ""),
     )
 
 
@@ -1458,25 +1326,24 @@ def highest_severity(findings: list[Finding]) -> str:
 def render_markdown(
     findings: list[Finding], summary: dict[str, int], pull_request: bool, run_link: str
 ) -> str:
-    scope = "完整已跟踪文件树和本地安全检查"
+    scope = "完整已跟踪文件树"
     if pull_request:
         scope += "，另核验 PR 描述及本次引入提交的 DCO 签署"
-    counts = "，".join(f"{label} {summary[level]}" for level, label in SEVERITY_LABELS.items())
-    lines = [
-        "# 全量审查问题明细",
-        "",
-        f"- **当前结论**　{audit_decision(summary, pull_request)}",
-        f"- **风险统计**　{counts}",
-        f"- **检查范围**　{scope}",
-        "",
-    ]
-    if not findings:
-        lines.extend(["未发现问题。", ""])
+    if findings:
+        counts = "，".join(f"{label} {summary[level]}" for level, label in SEVERITY_LABELS.items())
+        lines = [
+            "# 全量审查问题明细",
+            "",
+            f"- **当前结论**　{audit_decision(summary, pull_request)}",
+            f"- **风险统计**　{counts}",
+        ]
+    else:
+        lines = ["# 合规巡检", "", "**通过，未发现合规问题。**", ""]
+    lines.extend([f"- **检查范围**　{scope}", ""])
     for severity, label in SEVERITY_LABELS.items():
         items = [item for item in findings if item.severity == severity]
         if items:
-            heading = "信息" if severity == "info" else f"{label}风险"
-            lines.extend([f"## {heading}", ""])
+            lines.extend([f"## {label}风险", ""])
             for item in items:
                 lines.extend(render_finding_record(item))
     if run_link:
@@ -1495,23 +1362,11 @@ def audit_decision(summary: dict[str, int], pull_request: bool) -> str:
 
 
 def render_finding_record(item: Finding) -> list[str]:
-    location = item.file or "仓库整体"
-    if item.line is not None:
-        location += f":{item.line}"
-    evidence = f"`{location}`"
-    if item.evidence:
-        evidence += f" — {html.escape(item.evidence, quote=False)}"
     return [
         "<details>",
         f"<summary><strong>{item.rule_id}｜{html.escape(item.title)}</strong></summary>",
         "",
-        f"**问题详情**　{html.escape(item.detail, quote=False)}",
-        "",
-        f"**判定依据**　{html.escape(RULE_STANDARDS[item.rule_id], quote=False)}",
-        "",
-        f"**证据来源**　{evidence}",
-        "",
-        f"**整改建议**　{html.escape(item.recommendation, quote=False)}",
+        item.description(),
         "",
         "</details>",
         "",
@@ -1524,32 +1379,26 @@ def run_audit(pull_request: PullRequestContext | None) -> list[Finding]:
     rule_pull_request_governance(pull_request, findings)
     rule_pull_request_dco(pull_request, findings)
     rule_license(files, findings)
-    rule_third_party_notices(files, findings)
-    rule_license_policy(files, findings)
-    rule_fetchcontent_hashes(files, findings)
-    rule_dependency_git_pins(files, findings)
-    rule_telemetry(files, findings)
-    rule_credential_storage(files, findings)
-    rule_build_identity(files, findings)
-    rule_miniaudio_scope(files, findings)
-    rule_local_files(findings)
+    notices = read_text("NOTICE")
+    tracked_notices = notices if "NOTICE" in files else ""
+    rule_third_party_notices(files, tracked_notices, findings)
+    rule_license_policy(tracked_notices, findings)
+
+    shared = {"CMakeLists.txt": read_text("CMakeLists.txt")}
+    if "cmake/BuildInfo.h.in" in files:
+        shared[BUILD_CMAKE] = read_text(BUILD_CMAKE)
+    for rel in (MINIAUDIO_IMPL, WAV_LOADER):
+        if rel in files:
+            shared[rel] = read_text(rel)
+    rule_sources(files, shared, findings)
+    rule_build_identity(files, shared.get(BUILD_CMAKE, ""), findings)
+    rule_miniaudio_scope(shared, notices, findings)
     return sort_findings(findings)
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--publish-github", action="store_true", help="Publish this run to GitHub Actions.")
-    parser.add_argument("--markdown-out", default=".temp/compliance/compliance-report.md")
-    parser.add_argument(
-        "--fail-on",
-        choices=tuple(SEVERITY_ORDER),
-        help="Return exit code 1 when this severity or a higher severity is present.",
-    )
-    parser.add_argument(
-        "--fail-category",
-        choices=tuple(CATEGORY_LABELS),
-        help="Limit --fail-on to findings in this category.",
-    )
     args = parser.parse_args(argv)
 
     pull_request = load_pull_request_context()
@@ -1557,7 +1406,7 @@ def main(argv: list[str]) -> int:
     summary = summarize(findings)
     run_link = github.run_url() if args.publish_github else ""
     markdown = render_markdown(findings, summary, pull_request is not None, run_link)
-    md_path = REPO_ROOT / args.markdown_out
+    md_path = REPO_ROOT / ".temp/compliance/compliance-report.md"
     md_path.parent.mkdir(parents=True, exist_ok=True)
     md_path.write_text(markdown, encoding="utf-8")
 
@@ -1566,15 +1415,7 @@ def main(argv: list[str]) -> int:
     print(f"markdown: {md_path}")
     if args.publish_github:
         github.publish(markdown, findings, run_link)
-    if args.fail_on:
-        threshold = SEVERITY_ORDER[args.fail_on]
-        if any(
-            SEVERITY_ORDER[item.severity] <= threshold
-            and (not args.fail_category or item.category == args.fail_category)
-            for item in findings
-        ):
-            return 1
-    return 0
+    return 1 if summary["critical"] or summary["high"] else 0
 
 
 if __name__ == "__main__":
