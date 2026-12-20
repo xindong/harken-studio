@@ -8,7 +8,7 @@
 | 安装 | Studio 随附集成包。Hub 安装或更新后游戏工程才使用相应的运行库，单独更新 Studio 不替换工程内的包 |
 | 格式 | Pack 5、PackMetadata 5。元数据版本不匹配时拒绝加载，原生库 ABI 主版本不匹配时拒绝启动 |
 | 目标平台 | Windows 与 Linux 为 x86_64，支持 macOS。Android 限 arm64-v8a，iOS 使用静态库 |
-| 运行库 | 自动模式下 Unity 编辑器与 Development Build 使用开发版，其他构建使用正式版。与 Studio 通信限开发版同机连接 |
+| 运行库 | 自动模式下 Unity 编辑器与 Development Build 使用开发版，其他构建使用正式版 |
 
 ## 资源与语言
 

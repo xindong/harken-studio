@@ -41,7 +41,7 @@
 
 | 入口 | 可见内容 |
 |---|---|
-| Studio | 本地试听，或连接同机运行的引擎。远程连接限本机回环地址 |
+| Studio | 试听工程，或通过 Remote 观测和控制运行中的游戏音频 |
 | Monitor 事件 | 跟踪 Action、Step、Playable、Variable 和 Game Object，按请求关联。变量写入的接纳与实际应用分开报告 |
 | Monitor 覆盖 | Game Object 注册和注销对应 Emitter 创建和销毁。绑定名称或开始采集不补造事件，事件列表不显示 Pack 装卸 |
 | 性能快照 | 声部与流媒体用量、总线电平、最近一个音频块的 Vorbis 累计解码耗时（微秒）和采集时的解码实例数 |
