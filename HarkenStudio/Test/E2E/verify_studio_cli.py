@@ -178,6 +178,44 @@ def verify_shell(cli: Path, environment: dict, root: Path, audio_output: bool) -
             assert result["status"] == "ok", result
             return result["result"]
 
+        blocked = run(cli, ["exec", "get_project_info", "--project", str(project), "--json"], environment)
+        error = json.loads(blocked.stdout)
+        assert error["code"] == "PROJECT_IN_USE" and error["occupant"] == {"role": "cli", "pid": process.pid}, error
+
+        previous = request("get_project_info")["revision"]
+        request("close_project")
+        current = request("open_project", path=str(project))["revision"]
+        assert current != previous
+        assert request("get_changes", revision=previous)["complete"] is False
+        for command, args in (("query_objects", {}), ("batch", {"commands": [{"cmd": "get_project_info"}]})):
+            rejected = send(command + " " + json.dumps(dict(args, revision=previous)))
+            assert rejected["code"] == "REVISION_CHANGED", rejected
+
+        first = request("get_item_info", id="Action:SessionAction")["id"]
+        second = request("create_action", name="SecondAction")["id"]
+        revision = request("get_project_info")["revision"]
+        request("rename_item", id=first, new_name="EditedAction")
+        changes = request("get_changes", revision=revision)
+        assert changes["complete"] and first in changes["renamed"], changes
+        assert changes["revision"] == request("get_project_info")["revision"]
+        independent = [{"cmd": "rename_item", "args": {"id": second, "new_name": name}}
+                       for name in ("Intermediate", "Committed")]
+        request("batch", revision=revision, commands=independent)
+        for steps, conflict in ((independent, second), (
+                [{"cmd": "create_action", "args": {"name": "RolledBack"}},
+                 {"cmd": "rename_item", "args": {"id": first, "new_name": "Overwrite"}}], first)):
+            rejected = send("batch " + json.dumps({"revision": revision, "commands": steps}))
+            assert rejected["code"] == "REVISION_CHANGED" and rejected["conflicts"] == [conflict], rejected
+            assert rejected["revision"] == request("get_project_info")["revision"]
+            assert request("get_item_info", id=first)["name"] == "EditedAction"
+            assert request("get_item_info", id=second)["name"] == "Committed"
+            assert send('get_item_info {"id":"Action:RolledBack"}')["code"] == "OBJECT_NOT_FOUND"
+        request("undo")
+        assert request("get_item_info", id=second)["name"] == "SecondAction"
+        request("undo")
+        request("undo")
+        assert not request("get_project_state")["is_dirty"]
+
         def import_resource(name, sample):
             path = root / name
             with wave.open(str(path), "wb") as stream:

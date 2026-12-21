@@ -1672,6 +1672,36 @@ bool ObjectChanges::structural() const
         || !moved.isEmpty() || !renamed.isEmpty();
 }
 
+ObjectRegistry::ChangeCapture::ChangeCapture(ObjectRegistry& registry, ObjectChanges& target)
+    : registry_(&registry)
+    , previous_(registry.changeCapture_)
+{
+    target.fromRevision = registry.revision_;
+    registry.changeCapture_ = &target;
+}
+
+ObjectRegistry::ChangeCapture::~ChangeCapture()
+{
+    if (!registry_) return;
+    if (registry_->changeCapture_)
+        registry_->changeCapture_->toRevision = registry_->revision_;
+    registry_->changeCapture_ = previous_;
+}
+
+void ObjectRegistry::applyRecord(ObjectChanges& changes, ChangeKind kind, const QUuid& guid)
+{
+    switch (kind) {
+    case ChangeKind::Created: changes.created.insert(guid); break;
+    case ChangeKind::Removed: changes.removed.insert(guid); break;
+    case ChangeKind::Moved: changes.moved.insert(guid); break;
+    case ChangeKind::Renamed: changes.renamed.insert(guid); break;
+    case ChangeKind::Touched: changes.touched.insert(guid); break;
+    case ChangeKind::Project: changes.project = true; break;
+    case ChangeKind::Folders: changes.folders = true; break;
+    case ChangeKind::Projection: changes.projection = true; break;
+    }
+}
+
 void ObjectRegistry::beginChange()
 {
     ++revision_;
@@ -1681,6 +1711,7 @@ void ObjectRegistry::record(ChangeKind kind, const QUuid& guid)
 {
     if (guid.isNull() && kind != ChangeKind::Project && kind != ChangeKind::Folders
         && kind != ChangeKind::Projection) return;
+    if (changeCapture_) applyRecord(*changeCapture_, kind, guid);
     journal_.push_back({revision_, kind, guid});
     while (journal_.size() > kJournalCapacity) {
         horizon_ = journal_.front().revision;
@@ -1701,6 +1732,7 @@ void ObjectRegistry::restartJournal(quint64 floor)
     revision_ = std::max(revision_, floor) + 1;
     horizon_ = revision_;
     journal_.clear();
+    if (changeCapture_) changeCapture_->complete = false;
 }
 
 void ObjectRegistry::touchProject()
@@ -1738,18 +1770,8 @@ ObjectChanges ObjectRegistry::changesSince(quint64 revision) const
     }
     const auto first = std::upper_bound(journal_.cbegin(), journal_.cend(), revision,
         [](quint64 value, const JournalEntry& entry) { return value < entry.revision; });
-    for (auto it = first; it != journal_.cend(); ++it) {
-        switch (it->kind) {
-        case ChangeKind::Created: changes.created.insert(it->guid); break;
-        case ChangeKind::Removed: changes.removed.insert(it->guid); break;
-        case ChangeKind::Moved: changes.moved.insert(it->guid); break;
-        case ChangeKind::Renamed: changes.renamed.insert(it->guid); break;
-        case ChangeKind::Touched: changes.touched.insert(it->guid); break;
-        case ChangeKind::Project: changes.project = true; break;
-        case ChangeKind::Folders: changes.folders = true; break;
-        case ChangeKind::Projection: changes.projection = true; break;
-        }
-    }
+    for (auto it = first; it != journal_.cend(); ++it)
+        applyRecord(changes, it->kind, it->guid);
     return changes;
 }
 

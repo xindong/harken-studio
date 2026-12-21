@@ -160,15 +160,14 @@ void IPCServer::registerMixerHandlers()
             if (item && item->comp<VBus>() && item->comp<VMixNode>()) buses.push_back(item);
 
         auto* project = pm.currentProject();
-        const quint64 revision = project ? project->registry().revision() : 0;
-        const auto page = readPage(args, revision);
-        if (page.revisionChanged) {
+        const auto page = readPage(args, project);
+        if (!page.errorCode.isEmpty()) {
             result["status"] = "error";
-            result["result"] = QJsonObject{{"code", CommandError::kRevisionChanged}, {"message", "The project revision changed"}};
+            result["result"] = QJsonObject{{"code", page.errorCode}, {"message", page.errorMessage}};
             return result;
         }
         result["status"] = "ok";
-        result["result"] = paginateItems(buses, page, revision, [&pm](const ProjectItem* item) {
+        result["result"] = paginateItems(buses, page, [&pm](const ProjectItem* item) {
             QJsonObject busObj = objectIdentity(pm.currentProject(), item);
             busObj["has_receives"] = pm.busHasIncomingSends(item->guid());
             busObj["volume"] = item->comp<VMixNode>()->volume;

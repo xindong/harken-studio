@@ -596,11 +596,10 @@ void registerSpatialActions(ActionManager& mgr,
             if (!project) return {false, {}, CommandError::kNoProjectOpen, "No project open"};
 
             const auto attenuations = AttenuationStore::all(*project);
-            const quint64 revision = project->registry().revision();
-            const auto page = readPage(args, revision);
-            if (page.revisionChanged)
-                return {false, {}, CommandError::kRevisionChanged, "The project revision changed"};
-            return {true, paginateItems(attenuations, page, revision, [](const VAttenuation* attenuation) {
+            const auto page = readPage(args, project);
+            if (!page.errorCode.isEmpty())
+                return {false, {}, page.errorCode, page.errorMessage};
+            return {true, paginateItems(attenuations, page, [](const VAttenuation* attenuation) {
                 return attenuationSummary(*attenuation);
             })};
         };

@@ -13,6 +13,7 @@ namespace harken::studio::cli {
 class StudioInstanceClient;
 
 QJsonObject failure(const QString& code, const QString& message);
+QJsonObject projectInUse(const QString& message, const QJsonObject& occupant);
 bool succeeded(const QJsonObject& response);
 
 class StudioSession {

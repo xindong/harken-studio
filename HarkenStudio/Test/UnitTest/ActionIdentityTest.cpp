@@ -1305,3 +1305,101 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
             << "RefRole not exercised: " << refRoleName(static_cast<RefRole>(roleIdx));
     }
 }
+
+TEST_F(ActionIdentityTest, BatchPreconditionSurvivesJournalEviction)
+{
+    auto& manager = ProjectManager::instance();
+    auto& actions = ActionManager::instance();
+    auto& undo = UndoRedoManager::instance();
+    actions.clearAllForTesting();
+    const auto cleanup = qScopeGuard([&] {
+        undo.clear();
+        actions.clearAllForTesting();
+    });
+    registerProjectActions(actions, &manager, nullptr);
+
+    auto* project = manager.currentProject();
+    ASSERT_NE(project, nullptr);
+    auto* first = createAction(QStringLiteral("FirstAction"));
+    auto* second = createAction(QStringLiteral("SecondAction"));
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+
+    ActionDef touchMany;
+    touchMany.id = QStringLiteral("test_touch_many");
+    touchMany.undoable = true;
+    touchMany.paramSchema = QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), QJsonObject{
+            {QStringLiteral("id"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
+            {QStringLiteral("count"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}}
+        }},
+        {QStringLiteral("required"), QJsonArray{QStringLiteral("id"), QStringLiteral("count")}},
+        {QStringLiteral("additionalProperties"), false}
+    };
+    touchMany.handler = [project](const QJsonObject& args) -> ActionResult {
+        const QUuid guid = QUuid::fromString(args.value(QStringLiteral("id")).toString());
+        const int count = args.value(QStringLiteral("count")).toInt();
+        for (int i = 0; i < count; ++i)
+            project->registry().touch(guid);
+        return {true, {}};
+    };
+    actions.registerAction(touchMany);
+
+    IPCServer server(nullptr, nullptr, CommandHost::Cli);
+    server.setProjectManager(&manager);
+    server.setAppState(IPCServer::AppState::Ready);
+
+    const QString firstId = first->guid().toString(QUuid::WithoutBraces).toLower();
+    const QString secondId = second->guid().toString(QUuid::WithoutBraces).toLower();
+    const QString baseline = server.dispatchCommand(QStringLiteral("get_project_info"), {})
+        .value(QStringLiteral("result")).toObject().value(QStringLiteral("revision")).toString();
+    ASSERT_FALSE(baseline.isEmpty());
+
+    ASSERT_EQ(server.dispatchCommand(QStringLiteral("rename_item"), {
+        {QStringLiteral("id"), firstId},
+        {QStringLiteral("new_name"), QStringLiteral("ExternallyEdited")}
+    }).value(QStringLiteral("status")).toString(), QStringLiteral("ok"));
+
+    const QJsonObject disjoint = server.dispatchCommand(QStringLiteral("batch"), {
+        {QStringLiteral("revision"), baseline},
+        {QStringLiteral("commands"), QJsonArray{
+            QJsonObject{
+                {QStringLiteral("cmd"), QStringLiteral("test_touch_many")},
+                {QStringLiteral("args"), QJsonObject{{QStringLiteral("id"), secondId}, {QStringLiteral("count"), 70000}}}
+            },
+            QJsonObject{
+                {QStringLiteral("cmd"), QStringLiteral("rename_item")},
+                {QStringLiteral("args"), QJsonObject{{QStringLiteral("id"), secondId}, {QStringLiteral("new_name"), QStringLiteral("BatchCommitted")}}}
+            }
+        }}
+    });
+    ASSERT_EQ(disjoint.value(QStringLiteral("status")).toString(), QStringLiteral("ok"))
+        << QJsonDocument(disjoint).toJson(QJsonDocument::Compact).toStdString();
+    EXPECT_EQ(second->name(), QStringLiteral("BatchCommitted"));
+
+    const QString beforeConflict = server.dispatchCommand(QStringLiteral("get_project_info"), {})
+        .value(QStringLiteral("result")).toObject().value(QStringLiteral("revision")).toString();
+    ASSERT_EQ(server.dispatchCommand(QStringLiteral("rename_item"), {
+        {QStringLiteral("id"), firstId},
+        {QStringLiteral("new_name"), QStringLiteral("ExternallyEditedAgain")}
+    }).value(QStringLiteral("status")).toString(), QStringLiteral("ok"));
+
+    const QJsonObject conflicting = server.dispatchCommand(QStringLiteral("batch"), {
+        {QStringLiteral("revision"), beforeConflict},
+        {QStringLiteral("commands"), QJsonArray{
+            QJsonObject{
+                {QStringLiteral("cmd"), QStringLiteral("test_touch_many")},
+                {QStringLiteral("args"), QJsonObject{{QStringLiteral("id"), secondId}, {QStringLiteral("count"), 70000}}}
+            },
+            QJsonObject{
+                {QStringLiteral("cmd"), QStringLiteral("rename_item")},
+                {QStringLiteral("args"), QJsonObject{{QStringLiteral("id"), firstId}, {QStringLiteral("new_name"), QStringLiteral("ShouldRollBack")}}}
+            }
+        }}
+    });
+    EXPECT_EQ(conflicting.value(QStringLiteral("status")).toString(), QStringLiteral("error"));
+    EXPECT_EQ(conflicting.value(QStringLiteral("code")).toString(), QStringLiteral("REVISION_CHANGED"));
+    EXPECT_EQ(conflicting.value(QStringLiteral("conflicts")).toArray(), QJsonArray{firstId});
+    EXPECT_EQ(first->name(), QStringLiteral("ExternallyEditedAgain"));
+}

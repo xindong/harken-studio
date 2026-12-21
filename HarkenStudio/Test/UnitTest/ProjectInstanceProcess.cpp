@@ -25,14 +25,15 @@ int main(int argc, char* argv[])
     if (arguments.size() < 2)
         return 2;
     const auto result = harken::studio::ProjectInstance::acquire(arguments.at(1), denyActivation
-        ? harken::studio::ProjectInstance::ActivationPolicy::Deny : harken::studio::ProjectInstance::ActivationPolicy::Allow);
+        ? harken::studio::ProjectInstance::Role::Cli : harken::studio::ProjectInstance::Role::Editor);
     QTextStream output(stdout);
     if (result.status == harken::studio::ProjectInstance::Status::Forwarded) {
         output << "forwarded" << Qt::endl;
         return 0;
     }
     if (result.status == harken::studio::ProjectInstance::Status::Failed) {
-        output << "failed: " << result.error << Qt::endl;
+        output << "failed: " << result.occupant.value("role").toString() << ' '
+               << result.occupant.value("pid").toInteger() << ' ' << result.error << Qt::endl;
         return 1;
     }
     QObject::connect(result.instance.get(), &harken::studio::ProjectInstance::activationRequested,

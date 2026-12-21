@@ -130,7 +130,7 @@ void insertPageFields(QJsonObject& schema)
     auto properties = schema.value("properties").toObject();
     properties.insert("skip", withDefault(integer(0, 1000000000), 0));
     properties.insert("take", withDefault(integer(1, 1000), 100));
-    properties.insert("revision", integer(0, 9007199254740991.0));
+    properties.insert("revision", text());
     schema.insert("properties", properties);
 }
 
@@ -196,7 +196,7 @@ const QMap<QString, Contract>& contracts()
             object(), true);
         put({"save_project", "close_project", "shutdown_engine", "start_output", "stop_output", "undo", "redo"}, object());
         put({"batch"}, object({{"commands", array(object({{"cmd", text()}, {"args", QJsonObject{{"type", "object"}}}}, {"cmd"}), 1)},
-            {"label", text(false)}}, {"commands"}));
+            {"label", text(false)}, {"revision", text()}}, {"commands"}));
         put({"save_project_as"}, described(object({{"path", text()}}, {"path"}),
             "Save to the current .hsp file or to a .hsp file in a directory containing no project, then continue editing there."));
         put({"get_preview_context"}, object(), true);
@@ -252,6 +252,8 @@ const QMap<QString, Contract>& contracts()
             {"field", queryField},
             {"desc", withDefault(boolean(), false)}
         }, {"field"});
+        put({"get_changes"}, described(object({{"revision", text()}}, {"revision"}),
+            "Return changed object IDs since a revision token. Refresh all objects if complete is false."), true);
         put({"query_objects"}, described(object({
             {"from", array(objectReference(), 0, true)},
             {"types", array(itemTypeChoice, 0, true)},

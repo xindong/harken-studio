@@ -94,11 +94,10 @@ ActionResult requireObject(ProjectData* project, const QJsonValue& reference, Pr
 
 ActionResult paginatedList(const ProjectData* project, const QJsonObject& args, const QJsonArray& items)
 {
-    const quint64 revision = project ? project->registry().revision() : 0;
-    const PageWindow page = readPage(args, revision);
-    if (page.revisionChanged)
-        return {false, {}, CommandError::kRevisionChanged, QStringLiteral("The project revision changed")};
-    return {true, paginateItems(items, page, revision)};
+    const PageWindow page = readPage(args, project);
+    if (!page.errorCode.isEmpty())
+        return {false, {}, page.errorCode, page.errorMessage};
+    return {true, paginateItems(items, page)};
 }
 
 ActionResult resolveItemList(ProjectData* project, const QJsonArray& selectors, QList<ProjectItem*>& items)

@@ -245,10 +245,9 @@ void ObjectSearchIndex::sync(const ProjectData& project)
 ObjectQueryResult ObjectSearchIndex::search(const ProjectData& project, const QJsonObject& args)
 {
     const ObjectRegistry& registry = project.registry();
-    const quint64 revision = registry.revision();
-    const PageWindow page = readPage(args, revision);
-    if (page.revisionChanged)
-        return {false, {}, CommandError::kRevisionChanged, QStringLiteral("The project revision changed")};
+    const PageWindow page = readPage(args, &project);
+    if (!page.errorCode.isEmpty())
+        return {false, {}, page.errorCode, page.errorMessage};
 
     const QString queryLower = args.value(QStringLiteral("text")).toString().trimmed().toLower();
     if (queryLower.isEmpty())
@@ -389,7 +388,7 @@ ObjectQueryResult ObjectSearchIndex::search(const ProjectData& project, const QJ
         window.append(entry);
     }
 
-    return {true, pageResult(window, page, static_cast<qsizetype>(total), revision), {}, {}};
+    return {true, pageResult(window, page, static_cast<qsizetype>(total)), {}, {}};
 }
 
 }

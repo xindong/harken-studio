@@ -10,7 +10,7 @@ HarkenStudioCLI 的 `commands <命令名>` 显示参数与限制。连接运行�
 | 工程与模板 | `list_project_templates`、`create_project`、`open_project`、`get_project_info`、`save_project`、`close_project` |
 | 平台与语言 | `list_project_platforms`、`apply_project_platforms`、`list_project_languages`、`set_project_languages` |
 | 对象与层级 | `list_items`、`get_item_info`、`create_item`、`create_parent`、`move_item`、`rename_item`、`delete_item` |
-| 查询与引用 | `query_objects`、`search_objects`、`get_references`、`get_signal_chain`、`get_bus_hierarchy`、`get_unused_assets` |
+| 查询与引用 | `query_objects`、`search_objects`、`get_references`、`get_changes`、`get_signal_chain`、`get_bus_hierarchy`、`get_unused_assets` |
 | 字段与继承 | `get_inspector_schema`、`set_item_property`、`set_field_group_field`、`set_field_group_mode`、`rebuild_field_group_local` |
 | 音频资源 | `list_audio_resources`、`import_audio_resources`、`import_audio_files`、`relink_audio_resource`、`restore_audio_resource` |
 | 转换预设 | `create_conversion`、`set_conversion_fields`、`set_object_conversion`、`get_effective_conversion`、`convert`、`get_conversion_results` |
@@ -29,9 +29,12 @@ HarkenStudioCLI 的 `commands <命令名>` 显示参数与限制。连接运行�
 | 查询或修改 | 输入与结果 |
 |---|---|
 | 对象定位 | 所有命令统一使用对象引用（GUID、`/` 分隔工程路径，或 `Action:名称` / `Variable:名称`），主对象参数名为 `id`，关联对象为 `<角色>_id`。标准响应返回 `{id, name, type, path}`（子对象另含 `owner_id`）。超过 9007199254740991 的 64 位播放句柄用十进制字符串传入 |
-| 分页与修订号 | 列表与查询命令统一接收 `skip`（默认 `0`）、`take`（默认 `100`，上限 `1000`）和可选 `revision`，返回 `{items, total, has_more, revision}`；`revision` 变化时返回 `REVISION_CHANGED` |
+| 分页与修订令牌 | 列表与查询命令接收 `skip`（默认 `0`）、`take`（默认 `100`，上限 `1000`）和可选 `revision`，返回 `{items, total, has_more, revision}`。与 `get_project_info` 共用不透明字符串令牌，只能原样回传或判等。格式非法返回 `INVALID_ARGUMENTS`，翻页时工程变化或重新加载返回 `REVISION_CHANGED` |
+| 增量刷新 | 只读命令 `get_changes {revision}` 返回当前令牌、五组主对象 GUID（`created`、`removed`、`moved`、`renamed`、`touched`）和 `project`、`folders`、`projection` 标记。子对象变化计入所属主对象。加载不符、修订超出日志区间或超过 1000 个不同主对象时返回 `complete: false` 和空列表，需全量刷新 |
 | 查询与全文搜索 | `query_objects` 按起始集合、类型、图导航、内置字段或 `get_item_info` 的 JSON Pointer 过滤并分页；`search_objects` 对名称、路径、备注与当前源文件名做内存三元组检索；`get_references` 直接查询正向与反向引用 |
-| 原子批量 | `batch` 接收 `{commands: [{cmd, args}], label?}`，仅允许只读命令与 `undoable` 写命令且禁止嵌套。全部成功合为一次撤销，任一步失败即逆序回滚并返回 `BATCH_FAILED`；创建类命令支持预指定 `id`（冲突返回 `ID_IN_USE`） |
+| 原子批量 | `batch` 接收 `{commands: [{cmd, args}], label?, revision?}`，仅允许只读命令与 `undoable` 写命令且禁止嵌套。成功合为一次撤销并返回 `results` 和新令牌。任一步失败即逆序回滚并返回 `BATCH_FAILED`，包括目标已删除导致的 `OBJECT_NOT_FOUND`。创建类命令支持预指定 `id`（冲突返回 `ID_IN_USE`） |
+| 批量前置条件 | 提供令牌时，加载不符或变更日志不完整会在执行前返回 `REVISION_CHANGED`。若实际写入与期间变更涉及相同主对象、双方都改了工程设置或双方都改了文件夹，整批回滚并返回 `REVISION_CHANGED`、`conflicts` 和当前令牌。仅用作决策依据的只读对象不受保护 |
+| 工程占用 | CLI 打开或创建工程遇到锁冲突时返回 `PROJECT_IN_USE`，握手成功时附 `occupant: {role, pid}`。角色为 `editor`、`cli` 或 `build`，仅编辑器接受激活 |
 | 字段组 | `set_field_group_field` 指定 `definition_id`、`group`、`field`、`value`。共享值使用 Shared 作用域，平台覆盖使用工程平台 UUID |
 | 属性与绑定 | `get_inspector_schema` 按 `schema_id` 查可绑定字段，无需打开 Inspector。将字段提供的绑定参数补入变量引用 `variable_id` 后交给 `set_binding` |
 | Variable | `kind` 为 0（Step）或 1（Smooth）。改范围用 `range_policy` 选择 `stretch` 或 `fix`。Label 的索引为 `anchor`，改名时保留原 `id` |

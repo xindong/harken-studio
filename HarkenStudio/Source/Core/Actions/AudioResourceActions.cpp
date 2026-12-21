@@ -51,11 +51,10 @@ ActionResult listResources(const QJsonObject& args)
     for (const auto& value : files)
         items.append(value);
     auto* project = ProjectManager::instance().currentProject();
-    const quint64 revision = project ? project->registry().revision() : 0;
-    const auto page = readPage(args, revision);
-    if (page.revisionChanged)
-        return {false, {}, CommandError::kRevisionChanged, "The project revision changed"};
-    QJsonObject data = paginateItems(items, page, revision);
+    const auto page = readPage(args, project);
+    if (!page.errorCode.isEmpty())
+        return {false, {}, page.errorCode, page.errorMessage};
+    QJsonObject data = paginateItems(items, page);
     data.insert("folder", folder);
     return {true, data};
 }
