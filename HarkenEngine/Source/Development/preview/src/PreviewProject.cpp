@@ -38,8 +38,12 @@ struct PreparedProject {
 std::unordered_map<VnPreviewProjectHandle, std::unique_ptr<PreparedProject>> prepared;
 VnPreviewProjectHandle nextHandle = 1;
 
-harken::Engine* ActiveEngine() {
+void PrunePreparedProjects() {
     std::erase_if(prepared, [](const auto& entry) { return !entry.second->transaction.Valid(); });
+}
+
+harken::Engine* ActiveEngine() {
+    PrunePreparedProjects();
     return enabled ? harken::ActiveEngineForProjectGenerationV1() : nullptr;
 }
 
@@ -541,7 +545,8 @@ uint32_t VnPreview_HasWorldGeneration(uint64_t generation) {
 }
 
 uint32_t VnPreview_HasAction(VnObjectId actionId) {
-    return ActiveEngine() && harken::detail::DirectWorldHasActionProgram(actionId);
+    PrunePreparedProjects();
+    return enabled && harken::detail::DirectWorldHasActionProgram(actionId);
 }
 
 void VnPreview_PumpNullMixer(uint32_t blockCount) {

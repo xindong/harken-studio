@@ -24,6 +24,7 @@
 #include "../container/VariableControlPlayback.h"
 #include "../control/Audibility.h"
 #include "../control/VoiceControl.h"
+#include "../schedule/TimelineWorker.h"
 #include "../playback/ChildHandoff.h"
 #include "../schedule/LeafPreparation.h"
 #include "../topology/TopologyPublication.h"
@@ -2037,7 +2038,8 @@ PlayableControlStatus StopCurrentPlayable(
 
 PlayableControlStatus QueryCurrentPlayable(
     PlayableInstanceHandle instance, PlayableControlState* out) noexcept {
-    Engine* engine = detail::ActiveEngine();
+    std::lock_guard lock(detail::TimelineControlMutex());
+    Engine* engine = detail::EngineForCurrentOperation();
     return engine == nullptr
                ? PlayableControlStatus::NotInitialized
                : QueryPlayable(*engine, instance, out);
@@ -2045,7 +2047,8 @@ PlayableControlStatus QueryCurrentPlayable(
 
 bool ObserveCurrentPlaybackPaths(
     void (*visitor)(const PlaybackPathObservation&, void*), void* context) noexcept {
-    const Engine* engine = detail::ActiveEngine();
+    std::lock_guard lock(detail::TimelineControlMutex());
+    const Engine* engine = detail::EngineForCurrentOperation();
     if (engine == nullptr || visitor == nullptr) return false;
     for (const auto& path : engine->playbackPaths) {
         if (path.pathRowCount == 0) continue;
@@ -2650,7 +2653,8 @@ void RecordPreviewStopPlayable(std::uint64_t handle,
 void RecordPreviewQueryPlayable(
     std::uint64_t handle, bool stateReadable, std::uint32_t structSize,
     std::int32_t result, const PlayableControlState* state) noexcept {
-    Engine* engine = detail::ActiveEngine();
+    std::lock_guard lock(detail::TimelineControlMutex());
+    Engine* engine = detail::EngineForCurrentOperation();
     if (engine != nullptr && engine->trace != nullptr &&
         harken::tracing::Active(engine->trace.get())) {
         harken::tracing::RecordPreviewQueryPlayable(engine->trace.get(),

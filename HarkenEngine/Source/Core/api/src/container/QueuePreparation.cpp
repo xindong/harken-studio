@@ -3192,12 +3192,13 @@ bool PrepareQueueCurrentCore(harken::Engine& engine,
         }
     }
     const bool forwarded = parent.directExecution && !parent.variableControl && !prepareSignalOnlyCurrent &&
-        parent.frontierQueueCount == 1 && !count && !childCompletion &&
+        queueOwner.hasSuccessor && !count && !childCompletion &&
         selected->timingHint.kind == harken::ChildTimingHintKindV2::InlineSound &&
         selected->playable.kind == harken::PlayableKindV1::Sound &&
-        parent.frontierResourceService.owner == row->ownerInstance && parent.row != nullptr &&
+        harken::Engine::SameSelectionServiceReference(queueOwner.service, parent.frontierResourceService) &&
+        parent.row != nullptr &&
         parent.voiceStartCount == 1 && parent.row->renderHandle == parent.voiceStarts[0].renderHandle &&
-        parent.row->leaf.stableId == selected->playable.stableId;
+        SamePlayableRef(parent.row->leaf, selected->playable);
     if (forwarded) {
         auto* serviceVoice = engine.ResolvePlayableServiceVoice(*parent.row);
         if (serviceVoice == nullptr || !ResolveLeafCompletionFacts(engine, *serviceVoice,

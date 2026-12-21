@@ -531,6 +531,36 @@ std::uint64_t FirstWritableMusicFrame(const harken::Engine& engine) noexcept {
     return std::max(engine.timelinePool.PublishCutoffFrame(), (rendered + 1) * block);
 }
 
+// A speculative install can wait for unpublished pages to drain. Once
+// earlier reservations have returned, covered media can still use a later
+// page without moving the entry, fade lock, binding or source cursor.
+U64 RetryMusicInstallFrame(const harken::Engine& engine,
+    const harken::EnginePlayableServiceRow& parent, const harken::EngineScheduleAggregateChild& child,
+    U64 start) noexcept {
+    const auto writable = FirstWritableMusicFrame(engine);
+    // Blocking publication on the next page while the consumer is behind
+    // can renew the same lag on every host pull. Leave the full lead open
+    // when the actual decision allows it. Admission rechecks reachability.
+    const auto& pool = engine.timelinePool;
+    const auto frontier = pool.ConsumerFrontier().load(std::memory_order_acquire);
+    const auto rendered = engine.mixer.BlocksRendered();
+    const auto retry = pool.PublishedEmptyPrefixEnd(frontier, rendered) < rendered ?
+        std::max(writable, QueueEarliestContinuationFrame(engine)) : writable;
+    const auto* leaf = child.musicLeaf;
+    if (start >= retry || writable == mu::forever || !leaf || leaf->child != &child ||
+        leaf->installed || leaf->withdrawn || leaf->binding.render || leaf->admissionResult != VN_OK ||
+        leaf->proof.state != mu::MusicMediaState::Covered ||
+        !parent.scheduleAggregate || !parent.scheduleAggregate->musicTree) return start;
+    const auto& tree = *parent.scheduleAggregate->musicTree->tree;
+    const auto& need = leaf->planned.need;
+    mu::MediaDeadline deadline;
+    if (mu::CheckMediaDeadline(tree.plan, need.attempt, deadline, need.leaf.id) != VN_OK ||
+        deadline.liveTarget || deadline.canDefer) return start;
+    const auto decision = tree.transport.ToMixFrame(deadline.decisionBy);
+    if (decision == mu::forever || writable > decision) return start;
+    return retry <= decision ? retry : std::max(start, writable);
+}
+
 bool MusicHoldsAllVoicesThrough(const harken::Engine& engine, U64 frame) noexcept {
     if (!engine.musicSession || engine.config.automaticRenderVoices) return false;
     const auto capacity = engine.voices.Capacity();
@@ -997,6 +1027,43 @@ bool PitchSeam(const mu::TreePlan& plan, const mu::Need& need, mu::RowsView<mu::
     });
 }
 
+// A fixed Queue can move several already prepared rows together. Follow
+// only consecutive, unstarted cuts of that same Queue. This establishes
+// media reuse, never the shorter publication lead of the first seam.
+bool FollowsPitchSeam(const mu::TreePlan& plan, const mu::Need& need,
+                      mu::RowsView<mu::PitchBoundary> pitch) noexcept {
+    if (pitch.empty()) return false;
+    const auto owner = need.attempt.op.owner;
+    const auto queue = std::find_if(plan.instances.begin(), plan.instances.end(),
+        [&](const auto& instance) { return instance.id == owner; });
+    if (queue == plan.instances.end() || !queue->node || queue->ref.kind != harken::PlayableKindV1::Container ||
+        queue->node.program->containers[queue->node.handle->detail].mode != mu::Mode::Queue) return false;
+    auto target = need.instance;
+    auto before = need.required.first;
+    for (auto it = plan.changes.rbegin(); it != plan.changes.rend(); ++it) {
+        if (it->attempt.op.owner != owner || it->stage != mu::ChangeStage::Prepared ||
+            it->target != target) continue;
+        if (!it->source || it->lock != it->sync) return false;
+        if (target == need.instance) {
+            if (it->attempt != need.attempt || it->sync != before) return false;
+        } else if (it->sync >= before) return false;
+        else if (std::any_of(pitch.begin(), pitch.end(), [&](const auto& boundary) {
+            return it->sync == boundary.end && UnderInstance(plan, boundary.instance, it->source);
+        })) return true;
+        target = it->source;
+        before = it->sync;
+    }
+    return false;
+}
+
+enum class PitchMove { None, Direct, Following };
+
+PitchMove PitchMovement(const mu::TreePlan& plan, const mu::Need& need,
+                        mu::RowsView<mu::PitchBoundary> pitch, U64 earliest) noexcept {
+    if (PitchSeam(plan, need, pitch, earliest)) return PitchMove::Direct;
+    return FollowsPitchSeam(plan, need, pitch) ? PitchMove::Following : PitchMove::None;
+}
+
 bool CoversPitchChange(harken::Engine& engine, Tree& tree, const Leaf& target, const mu::Need& next) noexcept {
     if (next.source.residentExactMedia) return true;
     auto request = MediaRequest(engine, tree, next);
@@ -1023,11 +1090,11 @@ bool HasOnlyEntryFade(const mu::PlannedLeaf& leaf) noexcept {
 // Before the first sample the decoder still owns the original cursor. A
 // binding can change the output duration without changing that cursor.
 Leaf* ReusablePitchTarget(harken::Engine& engine, Tree& tree, const mu::TreePlan& plan,
-                          const mu::PlannedLeaf& planned, bool moved,
+                          const mu::PlannedLeaf& planned, PitchMove move,
                           harken::EngineMusicOperation** previous = nullptr) noexcept {
     const auto& next = planned.need;
     if (next.rejoinOwner || !HasOnlyEntryFade(planned)) return nullptr;
-    if (!moved && !next.source.endMutationPossible) return nullptr;
+    if (move == PitchMove::None && !next.source.endMutationPossible) return nullptr;
     if (std::none_of(plan.changes.begin(), plan.changes.end(), [&](const auto& change) {
         return change.attempt == next.attempt && change.target == next.instance &&
             change.sync == next.required.first && change.stage == mu::ChangeStage::Prepared &&
@@ -1060,7 +1127,8 @@ Leaf* ReusablePitchTarget(harken::Engine& engine, Tree& tree, const mu::TreePlan
         const bool rateChanged = old.source.resolvedSourceRatio != next.source.resolvedSourceRatio;
         if (rateChanged) {
             if (!target->receipt.followPitch || !next.source.endMutationPossible || install == onset) continue;
-        } else if (!moved || !followsPitch || op->anchor == next.required.first ||
+        } else if (move == PitchMove::None || (move == PitchMove::Direct && !followsPitch) ||
+                   op->anchor == next.required.first ||
                    old.required.last - old.required.first != next.required.last - next.required.first) continue;
         auto adjusted = old;
         adjusted.source.resolvedSourceRatio = next.source.resolvedSourceRatio;
@@ -1161,7 +1229,7 @@ VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64
         if (need.required.last <= now && std::none_of(proposed.media.begin(), proposed.media.end(),
             [&](const auto& item) { return SameLeaf(item.need, need); })) continue;
         if (opening && ReusablePitchTarget(engine, tree, proposed.plan, leaf,
-                PitchSeam(proposed.plan, need, pitch, earliest)) &&
+                PitchMovement(proposed.plan, need, pitch, earliest)) &&
             need.required.first >= tree.transport.ToLogicalFrame(engine.variables.EarliestReadCutFrame(engine))) continue;
         // A source remains live until its target has actually started.
         // Reject this listener before adopting a cut without the necessary voice slots.
@@ -1293,7 +1361,10 @@ VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64
             mu::MediaDeadline deadline;
             const auto checked = mu::CheckMediaDeadline(proposed.plan, need.attempt, deadline, need.leaf.id);
             if (checked == VN_OK) {
-                if (status == VN_OK && !deadline.liveTarget && need.source.residentExactMedia &&
+                // A decoded stream and resident media have the same fixed
+                // install deadline. A private preflight is not a usable read.
+                if (status == VN_OK && !deadline.liveTarget && !proposed.media[slot].preflight &&
+                    proposed.media[slot].proof.state == mu::MusicMediaState::Covered &&
                     deadline.decisionBy >= tree.transport.ToLogicalFrame(FirstWritableMusicFrame(engine))) continue;
                 if (deadline.liveTarget && status == VN_BACKPRESSURE) {
                     const auto& entry = proposed.media[slot];
@@ -1427,8 +1498,12 @@ bool ContainsAttempt(const mu::TreePlan& plan, const mu::Attempt& attempt) noexc
     if (!attempt.op.sequence && !attempt.op.owner) return true;
     for (const auto& instance : plan.instances)
         if (instance.attempt == attempt && instance.window.first < instance.window.last) return true;
+    // A reversible outer cut keeps the inner Queue change for a possible
+    // rejoin. Its empty target must not keep a published start or draw alive.
+    // Only a transition to None needs no surviving target instance.
     for (const auto& change : plan.changes)
-        if (change.attempt == attempt && !change.targetReleased && change.stage != mu::ChangeStage::Cancelled) return true;
+        if (change.attempt == attempt && !change.target && !change.targetReleased &&
+            change.stage != mu::ChangeStage::Cancelled) return true;
     return false;
 }
 
@@ -1594,14 +1669,14 @@ VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow&
         auto item = std::find_if(candidate.media.begin(), candidate.media.end(),
             [&](const auto& prepared) { return SameLeaf(prepared.need, need); });
         if (!opening || item == candidate.media.end()) {
-            const bool moved = PitchSeam(candidate.plan, need, pitch, 0);
-            if (!opening && !moved) continue;
-            if (!moved && !need.source.endMutationPossible) {
+            const auto move = PitchMovement(candidate.plan, need, pitch, 0);
+            if (!opening && move == PitchMove::None) continue;
+            if (move == PitchMove::None && !need.source.endMutationPossible) {
                 rollback();
                 return VN_BACKPRESSURE;
             }
             harken::EngineMusicOperation* previous = nullptr;
-            auto* target = ReusablePitchTarget(engine, tree, candidate.plan, planned, moved, &previous);
+            auto* target = ReusablePitchTarget(engine, tree, candidate.plan, planned, move, &previous);
             if (!opening && !target) continue;
             if (!opening && need.source.residentExactMedia && previous->desc.sourceFrame >= now) continue;
             if (!opening && !need.source.residentExactMedia &&
@@ -1922,6 +1997,14 @@ bool LiveListener(const mu::Instance& instance) noexcept {
         (config.mode == mu::Mode::Match || config.mode == mu::Mode::Blend);
 }
 
+bool HasPendingSwitch(const mu::TreePlan& plan) noexcept {
+    return std::any_of(plan.instances.begin(), plan.instances.end(), [&](const auto& owner) {
+        return LiveListener(owner) && std::any_of(plan.changes.begin(), plan.changes.end(), [&](const auto& change) {
+            return change.stage == mu::ChangeStage::Prepared && change.attempt.op.owner == owner.id;
+        });
+    });
+}
+
 bool Related(const mu::TreePlan& plan, mu::InstanceId a, mu::InstanceId b) noexcept {
     return UnderInstance(plan, a, b) || UnderInstance(plan, b, a);
 }
@@ -1943,7 +2026,7 @@ void RetainPitchReads(harken::Engine& engine, Tree& tree, const Proposal& next,
     for (const auto& leaf : next.plan.leaves) {
         const auto& need = leaf.need;
         if (need.source.residentExactMedia || need.rejoinOwner || CurrentLeaf(tree, need) ||
-            (!need.source.endMutationPossible && !PitchSeam(next.plan, need, pitch, 0))) continue;
+            (!need.source.endMutationPossible && PitchMovement(next.plan, need, pitch, 0) == PitchMove::None)) continue;
         mu::MediaDeadline scope;
         if (mu::CheckMediaDeadline(next.plan, need.attempt, scope, need.leaf.id) != VN_OK || scope.liveTarget)
             continue;
@@ -2240,7 +2323,7 @@ void CollectPitchBoundaries(harken::Engine& engine, Tree& tree, U64 earliest,
 
 VnResult PlanNext(harken::Engine& engine, harken::EnginePlayableServiceRow& row, Tree& tree, U64 now, U64 earliest,
     U64 through, const harken::EngineMusicWrite* write, U64 mediaReadyAt = 0,
-    mu::RowsView<mu::InstanceId> listeners = {}, std::vector<mu::PitchBoundary> pitch = {}) {
+    mu::RowsView<mu::InstanceId> listeners = {}, std::vector<mu::PitchBoundary>&& pitch = {}) {
     auto pending = std::make_unique<Proposal>();
     mu::Change unavailable;
     pending->through = through;
@@ -2350,6 +2433,16 @@ VnResult PlanNext(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
         ReconcileWaiting(engine, tree, *pending, now);
         ReleaseSupersededBuffers(tree, pending->plan);
     }
+    // Once a pitch page is placed, the old fixed score cannot keep
+    // advancing at its former rate. Its new seams are fixed extensions,
+    // not speculative switches that can wait on the old source.
+    if (!pitch.empty() && listeners.empty()) {
+        tree.sourceWork.reset();
+        if (tree.locating.empty() && !HasPendingSwitch(tree.plan) && !HasPendingSwitch(pending->plan))
+            pending->write.reset();
+    }
+    // Transfer only on success. A blocked header still owes the current
+    // source the pitch projection computed for this update.
     pending->pitchBoundaries = std::move(pitch);
     tree.proposal = std::move(pending);
     return VN_OK;
@@ -2359,8 +2452,17 @@ VnResult PlanNext(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
 // quantum. Only the frames at or after the earliest blocked decision wait.
 // MusicLeafIncluded also keeps every synchronized pickup in its own group.
 VnResult PublishCoveredPrefix(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
-    Tree& tree, Proposal& proposal, U64 now) {
-    if (proposal.write || proposal.media.empty()) return VN_OK;
+    Tree& tree, Proposal& proposal, U64 now, U64 earliest) {
+    if (proposal.write) return VN_OK;
+    const auto covered = [&](const mu::PlannedLeaf& leaf) {
+        const auto item = std::find_if(proposal.media.begin(), proposal.media.end(),
+            [&](const auto& entry) { return SameLeaf(leaf.need, entry.need); });
+        if (item != proposal.media.end())
+            return !item->preflight && item->proof.state == mu::MusicMediaState::Covered;
+        return leaf.need.required.first >= tree.transport.ToLogicalFrame(engine.variables.EarliestReadCutFrame(engine)) &&
+            ReusablePitchTarget(engine, tree, proposal.plan, leaf,
+                PitchMovement(proposal.plan, leaf.need, proposal.pitchBoundaries, earliest)) != nullptr;
+    };
     auto boundary = std::min(proposal.through, tree.failureAt);
     // Admission may wait before allocating a media entry. Such a start
     // still bounds the prefix, just like a decoder waiting for bytes.
@@ -2368,9 +2470,7 @@ VnResult PublishCoveredPrefix(harken::Engine& engine, harken::EnginePlayableServ
         const auto& need = leaf.need;
         if (CurrentLeaf(tree, need) || need.required.last <= now ||
             !MusicLeafIncluded(proposal.plan, leaf, proposal.through)) continue;
-        const auto item = std::find_if(proposal.media.begin(), proposal.media.end(),
-            [&](const auto& entry) { return SameLeaf(need, entry.need); });
-        if (item != proposal.media.end() && item->proof.state == mu::MusicMediaState::Covered) continue;
+        if (covered(leaf)) continue;
         mu::MediaDeadline deadline;
         if (mu::CheckMediaDeadline(proposal.plan, need.attempt, deadline, need.leaf.id) != VN_OK ||
             deadline.liveTarget) return VN_OK;
@@ -2381,10 +2481,7 @@ VnResult PublishCoveredPrefix(harken::Engine& engine, harken::EnginePlayableServ
     for (const auto& leaf : proposal.plan.leaves) {
         if (CurrentLeaf(tree, leaf.need) || leaf.need.required.last <= now ||
             !MusicLeafIncluded(proposal.plan, leaf, boundary)) continue;
-        const auto present = std::find_if(proposal.media.begin(), proposal.media.end(),
-            [&](const auto& item) { return SameLeaf(leaf.need, item.need); });
-        if (present == proposal.media.end() || present->proof.state != mu::MusicMediaState::Covered)
-            return VN_OK;
+        if (!covered(leaf)) return VN_OK;
         ready = true;
     }
     if (!ready) return VN_OK;
@@ -2394,8 +2491,10 @@ VnResult PublishCoveredPrefix(harken::Engine& engine, harken::EnginePlayableServ
     prefix.plan.origin.service.through = boundary;
     prefix.plan.nextBoundary = std::min(prefix.plan.nextBoundary, boundary);
     prefix.media.swap(proposal.media);
+    prefix.pitchBoundaries.swap(proposal.pitchBoundaries);
     const auto status = AdoptProposal(engine, row, tree, prefix, now);
     proposal.media.swap(prefix.media);
+    if (status != VN_OK) proposal.pitchBoundaries.swap(prefix.pitchBoundaries);
     if (status == VN_OK) proposal.hasPrefix = true;
     return status == VN_BACKPRESSURE ? VN_OK : status;
 }
@@ -2417,7 +2516,7 @@ VnResult FinishFixedPrefix(harken::Engine& engine, harken::EnginePlayableService
     auto status = ProveMedia(engine, tree, proposal, now, earliest, waiting);
     proposal.through = through;
     if (status != VN_OK) return status;
-    status = PublishCoveredPrefix(engine, row, tree, proposal, now);
+    status = PublishCoveredPrefix(engine, row, tree, proposal, now, earliest);
     if (!waiting && tree.failureAt == limit && status == VN_OK && proposal.hasPrefix) pending.reset();
     return status;
 }
@@ -2426,7 +2525,7 @@ VnResult FinishFixedPrefix(harken::Engine& engine, harken::EnginePlayableService
 // latter with its own decoder reservations and receipts until the target
 // can be projected onto the latest source instance.
 VnResult ContinueSource(harken::Engine& engine, harken::EnginePlayableServiceRow& row, Tree& tree,
-    U64 now, U64 earliest, U64 through) {
+    U64 now, U64 earliest, U64 through, std::vector<mu::PitchBoundary> pitch = {}) {
     // Header reads may span several services without a media proposal.
     // At the last writable boundary, restore the source just as for PCM.
     for (;;) {
@@ -2442,14 +2541,26 @@ VnResult ContinueSource(harken::Engine& engine, harken::EnginePlayableServiceRow
         if (adopted != VN_OK) return adopted;
     }
     auto& work = tree.sourceWork;
+    if (!pitch.empty()) work.reset();
     if (!work) {
-        if (through <= tree.through || (tree.plan.nextBoundary >= through && !tree.plan.moreWork))
+        if (pitch.empty() && tree.proposal) pitch = tree.proposal->pitchBoundaries;
+        const bool project = !pitch.empty();
+        if (!project && (through <= tree.through || (tree.plan.nextBoundary >= through && !tree.plan.moreWork)))
             return VN_OK;
         auto prefix = std::make_unique<Proposal>();
         prefix->through = through;
         MusicInputs inputs{engine, tree, tree.transport.ToMixFrame(earliest)};
-        const auto advanced = mu::Advance(inputs.Reader(), tree.plan, PlanningWindow(tree, now, through),
-            engine.musicSession->history, prefix->plan);
+        // The pitch page already affects the mixer. Rebuild the sounding
+        // branch without committing the listener whose read is pending.
+        prefix->pitchBoundaries = std::move(pitch);
+        mu::Motive clock;
+        clock.service = PlanningWindow(tree, now, through);
+        clock.immutableThroughExclusive = earliest;
+        clock.pitchBoundaries = prefix->pitchBoundaries;
+        const auto& history = engine.musicSession->history;
+        const auto advanced = project ?
+            mu::AdvanceSource(inputs.Reader(), tree.plan, clock, history, prefix->plan) :
+            mu::Advance(inputs.Reader(), tree.plan, clock.service, history, prefix->plan);
         if (advanced == VN_BACKPRESSURE) return VN_OK;
         if (advanced != VN_OK) return advanced;
         work = std::move(prefix);
@@ -2457,7 +2568,11 @@ VnResult ContinueSource(harken::Engine& engine, harken::EnginePlayableServiceRow
     bool waiting = false;
     auto result = ProveMedia(engine, tree, *work, now, earliest, waiting);
     if (result != VN_OK) return result;
-    if (waiting && !work->rejected) return PublishCoveredPrefix(engine, row, tree, *work, now);
+    if (waiting && !work->rejected) {
+        result = PublishCoveredPrefix(engine, row, tree, *work, now, earliest);
+        if (work->hasPrefix && tree.proposal) tree.proposal->sourceAdvanced = true;
+        return result;
+    }
     if (work->rejected) {
         if (tree.failureAt != mu::forever) return FinishFixedPrefix(engine, row, tree, now, earliest);
         work.reset();
@@ -2467,7 +2582,10 @@ VnResult ContinueSource(harken::Engine& engine, harken::EnginePlayableServiceRow
     if (result == VN_BACKPRESSURE) return VN_OK;
     work.reset();
     if (result == VN_STALE_HANDLE || result == VN_IN_USE) return VN_OK;
-    if (result == VN_OK && tree.proposal) tree.proposal->sourceAdvanced = true;
+    if (result == VN_OK && tree.proposal) {
+        tree.proposal->sourceAdvanced = true;
+        tree.proposal->pitchBoundaries.clear();
+    }
     return result;
 }
 
@@ -2552,7 +2670,7 @@ VnResult RefreshReadyTarget(harken::Engine& engine, harken::EnginePlayableServic
     const auto write = *tree.proposal->write;
     auto prior = std::move(tree.proposal);
     const auto result = PlanNext(engine, row, tree, now, earliest, through, &write, ready, prior->listeners,
-                                 prior->pitchBoundaries);
+                                 std::move(prior->pitchBoundaries));
     if (result != VN_OK) {
         tree.proposal = std::move(prior);
         return result;
@@ -2794,7 +2912,7 @@ VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceR
         const auto status = PlanNext(engine, row, tree, now, earliest, through, changed ? &write : nullptr,
                                      retry ? earliest : 0, {}, std::move(pitch));
         if (status == VN_BACKPRESSURE)
-            return changed ? ContinueSource(engine, row, tree, now, earliest, through) : VN_OK;
+            return changed ? ContinueSource(engine, row, tree, now, earliest, through, std::move(pitch)) : VN_OK;
         if (status != VN_OK) return retryClaim(status);
         if (changed) ConsumeWrite(tree, write);
     }
@@ -2850,7 +2968,7 @@ VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceR
     }
     if (waiting)
         return proposal.write ? ContinueSource(engine, row, tree, now, earliest, through) :
-            PublishCoveredPrefix(engine, row, tree, proposal, now);
+            PublishCoveredPrefix(engine, row, tree, proposal, now, earliest);
     status = AdoptProposal(engine, row, tree, proposal, now);
     if (status == VN_IN_USE || status == VN_STALE_HANDLE) return retryClaim(status);
     if (status == VN_BACKPRESSURE) return VN_OK;

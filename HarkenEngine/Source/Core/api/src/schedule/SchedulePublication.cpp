@@ -13,6 +13,7 @@
 #include "../action/ActionSelection.h"
 #include "../action/ImmediatePlan.h"
 #include "../container/FrontierPath.h"
+#include "../container/MusicPlanService.h"
 #include "../container/OrdinarySuccessor.h"
 #include "../container/QueueContinuation.h"
 #include "../container/RandomSequencePlayback.h"
@@ -197,6 +198,10 @@ bool ServicePendingScheduleChild(harken::Engine& engine,
         engine.scheduleSourceServicePhase != harken::EngineScheduleSourceServicePhase::Publishing) {
         if (blockingFrame != nullptr) *blockingFrame = std::min(*blockingFrame, start);
         return true;
+    }
+    if (child.musicLeaf && !cancelling && child.reason == harken::PlayableControlReason::None) {
+        start = RetryMusicInstallFrame(engine, parent, child, start);
+        child.startOffsetFrames = start - parent.startFrame;
     }
     const auto status = cancelling || child.reason != harken::PlayableControlReason::None
         ? PendingScheduleEntryStatus::Failed

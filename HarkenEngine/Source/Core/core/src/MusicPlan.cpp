@@ -958,9 +958,19 @@ VnResult LockSource(TreePlan& p, Continuation& c, const Change& change, U64 earl
     return VN_OK;
 }
 
+// Waiting for media does not freeze the exit of a playing Sound. Match
+// the old point exactly so a postponed sync or another pass cannot move.
+bool FollowsSoundExit(const TreePlan& before, const Change& change, InstanceId id) noexcept {
+    const auto sound = Find(before, id);
+    if (sound == before.instances.end() || sound->exit != change.sync ||
+        change.actualExit != ExitAt::ExitPoint || change.timingReason == Reason::Postponed) return false;
+    const auto* anchor = GetAnchor(*before.continuation, id);
+    return anchor && anchor->source && anchor->source->source.loopCount == 1 && Under(before, id, change.source);
+}
+
 VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Continuation& c,
                  const Instance& owner, Endpoint target, U32 row, const Motive& motive,
-                 const Change* replacing = nullptr, U64 readyAt = 0) {
+                 const Change* replacing = nullptr, U64 readyAt = 0, const TreePlan* before = nullptr) {
     const auto earliest = std::max({motive.service.now, motive.due, motive.immutableThroughExclusive, readyAt});
     if (earliest > INT64_MAX || earliest >= owner.window.last) return VN_OK;
     const bool stem = owner.role == Role::Stem;
@@ -1041,6 +1051,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     const SourceGrid grid{read, active, p, c, owner, motive.service};
     // The current pass supplies both the Live exit and the elapsed
     // position. A Queue still sees the natural end of the final pass.
+    U64 movedExit = forever;
     if (section.sound) {
         for (const auto& boundary : motive.pitchBoundaries) {
             if (boundary.instance != section.id || boundary.cycleExit == forever ||
@@ -1058,6 +1069,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
                 }
             }
             section.exit = section.tail = boundary.cycleExit;
+            if (before && replacing && FollowsSoundExit(*before, *replacing, section.id)) movedExit = section.exit;
         }
     }
     const auto sync = SyncPoint(grid, section, earliest, change, row, !replacing);
@@ -1069,7 +1081,8 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
         p.changes.push_back(std::move(change));
         return VN_OK;
     }
-    if (replacing && replacing->sync != forever && replacing->sync >= earliest) change.sync = replacing->sync;
+    if (replacing && change.sync != movedExit && replacing->sync != forever && replacing->sync >= earliest)
+        change.sync = replacing->sync;
     TargetWindow preview{row};
     if (const auto rc = preview.Refresh(grid, section, change); rc != VN_OK) return rc;
     const auto& targetTree = preview.tree;
@@ -1452,7 +1465,7 @@ VnResult FollowPitch(const ReadContext& read, const SelectionHistory& history, T
 }
 
 VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
-                 Continuation& c, InstanceId id, const Motive& motive) {
+                 Continuation& c, InstanceId id, const Motive& motive, const TreePlan& before) {
     auto found = Find(p, id);
     if (found == p.instances.end()) return VN_OK;
     const Instance owner = *found;
@@ -1492,14 +1505,15 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
             // A pending Exit Point is tied to the selected pass. Before
             // the target starts, a rate change can move that same point.
             if (pending.actualExit == ExitAt::ExitPoint && pending.sync >= now &&
-                pending.timingReason != Reason::Postponed && pending.timingReason != Reason::LateMedia &&
-                !motive.pitchBoundaries.empty()) {
+                pending.timingReason != Reason::Postponed && !motive.pitchBoundaries.empty()) {
                 Section section;
                 std::vector<InstanceId> locks;
                 const auto rc = ResolveSection(p, c, owner, pending.source, now, section, locks);
                 if (rc != VN_OK) return rc;
                 for (const auto& boundary : motive.pitchBoundaries) {
                     if (boundary.instance != section.id) continue;
+                    if (pending.timingReason == Reason::LateMedia && !FollowsSoundExit(before, pending, section.id))
+                        continue;
                     const auto exit = boundary.cycleExit;
                     if (exit < now || exit == forever || exit == pending.sync) continue;
                     previous.sync = exit;
@@ -1513,7 +1527,7 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
         if (const auto rc = Cancel(p, c, pending, now); rc != VN_OK) return rc;
         if (endpoint == pending.from) return VN_OK;
     } else if (endpoint == owner.selected) return VN_OK;
-    return Prepare(read, history, p, c, owner, endpoint, row, motive, nullptr, motive.mediaReadyAt);
+    return Prepare(read, history, p, c, owner, endpoint, row, motive, nullptr, motive.mediaReadyAt, &before);
 }
 
 } // namespace
@@ -1595,20 +1609,37 @@ void detail::ApplyQueueExit(TreePlan& plan, Continuation& c, Change& change,
     Cut(plan, c, change, fade, {}, true);
 }
 
-VnResult Reconcile(const ReadContext& read, const TreePlan& plan, const Motive& motive,
-                   const SelectionHistory& history, TreePlan& out) noexcept try {
+static VnResult ProjectSource(const ReadContext& read, const TreePlan& plan, const Motive& motive,
+                              const SelectionHistory& history, TreePlan& next, std::shared_ptr<Continuation>& c) {
     if (!detail::Valid(motive.service) || !plan.continuation || plan.paused || plan.moreWork ||
         motive.due > INT64_MAX || motive.immutableThroughExclusive > INT64_MAX || motive.mediaReadyAt > INT64_MAX)
         return VN_INVALID_ARG;
-    TreePlan next = plan;
+    next = plan;
     next.origin.service = motive.service;
-    auto c = std::make_shared<Continuation>(*plan.continuation);
+    c = std::make_shared<Continuation>(*plan.continuation);
     for (const auto& boundary : motive.pitchBoundaries) {
         const auto rc = FollowPitch(read, history, next, *c, motive, boundary);
         if (rc != VN_OK) return rc;
     }
-    const auto grown = detail::Grow(read, history, next, *c, motive.service);
-    if (grown != VN_OK) return grown;
+    return detail::Grow(read, history, next, *c, motive.service);
+}
+
+VnResult AdvanceSource(const ReadContext& read, const TreePlan& plan, const Motive& motive,
+                       const SelectionHistory& history, TreePlan& out) noexcept try {
+    TreePlan next;
+    std::shared_ptr<Continuation> c;
+    if (const auto rc = ProjectSource(read, plan, motive, history, next, c); rc != VN_OK) return rc;
+    if (const auto rc = ResolveBlendExits(read, history, next, *c, motive.service); rc != VN_OK) return rc;
+    const auto status = detail::Finalize(next, motive.service, std::move(c));
+    if (status == VN_OK) out = std::move(next);
+    return status;
+} catch (...) { return VN_OUT_OF_MEMORY; }
+
+VnResult Reconcile(const ReadContext& read, const TreePlan& plan, const Motive& motive,
+                   const SelectionHistory& history, TreePlan& out) noexcept try {
+    TreePlan next;
+    std::shared_ptr<Continuation> c;
+    if (const auto rc = ProjectSource(read, plan, motive, history, next, c); rc != VN_OK) return rc;
     std::vector<InstanceId> listeners;
     for (const auto& i : next.instances) {
         const auto* config = detail::Config(i.node);
@@ -1619,7 +1650,7 @@ VnResult Reconcile(const ReadContext& read, const TreePlan& plan, const Motive& 
         if (!motive.listeners.empty() &&
             std::find(motive.listeners.begin(), motive.listeners.end(), id) == motive.listeners.end()) continue;
         if (std::find(motive.refused.begin(), motive.refused.end(), id) != motive.refused.end()) continue;
-        const auto rc = Respond(read, history, next, *c, id, motive);
+        const auto rc = Respond(read, history, next, *c, id, motive, plan);
         if (rc != VN_OK) return rc;
     }
     if (motive.listeners.empty()) {

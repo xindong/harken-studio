@@ -1,8 +1,10 @@
 #include "Common/MusicHost.h"
+#include "Common/MusicScore.h"
 #include "Common/MusicStreamSource.h"
 #include "Common/SignalTestSupport.h"
 #include "Common/VariableOutcomeCapture.h"
 #include "Engine.h"
+#include "PlayableRuntime.h"
 #include "TimelineControl.h"
 #include "schedule/TimelineWorker.h"
 #include <tuple>
@@ -123,6 +125,61 @@ void PullAndUpdate(Host& host, unsigned frames) {
     for (unsigned i = 0; i < frames; ++i) {
         host.pcm.push_back(output[2 * i]);
         host.right.push_back(output[2 * i + 1]);
+    }
+}
+
+TEST(MusicQueueHost, ObservingPlaybackDoesNotTakeOverTheTimeline) {
+    Host host;
+    ConfigurePitch(host.pack, 1200, 1200);
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    {
+        harkentest::VariableOutcomeCapture outcomes;
+        harken::PlayableControlState state{};
+        (void)harken::QueryCurrentPlayable(0, &state);
+        ASSERT_TRUE(harken::ObserveCurrentPlaybackPaths(
+            [](const harken::PlaybackPathObservation&, void*) {}, nullptr));
+#if HARKEN_ENGINE_DEV && HARKEN_DEVELOPMENT_PREVIEW
+        EXPECT_TRUE(VnPreview_HasAction(host.pack.actionId));
+#endif
+    }
+    std::lock_guard lock(harken::detail::TimelineControlMutex());
+    const auto* engine = harken::detail::EngineForCurrentOperation();
+    ASSERT_NE(nullptr, engine);
+    EXPECT_FALSE(engine->callerOwnsTimeline);
+    EXPECT_EQ(nullptr, engine->variableOutcomeSink);
+    EXPECT_EQ(nullptr, engine->variableOutcomeSinkContext);
+}
+
+TEST(MusicQueueHost, CallerOwnedTimelineRetriesOnlyTheSpeculativeInstall) {
+    for (auto [lead, interval] : {std::pair{4u, 3u}, {4u, 4u}, {8u, 8u}, {4u, 17u}}) {
+        SCOPED_TRACE(::testing::Message() << "lead=" << lead << " interval=" << interval);
+        const bool late = interval == 17;
+        Host host;
+        QueueScore score{host.pack};
+        score.Queue({score.Tone(.16, .125f, 0), score.Tone(57.0 / rate, 0, .25f),
+                     score.Tone(.05, -.125f, 0)});
+        BindPitch(host.pack, host.pack.soundId, 1200, 1200);
+        auto config = HostConfig();
+        config.scheduleLeadBlocks = lead;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        auto* engine = session.Engine();
+        ASSERT_TRUE(engine->callerOwnsTimeline);
+        ASSERT_NO_FATAL_FAILURE(PullAndUpdate(host, 3 * block));
+        ASSERT_NO_FATAL_FAILURE(PullAndUpdate(host, interval * block));
+        for (unsigned i = 0; i < 18; ++i) {
+            ASSERT_NO_FATAL_FAILURE(PullAndUpdate(host, 3 * block));
+        }
+        const auto seam = host.Onset() + Frames(.08);
+        EXPECT_EQ(late ? host.right.size() : seam, FirstRight(host));
+        EXPECT_EQ(late ? 0 : 57, std::count(host.right.begin(), host.right.end(), .25f));
+        EXPECT_EQ(late ? 0 : 2400, std::count(host.pcm.begin(), host.pcm.end(), -.125f));
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(late ? VN_ACTION_OUTCOME_FAILED : VN_ACTION_OUTCOME_SUCCEEDED));
+        EXPECT_TRUE(engine->callerOwnsTimeline);
+        EXPECT_FALSE(engine->runtimeRecreateRequired);
     }
 }
 
@@ -1286,6 +1343,178 @@ TEST(MusicQueueHost, RestoringPitchBeforeAStreamedHandoffPlaysTheTailOfTheSource
     EXPECT_EQ(Frames(.08), std::count(host.right.begin(), host.right.end(), .25f));
     CheckSample(host, seam + Frames(.08), -.125f, 0);
     ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+}
+
+TEST(MusicQueueHost, CoveredStreamCanJoinInsideThePublicationLead) {
+    Host host;
+    QueueScore score{host.pack};
+    constexpr unsigned first = 38 * block + block / 2;
+    score.Queue({score.Tone(double(first) / rate, .125f, 0), score.Tone(.05, 0, .25f)});
+    host.pack.additionalMedia.front().stream = true;
+    PackBytes init{host.pack.init}, content{host.pack.content};
+    auto config = HostConfig();
+    config.prebufferMs = 90;
+    config.scheduleLeadBlocks = 4;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    ASSERT_TRUE(host.pack.Build());
+    ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia.front().planar));
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content, &content));
+    ASSERT_NO_FATAL_FAILURE(host.Render(36));
+    const auto wait = [](auto ready) {
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!ready() && std::chrono::steady_clock::now() < limit)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return ready();
+    };
+    ASSERT_TRUE(wait([&] { return content.entered.load(); }));
+    // Hold the timeline on the caller so the next Update is the first
+    // chance to observe the completed read. The seam is then 3.5 blocks away.
+    engine->streams.WatchPreparation();
+    content.hold.store(false);
+    ASSERT_TRUE(wait([&] { return engine->streams.PreparationAdvanced(); }));
+    ASSERT_NO_FATAL_FAILURE(PullAndUpdate(host, 3 * block));
+    ASSERT_NO_FATAL_FAILURE(host.Render(32));
+    ASSERT_EQ(4u * block, host.Onset());
+    EXPECT_EQ(host.Onset() + first, FirstRight(host));
+    EXPECT_EQ(Frames(.05), std::count(host.right.begin(), host.right.end(), .25f));
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+}
+
+TEST(MusicQueueHost, PitchChangeReusesBothBufferedSuccessors) {
+    constexpr unsigned middle = block + 3;
+    for (unsigned monitored : {0u, 1u}) {
+        SCOPED_TRACE(monitored);
+        Host host;
+        QueueScore score{host.pack};
+        score.Queue({score.Tone(.3, .125f, 0), score.Tone(double(middle) / rate, 0, .25f),
+                     score.Tone(.065, -.125f, 0)});
+        for (auto& media : host.pack.additionalMedia) media.stream = true;
+        BindPitch(host.pack, host.pack.soundId, 0, 1200);
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        auto config = HostConfig();
+        config.prebufferMs = 190;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_TRUE(host.pack.Build());
+        ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia[monitored].planar));
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+        // Both short streams fit in the lookahead. Only their start frames move.
+        ASSERT_NO_FATAL_FAILURE(host.Render(28, true));
+        ASSERT_EQ(1u, content.heads.load());
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Render(52, true));
+        EXPECT_EQ(1u, content.heads.load());
+        const auto seam = FirstRight(host);
+        EXPECT_LT(seam, host.Onset() + Frames(.3));
+        EXPECT_EQ(seam - host.Onset(), std::count(host.pcm.begin(), host.pcm.end(), .125f));
+        EXPECT_EQ(middle, std::count(host.right.begin(), host.right.end(), .25f));
+        CheckSample(host, seam + middle, -.125f, 0);
+        EXPECT_EQ(Frames(.065), std::count(host.pcm.begin(), host.pcm.end(), -.125f));
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    }
+}
+
+TEST(MusicQueueHost, ADelayedThirdRowCannotBlockThePitchAdjustedSecondRow) {
+    for (auto [streamed, live] : {std::pair{false, false}, {true, false}, {true, true}}) {
+        SCOPED_TRACE(::testing::Message() << "streamed=" << streamed << " live=" << live);
+        Host host;
+        ScoreBuilder score{host.pack};
+        const auto queue = score.Group({score.Sound(.3, .125f, 0), score.Sound(.1, 0, .25f),
+                                        score.Sound(.065, -.125f, 0)}, {}, {});
+        host.pack.rootId = (live ? score.Group({queue}, host.pack.variableId, {}) : queue).stableId;
+        host.pack.additionalMedia.front().stream = streamed;
+        host.pack.additionalMedia.back().stream = true;
+        // Keep the live selector unchanged while A's pitch changes.
+        BindPitch(host.pack, host.pack.soundId, 0, 1200, 0, score.inner);
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        auto config = HostConfig();
+        config.prebufferMs = 190;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_TRUE(host.pack.Build());
+        ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia.back().planar));
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content, &content));
+        // Only C is blocked. Moving the A/B seam must not make B wait for C.
+        ASSERT_NO_FATAL_FAILURE(host.Render(20, true));
+        ASSERT_EQ(VN_OK, Vn_SetValue(score.inner, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Render(58, true));
+        content.hold.store(false);
+        ASSERT_TRUE(content.entered.load());
+        ASSERT_NO_FATAL_FAILURE(host.Render(24, true));
+
+        const auto first = host.Onset();
+        const auto seam = FirstRight(host);
+        EXPECT_GT(seam, first + Frames(.15));
+        EXPECT_LT(seam, first + Frames(.3));
+        EXPECT_EQ(seam - first, std::count(host.pcm.begin(), host.pcm.end(), .125f));
+        EXPECT_EQ(Frames(.1), std::count(host.right.begin(), host.right.end(), .25f));
+        const auto second = host.right.begin() + seam;
+        const auto end = std::find_if(second, host.right.end(), [](float s) { return s != .25f; });
+        EXPECT_EQ(Frames(.1), end - second);
+        EXPECT_TRUE(std::none_of(host.pcm.begin(), host.pcm.end(), [](float s) { return s < 0; }));
+        VnActionFiringInfo info{sizeof(info)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(host.firing, &info));
+        EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, info.terminalReason);
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_FAILED));
+    }
+}
+
+TEST(MusicQueueHost, WaitingLiveSwitchFollowsPitchAndCutsOnlyAtTheNextExit) {
+    for (unsigned release : {0u, 30u, 47u}) {
+        SCOPED_TRACE(release);
+        Host host;
+        ScoreBuilder score{host.pack};
+        const auto queue = score.Group({score.Sound(.3, .125f, 0), score.Sound(.1, 0, .25f),
+                                        score.Sound(.065, -.125f, 0)}, {}, {});
+        const auto target = score.Sound(.09, 0, -.375f);
+        host.pack.rootId = score.Group({queue, target}, host.pack.variableId, {}).stableId;
+        host.pack.additionalMedia.back().stream = true;
+        BindPitch(host.pack, host.pack.soundId, 0, 1200, 0, score.inner);
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        auto config = HostConfig();
+        config.prebufferMs = 190;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_TRUE(host.pack.Build());
+        ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia.back().planar));
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content, release ? &content : nullptr));
+        ASSERT_NO_FATAL_FAILURE(host.Render(20, true));
+        ASSERT_EQ(VN_OK, Vn_SetValue(score.inner, 1));
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        if (release == 30) {
+            // Move the same exit twice while the target's read is in flight.
+            ASSERT_NO_FATAL_FAILURE(host.Render(3, true));
+            ASSERT_EQ(VN_OK, Vn_SetValue(score.inner, 0));
+            ASSERT_NO_FATAL_FAILURE(host.Render(3, true));
+            ASSERT_EQ(VN_OK, Vn_SetValue(score.inner, 1));
+            ASSERT_NO_FATAL_FAILURE(host.Render(4, true));
+        } else if (release) {
+            ASSERT_NO_FATAL_FAILURE(host.Render(release - 20, true));
+        }
+        if (release) {
+            content.hold.store(false);
+            ASSERT_TRUE(content.entered.load());
+        }
+        ASSERT_NO_FATAL_FAILURE(host.Render(104 - std::max(20u, release), true));
+
+        // A ready target enters at A's new exit. A waiting target lets
+        // B run in full and replaces C, which must never start.
+        const auto seam = FirstRight(host);
+        const auto start = seam + (release == 47 ? Frames(.1) : 0);
+        ASSERT_LT(start + Frames(.09), host.pcm.size());
+        EXPECT_LT(seam, host.Onset() + Frames(.3));
+        EXPECT_EQ(seam - host.Onset(), std::count(host.pcm.begin(), host.pcm.end(), .125f));
+        EXPECT_TRUE(std::all_of(host.pcm.begin() + seam, host.pcm.end(), [](float x) { return x == 0; }));
+        EXPECT_TRUE(std::all_of(host.right.begin() + seam, host.right.begin() + start,
+                                [](float x) { return x == .25f; }));
+        EXPECT_TRUE(std::all_of(host.right.begin() + start, host.right.begin() + start + Frames(.09),
+                                [](float x) { return x == -.375f; }));
+        EXPECT_TRUE(std::all_of(host.right.begin() + start + Frames(.09), host.right.end(),
+                                [](float x) { return x == 0; }));
+        ASSERT_NO_FATAL_FAILURE(host.Stop());
+    }
 }
 
 TEST(MusicQueueHost, LateStreamReadKeepsThePlayingRowsPitchClock) {

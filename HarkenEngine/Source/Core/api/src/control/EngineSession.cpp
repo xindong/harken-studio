@@ -1214,7 +1214,8 @@ bool CanResetActionPlayScratchForTests(EngineActionPlayScratch& scratch) noexcep
 bool harken::detail::DirectWorldHasActionProgram(VnActionId actionId) noexcept {
     if (harken::IsNull(actionId))
         return false;
-    harken::Engine* engine = harken::detail::ActiveEngine();
+    std::lock_guard lock(TimelineControlMutex());
+    const auto* engine = EngineForCurrentOperation();
     if (engine == nullptr)
         return false;
     return FindCanonicalActionProgram(*engine, actionId) != nullptr;

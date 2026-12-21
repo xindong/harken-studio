@@ -699,20 +699,30 @@ bool ResolveScheduleVariableAncestor(harken::Engine& engine,
     return true;
 }
 
+static bool HasDirectForwardedInlineQueue(const harken::EngineActionPlayScratch& scratch) noexcept {
+    if (scratch.row == nullptr || scratch.voiceStartCount != 1 || !scratch.frontierResourceService.Valid())
+        return false;
+    // Terminal wrappers add queue instances without adding a handoff.
+    // Only the selected Sound's own queue may prepare the single successor.
+    const harken::EngineFrontierQueueOwnerContext* owner = nullptr;
+    for (std::uint32_t index = 0; index < scratch.frontierQueueCount; ++index) {
+        const auto& queue = scratch.storage.frontierQueues[index];
+        if (!queue.hasSuccessor) continue;
+        if (owner != nullptr || !harken::Engine::SameSelectionServiceReference(
+                queue.service, scratch.frontierResourceService)) return false;
+        owner = &queue;
+    }
+    if (owner == nullptr || owner->program == nullptr || owner->program->transitionProgramIndex != UINT32_MAX)
+        return false;
+    const auto* child = FindQueueChild(*owner->program, owner->initial.currentChildOrdinal);
+    return child != nullptr && child->timingHint.kind == harken::ChildTimingHintKindV2::InlineSound &&
+        child->playable.kind == harken::PlayableKindV1::Sound && SamePlayableRef(child->playable, scratch.row->leaf);
+}
+
 bool PrepareScheduleContainerQueueResources(ContainerPreparationContext& context,
     harken::EngineActionPlayScratch& scratch) noexcept {
     if (context.engine == nullptr) return false;
-    bool forwardedInline = false;
-    if (context.directRoot && !scratch.variableControl && scratch.frontierQueueCount == 1 &&
-        scratch.row != nullptr && scratch.voiceStartCount == 1) {
-        const auto& queue = scratch.storage.frontierQueues[0];
-        const auto* child = queue.program == nullptr ? nullptr : FindQueueChild(*queue.program, queue.initial.currentChildOrdinal);
-        forwardedInline = child != nullptr && queue.hasSuccessor &&
-            queue.program->transitionProgramIndex == UINT32_MAX && queue.service.owner == scratch.frontierResourceService.owner &&
-            child->timingHint.kind == harken::ChildTimingHintKindV2::InlineSound &&
-            child->playable.kind == harken::PlayableKindV1::Sound && child->playable.stableId == scratch.row->leaf.stableId;
-    }
-    if (context.directRoot && !scratch.variableControl && !forwardedInline) {
+    if (context.directRoot && !scratch.variableControl && !HasDirectForwardedInlineQueue(scratch)) {
         for (std::uint32_t index = 0; index < scratch.frontierQueueCount; ++index) {
             auto& queue = scratch.storage.frontierQueues[index];
             if (queue.hasSuccessor && !PrepareGenericQueueCurrent(*context.engine, scratch, queue, true))

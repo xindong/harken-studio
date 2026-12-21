@@ -286,6 +286,8 @@ struct TreePlan {
 // and committed history remain valid. Only ApplyReceipt commits a draw.
 VnResult LocateAt(const ReadContext&, const Locate&, const SelectionHistory&, TreePlan&) noexcept;
 VnResult Advance(const ReadContext&, const TreePlan&, Service, const SelectionHistory&, TreePlan&) noexcept;
+// Follow the audible source's clock while a listener still owns a private target.
+VnResult AdvanceSource(const ReadContext&, const TreePlan&, const Motive&, const SelectionHistory&, TreePlan&) noexcept;
 VnResult Reconcile(const ReadContext&, const TreePlan&, const Motive&, const SelectionHistory&, TreePlan&) noexcept;
 enum class Withdrawal { EntireChange, UnheardTarget };
 VnResult WithdrawUnstarted(const TreePlan&, const Attempt&, U64 at, TreePlan&,

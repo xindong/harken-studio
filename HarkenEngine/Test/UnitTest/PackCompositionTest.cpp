@@ -22908,6 +22908,53 @@ void ExpectNestedQueueAction(ContainerMatrixEntry entry, std::uint32_t frames,
     ASSERT_EQ(VN_OK, Vn_DestroyEmitter(post.emitter));
 }
 
+TEST(PackComposition, DirectForwardedQueueKeepsFiniteSoundHandoffsContiguous) {
+    for (const auto frames : {4097u, 48000u}) {
+        SCOPED_TRACE(frames);
+        const std::vector<float> samples(frames, 0.25f);
+        const float* channels[] = {samples.data()};
+        std::uint64_t revision = 0;
+        ASSERT_TRUE(ComputeMediaPcmContentRevisionV1(48000, 1, frames, channels, 1, &revision));
+        constexpr auto mode = ContainerModeV1::SequenceQueue;
+        QueueSequenceBranchesWorldImage image({revision, revision, revision, revision}, 1, mode, mode);
+        image.containers[2].childCount = 1;
+        image.occurrences.pop_back();
+        image.world.playableOccurrenceCount = image.occurrences.size();
+        AuthoredCompletionLeafV1 timing{};
+        timing.startOffset = {AuthoredTimeDomainV1::SourceFrames, 0, 1};
+        timing.duration = {AuthoredTimeDomainV1::NaturalMediaEnd, 0, 1};
+        for (auto index : {0u, 1u}) harkentest::CopyLeafTimingToHint(image.children[index], timing);
+        if (frames == 48000) image.WrapRoot(mode, 3);
+        image.world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV4(image.world);
+        EngineSession session(MakeNullConfig(0, 256, 48000));
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        ASSERT_NO_FATAL_FAILURE(InstallQueueBranches(engine, ContainerMatrixEntry::Direct,
+            image, 1, samples, {48000, 48000, 48000, 48000}));
+        PlayableStartRequest request{};
+        request.root = image.Ref(static_cast<std::uint32_t>(image.properties.size() - 1u));
+        ASSERT_EQ(VN_OK, Vn_CreateEmitter(&request.emitter));
+        const auto owners = CaptureRootQueueOwners(engine);
+        ASSERT_EQ(PlayableStartStatus::Accepted, StartPlayable(engine, request).status);
+        std::uint32_t audible = 0;
+        std::uint32_t gaps = 0;
+        for (unsigned block = 0; block < 416; ++block) {
+            ASSERT_EQ(VN_OK, Vn_Update());
+            engine.nullBackend.Pump(1);
+            const auto* pcm = engine.nullBackend.LastBlock();
+            for (unsigned frame = 0; frame < engine.nullBackend.BlockFrames(); ++frame) {
+                if (std::abs(pcm[frame * engine.nullBackend.Channels()]) > 1e-5f) ++audible;
+                else if (audible != 0 && audible < 2u * frames) ++gaps;
+            }
+        }
+        EXPECT_EQ(2u * frames, audible);
+        EXPECT_EQ(0u, gaps);
+        EXPECT_EQ(owners, CaptureRootQueueOwners(engine));
+        EXPECT_FALSE(engine.runtimeRecreateRequired);
+        ASSERT_EQ(VN_OK, Vn_DestroyEmitter(request.emitter));
+    }
+}
+
 TEST(PackComposition, NestedQueueActionPlaysBothSidesOfThePreparationWindow) {
     for (const auto entry : {ContainerMatrixEntry::CurrentWorldAction, ContainerMatrixEntry::PackAction})
         for (const auto frames : {14335u, 14336u, 48000u})

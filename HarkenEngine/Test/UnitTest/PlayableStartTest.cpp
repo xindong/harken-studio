@@ -6279,8 +6279,8 @@ TEST(PlayableStart, SequenceQueueNestedQueueChildOwnsBothQueueLifecycles) {
     EXPECT_EQ(0u, engine->queueInstances.LiveCount());
 }
 
-TEST(PlayableStart,
-     NestedQueueAdvancesFromPhysicalThroughLogicalTrackToFinalSound) {
+void CheckNestedQueueThroughLogicalTrack(bool knownFirstSound) {
+    SCOPED_TRACE(knownFirstSound);
     VnConfig config = harkentest::MakeNullConfig(8, 64, 48000);
     harkentest::EngineSession session(config);
     ASSERT_EQ(VN_OK, session.InitResult());
@@ -6300,6 +6300,7 @@ TEST(PlayableStart,
         engine->registry.Lookup(kSound).contentRevision,
         engine->registry.Lookup(kSecondSound).contentRevision,
         engine->registry.Lookup(kThirdSound).contentRevision);
+    if (!knownFirstSound) image.nestedChildren[0].timingHint = {};
     auto install = PlayableWorldInstall(image.world);
     install.trackSchedules = image.world.trackSchedules;
     install.trackScheduleCount = image.world.trackScheduleCount;
@@ -6322,8 +6323,17 @@ TEST(PlayableStart,
     ASSERT_TRUE(nestedService->parentService.Valid());
     ASSERT_TRUE(nestedService->queueInstance.Valid());
     ASSERT_NE(0u, nestedService->QueuePayload().queueCurrentOccurrence.generation);
-    ASSERT_FALSE(harken::IsBoundKnownCompletionPredicate(
-        nestedService->QueuePayload().queueCurrentCompletion));
+    // The first physical Sound owns this completion. The logical Track
+    // follows it and must not contribute a scheduled leaf to this row.
+    const auto& completion = nestedService->QueuePayload().queueCurrentCompletion;
+    ASSERT_EQ(knownFirstSound, harken::IsBoundKnownCompletionPredicate(completion));
+    if (knownFirstSound) {
+        const auto occurrence = nestedService->QueuePayload().queueCurrentOccurrence;
+        EXPECT_EQ(occurrence.slot, completion.occurrence.slot);
+        EXPECT_EQ(occurrence.generation, completion.occurrence.generation);
+        EXPECT_EQ(completion.absoluteLogicalStartFrame + firstSource.size(),
+                  completion.absoluteLogicalCompleteFrame);
+    }
     ASSERT_EQ(0u, nestedService->QueuePayload().queueCurrentScheduleLeafCount);
     FrontierTrace trace;
     for (std::uint32_t block = 0; block < 256; ++block) {
@@ -6349,6 +6359,12 @@ TEST(PlayableStart,
     EXPECT_FALSE(engine->runtimeRecreateRequired);
     EXPECT_FALSE(engine->playableInstances.Classify(started.instance).live);
     EXPECT_EQ(0u, engine->queueInstances.LiveCount());
+}
+
+TEST(PlayableStart,
+     NestedQueueAdvancesFromPhysicalThroughLogicalTrackToFinalSound) {
+    ASSERT_NO_FATAL_FAILURE(CheckNestedQueueThroughLogicalTrack(false));
+    ASSERT_NO_FATAL_FAILURE(CheckNestedQueueThroughLogicalTrack(true));
 }
 
 TEST(PlayableStart, SequenceQueueNestedRandomQueueAdvancesItsOwnCycle) {
