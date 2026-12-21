@@ -31,10 +31,10 @@ QHash<QUuid, ProjectItem*> documentItems(ProjectData& project)
     QHash<QUuid, ProjectItem*> items;
     const auto collect = [&](auto&& self, ProjectItem* item) -> void {
         if (!item) return;
-        items.insert(item->guid, item);
-        for (const auto& child : item->children) self(self, child.get());
+        items.insert(item->guid(), item);
+        for (const auto& child : item->children()) self(self, child.get());
     };
-    for (ProjectFileBinding* binding : project.allFileBindings())
+    for (const ProjectFileBinding* binding : project.allFileBindings())
         if (binding) collect(collect, binding->rootItem.get());
     return items;
 }
@@ -167,7 +167,7 @@ QJsonObject runSchemaCompatibilityProbe(const QJsonObject& request)
         for (const QUuid& id : ids) {
             ProjectItem* item = items.value(id);
             if (item == manager.getMasterBusItem()) continue;
-            const QString originalName = item->name;
+            const QString originalName = item->name();
             const QString editedName = originalName + QStringLiteral("_schema_edit");
             if (!manager.renameItem(item, editedName))
                 return failed(QStringLiteral("Schema round-trip could not edit a document"));
@@ -193,7 +193,7 @@ QJsonObject runSchemaCompatibilityProbe(const QJsonObject& request)
             const bool root = id == manager.currentProject()->projectId;
             ProjectItem* item = reopenedItems.value(QUuid::fromString(id), nullptr);
             if ((!root && !item)
-                || (root ? manager.currentProject()->name : item->name)
+                || (root ? manager.currentProject()->name : item->name())
                     != entry.value(QStringLiteral("after")).toString())
                 return failed(QStringLiteral("Schema round-trip edits did not survive reopening"));
         }

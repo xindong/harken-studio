@@ -28,8 +28,8 @@ public:
     void setFilterType(ProjectItem::Type t);
     ProjectItem::Type filterType() const noexcept;
 
-    void setCurrentObjectID(uint32_t objectID);
-    uint32_t currentObjectID() const noexcept;
+    void setCurrentGuid(const QUuid& guid);
+    QUuid currentGuid() const noexcept;
 
     void bindProjectItem(ProjectItem* item) override;
 
@@ -41,16 +41,16 @@ public:
     static ProjectItem::Type parseTypeString(const QString& s) noexcept;
 
 signals:
-    void objectChanged(uint32_t newObjectID);
+    void objectChanged(const QUuid& newGuid);
 
 private:
-    void onObjectPicked(uint32_t id);
+    void onObjectPicked(const QUuid& guid);
 
     ObjectRefWidget* refWidget_ = nullptr;
 
     QString  actionFieldName_;
     QString  actionId_;
-    uint32_t boundObjectID_ = 0;
+    QUuid    boundObjectGuid_;
 };
 
 }

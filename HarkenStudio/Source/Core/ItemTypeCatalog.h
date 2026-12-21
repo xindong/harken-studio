@@ -68,7 +68,6 @@ struct TypeFacts {
 struct BucketFacts {
     Bucket bucket;
     const char* folderName;
-    const char* displayName;
     bool allowsFolder;
     bool acceptsAudioImport;
 };
@@ -125,7 +124,6 @@ const BucketFacts* bucketFactsForFolder(const QString& folderName);
 Bucket bucketOf(ProjectItem::Type type);
 QString folderNameOf(Bucket bucket);
 const std::array<Bucket, 7>& allBuckets();
-QString bucketDisplayName(const QString& folderName);
 std::vector<ProjectItem::Type> allowedTopLevelTypesForBucket(const QString& folderName);
 bool bucketAllowsFolder(const QString& folderName);
 bool bucketAcceptsAudioImport(const QString& folderName);

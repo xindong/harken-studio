@@ -248,7 +248,7 @@ QString TimelineCanvas::clipTooltip(int laneIndex, int clipIndex) const
 {
     const auto* target = panel_->clipTarget(laneIndex, clipIndex);
     QStringList tooltip;
-    tooltip << (target ? target->name : tr("Missing"));
+    tooltip << (target ? target->name() : tr("Missing"));
     tooltip << tr("Scheduled start: %1").arg(
         panel_->formatCoordinate(laneIndex, panel_->clipStart(laneIndex, clipIndex)));
     tooltip << tr("Authored duration: %1").arg(
@@ -392,7 +392,7 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
         if (entry == contents.end()) {
             ClipContent content;
             const auto* target = panel_->clipTarget(laneIndex, clipIndex);
-            content.label = target ? target->name : tr("Missing");
+            content.label = target ? target->name() : tr("Missing");
             if (target && target->color != 0)
                 content.color = QColor::fromRgba(target->color);
             if (target)
@@ -1320,7 +1320,7 @@ bool TimelineCanvas::acceptDrop(const QMimeData* mime, const QPoint& point, bool
         }
         setDropFeedback(true, dropX, hit.laneIndex,
                         tr("Import into %1 and place a Clip at %2")
-                            .arg(track ? track->name : tr("Track"),
+                            .arg(track ? track->name() : tr("Track"),
                                  panel_->formatCoordinate(hit.laneIndex, start)),
                         true);
         setCursor(Qt::DragCopyCursor);
@@ -1329,14 +1329,14 @@ bool TimelineCanvas::acceptDrop(const QMimeData* mime, const QPoint& point, bool
         return panel_->importAudioFiles(files, hit.laneIndex, start, disableSnap);
     }
 
-    if (!ProjectItemMime::hasObjectIDs(mime)) {
+    if (!ProjectItemMime::hasGuids(mime)) {
         setDropFeedback(true, dropX, hit.laneIndex,
                         tr("This drop is not a project object."), false);
         setCursor(Qt::ForbiddenCursor);
         return false;
     }
-    const uint32_t id = ProjectItemMime::readSingleObjectID(mime);
-    ProjectItem* target = ProjectManager::instance().findItemByObjectID(id);
+    const QUuid guid = ProjectItemMime::readSingleGuid(mime);
+    ProjectItem* target = ProjectManager::instance().findItemByGuid(guid);
     QString error;
     if (!panel_->validateClipTarget(target, blank ? -1 : hit.laneIndex, &error)) {
         setDropFeedback(true, dropX, hit.laneIndex, error, false);
@@ -1347,7 +1347,7 @@ bool TimelineCanvas::acceptDrop(const QMimeData* mime, const QPoint& point, bool
     }
     setDropFeedback(true, dropX, hit.laneIndex,
                     tr("Place %1 at %2")
-                        .arg(target->name,
+                        .arg(target->name(),
                              panel_->formatCoordinate(hit.laneIndex, start)),
                     true);
     setCursor(Qt::DragCopyCursor);
@@ -1485,16 +1485,18 @@ QMenu* TimelineCanvas::createLaneBlankMenu(int laneIndex, int64_t position)
             request.title = tr("Add Clip");
             request.directChildParentGuid = trackGuid;
             request.filterTypes = ItemTypeCatalog::userFacingChildTypesOf(ProjectItem::Type::Track);
-            request.isSelectable = [self, owner, trackGuid, laneIndex](uint32_t id) {
+            request.isSelectable = [self, owner, trackGuid, laneIndex](const RefId& ref) {
                 return self && self->panel_->currentItemGuid() == owner
                     && self->panel_->laneGuid(laneIndex) == trackGuid
+                    && ref.domain == RefDomain::ProjectObject
                     && self->panel_->validateClipTarget(
-                        ProjectManager::instance().findItemByObjectID(id), laneIndex);
+                        ProjectManager::instance().findItemByGuid(ref.guid), laneIndex);
             };
-            request.onSelected = [self, owner, trackGuid, laneIndex, position](uint32_t id) {
+            request.onSelected = [self, owner, trackGuid, laneIndex, position](const RefId& ref) {
                 if (!self || self->panel_->currentItemGuid() != owner
-                    || self->panel_->laneGuid(laneIndex) != trackGuid) return;
-                self->panel_->placeItem(ProjectManager::instance().findItemByObjectID(id),
+                    || self->panel_->laneGuid(laneIndex) != trackGuid
+                    || ref.domain != RefDomain::ProjectObject) return;
+                self->panel_->placeItem(ProjectManager::instance().findItemByGuid(ref.guid),
                                        laneIndex, position);
             };
             SelectorWindow::open(request, this, QRect(menu->pos(), QSize(1, 1)));

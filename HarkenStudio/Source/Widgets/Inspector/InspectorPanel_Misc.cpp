@@ -101,7 +101,7 @@ void InspectorPanel::selectCurveDimension(AttenuationDimension dimension)
     if (!comp || !comp->dimension(dimension))
         return;
     requestCurveSelection(CurveSelection::attenuation(
-        comp->hostItem()->guid, comp->hostItem()->name, dimension));
+        comp->hostItem()->guid(), comp->hostItem()->name(), dimension));
 }
 
 void InspectorPanel::requestCurveSelection(const CurveSelection& selection)

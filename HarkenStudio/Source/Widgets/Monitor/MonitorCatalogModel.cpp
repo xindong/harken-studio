@@ -136,7 +136,7 @@ MonitorCatalogModel::MonitorCatalogModel(Monitor::EventCaptureController* captur
     connect(capture, &Monitor::EventCaptureController::projectObjectsChanged, this, [this] {
         if (rowCount() > 0)
             emit dataChanged(index(0, Object), index(rowCount() - 1, Object),
-                             {ProjectObjectIdRole, TableCursorRole, Qt::DecorationRole});
+                             {ProjectObjectGuidRole, TableCursorRole, Qt::DecorationRole});
     });
     connect(&ThemeManager::instance(), &ThemeManager::appearanceChanged, this, [this] {
         objectIcons_.clear();
@@ -183,15 +183,15 @@ QVariant MonitorCatalogModel::data(const QModelIndex& index, int role) const
     const auto* event = index.isValid() ? eventAt(index.row()) : nullptr;
     if (!event || !event->isDesignerEvent()) return {};
     if (index.column() == Object) {
-        if (role == ProjectObjectIdRole) return capture_->matchingProjectObject(*event);
+        if (role == ProjectObjectGuidRole) return QVariant::fromValue(capture_->matchingProjectObject(*event));
         if (role == TableCursorRole)
-            return static_cast<int>(capture_->matchingProjectObject(*event) ? Qt::PointingHandCursor : Qt::ArrowCursor);
+            return static_cast<int>(!capture_->matchingProjectObject(*event).isNull() ? Qt::PointingHandCursor : Qt::ArrowCursor);
         if (role == Qt::DecorationRole) {
-            const auto* object = capture_->matchingProjectObjectLocation(*event);
-            if (!object || !object->ownerObjectId) return {};
-            auto icon = objectIcons_.constFind(object->ownerIconId);
+            const QString iconId = capture_->matchingProjectObjectIconId(*event);
+            if (iconId.isEmpty()) return {};
+            auto icon = objectIcons_.constFind(iconId);
             if (icon == objectIcons_.cend())
-                icon = objectIcons_.insert(object->ownerIconId, ThemeManager::instance().resolveIcon(object->ownerIconId).icon);
+                icon = objectIcons_.insert(iconId, ThemeManager::instance().resolveIcon(iconId).icon);
             return *icon;
         }
     }

@@ -1,4 +1,8 @@
 #include "EventCaptureController.h"
+
+#include "Core/ItemTypeCatalog.h"
+#include "Core/ObjectRegistry.h"
+#include "Core/ProjectTypes.h"
 #include "Monitor/MonitorTypes.h"
 #include "RuntimeBridge/MonitorBridge.h"
 
@@ -540,18 +544,26 @@ void EventCaptureController::consume(const QByteArray& bytes, quint32 count, qui
                 reinterpret_cast<const char*>(identity.projectGuid), sizeof(identity.projectGuid)));
         }
         event.objectGuid = authoringUuid(event.objectId());
-        if (!event.projectGuid.isNull() && event.projectGuid == projectObjects_.projectGuid()) {
+        const QUuid projectGuid = project_ ? QUuid(project_->projectId) : QUuid{};
+        if (!event.projectGuid.isNull() && event.projectGuid == projectGuid) {
+            const auto& registry = project_->registry();
             if (event.isExecution() && event.execution.factKind == kMonitorFactStepExecuted &&
                 monitorFactHas(event.execution, kMonitorFactFieldContentObject)) {
-                if (const auto* found = projectObjects_.find(event.header.stableId)) event.actionName = found->name;
+                const QString name = registry.displayName(authoringUuid(event.header.stableId));
+                if (!name.isEmpty()) event.actionName = name;
             }
-            if (const auto* found = projectObjects_.find(event.objectId())) {
-                event.objectName = found->name;
-                if (!event.isExecution() && event.detail.category == kMonitorEventCategoryDiagnostic) {
-                    switch (found->businessKind) {
-                    case ProjectObjectLocation::BusinessKind::Action: event.diagnosticType = DesignerEventType::Action; break;
-                    case ProjectObjectLocation::BusinessKind::Playable: event.diagnosticType = DesignerEventType::Playable; break;
-                    case ProjectObjectLocation::BusinessKind::Variable: event.diagnosticType = DesignerEventType::Variable; break;
+            const QUuid guid = authoringUuid(event.objectId());
+            if (const ObjectEntry* found = registry.entry(guid); found && found->item) {
+                event.objectName = registry.displayName(guid);
+                if (!event.isExecution() && event.detail.category == kMonitorEventCategoryDiagnostic
+                    && found->kind == ObjectKind::Item) {
+                    switch (found->item->type) {
+                    case ProjectItem::Type::Action: event.diagnosticType = DesignerEventType::Action; break;
+                    case ProjectItem::Type::Variable: event.diagnosticType = DesignerEventType::Variable; break;
+                    case ProjectItem::Type::Sound:
+                    case ProjectItem::Type::Container:
+                    case ProjectItem::Type::Track:
+                    case ProjectItem::Type::Segment: event.diagnosticType = DesignerEventType::Playable; break;
                     default: break;
                     }
                 }
@@ -670,23 +682,36 @@ void EventCaptureController::append(std::vector<CapturedEvent> incoming)
     }
 }
 
-void EventCaptureController::setProjectObjects(ProjectObjectIndex objects)
+void EventCaptureController::setProject(const harken::studio::ProjectData* project)
 {
-    projectObjects_ = std::move(objects);
+    project_ = project;
     emit projectObjectsChanged();
 }
 
-quint32 EventCaptureController::matchingProjectObject(const CapturedEvent& event) const
+void EventCaptureController::notifyProjectObjectsChanged()
 {
-    const auto* found = matchingProjectObjectLocation(event);
-    return found ? found->ownerObjectId : 0;
+    emit projectObjectsChanged();
 }
 
-const ProjectObjectLocation* EventCaptureController::matchingProjectObjectLocation(const CapturedEvent& event) const
+QUuid EventCaptureController::matchingProjectObject(const CapturedEvent& event) const
 {
-    if (event.projectGuid.isNull() || event.projectGuid != projectObjects_.projectGuid() ||
-        event.objectGuid.isNull() || runtimeObjectId(event.objectGuid) != event.objectId()) return nullptr;
-    return projectObjects_.find(event.objectId());
+    if (!project_ || event.projectGuid.isNull() || event.projectGuid != QUuid(project_->projectId)
+        || event.objectGuid.isNull() || runtimeObjectId(event.objectGuid) != event.objectId()) {
+        return {};
+    }
+    const ObjectEntry* found = project_->registry().entry(authoringUuid(event.objectId()));
+    return (found && found->item) ? found->item->guid() : QUuid{};
+}
+
+QString EventCaptureController::matchingProjectObjectIconId(const CapturedEvent& event) const
+{
+    if (!project_ || event.projectGuid.isNull() || event.projectGuid != QUuid(project_->projectId)
+        || event.objectGuid.isNull() || runtimeObjectId(event.objectGuid) != event.objectId()) {
+        return {};
+    }
+    const ObjectEntry* found = project_->registry().entry(authoringUuid(event.objectId()));
+    if (!found || !found->item) return {};
+    return QString::fromLatin1(iconLogicalIdForItem(*found->item));
 }
 
 }

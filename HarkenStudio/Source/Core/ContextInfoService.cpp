@@ -18,9 +18,9 @@ bool subtreeContainsGuid(const ProjectItem* item, const QUuid& guid)
 {
     if (!item)
         return false;
-    if (item->guid == guid)
+    if (item->guid() == guid)
         return true;
-    for (const auto& child : item->children)
+    for (const auto& child : item->children())
         if (subtreeContainsGuid(child.get(), guid))
             return true;
     return false;

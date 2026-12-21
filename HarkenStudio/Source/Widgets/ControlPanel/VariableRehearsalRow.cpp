@@ -20,7 +20,7 @@ namespace harken::studio {
 
 VariableRehearsalRow::VariableRehearsalRow(const ProjectItem* item, TableWidget* table)
     : QWidget(table->rowsWidget())
-    , variableId_(item->guid)
+    , variableId_(item->guid())
 {
     setObjectName(QStringLiteral("auditionRehearsalRow"));
     setProperty("variableGuid", variableId_.toString(QUuid::WithoutBraces));
@@ -98,7 +98,7 @@ void VariableRehearsalRow::refresh()
 
     const QScopedValueRollback guard(updating_, true);
     setEnabled(true);
-    reference_->setCurrentObjectID(item->objectID);
+    reference_->setCurrentGuid(item->guid());
     VVariable control = *variable;
     if (variable->kind == VariableKind::Step) {
         const auto range = VariableSemantics::stepExactSpinRange(

@@ -137,9 +137,9 @@ void FolderSaveState::markSaved(const ProjectData& project)
     const auto rememberObjects = [&](auto&& self, const ProjectItem* item,
                                      const QString& bucket) -> void {
         const QString folderPath = project.folderRelPath(project.objectFolder(item));
-        data_->savedObjectDirectories.insert(item->guid,
+        data_->savedObjectDirectories.insert(item->guid(),
             folderPath.isEmpty() ? bucket : bucket + QLatin1Char('/') + folderPath);
-        for (const auto& child : item->children) self(self, child.get(), bucket);
+        for (const auto& child : item->children()) self(self, child.get(), bucket);
     };
     for (const auto* binding : project.allFileBindings())
         rememberObjects(rememberObjects, binding->rootItem.get(), binding->parentFolder);
@@ -172,9 +172,9 @@ QSet<QString> FolderSaveState::bucketsWithPendingFileChanges(const ProjectData& 
     const auto collectObjects = [&](auto&& self, const ProjectItem* item,
                                     const QString& bucket) -> void {
         const QString folderPath = project.folderRelPath(project.objectFolder(item));
-        objectDirectories.insert(item->guid,
+        objectDirectories.insert(item->guid(),
             folderPath.isEmpty() ? bucket : bucket + QLatin1Char('/') + folderPath);
-        for (const auto& child : item->children) self(self, child.get(), bucket);
+        for (const auto& child : item->children()) self(self, child.get(), bucket);
     };
     for (const auto* binding : project.allFileBindings())
         collectObjects(collectObjects, binding->rootItem.get(), binding->parentFolder);

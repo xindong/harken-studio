@@ -47,8 +47,8 @@ QHash<QUuid, ProjectItem*> projectObjects(const ProjectData& project)
 {
     QHash<QUuid, ProjectItem*> objects;
     const auto collect = [&](auto&& self, ProjectItem& item) -> void {
-        objects.insert(item.guid, &item);
-        for (const auto& child : item.children) self(self, *child);
+        objects.insert(item.guid(), &item);
+        for (const auto& child : item.children()) self(self, *child);
     };
     for (const auto* binding : project.allFileBindings()) {
         if (binding->rootItem) collect(collect, *binding->rootItem);
@@ -81,7 +81,7 @@ void SignalPathSource::loadGraph(const ProjectData& project, SignalPathGraph gra
         auto* item = objects.value(node.key.objectGuid);
         Q_ASSERT(item);
         BlueprintNodeDesc desc;
-        desc.id = node.objectID;
+        desc.id = node.key.objectGuid;
         desc.title = node.name;
         desc.itemType = node.type;
         desc.kind = node.type == ProjectItemType::Bus ? BlueprintNodeKind::Bus : BlueprintNodeKind::ProjectItem;
@@ -107,7 +107,7 @@ void SignalPathSource::loadGraph(const ProjectData& project, SignalPathGraph gra
                 desc.waveformMode = true;
             }
         }
-        nodeOccurrences_[node.objectID].push_back(index);
+        nodeOccurrences_[node.key.objectGuid].push_back(index);
         nodes_.push_back(std::move(desc));
     }
 
@@ -150,7 +150,7 @@ void SignalPathSource::loadGraph(const ProjectData& project, SignalPathGraph gra
 
 std::span<const size_t> SignalPathSource::refreshNodeContents(ProjectItem& item, const QString& propertyName)
 {
-    const auto occurrences = nodeOccurrences_.constFind(item.objectID);
+    const auto occurrences = nodeOccurrences_.constFind(item.guid());
     if (occurrences == nodeOccurrences_.cend()) return {};
     const PlatformScope scope = graph_.platform
         ? PlatformScope{fromFieldGroupGuid(*graph_.platform)} : std::nullopt;

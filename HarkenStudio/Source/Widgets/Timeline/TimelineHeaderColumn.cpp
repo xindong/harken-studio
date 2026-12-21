@@ -257,7 +257,7 @@ void TimelineHeaderColumn::renameLane(const QUuid& guid)
         auto* cell = static_cast<TableCell*>(name->parentWidget());
         auto* editor = cell->findChild<InlineRenameEdit*>();
         if (!editor) {
-            editor = new InlineRenameEdit(track->name, InlineRenameEdit::projectItemHandler(guid), cell);
+            editor = new InlineRenameEdit(track->name(), InlineRenameEdit::projectItemHandler(guid), cell);
             cell->addWidget(editor, 1, Qt::AlignVCenter);
             connect(editor, &InlineRenameEdit::finished, name, [name, editor, cell] {
                 name->show();
@@ -268,7 +268,7 @@ void TimelineHeaderColumn::renameLane(const QUuid& guid)
             });
         }
         name->hide();
-        editor->begin(track->name);
+        editor->begin(track->name());
         return;
     }
 }
@@ -284,7 +284,7 @@ QMenu* TimelineHeaderColumn::createLaneMenu(int laneIndex)
 
     auto* menu = new QMenu(this);
     QAction* rename = menu->addAction(tr("Rename Track"));
-    connect(rename, &QAction::triggered, this, [this, guid = track->guid] {
+    connect(rename, &QAction::triggered, this, [this, guid = track->guid()] {
         renameLane(guid);
     });
     menu->addSeparator();

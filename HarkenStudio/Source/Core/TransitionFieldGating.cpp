@@ -63,7 +63,7 @@ ChildWatchScan scanChildren(const ProjectItem& container,
                             const TimelineItemResolver& resolve)
 {
     ChildWatchScan scan;
-    for (const auto& child : container.children) {
+    for (const auto& child : container.children()) {
         if (!child) continue;
         scan.anyChild = true;
         const TransitionWatchResult watch = resolveWatchReference(
@@ -259,8 +259,8 @@ std::optional<TransitionEndpoints> firstUnusedCombination(
     const TimelineItemResolver& resolve)
 {
     std::vector<const ProjectItem*> children;
-    children.reserve(container.children.size());
-    for (const auto& child : container.children) {
+    children.reserve(container.children().size());
+    for (const auto& child : container.children()) {
         if (child && AuthoringPolicy::validateNewSubtree(*child, nullptr, resolve))
             children.push_back(child.get());
     }
@@ -278,18 +278,18 @@ std::optional<TransitionEndpoints> firstUnusedCombination(
         for (const ProjectItem* target : children) {
             if (source == target)
                 continue;
-            const TransitionEndpoints combo{source->guid, target->guid};
+            const TransitionEndpoints combo{source->guid(), target->guid()};
             if (!occupied(combo))
                 return combo;
         }
     }
     for (const ProjectItem* source : children) {
-        const TransitionEndpoints combo{source->guid, std::nullopt};
+        const TransitionEndpoints combo{source->guid(), std::nullopt};
         if (!occupied(combo))
             return combo;
     }
     for (const ProjectItem* target : children) {
-        const TransitionEndpoints combo{std::nullopt, target->guid};
+        const TransitionEndpoints combo{std::nullopt, target->guid()};
         if (!occupied(combo))
             return combo;
     }
@@ -304,12 +304,12 @@ TransitionLedgerGating ledgerGatingFor(const ProjectItem& container,
     TransitionLedgerGating ledger;
 
     const bool hasChildren = std::any_of(
-        container.children.begin(), container.children.end(),
+        container.children().begin(), container.children().end(),
         [&resolve](const std::shared_ptr<ProjectItem>& child) {
             return child && AuthoringPolicy::validateNewSubtree(*child, nullptr, resolve);
         });
     if (!hasChildren) {
-        ledger.reasonAddRule = container.children.empty()
+        ledger.reasonAddRule = container.children().empty()
             ? trText("This Container has no children to reference.")
             : trText("This Container has no supported children to reference.");
     } else if (!firstUnusedCombination(container, table, resolve)) {

@@ -15,7 +15,7 @@ inline PropertyDescriptor routesInspectorDescriptor(SendType type)
     if (sidechain) d.listAddChoiceField = QStringLiteral("duckTarget");
     for (auto& ed : d.elementSchema)
         if (ed.field == QLatin1String("targetBusID"))
-            ed.refSelectableForElement = [type](uint32_t host, const QVariantMap& row, uint32_t target) {
+            ed.refSelectableForElement = [type](const QUuid& host, const QVariantMap& row, const QUuid& target) {
                 return ProjectManager::instance().sendTargetStructurallySelectable(
                     host, target, type, row.value(QStringLiteral("duckTarget")).toBool());
             };

@@ -14,7 +14,6 @@
 #include <QUndoStack>
 #include <QStackedWidget>
 #include <QPointer>
-#include <QThread>
 #include <QMap>
 #include <QHash>
 #include <QVariant>
@@ -102,6 +101,8 @@ namespace harken::studio {
 
 namespace Monitor { class EventCaptureController; }
 
+struct PackGenerationRecord;
+
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -159,12 +160,12 @@ public:
     Q_INVOKABLE bool loadNamedLayout(const QString& name);
     Q_INVOKABLE bool deleteNamedLayout(const QString& name);
     Q_INVOKABLE void rebuildLayoutsMenu();
-    Q_INVOKABLE void selectBus(uint32_t busID, bool reveal = false);
+    Q_INVOKABLE void selectBus(const QUuid& busGuid, bool reveal = false);
 
     void revealDock(ads::CDockWidget* dock);
     bool isDockLocked(ads::CDockWidget* dock) const;
-    void loadBusSignalChain(uint32_t busID);
-    void syncBusSelectionViews(uint32_t busID);
+    void loadBusSignalChain(const QUuid& busGuid);
+    void syncBusSelectionViews(const QUuid& busGuid);
 
     bool loadProject(
         const QString& path,
@@ -347,17 +348,7 @@ private:
                               const QStringList& packPaths = {},
                                bool includeUnchecked = false,
                                bool forceReexport = false);
-    void recordPackGenerationResult(const QString& packName, uint32_t objectID,
-                                    bool success, const QString& outputPath,
-                                    const QString& error, qint64 bytes,
-                                    qint64 elapsedMs, const QString& platform,
-                                    const QString& source = QString(),
-                                    const QString& warnings = QString(),
-                                    const QString& statusOverride = QString(),
-                                    const QString& language = QString(),
-                                    const QJsonObject* platformDefinition = nullptr,
-                                    const QString& unitKey = QString(),
-                                    bool canceled = false);
+    static void logPackGenerationResult(const PackGenerationRecord& row);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -426,7 +417,7 @@ private:
     void wireInspectorDockCloseHandler(ads::CDockWidget* dock);
 
     void wireInspectorPanelSignals(InspectorPanel* panel);
-    void locateProjectItem(uint32_t objectID);
+    void locateProjectItem(const QUuid& itemGuid);
 
     void openEditorForSlot(const QString& slot, ProjectItem* item,
                            const PlacementContext* placement);
@@ -448,7 +439,7 @@ private:
 
     ProjectExplorer* projectExplorer_ = nullptr;
     AssistantPanel* assistantPanel_ = nullptr;
-    QList<QPointer<QThread>> packExportThreads_;
+    bool destroying_ = false;
 
     harken::studio::AuditionManager* auditionManager_ = nullptr;
     bool auditionStopRequested_ = false;

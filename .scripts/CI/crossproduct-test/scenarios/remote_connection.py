@@ -26,13 +26,12 @@ def run(ctx) -> None:
     project = studio.create_project(ctx.work / "Project")
     tone = write_tone(ctx.work / "tone.wav", 440, 0.2)
     layer = studio.call(project, "create_item", {"name": "Game", "type": "Layer"}, save=True)["path"]
-    sound = studio.call(project, "create_item", {"parent": layer, "name": "Tone", "type": "Sound"}, save=True)
-    studio.call(project, "import_audio", {"path": str(tone), "pack": "Game", "target_parent_path": sound["path"]},
-                save=True)
+    sound = studio.call(project, "create_item", {"parent_id": layer, "name": "Tone", "type": "Sound"}, save=True)
+    studio.call(project, "import_audio", {"path": str(tone), "parent_id": sound["id"]}, save=True)
     studio.run(project, [
         {"cmd": "create_action", "args": {"name": "PlayTone"}},
-        {"cmd": "set_item_property", "args": {"path": "PlayTone", "property": "steps",
-                                              "value": [{"type": "Play", "targetName": "Tone"}]}},
+        {"cmd": "set_item_property", "args": {"id": "Action:PlayTone", "property": "steps",
+                                              "value": [{"type": "Play", "target_id": sound["id"]}]}},
     ], save=True)
     directory = export_all(studio, project, ctx.work / "Export")
     action = exported_actions(directory)["PlayTone"]

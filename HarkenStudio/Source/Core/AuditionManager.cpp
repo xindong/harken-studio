@@ -1,5 +1,6 @@
 
 #include "AuditionManager.h"
+#include "ObjectCommand.h"
 #include "ActionStepUtils.h"
 #include "AudioEngine.h"
 #include "Components/VAction.h"
@@ -16,8 +17,6 @@
 #include <limits>
 #include <optional>
 #include <vector>
-
-namespace harken::studio { ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path); }
 
 namespace {
 
@@ -64,8 +63,7 @@ bool actionHasAuthoredPlayableStep(const harken::studio::ProjectItem& item)
     const auto lookup = harken::studio::EditorUtils::makeProjectTargetLookup(*project);
     for (const auto& step : action->steps) {
         const auto resolved = harken::studio::EditorUtils::resolveActionStepTarget(
-            step.type, step.targetObjectID, step.targetName, lookup,
-            item.objectID);
+            step.type, step.targetGuid, lookup, item.guid());
         if (resolved.state != harken::studio::EditorUtils::ActionTargetState::Empty
             && resolved.state != harken::studio::EditorUtils::ActionTargetState::Dangling)
             return true;
@@ -155,7 +153,7 @@ AuditionManager::AuditionManager(harken::studio::AudioEngine* engine, QObject* p
             this, invalidateMedia);
     connect(&harken::studio::ProjectManager::instance(), &harken::studio::ProjectManager::itemPropertyChanged,
             this, [invalidateMedia](harken::studio::ProjectItem* item, const QString& property) {
-        if (item && property == QStringLiteral("sources")) invalidateMedia(item->guid);
+        if (item && property == QStringLiteral("sources")) invalidateMedia(item->guid());
     });
 
     if (engine_) {
@@ -201,17 +199,15 @@ AuditionManager::~AuditionManager()
 
 uint32_t AuditionManager::play(const QString& objectPath, uint64_t gameObjectId)
 {
-    harken::studio::ProjectItem* item = nullptr;
     auto* project = harken::studio::ProjectManager::instance().currentProject();
-    if (project)
-        item = harken::studio::findItemByPathInProject(project, objectPath);
-    return playResolved(objectPath, item, gameObjectId);
+    const auto resolved = harken::studio::resolveObject(project, objectPath);
+    return playResolved(resolved.item ? resolved.item->name() : objectPath, resolved.item, gameObjectId);
 }
 
 uint32_t AuditionManager::playItem(const harken::studio::ProjectItem& item,
                                     uint64_t gameObjectId)
 {
-    return playResolved(item.name, &item, gameObjectId);
+    return playResolved(item.name(), &item, gameObjectId);
 }
 
 void AuditionManager::failImmediatePlay(
@@ -337,7 +333,7 @@ bool AuditionManager::startPreviewNow(AuditionInfo& info)
             removePreviewSlot(playingId, info.objectName, 0, reportFailure);
             return false;
         }
-        const auto result = engine_->playByNameWithPreviewContext(item->name);
+        const auto result = engine_->playByNameWithPreviewContext(item->name());
         if (result.previewVariablesPending
             || result.engineResult == bridge::kEngineBackpressure)
             return queuePreviewStart(info, false, result.previewVariablesPending
@@ -519,7 +515,7 @@ uint32_t AuditionManager::playResolved(const QString& objectName,
         return 0;
     }
 
-    QString dispatchName = item != nullptr ? item->name : objectName;
+    QString dispatchName = item != nullptr ? item->name() : objectName;
     if (item == nullptr) {
         const int leafStart = objectName.lastIndexOf('/') + 1;
         if (leafStart > 0 && leafStart < objectName.size())
@@ -1142,18 +1138,18 @@ QJsonObject AuditionManager::previewIpcSnapshot(uint32_t playingId) const
     snapshot.insert(QStringLiteral("reason"), reason);
     snapshot.insert(QStringLiteral("pending"), pending);
     snapshot.insert(
-        QStringLiteral("playbackHandle"), static_cast<qint64>(handle));
+        QStringLiteral("playback_handle"), static_cast<qint64>(handle));
     snapshot.insert(
         QStringLiteral("lifecycle"),
         static_cast<int>(have ? info.previewLifecycle : 0));
     snapshot.insert(
-        QStringLiteral("childLiveCount"),
+        QStringLiteral("child_live_count"),
         static_cast<int>(have ? info.childLiveCount : 0));
     snapshot.insert(
-        QStringLiteral("childAudibleRetiringCount"),
+        QStringLiteral("child_audible_retiring_count"),
         static_cast<int>(have ? info.childAudibleRetiringCount : 0));
     snapshot.insert(
-        QStringLiteral("pendingFutureCount"),
+        QStringLiteral("pending_future_count"),
         static_cast<int>(have ? info.pendingFutureCount : 0));
     snapshot.insert(
         QStringLiteral("state"), have ? info.state : 0);

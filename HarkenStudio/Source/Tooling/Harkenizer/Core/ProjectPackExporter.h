@@ -31,6 +31,7 @@ namespace harken::studio {
     struct ProjectData;
     struct ProjectItem;
     struct PackBuildPlan;
+    struct PackOutputApproval;
     struct CanonicalPackSetExportRequest;
     struct PackBuildContext;
     struct ProjectBuildSnapshot;
@@ -56,8 +57,10 @@ namespace ProjectPackExporterInternal {
         std::shared_ptr<PackBuildContext> buildContext;
         std::shared_ptr<PackBuildState> packBuildState;
         std::shared_ptr<const PackBuildPlan> buildPlan;
+        std::shared_ptr<const PackOutputApproval> outputApproval;
         PackMediaPreparation* mediaPreparation = nullptr;
         QMap<QString, std::shared_ptr<QLockFile>> platformLocks;
+        std::vector<std::pair<QString, std::shared_ptr<QLockFile>>> waveformLocks;
         QString currentWorldOutputPath;
         QString waveformOutputDir;
         QString language;
@@ -141,7 +144,7 @@ public:
     {
         enum class Source { Group, Action, Init, Shared };
         QString  packName;
-        uint32_t objectID = 0;
+        QUuid    objectGuid;
         Source   source = Source::Action;
         bool     success = false;
         QString  outputPath;
@@ -175,14 +178,15 @@ public:
                                   const ExportOptions& options,
                                   std::vector<harken::studio::bridge::PackBuildSession::CanonicalPackEntry>& resourceEntries,
                                   const std::set<uint32_t>* sharedMediaIds = nullptr,
-                                  const std::set<uint32_t>* sharedObjectIds = nullptr);
+                                  const std::set<QUuid>* sharedObjectGuids = nullptr);
 
     static QString platformOutputDir(const QString& baseDir,
                                      const ProjectPlatform& platform);
 
     static bool PreparePackOutputDirectory(const QString& baseDir,
                                            const ProjectPlatform& platform,
-                                           QString* errorOut = nullptr);
+                                           QString* errorOut = nullptr,
+                                           QLockFile* platformLock = nullptr);
 
     struct RedundantExportScope
     {
@@ -191,6 +195,8 @@ public:
         QMap<QString, QStringList> recordedPackPaths;
         QString waveformDirectory;
         QStringList recordedWaveformPaths;
+        QStringList skippedWaveformDirectories;
+        std::vector<std::pair<QString, std::shared_ptr<QLockFile>>> waveformLocks;
     };
 
     static RedundantExportScope redundantExportScope(const QString& baseDir,
@@ -203,10 +209,12 @@ public:
                                            bool cleanRedundantExports,
                                            const QMap<QString, QJsonArray>& outputs,
                                            const std::function<bool()>& cancelCheck = {},
-                                           const std::optional<RedundantExportScope>& cleanupScope = {});
+                                           const std::optional<RedundantExportScope>& cleanupScope = {},
+                                           const PackOutputApproval* outputApproval = nullptr);
 
     static std::shared_ptr<QLockFile> LockPackOutputRoot(const QString& baseDir,
-                                                       QString* errorOut = nullptr);
+                                                       QString* errorOut = nullptr,
+                                                       bool* notWritableOut = nullptr);
 
     static QStringList resolveExportPlatforms(const ProjectData& project,
                                               const QString& explicitPlatform,
@@ -218,7 +226,7 @@ public:
         enum Severity { Error, Warning, Info };
         Severity severity;
         QString  message;
-        uint32_t objectID = 0;
+        QUuid    objectGuid;
     };
 
     struct ValidationResult
@@ -237,24 +245,11 @@ public:
 
     struct DependencyNode
     {
-        uint32_t objectID = 0;
-        QString  name;
-        QString  type;
+        QUuid guid;
         std::vector<DependencyNode> children;
     };
 
     std::vector<DependencyNode> GetDependencyTree(const ProjectData& project);
-    QJsonArray GetDependencyTreeJson(const ProjectData& project);
-
-    struct UnusedAsset
-    {
-        uint32_t sourceID = 0;
-        QString  name;
-        QString  path;
-    };
-
-    std::vector<UnusedAsset> FindUnusedAssets(const ProjectData& project);
-    QJsonArray FindUnusedAssetsJson(const ProjectData& project);
 
 signals:
     void progressChanged(int percent, const QString& message);
@@ -266,7 +261,7 @@ public:
     struct ActionPackUnit
     {
         harken::studio::types::ObjectId stableId = {};
-        uint32_t objectID = 0;
+        QUuid    guid;
         QString  name;
     };
     static std::vector<ActionPackUnit> CollectActionPackUnits(const ProjectData& project);
@@ -274,7 +269,7 @@ public:
     struct SharedOwnership
     {
         std::set<uint32_t> mediaIds;
-        std::set<uint32_t> objectIds;
+        std::set<QUuid> objectGuids;
     };
 
 private:
@@ -300,16 +295,16 @@ private:
         const ExportOptions& options,
         std::vector<harken::studio::bridge::PackBuildSession::CanonicalPackEntry>& resourceEntries,
         const std::set<uint32_t>* sharedMediaIds = nullptr,
-        const std::set<uint32_t>* sharedObjectIds = nullptr);
+        const std::set<QUuid>* sharedObjectGuids = nullptr);
 
     void CollectContentInputsFromItem(const ProjectItem* item,
                                       harken::studio::bridge::PackBuildSession& builder,
-                                      std::set<uint32_t>& visitedObjects,
+                                      std::set<QUuid>& visitedObjects,
                                       std::set<uint32_t>& requiredMedia,
                                       const ProjectData& project,
                                       ProjectPlatformId platform,
                                       const QString& language,
-                                      const std::set<uint32_t>* excludedObjectIds = nullptr);
+                                      const std::set<QUuid>* excludedObjectGuids = nullptr);
 
     SharedOwnership computeSharedOwnership(const ProjectData& project,
                                            const PackBuildPlan& plan,
@@ -318,7 +313,7 @@ private:
     bool CollectMedia(const ProjectData& project,
                        harken::studio::bridge::PackBuildSession& builder,
                        const std::set<uint32_t>& requiredMedia,
-                       const std::set<uint32_t>* includedObjectIds,
+                       const std::set<QUuid>* includedObjectGuids,
                        const ExportOptions& options,
                        MediaCollectionStats* stats = nullptr,
                        QString* errorOut = nullptr,
@@ -341,8 +336,6 @@ private:
                               const std::set<harken::studio::types::ObjectId>* allowedRuntimeObjectIds = nullptr,
                               QString* errorOut = nullptr,
                               PackBuildContext* buildContext = nullptr);
-    void CollectReferencedMedia(const ProjectData& project,
-                                 std::set<uint32_t>& referencedMedia);
 
     static uint32_t FNVHash(const QString& str);
 

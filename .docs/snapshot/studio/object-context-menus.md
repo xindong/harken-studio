@@ -41,7 +41,7 @@ Folder 用于组织文件。New Child 限单目标，New Parent 要求选中对�
 | New Action | Sound、Container、Track、Segment 可建 Play / Stop，Variable 可建 Set Variable，Action 可建 Trigger Action。每个目标生成一个单步骤 Action |
 | Rename | 单目标行内编辑。Action 与 Variable 名称各自在工程内唯一，以英文字母开头，只含英文字母、数字和下划线 |
 | Duplicate / Cut / Copy | 纯 Bus 或 Folder 选区隐藏，混入不支持的目标则禁用。副本保留原父级，使用新身份与避重名称。Cut 到粘贴时才移动 |
-| Paste | Layers 区对象或非 Bus 分类根。单一目标，全部来源均可放入才启用，继承冲突时禁用 |
+| Paste | Layers 区对象或 Busses 以外的分类根。单一目标，全部来源均可放入才启用，继承冲突时禁用 |
 | Paste Properties | 单个同类型属性源可应用到多个兼容目标，限 Sound、Container、Track、Segment、Layer |
 | Delete | 删除及引用清理合为一次撤销，无确认弹窗。选区含 Master Bus 时拒绝整批删除 |
 | Open Containing Folder | 单个 Sound，当前平台和语言的所选音源存在 |

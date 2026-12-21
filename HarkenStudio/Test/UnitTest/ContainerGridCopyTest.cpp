@@ -28,13 +28,13 @@ void ensureApp()
 
 QString guidString(const ProjectItem* item)
 {
-    return item->guid.toString(QUuid::WithoutBraces);
+    return item->guid().toString(QUuid::WithoutBraces);
 }
 
 ProjectItem* childAt(ProjectItem* parent, size_t index)
 {
-    if (!parent || index >= parent->children.size()) return nullptr;
-    return parent->children[index].get();
+    if (!parent || index >= parent->children().size()) return nullptr;
+    return parent->children()[index].get();
 }
 
 } // namespace
@@ -93,8 +93,7 @@ protected:
         return ActionManager::instance().execute(
             QStringLiteral("set_item_property"),
             QJsonObject{
-                {QStringLiteral("authoring_handle"),
-                 static_cast<qint64>(owner->objectID)},
+                {QStringLiteral("id"), owner->guid().toString(QUuid::WithoutBraces)},
                 {QStringLiteral("property"), name},
                 {QStringLiteral("value"), value}},
             ActionSource::GUI);
@@ -139,24 +138,24 @@ TEST_F(ContainerGridCopyTest, DuplicateRemapsDiscreteGridToClonedChild)
 
     const auto* original = selectionOf(containerA_);
     ASSERT_EQ(original->matchGrid().rows.size(), 1u);
-    EXPECT_EQ(original->matchGrid().rows[0].target, soundA_->guid);
+    EXPECT_EQ(original->matchGrid().rows[0].target, soundA_->guid());
 
     auto* clone = ProjectManager::instance().duplicateItem(containerA_);
     ASSERT_NE(clone, nullptr);
-    ASSERT_EQ(clone->children.size(), containerA_->children.size());
+    ASSERT_EQ(clone->children().size(), containerA_->children().size());
     auto* soundA2 = childAt(clone, 0);
     ASSERT_NE(soundA2, nullptr);
-    EXPECT_NE(soundA2->guid, soundA_->guid);
+    EXPECT_NE(soundA2->guid(), soundA_->guid());
 
     const auto* cloned = selectionOf(clone);
     ASSERT_EQ(cloned->matchGrid().rows.size(), 1u);
-    EXPECT_EQ(cloned->matchGrid().rows[0].target, soundA2->guid);
+    EXPECT_EQ(cloned->matchGrid().rows[0].target, soundA2->guid());
     const auto value = [&](const ProjectItem* owner) {
         return GridSemantics::discreteCellValue(*selectionOf(owner)->matchGrid().cellAt(0, 0),
             variable_->comp<VVariable>());
     };
     EXPECT_EQ(value(clone), std::optional<int>(1));
-    EXPECT_EQ(original->matchGrid().rows[0].target, soundA_->guid);
+    EXPECT_EQ(original->matchGrid().rows[0].target, soundA_->guid());
 
     QJsonObject editedClone = discreteGrid(soundA2, QJsonArray{4});
     ASSERT_TRUE(setProperty(clone, QStringLiteral("matches"), editedClone).success);

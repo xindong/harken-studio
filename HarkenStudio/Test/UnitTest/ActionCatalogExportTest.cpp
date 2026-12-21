@@ -4,6 +4,7 @@
 #include "Components/VAction.h"
 #include "Components/VSound.h"
 #include "Tooling/Harkenizer/Core/CanonicalPackSetExport.h"
+#include "ObjectRegistry.h"
 #include "ProjectManager.h"
 #include "Tooling/Harkenizer/Core/ProjectPackExporter.h"
 #include "ProjectTypes.h"
@@ -141,7 +142,7 @@ protected:
     {
         auto& manager = ProjectManager::instance();
         ProjectData* project = manager.currentProject();
-        if (!project || project->busses.empty() || !project->busses.front().rootItem)
+        if (!project || project->busses().empty() || !project->busses().front().rootItem)
             return false;
         const uint32_t sourceId = registerToneAsset(projectRoot_, QStringLiteral("tone.wav"));
         AudioSourceData sourceData;
@@ -149,34 +150,26 @@ protected:
         sourceData.relativePath = QStringLiteral("tone.wav");
         project->audioSources.push_back(sourceData);
 
-        auto layer = std::make_shared<ProjectItem>();
-        layer->name = QStringLiteral("Root");
-        layer->type = ProjectItem::Type::Layer;
-        layer->objectID = 10010;
-        layer->guid = harken::studio::authoringUuid(harkentest::StudioObjectId(200010));
-        layer->attachDefaultComponents();
+        auto layer = project->registry().create(
+            ProjectItem::Type::Layer, QStringLiteral("Root"),
+            harken::studio::authoringUuid(harkentest::StudioObjectId(200010)));
         layer->fieldGroups = MakeRootFieldGroups(
-            toFieldGroupGuid(project->busses.front().rootItem->guid));
-        auto sound = std::make_shared<ProjectItem>();
-        sound->name = QStringLiteral("Tone");
-        sound->type = ProjectItem::Type::Sound;
-        sound->objectID = 10001;
-        sound->guid = harken::studio::authoringUuid(harkentest::StudioObjectId(200001));
-        sound->attachDefaultComponents();
+            toFieldGroupGuid(project->busses().front().rootItem->guid()));
+        auto sound = project->registry().create(
+            ProjectItem::Type::Sound, QStringLiteral("Tone"),
+            harken::studio::authoringUuid(harkentest::StudioObjectId(200001)));
         HarkenTest::setSharedSoundSource(*sound, sourceId);
-        sound->parent = layer.get();
-        layer->children.push_back(sound);
-        ProjectFileBinding layerBinding;
-        layerBinding.rootItem = layer;
-        project->layers.push_back(std::move(layerBinding));
+        if (!project->registry().attachRoot(layer, ItemTypeCatalog::Bucket::Layers)
+            || !project->registry().attach(sound, layer->guid()))
+            return false;
 
         if (!action_ || !action_->comp<VAction>())
             return false;
         VActionStep play;
         play.type = VActionStep::Type::Play;
-        play.targetObjectID = sound->objectID;
+        play.targetGuid = sound->guid();
         action_->comp<VAction>()->steps = {play};
-        action_->markDirty();
+        action_->touch();
         return action_->runtimeId() != harkentest::StudioObjectId(0);
     }
 
@@ -260,7 +253,7 @@ TEST_F(ActionCatalogExportTest, RepeatedExportKeepsPackMetadataAndExecutableByte
 
     const auto firstActions = actions(firstDir);
     EXPECT_EQ(firstActions, actions(secondDir));
-    const QString actionGuid = action_->guid.toString(QUuid::WithoutBraces);
+    const QString actionGuid = action_->guid().toString(QUuid::WithoutBraces);
     EXPECT_EQ(packBytes(firstDir, packRow(firstDir)), packBytes(secondDir, packRow(secondDir)));
     EXPECT_EQ(packBytes(firstDir, packRow(firstDir, actionGuid)),
               packBytes(secondDir, packRow(secondDir, actionGuid)));

@@ -336,11 +336,11 @@ void BlueprintCanvasWidget::refreshGainContent_(ProjectItem* previewItem,
         if (!gainNodes_[index]) continue;
         if (index >= graph.edges.size()) break;
         const auto& edge = graph.edges[index];
-        if (previewItem && edge.routingSource && edge.routingSource->objectGuid != previewItem->guid) continue;
+        if (previewItem && edge.routingSource && edge.routingSource->objectGuid != previewItem->guid()) continue;
         if (!snapshot)
             snapshot = buildFieldGroupEffectiveSnapshot(*project, graph.platform,
                 [&](const ProjectItem& item) {
-                    return previewItem && previewGroups && item.guid == previewItem->guid
+                    return previewItem && previewGroups && item.guid() == previewItem->guid()
                         ? previewGroups : &item.fieldGroups;
                 });
         const auto value = signalPathGainValue(*snapshot, graph, index, previewItem && previewGroups);

@@ -14,6 +14,7 @@
 #include "Core/ItemTypeCatalog.h"
 #include "Core/ItemTypeIcons.h"
 #include "Core/NameValidator.h"
+#include "Core/ObjectCommand.h"
 #include "Core/LanguageContextService.h"
 #include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
@@ -94,7 +95,7 @@ QColor soundRowColor(const ProjectItem& item)
 
 QString itemToolTip(const ProjectItem& item)
 {
-    QString tooltip = QString("%1 - %2").arg(ItemTypeCatalog::displayName(item.type), item.name);
+    QString tooltip = QString("%1 - %2").arg(ItemTypeCatalog::displayName(item.type), item.name());
     const QString language = SoundSourceEditing::previewLanguage(
         item, LanguageContextService::instance().language());
     const uint32_t activeSourceID = item.type == ProjectItem::Type::Sound
@@ -106,7 +107,7 @@ QString itemToolTip(const ProjectItem& item)
     const QString activePath = asset ? asset->relativePath : QString{};
     if (!activePath.isEmpty())
     {
-        tooltip = ProjectTreePanel::tr("Sound: %1\nSource: %2").arg(item.name, activePath);
+        tooltip = ProjectTreePanel::tr("Sound: %1\nSource: %2").arg(item.name(), activePath);
     }
 
     if (activeSourceID != 0)
@@ -156,7 +157,7 @@ QString itemToolTip(const ProjectItem& item)
 
     if (const auto* project = ProjectManager::instance().currentProject())
         tooltip += QStringLiteral("\nPath: ") + project->itemPath(&item);
-    tooltip += QStringLiteral("\nGUID: ") + item.guid.toString(QUuid::WithoutBraces);
+    tooltip += QStringLiteral("\nGUID: ") + item.guid().toString(QUuid::WithoutBraces);
     return tooltip;
 }
 
@@ -289,8 +290,8 @@ void ProjectTreePanel::initPanel()
     });
 
     connect(&ProjectManager::instance(), &ProjectManager::busChanged,
-            this, [this](uint32_t busID, const QString& propertyName, const QObject*) {
-        if (auto* item = ProjectManager::instance().findBusItem(busID))
+            this, [this](const QUuid& busGuid, const QString& propertyName, const QObject*) {
+        if (auto* item = ProjectManager::instance().findBusItem(busGuid))
             onItemPropertyChanged(item, propertyName);
         if ((propertyName == QLatin1String("send")
              || propertyName == QLatin1String("sends")) && treeWidget_)
@@ -381,12 +382,12 @@ void ProjectTreePanel::setupTree()
         if (auto* folder = folderMap_.value(row))
             return new InlineRenameEdit(folder->name, InlineRenameEdit::folderHandler(folder), parent);
         auto* item = itemMap_.value(row, nullptr);
-        return item ? new InlineRenameEdit(item->name,
-            InlineRenameEdit::projectItemHandler(item->guid), parent) : nullptr;
+        return item ? new InlineRenameEdit(item->name(),
+            InlineRenameEdit::projectItemHandler(item->guid()), parent) : nullptr;
     });
     delegate->setAuditionMarkerProvider([this](const QModelIndex& index) {
         const auto* item = itemMap_.value(treeWidget_->itemFromIndex(index), nullptr);
-        if (!item || auditionTarget_.isNull() || item->guid != auditionTarget_)
+        if (!item || auditionTarget_.isNull() || item->guid() != auditionTarget_)
             return TreeRowStyle::AuditionMarker::None;
         return auditionTargetLocked_ ? TreeRowStyle::AuditionMarker::Locked : TreeRowStyle::AuditionMarker::Following;
     });
@@ -780,11 +781,11 @@ void ProjectTreePanel::populateCreatedSubtree(ProjectItem* item, QTreeWidgetItem
 {
     std::function<void(ProjectItem*, QTreeWidgetItem*)> buildChildren =
         [&](ProjectItem* node, QTreeWidgetItem* nodeTree) {
-            for (auto& child : node->children) {
+            for (auto& child : node->children()) {
                 QTreeWidgetItem* childTree = createTreeItem(child.get());
                 nodeTree->addChild(childTree);
                 addToItemMap(childTree, child.get());
-                childTree->setExpanded(itemExpansion_.value(child->guid, false));
+                childTree->setExpanded(itemExpansion_.value(child->guid(), false));
                 buildChildren(child.get(), childTree);
             }
         };
@@ -818,14 +819,14 @@ ProjectItemMenuController::MenuContext ProjectTreePanel::captureCommandContext()
     ctx.bucketFolderName = address.valid ? address.bucketFolderName : bucketKeyForTreeItem(current);
     ctx.folderPath = address.valid ? address.relPath : QString();
     for (ProjectItem* item : itemsInTreeOrder(selectedItems()))
-        ctx.selectionGuids.append(item->guid);
+        ctx.selectionGuids.append(item->guid());
     ctx.selectionFolders = selectedFolders();
     if (PhysicalFolder* folder = folderMap_.value(current)) {
         ctx.kind = ProjectItemMenuController::ContextKind::Folder;
         ctx.contextFolder = folder;
     } else if (ProjectItem* item = itemMap_.value(current)) {
         ctx.kind = ProjectItemMenuController::ContextKind::Object;
-        ctx.contextItemGuid = item->guid;
+        ctx.contextItemGuid = item->guid();
     } else if (current && address.valid && address.isBucketRoot) {
         ctx.kind = ProjectItemMenuController::ContextKind::BucketRoot;
     } else {
@@ -994,8 +995,8 @@ void ProjectTreePanel::updateBucketRows()
 {
     const auto changed = ProjectManager::instance().bucketsWithPendingFileChanges();
     for (auto it = categoryFolders_.cbegin(); it != categoryFolders_.cend(); ++it) {
-        const bool dirty = changed.contains(it.key());
-        const QString name = ProjectManager::bucketDisplayName(it.key());
+        const QString& name = it.key();
+        const bool dirty = changed.contains(name);
         it.value()->setText(0, dirty ? name + QStringLiteral(" *") : name);
         QFont font = it.value()->font(0);
         font.setItalic(dirty);
@@ -1067,7 +1068,7 @@ void ProjectTreePanel::saveItemExpansion() const
     QSettings settings;
     settings.beginGroup(itemExpansionSettingsKey_);
     for (auto it = itemMap_.cbegin(); it != itemMap_.cend(); ++it)
-        settings.setValue(it.value()->guid.toString(QUuid::WithoutBraces), it.key()->isExpanded());
+        settings.setValue(it.value()->guid().toString(QUuid::WithoutBraces), it.key()->isExpanded());
 }
 
 void ProjectTreePanel::updateFolderExpansionPaths()
@@ -1185,7 +1186,7 @@ void ProjectTreePanel::rebuildTree()
 
     std::function<void(ProjectItem*, QTreeWidgetItem*)> addChildren =
         [this, &addChildren](ProjectItem* item, QTreeWidgetItem* treeItem) {
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
         {
             if (!child) continue;
             if (child->type == ProjectItem::Type::Bus)
@@ -1194,7 +1195,7 @@ void ProjectTreePanel::rebuildTree()
             QTreeWidgetItem* childTreeItem = createTreeItem(child.get());
             treeItem->addChild(childTreeItem);
             addToItemMap(childTreeItem, child.get());
-            childTreeItem->setExpanded(itemExpansion_.value(child->guid, false));
+            childTreeItem->setExpanded(itemExpansion_.value(child->guid(), false));
 
             addChildren(child.get(), childTreeItem);
         }
@@ -1228,7 +1229,7 @@ void ProjectTreePanel::rebuildTree()
         QTreeWidgetItem* rootTreeItem = createTreeItem(const_cast<ProjectItem*>(root));
         slotParent->addChild(rootTreeItem);
         addToItemMap(rootTreeItem, const_cast<ProjectItem*>(root));
-        rootTreeItem->setExpanded(itemExpansion_.value(root->guid, true));
+        rootTreeItem->setExpanded(itemExpansion_.value(root->guid(), true));
 
         addChildren(const_cast<ProjectItem*>(root), rootTreeItem);
     }
@@ -1281,9 +1282,9 @@ void ProjectTreePanel::rebuildBusTree()
         QTreeWidgetItem* row = createTreeItem(item);
         parentRow->addChild(row);
         addToItemMap(row, item);
-        row->setExpanded(itemExpansion_.value(item->guid, true));
+        row->setExpanded(itemExpansion_.value(item->guid(), true));
 
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             if (child) addBus(child.get(), row);
         return row;
     };
@@ -1350,7 +1351,7 @@ ProjectTreePanel::ViewState ProjectTreePanel::captureViewState()
     state.currentFolder = selectedFolder();
     state.currentBucket = categoryFolders_.key(treeWidget_->currentItem());
     for (auto it = itemMap_.cbegin(); it != itemMap_.cend(); ++it)
-        itemExpansion_.insert(it.value()->guid, it.key()->isExpanded());
+        itemExpansion_.insert(it.value()->guid(), it.key()->isExpanded());
     for (auto it = folderMap_.cbegin(); it != folderMap_.cend(); ++it) {
         state.folderExpansion.insert(it.value(), it.key()->isExpanded());
         const QString path = folderRowPaths_.value(it.value());
@@ -1370,7 +1371,7 @@ void ProjectTreePanel::restoreViewState(const ViewState& state)
 {
     const QSignalBlocker blocker(treeWidget_);
     for (auto it = itemMap_.cbegin(); it != itemMap_.cend(); ++it) {
-        const auto expanded = itemExpansion_.constFind(it.value()->guid);
+        const auto expanded = itemExpansion_.constFind(it.value()->guid());
         if (expanded != itemExpansion_.cend()) it.key()->setExpanded(expanded.value());
     }
     for (auto it = state.folderExpansion.cbegin(); it != state.folderExpansion.cend(); ++it) {
@@ -1433,7 +1434,7 @@ void ProjectTreePanel::selectResultItems(const QList<ProjectItem*>& items)
 {
     QList<ProjectItem*> live;
     for (ProjectItem* item : items) {
-        if (item && ProjectManager::instance().findItemByGuid(item->guid) == item)
+        if (item && ProjectManager::instance().findItemByGuid(item->guid()) == item)
             live.append(item);
     }
     if (live.isEmpty()) {
@@ -1476,7 +1477,7 @@ void ProjectTreePanel::setItemColorViaDialog(const QList<ProjectItem*>& items)
     QList<QUuid> guids;
     for (ProjectItem* item : items) {
         if (!item) return;
-        guids.append(item->guid);
+        guids.append(item->guid());
     }
     const uint32_t initialColor = items.front()->color;
     QColor initial = initialColor != 0
@@ -1510,21 +1511,21 @@ void ProjectTreePanel::onItemCreated(ProjectItem* item)
     const QSignalBlocker blocker(treeWidget_);
 
     QTreeWidgetItem* parentTreeItem = nullptr;
-    if (!item->parent)
+    if (!item->parent())
     {
         ProjectData* project = ProjectManager::instance().currentProject();
         if (!project) return;
 
         QString parentFolder;
         const PhysicalFolder* folder = nullptr;
-        if (ProjectFileBinding* binding = findFileBindingForItem(*project, item)) {
+        if (const ProjectFileBinding* binding = findFileBindingForItem(*project, item)) {
             parentFolder = binding->parentFolder;
             folder = project->folderForItem(item);
         }
         if (parentFolder.isEmpty())
         {
             qWarning() << "[ProjectTreePanel] onItemCreated: top-level item"
-                       << item->name << "has no bucket owner; tree out of sync";
+                       << item->name() << "has no bucket owner; tree out of sync";
             return;
         }
 
@@ -1533,7 +1534,7 @@ void ProjectTreePanel::onItemCreated(ProjectItem* item)
 
         parentTreeItem = folder ? ensureFolderRow(folder) : categoryItem;
     } else {
-        parentTreeItem = findTreeItem(item->parent);
+        parentTreeItem = findTreeItem(item->parent());
     }
     if (!parentTreeItem) return;
 
@@ -1543,7 +1544,7 @@ void ProjectTreePanel::onItemCreated(ProjectItem* item)
 
     populateCreatedSubtree(item, newItem);
 
-    newItem->setExpanded(itemExpansion_.value(item->guid, true));
+    newItem->setExpanded(itemExpansion_.value(item->guid(), true));
 }
 
 void ProjectTreePanel::onItemRenamed(ProjectItem* item, const QString& oldName)
@@ -1572,10 +1573,10 @@ void ProjectTreePanel::onItemPropertyChanged(ProjectItem* item, const QString& p
             const auto state = captureViewState();
             const QSignalBlocker blocker(treeWidget_);
             for (int targetIndex = 0;
-                 targetIndex < static_cast<int>(item->children.size());
+                 targetIndex < static_cast<int>(item->children().size());
                  ++targetIndex) {
                 QTreeWidgetItem* childTree = findTreeItem(
-                    item->children[static_cast<size_t>(targetIndex)].get());
+                    item->children()[static_cast<size_t>(targetIndex)].get());
                 if (!childTree || childTree->parent() != treeItem) continue;
                 const int currentIndex = treeItem->indexOfChild(childTree);
                 if (currentIndex == targetIndex) continue;
@@ -1602,7 +1603,7 @@ void ProjectTreePanel::onProjectSaved()
 void ProjectTreePanel::onItemDeleted(ProjectItem* item)
 {
     if (item && contextItem_) {
-        for (ProjectItem* p = contextItem_; p; p = p->parent) {
+        for (ProjectItem* p = contextItem_; p; p = p->parent()) {
             if (p == item) {
                 contextItem_ = nullptr;
                 break;
@@ -1671,8 +1672,8 @@ void ProjectTreePanel::onItemMoved(ProjectItem* item, ProjectItem* oldParent, Pr
 
         if (oldParent == newParent) {
             int targetIndex = 0;
-            for (int i = 0; i < static_cast<int>(newParent->children.size()); ++i) {
-                if (newParent->children[static_cast<size_t>(i)].get() == item) {
+            for (int i = 0; i < static_cast<int>(newParent->children().size()); ++i) {
+                if (newParent->children()[static_cast<size_t>(i)].get() == item) {
                     targetIndex = i;
                     break;
                 }
@@ -1860,16 +1861,16 @@ void ProjectTreePanel::batchMove(const QString& targetFolder)
 
     ProjectItem* targetParent = nullptr;
     if (auto* project = ProjectManager::instance().currentProject()) {
-        targetParent = project->findItemBySelector(targetFolder);
+        targetParent = resolveObject(project, targetFolder).item;
     }
-    if (!targetParent || targetParent->parent)
+    if (!targetParent || targetParent->parent())
     {
         showWarningMessage(this, tr("Batch Move"),
             tr("Target Pack is missing or ambiguous: %1. Select it by GUID.").arg(targetFolder));
         return;
     }
 
-    items.removeIf([targetParent](const ProjectItem* item) { return item->parent == targetParent; });
+    items.removeIf([targetParent](const ProjectItem* item) { return item->parent() == targetParent; });
     if (!items.isEmpty() && ProjectManager::instance().moveItems(items, targetParent))
     {
         qDebug() << "[ProjectTreePanel] Moved" << items.size() << "items to" << targetFolder;
@@ -1958,7 +1959,7 @@ void ProjectTreePanel::onItemClicked(QTreeWidgetItem* item, int column)
         switch (projItem->type)
         {
             case ProjectItem::Type::Action:
-                emit actionSelected(projItem->name);
+                emit actionSelected(projItem->name());
                 break;
             case ProjectItem::Type::Sound:
                 emit audioFileSelected(
@@ -1997,14 +1998,14 @@ void ProjectTreePanel::onItemExpanded(QTreeWidgetItem* item)
 {
     if (PhysicalFolder* folder = folderMap_.value(item)) setFolderExpanded(folder, true);
     if (ProjectItem* projItem = itemMap_.value(item, nullptr))
-        itemExpansion_.insert(projItem->guid, true);
+        itemExpansion_.insert(projItem->guid(), true);
 }
 
 void ProjectTreePanel::onItemCollapsed(QTreeWidgetItem* item)
 {
     if (PhysicalFolder* folder = folderMap_.value(item)) setFolderExpanded(folder, false);
     if (ProjectItem* projItem = itemMap_.value(item, nullptr))
-        itemExpansion_.insert(projItem->guid, false);
+        itemExpansion_.insert(projItem->guid(), false);
 }
 
 void ProjectTreePanel::onSearchTextChanged(const QString& )
@@ -2031,7 +2032,7 @@ void ProjectTreePanel::importFilesToTarget(const QStringList& files, ProjectItem
     ProjectItem* targetSound = contextItem && contextItem->type == ProjectItem::Type::Sound
         ? contextItem : nullptr;
 
-    ProjectFileBinding* targetBinding = nullptr;
+    const ProjectFileBinding* targetBinding = nullptr;
     ProjectItem* importParent = nullptr;
     bool rootLevelImport = false;
 
@@ -2046,7 +2047,7 @@ void ProjectTreePanel::importFilesToTarget(const QStringList& files, ProjectItem
         if (placement.kind == ImportPlacementKind::Rejected)
         {
             showWarningMessage(this, tr("Import Audio"),
-                tr("'%1' cannot contain imported audio.").arg(contextItem->name));
+                tr("'%1' cannot contain imported audio.").arg(contextItem->name()));
             return;
         }
         importParent = placement.parent;
@@ -2275,7 +2276,7 @@ bool ProjectTreePanel::wouldCreateCycle(const ProjectItem* item, const ProjectIt
 {
     if (!item || !target) return false;
 
-    for (const ProjectItem* cursor = target; cursor; cursor = cursor->parent) {
+    for (const ProjectItem* cursor = target; cursor; cursor = cursor->parent()) {
         if (cursor == item) {
             return true;
         }
@@ -2295,7 +2296,7 @@ void ProjectTreePanel::onInternalMoveRequested(ProjectItem* projectItem,
         && ItemTypeCatalog::isFolderAddressable(projectItem->type)
         && ItemTypeCatalog::folderNameOf(ItemTypeCatalog::bucketOf(projectItem->type))
                == bucketKey) {
-        if (!projectItem->parent
+        if (!projectItem->parent()
             && ProjectManager::instance().currentProject()->itemFolderPath(projectItem) == folderPath)
             return;
         ProjectManager::instance().moveEntriesToFolder({projectItem}, {}, bucketKey, folderPath);
@@ -2318,16 +2319,16 @@ void ProjectTreePanel::onInternalMoveRequested(ProjectItem* projectItem,
         return;
     }
 
-    qDebug() << "[ProjectTreePanel] Moving item:" << projectItem->name
-             << "to:" << targetParent->name;
+    qDebug() << "[ProjectTreePanel] Moving item:" << projectItem->name()
+             << "to:" << targetParent->name();
 
     ProjectManager::instance().moveItems({projectItem}, targetParent);
 }
 
 void ProjectTreePanel::updateItemLabel(QTreeWidgetItem* row, const ProjectItem& item) const
 {
-    const bool dirty = item.isDirtyObject();
-    const QString name = objectLabels_ ? objectLabels_->label(item) : item.name;
+    const bool dirty = ProjectManager::instance().isItemDirty(item);
+    const QString name = objectLabels_ ? objectLabels_->label(item) : item.name();
     row->setText(0, dirty ? name + QStringLiteral(" *") : name);
     QFont font = row->font(0);
     font.setItalic(dirty);
@@ -2372,7 +2373,7 @@ void ProjectTreePanel::updateTreeItem(QTreeWidgetItem* treeItem, ProjectItem* pr
 
 QTreeWidgetItem* ProjectTreePanel::createTreeItem(ProjectItem* item)
 {
-    QTreeWidgetItem* treeItem = new ProjectTreeRow(item->guid);
+    QTreeWidgetItem* treeItem = new ProjectTreeRow(item->guid());
     treeItem->setFlags(treeItem->flags() | Qt::ItemIsEditable);
 
     updateTreeItem(treeItem, item);

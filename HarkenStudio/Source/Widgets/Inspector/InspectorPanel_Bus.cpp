@@ -37,17 +37,17 @@ void InspectorPanelPrivate::setupBusPage()
 }
 
 
-void InspectorPanel::showBusInspector(uint32_t busID)
+void InspectorPanel::showBusInspector(const QUuid& busGuid)
 {
     placementContext_.reset();
-    if (busID == UINT32_MAX) { showEmpty(); return; }
-    auto* item = ProjectManager::instance().findBusItem(busID);
+    if (busGuid.isNull()) { showEmpty(); return; }
+    auto* item = ProjectManager::instance().findBusItem(busGuid);
     if (!item)               { showEmpty(); return; }
     d->clearItemBindings();
     d->currentBusItem_ = item;
 
     d->ensurePageBuilt(InspectorPanelPrivate::PageBus);
-    d->updateContext(ItemTypeCatalog::displayName(ProjectItem::Type::Bus), item->name);
+    d->updateContext(ItemTypeCatalog::displayName(ProjectItem::Type::Bus), item->name());
 
     d->busEngine_->bindItem(item);
     d->stack_->setCurrentIndex(InspectorPanelPrivate::PageBus);

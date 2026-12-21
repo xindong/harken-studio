@@ -17,6 +17,7 @@
 #include "Tooling/Harkenizer/Core/PackMediaPreparation.h"
 #include "NameValidator.h"
 #include "ItemTypeCatalog.h"
+#include "ObjectRegistry.h"
 #include "ProjectTypes.h"
 #include "ProjectSchemaGenerated.h"
 #include "ProjectSchemaValidator.h"
@@ -378,20 +379,84 @@ bool scanOutputFiles(const QDir& dir, QStringList* names, QStringList* packs, QS
     return true;
 }
 
-bool preserveOutputFileSpelling(const QString& path, QString* error)
-{
 #ifdef Q_OS_WIN
+QString existingOutputName(const QString& path)
+{
     const QString nativePath = QDir::toNativeSeparators(path);
     WIN32_FIND_DATAW found;
     const HANDLE handle = FindFirstFileW(reinterpret_cast<LPCWSTR>(nativePath.utf16()), &found);
-    if (handle == INVALID_HANDLE_VALUE) {
+    if (handle == INVALID_HANDLE_VALUE) return {};
+    FindClose(handle);
+    return QString::fromWCharArray(found.cFileName);
+}
+
+bool canOpenPath(const QString& path, DWORD access)
+{
+    const QString native = QDir::toNativeSeparators(path);
+    const HANDLE handle = CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()), access,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    CloseHandle(handle);
+    return true;
+}
+#endif
+
+QString blockedOutputReason(const QString& path, bool removeOnly)
+{
+    const QFileInfo target(path);
+    if (target.isDir()) return QStringLiteral("Target is a directory");
+    if (target.isSymLink()) return QStringLiteral("Target is a symbolic link");
+    if (target.exists()) {
+        if (!target.isFile()) return QStringLiteral("Target is not a regular file");
+        if (!target.isWritable()) return QStringLiteral("Read-only file");
+#ifdef Q_OS_WIN
+        if (!canOpenPath(path, removeOnly ? DELETE : FILE_WRITE_DATA | DELETE))
+            return removeOnly ? QStringLiteral("Cannot delete file") : QStringLiteral("Cannot replace file");
+        if (removeOnly) return {};
+#endif
+    } else if (removeOnly) {
+        return {};
+    }
+    const QString targetParent = QDir::cleanPath(target.absolutePath());
+    QString current = targetParent;
+    QFileInfo parent(current);
+    while (!parent.exists() && !parent.isRoot()) {
+        const QString next = QDir::cleanPath(parent.absolutePath());
+        if (next.isEmpty() || next == current) break;
+        current = next;
+        parent = QFileInfo(current);
+    }
+    if (!parent.isDir()) return QStringLiteral("Parent path is not a directory");
+    const QString parentPath = QDir::cleanPath(parent.absoluteFilePath());
+#ifdef Q_OS_WIN
+    if (!canOpenPath(parentPath, parentPath == targetParent ? FILE_ADD_FILE : FILE_ADD_SUBDIRECTORY))
+        return QStringLiteral("Cannot create output in directory");
+#else
+    if (!parent.isWritable() || !parent.isExecutable())
+        return removeOnly ? QStringLiteral("Cannot delete file") : QStringLiteral("Cannot write to directory");
+    struct stat directory{}, file{};
+    if (target.exists() && ::stat(QFile::encodeName(parentPath), &directory) == 0
+        && (directory.st_mode & S_ISVTX) && geteuid() != 0 && geteuid() != directory.st_uid
+        && (::stat(QFile::encodeName(path), &file) != 0 || geteuid() != file.st_uid))
+        return removeOnly ? QStringLiteral("Cannot delete file") : QStringLiteral("Cannot replace file");
+#endif
+    return {};
+}
+
+bool preserveOutputFileSpelling(const QString& path, QString* error,
+                                const PackOutputApproval* approval = nullptr)
+{
+#ifdef Q_OS_WIN
+    const QString existingName = existingOutputName(path);
+    if (existingName.isEmpty()) {
         *error = QStringLiteral("Cannot inspect output file name: %1").arg(path);
         return false;
     }
-    FindClose(handle);
     const QFileInfo file(path);
-    const QString existingName = QString::fromWCharArray(found.cFileName);
+    const QString nativePath = QDir::toNativeSeparators(path);
     if (existingName != file.fileName()) {
+        if (approval && !approval->allowsWrite(path, error)) return false;
         const QString existingPath = QDir::toNativeSeparators(file.dir().filePath(existingName));
         if (!MoveFileExW(reinterpret_cast<LPCWSTR>(existingPath.utf16()),
                          reinterpret_cast<LPCWSTR>(nativePath.utf16()), MOVEFILE_REPLACE_EXISTING)) {
@@ -402,12 +467,15 @@ bool preserveOutputFileSpelling(const QString& path, QString* error)
 #else
     Q_UNUSED(path);
     Q_UNUSED(error);
+    Q_UNUSED(approval);
 #endif
     return true;
 }
 
-bool writeJson(const QString& path, const QJsonObject& object, QString* error)
+bool writeJson(const QString& path, const QJsonObject& object, QString* error,
+               const PackOutputApproval* approval = nullptr)
 {
+    if (approval && !approval->allowsWrite(path, error)) return false;
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         if (error)
@@ -493,55 +561,6 @@ bool isPlayableType(ProjectItem::Type type)
         || type == ProjectItem::Type::Layer;
 }
 
-const ProjectItem* findAction(const ProjectData& project, harken::studio::types::ObjectId stableId)
-{
-    const auto units = ProjectPackExporter::CollectActionPackUnits(project);
-    uint32_t objectId = 0;
-    for (const auto& unit : units) {
-        if (unit.stableId == stableId)
-            objectId = unit.objectID;
-    }
-    if (objectId == 0)
-        return nullptr;
-    const ProjectItem* found = nullptr;
-    for (const auto* binding : project.allFileBindings()) {
-        if (!binding || !binding->rootItem)
-            continue;
-        std::function<void(const ProjectItem*)> walk = [&](const ProjectItem* item) {
-            if (!item || found)
-                return;
-            if (item->objectID == objectId)
-                found = item;
-            for (const auto& child : item->children)
-                walk(child.get());
-        };
-        walk(binding->rootItem.get());
-    }
-    return found;
-}
-
-const ProjectItem* findItemByStableId(const ProjectData& project, harken::studio::types::ObjectId stableId)
-{
-    const ProjectItem* found = nullptr;
-    std::function<void(const ProjectItem*)> walk = [&](const ProjectItem* item) {
-        if (!item || found)
-            return;
-        const harken::studio::types::ObjectId itemId =
-            item->runtimeId();
-        if (itemId == stableId)
-            found = item;
-        for (const auto& child : item->children)
-            walk(child.get());
-    };
-    if (project.root)
-        walk(project.root.get());
-    for (const auto* binding : project.allFileBindings()) {
-        if (binding && binding->rootItem)
-            walk(binding->rootItem.get());
-    }
-    return found;
-}
-
 harken::studio::types::ObjectId itemStableId(const ProjectItem& item)
 {
     return item.runtimeId();
@@ -579,7 +598,7 @@ bool validateVariableDeclarationForExport(const ProjectItem* item,
     const harken::studio::types::ObjectId id = itemStableId(*item);
     QString labelsError;
     if (source->rangeMin < 0.0f || !VariableSemantics::validateLabels(source->labels, &labelsError)) {
-        if (error) *error = QStringLiteral("Variable '%1': %2").arg(item->name,
+        if (error) *error = QStringLiteral("Variable '%1': %2").arg(item->name(),
             labelsError.isEmpty() ? QStringLiteral("rangeMin must be non-negative") : labelsError);
         return false;
     }
@@ -747,8 +766,8 @@ bool encodeVariablePolicyOverlay(
     rows.reserve(world.variableCount);
     for (std::uint32_t i = 0; i < world.variableCount; ++i) {
         const auto& def = world.variables[i];
-        const ProjectItem* item = findItemByStableId(project, def.variableId);
-        if (!item || !NameValidator::validateItemName(item->name, ProjectItem::Type::Variable)) {
+        const ProjectItem* item = project.registry().item(authoringUuid(def.variableId));
+        if (!item || !NameValidator::validateItemName(item->name(), ProjectItem::Type::Variable)) {
             if (error) *error = QStringLiteral("Variable has an invalid callable name");
             return false;
         }
@@ -845,21 +864,21 @@ bool fillInitPackMetadata(const harken::studio::build::ContainerWorldInstallView
     QJsonArray variables;
     QSet<QString> names;
     for (std::uint32_t i = 0; i < world.variableCount; ++i) {
-        const auto* item = findItemByStableId(project, world.variables[i].variableId);
+        const auto* item = project.registry().item(authoringUuid(world.variables[i].variableId));
         if (!item || item->type != ProjectItem::Type::Variable
-            || !NameValidator::validateItemName(item->name, item->type)
-            || names.contains(item->name)) {
+            || !NameValidator::validateItemName(item->name(), item->type)
+            || names.contains(item->name())) {
             if (error) *error = QStringLiteral("Invalid Variable publication identity or name");
             return false;
         }
-        names.insert(item->name);
+        names.insert(item->name());
         QJsonArray labels;
         for (const auto& label : VariableSemantics::effectiveLabels(*item->comp<VVariable>())) {
             if (label.name.isEmpty()) continue;
             labels.append(QJsonObject{{QStringLiteral("name"), label.name},
                 {QStringLiteral("guid"), objectIdString(runtimeObjectId(label.id))}});
         }
-        variables.append(QJsonObject{{QStringLiteral("name"), item->name},
+        variables.append(QJsonObject{{QStringLiteral("name"), item->name()},
             {QStringLiteral("guid"), objectIdString(item->runtimeId())},
             {QStringLiteral("labels"), labels}});
     }
@@ -950,6 +969,14 @@ std::set<harken::studio::types::ObjectId> packMetadataObjectIds(
     return ids;
 }
 
+QString packMetadataObjectPath(const ProjectItem& item)
+{
+    QStringList names;
+    for (const ProjectItem* current = &item; current; current = current->parent())
+        names.prepend(current->name());
+    return QLatin1Char('\\') + names.join(QLatin1Char('\\'));
+}
+
 bool fillPackMetadata(const ProjectData& project, const PackMeta& pack,
                       const std::set<harken::studio::types::ObjectId>& ids,
                       const std::unordered_map<harken::studio::types::ObjectId, const ProjectItem*>& items,
@@ -971,9 +998,9 @@ bool fillPackMetadata(const ProjectData& project, const PackMeta& pack,
         const auto& item = *found->second;
         objects.append(QJsonObject{
             {QStringLiteral("guid"), objectIdString(id)},
-            {QStringLiteral("name"), item.name},
+            {QStringLiteral("name"), item.name()},
             {QStringLiteral("type"), ItemTypeCatalog::canonicalName(item.type)},
-            {QStringLiteral("path"), item.objectPath()}});
+            {QStringLiteral("path"), packMetadataObjectPath(item)}});
     }
     packMetadata->insert(QStringLiteral("metadata"), QJsonObject{
         {QStringLiteral("packStableId"), QString::number(pack.packStableId)},
@@ -1007,7 +1034,7 @@ bool fillWaveformPackMetadata(const CanonicalPackSetExportRequest& request,
                 *error = QStringLiteral("Export canceled");
                 return false;
             }
-            const auto* item = findItemByStableId(project, media.soundStableId);
+            const auto* item = project.registry().item(authoringUuid(media.soundStableId));
             const auto* sound = item ? item->comp<VSound>() : nullptr;
             const auto* source = sound ? SoundSourceSemantics::findEntry(*sound, media.sourceEntryId) : nullptr;
             const auto conversion = snapshot.media.request(
@@ -1043,6 +1070,9 @@ bool fillWaveformPackMetadata(const CanonicalPackSetExportRequest& request,
                 const QString path = waveformDir.filePath(fileName);
                 if (!request.options.packBuildState || !request.options.packBuildState->isWaveformCurrent(
                         pack.fileName, packMetadataDir.relativeFilePath(path))) {
+                    if (request.options.outputApproval
+                        && !request.options.outputApproval->allowsWrite(path, error))
+                        return false;
                     QSaveFile file(path);
                     if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
                         *error = QStringLiteral("Cannot write waveform '%1'").arg(path);
@@ -2393,7 +2423,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         result.error = PathUtils::packBuildOutputLocationError();
         return result;
     }
-    if (!validateProjectObjectIdentities(project, &result.error)) {
+    if (!ObjectRegistry::validateProject(project, &result.error)) {
         if (result.error.isEmpty())
             result.error = QStringLiteral("Action identity registration failed");
         return result;
@@ -2498,7 +2528,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         record.language = pack.language;
         if (!pack.grouped && !pack.actionStableIds.empty()) {
             const ProjectItem* action = actionFor(pack.actionStableIds.front());
-            if (action) record.objectID = action->objectID;
+            if (action) record.objectGuid = action->guid();
         }
         outRecords->push_back(std::move(record));
     };
@@ -2606,7 +2636,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             for (const ActionClosureDiagnostic& diagnostic : variant.closure.diagnostics) {
                 if (diagnostic.code != ActionClosureDiagnosticCode::AmbiguousSourceSelection)
                     continue;
-                const ProjectItem* item = findItemByStableId(project, diagnostic.objectStableId);
+                const ProjectItem* item = project.registry().item(authoringUuid(diagnostic.objectStableId));
                 const auto* sound = item ? item->comp<VSound>() : nullptr;
                 if (sound && sound->distinguishLanguage)
                     recordFailure(content, QStringLiteral("Pack '%1' on %2/%3: %4")
@@ -2782,7 +2812,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                     ? exporter.exportSingleActionPack(
                         project, *action, path, contentOpts, entries)
                     : exporter.ExportActionPack(
-                        project, action->name, path, contentOpts, entries);
+                        project, action->name(), path, contentOpts, entries);
                 appendMedia(member.media);
                 if (!member.success) {
                     member.media = std::move(unit.media);
@@ -2921,7 +2951,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         if (!item) return false;
         bool required = requiredDefinitions.count(item->runtimeId()) != 0
             || previousInitLayerIds.count(item->runtimeId()) != 0;
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             required = collectLayers(child.get()) || required;
         if (required && item->type == ProjectItem::Type::Layer)
             sharedLayerIds.insert(item->runtimeId());
@@ -3017,10 +3047,10 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                                     return true;
                                 if (diagnostic.kind != CurrentWorldBuildDiagnosticKind::Definition)
                                     continue;
-                                const auto item = buildOptions.sourceIndex->byObjectId.find(member.objectId);
-                                for (const ProjectItem* ancestor = item == buildOptions.sourceIndex->byObjectId.end()
-                                         ? nullptr : item->second->parent;
-                                     ancestor; ancestor = ancestor->parent)
+                                const auto item = buildOptions.sourceIndex->byQtGuid.find(member.guid);
+                                for (const ProjectItem* ancestor = item == buildOptions.sourceIndex->byQtGuid.end()
+                                         ? nullptr : item->second->parent();
+                                     ancestor; ancestor = ancestor->parent())
                                     if (ancestor->runtimeId() == diagnostic.stableId)
                                         return true;
                             }
@@ -3127,6 +3157,9 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         }
         if (!request.options.currentWorldOutputPath.isEmpty()
             && language == selectedLanguage) {
+            if (request.options.outputApproval
+                && !request.options.outputApproval->allowsWrite(request.options.currentWorldOutputPath, &compileError))
+                return fail(compileError);
             if (!WriteCurrentWorldArtifactV1(request.options.currentWorldOutputPath, world, &compileError))
                 return fail(compileError);
             result.currentWorldSemanticFingerprint = world.identity.runtimeSemanticFingerprint;
@@ -3505,6 +3538,11 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                     harken::studio::build::StampRequirementCoverage(&entry.payload);
                 }
             }
+            if (request.options.outputApproval
+                && !request.options.outputApproval->allowsWrite(path, &unit.error)) {
+                unit.success = false;
+                return unit;
+            }
             unit.success = bridge::PackBuildSession::writeCanonicalPackFile(
                 path, bridge::PackBuildSession::CanonicalPackKind::CanonicalContent, entries, &unit.error);
             unit.outputPath = path;
@@ -3573,6 +3611,11 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                 return std::any_of(meta.previousEntries.begin(), meta.previousEntries.end(),
                     [&](const auto& previous) { return sameEntry(entry, previous); });
             })) return reuse();
+        if (request.options.outputApproval
+            && !request.options.outputApproval->allowsWrite(path, &unit.error)) {
+            unit.success = false;
+            return unit;
+        }
         if (!bridge::PackBuildSession::writeCanonicalPackFile(
                 path,
                 meta.packKind == HK_PACK_KIND_INIT
@@ -3596,7 +3639,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         const auto indexItem = [&](auto&& self, const ProjectItem* item) -> void {
             if (!item || !visited.insert(item).second) return;
             metadataItems.emplace(item->runtimeId(), item);
-            for (const auto& child : item->children) self(self, child.get());
+            for (const auto& child : item->children()) self(self, child.get());
         };
         indexItem(indexItem, project.root.get());
         for (const auto* binding : project.allFileBindings())
@@ -3604,7 +3647,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
     }
     QString waveformOutputRoot;
     QString waveformOutputError;
-    std::unique_ptr<QLockFile> waveformLock;
+    std::shared_ptr<QLockFile> waveformLock;
     QHash<uint32_t, QString> exportedWaveformSources;
     if (project.buildExportWaveforms) {
         waveformOutputRoot = request.options.waveformOutputDir.isEmpty()
@@ -3616,10 +3659,19 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         } else if (!QDir().mkpath(waveformOutputRoot)) {
             waveformOutputError = QStringLiteral("Cannot create waveform output directory '%1'").arg(waveformOutputRoot);
         } else {
-            waveformLock = std::make_unique<QLockFile>(QDir(waveformOutputRoot).filePath(QString::fromLatin1(kWaveformLock)));
-            waveformLock->setStaleLockTime(0);
-            if (!waveformLock->tryLock())
-                waveformOutputError = QStringLiteral("Waveform output is in use: %1").arg(waveformOutputRoot);
+            const QString cleanWaveformRoot = QDir::cleanPath(QFileInfo(waveformOutputRoot).absoluteFilePath());
+            for (const auto& [lockedDir, heldLock] : request.options.waveformLocks) {
+                if (heldLock && PathUtils::isSamePath(cleanWaveformRoot, lockedDir)) {
+                    waveformLock = heldLock;
+                    break;
+                }
+            }
+            if (!waveformLock) {
+                waveformLock = std::make_shared<QLockFile>(QDir(waveformOutputRoot).filePath(QString::fromLatin1(kWaveformLock)));
+                waveformLock->setStaleLockTime(0);
+                if (!waveformLock->tryLock())
+                    waveformOutputError = QStringLiteral("Waveform output is in use: %1").arg(waveformOutputRoot);
+            }
         }
     }
     observeStage(PackBuildObservationStage::WritingPacks);
@@ -3655,15 +3707,24 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                         return false;
                     }
                     if (QFileInfo(oldTarget) == QFileInfo(target)) {
-                        if (!preserveOutputFileSpelling(target, error)) return false;
-                    } else if (!QFile::rename(oldTarget, target)) {
-                        *error = QStringLiteral("Cannot rename published media '%1' to '%2'").arg(oldTarget, target);
-                        return false;
+                        if (!preserveOutputFileSpelling(target, error, request.options.outputApproval.get())) return false;
+                    } else {
+                        if (request.options.outputApproval
+                            && (!request.options.outputApproval->allowsRemove(oldTarget, error)
+                                || !request.options.outputApproval->allowsWrite(target, error)))
+                            return false;
+                        if (!QFile::rename(oldTarget, target)) {
+                            *error = QStringLiteral("Cannot rename published media '%1' to '%2'").arg(oldTarget, target);
+                            return false;
+                        }
                     }
                     current = oldKey == ref.conversionKey;
                 }
             }
             if (!current) {
+                if (request.options.outputApproval
+                    && !request.options.outputApproval->allowsWrite(target, error))
+                    return false;
                 QFile source(conversionCache.filePath(mediaArtifactFileName(ref.conversionKey)));
                 if (!source.open(QIODevice::ReadOnly)) {
                     *error = QStringLiteral("Cannot read converted media '%1' for '%2': %3")
@@ -3722,7 +3783,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                     unit.error = QStringLiteral("Action publication identity is unavailable for '%1'").arg(pack.name);
                 } else {
                     pack.packMetadata = QJsonObject{{QStringLiteral("packMetadataVersion"), HARKEN_PACK_METADATA_VERSION},
-                        {QStringLiteral("name"), action->name}, {QStringLiteral("guid"), objectIdString(action->runtimeId())}};
+                        {QStringLiteral("name"), action->name()}, {QStringLiteral("guid"), objectIdString(action->runtimeId())}};
                 }
             }
             if (unit.success && project.buildExportPackMetadata && !pack.externalMedia.isEmpty())
@@ -3779,15 +3840,18 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                 current.close();
                 if (request.options.packBuildState)
                     request.options.packBuildState->planPack(pack.fileName, pack.packMetadata, !pack.skipped, !unchanged);
-                if (!unchanged) unit.success = writeJson(path, pack.packMetadata, &unit.error);
+                if (!unchanged)
+                    unit.success = writeJson(path, pack.packMetadata, &unit.error, request.options.outputApproval.get());
             }
         }
         if (unit.success) {
             const QFileInfo binary(pack.fileName);
             const QString packMetadataPath = QDir::cleanPath(
                 QDir(binary.path()).filePath(binary.completeBaseName() + QStringLiteral(".json")));
-            unit.success = preserveOutputFileSpelling(liveDir.filePath(pack.fileName), &unit.error)
-                && preserveOutputFileSpelling(liveDir.filePath(packMetadataPath), &unit.error);
+            unit.success = preserveOutputFileSpelling(liveDir.filePath(pack.fileName), &unit.error,
+                    request.options.outputApproval.get())
+                && preserveOutputFileSpelling(liveDir.filePath(packMetadataPath), &unit.error,
+                    request.options.outputApproval.get());
         }
         recordUnit(pack, unit);
         if (!unit.success) {
@@ -3942,11 +4006,45 @@ bool scanRedundantMedia(const QDir& root, const QDir& platform, const ExportPath
     return true;
 }
 
-bool cleanPackExports(const QDir& root, const ProjectData& project,
-                      const ProjectPackExporter::RedundantExportScope& scope,
-                      const QMap<QString, QJsonArray>& outputs,
-                      const std::function<bool()>& cancelCheck,
-                      ProjectPackExporter::ExportResult* result, QStringList* errors)
+QJsonObject buildProjectMetadataJson(const ProjectData& project)
+{
+    QJsonArray platforms;
+    for (const auto& platform : project.platforms)
+        platforms.append(QJsonObject{{QStringLiteral("guid"), ProjectPlatformSemantics::idString(platform.id)},
+            {QStringLiteral("name"), platform.name},
+            {QStringLiteral("basePlatform"), ProjectPlatformSemantics::basePlatformName(platform.basePlatform)}});
+    return QJsonObject{
+        {QStringLiteral("packMetadataVersion"), HARKEN_PACK_METADATA_VERSION},
+        {QStringLiteral("projectGuid"), QUuid(project.projectId).toString(QUuid::WithoutBraces)},
+        {QStringLiteral("projectName"), project.name},
+        {QStringLiteral("studioVersion"), QString::fromUtf8(Harken::BuildInfo::Version.data(),
+            static_cast<qsizetype>(Harken::BuildInfo::Version.size()))},
+        {QStringLiteral("studioSchemaVersion"), ProjectSchema::kProjectSchemaVersion},
+        {QStringLiteral("platforms"), platforms},
+        {QStringLiteral("languages"), QJsonArray::fromStringList(ProjectLanguageSemantics::buildLanguages(project))}};
+}
+
+bool hasHeldWaveformLock(
+    const std::vector<std::pair<QString, std::shared_ptr<QLockFile>>>& locks,
+    const QString& directory)
+{
+    const QString normalized = QDir::cleanPath(QFileInfo(directory).absoluteFilePath());
+    return std::any_of(locks.cbegin(), locks.cend(), [&](const auto& entry) {
+        return entry.second && PathUtils::isSamePath(normalized, entry.first);
+    });
+}
+
+bool collectRedundantExports(const QDir& root, const ProjectData& project,
+                             const ProjectPackExporter::RedundantExportScope& scope,
+                             const QMap<QString, QJsonArray>& outputs,
+                             const std::function<bool()>& cancelCheck,
+                             ProjectPackExporter::ExportResult* result,
+                             QMap<QString, bool>* outCandidates,
+                             ExportPathSet* outWaveformDirectories,
+                             std::vector<std::pair<QString, std::shared_ptr<QLockFile>>>* outWaveformLocks,
+                             QStringList* outUnwritableWaveformDirs,
+                             QStringList* outBusyWaveformDirs = nullptr,
+                             bool emitBusyWarnings = false)
 {
     ExportPathSet neededPacks;
     ExportPathSet neededMedia;
@@ -4023,7 +4121,6 @@ bool cleanPackExports(const QDir& root, const ProjectData& project,
             waveforms.append(file.absoluteFilePath());
     }
     waveforms.removeDuplicates();
-    ExportPathSet waveformDirectories;
     QStringList redundantWaveforms;
     for (const auto& path : waveforms) {
         if (exportCanceled(cancelCheck, &result->error)) return false;
@@ -4050,29 +4147,51 @@ bool cleanPackExports(const QDir& root, const ProjectData& project,
 
     ExportPathSet checkedWaveformDirectories;
     ExportPathSet busyWaveformDirectories;
-    std::vector<std::unique_ptr<QLockFile>> waveformLocks;
-    if (!scope.waveformDirectory.isEmpty()) waveformDirectories.insert(scope.waveformDirectory);
+    ExportPathSet preSkippedWaveformDirectories;
+    for (const QString& skipped : scope.skippedWaveformDirectories)
+        preSkippedWaveformDirectories.insert(skipped);
+    if (outWaveformDirectories && !scope.waveformDirectory.isEmpty())
+        outWaveformDirectories->insert(scope.waveformDirectory);
     for (const auto& path : redundantWaveforms) {
         if (exportCanceled(cancelCheck, &result->error)) return false;
         if (neededWaveforms.contains(path)) continue;
         const auto directory = QFileInfo(path).absolutePath();
         if (!checkedWaveformDirectories.contains(directory)) {
             checkedWaveformDirectories.insert(directory);
-            waveformDirectories.insert(directory);
-            auto lock = std::make_unique<QLockFile>(QDir(directory).filePath(QString::fromLatin1(kWaveformLock)));
-            lock->setStaleLockTime(0);
-            if (lock->tryLock()) {
-                waveformLocks.push_back(std::move(lock));
-            } else {
+            if (outWaveformDirectories) outWaveformDirectories->insert(directory);
+            if (preSkippedWaveformDirectories.contains(directory)) {
                 busyWaveformDirectories.insert(directory);
-                result->addGlobalWarnings({QStringLiteral("Waveform cleanup skipped because the output is being used by another build or cannot be locked: %1")
-                    .arg(directory)});
+                if (emitBusyWarnings) {
+                    result->addGlobalWarnings({QStringLiteral("Waveform cleanup skipped because the output is being used by another build or cannot be locked: %1")
+                        .arg(directory)});
+                }
+            } else if (hasHeldWaveformLock(scope.waveformLocks, directory)
+                || (outWaveformLocks && hasHeldWaveformLock(*outWaveformLocks, directory))) {
+                // Lock is already held by preflight for the lifetime of this build.
+            } else {
+                auto lock = std::make_shared<QLockFile>(QDir(directory).filePath(QString::fromLatin1(kWaveformLock)));
+                lock->setStaleLockTime(0);
+                if (lock->tryLock()) {
+                    if (outWaveformLocks) {
+                        outWaveformLocks->emplace_back(
+                            QDir::cleanPath(QFileInfo(directory).absoluteFilePath()), std::move(lock));
+                    }
+                } else if (outUnwritableWaveformDirs && lock->error() == QLockFile::PermissionError) {
+                    busyWaveformDirectories.insert(directory);
+                    outUnwritableWaveformDirs->append(directory);
+                } else {
+                    busyWaveformDirectories.insert(directory);
+                    if (outBusyWaveformDirs) outBusyWaveformDirs->append(directory);
+                    if (emitBusyWarnings) {
+                        result->addGlobalWarnings({QStringLiteral("Waveform cleanup skipped because the output is being used by another build or cannot be locked: %1")
+                            .arg(directory)});
+                    }
+                }
             }
         }
         if (!busyWaveformDirectories.contains(directory)) candidates.insert(path, false);
     }
 
-    QSet<QString> changedDirectories;
     for (auto candidate = candidates.cbegin(); candidate != candidates.cend(); ++candidate) {
         if (exportCanceled(cancelCheck, &result->error)) return false;
         const auto& path = candidate.key();
@@ -4080,6 +4199,37 @@ bool cleanPackExports(const QDir& root, const ProjectData& project,
         const bool waveform = isWaveformOutputFile(file);
         if (!(waveform ? isSafeWaveform(path) : safePublicationPath(root, root.relativeFilePath(path)))
             || !file.isFile()) continue;
+        outCandidates->insert(path, candidate.value());
+    }
+    return true;
+}
+
+bool cleanPackExports(const QDir& root, const ProjectData& project,
+                      const ProjectPackExporter::RedundantExportScope& scope,
+                      const QMap<QString, QJsonArray>& outputs,
+                      const std::function<bool()>& cancelCheck,
+                      ProjectPackExporter::ExportResult* result, QStringList* errors,
+                      const PackOutputApproval* approval = nullptr)
+{
+    const auto rootPath = root.absolutePath();
+    const auto rootPrefix = directoryPrefix(rootPath);
+    QMap<QString, bool> candidates;
+    ExportPathSet waveformDirectories;
+    std::vector<std::pair<QString, std::shared_ptr<QLockFile>>> waveformLocks;
+    if (!collectRedundantExports(root, project, scope, outputs, cancelCheck, result,
+            &candidates, &waveformDirectories, &waveformLocks, nullptr, nullptr, true))
+        return false;
+
+    QSet<QString> changedDirectories;
+    for (auto candidate = candidates.cbegin(); candidate != candidates.cend(); ++candidate) {
+        if (exportCanceled(cancelCheck, &result->error)) return false;
+        const auto& path = candidate.key();
+        const QFileInfo file(path);
+        QString approvalError;
+        if (approval && !approval->allowsRemove(path, &approvalError)) {
+            errors->append(approvalError);
+            continue;
+        }
         if (!QFile::remove(path)) {
             errors->append(QStringLiteral("Cannot remove redundant export '%1'").arg(path));
             continue;
@@ -4106,12 +4256,839 @@ bool cleanPackExports(const QDir& root, const ProjectData& project,
         if (waveformDirectories.contains(directory) || !safePublicationPath(root, relative)
             || !QDir(directory).isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System))
             continue;
+        QString approvalError;
+        if (approval && !approval->allowsRemove(directory, &approvalError)) {
+            errors->append(approvalError);
+            continue;
+        }
         if (!root.rmdir(relative))
             errors->append(QStringLiteral("Cannot remove empty output directory '%1'").arg(directory));
     }
     return true;
 }
 
+bool readExistingPackPartition(const QString& fullPath, const QString& projectId,
+                               harken::studio::build::CurrentWorldBodyImage* outBody,
+                               harken::studio::build::WorldCapacitySummaryV1* outCapacity,
+                               harken::studio::build::CanonicalBusTriple* outBusTriple = nullptr)
+{
+    QFile file(fullPath);
+    if (!file.open(QIODevice::ReadOnly)) return false;
+    const qint64 fileSize = file.size();
+    const qint64 headerBytes = static_cast<qint64>(harken::studio::build::kPackBytes<HkPackFileHeader>);
+    if (fileSize < headerBytes) return false;
+    const QByteArray rawHeader = file.read(headerBytes);
+    if (rawHeader.size() != headerBytes) return false;
+    harken::studio::build::PackFileHeader header;
+    if (!harken::studio::build::ReadPackFileHeader(
+            reinterpret_cast<const std::uint8_t*>(rawHeader.constData()), &header)
+        || header.formatVersion != HK_PACK_FORMAT_VERSION
+        || header.headerBytes != harken::studio::build::kPackBytes<HkPackFileHeader>)
+        return false;
+    const std::uint64_t entryBytes = harken::studio::build::kPackBytes<HkPackDirectoryEntry>;
+    if (header.entryCount > static_cast<std::uint64_t>(fileSize) / entryBytes) return false;
+    const std::uint64_t dirBytes = static_cast<std::uint64_t>(header.entryCount) * entryBytes;
+    if (header.directoryOffset > static_cast<std::uint64_t>(fileSize)
+        || dirBytes > static_cast<std::uint64_t>(fileSize) - header.directoryOffset)
+        return false;
+    if (!file.seek(static_cast<qint64>(header.directoryOffset))) return false;
+    const QByteArray rawDir = file.read(static_cast<qint64>(dirBytes));
+    if (static_cast<std::uint64_t>(rawDir.size()) != dirBytes) return false;
+    const auto* dirData = reinterpret_cast<const std::uint8_t*>(rawDir.constData());
+    for (std::uint32_t i = 0; i < header.entryCount; ++i) {
+        const auto entry = harken::studio::build::ReadPackDirectoryEntry(dirData + static_cast<std::size_t>(i) * entryBytes);
+        if (entry.kind != HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION) continue;
+        if (entry.size < harken::studio::build::kPackBytes<HkPackCanonicalPartitionHeader>
+            || entry.offset > static_cast<std::uint64_t>(fileSize)
+            || entry.size > static_cast<std::uint64_t>(fileSize) - entry.offset)
+            return false;
+        if (!file.seek(static_cast<qint64>(entry.offset))) return false;
+        const QByteArray payload = file.read(static_cast<qint64>(entry.size));
+        if (static_cast<std::uint64_t>(payload.size()) != entry.size) return false;
+        harken::studio::build::PackCanonicalPartitionHeader partHeader;
+        if (!harken::studio::build::ReadPackCanonicalPartitionHeader(
+                reinterpret_cast<const std::uint8_t*>(payload.constData()), payload.size(), &partHeader))
+            return false;
+        if (!outBody->Decode(reinterpret_cast<const std::uint8_t*>(payload.constData()) + partHeader.headerBytes,
+                static_cast<std::size_t>(partHeader.bodyBytes), partHeader.bodyVintage))
+            return false;
+        if (outBody->ProductionView()->identity.projectId != runtimeObjectId(QUuid(projectId)))
+            return false;
+        *outCapacity = outBody->ProductionView()->capacity;
+        if (outBusTriple) *outBusTriple = harken::studio::build::PartitionBusTriple(partHeader);
+        return true;
+    }
+    return false;
+}
+
+QString normalizeApprovalPath(const QString& path)
+{
+    return QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+}
+
+bool approvalBucketContains(const QMultiHash<QString, QString>& bucket, const QString& normalized)
+{
+    const auto [begin, end] = bucket.equal_range(normalized.toCaseFolded());
+    return std::any_of(begin, end, [&](const QString& recorded) {
+        return PathUtils::isSamePath(normalized, recorded);
+    });
+}
+
+void approvalBucketInsert(QMultiHash<QString, QString>& bucket, const QString& path)
+{
+    const QString normalized = normalizeApprovalPath(path);
+    if (!approvalBucketContains(bucket, normalized))
+        bucket.insert(normalized.toCaseFolded(), normalized);
+}
+
+QString blockedDirectoryReason(const QString& path)
+{
+    const QFileInfo info(path);
+    if (info.isSymLink()) return QStringLiteral("Target is a symbolic link");
+    if (info.exists()) {
+        if (!info.isDir()) return QStringLiteral("Target is not a directory");
+        return {};
+    }
+    const QString cleanTarget = QDir::cleanPath(info.absoluteFilePath());
+    QString current = cleanTarget;
+    QFileInfo parent(current);
+    while (!parent.exists() && !parent.isRoot()) {
+        const QString next = QDir::cleanPath(parent.absolutePath());
+        if (next.isEmpty() || next == current) break;
+        current = next;
+        parent = QFileInfo(current);
+    }
+    if (parent.isSymLink()) return QStringLiteral("Parent path is a symbolic link");
+    if (!parent.isDir()) return QStringLiteral("Parent path is not a directory");
+    const QString parentPath = QDir::cleanPath(parent.absoluteFilePath());
+#ifdef Q_OS_WIN
+    if (!canOpenPath(parentPath, FILE_ADD_SUBDIRECTORY))
+        return QStringLiteral("Cannot create output in directory");
+#else
+    if (!parent.isWritable() || !parent.isExecutable())
+        return QStringLiteral("Cannot write to directory");
+#endif
+    return {};
+}
+
+QString blockedDirectoryRemovalReason(const QString& path)
+{
+    const QFileInfo target(path);
+    if (target.isSymLink()) return QStringLiteral("Target is a symbolic link");
+    if (!target.exists()) return {};
+    if (!target.isDir()) return QStringLiteral("Target is not a directory");
+#ifdef Q_OS_WIN
+    if (!canOpenPath(path, DELETE))
+        return QStringLiteral("Cannot remove empty output directory");
+#else
+    const QString parentPath = QDir::cleanPath(target.absolutePath());
+    const QFileInfo parent(parentPath);
+    if (!parent.isDir() || !parent.isWritable() || !parent.isExecutable())
+        return QStringLiteral("Cannot remove empty output directory");
+    struct stat directory{}, child{};
+    if (::stat(QFile::encodeName(parentPath), &directory) == 0
+        && (directory.st_mode & S_ISVTX) && geteuid() != 0 && geteuid() != directory.st_uid
+        && (::stat(QFile::encodeName(path), &child) != 0 || geteuid() != child.st_uid))
+        return QStringLiteral("Cannot remove empty output directory");
+#endif
+    return {};
+}
+
+}
+
+void PackOutputApproval::addWrite(const QString& path)
+{
+    approvalBucketInsert(writes, path);
+}
+
+void PackOutputApproval::addRemove(const QString& path)
+{
+    approvalBucketInsert(removals, path);
+}
+
+bool PackOutputApproval::allowsWrite(const QString& path, QString* error) const
+{
+    if (approvalBucketContains(writes, normalizeApprovalPath(path))) return true;
+    if (error)
+        *error = QStringLiteral("Pack preflight missed write target: %1").arg(QDir::cleanPath(path));
+    return false;
+}
+
+bool PackOutputApproval::allowsRemove(const QString& path, QString* error) const
+{
+    if (approvalBucketContains(removals, normalizeApprovalPath(path))) return true;
+    if (error)
+        *error = QStringLiteral("Pack preflight missed removal target: %1").arg(QDir::cleanPath(path));
+    return false;
+}
+
+PackOutputPreflightResult PreflightPackOutputs(
+    const QString& outputRoot, const ProjectData& project,
+    const QStringList& platforms, const ProjectPackExporter::ExportOptions& options,
+    const std::optional<ProjectPackExporter::RedundantExportScope>& cleanupScope,
+    const std::function<bool()>& cancelCheck)
+{
+    PackOutputPreflightResult preflight;
+    const auto isCanceled = [&] { return cancelCheck && cancelCheck(); };
+    if (isCanceled()) {
+        preflight.canceled = true;
+        return preflight;
+    }
+
+    auto approval = std::make_shared<PackOutputApproval>();
+    QMultiHash<QString, QString> renameTargets;
+    QMultiHash<QString, QPair<QString, QString>> directBlocked;
+    QStringList writeList;
+    QStringList removeList;
+    const auto addWrite = [&](const QString& path) {
+        const QString normalized = normalizeApprovalPath(path);
+        if (!approvalBucketContains(approval->writes, normalized)) {
+            approval->writes.insert(normalized.toCaseFolded(), normalized);
+            writeList.append(QDir::cleanPath(path));
+        }
+    };
+    const auto addRemove = [&](const QString& path) {
+        const QString normalized = normalizeApprovalPath(path);
+        if (!approvalBucketContains(approval->removals, normalized)) {
+            approval->removals.insert(normalized.toCaseFolded(), normalized);
+            removeList.append(QDir::cleanPath(path));
+        }
+    };
+    const auto addRenameTarget = [&](const QString& path) {
+        approvalBucketInsert(renameTargets, path);
+    };
+    const auto hasDirectBlocked = [&](const QString& path) {
+        const QString normalized = normalizeApprovalPath(path);
+        const auto [begin, end] = directBlocked.equal_range(normalized.toCaseFolded());
+        return std::any_of(begin, end, [&](const QPair<QString, QString>& item) {
+            return PathUtils::isSamePath(normalized, item.first);
+        });
+    };
+    const auto addBlocked = [&](const QString& path, const QString& reason) {
+        const QString clean = QDir::cleanPath(path);
+        const QString normalized = normalizeApprovalPath(clean);
+        if (!hasDirectBlocked(normalized))
+            directBlocked.insert(normalized.toCaseFolded(), {clean, reason});
+    };
+
+    const QDir rootDir(outputRoot);
+    const QString packExt = bridge::packArtifactExtension();
+    QMap<QString, QJsonArray> expectedOutputs;
+    bool allPlatformsPlannable = true;
+    QHash<uint32_t, QString> resolvedWaveforms;
+    bool waveformDirChecked = false;
+    QString waveformOutputRoot;
+    QString invalidWaveformOutputPath;
+    if (project.buildExportWaveforms) {
+        waveformOutputRoot = options.waveformOutputDir.isEmpty()
+            ? PathUtils::waveformBuildOutputRoot(project.projectPath, project.buildWaveformOutputDir)
+            : options.waveformOutputDir;
+        if (!QDir::isAbsolutePath(waveformOutputRoot)
+            || PathUtils::isProtectedPackOutputPath(waveformOutputRoot, project.projectPath)) {
+            invalidWaveformOutputPath = waveformOutputRoot.isEmpty()
+                ? project.buildWaveformOutputDir : waveformOutputRoot;
+            waveformOutputRoot.clear();
+        }
+    }
+
+    const auto checkWaveformDir = [&] {
+        if (waveformDirChecked) return;
+        waveformDirChecked = true;
+        if (!invalidWaveformOutputPath.isEmpty()) {
+            addBlocked(invalidWaveformOutputPath, PathUtils::packBuildOutputLocationError());
+            return;
+        }
+        if (waveformOutputRoot.isEmpty()) return;
+        const QString dirReason = blockedDirectoryReason(waveformOutputRoot);
+        if (!dirReason.isEmpty()) {
+            addBlocked(waveformOutputRoot, dirReason);
+            return;
+        }
+        if (!QFileInfo::exists(waveformOutputRoot)) return;
+        if (hasHeldWaveformLock(preflight.waveformLocks, waveformOutputRoot)) return;
+        auto lock = std::make_shared<QLockFile>(QDir(waveformOutputRoot).filePath(QString::fromLatin1(kWaveformLock)));
+        lock->setStaleLockTime(0);
+        if (lock->tryLock()) {
+            preflight.waveformLocks.emplace_back(
+                normalizeApprovalPath(waveformOutputRoot), std::move(lock));
+        } else if (lock->error() == QLockFile::PermissionError) {
+            addBlocked(waveformOutputRoot, QStringLiteral("Directory is not writable"));
+        }
+    };
+
+    auto platformOptions = options;
+    for (const auto& platform : platforms) {
+        if (isCanceled()) {
+            preflight.canceled = true;
+            return preflight;
+        }
+        auto& entry = preflight.platforms.emplace_back();
+        entry.platform = platform;
+        const auto* definition = ProjectPlatformSemantics::find(project.platforms, QUuid(platform));
+        if (!definition) {
+            allPlatformsPlannable = false;
+            continue;
+        }
+        entry.known = true;
+        entry.definition = *definition;
+        entry.outputDir = ProjectPackExporter::platformOutputDir(outputRoot, *definition);
+        const QFileInfo dirInfo(entry.outputDir);
+        if (dirInfo.isSymLink()) {
+            addBlocked(entry.outputDir, QStringLiteral("Target is a symbolic link"));
+            allPlatformsPlannable = false;
+            continue;
+        }
+        if (dirInfo.exists()) {
+            if (!dirInfo.isDir()) {
+                addBlocked(entry.outputDir, QStringLiteral("Target is not a directory"));
+                allPlatformsPlannable = false;
+                continue;
+            }
+            auto lock = std::make_shared<QLockFile>(
+                QDir(entry.outputDir).filePath(QStringLiteral(".harken-pack-platform.lock")));
+            lock->setStaleLockTime(0);
+            if (!lock->tryLock()) {
+                if (lock->error() == QLockFile::PermissionError)
+                    addBlocked(entry.outputDir, QStringLiteral("Directory is not writable"));
+                else
+                    entry.lockedByOther = true;
+                allPlatformsPlannable = false;
+                continue;
+            }
+            entry.platformLock = std::move(lock);
+        }
+
+        platformOptions.platform = platform;
+        platformOptions.buildPlan = ProjectPackExporter::createBuildPlan(project, platformOptions);
+        entry.buildPlan = platformOptions.buildPlan;
+        if (platformOptions.packBuildState) {
+            platformOptions.packBuildState->select(platformOptions, entry.outputDir);
+            entry.restored = !platformOptions.forceReexport
+                && platformOptions.packBuildState->restore(&entry.restoredResult, &entry.restoredRecords);
+        }
+        if (entry.restored) {
+            expectedOutputs.insert(platform, entry.restoredResult.outputs);
+            continue;
+        }
+
+        checkWaveformDir();
+
+        const QDir liveDir(entry.outputDir);
+        if (!platformOptions.currentWorldOutputPath.isEmpty())
+            addWrite(platformOptions.currentWorldOutputPath);
+
+        const auto planPackFiles = [&](const QString& relativePack, bool current, bool binaryCurrent) {
+            const QString binaryPath = liveDir.filePath(relativePack);
+            const QString sidecarPath = packSidecarPath(binaryPath);
+            if (!binaryCurrent)
+                addWrite(binaryPath);
+            if (!current)
+                addWrite(sidecarPath);
+#ifdef Q_OS_WIN
+            if (binaryCurrent) {
+                const QString existing = existingOutputName(binaryPath);
+                if (!existing.isEmpty() && existing != QFileInfo(binaryPath).fileName())
+                    addWrite(binaryPath);
+            }
+            if (current) {
+                const QString existing = existingOutputName(sidecarPath);
+                if (!existing.isEmpty() && existing != QFileInfo(sidecarPath).fileName())
+                    addWrite(sidecarPath);
+            }
+#endif
+        };
+
+        const auto& state = platformOptions.packBuildState;
+        const auto loadsPreviousPack = [&](const QString& rel) {
+            return platformOptions.updateSelectedOnly
+                || (!platformOptions.forceReexport && state
+                    && (state->isCurrent(rel) || !state->resourceFingerprint(rel).isEmpty()));
+        };
+        const QString initRelative = QStringLiteral("Init") + packExt;
+        const bool initCurrent = !platformOptions.forceReexport && state && state->isCurrent(initRelative);
+        const bool initBinaryCurrent = initCurrent
+            || ((!platformOptions.forceReexport || platformOptions.updateSelectedOnly)
+                && state && state->isPackBinaryCurrent(initRelative));
+        planPackFiles(initRelative, initCurrent, initBinaryCurrent);
+        struct ExistingPackCandidate {
+            QString fullPath;
+            QString language;
+            bool retained = false;
+        };
+        std::vector<ExistingPackCandidate> capacityCandidates;
+        QStringList rebuiltPreviousPaths;
+        const QString initFullPath = liveDir.filePath(initRelative);
+        if (QFileInfo::exists(initFullPath)) {
+            if (initBinaryCurrent)
+                capacityCandidates.push_back({initFullPath, QString(), false});
+            else if (loadsPreviousPack(initRelative))
+                rebuiltPreviousPaths.append(initFullPath);
+        }
+
+        QJsonArray platformOutputs;
+        platformOutputs.append(QJsonObject{{QStringLiteral("path"), initRelative}});
+
+        const auto& snapshot = *platformOptions.snapshot;
+        const QDir waveformDir(waveformOutputRoot);
+        ExportPathSet plannedRelativePacks;
+        plannedRelativePacks.insert(initRelative);
+        QStringList activeLanguages;
+        for (const PackBuildUnit& unit : entry.buildPlan->units) {
+            if (isCanceled()) {
+                preflight.canceled = true;
+                return preflight;
+            }
+            bool hasSteps = false;
+            for (const auto actionId : unit.actionStableIds) {
+                const ProjectItem* action = project.registry().item(authoringUuid(actionId));
+                if (action && action->comp<VAction>() && !action->comp<VAction>()->steps.empty()) {
+                    hasSteps = true;
+                    break;
+                }
+            }
+            if (!hasSteps) continue;
+
+            const QString relativePack = PackBuildPlanning::packFileName(
+                unit.variant.language, unit.name, packExt);
+            plannedRelativePacks.insert(relativePack);
+            if (!unit.variant.language.isEmpty() && !activeLanguages.contains(unit.variant.language))
+                activeLanguages.append(unit.variant.language);
+            const bool packCurrent = !platformOptions.forceReexport && state && state->isCurrent(relativePack);
+            const bool packBinaryCurrent = packCurrent
+                || (!platformOptions.forceReexport && state && state->isPackBinaryCurrent(relativePack));
+            planPackFiles(relativePack, packCurrent, packBinaryCurrent);
+            const QString binaryPath = liveDir.filePath(relativePack);
+            if (QFileInfo::exists(binaryPath)) {
+                if (packBinaryCurrent)
+                    capacityCandidates.push_back({binaryPath, unit.variant.language, false});
+                else if (loadsPreviousPack(relativePack))
+                    rebuiltPreviousPaths.append(binaryPath);
+            }
+
+            QJsonArray unitExternalMedia;
+            QJsonArray unitWaveforms;
+            const QDir packMetadataDir(QFileInfo(binaryPath).absolutePath());
+            if (packCurrent && !waveformOutputRoot.isEmpty()) {
+                QFile existingSidecar(packSidecarPath(binaryPath));
+                if (existingSidecar.open(QIODevice::ReadOnly)) {
+                    unitWaveforms = QJsonDocument::fromJson(existingSidecar.readAll())
+                        .object().value(QStringLiteral("waveforms")).toArray();
+                }
+            }
+            QSet<QString> seenExternal;
+            QSet<uint32_t> seenWaveforms;
+            for (const PackBuildVariant& variant : entry.buildPlan->variants) {
+                if (variant.variant != unit.variant
+                    || std::find(unit.actionStableIds.begin(), unit.actionStableIds.end(), variant.actionStableId)
+                        == unit.actionStableIds.end())
+                    continue;
+                for (const auto& media : variant.closure.media) {
+                    const auto ref = variant.mediaReferences.constFind(media.soundStableId);
+                    if (ref != variant.mediaReferences.cend() && ref->location == PackMediaLocation::SeparateMediaFile) {
+                        const QString relativeMedia = state ? state->externalMediaPath(*ref) : ref->externalPath();
+                        if (!seenExternal.contains(relativeMedia)) {
+                            seenExternal.insert(relativeMedia);
+                            unitExternalMedia.append(relativeMedia);
+                            const QString target = liveDir.filePath(relativeMedia);
+                            if (safePublicationPath(liveDir, relativeMedia)
+                                && !(state && state->isExternalMediaCurrent(ref->mediaId, relativeMedia, ref->conversionKey))) {
+                                addWrite(target);
+                                const QJsonObject previous = state ? state->previousExternalMedia(ref->mediaId) : QJsonObject{};
+                                const QString oldPath = previous.value(QStringLiteral("path")).toString();
+                                if (!oldPath.isEmpty() && oldPath != relativeMedia) {
+                                    const QString oldTarget = liveDir.filePath(oldPath);
+                                    if (QFileInfo::exists(oldTarget)
+                                        && QFileInfo(oldTarget) != QFileInfo(target)) {
+                                        addRemove(oldTarget);
+                                        addRenameTarget(target);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!packCurrent && !waveformOutputRoot.isEmpty() && !seenWaveforms.contains(media.authoringSourceId)) {
+                        seenWaveforms.insert(media.authoringSourceId);
+                        QString fileName = resolvedWaveforms.value(media.authoringSourceId);
+                        if (fileName.isEmpty()) {
+                            QString ignoredError;
+                            const auto conversion = snapshot.media.request(
+                                QUuid(objectIdString(media.soundStableId)), media.authoringSourceId,
+                                QUuid(platform), &ignoredError);
+                            if (conversion && snapshot.media.sourceInputs) {
+                                QByteArray bytes;
+                                QByteArray waveformState;
+                                if (WaveformCache::readForBuild(conversion->inputPath(),
+                                        conversion->asset.absolutePath, conversion->asset.contentHash,
+                                        bytes, snapshot.media.sourceInputs->waveformState(media.authoringSourceId),
+                                        &waveformState)) {
+                                    snapshot.media.sourceInputs->setWaveformState(
+                                        media.authoringSourceId, waveformState);
+                                    fileName = QString::fromLatin1(QCryptographicHash::hash(
+                                        bytes, QCryptographicHash::Sha256).toHex()) + QStringLiteral(".vkd");
+                                    resolvedWaveforms.insert(media.authoringSourceId, fileName);
+                                }
+                            }
+                        }
+                        if (!fileName.isEmpty()) {
+                            const QString waveformPath = waveformDir.filePath(fileName);
+                            const QString relWaveform = packMetadataDir.relativeFilePath(waveformPath);
+                            unitWaveforms.append(QJsonObject{{QStringLiteral("file"), relWaveform}});
+                            if (!state || !state->isWaveformCurrent(relativePack, relWaveform))
+                                addWrite(waveformPath);
+                        }
+                    }
+                }
+            }
+            QJsonObject output{{QStringLiteral("path"), relativePack}};
+            if (!unitExternalMedia.isEmpty())
+                output.insert(QStringLiteral("externalMedia"), unitExternalMedia);
+            if (!unitWaveforms.isEmpty())
+                output.insert(QStringLiteral("packMetadata"), QJsonObject{{QStringLiteral("waveforms"), unitWaveforms}});
+            platformOutputs.append(output);
+        }
+
+        if (platformOptions.updateSelectedOnly && dirInfo.exists()) {
+            QStringList files;
+            QString scanError;
+            if (scanOutputFiles(liveDir, &files, nullptr, &scanError, cancelCheck)) {
+                for (const QString& rel : files) {
+                    if (!rel.endsWith(packExt) || isPublishedMediaPath(rel)
+                        || plannedRelativePacks.contains(rel))
+                        continue;
+                    const QFileInfo fi(rel);
+                    const QString lang = fi.path() == QStringLiteral(".") ? QString() : fi.path();
+                    if (!lang.isEmpty() && !activeLanguages.contains(lang))
+                        activeLanguages.append(lang);
+                    const QString fullPath = liveDir.filePath(rel);
+                    capacityCandidates.push_back({fullPath, lang, true});
+#ifdef Q_OS_WIN
+                    const QString sidecarPath = packSidecarPath(fullPath);
+                    const QString existingSidecar = existingOutputName(sidecarPath);
+                    if (!existingSidecar.isEmpty() && existingSidecar != QFileInfo(sidecarPath).fileName())
+                        addWrite(sidecarPath);
+                    const QString existingBinary = existingOutputName(fullPath);
+                    if (!existingBinary.isEmpty() && existingBinary != QFileInfo(fullPath).fileName())
+                        addWrite(fullPath);
+#endif
+                }
+            }
+        }
+
+        if (!capacityCandidates.empty()) {
+            ProjectData& mutableProject = const_cast<ProjectData&>(project);
+            harken::studio::build::CanonicalBusTriple currentBusTriple{};
+            bool hasCurrentBusTriple = false;
+            {
+                std::vector<bridge::ProjectInputDiagnostic> busDiagnostics;
+                const auto busProjection = [&] {
+                    if (!platformOptions.buildContext)
+                        return bridge::compileStudioBusProjectionForPlatform(
+                            mutableProject, QUuid::fromString(platform), &busDiagnostics);
+                    const auto context = platformOptions.buildContext->capabilities->canonicalContext(QUuid(platform));
+                    busDiagnostics = context->diagnostics;
+                    if (!context->ok()) return harken::studio::bus_compiler::PublishedBusProjectionV1{};
+                    return harken::studio::bus_compiler::BuildPublishedBusProjectionV1(
+                        *context->busResult,
+                        harken::studio::bus_compiler::BusPublicationCapabilityVintageV1::
+                            TopologyVolumeSendAndEffectsNeutralOtherProperties);
+                }();
+                if (busDiagnostics.empty() && busProjection.fingerprint != 0) {
+                    const auto busSnapshotPayload = harken::studio::build::VolumeBusSnapshotPayload(busProjection);
+                    harken::studio::build::PackBusDefinitionSnapshotHeader busSnapshotHeader;
+                    if (!busSnapshotPayload.empty()
+                        && harken::studio::build::ReadPackBusDefinitionSnapshotHeader(
+                            busSnapshotPayload.data(), busSnapshotPayload.size(), &busSnapshotHeader)) {
+                        currentBusTriple = harken::studio::build::SnapshotBusTriple(busSnapshotHeader);
+                        hasCurrentBusTriple = true;
+                    }
+                }
+            }
+
+            harken::studio::build::WorldCapacitySummaryV1 common;
+            struct LoadedCandidate {
+                QString fullPath;
+                QString language;
+                bool retained = false;
+                bool readable = false;
+                std::unique_ptr<harken::studio::build::CurrentWorldBodyImage> body;
+                harken::studio::build::WorldCapacitySummaryV1 capacity;
+                harken::studio::build::CanonicalBusTriple busTriple{};
+            };
+            std::vector<LoadedCandidate> loadedCandidates;
+            loadedCandidates.reserve(capacityCandidates.size());
+            for (const auto& cand : capacityCandidates) {
+                auto& loaded = loadedCandidates.emplace_back();
+                loaded.fullPath = cand.fullPath;
+                loaded.language = cand.language;
+                loaded.retained = cand.retained;
+                loaded.body = std::make_unique<harken::studio::build::CurrentWorldBodyImage>();
+                loaded.readable = readExistingPackPartition(
+                    cand.fullPath, project.projectId, loaded.body.get(), &loaded.capacity, &loaded.busTriple);
+                if (loaded.readable)
+                    mergeCapacity(&common, loaded.capacity);
+            }
+            for (const QString& prevPath : rebuiltPreviousPaths) {
+                harken::studio::build::CurrentWorldBodyImage prevBody;
+                harken::studio::build::WorldCapacitySummaryV1 prevCap;
+                if (readExistingPackPartition(prevPath, project.projectId, &prevBody, &prevCap))
+                    mergeCapacity(&common, prevCap);
+            }
+
+            QStringList compileLanguages;
+            for (const auto& lang : ProjectLanguageSemantics::buildLanguages(project))
+                if (activeLanguages.contains(lang)) compileLanguages.append(lang);
+            if (compileLanguages.isEmpty()) compileLanguages.append(QString());
+
+            std::set<harken::studio::types::ObjectId> requiredDefinitions;
+            std::set<harken::studio::types::ObjectId> sharedLayerIds;
+            for (const auto& variant : entry.buildPlan->variants) {
+                for (const auto* members : {&variant.closure.objects, &variant.closure.controlObjects})
+                    for (const auto& member : *members) requiredDefinitions.insert(member.stableId);
+            }
+            std::function<bool(const ProjectItem*)> collectLayers = [&](const ProjectItem* item) {
+                if (!item) return false;
+                bool required = requiredDefinitions.count(item->runtimeId()) != 0;
+                for (const auto& child : item->children())
+                    required = collectLayers(child.get()) || required;
+                if (required && item->type == ProjectItem::Type::Layer)
+                    sharedLayerIds.insert(item->runtimeId());
+                return required;
+            };
+            for (const auto* binding : project.allFileBindings()) collectLayers(binding->rootItem.get());
+
+            const auto sourceIndex = platformOptions.buildContext
+                ? platformOptions.buildContext->capabilities->sourceIndex()
+                : bridge::canonicalRuntimeProjectSourceIndex(project);
+            BindingRuntimeLowering lowering;
+            std::map<harken::studio::types::ObjectId, RuntimeCapabilityEntry> bindingCapabilities;
+            for (const auto* bus : sourceIndex->buses) {
+                const auto capability = RuntimeCapabilityMatrix::lowerBindings(
+                    *bus, project, RuntimeCapabilityOperation::PackBuild, &lowering);
+                if (capability.state != RuntimeCapabilityState::Ready) break;
+                bindingCapabilities.emplace(bus->runtimeId(), capability);
+            }
+            const auto fieldGroups = platformOptions.buildContext
+                ? platformOptions.buildContext->capabilities->fieldGroups(QUuid(platform)) : nullptr;
+
+            for (const QString& language : compileLanguages) {
+                if (isCanceled()) {
+                    preflight.canceled = true;
+                    return preflight;
+                }
+                std::set<harken::studio::types::ObjectId> packedActionIds;
+                std::set<harken::studio::types::ObjectId> packedDefinitionIds = sharedLayerIds;
+                for (const auto& variant : entry.buildPlan->variants) {
+                    if (!variant.variant.language.isEmpty() && variant.variant.language != language) continue;
+                    for (const auto& member : variant.closure.actions) packedActionIds.insert(member.stableId);
+                    for (const auto& member : variant.closure.objects) packedDefinitionIds.insert(member.stableId);
+                    for (const auto& member : variant.closure.controlObjects) packedDefinitionIds.insert(member.stableId);
+                }
+                CurrentWorldBuildOptions worldBuildOpts;
+                worldBuildOpts.sourceIndex = sourceIndex;
+                if (platformOptions.buildContext) {
+                    worldBuildOpts.actionLookup = &platformOptions.buildContext->closures->targetLookup();
+                    worldBuildOpts.canonicalContext = platformOptions.buildContext->capabilities->canonicalContext(QUuid(platform));
+                }
+                std::vector<CurrentWorldBuildDiagnostic> ignoredDiagnostics;
+                worldBuildOpts.loweringDiagnostics = &ignoredDiagnostics;
+                worldBuildOpts.fieldGroups = fieldGroups.get();
+                worldBuildOpts.includedActionIds = &packedActionIds;
+                worldBuildOpts.includedDefinitionIds = &packedDefinitionIds;
+                worldBuildOpts.validatePackResources = true;
+                worldBuildOpts.bindingLowering = &lowering;
+                worldBuildOpts.bindingCapabilities = &bindingCapabilities;
+                worldBuildOpts.language = language;
+                QString ignoredError;
+                auto worldRequest = buildCurrentWorldSyncRequestForContext(
+                    mutableProject, QUuid::fromString(platform), &ignoredError, nullptr, &worldBuildOpts, 0, QString());
+                if (!worldRequest) continue;
+                for (const auto& src : worldRequest->soundSources)
+                    worldRequest->soundContentRevisions.emplace(src.stableId, 1u);
+                const auto compiled = build::compileCurrentWorldRequest(*worldRequest);
+                if (!compiled.ok() || !compiled.world) continue;
+                const auto& view = compiled.world->View();
+                mergeCapacity(&common, view.capacity);
+
+                if (platformOptions.updateSelectedOnly) {
+                    std::vector<harken::studio::build::PlayablePropertyProgramViewV1> properties;
+                    std::vector<harken::studio::build::PlayableOccurrencePropertyViewV1> occurrences;
+                    std::vector<harken::studio::build::ContainerProgramViewV3> containers;
+                    std::vector<harken::studio::build::ActionProgramViewV1> actions;
+                    std::vector<harken::studio::build::TrackScheduleProgramViewV1> tracks;
+                    std::vector<harken::studio::build::SegmentScheduleProgramViewV1> segments;
+                    std::set<harken::studio::types::ObjectId> propertyIds, containerIds, actionIds;
+                    std::set<harken::studio::types::ObjectId> trackIds, segmentIds;
+                    std::set<std::tuple<std::uint32_t, harken::studio::types::ObjectId, std::uint32_t>> occurrenceIds;
+                    const auto appendView = [&](const harken::studio::build::ContainerWorldInstallViewV1& srcView) {
+                        const auto append = [](auto& rows, auto& ids, const auto* src, std::uint32_t count, auto idFn) {
+                            for (std::uint32_t i = 0; i < count; ++i)
+                                if (ids.insert(idFn(src[i])).second) rows.push_back(src[i]);
+                        };
+                        append(properties, propertyIds, srcView.playableProperties, srcView.playablePropertyCount,
+                               [](const auto& r) { return r.stableId; });
+                        append(occurrences, occurrenceIds, srcView.playableOccurrences, srcView.playableOccurrenceCount,
+                               [](const auto& r) { return std::make_tuple(
+                                   static_cast<std::uint32_t>(r.parentKind), r.parentStableId, r.stableOccurrenceOrdinal); });
+                        append(containers, containerIds, srcView.containers, srcView.containerCount,
+                               [](const auto& r) { return r.containerStableId; });
+                        append(actions, actionIds, srcView.actions, srcView.actionCount,
+                               [](const auto& r) { return r.actionStableId; });
+                        append(tracks, trackIds, srcView.trackSchedules, srcView.trackScheduleCount,
+                               [](const auto& r) { return r.rootDefinition.stableId; });
+                        append(segments, segmentIds, srcView.segmentSchedules, srcView.segmentScheduleCount,
+                               [](const auto& r) { return r.rootDefinition.stableId; });
+                    };
+                    appendView(view);
+                    for (const auto& loaded : loadedCandidates) {
+                        if (!loaded.retained || !loaded.readable || !loaded.body) continue;
+                        if (!loaded.language.isEmpty() && loaded.language != language) continue;
+                        appendView(*loaded.body->ProductionView());
+                    }
+                    harken::studio::build::ContainerWorldInstallViewV1 combined;
+                    combined.playableProperties = properties.empty() ? nullptr : properties.data();
+                    combined.playablePropertyCount = static_cast<std::uint32_t>(properties.size());
+                    combined.playableOccurrences = occurrences.empty() ? nullptr : occurrences.data();
+                    combined.playableOccurrenceCount = static_cast<std::uint32_t>(occurrences.size());
+                    combined.containers = containers.empty() ? nullptr : containers.data();
+                    combined.containerCount = static_cast<std::uint32_t>(containers.size());
+                    combined.actions = actions.empty() ? nullptr : actions.data();
+                    combined.actionCount = static_cast<std::uint32_t>(actions.size());
+                    combined.trackSchedules = tracks.empty() ? nullptr : tracks.data();
+                    combined.trackScheduleCount = static_cast<std::uint32_t>(tracks.size());
+                    combined.segmentSchedules = segments.empty() ? nullptr : segments.data();
+                    combined.segmentScheduleCount = static_cast<std::uint32_t>(segments.size());
+                    harken::studio::build::GrowAuthoredWorldCapacityV1(combined, &common);
+                }
+            }
+
+            for (auto& loaded : loadedCandidates) {
+                if (!loaded.readable) {
+                    if (!loaded.retained) addWrite(loaded.fullPath);
+                    continue;
+                }
+                auto cap = loaded.capacity;
+                const bool capacityGrows = mergeCapacity(&cap, common);
+                const bool busTripleChanged = !loaded.retained && hasCurrentBusTriple
+                    && !harken::studio::build::CanonicalBusTripleEqual(loaded.busTriple, currentBusTriple);
+                if (capacityGrows || busTripleChanged)
+                    addWrite(loaded.fullPath);
+            }
+        }
+
+        expectedOutputs.insert(platform, platformOutputs);
+    }
+
+    const QString metadataName = QStringLiteral("Project.json");
+    if (project.buildExportProjectData) {
+        const QJsonObject metadata = buildProjectMetadataJson(project);
+        const QString metadataPath = rootDir.filePath(metadataName);
+        QFile current(metadataPath);
+        const bool unchanged = current.open(QIODevice::ReadOnly | QIODevice::Text)
+            && current.readAll() == QJsonDocument(metadata).toJson(QJsonDocument::Indented);
+        current.close();
+        if (!unchanged) addWrite(metadataPath);
+    }
+    QStringList obsoleteMetadata{QStringLiteral("ProjectData.json")};
+    if (!project.buildExportProjectData) obsoleteMetadata.append(metadataName);
+    for (const auto& name : obsoleteMetadata) {
+        const QString path = rootDir.filePath(name);
+        if (QFileInfo::exists(path)) addRemove(path);
+    }
+
+    if (cleanupScope && allPlatformsPlannable) {
+        ProjectPackExporter::ExportResult scanResult;
+        QMap<QString, bool> redundantCandidates;
+        ExportPathSet cleanupWaveformDirs;
+        QStringList unwritableWaveformDirs;
+        auto preflightCleanupScope = *cleanupScope;
+        preflightCleanupScope.waveformLocks = preflight.waveformLocks;
+        if (!collectRedundantExports(rootDir, project, preflightCleanupScope, expectedOutputs,
+                cancelCheck, &scanResult, &redundantCandidates, &cleanupWaveformDirs,
+                &preflight.waveformLocks, &unwritableWaveformDirs,
+                &preflight.skippedWaveformCleanupDirs, false)) {
+            preflight.canceled = true;
+            return preflight;
+        }
+        for (const QString& dir : unwritableWaveformDirs)
+            addBlocked(dir, QStringLiteral("Directory is not writable"));
+        ExportPathSet removedFiles;
+        const QString rootPath = rootDir.absolutePath();
+        const QString rootPrefix = directoryPrefix(rootPath);
+        QSet<QString> candidateEmptyDirs;
+        for (auto it = redundantCandidates.cbegin(); it != redundantCandidates.cend(); ++it) {
+            addRemove(it.key());
+            removedFiles.insert(it.key());
+            QString directory = QFileInfo(it.key()).absolutePath();
+            while (isInsideDirectory(directory, rootPath)) {
+                if (candidateEmptyDirs.contains(directory)) break;
+                candidateEmptyDirs.insert(directory);
+                directory = QFileInfo(directory).absolutePath();
+            }
+        }
+        auto directories = candidateEmptyDirs.values();
+        std::sort(directories.begin(), directories.end(), [](const auto& a, const auto& b) {
+            return a.count(QLatin1Char('/')) > b.count(QLatin1Char('/'));
+        });
+        ExportPathSet removedDirs;
+        for (const QString& directory : directories) {
+            const QString relative = directory.mid(rootPrefix.size());
+            if (cleanupWaveformDirs.contains(directory) || !safePublicationPath(rootDir, relative))
+                continue;
+            const QString normalizedDir = normalizeApprovalPath(directory);
+            const bool hasPlannedWriteInside = std::any_of(writeList.cbegin(), writeList.cend(), [&](const QString& w) {
+                return isInsideDirectory(normalizeApprovalPath(w), normalizedDir);
+            });
+            if (hasPlannedWriteInside) continue;
+            const auto entries = QDir(directory).entryInfoList(
+                QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+            const bool willBeEmpty = std::all_of(entries.cbegin(), entries.cend(), [&](const QFileInfo& child) {
+                const QString childPath = child.absoluteFilePath();
+                return child.isDir() ? removedDirs.contains(childPath) : removedFiles.contains(childPath);
+            });
+            if (!willBeEmpty) continue;
+            removedDirs.insert(directory);
+            approval->addRemove(directory);
+            const QString dirReason = blockedDirectoryRemovalReason(directory);
+            if (!dirReason.isEmpty())
+                addBlocked(directory, dirReason);
+        }
+    }
+
+    QList<QPair<QString, QString>> issues;
+    for (auto it = directBlocked.cbegin(); it != directBlocked.cend(); ++it)
+        issues.append(it.value());
+
+    const auto checkTarget = [&](const QString& path, bool isWrite) {
+        if (hasDirectBlocked(path)) return;
+        QString reason = blockedOutputReason(path, !isWrite);
+        if (reason.isEmpty() && isWrite
+            && approvalBucketContains(renameTargets, normalizeApprovalPath(path))
+            && QFileInfo::exists(path)) {
+            reason = QStringLiteral("Rename target already exists");
+        }
+        if (!reason.isEmpty())
+            issues.append({path, reason});
+    };
+    for (const QString& path : writeList)
+        checkTarget(path, true);
+    for (const QString& path : removeList) {
+        if (approvalBucketContains(approval->writes, normalizeApprovalPath(path))) continue;
+        checkTarget(path, false);
+    }
+
+    std::sort(issues.begin(), issues.end(), [](const auto& a, const auto& b) {
+        return a.first < b.first;
+    });
+    QStringList lines;
+    for (const auto& [path, reason] : issues) {
+        preflight.blockedPaths.append(QJsonObject{{QStringLiteral("path"), path}, {QStringLiteral("reason"), reason}});
+        lines.append(QStringLiteral("%1: %2").arg(path, reason));
+    }
+    if (!lines.isEmpty())
+        preflight.error = QStringLiteral("Pack outputs are not writable:\n") + lines.join(QLatin1Char('\n'));
+    preflight.approval = std::move(approval);
+    return preflight;
 }
 
 ProjectPackExporter::RedundantExportScope ProjectPackExporter::redundantExportScope(
@@ -4130,7 +5107,8 @@ ProjectPackExporter::ExportResult ProjectPackExporter::FinalizePackExport(
     const QStringList& selectedPlatformIds, bool cleanRedundantExports,
     const QMap<QString, QJsonArray>& outputs,
     const std::function<bool()>& cancelCheck,
-    const std::optional<RedundantExportScope>& cleanupScope)
+    const std::optional<RedundantExportScope>& cleanupScope,
+    const PackOutputApproval* outputApproval)
 {
     ExportResult result;
     if (exportCanceled(cancelCheck, &result.error)) {
@@ -4145,35 +5123,29 @@ ProjectPackExporter::ExportResult ProjectPackExporter::FinalizePackExport(
     }
     const QString metadataName = QStringLiteral("Project.json");
     if (project.buildExportProjectData) {
-        QJsonArray platforms;
-        for (const auto& platform : project.platforms)
-            platforms.append(QJsonObject{{QStringLiteral("guid"), ProjectPlatformSemantics::idString(platform.id)},
-                {QStringLiteral("name"), platform.name},
-                {QStringLiteral("basePlatform"), ProjectPlatformSemantics::basePlatformName(platform.basePlatform)}});
-        const QJsonObject metadata{
-            {QStringLiteral("packMetadataVersion"), HARKEN_PACK_METADATA_VERSION},
-            {QStringLiteral("projectGuid"), QUuid(project.projectId).toString(QUuid::WithoutBraces)},
-            {QStringLiteral("projectName"), project.name},
-            {QStringLiteral("studioVersion"), QString::fromUtf8(Harken::BuildInfo::Version.data(),
-                static_cast<qsizetype>(Harken::BuildInfo::Version.size()))},
-            {QStringLiteral("studioSchemaVersion"), ProjectSchema::kProjectSchemaVersion},
-            {QStringLiteral("platforms"), platforms},
-            {QStringLiteral("languages"), QJsonArray::fromStringList(ProjectLanguageSemantics::buildLanguages(project))}};
+        const QJsonObject metadata = buildProjectMetadataJson(project);
         QFile current(root.filePath(metadataName));
         const bool unchanged = current.open(QIODevice::ReadOnly | QIODevice::Text)
             && current.readAll() == QJsonDocument(metadata).toJson(QJsonDocument::Indented);
         current.close();
-        if (!unchanged && !writeJson(root.filePath(metadataName), metadata, &result.error)) return result;
+        if (!unchanged && !writeJson(root.filePath(metadataName), metadata, &result.error, outputApproval)) return result;
     }
     QStringList obsoleteMetadata{QStringLiteral("ProjectData.json")};
     if (!project.buildExportProjectData) obsoleteMetadata.append(metadataName);
     for (const auto& name : obsoleteMetadata) {
-        if (QFileInfo::exists(root.filePath(name)) && !QFile::remove(root.filePath(name)))
-            errors.append(QStringLiteral("Cannot remove obsolete output '%1'").arg(root.filePath(name)));
+        const QString path = root.filePath(name);
+        if (!QFileInfo::exists(path)) continue;
+        QString approvalError;
+        if (outputApproval && !outputApproval->allowsRemove(path, &approvalError)) {
+            errors.append(approvalError);
+            continue;
+        }
+        if (!QFile::remove(path))
+            errors.append(QStringLiteral("Cannot remove obsolete output '%1'").arg(path));
     }
     if (cleanRedundantExports && !cleanPackExports(root, project,
             cleanupScope ? *cleanupScope : redundantExportScope(baseDir, project, selectedPlatformIds),
-            outputs, cancelCheck, &result, &errors)) {
+            outputs, cancelCheck, &result, &errors, outputApproval)) {
         result.canceled = true;
         return result;
     }

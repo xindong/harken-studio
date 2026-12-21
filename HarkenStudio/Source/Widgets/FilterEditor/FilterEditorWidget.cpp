@@ -125,13 +125,13 @@ FilterEditorWidget::FilterEditorWidget(QWidget* parent) : QWidget(parent)
         else cancelGesture();
     });
     const auto propertyChanged = [this](ProjectItem* item, const QString& field, const QObject* originator) {
-        if (item && item->guid == ownerGuid_ && FilterAuthoring::isField(field)) refresh(originator);
+        if (item && item->guid() == ownerGuid_ && FilterAuthoring::isField(field)) refresh(originator);
     };
     connect(&project, &ProjectManager::itemPropertyChanged, this, propertyChanged);
     connect(&project, &ProjectManager::itemPropertyPreviewed, this, propertyChanged);
     connect(&project, &ProjectManager::projectClosed, this, [this] { bindItem(nullptr); });
     connect(&project, &ProjectManager::itemDeleted, this, [this](ProjectItem* item) {
-        if (item && item->guid == ownerGuid_) bindItem(nullptr);
+        if (item && item->guid() == ownerGuid_) bindItem(nullptr);
     });
     connect(&PlatformContextService::instance(), &PlatformContextService::contextChanged, this, [this] {
         cancelGesture();
@@ -151,7 +151,7 @@ FilterEditorWidget::~FilterEditorWidget()
 void FilterEditorWidget::bindItem(ProjectItem* item)
 {
     cancelGesture();
-    ownerGuid_ = item ? item->guid : QUuid{};
+    ownerGuid_ = item ? item->guid() : QUuid{};
     fields_->setItemType(item ? item->type : ProjectItem::Type::Sound);
     fields_->bindItem(item);
     refresh();

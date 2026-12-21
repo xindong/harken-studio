@@ -166,7 +166,7 @@ private:
     bool applyGroupFieldView(FieldBinding& binding);
     void setGroupFieldWidgetValue(const FieldBinding& binding, const QVariant& value);
     QVariant groupFieldValue(const QString& field, const FieldGroupInspectorView* preview = nullptr) const;
-    bool groupReferenceSelectable(const QString& field, uint32_t candidate,
+    bool groupReferenceSelectable(const QString& field, const QUuid& candidate,
                                   harken::studio::project_schema::SendType type = harken::studio::project_schema::SendType::Send,
                                   bool duckTarget = false) const;
     enum class FieldAccess { Disabled, Inherited, Editable };

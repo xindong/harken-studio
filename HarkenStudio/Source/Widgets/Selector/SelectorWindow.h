@@ -25,7 +25,7 @@ class QTreeWidgetItem;
 
 namespace harken::studio {
 
-constexpr int kRoleObjectID   = Qt::UserRole;
+constexpr int kRoleRefId      = Qt::UserRole;
 constexpr int kRoleSelectable = Qt::UserRole + 2;
 constexpr int kRoleSearchPath = Qt::UserRole + 3;
 constexpr int kRoleFolderPath = Qt::UserRole + 4;
@@ -45,13 +45,13 @@ struct SelectorRequest
     std::vector<ProjectItem::Type> filterTypes;
     QStringList bucketFolders;
     QUuid directChildParentGuid;
-    uint32_t currentObjectID = 0;
-    std::function<bool(uint32_t)> isSelectable;
-    std::function<QString(uint32_t)> selectionError;
-    std::function<void(uint32_t)> onSelected;
-    std::function<Qt::CheckState(uint32_t)> checkState;
-    std::function<bool(uint32_t)> canToggle;
-    std::function<void(uint32_t, bool)> onToggled;
+    RefId currentRef;
+    std::function<bool(const RefId&)> isSelectable;
+    std::function<QString(const RefId&)> selectionError;
+    std::function<void(const RefId&)> onSelected;
+    std::function<Qt::CheckState(const RefId&)> checkState;
+    std::function<bool(const RefId&)> canToggle;
+    std::function<void(const RefId&, bool)> onToggled;
     std::optional<SelectorCreationRequest> creation;
 };
 
@@ -90,7 +90,7 @@ private:
     QMetaObject::Connection anchorDestroyed_;
     std::unique_ptr<QObject> changeSubscription_;
     QTimer refreshTimer_;
-    uint32_t lastNotifiedID_ = 0;
+    RefId lastNotifiedRef_;
     QLineEdit* searchBox_ = nullptr;
     QTreeWidget* tree_ = nullptr;
     QWidget* creationForm_ = nullptr;

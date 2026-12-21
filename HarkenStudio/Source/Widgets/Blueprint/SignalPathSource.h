@@ -42,7 +42,7 @@ private:
     SignalPathGraph graph_;
     std::vector<BlueprintNodeDesc> nodes_;
     std::vector<BlueprintEdgeDesc> edges_;
-    QHash<uint32_t, std::vector<size_t>> nodeOccurrences_;
+    QHash<QUuid, std::vector<size_t>> nodeOccurrences_;
 };
 
 }

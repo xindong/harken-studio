@@ -73,7 +73,7 @@ private:
     QList<PhysicalFolder*> draggedFolders() const;
 
     ProjectTreePanel* panel_ = nullptr;
-    QList<uint32_t> draggedObjectIDs_;
+    QList<QUuid> draggedGuids_;
     QList<PhysicalFolder*> draggedFolders_;
     bool typedDrag_ = false;
     QTreeWidgetItem* highlightedItem_ = nullptr;

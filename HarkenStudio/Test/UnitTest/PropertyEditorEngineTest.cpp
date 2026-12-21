@@ -183,8 +183,8 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     const auto firstBefore = first->fieldGroups;
     const auto secondBefore = second->fieldGroups;
     const auto parentBefore = parent->fieldGroups;
-    ASSERT_FALSE(manager.currentProject()->conversionItems.empty());
-    auto* preset = manager.currentProject()->conversionItems.front().rootItem.get();
+    ASSERT_FALSE(manager.currentProject()->conversionItems().empty());
+    auto* preset = manager.currentProject()->conversionItems().front().rootItem.get();
     ASSERT_NE(preset, nullptr);
     history.clear();
     InspectorPanel panel;
@@ -209,7 +209,7 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     EXPECT_FALSE(settings->isReadOnly());
     const auto firstLocal = first->fieldGroups;
     const auto secondLocal = second->fieldGroups;
-    emit settings->objectChanged(preset->objectID);
+    emit settings->refChanged(RefId::projectObject(preset->guid()));
     EXPECT_EQ(history.undoStack()->count(), 3);
     history.undo();
     EXPECT_EQ(first->fieldGroups, firstLocal);
@@ -217,28 +217,28 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     history.redo();
     for (const auto& platform : manager.currentProject()->platforms) {
         PlatformContextService::instance().setPrimary(platform.id);
-        EXPECT_EQ(settings->currentObjectID(), preset->objectID);
+        EXPECT_EQ(settings->currentGuid(), preset->guid());
         EXPECT_FALSE(settings->isReadOnly());
     }
-    emit settings->objectChanged(0);
+    emit settings->refChanged(RefId::projectObject(QUuid()));
     EXPECT_EQ(history.undoStack()->count(), 4);
     EXPECT_TRUE(harken::studio::project_schema::IsNull(first->fieldGroups.conversion.shared.localHistory->settingsRef));
     EXPECT_TRUE(harken::studio::project_schema::IsNull(second->fieldGroups.conversion.shared.localHistory->settingsRef));
     history.undo();
-    EXPECT_EQ(settings->currentObjectID(), preset->objectID);
+    EXPECT_EQ(settings->currentGuid(), preset->guid());
     EXPECT_EQ(parent->fieldGroups, parentBefore);
     const auto firstStable = first->fieldGroups;
     const auto secondStable = second->fieldGroups;
     const QVector<FieldGroupDefinitionSnapshot> expected{
-        {first->guid, firstStable}, {second->guid, secondStable}};
+        {first->guid(), firstStable}, {second->guid(), secondStable}};
     second->fieldGroups.conversion.shared.localHistory->settingsRef = {};
     const auto secondChanged = second->fieldGroups;
     const int historyIndex = history.undoStack()->index();
-    emit settings->objectChanged(0);
+    emit settings->refChanged(RefId::projectObject(QUuid()));
     EXPECT_EQ(first->fieldGroups, firstStable);
     EXPECT_EQ(second->fieldGroups, secondChanged);
     QString error;
-    EXPECT_FALSE(ConversionEditing::setObjects(manager, {first->guid, second->guid},
+    EXPECT_FALSE(ConversionEditing::setObjects(manager, {first->guid(), second->guid()},
         std::nullopt, QUuid{}, {}, expected, nullptr, &error));
     EXPECT_FALSE(error.isEmpty());
     EXPECT_EQ(first->fieldGroups, firstStable);
@@ -246,7 +246,7 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     EXPECT_EQ(history.undoStack()->index(), historyIndex);
     ASSERT_TRUE(manager.restoreFieldGroupsInternal(second, secondStable, secondChanged));
     panel.showItemInspector(first);
-    emit settings->objectChanged(0);
+    emit settings->refChanged(RefId::projectObject(QUuid()));
     EXPECT_TRUE(harken::studio::project_schema::IsNull(first->fieldGroups.conversion.shared.localHistory->settingsRef));
     EXPECT_EQ(second->fieldGroups, secondStable);
     EXPECT_EQ(history.undoStack()->index(), historyIndex + 1);

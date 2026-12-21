@@ -1,4 +1,5 @@
 #include "SignalPathGainEditing.h"
+#include "../../Core/ObjectRegistry.h"
 
 #include "Core/ActionManager.h"
 #include "Core/AudioEngine.h"
@@ -173,6 +174,13 @@ public:
 
     bool execute() { return apply(true); }
 
+    UndoWriteSet writeSet() const override
+    {
+        UndoWriteSet writes;
+        for (const auto& entry : after_) writes.objects.insert(entry.definition);
+        return writes;
+    }
+
 protected:
     bool apply(bool redo) override
     {
@@ -186,18 +194,21 @@ protected:
             if (!item || item->fieldGroups != entry.groups) return false;
         }
         if (!validateFieldGroupProject(*project, replacement).ok()) return false;
-        for (const auto& entry : replacement)
+        for (const auto& entry : replacement) {
             manager.findItemByGuid(entry.definition)->fieldGroups = entry.groups;
+            project->registry().touch(entry.definition);
+        }
         if (!refreshFieldGroupDerivedViews(*project)) {
-            for (const auto& entry : expected)
+            for (const auto& entry : expected) {
                 manager.findItemByGuid(entry.definition)->fieldGroups = entry.groups;
+                project->registry().touch(entry.definition);
+            }
             refreshFieldGroupDerivedViews(*project);
             return false;
         }
         for (const auto& entry : replacement) {
             auto* item = manager.findItemByGuid(entry.definition);
-            item->markDirty();
-            emit manager.itemPropertyChanged(item, QStringLiteral("fieldGroups"), originator_);
+            manager.notifyItemPropertyChanged(item, QStringLiteral("fieldGroups"), originator_);
         }
         originator_.clear();
         return true;
@@ -234,10 +245,9 @@ void notifyBusGain(ProjectItem& item, const QString& name, const QObject* origin
     auto& manager = ProjectManager::instance();
     auto& engine = AudioEngine::instance();
     engine.runtimeSyncCoordinator().markCurrentWorldMutation();
-    if (preview) emit manager.itemPropertyPreviewed(&item, name, originator);
+    if (preview) manager.notifyItemPropertyPreviewed(&item, name, originator);
     else {
-        item.markDirty();
-        emit manager.itemPropertyChanged(&item, name, originator);
+        manager.notifyItemPropertyChanged(&item, name, originator);
     }
 }
 
@@ -252,6 +262,8 @@ public:
           originator_(originator) {}
 
     bool execute() { return apply(true); }
+
+    UndoWriteSet writeSet() const override { return {{bus_}}; }
 
 protected:
     bool apply(bool redo) override
@@ -289,7 +301,7 @@ std::optional<float> signalPathGainValue(
 {
     const auto snapshot = buildFieldGroupEffectiveSnapshot(project, graph.platform,
         [&](const ProjectItem& item) {
-            return previewItem && previewGroups && item.guid == previewItem->guid
+            return previewItem && previewGroups && item.guid() == previewItem->guid()
                 ? previewGroups : &item.fieldGroups;
         });
     return signalPathGainValue(snapshot, graph, edgeIndex, previewItem && previewGroups);
@@ -313,7 +325,7 @@ std::optional<float> signalPathGainValue(
         const PlatformScope scope = graph.platform
             ? PlatformScope(fromFieldGroupGuid(*graph.platform)) : std::nullopt;
         if (edge.kind == SignalPathEdgeKind::Output) {
-            if (provider->parent != bus) return {};
+            if (provider->parent() != bus) return {};
             const auto value = readBusProperty(*const_cast<ProjectItem*>(provider),
                 static_cast<uint8_t>(Property::OutputBusVolume), scope);
             return value ? std::optional(static_cast<float>(value->effective.toDouble())) : std::nullopt;
@@ -321,7 +333,7 @@ std::optional<float> signalPathGainValue(
         const auto sends = effectiveBusSends(*provider, scope);
         if (!sends) return {};
         for (const auto& send : *sends)
-            if (send.targetBusID == bus->objectID && send.type == edge.type && send.duckTarget == edge.duckTarget)
+            if (send.targetBusGuid == bus->guid() && send.type == edge.type && send.duckTarget == edge.duckTarget)
                 return send.sendLevel;
         return {};
     }
@@ -352,7 +364,6 @@ struct SignalPathGainEditSession::State {
     bool duckTarget = false;
     QUuid target;
     QUuid bus;
-    uint32_t targetBusID = 0;
     uint8_t property = 0;
     std::vector<GroupTarget> targets;
     std::vector<std::pair<QUuid, harken::studio::project_schema::AuthoringGuid>> routes;
@@ -373,7 +384,7 @@ struct SignalPathGainEditSession::State {
             || PlatformContextService::instance().context() != context) return false;
         for (const auto& entry : observed) {
             const auto* item = manager.findItemByGuid(entry.guid);
-            if (!item || (item->parent ? item->parent->guid : QUuid{}) != entry.parent
+            if (!item || (item->parent() ? item->parent()->guid() : QUuid{}) != entry.parent
                 || item->fieldGroups != entry.groups) return false;
         }
         if (!bus.isNull()) {
@@ -404,17 +415,16 @@ SignalPathGainEditSession::SignalPathGainEditSession(
     auto* target = manager.findItemByGuid(state.target);
     auto* provider = manager.findItemByGuid(edge.routingSource->objectGuid);
     if (!provider || !target) return;
-    state.targetBusID = target->objectID;
     const auto current = currentWorldPlatformScope(state.context);
     std::set<QUuid> observed;
     const auto observe = [&](const ProjectItem* item) {
-        for (; item; item = item->parent)
-            if (observed.insert(item->guid).second)
-                state.observed.push_back({item->guid, item->parent ? item->parent->guid : QUuid{}, item->fieldGroups});
+        for (; item; item = item->parent())
+            if (observed.insert(item->guid()).second)
+                state.observed.push_back({item->guid(), item->parent() ? item->parent()->guid() : QUuid{}, item->fieldGroups});
     };
     observe(target);
     if (provider->type == ProjectItemType::Bus && state.kind == SignalPathEdgeKind::Send) {
-        state.bus = provider->guid;
+        state.bus = provider->guid();
         observe(provider);
         const auto routes = captureBusSendState(*provider);
         const PlatformScope platform = graph.platform
@@ -422,14 +432,14 @@ SignalPathGainEditSession::SignalPathGainEditSession(
         const auto& rows = state.type == SendType::Sidechain ? routes->sidechains : routes->sends;
         const auto row = std::find_if(rows.begin(), rows.end(), [&](const BusRoute& entry) {
             const auto route = entry.forPlatform(platform);
-            return route.targetBusID == target->objectID && route.duckTarget == state.duckTarget;
+            return route.targetBusGuid == target->guid() && route.duckTarget == state.duckTarget;
         });
         if (row == rows.end()) return;
         state.busRow = row->id;
         state.routesBefore = routes;
         state.routesAfter = routes;
     } else if (provider->type == ProjectItemType::Bus) {
-        state.bus = provider->guid;
+        state.bus = provider->guid();
         state.property = static_cast<uint8_t>(Property::OutputBusVolume);
         observe(provider);
         const auto value = readBusProperty(*provider, state.property, PlatformLocalState::editScope(*project,
@@ -606,7 +616,7 @@ void SignalPathGainEditSession::commit()
         if (*state.routesAfter == *state.routesBefore || !restoreBusSendState(*item, *state.routesBefore)) return;
         const bool sidechain = state.type == SendType::Sidechain;
         ActionManager::instance().execute(QStringLiteral("set_item_property"),
-            QJsonObject{{QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)},
+            QJsonObject{{QStringLiteral("id"), item->guid().toString(QUuid::WithoutBraces)},
                         {QStringLiteral("property"), sidechain ? QStringLiteral("sidechains") : QStringLiteral("sends")},
                         {QStringLiteral("value"), VMixNode::routesToVariant(
                              sidechain ? state.routesAfter->sidechains : state.routesAfter->sends, sidechain).toJsonArray()}},

@@ -231,15 +231,15 @@ QMimeData* ProjectTreeWidget::mimeData(const QList<QTreeWidgetItem*>& items) con
     auto* mime = new PhysicalFolderMimeData;
     if (!panel_) return mime;
 
-    QList<uint32_t> ids;
+    QList<QUuid> guids;
     for (QTreeWidgetItem* treeItem : items) {
         ProjectItem* pi = panel_->projectItemForTreeItem(treeItem);
-        if (pi && pi->objectID != 0)
-            ids.append(pi->objectID);
+        if (pi && !pi->guid().isNull())
+            guids.append(pi->guid());
         if (auto* folder = panel_->folderForTreeItem(treeItem))
             mime->folders.append(folder);
     }
-    if (!ids.isEmpty()) ProjectItemMime::writeObjectIDs(mime, ids);
+    if (!guids.isEmpty()) ProjectItemMime::writeGuids(mime, guids);
     if (!mime->folders.isEmpty()) mime->setData("application/x-harken-physical-folders", {});
     return mime;
 }
@@ -262,9 +262,9 @@ void ProjectTreeWidget::startDrag(Qt::DropActions)
 QList<ProjectItem*> ProjectTreeWidget::draggedItems() const
 {
     QList<ProjectItem*> items;
-    if (typedDrag_ || !draggedObjectIDs_.isEmpty()) {
-        for (uint32_t id : draggedObjectIDs_) {
-            if (auto* item = ProjectManager::instance().findItemByObjectID(id))
+    if (typedDrag_ || !draggedGuids_.isEmpty()) {
+        for (const QUuid& guid : draggedGuids_) {
+            if (auto* item = ProjectManager::instance().findItemByGuid(guid))
                 items.append(item);
         }
     } else if (panel_) {
@@ -314,7 +314,7 @@ bool ProjectTreeWidget::canDropSelectionOn(ProjectItem* target) const
     for (ProjectItem* source : dragged) {
         if (ProjectTreePanel::wouldCreateCycle(source, target))
             continue;
-        if (source->parent == target)
+        if (source->parent() == target)
             continue;
         if (source == ProjectManager::instance().getMasterBusItem())
             continue;
@@ -337,7 +337,7 @@ bool ProjectTreeWidget::canDropSelectionIntoFolderRow(QTreeWidgetItem* row) cons
     for (ProjectItem* source : draggedItems()) {
         if (source == panel_->projectItemForTreeItem(row)) continue;
         if (ProjectTreePanel::canAddressItemAt(source, address)
-            && (source->parent
+            && (source->parent()
                 || ProjectManager::instance().currentProject()->itemFolderPath(source) != address.relPath))
             return true;
     }
@@ -368,7 +368,7 @@ bool ProjectTreeWidget::canDropSelectionAtBucketRoot(const QString& bucketKey) c
             return false;
         if (std::find(allowed.begin(), allowed.end(), source->type) == allowed.end())
             return false;
-        anyMoved |= source->parent != nullptr
+        anyMoved |= source->parent() != nullptr
             || (ItemTypeCatalog::isFolderAddressable(source->type)
                 && ProjectManager::instance().currentProject()->folderForItem(source));
     }
@@ -447,19 +447,19 @@ ContextTopic ProjectTreeWidget::contextTopicAt(const QPoint& pos) const
     }
     ProjectItem* item = projectItemAt(local);
     if (!item) return {};
-    return ContextTopic::forObject(item->guid, item->type, item->name);
+    return ContextTopic::forObject(item->guid(), item->type, item->name());
 }
 
 void ProjectTreeWidget::dragEnterEvent(QDragEnterEvent* event)
 {
-    draggedObjectIDs_.clear();
+    draggedGuids_.clear();
     draggedFolders_.clear();
     typedDrag_ = false;
     if (const auto* mime = dynamic_cast<const PhysicalFolderMimeData*>(event->mimeData()))
         draggedFolders_ = mime->folders;
-    if (panel_ && (ProjectItemMime::hasObjectIDs(event->mimeData()) || !draggedFolders_.isEmpty())) {
+    if (panel_ && (ProjectItemMime::hasGuids(event->mimeData()) || !draggedFolders_.isEmpty())) {
         typedDrag_ = true;
-        draggedObjectIDs_ = ProjectItemMime::readObjectIDs(event->mimeData());
+        draggedGuids_ = ProjectItemMime::readGuids(event->mimeData());
         if (draggedItems().isEmpty() && draggedFolders().isEmpty()) {
             event->ignore();
         } else {
@@ -608,7 +608,7 @@ void ProjectTreeWidget::dragMoveEvent(QDragMoveEvent* event)
 
 void ProjectTreeWidget::dragLeaveEvent(QDragLeaveEvent* event)
 {
-    draggedObjectIDs_.clear();
+    draggedGuids_.clear();
     draggedFolders_.clear();
     typedDrag_ = false;
     clearDropHighlight();
@@ -671,7 +671,7 @@ void ProjectTreeWidget::dropEvent(QDropEvent* event)
     const auto folders = draggedFolders();
 
     if ((items.isEmpty() && folders.isEmpty()) || !panel_) {
-        draggedObjectIDs_.clear();
+        draggedGuids_.clear();
         draggedFolders_.clear();
         typedDrag_ = false;
         event->ignore();
@@ -685,7 +685,7 @@ void ProjectTreeWidget::dropEvent(QDropEvent* event)
                                  && targetItem->data(0, kBucketRole).toBool();
     const QString bucketKey = bucketRowTarget ? panel_->bucketKeyForTreeItem(targetItem) : QString();
     const bool bucketDropAllowed = !bucketRowTarget || canDropSelectionAtBucketRoot(bucketKey);
-    draggedObjectIDs_.clear();
+    draggedGuids_.clear();
     draggedFolders_.clear();
     typedDrag_ = false;
     if (!bucketDropAllowed) {
@@ -716,27 +716,27 @@ void ProjectTreeWidget::dropEvent(QDropEvent* event)
     }
     for (ProjectItem* sourceProjItem : items) {
         if (sourceProjItem == targetProjItem
-            || (targetProjItem && sourceProjItem->parent == targetProjItem))
+            || (targetProjItem && sourceProjItem->parent() == targetProjItem))
             continue;
         if (sourceProjItem == ProjectManager::instance().getMasterBusItem()) {
             rejected << QString("'%1' is the fixed root of the Bus hierarchy and cannot be moved.")
-                            .arg(sourceProjItem->name);
+                            .arg(sourceProjItem->name());
             continue;
         }
         if (ProjectTreePanel::canAddressItemAt(sourceProjItem, folderTarget)) {
-            if (sourceProjItem->parent
+            if (sourceProjItem->parent()
                 || ProjectManager::instance().currentProject()->itemFolderPath(sourceProjItem)
                 != folderTarget.relPath)
                 acceptable.append(sourceProjItem);
             continue;
         }
         if (bucketRowTarget && !targetProjItem) {
-            if (!sourceProjItem->parent)
+            if (!sourceProjItem->parent())
                 continue;
             if (std::find(allowedAtRoot.begin(), allowedAtRoot.end(),
                           sourceProjItem->type) == allowedAtRoot.end()) {
                 rejected << QString("'%1' cannot be placed at the top level of '%2'.")
-                                .arg(sourceProjItem->name)
+                                .arg(sourceProjItem->name())
                                 .arg(panel_->bucketKeyForTreeItem(targetItem));
                 continue;
             }
@@ -745,18 +745,18 @@ void ProjectTreeWidget::dropEvent(QDropEvent* event)
         }
         if (!targetProjItem) {
             rejected << QString("'%1' cannot be placed in '%2'.")
-                            .arg(sourceProjItem->name)
+                            .arg(sourceProjItem->name())
                             .arg(targetItem->text(0));
             continue;
         }
         if (!ProjectManager::canBeChildOf(sourceProjItem->type, targetProjItem->type)) {
             rejected << QString("'%1' cannot be a child of '%2'.")
-                            .arg(sourceProjItem->name)
-                            .arg(targetProjItem->name);
+                            .arg(sourceProjItem->name())
+                            .arg(targetProjItem->name());
             continue;
         }
         QString structuralReason;
-        if (sourceProjItem->parent != targetProjItem
+        if (sourceProjItem->parent() != targetProjItem
             && !ProjectManager::instance().validateStructuralPlacement(
                    sourceProjItem->type, targetProjItem, &structuralReason, sourceProjItem)) {
             rejected << structuralReason;

@@ -3,6 +3,7 @@
 #include "../CommandArgumentValidator.h"
 #include "../IPC/DesktopCommandSchemas.h"
 #include "../ActionManager.h"
+#include "../ObjectCommand.h"
 #include "../AudioEngine.h"
 #include "../ProjectManager.h"
 #include "../ProjectLanguageSemantics.h"
@@ -14,19 +15,13 @@
 #include "../AssetPipeline/AssetGarbageCollector.h"
 #include "../AssetPipeline/MediaPool.h"
 #include "AssetPipeline/AudioImportTarget.h"
-#include "ActionSelectors.h"
 #include "Core/Build/PackagingBridge.h"
+#include "../CommandErrors.h"
 #include <QJsonArray>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <optional>
-
-namespace harken::studio { ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path); }
-namespace harken::studio {
-ProjectItem* findItemByObjectIDInProject(ProjectData* project, uint32_t objectID);
-uint32_t itemShortID(const ProjectItem* item);
-}
 
 namespace harken::studio {
 
@@ -76,12 +71,12 @@ void registerAssetActions(ActionManager& mgr,
         def.undoable = false;
         def.handler = [](const QJsonObject& args) -> ActionResult {
             if (!ProjectManager::instance().isProjectOpen())
-                return {false, {}, "NO_PROJECT", "No project open"};
+                return {false, {}, CommandError::kNoProjectOpen, "No project open"};
             QString name = args["name"].toString().trimmed();
-            if (name.isEmpty()) return {false, {}, "MISSING_PARAM", "'name' required"};
+            if (name.isEmpty()) return {false, {}, CommandError::kInvalidArguments, "'name' required"};
             bool ok = ProjectManager::instance().addProjectLanguage(name);
             if (!ok)
-                return {false, {}, "INVALID_LANGUAGE", "The language name is invalid or conflicts with an existing language"};
+                return {false, {}, CommandError::kInvalidLanguage, "The language name is invalid or conflicts with an existing language"};
             return {true, QJsonObject{{"success", ok}, {"language", name}}};
         };
         mgr.registerAction(def);
@@ -96,12 +91,12 @@ void registerAssetActions(ActionManager& mgr,
         def.undoable = false;
         def.handler = [](const QJsonObject& args) -> ActionResult {
             if (!ProjectManager::instance().isProjectOpen())
-                return {false, {}, "NO_PROJECT", "No project open"};
+                return {false, {}, CommandError::kNoProjectOpen, "No project open"};
             QString name = args["name"].toString().trimmed();
-            if (name.isEmpty()) return {false, {}, "MISSING_PARAM", "'name' required"};
+            if (name.isEmpty()) return {false, {}, CommandError::kInvalidArguments, "'name' required"};
             bool ok = ProjectManager::instance().removeProjectLanguage(name);
             if (!ok)
-                return {false, {}, "LANGUAGE_NOT_FOUND", "The language is not in the project"};
+                return {false, {}, CommandError::kLanguageNotFound, "The language is not in the project"};
             return {true, QJsonObject{{"success", ok}}};
         };
         mgr.registerAction(def);
@@ -116,13 +111,13 @@ void registerAssetActions(ActionManager& mgr,
         def.undoable = false;
         def.handler = [](const QJsonObject& args) -> ActionResult {
             if (!ProjectManager::instance().isProjectOpen())
-                return {false, {}, "NO_PROJECT", "No project open"};
+                return {false, {}, CommandError::kNoProjectOpen, "No project open"};
             QString name = args["name"].toString().trimmed();
-            if (name.isEmpty()) return {false, {}, "MISSING_PARAM", "'name' required"};
+            if (name.isEmpty()) return {false, {}, CommandError::kInvalidArguments, "'name' required"};
             if (!ProjectManager::instance().getProjectLanguages().contains(name))
-                return {false, {}, "LANGUAGE_NOT_FOUND", "The default language must be in the project"};
+                return {false, {}, CommandError::kLanguageNotFound, "The default language must be in the project"};
             ProjectManager::instance().setDefaultLanguage(name);
-            return {true, QJsonObject{{"success", true}, {"defaultLanguage", name}}};
+            return {true, QJsonObject{{"success", true}, {"default_language", name}}};
         };
         mgr.registerAction(def);
     }
@@ -137,10 +132,10 @@ void registerAssetActions(ActionManager& mgr,
         def.handler = [engine](const QJsonObject& args) -> ActionResult {
             QString lang = args["language"].toString().trimmed();
             if (lang.isEmpty())
-                return {false, {}, "INVALID_ARGS", "language is required"};
+                return {false, {}, CommandError::kInvalidArguments, "language is required"};
             const auto normalized = ProjectLanguageSemantics::normalize({lang});
             if (!normalized.ok())
-                return {false, {}, "INVALID_ARGS", normalized.error};
+                return {false, {}, CommandError::kInvalidArguments, normalized.error};
             uint32_t langId = harken::studio::bridge::packLanguageIdFromName(lang);
             if (engine)
                 engine->setRuntimeLanguage(lang);
@@ -160,7 +155,7 @@ void registerAssetActions(ActionManager& mgr,
         def.undoable = false;
         def.handler = [engine](const QJsonObject& args) -> ActionResult {
             QString code = args["code"].toString();
-            if (code.isEmpty()) return {false, {}, "MISSING_PARAM", "'code' required"};
+            if (code.isEmpty()) return {false, {}, CommandError::kInvalidArguments, "'code' required"};
             if (engine)
                 engine->setRuntimeLanguage(code);
             return {true, QJsonObject{{"success", true}, {"language", code}}};
@@ -175,30 +170,39 @@ void registerAssetActions(ActionManager& mgr,
         def.displayName = "Import Audio";
         def.category = "asset";
         def.paramSchema = commandInputSchema(def.id);
-        def.undoable = false;
+        def.undoable = true;
         def.handler = [](const QJsonObject& args) -> ActionResult {
             if (!ProjectManager::instance().isProjectOpen())
-                return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
+                return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
 
             QString path = args["path"].toString();
-            QString packName = args["pack"].toString();
-            QString targetParentPath = args["target_parent_path"].toString().trimmed();
-            uint32_t targetParentID = static_cast<uint32_t>(args["target_parent_id"].toInteger(0));
             const bool asMusicSource = args["as_music_source"].toBool(false);
+            ProjectItem* targetParent = nullptr;
 
             if (path.isEmpty())
-                return {false, {}, "HARKEN_ERR_MISSING_PARAM", "Audio file path is required"};
+                return {false, {}, CommandError::kInvalidArguments, "Audio file path is required"};
 
             ProjectData* project = ProjectManager::instance().currentProject();
-            if (!project) return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
+            if (!project) return {false, {}, CommandError::kNoProjectOpen, "Project closed during command"};
 
-            const bool hasExplicitTarget =
-                !packName.isEmpty() || targetParentID != 0 || !targetParentPath.isEmpty();
-            if (!hasExplicitTarget)
+            if (args.contains(QStringLiteral("parent_id"))) {
+                const auto resolved = resolveObject(project, args.value(QStringLiteral("parent_id")).toString());
+                if (!resolved.item)
+                    return {false, {}, resolved.code, resolved.message};
+                targetParent = resolved.item;
+            }
+            const auto requested = readCreateGuid(project, args.value(QStringLiteral("id")));
+            if (!requested.code.isEmpty())
+                return {false, {}, requested.code, requested.message};
+            if (requested.present && targetParent && targetParent->type == ProjectItem::Type::Sound)
+                return {false, {}, CommandError::kInvalidArguments,
+                        "id is not accepted when importing a source into an existing Sound"};
+            const QList<QUuid> itemGuids = requested.present ? QList<QUuid>{requested.guid} : QList<QUuid>{};
+            if (!targetParent)
             {
-                auto* cmd = ImportAssetsCommand::pushImportAtRoot({path});
+                auto* cmd = ImportAssetsCommand::pushImportAtRoot({path}, {}, itemGuids);
                 if (cmd->successCount() <= 0)
-                    return {false, {}, "IMPORT_FAILED", "Failed to import audio file"};
+                    return {false, {}, CommandError::kImportFailed, "Failed to import audio file"};
 
                 QList<uint32_t> ids = cmd->importedIDs();
                 QList<QUuid> itemGuids = cmd->importedItemGuids();
@@ -216,9 +220,7 @@ void registerAssetActions(ActionManager& mgr,
                             {"sample_rate", static_cast<qint64>(info->metadata.sampleRate)},
                             {"channels", info->metadata.channels},
                             {"duration_sec", info->metadata.durationSec},
-                            {"target_parent_id", static_cast<qint64>(rootItem ? itemShortID(rootItem) : 0)},
-                            {"target_parent_authoring_handle", static_cast<qint64>(rootItem ? rootItem->objectID : 0)},
-                            {"target_parent_name", rootItem ? rootItem->name : QString()},
+                            {"parent", rootItem ? QJsonValue(objectIdentity(project, rootItem)) : QJsonValue(QJsonValue::Null)},
                             {"is_music_source", asMusicSource}};
                         if (asMusicSource)
                             resp["music_source_id"] = static_cast<qint64>(sourceID);
@@ -230,58 +232,9 @@ void registerAssetActions(ActionManager& mgr,
                     {"is_music_source", asMusicSource}}};
             }
 
-            if (packName.isEmpty())
-                return {false, {}, "HARKEN_ERR_MISSING_PARAM", "Pack name is required"};
-
-            ProjectFileBinding* targetBinding = nullptr;
-            const auto matches = project->findItemsBySelector(packName);
-            if (matches.size() > 1)
-                return {false, {}, "AMBIGUOUS_SELECTOR", "Multiple objects match this pack name; provide its GUID."};
-            for (auto* binding : project->allFileBindings()) {
-                if (matches.size() == 1 && binding && binding->rootItem.get() == matches.front()) {
-                    targetBinding = binding;
-                    break;
-                }
-            }
-            if (!targetBinding)
-                return {false, {}, "HARKEN_ERR_NOT_FOUND",
-                    QString("Pack '%1' not found").arg(packName)};
-
-            ProjectItem* targetParentByID = nullptr;
-            ProjectItem* targetParentByPath = nullptr;
-            if (targetParentID != 0) {
-                targetParentByID = findItemByObjectIDInProject(project, targetParentID);
-                if (!targetParentByID)
-                    return {false, {}, "PARENT_NOT_FOUND",
-                        QString("target_parent_id '%1' not found").arg(targetParentID)};
-            }
-            if (!targetParentPath.isEmpty()) {
-                targetParentByPath = findItemByPathInProject(project, targetParentPath);
-                if (!targetParentByPath)
-                    return {false, {}, "PARENT_NOT_FOUND",
-                        QString("target_parent_path '%1' not found").arg(targetParentPath)};
-            }
-            if (targetParentByID && targetParentByPath && targetParentByID != targetParentByPath)
-                return {false, {}, "INVALID_ARGS",
-                    "target_parent_id and target_parent_path point to different items"};
-
-            ProjectItem* targetParent = targetBinding->rootItem ? targetBinding->rootItem.get() : nullptr;
-            if (targetParentByID) targetParent = targetParentByID;
-            else if (targetParentByPath) targetParent = targetParentByPath;
-            if (!targetParent)
-                return {false, {}, "PARENT_NOT_FOUND", "Target binding root is not available"};
-
-            ProjectFileBinding* parentBinding = nullptr;
-            if (ProjectData* curProject = ProjectManager::instance().currentProject())
-            {
-                parentBinding = findFileBindingForItem(*curProject, targetParent);
-            }
-            if (parentBinding != targetBinding)
-                return {false, {}, "INVALID_PARENT",
-                    "Import target parent must belong to the target Pack"};
             if (!ProjectManager::canAcceptImportedAudioParent(targetParent))
-                return {false, {}, "INVALID_PARENT",
-                    QString("Item '%1' cannot contain imported audio children").arg(targetParent->name)};
+                return {false, {}, CommandError::kInvalidArguments,
+                    QString("Item '%1' cannot contain imported audio children").arg(targetParent->name())};
 
             QStringList files;
             files << path;
@@ -289,12 +242,12 @@ void registerAssetActions(ActionManager& mgr,
             QList<uint32_t> ids;
             if (targetParent->type == ProjectItem::Type::Sound) {
                 auto* cmd = ImportSoundSourcesCommand::pushImport(
-                    files, targetBinding, targetParent);
+                    files, findFileBindingForItem(*project, targetParent), targetParent);
                 successCount = cmd->successCount();
                 ids = cmd->importedIDs();
             } else {
                 auto* cmd = ImportAssetsCommand::pushImport(
-                    files, targetBinding, targetParent);
+                    files, findFileBindingForItem(*project, targetParent), targetParent, itemGuids);
                 successCount = cmd->successCount();
                 ids = cmd->importedIDs();
             }
@@ -311,9 +264,7 @@ void registerAssetActions(ActionManager& mgr,
                             {"sample_rate", static_cast<qint64>(info->metadata.sampleRate)},
                             {"channels", info->metadata.channels},
                             {"duration_sec", info->metadata.durationSec},
-                            {"target_parent_id", static_cast<qint64>(itemShortID(targetParent))},
-                            {"target_parent_authoring_handle", static_cast<qint64>(targetParent->objectID)},
-                            {"target_parent_name", targetParent->name},
+                            {"parent", objectIdentity(project, targetParent)},
                             {"is_music_source", asMusicSource}};
                         if (asMusicSource) {
                             resp["music_source_id"] = static_cast<qint64>(sourceID);
@@ -323,12 +274,10 @@ void registerAssetActions(ActionManager& mgr,
                 }
                 return {true, QJsonObject{
                     {"success", true}, {"count", successCount},
-                    {"target_parent_id", static_cast<qint64>(itemShortID(targetParent))},
-                    {"target_parent_authoring_handle", static_cast<qint64>(targetParent->objectID)},
-                    {"target_parent_name", targetParent->name},
+                    {"parent", objectIdentity(project, targetParent)},
                     {"is_music_source", asMusicSource}}};
             }
-            return {false, {}, "IMPORT_FAILED", "Failed to import audio file"};
+            return {false, {}, CommandError::kImportFailed, "Failed to import audio file"};
         };
         mgr.registerAction(def);
     }
@@ -339,62 +288,74 @@ void registerAssetActions(ActionManager& mgr,
         def.displayName = "Import Audio Files";
         def.category = "asset";
         def.paramSchema = commandInputSchema(def.id);
-        def.undoable = false;
+        def.undoable = true;
         def.handler = [](const QJsonObject& args) -> ActionResult {
             QString error;
             if (!validateCommandArguments(args, commandInputSchema("import_audio_files"), &error))
-                return {false, {}, "INVALID_ARGUMENTS", error};
+                return {false, {}, CommandError::kInvalidArguments, error};
             if (!ProjectManager::instance().isProjectOpen())
-                return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
+                return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
 
             QJsonArray filesArr = args["files"].toArray();
-            uint32_t targetContainerID = 0;
-            if (args.contains("target_container_id")) {
-                const auto value = args["target_container_id"];
-                const auto number = value.toDouble();
-                if (!value.isDouble() || number < 1.0
-                    || number > std::numeric_limits<uint32_t>::max()
-                    || std::trunc(number) != number)
-                    return {false, {}, "INVALID_ARGS", "target_container_id must be a positive uint32 integer"};
-                targetContainerID = static_cast<uint32_t>(number);
-            }
 
             if (filesArr.isEmpty())
-                return {false, {}, "MISSING_PARAM", "'files' array is required and non-empty"};
+                return {false, {}, CommandError::kInvalidArguments, "'files' array is required and non-empty"};
 
             QStringList files;
             files.reserve(filesArr.size());
             for (const QJsonValue& v : filesArr) {
                 const QString p = v.toString();
                 if (!v.isString() || p.isEmpty())
-                    return {false, {}, "INVALID_ARGS", "files must contain only non-empty path strings"};
+                    return {false, {}, CommandError::kInvalidArguments, "files must contain only non-empty path strings"};
                 files.push_back(p);
             }
+            const qsizetype requestedFiles = files.size();
             files = AudioImportGate::expandDirectories(files);
             if (files.isEmpty())
-                return {false, {}, "MISSING_PARAM", "'files' contains no valid path strings"};
+                return {false, {}, CommandError::kInvalidArguments, "'files' contains no valid path strings"};
 
             ProjectData* project = ProjectManager::instance().currentProject();
-            if (!project) return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
+            if (!project) return {false, {}, CommandError::kNoProjectOpen, "Project closed during command"};
+
+            QList<QUuid> itemGuids;
+            if (args.contains(QStringLiteral("ids"))) {
+                const QJsonArray ids = args.value(QStringLiteral("ids")).toArray();
+                if (ids.size() != requestedFiles || files.size() != requestedFiles
+                    || std::any_of(filesArr.begin(), filesArr.end(),
+                        [](const QJsonValue& v) { return QFileInfo(v.toString()).isDir(); }))
+                    return {false, {}, CommandError::kInvalidArguments,
+                            "ids must align one-to-one with distinct file paths; folders are not accepted with ids"};
+                for (const QJsonValue& id : ids) {
+                    const auto requested = readCreateGuid(project, id);
+                    if (!requested.code.isEmpty())
+                        return {false, {}, requested.code, requested.message};
+                    if (itemGuids.contains(requested.guid))
+                        return {false, {}, CommandError::kInvalidArguments, "ids must be distinct"};
+                    itemGuids.append(requested.guid);
+                }
+            }
 
             ProjectItem* dropContext = nullptr;
-            if (targetContainerID != 0) {
-                dropContext = findItemByObjectIDInProject(project, targetContainerID);
-                if (!dropContext)
-                    return {false, {}, "PARENT_NOT_FOUND",
-                        QString("target_container_id '%1' not found").arg(targetContainerID)};
+            if (args.contains(QStringLiteral("parent_id"))) {
+                const auto resolved = resolveObject(project, args.value(QStringLiteral("parent_id")).toString());
+                if (!resolved.item)
+                    return {false, {}, resolved.code, resolved.message};
+                dropContext = resolved.item;
             }
 
             const auto target = resolveAudioImportTarget(dropContext);
             if (!target.ok())
-                return {false, {}, "INVALID_PARENT", target.error};
+                return {false, {}, CommandError::kInvalidArguments, target.error};
 
             using Kind = AudioImportKind;
             ProjectItem* targetParent = target.kind == Kind::Parent ? target.item : nullptr;
             ProjectItem* targetSound = target.kind == Kind::Sources ? target.item : nullptr;
             ProjectItem* targetBus = target.kind == Kind::RootOutput ? target.item : nullptr;
             if (!targetSound && (args.contains("language") || args.contains("entry_id")))
-                return {false, {}, "INVALID_ARGUMENTS", "language and entry_id require a target Sound"};
+                return {false, {}, CommandError::kInvalidArguments, "language and entry_id require a target Sound"};
+            if (targetSound && !itemGuids.isEmpty())
+                return {false, {}, CommandError::kInvalidArguments,
+                        "ids are not accepted when importing sources into an existing Sound"};
             int successCount = 0;
             int failCount = 0;
             int duplicateCount = 0;
@@ -405,16 +366,16 @@ void registerAssetActions(ActionManager& mgr,
                 const auto* sound = targetSound->comp<VSound>();
                 if (args.contains("language") && (!sound->distinguishLanguage
                     || !ProjectLanguageSemantics::buildLanguages(*project).contains(language)))
-                    return {false, {}, "INVALID_ARGUMENTS", "language must be a project language of a localized Sound"};
+                    return {false, {}, CommandError::kInvalidArguments, "language must be a project language of a localized Sound"};
                 const QUuid entry(args.value("entry_id").toString());
                 if (args.contains("entry_id") && entry.isNull())
-                    return {false, {}, "INVALID_ARGUMENTS", "entry_id must identify a Sound source row"};
+                    return {false, {}, CommandError::kInvalidArguments, "entry_id must identify a Sound source row"};
                 if (args.contains("language") && args.contains("entry_id")) {
                     const auto group = sound->sources.localized.constFind(language);
                     if (group == sound->sources.localized.cend()
                         || std::none_of(group->entries.begin(), group->entries.end(),
                             [&entry](const SoundSourceDef& row) { return row.entryId == entry; }))
-                        return {false, {}, "INVALID_ARGUMENTS", "entry_id is not in the specified language group"};
+                        return {false, {}, CommandError::kInvalidArguments, "entry_id is not in the specified language group"};
                 }
                 auto* command = ImportSoundSourcesCommand::pushImport(files,
                     findFileBindingForItem(*project, targetSound), targetSound, language, entry);
@@ -425,30 +386,25 @@ void registerAssetActions(ActionManager& mgr,
             } else {
                 auto* command = targetParent
                     ? ImportAssetsCommand::pushImport(files,
-                        findFileBindingForItem(*project, targetParent), targetParent)
+                        findFileBindingForItem(*project, targetParent), targetParent, itemGuids)
                     : ImportAssetsCommand::pushImportAtRoot(files,
-                        targetBus ? targetBus->guid : QUuid{});
+                        targetBus ? targetBus->guid() : QUuid{}, itemGuids);
                 successCount = command->successCount();
                 failCount = command->failCount();
                 duplicateCount = command->duplicateCount();
                 importedSources = command->importedIDs();
                 importedGuids = command->importedItemGuids();
             }
-            QJsonArray createdNodeIds;
-            QJsonArray createdHandles;
-            QJsonArray createdGuids;
+            QJsonArray created;
             QJsonArray sourceIds;
             for (uint32_t sourceID : importedSources)
                 sourceIds.append(static_cast<qint64>(sourceID));
             for (const QUuid& guid : importedGuids) {
-                if (auto* child = ProjectManager::instance().findItemByGuid(guid)) {
-                    createdNodeIds.append(static_cast<qint64>(itemShortID(child)));
-                    createdHandles.append(static_cast<qint64>(child->objectID));
-                    createdGuids.append(guid.toString(QUuid::WithoutBraces));
-                }
+                if (auto* child = ProjectManager::instance().findItemByGuid(guid))
+                    created.append(objectIdentity(project, child));
             }
 
-            const QJsonObject data{
+            QJsonObject data{
                 {"success", successCount > 0 && failCount == 0},
                 {"scenario", targetSound ? "sources" : targetParent ? "into_container"
                     : targetBus ? "root_output" : "root"},
@@ -456,19 +412,15 @@ void registerAssetActions(ActionManager& mgr,
                 {"fail_count", failCount},
                 {"duplicate_count", duplicateCount},
                 {"source_ids", sourceIds},
-                {"created_node_ids", createdNodeIds},
-                {"created_authoring_handles", createdHandles},
-                {"created_node_guids", createdGuids},
-                {"container_id", 0},
-                {"target_parent_id", targetParent ? static_cast<qint64>(itemShortID(targetParent)) : 0},
-                {"target_parent_authoring_handle", targetParent ? static_cast<qint64>(targetParent->objectID) : 0},
-                {"target_sound_authoring_handle", targetSound ? static_cast<qint64>(targetSound->objectID) : 0},
-                {"target_bus_authoring_handle", targetBus ? static_cast<qint64>(targetBus->objectID) : 0}
+                {"items", created}
             };
+            if (targetParent) data.insert(QStringLiteral("parent"), objectIdentity(project, targetParent));
+            if (targetSound) data.insert(QStringLiteral("sound"), objectIdentity(project, targetSound));
+            if (targetBus) data.insert(QStringLiteral("bus"), objectIdentity(project, targetBus));
             if (successCount == 0)
-                return {false, data, "IMPORT_FAILED", "No audio file was imported"};
+                return {false, data, CommandError::kImportFailed, "No audio file was imported"};
             if (failCount > 0)
-                return {false, data, "IMPORT_PARTIAL_FAILURE", "Some audio files could not be imported; successful imports remain in the project"};
+                return {false, data, CommandError::kImportPartialFailure, "Some audio files could not be imported; successful imports remain in the project"};
             return {true, data};
         };
         mgr.registerAction(def);
@@ -508,7 +460,7 @@ void registerAssetActions(ActionManager& mgr,
             const auto* project = ProjectManager::instance().currentProject();
             if (args.contains("platform") || !id || !project
                 || !ProjectPlatformSemantics::find(project->platforms, *id))
-                return {false, {}, "INVALID_PLATFORM", "platform_id must identify a platform in the current project"};
+                return {false, {}, CommandError::kInvalidPlatform, "platform_id must identify a platform in the current project"};
             const auto platform = *id;
             const int queued = MediaPool::instance().rescan(platform);
             return {true, QJsonObject{
@@ -529,14 +481,13 @@ void registerAssetActions(ActionManager& mgr,
         def.handler = [](const QJsonObject& args) -> ActionResult {
             const auto replacements = replacementMapFromArgs(args);
             if (!replacements || replacements->isEmpty())
-                return {false, {}, "INVALID_ARGS", "Provide nonempty replacements with unique positive uint32 source IDs and nonempty paths"};
+                return {false, {}, CommandError::kInvalidArguments, "Provide nonempty replacements with unique positive uint32 source IDs and nonempty paths"};
             auto results = MediaPool::instance().batchReplace(*replacements);
             QJsonArray resultsArr;
             int succeeded = 0, failed = 0;
             for (const auto& r : results) {
                 QJsonObject entry;
                 entry["source_id"] = static_cast<qint64>(r.sourceID);
-                entry["sourceID"] = static_cast<qint64>(r.sourceID);
                 entry["success"] = r.success;
                 if (!r.success) entry["error"] = r.errorMessage;
                 resultsArr.append(entry);
@@ -545,7 +496,7 @@ void registerAssetActions(ActionManager& mgr,
             const QJsonObject data{
                 {"results", resultsArr}, {"succeeded", succeeded}, {"failed", failed}};
             if (failed > 0)
-                return {false, data, "BATCH_REPLACE_FAILED", "One or more media sources could not be replaced"};
+                return {false, data, CommandError::kBatchReplaceFailed, "One or more media sources could not be replaced"};
             return {true, data};
         };
         mgr.registerAction(def);
@@ -560,13 +511,13 @@ void registerAssetActions(ActionManager& mgr,
         def.paramSchema = commandInputSchema(def.id);
         def.undoable = false;
         def.handler = [engine](const QJsonObject& args) -> ActionResult {
-            if (!engine) return {false, {}, "ENGINE_NOT_AVAILABLE", "AudioEngine not available"};
+            if (!engine) return {false, {}, CommandError::kEngineNotAvailable, "AudioEngine not available"};
             int blockSize = args["block_size"].toInt(0);
             if (blockSize < 64 || blockSize > 4096 || (blockSize & (blockSize - 1)) != 0)
-                return {false, {}, "INVALID_PARAM",
+                return {false, {}, CommandError::kInvalidArguments,
                     "block_size must be power of 2 between 64 and 4096"};
             bool ok = engine->reconfigureBufferSize(blockSize);
-            if (!ok) return {false, {}, "RECONFIGURE_FAILED", "Buffer resize failed"};
+            if (!ok) return {false, {}, CommandError::kReconfigureFailed, "Buffer resize failed"};
             return {true, QJsonObject{{"block_size", blockSize}}};
         };
         mgr.registerAction(def);

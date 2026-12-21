@@ -52,10 +52,6 @@ THIRD_PARTY_FILES = {
             "r8brain-LICENSE.txt",
         ),
         (LEGAL_SOURCE_DIRS["studio"] / "OouraFFT-NOTICE.txt", "OouraFFT-NOTICE.txt"),
-        (
-            REPO_ROOT / "HarkenStudio" / "ThirdParty" / "lmdb" / "LICENSE",
-            "LMDB-LICENSE.txt",
-        ),
     ),
     "hub": (
         (LEGAL_SOURCE_DIRS["hub"] / "Qt6-THIRD-PARTY-NOTICES.txt", "Qt6-THIRD-PARTY-NOTICES.txt"),

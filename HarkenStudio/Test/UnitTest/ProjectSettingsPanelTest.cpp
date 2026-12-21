@@ -82,9 +82,9 @@ TEST_F(ProjectSettingsPanelTest, CompletedEditsUseProjectHistoryAndExternalChang
     ASSERT_NE(output, nullptr);
     ASSERT_NE(exported, nullptr);
     ASSERT_NE(conversion, nullptr);
-    EXPECT_EQ(conversion->currentObjectID(), 0u);
-    ASSERT_FALSE(project->conversionItems.empty());
-    const auto* preset = project->conversionItems.front().rootItem.get();
+    EXPECT_TRUE(conversion->currentGuid().isNull());
+    ASSERT_FALSE(project->conversionItems().empty());
+    const auto* preset = project->conversionItems().front().rootItem.get();
     ASSERT_NE(preset, nullptr);
     const QString originalName = ProjectManager::instance().currentProject()->platforms.first().name;
 
@@ -107,17 +107,17 @@ TEST_F(ProjectSettingsPanelTest, CompletedEditsUseProjectHistoryAndExternalChang
     UndoRedoManager::instance().undo();
     EXPECT_FALSE(exported->isChecked());
     EXPECT_EQ(UndoRedoManager::instance().undoStack()->count(), 3);
-    emit conversion->objectChanged(preset->objectID);
-    EXPECT_EQ(project->defaultConversionFor(platform), preset->guid);
-    EXPECT_EQ(conversion->currentObjectID(), preset->objectID);
+    emit conversion->refChanged(RefId::projectObject(preset->guid()));
+    EXPECT_EQ(project->defaultConversionFor(platform), preset->guid());
+    EXPECT_EQ(conversion->currentGuid(), preset->guid());
     UndoRedoManager::instance().undo();
-    EXPECT_EQ(conversion->currentObjectID(), 0u);
+    EXPECT_TRUE(conversion->currentGuid().isNull());
     UndoRedoManager::instance().redo();
-    EXPECT_EQ(conversion->currentObjectID(), preset->objectID);
+    EXPECT_EQ(conversion->currentGuid(), preset->guid());
     ASSERT_TRUE(manager.setDefaultConversion(platform, QUuid{}));
-    EXPECT_EQ(conversion->currentObjectID(), 0u);
+    EXPECT_TRUE(conversion->currentGuid().isNull());
     UndoRedoManager::instance().undo();
-    EXPECT_EQ(conversion->currentObjectID(), preset->objectID);
+    EXPECT_EQ(conversion->currentGuid(), preset->guid());
     EXPECT_EQ(UndoRedoManager::instance().undoStack()->count(), 4);
 }
 

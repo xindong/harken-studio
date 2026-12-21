@@ -187,7 +187,7 @@ public:
             QJsonArray value;
             for (const auto& dimension : dimensions) value.append(dimension.toJson());
             const auto result = ActionManager::instance().execute(QStringLiteral("set_item_property"),
-                {{"authoring_handle", static_cast<qint64>(boundItem_->objectID)},
+                {{"id", boundItem_->guid().toString(QUuid::WithoutBraces)},
                  {"property", QStringLiteral("dimensions")}, {"value", value}}, ActionSource::GUI, this);
             if (result.success) {
                 reloadFromItem();
@@ -329,8 +329,7 @@ private:
         const ActionResult result = ActionManager::instance().execute(
             QString::fromLatin1(command),
             QJsonObject{
-                {"name", def_.name},
-                {"attenuation_guid", def_.guid.toString(QUuid::WithoutBraces)},
+                {"id", def_.guid.toString(QUuid::WithoutBraces)},
                 {"dimension", QLatin1String(attenuationDimensionName(type))}},
             ActionSource::GUI);
         if (result.success)

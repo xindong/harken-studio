@@ -11,20 +11,16 @@ on:
       - synchronize
       - reopened
       - edited
-  push:
-    branches:
-      - main
-
-permissions:
-  contents: read
-  issues: write
-  pull-requests: write
 
 jobs:
   compliance-audit:
     name: Full-tree compliance audit
     runs-on: ubuntu-latest
-
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    concurrency: compliance-${{ github.event_name == 'pull_request' && github.run_id || 'issues' }}
     steps:
       - name: Checkout full repository tree
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -36,58 +32,20 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Run full compliance audit
-        id: compliance_audit
-        continue-on-error: true
-        env:
-          GITHUB_EVENT_PATH: ${{ github.event_path }}
-        run: >
-          python .scripts/REPO/compliance/compliance_audit.py
-          --json-out .temp/compliance/compliance-report.json
-          --markdown-out .temp/compliance/compliance-report.md
-          --fail-on high
-
-      - name: Enforce product boundaries
-        run: python .scripts/REPO/compliance/product_boundary_check.py --json-out .temp/compliance/product-boundary.json --strict
-
-      - name: Publish GitHub compliance report
-        if: always() && hashFiles('.temp/compliance/compliance-report.json') != ''
+      - name: Run and publish compliance audit
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SYNC_GITHUB_ISSUES: ${{ github.event_name == 'workflow_dispatch' }}
-          COMMENT_PR_REPORT: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          publish_args=(
-            --report-json .temp/compliance/compliance-report.json
-            --report-markdown .temp/compliance/compliance-report.md
-            --result-out .temp/compliance/github-publish-result.json
-            --report-type compliance
-            --artifact-name compliance-audit
-            --mention-on never
-          )
-          if [[ "$SYNC_GITHUB_ISSUES" == "true" ]]; then
-            publish_args+=(--sync-issues --comment-report-feed)
-          fi
-          if [[ "$COMMENT_PR_REPORT" == "true" ]]; then
-            publish_args+=(--comment-pr "$PR_NUMBER")
-          fi
-          python .scripts/REPO/compliance/publish_report_to_github.py "${publish_args[@]}"
+          COMMENT_PR_NUMBER: >-
+            ${{ github.event_name == 'pull_request' &&
+                github.event.pull_request.head.repo.full_name == github.repository &&
+                github.event.pull_request.number || '' }}
+        run: python .scripts/REPO/compliance/compliance_audit.py --publish-github
 
       - name: Upload audit artifact
-        if: always()
+        if: "!cancelled()"
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: compliance-audit
-          path: .temp/compliance/*
-          if-no-files-found: ignore
-
-      - name: Enforce compliance result
-        if: always()
-        run: |
-          failed=0
-          if [[ "${{ steps.compliance_audit.outcome }}" != "success" ]]; then
-            echo "Full compliance audit failed."
-            failed=1
-          fi
-          exit "$failed"
+          path: .temp/compliance/compliance-report.md
+          include-hidden-files: true
+          if-no-files-found: error

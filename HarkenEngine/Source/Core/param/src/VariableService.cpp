@@ -5179,7 +5179,7 @@ bool VariableServiceV1::HasNativePublicationHold(VnVoiceHandle nativeHandle) con
     return false;
 }
 
-void VariableServiceV1::ShutdownReadCutsAfterQuiescence() noexcept {
+void VariableServiceV1::ReleaseReadCutUsesAfterQuiescence() noexcept {
     for (std::uint32_t index = 0; index < timelineReadUses_.ConstructedCount(); ++index) {
         auto& use = timelineReadUses_[index];
         const auto state = use.state.load(std::memory_order_relaxed);
@@ -5202,6 +5202,15 @@ void VariableServiceV1::ShutdownReadCutsAfterQuiescence() noexcept {
         cut.entryDescriptor = {};
         cut.entryDecisions = nullptr;
         cut.entryPool = nullptr;
+    }
+}
+
+void VariableServiceV1::ShutdownReadCutsAfterQuiescence() noexcept {
+    ReleaseReadCutUsesAfterQuiescence();
+    for (std::uint32_t index = 0; index < readCuts_.size(); ++index) {
+        auto& cut = readCuts_[index];
+        const auto state = cut.state.load(std::memory_order_relaxed);
+        if (state != ReadCutState::Capturing && state != ReadCutState::Published) continue;
         (void)ReleaseReadCut({index, cut.generation.load(std::memory_order_relaxed)});
     }
 }

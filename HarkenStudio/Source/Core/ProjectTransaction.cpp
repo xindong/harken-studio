@@ -171,21 +171,6 @@ bool installFileWithoutReplacement(const QString& source, const QString& target)
 #endif
 }
 
-bool prepareFileDirectories(const QStringList& files, QString* error)
-{
-    QSet<QString> directories;
-    for (const QString& path : files) directories.insert(QFileInfo(path).absolutePath());
-    QStringList ordered = directories.values();
-    ordered.sort();
-    for (const QString& directory : ordered) {
-        if (!QDir().mkpath(directory)) {
-            if (error) *error = QStringLiteral("Cannot create transaction directory: %1").arg(directory);
-            return false;
-        }
-    }
-    return true;
-}
-
 bool copyFileVerified(const QString& source, const QString& destination,
                       QByteArray* hash, QString* error)
 {
@@ -1291,26 +1276,6 @@ std::unique_ptr<ProjectTransaction> ProjectTransaction::beginImpl(
     }
     if (!requests.isEmpty())
         preparedReads = readTransactionFiles(transaction->verificationPool_, requests);
-    transaction->parallelFileOperations_ = delta && !progress
-        && transaction->verificationPool_ && normalized.size() >= kParallelFileOperationMinimum
-        && delta->renames.isEmpty() && transaction->deltaDirectories_.isEmpty();
-    if (transaction->parallelFileOperations_) {
-        QSet<QString> paths;
-        for (const QString& path : normalized) paths.insert(retainedFileKey(path));
-        for (qsizetype index : std::as_const(indices)) {
-            const QString& path = normalized.at(index);
-            const QString& oldPath = preparedFiles.at(index).oldPath;
-            if (!oldPath.isEmpty() && oldPath != path)
-                transaction->parallelFileOperations_ = false;
-            QString parent = QFileInfo(path).path();
-            while (parent != QStringLiteral(".")) {
-                if (paths.contains(retainedFileKey(parent)))
-                    transaction->parallelFileOperations_ = false;
-                parent = QFileInfo(parent).path();
-            }
-            if (!transaction->parallelFileOperations_) break;
-        }
-    }
     QJsonArray entries;
     qint64 totalBytes = 0;
     if (progress) {
@@ -1377,21 +1342,8 @@ std::unique_ptr<ProjectTransaction> ProjectTransaction::beginImpl(
         result.entry = std::move(entry);
         return result;
     };
-    QList<BackupResult> backups;
-    if (transaction->parallelFileOperations_) {
-        QStringList destinations;
-        for (qsizetype index : std::as_const(indices))
-            if (preparedFiles.at(index).exists)
-                destinations.append(QDir(transaction->backupDirectory_).filePath(normalized.at(index)));
-        if (!prepareFileDirectories(destinations, error)) {
-            QDir(transaction->backupDirectory_).removeRecursively();
-            return nullptr;
-        }
-        backups = QtConcurrent::blockingMapped<QList<BackupResult>>(
-            transaction->verificationPool_, indices, prepareFile);
-    }
     for (qsizetype index : std::as_const(indices)) {
-        const BackupResult result = backups.isEmpty() ? prepareFile(index) : backups.at(index);
+        const BackupResult result = prepareFile(index);
         if (result.entry.isEmpty()) {
             if (error) *error = result.error;
             QDir(transaction->backupDirectory_).removeRecursively();
@@ -1702,7 +1654,6 @@ bool ProjectTransaction::install(QJsonObject journal, const QString& stagedDirec
     }
     QList<qsizetype> indices;
     for (qsizetype index = 0; index < entries.size(); ++index) indices.append(index);
-    const bool parallel = parallelFileOperations_ && !progress;
     const auto stageEntry = [&](qsizetype index) {
         FileEntryResult result;
         QString* error = &result.error;
@@ -1780,20 +1731,8 @@ bool ProjectTransaction::install(QJsonObject journal, const QString& stagedDirec
         result.entry = std::move(entry);
         return result;
     };
-    QList<FileEntryResult> stagedEntries;
-    if (parallel) {
-        QStringList destinations;
-        for (const QJsonValue& value : std::as_const(entries)) {
-            const QString relative = value.toObject().value(QStringLiteral("path")).toString();
-            if (stagedFiles_.contains(retainedFileKey(relative)))
-                destinations.append(QDir(backupDirectory_).filePath(QStringLiteral(".staged/") + relative));
-        }
-        if (!prepareFileDirectories(destinations, error)) return false;
-        stagedEntries = QtConcurrent::blockingMapped<QList<FileEntryResult>>(
-            verificationPool_, indices, stageEntry);
-    }
     for (qsizetype index : std::as_const(indices)) {
-        const FileEntryResult result = stagedEntries.isEmpty() ? stageEntry(index) : stagedEntries.at(index);
+        const FileEntryResult result = stageEntry(index);
         if (result.entry.isEmpty()) {
             if (error) *error = result.error;
             return false;
@@ -1914,22 +1853,11 @@ bool ProjectTransaction::install(QJsonObject journal, const QString& stagedDirec
         result.entry = std::move(entry);
         return result;
     };
-    QList<FileEntryResult> installedEntries;
-    if (parallel)
-        installedEntries = QtConcurrent::blockingMapped<QList<FileEntryResult>>(
-            verificationPool_, indices, [&](qsizetype index) {
-                const QJsonObject entry = entries.at(index).toObject();
-                const QString target = QDir(projectDirectory_).filePath(
-                    entry.value(QStringLiteral("path")).toString());
-                const bool matches = entry.value(QStringLiteral("operation")) != QStringLiteral("write")
-                    || currentMatchesPlannedState(target, entry);
-                return installEntry(entry, matches);
-            });
     QList<FileReadResult> installedReads;
     qsizetype installedReadBegin = 0;
     qsizetype installedReadEnd = 0;
     for (qsizetype index = 0; index < entries.size(); ++index) {
-        if (!parallel && verificationPool_ && !progress && index >= installedReadEnd) {
+        if (verificationPool_ && !progress && index >= installedReadEnd) {
             installedReads.clear();
             installedReadBegin = index;
             installedReadEnd = index;
@@ -1950,20 +1878,15 @@ bool ProjectTransaction::install(QJsonObject journal, const QString& stagedDirec
         }
         const QJsonObject entry = entries.at(index).toObject();
         const QString relative = entry.value(QStringLiteral("path")).toString();
-        FileEntryResult result;
-        if (!installedEntries.isEmpty()) {
-            result = installedEntries.at(index);
-        } else {
-            const QString target = QDir(projectDirectory_).filePath(relative);
-            const bool matches = entry.value(QStringLiteral("operation")) != QStringLiteral("write")
-                || (installedReads.isEmpty() ? currentMatchesPlannedState(target, entry)
-                    : installedReads.at(index - installedReadBegin).matches);
-            if (!matches) {
-                installedReads.clear();
-                installedReadEnd = index + 1;
-            }
-            result = installEntry(entry, matches);
+        const QString target = QDir(projectDirectory_).filePath(relative);
+        const bool matches = entry.value(QStringLiteral("operation")) != QStringLiteral("write")
+            || (installedReads.isEmpty() ? currentMatchesPlannedState(target, entry)
+                : installedReads.at(index - installedReadBegin).matches);
+        if (!matches) {
+            installedReads.clear();
+            installedReadEnd = index + 1;
         }
+        const FileEntryResult result = installEntry(entry, matches);
         if (result.entry.isEmpty()) {
             if (error) *error = result.error;
             return false;

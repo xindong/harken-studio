@@ -605,6 +605,8 @@ public:
     bool AcknowledgeNativeReadCut(const VariableNativeStartIdentity& identity) noexcept;
     void AcknowledgeFinishedNativeReadCuts() noexcept;
     bool HasNativePublicationHold(VnVoiceHandle nativeHandle) const noexcept;
+    // Joined teardown: drop timeline, entry and native uses so owners can close their cuts.
+    void ReleaseReadCutUsesAfterQuiescence() noexcept;
     void ShutdownReadCutsAfterQuiescence() noexcept;
     bool CanReleaseReadCut(VariableReadCutRef cut) const noexcept;
     bool ReleaseReadCut(VariableReadCutRef cut) noexcept;

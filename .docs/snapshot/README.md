@@ -1,8 +1,14 @@
 # 产品现状快照
 
-| 分册 | 可查内容 |
+## 跨产品清单
+
+[外部数据流与本机存储](data-flow-inventory.md) 汇总网络请求与本机通信的触发条件、接收方、可见数据和留存范围。
+
+## 产品分册
+
+| 分册 | 查询范围 |
 |---|---|
-| [Studio](studio/README.md) | 工程创作、界面操作、命令与打包 |
-| [Engine](engine/README.md) | 播放、混音、媒体读取与结果码 |
-| [Unity Integration](integration/README.md) | 游戏接入、资源加载、语言与会话 |
-| [Hub](hub/README.md) | 版本分发、工程启动与集成包管理 |
+| [Studio](studio/) | 工程创作、界面操作、试听反馈、命令、Hub 调用的启动参数与打包交付 |
+| [Engine](engine/) | Pack 媒体加载、运行时结果码与试听状态码 |
+| [Unity Integration](integration/) | 兼容性、资源加载与语言切换、场景组件、会话状态 |
+| [Hub](hub/) | 版本安装与更新、工程登记与启动、Unity 集成包管理、命令行操作 |

@@ -158,9 +158,9 @@ BindingFieldEditor::BindingFieldEditor(QWidget* parent)
     });
     table_->setRowMoveHandler([this](int from, int to) {
         selectRow(from);
-        ActionManager::instance().execute(QStringLiteral("reorder_bindings"),
-            BindingEditing::reorderArgs(item_, address_, from, to,
-                                        editText(address_, tr("Reorder"))),
+        auto args = BindingEditing::reorderArgs(item_, address_, from, to,
+                                                editText(address_, tr("Reorder")));
+        ActionManager::instance().execute(QStringLiteral("reorder_bindings"), args,
             ActionSource::GUI, this);
     }, [this](int from, int to) {
         return item_ && from >= 0 && to >= 0 && from < static_cast<int>(entries_.size())
@@ -226,7 +226,7 @@ void BindingFieldEditor::bind(ProjectItem* item, const BindingAddress& address)
 
 void BindingFieldEditor::selectBinding(const QUuid& owner, harken::studio::types::ObjectId stableId)
 {
-    if (!item_ || owner != item_->guid) return;
+    if (!item_ || owner != item_->guid()) return;
     for (int i = 0; i < static_cast<int>(entries_.size()); ++i)
         if (entries_[i].binding.runtimeId() == stableId) {
             selectRow(i);
@@ -292,7 +292,7 @@ QWidget* BindingFieldEditor::buildRow(int index)
     variable->setClearSupport(false);
     const auto* source = ProjectManager::instance().findItemByGuid(entry.binding.variable);
     if (source)
-        variable->setCurrentObjectID(source->objectID);
+        variable->setCurrentGuid(source->guid());
     else
         variable->setUnresolvedReference(entry.binding.variable.toString(QUuid::WithoutBraces));
     variable->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
@@ -306,8 +306,8 @@ QWidget* BindingFieldEditor::buildRow(int index)
     thumbnailCell->addWidget(thumbnail);
     cells->addWidget(thumbnailCell);
     layout->addLayout(cells);
-    connect(variable, &ObjectRefWidget::objectChanged, this,
-            [this, index](uint32_t id) { changeVariable(index, id); });
+    connect(variable, &ObjectRefWidget::refChanged, this,
+            [this, index](const RefId& ref) { changeVariable(index, ref.guid); });
     table_->registerRow(row, {handle, variableCell, thumbnailCell});
     row->installEventFilter(this);
     return row;
@@ -322,7 +322,7 @@ void BindingFieldEditor::selectRow(int index)
             QtControlSkin::setSemanticProperty(entries_[i].widget, "selected", i == selected_);
     remove_->setEnabled(selected_ >= 0);
     emit curveSelectionChanged(selected_ >= 0
-        ? CurveSelection::binding(item_->guid, address_, selectedId_) : CurveSelection{});
+        ? CurveSelection::binding(item_->guid(), address_, selectedId_) : CurveSelection{});
 }
 
 void BindingFieldEditor::refreshCurves()
@@ -334,19 +334,19 @@ void BindingFieldEditor::refreshCurves()
     }
 }
 
-void BindingFieldEditor::changeVariable(int index, uint32_t objectId)
+void BindingFieldEditor::changeVariable(int index, const QUuid& variableGuid)
 {
     if (!item_ || index < 0 || index >= static_cast<int>(entries_.size())) return;
     const Row row = entries_[index];
-    const auto* variable = ProjectManager::instance().findItemByObjectID(objectId);
+    const auto* variable = ProjectManager::instance().findItemByGuid(variableGuid);
     if (!variable || !variable->comp<VVariable>()) return;
     const auto* mix = BindingEditing::ledgerHost(item_, address_);
     const auto* stored = mix ? mix->bindings.find(row.binding.runtimeId()) : nullptr;
     if (!stored) return;
     ParameterBindingDef binding = *stored;
-    binding.variable = variable->guid;
-    ActionManager::instance().execute(QStringLiteral("set_binding"),
-        BindingEditing::upsertArgs(item_, binding, editText(address_, tr("Change"))),
+    binding.variable = variable->guid();
+    auto args = BindingEditing::upsertArgs(item_, binding, editText(address_, tr("Change")));
+    ActionManager::instance().execute(QStringLiteral("set_binding"), args,
         ActionSource::GUI, this);
 }
 
@@ -354,8 +354,8 @@ void BindingFieldEditor::removeSelected()
 {
     if (!item_ || selected_ < 0) return;
     table_->removeSelectedRow([this] {
-        return ActionManager::instance().execute(QStringLiteral("remove_binding"),
-            BindingEditing::removeArgs(item_, selectedId_, editText(address_, tr("Remove"))),
+        auto args = BindingEditing::removeArgs(item_, selectedId_, editText(address_, tr("Remove")));
+        return ActionManager::instance().execute(QStringLiteral("remove_binding"), args,
             ActionSource::GUI, this).success;
     });
 }

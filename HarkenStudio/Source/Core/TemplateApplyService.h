@@ -22,6 +22,8 @@ public:
 private:
     static bool seedBusBranch(ProjectData& project,
                               ProjectItem* parentBus,
+                              const ProjectItem* rootBus,
+                              size_t existingRootChildren,
                               const QJsonObject& nodeJson,
                               ProjectSerializer& serializer,
                               QString* error);

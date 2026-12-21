@@ -10,13 +10,14 @@ HarkenStudioCLI 的 `commands <命令名>` 显示参数与限制。连接运行�
 | 工程与模板 | `list_project_templates`、`create_project`、`open_project`、`get_project_info`、`save_project`、`close_project` |
 | 平台与语言 | `list_project_platforms`、`apply_project_platforms`、`list_project_languages`、`set_project_languages` |
 | 对象与层级 | `list_items`、`get_item_info`、`create_item`、`create_parent`、`move_item`、`rename_item`、`delete_item` |
+| 查询与引用 | `query_objects`、`search_objects`、`get_references`、`get_changes`、`get_signal_chain`、`get_bus_hierarchy`、`get_unused_assets` |
 | 字段与继承 | `get_inspector_schema`、`set_item_property`、`set_field_group_field`、`set_field_group_mode`、`rebuild_field_group_local` |
 | 音频资源 | `list_audio_resources`、`import_audio_resources`、`import_audio_files`、`relink_audio_resource`、`restore_audio_resource` |
 | 转换预设 | `create_conversion`、`set_conversion_fields`、`set_object_conversion`、`get_effective_conversion`、`convert`、`get_conversion_results` |
 | 容器与时间线 | `get_container_info`、`add_child_to_container`、`reorder_container_children`、`set_item_property`、`move_track_clips` |
 | Action 与绑定 | `create_action`、`get_action_definition`、`set_binding`、`remove_binding`、`reorder_bindings` |
 | 总线与效果 | `get_bus_properties`、`move_bus`、`replace_field_group_sends`、`replace_field_group_sidechains`、`replace_field_group_effects` |
-| 编辑与撤销 | `copy_item`、`paste_item`、`paste_properties`、`duplicate_items`、`undo`、`redo` |
+| 编辑、批量与撤销 | `copy_item`、`paste_item`、`paste_properties`、`duplicate_items`、`batch`、`undo`、`redo` |
 | 试听 | `get_preview_context`、`set_preview_context`、`audition_play`、`audition_get_state`、`audition_stop`、`audition_reset`、`audition_set_position`、`audition_get_seek_status` |
 | 播放与定位 | `post_action`、`post_action_3d`、`seek_action`、`query_seek_action`、`release_seek_action`、`stop_action` |
 | 观测与诊断 | `get_engine_snapshot`、`get_metering_snapshot`、`get_exec_errors`、`clear_exec_errors`、`compare_files` |
@@ -27,14 +28,20 @@ HarkenStudioCLI 的 `commands <命令名>` 显示参数与限制。连接运行�
 
 | 查询或修改 | 输入与结果 |
 |---|---|
-| 对象定位 | `get_item_info` 用 `object_id` 或 `path`。创作句柄、定义 GUID 与播放实例句柄不能互换。超过 9007199254740991 的 64 位播放句柄用十进制字符串传入 |
-| 字段组 | `set_field_group_field` 指定 `definition_guid`、`group`、`field`、`value`。共享值使用 Shared 作用域，平台覆盖使用工程平台 UUID |
-| 属性与绑定 | `get_inspector_schema` 按 `schema_id` 查可绑定字段，无需打开 Inspector。将字段提供的绑定参数补入变量 GUID 后交给 `set_binding` |
+| 对象定位 | 所有命令统一使用对象引用（GUID、`/` 分隔工程路径，或 `Action:名称` / `Variable:名称`），主对象参数名为 `id`，关联对象为 `<角色>_id`。标准响应返回 `{id, name, type, path}`（子对象另含 `owner_id`）。超过 9007199254740991 的 64 位播放句柄用十进制字符串传入 |
+| 分页与修订令牌 | 列表与查询命令接收 `skip`（默认 `0`）、`take`（默认 `100`，上限 `1000`）和可选 `revision`，返回 `{items, total, has_more, revision}`。与 `get_project_info` 共用不透明字符串令牌，只能原样回传或判等。格式非法返回 `INVALID_ARGUMENTS`，翻页时工程变化或重新加载返回 `REVISION_CHANGED` |
+| 增量刷新 | 只读命令 `get_changes {revision}` 返回当前令牌、五组主对象 GUID（`created`、`removed`、`moved`、`renamed`、`touched`）和 `project`、`folders`、`projection` 标记。子对象变化计入所属主对象。加载不符、修订超出日志区间或超过 1000 个不同主对象时返回 `complete: false` 和空列表，需全量刷新 |
+| 查询与全文搜索 | `query_objects` 按起始集合、类型、图导航、内置字段或 `get_item_info` 的 JSON Pointer 过滤并分页；`search_objects` 对名称、路径、备注与当前源文件名做内存三元组检索；`get_references` 直接查询正向与反向引用 |
+| 原子批量 | `batch` 接收 `{commands: [{cmd, args}], label?, revision?}`，仅允许只读命令与 `undoable` 写命令且禁止嵌套。成功合为一次撤销并返回 `results` 和新令牌。任一步失败即逆序回滚并返回 `BATCH_FAILED`，包括目标已删除导致的 `OBJECT_NOT_FOUND`。创建类命令支持预指定 `id`（冲突返回 `ID_IN_USE`） |
+| 批量前置条件 | 提供令牌时，加载不符或变更日志不完整会在执行前返回 `REVISION_CHANGED`。若实际写入与期间变更涉及相同主对象、双方都改了工程设置或双方都改了文件夹，整批回滚并返回 `REVISION_CHANGED`、`conflicts` 和当前令牌。仅用作决策依据的只读对象不受保护 |
+| 工程占用 | CLI 打开或创建工程遇到锁冲突时返回 `PROJECT_IN_USE`，握手成功时附 `occupant: {role, pid}`。角色为 `editor`、`cli` 或 `build`，仅编辑器接受激活 |
+| 字段组 | `set_field_group_field` 指定 `definition_id`、`group`、`field`、`value`。共享值使用 Shared 作用域，平台覆盖使用工程平台 UUID |
+| 属性与绑定 | `get_inspector_schema` 按 `schema_id` 查可绑定字段，无需打开 Inspector。将字段提供的绑定参数补入变量引用 `variable_id` 后交给 `set_binding` |
 | Variable | `kind` 为 0（Step）或 1（Smooth）。改范围用 `range_policy` 选择 `stretch` 或 `fix`。Label 的索引为 `anchor`，改名时保留原 `id` |
-| 批量导入 | `import_audio_resources` 导入文件资源。`import_audio_files` 通过 `target_container_id` 指定容器、Sound 或输出 Bus，省略则导入根。Sound 目标可用 `language` 指定组，`entry_id` 指定具体引用行并确定语言组。部分失败时结果仍含成功项 |
+| 批量导入 | `import_audio_resources` 导入文件资源。`import_audio_files` 通过 `parent_id` 指定容器、Sound 或输出 Bus，省略则导入根，并可传 `ids` 预指定新建对象 GUID。Sound 目标可用 `language` 指定组，`entry_id` 指定具体引用行并确定语言组。部分失败时结果仍含成功项 |
 | 恢复文件 | `relink_audio_resource` 用 `source_id` 和 `file` 写回原路径。`restore_audio_resource` 用已有 `source_id` 改名恢复 `missing_id` 并重定向缺失引用 |
-| 转换与比较 | `convert` 生成转换产物，`get_conversion_results` 只读已有结果。`compare_files` 按字节比较两个文件，返回长度是否相同、比较字节数和差异字节数 |
-| 时间线 | `move_track_clips` 的 `moves` 每项指定源轨、目标轨、片段 GUID 和目标起点。跨轨限同一 Segment，保留片段 GUID，一批一次撤销。音乐时间用 tick，绝对时间用纳秒 |
+| 转换与比较 | `convert`（主对象 `id`）生成转换产物，`set_object_conversion` 使用 `id` 与 `conversion_id`，`get_conversion_results` 只读已有结果。`compare_files` 按字节比较两个文件，返回长度是否相同、比较字节数和差异字节数 |
+| 时间线 | `move_track_clips` 的 `moves` 每项指定 `source_track_id`、`destination_track_id`、`clip_id` 和目标起点。跨轨限同一 Segment，保留片段 GUID，一批一次撤销。音乐时间用 tick，绝对时间用纳秒 |
 
 ### 播放与异步结果
 
@@ -42,12 +49,13 @@ HarkenStudioCLI 的 `commands <命令名>` 显示参数与限制。连接运行�
 |---|---|
 | 试听上下文 | `set_preview_context` 可单独设置 `platform_id`、`language` 或 `media_mode`（Original / Converted）。未传项保持不变，返回完整选择 |
 | 发起播放或重置 | 工程尚未同步时返回 `RUNTIME_SYNC_PENDING`，操作未提交。CLI 等待就绪，等待中工程切换则失败。已有实例的停止与定位不受此限制 |
-| 试听定位 | `audition_set_position` 使用 `auditionID` 和采样位置 `samplePosition`。按 `audition_seek_request_id` 查询最终 applied / failed，保留最近 128 条已完成请求 |
+| 试听定位 | `audition_set_position` 使用 `audition_id` 和采样位置 `sample_position`。按 `audition_seek_request_id` 查询最终 applied / failed，保留最近 128 条已完成请求 |
 | Action 定位 | `seek_action` 使用 `action_handle` 和毫秒位置 `position`。`is_relative` 为真时按有符号偏移量定位。用 `seek_operation_id` 查询完成状态，结束后释放记录 |
-| 停止试听 | 省略 `auditionID` 会停止全部非原文件试听。stopping 表示仍在停止，stop_failed 时实例保留，可重试。用 `audition_get_state` 确认目标实例消失 |
+| 停止试听 | 省略 `audition_id` 会停止全部非原文件试听。stopping 表示仍在停止，stop_failed 时实例保留，可重试。用 `audition_get_state` 确认目标实例消失 |
 | 执行错误 | `get_exec_errors` 读取后保留记录。`clear_exec_errors` 才会清除，两者均可用 `domain` 限定范围 |
 | 加载已发布包 | 仅在未打开工程的会话中可用。先加载 Init 再加载内容包，卸载 Init 会卸载整个集合 |
-| 会话导出 | `export_pack` 的 `platform_id` 和 `platform_ids` 互斥，数组非空且不重复。指定 `action_name` 时不可同时启用 `all` 或 `clean_redundant`。提交后查询构建状态，CLI 自动等待终态 |
+| 会话打包 | `export_pack` 的 `platform_id` 和 `platform_ids` 互斥，数组非空且不重复；指定 `action_name` 时不可同时启用 `all` 或 `clean_redundant`。启动返回 `async: true`、`run_id` 和 `operation`（含 `status_args`、`cancel_args`），CLI 默认等待终态，`shell --no-wait` 原样返回句柄。打包期间写命令返回 `PACK_BUILD_IN_PROGRESS` |
+| 打包状态与取消 | `get_pack_build_status {run_id?}` 返回 `run_id`、`origin`（`editor` / `command`）、`state`（`running` / `succeeded` / `failed` / `canceled`）、`in_progress`、`progress`、`message` 和 `result`；省略编号时返回当前或最近结束运行，均无时 `state` 为空，关闭或切换工程后清空历史运行。`cancel_pack_build {run_id}` 必填编号，仅取消当前运行，对最近结束运行返回其终态；桌面取消按钮会取消当前运行（含命令发起）。未知或已清空编号返回 `RUN_NOT_FOUND`（超 9007199254740991 用十进制字符串）；写盘前输出受阻时 `state` 为 `failed`，`result` 含 `OUTPUT_NOT_WRITABLE` 和 `blocked_paths` |
 
 ## 桌面命令
 

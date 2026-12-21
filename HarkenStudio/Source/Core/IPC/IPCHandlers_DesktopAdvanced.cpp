@@ -1,6 +1,7 @@
 #include "IPCDesktopInternal.h"
 #include "PackGenerationRecord.h"
 #include "DesktopWidgetTargets.h"
+#include "../CommandErrors.h"
 #include <QApplication>
 #include <QPlainTextEdit>
 #include <QDateTime>
@@ -26,16 +27,16 @@ QJsonObject IPCServer::queueDesktopOperation(QWidget* widget,
 {
     const QPointer<IPCServer> server = this;
     return queueDesktopWidgetOperation(widget, std::move(operation), std::move(details), [server] {
-        if (!server) return QJsonObject{{"status", "error"}, {"code", "SESSION_CLOSED"},
+        if (!server) return QJsonObject{{"status", "error"}, {"code", CommandError::kSessionClosed},
             {"message", "The desktop command session ended before the operation ran."}};
         if (!server->mainWindow_ || server->appState_ != AppState::Ready)
-            return server->errorResponse("INVALID_STATE", "The desktop is no longer ready for UI interaction.");
+            return server->errorResponse(CommandError::kInvalidState, "The desktop is no longer ready for UI interaction.");
         if (PackGenerationRecordStore::instance().isExporting())
-            return server->errorResponse("PACK_BUILD_IN_PROGRESS", "Pack export started before the queued UI operation ran.");
+            return server->errorResponse(CommandError::kPackBuildInProgress, "Pack export started before the queued UI operation ran.");
         if (server->projectManager_ && server->projectManager_->isClosing())
-            return server->errorResponse("PROJECT_CLOSING", "The project started closing before the queued UI operation ran.");
+            return server->errorResponse(CommandError::kProjectClosing, "The project started closing before the queued UI operation ran.");
         if (server->projectOpening_ && server->projectOpening_())
-            return server->errorResponse("PROJECT_OPENING", "A project started opening before the queued UI operation ran.");
+            return server->errorResponse(CommandError::kProjectOpening, "A project started opening before the queued UI operation ran.");
         return QJsonObject{};
     });
 }
@@ -57,7 +58,7 @@ void IPCServer::registerDesktopAdvancedHandlers()
         if (!target) return error;
         if (target->contextMenuPolicy() == Qt::NoContextMenu
             || target->contextMenuPolicy() == Qt::PreventContextMenu)
-            return errorResponse("CONTEXT_MENU_UNAVAILABLE", "The target widget disables context menus.");
+            return errorResponse(CommandError::kContextMenuUnavailable, "The target widget disables context menus.");
         QWidget* receiver = target;
         if (auto* area = qobject_cast<QAbstractScrollArea*>(target)) receiver = area->viewport();
         QPoint position;
@@ -66,11 +67,11 @@ void IPCServer::registerDesktopAdvancedHandlers()
         else
             position = receiver->rect().center();
         if (!receiver->rect().contains(position))
-            return errorResponse("INVALID_ARGS", "Context menu coordinates must be inside the widget.");
+            return errorResponse(CommandError::kInvalidArguments, "Context menu coordinates must be inside the widget.");
         const QPointer<QWidget> safeReceiver = receiver;
         return queueDesktopOperation(target, [position, safeReceiver](QWidget*) {
             if (!safeReceiver)
-                return QJsonObject{{"status", "error"}, {"code", "STALE_WIDGET"},
+                return QJsonObject{{"status", "error"}, {"code", CommandError::kStaleWidget},
                     {"message", "The context menu receiver no longer exists."}};
             QContextMenuEvent event(QContextMenuEvent::Other, position, safeReceiver->mapToGlobal(position));
             QCoreApplication::sendEvent(safeReceiver, &event);
@@ -99,7 +100,7 @@ void IPCServer::registerDesktopAdvancedHandlers()
 QJsonObject IPCServer::handleGetFocusedWidget(const QJsonObject& )
 {
     if (!mainWindow_)
-        return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+        return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
 
     QWidget* focused = QApplication::focusWidget();
     if (!focused)
@@ -133,7 +134,7 @@ QJsonObject IPCServer::handleGetFocusedWidget(const QJsonObject& )
 QJsonObject IPCServer::handleGetLastInteractedWidget(const QJsonObject& )
 {
     if (!mainWindow_)
-        return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+        return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
 
     QWidget* widget = mainWindow_->lastInteractedWidget();
     if (!widget)
@@ -162,7 +163,7 @@ QJsonObject IPCServer::handleGetLastInteractedWidget(const QJsonObject& )
 QJsonObject IPCServer::handleGetUiTree(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+        return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
 
     const int maxDepth = args.value("depth").toInt(3);
     QJsonObject error;
@@ -176,7 +177,7 @@ QJsonObject IPCServer::handleGetUiTree(const QJsonObject& args)
 QJsonObject IPCServer::handleFindWidget(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+        return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
 
     QString nameFilter = args["name"].toString();
     QString textFilter = args["text"].toString();
@@ -184,7 +185,7 @@ QJsonObject IPCServer::handleFindWidget(const QJsonObject& args)
     bool visibleOnly = !args.contains("visible_only") || args["visible_only"].toBool(true);
 
     if (nameFilter.isEmpty() && textFilter.isEmpty() && typeFilter.isEmpty())
-        return errorResponse("MISSING_FILTER",
+        return errorResponse(CommandError::kMissingFilter,
                              "At least one of name, text, or type is required");
 
     QWidget* scope = nullptr;
@@ -237,7 +238,7 @@ QJsonObject IPCServer::handleFindWidget(const QJsonObject& args)
 QJsonObject IPCServer::handleGrabWidget(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+        return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
 
     QJsonObject error;
     QWidget* target = resolveDesktopWidget(args, &error);
@@ -246,7 +247,7 @@ QJsonObject IPCServer::handleGrabWidget(const QJsonObject& args)
 
     QPixmap pixmap = target->grab();
     if (pixmap.isNull())
-        return errorResponse("GRAB_FAILED", "QWidget::grab() returned null pixmap");
+        return errorResponse(CommandError::kGrabFailed, "QWidget::grab() returned null pixmap");
 
     int maxWidth = args.contains("max_width") ? args["max_width"].toInt() : 1920;
     if (pixmap.width() > maxWidth)
@@ -271,7 +272,7 @@ QJsonObject IPCServer::handleGrabWidget(const QJsonObject& args)
 QJsonObject IPCServer::handleClickWidget(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+        return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
 
     QJsonObject error;
     QWidget* target = resolveDesktopWidget(args, &error, true);
@@ -279,7 +280,7 @@ QJsonObject IPCServer::handleClickWidget(const QJsonObject& args)
     const QString name = target->objectName();
     QString buttonStr = args["button"].toString("left").toLower();
     if (buttonStr != "left" && buttonStr != "right" && buttonStr != "middle")
-        return errorResponse("INVALID_ARGS", "button must be left, right or middle");
+        return errorResponse(CommandError::kInvalidArguments, "button must be left, right or middle");
     Qt::MouseButton button = Qt::LeftButton;
     if (buttonStr == "right")
         button = Qt::RightButton;
@@ -292,26 +293,26 @@ QJsonObject IPCServer::handleClickWidget(const QJsonObject& args)
     const QPoint position = args.contains("x") && args.contains("y")
         ? QPoint(args.value("x").toInt(), args.value("y").toInt()) : receiver->rect().center();
     if (!receiver->rect().contains(position))
-        return errorResponse("INVALID_ARGS", "Click coordinates must be inside the widget or scroll area viewport.");
+        return errorResponse(CommandError::kInvalidArguments, "Click coordinates must be inside the widget or scroll area viewport.");
     const QPointer<QWidget> safeReceiver = receiver;
     return queueDesktopOperation(target, [button, doubleClick, position, safeReceiver](QWidget*) {
         const QPointer<QWidget> safe = safeReceiver;
         if (!safe)
-            return QJsonObject{{"status", "error"}, {"code", "STALE_WIDGET"},
+            return QJsonObject{{"status", "error"}, {"code", CommandError::kStaleWidget},
                 {"message", "The click receiver no longer exists."}};
         if (!safe->rect().contains(position))
-            return QJsonObject{{"status", "error"}, {"code", "INVALID_ARGS"},
+            return QJsonObject{{"status", "error"}, {"code", CommandError::kInvalidArguments},
                 {"message", "Click coordinates are outside the current widget or scroll area viewport."}};
         const QPointF local(position);
         const QPointF global = safe->mapToGlobal(position);
         QMouseEvent press(QEvent::MouseButtonPress, local, global, button, button, Qt::NoModifier);
         QCoreApplication::sendEvent(safe, &press);
-        if (!safe) return QJsonObject{{"status", "error"}, {"code", "STALE_WIDGET"},
+        if (!safe) return QJsonObject{{"status", "error"}, {"code", CommandError::kStaleWidget},
             {"message", "The widget was destroyed before mouse release."}};
         QMouseEvent release(QEvent::MouseButtonRelease, local, global, button, Qt::NoButton, Qt::NoModifier);
         QCoreApplication::sendEvent(safe, &release);
         if (doubleClick) {
-            if (!safe) return QJsonObject{{"status", "error"}, {"code", "STALE_WIDGET"},
+            if (!safe) return QJsonObject{{"status", "error"}, {"code", CommandError::kStaleWidget},
                 {"message", "The widget was destroyed before the double click."}};
             QMouseEvent second(QEvent::MouseButtonDblClick, local, global, button, button, Qt::NoModifier);
             QCoreApplication::sendEvent(safe, &second);
@@ -328,16 +329,16 @@ QJsonObject IPCServer::handleClickWidget(const QJsonObject& args)
 QJsonObject IPCServer::handleKeyPress(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+        return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
 
     if (!args.contains("key"))
-        return errorResponse("MISSING_PARAM", "key is required",
+        return errorResponse(CommandError::kInvalidArguments, "key is required",
                              "Provide Qt::Key enum value (e.g. 32=Space, 16777220=Return)");
 
     const auto keyValue = args.value("key");
     const qint64 keyNumber = keyValue.toInteger(-1);
     if (!keyValue.isDouble() || keyNumber <= 0 || keyNumber > INT_MAX || keyValue.toDouble() != keyNumber)
-        return errorResponse("INVALID_ARGS", "key must be a positive Qt key integer");
+        return errorResponse(CommandError::kInvalidArguments, "key must be a positive Qt key integer");
     const int key = static_cast<int>(keyNumber);
     Qt::KeyboardModifiers modifiers = Qt::NoModifier;
     if (args.contains("modifiers")) {
@@ -345,7 +346,7 @@ QJsonObject IPCServer::handleKeyPress(const QJsonObject& args)
         const qint64 number = value.toInteger(-1);
         if (!value.isDouble() || number < 0 || number > INT_MAX || value.toDouble() != number
             || (number & ~static_cast<qint64>(Qt::KeyboardModifierMask)) != 0)
-            return errorResponse("INVALID_ARGS", "modifiers must contain only Qt keyboard modifier flags");
+            return errorResponse(CommandError::kInvalidArguments, "modifiers must contain only Qt keyboard modifier flags");
         modifiers = static_cast<Qt::KeyboardModifiers>(static_cast<int>(number));
     }
 
@@ -361,7 +362,7 @@ QJsonObject IPCServer::handleKeyPress(const QJsonObject& args)
         const QPointer<QWidget> safe = widget;
         QKeyEvent press(QEvent::KeyPress, key, modifiers, text);
         QCoreApplication::sendEvent(widget, &press);
-        if (!safe) return QJsonObject{{"status", "error"}, {"code", "STALE_WIDGET"},
+        if (!safe) return QJsonObject{{"status", "error"}, {"code", CommandError::kStaleWidget},
             {"message", "The widget was destroyed before key release."}};
         QKeyEvent release(QEvent::KeyRelease, key, modifiers, text);
         QCoreApplication::sendEvent(safe, &release);
@@ -372,7 +373,7 @@ QJsonObject IPCServer::handleKeyPress(const QJsonObject& args)
 QJsonObject IPCServer::handleSetWidgetValue(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+        return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
     if (PackGenerationRecordStore::instance().isExporting())
         return errorResponse("BUSY", "Wait for the current export to finish");
     QJsonObject error;
@@ -380,7 +381,7 @@ QJsonObject IPCServer::handleSetWidgetValue(const QJsonObject& args)
     if (!target) return error;
     const QString name = target->objectName();
     if (!args.contains("value"))
-        return errorResponse("MISSING_PARAM", "value is required");
+        return errorResponse(CommandError::kInvalidArguments, "value is required");
     const QPointer<QWidget> safeTarget = target;
     const QString typeName = QString::fromLatin1(target->metaObject()->className());
     const QJsonValue value = args.value("value");
@@ -390,25 +391,25 @@ QJsonObject IPCServer::handleSetWidgetValue(const QJsonObject& args)
             && (!integer || std::trunc(number) == number);
     };
     const auto invalidValue = [&]() {
-        return errorResponse("INVALID_VALUE", "value must match the widget type and allowed range");
+        return errorResponse(CommandError::kInvalidValue, "value must match the widget type and allowed range");
     };
     if (auto* slider = qobject_cast<QSlider*>(target)) {
         if (!validNumber(slider->minimum(), slider->maximum(), true)) return invalidValue();
         slider->setValue(value.toInt());
     } else if (auto* spin = qobject_cast<QSpinBox*>(target)) {
-        if (spin->isReadOnly()) return errorResponse("WIDGET_READ_ONLY", "Widget is read-only");
+        if (spin->isReadOnly()) return errorResponse(CommandError::kWidgetReadOnly, "Widget is read-only");
         if (!validNumber(spin->minimum(), spin->maximum(), true)) return invalidValue();
         spin->setValue(value.toInt());
     } else if (auto* spin = qobject_cast<QDoubleSpinBox*>(target)) {
-        if (spin->isReadOnly()) return errorResponse("WIDGET_READ_ONLY", "Widget is read-only");
+        if (spin->isReadOnly()) return errorResponse(CommandError::kWidgetReadOnly, "Widget is read-only");
         if (!validNumber(spin->minimum(), spin->maximum())) return invalidValue();
         spin->setValue(value.toDouble());
     } else if (auto* edit = qobject_cast<QLineEdit*>(target)) {
-        if (edit->isReadOnly()) return errorResponse("WIDGET_READ_ONLY", "Widget is read-only");
+        if (edit->isReadOnly()) return errorResponse(CommandError::kWidgetReadOnly, "Widget is read-only");
         if (!value.isString() || value.toString().size() > edit->maxLength()) return invalidValue();
         edit->setText(value.toString());
     } else if (auto* edit = qobject_cast<QPlainTextEdit*>(target)) {
-        if (edit->isReadOnly()) return errorResponse("WIDGET_READ_ONLY", "Widget is read-only");
+        if (edit->isReadOnly()) return errorResponse(CommandError::kWidgetReadOnly, "Widget is read-only");
         if (!value.isString()) return invalidValue();
         edit->setPlainText(value.toString());
     } else if (auto* combo = qobject_cast<QComboBox*>(target)) {
@@ -432,7 +433,7 @@ QJsonObject IPCServer::handleSetWidgetValue(const QJsonObject& args)
         if (!value.isBool()) return invalidValue();
         button->setChecked(value.toBool());
     } else {
-        return errorResponse("UNSUPPORTED_WIDGET", "Widget does not expose a supported editable value");
+        return errorResponse(CommandError::kUnsupportedWidget, "Widget does not expose a supported editable value");
     }
     QJsonObject result{{"widget_name", name}, {"widget_type", typeName}};
     if (safeTarget)
@@ -443,7 +444,7 @@ QJsonObject IPCServer::handleSetWidgetValue(const QJsonObject& args)
 QJsonObject IPCServer::handleSelectTableRow(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+        return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
 
     QJsonObject error;
     QWidget* widget = resolveDesktopWidget(args, &error, true);
@@ -452,19 +453,19 @@ QJsonObject IPCServer::handleSelectTableRow(const QJsonObject& args)
 
     auto* table = qobject_cast<QTableWidget*>(widget);
     if (!table)
-        return errorResponse("TYPE_MISMATCH",
+        return errorResponse(CommandError::kTypeMismatch,
                              QString("Widget '%1' is %2, not QTableWidget")
                                  .arg(name, QString::fromLatin1(widget->metaObject()->className())));
 
     const int rowCount = table->rowCount();
     if (rowCount == 0)
-        return errorResponse("EMPTY_TABLE", QString("Table '%1' has no rows").arg(name));
+        return errorResponse(CommandError::kEmptyTable, QString("Table '%1' has no rows").arg(name));
 
     int targetRow = -1;
     if (args.contains("row")) {
         targetRow = args["row"].toInt();
         if (targetRow < 0 || targetRow >= rowCount)
-            return errorResponse("ROW_OUT_OF_RANGE",
+            return errorResponse(CommandError::kRowOutOfRange,
                                  QString("row %1 out of range [0,%2)").arg(targetRow).arg(rowCount));
     } else if (args.contains("match_text")) {
         const QString matchText = args["match_text"].toString();
@@ -475,7 +476,7 @@ QJsonObject IPCServer::handleSelectTableRow(const QJsonObject& args)
             if (mc.isDouble()) {
                 matchCol = mc.toInt();
                 if (matchCol < 0 || matchCol >= table->columnCount())
-                    return errorResponse("COLUMN_OUT_OF_RANGE", "match_column is outside the table columns.");
+                    return errorResponse(CommandError::kColumnOutOfRange, "match_column is outside the table columns.");
             } else {
                 const QString hdr = mc.toString();
                 for (int c = 0; c < table->columnCount(); ++c) {
@@ -483,7 +484,7 @@ QJsonObject IPCServer::handleSelectTableRow(const QJsonObject& args)
                     if (hi && hi->text().compare(hdr, Qt::CaseInsensitive) == 0) { matchCol = c; break; }
                 }
                 if (matchCol < 0)
-                    return errorResponse("COLUMN_NOT_FOUND", QString("No column header '%1'").arg(hdr));
+                    return errorResponse(CommandError::kColumnNotFound, QString("No column header '%1'").arg(hdr));
             }
         }
         for (int r = 0; r < rowCount; ++r) {
@@ -496,16 +497,16 @@ QJsonObject IPCServer::handleSelectTableRow(const QJsonObject& args)
                                           : it->text().compare(matchText, Qt::CaseInsensitive) == 0;
                 if (hit) {
                     if (targetRow >= 0)
-                        return errorResponse("AMBIGUOUS_ROW", "Several rows match. Specify an exact row index.");
+                        return errorResponse(CommandError::kAmbiguousRow, "Several rows match. Specify an exact row index.");
                     targetRow = r;
                     break;
                 }
             }
         }
         if (targetRow < 0)
-            return errorResponse("NO_MATCH", QString("No row matches '%1'").arg(matchText));
+            return errorResponse(CommandError::kNoMatch, QString("No row matches '%1'").arg(matchText));
     } else {
-        return errorResponse("MISSING_PARAM", "row or match_text is required");
+        return errorResponse(CommandError::kInvalidArguments, "row or match_text is required");
     }
 
     QPointer<QTableWidget> safeTable = table;
@@ -528,11 +529,11 @@ QJsonObject IPCServer::handleSelectTableRow(const QJsonObject& args)
 QJsonObject IPCServer::handleTriggerMenuAction(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+        return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
 
     QString actionText = args["action_text"].toString();
     if (actionText.isEmpty())
-        return errorResponse("MISSING_PARAM", "action_text is required",
+        return errorResponse(CommandError::kInvalidArguments, "action_text is required",
                              "Provide the menu item text to trigger");
 
     auto stripAmp = [](QString s) { return s.remove(QChar('&')); };
@@ -546,11 +547,11 @@ QJsonObject IPCServer::handleTriggerMenuAction(const QJsonObject& args)
         if (auto* tool = qobject_cast<QToolButton*>(owner)) menu = tool->menu();
         else if (auto* button = qobject_cast<QPushButton*>(owner)) menu = button->menu();
         else menu = qobject_cast<QMenu*>(owner);
-        if (!menu) return errorResponse("NO_MENU", "The target widget has no attached menu.");
+        if (!menu) return errorResponse(CommandError::kNoMenu, "The target widget has no attached menu.");
     } else {
         menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
         owner = menu;
-        if (!menu) return errorResponse("NO_ACTIVE_MENU", "No active popup menu. Provide a button target or call open_context_menu first.");
+        if (!menu) return errorResponse(CommandError::kNoActiveMenu, "No active popup menu. Provide a button target or call open_context_menu first.");
     }
 
     QAction* target = nullptr;
@@ -560,28 +561,28 @@ QJsonObject IPCServer::handleTriggerMenuAction(const QJsonObject& args)
         QString t = stripAmp(a->text());
         available << t;
         if (t.compare(actionText, Qt::CaseInsensitive) == 0) {
-            if (target) return errorResponse("AMBIGUOUS_ACTION", "Several menu actions have this text.");
+            if (target) return errorResponse(CommandError::kAmbiguousAction, "Several menu actions have this text.");
             target = a;
         }
     }
     if (!target)
-        return errorResponse("ACTION_NOT_FOUND",
+        return errorResponse(CommandError::kActionNotFound,
                              QString("No menu action '%1'").arg(actionText),
                              QString("Available: %1").arg(available.join(QStringLiteral(", "))));
 
     if (!target->isEnabled() || !target->isVisible())
-        return errorResponse("ACTION_UNAVAILABLE", "The menu action is disabled or hidden");
+        return errorResponse(CommandError::kActionUnavailable, "The menu action is disabled or hidden");
     const bool isPopup = (menu == QApplication::activePopupWidget());
     const QPointer<QMenu> safeMenu = menu;
     const QPointer<QAction> safeAction = target;
     return queueDesktopOperation(owner, [safeMenu, safeAction, isPopup](QWidget*) {
         if (!safeAction || !safeMenu)
-            return QJsonObject{{"status", "error"}, {"code", "STALE_ACTION"}, {"message", "The menu action no longer exists."}};
+            return QJsonObject{{"status", "error"}, {"code", CommandError::kStaleAction}, {"message", "The menu action no longer exists."}};
         if (!safeAction->isEnabled() || !safeAction->isVisible())
-            return QJsonObject{{"status", "error"}, {"code", "ACTION_UNAVAILABLE"}, {"message", "The menu action became disabled or hidden."}};
+            return QJsonObject{{"status", "error"}, {"code", CommandError::kActionUnavailable}, {"message", "The menu action became disabled or hidden."}};
         if (isPopup) {
             if (safeMenu != QApplication::activePopupWidget())
-                return QJsonObject{{"status", "error"}, {"code", "NO_ACTIVE_MENU"}, {"message", "The popup menu closed before the action could run."}};
+                return QJsonObject{{"status", "error"}, {"code", CommandError::kNoActiveMenu}, {"message", "The popup menu closed before the action could run."}};
             safeMenu->setActiveAction(safeAction);
             QKeyEvent press(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
             QCoreApplication::sendEvent(safeMenu, &press);
@@ -599,22 +600,22 @@ QJsonObject IPCServer::handleTriggerMenuAction(const QJsonObject& args)
 QJsonObject IPCServer::handleAnswerDialog(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+        return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
     QWidget* modal = QApplication::activeModalWidget();
     if (!modal)
-        return errorResponse("NO_ACTIVE_DIALOG", "No active modal dialog");
+        return errorResponse(CommandError::kNoActiveDialog, "No active modal dialog");
     if (args.contains("response") && !args.value("response").isString())
-        return errorResponse("INVALID_ARGS", "response must be a string");
+        return errorResponse(CommandError::kInvalidArguments, "response must be a string");
     const QString response = args.value("response").toString(QStringLiteral("accept")).trimmed().toLower();
     const bool reject = response == "reject" || response == "cancel";
     const bool accept = response == "accept" || response == "ok";
     if (args.contains("text")) {
         auto* input = qobject_cast<QInputDialog*>(modal);
         if (reject || !input || input->inputMode() != QInputDialog::TextInput)
-            return errorResponse("INVALID_ARGS", "text is only supported when accepting a text input dialog.");
+            return errorResponse(CommandError::kInvalidArguments, "text is only supported when accepting a text input dialog.");
     }
     if (args.contains("path") && (reject || !qobject_cast<QFileDialog*>(modal)))
-        return errorResponse("INVALID_ARGS", "path is only supported when accepting a file dialog.");
+        return errorResponse(CommandError::kInvalidArguments, "path is only supported when accepting a file dialog.");
     const QString dialogType = QString::fromLatin1(modal->metaObject()->className());
     const QPointer<QWidget> safe = modal;
     QString applied;
@@ -636,16 +637,16 @@ QJsonObject IPCServer::handleAnswerDialog(const QJsonObject& args)
             else if (response == "accept") button = message->defaultButton();
         }
         if (!button || !button->isEnabled())
-            return errorResponse("INVALID_RESPONSE", "response must name an enabled button on the active message box");
+            return errorResponse(CommandError::kInvalidResponse, "response must name an enabled button on the active message box");
         button->click();
         applied = "messagebox";
     } else {
         if (!accept && !reject)
-            return errorResponse("INVALID_RESPONSE", "response must be accept, ok, reject or cancel");
+            return errorResponse(CommandError::kInvalidResponse, "response must be accept, ok, reject or cancel");
         if (auto* input = qobject_cast<QInputDialog*>(modal)) {
             if (!reject && args.contains("text")) {
                 if (!args.value("text").isString() || input->inputMode() != QInputDialog::TextInput)
-                    return errorResponse("INVALID_ARGS", "text requires a text input dialog and a string value");
+                    return errorResponse(CommandError::kInvalidArguments, "text requires a text input dialog and a string value");
                 input->setTextValue(args.value("text").toString());
             }
             reject ? input->reject() : input->accept();
@@ -653,7 +654,7 @@ QJsonObject IPCServer::handleAnswerDialog(const QJsonObject& args)
         } else if (auto* file = qobject_cast<QFileDialog*>(modal)) {
             if (!reject && args.contains("path")) {
                 if (!args.value("path").isString() || args.value("path").toString().isEmpty())
-                    return errorResponse("INVALID_ARGS", "path must be a non-empty string");
+                    return errorResponse(CommandError::kInvalidArguments, "path must be a non-empty string");
                 const QString path = args.value("path").toString();
                 file->setDirectory(file->fileMode() == QFileDialog::Directory ? path : QFileInfo(path).absolutePath());
                 file->selectFile(path);
@@ -665,11 +666,11 @@ QJsonObject IPCServer::handleAnswerDialog(const QJsonObject& args)
             reject ? dialog->reject() : dialog->accept();
             applied = "dialog";
         } else {
-            return errorResponse("UNSUPPORTED_DIALOG", QString("Unsupported modal widget type: %1").arg(dialogType));
+            return errorResponse(CommandError::kUnsupportedDialog, QString("Unsupported modal widget type: %1").arg(dialogType));
         }
     }
     if (safe && safe->isVisible())
-        return errorResponse("DIALOG_NOT_CLOSED", "The dialog did not accept the supplied response or value");
+        return errorResponse(CommandError::kDialogNotClosed, "The dialog did not accept the supplied response or value");
     return successResponse(QJsonObject{{"dialog_type", dialogType},
         {"handled_as", applied}, {"response", response}});
 }
@@ -677,7 +678,7 @@ QJsonObject IPCServer::handleAnswerDialog(const QJsonObject& args)
 QJsonObject IPCServer::handleGetWidgetValue(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+        return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
 
     QJsonObject error;
     QWidget* target = resolveDesktopWidget(args, &error, false);
@@ -693,7 +694,7 @@ QJsonObject IPCServer::handleGetWidgetValue(const QJsonObject& args)
 QJsonObject IPCServer::handleGetWidgetChildren(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+        return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
 
     QJsonObject error;
     QWidget* target = resolveDesktopWidget(args, &error, false);
@@ -720,7 +721,7 @@ QJsonObject IPCServer::handleGetWidgetChildren(const QJsonObject& args)
 QJsonObject IPCServer::handleGetTableData(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+        return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
 
     QJsonObject error;
     QWidget* widget = resolveDesktopWidget(args, &error, false);
@@ -729,7 +730,7 @@ QJsonObject IPCServer::handleGetTableData(const QJsonObject& args)
 
     auto* table = qobject_cast<QTableWidget*>(widget);
     if (!table)
-        return errorResponse("TYPE_MISMATCH",
+        return errorResponse(CommandError::kTypeMismatch,
                              QString("Widget '%1' is %2, not QTableWidget")
                                  .arg(name, QString::fromLatin1(widget->metaObject()->className())),
                              "Use get_widget_value for non-table widgets");
@@ -775,14 +776,14 @@ QJsonObject IPCServer::handleGetTableData(const QJsonObject& args)
     result["name"] = name;
     result["headers"] = headers;
     result["rows"] = rows;
-    result["rowCount"] = rowCount;
-    result["columnCount"] = table->columnCount();
-    result["returnedRows"] = returnRows;
+    result["row_count"] = rowCount;
+    result["column_count"] = table->columnCount();
+    result["returned_rows"] = returnRows;
     if (returnRows < rowCount)
         result["truncated"] = true;
-    result["currentRow"] = table->currentRow();
-    result["currentColumn"] = table->currentColumn();
-    result["selectedRows"] = selectedRows;
+    result["current_row"] = table->currentRow();
+    result["current_column"] = table->currentColumn();
+    result["selected_rows"] = selectedRows;
 
     return successResponse(result);
 }
@@ -790,7 +791,7 @@ QJsonObject IPCServer::handleGetTableData(const QJsonObject& args)
 QJsonObject IPCServer::handleGetListItems(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+        return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
 
     QJsonObject error;
     QWidget* widget = resolveDesktopWidget(args, &error, false);
@@ -799,7 +800,7 @@ QJsonObject IPCServer::handleGetListItems(const QJsonObject& args)
 
     auto* list = qobject_cast<QListWidget*>(widget);
     if (!list)
-        return errorResponse("TYPE_MISMATCH",
+        return errorResponse(CommandError::kTypeMismatch,
                              QString("Widget '%1' is %2, not QListWidget")
                                  .arg(name, QString::fromLatin1(widget->metaObject()->className())),
                              "Use get_widget_value for non-list widgets");
@@ -825,10 +826,10 @@ QJsonObject IPCServer::handleGetListItems(const QJsonObject& args)
     result["name"] = name;
     result["items"] = items;
     result["count"] = itemCount;
-    result["returnedCount"] = returnCount;
+    result["returned_count"] = returnCount;
     if (returnCount < itemCount)
         result["truncated"] = true;
-    result["currentRow"] = list->currentRow();
+    result["current_row"] = list->currentRow();
 
     return successResponse(result);
 }
@@ -862,9 +863,9 @@ static QJsonObject serializeTreeItem(QTreeWidgetItem* item, int treeColumnCount,
         for (int i = 0; i < item->childCount(); ++i)
             children.append(serializeTreeItem(item->child(i), treeColumnCount, depth + 1, maxDepth));
         obj["children"] = children;
-        obj["childCount"] = item->childCount();
+        obj["child_count"] = item->childCount();
     } else if (item->childCount() > 0) {
-        obj["childCount"] = item->childCount();
+        obj["child_count"] = item->childCount();
     }
 
     return obj;
@@ -873,7 +874,7 @@ static QJsonObject serializeTreeItem(QTreeWidgetItem* item, int treeColumnCount,
 QJsonObject IPCServer::handleGetTreeData(const QJsonObject& args)
 {
     if (!mainWindow_)
-        return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
+        return errorResponse(CommandError::kNoMainWindow, "MainWindow not available");
 
     QJsonObject error;
     QWidget* widget = resolveDesktopWidget(args, &error, false);
@@ -882,7 +883,7 @@ QJsonObject IPCServer::handleGetTreeData(const QJsonObject& args)
 
     auto* tree = qobject_cast<QTreeWidget*>(widget);
     if (!tree)
-        return errorResponse("TYPE_MISMATCH",
+        return errorResponse(CommandError::kTypeMismatch,
                              QString("Widget '%1' is %2, not QTreeWidget")
                                  .arg(name, QString::fromLatin1(widget->metaObject()->className())),
                              "Use get_widget_value for non-tree widgets");
@@ -902,8 +903,8 @@ QJsonObject IPCServer::handleGetTreeData(const QJsonObject& args)
     QJsonObject result;
     result["name"] = name;
     result["headers"] = headers;
-    result["columnCount"] = tree->columnCount();
-    result["topLevelItemCount"] = tree->topLevelItemCount();
+    result["column_count"] = tree->columnCount();
+    result["top_level_item_count"] = tree->topLevelItemCount();
     result["items"] = items;
 
     return successResponse(result);

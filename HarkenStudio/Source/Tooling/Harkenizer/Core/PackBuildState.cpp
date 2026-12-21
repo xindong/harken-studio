@@ -212,8 +212,8 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
         json.remove(QStringLiteral("notes"));
         json.remove(QStringLiteral("color"));
         QJsonArray children;
-        for (const auto& child : item->children)
-            if (child) children.append(child->guid.toString(QUuid::WithoutBraces));
+        for (const auto& child : item->children())
+            if (child) children.append(child->guid().toString(QUuid::WithoutBraces));
         json.insert(QStringLiteral("children"), children);
         const auto fingerprint = digest(json);
         objectDigests_.insert(item, fingerprint);
@@ -234,7 +234,7 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
             globals.insert(objectIdString(item->runtimeId()), fingerprint);
             objects.insert(item->runtimeId());
         }
-        for (const auto& child : item->children) self(self, child.get());
+        for (const auto& child : item->children()) self(self, child.get());
     };
     if (!successfulPaths) {
         visit(visit, project.root.get());
@@ -267,19 +267,19 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
         QJsonObject definitions, sources, references, embedded, external;
         bool valid = true;
         bool hasSteps = false;
-        uint32_t objectId = 0;
+        QUuid objectGuid;
         const auto addMember = [&](const ActionClosureMember& member) {
-            const auto* item = options.buildContext->closures->findObject(member.objectId);
+            const auto* item = options.buildContext->closures->findObject(member.guid);
             if (!item) { valid = false; return; }
             if (item->type == ProjectItem::Type::Action) {
                 actions.insert(member.stableId);
                 const auto* action = item->comp<VAction>();
                 if (action && !action->steps.empty()) hasSteps = true;
-                if (!unit.grouped && member.stableId == unit.actionStableIds.front()) objectId = item->objectID;
+                if (!unit.grouped && member.stableId == unit.actionStableIds.front()) objectGuid = item->guid();
             } else {
                 objects.insert(member.stableId);
             }
-            for (; item && item->type != ProjectItem::Type::None; item = item->parent) {
+            for (; item && item->type != ProjectItem::Type::None; item = item->parent()) {
                 if (item->type != ProjectItem::Type::Action) objects.insert(item->runtimeId());
                 const auto fingerprint = itemDigest(item);
                 valid = valid && !fingerprint.isEmpty();
@@ -342,7 +342,7 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
         }
         BuildRecord record;
         record.packName = unit.name;
-        record.objectID = objectId;
+        record.objectGuid = objectGuid;
         record.source = unit.grouped ? BuildRecord::Source::Group : BuildRecord::Source::Action;
         record.outputPath = QDir(outputDirectory_).filePath(path);
         record.language = unit.variant.language;
@@ -424,6 +424,15 @@ bool PackBuildState::isCurrent(const QString& path) const
     const auto current = check();
     current_.insert(path, current);
     return current;
+}
+
+bool PackBuildState::isPackBinaryCurrent(const QString& path) const
+{
+    const auto input = publicationInputs_.value(path);
+    if (input.isEmpty()) return false;
+    return packs_.value(path).toObject().value(QStringLiteral("publicationInput")).toString() == input
+        && savedPackMatches(path)
+        && (options_.updateSelectedOnly || isCurrent(path) || !resourceFingerprint(path).isEmpty());
 }
 
 QJsonObject PackBuildState::previousExternalMedia(const QString& id) const
@@ -777,7 +786,7 @@ void PackBuildState::prune() const
                     if (!set) continue;
                     for (const auto& entry : set->entries) {
                         const auto input = snapshot.media.inspectRequest(
-                            item->guid, entry.sourceId, platform.id);
+                            item->guid(), entry.sourceId, platform.id);
                         if (!input) continue;
                         const auto source = SoundSourceSemantics::authoredView(entry, &input->asset);
                         const auto key = SoundSourceDerivative::cacheKey(input->asset.contentHash, source,
@@ -787,7 +796,7 @@ void PackBuildState::prune() const
                 }
             }
         }
-        for (const auto& child : item->children) self(self, child.get());
+        for (const auto& child : item->children()) self(self, child.get());
     };
     visit(visit, snapshot.project.root.get());
     for (const auto* binding : snapshot.project.allFileBindings()) visit(visit, binding->rootItem.get());

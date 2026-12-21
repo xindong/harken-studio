@@ -6,6 +6,7 @@
 #include "Core/Build/PackagingBridge.h"
 #include "Core/ConversionResolution.h"
 #include "Core/FieldGroupProjectAdapter.h"
+#include "Core/ObjectRegistry.h"
 #include "Core/ProjectTypes.h"
 #include "Tooling/Harkenizer/Core/SoundSourceDerivative.h"
 #include "Tooling/Harkenizer/Core/VorbisEncoder.h"
@@ -457,21 +458,13 @@ TEST(SoundSourceSemanticsTest, BuildInputsDetectContentChangesWithoutRelyingOnTi
     QString error;
     ProjectData project;
     project.platforms = snapshot.platforms;
-    auto bus = std::make_shared<ProjectItem>();
-    bus->guid = QUuid::createUuid();
-    bus->name = QStringLiteral("Master");
-    bus->type = ProjectItem::Type::Bus;
-    bus->attachDefaultComponents();
-    project.busses.push_back({bus});
-    auto sound = std::make_shared<ProjectItem>();
-    sound->guid = QUuid::createUuid();
-    sound->name = QStringLiteral("Sound");
-    sound->type = ProjectItem::Type::Sound;
-    sound->attachDefaultComponents();
-    sound->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(bus->guid));
-    project.layers.push_back({sound});
+    auto bus = project.registry().create(ProjectItem::Type::Bus, QStringLiteral("Master"));
+    ASSERT_TRUE(project.registry().attachRoot(bus, ItemTypeCatalog::Bucket::Busses));
+    auto sound = project.registry().create(ProjectItem::Type::Sound, QStringLiteral("Sound"));
+    sound->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(bus->guid()));
+    ASSERT_TRUE(project.registry().attachRoot(sound, ItemTypeCatalog::Bucket::Layers));
     ASSERT_TRUE(snapshot.captureConversions(project, &error)) << error.toStdString();
-    const auto initial = snapshot.inspectRequest(sound->guid, 1, platform, &error);
+    const auto initial = snapshot.inspectRequest(sound->guid(), 1, platform, &error);
     ASSERT_TRUE(initial) << error.toStdString();
     EXPECT_EQ(initial->asset.contentHash, asset.contentHash);
     ASSERT_TRUE(AssetConverter::writeFloatWav(path, std::vector<float>(257, -0.25f), 1, 48000));
@@ -481,11 +474,11 @@ TEST(SoundSourceSemanticsTest, BuildInputsDetectContentChangesWithoutRelyingOnTi
     changed.close();
     ASSERT_EQ(QFileInfo(path).size(), originalSize);
     ASSERT_EQ(QFileInfo(path).lastModified(), originalTime);
-    const auto retained = snapshot.request(sound->guid, 1, platform, &error);
+    const auto retained = snapshot.request(sound->guid(), 1, platform, &error);
     ASSERT_TRUE(retained);
     EXPECT_EQ(retained->asset.contentHash, asset.contentHash);
     snapshot.sourceInputs = std::make_shared<BuildSourceInputs>();
-    const auto current = snapshot.request(sound->guid, 1, platform, &error);
+    const auto current = snapshot.request(sound->guid(), 1, platform, &error);
     ASSERT_TRUE(current) << error.toStdString();
     EXPECT_NE(current->asset.contentHash, asset.contentHash);
     EXPECT_EQ(current->asset.contentHash, AssetImporter::computeContentHash(path));

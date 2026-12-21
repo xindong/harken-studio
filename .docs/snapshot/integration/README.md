@@ -1,10 +1,8 @@
 # Harken Integration
 
-| Unity 接入查询 | 入口 |
+| 表单 | 查询范围 |
 |---|---|
-| 包身份、适配版本、运行库 | [交付与兼容](integration.md#交付与兼容) |
-| 平台目录、APK、语言切换 | [资源与语言](integration.md#资源与语言) |
-| Action、变量、空间声源 | [播放与参数](integration.md#播放与参数) |
-| 语言缺包、成对文件和切换冲突 | [语言选择](integration.md#语言选择) |
-| 场景组件与准备状态 | [Unity 组件](integration.md#unity-组件) |
-| 暂停、设备切换、运行故障 | [会话与输出](integration.md#会话与输出) |
+| [Unity 兼容性](unity-compatibility.md) | 集成包版本、内容格式、目标平台与原生运行库选择 |
+| [Unity 资源加载与语言切换](unity-pack-loading.md) | Pack 来源、语言回退、会话与单个 Action 的语言选择 |
+| [Unity 场景组件](unity-components.md) | 可挂载组件的绑定要求、操作与可查状态 |
+| [Unity 会话状态](unity-session-states.md) | 会话生命周期、资源准备条件与故障恢复 |

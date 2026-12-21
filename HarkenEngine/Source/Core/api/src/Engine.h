@@ -2592,7 +2592,9 @@ public:
             current.Dispose();
             current.retirementHold.Release();
         }
-        // Callback and workers are joined; these Capturing groups have no audio uses.
+        // Callback and workers are joined. Voices still playing keep timeline and
+        // entry uses on the group cuts; drop them so each group can close its cut.
+        variables.ReleaseReadCutUsesAfterQuiescence();
         // Joined owner teardown ends this observer ledger without claiming native disposal.
         for (auto& original : pendingVariableQueueNativeOrigins) original = {};
         for (auto& original : pendingVariableFutureNodes) original = {};

@@ -6,6 +6,7 @@
 #include "Components/VSelection.h"
 #include "EffectChainSemantics.h"
 #include "ItemTypeCatalog.h"
+#include "ObjectRegistry.h"
 #include "PlayablePropertyAuthoringV1.h"
 #include "Tooling/Harkenizer/Core/CurrentWorldProjectAdapter.h"
 #include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapterPrivate.h"
@@ -43,25 +44,6 @@ RuntimeCapabilityEntry row(T objectType, O operation, F feature, S state,
     return {objectType, operation, feature, state, diagnostic};
 }
 
-const ProjectItem* findByStableId(const ProjectData& project, harken::studio::types::ObjectId stableId)
-{
-    const ProjectItem* result = nullptr;
-    std::set<const ProjectItem*> visited;
-    std::function<void(const ProjectItem*)> visit = [&](const ProjectItem* item) {
-        if (!item || result || !visited.insert(item).second) return;
-        if (item->runtimeId() == stableId) {
-            result = item;
-            return;
-        }
-        for (const auto& child : item->children)
-            visit(child.get());
-    };
-    if (project.root) visit(project.root.get());
-    for (const auto* binding : project.allFileBindings())
-        if (binding && binding->rootItem) visit(binding->rootItem.get());
-    return result;
-}
-
 S worstState(S left, S right)
 {
     const auto rank = [](S state) {
@@ -86,7 +68,7 @@ void appendIssue(RuntimeCapabilityAssessment& assessment,
     issue.state = state;
     issue.diagnostic = diagnostic;
     issue.locator.objectStableId = item.runtimeId();
-    issue.locator.itemGuid = item.guid;
+    issue.locator.itemGuid = item.guid();
     issue.locator.field = field;
     issue.locator.stepIndex = stepIndex;
     assessment.issues.push_back(std::move(issue));
@@ -256,13 +238,13 @@ RuntimeCapabilityEntry compileCurrentWorldCapability(const ProjectItem& item,
         return refuse(S::InvalidAuthoring,
                       QStringLiteral("Action has no playable steps in the selected language closure"));
     for (const auto& node : request->project.nodes) {
-        const auto* dependency = findByStableId(project, node.guid);
+        const auto* dependency = project.registry().item(authoringUuid(node.guid));
         if (!dependency) continue;
         for (const F dependencyFeature : {F::TypedBinding, F::TypedEffect}) {
             if (dependencyFeature == F::TypedEffect) {
                 const auto* mix = dependency->comp<VMixNode>();
                 if (!mix) continue;
-                const auto definition = effectiveGroups->definitions.find(toFieldGroupGuid(dependency->guid));
+                const auto definition = effectiveGroups->definitions.find(toFieldGroupGuid(dependency->guid()));
                 if (definition == effectiveGroups->definitions.end())
                     return refuse(S::InvalidAuthoring,
                                   QStringLiteral("Effect field group is unavailable"));
@@ -390,17 +372,17 @@ QJsonObject RuntimeCapabilityLocator::toJson() const
     for (uint64_t id : referencePath)
         path.append(static_cast<qint64>(id));
     QJsonObject result{
-        {QStringLiteral("objectStableId"), objectIdString(objectStableId)},
-        {QStringLiteral("itemGuid"), itemGuid.toString(QUuid::WithoutBraces)},
-        {QStringLiteral("entityGuid"), entityGuid.toString(QUuid::WithoutBraces)},
-        {QStringLiteral("stepIndex"), stepIndex},
+        {QStringLiteral("target_id"), objectIdString(objectStableId)},
+        {QStringLiteral("item_id"), itemGuid.toString(QUuid::WithoutBraces)},
+        {QStringLiteral("entity_id"), entityGuid.toString(QUuid::WithoutBraces)},
+        {QStringLiteral("step_index"), stepIndex},
         {QStringLiteral("field"), field},
-        {QStringLiteral("referencePath"), path}};
-    if (itemGuid.isNull()) result.remove(QStringLiteral("itemGuid"));
-    if (entityGuid.isNull()) result.remove(QStringLiteral("entityGuid"));
-    if (stepIndex < 0) result.remove(QStringLiteral("stepIndex"));
+        {QStringLiteral("reference_path"), path}};
+    if (itemGuid.isNull()) result.remove(QStringLiteral("item_id"));
+    if (entityGuid.isNull()) result.remove(QStringLiteral("entity_id"));
+    if (stepIndex < 0) result.remove(QStringLiteral("step_index"));
     if (field.isEmpty()) result.remove(QStringLiteral("field"));
-    if (referencePath.empty()) result.remove(QStringLiteral("referencePath"));
+    if (referencePath.empty()) result.remove(QStringLiteral("reference_path"));
     return result;
 }
 
@@ -435,7 +417,7 @@ QJsonObject RuntimeCapabilityAssessment::toJson() const
         issuesJson.append(issue.toJson());
     QJsonObject result{
         {QStringLiteral("operation"), RuntimeCapabilityMatrix::operationName(operation)},
-        {QStringLiteral("rootStableId"), objectIdString(rootStableId)},
+        {QStringLiteral("id"), objectIdString(rootStableId)},
         {QStringLiteral("state"), RuntimeCapabilityMatrix::stateName(state)},
         {QStringLiteral("backend"), RuntimeCapabilityMatrix::backendName(backend)},
         {QStringLiteral("issues"), issuesJson},
@@ -450,7 +432,7 @@ QJsonObject RuntimeCapabilityAssessment::toJson() const
 
 QJsonObject RuntimeCapabilityEntry::toJson() const
 {
-    return {{QStringLiteral("objectType"), ItemTypeCatalog::canonicalName(objectType)},
+    return {{QStringLiteral("object_type"), ItemTypeCatalog::canonicalName(objectType)},
             {QStringLiteral("operation"), RuntimeCapabilityMatrix::operationName(operation)},
             {QStringLiteral("feature"), RuntimeCapabilityMatrix::featureName(feature)},
             {QStringLiteral("state"), RuntimeCapabilityMatrix::stateName(state)},
@@ -504,7 +486,7 @@ RuntimeCapabilityEntry evaluateForContext(const ProjectItem& item,
         return result;
     };
     if (feature == F::StableIdentity) {
-        if (harken::studio::types::IsNull(item.runtimeId()) || item.guid.isNull())
+        if (harken::studio::types::IsNull(item.runtimeId()) || item.guid().isNull())
             return refuse(S::InvalidAuthoring,
                           QStringLiteral("Object requires a GUID and runtime stable identity"));
         return result;
@@ -536,7 +518,7 @@ RuntimeCapabilityEntry evaluateForContext(const ProjectItem& item,
             return refuse(S::UnavailableEngineContract,
                           QStringLiteral("Attenuation exposes its resource capability only"));
         const auto* attenuation = item.comp<VAttenuation>();
-        if (!attenuation || item.guid.isNull() || harken::studio::types::IsNull(item.runtimeId())
+        if (!attenuation || item.guid().isNull() || harken::studio::types::IsNull(item.runtimeId())
             || !std::isfinite(attenuation->maxDistance)
             || attenuation->maxDistance <= 0.0f)
             return refuse(S::InvalidAuthoring,
@@ -602,7 +584,7 @@ RuntimeCapabilityEntry evaluateForContext(const ProjectItem& item,
                         buildFieldGroupEffectiveSnapshot(project, toFieldGroupScope(scope)));
                 effectiveGroups = ownedGroups.get();
             }
-            const auto definition = effectiveGroups->definitions.find(toFieldGroupGuid(item.guid));
+            const auto definition = effectiveGroups->definitions.find(toFieldGroupGuid(item.guid()));
             if (!effectiveGroups->ok() || definition == effectiveGroups->definitions.end())
                 return refuse(S::InvalidAuthoring,
                               QStringLiteral("Effect field group is unavailable"));
@@ -729,7 +711,7 @@ RuntimeCapabilityAssessment assessForContext(const ProjectData& project,
     result.operation = operation;
     result.rootStableId = rootStableId;
     result.variant = std::move(variant);
-    const ProjectItem* item = findByStableId(project, rootStableId);
+    const ProjectItem* item = project.registry().item(authoringUuid(rootStableId));
     if (!item) {
         result.state = S::InvalidAuthoring;
         result.issues.push_back({F::StableIdentity, S::InvalidAuthoring,
