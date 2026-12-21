@@ -12,6 +12,8 @@
 #include <QSet>
 #include <memory>
 
+class QTimer;
+
 namespace harken::studio {
 
 class AssetRegistry : public QObject
@@ -78,6 +80,8 @@ public:
 
 
     bool saveToFile(const QString& path = QString());
+    void flushCache(bool force = false);
+    void cancelPendingCacheWrite();
     QJsonObject toJson() const;
 
     bool loadFromFile(const QString& path = QString());
@@ -123,6 +127,9 @@ private:
 
 
     QJsonObject toJsonLocked() const;
+    void scheduleCacheWriteLocked();
+    void startCacheWriteTimer(uint64_t session);
+    void stopCacheWriteTimer();
 
     void updatePathIndex(const AssetInfo& info);
 
@@ -131,6 +138,10 @@ private:
     QHash<uint32_t, AssetInfo> assets_;
     QHash<QString, uint32_t> pathToID_;
     QSet<uint32_t> uncommittedIDs_;
+    QTimer* cacheWriteTimer_ = nullptr;
+    uint64_t cacheSession_ = 0;
+    bool cacheDirty_ = false;
+    bool cacheWriteScheduled_ = false;
     mutable QMutex mutex_;
 };
 

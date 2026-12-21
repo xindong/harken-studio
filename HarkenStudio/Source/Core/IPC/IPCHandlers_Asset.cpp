@@ -25,33 +25,6 @@ namespace harken::studio {
 
 namespace {
 
-QMap<uint32_t, QString> replacementMapFromArgs(const QJsonObject& args)
-{
-    QMap<uint32_t, QString> replacements;
-
-    const QJsonObject replacementsObj = args.value(QStringLiteral("replacements")).toObject();
-    for (auto it = replacementsObj.begin(); it != replacementsObj.end(); ++it) {
-        uint32_t id = it.key().toUInt();
-        QString path = it.value().toString();
-        if (id != 0 && !path.isEmpty()) {
-            replacements[id] = path;
-        }
-    }
-
-    const QJsonArray items = args.value(QStringLiteral("items")).toArray();
-    for (const QJsonValue& value : items) {
-        const QJsonObject item = value.toObject();
-        uint32_t id = static_cast<uint32_t>(item.value(QStringLiteral("source_id")).toInteger());
-        const QString path = item.value(QStringLiteral("path")).toString(
-            item.value(QStringLiteral("new_path")).toString());
-        if (id != 0 && !path.isEmpty()) {
-            replacements[id] = path;
-        }
-    }
-
-    return replacements;
-}
-
 template <typename T>
 bool readPod(const QByteArray& bytes, qsizetype offset, T& out)
 {
@@ -645,40 +618,6 @@ QJsonObject IPCServer::handleRescanMediaSources(const QJsonObject& args)
         {"queued", queued},
         {"platform_id", ProjectPlatformSemantics::idString(platform)},
         {"message", QStringLiteral("Media source status rescan queued.")}
-    });
-}
-
-
-QJsonObject IPCServer::handleBatchReplaceMedia(const QJsonObject& args)
-{
-    QMap<uint32_t, QString> replacements = replacementMapFromArgs(args);
-    if (replacements.isEmpty()) {
-        return errorResponse(CommandError::kInvalidArguments,
-                             "replacements object is required",
-                             "Provide replacements {\"123\": \"/path.wav\"} or items [{source_id, path}]");
-    }
-
-    auto& pool = MediaPool::instance();
-    auto results = pool.batchReplace(replacements);
-
-    QJsonArray resultsArr;
-    int succeeded = 0, failed = 0;
-    for (const auto& r : results) {
-        QJsonObject entry;
-        entry["source_id"] = static_cast<qint64>(r.sourceID);
-        entry["success"] = r.success;
-        if (!r.success)
-            entry["error"] = r.errorMessage;
-        resultsArr.append(entry);
-
-        if (r.success) ++succeeded;
-        else ++failed;
-    }
-
-    return successResponse(QJsonObject{
-        {"results", resultsArr},
-        {"succeeded", succeeded},
-        {"failed", failed}
     });
 }
 

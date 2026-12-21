@@ -109,25 +109,6 @@ void applyStepsList(const QUuid& actionGuid, const std::vector<VActionStep>& tar
 
 namespace {
 
-bool copyDirectoryTree(const QString& sourcePath, const QString& destinationPath)
-{
-    QDir source(sourcePath);
-    if (!source.exists()) return true;
-    if (!QDir().mkpath(destinationPath)) return false;
-
-    const QFileInfoList entries = source.entryInfoList(
-        QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
-    for (const QFileInfo& entry : entries) {
-        const QString destination = QDir(destinationPath).filePath(entry.fileName());
-        if (entry.isDir()) {
-            if (!copyDirectoryTree(entry.absoluteFilePath(), destination)) return false;
-        } else if (!QFile::copy(entry.absoluteFilePath(), destination)) {
-            return false;
-        }
-    }
-    return true;
-}
-
 QJsonObject createPackDocument(const QString& filePath, const QString& type,
                               const QString& id, const QString& projectId,
                               const QJsonObject& content, const QJsonObject& originalHeader,
@@ -289,7 +270,7 @@ void migrateAudioSourceLayout(const QString& projectRoot)
 }
 
 void resetUpgradedProjectCache(const QString& projectRoot, const QList<AssetInfo>& assets,
-                               bool migratedAssetRegistry, ProjectSaveBaseline* baseline)
+                               bool migratedAssetRegistry)
 {
     if (!ProjectUserData::prepareCacheReset(projectRoot)) {
         qWarning() << "Retaining the project cache because its user settings could not be imported:" << projectRoot;
@@ -307,11 +288,6 @@ void resetUpgradedProjectCache(const QString& projectRoot, const QList<AssetInfo
     if (!AssetRegistry::saveSnapshotToFile(projectRoot, assets)) {
         qWarning() << "Could not write the rebuilt project asset registry:" << projectRoot;
         return;
-    }
-    if (baseline) {
-        const QString path = QStringLiteral(".cache/asset_registry/assets.json");
-        baseline->files.remove(path);
-        baseline->hashes.remove(path);
     }
 }
 
@@ -1926,16 +1902,13 @@ bool ProjectManager::commitPreparedProject(PreparedProject&& prepared)
     m_runtimePrepared = false;
     PackExportSelectionStore::instance().openProject(*m_currentProject);
     if (prepared.upgrade.changed)
-        resetUpgradedProjectCache(projectRoot, prepared.assets, prepared.upgrade.migratedAssetRegistry,
-                                  m_saveBaseline.get());
+        resetUpgradedProjectCache(projectRoot, prepared.assets, prepared.upgrade.migratedAssetRegistry);
     PackArtifactCache::instance().openProject(*m_currentProject);
     PackGenerationRecordStore::instance().clear();
 
     assetRegistry.replaceSnapshot(projectRoot, prepared.assets);
     assetRegistry.setPlatforms(m_currentProject->platforms);
     assetRegistry.markAllCommitted();
-    if (m_saveBaseline)
-        m_saveBaseline->assetRegistry = assetRegistry.toJson();
     clampProjectSourceFades(*m_currentProject);
 
     if (!prepared.integrityReport.issues.empty()) {
@@ -2044,8 +2017,7 @@ std::unique_ptr<ProjectSaveBaseline> ProjectManager::captureSaveBaseline(
         captureBytes(path, file.readAll());
         return true;
     };
-    auto directories = getStandardDirectories();
-    directories.append(QStringLiteral(".cache/asset_registry"));
+    const auto directories = getStandardDirectories();
     for (const QString& directory : directories) {
         if (!QDir(root.filePath(directory)).exists()) continue;
         baseline->directories.insert(directory);
@@ -2190,11 +2162,7 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
         return fail(QStringLiteral("Cannot prepare project document references"));
 
     const QDir projectRoot(QFileInfo(m_currentProject->projectPath).absolutePath());
-    if (PathUtils::assetRegistryFilePath(projectRoot.absolutePath()).isEmpty())
-        return fail(QStringLiteral("The asset registry path contains a filesystem link"));
     const QString projectFileName = QFileInfo(m_currentProject->projectPath).fileName();
-    const QString registryDirectory = QStringLiteral(".cache/asset_registry");
-    const QString registryPath = registryDirectory + QStringLiteral("/assets.json");
     const bool sameProject = m_saveBaseline
         && m_saveBaseline->projectPath == m_currentProject->projectPath;
     const auto* baseline = sameProject ? m_saveBaseline.get() : nullptr;
@@ -2236,9 +2204,6 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
         const QDir stagedRoot(stagedDirectory->path());
         if (!m_folderSaveState->stage(*m_currentProject, stagedRoot.path(), &saveError))
             return fail(saveError);
-        if (!copyDirectoryTree(projectRoot.filePath(registryDirectory),
-                               stagedRoot.filePath(registryDirectory)))
-            return fail(QStringLiteral("Cannot prepare the asset registry for saving"));
         ProjectSaveSnapshot snapshot(stagedRoot.path());
         snapshot.prepareDirectoryLayout();
         if (!saveProjectBuckets(stagedRoot.path(), *m_currentProject, serializer, saveError, &snapshot, &plan.serializedItems))
@@ -2271,12 +2236,11 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
         }
         if (baseline) {
             for (auto it = baseline->files.cbegin(); it != baseline->files.cend(); ++it)
-                if (it.key() != projectFileName && it.key() != registryPath
-                    && !completeFiles.contains(it.key())) plan.removed.insert(it.key());
+                if (it.key() != projectFileName && !completeFiles.contains(it.key()))
+                    plan.removed.insert(it.key());
             replacedDirectories = baseline->directories;
         } else {
-            auto roots = getStandardDirectories();
-            roots.append(registryDirectory);
+            const auto roots = getStandardDirectories();
             for (const auto& directory : roots) {
                 if (!QDir(projectRoot.filePath(directory)).exists()) continue;
                 replacedDirectories.insert(directory);
@@ -2289,7 +2253,7 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
                         return fail(QStringLiteral("Cannot replace a symbolic link: %1").arg(targets.filePath()));
                     const QString relative = projectRoot.relativeFilePath(targets.filePath());
                     if (targets.fileInfo().isDir()) replacedDirectories.insert(relative);
-                    else if (relative != registryPath && !completeFiles.contains(relative))
+                    else if (!completeFiles.contains(relative))
                         plan.removed.insert(relative);
                 }
             }
@@ -2386,11 +2350,8 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
                 plan.directories.insert(directory);
         }
     }
-    const QJsonObject assetRegistry = AssetRegistry::instance().toJson();
-    plan.addFile(registryPath, ProjectSavePlan::encode(assetRegistry), baseline,
-                 m_externalSavePaths.contains(registryPath));
     for (const auto& path : m_externalSavePaths)
-        if (full && !completeFiles.contains(path) && path != projectFileName && path != registryPath
+        if (full && !completeFiles.contains(path) && path != projectFileName
             && QFileInfo(projectRoot.filePath(path)).isFile()) plan.removed.insert(path);
     if (!baseline || plan.projectDocument != baseline->validation.projectRoot()
         || m_externalSavePaths.contains(projectFileName))
@@ -2557,7 +2518,6 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
         m_saveBaseline->hashes.insert(it.key(), committedHashes.value(projectRoot.filePath(it.key())));
     }
     m_saveBaseline->directories = std::move(plan.directories);
-    m_saveBaseline->assetRegistry = assetRegistry;
     if (plan.validationDetails.reusedBaseline)
         m_saveBaseline->validation.acceptChangedDocuments(plan.projectDocument, plan.documents,
                                                           removedDocuments);
@@ -2573,6 +2533,7 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
         PackArtifactCache::instance().openProject(*m_currentProject);
     }
     registry.markAllCommitted();
+    registry.flushCache(true);
     UndoRedoManager::instance().setClean();
     emit projectSaved();
     return true;
@@ -2619,6 +2580,11 @@ bool ProjectManager::closeProject()
             if (resumeWatcher && m_currentProject)
                 m_fileWatcher.startWatching(QFileInfo(m_currentProject->projectPath).absolutePath());
         });
+        QMap<uint32_t, QString> currentSourceAssets;
+        for (const auto& asset : AssetRegistry::instance().snapshot())
+            currentSourceAssets.insert(asset.sourceID, asset.relativePath);
+        const bool discardingSourceChanges = SourceFileSystem::hasUncommittedChanges()
+            || currentSourceAssets != m_currentProject->sourceAssets;
         QString discardError;
         bool rollbackFailed = false;
         if (!SourceFileSystem::discardChanges(&discardError, &rollbackFailed)) {
@@ -2629,6 +2595,10 @@ bool ProjectManager::closeProject()
             emit errorOccurred(discardError);
             return false;
         }
+        if (discardingSourceChanges)
+            AssetRegistry::instance().cancelPendingCacheWrite();
+        else
+            AssetRegistry::instance().flushCache(true);
         m_closing = true;
         m_runtimePrepared = false;
         m_itemSaveState.reset();
@@ -2781,7 +2751,7 @@ bool ProjectManager::hasUnsavedChanges()
         m_currentProject->projectPath, *m_currentProject, &stagedSourceAssets);
     return m_saveBaseline->preserveDocument(document)
             != m_saveBaseline->validation.projectRoot()
-        || AssetRegistry::instance().toJson() != m_saveBaseline->assetRegistry;
+        || SourceFileSystem::hasUncommittedChanges();
 }
 
 QSet<QString> ProjectManager::bucketsWithPendingFileChanges() const

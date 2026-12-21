@@ -1,9 +1,12 @@
+#include "ActionManager.h"
 #include "AssetPipeline/AssetRegistry.h"
 #include "AssetPipeline/AssetImporter.h"
 #include "AssetPipeline/ImportAssetsCommand.h"
 #include "AssetPipeline/ImportSoundSourcesCommand.h"
 #include "AssetPipeline/MediaPool.h"
+#include "AssetPipeline/PathUtils.h"
 #include "AssetPipeline/SourceFileSystem.h"
+#include "AssetPipeline/WaveformCache.h"
 #include "Core/FileWatcher.h"
 #include "Components/VSound.h"
 #include "ProjectManager.h"
@@ -12,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -450,3 +454,284 @@ TEST_F(ProjectExplorerResourcesTest, FailedCloseRollsBackImportCleanupWhenSavedS
     EXPECT_EQ(AssetImporter::computeContentHash(pending.absolutePath), pending.contentHash);
 }
 #endif
+
+TEST_F(ProjectExplorerResourcesTest, RebuildableCacheUpdatesNeverDirtyProject)
+{
+    auto& manager = ProjectManager::instance();
+    auto& registry = AssetRegistry::instance();
+    MediaPool::instance();
+
+    const QString input = tempDir_.filePath(QStringLiteral("Voice.wav"));
+    writeWavF32(input, {0.0f, 0.25f, -0.25f, 0.0f});
+    auto* imported = ImportAssetsCommand::pushImportAtRoot({input});
+    ASSERT_EQ(imported->successCount(), 1);
+    const uint32_t sourceID = imported->importedIDs().first();
+    const QUuid soundGuid = imported->importedItemGuids().first();
+    ASSERT_TRUE(manager.hasUnsavedChanges());
+    ASSERT_TRUE(manager.saveProject());
+    ASSERT_FALSE(manager.hasUnsavedChanges());
+
+    const QString projectPath = manager.currentProject()->projectPath;
+    const QString projectRoot = QFileInfo(projectPath).absolutePath();
+    const QString sourcePath = registry.getAsset(sourceID)->absolutePath;
+    const QString originalHash = registry.getAsset(sourceID)->contentHash;
+
+    ASSERT_TRUE(WaveformCache::generate(sourcePath));
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+    EXPECT_FALSE(registry.getAsset(sourceID)->waveformState.isEmpty());
+
+    QHash<uint32_t, AssetInfo> allAssets;
+    allAssets.insert(sourceID, *registry.getAsset(sourceID));
+    QHash<uint32_t, AssetInfo> changedAssets = allAssets;
+    changedAssets[sourceID].sourceState = QByteArray("build-source-state");
+    ASSERT_TRUE(AssetRegistry::saveBuildSources(projectRoot, allAssets, changedAssets));
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+    EXPECT_EQ(registry.getAsset(sourceID)->sourceState, QByteArray("build-source-state"));
+
+    {
+        QFile file(sourcePath);
+        ASSERT_TRUE(file.open(QIODevice::ReadWrite));
+        const QDateTime touched = QFileInfo(sourcePath).lastModified().addSecs(120);
+        ASSERT_TRUE(file.setFileTime(touched, QFileDevice::FileModificationTime));
+    }
+    manager.fileWatcher()->refreshSources();
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+
+    // External content modification to an already-registered source is neither written by save
+    // nor rolled back by discard, so it does not mark the project dirty.
+    writeWavF32(sourcePath, {0.0f, 0.5f, -0.5f, 0.0f});
+    const QString externalHash = AssetImporter::computeContentHash(sourcePath);
+    ASSERT_NE(externalHash, originalHash);
+    ASSERT_TRUE(MediaPool::instance().refreshSourceFile(sourceID, sourcePath));
+    EXPECT_EQ(registry.getAsset(sourceID)->contentHash, externalHash);
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+
+    // Closing flushes the cache; deleting .cache completely and reopening keeps assets and object
+    // references intact without marking the project dirty.
+    ASSERT_TRUE(manager.closeProject());
+    const QString cacheDir = PathUtils::getDotCacheDir(projectRoot);
+    ASSERT_TRUE(QFileInfo::exists(PathUtils::assetRegistryFilePath(projectRoot)));
+    ASSERT_TRUE(QDir(cacheDir).removeRecursively());
+    ASSERT_TRUE(manager.loadProject(projectPath));
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+
+    const auto* reloadedAsset = registry.getAsset(sourceID);
+    ASSERT_NE(reloadedAsset, nullptr);
+    EXPECT_EQ(reloadedAsset->relativePath, QStringLiteral("Voice.wav"));
+    EXPECT_EQ(reloadedAsset->contentHash, externalHash);
+    EXPECT_EQ(reloadedAsset->ownerObjectGuid, soundGuid.toString(QUuid::WithoutBraces));
+    const auto* sound = manager.findItemByGuid(soundGuid);
+    ASSERT_NE(sound, nullptr);
+    ASSERT_NE(sound->comp<VSound>(), nullptr);
+    ASSERT_EQ(sound->comp<VSound>()->sources.plain.entries.size(), 1u);
+    EXPECT_EQ(sound->comp<VSound>()->sources.plain.entries.front().sourceId, sourceID);
+}
+
+TEST_F(ProjectExplorerResourcesTest, SourceFileOperationsDirtyStateMatchesNetSaveAndDiscardEffect)
+{
+    auto& manager = ProjectManager::instance();
+    auto& registry = AssetRegistry::instance();
+    auto& undo = UndoRedoManager::instance();
+    MediaPool::instance();
+
+    const QString originalFile = tempDir_.filePath(QStringLiteral("Clip.wav"));
+    const QString replacementFile = tempDir_.filePath(QStringLiteral("ClipV2.wav"));
+    writeWavF32(originalFile, {0.0f, 0.25f, -0.25f, 0.0f});
+    writeWavF32(replacementFile, {0.0f, 0.75f, -0.75f, 0.0f});
+    const QString originalHash = AssetImporter::computeContentHash(originalFile);
+    const QString replacementHash = AssetImporter::computeContentHash(replacementFile);
+
+    // Import -> dirty; undo -> clean; redo -> dirty; save -> clean.
+    auto* imported = ImportAssetsCommand::pushImportAtRoot({originalFile});
+    ASSERT_EQ(imported->successCount(), 1);
+    const uint32_t sourceID = imported->importedIDs().first();
+    const QUuid soundGuid = imported->importedItemGuids().first();
+    EXPECT_TRUE(manager.hasUnsavedChanges());
+    EXPECT_TRUE(SourceFileSystem::hasUncommittedChanges());
+    ASSERT_TRUE(undo.undo());
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+    EXPECT_FALSE(SourceFileSystem::hasUncommittedChanges());
+    ASSERT_TRUE(undo.redo());
+    EXPECT_TRUE(manager.hasUnsavedChanges());
+    ASSERT_TRUE(manager.saveProject());
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+    EXPECT_FALSE(SourceFileSystem::hasUncommittedChanges());
+
+    // Replace -> dirty; undo -> clean.
+    {
+        QString error;
+        auto replaceCmd = SourceFileSystem::replaceFiles({{QStringLiteral("Clip.wav"), replacementFile}}, &error);
+        ASSERT_NE(replaceCmd, nullptr) << error.toStdString();
+        undo.push(replaceCmd.release());
+    }
+    EXPECT_TRUE(SourceFileSystem::hasUncommittedChanges());
+    EXPECT_TRUE(manager.hasUnsavedChanges());
+    ASSERT_TRUE(undo.undo());
+    EXPECT_FALSE(SourceFileSystem::hasUncommittedChanges());
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+
+    // Rename -> dirty; rename back manually -> clean.
+    ASSERT_TRUE(SourceFileSystem::rename(QStringLiteral("Clip.wav"), QStringLiteral("Renamed.wav")));
+    EXPECT_TRUE(SourceFileSystem::hasUncommittedChanges());
+    EXPECT_TRUE(manager.hasUnsavedChanges());
+    ASSERT_TRUE(SourceFileSystem::rename(QStringLiteral("Renamed.wav"), QStringLiteral("Clip.wav")));
+    EXPECT_FALSE(SourceFileSystem::hasUncommittedChanges());
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+
+    // Compound sequence: create folder, move file in, replace, rename folder, undo replace,
+    // move file back, remove renamed folder -> net change is zero -> clean.
+    ASSERT_TRUE(SourceFileSystem::createFolder({}, QStringLiteral("GroupA")));
+    EXPECT_TRUE(SourceFileSystem::hasUncommittedChanges());
+    EXPECT_TRUE(manager.hasUnsavedChanges());
+    ASSERT_TRUE(SourceFileSystem::move({QStringLiteral("Clip.wav")}, QStringLiteral("GroupA")));
+    {
+        QString error;
+        auto replaceCmd = SourceFileSystem::replaceFiles(
+            {{QStringLiteral("GroupA/Clip.wav"), replacementFile}}, &error);
+        ASSERT_NE(replaceCmd, nullptr) << error.toStdString();
+        undo.push(replaceCmd.release());
+    }
+    ASSERT_TRUE(SourceFileSystem::rename(QStringLiteral("GroupA"), QStringLiteral("GroupB")));
+    EXPECT_TRUE(SourceFileSystem::hasUncommittedChanges());
+    EXPECT_TRUE(manager.hasUnsavedChanges());
+    {
+        QString error;
+        auto restoreCmd = SourceFileSystem::replaceFiles(
+            {{QStringLiteral("GroupB/Clip.wav"), originalFile}}, &error);
+        ASSERT_NE(restoreCmd, nullptr) << error.toStdString();
+        undo.push(restoreCmd.release());
+    }
+    ASSERT_TRUE(SourceFileSystem::move({QStringLiteral("GroupB/Clip.wav")}, {}));
+    ASSERT_TRUE(SourceFileSystem::removeEmptyFolder(QStringLiteral("GroupB")));
+    EXPECT_FALSE(SourceFileSystem::hasUncommittedChanges());
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+
+    // Replace uncommitted, then close without saving (discard) -> rolls back on disk, clean on reopen.
+    const QString projectPath = manager.currentProject()->projectPath;
+    const QString committedPath = registry.getAsset(sourceID)->absolutePath;
+    {
+        QString error;
+        auto replaceCmd = SourceFileSystem::replaceFiles({{QStringLiteral("Clip.wav"), replacementFile}}, &error);
+        ASSERT_NE(replaceCmd, nullptr) << error.toStdString();
+        undo.push(replaceCmd.release());
+    }
+    EXPECT_EQ(AssetImporter::computeContentHash(committedPath), replacementHash);
+    EXPECT_TRUE(manager.hasUnsavedChanges());
+    ASSERT_TRUE(manager.closeProject());
+    EXPECT_EQ(AssetImporter::computeContentHash(committedPath), originalHash);
+    ASSERT_TRUE(manager.loadProject(projectPath));
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+    ASSERT_NE(registry.getAsset(sourceID), nullptr);
+    EXPECT_EQ(registry.getAsset(sourceID)->contentHash, originalHash);
+
+    // Object rename and audio reference removal mark the project dirty.
+    auto* sound = manager.findItemByGuid(soundGuid);
+    ASSERT_NE(sound, nullptr);
+    ASSERT_TRUE(manager.renameItem(sound, QStringLiteral("ClipRenamed")));
+    EXPECT_TRUE(manager.hasUnsavedChanges());
+    ASSERT_TRUE(manager.renameItem(sound, QStringLiteral("Clip")));
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+
+    sound->comp<VSound>()->sources.plain.entries.clear();
+    manager.notifyItemPropertyChanged(sound, QStringLiteral("sources"));
+    EXPECT_TRUE(manager.hasUnsavedChanges());
+}
+
+TEST_F(ProjectExplorerResourcesTest, BatchReplaceMediaIsAtomicUndoableAndDiscardable)
+{
+    auto& manager = ProjectManager::instance();
+    auto& registry = AssetRegistry::instance();
+    auto& undo = UndoRedoManager::instance();
+    auto& actions = ActionManager::instance();
+    if (!actions.hasAction(QStringLiteral("batch_replace_media")))
+        registerAssetActions(actions, nullptr, &manager);
+    MediaPool::instance();
+
+    const QString aOrig = tempDir_.filePath(QStringLiteral("A_orig.wav"));
+    const QString bOrig = tempDir_.filePath(QStringLiteral("B_orig.wav"));
+    const QString aNew = tempDir_.filePath(QStringLiteral("A_new.wav"));
+    const QString bNew = tempDir_.filePath(QStringLiteral("B_new.wav"));
+    const QString badWav = tempDir_.filePath(QStringLiteral("corrupt.wav"));
+    writeWavF32(aOrig, {0.0f, 0.2f, -0.2f, 0.0f});
+    writeWavF32(bOrig, {0.0f, 0.3f, -0.3f, 0.0f});
+    writeWavF32(aNew, {0.0f, 0.8f, -0.8f, 0.0f});
+    writeWavF32(bNew, {0.0f, 0.9f, -0.9f, 0.0f});
+    {
+        QFile f(badWav);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        ASSERT_EQ(f.write("not-a-wav"), 9);
+    }
+
+    const QString aOrigHash = AssetImporter::computeContentHash(aOrig);
+    const QString bOrigHash = AssetImporter::computeContentHash(bOrig);
+    const QString aNewHash = AssetImporter::computeContentHash(aNew);
+    const QString bNewHash = AssetImporter::computeContentHash(bNew);
+
+    auto* imported = ImportAssetsCommand::pushImportResources({aOrig, bOrig});
+    ASSERT_EQ(imported->successCount(), 2);
+    const uint32_t idA = imported->importedIDs().at(0);
+    const uint32_t idB = imported->importedIDs().at(1);
+    const QString pathA = registry.getAsset(idA)->absolutePath;
+    const QString pathB = registry.getAsset(idB)->absolutePath;
+    ASSERT_TRUE(manager.saveProject());
+    ASSERT_FALSE(manager.hasUnsavedChanges());
+
+    // Atomic failure when one replacement is corrupted: neither file changes, stays clean.
+    const auto failRes = actions.execute(QStringLiteral("batch_replace_media"), QJsonObject{
+        {QStringLiteral("replacements"), QJsonObject{
+            {QString::number(idA), aNew},
+            {QString::number(idB), badWav}
+        }}
+    });
+    EXPECT_FALSE(failRes.success);
+    EXPECT_EQ(failRes.errorCode, QStringLiteral("BATCH_REPLACE_FAILED"));
+    EXPECT_EQ(AssetImporter::computeContentHash(pathA), aOrigHash);
+    EXPECT_EQ(AssetImporter::computeContentHash(pathB), bOrigHash);
+    EXPECT_FALSE(SourceFileSystem::hasUncommittedChanges());
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+
+    // Atomic failure when one source ID is unknown: neither file changes, stays clean.
+    const auto missingIdRes = actions.execute(QStringLiteral("batch_replace_media"), QJsonObject{
+        {QStringLiteral("replacements"), QJsonObject{
+            {QString::number(idA), aNew},
+            {QStringLiteral("999999"), bNew}
+        }}
+    });
+    EXPECT_FALSE(missingIdRes.success);
+    EXPECT_EQ(AssetImporter::computeContentHash(pathA), aOrigHash);
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+
+    // Atomic success: both files replaced, project becomes dirty, single undo restores both.
+    const auto okRes = actions.execute(QStringLiteral("batch_replace_media"), QJsonObject{
+        {QStringLiteral("replacements"), QJsonObject{
+            {QString::number(idA), aNew},
+            {QString::number(idB), bNew}
+        }}
+    });
+    ASSERT_TRUE(okRes.success) << okRes.errorMessage.toStdString();
+    EXPECT_EQ(okRes.data.value(QStringLiteral("succeeded")).toInt(), 2);
+    EXPECT_EQ(okRes.data.value(QStringLiteral("failed")).toInt(), 0);
+    EXPECT_EQ(AssetImporter::computeContentHash(pathA), aNewHash);
+    EXPECT_EQ(AssetImporter::computeContentHash(pathB), bNewHash);
+    EXPECT_TRUE(SourceFileSystem::hasUncommittedChanges());
+    EXPECT_TRUE(manager.hasUnsavedChanges());
+
+    ASSERT_TRUE(undo.undo());
+    EXPECT_EQ(AssetImporter::computeContentHash(pathA), aOrigHash);
+    EXPECT_EQ(AssetImporter::computeContentHash(pathB), bOrigHash);
+    EXPECT_FALSE(SourceFileSystem::hasUncommittedChanges());
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+
+    // Redo then close without saving (discard): both files roll back on disk.
+    ASSERT_TRUE(undo.redo());
+    EXPECT_EQ(AssetImporter::computeContentHash(pathA), aNewHash);
+    EXPECT_EQ(AssetImporter::computeContentHash(pathB), bNewHash);
+    EXPECT_TRUE(manager.hasUnsavedChanges());
+
+    const QString projectPath = manager.currentProject()->projectPath;
+    ASSERT_TRUE(manager.closeProject());
+    EXPECT_EQ(AssetImporter::computeContentHash(pathA), aOrigHash);
+    EXPECT_EQ(AssetImporter::computeContentHash(pathB), bOrigHash);
+    ASSERT_TRUE(manager.loadProject(projectPath));
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+}

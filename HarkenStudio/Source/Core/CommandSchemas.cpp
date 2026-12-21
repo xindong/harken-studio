@@ -629,7 +629,7 @@ const QMap<QString, Contract>& contracts()
             {"seek_action", "Request a seek in milliseconds. Poll query_seek_action with seek_operation_id to observe completion, then release_seek_action to release its record."},
             {"query_seek_action", "Read the state and results of a seek operation without changing it."},
             {"release_seek_action", "Release a completed seek operation record."},
-            {"batch_replace_media", "Replace imported sources by source ID. All input rows must be valid; per-source I/O failures return an error with partial results."},
+            {"batch_replace_media", "Replace imported sources by source ID atomically. All input rows must succeed or no files change. Supports undo, save, and discard."},
             {"regenerate_waveform_cache", "Regenerate one source's waveform cache, or rebuild all project waveforms when path is omitted."},
             {"set_container_property", "Set a supported container scalar property using value. Output, Send and Spatial Rating definitions use field-group commands."},
             {"set_bus_volume_db", "Set a bus's authored volume in decibels."},
