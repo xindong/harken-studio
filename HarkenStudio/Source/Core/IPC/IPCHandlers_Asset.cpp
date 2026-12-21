@@ -16,6 +16,8 @@
 #include <QDir>
 #include <QFileInfo>
 
+#include <algorithm>
+#include <map>
 #include <memory>
 #include <cmath>
 #include <limits>
@@ -24,33 +26,6 @@ namespace harken::studio {
 
 
 namespace {
-
-QMap<uint32_t, QString> replacementMapFromArgs(const QJsonObject& args)
-{
-    QMap<uint32_t, QString> replacements;
-
-    const QJsonObject replacementsObj = args.value(QStringLiteral("replacements")).toObject();
-    for (auto it = replacementsObj.begin(); it != replacementsObj.end(); ++it) {
-        uint32_t id = it.key().toUInt();
-        QString path = it.value().toString();
-        if (id != 0 && !path.isEmpty()) {
-            replacements[id] = path;
-        }
-    }
-
-    const QJsonArray items = args.value(QStringLiteral("items")).toArray();
-    for (const QJsonValue& value : items) {
-        const QJsonObject item = value.toObject();
-        uint32_t id = static_cast<uint32_t>(item.value(QStringLiteral("source_id")).toInteger());
-        const QString path = item.value(QStringLiteral("path")).toString(
-            item.value(QStringLiteral("new_path")).toString());
-        if (id != 0 && !path.isEmpty()) {
-            replacements[id] = path;
-        }
-    }
-
-    return replacements;
-}
 
 template <typename T>
 bool readPod(const QByteArray& bytes, qsizetype offset, T& out)
@@ -156,9 +131,113 @@ void IPCServer::registerAssetHandlers()
                                                  PathUtils::buildPacksDirName())},
             {"pack_build_output_root", PathUtils::packBuildOutputRoot(
                  project->projectPath, project->packBuildOutputDir)},
-            {"pack_file_extension", bridge::packArtifactExtension()}
+            {"pack_file_extension", bridge::packArtifactExtension()},
+            {"auto_clean_redundant_exports", project->buildAutoCleanRedundantExports},
+            {"project_data_export", project->buildExportProjectData},
+            {"pack_metadata_export", project->buildExportPackMetadata},
+            {"waveform_export", QJsonObject{
+                {"enabled", project->buildExportWaveforms},
+                {"path", project->buildWaveformOutputDir},
+                {"root", PathUtils::waveformBuildOutputRoot(
+                     project->projectPath, project->buildWaveformOutputDir)}
+            }}
         };
         return successResponse(result);
+    };
+
+    commandHandlers_["get_pack_export_selection"] = [this](const QJsonObject& args) -> QJsonObject {
+        if (!projectManager_ || !projectManager_->isProjectOpen())
+            return errorResponse(CommandError::kNoProjectOpen, "No project is currently open");
+
+        ProjectData* project = projectManager_->currentProject();
+        if (!project)
+            return errorResponse(CommandError::kNoProjectOpen, "No project is currently open");
+
+        const PackExportSelection selection = projectManager_->packExportSelection().reconciled(*project);
+        const QJsonArray selectedPlatformIds = QJsonArray::fromStringList(selection.selectedPlatformIds);
+        std::map<harken::studio::types::ObjectId, std::vector<const ActionPackTargeting*>> targetingByAction;
+        for (const auto& entry : selection.actionTargeting)
+            targetingByAction[entry.stableId].push_back(&entry);
+        for (auto& [stableId, entries] : targetingByAction) {
+            Q_UNUSED(stableId);
+            std::sort(entries.begin(), entries.end(),
+                      [](const ActionPackTargeting* a, const ActionPackTargeting* b) {
+                          if (a->language.has_value() != b->language.has_value())
+                              return !a->language.has_value();
+                          if (a->language.has_value())
+                              return *a->language < *b->language;
+                          return false;
+                      });
+        }
+        QJsonArray actionTargeting;
+
+        const auto appendActionTargeting = [&](const ProjectItem* action, bool includeDefault) {
+            const QString id = action->guid().toString(QUuid::WithoutBraces).toLower();
+            const auto found = targetingByAction.find(action->runtimeId());
+            if (found == targetingByAction.end() || found->second.empty()) {
+                if (includeDefault) {
+                    actionTargeting.append(QJsonObject{
+                        {QStringLiteral("id"), id},
+                        {QStringLiteral("all_platforms"), true},
+                        {QStringLiteral("platform_ids"), QJsonArray{}},
+                        {QStringLiteral("explicit"), false}
+                    });
+                }
+                return;
+            }
+            for (const ActionPackTargeting* entry : found->second) {
+                QJsonObject row{
+                    {QStringLiteral("id"), id},
+                    {QStringLiteral("all_platforms"), entry->allPlatforms},
+                    {QStringLiteral("platform_ids"), entry->allPlatforms
+                        ? QJsonArray{} : QJsonArray::fromStringList(entry->platformIds)},
+                    {QStringLiteral("explicit"), true}
+                };
+                if (entry->language.has_value())
+                    row.insert(QStringLiteral("language"), *entry->language);
+                actionTargeting.append(row);
+            }
+        };
+
+        if (args.contains(QStringLiteral("ids"))) {
+            const QJsonValue idsValue = args.value(QStringLiteral("ids"));
+            if (!idsValue.isArray())
+                return errorResponse(CommandError::kInvalidArguments, "'ids' must be an array of Action references");
+            const std::set<harken::studio::types::ObjectId> validActionIds =
+                ProjectPackExporter::CollectActionStableIds(*project);
+            std::vector<const ProjectItem*> requestedActions;
+            const QJsonArray idsArray = idsValue.toArray();
+            requestedActions.reserve(static_cast<size_t>(idsArray.size()));
+            for (const QJsonValue& ref : idsArray) {
+                if (!ref.isString())
+                    return errorResponse(CommandError::kInvalidArguments, "'ids' entries must be strings");
+                const auto resolved = resolveObject(project, ref.toString());
+                if (!resolved.item)
+                    return errorResponse(resolved.code, resolved.message);
+                if (resolved.item->type != ProjectItem::Type::Action
+                    || !validActionIds.count(resolved.item->runtimeId()))
+                    return errorResponse(CommandError::kInvalidArguments, "ids must reference Actions");
+                requestedActions.push_back(resolved.item);
+            }
+            for (const ProjectItem* action : requestedActions)
+                appendActionTargeting(action, true);
+        } else if (!targetingByAction.empty()) {
+            std::vector<ProjectItem*> actions;
+            actions.reserve(targetingByAction.size());
+            for (ProjectItem* action : project->registry().itemsOfType(ProjectItem::Type::Action)) {
+                if (targetingByAction.contains(action->runtimeId()))
+                    actions.push_back(action);
+            }
+            project->registry().sortInTreeOrder(actions);
+            for (const ProjectItem* action : actions)
+                appendActionTargeting(action, false);
+        }
+
+        return successResponse(QJsonObject{
+            {QStringLiteral("current_platform_id"), selection.currentPlatformId},
+            {QStringLiteral("selected_platform_ids"), selectedPlatformIds},
+            {QStringLiteral("action_targeting"), actionTargeting}
+        });
     };
 
     commandHandlers_["validate_pack_build_readiness"] = [this](const QJsonObject& args) -> QJsonObject {
@@ -645,40 +724,6 @@ QJsonObject IPCServer::handleRescanMediaSources(const QJsonObject& args)
         {"queued", queued},
         {"platform_id", ProjectPlatformSemantics::idString(platform)},
         {"message", QStringLiteral("Media source status rescan queued.")}
-    });
-}
-
-
-QJsonObject IPCServer::handleBatchReplaceMedia(const QJsonObject& args)
-{
-    QMap<uint32_t, QString> replacements = replacementMapFromArgs(args);
-    if (replacements.isEmpty()) {
-        return errorResponse(CommandError::kInvalidArguments,
-                             "replacements object is required",
-                             "Provide replacements {\"123\": \"/path.wav\"} or items [{source_id, path}]");
-    }
-
-    auto& pool = MediaPool::instance();
-    auto results = pool.batchReplace(replacements);
-
-    QJsonArray resultsArr;
-    int succeeded = 0, failed = 0;
-    for (const auto& r : results) {
-        QJsonObject entry;
-        entry["source_id"] = static_cast<qint64>(r.sourceID);
-        entry["success"] = r.success;
-        if (!r.success)
-            entry["error"] = r.errorMessage;
-        resultsArr.append(entry);
-
-        if (r.success) ++succeeded;
-        else ++failed;
-    }
-
-    return successResponse(QJsonObject{
-        {"results", resultsArr},
-        {"succeeded", succeeded},
-        {"failed", failed}
     });
 }
 

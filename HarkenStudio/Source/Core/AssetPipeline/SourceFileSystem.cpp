@@ -19,6 +19,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QHash>
 #include <QSaveFile>
 #include <QSet>
 #include <QTemporaryDir>
@@ -27,6 +28,8 @@
 #include <QScopeGuard>
 
 #include <algorithm>
+#include <map>
+#include <optional>
 
 namespace harken::studio::SourceFileSystem {
 namespace {
@@ -457,6 +460,187 @@ bool validateMove(const QString& from, const QString& to, QString* error)
     return validateSourcePaths({{from, to, QFileInfo(absolutePath(from)).isDir()}}, error);
 }
 
+struct VirtualFileState {
+    bool exists = false;
+    QString hash;
+    bool operator==(const VirtualFileState& other) const = default;
+};
+
+struct VirtualNode {
+    QString name;
+    bool isDir = false;
+    std::optional<QString> baselinePath;
+    std::optional<VirtualFileState> baselineContent;
+    std::optional<VirtualFileState> currentContent;
+    std::map<QString, std::unique_ptr<VirtualNode>> children;
+};
+
+QString joinPath(const QString& parent, const QString& leaf)
+{
+    return parent.isEmpty() ? leaf : parent + QLatin1Char('/') + leaf;
+}
+
+VirtualFileState fileStateFromRevision(const std::shared_ptr<FileRevision>& revision)
+{
+    if (!revision || revision->file.isEmpty())
+        return {};
+    return {true, revision->hash};
+}
+
+VirtualNode* ensureParentDir(VirtualNode& root, const QStringList& segments)
+{
+    VirtualNode* current = &root;
+    for (qsizetype i = 0; i + 1 < segments.size(); ++i) {
+        const QString& segment = segments[i];
+        const QString key = pathKey(segment);
+        auto it = current->children.find(key);
+        if (it == current->children.end()) {
+            auto dir = std::make_unique<VirtualNode>();
+            dir->name = segment;
+            dir->isDir = true;
+            if (current->baselinePath)
+                dir->baselinePath = joinPath(*current->baselinePath, segment);
+            it = current->children.emplace(key, std::move(dir)).first;
+        }
+        current = it->second.get();
+    }
+    return current;
+}
+
+bool hasPendingNetChanges()
+{
+    if (pendingChanges.isEmpty())
+        return false;
+
+    VirtualNode root;
+    root.isDir = true;
+    root.baselinePath = QString();
+    QSet<QString> removedBaselineDirs;
+    QMap<QString, VirtualFileState> removedBaselineFiles;
+
+    for (const Change& change : pendingChanges) {
+        if (change.after) {
+            const QStringList segments = change.to.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+            if (segments.isEmpty())
+                continue;
+            VirtualNode* parent = ensureParentDir(root, segments);
+            const QString& leaf = segments.last();
+            const QString key = pathKey(leaf);
+            const VirtualFileState before = fileStateFromRevision(change.before);
+            const VirtualFileState after = fileStateFromRevision(change.after);
+            auto it = parent->children.find(key);
+            if (it == parent->children.end()) {
+                auto file = std::make_unique<VirtualNode>();
+                file->name = leaf;
+                file->isDir = false;
+                if (before.exists && parent->baselinePath)
+                    file->baselinePath = joinPath(*parent->baselinePath, leaf);
+                file->baselineContent = before;
+                file->currentContent = after;
+                it = parent->children.emplace(key, std::move(file)).first;
+            } else {
+                if (!it->second->baselineContent)
+                    it->second->baselineContent = before;
+                it->second->currentContent = after;
+            }
+            if (!it->second->currentContent->exists) {
+                if (it->second->baselinePath && it->second->baselineContent
+                    && it->second->baselineContent->exists)
+                    removedBaselineFiles.insert(*it->second->baselinePath, *it->second->baselineContent);
+                parent->children.erase(it);
+            }
+        } else if (change.directory && change.from.isEmpty()) {
+            const QStringList segments = change.to.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+            if (segments.isEmpty())
+                continue;
+            VirtualNode* parent = ensureParentDir(root, segments);
+            const QString& leaf = segments.last();
+            auto dir = std::make_unique<VirtualNode>();
+            dir->name = leaf;
+            dir->isDir = true;
+            parent->children[pathKey(leaf)] = std::move(dir);
+        } else if (change.directory && change.to.isEmpty()) {
+            const QStringList segments = change.from.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+            if (segments.isEmpty())
+                continue;
+            VirtualNode* parent = ensureParentDir(root, segments);
+            const QString& leaf = segments.last();
+            const QString key = pathKey(leaf);
+            auto it = parent->children.find(key);
+            if (it != parent->children.end()) {
+                if (it->second->baselinePath)
+                    removedBaselineDirs.insert(*it->second->baselinePath);
+                parent->children.erase(it);
+            } else if (parent->baselinePath) {
+                removedBaselineDirs.insert(joinPath(*parent->baselinePath, leaf));
+            }
+        } else if (!change.from.isEmpty() && !change.to.isEmpty()) {
+            const QStringList fromSegments = change.from.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+            const QStringList toSegments = change.to.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+            if (fromSegments.isEmpty() || toSegments.isEmpty())
+                continue;
+            VirtualNode* fromParent = ensureParentDir(root, fromSegments);
+            const QString& fromLeaf = fromSegments.last();
+            const QString fromKey = pathKey(fromLeaf);
+            std::unique_ptr<VirtualNode> node;
+            auto fromIt = fromParent->children.find(fromKey);
+            if (fromIt != fromParent->children.end()) {
+                node = std::move(fromIt->second);
+                fromParent->children.erase(fromIt);
+            } else {
+                node = std::make_unique<VirtualNode>();
+                node->name = fromLeaf;
+                node->isDir = change.directory;
+                if (fromParent->baselinePath)
+                    node->baselinePath = joinPath(*fromParent->baselinePath, fromLeaf);
+            }
+            VirtualNode* toParent = ensureParentDir(root, toSegments);
+            const QString& toLeaf = toSegments.last();
+            node->name = toLeaf;
+            toParent->children[pathKey(toLeaf)] = std::move(node);
+        }
+    }
+
+    const auto hasDiff = [&](auto&& self, const VirtualNode& node, const QString& path) -> bool {
+        if (!path.isEmpty()) {
+            if (!node.isDir) {
+                if (node.baselinePath) {
+                    if (path != *node.baselinePath)
+                        return true;
+                    if (node.baselineContent && node.currentContent
+                        && *node.baselineContent != *node.currentContent)
+                        return true;
+                } else {
+                    const auto removed = removedBaselineFiles.find(path);
+                    if (removed != removedBaselineFiles.end() && node.currentContent
+                        && *node.currentContent == removed.value()) {
+                        removedBaselineFiles.erase(removed);
+                    } else {
+                        return true;
+                    }
+                }
+            } else {
+                if (node.baselinePath) {
+                    if (path != *node.baselinePath)
+                        return true;
+                    removedBaselineDirs.remove(path);
+                } else if (!removedBaselineDirs.remove(path)) {
+                    return true;
+                }
+            }
+        }
+        for (const auto& [key, child] : node.children) {
+            if (self(self, *child, joinPath(path, child->name)))
+                return true;
+        }
+        return false;
+    };
+
+    return hasDiff(hasDiff, root, QString())
+        || !removedBaselineDirs.isEmpty()
+        || !removedBaselineFiles.isEmpty();
+}
+
 }
 
 QString absolutePath(const QString& relativePath)
@@ -795,6 +979,15 @@ bool copyFile(const QString& source, const QString& destination, QString* error)
     return copied || fail(error, failure);
 }
 
+bool hasUncommittedChanges()
+{
+    if (!discardRollbackChanges.isEmpty())
+        return true;
+    if (AssetRegistry::instance().hasUncommittedExistingFiles())
+        return true;
+    return hasPendingNetChanges();
+}
+
 void commitChanges()
 {
     pendingChanges.clear();
@@ -822,6 +1015,11 @@ bool discardChanges(QString* error, bool* rollbackFailed, bool retainUntilCommit
         *rollbackFailed = false;
     if (!recoverDiscard(error))
         return false;
+    if (!hasUncommittedChanges()) {
+        if (!retainUntilCommit)
+            pendingChanges.clear();
+        return true;
+    }
     auto& mediaPool = MediaPool::instance();
     mediaPool.beginSourceFileChange();
     const auto resumeReaders = qScopeGuard([&] { mediaPool.endSourceFileChange(); });

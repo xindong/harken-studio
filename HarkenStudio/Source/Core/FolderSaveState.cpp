@@ -1,15 +1,19 @@
 #include "FolderSaveState.h"
 
 #include "BucketFolderStore.h"
+#include "ItemTypeCatalog.h"
+#include "ObjectRegistry.h"
 #include "ProjectDataPolicy.h"
 #include "ProjectTypes.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QSet>
 #include <QTemporaryDir>
 #include <map>
+#include <utility>
 
 namespace harken::studio {
 namespace {
@@ -55,6 +59,38 @@ bool copyTree(const QString& source, const QString& destination,
     return true;
 }
 
+QString itemBucketName(const ProjectItem* item)
+{
+    if (!item) return {};
+    const ProjectItem* root = item;
+    while (root->parent())
+        root = root->parent();
+    return ItemTypeCatalog::folderNameOf(ItemTypeCatalog::bucketOf(root->type));
+}
+
+QString itemDirectoryPath(const ProjectData& project, const ProjectItem* item,
+                          const QHash<const PhysicalFolder*, QString>* folderPaths = nullptr)
+{
+    if (!item) return {};
+    const QString bucket = itemBucketName(item);
+    const PhysicalFolder* folder = project.objectFolder(item);
+    if (!folder) return bucket;
+    if (folderPaths) {
+        const auto it = folderPaths->constFind(folder);
+        if (it != folderPaths->cend())
+            return it.value();
+    }
+    const QString rel = project.folderRelPath(folder);
+    return rel.isEmpty() ? bucket : bucket + QLatin1Char('/') + rel;
+}
+
+void collectSubtreeGuids(const ProjectItem& item, QSet<QUuid>& out)
+{
+    out.insert(item.guid());
+    for (const auto& child : item.children())
+        collectSubtreeGuids(*child, out);
+}
+
 }
 
 struct FolderSaveState::Data
@@ -73,6 +109,134 @@ struct FolderSaveState::Data
     std::map<const PhysicalFolder*, FolderContent> folders;
     std::map<const PhysicalFolder*, SavedFolder> savedFolders;
     QHash<QUuid, QString> savedObjectDirectories;
+
+    mutable QHash<QUuid, QPair<QString, QString>> dirtyObjectBuckets;
+    mutable QSet<QString> removedFolderBuckets;
+    mutable QSet<QString> cachedPendingBuckets;
+    mutable bool hasDirtyFolders = false;
+    mutable bool cachedUnsaved = false;
+    mutable quint64 syncedRevision = 0;
+    mutable bool synced = false;
+
+    void rebuildPendingBuckets() const
+    {
+        cachedPendingBuckets = removedFolderBuckets;
+        for (auto it = dirtyObjectBuckets.cbegin(); it != dirtyObjectBuckets.cend(); ++it) {
+            cachedPendingBuckets.insert(it->first);
+            if (!it->second.isEmpty())
+                cachedPendingBuckets.insert(it->second);
+        }
+        cachedUnsaved = !cachedPendingBuckets.isEmpty() || hasDirtyFolders;
+    }
+
+    void refreshFolders(const ProjectData& project,
+                        QHash<const PhysicalFolder*, QString>* currentFolderPaths = nullptr) const
+    {
+        QSet<const PhysicalFolder*> liveFolders;
+        bool dirtyFolder = false;
+        const auto visitFolder = [&](auto&& self, const PhysicalFolder* folder,
+                                     const QString& path) -> void {
+            liveFolders.insert(folder);
+            if (currentFolderPaths)
+                currentFolderPaths->insert(folder, path);
+            if (!dirtyFolder) {
+                const auto saved = savedFolders.find(folder);
+                if (saved == savedFolders.end() || saved->second.folder.lock().get() != folder
+                    || saved->second.path != path)
+                    dirtyFolder = true;
+            }
+            for (const auto& child : folder->children)
+                self(self, child.get(), path + QLatin1Char('/') + child->name);
+        };
+        for (const auto& binding : project.folders)
+            visitFolder(visitFolder, binding.rootFolder.get(),
+                        binding.parentFolder + QLatin1Char('/') + binding.rootFolder->name);
+
+        removedFolderBuckets.clear();
+        for (const auto& [folder, saved] : savedFolders)
+            if (saved.folder.expired() || !liveFolders.contains(folder))
+                removedFolderBuckets.insert(saved.path.section(QLatin1Char('/'), 0, 0));
+        hasDirtyFolders = dirtyFolder;
+    }
+
+    void recomputeAll(const ProjectData& project) const
+    {
+        QHash<const PhysicalFolder*, QString> currentFolderPaths;
+        refreshFolders(project, &currentFolderPaths);
+
+        dirtyObjectBuckets.clear();
+        const auto& registry = project.registry();
+        for (auto it = savedObjectDirectories.cbegin(); it != savedObjectDirectories.cend(); ++it) {
+            const ProjectItem* item = registry.item(it.key());
+            if (!item) {
+                dirtyObjectBuckets.insert(it.key(), {it.value().section(QLatin1Char('/'), 0, 0), {}});
+                continue;
+            }
+            const QString currentDir = itemDirectoryPath(project, item, &currentFolderPaths);
+            if (currentDir != it.value()) {
+                dirtyObjectBuckets.insert(it.key(), {
+                    it.value().section(QLatin1Char('/'), 0, 0),
+                    currentDir.section(QLatin1Char('/'), 0, 0)
+                });
+            }
+        }
+        rebuildPendingBuckets();
+        syncedRevision = registry.revision();
+        synced = true;
+    }
+
+    void sync(const ProjectData& project) const
+    {
+        if (!synced) {
+            recomputeAll(project);
+            return;
+        }
+        const auto& registry = project.registry();
+        const quint64 revision = registry.revision();
+        if (revision == syncedRevision)
+            return;
+        const ObjectChanges changes = registry.changesSince(syncedRevision);
+        if (!changes.complete) {
+            recomputeAll(project);
+            return;
+        }
+        if (changes.folders)
+            refreshFolders(project);
+        const bool objectTopologyChanged = !changes.removed.isEmpty()
+            || !changes.created.isEmpty() || !changes.moved.isEmpty();
+        if (!changes.folders && !objectTopologyChanged) {
+            syncedRevision = changes.toRevision;
+            return;
+        }
+        if (objectTopologyChanged) {
+            QSet<QUuid> affected = changes.removed | changes.created | changes.moved;
+            for (const auto& guid : changes.moved) {
+                if (const ProjectItem* item = registry.item(guid))
+                    collectSubtreeGuids(*item, affected);
+            }
+            for (const auto& guid : affected) {
+                const auto saved = savedObjectDirectories.constFind(guid);
+                if (saved == savedObjectDirectories.cend())
+                    continue;
+                const ProjectItem* item = registry.item(guid);
+                if (!item) {
+                    dirtyObjectBuckets.insert(guid, {saved.value().section(QLatin1Char('/'), 0, 0), {}});
+                    continue;
+                }
+                const QString currentDir = itemDirectoryPath(project, item);
+                if (currentDir != saved.value()) {
+                    dirtyObjectBuckets.insert(guid, {
+                        saved.value().section(QLatin1Char('/'), 0, 0),
+                        currentDir.section(QLatin1Char('/'), 0, 0)
+                    });
+                } else {
+                    dirtyObjectBuckets.remove(guid);
+                }
+            }
+        }
+        rebuildPendingBuckets();
+        syncedRevision = changes.toRevision;
+    }
 };
 
 FolderSaveState::FolderSaveState(std::unique_ptr<Data> data)
@@ -143,6 +307,13 @@ void FolderSaveState::markSaved(const ProjectData& project)
     };
     for (const auto* binding : project.allFileBindings())
         rememberObjects(rememberObjects, binding->rootItem.get(), binding->parentFolder);
+    data_->dirtyObjectBuckets.clear();
+    data_->removedFolderBuckets.clear();
+    data_->cachedPendingBuckets.clear();
+    data_->hasDirtyFolders = false;
+    data_->cachedUnsaved = false;
+    data_->syncedRevision = project.registry().revision();
+    data_->synced = true;
 }
 
 bool FolderSaveState::isFolderDirty(const ProjectData& project, const PhysicalFolder* folder) const
@@ -154,51 +325,14 @@ bool FolderSaveState::isFolderDirty(const ProjectData& project, const PhysicalFo
 
 bool FolderSaveState::hasUnsavedChanges(const ProjectData& project) const
 {
-    if (!bucketsWithPendingFileChanges(project).isEmpty()) return true;
-    const auto changed = [&](auto&& self, const PhysicalFolder* folder) -> bool {
-        if (isFolderDirty(project, folder)) return true;
-        for (const auto& child : folder->children)
-            if (self(self, child.get())) return true;
-        return false;
-    };
-    for (const auto& binding : project.folders)
-        if (changed(changed, binding.rootFolder.get())) return true;
-    return false;
+    data_->sync(project);
+    return data_->cachedUnsaved;
 }
 
 QSet<QString> FolderSaveState::bucketsWithPendingFileChanges(const ProjectData& project) const
 {
-    QHash<QUuid, QString> objectDirectories;
-    const auto collectObjects = [&](auto&& self, const ProjectItem* item,
-                                    const QString& bucket) -> void {
-        const QString folderPath = project.folderRelPath(project.objectFolder(item));
-        objectDirectories.insert(item->guid(),
-            folderPath.isEmpty() ? bucket : bucket + QLatin1Char('/') + folderPath);
-        for (const auto& child : item->children()) self(self, child.get(), bucket);
-    };
-    for (const auto* binding : project.allFileBindings())
-        collectObjects(collectObjects, binding->rootItem.get(), binding->parentFolder);
-    QSet<const PhysicalFolder*> folders;
-    const auto collectFolders = [&](auto&& self, const PhysicalFolder* folder) -> void {
-        folders.insert(folder);
-        for (const auto& child : folder->children) self(self, child.get());
-    };
-    for (const auto& binding : project.folders)
-        collectFolders(collectFolders, binding.rootFolder.get());
-
-    QSet<QString> buckets;
-    for (auto it = data_->savedObjectDirectories.cbegin(); it != data_->savedObjectDirectories.cend(); ++it) {
-        const auto current = objectDirectories.constFind(it.key());
-        if (current == objectDirectories.cend() || current.value() != it.value()) {
-            buckets.insert(it.value().section(QLatin1Char('/'), 0, 0));
-            if (current != objectDirectories.cend())
-                buckets.insert(current.value().section(QLatin1Char('/'), 0, 0));
-        }
-    }
-    for (const auto& [folder, saved] : data_->savedFolders)
-        if (saved.folder.expired() || !folders.contains(folder))
-            buckets.insert(saved.path.section(QLatin1Char('/'), 0, 0));
-    return buckets;
+    data_->sync(project);
+    return data_->cachedPendingBuckets;
 }
 
 bool FolderSaveState::stage(const ProjectData& project, const QString& directory, QString* error)

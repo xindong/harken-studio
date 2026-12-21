@@ -587,6 +587,7 @@ signals:
     void projectOpened(ProjectData* project);
     void projectClosed();
     void projectSaved();
+    void saveStateChanged();
     void warningOccurred(const QString& warning);
     void itemCreated(ProjectItem* item);
     void itemRenamed(ProjectItem* item, const QString& oldName);

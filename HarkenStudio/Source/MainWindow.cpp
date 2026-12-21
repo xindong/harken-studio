@@ -1123,6 +1123,7 @@ void MainWindow::setupAudioEngine()
             this, [this](ProjectData* project) {
         if (aiService_)
             aiService_->setConversationScope(aiConversationScope(project));
+        refreshUnsavedIndicator();
     });
     connect(&ProjectManager::instance(), &ProjectManager::projectClosed,
             this, [this]() {
@@ -1131,7 +1132,10 @@ void MainWindow::setupAudioEngine()
                 aiConversationScope(nullptr));
         followedAuditionTargetGuid_ = QUuid();
         setAuditionTarget(nullptr);
+        refreshUnsavedIndicator();
     });
+    connect(&ProjectManager::instance(), &ProjectManager::saveStateChanged,
+            this, &MainWindow::scheduleUnsavedIndicatorRefresh);
     connect(&ProjectManager::instance(), &ProjectManager::itemDeleted,
             this, [this](ProjectItem*) {
         if (!currentStandaloneEditorSelection())
@@ -1161,6 +1165,7 @@ void MainWindow::setupAudioEngine()
         }
         if (aiService_)
             aiService_->setConversationScope(aiConversationScope(project));
+        refreshUnsavedIndicator();
     });
     aiService_->setConversationScope(
         aiConversationScope(ProjectManager::instance().currentProject()));
@@ -4253,6 +4258,7 @@ bool MainWindow::maybeSave()
 {
     finishProjectSettingsEditing();
     PropertyEditSession::finishAllActive(true);
+    refreshUnsavedIndicator();
     auto& projectManager = ProjectManager::instance();
     if (!projectManager.hasUnsavedChanges())
         return true;
@@ -4313,6 +4319,25 @@ void MainWindow::setProjectModified(bool modified)
     }
 }
 
+void MainWindow::scheduleUnsavedIndicatorRefresh()
+{
+    if (!unsavedIndicatorTimer_) {
+        unsavedIndicatorTimer_ = new QTimer(this);
+        unsavedIndicatorTimer_->setSingleShot(true);
+        connect(unsavedIndicatorTimer_, &QTimer::timeout,
+                this, &MainWindow::refreshUnsavedIndicator);
+    }
+    if (!unsavedIndicatorTimer_->isActive())
+        unsavedIndicatorTimer_->start(50);
+}
+
+void MainWindow::refreshUnsavedIndicator()
+{
+    if (unsavedIndicatorTimer_)
+        unsavedIndicatorTimer_->stop();
+    setProjectModified(ProjectManager::instance().hasUnsavedChanges());
+}
+
 void MainWindow::initEmptyProject()
 {
     currentProjectPath_.clear();
@@ -4320,7 +4345,7 @@ void MainWindow::initEmptyProject()
 
     UndoRedoManager::instance().clear();
 
-    setProjectModified(false);
+    refreshUnsavedIndicator();
     updateWindowTitle();
 }
 
@@ -4354,7 +4379,7 @@ void MainWindow::onSaveProject()
     
     if (ProjectManager::instance().saveProject())
     {
-        setProjectModified(false);
+        refreshUnsavedIndicator();
 
         saveProjectLayout();
 
@@ -4386,7 +4411,7 @@ void MainWindow::onSaveProjectAs()
         if (!forwarded) showWarningMessage(this, tr("Save Project"), error);
         return;
     }
-    setProjectModified(false);
+    refreshUnsavedIndicator();
     saveProjectLayout();
     setStatusMessage(tr("Saved: %1").arg(currentProjectPath_));
 }
@@ -4579,13 +4604,8 @@ void MainWindow::generateProjectPacks(const QStringList& platforms,
 
 void MainWindow::setupUndoRedo()
 {
-    UndoRedoManager& manager = UndoRedoManager::instance();
-
-    connect(&manager, &UndoRedoManager::cleanChanged, this, [this](bool clean) {
-        setProjectModified(!clean);
-    });
-
-    manager.clear();
+    UndoRedoManager::instance().clear();
+    refreshUnsavedIndicator();
 }
 
 void MainWindow::onOpenPreferences()
@@ -5099,7 +5119,7 @@ void MainWindow::syncWindowToOpenedProject(const QString& path)
 
     UndoRedoManager::instance().clearHistory();
 
-    setProjectModified(false);
+    refreshUnsavedIndicator();
     updateWindowTitle();
     addRecentProject(path);
 
@@ -5119,7 +5139,7 @@ void MainWindow::finishPreparedProject(
     projectExplorer_->newProject(project ? project->name
                                          : QFileInfo(path).completeBaseName());
     UndoRedoManager::instance().clearHistory();
-    setProjectModified(false);
+    refreshUnsavedIndicator();
     updateWindowTitle();
     addRecentProject(currentProjectPath_);
     loadProjectLayout();

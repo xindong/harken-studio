@@ -14,9 +14,11 @@
 #include "../AssetPipeline/AssetRegistry.h"
 #include "../AssetPipeline/AssetGarbageCollector.h"
 #include "../AssetPipeline/MediaPool.h"
+#include "../AssetPipeline/SourceFileSystem.h"
 #include "AssetPipeline/AudioImportTarget.h"
 #include "Core/Build/PackagingBridge.h"
 #include "../CommandErrors.h"
+#include <QFileInfo>
 #include <QJsonArray>
 #include <algorithm>
 #include <cmath>
@@ -477,27 +479,76 @@ void registerAssetActions(ActionManager& mgr,
         def.displayName = "Batch Replace Media";
         def.category = "asset";
         def.paramSchema = commandInputSchema(def.id);
-        def.undoable = false;
+        def.undoable = true;
         def.handler = [](const QJsonObject& args) -> ActionResult {
+            if (!ProjectManager::instance().isProjectOpen())
+                return {false, {}, CommandError::kNoProjectOpen, "No project open"};
             const auto replacements = replacementMapFromArgs(args);
             if (!replacements || replacements->isEmpty())
                 return {false, {}, CommandError::kInvalidArguments, "Provide nonempty replacements with unique positive uint32 source IDs and nonempty paths"};
-            auto results = MediaPool::instance().batchReplace(*replacements);
-            QJsonArray resultsArr;
-            int succeeded = 0, failed = 0;
-            for (const auto& r : results) {
-                QJsonObject entry;
-                entry["source_id"] = static_cast<qint64>(r.sourceID);
-                entry["success"] = r.success;
-                if (!r.success) entry["error"] = r.errorMessage;
-                resultsArr.append(entry);
-                if (r.success) ++succeeded; else ++failed;
+
+            auto& registry = AssetRegistry::instance();
+            QMap<QString, QString> fileChanges;
+            QMap<uint32_t, QString> rowErrors;
+            for (auto it = replacements->cbegin(); it != replacements->cend(); ++it) {
+                const uint32_t sourceID = it.key();
+                const QString& newPath = it.value();
+                const AssetInfo* asset = registry.getAsset(sourceID);
+                if (!asset) {
+                    rowErrors.insert(sourceID, QStringLiteral("Asset not found: %1").arg(sourceID));
+                    continue;
+                }
+                if (!QFileInfo(newPath).isFile()) {
+                    rowErrors.insert(sourceID, QStringLiteral("Replacement file not found: %1").arg(newPath));
+                    continue;
+                }
+                const QString destination = SourceFileSystem::absolutePath(asset->relativePath);
+                if (destination.isEmpty()) {
+                    rowErrors.insert(sourceID, QStringLiteral("Source path must stay inside AudioSources: %1").arg(asset->relativePath));
+                    continue;
+                }
+                if (QFileInfo(newPath).canonicalFilePath() != QFileInfo(destination).canonicalFilePath())
+                    fileChanges.insert(asset->relativePath, newPath);
             }
-            const QJsonObject data{
-                {"results", resultsArr}, {"succeeded", succeeded}, {"failed", failed}};
-            if (failed > 0)
-                return {false, data, CommandError::kBatchReplaceFailed, "One or more media sources could not be replaced"};
-            return {true, data};
+
+            const auto buildResponse = [&](const QString& batchError) -> ActionResult {
+                QJsonArray resultsArr;
+                int succeeded = 0;
+                int failed = 0;
+                for (auto it = replacements->cbegin(); it != replacements->cend(); ++it) {
+                    QJsonObject entry;
+                    entry["source_id"] = static_cast<qint64>(it.key());
+                    const QString rowError = rowErrors.value(it.key(), batchError);
+                    const bool ok = rowError.isEmpty() && rowErrors.isEmpty() && batchError.isEmpty();
+                    entry["success"] = ok;
+                    if (!rowError.isEmpty())
+                        entry["error"] = rowError;
+                    resultsArr.append(entry);
+                    if (ok) ++succeeded; else ++failed;
+                }
+                const QJsonObject data{
+                    {"results", resultsArr}, {"succeeded", succeeded}, {"failed", failed}};
+                if (failed > 0) {
+                    const QString message = !batchError.isEmpty()
+                        ? batchError
+                        : QStringLiteral("One or more media sources could not be replaced; no files were modified");
+                    return {false, data, CommandError::kBatchReplaceFailed, message};
+                }
+                return {true, data};
+            };
+
+            if (!rowErrors.isEmpty())
+                return buildResponse({});
+
+            if (!fileChanges.isEmpty()) {
+                QString error;
+                auto command = SourceFileSystem::replaceFiles(fileChanges, &error);
+                if (!command)
+                    return buildResponse(error.isEmpty()
+                        ? QStringLiteral("Failed to replace audio sources") : error);
+                UndoRedoManager::instance().push(command.release());
+            }
+            return buildResponse({});
         };
         mgr.registerAction(def);
     }

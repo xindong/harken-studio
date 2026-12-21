@@ -12,6 +12,8 @@
 #include <QSet>
 #include <memory>
 
+class QTimer;
+
 namespace harken::studio {
 
 class AssetRegistry : public QObject
@@ -78,6 +80,8 @@ public:
 
 
     bool saveToFile(const QString& path = QString());
+    void flushCache(bool force = false);
+    void invalidateCache();
     QJsonObject toJson() const;
 
     bool loadFromFile(const QString& path = QString());
@@ -91,6 +95,7 @@ public:
                                    QList<AssetInfo>& assets,
                                    bool analyzeMissingSources = true);
     QList<AssetInfo> snapshot() const;
+    QMap<uint32_t, QString> sourceAssetPaths() const;
     void replaceSnapshot(const QString& projectRoot, const QList<AssetInfo>& assets);
     static bool saveSnapshotToFile(const QString& projectRoot,
                                    const QList<AssetInfo>& assets);
@@ -101,6 +106,7 @@ public:
 
 
     bool isUncommitted(uint32_t sourceID) const;
+    bool hasUncommittedExistingFiles() const;
 
     void markAllCommitted();
 
@@ -123,6 +129,9 @@ private:
 
 
     QJsonObject toJsonLocked() const;
+    void scheduleCacheWriteLocked();
+    void startCacheWriteTimer(uint64_t session);
+    void stopCacheWriteTimer();
 
     void updatePathIndex(const AssetInfo& info);
 
@@ -131,6 +140,10 @@ private:
     QHash<uint32_t, AssetInfo> assets_;
     QHash<QString, uint32_t> pathToID_;
     QSet<uint32_t> uncommittedIDs_;
+    QTimer* cacheWriteTimer_ = nullptr;
+    uint64_t cacheSession_ = 0;
+    bool cacheDirty_ = false;
+    bool cacheWriteScheduled_ = false;
     mutable QMutex mutex_;
 };
 

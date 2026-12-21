@@ -179,7 +179,7 @@ TEST(ProjectSerialization, ProjectSavedStateTracksContentAcrossCreationReopening
     EXPECT_FALSE(manager.hasUnsavedChanges());
 }
 
-TEST(ProjectSerialization, AssetSavedStateIgnoresCacheRepresentationAndTracksContentEdits)
+TEST(ProjectSerialization, AssetSavedStateIgnoresCacheFieldsAndTracksSourceReferences)
 {
     ensureApp();
     QTemporaryDir tempDir;
@@ -213,12 +213,15 @@ TEST(ProjectSerialization, AssetSavedStateIgnoresCacheRepresentationAndTracksCon
     EXPECT_FALSE(manager.hasUnsavedChanges());
     auto* loadedAsset = registry.getAsset(asset.sourceID);
     ASSERT_NE(loadedAsset, nullptr);
-    const auto savedChannels = loadedAsset->metadata.channels;
-    loadedAsset->metadata.channels = savedChannels + 1;
-    EXPECT_TRUE(manager.hasUnsavedChanges());
-    loadedAsset->metadata.channels = savedChannels;
+    harken::studio::AudioMetadata refreshedMeta = loadedAsset->metadata;
+    refreshedMeta.channels = refreshedMeta.channels + 1;
+    refreshedMeta.sampleRate = 44100;
+    EXPECT_TRUE(registry.updateSourceFile(
+        asset.sourceID, refreshedMeta, loadedAsset->absolutePath,
+        QStringLiteral("refreshed-hash"), loadedAsset->lastModified + 10));
     EXPECT_FALSE(manager.hasUnsavedChanges());
     ASSERT_TRUE(manager.closeProject());
+    ASSERT_TRUE(QFileInfo::exists(registryPath));
     ASSERT_TRUE(QFile::remove(registryPath));
     const auto committedFiles = projectFileBytes(projectRoot);
     ASSERT_TRUE(manager.loadProject(projectPath));
@@ -227,16 +230,11 @@ TEST(ProjectSerialization, AssetSavedStateIgnoresCacheRepresentationAndTracksCon
     EXPECT_EQ(projectFileBytes(projectRoot), committedFiles);
     loadedAsset = registry.getAsset(asset.sourceID);
     ASSERT_NE(loadedAsset, nullptr);
-    loadedAsset->metadata.sampleRate = 44100;
-    EXPECT_TRUE(manager.hasUnsavedChanges());
-    ASSERT_TRUE(manager.saveProject());
-    EXPECT_FALSE(manager.hasUnsavedChanges());
+    EXPECT_EQ(loadedAsset->relativePath, QStringLiteral("source.wav"));
     ASSERT_TRUE(manager.closeProject());
+    EXPECT_TRUE(QFileInfo::exists(registryPath));
     ASSERT_TRUE(manager.loadProject(projectPath));
     EXPECT_FALSE(manager.hasUnsavedChanges());
-    loadedAsset = registry.getAsset(asset.sourceID);
-    ASSERT_NE(loadedAsset, nullptr);
-    EXPECT_EQ(loadedAsset->metadata.sampleRate, 44100u);
 }
 
 TEST(ProjectSerialization, DuplicateTransitionEndpointsRejectItemLoad)

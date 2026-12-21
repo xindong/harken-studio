@@ -22,7 +22,7 @@ HarkenStudioCLI 的 `commands <命令名>` 显示参数与限制。连接运行�
 | 播放与定位 | `post_action`、`post_action_3d`、`seek_action`、`query_seek_action`、`release_seek_action`、`stop_action` |
 | 观测与诊断 | `get_engine_snapshot`、`get_metering_snapshot`、`get_exec_errors`、`clear_exec_errors`、`compare_files` |
 | 包加载 | `load_pack`、`list_packs`、`unload_pack` |
-| 会话打包 | `validate_pack_build_readiness`、`export_pack`、`get_pack_build_status`、`cancel_pack_build` |
+| 会话打包 | `get_pack_export_settings`、`get_pack_export_selection`、`validate_pack_build_readiness`、`export_pack`、`get_pack_build_status`、`cancel_pack_build` |
 
 ### 对象与参数
 
@@ -35,11 +35,12 @@ HarkenStudioCLI 的 `commands <命令名>` 显示参数与限制。连接运行�
 | 原子批量 | `batch` 接收 `{commands: [{cmd, args}], label?, revision?}`，仅允许只读命令与 `undoable` 写命令且禁止嵌套。成功合为一次撤销并返回 `results` 和新令牌。任一步失败即逆序回滚并返回 `BATCH_FAILED`，包括目标已删除导致的 `OBJECT_NOT_FOUND`。创建类命令支持预指定 `id`（冲突返回 `ID_IN_USE`） |
 | 批量前置条件 | 提供令牌时，加载不符或变更日志不完整会在执行前返回 `REVISION_CHANGED`。若实际写入与期间变更涉及相同主对象、双方都改了工程设置或双方都改了文件夹，整批回滚并返回 `REVISION_CHANGED`、`conflicts` 和当前令牌。仅用作决策依据的只读对象不受保护 |
 | 工程占用 | CLI 打开或创建工程遇到锁冲突时返回 `PROJECT_IN_USE`，握手成功时附 `occupant: {role, pid}`。角色为 `editor`、`cli` 或 `build`，仅编辑器接受激活 |
+| 未保存状态 | `get_project_state` 返回的 `is_dirty` 仅表示"保存会写出或放弃会回滚的内容"（工程文档、对象文档、文件夹状态及未提交源文件操作的净变化）。后台扫描、波形生成和 `export_pack` 不改变 `is_dirty`，无头会话打包后可直接 `exit` |
 | 字段组 | `set_field_group_field` 指定 `definition_id`、`group`、`field`、`value`。共享值使用 Shared 作用域，平台覆盖使用工程平台 UUID |
 | 属性与绑定 | `get_inspector_schema` 按 `schema_id` 查可绑定字段，无需打开 Inspector。将字段提供的绑定参数补入变量引用 `variable_id` 后交给 `set_binding` |
 | Variable | `kind` 为 0（Step）或 1（Smooth）。改范围用 `range_policy` 选择 `stretch` 或 `fix`。Label 的索引为 `anchor`，改名时保留原 `id` |
 | 批量导入 | `import_audio_resources` 导入文件资源。`import_audio_files` 通过 `parent_id` 指定容器、Sound 或输出 Bus，省略则导入根，并可传 `ids` 预指定新建对象 GUID。Sound 目标可用 `language` 指定组，`entry_id` 指定具体引用行并确定语言组。部分失败时结果仍含成功项 |
-| 恢复文件 | `relink_audio_resource` 用 `source_id` 和 `file` 写回原路径。`restore_audio_resource` 用已有 `source_id` 改名恢复 `missing_id` 并重定向缺失引用 |
+| 恢复文件 | `relink_audio_resource` 用 `source_id` 和 `file` 写回原路径；`batch_replace_media` 按 `source_id` 整批原子替换源文件（任一项失败则全部不改动），两者均支持撤销、保存与放弃回滚。`restore_audio_resource` 用已有 `source_id` 改名恢复 `missing_id` 并重定向缺失引用 |
 | 转换与比较 | `convert`（主对象 `id`）生成转换产物，`set_object_conversion` 使用 `id` 与 `conversion_id`，`get_conversion_results` 只读已有结果。`compare_files` 按字节比较两个文件，返回长度是否相同、比较字节数和差异字节数 |
 | 时间线 | `move_track_clips` 的 `moves` 每项指定 `source_track_id`、`destination_track_id`、`clip_id` 和目标起点。跨轨限同一 Segment，保留片段 GUID，一批一次撤销。音乐时间用 tick，绝对时间用纳秒 |
 
@@ -55,6 +56,7 @@ HarkenStudioCLI 的 `commands <命令名>` 显示参数与限制。连接运行�
 | 执行错误 | `get_exec_errors` 读取后保留记录。`clear_exec_errors` 才会清除，两者均可用 `domain` 限定范围 |
 | 加载已发布包 | 仅在未打开工程的会话中可用。先加载 Init 再加载内容包，卸载 Init 会卸载整个集合 |
 | 会话打包 | `export_pack` 的 `platform_id` 和 `platform_ids` 互斥，数组非空且不重复；指定 `action_name` 时不可同时启用 `all` 或 `clean_redundant`。启动返回 `async: true`、`run_id` 和 `operation`（含 `status_args`、`cancel_args`），CLI 默认等待终态，`shell --no-wait` 原样返回句柄。打包期间写命令返回 `PACK_BUILD_IN_PROGRESS` |
+| 打包设置与选择 | `get_pack_export_settings` 返回工程级打包设置：`pack_build_output_dir`、`pack_build_output_root`、`pack_file_extension`、`auto_clean_redundant_exports`、`project_data_export`、`pack_metadata_export` 与 `waveform_export: {enabled, path, root}`（`path` 为设置原值、`root` 为解析后的绝对路径）。只读命令 `get_pack_export_selection {ids?}` 读回 `.user/pack-export-selection.json` 中的个人 Publisher 平台选择（`current_platform_id`、`selected_platform_ids`）与 `action_targeting`（`{id, all_platforms, platform_ids, language?, explicit}`）；省略 `ids` 只返回显式设置过的 Action，传入 `ids` 返回每个请求 Action 的生效值（默认项 `explicit: false`）。个人选择不计入修订令牌，也不出现在 `get_changes` 中 |
 | 打包状态与取消 | `get_pack_build_status {run_id?}` 返回 `run_id`、`origin`（`editor` / `command`）、`state`（`running` / `succeeded` / `failed` / `canceled`）、`in_progress`、`progress`、`message` 和 `result`；省略编号时返回当前或最近结束运行，均无时 `state` 为空，关闭或切换工程后清空历史运行。`cancel_pack_build {run_id}` 必填编号，仅取消当前运行，对最近结束运行返回其终态；桌面取消按钮会取消当前运行（含命令发起）。未知或已清空编号返回 `RUN_NOT_FOUND`（超 9007199254740991 用十进制字符串）；写盘前输出受阻时 `state` 为 `failed`，`result` 含 `OUTPUT_NOT_WRITABLE` 和 `blocked_paths` |
 
 ## 桌面命令

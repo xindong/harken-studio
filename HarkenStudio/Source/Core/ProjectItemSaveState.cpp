@@ -156,12 +156,14 @@ void ProjectItemSaveState::sync(const ProjectData& project)
         candidates_.remove(guid);
         dirty_.remove(guid);
     }
-    if (!changes.complete || changes.project) {
+    if (!changes.complete) {
         requireFullSave();
         return;
     }
-    if (changes.structural()) serializer_.reset();
-    if (changes.folders) requiresFullSave_ = true;
+    const bool referencesChanged = changes.folders || !changes.created.isEmpty()
+        || !changes.removed.isEmpty() || !changes.moved.isEmpty() || !changes.renamed.isEmpty();
+    if (referencesChanged) serializer_.reset();
+    if (changes.folders || changes.project) requiresFullSave_ = true;
     structuralChanges_ |= changes.created | changes.removed | changes.moved | changes.renamed;
     QSet<QUuid> affected = changes.created | changes.renamed | changes.touched;
     for (const auto& guid : changes.renamed)

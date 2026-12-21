@@ -293,7 +293,6 @@ private:
 
     QJsonObject handleGetMediaStatus(const QJsonObject& args);
     QJsonObject handleRescanMediaSources(const QJsonObject& args);
-    QJsonObject handleBatchReplaceMedia(const QJsonObject& args);
 
     QJsonObject handleQueryObjects(const QJsonObject& args);
     QJsonObject handleSearchObjects(const QJsonObject& args);

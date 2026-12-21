@@ -47,12 +47,7 @@ void MediaPool::beginSourceFileChange()
         future.waitForFinished();
     sourceFileFutures_.clear();
     asyncRefreshRunning_.store(false);
-    const auto replacements = replacementBatches_;
-    for (const auto& batch : replacements)
-        batch->future.waitForFinished();
     WaveformCache::beginSourceFileChange();
-    for (const auto& batch : replacements)
-        finishReplacementBatch(batch);
     ++sourceFileGeneration_;
 }
 
@@ -64,7 +59,6 @@ void MediaPool::endSourceFileChange()
     WaveformCache::endSourceFileChange(resume);
     const auto paths = std::exchange(deferredSourceRefreshPaths_, {});
     const auto waveforms = std::exchange(deferredWaveformIds_, {});
-    const auto replacements = std::exchange(deferredReplacements_, {});
     const bool refreshStatus = std::exchange(deferredStatusRefresh_, false);
     if (!resume)
         return;
@@ -74,8 +68,6 @@ void MediaPool::endSourceFileChange()
         refreshWaveform(sourceID);
     if (refreshStatus)
         refreshStatusCacheAsync(deferredStatusPlatform_);
-    if (!replacements.isEmpty())
-        batchReplaceAsync(replacements);
 }
 
 void MediaPool::trackSourceFileTask(const QFuture<void>& future)
@@ -112,7 +104,6 @@ MediaPool::MediaPool(QObject* parent)
         sourceRefreshPaths_.clear();
         deferredSourceRefreshPaths_.clear();
         deferredWaveformIds_.clear();
-        deferredReplacements_.clear();
         deferredStatusRefresh_ = false;
         ++sourceFileGeneration_;
         ++sourceRefreshGeneration_;
@@ -269,112 +260,6 @@ int MediaPool::rescan(ProjectPlatformId platform)
     const int queued = AssetRegistry::instance().getAllSourceIDs().size();
     refreshStatusCacheAsync(platform);
     return queued;
-}
-
-
-bool MediaPool::stageReplacement(AssetImporter& importer,
-                                 const QString& projectRoot,
-                                 uint32_t sourceID,
-                                 const QString& newFilePath,
-                                 PendingReplace& pending,
-                                 BatchReplaceResult& result)
-{
-    result.sourceID = sourceID;
-
-    QString assetRelPath;
-    {
-        const AssetInfo* asset = AssetRegistry::instance().getAsset(sourceID);
-        if (!asset) {
-            result.errorMessage = QStringLiteral("Asset not found: ") + QString::number(sourceID);
-            return false;
-        }
-        assetRelPath = asset->relativePath;
-    }
-
-    if (!QFileInfo::exists(newFilePath)) {
-        result.errorMessage = QStringLiteral("Replacement file not found: ") + newFilePath;
-        return false;
-    }
-
-    AudioMetadata newMeta = importer.analyzeFile(newFilePath);
-    if (newMeta.sampleRate == 0) {
-        result.errorMessage = QStringLiteral("Cannot read metadata: ") + newFilePath;
-        return false;
-    }
-
-    const QString audioSourcesDir = PathUtils::getAudioSourcesDir(projectRoot);
-    const QString destPath = PathUtils::toAbsolutePath(assetRelPath, audioSourcesDir);
-
-    if (!SourceFileSystem::copyFile(newFilePath, destPath)) {
-        result.errorMessage = QStringLiteral("Failed to copy file to AudioSources/");
-        return false;
-    }
-
-    pending.sourceID = sourceID;
-    pending.newMeta = newMeta;
-    pending.destPath = destPath;
-    pending.contentHash = AssetImporter::computeContentHash(destPath);
-    pending.lastModified = QFileInfo(destPath).lastModified().toSecsSinceEpoch();
-    result.success = true;
-    return true;
-}
-
-void MediaPool::commitReplacements(const QVector<PendingReplace>& pending)
-{
-    for (const PendingReplace& pr : pending) {
-        if (!AssetRegistry::instance().getAsset(pr.sourceID))
-            continue;
-
-        if (!AssetRegistry::instance().updateSourceFile(
-            pr.sourceID, pr.newMeta, pr.destPath, pr.contentHash,
-            static_cast<uint64_t>(pr.lastModified)))
-            emit AssetRegistry::instance().assetModified(pr.sourceID);
-        WaveformCache::remove(pr.destPath);
-        refreshWaveform(pr.sourceID);
-        harken::studio::bridge::mediaRegistryRegister(pr.sourceID, pr.destPath);
-
-        emit mediaStatusChanged(pr.sourceID, MediaStatus::Available);
-        emit mediaHotSwapped(pr.sourceID, pr.destPath);
-    }
-}
-
-QVector<BatchReplaceResult> MediaPool::batchReplace(
-    const QMap<uint32_t, QString>& replacements)
-{
-    QVector<BatchReplaceResult> results;
-    results.reserve(replacements.size());
-    QVector<PendingReplace> pending;
-    pending.reserve(replacements.size());
-
-    AssetImporter importer;
-    importer.setProjectRoot(projectRoot());
-
-    int current = 0;
-    const int total = replacements.size();
-
-    for (auto it = replacements.constBegin(); it != replacements.constEnd(); ++it) {
-        PendingReplace pr;
-        BatchReplaceResult res;
-        const bool ok = stageReplacement(importer, projectRoot(), it.key(), it.value(), pr, res);
-        results.append(res);
-        if (ok)
-            pending.append(pr);
-
-        ++current;
-        emit batchOperationProgress(current, total,
-            ok ? QFileInfo(it.value()).fileName() : it.value());
-    }
-
-    commitReplacements(pending);
-
-    int succeeded = 0, failed = 0;
-    for (const auto& r : results) {
-        if (r.success) ++succeeded;
-        else ++failed;
-    }
-
-    emit batchOperationComplete(succeeded, failed);
-    return results;
 }
 
 
@@ -549,78 +434,6 @@ void MediaPool::refreshStatusCacheAsync(ProjectPlatformId platform)
         }
     });
     trackSourceFileTask(future);
-}
-
-
-void MediaPool::batchReplaceAsync(const QMap<uint32_t, QString>& replacements)
-{
-    if (sourceFileChangeDepth_ != 0) {
-        deferredReplacements_.insert(replacements);
-        return;
-    }
-    const QString projRoot = projectRoot();
-    const auto generation = sourceFileGeneration_;
-    auto batch = std::make_shared<ReplacementBatch>();
-    batch->generation = generation;
-    batch->future = QtConcurrent::run([this, replacements, projRoot, generation]() {
-        ReplacementBatchResult output;
-        output.results.reserve(replacements.size());
-        output.pending.reserve(replacements.size());
-
-        AssetImporter importer;
-        importer.setProjectRoot(projRoot);
-
-        int current = 0;
-        const int total = replacements.size();
-
-        for (auto it = replacements.constBegin(); it != replacements.constEnd(); ++it) {
-            PendingReplace pr;
-            BatchReplaceResult res;
-            const bool ok = stageReplacement(importer, projRoot, it.key(), it.value(), pr, res);
-            output.results.append(res);
-            if (ok)
-                output.pending.append(pr);
-
-            ++current;
-            const QString label = ok ? QFileInfo(it.value()).fileName() : it.value();
-            QMetaObject::invokeMethod(this, [this, current, total, label, generation]() {
-                if (generation != sourceFileGeneration_)
-                    return;
-                emit batchOperationProgress(current, total, label);
-            }, Qt::QueuedConnection);
-        }
-
-        return output;
-    });
-    replacementBatches_.append(batch);
-    auto* watcher = new QFutureWatcher<ReplacementBatchResult>(this);
-    connect(watcher, &QFutureWatcher<ReplacementBatchResult>::finished, this, [this, watcher, batch] {
-        watcher->deleteLater();
-        finishReplacementBatch(batch);
-    });
-    watcher->setFuture(batch->future);
-}
-
-void MediaPool::finishReplacementBatch(const std::shared_ptr<ReplacementBatch>& batch)
-{
-    if (batch->published)
-        return;
-    batch->published = true;
-    replacementBatches_.removeAll(batch);
-    if (batch->generation != sourceFileGeneration_)
-        return;
-    const auto output = batch->future.result();
-    commitReplacements(output.pending);
-    int succeeded = 0;
-    int failed = 0;
-    for (const auto& result : output.results) {
-        if (result.success)
-            ++succeeded;
-        else
-            ++failed;
-    }
-    emit batchOperationComplete(succeeded, failed);
-    emit batchReplaceFinished(output.results);
 }
 
 
