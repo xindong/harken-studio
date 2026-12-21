@@ -104662,7 +104662,6 @@ bool PrepareScheduledActionStop(
     scratch.fadeStartFrame = fadeStart;
     scratch.silenceFrame = silence;
     scratch.scheduledControl = true;
-    scratch.treeObserver = !row.parentService.Valid();
     scratch.prepared = true;
     scratch.commandBase = plan.playCommandCount;
     const auto& planned = engine.actionStepPlanScratch[stepIndex];
@@ -104699,10 +104698,14 @@ bool PrepareScheduledActionStop(
             nativeReplacement = &candidate;
         }
     }
-    if (scratch.authoredStop.operationSlot == UINT32_MAX &&
-        !PrepareAuthoredStopOperation(engine, publicRoot, firing,
-            planned.executionOrdinal, fadeStart, silence, scratch.authoredStop,
-            scratch.controlCause, originalPlainSource, nativeReplacement)) return false;
+    if (scratch.authoredStop.operationSlot == UINT32_MAX) {
+        if (!PrepareAuthoredStopOperation(engine, publicRoot, firing,
+                planned.executionOrdinal, fadeStart, silence, scratch.authoredStop,
+                scratch.controlCause, originalPlainSource, nativeReplacement)) return false;
+        // The operation observes the public root, which reports this step's
+        // completion once regardless of which row in its tree was captured.
+        scratch.treeObserver = true;
+    }
     if (!VisitAuthoredStopInstallations(plan, row, stepIndex, [&](const auto& installation) {
         if (plan.playCommandCount >= engine.actionPlayCommandScratch.size() ||
             !PrepareAuthoredStopResource(engine, scratch.authoredStop, &installation, {},
@@ -104773,15 +104776,38 @@ bool PrepareImmediateActionStop(
     const std::uint32_t captureStart = plan.stopCaptureCount;
     for (harken::EnginePlayableServiceRow& row : engine.playableServices) {
         if (row.phase == harken::EnginePlayableStartPhase::Free && !row.actionPrepared) continue;
+        // Reject rows this Stop can never capture before walking their parent
+        // chain, so a transiently unresolvable parent of an unrelated playable
+        // cannot fail the whole Stop.
+        if (row.Invocation().actionFiring == 0 ||
+            row.Invocation().invocationEmitter != plan.emitter ||
+            (row.actionPrepared &&
+             row.Invocation().actionExecutionOrdinal >= planned.executionOrdinal) ||
+            (row.controlLifecycle != harken::PlayableControlLifecycle::Preparing &&
+             row.controlLifecycle != harken::PlayableControlLifecycle::Active &&
+             row.controlLifecycle != harken::PlayableControlLifecycle::AudibleRetiring) ||
+            engine.playableInstances.HasCancellationClaim(row.rootInstance)) {
+            continue;
+        }
         const auto* publicService = &row;
+        bool releasedAncestor = false;
         for (std::size_t depth = 0; publicService->parentService.Valid() &&
                 depth < engine.playableServices.size(); ++depth) {
             publicService = engine.ResolvePlayableService(publicService->parentService);
             if (publicService == nullptr) {
-                plan.result = VN_BACKPRESSURE;
-                (void)ReleaseImmediateActionStops(plan);
-                return false;
+                releasedAncestor = true;
+                break;
             }
+        }
+        if (releasedAncestor) {
+            // An audible tail may outlive its released parent. It no longer
+            // belongs to any live public target, so let it finish naturally.
+            if (row.controlLifecycle == harken::PlayableControlLifecycle::AudibleRetiring) {
+                continue;
+            }
+            plan.result = VN_BACKPRESSURE;
+            (void)ReleaseImmediateActionStops(plan);
+            return false;
         }
         const auto publicInstance = PublicPlayableInstance(*publicService);
         const bool nestedVariableControlRoot =
