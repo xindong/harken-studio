@@ -14,7 +14,7 @@ on:
 
 jobs:
   compliance-audit:
-    name: compliance-audit
+    name: Full-tree compliance audit
     runs-on: ubuntu-latest
     permissions:
       contents: read
