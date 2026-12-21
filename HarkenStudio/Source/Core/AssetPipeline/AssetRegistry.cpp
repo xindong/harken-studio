@@ -727,7 +727,28 @@ bool AssetRegistry::reconcileSnapshot(const QString& projectRoot,
     for (auto it = references.cbegin(); it != references.cend(); ++it) {
         const auto found = cached.constFind(it.key());
         AssetInfo info;
-        if (found != cached.cend() && found->relativePath == it.value()) {
+        bool useCached = found != cached.cend() && found->relativePath == it.value();
+        if (useCached && analyzeMissingSources) {
+            const QString absPath = found->absolutePath.isEmpty()
+                ? audioRoot.filePath(it.value()) : found->absolutePath;
+            const QFileInfo file(absPath);
+            if (file.isFile()) {
+                const uint64_t diskSize = static_cast<uint64_t>(file.size());
+                const uint64_t diskModified = static_cast<uint64_t>(file.lastModified().toSecsSinceEpoch());
+                const bool metadataStale = (found->metadata.fileSize != 0 && found->metadata.fileSize != diskSize)
+                    || (found->lastModified != 0 && found->lastModified != diskModified)
+                    || found->metadata.totalSamples == 0;
+                if (metadataStale) {
+                    useCached = false;
+                } else if (!found->sourceState.isEmpty()) {
+                    bool reusable = false;
+                    const QByteArray currentState = querySourceFileState(absPath, &reusable);
+                    if (!reusable || currentState != found->sourceState)
+                        useCached = false;
+                }
+            }
+        }
+        if (useCached) {
             info = *found;
             if (info.metadata.codec.isEmpty() && QFileInfo(info.absolutePath).isFile()) {
                 info.metadata.codec = importer.readMetadata(info.absolutePath).codec;
@@ -738,6 +759,8 @@ bool AssetRegistry::reconcileSnapshot(const QString& projectRoot,
             info.sourceID = it.key();
             info.relativePath = it.value();
             info.absolutePath = audioRoot.filePath(info.relativePath);
+            if (found != cached.cend())
+                info.ownerObjectGuid = found->ownerObjectGuid;
             const QFileInfo file(info.absolutePath);
             if (analyzeMissingSources && file.isFile()) {
                 info.lastModified = file.lastModified().toSecsSinceEpoch();

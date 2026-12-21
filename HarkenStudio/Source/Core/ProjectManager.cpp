@@ -2494,6 +2494,10 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
         return fail(QStringLiteral("Cannot capture saved project object content"));
     }
 
+    const bool invalidateRelocatedSourceCache = relocateSources
+        && (SourceFileSystem::hasUncommittedChanges()
+            || AssetRegistry::instance().sourceAssetPaths() != m_currentProject->sourceAssets);
+
     if (!transactionPlan.writes.isEmpty() || !transactionPlan.deletes.isEmpty()
         || !transactionPlan.directories.isEmpty()) {
         auto transaction = ProjectTransaction::beginDelta(m_currentProject->projectPath,
@@ -2565,6 +2569,8 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
     SourceFileSystem::commitChanges();
     auto& registry = AssetRegistry::instance();
     if (relocateSources) {
+        if (invalidateRelocatedSourceCache)
+            registry.invalidateCache();
         registry.replaceSnapshot(projectRoot.path(), registry.snapshot());
         PackExportSelectionStore::instance().relocateProject(*m_currentProject);
         PackArtifactCache::instance().openProject(*m_currentProject);

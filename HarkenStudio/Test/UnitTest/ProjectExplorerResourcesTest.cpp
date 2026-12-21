@@ -633,6 +633,58 @@ TEST_F(ProjectExplorerResourcesTest, SourceFileOperationsDirtyStateMatchesNetSav
         EXPECT_FALSE(manager.hasUnsavedChanges());
     }
 
+    // Delete a saved empty folder, implicitly recreate it via replaceFiles(), then undo:
+    // the empty baseline folder is restored and net change returns to zero.
+    {
+        ASSERT_TRUE(SourceFileSystem::createFolder({}, QStringLiteral("EmptyDir")));
+        ASSERT_TRUE(manager.saveProject());
+        ASSERT_FALSE(SourceFileSystem::hasUncommittedChanges());
+        ASSERT_FALSE(manager.hasUnsavedChanges());
+
+        ASSERT_TRUE(SourceFileSystem::removeEmptyFolder(QStringLiteral("EmptyDir")));
+        EXPECT_TRUE(SourceFileSystem::hasUncommittedChanges());
+        QString error;
+        auto createInDir = SourceFileSystem::replaceFiles(
+            {{QStringLiteral("EmptyDir/Temp.wav"), replacementFile}}, &error);
+        ASSERT_NE(createInDir, nullptr) << error.toStdString();
+        undo.push(createInDir.release());
+        EXPECT_TRUE(SourceFileSystem::hasUncommittedChanges());
+
+        ASSERT_TRUE(undo.undo());
+        EXPECT_FALSE(SourceFileSystem::hasUncommittedChanges());
+        EXPECT_FALSE(manager.hasUnsavedChanges());
+    }
+
+    // Replace -> undo (net zero) -> external DAW edit -> close must NOT replay cancelled ops over external bytes.
+    {
+        const QString externalBytesFile = tempDir_.filePath(QStringLiteral("ExternalEdit.wav"));
+        writeWavF32(externalBytesFile, {0.0f, 0.9f, -0.9f, 0.0f});
+        const QString externalEditHash = AssetImporter::computeContentHash(externalBytesFile);
+        const QString clipPath = registry.getAsset(sourceID)->absolutePath;
+        const QString projPath = manager.currentProject()->projectPath;
+
+        QString error;
+        auto replaceCmd = SourceFileSystem::replaceFiles(
+            {{QStringLiteral("Clip.wav"), replacementFile}}, &error);
+        ASSERT_NE(replaceCmd, nullptr) << error.toStdString();
+        undo.push(replaceCmd.release());
+        ASSERT_TRUE(undo.undo());
+        ASSERT_FALSE(SourceFileSystem::hasUncommittedChanges());
+        ASSERT_FALSE(manager.hasUnsavedChanges());
+
+        ASSERT_TRUE(QFile::remove(clipPath));
+        ASSERT_TRUE(QFile::copy(externalBytesFile, clipPath));
+        ASSERT_EQ(AssetImporter::computeContentHash(clipPath), externalEditHash);
+        ASSERT_TRUE(manager.closeProject());
+        EXPECT_EQ(AssetImporter::computeContentHash(clipPath), externalEditHash);
+
+        // Restore original file so subsequent checks start from known state.
+        ASSERT_TRUE(QFile::remove(clipPath));
+        ASSERT_TRUE(QFile::copy(originalFile, clipPath));
+        ASSERT_TRUE(manager.loadProject(projPath));
+        ASSERT_FALSE(manager.hasUnsavedChanges());
+    }
+
     // Replace uncommitted, then close without saving (discard) -> rolls back on disk, clean on reopen.
     const QString projectPath = manager.currentProject()->projectPath;
     const QString committedPath = registry.getAsset(sourceID)->absolutePath;
@@ -968,5 +1020,51 @@ TEST_F(ProjectExplorerResourcesTest, DiscardAfterFlushedShorterReplacementPreser
     ASSERT_NE(reopenedSound, nullptr);
     ASSERT_NE(reopenedSound->comp<VSound>(), nullptr);
     ASSERT_EQ(reopenedSound->comp<VSound>()->sources.plain.entries.size(), 1u);
+    EXPECT_EQ(reopenedSound->comp<VSound>()->sources.plain.entries.front().fadeIn.durationFrames, 24000u);
+
+    // Even if a stale assets.json survives on disk (e.g., deletion failed due to a lock or crash),
+    // reconcileSnapshot validates cached metadata against the live file before clamping fades.
+    ASSERT_TRUE(manager.closeProject());
+    {
+        AssetInfo stale;
+        stale.sourceID = sourceID;
+        stale.relativePath = relativePath;
+        stale.absolutePath = QDir(PathUtils::getAudioSourcesDir(projectRoot)).filePath(relativePath);
+        stale.ownerObjectGuid = soundGuid.toString(QUuid::WithoutBraces);
+        stale.metadata = AssetImporter().analyzeFile(shortInput);
+        stale.contentHash = AssetImporter::computeContentHash(shortInput);
+        stale.lastModified = 1;
+        ASSERT_TRUE(AssetRegistry::saveSnapshotToFile(projectRoot, {stale}));
+    }
+    ASSERT_TRUE(manager.loadProject(projectPath));
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+    ASSERT_NE(registry.getAsset(sourceID), nullptr);
+    EXPECT_EQ(registry.getAsset(sourceID)->metadata.totalSamples, 48000u);
+    reopenedSound = manager.findItemByGuid(soundGuid);
+    ASSERT_NE(reopenedSound, nullptr);
+    EXPECT_EQ(reopenedSound->comp<VSound>()->sources.plain.entries.front().fadeIn.durationFrames, 24000u);
+
+    // Replacing with a shorter file, flushing cache, and then Save As to a new project B rolls back A
+    // and invalidates A's stale cache so reopening A still preserves its saved fade.
+    {
+        QString error;
+        auto replaceCmd = SourceFileSystem::replaceFiles({{relativePath, shortInput}}, &error);
+        ASSERT_NE(replaceCmd, nullptr) << error.toStdString();
+        undo.push(replaceCmd.release());
+    }
+    registry.flushCache(true);
+    const QString projectBDir = tempDir_.filePath(QStringLiteral("ProjectB"));
+    ASSERT_TRUE(QDir().mkpath(projectBDir));
+    const QString projectBPath = QDir(projectBDir).filePath(QStringLiteral("ProjectB.hsp"));
+    QString saveAsError;
+    ASSERT_TRUE(manager.saveProjectAs(projectBPath, &saveAsError)) << saveAsError.toStdString();
+    ASSERT_TRUE(manager.closeProject());
+
+    ASSERT_TRUE(manager.loadProject(projectPath));
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+    ASSERT_NE(registry.getAsset(sourceID), nullptr);
+    EXPECT_EQ(registry.getAsset(sourceID)->metadata.totalSamples, 48000u);
+    reopenedSound = manager.findItemByGuid(soundGuid);
+    ASSERT_NE(reopenedSound, nullptr);
     EXPECT_EQ(reopenedSound->comp<VSound>()->sources.plain.entries.front().fadeIn.durationFrames, 24000u);
 }

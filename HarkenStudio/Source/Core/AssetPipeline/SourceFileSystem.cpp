@@ -623,6 +623,7 @@ bool hasPendingNetChanges()
                 if (node.baselinePath) {
                     if (path != *node.baselinePath)
                         return true;
+                    removedBaselineDirs.remove(path);
                 } else if (!removedBaselineDirs.remove(path)) {
                     return true;
                 }
@@ -1014,6 +1015,11 @@ bool discardChanges(QString* error, bool* rollbackFailed, bool retainUntilCommit
         *rollbackFailed = false;
     if (!recoverDiscard(error))
         return false;
+    if (!hasUncommittedChanges()) {
+        if (!retainUntilCommit)
+            pendingChanges.clear();
+        return true;
+    }
     auto& mediaPool = MediaPool::instance();
     mediaPool.beginSourceFileChange();
     const auto resumeReaders = qScopeGuard([&] { mediaPool.endSourceFileChange(); });
