@@ -16,6 +16,7 @@
 #include <QDir>
 #include <QFileInfo>
 
+#include <algorithm>
 #include <memory>
 #include <cmath>
 #include <limits>
@@ -129,9 +130,106 @@ void IPCServer::registerAssetHandlers()
                                                  PathUtils::buildPacksDirName())},
             {"pack_build_output_root", PathUtils::packBuildOutputRoot(
                  project->projectPath, project->packBuildOutputDir)},
-            {"pack_file_extension", bridge::packArtifactExtension()}
+            {"pack_file_extension", bridge::packArtifactExtension()},
+            {"auto_clean_redundant_exports", project->buildAutoCleanRedundantExports},
+            {"project_data_export", project->buildExportProjectData},
+            {"pack_metadata_export", project->buildExportPackMetadata},
+            {"waveform_export", QJsonObject{
+                {"enabled", project->buildExportWaveforms},
+                {"path", project->buildWaveformOutputDir},
+                {"root", PathUtils::waveformBuildOutputRoot(
+                     project->projectPath, project->buildWaveformOutputDir)}
+            }}
         };
         return successResponse(result);
+    };
+
+    commandHandlers_["get_pack_export_selection"] = [this](const QJsonObject& args) -> QJsonObject {
+        if (!projectManager_ || !projectManager_->isProjectOpen())
+            return errorResponse(CommandError::kNoProjectOpen, "No project is currently open");
+
+        ProjectData* project = projectManager_->currentProject();
+        if (!project)
+            return errorResponse(CommandError::kNoProjectOpen, "No project is currently open");
+
+        const PackExportSelection selection = projectManager_->packExportSelection().reconciled(*project);
+        const QJsonArray selectedPlatformIds = QJsonArray::fromStringList(selection.selectedPlatformIds);
+        QJsonArray actionTargeting;
+
+        const auto appendActionTargeting = [&](const ProjectItem* action, bool includeDefault) {
+            const QString id = action->guid().toString(QUuid::WithoutBraces).toLower();
+            std::vector<const ActionPackTargeting*> matches;
+            for (const auto& entry : selection.actionTargeting) {
+                if (entry.stableId == action->runtimeId())
+                    matches.push_back(&entry);
+            }
+            std::sort(matches.begin(), matches.end(),
+                      [](const ActionPackTargeting* a, const ActionPackTargeting* b) {
+                          if (a->language.has_value() != b->language.has_value())
+                              return !a->language.has_value();
+                          if (a->language.has_value())
+                              return *a->language < *b->language;
+                          return false;
+                      });
+            if (matches.empty()) {
+                if (includeDefault) {
+                    actionTargeting.append(QJsonObject{
+                        {QStringLiteral("id"), id},
+                        {QStringLiteral("all_platforms"), true},
+                        {QStringLiteral("platform_ids"), QJsonArray{}},
+                        {QStringLiteral("explicit"), false}
+                    });
+                }
+                return;
+            }
+            for (const ActionPackTargeting* entry : matches) {
+                QJsonObject row{
+                    {QStringLiteral("id"), id},
+                    {QStringLiteral("all_platforms"), entry->allPlatforms},
+                    {QStringLiteral("platform_ids"), entry->allPlatforms
+                        ? QJsonArray{} : QJsonArray::fromStringList(entry->platformIds)},
+                    {QStringLiteral("explicit"), true}
+                };
+                if (entry->language.has_value())
+                    row.insert(QStringLiteral("language"), *entry->language);
+                actionTargeting.append(row);
+            }
+        };
+
+        if (args.contains(QStringLiteral("ids"))) {
+            const QJsonValue idsValue = args.value(QStringLiteral("ids"));
+            if (!idsValue.isArray())
+                return errorResponse(CommandError::kInvalidArguments, "'ids' must be an array of Action references");
+            const std::set<harken::studio::types::ObjectId> validActionIds =
+                ProjectPackExporter::CollectActionStableIds(*project);
+            std::vector<const ProjectItem*> requestedActions;
+            const QJsonArray idsArray = idsValue.toArray();
+            requestedActions.reserve(static_cast<size_t>(idsArray.size()));
+            for (const QJsonValue& ref : idsArray) {
+                if (!ref.isString())
+                    return errorResponse(CommandError::kInvalidArguments, "'ids' entries must be strings");
+                const auto resolved = resolveObject(project, ref.toString());
+                if (!resolved.item)
+                    return errorResponse(resolved.code, resolved.message);
+                if (resolved.item->type != ProjectItem::Type::Action
+                    || !validActionIds.count(resolved.item->runtimeId()))
+                    return errorResponse(CommandError::kInvalidArguments, "ids must reference Actions");
+                requestedActions.push_back(resolved.item);
+            }
+            for (const ProjectItem* action : requestedActions)
+                appendActionTargeting(action, true);
+        } else {
+            std::vector<ProjectItem*> actions = project->registry().itemsOfType(ProjectItem::Type::Action);
+            project->registry().sortInTreeOrder(actions);
+            for (const ProjectItem* action : actions)
+                appendActionTargeting(action, false);
+        }
+
+        return successResponse(QJsonObject{
+            {QStringLiteral("current_platform_id"), selection.currentPlatformId},
+            {QStringLiteral("selected_platform_ids"), selectedPlatformIds},
+            {QStringLiteral("action_targeting"), actionTargeting}
+        });
     };
 
     commandHandlers_["validate_pack_build_readiness"] = [this](const QJsonObject& args) -> QJsonObject {

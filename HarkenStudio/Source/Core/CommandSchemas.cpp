@@ -189,7 +189,7 @@ const QMap<QString, Contract>& contracts()
              "get_3d_scene", "get_buffer_config", "get_loaded_packs", "get_playing_actions", "get_active_voices",
              "get_engine_snapshot", "get_bus_topology_plan_count", "get_bus_info", "get_performance",
              "get_session_recap", "get_job_stats", "get_metering_snapshot", "get_mixer_levels", "get_bus_hierarchy",
-             "get_pack_dependencies", "get_unused_assets", "get_available_languages", "get_pack_export_settings",
+             "get_pack_dependencies", "get_unused_assets", "get_available_languages",
              "get_format_version", "get_file_watch_status", "can_undo", "can_redo", "audition_get_state",
              "list_commands", "list_buses", "list_assets", "list_attenuations", "list_actions",
              "list_packs", "list_project_languages", "validate_pack", "validate_pack_build_readiness"},
@@ -200,6 +200,13 @@ const QMap<QString, Contract>& contracts()
         put({"save_project_as"}, described(object({{"path", text()}}, {"path"}),
             "Save to the current .hsp file or to a .hsp file in a directory containing no project, then continue editing there."));
         put({"get_preview_context"}, object(), true);
+        put({"get_pack_export_settings"}, described(object(),
+            "Return project-level pack build output and publish settings."), true);
+        put({"get_pack_export_selection"}, described(object({
+            {"ids", described(array(objectReference(), 0, true),
+                "Optional Action object references. Omit to list only Actions with explicit targeting; "
+                "provide to return effective targeting for each requested Action (explicit=false when default).")}
+        }), "Return per-user Publisher platform selection and Action pack targeting from .user/pack-export-selection.json."), true);
         put({"set_preview_context"}, requireAny(object({
             {"platform_id", projectPlatformIdSchema()},
             {"language", described(text(), "Project language returned by list_project_languages.")},

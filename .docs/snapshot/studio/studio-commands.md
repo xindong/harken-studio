@@ -22,7 +22,7 @@ HarkenStudioCLI 的 `commands <命令名>` 显示参数与限制。连接运行�
 | 播放与定位 | `post_action`、`post_action_3d`、`seek_action`、`query_seek_action`、`release_seek_action`、`stop_action` |
 | 观测与诊断 | `get_engine_snapshot`、`get_metering_snapshot`、`get_exec_errors`、`clear_exec_errors`、`compare_files` |
 | 包加载 | `load_pack`、`list_packs`、`unload_pack` |
-| 会话打包 | `validate_pack_build_readiness`、`export_pack`、`get_pack_build_status`、`cancel_pack_build` |
+| 会话打包 | `get_pack_export_settings`、`get_pack_export_selection`、`validate_pack_build_readiness`、`export_pack`、`get_pack_build_status`、`cancel_pack_build` |
 
 ### 对象与参数
 
@@ -56,6 +56,7 @@ HarkenStudioCLI 的 `commands <命令名>` 显示参数与限制。连接运行�
 | 执行错误 | `get_exec_errors` 读取后保留记录。`clear_exec_errors` 才会清除，两者均可用 `domain` 限定范围 |
 | 加载已发布包 | 仅在未打开工程的会话中可用。先加载 Init 再加载内容包，卸载 Init 会卸载整个集合 |
 | 会话打包 | `export_pack` 的 `platform_id` 和 `platform_ids` 互斥，数组非空且不重复；指定 `action_name` 时不可同时启用 `all` 或 `clean_redundant`。启动返回 `async: true`、`run_id` 和 `operation`（含 `status_args`、`cancel_args`），CLI 默认等待终态，`shell --no-wait` 原样返回句柄。打包期间写命令返回 `PACK_BUILD_IN_PROGRESS` |
+| 打包设置与选择 | `get_pack_export_settings` 返回工程级打包设置：`pack_build_output_dir`、`pack_build_output_root`、`pack_file_extension`、`auto_clean_redundant_exports`、`project_data_export`、`pack_metadata_export` 与 `waveform_export: {enabled, path, root}`（`path` 为设置原值、`root` 为解析后的绝对路径）。只读命令 `get_pack_export_selection {ids?}` 读回 `.user/pack-export-selection.json` 中的个人 Publisher 平台选择（`current_platform_id`、`selected_platform_ids`）与 `action_targeting`（`{id, all_platforms, platform_ids, language?, explicit}`）；省略 `ids` 只返回显式设置过的 Action，传入 `ids` 返回每个请求 Action 的生效值（默认项 `explicit: false`）。个人选择不计入修订令牌，也不出现在 `get_changes` 中 |
 | 打包状态与取消 | `get_pack_build_status {run_id?}` 返回 `run_id`、`origin`（`editor` / `command`）、`state`（`running` / `succeeded` / `failed` / `canceled`）、`in_progress`、`progress`、`message` 和 `result`；省略编号时返回当前或最近结束运行，均无时 `state` 为空，关闭或切换工程后清空历史运行。`cancel_pack_build {run_id}` 必填编号，仅取消当前运行，对最近结束运行返回其终态；桌面取消按钮会取消当前运行（含命令发起）。未知或已清空编号返回 `RUN_NOT_FOUND`（超 9007199254740991 用十进制字符串）；写盘前输出受阻时 `state` 为 `failed`，`result` 含 `OUTPUT_NOT_WRITABLE` 和 `blocked_paths` |
 
 ## 桌面命令

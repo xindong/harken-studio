@@ -3331,9 +3331,17 @@ void registerProjectActions(ActionManager& mgr,
                 if (entry == working.end()) working.push_back(updated);
                 else *entry = updated;
             } else {
-                working.erase(std::remove_if(working.begin(), working.end(),
-                    [&](const auto& entry) { return entry.stableId == stableId; }), working.end());
-                if (!allPlatforms) working.push_back(updated);
+                auto first = std::find_if(working.begin(), working.end(),
+                    [&](const auto& entry) { return entry.stableId == stableId; });
+                if (!allPlatforms && first != working.end()) {
+                    *first = updated;
+                    working.erase(std::remove_if(std::next(first), working.end(),
+                        [&](const auto& entry) { return entry.stableId == stableId; }), working.end());
+                } else {
+                    working.erase(std::remove_if(working.begin(), working.end(),
+                        [&](const auto& entry) { return entry.stableId == stableId; }), working.end());
+                    if (!allPlatforms) working.push_back(updated);
+                }
             }
 
             ActionResult r;

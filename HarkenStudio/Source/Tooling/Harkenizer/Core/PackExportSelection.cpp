@@ -81,6 +81,13 @@ bool PackExportSelection::includesActionPack(harken::studio::types::ObjectId id,
     return !inherited || inherited->includesPlatform(platform);
 }
 
+PackExportSelection PackExportSelection::reconciled(const ProjectData& project) const
+{
+    PackExportSelection copy = *this;
+    reconcile(project, copy);
+    return copy;
+}
+
 PackExportSelectionStore& PackExportSelectionStore::instance()
 {
     static PackExportSelectionStore store;

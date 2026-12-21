@@ -1,8 +1,10 @@
 #include "Core/ActionManager.h"
+#include "Core/AssetPipeline/PathUtils.h"
 #include "Core/Components/VConversion.h"
 #include "Core/ConversionEditing.h"
 #include "Core/FieldGroupProjectAdapter.h"
 #include "Core/IPC/IPCServer.h"
+#include "Core/ObjectCommand.h"
 #include "Core/ObjectRegistry.h"
 #include "Core/PlayablePropertyAuthoringV1.h"
 #include "Core/MemorySettingsStorage.h"
@@ -10,11 +12,16 @@
 #include "Core/PreviewMediaModeService.h"
 #include "Core/ProjectManager.h"
 #include "Core/ProjectSerializer.h"
+#include "Core/ProjectUserData.h"
 #include "Core/UndoCommands.h"
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QDir>
 #include <QEvent>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
 #include <QTemporaryDir>
 
 namespace {
@@ -440,6 +447,235 @@ TEST_F(ProjectPlatformCommand, TransactionRollbackPreservesAuthoredPropertiesAcr
             QJsonObject{{"cmd", "set_container_property"}, {"args", args}}}}}).value("status"), "error");
         EXPECT_EQ(snapshot(), before);
     }
+}
+
+TEST_F(ProjectPlatformCommand, PackExportSettingsReadbackRoundTripsAndFollowsUndo)
+{
+    IPCServer server(nullptr, nullptr, CommandHost::Cli);
+    server.setProjectManager(&manager());
+    server.setAppState(IPCServer::AppState::Ready);
+    ASSERT_TRUE(manager().saveProject());
+    ASSERT_FALSE(manager().hasUnsavedChanges());
+
+    const auto readSettings = [&]() -> QJsonObject {
+        const auto resp = server.dispatchCommand("get_pack_export_settings", {});
+        EXPECT_EQ(resp.value("status"), "ok") << QJsonDocument(resp).toJson().toStdString();
+        return resp.value("result").toObject();
+    };
+    const auto writeSetting = [&](const QString& cmd, const QJsonObject& args) {
+        const auto resp = server.dispatchCommand(cmd, args);
+        ASSERT_EQ(resp.value("status"), "ok") << cmd.toStdString() << ": "
+            << QJsonDocument(resp).toJson().toStdString();
+    };
+
+    const QJsonObject initial = readSettings();
+    EXPECT_EQ(initial.value("auto_clean_redundant_exports"), true);
+    EXPECT_EQ(initial.value("project_data_export"), false);
+    EXPECT_EQ(initial.value("pack_metadata_export"), false);
+    const QJsonObject initialWaveform = initial.value("waveform_export").toObject();
+    EXPECT_EQ(initialWaveform.value("enabled"), false);
+    EXPECT_EQ(initialWaveform.value("path"), QString());
+    EXPECT_EQ(initialWaveform.value("root"),
+              PathUtils::waveformBuildOutputRoot(project().projectPath, QString()));
+
+    // Round-trip every read value back into its setter: must be a no-op with zero undo entries.
+    writeSetting("set_build_auto_clean_redundant_exports",
+                 {{"enabled", initial.value("auto_clean_redundant_exports")}});
+    writeSetting("set_build_project_data_export",
+                 {{"enabled", initial.value("project_data_export")}});
+    writeSetting("set_build_pack_metadata_export",
+                 {{"enabled", initial.value("pack_metadata_export")}});
+    writeSetting("set_build_waveform_settings",
+                 {{"enabled", initialWaveform.value("enabled")},
+                  {"path", initialWaveform.value("path")}});
+    EXPECT_EQ(undo().undoStack()->count(), 0);
+    EXPECT_FALSE(manager().hasUnsavedChanges());
+    EXPECT_EQ(readSettings(), initial);
+
+    // Modify every publish setting, verify readback and round-trip idempotence.
+    writeSetting("set_build_auto_clean_redundant_exports", {{"enabled", false}});
+    writeSetting("set_build_project_data_export", {{"enabled", true}});
+    writeSetting("set_build_pack_metadata_export", {{"enabled", true}});
+    writeSetting("set_build_waveform_settings", {{"enabled", true}, {"path", "CustomWaveforms"}});
+    EXPECT_EQ(undo().undoStack()->count(), 4);
+
+    const QJsonObject updated = readSettings();
+    EXPECT_EQ(updated.value("auto_clean_redundant_exports"), false);
+    EXPECT_EQ(updated.value("project_data_export"), true);
+    EXPECT_EQ(updated.value("pack_metadata_export"), true);
+    const QJsonObject updatedWaveform = updated.value("waveform_export").toObject();
+    EXPECT_EQ(updatedWaveform.value("enabled"), true);
+    EXPECT_EQ(updatedWaveform.value("path"), QStringLiteral("CustomWaveforms"));
+    EXPECT_EQ(updatedWaveform.value("root"),
+              PathUtils::waveformBuildOutputRoot(project().projectPath, QStringLiteral("CustomWaveforms")));
+
+    writeSetting("set_build_auto_clean_redundant_exports",
+                 {{"enabled", updated.value("auto_clean_redundant_exports")}});
+    writeSetting("set_build_project_data_export",
+                 {{"enabled", updated.value("project_data_export")}});
+    writeSetting("set_build_pack_metadata_export",
+                 {{"enabled", updated.value("pack_metadata_export")}});
+    writeSetting("set_build_waveform_settings",
+                 {{"enabled", updatedWaveform.value("enabled")},
+                  {"path", updatedWaveform.value("path")}});
+    EXPECT_EQ(undo().undoStack()->count(), 4);
+    EXPECT_EQ(readSettings(), updated);
+
+    // Undo each modification and verify readback returns to original values.
+    ASSERT_TRUE(undo().undo());
+    EXPECT_EQ(readSettings().value("waveform_export").toObject(), initialWaveform);
+    ASSERT_TRUE(undo().undo());
+    EXPECT_EQ(readSettings().value("pack_metadata_export"), false);
+    ASSERT_TRUE(undo().undo());
+    EXPECT_EQ(readSettings().value("project_data_export"), false);
+    ASSERT_TRUE(undo().undo());
+    EXPECT_EQ(readSettings(), initial);
+    EXPECT_FALSE(manager().hasUnsavedChanges());
+}
+
+TEST_F(ProjectPlatformCommand, PackExportSelectionReadbackRoundTripsWithoutRevisionChangeAndIsolatesUsers)
+{
+    IPCServer server(nullptr, nullptr, CommandHost::Cli);
+    server.setProjectManager(&manager());
+    server.setAppState(IPCServer::AppState::Ready);
+
+    const auto createMobile = server.dispatchCommand("create_project_platform",
+        {{"name", "Mobile"}, {"base_platform", "Android"}});
+    ASSERT_EQ(createMobile.value("status"), "ok");
+    const QString winId = Platforms::idString(project().platforms.at(0).id);
+    const QString mobileId = createMobile.value("result").toObject().value("platform_id").toString();
+    ASSERT_FALSE(mobileId.isEmpty());
+
+    ASSERT_EQ(server.dispatchCommand("set_project_languages",
+        {{"languages", QJsonArray{"en_US", "ja_JP"}}}).value("status"), "ok");
+
+    auto* actionA = manager().createItem(nullptr, "PlayA", ProjectItem::Type::Action);
+    auto* actionB = manager().createItem(nullptr, "PlayB", ProjectItem::Type::Action);
+    auto* actionC = manager().createItem(nullptr, "PlayC", ProjectItem::Type::Action);
+    auto* sound = manager().createItem(nullptr, "Voice", ProjectItem::Type::Sound);
+    ASSERT_NE(actionA, nullptr);
+    ASSERT_NE(actionB, nullptr);
+    ASSERT_NE(actionC, nullptr);
+    ASSERT_NE(sound, nullptr);
+    const QString actionAId = actionA->guid().toString(QUuid::WithoutBraces).toLower();
+    const QString actionBId = actionB->guid().toString(QUuid::WithoutBraces).toLower();
+    const QString actionCId = actionC->guid().toString(QUuid::WithoutBraces).toLower();
+    const auto actionCRuntimeId = actionC->runtimeId();
+    ASSERT_TRUE(manager().saveProject());
+    undo().clear();
+    ASSERT_FALSE(manager().hasUnsavedChanges());
+
+    const auto readSelection = [&](const QJsonObject& args = {}) -> QJsonObject {
+        const auto resp = server.dispatchCommand("get_pack_export_selection", args);
+        EXPECT_EQ(resp.value("status"), "ok") << QJsonDocument(resp).toJson().toStdString();
+        return resp.value("result").toObject();
+    };
+
+    // Initial selection: no explicit action targeting; ids query returns defaults with explicit=false.
+    const QJsonObject initial = readSelection();
+    EXPECT_EQ(initial.value("current_platform_id"), winId);
+    EXPECT_EQ(initial.value("action_targeting").toArray().size(), 0);
+
+    const QJsonObject initialByIds = readSelection({{"ids", QJsonArray{"Action:PlayA", actionBId}}});
+    const QJsonArray initialRows = initialByIds.value("action_targeting").toArray();
+    ASSERT_EQ(initialRows.size(), 2);
+    EXPECT_EQ(initialRows.at(0).toObject(), (QJsonObject{
+        {"id", actionAId}, {"all_platforms", true}, {"platform_ids", QJsonArray{}}, {"explicit", false}}));
+    EXPECT_EQ(initialRows.at(1).toObject(), (QJsonObject{
+        {"id", actionBId}, {"all_platforms", true}, {"platform_ids", QJsonArray{}}, {"explicit", false}}));
+
+    // Reject non-Action references in ids.
+    EXPECT_EQ(server.dispatchCommand("get_pack_export_selection",
+        {{"ids", QJsonArray{sound->guid().toString(QUuid::WithoutBraces)}}}).value("code"),
+        "INVALID_ARGUMENTS");
+
+    // Mutate personal selection: must not bump revision token, appear in get_changes, or dirty project.
+    const QString revBefore = revisionToken(&project());
+    ASSERT_EQ(server.dispatchCommand("set_pack_export_current_platform",
+        {{"platform_id", mobileId}}).value("status"), "ok");
+    ASSERT_EQ(server.dispatchCommand("set_pack_export_selected_platforms",
+        {{"platform_ids", QJsonArray{mobileId}}}).value("status"), "ok");
+    ASSERT_EQ(server.dispatchCommand("set_action_pack_targeting",
+        {{"id", "Action:PlayA"}, {"all_platforms", false}, {"platform_ids", QJsonArray{winId}}}).value("status"), "ok");
+    ASSERT_EQ(server.dispatchCommand("set_action_pack_targeting",
+        {{"id", actionBId}, {"all_platforms", false}, {"platform_ids", QJsonArray{mobileId}},
+         {"language", "en_US"}}).value("status"), "ok");
+
+    EXPECT_EQ(revisionToken(&project()), revBefore);
+    EXPECT_FALSE(manager().hasUnsavedChanges());
+    const QJsonObject changes = server.dispatchCommand("get_changes", {{"revision", revBefore}}).value("result").toObject();
+    EXPECT_TRUE(changes.value("complete").toBool());
+    EXPECT_FALSE(changes.value("project").toBool());
+    EXPECT_FALSE(changes.value("folders").toBool());
+    EXPECT_TRUE(changes.value("created").toArray().isEmpty());
+    EXPECT_TRUE(changes.value("removed").toArray().isEmpty());
+    EXPECT_TRUE(changes.value("moved").toArray().isEmpty());
+    EXPECT_TRUE(changes.value("renamed").toArray().isEmpty());
+    EXPECT_TRUE(changes.value("touched").toArray().isEmpty());
+
+    // Without ids: only explicitly targeted Actions (PlayA, PlayB) are returned.
+    const QJsonObject explicitOnly = readSelection();
+    EXPECT_EQ(explicitOnly.value("current_platform_id"), mobileId);
+    EXPECT_EQ(explicitOnly.value("selected_platform_ids").toArray(), QJsonArray{mobileId});
+    const QJsonArray explicitRows = explicitOnly.value("action_targeting").toArray();
+    ASSERT_EQ(explicitRows.size(), 2);
+    EXPECT_EQ(explicitRows.at(0).toObject(), (QJsonObject{
+        {"id", actionAId}, {"all_platforms", false}, {"platform_ids", QJsonArray{winId}}, {"explicit", true}}));
+    EXPECT_EQ(explicitRows.at(1).toObject(), (QJsonObject{
+        {"id", actionBId}, {"all_platforms", false}, {"platform_ids", QJsonArray{mobileId}},
+        {"language", "en_US"}, {"explicit", true}}));
+
+    // With ids including unset Action PlayC: PlayC returns default with explicit=false.
+    const QJsonObject withIds = readSelection({{"ids", QJsonArray{actionAId, actionBId, "Action:PlayC"}}});
+    const QJsonArray withIdsRows = withIds.value("action_targeting").toArray();
+    ASSERT_EQ(withIdsRows.size(), 3);
+    EXPECT_EQ(withIdsRows.at(0).toObject(), explicitRows.at(0).toObject());
+    EXPECT_EQ(withIdsRows.at(1).toObject(), explicitRows.at(1).toObject());
+    EXPECT_EQ(withIdsRows.at(2).toObject(), (QJsonObject{
+        {"id", actionCId}, {"all_platforms", true}, {"platform_ids", QJsonArray{}}, {"explicit", false}}));
+
+    // Round-trip contract: feeding every read value back into its setter produces zero state change.
+    const PackExportSelection selectionBeforeRoundTrip = manager().packExportSelection();
+    ASSERT_EQ(server.dispatchCommand("set_pack_export_current_platform",
+        {{"platform_id", withIds.value("current_platform_id")}}).value("status"), "ok");
+    ASSERT_EQ(server.dispatchCommand("set_pack_export_selected_platforms",
+        {{"platform_ids", withIds.value("selected_platform_ids")}}).value("status"), "ok");
+    for (const QJsonValue& rowVal : withIdsRows) {
+        QJsonObject args = rowVal.toObject();
+        args.remove(QStringLiteral("explicit"));
+        ASSERT_EQ(server.dispatchCommand("set_action_pack_targeting", args).value("status"), "ok");
+    }
+    EXPECT_EQ(manager().packExportSelection(), selectionBeforeRoundTrip);
+    EXPECT_EQ(readSelection(), explicitOnly);
+
+    // Persists across close & reopen.
+    const QString projectPath = project().projectPath;
+    const QString projectRoot = QFileInfo(projectPath).absolutePath();
+    reopen();
+    EXPECT_EQ(readSelection(), explicitOnly);
+
+    // Swapping .user/pack-export-selection.json simulates another team member's personal selection.
+    ASSERT_TRUE(manager().closeProject());
+    const QJsonObject otherMemberSelection{
+        {QStringLiteral("currentPlatformId"), winId},
+        {QStringLiteral("selectedPlatformIds"), QJsonArray{winId, mobileId}},
+        {QStringLiteral("actionTargeting"), QJsonArray{
+            ActionPackTargeting{actionCRuntimeId, false, {mobileId}, std::nullopt}.toJson()
+        }}
+    };
+    ASSERT_TRUE(ProjectUserData::write(projectRoot, QLatin1String(ProjectUserData::kPackExportSelection),
+                                       otherMemberSelection));
+    auto prepared = ProjectManager::prepareProject(projectPath);
+    ASSERT_NE(prepared.project, nullptr) << prepared.error.toStdString();
+    ASSERT_TRUE(manager().commitPreparedProject(std::move(prepared)));
+
+    const QJsonObject otherRead = readSelection();
+    EXPECT_EQ(otherRead.value("current_platform_id"), winId);
+    EXPECT_EQ(otherRead.value("selected_platform_ids").toArray(), (QJsonArray{winId, mobileId}));
+    const QJsonArray otherRows = otherRead.value("action_targeting").toArray();
+    ASSERT_EQ(otherRows.size(), 1);
+    EXPECT_EQ(otherRows.at(0).toObject(), (QJsonObject{
+        {"id", actionCId}, {"all_platforms", false}, {"platform_ids", QJsonArray{mobileId}}, {"explicit", true}}));
 }
 
 }
