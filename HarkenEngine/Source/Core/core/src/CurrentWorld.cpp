@@ -246,7 +246,7 @@ void HashPayloadHeader(Fnv64& hash,
     hash.U32(static_cast<std::uint32_t>(payload.values[0].bits));
     hash.U32(static_cast<std::uint32_t>(payload.values[1].bits));
     hash.U32(static_cast<std::uint32_t>(payload.values[5].bits));
-    hash.U32(0);
+    hash.U32(static_cast<std::uint32_t>(payload.values[4].bits));
     hash.U32(static_cast<std::uint32_t>(payload.values[3].bits));
     hash.Byte(static_cast<std::uint8_t>(payload.values[10].bits));
     hash.U16(0);
@@ -369,14 +369,15 @@ bool InPublishedPropertyRange(playableproperties::PlayablePropertyIdV1 id, std::
     }
 }
 
-bool ValidPayload(const PlayablePropertyPayloadViewV1& payload, const detail::PackDecodeBudget& budget = {}) {
+bool ValidPayload(const PlayablePropertyPayloadViewV1& payload, const detail::PackDecodeBudget& budget = {},
+                  bool legacyStreaming = false) {
     detail::PackDecodeCharge scratch(budget);
     using playableproperties::PlayablePropertyDefaultV1;
     using playableproperties::PlayablePropertyWireV1;
     if ((payload.presentMask &
-         ~playableproperties::kPlayablePropertyKnownMaskV1) != 0 ||
+         ~HK_PACK_LEGACY_PROPERTY_KNOWN_MASK) != 0 ||
         !PointerMatches(payload.sendCount, payload.sends) ||
-        payload.values[4].bits != 0 || payload.values[4].objectId != VnObjectId{} ||
+        !detail::ValidStreamingSlot(payload, legacyStreaming) ||
         payload.values[12].bits != 0 || payload.values[14].bits != 0 ||
         !PointerMatches(payload.effectNodeCount, payload.effectNodes) ||
         !PointerMatches(payload.effectEdgeCount, payload.effectEdges)) {
@@ -3110,6 +3111,8 @@ WorldInstallStatus ValidateCurrentWorldImpl(
     const bool historicalVintageSixOrSeven =
         replayVintage == 6 || replayVintage == 7;
     const bool currentShippingVintage = IsReadablePackBodyVintage(replayVintage);
+    // Composite rows have already passed their own partition's vintage checks.
+    const bool legacyStreaming = composite != nullptr || IsReadableCurrentWorldBodyVintage(replayVintage);
     const bool entryScheduling = replayVintage == kCurrentWorldBodyVintageV19;
     const auto timingVintage = entryScheduling ? kCurrentWorldBodyVintageV19
                                                : kCurrentWorldBodyVintageV18;
@@ -3233,7 +3236,7 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                             row.organizationLayerAncestors) ||
             !PointerMatches(row.structuralAncestorCount,
                             row.structuralAncestors) ||
-            !ValidPayload(row.payload, budget) ||
+            !ValidPayload(row.payload, budget, legacyStreaming) ||
             row.programSemanticFingerprint !=
                 ComputePlayablePropertyFingerprintImpl(
                     row, currentShippingVintage) ||
@@ -3318,7 +3321,7 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                  playableproperties::ContentPropertyKindV1::Track) ||
             row.parentStableId == VnObjectId{} ||
             row.parentProgramSemanticFingerprint == 0 ||
-            !ValidPlayableRef(row.childPlayable) || !ValidPayload(row.payload, budget) ||
+            !ValidPlayableRef(row.childPlayable) || !ValidPayload(row.payload, budget, legacyStreaming) ||
             row.occurrenceSemanticFingerprint !=
                 ComputePlayableOccurrenceFingerprintV1(row) ||
             (i != 0 &&

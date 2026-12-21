@@ -9,6 +9,15 @@
 
 namespace harken::detail {
 
+// Property 5 participates in legacy fingerprints. Media references now
+// determine how a sound is read, independently of this serialized hint.
+inline constexpr std::uint64_t kLegacyStreamingBit = HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_STREAMING_MODE);
+inline bool ValidStreamingSlot(const PlayablePropertyPayloadViewV1& payload, bool legacy) noexcept {
+    const bool present = (payload.presentMask & kLegacyStreamingBit) != 0;
+    const auto& slot = payload.values[4];
+    return (!present || legacy) && slot.bits <= (present ? 1u : 0u) && slot.objectId == VnObjectId{};
+}
+
 #if defined(__GNUC__) || defined(__clang__)
 #define HARKEN_CORE_DETAIL_HIDDEN __attribute__((visibility("hidden")))
 #else

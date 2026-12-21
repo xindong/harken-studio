@@ -657,8 +657,9 @@ struct PackBodyReadState {
     }
 };
 
-bool PackBodyPayloadHeaderValid(const PlayablePropertyPayloadViewV1& row) noexcept {
-    return (row.presentMask & UINT64_C(4)) == 0 && row.values[14].bits == 0;
+bool PackBodyPayloadHeaderValid(const PlayablePropertyPayloadViewV1& row, std::uint32_t vintage) noexcept {
+    return detail::ValidStreamingSlot(row, IsReadableCurrentWorldBodyVintage(vintage)) &&
+           (row.presentMask & UINT64_C(4)) == 0 && row.values[14].bits == 0;
 }
 
 template <class Row>
@@ -693,7 +694,7 @@ struct PackBodyReadPayload : PackBodyReadRow<PlayablePropertyPayloadViewV1> {
     std::uint32_t paramTotal = 0;
     auto& Body() noexcept { return *this; }
     bool PrepareSends(std::uint64_t count) noexcept {
-        return PackBodyPayloadHeaderValid(this->value) &&
+        return PackBodyPayloadHeaderValid(this->value, state.bodyVintage) &&
                state.Resize(owned.sends, count, kHardPlayablePropertyChildRowCapacity);
     }
     auto& Sends(std::uint64_t i) noexcept { return owned.sends[static_cast<std::size_t>(i)]; }
@@ -712,7 +713,7 @@ struct PackBodyReadPayload : PackBodyReadRow<PlayablePropertyPayloadViewV1> {
     bool Finish() noexcept {
         this->value.values[2] = {};
         owned.Refresh();
-        return PackBodyPayloadHeaderValid(this->value);
+        return PackBodyPayloadHeaderValid(this->value, state.bodyVintage);
     }
 };
 
@@ -741,7 +742,7 @@ struct PackBodyReadProperty : PackBodyReadRow<PlayablePropertyProgramViewV1> {
     PackBodyReadState& state;
     auto& PayloadHeader() noexcept { return owned.payload.view; }
     bool PrepareAncestors(std::uint64_t count) noexcept {
-        return PackBodyPayloadHeaderValid(owned.payload.view) &&
+        return PackBodyPayloadHeaderValid(owned.payload.view, state.bodyVintage) &&
                AddCount(static_cast<std::uint32_t>(count), kHardPlayablePropertyChildRowCapacity, state.ancestors) &&
                state.Resize(owned.ancestors, count, kHardPlayablePropertyChildRowCapacity);
     }
@@ -1127,6 +1128,7 @@ bool EncodeCurrentWorldBodyImpl(
         std::uint32_t trackRefTotal = 0;
         std::uint32_t placementTotal = 0;
         std::uint32_t markerTotal = 0;
+        const bool legacyStreaming = IsReadableCurrentWorldBodyVintage(world.sourceBodyVintage);
         for (std::uint32_t i = 0; i < world.playablePropertyCount; ++i) {
             const auto& row = world.playableProperties[i];
             if (!CountPointer(row.organizationLayerAncestorCount,
@@ -1141,6 +1143,7 @@ bool EncodeCurrentWorldBodyImpl(
                 !AddCount(row.structuralAncestorCount,
                           kHardPlayablePropertyChildRowCapacity,
                           structuralAncestorTotal) ||
+                !detail::ValidStreamingSlot(row.payload, legacyStreaming) ||
                 !CountPayload(row.payload, totals)) {
                 return false;
             }
@@ -1154,7 +1157,8 @@ bool EncodeCurrentWorldBodyImpl(
             }
         }
         for (std::uint32_t i = 0; i < world.playableOccurrenceCount; ++i) {
-            if (!CountPayload(world.playableOccurrences[i].payload, totals)) {
+            if (!detail::ValidStreamingSlot(world.playableOccurrences[i].payload, legacyStreaming) ||
+                !CountPayload(world.playableOccurrences[i].payload, totals)) {
                 return false;
             }
         }

@@ -291,7 +291,7 @@ inline void ToWire(const PlayablePropertyPayloadViewV1& row, HkPackBodyPayloadHe
     wire.volume = static_cast<std::uint32_t>(row.values[0].bits);
     wire.pitch = static_cast<std::uint32_t>(row.values[1].bits);
     wire.outputBusVolume = static_cast<std::uint32_t>(row.values[5].bits);
-    wire.reservedProperty5 = 0;
+    wire.reservedProperty5 = static_cast<std::uint32_t>(row.values[4].bits);
     wire.loopCount = static_cast<std::uint32_t>(row.values[3].bits);
     wire.spatialIs3DEnabled = static_cast<std::uint8_t>(row.values[10].bits);
     wire.spatialPanning = static_cast<std::uint32_t>(row.values[8].bits);
@@ -312,7 +312,8 @@ inline void ToWire(const PlayablePropertyPayloadViewV1& row, HkPackBodyPayloadHe
     AssignPack(out.values[0].bits, wire.volume);
     AssignPack(out.values[1].bits, wire.pitch);
     AssignPack(out.values[5].bits, wire.outputBusVolume);
-    if (wire.reservedProperty5 != 0) return false;
+    // The body reader validates this slot against the enclosing partition vintage.
+    AssignPack(out.values[4].bits, wire.reservedProperty5);
     AssignPack(out.values[3].bits, wire.loopCount);
     AssignPack(out.values[10].bits, wire.spatialIs3DEnabled);
     if (wire.reserved != 0) return false;

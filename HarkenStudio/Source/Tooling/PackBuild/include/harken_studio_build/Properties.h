@@ -84,7 +84,7 @@ enum class PlayablePropertyDefaultV1 : std::uint8_t {
 };
 
 inline constexpr std::uint32_t kPlayablePropertyRegistryVintageV1 = HK_PACK_PROPERTY_REGISTRY_VINTAGE;
-inline constexpr std::uint64_t kPlayablePropertyKnownMaskV1 = HK_PACK_PROPERTY_KNOWN_MASK & ~HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_MAKE_UP_GAIN);
+inline constexpr std::uint64_t kPlayablePropertyKnownMaskV1 = HK_PACK_LEGACY_PROPERTY_KNOWN_MASK & ~HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_MAKE_UP_GAIN);
 
 struct RuntimePropertyMetaV1 { PlayablePropertyIdV1 id; std::uint64_t presentBit; const char* name; PlayablePropertyWireV1 wire; PlayablePropertyPresenceV1 presence; PlayablePropertyCombineRoleV1 combineRole; PlayablePropertyReferenceRoleV1 referenceRole; PlayablePropertyCapabilityRoleV1 capabilityRole; PlayablePropertyPhaseRoleV1 phaseRole; PlayablePropertyDefaultV1 canonicalDefault; };
 

@@ -291,7 +291,7 @@ inline void ToWire(const PlayablePropertyPayloadViewV1& row, HkPackBodyPayloadHe
     wire.volume = static_cast<std::uint32_t>(row.values[0].bits);
     wire.pitch = static_cast<std::uint32_t>(row.values[1].bits);
     wire.outputBusVolume = static_cast<std::uint32_t>(row.values[5].bits);
-    wire.streamingMode = static_cast<std::uint32_t>(row.values[4].bits);
+    wire.reservedProperty5 = static_cast<std::uint32_t>(row.values[4].bits);
     wire.loopCount = static_cast<std::uint32_t>(row.values[3].bits);
     wire.spatialIs3DEnabled = static_cast<std::uint8_t>(row.values[10].bits);
     wire.spatialPanning = static_cast<std::uint32_t>(row.values[8].bits);
@@ -312,7 +312,7 @@ inline void ToWire(const PlayablePropertyPayloadViewV1& row, HkPackBodyPayloadHe
     AssignPack(out.values[0].bits, wire.volume);
     AssignPack(out.values[1].bits, wire.pitch);
     AssignPack(out.values[5].bits, wire.outputBusVolume);
-    AssignPack(out.values[4].bits, wire.streamingMode);
+    AssignPack(out.values[4].bits, wire.reservedProperty5);
     AssignPack(out.values[3].bits, wire.loopCount);
     AssignPack(out.values[10].bits, wire.spatialIs3DEnabled);
     if (wire.reserved != 0) return false;
@@ -587,7 +587,7 @@ inline void ToWire(const ContainerProgramViewV3& row, HkPackBodyWorldContainerHe
     wire.resetPolicy = static_cast<std::uint32_t>(row.resetPolicy);
     wire.sequenceEndPolicy = static_cast<std::uint32_t>(row.sequenceEndPolicy);
     wire.queueCycle = static_cast<std::uint32_t>(row.queueCycle);
-    wire.queueSplice = static_cast<std::uint32_t>(row.queueSplice);
+    wire.reservedAt52 = 0;
     wire.queueCycleCount = static_cast<std::uint32_t>(row.queueCycleCount);
     wire.resumePosition = static_cast<std::uint8_t>(row.resumePosition);
     wire.avoidLastN = static_cast<std::uint32_t>(row.avoidLastN);
@@ -619,7 +619,8 @@ inline void ToWire(const ContainerProgramViewV3& row, HkPackBodyWorldContainerHe
     AssignPack(out.resetPolicy, wire.resetPolicy);
     AssignPack(out.sequenceEndPolicy, wire.sequenceEndPolicy);
     AssignPack(out.queueCycle, wire.queueCycle);
-    AssignPack(out.queueSplice, wire.queueSplice);
+    if (wire.reservedAt52 != 0) return false;
+    out.queueSplice = QueueSpliceV1::Butt;
     AssignPack(out.queueCycleCount, wire.queueCycleCount);
     AssignPack(out.resumePosition, wire.resumePosition);
     if (!PackZero(wire.reserved)) return false;
@@ -847,27 +848,6 @@ inline void ToWire(const PlayableOccurrencePropertyViewV1& row, HkPackBodyWorldO
     AssignPack(out.parentProgramSemanticFingerprint, wire.parentProgramSemanticFingerprint);
     if (!FromWire(wire.childPlayable, out.childPlayable)) return false;
     AssignPack(out.occurrenceSemanticFingerprint, wire.occurrenceSemanticFingerprint);
-    return true;
-}
-
-inline void ToWire(const StableAuthoredPathStepV1& row, HkPackBodyWorldPathStep& wire) noexcept {
-    ToWire(row.playable, wire.playable);
-    wire.stableChildOrdinal = static_cast<std::uint32_t>(row.stableChildOrdinal);
-    wire.reserved = static_cast<std::uint32_t>(row.reserved);
-    wire.trackId = ToPackId(row.trackId);
-    wire.clipId = ToPackId(row.clipId);
-    wire.clipGuidHigh = static_cast<std::uint64_t>(row.clipGuidHigh);
-    wire.clipGuidLow = static_cast<std::uint64_t>(row.clipGuidLow);
-}
-
-[[nodiscard]] inline bool FromWire(const HkPackBodyWorldPathStep& wire, StableAuthoredPathStepV1& out) noexcept {
-    if (!FromWire(wire.playable, out.playable)) return false;
-    AssignPack(out.stableChildOrdinal, wire.stableChildOrdinal);
-    AssignPack(out.reserved, wire.reserved);
-    AssignPack(out.trackId, FromPackId(wire.trackId));
-    AssignPack(out.clipId, FromPackId(wire.clipId));
-    AssignPack(out.clipGuidHigh, wire.clipGuidHigh);
-    AssignPack(out.clipGuidLow, wire.clipGuidLow);
     return true;
 }
 
@@ -1208,41 +1188,33 @@ inline void ToWire(const TransitionProgramViewV1& row, HkPackBodyWorldTransition
     wire.ownerContainerStableId = ToPackId(row.ownerContainerStableId);
     wire.ruleCount = static_cast<std::uint32_t>(row.ruleCount);
     wire.defaultRuleIndex = static_cast<std::uint32_t>(row.defaultRuleIndex);
-    wire.downwardPathStepCount = static_cast<std::uint32_t>(row.downwardPathStepCount);
-    wire.maxContainerDescent = static_cast<std::uint32_t>(row.maxContainerDescent);
-    wire.maxOwnerAscent = static_cast<std::uint32_t>(row.maxOwnerAscent);
-    wire.watchFallback = static_cast<std::uint32_t>(row.watchFallback);
+    std::fill_n(wire.reservedAt24, 4, 0);
 }
 
 [[nodiscard]] inline bool FromWire(const HkPackBodyWorldTransitionHeader& wire, TransitionProgramViewV1& out) noexcept {
     AssignPack(out.ownerContainerStableId, FromPackId(wire.ownerContainerStableId));
     AssignPack(out.ruleCount, wire.ruleCount);
     AssignPack(out.defaultRuleIndex, wire.defaultRuleIndex);
-    AssignPack(out.downwardPathStepCount, wire.downwardPathStepCount);
-    AssignPack(out.maxContainerDescent, wire.maxContainerDescent);
-    AssignPack(out.maxOwnerAscent, wire.maxOwnerAscent);
-    AssignPack(out.watchFallback, wire.watchFallback);
-    return true;
+    return std::ranges::all_of(wire.reservedAt24, [](auto v) { return v == 0; });
 }
+
+inline constexpr std::uint32_t kV21ReservedAt220[] = {0, 0, UINT32_MAX, 0, 0, UINT32_MAX};
 
 inline void ToWire(const TransitionRuleViewV1& row, HkPackBodyWorldTransitionRule& wire) noexcept {
     wire.stableRuleOrdinal = static_cast<std::uint32_t>(row.stableRuleOrdinal);
     wire.sourceAny = static_cast<std::uint8_t>(row.sourceAny);
     wire.targetAny = static_cast<std::uint8_t>(row.targetAny);
-    wire.bridgePresent = static_cast<std::uint8_t>(row.bridgePresent);
+    wire.reservedAt6 = 0;
     wire.reserved = static_cast<std::uint8_t>(row.reserved);
     ToWire(row.source, wire.source);
     ToWire(row.target, wire.target);
     wire.sourceExit = static_cast<std::uint32_t>(row.sourceExit);
     wire.targetEntry = static_cast<std::uint32_t>(row.targetEntry);
-    ToWire(row.bridge, wire.bridge);
+    std::fill_n(wire.reservedAt144, 8, 0);
     ToWire(row.sourceFade, wire.sourceFade);
-    ToWire(row.bridgeFadeIn, wire.bridgeFadeIn);
-    ToWire(row.bridgeFadeOut, wire.bridgeFadeOut);
+    std::ranges::copy(kV21ReservedAt220, wire.reservedAt220);
     ToWire(row.targetFade, wire.targetFade);
-    wire.requiredClockFingerprint = static_cast<std::uint64_t>(row.requiredClockFingerprint);
-    wire.requiredMarkerStableId = ToPackId(row.requiredMarkerStableId);
-    wire.samePositionCompatibilityFingerprint = static_cast<std::uint64_t>(row.samePositionCompatibilityFingerprint);
+    std::fill_n(wire.reservedAt256, 4, 0);
     wire.authoredStableOrder = static_cast<std::uint32_t>(row.authoredStableOrder);
     wire.reserved2 = static_cast<std::uint32_t>(row.reserved2);
 }
@@ -1251,20 +1223,17 @@ inline void ToWire(const TransitionRuleViewV1& row, HkPackBodyWorldTransitionRul
     AssignPack(out.stableRuleOrdinal, wire.stableRuleOrdinal);
     AssignPack(out.sourceAny, wire.sourceAny);
     AssignPack(out.targetAny, wire.targetAny);
-    AssignPack(out.bridgePresent, wire.bridgePresent);
+    if (wire.reservedAt6 != 0 ||
+        !std::ranges::all_of(wire.reservedAt144, [](auto v) { return v == 0; }) ||
+        !std::ranges::equal(kV21ReservedAt220, wire.reservedAt220) ||
+        !std::ranges::all_of(wire.reservedAt256, [](auto v) { return v == 0; })) return false;
     AssignPack(out.reserved, wire.reserved);
     if (!FromWire(wire.source, out.source)) return false;
     if (!FromWire(wire.target, out.target)) return false;
     AssignPack(out.sourceExit, wire.sourceExit);
     AssignPack(out.targetEntry, wire.targetEntry);
-    if (!FromWire(wire.bridge, out.bridge)) return false;
     if (!FromWire(wire.sourceFade, out.sourceFade)) return false;
-    if (!FromWire(wire.bridgeFadeIn, out.bridgeFadeIn)) return false;
-    if (!FromWire(wire.bridgeFadeOut, out.bridgeFadeOut)) return false;
     if (!FromWire(wire.targetFade, out.targetFade)) return false;
-    AssignPack(out.requiredClockFingerprint, wire.requiredClockFingerprint);
-    AssignPack(out.requiredMarkerStableId, FromPackId(wire.requiredMarkerStableId));
-    AssignPack(out.samePositionCompatibilityFingerprint, wire.samePositionCompatibilityFingerprint);
     AssignPack(out.authoredStableOrder, wire.authoredStableOrder);
     AssignPack(out.reserved2, wire.reserved2);
     return true;
@@ -1769,60 +1738,6 @@ inline void ToWire(const PackMediaFileHeader& row, HkPackMediaFileHeader& wire) 
     AssignPack(out.entryCount, wire.entryCount);
     AssignPack(out.tocOffset, wire.tocOffset);
     AssignPack(out.tocChecksum, wire.tocChecksum);
-    return true;
-}
-
-inline void ToWire(const StreamHeader& row, HkPackStreamFileHeader& wire) noexcept {
-    std::memcpy(wire.magic, HK_PACK_STREAM_FILE_MAGIC, sizeof wire.magic);
-    wire.formatVersion = static_cast<std::uint32_t>(row.formatVersion);
-    wire.headerBytes = static_cast<std::uint32_t>(row.headerBytes);
-    wire.fileBytes = static_cast<std::uint64_t>(row.fileBytes);
-    wire.entryCount = static_cast<std::uint32_t>(row.entryCount);
-    wire.tocOffset = static_cast<std::uint32_t>(row.tocOffset);
-    wire.chunkFrames = static_cast<std::uint32_t>(row.chunkFrames);
-    wire.tocChecksum = static_cast<std::uint64_t>(row.tocChecksum);
-}
-
-[[nodiscard]] inline bool FromWire(const HkPackStreamFileHeader& wire, StreamHeader& out) noexcept {
-    if (std::memcmp(wire.magic, HK_PACK_STREAM_FILE_MAGIC, sizeof wire.magic) != 0) return false;
-    AssignPack(out.formatVersion, wire.formatVersion);
-    AssignPack(out.headerBytes, wire.headerBytes);
-    AssignPack(out.fileBytes, wire.fileBytes);
-    AssignPack(out.entryCount, wire.entryCount);
-    AssignPack(out.tocOffset, wire.tocOffset);
-    AssignPack(out.chunkFrames, wire.chunkFrames);
-    AssignPack(out.tocChecksum, wire.tocChecksum);
-    return true;
-}
-
-inline void ToWire(const StreamTocEntry& row, HkPackStreamFileTocEntry& wire) noexcept {
-    wire.soundId = ToPackId(row.soundId);
-    wire.sampleRate = static_cast<std::uint32_t>(row.sampleRate);
-    wire.channelCount = static_cast<std::uint16_t>(row.channelCount);
-    wire.sampleFormat = static_cast<std::uint16_t>(row.sampleFormat);
-    wire.frameCount = static_cast<std::uint64_t>(row.frameCount);
-    wire.payloadOffset = static_cast<std::uint64_t>(row.payloadOffset);
-    wire.payloadBytes = static_cast<std::uint64_t>(row.payloadBytes);
-    wire.chunkChecksumOffset = static_cast<std::uint64_t>(row.chunkChecksumOffset);
-    wire.chunkCount = static_cast<std::uint32_t>(row.chunkCount);
-    wire.flags = static_cast<std::uint32_t>(row.flags);
-    wire.loopStartFrame = static_cast<std::uint64_t>(row.loopStartFrame);
-    wire.loopEndFrame = static_cast<std::uint64_t>(row.loopEndFrame);
-}
-
-[[nodiscard]] inline bool FromWire(const HkPackStreamFileTocEntry& wire, StreamTocEntry& out) noexcept {
-    AssignPack(out.soundId, FromPackId(wire.soundId));
-    AssignPack(out.sampleRate, wire.sampleRate);
-    AssignPack(out.channelCount, wire.channelCount);
-    AssignPack(out.sampleFormat, wire.sampleFormat);
-    AssignPack(out.frameCount, wire.frameCount);
-    AssignPack(out.payloadOffset, wire.payloadOffset);
-    AssignPack(out.payloadBytes, wire.payloadBytes);
-    AssignPack(out.chunkChecksumOffset, wire.chunkChecksumOffset);
-    AssignPack(out.chunkCount, wire.chunkCount);
-    AssignPack(out.flags, wire.flags);
-    AssignPack(out.loopStartFrame, wire.loopStartFrame);
-    AssignPack(out.loopEndFrame, wire.loopEndFrame);
     return true;
 }
 
@@ -3358,14 +3273,6 @@ template <class Buffer, class Visitor>
         auto&& row = visitor.Header();
         if (!AppendPackRow<HkPackBodyWorldTransitionHeader>(buffer, row)) return false;
     }
-    const std::uint64_t pathCount = static_cast<std::uint64_t>(value.downwardPathStepCount);
-    static_assert(noexcept(visitor.PreparePath(pathCount)));
-    if (!visitor.PreparePath(pathCount)) return false;
-    for (std::uint64_t i = 0; i < pathCount; ++i) {
-        static_assert(noexcept(visitor.Path(i)));
-        auto&& row = visitor.Path(i);
-        if (!AppendPackRow<HkPackBodyWorldPathStep>(buffer, row)) return false;
-    }
     const std::uint64_t rulesCount = static_cast<std::uint64_t>(value.ruleCount);
     static_assert(noexcept(visitor.PrepareRules(rulesCount)));
     if (!visitor.PrepareRules(rulesCount)) return false;
@@ -3388,16 +3295,6 @@ template <class Buffer, class Visitor>
         auto&& row = visitor.Header();
         if (!ReadPackRow<HkPackBodyWorldTransitionHeader>(buffer, row)) return false;
     }
-    const std::uint64_t pathCount = static_cast<std::uint64_t>(value.downwardPathStepCount);
-    static_assert(noexcept(buffer.Remaining()));
-    if (pathCount > buffer.Remaining() / kPackBytes<HkPackBodyWorldPathStep>) return false;
-    static_assert(noexcept(visitor.PreparePath(pathCount)));
-    if (!visitor.PreparePath(pathCount)) return false;
-    for (std::uint64_t i = 0; i < pathCount; ++i) {
-        static_assert(noexcept(visitor.Path(i)));
-        auto&& row = visitor.Path(i);
-        if (!ReadPackRow<HkPackBodyWorldPathStep>(buffer, row)) return false;
-    }
     const std::uint64_t rulesCount = static_cast<std::uint64_t>(value.ruleCount);
     static_assert(noexcept(buffer.Remaining()));
     if (rulesCount > buffer.Remaining() / kPackBytes<HkPackBodyWorldTransitionRule>) return false;
@@ -3419,9 +3316,6 @@ template <class Visitor>
     static_assert(std::is_same_v<std::remove_cvref_t<decltype(value)>, TransitionProgramViewV1>);
     if (size > UINT64_MAX - kPackBytes<HkPackBodyWorldTransitionHeader>) return false;
     size += kPackBytes<HkPackBodyWorldTransitionHeader>;
-    const std::uint64_t pathCount = static_cast<std::uint64_t>(value.downwardPathStepCount);
-    if (pathCount > (UINT64_MAX - size) / kPackBytes<HkPackBodyWorldPathStep>) return false;
-    size += pathCount * kPackBytes<HkPackBodyWorldPathStep>;
     const std::uint64_t rulesCount = static_cast<std::uint64_t>(value.ruleCount);
     if (rulesCount > (UINT64_MAX - size) / kPackBytes<HkPackBodyWorldTransitionRule>) return false;
     size += rulesCount * kPackBytes<HkPackBodyWorldTransitionRule>;

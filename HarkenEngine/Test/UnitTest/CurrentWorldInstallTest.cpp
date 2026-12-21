@@ -275,6 +275,78 @@ TEST(CurrentWorldInstall, TruncatedTopLevelCountsDoNotAllocateClaimedRows) {
     }
 }
 
+TEST(CurrentWorldInstall, LegacyStreamingHintSurvivesPackValidationOnlyForLegacyBodies) {
+    using namespace harken;
+    constexpr auto bit = UINT64_C(1) << 4;
+    constexpr auto header = kPackBytes<HkPackBodyWorldPrefix> +
+        kPackBytes<HkPackBodyWorldActionCapacity> + 4 + kPackBytes<HkPackBodyWorldCapacity> +
+        16 + kPackBytes<HkPackBodyWorldPropertyHeader>;
+    constexpr auto hint = header + offsetof(HkPackBodyPayloadHeader, reservedProperty5);
+    for (const auto vintage : {18u, 19u, 20u}) {
+        SCOPED_TRACE(vintage);
+        RunnableWorld fixture;
+        auto& world = fixture.world;
+        world.sourceBodyVintage = vintage;
+        auto& payload = fixture.properties[0].payload;
+        payload.presentMask |= bit;
+        fixture.RefreshSemanticRows();
+        const auto resident = fixture.properties[0].programSemanticFingerprint;
+        payload.values[4].bits = 1;
+        fixture.RefreshSemanticRows();
+        EXPECT_NE(resident, fixture.properties[0].programSemanticFingerprint);
+        if (vintage == 19) {
+            world.identity.capabilityMask |= kWorldCapabilityEntryScheduling;
+            world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV6(world);
+        }
+        if (vintage == 20) world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV7(world);
+        std::vector<std::uint8_t> bytes;
+        ASSERT_TRUE(vintage == 18 ? EncodeCurrentWorldShippingBody(world, bytes)
+            : vintage == 19 ? EncodeCurrentWorldBodyV19(world, bytes)
+                            : EncodeCurrentWorldBodyV20(world, bytes));
+        ASSERT_GT(bytes.size(), hint);
+        ASSERT_EQ(bytes[hint], 1u);
+        CurrentWorldBodyImage image;
+        auto decode = [&](std::uint32_t version) {
+            return image.Decode(bytes.data(), bytes.size(), version, CurrentWorldDecodeMode::StrictPackPartition);
+        };
+        ASSERT_TRUE(decode(vintage));
+        const auto* accepted = image.ProductionView();
+        ASSERT_NE(accepted, nullptr);
+        EXPECT_EQ(accepted->playableProperties[0].payload.values[4].bits, 1u);
+        EXPECT_EQ(detail::ValidateCurrentWorldPartitionLocalV1(*accepted), WorldInstallStatus::Ok);
+        bytes[hint] = 0;
+        ASSERT_TRUE(decode(vintage));
+        EXPECT_NE(detail::ValidateCurrentWorldPartitionLocalV1(*image.ProductionView()), WorldInstallStatus::Ok);
+        const auto* prior = image.ProductionView();
+        bytes[hint] = 2;
+        EXPECT_FALSE(decode(vintage));
+        bytes[hint] = 1;
+        bytes[header] &= static_cast<std::uint8_t>(~bit);
+        EXPECT_FALSE(decode(vintage));
+        EXPECT_EQ(image.ProductionView(), prior);
+    }
+
+    RunnableWorld fixture;
+    auto& world = fixture.world;
+    world.sourceBodyVintage = kCurrentWorldBodyVintageV21;
+    world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV7(world);
+    std::vector<std::uint8_t> bytes;
+    ASSERT_TRUE(EncodeCurrentWorldBodyV21(world, bytes));
+    CurrentWorldBodyImage image;
+    auto decodeShared = [&] {
+        return image.Decode(bytes.data(), bytes.size(), 21, CurrentWorldDecodeMode::StrictPackPartition);
+    };
+    ASSERT_TRUE(decodeShared());
+    // Shared Init omits the variable count and capacity for this world.
+    constexpr auto sharedHeader = header - 2 * sizeof(std::uint32_t);
+    bytes[sharedHeader] |= bit;
+    EXPECT_FALSE(decodeShared());
+    bytes[sharedHeader + offsetof(HkPackBodyPayloadHeader, reservedProperty5)] = 1;
+    EXPECT_FALSE(decodeShared());
+    fixture.properties[0].payload.presentMask |= bit;
+    EXPECT_FALSE(EncodeCurrentWorldBodyV21(world, bytes));
+}
+
 TEST(CurrentWorldInstall, TruncatedNestedCountsDoNotAllocateClaimedRows) {
     RunnableWorld world;
     std::vector<std::uint8_t> bytes;
@@ -955,11 +1027,14 @@ TEST(CurrentWorldInstall, LoopCountSpendsAFullU32WhileNeighbourSlotsStayRanged) 
     EXPECT_EQ(harken::WorldInstallStatus::Ok,
               harken::ValidateCurrentWorldV1(wideLoopCount.world));
 
-    RunnableWorld retiredProperty;
-    retiredProperty.properties[0].payload.presentMask |= UINT64_C(0x10);
-    retiredProperty.RefreshSemanticRows();
-    EXPECT_EQ(harken::WorldInstallStatus::InvalidWorld,
-              harken::ValidateCurrentWorldV1(retiredProperty.world));
+    RunnableWorld legacyStreaming;
+    legacyStreaming.properties[0].payload.presentMask |= UINT64_C(0x10);
+    for (const auto mode : {0u, 1u, 2u}) {
+        legacyStreaming.properties[0].payload.values[4].bits = mode;
+        legacyStreaming.RefreshSemanticRows();
+        EXPECT_EQ(mode <= 1 ? harken::WorldInstallStatus::Ok : harken::WorldInstallStatus::InvalidWorld,
+                  harken::ValidateCurrentWorldV1(legacyStreaming.world));
+    }
 
     RunnableWorld outOfRangeIs3D;
     outOfRangeIs3D.properties[0].payload.presentMask |= UINT64_C(0x400);

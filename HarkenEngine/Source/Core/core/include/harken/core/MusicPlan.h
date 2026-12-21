@@ -129,28 +129,6 @@ struct PitchBoundary {
     // No wrap since admission leaves the authored entry in force.
     U64 cycleEntry = forever, cycleExit = forever;
 };
-struct Motive {
-    Service service{};
-    U64 received = 0, due = 0, immutableThroughExclusive = 0;
-    U64 sequence = 0;
-    U32 ordinal = 0;
-    DecisionFrames physical{};
-    // Set only when replaying a blocked write against a source that advanced.
-    // Decoder delay must not be treated as late user input.
-    U64 mediaReadyAt = 0;
-    // A busy decoder holds its own handoff, never an unrelated listener.
-    // On retry the original cut applies only to the remaining listeners.
-    RowsView<InstanceId> listeners{};
-    // Private operations have no published target yet. A new variable cut
-    // can still select one of them without replacing the original motive.
-    RowsView<Change> waiting{};
-    // A terminal refusal is retried only after its own selection changes.
-    RowsView<InstanceId> refused{};
-    RowsView<PitchBoundary> pitchBoundaries{};
-    // A fixed entry can still change its choice on an unpublished page.
-    U64 fixedWritableFrom = forever;
-};
-
 struct SelectionKey {
     Id project{}, container{};
     U64 world = 0, scope = 0, fingerprint = 0;
@@ -278,6 +256,28 @@ struct Receipt {
     U64 actualFrame = 0;
 };
 struct Continuation;
+struct Motive {
+    Service service{};
+    U64 received = 0, due = 0, immutableThroughExclusive = 0;
+    U64 sequence = 0;
+    U32 ordinal = 0;
+    DecisionFrames physical{};
+    // Set only when replaying a blocked write against a source that advanced.
+    // Decoder delay must not be treated as late user input.
+    U64 mediaReadyAt = 0;
+    // A busy decoder holds its own handoff, never an unrelated listener.
+    // On retry the original cut applies only to the remaining listeners.
+    RowsView<InstanceId> listeners{};
+    // Private operations have no published target yet. A new variable cut
+    // can still select one of them without replacing the original motive.
+    RowsView<Change> waiting{};
+    // A terminal refusal is retried only after its own selection changes.
+    RowsView<InstanceId> refused{};
+    RowsView<PitchBoundary> pitchBoundaries{};
+    // A fixed entry can still change its choice on an unpublished page.
+    U64 fixedWritableFrom = forever;
+};
+
 struct TreePlan {
     Locate origin{};
     std::vector<Instance> instances;
