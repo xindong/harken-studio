@@ -7,6 +7,16 @@ and this package adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-21
+
+Paired with Harken Studio 0.10.2. Projects using 0.10.0 or 0.10.1 can keep their existing Packs and Action bindings.
+
+### Fixed
+
+- Shutting down the engine (`Vn_Term`) while variable-driven sounds are starting or in their initial audio blocks releases active voice variable-slice holds before closing pending variable groups, preventing an access-violation crash on exit or PlayMode stop.
+- Activating multiple Action Packs in the same frame reuses accepted bus-only signal plans when bus routing is unchanged instead of exhausting plan slots and dropping subsequent `PlayAction` calls with `VN_BACKPRESSURE`.
+- `ActionCatalog.cs.meta` and `GameplayPublication.cs.meta` no longer share a script GUID, eliminating the Unity package import GUID conflict warning and automatic `.meta` rewrite.
+
 ## [0.10.1] - 2026-12-03
 
 Paired with Harken Studio 0.10.1. Projects using 0.10.0 can keep their existing Packs and Action bindings.
@@ -141,7 +151,8 @@ First public release, paired with Harken Studio 0.9.2.
 
 - Editor Action browsing, selection and preview are unavailable; enter Action Name and Project Id manually in the Inspector.
 
-[Unreleased]: https://github.com/xindong/harken-studio/compare/HarkenStudio-0.10.1...HEAD
+[Unreleased]: https://github.com/xindong/harken-studio/compare/HarkenStudio-0.10.2...HEAD
+[0.10.2]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.10.2
 [0.10.1]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.10.1
 [0.10.0]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.10.0
 [0.9.4]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.9.4

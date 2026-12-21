@@ -44,14 +44,14 @@
 | 项目 | 当前状态 |
 |---|---|
 | 产品范围 | 仅维护 Unity Integration，历史 Unreal 集成产品已移除 |
-| 产品版本 | Unity Integration 为 0.10.1，跟随 Studio 版本，以 Unity 包清单为唯一版本维护源；独立制品与源码清单一致，Studio 随附版本以实际清单为准 |
+| 产品版本 | Unity Integration 为 0.10.2，跟随 Studio 版本，以 Unity 包清单为唯一版本维护源；独立制品与源码清单一致，Studio 随附版本以实际清单为准 |
 | 制品名称 | 内部制品为 `harken-integration-bundle`，独立下载为 `HarkenIntegrationBundle` |
 | 发布与门禁 | 集成包由 `Integration Artifact` 工作流组装交付，`PR Gate Integration` 执行质量门禁 |
 | 发布证据 | 新证据使用 `product=integration`，SBOM 组件名与核验记录产品名一致；既有证据保留原身份，不重写或迁移 |
 | Studio 随附布局 | 主目录为 `HarkenIntegration`，同时提供 `HarkenSDK/Unity/Harken` 实体副本供旧 Hub 发现与安装集成包；两份内容逐文件校验一致 |
 | Unity 身份 | 外层分发命名不改变 Unity 包标识、程序集、GUID 或工程安装位置 |
 | 运行库升级 | 游戏工程需更新集成包才能获得原生运行库修正，单独升级 Studio 不会替换游戏工程运行库 |
-| Schema 兼容 | Studio 0.10.1 的 Pack 与 PackMetadata 为 5（与 0.10.0 一致，0.10.0 导出的 Pack 与绑定可直接沿用）；早于 0.10.0 的工程须用 0.10.x 重新导出 Pack 并配套交付，集成包不读取其他代际的 Pack |
+| Schema 兼容 | Studio 0.10.2 的 Pack 与 PackMetadata 为 5（与 0.10.0、0.10.1 一致，0.10.0 与 0.10.1 导出的 Pack 与绑定可直接沿用）；早于 0.10.0 的工程须用 0.10.x 重新导出 Pack 并配套交付，集成包不读取其他代际的 Pack |
 | 发布工具 | 随包提供 Python 发布工具，调用 StudioCLI 导出后生成逐包压缩、平台 ZIP 或 Windows 常驻发布物 |
 
 ## 命名与兼容边界
