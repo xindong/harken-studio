@@ -2631,7 +2631,7 @@ bool ProjectManager::closeProject()
             return false;
         }
         if (discardingSourceChanges)
-            AssetRegistry::instance().cancelPendingCacheWrite();
+            AssetRegistry::instance().invalidateCache();
         else
             AssetRegistry::instance().flushCache(true);
         m_closing = true;

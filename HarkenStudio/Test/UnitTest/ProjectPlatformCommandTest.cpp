@@ -598,6 +598,9 @@ TEST_F(ProjectPlatformCommand, PackExportSelectionReadbackRoundTripsWithoutRevis
     ASSERT_EQ(server.dispatchCommand("set_action_pack_targeting",
         {{"id", "Action:PlayA"}, {"all_platforms", false}, {"platform_ids", QJsonArray{winId}}}).value("status"), "ok");
     ASSERT_EQ(server.dispatchCommand("set_action_pack_targeting",
+        {{"id", "Action:PlayA"}, {"all_platforms", false}, {"platform_ids", QJsonArray{mobileId}},
+         {"language", "en_US"}}).value("status"), "ok");
+    ASSERT_EQ(server.dispatchCommand("set_action_pack_targeting",
         {{"id", actionBId}, {"all_platforms", false}, {"platform_ids", QJsonArray{mobileId}},
          {"language", "en_US"}}).value("status"), "ok");
 
@@ -613,29 +616,40 @@ TEST_F(ProjectPlatformCommand, PackExportSelectionReadbackRoundTripsWithoutRevis
     EXPECT_TRUE(changes.value("renamed").toArray().isEmpty());
     EXPECT_TRUE(changes.value("touched").toArray().isEmpty());
 
-    // Without ids: only explicitly targeted Actions (PlayA, PlayB) are returned.
+    // Without ids: only explicitly targeted Actions (PlayA global + en_US, PlayB en_US) are returned.
     const QJsonObject explicitOnly = readSelection();
     EXPECT_EQ(explicitOnly.value("current_platform_id"), mobileId);
     EXPECT_EQ(explicitOnly.value("selected_platform_ids").toArray(), QJsonArray{mobileId});
     const QJsonArray explicitRows = explicitOnly.value("action_targeting").toArray();
-    ASSERT_EQ(explicitRows.size(), 2);
+    ASSERT_EQ(explicitRows.size(), 3);
     EXPECT_EQ(explicitRows.at(0).toObject(), (QJsonObject{
         {"id", actionAId}, {"all_platforms", false}, {"platform_ids", QJsonArray{winId}}, {"explicit", true}}));
     EXPECT_EQ(explicitRows.at(1).toObject(), (QJsonObject{
+        {"id", actionAId}, {"all_platforms", false}, {"platform_ids", QJsonArray{mobileId}},
+        {"language", "en_US"}, {"explicit", true}}));
+    EXPECT_EQ(explicitRows.at(2).toObject(), (QJsonObject{
         {"id", actionBId}, {"all_platforms", false}, {"platform_ids", QJsonArray{mobileId}},
         {"language", "en_US"}, {"explicit", true}}));
 
     // With ids including unset Action PlayC: PlayC returns default with explicit=false.
     const QJsonObject withIds = readSelection({{"ids", QJsonArray{actionAId, actionBId, "Action:PlayC"}}});
     const QJsonArray withIdsRows = withIds.value("action_targeting").toArray();
-    ASSERT_EQ(withIdsRows.size(), 3);
+    ASSERT_EQ(withIdsRows.size(), 4);
     EXPECT_EQ(withIdsRows.at(0).toObject(), explicitRows.at(0).toObject());
     EXPECT_EQ(withIdsRows.at(1).toObject(), explicitRows.at(1).toObject());
-    EXPECT_EQ(withIdsRows.at(2).toObject(), (QJsonObject{
+    EXPECT_EQ(withIdsRows.at(2).toObject(), explicitRows.at(2).toObject());
+    EXPECT_EQ(withIdsRows.at(3).toObject(), (QJsonObject{
         {"id", actionCId}, {"all_platforms", true}, {"platform_ids", QJsonArray{}}, {"explicit", false}}));
 
-    // Round-trip contract: feeding every read value back into its setter produces zero state change.
+    // Round-trip contract: writing back just the global row of PlayA must preserve PlayA's en_US override,
+    // and feeding every read value back into its setter produces zero state or order change.
     const PackExportSelection selectionBeforeRoundTrip = manager().packExportSelection();
+    {
+        QJsonObject globalOnlyArgs = withIdsRows.at(0).toObject();
+        globalOnlyArgs.remove(QStringLiteral("explicit"));
+        ASSERT_EQ(server.dispatchCommand("set_action_pack_targeting", globalOnlyArgs).value("status"), "ok");
+        EXPECT_EQ(manager().packExportSelection(), selectionBeforeRoundTrip);
+    }
     ASSERT_EQ(server.dispatchCommand("set_pack_export_current_platform",
         {{"platform_id", withIds.value("current_platform_id")}}).value("status"), "ok");
     ASSERT_EQ(server.dispatchCommand("set_pack_export_selected_platforms",

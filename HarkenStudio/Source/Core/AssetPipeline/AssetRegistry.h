@@ -81,7 +81,7 @@ public:
 
     bool saveToFile(const QString& path = QString());
     void flushCache(bool force = false);
-    void cancelPendingCacheWrite();
+    void invalidateCache();
     QJsonObject toJson() const;
 
     bool loadFromFile(const QString& path = QString());

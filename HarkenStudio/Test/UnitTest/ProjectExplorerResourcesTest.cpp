@@ -895,3 +895,78 @@ TEST_F(ProjectExplorerResourcesTest, ReopenScanPreservesUnchangedBuildSourceStat
         EXPECT_NE(uInput->inputPath, unchangedPath);
     }
 }
+
+TEST_F(ProjectExplorerResourcesTest, DiscardAfterFlushedShorterReplacementPreservesSavedFadesOnReopen)
+{
+    auto& manager = ProjectManager::instance();
+    auto& registry = AssetRegistry::instance();
+    auto& undo = UndoRedoManager::instance();
+    MediaPool::instance();
+
+    const QString longInput = tempDir_.filePath(QStringLiteral("Long.wav"));
+    const QString shortInput = tempDir_.filePath(QStringLiteral("Short.wav"));
+    writeWavF32(longInput, std::vector<float>(48000, 0.25f));
+    writeWavF32(shortInput, std::vector<float>(64, -0.25f));
+
+    auto* imported = ImportAssetsCommand::pushImportAtRoot({longInput});
+    ASSERT_NE(imported, nullptr);
+    ASSERT_EQ(imported->successCount(), 1);
+    const uint32_t sourceID = imported->importedIDs().first();
+    const QUuid soundGuid = imported->importedItemGuids().first();
+
+    auto* sound = manager.findItemByGuid(soundGuid);
+    ASSERT_NE(sound, nullptr);
+    ASSERT_NE(sound->comp<VSound>(), nullptr);
+    ASSERT_EQ(sound->comp<VSound>()->sources.plain.entries.size(), 1u);
+    sound->comp<VSound>()->sources.plain.entries.front().fadeIn.durationFrames = 24000;
+    manager.notifyItemPropertyChanged(sound, QStringLiteral("sources"));
+    ASSERT_TRUE(manager.saveProject());
+    ASSERT_FALSE(manager.hasUnsavedChanges());
+
+    const QString projectPath = manager.currentProject()->projectPath;
+    const QString projectRoot = QFileInfo(projectPath).absolutePath();
+    const QString relativePath = registry.getAsset(sourceID)->relativePath;
+
+    // Replace with a much shorter audio file and wait for the 250ms coalesced cache flush to hit disk.
+    {
+        QString error;
+        auto replaceCmd = SourceFileSystem::replaceFiles({{relativePath, shortInput}}, &error);
+        ASSERT_NE(replaceCmd, nullptr) << error.toStdString();
+        undo.push(replaceCmd.release());
+    }
+    EXPECT_TRUE(manager.hasUnsavedChanges());
+    EXPECT_EQ(registry.getAsset(sourceID)->metadata.totalSamples, 64u);
+
+    QElapsedTimer flushTimer;
+    flushTimer.start();
+    bool flushedShortMetadata = false;
+    while (flushTimer.elapsed() < 3000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QList<AssetInfo> onDisk;
+        if (AssetRegistry::loadSnapshotFromFile(projectRoot, onDisk)) {
+            for (const auto& info : onDisk) {
+                if (info.sourceID == sourceID && info.metadata.totalSamples == 64u) {
+                    flushedShortMetadata = true;
+                    break;
+                }
+            }
+        }
+        if (flushedShortMetadata)
+            break;
+    }
+    ASSERT_TRUE(flushedShortMetadata);
+
+    // Discard changes on close and reopen: disk cache must not retain stale 64-sample metadata
+    // that would clamp the saved 24000-frame fadeIn during project open.
+    ASSERT_TRUE(manager.closeProject());
+    ASSERT_TRUE(manager.loadProject(projectPath));
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+    ASSERT_NE(registry.getAsset(sourceID), nullptr);
+    EXPECT_EQ(registry.getAsset(sourceID)->metadata.totalSamples, 48000u);
+
+    const auto* reopenedSound = manager.findItemByGuid(soundGuid);
+    ASSERT_NE(reopenedSound, nullptr);
+    ASSERT_NE(reopenedSound->comp<VSound>(), nullptr);
+    ASSERT_EQ(reopenedSound->comp<VSound>()->sources.plain.entries.size(), 1u);
+    EXPECT_EQ(reopenedSound->comp<VSound>()->sources.plain.entries.front().fadeIn.durationFrames, 24000u);
+}

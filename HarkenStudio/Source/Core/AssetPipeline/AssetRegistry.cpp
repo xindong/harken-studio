@@ -555,13 +555,22 @@ void AssetRegistry::flushCache(bool force)
     saveToFile();
 }
 
-void AssetRegistry::cancelPendingCacheWrite()
+void AssetRegistry::invalidateCache()
 {
     stopCacheWriteTimer();
-    QMutexLocker lock(&mutex_);
-    ++cacheSession_;
-    cacheDirty_ = false;
-    cacheWriteScheduled_ = false;
+    QString filePath;
+    {
+        QMutexLocker lock(&mutex_);
+        ++cacheSession_;
+        cacheDirty_ = false;
+        cacheWriteScheduled_ = false;
+        if (!projectRoot_.isEmpty())
+            filePath = PathUtils::assetRegistryFilePath(projectRoot_);
+    }
+    if (!filePath.isEmpty() && QFileInfo::exists(filePath)
+        && !retryFileOperation([&] { return !QFileInfo::exists(filePath) || QFile::remove(filePath); })) {
+        qWarning() << "Failed to invalidate asset registry cache:" << filePath;
+    }
 }
 
 void AssetRegistry::scheduleCacheWriteLocked()

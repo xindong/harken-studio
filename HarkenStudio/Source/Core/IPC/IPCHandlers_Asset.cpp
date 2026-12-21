@@ -17,6 +17,7 @@
 #include <QFileInfo>
 
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <cmath>
 #include <limits>
@@ -154,16 +155,12 @@ void IPCServer::registerAssetHandlers()
 
         const PackExportSelection selection = projectManager_->packExportSelection().reconciled(*project);
         const QJsonArray selectedPlatformIds = QJsonArray::fromStringList(selection.selectedPlatformIds);
-        QJsonArray actionTargeting;
-
-        const auto appendActionTargeting = [&](const ProjectItem* action, bool includeDefault) {
-            const QString id = action->guid().toString(QUuid::WithoutBraces).toLower();
-            std::vector<const ActionPackTargeting*> matches;
-            for (const auto& entry : selection.actionTargeting) {
-                if (entry.stableId == action->runtimeId())
-                    matches.push_back(&entry);
-            }
-            std::sort(matches.begin(), matches.end(),
+        std::map<harken::studio::types::ObjectId, std::vector<const ActionPackTargeting*>> targetingByAction;
+        for (const auto& entry : selection.actionTargeting)
+            targetingByAction[entry.stableId].push_back(&entry);
+        for (auto& [stableId, entries] : targetingByAction) {
+            Q_UNUSED(stableId);
+            std::sort(entries.begin(), entries.end(),
                       [](const ActionPackTargeting* a, const ActionPackTargeting* b) {
                           if (a->language.has_value() != b->language.has_value())
                               return !a->language.has_value();
@@ -171,7 +168,13 @@ void IPCServer::registerAssetHandlers()
                               return *a->language < *b->language;
                           return false;
                       });
-            if (matches.empty()) {
+        }
+        QJsonArray actionTargeting;
+
+        const auto appendActionTargeting = [&](const ProjectItem* action, bool includeDefault) {
+            const QString id = action->guid().toString(QUuid::WithoutBraces).toLower();
+            const auto found = targetingByAction.find(action->runtimeId());
+            if (found == targetingByAction.end() || found->second.empty()) {
                 if (includeDefault) {
                     actionTargeting.append(QJsonObject{
                         {QStringLiteral("id"), id},
@@ -182,7 +185,7 @@ void IPCServer::registerAssetHandlers()
                 }
                 return;
             }
-            for (const ActionPackTargeting* entry : matches) {
+            for (const ActionPackTargeting* entry : found->second) {
                 QJsonObject row{
                     {QStringLiteral("id"), id},
                     {QStringLiteral("all_platforms"), entry->allPlatforms},
@@ -218,8 +221,13 @@ void IPCServer::registerAssetHandlers()
             }
             for (const ProjectItem* action : requestedActions)
                 appendActionTargeting(action, true);
-        } else {
-            std::vector<ProjectItem*> actions = project->registry().itemsOfType(ProjectItem::Type::Action);
+        } else if (!targetingByAction.empty()) {
+            std::vector<ProjectItem*> actions;
+            actions.reserve(targetingByAction.size());
+            for (ProjectItem* action : project->registry().itemsOfType(ProjectItem::Type::Action)) {
+                if (targetingByAction.contains(action->runtimeId()))
+                    actions.push_back(action);
+            }
             project->registry().sortInTreeOrder(actions);
             for (const ProjectItem* action : actions)
                 appendActionTargeting(action, false);
