@@ -27762,6 +27762,90 @@ TEST(PlayableStart, SequenceQueueSignalOnlyStopQueueWaitsForRealCompletion) {
               engine->timelineOccurrences.OccupiedCount());
 }
 
+static void CheckDirectInlineQueue(unsigned voices, unsigned firstFrames, unsigned firstUpdate,
+    unsigned period, unsigned copies, unsigned passes, bool stop = false, bool exhaust = false) {
+    SCOPED_TRACE(::testing::Message() << "voices=" << voices << " frames=" << firstFrames
+        << " update=" << firstUpdate << " period=" << period << " copies=" << copies << " passes=" << passes);
+    harkentest::EngineSession session(harkentest::MakeNullConfig(voices, 64, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    ASSERT_NE(nullptr, engine);
+    std::vector<float> first(firstFrames, 0.0625f);
+    std::vector<float> second(96, -0.0625f);
+    const auto firstPcm = harkentest::MonoDesc(first, 48000);
+    const auto secondPcm = harkentest::MonoDesc(second, 48000);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(kSound, &firstPcm));
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(kSecondSound, &secondPcm));
+    SequenceQueueWorldImage image(engine->registry.Lookup(kSound).contentRevision,
+        engine->registry.Lookup(kSecondSound).contentRevision,
+        passes == 1 ? harken::QueueCycleV1::Once : harken::QueueCycleV1::Loop);
+    image.container.queueCycleCount = passes;
+    harken::PlayableStartRequest request{};
+    request.root = image.Root();
+    const auto onset = KnownFiniteQueuePublishableStart(*engine);
+    const auto cutoff = engine->timelinePool.PublishCutoffFrame();
+    const auto checkReleased = [&]() {
+        EXPECT_FALSE(engine->runtimeRecreateRequired) << engine->runtimeFault.file << " " << engine->runtimeFault.line;
+        EXPECT_EQ(0u, engine->playableInstances.LiveCount());
+        EXPECT_EQ(0u, engine->voices.ActiveCount());
+        EXPECT_EQ(0u, engine->timelineArms.LiveCount());
+        EXPECT_EQ(0u, engine->timelineOccurrences.OccupiedCount());
+        EXPECT_EQ(0u, engine->queueInstances.LiveCount());
+        EXPECT_EQ(0u, engine->decisions.LiveCount());
+    };
+    if (exhaust) {
+        for (bool fillAttempts : {false, true}) {
+            QueueLaneCapacityPressure pressure(*engine);
+            if (fillAttempts) {
+                ASSERT_TRUE(pressure.ExhaustAttempts());
+            } else {
+                ASSERT_TRUE(pressure.Place(onset, engine->immediateActionLane.MaxEventsPerQuantum(), 0));
+            }
+            EXPECT_EQ(harken::PlayableStartStatus::Backpressure,
+                harken::StartPlayable(*engine, image.world, request).status);
+            checkReleased();
+        }
+    }
+    harken::PlayableStartResult started{};
+    for (unsigned i = 0; i < copies; ++i) {
+        started = harken::StartPlayable(*engine, image.world, request);
+        ASSERT_EQ(harken::PlayableStartStatus::Accepted, started.status);
+    }
+    EXPECT_EQ(cutoff, engine->timelinePool.PublishCutoffFrame());
+    const auto cycle = first.size() + second.size();
+    for (unsigned block = 0; block < 192; ++block) {
+        if (stop && block == 6)
+            ASSERT_EQ(harken::PlayableControlStatus::Ok, harken::StopPlayable(*engine, started.instance, 0));
+        if ((block >= firstUpdate && (block - firstUpdate) % period == 0) || block >= 160)
+            ASSERT_EQ(VN_OK, Vn_Update());
+        engine->nullBackend.Pump(1);
+        for (unsigned frame = 0; frame < 64; ++frame) {
+            const auto at = block * 64u + frame;
+            const bool active = !stop && at >= onset && at < onset + passes * cycle;
+            const float expected = active
+                ? copies * ((at - onset) % cycle < first.size() ? first.front() : second.front()) : 0.0f;
+            ASSERT_FLOAT_EQ(expected, engine->nullBackend.LastBlock()[frame * 2]) << "frame=" << at;
+        }
+    }
+    checkReleased();
+}
+
+TEST(PlayableStart, DirectInlineQueueKeepsBothSoundsAtTheAdmittedFramesAcrossLateUpdates) {
+    CheckDirectInlineQueue(2, 13, 0, 25, 1, 1);
+    CheckDirectInlineQueue(2, 96, 75, 75, 1, 1);
+    CheckDirectInlineQueue(2, 4096, 75, 25, 1, 1);
+    CheckDirectInlineQueue(14, 13, 75, 75, 7, 1);
+    CheckDirectInlineQueue(4, 96, 75, 75, 1, 2);
+}
+
+TEST(PlayableStart, DirectInlineQueueStopBeforeOnsetRetiresBothSounds) {
+    CheckDirectInlineQueue(2, 96, 75, 75, 1, 1, true);
+}
+
+TEST(PlayableStart, DirectInlineQueueCapacityRefusalReleasesEverythingBeforeRetry) {
+    CheckDirectInlineQueue(2, 13, 75, 75, 1, 1, false, true);
+}
+
 static void CheckDirectQueueWithoutHints(unsigned voices, unsigned period, unsigned firstUpdate = 0) {
     VnConfig config = harkentest::MakeNullConfig(voices, 64, 48000);
     harkentest::EngineSession session(config);

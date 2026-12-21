@@ -3033,7 +3033,8 @@ void PrepareQueueLookahead(harken::Engine& engine, harken::EnginePlayableService
     const auto limit = engine.voices.AvailableSlotCount();
     for (std::uint32_t count = 0; count < limit; ++count) {
         const auto& source = tail->chain;
-        if (engine.voices.AvailableSlotCount() <= 1u) break;
+        const auto available = engine.voices.AvailableSlotCount();
+        if (available == 0 || (available == 1 && !row.HasFixedQueueStart())) break;
         if (!source.recorded || !source.original.Valid() || !source.successorDecision.Valid() ||
             !harken::IsBoundKnownCompletionPredicate(source.completion) ||
             source.completion.absoluteLogicalCompleteFrame >= engine.timelinePool.WindowEndFrame()) break;
@@ -3051,6 +3052,13 @@ void PrepareQueueLookahead(harken::Engine& engine, harken::EnginePlayableService
                 program, next.currentChildOrdinal, &child) || child == nullptr ||
             child->playable.kind != harken::PlayableKindV1::Sound ||
             child->playable.stableId == source.leaf.stableId) break;
+        // Keep one voice for further progress unless this fixed start can
+        // cover the entire remaining queue before the first control tick.
+        if (available == 1) {
+            harken::EffectiveQueueState following{};
+            if (ResolveQueueStep(engine, program, row.QueueRandomSeed(), next, &following) !=
+                harken::QueueSequenceStepStatus::NaturalEnd) break;
+        }
         const auto previousResult = row.Invocation().actionTerminalResult;
         const auto previousReason = row.Invocation().actionTerminalReason;
         harken::EngineQueueProgramBank* following = nullptr;

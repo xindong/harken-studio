@@ -910,7 +910,7 @@ bool CollectInitialScheduleTransport(harken::Engine& engine,
     std::uint32_t& frameCount, bool& hasPagePlay) noexcept {
     return VisitInitialScheduleAttempts(engine, root, [&](auto& scratch) noexcept {
         if (scratch.row == nullptr) return false;
-        const bool page = !scratch.row->pendingImmediateEntry;
+        const bool page = !scratch.row->pendingImmediateEntry && !scratch.row->HasFixedQueueStart();
         hasPagePlay = hasPagePlay || page;
         scratch.initialCommandBase = commandCount;
         for (std::uint32_t leaf = 0; leaf < scratch.voiceStartCount; ++leaf) {
@@ -1577,6 +1577,37 @@ bool PrepareStaticScheduleExecution(
     return true;
 }
 
+// A fixed Direct queue needs the same audio-clock transport for its
+// initial sound and its already prepared conditional successor.
+static bool PrepareDirectQueueLane(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
+    harken::LogicCommitSequence sequence) noexcept {
+    const auto& program = FrozenInitialQueueProgram(row, 0, row.schedule);
+    harken::ImmediateLaneEvent event{};
+    std::uint32_t count = 0;
+    if (!AppendQueueLaneProgram(program, {&event, 1}, count) || count != 1) return false;
+    event.armProgramGeneration = program.runtimeProgram.programGeneration;
+    event.event.logicCommitSequence = sequence;
+    event.event.transactionId = sequence;
+    try {
+        row.sourceStartLanes.push_back(std::make_unique<harken::EngineSourceStartLane>());
+    } catch (...) {
+        harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
+        return false;
+    }
+    auto& held = *row.sourceStartLanes.back();
+    held.onset = event.fixedFrame;
+    if (!engine.immediateActionLane.Reserve(row.rootInstance, {1, 0, 0, 1}, &held.lane, &held.original)) {
+        row.sourceStartLanes.pop_back();
+        return false;
+    }
+    if (!engine.immediateActionLane.Prepare(held.lane, &event, 1) ||
+        !engine.immediateActionLane.TryPlaceExactPrivate(held.lane, held.onset)) {
+        ServiceSourceStartLanes(engine, row, true);
+        return false;
+    }
+    return true;
+}
+
 harken::PlayableStartResult PrepareDirectPlayableStart(
     harken::Engine& engine, const harken::PlayableWorldViewV1& world,
     const harken::PlayableStartRequest& request, std::uint64_t admittedFrame) noexcept {
@@ -1601,6 +1632,8 @@ harken::PlayableStartResult PrepareDirectPlayableStart(
             engine.commands.CancelReservedBatch(&scratch->directCommandReservation);
             scratch->directCommandsReserved = false;
         }
+        if (scratch->row != nullptr && !scratch->row->sourceStartLanes.empty())
+            ServiceSourceStartLanes(engine, *scratch->row, true);
         // A nested adapter can already have completed this exact private rollback.
         const bool alreadyReleased = scratch->storage.generation == token.generation &&
             scratch->storage.phase == harken::EngineFrontierAttemptPhase::Free &&
@@ -1737,6 +1770,12 @@ harken::PlayableStartResult PrepareDirectPlayableStart(
     if (!privateNativePlacement && !VisitInitialScheduleAttempts(engine, *scratch, [&](auto& child) noexcept {
             return child.row != nullptr && FreezeInitialQueuePrograms(engine, *child.row);
         })) return fail(VN_BACKPRESSURE);
+    // Reserve while the attempt is still private and fully reversible.
+    const bool directQueueLane = context.directQueueFixedStart && !privateNativePlacement &&
+        scratch->queueHasContinuation && scratch->row->queueMode && scratch->voiceStartCount == 1 &&
+        harken::IsBoundKnownCompletionPredicate(scratch->row->QueuePayload().queueCurrentCompletion);
+    if (directQueueLane && !PrepareDirectQueueLane(engine, *scratch->row, issue.Sequence()))
+        return fail(VN_BACKPRESSURE);
     std::uint32_t commandCount = 0, frameCount = 0;
     bool page = false;
     if (!CollectInitialScheduleTransport(engine, *scratch, commandCount, frameCount, page))
@@ -1799,6 +1838,11 @@ harken::PlayableStartResult PrepareDirectPlayableStart(
         scratch->directCommandsReserved = false;
         if (heldNativePlacement) scratch->initialNativeSourcesPublished = true;
     }
+    if (directQueueLane) {
+        auto& held = *scratch->row->sourceStartLanes.back();
+        if (!engine.immediateActionLane.PinArms(held.lane, engine.timelineArms) ||
+            !engine.immediateActionLane.Publish(held.lane)) return fail(VN_DEVICE_ERROR, true);
+    }
     PublishInitialScheduleMonitorSelections(engine, *scratch);
     if (scratch->row->queueMode && scratch->queueHasContinuation && scratch->queueProgram != nullptr) {
         auto& row = *scratch->row;
@@ -1819,6 +1863,8 @@ harken::PlayableStartResult PrepareDirectPlayableStart(
                 row.queueSignalOnlyNoOverlap = true;
             } else if (successor == QueueContinuationPrepareStatus::NaturalEnd) {
                 row.queueNaturalEnd = true;
+            } else if (directQueueLane && row.queueContinuationPrepared && row.QueueFiling().queueDecisionCommitted) {
+                PrepareQueueLookahead(engine, row, world, *scratch->queueProgram);
             }
         }
     }

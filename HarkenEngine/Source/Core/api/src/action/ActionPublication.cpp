@@ -3183,7 +3183,8 @@ bool CommitInitialPlayableAttempt(
       if (scratch.initialForestPublication || delegatesScheduleChild || row.zeroWorkMarker ||
           (row.scheduleLeafCount == 0 && row.hasZeroWorkCompletion && scratch.voiceStartCount == 0)) {
         postedAll = true;
-      } else if (row.pendingImmediateEntry || row.pendingDirectStartBinding || row.scheduleSourceCohort != nullptr) {
+      } else if (row.pendingImmediateEntry || row.pendingDirectStartBinding || row.scheduleSourceCohort != nullptr ||
+                 row.HasFixedQueueStart()) {
         postedAll = true;
       } else if (scratch.queueCurrentStartTransactions.Valid() || !scratch.queueCurrentDeferredStarts.empty()) {
         postedAll = !scratch.queueCurrentStartTransactions.Valid() || engine.timelinePool.CommitPreparedTransactionBatch(

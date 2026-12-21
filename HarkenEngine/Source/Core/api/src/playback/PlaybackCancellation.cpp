@@ -792,7 +792,19 @@ bool CancelDirectFrontierAttempt(harken::Engine& engine,
         if (!CancelPreparedDirectExposureOwner(&scratch.directExposureOwnerContext)) return false;
         for (std::uint32_t index = scratch.queueFutureAttemptCount; index-- > 0;)
             if (!CancelQueueFutureAttemptOwner(&scratch.storage.queueFutureOwners[index])) return false;
-        if (scratch.pendingScheduleChild != nullptr && scratch.row != nullptr && scratch.row->queueMode) {
+        // A root queue can be refused before the initial owner ledger is built,
+        // just like a schedule child. Roll back the actual factory reservations.
+        if (scratch.row != nullptr && scratch.row->queueMode) {
+            if (scratch.queueDecision.Valid() && scratch.queueDecisionOwnerContext.reservation == nullptr) {
+                scratch.queueDecisionOwnerContext.table = &engine.decisions;
+                scratch.queueDecisionOwnerContext.reservation = &scratch.queueDecision;
+            }
+            if (scratch.queueInstance.Valid() && scratch.queueInstanceOwnerContext.prepared == nullptr) {
+                scratch.queueInstanceOwnerContext = {&engine.queueInstances, &scratch.queueInstance,
+                    &scratch.queueInstanceCommitted, &engine.actionQueueInstanceOwnerCancelAttemptsForTest, false};
+                scratch.queueInstanceOwnerContext.engine = &engine;
+                scratch.queueInstanceOwnerContext.service = scratch.row;
+            }
             if (!scratch.actionResourceOwnerContext.scratch)
                 scratch.actionResourceOwnerContext = {&engine, &scratch, scratch.row};
             if (!CancelPreparedActionResourceOwner(&scratch.actionResourceOwnerContext) ||

@@ -111,6 +111,7 @@ struct ContainerPreparationContext {
     harken::EngineScheduleCohortSource* fixedGroupSource = nullptr;
     bool initialMediaWaitAllowed = false;
     bool directQueueSignalOnlyNoOverlap = false;
+    bool directQueueFixedStart = false;
     bool allowImmediateLane = true;
     void ApplyDeferredVariables(const VnObjectId* ids, std::uint32_t count, float* values) const noexcept {
         const auto* plan = actionQueueInitialization.plan;

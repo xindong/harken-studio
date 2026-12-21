@@ -637,10 +637,11 @@ bool PrepareContainerSingleLeaf(
     const bool scheduledHandoff = context.privateScheduleOwner != nullptr && musicParent != nullptr &&
         (ordinaryHandoff || HasMusicScheduleAncestor(engine, *musicParent) ||
          (musicParent->scheduleAggregate != nullptr && musicParent->scheduleAggregate->ordinary != nullptr));
-    // A Direct queue admitted without timing metadata has no control
-    // lead. Its first resident arm can publish on installation.
-    const bool directResident = directQueueSource && context.directQueueSignalOnlyNoOverlap &&
-        !retainedVoice.Input().facts->streamed;
+    // A fixed resident start must be ready when the audio clock reaches
+    // its lane, even if no control update has filed a timeline page.
+    if (directQueueSource && retainedVoice.Input().facts->streamed) context.directQueueFixedStart = false;
+    const bool directResident = directQueueSource && !retainedVoice.Input().facts->streamed &&
+        (context.directQueueSignalOnlyNoOverlap || context.directQueueFixedStart);
     const bool publishOnInstallation = (scheduledHandoff || directResident) && !admissionGroup.Valid() &&
         !pendingImmediateEntry && !row->pendingDirectStartBinding && !retainOriginalQueueCurrentSource;
     // The native Queue entry owns only the Start operation; SourceTerminal

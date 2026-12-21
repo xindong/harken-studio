@@ -2031,7 +2031,9 @@ void ServiceSourceStartLanes(harken::Engine& engine, harken::EnginePlayableServi
             ++it;
             continue;
         }
-        if (!engine.ReturnSourceStartLane(held.sourceArm, held.source)) {
+        // Only deferred sources borrow a separate source lifetime. A fixed
+        // resident queue start is fully pinned by its lane and arm readers.
+        if (held.sourceArm.Valid() && !engine.ReturnSourceStartLane(held.sourceArm, held.source)) {
             engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             return;
         }

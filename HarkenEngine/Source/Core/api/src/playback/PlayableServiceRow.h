@@ -370,6 +370,9 @@ public:
         assert(featureArrays_ != nullptr);
         return featureArrays_->queuePayload;
     }
+    bool HasFixedQueueStart() const noexcept {
+        return queueMode && !sourceStartLanes.empty() && !sourceStartLanes.front()->sourceArm.Valid();
+    }
     bool HasFeatureArrays() const noexcept { return featureArrays_ != nullptr; }
     EngineQueueRuntimeViews& QueueRuntimeViews() noexcept {
         assert(featureArrays_ != nullptr);

@@ -2493,7 +2493,7 @@ public:
         for (auto& row : playableServices) {
             for (auto& held : row.sourceStartLanes) {
                 held->original.Return();
-                const bool returned = ReturnSourceStartLane(held->sourceArm, held->source);
+                const bool returned = !held->sourceArm.Valid() || ReturnSourceStartLane(held->sourceArm, held->source);
                 assert(returned);
                 (void)returned;
             }

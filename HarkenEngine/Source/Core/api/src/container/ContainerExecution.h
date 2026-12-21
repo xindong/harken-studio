@@ -1118,6 +1118,10 @@ engine.RequireRecreation(nestedQueueFrontier.queue.failureCategory);
         }
         const std::array<std::uint32_t, 1> selectedOrdinals{
             selected->stableChildOrdinal};
+        context.directQueueFixedStart = context.directRoot && scratch->directExecution &&
+            !context.parentService.Valid() && step == harken::QueueSequenceStepStatus::Successor &&
+            rootProgram->transitionProgramIndex == UINT32_MAX && !context.directQueueSignalOnlyNoOverlap &&
+            selected->timingHint.kind == harken::ChildTimingHintKindV2::InlineSound;
         if (!PrepareContainerSingleLeaf(context, operations, scratch, root,
                 selectedOrdinals.data(),
                 static_cast<std::uint32_t>(selectedOrdinals.size()),
