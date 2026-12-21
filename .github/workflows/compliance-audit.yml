@@ -19,6 +19,7 @@ jobs:
     permissions:
       contents: read
       issues: write
+      pull-requests: write
     concurrency: compliance-${{ github.event_name == 'pull_request' && github.run_id || 'issues' }}
     steps:
       - name: Checkout full repository tree
