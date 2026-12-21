@@ -365,12 +365,9 @@ bool AssetRegistry::updateSourceFile(uint32_t sourceID, const AudioMetadata& met
 
     bool sourceStateMatches = false;
     if (verifySourceState) {
-        QFile source(absolutePath);
         bool reusable = false;
-        if (openSourceFile(source)) {
-            const QByteArray currentState = sourceFileState(source, &reusable);
-            sourceStateMatches = reusable && currentState == existingSourceState;
-        }
+        const QByteArray currentState = querySourceFileState(absolutePath, &reusable);
+        sourceStateMatches = reusable && currentState == existingSourceState;
     }
 
     QMutexLocker lock(&mutex_);

@@ -610,6 +610,29 @@ TEST_F(ProjectExplorerResourcesTest, SourceFileOperationsDirtyStateMatchesNetSav
     EXPECT_FALSE(SourceFileSystem::hasUncommittedChanges());
     EXPECT_FALSE(manager.hasUnsavedChanges());
 
+    // Undo past a save point (removing a saved resource file) then redo it back: net change returns to zero.
+    {
+        const QString savedThenUndoneInput = tempDir_.filePath(QStringLiteral("UndoRedoSaved.wav"));
+        writeWavF32(savedThenUndoneInput, {0.0f, 0.35f, -0.35f, 0.0f});
+        QString error;
+        auto createCmd = SourceFileSystem::replaceFiles(
+            {{QStringLiteral("UndoRedoSaved.wav"), savedThenUndoneInput}}, &error);
+        ASSERT_NE(createCmd, nullptr) << error.toStdString();
+        undo.push(createCmd.release());
+        ASSERT_TRUE(SourceFileSystem::hasUncommittedChanges());
+        ASSERT_TRUE(manager.saveProject());
+        ASSERT_FALSE(SourceFileSystem::hasUncommittedChanges());
+        ASSERT_FALSE(manager.hasUnsavedChanges());
+
+        ASSERT_TRUE(undo.undo());
+        EXPECT_TRUE(SourceFileSystem::hasUncommittedChanges());
+        EXPECT_TRUE(manager.hasUnsavedChanges());
+
+        ASSERT_TRUE(undo.redo());
+        EXPECT_FALSE(SourceFileSystem::hasUncommittedChanges());
+        EXPECT_FALSE(manager.hasUnsavedChanges());
+    }
+
     // Replace uncommitted, then close without saving (discard) -> rolls back on disk, clean on reopen.
     const QString projectPath = manager.currentProject()->projectPath;
     const QString committedPath = registry.getAsset(sourceID)->absolutePath;
@@ -786,6 +809,28 @@ TEST_F(ProjectExplorerResourcesTest, ReopenScanPreservesUnchangedBuildSourceStat
         ASSERT_TRUE(openSourceFile(file));
         expectedUnchangedState = sourceFileState(file, &reusable);
     }
+    {
+        bool queryReusable = false;
+        const QByteArray queriedState = querySourceFileState(unchangedPath, &queryReusable);
+        EXPECT_EQ(queryReusable, reusable);
+        EXPECT_EQ(queriedState, expectedUnchangedState);
+    }
+#ifdef Q_OS_WIN
+    if (reusable) {
+        // Attributes-only query must not block or fail when an external writer holds a shared handle.
+        const HANDLE writer = CreateFileW(
+            reinterpret_cast<LPCWSTR>(unchangedPath.utf16()),
+            GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        ASSERT_NE(writer, INVALID_HANDLE_VALUE);
+        const auto closeWriter = qScopeGuard([&]() { CloseHandle(writer); });
+        bool queryReusable = false;
+        const QByteArray queriedState = querySourceFileState(unchangedPath, &queryReusable);
+        EXPECT_TRUE(queryReusable);
+        EXPECT_EQ(queriedState, expectedUnchangedState);
+    }
+#endif
     const QByteArray initialUnchangedState = registry.getAsset(unchangedID)->sourceState;
     EXPECT_EQ(initialUnchangedState, reusable ? expectedUnchangedState : QByteArray());
 

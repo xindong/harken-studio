@@ -678,4 +678,64 @@ TEST_F(ProjectPlatformCommand, PackExportSelectionReadbackRoundTripsWithoutRevis
         {"id", actionCId}, {"all_platforms", false}, {"platform_ids", QJsonArray{mobileId}}, {"explicit", true}}));
 }
 
+TEST_F(ProjectPlatformCommand, ProjectLevelChangesKeepItemSaveStateCacheAccurate)
+{
+    auto& actions = ActionManager::instance();
+    const auto createMobile = actions.execute("create_project_platform",
+        {{"name", "Mobile"}, {"base_platform", "Android"}}, ActionSource::IPC);
+    ASSERT_TRUE(createMobile.success) << createMobile.errorMessage.toStdString();
+    const QUuid mobileGuid(createMobile.data.value("platform_id").toString());
+    ASSERT_FALSE(mobileGuid.isNull());
+
+    auto* layer = manager().createItem(nullptr, "LayerA", ProjectItem::Type::Layer);
+    auto* untouched = manager().createItem(nullptr, "LayerB", ProjectItem::Type::Layer);
+    ASSERT_NE(layer, nullptr);
+    ASSERT_NE(untouched, nullptr);
+    const QString layerGuid = layer->guid().toString(QUuid::WithoutBraces);
+    const QString mobileScope = Platforms::idString(mobileGuid);
+    const auto setOverride = actions.execute("set_field_group_field", {
+        {"definition_id", layerGuid}, {"group", "output"},
+        {"platform_ids", QJsonArray{mobileScope}}, {"field", "outputBusVolume"}, {"value", -6.0}
+    }, ActionSource::IPC);
+    ASSERT_TRUE(setOverride.success) << setOverride.errorMessage.toStdString();
+    ASSERT_TRUE(manager().saveProject());
+    undo().clear();
+    ASSERT_FALSE(manager().hasUnsavedChanges());
+    EXPECT_FALSE(manager().isItemDirty(*layer));
+    EXPECT_FALSE(manager().isItemDirty(*untouched));
+
+    // Pure project-level edits mark the project unsaved without falsely dirtying objects.
+    ASSERT_TRUE(actions.execute("set_pack_build_output_dir", {{"path", "OutPacks"}}, ActionSource::IPC).success);
+    EXPECT_TRUE(manager().hasUnsavedChanges());
+    EXPECT_FALSE(manager().isItemDirty(*layer));
+    EXPECT_FALSE(manager().isItemDirty(*untouched));
+
+    ASSERT_TRUE(actions.execute("set_project_languages", {{"languages", QJsonArray{"en_US"}}}, ActionSource::IPC).success);
+    EXPECT_TRUE(manager().hasUnsavedChanges());
+    EXPECT_FALSE(manager().isItemDirty(*layer));
+
+    ASSERT_TRUE(actions.execute("rename_project_platform",
+        {{"platform_id", Platforms::idString(mobileGuid)}, {"name", "Handheld"}}, ActionSource::IPC).success);
+    EXPECT_TRUE(manager().hasUnsavedChanges());
+    EXPECT_FALSE(manager().isItemDirty(*layer));
+
+    // Deleting a platform that cleans an item's platform override still marks that item dirty.
+    ASSERT_TRUE(actions.execute("delete_project_platform",
+        {{"platform_id", Platforms::idString(mobileGuid)}}, ActionSource::IPC).success);
+    EXPECT_TRUE(manager().hasUnsavedChanges());
+    EXPECT_TRUE(manager().isItemDirty(*layer));
+    EXPECT_FALSE(manager().isItemDirty(*untouched));
+
+    // Undoing back through all project-level edits restores clean item and project states.
+    ASSERT_TRUE(undo().undo());
+    EXPECT_FALSE(manager().isItemDirty(*layer));
+    EXPECT_TRUE(manager().hasUnsavedChanges());
+    ASSERT_TRUE(undo().undo());
+    ASSERT_TRUE(undo().undo());
+    ASSERT_TRUE(undo().undo());
+    EXPECT_FALSE(manager().isItemDirty(*layer));
+    EXPECT_FALSE(manager().isItemDirty(*untouched));
+    EXPECT_FALSE(manager().hasUnsavedChanges());
+}
+
 }

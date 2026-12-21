@@ -159,11 +159,10 @@ struct FolderSaveState::Data
         hasDirtyFolders = dirtyFolder;
     }
 
-    void recomputeAll(const ProjectData& project, const FolderSaveState& owner) const
+    void recomputeAll(const ProjectData& project) const
     {
         QHash<const PhysicalFolder*, QString> currentFolderPaths;
         refreshFolders(project, &currentFolderPaths);
-        (void)owner;
 
         dirtyObjectBuckets.clear();
         const auto& registry = project.registry();
@@ -186,10 +185,10 @@ struct FolderSaveState::Data
         synced = true;
     }
 
-    void sync(const ProjectData& project, const FolderSaveState& owner) const
+    void sync(const ProjectData& project) const
     {
         if (!synced) {
-            recomputeAll(project, owner);
+            recomputeAll(project);
             return;
         }
         const auto& registry = project.registry();
@@ -198,7 +197,7 @@ struct FolderSaveState::Data
             return;
         const ObjectChanges changes = registry.changesSince(syncedRevision);
         if (!changes.complete) {
-            recomputeAll(project, owner);
+            recomputeAll(project);
             return;
         }
         if (changes.folders)
@@ -326,13 +325,13 @@ bool FolderSaveState::isFolderDirty(const ProjectData& project, const PhysicalFo
 
 bool FolderSaveState::hasUnsavedChanges(const ProjectData& project) const
 {
-    data_->sync(project, *this);
+    data_->sync(project);
     return data_->cachedUnsaved;
 }
 
 QSet<QString> FolderSaveState::bucketsWithPendingFileChanges(const ProjectData& project) const
 {
-    data_->sync(project, *this);
+    data_->sync(project);
     return data_->cachedPendingBuckets;
 }
 

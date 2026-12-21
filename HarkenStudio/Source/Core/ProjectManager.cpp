@@ -922,7 +922,6 @@ ProjectManager::ProjectManager(QObject* parent)
         if (!m_closing && propertyName != QLatin1String("dirty"))
             emit saveStateChanged();
     });
-    connect(this, &ProjectManager::itemPropertyPreviewed, this, notifySaveState);
     connect(this, &ProjectManager::busChanged, this, notifySaveState);
     connect(this, &ProjectManager::folderCreated, this, notifySaveState);
     connect(this, &ProjectManager::folderRenamed, this, notifySaveState);

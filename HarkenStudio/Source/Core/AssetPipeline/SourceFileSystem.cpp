@@ -516,7 +516,7 @@ bool hasPendingNetChanges()
     root.isDir = true;
     root.baselinePath = QString();
     QSet<QString> removedBaselineDirs;
-    bool removedBaselineFile = false;
+    QMap<QString, VirtualFileState> removedBaselineFiles;
 
     for (const Change& change : pendingChanges) {
         if (change.after) {
@@ -544,8 +544,9 @@ bool hasPendingNetChanges()
                 it->second->currentContent = after;
             }
             if (!it->second->currentContent->exists) {
-                if (it->second->baselineContent && it->second->baselineContent->exists)
-                    removedBaselineFile = true;
+                if (it->second->baselinePath && it->second->baselineContent
+                    && it->second->baselineContent->exists)
+                    removedBaselineFiles.insert(*it->second->baselinePath, *it->second->baselineContent);
                 parent->children.erase(it);
             }
         } else if (change.directory && change.from.isEmpty()) {
@@ -600,17 +601,24 @@ bool hasPendingNetChanges()
         }
     }
 
-    if (removedBaselineFile)
-        return true;
-
     const auto hasDiff = [&](auto&& self, const VirtualNode& node, const QString& path) -> bool {
         if (!path.isEmpty()) {
             if (!node.isDir) {
-                if (!node.baselinePath || path != *node.baselinePath)
-                    return true;
-                if (node.baselineContent && node.currentContent
-                    && *node.baselineContent != *node.currentContent)
-                    return true;
+                if (node.baselinePath) {
+                    if (path != *node.baselinePath)
+                        return true;
+                    if (node.baselineContent && node.currentContent
+                        && *node.baselineContent != *node.currentContent)
+                        return true;
+                } else {
+                    const auto removed = removedBaselineFiles.find(path);
+                    if (removed != removedBaselineFiles.end() && node.currentContent
+                        && *node.currentContent == removed.value()) {
+                        removedBaselineFiles.erase(removed);
+                    } else {
+                        return true;
+                    }
+                }
             } else {
                 if (node.baselinePath) {
                     if (path != *node.baselinePath)
@@ -627,7 +635,9 @@ bool hasPendingNetChanges()
         return false;
     };
 
-    return hasDiff(hasDiff, root, QString()) || !removedBaselineDirs.isEmpty();
+    return hasDiff(hasDiff, root, QString())
+        || !removedBaselineDirs.isEmpty()
+        || !removedBaselineFiles.isEmpty();
 }
 
 }
