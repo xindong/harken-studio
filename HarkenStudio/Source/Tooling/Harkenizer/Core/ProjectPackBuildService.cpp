@@ -89,6 +89,11 @@ Result run(const Request& request)
     }
 
     options.outputApproval = preflight.approval;
+    options.waveformLocks = preflight.waveformLocks;
+    if (cleanupScope) {
+        cleanupScope->waveformLocks = preflight.waveformLocks;
+        cleanupScope->skippedWaveformDirectories = preflight.skippedWaveformCleanupDirs;
+    }
     result.preflightSucceeded = true;
     result.allPlatformsSucceeded = true;
     if (request.preflightFinished) request.preflightFinished();
@@ -176,6 +181,9 @@ Result run(const Request& request)
         result.finalizationResult = ProjectPackExporter::FinalizePackExport(
             request.outputRoot, project, knownPlatforms, cleanRedundantExports,
             outputs, request.options.cancelCheck, cleanupScope, preflight.approval.get());
+        options.waveformLocks.clear();
+        preflight.waveformLocks.clear();
+        if (cleanupScope) cleanupScope->waveformLocks.clear();
         if (cleanRedundantExports && result.finalizationResult.success) {
             QMap<QString, QJsonArray> retained;
             for (const auto& built : result.platforms)

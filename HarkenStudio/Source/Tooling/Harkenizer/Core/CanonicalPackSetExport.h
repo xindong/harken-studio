@@ -51,6 +51,8 @@ struct PackOutputPreflightResult
     QString error;
     std::shared_ptr<const PackOutputApproval> approval;
     std::vector<PackOutputPreflightPlatform> platforms;
+    QStringList skippedWaveformCleanupDirs;
+    std::vector<std::pair<QString, std::shared_ptr<QLockFile>>> waveformLocks;
 };
 
 PackOutputPreflightResult PreflightPackOutputs(

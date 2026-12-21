@@ -60,6 +60,7 @@ namespace ProjectPackExporterInternal {
         std::shared_ptr<const PackOutputApproval> outputApproval;
         PackMediaPreparation* mediaPreparation = nullptr;
         QMap<QString, std::shared_ptr<QLockFile>> platformLocks;
+        std::vector<std::pair<QString, std::shared_ptr<QLockFile>>> waveformLocks;
         QString currentWorldOutputPath;
         QString waveformOutputDir;
         QString language;
@@ -194,6 +195,8 @@ public:
         QMap<QString, QStringList> recordedPackPaths;
         QString waveformDirectory;
         QStringList recordedWaveformPaths;
+        QStringList skippedWaveformDirectories;
+        std::vector<std::pair<QString, std::shared_ptr<QLockFile>>> waveformLocks;
     };
 
     static RedundantExportScope redundantExportScope(const QString& baseDir,
