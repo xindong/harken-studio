@@ -110,7 +110,7 @@ public:
                 next.m_singletonRepresentative[target] = representative[source];
             }
             // The first multi-input send in processing order owns the block's
-            // impact flags. Singleton targets keep their float PCM detector.
+            // impact energies. Singleton targets keep their float PCM detector.
             std::fill(representative.begin(), representative.end(), UINT32_MAX);
             std::size_t lanes = 0;
             for (std::uint32_t target = 0; target < targets; ++target) {
@@ -129,9 +129,9 @@ public:
                     send.impactOwner = owner;
                 }
             }
-            std::size_t flagCount = 0;
-            if (!Multiply(lanes, format.capacityFrames, flagCount)) return false;
-            next.m_sharedImpacts.resize(flagCount);
+            std::size_t impactCount = 0;
+            if (!Multiply(lanes, format.capacityFrames, impactCount)) return false;
+            next.m_sharedImpacts.resize(impactCount);
             next.m_prepared = true;
             Swap(next);
             return true;
@@ -283,14 +283,15 @@ public:
                     }
                     if (connection.reuseImpact) {
                         const auto& owner = m_connections[connection.impactOwner];
-                        const auto* flags = m_sharedImpacts.data() + static_cast<std::size_t>(owner.impactLane) * stride;
-                        for (std::uint32_t n = 0; n < frames; ++n) impacts[n] |= flags[n];
+                        const auto* sharedEnergy = m_sharedImpacts.data() + static_cast<std::size_t>(owner.impactLane) * stride;
+                        for (std::uint32_t n = 0; n < frames; ++n)
+                            impacts[n] = std::max(impacts[n], sharedEnergy[n]);
                         connection.energy = owner.energy;
                         connection.baseline = owner.baseline;
                     } else {
                         for (std::uint32_t n = 0; n < frames; ++n) {
-                            const auto hit = DuckingImpact(m_peakEnergy[n], connection.baseline, m_detector.baseline);
-                            impacts[n] |= hit;
+                            const auto hit = DuckingImpactEnergy(m_peakEnergy[n], connection.baseline, m_detector.baseline);
+                            impacts[n] = std::max(impacts[n], hit);
                             if (shared) shared[n] = hit;
                         }
                     }
@@ -347,7 +348,7 @@ public:
     }
 
     // Single sends reuse the receiver's detector, including aliased PCM.
-    const std::uint8_t* Impacts(std::uint32_t target) const noexcept {
+    const double* Impacts(std::uint32_t target) const noexcept {
         if (!m_open || !HasMultipleInputs(target))
             return nullptr;
         return m_impacts.data() + static_cast<std::size_t>(target) * m_format.capacityFrames;
@@ -515,7 +516,7 @@ private:
     bool m_prepared = false, m_open = false, m_committed = false;
     std::vector<float> m_sourceBank, m_targetPcm, m_gainScratch;
     DuckingPreparedParameters m_detector{};
-    std::vector<std::uint8_t> m_impacts, m_sharedImpacts;
+    std::vector<double> m_impacts, m_sharedImpacts;
     std::vector<double> m_accumulator, m_peakEnergy;
     std::vector<Connection> m_connections;
     std::vector<std::uint32_t> m_order, m_targetOffsets, m_targetAlias, m_singletonRepresentative;

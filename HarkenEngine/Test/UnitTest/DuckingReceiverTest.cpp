@@ -17,19 +17,25 @@ harken::DuckingPreparedParameters Parameters(std::uint32_t rate = 48000) {
     return result;
 }
 
-TEST(DuckingReceiver, OneWayCurveIsZeroAtFloorAndSteepestAtFullScale) {
-    EXPECT_EQ(harken::DuckingOneWayLevel(0), 0);
-    EXPECT_EQ(harken::DuckingOneWayLevel(harken::kDuckingCurveFloorEnergy), 0);
-    EXPECT_EQ(harken::DuckingOneWayLevel(.01), 0);
-    EXPECT_DOUBLE_EQ(harken::DuckingOneWayLevel(1), harken::kDuckingCurveScale);
-    EXPECT_DOUBLE_EQ(harken::DuckingOneWayLevel(4), harken::kDuckingCurveScale);
-    // -9 dBFS sits halfway up the 18 dB range: one eighth of full depth.
-    EXPECT_NEAR(harken::DuckingOneWayLevel(std::pow(10.0, -.9)), harken::kDuckingCurveScale / 8, 1e-14);
-    EXPECT_GT(harken::DuckingOneWayLevel(1) - harken::DuckingOneWayLevel(.5),
-        harken::DuckingOneWayLevel(.5) - harken::DuckingOneWayLevel(.25));
+TEST(DuckingReceiver, OneWayDepthTracksRatioBelowFormerAbsoluteFloor) {
+    for (float main : {1.f, .0625f, .00390625f}) {
+        for (float ratio : {0.f, .5f, 1.f, 2.f}) {
+            harken::DuckingReceiver receiver;
+            receiver.SetParameters(Parameters());
+            std::array<float, 256> a, b;
+            a.fill(main * ratio);
+            b.fill(main);
+            const float* sides[]{a.data()};
+            const float* mains[]{b.data()};
+            std::array<double, 256> gains{};
+            for (int block = 0; block < 160; ++block)
+                ASSERT_TRUE(receiver.Process(mains, sides, 1, 256, nullptr, nullptr, 0, gains.data()));
+            EXPECT_NEAR(gains.back(), std::max(0., 1 - .5184 * ratio * ratio * ratio), 1e-9);
+        }
+    }
 }
 
-TEST(DuckingReceiver, OneWayFollowsDbfsCurveAndOneGainAcrossAllChannels) {
+TEST(DuckingReceiver, OneWayFollowsRelativeCurveAndOneGainAcrossAllChannels) {
     harken::DuckingReceiver receiver;
     const auto params = Parameters();
     receiver.SetParameters(params);
@@ -40,26 +46,24 @@ TEST(DuckingReceiver, OneWayFollowsDbfsCurveAndOneGainAcrossAllChannels) {
     const float* main[]{mainLeft.data(), mainRight.data()};
     const float* side[]{sideLeft.data(), sideRight.data()};
     double expectedGain = 1, audible = 1, baseline = 0;
-    std::uint32_t fastUntil = 0;
+    std::uint32_t fastUntil = 1200;
     for (std::uint32_t block = 0; block < 200; ++block) {
         ASSERT_TRUE(receiver.Process(main, side, 2, 256, nullptr, nullptr, 0, gains.data()));
         for (std::uint32_t n = 0; n < 256; ++n) {
             const double energy = static_cast<double>(sideRight[0]) * sideRight[0] *
                 (1 - std::pow(params.energyRise, block * 256.0 + n + 1));
-            const double desired = 1 - harken::kDuckingBaselineSlope *
-                harken::DuckingOneWayLevel(energy);
+            const double desired = 1 - .5184 * energy * std::sqrt(energy);
             const double alpha = desired < expectedGain ? params.attack : params.release;
             expectedGain = desired + alpha * (expectedGain - desired);
             const auto frame = block * 256 + n;
             baseline = energy + std::exp(-1.0 / 2400) * (baseline - energy);
-            if (energy > .045 && energy > baseline * 5) fastUntil = frame + 1200;
-            if (frame <= fastUntil || energy <= .045) audible = expectedGain;
+            if (energy * .5184 > .045 && energy > baseline * 5) fastUntil = frame + 1200;
+            if (frame <= fastUntil) audible = expectedGain;
             else audible = expectedGain + std::exp(-1.0 / 1920) * (audible - expectedGain);
             ASSERT_NEAR(gains[n], audible, 2e-14);
         }
     }
-    EXPECT_NEAR(gains.back(), 1 - harken::kDuckingBaselineSlope *
-        harken::DuckingOneWayLevel(static_cast<double>(sideRight[0]) * sideRight[0]), 2e-13);
+    EXPECT_NEAR(gains.back(), 1 - .5184 * std::pow(sideRight[0], 3), 2e-13);
     float* output[]{mainLeft.data(), mainRight.data()};
     harken::DuckingReceiver::Apply(output, 2, 256, gains.data());
     for (std::uint32_t n = 0; n < 256; ++n)
@@ -71,21 +75,21 @@ TEST(DuckingReceiver, SustainedGainRejectsRippleButAnotherSendCanReattack) {
     for (auto rate : {44100u, 48000u, 96000u}) {
         const auto p = Parameters(rate);
         DuckingSustain state;
-        std::uint8_t hit = 0;
+        double hit = 0;
         const auto ms = rate / 1000;
         for (unsigned i = 0; i < 100 * ms; ++i)
-            EXPECT_EQ(state.Process(.8, .09, p, &hit, 0), .8);
+            EXPECT_EQ(state.Process(.8, .09, p, &hit, 0, 1), .8);
         for (unsigned i = 0; i < 10 * ms; ++i)
-            ASSERT_GT(state.Process(.1, .09, p, &hit, 0), .63);
+            ASSERT_GT(state.Process(.1, .09, p, &hit, 0, 1), .63);
         hit = 1;
         for (unsigned i = 0; i < 6 * ms; ++i) {
-            state.Process(.1, .09, p, &hit, 0);
+            state.Process(.1, .09, p, &hit, 0, 1);
             hit = 0;
         }
         EXPECT_DOUBLE_EQ(state.output, .1);
         for (unsigned i = 0; i < 22 * ms; ++i)
-            state.Process(.1, .09, p, &hit, 0);
-        EXPECT_GT(state.Process(.9, .09, p, &hit, 0), .09);
+            state.Process(.1, .09, p, &hit, 0, 1);
+        EXPECT_GT(state.Process(.9, .09, p, &hit, 0, 1), .09);
         EXPECT_LT(state.output, .11);
     }
 }
@@ -103,23 +107,20 @@ TEST(DuckingReceiver, IndependentImpactSurvivesSignedCancellation) {
         ASSERT_TRUE(exchange.BeginBlock({1, 1, 1, block, block * 256, 256}));
         ASSERT_NE(exchange.Impacts(0), nullptr);
         EXPECT_EQ(exchange.Target(0, 0)[255], 0);
-        EXPECT_EQ(exchange.Impacts(0)[255], block == 1 || block == 2);
+        EXPECT_EQ(exchange.Impacts(0)[255] > 0, block == 1 || block == 2);
         ASSERT_TRUE(exchange.Capture(0, x, 0, 256));
         ASSERT_TRUE(exchange.Capture(1, y, 0, 256));
         ASSERT_TRUE(exchange.CommitBlock());
     }
 }
 
-TEST(DuckingReceiver, ConnectedDecayingTailReleasesWithoutRegrabBelowCurveFloor) {
+TEST(DuckingReceiver, ConnectedDecayingTailReleasesWithoutRegrab) {
     harken::DuckingReceiver receiver;
     const auto params = Parameters();
     receiver.SetParameters(params);
     constexpr std::uint32_t kBlock = 256, kBlocks = 188;
     constexpr double kTau = .1, kHz = 60;
-    // The tail's peak falls below the curve floor once exp(-t / kTau) < 10^(-18/20).
-    // Allow 50 ms for the level detector to forget the tail above the floor.
-    const double floorTime = -kTau * std::log(std::pow(10.0, harken::kDuckingCurveFloorDb / 20));
-    const auto floorFrame = static_cast<std::uint32_t>(std::ceil((floorTime + .05) * 48000));
+    constexpr auto recoveryFrame = 48000 / 4;
     std::array<float, kBlock> main, side;
     main.fill(1);
     const float* mains[]{main.data()};
@@ -135,12 +136,12 @@ TEST(DuckingReceiver, ConnectedDecayingTailReleasesWithoutRegrabBelowCurveFloor)
         for (std::uint32_t n = 0; n < kBlock; ++n) {
             const auto frame = block * kBlock + n;
             deepest = std::min(deepest, gains[n]);
-            if (frame > floorFrame)
-                ASSERT_NEAR(gains[n], 1 + (previous - 1) * params.release, 1e-14) << frame;
+            if (frame > recoveryFrame)
+                ASSERT_GE(gains[n], previous - 1e-14) << frame;
             previous = gains[n];
         }
     }
-    EXPECT_LT(deepest, .1);
+    EXPECT_LT(deepest, .9);
     EXPECT_GT(previous, .999);
 }
 
@@ -153,7 +154,7 @@ TEST(DuckingReceiver, MissingSourceReleasesAndResetClearsDetectionHistory) {
     std::array<double, 256> gains;
     for (int block = 0; block < 160; ++block)
         ASSERT_TRUE(receiver.Process(planes, planes, 1, 256, nullptr, nullptr, 0, gains.data()));
-    EXPECT_LT(gains.back(), 1e-10);
+    EXPECT_NEAR(gains.back(), .4816, 1e-10);
     const double before = gains.back();
     ASSERT_TRUE(receiver.Process(planes, nullptr, 1, 256, nullptr, nullptr, 0, gains.data()));
     for (std::uint32_t n = 0; n < 256; ++n)

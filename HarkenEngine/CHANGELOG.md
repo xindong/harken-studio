@@ -4,6 +4,7 @@
 
 ### Ducking
 
+- One-way ducking uses a cubic response to the ratio of sidechain RMS to the unducked target peak, so quiet pairs can still trigger ducking. Feedback paths retain their linear response.
 - One-way ducking now reduces gain flutter during sustained sounds while preserving fast attacks on new impacts. All receivers use a fixed 40 ms recovery time constant, including those in existing Packs.
 
 ### Deprecated APIs

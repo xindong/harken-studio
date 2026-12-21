@@ -37155,8 +37155,7 @@ TEST(PlayableStart, FormalSignalReceiversShareSoundAndContainerMembersAcrossWork
                 ASSERT_EQ(Vn_Update(), VN_OK);
             }
             ASSERT_FALSE(output.left.empty());
-            const double expected = .2 + .2 * (1 - harken::kDuckingBaselineSlope *
-                harken::DuckingOneWayLevel(.2 * .2) / .2);
+            const double expected = .2 + .2 * (1 - .5184);
             EXPECT_NEAR(output.left.back(), expected, 1e-5);
             // Isolate the raw voice contribution; aggregate amplitude alone
             // cannot distinguish accidental membership with this ducking law.

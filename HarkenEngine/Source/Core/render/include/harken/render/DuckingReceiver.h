@@ -32,23 +32,19 @@ inline constexpr float kDuckingDefaultReleaseMs = 1.031215f;
 // Every receiver recovers with this time constant. A shorter recovery lets the
 // gain follow the low-frequency ripple of a decaying sidechain tail.
 inline constexpr double kDuckingReleaseMs = 40.0;
-// One-way ducking depth is a cubic of the sidechain RMS level on a dBFS scale:
-// steepest at full scale and zero at or below kDuckingCurveFloorDb.
-inline constexpr double kDuckingCurveScale = 4.0;
-inline constexpr double kDuckingCurveFloorDb = -18.0;
-inline constexpr double kDuckingCurveFloorEnergy = 0.015848931924611134; // 10^(-18/10)
+// Compare the side RMS to the unducked main peak. The same normalization
+// drives the curve and transient thresholds, even for quiet pairs.
+inline constexpr double kDuckingReference = .72;
 
-inline double DuckingOneWayLevel(double energy) noexcept {
-    if (!(energy > kDuckingCurveFloorEnergy)) return 0;
-    const double u = 1.0 - 10.0 * std::log10(std::min(energy, 1.0)) / kDuckingCurveFloorDb;
-    return kDuckingCurveScale * u * u * u;
+inline double DuckingRelativeDepth(double normalizedEnergy) noexcept {
+    return normalizedEnergy * std::sqrt(normalizedEnergy) / kDuckingReference;
 }
 
 struct DuckingPreparedParameters {
     std::uint32_t sampleRate = 0;
     double energyRise = 0;
     double energyFall = 0;
-    double mainFall = 0;
+    double mainFall = 0, oneWayFall = 0;
     double attack = 0;
     double release = 0;
     double baseline = 0, transition = 0;
@@ -69,6 +65,7 @@ inline bool PrepareDuckingParameters(std::uint32_t sampleRate, float attackMs,
     next.energyRise = std::exp(-1000.0 / (sampleRate * 2.0));
     next.energyFall = std::exp(-1000.0 / (sampleRate * .5));
     next.mainFall = std::pow(.990, 48000.0 / sampleRate);
+    next.oneWayFall = std::exp(-1000.0 / (sampleRate * 2.073));
     next.attack = std::exp(-1000.0 / (sampleRate * static_cast<double>(attackMs)));
     next.release = std::exp(-1000.0 / (sampleRate * kDuckingReleaseMs));
     next.baseline = std::exp(-1000.0 / (sampleRate * 50.0));
@@ -86,10 +83,10 @@ inline bool PrepareDuckingParameters(std::uint32_t sampleRate, float attackMs,
 
 // Each send can announce a new impact even when another send masks its onset.
 // The signed mix remains the only input to the attenuation curve.
-inline bool DuckingImpact(double energy, double& baseline, double coefficient) noexcept {
+inline double DuckingImpactEnergy(double energy, double& baseline, double coefficient) noexcept {
     baseline = energy + coefficient * (baseline - energy);
     if (baseline < 1e-20) baseline = 0;
-    return energy > .045 && energy > baseline * 5;
+    return energy > baseline * 5 ? energy : 0;
 }
 
 struct DuckingSustain {
@@ -98,9 +95,10 @@ struct DuckingSustain {
     bool smoothing = false;
 
     double Process(double gain, double energy, const DuckingPreparedParameters& p,
-                   const std::uint8_t* impacts, std::uint32_t n) noexcept {
-        const bool active = energy > kDuckingCurveFloorEnergy;
-        const bool impact = impacts ? impacts[n] != 0 : DuckingImpact(energy, baseline, p.baseline);
+                   const double* impacts, std::uint32_t n, double scaleSquared) noexcept {
+        const bool active = energy * scaleSquared > .0001;
+        const double onset = impacts ? impacts[n] : DuckingImpactEnergy(energy, baseline, p.baseline);
+        const bool impact = onset * scaleSquared > .045;
         if (impacts) baseline = 0;
         if (impact || (active && !rearm)) transient = p.transientFrames;
         if (active) {
@@ -229,7 +227,7 @@ public:
                  std::uint32_t channels, std::uint32_t frames,
                  const double* preReference, const double* postReference,
                  double slope, double* gains, bool boundMain = false,
-                 const std::uint8_t* impacts = nullptr) noexcept {
+                 const double* impacts = nullptr) noexcept {
         const bool feedback = preReference != nullptr && postReference != nullptr;
         if (m_parameters.sampleRate == 0 || main == nullptr || gains == nullptr ||
             channels == 0 || channels > kMaxChannels ||
@@ -335,9 +333,9 @@ public:
                     sideEnergy = std::max(sideEnergy, m_energy[ch]);
                 }
                 }
-                mainEnvelope = std::max(mainPeak, mainEnvelope * m_parameters.mainFall);
-                double denominator = std::max(mainEnvelope, 1e-9);
-                double effectiveSlope = kDuckingBaselineSlope;
+                mainEnvelope = std::max(mainPeak, mainEnvelope *
+                    (feedback ? m_parameters.mainFall : m_parameters.oneWayFall));
+                double depth = 0, scaleSquared = 0;
                 // A temporary feedforward interval still consumes audio time.
                 // Do not resurrect a frozen reference when a return path reopens.
                 preEnvelope *= m_parameters.mainFall;
@@ -349,23 +347,24 @@ public:
                         ? std::max(0.0, postReference[n]) : 0;
                     preEnvelope = std::max(pre, preEnvelope);
                     postEnvelope = std::max(post, postEnvelope);
-                    denominator = std::max(std::max(denominator, preEnvelope), postEnvelope);
-                    effectiveSlope = slope;
+                    // Preserve the linear law used to bound feedback.
+                    const double denominator = std::max(std::max(mainEnvelope, 1e-9),
+                                                        std::max(preEnvelope, postEnvelope));
+                    depth = slope * std::sqrt(sideEnergy) / denominator;
+                } else if (mainEnvelope > 1e-9) {
+                    const double scale = kDuckingReference / mainEnvelope;
+                    scaleSquared = scale * scale;
+                    depth = DuckingRelativeDepth(sideEnergy * scaleSquared);
                 }
-                // One-way ducking follows the dBFS curve so a decaying tail lets
-                // go early. Cyclic receivers keep the linear law their slope
-                // bound was derived for.
-                const double level = feedback ? std::sqrt(sideEnergy)
-                    : DuckingOneWayLevel(sideEnergy);
                 // A removed input is distinct from a still-connected zero signal.
                 // Consume detector time above, but do not re-attack stale energy
                 // when leaving a feedback component after its last input is gone.
-                const double desired = sidechain == nullptr ? 1.0 : std::max(0.0,
-                    1.0 - effectiveSlope * level / denominator);
+                const double desired = sidechain == nullptr ? 1.0 : std::max(0.0, 1.0 - depth);
                 const double coefficient = desired < gain
                     ? m_parameters.attack : m_parameters.release;
                 gain = desired + coefficient * (gain - desired);
-                gains[n] = (feedback || !sidechain) ? gain : m_sustain.Process(gain, sideEnergy, m_parameters, impacts, n);
+                gains[n] = (feedback || !sidechain) ? gain
+                    : m_sustain.Process(gain, sideEnergy, m_parameters, impacts, n, scaleSquared);
             }
 #if defined(_M_X64) || defined(__x86_64__)
             if constexpr (Two) {
