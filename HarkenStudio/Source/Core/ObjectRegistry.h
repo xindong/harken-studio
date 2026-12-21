@@ -209,6 +209,19 @@ public:
     quint64 instanceId() const { return instanceId_; }
     ObjectChanges changesSince(quint64 revision) const;
 
+    class ChangeCapture
+    {
+    public:
+        ChangeCapture(ObjectRegistry& registry, ObjectChanges& target);
+        ~ChangeCapture();
+        ChangeCapture(const ChangeCapture&) = delete;
+        ChangeCapture& operator=(const ChangeCapture&) = delete;
+
+    private:
+        ObjectRegistry* registry_ = nullptr;
+        ObjectChanges* previous_ = nullptr;
+    };
+
     bool loadFromProject(const ProjectData& project, QString* error = nullptr,
                          bool strictValidation = false, bool buildReferences = true);
     static bool validateProject(const ProjectData& project, QString* error = nullptr,
@@ -300,6 +313,7 @@ private:
     void unindexRootName(const ProjectItem* root);
     void collectPathMatches(const ProjectItem* node, const QStringList& segments, qsizetype index,
                             QVector<QUuid>& matches) const;
+    static void applyRecord(ObjectChanges& changes, ChangeKind kind, const QUuid& guid);
     void beginChange();
     void record(ChangeKind kind, const QUuid& guid);
     void recordSubtree(ChangeKind kind, const ProjectItem* root);
@@ -323,6 +337,7 @@ private:
     quint64 revision_ = 0;
     quint64 horizon_ = 0;
     std::deque<JournalEntry> journal_;
+    ObjectChanges* changeCapture_ = nullptr;
 };
 
 }

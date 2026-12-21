@@ -230,14 +230,8 @@ QJsonObject IPCServer::handleGetReferences(const QJsonObject& args)
 
 namespace {
 
-ObjectChanges primaryChanges(const ObjectRegistry& registry, RevisionToken since)
+ObjectChanges normalizePrimaryChanges(const ObjectRegistry& registry, ObjectChanges changes)
 {
-    if (since.instanceId != registry.instanceId()) {
-        ObjectChanges unavailable;
-        unavailable.complete = false;
-        return unavailable;
-    }
-    auto changes = registry.changesSince(since.revision);
     QSet<QUuid> owners;
     for (auto* group : {&changes.created, &changes.moved, &changes.renamed, &changes.touched, &changes.removed}) {
         group->removeIf([&](const QUuid& guid) {
@@ -250,6 +244,16 @@ ObjectChanges primaryChanges(const ObjectRegistry& registry, RevisionToken since
     }
     changes.touched.unite(owners);
     return changes;
+}
+
+ObjectChanges primaryChanges(const ObjectRegistry& registry, RevisionToken since)
+{
+    if (since.instanceId != registry.instanceId()) {
+        ObjectChanges unavailable;
+        unavailable.complete = false;
+        return unavailable;
+    }
+    return normalizePrimaryChanges(registry, registry.changesSince(since.revision));
 }
 
 QSet<QUuid> changedIds(const ObjectChanges& changes)
@@ -317,9 +321,10 @@ QJsonObject IPCServer::handleBatch(const QJsonObject& args)
             return errorResponse(CommandError::kInvalidArguments, error);
     }
 
-    const auto* project = projectManager_ ? projectManager_->currentProject()
-                                          : ProjectManager::instance().currentProject();
+    auto* project = projectManager_ ? projectManager_->currentProject()
+                                    : ProjectManager::instance().currentProject();
     std::optional<ObjectChanges> others;
+    QSet<QUuid> otherIds;
     if (args.contains("revision")) {
         const auto expected = parseRevision(args.value("revision"));
         if (!expected)
@@ -329,43 +334,48 @@ QJsonObject IPCServer::handleBatch(const QJsonObject& args)
         others = primaryChanges(project->registry(), *expected);
         if (!others->complete)
             return errorResponse(CommandError::kRevisionChanged, "The project revision is no longer available");
+        otherIds = changedIds(*others);
     }
 
     const QString label = args.value(QStringLiteral("label")).toString(QStringLiteral("Batch"));
     UndoRedoManager::instance().beginMacro(label);
+    const bool checkConflicts = others && (!otherIds.isEmpty() || others->project || others->folders);
+    ObjectChanges capturedOwn;
     QJsonArray results;
-    for (qsizetype index = 0; index < commands.size(); ++index) {
-        const auto request = commands.at(index).toObject();
-        const auto name = request.value(QStringLiteral("cmd")).toString();
-        auto response = handleCommand(name, request.value(QStringLiteral("args")).toObject());
-        response.insert(QStringLiteral("command"), name);
-        response.insert(QStringLiteral("index"), static_cast<int>(index));
-        results.append(response);
-        if (response.value(QStringLiteral("status")) == QLatin1String("ok"))
-            continue;
-        UndoRedoManager::instance().cancelMacro();
-        QJsonObject failure = errorResponse(CommandError::kBatchFailed,
-            QStringLiteral("Command %1 failed").arg(index));
-        failure.insert(QStringLiteral("index"), static_cast<int>(index));
-        failure.insert(QStringLiteral("command"), name);
-        failure.insert(QStringLiteral("error"), response);
-        failure.insert(QStringLiteral("results"), results);
-        return failure;
+    {
+        std::optional<ObjectRegistry::ChangeCapture> capture;
+        if (checkConflicts)
+            capture.emplace(project->registry(), capturedOwn);
+        for (qsizetype index = 0; index < commands.size(); ++index) {
+            const auto request = commands.at(index).toObject();
+            const auto name = request.value(QStringLiteral("cmd")).toString();
+            auto response = handleCommand(name, request.value(QStringLiteral("args")).toObject());
+            response.insert(QStringLiteral("command"), name);
+            response.insert(QStringLiteral("index"), static_cast<int>(index));
+            results.append(response);
+            if (response.value(QStringLiteral("status")) == QLatin1String("ok"))
+                continue;
+            capture.reset();
+            UndoRedoManager::instance().cancelMacro();
+            QJsonObject failure = errorResponse(CommandError::kBatchFailed,
+                QStringLiteral("Command %1 failed").arg(index));
+            failure.insert(QStringLiteral("index"), static_cast<int>(index));
+            failure.insert(QStringLiteral("command"), name);
+            failure.insert(QStringLiteral("error"), response);
+            failure.insert(QStringLiteral("results"), results);
+            return failure;
+        }
     }
-    if (others) {
-        const auto otherIds = changedIds(*others);
-        if (!otherIds.isEmpty() || others->project || others->folders) {
-            const auto& registry = project->registry();
-            const auto own = primaryChanges(registry, {registry.instanceId(), others->toRevision});
-            const auto conflicts = otherIds & changedIds(own);
-            if (!own.complete || !conflicts.isEmpty() || (others->project && own.project)
-                || (others->folders && own.folders)) {
-                UndoRedoManager::instance().cancelMacro();
-                auto failure = errorResponse(CommandError::kRevisionChanged, "The project changed before this batch");
-                failure.insert("conflicts", guidList(conflicts));
-                failure.insert("revision", revisionToken(project));
-                return failure;
-            }
+    if (checkConflicts) {
+        const auto own = normalizePrimaryChanges(project->registry(), std::move(capturedOwn));
+        const auto conflicts = otherIds & changedIds(own);
+        if (!own.complete || !conflicts.isEmpty() || (others->project && own.project)
+            || (others->folders && own.folders)) {
+            UndoRedoManager::instance().cancelMacro();
+            auto failure = errorResponse(CommandError::kRevisionChanged, "The project changed before this batch");
+            failure.insert("conflicts", guidList(conflicts));
+            failure.insert("revision", revisionToken(project));
+            return failure;
         }
     }
     UndoRedoManager::instance().endMacro();
