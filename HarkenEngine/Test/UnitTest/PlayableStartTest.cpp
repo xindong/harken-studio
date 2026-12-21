@@ -37105,9 +37105,9 @@ TEST(PlayableStart, FormalSignalReceiversShareSoundAndContainerMembersAcrossWork
             const auto oppositeSound = harkentest::ObjectId(904);
             ASSERT_EQ(Vn_CreateBus(sourceBus, VN_BUS_MASTER), VN_OK);
             ASSERT_EQ(Vn_CreateBus(oppositeBus, VN_BUS_MASTER), VN_OK);
-            const auto targetSamples = harkentest::MakeDC(64 * 700, .1f);
-            const auto sourceSamples = harkentest::MakeDC(64 * 700, .01f);
-            const auto oppositeSamples = harkentest::MakeDC(64 * 700, -.01f);
+            const auto targetSamples = harkentest::MakeDC(64 * 1000, .1f);
+            const auto sourceSamples = harkentest::MakeDC(64 * 1000, .2f);
+            const auto oppositeSamples = harkentest::MakeDC(64 * 1000, -.2f);
             const auto targetPcm = harkentest::MonoDesc(targetSamples, 48000);
             const auto sourcePcm = harkentest::MonoDesc(sourceSamples, 48000);
             ASSERT_EQ(Vn_RegisterPCM(kSound, &targetPcm), VN_OK);
@@ -37150,13 +37150,12 @@ TEST(PlayableStart, FormalSignalReceiversShareSoundAndContainerMembersAcrossWork
             }
             ASSERT_EQ(Vn_Update(), VN_OK);
             harkentest::Capture output;
-            for (unsigned block = 0; block < 180; ++block) {
+            for (unsigned block = 0; block < 400; ++block) {
                 harkentest::PumpAndCapture(engine, 1, output);
                 ASSERT_EQ(Vn_Update(), VN_OK);
             }
             ASSERT_FALSE(output.left.empty());
-            const double expected = .01 + .2 * (1 - harken::kDuckingBaselineSlope *
-                harken::kDuckingSquaredLevelScale * .01 * .01 / .2);
+            const double expected = .2 + .2 * (1 - .75);
             EXPECT_NEAR(output.left.back(), expected, 1e-5);
             // Isolate the raw voice contribution; aggregate amplitude alone
             // cannot distinguish accidental membership with this ducking law.
@@ -37165,7 +37164,7 @@ TEST(PlayableStart, FormalSignalReceiversShareSoundAndContainerMembersAcrossWork
             oppositePlay.busId = oppositeBus;
             VnVoiceHandle oppositeVoice = 0;
             ASSERT_EQ(harkentest::PlayRaw(&oppositePlay, &oppositeVoice), VN_OK);
-            for (unsigned block = 0; block < 180; ++block) {
+            for (unsigned block = 0; block < 400; ++block) {
                 harkentest::PumpAndCapture(engine, 1, output);
                 ASSERT_EQ(Vn_Update(), VN_OK);
             }

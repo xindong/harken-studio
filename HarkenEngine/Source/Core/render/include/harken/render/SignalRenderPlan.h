@@ -811,7 +811,8 @@ private:
             format_.channels, current_.frames,
             feedback.feedbackInput ? pre_.data() : nullptr,
             feedback.feedbackInput ? (sharedReferences ? pre_.data() : post_.data()) : nullptr, feedback.slope,
-            outputGains == nullptr ? gain_.data() : outputGains, suppliedMain != nullptr);
+            outputGains == nullptr ? gain_.data() : outputGains, suppliedMain != nullptr,
+            exchange_.Impacts(node.target));
         // Record the actual main/detector/reference branch before shared
         // scratch is reused by another receiver. A muted output is not proof.
         node.dormantInputsQuiet = processed;
