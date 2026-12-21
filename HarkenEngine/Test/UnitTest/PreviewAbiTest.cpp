@@ -1569,6 +1569,9 @@ TEST(PreviewAbi, QueueSoundsKeepIndependentLifecyclesAndTheOriginalRequest) {
         ASSERT_EQ(VN_OK, session.InitResult());
         auto* engine = session.Engine();
         std::vector<float> first(firstFrames, 0.25f), second(firstFrames * 4u, -0.25f);
+        // The last and first Sound of adjacent cycles are identical.
+        // Mark the onset in PCM so gapless restarts are independently observable.
+        first.front() = 0.5f;
         const auto firstPcm = harkentest::MonoDesc(first, 48000);
         const auto secondPcm = harkentest::MonoDesc(second, 48000);
         ASSERT_EQ(VN_OK, Vn_RegisterPCM(kSound, &firstPcm));
@@ -1606,7 +1609,7 @@ TEST(PreviewAbi, QueueSoundsKeepIndependentLifecyclesAndTheOriginalRequest) {
                     const auto sound = output[frame * 2u] > 0.01f ? 1u :
                         output[frame * 2u] < -0.01f ? 2u : 0u;
                     if (sound != 0) {
-                        if (sound != previousSound) {
+                        if (sound != previousSound || output[frame * 2u] > 0.375f) {
                             audibleSpans.push_back({sound, blockFrame + frame, blockFrame + frame + 1u});
                         } else {
                             audibleSpans.back()[2] = blockFrame + frame + 1u;

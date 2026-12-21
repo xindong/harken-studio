@@ -167,6 +167,7 @@ public:
     bool Prepared() const { return m_impl != nullptr; }
     bool Running() const;
     bool UsesGameOutput() const noexcept;
+    std::uint64_t EarliestAcknowledgedStartQuantum() const noexcept;
     DeviceRateObservation RateObservation() const noexcept {
         return m_rateObservation;
     }

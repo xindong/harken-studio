@@ -11,7 +11,7 @@ namespace harken {
 
 PropertyPublisher::PropertyPublisher(std::uint32_t batchCapacity)
     : m_batchCapacity(batchCapacity) {
-    m_batch.resize(batchCapacity);
+    m_batch.reserve(batchCapacity);
 }
 
 bool PropertyPublisher::Stage(const PropertyCommit& commit) {
@@ -20,7 +20,8 @@ bool PropertyPublisher::Stage(const PropertyCommit& commit) {
         // the caller keeps the target dirty and re-presents next tick.
         return false;
     }
-    m_batch[m_stagedCount] = commit;
+    if (m_stagedCount == m_batch.size()) m_batch.push_back(commit);
+    else m_batch[m_stagedCount] = commit;
     ++m_stagedCount;
     return true;
 }

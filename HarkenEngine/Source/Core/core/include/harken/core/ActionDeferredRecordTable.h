@@ -6,12 +6,44 @@
 #include "harken/core/GrowingRowStorage.h"
 
 #include <cstdint>
+#include <memory>
+#include <vector>
 #include <utility>
 
 namespace harken {
 
 using ActionDeferredOwnerKind = ActionFiringOwnerKind;
 using ActionDeferredOwner = ActionFiringOwnerStamp;
+
+// Simultaneous Sounds in one firing share a preparation and publication
+// decision. Keep every authored identity for monitoring and cancellation.
+struct DeferredSoundMember {
+    ActionStepProgramViewV1 step{};
+    std::uint32_t executionOrdinal = 0;
+};
+using DeferredSoundGroup = std::vector<DeferredSoundMember>;
+
+// Optional state shared by a delayed Play and its selected siblings. Inputs
+// and Stop observers stay tied to the original accepted execution order.
+struct DeferredPlayInputs {
+    struct Variable {
+        std::uint32_t playOrdinal = 0;
+        VnObjectId id{};
+        float value = 0.0f;
+    };
+    struct Stop {
+        std::uint32_t playOrdinal = 0;
+        ActionStepProgramViewV1 step{};
+        std::uint32_t executionOrdinal = 0;
+        std::uint32_t fadeFrames = 0;
+        std::uint64_t deferredFrame = 0;
+        std::uint64_t quantizeBaseFrame = 0;
+        bool separatelyScheduled = false;
+    };
+    std::vector<Variable> variables;
+    std::vector<Stop> stops;
+    std::shared_ptr<class DeferredStreamBatch> prebuffer;
+};
 
 struct ActionDeferredRecord {
     ActionStepProgramViewV1 step{};
@@ -36,6 +68,13 @@ struct ActionDeferredRecord {
     std::uint64_t authoredExecutionFrame = 0;
     std::uint64_t authoredQuantizeBaseFrame = 0;
     bool waitingForImmediateEntry = false;
+    // Only media preparation postpones an otherwise in-window Play.
+    bool pendingMediaEntry = false;
+    bool stoppedBeforeOnset = false;
+    ActionFiringHandle pendingPlayFiring = 0;
+    std::uint32_t pendingPlayStepIndex = UINT32_MAX;
+    std::shared_ptr<const DeferredSoundGroup> soundGroup;
+    std::shared_ptr<const DeferredPlayInputs> playInputs;
 };
 
 enum class ActionDeferredRecordState : std::uint8_t {
@@ -84,6 +123,8 @@ enum class FixedPlayClaimStatus : std::uint8_t {
     Claimed = 1,
     ProtocolViolation = 2,
 };
+
+enum class PendingStopState : std::uint8_t { None, AwaitingRender, Applied };
 
 struct ActionDeferredPairState {
     ActionDeferredRecordToken recordToken{};
@@ -199,7 +240,19 @@ public:
                             DeferredIntentToken poolToken,
                             ActionDeferredRecordToken recordToken,
                             std::uint64_t notBeforeQuantum,
-                            bool reserveForRetryOwner = false) noexcept;
+                            bool reserveForRetryOwner = false,
+                            bool waitingForOpen = false,
+                            bool missedStart = false) noexcept;
+    // Returns true when a completed open can be claimed in this quantum.
+    bool RefreshOpeningPlays(DeferredIntentPool& pool,
+                            std::uint64_t renderedQuantum,
+                            std::uint32_t blockFrames,
+                            std::uint64_t requiredQuanta,
+                            std::uint64_t installationQuanta,
+                            std::uint64_t requestedFrame,
+                            const void* context,
+                            bool (*isReady)(const void*, ActionDeferredRecordToken),
+                            bool canResumeOnCompletion = false) noexcept;
     bool ClearFixedPlayPairRetryReservation(
         DeferredIntentPool* pool, DeferredIntentToken poolToken,
         ActionDeferredRecordToken recordToken) noexcept;
@@ -218,6 +271,13 @@ public:
     bool PoolToken(ActionDeferredRecordToken token,
                    DeferredIntentToken* outToken) const noexcept;
     bool RetryClaim(ActionDeferredRecordToken token) noexcept;
+    bool InstallObservedPlayInputs(ActionDeferredRecordToken token,
+                                   std::shared_ptr<const DeferredPlayInputs> inputs) noexcept;
+    PendingStopState StopBeforeOnset(DeferredIntentPool& pool, ActionFiringHandle firing,
+        std::uint32_t step, std::uint64_t cutoff, std::uint64_t renderedQuantum,
+        std::uint32_t blockFrames) noexcept;
+    void BindPendingStops(ActionFiringHandle firing, std::uint32_t step,
+                          PlayableInstanceHandle root, std::uint64_t epoch) noexcept;
     bool RebaseHeldPendingStop(ActionDeferredRecordToken token,
                                DeferredIntentPool* pool,
                                std::uint64_t firstRowFrame,
@@ -257,6 +317,8 @@ private:
         DeferredIntentRetryReservation retryReservation{};
     };
 
+    ActionDeferredRecord* SelectPendingStopAndUnblockPages(DeferredIntentPool& pool,
+        ActionFiringHandle firing, std::uint32_t step, std::uint64_t cutoff) noexcept;
     const DeferredIntent* MatchClaimedPair(DeferredIntentPool* pool,
         DeferredIntentToken poolToken, ActionDeferredRecordToken recordToken,
         ActionOpcodeV1 opcode) const noexcept;
@@ -278,6 +340,7 @@ private:
     GrowingRowStorage<Row> rows_;
     std::uint32_t preparedCount_ = 0;
     std::uint32_t liveCount_ = 0;
+    std::uint32_t pendingStops_ = 0;
     std::uint32_t highWater_ = 0;
     std::uint32_t quarantinedCount_ = 0;
 };

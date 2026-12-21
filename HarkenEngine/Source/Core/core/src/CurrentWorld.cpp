@@ -2,6 +2,7 @@
 #include <harken_pack/PackChecksum.h>
 #include "harken/core/CurrentWorld.h"
 #include "harken/core/MediaContentRevision.h"
+#include "harken/core/MusicProgramCodec.h"
 #include "harken/core/detail/CurrentWorldValidation.h"
 
 #include "harken/param/VariableService.h"
@@ -155,39 +156,27 @@ void HashTransition(Fnv64& hash,
     hash.ObjectId(program.ownerContainerStableId);
     hash.U32(program.ruleCount);
     hash.U32(program.defaultRuleIndex);
-    hash.U32(program.downwardPathStepCount);
-    hash.U32(program.maxContainerDescent);
-    hash.U32(program.maxOwnerAscent);
-    hash.U32(program.watchFallback);
-    for (std::uint32_t i = 0; i < program.downwardPathStepCount; ++i) {
-        const auto& step = program.downwardPathSteps[i];
-        HashPlayableRef(hash, step.playable);
-        hash.U32(step.stableChildOrdinal);
-        hash.U32(step.reserved);
-        hash.ObjectId(step.trackId);
-        hash.ObjectId(step.clipId);
-        hash.U64(step.clipGuidHigh);
-        hash.U64(step.clipGuidLow);
-    }
+    // Pre-music world fingerprints retain their fixed reserved slots.
+    for (int i = 0; i < 4; ++i) hash.U32(0);
     for (std::uint32_t i = 0; i < program.ruleCount; ++i) {
         const auto& rule = program.rules[i];
         hash.U32(rule.stableRuleOrdinal);
         hash.Byte(rule.sourceAny);
         hash.Byte(rule.targetAny);
-        hash.Byte(rule.bridgePresent);
+        hash.Byte(0);
         hash.Byte(rule.reserved);
         HashPlayableRef(hash, rule.source);
         HashPlayableRef(hash, rule.target);
         hash.U32(static_cast<std::uint32_t>(rule.sourceExit));
         hash.U32(static_cast<std::uint32_t>(rule.targetEntry));
-        HashPlayableRef(hash, rule.bridge);
+        HashPlayableRef(hash, {});
         HashTransitionFade(hash, rule.sourceFade);
-        HashTransitionFade(hash, rule.bridgeFadeIn);
-        HashTransitionFade(hash, rule.bridgeFadeOut);
+        HashTransitionFade(hash, {});
+        HashTransitionFade(hash, {});
         HashTransitionFade(hash, rule.targetFade);
-        hash.U64(rule.requiredClockFingerprint);
-        hash.ObjectId(rule.requiredMarkerStableId);
-        hash.U64(rule.samePositionCompatibilityFingerprint);
+        hash.U64(0);
+        hash.ObjectId({});
+        hash.U64(0);
         hash.U32(rule.authoredStableOrder);
         hash.U32(rule.reserved2);
     }
@@ -257,7 +246,7 @@ void HashPayloadHeader(Fnv64& hash,
     hash.U32(static_cast<std::uint32_t>(payload.values[0].bits));
     hash.U32(static_cast<std::uint32_t>(payload.values[1].bits));
     hash.U32(static_cast<std::uint32_t>(payload.values[5].bits));
-    hash.U32(static_cast<std::uint32_t>(payload.values[4].bits));
+    hash.U32(0);
     hash.U32(static_cast<std::uint32_t>(payload.values[3].bits));
     hash.Byte(static_cast<std::uint8_t>(payload.values[10].bits));
     hash.U16(0);
@@ -387,6 +376,7 @@ bool ValidPayload(const PlayablePropertyPayloadViewV1& payload, const detail::Pa
     if ((payload.presentMask &
          ~playableproperties::kPlayablePropertyKnownMaskV1) != 0 ||
         !PointerMatches(payload.sendCount, payload.sends) ||
+        payload.values[4].bits != 0 || payload.values[4].objectId != VnObjectId{} ||
         payload.values[12].bits != 0 || payload.values[14].bits != 0 ||
         !PointerMatches(payload.effectNodeCount, payload.effectNodes) ||
         !PointerMatches(payload.effectEdgeCount, payload.effectEdges)) {
@@ -443,10 +433,6 @@ bool ValidPayload(const PlayablePropertyPayloadViewV1& payload, const detail::Pa
             !InPublishedPropertyRange(meta.id, bits)) {
             return false;
         }
-    }
-    if ((payload.presentMask & (UINT64_C(1) << 4)) != 0 &&
-        payload.values[4].bits > 1) {
-        return false;
     }
     for (std::uint32_t i = 0; i < payload.sendCount; ++i) {
         const SendV1& row = payload.sends[i];
@@ -770,7 +756,6 @@ bool ValidChildCompletionShape(const ContainerChildProgramViewV1& child,
 bool CanonicalInactiveHistoricalContainer(
     const ContainerProgramViewV2& row) noexcept {
     return row.queueCycle == QueueCycleV1::Once &&
-           row.queueSplice == QueueSpliceV1::Butt &&
            row.signalOnlyPolicy == SignalOnlyPolicyV1::StopQueue &&
            row.resumePosition == 0 && row.reservedBool == std::array<std::uint8_t, 3>{} &&
            row.discreteTiming == 0 && row.continuousNormalization == 0 &&
@@ -786,7 +771,6 @@ bool CanonicalInactiveCurrentContainer(
     const ContainerProgramViewV3& row) noexcept {
     return row.queueCycle == QueueCycleV1::Once &&
            row.queueCycleCount == 0 &&
-           row.queueSplice == QueueSpliceV1::Butt &&
            row.resumePosition == 0 &&
            row.discreteTiming == 0 && row.continuousTiming == 1 && row.continuousNormalization == 0 &&
            row.evaluationPeriodFrames == 0 && row.envelopeFrames == 0 &&
@@ -817,7 +801,6 @@ bool ValidHistoricalContainer(const ContainerProgramViewV2& row,
         static_cast<std::uint32_t>(row.retriggerPolicy) > 1 ||
         static_cast<std::uint32_t>(row.sequenceEndPolicy) > 1 ||
         static_cast<std::uint32_t>(row.queueCycle) > 1 ||
-        static_cast<std::uint32_t>(row.queueSplice) > 1 ||
         static_cast<std::uint32_t>(row.signalOnlyPolicy) > 1) {
         return false;
     }
@@ -840,13 +823,6 @@ bool ValidHistoricalContainer(const ContainerProgramViewV2& row,
             child.reserved != 0 ||
             static_cast<std::uint32_t>(child.queueStopPolicy) > 1 ||
             !completionValid ||
-            ((row.mode == ContainerModeV1::RandomQueue ||
-              row.mode == ContainerModeV1::SequenceQueue) &&
-             row.queueSplice == QueueSpliceV1::MarkerAligned &&
-             child.completion.source ==
-                 CompletionSourceV1::InlineTemplate &&
-             child.completion.payload.inlineTemplate.completionClass ==
-                 AuthoredCompletionClassV1::SignalOnly) ||
             (i != 0 && row.children[i - 1].stableChildOrdinal >=
                            child.stableChildOrdinal)) {
             return false;
@@ -911,6 +887,7 @@ bool ValidHistoricalContainer(const ContainerProgramViewV2& row,
     }
     if (row.mode == ContainerModeV1::RandomQueue) {
         if (row.sequenceEndPolicy != SequenceEndPolicyV1::Wrap ||
+            row.avoidLastN >= row.childCount ||
             row.initialSequenceCursor != 0 || row.memoryScope != MemoryScopeV1::Emitter ||
             row.discreteAxisCount != 0 || row.discreteRowCount != 0 ||
             row.continuousAxisCount != 0 || row.continuousRowCount != 0) {
@@ -926,7 +903,7 @@ bool ValidHistoricalContainer(const ContainerProgramViewV2& row,
     }
     if (row.mode == ContainerModeV1::SequenceQueue) {
         if (row.randomDiscipline != RandomDisciplineV1::Draw ||
-            row.avoidLastN != 0 ||
+            row.avoidLastN != 0 || row.initialSequenceCursor >= row.childCount ||
             (row.memoryScope != MemoryScopeV1::Emitter &&
              row.memoryScope != MemoryScopeV1::Global) ||
             row.discreteAxisCount != 0 || row.discreteRowCount != 0 ||
@@ -945,7 +922,6 @@ bool ValidHistoricalContainer(const ContainerProgramViewV2& row,
         row.memoryScope != MemoryScopeV1::Emitter || row.avoidLastN != 0 ||
         row.sequenceEndPolicy != SequenceEndPolicyV1::Wrap ||
         row.initialSequenceCursor != 0 || row.queueCycle != QueueCycleV1::Once ||
-        row.queueSplice != QueueSpliceV1::Butt ||
         row.signalOnlyPolicy != SignalOnlyPolicyV1::StopQueue ||
         row.resumePosition != 0 ||
         row.reservedBool != std::array<std::uint8_t, 3>{} ||
@@ -1003,8 +979,7 @@ bool ValidCurrentContainer(const ContainerProgramViewV3& row) noexcept {
         static_cast<std::uint32_t>(row.memoryScope) > 1 ||
         static_cast<std::uint32_t>(row.retriggerPolicy) > 1 ||
         static_cast<std::uint32_t>(row.sequenceEndPolicy) > 1 ||
-        static_cast<std::uint32_t>(row.queueCycle) > 1 ||
-        static_cast<std::uint32_t>(row.queueSplice) > 1) {
+        static_cast<std::uint32_t>(row.queueCycle) > 1) {
         return false;
     }
     if (row.childCount == 0) {
@@ -1020,10 +995,6 @@ bool ValidCurrentContainer(const ContainerProgramViewV3& row) noexcept {
             child.reserved != 0 ||
             static_cast<std::uint32_t>(child.queueStopPolicy) > 1 ||
             !ValidChildTimingHintShape(child, row.mode) ||
-            ((row.mode == ContainerModeV1::RandomQueue ||
-              row.mode == ContainerModeV1::SequenceQueue) &&
-             row.queueSplice == QueueSpliceV1::MarkerAligned &&
-             child.timingHint.kind == ChildTimingHintKindV2::Unknown) ||
             (i != 0 && row.children[i - 1].stableChildOrdinal >=
                            child.stableChildOrdinal)) {
             return false;
@@ -1095,6 +1066,7 @@ bool ValidCurrentContainer(const ContainerProgramViewV3& row) noexcept {
     }
     if (row.mode == ContainerModeV1::RandomQueue) {
         if (row.sequenceEndPolicy != SequenceEndPolicyV1::Wrap ||
+            row.avoidLastN >= row.childCount ||
             row.initialSequenceCursor != 0 || row.memoryScope != MemoryScopeV1::Emitter ||
             row.discreteAxisCount != 0 || row.discreteRowCount != 0 ||
             row.continuousAxisCount != 0 || row.continuousRowCount != 0) {
@@ -1110,7 +1082,7 @@ bool ValidCurrentContainer(const ContainerProgramViewV3& row) noexcept {
     }
     if (row.mode == ContainerModeV1::SequenceQueue) {
         if (row.randomDiscipline != RandomDisciplineV1::Draw ||
-            row.avoidLastN != 0 ||
+            row.avoidLastN != 0 || row.initialSequenceCursor >= row.childCount ||
             (row.memoryScope != MemoryScopeV1::Emitter &&
              row.memoryScope != MemoryScopeV1::Global) ||
             row.discreteAxisCount != 0 || row.discreteRowCount != 0 ||
@@ -1129,7 +1101,6 @@ bool ValidCurrentContainer(const ContainerProgramViewV3& row) noexcept {
         row.memoryScope != MemoryScopeV1::Emitter || row.avoidLastN != 0 ||
         row.sequenceEndPolicy != SequenceEndPolicyV1::Wrap ||
         row.initialSequenceCursor != 0 || row.queueCycle != QueueCycleV1::Once ||
-        row.queueSplice != QueueSpliceV1::Butt ||
         row.resumePosition != 0 ||
         (row.discreteRowCount == 0 && row.continuousRowCount == 0) ||
         ((row.discreteAxisCount == 0) != (row.discreteRowCount == 0)) ||
@@ -1244,6 +1215,8 @@ bool ValidSignalEndpoint(const ContainerWorldInstallViewV1& world,
     if (ref.kind == SignalEndpointKindV1::Sound)
         return ref.expectedProgramFingerprint == 0;
     if (ref.expectedProgramFingerprint == 0) return false;
+    if (const auto musicFingerprint = music::ProgramFingerprint(world, ref.stableId))
+        return ref.expectedProgramFingerprint == musicFingerprint;
     if (world.containerCount == 0) return IsPartitionLocal(scope);
     const auto* end = world.containers + world.containerCount;
     const auto* program = std::lower_bound(world.containers, end, ref.stableId,
@@ -1259,7 +1232,7 @@ bool ValidateSignalTables(const ContainerWorldInstallViewV1& world,
                           ValidationScope scope) noexcept {
     if (!PointerMatches(world.signalRelationCount, world.signalRelations) ||
         !PointerMatches(world.signalReceiverCount, world.signalReceivers)) return false;
-    if (world.sourceBodyVintage != kCurrentWorldBodyVintageV20)
+    if (!HasSignalTables(world.sourceBodyVintage))
         return world.signalRelationCount == 0 && world.signalReceiverCount == 0;
     for (std::uint32_t i = 0; i < world.signalReceiverCount; ++i) {
         const auto& row = world.signalReceivers[i];
@@ -1340,8 +1313,7 @@ bool AccumulateBoundedTransitionEndpointLeaves(
             container->programSemanticFingerprint != endpoint.expectedProgramSemanticFingerprint ||
             (container->mode != ContainerModeV1::Random &&
              container->mode != ContainerModeV1::Sequence && !nativeQueue) ||
-            (nativeQueue && (container->queueSplice != QueueSpliceV1::Butt ||
-                             container->transitionProgramIndex != UINT32_MAX)) ||
+            (nativeQueue && container->transitionProgramIndex != UINT32_MAX) ||
             container->childCount == 0 || container->children == nullptr ||
             container->childCount > world.capacity.maxChildrenPerContainer) return false;
         using PropertyId = playableproperties::PlayablePropertyIdV1;
@@ -1432,7 +1404,6 @@ bool QueueTransitionEndpointSupported(const WorldView& world,
         return false;
     } else {
         if ((container.mode != ContainerModeV1::SequenceQueue && container.mode != ContainerModeV1::RandomQueue) ||
-            container.queueSplice != QueueSpliceV1::Butt ||
             (child.playable.kind != PlayableKindV1::Track && child.playable.kind != PlayableKindV1::Segment &&
              child.playable.kind != PlayableKindV1::Container) ||
             container.transitionProgramIndex >= world.transitionCount ||
@@ -1523,26 +1494,15 @@ TransitionProgramClassV1 ClassifyTransitionProgramShape(
     const TransitionProgramViewV1& program) noexcept {
     if (program.ownerContainerStableId == VnObjectId{} || program.ruleCount == 0 ||
         !PointerMatches(program.ruleCount, program.rules) ||
-        !PointerMatches(program.downwardPathStepCount,
-                        program.downwardPathSteps) ||
-        program.defaultRuleIndex >= program.ruleCount ||
-        program.watchFallback != 0) {
+        program.defaultRuleIndex >= program.ruleCount) {
         return TransitionProgramClassV1::Invalid;
     }
-    for (std::uint32_t i = 0; i < program.downwardPathStepCount; ++i) {
-        const auto& step = program.downwardPathSteps[i];
-        if (!ValidPlayableRef(step.playable) || step.reserved != 0) {
-            return TransitionProgramClassV1::Invalid;
-        }
-    }
-    bool advanced = program.downwardPathStepCount != 0 ||
-                    program.maxContainerDescent != 0 ||
-                    program.maxOwnerAscent != 0;
+    bool advanced = false;
     std::uint32_t defaultCount = 0;
     for (std::uint32_t i = 0; i < program.ruleCount; ++i) {
         const auto& rule = program.rules[i];
         if (rule.sourceAny > 1 || rule.targetAny > 1 ||
-            rule.bridgePresent > 1 || rule.reserved != 0 ||
+            rule.reserved != 0 ||
             rule.reserved2 != 0 ||
             static_cast<std::uint32_t>(rule.sourceExit) >
                 static_cast<std::uint32_t>(TransitionSourceExitV1::ExitMarker) ||
@@ -1550,30 +1510,11 @@ TransitionProgramClassV1 ClassifyTransitionProgramShape(
                 static_cast<std::uint32_t>(
                     TransitionTargetEntryV1::SamePositionAsIncumbent) ||
             !ValidTransitionFade(rule.sourceFade) ||
-            !ValidTransitionFade(rule.bridgeFadeIn) ||
-            !ValidTransitionFade(rule.bridgeFadeOut) ||
             !ValidTransitionFade(rule.targetFade) ||
             (rule.sourceAny ? !IsZeroPlayableRef(rule.source)
                             : !ValidPlayableRef(rule.source)) ||
             (rule.targetAny ? !IsZeroPlayableRef(rule.target)
-                            : !ValidPlayableRef(rule.target)) ||
-            (rule.bridgePresent ? !ValidPlayableRef(rule.bridge)
-                                : !IsZeroPlayableRef(rule.bridge)) ||
-            (rule.bridgePresent &&
-             rule.targetEntry ==
-                 TransitionTargetEntryV1::SamePositionAsIncumbent) ||
-            (!rule.bridgePresent &&
-             (rule.bridgeFadeIn.active != 0 ||
-              rule.bridgeFadeOut.active != 0)) ||
-            ((rule.sourceExit == TransitionSourceExitV1::NextBeat ||
-              rule.sourceExit == TransitionSourceExitV1::NextBar) !=
-             (rule.requiredClockFingerprint != 0)) ||
-            ((rule.sourceExit == TransitionSourceExitV1::NextMarker ||
-              rule.sourceExit == TransitionSourceExitV1::ExitMarker) !=
-             (rule.requiredMarkerStableId != VnObjectId{})) ||
-            ((rule.targetEntry ==
-              TransitionTargetEntryV1::SamePositionAsIncumbent) !=
-             (rule.samePositionCompatibilityFingerprint != 0))) {
+                            : !ValidPlayableRef(rule.target))) {
             return TransitionProgramClassV1::Invalid;
         }
         const bool isDefault = rule.sourceAny != 0 && rule.targetAny != 0;
@@ -1595,7 +1536,7 @@ TransitionProgramClassV1 ClassifyTransitionProgramShape(
                 return TransitionProgramClassV1::Invalid;
             }
         }
-        advanced = advanced || rule.bridgePresent != 0 ||
+        advanced = advanced ||
                    rule.sourceExit > TransitionSourceExitV1::NaturalEnd ||
                    rule.targetEntry != TransitionTargetEntryV1::FromEntryMarker;
     }
@@ -1821,8 +1762,6 @@ bool ValidContainerCurveReferences(
         for (std::uint32_t rule = 0; rule < transition.ruleCount; ++rule) {
             for (const TransitionFadeV1* fade :
                  {&transition.rules[rule].sourceFade,
-                  &transition.rules[rule].bridgeFadeIn,
-                  &transition.rules[rule].bridgeFadeOut,
                   &transition.rules[rule].targetFade}) {
                 if (fade->active != 0 &&
                     (fade->curveLocalId == UINT32_MAX ||
@@ -1930,7 +1869,7 @@ PlayablePropertyPayloadViewV1 MakeStructuralAncestorPayloadV1(
 
 static bool ValidateCurrentWorldSectionGroupsCore(
     const ContainerWorldInstallViewV1& world, const detail::PackDecodeBudget& budget) {
-    if (!IsReadableCurrentWorldBodyVintage(world.sourceBodyVintage) ||
+    if (!IsReadablePackBodyVintage(world.sourceBodyVintage) ||
         !PointerMatches(world.playablePropertyCount, world.playableProperties) ||
         !PointerMatches(world.playableOccurrenceCount, world.playableOccurrences) ||
         world.playablePropertyCount > kHardPlayablePropertyProgramCapacity ||
@@ -1984,34 +1923,16 @@ bool SupportsNativeMusicTransitionProgramV1(const TransitionProgramViewV1& progr
     const ContainerProgramViewV3& owner) noexcept {
     const bool variable = owner.mode == ContainerModeV1::VariableControl &&
         owner.discreteTiming == 1 && owner.discreteRowCount != 0;
-    const bool queue = (owner.mode == ContainerModeV1::SequenceQueue || owner.mode == ContainerModeV1::RandomQueue) &&
-        owner.queueSplice == QueueSpliceV1::Butt;
+    const bool queue = owner.mode == ContainerModeV1::SequenceQueue || owner.mode == ContainerModeV1::RandomQueue;
     if (ClassifyTransitionProgramV1(program) == TransitionProgramClassV1::Invalid ||
-        (!variable && !queue) || program.ownerContainerStableId != owner.containerStableId ||
-        program.maxContainerDescent != 0 || program.maxOwnerAscent != 0 || program.downwardPathStepCount != 0)
+        (!variable && !queue) || program.ownerContainerStableId != owner.containerStableId)
         return false;
     for (std::uint32_t index = 0; index < program.ruleCount; ++index) {
         const auto& rule = program.rules[index];
-        if (rule.bridgePresent || rule.targetEntry != TransitionTargetEntryV1::FromEntryMarker ||
+        if (rule.targetEntry != TransitionTargetEntryV1::FromEntryMarker ||
             rule.sourceExit == TransitionSourceExitV1::NextMarker) return false;
     }
     return true;
-}
-
-std::uint64_t ComputeSegmentClockFingerprintV1(const SegmentScheduleProgramViewV1& row) noexcept {
-    constexpr std::uint32_t ppq = 960;
-    if (row.timeKind != ScheduleTimeKindV1::MusicalTicks || row.microsPerQuarter <= 0 ||
-        row.microsPerQuarter > INT64_C(60000000000) ||
-        row.meterNumerator == 0 || row.meterDenominator == 0 ||
-        (ppq * 4u) % row.meterDenominator != 0 || row.meterNumerator > INT32_MAX ||
-        row.meterDenominator > INT32_MAX) return 0;
-    Fnv64 hash("HARKEN-SEGMENT-FIXED-CLOCK-V1");
-    hash.U32(ppq);
-    hash.U32(static_cast<std::uint32_t>(row.timeKind));
-    hash.I64(row.microsPerQuarter);
-    hash.U32(row.meterNumerator);
-    hash.U32(row.meterDenominator);
-    return hash.Finish();
 }
 
 bool NativeMusicTransitionSourceCompatibleV1(const TransitionRuleViewV1& rule,
@@ -2019,12 +1940,14 @@ bool NativeMusicTransitionSourceCompatibleV1(const TransitionRuleViewV1& rule,
     if (source.bounds.nominalEnd <= source.bounds.nominalStart ||
         source.entryMarker.stableMarkerId == VnObjectId{}) return false;
     if (rule.sourceExit == TransitionSourceExitV1::NextBeat || rule.sourceExit == TransitionSourceExitV1::NextBar)
-        return rule.requiredClockFingerprint != 0 &&
-            rule.requiredClockFingerprint == ComputeSegmentClockFingerprintV1(source);
+        return source.timeKind == ScheduleTimeKindV1::MusicalTicks && source.microsPerQuarter > 0 &&
+            source.microsPerQuarter <= INT64_C(60000000000) && source.meterNumerator > 0 &&
+            source.meterNumerator <= INT32_MAX && source.meterDenominator > 0 &&
+            (960u * 4u) % source.meterDenominator == 0;
     if (rule.sourceExit != TransitionSourceExitV1::ExitMarker) return false;
     for (std::uint32_t index = 0; index < source.markerCount; ++index) {
         const auto& marker = source.markers[index];
-        if (marker.markerKind == 1 && marker.stableMarkerId == rule.requiredMarkerStableId &&
+        if (marker.markerKind == 1 && marker.stableMarkerId != VnObjectId{} &&
             marker.position == source.bounds.nominalEnd) return true;
     }
     return false;
@@ -2264,7 +2187,7 @@ void HashContainer(Fnv64& hash, const ContainerProgramViewV2& row,
     hash.U32(static_cast<std::uint32_t>(row.resetPolicy));
     hash.U32(static_cast<std::uint32_t>(row.sequenceEndPolicy));
     hash.U32(static_cast<std::uint32_t>(row.queueCycle));
-    hash.U32(static_cast<std::uint32_t>(row.queueSplice));
+    hash.U32(0); // Preserve the historical default in the replay fingerprint.
     hash.U32(static_cast<std::uint32_t>(row.signalOnlyPolicy));
     hash.Byte(row.resumePosition);
     hash.Byte(row.reservedBool[0]);
@@ -2386,7 +2309,7 @@ void HashContainerV9(Fnv64& hash,
     hash.U32(static_cast<std::uint32_t>(row.resetPolicy));
     hash.U32(static_cast<std::uint32_t>(row.sequenceEndPolicy));
     hash.U32(static_cast<std::uint32_t>(row.queueCycle));
-    hash.U32(static_cast<std::uint32_t>(row.queueSplice));
+    hash.U32(0); // Preserve the historical default in the pack fingerprint.
     hash.U32(row.queueCycleCount);
     hash.Byte(row.resumePosition);
     hash.Byte(0);
@@ -2969,10 +2892,10 @@ std::uint64_t ComputeCurrentWorldFingerprintV5(
         !PointerMatches(world.actionCount, world.actions)) {
         return 0;
     }
-    VisitCurrentWorldV3Prefix(prefix, hash);
+    VisitCurrentWorldV3Prefix(prefix, hash, world.sourceBodyVintage);
     hash.U32(world.actionCount);
     WorldCapacitySummaryV1 capacity = world.capacity;
-    VisitWorldCapacitySummaryV1(capacity, hash);
+    VisitWorldCapacitySummaryV1(capacity, hash, world.sourceBodyVintage);
     for (std::uint32_t i = 0; i < world.variableCount; ++i) {
         const auto& row = world.variables[i];
         hash.ObjectId(row.variableId);
@@ -3073,6 +2996,37 @@ std::uint64_t ComputeCurrentWorldFingerprintV7(
     return hash.Finish();
 }
 
+std::uint64_t ComputeCurrentWorldFingerprintV8(
+    const ContainerWorldInstallViewV1& world) noexcept {
+    const auto common = ComputeCurrentWorldFingerprintV7(world);
+    if (!common || world.sourceBodyVintage != kCurrentWorldBodyVintageV22 ||
+        (world.musicProgram && !world.musicDefinitions.empty())) return 0;
+    Fnv64 hash("Harken.World.8");
+    hash.U64(common);
+    const auto count = world.musicProgram ? world.musicProgram->nodes.size() : world.musicDefinitions.size();
+    if (count > kHardPlayablePropertyProgramCapacity) return 0;
+    hash.U32(static_cast<std::uint32_t>(count));
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto row = world.musicProgram ? music::DefinitionAt(*world.musicProgram, i)
+                                            : world.musicDefinitions[i];
+        if (!row.fingerprint) return 0;
+        hash.ObjectId(row.id);
+        hash.U64(row.fingerprint);
+        hash.U64(row.stemFingerprint);
+    }
+    return hash.Finish();
+}
+
+template <class WorldView>
+bool VariableCapacityExceeded(const WorldView& world) noexcept {
+    if constexpr (std::is_same_v<WorldView, ContainerWorldInstallViewV1>) {
+        if (UsesSharedInit(world.sourceBodyVintage))
+            return world.variableCount > kHardVariableDefinitionCapacity;
+    }
+    return world.variableCount > world.capacity.maxVariableDefinitions ||
+           world.capacity.maxVariableDefinitions > kHardVariableDefinitionCapacity;
+}
+
 // These checks apply to the unique object set even when each owner has a
 // different media version. All row shapes and references are checked by callers.
 template <class WorldView>
@@ -3124,7 +3078,7 @@ WorldInstallStatus ValidateWorldAggregate(const WorldView& world, bool typedTran
     if (partition)
         for (std::uint32_t i = 0; i < world.actionCount; ++i) steps += world.actions[i].stepCount;
     const auto& c = world.capacity;
-    if (world.variableCount > c.maxVariableDefinitions || world.playablePropertyCount > c.maxPlayablePropertyPrograms ||
+    if (VariableCapacityExceeded(world) || world.playablePropertyCount > c.maxPlayablePropertyPrograms ||
         world.playableOccurrenceCount > c.maxPlayableOccurrencePropertyRows || world.trackScheduleCount > c.maxTrackSchedulePrograms ||
         world.segmentScheduleCount > c.maxSegmentSchedulePrograms || world.containerCount > c.maxContainerPrograms ||
         (partition && world.actionCount > c.maxActionDefinitions) || sends > c.maxPlayablePropertySendsTotal ||
@@ -3155,7 +3109,7 @@ WorldInstallStatus ValidateCurrentWorldImpl(
     const bool replayVintageFour = replayVintage == 4;
     const bool historicalVintageSixOrSeven =
         replayVintage == 6 || replayVintage == 7;
-    const bool currentShippingVintage = IsReadableCurrentWorldBodyVintage(replayVintage);
+    const bool currentShippingVintage = IsReadablePackBodyVintage(replayVintage);
     const bool entryScheduling = replayVintage == kCurrentWorldBodyVintageV19;
     const auto timingVintage = entryScheduling ? kCurrentWorldBodyVintageV19
                                                : kCurrentWorldBodyVintageV18;
@@ -3163,7 +3117,8 @@ WorldInstallStatus ValidateCurrentWorldImpl(
         replayVintageFour || historicalVintageSixOrSeven ||
         currentShippingVintage;
     if (!ExactFormat(world.identity.format) ||
-        (world.identity.capabilityMask & ~kWorldCapabilityKnownMask) != 0) {
+        (world.identity.capabilityMask & ~(kWorldCapabilityKnownMask |
+            (replayVintage == kCurrentWorldBodyVintageV22 ? kWorldCapabilityMusic : 0))) != 0) {
         return WorldInstallStatus::InvalidFormat;
     }
     if (!PointerMatches(world.variableCount, world.variables) ||
@@ -3192,7 +3147,7 @@ WorldInstallStatus ValidateCurrentWorldImpl(
         world.capacity.maxTrackSegmentScheduleDepth > 64) {
         return WorldInstallStatus::InvalidWorld;
     }
-    if (world.variableCount > world.capacity.maxVariableDefinitions ||
+    if (VariableCapacityExceeded(world) ||
         world.playablePropertyCount >
             world.capacity.maxPlayablePropertyPrograms ||
         world.playableOccurrenceCount >
@@ -3201,7 +3156,6 @@ WorldInstallStatus ValidateCurrentWorldImpl(
         world.segmentScheduleCount > world.capacity.maxSegmentSchedulePrograms ||
         world.containerCount > world.capacity.maxContainerPrograms ||
         (composite == nullptr && world.actionCount > world.capacity.maxActionDefinitions) ||
-        world.capacity.maxVariableDefinitions > kHardVariableDefinitionCapacity ||
         world.capacity.maxContainerPrograms > kHardContainerProgramCapacity ||
         world.capacity.maxPlayablePropertyPrograms >
             kHardPlayablePropertyProgramCapacity ||
@@ -3750,19 +3704,24 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                        : WorldInstallStatus::InvalidWorld;
         }
     }
+    const auto usesLegacySchedule = [&](VnObjectId id) {
+        if constexpr (std::is_same_v<WorldView, ContainerWorldInstallViewV1>)
+            return !music::ProgramFingerprint(world, id);
+        else return true;
+    };
     const auto trackDefinitionCount = static_cast<std::uint32_t>(std::count_if(
         world.playableProperties,
         world.playableProperties + world.playablePropertyCount,
-        [](const PlayablePropertyProgramViewV1& row) {
+        [&](const PlayablePropertyProgramViewV1& row) {
             return row.contentPropertyKind ==
-                   playableproperties::ContentPropertyKindV1::Track;
+                   playableproperties::ContentPropertyKindV1::Track && usesLegacySchedule(row.stableId);
         }));
     const auto segmentDefinitionCount = static_cast<std::uint32_t>(std::count_if(
         world.playableProperties,
         world.playableProperties + world.playablePropertyCount,
-        [](const PlayablePropertyProgramViewV1& row) {
+        [&](const PlayablePropertyProgramViewV1& row) {
             return row.contentPropertyKind ==
-                   playableproperties::ContentPropertyKindV1::Segment;
+                   playableproperties::ContentPropertyKindV1::Segment && usesLegacySchedule(row.stableId);
         }));
     if (!replayVintageTwo &&
         (trackDefinitionCount != world.trackScheduleCount ||
@@ -3778,12 +3737,6 @@ WorldInstallStatus ValidateCurrentWorldImpl(
             const TransitionProgramClassV1 classification =
                 ClassifyTransitionProgramShape(transition);
             if (classification == TransitionProgramClassV1::Invalid ||
-                transition.maxContainerDescent >
-                    world.capacity.maxContainerDepth ||
-                transition.maxOwnerAscent >
-                    world.capacity.maxContainerDepth ||
-                transition.downwardPathStepCount >
-                    world.capacity.maxContainerDepth ||
                 (i != 0 && world.transitions[i - 1].ownerContainerStableId >=
                                transition.ownerContainerStableId)) {
                 return WorldInstallStatus::InvalidWorld;
@@ -4076,17 +4029,27 @@ WorldInstallStatus ValidateCurrentWorldImpl(
             }
         }
     }
-    std::vector<std::uint8_t> containerState;
-    detail::DecodeResize(containerState, world.containerCount, scratch);
+    std::vector<std::uint8_t> containerHeights;
+    detail::DecodeResize(containerHeights, world.containerCount, scratch);
+    constexpr std::uint8_t visiting = UINT8_MAX;
     bool containerDepthExceeded = false;
     const auto visitContainer = [&](auto&& self, std::uint32_t index, std::uint32_t depth) -> bool {
             if (depth > world.capacity.maxContainerDepth) {
                 containerDepthExceeded = true;
                 return false;
             }
-            if (containerState[index] == 1) return false;
-            if (containerState[index] == 2) return true;
-            containerState[index] = 1;
+            auto& recordedHeight = containerHeights[index];
+            if (recordedHeight == visiting) return false;
+            if (recordedHeight != 0) {
+                // A previously visited subtree still contributes its full depth.
+                if (recordedHeight > world.capacity.maxContainerDepth - depth + 1u) {
+                    containerDepthExceeded = true;
+                    return false;
+                }
+                return true;
+            }
+            recordedHeight = visiting;
+            std::uint8_t height = 1;
             const auto& container = world.containers[index];
             for (std::uint32_t child = 0; child < container.childCount; ++child) {
                 if (container.children[child].playable.kind !=
@@ -4106,13 +4069,11 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                     if (IsPartitionLocal(scope)) continue;
                     return false;
                 }
-                if (!self(self, static_cast<std::uint32_t>(
-                                        found - world.containers),
-                                    depth + 1)) {
-                    return false;
-                }
+                const auto childIndex = static_cast<std::uint32_t>(found - world.containers);
+                if (!self(self, childIndex, depth + 1)) return false;
+                height = std::max(height, static_cast<std::uint8_t>(1u + containerHeights[childIndex]));
             }
-            containerState[index] = 2;
+            recordedHeight = height;
             return true;
         };
     for (std::uint32_t i = 0; i < world.containerCount; ++i) {
@@ -4488,7 +4449,9 @@ WorldInstallStatus ValidateCurrentWorldImpl(
     std::uint64_t expectedFingerprint = 0;
     if constexpr (std::is_same_v<WorldView, ContainerWorldInstallViewV1>) {
         if (!ValidateSignalTables(world, scope)) return WorldInstallStatus::InvalidWorld;
-        expectedFingerprint = world.sourceBodyVintage == kCurrentWorldBodyVintageV20
+        expectedFingerprint = world.sourceBodyVintage == kCurrentWorldBodyVintageV22
+            ? ComputeCurrentWorldFingerprintV8(world)
+            : UsesWorldFingerprintV7(world.sourceBodyVintage)
             ? ComputeCurrentWorldFingerprintV7(world)
             : entryScheduling ? ComputeCurrentWorldFingerprintV6(world)
                               : ComputeCurrentWorldFingerprintV5(world);
@@ -4513,6 +4476,7 @@ WorldInstallStatus ValidateCurrentWorldImpl(
         : replayVintageThree ? kWorldCapabilityUnit4Mask
                              : kWorldCapabilityUnit1ActionMask;
     supportedMask |= kWorldCapabilitySignalRelations;
+    if (replayVintage == kCurrentWorldBodyVintageV22) supportedMask |= kWorldCapabilityMusic;
     supportedMask |= kWorldCapabilityEntryScheduling;
     if ((requiredMask & ~supportedMask) != 0) {
         return WorldInstallStatus::CapabilityUnavailable;
@@ -4565,6 +4529,7 @@ std::uint64_t ComputeCurrentWorldLocalCapabilityMaskImpl(
             mask |= kWorldCapabilityEntryScheduling;
         if (world.signalRelationCount != 0 || world.signalReceiverCount != 0)
             mask |= kWorldCapabilitySignalRelations;
+        if (world.sourceBodyVintage == kCurrentWorldBodyVintageV22) mask |= kWorldCapabilityMusic;
     }
     return mask;
 }
@@ -4593,7 +4558,8 @@ WorldInstallStatus detail::ValidateCurrentWorldAggregateV1(
 WorldInstallStatus detail::ValidateCurrentWorldWithBudget(
     const ContainerWorldInstallViewV1& world, const PackDecodeBudget& budget) noexcept {
     try {
-        if (!IsReadableCurrentWorldBodyVintage(world.sourceBodyVintage))
+        if (!IsReadableCurrentWorldBodyVintage(world.sourceBodyVintage) ||
+            world.musicProgram || !world.musicDefinitions.empty())
             return WorldInstallStatus::InvalidFormat;
         if (!ValidateCurrentWorldSectionGroupsCore(world, budget))
             return WorldInstallStatus::InvalidWorld;
@@ -4608,14 +4574,14 @@ WorldInstallStatus detail::ValidateCurrentWorldCompositeV1(
     const ContainerWorldInstallViewV1& world,
     const CompositeWorldVintagesV1& vintages, const PackDecodeBudget& budget) noexcept {
     try {
-        if (!IsReadableCurrentWorldBodyVintage(world.sourceBodyVintage) ||
+        if (!IsReadablePackBodyVintage(world.sourceBodyVintage) ||
             vintages.segments.size() != world.segmentScheduleCount ||
             vintages.actions.size() != world.actionCount)
             return WorldInstallStatus::InvalidFormat;
         for (const auto vintage : vintages.segments)
-            if (!IsReadableCurrentWorldBodyVintage(vintage)) return WorldInstallStatus::InvalidFormat;
+            if (!IsReadablePackBodyVintage(vintage)) return WorldInstallStatus::InvalidFormat;
         for (const auto vintage : vintages.actions)
-            if (!IsReadableCurrentWorldBodyVintage(vintage)) return WorldInstallStatus::InvalidFormat;
+            if (!IsReadablePackBodyVintage(vintage)) return WorldInstallStatus::InvalidFormat;
         if (!ValidateCurrentWorldSectionGroupsCore(world, budget))
             return WorldInstallStatus::InvalidWorld;
         return ValidateCurrentWorldImpl(
@@ -4633,8 +4599,11 @@ WorldInstallStatus detail::ValidateCurrentWorldPartitionLocalV1(
 WorldInstallStatus detail::ValidateCurrentWorldPartitionLocalWithBudget(
     const ContainerWorldInstallViewV1& world, const PackDecodeBudget& budget) noexcept {
     try {
-        if (!IsReadableCurrentWorldBodyVintage(world.sourceBodyVintage))
+        if (!IsReadablePackBodyVintage(world.sourceBodyVintage))
             return WorldInstallStatus::InvalidFormat;
+        if (!world.musicDefinitions.empty()) return WorldInstallStatus::InvalidFormat;
+        const auto local = music::ValidateMusicLocal(world, budget);
+        if (local != WorldInstallStatus::Ok) return local;
         if (!ValidateCurrentWorldSectionGroupsCore(world, budget))
             return WorldInstallStatus::InvalidWorld;
         return ValidateCurrentWorldImpl(

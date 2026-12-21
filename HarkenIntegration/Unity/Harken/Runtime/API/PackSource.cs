@@ -17,20 +17,20 @@ namespace Harken
         private readonly Func<string, CancellationToken, Task<byte[]>> asyncReader;
         private readonly Func<ulong> revision;
         private readonly PackDirectorySource directory;
-        private readonly PackArchive archive;
+        internal readonly ApkPackSource Apk;
         private readonly Func<string, VnObjectId, byte[], PackMetadataCapture> snapshot;
         private readonly Func<PackMetadataInput, VnResult> snapshotValidation;
         public string Language { get; }
         public bool IsAsync => asyncReader != null;
         internal bool IsDirectory => directory != null;
         internal bool IsResidentDirectory => directory?.IsResidentDirectory == true;
-        internal string Root => directory?.Root ?? archive?.Root ?? string.Empty;
+        internal string Root => directory?.Root ?? string.Empty;
 
         private PackSource(string language, Func<string, byte[]> reader = null,
             Func<string, CancellationToken, Task<byte[]>> asyncReader = null,
             Func<ulong> revision = null, PackDirectorySource directory = null,
             Func<string, VnObjectId, byte[], PackMetadataCapture> snapshot = null,
-            Func<PackMetadataInput, VnResult> snapshotValidation = null, PackArchive archive = null)
+            Func<PackMetadataInput, VnResult> snapshotValidation = null, ApkPackSource apk = null)
         {
             if (!PackDirectorySource.ValidLanguage(language)) throw new ArgumentException("Invalid Pack language.", nameof(language));
             Language = language ?? string.Empty;
@@ -38,13 +38,13 @@ namespace Harken
             this.asyncReader = asyncReader;
             this.revision = revision;
             this.directory = directory;
-            this.archive = archive;
+            Apk = apk;
             this.snapshot = snapshot;
             this.snapshotValidation = snapshotValidation;
         }
 
-        internal static PackSource FromArchive(PackArchive archive, string language)
-            => new PackSource(language, archive: archive);
+        internal static PackSource FromApk(ApkPackSource apk, Func<string, CancellationToken, Task<byte[]>> reader, string language)
+            => new PackSource(language, asyncReader: reader, apk: apk);
 
         internal static PackSource FromSnapshot(string language,
             Func<string, VnObjectId, byte[], PackMetadataCapture> capture, Func<PackMetadataInput, VnResult> validate)
@@ -70,7 +70,7 @@ namespace Harken
         {
             if (snapshot != null) return null;
             return new PackSource(language, reader, asyncReader, revision,
-                directory?.ForLanguage(language), archive: archive);
+                directory?.ForLanguage(language), apk: Apk);
         }
 
         internal static bool HasControlContext => SynchronizationContext.Current != null &&
@@ -121,7 +121,6 @@ namespace Harken
         private async Task<byte[]> Read(string path, CancellationToken cancellation, Action<bool> readPhase)
         {
             cancellation.ThrowIfCancellationRequested();
-            if (archive != null) return archive.Read(path);
             Task<byte[]> pending = null;
             byte[] bytes = null;
             readPhase?.Invoke(true);
@@ -178,9 +177,24 @@ namespace Harken
                 string scope = name == null ? string.Empty : Language;
                 string basename = name ?? "Init";
                 string prefix = scope.Length == 0 ? string.Empty : scope + "/";
-                byte[] bytes = await Read(prefix + basename + ".bytes", cancellation, readPhase);
+                if (Apk != null && scope.Length != 0 && Apk.Find(prefix + basename + ".bytes") == null &&
+                    Apk.Find(prefix + basename + ".json") == null) { prefix = scope = string.Empty; }
+                var entry = Apk?.Find(prefix + basename + ".bytes");
+                if (Apk != null)
+                {
+                    bool hasMetadata = Apk.Find(prefix + basename + ".json") != null;
+                    if (entry == null && !hasMetadata) return new PackMetadataCapture(VnResult.VN_CONTENT_NOT_LOADED);
+                    if (entry == null || !hasMetadata) return new PackMetadataCapture(VnResult.VN_BAD_PACK);
+                }
+                using var range = entry?.Method == 0 ? entry.Open() : null;
+                byte[] bytes = range?.Prefix();
+                bool positional = bytes != null && bytes.Length >= 2 && !(bytes[0] == 0x1f && bytes[1] == 0x8b);
+                if (range != null && name == null)
+                    bytes = range.ReadInit(!positional);
+                else if (!positional)
+                    bytes = await Read(prefix + basename + ".bytes", cancellation, readPhase);
                 byte[] json = await Read(prefix + basename + ".json", cancellation, readPhase);
-                if (bytes == null && json == null && scope.Length != 0)
+                if (Apk == null && bytes == null && json == null && scope.Length != 0)
                 {
                     scope = string.Empty;
                     bytes = await Read(basename + ".bytes", cancellation, readPhase);
@@ -192,12 +206,15 @@ namespace Harken
                 if (bytes == null || json == null) return new PackMetadataCapture(VnResult.VN_BAD_PACK);
                 VnResult parsed = PackMetadata.Parse(json, bytes, name, scope, project, out PackMetadata names);
                 if (parsed != VnResult.VN_OK) return new PackMetadataCapture(parsed);
-                parsed = PackMetadataNative.Inspect(bytes, init, names, out VnPackInspectReportV1 facts);
+                var inspectRange = positional && name != null ? range : null;
+                parsed = PackMetadataNative.Inspect(inspectRange != null ? null : bytes, init, names, out VnPackInspectReportV1 facts,
+                    out _, out _, false, fileLength: inspectRange != null ? entry.Length : 0, apk: inspectRange);
                 if (parsed != VnResult.VN_OK) return new PackMetadataCapture(parsed);
                 names.ProjectId = facts.projectId;
                 return new PackMetadataCapture(VnResult.VN_OK, new PackMetadataInput
                 {
-                    Bytes = bytes, Json = json, Names = names, Facts = facts, SourceRevision = version
+                    Bytes = positional && name != null ? null : bytes, Json = json, Names = names, Facts = facts, SourceRevision = version,
+                    FileLength = positional ? entry.Length : 0, ApkEntry = positional ? entry : null
                 });
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }

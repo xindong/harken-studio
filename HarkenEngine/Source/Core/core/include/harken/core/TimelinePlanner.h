@@ -217,6 +217,11 @@ public:
         std::uint64_t cutoffFrame);
     std::uint64_t DeferredBlockerBefore(std::uint64_t cutoffFrame) const;
 
+    bool HasDeferredMaintenance() const noexcept {
+        return committedDeferredProgramCount_ != 0 ||
+            (deferredPool_ != nullptr && (deferredPool_->Count() != 0 || deferredPool_->PreparedCount() != 0));
+    }
+
     // Freezes the safe continuous prefix after every obligation below it has been
     // closed. This is the only planner publication entry after Reset.
     void PublishThrough(std::uint64_t cutoffFrame);

@@ -1,4 +1,5 @@
 #include "TraceRecorder.h"
+#include "TraceRuntimeMediaSource.h"
 
 #include "Engine.h"
 #include "PlayableRuntime.h"
@@ -7,6 +8,7 @@
 #include "harken/core/Utf8Path.h"
 #include "harken/media/CurrentWorldBodyVintage.h"
 #include "harken/media/PackFormat.h"
+#include "harken/media/StreamByteSource.h"
 
 #include <algorithm>
 #include <cassert>
@@ -262,6 +264,8 @@ VnResult TraceRecorder::Start(const char* utf8Path) {
 void TraceRecorder::RecordSessionTerminate() noexcept {
     if (!m_active) return;
     SyncBlocks();
+    FlushRuntimeMediaOpens(true);
+    if (!m_active) return;
     const std::size_t start = BeginRecord(kTraceRecordSessionTerminate);
     CommitRecord(start);
 }
@@ -272,7 +276,12 @@ void TraceRecorder::Stop() noexcept {
     }
     SyncBlocks();
     if (m_active) {
+        FlushRuntimeMediaOpens(true);
+    }
+    if (m_active) {
         const std::size_t start = BeginRecord(kTraceRecordEnd);
+        if (m_runtimeMediaReadMismatch) SetFlag(start, kTraceFlagArgsUnreplayable);
+        if (m_asyncMedia) SetFlag(start, kTraceFlagAsyncMedia);
         if (m_sawCallbackContextCall) {
             // Aggregate marker: analysis tooling can classify the journal
             // from its end record without walking every call.
@@ -821,6 +830,7 @@ void TraceRecorder::UpdateEnd() noexcept {
 }
 
 void TraceRecorder::SyncBlocks() noexcept {
+    if (!m_openScribes && !m_pendingRuntimeMediaOpens.empty()) FlushRuntimeMediaOpens();
     if (!m_active) {
         return;
     }
@@ -845,6 +855,156 @@ void TraceRecorder::EmitBarrier(std::uint16_t type,
     const std::size_t start = BeginRecord(type);
     AppendU64(index);
     CommitRecord(start);
+}
+
+std::uint64_t TraceRecorder::ObserveRuntimeMediaOpens(const ExternalMediaLocator& locator) noexcept {
+    if (!m_active) return 0;
+    try {
+        if (!m_runtimeMediaObserver) {
+            auto observer = std::make_shared<ExternalMediaLocator::Observer>();
+            observer->onOpen = [this](std::uint64_t token, VnResult result, auto& source) {
+                RecordRuntimeMediaOpen(token, result, source);
+            };
+            observer->onPrepareFailure = [this](std::uint64_t token, VnResult result) {
+                const auto it = m_pendingRuntimeMediaOpens.find(token);
+                if (it == m_pendingRuntimeMediaOpens.end()) return;
+                auto& row = it->second.back();
+                if (row.asynchronous) return;
+                std::lock_guard lock(row.image->mutex);
+                if (row.image->readFailed || row.image->checksumFailed) {
+                    row.result = result;
+                    row.image->bytes.clear();
+                    row.image->readFailed = false;
+                    row.image->checksumFailed = false;
+                }
+            };
+            observer->beginBackground = [this](std::uint64_t token) { return BeginBackgroundOpen(token); };
+            m_runtimeMediaObserver = std::move(observer);
+        }
+        return locator.Observe(m_runtimeMediaObserver, m_nextRuntimeMediaLocator++);
+    } catch (...) {
+        FailTrace();
+        return 0;
+    }
+}
+
+bool TraceRecorder::DiscardUnreadablePack(std::uint64_t resource) noexcept {
+    // An activation rejected by its underlying read has no replayable input.
+    // Preserve the failed-input policy used for providers, without manufacturing Pack bytes.
+    if (!(resource & kTracePackObserved)) return false;
+    const auto it = m_pendingRuntimeMediaOpens.find(resource & ~kTracePackRandomAccess);
+    if (it == m_pendingRuntimeMediaOpens.end()) return false;
+    {
+        const auto& image = it->second.front().image;
+        std::lock_guard lock(image->mutex);
+        if (!image->readFailed) return false;
+    }
+    m_pendingRuntimeMediaOpens.erase(it);
+    return true;
+}
+
+std::uint64_t TraceRecorder::ObservePackSource(std::shared_ptr<const StreamByteSource>& file) noexcept {
+    if (!m_active) return 0;
+    const auto token = kTracePackObserved | m_nextRuntimeMediaLocator++;
+    RecordRuntimeMediaOpen(token, VN_OK, file);
+    return m_active ? kTracePackRandomAccess | token : 0;
+}
+
+void TraceRecorder::RecordRuntimeMediaOpen(std::uint64_t locator, VnResult result,
+                                  std::shared_ptr<const StreamByteSource>& file) noexcept {
+    if (!m_active) return;
+    detail::LogicAllocCallScope recordingAllocation;
+    try {
+        const auto size = file ? file->ByteCount() : 0;
+        if (size > UINT32_MAX - (locator & kTracePackObserved ? 24u : 20u) || (result == VN_OK) != (file != nullptr)) {
+            FailTrace();
+            return;
+        }
+        auto image = std::make_shared<TraceRuntimeMediaImage>(static_cast<std::size_t>(size));
+        auto observed = file ? std::make_shared<TraceRuntimeMediaSource>(file, image) : nullptr;
+        m_pendingRuntimeMediaOpens[locator].push_back({result, std::move(image), observed});
+        if (observed) file = std::move(observed);
+    } catch (...) {
+        FailTrace();
+    }
+}
+
+std::shared_ptr<ExternalMediaLocator::Observer> TraceRecorder::BeginBackgroundOpen(std::uint64_t token) noexcept {
+    if (!m_active) return {};
+    detail::LogicAllocCallScope recordingAllocation;
+    try {
+        // The I/O lane owns only its detached image. Neither a late read nor
+        // cancellation can dereference the recorder after Stop or Term.
+        auto image = std::make_shared<TraceRuntimeMediaImage>(0);
+        auto observer = std::make_shared<ExternalMediaLocator::Observer>();
+        observer->onOpen = [image](std::uint64_t, VnResult result, auto& source) noexcept {
+            try {
+                const auto size = source ? source->ByteCount() : 0;
+                if (size <= UINT32_MAX - 20u && (result == VN_OK) == bool(source)) {
+                    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+                    auto reader = source ? std::make_shared<TraceRuntimeMediaSource>(source, image) : nullptr;
+                    std::lock_guard lock(image->mutex);
+                    image->bytes.swap(bytes);
+                    image->openResult = result;
+                    image->backgroundReader = reader;
+                    if (reader) source = std::move(reader);
+                    return;
+                }
+            } catch (...) {}
+            std::lock_guard lock(image->mutex);
+            image->captureFailed = true;
+        };
+        observer->onPrepareFailure = [image](std::uint64_t, VnResult result) {
+            std::lock_guard lock(image->mutex);
+            image->openResult = result;
+            image->bytes.clear();
+            image->readFailed = image->checksumFailed = false;
+        };
+        m_pendingRuntimeMediaOpens[token].push_back({VN_OK, std::move(image), {}, observer, true});
+        m_asyncMedia = true;
+        return observer;
+    } catch (...) {
+        FailTrace();
+        return {};
+    }
+}
+
+void TraceRecorder::FlushRuntimeMediaOpens(bool stopping) noexcept {
+    for (auto it = m_pendingRuntimeMediaOpens.begin(); it != m_pendingRuntimeMediaOpens.end();) {
+        const auto token = it->first;
+        auto& pending = it->second;
+        while (!pending.empty()) {
+            const auto& first = pending.front();
+            if (!stopping && (!first.opening.expired() || !first.reader.expired())) break;
+            std::unique_lock lock(first.image->mutex);
+            if (first.asynchronous && !stopping && !first.image->backgroundReader.expired()) break;
+            auto row = std::move(pending.front());
+            pending.pop_front();
+            if (row.image->captureFailed) {
+                lock.unlock();
+                FailTrace();
+                return;
+            }
+            if (row.asynchronous) row.result = row.image->openResult;
+            m_runtimeMediaReadMismatch |= row.image->readFailed || row.image->checksumFailed;
+            // Transfers the observed prefix without holding the image mutex
+            // across hashing, file writes, or destruction of its owning row.
+            auto bytes = std::move(row.image->bytes);
+            lock.unlock();
+            const bool pack = (token & kTracePackObserved) != 0;
+            const auto start = BeginRecord(pack ? kTraceRecordPackBytes : kTraceRecordRuntimeMediaOpen);
+            SetFlag(start, kTraceFlagRuntimeMediaObservedReads);
+            AppendU64(token);
+            if (!pack) AppendU32(static_cast<std::uint32_t>(row.result));
+            AppendU64(Fnv1a64(bytes.data(), bytes.size()));
+            if (pack) AppendU64(bytes.size());
+            if (!bytes.empty()) Append(bytes.data(), bytes.size());
+            CommitRecord(start);
+            if (!m_active) return;
+        }
+        if (pending.empty()) it = m_pendingRuntimeMediaOpens.erase(it);
+        else ++it;
+    }
 }
 
 std::uint64_t TraceRecorder::RecordPackBytes(const void* bytes, std::uint64_t count) noexcept {
@@ -986,6 +1146,7 @@ void TraceRecorder::FailTrace() noexcept {
     // surface through the sticky snapshot flag and a log record. The journal
     // on disk keeps everything up to the last successful flush.
     m_active = false;
+    m_pendingRuntimeMediaOpens.clear();
     m_engine.traceFailedSticky = true;
     LogRecord record{};
     record.level = VN_LOG_ERROR;
@@ -1031,6 +1192,7 @@ TraceCallScribe::TraceCallScribe(TraceRecorder* recorder,
         m_recorder = nullptr;
         return;
     }
+    ++m_recorder->m_openScribes;
     if (m_recorder->m_updateDepth > 0) {
         // Issued from a callback that re-entered the API inside Vn_Update:
         // journaled at its real ordinal, replayed after the enclosing
@@ -1052,6 +1214,7 @@ TraceCallScribe::TraceCallScribe(TraceCallScribe&& other) noexcept
 TraceCallScribe::~TraceCallScribe() noexcept {
     if (m_recorder != nullptr) {
         m_recorder->CommitRecord(m_recordStart);
+        if (--m_recorder->m_openScribes == 0) m_recorder->FlushRuntimeMediaOpens();
     }
 }
 
@@ -1097,6 +1260,12 @@ void TraceCallScribe::AppendFloats(const float* values,
 #else
     Append(values, count * sizeof(float));
 #endif
+}
+
+void TraceCallScribe::MarkAsyncMedia() noexcept {
+    if (!m_recorder || !m_recorder->m_active) return;
+    m_recorder->SetFlag(m_recordStart, kTraceFlagAsyncMedia);
+    m_recorder->MarkAsyncMedia();
 }
 
 void TraceCallScribe::MarkUnreplayable() noexcept {
@@ -1523,6 +1692,21 @@ bool Active(const TraceRecorder* recorder) noexcept {
 void Stop(TraceRecorder* recorder) noexcept { recorder->Stop(); }
 void UpdateBegin(TraceRecorder* recorder) noexcept { recorder->UpdateBegin(); }
 void UpdateEnd(TraceRecorder* recorder) noexcept { recorder->UpdateEnd(); }
+void MarkAsyncMedia(TraceRecorder* recorder) noexcept {
+    if (Active(recorder)) recorder->MarkAsyncMedia();
+}
+
+std::uint64_t ObserveRuntimeMediaOpens(TraceRecorder* recorder, const ExternalMediaLocator& locator) noexcept {
+    return recorder->ObserveRuntimeMediaOpens(locator);
+}
+
+bool DiscardUnreadablePack(TraceRecorder* recorder, std::uint64_t resource) noexcept {
+    return recorder->DiscardUnreadablePack(resource);
+}
+
+std::uint64_t ObservePackSource(TraceRecorder* recorder, std::shared_ptr<const StreamByteSource>& source) noexcept {
+    return recorder->ObservePackSource(source);
+}
 
 std::uint64_t RecordPackBytes(TraceRecorder* recorder, const void* bytes,
                               std::uint64_t count) noexcept {

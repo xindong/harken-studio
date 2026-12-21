@@ -3,6 +3,7 @@
 
 #include "Engine.h"
 #include "MonitorCaptureHub.h"
+#include "container/MusicRuntime.h"
 #include "HarkenApiInternal.h"
 #include "harken/core/MonitorVocabulary.h"
 
@@ -38,7 +39,7 @@ static_assert(VN_MONITOR_TARGET_LOGICAL_VOICE == harken::monitor::kTargetLogical
 namespace {
 
 VnResult MonitorEngineGate() {
-    return harken::detail::ActiveEngine() == nullptr ? VN_NOT_INITIALIZED
+    return harken::detail::EngineForCurrentOperation() == nullptr ? VN_NOT_INITIALIZED
                                                     : VN_OK;
 }
 
@@ -52,12 +53,14 @@ VnResult Vn_MonitorGetCapabilities(VnMonitorCapabilities* outCapabilities) {
 
 VnResult Vn_MonitorOpenSession(const VnMonitorSessionDesc* desc,
                                VnMonitorSessionHandle* outHandle) {
+    harken::detail::TimelineControlScope control;
     if (harken::detail::CanonicalSetMutationBlocked()) { return VN_IN_USE; }
 
     return harken::monitor::OpenSession(desc, outHandle);
 }
 
 VnResult Vn_MonitorCloseSession(VnMonitorSessionHandle handle) {
+    harken::detail::TimelineControlScope control;
     if (harken::detail::CanonicalSetMutationBlocked()) { return VN_IN_USE; }
 
     return harken::monitor::CloseSession(handle);
@@ -65,21 +68,25 @@ VnResult Vn_MonitorCloseSession(VnMonitorSessionHandle handle) {
 
 VnResult Vn_MonitorOpenEventSession(const VnMonitorSessionDesc* desc,
                                     VnMonitorSessionHandle* outHandle) {
+    harken::detail::TimelineControlScope control;
     return harken::monitor::OpenEventSession(desc, outHandle);
 }
 
 VnResult Vn_MonitorSealEventSession(VnMonitorSessionHandle handle) {
+    harken::detail::TimelineControlScope control;
     return harken::monitor::SealEventSession(handle);
 }
 
 VnResult Vn_MonitorGetEventSessionStatus(
     VnMonitorSessionHandle handle, VnMonitorEventSessionStatus* outStatus) {
+    harken::detail::TimelineControlScope control;
     return harken::monitor::GetEventSessionStatus(handle, outStatus);
 }
 
 VnResult Vn_MonitorGetSubscriptionStatus(
     VnMonitorSessionHandle handle,
     VnMonitorSubscriptionStatus* outStatus) {
+    harken::detail::TimelineControlScope control;
     return harken::monitor::GetSubscriptionStatus(handle, outStatus);
 }
 
@@ -87,6 +94,7 @@ VnResult Vn_MonitorCaptureRegistry(uint32_t kind, void* out,
                                    uint32_t capacityBytes,
                                    uint32_t* requiredBytes,
                                    uint64_t* revision) {
+    harken::detail::TimelineControlScope control;
     return harken::monitor::CaptureRegistry(kind, out, capacityBytes,
                                            requiredBytes, revision);
 }
@@ -94,6 +102,7 @@ VnResult Vn_MonitorCaptureRegistry(uint32_t kind, void* out,
 VnResult Vn_MonitorRequestStateCut(VnMonitorSessionHandle handle,
                                    const VnMonitorStateCutDesc* desc,
                                    uint64_t* outStateCutId) {
+    harken::detail::TimelineControlScope control;
     if (harken::detail::CanonicalSetMutationBlocked()) { return VN_IN_USE; }
 
     return harken::monitor::RequestStateCut(handle, desc, outStateCutId);
@@ -102,12 +111,14 @@ VnResult Vn_MonitorRequestStateCut(VnMonitorSessionHandle handle,
 VnResult Vn_MonitorGetStateCutStatus(VnMonitorSessionHandle handle,
                                      uint64_t stateCutId,
                                      VnMonitorStateCutStatus* outStatus) {
+    harken::detail::TimelineControlScope control;
     return harken::monitor::GetStateCutStatus(handle, stateCutId, outStatus);
 }
 
 VnResult Vn_MonitorAcquireCaptureControl(
     VnMonitorSessionHandle handle,
     VnMonitorCaptureControlStatus* outStatus) {
+    harken::detail::TimelineControlScope control;
     if (harken::detail::CanonicalSetMutationBlocked()) { return VN_IN_USE; }
 
     return harken::monitor::AcquireCaptureControl(handle, outStatus);
@@ -115,6 +126,7 @@ VnResult Vn_MonitorAcquireCaptureControl(
 
 VnResult Vn_MonitorReleaseCaptureControl(VnMonitorSessionHandle handle,
                                          uint64_t leaseGeneration) {
+    harken::detail::TimelineControlScope control;
     if (harken::detail::CanonicalSetMutationBlocked()) { return VN_IN_USE; }
 
     return harken::monitor::ReleaseCaptureControl(handle, leaseGeneration);
@@ -123,6 +135,7 @@ VnResult Vn_MonitorReleaseCaptureControl(VnMonitorSessionHandle handle,
 VnResult Vn_MonitorGetCaptureControlStatus(
     VnMonitorSessionHandle handle,
     VnMonitorCaptureControlStatus* outStatus) {
+    harken::detail::TimelineControlScope control;
     return harken::monitor::GetCaptureControlStatus(handle, outStatus);
 }
 
@@ -131,6 +144,7 @@ VnResult Vn_MonitorValidateCapturePlan(
     uint64_t leaseGeneration,
     const VnMonitorCapturePlan* plan,
     VnMonitorEffectiveCapturePlan* outAccepted) {
+    harken::detail::TimelineControlScope control;
     return harken::monitor::ValidateCapturePlan(handle, leaseGeneration, plan,
                                                outAccepted);
 }
@@ -140,6 +154,7 @@ VnResult Vn_MonitorApplyCapturePlan(
     uint64_t leaseGeneration,
     const VnMonitorCapturePlan* plan,
     VnMonitorEffectiveCapturePlan* outAccepted) {
+    harken::detail::TimelineControlScope control;
     if (harken::detail::CanonicalSetMutationBlocked()) { return VN_IN_USE; }
 
     return harken::monitor::ApplyCapturePlan(handle, leaseGeneration, plan,
@@ -149,6 +164,7 @@ VnResult Vn_MonitorApplyCapturePlan(
 VnResult Vn_MonitorStopCapture(VnMonitorSessionHandle handle,
                                uint64_t leaseGeneration,
                                VnMonitorEffectiveCapturePlan* outResult) {
+    harken::detail::TimelineControlScope control;
     if (harken::detail::CanonicalSetMutationBlocked()) { return VN_IN_USE; }
 
     return harken::monitor::StopCapture(handle, leaseGeneration, outResult);
@@ -158,6 +174,7 @@ VnResult Vn_MonitorGetEffectiveCapturePlan(
     VnMonitorSessionHandle handle,
     uint64_t capturePlanGeneration,
     VnMonitorEffectiveCapturePlan* outPlan) {
+    harken::detail::TimelineControlScope control;
     return harken::monitor::GetEffectiveCapturePlan(handle, capturePlanGeneration,
                                                    outPlan);
 }
@@ -168,10 +185,28 @@ VnResult Vn_MonitorPoll(VnMonitorSessionHandle handle,
     return harken::monitor::Poll(handle, desc, outResult);
 }
 
+VnResult Vn_MonitorReadMusicTransition(uint64_t afterSequence, VnMusicTransitionV1* outRecord) {
+    harken::detail::TimelineControlScope control;
+    if (!outRecord || outRecord->structSize != sizeof(*outRecord)) return VN_INVALID_ARG;
+    *outRecord = {};
+    outRecord->structSize = sizeof(*outRecord);
+    auto* engine = harken::detail::EngineForCurrentOperation();
+    if (!engine || engine->callbackFatalSticky) return VN_NOT_INITIALIZED;
+    if (!engine->musicSession) return VN_OK;
+    const auto& journal = engine->musicSession->journal;
+    if (afterSequence >= journal.last || journal.records.empty()) return VN_OK;
+    const auto first = journal.last > journal.records.size() ? journal.last - journal.records.size() + 1 : 1;
+    const auto next = std::max<uint64_t>(first, afterSequence + 1);
+    *outRecord = journal.records[(next - 1) % journal.records.size()];
+    outRecord->droppedBefore = next - afterSequence - 1;
+    return VN_OK;
+}
+
 VnResult Vn_MonitorGetConsumerStatus(VnMonitorSessionHandle handle,
                                      VnMonitorDropSummary* outSummaries,
                                      uint32_t capacity,
                                      uint32_t* requiredCount) {
+    harken::detail::TimelineControlScope control;
     return harken::monitor::GetConsumerStatus(handle, outSummaries, capacity,
                                              requiredCount);
 }

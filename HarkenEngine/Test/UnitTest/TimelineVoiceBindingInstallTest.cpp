@@ -839,6 +839,9 @@ TEST(TimelineVoiceInstall, BorrowedInputValidatesEveryActiveRangeBeforeNativeAcq
     const std::array<harken::TimelineVoiceEffectInstall, harken::kTimelineMaxVoiceEffects + 1> effects{};
     expectRefused({&facts, bindings}, VN_INVALID_ARG);
     expectRefused({&facts, {}, paths}, VN_INVALID_CONFIG);
+    facts.musicPathRows = static_cast<std::uint32_t>(paths.size() + 1);
+    expectRefused({&facts, {}, paths}, VN_INVALID_CONFIG);
+    facts.musicPathRows = 0;
     EXPECT_EQ(VN_OK, harken::test::PreflightTimelineVoiceStart(engine,
         harken::TimelineVoiceInstallInput{&facts, {}, {}, sends}));
     expectRefused({&facts, {}, {}, {}, effects}, VN_INVALID_CONFIG);
@@ -848,7 +851,8 @@ TEST(TimelineVoiceInstall, BorrowedInputValidatesEveryActiveRangeBeforeNativeAcq
 
 #if HARKEN_ENGINE_DEV
 TEST(TimelineVoiceInstall, BorrowedInputCopiesOnlyNativeFactsAndKeepsBindingSnapshotAfterCallerRelease) {
-    for (const auto pathCount : {1u, harken::kPlaybackPathRowCapacity}) {
+    for (const auto pathCount : {1u, harken::kPlaybackPathRowCapacity,
+                                 2u * harken::kPlaybackPathRowCapacity + 5u}) {
         SCOPED_TRACE(pathCount);
         auto config = TimelineInstallConfig(8, kBlock, kRate);
         config.voiceSendSlots = 1;
@@ -866,6 +870,7 @@ TEST(TimelineVoiceInstall, BorrowedInputCopiesOnlyNativeFactsAndKeepsBindingSnap
         VnVoiceHandle render = 0;
         {
             harken::TimelineVoiceInstallFacts facts{};
+            if (pathCount > harken::kPlaybackPathRowCapacity) facts.musicPathRows = pathCount;
             facts.soundId = kSound;
             facts.outputBusId = VN_BUS_MASTER;
             facts.capturedMedia = engine.registry.Lookup(kSound);
@@ -940,17 +945,19 @@ TEST(TimelineVoiceInstall, BorrowedInputCopiesOnlyNativeFactsAndKeepsBindingSnap
             effects = {};
         }
         const auto observation = engine.playbackPaths[static_cast<std::uint32_t>(render)].Capture();
-        ASSERT_EQ(pathCount, observation.path.rowCount);
+        const auto observedRows = observation.Rows();
+        ASSERT_EQ(pathCount, observedRows.size());
+        if (pathCount > harken::kPlaybackPathRowCapacity) EXPECT_EQ(0u, observation.path.rowCount);
         const auto signalPath = engine.voices.Resolve(render)->signalPath;
         ASSERT_EQ(pathCount, signalPath.size());
-        ASSERT_NE(signalPath.data(), observation.path.rows);
+        ASSERT_NE(signalPath.data(), observedRows.data());
         for (std::uint32_t row = 0; row < pathCount; ++row) {
             EXPECT_EQ(100u + row, signalPath[row].propertyFingerprint);
             EXPECT_EQ(3u, signalPath[row].source.ownerRevision);
             EXPECT_EQ(4u, signalPath[row].source.leaseIdentity);
             EXPECT_EQ(harkentest::ObjectId(1234 + row), signalPath[row].stableId);
-            EXPECT_EQ(harkentest::ObjectId(1234 + row), observation.path.rows[row].stableId);
-            EXPECT_EQ(7u + row, observation.path.rows[row].occurrenceOrdinal);
+            EXPECT_EQ(harkentest::ObjectId(1234 + row), observedRows[row].stableId);
+            EXPECT_EQ(7u + row, observedRows[row].occurrenceOrdinal);
         }
         ASSERT_EQ(1u, observation.sendCount);
         EXPECT_EQ(VN_BUS_MASTER, observation.sends[0].targetBusId);
@@ -1107,11 +1114,11 @@ TEST(TimelineVoiceInstall, OutputCropUsesBoundPitchAndPreservesLoopOutroSamples)
                     spec.loopable = true;
                     spec.loopStartFrame = 64;
                     spec.loopEndFrame = 256;
-                    const auto path = (std::filesystem::path(HARKEN_TEMP_DIR) / "compose_crop.stream").string();
-                    harkentest::WriteFileBytes(path, harkentest::BuildStreamBytes(spec, pcm));
-                    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(kSound, path.c_str()));
+                    const auto path = (std::filesystem::path(HARKEN_TEMP_DIR) / "compose_crop.smf").string();
+                    harkentest::WriteFileBytes(path, harkentest::BuildRuntimeMediaBytes(spec, pcm));
+                    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(kSound, path.c_str()));
                     harken::StreamManager::StreamFacts source;
-                    ASSERT_TRUE(engine.streams.FindFile(kSound, &source));
+                    ASSERT_TRUE(harkentest::RuntimeMediaFacts(kSound, &source));
                     facts.streamed = true;
                     facts.streamFileIndex = source.fileIndex;
                     facts.streamSampleRate = source.sampleRate;
@@ -1199,11 +1206,11 @@ TEST(TimelineVoiceInstall, OneFrameStreamRingRejectsMissingNeighborButAcceptsNat
         const auto voicesBefore = engine.voices.AvailableSlotCount();
         harkentest::StreamSpec spec;
         spec.soundId = kSound;
-        const auto path = (std::filesystem::path(HARKEN_TEMP_DIR) / "compose_ring_one.stream").string();
-        harkentest::WriteFileBytes(path, harkentest::BuildStreamBytes(spec, std::vector<float>(sourceFrames, 0.25f)));
-        ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(kSound, path.c_str()));
+        const auto path = (std::filesystem::path(HARKEN_TEMP_DIR) / "compose_ring_one.smf").string();
+        harkentest::WriteFileBytes(path, harkentest::BuildRuntimeMediaBytes(spec, std::vector<float>(sourceFrames, 0.25f)));
+        ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(kSound, path.c_str()));
         harken::StreamManager::StreamFacts source;
-        ASSERT_TRUE(engine.streams.FindFile(kSound, &source));
+        ASSERT_TRUE(harkentest::RuntimeMediaFacts(kSound, &source));
         harken::TimelineVoiceInstallFacts facts{};
         facts.soundId = kSound;
         facts.outputBusId = VN_BUS_MASTER;

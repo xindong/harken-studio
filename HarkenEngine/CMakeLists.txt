@@ -22,6 +22,8 @@ if(NOT HARKEN_PACK_FORMAT_VERSION MATCHES "^[1-9][0-9]*$")
 endif()
 file(GLOB HARKEN_PACK_FORMAT_HEADERS CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/Schema/Pack/current/*.h)
+list(APPEND HARKEN_PACK_FORMAT_HEADERS
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/PackFormat/include/harken_pack/RuntimeMediaImage.h)
 foreach(_header IN LISTS HARKEN_PACK_FORMAT_HEADERS)
     get_filename_component(_name ${_header} NAME)
     configure_file(${_header} ${HARKEN_PACK_FORMAT_INCLUDE_DIR}/harken_pack/${_name} COPYONLY)
@@ -75,9 +77,106 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/RealDeviceInitStage.cpp
     ${HARKEN_CORE_DIR}/api/src/MiniaudioImpl.cpp
     ${HARKEN_CORE_DIR}/api/src/HarkenApi.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/ActionLifetime.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/EntryLifetime.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/PendingSelection.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/QueueFactory.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/QueueLifetime.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/VariableBacking.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/VariableRetirement.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/MemberStorage.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/ServiceAllocation.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/ServiceReferences.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/ServiceWork.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/SourceLifetime.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/ActionAdmissionPlan.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/ActionControl.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/ActionPublication.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/ActionQueueReset.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/ActionReservation.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/ActionStop.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/DeferredAction.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/DeferredMaterialization.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/EntryOwnership.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/PendingActions.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/SelectionReset.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/StopControl.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/ContainerEntry.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/ContainerSelection.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/MusicPlayback.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/MusicPlanService.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/MusicActionHistory.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/MusicOperation.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/MusicSubmission.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/MusicControl.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/MusicTransition.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/OrdinarySuccessor.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/PendingOrdinarySelection.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/PendingVariableControl.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/QueueContinuation.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/QueuePlayback.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/QueuePreparation.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/QueueResources.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/QueueSettlement.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/TrackPlayback.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/VariableControlInitial.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/VariableControlPlayback.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/VariableControlReplacement.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/VariableControlSettlement.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/VariableGroupPreparation.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/VariableGroupPublication.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/VariableGroupRetirement.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/Audibility.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/BindingCommands.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/BindingControl.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/BindingDescriptors.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/Diagnostics.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/DiagnosticsSupport.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/EngineSession.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/HostMonitor.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/Parameters.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/SpatialControl.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/VoiceAdmission.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/VoiceCommands.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/VoiceControl.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/VoiceEffects.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/VoiceProperties.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/ChildService.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/CompletionRecords.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/MemberObservation.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/NativeBacking.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/PlayableControl.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/PlaybackCancellation.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/PlaybackCompletion.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/PlaybackCoordinator.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/PlaybackLifecycle.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/PlaybackPhase.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/PlaybackPreparation.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/PlaybackRetirement.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/SharedStart.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/StartPublication.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/StreamPreparation.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/VoicePublication.cpp
+    ${HARKEN_CORE_DIR}/api/src/resources/MediaControl.cpp
+    ${HARKEN_CORE_DIR}/api/src/resources/PackActivation.cpp
+    ${HARKEN_CORE_DIR}/api/src/resources/PackRegistry.cpp
+    ${HARKEN_CORE_DIR}/api/src/resources/PackValidation.cpp
+    ${HARKEN_CORE_DIR}/api/src/schedule/SchedulePublication.cpp
+    ${HARKEN_CORE_DIR}/api/src/schedule/TimelineService.cpp
+    ${HARKEN_CORE_DIR}/api/src/schedule/TimelineWorker.cpp
+    ${HARKEN_CORE_DIR}/api/src/topology/BusEffects.cpp
+    ${HARKEN_CORE_DIR}/api/src/topology/BusGraph.cpp
+    ${HARKEN_CORE_DIR}/api/src/topology/BusProperties.cpp
+    ${HARKEN_CORE_DIR}/api/src/topology/BusTopology.cpp
+    ${HARKEN_CORE_DIR}/api/src/topology/Routing.cpp
+    ${HARKEN_CORE_DIR}/api/src/topology/SignalBindings.cpp
+    ${HARKEN_CORE_DIR}/api/src/topology/TopologyPublication.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/ChildHandoff.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/RandomSequencePlayback.cpp
     ${HARKEN_CORE_DIR}/api/src/PlaybackReadiness.cpp
     ${HARKEN_CORE_DIR}/api/src/TopologySlotPlan.cpp
     ${HARKEN_CORE_DIR}/api/src/SignalPublication.cpp
+    ${HARKEN_CORE_DIR}/api/src/music/MusicRevision.cpp
     ${HARKEN_CORE_DIR}/api/src/PackVariablePublication.cpp
     ${HARKEN_CORE_DIR}/core/src/AllocGuard.cpp
     ${HARKEN_CORE_DIR}/core/src/StableRowStorage.cpp
@@ -93,6 +192,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/core/src/StreamSeekHandoffTable.cpp
     ${HARKEN_CORE_DIR}/core/src/ActionCooldownTable.cpp
     ${HARKEN_CORE_DIR}/core/src/ActionDeferredRecordTable.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicAudio.cpp
     ${HARKEN_CORE_DIR}/core/src/ArmGroupTable.cpp
     ${HARKEN_CORE_DIR}/core/src/AudioSliceLease.cpp
     ${HARKEN_CORE_DIR}/core/src/DecisionTable.cpp
@@ -102,12 +202,21 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/core/src/CompletionMutationBinding.cpp
     ${HARKEN_CORE_DIR}/core/src/CompositeCompletionOwnerPool.cpp
     ${HARKEN_CORE_DIR}/core/src/KnownCompletion.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicTime.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicSelection.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicLocate.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicPlan.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicPlanRevision.cpp
     ${HARKEN_CORE_DIR}/core/src/PlayableProgramKey.cpp
     ${HARKEN_CORE_DIR}/core/src/PlayablePropertyCut.cpp
     ${HARKEN_CORE_DIR}/core/src/BlockArena.cpp
     ${HARKEN_CORE_DIR}/core/src/ClockKernel.cpp
     ${HARKEN_CORE_DIR}/core/src/MarkerIndex.cpp
     ${HARKEN_CORE_DIR}/core/src/MusicPlaybackTimeline.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicProgram.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicProgramCodec.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicProgramInstall.cpp
+    ${HARKEN_CORE_DIR}/core/src/MusicValidation.cpp
     ${HARKEN_CORE_DIR}/core/src/DeferredIntentPool.cpp
     ${HARKEN_CORE_DIR}/core/src/EngineConfig.cpp
     ${HARKEN_CORE_DIR}/core/src/LogicCommitCoordinator.cpp
@@ -137,6 +246,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/dsp/src/Resampler.cpp
     ${HARKEN_CORE_DIR}/dsp/src/ResamplerAvx2.cpp
     ${HARKEN_CORE_DIR}/media/src/PackMediaRange.cpp
+    ${HARKEN_CORE_DIR}/media/src/RuntimeMedia.cpp
     ${HARKEN_CORE_DIR}/media/src/VorbisMedia.cpp
     ${HARKEN_CORE_DIR}/media/src/VorbisDecoder.cpp
     ${HARKEN_CORE_DIR}/media/src/PcmRegistry.cpp
@@ -145,7 +255,11 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/media/src/PackLogicImage.cpp
     ${HARKEN_CORE_DIR}/media/src/PackTable.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamManager.cpp
+    ${HARKEN_CORE_DIR}/media/src/MusicMedia.cpp
+    ${HARKEN_CORE_DIR}/media/src/RuntimeMediaPlayback.cpp
+    ${HARKEN_CORE_DIR}/media/src/ExternalMediaRoot.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamByteSource.cpp
+    ${HARKEN_CORE_DIR}/core/src/WindowsEvent.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamManagerIo.cpp
     ${HARKEN_CORE_DIR}/param/src/BindingTable.cpp
     ${HARKEN_CORE_DIR}/param/src/BusTargetStore.cpp
@@ -200,6 +314,11 @@ set(HARKEN_DEVELOPMENT_SOURCES
     ${HARKEN_DEVELOPMENT_DIR}/trace/TraceCodec.cpp
     ${HARKEN_DEVELOPMENT_DIR}/trace/TraceRecorder.cpp
 )
+if(APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set_property(SOURCE ${HARKEN_CORE_DIR}/dsp/src/Resampler.cpp APPEND PROPERTY COMPILE_OPTIONS
+        -ffp-contract=off)
+endif()
+
 # Only this isolated kernel may require AVX; startup and fallback stay baseline.
 if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND
    MSVC_CXX_ARCHITECTURE_ID STREQUAL "x64")
@@ -607,4 +726,12 @@ endif()
 
 if(TARGET harken_runtime_ci_tests AND TARGET harken_host_selection_copy_test)
     add_dependencies(harken_runtime_ci_tests harken_host_selection_copy_test)
+endif()
+
+if(HARKEN_PGO_TRAIN OR HARKEN_PGO_PROFILE)
+    include(Tool/Profile/Profile.cmake)
+endif()
+
+if(HARKEN_MSVC_PGO_PHASE)
+    include(Tool/Profile/NativeProfile.cmake)
 endif()

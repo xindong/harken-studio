@@ -740,3 +740,35 @@ TEST(CanonicalAttenuationGeneration, GrowthWithLiveMirrorsRefusesCancelsRetriesA
     ASSERT_EQ(VN_OK, spatial.SweepRetainedProfiles());
     EXPECT_EQ(0u, spatial.RetainedProfileCount());
 }
+
+TEST(CanonicalAttenuationGeneration, EmptyPacksPrepareStorageWhenFirstCurveArrives) {
+    harken::EngineConfig config{};
+    ASSERT_TRUE(harken::VoiceCapacityModel::TryCreate(4, 4, &config.voiceCapacity));
+    harken::Spatializer spatial(config);
+    bool allowStorage = false;
+    spatial.AttachRetainedProfileStorage(&allowStorage, [](void* value, std::size_t, std::size_t) noexcept {
+        return *static_cast<bool*>(value);
+    });
+    Prepared prepared;
+    for (int i = 0; i < 2; ++i) {
+        ASSERT_EQ(VN_OK, spatial.PreparePackProfiles(nullptr, 0, 0, &prepared));
+        EXPECT_TRUE(prepared.IsPrepared());
+        Prepared concurrent;
+        EXPECT_EQ(VN_IN_USE, spatial.PreparePackProfiles(nullptr, 0, 0, &concurrent));
+        spatial.CommitPreparedSet(&prepared);
+        EXPECT_EQ(0u, spatial.ProfileCount());
+    }
+    allowStorage = true;
+    ASSERT_EQ(VN_OK, Install(spatial, Profile(), 1));
+    allowStorage = false;
+    EXPECT_EQ(VN_BACKPRESSURE, spatial.PreparePackProfiles(nullptr, 0, 0, &prepared));
+    EXPECT_FALSE(prepared.IsPrepared());
+    EXPECT_NE(nullptr, spatial.FindProfile(harkentest::ObjectId(17), 1));
+    allowStorage = true;
+    ASSERT_EQ(VN_OK, spatial.PreparePackProfiles(nullptr, 0, 0, &prepared));
+    spatial.CancelPreparedSet(&prepared);
+    EXPECT_NE(nullptr, spatial.FindProfile(harkentest::ObjectId(17), 1));
+    ASSERT_EQ(VN_OK, spatial.PreparePackProfiles(nullptr, 0, 0, &prepared));
+    spatial.CommitPreparedSet(&prepared);
+    EXPECT_EQ(nullptr, spatial.FindProfile(harkentest::ObjectId(17), 1));
+}

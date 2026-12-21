@@ -506,6 +506,73 @@ namespace Harken
         VN_ACTION_FIRING_TERMINAL_RETAINED = 2,
     }
 
+    public enum VnMusicActionCommand : uint
+    {
+        VN_MUSIC_ACTION_QUERY = 0,
+        VN_MUSIC_ACTION_PAUSE = 1,
+        VN_MUSIC_ACTION_RESUME = 2,
+        VN_MUSIC_ACTION_SEEK = 3,
+    }
+
+    public enum VnMusicActionState : uint
+    {
+        VN_MUSIC_ACTION_PLAYING = 0,
+        VN_MUSIC_ACTION_PAUSING = 1,
+        VN_MUSIC_ACTION_PAUSED = 2,
+        VN_MUSIC_ACTION_RESUMING = 3,
+        VN_MUSIC_ACTION_SEEKING = 4,
+        VN_MUSIC_ACTION_FAILED = 5,
+    }
+
+    internal enum VnMusicTransitionStage : uint
+    {
+        VN_MUSIC_TRANSITION_PREPARED = 0,
+        VN_MUSIC_TRANSITION_STARTED = 1,
+        VN_MUSIC_TRANSITION_SYNCED = 2,
+        VN_MUSIC_TRANSITION_COMPLETE = 3,
+        VN_MUSIC_TRANSITION_CANCELLED = 4,
+        VN_MUSIC_TRANSITION_WAITING = 5,
+        VN_MUSIC_TRANSITION_FAILED = 6,
+        VN_MUSIC_TRANSITION_FADE = 7,
+    }
+
+    internal enum VnMusicTransitionReason : uint
+    {
+        VN_MUSIC_REASON_NONE = 0,
+        VN_MUSIC_REASON_NO_SECTION = 1,
+        VN_MUSIC_REASON_NO_CLOCK = 2,
+        VN_MUSIC_REASON_NO_MORE_BEATS = 3,
+        VN_MUSIC_REASON_NO_EXIT = 4,
+        VN_MUSIC_REASON_PAST_EXIT = 5,
+        VN_MUSIC_REASON_NO_POSITION = 6,
+        VN_MUSIC_REASON_TARGET_TOO_SHORT = 7,
+        VN_MUSIC_REASON_FIXED_ONSET = 8,
+        VN_MUSIC_REASON_POSTPONED = 9,
+        VN_MUSIC_REASON_ELASTIC = 10,
+        VN_MUSIC_REASON_LATE_MEDIA = 11,
+        VN_MUSIC_REASON_SEGMENT_ENDED = 12,
+        VN_MUSIC_REASON_SUPERSEDED = 13,
+        VN_MUSIC_REASON_CANCELLED = 14,
+        VN_MUSIC_REASON_HARD_END = 15,
+        VN_MUSIC_REASON_STOPPED = 16,
+        VN_MUSIC_REASON_SOUGHT = 17,
+        VN_MUSIC_REASON_MEDIA_FAILURE = 18,
+    }
+
+    internal enum VnMusicExitAt : uint
+    {
+        VN_MUSIC_EXIT_IMMEDIATE = 0,
+        VN_MUSIC_EXIT_NEXT_BEAT = 1,
+        VN_MUSIC_EXIT_NEXT_MEASURE = 2,
+        VN_MUSIC_EXIT_EXIT_POINT = 3,
+    }
+
+    internal enum VnMusicEnterAt : uint
+    {
+        VN_MUSIC_ENTER_ENTRY_POINT = 0,
+        VN_MUSIC_ENTER_SAME_POSITION = 1,
+    }
+
     public enum VnActionSeekMode : uint
     {
         VN_ACTION_SEEK_ABSOLUTE = 0,
@@ -774,8 +841,8 @@ namespace Harken
     /// <summary>Harken.h #define constants.</summary>
     public static class VnConstants
     {
-        public const uint VN_ABI_VERSION_MAJOR = 1u;
-        public const uint VN_ABI_VERSION_MINOR = 6u;
+        public const uint VN_ABI_VERSION_MAJOR = 2u;
+        public const uint VN_ABI_VERSION_MINOR = 0u;
         internal const uint VN_EMITTER_CREATE_STATE_ONLY = 1u;
         public const uint VN_REMOTE_DEFAULT_DISCOVERY_PORT = 37840u;
         public static readonly VnObjectId VN_BUS_MASTER = new VnObjectId(0UL, 1UL);
@@ -807,11 +874,6 @@ namespace Harken
         public const uint VN_CANONICAL_PACK_SET_MEMBER_RESULT_INIT = 4u;
         internal const uint VN_MONITOR_RECORD_ENVELOPE_PACKED_BYTES = 316u;
         internal const uint VN_MONITOR_PLAYABLE_PROVENANCE_KNOWN = 1u;
-        public const uint VN_STREAM_SOURCE_REGISTER = 0u;
-        public const uint VN_STREAM_SOURCE_REPLACE = 1u;
-        public const uint VN_STREAM_SOURCE_PREPARING = 1u;
-        public const uint VN_STREAM_SOURCE_READY = 2u;
-        public const uint VN_STREAM_SOURCE_FAILED = 3u;
         public const int VN_BYTE_READ_OK = 0;
         public const int VN_BYTE_READ_CANCELLED = 1;
         public const int VN_BYTE_READ_IO_ERROR = 2;
@@ -842,6 +904,9 @@ namespace Harken
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate VnResult VnResidentPackVisitorFn(IntPtr userData, IntPtr rows, uint memberCount);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate VnResult VnResolveMediaSourceFn(IntPtr userData, VnObjectId mediaId, IntPtr utf8Language, IntPtr outSource);
 
     [Serializable]
     [StructLayout(LayoutKind.Sequential)]
@@ -1681,6 +1746,7 @@ namespace Harken
     public uint outputMemberCapacity;
     public uint outputMemberStructSize;
     public IntPtr outputMembers;
+    public IntPtr expectedFileHashes;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -1754,6 +1820,8 @@ namespace Harken
     public IntPtr labels;
     public IntPtr occurrences;
     public IntPtr media;
+    public IntPtr utf8ContainmentRoot;
+    public ulong expectedFileBytes;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -1844,6 +1912,80 @@ namespace Harken
     public uint directStepTerminalCount;
     public uint childFiringCount;
     public uint livePlayableCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VnMusicActionControlV1
+    {
+    public uint structSize;
+    public uint command;
+    public ulong firing;
+    public ulong positionFrame;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VnMusicActionStatusV1
+    {
+    public uint structSize;
+    public uint state;
+    public ulong firing;
+    public ulong transportGeneration;
+    public ulong positionFrame;
+    public ulong effectiveMixFrame;
+    public uint rootCount;
+    public uint mixRate;
+    public int result;
+    public uint reserved0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct VnMusicTransitionV1
+    {
+    public uint structSize;
+    public uint stage;
+    public ulong sequence;
+    public ulong droppedBefore;
+    public ulong firing;
+    public ulong root;
+    public ulong transportGeneration;
+    public ulong ownerInstance;
+    public ulong transition;
+    public ulong attempt;
+    public ulong contentRevision;
+    public ulong ruleRevision;
+    public VnObjectId ownerId;
+    public VnObjectId sourceId;
+    public VnObjectId targetId;
+    public ulong sourceInstance;
+    public ulong targetInstance;
+    public uint sourceOrdinal;
+    public uint targetOrdinal;
+    public uint ruleOrdinal;
+    public uint executionOrdinal;
+    public uint requestedExit;
+    public uint actualExit;
+    public uint requestedEnter;
+    public uint actualEnter;
+    public uint exitReason;
+    public uint enterReason;
+    public uint timingReason;
+    public int result;
+    public ulong receivedFrame;
+    public ulong dueFrame;
+    public ulong decisionFrame;
+    public ulong immutableThroughExclusive;
+    public ulong firstExecutionFrame;
+    public ulong lockFrame;
+    public ulong syncFrame;
+    public ulong sourceEndFrame;
+    public ulong hardEndFrame;
+    public ulong actualFadeFrame;
+    public ulong actualStartFrame;
+    public ulong actualSyncFrame;
+    public ulong observedFrame;
+    public ulong targetPositionFrame;
+    public uint beforeEntry;
+    public uint reserved0;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -2447,15 +2589,6 @@ namespace Harken
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    public struct VnStreamSourceInfoV1
-    {
-    public uint structSize;
-    public uint state;
-    public int result;
-    public uint reserved0;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
     internal struct VnResidentPackRowV1
     {
     public VnPackInspectReportV1 facts;
@@ -2544,6 +2677,47 @@ namespace Harken
     public ulong repeatCount;
     public IntPtr file;
     public IntPtr function;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct VnPackExternalMediaRowV1
+    {
+    public VnObjectId mediaId;
+    public uint languageOffset;
+    public uint languageBytes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct VnPackExternalMediaInspectDescV1
+    {
+    public uint structSize;
+    public uint flags;
+    public IntPtr utf8Path;
+    public VnPackByteSpan pack;
+    public ulong maxMetadataBytes;
+    public uint rowCapacity;
+    public uint languageCapacity;
+    public IntPtr rows;
+    public IntPtr languages;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct VnPackExternalMediaInspectReportV1
+    {
+    public uint structSize;
+    public uint rowCount;
+    public uint languageBytes;
+    public uint reserved0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VnMediaSourceResolverV1
+    {
+    public uint structSize;
+    public uint flags;
+    public IntPtr userData;
+    public IntPtr resolve;
+    public IntPtr release;
     }
 
 }

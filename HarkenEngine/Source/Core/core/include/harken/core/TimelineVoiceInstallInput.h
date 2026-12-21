@@ -11,6 +11,7 @@ struct TimelineVoiceInstallFacts {
     HARKEN_MONITOR_FIELD MonitorContentIdentity monitorContent{};
     HARKEN_MONITOR_FIELD MonitorOccurrenceIdentity monitorOccurrence{};
     PCMView capturedMedia{};
+    std::shared_ptr<const PackMediaRange> streamPreparation;
     bool streamed = false;
     std::uint32_t streamFileIndex = 0;
     std::uint32_t streamSampleRate = 0;
@@ -24,6 +25,8 @@ struct TimelineVoiceInstallFacts {
     // A streamed clip on a music track that rejoins its timeline after a
     // starvation instead of resuming late.
     bool timelineResync = false;
+    // Only an owned music property cut may cross the legacy ABI row limit.
+    std::uint32_t musicPathRows = 0;
     VnObjectId soundId{};
     VnObjectId outputBusId{};
     std::uint64_t sourceStartFrame = 0;

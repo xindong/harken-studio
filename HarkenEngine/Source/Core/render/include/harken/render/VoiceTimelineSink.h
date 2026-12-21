@@ -367,6 +367,16 @@ public:
         if (!decision.pages.Valid() || group.identity.sliceIndex >= decision.sliceCount ||
             !pool_->ResolveScheduleGroupSliceRt(group.identity, &checked) ||
             checked.lease != group.lease || checked.members != group.members) return false;
+        // Stop wins the page lease before withdrawing arms and retiring the
+        // decision. Skip only that cancelled slice, including when withdrawal
+        // races the arm checks, so other firings can consume this page on time.
+        const auto cancelledPageSlice = [&](const AudioSliceLeaseSnapshot& slice) noexcept {
+            return group.identity.backing == ScheduleGroupBacking::Page &&
+                   decision.audioState == AudioGroupState::Pending &&
+                   slice.state == AudioSliceState::SliceInvalidated &&
+                   slice.pendingReasonBits == AudioSliceReasonCancel;
+        };
+        if (cancelledPageSlice(lease)) return true;
         TransitionInstanceSnapshot transitionSnapshot{};
         const bool transitionCaptured =
             decision.transitionGate.Valid() &&
@@ -406,8 +416,8 @@ public:
             (armGroup.state == ArmGroupState::Ready ||
              (delayedTargetLockSlice &&
               armGroup.state == ArmGroupState::Retiring));
-        if (!validArmGroupState ||
-            armGroup.parent.slot != group.identity.decision.slot ||
+        if (!validArmGroupState) return cancelledPageSlice(group.lease->Capture());
+        if (armGroup.parent.slot != group.identity.decision.slot ||
             armGroup.parent.generation !=
                 group.identity.decision.generation ||
             armGroup.memberCount != group.memberCount ||
@@ -427,23 +437,20 @@ public:
              ++member) {
             TimelineArmObservation arm{};
             if (!arms_.Observe(group.members[member], &arm)) {
-                return false;
+                return cancelledPageSlice(group.lease->Capture());
             }
             const bool completedNaturalEndSource =
                 naturalEndCompletionSlice &&
                 member < group.sourceControlCount &&
                 arm.memberIndex == member &&
                 arm.state == ArmState::AudioClaimed;
-            if ((arm.state != ArmState::Published &&
-                 !completedNaturalEndSource) ||
-                arm.parentGroup.decision.slot !=
-                    group.identity.decision.slot ||
-                arm.parentGroup.decision.generation !=
-                    group.identity.decision.generation ||
-                (!completedNaturalEndSource &&
+            if (arm.parentGroup.decision.slot != group.identity.decision.slot ||
+                arm.parentGroup.decision.generation != group.identity.decision.generation) return false;
+            if (!completedNaturalEndSource &&
+                (arm.state != ArmState::Published ||
                  !BindingValid(group.members[member].renderSlot,
                                group.members[member].renderGeneration))) {
-                return false;
+                return cancelledPageSlice(group.lease->Capture());
             }
         }
         std::uint32_t participantCount = 0;
@@ -451,7 +458,8 @@ public:
                 group.identity.decision, participants_.data(),
                 static_cast<std::uint32_t>(participants_.size()),
                 &participantCount)) {
-            return false;
+            return decision.participantCount <= participants_.size() &&
+                   cancelledPageSlice(group.lease->Capture());
         }
         QueueInstanceToken queue{};
         VariableControlInstanceToken variableControl{};
@@ -504,6 +512,7 @@ public:
             const AudioSliceApplyStatus applied =
                 ApplyAudioSliceWhole(*group.lease, &operation, 1);
             if (applied == AudioSliceApplyStatus::ValidationFailed) {
+                if (cancelledPageSlice(group.lease->Capture())) return true;
                 (void)decisions_->Invalidate(context.decision);
                 (void)group.lease->Invalidate(
                     AudioSliceInvalidateReason::Identity);
@@ -548,12 +557,11 @@ public:
         }
         QueueInstanceSnapshot queueSnapshot{};
         ConditionalQueueVersionToken conditional{};
-        if (queues_ == nullptr ||
-            (!delayedTargetLockSlice &&
-             (occurrences_ == nullptr ||
-              !queues_->Capture(queue, &queueSnapshot) ||
-              !queues_->ResolveConditionalVersion(queue, group.identity.decision, &conditional)))) {
-            return false;
+        if (queues_ == nullptr || (!delayedTargetLockSlice && occurrences_ == nullptr)) return false;
+        if (!delayedTargetLockSlice &&
+            (!queues_->Capture(queue, &queueSnapshot) ||
+             !queues_->ResolveConditionalVersion(queue, group.identity.decision, &conditional))) {
+            return cancelledPageSlice(group.lease->Capture());
         }
         QueueSliceContext context{};
         context.sink = this;
@@ -576,6 +584,9 @@ public:
         const AudioSliceApplyStatus applied =
             ApplyAudioSliceWhole(*group.lease, &operation, 1);
         if (applied == AudioSliceApplyStatus::ValidationFailed) {
+            // Validation runs before TryClaim. A parent Stop can already
+            // own this slice while a child's conditional is still visible.
+            if (cancelledPageSlice(group.lease->Capture())) return true;
             if (context.delayedTargetLock) return false;
             FailQueueSlice(context);
             return true;

@@ -926,6 +926,7 @@ private:
             row.oldFuture.generation_ == original.generation_ && row.oldFuture.marker_ == original.marker_;
     }
     struct Row {
+        Row() noexcept = default;
         Phase phase = Phase::Free;
         std::uint32_t generation = 1, loans = 0;
         std::uint64_t marker = 0;

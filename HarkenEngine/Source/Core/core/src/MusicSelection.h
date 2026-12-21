@@ -1,0 +1,21 @@
+#ifndef HARKEN_MUSIC_SELECTION_H
+#define HARKEN_MUSIC_SELECTION_H
+
+#include "harken/core/MusicPlan.h"
+#include "harken/core/VariableControlGrid.h"
+
+namespace harken::music::detail {
+
+// Control-only adapters. Program storage is never rewritten by a draw.
+VnResult ReadGrid(const ReadContext&, const ResolvedNode&, std::vector<ContinuousGridWeight>&);
+SelectionState Project(const Identity&, const ResolvedNode&, const SelectionHistory&, const SelectionTicket&);
+VnResult Pick(const Identity&, const ResolvedNode&, RowsView<MusicPathStep>,
+              RowsView<U32> excluded, SelectionState&, U32& row);
+void Record(const Container&, U32 row, SelectionState&);
+bool Earlier(const SelectionTicket&, const SelectionTicket&) noexcept;
+bool SameSelectionInterval(const SelectionHistory&, const SelectionTicket&, const SelectionTicket&) noexcept;
+U64 RevisionFor(const SelectionHistory&, const SelectionKey&) noexcept;
+bool StaleChoice(const TreePlan&, const SelectionHistory&, const SelectionTicket&) noexcept;
+
+} // namespace harken::music::detail
+#endif

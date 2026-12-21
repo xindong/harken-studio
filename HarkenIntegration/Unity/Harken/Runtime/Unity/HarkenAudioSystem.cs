@@ -32,6 +32,37 @@ namespace Harken.Unity
     {
     }
 
+    /// <summary>A terminal snapshot of one PlayAction request. The system owns the native handle.</summary>
+    public readonly struct ManagedActionResult
+    {
+        public readonly ulong SessionId;
+        public readonly ulong FiringHandle;
+        public readonly VnActionFiringInfo Info;
+        /// <summary>The first failed direct step in authored order, including failures before a stop.</summary>
+        public readonly VnActionStepResult? FirstFailedStep;
+        /// <summary>Failure to read step details, independent of the playback outcome and native release.</summary>
+        public readonly VnResult StepQueryResult;
+
+        internal ManagedActionResult(ulong sessionId, ActionFiring firing, in VnActionFiringInfo info)
+        {
+            SessionId = sessionId;
+            FiringHandle = firing.Handle;
+            Info = info;
+            FirstFailedStep = null;
+            StepQueryResult = VnResult.VN_OK;
+            // Cancellation takes precedence over prior failures in the native outcome.
+            if (info.outcome == (uint)VnActionFiringOutcome.VN_ACTION_OUTCOME_SUCCEEDED) return;
+            for (uint i = 0; i < info.directStepCount; ++i)
+            {
+                StepQueryResult = firing.QueryStep(i, out VnActionStepResult step);
+                if (StepQueryResult != VnResult.VN_OK) break;
+                if (step.state != (uint)VnActionStepState.VN_ACTION_STEP_FAILED) continue;
+                FirstFailedStep = step;
+                break;
+            }
+        }
+    }
+
     [DefaultExecutionOrder(-10000)]
     public partial class HarkenAudioSystem : MonoBehaviour
     {
@@ -88,6 +119,9 @@ namespace Harken.Unity
         private bool collectingEmitters;
         private ManagedFiringTable managedFirings;
         private bool collectingManagedFirings;
+        private static long nextPlaybackSessionId;
+        private readonly ManagedActionResult[] actionResults = new ManagedActionResult[ActionResultCapacity];
+        private int nextActionResult;
 #if HARKEN_SDK_TEST_NULL_PUMP
         private int managedVisitsLastPass;
 #endif
@@ -115,6 +149,7 @@ namespace Harken.Unity
             public ActionPreparation Resources;
             public int Previous, Next;
             public bool Collectible;
+            public bool CompletionRecorded;
             public bool Observed;
             public VnResult LastResult;
             public bool LastWasRelease;
@@ -123,6 +158,7 @@ namespace Harken.Unity
         }
         internal sealed class ManagedFiringTable
         {
+            internal readonly ulong SessionId = unchecked((ulong)Interlocked.Increment(ref nextPlaybackSessionId));
             private const int PageSize = 32;
             private readonly List<ManagedFiring[]> pages = new List<ManagedFiring[]>();
             private int free = -1;
@@ -211,6 +247,12 @@ namespace Harken.Unity
         public VnResult LastRemoteResult { get; private set; } = VnResult.VN_OK;
         public string LastRemoteError { get; private set; } = string.Empty;
         public PackBootstrapSession Session => session;
+        /// <summary>Capture with PlayAction. Zero means no active managed session.</summary>
+        public ulong PlaybackSessionId => session != null && session.IsActive ? managedFirings?.SessionId ?? 0 : 0;
+        /// <summary>Recent results kept per component, including across session restarts.</summary>
+        public const int ActionResultCapacity = 64;
+        /// <summary>Number of completed requests evicted from this component's history, oldest first.</summary>
+        public ulong EvictedActionResultCount { get; private set; }
         public string Language => session != null ? session.Language : language;
         public int PendingPackLoadCount => pendingPackLoads.Count;
         public bool IsPreparationComplete
@@ -231,6 +273,8 @@ namespace Harken.Unity
         }
 
         public event Action<HarkenAudioSystem> BecameReady;
+        /// <summary>Raised once when the system observes a terminal result, including cancellation.</summary>
+        public event Action<HarkenAudioSystem, ManagedActionResult> ActionCompleted;
         public event Action<HarkenAudioSystem, string, VnResult> OperationCompleted;
         public event HarkenCallbacks.NotificationHandler NotificationReceived;
         public event Action<HarkenAudioSystem, RuntimeFaultInfo> RuntimeRecreationRequired;
@@ -414,6 +458,22 @@ namespace Harken.Unity
                 ObserveResult("ActionPreparation.Release(managed)", result);
         }
 
+        /// <summary>Use the PlaybackSessionId captured with PlayAction, even after a session restart.</summary>
+        public bool TryGetActionResult(ulong sessionId, ActionFiring firing, out ManagedActionResult result)
+        {
+            if (sessionId != 0 && firing.IsValid)
+            {
+                foreach (ref readonly ManagedActionResult item in actionResults.AsSpan())
+                {
+                    if (item.SessionId != sessionId || item.FiringHandle != firing.Handle) continue;
+                    result = item;
+                    return true;
+                }
+            }
+            result = default;
+            return false;
+        }
+
         private void CollectManagedFirings()
         {
             if (collectingManagedFirings || session == null || !session.IsActive) return;
@@ -445,8 +505,30 @@ namespace Harken.Unity
                     if (result == VnResult.VN_OK &&
                         info.state != (uint)VnActionFiringState.VN_ACTION_FIRING_TERMINAL_RETAINED)
                         continue;
-                    bool released = result == VnResult.VN_OK;
-                    if (released) result = pending.Firing.Release();
+                    bool attemptRelease = result == VnResult.VN_OK;
+                    bool publish = attemptRelease && !pending.CompletionRecorded;
+                    ManagedActionResult completion = default;
+                    if (publish)
+                    {
+                        // Save details while the handle is live. A failed release can retry this same row.
+                        completion = new ManagedActionResult(slots.SessionId, pending.Firing, in info);
+                        slots[i].CompletionRecorded = true;
+                        if (actionResults[nextActionResult].SessionId != 0) ++EvictedActionResultCount;
+                        actionResults[nextActionResult] = completion;
+                        nextActionResult = (nextActionResult + 1) % ActionResultCapacity;
+                    }
+                    if (attemptRelease) result = pending.Firing.Release();
+                    if (publish)
+                    {
+                        try { ActionCompleted?.Invoke(this, completion); }
+                        catch (Exception error) { Debug.LogException(error, this); }
+                        if (!owner.IsActive || !ReferenceEquals(owner, session)) break;
+                        if (completion.StepQueryResult != VnResult.VN_OK)
+                        {
+                            ObserveResult("ActionFiring.QueryStep(managed)", completion.StepQueryResult);
+                            if (!owner.IsActive || !ReferenceEquals(owner, session)) break;
+                        }
+                    }
                     if (result == VnResult.VN_OK || result == VnResult.VN_STALE_HANDLE)
                     {
                         slots[i].Firing = default;
@@ -457,11 +539,11 @@ namespace Harken.Unity
                     {
                         slots[i].Observed = true;
                         slots[i].LastResult = result;
-                        slots[i].LastWasRelease = released;
+                        slots[i].LastWasRelease = attemptRelease;
                     }
                     if (result != VnResult.VN_STALE_HANDLE &&
-                        (!pending.Observed || pending.LastResult != result || pending.LastWasRelease != released))
-                        ObserveResult(released ? "ActionFiring.Release(managed)" : "ActionFiring.Query(managed)", result);
+                        (!pending.Observed || pending.LastResult != result || pending.LastWasRelease != attemptRelease))
+                        ObserveResult(attemptRelease ? "ActionFiring.Release(managed)" : "ActionFiring.Query(managed)", result);
                     // A result listener can end this session and start another one.
                     if (!owner.IsActive || !ReferenceEquals(owner, session)) break;
                 }
@@ -799,15 +881,44 @@ namespace Harken.Unity
                 return;
             }
 #if UNITY_ANDROID && !UNITY_EDITOR
-            // Restore Android directory auto-start after it consumes current Pack metadata without a legacy inventory.
-            if (!TryBeginStartup(out _)) return;
-            try
+            var settings = HarkenProjectSettings.ActiveForStartup();
+            ApplyProjectStartupPolicy(settings);
+            string assets = Application.streamingAssetsPath;
+            if (assets.StartsWith("jar:file:", StringComparison.OrdinalIgnoreCase) &&
+                HarkenProjectSettings.TryResolveStreamingPackDirectory(settings.PackDirectory, assets, out var relative, out _))
             {
-                LastStartupError = "Android directory auto-start is temporarily unavailable. " +
-                    "Use HarkenStreamingAssetsPackSource with StartRuntimeAsync or configure a Pack source before startup.";
-                CompleteSessionStartup(VnResult.VN_CAPABILITY_UNAVAILABLE, string.Empty);
+                string platform = string.IsNullOrEmpty(packPlatform) ? CurrentPackBasePlatform() : packPlatform;
+                if (!PackPaths.IsPlatformName(platform) || !MatchesConfiguredInit("Init.bytes"))
+                {
+                    LastStartupError = "Invalid Android Pack platform or Init path.";
+                    CompleteSessionStartup(VnResult.VN_INVALID_ARG, string.Empty);
+                    return;
+                }
+                bool selectedExport = string.IsNullOrEmpty(packPlatform) &&
+                    HarkenProjectSettings.PlayerIncludesExport(relative, out _, settings);
+                if (!selectedExport && !string.Equals(Path.GetFileName(relative), platform, StringComparison.Ordinal))
+                    relative += "/" + platform;
+                if (!HarkenProjectSettings.PlayerIncludesExport(relative, out var error, settings))
+                {
+                    LastStartupError = error;
+                    CompleteSessionStartup(VnResult.VN_INVALID_ARG, string.Empty);
+                    return;
+                }
+                try
+                {
+                    string root = assets.TrimEnd('/') + "/" + string.Join("/", Array.ConvertAll(relative.Split('/'), Uri.EscapeDataString));
+                    configuredPackSource = HarkenStreamingAssetsPackSource.Create(root, language);
+                    StartConfiguredPackSource();
+                }
+                catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is ArgumentException ||
+                    ex is UnauthorizedAccessException)
+                {
+                    LastStartupError = ex.Message;
+                    CompleteSessionStartup(VnResult.VN_PACK_PROVIDER_FAILED, string.Empty);
+                }
+                return;
             }
-            finally { starting = false; }
+            StartFromProjectPackDirectory(outputTicket);
 #else
             StartFromProjectPackDirectory(outputTicket);
 #endif
@@ -821,7 +932,7 @@ namespace Harken.Unity
         private string ResolvePlatformRoot(string exportRoot)
         {
             if (string.IsNullOrEmpty(exportRoot)) return null;
-            if (File.Exists(Path.Combine(exportRoot, "Init.json")) || File.Exists(Path.Combine(exportRoot, "Packs.zip")) ||
+            if (File.Exists(Path.Combine(exportRoot, "Init.json")) ||
                 File.Exists(Path.Combine(exportRoot, "Init.hrp")))
                 return SelectPlatformDirectory(exportRoot);
             if (!string.IsNullOrEmpty(packPlatform) && PackPaths.IsPlatformName(packPlatform))

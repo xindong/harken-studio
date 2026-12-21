@@ -7,7 +7,7 @@
 // LegacyCompatibility retains the original selectable interpolation families
 // and high-ratio behavior. Professional44148 uses a bounded five-stage
 // half-band path plus a fixed residual FIR for the supported 44.1/48 kHz rate
-// pairs. Both coefficient sets are built once off the audio thread and shared
+// pairs. The coefficient sets are shared
 // read-only across voices.
 #ifndef HARKEN_DSP_RESAMPLER_H
 #define HARKEN_DSP_RESAMPLER_H
@@ -42,8 +42,7 @@ enum class ResampleProfile : std::uint8_t {
 ResampleProfile SelectResampleProfile(std::uint32_t sourceRate,
                                       std::uint32_t mixRate);
 
-// Shared read-only polyphase coefficient tables. Init() runs on the logic
-// thread at engine creation; render only reads.
+// The legacy kernels use shared read-only coefficients. Init selects the CPU kernels.
 struct ResamplerView;
 using FixedMonoKernel = std::uint32_t (*)(const ResamplerView&, float*,
     std::uint32_t, std::uint64_t&, std::uint64_t&, std::uint64_t) noexcept;
@@ -53,16 +52,12 @@ using ExactInt16ExpandKernel = void (*)(float*, const std::int16_t*,
 ExactInt16ExpandKernel SelectExactInt16ExpandKernel() noexcept;
 
 struct ResampleTables {
-    KaiserSincTable<8> sinc8;
-    KaiserSincTable<16> sinc16;
+    static const KaiserSincTable<8> sinc8;
+    static const KaiserSincTable<16> sinc16;
     FixedMonoKernel fixedMonoKernel = nullptr;
     ExactInt16ExpandKernel exactInt16ExpandKernel = nullptr;
 
     void Init() {
-        // Proven parameter pairs: 8 taps beta 5.0 (mid tier), 16 taps
-        // beta 9.0 (highest tier, THD below -85 dB).
-        sinc8.Init(5.0);
-        sinc16.Init(9.0);
         fixedMonoKernel = SelectFixedMonoKernel();
         exactInt16ExpandKernel = SelectExactInt16ExpandKernel();
     }

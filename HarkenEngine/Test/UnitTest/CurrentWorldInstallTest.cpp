@@ -9,20 +9,23 @@
 #include "harken/core/detail/CurrentWorldValidation.h"
 #include "harken/media/PackFormat.h"
 #include "harken/media/PackFormatV2.h"
+#include "harken/media/PackWire.h"
 #include "harken/param/ParamTargetTable.h"
 #include "harken/render/EffectRegistry.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <vector>
 
 namespace {
 
-static_assert(static_cast<std::uint32_t>(harken::QueueSpliceV1::MarkerAligned) == 1);
 static_assert(static_cast<std::uint32_t>(
                   harken::SignalOnlyPolicyV1::StartNextAtEarliestSafeNoOverlap) ==
               0);
@@ -478,7 +481,7 @@ TEST(CurrentWorldInstall, PlaybackPropertiesRefuseValuesOutsideThePublishedRange
     EXPECT_FALSE(accepts(HK_PACK_PROPERTY_LOOP_COUNT - 1, HK_PACK_PROPERTY_LOOP_COUNT_MAX + 1u));
 }
 
-TEST(CurrentWorldInstall, StructuralContributionsExcludeGroupsStreamingAndEffects) {
+TEST(CurrentWorldInstall, StructuralContributionsExcludeGroupsAndEffects) {
     RunnableWorld image;
     harken::StructuralAncestorRefV1 ancestor{};
     ancestor.payload = CanonicalPayload();
@@ -486,7 +489,7 @@ TEST(CurrentWorldInstall, StructuralContributionsExcludeGroupsStreamingAndEffect
     image.properties[0].structuralAncestors = &ancestor;
     EXPECT_TRUE(harken::ValidateCurrentWorldSectionGroupsV1(image.world));
     const auto localMask = harken::kResolvedSectionGroupPropertyMaskV1 |
-        (UINT64_C(1) << 4) | (UINT64_C(1) << 15);
+        (UINT64_C(1) << 15);
     for (std::uint32_t slot = 0; slot < ancestor.payload.values.size(); ++slot) {
         const auto bit = UINT64_C(1) << slot;
         if ((localMask & bit) == 0) continue;
@@ -952,12 +955,11 @@ TEST(CurrentWorldInstall, LoopCountSpendsAFullU32WhileNeighbourSlotsStayRanged) 
     EXPECT_EQ(harken::WorldInstallStatus::Ok,
               harken::ValidateCurrentWorldV1(wideLoopCount.world));
 
-    RunnableWorld outOfRangeStreaming;
-    outOfRangeStreaming.properties[0].payload.presentMask |= UINT64_C(0x10);
-    outOfRangeStreaming.properties[0].payload.values[4].bits = 2;
-    outOfRangeStreaming.RefreshSemanticRows();
+    RunnableWorld retiredProperty;
+    retiredProperty.properties[0].payload.presentMask |= UINT64_C(0x10);
+    retiredProperty.RefreshSemanticRows();
     EXPECT_EQ(harken::WorldInstallStatus::InvalidWorld,
-              harken::ValidateCurrentWorldV1(outOfRangeStreaming.world));
+              harken::ValidateCurrentWorldV1(retiredProperty.world));
 
     RunnableWorld outOfRangeIs3D;
     outOfRangeIs3D.properties[0].payload.presentMask |= UINT64_C(0x400);
@@ -1528,11 +1530,10 @@ TEST(CurrentWorldInstall, NonQueueChildRejectsScheduleCompletionSource) {
               harken::ValidateCurrentWorldV1(image.world));
 }
 
-TEST(CurrentWorldInstall, MarkerAlignedQueueRejectsSignalOnlyCompletion) {
+TEST(CurrentWorldInstall, LegacyQueueDefaultRoundTripsAndNondefaultReservedModeIsRejected) {
     RunnableWorld image;
     image.container.mode = harken::ContainerModeV1::SequenceQueue;
     image.container.memoryScope = harken::MemoryScopeV1::Emitter;
-    image.container.queueSplice = harken::QueueSpliceV1::MarkerAligned;
     image.child.frequencyWeight = 0;
     image.child.queueStopPolicy = harken::QueueStopPolicyV1::AdvanceQueue;
     image.world.identity.capabilityMask =
@@ -1540,8 +1541,25 @@ TEST(CurrentWorldInstall, MarkerAlignedQueueRejectsSignalOnlyCompletion) {
         harken::kWorldCapabilitySequenceQueue;
     image.RefreshWorldFingerprint();
 
-    EXPECT_EQ(harken::WorldInstallStatus::InvalidWorld,
-              harken::ValidateCurrentWorldV1(image.world));
+    // Fingerprint of this queue from the original V18 encoder.
+    EXPECT_EQ(UINT64_C(7486942603482589294), image.world.identity.runtimeSemanticFingerprint);
+    ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::ValidateCurrentWorldV1(image.world));
+    std::vector<std::uint8_t> bytes, roundtrip;
+    ASSERT_TRUE(harken::EncodeCurrentWorldShippingBody(image.world, bytes));
+    harken::CurrentWorldBodyImage decoded;
+    ASSERT_TRUE(decoded.Decode(bytes.data(), bytes.size(), 18, harken::CurrentWorldDecodeMode::StrictArtifact));
+    ASSERT_NE(nullptr, decoded.ProductionView());
+    ASSERT_TRUE(harken::EncodeCurrentWorldShippingBody(*decoded.ProductionView(), roundtrip));
+    EXPECT_EQ(bytes, roundtrip);
+
+    using Header = HkPackBodyWorldContainerHeader;
+    std::array<std::uint8_t, sizeof(Header)> header{};
+    harken::SerializePackRow<Header>(image.container, header.data());
+    EXPECT_EQ(0u, header[offsetof(Header, reservedAt52)]);
+    harken::ContainerProgramViewV3 parsed;
+    ASSERT_TRUE(harken::ParsePackRow<Header>(header.data(), header.size(), &parsed));
+    header[offsetof(Header, reservedAt52)] = 1;
+    EXPECT_FALSE(harken::ParsePackRow<Header>(header.data(), header.size(), &parsed));
 }
 
 TEST(CurrentWorldInstall, ClipIdentityIsUniqueAcrossTracksWithoutMutation) {
@@ -2156,8 +2174,6 @@ TEST(CurrentWorldInstall,
     transitionRule.sourceFade.active = 1;
     transitionRule.sourceFade.durationFrames = 64;
     transitionRule.sourceFade.curveLocalId = curves[0].curveLocalId;
-    transitionRule.bridgeFadeIn.curveLocalId = UINT32_MAX;
-    transitionRule.bridgeFadeOut.curveLocalId = UINT32_MAX;
     transitionRule.targetFade.curveLocalId = UINT32_MAX;
     harken::TransitionProgramViewV1 transition{};
     transition.ownerContainerStableId = image.container.containerStableId;
@@ -2344,8 +2360,6 @@ TEST(CurrentWorldInstall,
     harken::TransitionRuleViewV1 transitionRule{};
     transitionRule.sourceAny = 1;
     transitionRule.targetAny = 1;
-    transitionRule.bridgeFadeIn.curveLocalId = UINT32_MAX;
-    transitionRule.bridgeFadeOut.curveLocalId = UINT32_MAX;
     harken::TransitionProgramViewV1 transition{};
     transition.ownerContainerStableId = image.container.containerStableId;
     transition.ruleCount = 1;
@@ -2399,8 +2413,6 @@ TEST(CurrentWorldInstall,
     rule.sourceFade.active = 1;
     rule.sourceFade.durationFrames = 480;
     rule.sourceFade.curveLocalId = curves[0].curveLocalId;
-    rule.bridgeFadeIn.curveLocalId = UINT32_MAX;
-    rule.bridgeFadeOut.curveLocalId = UINT32_MAX;
     rule.targetFade.active = 1;
     rule.targetFade.durationFrames = 960;
     rule.targetFade.curveLocalId = curves[1].curveLocalId;
@@ -2478,6 +2490,25 @@ TEST(CurrentWorldInstall,
               harken::ValidateCurrentWorldV1(image.world));
 }
 
+TEST(CurrentWorldInstall, RejectsUnplayableQueueEntryBeforePublication) {
+    for (const bool random : {false, true}) {
+        RunnableWorld image;
+        auto& queue = image.container;
+        queue.mode = random ? harken::ContainerModeV1::RandomQueue : harken::ContainerModeV1::SequenceQueue;
+        queue.memoryScope = harken::MemoryScopeV1::Emitter;
+        image.child.frequencyWeight = 0;
+        image.child.orderWeight = random ? 1u : 0u;
+        image.world.identity.capabilityMask = harken::kWorldCapabilityPlayableProperties |
+            (random ? harken::kWorldCapabilityRandomQueue : harken::kWorldCapabilitySequenceQueue);
+        image.RefreshWorldFingerprint();
+        ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::ValidateCurrentWorldV1(image.world));
+        if (random) queue.avoidLastN = queue.childCount;
+        else queue.initialSequenceCursor = queue.childCount;
+        image.RefreshWorldFingerprint();
+        EXPECT_EQ(harken::WorldInstallStatus::InvalidWorld, harken::ValidateCurrentWorldV1(image.world));
+    }
+}
+
 TEST(CurrentWorldInstall, SequenceQueueTransitionsFollowAuthoredOrderForAdvanceWrapAndReset) {
     std::array<harken::ContainerChildProgramViewV2, 3> children{};
     children[0].authoredStableOrder = 30;
@@ -2527,8 +2558,6 @@ TEST(CurrentWorldInstall,
     harken::TransitionRuleViewV1 rule{};
     rule.sourceAny = 1;
     rule.targetAny = 1;
-    rule.bridgeFadeIn.curveLocalId = UINT32_MAX;
-    rule.bridgeFadeOut.curveLocalId = UINT32_MAX;
     harken::TransitionProgramViewV1 transition{};
     transition.ownerContainerStableId = harkentest::ObjectId(20);
     transition.ruleCount = 1;
@@ -2538,70 +2567,109 @@ TEST(CurrentWorldInstall,
               harken::ClassifyTransitionProgramV1(transition));
 
     rule.sourceExit = harken::TransitionSourceExitV1::NextBeat;
-    rule.requiredClockFingerprint = 0x1234;
     EXPECT_EQ(harken::TransitionProgramClassV1::Advanced,
               harken::ClassifyTransitionProgramV1(transition));
 
     rule.sourceExit = harken::TransitionSourceExitV1::Immediate;
-    rule.requiredClockFingerprint = 0;
-    transition.maxContainerDescent = 1;
+    rule.targetEntry = harken::TransitionTargetEntryV1::SamePositionAsIncumbent;
     EXPECT_EQ(harken::TransitionProgramClassV1::Advanced,
               harken::ClassifyTransitionProgramV1(transition));
 
-    transition.maxContainerDescent = 0;
-    transition.maxOwnerAscent = 1;
-    EXPECT_EQ(harken::TransitionProgramClassV1::Advanced,
-              harken::ClassifyTransitionProgramV1(transition));
-
-    harken::StableAuthoredPathStepV1 path{};
-    path.playable.kind = harken::PlayableKindV1::Container;
-    path.playable.stableId = harkentest::ObjectId(20);
-    path.playable.expectedProgramSemanticFingerprint = 21;
-    path.playable.contentRevision = 22;
-    transition.maxOwnerAscent = 0;
-    transition.downwardPathStepCount = 1;
-    transition.downwardPathSteps = &path;
-    EXPECT_EQ(harken::TransitionProgramClassV1::Advanced,
-              harken::ClassifyTransitionProgramV1(transition));
-
-    transition.downwardPathStepCount = 0;
-    transition.downwardPathSteps = nullptr;
-    transition.watchFallback = 1;
-    EXPECT_EQ(harken::TransitionProgramClassV1::Invalid,
-              harken::ClassifyTransitionProgramV1(transition));
-
-    transition.watchFallback = 0;
+    rule.targetEntry = harken::TransitionTargetEntryV1::FromEntryMarker;
     rule.sourceFade.durationFrames = 1;
     EXPECT_EQ(harken::TransitionProgramClassV1::Invalid,
               harken::ClassifyTransitionProgramV1(transition));
 }
 
-TEST(CurrentWorldInstall, FixedMusicClockFingerprintIsPortableAndRejectsInvalidClock) {
+TEST(CurrentWorldInstall, TransitionUsesCurrentSourceClockAndExit) {
+    harken::TransitionRuleViewV1 rule{};
     harken::SegmentScheduleProgramViewV1 segment{};
     segment.timeKind = harken::ScheduleTimeKindV1::MusicalTicks;
     segment.microsPerQuarter = 500000;
     segment.meterNumerator = segment.meterDenominator = 4;
-    const auto fingerprint = harken::ComputeSegmentClockFingerprintV1(segment);
-    EXPECT_EQ(UINT64_C(1747841073079092156), fingerprint);
-    segment.entryMarker.position = 240;
+    segment.entryMarker = {harkentest::ObjectId(100), 240};
     segment.bounds = {-100, 4000, 240, 3840};
-    segment.rootDefinition.stableId = harkentest::ObjectId(123);
-    EXPECT_EQ(fingerprint, harken::ComputeSegmentClockFingerprintV1(segment));
+    const auto accepts = [&] { return harken::NativeMusicTransitionSourceCompatibleV1(rule, segment); };
+    rule.sourceExit = harken::TransitionSourceExitV1::NextBeat;
+    EXPECT_TRUE(accepts());
     ++segment.microsPerQuarter;
-    EXPECT_NE(fingerprint, harken::ComputeSegmentClockFingerprintV1(segment));
-    segment.microsPerQuarter = 500000;
+    EXPECT_TRUE(accepts());
+    rule.sourceExit = harken::TransitionSourceExitV1::NextBar;
     segment.meterNumerator = 3;
-    EXPECT_NE(fingerprint, harken::ComputeSegmentClockFingerprintV1(segment));
+    EXPECT_TRUE(accepts());
     segment.microsPerQuarter = INT64_C(60000000001);
-    EXPECT_EQ(0u, harken::ComputeSegmentClockFingerprintV1(segment));
+    EXPECT_FALSE(accepts());
     segment.microsPerQuarter = 0;
-    EXPECT_EQ(0u, harken::ComputeSegmentClockFingerprintV1(segment));
+    EXPECT_FALSE(accepts());
     segment.microsPerQuarter = 500000;
     segment.meterDenominator = 7;
-    EXPECT_EQ(0u, harken::ComputeSegmentClockFingerprintV1(segment));
+    EXPECT_FALSE(accepts());
     segment.meterDenominator = 4;
     segment.timeKind = harken::ScheduleTimeKindV1::AbsoluteNanoseconds;
-    EXPECT_EQ(0u, harken::ComputeSegmentClockFingerprintV1(segment));
+    EXPECT_FALSE(accepts());
+    rule.sourceExit = harken::TransitionSourceExitV1::ExitMarker;
+    EXPECT_FALSE(accepts());
+    harken::ScheduleMarkerV1 marker{harkentest::ObjectId(101), 1, 1, 3840};
+    segment.markers = &marker;
+    segment.markerCount = 1;
+    EXPECT_TRUE(accepts());
+    marker.stableMarkerId = harkentest::ObjectId(102);
+    EXPECT_TRUE(accepts());
+    --marker.position;
+    EXPECT_FALSE(accepts());
+}
+
+TEST(CurrentWorldInstall, LegacyTransitionOnlyAcceptsCanonicalReservedBytes) {
+    RunnableWorld image;
+    image.container.mode = harken::ContainerModeV1::SequenceQueue;
+    image.container.memoryScope = harken::MemoryScopeV1::Emitter;
+    image.container.transitionProgramIndex = 0;
+    image.child.frequencyWeight = 0;
+    harken::AuthoredCompletionLeafV1 completion{};
+    completion.stableLeafOrdinal = 1;
+    completion.content = image.child.playable;
+    completion.startOffset = {harken::AuthoredTimeDomainV1::SourceFrames, 0, 1};
+    completion.duration = {harken::AuthoredTimeDomainV1::NaturalMediaEnd, 0, 1};
+    harkentest::CopyLeafTimingToHint(image.child, completion);
+    harken::TransitionRuleViewV1 rule{};
+    rule.sourceAny = rule.targetAny = 1;
+    harken::TransitionProgramViewV1 transition{};
+    transition.ownerContainerStableId = image.container.containerStableId;
+    transition.ruleCount = 1;
+    transition.rules = &rule;
+    image.world.transitions = &transition;
+    image.world.transitionCount = 1;
+    image.world.identity.capabilityMask = harken::kWorldCapabilityPlayableProperties |
+        harken::kWorldCapabilitySequenceQueue | harken::kWorldCapabilityTransition;
+    image.RefreshWorldFingerprint();
+    ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::ValidateCurrentWorldV1(image.world));
+
+    // Captured with the V18 encoder before removing the clock, path and bridge.
+    EXPECT_EQ(UINT64_C(10221825893759335921), image.world.identity.runtimeSemanticFingerprint);
+    std::vector<std::uint8_t> encoded;
+    ASSERT_TRUE(harken::EncodeCurrentWorldShippingBody(image.world, encoded));
+    std::array<std::uint8_t, 296> expectedRule{};
+    expectedRule[4] = expectedRule[5] = 1;
+    for (const auto offset : {216, 228, 240, 252})
+        std::fill_n(expectedRule.begin() + offset, 4, 0xff);
+    // This world's single rule is the final record, after the 40-byte header.
+    ASSERT_GE(encoded.size(), expectedRule.size() + 40);
+    const auto first = encoded.end() - expectedRule.size();
+    EXPECT_TRUE(std::all_of(first - 16, first, [](auto byte) { return byte == 0; }));
+    EXPECT_TRUE(std::equal(expectedRule.begin(), expectedRule.end(), first));
+
+    const auto check = []<class Wire, class Row>(Wire wire, Row row, std::initializer_list<unsigned> offsets) {
+        harken::ToWire(row, wire);
+        ASSERT_TRUE(harken::FromWire(wire, row));
+        for (auto offset : offsets) {
+            auto changed = wire;
+            reinterpret_cast<unsigned char*>(&changed)[offset] ^= 1;
+            EXPECT_FALSE(harken::FromWire(changed, row)) << offset;
+        }
+    };
+    check(HkPackBodyWorldTransitionHeader{}, transition, {24, 28, 32, 36});
+    check(HkPackBodyWorldTransitionRule{}, rule,
+          {6, 144, 220, 228, 232, 240, 256, 264, 280});
 }
 
 TEST(CurrentWorldInstall,
@@ -2619,9 +2687,6 @@ TEST(CurrentWorldInstall,
     rule.sourceAny = 1;
     rule.targetAny = 1;
     rule.sourceExit = harken::TransitionSourceExitV1::NextBeat;
-    rule.bridgeFadeIn.curveLocalId = UINT32_MAX;
-    rule.bridgeFadeOut.curveLocalId = UINT32_MAX;
-    rule.requiredClockFingerprint = 0x1234;
 
     harken::TransitionProgramViewV1 transition{};
     transition.ownerContainerStableId = image.container.containerStableId;
@@ -2720,8 +2785,6 @@ TEST(CurrentWorldInstall,
     rule.sourceAny = 1;
     rule.targetAny = 1;
     rule.sourceFade.curveLocalId = UINT32_MAX;
-    rule.bridgeFadeIn.curveLocalId = UINT32_MAX;
-    rule.bridgeFadeOut.curveLocalId = UINT32_MAX;
     rule.targetFade.curveLocalId = UINT32_MAX;
     harken::TransitionProgramViewV1 transition{};
     transition.ownerContainerStableId = image.container.containerStableId;
@@ -2875,8 +2938,6 @@ TEST(CurrentWorldInstall, TransitionRuleSelectionUsesExactSpecificity) {
     for (std::uint32_t i = 0; i < 4; ++i) {
         rules[i].stableRuleOrdinal = i;
         rules[i].authoredStableOrder = 10 + i;
-        rules[i].bridgeFadeIn.curveLocalId = UINT32_MAX;
-        rules[i].bridgeFadeOut.curveLocalId = UINT32_MAX;
     }
     rules[0].sourceAny = 1;
     rules[0].targetAny = 1;

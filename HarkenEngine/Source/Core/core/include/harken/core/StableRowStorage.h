@@ -27,6 +27,7 @@ public:
 
     bool Reserve(std::size_t bytes, std::size_t alignment, bool sparse = false) noexcept;
     bool CommitThrough(std::size_t bytes) noexcept;
+    bool PrechargeControlPrefix(std::size_t bytes) noexcept;
     bool CommitRange(std::size_t offset, std::size_t bytes) noexcept;
     // Monotone two-ended backing without a per-page sparse directory.
     bool CommitSuffixFrom(std::size_t offset) noexcept;
@@ -154,6 +155,13 @@ public:
             return false;
         capacity_ = capacity;
         return true;
+    }
+
+    // Only for control-side rows. The owner constructs and touches each live row
+    // before publishing it to any real-time reader.
+    bool PrechargeControlPrefix(Index count) noexcept {
+        return count <= capacity_ && !HasPreparedBacking() &&
+            reservation_.PrechargeControlPrefix(static_cast<std::size_t>(count) * sizeof(T));
     }
 
     bool ConstructThrough(Index count) noexcept {

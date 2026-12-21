@@ -11,7 +11,17 @@ enum class PendingVariablePrepareStageForTest {
 }
 
 #if defined(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
-namespace harken { struct Engine; struct EnginePreparedTimelineVoiceStart; struct EngineActionPlayScratch; }
+namespace harken {
+struct Engine;
+struct EnginePreparedTimelineVoiceStart;
+struct EngineActionPlayScratch;
+struct EnginePlayableServiceRow;
+}
+namespace harken::test {
+void SetPrivateEntryStopPreflightHookForTest(
+    void (*hook)(Engine&, EnginePlayableServiceRow&, void*), void* context) noexcept;
+void ObservePrivateEntryStopPreflightForTest(Engine& engine, EnginePlayableServiceRow& row);
+}
 namespace harken::detail {
 void SetPendingVariablePrepareRefusalHookForTest(
     bool (*hook)(Engine&, EngineActionPlayScratch&, PendingVariablePrepareStageForTest, unsigned, void*),

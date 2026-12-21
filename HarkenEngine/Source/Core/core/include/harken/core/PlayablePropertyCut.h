@@ -7,11 +7,13 @@
 #include "harken/core/ProgramHandle.h"
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace harken {
 
 class PackPlaybackView;
+namespace music { struct MusicPathStep; struct MusicPathSources; }
 
 inline constexpr bool IsValidAuthoredSpreadPercent(float spread) noexcept {
     return spread >= 0.0f && spread <= 100.0f;
@@ -85,7 +87,6 @@ struct ResolvedPlayablePropertyCutViewV1 {
     float makeUpGainDb = 0.0f;
     float outputBusVolumeDb = 0.0f;
     std::uint32_t loopCount = 1;
-    std::uint32_t streamingMode = 0;
     VnObjectId outputBusRef{};
     ResolvedPlayableSpatialV1 spatial{};
     std::uint32_t pathCount = 0;
@@ -128,6 +129,12 @@ public:
         const std::uint32_t* selectedChildOrdinals,
         std::uint32_t selectedChildCount,
         const VnObjectId* selectedTrackIds = nullptr) noexcept;
+    ResolvedPlayablePropertyCutStatusV1 ResolveMusic(
+        const PackPlaybackView& world, const PlayableRefV1& root,
+        std::span<const music::MusicPathStep> steps) noexcept;
+    ResolvedPlayablePropertyCutStatusV1 ResolveMusic(
+        const PackPlaybackView& world, const PlayableRefV1& root,
+        std::span<const music::MusicPathStep> steps, const music::MusicPathSources& sources) noexcept;
     const ResolvedPlayablePropertyCutViewV1& View() const noexcept {
         return active_.view;
     }
@@ -155,7 +162,9 @@ private:
         Buffer& output, const World& world, const PlayableRefV1& root,
         const std::uint32_t* selectedChildOrdinals,
         std::uint32_t selectedChildCount,
-        const VnObjectId* selectedTrackIds) noexcept;
+        const VnObjectId* selectedTrackIds,
+        std::span<const music::MusicPathStep> musicSteps = {},
+        const music::MusicPathSources* sources = nullptr) noexcept;
 
     ResolvedPlayablePropertyCutConfigV1 config_{};
     Buffer active_{};

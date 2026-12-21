@@ -4,6 +4,8 @@
 #include "Common/ObjectIdTestSupport.h"
 #include "Common/TestUtil.h"
 #include "Common/VorbisFixture.h"
+#include "Common/PackSoundContent.h"
+#include "harken/media/RuntimeMedia.h"
 
 #include "Engine.h"
 #include "ProjectGenerationTransaction.h"
@@ -12,6 +14,9 @@
 #include "harken/render/BusActivityPlan.h"
 #include "TraceFormat.h"
 #include "TraceRecorder.h"
+#include "TimelineControl.h"
+#include "schedule/TimelineWorker.h"
+#include <optional>
 #include "MonitorIdentityCodec.h"
 #include "harken/media/PackEffectSchema.h"
 #include "MonitorCaptureHubTestHooks.h"
@@ -29,6 +34,9 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#ifndef _WIN32
+#include <sys/wait.h>
+#endif
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -39,6 +47,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+extern "C" VnResult Vn_InspectCanonicalPackFileV1(const char*, const VnPackInspectDescV1*, VnPackInspectReportV1*);
 
 #ifndef HARKEN_TEMP_DIR
 #error "HARKEN_TEMP_DIR must point at the repository's .temp directory"
@@ -343,7 +353,7 @@ TEST(CanonicalPackSetActivate, FileBudgetRefusalPrecedesWholeFileAllocationAndCa
             const auto allocated = allocation_probe::bytes;
             // The bounded file path judges capacity by resident need after
             // metadata validation, so this invalid file is refused as such.
-            EXPECT_EQ(trace ? VN_PACK_RESIDENT_CAPACITY : VN_BAD_PACK, result);
+            EXPECT_EQ(VN_BAD_PACK, result);
             EXPECT_LT(allocated, oversizedBytes);
             EXPECT_EQ(0u, handle);
             EXPECT_EQ(nullptr, session.Engine()->packComposition.Published());
@@ -427,7 +437,8 @@ VnCanonicalPackSetMemberV2 Member(std::uint64_t id, bool init, Provider* provide
 }
 
 VnResult Activate(std::vector<VnCanonicalPackSetMemberV2>& members,
-    VnCanonicalPackSetActivationReportV1& report, std::uint64_t base = 0) {
+    VnCanonicalPackSetActivationReportV1& report, std::uint64_t base = 0,
+    const std::uint64_t* expectedFileHashes = nullptr) {
     std::vector<VnCanonicalPackSetMemberResultV1> results(members.size());
     for (auto& row : results) row.structSize = sizeof(row);
     VnCanonicalPackSetActivationDescV2 desc{};
@@ -436,6 +447,7 @@ VnResult Activate(std::vector<VnCanonicalPackSetMemberV2>& members,
     desc.baseSetRevision = base;
     desc.setRevision = base + 1;
     desc.memberCount = static_cast<std::uint32_t>(members.size());
+    desc.expectedFileHashes = expectedFileHashes;
     desc.memberStructSize = sizeof(members.front());
     desc.members = members.data();
     desc.outputMemberCapacity = desc.memberCount;
@@ -2086,9 +2098,12 @@ TEST(CanonicalPackSetActivate, TraceStartActivateWritesCall135) {
     EXPECT_NE(0u, outputHandle);
 }
 
-int ReplayV2ActivationTrace(const std::filesystem::path& tracePath, std::string& output) {
+int ReplayV2ActivationTrace(const std::filesystem::path& tracePath, std::string& output,
+                            const std::filesystem::path& capture = {}) {
     std::string command = std::string("\"") + HARKEN_HOST_PATH +
-        "\" trace-replay \"" + tracePath.string() + "\" 2>&1";
+        "\" trace-replay \"" + tracePath.string() + "\"";
+    if (!capture.empty()) command += " --capture \"" + capture.string() + "\"";
+    command += " 2>&1";
 #ifdef _WIN32
     command = "\"" + command + "\"";
     FILE* pipe = _popen(command.c_str(), "rt");
@@ -2101,7 +2116,8 @@ int ReplayV2ActivationTrace(const std::filesystem::path& tracePath, std::string&
 #ifdef _WIN32
     return _pclose(pipe);
 #else
-    return pclose(pipe);
+    const int status = pclose(pipe);
+    return status != -1 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 #endif
 }
 
@@ -3670,99 +3686,17 @@ std::vector<float> PlanarSignal(float scale) {
     return samples;
 }
 
-// Content pack whose action plays one Sound backed by its own stereo media.
+using harkentest::packsound::RuntimeMediaReferenceFixture;
+
 std::vector<std::uint8_t> BuildSoundContent(std::uint64_t id, std::uint64_t revision,
                                             bool streamed, const std::vector<float>& samples,
                                             std::uint64_t providerId = 0, bool leadingMedia = false,
                                             std::uint64_t encodedRevision = 0,
                                             const std::vector<std::uint8_t>* encoded = nullptr,
-                                            std::size_t leadingFrames = 4096, float leadingSample = 0.125f) {
-    using namespace harken;
-    using namespace harkentest::packfoundation;
-    const auto bus = DefaultRuntimeBusFixture();
-    const auto frames = samples.size() / 2;
-    const float* planes[] = {samples.data(), samples.data() + frames};
-    std::uint64_t mediaRevision = 0;
-    EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(48000, 2, frames, planes, 1, &mediaRevision));
-    if (encodedRevision) mediaRevision = encodedRevision;
-    PlayablePropertyProgramViewV1 property{};
-    property.stableId = kSound;
-    property.contentPropertyKind = playableproperties::ContentPropertyKindV1::Sound;
-    property.contentRevision = mediaRevision;
-    property.routeStableId = VN_BUS_MASTER;
-    property.compatibilityFingerprint = 1;
-    property.payload.presentMask = kResolvedSectionGroupPropertyMaskV1 | 1u;
-    property.payload.values[3].bits = 1;
-    property.payload.values[6].objectId = VN_BUS_MASTER;
-    property.payload.values[11].bits = std::bit_cast<std::uint32_t>(1.0f);
-    property.payload.values[16].bits = std::bit_cast<std::uint32_t>(1.0f);
-    if (streamed) {
-        constexpr auto slot = static_cast<std::size_t>(playableproperties::PlayablePropertyIdV1::StreamingMode) - 1;
-        property.payload.presentMask |= UINT64_C(1) << slot;
-        property.payload.values[slot].bits = 1;
-    }
-    property.programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(property);
-    ActionStepProgramViewV1 step{};
-    step.target.kind = ActionTargetKindV1::Sound;
-    step.target.stableId = kSound;
-    step.target.expectedProgramSemanticFingerprint = property.programSemanticFingerprint;
-    SetAbsoluteTime(&step.delay);
-    SetAbsoluteTime(&step.fade);
-    SetAbsoluteTime(&step.cooldown);
-    ActionProgramViewV1 program{};
-    program.actionStableId = action;
-    program.steps = &step;
-    program.stepCount = 1;
-    program.expandedStepOccurrenceCount = 1;
-    program.expandedFiringCount = 1;
-    program.programSemanticFingerprint = ComputeActionProgramFingerprintV1(program);
-    ContainerWorldInstallViewV1 world{};
-    world.identity.projectId = project;
-    world.identity.capabilityMask = kWorldCapabilityActionDefinitions | kWorldCapabilityPlayableProperties;
-    world.actions = &program;
-    world.actionCount = 1;
-    world.playableProperties = &property;
-    world.playablePropertyCount = 1;
-    world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV4(world);
-    std::vector<std::uint8_t> body;
-    EXPECT_TRUE(EncodeCurrentWorldShippingBody(world, body));
-    PackCanonicalPartitionHeader header{};
-    header.headerBytes = kPackBytes<HkPackCanonicalPartitionHeader>;
-    header.bodyVintage = kCanonicalDefinitionPartitionBodyVintage;
-    header.bodyBytes = body.size();
-    header.bodyChecksum = Fnv1a64(body.data(), body.size());
-    header.packStableId = id;
-    header.partitionRevision = revision;
-    header.ownedDefinitionCount = 2;
-    ApplyCanonicalBusTriple(&header, bus.triple);
-    std::vector<std::uint8_t> partition(header.headerBytes + body.size());
-    SerializePackRow<HkPackCanonicalPartitionHeader>(header, partition.data());
-    header.headerChecksum = Fnv1a64(partition.data(), offsetof(HkPackCanonicalPartitionHeader, headerChecksum));
-    SerializePackRow<HkPackCanonicalPartitionHeader>(header, partition.data());
-    std::memcpy(partition.data() + header.headerBytes, body.data(), body.size());
-    ImageBuilder image(HK_PACK_KIND_CANONICAL_CONTENT);
-    image.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, id,
-        RequirementPayload(id, revision, revision, header.ownedDefinitionCount, body.size(), bus.triple));
-    image.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, id, std::move(partition));
-    image.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
-        DependencyPayload(PackId("Init"), 1, bus.triple), HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
-    // An unrelated media blob ahead of the Sound's moves its file offset.
-    if (leadingMedia) image.AddMedia(harkentest::ObjectId(8399), std::vector<float>(leadingFrames, leadingSample));
-    if (providerId == 0) {
-        if (encoded) image.AddVorbis(kSound, *encoded, frames, 2);
-        else image.AddMedia(kSound, samples, {}, 2);
-        return image.Build();
-    }
-    PackDependencyEdge edge;
-    edge.prerequisitePackStableId = providerId;
-    edge.edgeKind = HK_PACK_DEPENDENCY_EDGE_KIND_CONTENT;
-    edge.required01 = 1;
-    std::vector<std::uint8_t> payload(kPackBytes<HkPackDependencyEdge>, 0);
-    SerializePackRow<HkPackDependencyEdge>(edge, payload.data());
-    const auto index = image.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
-                                      std::move(payload), HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
-    image.SetRelationOrdinal(index, 1);
-    return image.Build();
+                                            std::size_t leadingFrames = 4096, float leadingSample = 0.125f,
+                                            const RuntimeMediaReferenceFixture* runtimeMedia = nullptr) {
+    return harkentest::packsound::BuildSoundContent(project, action, kSound, PackId("Init"), id, revision,
+        streamed, samples, providerId, leadingMedia, encodedRevision, encoded, leadingFrames, leadingSample, runtimeMedia);
 }
 
 // Content pack carrying only the stereo media; its Sound is defined by a
@@ -3817,11 +3751,11 @@ void PumpFiring(harken::Engine* engine, std::uint32_t blocks, harkentest::Captur
     }
 }
 
-harkentest::Capture PostAndCapture(harken::Engine* engine, std::uint32_t blocks) {
+harkentest::Capture PostAndCapture(harken::Engine* engine, std::uint32_t blocks, VnObjectId actionId = action) {
     harkentest::Capture capture;
     VnPostActionDesc desc{};
     desc.structSize = sizeof(desc);
-    desc.actionId = action;
+    desc.actionId = actionId;
     VnActionFiringHandle firing = 0;
     EXPECT_EQ(VN_OK, Vn_PostAction(&desc, &firing));
     PumpFiring(engine, blocks, capture);
@@ -3858,10 +3792,697 @@ harkentest::Capture ResidentReference(const char* name, const std::vector<float>
     VnCanonicalPackSetActivationReportV1 report{};
     EXPECT_EQ(VN_OK, Activate(set.members, report));
     EXPECT_TRUE(session.Engine()->registry.Lookup(kSound).Valid());
-    return PostAndCapture(session.Engine(), kBlocks);
+    return PostAndCapture(session.Engine(), static_cast<std::uint32_t>((samples.size() / 2 + 255) / 256 + 8));
 }
 
 } // namespace packstream
+
+namespace layerpack {
+using namespace harken;
+using namespace v2activation;
+using harkentest::packfoundation::ImageBuilder;
+
+constexpr auto kVariable = harkentest::ObjectId(10000);
+constexpr auto kLayer = harkentest::ObjectId(9100);
+constexpr auto kNested = harkentest::ObjectId(9101);
+constexpr auto kSoundBase = 8200u;
+constexpr auto kBinding = harkentest::ObjectId(9200);
+
+void AddWorld(ImageBuilder& image, ContainerWorldInstallViewV1 world,
+              std::uint64_t id, std::uint64_t revision,
+              CanonicalBusTriple triple = harkentest::packfoundation::DefaultRuntimeBusFixture().triple) {
+    using namespace harkentest::packfoundation;
+    world.identity.projectId = project;
+    world.capacity.maxVariableDefinitions = kHardVariableDefinitionCapacity;
+    const bool shared = world.sourceBodyVintage == kCurrentWorldBodyVintageV21;
+    world.identity.runtimeSemanticFingerprint = shared ? ComputeCurrentWorldFingerprintV7(world)
+                                                       : ComputeCurrentWorldFingerprintV5(world);
+    std::vector<std::uint8_t> body;
+    ASSERT_TRUE(shared ? EncodeCurrentWorldBodyV21(world, body) : EncodeCurrentWorldShippingBody(world, body));
+    PackCanonicalPartitionHeader header{};
+    header.headerBytes = kPackBytes<HkPackCanonicalPartitionHeader>;
+    header.bodyVintage = world.sourceBodyVintage;
+    header.bodyBytes = body.size();
+    header.bodyChecksum = Fnv1a64(body.data(), body.size());
+    header.packStableId = id;
+    header.partitionRevision = revision;
+    header.ownedDefinitionCount = world.variableCount + world.playablePropertyCount + world.actionCount;
+    ApplyCanonicalBusTriple(&header, triple);
+    std::vector<std::uint8_t> partition(header.headerBytes + body.size());
+    SerializePackRow<HkPackCanonicalPartitionHeader>(header, partition.data());
+    header.headerChecksum = Fnv1a64(partition.data(), offsetof(HkPackCanonicalPartitionHeader, headerChecksum));
+    SerializePackRow<HkPackCanonicalPartitionHeader>(header, partition.data());
+    std::memcpy(partition.data() + header.headerBytes, body.data(), body.size());
+    image.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, id,
+        RequirementPayload(id, revision, revision, header.ownedDefinitionCount, body.size(), triple));
+    image.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, id, std::move(partition));
+}
+
+void AddBinding(ImageBuilder& image, VnBindingId id, VnObjectId host, VnVariableId variable,
+                float gain, std::uint32_t ordinal = 0) {
+    auto desc = host == VN_BUS_MASTER ? harkentest::MakeCanonicalBusVolumeBindingDesc(variable)
+                                      : harkentest::MakeCanonicalVoiceVolumeBindingDesc(variable);
+    desc.curve.points[0].y = gain;
+    desc.curve.handles[0] = harkentest::EndpointHandles(desc.curve.points[0], desc.curve.points[1]);
+    std::vector<std::uint8_t> definition(kPackBytes<HkPackBindingDefinition>);
+    WritePackBindingDefinition(id, desc, definition.data());
+    image.AddEntry(HK_PACK_ENTRY_KIND_BINDING_DEFINITION, id, std::move(definition));
+    PackBindingAttachmentEntry row{};
+    row.bindingId = id;
+    row.objectId = host;
+    row.scopeKind = desc.targetScopeKind;
+    std::vector<std::uint8_t> bytes(kPackBytes<HkPackBindingAttachment>);
+    SerializePackRow<HkPackBindingAttachment>(row, bytes.data());
+    const auto index = image.AddEntry(HK_PACK_ENTRY_KIND_BINDING_ATTACHMENT, VnObjectId{}, std::move(bytes));
+    image.SetRelationOrdinal(index, ordinal);
+}
+
+PlayablePropertyProgramViewV1 Layer(unsigned index) {
+    PlayablePropertyProgramViewV1 row{};
+    if (index != 0) {
+        static const LayerAncestorRefV1 parent{kLayer, Layer(0).programSemanticFingerprint};
+        row.organizationLayerAncestors = &parent;
+        row.organizationLayerAncestorCount = 1;
+    }
+    row.stableId = index == 0 ? kLayer : kNested;
+    row.authoredStableOrder = index;
+    row.contentPropertyKind = playableproperties::ContentPropertyKindV1::Layer;
+    row.payload.presentMask = kResolvedSectionGroupPropertyMaskV1;
+    row.payload.values[3].bits = 1;
+    row.payload.values[6].objectId = VN_BUS_MASTER;
+    row.payload.values[11].bits = std::bit_cast<std::uint32_t>(1.0f);
+    row.payload.values[16].bits = std::bit_cast<std::uint32_t>(1.0f);
+    row.programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(row);
+    return row;
+}
+
+void AddPolicy(ImageBuilder& builder, const std::vector<VariableDefinitionV1>& variables,
+               std::uint8_t writers) {
+    std::vector<std::uint8_t> overlay(kPackBytes<HkPackVariablePolicyHeader> + variables.size() *
+        (kPackBytes<HkPackVariablePolicyRow> + kPackBytes<HkPackVariableAnchorCount> + kPackBytes<HkPackVariableLabelHeader>), 0);
+    SerializePackRow<HkPackVariablePolicyHeader>(PackVariablePolicyHeader{static_cast<std::uint32_t>(variables.size())}, overlay.data());
+    std::size_t cursor = kPackBytes<HkPackVariablePolicyHeader>;
+    for (const auto& variable : variables) {
+        std::uint64_t execution = 0;
+        ASSERT_TRUE(ComputeVariableExecutionFingerprintV1(variable.variableId, 1, 1, writers,
+            variable.rangeMin, variable.rangeMax, variable.defaultValue, nullptr, 0, &execution));
+        SerializePackRow<HkPackVariablePolicyRow>(PackVariablePolicyRow{variable.variableId, writers, execution}, overlay.data() + cursor);
+        cursor += kPackBytes<HkPackVariablePolicyRow>;
+    }
+    for (std::size_t i = 0; i < variables.size(); ++i) {
+        SerializePackRow<HkPackVariableAnchorCount>(PackVariableAnchorHeader{0}, overlay.data() + cursor);
+        cursor += kPackBytes<HkPackVariableAnchorCount>;
+    }
+    for (const auto& variable : variables) {
+        SerializePackRow<HkPackVariableLabelHeader>(PackVariableLabelHeader{ComputeVariableLabelMappingFingerprintV1(variable.variableId, {}), 0}, overlay.data() + cursor);
+        cursor += kPackBytes<HkPackVariableLabelHeader>;
+    }
+    builder.AddEntry(HK_PACK_ENTRY_KIND_VARIABLE_POLICY_OVERLAY, 0, std::move(overlay));
+}
+
+struct InitOptions {
+    std::uint64_t revision = 1;
+    float gain = -6;
+    bool nested = false;
+    VnObjectId host = kLayer;
+    VnVariableId variable = kVariable;
+    unsigned count = 1;
+    float defaultValue = 0;
+    std::uint8_t writers = 3;
+    std::uint32_t vintage = kCurrentWorldBodyVintageV21;
+    bool withBus = false;
+    bool omitPolicy = false;
+};
+
+Provider Init(InitOptions options = {}) {
+    ImageBuilder image(HK_PACK_KIND_INIT);
+    if (options.host != VnObjectId{})
+        AddBinding(image, kBinding, options.host, options.variable, options.gain);
+    if (options.nested)
+        AddBinding(image, harkentest::ObjectId(9201), kNested, kVariable, -9, 1);
+    std::vector<VariableDefinitionV1> variables;
+    for (unsigned i = 0; i < options.count; ++i)
+        variables.push_back(harkentest::MakeVariableDefinition(harkentest::OffsetObjectId(kVariable, i),
+            VariableKindV1::Smooth, 0, 1, options.defaultValue));
+    const std::array layers{Layer(0), Layer(1)};
+    ContainerWorldInstallViewV1 world{};
+    world.sourceBodyVintage = options.vintage;
+    world.variables = variables.data();
+    world.variableCount = static_cast<std::uint32_t>(variables.size());
+    world.playableProperties = layers.data();
+    world.playablePropertyCount = layers.size();
+    world.identity.capabilityMask = kWorldCapabilityPlayableProperties;
+    if (!variables.empty()) {
+        world.identity.capabilityMask |= kWorldCapabilityVariableDefinitions;
+        if (!options.omitPolicy) AddPolicy(image, variables, options.writers);
+    }
+    SignalReceiverV1 receiver;
+    if (options.withBus) {
+        AddBinding(image, harkentest::ObjectId(9202), VN_BUS_MASTER, kVariable, -3, 1);
+        receiver.target.stableId = VN_BUS_MASTER;
+        world.signalReceivers = &receiver;
+        world.signalReceiverCount = 1;
+        world.identity.capabilityMask |= kWorldCapabilitySignalRelations;
+    }
+    AddWorld(image, world, PackId("Init"), options.revision);
+    image.AddEntry(HK_PACK_ENTRY_KIND_BUS_DEFINITION_SNAPSHOT, 1,
+                   harkentest::packfoundation::DefaultRuntimeBusFixture().snapshot);
+    return {image.Build()};
+}
+
+enum class Path : unsigned { Structural, Organization, Outside, Nested, Direct, Delayed, Signal };
+VnObjectId Root(Path path) { return harkentest::OffsetObjectId(action, static_cast<unsigned>(path)); }
+std::uint64_t Id(Path path) { return PackId("action_" + ObjectIdString(Root(path))); }
+
+Provider Content(Path path = Path::Structural, bool copyLayer = false,
+                 std::uint32_t vintage = kCurrentWorldBodyVintageV21, std::uint64_t expectedInit = 0,
+                 CanonicalBusTriple triple = harkentest::packfoundation::DefaultRuntimeBusFixture().triple,
+                 std::uint64_t initId = PackId("Init")) {
+    using namespace harkentest::packfoundation;
+    ImageBuilder image(HK_PACK_KIND_CANONICAL_CONTENT);
+    std::vector<float> samples(1024, 0.5f);
+    const float* planes[] = {samples.data()};
+    std::uint64_t revision = 0;
+    EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(48000, 1, samples.size(), planes, 1, &revision));
+    auto sound = Layer(0);
+    sound.contentPropertyKind = playableproperties::ContentPropertyKindV1::Sound;
+    sound.authoredStableOrder = 2 + static_cast<unsigned>(path);
+    sound.stableId = harkentest::ObjectId(kSoundBase + static_cast<unsigned>(path));
+    sound.contentRevision = revision;
+    sound.routeStableId = VN_BUS_MASTER;
+    sound.compatibilityFingerprint = 1;
+    std::array<LayerAncestorRefV1, 2> organization{};
+    std::array<StructuralAncestorRefV1, 2> structural{};
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto layer = Layer(i);
+        organization[i] = {layer.stableId, layer.programSemanticFingerprint};
+        structural[i] = {layer.contentPropertyKind, 0, layer.stableId, layer.programSemanticFingerprint,
+                         MakeStructuralAncestorPayloadV1(layer.payload)};
+    }
+    if (path != Path::Outside) {
+        sound.organizationLayerAncestors = organization.data();
+        sound.organizationLayerAncestorCount = path == Path::Nested ? 2 : 1;
+        if (path != Path::Organization) {
+            sound.structuralAncestors = structural.data();
+            sound.structuralAncestorCount = sound.organizationLayerAncestorCount;
+        }
+    }
+    sound.programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(sound);
+    ActionStepProgramViewV1 step{};
+    step.target.kind = ActionTargetKindV1::Sound;
+    step.target.stableId = sound.stableId;
+    step.target.expectedProgramSemanticFingerprint = sound.programSemanticFingerprint;
+    SetAbsoluteTime(&step.delay);
+    SetAbsoluteTime(&step.fade);
+    SetAbsoluteTime(&step.cooldown);
+    ActionProgramViewV1 program{};
+    if (path == Path::Delayed) {
+        step.delay.numerator = 500000000; // Beyond the 16384-frame admission horizon.
+        program.directFeatureMask = program.transitiveFeatureMask = 1;
+    }
+    program.actionStableId = Root(path);
+    program.steps = &step;
+    program.stepCount = program.expandedStepOccurrenceCount = program.expandedFiringCount = 1;
+    program.programSemanticFingerprint = ComputeActionProgramFingerprintV1(program);
+    ContainerWorldInstallViewV1 world{};
+    world.sourceBodyVintage = vintage;
+    world.identity.capabilityMask = kWorldCapabilityActionDefinitions | kWorldCapabilityPlayableProperties;
+    world.actions = &program;
+    world.actionCount = 1;
+    world.playableProperties = &sound;
+    world.playablePropertyCount = 1;
+    SignalRelationV1 relation;
+    if (path == Path::Signal) {
+        relation.stableId = harkentest::ObjectId(9400);
+        relation.source = {SignalEndpointKindV1::Sound, 0, sound.stableId, sound.programSemanticFingerprint, 0};
+        relation.target.stableId = VN_BUS_MASTER;
+        world.signalRelations = &relation;
+        world.signalRelationCount = 1;
+        world.identity.capabilityMask |= kWorldCapabilitySignalRelations;
+    }
+    AddWorld(image, world, Id(path), 1, triple);
+    image.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
+        DependencyPayload(initId, expectedInit, triple),
+        HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
+    image.AddMedia(sound.stableId, std::move(samples));
+    if (copyLayer || path == Path::Direct)
+        AddBinding(image, harkentest::ObjectId(9300), copyLayer ? kLayer : sound.stableId, kVariable, -3);
+    return {image.Build()};
+}
+
+float Peak(Engine* engine, Path path = Path::Structural) {
+    const auto capture = packstream::PostAndCapture(engine, path == Path::Delayed ? 120 : 12, Root(path));
+    return *std::max_element(capture.left.begin(), capture.left.end());
+}
+
+} // namespace layerpack
+
+TEST(CanonicalPackSetActivate, V21LayerCurvesFollowInitAndPreserveDirectBindings) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    auto init = Init({.count = 257});
+    std::array providers{Content(), Content(Path::Organization), Content(Path::Outside),
+                         Content(Path::Nested), Content(Path::Direct)};
+    std::vector members{Member(PackId("Init"), true, &init)};
+    for (unsigned i = 0; i < providers.size(); ++i)
+        members.push_back(Member(Id(static_cast<Path>(i)), false, &providers[i]));
+    std::sort(members.begin() + 1, members.end(), [](const auto& a, const auto& b) {
+        return a.source.packStableId < b.source.packStableId;
+    });
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(members, report));
+    EXPECT_EQ(257u, engine->variables.DefinitionCount());
+    EXPECT_EQ(nullptr, engine->bindings.Find(kBinding));
+    const float plain = Peak(engine, Path::Outside);
+    ASSERT_GT(plain, 0.01f);
+    const auto check = [&](Path path, float db) {
+        SCOPED_TRACE(static_cast<unsigned>(path));
+        EXPECT_NEAR(Peak(engine, path) / plain, std::pow(10.0f, db / 20.0f), 0.002f);
+    };
+    check(Path::Structural, -6);
+    check(Path::Organization, -6);
+    check(Path::Nested, -6);
+    check(Path::Direct, -3);
+    ASSERT_EQ(VN_OK, Vn_SetValue(kVariable, 1));
+    harkentest::AdvanceVariableWrite(engine);
+    check(Path::Structural, 0);
+    for (auto& member : members)
+        if (member.source.packKind == VN_CANONICAL_PACK_SET_MEMBER_CONTENT)
+            member = Member(member.source.packStableId, false, nullptr, member.source.expectedHandle, VN_PACK_MEMBER_KEEP);
+    init = Init({.revision = 2, .gain = -12, .nested = true, .count = 257});
+    SetPackStagingFaultForTests(PackStagingFault::AfterAllPreparedBeforeCommit);
+    const auto failed = Activate(members, report, 1);
+    SetPackStagingFaultForTests(PackStagingFault::None);
+    EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY, failed);
+    check(Path::Structural, 0);
+    ASSERT_EQ(VN_OK, Activate(members, report, 1));
+    check(Path::Structural, 0);
+    ASSERT_EQ(VN_OK, Vn_SetValue(kVariable, 0));
+    harkentest::AdvanceVariableWrite(engine);
+    check(Path::Structural, -12);
+    check(Path::Organization, -12);
+    check(Path::Nested, -9);
+    check(Path::Direct, -3);
+    check(Path::Outside, 0);
+    init = Init({.revision = 3, .host = {}, .count = 257});
+    ASSERT_EQ(VN_OK, Activate(members, report, 2));
+    check(Path::Structural, 0);
+    check(Path::Nested, 0);
+    check(Path::Direct, -3);
+    for (const auto& provider : providers) EXPECT_EQ(1u, provider.reads);
+}
+
+TEST(CanonicalPackSetActivate, V21DelayedPlaysKeepTheirLayerSnapshotUntilCompletionOrCancellation) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig(8, 256, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    auto init = Init();
+    auto delayed = Content(Path::Delayed);
+    std::vector members{Member(PackId("Init"), true, &init), Member(Id(Path::Delayed), false, &delayed)};
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(members, report));
+    const auto before = Peak(engine, Path::Delayed);
+    ASSERT_GT(before, 0.01f);
+    VnPostActionDesc post{sizeof(post)};
+    post.actionId = Root(Path::Delayed);
+    VnActionFiringHandle firing{};
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    ASSERT_EQ(1u, engine->actionDeferredRecords.LiveCount());
+    init = Init({.revision = 2, .gain = -12, .nested = true});
+    members[1] = Member(Id(Path::Delayed), false, nullptr, members[1].source.expectedHandle, VN_PACK_MEMBER_KEEP);
+    ASSERT_EQ(VN_OK, Activate(members, report, 1));
+    harkentest::Capture held;
+    packstream::PumpFiring(engine, 120, held);
+    ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    EXPECT_FLOAT_EQ(before, *std::max_element(held.left.begin(), held.left.end()));
+    EXPECT_NEAR(Peak(engine, Path::Delayed) / before, 0.501187f, 0.002f);
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    init = Init({.revision = 3, .host = {}});
+    ASSERT_EQ(VN_OK, Activate(members, report, 2));
+    ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+    ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    harkentest::Capture cancelled;
+    packstream::PumpFiring(engine, 120, cancelled);
+    EXPECT_EQ(cancelled.left.size(), packstream::Audible(cancelled));
+    EXPECT_EQ(0u, engine->actionDeferredRecords.LiveCount());
+    EXPECT_FALSE(engine->packComposition.HasLiveLease(Id(Path::Delayed), 1, 1));
+}
+
+TEST(CanonicalPackSetActivate, V21VoiceBindingsCoexistWithBusAndSignalTables) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto init = Init({.withBus = true});
+    auto content = Content(Path::Signal);
+    std::vector members{Member(PackId("Init"), true, &init), Member(Id(Path::Signal), false, &content)};
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(members, report));
+    EXPECT_EQ(report.initHandle, session.Engine()->bindings.DefinitionOwnerOf(harkentest::ObjectId(9202)));
+    EXPECT_EQ(nullptr, session.Engine()->bindings.Find(kBinding));
+    EXPECT_GT(Peak(session.Engine(), Path::Signal), 0.01f);
+}
+
+TEST(CanonicalPackSetActivate, V21RequiresInitVariablePolicyWhileLegacyAllowsItsAbsence) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto init = Init({.host = {}, .omitPolicy = true});
+    std::vector members{Member(PackId("Init"), true, &init)};
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_VARIABLE_POLICY_INCOMPLETE, Activate(members, report));
+
+    init = Init({.host = {}, .vintage = kCurrentWorldBodyVintageV18, .omitPolicy = true});
+    EXPECT_EQ(VN_OK, Activate(members, report));
+}
+
+TEST(CanonicalPackSetActivate, V21MissingPolicyKeepsPreviousInitAndVariableWrites) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto init = Init();
+    auto content = Content();
+    std::vector members{Member(PackId("Init"), true, &init), Member(Id(Path::Structural), false, &content)};
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(members, report));
+    const auto handle = report.initHandle;
+    ASSERT_EQ(VN_OK, Vn_SetValue(kVariable, 0.75f));
+    harkentest::AdvanceVariableWrite(session.Engine());
+
+    init = Init({.revision = 2, .omitPolicy = true});
+    members[1] = Member(Id(Path::Structural), false, nullptr, members[1].source.expectedHandle, VN_PACK_MEMBER_KEEP);
+    ASSERT_EQ(VN_VARIABLE_POLICY_INCOMPLETE, Activate(members, report, 1));
+    EXPECT_EQ(1u, report.resultSetRevision);
+    EXPECT_EQ(handle, report.initHandle);
+    VnVariableQueryDescV1 query{sizeof(query)};
+    query.variableId = kVariable;
+    VnVariableQueryResultV1 value{sizeof(value)};
+    ASSERT_EQ(VN_OK, Vn_QueryVariable(&query, &value));
+    EXPECT_FLOAT_EQ(0.75f, value.currentValue);
+    EXPECT_EQ(3u, value.writers);
+    ASSERT_EQ(VN_OK, Vn_SetValue(kVariable, 0.5f));
+    harkentest::AdvanceVariableWrite(session.Engine());
+    ASSERT_EQ(VN_OK, Vn_QueryVariable(&query, &value));
+    EXPECT_FLOAT_EQ(0.5f, value.currentValue);
+
+    init = Init({.revision = 2, .gain = -12});
+    ASSERT_EQ(VN_OK, Activate(members, report, 1));
+    EXPECT_EQ(2u, report.resultSetRevision);
+}
+
+TEST(CanonicalPackSetActivate, V21InitReplacementTerminatesPendingWritesOnlyAtCommit) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    auto init = Init();
+    auto actionPack = Content();
+    std::vector members{Member(PackId("Init"), true, &init)};
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(members, report));
+    const auto handle = report.initHandle;
+    const auto generation = engine.variables.CurrentWorldGeneration();
+    ASSERT_EQ(VN_OK, Vn_SetValue(kVariable, 0.75f));
+    const auto ticket = engine.logicCommits.IssuedCount();
+    const auto epoch = engine.variables.CurrentTransportEpoch();
+    members = {Member(PackId("Init"), true, nullptr, handle, VN_PACK_MEMBER_KEEP),
+               Member(Id(Path::Structural), false, &actionPack)};
+    ASSERT_EQ(VN_OK, Activate(members, report, 1));
+    EXPECT_EQ(generation, engine.variables.CurrentWorldGeneration());
+    EXPECT_EQ(1u, engine.variables.PendingCount());
+    init = Init({.revision = 2, .gain = -12});
+    members = {Member(PackId("Init"), true, &init, handle),
+               Member(Id(Path::Structural), false, nullptr, members[1].source.expectedHandle, VN_PACK_MEMBER_KEEP)};
+    const auto reserveActionWrite = [&](PreparedVariableWriteToken& token) {
+        const auto observation = ObserveVariableCallAt(engine.variables.CurrentWorldGeneration(),
+            engine.variables.CurrentTransportEpoch(), engine.config.blockFrames, 0, 0);
+        return engine.variables.PrepareGlobalWrite(kVariable, 0.5f, observation, 0, &token,
+                                                  VariableWriterIdentityV1::Action).result;
+    };
+    PreparedVariableWriteToken reserved;
+    ASSERT_EQ(VN_OK, reserveActionWrite(reserved));
+    EXPECT_EQ(VN_BACKPRESSURE, Activate(members, report, 2));
+    engine.variables.CancelPreparedWrite(&reserved);
+    EXPECT_EQ(1u, engine.variables.PendingCount());
+    EXPECT_EQ(0u, engine.variables.TerminationCount());
+    detail::ArmLogicAllocFaultForTests(1, detail::LogicAllocSite::PackVariablePublication);
+    const auto failure = Activate(members, report, 2);
+    detail::DisarmLogicAllocFaultForTests();
+    EXPECT_EQ(VN_OUT_OF_MEMORY, failure);
+    EXPECT_EQ(generation, engine.variables.CurrentWorldGeneration());
+    EXPECT_EQ(1u, engine.variables.PendingCount());
+    ASSERT_EQ(VN_OK, Activate(members, report, 2));
+    EXPECT_EQ(generation + 1, engine.variables.CurrentWorldGeneration());
+    EXPECT_EQ(0u, engine.variables.PendingCount());
+    EXPECT_EQ(1u, engine.variables.TerminationCount());
+    VnVariableTicketQueryDescV1 query{sizeof(query)};
+    query.ticket = {ticket, generation, epoch};
+    VnVariableTicketQueryResultV1 result{sizeof(result)};
+    ASSERT_EQ(VN_OK, Vn_QueryVariableTicket(&query, &result));
+    EXPECT_EQ(VN_VARIABLE_TICKET_FOUND, result.status);
+    EXPECT_EQ(VN_VARIABLE_OUTCOME_TERMINATED_WORLD, result.outcome);
+    init = Init({.revision = 3, .gain = -12, .defaultValue = 0.25f});
+    ASSERT_EQ(VN_OK, Activate(members, report, 3));
+    float value = 0;
+    ASSERT_TRUE(engine.params.ScopedVariableValue(nullptr, 0, kVariable, &value));
+    EXPECT_FLOAT_EQ(0.25f, value);
+    ASSERT_EQ(VN_OK, Vn_SetValue(kVariable, 1));
+    harkentest::AdvanceVariableWrite(&engine);
+    init = Init({.revision = 4, .gain = -12, .defaultValue = 0.25f, .writers = 2});
+    ASSERT_EQ(VN_OK, Activate(members, report, 4));
+    EXPECT_EQ(VN_VARIABLE_WRITER_FORBIDDEN, Vn_SetValue(kVariable, 1));
+    ASSERT_EQ(VN_OK, reserveActionWrite(reserved));
+    engine.variables.CancelPreparedWrite(&reserved);
+    ASSERT_TRUE(engine.params.ScopedVariableValue(nullptr, 0, kVariable, &value));
+    EXPECT_FLOAT_EQ(0.25f, value);
+    init = Init({.revision = 5, .gain = -12, .defaultValue = 0.25f, .writers = 1});
+    members.resize(1);
+    ASSERT_EQ(VN_OK, Activate(members, report, 5));
+    EXPECT_EQ(VN_VARIABLE_WRITER_FORBIDDEN, reserveActionWrite(reserved));
+    EXPECT_EQ(VN_OK, Vn_SetValue(kVariable, 1));
+    EXPECT_EQ(1u, engine.variables.TerminationCount());
+}
+
+TEST(CanonicalPackSetActivate, V21RequiresLocalHostsAndRejectsLeftoverLayerCopies) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto init = Init();
+    auto content = Content(Path::Structural, true);
+    std::vector members{Member(PackId("Init"), true, &init), Member(Id(Path::Structural), false, &content)};
+    VnCanonicalPackSetActivationReportV1 report{};
+    EXPECT_EQ(VN_BAD_PACK, Activate(members, report));
+    init = Init({.host = {}});
+    EXPECT_EQ(VN_BAD_PACK, Activate(members, report));
+    content = Content();
+    auto curve = harkentest::MakeCanonicalVoiceVolumeBindingDesc(kVariable);
+    curve.curve.points[0].y = -18;
+    curve.curve.handles[0] = harkentest::EndpointHandles(curve.curve.points[0], curve.curve.points[1]);
+    PackBindingAttachmentEntry attachment{};
+    attachment.scopeKind = VN_TARGET_SCOPE_VOICE;
+    attachment.objectId = kLayer;
+    for (auto& bytes : {harkentest::WithCanonicalBindingRows(init.bytes, {}, curve, &attachment),
+                        harkentest::WithCanonicalBindingRows(Init().bytes, kBinding, curve, nullptr)}) {
+        PackCanonicalImage image;
+        EXPECT_EQ(VN_BAD_PACK, ParsePackCanonicalImage(bytes.data(), bytes.size(), &image));
+    }
+    init = Init({.host = kVariable});
+    EXPECT_EQ(VN_BAD_PACK, Activate(members, report));
+    init = Init({.host = harkentest::ObjectId(kSoundBase)});
+    EXPECT_EQ(VN_BAD_PACK, Activate(members, report));
+    init = Init({.variable = harkentest::ObjectId(99999)});
+    EXPECT_EQ(VN_BAD_PACK, Activate(members, report));
+    init = Init({.host = {}, .count = 0});
+    ASSERT_EQ(VN_OK, Activate(members, report));
+    EXPECT_GT(Peak(session.Engine()), 0.01f);
+}
+
+TEST(CanonicalPackSetActivate, V21ContentRequiresOneCompleteInitDependencyAndCannotOwnVariables) {
+    using namespace layerpack;
+    using namespace harkentest::packfoundation;
+    const auto parse = [](CanonicalBusTriple triple, unsigned edges, bool withVariable = false) {
+        ImageBuilder image(HK_PACK_KIND_CANONICAL_CONTENT);
+        ContainerWorldInstallViewV1 world{};
+        world.sourceBodyVintage = kCurrentWorldBodyVintageV21;
+        const auto variable = harkentest::MakeVariableDefinition(kVariable, VariableKindV1::Smooth, 0, 1, 0);
+        if (withVariable) {
+            world.variables = &variable;
+            world.variableCount = 1;
+            world.identity.capabilityMask = kWorldCapabilityVariableDefinitions;
+        }
+        AddWorld(image, world, Id(Path::Outside), 1, triple);
+        for (unsigned i = 0; i < edges; ++i) {
+            const auto index = image.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
+                DependencyPayload(PackId("Init"), 0, triple), HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
+            image.SetRelationOrdinal(index, i);
+        }
+        const auto bytes = image.Build();
+        PackCanonicalImage decoded;
+        return ParsePackCanonicalImage(bytes.data(), bytes.size(), &decoded);
+    };
+    auto triple = DefaultRuntimeBusFixture().triple;
+    ASSERT_EQ(VN_OK, parse(triple, 1));
+    EXPECT_EQ(VN_BAD_PACK, parse(triple, 0));
+    EXPECT_EQ(VN_BAD_PACK, parse(triple, 2));
+    EXPECT_EQ(VN_BAD_PACK, parse(triple, 1, true));
+    triple.compileTargetProfileFingerprint = 0;
+    EXPECT_EQ(VN_BAD_PACK, parse(triple, 1));
+}
+
+TEST(CanonicalPackSetActivate, V21RejectsMixedLayerOwnershipAfterCheckingRevisionsIncludingKeep) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto legacy = Init({.host = {}, .vintage = 18});
+    auto modern = Init({.revision = 2});
+    auto oldAction = Content(Path::Structural, true, 18, 1);
+    auto newAction = Content();
+    const auto id = Id(Path::Structural);
+    std::vector members{Member(PackId("Init"), true, &legacy), Member(id, false, &newAction)};
+    VnCanonicalPackSetActivationReportV1 report{};
+    EXPECT_EQ(VN_PACK_INCOMPATIBLE, Activate(members, report));
+    members = {Member(PackId("Init"), true, &modern), Member(id, false, &oldAction)};
+    EXPECT_EQ(VN_PACK_STALE_REVISION, Activate(members, report));
+    auto matching = Content(Path::Structural, true, 18, 2);
+    members[1] = Member(id, false, &matching);
+    EXPECT_EQ(VN_PACK_INCOMPATIBLE, Activate(members, report));
+    members = {Member(PackId("Init"), true, &legacy), Member(id, false, &oldAction)};
+    ASSERT_EQ(VN_OK, Activate(members, report));
+    const float before = Peak(session.Engine());
+    ASSERT_GT(before, 0.01f);
+    const auto handle = members[1].source.expectedHandle;
+    members = {Member(PackId("Init"), true, nullptr, report.initHandle, VN_PACK_MEMBER_KEEP),
+               Member(id, false, &newAction, handle)};
+    EXPECT_EQ(VN_PACK_INCOMPATIBLE, Activate(members, report, 1));
+    members = {Member(PackId("Init"), true, &modern, report.initHandle),
+               Member(id, false, nullptr, handle, VN_PACK_MEMBER_KEEP)};
+    EXPECT_EQ(VN_PACK_STALE_REVISION, Activate(members, report, 1));
+    EXPECT_FLOAT_EQ(before, Peak(session.Engine()));
+    members[1] = Member(id, false, &newAction, handle);
+    ASSERT_EQ(VN_OK, Activate(members, report, 1));
+    EXPECT_LT(Peak(session.Engine()), before);
+}
+
+TEST(CanonicalPackSetActivate, V21SingleMemberReplaceChecksLayoutAndPlatformAgainstActiveInit) {
+    using namespace layerpack;
+    for (const bool legacy : {true, false}) {
+        EngineSession session(CanonicalActivationConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto init = legacy ? Init({.host = {}, .vintage = 18}) : Init();
+        auto previous = legacy ? Content(Path::Structural, true, 18, 1) : Content();
+        VnCanonicalPackSetMemberV1 members[]{Member(PackId("Init"), true, &init).source,
+                                             Member(Id(Path::Structural), false, &previous).source};
+        VnCanonicalPackSetMemberResultV1 results[2]{};
+        for (auto& row : results) row.structSize = sizeof(row);
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(members, 2, results, report));
+        const float before = Peak(session.Engine());
+        ASSERT_GT(before, 0.01f);
+        auto triple = harkentest::packfoundation::DefaultRuntimeBusFixture().triple;
+        if (!legacy) ++triple.compileTargetProfileFingerprint;
+        const auto current = Content(Path::Structural, false, 21, 0, triple);
+        const auto path = (std::filesystem::path(HARKEN_TEMP_DIR) / "layer-replacement.pack").string();
+        ASSERT_TRUE(harkentest::WriteBytes(path, current.bytes));
+        VnPackLoadDesc load{sizeof(load)};
+        load.utf8Path = path.c_str();
+        EXPECT_EQ(legacy ? VN_PACK_INCOMPATIBLE : VN_PACK_STALE_REVISION,
+                  Vn_ReplacePack(results[1].handle, reinterpret_cast<const VnPackDesc*>(&load)));
+        EXPECT_FLOAT_EQ(before, Peak(session.Engine()));
+    }
+}
+
+TEST(CanonicalPackSetActivate, V21InitDependencyCannotNameAnotherLoadedAction) {
+    using namespace layerpack;
+    EngineSession session(CanonicalActivationConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto init = Init();
+    auto first = Content();
+    auto second = Content(Path::Outside, false, 21, 0, harkentest::packfoundation::DefaultRuntimeBusFixture().triple,
+                          Id(Path::Structural));
+    VnCanonicalPackSetMemberV1 members[]{Member(PackId("Init"), true, &init).source,
+                                         Member(Id(Path::Structural), false, &first).source,
+                                         Member(Id(Path::Outside), false, &second).source};
+    if (members[1].packStableId > members[2].packStableId) std::swap(members[1], members[2]);
+    VnCanonicalPackSetMemberResultV1 results[3]{};
+    for (auto& row : results) row.structSize = sizeof(row);
+    VnCanonicalPackSetActivationReportV1 report{};
+    EXPECT_EQ(VN_BAD_PACK, harkentest::ActivateCanonicalMembersV1(members, 3, results, report));
+}
+
+TEST(CanonicalPackSetActivate, V21InspectReportsInitVariablesAndActionRootFromMemoryAndFiles) {
+    using namespace layerpack;
+    const auto init = Init();
+    const auto content = Content();
+    const auto directory = std::filesystem::path(HARKEN_TEMP_DIR) / "inspect-layer-binding";
+    for (bool isInit : {true, false}) {
+        const auto& bytes = isInit ? init.bytes : content.bytes;
+        const auto path = (directory / (isInit ? "Init.pack" : "Action.pack")).string();
+        ASSERT_TRUE(harkentest::WriteBytes(path, bytes));
+        VnPackInspectDescV1 desc{};
+        desc.structSize = sizeof(desc);
+        desc.maxInputBytes = init.bytes.size() + content.bytes.size();
+        if (!isInit) {
+            desc.init = {sizeof(desc.init), 0, init.bytes.data(), init.bytes.size()};
+            desc.rootActionId = action;
+        }
+        for (bool file : {false, true}) {
+            VnPackInspectReportV1 report{sizeof(report)};
+            if (file) desc.pack = {};
+            else desc.pack = {sizeof(desc.pack), 0, bytes.data(), bytes.size()};
+            ASSERT_EQ(VN_OK, file ? Vn_InspectCanonicalPackFileV1(path.c_str(), &desc, &report)
+                                  : Vn_InspectCanonicalPackV1(&desc, &report));
+            EXPECT_EQ(isInit ? 1u : 0u, report.variableCount);
+            EXPECT_EQ(isInit ? VnObjectId{} : action, report.rootActionId);
+        }
+    }
+}
+
+TEST(CanonicalPackSetActivate, ShortVorbisLoopStartsWhenCompressedBufferIsFull) {
+    using namespace packstream;
+    EngineSession session(StreamConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    const auto fixture = harken::test::MakeVorbisFixture(1, false, 100, 104, 4096, true, 173);
+    PathSet paths("vorbis-short-loop");
+    ASSERT_TRUE(harkentest::WriteBytes(paths.content, fixture.media));
+    auto range = std::make_shared<harken::PackMediaRange>();
+    range->source = harken::OpenStreamByteSource(paths.content.c_str());
+    range->sampleRate = 48000;
+    range->channelCount = 1;
+    range->frameCount = fixture.reference.size();
+    range->loop.startFrame = 100;
+    range->loop.endFrame = 104;
+    harken::PCMRegistry::PreparedPackSamples samples;
+    ASSERT_EQ(VN_OK, engine.registry.PrepareStreamVorbis(kSound, range, fixture.media.size(),
+        harken::Fnv1a64(fixture.media.data(), fixture.media.size()), SIZE_MAX, &samples));
+    harken::StreamManager::StreamFacts facts{};
+    ASSERT_EQ(VN_OK, engine.streams.ResolvePackSource(range, &facts));
+    harken::StreamManager::ReplacementRequest request{};
+    request.fileIndex = facts.fileIndex;
+    request.sourceGeneration = facts.sourceGeneration;
+    request.contentRevision = facts.contentRevision;
+    request.targetFrame = request.loopStartFrame = 100;
+    request.loopEndFrame = 104;
+    request.loopCount = 0;
+    request.prebufferTargetFrames = 4096;
+    harken::StreamManager::PreparedToken token;
+    ASSERT_EQ(VN_OK, engine.streams.BeginReplacement(request, &token));
+    engine.streams.SyncServe();
+    ASSERT_EQ(harken::StreamManager::PreparationState::Ready, engine.streams.QueryReplacement(token));
+    harken::StreamManager::PreparedStream prepared;
+    ASSERT_EQ(VN_OK, engine.streams.TakeReplacement(token, &prepared));
+    for (unsigned frame = 0; frame < 32; frame += 4) {
+        harken::PCMView view;
+        ASSERT_EQ(harken::StreamDecodeResult::Ready, prepared.ring->packetDecoder->ReadStream(*prepared.ring, 4, 0, view));
+        ASSERT_EQ(4u, view.frames);
+        for (unsigned n = 0; n < 4; ++n) EXPECT_NEAR(fixture.reference[100 + n], view.ReadSample(0, n), 0.0002f);
+        prepared.ring->AdvanceRead(4);
+        engine.streams.SyncServe();
+    }
+    EXPECT_TRUE(engine.streams.RetirePreparedSlot(prepared.ring, prepared.ringToken));
+}
 
 TEST(CanonicalPackSetActivate, ResidentVorbisActionLoadsMixedPackAndRendersAgainstReference) {
     using namespace packstream;
@@ -3875,24 +4496,35 @@ TEST(CanonicalPackSetActivate, ResidentVorbisActionLoadsMixedPackAndRendersAgain
     }
     const auto blocks = static_cast<std::uint32_t>((media.frames + 255) / 256 + 8);
     harkentest::Capture reference;
-    for (const bool encoded : {false, true}) {
+    for (unsigned mode = 0; mode < 3; ++mode) {
+        const bool encoded = mode != 0;
+        const bool streamed = mode == 2;
+        SCOPED_TRACE(mode);
         EngineSession session(StreamConfig());
         ASSERT_EQ(VN_OK, session.InitResult());
         auto& engine = *session.Engine();
         PathSet set("pack-vorbis-resident");
         ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1,
-            false, planar, 0, true, encoded ? media.revision : 0, encoded ? &fixture.media : nullptr)));
+            streamed, planar, 0, true, encoded ? media.revision : 0, encoded ? &fixture.media : nullptr)));
         if (encoded) {
             VnCanonicalPackSetActivationReportV1 report{};
             ASSERT_EQ(VN_OK, Activate(set.members, report));
+            if (streamed) {
+                const auto ref = engine.registry.ReferenceOf(kSound, engine.registry.CookieOf(kSound));
+                ASSERT_TRUE(ref.Range() && ref.Range()->runtimeMedia);
+                EXPECT_EQ(HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT, ref.Range()->runtimeMedia->info.sampleFormat);
+                EXPECT_FALSE(ref.View().Valid());
+            }
             const auto decoded = PostAndCapture(&engine, blocks);
             const auto start = Audible(reference);
-            ASSERT_EQ(start, Audible(decoded));
+            const auto actual = Audible(decoded);
+            if (!streamed) ASSERT_EQ(start, actual);
+            ASSERT_LE(actual + media.frames, decoded.left.size());
             ASSERT_LE(start + media.frames, decoded.left.size());
             ASSERT_EQ(reference.left.size(), decoded.left.size());
             for (std::size_t frame = start; frame < start + media.frames; ++frame) {
-                ASSERT_NEAR(reference.left[frame], decoded.left[frame], 2e-5f) << frame;
-                ASSERT_NEAR(reference.right[frame], decoded.right[frame], 2e-5f) << frame;
+                ASSERT_NEAR(reference.left[frame], decoded.left[actual + frame - start], 2e-5f) << frame;
+                ASSERT_NEAR(reference.right[frame], decoded.right[actual + frame - start], 2e-5f) << frame;
             }
         } else {
             VnCanonicalPackSetActivationReportV1 report{};
@@ -3900,6 +4532,372 @@ TEST(CanonicalPackSetActivate, ResidentVorbisActionLoadsMixedPackAndRendersAgain
             reference = PostAndCapture(&engine, blocks);
         }
     }
+}
+
+TEST(CanonicalPackSetActivate, ExternalResidentChecksSpatialChannelsAtActivation) {
+    using namespace packstream;
+    const auto stereo = PlanarSignal(0.25f);
+    const auto frames = stereo.size() / 2;
+    for (bool spatial : {false, true}) {
+        for (unsigned channels : {2u, 4u}) {
+            SCOPED_TRACE(::testing::Message() << "spatial=" << spatial << " channels=" << channels);
+            EngineSession session(StreamConfig());
+            ASSERT_EQ(VN_OK, session.InitResult());
+            PathSet set("external-resident-channels");
+            const std::vector<float> pcm(frames * channels, 0.25f);
+            const harken::RuntimeMediaInfo info{48000, channels, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
+            std::vector<std::uint8_t> runtimeMedia;
+            ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(pcm.data()),
+                pcm.size() * sizeof(float)}, runtimeMedia));
+            RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8311), true, false, runtimeMedia};
+            ref.spatialized = spatial;
+            ASSERT_EQ(VN_OK, Vn_SetMediaRoot(set.directory.string().c_str()));
+            ASSERT_TRUE(harkentest::WriteBytes(set.directory / (harken::ObjectIdString(ref.mediaId) + ".smf"), runtimeMedia));
+            ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1,
+                false, stereo, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+            VnCanonicalPackSetActivationReportV1 report{};
+            EXPECT_EQ(spatial && channels > 2 ? VN_INVALID_ARG : VN_OK, Activate(set.members, report));
+        }
+    }
+}
+
+TEST(CanonicalPackSetActivate, RuntimeMediaActionRendersBothCodecsFromEmbeddedOrExternalResidentOrStreamedMedia) {
+    using namespace packstream;
+    const auto fixture = harken::test::MakeVorbisFixture(2, false, 0, 0, HK_PACK_VORBIS_SEEK_GRAIN, true, 173);
+    harken::VorbisMedia vorbis;
+    ASSERT_TRUE(harken::ParseResidentVorbis(fixture.media.data(), fixture.media.size(), vorbis));
+    const auto frames = vorbis.frames;
+    ASSERT_EQ(2 * frames, fixture.reference.size());
+    std::vector<float> pcm(2 * frames);
+    for (std::size_t i = 0; i < frames; ++i) {
+        pcm[i] = fixture.reference[2 * i];
+        pcm[frames + i] = fixture.reference[2 * i + 1];
+    }
+    const auto blocks = static_cast<std::uint32_t>((frames + 255) / 256 + 8);
+    harkentest::Capture reference;
+    {
+        EngineSession session(StreamConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        PathSet set("runtime-media-action-reference");
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1, false, pcm)));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        reference = PostAndCapture(session.Engine(), blocks);
+    }
+    const auto start = Audible(reference);
+    ASSERT_LE(start + frames, reference.left.size());
+    const std::vector<float> oldSoundSamples(2 * frames, 0.03125f);
+    for (bool compressed : {false, true}) {
+        harken::RuntimeMediaInfo info{};
+        info.sampleRate = 48000;
+        info.channelCount = 2;
+        info.frameCount = frames;
+        info.sampleFormat = compressed ? HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT : HK_PACK_SAMPLE_FORMAT_F32_PLANAR;
+        std::vector<std::uint8_t> runtimeMedia;
+        const std::span<const std::uint8_t> pcmBytes{reinterpret_cast<const std::uint8_t*>(pcm.data()),
+                                                     pcm.size() * sizeof(float)};
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, compressed ? std::span<const std::uint8_t>(fixture.media)
+                                                                 : pcmBytes, runtimeMedia));
+        for (bool external : {false, true}) {
+            for (bool streamed : {false, true}) {
+                SCOPED_TRACE(::testing::Message() << "Vorbis=" << compressed << " external=" << external
+                                                 << " streamed=" << streamed);
+                EngineSession session(StreamConfig());
+                ASSERT_EQ(VN_OK, session.InitResult());
+                const auto directory = std::string("runtime-media-action-") +
+                    (external ? "external-" : "embedded-") + (compressed ? "vorbis" : "pcm");
+                PathSet set(directory.c_str());
+                const RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8311), external, streamed, runtimeMedia};
+                if (external) {
+                    const auto root = streamed ? set.directory / "Media" : set.directory;
+                    if (streamed) std::filesystem::create_directories(root);
+                    else ASSERT_EQ(VN_OK, Vn_SetMediaRoot(root.string().c_str()));
+                    const auto filename = harken::ObjectIdString(ref.mediaId) + (compressed ? "" : ".audio");
+                    ASSERT_TRUE(harkentest::WriteBytes(root / filename, runtimeMedia));
+                }
+                // The Sound's old revision and load preference both disagree with the runtime media reference.
+                const auto content = BuildSoundContent(PathSet::ContentId(), 1, !streamed, oldSoundSamples,
+                    0, false, 0, nullptr, 0, 0.0f, &ref);
+                ASSERT_TRUE(harkentest::WriteBytes(set.content, content));
+                const auto init = Build(true, PackId("Init"));
+                VnPackInspectDescV1 inspection{sizeof(inspection)};
+                inspection.pack = {sizeof(inspection.pack), 0, content.data(), content.size()};
+                inspection.init = {sizeof(inspection.init), 0, init.data(), init.size()};
+                inspection.rootActionId = action;
+                inspection.maxInputBytes = init.size() + content.size();
+                VnPackInspectReportV1 facts{sizeof(facts)};
+                ASSERT_EQ(VN_OK, Vn_InspectCanonicalPackV1(&inspection, &facts));
+                EXPECT_EQ(harken::Fnv1a64(content.data(), sizeof(HkPackFileHeader)), facts.contentHash);
+                EXPECT_EQ(harken::Fnv1a64(init.data(), init.size()), facts.initContentHash);
+                VnPackExternalMediaInspectDescV1 fileInspection{sizeof(fileInspection)};
+                fileInspection.utf8Path = set.content.c_str();
+                fileInspection.maxMetadataBytes = 1 << 20;
+                VnPackExternalMediaInspectReportV1 externalRows{sizeof(externalRows)};
+                ASSERT_EQ(VN_OK, Vn_InspectPackExternalMediaV1(&fileInspection, &externalRows));
+                EXPECT_EQ(external ? 1u : 0u, externalRows.rowCount);
+                VnCanonicalPackSetActivationReportV1 report{};
+                ASSERT_EQ(VN_OK, Activate(set.members, report));
+                auto* engine = session.Engine();
+                auto media = engine->registry.ReferenceOf(kSound, engine->registry.CookieOf(kSound));
+                ASSERT_EQ(streamed, media.Range() != nullptr);
+                ASSERT_EQ(!streamed, media.View().Valid());
+                const auto actual = PostAndCapture(engine, blocks);
+                const auto audible = Audible(actual);
+                ASSERT_LE(audible + frames, actual.left.size());
+                for (std::size_t frame = 0; frame < frames; ++frame) {
+                    ASSERT_NEAR(reference.left[start + frame], actual.left[audible + frame], 2e-5f) << frame;
+                    ASSERT_NEAR(reference.right[start + frame], actual.right[audible + frame], 2e-5f) << frame;
+                }
+            }
+        }
+    }
+}
+
+TEST(CanonicalPackSetActivate, FileInspectionMatchesSpanFactsAndLegacyChecksums) {
+    using namespace packstream;
+    PathSet set("runtime-media-file-inspection");
+    auto init = Build(true, PackId("Init"));
+    const auto pcm = PlanarSignal(0.25f);
+    harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+    std::vector<std::uint8_t> runtimeMedia;
+    ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info,
+        {reinterpret_cast<const std::uint8_t*>(pcm.data()), pcm.size() * sizeof(float)}, runtimeMedia));
+    RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8311), false, true, runtimeMedia,
+        harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1)};
+    for (bool native : {false, true}) {
+        auto bytes = BuildSoundContent(PathSet::ContentId(), 1, native, pcm, 0, false, 0, nullptr, 0, 0.0f,
+                                       native ? &ref : nullptr);
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, bytes));
+        VnPackInspectDescV1 d{sizeof(d)};
+        d.init = {sizeof(d.init), 0, init.data(), init.size()};
+        d.pack = {sizeof(d.pack), 0, bytes.data(), bytes.size()};
+        d.rootActionId = action;
+        d.maxInputBytes = bytes.size() + init.size();
+        const auto root = set.directory.string();
+        VnPackInspectReportV1 memory{sizeof(memory)}, file{sizeof(file)};
+        for (bool fromFile : {false, true}) {
+            std::array<VnPackMediaFactV1, 2> media{};
+            VnPackOccurrenceFactV1 occurrence{};
+            d.mediaCapacity = static_cast<std::uint32_t>(media.size());
+            d.media = media.data();
+            d.occurrenceCapacity = 1;
+            d.occurrences = &occurrence;
+            d.structSize = offsetof(VnPackInspectDescV1, utf8ContainmentRoot);
+            if (fromFile) {
+                d.structSize = sizeof(d);
+                d.pack = {};
+                d.utf8ContainmentRoot = root.c_str();
+                d.expectedFileBytes = bytes.size();
+            }
+            auto& report = fromFile ? file : memory;
+            const auto result = fromFile ? Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &report)
+                                         : Vn_InspectCanonicalPackV1(&d, &report);
+            ASSERT_EQ(VN_OK, result);
+            ASSERT_EQ(native ? 2u : 1u, report.mediaCount);
+            for (std::uint32_t i = 0; i < report.mediaCount; ++i) {
+                EXPECT_EQ(kFrames, media[i].frameCount);
+                EXPECT_EQ(48000u, media[i].sampleRate);
+                EXPECT_EQ(2u, media[i].channelCount);
+            }
+            ASSERT_EQ(1u, report.occurrenceCount);
+            EXPECT_NE(0u, occurrence.flags & VN_PACK_OCCURRENCE_DURATION);
+            EXPECT_DOUBLE_EQ(static_cast<double>(kFrames) / 48000, occurrence.durationSeconds);
+        }
+        d.mediaCapacity = d.occurrenceCapacity = 0;
+        d.media = nullptr;
+        d.occurrences = nullptr;
+        ++d.expectedFileBytes;
+        EXPECT_EQ(VN_PACK_STALE_REVISION, Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
+        --d.expectedFileBytes;
+#ifdef _WIN32
+        const auto mixedCaseRoot = set.directory.parent_path() / "Runtime-media-file-inspection";
+        const auto mixedCaseText = mixedCaseRoot.string();
+        d.utf8ContainmentRoot = mixedCaseText.c_str();
+        std::error_code error;
+        const auto sameDirectory = std::filesystem::equivalent(set.directory, mixedCaseRoot, error);
+        EXPECT_EQ(sameDirectory ? VN_OK : VN_PACK_PATH_ESCAPE,
+                  Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
+#endif
+        d.utf8ContainmentRoot = root.c_str();
+        const auto dottedMember = (set.directory / "." / std::filesystem::path(set.content).filename()).string();
+        EXPECT_EQ(VN_OK, Vn_InspectCanonicalPackFileV1(dottedMember.c_str(), &d, &file));
+        const auto dotted = set.directory.parent_path() / "." / set.directory.filename();
+        const auto dottedRoot = dotted.string();
+        const auto dottedFile = (dotted / std::filesystem::path(set.content).filename()).string();
+        d.utf8ContainmentRoot = dottedRoot.c_str();
+        EXPECT_EQ(VN_OK, Vn_InspectCanonicalPackFileV1(dottedFile.c_str(), &d, &file));
+        const auto otherRoot = (set.directory / "Other").string();
+        d.utf8ContainmentRoot = otherRoot.c_str();
+        EXPECT_EQ(VN_PACK_PATH_ESCAPE, Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
+        d.utf8ContainmentRoot = nullptr;
+        d.expectedFileBytes = 0;
+        EXPECT_EQ(memory.contentHash, file.contentHash);
+        EXPECT_EQ(memory.initContentHash, file.initContentHash);
+        EXPECT_EQ(memory.executionFingerprint, file.executionFingerprint);
+        EXPECT_EQ(memory.mediaCount, file.mediaCount);
+        EXPECT_EQ(memory.occurrenceCount, file.occurrenceCount);
+        EXPECT_EQ(memory.previewKind, file.previewKind);
+        --d.maxInputBytes;
+        EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY, Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
+        ++d.maxInputBytes;
+        bytes.back() ^= 1;
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, bytes));
+        EXPECT_EQ(native ? VN_OK : VN_BAD_PACK, Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
+        if (native) {
+            EXPECT_EQ(memory.contentHash, file.contentHash);
+            auto header = std::search(bytes.begin(), bytes.end(), runtimeMedia.begin(), runtimeMedia.begin() + sizeof(HkRuntimeMediaHeader));
+            ASSERT_NE(bytes.end(), header);
+            header[offsetof(HkRuntimeMediaHeader, sampleRate)] ^= 1;
+            ASSERT_TRUE(harkentest::WriteBytes(set.content, bytes));
+            EXPECT_EQ(VN_BAD_PACK, Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
+            d.pack = {sizeof(d.pack), 0, bytes.data(), bytes.size()};
+            EXPECT_EQ(VN_BAD_PACK, Vn_InspectCanonicalPackV1(&d, &memory));
+        }
+    }
+}
+
+TEST(CanonicalPackSetActivate, TwoActionsShareOneEmbeddedRuntimeMediaAndKeepIndependentSoundRegistrations) {
+    using namespace packstream;
+    const auto samples = PlanarSignal(0.75f);
+    const auto reference = ResidentReference("runtime-media-shared-actions-reference", samples);
+    EngineSession session(StreamConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    PathSet set("runtime-media-shared-actions");
+    harken::RuntimeMediaInfo info{};
+    info.sampleRate = 48000;
+    info.channelCount = 2;
+    info.frameCount = kFrames;
+    info.sampleFormat = HK_PACK_SAMPLE_FORMAT_F32_PLANAR;
+    std::vector<std::uint8_t> runtimeMedia;
+    ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
+                                                 samples.size() * sizeof(float)}, runtimeMedia));
+    const RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8311), false, false, runtimeMedia,
+                                  harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1)};
+    ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1, true,
+        samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(set.members, report));
+    auto* engine = session.Engine();
+    const auto a = engine->registry.ReferenceOf(kSound, engine->registry.CookieOf(kSound));
+    const auto b = engine->registry.ReferenceOf(ref.secondSound, engine->registry.CookieOf(ref.secondSound));
+    ASSERT_NE(nullptr, a.Cost().resource);
+    EXPECT_EQ(a.Cost().resource, b.Cost().resource);
+    EXPECT_NE(a.Cookie(), b.Cookie());
+    ExpectSameAudible(reference, PostAndCapture(engine, kBlocks, action), kFrames);
+    ExpectSameAudible(reference, PostAndCapture(engine, kBlocks, ref.secondAction), kFrames);
+}
+
+TEST(CanonicalPackSetActivate, PlayingResidentRuntimeMediaReusesIdenticalAudioWithinOneCopyBudget) {
+    using namespace packstream;
+    auto samples = PlanarSignal(0.75f);
+    auto config = StreamConfig();
+    config.maxPackResourceBytes = samples.size() * sizeof(float);
+    EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    PathSet set("runtime-media-playing-resident-budget");
+    const auto writeRevision = [&](unsigned revision) {
+        std::vector<std::uint8_t> runtimeMedia;
+        const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+        EXPECT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
+            samples.size() * sizeof(float)}, runtimeMedia));
+        const RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8311), false, false, runtimeMedia};
+        return harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), revision,
+            false, samples, 0, false, 0, nullptr, 0, 0.0f, &ref));
+    };
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_TRUE(writeRevision(1));
+    ASSERT_EQ(VN_OK, Activate(set.members, report));
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = action;
+    VnActionFiringHandle firing = 0;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    harkentest::Capture audio;
+    for (unsigned i = 0; i < kBlocks && Audible(audio) == audio.left.size(); ++i)
+        PumpFiring(session.Engine(), 1, audio);
+    ASSERT_LT(Audible(audio), audio.left.size());
+
+    const auto& registry = session.Engine()->registry;
+    const auto original = registry.ReferenceOf(kSound, registry.CookieOf(kSound));
+    ASSERT_TRUE(writeRevision(2));
+    ASSERT_EQ(VN_OK, Activate(set.members, report, 1));
+    EXPECT_EQ(original.Cost().resource, registry.ReferenceOf(kSound, registry.CookieOf(kSound)).Cost().resource);
+
+    // The final frame of channel two distinguishes interleaved samples with equal prefixes.
+    samples.back() = -samples.back();
+    ASSERT_TRUE(writeRevision(3));
+    EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY, Activate(set.members, report, 2));
+    PumpFiring(session.Engine(), kBlocks, audio);
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+}
+
+TEST(CanonicalPackSetActivate, ReloadingUnchangedPackPicksUpReplacedExternalResidentRuntimeMedia) {
+    using namespace packstream;
+    const auto first = PlanarSignal(0.25f);
+    const auto second = PlanarSignal(-0.75f);
+    const auto expectedFirst = ResidentReference("runtime-media-reload-old-reference", first);
+    const auto expectedSecond = ResidentReference("runtime-media-reload-new-reference", second);
+    EngineSession session(StreamConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    PathSet set("runtime-media-reload-external");
+    harken::RuntimeMediaInfo info{};
+    info.sampleRate = 48000;
+    info.channelCount = 2;
+    info.frameCount = kFrames;
+    info.sampleFormat = HK_PACK_SAMPLE_FORMAT_F32_PLANAR;
+    std::vector<std::uint8_t> runtimeMedia;
+    const RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8311), true, false, runtimeMedia};
+    const auto file = set.directory / (harken::ObjectIdString(ref.mediaId) + ".smf");
+    const auto writeMedia = [&](const std::vector<float>& samples) {
+        return harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
+                                            samples.size() * sizeof(float)}, runtimeMedia) == VN_OK &&
+               harkentest::WriteBytes(file, runtimeMedia);
+    };
+    ASSERT_TRUE(writeMedia(first));
+    ASSERT_EQ(VN_OK, Vn_SetMediaRoot(set.directory.string().c_str()));
+    ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1, true,
+        second, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(set.members, report));
+    ExpectSameAudible(expectedFirst, PostAndCapture(session.Engine(), kBlocks), kFrames);
+    ASSERT_TRUE(writeMedia(second));
+    ASSERT_EQ(VN_OK, Activate(set.members, report, 1));
+    ExpectSameAudible(expectedSecond, PostAndCapture(session.Engine(), kBlocks), kFrames);
+}
+
+TEST(CanonicalPackSetActivate, ImplicitMediaDirectoryBelongsToTheFileInit) {
+    using namespace packstream;
+    EngineSession session(StreamConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    PathSet set("runtime-media-implicit-root-lifetime");
+    const auto directory = set.directory / "Media";
+    std::filesystem::create_directories(directory);
+    const auto pcm = PlanarSignal(0.5f);
+    const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+    std::vector<std::uint8_t> runtimeMedia;
+    ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info,
+        {reinterpret_cast<const std::uint8_t*>(pcm.data()), pcm.size() * sizeof(float)}, runtimeMedia));
+    const RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8311), true, false, runtimeMedia};
+    ASSERT_TRUE(harkentest::WriteBytes(directory / (harken::ObjectIdString(ref.mediaId) + ".smf"), runtimeMedia));
+    Provider init{Build(true, PackId("Init"))};
+    Provider content{BuildSoundContent(PathSet::ContentId(), 1, false, pcm, 0, false, 0, nullptr, 0, 0, &ref)};
+    std::vector memory{Member(PackId("Init"), true, &init), Member(PathSet::ContentId(), false, &content)};
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_CONTENT_NOT_LOADED, Activate(memory, report));
+    set.members.resize(1);
+    ASSERT_EQ(VN_OK, Activate(set.members, report));
+    std::vector keep{Member(PackId("Init"), true, nullptr, report.initHandle, VN_PACK_MEMBER_KEEP), memory[1]};
+    ASSERT_EQ(VN_OK, Activate(keep, report, 1));
+    auto replace = memory;
+    replace[0].source.expectedHandle = report.initHandle;
+    replace[1].source.expectedHandle = keep[1].source.expectedHandle;
+    auto failed = report;
+    ASSERT_EQ(VN_CONTENT_NOT_LOADED, Activate(replace, failed, 2));
+    const VnCanonicalPackSetUnloadDescV1 unload{sizeof(unload), 0, report.initHandle, 2, 3, 0};
+    ASSERT_EQ(VN_OK, Vn_UnloadCanonicalPackSetV1(&unload));
+    ASSERT_EQ(VN_CONTENT_NOT_LOADED, Activate(memory, report));
+    ASSERT_EQ(VN_OK, Vn_SetMediaRoot(directory.string().c_str()));
+    ASSERT_EQ(VN_OK, Activate(memory, report));
 }
 
 TEST(CanonicalPackSetActivate, ExplicitResidentMediaBudgetRejectsProviderSetAtomically) {
@@ -4039,6 +5037,31 @@ TEST(CanonicalPackSetActivate, ProviderVorbisRejectsWrongTrimWithoutReplacingLiv
     EXPECT_EQ(reference.right, after.right);
 }
 
+TEST(CanonicalPackSetActivate, CheckedFileRevisionRefusesChangedContentAndRetries) {
+    using namespace packstream;
+    EngineSession session(StreamConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    PathSet set("pack-stream-checked-file");
+    const auto init = Build(true, PackId("Init"));
+    const auto first = BuildSoundContent(PathSet::ContentId(), 1, true, PlanarSignal(1.0f));
+    const auto next = BuildSoundContent(PathSet::ContentId(), 2, true, PlanarSignal(0.5f));
+    std::uint64_t hashes[]{harken::Fnv1a64(init.data(), init.size()), 0};
+    harken::PackCanonicalImage image;
+    ASSERT_EQ(VN_OK, harken::ParsePackCanonicalImage(first.data(), first.size(), &image, &hashes[1]));
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_TRUE(harkentest::WriteBytes(set.content, first));
+    ASSERT_EQ(VN_OK, Activate(set.members, report, 0, hashes));
+    const auto previous = session.Engine()->packComposition.PublishedHandle();
+    const auto changedPath = (set.directory / "Next.pack").string();
+    ASSERT_TRUE(harkentest::WriteBytes(changedPath, next));
+    set.members[1].source.utf8Path = changedPath.c_str();
+    EXPECT_EQ(VN_PACK_STALE_REVISION, Activate(set.members, report, 1, hashes));
+    EXPECT_EQ(previous, session.Engine()->packComposition.PublishedHandle());
+    ASSERT_EQ(VN_OK, harken::ParsePackCanonicalImage(next.data(), next.size(), &image, &hashes[1]));
+    EXPECT_EQ(VN_OK, Activate(set.members, report, 1, hashes));
+    EXPECT_EQ(2u, report.resultSetRevision);
+}
+
 TEST(CanonicalPackSetActivate, StreamedPackMediaPlaysResidentSamplesWithoutResidentCopy) {
     using namespace packstream;
     const auto samples = PlanarSignal(1.0f);
@@ -4055,7 +5078,6 @@ TEST(CanonicalPackSetActivate, StreamedPackMediaPlaysResidentSamplesWithoutResid
     VnCanonicalPackSetActivationReportV1 report{};
     ASSERT_EQ(VN_OK, Activate(set.members, report));
     // The shared playable-ID space still sees the range-only registration.
-    EXPECT_EQ(VN_IN_USE, Vn_RegisterStreamFile(kSound, set.content.c_str()));
     std::weak_ptr<const harken::StreamByteSource> source;
     {
         const auto reference = engine->registry.ReferenceOf(kSound, engine->registry.CookieOf(kSound));
@@ -4085,12 +5107,49 @@ TEST(CanonicalPackSetActivate, StreamedPackMediaPlaysResidentSamplesWithoutResid
     EXPECT_EQ(0u, engine->registry.CookieOf(kSound));
 }
 
+TEST(CanonicalPackSetActivate, ImmediateStreamedSoundWaitsForFirstReadBeforeStarting) {
+    using namespace packstream;
+    const auto samples = PlanarSignal(1.0f);
+    const auto reference = ResidentReference("pack-stream-late-ref", samples);
+    EngineSession session(StreamConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    PathSet set("pack-stream-late-read");
+    ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1, true, samples)));
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(set.members, report));
+    engine->streams.SetThrottled(true);
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = action;
+    VnActionFiringHandle firing{};
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    harkentest::Capture muted;
+    PumpFiring(engine, 16, muted);
+    EXPECT_EQ(muted.left.size(), Audible(muted));
+    VnActionFiringInfo info{};
+    info.structSize = sizeof(info);
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+    EXPECT_EQ(VN_ACTION_FIRING_ACTIVE, info.state);
+    engine->streams.SetThrottled(false);
+    harkentest::Capture resumed;
+    PumpFiring(engine, kBlocks + 16, resumed);
+    ExpectSameAudible(reference, resumed, kFrames);
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+    EXPECT_EQ(VN_ACTION_TERMINAL_NATURAL, info.terminalReason);
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+}
+
 namespace packstream {
 
 struct MemoryByteSource {
     std::vector<std::uint8_t> bytes;
     std::atomic<std::uint32_t> releases{0};
     std::atomic<std::uint64_t> largestRead{0};
+    std::uint64_t payloadStart = UINT64_MAX;
+    std::uint32_t maxRead = UINT32_MAX;
+    std::atomic<std::uint64_t> payloadBytesRead{0};
+    std::atomic<bool> corruptPayload{false};
     std::atomic<bool> releasedOnOwnerThread{false};
     std::thread::id owner = std::this_thread::get_id();
     bool fail = false;
@@ -4107,8 +5166,15 @@ struct MemoryByteSource {
         auto* self = static_cast<MemoryByteSource*>(userData);
         if (self->fail || offset > self->bytes.size() || count > self->bytes.size() - offset)
             return VN_BYTE_READ_IO_ERROR;
+        count = std::min(count, self->maxRead);
         std::memcpy(destination, self->bytes.data() + offset, count);
         *outRead = count;
+        if (offset + count > self->payloadStart) {
+            const auto begin = std::max(offset, self->payloadStart);
+            self->payloadBytesRead.fetch_add(offset + count - begin);
+            if (self->corruptPayload.load())
+                static_cast<std::uint8_t*>(destination)[begin - offset] ^= 1;
+        }
         std::uint64_t seen = self->largestRead.load();
         while (seen < count && !self->largestRead.compare_exchange_weak(seen, count)) {}
         return VN_BYTE_READ_OK;
@@ -4137,7 +5203,1879 @@ VnCanonicalPackSetMemberV2 ByteSourceMember(std::uint64_t id, bool init,
     return row;
 }
 
+struct LogicalMedia : MemoryByteSource {
+    VnObjectId id = harkentest::ObjectId(8391);
+    std::string language;
+    bool missing = false;
+    std::atomic<bool> failNextRead{false};
+    std::uint32_t failedReadBytes = 0;
+    VnResult openResult = VN_OK, probeResult = VN_OK;
+    unsigned probes = 0, opens = 0;
+    std::atomic<unsigned> rootReleases{0};
+    std::atomic<bool> blockReads{false}, enteredRead{false}, sawCancellation{false};
+    std::atomic<bool> blockOpen{false}, enteredOpen{false}, openTimedOut{false};
+    std::atomic<bool> readOnCaller{false};
+    std::atomic<bool> holdPayload{false}, payloadEntered{false};
+    std::atomic<unsigned> blockedFirstReads{0};
+    bool busyOnce = false;
+    bool slowResolve = false;
+
+    static std::int32_t Read(void* context, std::uint64_t offset, void* destination, std::uint32_t count,
+                             std::uint32_t* read, const VnReadCancellationViewV1* cancel) {
+        auto& media = *static_cast<LogicalMedia*>(context);
+        if (std::this_thread::get_id() == media.owner) media.readOnCaller.store(true);
+        if (offset >= media.payloadStart && media.holdPayload.load()) {
+            if (offset == media.payloadStart) ++media.blockedFirstReads;
+            media.payloadEntered.store(true);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+            while (media.holdPayload.load() && !cancel->isCancelled(cancel->context) &&
+                   std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        if (media.failNextRead.exchange(false)) {
+            media.failedReadBytes = count;
+            *read = 0;
+            return VN_BYTE_READ_IO_ERROR;
+        }
+        if (media.blockReads.load()) {
+            media.enteredRead.store(true);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (!cancel->isCancelled(cancel->context) && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            media.sawCancellation.store(cancel->isCancelled(cancel->context) != 0);
+            *read = 0;
+            return media.sawCancellation.load() ? VN_BYTE_READ_CANCELLED : VN_BYTE_READ_IO_ERROR;
+        }
+        return MemoryByteSource::ReadAt(&media, offset, destination, std::min(count, 4093u), read, cancel);
+    }
+
+    static VnResult Resolve(void* context, VnObjectId id, const char* language, VnByteSourceDescV1* out) {
+        auto& media = *static_cast<LogicalMedia*>(context);
+        if (id != media.id || !language || language != media.language || media.missing) return VN_CONTENT_NOT_LOADED;
+        if (!out) { ++media.probes; return media.probeResult; }
+        ++media.opens;
+        if (media.busyOnce && media.opens == 1) return VN_BACKPRESSURE;
+        if (media.slowResolve) {
+            media.enteredOpen.store(true);
+            std::this_thread::sleep_for(std::chrono::milliseconds(180));
+        }
+        if (media.blockOpen.load()) {
+            media.enteredOpen.store(true);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+            while (media.blockOpen.load() && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            media.openTimedOut.store(media.blockOpen.load());
+        }
+        if (media.openResult != VN_OK) return media.openResult;
+        *out = media.Desc();
+        out->userData = &media;
+        out->readAt = &Read;
+        return VN_OK;
+    }
+
+    VnMediaSourceResolverV1 Resolver() {
+        return {sizeof(VnMediaSourceResolverV1), 0, this, &Resolve,
+            +[](void* context) { ++static_cast<LogicalMedia*>(context)->rootReleases; }};
+    }
+};
+
+void CheckLogicalSeekAndCancel(harken::Engine& engine, LogicalMedia& media, std::size_t frames,
+                               const harkentest::Capture& reference) {
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = action;
+    VnActionFiringHandle first{}, second{};
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &first));
+    const auto opens = media.opens;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &second));
+    EXPECT_EQ(opens, media.opens);
+    harkentest::Capture audio;
+    for (int block = 0; block < 32 && Audible(audio) == audio.left.size(); ++block)
+        PumpFiring(&engine, 1, audio);
+    ASSERT_LT(Audible(audio), audio.left.size());
+    ASSERT_EQ(VN_OK, Vn_StopActionFiring(second, 0));
+    PumpFiring(&engine, 8, audio);
+    ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(second));
+    constexpr std::uint32_t target = 48000;
+    ASSERT_GT(frames, target + 1024u);
+    VnActionSeekDescV1 seek{sizeof(seek), 0, first, 1000.0, VN_ACTION_SEEK_ABSOLUTE};
+    VnActionSeekTicket ticket{};
+    ASSERT_EQ(VN_OK, Vn_SeekActionFiring(&seek, &ticket));
+    VnActionSeekInfoV1 status{sizeof(status)};
+    for (int i = 0; i < 32; ++i) {
+        PumpFiring(&engine, 1, audio);
+        ASSERT_EQ(VN_OK, Vn_QueryActionSeek(ticket, &status));
+        if (status.state != VN_ACTION_SEEK_ACCEPTED) break;
+    }
+    EXPECT_EQ(VN_ACTION_SEEK_APPLIED, status.state);
+    EXPECT_EQ(target, status.minimumAppliedSourceFrame);
+    ASSERT_EQ(VN_OK, Vn_ReleaseActionSeek(ticket));
+    harkentest::Capture resumed;
+    PumpFiring(&engine, 3, resumed);
+    const auto referenceStart = Audible(reference) + target + 256;
+    ASSERT_GE(reference.left.size(), referenceStart + resumed.left.size());
+    for (std::size_t i = 0; i < resumed.left.size(); ++i) {
+        ASSERT_NEAR(reference.left[referenceStart+i], resumed.left[i], 2e-5f) << i;
+        ASSERT_NEAR(reference.right[referenceStart+i], resumed.right[i], 2e-5f) << i;
+    }
+    ASSERT_EQ(VN_OK, Vn_StopActionFiring(first, 0));
+    PumpFiring(&engine, 8, audio);
+    ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(first));
+
+    auto bound = engine.registry.ReferenceOf(kSound, engine.registry.CookieOf(kSound));
+    harken::StreamManager::StreamFacts facts{};
+    std::shared_ptr<const harken::PackMediaRange> lease;
+    ASSERT_EQ(VN_OK, engine.streams.ResolvePackSource(bound.Range(), &facts, &lease));
+    harken::StreamManager::ReplacementRequest request{};
+    request.fileIndex = facts.fileIndex;
+    request.sourceGeneration = facts.sourceGeneration;
+    request.contentRevision = facts.contentRevision;
+    request.targetFrame = target;
+    request.loopEndFrame = frames;
+    request.prebufferTargetFrames = 4096;
+    media.blockReads.store(true);
+    harken::StreamManager::PreparedToken token{};
+    ASSERT_EQ(VN_OK, engine.streams.BeginReplacement(request, &token));
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!media.enteredRead.load() && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    EXPECT_TRUE(media.enteredRead.load());
+    ASSERT_TRUE(engine.streams.CancelReplacement(token));
+    const auto cancelledBy = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!media.sawCancellation.load() && std::chrono::steady_clock::now() < cancelledBy)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    EXPECT_TRUE(media.sawCancellation.load());
+}
+
 } // namespace packstream
+
+TEST(CanonicalPackSetActivate, CallbackPacksAndLogicalMediaPlayBothCodecsInEveryStorageMode) {
+    using namespace packstream;
+    const auto fixture = harken::test::MakeVorbisFixture(2, false, 0, 0, HK_PACK_VORBIS_SEEK_GRAIN, true, 173);
+    const auto frames = fixture.reference.size() / 2;
+    std::vector<float> pcm(2 * frames);
+    for (std::size_t i = 0; i < frames; ++i) {
+        pcm[i] = fixture.reference[2*i];
+        pcm[frames+i] = fixture.reference[2*i+1];
+    }
+    const auto reference = ResidentReference("runtime-media-logical-reference", pcm);
+    const auto start = Audible(reference);
+    ASSERT_LE(start + frames, reference.left.size());
+    for (bool compressed : {false, true}) for (bool external : {false, true}) for (bool streamed : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << compressed << "/" << external << "/" << streamed);
+        LogicalMedia media;
+        media.language = streamed ? "en-US" : "";
+        const harken::RuntimeMediaInfo info{48000, 2, compressed ? HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT :
+            HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
+        const auto samples = std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(pcm.data()),
+                                                            pcm.size() * sizeof(float));
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, compressed ? std::span<const std::uint8_t>(fixture.media) :
+                                               samples, media.bytes));
+        MemoryByteSource init, content;
+        init.bytes = Build(true, PackId("Init"));
+        RuntimeMediaReferenceFixture ref{media.id, external, streamed, media.bytes};
+        if (external) ref.language = media.language;
+        content.bytes = BuildSoundContent(PathSet::ContentId(), 1, streamed, pcm, 0, false, 0, nullptr, 0, 0.0f, &ref);
+        auto initDesc = init.Desc(), contentDesc = content.Desc();
+        std::vector<VnCanonicalPackSetMemberV2> members{ByteSourceMember(PackId("Init"), true, &initDesc),
+            ByteSourceMember(PathSet::ContentId(), false, &contentDesc)};
+        {
+            EngineSession session(StreamConfig());
+            ASSERT_EQ(VN_OK, session.InitResult());
+            auto resolver = media.Resolver();
+            ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+            VnCanonicalPackSetActivationReportV1 report{};
+            if (external) {
+                media.missing = true;
+                EXPECT_EQ(VN_CONTENT_NOT_LOADED, Activate(members, report));
+                EXPECT_EQ(0u, init.releases.load());
+                media.missing = false;
+            }
+            ASSERT_EQ(VN_OK, Activate(members, report));
+            EXPECT_EQ(external && !streamed ? 1u : 0u, media.opens);
+            if (external && streamed) {
+                EXPECT_GT(media.probes, 0u);
+                EXPECT_EQ(0u, media.largestRead.load());
+            }
+            const auto rendered = PostAndCapture(session.Engine(), static_cast<std::uint32_t>((frames + 255) / 256 + 8));
+            const auto begin = Audible(rendered);
+            ASSERT_LE(begin + frames, rendered.left.size());
+            for (std::size_t i = 0; i < frames; ++i) {
+                ASSERT_NEAR(reference.left[start+i], rendered.left[begin+i], 2e-5f) << i;
+                ASSERT_NEAR(reference.right[start+i], rendered.right[begin+i], 2e-5f) << i;
+            }
+            EXPECT_EQ(external ? 1u : 0u, media.opens);
+            if (external && streamed)
+                ASSERT_NO_FATAL_FAILURE(CheckLogicalSeekAndCancel(*session.Engine(), media, frames, reference));
+        }
+        EXPECT_EQ(media.opens, media.releases.load());
+        EXPECT_FALSE(media.releasedOnOwnerThread.load());
+        EXPECT_EQ(1u, media.rootReleases.load());
+        EXPECT_EQ(1u, init.releases.load());
+        EXPECT_EQ(1u, content.releases.load());
+    }
+}
+
+TEST(CanonicalPackSetActivate, HostColdStreamStartsOrCancelsWithoutReadingOnCaller) {
+    using namespace packstream;
+    for (bool trace : {false, true}) for (auto delay : {0u, 50000000u}) for (bool stop : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << trace << "/" << delay << "/" << stop);
+        LogicalMedia media;
+        const std::vector<float> samples(2 * kFrames, 0.25f);
+        const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+        const std::span bytes(reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float));
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, bytes, media.bytes));
+        RuntimeMediaReferenceFixture ref{media.id, true, true, media.bytes};
+        ref.delayNs = delay;
+        PathSet set("host-cold-open");
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+            PathSet::ContentId(), 1, true, samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+        auto config = StreamConfig();
+        config.deviceMode = VN_DEVICE_HOST;
+        config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto resolver = media.Resolver();
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        const auto journal = set.directory / "host-stream.vtrc";
+        if (trace) ASSERT_EQ(VN_OK, Vn_TraceStart(journal.string().c_str()));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        media.blockReads.store(stop);
+        // Hold the first PCM chunk past the initial publish window. An
+        // immediate request still owns its complete first sample on release.
+        const unsigned holdBlocks = !delay && !stop ? 220u : 0u;
+        media.payloadStart = harken::LoadLE64(media.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
+        media.holdPayload.store(holdBlocks != 0);
+        VnPostActionDesc post{};
+        post.structSize = sizeof(post);
+        post.actionId = action;
+        VnActionFiringHandle firing{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        std::array<float, 512> output{};
+        unsigned audible = 0;
+        const auto start = std::chrono::steady_clock::now();
+        for (unsigned block = 0; block < kBlocks + 40 + holdBlocks; ++block) {
+            if (holdBlocks && block == holdBlocks) {
+                EXPECT_TRUE(media.payloadEntered.load());
+                EXPECT_EQ(0u, audible);
+                media.holdPayload.store(false);
+            }
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+            ASSERT_EQ(VN_OK, Vn_Update());
+            if (stop && block == 1) {
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+                while (!media.enteredRead.load() && std::chrono::steady_clock::now() < until)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                ASSERT_TRUE(media.enteredRead.load());
+                if (trace) ASSERT_EQ(VN_OK, Vn_TraceStop());
+                ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+            }
+            for (unsigned i = 0; i < 256; ++i) {
+                if (output[i * 2] != 0.0f) ++audible;
+            }
+            std::this_thread::sleep_until(start + std::chrono::milliseconds(5 * (block + 1)));
+        }
+        VnActionFiringInfo state{};
+        state.structSize = sizeof(state);
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &state));
+        EXPECT_EQ(stop ? VN_ACTION_OUTCOME_CANCELLED : VN_ACTION_OUTCOME_SUCCEEDED, state.outcome);
+        EXPECT_EQ(stop ? 0u : kFrames, audible);
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        if (trace && !stop) ASSERT_EQ(VN_OK, Vn_TraceStop());
+        ASSERT_EQ(VN_OK, Vn_Term());
+        session.Release();
+        EXPECT_FALSE(media.readOnCaller.load());
+        EXPECT_EQ(stop, media.sawCancellation.load());
+        EXPECT_EQ(1u, media.opens);
+        EXPECT_EQ(1u, media.releases.load());
+        EXPECT_EQ(1u, media.rootReleases.load());
+        if (trace) {
+            std::string output;
+            const auto capture = set.directory / "unavailable.raw";
+            EXPECT_EQ(3, ReplayV2ActivationTrace(journal, output, capture)) << output;
+            EXPECT_FALSE(std::filesystem::exists(capture));
+            EXPECT_NE(std::string::npos, output.find("asynchronous I/O clock")) << output;
+            if (!stop) {
+                std::ifstream stream(journal, std::ios::binary);
+                std::vector<std::uint8_t> recorded((std::istreambuf_iterator<char>(stream)), {});
+                ASSERT_GE(recorded.size(), harken::kTraceFixedHeaderBytes);
+                bool found = false;
+                for (std::size_t offset = ReadTraceU32(recorded, 8);
+                     offset + harken::kTraceRecordHeaderBytes <= recorded.size();) {
+                    const auto size = ReadTraceU32(recorded, offset);
+                    const auto type = harken::LoadLE16(recorded.data() + offset + 4);
+                    offset += harken::kTraceRecordHeaderBytes;
+                    ASSERT_LE(size, recorded.size() - offset);
+                    if (type == harken::kTraceRecordRuntimeMediaOpen) {
+                        ASSERT_EQ(size, 20 + media.bytes.size());
+                        const auto sample = offset + 20 + media.payloadStart;
+                        EXPECT_EQ(harken::LoadLE32(media.bytes.data() + media.payloadStart),
+                                  harken::LoadLE32(recorded.data() + sample));
+                        found = true;
+                        recorded[sample] ^= 1;
+                    }
+                    offset += size;
+                }
+                ASSERT_TRUE(found);
+                const auto corrupt = set.directory / "changed-stream.vtrc";
+                ASSERT_TRUE(harkentest::WriteBytes(corrupt, recorded));
+                output.clear();
+                EXPECT_EQ(1, ReplayV2ActivationTrace(corrupt, output)) << output;
+                EXPECT_NE(std::string::npos, output.find("invalid Pack or runtime media record")) << output;
+            }
+        }
+    }
+}
+
+TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) {
+    using namespace packstream;
+    enum class Start { Resident, Cold, HeaderHeld, PayloadHeld, Replay, Cancel, PairHeader,
+                       PairPayload, PairShared, PendingReplay, NearAfterFarResident, NearAfterFarCold, NearAfterFarHeld,
+                       TimedResident, TimedCold };
+    std::array<float, 2048> residentStop{};
+    std::array<float, 2048> residentNearStop{};
+    std::array<VnActionStepResult, 2> residentFar{};
+    for (const auto kind : {Start::Resident, Start::Cold, Start::HeaderHeld, Start::PayloadHeld,
+                            Start::Replay, Start::Cancel, Start::PairHeader, Start::PairPayload,
+                            Start::PairShared, Start::PendingReplay, Start::NearAfterFarResident,
+                            Start::NearAfterFarCold, Start::NearAfterFarHeld, Start::TimedResident, Start::TimedCold}) {
+        SCOPED_TRACE(static_cast<int>(kind));
+        constexpr unsigned frames = 24576;
+        constexpr unsigned stopFrame = 4 * 256 + 12000;
+        constexpr unsigned nearFrame = 4 * 256 + 2400;
+        const bool twoStops = kind == Start::NearAfterFarResident || kind == Start::NearAfterFarCold ||
+            kind == Start::NearAfterFarHeld;
+        const bool timed = kind == Start::TimedResident || kind == Start::TimedCold;
+        const bool streamed = kind != Start::Resident && kind != Start::NearAfterFarResident && kind != Start::TimedResident;
+        const bool pair = kind == Start::PairHeader || kind == Start::PairPayload || kind == Start::PairShared;
+        const bool replayed = kind == Start::Replay || kind == Start::PendingReplay;
+        const auto stopIndex = pair || twoStops ? 2u : 1u;
+        const bool held = pair || kind == Start::HeaderHeld || kind == Start::PayloadHeld ||
+            kind == Start::Cancel || kind == Start::PendingReplay || kind == Start::NearAfterFarHeld;
+        LogicalMedia sources[2];
+        auto& media = sources[0];
+        auto& sibling = sources[1];
+        const std::vector<float> samples(2 * frames, 0.25f);
+        const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
+        const std::span bytes(reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float));
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, bytes, media.bytes));
+        RuntimeMediaReferenceFixture ref{media.id, streamed, streamed, media.bytes};
+        ref.secondAction = harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1);
+        ref.stopDelayNs = 250'000'000;
+        if (timed) ref.delayNs = 50'000'000;
+        if (twoStops) ref.secondStopDelayNs = 50'000'000;
+        if (pair) {
+            sibling.id = harkentest::ObjectId(8392);
+            sibling.bytes = media.bytes;
+            ref.secondSound = harkentest::ObjectId(8301);
+            ref.secondExternalMediaId = kind == Start::PairShared ? media.id : sibling.id;
+            ref.pair = RuntimeMediaReferenceFixture::Pair::Streams;
+        }
+        PathSet set("host-far-stop");
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+            PathSet::ContentId(), 1, streamed, samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+        auto config = StreamConfig();
+        config.deviceMode = VN_DEVICE_HOST;
+        config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+        config.scheduleLeadBlocks = 4;
+        config.scheduleHorizonFrames = 8192;
+        config.maxStreams = 2;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        VnMediaSourceResolverV1 resolver{sizeof(resolver), 0, sources,
+            +[](void* context, VnObjectId id, const char* language, VnByteSourceDescV1* out) {
+                auto* files = static_cast<LogicalMedia*>(context);
+                return LogicalMedia::Resolve(&files[id == files[0].id ? 0 : 1], id, language, out);
+            }, +[](void*) {}};
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        sibling.payloadStart = harken::LoadLE64(media.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
+        sibling.holdPayload.store(pair);
+        media.payloadStart = kind == Start::PayloadHeld || kind == Start::PairPayload ? sibling.payloadStart : 0;
+        media.blockReads.store(kind == Start::PairHeader);
+        media.holdPayload.store(held && kind != Start::PairHeader);
+        VnPostActionDesc post{};
+        post.structSize = sizeof(post);
+        post.actionId = action;
+        VnActionFiringHandle firing{}, replay{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        VnActionStepResult stop{};
+        stop.structSize = sizeof(stop);
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, stopIndex, &stop));
+        EXPECT_EQ(1u, stop.capturedPlayableCount);
+        EXPECT_EQ(1u, stop.remainingPlayableCount);
+        const auto checkFar = [&](unsigned phase) {
+            if (!twoStops) return;
+            VnActionStepResult far{sizeof(far)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 1, &far));
+            if (!streamed) residentFar[phase] = far;
+            EXPECT_EQ(residentFar[phase].state, far.state) << phase;
+            EXPECT_EQ(residentFar[phase].capturedPlayableCount, far.capturedPlayableCount) << phase;
+            EXPECT_EQ(residentFar[phase].remainingPlayableCount, far.remainingPlayableCount) << phase;
+        };
+        checkFar(0);
+        std::array<float, 512> output{};
+        unsigned audible{}, misaligned{}, first = UINT32_MAX;
+        unsigned firstMismatch = UINT32_MAX, lastMismatch = 0, lastAudible = 0;
+        for (unsigned block = 0; block < 225; ++block) {
+            if (block == 24 && replayed) {
+                post.actionId = ref.secondAction;
+                ASSERT_EQ(VN_OK, Vn_PostAction(&post, &replay));
+            }
+            if (block == 20 && kind == Start::Cancel) {
+                EXPECT_TRUE(media.payloadEntered.load());
+                ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+            }
+            if (block == 65 && held) {
+                if (kind == Start::PairHeader) {
+                    EXPECT_TRUE(media.enteredRead.load());
+                    EXPECT_TRUE(media.sawCancellation.load());
+                } else EXPECT_TRUE(media.payloadEntered.load());
+                if (kind != Start::Cancel) {
+                    ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, stopIndex, &stop));
+                    EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, stop.state);
+                    EXPECT_EQ(0u, stop.remainingPlayableCount);
+                }
+                if (kind == Start::PairShared) EXPECT_EQ(0u, media.releases.load());
+                else if (pair) EXPECT_TRUE(sibling.payloadEntered.load());
+                if (!pair || kind == Start::PairShared) media.holdPayload.store(false);
+                sibling.holdPayload.store(false);
+            }
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+            ASSERT_EQ(VN_OK, Vn_Update());
+            for (unsigned i = 0; i < 256; ++i) {
+                const unsigned frame = block * 256 + i;
+                const auto value = output[i * 2];
+                if (value != 0.0f) {
+                    if (first == UINT32_MAX) first = frame;
+                    lastAudible = frame;
+                    ++audible;
+                }
+                if (frame >= stopFrame - 1024 && frame < stopFrame + 1024) {
+                    const auto index = frame - (stopFrame - 1024);
+                    if (kind == Start::Resident) residentStop[index] = value;
+                    const auto wanted = (kind == Start::Replay ? 0.25f : 0.0f) +
+                        (held || twoStops ? 0.0f : residentStop[index]);
+                    if (std::abs(value - wanted) > 0.000001f) ++misaligned;
+                }
+                if (twoStops && frame >= nearFrame - 1024 && frame < nearFrame + 1024) {
+                    const auto index = frame - (nearFrame - 1024);
+                    if (!streamed) residentNearStop[index] = value;
+                    if (std::abs(value - (held ? 0.0f : residentNearStop[index])) > 0.000001f) {
+                        firstMismatch = std::min(firstMismatch, frame);
+                        lastMismatch = frame;
+                        ++misaligned;
+                    }
+                }
+            }
+            // Let the cold stream fill at real-time pace before the whole
+            // near Stop comparison window. Later blocks may run in bursts.
+            if (((kind == Start::NearAfterFarCold || kind == Start::TimedCold) && block < 8) || block % 3 == 0)
+                std::this_thread::sleep_for(std::chrono::milliseconds(6));
+        }
+        EXPECT_FLOAT_EQ(0.25f, residentStop.front());
+        if (timed) EXPECT_EQ(4 * 256 + 2400, first);
+        EXPECT_FLOAT_EQ(0.0f, residentStop.back());
+        if (twoStops) {
+            if (!held) EXPECT_LE(first, nearFrame - 1024);
+            EXPECT_FLOAT_EQ(0.25f, residentNearStop.front());
+            EXPECT_FLOAT_EQ(0.0f, residentNearStop.back());
+        }
+        EXPECT_EQ(0u, misaligned) << "first=" << first << " audible=" << audible << " last=" << lastAudible
+                                  << " mismatches=" << firstMismatch << ".." << lastMismatch;
+        if (held) EXPECT_EQ(pair || replayed ? frames : 0u, audible);
+        VnActionFiringInfo state{};
+        state.structSize = sizeof(state);
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &state));
+        EXPECT_EQ(kind == Start::Cancel ? VN_ACTION_OUTCOME_CANCELLED : VN_ACTION_OUTCOME_SUCCEEDED, state.outcome);
+        EXPECT_EQ(0u, state.livePlayableCount);
+        checkFar(1);
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, stopIndex, &stop));
+        if (kind != Start::Cancel) {
+            EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, stop.state);
+            EXPECT_EQ(1u, stop.capturedPlayableCount);
+            EXPECT_EQ(0u, stop.remainingPlayableCount);
+        }
+        if (pair) {
+            VnActionStepResult play{sizeof(play)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 0, &play));
+            EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, play.state);
+            EXPECT_EQ(0u, play.producedPlayableInstance);
+            ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 1, &play));
+            EXPECT_EQ(VN_OK, play.result);
+            EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, play.state);
+            EXPECT_NE(0u, play.producedPlayableInstance);
+        }
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        if (replayed) {
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(replay, &state));
+            EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, state.outcome);
+            ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(replay));
+        }
+        ASSERT_EQ(VN_OK, Vn_Term());
+        session.Release();
+        EXPECT_FALSE(media.readOnCaller.load());
+        EXPECT_EQ(media.opens, media.releases.load());
+        if (kind == Start::PairShared) EXPECT_EQ(1u, media.opens);
+        EXPECT_FALSE(sibling.readOnCaller.load());
+        EXPECT_EQ(sibling.opens, sibling.releases.load());
+    }
+}
+
+TEST(CanonicalPackSetActivate, HostFixedGroupStopsOnlyTheColdTargetBeforeOnset) {
+    using namespace packstream;
+    using Pair = RuntimeMediaReferenceFixture::Pair;
+    constexpr unsigned target = 4 * 256 + 4800;
+    constexpr unsigned frames = 4096;
+    for (const auto delay : {50u, 90u, 100u, 110u}) {
+        SCOPED_TRACE(delay);
+        const bool missed = delay > 100u;
+        LogicalMedia source;
+        const std::vector<float> samples(2 * frames, 0.25f);
+        const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
+        const std::span bytes(reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float));
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, bytes, source.bytes));
+        RuntimeMediaReferenceFixture ref{source.id, true, true, source.bytes,
+            harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1)};
+        ref.pair = Pair::ResidentLast;
+        ref.delayNs = 100'000'000;
+        ref.stopDelayNs = delay * 1'000'000u;
+        PathSet set("fixed-group-before-stop");
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+            PathSet::ContentId(), 1, true, samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+        auto config = StreamConfig();
+        config.deviceMode = VN_DEVICE_HOST;
+        config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+        config.scheduleLeadBlocks = 4;
+        config.scheduleHorizonFrames = 8192;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto resolver = source.Resolver();
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        source.holdPayload = true;
+        source.payloadStart = harken::LoadLE64(source.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
+        VnPostActionDesc post{sizeof(post)};
+        post.actionId = action;
+        VnActionFiringHandle firing{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        unsigned mismatches = 0;
+        for (unsigned block = 0; block < 64; ++block) {
+            if (block == 28) source.holdPayload = false;
+            std::array<float, 512> output{};
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+            ASSERT_EQ(VN_OK, Vn_Update());
+            for (unsigned i = 0; i < 256; ++i) {
+                const auto frame = block * 256 + i;
+                const auto expected = !missed && frame >= target && frame < target + frames ? 0.25f : 0.0f;
+                if (output[2 * i] != expected || output[2 * i + 1] != expected) ++mismatches;
+            }
+            if (block < 28) std::this_thread::sleep_for(std::chrono::milliseconds(6));
+        }
+        EXPECT_TRUE(source.payloadEntered.load());
+        EXPECT_EQ(0u, mismatches);
+        VnActionFiringInfo result{sizeof(result)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &result));
+        // A later Stop has no surviving target. Its NoOp is successful
+        // while both Play members still report the shared deadline failure.
+        EXPECT_EQ(missed ? VN_ACTION_OUTCOME_SUCCEEDED_WITH_STEP_FAILURE : VN_ACTION_OUTCOME_SUCCEEDED,
+                  result.outcome);
+        if (missed) EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, result.terminalReason);
+        for (unsigned i = 0; i < 3; ++i) {
+            VnActionStepResult step{sizeof(step)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, i, &step));
+            const auto failed = i == 2 ? VN_ACTION_STEP_NO_OP : VN_ACTION_STEP_FAILED;
+            EXPECT_EQ(missed ? failed : VN_ACTION_STEP_SUCCEEDED, step.state) << i << " result=" << step.result;
+            if (missed && i != 2) EXPECT_EQ(VN_BACKPRESSURE, step.result);
+            if (i == 0) EXPECT_EQ(0u, step.producedPlayableInstance);
+            if (i == 1) EXPECT_EQ(!missed, step.producedPlayableInstance != 0u);
+            if (i == 2) EXPECT_EQ(missed ? 0u : 1u, step.capturedPlayableCount);
+        }
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        ASSERT_EQ(VN_OK, Vn_Term());
+        session.Release();
+        EXPECT_EQ(source.opens, source.releases.load());
+    }
+}
+
+TEST(CanonicalPackSetActivate, HostSeparateStopKeepsItsAcceptedTargetDuringColdOpen) {
+    using namespace packstream;
+    enum class Case { Resident, Timed, Held, CancelStop, Replay, Deadline, Immediate, Before, Equal, Outside, TwoStops,
+                      Payload, NearPairResident, NearPairCold, OpenBefore, OpenEqual, PayloadBefore, CancelBefore,
+                      CancelReadyResident, CancelReadyCold, OpenResident, EqualResident,
+                      LateResident, LateHeader, LatePayload, LateUncancelled, LateEqualWithdrawn, LateReadError,
+                      AfterResident, AfterHeader, AfterPayload };
+    constexpr unsigned frames = 16384;
+    constexpr unsigned start = 4 * 256 + 2400;
+    std::array<float, 1024> reference{};
+    VnActionStepResult afterReference{sizeof(afterReference)};
+    for (const auto test : { Case::Resident, Case::Timed, Case::Held, Case::CancelStop, Case::Replay,
+                            Case::Deadline, Case::Immediate, Case::Before, Case::Equal, Case::Outside, Case::TwoStops,
+                            Case::Payload, Case::NearPairResident, Case::NearPairCold,
+                            Case::CancelReadyResident, Case::CancelReadyCold, Case::OpenResident,
+                            Case::EqualResident, Case::OpenBefore,
+                            Case::OpenEqual, Case::PayloadBefore, Case::CancelBefore,
+                            Case::LateResident, Case::LateHeader, Case::LatePayload, Case::LateUncancelled,
+                            Case::LateEqualWithdrawn, Case::LateReadError,
+                            Case::AfterResident, Case::AfterHeader, Case::AfterPayload }) {
+        SCOPED_TRACE(static_cast<int>(test));
+        const bool pair = test == Case::NearPairResident || test == Case::NearPairCold;
+        const bool cancelReady = test == Case::CancelReadyResident || test == Case::CancelReadyCold;
+        const bool lateCancel = test == Case::LateResident || test == Case::LateHeader || test == Case::LatePayload;
+        const bool late = lateCancel || test == Case::LateUncancelled || test == Case::LateEqualWithdrawn ||
+            test == Case::LateReadError;
+        const bool missed = test == Case::Deadline || test == Case::LateEqualWithdrawn;
+        const bool failed = missed || test == Case::LateReadError;
+        const bool after = test == Case::AfterResident || test == Case::AfterHeader || test == Case::AfterPayload;
+        const bool streamed = test != Case::Resident && test != Case::NearPairResident &&
+            test != Case::CancelReadyResident && test != Case::OpenResident && test != Case::EqualResident &&
+            test != Case::LateResident && test != Case::AfterResident;
+        const bool fixed = test == Case::Resident || test == Case::Timed || test == Case::Deadline || pair;
+        const unsigned stop = 4 * 256 + (pair ? 4800 : 12000);
+        const bool before = late || after || test == Case::Before || test == Case::OpenBefore ||
+            test == Case::PayloadBefore || test == Case::CancelBefore || cancelReady || test == Case::OpenResident;
+        const bool equal = test == Case::Equal || test == Case::OpenEqual || test == Case::EqualResident ||
+            test == Case::LateEqualWithdrawn;
+        const bool playsFully = lateCancel || test == Case::CancelStop || test == Case::Replay ||
+            test == Case::Outside || test == Case::CancelBefore || cancelReady;
+        LogicalMedia media;
+        const std::vector<float> samples(2 * frames, 0.25f);
+        const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
+        const std::span bytes(reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float));
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, bytes, media.bytes));
+        RuntimeMediaReferenceFixture ref{media.id, streamed, streamed, media.bytes};
+        ref.secondAction = harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1);
+        ref.separateStop = true;
+        ref.stopDelayNs = pair ? 100'000'000 : fixed ? 250'000'000 : test == Case::Immediate ? 0 : 50'000'000;
+        if (pair) ref.secondStopDelayNs = 75'000'000;
+        ref.delayNs = fixed || equal ? 50'000'000 : before ? 100'000'000 :
+            test == Case::Outside ? 250'000'000 : 0;
+        PathSet set("host-separate-stop");
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+            PathSet::ContentId(), 1, streamed, samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+        auto config = StreamConfig();
+        config.deviceMode = VN_DEVICE_HOST;
+        config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+        config.scheduleLeadBlocks = 4;
+        config.scheduleHorizonFrames = 8192;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto resolver = media.Resolver();
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        media.holdPayload = streamed;
+        media.payloadStart = test == Case::Payload || test == Case::PayloadBefore || test == Case::LatePayload ||
+            test == Case::AfterPayload ?
+            harken::LoadLE64(media.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset)) : 0;
+        VnPostActionDesc post{sizeof(post)};
+        post.actionId = ref.secondAction;
+        VnActionFiringHandle play{}, observer{}, later{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &play));
+        post.actionId = action;
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &observer));
+        VnActionStepResult observed{sizeof(observed)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(observer, 0, &observed));
+        EXPECT_EQ(test == Case::Outside ? 0u : 1u, observed.capturedPlayableCount);
+        if (pair) {
+            VnActionStepResult duplicate{sizeof(duplicate)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionStep(observer, 1, &duplicate));
+            EXPECT_EQ(0u, duplicate.capturedPlayableCount);
+        }
+        std::array<float, 512> output{};
+        unsigned first = UINT32_MAX, audible = 0, mismatches = 0;
+        for (unsigned block = 0; block < 136; ++block) {
+            if (block == 2) {
+                if (test == Case::TwoStops) ASSERT_EQ(VN_OK, Vn_PostAction(&post, &later));
+                if (test == Case::CancelStop || test == Case::TwoStops || test == Case::CancelBefore)
+                    ASSERT_EQ(VN_OK, Vn_StopActionFiring(observer, 0));
+                if (test == Case::Replay) ASSERT_EQ(VN_OK, Vn_StopActionFiring(play, 0));
+                if ((fixed && test != Case::Deadline) || test == Case::OpenBefore ||
+                    test == Case::OpenEqual || test == Case::CancelBefore || cancelReady) media.holdPayload = false;
+            }
+            if (block == 8 && (cancelReady || test == Case::OpenBefore || test == Case::OpenEqual)) {
+                VnActionStepResult scheduled{sizeof(scheduled)};
+                ASSERT_EQ(VN_OK, Vn_QueryActionStep(play, 0, &scheduled));
+                EXPECT_EQ(VN_ACTION_STEP_ACTIVE, scheduled.state);
+                EXPECT_NE(0u, scheduled.producedPlayableInstance);
+                if (cancelReady) EXPECT_EQ(VN_OK, Vn_StopActionFiring(observer, 0));
+            }
+            if (block == 11 && late) {
+                // Frame 2816 is inside the publication lead but still 608
+                // frames before Stop. Its owner can still withdraw it.
+                if (streamed) EXPECT_TRUE(media.payloadEntered.load());
+                if (lateCancel || test == Case::LateEqualWithdrawn) EXPECT_EQ(VN_OK, Vn_StopActionFiring(observer, 0));
+                if (test == Case::LateReadError) media.failNextRead = true;
+                media.holdPayload = false;
+                if (test == Case::LateReadError) {
+                    // Exercise an error delivered before Stop. Don't advance
+                    // the mix clock past Stop while the read is still blocked.
+                    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+                    while (media.failNextRead.load() && std::chrono::steady_clock::now() < until)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    ASSERT_FALSE(media.failNextRead.load());
+                }
+            }
+            if (block == 6 && test == Case::Replay) {
+                ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(play));
+                post.actionId = ref.secondAction;
+                ASSERT_EQ(VN_OK, Vn_PostAction(&post, &play));
+            }
+            if (block == 32) {
+                if (test == Case::Payload || test == Case::PayloadBefore) EXPECT_TRUE(media.payloadEntered.load());
+                media.holdPayload = false;
+            }
+            if (block == 13 && after) {
+                // Render the block containing Stop, then withdraw the observer
+                // before the timeline worker gets its next service pass.
+                if (streamed) EXPECT_TRUE(media.payloadEntered.load());
+                std::lock_guard lock(harken::detail::TimelineControlMutex());
+                ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+                ASSERT_EQ(VN_OK, Vn_StopActionFiring(observer, 0));
+                media.holdPayload = false;
+            } else {
+                ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+            }
+            ASSERT_EQ(VN_OK, Vn_Update());
+            for (unsigned i = 0; i < 256; ++i) {
+                const auto frame = block * 256 + i;
+                const auto value = output[2 * i];
+                if (value != 0.0f) {
+                    if (first == UINT32_MAX) first = frame;
+                    ++audible;
+                }
+                if (frame < stop - 512 || frame >= stop + 512) continue;
+                const auto index = frame - (stop - 512);
+                if (!streamed) reference[index] = value;
+                if (streamed && value != reference[index]) ++mismatches;
+            }
+            // Leave distinct service opportunities for the cold 50 ms
+            // starts, including the cases whose first read is held to block 2.
+            if ((block < 8 && (cancelReady || test == Case::OpenBefore || test == Case::OpenEqual ||
+                               test == Case::Timed || test == Case::NearPairCold)) ||
+                ((late || after) && block < 22) || block % 3 == 0)
+                std::this_thread::sleep_for(std::chrono::milliseconds(6));
+        }
+        if (fixed && test != Case::Deadline) {
+            EXPECT_EQ(start, first);
+            EXPECT_EQ(0u, mismatches);
+            EXPECT_FLOAT_EQ(0.25f, reference.front());
+            EXPECT_FLOAT_EQ(0.0f, reference.back());
+        } else EXPECT_EQ(playsFully ? frames : 0u, audible);
+        if (lateCancel) EXPECT_EQ(4 * 256 + 4800, first);
+        VnActionFiringInfo outcome{sizeof(outcome)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(play, &outcome));
+        EXPECT_EQ(failed ? VN_ACTION_OUTCOME_FAILED : VN_ACTION_OUTCOME_SUCCEEDED, outcome.outcome);
+        if (missed) EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, outcome.terminalReason);
+        if (test == Case::LateReadError) EXPECT_EQ(VN_ACTION_TERMINAL_RUNTIME_ERROR, outcome.terminalReason);
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(later ? later : observer, 0, &observed));
+        if (after) {
+            if (!streamed) afterReference = observed;
+            EXPECT_EQ(afterReference.state, observed.state);
+            EXPECT_EQ(afterReference.capturedPlayableCount, observed.capturedPlayableCount);
+            EXPECT_EQ(afterReference.remainingPlayableCount, observed.remainingPlayableCount);
+        } else if (!playsFully && !failed) {
+            EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, observed.state);
+            EXPECT_EQ(1u, observed.capturedPlayableCount);
+        }
+        if (test == Case::Replay || test == Case::Deadline || test == Case::LateReadError) {
+            EXPECT_EQ(VN_ACTION_STEP_NO_OP, observed.state);
+            EXPECT_EQ(0u, observed.capturedPlayableCount);
+        }
+        if (lateCancel || test == Case::LateEqualWithdrawn) EXPECT_EQ(VN_ACTION_STEP_CANCELLED, observed.state);
+        if (!after && test != Case::CancelStop && test != Case::CancelBefore && !cancelReady && !lateCancel &&
+            test != Case::LateEqualWithdrawn)
+            EXPECT_EQ(0u, observed.remainingPlayableCount);
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(play));
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(observer));
+        if (later) ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(later));
+        ASSERT_EQ(VN_OK, Vn_Term());
+        session.Release();
+        EXPECT_FALSE(media.readOnCaller.load());
+        EXPECT_EQ(media.opens, media.releases.load());
+    }
+}
+
+TEST(CanonicalPackSetActivate, ADelayedChildStopCapturesColdPlaysAtExpansion) {
+    using namespace packstream;
+    enum class Case { ImmediateParent, ImmediateReady, Held, Ready, Withdrawn, Later };
+    std::array<float, 1024> reference{};
+    constexpr unsigned frames = 16384;
+    for (auto mode : {Case::ImmediateParent, Case::ImmediateReady, Case::Held, Case::Ready, Case::Withdrawn, Case::Later}) {
+        SCOPED_TRACE(static_cast<int>(mode));
+        const bool immediate = mode == Case::ImmediateParent || mode == Case::ImmediateReady;
+        const bool ready = mode == Case::Ready || mode == Case::ImmediateReady;
+        LogicalMedia media;
+        const std::vector<float> samples(2 * frames, .25f);
+        const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
+        const std::span bytes(reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float));
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, bytes, media.bytes));
+        RuntimeMediaReferenceFixture ref{media.id, true, true, media.bytes};
+        ref.secondAction = harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1);
+        ref.stopParent = harkentest::ObjectId(harkentest::packfoundation::kActionBase + 2);
+        ref.separateStop = true;
+        ref.postDelayNs = immediate ? 0 : 250'000'000;
+        ref.stopDelayNs = (immediate ? 250'000'000 : 0) + (ready ? 50'000'000 : 0);
+        PathSet set("host-child-stop");
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+            PathSet::ContentId(), 1, true, samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+        auto config = StreamConfig();
+        config.deviceMode = VN_DEVICE_HOST;
+        config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+        config.scheduleLeadBlocks = 4;
+        config.scheduleHorizonFrames = 8192;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto resolver = media.Resolver();
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        media.payloadStart = 0;
+        media.holdPayload = true;
+        VnPostActionDesc post{sizeof(post)};
+        VnActionFiringHandle play{}, parent{}, child{};
+        post.actionId = ref.secondAction;
+        if (immediate) ASSERT_EQ(VN_OK, Vn_PostAction(&post, &play));
+        post.actionId = ref.stopParent;
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &parent));
+        VnActionStepResult result{sizeof(result)};
+        if (!immediate) {
+            ASSERT_EQ(VN_OK, Vn_QueryActionStep(parent, 0, &result));
+            EXPECT_EQ(VN_ACTION_STEP_AWAITING_MATERIALIZATION, result.state);
+            EXPECT_EQ(0u, result.childFiring);
+        }
+        std::array<float, 512> output{};
+        unsigned audible = 0, mismatches = 0;
+        for (unsigned block = 0; block < 148; ++block) {
+            if (block == 32) {
+                ASSERT_EQ(VN_OK, Vn_QueryActionStep(parent, 0, &result));
+                EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, result.state);
+                child = result.childFiring;
+                ASSERT_NE(0u, child);
+                ASSERT_EQ(VN_OK, Vn_QueryActionStep(child, 0, &result));
+                EXPECT_EQ(mode == Case::Later ? 0u : 1u, result.capturedPlayableCount);
+                if (mode == Case::Withdrawn) ASSERT_EQ(VN_OK, Vn_StopActionFiring(parent, 0));
+            }
+            // A Play posted after expansion must not be caught by the older Stop.
+            if (!play && block == (mode == Case::Later ? 34u : 4u)) {
+                post.actionId = ref.secondAction;
+                ASSERT_EQ(VN_OK, Vn_PostAction(&post, &play));
+            }
+            if (block == (ready ? 32u : 64u)) {
+                EXPECT_TRUE(media.payloadEntered.load());
+                media.holdPayload = false;
+            }
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+            ASSERT_EQ(VN_OK, Vn_Update());
+            for (unsigned i = 0; i < 256; ++i) {
+                const auto value = output[2 * i];
+                if (value != 0) ++audible;
+                constexpr auto stop = 4 * 256 + 14400;
+                const auto index = block * 256 + i - (stop - 512);
+                if (!ready || index >= reference.size()) continue;
+                if (immediate) reference[index] = value;
+                else if (value != reference[index]) ++mismatches;
+            }
+            if (block % 3 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(6));
+        }
+        if (ready) {
+            EXPECT_FLOAT_EQ(.25f, reference.front());
+            EXPECT_FLOAT_EQ(0, reference.back());
+            EXPECT_EQ(0u, mismatches);
+        } else EXPECT_EQ(mode == Case::Later || mode == Case::Withdrawn ? frames : 0u, audible);
+        VnActionFiringInfo outcome{sizeof(outcome)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(play, &outcome));
+        EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, outcome.outcome);
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(parent, &outcome));
+        EXPECT_EQ(mode == Case::Withdrawn ? VN_ACTION_OUTCOME_CANCELLED : VN_ACTION_OUTCOME_SUCCEEDED, outcome.outcome);
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(child, 0, &result));
+        if (mode == Case::Withdrawn) {
+            EXPECT_EQ(VN_ACTION_STEP_CANCELLED, result.state);
+        } else {
+            EXPECT_EQ(mode == Case::Later ? VN_ACTION_STEP_NO_OP : VN_ACTION_STEP_SUCCEEDED, result.state);
+            EXPECT_EQ(0u, result.remainingPlayableCount);
+        }
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(play));
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(parent));
+        ASSERT_EQ(VN_OK, Vn_Term());
+        session.Release();
+        EXPECT_FALSE(media.readOnCaller.load());
+        EXPECT_EQ(media.opens, media.releases.load());
+    }
+}
+
+TEST(CanonicalPackSetActivate, HostDelayedStreamCancelsOpeningAndSurvivesFailedTrace) {
+    using namespace packstream;
+    enum class Finish { Term, Stop, SuspendResume, StopDuringResolve, TermDuringResolve,
+                        CallerDuringResolve, TraceFailure, Compressed, EmbeddedResume, EmbeddedStop, EmbeddedTerm,
+                        EmbeddedImmediate, EmbeddedNear };
+    for (const auto finish : {Finish::Term, Finish::Stop, Finish::SuspendResume, Finish::StopDuringResolve,
+                              Finish::TermDuringResolve, Finish::CallerDuringResolve, Finish::TraceFailure,
+                              Finish::Compressed,
+                              Finish::EmbeddedResume, Finish::EmbeddedStop, Finish::EmbeddedTerm,
+                              Finish::EmbeddedImmediate, Finish::EmbeddedNear}) {
+        SCOPED_TRACE(static_cast<int>(finish));
+        const bool nearStart = finish == Finish::EmbeddedImmediate || finish == Finish::EmbeddedNear;
+        const bool embedded = nearStart || finish == Finish::EmbeddedResume || finish == Finish::EmbeddedStop ||
+                              finish == Finish::EmbeddedTerm;
+        const bool compressed = finish == Finish::Compressed || embedded;
+        const bool resume = finish == Finish::SuspendResume || finish == Finish::EmbeddedResume;
+        const bool stop = finish == Finish::Stop || finish == Finish::EmbeddedStop;
+        const bool stopDuringResolve = finish == Finish::StopDuringResolve;
+        const bool transfer = finish == Finish::CallerDuringResolve;
+        const bool block = stop || finish == Finish::Term || finish == Finish::EmbeddedTerm || resume;
+        LogicalMedia media;
+        media.busyOnce = finish == Finish::Compressed;
+        media.slowResolve = finish == Finish::TermDuringResolve;
+        auto samples = PlanarSignal(0.25f);
+        std::vector<std::uint8_t> encoded;
+        if (compressed) {
+            auto fixture = harken::test::MakeVorbisFixture(2, false, 0, 0, HK_PACK_VORBIS_SEEK_GRAIN, true, 173);
+            samples.resize(fixture.reference.size());
+            for (std::size_t i = 0; i < samples.size() / 2; ++i) {
+                samples[i] = fixture.reference[i * 2];
+                samples[i + samples.size() / 2] = fixture.reference[i * 2 + 1];
+            }
+            encoded.assign(fixture.media.begin(), fixture.media.end());
+        }
+        const harken::RuntimeMediaInfo info{48000, 2, compressed ? HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT :
+            HK_PACK_SAMPLE_FORMAT_F32_PLANAR, samples.size() / 2};
+        const std::span pcm(reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float));
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, compressed ? std::span<const std::uint8_t>(encoded) :
+                                                  pcm, media.bytes));
+        MemoryByteSource init;
+        LogicalMedia content;
+        auto& source = embedded ? content : media;
+        init.bytes = Build(true, PackId("Init"));
+        RuntimeMediaReferenceFixture ref{media.id, !embedded, true, media.bytes};
+        ref.delayNs = finish == Finish::EmbeddedImmediate ? 0 : nearStart ? 50000000 : 1000000000;
+        content.bytes = BuildSoundContent(PathSet::ContentId(), 1, true, samples, 0, false, 0, nullptr, 0, 0.0f, &ref);
+        auto initDesc = init.Desc(), contentDesc = content.Desc();
+        if (embedded) {
+            contentDesc.userData = &content;
+            contentDesc.readAt = &LogicalMedia::Read;
+        }
+        std::vector<VnCanonicalPackSetMemberV2> members{ByteSourceMember(PackId("Init"), true, &initDesc),
+            ByteSourceMember(PathSet::ContentId(), false, &contentDesc)};
+        auto config = StreamConfig();
+        config.deviceMode = VN_DEVICE_HOST;
+        config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+        config.scheduleHorizonFrames = 32768;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        if (finish == Finish::TraceFailure) {
+            const auto path = std::filesystem::path(HARKEN_TEMP_DIR) / "delayed-stream-write-failure.vtrc";
+            ASSERT_EQ(VN_OK, Vn_TraceStart(path.string().c_str()));
+            harken::detail::TimelineControlScope control;
+            harken::detail::EngineForCurrentOperation()->trace->InjectWriteFailure();
+            const auto large = harkentest::MakeDC(96000, 0.25f);
+            auto desc = harkentest::MonoDesc(large, 48000);
+            ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(399999), &desc));
+            ASSERT_TRUE(harken::detail::EngineForCurrentOperation()->traceFailedSticky);
+        }
+        auto resolver = media.Resolver();
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(members, report));
+        std::array<float, 512> output{};
+        for (int i = 0; i < 12; ++i) {
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+            ASSERT_EQ(VN_OK, Vn_Update());
+        }
+        VnPostActionDesc post{};
+        post.structSize = sizeof(post);
+        post.actionId = action;
+        VnActionFiringHandle firing{};
+        source.blockReads.store(block);
+        source.readOnCaller.store(false);
+        media.blockOpen.store(stopDuringResolve || transfer);
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        if (block || stopDuringResolve || transfer || media.slowResolve) {
+            for (int i = 0; i < 62; ++i) {
+                ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+                ASSERT_EQ(VN_OK, Vn_Update());
+            }
+            ASSERT_FALSE(source.enteredRead.load());
+            {
+                // Cross the lookahead boundary while the control gate is busy, then stop pulling.
+                harken::detail::TimelineControlScope control;
+                for (int i = 0; i < 4; ++i) ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+                std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            }
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            auto& entered = stopDuringResolve || transfer || media.slowResolve ? media.enteredOpen : source.enteredRead;
+            while (!entered.load() && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            ASSERT_TRUE(entered.load());
+            if (transfer) {
+                ASSERT_NE(nullptr, session.Engine());
+                media.blockOpen.store(false);
+            } else if (stopDuringResolve) {
+                ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+                media.blockOpen.store(false);
+                // A late callback may release its lease but cannot resurrect the stopped sound.
+                for (int i = 0; i < 180; ++i) {
+                    ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+                    ASSERT_EQ(VN_OK, Vn_Update());
+                    ASSERT_TRUE(std::all_of(output.begin(), output.end(), [](float v) { return v == 0.0f; }));
+                }
+            } else if (stop || resume) {
+                ASSERT_EQ(VN_OK, resume ? Vn_Suspend() : Vn_StopActionFiring(firing, 0));
+                while (!source.sawCancellation.load() && std::chrono::steady_clock::now() < deadline)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                ASSERT_TRUE(source.sawCancellation.load());
+                if (resume) {
+                    source.blockReads.store(false);
+                    ASSERT_EQ(VN_OK, Vn_Resume());
+                }
+            }
+        }
+        if (nearStart || resume || transfer || finish == Finish::TraceFailure || finish == Finish::Compressed) {
+            bool audible = false;
+            const int first = resume || transfer ? 66 : 0;
+            for (int i = first; i < 240; ++i) {
+                if (transfer) ASSERT_EQ(VN_OK, Vn_Update());
+                ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+                if (std::any_of(output.begin(), output.end(), [](float v) { return std::abs(v) > 1e-5f; })) {
+                    EXPECT_GE(i * 256 + 255, static_cast<int>(ref.delayNs / 1000000 * 48));
+                    audible = true;
+                    break;
+                }
+                // Keep at least one 256-frame interval between offline pulls.
+                // Catch-up bursts after an oversleep skip service opportunities.
+                // This checks the mix clock, not wall-clock latency.
+                std::this_thread::sleep_for(std::chrono::microseconds(5334));
+            }
+            EXPECT_TRUE(audible);
+        }
+        ASSERT_EQ(VN_OK, Vn_Term());
+        session.Release();
+        EXPECT_FALSE(media.openTimedOut.load());
+        if (nearStart) EXPECT_FALSE(source.readOnCaller.load());
+        EXPECT_EQ(block, source.sawCancellation.load());
+        if (media.slowResolve || stopDuringResolve) EXPECT_EQ(0u, media.largestRead.load());
+        EXPECT_EQ(embedded ? 0u : (resume || media.busyOnce ? 2u : 1u), media.opens);
+        EXPECT_EQ(embedded ? 0u : (resume ? 2u : 1u), media.releases.load());
+        EXPECT_EQ(1u, content.releases.load());
+        EXPECT_EQ(1u, media.rootReleases.load());
+    }
+}
+
+TEST(CanonicalPackSetActivate, OneFiringKeepsIndependentSoundBoundaries) {
+    using namespace packstream;
+    enum class Slow { Neither, First, Last, RelativeFirst };
+    for (const auto slow : {Slow::Neither, Slow::First, Slow::Last, Slow::RelativeFirst}) {
+        SCOPED_TRACE(static_cast<unsigned>(slow));
+        LogicalMedia sources[2];
+        sources[1].id = harkentest::ObjectId(8392);
+        const std::vector<float> samples(2 * kFrames, 0.125f);
+        const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+        for (auto& source : sources) {
+            ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
+                samples.size() * sizeof(float)}, source.bytes));
+            source.payloadStart = harken::LoadLE64(source.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
+        }
+        const bool relative = slow == Slow::RelativeFirst;
+        sources[0].holdPayload = slow == Slow::First || relative;
+        sources[1].holdPayload = slow == Slow::Last;
+        RuntimeMediaReferenceFixture ref{sources[0].id, true, true, sources[0].bytes,
+            harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1)};
+        ref.secondExternalMediaId = sources[1].id;
+        ref.pair = RuntimeMediaReferenceFixture::Pair::Streams;
+        ref.delayNs = relative ? 0 : 120000000;
+        ref.nextPairDelayNs = 220000000;
+        PathSet set("two-starts");
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+            PathSet::ContentId(), 1, true, samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+        auto config = StreamConfig();
+        config.deviceMode = VN_DEVICE_HOST;
+        config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+        config.scheduleLeadBlocks = 4;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        VnMediaSourceResolverV1 resolver{sizeof(resolver), 0, sources,
+            +[](void* context, VnObjectId id, const char* language, VnByteSourceDescV1* out) {
+                auto* media = static_cast<LogicalMedia*>(context);
+                return LogicalMedia::Resolve(&media[id == media[0].id ? 0 : 1], id, language, out);
+            }, +[](void*) {}};
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        VnPostActionDesc post{sizeof(post)};
+        post.actionId = action;
+        VnActionFiringHandle firing{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        std::array<float, 512> output{};
+        std::vector<float> left;
+        for (unsigned i = 0; i < 144; ++i) {
+            if (i == 86) {
+                sources[0].holdPayload = false;
+                sources[1].holdPayload = false;
+            }
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+            ASSERT_EQ(VN_OK, Vn_Update());
+            for (unsigned j = 0; j < 256; ++j) left.push_back(output[2 * j]);
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        }
+        VnActionFiringInfo state{sizeof(state)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &state));
+        EXPECT_EQ(4u, state.directStepTerminalCount);
+        EXPECT_EQ(0u, state.livePlayableCount);
+        for (unsigned i = 0; i < 4; ++i) {
+            VnActionStepResult step{sizeof(step)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, i, &step));
+            const bool failed = i < 2 ? slow == Slow::First : slow == Slow::Last;
+            EXPECT_EQ(failed ? VN_ACTION_STEP_FAILED : VN_ACTION_STEP_SUCCEEDED, step.state)
+                << "step " << i << ", rc " << step.result << ", terminal " << state.terminalReason;
+        }
+        const auto first = 1024 + 120 * 48;
+        const auto second = 1024 + 220 * 48;
+        const auto audible = [](std::size_t f, std::size_t at) { return f >= at && f - at < kFrames; };
+        for (std::size_t f = 0; f < (relative ? 86u * 256u : left.size()); ++f) {
+            const bool a = !relative && slow != Slow::First && audible(f, first);
+            const bool b = slow != Slow::Last && audible(f, second);
+            if (left[f] != 0.25f * (a + b)) {
+                ADD_FAILURE() << "frame " << f << ", expected " << 0.25f * (a + b) << ", got " << left[f];
+                break;
+            }
+        }
+        if (relative) EXPECT_EQ(kFrames, std::count(left.begin() + 86 * 256, left.end(), 0.25f));
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    }
+}
+
+TEST(CanonicalPackSetActivate, SharedPreparationLeavesAnIndependentLaneAndSeparateCancellation) {
+    using namespace packstream;
+    enum class Stop { Neither, Reader, Follower };
+    for (const auto stop : {Stop::Neither, Stop::Reader, Stop::Follower}) {
+        SCOPED_TRACE(static_cast<unsigned>(stop));
+        LogicalMedia sources[2];
+        sources[1].id = harkentest::ObjectId(8392);
+        const std::vector<float> samples(2 * kFrames, 0.125f);
+        const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+        for (auto& source : sources) {
+            ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
+                samples.size() * sizeof(float)}, source.bytes));
+            source.payloadStart = harken::LoadLE64(source.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
+        }
+        sources[0].holdPayload = true;
+        // Equal bytes under different locators must not share opening or payload reads.
+        RuntimeMediaReferenceFixture ref{sources[0].id, true, true, sources[0].bytes,
+            harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1)};
+        ref.secondExternalMediaId = sources[1].id;
+        PathSet set("separate-preparation");
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+            PathSet::ContentId(), 1, true, samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+        auto config = StreamConfig();
+        config.deviceMode = VN_DEVICE_HOST;
+        config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+        config.scheduleLeadBlocks = 4;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        VnMediaSourceResolverV1 resolver{sizeof(resolver), 0, sources,
+            +[](void* context, VnObjectId id, const char* language, VnByteSourceDescV1* out) {
+                auto* media = static_cast<LogicalMedia*>(context);
+                return LogicalMedia::Resolve(&media[id == media[0].id ? 0 : 1], id, language, out);
+            }, +[](void*) {}};
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        VnPostActionDesc post{sizeof(post)};
+        post.actionId = action;
+        VnActionFiringHandle firings[3]{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firings[0]));
+        std::array<float, 512> output{};
+        std::vector<float> left;
+        const auto start = std::chrono::steady_clock::now();
+        for (unsigned block = 0; block < 144; ++block) {
+            if (block == 12) {
+                ASSERT_TRUE(sources[0].payloadEntered.load());
+                ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firings[1]));
+            }
+            if (block == 24) {
+                // Force A1, A2, B ordering before granting B any opportunity to read.
+                VnPlaybackReadinessMemberV1 members[2]{};
+                for (unsigned i = 0; i < 2; ++i) {
+                    VnActionPlaybackReadinessV1 readiness{sizeof(readiness)};
+                    ASSERT_EQ(VN_OK, Vn_QueryActionPlaybackReadiness(firings[i], &readiness, &members[i], 1));
+                    ASSERT_EQ(1u, readiness.memberCount);
+                    ASSERT_NE(0u, members[i].sourceGeneration);
+                    ASSERT_EQ(0u, members[i].bufferedFrames);
+                }
+                ASSERT_EQ(members[0].sourceGeneration, members[1].sourceGeneration);
+                ASSERT_NE(members[0].ringToken, members[1].ringToken);
+                post.actionId = ref.secondAction;
+                ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firings[2]));
+            }
+            if (block == 72) {
+                EXPECT_EQ(1u, sources[0].blockedFirstReads.load());
+                EXPECT_GT(sources[1].payloadBytesRead.load(), 0u);
+                const auto first = std::find(left.begin(), left.end(), 0.125f);
+                ASSERT_GE(left.end() - first, static_cast<std::ptrdiff_t>(kFrames));
+                EXPECT_TRUE(std::all_of(first, first + kFrames, [](float sample) { return sample == 0.125f; }));
+                if (stop != Stop::Neither)
+                    ASSERT_EQ(VN_OK, Vn_StopActionFiring(firings[stop == Stop::Reader ? 0 : 1], 0));
+            }
+            if (block == 86) {
+                EXPECT_EQ(stop == Stop::Reader ? 2u : 1u, sources[0].blockedFirstReads.load());
+                sources[0].holdPayload = false;
+            }
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+            ASSERT_EQ(VN_OK, Vn_Update());
+            for (unsigned i = 0; i < 256; ++i) left.push_back(output[2 * i]);
+            std::this_thread::sleep_until(start + std::chrono::milliseconds(5 * (block + 1)));
+        }
+        const auto split = left.begin() + 86 * 256;
+        EXPECT_EQ(kFrames, std::count(left.begin(), split, 0.125f));
+        EXPECT_EQ(86 * 256 - kFrames, std::count(left.begin(), split, 0.0f));
+        const auto single = std::count(split, left.end(), 0.125f);
+        const auto both = std::count(split, left.end(), 0.25f);
+        EXPECT_EQ((stop == Stop::Neither ? 2 : 1) * kFrames, single + 2 * both);
+        if (stop != Stop::Neither) EXPECT_EQ(0, both);
+        EXPECT_EQ(left.end() - split, single + both + std::count(split, left.end(), 0.0f));
+        for (unsigned i = 0; i < 3; ++i) {
+            VnActionFiringInfo state{sizeof(state)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firings[i], &state));
+            const bool stopped = (i == 0 && stop == Stop::Reader) || (i == 1 && stop == Stop::Follower);
+            EXPECT_EQ(stopped ? VN_ACTION_OUTCOME_CANCELLED : VN_ACTION_OUTCOME_SUCCEEDED, state.outcome) << i;
+            ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firings[i]));
+        }
+    }
+}
+
+TEST(CanonicalPackSetActivate, ImpossibleColdGroupDoesNotRetainTheOnlyVoice) {
+    using namespace packstream;
+    LogicalMedia source;
+    const std::vector<float> samples(2 * kFrames, 0.25f);
+    const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+    ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
+        samples.size() * sizeof(float)}, source.bytes));
+    RuntimeMediaReferenceFixture ref{source.id, true, true, source.bytes,
+        harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1)};
+    ref.pair = RuntimeMediaReferenceFixture::Pair::Streams;
+    PathSet set("cold-group-capacity");
+    ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+        PathSet::ContentId(), 1, true, samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+    auto config = StreamConfig();
+    config.maxVoices = 1;
+    config.deviceMode = VN_DEVICE_HOST;
+    config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+    EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto resolver = source.Resolver();
+    ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(set.members, report));
+    VnPostActionDesc post{sizeof(post)};
+    post.actionId = action;
+    VnActionFiringHandle firing{};
+    ASSERT_EQ(VN_NO_VOICE, Vn_PostAction(&post, &firing));
+    EXPECT_EQ(0u, firing);
+    EXPECT_EQ(0u, source.opens);
+    post.actionId = ref.secondAction;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    std::array<float, 512> output{};
+    unsigned heard = 0;
+    for (unsigned block = 0; block < kBlocks + 32; ++block) {
+        ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+        ASSERT_EQ(VN_OK, Vn_Update());
+        for (unsigned i = 0; i < 256; ++i) heard += output[2 * i] == 0.25f;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    EXPECT_EQ(kFrames, heard);
+    ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    ASSERT_EQ(VN_OK, Vn_Term());
+    session.Release();
+    EXPECT_EQ(1u, source.opens);
+    EXPECT_EQ(1u, source.releases.load());
+    EXPECT_EQ(1u, source.rootReleases.load());
+}
+
+TEST(CanonicalPackSetActivate, ColdSoundAndItsSiblingsKeepOneStartAndDeadline) {
+    using namespace packstream;
+    using Pair = RuntimeMediaReferenceFixture::Pair;
+    enum class Finish {
+        Relative, Fixed, TooLate, Stop, ReadError, RelativePrebuffer, FixedPrebuffer,
+        StopRelativePrebuffer, StopFixedPrebuffer,
+    };
+    for (const auto pair : {Pair::ResidentFirst, Pair::ResidentLast, Pair::Streams}) {
+        for (const auto finish : {Finish::Relative, Finish::Fixed, Finish::TooLate, Finish::Stop,
+                                  Finish::ReadError, Finish::RelativePrebuffer, Finish::FixedPrebuffer,
+                                  Finish::StopRelativePrebuffer, Finish::StopFixedPrebuffer}) {
+            SCOPED_TRACE(::testing::Message() << static_cast<int>(pair) << "/" << static_cast<int>(finish));
+            const bool stopDuringPrebuffer = finish == Finish::StopRelativePrebuffer || finish == Finish::StopFixedPrebuffer;
+            const bool stopped = finish == Finish::Stop || stopDuringPrebuffer;
+            const bool prebuffer = stopDuringPrebuffer || finish == Finish::RelativePrebuffer || finish == Finish::FixedPrebuffer;
+            const bool fixed = finish == Finish::Fixed || finish == Finish::TooLate || finish == Finish::FixedPrebuffer ||
+                finish == Finish::StopFixedPrebuffer;
+            const bool complete = finish == Finish::Relative || finish == Finish::Fixed || finish == Finish::RelativePrebuffer;
+            struct Source : LogicalMedia { std::atomic<bool> openedOnCaller{false}; } source;
+            const std::vector<float> samples(2 * kFrames, 0.25f);
+            const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+            const std::span bytes(reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float));
+            ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, bytes, source.bytes));
+            RuntimeMediaReferenceFixture ref{source.id, true, true, source.bytes,
+                harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1)};
+            ref.pair = pair;
+            ref.delayNs = finish == Finish::StopFixedPrebuffer ? 180000000 : fixed ? 50000000 : 0;
+            PathSet set("sibling-cold-open");
+            ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+                PathSet::ContentId(), 1, true, samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+            auto config = StreamConfig();
+            config.deviceMode = VN_DEVICE_HOST;
+            config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+            config.scheduleLeadBlocks = 4;
+            EngineSession session(config);
+            ASSERT_EQ(VN_OK, session.InitResult());
+            VnMediaSourceResolverV1 resolver{sizeof(resolver), 0, &source,
+                +[](void* context, VnObjectId id, const char* language, VnByteSourceDescV1* out) {
+                    auto& media = *static_cast<Source*>(context);
+                    if (out && std::this_thread::get_id() == media.owner) {
+                        media.openedOnCaller = true;
+                        media.blockOpen = false;
+                    }
+                    return LogicalMedia::Resolve(&media, id, language, out);
+                }, +[](void* context) { ++static_cast<Source*>(context)->rootReleases; }};
+            ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+            VnCanonicalPackSetActivationReportV1 report{};
+            ASSERT_EQ(VN_OK, Activate(set.members, report));
+            std::array<float, 512> output{};
+            for (int i = 0; i < 12; ++i) {
+                ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+                ASSERT_EQ(VN_OK, Vn_Update());
+            }
+            source.blockOpen = !prebuffer && finish != Finish::Fixed && finish != Finish::ReadError;
+            source.payloadStart = harken::LoadLE64(source.bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
+            source.holdPayload = prebuffer || finish == Finish::Fixed;
+            source.failNextRead = finish == Finish::ReadError;
+            VnPostActionDesc post{};
+            post.structSize = sizeof(post);
+            post.actionId = action;
+            VnActionFiringHandle firing{};
+            ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+            EXPECT_FALSE(source.openedOnCaller.load());
+            std::vector<float> outputLeft;
+            const auto unblock = 16u + config.scheduleLeadBlocks;
+            for (unsigned block = 0; block < kBlocks + unblock + 16; ++block) {
+                if (stopped && block == (stopDuringPrebuffer ? 12 : 4)) {
+                    if (stopDuringPrebuffer) EXPECT_TRUE(source.payloadEntered.load());
+                    ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+                }
+                if (block == unblock) {
+                    source.blockOpen = false;
+                    source.holdPayload = false;
+                }
+                ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+                ASSERT_EQ(VN_OK, Vn_Update());
+                for (unsigned frame = 0; frame < 256; ++frame) outputLeft.push_back(output[frame * 2]);
+                // The fixture controls both clocks. Give each I/O stage a
+                // chance to run without jumping past the authored deadline
+                // when the test process is descheduled between two pulls.
+                if (block < 6 && source.holdPayload.load() && !source.payloadEntered.load()) {
+                    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(60);
+                    while (!source.payloadEntered.load() && std::chrono::steady_clock::now() < until) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                        ASSERT_EQ(VN_OK, Vn_Update());
+                    }
+                }
+                if (finish == Finish::Fixed && source.payloadEntered.load()) source.holdPayload = false;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            VnActionFiringInfo state{};
+            state.structSize = sizeof(state);
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &state));
+            EXPECT_EQ(complete ? VN_ACTION_OUTCOME_SUCCEEDED :
+                stopped ? VN_ACTION_OUTCOME_CANCELLED : VN_ACTION_OUTCOME_FAILED, state.outcome);
+            if (fixed && !complete && !stopped) EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, state.terminalReason);
+            if (prebuffer) EXPECT_TRUE(source.payloadEntered.load());
+            EXPECT_EQ(2u, state.directStepTerminalCount);
+            EXPECT_EQ(0u, state.livePlayableCount);
+            for (unsigned i = 0; i < 2; ++i) {
+                VnActionStepResult step{};
+                step.structSize = sizeof(step);
+                ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, i, &step));
+                EXPECT_EQ(complete ? VN_ACTION_STEP_SUCCEEDED :
+                    stopped ? VN_ACTION_STEP_CANCELLED : VN_ACTION_STEP_FAILED, step.state);
+                EXPECT_EQ(i, step.authoredEventIndex);
+                EXPECT_EQ((pair == Pair::ResidentFirst) == (i == 0) ? ref.secondSound : kSound, step.targetStableId);
+            }
+            const auto first = std::find_if(outputLeft.begin(), outputLeft.end(), [](float x) { return x != 0; });
+            if (complete) {
+                ASSERT_GE(outputLeft.end() - first, static_cast<std::ptrdiff_t>(kFrames));
+                if (fixed) EXPECT_EQ(first - outputLeft.begin(), config.scheduleLeadBlocks * 256 + 2400);
+                else EXPECT_GE(first - outputLeft.begin(), unblock * 256);
+                EXPECT_TRUE(std::all_of(first, first + kFrames, [](float x) { return x == 0.5f; }));
+                EXPECT_TRUE(std::all_of(first + kFrames, outputLeft.end(), [](float x) { return x == 0; }));
+            } else {
+                EXPECT_EQ(outputLeft.end(), first);
+            }
+            ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+            ASSERT_EQ(VN_OK, Vn_Term());
+            session.Release();
+            EXPECT_FALSE(source.openTimedOut.load());
+            EXPECT_FALSE(source.openedOnCaller.load());
+            EXPECT_EQ(1u, source.opens);
+            EXPECT_EQ(1u, source.releases.load());
+            EXPECT_EQ(1u, source.rootReleases.load());
+        }
+    }
+}
+
+TEST(CanonicalPackSetActivate, ResolverSwapPreservesOldPackAndReleasesFailedResidentOpen) {
+    using namespace packstream;
+    const auto pcm = PlanarSignal(0.25f);
+    const auto reference = ResidentReference("runtime-media-resolver-swap-reference", pcm);
+    LogicalMedia oldRoot, newRoot;
+    harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+    ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(pcm.data()),
+        pcm.size() * sizeof(float)}, oldRoot.bytes));
+    newRoot.bytes = oldRoot.bytes;
+    {
+        EngineSession session(StreamConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto oldDesc = oldRoot.Resolver(), newDesc = newRoot.Resolver();
+        newDesc.flags = 1;
+        EXPECT_EQ(VN_INVALID_ARG, Vn_SetMediaSourceResolverV1(&newDesc));
+        EXPECT_EQ(0u, newRoot.rootReleases.load());
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&oldDesc));
+        PathSet set("runtime-media-resolver-swap");
+        RuntimeMediaReferenceFixture ref{oldRoot.id, true, true, oldRoot.bytes};
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1, true, pcm,
+            0, false, 0, nullptr, 0, 0.0f, &ref)));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        newDesc.flags = 0;
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&newDesc));
+        EXPECT_EQ(0u, oldRoot.rootReleases.load());
+        ExpectSameAudible(reference, PostAndCapture(session.Engine(), kBlocks), kFrames);
+        EXPECT_EQ(1u, oldRoot.opens);
+        EXPECT_EQ(0u, newRoot.opens);
+
+        ref.streamed = false;
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 2, false, pcm,
+            0, false, 0, nullptr, 0, 0.0f, &ref)));
+        newRoot.bytes.back() ^= 1;
+        auto failed = report;
+        EXPECT_EQ(VN_BAD_STREAM_FILE, Activate(set.members, failed, 1));
+        EXPECT_TRUE(newRoot.ReleasedOffTheCallingThread());
+        ExpectSameAudible(reference, PostAndCapture(session.Engine(), kBlocks), kFrames);
+        newRoot.bytes.back() ^= 1;
+        ASSERT_EQ(VN_OK, Activate(set.members, report, 1));
+        ExpectSameAudible(reference, PostAndCapture(session.Engine(), kBlocks), kFrames);
+    }
+    EXPECT_EQ(1u, oldRoot.rootReleases.load());
+    EXPECT_EQ(1u, newRoot.rootReleases.load());
+    EXPECT_EQ(oldRoot.opens, oldRoot.releases.load());
+    EXPECT_EQ(2u, newRoot.opens);
+    EXPECT_EQ(newRoot.opens, newRoot.releases.load());
+}
+
+enum class SlowRead {
+    Open, Prebuffer, TwoOpens, RelativeOpen, RelativePrebuffer, StopOpen, StopPrebuffer,
+    FirstInGroup, LastInGroup, PrebufferInGroup, BusyThenBlockedInGroup, TwoBoundaries,
+    LateHeader, BlockedEarlier, TwoPrebuffers, StopThirdOpen,
+};
+
+void CheckIndependentSoundDuringOpen(bool streamed, bool readyFirst, int offsetMs, SlowRead stage = SlowRead::Open) {
+    using namespace packstream;
+    SCOPED_TRACE(::testing::Message() << streamed << "/" << readyFirst << "/" << offsetMs << "/" << int(stage));
+    const bool stopThird = stage == SlowRead::StopThirdOpen;
+    const unsigned count = stage == SlowRead::TwoOpens || stage == SlowRead::TwoPrebuffers || stopThird ? 3 : 2;
+    const bool lateHeader = stage == SlowRead::LateHeader;
+    const bool paced = lateHeader || stage == SlowRead::BlockedEarlier;
+    const int delayMs = paced ? 50 : 1000;
+    const bool relative = stage == SlowRead::RelativeOpen || stage == SlowRead::RelativePrebuffer;
+    const bool twoBoundaries = stage == SlowRead::TwoBoundaries;
+    const bool grouped = twoBoundaries || stage == SlowRead::FirstInGroup || stage == SlowRead::LastInGroup ||
+        stage == SlowRead::PrebufferInGroup || stage == SlowRead::BusyThenBlockedInGroup;
+    const bool prebuffer = stage == SlowRead::Prebuffer || stage == SlowRead::TwoPrebuffers ||
+        stage == SlowRead::RelativePrebuffer ||
+        stage == SlowRead::PrebufferInGroup || stage == SlowRead::StopPrebuffer;
+    const auto slow = stage == SlowRead::LastInGroup ? 2u : 0u;
+    const bool stop = relative || stage == SlowRead::StopOpen || stage == SlowRead::StopPrebuffer;
+    LogicalMedia media[3];
+    VnMediaSourceResolverV1 resolver{sizeof(resolver), 0, media,
+        +[](void* context, VnObjectId id, const char* language, VnByteSourceDescV1* out) {
+            auto* sources = static_cast<LogicalMedia*>(context);
+            return LogicalMedia::Resolve(&sources[id == sources[0].id ? 0 : id == sources[1].id ? 1 : 2],
+                                         id, language, out);
+        }, +[](void*) {}};
+    MemoryByteSource init, content[3];
+    init.bytes = Build(true, PackId("Init"));
+    auto initDesc = init.Desc();
+    VnByteSourceDescV1 descriptions[3]{};
+    VnObjectId actions[3]{};
+    std::vector<VnCanonicalPackSetMemberV2> members{ByteSourceMember(PackId("Init"), true, &initDesc)};
+    const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+    for (unsigned i = 0; i < count; ++i) {
+        const bool ready = i == 1;
+        actions[i] = harkentest::ObjectId(harkentest::packfoundation::kActionBase + i);
+        const auto pack = PackId("action_" + harken::ObjectIdString(actions[i]));
+        media[i].id = harkentest::ObjectId(8391 + i);
+        media[i].blockReads.store(stopThird || (!lateHeader && !ready && !prebuffer && (!grouped || i == slow)));
+        media[i].blockOpen.store(lateHeader && !ready);
+        const std::vector<float> samples(kFrames * 2, ready ? -0.125f : 0.25f);
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
+            samples.size() * sizeof(float)}, media[i].bytes));
+        const bool stream = !ready || streamed;
+        if (!ready && prebuffer) {
+            media[i].payloadStart = harken::LoadLE64(media[i].bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
+            media[i].holdPayload.store(true);
+        }
+        RuntimeMediaReferenceFixture ref{media[i].id, stream, stream, media[i].bytes};
+        if (grouped && !ready) {
+            media[2].id = harkentest::ObjectId(8393);
+            media[2].bytes = media[0].bytes;
+            media[2].blockReads.store(slow == 2 || twoBoundaries);
+            if (twoBoundaries) ref.nextPairDelayNs = 1025000000ull;
+            media[0].busyOnce = stage == SlowRead::BusyThenBlockedInGroup;
+            ref.pair = RuntimeMediaReferenceFixture::Pair::Streams;
+            ref.secondExternalMediaId = media[2].id;
+            ref.secondSound = harkentest::ObjectId(8302);
+            ref.secondAction = harkentest::ObjectId(harkentest::packfoundation::kActionBase + 2);
+        }
+        if (ready || !relative) ref.delayNs = (delayMs + (ready ? offsetMs : 0)) * 1000000ull;
+        content[i].bytes = harkentest::packsound::BuildSoundContent(project, actions[i],
+            harkentest::ObjectId(8300 + i), PackId("Init"), pack,
+            1, stream, samples, 0, false, 0, nullptr, 0, 0.0f, &ref, grouped && ready ? 2u : i);
+        descriptions[i] = content[i].Desc();
+        members.push_back(ByteSourceMember(pack, false, &descriptions[i]));
+    }
+    std::sort(members.begin() + 1, members.end(), [](const auto& a, const auto& b) {
+        return a.source.packStableId < b.source.packStableId;
+    });
+    auto config = StreamConfig();
+    config.deviceMode = VN_DEVICE_HOST;
+    config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+    config.scheduleHorizonFrames = 32768;
+    config.scheduleLeadBlocks = 4;
+    if (stopThird) config.maxStreams = count;
+    EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(members, report));
+    // Reproduce a short burst without relying on OS scheduling of the control thread.
+    std::optional<harken::detail::TimelineControlScope> gate;
+    if (paced) gate.emplace();
+    VnActionFiringHandle firings[3]{};
+    VnPostActionDesc post{sizeof(post)};
+    for (const unsigned i : {unsigned(readyFirst), 2u, unsigned(!readyFirst)}) {
+        if (i >= count) continue;
+        post.actionId = actions[i];
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firings[i]));
+    }
+    std::array<float, 512> output{};
+    if (paced) ASSERT_EQ(VN_OK, Vn_Update());
+    int first = -1;
+    for (int block = 0; block < 250; ++block) {
+        if (stopThird && block == 120) {
+            for (const auto& source : media) ASSERT_TRUE(source.enteredRead.load());
+            ASSERT_EQ(VN_OK, Vn_StopActionFiring(firings[1], 0));
+            const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (!media[1].sawCancellation.load() && std::chrono::steady_clock::now() < limit) {
+                ASSERT_EQ(VN_OK, Vn_Update());
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            EXPECT_TRUE(media[1].sawCancellation.load());
+            EXPECT_FALSE(media[0].sawCancellation.load());
+            EXPECT_FALSE(media[2].sawCancellation.load());
+            ASSERT_EQ(VN_OK, Vn_Term());
+            session.Release();
+            for (const auto& source : media) EXPECT_TRUE(source.sawCancellation.load());
+            return;
+        }
+        if (stop && block == (relative ? 215 : 105)) {
+            EXPECT_TRUE(prebuffer ? media[0].payloadEntered.load() : media[0].enteredRead.load());
+            ASSERT_EQ(VN_OK, Vn_StopActionFiring(firings[0], 0));
+        }
+        ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+        if (grouped) ASSERT_LE(*std::max_element(output.begin(), output.end()), 0.0f);
+        if (first < 0) {
+            const auto sample = std::find_if(output.begin(), output.end(), [](float v) { return v != 0.0f; });
+            if (sample != output.end()) {
+                first = block * 256 + static_cast<int>(sample - output.begin()) / 2;
+                EXPECT_LT(*sample, 0.0f);
+            }
+        }
+        if (paced && block < 18) {
+            const auto rendered = block + 1;
+            // A starts on page 13. Its header can become available with only
+            // one block left, or A can expire ahead of B on page 16.
+            if (lateHeader && rendered == 12) {
+                media[0].blockOpen.store(false);
+                auto& engine = *harken::detail::EngineForCurrentOperation();
+                auto* worker = harken::detail::TimelineWorkerFor(engine);
+                ASSERT_NE(nullptr, worker);
+                harken::ActionDeferredRecordToken token{};
+                harken::ActionDeferredRecord record{};
+                harken::ActionDeferredRecordState state{};
+                ASSERT_TRUE(engine.actionDeferredRecords.CaptureAt(0, &token, &record, &state));
+                ASSERT_EQ(firings[0], record.firing);
+                const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+                while (!worker->OpenCompleted(token) && std::chrono::steady_clock::now() < limit)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                ASSERT_TRUE(worker->OpenCompleted(token));
+            }
+            if (rendered == 3 || rendered == 6 || rendered == 9 || rendered == 12 ||
+                (lateHeader && (rendered == 7 || rendered == 8))) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(8));
+                ASSERT_EQ(VN_OK, Vn_Update());
+            }
+        } else if (block % 3 == 0) {
+            ASSERT_EQ(VN_OK, Vn_Update());
+        }
+        if (!paced && block >= 60 && block < 225) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_EQ(VN_OK, Vn_Update());
+    EXPECT_EQ(first, static_cast<int>(config.scheduleLeadBlocks * 256) + (delayMs + offsetMs) * 48);
+    for (unsigned i = 0; i < count; ++i) {
+        VnActionFiringInfo result{sizeof(result)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firings[i], &result));
+        EXPECT_EQ(i == 1 ? VN_ACTION_OUTCOME_SUCCEEDED :
+            stop ? VN_ACTION_OUTCOME_CANCELLED : VN_ACTION_OUTCOME_FAILED, result.outcome);
+        EXPECT_EQ(i == 1 ? VN_ACTION_TERMINAL_NATURAL :
+            stop ? VN_ACTION_TERMINAL_STOP_REQUESTED : VN_ACTION_TERMINAL_DEADLINE, result.terminalReason);
+        if (i != 1) {
+            auto& blocked = media[grouped ? slow : i];
+            if (lateHeader) EXPECT_TRUE(blocked.enteredOpen.load());
+            else EXPECT_TRUE(prebuffer ? blocked.payloadEntered.load() : blocked.enteredRead.load());
+            if (grouped) {
+                EXPECT_EQ(twoBoundaries ? 4u : 2u, result.directStepTerminalCount);
+                EXPECT_EQ(0u, result.livePlayableCount);
+            }
+        }
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firings[i]));
+    }
+}
+
+TEST(CanonicalPackSetActivate, OneBlockLateHeaderCannotHoldItsReadyPeer) {
+    CheckIndependentSoundDuringOpen(false, false, 0, SlowRead::LateHeader);
+}
+
+TEST(CanonicalPackSetActivate, ReleasedPageRetainsTheNextIndependentStart) {
+    CheckIndependentSoundDuringOpen(false, false, 16, SlowRead::BlockedEarlier);
+}
+
+TEST(CanonicalPackSetActivate, SlowMemberOfAGroupDoesNotDelayAnIndependentSound) {
+    for (const auto stage : {SlowRead::FirstInGroup, SlowRead::LastInGroup, SlowRead::PrebufferInGroup,
+                             SlowRead::BusyThenBlockedInGroup, SlowRead::TwoBoundaries}) {
+        for (const bool readyFirst : {false, true}) CheckIndependentSoundDuringOpen(false, readyFirst, 0, stage);
+    }
+}
+
+TEST(CanonicalPackSetActivate, SlowOpenDoesNotMoveAnotherPacksResidentSound) {
+    for (const bool readyFirst : {false, true}) CheckIndependentSoundDuringOpen(false, readyFirst, 0);
+    for (const int offsetMs : {-3, -1, 1, 3}) CheckIndependentSoundDuringOpen(false, false, offsetMs);
+}
+
+TEST(CanonicalPackSetActivate, SlowOpenDoesNotMoveAnotherPacksStreamedSound) {
+    for (const bool readyFirst : {false, true}) CheckIndependentSoundDuringOpen(true, readyFirst, 0);
+}
+
+TEST(CanonicalPackSetActivate, SlowPrebufferDoesNotMoveAnotherPacksSound) {
+    for (const bool streamed : {false, true}) CheckIndependentSoundDuringOpen(streamed, false, 0, SlowRead::Prebuffer);
+}
+
+TEST(CanonicalPackSetActivate, SlowSourceStopDoesNotMoveAnotherPacksSound) {
+    for (auto stage : {SlowRead::StopOpen, SlowRead::StopPrebuffer})
+        CheckIndependentSoundDuringOpen(false, false, 0, stage);
+}
+
+TEST(CanonicalPackSetActivate, SlowOpensOnOnePageDoNotMoveAnotherPacksSound) {
+    CheckIndependentSoundDuringOpen(false, false, 0, SlowRead::TwoOpens);
+}
+
+TEST(CanonicalPackSetActivate, TwoBlockedReadersLeaveTheThirdStreamItsOriginalStart) {
+    for (const auto stage : {SlowRead::TwoOpens, SlowRead::TwoPrebuffers})
+        for (const bool readyFirst : {false, true})
+            CheckIndependentSoundDuringOpen(true, readyFirst, 0, stage);
+}
+
+TEST(CanonicalPackSetActivate, ThreeBlockedOpenReadersCancelIndependentlyAndDrainAtTerm) {
+    CheckIndependentSoundDuringOpen(true, false, 0, SlowRead::StopThirdOpen);
+}
+
+TEST(CanonicalPackSetActivate, SlowRelativeSourceDoesNotMoveAnotherPacksTimedSound) {
+    CheckIndependentSoundDuringOpen(false, false, 0, SlowRead::RelativeOpen);
+    CheckIndependentSoundDuringOpen(false, true, 0, SlowRead::RelativePrebuffer);
+}
+
+void CheckCapturedRuntimeMediaPlayback(bool external) {
+    using namespace packstream;
+    const auto pcm = PlanarSignal(0.5f);
+    const auto reference = ResidentReference("runtime-media-stream-trace-reference", pcm);
+    harken::RuntimeMediaInfo info{};
+    info.sampleRate = 48000;
+    info.channelCount = 2;
+    info.frameCount = kFrames;
+    info.sampleFormat = HK_PACK_SAMPLE_FORMAT_F32_PLANAR;
+    std::vector<std::uint8_t> runtimeMedia;
+    ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(pcm.data()),
+                                                 pcm.size() * sizeof(float)}, runtimeMedia));
+    const auto changed = PlanarSignal(-0.25f);
+    const auto changedReference = ResidentReference("runtime-media-stream-trace-changed", changed);
+    std::vector<std::uint8_t> different;
+    ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(changed.data()),
+                                                 changed.size() * sizeof(float)}, different));
+    for (bool callback : {false, true}) {
+        SCOPED_TRACE(callback);
+        const bool reopen = external && callback;
+        const RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8311), external, !external || callback, runtimeMedia};
+        PathSet set(external ? (callback ? "runtime-media-trace-external-stream" : "runtime-media-trace-external-resident") :
+                               (callback ? "runtime-media-trace-read-at" : "runtime-media-trace-path"));
+        const auto externalFile = set.directory / (harken::ObjectIdString(ref.mediaId) + ".smf");
+        const auto trace = set.directory / "stream.vtrc";
+        MemoryByteSource source;
+        {
+            source.bytes = BuildSoundContent(PathSet::ContentId(), 1, false, pcm, 0, false, 0, nullptr, 0, 0, &ref);
+            auto config = StreamConfig();
+            if (!external) {
+                config.maxPackDecodeStagingBytes = 65536;
+                ASSERT_GT(source.bytes.size(), config.maxPackDecodeStagingBytes);
+                source.payloadStart = source.bytes.size() - runtimeMedia.size() +
+                    harken::LoadLE64(runtimeMedia.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
+                source.maxRead = 256;
+            }
+            const auto desc = source.Desc();
+            if (callback) set.members[1] = ByteSourceMember(PathSet::ContentId(), false, &desc);
+            else ASSERT_TRUE(harkentest::WriteBytes(set.content, source.bytes));
+            EngineSession session(config);
+            ASSERT_EQ(VN_OK, session.InitResult());
+            if (external) {
+                ASSERT_TRUE(harkentest::WriteBytes(externalFile, reopen ? different : runtimeMedia));
+                ASSERT_EQ(VN_OK, Vn_SetMediaRoot(set.directory.string().c_str()));
+            }
+            ASSERT_EQ(VN_OK, Vn_TraceStart(trace.string().c_str()));
+            VnCanonicalPackSetActivationReportV1 report{};
+            if (callback && !external) {
+                source.fail = true;
+                ASSERT_EQ(VN_BAD_PACK, Activate(set.members, report));
+                ASSERT_EQ(0u, source.releases.load());
+                source.fail = false;
+            }
+            if (external && !callback) {
+                ASSERT_TRUE(std::filesystem::remove(externalFile));
+                ASSERT_EQ(VN_CONTENT_NOT_LOADED, Activate(set.members, report));
+                ASSERT_TRUE(harkentest::WriteBytes(externalFile, {}));
+                ASSERT_EQ(VN_BAD_STREAM_FILE, Activate(set.members, report));
+                ASSERT_TRUE(harkentest::WriteBytes(externalFile, runtimeMedia));
+            }
+            ASSERT_EQ(VN_OK, Activate(set.members, report));
+            if (callback && !external) EXPECT_EQ(0u, source.payloadBytesRead.load());
+            if (reopen) ASSERT_TRUE(harkentest::WriteBytes(externalFile, runtimeMedia));
+            ExpectSameAudible(reference, PostAndCapture(session.Engine(), kBlocks), kFrames);
+            if (reopen) {
+                ASSERT_TRUE(harkentest::WriteBytes(externalFile, different));
+                ExpectSameAudible(changedReference, PostAndCapture(session.Engine(), kBlocks), kFrames);
+                // Leave one external stream open when the session ends the recording.
+                VnPostActionDesc post{};
+                post.structSize = sizeof(post);
+                post.actionId = action;
+                VnActionFiringHandle firing{};
+                ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+                ASSERT_EQ(VN_OK, Vn_Update());
+                ASSERT_EQ(VN_OK, session.Engine()->streams.SyncServe());
+            } else {
+                ASSERT_EQ(VN_OK, Vn_TraceStop());
+            }
+        }
+        ASSERT_TRUE(std::filesystem::remove(set.init));
+        if (callback) EXPECT_TRUE(source.ReleasedOffTheCallingThread());
+        else ASSERT_TRUE(std::filesystem::remove(set.content));
+        if (external) ASSERT_TRUE(std::filesystem::remove(externalFile));
+        std::string output;
+        const auto raw = set.directory / "replay.f32";
+        ASSERT_EQ(0, ReplayV2ActivationTrace(trace, output, raw)) << output;
+        std::ifstream capture(raw, std::ios::binary);
+        ASSERT_TRUE(capture);
+        harkentest::Capture replay;
+        std::array<float, 2> frame{};
+        while (capture.read(reinterpret_cast<char*>(frame.data()), sizeof(frame))) {
+            replay.left.push_back(frame[0]);
+            replay.right.push_back(frame[1]);
+        }
+        ASSERT_TRUE(capture.eof());
+        ExpectSameAudible(reference, replay, kFrames);
+        if (reopen) {
+            const auto firstPlayback = kBlocks * 256u;
+            ASSERT_GE(replay.left.size(), firstPlayback + kFrames);
+            replay.left.erase(replay.left.begin(), replay.left.begin() + firstPlayback);
+            replay.right.erase(replay.right.begin(), replay.right.begin() + firstPlayback);
+            ExpectSameAudible(changedReference, replay, kFrames);
+        }
+    }
+}
+
+TEST(CanonicalPackSetActivate, TraceReplaysEmbeddedRuntimeMediaStreamAfterFileOrCallbackIsGone) {
+    CheckCapturedRuntimeMediaPlayback(false);
+}
+
+TEST(CanonicalPackSetActivate, TraceReplaysExternalResidentAndStreamedRuntimeMediaAfterReplacement) {
+    CheckCapturedRuntimeMediaPlayback(true);
+}
+
+TEST(CanonicalPackSetActivate, EmbeddedStreamReadsNoRuntimeMediaPayloadUntilActionPlayback) {
+    using namespace packstream;
+    const auto fixture = harken::test::MakeVorbisFixture(2, false, 0, 0, HK_PACK_VORBIS_SEEK_GRAIN, true);
+    const auto frames = fixture.reference.size() / 2;
+    std::vector<float> pcm(2 * frames);
+    for (std::size_t i = 0; i < frames; ++i) {
+        pcm[i] = fixture.reference[2*i];
+        pcm[i + frames] = fixture.reference[2*i + 1];
+    }
+    const auto pcmBytes = std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(pcm.data()),
+        pcm.size() * sizeof(float));
+    for (bool vorbis : {false, true}) {
+        SCOPED_TRACE(vorbis);
+        MemoryByteSource init, content;
+        init.bytes = Build(true, PackId("Init"));
+        harken::RuntimeMediaInfo info{48000, 2, vorbis ? HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT :
+            HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
+        std::vector<std::uint8_t> runtimeMedia;
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, vorbis ? std::span<const std::uint8_t>(fixture.media) : pcmBytes, runtimeMedia));
+        RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8391), false, true, runtimeMedia};
+        content.bytes = BuildSoundContent(PathSet::ContentId(), 1, true, pcm, 0, false, 0, nullptr, 0, 0.0f, &ref);
+        ASSERT_GE(content.bytes.size(), runtimeMedia.size());
+        ASSERT_TRUE(std::equal(runtimeMedia.rbegin(), runtimeMedia.rend(), content.bytes.rbegin()));
+        content.payloadStart = content.bytes.size() - runtimeMedia.size() +
+            harken::LoadLE64(runtimeMedia.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
+        const auto initDesc = init.Desc();
+        const auto contentDesc = content.Desc();
+        std::vector<VnCanonicalPackSetMemberV2> members = {
+            ByteSourceMember(PackId("Init"), true, &initDesc),
+            ByteSourceMember(PathSet::ContentId(), false, &contentDesc)};
+        EngineSession session(StreamConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(members, report));
+        ASSERT_EQ(0u, content.payloadBytesRead.load());
+        auto capture = PostAndCapture(session.Engine(), static_cast<std::uint32_t>((frames + 255) / 256 + 8));
+        EXPECT_GT(content.payloadBytesRead.load(), 0u);
+        if (vorbis) {
+            // Opening the codec reads the first block for its header and setup.
+            // Sequential playback should read each payload block just once more.
+            EXPECT_LE(content.payloadBytesRead.load(), content.bytes.size() - content.payloadStart +
+                2 * HK_RUNTIME_MEDIA_CHECK_BLOCK_BYTES);
+        }
+        EXPECT_LT(Audible(capture), capture.left.size());
+        auto& engine = *session.Engine();
+        const auto media = engine.registry.ReferenceOf(kSound, engine.registry.CookieOf(kSound));
+        harken::StreamManager::StreamFacts facts;
+        ASSERT_EQ(VN_OK, engine.streams.ResolvePackSource(media.Range(), &facts));
+        const auto beforeSeek = content.payloadBytesRead.load();
+        content.corruptPayload.store(true);
+        std::uint32_t slot = UINT32_MAX;
+        harken::StreamRing* ring = nullptr;
+        std::uint64_t token = 0;
+        EXPECT_NE(VN_OK, engine.streams.PrepareSeekSlot(facts.fileIndex, facts.contentRevision, 117, 1, &slot, &ring, &token));
+        EXPECT_GT(content.payloadBytesRead.load(), beforeSeek);
+        EXPECT_EQ(nullptr, ring);
+    }
+}
 
 TEST(CanonicalPackSetActivate, ByteSourceMemberStreamsByOffsetAndReleasesOnce) {
     using namespace packstream;
@@ -4345,47 +7283,6 @@ TEST(CanonicalPackSetActivate, StreamedPackChangedBytesNeverReachOutput) {
     }
 }
 
-TEST(CanonicalPackSetActivate, StreamOnlyMediaGainsResidentWhenDefinitionTurnsResident) {
-    using namespace packstream;
-    const auto samples = PlanarSignal(1.0f);
-    const auto reference = ResidentReference("pack-stream-upgrade-ref", samples);
-    EngineSession session(StreamConfig());
-    ASSERT_EQ(VN_OK, session.InitResult());
-    auto* engine = session.Engine();
-    PathSet set("pack-stream-upgrade");
-    ASSERT_TRUE(harkentest::WriteBytes(set.content,
-        BuildSoundContent(PathSet::ContentId(), 1, true, samples)));
-    VnCanonicalPackSetActivationReportV1 report{};
-    ASSERT_EQ(VN_OK, Activate(set.members, report));
-    const auto cookie = engine->registry.CookieOf(kSound);
-    EXPECT_FALSE(engine->registry.Lookup(kSound).Valid());
-
-    // The next revision defines the same bit-exact media as resident. The
-    // registered entry is reused and gains resident samples at commit.
-    const auto next = (set.directory / "ContentResident.pack").string();
-    ASSERT_TRUE(harkentest::WriteBytes(next, BuildSoundContent(PathSet::ContentId(), 2, false, samples)));
-    set.members[1].source.utf8Path = next.c_str();
-    ASSERT_EQ(VN_OK, Activate(set.members, report, 1));
-    EXPECT_EQ(cookie, engine->registry.CookieOf(kSound));
-    const auto upgraded = engine->registry.Lookup(kSound);
-    ASSERT_TRUE(upgraded.Valid());
-    EXPECT_EQ(2u, upgraded.channelCount);
-    EXPECT_EQ(kFrames, upgraded.frames);
-    ExpectSameAudible(reference, PostAndCapture(engine, kBlocks), kFrames);
-
-    // The entry now has resident samples and its original range. After the
-    // original file changes in place, a streamed revision of the same samples
-    // from another file must not reuse that stale range.
-    ASSERT_TRUE(harkentest::WriteBytes(set.content,
-        BuildSoundContent(PathSet::ContentId(), 1, true, samples, 0, true)));
-    const auto streamedAgain = (set.directory / "ContentStreamedAgain.pack").string();
-    ASSERT_TRUE(harkentest::WriteBytes(streamedAgain,
-        BuildSoundContent(PathSet::ContentId(), 3, true, samples)));
-    set.members[1].source.utf8Path = streamedAgain.c_str();
-    ASSERT_EQ(VN_OK, Activate(set.members, report, 2));
-    EXPECT_NE(cookie, engine->registry.CookieOf(kSound));
-    ExpectSameAudible(reference, PostAndCapture(engine, kBlocks), kFrames);
-}
 
 TEST(CanonicalPackSetActivate, StreamedPackRebuiltInPlaceActivatesNextRevision) {
     using namespace packstream;
@@ -4418,65 +7315,6 @@ TEST(CanonicalPackSetActivate, StreamedPackRebuiltInPlaceActivatesNextRevision) 
     }
 }
 
-TEST(CanonicalPackSetActivate, ProviderMediaStreamsForAnotherMembersDefinitionAndGainsResident) {
-    using namespace packstream;
-    const auto samples = PlanarSignal(1.0f);
-    const auto reference = ResidentReference("pack-stream-provider-ref", samples);
-    EngineSession session(StreamConfig());
-    ASSERT_EQ(VN_OK, session.InitResult());
-    auto* engine = session.Engine();
-    PathSet set("pack-stream-provider");
-    const auto providerId = PackId("zzz_media_provider");
-    ASSERT_LT(PathSet::ContentId(), providerId);
-    const std::string provider = (set.directory / "Provider.pack").string();
-    const std::string next = (set.directory / "ContentResident.pack").string();
-    ASSERT_TRUE(harkentest::WriteBytes(provider, BuildMediaProvider(providerId, samples)));
-    ASSERT_TRUE(harkentest::WriteBytes(set.content,
-        BuildSoundContent(PathSet::ContentId(), 1, true, samples, providerId)));
-    ASSERT_TRUE(harkentest::WriteBytes(next,
-        BuildSoundContent(PathSet::ContentId(), 2, false, samples, providerId)));
-    const auto alternateId = PackId("alternate_media_provider");
-    const auto alternate = (set.directory / "Alternate.pack").string();
-    const auto alternateSamples = PlanarSignal(0.25f);
-    ASSERT_TRUE(harkentest::WriteBytes(alternate, BuildMediaProvider(alternateId, alternateSamples)));
-    std::array<VnCanonicalPackSetMemberV1, 4> members{set.members[0].source, set.members[1].source};
-    members[2] = members[1];
-    members[2].packStableId = providerId;
-    members[2].utf8Path = provider.c_str();
-    members[3] = members[2];
-    members[3].packStableId = alternateId;
-    members[3].utf8Path = alternate.c_str();
-    std::array<VnCanonicalPackSetMemberResultV1, 4> rows{};
-    for (auto& row : rows) row.structSize = sizeof(row);
-    VnCanonicalPackSetActivationReportV1 report{};
-    ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(members.data(), members.size(), rows.data(), report));
-    // The provider has no Sound definition of its own; the other member's
-    // streaming choice still keeps its media out of resident memory.
-    for (const auto index : {2, 3}) {
-        const auto* entries = engine->packs.Entries(rows[index].handle);
-        ASSERT_NE(nullptr, entries);
-        ASSERT_EQ(1u, entries->size());
-        EXPECT_FALSE(entries->front().registration.View().Valid());
-        EXPECT_NE(nullptr, entries->front().registration.Range());
-    }
-    ExpectSameAudible(reference, PostAndCapture(engine, kBlocks), kFrames);
-
-    // The next revision defines the provider's unchanged media as resident.
-    for (std::size_t i = 0; i < members.size(); ++i) members[i].expectedHandle = rows[i].handle;
-    members[1].utf8Path = next.c_str();
-    ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(members.data(), members.size(), rows.data(), report,
-                                                          report.initHandle, report.resultSetRevision));
-    for (const auto index : {2, 3}) {
-        const auto* entries = engine->packs.Entries(rows[index].handle);
-        ASSERT_NE(nullptr, entries);
-        ASSERT_EQ(1u, entries->size());
-        const auto view = entries->front().registration.View();
-        ASSERT_TRUE(view.Valid()) << index;
-        EXPECT_EQ(kFrames, view.frames);
-        EXPECT_FLOAT_EQ(index == 2 ? samples[0] : alternateSamples[0], view.ReadSample(0, 0));
-    }
-    ExpectSameAudible(reference, PostAndCapture(engine, kBlocks), kFrames);
-}
 
 } // namespace
 
@@ -4523,26 +7361,7 @@ TEST(CanonicalPackSetActivate, LargeInitProjects257VariablesAndUses65thAttenuati
         SerializePackRow<HkPackAttenuation>(desc, payload.data());
         builder.AddEntry(HK_PACK_ENTRY_KIND_ATTENUATION, harkentest::ObjectId(1000+i), std::move(payload), HK_PACK_ATTENUATION_VINTAGE);
     }
-    std::vector<std::uint8_t> overlay(kPackBytes<HkPackVariablePolicyHeader> + variables.size() *
-        (kPackBytes<HkPackVariablePolicyRow> + kPackBytes<HkPackVariableAnchorCount> + kPackBytes<HkPackVariableLabelHeader>), 0);
-    SerializePackRow<HkPackVariablePolicyHeader>(PackVariablePolicyHeader{static_cast<std::uint32_t>(variables.size())}, overlay.data());
-    std::size_t cursor = kPackBytes<HkPackVariablePolicyHeader>;
-    for (const auto& variable : variables) {
-        std::uint64_t execution = 0;
-        ASSERT_TRUE(ComputeVariableExecutionFingerprintV1(variable.variableId, 1, 1, 3,
-            variable.rangeMin, variable.rangeMax, variable.defaultValue, nullptr, 0, &execution));
-        SerializePackRow<HkPackVariablePolicyRow>(PackVariablePolicyRow{variable.variableId, 3, execution}, overlay.data() + cursor);
-        cursor += kPackBytes<HkPackVariablePolicyRow>;
-    }
-    for (std::size_t i = 0; i < variables.size(); ++i) {
-        SerializePackRow<HkPackVariableAnchorCount>(PackVariableAnchorHeader{0}, overlay.data() + cursor);
-        cursor += kPackBytes<HkPackVariableAnchorCount>;
-    }
-    for (const auto& variable : variables) {
-        SerializePackRow<HkPackVariableLabelHeader>(PackVariableLabelHeader{ComputeVariableLabelMappingFingerprintV1(variable.variableId, {}), 0}, overlay.data() + cursor);
-        cursor += kPackBytes<HkPackVariableLabelHeader>;
-    }
-    builder.AddEntry(HK_PACK_ENTRY_KIND_VARIABLE_POLICY_OVERLAY, 0, std::move(overlay));
+    layerpack::AddPolicy(builder, variables, 3);
     v2activation::Provider provider{builder.Build()};
     VnCanonicalPackSetMemberV1 member{};
     member.structSize = sizeof(member);

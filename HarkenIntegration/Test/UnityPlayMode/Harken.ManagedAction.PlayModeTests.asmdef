@@ -1,0 +1,11 @@
+{
+  "name": "Harken.ManagedAction.PlayModeTests",
+  "references": [
+    "Harken.Core",
+    "Harken.Unity"
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ],
+  "autoReferenced": false
+}

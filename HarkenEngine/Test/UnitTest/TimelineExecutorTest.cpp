@@ -1340,6 +1340,38 @@ TEST(TimelineArmTable, CapacityAt95_100_101) {
     EXPECT_EQ(table.LiveCount(), kCapacity);
 }
 
+TEST(TimelineArmTable, FixedBatchRefusalNeverPublishesAnEarlierMember) {
+    using namespace harken;
+    TimelineArmTable table(2);
+    std::array<TimelineArmToken, 2> arms{};
+    for (std::uint32_t i = 0; i < arms.size(); ++i) {
+        ASSERT_TRUE(table.Reserve(i, 1, 1024, 1024, 1, {}, &arms[i]));
+    }
+    ASSERT_TRUE(table.AcknowledgeApplied(arms[0], 1));
+    const auto state = [&](std::size_t i) { return table.Resolve(arms[i])->state.load(); };
+    EXPECT_EQ(ArmPublishStatus::Invalid, table.PublishFixedBatch(arms.data(), arms.size(), 1024));
+    EXPECT_EQ(ArmState::Armed, state(0));
+    EXPECT_EQ(ArmState::PendingApply, state(1));
+    ASSERT_TRUE(table.AcknowledgeApplied(arms[1], 2));
+    auto stale = arms;
+    ++stale[1].generation;
+    EXPECT_EQ(ArmPublishStatus::Invalid, table.PublishFixedBatch(stale.data(), stale.size(), 1024));
+    EXPECT_EQ(ArmPublishStatus::Invalid, table.PublishFixedBatch(arms.data(), arms.size(), 1025));
+    auto* second = table.Resolve(arms[1]);
+    ASSERT_NE(nullptr, second);
+    ASSERT_FALSE(second->reservation.test_and_set(std::memory_order_acquire));
+    EXPECT_EQ(ArmPublishStatus::DeferredReservation, table.PublishFixedBatch(arms.data(), arms.size(), 1024));
+    second->reservation.clear(std::memory_order_release);
+    EXPECT_EQ(ArmState::Armed, state(0));
+    EXPECT_EQ(ArmState::Armed, state(1));
+    ASSERT_EQ(ArmPublishStatus::Published, table.PublishFixedBatch(arms.data(), arms.size(), 1024));
+    for (std::size_t i = 0; i < arms.size(); ++i) {
+        EXPECT_EQ(ArmState::Published, state(i));
+        ASSERT_TRUE(table.Start(arms[i], 5));
+        EXPECT_TRUE(table.Tombstone(arms[i], 6));
+    }
+}
+
 TEST(TimelineArmTable, PendingImmediateBindsOnlyAfterAckAndBeforePublication) {
     harken::TimelineArmTable table(2);
     harken::TimelineArmToken direct{};
@@ -2993,6 +3025,32 @@ TEST(TimelineExecutor, FrozenOrderingSurvivesDecodeAndLegacyLateDispatch) {
         }
         EXPECT_LT(sink.orders[0], sink.orders[1]);
     }
+}
+
+TEST(TimelineExecutor, CancellingTransientStopPreservesSourceAndReusedArmStillOwnsItsBinding) {
+    harken::ScheduledTransactionPool pool;
+    ASSERT_TRUE(pool.Reset(PoolConfig(), 0, 1));
+    harken::TimelineArmTable arms(1);
+    Sink sink;
+    harken::TimelineExecutor executor;
+    ASSERT_TRUE(executor.Reset(256, 16, &pool, &arms, &sink));
+    harken::TimelineArmToken stop{}, start{};
+    ASSERT_TRUE(arms.Prepare(0, 1, 512, 256, 1, {}, &stop,
+                             harken::TimelineArmOperationKind::TransientControl));
+    ASSERT_TRUE(arms.CommitPrepared(stop));
+    ASSERT_TRUE(arms.RequestCancel(stop));
+    executor.ExecuteQuantum(0);
+    EXPECT_EQ(0u, sink.cancelCount);
+    ASSERT_TRUE(arms.Reclaim(stop, 1));
+
+    ASSERT_TRUE(arms.Reserve(0, 2, 768, 512, 2, {}, &start));
+    ASSERT_EQ(stop.slot, start.slot);
+    ASSERT_NE(stop.generation, start.generation);
+    EXPECT_FALSE(arms.RequestCancel(stop));
+    ASSERT_TRUE(arms.RequestCancel(start));
+    executor.ExecuteQuantum(1);
+    EXPECT_EQ(1u, sink.cancelCount);
+    ASSERT_TRUE(arms.Reclaim(start, 2));
 }
 
 TEST(TimelineExecutor, CancelledTransactionDoesNotValidateObsoletePayload) {
