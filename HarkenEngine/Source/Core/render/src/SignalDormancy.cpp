@@ -393,17 +393,12 @@ bool SignalRenderPlan::AdoptContinuityFrom(SignalRenderPlan& previous) noexcept 
         // A whole-exchange swap never changes the number of inputs.
         if (!mapping->exchangeContinuous && prior != UINT32_MAX) {
             auto& target = nodes_[relations_[i].target];
-            const auto oldTarget = previous.nodes_[previous.relations_[prior].target].target;
-            const bool wasMulti = previous.exchange_.HasMultipleInputs(oldTarget);
-            const bool isMulti = exchange_.HasMultipleInputs(target.target);
             auto& send = exchange_.m_connections[i];
-            if (!wasMulti && isMulti) {
+            const auto& old = previous.exchange_.m_connections[prior];
+            // Only the first promotion needs the receiver detector. Once
+            // independent, the exchange migrates energy and baseline together.
+            if (!old.independentImpact && send.independentImpact)
                 target.receiver.ExportSingleSendDetector(send.energy, send.baseline);
-            } else if (wasMulti && !isMulti) {
-                target.receiver.AdoptSingleSendBaseline(send.baseline);
-                send.energy = {};
-                send.baseline = 0;
-            }
         }
         if (prior == UINT32_MAX || relations_[i].level != previous.relations_[prior].level) {
             nodes_[relations_[i].source].activity = {};

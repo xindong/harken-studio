@@ -3799,7 +3799,7 @@ TEST(VoicePool, CollectiveSignalStagesShareActualInstancesAcrossSerialAndWorkerR
                 ASSERT_FALSE(result.signalFailed);
                 ASSERT_TRUE(signals->CommitBlock());
             }
-            const double expected = .4 * (1 - .5184 * std::pow(.3 / 1.2, 3));
+            const double expected = .4 * (1 - .75 * std::pow(.3 / 1.2, 3));
             for (std::uint32_t n = 0; n < kBlockFrames; ++n) {
                 EXPECT_NEAR(output[channels][n], expected, 1e-5);
                 EXPECT_FLOAT_EQ(output[channels][n], output[channels * 2][n]);

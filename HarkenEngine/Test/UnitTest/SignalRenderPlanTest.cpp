@@ -19,9 +19,10 @@ struct Member {
     SignalMemberImage Image(std::uint32_t count) { return {&plane, &out, {nodes.data(), count}, 0, kFrames}; }
 };
 
-TEST(SignalRenderPlan, SilentSendEditsKeepTheRetainedImpactHistory) {
+void CheckSendEditHistory(bool removeAudibleSend) {
     for (auto kind : {SignalEndpointKindV1::Sound, SignalEndpointKindV1::Bus})
     for (bool multi : {false, true}) {
+        if (removeAudibleSend && !multi) continue;
         SCOPED_TRACE(::testing::Message() << static_cast<int>(kind) << '/' << multi);
         auto prepare = [kind](bool two) {
             std::array nodes{SignalRenderNodeInput{kind}, SignalRenderNodeInput{kind},
@@ -48,7 +49,14 @@ TEST(SignalRenderPlan, SilentSendEditsKeepTheRetainedImpactHistory) {
             const auto render = [&](SignalRenderPlan& plan, Member& target) {
                 Member source, silent;
                 source.nodes[0] = 0; silent.nodes[0] = 1; target.nodes[0] = 2;
-                source.pcm.fill(i < 220 ? .3f : i < 280 ? .42f : .85f);
+                if (removeAudibleSend) {
+                    source.pcm.fill(.1f);
+                    // The exchange reads the previous block. Match the PCM on
+                    // both paths while only one plan drops the second send.
+                    silent.pcm.fill(i < 231 ? .6f : 0.f);
+                } else {
+                    source.pcm.fill(i < 220 ? .3f : i < 280 ? .42f : .85f);
+                }
                 target.pcm.fill(1);
                 const std::array members{source.Image(1), silent.Image(1), target.Image(1)};
                 ASSERT_TRUE(plan.BeginBlock(Block(i)));
@@ -68,6 +76,14 @@ TEST(SignalRenderPlan, SilentSendEditsKeepTheRetainedImpactHistory) {
             ASSERT_EQ(expected.pcm, actual.pcm) << i;
         }
     }
+}
+
+TEST(SignalRenderPlan, SilentSendEditsKeepTheRetainedImpactHistory) {
+    CheckSendEditHistory(false);
+}
+
+TEST(SignalRenderPlan, RemovingAudibleSendKeepsIndependentImpactHistory) {
+    CheckSendEditHistory(true);
 }
 
 TEST(SignalRenderPlan, SignedCancellationUsesOneSharedDefinitionReceiver) {

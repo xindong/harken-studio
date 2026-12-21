@@ -37,7 +37,8 @@ inline constexpr double kDuckingReleaseMs = 40.0;
 inline constexpr double kDuckingReference = .72;
 
 inline double DuckingRelativeDepth(double normalizedEnergy) noexcept {
-    return normalizedEnergy * std::sqrt(normalizedEnergy) / kDuckingReference;
+    const double ratio = std::sqrt(normalizedEnergy) / kDuckingReference;
+    return .75 * ratio * ratio * ratio;
 }
 
 struct DuckingPreparedParameters {
@@ -94,7 +95,7 @@ struct DuckingSustain {
     std::uint32_t rearm = 0, transient = 0, tail = 0, transition = 0;
     bool smoothing = false;
 
-    double Process(double gain, double energy, const DuckingPreparedParameters& p,
+    double Process(double& gain, double desired, double energy, const DuckingPreparedParameters& p,
                    const double* impacts, std::uint32_t n, double scaleSquared) noexcept {
         const bool active = energy * scaleSquared > .0001;
         const double onset = impacts ? impacts[n] : DuckingImpactEnergy(energy, baseline, p.baseline);
@@ -107,9 +108,13 @@ struct DuckingSustain {
         }
         const bool sustain = tail && !transient;
         if (sustain != smoothing) {
+            // A quiet tail must release from the audible gain. Only a new
+            // transient needs to catch up with the fast detector trajectory.
+            if (!sustain && !transient)
+                gain = desired + p.release * (output - desired);
+            if (sustain && !transition) output = gain;
+            transition = sustain || !transient ? 0 : p.transitionFrames;
             smoothing = sustain;
-            transition = sustain ? 0 : p.transitionFrames;
-            if (sustain) output = gain;
         }
         if (smoothing) output = gain + p.release * (output - gain);
         else if (transition) {
@@ -163,12 +168,6 @@ public:
     void ExportSingleSendDetector(std::array<double, kMaxChannels>& energy, double& baseline) const noexcept {
         energy = m_energy;
         baseline = m_sustain.baseline;
-    }
-
-    // Keep the mixed attenuation envelope and the audible gain continuous.
-    // Only the impact reference changes owners on return to a single send.
-    void AdoptSingleSendBaseline(double baseline) noexcept {
-        m_sustain.baseline = baseline;
     }
 
     // Audio owner only, after all actual main/detector/reference inputs are
@@ -364,7 +363,7 @@ public:
                     ? m_parameters.attack : m_parameters.release;
                 gain = desired + coefficient * (gain - desired);
                 gains[n] = (feedback || !sidechain) ? gain
-                    : m_sustain.Process(gain, sideEnergy, m_parameters, impacts, n, scaleSquared);
+                    : m_sustain.Process(gain, desired, sideEnergy, m_parameters, impacts, n, scaleSquared);
             }
 #if defined(_M_X64) || defined(__x86_64__)
             if constexpr (Two) {

@@ -110,7 +110,7 @@ public:
                 next.m_singletonRepresentative[target] = representative[source];
             }
             // The first multi-input send in processing order owns the block's
-            // impact energies. Singleton targets keep their float PCM detector.
+            // impact energies. Fresh singletons use their receiver detector.
             std::fill(representative.begin(), representative.end(), UINT32_MAX);
             std::size_t lanes = 0;
             for (std::uint32_t target = 0; target < targets; ++target) {
@@ -119,6 +119,7 @@ public:
                 for (auto j = first; j < end; ++j) {
                     const auto index = next.m_order[j];
                     auto& send = next.m_connections[index];
+                    send.independentImpact = true;
                     auto& owner = representative[send.source];
                     if (owner == UINT32_MAX) {
                         owner = index;
@@ -188,7 +189,7 @@ public:
             if (!read || representative == UINT32_MAX || representative == target) continue;
             const auto& a = m_connections[m_order[m_targetOffsets[target]]];
             const auto& b = m_connections[m_order[m_targetOffsets[representative]]];
-            if (a.hasPrevious == b.hasPrevious && SameTrajectory(a.gain, b.gain))
+            if (!a.independentImpact && a.hasPrevious == b.hasPrevious && SameTrajectory(a.gain, b.gain))
                 m_targetAlias[target] = representative;
         }
         for (std::uint32_t target = 0; target < m_targets; ++target) {
@@ -197,7 +198,8 @@ public:
                 m_connections[m_order[first]].gain.Advance(identity.frames);
                 continue;
             }
-            if (read && end - first == 1 && m_connections[m_order[first]].hasPrevious) {
+            if (read && end - first == 1 && !m_connections[m_order[first]].independentImpact &&
+                m_connections[m_order[first]].hasPrevious) {
                 auto& connection = m_connections[m_order[first]];
                 const auto* source = Source(m_readBank, connection.source);
                 auto* output = m_targetPcm.data() + target * m_planeSamples;
@@ -347,9 +349,11 @@ public:
         return target < m_targets && m_targetOffsets[target + 1] - m_targetOffsets[target] > 1;
     }
 
-    // Single sends reuse the receiver's detector, including aliased PCM.
+    // After other inputs disappear the retained detector still owns a
+    // different history from the receiver's mixed attenuation envelope.
     const double* Impacts(std::uint32_t target) const noexcept {
-        if (!m_open || !HasMultipleInputs(target))
+        if (!m_open || !HasTargetInput(target) ||
+            !m_connections[m_order[m_targetOffsets[target]]].independentImpact)
             return nullptr;
         return m_impacts.data() + static_cast<std::size_t>(target) * m_format.capacityFrames;
     }
@@ -413,6 +417,7 @@ private:
             next.gain = old.gain;
             next.energy = old.energy;
             next.baseline = old.baseline;
+            next.independentImpact = next.independentImpact || old.independentImpact;
             next.hasPrevious = old.hasPrevious;
         }
         m_previous = previous.m_previous;
@@ -479,7 +484,7 @@ private:
         std::array<double, kMaxChannels> energy{};
         double baseline = 0;
         std::uint32_t impactOwner = UINT32_MAX, impactLane = UINT32_MAX;
-        bool hasPrevious = true, reuseImpact = false;
+        bool hasPrevious = true, reuseImpact = false, independentImpact = false;
 
         bool DetectorSilent() const noexcept {
             return baseline == 0 && std::all_of(energy.begin(), energy.end(), [](double e) { return e == 0; });
