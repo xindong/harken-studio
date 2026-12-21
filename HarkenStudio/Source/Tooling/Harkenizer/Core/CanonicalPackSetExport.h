@@ -4,14 +4,62 @@
 
 #include <harken_studio/ObjectId.h>
 
+#include <QJsonArray>
+#include <QMultiHash>
 #include <QString>
+#include <memory>
+#include <optional>
 #include <set>
 #include <vector>
 #include <utility>
 
+class QLockFile;
+
 namespace harken::studio {
 
 struct PackBuildPlan;
+
+struct PackOutputApproval
+{
+    QMultiHash<QString, QString> writes;
+    QMultiHash<QString, QString> removals;
+
+    void addWrite(const QString& path);
+    void addRemove(const QString& path);
+    bool allowsWrite(const QString& path, QString* error = nullptr) const;
+    bool allowsRemove(const QString& path, QString* error = nullptr) const;
+};
+
+struct PackOutputPreflightPlatform
+{
+    QString platform;
+    bool known = false;
+    ProjectPlatform definition;
+    QString outputDir;
+    std::shared_ptr<const PackBuildPlan> buildPlan;
+    std::shared_ptr<QLockFile> platformLock;
+    bool lockedByOther = false;
+    bool restored = false;
+    ProjectPackExporter::ExportResult restoredResult;
+    std::vector<ProjectPackExporter::PackBuildRecord> restoredRecords;
+};
+
+struct PackOutputPreflightResult
+{
+    bool canceled = false;
+    QJsonArray blockedPaths;
+    QString error;
+    std::shared_ptr<const PackOutputApproval> approval;
+    std::vector<PackOutputPreflightPlatform> platforms;
+    QStringList skippedWaveformCleanupDirs;
+    std::vector<std::pair<QString, std::shared_ptr<QLockFile>>> waveformLocks;
+};
+
+PackOutputPreflightResult PreflightPackOutputs(
+    const QString& outputRoot, const ProjectData& project,
+    const QStringList& platforms, const ProjectPackExporter::ExportOptions& options,
+    const std::optional<ProjectPackExporter::RedundantExportScope>& cleanupScope,
+    const std::function<bool()>& cancelCheck);
 
 struct CanonicalPackSetExportRequest
 {

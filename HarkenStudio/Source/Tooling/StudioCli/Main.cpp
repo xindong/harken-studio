@@ -136,7 +136,7 @@ QString commandHelp(const QString& command)
             "--timeout is the per-operation wait, 1-86400 seconds (default 300).\n\n"
             "Example: HarkenStudioCLI init ./GameAudio --json\n")},
         {QStringLiteral("shell"), QStringLiteral(
-            "Usage: HarkenStudioCLI shell [--project <path>] [--timeout <sec>] [--json] [--verbose]\n\n"
+            "Usage: HarkenStudioCLI shell [--project <path> | --instance <id>] [--no-wait] [--timeout <sec>] [--json] [--verbose]\n\n"
             "Keep a project and runtime session open, or use --instance <id> to connect to Studio.\n"
             "--instance and --project are mutually exclusive. Enter one command per line:\n"
             "  command {\"argument\":\"value\"}\n"
@@ -149,6 +149,7 @@ QString commandHelp(const QString& command)
             "  save_project      Save changes explicitly.\n"
             "  exit              Exit when no unsaved changes remain.\n"
             "  exit --discard    Discard unsaved edits and exit.\n\n"
+            "--no-wait returns asynchronous operation handles immediately. Poll or cancel using operation arguments.\n"
             "Redirected input or output automatically uses one JSON response per line.\n"
             "A command error leaves the session open; inspect each response's status.\n"
             "Independent sessions: EOF fails if edits are unsaved.\n"
@@ -273,6 +274,7 @@ int main(int argc, char* argv[])
     parser.addOption({QStringList{QStringLiteral("i"), QStringLiteral("input")}, QStringLiteral("Read UTF-8 JSON from a file, or - for stdin."), QStringLiteral("file")});
     parser.addOption({QStringLiteral("json"), QStringLiteral("Write compact JSON without human-oriented formatting.")});
     parser.addOption({QStringLiteral("save"), QStringLiteral("Save the active project after successful execution.")});
+    parser.addOption({QStringLiteral("no-wait"), QStringLiteral("Return asynchronous operation handles immediately (shell only).")});
     parser.addOption({QStringLiteral("timeout"), QStringLiteral("Maximum wait for an asynchronous operation, in seconds."), QStringLiteral("seconds"), QStringLiteral("300")});
     parser.addOption({QStringLiteral("verbose"), QStringLiteral("Include debug diagnostics on stderr.")});
     parser.addOption({QStringLiteral("all"), QStringLiteral("Build every Action for the requested platforms.")});
@@ -365,7 +367,9 @@ int main(int argc, char* argv[])
         allowed.append(QStringLiteral("timeout"));
     } else if (command != QStringLiteral("instances")) {
         allowed.append({QStringLiteral("project"), QStringLiteral("timeout")});
-        if (command != QStringLiteral("shell"))
+        if (command == QStringLiteral("shell"))
+            allowed.append(QStringLiteral("no-wait"));
+        else
             allowed.append({QStringLiteral("args"), QStringLiteral("input"), QStringLiteral("i"), QStringLiteral("save")});
     }
     for (const auto& option : parser.optionNames()) {
@@ -409,6 +413,7 @@ int main(int argc, char* argv[])
         if (!harken::studio::cli::succeeded(connected)) return output(connected, wantsJson);
     }
     if (command == QStringLiteral("shell")) {
+        session.setNoWait(parser.isSet(QStringLiteral("no-wait")));
         if (parser.isSet(QStringLiteral("project"))) {
             const auto opened = session.open(parser.value(QStringLiteral("project")), seconds * 1000,
                 [] { return interrupted != 0; });

@@ -9,6 +9,7 @@ import struct
 import subprocess
 import tempfile
 import threading
+import time
 import wave
 from pathlib import Path
 
@@ -768,6 +769,61 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         stale = redundant_pack(single_output)
         assert execute("export_pack", {**single_args, "action_name": "PlayTone"})["result"]["success"]
         assert stale.exists()
+
+        # Verify CLI build rejects read-only outputs with OUTPUT_NOT_WRITABLE and leaves files untouched
+        readonly_output = root / "readonly-build"
+        assert call(*default_flags[:-2], "--output", str(readonly_output), "--force")["result"]["success"]
+        readonly_files = {p.relative_to(readonly_output): p.read_bytes()
+                          for p in readonly_output.rglob("*") if p.is_file()}
+        target_pack = next(p for p in readonly_output.rglob("PlayTone.bytes") if p.is_file())
+        original_mode = target_pack.stat().st_mode
+        try:
+            target_pack.chmod(0o444)
+            blocked = call(*default_flags[:-2], "--output", str(readonly_output), "--force", exit_code=1)
+            assert blocked["code"] == "OUTPUT_NOT_WRITABLE", blocked
+            blocked_paths = [Path(item["path"]).resolve() for item in blocked["result"]["blocked_paths"]]
+            assert target_pack.resolve() in blocked_paths, blocked
+            after_files = {p.relative_to(readonly_output): p.read_bytes()
+                           for p in readonly_output.rglob("*") if p.is_file()}
+            assert after_files == readonly_files
+        finally:
+            target_pack.chmod(original_mode)
+
+        # Verify shell --no-wait returns async handle immediately and polling reaches end state
+        assert call("exec", "get_project_info", "--project", str(project), "--no-wait", exit_code=2)["code"] == "USAGE"
+        async_output = root / "shell-no-wait-export"
+        proc = subprocess.Popen(
+            [str(cli), "shell", "--project", str(project), "--no-wait", "--json"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=environment, text=True, encoding="utf-8")
+        try:
+            assert proc.stdin is not None and proc.stdout is not None
+            proc.stdin.write("export_pack " + json.dumps({
+                "output_path": str(async_output), "platform_id": platform, "force": True}) + "\n")
+            proc.stdin.flush()
+            started = json.loads(proc.stdout.readline())
+            assert started["status"] == "ok" and started["result"]["async"] is True, started
+            run_id = started["result"]["run_id"]
+            final_status = None
+            for _ in range(300):
+                proc.stdin.write("get_pack_build_status " + json.dumps({"run_id": run_id}) + "\n")
+                proc.stdin.flush()
+                polled = json.loads(proc.stdout.readline())
+                assert polled["status"] == "ok", polled
+                if not polled["result"]["in_progress"]:
+                    final_status = polled["result"]
+                    break
+                time.sleep(0.02)
+            assert final_status is not None and final_status["state"] == "succeeded", final_status
+            assert final_status["result"]["status"] == "ok", final_status
+            proc.stdin.write("exit\n")
+            proc.stdin.flush()
+            proc.stdin.close()
+            assert proc.wait(timeout=60) == 0, proc.stderr.read() if proc.stderr else ""
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=10)
         saved = authored_contents()
 
         journal = project_dir.with_name(project_dir.name + ".harken-project-transaction.json")

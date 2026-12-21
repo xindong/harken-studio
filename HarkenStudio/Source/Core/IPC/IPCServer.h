@@ -7,7 +7,6 @@
 #include <QVector>
 #include <QMap>
 #include <QSet>
-#include <atomic>
 #include <functional>
 #include <memory>
 
@@ -27,7 +26,6 @@ class MainWindow;
 class AudioEngine;
 class ProjectManager;
 class AssetImporter;
-struct ProjectData;
 class InspectorPanel;
 class ObjectSearchIndex;
 class VBus;
@@ -261,7 +259,6 @@ private:
     QJsonObject handleExportPack(const QJsonObject& args);
     QJsonObject handleGetPackBuildStatus(const QJsonObject& args);
     QJsonObject handleCancelPackBuild(const QJsonObject& args);
-    void finishPackBuild();
     QJsonObject handleGetPackInfo(const QJsonObject& args);
     QJsonObject handleValidatePack(const QJsonObject& args);
     QJsonObject handleGetPackDependencies(const QJsonObject& args);
@@ -328,14 +325,6 @@ private:
     AIDispatchPolicy aiDispatchPolicy_;
     QMap<QString, CommandHandler> commandHandlers_;
     QMap<quintptr, QJsonObject> activePlaybacks_;
-    bool packBuildInProgress_ = false;
-    int packBuildProgress_ = 0;
-    QString packBuildMessage_;
-    QJsonObject packBuildResult_;
-    std::function<void()> packBuildCompletion_;
-    std::weak_ptr<ProjectData> packBuildProject_;
-    QThread* packBuildThread_ = nullptr;
-    std::shared_ptr<std::atomic_bool> packBuildCancel_;
     std::unique_ptr<ObjectSearchIndex> searchIndex_;
     QMap<QTcpSocket*, QByteArray> binaryBuffers_;
 };

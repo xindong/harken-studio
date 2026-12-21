@@ -14,7 +14,6 @@
 #include <QUndoStack>
 #include <QStackedWidget>
 #include <QPointer>
-#include <QThread>
 #include <QMap>
 #include <QHash>
 #include <QVariant>
@@ -101,6 +100,8 @@ namespace harken::studio {
 namespace harken::studio {
 
 namespace Monitor { class EventCaptureController; }
+
+struct PackGenerationRecord;
 
 class MainWindow : public QMainWindow
 {
@@ -347,17 +348,7 @@ private:
                               const QStringList& packPaths = {},
                                bool includeUnchecked = false,
                                bool forceReexport = false);
-    void recordPackGenerationResult(const QString& packName, const QUuid& objectGuid,
-                                    bool success, const QString& outputPath,
-                                    const QString& error, qint64 bytes,
-                                    qint64 elapsedMs, const QString& platform,
-                                    const QString& source = QString(),
-                                    const QString& warnings = QString(),
-                                    const QString& statusOverride = QString(),
-                                    const QString& language = QString(),
-                                    const QJsonObject* platformDefinition = nullptr,
-                                    const QString& unitKey = QString(),
-                                    bool canceled = false);
+    static void logPackGenerationResult(const PackGenerationRecord& row);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -448,7 +439,7 @@ private:
 
     ProjectExplorer* projectExplorer_ = nullptr;
     AssistantPanel* assistantPanel_ = nullptr;
-    QList<QPointer<QThread>> packExportThreads_;
+    bool destroying_ = false;
 
     harken::studio::AuditionManager* auditionManager_ = nullptr;
     bool auditionStopRequested_ = false;

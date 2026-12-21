@@ -7,6 +7,8 @@
 #include "Core/CommandArgumentValidator.h"
 #include "Core/IPC/IPCServer.h"
 #include "Core/IPC/StudioInstanceTransport.h"
+#include "Core/PackBuildRunner.h"
+#include "Core/PackGenerationRecord.h"
 #include "Core/ProjectInstance.h"
 #include "Core/ProjectLocator.h"
 #include "Core/ProjectManager.h"
@@ -219,8 +221,14 @@ QJsonObject StudioSession::executeOnce(const QString& name, const QJsonObject& a
     state_->engine.serviceRuntime();
     const auto settled = waitForProjectClose(timeoutMs, canceled);
     if (!succeeded(settled)) return settled;
-    if (name == QStringLiteral("open_project"))
+    if (name == QStringLiteral("open_project")) {
+        if (harken::studio::PackBuildRunner::instance().isRunning()
+            || harken::studio::PackGenerationRecordStore::instance().isExporting()) {
+            return failure(CommandError::kPackBuildInProgress,
+                QStringLiteral("The project is read-only while packs are being exported. Wait for completion or cancel_pack_build."));
+        }
         return open(args.value(QStringLiteral("path")).toString(), timeoutMs, canceled);
+    }
     std::shared_ptr<harken::studio::ProjectInstance> creationInstance;
     if (name == QStringLiteral("create_project")) {
         QString schemaError;
@@ -301,6 +309,7 @@ QJsonObject StudioSession::finishOperation(QJsonObject response, int timeoutMs,
 {
     if (!succeeded(response)) return response;
     const auto result = response.value(QStringLiteral("result")).toObject();
+    if (noWait_ && result.value(QStringLiteral("async")).toBool()) return response;
     if (result.value(QStringLiteral("success")).isBool()
         && !result.value(QStringLiteral("success")).toBool()) {
         response.insert(QStringLiteral("status"), QStringLiteral("error"));
@@ -348,8 +357,10 @@ QJsonObject StudioSession::finishOperation(QJsonObject response, int timeoutMs,
         const auto progress = status.value(QStringLiteral("result")).toObject();
         if (!progress.value(QStringLiteral("in_progress")).toBool()) {
             const auto finished = progress.value(QStringLiteral("result")).toObject();
+            if (progress.value(QStringLiteral("state")) == QStringLiteral("canceled"))
+                return failure(QStringLiteral("CANCELED"), progress.value(QStringLiteral("message")).toString());
             if (finished.isEmpty())
-                return failure(QStringLiteral("CANCELED"), QStringLiteral("The operation ended without a completed result."));
+                return failure(CommandError::kAsyncProtocolRequired, QStringLiteral("The operation ended without a completed result."));
             auto completed = finished;
             if (succeeded(completed)
                 && completed.value(QStringLiteral("result")).toObject().value(QStringLiteral("success")) == false) {

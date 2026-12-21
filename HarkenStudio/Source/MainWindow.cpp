@@ -25,10 +25,9 @@
 #include "Core/UndoActions.h"
 #include "Tooling/Harkenizer/Core/ProjectPackExporter.h"
 #include "Tooling/Harkenizer/Core/ProjectPackBuildService.h"
-#include "Core/PackArtifactCache.h"
+#include "Core/PackBuildRunner.h"
 #include "Core/PackGenerationRecord.h"
 #include "Core/BaseDialog.h"
-#include "Core/ProjectPlatformActivity.h"
 #include "Core/IPC/IPCServer.h"
 #include "Core/DesktopCommandRegistration.h"
 #include "Core/AI/AIAssistantService.h"
@@ -319,7 +318,7 @@ public:
 
     void reject() override
     {
-        PackGenerationRecordStore::instance().cancelExport();
+        PackBuildRunner::instance().cancelActive();
     }
 
     void done(int result) override
@@ -1024,9 +1023,9 @@ void MainWindow::initializeDeferred(
 
 MainWindow::~MainWindow()
 {
-    PackGenerationRecordStore::instance().cancelExport();
-    for (const auto& thread : packExportThreads_)
-        if (thread) thread->wait();
+    destroying_ = true;
+    PackBuildRunner::instance().cancelActive();
+    PackBuildRunner::instance().wait();
     RemoteSession::instance().shutdown();
     eventCaptureController_ = nullptr;
     remoteConnection_ = nullptr;
@@ -4183,8 +4182,8 @@ bool MainWindow::closeFromShell(bool discard)
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
-    if (PackGenerationRecordStore::instance().isExporting()) {
-        PackGenerationRecordStore::instance().cancelExport();
+    if (PackBuildRunner::instance().isRunning() || PackGenerationRecordStore::instance().isExporting()) {
+        PackBuildRunner::instance().cancelActive();
         event->ignore();
         return;
     }
@@ -4404,51 +4403,8 @@ void MainWindow::onEngineIntegrations()
     }
 }
 
-static QString packBuildSourceLabel(ProjectPackExporter::PackBuildRecord::Source source)
+void MainWindow::logPackGenerationResult(const PackGenerationRecord& row)
 {
-    switch (source) {
-        case ProjectPackExporter::PackBuildRecord::Source::Init:   return QStringLiteral("Init");
-        case ProjectPackExporter::PackBuildRecord::Source::Shared: return QStringLiteral("Shared");
-        case ProjectPackExporter::PackBuildRecord::Source::Group:  return QStringLiteral("Group");
-        case ProjectPackExporter::PackBuildRecord::Source::Action: return QStringLiteral("Action");
-    }
-    return QString();
-}
-
-void MainWindow::recordPackGenerationResult(const QString& packName, const QUuid& objectGuid,
-                                            bool success, const QString& outputPath,
-                                            const QString& error, qint64 bytes,
-                                            qint64 elapsedMs, const QString& platform,
-                                            const QString& source,
-                                            const QString& warnings,
-                                            const QString& statusOverride,
-                                            const QString& language,
-                                            const QJsonObject* platformDefinition,
-                                            const QString& unitKey, bool canceled)
-{
-    PackGenerationRecord row;
-    row.packName   = packName;
-    row.objectGuid = objectGuid;
-    row.source     = source;
-    row.platform   = platform;
-    row.language   = language;
-    row.success    = success;
-    row.canceled   = canceled;
-    row.status     = !statusOverride.isEmpty() ? statusOverride
-                                               : (success ? tr("Built") : tr("Failed"));
-    row.outputPath = outputPath;
-    row.warnings   = warnings;
-    row.errors     = error;
-    row.bytes      = bytes;
-    row.elapsedMs  = elapsedMs;
-    row.unitKey = unitKey;
-    if (platformDefinition && !platformDefinition->isEmpty()) {
-        row.platformDefinition = *platformDefinition;
-        row.platformName = platformDefinition->value(QStringLiteral("name")).toString();
-        row.basePlatform = ProjectPlatformSemantics::parseBasePlatform(
-            platformDefinition->value(QStringLiteral("basePlatform")).toString()).value();
-    }
-    PackGenerationRecordStore::instance().add(row);
     QStringList details;
     if (!row.platformName.isEmpty()) details << row.platformName;
     if (!row.language.isEmpty()) details << row.language;
@@ -4479,7 +4435,7 @@ void MainWindow::generateProjectPacks(const QStringList& platforms,
 {
     finishProjectSettingsEditing();
     auto& progressStore = PackGenerationRecordStore::instance();
-    if (progressStore.isExporting()) return;
+    if (PackBuildRunner::instance().isRunning() || progressStore.isExporting()) return;
     const auto projectLease = ProjectManager::instance().currentProjectLease();
     if (!projectLease) return;
     PropertyEditSession::finishAllActive(true);
@@ -4494,10 +4450,7 @@ void MainWindow::generateProjectPacks(const QStringList& platforms,
     }
     const ProjectData* pmProject = &snapshot->project;
 
-    const auto platformActivity = ProjectPlatformActivity::acquire();
-
-    const QStringList genPlatforms = platforms;
-    if (genPlatforms.isEmpty()) {
+    if (platforms.isEmpty()) {
         LogPanel::logWarning(LogCategory::Pack, tr("Export skipped: no platform selected"));
         return;
     }
@@ -4510,77 +4463,63 @@ void MainWindow::generateProjectPacks(const QStringList& platforms,
     }
 
     QString outputLockError;
-    const auto outputLock = ProjectPackExporter::LockPackOutputRoot(baseDir, &outputLockError);
-    if (!outputLock) {
+    bool outputNotWritable = false;
+    const auto outputLock = ProjectPackExporter::LockPackOutputRoot(baseDir, &outputLockError, &outputNotWritable);
+    if (!outputLock && !outputNotWritable) {
         LogPanel::logError(LogCategory::Pack, outputLockError);
         return;
     }
 
-    LogPanel::logInfo(LogCategory::Pack,
-        packPaths.isEmpty()
-            ? tr("Export started — all packs (%1)")
-                  .arg(genPlatforms.join(QStringLiteral(", ")))
-            : tr("Export started — %1 selected pack(s) (%2)")
-                  .arg(packPaths.size())
-                  .arg(genPlatforms.join(QStringLiteral(", "))));
+    ProjectPackBuildService::Request request;
+    request.outputRoot = baseDir;
+    request.platforms = platforms;
+    request.outputLock = outputLock;
+    auto& options = request.options;
+    options.snapshot = snapshot;
+    options.selection = exportSelection;
+    options.includeUnchecked = includeUnchecked;
+    options.forceReexport = forceReexport;
+    options.cleanRedundantExports = snapshot->project.buildAutoCleanRedundantExports && packPaths.isEmpty();
+    options.updateSelectedOnly = !packPaths.isEmpty();
+    for (const QString& unit : packPaths) options.onlyPackPaths.insert(unit);
 
-    const auto cancel = std::make_shared<std::atomic_bool>(false);
-    const quint64 runId = progressStore.beginProgress(cancel);
-    if (runId == 0) return;
     const QPointer<MainWindow> window(this);
-    auto* store = &progressStore;
-    ProjectPackExporter::beginBackgroundExport();
-    auto* thread = QThread::create(
-        [window, store, projectLease, snapshot, genPlatforms, packPaths,
-         exportSelection, baseDir, includeUnchecked, forceReexport, cancel, runId,
-         platformActivity, outputLock]() {
-        struct ExportGate {
-            ~ExportGate() { ProjectPackExporter::endBackgroundExport(); }
-        } gate;
+    PackBuildRunner::Feedback feedback;
+    feedback.platform = [window](const auto& completed, const auto& records) {
+        if (!window || window->destroying_) return;
+        const auto& result = completed.result;
+        for (const auto& row : records) logPackGenerationResult(row);
+        if (!completed.records.empty() && records.size() == completed.records.size()) {
+            for (const QString& warning : result.globalWarnings)
+                LogPanel::logWarning(LogCategory::Pack,
+                    tr("%1: %2").arg(completed.definition.name, warning));
+        }
+        if (!result.canceled && !result.success)
+            LogPanel::logError(LogCategory::Pack,
+                result.error.isEmpty() ? tr("Pack export failed") : result.error);
+        if (result.success)
+            LogPanel::logInfo(LogCategory::Pack,
+                tr("%1: exported %2 pack(s) to %3").arg(completed.definition.name)
+                    .arg(result.builtPackCount + result.skippedPackCount)
+                    .arg(QDir::toNativeSeparators(completed.outputDir)));
+    };
+    feedback.finished = [window](const ProjectPackBuildService::Result& build) {
+        if (!window || window->destroying_) return;
+        const bool canceled = build.canceled;
+        if (!build.preflightSucceeded && !canceled) {
+            LogPanel::logError(LogCategory::Pack, build.preflightError);
+            showWarningMessage(window, tr("Pack Export"), build.preflightError);
+            return;
+        }
         int failedCount = 0;
         int builtCount = 0;
         int skippedCount = 0;
         int omittedCount = 0;
         int warningCount = 0;
         int removedCount = 0;
-        ProjectPackExporter::ExportOptions opts;
-        opts.snapshot = snapshot;
-        opts.selection = exportSelection;
-        opts.includeUnchecked = includeUnchecked;
-        opts.forceReexport = forceReexport;
-        opts.cleanRedundantExports = snapshot->project.buildAutoCleanRedundantExports && packPaths.isEmpty();
-        opts.updateSelectedOnly = !packPaths.isEmpty();
-        for (const QString& unit : packPaths)
-            opts.onlyPackPaths.insert(unit);
-        opts.cancelCheck = [cancel] { return cancel->load(std::memory_order_relaxed); };
-        opts.progressCallback = [store, projectLease, runId](const PackGenerationProgress& progress) {
-            QMetaObject::invokeMethod(store, [store, projectLease, runId, progress] {
-                if (ProjectManager::instance().currentProject() == projectLease.get())
-                    store->updateProgress(runId, progress);
-            }, Qt::QueuedConnection);
-        };
-        opts.observationCallback = [store, projectLease, runId](const PackBuildObservation& observation) {
-            QMetaObject::invokeMethod(store, [store, projectLease, runId, observation] {
-                if (ProjectManager::instance().currentProject() == projectLease.get())
-                    store->updateObservation(runId, observation);
-            }, Qt::QueuedConnection);
-        };
-        ProjectPackBuildService::Request buildRequest;
-        buildRequest.outputRoot = baseDir;
-        buildRequest.platforms = genPlatforms;
-        buildRequest.options = opts;
-        buildRequest.outputLock = outputLock;
-        buildRequest.preflightFinished = [store, runId] {
-            QMetaObject::invokeMethod(store, [store, runId] {
-                store->finishPreflight(runId);
-            }, Qt::QueuedConnection);
-        };
-        buildRequest.platformFinished = [&](const ProjectPackBuildService::PlatformResult& completed) {
-            const auto& platform = completed.platform;
-            const auto& definition = completed.definition;
-            const auto& platformDir = completed.outputDir;
-            const auto& records = completed.records;
+        for (const auto& completed : build.platforms) {
             const auto& result = completed.result;
+            const auto& records = completed.records;
             if (result.success) removedCount += result.removedPackCount;
             for (const auto& rec : records) {
                 if (rec.omitted)
@@ -4596,125 +4535,46 @@ void MainWindow::generateProjectPacks(const QStringList& platforms,
             if (!result.canceled && !result.success
                 && std::none_of(records.begin(), records.end(), [](const auto& record) { return !record.success; }))
                 ++failedCount;
-            QMetaObject::invokeMethod(store,
-                [window, store, projectLease, runId, platform, platformDir, definition, result, records,
-                 updateSelectedOnly = opts.updateSelectedOnly] {
-                if (!store->isCurrentRun(runId)
-                    || ProjectManager::instance().currentProject() != projectLease.get())
-                    return;
-                if (result.success || !result.artifacts.isEmpty())
-                    PackArtifactCache::instance().publish(platform, result.artifacts,
-                        updateSelectedOnly || !result.success);
-                if (!window) return;
-                for (const auto& rec : records) {
-                    window->recordPackGenerationResult(rec.packName, rec.objectGuid, rec.success,
-                        rec.outputPath, rec.error, rec.fileSize, rec.elapsedMs, rec.platform,
-                        packBuildSourceLabel(rec.source), rec.warnings.join(QStringLiteral("\n")),
-                        rec.omitted ? tr("Skipped") : result.canceled && !rec.success ? tr("Canceled")
-                            : rec.success && !rec.warnings.isEmpty()
-                                ? (rec.skipped ? tr("Up to date with warnings") : tr("Built with warnings"))
-                            : rec.success && rec.skipped ? tr("Up to date") : QString(),
-                        rec.language, &rec.platformDefinition, rec.unitKey, result.canceled && !rec.success);
-                }
-                if (records.empty() || (!result.success
-                    && std::none_of(records.begin(), records.end(), [](const auto& record) { return !record.success; }))) {
-                    const auto platformJson = definition.toJson();
-                    window->recordPackGenerationResult(tr("All Packs"), QUuid(), result.success,
-                        result.outputPath, result.error, result.fileSize, -1, platform,
-                        {}, result.globalWarnings.join(QStringLiteral("\n")),
-                        result.canceled ? tr("Canceled") : QString(), {}, &platformJson, {}, result.canceled);
-                } else {
-                    for (const QString& warning : result.globalWarnings)
-                        LogPanel::logWarning(LogCategory::Pack,
-                            tr("%1: %2").arg(definition.name, warning));
-                }
-                if (!result.canceled && !result.success)
-                    LogPanel::logError(LogCategory::Pack,
-                        result.error.isEmpty() ? tr("Pack export failed") : result.error);
-                if (result.success)
-                    LogPanel::logInfo(LogCategory::Pack,
-                        tr("%1: exported %2 pack(s) to %3").arg(definition.name)
-                            .arg(result.builtPackCount + result.skippedPackCount)
-                            .arg(QDir::toNativeSeparators(platformDir)));
-            }, Qt::QueuedConnection);
-        };
-        const auto build = ProjectPackBuildService::run(buildRequest);
-        if (!build.preflightSucceeded) {
-            const QString initializationError = build.preflightError;
-            QMetaObject::invokeMethod(store,
-                [window, store, projectLease, runId, cancel, initializationError,
-                 platformActivity, outputLock] {
-                if (!store->isCurrentRun(runId)) return;
-                const bool canceled = cancel->load(std::memory_order_relaxed);
-                store->finishProgress(runId, canceled);
-                if (!window || ProjectManager::instance().currentProject() != projectLease.get()) return;
-                if (canceled) {
-                    LogPanel::logWarning(LogCategory::Pack, tr("Pack export canceled"));
-                } else {
-                    LogPanel::logError(LogCategory::Pack, initializationError);
-                    showWarningMessage(window, tr("Pack Export"), initializationError);
-                }
-            }, Qt::QueuedConnection);
-            return;
         }
-        const bool canceled = build.canceled;
-        QString publicationError;
-        QStringList publicationWarnings;
-        QStringList removedPackPaths;
-        if (build.finalization == ProjectPackBuildService::Finalization::Complete) {
-            const auto& publication = build.finalizationResult;
-            publicationWarnings = publication.warnings;
-            warningCount += publicationWarnings.size();
-            removedCount += publication.removedPackCount;
-            removedPackPaths = publication.removedPackPaths;
-            if (!publication.success && !canceled) {
-                ++failedCount;
-                publicationError = publication.error;
-            }
-        }
-        QMetaObject::invokeMethod(store,
-            [window, store, projectLease, runId, canceled, failedCount, builtCount,
-             skippedCount, omittedCount, warningCount, removedCount, removedPackPaths,
-             publicationError, publicationWarnings,
-             platformActivity, outputLock]() {
-            if (!store->isCurrentRun(runId)) return;
-            if (ProjectManager::instance().currentProject() != projectLease.get()) {
-                store->finishProgress(runId, true);
-                return;
-            }
-            PackArtifactCache::instance().removePaths(removedPackPaths);
-            store->finishProgress(runId, canceled);
-            if (!window) return;
-            for (const QString& warning : publicationWarnings)
-                LogPanel::logWarning(LogCategory::Pack, warning);
-            if (!publicationError.isEmpty())
-                LogPanel::logError(LogCategory::Pack, publicationError);
-            if (canceled) {
-                LogPanel::logWarning(LogCategory::Pack, tr("Pack export canceled"));
-            } else if (failedCount > 0) {
-                QString message = tr("Export finished — %1 error(s)").arg(failedCount);
-                if (warningCount > 0) message += tr(", %1 warning(s)").arg(warningCount);
-                LogPanel::logError(LogCategory::Pack, message);
+        const auto& publication = build.finalizationResult;
+        const auto& publicationWarnings = publication.warnings;
+        warningCount += publicationWarnings.size();
+        removedCount += publication.removedPackCount;
+        const auto& publicationError = publication.error;
+        if (!canceled && !publication.success) ++failedCount;
+        for (const QString& warning : publicationWarnings)
+            LogPanel::logWarning(LogCategory::Pack, warning);
+        if (!publicationError.isEmpty())
+            LogPanel::logError(LogCategory::Pack, publicationError);
+        if (canceled) {
+            LogPanel::logWarning(LogCategory::Pack, tr("Pack export canceled"));
+        } else if (failedCount > 0) {
+            QString message = tr("Export finished — %1 error(s)").arg(failedCount);
+            if (warningCount > 0) message += tr(", %1 warning(s)").arg(warningCount);
+            LogPanel::logError(LogCategory::Pack, message);
+        } else {
+            QString message = tr("Export finished — %1 built, %2 up to date")
+                .arg(builtCount).arg(skippedCount);
+            if (omittedCount > 0) message += tr(", %1 skipped").arg(omittedCount);
+            if (removedCount > 0) message += tr(", %1 removed").arg(removedCount);
+            if (warningCount > 0) {
+                message += tr(", %1 warning(s)").arg(warningCount);
+                LogPanel::logWarning(LogCategory::Pack, message);
             } else {
-                QString message = tr("Export finished — %1 built, %2 up to date")
-                    .arg(builtCount).arg(skippedCount);
-                if (omittedCount > 0) message += tr(", %1 skipped").arg(omittedCount);
-                if (removedCount > 0) message += tr(", %1 removed").arg(removedCount);
-                if (warningCount > 0) {
-                    message += tr(", %1 warning(s)").arg(warningCount);
-                    LogPanel::logWarning(LogCategory::Pack, message);
-                } else {
-                    LogPanel::logInfo(LogCategory::Pack, message);
-                }
+                LogPanel::logInfo(LogCategory::Pack, message);
             }
-        }, Qt::QueuedConnection);
-    });
-    packExportThreads_.append(thread);
-    connect(thread, &QThread::finished, thread, &QThread::deleteLater);
-    connect(thread, &QThread::finished, this, [this, thread] {
-        packExportThreads_.removeAll(thread);
-    });
-    thread->start();
+        }
+    };
+    const quint64 runId = PackBuildRunner::instance().start(std::move(request), PackBuildRunner::Origin::Editor,
+                                                            ProjectManager::instance(), {}, std::move(feedback));
+    if (!runId) return;
+    LogPanel::logInfo(LogCategory::Pack,
+        packPaths.isEmpty()
+            ? tr("Export started — all packs (%1)")
+                  .arg(platforms.join(QStringLiteral(", ")))
+            : tr("Export started — %1 selected pack(s) (%2)")
+                  .arg(packPaths.size())
+                  .arg(platforms.join(QStringLiteral(", "))));
 }
 
 void MainWindow::setupUndoRedo()

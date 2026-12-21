@@ -7,6 +7,7 @@
 #include "CommandArgumentValidator.h"
 #include "DesktopCommandSchemas.h"
 #include "PackGenerationRecord.h"
+#include "PackBuildRunner.h"
 #include "RuntimeSyncCoordinator.h"
 #include "../CommandErrors.h"
 #include <QFileInfo>
@@ -82,19 +83,8 @@ IPCServer::~IPCServer()
 
 void IPCServer::waitForPendingOperations()
 {
-    if (packBuildThread_) {
-        packBuildThread_->wait();
-    }
-    finishPackBuild();
+    PackBuildRunner::instance().wait();
 }
-
-void IPCServer::finishPackBuild()
-{
-    auto complete = std::move(packBuildCompletion_);
-    packBuildCompletion_ = {};
-    if (complete) complete();
-}
-
 
 bool IPCServer::start(int port)
 {
@@ -414,7 +404,7 @@ QJsonObject IPCServer::dispatchCommand(const QString& cmd, const QJsonObject& ar
         return withRequestId(errorResponse(CommandError::kDesktopRequired,
             "This command requires the desktop editor. Use the corresponding project operation for headless authoring."));
 
-    if (PackGenerationRecordStore::instance().isExporting()
+    if ((PackBuildRunner::instance().isRunning() || PackGenerationRecordStore::instance().isExporting())
         && !isReadOnlyCommand(cmd)
         && cmd != QLatin1String("cancel_pack_build")
         && cmd != QLatin1String("batch")

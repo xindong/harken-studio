@@ -2963,16 +2963,13 @@ TEST(ProjectPackExport, WaveformFailuresAreReportedAndRecoverOnTheNextRequest)
         if (conflictingFile)
             ASSERT_TRUE(QFile::setPermissions(blocked, withoutWritePermissions(permissions)));
         if (!conflictingFile) context.options.waveformOutputDir = blocked;
-        std::vector<harken::studio::ProjectPackExporter::PackBuildRecord> records;
         context.project.actions().front().rootItem->children().front()->comp<harken::studio::VAction>()->steps.front().delay = 0.2f;
-        const auto result = buildPersistedPackSet(context.project, context.root, context.options, &records);
+        const auto result = buildPersistedPackSet(context.project, context.root, context.options);
         EXPECT_FALSE(result.success);
         EXPECT_FALSE(result.error.isEmpty());
         EXPECT_FALSE(result.canceled);
         EXPECT_EQ(readFileBytes(blocked), QByteArray("occupied"));
-        EXPECT_TRUE(std::any_of(records.begin(), records.end(), [](const auto& record) {
-            return !record.success && !record.error.isEmpty();
-        }));
+        EXPECT_TRUE(result.error.contains(blocked)) << result.error.toStdString();
         ASSERT_TRUE(QFile::setPermissions(blocked, permissions));
         ASSERT_TRUE(QFile::remove(blocked));
         context.options.waveformOutputDir.clear();
@@ -4737,7 +4734,9 @@ TEST(ProjectPackExport, FailedPlatformDoesNotPreventRemainingPlatforms)
 {
     PackWriteAccessProject context;
     ASSERT_NO_FATAL_FAILURE(context.setup());
-    ASSERT_TRUE(QDir().mkpath(context.live.filePath(QStringLiteral("Init.bytes"))));
+    ASSERT_TRUE(QDir().mkpath(context.live.path()));
+    QLockFile busy(context.live.filePath(QStringLiteral(".harken-pack-platform.lock")));
+    ASSERT_TRUE(busy.tryLock());
     QString error;
     harken::studio::ProjectPackBuildService::Request request;
     request.outputRoot = context.root;
