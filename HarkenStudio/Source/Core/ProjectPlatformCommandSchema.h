@@ -19,8 +19,7 @@ inline QJsonObject projectPlatformCommandSchema(const QString& command)
     const QJsonObject text{{"type", "string"}};
     const QJsonObject source{{"type", "integer"}, {"minimum", 1}, {"maximum", double(UINT32_MAX)}};
     const QJsonObject ids{{"type", "array"}, {"uniqueItems", true}, {"items", projectPlatformIdSchema()}};
-    if (command == "list_project_platforms" || command == "get_pack_build_status"
-        || command == "get_last_pack_build_records" || command == "cancel_pack_build") return object({});
+    if (command == "list_project_platforms" || command == "get_last_pack_build_records") return object({});
     if (command == "create_project_platform") return object({
         {"name", QJsonObject{{"type", "string"}, {"minLength", 1}, {"maxLength", 120}}},
         {"base_platform", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"Windows", "macOS", "Linux", "Android", "iOS"}}}}}, {"name", "base_platform"});

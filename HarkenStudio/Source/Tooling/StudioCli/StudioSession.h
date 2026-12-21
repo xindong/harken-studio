@@ -23,6 +23,7 @@ public:
     explicit StudioSession(harken::studio::IPCServer& dispatcher, int timeoutMs = 300000,
                            std::function<bool()> canceled = {});
     ~StudioSession();
+    void setNoWait(bool noWait) { noWait_ = noWait; }
     bool isAttached() const { return !state_; }
     bool isRemote() const { return instance_ != nullptr; }
     QJsonObject open(const QString& path, int timeoutMs, const std::function<bool()>& canceled);
@@ -47,6 +48,7 @@ private:
     std::unique_ptr<State> state_;
     std::unique_ptr<StudioInstanceClient> instance_;
     QPointer<harken::studio::IPCServer> desktopDispatcher_;
+    bool noWait_ = false;
     int timeoutMs_;
     std::function<bool()> canceled_;
 };

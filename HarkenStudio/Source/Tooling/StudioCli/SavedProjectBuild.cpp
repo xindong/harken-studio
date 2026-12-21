@@ -161,8 +161,9 @@ QJsonObject runSavedProjectBuild(const QCommandLineParser& parser,
         ? cleanRedundant == QStringLiteral("on") : project.buildAutoCleanRedundantExports;
     request.options.cancelCheck = canceled;
     QString lockError;
-    request.outputLock = harken::studio::ProjectPackExporter::LockPackOutputRoot(outputRoot, &lockError);
-    if (!request.outputLock) return failure(CommandError::kOutputLockFailed, lockError);
+    bool rootNotWritable = false;
+    request.outputLock = harken::studio::ProjectPackExporter::LockPackOutputRoot(outputRoot, &lockError, &rootNotWritable);
+    if (!request.outputLock && !rootNotWritable) return failure(CommandError::kOutputLockFailed, lockError);
     QString lastProgress;
     request.options.observationCallback = [&lastProgress, &project](const harken::studio::PackBuildObservation& observation) {
         const auto message = progressMessage(observation, project);
@@ -249,6 +250,9 @@ QJsonObject runSavedProjectBuild(const QCommandLineParser& parser,
         response.insert(QStringLiteral("status"), QStringLiteral("ok"));
     } else if (wasCanceled) {
         response = failure(QStringLiteral("CANCELED"), QStringLiteral("Canceled."));
+    } else if (!built.blockedPaths.isEmpty()) {
+        response = failure(CommandError::kOutputNotWritable, firstError);
+        result.insert(QStringLiteral("blocked_paths"), built.blockedPaths);
     } else {
         response = failure(built.preflightSucceeded ? CommandError::kBuildFailed
                                                    : CommandError::kPackBuildPreflightFailed, firstError);

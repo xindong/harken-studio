@@ -37,6 +37,7 @@ struct Result
     bool canceled = false;
     bool allPlatformsSucceeded = false;
     QString preflightError;
+    QJsonArray blockedPaths;
     QStringList succeededPlatforms;
     std::vector<PlatformResult> platforms;
     QVector<PackArtifactMetadata> artifacts;

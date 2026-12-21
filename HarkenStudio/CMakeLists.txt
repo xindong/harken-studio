@@ -206,6 +206,8 @@ set(HARKEN_STUDIO_COMMAND_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/EditorCommandCatalog.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/EditorCommandRegistration.h
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/EditorCommandRegistration.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/PackBuildRunner.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/PackBuildRunner.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/IPC/IPCServer.h
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/IPC/IPCServer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/IPC/StudioInstanceTransport.h

@@ -8,20 +8,17 @@
 #include "AssetPipeline/PathUtils.h"
 #include "AssetPipeline/WaveformCache.h"
 #include "PackGenerationRecord.h"
-#include "PackArtifactCache.h"
-#include "ProjectPlatformActivity.h"
+#include "PackBuildRunner.h"
+#include "RuntimeU64Json.h"
 #include "../CommandErrors.h"
 #include <harken_studio_build/PackImage.h>
 
 #include <QDir>
-#include <QElapsedTimer>
 #include <QFileInfo>
 
 #include <memory>
 #include <cmath>
 #include <limits>
-#include <map>
-#include <tuple>
 
 namespace harken::studio {
 
@@ -240,7 +237,7 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
                              "output_path must be an output directory; single pack files are not supported");
     }
 
-    if (packBuildInProgress_ || PackGenerationRecordStore::instance().isExporting())
+    if (PackBuildRunner::instance().isRunning() || PackGenerationRecordStore::instance().isExporting())
     {
         return errorResponse(CommandError::kPackBuildInProgress,
                              "A pack build is already running. Poll get_pack_build_status.");
@@ -313,311 +310,74 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
     const auto snapshot = ProjectBuildSnapshot::capture(*project, &snapshotError);
     if (!snapshot) return errorResponse(CommandError::kInvalidProject, snapshotError);
     QString outputLockError;
-    const auto outputLock = ProjectPackExporter::LockPackOutputRoot(outputPath, &outputLockError);
-    if (!outputLock) return errorResponse(CommandError::kOutputBusy, outputLockError);
-    const auto cancel = std::make_shared<std::atomic_bool>(false);
-    const quint64 runId = PackGenerationRecordStore::instance().beginProgress(cancel);
-    if (runId == 0)
+    bool outputNotWritable = false;
+    const auto outputLock = ProjectPackExporter::LockPackOutputRoot(outputPath, &outputLockError, &outputNotWritable);
+    if (!outputLock && !outputNotWritable) return errorResponse(CommandError::kOutputBusy, outputLockError);
+    ProjectPackBuildService::Request request;
+    request.outputRoot = outputPath;
+    request.platforms = platforms;
+    request.outputLock = outputLock;
+    request.artifactOrder = ProjectPackBuildService::ArtifactOrder::PlatformId;
+    auto& options = request.options;
+    options.snapshot = snapshot;
+    options.selection = exportSelection;
+    options.language = language;
+    options.includeUnchecked = exportAll;
+    options.forceReexport = forceReexport;
+    options.cleanRedundantExports = actionName.isEmpty()
+        && cleanOverride.toBool(snapshot->project.buildAutoCleanRedundantExports);
+    if (!harken::studio::types::IsNull(actionStableId))
+        options.onlyActionStableIds.insert(actionStableId);
+    const auto runId = PackBuildRunner::instance().start(std::move(request),
+        PackBuildRunner::Origin::Command, *projectManager_, actionName);
+    if (!runId)
         return errorResponse(CommandError::kPackBuildInProgress,
                              "A pack build is already running. Poll get_pack_build_status.");
-    packBuildProject_ = project;
-    packBuildInProgress_ = true;
-    packBuildProgress_ = 0;
-    packBuildMessage_ = "Starting pack build...";
-    packBuildResult_ = QJsonObject();
-    packBuildCancel_ = cancel;
-
-    QPointer<ProjectManager> pmGuard = projectManager_;
-    ProjectPackExporter::beginBackgroundExport();
-    const auto platformActivity = ProjectPlatformActivity::acquire();
-    const bool cleanRedundantExports = actionName.isEmpty()
-        && cleanOverride.toBool(snapshot->project.buildAutoCleanRedundantExports);
-    QThread* buildThread = QThread::create(
-        [this, pmGuard, project, snapshot, outputPath, platforms, actionName,
-         actionStableId, language, exportSelection, exportAll, forceReexport, cleanRedundantExports,
-         cancel, runId, platformActivity, outputLock]() {
-        struct ExportGate {
-            ~ExportGate() { ProjectPackExporter::endBackgroundExport(); }
-        } gate;
-        QJsonArray platformResults;
-        QVector<PackGenerationRecord> generationRecords;
-        std::map<std::tuple<QString, QString, QString>, PackGenerationProgress> unitProgress;
-        QMap<QString, QVector<PackArtifactMetadata>> publishedArtifacts;
-        QSet<QString> partialPlatforms;
-        QString firstError;
-        int done = 0;
-        ProjectPackExporter::ExportOptions exportOpts;
-        exportOpts.snapshot = snapshot;
-        exportOpts.selection = exportSelection;
-        exportOpts.language = language;
-        exportOpts.includeUnchecked = exportAll;
-        exportOpts.forceReexport = forceReexport;
-        exportOpts.cleanRedundantExports = cleanRedundantExports;
-        if (!harken::studio::types::IsNull(actionStableId))
-            exportOpts.onlyActionStableIds.insert(actionStableId);
-        exportOpts.cancelCheck = [cancel]() {
-            return cancel->load(std::memory_order_relaxed);
-        };
-        exportOpts.progressCallback = [this, pmGuard, project, runId, &unitProgress](const PackGenerationProgress& progress) {
-            unitProgress[{progress.platform, progress.language, progress.unitKey}] = progress;
-            QMetaObject::invokeMethod(this, [pmGuard, project, runId, progress]() {
-                if (!pmGuard || pmGuard->currentProject() != project.get()) return;
-                PackGenerationRecordStore::instance().updateProgress(runId, progress);
-            }, Qt::QueuedConnection);
-        };
-        exportOpts.observationCallback = [this, pmGuard, project, runId](const PackBuildObservation& observation) {
-            QMetaObject::invokeMethod(this, [pmGuard, project, runId, observation]() {
-                if (!pmGuard || pmGuard->currentProject() != project.get()) return;
-                PackGenerationRecordStore::instance().updateObservation(runId, observation);
-            }, Qt::QueuedConnection);
-        };
-        ProjectPackBuildService::Request buildRequest;
-        buildRequest.outputRoot = outputPath;
-        buildRequest.platforms = platforms;
-        buildRequest.options = exportOpts;
-        buildRequest.outputLock = outputLock;
-        buildRequest.artifactOrder = ProjectPackBuildService::ArtifactOrder::PlatformId;
-        buildRequest.preflightFinished = [this, runId] {
-            QMetaObject::invokeMethod(this, [this, runId] {
-                auto& store = PackGenerationRecordStore::instance();
-                if (!store.isCurrentRun(runId)) return;
-                store.finishPreflight(runId);
-                packBuildMessage_ = QStringLiteral("Building packs...");
-            }, Qt::QueuedConnection);
-        };
-        buildRequest.platformFinished = [&](const ProjectPackBuildService::PlatformResult& completed) {
-            const auto& platform = completed.platform;
-            const auto& definition = completed.definition;
-            const auto& platformDir = completed.outputDir;
-            const auto& records = completed.records;
-            const auto& result = completed.result;
-            const auto& timer = completed.timer;
-            if (result.success || !result.artifacts.isEmpty())
-                publishedArtifacts.insert(platform, result.artifacts);
-            if (!result.success) partialPlatforms.insert(platform);
-            for (const auto& record : records) {
-                QString source;
-                switch (record.source) {
-                case ProjectPackExporter::PackBuildRecord::Source::Group:
-                    source = QStringLiteral("Group");
-                    break;
-                case ProjectPackExporter::PackBuildRecord::Source::Action:
-                    source = QStringLiteral("Action");
-                    break;
-                case ProjectPackExporter::PackBuildRecord::Source::Init:
-                    source = QStringLiteral("Init");
-                    break;
-                case ProjectPackExporter::PackBuildRecord::Source::Shared:
-                    source = QStringLiteral("Shared");
-                    break;
-                }
-                generationRecords.push_back({
-                    record.packName, record.objectGuid, source, record.platform,
-                    record.language,
-                    record.success,
-                    record.omitted ? QStringLiteral("Skipped")
-                        : result.canceled && !record.success ? QStringLiteral("Canceled")
-                        : record.success && !record.warnings.isEmpty()
-                            ? (record.skipped ? QStringLiteral("Up to date with warnings") : QStringLiteral("Built with warnings"))
-                        : record.success ? (record.skipped ? QStringLiteral("Up to date") : QStringLiteral("Built"))
-                                         : QStringLiteral("Failed"),
-                    record.outputPath, record.warnings.join(QLatin1Char('\n')),
-                    record.error, record.fileSize, record.elapsedMs, record.platformName,
-                    record.basePlatform, record.platformDefinition, record.unitKey, result.canceled && !record.success});
-            }
-            if (!result.success
-                && std::none_of(records.begin(), records.end(), [](const auto& record) {
-                    return !record.success;
-                })) {
-                generationRecords.push_back({
-                    actionName.isEmpty() ? QStringLiteral("Pack export") : actionName,
-                    QUuid(), actionName.isEmpty() ? QStringLiteral("Export") : QStringLiteral("Action"),
-                    platform, exportOpts.language, false,
-                    result.canceled ? QStringLiteral("Canceled") : QStringLiteral("Failed"),
-                    platformDir, result.globalWarnings.join(QLatin1Char('\n')),
-                    result.error, result.fileSize, timer.elapsed(), definition.name,
-                    definition.basePlatform, definition.toJson(), {}, result.canceled});
-            }
-
-            if (!result.success && firstError.isEmpty())
-                firstError = result.error;
-
-            QJsonObject entry{
-                {"platform_id", platform},
-                {"platform_name", definition.name},
-                {"base_platform", ProjectPlatformSemantics::basePlatformName(definition.basePlatform)},
-                {"path", result.outputPath},
-                {"success", result.success},
-                {"file_size", result.fileSize},
-                {"object_count", result.objectCount},
-                {"media_count", result.mediaCount},
-                {"resident_media_count", result.residentMediaCount},
-                {"resident_media_bytes", result.residentMediaBytes},
-                {"media_cache_hits", result.mediaCacheHits},
-                {"media_conversions", result.mediaConversions},
-                {"media", result.media},
-                {"publication_plan", result.publicationPlan},
-                {"warnings", QJsonArray::fromStringList(result.warnings)},
-                {"global_warnings", QJsonArray::fromStringList(result.globalWarnings)}
-            };
-            if (!result.success)
-                entry["error"] = result.error;
-            platformResults.append(entry);
-
-            ++done;
-            const int percent = done * 100 / static_cast<int>(platforms.size());
-            const QString message = (result.success ? QStringLiteral("Exported %1 (%2/%3)")
-                : result.canceled ? QStringLiteral("Canceled %1 (%2/%3)") : QStringLiteral("Failed %1 (%2/%3)"))
-                .arg(definition.name).arg(done).arg(platforms.size());
-            QMetaObject::invokeMethod(this, [this, cancel, percent, message]() {
-                if (cancel != packBuildCancel_ || cancel->load(std::memory_order_relaxed)) return;
-                packBuildProgress_ = percent;
-                packBuildMessage_ = message;
-            }, Qt::QueuedConnection);
-        };
-        const auto build = ProjectPackBuildService::run(buildRequest);
-        const bool preflightSucceeded = build.preflightSucceeded;
-        bool allSuccess = build.allPlatformsSucceeded;
-        if (!preflightSucceeded) firstError = build.preflightError;
-        bool canceled = build.canceled;
-        QString publicationError;
-        QStringList publicationWarnings;
-        if (build.finalization != ProjectPackBuildService::Finalization::None) {
-            const bool finalized = build.finalizationResult.success;
-            publicationWarnings = build.finalizationResult.warnings;
-            publicationError = build.finalizationResult.error;
-            if (!finalized && !canceled) {
-                allSuccess = false;
-                firstError = publicationError;
-            }
-        }
-        const auto removedPackPaths = build.finalizationResult.removedPackPaths;
-        packBuildCompletion_ = [this, platformResults, generationRecords, unitProgress, publishedArtifacts, partialPlatforms,
-                                         allSuccess, firstError, pmGuard, preflightSucceeded,
-                                          canceled, runId, project, platformActivity,
-                                          outputLock, actionStableId,
-                                          publicationWarnings, removedPackPaths]() mutable {
-            if (!pmGuard || !pmGuard->currentProject()
-                || pmGuard->currentProject() != project.get()
-                || !PackGenerationRecordStore::instance().isCurrentRun(runId)) {
-                PackGenerationRecordStore::instance().finishProgress(runId, true);
-                packBuildInProgress_ = false;
-                packBuildProgress_ = 0;
-                packBuildMessage_ = QStringLiteral("Export result discarded because the project changed");
-                packBuildResult_ = QJsonObject();
-                packBuildCancel_.reset();
-                return;
-            }
-            for (auto it = publishedArtifacts.cbegin(); it != publishedArtifacts.cend(); ++it)
-                PackArtifactCache::instance().publish(it.key(), it.value(),
-                    !harken::studio::types::IsNull(actionStableId) || partialPlatforms.contains(it.key()));
-            PackArtifactCache::instance().removePaths(removedPackPaths);
-            for (const auto& [key, progress] : unitProgress) {
-                PackGenerationRecordStore::instance().updateProgress(runId,
-                    {progress.platform, progress.language, progress.unitKey, 0, PackGenerationStage::Queued});
-                PackGenerationRecordStore::instance().updateProgress(runId, progress);
-            }
-            for (const auto& record : generationRecords)
-                PackGenerationRecordStore::instance().add(record);
-            PackGenerationRecordStore::instance().finishProgress(
-                runId, canceled);
-            if (canceled) {
-                packBuildInProgress_ = false;
-                packBuildProgress_ = 0;
-                packBuildMessage_ = QStringLiteral("Build cancelled by user");
-                packBuildResult_ = QJsonObject();
-                packBuildCancel_.reset();
-                return;
-            }
-            if (!preflightSucceeded || (platformResults.size() == 1 && !allSuccess))
-            {
-                packBuildResult_ = QJsonObject{
-                    {"status", "error"},
-                    {"code", preflightSucceeded ? CommandError::kExportPackFailed : CommandError::kPackBuildPreflightFailed},
-                    {"message", firstError}
-                };
-            }
-            else
-            {
-                QJsonObject resultObj{
-                    {"success", allSuccess},
-                    {"platforms", platformResults}
-                };
-                if (platformResults.size() == 1)
-                {
-                    const QJsonObject single = platformResults.first().toObject();
-                    for (auto it = single.begin(); it != single.end(); ++it)
-                        resultObj[it.key()] = it.value();
-                }
-                if (!publicationWarnings.isEmpty()) {
-                    QJsonArray warnings = resultObj.value("warnings").toArray();
-                    for (const QString& warning : publicationWarnings) warnings.append(warning);
-                    resultObj["warnings"] = warnings;
-                    QJsonArray globalWarnings = resultObj.value("global_warnings").toArray();
-                    for (const QString& warning : publicationWarnings) globalWarnings.append(warning);
-                    resultObj["global_warnings"] = globalWarnings;
-                }
-                packBuildResult_ = QJsonObject{
-                    {"status", "ok"},
-                    {"result", resultObj}
-                };
-            }
-            packBuildInProgress_ = false;
-            packBuildProgress_ = 100;
-            packBuildMessage_ = allSuccess ? QStringLiteral("Export complete") : firstError;
-            packBuildCancel_.reset();
-        };
-        QMetaObject::invokeMethod(this, [this] { finishPackBuild(); }, Qt::QueuedConnection);
-    });
-
-    packBuildThread_ = buildThread;
-    connect(buildThread, &QThread::finished, buildThread, &QThread::deleteLater);
-    connect(buildThread, &QThread::finished, this, [this, buildThread]() {
-        if (packBuildThread_ == buildThread)
-            packBuildThread_ = nullptr;
-    });
-    buildThread->start();
-
+    const QJsonObject runArgs{{"run_id", exactUint64Json(runId)}};
     return successResponse(QJsonObject{
         {"async", true},
+        {"run_id", exactUint64Json(runId)},
         {"message", "Pack build started. Poll get_pack_build_status for progress."},
         {"operation", QJsonObject{
-            {"status_command", "get_pack_build_status"},
-            {"status_args", QJsonObject{}},
-            {"cancel_command", "cancel_pack_build"}}}
+            {"status_command", "get_pack_build_status"}, {"status_args", runArgs},
+            {"cancel_command", "cancel_pack_build"}, {"cancel_args", runArgs}}}
     });
 }
 
+static QJsonObject packRunStatus(const std::optional<PackBuildRunner::Run>& run)
+{
+    return {{"run_id", run ? exactUint64Json(run->id) : QJsonValue(QJsonValue::Null)},
+            {"origin", !run ? "" : run->origin == PackBuildRunner::Origin::Editor ? "editor" : "command"},
+            {"state", run ? run->state : QString()},
+            {"in_progress", run && run->state == QStringLiteral("running")},
+            {"progress", run ? run->progress : 0},
+            {"message", run ? run->message : QString()},
+            {"result", run ? run->result : QJsonObject{}}};
+}
 
 QJsonObject IPCServer::handleGetPackBuildStatus(const QJsonObject& args)
 {
-    if (!args.isEmpty()) return errorResponse(CommandError::kInvalidArguments, "This query takes no arguments");
-    const auto project = packBuildProject_.lock();
-    const bool current = project && projectManager_ && projectManager_->currentProject() == project.get();
-    return successResponse(QJsonObject{
-        {"in_progress", packBuildInProgress_},
-        {"progress", packBuildProgress_},
-        {"message", packBuildMessage_},
-        {"result", current ? packBuildResult_ : QJsonObject{}}
-    });
+    uint64_t id = 0;
+    if (args.contains("run_id") && !parseExactPositiveUint64(args.value("run_id"), id))
+        return errorResponse(CommandError::kInvalidArguments, "run_id must be a positive exact uint64");
+    const ProjectData* activeProject = projectManager_ ? projectManager_->currentProject() : nullptr;
+    const auto run = PackBuildRunner::instance().find(id, activeProject);
+    if (id && !run) return errorResponse(CommandError::kRunNotFound, "Pack build run not found");
+    return successResponse(packRunStatus(run));
 }
-
 
 QJsonObject IPCServer::handleCancelPackBuild(const QJsonObject& args)
 {
-    Q_UNUSED(args);
-    
-    if (!PackGenerationRecordStore::instance().isExporting())
-    {
-        return successResponse(QJsonObject{{"success", true}, {"note", "No build in progress"}});
-    }
-    
-    PackGenerationRecordStore::instance().cancelExport();
-    packBuildMessage_ = "Canceling pack build...";
-    
-    return successResponse(QJsonObject{{"success", true}});
+    uint64_t id = 0;
+    if (!parseExactPositiveUint64(args.value("run_id"), id))
+        return errorResponse(CommandError::kInvalidArguments, "run_id must be a positive exact uint64");
+    const ProjectData* activeProject = projectManager_ ? projectManager_->currentProject() : nullptr;
+    const auto run = PackBuildRunner::instance().cancel(id, activeProject);
+    if (!run) return errorResponse(CommandError::kRunNotFound, "Pack build run not found");
+    auto status = packRunStatus(run);
+    status.insert("success", true);
+    return successResponse(status);
 }
-
 
 QJsonObject IPCServer::handleGetPackInfo(const QJsonObject& args)
 {

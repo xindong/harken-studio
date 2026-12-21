@@ -31,6 +31,7 @@ namespace harken::studio {
     struct ProjectData;
     struct ProjectItem;
     struct PackBuildPlan;
+    struct PackOutputApproval;
     struct CanonicalPackSetExportRequest;
     struct PackBuildContext;
     struct ProjectBuildSnapshot;
@@ -56,6 +57,7 @@ namespace ProjectPackExporterInternal {
         std::shared_ptr<PackBuildContext> buildContext;
         std::shared_ptr<PackBuildState> packBuildState;
         std::shared_ptr<const PackBuildPlan> buildPlan;
+        std::shared_ptr<const PackOutputApproval> outputApproval;
         PackMediaPreparation* mediaPreparation = nullptr;
         QMap<QString, std::shared_ptr<QLockFile>> platformLocks;
         QString currentWorldOutputPath;
@@ -182,7 +184,8 @@ public:
 
     static bool PreparePackOutputDirectory(const QString& baseDir,
                                            const ProjectPlatform& platform,
-                                           QString* errorOut = nullptr);
+                                           QString* errorOut = nullptr,
+                                           QLockFile* platformLock = nullptr);
 
     struct RedundantExportScope
     {
@@ -203,10 +206,12 @@ public:
                                            bool cleanRedundantExports,
                                            const QMap<QString, QJsonArray>& outputs,
                                            const std::function<bool()>& cancelCheck = {},
-                                           const std::optional<RedundantExportScope>& cleanupScope = {});
+                                           const std::optional<RedundantExportScope>& cleanupScope = {},
+                                           const PackOutputApproval* outputApproval = nullptr);
 
     static std::shared_ptr<QLockFile> LockPackOutputRoot(const QString& baseDir,
-                                                       QString* errorOut = nullptr);
+                                                       QString* errorOut = nullptr,
+                                                       bool* notWritableOut = nullptr);
 
     static QStringList resolveExportPlatforms(const ProjectData& project,
                                               const QString& explicitPlatform,

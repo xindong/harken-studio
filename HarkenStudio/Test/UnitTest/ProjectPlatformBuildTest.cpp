@@ -11,8 +11,13 @@
 #include "Core/Components/VTrack.h"
 #include "Core/IPC/IPCServer.h"
 #include "Core/MemorySettingsStorage.h"
+#include "Core/PackBuildRunner.h"
 #include "Core/PlatformContextService.h"
+#include "Tooling/Harkenizer/BuildIdentity.h"
+#include "Tooling/Harkenizer/Core/CanonicalPackSetExport.h"
+#include "Tooling/Harkenizer/Core/PackBuildState.h"
 #include "Tooling/Harkenizer/Core/ProjectBuildSnapshot.h"
+#include "Tooling/Harkenizer/Core/ProjectPackBuildService.h"
 #include "Core/ProjectManager.h"
 #include "Tooling/Harkenizer/Core/ProjectPackExporter.h"
 #include "Core/RuntimeContentBundleBuilderInternal.h"
@@ -418,6 +423,175 @@ TEST_F(ProjectPlatformBuild, BuildingPreservesAuthoredComponentsAndParentAliases
     EXPECT_EQ(sound->comp<VSound>()->toJson(), soundJson);
     EXPECT_EQ(track->comp<VTrack>()->toJson(), trackJson);
     EXPECT_EQ(container->comp<harken::studio::VSelection>()->selections.toJson(), selectionsJson);
+}
+
+TEST_F(ProjectPlatformBuild, CancelTargetsOnlyTheRequestedRun)
+{
+    IPCServer server(nullptr);
+    server.setProjectManager(&manager());
+    server.setAppState(IPCServer::AppState::Ready);
+
+    ProjectPackBuildService::Request editorRequest;
+    editorRequest.outputRoot = directory.filePath("EditorDelivery");
+    editorRequest.platforms = {Platforms::idString(low)};
+    editorRequest.options.snapshot = ProjectBuildSnapshot::capture(project());
+    const quint64 editorRunId = PackBuildRunner::instance().start(
+        std::move(editorRequest), PackBuildRunner::Origin::Editor, manager());
+    ASSERT_NE(editorRunId, 0u);
+    server.waitForPendingOperations();
+    const auto editorStatus = server.dispatchCommand("get_pack_build_status", {}).value("result").toObject();
+    EXPECT_EQ(editorStatus.value("origin"), QStringLiteral("editor"));
+    EXPECT_EQ(editorStatus.value("state"), QStringLiteral("succeeded"));
+
+    const auto start = [&] {
+        return server.dispatchCommand("export_pack", {{"output_path", directory.filePath("Delivery")},
+            {"platform_id", Platforms::idString(low)}, {"force", true}}).value("result").toObject();
+    };
+    const auto first = start();
+    ASSERT_TRUE(first.contains("run_id"));
+    server.waitForPendingOperations();
+    const auto second = start();
+    ASSERT_TRUE(second.contains("run_id"));
+    ASSERT_NE(first.value("run_id"), second.value("run_id"));
+    const auto previous = first.value("operation").toObject().value("cancel_args").toObject();
+    EXPECT_EQ(server.dispatchCommand("cancel_pack_build", previous).value("result").toObject().value("state"),
+              QStringLiteral("succeeded"));
+    EXPECT_EQ(server.dispatchCommand("cancel_pack_build", {{"run_id", "18446744073709551615"}}).value("code"),
+              QStringLiteral("RUN_NOT_FOUND"));
+    EXPECT_EQ(server.dispatchCommand("cancel_pack_build", {}).value("code"), QStringLiteral("INVALID_ARGUMENTS"));
+    server.waitForPendingOperations();
+    const auto status = server.dispatchCommand("get_pack_build_status",
+        {{"run_id", second.value("run_id")}}).value("result").toObject();
+    EXPECT_EQ(status.value("origin"), QStringLiteral("command"));
+    EXPECT_EQ(status.value("state"), QStringLiteral("succeeded"));
+    EXPECT_EQ(server.dispatchCommand("get_pack_build_status", previous).value("code"), QStringLiteral("RUN_NOT_FOUND"));
+
+    ASSERT_TRUE(manager().closeProject());
+    EXPECT_EQ(server.dispatchCommand("get_pack_build_status", {}).value("result").toObject().value("state"),
+              QString());
+    EXPECT_EQ(server.dispatchCommand("get_pack_build_status", {{"run_id", second.value("run_id")}}).value("code"),
+              QStringLiteral("RUN_NOT_FOUND"));
+}
+
+TEST_F(ProjectPlatformBuild, BlockedOutputsLeaveEveryPlatformAndCleanupTargetUntouched)
+{
+    const QDir root(directory.filePath("Delivery"));
+    ProjectPackBuildService::Request request;
+    request.outputRoot = root.path();
+    request.platforms = {Platforms::idString(low), Platforms::idString(high)};
+    request.options.snapshot = ProjectBuildSnapshot::capture(project());
+    request.options.cleanRedundantExports = true;
+    request.options.forceReexport = true;
+    ASSERT_TRUE(ProjectPackBuildService::run(request).allPlatformsSucceeded);
+    const auto pack = root.filePath("Android_High/PlayTone.bytes");
+    const auto obsolete = root.filePath("Android_Low/Obsolete.bytes");
+    ASSERT_TRUE(QFile::copy(pack, obsolete));
+    ASSERT_TRUE(QFile::remove(root.filePath("Android_Low/Init.json")));
+    const auto occupied = root.filePath("Android_High/Init.json");
+    ASSERT_TRUE(QFile::remove(occupied));
+    ASSERT_TRUE(QDir().mkpath(occupied));
+    const auto before = directoryContents(root.path());
+    const auto permissions = QFile::permissions(pack);
+    const auto restore = qScopeGuard([&] {
+        QFile::setPermissions(pack, permissions);
+        QFile::setPermissions(obsolete, permissions);
+    });
+    for (const auto& path : {pack, obsolete})
+        ASSERT_TRUE(QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::ReadUser));
+    const auto blocked = ProjectPackBuildService::run(request);
+    EXPECT_FALSE(blocked.allPlatformsSucceeded);
+    QSet<QString> paths;
+    for (const auto& entry : blocked.blockedPaths) {
+        EXPECT_FALSE(entry.toObject().value("reason").toString().isEmpty());
+        paths.insert(entry.toObject().value("path").toString());
+    }
+    EXPECT_EQ(paths, (QSet<QString>{QDir::cleanPath(pack), QDir::cleanPath(obsolete), QDir::cleanPath(occupied)}));
+    EXPECT_EQ(directoryContents(root.path()), before);
+
+    IPCServer server(nullptr);
+    server.setProjectManager(&manager());
+    server.setAppState(IPCServer::AppState::Ready);
+    const auto started = server.dispatchCommand("export_pack", {
+        {"output_path", root.path()},
+        {"platform_ids", QJsonArray{Platforms::idString(low), Platforms::idString(high)}},
+        {"force", true}, {"clean_redundant", true}}).value("result").toObject();
+    ASSERT_TRUE(started.contains("run_id"));
+    server.waitForPendingOperations();
+    const auto status = server.dispatchCommand("get_pack_build_status",
+        {{"run_id", started.value("run_id")}}).value("result").toObject();
+    EXPECT_EQ(status.value("state"), QStringLiteral("failed"));
+    const auto finalResult = status.value("result").toObject();
+    EXPECT_EQ(finalResult.value("code"), QStringLiteral("OUTPUT_NOT_WRITABLE"));
+    QSet<QString> commandPaths;
+    for (const auto& entry : finalResult.value("result").toObject().value("blocked_paths").toArray())
+        commandPaths.insert(entry.toObject().value("path").toString());
+    EXPECT_EQ(commandPaths, paths);
+    EXPECT_EQ(directoryContents(root.path()), before);
+}
+
+TEST_F(ProjectPlatformBuild, PreflightCoversEveryDiskMutation)
+{
+    const QDir root(directory.filePath("Delivery"));
+    const QDir waveforms(directory.filePath("Waveforms"));
+    project().buildExportProjectData = true;
+    project().buildExportWaveforms = true;
+    project().buildWaveformOutputDir = waveforms.path();
+
+    ProjectPackBuildService::Request request;
+    request.outputRoot = root.path();
+    request.platforms = {Platforms::idString(low), Platforms::idString(high)};
+    request.options.snapshot = ProjectBuildSnapshot::capture(project());
+    request.options.cleanRedundantExports = true;
+    request.options.forceReexport = true;
+    ASSERT_TRUE(ProjectPackBuildService::run(request).allPlatformsSucceeded);
+
+    const QString obsolete = root.filePath("Android_Low/Obsolete.bytes");
+    ASSERT_TRUE(QFile::copy(root.filePath("Android_Low/PlayTone.bytes"), obsolete));
+    ASSERT_TRUE(QFile::remove(root.filePath("Android_High/Init.json")));
+
+    const auto beforeOutput = directoryContents(root.path());
+    const auto beforeWaveforms = directoryContents(waveforms.path());
+
+    std::shared_ptr<const PackOutputApproval> approval;
+    {
+        auto preflightOptions = request.options;
+        preflightOptions.buildContext = ProjectPackExporter::createBuildContext(project());
+        preflightOptions.packBuildState = std::make_shared<PackBuildState>(
+            preflightOptions.snapshot, QByteArray(Harkenizer::projectBuildIdentity()));
+        const auto cleanupScope = preflightOptions.packBuildState->redundantExportScope(root.path(), request.platforms);
+        preflightOptions.cleanRedundantExports = false;
+        const auto preflight = PreflightPackOutputs(
+            root.path(), project(), request.platforms, preflightOptions, cleanupScope, {});
+        ASSERT_TRUE(preflight.blockedPaths.isEmpty()) << preflight.error.toStdString();
+        approval = preflight.approval;
+    }
+    ASSERT_TRUE(approval != nullptr);
+
+    const auto built = ProjectPackBuildService::run(request);
+    ASSERT_TRUE(built.allPlatformsSucceeded) << built.preflightError.toStdString();
+    ASSERT_TRUE(built.finalizationResult.success) << built.finalizationResult.error.toStdString();
+
+    const auto afterOutput = directoryContents(root.path());
+    const auto afterWaveforms = directoryContents(waveforms.path());
+    const auto checkMutations = [&](const QDir& base, const QMap<QString, QByteArray>& before,
+                                    const QMap<QString, QByteArray>& after) {
+        for (auto it = after.cbegin(); it != after.cend(); ++it) {
+            if (it.key().endsWith(QStringLiteral(".lock"))) continue;
+            if (!before.contains(it.key()) || before.value(it.key()) != it.value()) {
+                const QString full = base.filePath(it.key());
+                EXPECT_TRUE(approval->allowsWrite(full)) << full.toStdString();
+            }
+        }
+        for (auto it = before.cbegin(); it != before.cend(); ++it) {
+            if (it.key().endsWith(QStringLiteral(".lock"))) continue;
+            if (!after.contains(it.key())) {
+                const QString full = base.filePath(it.key());
+                EXPECT_TRUE(approval->allowsRemove(full)) << full.toStdString();
+            }
+        }
+    };
+    checkMutations(root, beforeOutput, afterOutput);
+    checkMutations(waveforms, beforeWaveforms, afterWaveforms);
 }
 
 TEST_F(ProjectPlatformBuild, CompetingOutputRequestsDoNotChangePublishedPairs)

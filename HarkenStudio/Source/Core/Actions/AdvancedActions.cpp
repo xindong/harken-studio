@@ -1,5 +1,6 @@
 
 #include "../CommandSchemas.h"
+#include "../RuntimeU64Json.h"
 #include "../IPC/DesktopCommandSchemas.h"
 #include "../ActionManager.h"
 #include "../AudioEngine.h"
@@ -18,35 +19,6 @@ namespace harken::studio {
 static ActionResult engineNotAvailable()
 {
     return {false, {}, CommandError::kEngineNotAvailable, "AudioEngine not available"};
-}
-
-static QJsonValue exactUint64Json(uint64_t value)
-{
-    constexpr uint64_t kMaximumExactJsonInteger = (uint64_t{1} << 53) - 1;
-    if (value <= kMaximumExactJsonInteger)
-        return QJsonValue(static_cast<qint64>(value));
-    return QJsonValue(QString::number(value));
-}
-
-static bool parseExactPositiveUint64(const QJsonValue& value, uint64_t& parsed)
-{
-    if (value.isString()) {
-        bool ok = false;
-        const qulonglong id = value.toString().toULongLong(&ok, 10);
-        if (!ok || id == 0)
-            return false;
-        parsed = static_cast<uint64_t>(id);
-        return true;
-    }
-
-    constexpr double kMaximumExactJsonInteger = 9007199254740991.0;
-    const double number = value.toDouble(0.0);
-    if (!std::isfinite(number) || number <= 0.0
-        || number > kMaximumExactJsonInteger || std::trunc(number) != number) {
-        return false;
-    }
-    parsed = static_cast<uint64_t>(number);
-    return true;
 }
 
 static bool parseOptionalBool(const QJsonObject& args, const char* name,

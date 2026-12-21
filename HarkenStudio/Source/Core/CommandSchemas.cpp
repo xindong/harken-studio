@@ -277,13 +277,15 @@ const QMap<QString, Contract>& contracts()
         put({"get_runtime_capability_matrix"}, capability, true);
 
         for (const auto* name : {"list_project_platforms", "get_action_pack_plan",
-                                "get_pack_build_status", "get_last_pack_build_records", "get_media_status"})
+                                "get_last_pack_build_records", "get_media_status"})
             put({name}, projectPlatformCommandSchema(QLatin1String(name)), true);
         for (const auto* name : {"create_project_platform", "rename_project_platform", "delete_project_platform",
                                 "set_project_platform_base", "apply_project_platforms",
-                                "export_pack", "cancel_pack_build",
-                                "rescan_media_sources"})
+                                "export_pack", "rescan_media_sources"})
             put({name}, projectPlatformCommandSchema(QLatin1String(name)));
+
+        put({"get_pack_build_status"}, object({{"run_id", uint64()}}), true);
+        put({"cancel_pack_build"}, object({{"run_id", uint64()}}, {"run_id"}));
 
         const auto conversionRef = objectReference();
         const auto nullableConversion = QJsonObject{{"anyOf", QJsonArray{conversionRef, QJsonObject{{"type", "null"}}}}};
