@@ -2,6 +2,7 @@
 #include "AssetRegistry.h"
 #include "AssetImporter.h"
 #include "PathUtils.h"
+#include "SourceFileState.h"
 #include "../ProjectDataPolicy.h"
 #include "../ProjectLocator.h"
 #include "Utils/FileOperationRetry.h"
@@ -346,6 +347,32 @@ bool AssetRegistry::updateSourceFile(uint32_t sourceID, const AudioMetadata& met
                                      const QString& contentHash,
                                      uint64_t lastModified)
 {
+    QByteArray existingSourceState;
+    bool verifySourceState = false;
+    {
+        QMutexLocker lock(&mutex_);
+        const auto it = assets_.constFind(sourceID);
+        if (it == assets_.cend())
+            return false;
+        const AssetInfo& asset = it.value();
+        const bool contentChanged = !audioMetadataEqual(asset.metadata, metadata)
+            || asset.contentHash != contentHash;
+        if (!contentChanged && !asset.sourceState.isEmpty() && asset.absolutePath == absolutePath) {
+            existingSourceState = asset.sourceState;
+            verifySourceState = true;
+        }
+    }
+
+    bool sourceStateMatches = false;
+    if (verifySourceState) {
+        QFile source(absolutePath);
+        bool reusable = false;
+        if (openSourceFile(source)) {
+            const QByteArray currentState = sourceFileState(source, &reusable);
+            sourceStateMatches = reusable && currentState == existingSourceState;
+        }
+    }
+
     QMutexLocker lock(&mutex_);
     auto it = assets_.find(sourceID);
     if (it == assets_.end())
@@ -353,12 +380,17 @@ bool AssetRegistry::updateSourceFile(uint32_t sourceID, const AudioMetadata& met
     AssetInfo& asset = it.value();
     const bool changed = !audioMetadataEqual(asset.metadata, metadata)
         || asset.contentHash != contentHash;
+    const bool keepSourceState = sourceStateMatches
+        && !changed
+        && asset.absolutePath == absolutePath
+        && asset.sourceState == existingSourceState;
+    const bool clearSourceState = !keepSourceState && !asset.sourceState.isEmpty();
     const bool cacheChanged = changed
-        || !asset.sourceState.isEmpty()
+        || clearSourceState
         || asset.absolutePath != absolutePath
         || asset.lastModified != lastModified;
     if (asset.contentHash != contentHash) asset.waveformState.clear();
-    asset.sourceState.clear();
+    if (!keepSourceState) asset.sourceState.clear();
     asset.metadata = metadata;
     asset.absolutePath = absolutePath;
     asset.contentHash = contentHash;

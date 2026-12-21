@@ -1,10 +1,12 @@
 #include "ActionManager.h"
 #include "AssetPipeline/AssetRegistry.h"
 #include "AssetPipeline/AssetImporter.h"
+#include "AssetPipeline/BuildSourceInputs.h"
 #include "AssetPipeline/ImportAssetsCommand.h"
 #include "AssetPipeline/ImportSoundSourcesCommand.h"
 #include "AssetPipeline/MediaPool.h"
 #include "AssetPipeline/PathUtils.h"
+#include "AssetPipeline/SourceFileState.h"
 #include "AssetPipeline/SourceFileSystem.h"
 #include "AssetPipeline/WaveformCache.h"
 #include "Core/FileWatcher.h"
@@ -17,10 +19,12 @@
 #include <QApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QMap>
 #include <QScopeGuard>
+#include <QSet>
 #include <QTemporaryDir>
 
 #include <vector>
@@ -734,4 +738,115 @@ TEST_F(ProjectExplorerResourcesTest, BatchReplaceMediaIsAtomicUndoableAndDiscard
     EXPECT_EQ(AssetImporter::computeContentHash(pathB), bOrigHash);
     ASSERT_TRUE(manager.loadProject(projectPath));
     EXPECT_FALSE(manager.hasUnsavedChanges());
+}
+
+TEST_F(ProjectExplorerResourcesTest, ReopenScanPreservesUnchangedBuildSourceStateAndInvalidatesChanges)
+{
+    auto& manager = ProjectManager::instance();
+    auto& registry = AssetRegistry::instance();
+    auto& mediaPool = MediaPool::instance();
+
+    const QString unchangedInput = tempDir_.filePath(QStringLiteral("Unchanged.wav"));
+    const QString modifiedInput = tempDir_.filePath(QStringLiteral("Modified.wav"));
+    writeWavF32(unchangedInput, {0.0f, 0.25f, -0.25f, 0.0f});
+    writeWavF32(modifiedInput, {0.0f, 0.1f, -0.1f, 0.0f});
+
+    auto* imported = ImportAssetsCommand::pushImportAtRoot({unchangedInput, modifiedInput});
+    ASSERT_NE(imported, nullptr);
+    ASSERT_EQ(imported->successCount(), 2);
+    ASSERT_TRUE(manager.saveProject());
+    ASSERT_FALSE(manager.hasUnsavedChanges());
+
+    const QString projectPath = manager.currentProject()->projectPath;
+    const QString projectRoot = QFileInfo(projectPath).absolutePath();
+    const auto* unchangedAsset = registry.getAssetByPath(QStringLiteral("Unchanged.wav"));
+    const auto* modifiedAsset = registry.getAssetByPath(QStringLiteral("Modified.wav"));
+    ASSERT_NE(unchangedAsset, nullptr);
+    ASSERT_NE(modifiedAsset, nullptr);
+    const uint32_t unchangedID = unchangedAsset->sourceID;
+    const uint32_t modifiedID = modifiedAsset->sourceID;
+    const QString unchangedPath = unchangedAsset->absolutePath;
+    const QString modifiedPath = modifiedAsset->absolutePath;
+
+    // Simulate initial pack build recording sourceState for both assets.
+    {
+        const auto snapshot = registry.buildSnapshot(false);
+        BuildSourceInputs inputs(projectRoot, snapshot.assets);
+        const auto uInput = inputs.inspect(*registry.getAsset(unchangedID));
+        const auto mInput = inputs.inspect(*registry.getAsset(modifiedID));
+        ASSERT_TRUE(uInput);
+        ASSERT_TRUE(mInput);
+        ASSERT_TRUE(inputs.save());
+    }
+
+    bool reusable = false;
+    QByteArray expectedUnchangedState;
+    {
+        QFile file(unchangedPath);
+        ASSERT_TRUE(openSourceFile(file));
+        expectedUnchangedState = sourceFileState(file, &reusable);
+    }
+    const QByteArray initialUnchangedState = registry.getAsset(unchangedID)->sourceState;
+    EXPECT_EQ(initialUnchangedState, reusable ? expectedUnchangedState : QByteArray());
+
+    // Modify one source on disk before reopening; leave the other untouched.
+    ASSERT_TRUE(manager.closeProject());
+    writeWavF32(modifiedPath, {0.0f, 0.75f, -0.75f, 0.0f});
+    const QString modifiedNewHash = AssetImporter::computeContentHash(modifiedPath);
+
+    QSet<uint32_t> scannedIds;
+    const QMetaObject::Connection conn = QObject::connect(
+        &mediaPool, &MediaPool::mediaHotSwapped,
+        [&scannedIds](uint32_t sourceID, const QString&) { scannedIds.insert(sourceID); });
+    const auto disconnectConn = qScopeGuard([&]() { QObject::disconnect(conn); });
+
+    ASSERT_TRUE(manager.loadProject(projectPath));
+    QElapsedTimer timer;
+    timer.start();
+    while ((!scannedIds.contains(unchangedID) || !scannedIds.contains(modifiedID))
+           && timer.elapsed() < 10000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    }
+    ASSERT_TRUE(scannedIds.contains(unchangedID));
+    ASSERT_TRUE(scannedIds.contains(modifiedID));
+    EXPECT_FALSE(manager.hasUnsavedChanges());
+
+    // Unchanged file keeps sourceState across reopen scan; modified file's sourceState is cleared.
+    EXPECT_EQ(registry.getAsset(unchangedID)->sourceState, initialUnchangedState);
+    EXPECT_TRUE(registry.getAsset(modifiedID)->sourceState.isEmpty());
+    EXPECT_EQ(registry.getAsset(modifiedID)->contentHash, modifiedNewHash);
+
+    // Next pack build reuses the unchanged file without copying/re-reading and re-reads the modified file.
+    {
+        const auto snapshot = registry.buildSnapshot(false);
+        BuildSourceInputs inputs(projectRoot, snapshot.assets);
+        const auto uInput = inputs.inspect(*registry.getAsset(unchangedID));
+        const auto mInput = inputs.inspect(*registry.getAsset(modifiedID));
+        ASSERT_TRUE(uInput);
+        ASSERT_TRUE(mInput);
+        EXPECT_EQ(uInput->inputPath == unchangedPath, reusable);
+        EXPECT_NE(mInput->inputPath, modifiedPath);
+        EXPECT_EQ(mInput->contentHash, modifiedNewHash);
+        ASSERT_TRUE(inputs.save());
+    }
+
+    // Touching only the file's modification time (content unchanged, file state changed) invalidates sourceState.
+    if (reusable) {
+        ASSERT_FALSE(registry.getAsset(unchangedID)->sourceState.isEmpty());
+        {
+            QFile file(unchangedPath);
+            ASSERT_TRUE(file.open(QIODevice::ReadWrite));
+            const QDateTime touched = QFileInfo(unchangedPath).lastModified().addSecs(120);
+            ASSERT_TRUE(file.setFileTime(touched, QFileDevice::FileModificationTime));
+        }
+        ASSERT_TRUE(mediaPool.refreshSourceFile(unchangedID, unchangedPath));
+        EXPECT_TRUE(registry.getAsset(unchangedID)->sourceState.isEmpty());
+        EXPECT_FALSE(manager.hasUnsavedChanges());
+
+        const auto snapshot = registry.buildSnapshot(false);
+        BuildSourceInputs inputs(projectRoot, snapshot.assets);
+        const auto uInput = inputs.inspect(*registry.getAsset(unchangedID));
+        ASSERT_TRUE(uInput);
+        EXPECT_NE(uInput->inputPath, unchangedPath);
+    }
 }
