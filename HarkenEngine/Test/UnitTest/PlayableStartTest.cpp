@@ -27939,7 +27939,7 @@ TEST(PlayableStart, DirectWrappedQueueCapacityRefusalAndStopBeforeOnsetReleaseAl
 
 static void CheckDirectQueuePlaybackOrder(unsigned voices, unsigned period, unsigned firstUpdate = 0,
     std::initializer_list<harken::ContainerModeV1> wrappers = {}, unsigned passes = 1,
-    unsigned firstFrames = 96, unsigned wrappedChild = 0) {
+    unsigned firstFrames = 96, unsigned wrappedChild = 0, bool finishBeforeDrain = false) {
     SCOPED_TRACE(::testing::Message() << "voices=" << voices << " period=" << period << " passes=" << passes
         << " first=" << firstFrames << " wrappedChild=" << wrappedChild);
     VnConfig config = harkentest::MakeNullConfig(voices, 64, 48000);
@@ -27979,6 +27979,7 @@ static void CheckDirectQueuePlaybackOrder(unsigned voices, unsigned period, unsi
     const auto cycle = first.size() + second.size();
     const auto drain = passes == 1 ? 80u : 256u;
     for (unsigned block = 0; block < drain + 64; ++block) {
+        if (finishBeforeDrain && block == drain) EXPECT_EQ(passes * cycle, heard);
         if ((block >= firstUpdate && (block - firstUpdate) % period == 0) || block >= drain)
             ASSERT_EQ(VN_OK, Vn_Update());
         engine->nullBackend.Pump(1);
@@ -28019,6 +28020,152 @@ TEST(PlayableStart, DirectQueueWithoutTimingHintsReusesTheOnlyVoice) {
 
 TEST(PlayableStart, DirectWrappedQueueReusesTheOnlyVoiceAfterCompletion) {
     CheckDirectQueuePlaybackOrder(1, 1, 0, {harken::ContainerModeV1::Sequence});
+}
+
+TEST(PlayableStart, DirectQueueRefillsWithoutWaitingForFasterControlUpdates) {
+    using Mode = harken::ContainerModeV1;
+    // The last 64 blocks drain resources only. All five pairs must play
+    // while the host is still servicing the queue once every 25 blocks.
+    CheckDirectQueuePlaybackOrder(2, 25, 0, {}, 5, 127, 0, true);
+    for (auto child : {0u, 1u})
+        CheckDirectQueuePlaybackOrder(2, 25, 0, {Mode::Sequence, Mode::Random}, 5, 127, child, true);
+}
+
+enum class DirectPattern { Pair, WrapA, WrapB, Single, Alias };
+
+// Keep the actual frame numbers. Checking sample counts alone cannot
+// distinguish a rolling batch from a new publication delay per Sound.
+static void CaptureDirectQueueFrames(unsigned voices, DirectPattern pattern, unsigned passes,
+    std::vector<unsigned>& frames, unsigned period = 1) {
+    using Mode = harken::ContainerModeV1;
+    harkentest::EngineSession session(harkentest::MakeNullConfig(voices, 64, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    std::vector<float> first(voices == 1 ? 64 : 1, .25f), second(1, -.25f);
+    const auto a = harkentest::MonoDesc(first, 48000);
+    const auto b = harkentest::MonoDesc(second, 48000);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(kSound, &a));
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(kSecondSound, &b));
+    const bool resume = pattern == DirectPattern::Alias && period == 1;
+    SequenceQueueWorldImage image(engine.registry.Lookup(kSound).contentRevision,
+                                  engine.registry.Lookup(kSecondSound).contentRevision,
+                                  harken::QueueCycleV1::Once, resume);
+    ApplyQueueLoop(image.container, passes);
+    DirectQueueWrappers storage;
+    const bool single = pattern == DirectPattern::Single;
+    std::array<harken::ContainerChildProgramViewV2, 3> children{};
+    std::array<harken::PlayableOccurrencePropertyViewV1, 3> occurrences{};
+    if (pattern == DirectPattern::Alias) {
+        children = {image.children[0], image.children[1], image.children[1]};
+        children[2].stableChildOrdinal = 9;
+        children[2].authoredStableOrder = 2;
+        occurrences = {image.occurrences[0], image.occurrences[1], image.occurrences[1]};
+        occurrences[2].stableOccurrenceOrdinal = children[2].stableChildOrdinal;
+        occurrences[2].occurrenceSemanticFingerprint = harken::ComputePlayableOccurrenceFingerprintV1(occurrences[2]);
+        image.container.children = children.data();
+        image.world.occurrences = occurrences.data();
+        image.container.childCount = image.world.occurrenceCount = 3;
+    } else if (single) {
+        image.container.childCount = image.world.occurrenceCount = 1;
+    } else if (pattern == DirectPattern::WrapA || pattern == DirectPattern::WrapB) {
+        const unsigned wrappedChild = pattern == DirectPattern::WrapA ? 0 : 1;
+        ASSERT_NO_FATAL_FAILURE(storage.Wrap(image, wrappedChild, {Mode::Sequence, Mode::Random}));
+    }
+    const auto install = PlayableWorldInstall(image.world);
+    ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::ValidateCurrentWorldV1(install));
+    image.world.identity = install.identity;
+    harken::PlayableStartRequest request{};
+    request.root = image.Root();
+    if (resume) {
+        ASSERT_EQ(VN_OK, Vn_CreateEmitter(&request.emitter));
+        const auto onset = KnownFiniteQueuePublishableStart(engine);
+        const auto start = harken::StartPlayable(engine, image.world, request);
+        ASSERT_EQ(harken::PlayableStartStatus::Accepted, start.status);
+        for (unsigned i = 0; i < 70; ++i) {
+            if (64 * i == onset)
+                ASSERT_EQ(harken::PlayableControlStatus::Ok, harken::StopPlayable(engine, start.instance, 0));
+            ASSERT_EQ(VN_OK, Vn_Update());
+            engine.nullBackend.Pump(1);
+        }
+        ASSERT_EQ(1u, engine.queueCheckpoints.LiveCount());
+    }
+    ASSERT_EQ(harken::PlayableStartStatus::Accepted, harken::StartPlayable(engine, image.world, request).status);
+    for (unsigned block = 0; block < 256; ++block) {
+        if (block % period == 0) ASSERT_EQ(VN_OK, Vn_Update());
+        engine.nullBackend.Pump(1);
+        for (unsigned f = 0; f < 64; ++f) {
+            const auto sample = engine.nullBackend.LastBlock()[2 * f];
+            if (sample == 0) continue;
+            const auto positive = single || frames.size() % (first.size() + 1) < first.size();
+            ASSERT_FLOAT_EQ(positive ? .25f : -.25f, sample);
+            frames.push_back(64 * block + f);
+        }
+    }
+    ASSERT_EQ(passes * (first.size() + (single ? 0 : 1)), frames.size());
+    // Each exhausted batch can publish again as soon as its last block
+    // returns the slots. The Source hold must not add another quantum.
+    if (pattern == DirectPattern::Pair && voices > 1) {
+        const auto lead = std::max(1u, engine.timelinePool.PublishLeadQuanta());
+        for (unsigned i = voices; i < frames.size(); i += voices)
+            EXPECT_EQ((frames[i - 1] / 64 + 1 + lead) * 64, frames[i]);
+    }
+    if (resume) {
+        EXPECT_EQ(0u, engine.queueCheckpoints.LiveCount());
+        EXPECT_EQ(VN_OK, Vn_DestroyEmitter(request.emitter));
+    }
+    EXPECT_FALSE(engine.runtimeRecreateRequired);
+    EXPECT_TRUE(PlayableRowsFree(engine));
+    EXPECT_EQ(0u, engine.playableInstances.LiveCount());
+    EXPECT_EQ(0u, engine.voices.ActiveCount());
+    EXPECT_EQ(0u, engine.timelineArms.LiveCount());
+    EXPECT_EQ(0u, engine.timelineOccurrences.OccupiedCount());
+    EXPECT_EQ(0u, engine.queueInstances.LiveCount());
+    EXPECT_EQ(0u, engine.decisions.LiveCount());
+}
+
+TEST(PlayableStart, DirectQueueWrapperDoesNotDelayTheOnlyVoicePastItsRelease) {
+    std::vector<unsigned> plain, wrapped;
+    ASSERT_NO_FATAL_FAILURE(CaptureDirectQueueFrames(1, DirectPattern::Pair, 1, plain));
+    ASSERT_NO_FATAL_FAILURE(CaptureDirectQueueFrames(1, DirectPattern::WrapA, 1, wrapped));
+    EXPECT_EQ(plain, wrapped);
+}
+
+TEST(PlayableStart, DirectQueueRefillsTheWholeWritableSuffixAfterVoiceExhaustion) {
+    // Each block returns a slot in time for the next rolling install.
+    CheckDirectInlineQueue(2, 64, 0, 1, 1, 7, false, false, {}, 64);
+    CheckDirectInlineQueue(3, 1, 0, 1, 1, 7, false, false, {harken::ContainerModeV1::Sequence}, 63);
+    for (unsigned voices : {4u, 8u, 10u}) {
+        SCOPED_TRACE(voices);
+        std::vector<unsigned> plain;
+        ASSERT_NO_FATAL_FAILURE(CaptureDirectQueueFrames(voices, DirectPattern::Pair, 5, plain));
+        for (unsigned i = 1; i < plain.size(); ++i) {
+            if (i % voices) EXPECT_EQ(plain[i - 1] + 1, plain[i]);
+        }
+        for (auto child : {DirectPattern::WrapA, DirectPattern::WrapB}) {
+            std::vector<unsigned> wrapped;
+            ASSERT_NO_FATAL_FAILURE(CaptureDirectQueueFrames(voices, child, 5, wrapped));
+            EXPECT_EQ(plain, wrapped);
+        }
+    }
+}
+
+TEST(PlayableStart, DirectQueueSingleSoundRestartsOnEachCycleWithoutLosingLookahead) {
+    std::vector<unsigned> frames;
+    ASSERT_NO_FATAL_FAILURE(CaptureDirectQueueFrames(5, DirectPattern::Single, 5, frames));
+    EXPECT_EQ(frames.front() + 4, frames.back());
+}
+
+TEST(PlayableStart, DirectQueueTerminalAliasDoesNotRestartAnAlreadyRetiredSound) {
+    std::vector<unsigned> frames;
+    ASSERT_NO_FATAL_FAILURE(CaptureDirectQueueFrames(4, DirectPattern::Alias, 1, frames));
+    EXPECT_EQ(frames.front() + 1, frames.back());
+}
+
+TEST(PlayableStart, DirectQueueProjectsAliasesAcrossSparseUpdatesWithoutStalling) {
+    std::vector<unsigned> frames;
+    ASSERT_NO_FATAL_FAILURE(CaptureDirectQueueFrames(2, DirectPattern::Alias, 3, frames, 25));
+    for (unsigned i = 0; i < frames.size(); i += 2)
+        EXPECT_EQ(frames[i] + 1, frames[i + 1]);
 }
 
 TEST(PlayableStart, DirectWrappedQueueFinishesEveryPassWhenTheShortSoundEndsDuringPromotion) {

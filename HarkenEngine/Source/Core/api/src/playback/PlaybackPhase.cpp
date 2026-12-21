@@ -758,6 +758,14 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
                         harken::PlayableControlLifecycle::AudibleRetiring;
                 }
             }
+            if (!waitingForZeroWorkCompletion && row.queueMode && row.queueSignalOnlyNoOverlap &&
+                row.queueDeferredNeedsFullPreparation && arm.state == harken::ArmState::Started &&
+                arm.logicalCompletionSequence && arm.logicalCompletionSequence <= observedAudioSequence) {
+                harken::TimelineArmObservation released{};
+                if (RestoreDeferredQueueSourceObservation(engine, row, &released) &&
+                    released.logicalCompletionSequence == arm.logicalCompletionSequence)
+                    arm = released;
+            }
             if (arm.state == harken::ArmState::Tombstoned &&
                 !waitingForZeroWorkCompletion) {
                 if (row.controlLifecycle ==
@@ -873,8 +881,8 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
                                 row.queueParentInstance.Valid();
                             row.queueSignalOnlyNoOverlap = false;
                             row.queueDeferredNeedsFullPreparation = false;
-                            row.queueFinalSourceTombstoned = true;
                             row.pendingFutureCount = 0;
+                            (void)StageFinalQueueOccurrence(visit);
                             return RowStep::Next;
                         }
                         if (step == harken::QueueSequenceStepStatus::
@@ -942,11 +950,17 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
                             harken::Engine::SameOriginalSingleArm(engine.ReadPlayableMember(sourceSlot).arm, row.arm);
                         if (hasKnownSource &&
                             !CaptureRetiredQueueSourceProof(engine, row, &retiredSource)) return RowStep::Next;
-                        const bool resumeKnownSound = hasKnownSource && !row.parentService.Valid() &&
+                        // Rebuild the writable suffix after a known Direct
+                        // boundary, just as for a wrapped Sound. The signal
+                        // path can publish only one successor at a time.
+                        const bool resumeKnownSound = hasKnownSource && !IsStandaloneDirectQueue(row, *queueProgram) &&
+                            !row.parentService.Valid() &&
                             !row.variableControlInstance.Valid() && nextChild != nullptr &&
                             nextChild->playable.kind == harken::PlayableKindV1::Sound;
+                        const bool lateDirect = hasKnownSource &&
+                            NeedsDirectQueueSignal(engine, row, queueWorld, *queueProgram, current, next, earliest);
                         const bool signalPath =
-                            resumeKnownSound || !row.queueDeferredNeedsFullPreparation;
+                            lateDirect || resumeKnownSound || !row.queueDeferredNeedsFullPreparation;
                         const auto resumeStatus =
                             !signalPath
                                 ? PrepareQueueContinuation(
@@ -981,8 +995,8 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
                             row.queueNestedParentPending = false;
                             row.queueSignalOnlyNoOverlap = false;
                             row.queueDeferredNeedsFullPreparation = false;
-                            row.queueFinalSourceTombstoned = true;
                             row.pendingFutureCount = 0;
+                            (void)StageFinalQueueOccurrence(visit);
                             return RowStep::Next;
                         }
                         if (resumeStatus == QueueContinuationPrepareStatus::Deferred) return RowStep::Next;
@@ -997,6 +1011,9 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
                         }
                         if (resumed) {
                             if (!signalPath && !row.frontierChildService.Valid()) row.queueSignalOnlyNoOverlap = false;
+                            if (lateDirect) PrepareDirectQueueAtPublication(visit);
+                            if (hasKnownSource && row.queueContinuationPrepared && IsStandaloneDirectQueue(row, *queueProgram))
+                                PrepareQueueLookahead(engine, row, queueWorld, *queueProgram);
                             if (signalPath || row.frontierChildService.Valid()) visit.requirePublication(row.startFrame);
                             return RowStep::Next;
                         }

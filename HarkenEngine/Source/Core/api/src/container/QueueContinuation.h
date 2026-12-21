@@ -113,6 +113,14 @@ void RestoreQueueChainFuture(harken::Engine& engine, harken::EnginePlayableServi
 bool HasAuthoredQueueRoot(const harken::EnginePlayableServiceRow& row,
     const harken::ContainerProgramViewV3& program) noexcept;
 
+bool IsStandaloneDirectQueue(const harken::EnginePlayableServiceRow& row,
+    const harken::ContainerProgramViewV3& program) noexcept;
+
+bool NeedsDirectQueueSignal(harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
+    const harken::PlayableWorldViewV1& world, const harken::ContainerProgramViewV3& program,
+    const harken::EffectiveQueueState& current, const harken::EffectiveQueueState& next,
+    std::uint64_t earliest) noexcept;
+
 bool IsCurrentQueueSound(const harken::EnginePlayableServiceRow& row,
     const harken::PlayableWorldViewV1& world, const harken::ContainerProgramViewV3& program,
     const harken::ContainerChildProgramViewV2* child) noexcept;

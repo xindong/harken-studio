@@ -62671,15 +62671,15 @@ TEST(ActionFiringApi,
     EXPECT_NE(nullptr, engine->voices.Resolve(row->renderHandle));
 }
 
-TEST(ActionFiringApi,
-     QueueResetPreparesInitialSoundWhenCurrentSoundHasADifferentProgram) {
+static void CheckQueueResetAcrossPrograms(unsigned frames) {
+    SCOPED_TRACE(frames);
     (void)Vn_Term();
     VnConfig config = harkentest::MakeNullConfig(4, 64, 48000);
     harkentest::EngineSession session(config);
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
-    std::vector<float> first(512, 0.25f);
-    std::vector<float> second(512, -0.25f);
+    std::vector<float> first(frames, 0.25f);
+    std::vector<float> second(frames, -0.25f);
     const VnPCMDesc firstPcm = harkentest::MonoDesc(first, 48000);
     const VnPCMDesc secondPcm = harkentest::MonoDesc(second, 48000);
     ASSERT_EQ(VN_OK,
@@ -62771,6 +62771,11 @@ TEST(ActionFiringApi,
         EXPECT_EQ(harken::AudioGroupState::Invalidated, oldSnapshot.audioState);
     EXPECT_FALSE(engine->decisions.IsOpen(oldDecision));
     EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+}
+
+TEST(ActionFiringApi, QueueResetPreparesInitialSoundWhenCurrentSoundHasADifferentProgram) {
+    CheckQueueResetAcrossPrograms(512);
+    CheckQueueResetAcrossPrograms(96);
 }
 
 TEST(ActionFiringApi,
