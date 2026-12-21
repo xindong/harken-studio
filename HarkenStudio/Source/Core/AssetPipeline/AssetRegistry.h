@@ -95,6 +95,7 @@ public:
                                    QList<AssetInfo>& assets,
                                    bool analyzeMissingSources = true);
     QList<AssetInfo> snapshot() const;
+    QMap<uint32_t, QString> sourceAssetPaths() const;
     void replaceSnapshot(const QString& projectRoot, const QList<AssetInfo>& assets);
     static bool saveSnapshotToFile(const QString& projectRoot,
                                    const QList<AssetInfo>& assets);
@@ -105,6 +106,7 @@ public:
 
 
     bool isUncommitted(uint32_t sourceID) const;
+    bool hasUncommittedExistingFiles() const;
 
     void markAllCommitted();
 

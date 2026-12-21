@@ -342,6 +342,8 @@ private:
     bool maybeSave();
     void updateWindowTitle();
     void setProjectModified(bool modified);
+    void scheduleUnsavedIndicatorRefresh();
+    void refreshUnsavedIndicator();
     void syncWindowToOpenedProject(const QString& path);
     
     void generateProjectPacks(const QStringList& platforms = {},
@@ -369,6 +371,7 @@ private:
     bool initializeEmptyProject_ = true;
     QString currentProjectPath_;
     bool projectModified_ = false;
+    QTimer* unsavedIndicatorTimer_ = nullptr;
     bool discardChangesOnClose_ = false;
     bool shellClosing_ = false;
     bool projectOpenInProgress_ = false;

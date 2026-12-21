@@ -719,6 +719,15 @@ QList<AssetInfo> AssetRegistry::snapshot() const
     return assets_.values();
 }
 
+QMap<uint32_t, QString> AssetRegistry::sourceAssetPaths() const
+{
+    QMutexLocker lock(&mutex_);
+    QMap<uint32_t, QString> paths;
+    for (auto it = assets_.cbegin(); it != assets_.cend(); ++it)
+        paths.insert(it.key(), it.value().relativePath);
+    return paths;
+}
+
 void AssetRegistry::replaceSnapshot(const QString& projectRoot,
                                     const QList<AssetInfo>& assets)
 {
@@ -804,6 +813,27 @@ bool AssetRegistry::isUncommitted(uint32_t sourceID) const
 {
     QMutexLocker lock(&mutex_);
     return uncommittedIDs_.contains(sourceID);
+}
+
+bool AssetRegistry::hasUncommittedExistingFiles() const
+{
+    QStringList paths;
+    {
+        QMutexLocker lock(&mutex_);
+        if (uncommittedIDs_.isEmpty())
+            return false;
+        paths.reserve(uncommittedIDs_.size());
+        for (const uint32_t id : uncommittedIDs_) {
+            const auto it = assets_.constFind(id);
+            if (it != assets_.cend())
+                paths.append(it->absolutePath);
+        }
+    }
+    for (const QString& path : paths) {
+        if (QFileInfo::exists(path))
+            return true;
+    }
+    return false;
 }
 
 void AssetRegistry::markAllCommitted()

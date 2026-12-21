@@ -972,11 +972,8 @@ bool hasUncommittedChanges()
 {
     if (!discardRollbackChanges.isEmpty())
         return true;
-    const auto& registry = AssetRegistry::instance();
-    for (const auto& asset : registry.snapshot()) {
-        if (registry.isUncommitted(asset.sourceID) && QFileInfo::exists(asset.absolutePath))
-            return true;
-    }
+    if (AssetRegistry::instance().hasUncommittedExistingFiles())
+        return true;
     return hasPendingNetChanges();
 }
 

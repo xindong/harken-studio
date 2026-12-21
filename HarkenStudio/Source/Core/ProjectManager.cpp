@@ -903,8 +903,41 @@ ProjectManager::ProjectManager(QObject* parent)
         if (m_itemSaveState && (!m_saveBaseline || m_saveBaseline->directories.contains(relative)
             || QFileInfo(path).isDir())) m_itemSaveState->requireFullSave();
     });
+    const auto notifySaveState = [this]() {
+        if (!m_closing)
+            emit saveStateChanged();
+    };
     connect(&UndoRedoManager::instance(), &UndoRedoManager::indexChanged,
             this, &ProjectManager::refreshSaveState);
+    connect(&UndoRedoManager::instance(), &UndoRedoManager::cleanChanged, this, notifySaveState);
+    connect(&AssetRegistry::instance(), &AssetRegistry::assetRegistered, this, notifySaveState);
+    connect(&AssetRegistry::instance(), &AssetRegistry::assetUnregistered, this, notifySaveState);
+    connect(&AssetRegistry::instance(), &AssetRegistry::sourceFoldersChanged, this, notifySaveState);
+    connect(this, &ProjectManager::itemCreated, this, notifySaveState);
+    connect(this, &ProjectManager::itemRenamed, this, notifySaveState);
+    connect(this, &ProjectManager::itemDeleted, this, notifySaveState);
+    connect(this, &ProjectManager::itemMoved, this, notifySaveState);
+    connect(this, &ProjectManager::itemPropertyChanged, this,
+            [this](ProjectItem*, const QString& propertyName, const QObject*) {
+        if (!m_closing && propertyName != QLatin1String("dirty"))
+            emit saveStateChanged();
+    });
+    connect(this, &ProjectManager::itemPropertyPreviewed, this, notifySaveState);
+    connect(this, &ProjectManager::busChanged, this, notifySaveState);
+    connect(this, &ProjectManager::folderCreated, this, notifySaveState);
+    connect(this, &ProjectManager::folderRenamed, this, notifySaveState);
+    connect(this, &ProjectManager::folderDeleted, this, notifySaveState);
+    connect(this, &ProjectManager::folderMoved, this, notifySaveState);
+    connect(this, &ProjectManager::packBuildOutputDirChanged, this, notifySaveState);
+    connect(this, &ProjectManager::projectPublishSettingsChanged, this, notifySaveState);
+    connect(this, &ProjectManager::defaultConversionChanged, this, notifySaveState);
+    connect(this, &ProjectManager::targetPlatformsChanged, this, notifySaveState);
+    connect(this, &ProjectManager::projectLanguagesChanged, this, notifySaveState);
+    connect(this, &ProjectManager::projectOpened, this, notifySaveState);
+    connect(this, &ProjectManager::projectSaved, this, notifySaveState);
+    connect(this, &ProjectManager::projectClosed, this, [this]() {
+        emit saveStateChanged();
+    });
 }
 
 void ProjectManager::refreshSaveState()
@@ -912,6 +945,8 @@ void ProjectManager::refreshSaveState()
     if (!m_currentProject || !m_itemSaveState) return;
     for (auto* item : m_itemSaveState->refresh(*m_currentProject))
         emit itemPropertyChanged(item, QStringLiteral("dirty"));
+    if (!m_closing)
+        emit saveStateChanged();
 }
 
 bool ProjectManager::isItemDirty(const ProjectItem& item) const
@@ -943,7 +978,10 @@ void ProjectManager::notifyBusChanged(const QUuid& busGuid, const QString& prope
 
 void ProjectManager::notifyProjectChanged()
 {
-    if (m_currentProject) m_currentProject->registry().touchProject();
+    if (!m_currentProject) return;
+    m_currentProject->registry().touchProject();
+    if (!m_closing)
+        emit saveStateChanged();
 }
 
 void ProjectManager::notifyFoldersChanged(const std::vector<const PhysicalFolder*>& folders,
@@ -960,6 +998,8 @@ void ProjectManager::notifyFoldersChanged(const std::vector<const PhysicalFolder
         }
     }
     m_currentProject->registry().touchFolders(movedRoots);
+    if (!m_closing)
+        emit saveStateChanged();
 }
 
 ProjectManager::~ProjectManager() = default;
@@ -2169,9 +2209,7 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
     const bool full = !baseline || m_itemSaveState->requiresFullSave();
     auto& serializer = m_itemSaveState->serializer();
     ProjectSavePlan plan;
-    QMap<uint32_t, QString> stagedSourceAssets;
-    for (const auto& asset : AssetRegistry::instance().snapshot())
-        stagedSourceAssets.insert(asset.sourceID, asset.relativePath);
+    QMap<uint32_t, QString> stagedSourceAssets = AssetRegistry::instance().sourceAssetPaths();
     plan.projectDocument = serializer.projectDocument(
         m_currentProject->projectPath, *m_currentProject, &stagedSourceAssets);
     if (plan.projectDocument.isEmpty()) return fail(serializer.lastError());
@@ -2580,9 +2618,7 @@ bool ProjectManager::closeProject()
             if (resumeWatcher && m_currentProject)
                 m_fileWatcher.startWatching(QFileInfo(m_currentProject->projectPath).absolutePath());
         });
-        QMap<uint32_t, QString> currentSourceAssets;
-        for (const auto& asset : AssetRegistry::instance().snapshot())
-            currentSourceAssets.insert(asset.sourceID, asset.relativePath);
+        const QMap<uint32_t, QString> currentSourceAssets = AssetRegistry::instance().sourceAssetPaths();
         const bool discardingSourceChanges = SourceFileSystem::hasUncommittedChanges()
             || currentSourceAssets != m_currentProject->sourceAssets;
         QString discardError;
@@ -2744,9 +2780,7 @@ bool ProjectManager::hasUnsavedChanges()
         || m_folderSaveState->hasUnsavedChanges(*m_currentProject))
         return true;
     if (!m_itemSaveState->ensurePrepared(*m_currentProject)) return true;
-    QMap<uint32_t, QString> stagedSourceAssets;
-    for (const auto& asset : AssetRegistry::instance().snapshot())
-        stagedSourceAssets.insert(asset.sourceID, asset.relativePath);
+    QMap<uint32_t, QString> stagedSourceAssets = AssetRegistry::instance().sourceAssetPaths();
     const auto document = m_itemSaveState->serializer().projectDocument(
         m_currentProject->projectPath, *m_currentProject, &stagedSourceAssets);
     return m_saveBaseline->preserveDocument(document)
