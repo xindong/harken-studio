@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Ducking
+
+- One-way ducking now reduces gain flutter during sustained sounds while preserving fast attacks on new impacts. All receivers use a fixed 40 ms recovery time constant, including those in existing Packs.
+
 ### Deprecated APIs
 
 - Use `Vn_ActivateCanonicalPackSetV2` for Pack set activation and member replacement. `Vn_ActivateCanonicalPackSetV1` and `Vn_ReplacePack` are deprecated. Use `Vn_UnloadCanonicalPackSetV1` to unload the set.

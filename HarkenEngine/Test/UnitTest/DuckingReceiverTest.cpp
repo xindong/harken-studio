@@ -39,7 +39,8 @@ TEST(DuckingReceiver, OneWayFollowsDbfsCurveAndOneGainAcrossAllChannels) {
     sideLeft.fill(.2f); sideRight.fill(.3f);
     const float* main[]{mainLeft.data(), mainRight.data()};
     const float* side[]{sideLeft.data(), sideRight.data()};
-    double expectedGain = 1;
+    double expectedGain = 1, audible = 1, baseline = 0;
+    std::uint32_t fastUntil = 0;
     for (std::uint32_t block = 0; block < 200; ++block) {
         ASSERT_TRUE(receiver.Process(main, side, 2, 256, nullptr, nullptr, 0, gains.data()));
         for (std::uint32_t n = 0; n < 256; ++n) {
@@ -49,15 +50,64 @@ TEST(DuckingReceiver, OneWayFollowsDbfsCurveAndOneGainAcrossAllChannels) {
                 harken::DuckingOneWayLevel(energy);
             const double alpha = desired < expectedGain ? params.attack : params.release;
             expectedGain = desired + alpha * (expectedGain - desired);
-            EXPECT_NEAR(gains[n], expectedGain, 2e-14);
+            const auto frame = block * 256 + n;
+            baseline = energy + std::exp(-1.0 / 2400) * (baseline - energy);
+            if (energy > .045 && energy > baseline * 5) fastUntil = frame + 1200;
+            if (frame <= fastUntil || energy <= .045) audible = expectedGain;
+            else audible = expectedGain + std::exp(-1.0 / 1920) * (audible - expectedGain);
+            ASSERT_NEAR(gains[n], audible, 2e-14);
         }
     }
     EXPECT_NEAR(gains.back(), 1 - harken::kDuckingBaselineSlope *
-        harken::DuckingOneWayLevel(static_cast<double>(sideRight[0]) * sideRight[0]), 2e-14);
+        harken::DuckingOneWayLevel(static_cast<double>(sideRight[0]) * sideRight[0]), 2e-13);
     float* output[]{mainLeft.data(), mainRight.data()};
     harken::DuckingReceiver::Apply(output, 2, 256, gains.data());
     for (std::uint32_t n = 0; n < 256; ++n)
         EXPECT_FLOAT_EQ(mainRight[n], mainLeft[n] * -.25f);
+}
+
+TEST(DuckingReceiver, SustainedGainRejectsRippleButAnotherSendCanReattack) {
+    using namespace harken;
+    for (auto rate : {44100u, 48000u, 96000u}) {
+        const auto p = Parameters(rate);
+        DuckingSustain state;
+        std::uint8_t hit = 0;
+        const auto ms = rate / 1000;
+        for (unsigned i = 0; i < 100 * ms; ++i)
+            EXPECT_EQ(state.Process(.8, .09, p, &hit, 0), .8);
+        for (unsigned i = 0; i < 10 * ms; ++i)
+            ASSERT_GT(state.Process(.1, .09, p, &hit, 0), .63);
+        hit = 1;
+        for (unsigned i = 0; i < 6 * ms; ++i) {
+            state.Process(.1, .09, p, &hit, 0);
+            hit = 0;
+        }
+        EXPECT_DOUBLE_EQ(state.output, .1);
+        for (unsigned i = 0; i < 22 * ms; ++i)
+            state.Process(.1, .09, p, &hit, 0);
+        EXPECT_GT(state.Process(.9, .09, p, &hit, 0), .09);
+        EXPECT_LT(state.output, .11);
+    }
+}
+
+TEST(DuckingReceiver, IndependentImpactSurvivesSignedCancellation) {
+    using namespace harken;
+    SignalBlockExchange exchange;
+    const SignalConnectionInput routes[]{{0, 0, 1}, {1, 0, 1}};
+    ASSERT_TRUE(exchange.Prepare({1, 256, 48000, VN_CHANNEL_LAYOUT_MONO}, 2, 1, routes));
+    std::array<float, 256> a, b;
+    a.fill(.5f); b.fill(-.5f);
+    const float* x[]{a.data()};
+    const float* y[]{b.data()};
+    for (unsigned block = 0; block < 20; ++block) {
+        ASSERT_TRUE(exchange.BeginBlock({1, 1, 1, block, block * 256, 256}));
+        ASSERT_NE(exchange.Impacts(0), nullptr);
+        EXPECT_EQ(exchange.Target(0, 0)[255], 0);
+        EXPECT_EQ(exchange.Impacts(0)[255], block == 1 || block == 2);
+        ASSERT_TRUE(exchange.Capture(0, x, 0, 256));
+        ASSERT_TRUE(exchange.Capture(1, y, 0, 256));
+        ASSERT_TRUE(exchange.CommitBlock());
+    }
 }
 
 TEST(DuckingReceiver, ConnectedDecayingTailReleasesWithoutRegrabBelowCurveFloor) {
@@ -101,7 +151,7 @@ TEST(DuckingReceiver, MissingSourceReleasesAndResetClearsDetectionHistory) {
     samples.fill(1);
     const float* planes[]{samples.data()};
     std::array<double, 256> gains;
-    for (int block = 0; block < 20; ++block)
+    for (int block = 0; block < 160; ++block)
         ASSERT_TRUE(receiver.Process(planes, planes, 1, 256, nullptr, nullptr, 0, gains.data()));
     EXPECT_LT(gains.back(), 1e-10);
     const double before = gains.back();

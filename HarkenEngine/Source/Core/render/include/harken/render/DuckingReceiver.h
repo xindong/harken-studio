@@ -51,6 +51,8 @@ struct DuckingPreparedParameters {
     double mainFall = 0;
     double attack = 0;
     double release = 0;
+    double baseline = 0, transition = 0;
+    std::uint32_t rearmFrames = 0, transientFrames = 0, tailFrames = 0, transitionFrames = 0;
 };
 
 // Parameter-domain transcendental work belongs to unpublished preparation.
@@ -69,9 +71,59 @@ inline bool PrepareDuckingParameters(std::uint32_t sampleRate, float attackMs,
     next.mainFall = std::pow(.990, 48000.0 / sampleRate);
     next.attack = std::exp(-1000.0 / (sampleRate * static_cast<double>(attackMs)));
     next.release = std::exp(-1000.0 / (sampleRate * kDuckingReleaseMs));
+    next.baseline = std::exp(-1000.0 / (sampleRate * 50.0));
+    next.transition = std::exp(-1000.0 / (sampleRate * .75));
+    const auto frames = [sampleRate](double ms) {
+        return std::max(1u, static_cast<std::uint32_t>(sampleRate * ms / 1000.0 + .5));
+    };
+    next.rearmFrames = frames(45);
+    next.transientFrames = frames(25);
+    next.tailFrames = frames(15);
+    next.transitionFrames = frames(5);
     out = next;
     return true;
 }
+
+// Each send can announce a new impact even when another send masks its onset.
+// The signed mix remains the only input to the attenuation curve.
+inline bool DuckingImpact(double energy, double& baseline, double coefficient) noexcept {
+    baseline = energy + coefficient * (baseline - energy);
+    if (baseline < 1e-20) baseline = 0;
+    return energy > .045 && energy > baseline * 5;
+}
+
+struct DuckingSustain {
+    double baseline = 0, output = 1;
+    std::uint32_t rearm = 0, transient = 0, tail = 0, transition = 0;
+    bool smoothing = false;
+
+    double Process(double gain, double energy, const DuckingPreparedParameters& p,
+                   const std::uint8_t* impacts, std::uint32_t n) noexcept {
+        const bool active = energy > kDuckingCurveFloorEnergy;
+        const bool impact = impacts ? impacts[n] != 0 : DuckingImpact(energy, baseline, p.baseline);
+        if (impacts) baseline = 0;
+        if (impact || (active && !rearm)) transient = p.transientFrames;
+        if (active) {
+            rearm = p.rearmFrames;
+            tail = p.tailFrames;
+        }
+        const bool sustain = tail && !transient;
+        if (sustain != smoothing) {
+            smoothing = sustain;
+            transition = sustain ? 0 : p.transitionFrames;
+            if (sustain) output = gain;
+        }
+        if (smoothing) output = gain + p.release * (output - gain);
+        else if (transition) {
+            output = gain + p.transition * (output - gain);
+            --transition;
+        } else output = gain;
+        if (rearm) --rearm;
+        if (tail) --tail;
+        if (transient) --transient;
+        return output;
+    }
+};
 
 struct DuckingDormantState {
     std::array<double, kMaxChannels> energy{};
@@ -92,6 +144,7 @@ public:
         m_energy.fill(0);
         m_mainEnvelope = m_preReference = m_postReference = 0;
         m_gain = 1;
+        m_sustain = {};
         m_channels = 0;
     }
 
@@ -103,7 +156,21 @@ public:
         m_preReference = previous.m_preReference;
         m_postReference = previous.m_postReference;
         m_gain = previous.m_gain;
+        m_sustain = previous.m_sustain;
         m_channels = previous.m_channels;
+    }
+
+    // A lone send uses the receiver's PCM envelope. When a second send
+    // appears, seed only the retained connection's independent detector.
+    void ExportSingleSendDetector(std::array<double, kMaxChannels>& energy, double& baseline) const noexcept {
+        energy = m_energy;
+        baseline = m_sustain.baseline;
+    }
+
+    // Keep the mixed attenuation envelope and the audible gain continuous.
+    // Only the impact reference changes owners on return to a single send.
+    void AdoptSingleSendBaseline(double baseline) noexcept {
+        m_sustain.baseline = baseline;
     }
 
     // Audio owner only, after all actual main/detector/reference inputs are
@@ -116,6 +183,8 @@ public:
             !std::isfinite(m_mainEnvelope) || !std::isfinite(m_preReference) ||
             !std::isfinite(m_postReference) || !std::isfinite(m_gain)) return false;
         for (double energy : m_energy) if (!std::isfinite(energy)) return false;
+        if (m_sustain.rearm || m_sustain.transient || m_sustain.transition ||
+            m_sustain.tail || m_sustain.baseline != 0) return false;
         auto trial = *this;
         float zero = 0;
         const float* planes[kMaxChannels];
@@ -127,6 +196,7 @@ public:
         const auto same = [](double a, double b) {
             return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b);
         };
+        if (trial.m_sustain.rearm || trial.m_sustain.transient || trial.m_sustain.baseline != 0) return false;
         if (!same(m_mainEnvelope, trial.m_mainEnvelope) ||
             !same(m_preReference, trial.m_preReference) ||
             !same(m_postReference, trial.m_postReference) || !same(m_gain, trial.m_gain)) return false;
@@ -146,6 +216,7 @@ public:
         m_preReference = saved.preReference;
         m_postReference = saved.postReference;
         m_gain = saved.gain;
+        m_sustain = {};
         m_channels = saved.channels;
         return true;
     }
@@ -157,7 +228,8 @@ public:
     bool Process(const float* const* main, const float* const* sidechain,
                  std::uint32_t channels, std::uint32_t frames,
                  const double* preReference, const double* postReference,
-                 double slope, double* gains, bool boundMain = false) noexcept {
+                 double slope, double* gains, bool boundMain = false,
+                 const std::uint8_t* impacts = nullptr) noexcept {
         const bool feedback = preReference != nullptr && postReference != nullptr;
         if (m_parameters.sampleRate == 0 || main == nullptr || gains == nullptr ||
             channels == 0 || channels > kMaxChannels ||
@@ -177,6 +249,11 @@ public:
             if (channels > 2 && m_energy[ch] == 0 && SignalPlaneIsSilent(main[ch], frames) &&
                 (sidechain == nullptr || SignalPlaneIsSilent(sidechain[ch], frames))) continue;
             active[activeCount++] = ch;
+        }
+        if (feedback || !sidechain) {
+            // Detach from the audible gain, not the hidden unsmoothed trajectory.
+            if (m_sustain.smoothing || m_sustain.transition) m_gain = m_sustain.output;
+            m_sustain = {};
         }
         const auto process = [&]<bool Two, bool BoundMain>() {
 #if defined(_M_X64) || defined(__x86_64__)
@@ -288,7 +365,7 @@ public:
                 const double coefficient = desired < gain
                     ? m_parameters.attack : m_parameters.release;
                 gain = desired + coefficient * (gain - desired);
-                gains[n] = gain;
+                gains[n] = (feedback || !sidechain) ? gain : m_sustain.Process(gain, sideEnergy, m_parameters, impacts, n);
             }
 #if defined(_M_X64) || defined(__x86_64__)
             if constexpr (Two) {
@@ -333,6 +410,7 @@ public:
 
 private:
     DuckingPreparedParameters m_parameters{};
+    DuckingSustain m_sustain{};
     std::array<double, kMaxChannels> m_energy{};
     double m_mainEnvelope = 0, m_preReference = 0, m_postReference = 0, m_gain = 1;
     std::uint32_t m_channels = 0;

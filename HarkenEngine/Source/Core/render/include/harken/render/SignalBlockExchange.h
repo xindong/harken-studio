@@ -2,6 +2,7 @@
 #define HARKEN_RENDER_SIGNAL_BLOCK_EXCHANGE_H
 
 #include "harken/core/LogicAllocCheckpoint.h"
+#include "harken/render/DuckingReceiver.h"
 #include "harken/core/ChannelLayout.h"
 #include "harken/dsp/GainRamp.h"
 #include <harken/ObjectId.h>
@@ -72,6 +73,10 @@ public:
         try {
             SignalBlockExchange next;
             next.m_format = format;
+            if (!PrepareDuckingParameters(format.sampleRate, kDuckingDefaultAttackMs,
+                                          kDuckingDefaultReleaseMs, next.m_detector)) return false;
+            next.m_impacts.resize(targetSamples / format.channels);
+            next.m_peakEnergy.resize(format.capacityFrames);
             next.m_sources = sources;
             next.m_targets = targets;
             next.m_planeSamples = planeSamples;
@@ -104,6 +109,29 @@ public:
                 if (representative[source] == UINT32_MAX) representative[source] = target;
                 next.m_singletonRepresentative[target] = representative[source];
             }
+            // The first multi-input send in processing order owns the block's
+            // impact flags. Singleton targets keep their float PCM detector.
+            std::fill(representative.begin(), representative.end(), UINT32_MAX);
+            std::size_t lanes = 0;
+            for (std::uint32_t target = 0; target < targets; ++target) {
+                const auto first = next.m_targetOffsets[target], end = next.m_targetOffsets[target + 1];
+                if (end - first < 2) continue;
+                for (auto j = first; j < end; ++j) {
+                    const auto index = next.m_order[j];
+                    auto& send = next.m_connections[index];
+                    auto& owner = representative[send.source];
+                    if (owner == UINT32_MAX) {
+                        owner = index;
+                        continue;
+                    }
+                    auto& lane = next.m_connections[owner].impactLane;
+                    if (lane == UINT32_MAX) lane = static_cast<std::uint32_t>(lanes++);
+                    send.impactOwner = owner;
+                }
+            }
+            std::size_t flagCount = 0;
+            if (!Multiply(lanes, format.capacityFrames, flagCount)) return false;
+            next.m_sharedImpacts.resize(flagCount);
             next.m_prepared = true;
             Swap(next);
             return true;
@@ -142,6 +170,16 @@ public:
         m_current = identity;
         m_open = true;
         std::fill(m_captured.begin(), m_captured.end(), 0);
+        // Compare before any history or ramp advances. A mismatch only
+        // forfeits sharing for this block, never the send's own history.
+        if (read && !m_sharedImpacts.empty()) {
+            for (auto& send : m_connections) {
+                if (send.impactOwner == UINT32_MAX) continue;
+                const auto& owner = m_connections[send.impactOwner];
+                send.reuseImpact = owner.hasPrevious && SameTrajectory(send.gain, owner.gain) &&
+                    send.baseline == owner.baseline && send.energy == owner.energy;
+            }
+        }
         // Compare all trajectories before advancing any connection. Each
         // target retains its independent clock even when it borrows PCM.
         for (std::uint32_t target = 0; target < m_targets; ++target) {
@@ -191,6 +229,8 @@ public:
                 connection.gain.Advance(frames);
                 continue;
             }
+            auto* impacts = m_impacts.data() + static_cast<std::size_t>(target) * m_format.capacityFrames;
+            std::fill_n(impacts, identity.frames, 0);
             std::fill(m_accumulator.begin(), m_accumulator.end(), 0.0);
             for (auto p = m_targetOffsets[target]; p < m_targetOffsets[target + 1]; ++p) {
                 auto& connection = m_connections[m_order[p]];
@@ -198,13 +238,39 @@ public:
                     const float* source = Source(m_readBank, connection.source);
                     const auto frames = identity.frames, channels = m_format.channels;
                     const auto stride = m_format.capacityFrames;
+                    auto* shared = connection.impactLane == UINT32_MAX ? nullptr :
+                        m_sharedImpacts.data() + static_cast<std::size_t>(connection.impactLane) * stride;
+                    if (connection.DetectorSilent() && SignalPlaneIsSilent(source, frames)) {
+                        bool silent = true;
+                        for (std::uint32_t ch = 1; ch < channels && silent; ++ch)
+                            silent = SignalPlaneIsSilent(source + static_cast<std::size_t>(ch) * stride, frames);
+                        if (silent) {
+                            if (shared) std::fill_n(shared, frames, 0);
+                            connection.gain.Advance(frames);
+                            continue;
+                        }
+                    }
+                    if (!connection.reuseImpact) std::fill_n(m_peakEnergy.data(), frames, 0.0);
                     const auto accumulate = [&](auto gainAt) {
                         for (std::uint32_t ch = 0; ch < channels; ++ch) {
                             const auto base = static_cast<std::size_t>(ch) * stride;
                             auto* accumulator = m_accumulator.data() + base;
                             const auto* samples = source + base;
-                            for (std::uint32_t n = 0; n < frames; ++n)
-                                accumulator[n] += static_cast<double>(samples[n]) * gainAt(n);
+                            if (connection.reuseImpact) {
+                                for (std::uint32_t n = 0; n < frames; ++n)
+                                    accumulator[n] += static_cast<double>(samples[n]) * gainAt(n);
+                                continue;
+                            }
+                            double state = connection.energy[ch];
+                            for (std::uint32_t n = 0; n < frames; ++n) {
+                                const double sample = static_cast<double>(samples[n]) * gainAt(n);
+                                accumulator[n] += sample;
+                                const double energy = sample * sample;
+                                state = energy + (energy > state ? m_detector.energyRise : m_detector.energyFall)
+                                    * (state - energy);
+                                m_peakEnergy[n] = std::max(m_peakEnergy[n], state);
+                            }
+                            connection.energy[ch] = state < 1e-30 ? 0 : state;
                         }
                     };
                     if (connection.gain.remainingFrames == 0) {
@@ -215,6 +281,22 @@ public:
                         const auto* gains = m_gainScratch.data();
                         accumulate([gains](std::uint32_t n) { return static_cast<double>(gains[n]); });
                     }
+                    if (connection.reuseImpact) {
+                        const auto& owner = m_connections[connection.impactOwner];
+                        const auto* flags = m_sharedImpacts.data() + static_cast<std::size_t>(owner.impactLane) * stride;
+                        for (std::uint32_t n = 0; n < frames; ++n) impacts[n] |= flags[n];
+                        connection.energy = owner.energy;
+                        connection.baseline = owner.baseline;
+                    } else {
+                        for (std::uint32_t n = 0; n < frames; ++n) {
+                            const auto hit = DuckingImpact(m_peakEnergy[n], connection.baseline, m_detector.baseline);
+                            impacts[n] |= hit;
+                            if (shared) shared[n] = hit;
+                        }
+                    }
+                } else {
+                    connection.energy = {};
+                    connection.baseline = 0;
                 }
                 connection.gain.Advance(identity.frames);
             }
@@ -260,6 +342,17 @@ public:
         return m_targetPcm.data() + m_targetAlias[target] * m_planeSamples +
             static_cast<std::size_t>(channel) * m_format.capacityFrames;
     }
+    bool HasMultipleInputs(std::uint32_t target) const noexcept {
+        return target < m_targets && m_targetOffsets[target + 1] - m_targetOffsets[target] > 1;
+    }
+
+    // Single sends reuse the receiver's detector, including aliased PCM.
+    const std::uint8_t* Impacts(std::uint32_t target) const noexcept {
+        if (!m_open || !HasMultipleInputs(target))
+            return nullptr;
+        return m_impacts.data() + static_cast<std::size_t>(target) * m_format.capacityFrames;
+    }
+
     bool HasTargetInput(std::uint32_t target) const noexcept {
         return target < m_targets && m_targetOffsets[target] != m_targetOffsets[target + 1];
     }
@@ -317,6 +410,8 @@ private:
             const auto& old = previous.m_connections[connections[i]];
             if (sources[next.source] != old.source) continue;
             next.gain = old.gain;
+            next.energy = old.energy;
+            next.baseline = old.baseline;
             next.hasPrevious = old.hasPrevious;
         }
         m_previous = previous.m_previous;
@@ -352,6 +447,10 @@ private:
     void Swap(SignalBlockExchange& other) noexcept {
         using std::swap;
         swap(m_format, other.m_format);
+        swap(m_detector, other.m_detector);
+        m_impacts.swap(other.m_impacts);
+        m_sharedImpacts.swap(other.m_sharedImpacts);
+        m_peakEnergy.swap(other.m_peakEnergy);
         swap(m_previous, other.m_previous);
         swap(m_current, other.m_current);
         swap(m_sources, other.m_sources);
@@ -376,7 +475,14 @@ private:
     struct Connection {
         std::uint32_t source = 0;
         OutputGain gain{};
-        bool hasPrevious = true;
+        std::array<double, kMaxChannels> energy{};
+        double baseline = 0;
+        std::uint32_t impactOwner = UINT32_MAX, impactLane = UINT32_MAX;
+        bool hasPrevious = true, reuseImpact = false;
+
+        bool DetectorSilent() const noexcept {
+            return baseline == 0 && std::all_of(energy.begin(), energy.end(), [](double e) { return e == 0; });
+        }
     };
     static bool SameTrajectory(const OutputGain& a, const OutputGain& b) noexcept {
         if (std::bit_cast<std::uint32_t>(a.target) != std::bit_cast<std::uint32_t>(b.target) ||
@@ -408,7 +514,9 @@ private:
     std::size_t m_planeSamples = 0;
     bool m_prepared = false, m_open = false, m_committed = false;
     std::vector<float> m_sourceBank, m_targetPcm, m_gainScratch;
-    std::vector<double> m_accumulator;
+    DuckingPreparedParameters m_detector{};
+    std::vector<std::uint8_t> m_impacts, m_sharedImpacts;
+    std::vector<double> m_accumulator, m_peakEnergy;
     std::vector<Connection> m_connections;
     std::vector<std::uint32_t> m_order, m_targetOffsets, m_targetAlias, m_singletonRepresentative;
     std::vector<std::uint8_t> m_captured;

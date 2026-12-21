@@ -19,6 +19,57 @@ struct Member {
     SignalMemberImage Image(std::uint32_t count) { return {&plane, &out, {nodes.data(), count}, 0, kFrames}; }
 };
 
+TEST(SignalRenderPlan, SilentSendEditsKeepTheRetainedImpactHistory) {
+    for (auto kind : {SignalEndpointKindV1::Sound, SignalEndpointKindV1::Bus})
+    for (bool multi : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << static_cast<int>(kind) << '/' << multi);
+        auto prepare = [kind](bool two) {
+            std::array nodes{SignalRenderNodeInput{kind}, SignalRenderNodeInput{kind},
+                             SignalRenderNodeInput{kind, true}};
+            for (unsigned i = 0; i < 3; ++i) {
+                nodes[i].stableId = {0, i + 1};
+                if (kind == SignalEndpointKindV1::Bus) {
+                    nodes[i].busId = nodes[i].stableId;
+                    nodes[i].busIndex = i;
+                    nodes[i].busGeneration = 1;
+                }
+            }
+            const std::array sends{SignalConnectionInput{1, 2, 1, {0, 5}}, SignalConnectionInput{0, 2, 1, {0, 4}}};
+            const std::array paths{SignalFeedbackEdge{1, 2, 1, true}, SignalFeedbackEdge{0, 2, 1, true}};
+            return SignalRenderPlan::Prepare(kFormat, nodes, std::span(sends).subspan(two ? 0 : 1),
+                                            std::span(paths).subspan(two ? 0 : 1));
+        };
+        auto control = prepare(multi), before = prepare(multi), after = prepare(!multi);
+        ASSERT_TRUE(control && before && after);
+        ASSERT_TRUE(before->ConfigurePublication(10, 100, nullptr, 256));
+        ASSERT_TRUE(after->ConfigurePublication(11, 100, before.get(), 256));
+        for (unsigned i = 0; i < 340; ++i) {
+            if (i == 232) ASSERT_TRUE(after->AdoptContinuityFrom(*before));
+            const auto render = [&](SignalRenderPlan& plan, Member& target) {
+                Member source, silent;
+                source.nodes[0] = 0; silent.nodes[0] = 1; target.nodes[0] = 2;
+                source.pcm.fill(i < 220 ? .3f : i < 280 ? .42f : .85f);
+                target.pcm.fill(1);
+                const std::array members{source.Image(1), silent.Image(1), target.Image(1)};
+                ASSERT_TRUE(plan.BeginBlock(Block(i)));
+                if (kind == SignalEndpointKindV1::Sound) {
+                    ASSERT_TRUE(plan.ProcessContent(members));
+                } else {
+                    for (unsigned j = 0; j < 3; ++j) {
+                        ASSERT_TRUE(plan.ProcessBus(j, members[j].planes, *members[j].outputGain));
+                        ASSERT_TRUE(plan.CaptureBus(j, {members[j].planes, 1}));
+                    }
+                }
+                ASSERT_TRUE(plan.CommitBlock());
+            };
+            Member expected, actual;
+            render(*control, expected);
+            render(i < 232 ? *before : *after, actual);
+            ASSERT_EQ(expected.pcm, actual.pcm) << i;
+        }
+    }
+}
+
 TEST(SignalRenderPlan, SignedCancellationUsesOneSharedDefinitionReceiver) {
     const std::array nodes{SignalRenderNodeInput{SignalEndpointKindV1::Sound},
                           SignalRenderNodeInput{SignalEndpointKindV1::Sound},
@@ -629,6 +680,38 @@ TEST(SignalRenderPlan, ColdProjectionPreservesReceiverConnectionAndActualResetHi
             }
         }
     }
+}
+
+TEST(SignalRenderPlan, CancelledSendsCannotSleepWithLiveImpactHistory) {
+    std::array nodes{SignalRenderNodeInput{SignalEndpointKindV1::Sound},
+                     SignalRenderNodeInput{SignalEndpointKindV1::Sound},
+                     SignalRenderNodeInput{SignalEndpointKindV1::Sound, true}};
+    for (unsigned i = 0; i < 3; ++i) nodes[i].stableId = {0, i + 1};
+    const std::array sends{SignalConnectionInput{0, 2, 1, {0, 4}}, SignalConnectionInput{1, 2, 1, {0, 5}}};
+    auto active = SignalRenderPlan::Prepare(kFormat, nodes, sends, {});
+    auto sleep = SignalRenderPlan::Prepare(kFormat, {}, {}, {});
+    ASSERT_TRUE(active && sleep);
+    ASSERT_TRUE(active->ConfigurePublication(1, 100, nullptr, 256));
+    ASSERT_TRUE(sleep->ConfigurePublication(2, 100, active.get(), 256));
+    auto cold = sleep->PrepareDormantState(*active);
+    ASSERT_NE(cold, nullptr);
+    Member positive, negative, target;
+    positive.nodes[0] = 0; negative.nodes[0] = 1; target.nodes[0] = 2;
+    const std::array members{positive.Image(1), negative.Image(1), target.Image(1)};
+    for (unsigned i = 0; i < 2000; ++i) {
+        positive.pcm.fill(i == 0 ? .6f : 0.f);
+        negative.pcm.fill(i == 0 ? -.6f : 0.f);
+        ASSERT_TRUE(active->BeginBlock(Block(i)));
+        ASSERT_TRUE(active->ProcessContent(members));
+        ASSERT_TRUE(active->CommitBlock());
+        if (i == 40) {
+            SignalRenderPlan::ActivityObservation observed;
+            ASSERT_TRUE(active->CaptureActivityObservation(observed));
+            EXPECT_FALSE(observed.nodes[2].ready);
+            EXPECT_FALSE(sleep->CaptureDormantState(*active, *cold));
+        }
+    }
+    EXPECT_TRUE(sleep->CaptureDormantState(*active, *cold));
 }
 
 TEST(SignalRenderPlan, ColdCaptureRefusesRealInputSourceHistoryAndConnectionRamp) {
