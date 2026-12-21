@@ -997,7 +997,16 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     change.to = target;
     change.source = replacing ? replacing->source : CurrentChild(p, owner.id, earliest, false);
     auto source = Find(p, change.source);
-    if (source == p.instances.end() || (!stem && source->window.last <= earliest)) {
+    // A covered handoff can still land exactly on the source's exclusive
+    // end. Resolve the outgoing pass there only for the original decision.
+    const bool atExit = !stem && readyAt && earliest && source != p.instances.end() &&
+        source->window.last == earliest && std::any_of(motive.waiting.begin(), motive.waiting.end(),
+            [&](const auto& prior) {
+                return prior.attempt.op.owner == owner.id && prior.source == change.source &&
+                    prior.to == target && ((prior.sync == earliest && prior.lock == earliest) ||
+                        (prior.sync < earliest && prior.CanSlideToSourceEnd()));
+            });
+    if (source == p.instances.end() || (!stem && source->window.last <= earliest && !atExit)) {
         change.source = 0;
         change.from = none;
     } else {
@@ -1044,7 +1053,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     change.requestedExit = change.rule.rule->exitAt;
     change.requestedEnter = change.rule.rule->enterAt;
     Section section;
-    const auto resolved = ResolveSection(p, c, owner, change.source, earliest, section, change.locked);
+    const auto resolved = ResolveSection(p, c, owner, change.source, atExit ? earliest - 1 : earliest, section, change.locked);
     if (resolved != VN_OK) return resolved;
     std::optional<SelectionHistory> trial;
     const auto& active = replacing ? ActiveHistory(p, history, trial) : history;
@@ -1756,6 +1765,31 @@ VnResult MediaBoundary(const TreePlan& plan, const Attempt& attempt, U64 leafId,
 }
 
 } // namespace
+
+// A pitch projection can renumber an unheard leaf. Only its original
+// operation and clip occurrence may supply a read for the new window.
+const Need* HeldSourceNeed(const TreePlan& plan, const Need& prior, InstanceId owner) noexcept {
+    if (!plan.continuation) return nullptr;
+    const Need* match = nullptr;
+    bool ambiguous = false;
+    for (const auto& held : plan.continuation->held) {
+        if (owner && held.by.op.owner != owner) continue;
+        for (const auto& leaf : held.leaves) {
+            const auto& need = leaf.need;
+            if (need.attempt.op != prior.attempt.op || need.leaf.sound != prior.leaf.sound ||
+                need.leaf.clipId != prior.leaf.clipId || need.leaf.occurrenceOrdinal != prior.leaf.occurrenceOrdinal)
+                continue;
+            if (std::none_of(plan.changes.begin(), plan.changes.end(), [&](const auto& change) {
+                return change.attempt == held.by && change.stage == ChangeStage::Prepared;
+            })) continue;
+            if (need.attempt == prior.attempt && need.instance == prior.instance && need.leaf == prior.leaf)
+                return &need;
+            ambiguous |= match != nullptr;
+            match = &need;
+        }
+    }
+    return ambiguous ? nullptr : match;
+}
 
 VnResult CheckMediaDeadline(const TreePlan& plan, const Attempt& attempt, MediaDeadline& deadline,
                             U64 leafId) noexcept {

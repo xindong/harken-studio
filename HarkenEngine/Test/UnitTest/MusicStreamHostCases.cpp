@@ -294,6 +294,106 @@ TEST(MusicStreamHost, PitchHandoffSurvivesWaitingForTheItemAfterAShortStream) {
     host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
 }
 
+TEST(MusicStreamHost, WithdrawingOuterSwitchRestoresBufferedQueueWithoutReadingItsHeadAgain) {
+    for (bool pitch : {false, true}) {
+        SCOPED_TRACE(pitch);
+        Host host;
+        ScoreBuilder score{host.pack};
+        const auto a = score.Sound(.3, source, 0);
+        const auto b = score.Sound(259. / rate, 0, head);
+        const auto c = score.Sound(3125. / rate, -source, 0);
+        const auto other = score.Sound(4321. / rate, 0, -head);
+        const auto queue = score.Group({a, b, c}, {}, {});
+        host.pack.rootId = score.Group({queue, other}, host.pack.variableId, {}).stableId;
+        for (auto& item : host.pack.additionalMedia) item.stream = true;
+        BindVoice(host.pack, a.stableId, VN_TARGET_VOICE_PITCH, 0, 1200, 0, 0, score.inner);
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        auto config = HostConfig();
+        config.prebufferMs = 190;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_TRUE(host.pack.Build());
+        ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia.front().planar));
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+        ASSERT_NO_FATAL_FAILURE(host.Render(20, true));
+        ASSERT_EQ(1u, content.heads.load());
+        if (pitch) ASSERT_EQ(VN_OK, Vn_SetValue(score.inner, 1));
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Render(3, true));
+        if (pitch) ASSERT_EQ(VN_OK, Vn_SetValue(score.inner, 0));
+        ASSERT_NO_FATAL_FAILURE(host.Render(11, true));
+        // A second read cannot rescue the original handoff.
+        content.hold.store(true);
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 0));
+        host.Render(48, true);
+        content.hold.store(false);
+        ASSERT_FALSE(content.entered.load());
+        EXPECT_EQ(1u, content.heads.load());
+        const auto start = host.Onset();
+        const auto seam = std::find(host.right.begin(), host.right.end(), head) - host.right.begin();
+        ASSERT_LT(seam + 259 + 3125, host.pcm.size());
+        ASSERT_GT(seam, start);
+        if (pitch) EXPECT_LT(seam - start, frame(.3));
+        else EXPECT_EQ(seam - start, frame(.3));
+        for (auto i = start; i < host.pcm.size(); ++i) {
+            const auto left = i < seam ? source : i >= seam + 259 && i < seam + 259 + 3125 ? -source : 0.f;
+            ASSERT_FLOAT_EQ(left, host.pcm[i]) << i;
+            ASSERT_FLOAT_EQ(i >= seam && i < seam + 259 ? head : 0.f, host.right[i]) << i;
+        }
+        ASSERT_NO_FATAL_FAILURE(host.Stop());
+    }
+}
+
+
+TEST(MusicStreamHost, InFlightQueueReadYieldsItsSlotToTheOuterSwitch) {
+    for (const bool withdraw : {false, true}) {
+        SCOPED_TRACE(withdraw);
+        Host host;
+        ScoreBuilder score{host.pack};
+        const auto a = score.Sound(.3, source, 0);
+        const auto b = score.Sound(259. / rate, 0, head);
+        const auto c = score.Sound(3125. / rate, -source, 0);
+        const auto other = score.Sound(4321. / rate, 0, -head);
+        const auto queue = score.Group({a, b, c}, {}, {});
+        host.pack.rootId = score.Group({queue, other}, host.pack.variableId, {}).stableId;
+        for (auto& item : host.pack.additionalMedia) item.stream = true;
+        BindVoice(host.pack, a.stableId, VN_TARGET_VOICE_PITCH, 0, 1200, 0, 0, score.inner);
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        auto config = HostConfig();
+        config.maxStreams = 2;
+        config.prebufferMs = 190;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_TRUE(host.pack.Build());
+        ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia[1].planar));
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content, &content));
+        for (unsigned i = 0; i < 28 && !content.entered.load(); ++i) host.Render(1, true);
+        const bool inFlight = content.entered.load();
+        const auto switched = Vn_SetValue(host.pack.variableId, 1);
+        host.Render(1, true);
+        content.hold.store(false);
+        ASSERT_TRUE(inFlight);
+        ASSERT_EQ(VN_OK, switched);
+        ASSERT_EQ(VN_OK, session.Engine()->streams.SyncServe());
+        ASSERT_NO_FATAL_FAILURE(host.Render(12, true));
+        if (withdraw) ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 0));
+        ASSERT_NO_FATAL_FAILURE(host.Render(54, true));
+        EXPECT_EQ(1u, content.heads.load());
+        EXPECT_FALSE(content.cancelled.load());
+        const auto start = host.Onset();
+        const auto seam = start + frame(.3);
+        ASSERT_LT(seam + 4321, host.pcm.size());
+        for (auto i = start; i < host.pcm.size(); ++i) {
+            const auto left = i < seam ? source : withdraw && i >= seam + 259 && i < seam + 3384 ? -source : 0.f;
+            const auto right = withdraw ? (i >= seam && i < seam + 259 ? head : 0.f)
+                                        : (i >= seam && i < seam + 4321 ? -head : 0.f);
+            ASSERT_FLOAT_EQ(left, host.pcm[i]) << i;
+            ASSERT_FLOAT_EQ(right, host.right[i]) << i;
+        }
+        ASSERT_NO_FATAL_FAILURE(host.Stop());
+    }
+}
+
 TEST(MusicStreamHost, ColdLiveRegionStartsAtHeadWithoutInterruptingPlayingRow) {
     ColdRegion(false);
 }

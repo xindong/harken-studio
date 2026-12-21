@@ -3193,8 +3193,7 @@ bool PrepareQueueCurrentCore(harken::Engine& engine,
     }
     const bool forwarded = parent.directExecution && !parent.variableControl && !prepareSignalOnlyCurrent &&
         queueOwner.hasSuccessor && !count && !childCompletion &&
-        selected->timingHint.kind == harken::ChildTimingHintKindV2::InlineSound &&
-        selected->playable.kind == harken::PlayableKindV1::Sound &&
+        CanResolveQueueSoundTiming(selected) &&
         harken::Engine::SameSelectionServiceReference(queueOwner.service, parent.frontierResourceService) &&
         parent.row != nullptr &&
         parent.voiceStartCount == 1 && parent.row->renderHandle == parent.voiceStarts[0].renderHandle &&

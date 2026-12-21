@@ -9,7 +9,7 @@ using namespace harkentest::musichost;
 using Frame = std::uint64_t;
 constexpr float source = .125f, head = .25f, body = .0625f, companion = .375f;
 constexpr Frame extent = rate / 2;
-enum class Layout { Queue, Track, Live, LoopingLive, Adjacent, Stems, InitialStems };
+enum class Layout { Queue, Track, Live, LoopingLive, FiniteExit, AlignedExit, AlignedImmediate, Adjacent, Stems, InitialStems };
 enum class Supply { First, Second, Resident, Header, SeekHeader };
 
 struct Boundary : Host {
@@ -46,10 +46,14 @@ struct Boundary : Host {
                const ActionProgramViewV1* extra = nullptr) {
         ScoreBuilder score(pack);
         const auto duration = layout == Layout::Stems ? 2. : layout == Layout::InitialStems ? 1. : .5;
-        auto first = score.Sound(duration, source, 0);
+        const bool aligned = layout == Layout::AlignedExit || layout == Layout::AlignedImmediate;
+        const auto alignedExtent = ((extent + block - 1) / block) * block;
+        auto first = score.Sound(aligned ? double(alignedExtent) / rate : duration, source, 0);
         if (layout == Layout::LoopingLive) first = score.Loop(first);
+        if (layout == Layout::FiniteExit) first = score.Group({first}, {}, {});
         auto targetPcm = Fixture::Stereo(rate, 0, body);
         targetPcm[rate] = head;
+        if (layout == Layout::AlignedExit) targetPcm[rate + alignedExtent] = .1875f;
         const auto second = pack.AddSound(pack.secondSoundId, std::move(targetPcm), supply != Supply::Resident);
         if (layout == Layout::Track || layout == Layout::Adjacent) {
             auto& music = pack.music;
@@ -85,7 +89,9 @@ struct Boundary : Host {
         } else if (layout == Layout::Queue) {
             pack.rootId = score.Group({first, second}, {}, {}).stableId;
         } else {
-            pack.rootId = score.Group({first, second}, pack.variableId, {{.exitAt = m::ExitAt::Immediate}}).stableId;
+            const auto exit = layout == Layout::AlignedExit || layout == Layout::FiniteExit ? m::ExitAt::ExitPoint : m::ExitAt::Immediate;
+            const auto entry = layout == Layout::AlignedExit ? m::EnterAt::SamePosition : m::EnterAt::EntryPoint;
+            pack.rootId = score.Group({first, second}, pack.variableId, {{.exitAt = exit, .enterAt = entry}}).stableId;
         }
         if (outside) pack.externalMediaId = pack.secondSoundId;
         ASSERT_TRUE(pack.Build(true, extra));
@@ -109,7 +115,7 @@ struct Boundary : Host {
         if (layout == Layout::InitialStems) return;
         start = Onset();
         ASSERT_LT(start, pcm.size());
-        seam = start + extent;
+        seam = start + (aligned ? alignedExtent : extent);
         ASSERT_NEAR(source, pcm.back(), .00001f);
         if (delayHeader) {
             ASSERT_TRUE(outside);
@@ -118,7 +124,8 @@ struct Boundary : Host {
             target->holdHeader.store(true);
             if (supply == Supply::SeekHeader) return;
         }
-        if (layout == Layout::Live || layout == Layout::LoopingLive || layout == Layout::Stems)
+        if (layout == Layout::Live || layout == Layout::LoopingLive ||
+            layout == Layout::FiniteExit || aligned || layout == Layout::Stems)
             ASSERT_EQ(VN_OK, Vn_SetValue(pack.variableId, 1.f));
     }
 
@@ -600,6 +607,49 @@ TEST(MusicBufferBoundaryHost, FirstBlockNeedsTheCompleteFastSourceWindowBeforeIt
     for (unsigned i = 1; i < quantum; ++i) ASSERT_NEAR(body, host.pcm[start + i], .00001f) << i;
 }
 
+
+void CheckLastWritableLivePage(Layout layout) {
+    Boundary scene;
+    ASSERT_NO_FATAL_FAILURE(scene.Start(layout, true));
+    ASSERT_NO_FATAL_FAILURE(scene.WaitForPayload());
+    const bool aligned = layout == Layout::AlignedExit || layout == Layout::AlignedImmediate;
+    ASSERT_NO_FATAL_FAILURE(scene.Until(scene.seam - (aligned ? 4 : 5) * block));
+    scene.target->hold.store(false);
+    if (layout != Layout::AlignedExit) {
+        for (unsigned i = 0; i < 500 && !scene.target->heads.load(); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        ASSERT_EQ(1u, scene.target->heads.load());
+    }
+    ASSERT_EQ(VN_OK, scene.session->Engine()->streams.SyncServe());
+    ASSERT_NO_FATAL_FAILURE(scene.Render(16, true));
+    const auto expected = layout == Layout::AlignedExit ? .1875f : head;
+    const auto first = std::find(scene.right.begin(), scene.right.end(), expected);
+    ASSERT_NE(first, scene.right.end());
+    const auto at = static_cast<Frame>(first - scene.right.begin());
+    EXPECT_LE(at, scene.seam);
+    if (aligned || layout == Layout::FiniteExit) EXPECT_EQ(scene.seam, at);
+    ASSERT_NO_FATAL_FAILURE(scene.SourceOnly(at));
+    Sample(scene, at, 0, expected);
+    Sample(scene, at + 1, 0, body);
+    EXPECT_EQ(1u, scene.opens.load());
+    scene.Stop();
+}
+
+TEST(MusicBufferBoundaryHost, ImmediateEntryUsesLastWritablePageAtExactExitPoint) {
+    CheckLastWritableLivePage(Layout::AlignedImmediate);
+}
+
+TEST(MusicBufferBoundaryHost, SamePositionUsesLastWritablePageAtExactExitPoint) {
+    CheckLastWritableLivePage(Layout::AlignedExit);
+}
+
+TEST(MusicBufferBoundaryHost, CoveredLiveExitUsesLastWritablePageOfFiniteQueue) {
+    CheckLastWritableLivePage(Layout::FiniteExit);
+}
+
+TEST(MusicBufferBoundaryHost, LateImmediateTargetUsesLastWritablePageBeforeSourceEnds) {
+    CheckLastWritableLivePage(Layout::Live);
+}
 
 TEST(MusicBufferBoundaryHost, LoopingQueueContinuesUntilItsLateReplacementCanPlayFromTheHead) {
     Boundary scene;

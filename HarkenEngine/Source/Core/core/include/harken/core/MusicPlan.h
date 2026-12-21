@@ -257,6 +257,13 @@ struct Change {
     DecisionFrames physical{};
     bool targetReleased = false;
     std::vector<ChoiceInput> inputs;
+
+    // A delayed Entry with no pickup can use the source's exact end
+    // without changing the decoder cursor or requiring an earlier page.
+    bool CanSlideToSourceEnd() const noexcept {
+        return requestedExit == ExitAt::Immediate && requestedEnter == EnterAt::EntryPoint &&
+            source && sync == firstExecution && sync == lock;
+    }
 };
 enum class EventKind : U32 { HardStop, Withdraw, Restore, Fade, Start, Sync, End };
 struct Event {
@@ -308,6 +315,7 @@ struct MediaDeadline {
     U64 rejoinThrough = 0;
     InstanceId owner = 0;
 };
+const Need* HeldSourceNeed(const TreePlan&, const Need&, InstanceId owner = 0) noexcept;
 VnResult CheckMediaDeadline(const TreePlan&, const Attempt&, MediaDeadline&, U64 leafId = 0) noexcept;
 VnResult DeferUntil(const ReadContext&, const TreePlan&, const Attempt&, U64 readyAt,
                     Service, const SelectionHistory&, TreePlan&) noexcept;

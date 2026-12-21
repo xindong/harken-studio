@@ -341,6 +341,15 @@ std::unique_ptr<MusicMediaReservation> MusicMediaReservation::SaveUnheard(
     const StreamManager::ReplacementRequest source{
         facts_.fileIndex, facts_.sourceGeneration, facts_.contentRevision, request_.sourceStartFrame,
         request_.loopStartFrame, request_.loopEndFrame, request_.loopCount};
+    // The producer may have finished since the last Poll. Sample before
+    // copying so this is a lower bound on the saved, unread frame count.
+    auto contiguous = proof_.contiguousSourceFrames;
+    StreamManager::PlaybackObservation observed{};
+    if (proof_.state == MusicMediaState::Buffering &&
+        streams_->CapturePlayback(proof_.ringToken, &observed) &&
+        observed.preparationGeneration == proof_.preparationGeneration &&
+        observed.sourceGeneration == facts_.sourceGeneration && observed.contentRevision == facts_.contentRevision)
+        contiguous = observed.bufferedFrames;
     auto prefix = streams_->SaveUnheardPrefix(proof_.ringToken, source);
     if (!prefix) return {};
     auto saved = std::make_unique<MusicMediaReservation>();
@@ -354,8 +363,7 @@ std::unique_ptr<MusicMediaReservation> MusicMediaReservation::SaveUnheard(
     saved->proof_.fileIndex = facts_.fileIndex;
     // A completed read needs no second prefetch interval. Coverage and
     // decoder readiness still have to be proved again on the new ring.
-    if (proof_.state == MusicMediaState::Taken || proof_.state == MusicMediaState::Covered)
-        saved->proof_.contiguousSourceFrames = proof_.contiguousSourceFrames;
+    saved->proof_.contiguousSourceFrames = contiguous;
     saved->proof_.state = MusicMediaState::Buffering;
     if (!saved->Retime(next, proof)) return {};
     return saved;

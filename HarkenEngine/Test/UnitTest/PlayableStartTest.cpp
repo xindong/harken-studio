@@ -5571,8 +5571,7 @@ TEST(PlayableStart, NestedQueueUsesItsAuthoredBoundaryForBothParentRounds) {
         }
         EXPECT_EQ(4u * wave.size(), played);
         EXPECT_EQ(4u * wave.size(), std::count_if(output.begin(), output.end(), [](float v) { return v != 0.0f; }));
-        if (knownEnd) EXPECT_EQ(0u, silent);
-        else EXPECT_GT(silent, 0u);
+        EXPECT_EQ(0u, silent);
         EXPECT_EQ(0u, engine.playableInstances.LiveCount());
         EXPECT_EQ(0u, engine.voices.ActiveCount());
         EXPECT_EQ(0u, engine.timelineArms.LiveCount());
@@ -6279,8 +6278,8 @@ TEST(PlayableStart, SequenceQueueNestedQueueChildOwnsBothQueueLifecycles) {
     EXPECT_EQ(0u, engine->queueInstances.LiveCount());
 }
 
-void CheckNestedQueueThroughLogicalTrack(bool knownFirstSound) {
-    SCOPED_TRACE(knownFirstSound);
+void CheckNestedQueueThroughLogicalTrack(bool firstHasHint) {
+    SCOPED_TRACE(firstHasHint);
     VnConfig config = harkentest::MakeNullConfig(8, 64, 48000);
     harkentest::EngineSession session(config);
     ASSERT_EQ(VN_OK, session.InitResult());
@@ -6300,7 +6299,7 @@ void CheckNestedQueueThroughLogicalTrack(bool knownFirstSound) {
         engine->registry.Lookup(kSound).contentRevision,
         engine->registry.Lookup(kSecondSound).contentRevision,
         engine->registry.Lookup(kThirdSound).contentRevision);
-    if (!knownFirstSound) image.nestedChildren[0].timingHint = {};
+    if (!firstHasHint) image.nestedChildren[0].timingHint = {};
     auto install = PlayableWorldInstall(image.world);
     install.trackSchedules = image.world.trackSchedules;
     install.trackScheduleCount = image.world.trackScheduleCount;
@@ -6326,14 +6325,12 @@ void CheckNestedQueueThroughLogicalTrack(bool knownFirstSound) {
     // The first physical Sound owns this completion. The logical Track
     // follows it and must not contribute a scheduled leaf to this row.
     const auto& completion = nestedService->QueuePayload().queueCurrentCompletion;
-    ASSERT_EQ(knownFirstSound, harken::IsBoundKnownCompletionPredicate(completion));
-    if (knownFirstSound) {
-        const auto occurrence = nestedService->QueuePayload().queueCurrentOccurrence;
-        EXPECT_EQ(occurrence.slot, completion.occurrence.slot);
-        EXPECT_EQ(occurrence.generation, completion.occurrence.generation);
-        EXPECT_EQ(completion.absoluteLogicalStartFrame + firstSource.size(),
-                  completion.absoluteLogicalCompleteFrame);
-    }
+    ASSERT_TRUE(harken::IsBoundKnownCompletionPredicate(completion));
+    const auto occurrence = nestedService->QueuePayload().queueCurrentOccurrence;
+    EXPECT_EQ(occurrence.slot, completion.occurrence.slot);
+    EXPECT_EQ(occurrence.generation, completion.occurrence.generation);
+    EXPECT_EQ(completion.absoluteLogicalStartFrame + firstSource.size(),
+              completion.absoluteLogicalCompleteFrame);
     ASSERT_EQ(0u, nestedService->QueuePayload().queueCurrentScheduleLeafCount);
     FrontierTrace trace;
     for (std::uint32_t block = 0; block < 256; ++block) {
@@ -27706,6 +27703,15 @@ TEST(PlayableStart, SequenceQueueFailureCheckpointSavesLastEffectiveCurrent) {
     EXPECT_EQ(VN_OK, Vn_DestroyEmitter(emitter));
 }
 
+static void MakeQueueEndSignalOnly(harken::Engine* engine) {
+    // A live pitch binding makes the physical end genuinely unpredictable.
+    const auto variable = harkentest::MakeVariableDefinition(harkentest::ObjectId(41),
+        harken::VariableKindV1::Smooth, 0.0f, 1.0f, 0.0f);
+    ASSERT_EQ(harken::WorldInstallStatus::Ok,
+        harkentest::InstallDefinitionsWorld(engine, &variable, 1, UINT64_C(0x5155455545504954)).status);
+    ASSERT_NO_FATAL_FAILURE(AttachDefaultPitchBinding(variable.variableId, {kSound}));
+}
+
 TEST(PlayableStart, SequenceQueueSignalOnlyStopQueueWaitsForRealCompletion) {
     VnConfig config = harkentest::MakeNullConfig(2, 64, 48000);
     harkentest::EngineSession session(config);
@@ -27730,6 +27736,7 @@ TEST(PlayableStart, SequenceQueueSignalOnlyStopQueueWaitsForRealCompletion) {
     const std::uint32_t occurrenceBaseline =
         engine->timelineOccurrences.OccupiedCount();
 
+    ASSERT_NO_FATAL_FAILURE(MakeQueueEndSignalOnly(engine));
     harken::PlayableStartRequest request{};
     request.root = image.Root();
     const harken::PlayableStartResult started =
@@ -27755,8 +27762,8 @@ TEST(PlayableStart, SequenceQueueSignalOnlyStopQueueWaitsForRealCompletion) {
               engine->timelineOccurrences.OccupiedCount());
 }
 
-TEST(PlayableStart, SequenceQueueSignalOnlyNoOverlapStartsAfterRealCompletion) {
-    VnConfig config = harkentest::MakeNullConfig(2, 64, 48000);
+static void CheckDirectQueueWithoutHints(unsigned voices, unsigned period, unsigned firstUpdate = 0) {
+    VnConfig config = harkentest::MakeNullConfig(voices, 64, 48000);
     harkentest::EngineSession session(config);
     ASSERT_EQ(session.InitResult(), VN_OK);
     harken::Engine* engine = session.Engine();
@@ -27770,10 +27777,8 @@ TEST(PlayableStart, SequenceQueueSignalOnlyNoOverlapStartsAfterRealCompletion) {
     ASSERT_EQ(Vn_RegisterPCM(kSecondSound, &secondPcm), VN_OK);
     SequenceQueueWorldImage image(
         engine->registry.Lookup(kSound).contentRevision,
-        engine->registry.Lookup(kSecondSound).contentRevision,
-        harken::QueueCycleV1::Once, false,
-        harken::AuthoredCompletionClassV1::SignalOnly,
-        harken::SignalOnlyPolicyV1::StartNextAtEarliestSafeNoOverlap);
+        engine->registry.Lookup(kSecondSound).contentRevision);
+    for (auto& child : image.children) child.timingHint = {};
     const std::uint32_t queueBaseline =
         engine->queueInstances.LiveCount();
     const std::uint32_t occurrenceBaseline =
@@ -27785,25 +27790,36 @@ TEST(PlayableStart, SequenceQueueSignalOnlyNoOverlapStartsAfterRealCompletion) {
         harken::StartPlayable(*engine, image.world, request);
     ASSERT_EQ(harken::PlayableStartStatus::Accepted, started.status);
 
-    bool heardFirst = false;
-    bool heardSecondAfterFirst = false;
-    for (std::uint32_t block = 0; block < 32; ++block) {
-        ASSERT_EQ(VN_OK, Vn_Update());
+    std::size_t heard = 0;
+    for (unsigned block = 0; block < 96; ++block) {
+        if ((block >= firstUpdate && (block - firstUpdate) % period == 0) || block >= 80)
+            ASSERT_EQ(VN_OK, Vn_Update());
         engine->nullBackend.Pump(1);
-        const float* output = engine->nullBackend.LastBlock();
-        for (std::uint32_t sample = 0;
-             sample < 2u * engine->config.blockFrames; ++sample) {
-            heardFirst = heardFirst || output[sample] > 0.0f;
-            heardSecondAfterFirst =
-                heardSecondAfterFirst ||
-                (heardFirst && output[sample] < 0.0f);
+        for (unsigned frame = 0; frame < 64; ++frame) {
+            const auto sample = engine->nullBackend.LastBlock()[2 * frame];
+            if (sample == 0 && (heard == 0 || (voices == 1 && heard == first.size()) || heard == first.size() + second.size())) continue;
+            ASSERT_LT(heard, first.size() + second.size());
+            ASSERT_FLOAT_EQ(heard < first.size() ? 0.25f : -0.25f, sample);
+            ++heard;
         }
     }
-    EXPECT_TRUE(heardFirst);
-    EXPECT_TRUE(heardSecondAfterFirst);
+    EXPECT_EQ(first.size() + second.size(), heard);
     EXPECT_EQ(queueBaseline, engine->queueInstances.LiveCount());
     EXPECT_EQ(occurrenceBaseline,
               engine->timelineOccurrences.OccupiedCount());
+}
+
+TEST(PlayableStart, DirectQueueWithoutTimingHintsJoinsFiniteSoundsAtTheirActualBoundary) {
+    CheckDirectQueueWithoutHints(2, 1);
+    CheckDirectQueueWithoutHints(2, 15);
+}
+
+TEST(PlayableStart, DirectQueueWithoutHintsMovesBothSoundsWhenTheFirstUpdateIsLate) {
+    CheckDirectQueueWithoutHints(2, 15, 25);
+}
+
+TEST(PlayableStart, DirectQueueWithoutTimingHintsReusesTheOnlyVoice) {
+    CheckDirectQueueWithoutHints(1, 1);
 }
 
 static void CheckSignalQueueReceiptStop(bool applyBeforeStop, bool nestedSuccessor = false) {
@@ -27863,6 +27879,7 @@ static void CheckSignalQueueReceiptStop(bool applyBeforeStop, bool nestedSuccess
         image.world.containerCount = containers.size();
         image.world.identity.capabilityMask |= harken::kWorldCapabilitySequence;
     }
+    ASSERT_NO_FATAL_FAILURE(MakeQueueEndSignalOnly(engine));
     harken::PlayableStartRequest request{};
     request.root = image.Root();
     ASSERT_EQ(VN_OK, Vn_CreateEmitter(&request.emitter));

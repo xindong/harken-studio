@@ -14,6 +14,13 @@
 
 namespace harken_api {
 
+// Missing metadata does not prevent the bound voice from proving its duration.
+inline bool CanResolveQueueSoundTiming(const harken::ContainerChildProgramViewV2* child) noexcept {
+    return child != nullptr && child->playable.kind == harken::PlayableKindV1::Sound &&
+        (child->timingHint.kind == harken::ChildTimingHintKindV2::InlineSound ||
+         child->timingHint.kind == harken::ChildTimingHintKindV2::Unknown);
+}
+
 struct QueueRootPreparationContext {
     harken::Engine* engine;
     VnResult& result;
@@ -63,6 +70,11 @@ bool PrepareContainerQueueRoot(
         context.result = VN_CAPABILITY_UNAVAILABLE;
         return false;
     }
+    // With a single voice there is no slot in which to arm a successor.
+    const bool signalOnlyNoOverlap = context.directRoot && hasContinuation &&
+        program.transitionProgramIndex == UINT32_MAX &&
+        CanResolveQueueSoundTiming(FindQueueChild(program, currentChildOrdinal))
+        ? engine.voices.Capacity() == 1 : context.signalOnlyNoOverlap;
     if (row.pendingImmediateEntry)
         engine.SetPlayableServiceCohortRoot(row, context.rootHandle);
     // A terminal direct child has no successor timing cohort. A retained
@@ -88,7 +100,7 @@ bool PrepareContainerQueueRoot(
             engine, scratch, row, program, initial, resetInitial,
             hasContinuation, currentChildOrdinal, selectedPlayable,
             ownerInstance, ownerEpoch,
-            queueWorldGeneration, context.emitter, context.signalOnlyNoOverlap, context.directRoot, context.action)) {
+            queueWorldGeneration, context.emitter, signalOnlyNoOverlap, context.directRoot, context.action)) {
         context.result = VN_NO_VOICE;
         return false;
     }
@@ -120,7 +132,7 @@ bool PrepareContainerQueueRoot(
     }
 
     if (!hasContinuation) return true;
-    if (context.signalOnlyNoOverlap) {
+    if (signalOnlyNoOverlap) {
         row.queueTimingPending = false;
         if (scratch->voiceStartCount != 0)
             row.QueuePayload().queueCurrentTailFrames = scratch->voiceStarts[0].postSourceTailFrames;

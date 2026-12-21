@@ -634,10 +634,14 @@ bool PrepareContainerSingleLeaf(
         context.privateScheduleOwner != nullptr && musicParent != nullptr &&
         musicParent->ordinaryChildHandoff && context.privateScheduleOwner->pendingScheduleChild ==
             &musicParent->ordinaryChildHandoff->entry;
-    const bool publishOnInstallation = context.privateScheduleOwner != nullptr && musicParent != nullptr &&
+    const bool scheduledHandoff = context.privateScheduleOwner != nullptr && musicParent != nullptr &&
         (ordinaryHandoff || HasMusicScheduleAncestor(engine, *musicParent) ||
-         (musicParent->scheduleAggregate != nullptr && musicParent->scheduleAggregate->ordinary != nullptr)) &&
-        !admissionGroup.Valid() &&
+         (musicParent->scheduleAggregate != nullptr && musicParent->scheduleAggregate->ordinary != nullptr));
+    // A Direct queue admitted without timing metadata has no control
+    // lead. Its first resident arm can publish on installation.
+    const bool directResident = directQueueSource && context.directQueueSignalOnlyNoOverlap &&
+        !retainedVoice.Input().facts->streamed;
+    const bool publishOnInstallation = (scheduledHandoff || directResident) && !admissionGroup.Valid() &&
         !pendingImmediateEntry && !row->pendingDirectStartBinding && !retainOriginalQueueCurrentSource;
     // The native Queue entry owns only the Start operation; SourceTerminal
     // retains the Sound lifetime after that entry releases its timeline page.
