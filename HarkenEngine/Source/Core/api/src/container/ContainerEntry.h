@@ -32,7 +32,7 @@ bool UsesInitialScheduleTerminal(const harken::EngineActionPlayScratch& scratch,
 
 bool DelegatesInitialQueueChild(const ContainerPreparationContext& context,
     const harken::EngineActionPlayScratch& scratch, const SharedInitialFrontier& frontier,
-    const harken::ContainerProgramViewV3* program) noexcept;
+    const harken::ContainerProgramViewV3* program, bool directStaticSound = false) noexcept;
 
 ContainerMixedTerminalResult TryPrepareContainerMixedTerminal(ContainerPreparationContext& context,
     harken::EngineActionPlayScratch& scratch, const harken::PlayableRefV1& root,

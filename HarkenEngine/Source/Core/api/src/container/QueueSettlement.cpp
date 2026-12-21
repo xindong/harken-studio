@@ -991,8 +991,7 @@ RowStep PromoteCommittedQueueDecision(PlaybackVisit& visit) noexcept {
                 } else {
                     harken::TimelineArmObservation currentSource{};
                     const auto* currentChild = FindQueueChild(*queueProgram, row.QueueNextState().currentChildOrdinal);
-                    const bool sourceCompleted = currentChild != nullptr &&
-                        currentChild->playable.kind == harken::PlayableKindV1::Sound &&
+                    const bool sourceCompleted = IsCurrentQueueSound(row, queueWorld, *queueProgram, currentChild) &&
                         row.QueuePayload().queueCurrentScheduleLeafCount <= 1u &&
                         ObservePlayableSourceLifecycle(engine, row, &currentSource) &&
                         currentSource.logicalCompletionSequence != 0 &&

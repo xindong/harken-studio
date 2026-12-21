@@ -1,6 +1,7 @@
 #include "Common/MusicScore.h"
 #include "container/MusicRuntime.h"
 #include "Common/MusicStreamSource.h"
+#include "TimelineControl.h"
 #if HARKEN_ENGINE_DEV
 #include <harken/HarkenDevelopment.h>
 #endif
@@ -696,6 +697,166 @@ VnResult Control(Host& host, VnMusicActionCommand command, VnMusicActionStatusV1
     status = {};
     status.structSize = sizeof(status);
     return Vn_ControlMusicAction(&control, &status);
+}
+
+enum class PausedChoice { None, Stream, Prefix, ChangedPrefix, ChangedPrefixAtCapacity, NestedAtCapacity };
+
+void ClipAcrossPause(PausedChoice choice) {
+    Host host;
+    auto& f = host.pack;
+    ScoreBuilder score(f);
+    const auto bed = score.Sound(2, source, 0);
+    auto clip = score.Sound(.125, body, 0);
+    f.additionalMedia.front().stream = true;
+    const bool nested = choice == PausedChoice::NestedAtCapacity;
+    const bool atCapacity = choice == PausedChoice::ChangedPrefixAtCapacity || nested;
+    const bool changed = choice == PausedChoice::ChangedPrefix || atCapacity;
+    const bool prefix = choice == PausedChoice::Prefix || changed;
+    if (choice == PausedChoice::Stream) {
+        clip = score.Group({clip, score.Sound(.125, otherTarget, 0)}, {}, {});
+        f.music.containers.back().mode = m::Mode::Single;
+    }
+    f.music.tracks.push_back({m::absent, {0, 1}});
+    f.music.tracks.push_back({m::absent, {1, 1}});
+    f.music.clips.push_back({ObjectId(score.serial++), 7, 17, 0, 0, 0, 0, 3840});
+    f.music.clips.push_back({ObjectId(score.serial++), 7, 18, 0, 0, 0, 2400, 240});
+    const auto first = score.Add(Kind::Track, 0, {bed});
+    const auto second = score.Add(Kind::Track, 1, {clip});
+    Ref third{}, sibling{}, single{};
+    if (prefix) {
+        // One tick (25 frames) earlier, this resident choice can be
+        // reserved before the blocked stream in the same render block.
+        single = score.Group({score.Sound(.125, otherSource, 0),
+                              score.Sound(.125, otherTarget, 0)}, {}, {});
+        f.music.containers.back().mode = m::Mode::Single;
+        f.music.tracks.push_back({m::absent, {2, 1}});
+        f.music.clips.push_back({ObjectId(score.serial++), 7, 19, 0, 0, 0, 2399, 240});
+        const auto entry = nested ? score.Group({single}, {}, {}) : single;
+        third = score.Add(Kind::Track, 2, {entry});
+        // This independent sibling shares the same published entry.
+        f.music.tracks.push_back({m::absent, {3, 1}});
+        f.music.clips.push_back({ObjectId(score.serial++), 7, 20, 0, 0, 0, 2399, 240});
+        sibling = score.Add(Kind::Track, 3, {score.Sound(.125, otherSeek, 0)});
+    }
+    f.music.segments.push_back({{0, 3840, 3840}, {}});
+    const auto segment = prefix ? score.Add(Kind::Segment, 0, {first, second, third, sibling}) :
+                                  score.Add(Kind::Segment, 0, {first, second});
+    const auto hit = changed ? single : score.Sound(.125, 0, head);
+    f.rootId = segment.stableId;
+    f.steps = {f.Play(segment), f.Play(hit)};
+    ASSERT_TRUE(f.RefreshReferences());
+    auto step = f.steps.back();
+    f.steps.pop_back();
+    ActionProgramViewV1 action{};
+    if (!changed) {
+        step.quantizeTiming = ActionQuantizeTimingV1::NextBeat;
+        step.quantizeReference = f.steps.back().target;
+        step.ifSilent = ActionIfSilentV1::Drop;
+        action.directFeatureMask = action.transitiveFeatureMask = 2 | 8;
+    }
+    action.actionStableId = ObjectId(harkentest::packfoundation::kActionBase + 1);
+    action.steps = &step;
+    action.stepCount = action.expandedStepOccurrenceCount = action.expandedFiringCount = 1;
+    action.programSemanticFingerprint = ComputeActionProgramFingerprintV1(action);
+    ASSERT_TRUE(f.Build(false, &action));
+    PackBytes init{f.init}, content{f.content};
+    auto config = HostConfig();
+    if (atCapacity) config.maxVoices = 4;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(content.Locate(f.additionalMedia.front().planar));
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content, &content));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(rate));
+    const auto onset = host.Onset();
+    ASSERT_LT(onset, host.pcm.size());
+    while (!content.entered.load() && host.pcm.size() < onset + frame(1.25)) {
+        ASSERT_NO_FATAL_FAILURE(host.Render(1));
+        std::this_thread::sleep_for(1ms);
+    }
+    ASSERT_TRUE(content.entered.load());
+    if (prefix) {
+        harken::detail::TimelineControlScope scope;
+        ASSERT_EQ(1u, harken::detail::ActiveEngine()->musicSession->history.pending.size());
+    }
+    if (atCapacity) {
+        // Leave only ten blocks before the stream joins the bed and both resident Clips.
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(onset + frame(1.25) - 10 * block));
+    }
+    VnMusicActionStatusV1 status{};
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+    const auto freeze = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.Render(31));
+    ASSERT_LT(freeze, host.pcm.size());
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = action.actionStableId;
+    VnActionFiringHandle firing{};
+    std::size_t otherStart = 0;
+    if (changed) {
+        // Spend the first row on a different firing while the original
+        // choice is released. Only its sibling should survive unchanged.
+        const auto sent = host.pcm.size();
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        ASSERT_NO_FATAL_FAILURE(host.Render(64));
+        otherStart = host.Onset(sent);
+        ASSERT_LT(otherStart, host.pcm.size());
+    }
+    content.hold.store(false);
+    for (unsigned i = 0; i < 250 && !content.heads.load(); ++i)
+        std::this_thread::sleep_for(1ms);
+    ASSERT_EQ(1u, content.heads.load());
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+    const auto resume = status.effectiveMixFrame;
+    const auto origin = onset + resume - freeze;
+    const auto clipAt = origin + frame(1.25);
+    const auto beat = origin + frame(1.5);
+    // Post only once the delayed Clip has actually joined the Segment.
+    ASSERT_NO_FATAL_FAILURE(host.Render(4, true));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(clipAt + 1));
+    const auto aheadLevel = prefix ? (changed ? otherTarget : otherSource) + otherSeek : 0.f;
+    ASSERT_NEAR(source + body + aheadLevel, host.pcm[clipAt], epsilon);
+    if (!changed) ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(beat + frame(.25)));
+    for (auto i = onset; i < host.pcm.size(); ++i) {
+        const auto base = i >= freeze && i < resume ? 0.f : source;
+        const auto layer = i >= clipAt && i < clipAt + frame(.125) ? body : 0.f;
+        const auto ahead = i >= clipAt - 25 && i < clipAt - 25 + frame(.125) ? aheadLevel : 0.f;
+        const auto other = changed && i >= otherStart && i < otherStart + frame(.125) ? otherSource : 0.f;
+        ASSERT_NEAR(base + layer + ahead + other, host.pcm[i], epsilon) << i;
+        ASSERT_NEAR(!changed && i >= beat && i < beat + frame(.125) ? head : 0.f, host.right[i], epsilon) << i;
+    }
+    EXPECT_EQ(1u, content.heads.load());
+    EXPECT_FALSE(content.failed.load());
+    if (choice != PausedChoice::None) {
+        harken::detail::TimelineControlScope scope;
+        const auto& history = harken::detail::ActiveEngine()->musicSession->history;
+        ASSERT_EQ(1u, history.committed.size());
+        EXPECT_EQ(changed ? 2u : 1u, history.committed.front().draws);
+        EXPECT_TRUE(history.pending.empty());
+    }
+    ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    host.Stop();
+}
+
+TEST(MusicStreamHost, AClipReadAcrossPauseKeepsTheResumedBeatGrid) {
+    ClipAcrossPause(PausedChoice::None);
+}
+
+TEST(MusicStreamHost, AClipReadAcrossPauseReusesTheUnchangedSelection) {
+    ClipAcrossPause(PausedChoice::Stream);
+}
+
+TEST(MusicStreamHost, AClipReadAcrossPauseRestoresTheEarlierReservedChoice) {
+    ClipAcrossPause(PausedChoice::Prefix);
+}
+
+TEST(MusicStreamHost, AClipReadAcrossPauseReplacesOnlyTheChangedChoiceAtASharedStart) {
+    ClipAcrossPause(PausedChoice::ChangedPrefix);
+}
+
+TEST(MusicStreamHost, AClipReadAcrossPauseReplacesTheChoiceWithoutASpareVoice) {
+    ClipAcrossPause(PausedChoice::ChangedPrefixAtCapacity);
+    ClipAcrossPause(PausedChoice::NestedAtCapacity);
 }
 
 TEST(MusicStreamHost, AReadyTargetCannotStartWhileThePendingSwitchIsFrozen) {

@@ -45,8 +45,10 @@ bool MusicExitExpected(const harken::EngineMusicLeaf& leaf) noexcept;
 std::optional<std::uint64_t> MusicSegmentBoundary(const harken::EnginePlayableServiceRow& row,
     std::uint32_t rate, harken::ActionQuantizeTimingV1 timing, std::uint64_t after) noexcept;
 
+enum class StreamSlotUse { None, Acquire, AlreadyHeld };
+
 VnResult CheckPostponedMusicCapacity(const harken::Engine& engine,
-    const harken::KnownCompletionFactsV1& incoming, std::uint64_t start, bool needsStream,
+    const harken::KnownCompletionFactsV1& incoming, std::uint64_t start, StreamSlotUse stream,
     const harken::music::MusicInstallScope* music) noexcept;
 
 VnResult PrepareMusicTree(ContainerPreparationContext& context,

@@ -163,6 +163,7 @@ struct SelectionState {
     U32 cursor = 0, lastRow = absent;
     std::vector<U32> recent, remaining;
     bool stopped = false;
+    bool operator==(const SelectionState&) const = default;
 };
 struct SelectionTicket {
     Attempt attempt{};

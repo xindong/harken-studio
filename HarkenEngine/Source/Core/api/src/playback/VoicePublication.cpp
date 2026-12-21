@@ -714,9 +714,11 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         ? harken::DeferredStreamBatch::Current(engine.streams) : nullptr;
     const auto admit = [&](bool needsStream) noexcept -> VnResult {
         if (!engine.musicSession || engine.musicSession->trees.empty() ||
-            (engine.config.automaticRenderVoices && !(needsStream && engine.config.maxStreams))) return VN_OK;
+            (engine.config.automaticRenderVoices && !(install.streamed && engine.config.maxStreams))) return VN_OK;
+        const auto slot = !install.streamed ? StreamSlotUse::None :
+            needsStream ? StreamSlotUse::Acquire : StreamSlotUse::AlreadyHeld;
         return CheckPostponedMusicCapacity(engine, CompletionFactsForVoice(engine, resolvedInput, view),
-            startFrame, needsStream, musicInstall);
+            startFrame, slot, musicInstall);
     };
     if (!batch && !reservedMusic) {
         const auto admission = admit(install.streamed);

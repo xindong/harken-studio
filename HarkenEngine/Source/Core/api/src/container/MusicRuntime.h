@@ -49,6 +49,7 @@ struct EngineMusicOperation {
     std::vector<music::GainWindow> regions;
     EngineMusicOperation* replaces = nullptr;
     std::vector<bool> acknowledged;
+    music::InstanceId entryClip = 0;
     std::uint64_t anchor = music::forever;
     std::uint64_t releaseAfter = music::forever;
     music::MusicAudioOperation audio;
@@ -179,6 +180,14 @@ struct EngineMusicTree : EngineMusicSource {
     std::uint64_t controlAt = 0, pauseAt = 0, pausedMixFrame = 0;
     VnResult controlResult = VN_OK;
     VnMusicActionState controlState = VN_MUSIC_ACTION_PLAYING;
+
+    // The pause edge is the first logical frame covered by a queued
+    // resume. Until one is scheduled, keep the pre-freeze projection.
+    std::uint64_t ProjectedMixOffset() const noexcept {
+        const auto edge = transport.ToMixFrame(pauseAt);
+        return (edge == music::forever ? pausedMixFrame : edge) - pauseAt;
+    }
+
     std::vector<EngineMusicWrite> writes;
     std::optional<EngineMusicWrite> retryWrite;
     // A scheduled handoff can be buffered well before its render window.

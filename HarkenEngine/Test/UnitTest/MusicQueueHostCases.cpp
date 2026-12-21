@@ -471,6 +471,76 @@ TEST(MusicQueueHost, LaterStreamYieldsTheOnlyStreamSlotToEarlierMusic) {
     }
 }
 
+TEST(MusicQueueHost, AStreamLoanMustLeaveTimeToPrepareTheAcceptedQueueSeam) {
+    struct Case { unsigned postBlock, frames, slots; bool fits; unsigned pull = 1; bool slow = false; };
+    constexpr Case cases[] = {
+        {28, 288, 1, true}, {29, 192, 1, true}, {29, 193, 1, false},
+        {29, 288, 1, false}, {29, 480, 1, false}, {30, 288, 1, false},
+        {29, 480, 2, true}, {29, 480, 0, true},
+        {29, 192, 1, false, 3}, {29, 192, 1, false, 4},
+        {23, 480, 1, false, 1, true}, {23, 480, 2, true, 1, true}
+    };
+    for (const auto [at, frames, slots, fits, pull, slow] : cases) {
+        SCOPED_TRACE(::testing::Message() << at << " / " << frames << " / " << slots << " / " << pull);
+        Host host;
+        QueueScore score{host.pack};
+        const auto intro = score.Tone(.2, .125f, 0);
+        const auto next = score.Tone(.1, .25f, 0);
+        host.pack.additionalMedia.back().stream = true;
+        score.Queue({intro, next});
+        auto hit = score.Tone(double(frames) / rate, 0, -.0625f);
+        host.pack.additionalMedia.back().stream = true;
+        if (slow) {
+            // The borrower is an upcoming Queue member. A later pitch
+            // write stretches its initial forecast across the main seam.
+            BindPitch(host.pack, hit.stableId, 0, -2400);
+            const auto lead = score.Tone(1600. / rate, 0, 0);
+            score.Queue({lead, hit}, &hit);
+        } else {
+            score.Queue({hit}, &hit);
+        }
+        ASSERT_TRUE(host.pack.RefreshReferences());
+        hit = FindNode(host.pack.music.View(), hit.stableId)->self;
+        const auto step = Fixture::Play(hit, slow ? 2000000 : 12000000);
+        ActionProgramViewV1 action{};
+        action.actionStableId = ObjectId(harkentest::packfoundation::kActionBase + 1);
+        action.steps = &step;
+        action.stepCount = action.expandedStepOccurrenceCount = action.expandedFiringCount = 1;
+        action.directFeatureMask = action.transitiveFeatureMask = 1;
+        action.programSemanticFingerprint = ComputeActionProgramFingerprintV1(action);
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        auto config = HostConfig();
+        config.maxVoices = 3;
+        config.maxStreams = slots;
+        config.prebufferMs = 1;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_TRUE(host.pack.Build(true, &action));
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+        ASSERT_NO_FATAL_FAILURE(host.Render(at));
+        VnPostActionDesc post{};
+        post.structSize = sizeof(post);
+        post.actionId = action.actionStableId;
+        VnActionFiringHandle firing{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        for (unsigned i = 0; i < 16; i += pull) {
+            if (slow && i == 4) ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+            ASSERT_NO_FATAL_FAILURE(PullAndUpdate(host, pull * block));
+            std::this_thread::sleep_for(std::chrono::microseconds(pull * block * 1000000ULL / rate));
+        }
+        ASSERT_NO_FATAL_FAILURE(host.Render(40));
+        EXPECT_EQ(Frames(.2), std::count(host.pcm.begin(), host.pcm.end(), .125f));
+        EXPECT_EQ(host.Onset() + Frames(.2), std::find(host.pcm.begin(), host.pcm.end(), .25f) - host.pcm.begin());
+        EXPECT_EQ(Frames(.1), std::count(host.pcm.begin(), host.pcm.end(), .25f));
+        EXPECT_EQ(fits ? frames * (slow ? 4 : 1) : 0,
+            std::count_if(host.right.begin(), host.right.end(), [](float v) { return v < 0; }));
+        VnActionStepResult result{sizeof(result)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 0, &result));
+        EXPECT_EQ(fits ? VN_OK : VN_NO_STREAM, result.result);
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    }
+}
+
 TEST(MusicQueueHost, LateVoiceDoesNotReviveAnExpiredStream) {
     CheckDelayedStreamPreparation(StreamTiming::NoVoice);
 }
@@ -892,9 +962,10 @@ TEST(MusicQueueHost, UnheardStreamChangesRateWithoutOpeningASecondDecoder) {
 }
 
 TEST(MusicQueueHost, ABufferedSuccessorSurvivesItsStartMovingOutsideTheReadWindow) {
-    for (const auto& [prebuffer, pending] : {std::pair{100u, false}, {144u, false}, {145u, false},
-                                            {100u, true}}) {
-        SCOPED_TRACE(::testing::Message() << prebuffer << " pending " << pending);
+    struct Case { unsigned prebuffer; bool pending, workerFirst = false; };
+    for (const auto& [prebuffer, pending, workerFirst] : {Case{100u, false}, {144u, false}, {145u, false},
+                                                          {100u, true}, {100u, true, true}}) {
+        SCOPED_TRACE(::testing::Message() << prebuffer << " pending " << pending << " worker " << workerFirst);
         Host host;
         QueueScore score{host.pack};
         const auto a = score.Tone(1, .125f, 0);
@@ -926,7 +997,20 @@ TEST(MusicQueueHost, ABufferedSuccessorSurvivesItsStartMovingOutsideTheReadWindo
         ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
         if (reverse) {
             for (unsigned i = 0; i < 10; ++i) {
-                ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
+                if (workerFirst && i == 6) {
+                    // Let the worker install the newly buffered successor
+                    // before the game thread publishes the pitch page.
+                    {
+                        std::lock_guard lock(harken::detail::TimelineControlMutex());
+                        auto* engine = harken::detail::EngineForCurrentOperation();
+                        ASSERT_NE(nullptr, engine);
+                        ASSERT_EQ(VN_OK, engine->streams.SyncServe());
+                    }
+                    ASSERT_NO_FATAL_FAILURE(PullMusicWithoutUpdate(host, 1));
+                    ASSERT_EQ(VN_OK, Vn_Update());
+                } else {
+                    ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
+                }
                 if (pending && i == 5) content.hold.store(false);
                 ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, static_cast<float>(i % 2)));
             }
@@ -1219,7 +1303,12 @@ void CheckConcurrentHandoff(const HandoffCase& test) {
         ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
     }
     EXPECT_EQ(test.voices, session.Engine()->voices.AvailableSlotCount());
-    EXPECT_EQ(test.streams, session.Engine()->streams.FreeSlotCount());
+    // Firing completion must release every active reader. Detachment
+    // runs on the media worker, independently of the last host pull.
+    auto& streams = session.Engine()->streams;
+    EXPECT_EQ(test.streams, streams.FreeOrRetiringSlotCount());
+    ASSERT_EQ(VN_OK, streams.SyncServe());
+    EXPECT_EQ(test.streams, streams.FreeSlotCount());
 }
 
 TEST(MusicQueueHost, DelayedActionsCannotPublishPastAnUnarmedSuccessor) {

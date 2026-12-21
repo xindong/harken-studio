@@ -933,8 +933,7 @@ RowStep ServicePlaybackPhase(PlaybackVisit& visit) noexcept {
                         const auto* currentChild = FindQueueChild(*queueProgram, current.currentChildOrdinal);
                         const auto* nextChild = FindQueueChild(*queueProgram, next.currentChildOrdinal);
                         std::size_t sourceSlot = 0;
-                        const bool hasKnownSource = currentChild != nullptr &&
-                            currentChild->playable.kind == harken::PlayableKindV1::Sound &&
+                        const bool hasKnownSource = IsCurrentQueueSound(row, queueWorld, *queueProgram, currentChild) &&
                             row.QueuePayload().queueCurrentScheduleLeafCount <= 1u &&
                             harken::IsBoundKnownCompletionPredicate(row.QueuePayload().queueCurrentCompletion) &&
                             engine.ResolvePlayableMemberSlot(row.scheduleStorageBase, &sourceSlot) &&

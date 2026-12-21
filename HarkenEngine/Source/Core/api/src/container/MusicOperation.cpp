@@ -113,14 +113,31 @@ Leaf* FindMember(Tree& tree, const mu::PlannedLeaf& planned) noexcept {
     return nullptr;
 }
 
-Op& Operation(Tree& tree, const mu::Attempt& attempt, Purpose purpose, U64 at) {
+// A container Clip can be reselected independently of another Clip
+// starting on the same frame of the same Segment.
+mu::InstanceId EntryClip(const mu::TreePlan& plan, mu::InstanceId id) noexcept {
+    mu::InstanceId child = 0;
+    while (id) {
+        const auto it = std::lower_bound(plan.instances.begin(), plan.instances.end(), id,
+            [](const auto& item, auto key) { return item.id < key; });
+        if (it == plan.instances.end() || it->id != id) break;
+        if (it->ref.kind == harken::PlayableKindV1::Track) return child;
+        child = it->ref.kind == harken::PlayableKindV1::Container ? id : 0;
+        id = it->parent;
+    }
+    return 0;
+}
+
+Op& Operation(Tree& tree, const mu::Attempt& attempt, Purpose purpose, U64 at, mu::InstanceId instance = 0) {
+    const auto clip = purpose == Purpose::Entry ? EntryClip(tree.plan, instance) : 0;
     for (auto& op : tree.operations) {
-        if (op->attempt == attempt && op->purpose == purpose && op->anchor == at &&
+        if (op->attempt == attempt && op->purpose == purpose && op->anchor == at && op->entryClip == clip &&
             !op->retired && !op->cancelled &&
             (purpose != Purpose::SourceContinuation || !op->published)) return *op;
     }
     auto& op = *tree.operations.emplace_back(std::make_unique<Op>());
     op.attempt = attempt;
+    op.entryClip = clip;
     op.purpose = purpose;
     op.anchor = at;
     auto& d = op.desc;
@@ -316,7 +333,8 @@ VnResult StageEntry(Tree& tree, const mu::PlannedLeaf& planned, U64 now, bool in
         if (status != VN_OK) return status;
     }
     if (need.required.first < now) return VN_BACKPRESSURE;
-    auto& op = Operation(tree, need.attempt, atLock ? Purpose::Transition : Purpose::Entry, need.required.first);
+    auto& op = Operation(tree, need.attempt, atLock ? Purpose::Transition : Purpose::Entry,
+                         need.required.first, need.instance);
     if (op.published) return VN_STALE_HANDLE;
     if (previous) {
         op.replaces = previous;
@@ -416,7 +434,8 @@ void AttachEvent(Tree& tree, const mu::Event& event, U64 now, U64 through) {
     if (useTransition && (LockFrame(*change) < now || !RetainedTarget(tree.plan, *change))) return;
     if (event.frame >= through && !useTransition) return;
     const auto purpose = useTransition ? Purpose::Transition : start ? Purpose::Entry : Purpose::Clock;
-    auto& op = Operation(tree, event.attempt, purpose, useTransition ? LockFrame(*change) : event.frame);
+    auto& op = Operation(tree, event.attempt, purpose, useTransition ? LockFrame(*change) : event.frame,
+                         event.instance);
     if (event.kind == mu::EventKind::HardStop && !op.published) {
         for (const auto& member : tree.leaves) {
             const auto& need = member->planned.need;
@@ -488,12 +507,13 @@ VnResult StageMusicOperations(Tree& tree, U64 now, std::vector<mu::MusicAudioOpe
         auto& cut = Operation(tree, clock, Purpose::Clock, tree.failureAt);
         if (!cut.published) {
             for (const auto& leaf : tree.leaves) {
-                if (!leaf->installed || leaf->withdrawn || !leaf->binding.render ||
+                if (leaf->withdrawn || !leaf->binding.render ||
                     leaf->child->resourcesReleased || leaf->binding.endFrame <= tree.failureAt) continue;
+                if (!leaf->installed && leaf->planned.need.required.first < tree.failureAt) continue;
                 cut.members.push_back(leaf.get());
                 auto& binding = cut.bindings.emplace_back();
                 binding.render = leaf->binding.render;
-                binding.role = mu::MusicVoiceRole::Source;
+                binding.role = leaf->installed ? mu::MusicVoiceRole::Source : mu::MusicVoiceRole::Target;
                 binding.endFrame = tree.failureAt;
                 cut.gains.emplace_back();
             }

@@ -1283,6 +1283,7 @@ void StreamManager::DetachRetiredSlots() {
         m_activeSlots.fetch_sub(1, std::memory_order_relaxed);
         slot.ring.state.store(StreamSlotState::Free,
                               std::memory_order_release);
+        NotifyPreparation();
     }
 }
 

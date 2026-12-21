@@ -509,7 +509,23 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_GENERATION_EXHAUSTED);
             operations.BindAttemptOrigin(*scratch);
             return scratch->row != nullptr && operations.RecordStep(*scratch->row);
         }
-        const bool delegateContainer = DelegatesInitialQueueChild(context, *scratch, queueFrontier, rootProgram);
+        const auto* selected = queueFrontier.authoredChild;
+        const auto step = queueFrontier.queue.frontier.status;
+        const bool simpleHandoff = !context.parentService.Valid() &&
+            step == harken::QueueSequenceStepStatus::Successor &&
+            rootProgram->transitionProgramIndex == UINT32_MAX;
+        // Classify the terminal before dispatch. Single-child wrappers still
+        // participate in selection and keep their instances in the tree.
+        harken::PlayableRefV1 staticTerminal{};
+        const bool staticQueueSound = simpleHandoff && frontierStatus == SharedInitialFrontierStatus::Ok &&
+            selected != nullptr && selected->playable.kind == harken::PlayableKindV1::Container &&
+            ((scratch->packLeaseOwned || scratch->packLeaseBorrowed)
+                ? ResolveStaticQueueChildTerminal(scratch->packPlaybackView, selected->playable, &staticTerminal)
+                : ResolveStaticQueueChildTerminal(world, selected->playable, &staticTerminal)) &&
+            staticTerminal.kind == harken::PlayableKindV1::Sound;
+        const bool directHandoff = simpleHandoff && context.directRoot && scratch->directExecution;
+        const bool delegateContainer = DelegatesInitialQueueChild(context, *scratch, queueFrontier,
+            rootProgram, directHandoff && staticQueueSound);
         if (UsesInitialScheduleTerminal(*scratch, queueFrontier) || delegateContainer) {
             const auto mixed = TryPrepareContainerMixedTerminal(context, *scratch, root,
                 queueFrontier, nullptr, 0, rootProgram, queueFrontier.authoredChild, delegateContainer);
@@ -543,28 +559,16 @@ engine.RequireRecreation(queueFrontier.queue.failureCategory);
             }
             return false;
         }
-        harken::PlayableRefV1 staticTerminal{};
-        // The wrapper itself has no timing hint. For a fixed one-shot path,
-        // let the real Sound supply its completion and keep every parent link.
-        const bool staticQueueSound = !context.parentService.Valid() &&
-            queueFrontier.queue.frontier.status == harken::QueueSequenceStepStatus::Successor &&
-            rootProgram->transitionProgramIndex == UINT32_MAX &&
-            queueFrontier.authoredChild != nullptr &&
-            queueFrontier.authoredChild->playable.kind == harken::PlayableKindV1::Container &&
-            ((scratch->packLeaseOwned || scratch->packLeaseBorrowed)
-                ? ResolveStaticQueueChildTerminal(scratch->packPlaybackView, queueFrontier.authoredChild->playable, &staticTerminal)
-                : ResolveStaticQueueChildTerminal(world, queueFrontier.authoredChild->playable, &staticTerminal)) &&
-            staticTerminal.kind == harken::PlayableKindV1::Sound;
         if (staticQueueSound) queueFrontier.signalOnlyNoOverlap = false;
         if (!AdmitDirectQueueFrontier(context, *scratch, queueFrontier)) return false;
+        context.directQueueFixedStart = directHandoff && !context.directQueueSignalOnlyNoOverlap &&
+            (staticQueueSound || selected->timingHint.kind == harken::ChildTimingHintKindV2::InlineSound);
         const bool randomQueue = queueFrontier.queue.randomQueue;
         const auto& randomSeed = queueFrontier.queue.randomSeed;
         const auto& initial = queueFrontier.queue.frontier.initial;
         const auto& resetInitial =
             queueFrontier.queue.frontier.resetInitial;
         const auto& next = queueFrontier.queue.frontier.next;
-        const auto* selected = queueFrontier.authoredChild;
-        const auto step = queueFrontier.queue.frontier.status;
         if (selected != nullptr &&
             selected->playable.kind == harken::PlayableKindV1::Container) {
             // Queue ownership stays on the root queue instance while the
@@ -1118,10 +1122,6 @@ engine.RequireRecreation(nestedQueueFrontier.queue.failureCategory);
         }
         const std::array<std::uint32_t, 1> selectedOrdinals{
             selected->stableChildOrdinal};
-        context.directQueueFixedStart = context.directRoot && scratch->directExecution &&
-            !context.parentService.Valid() && step == harken::QueueSequenceStepStatus::Successor &&
-            rootProgram->transitionProgramIndex == UINT32_MAX && !context.directQueueSignalOnlyNoOverlap &&
-            selected->timingHint.kind == harken::ChildTimingHintKindV2::InlineSound;
         if (!PrepareContainerSingleLeaf(context, operations, scratch, root,
                 selectedOrdinals.data(),
                 static_cast<std::uint32_t>(selectedOrdinals.size()),

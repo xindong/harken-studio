@@ -113,6 +113,10 @@ void RestoreQueueChainFuture(harken::Engine& engine, harken::EnginePlayableServi
 bool HasAuthoredQueueRoot(const harken::EnginePlayableServiceRow& row,
     const harken::ContainerProgramViewV3& program) noexcept;
 
+bool IsCurrentQueueSound(const harken::EnginePlayableServiceRow& row,
+    const harken::PlayableWorldViewV1& world, const harken::ContainerProgramViewV3& program,
+    const harken::ContainerChildProgramViewV2* child) noexcept;
+
 void PrepareQueueLookahead(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     const harken::PlayableWorldViewV1& world, const harken::ContainerProgramViewV3& program) noexcept;
 

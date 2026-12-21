@@ -70,10 +70,12 @@ bool PrepareContainerQueueRoot(
         context.result = VN_CAPABILITY_UNAVAILABLE;
         return false;
     }
+    // Use the resolved Sound, including one reached through static wrappers.
     // With a single voice there is no slot in which to arm a successor.
     const bool signalOnlyNoOverlap = context.directRoot && hasContinuation &&
         program.transitionProgramIndex == UINT32_MAX &&
-        CanResolveQueueSoundTiming(FindQueueChild(program, currentChildOrdinal))
+        selectedPlayable.kind == harken::PlayableKindV1::Sound &&
+        (!context.signalOnlyNoOverlap || CanResolveQueueSoundTiming(FindQueueChild(program, currentChildOrdinal)))
         ? engine.voices.Capacity() == 1 : context.signalOnlyNoOverlap;
     if (row.pendingImmediateEntry)
         engine.SetPlayableServiceCohortRoot(row, context.rootHandle);

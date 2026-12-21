@@ -570,7 +570,7 @@ bool UsesInitialScheduleTerminal(const harken::EngineActionPlayScratch& scratch,
 
 bool DelegatesInitialQueueChild(const ContainerPreparationContext& context,
     const harken::EngineActionPlayScratch& scratch, const SharedInitialFrontier& frontier,
-    const harken::ContainerProgramViewV3* program) noexcept {
+    const harken::ContainerProgramViewV3* program, bool directStaticSound) noexcept {
     if (frontier.status != SharedInitialFrontierStatus::Ok || program == nullptr || context.engine == nullptr) return false;
     const bool pack = scratch.packLeaseOwned || scratch.packLeaseBorrowed;
     if (program->transitionProgramIndex == UINT32_MAX) {
@@ -594,7 +594,7 @@ bool DelegatesInitialQueueChild(const ContainerPreparationContext& context,
                     scratch.packPlaybackView, child.playable) :
                     HasTransparentMusicSchedule(context.WorldAuthority(), context.world, child.playable);
             })) return false;
-        if (frontier.current.kind == harken::PlayableKindV1::Container) {
+        if (frontier.current.kind == harken::PlayableKindV1::Container && !directStaticSound) {
             const auto* selected = pack ? FindVariableControlNestedContainer(scratch.packPlaybackView, frontier.current)
                                        : FindVariableControlNestedContainer(context.world, frontier.current);
             if (!selected) return false;
