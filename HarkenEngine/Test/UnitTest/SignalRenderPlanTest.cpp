@@ -66,8 +66,8 @@ TEST(SignalRenderPlan, NonFiniteMemberInputIsRejectedBeforeAnyMemberChanges) {
     for (std::uint32_t epoch = 0; epoch < 6; ++epoch) {
         // A proven silent lane cannot suppress validation of other lanes or gains.
         members[1].silentChannels = epoch % 2;
-        sourceLeft.fill(members[1].silentChannels != 0 ? 0.0f : .1f);
-        sourceRight.fill(.1f);
+        sourceLeft.fill(members[1].silentChannels != 0 ? 0.0f : .5f);
+        sourceRight.fill(.5f);
         targetLeft.fill(1); targetRight.fill(1);
         ASSERT_TRUE(plan->BeginBlock(Block(epoch)));
         if (epoch != 0) {
@@ -82,7 +82,7 @@ TEST(SignalRenderPlan, NonFiniteMemberInputIsRejectedBeforeAnyMemberChanges) {
             EXPECT_FALSE(plan->ProcessContent(members));
             EXPECT_EQ(targetLeft, beforeLeft);
             EXPECT_EQ(targetRight, beforeRight);
-            sourceRight.back() = .1f;
+            sourceRight.back() = .5f;
             sourceOut.Set(1);
         }
         ASSERT_TRUE(plan->ProcessContent(members));
@@ -279,12 +279,12 @@ TEST(SignalRenderPlan, QueuedParameterPublicationPreservesPcmEnvelopeAndRunningS
     std::array nodes{SignalRenderNodeInput{SignalEndpointKindV1::Sound},
                      SignalRenderNodeInput{SignalEndpointKindV1::Sound, true}};
     nodes[0].stableId = {0, 1}; nodes[1].stableId = {0, 2};
-    std::array connections{SignalConnectionInput{0, 1, .025f, {0, 3}}};
+    std::array connections{SignalConnectionInput{0, 1, .3f, {0, 3}}};
     const std::array paths{SignalFeedbackEdge{0, 1, 1, true}};
     auto old = SignalRenderPlan::Prepare(kFormat, nodes, connections, paths);
     auto reference = SignalRenderPlan::Prepare(kFormat, nodes, connections, paths);
     ASSERT_TRUE(old->ConfigurePublication(10, 100, nullptr, 256));
-    connections[0].level = .1f;
+    connections[0].level = .6f;
     auto next = SignalRenderPlan::Prepare(kFormat, nodes, connections, paths);
     auto queued = SignalRenderPlan::Prepare(kFormat, nodes, connections, paths);
     ASSERT_TRUE(next->ConfigurePublication(11, 100, old.get(), 256));
@@ -298,7 +298,7 @@ TEST(SignalRenderPlan, QueuedParameterPublicationPreservesPcmEnvelopeAndRunningS
     for (std::uint64_t epoch = 0; epoch < 12; ++epoch) {
         if (epoch == 4) {
             ASSERT_TRUE(next->AdoptContinuityFrom(*old));
-            ASSERT_TRUE(reference->SetConnectionLevel(0, .1f, 256));
+            ASSERT_TRUE(reference->SetConnectionLevel(0, .6f, 256));
             current = next.get();
         }
         if (epoch == 5) {

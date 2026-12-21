@@ -3775,8 +3775,8 @@ TEST(VoicePool, CollectiveSignalStagesShareActualInstancesAcrossSerialAndWorkerR
             const std::array nodes{
                 harken::SignalRenderNodeInput{harken::SignalEndpointKindV1::Sound},
                 harken::SignalRenderNodeInput{harken::SignalEndpointKindV1::Sound, true}};
-            const std::array relations{harken::SignalConnectionInput{0, 1, .1f}};
-            const std::array paths{harken::SignalFeedbackEdge{0, 1, .1, true}};
+            const std::array relations{harken::SignalConnectionInput{0, 1, .3f}};
+            const std::array paths{harken::SignalFeedbackEdge{0, 1, .3, true}};
             const std::array proofs{
                 harken::SignalMemberProof{harkentest::ObjectId(1), 111, source, 0},
                 harken::SignalMemberProof{harkentest::ObjectId(2), 222, source, 1}};
@@ -3800,7 +3800,7 @@ TEST(VoicePool, CollectiveSignalStagesShareActualInstancesAcrossSerialAndWorkerR
                 ASSERT_TRUE(signals->CommitBlock());
             }
             const double expected = .4 * (1 - harken::kDuckingBaselineSlope *
-                harken::kDuckingSquaredLevelScale * .1 * .1 / 1.2);
+                harken::DuckingOneWayLevel(.3 * .3) / 1.2);
             for (std::uint32_t n = 0; n < kBlockFrames; ++n) {
                 EXPECT_NEAR(output[channels][n], expected, 1e-5);
                 EXPECT_FLOAT_EQ(output[channels][n], output[channels * 2][n]);

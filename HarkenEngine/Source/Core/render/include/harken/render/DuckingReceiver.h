@@ -29,7 +29,20 @@ inline bool SignalPlaneIsSilent(const float* samples, std::uint32_t frames) noex
 inline constexpr double kDuckingBaselineSlope = 1.4142135623730950488;
 inline constexpr float kDuckingDefaultAttackMs = 4.156241f;
 inline constexpr float kDuckingDefaultReleaseMs = 1.031215f;
-inline constexpr double kDuckingSquaredLevelScale = 4.0;
+// Every receiver recovers with this time constant. A shorter recovery lets the
+// gain follow the low-frequency ripple of a decaying sidechain tail.
+inline constexpr double kDuckingReleaseMs = 40.0;
+// One-way ducking depth is a cubic of the sidechain RMS level on a dBFS scale:
+// steepest at full scale and zero at or below kDuckingCurveFloorDb.
+inline constexpr double kDuckingCurveScale = 4.0;
+inline constexpr double kDuckingCurveFloorDb = -18.0;
+inline constexpr double kDuckingCurveFloorEnergy = 0.015848931924611134; // 10^(-18/10)
+
+inline double DuckingOneWayLevel(double energy) noexcept {
+    if (!(energy > kDuckingCurveFloorEnergy)) return 0;
+    const double u = 1.0 - 10.0 * std::log10(std::min(energy, 1.0)) / kDuckingCurveFloorDb;
+    return kDuckingCurveScale * u * u * u;
+}
 
 struct DuckingPreparedParameters {
     std::uint32_t sampleRate = 0;
@@ -41,6 +54,8 @@ struct DuckingPreparedParameters {
 };
 
 // Parameter-domain transcendental work belongs to unpublished preparation.
+// The authored release time is still validated as part of the input format,
+// but recovery always uses kDuckingReleaseMs.
 inline bool PrepareDuckingParameters(std::uint32_t sampleRate, float attackMs,
                                     float releaseMs,
                                     DuckingPreparedParameters& out) noexcept {
@@ -53,7 +68,7 @@ inline bool PrepareDuckingParameters(std::uint32_t sampleRate, float attackMs,
     next.energyFall = std::exp(-1000.0 / (sampleRate * .5));
     next.mainFall = std::pow(.990, 48000.0 / sampleRate);
     next.attack = std::exp(-1000.0 / (sampleRate * static_cast<double>(attackMs)));
-    next.release = std::exp(-1000.0 / (sampleRate * static_cast<double>(releaseMs)));
+    next.release = std::exp(-1000.0 / (sampleRate * kDuckingReleaseMs));
     out = next;
     return true;
 }
@@ -260,11 +275,11 @@ public:
                     denominator = std::max(std::max(denominator, preEnvelope), postEnvelope);
                     effectiveSlope = slope;
                 }
-                // One-way ducking follows the squared sidechain level so a decaying
-                // tail lets go early. Cyclic receivers keep the linear law their
-                // slope bound was derived for.
+                // One-way ducking follows the dBFS curve so a decaying tail lets
+                // go early. Cyclic receivers keep the linear law their slope
+                // bound was derived for.
                 const double level = feedback ? std::sqrt(sideEnergy)
-                    : kDuckingSquaredLevelScale * std::min(sideEnergy, 1.0);
+                    : DuckingOneWayLevel(sideEnergy);
                 // A removed input is distinct from a still-connected zero signal.
                 // Consume detector time above, but do not re-attack stale energy
                 // when leaving a feedback component after its last input is gone.
