@@ -101,11 +101,10 @@ void IPCServer::registerAssetHandlers()
         for (const auto& lang : ProjectManager::instance().getProjectLanguages())
             arr.append(lang);
         auto* project = ProjectManager::instance().currentProject();
-        const quint64 revision = project ? project->registry().revision() : 0;
-        const auto page = readPage(args, revision);
-        if (page.revisionChanged)
-            return errorResponse(CommandError::kRevisionChanged, QStringLiteral("The project revision changed"));
-        QJsonObject result = paginateItems(arr, page, revision);
+        const auto page = readPage(args, project);
+        if (!page.errorCode.isEmpty())
+            return errorResponse(page.errorCode, page.errorMessage);
+        QJsonObject result = paginateItems(arr, page);
         result.insert(QStringLiteral("default_language"), ProjectManager::instance().getDefaultLanguage());
         return successResponse(result);
     };
@@ -760,11 +759,10 @@ QJsonObject IPCServer::handleGetUnusedAssets(const QJsonObject& args)
         });
     }
 
-    const quint64 revision = project->registry().revision();
-    const auto page = readPage(args, revision);
-    if (page.revisionChanged)
-        return errorResponse(CommandError::kRevisionChanged, QStringLiteral("The project revision changed"));
-    return successResponse(paginateItems(unused, page, revision));
+    const auto page = readPage(args, project);
+    if (!page.errorCode.isEmpty())
+        return errorResponse(page.errorCode, page.errorMessage);
+    return successResponse(paginateItems(unused, page));
 }
 
 QJsonObject IPCServer::handleGetAssetInfo(const QJsonObject& args)
@@ -820,11 +818,10 @@ QJsonObject IPCServer::handleListAssets(const QJsonObject& args)
     const auto assets = AssetRegistry::instance().getAllAssets();
 
     auto* project = ProjectManager::instance().currentProject();
-    const quint64 revision = project ? project->registry().revision() : 0;
-    const auto page = readPage(args, revision);
-    if (page.revisionChanged)
-        return errorResponse(CommandError::kRevisionChanged, QStringLiteral("The project revision changed"));
-    return successResponse(paginateItems(assets, page, revision, [](const AssetInfo* asset) {
+    const auto page = readPage(args, project);
+    if (!page.errorCode.isEmpty())
+        return errorResponse(page.errorCode, page.errorMessage);
+    return successResponse(paginateItems(assets, page, [](const AssetInfo* asset) {
         return QJsonObject{
             {"source_id", static_cast<qint64>(asset->sourceID)},
             {"relative_path", asset->relativePath},

@@ -301,6 +301,7 @@ private:
     QJsonObject handleQueryObjects(const QJsonObject& args);
     QJsonObject handleSearchObjects(const QJsonObject& args);
     QJsonObject handleGetReferences(const QJsonObject& args);
+    QJsonObject handleGetChanges(const QJsonObject& args);
     QJsonObject handleBatch(const QJsonObject& args);
 
     void handleBinaryFrame(QTcpSocket* client, const QByteArray& frameData);

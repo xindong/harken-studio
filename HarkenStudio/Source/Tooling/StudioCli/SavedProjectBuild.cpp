@@ -112,9 +112,10 @@ QJsonObject runSavedProjectBuild(const QCommandLineParser& parser,
     if (!location.ok())
         return failure(harken::studio::projectIssueCode(location.issue), QStringLiteral("Cannot locate a unique Harken project: %1")
             .arg(projectFile.absoluteFilePath()));
-    const auto instance = harken::studio::ProjectInstance::acquire(location.projectFilePath, harken::studio::ProjectInstance::ActivationPolicy::Deny);
+    const auto instance = harken::studio::ProjectInstance::acquire(location.projectFilePath,
+        listing ? harken::studio::ProjectInstance::Role::Cli : harken::studio::ProjectInstance::Role::Build);
     if (instance.status != harken::studio::ProjectInstance::Status::Acquired)
-        return failure(CommandError::kProjectInUse, instance.error);
+        return projectInUse(instance.error, instance.occupant);
     QString schemaError;
     if (!harken::studio::SchemaArchive::instance().verifyBuildSnapshot(&schemaError))
         return failure(CommandError::kSchemaUnavailable, schemaError);

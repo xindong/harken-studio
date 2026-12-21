@@ -41,7 +41,8 @@ GUI、命令层、IPC、CLI 与 AI 助手共用同一套对象引用格式。对
 | 预指定 ID | 创建类命令接受可选 `id`（UUID）用于批量编排；已被占用返回 `ID_IN_USE`。写入绑定、效果、Clip、Marker 台账时，调用方给出的子对象 GUID 只能沿用同一所属对象下同类子对象的原有 GUID，已被其他对象或其他子对象占用时同样返回 `ID_IN_USE` |
 | 标准身份响应 | 对象统一返回 `id`、`name`、`type`、`path`，子对象另含 `owner_id` |
 | 非对象标识 | 媒体与上下文标识保持语义：`source_id`、`platform_id`、`listener_id`、`audition_id`、`template_id`、`schema_id`、`seek_operation_id`；运行时诊断事件中的引擎对象 ID 显式命名为 `runtime_object_id`、`game_object_id` |
-| 列表与查询分页 | 统一参数 `skip`（默认 `0`）、`take`（默认 `100`，范围 `1..1000`）、可选 `revision`；统一响应 `items`、`total`、`has_more`、`revision`；请求 `revision` 与当前不一致返回 `REVISION_CHANGED` |
+| 修订令牌 | `get_project_info`、分页、增量查询和批量结果中的 `revision` 是不透明字符串，调用方只能原样回传或判等。令牌绑定进程内的本次加载，切换或重开工程后失效。跨进程由 CLI 传输层的 `INSTANCE_CHANGED` 检测。令牌格式非法返回 `INVALID_ARGUMENTS` |
+| 列表与查询分页 | 统一参数 `skip`（默认 `0`）、`take`（默认 `100`，范围 `1..1000`）、可选 `revision`。响应含 `items`、`total`、`has_more` 和当前 `revision`。翻页时回传前一页的令牌，加载身份或修订号变化返回 `REVISION_CHANGED` |
 | 核心错误码 | `NO_PROJECT_OPEN`、`INVALID_ARGUMENTS`、`INVALID_REFERENCE`、`OBJECT_NOT_FOUND`、`AMBIGUOUS_REFERENCE`、`ID_IN_USE`、`REVISION_CHANGED`、`NOT_BATCHABLE`、`BATCH_FAILED` |
 
 ## 引用角色
@@ -80,9 +81,13 @@ GUI、命令层、IPC、CLI 与 AI 助手共用同一套对象引用格式。对
 
 | 项 | 规则 |
 |---|---|
-| 请求格式 | `batch` 接收 `{commands: [{cmd, args}], label?}` |
+| 请求格式 | `batch` 接收 `{commands: [{cmd, args}], label?, revision?}`。省略令牌时不检查并发修改。单条写命令需要校验时也可包装成一步批量 |
 | 准入与预检 | 仅允许只读命令与可撤销写命令；不可批量命令或嵌套 `batch` 在预检阶段直接返回 `NOT_BATCHABLE`，参数错误返回 `INVALID_ARGUMENTS`，不产生任何改动 |
-| 成功提交 | 全部步骤成功时合并为单次撤销并返回 `results` 与 `revision`；未产生实际撤销子步骤的空批量不写入撤销栈、不清空重做栈 |
+| 前置校验 | 携带 `revision` 时，加载身份不符、修订号超前或日志已无法覆盖该区间，均在执行前返回 `REVISION_CHANGED`。此校验不受增量查询的 1000 个对象上限限制 |
+| 冲突回滚 | 提交前比较令牌至批次开始前的变化与批次实际写入。两侧主对象 GUID 有交集、同时修改 `project` 或同时修改 `folders` 时整批回滚，返回 `REVISION_CHANGED`、`conflicts` 和回滚后的 `revision`。仅工程或文件夹冲突时列表为空，`projection` 单独变化不构成冲突 |
+| 保护范围 | 仅读取而未写入的对象不受保护。目标已被删除时由步骤返回 `OBJECT_NOT_FOUND`，外层返回 `BATCH_FAILED` |
+| 重发边界 | 沿用原令牌并再次写到相同对象会触发冲突。若重发时没有实际写入（如改成已有名称），或只创建了不同 GUID 的新对象，则不会因对象交集被拒绝 |
+| 成功提交 | 全部步骤成功且无冲突时合并为单次撤销并返回 `results` 与 `revision`；未产生实际撤销子步骤的空批量不写入撤销栈、不清空重做栈 |
 | 失败回滚 | 任一步失败即逆序撤销已执行步骤、按写集刷新变更日志并保持原重做栈不变，返回 `BATCH_FAILED` 及失败项 `index`、`command`、`error` 与已执行 `results` |
 
 ## 对象查询与检索
@@ -94,4 +99,6 @@ GUI、命令层、IPC、CLI 与 AI 助手共用同一套对象引用格式。对
 | `query_objects` | 参数 `{from?, types?, navigate?, where?, order_by?, select?, skip?, take?, revision?}`。依次执行：1）起始集合（省略 `from` 为全工程已注册对象）与 `types` 过滤；2）`navigate` 图导航（`children`、`descendants`、`parent`、`ancestors`、`references_from`、`references_to`，引用轴支持 `roles` 过滤，每步去重）；3）内置字段 `where` 过滤（`id`、`name`、`type`、`path`、`notes`、`owner_id`）；4）对剩余候选按对象文档执行 JSON Pointer（以 `/` 开头，如 `/components/mixnode/volume`）过滤；5）按 `order_by`（默认 `path` 升序）排序分页并按 `select`（默认 `id`、`name`、`type`、`path`，子对象含 `owner_id`）投影。操作符支持 `eq`、`ne`、`lt`、`le`、`gt`、`ge`、`in`、`contains`、`starts_with`、`ends_with`、`exists`（值若提供须为布尔） |
 | `search_objects` | 参数 `{text, types?, skip?, take?, revision?}`。内存三元组倒排索引覆盖对象名称、路径、备注与 Sound 当前有效源文件名；查询时按实例编号、音源投影修订号与变更日志惰性增量更新，超过失效阈值自动压缩重建。排序优先级：完全匹配 > 前缀匹配 > 子串匹配 > 三元组相似度，同分按 `path` 与 GUID 排序 |
 | `get_references` | 参数 `{id, direction?: "to" \| "from" \| "both", roles?, skip?, take?, revision?}`。直读正向与反向引用（支持对象与子对象），分页返回 `{direction, role, referrer_id, referrer, referrer_object_id?, referent_id, referent}`（`referrer*` 为引用方，`referrer_object_id` 为引用所在子对象，`referent*` 为被引用对象；`source_id` 保留给媒体 ID） |
+| `get_changes` | 只读，可放入 `batch`。必填 `{revision}`，返回当前 `revision`、`complete`、`created[]`、`removed[]`、`moved[]`、`renamed[]`、`touched[]` 和布尔标记 `project`、`folders`、`projection`。数组使用小写无花括号的主对象 GUID。Clip、Marker、Binding、Effect 槽位的变化计入所属主对象的 `touched`，主对象已删除时只需处理其 `removed` 记录 |
+| 增量失效 | 加载身份不符、修订号早于日志保留范围或晚于当前值、五个集合合计超过 1000 个不同主对象时，`complete` 为 `false` 且五个列表均为空，调用方应全量刷新 |
 | 保留视图命令 | `get_signal_chain`、`get_bus_hierarchy`、`get_unused_assets` 均基于对象注册表索引与局部字段组快照实现，不遍历全树 |

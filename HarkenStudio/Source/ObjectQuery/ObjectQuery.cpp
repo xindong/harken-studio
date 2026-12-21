@@ -342,10 +342,9 @@ bool matchesTypeMask(const ObjectEntry& entry, uint32_t typeMask)
 ObjectQueryResult queryObjects(const ProjectData& project, const QJsonObject& args)
 {
     const ObjectRegistry& registry = project.registry();
-    const quint64 revision = registry.revision();
-    const PageWindow page = readPage(args, revision);
-    if (page.revisionChanged)
-        return queryError(CommandError::kRevisionChanged, QStringLiteral("The project revision changed"));
+    const PageWindow page = readPage(args, &project);
+    if (!page.errorCode.isEmpty())
+        return queryError(page.errorCode, page.errorMessage);
 
     uint32_t typeMask = 0;
     std::vector<ProjectItem::Type> requestedTypes;
@@ -715,16 +714,15 @@ ObjectQueryResult queryObjects(const ProjectData& project, const QJsonObject& ar
         window.append(projected);
     }
 
-    return {true, pageResult(window, page, static_cast<qsizetype>(total), revision), {}, {}};
+    return {true, pageResult(window, page, static_cast<qsizetype>(total)), {}, {}};
 }
 
 ObjectQueryResult getObjectReferences(const ProjectData& project, const QJsonObject& args)
 {
     const ObjectRegistry& registry = project.registry();
-    const quint64 revision = registry.revision();
-    const PageWindow page = readPage(args, revision);
-    if (page.revisionChanged)
-        return queryError(CommandError::kRevisionChanged, QStringLiteral("The project revision changed"));
+    const PageWindow page = readPage(args, &project);
+    if (!page.errorCode.isEmpty())
+        return queryError(page.errorCode, page.errorMessage);
 
     const auto resolved = registry.resolve(args.value(QStringLiteral("id")).toString());
     if (!resolved.errorCode.isEmpty())
@@ -817,7 +815,7 @@ ObjectQueryResult getObjectReferences(const ProjectData& project, const QJsonObj
         window.append(obj);
     }
 
-    return {true, pageResult(window, page, static_cast<qsizetype>(total), revision), {}, {}};
+    return {true, pageResult(window, page, static_cast<qsizetype>(total)), {}, {}};
 }
 
 }

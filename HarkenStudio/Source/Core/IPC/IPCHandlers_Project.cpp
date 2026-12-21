@@ -442,7 +442,7 @@ QJsonObject IPCServer::handleGetProjectInfo(const QJsonObject& args)
         {"platforms", platformsArr},
         {"default_conversions", defaultConversions},
         {"sample_rate", project->sampleRate},
-        {"revision", static_cast<qint64>(project->registry().revision())},
+        {"revision", revisionToken(project)},
         {"channel_config", static_cast<int>(project->channelConfig)}
     });
 }
@@ -468,11 +468,10 @@ QJsonObject IPCServer::handleListPacks(const QJsonObject& args)
     ProjectData* project = projectManager_->currentProject();
     if (!project) return errorResponse(CommandError::kNoProjectOpen, "Project closed during command");
     
-    const quint64 revision = project->registry().revision();
-    const auto page = readPage(args, revision);
-    if (page.revisionChanged)
-        return errorResponse(CommandError::kRevisionChanged, QStringLiteral("The project revision changed"));
-    return successResponse(paginateItems(RootBindings(*project), page, revision, [this, project](const ProjectFileBinding* binding) {
+    const auto page = readPage(args, project);
+    if (!page.errorCode.isEmpty())
+        return errorResponse(page.errorCode, page.errorMessage);
+    return successResponse(paginateItems(RootBindings(*project), page, [this, project](const ProjectFileBinding* binding) {
         QJsonObject row = objectIdentity(project, binding->rootItem.get());
         row.insert(QStringLiteral("parent_folder"), binding->parentFolder);
         row.insert(QStringLiteral("is_dirty"), projectManager_->isItemDirty(*binding->rootItem));
@@ -550,10 +549,9 @@ QJsonObject IPCServer::handleListItems(const QJsonObject& args)
         parent = resolved.item;
     }
 
-    const quint64 revision = project->registry().revision();
-    const auto page = readPage(args, revision);
-    if (page.revisionChanged)
-        return errorResponse(CommandError::kRevisionChanged, QStringLiteral("The project revision changed"));
+    const auto page = readPage(args, project);
+    if (!page.errorCode.isEmpty())
+        return errorResponse(page.errorCode, page.errorMessage);
     const auto describe = [project](const ProjectItem* item) {
         QJsonObject listed = objectIdentity(project, item);
         listed.insert(QStringLiteral("has_children"), !item->children().empty());
@@ -563,9 +561,9 @@ QJsonObject IPCServer::handleListItems(const QJsonObject& args)
         return listed;
     };
     if (parent)
-        return successResponse(paginateItems(parent->children(), page, revision,
+        return successResponse(paginateItems(parent->children(), page,
             [&describe](const std::shared_ptr<ProjectItem>& child) { return describe(child.get()); }));
-    return successResponse(paginateItems(RootBindings(*project), page, revision,
+    return successResponse(paginateItems(RootBindings(*project), page,
         [&describe](const ProjectFileBinding* binding) { return describe(binding->rootItem.get()); }));
 }
 

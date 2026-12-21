@@ -8,6 +8,7 @@
 #include <QStringView>
 
 #include <iterator>
+#include <optional>
 
 namespace harken::studio {
 
@@ -30,27 +31,38 @@ struct ResolvedChild
 ResolvedChild resolveChild(const ProjectData* project, QStringView reference, ObjectKind kind, const ProjectItem* owner);
 QJsonObject objectIdentity(const ProjectData* project, const ProjectItem* item);
 
+struct RevisionToken
+{
+    quint64 instanceId;
+    quint64 revision;
+};
+
+QString revisionToken(const ProjectData* project);
+std::optional<RevisionToken> parseRevision(const QJsonValue& value);
+
 struct PageWindow
 {
     int skip = 0;
     int take = 100;
-    bool revisionChanged = false;
+    QString revision;
+    QString errorCode;
+    QString errorMessage;
 };
 
-PageWindow readPage(const QJsonObject& args, quint64 revision);
-QJsonObject pageResult(const QJsonArray& window, const PageWindow& page, qsizetype total, quint64 revision);
+PageWindow readPage(const QJsonObject& args, const ProjectData* project);
+QJsonObject pageResult(const QJsonArray& window, const PageWindow& page, qsizetype total);
 
 template <typename Sources, typename ToJson>
-QJsonObject paginateItems(const Sources& sources, const PageWindow& page, quint64 revision, ToJson&& toJson)
+QJsonObject paginateItems(const Sources& sources, const PageWindow& page, ToJson&& toJson)
 {
     const auto total = static_cast<qsizetype>(std::size(sources));
     QJsonArray window;
     for (qsizetype index = page.skip; index < total && window.size() < page.take; ++index)
         window.append(toJson(sources[index]));
-    return pageResult(window, page, total, revision);
+    return pageResult(window, page, total);
 }
 
-QJsonObject paginateItems(const QJsonArray& items, const PageWindow& page, quint64 revision);
+QJsonObject paginateItems(const QJsonArray& items, const PageWindow& page);
 
 struct RequestedGuid
 {

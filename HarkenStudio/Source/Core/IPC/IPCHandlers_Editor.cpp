@@ -33,6 +33,7 @@ void IPCServer::registerEditorHandlers()
     commandHandlers_["query_objects"] = [this](const QJsonObject& args) { return handleQueryObjects(args); };
     commandHandlers_["search_objects"] = [this](const QJsonObject& args) { return handleSearchObjects(args); };
     commandHandlers_["get_references"] = [this](const QJsonObject& args) { return handleGetReferences(args); };
+    commandHandlers_["get_changes"] = [this](const QJsonObject& args) { return handleGetChanges(args); };
     commandHandlers_["batch"] = [this](const QJsonObject& args) { return handleBatch(args); };
 
     registerDesktopHandler("list_open_dialogs");
@@ -104,11 +105,10 @@ QJsonObject IPCServer::handleListActions(const QJsonObject& args)
     std::vector<ProjectItem*> actions = project->registry().itemsOfType(ProjectItem::Type::Action);
     project->registry().sortInTreeOrder(actions);
 
-    const quint64 revision = project->registry().revision();
-    const auto page = readPage(args, revision);
-    if (page.revisionChanged)
-        return errorResponse(CommandError::kRevisionChanged, QStringLiteral("The project revision changed"));
-    return successResponse(paginateItems(actions, page, revision, [project](const ProjectItem* item) {
+    const auto page = readPage(args, project);
+    if (!page.errorCode.isEmpty())
+        return errorResponse(page.errorCode, page.errorMessage);
+    return successResponse(paginateItems(actions, page, [project](const ProjectItem* item) {
         return objectIdentity(project, item);
     }));
 }
@@ -228,6 +228,68 @@ QJsonObject IPCServer::handleGetReferences(const QJsonObject& args)
 
 
 
+namespace {
+
+ObjectChanges primaryChanges(const ObjectRegistry& registry, RevisionToken since)
+{
+    if (since.instanceId != registry.instanceId()) {
+        ObjectChanges unavailable;
+        unavailable.complete = false;
+        return unavailable;
+    }
+    auto changes = registry.changesSince(since.revision);
+    QSet<QUuid> owners;
+    for (auto* group : {&changes.created, &changes.moved, &changes.renamed, &changes.touched, &changes.removed}) {
+        group->removeIf([&](const QUuid& guid) {
+            const auto* entry = registry.entry(guid);
+            if (!entry) return group != &changes.removed && !changes.removed.contains(guid);
+            if (entry->kind == ObjectKind::Item) return false;
+            if (registry.item(entry->owner)) owners.insert(entry->owner);
+            return true;
+        });
+    }
+    changes.touched.unite(owners);
+    return changes;
+}
+
+QSet<QUuid> changedIds(const ObjectChanges& changes)
+{
+    return changes.created | changes.removed | changes.moved | changes.renamed | changes.touched;
+}
+
+QJsonArray guidList(const QSet<QUuid>& ids)
+{
+    QJsonArray result;
+    for (const auto& id : ids)
+        result.append(id.toString(QUuid::WithoutBraces));
+    return result;
+}
+
+}
+
+QJsonObject IPCServer::handleGetChanges(const QJsonObject& args)
+{
+    const auto* project = projectManager_ ? projectManager_->currentProject()
+                                          : ProjectManager::instance().currentProject();
+    if (!project)
+        return errorResponse(CommandError::kNoProjectOpen, "No project is currently open");
+    const auto expected = parseRevision(args.value("revision"));
+    if (!expected)
+        return errorResponse(CommandError::kInvalidArguments, "Invalid revision token");
+    auto changes = primaryChanges(project->registry(), *expected);
+    if (changedIds(changes).size() > 1000) {
+        changes = {};
+        changes.complete = false;
+    }
+    return successResponse(QJsonObject{
+        {"revision", revisionToken(project)}, {"complete", changes.complete},
+        {"created", guidList(changes.created)}, {"removed", guidList(changes.removed)},
+        {"moved", guidList(changes.moved)}, {"renamed", guidList(changes.renamed)},
+        {"touched", guidList(changes.touched)}, {"project", changes.project},
+        {"folders", changes.folders}, {"projection", changes.projection}
+    });
+}
+
 QJsonObject IPCServer::handleBatch(const QJsonObject& args)
 {
     const QJsonArray commands = args.value(QStringLiteral("commands")).toArray();
@@ -255,6 +317,20 @@ QJsonObject IPCServer::handleBatch(const QJsonObject& args)
             return errorResponse(CommandError::kInvalidArguments, error);
     }
 
+    const auto* project = projectManager_ ? projectManager_->currentProject()
+                                          : ProjectManager::instance().currentProject();
+    std::optional<ObjectChanges> others;
+    if (args.contains("revision")) {
+        const auto expected = parseRevision(args.value("revision"));
+        if (!expected)
+            return errorResponse(CommandError::kInvalidArguments, "Invalid revision token");
+        if (!project)
+            return errorResponse(CommandError::kNoProjectOpen, "No project is currently open");
+        others = primaryChanges(project->registry(), *expected);
+        if (!others->complete)
+            return errorResponse(CommandError::kRevisionChanged, "The project revision is no longer available");
+    }
+
     const QString label = args.value(QStringLiteral("label")).toString(QStringLiteral("Batch"));
     UndoRedoManager::instance().beginMacro(label);
     QJsonArray results;
@@ -276,11 +352,26 @@ QJsonObject IPCServer::handleBatch(const QJsonObject& args)
         failure.insert(QStringLiteral("results"), results);
         return failure;
     }
+    if (others) {
+        const auto otherIds = changedIds(*others);
+        if (!otherIds.isEmpty() || others->project || others->folders) {
+            const auto& registry = project->registry();
+            const auto own = primaryChanges(registry, {registry.instanceId(), others->toRevision});
+            const auto conflicts = otherIds & changedIds(own);
+            if (!own.complete || !conflicts.isEmpty() || (others->project && own.project)
+                || (others->folders && own.folders)) {
+                UndoRedoManager::instance().cancelMacro();
+                auto failure = errorResponse(CommandError::kRevisionChanged, "The project changed before this batch");
+                failure.insert("conflicts", guidList(conflicts));
+                failure.insert("revision", revisionToken(project));
+                return failure;
+            }
+        }
+    }
     UndoRedoManager::instance().endMacro();
-    const ProjectData* project = projectManager_ ? projectManager_->currentProject() : nullptr;
     return successResponse(QJsonObject{
         {QStringLiteral("results"), results},
-        {QStringLiteral("revision"), project ? static_cast<qint64>(project->registry().revision()) : 0}
+        {QStringLiteral("revision"), revisionToken(project)}
     });
 }
 

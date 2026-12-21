@@ -90,7 +90,28 @@ QJsonObject objectIdentity(const ProjectData* project, const ProjectItem* item)
     return fields;
 }
 
-PageWindow readPage(const QJsonObject& args, quint64 revision)
+QString revisionToken(const ProjectData* project)
+{
+    if (!project) return QStringLiteral("0:0");
+    const auto& registry = project->registry();
+    return QString::number(registry.instanceId()) + ':' + QString::number(registry.revision());
+}
+
+std::optional<RevisionToken> parseRevision(const QJsonValue& value)
+{
+    const QString text = value.toString();
+    const QStringView token(text);
+    const auto separator = token.indexOf(':');
+    if (separator < 1) return std::nullopt;
+    const auto instance = token.first(separator);
+    const auto revision = token.sliced(separator + 1);
+    const RevisionToken parsed{instance.toULongLong(), revision.toULongLong()};
+    if (instance != QString::number(parsed.instanceId) || revision != QString::number(parsed.revision))
+        return std::nullopt;
+    return parsed;
+}
+
+PageWindow readPage(const QJsonObject& args, const ProjectData* project)
 {
     PageWindow window;
     window.skip = std::max(0, args.value(QStringLiteral("skip")).toInt(0));
@@ -100,24 +121,33 @@ PageWindow readPage(const QJsonObject& args, quint64 revision)
     if (take > 1000)
         take = 1000;
     window.take = take;
-    if (args.contains(QStringLiteral("revision")))
-        window.revisionChanged = static_cast<quint64>(args.value(QStringLiteral("revision")).toInteger()) != revision;
+    window.revision = revisionToken(project);
+    const auto expected = args.value(QStringLiteral("revision"));
+    if (!expected.isUndefined() && expected != window.revision) {
+        if (!parseRevision(expected)) {
+            window.errorCode = CommandError::kInvalidArguments;
+            window.errorMessage = QStringLiteral("Invalid revision token");
+        } else {
+            window.errorCode = CommandError::kRevisionChanged;
+            window.errorMessage = QStringLiteral("The project revision changed");
+        }
+    }
     return window;
 }
 
-QJsonObject pageResult(const QJsonArray& window, const PageWindow& page, qsizetype total, quint64 revision)
+QJsonObject pageResult(const QJsonArray& window, const PageWindow& page, qsizetype total)
 {
     return {
         {QStringLiteral("items"), window},
         {QStringLiteral("total"), total},
         {QStringLiteral("has_more"), page.skip + window.size() < total},
-        {QStringLiteral("revision"), static_cast<qint64>(revision)}
+        {QStringLiteral("revision"), page.revision}
     };
 }
 
-QJsonObject paginateItems(const QJsonArray& items, const PageWindow& page, quint64 revision)
+QJsonObject paginateItems(const QJsonArray& items, const PageWindow& page)
 {
-    return paginateItems(items, page, revision, [](const QJsonValue& value) { return value; });
+    return paginateItems(items, page, [](const QJsonValue& value) { return value; });
 }
 
 RequestedGuid readCreateGuid(const ProjectData* project, const QJsonValue& id)

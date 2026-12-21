@@ -33,6 +33,13 @@ QJsonObject failure(const QString& code, const QString& message)
             {QStringLiteral("code"), code}, {QStringLiteral("message"), message}};
 }
 
+QJsonObject projectInUse(const QString& message, const QJsonObject& occupant)
+{
+    auto response = failure(CommandError::kProjectInUse, message);
+    if (!occupant.isEmpty()) response.insert(QStringLiteral("occupant"), occupant);
+    return response;
+}
+
 bool succeeded(const QJsonObject& response)
 {
     return response.value(QStringLiteral("status")) == QStringLiteral("ok");
@@ -89,9 +96,9 @@ QJsonObject StudioSession::open(const QString& path, int timeoutMs, const std::f
     if (!location.ok())
         return failure(harken::studio::projectIssueCode(location.issue), QStringLiteral("Cannot locate a unique Harken project: %1").arg(path));
     auto acquisition = harken::studio::ProjectInstance::acquire(location.projectFilePath,
-        harken::studio::ProjectInstance::ActivationPolicy::Deny);
+        harken::studio::ProjectInstance::Role::Cli);
     if (acquisition.status != harken::studio::ProjectInstance::Status::Acquired)
-        return failure(CommandError::kProjectInUse, acquisition.error);
+        return projectInUse(acquisition.error, acquisition.occupant);
     QString error;
     if (!harken::studio::SchemaArchive::instance().verifyBuildSnapshot(&error))
         return failure(CommandError::kSchemaUnavailable, error);
@@ -230,9 +237,9 @@ QJsonObject StudioSession::executeOnce(const QString& name, const QJsonObject& a
         if (QFileInfo::exists(root))
             return failure(CommandError::kProjectExists, QStringLiteral("The project directory already exists: %1").arg(root));
         auto acquisition = harken::studio::ProjectInstance::acquire(QDir(root).filePath(projectName + QStringLiteral(".hsp")),
-            harken::studio::ProjectInstance::ActivationPolicy::Deny);
+            harken::studio::ProjectInstance::Role::Cli);
         if (acquisition.status != harken::studio::ProjectInstance::Status::Acquired)
-            return failure(CommandError::kProjectInUse, acquisition.error);
+            return projectInUse(acquisition.error, acquisition.occupant);
         creationInstance = std::move(acquisition.instance);
     }
     harken::studio::IPCServer::IPCDispatchContext context;

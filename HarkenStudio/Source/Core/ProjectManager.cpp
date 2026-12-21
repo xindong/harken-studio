@@ -2137,8 +2137,10 @@ bool ProjectManager::saveProjectAs(const QString& path, QString* error, bool* fo
         return false;
     }
     const auto file = QDir::cleanPath(destination.absoluteFilePath());
-    auto acquisition = ProjectInstance::acquire(file, forwarded ? ProjectInstance::ActivationPolicy::Allow
-                                                               : ProjectInstance::ActivationPolicy::Deny);
+    const auto role = m_projectInstance
+        ? m_projectInstance->role()
+        : (forwarded ? ProjectInstance::Role::Editor : ProjectInstance::Role::Cli);
+    auto acquisition = ProjectInstance::acquire(file, role, forwarded != nullptr);
     if (acquisition.status != ProjectInstance::Status::Acquired) {
         if (forwarded) *forwarded = acquisition.status == ProjectInstance::Status::Forwarded;
         if (error) *error = acquisition.error;
