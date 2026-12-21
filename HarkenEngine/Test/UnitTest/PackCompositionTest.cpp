@@ -22793,6 +22793,141 @@ TEST(PackComposition, OrdinaryNavigationSuccessorDepth63Through65AcrossEntries) 
 enum class DirectQueueRefusal { None, CommandOneShort, MissingSuccessor };
 enum class LaterControlProbe { Playback, CommandRefusal, PublicationRefusal, Retarget };
 
+void InstallQueueBranches(Engine& engine, ContainerMatrixEntry entry,
+                          QueueSequenceBranchesWorldImage& image, std::uint32_t cycles,
+                          const std::vector<float>& samples, const std::array<std::uint32_t, 4>& sourceRates) {
+    if (entry == ContainerMatrixEntry::PackAction) {
+        constexpr std::uint64_t packId = 22;
+        ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packId, RequirementPayload(packId, 1, 1));
+        builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packId,
+            WrapWorldPartition(packId, 1, image.world, image.world.playablePropertyCount + 1u + image.world.variableCount));
+        for (std::uint32_t index = 0; index < 4; ++index)
+            builder.AddMedia(harkentest::ObjectId(2300u + index), samples, 1, sourceRates[index]);
+        const auto bytes = builder.Build();
+        const auto locator = "u6-queue-sequences-" + std::to_string(cycles) + ".pack";
+        const auto init = BuildInit();
+        const auto initPath = WriteTemp("u6-queue-sequences-init.pack", init);
+        const auto packPath = WriteTemp(locator, bytes);
+        VnCanonicalPackSetMemberV1 members[2]{};
+        VnCanonicalPackSetMemberResultV1 rows[2]{};
+        const char* paths[] = {initPath.c_str(), packPath.c_str()};
+        for (std::size_t i = 0; i < 2; ++i) {
+            members[i].structSize = sizeof(members[i]);
+            members[i].packStableId = i == 0 ? 11 : packId;
+            members[i].packKind = i == 0 ? VN_CANONICAL_PACK_SET_MEMBER_INIT
+                                        : VN_CANONICAL_PACK_SET_MEMBER_CONTENT;
+            members[i].utf8Path = paths[i];
+            rows[i].structSize = sizeof(rows[i]);
+        }
+        VnCanonicalPackSetActivationReportV1 activated{};
+        ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(
+                              members, 2, rows, activated));
+        ASSERT_NE(0u, rows[1].handle);
+    } else {
+        for (std::uint32_t index = 0; index < 4; ++index) {
+            const auto pcm = harkentest::MonoDesc(samples, sourceRates[index]);
+            ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(2300u + index), &pcm));
+        }
+        ASSERT_EQ(WorldInstallStatus::Ok, InstallContainerWorldV1(engine, image.world).status);
+    }
+}
+
+enum class NestedQueueStop { None, BeforeUpdate, BeforeStart, AfterFirstAudio };
+
+void ExpectNestedQueueAction(ContainerMatrixEntry entry, std::uint32_t frames,
+                             NestedQueueStop stop = NestedQueueStop::None) {
+    SCOPED_TRACE(::testing::Message() << "entry=" << static_cast<unsigned>(entry)
+        << " frames=" << frames << " stop=" << static_cast<unsigned>(stop));
+    const std::vector<float> samples(frames, 0.25f);
+    const float* channels[] = {samples.data()};
+    std::uint64_t revision = 0;
+    ASSERT_TRUE(ComputeMediaPcmContentRevisionV1(48000, 1, frames, channels, 1, &revision));
+    QueueSequenceBranchesWorldImage image({revision, revision, revision, revision}, 1,
+        ContainerModeV1::SequenceQueue, ContainerModeV1::SequenceQueue);
+    if (stop != NestedQueueStop::BeforeStart) {
+        image.containers[2].childCount = 1;
+        image.occurrences.pop_back();
+        image.world.playableOccurrenceCount = image.occurrences.size();
+        image.world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV4(image.world);
+    }
+    if (stop == NestedQueueStop::BeforeUpdate)
+        image.WrapRoot(ContainerModeV1::SequenceQueue, 3);
+    EngineSession session(MakeNullConfig(0, 256, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    ASSERT_NO_FATAL_FAILURE(InstallQueueBranches(engine, entry, image, 1, samples, {48000, 48000, 48000, 48000}));
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = image.action.actionStableId;
+    ASSERT_EQ(VN_OK, Vn_CreateEmitter(&post.emitter));
+    VnActionFiringHandle firing = 0;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    FrontierTrace trace;
+    std::uint32_t audible = 0;
+    bool stopped = false;
+    for (unsigned block = 0; block < 512; ++block) {
+        if (!stopped && ((stop == NestedQueueStop::BeforeUpdate && block == 0) ||
+            (stop == NestedQueueStop::BeforeStart && block == 1) ||
+            (stop == NestedQueueStop::AfterFirstAudio && audible != 0))) {
+            ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+            stopped = true;
+        }
+        ASSERT_EQ(VN_OK, Vn_Update());
+        engine.nullBackend.Pump(1);
+        trace.Capture(engine);
+        const auto* pcm = engine.nullBackend.LastBlock();
+        for (unsigned frame = 0; frame < engine.nullBackend.BlockFrames(); ++frame)
+            audible += std::abs(pcm[frame * engine.nullBackend.Channels()]) > 1e-5f;
+        if (!engine.playableInstances.LiveCount() && !engine.playablePartitions.OccupiedCount() &&
+            !engine.timelineArms.LiveCount() && !engine.queueInstances.LiveCount()) break;
+    }
+    VnActionFiringInfo info{sizeof(info)};
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+    EXPECT_EQ(0u, info.livePlayableCount);
+    if (stop == NestedQueueStop::None) {
+        EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+        ASSERT_EQ(2u, trace.heard.size());
+        EXPECT_EQ(harkentest::ObjectId(2300u), trace.heard[0].subject);
+        EXPECT_EQ(harkentest::ObjectId(2301u), trace.heard[1].subject);
+        for (const auto& heard : trace.heard) heard.ExpectNaturalSourceReleased();
+        EXPECT_EQ(2u * frames, audible);
+    } else {
+        EXPECT_TRUE(stopped);
+        EXPECT_EQ(VN_ACTION_OUTCOME_CANCELLED, info.outcome);
+        EXPECT_EQ(VN_ACTION_TERMINAL_STOP_REQUESTED, info.terminalReason);
+        EXPECT_EQ(stop == NestedQueueStop::AfterFirstAudio ? 256u : 0u, audible);
+    }
+    EXPECT_EQ(0u, engine.playableInstances.LiveCount());
+    EXPECT_EQ(0u, engine.playablePartitions.OccupiedCount());
+    EXPECT_EQ(0u, engine.queueInstances.LiveCount());
+    EXPECT_EQ(0u, engine.timelineArms.LiveCount());
+    EXPECT_EQ(0u, engine.voices.ActiveCount());
+    EXPECT_FALSE(engine.runtimeRecreateRequired);
+    ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    ASSERT_EQ(VN_OK, Vn_DestroyEmitter(post.emitter));
+}
+
+TEST(PackComposition, NestedQueueActionPlaysBothSidesOfThePreparationWindow) {
+    for (const auto entry : {ContainerMatrixEntry::CurrentWorldAction, ContainerMatrixEntry::PackAction})
+        for (const auto frames : {14335u, 14336u, 48000u})
+            ExpectNestedQueueAction(entry, frames);
+}
+
+TEST(PackComposition, NestedQueueRetainsCompletedSuccessorUntilPromotion) {
+    for (const auto entry : {ContainerMatrixEntry::CurrentWorldAction, ContainerMatrixEntry::PackAction})
+        for (const auto frames : {255u, 256u, 257u})
+            ExpectNestedQueueAction(entry, frames);
+}
+
+TEST(PackComposition, NestedQueueStopDrainsPendingWrappersNativeGroupsAndStartReceipts) {
+    for (const auto entry : {ContainerMatrixEntry::CurrentWorldAction, ContainerMatrixEntry::PackAction}) {
+        ExpectNestedQueueAction(entry, 4096, NestedQueueStop::BeforeUpdate);
+        ExpectNestedQueueAction(entry, 4096, NestedQueueStop::BeforeStart);
+        ExpectNestedQueueAction(entry, 48000, NestedQueueStop::AfterFirstAudio);
+    }
+}
+
 void ExpectQueueSequenceBranchesAcrossEntry(ContainerMatrixEntry entry, std::uint32_t cycles,
                                              bool stopAndReplay = false, bool refuseFinal = false,
                                              ContainerModeV1 outerMode = ContainerModeV1::SequenceQueue,
@@ -23049,41 +23184,7 @@ void ExpectQueueSequenceBranchesAcrossEntry(ContainerMatrixEntry entry, std::uin
     EngineSession session(MakeNullConfig(8, 64, 48000));
     ASSERT_EQ(VN_OK, session.InitResult());
     auto& engine = *session.Engine();
-    if (entry == ContainerMatrixEntry::PackAction) {
-        constexpr std::uint64_t packId = 22;
-        ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
-        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packId, RequirementPayload(packId, 1, 1));
-        builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packId,
-            WrapWorldPartition(packId, 1, image.world, image.world.playablePropertyCount + 1u + image.world.variableCount));
-        for (std::uint32_t index = 0; index < 4; ++index)
-            builder.AddMedia(harkentest::ObjectId(2300u + index), samples, 1, sourceRates[index]);
-        const auto bytes = builder.Build();
-        const auto locator = "u6-queue-sequences-" + std::to_string(cycles) + ".pack";
-        const auto init = BuildInit();
-        const auto initPath = WriteTemp("u6-queue-sequences-init.pack", init);
-        const auto packPath = WriteTemp(locator, bytes);
-        VnCanonicalPackSetMemberV1 members[2]{};
-        VnCanonicalPackSetMemberResultV1 rows[2]{};
-        const char* paths[] = {initPath.c_str(), packPath.c_str()};
-        for (std::size_t i = 0; i < 2; ++i) {
-            members[i].structSize = sizeof(members[i]);
-            members[i].packStableId = i == 0 ? 11 : packId;
-            members[i].packKind = i == 0 ? VN_CANONICAL_PACK_SET_MEMBER_INIT
-                                        : VN_CANONICAL_PACK_SET_MEMBER_CONTENT;
-            members[i].utf8Path = paths[i];
-            rows[i].structSize = sizeof(rows[i]);
-        }
-        VnCanonicalPackSetActivationReportV1 activated{};
-        ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(
-                              members, 2, rows, activated));
-        ASSERT_NE(0u, rows[1].handle);
-    } else {
-        for (std::uint32_t index = 0; index < 4; ++index) {
-            const auto pcm = harkentest::MonoDesc(samples, sourceRates[index]);
-            ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(2300u + index), &pcm));
-        }
-        ASSERT_EQ(WorldInstallStatus::Ok, InstallContainerWorldV1(engine, image.world).status);
-    }
+    ASSERT_NO_FATAL_FAILURE(InstallQueueBranches(engine, entry, image, cycles, samples, sourceRates));
     VnEmitterHandle emitter = 0;
     ASSERT_EQ(VN_OK, Vn_CreateEmitter(&emitter));
     SelectionInputTrace localSelectionTrace;
@@ -23683,6 +23784,66 @@ void ExpectQueueSequenceBranchesAcrossEntry(ContainerMatrixEntry entry, std::uin
         for (const auto& onset : actual.heard) ++counts[onset.subject.low - 2300u];
         EXPECT_EQ((std::array<std::uint32_t, 4>{1, 1, 1, 1}), counts);
     }
+    }
+}
+
+TEST(PackComposition, StoppingForwardingQueueLeavesOtherFiringOnTheSamePageAudible) {
+    constexpr auto mode = ContainerModeV1::SequenceQueue;
+    constexpr std::uint32_t frames = 256;
+    const std::vector<float> samples(frames, 0.25f);
+    const float* channels[] = {samples.data()};
+    std::uint64_t revision = 0;
+    ASSERT_TRUE(ComputeMediaPcmContentRevisionV1(48000, 1, frames, channels, 1, &revision));
+    QueueSequenceBranchesWorldImage image({revision, revision, revision, revision}, 1, mode, mode);
+    image.WrapRoot(mode, 3);
+    EngineSession session(MakeNullConfig(0, frames, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    ASSERT_NO_FATAL_FAILURE(InstallQueueBranches(engine, ContainerMatrixEntry::CurrentWorldAction,
+        image, 1, samples, {48000, 48000, 48000, 48000}));
+    VnEmitterHandle emitters[2]{};
+    VnActionFiringHandle firings[2]{};
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = image.action.actionStableId;
+    for (unsigned i = 0; i < 2; ++i) {
+        ASSERT_EQ(VN_OK, Vn_CreateEmitter(&emitters[i]));
+        post.emitter = emitters[i];
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firings[i]));
+    }
+    unsigned elapsed = 0;
+    for (unsigned block = 0; block < 64; ++block) {
+        // Both firings have their fourth leaf on the next page.
+        if (elapsed == 3) ASSERT_EQ(VN_OK, Vn_StopActionFiring(firings[0], 0));
+        ASSERT_EQ(VN_OK, Vn_Update());
+        engine.nullBackend.Pump(1);
+        const auto* pcm = engine.nullBackend.LastBlock();
+        if (elapsed == 0 && pcm[0] == 0.0f) continue;
+        const float expected = elapsed < 3 ? 0.5f : elapsed == 3 ? 0.25f : 0.0f;
+        for (unsigned frame = 0; frame < frames; ++frame)
+            ASSERT_NEAR(expected, pcm[frame * engine.nullBackend.Channels()], 1e-5f) << block << '/' << frame;
+        ++elapsed;
+    }
+    ASSERT_GT(elapsed, 4u);
+    EXPECT_FALSE(engine.runtimeRecreateRequired);
+    EXPECT_EQ(0u, engine.queueInstances.LiveCount());
+    EXPECT_EQ(0u, engine.playablePartitions.OccupiedCount());
+    EXPECT_EQ(0u, engine.timelineArms.LiveCount());
+    for (unsigned i = 0; i < 2; ++i) {
+        VnActionFiringInfo info{sizeof(info)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firings[i], &info));
+        if (i == 1) EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+        EXPECT_EQ(0u, info.livePlayableCount);
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firings[i]));
+        ASSERT_EQ(VN_OK, Vn_DestroyEmitter(emitters[i]));
+    }
+}
+
+TEST(PackComposition, ForwardingQueuePlaysBothNestedQueueBranchesAcrossEntries) {
+    for (const auto entry : {ContainerMatrixEntry::Direct, ContainerMatrixEntry::CurrentWorldAction, ContainerMatrixEntry::PackAction}) {
+        SCOPED_TRACE(static_cast<unsigned>(entry));
+        ExpectQueueSequenceBranchesAcrossEntry(entry, 1, false, false,
+            ContainerModeV1::SequenceQueue, ContainerModeV1::SequenceQueue, 1);
     }
 }
 

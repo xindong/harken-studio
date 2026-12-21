@@ -113,7 +113,8 @@ MusicTransport::Clock MusicTransport::ReadClock() const noexcept {
     for (;;) {
         const auto before = clockVersion_.load();
         if (before & 1) continue;
-        const Clock clock{frozenAt_.load(), offset_.load(), changed_.load()};
+        const auto frozen = frozenAt_.load();
+        const Clock clock{frozen, offset_.load(), changed_.load(), frozen == none ? none : queuedAt_.load()};
         if (clockVersion_.load() == before) return clock;
     }
 }
@@ -124,11 +125,16 @@ Frame MusicTransport::LastChangeFrame() const noexcept { return ReadClock().chan
 Frame MusicTransport::ToMixFrame(Frame logical) const noexcept {
     const auto clock = ReadClock();
     const auto mix = Add(logical, clock.offset);
-    return mix >= clock.frozenAt ? none : mix;
+    if (mix < clock.frozenAt) return mix;
+    // The control thread must arm a near successor before the mixer
+    // reaches a committed resume. The render clock itself stays frozen.
+    return Add(clock.resumeAt, mix - clock.frozenAt);
 }
 
 Frame MusicTransport::ToLogicalFrame(Frame mix) const noexcept {
     const auto clock = ReadClock();
+    if (clock.resumeAt != none && mix >= clock.resumeAt)
+        return Add(Subtract(clock.frozenAt, clock.offset), mix - clock.resumeAt);
     return Subtract(std::min(mix, clock.frozenAt), clock.offset);
 }
 

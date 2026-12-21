@@ -537,6 +537,36 @@ TEST(MusicTransitionHost, AJoiningFirstRootCannotReportCompletionBeforeTheContro
     }
 }
 
+TEST(MusicTransitionHost, ResumePreparesTheQueueSuccessorBeforeTheFirstUnfrozenBlock) {
+    Host host;
+    ScoreBuilder score(host.pack);
+    auto& f = host.pack;
+    f.steps = {f.Play(score.Group({score.Sound(.1, .125f, 0), score.Sound(.05, 0, .25f)}, {}, {}))};
+    auto config = HostConfig();
+    config.scheduleLeadBlocks = 4;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(16));
+    VnMusicActionStatusV1 status{};
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+    const auto pause = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.Render(11));
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+    const auto resume = status.effectiveMixFrame;
+    const auto seam = host.Onset() + frame(.1) + resume - pause;
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(seam + frame(.05) + 16 * block));
+    Sample(host, pause - 1, .125f, 0);
+    Sample(host, resume - 1, 0, 0);
+    Sample(host, resume, .125f, 0);
+    Sample(host, seam - 1, .125f, 0);
+    Sample(host, seam, 0, .25f);
+    EXPECT_EQ(frame(.1), host.Audible());
+    EXPECT_EQ(frame(.05), std::count(host.right.begin(), host.right.end(), .25f));
+    host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+}
+
+
 TEST(MusicTransitionHost, PausePreservesTheUnelapsedDelayOfALaterMusicRoot) {
     Host host;
     auto& f = host.pack;

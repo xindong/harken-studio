@@ -43,7 +43,7 @@ public:
     std::uint64_t ToLogicalFrame(std::uint64_t mixFrame) const noexcept;
 private:
     friend class MusicAudioQueue;
-    struct Clock { std::uint64_t frozenAt, offset, changed; };
+    struct Clock { std::uint64_t frozenAt, offset, changed, resumeAt; };
     Clock ReadClock() const noexcept;
     void Advance(std::uint64_t first, std::uint32_t frames, std::uint64_t batch) noexcept;
     std::atomic<std::uint64_t> clockVersion_{0}, changed_{kNoMusicFrame};

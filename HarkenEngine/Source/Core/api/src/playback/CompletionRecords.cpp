@@ -322,6 +322,21 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         }
         if (!source.releaseSeen || observedAudioSequence <= source.releaseSeenAt) continue;
 
+        // A short successor can finish before the lane returns its last
+        // timing receipt. Promotion still needs the original leaf and Source.
+        if (terminal == harken::PlayableTerminalKind::NaturalCompletion &&
+            row.queueMode && row.parentService.Valid() && row.queueContinuationPrepared &&
+            !row.queueAbortRequested && row.phase != harken::EnginePlayableStartPhase::Cancelling &&
+            row.variableControlNestedQueueSuccessorInstance == source.leaf &&
+            row.variableControlNestedQueueSuccessorEpoch == source.acceptedEpoch &&
+            row.QueuePayload().queueSuccessorRenderHandle == source.render &&
+            row.QueueFiling().queueDecisionCommitted) {
+            harken::QueueInstanceSnapshot queue{};
+            if (engine.queueInstances.Capture(row.queueInstance, &queue) &&
+                queue.pendingVersion == row.QueueFiling().queueConditional.version &&
+                queue.pendingActivation == harken::ConditionalQueueActivation::Activated)
+                continue;
+        }
         // Drop every membership reference before releasing the original leaf
         // hold. Accepted selection descriptors remain available for retarget.
         if (auto* record = engine.FindSourcePlayableMember(token, source)) {
@@ -1335,8 +1350,7 @@ void ServiceImmediateLaneReceipts(harken::Engine& engine,
             if (plainRoot != engine.playableServices.end() && HasPlainInitialQueueCurrentLane(attempt, *plainRoot)) {
                 auto* resource = ResolvePlainInitialForwardedResource(engine, *plainRoot, true, true);
                 if (resource != nullptr && resource->pendingImmediateRetry && resource->frontierArmPin.Valid() &&
-                    resource->queueNaturalEnd && !resource->queueSignalOnlyNoOverlap &&
-                    resource->QueuePayload().queueCurrentScheduleLeafCount == 1 &&
+                    HasSingleInitialQueueCurrent(*resource) &&
                     harken::IsBoundKnownCompletionPredicate(resource->QueuePayload().queueCurrentCompletion) &&
                     resource->QueuePayload().queueCurrentScheduleBase < engine.PlayableMemberCount()) {
                     const auto& physical = engine.ReadPlayableMember(resource->QueuePayload().queueCurrentScheduleBase).completion;
@@ -1359,8 +1373,7 @@ void ServiceImmediateLaneReceipts(harken::Engine& engine,
             if (attempt.originalLaneDemand.groups == 0 && attempt.originalLaneDemand.members == 0 &&
                 attempt.entryEventCount == 1 && !attempt.QueueCoordinators().initialQueueCoordinator.Valid() &&
                 member.PendingImmediateCohortRoot() == attempt.root &&
-                member.queueNaturalEnd && !member.queueSignalOnlyNoOverlap &&
-                member.QueuePayload().queueCurrentScheduleLeafCount == 1 && member.frontierArmPin.Valid() &&
+                HasSingleInitialQueueCurrent(member) && member.frontierArmPin.Valid() &&
                 !member.pendingImmediateRetry &&
                 !member.frontierArmPin.Release(observedAudioSequence))
                 engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);

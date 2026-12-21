@@ -96,6 +96,31 @@ bool ObserveActiveArrivalsBeforeArmReclaim(harken::Engine& engine) noexcept {
     for (std::uint32_t serviceCursor = 0;
          const auto* service = engine.NextOccupiedPlayableService(&serviceCursor);) {
         const auto& row = *service;
+        // A cancelled native page can outlive its Sources. Before detachment,
+        // the current arm's parent owns this group, not the row's future.
+        if (row.queueMode && row.frontierLifetimeEntry.Valid() && row.arm.Valid() &&
+            row.phase == harken::EnginePlayableStartPhase::Cancelling) {
+            harken::TimelineArmObservation arm{};
+            harken::DecisionCommittedSnapshot committed{};
+            harken::ArmGroupMemberSnapshot member{};
+            if (engine.timelineArms.Observe(row.arm, &arm) &&
+                arm.state == harken::ArmState::Tombstoned && arm.parentGroup.Valid() &&
+                engine.decisions.CaptureCommitted(arm.parentGroup.decision, &committed) &&
+                engine.decisions.HasExclusiveParticipant(arm.parentGroup.decision,
+                    {harken::DecisionParticipantKind::QueueInstance,
+                        row.queueInstance.slot, row.queueInstance.generation}) &&
+                engine.armGroups.CaptureMember(committed.armGroup, arm.memberIndex, &member) &&
+                harken::Engine::SameOriginalSingleArm(member.token, row.arm) && !member.tombstoned) {
+                harken::EngineDecisionRetirement local{};
+                local.decision = arm.parentGroup.decision;
+                local.group = committed.armGroup;
+                harken::ArmGroupSnapshot snapshot{};
+                if (!ObserveActiveArrivalMembers(engine, local, &snapshot)) {
+                    engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+                    complete = false;
+                }
+            }
+        }
         // A native following owns its group until promotion or retirement.
         // Preserve member receipts even while withdrawn Pages await consumption.
         const auto observeFollowing = [&](const harken::EngineScheduleAggregateChild& child) noexcept {

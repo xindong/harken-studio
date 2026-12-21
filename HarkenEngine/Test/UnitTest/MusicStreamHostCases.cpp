@@ -245,6 +245,55 @@ void ColdRegion(bool withdraw) {
     host.Stop();
 }
 
+TEST(MusicStreamHost, PitchHandoffSurvivesWaitingForTheItemAfterAShortStream) {
+    Host host;
+    ScoreBuilder score{host.pack};
+    const auto a = score.Sound(.16, .125f, 0);
+    const auto b = score.Sound(.005, 0, .25f);
+    const auto c = score.Sound(.065, -.125f, 0);
+    host.pack.rootId = score.Group({a, b, c}, {}, {}).stableId;
+    for (auto& item : host.pack.additionalMedia) item.stream = true;
+    BindVoice(host.pack, a.stableId, VN_TARGET_VOICE_PITCH, 0, 1200, 0);
+    PackBytes init{host.pack.init}, content{host.pack.content};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_TRUE(host.pack.Build());
+    ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia.back().planar));
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content, &content));
+
+    // Hold only C across the control write. The new seam and the old
+    // selection must both survive more than one service pass.
+    for (unsigned i = 0; i < 36; ++i) {
+        if (i == 12) ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        if (i == 18) {
+            content.hold.store(false);
+            EXPECT_TRUE(content.entered.load());
+        }
+        ASSERT_EQ(VN_OK, Vn_RenderHostOutput(host.output.data(), block, 2));
+        for (unsigned j = 0; j < block; ++j) {
+            host.pcm.push_back(host.output[2 * j]);
+            host.right.push_back(host.output[2 * j + 1]);
+        }
+        std::this_thread::sleep_for(std::chrono::microseconds(block * 1000000ULL / rate));
+        if (i % 3 == 2) ASSERT_EQ(VN_OK, Vn_Update());
+    }
+    ASSERT_NO_FATAL_FAILURE(host.Render(48));
+    EXPECT_FALSE(content.failed.load());
+    const auto first = host.Onset();
+    const auto length = std::count(host.pcm.begin(), host.pcm.end(), .125f);
+    ASSERT_GT(length, frame(.08));
+    ASSERT_LT(length, frame(.16));
+    const auto seam = first + length;
+    ASSERT_LT(seam + frame(.07), host.pcm.size());
+    for (auto i = first; i < host.pcm.size(); ++i) {
+        const auto left = i < seam ? .125f : i >= seam + frame(.005) && i < seam + frame(.07) ? -.125f : 0.f;
+        const auto right = i >= seam && i < seam + frame(.005) ? .25f : 0.f;
+        ASSERT_FLOAT_EQ(left, host.pcm[i]) << i;
+        ASSERT_FLOAT_EQ(right, host.right[i]) << i;
+    }
+    host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+}
+
 TEST(MusicStreamHost, ColdLiveRegionStartsAtHeadWithoutInterruptingPlayingRow) {
     ColdRegion(false);
 }

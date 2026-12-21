@@ -328,6 +328,8 @@ VnResult ApplySelectionReset(const SelectionReset&, SelectionHistory&) noexcept;
 void AbandonSelectionReset(const SelectionReset&, SelectionHistory&) noexcept;
 VnResult RebaseSelectionClock(TreePlan&, U64 mixOffset) noexcept;
 VnResult ApplyReceipt(TreePlan&, const Receipt&, SelectionHistory&) noexcept;
+// Carry an already committed event into an in-flight continuation of the same plan.
+void ReflectReceipt(TreePlan&, const Receipt&) noexcept;
 // After a successful Sync receipt, re-read the latest variable cut if this
 // event released a still-live target path. Other operations retain their locks.
 bool NeedsUnlockRefresh(const TreePlan&, const Event&) noexcept;

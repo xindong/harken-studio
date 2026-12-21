@@ -6539,7 +6539,9 @@ bool VariableServiceV1::ScheduledValue(VnEmitterHandle emitter,
                                        VnVariableId id, std::uint64_t frame,
                                        float* out,
                                        std::uint64_t* bankOrdinal,
-                                       std::uint64_t* requestedFrame) const noexcept {
+                                       std::uint64_t* requestedFrame,
+                                       bool* awaitingPlacement) const noexcept {
+    if (awaitingPlacement) *awaitingPlacement = false;
     if (out == nullptr) {
         return false;
     }
@@ -6577,6 +6579,8 @@ bool VariableServiceV1::ScheduledValue(VnEmitterHandle emitter,
     }
     if (winner != nullptr) {
         *out = winner->value;
+        if (awaitingPlacement)
+            *awaitingPlacement = !winner->placementHeld && winner->state != RowState::PageCommitted;
         if (bankOrdinal != nullptr) {
             *bankOrdinal = winner->bankOrdinal;
         }

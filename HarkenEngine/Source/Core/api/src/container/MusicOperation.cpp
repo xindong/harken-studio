@@ -393,6 +393,10 @@ VnResult StageRegion(Tree& tree, const mu::PlannedLeaf& planned, U64 now) {
 
 void AttachEvent(Tree& tree, const mu::Event& event, U64 now, U64 through) {
     if (event.frame < now || event.frame == mu::forever) return;
+    // Withdrawal and restoration are plan records. The replacement gates
+    // and recovery gain bindings already implement their audio effects.
+    // A delayed read must not arm an empty clock at the original edit frame.
+    if (event.kind == mu::EventKind::Withdraw || event.kind == mu::EventKind::Restore) return;
     const auto* change = Transition(tree.plan, event.attempt.op);
     bool associated = change && change->attempt == event.attempt &&
         std::min(change->firstExecution, LockFrame(*change)) < through;

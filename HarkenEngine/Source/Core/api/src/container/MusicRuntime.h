@@ -110,6 +110,9 @@ struct EngineMusicProposal {
     // window survives service ticks without holding the other decoders.
     std::uint64_t retryAt = 0, independentAt = 0;
     std::vector<EngineMusicPrebuffer> independentMedia;
+    // A decoder can finish on a later service tick. Keep the projected
+    // seams with the write that owns them through proof and adoption.
+    std::vector<music::PitchBoundary> pitchBoundaries;
 };
 
 struct EngineMusicSource {

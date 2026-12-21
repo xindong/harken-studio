@@ -1474,12 +1474,11 @@ bool ReleaseImmediateActionPlay(
     return ReleaseImmediateActionPlay(engine, scratch, nullptr);
 }
 
-bool ValidatePreparedTerminalQueueCurrent(
+bool ValidatePreparedNestedQueueCurrent(
     ImmediateActionPlan& plan, std::uint32_t preparedCount,
     const harken::EnginePlayableServiceRow& row) noexcept {
     auto& engine = *plan.engine;
-    if (!row.actionPrepared || !row.queueNaturalEnd || row.queueSignalOnlyNoOverlap ||
-        !IsInitialQueueTimingOnlyCurrent(row) ||
+    if (!row.actionPrepared || !row.parentService.Valid() || !IsInitialQueueTimingOnlyCurrent(row) ||
         row.PendingImmediateCohortRoot() != plan.rootHandle ||
         row.queueInitialCohortEntryFrame != plan.admittedImmediateFrame ||
         !engine.playablePartitions.Owns(row.partition, row.identity)) return false;
@@ -1497,7 +1496,7 @@ bool ValidatePreparedTerminalQueueCurrent(
         }
     }
     if (queue == nullptr || source == nullptr || source->row == nullptr ||
-        queue->engine != &engine || queue->hasSuccessor || !queue->prepared.Valid() ||
+        queue->engine != &engine || queue->hasSuccessor != row.queueSignalOnlyNoOverlap || !queue->prepared.Valid() ||
         queue->prepared.Token().slot != row.queueInstance.slot ||
         queue->prepared.Token().generation != row.queueInstance.generation ||
         source->row->invocation != row.invocation ||
@@ -1689,8 +1688,8 @@ bool ComputeInitialActionLaneDemand(
             continue;
         }
         if (IsInitialQueueTimingOnlyCurrent(holder)) {
-            if (holder.queueNaturalEnd && !holder.queueSignalOnlyNoOverlap &&
-                !ValidatePreparedTerminalQueueCurrent(plan, preparedCount, holder)) return false;
+            if ((holder.queueNaturalEnd || !holder.arm.Valid()) &&
+                !ValidatePreparedNestedQueueCurrent(plan, preparedCount, holder)) return false;
             continue;
         }
         hasInitialQueueHolder = true;

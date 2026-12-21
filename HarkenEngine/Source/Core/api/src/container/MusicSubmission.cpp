@@ -150,9 +150,16 @@ void CollectReceipts(harken::Engine& engine, mu::U64 rendered) {
                     refresh = harken::EngineMusicWrite{{}, 0, e.mixFrame, e.mixFrame, id.commitSequence,
                         id.executionOrdinal, logical, logical};
             }
-            if (e.tree->proposal && e.tree->proposal->write &&
-                (event.kind == mu::EventKind::Start || event.kind == mu::EventKind::Sync))
-                e.tree->proposal->sourceAdvanced = true;
+            // An async continuation can outlive the start of its own source.
+            // Writes are replanned, but plain extensions keep their snapshot.
+            if (e.tree->proposal && e.tree->proposal->write) {
+                if (event.kind == mu::EventKind::Start || event.kind == mu::EventKind::Sync)
+                    e.tree->proposal->sourceAdvanced = true;
+            } else if (e.tree->proposal) {
+                mu::ReflectReceipt(e.tree->proposal->plan, {event, logical});
+            }
+            if (e.tree->sourceWork)
+                mu::ReflectReceipt(e.tree->sourceWork->plan, {event, logical});
         }
         e.operation->acknowledged[e.index] = true;
     }

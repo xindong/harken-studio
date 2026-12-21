@@ -476,7 +476,7 @@ VnResult RebaseSelectionClock(TreePlan& plan, U64 mixOffset) noexcept {
     return VN_OK;
 }
 
-VnResult ApplyReceipt(TreePlan& plan, const Receipt& receipt, SelectionHistory& history) noexcept try {
+static VnResult RecordReceipt(TreePlan& plan, const Receipt& receipt, SelectionHistory* commit) noexcept try {
     const auto& event = receipt.event;
     if (receipt.actualFrame < event.frame || event.attempt.transport != plan.origin.identity.transport ||
         !std::any_of(plan.events.begin(), plan.events.end(), [&](const auto& candidate) {
@@ -492,7 +492,8 @@ VnResult ApplyReceipt(TreePlan& plan, const Receipt& receipt, SelectionHistory& 
         const auto proposal = std::find_if(plan.selections.begin(), plan.selections.end(), [&](const auto& t) {
             return t.attempt == event.attempt && t.instance == event.instance && t.start == event.frame;
         });
-        if (proposal != plan.selections.end()) {
+        if (commit && proposal != plan.selections.end()) {
+            auto& history = *commit;
             const auto& key = proposal->proposed.key;
             if (PreviousReset(history, key, *proposal)) return VN_BACKPRESSURE;
             auto it = std::find_if(history.pending.begin(), history.pending.end(), [&](const auto& t) {
@@ -529,5 +530,15 @@ VnResult ApplyReceipt(TreePlan& plan, const Receipt& receipt, SelectionHistory& 
     }
     return VN_OK;
 } catch (...) { return VN_OUT_OF_MEMORY; }
+
+VnResult ApplyReceipt(TreePlan& plan, const Receipt& receipt, SelectionHistory& history) noexcept {
+    return RecordReceipt(plan, receipt, &history);
+}
+
+void ReflectReceipt(TreePlan& plan, const Receipt& receipt) noexcept {
+    // A continuation may already have pruned this event. Only exact matches
+    // inherit its state, without consuming another selection ticket.
+    (void)RecordReceipt(plan, receipt, nullptr);
+}
 
 } // namespace harken::music

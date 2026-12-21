@@ -86,6 +86,9 @@ bool CaptureInitialRootQueueCurrentMutation(harken::Engine& engine,
 bool ValidateInitialRootQueueCurrent(
     harken::Engine& engine, const harken::EnginePlayableServiceRow& row) noexcept;
 
+bool HasSingleInitialQueueCurrent(
+    const harken::EnginePlayableServiceRow& row) noexcept;
+
 bool IsInitialQueueTimingOnlyCurrent(
     const harken::EnginePlayableServiceRow& row) noexcept;
 

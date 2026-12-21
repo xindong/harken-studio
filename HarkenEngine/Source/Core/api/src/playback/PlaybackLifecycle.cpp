@@ -182,9 +182,6 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
     if (engine.activeImmediateEntryAttemptCount != 0 &&
         privateAttempt == nullptr && retirementAttempt == nullptr &&
         ServiceStartedRootSoundWithoutPendingWork(engine, row)) return RowStep::Next;
-    if (row.phase == harken::EnginePlayableStartPhase::PendingImmediateEntry &&
-        !(row.pendingCancellationIntent != 0 && privateAttempt != nullptr &&
-          privateAttempt->plainSelected)) return RowStep::Next;
     if (row.pendingImmediateEntry &&
         row.phase == harken::EnginePlayableStartPhase::Cancelling) {
         const auto* attempt = FindImmediateEntryAttempt(
@@ -231,6 +228,14 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
     };
     captureAncestorCancellation();
     const bool inheritedCancellation = ancestorCancelling && !ancestorPending;
+    // Forwarding queues have no Source receipt of their own. A stopped
+    // ancestor must release them even before the first entry was filed.
+    if (row.phase == harken::EnginePlayableStartPhase::PendingImmediateEntry &&
+        !(row.pendingCancellationIntent != 0 && privateAttempt != nullptr &&
+          privateAttempt->plainSelected) &&
+        !(inheritedCancellation && ancestorStopRequested && row.queueMode &&
+          row.ordinaryLifecycleOwned && row.frontierChildService.Valid() &&
+          !row.arm.Valid() && row.renderHandle == 0)) return RowStep::Next;
     if (row.queueMode && !ancestorPending && !ancestorCancelling)
         ServiceNativeQueueInitialArms(engine, row, observedAudioSequence);
     // A resolved ancestor Stop must reach the original cancellation owner.

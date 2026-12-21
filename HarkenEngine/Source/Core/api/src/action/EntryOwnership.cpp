@@ -1176,6 +1176,16 @@ bool ValidateInitialRootQueueCurrent(
         arm->frontierAdmission == nullptr && !arm->parentGroup.Valid();
 }
 
+bool HasSingleInitialQueueCurrent(
+    const harken::EnginePlayableServiceRow& row) noexcept {
+    if (!row.HasFeatureArrays() || row.QueuePayload().queueCurrentScheduleLeafCount != 1) return false;
+    if (row.queueNaturalEnd && !row.queueSignalOnlyNoOverlap) return true;
+    // A nested successor outside the publication window has no arm or credit in this entry.
+    return row.queueMode && row.parentService.Valid() && !row.queueNaturalEnd &&
+        row.queueDeferredNeedsFullPreparation && row.queueSignalOnlyNoOverlap &&
+        !row.queueContinuationPrepared;
+}
+
 bool IsInitialQueueTimingOnlyCurrent(
     const harken::EnginePlayableServiceRow& row) noexcept {
     if (IsInitialRootQueueTimingOnlyCurrent(row)) return true;
@@ -1185,16 +1195,12 @@ bool IsInitialQueueTimingOnlyCurrent(
         row.Invocation().actionFiring == row.PendingImmediateCohortRoot() &&
         row.ownerInstance != 0 && row.ownerEpoch != 0 &&
         row.queueInstance.Valid() && row.queueTimingPending &&
-        ((row.queueDeferredNeedsFullPreparation && row.queueSignalOnlyNoOverlap) ||
-         (row.queueNaturalEnd && !row.queueSignalOnlyNoOverlap)) &&
-        !row.queueContinuationPrepared &&
-        row.HasFeatureArrays() && row.QueuePayload().queueCurrentScheduleLeafCount == 1 &&
+        !row.queueContinuationPrepared && HasSingleInitialQueueCurrent(row) &&
         row.QueueFiling().queueDecision.Valid() &&
         row.QueuePayload().queueCurrentOccurrence.generation != 0 &&
         harken::IsBoundKnownCompletionPredicate(row.QueuePayload().queueCurrentCompletion) &&
         ((row.arm.Valid() && row.renderHandle != 0) ||
-         (row.queueNaturalEnd && !row.queueSignalOnlyNoOverlap && row.actionPrepared &&
-          !row.arm.Valid() && row.renderHandle == 0)) &&
+         (row.actionPrepared && !row.arm.Valid() && row.renderHandle == 0)) &&
         !row.QueuePayload().queueUnplacedCredit.Valid() &&
         row.QueuePayload().queueUnplacedGroupCount == 0 &&
         row.QueuePayload().queueUnplacedTransactionCount == 0 &&
@@ -2471,10 +2477,18 @@ bool ProvePlainInitialQueueCurrentStart(
     const harken::EnginePlayableServiceRow& root,
     const harken::EnginePlayableServiceRow& current,
     std::uint64_t observedAudioSequence, bool* started) noexcept {
+    // Stop advances only the root epoch. The outstanding receipt still
+    // belongs to the exact original child, Source and installation.
+    const auto rootOwner = engine.playableInstances.Classify(root.ownerInstance);
+    const bool stopped = root.phase == harken::EnginePlayableStartPhase::Cancelling &&
+        root.controlReason == harken::PlayableControlReason::StopRequested &&
+        root.controlLifecycle == harken::PlayableControlLifecycle::Cancelling &&
+        rootOwner.live && rootOwner.scheduleEpoch > root.ownerEpoch;
     if (started == nullptr || !HasPlainInitialQueueCurrentLane(attempt, root) ||
-        !IsInitialQueueTimingOnlyCurrent(current) || !current.queueNaturalEnd ||
-        current.queueSignalOnlyNoOverlap || current.actionPrepared ||
-        ResolvePlainInitialForwardedResource(engine, root, false) != &current ||
+        !IsInitialQueueTimingOnlyCurrent(current) || !current.parentService.Valid() ||
+        current.actionPrepared ||
+        ResolvePlainInitialForwardedResource(engine, root, false, false,
+            stopped ? rootOwner.scheduleEpoch : 0) != &current ||
         current.invocation != root.invocation ||
         current.invocationGeneration != root.invocationGeneration ||
         current.immediateLane.slot != attempt.lane.slot ||
@@ -2490,7 +2504,6 @@ bool ProvePlainInitialQueueCurrentStart(
     const auto* source = engine.sourceTerminals.Resolve(physical.source);
     const auto leaf = engine.playableInstances.Classify(physical.leafInstance);
     const auto owner = engine.playableInstances.Classify(current.ownerInstance);
-    const auto rootOwner = engine.playableInstances.Classify(root.ownerInstance);
     const auto* parent = engine.ResolvePlayableService(current.parentService);
     const auto& program = current.schedule;
     const auto* runtime = program.runtimeProgram.program;
@@ -2507,7 +2520,7 @@ bool ProvePlainInitialQueueCurrentStart(
     };
     if (!owner.live || owner.scheduleEpoch != current.ownerEpoch ||
         parent == nullptr || owner.parent != parent->ownerInstance || !rootOwner.live ||
-        rootOwner.scheduleEpoch != root.ownerEpoch ||
+        (!stopped && rootOwner.scheduleEpoch != root.ownerEpoch) ||
         !leaf.live || leaf.scheduleEpoch != physical.leafEpoch ||
         leaf.parent != current.ownerInstance || source == nullptr ||
         source->leaf != physical.leafInstance || source->acceptedEpoch != physical.leafEpoch ||

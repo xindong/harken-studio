@@ -1225,6 +1225,107 @@ TEST(MusicQueueHost, StreamingLookaheadLeavesRoomForTheNextSerialVoice) {
     ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
 }
 
+TEST(MusicQueueHost, StreamedSuccessorTracksPitchPlacementBetweenGameUpdates) {
+    Host host;
+    QueueScore score{host.pack};
+    score.Queue({score.Tone(.16, .125f, 0), score.Tone(.08, 0, .25f), score.Tone(.065, -.125f, 0)});
+    host.pack.additionalMedia.front().stream = true;
+    BindPitch(host.pack, host.pack.soundId, 0, 1200);
+    PackBytes init{host.pack.init}, content{host.pack.content};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_TRUE(host.pack.Build());
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+
+    // Write midway between updates. The command frontier can postpone
+    // placement, so the rendered samples define the actual handoff.
+    for (unsigned i = 0; i < 48; ++i) {
+        if (i == 14) ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(PullMusicWithoutUpdate(host, 1));
+        if (i % 4 == 3) ASSERT_EQ(VN_OK, Vn_Update());
+    }
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.5)));
+    const auto first = host.Onset();
+    const auto seam = FirstRight(host);
+    ASSERT_GT(seam, first + Frames(.08));
+    ASSERT_LT(seam, first + Frames(.16));
+    EXPECT_EQ(seam - first, std::count(host.pcm.begin(), host.pcm.end(), .125f));
+    EXPECT_EQ(Frames(.08), std::count(host.right.begin(), host.right.end(), .25f));
+    CheckSample(host, seam + Frames(.08), -.125f, 0);
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+}
+
+TEST(MusicQueueHost, RestoringPitchBeforeAStreamedHandoffPlaysTheTailOfTheSource) {
+    Host host;
+    QueueScore score{host.pack};
+    score.Queue({score.Tone(.16, .125f, 0), score.Tone(.08, 0, .25f), score.Tone(.065, -.125f, 0)});
+    for (auto& media : host.pack.additionalMedia) media.stream = true;
+    // Encode the source position. A gapless handoff can still clip the
+    // outgoing row if the second pitch cut is lost during a decoder retry.
+    const auto frames = Frames(.16);
+    for (unsigned i = 0; i < frames; ++i) host.pack.samples[i] += static_cast<float>(i) / 65536.f;
+    BindPitch(host.pack, host.pack.soundId, 0, 1200);
+    PackBytes init{host.pack.init}, content{host.pack.content};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_TRUE(host.pack.Build());
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+    for (unsigned i = 0; i < 48; ++i) {
+        if (i == 12 || i == 19) ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, i == 12 ? 1.f : 0.f));
+        ASSERT_NO_FATAL_FAILURE(PullMusicWithoutUpdate(host, 1));
+        if (i % 3 == 2) ASSERT_EQ(VN_OK, Vn_Update());
+    }
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.5)));
+    const auto seam = FirstRight(host);
+    ASSERT_GT(seam, host.Onset());
+    ASSERT_LT(seam, host.pcm.size());
+    // At 1x or 2x the last rendered sample must be one of the final two.
+    const auto position = (host.pcm[seam - 1] - .125f) * 65536.f;
+    EXPECT_GE(position, frames - 2);
+    EXPECT_LT(position, frames);
+    EXPECT_EQ(Frames(.08), std::count(host.right.begin(), host.right.end(), .25f));
+    CheckSample(host, seam + Frames(.08), -.125f, 0);
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+}
+
+TEST(MusicQueueHost, LateStreamReadKeepsThePlayingRowsPitchClock) {
+    Host host;
+    QueueScore score{host.pack};
+    score.Queue({score.Tone(.16, .125f, 0), score.Tone(.08, 0, .25f), score.Tone(.065, -.125f, 0)});
+    host.pack.streamed = host.pack.additionalMedia.front().stream = true;
+    BindPitch(host.pack, host.pack.soundId, 0, 1200);
+    PackBytes init{host.pack.init}, content{host.pack.content};
+    auto config = HostConfig();
+    config.prebufferMs = 115;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_TRUE(host.pack.Build());
+    ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia.front().planar));
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content, &content));
+    // Keep B's read pending while A starts, then let the queue extend
+    // before changing A's pitch. The extension must retain A's receipt.
+    // A cold async start has no fixed onset. Keep the initial nine
+    // blocks, then wait for audible A before releasing the read barrier.
+    for (unsigned i = 0; i < 12 && (i < 3 || !host.Audible()); ++i) {
+        ASSERT_NO_FATAL_FAILURE(PullMusicWithoutUpdate(host, 3));
+        ASSERT_EQ(VN_OK, Vn_Update());
+    }
+    content.hold.store(false);
+    ASSERT_TRUE(content.entered.load());
+    ASSERT_GT(host.Audible(), 0u);
+    ASSERT_NO_FATAL_FAILURE(host.Render(5, true));
+    ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+    ASSERT_NO_FATAL_FAILURE(host.Render(32, true));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.5)));
+    const auto first = host.Onset();
+    const auto seam = FirstRight(host);
+    ASSERT_LT(seam, first + Frames(.16));
+    EXPECT_EQ(seam - first, std::count(host.pcm.begin(), host.pcm.end(), .125f));
+    EXPECT_EQ(Frames(.08), std::count(host.right.begin(), host.right.end(), .25f));
+    CheckSample(host, seam + Frames(.08), -.125f, 0);
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+}
+
 TEST(MusicQueueHost, LatePitchChangeReusesTheUnheardStreamAtTheNewSeam) {
     for (float cents : {1200.f, -1200.f}) {
         SCOPED_TRACE(cents);

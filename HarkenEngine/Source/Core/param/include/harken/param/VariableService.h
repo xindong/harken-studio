@@ -777,7 +777,8 @@ public:
     bool ScheduledValue(VnEmitterHandle emitter, VnVariableId id,
                         std::uint64_t frame, float* out,
                         std::uint64_t* bankOrdinal = nullptr,
-                        std::uint64_t* requestedFrame = nullptr) const noexcept;
+                        std::uint64_t* requestedFrame = nullptr,
+                        bool* awaitingPlacement = nullptr) const noexcept;
 
     bool PopOutcome(VariableOutcomeRecord* out) noexcept;
     void MarkOutcomeDeliveryComplete() noexcept;
