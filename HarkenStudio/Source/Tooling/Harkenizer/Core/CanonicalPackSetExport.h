@@ -5,6 +5,7 @@
 #include <harken_studio/ObjectId.h>
 
 #include <QJsonArray>
+#include <QMultiHash>
 #include <QString>
 #include <memory>
 #include <optional>
@@ -20,10 +21,11 @@ struct PackBuildPlan;
 
 struct PackOutputApproval
 {
-    QSet<QString> writes;
-    QSet<QString> removals;
+    QMultiHash<QString, QString> writes;
+    QMultiHash<QString, QString> removals;
 
-    static QString key(const QString& path);
+    void addWrite(const QString& path);
+    void addRemove(const QString& path);
     bool allowsWrite(const QString& path, QString* error = nullptr) const;
     bool allowsRemove(const QString& path, QString* error = nullptr) const;
 };

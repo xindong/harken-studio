@@ -426,6 +426,15 @@ bool PackBuildState::isCurrent(const QString& path) const
     return current;
 }
 
+bool PackBuildState::isPackBinaryCurrent(const QString& path) const
+{
+    const auto input = publicationInputs_.value(path);
+    if (input.isEmpty()) return false;
+    return packs_.value(path).toObject().value(QStringLiteral("publicationInput")).toString() == input
+        && savedPackMatches(path)
+        && (options_.updateSelectedOnly || isCurrent(path) || !resourceFingerprint(path).isEmpty());
+}
+
 QJsonObject PackBuildState::previousExternalMedia(const QString& id) const
 {
     return targets_.value(outputDirectory_).toObject()

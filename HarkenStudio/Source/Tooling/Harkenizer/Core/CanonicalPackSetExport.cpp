@@ -4223,16 +4223,121 @@ bool cleanPackExports(const QDir& root, const ProjectData& project,
     return true;
 }
 
+bool readExistingPackPartition(const QString& fullPath, const QString& projectId,
+                               harken::studio::build::CurrentWorldBodyImage* outBody,
+                               harken::studio::build::WorldCapacitySummaryV1* outCapacity)
+{
+    QFile file(fullPath);
+    if (!file.open(QIODevice::ReadOnly)) return false;
+    const qint64 fileSize = file.size();
+    const qint64 headerBytes = static_cast<qint64>(harken::studio::build::kPackBytes<HkPackFileHeader>);
+    if (fileSize < headerBytes) return false;
+    const QByteArray rawHeader = file.read(headerBytes);
+    if (rawHeader.size() != headerBytes) return false;
+    harken::studio::build::PackFileHeader header;
+    if (!harken::studio::build::ReadPackFileHeader(
+            reinterpret_cast<const std::uint8_t*>(rawHeader.constData()), &header)
+        || header.formatVersion != HK_PACK_FORMAT_VERSION
+        || header.headerBytes != harken::studio::build::kPackBytes<HkPackFileHeader>)
+        return false;
+    const std::uint64_t entryBytes = harken::studio::build::kPackBytes<HkPackDirectoryEntry>;
+    if (header.entryCount > static_cast<std::uint64_t>(fileSize) / entryBytes) return false;
+    const std::uint64_t dirBytes = static_cast<std::uint64_t>(header.entryCount) * entryBytes;
+    if (header.directoryOffset > static_cast<std::uint64_t>(fileSize)
+        || dirBytes > static_cast<std::uint64_t>(fileSize) - header.directoryOffset)
+        return false;
+    if (!file.seek(static_cast<qint64>(header.directoryOffset))) return false;
+    const QByteArray rawDir = file.read(static_cast<qint64>(dirBytes));
+    if (static_cast<std::uint64_t>(rawDir.size()) != dirBytes) return false;
+    const auto* dirData = reinterpret_cast<const std::uint8_t*>(rawDir.constData());
+    for (std::uint32_t i = 0; i < header.entryCount; ++i) {
+        const auto entry = harken::studio::build::ReadPackDirectoryEntry(dirData + static_cast<std::size_t>(i) * entryBytes);
+        if (entry.kind != HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION) continue;
+        if (entry.size < harken::studio::build::kPackBytes<HkPackCanonicalPartitionHeader>
+            || entry.offset > static_cast<std::uint64_t>(fileSize)
+            || entry.size > static_cast<std::uint64_t>(fileSize) - entry.offset)
+            return false;
+        if (!file.seek(static_cast<qint64>(entry.offset))) return false;
+        const QByteArray payload = file.read(static_cast<qint64>(entry.size));
+        if (static_cast<std::uint64_t>(payload.size()) != entry.size) return false;
+        harken::studio::build::PackCanonicalPartitionHeader partHeader;
+        if (!harken::studio::build::ReadPackCanonicalPartitionHeader(
+                reinterpret_cast<const std::uint8_t*>(payload.constData()), payload.size(), &partHeader))
+            return false;
+        if (!outBody->Decode(reinterpret_cast<const std::uint8_t*>(payload.constData()) + partHeader.headerBytes,
+                static_cast<std::size_t>(partHeader.bodyBytes), partHeader.bodyVintage))
+            return false;
+        if (outBody->ProductionView()->identity.projectId != runtimeObjectId(QUuid(projectId)))
+            return false;
+        *outCapacity = outBody->ProductionView()->capacity;
+        return true;
+    }
+    return false;
 }
 
-QString PackOutputApproval::key(const QString& path)
+QString normalizeApprovalPath(const QString& path)
 {
-    return QDir::cleanPath(QFileInfo(path).absoluteFilePath()).toCaseFolded();
+    return QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+}
+
+bool approvalBucketContains(const QMultiHash<QString, QString>& bucket, const QString& normalized)
+{
+    const auto [begin, end] = bucket.equal_range(normalized.toCaseFolded());
+    return std::any_of(begin, end, [&](const QString& recorded) {
+        return PathUtils::isSamePath(normalized, recorded);
+    });
+}
+
+void approvalBucketInsert(QMultiHash<QString, QString>& bucket, const QString& path)
+{
+    const QString normalized = normalizeApprovalPath(path);
+    if (!approvalBucketContains(bucket, normalized))
+        bucket.insert(normalized.toCaseFolded(), normalized);
+}
+
+QString blockedDirectoryReason(const QString& path)
+{
+    const QFileInfo info(path);
+    if (info.exists()) {
+        if (!info.isDir()) return QStringLiteral("Target is not a directory");
+        return {};
+    }
+    const QString cleanTarget = QDir::cleanPath(info.absoluteFilePath());
+    QString current = cleanTarget;
+    QFileInfo parent(current);
+    while (!parent.exists() && !parent.isRoot()) {
+        const QString next = QDir::cleanPath(parent.absolutePath());
+        if (next.isEmpty() || next == current) break;
+        current = next;
+        parent = QFileInfo(current);
+    }
+    if (!parent.isDir()) return QStringLiteral("Parent path is not a directory");
+    const QString parentPath = QDir::cleanPath(parent.absoluteFilePath());
+#ifdef Q_OS_WIN
+    if (!canOpenPath(parentPath, FILE_ADD_SUBDIRECTORY))
+        return QStringLiteral("Cannot create output in directory");
+#else
+    if (!parent.isWritable() || !parent.isExecutable())
+        return QStringLiteral("Cannot write to directory");
+#endif
+    return {};
+}
+
+}
+
+void PackOutputApproval::addWrite(const QString& path)
+{
+    approvalBucketInsert(writes, path);
+}
+
+void PackOutputApproval::addRemove(const QString& path)
+{
+    approvalBucketInsert(removals, path);
 }
 
 bool PackOutputApproval::allowsWrite(const QString& path, QString* error) const
 {
-    if (writes.contains(key(path))) return true;
+    if (approvalBucketContains(writes, normalizeApprovalPath(path))) return true;
     if (error)
         *error = QStringLiteral("Pack preflight missed write target: %1").arg(QDir::cleanPath(path));
     return false;
@@ -4240,7 +4345,7 @@ bool PackOutputApproval::allowsWrite(const QString& path, QString* error) const
 
 bool PackOutputApproval::allowsRemove(const QString& path, QString* error) const
 {
-    if (removals.contains(key(path))) return true;
+    if (approvalBucketContains(removals, normalizeApprovalPath(path))) return true;
     if (error)
         *error = QStringLiteral("Pack preflight missed removal target: %1").arg(QDir::cleanPath(path));
     return false;
@@ -4259,25 +4364,40 @@ PackOutputPreflightResult PreflightPackOutputs(
         return preflight;
     }
 
-    QMap<QString, QString> writePaths;
-    QMap<QString, QString> removePaths;
-    QSet<QString> renameTargetKeys;
-    QMap<QString, QPair<QString, QString>> directBlocked;
-    const auto foldKey = [](const QString& path) { return PackOutputApproval::key(path); };
+    auto approval = std::make_shared<PackOutputApproval>();
+    QMultiHash<QString, QString> renameTargets;
+    QMultiHash<QString, QPair<QString, QString>> directBlocked;
+    QStringList writeList;
+    QStringList removeList;
     const auto addWrite = [&](const QString& path) {
-        const QString clean = QDir::cleanPath(path);
-        const QString key = foldKey(clean);
-        if (!writePaths.contains(key)) writePaths.insert(key, clean);
+        const QString normalized = normalizeApprovalPath(path);
+        if (!approvalBucketContains(approval->writes, normalized)) {
+            approval->writes.insert(normalized.toCaseFolded(), normalized);
+            writeList.append(QDir::cleanPath(path));
+        }
     };
     const auto addRemove = [&](const QString& path) {
-        const QString clean = QDir::cleanPath(path);
-        const QString key = foldKey(clean);
-        if (!removePaths.contains(key)) removePaths.insert(key, clean);
+        const QString normalized = normalizeApprovalPath(path);
+        if (!approvalBucketContains(approval->removals, normalized)) {
+            approval->removals.insert(normalized.toCaseFolded(), normalized);
+            removeList.append(QDir::cleanPath(path));
+        }
+    };
+    const auto addRenameTarget = [&](const QString& path) {
+        approvalBucketInsert(renameTargets, path);
+    };
+    const auto hasDirectBlocked = [&](const QString& path) {
+        const QString normalized = normalizeApprovalPath(path);
+        const auto [begin, end] = directBlocked.equal_range(normalized.toCaseFolded());
+        return std::any_of(begin, end, [&](const QPair<QString, QString>& item) {
+            return PathUtils::isSamePath(normalized, item.first);
+        });
     };
     const auto addBlocked = [&](const QString& path, const QString& reason) {
         const QString clean = QDir::cleanPath(path);
-        const QString key = foldKey(clean);
-        if (!directBlocked.contains(key)) directBlocked.insert(key, {clean, reason});
+        const QString normalized = normalizeApprovalPath(clean);
+        if (!hasDirectBlocked(normalized))
+            directBlocked.insert(normalized.toCaseFolded(), {clean, reason});
     };
 
     const QDir rootDir(outputRoot);
@@ -4300,12 +4420,12 @@ PackOutputPreflightResult PreflightPackOutputs(
     const auto checkWaveformDir = [&] {
         if (waveformDirChecked || waveformOutputRoot.isEmpty()) return;
         waveformDirChecked = true;
-        const QFileInfo info(waveformOutputRoot);
-        if (!info.exists()) return;
-        if (!info.isDir()) {
-            addBlocked(waveformOutputRoot, QStringLiteral("Target is not a directory"));
+        const QString dirReason = blockedDirectoryReason(waveformOutputRoot);
+        if (!dirReason.isEmpty()) {
+            addBlocked(waveformOutputRoot, dirReason);
             return;
         }
+        if (!QFileInfo::exists(waveformOutputRoot)) return;
         QLockFile lock(QDir(waveformOutputRoot).filePath(QString::fromLatin1(kWaveformLock)));
         lock.setStaleLockTime(0);
         if (!lock.tryLock() && lock.error() == QLockFile::PermissionError)
@@ -4362,37 +4482,58 @@ PackOutputPreflightResult PreflightPackOutputs(
             continue;
         }
 
+        checkWaveformDir();
+
         const QDir liveDir(entry.outputDir);
         if (!platformOptions.currentWorldOutputPath.isEmpty())
             addWrite(platformOptions.currentWorldOutputPath);
 
-        const auto planPackFiles = [&](const QString& relativePack, bool current) {
+        const auto planPackFiles = [&](const QString& relativePack, bool current, bool binaryCurrent) {
             const QString binaryPath = liveDir.filePath(relativePack);
             const QString sidecarPath = packSidecarPath(binaryPath);
-            if (!current) {
+            if (!binaryCurrent)
                 addWrite(binaryPath);
+            if (!current)
                 addWrite(sidecarPath);
-            }
 #ifdef Q_OS_WIN
-            else {
-                for (const auto& path : {binaryPath, sidecarPath}) {
-                    const QString existing = existingOutputName(path);
-                    if (!existing.isEmpty() && existing != QFileInfo(path).fileName())
-                        addWrite(path);
-                }
+            if (binaryCurrent) {
+                const QString existing = existingOutputName(binaryPath);
+                if (!existing.isEmpty() && existing != QFileInfo(binaryPath).fileName())
+                    addWrite(binaryPath);
+            }
+            if (current) {
+                const QString existing = existingOutputName(sidecarPath);
+                if (!existing.isEmpty() && existing != QFileInfo(sidecarPath).fileName())
+                    addWrite(sidecarPath);
             }
 #endif
         };
 
         const auto& state = platformOptions.packBuildState;
-        const bool initCurrent = !platformOptions.forceReexport && state
-            && state->isCurrent(QStringLiteral("Init") + packExt);
-        planPackFiles(QStringLiteral("Init") + packExt, initCurrent);
+        const QString initRelative = QStringLiteral("Init") + packExt;
+        const bool initCurrent = !platformOptions.forceReexport && state && state->isCurrent(initRelative);
+        const bool initBinaryCurrent = initCurrent
+            || ((!platformOptions.forceReexport || platformOptions.updateSelectedOnly)
+                && state && state->isPackBinaryCurrent(initRelative));
+        planPackFiles(initRelative, initCurrent, initBinaryCurrent);
+        bool anyBinaryChanged = !initBinaryCurrent;
+        struct ExistingPackCandidate {
+            QString fullPath;
+            QString language;
+            bool retained = false;
+        };
+        std::vector<ExistingPackCandidate> capacityCandidates;
+        if (initBinaryCurrent && QFileInfo::exists(liveDir.filePath(initRelative)))
+            capacityCandidates.push_back({liveDir.filePath(initRelative), QString(), false});
+
         QJsonArray platformOutputs;
-        platformOutputs.append(QJsonObject{{QStringLiteral("path"), QStringLiteral("Init") + packExt}});
+        platformOutputs.append(QJsonObject{{QStringLiteral("path"), initRelative}});
 
         const auto& snapshot = *platformOptions.snapshot;
         const QDir waveformDir(waveformOutputRoot);
+        ExportPathSet plannedRelativePacks;
+        plannedRelativePacks.insert(initRelative);
+        QStringList activeLanguages;
         for (const PackBuildUnit& unit : entry.buildPlan->units) {
             if (isCanceled()) {
                 preflight.canceled = true;
@@ -4410,12 +4551,20 @@ PackOutputPreflightResult PreflightPackOutputs(
 
             const QString relativePack = PackBuildPlanning::packFileName(
                 unit.variant.language, unit.name, packExt);
+            plannedRelativePacks.insert(relativePack);
+            if (!unit.variant.language.isEmpty() && !activeLanguages.contains(unit.variant.language))
+                activeLanguages.append(unit.variant.language);
             const bool packCurrent = !platformOptions.forceReexport && state && state->isCurrent(relativePack);
-            planPackFiles(relativePack, packCurrent);
+            const bool packBinaryCurrent = packCurrent
+                || (!platformOptions.forceReexport && state && state->isPackBinaryCurrent(relativePack));
+            planPackFiles(relativePack, packCurrent, packBinaryCurrent);
+            if (!packBinaryCurrent) anyBinaryChanged = true;
+            const QString binaryPath = liveDir.filePath(relativePack);
+            if (packBinaryCurrent && QFileInfo::exists(binaryPath))
+                capacityCandidates.push_back({binaryPath, unit.variant.language, false});
 
             QJsonArray unitExternalMedia;
             QJsonArray unitWaveforms;
-            const QString binaryPath = liveDir.filePath(relativePack);
             const QDir packMetadataDir(QFileInfo(binaryPath).absolutePath());
             if (packCurrent && !waveformOutputRoot.isEmpty()) {
                 QFile existingSidecar(packSidecarPath(binaryPath));
@@ -4449,7 +4598,7 @@ PackOutputPreflightResult PreflightPackOutputs(
                                     if (QFileInfo::exists(oldTarget)
                                         && QFileInfo(oldTarget) != QFileInfo(target)) {
                                         addRemove(oldTarget);
-                                        renameTargetKeys.insert(foldKey(target));
+                                        addRenameTarget(target);
                                     }
                                 }
                             }
@@ -4458,7 +4607,6 @@ PackOutputPreflightResult PreflightPackOutputs(
 
                     if (!packCurrent && !waveformOutputRoot.isEmpty() && !seenWaveforms.contains(media.authoringSourceId)) {
                         seenWaveforms.insert(media.authoringSourceId);
-                        checkWaveformDir();
                         QString fileName = resolvedWaveforms.value(media.authoringSourceId);
                         if (fileName.isEmpty()) {
                             QString ignoredError;
@@ -4472,6 +4620,8 @@ PackOutputPreflightResult PreflightPackOutputs(
                                         conversion->asset.absolutePath, conversion->asset.contentHash,
                                         bytes, snapshot.media.sourceInputs->waveformState(media.authoringSourceId),
                                         &waveformState)) {
+                                    snapshot.media.sourceInputs->setWaveformState(
+                                        media.authoringSourceId, waveformState);
                                     fileName = QString::fromLatin1(QCryptographicHash::hash(
                                         bytes, QCryptographicHash::Sha256).toHex()) + QStringLiteral(".vkd");
                                     resolvedWaveforms.insert(media.authoringSourceId, fileName);
@@ -4495,6 +4645,187 @@ PackOutputPreflightResult PreflightPackOutputs(
                 output.insert(QStringLiteral("packMetadata"), QJsonObject{{QStringLiteral("waveforms"), unitWaveforms}});
             platformOutputs.append(output);
         }
+
+        if (platformOptions.updateSelectedOnly && dirInfo.exists()) {
+            QStringList files;
+            QString scanError;
+            if (scanOutputFiles(liveDir, &files, nullptr, &scanError, cancelCheck)) {
+                for (const QString& rel : files) {
+                    if (!rel.endsWith(packExt) || isPublishedMediaPath(rel)
+                        || plannedRelativePacks.contains(rel))
+                        continue;
+                    const QFileInfo fi(rel);
+                    const QString lang = fi.path() == QStringLiteral(".") ? QString() : fi.path();
+                    if (!lang.isEmpty() && !activeLanguages.contains(lang))
+                        activeLanguages.append(lang);
+                    capacityCandidates.push_back({liveDir.filePath(rel), lang, true});
+                }
+            }
+        }
+
+        if (anyBinaryChanged && !capacityCandidates.empty()) {
+            ProjectData& mutableProject = const_cast<ProjectData&>(project);
+            harken::studio::build::WorldCapacitySummaryV1 common;
+            struct LoadedCandidate {
+                QString fullPath;
+                QString language;
+                bool retained = false;
+                bool readable = false;
+                std::unique_ptr<harken::studio::build::CurrentWorldBodyImage> body;
+                harken::studio::build::WorldCapacitySummaryV1 capacity;
+            };
+            std::vector<LoadedCandidate> loadedCandidates;
+            loadedCandidates.reserve(capacityCandidates.size());
+            for (const auto& cand : capacityCandidates) {
+                auto& loaded = loadedCandidates.emplace_back();
+                loaded.fullPath = cand.fullPath;
+                loaded.language = cand.language;
+                loaded.retained = cand.retained;
+                loaded.body = std::make_unique<harken::studio::build::CurrentWorldBodyImage>();
+                loaded.readable = readExistingPackPartition(
+                    cand.fullPath, project.projectId, loaded.body.get(), &loaded.capacity);
+                if (loaded.readable)
+                    mergeCapacity(&common, loaded.capacity);
+            }
+
+            QStringList compileLanguages;
+            for (const auto& lang : ProjectLanguageSemantics::buildLanguages(project))
+                if (activeLanguages.contains(lang)) compileLanguages.append(lang);
+            if (compileLanguages.isEmpty()) compileLanguages.append(QString());
+
+            std::set<harken::studio::types::ObjectId> requiredDefinitions;
+            std::set<harken::studio::types::ObjectId> sharedLayerIds;
+            for (const auto& variant : entry.buildPlan->variants) {
+                for (const auto* members : {&variant.closure.objects, &variant.closure.controlObjects})
+                    for (const auto& member : *members) requiredDefinitions.insert(member.stableId);
+            }
+            std::function<bool(const ProjectItem*)> collectLayers = [&](const ProjectItem* item) {
+                if (!item) return false;
+                bool required = requiredDefinitions.count(item->runtimeId()) != 0;
+                for (const auto& child : item->children())
+                    required = collectLayers(child.get()) || required;
+                if (required && item->type == ProjectItem::Type::Layer)
+                    sharedLayerIds.insert(item->runtimeId());
+                return required;
+            };
+            for (const auto* binding : project.allFileBindings()) collectLayers(binding->rootItem.get());
+
+            const auto sourceIndex = platformOptions.buildContext
+                ? platformOptions.buildContext->capabilities->sourceIndex()
+                : bridge::canonicalRuntimeProjectSourceIndex(project);
+            BindingRuntimeLowering lowering;
+            std::map<harken::studio::types::ObjectId, RuntimeCapabilityEntry> bindingCapabilities;
+            for (const auto* bus : sourceIndex->buses) {
+                const auto capability = RuntimeCapabilityMatrix::lowerBindings(
+                    *bus, project, RuntimeCapabilityOperation::PackBuild, &lowering);
+                if (capability.state != RuntimeCapabilityState::Ready) break;
+                bindingCapabilities.emplace(bus->runtimeId(), capability);
+            }
+            const auto fieldGroups = platformOptions.buildContext
+                ? platformOptions.buildContext->capabilities->fieldGroups(QUuid(platform)) : nullptr;
+
+            for (const QString& language : compileLanguages) {
+                if (isCanceled()) {
+                    preflight.canceled = true;
+                    return preflight;
+                }
+                std::set<harken::studio::types::ObjectId> packedActionIds;
+                std::set<harken::studio::types::ObjectId> packedDefinitionIds = sharedLayerIds;
+                for (const auto& variant : entry.buildPlan->variants) {
+                    if (!variant.variant.language.isEmpty() && variant.variant.language != language) continue;
+                    for (const auto& member : variant.closure.actions) packedActionIds.insert(member.stableId);
+                    for (const auto& member : variant.closure.objects) packedDefinitionIds.insert(member.stableId);
+                    for (const auto& member : variant.closure.controlObjects) packedDefinitionIds.insert(member.stableId);
+                }
+                CurrentWorldBuildOptions worldBuildOpts;
+                worldBuildOpts.sourceIndex = sourceIndex;
+                if (platformOptions.buildContext) {
+                    worldBuildOpts.actionLookup = &platformOptions.buildContext->closures->targetLookup();
+                    worldBuildOpts.canonicalContext = platformOptions.buildContext->capabilities->canonicalContext(QUuid(platform));
+                }
+                std::vector<CurrentWorldBuildDiagnostic> ignoredDiagnostics;
+                worldBuildOpts.loweringDiagnostics = &ignoredDiagnostics;
+                worldBuildOpts.fieldGroups = fieldGroups.get();
+                worldBuildOpts.includedActionIds = &packedActionIds;
+                worldBuildOpts.includedDefinitionIds = &packedDefinitionIds;
+                worldBuildOpts.validatePackResources = true;
+                worldBuildOpts.bindingLowering = &lowering;
+                worldBuildOpts.bindingCapabilities = &bindingCapabilities;
+                worldBuildOpts.language = language;
+                QString ignoredError;
+                auto worldRequest = buildCurrentWorldSyncRequestForContext(
+                    mutableProject, QUuid::fromString(platform), &ignoredError, nullptr, &worldBuildOpts, 0, QString());
+                if (!worldRequest) continue;
+                for (const auto& src : worldRequest->soundSources)
+                    worldRequest->soundContentRevisions.emplace(src.stableId, 1u);
+                const auto compiled = build::compileCurrentWorldRequest(*worldRequest);
+                if (!compiled.ok() || !compiled.world) continue;
+                const auto& view = compiled.world->View();
+                mergeCapacity(&common, view.capacity);
+
+                if (platformOptions.updateSelectedOnly) {
+                    std::vector<harken::studio::build::PlayablePropertyProgramViewV1> properties;
+                    std::vector<harken::studio::build::PlayableOccurrencePropertyViewV1> occurrences;
+                    std::vector<harken::studio::build::ContainerProgramViewV3> containers;
+                    std::vector<harken::studio::build::ActionProgramViewV1> actions;
+                    std::vector<harken::studio::build::TrackScheduleProgramViewV1> tracks;
+                    std::vector<harken::studio::build::SegmentScheduleProgramViewV1> segments;
+                    std::set<harken::studio::types::ObjectId> propertyIds, containerIds, actionIds;
+                    std::set<harken::studio::types::ObjectId> trackIds, segmentIds;
+                    std::set<std::tuple<std::uint32_t, harken::studio::types::ObjectId, std::uint32_t>> occurrenceIds;
+                    const auto appendView = [&](const harken::studio::build::ContainerWorldInstallViewV1& srcView) {
+                        const auto append = [](auto& rows, auto& ids, const auto* src, std::uint32_t count, auto idFn) {
+                            for (std::uint32_t i = 0; i < count; ++i)
+                                if (ids.insert(idFn(src[i])).second) rows.push_back(src[i]);
+                        };
+                        append(properties, propertyIds, srcView.playableProperties, srcView.playablePropertyCount,
+                               [](const auto& r) { return r.stableId; });
+                        append(occurrences, occurrenceIds, srcView.playableOccurrences, srcView.playableOccurrenceCount,
+                               [](const auto& r) { return std::make_tuple(
+                                   static_cast<std::uint32_t>(r.parentKind), r.parentStableId, r.stableOccurrenceOrdinal); });
+                        append(containers, containerIds, srcView.containers, srcView.containerCount,
+                               [](const auto& r) { return r.containerStableId; });
+                        append(actions, actionIds, srcView.actions, srcView.actionCount,
+                               [](const auto& r) { return r.actionStableId; });
+                        append(tracks, trackIds, srcView.trackSchedules, srcView.trackScheduleCount,
+                               [](const auto& r) { return r.rootDefinition.stableId; });
+                        append(segments, segmentIds, srcView.segmentSchedules, srcView.segmentScheduleCount,
+                               [](const auto& r) { return r.rootDefinition.stableId; });
+                    };
+                    appendView(view);
+                    for (const auto& loaded : loadedCandidates) {
+                        if (!loaded.retained || !loaded.readable || !loaded.body) continue;
+                        if (!loaded.language.isEmpty() && loaded.language != language) continue;
+                        appendView(*loaded.body->ProductionView());
+                    }
+                    harken::studio::build::ContainerWorldInstallViewV1 combined;
+                    combined.playableProperties = properties.empty() ? nullptr : properties.data();
+                    combined.playablePropertyCount = static_cast<std::uint32_t>(properties.size());
+                    combined.playableOccurrences = occurrences.empty() ? nullptr : occurrences.data();
+                    combined.playableOccurrenceCount = static_cast<std::uint32_t>(occurrences.size());
+                    combined.containers = containers.empty() ? nullptr : containers.data();
+                    combined.containerCount = static_cast<std::uint32_t>(containers.size());
+                    combined.actions = actions.empty() ? nullptr : actions.data();
+                    combined.actionCount = static_cast<std::uint32_t>(actions.size());
+                    combined.trackSchedules = tracks.empty() ? nullptr : tracks.data();
+                    combined.trackScheduleCount = static_cast<std::uint32_t>(tracks.size());
+                    combined.segmentSchedules = segments.empty() ? nullptr : segments.data();
+                    combined.segmentScheduleCount = static_cast<std::uint32_t>(segments.size());
+                    harken::studio::build::GrowAuthoredWorldCapacityV1(combined, &common);
+                }
+            }
+
+            for (auto& loaded : loadedCandidates) {
+                if (!loaded.readable) {
+                    if (!loaded.retained) addWrite(loaded.fullPath);
+                    continue;
+                }
+                auto cap = loaded.capacity;
+                if (mergeCapacity(&cap, common))
+                    addWrite(loaded.fullPath);
+            }
+        }
+
         expectedOutputs.insert(platform, platformOutputs);
     }
 
@@ -4534,18 +4865,22 @@ PackOutputPreflightResult PreflightPackOutputs(
     for (auto it = directBlocked.cbegin(); it != directBlocked.cend(); ++it)
         issues.append(it.value());
 
-    QSet<QString> allKeys;
-    for (auto it = writePaths.cbegin(); it != writePaths.cend(); ++it) allKeys.insert(it.key());
-    for (auto it = removePaths.cbegin(); it != removePaths.cend(); ++it) allKeys.insert(it.key());
-    for (const QString& key : allKeys) {
-        if (directBlocked.contains(key)) continue;
-        const bool isWrite = writePaths.contains(key);
-        const QString path = isWrite ? writePaths.value(key) : removePaths.value(key);
+    const auto checkTarget = [&](const QString& path, bool isWrite) {
+        if (hasDirectBlocked(path)) return;
         QString reason = blockedOutputReason(path, !isWrite);
-        if (reason.isEmpty() && renameTargetKeys.contains(key) && QFileInfo::exists(path))
+        if (reason.isEmpty() && isWrite
+            && approvalBucketContains(renameTargets, normalizeApprovalPath(path))
+            && QFileInfo::exists(path)) {
             reason = QStringLiteral("Rename target already exists");
+        }
         if (!reason.isEmpty())
             issues.append({path, reason});
+    };
+    for (const QString& path : writeList)
+        checkTarget(path, true);
+    for (const QString& path : removeList) {
+        if (approvalBucketContains(approval->writes, normalizeApprovalPath(path))) continue;
+        checkTarget(path, false);
     }
 
     std::sort(issues.begin(), issues.end(), [](const auto& a, const auto& b) {
@@ -4558,9 +4893,6 @@ PackOutputPreflightResult PreflightPackOutputs(
     }
     if (!lines.isEmpty())
         preflight.error = QStringLiteral("Pack outputs are not writable:\n") + lines.join(QLatin1Char('\n'));
-    auto approval = std::make_shared<PackOutputApproval>();
-    for (auto it = writePaths.cbegin(); it != writePaths.cend(); ++it) approval->writes.insert(it.key());
-    for (auto it = removePaths.cbegin(); it != removePaths.cend(); ++it) approval->removals.insert(it.key());
     preflight.approval = std::move(approval);
     return preflight;
 }

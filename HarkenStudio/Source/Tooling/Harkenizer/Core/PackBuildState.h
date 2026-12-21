@@ -21,6 +21,7 @@ public:
     void planPack(const QString& relativePackPath, const QJsonObject& metadata, bool writePack, bool writeMetadata);
     void applyCounts(ProjectPackExporter::ExportResult& result) const;
     bool isCurrent(const QString& relativePackPath) const;
+    bool isPackBinaryCurrent(const QString& relativePackPath) const;
     QString externalMediaPath(const PackMediaReference& reference) const;
     QJsonObject previousExternalMedia(const QString& mediaId) const;
     bool isExternalMediaCurrent(const QString& mediaId, const QString& path, const QString& conversionKey) const;

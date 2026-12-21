@@ -14,7 +14,6 @@
 #include "Core/PackBuildRunner.h"
 #include "Core/PlatformContextService.h"
 #include "Tooling/Harkenizer/BuildIdentity.h"
-#include "Tooling/Harkenizer/Core/CanonicalPackSetExport.h"
 #include "Tooling/Harkenizer/Core/PackBuildState.h"
 #include "Tooling/Harkenizer/Core/ProjectBuildSnapshot.h"
 #include "Tooling/Harkenizer/Core/ProjectPackBuildService.h"
@@ -592,6 +591,121 @@ TEST_F(ProjectPlatformBuild, PreflightCoversEveryDiskMutation)
     };
     checkMutations(root, beforeOutput, afterOutput);
     checkMutations(waveforms, beforeWaveforms, afterWaveforms);
+}
+
+TEST_F(ProjectPlatformBuild, MetadataTogglePreservesReadOnlyBinaryPacks)
+{
+    const QDir root(directory.filePath("Delivery"));
+    project().buildExportPackMetadata = false;
+    ProjectPackBuildService::Request request;
+    request.outputRoot = root.path();
+    request.platforms = {Platforms::idString(low)};
+    request.options.snapshot = ProjectBuildSnapshot::capture(project());
+    ASSERT_TRUE(ProjectPackBuildService::run(request).allPlatformsSucceeded);
+
+    const QString initBytes = root.filePath("Android_Low/Init.bytes");
+    const QString packBytes = root.filePath("Android_Low/PlayTone.bytes");
+    const QByteArray initBefore = bytes(initBytes);
+    const QByteArray packBefore = bytes(packBytes);
+    const auto initPerms = QFile::permissions(initBytes);
+    const auto packPerms = QFile::permissions(packBytes);
+    const auto restore = qScopeGuard([&] {
+        QFile::setPermissions(initBytes, initPerms);
+        QFile::setPermissions(packBytes, packPerms);
+    });
+    ASSERT_TRUE(QFile::setPermissions(initBytes, QFileDevice::ReadOwner | QFileDevice::ReadUser));
+    ASSERT_TRUE(QFile::setPermissions(packBytes, QFileDevice::ReadOwner | QFileDevice::ReadUser));
+
+    project().buildExportPackMetadata = true;
+    request.options.snapshot = ProjectBuildSnapshot::capture(project());
+    const auto updated = ProjectPackBuildService::run(request);
+    EXPECT_TRUE(updated.allPlatformsSucceeded) << updated.preflightError.toStdString();
+    EXPECT_TRUE(updated.blockedPaths.isEmpty());
+    EXPECT_EQ(bytes(initBytes), initBefore);
+    EXPECT_EQ(bytes(packBytes), packBefore);
+    const QJsonObject sidecar = QJsonDocument::fromJson(bytes(root.filePath("Android_Low/PlayTone.json"))).object();
+    EXPECT_TRUE(sidecar.contains(QStringLiteral("metadata")));
+}
+
+TEST_F(ProjectPlatformBuild, WaveformDirOccupiedBlocksBuildEvenWithoutMedia)
+{
+    action->comp<VAction>()->steps.clear();
+    action->touch();
+    const QString blockedWaveforms = directory.filePath("occupied-waveforms");
+    {
+        QFile occupied(blockedWaveforms);
+        ASSERT_TRUE(occupied.open(QIODevice::WriteOnly));
+        ASSERT_EQ(occupied.write("occupied"), 8);
+    }
+    project().buildExportWaveforms = true;
+    project().buildWaveformOutputDir = blockedWaveforms;
+
+    const QDir root(directory.filePath("Delivery"));
+    ProjectPackBuildService::Request request;
+    request.outputRoot = root.path();
+    request.platforms = {Platforms::idString(low)};
+    request.options.snapshot = ProjectBuildSnapshot::capture(project());
+    const auto blocked = ProjectPackBuildService::run(request);
+    EXPECT_FALSE(blocked.allPlatformsSucceeded);
+    EXPECT_FALSE(blocked.blockedPaths.isEmpty());
+    EXPECT_FALSE(QFileInfo::exists(root.filePath("Android_Low/Init.bytes")));
+    EXPECT_EQ(bytes(blockedWaveforms), QByteArray("occupied"));
+}
+
+TEST_F(ProjectPlatformBuild, CapacityGrowthPreflightsAndApprovesUnaffectedPackRewrites)
+{
+    auto attachSource = [&](ProjectItem* item) {
+        auto* component = item->comp<VSound>();
+        component->sources.plain.entries = {{QUuid::createUuid(), source.sourceID, {}}};
+        component->sources.plain.active = component->sources.plain.entries.front().entryId;
+        item->sourceID = source.sourceID;
+    };
+    auto* container = manager().createItem(layer, QStringLiteral("GrowSeq"), ProjectItem::Type::Container);
+    ASSERT_NE(container, nullptr);
+    auto* child = manager().createItem(container, QStringLiteral("GrowSound0"), ProjectItem::Type::Sound);
+    ASSERT_NE(child, nullptr);
+    attachSource(child);
+    auto* growAction = manager().createItem(nullptr, QStringLiteral("PlayGrow"), ProjectItem::Type::Action);
+    ASSERT_NE(growAction, nullptr);
+    VActionStep growStep;
+    growStep.targetGuid = container->guid();
+    growAction->comp<VAction>()->steps.push_back(growStep);
+
+    const QDir root(directory.filePath("Delivery"));
+    ProjectPackBuildService::Request request;
+    request.outputRoot = root.path();
+    request.platforms = {Platforms::idString(low)};
+    request.options.snapshot = ProjectBuildSnapshot::capture(project());
+    ASSERT_TRUE(ProjectPackBuildService::run(request).allPlatformsSucceeded);
+
+    // Exceed default maxChildrenPerContainer (64) in PlayGrow so harmonizePublicationCapacity
+    // must rewrite the otherwise untouched PlayTone.bytes pack as well.
+    for (int i = 1; i <= 65; ++i) {
+        auto* extra = manager().createItem(container, QStringLiteral("GrowSound%1").arg(i), ProjectItem::Type::Sound);
+        ASSERT_NE(extra, nullptr);
+        attachSource(extra);
+    }
+    request.options.snapshot = ProjectBuildSnapshot::capture(project());
+
+    const QString untouchedPack = root.filePath("Android_Low/PlayTone.bytes");
+    const auto before = directoryContents(root.path());
+    const auto perms = QFile::permissions(untouchedPack);
+    const auto restore = qScopeGuard([&] { QFile::setPermissions(untouchedPack, perms); });
+    ASSERT_TRUE(QFile::setPermissions(untouchedPack, QFileDevice::ReadOwner | QFileDevice::ReadUser));
+
+    const auto blocked = ProjectPackBuildService::run(request);
+    EXPECT_FALSE(blocked.allPlatformsSucceeded);
+    QSet<QString> blockedSet;
+    for (const auto& item : blocked.blockedPaths)
+        blockedSet.insert(QDir::cleanPath(item.toObject().value("path").toString()));
+    EXPECT_TRUE(blockedSet.contains(QDir::cleanPath(untouchedPack))) << blocked.preflightError.toStdString();
+    EXPECT_EQ(directoryContents(root.path()), before);
+
+    ASSERT_TRUE(QFile::setPermissions(untouchedPack, perms));
+    const auto rebuilt = ProjectPackBuildService::run(request);
+    ASSERT_TRUE(rebuilt.allPlatformsSucceeded)
+        << rebuilt.preflightError.toStdString()
+        << (rebuilt.platforms.empty() ? "" : rebuilt.platforms.front().result.error.toStdString());
 }
 
 TEST_F(ProjectPlatformBuild, CompetingOutputRequestsDoNotChangePublishedPairs)
