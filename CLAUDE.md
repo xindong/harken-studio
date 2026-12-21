@@ -24,37 +24,37 @@
 - 决策权：保持良好编程思维和适用边界的同时，只要其中包含需要用户决定的产品行为、工程规范和工作流程，禁止在没有用户采纳的情况下擅自变更实现手段；
 - 使用权：在用户本机开发期间，需要明确征得用户同意，才能主动开启产品窗口，以及调试含有桌面窗口的实机测试；
 
-# HarkenEngine — 项目规范
+# 项目开发规范
 
-## 项目结构规范
+除了基本开发规范，针对本仓库项目的定位和习惯，开发者和 AI 还要遵守 Harken 的特殊要求和约束：
+
+- 在执行具体开发和编程前阅读 [产品哲学 | 质量合规 | 清单快照 | 开发规范](.docs/README.md)，了解产品知识分布和开发约定，再按需阅读特定文档；
+- 在需要构建或编译产品前阅读 [日常构建](README.md#5-generate-the-build-system) 或 [日常编译](README.md#6-build-and-test)，了解建议的方式；
+- 在需要提交 PR 或 ISSUE 前阅读 [贡献指南](.github/CONTRIBUTING.zh-CN.md)、[PR 模板](.github/PULL_REQUEST_TEMPLATE.md) 或 [ISSUE 模板](.github/ISSUE_TEMPLATE/)，了解提交和提意见时的模板；
+- 在需要修改仓库的 CI/CD 代码以及其他与产品业务无关的运维代码前，阅读 [自动流程](.scripts/README.md)，了解仓库的自动化流程和维护手段；
+
+# 项目结构规范
+
+本仓是多产品并存仓库，各目录职责如下，开发期间严格遵守目录划分，提前了解内容分布，禁止出现不符合结构的文件、文件夹。
 
 ```
 harken/
-├── .docs/                                # 项目全局文档、设计说明
-├── .github/                              # GitHub 工程伴随工作流配置
-├── .scripts/                             # 开发流程和仓库管理自动化脚本，非业务源码
-├── (.local/)                             # 个人使用本地文件，不入仓
-├── (.temp/)                              # 临时文件、缓存内容，不入仓
-├── (.venv/)                              # Python 虚拟环境，不入仓
-├── (build*/)                             # 构建产出内容，编译输出，不入仓
-├── cmake/                                # 项目构建身份注入
-├── HarkenEngine/                         # HarkenEngine — 声音引擎（正式版与开发版）
-├── HarkenHub/                            # HarkenHub — 独立启动器程序
-├── HarkenIntegration/                    # HarkenIntegration — 游戏引擎侧第三方集成
-├── HarkenStudio/                         # HarkenEditor — 前端编辑器
-├── CLAUDE.md | AGENTS.md                 # AI 项目高层指令
-├── CMake*                                # CMake 项目解决方案
-├── requirements.txt                      # Python 依赖配置
-├── OPEN_SOURCE_RELEASE_NOTICE*.txt       # 仓库开源说明
-├── USER_TERMS*.md                        # 隐私政策和许可协议
-└── README*.md | LICENSE | VERSION | NOTICE
+├── .docs/                                     # 项目全局文档、设计说明；阅读内部 README 提前了解知识分布和开发约定
+├── .github/                                   # GitHub 仓库标准工作流配置区域，由管理者维护
+├── .scripts/                                  # 开发流程和仓库管理自动化脚本，由管理者维护
+├── (.local/)                                  # 个人使用本地文件，不入仓
+├── (.temp/)                                   # 临时文件、缓存内容，不入仓
+├── (.venv/)                                   # Python 虚拟环境，不入仓
+├── (build*/)                                  # 构建产出内容，编译输出，不入仓
+├── cmake/                                     # 项目构建身份注入
+├── HarkenEngine/                              # Harken 声音引擎产品源码区
+├── HarkenHub/                                 # Harken 独立分发器产品源码区
+├── HarkenIntegration/                         # Harken 游戏引擎侧第三方集成产品源码区
+├── HarkenStudio/                              # Harken 设计编辑器产品源码区
+├── CLAUDE.md | AGENTS.md                      # AI 项目高层指令
+├── CMake*                                     # CMake 项目解决方案
+├── requirements.txt                           # Python 依赖配置
+├── OPEN_SOURCE_RELEASE_NOTICE*.txt            # 仓库开源说明
+├── USER_TERMS*.md                             # 隐私政策和许可协议
+└── README*.md | LICENSE | VERSION | NOTICE    # 其他 Github 仓库标配文件
 ```
-
-## 配置构建规范
-
-- [日常构建](README.md#5-generate-the-build-system)
-- [日常编译](README.md#6-build-and-test)
-
-## 提交规范
-
-- 提交 PR 需严格按照模板填写，PR 标题从用户可见的、可感知的变化的角度出发，标题语言使用用户偏好。
