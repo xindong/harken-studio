@@ -13,6 +13,7 @@
 #include "Core/ProjectTypes.h"
 #include "Core/UndoCommands.h"
 #include "Support/ProjectDocumentTestUtils.h"
+#include <harken_buildinfo.h>
 
 #include <gtest/gtest.h>
 
@@ -1084,6 +1085,13 @@ TEST(ProjectDocumentScaleRoundTripTest, TenThousandObjectProjectRoundTripsByteId
 
     const QString hspPath = QDir(copyDir).filePath(QStringLiteral("scale_10k.hsp"));
     ASSERT_TRUE(QFileInfo::exists(hspPath));
+    // Saving records the running Studio version, which a prebuilt project may predate.
+    auto root = readObject(hspPath);
+    auto header = root.value(QStringLiteral("harkenDocument")).toObject();
+    header.insert(QStringLiteral("studioVersion"), QString::fromUtf8(
+        Harken::BuildInfo::Version.data(), static_cast<qsizetype>(Harken::BuildInfo::Version.size())));
+    root.insert(QStringLiteral("harkenDocument"), header);
+    writeObject(hspPath, root);
     const auto initialDocs = snapshotDocs(copyDir);
     ASSERT_GT(initialDocs.size(), 100);
 
