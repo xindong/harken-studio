@@ -18,6 +18,7 @@
 #include "Core/Components/VSegment.h"
 #include "Core/Components/VSound.h"
 #include "Core/Components/VTrack.h"
+#include "Core/ContextInfo.h"
 #include "Core/ItemTypeCatalog.h"
 #include "Core/LanguageContextService.h"
 #include "Core/PartLayer.h"
@@ -257,6 +258,10 @@ TimelineEditorPanel::TimelineEditorPanel(QWidget* parent,
     laneRow->setSpacing(0);
     headerColumn_ = new TimelineHeaderColumn(this, laneHost_);
     canvas_ = new TimelineCanvas(this, laneHost_);
+    for (const auto& [widget, topic] : std::initializer_list<std::pair<QWidget*, const char*>>{
+             {timeBar_, "timeline.tempo"}, {ruler_, "timeline.ruler"},
+             {headerColumn_, "timeline.parts"}, {canvas_, "timeline.clips"}})
+        ContextInfo::tag(widget, ContextTopic::forPanel(QLatin1String(topic)));
     laneRow->addWidget(headerColumn_);
     laneRow->addWidget(canvas_, 1);
     laneLayout_ = headerColumn_->laneLayout();

@@ -444,6 +444,22 @@
     "transition.whenLate": {
       "title": "When Late",
       "body": "What happens when a change comes too late to play everything the target needs before the sync point.\n\nPostpone moves the sync point back, so the pickup and fade-in play in full. Stay on Time keeps the sync point: the part of the fade-in before it runs faster, and only the rest of the pickup is heard."
+    },
+    "timeline.ruler": {
+      "title": "Timeline Ruler",
+      "body": "Zero is Entry, the first beat of the body. Content before Entry has negative time, and bars count back from -1. The menu in the corner shows seconds, bars, or both; the grid and snapping follow the main scale.\n\nDragging Entry leaves the content in place and moves zero. A hollow Exit handle follows the end of the content; moving it fixes its position, and Follow Content in its context menu makes it follow again. Content after Exit is the tail."
+    },
+    "timeline.tempo": {
+      "title": "Tempo",
+      "body": "The Tempo and Time Signature this Segment uses. While inherited, they only name their source: change them on that Container, or turn off Inherit under Time in the Inspector."
+    },
+    "timeline.parts": {
+      "title": "Parts",
+      "body": "Each part of a Segment has its own row, numbered like the object tree. A Container is a group of parts that expands and collapses; the text on its right says how it chooses and when it is silent. Under each part in a group is the condition it plays under; Not used means no list row points to it.\n\nHold Ctrl or Shift to select several parts, then use New Parent Container in the context menu to group them. Parts are reordered within their group, by dragging or with Alt+Up and Alt+Down."
+    },
+    "timeline.clips": {
+      "title": "Timeline Clips",
+      "body": "Drop an object on a Track to place a clip. Drop it on a group or on empty space to add it as a new part: a Sound, Segment, or Queue gets its own Track, and the rows that will appear are shown before you let go.\n\nA clip plays its object from the object's Entry. A pickup before that Entry is not played in the clip; the tooltip says how long it is."
     }
   }
 }
