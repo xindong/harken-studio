@@ -96,7 +96,11 @@ ProjectConfigPage::ProjectConfigPage(QWidget* parent)
     globalMaxVoiceInstances_->setSpecialValueText(QStringLiteral("∞"));
     globalMaxVoiceInstances_->setToolTip(tr("0 removes the limit (∞)."));
     globalMaxVoiceInstances_->setKeyboardTracking(false);
-    platformEditor_->addField(tr("Global Max Voice Instances:"), globalMaxVoiceInstances_);
+    const auto globalMaxVoiceTopic = ContextTopic::forPanel(
+        QStringLiteral("settings.config.global_max_voice_instances"));
+    ContextInfo::tag(globalMaxVoiceInstances_, globalMaxVoiceTopic);
+    ContextInfo::tag(platformEditor_->addField(tr("Global Max Voice Instances:"), globalMaxVoiceInstances_),
+                     globalMaxVoiceTopic);
     connect(globalMaxVoiceInstances_, &QSpinBox::valueChanged, this, [this](int instances) {
         if (hasCurrentProject() && !ProjectPlatformActivity::instance().isBusy())
             ProjectManager::instance().setGlobalMaxVoiceInstances(platformEditor_->platform().id, instances);

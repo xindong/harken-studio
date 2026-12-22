@@ -80,6 +80,30 @@
       "title": "Sidechain",
       "body": "选择 Sidechain to... 或 Sidechain to... (Ducking Enabled)，再选择目标总线。勾选 Target Ducking 后，这路信号会在试听和正式包中触发目标总线避让。Volume 控制检测输入增益，切换勾选时保留当前值。未勾选的侧链配置随工程保存，供插件辅助输入使用。指向自身 Output 的侧链只能保持未勾选。"
     },
+    "mixnode.shareParentVoiceLimit": {
+      "title": "Share Parent Limit",
+      "body": "此对象下的发声同时计入上层对象设置的上限。它与 Own Limit 可以同时打开，此时发声需要两边都有名额。关闭后，此对象不占用上层名额，也不受上层上限影响。所有平台共用此开关。"
+    },
+    "mixnode.parentVoiceLimits": {
+      "title": "Parent Limits",
+      "body": "当前平台下对此对象生效的上层上限，由近到远排列。点击名称可定位到对应对象。工程的 Global Max Voice Instances 另外生效。"
+    },
+    "mixnode.voiceLimitEnabled": {
+      "title": "Own Limit",
+      "body": "限制此对象下同时发声的 Sound 数量。它与 Share Parent Limit 互不影响，可以同时打开。此开关与下方三项设置作为一个整体做平台覆盖。"
+    },
+    "mixnode.voiceLimitMaxInstances": {
+      "title": "Max Voice Instances",
+      "body": "同时发声的 Sound 数量上限，范围 1～1000，此对象下的所有 Sound 合计。容器本身不占名额：一个 Blend 同时播放三个 Sound，占三个名额。"
+    },
+    "mixnode.voiceLimitScope": {
+      "title": "Limit Scope",
+      "body": "Per Emitter 为每个 Emitter 分别计数，Global 在整个游戏中合并计数。"
+    },
+    "mixnode.voiceLimitBehavior": {
+      "title": "When Limit Reached",
+      "body": "Reject New：新的声音不发声，之后也不会补播。Stop Oldest：淡出这组计数中最早开始的声音，让新的声音发声。在上层对象上使用时，即使某个兄弟对象没有达到自己的上限，它的声音也可能被停掉。目前不考虑优先级。"
+    },
     "audio.loopCount": {
       "title": "Loop",
       "body": "播放总次数：1 为一次，Inf 持续循环直到停止。在哪个对象上设置，就让哪个对象重复。",
@@ -280,6 +304,10 @@
     "settings.config.platforms": {
       "title": "Platform Configuration",
       "body": "\u9009\u62e9\u5e73\u53f0\uff0c\u7f16\u8f91\u5176\u540d\u79f0\u3001\u57fa\u7840\u5e73\u53f0\u548c\u6784\u5efa\u8bbe\u7f6e\u3002\u5b8c\u6210\u7f16\u8f91\u540e\u7acb\u5373\u751f\u6548\uff0c\u53ef\u4ee5\u64a4\u9500\u3002\u70b9\u51fb + \u9884\u89c8\u5e76\u6dfb\u52a0\u652f\u6301\u7684\u5e73\u53f0\u3002Reset \u6062\u590d\u57fa\u7840\u5e73\u53f0\u7684\u9ed8\u8ba4\u503c\u3002\u5e73\u53f0\u4efb\u52a1\u6267\u884c\u671f\u95f4\u4e0d\u80fd\u7f16\u8f91\u5e73\u53f0\u3002\u5fc5\u987b\u4fdd\u7559\u81f3\u5c11\u4e00\u4e2a\u5e73\u53f0\u3002"
+    },
+    "settings.config.global_max_voice_instances": {
+      "title": "Global Max Voice Instances",
+      "body": "此平台上整个游戏同时发声的 Sound 数量上限。默认 256，设为 0（∞）表示不限制。计数的是 Sound 发声，不是 Action 或容器。达到上限后，新的声音不发声，之后也不会补播，正在发声的不受影响。如果调低到当前发声数以下，新的声音会一直被拒绝，直到总数降下来。"
     },
     "settings.config.languages": {
       "title": "Language Configuration",

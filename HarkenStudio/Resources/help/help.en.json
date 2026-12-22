@@ -80,6 +80,30 @@
       "title": "Sidechain",
       "body": "Choose Sidechain to... or Sidechain to... (Ducking Enabled), then select a bus. Target Ducking makes this signal trigger ducking on that bus during audition and in exported Packs. Volume sets the detector input gain and stays the same when you toggle Target Ducking. An unchecked sidechain is saved for a plugin input. Only an unchecked sidechain can target the source’s Output bus."
     },
+    "mixnode.shareParentVoiceLimit": {
+      "title": "Share Parent Limit",
+      "body": "Voices under this object also count toward the limits set on the objects above it. It works alongside Own Limit: with both on, a voice needs a free slot in each. When off, this object uses no parent slots and parent limits do not affect it. Shared by all platforms."
+    },
+    "mixnode.parentVoiceLimits": {
+      "title": "Parent Limits",
+      "body": "The limits above this object that apply on the current platform, nearest first. Click a name to locate that object. The project's Global Max Voice Instances applies in addition."
+    },
+    "mixnode.voiceLimitEnabled": {
+      "title": "Own Limit",
+      "body": "Limits how many Sound voices play at once under this object. It is independent of Share Parent Limit, so both can be on. This switch and the three settings below are overridden together on a platform."
+    },
+    "mixnode.voiceLimitMaxInstances": {
+      "title": "Max Voice Instances",
+      "body": "The most Sound voices that can play at once (1 to 1000), counted together for all Sounds under this object. Containers use no slot themselves: a Blend playing three Sounds uses three."
+    },
+    "mixnode.voiceLimitScope": {
+      "title": "Limit Scope",
+      "body": "Per Emitter counts the voices of each Emitter separately. Global keeps one count for the whole game."
+    },
+    "mixnode.voiceLimitBehavior": {
+      "title": "When Limit Reached",
+      "body": "Reject New: the new voice stays silent and is not played later. Stop Oldest: the voice that started first in this count fades out and the new one starts. On a parent object, this can stop a sibling's voice even if that sibling is below its own limit. Priority is not considered."
+    },
     "audio.loopCount": {
       "title": "Loop",
       "body": "Total playback passes: 1 plays once. Inf repeats until stopped. Set this on the object that should repeat.",
@@ -280,6 +304,10 @@
     "settings.config.platforms": {
       "title": "Platform Configuration",
       "body": "Select a platform on the left to edit its name, base platform, and build settings. Completed edits take effect immediately and can be undone. Use + to preview and add a supported platform. Reset restores the base platform defaults. Platform editing is unavailable while platform work is in progress. At least one platform must remain."
+    },
+    "settings.config.global_max_voice_instances": {
+      "title": "Global Max Voice Instances",
+      "body": "The most Sound voices that can play at once on this platform across the whole game. The default is 256; 0 (∞) removes the limit. Sound voices are counted, not Actions or containers. At the limit, new voices stay silent and are not played later, while playing voices continue. If you lower it below the number already playing, new voices are rejected until the total drops."
     },
     "settings.config.languages": {
       "title": "Language Configuration",

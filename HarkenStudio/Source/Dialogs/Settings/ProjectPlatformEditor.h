@@ -6,6 +6,7 @@
 #include <QStringList>
 
 class QComboBox;
+class QLabel;
 class QLineEdit;
 
 namespace harken::studio { class DialogFormLayout; }
@@ -24,7 +25,7 @@ public:
     bool hasPendingName() const;
     void finishNameEditing();
     void discardNameEditing();
-    void addField(const QString& label, QWidget* field);
+    QLabel* addField(const QString& label, QWidget* field);
 
 signals:
     void platformChanged(const ProjectPlatform& before);
