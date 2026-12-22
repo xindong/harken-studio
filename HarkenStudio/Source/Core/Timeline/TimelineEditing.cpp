@@ -331,7 +331,7 @@ TimelineBounds initialBounds(const SegmentTimeSpec& time)
     return bounds;
 }
 
-int64_t initialClipLength(const ProjectItem& track, const ProjectItem& child)
+int64_t initialClipLength(const ProjectItem& track, const ProjectItem& child, int64_t start)
 {
     const SegmentTimeSpec time = timeSpecForTrackParent(track.parent);
     if (const auto length = fixedLength(child))
@@ -339,7 +339,7 @@ int64_t initialClipLength(const ProjectItem& track, const ProjectItem& child)
     const ProjectItem* segment = PartLayer::owningSegment(track);
     const auto* bounds = boundsOf(segment ? segment : &track);
     const Marker* exit = bounds ? bounds->markers.find(MarkerKind::Exit) : nullptr;
-    return exit && exit->position > 0 ? exit->position : TimelineCoordinates::fromSeconds(1.0, time).value;
+    return exit && exit->position > start ? exit->position - start : TimelineCoordinates::fromSeconds(1.0, time).value;
 }
 
 SegmentTimeSpec timeSpecForTrackParent(const ProjectItem* parent)
@@ -1059,6 +1059,7 @@ bool TimelineState::settle()
                 if (!TimelineEditing::offset(clip.start, origin)) return false;
         for (Marker& marker : bounds.markers.items)
             if (!TimelineEditing::offset(marker.position, origin)) return false;
+        bounds.originShift += origin;
     }
     if (!bounds.exitFollowsContent || !span) return true;
     for (Marker& marker : bounds.markers.items)

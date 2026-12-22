@@ -37,7 +37,7 @@ TimelineState captureTimeline(ProjectItem& owner);
 void applyTimeline(const QUuid& ownerGuid, const TimelineState& state,
                    const QObject* originator = nullptr);
 TimelineBounds initialBounds(const SegmentTimeSpec& time);
-int64_t initialClipLength(const ProjectItem& track, const ProjectItem& child);
+int64_t initialClipLength(const ProjectItem& track, const ProjectItem& child, int64_t start = 0);
 
 std::optional<ClipLedger> convertClipLedger(const ClipLedger& source,
                                             const SegmentTimeSpec& sourceTime,

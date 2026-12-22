@@ -169,6 +169,7 @@ struct TimelineBounds
 {
     MarkerLedger markers;
     bool exitFollowsContent = false;
+    int64_t originShift = 0;
 
     bool operator==(const TimelineBounds&) const = default;
 };
