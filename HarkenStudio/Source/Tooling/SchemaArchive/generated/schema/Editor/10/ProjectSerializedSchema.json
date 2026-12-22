@@ -597,11 +597,11 @@
         "filter": {
           "$ref": "#/$defs/filter"
         },
+        "ignoreParentVoiceLimit": {
+          "type": "boolean"
+        },
         "pitch": {
           "type": "number"
-        },
-        "shareParentVoiceLimit": {
-          "type": "boolean"
         },
         "voiceLimit": {
           "$ref": "#/$defs/voiceLimit"

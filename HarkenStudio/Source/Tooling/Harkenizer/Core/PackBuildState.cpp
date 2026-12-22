@@ -76,7 +76,7 @@ void removeVoiceLimits(QJsonObject& item)
     auto components = item.value(componentsKey).toObject();
     auto mix = components.value(mixKey).toObject();
     mix.remove(limitKey);
-    mix.remove(QStringLiteral("shareParentVoiceLimit"));
+    mix.remove(QStringLiteral("ignoreParentVoiceLimit"));
     if (components.contains(mixKey)) {
         components.insert(mixKey, mix);
         item.insert(componentsKey, components);

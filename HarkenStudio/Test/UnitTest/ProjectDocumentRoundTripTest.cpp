@@ -465,7 +465,7 @@ TEST_F(ProjectDocumentRoundTripTest, VoiceLimitsSurviveSavingAndReopening)
 
     project->globalMaxVoiceInstances = {{minimal, 1}, {limited, 48}};
     edit([&](ProjectItem& item) {
-        item.comp<VMixNode>()->shareParentVoiceLimit = false;
+        item.comp<VMixNode>()->ignoreParentVoiceLimit = true;
         item.comp<VMixNode>()->voiceLimit = shared;
         item.platformOverrides.ensure(limited)->voiceLimit = disabledOverride;
     });
@@ -480,7 +480,7 @@ TEST_F(ProjectDocumentRoundTripTest, VoiceLimitsSurviveSavingAndReopening)
     for (const auto& guid : owners) {
         const auto* item = manager.findItemByGuid(guid);
         ASSERT_NE(item, nullptr);
-        EXPECT_FALSE(item->comp<VMixNode>()->shareParentVoiceLimit);
+        EXPECT_TRUE(item->comp<VMixNode>()->ignoreParentVoiceLimit);
         EXPECT_EQ(item->comp<VMixNode>()->voiceLimit, shared);
         ASSERT_NE(item->platformOverrides.find(limited), nullptr);
         EXPECT_EQ(item->platformOverrides.find(limited)->voiceLimit, disabledOverride);
@@ -488,7 +488,7 @@ TEST_F(ProjectDocumentRoundTripTest, VoiceLimitsSurviveSavingAndReopening)
 
     project->globalMaxVoiceInstances.clear();
     edit([&](ProjectItem& item) {
-        item.comp<VMixNode>()->shareParentVoiceLimit = true;
+        item.comp<VMixNode>()->ignoreParentVoiceLimit = false;
         item.comp<VMixNode>()->voiceLimit = {};
         item.platformOverrides.erase(limited);
     });
@@ -542,7 +542,7 @@ TEST_F(ProjectDocumentRoundTripTest, InvalidVoiceLimitsAreRejectedWithTheirLocat
              std::pair{QStringLiteral("scope"), QJsonValue(QStringLiteral("bus"))},
              std::pair{QStringLiteral("behavior"), QJsonValue(QJsonValue::Undefined)}})
         expectRejected(containerPath, limit, changed(key, value));
-    expectRejected(containerPath, mix + QStringList{QStringLiteral("shareParentVoiceLimit")}, 1);
+    expectRejected(containerPath, mix + QStringList{QStringLiteral("ignoreParentVoiceLimit")}, 1);
 
     const QStringList instances{QStringLiteral("content"), QStringLiteral("audio"),
                                 QStringLiteral("globalMaxVoiceInstances")};
@@ -553,7 +553,7 @@ TEST_F(ProjectDocumentRoundTripTest, InvalidVoiceLimitsAreRejectedWithTheirLocat
 
     const auto busPath = paths.value(busId);
     expectRejected(busPath, limit, valid);
-    expectRejected(busPath, mix + QStringList{QStringLiteral("shareParentVoiceLimit")}, false);
+    expectRejected(busPath, mix + QStringList{QStringLiteral("ignoreParentVoiceLimit")}, false);
     const auto overrides = QStringList{QStringLiteral("content"), QStringLiteral("playableProperties"),
                                        QStringLiteral("platformOverrides")};
     expectRejected(busPath, overrides, QJsonArray{QJsonObject{

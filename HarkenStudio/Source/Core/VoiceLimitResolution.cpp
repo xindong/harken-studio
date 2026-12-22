@@ -13,15 +13,9 @@ std::vector<VoiceLimitPool> pools(const ProjectItem& item, PlatformScope platfor
          current = current->parent()) {
         const auto limit = VoiceLimitAuthoring::effectiveLimit(*current, platform);
         if (limit.enabled) result.push_back({current->guid(), limit});
-        if (!current->comp<VMixNode>()->shareParentVoiceLimit) break;
+        if (current->comp<VMixNode>()->ignoreParentVoiceLimit) break;
     }
     return result;
-}
-
-std::vector<VoiceLimitPool> parentPools(const ProjectItem& item, PlatformScope platform)
-{
-    return VoiceLimitAuthoring::canShareParent(item) && item.comp<VMixNode>()->shareParentVoiceLimit
-        ? pools(*item.parent(), platform) : std::vector<VoiceLimitPool>{};
 }
 
 }

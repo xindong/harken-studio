@@ -20,8 +20,6 @@
 #include "Core/ProjectTypes.h"
 #include "Core/PropertyEditSession.h"
 #include "Core/FilterAuthoring.h"
-#include "VoiceLimitFieldSchema.h"
-#include "Widgets/Selector/ObjectRefNavigation.h"
 #include "Widgets/FilterEditor/FilterPreviewField.h"
 #include "Core/BindingContract.h"
 #include "Core/BindingEditing.h"
@@ -225,8 +223,6 @@ PropertyEditorEngine::PropertyEditorEngine(QObject* parent)
         for (const auto& parameter : pending)
             if (parameter && parameter->isEditing()) parameter->commitEdit();
     });
-    connect(&ProjectManager::instance(), &ProjectManager::itemRenamed,
-            this, [this] { refreshVoiceLimit(); });
     connect(&PlatformContextService::instance(),
             &PlatformContextService::contextChanged,
             this, [this](const PlatformContext&) {
@@ -412,19 +408,6 @@ QWidget* PropertyEditorEngine::buildField(const PropertyDescriptor& d, QWidget* 
                 emit externalEditorRequested(ExternalEditorSelection::filter(currentItem_->guid()));
         });
     }
-    else if (field == QLatin1String(kParentVoiceLimitsField))
-    {
-        auto* limits = new QLabel(parent);
-        limits->setObjectName(QStringLiteral("prop_") + field);
-        limits->setTextFormat(Qt::RichText);
-        limits->setWordWrap(true);
-        control = limits;
-        type = QStringLiteral("parent_voice_limits");
-        drawer = nullptr;
-        connect(limits, &QLabel::linkActivated, limits, [limits](const QString& link) {
-            ObjectRefNavigation::locate(limits, RefId::projectObject(QUuid(link)));
-        });
-    }
     else if (drawer)
     {
         auto descriptor = d;
@@ -485,8 +468,7 @@ QWidget* PropertyEditorEngine::buildField(const PropertyDescriptor& d, QWidget* 
         slider->binding()->setName(d.label.isEmpty() ? d.field : d.label);
         if (voiceLimitField(field)) slider->binding()->setQuantum(1.0);
     }
-    const bool readOnly = d.flags.readOnly && field != QLatin1String(kParentVoiceLimitsField);
-    if (readOnly && d.type != PropType::List && d.type != PropType::ObjectRef)
+    if (d.flags.readOnly && d.type != PropType::List && d.type != PropType::ObjectRef)
         control->setEnabled(false);
 
     auto* strip = new InspectorSlotStrip(parent);
@@ -666,7 +648,7 @@ QWidget* PropertyEditorEngine::buildField(const PropertyDescriptor& d, QWidget* 
     b.bindingAddress = BindingContractSemantics::addressFromDescriptor(d, itemType_);
     b.editCondition = d.editCondition;
     b.domain = d.domain;
-    b.readOnly = readOnly;
+    b.readOnly = d.flags.readOnly;
     bindings_.push_back(std::move(b));
 
     if (drawer)

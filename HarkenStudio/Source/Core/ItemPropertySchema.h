@@ -25,7 +25,7 @@ inline QJsonObject setItemPropertySchema()
         QStringLiteral("rangeMax"), QStringLiteral("defaultValue"), QStringLiteral("labels"),
         QStringLiteral("transitions"), QStringLiteral("steps"), QStringLiteral("filter"),
         QStringLiteral("effects"), QStringLiteral("sidechains"),
-        QStringLiteral("shareParentVoiceLimit"), QStringLiteral("voiceLimit"),
+        QStringLiteral("ignoreParentVoiceLimit"), QStringLiteral("voiceLimit"),
         QStringLiteral("voiceLimitEnabled"), QStringLiteral("voiceLimitMaxInstances"),
         QStringLiteral("voiceLimitScope"), QStringLiteral("voiceLimitBehavior")};
     for (const auto& field : FilterSemantics::fields())
@@ -180,11 +180,11 @@ inline QJsonObject setItemPropertySchema()
         {QStringLiteral("required"), QJsonArray{
             QStringLiteral("lowPass"), QStringLiteral("highPass"),
             QStringLiteral("lowShelf"), QStringLiteral("highShelf")}}});
-    values.insert(QStringLiteral("shareParentVoiceLimit"), QJsonObject{{"type", "boolean"}, {"description",
-        "Whether voices under this object also count toward parent voice limits. Default true. Shared by all platforms and unavailable on top-level objects."}});
+    values.insert(QStringLiteral("ignoreParentVoiceLimit"), QJsonObject{{"type", "boolean"}, {"description",
+        "Whether voices under this object ignore the voice limits of every object above it. Default false: they count toward those limits too. Shared by all platforms and unavailable on top-level objects."}});
     const QJsonObject voiceLimitFields{
         {"enabled", QJsonObject{{"type", "boolean"}, {"description",
-            "Own Limit: whether this object limits the voices under it. Independent of shareParentVoiceLimit; both can apply."}}},
+            "Enable Own Limit: whether this object limits the voices under it. Applies together with parent limits unless ignoreParentVoiceLimit is true."}}},
         {"maxInstances", QJsonObject{{"type", "integer"},
             {"minimum", VoiceLimitSemantics::kMinInstances}, {"maximum", VoiceLimitSemantics::kMaxInstances}}},
         {"scope", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"global", "perEmitter"}}}},

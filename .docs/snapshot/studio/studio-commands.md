@@ -37,7 +37,7 @@ HarkenStudioCLI 的 `commands <命令名>` 显示参数与限制。连接运行�
 | 工程占用 | CLI 打开或创建工程遇到锁冲突时返回 `PROJECT_IN_USE`，握手成功时附 `occupant: {role, pid}`。角色为 `editor`、`cli` 或 `build`，仅编辑器接受激活 |
 | 未保存状态 | `get_project_state` 返回的 `is_dirty` 仅表示"保存会写出或放弃会回滚的内容"（工程文档、对象文档、文件夹状态及未提交源文件操作的净变化）。后台扫描、波形生成和 `export_pack` 不改变 `is_dirty`，无头会话打包后可直接 `exit` |
 | 字段组 | `set_field_group_field` 指定 `definition_id`、`group`、`field`、`value`。共享值使用 Shared 作用域，平台覆盖使用工程平台 UUID |
-| Voice Limit | `set_item_property` 编辑 `shareParentVoiceLimit`、整组 `voiceLimit` 或其成员 `voiceLimitEnabled`、`voiceLimitMaxInstances`、`voiceLimitScope`、`voiceLimitBehavior`。平台覆盖以整组为单位，只能对 `voiceLimit` 清除，`shareParentVoiceLimit` 不接受 `platform_ids`。工程上限用 `set_global_max_voice_instances`，`get_project_info` 的 `global_max_voice_instances` 返回各平台当前值 |
+| Voice Limit | `set_item_property` 编辑 `ignoreParentVoiceLimit`、整组 `voiceLimit` 或其成员 `voiceLimitEnabled`、`voiceLimitMaxInstances`、`voiceLimitScope`、`voiceLimitBehavior`。平台覆盖以整组为单位，只能对 `voiceLimit` 清除，`ignoreParentVoiceLimit` 不接受 `platform_ids`。工程上限用 `set_global_max_voice_instances`，`get_project_info` 的 `global_max_voice_instances` 返回各平台当前值 |
 | 属性与绑定 | `get_inspector_schema` 按 `schema_id` 查可绑定字段，无需打开 Inspector。将字段提供的绑定参数补入变量引用 `variable_id` 后交给 `set_binding` |
 | Variable | `kind` 为 0（Step）或 1（Smooth）。改范围用 `range_policy` 选择 `stretch` 或 `fix`。Label 的索引为 `anchor`，改名时保留原 `id` |
 | 批量导入 | `import_audio_resources` 导入文件资源。`import_audio_files` 通过 `parent_id` 指定容器、Sound 或输出 Bus，省略则导入根，并可传 `ids` 预指定新建对象 GUID。Sound 目标可用 `language` 指定组，`entry_id` 指定具体引用行并确定语言组。部分失败时结果仍含成功项 |

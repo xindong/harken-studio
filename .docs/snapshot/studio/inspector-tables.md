@@ -52,12 +52,11 @@ Send 与 Sidechain 音量范围为 −96 至 +24 dB。同一目标可分别配�
 
 | 字段 | 规则 |
 |---|---|
-| Share Parent Limit | 默认开启，发声同时计入上层上限。跨平台共享 |
-| Parent Limits | 只读列出当前平台生效的上层上限，由近到远，点击名称定位对象。根对象不显示此行与 Share Parent Limit |
-| Own Limit | 默认关闭，与 Share Parent Limit 相互独立。关闭时下列三项置灰并保留原值 |
+| Ignore Parent Limit | 默认关闭，发声同时计入所有上层上限。开启后不计入任何上层。跨平台共享，根对象不显示 |
+| Enable Own Limit | 默认关闭，可与上层上限同时生效。关闭时下列三项置灰并保留原值 |
 | Max Voice Instances | 1–1000，默认 32 |
 | Limit Scope | Per Emitter 或 Global，默认 Global |
-| When Limit Reached | Reject New 或 Stop Oldest，默认 Reject New |
+| Limit Behavior | Reject New 或 Stop Oldest，默认 Reject New |
 
 工程级上限 Global Max Voice Instances 在 Project Settings → General → Platform Configuration 按平台设置，范围 1–1000，默认 256。
 
@@ -69,11 +68,11 @@ Send 与 Sidechain 音量范围为 −96 至 +24 dB。同一目标可分别配�
 | 有效值 | 继承时显示生效值并只读。效果链整体继承，不叠加。关闭继承时恢复本地配置，首次关闭复制有效值 |
 | Rebuild Local | 重新开启继承会保留本地配置。单对象可用当前生效值重建本地配置，替换原本地值 |
 | 平台标记 | 单击对比各平台值，继承时显示来源的值。右键 Override on Current Platform 复制当前生效值。已有覆盖时只改当前平台，否则改共享值 |
-| 覆盖单位 | Effect 整条链、Filter 全部参数、Own Limit 及其三项设置、当前 Selection 模式整张列表分别整体建立或移除覆盖。Inherit 跨平台共享 |
+| 覆盖单位 | Effect 整条链、Filter 全部参数、Enable Own Limit 及其三项设置、当前 Selection 模式整张列表分别整体建立或移除覆盖。Inherit 跨平台共享 |
 | Performance → Conversion | Settings 指向转换预设，可清空。继承时仍能定位和打开该预设 |
 | Performance → Media Loading | Stream 与 Separate Media File 默认关闭，共用继承和平台覆盖，分别决定读取方式与存放位置。移除覆盖时两者一起回到共享值 |
 | 多选 Conversion / Media Loading | 不同预设显示混合值，开关分别显示半选。只改一项时各对象保留另一项。全部可继承时可切换继承，全部可编辑时可批改本地值。任一目标失效则整组拒绝，成功合为一步撤销 |
-| 多选 Voice Limit | 不同值显示混合，只改一项时各对象保留其他项。Own Limit 混合时其三项不可编辑，选中内容含根对象时 Share Parent Limit 不可编辑。任一对象失败则全部不改，成功合为一步撤销 |
+| 多选 Voice Limit | 不同值显示混合，只改一项时各对象保留其他项。Enable Own Limit 混合时其三项不可编辑，选中内容含根对象时 Ignore Parent Limit 不可编辑。任一对象失败则全部不改，成功合为一步撤销 |
 
 ## 变量与步骤
 

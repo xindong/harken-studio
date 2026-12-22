@@ -80,17 +80,13 @@
       "title": "Sidechain",
       "body": "选择 Sidechain to... 或 Sidechain to... (Ducking Enabled)，再选择目标总线。勾选 Target Ducking 后，这路信号会在试听和正式包中触发目标总线避让。Volume 控制检测输入增益，切换勾选时保留当前值。未勾选的侧链配置随工程保存，供插件辅助输入使用。指向自身 Output 的侧链只能保持未勾选。"
     },
-    "mixnode.shareParentVoiceLimit": {
-      "title": "Share Parent Limit",
-      "body": "此对象下的发声同时计入上层对象设置的上限。它与 Own Limit 可以同时打开，此时发声需要两边都有名额。关闭后，此对象不占用上层名额，也不受上层上限影响。所有平台共用此开关。"
-    },
-    "mixnode.parentVoiceLimits": {
-      "title": "Parent Limits",
-      "body": "当前平台下对此对象生效的上层上限，由近到远排列。点击名称可定位到对应对象。工程的 Global Max Voice Instances 另外生效。"
+    "mixnode.ignoreParentVoiceLimit": {
+      "title": "Ignore Parent Limit",
+      "body": "默认情况下，此对象下的发声除了受自己的上限约束，还会计入上方每一层对象的上限，每一处都要有名额。勾选后，此对象不占用任何上层的名额，也不受任何上层上限影响。所有平台共用此开关。"
     },
     "mixnode.voiceLimitEnabled": {
-      "title": "Own Limit",
-      "body": "限制此对象下同时发声的 Sound 数量。它与 Share Parent Limit 互不影响，可以同时打开。此开关与下方三项设置作为一个整体做平台覆盖。"
+      "title": "Enable Own Limit",
+      "body": "限制此对象下同时发声的 Sound 数量。上层的上限仍然有效，除非勾选 Ignore Parent Limit。此开关与下方三项设置作为一个整体做平台覆盖。"
     },
     "mixnode.voiceLimitMaxInstances": {
       "title": "Max Voice Instances",
@@ -101,8 +97,8 @@
       "body": "Per Emitter 为每个 Emitter 分别计数，Global 在整个游戏中合并计数。"
     },
     "mixnode.voiceLimitBehavior": {
-      "title": "When Limit Reached",
-      "body": "Reject New：新的声音不发声，之后也不会补播。Stop Oldest：淡出这组计数中最早开始的声音，让新的声音发声。在上层对象上使用时，即使某个兄弟对象没有达到自己的上限，它的声音也可能被停掉。目前不考虑优先级。"
+      "title": "Limit Behavior",
+      "body": "达到上限时的处理方式。Reject New：新的声音不发声，之后也不会补播。Stop Oldest：淡出这组计数中最早开始的声音，让新的声音发声。在上层对象上使用时，即使某个兄弟对象没有达到自己的上限，它的声音也可能被停掉。目前不考虑优先级。"
     },
     "audio.loopCount": {
       "title": "Loop",

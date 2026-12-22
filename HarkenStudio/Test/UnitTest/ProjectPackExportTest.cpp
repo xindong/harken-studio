@@ -2489,7 +2489,7 @@ void verifyIncrementalPublication(const QString& directory)
     for (auto* item : {project.layers().front().rootItem.get(),
                        project.layers().front().rootItem->children().front().get()}) {
         item->comp<harken::studio::VMixNode>()->voiceLimit.enabled = true;
-        item->comp<harken::studio::VMixNode>()->shareParentVoiceLimit = false;
+        item->comp<harken::studio::VMixNode>()->ignoreParentVoiceLimit = true;
         item->platformOverrides.ensure(platformId)->voiceLimit = harken::studio::VoiceLimit{true, 2};
     }
     opts.forceReexport = false;

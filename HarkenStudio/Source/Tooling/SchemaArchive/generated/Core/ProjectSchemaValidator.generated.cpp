@@ -19631,15 +19631,15 @@ void validateProjectV10Node2108(const QJsonValue& value, ValidationContext& cont
         validateNode2109(object.value(QStringLiteral("bindings")), context, context.childPath(path, QStringLiteral("bindings")));
     if (object.contains(QStringLiteral("filter")))
         validateNode2111(object.value(QStringLiteral("filter")), context, context.childPath(path, QStringLiteral("filter")));
+    if (object.contains(QStringLiteral("ignoreParentVoiceLimit")))
+        validateNode2112(object.value(QStringLiteral("ignoreParentVoiceLimit")), context, context.childPath(path, QStringLiteral("ignoreParentVoiceLimit")));
     if (object.contains(QStringLiteral("pitch")))
-        validateNode2112(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
-    if (object.contains(QStringLiteral("shareParentVoiceLimit")))
-        validateNode2113(object.value(QStringLiteral("shareParentVoiceLimit")), context, context.childPath(path, QStringLiteral("shareParentVoiceLimit")));
+        validateNode2113(object.value(QStringLiteral("pitch")), context, context.childPath(path, QStringLiteral("pitch")));
     if (object.contains(QStringLiteral("voiceLimit")))
         validateNode2114(object.value(QStringLiteral("voiceLimit")), context, context.childPath(path, QStringLiteral("voiceLimit")));
     if (object.contains(QStringLiteral("volume")))
         validateNode2115(object.value(QStringLiteral("volume")), context, context.childPath(path, QStringLiteral("volume")));
-    context.rejectUnknownFields(object, QStringList{QStringLiteral("bindings"), QStringLiteral("filter"), QStringLiteral("pitch"), QStringLiteral("shareParentVoiceLimit"), QStringLiteral("voiceLimit"), QStringLiteral("volume")}, path);
+    context.rejectUnknownFields(object, QStringList{QStringLiteral("bindings"), QStringLiteral("filter"), QStringLiteral("ignoreParentVoiceLimit"), QStringLiteral("pitch"), QStringLiteral("voiceLimit"), QStringLiteral("volume")}, path);
 }
 
 void validateNode2109(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -19666,12 +19666,12 @@ void validateNode2111(const QJsonValue& value, ValidationContext& context, const
 
 void validateNode2112(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
+    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
 }
 
 void validateNode2113(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
-    if (!context.requireTypes(value, {JsonType::Boolean}, path)) return;
+    if (!context.requireTypes(value, {JsonType::Number}, path)) return;
 }
 
 void validateNode2114(const QJsonValue& value, ValidationContext& context, const QString& path)

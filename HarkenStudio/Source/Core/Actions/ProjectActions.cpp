@@ -1020,7 +1020,7 @@ ActionResult handleFilterItemProperty(ProjectManager* projectManager, ProjectIte
 bool claimsVoiceLimitItemProperty(ProjectItem* item, const QString& propertyName)
 {
     return VoiceLimitAuthoring::isSupported(*item)
-        && (propertyName == QLatin1String(VoiceLimitAuthoring::kShareParentField)
+        && (propertyName == QLatin1String(VoiceLimitAuthoring::kIgnoreParentField)
             || VoiceLimitAuthoring::isLimitField(propertyName));
 }
 
@@ -1028,13 +1028,13 @@ ActionResult handleVoiceLimitItemProperty(ProjectManager* projectManager, Projec
                                           const QString& propertyName, const QJsonObject& args,
                                           const QObject* originator)
 {
-    const bool shareParent = propertyName == QLatin1String(VoiceLimitAuthoring::kShareParentField);
-    if (shareParent && !VoiceLimitAuthoring::canShareParent(*item))
-        return {false, {}, CommandError::kInvalidArguments, "A top-level object has no parent limit to share"};
-    if (shareParent && args.contains(QStringLiteral("platform_ids")))
-        return {false, {}, CommandError::kInvalidArguments, "Share Parent Limit is shared by all platforms"};
+    const bool ignoreParent = propertyName == QLatin1String(VoiceLimitAuthoring::kIgnoreParentField);
+    if (ignoreParent && !VoiceLimitAuthoring::canIgnoreParent(*item))
+        return {false, {}, CommandError::kInvalidArguments, "A top-level object has no parent limit to ignore"};
+    if (ignoreParent && args.contains(QStringLiteral("platform_ids")))
+        return {false, {}, CommandError::kInvalidArguments, "Ignore Parent Limit is shared by all platforms"};
     const WholeOverrideProperty group{
-        shareParent ? propertyName : QLatin1String(VoiceLimitAuthoring::kLimitField), QStringLiteral("Voice Limit"),
+        ignoreParent ? propertyName : QLatin1String(VoiceLimitAuthoring::kLimitField), QStringLiteral("Voice Limit"),
         VoiceLimitAuthoring::isLimitMember, VoiceLimitAuthoring::readProperty,
         VoiceLimitAuthoring::restoreProperty};
     return handleWholeOverrideProperty(group, projectManager, item, propertyName, args, originator);

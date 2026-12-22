@@ -24,7 +24,6 @@
 
 class QStackedWidget;
 class QCheckBox;
-class QLabel;
 
 namespace harken::studio {
 
@@ -183,7 +182,6 @@ private:
     QVector<ProjectItem*> voiceLimitTargets() const;
     bool voiceLimitEditable(const QString& field) const;
     QVariant voiceLimitValue(const QString& field) const;
-    void refreshParentVoiceLimits(QLabel& label) const;
     void refreshVoiceLimit(const QString& error = {});
     void commitVoiceLimit(const QString& field, const QVariant& value);
 

@@ -1,5 +1,4 @@
 #include "PropertyEditorEngine.h"
-#include "VoiceLimitFieldSchema.h"
 
 #include "Core/ActionManager.h"
 #include "Core/Components/VMixNode.h"
@@ -7,7 +6,6 @@
 #include "Core/ProjectManager.h"
 #include "Core/UndoCommands.h"
 #include "Core/VoiceLimitAuthoring.h"
-#include "Core/VoiceLimitResolution.h"
 #include "Widgets/Common/ParameterPresenter.h"
 #include "Widgets/Common/ParameterSlider.h"
 #include "Widgets/Shared/PlatformLocalMarker.h"
@@ -15,7 +13,6 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
-#include <QLabel>
 #include <QScopedValueRollback>
 #include <QSignalBlocker>
 
@@ -24,27 +21,16 @@
 namespace harken::studio {
 namespace {
 
-bool isShareParentField(const QString& field)
+bool isIgnoreParentField(const QString& field)
 {
-    return field == QLatin1String(VoiceLimitAuthoring::kShareParentField);
-}
-
-QString poolText(const VoiceLimitPool& pool)
-{
-    const auto* owner = ProjectManager::instance().findItemByGuid(pool.owner);
-    const auto link = QStringLiteral("<a href=\"%1\">%2</a>")
-        .arg(pool.owner.toString(QUuid::WithoutBraces), owner ? owner->name().toHtmlEscaped() : QString());
-    return (pool.limit.scope == VoiceLimitScope::PerEmitter
-        ? PropertyEditorEngine::tr("%1: %2 per emitter") : PropertyEditorEngine::tr("%1: %2"))
-        .arg(link, QString::number(pool.limit.maxInstances));
+    return field == QLatin1String(VoiceLimitAuthoring::kIgnoreParentField);
 }
 
 }
 
 bool PropertyEditorEngine::voiceLimitField(const QString& field)
 {
-    return isShareParentField(field) || field == QLatin1String(kParentVoiceLimitsField)
-        || VoiceLimitAuthoring::isLimitField(field);
+    return isIgnoreParentField(field) || VoiceLimitAuthoring::isLimitField(field);
 }
 
 QVector<ProjectItem*> PropertyEditorEngine::voiceLimitTargets() const
@@ -60,8 +46,8 @@ bool PropertyEditorEngine::voiceLimitEditable(const QString& field) const
 {
     const auto targets = voiceLimitTargets();
     return std::all_of(targets.begin(), targets.end(), [&](const ProjectItem* item) {
-        return item && (isShareParentField(field) ? VoiceLimitAuthoring::canShareParent(*item)
-                                                  : VoiceLimitAuthoring::isSupported(*item));
+        return item && (isIgnoreParentField(field) ? VoiceLimitAuthoring::canIgnoreParent(*item)
+                                                   : VoiceLimitAuthoring::isSupported(*item));
     });
 }
 
@@ -71,7 +57,7 @@ QVariant PropertyEditorEngine::voiceLimitValue(const QString& field) const
     QVariant value;
     for (const auto* item : voiceLimitTargets()) {
         if (!item) return {};
-        if (isShareParentField(field) && !VoiceLimitAuthoring::canShareParent(*item)) continue;
+        if (isIgnoreParentField(field) && !VoiceLimitAuthoring::canIgnoreParent(*item)) continue;
         const auto state = VoiceLimitAuthoring::readProperty(*item, field, platform);
         if (!state) return {};
         const auto next = state->value.toVariant();
@@ -81,39 +67,18 @@ QVariant PropertyEditorEngine::voiceLimitValue(const QString& field) const
     return value;
 }
 
-void PropertyEditorEngine::refreshParentVoiceLimits(QLabel& label) const
-{
-    const auto platform = currentWorldPlatformScope(PlatformContextService::instance().context());
-    std::optional<std::vector<VoiceLimitPool>> shared;
-    for (const auto* item : voiceLimitTargets()) {
-        const auto pools = item ? VoiceLimitResolution::parentPools(*item, platform) : std::vector<VoiceLimitPool>{};
-        if (shared && *shared != pools) {
-            label.setText(tr("Mixed"));
-            return;
-        }
-        shared = pools;
-    }
-    QStringList rows;
-    for (const auto& pool : *shared) rows.append(poolText(pool));
-    label.setText(rows.isEmpty() ? tr("Not limited by parents") : rows.join(QStringLiteral("<br>")));
-}
-
 void PropertyEditorEngine::refreshVoiceLimit(const QString& error)
 {
     if (!currentItem_) return;
     const auto targets = voiceLimitTargets();
     const bool hasParent = std::any_of(targets.begin(), targets.end(), [](const ProjectItem* item) {
-        return item && VoiceLimitAuthoring::canShareParent(*item);
+        return item && VoiceLimitAuthoring::canIgnoreParent(*item);
     });
     const QScopedValueRollback guard(updating_, true);
     for (const auto& binding : bindings_) {
         if (!binding.widget || !voiceLimitField(binding.field)) continue;
-        if (binding.topicHost && !VoiceLimitAuthoring::isLimitField(binding.field))
+        if (binding.topicHost && isIgnoreParentField(binding.field))
             binding.topicHost->setVisible(hasParent);
-        if (auto* label = qobject_cast<QLabel*>(binding.widget.data())) {
-            refreshParentVoiceLimits(*label);
-            continue;
-        }
         const auto value = voiceLimitValue(binding.field);
         const bool mixed = !value.isValid();
         const QSignalBlocker blocker(innerWidget(binding.widget, binding.widgetType));

@@ -48,7 +48,7 @@ bool isSupported(const ProjectItem& item)
     return PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item.type) && item.comp<VMixNode>();
 }
 
-bool canShareParent(const ProjectItem& item)
+bool canIgnoreParent(const ProjectItem& item)
 {
     return isSupported(item) && item.parent()
         && PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item.parent()->type);
@@ -76,9 +76,9 @@ std::optional<PlayablePropertyStateV1> readProperty(
     const ProjectItem& item, const QString& field, PlatformScope scope, bool overlayOnly)
 {
     if (!isSupported(item)) return std::nullopt;
-    if (field == QLatin1String(kShareParentField)) {
+    if (field == QLatin1String(kIgnoreParentField)) {
         if (scope && overlayOnly) return PlayablePropertyStateV1{false, {}};
-        return PlayablePropertyStateV1{true, item.comp<VMixNode>()->shareParentVoiceLimit};
+        return PlayablePropertyStateV1{true, item.comp<VMixNode>()->ignoreParentVoiceLimit};
     }
     if (!isLimitField(field)) return std::nullopt;
     if (scope && overlayOnly) {
@@ -93,9 +93,9 @@ bool restoreProperty(ProjectItem& item, const QString& field,
 {
     if (!isSupported(item) || (scope && scope->isNull())) return false;
     auto& mix = *item.comp<VMixNode>();
-    if (field == QLatin1String(kShareParentField)) {
+    if (field == QLatin1String(kIgnoreParentField)) {
         if (scope || (state.present && !state.value.isBool())) return false;
-        mix.shareParentVoiceLimit = !state.present || state.value.toBool();
+        mix.ignoreParentVoiceLimit = state.present && state.value.toBool();
         return true;
     }
     if (!isLimitField(field)) return false;

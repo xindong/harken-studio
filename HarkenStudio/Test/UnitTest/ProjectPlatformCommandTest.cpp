@@ -188,13 +188,13 @@ TEST_F(ProjectPlatformCommand, VoiceLimitCommandsEditWholeOverridesAndReplay)
              std::pair{"voiceLimitMaxInstances", QJsonValue(3)},
              std::pair{"voiceLimitScope", QJsonValue("perEmitter")},
              std::pair{"voiceLimitBehavior", QJsonValue("stopOldest")},
-             std::pair{"shareParentVoiceLimit", QJsonValue(false)}}) {
+             std::pair{"ignoreParentVoiceLimit", QJsonValue(true)}}) {
         const auto result = edit(*sound, property, value);
         ASSERT_TRUE(result.success) << property << ": " << result.errorMessage.toStdString();
     }
     const VoiceLimit shared{true, 3, VoiceLimitScope::PerEmitter, VoiceLimitBehavior::StopOldest};
     EXPECT_EQ(limit, shared);
-    EXPECT_FALSE(sound->comp<VMixNode>()->shareParentVoiceLimit);
+    EXPECT_TRUE(sound->comp<VMixNode>()->ignoreParentVoiceLimit);
     ASSERT_TRUE(edit(*sound, "voiceLimitMaxInstances", 2, onPlatform).success);
     auto local = shared;
     local.maxInstances = 2;
@@ -214,8 +214,8 @@ TEST_F(ProjectPlatformCommand, VoiceLimitCommandsEditWholeOverridesAndReplay)
     rejected(*sound, "voiceLimitMaxInstances", 1.5);
     rejected(*sound, "voiceLimitScope", "bus");
     rejected(*sound, "voiceLimit", QJsonObject{{"enabled", true}});
-    rejected(*sound, "shareParentVoiceLimit", true, onPlatform);
-    rejected(*layer, "shareParentVoiceLimit", false);
+    rejected(*sound, "ignoreParentVoiceLimit", false, onPlatform);
+    rejected(*layer, "ignoreParentVoiceLimit", true);
     rejected(*manager().getMasterBusItem(), "voiceLimitEnabled", true);
     auto clearMember = onPlatform;
     clearMember.insert("override_operation", "clear_platform_override");
@@ -225,7 +225,7 @@ TEST_F(ProjectPlatformCommand, VoiceLimitCommandsEditWholeOverridesAndReplay)
     const auto copies = manager().duplicateItems({sound});
     ASSERT_EQ(copies.size(), 1u);
     EXPECT_EQ(copies.front()->comp<VMixNode>()->voiceLimit, shared);
-    EXPECT_FALSE(copies.front()->comp<VMixNode>()->shareParentVoiceLimit);
+    EXPECT_TRUE(copies.front()->comp<VMixNode>()->ignoreParentVoiceLimit);
     ASSERT_NE(copies.front()->platformOverrides.find(platform), nullptr);
     EXPECT_EQ(copies.front()->platformOverrides.find(platform)->voiceLimit, local);
     ASSERT_TRUE(undo().undo());
@@ -240,8 +240,8 @@ TEST_F(ProjectPlatformCommand, VoiceLimitCommandsEditWholeOverridesAndReplay)
     EXPECT_EQ(limit.behavior, shared.behavior);
     ASSERT_TRUE(edit(*sound, "voiceLimit", QJsonValue::Undefined, reset).success);
     EXPECT_EQ(limit, VoiceLimit{});
-    ASSERT_TRUE(edit(*sound, "shareParentVoiceLimit", QJsonValue::Undefined, reset).success);
-    EXPECT_TRUE(sound->comp<VMixNode>()->shareParentVoiceLimit);
+    ASSERT_TRUE(edit(*sound, "ignoreParentVoiceLimit", QJsonValue::Undefined, reset).success);
+    EXPECT_FALSE(sound->comp<VMixNode>()->ignoreParentVoiceLimit);
     for (int step = 0; step < 3; ++step) ASSERT_TRUE(undo().undo());
     EXPECT_EQ(authoredState(), edited);
     while (undo().undoStack()->canUndo()) ASSERT_TRUE(undo().undo());
@@ -293,15 +293,13 @@ TEST_F(ProjectPlatformCommand, VoiceLimitPoolsFollowTheHierarchySwitchesAndPlatf
     limit(gunshot, 3);
     EXPECT_EQ(pools(step, pc), (Chain{{sfx->guid(), 8}}));
     EXPECT_EQ(pools(gunshot, pc), (Chain{{gunshot->guid(), 3}, {sfx->guid(), 8}}));
-    EXPECT_EQ(chain(VoiceLimitResolution::parentPools(*gunshot, pc)), (Chain{{sfx->guid(), 8}}));
-    edit(gunshot, "shareParentVoiceLimit", false);
+    edit(gunshot, "ignoreParentVoiceLimit", true);
     EXPECT_EQ(pools(gunshot, pc), (Chain{{gunshot->guid(), 3}}));
-    EXPECT_TRUE(VoiceLimitResolution::parentPools(*gunshot, pc).empty());
     edit(gunshot, "voiceLimitEnabled", false);
     EXPECT_TRUE(pools(gunshot, pc).empty());
 
     limit(explosion, 4);
-    edit(explosion, "shareParentVoiceLimit", false);
+    edit(explosion, "ignoreParentVoiceLimit", true);
     limit(boom, 1);
     EXPECT_EQ(pools(boom, pc), (Chain{{boom->guid(), 1}, {explosion->guid(), 4}}));
 

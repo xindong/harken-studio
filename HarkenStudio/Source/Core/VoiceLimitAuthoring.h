@@ -5,11 +5,11 @@
 
 namespace harken::studio::VoiceLimitAuthoring {
 
-inline constexpr char kShareParentField[] = "shareParentVoiceLimit";
+inline constexpr char kIgnoreParentField[] = "ignoreParentVoiceLimit";
 inline constexpr char kLimitField[] = "voiceLimit";
 
 bool isSupported(const ProjectItem& item);
-bool canShareParent(const ProjectItem& item);
+bool canIgnoreParent(const ProjectItem& item);
 bool isLimitMember(const QString& field);
 bool isLimitField(const QString& field);
 

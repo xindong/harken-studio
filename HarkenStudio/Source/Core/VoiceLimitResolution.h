@@ -24,9 +24,6 @@ namespace VoiceLimitResolution {
 // The project-wide Global Max Voice Instances applies on top and is not listed.
 std::vector<VoiceLimitPool> pools(const ProjectItem& item, PlatformScope platform);
 
-// The part of pools() contributed by the objects above the item.
-std::vector<VoiceLimitPool> parentPools(const ProjectItem& item, PlatformScope platform);
-
 }
 
 }
