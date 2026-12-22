@@ -92,6 +92,7 @@ add_library(harkenizer_core STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/CanonicalRuntimeProjectAdapter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/CurrentWorldArtifactWriter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/CurrentWorldProjectAdapter.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/LegacyPackConversion.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/PackBuildPlan.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/PackBuildState.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/PackExportSelection.cpp
@@ -192,6 +193,7 @@ add_library(harkenizer_core STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/CanonicalRuntimeProjectAdapter.h
     ${CMAKE_CURRENT_SOURCE_DIR}/CurrentWorldArtifactWriter.h
     ${CMAKE_CURRENT_SOURCE_DIR}/CurrentWorldProjectAdapter.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/LegacyPackConversion.h
     ${CMAKE_CURRENT_SOURCE_DIR}/PackBuildPlan.h
     ${CMAKE_CURRENT_SOURCE_DIR}/PackBuildState.h
     ${CMAKE_CURRENT_SOURCE_DIR}/PackExportSelection.h

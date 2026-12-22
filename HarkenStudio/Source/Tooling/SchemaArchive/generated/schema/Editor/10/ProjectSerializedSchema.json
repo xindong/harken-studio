@@ -2913,59 +2913,81 @@
           "items": {
             "additionalProperties": false,
             "properties": {
-              "entryMode": {
+              "enterAt": {
                 "enum": [
-                  "InitialPosition",
-                  "EntryMarker"
+                  "EntryPoint",
+                  "SamePosition"
                 ],
                 "type": "string"
               },
-              "exitTiming": {
+              "exitAt": {
                 "enum": [
                   "Immediate",
-                  "NaturalEnd",
                   "NextBeat",
                   "NextMeasure",
-                  "ExitMarker"
+                  "ExitPoint"
                 ],
                 "type": "string"
               },
-              "source": {
-                "format": "uuid",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "sourceFadeOut": {
+              "fadeIn": {
                 "$ref": "#/$defs/transitionFade"
               },
-              "sourceTail": {
+              "fadeOut": {
+                "$ref": "#/$defs/transitionFade"
+              },
+              "postExit": {
                 "type": "boolean"
+              },
+              "preEntry": {
+                "type": "boolean"
+              },
+              "source": {
+                "oneOf": [
+                  {
+                    "enum": [
+                      "Any",
+                      "None"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "format": "uuid",
+                    "type": "string"
+                  }
+                ]
               },
               "target": {
-                "format": "uuid",
-                "type": [
-                  "string",
-                  "null"
+                "oneOf": [
+                  {
+                    "enum": [
+                      "Any",
+                      "None"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "format": "uuid",
+                    "type": "string"
+                  }
                 ]
               },
-              "targetFadeIn": {
-                "$ref": "#/$defs/transitionFade"
-              },
-              "targetLeadIn": {
-                "type": "boolean"
+              "whenLate": {
+                "enum": [
+                  "Postpone",
+                  "StayOnTime"
+                ],
+                "type": "string"
               }
             },
             "required": [
               "source",
               "target",
-              "exitTiming",
-              "sourceFadeOut",
-              "entryMode",
-              "targetFadeIn",
-              "sourceTail",
-              "targetLeadIn"
+              "enterAt",
+              "fadeOut",
+              "fadeIn",
+              "postExit",
+              "preEntry",
+              "whenLate"
             ],
             "type": "object"
           },

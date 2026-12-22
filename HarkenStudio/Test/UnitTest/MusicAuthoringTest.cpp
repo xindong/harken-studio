@@ -439,6 +439,100 @@ TEST_F(MusicAuthoringTest, CreatingInsideAPartContainerWrapsToo)
     EXPECT_TRUE(PartLayer::isPart(*track->parent));
 }
 
+TEST_F(MusicAuthoringTest, OnlyEditableTransitionFieldsAcceptEdits)
+{
+    auto* battle = create(nullptr, "Battle", Type::Segment);
+    auto* queue = create(nullptr, "Playlist", Type::Container);
+    auto* places = create(nullptr, "Places", Type::Container);
+    auto* lead = create(battle, "Lead", Type::Container);
+    ASSERT_TRUE(set(queue, "playType", 1).success);
+    for (ProjectItem* container : {places, lead}) {
+        ASSERT_TRUE(set(container, "mode", 4).success);
+        ASSERT_TRUE(set(container, "variableResponse", 1).success);
+    }
+    using Edit = std::pair<const char*, std::function<void(TransitionRuleDef&)>>;
+    const std::vector<Edit> edits{
+        {"exitAt", [](auto& rule) { rule.exitAt = TransitionExitAt::NextMeasure; }},
+        {"enterAt", [](auto& rule) { rule.enterAt = TransitionEnterAt::SamePosition; }},
+        {"fadeOut", [](auto& rule) { rule.fadeOut.durationSeconds = 1.0f; }},
+        {"fadeIn", [](auto& rule) { rule.fadeIn.durationSeconds = 1.0f; }},
+        {"postExit", [](auto& rule) { rule.postExit = false; }},
+        {"preEntry", [](auto& rule) { rule.preEntry = false; }},
+        {"whenLate", [](auto& rule) { rule.whenLate = TransitionWhenLate::StayOnTime; }}};
+    for (ProjectItem* container : {queue, places, lead}) {
+        auto* child = create(container, "First", container == lead ? Type::Track : Type::Sound);
+        const auto& selection = *container->comp<VSelection>();
+        const std::vector<TransitionEndpoint> endpoints{
+            TransitionEndpoint::any(), TransitionEndpoint::none(), TransitionEndpoint::of(child->guid)};
+        for (const auto& source : endpoints)
+            for (const auto& target : endpoints) {
+                TransitionTableDef table = canonicalTransitionTable();
+                TransitionRuleDef rule = canonicalTransitionRule();
+                rule.source = source;
+                rule.target = target;
+                if (!rule.isDefault()) table.rules.push_back(rule);
+                SCOPED_TRACE((container->name + QStringLiteral(": ") + source.toString()
+                              + QStringLiteral(" > ") + target.toString()).toStdString());
+                const bool possible = !(source.isNone() && target.isNone());
+                ASSERT_EQ(set(container, "transitions", table.toJson()).success, possible);
+                if (!possible) continue;
+                const QJsonObject effective = TransitionSemantics::effectiveJson(selection).last().toObject();
+                for (const auto& [field, edit] : edits) {
+                    SCOPED_TRACE(field);
+                    const QString name = QString::fromLatin1(field);
+                    const bool fixed = effective.value(QStringLiteral("locked")).toArray().contains(name)
+                        || effective.value(QStringLiteral("unused")).toArray().contains(name);
+                    TransitionTableDef edited = table;
+                    edit(edited.rules.back());
+                    EXPECT_EQ(set(container, "transitions", edited.toJson()).success, !fixed);
+                    ASSERT_TRUE(set(container, "transitions", table.toJson()).success);
+                }
+            }
+    }
+}
+
+TEST_F(MusicAuthoringTest, TransitionsFollowTheirLayerModeAndChildren)
+{
+    auto* places = create(nullptr, "Places", Type::Container);
+    auto* forest = create(places, "Forest", Type::Track);
+    auto* cave = create(places, "Cave", Type::Track);
+    EXPECT_FALSE(set(places, "transitions", canonicalTransitionTable().toJson()).success);
+    ASSERT_TRUE(set(places, "mode", 4).success);
+    ASSERT_TRUE(set(places, "variableResponse", 1).success);
+    const auto& selection = *places->comp<VSelection>();
+    TransitionTableDef table = canonicalTransitionTable();
+    TransitionRuleDef rule = canonicalTransitionRule();
+    rule.source = TransitionEndpoint::of(forest->guid);
+    rule.target = TransitionEndpoint::none();
+    rule.exitAt = TransitionExitAt::NextMeasure;
+    ASSERT_TRUE(table.addRule(rule));
+    rule.source = TransitionEndpoint::of(cave->guid);
+    rule.exitAt.reset();
+    ASSERT_TRUE(table.addRule(rule));
+    ASSERT_TRUE(set(places, "transitions", table.toJson()).success);
+    const auto exits = [&] {
+        std::vector<TransitionExitAt> result;
+        for (const auto& row : selection.transitions.rules)
+            result.push_back(TransitionSemantics::effectiveRule(selection, row).exitAt.value);
+        return result;
+    };
+    using Exit = TransitionExitAt;
+    EXPECT_EQ(exits(), (std::vector{Exit::ExitPoint, Exit::NextMeasure, Exit::ExitPoint}));
+
+    auto* battle = create(nullptr, "Battle", Type::Segment);
+    expectReversible("enter a Segment", [&] { ASSERT_TRUE(manager().moveItem(places, battle)); });
+    EXPECT_EQ(selection.transitions, table);
+    EXPECT_EQ(exits(), (std::vector{Exit::NextBeat, Exit::NextMeasure, Exit::NextBeat}));
+
+    ASSERT_TRUE(set(places, "variableResponse", 0).success);
+    EXPECT_FALSE(set(places, "transitions", canonicalTransitionTable().toJson()).success);
+    EXPECT_EQ(selection.transitions, table);
+    expectReversible("delete an endpoint", [&] { ASSERT_TRUE(manager().deleteItem(forest)); });
+    EXPECT_EQ(selection.transitions.rules.size(), 2u);
+    ASSERT_TRUE(set(places, "variableResponse", 1).success);
+    EXPECT_EQ(exits(), (std::vector{Exit::NextBeat, Exit::NextBeat}));
+}
+
 TEST_F(MusicAuthoringTest, SavedProjectsReadBackUnchanged)
 {
     auto* music = create(nullptr, "Music", Type::Container);

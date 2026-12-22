@@ -3284,9 +3284,8 @@ void MainWindow::wireInspectorPanelSignals(InspectorPanel* panel)
         [this](int, const QString&, const QString&) { refreshInspectorDockTitles(); });
 
     connect(panel, &InspectorPanel::editorLaunchRequested, this,
-        [this](int, const QString& slot, ProjectItem* item,
-               const PlacementContext* placement) {
-            openEditorForSlot(slot, item, placement);
+        [this](int, const QString& slot, ProjectItem* item, const PlacementContext*) {
+            openEditorForSlot(slot, item);
         });
 }
 
@@ -3300,8 +3299,7 @@ void MainWindow::locateProjectItem(uint32_t objectID)
     }
 }
 
-void MainWindow::openEditorForSlot(const QString& slot, ProjectItem* item,
-                                   const PlacementContext* placement)
+void MainWindow::openEditorForSlot(const QString& slot, ProjectItem* item)
 {
     if (EditorLaunchMap::isSlotDisabled(slot)) {
         if (statusBar())
@@ -3315,11 +3313,7 @@ void MainWindow::openEditorForSlot(const QString& slot, ProjectItem* item,
             statusBar()->showMessage(tr("The editor for this section is coming soon."), 4000);
         return;
     }
-    const std::optional<PlacementContext> context = placement
-        ? std::optional<PlacementContext>(*placement) : std::nullopt;
-    QWidget* editor = openStandaloneEditor(type, item);
-    if (auto* grid = qobject_cast<GridEditorPanel*>(editor))
-        grid->setPlacementContext(context);
+    openStandaloneEditor(type, item);
 }
 
 void MainWindow::showInspectorForItem(InspectorPanel* panel, ProjectItem* item)

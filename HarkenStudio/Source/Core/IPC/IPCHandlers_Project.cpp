@@ -1,13 +1,18 @@
 #include "IPCServerInternal.h"
 #include "ComponentCatalog.h"
+#include "../Components/VSelection.h"
+#include "../Components/VTime.h"
 #include "ItemTypeCatalog.h"
 #include "../FieldGroupJson.h"
 #include "Tooling/Harkenizer/Core/PackBuildPlan.h"
 #include "../PackGenerationRecord.h"
+#include "../PartLayer.h"
 #include "../ProjectLanguageSemantics.h"
 #include "../ProjectUpgradeManager.h"
 #include "../ProjectUpgradeMessages.h"
 #include "../RuntimeCapabilityMatrix.h"
+#include "../Timeline/TimeInheritance.h"
+#include "../TransitionSemantics.h"
 
 #include <QDir>
 #include <QJsonDocument>
@@ -849,6 +854,15 @@ QJsonObject IPCServer::handleGetItemInfo(const QJsonObject& args)
     });
     if (!components.isEmpty())
         info.insert("components", components);
+
+    if (const auto* time = item->comp<VTime>(); time && TimeInheritance::carriesTime(*item))
+        info.insert("effectiveTime", QJsonObject{
+            {QStringLiteral("tempo"), time->effective.tempo()},
+            {QStringLiteral("timeSignature"), time->effective.timeSignature()}});
+    if (const auto* selection = item->comp<VSelection>(); selection && TransitionSemantics::applies(*selection))
+        info.insert("effectiveTransitions", TransitionSemantics::effectiveJson(*selection));
+    if (const auto* segment = PartLayer::owningSegment(*item))
+        info.insert("owningSegment", segment->guid.toString(QUuid::WithoutBraces));
 
     if (PlayablePropertyAuthoringV1::isDefinitionType(item->type))
         info.insert(QLatin1String(harkenplayableproperties::studio::kEnvelopeJsonKeyV1),

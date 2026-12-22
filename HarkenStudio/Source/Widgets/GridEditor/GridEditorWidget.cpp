@@ -258,18 +258,10 @@ void GridEditorWidget::setPinned(bool pinned)
 
 void GridEditorWidget::bindItem(ProjectItem* item)
 {
-    if (item != boundItem_) {
+    if (item != boundItem_)
         drillPath_.clear();
-        placement_.reset();
-    }
     boundItem_ = item;
     refreshFromModel();
-}
-
-void GridEditorWidget::setPlacementContext(const std::optional<PlacementContext>& placement)
-{
-    placement_ = placement;
-    transitionTable_->setPlacementContext(displayItem_ == boundItem_ ? placement_ : std::nullopt);
 }
 
 void GridEditorWidget::clearEditor()
@@ -334,7 +326,6 @@ void GridEditorWidget::refreshFromModel()
                                  : blend ? static_cast<QWidget*>(mixingEditor_)
                                          : static_cast<QWidget*>(selectionList_));
     transitionTable_->setBoundItem(displayItem_);
-    transitionTable_->setPlacementContext(displayItem_ == boundItem_ ? placement_ : std::nullopt);
     refreshTransitionSection();
     stack_->setCurrentWidget(gridPage_);
     refreshChrome();
@@ -343,9 +334,7 @@ void GridEditorWidget::refreshFromModel()
 void GridEditorWidget::refreshTransitionSection()
 {
     gridPage_->setSectionVisible(transitionSection_, displayItem_
-        && TransitionSemantics::transitionMountState(*displayItem_,
-               currentWorldPlatformScope(PlatformContextService::instance().context()))
-            == TransitionMountState::Editable);
+        && TransitionSemantics::applies(*displayItem_));
 }
 
 void GridEditorWidget::rebuildCrumbs(const std::vector<ProjectItem*>& chain)

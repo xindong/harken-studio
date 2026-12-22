@@ -11,15 +11,12 @@
 #include <algorithm>
 #include <functional>
 #include <optional>
-#include <utility>
 
 class QObject;
 
 namespace harken::studio {
 
 struct ProjectItem;
-
-using TransitionEndpoints = std::pair<std::optional<QUuid>, std::optional<QUuid>>;
 
 namespace TransitionRuleEditing {
 

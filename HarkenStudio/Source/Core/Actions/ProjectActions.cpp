@@ -1627,11 +1627,6 @@ bool validGridTableJson(ProjectManager* projectManager, ProjectItem* owner,
     return true;
 }
 
-TimelineValidation validateSelectionActivation(const ProjectItem& item, const VSelection& candidate)
-{
-    return AuthoringPolicy::validateTransitionActivation(item, candidate);
-}
-
 void applySelectionTransitions(uint32_t objectID,
                                const TransitionTableDef& transitions)
 {
@@ -1659,33 +1654,33 @@ ActionResult handleSelectionTransitionsProperty(
         return {false, {}, "INVALID_ARGS", parseError};
 
     auto* selection = item->comp<VSelection>();
+    if (!TransitionSemantics::applies(*selection))
+        return {false, {}, "TRANSITIONS_UNUSED",
+                "Only a Queue outside a Segment and a Match Container with Live response have transitions"};
     const TransitionTableDef oldTransitions = selection->transitions;
-    const auto authoring = AuthoringPolicy::validateTransitions(*parsed, &oldTransitions);
+    const auto authoring = TransitionSemantics::validateEdit(*selection, *parsed);
     if (!authoring)
-        return {false, {}, "AUTHORING_RESTRICTED", authoring.message};
+        return {false, {}, authoring.error == TransitionError::LockedField
+                    ? "TRANSITION_FIELD_LOCKED" : "AUTHORING_RESTRICTED", authoring.message};
 
     for (size_t index = 0; index < parsed->rules.size(); ++index) {
         const TransitionRuleDef& rule = parsed->rules[index];
-        const auto previous = std::find_if(oldTransitions.rules.begin(), oldTransitions.rules.end(),
-            [&](const auto& old) { return old.source == rule.source && old.target == rule.target; });
-        const bool retained = previous != oldTransitions.rules.end() && *previous == rule;
-        if (!retained)
-            for (const auto* reference : {&rule.source, &rule.target}) {
-                if (!*reference) continue;
-                const auto validity = validateAuthoredReference(
-                    projectManager, projectManager->findItemByGuid(**reference));
+        const int previous = oldTransitions.indexOf(rule);
+        const bool retained = previous >= 0 && oldTransitions.rules[previous] == rule;
+        for (const auto* endpoint : {&rule.source, &rule.target}) {
+            if (!endpoint->isChild()) continue;
+            const ProjectItem* candidate = projectManager->findItemByGuid(endpoint->child);
+            if (!retained) {
+                const auto validity = validateAuthoredReference(projectManager, candidate);
                 if (!validity)
                     return {false, {}, "AUTHORING_RESTRICTED", validity.message};
             }
-        for (const auto* endpoint : {&rule.source, &rule.target}) {
-            if (!*endpoint) continue;
-            const ProjectItem* candidate = projectManager->findItemByGuid(**endpoint);
             if (!candidate
                 || !TransitionSemantics::isEndpointCandidate(*item, *candidate)) {
                 return {false, {}, "INVALID_TARGET",
                         QStringLiteral("Owner '%1' (%2), Transition rule %3 endpoint %4: %5")
                             .arg(item->name, item->guid.toString(QUuid::WithoutBraces))
-                            .arg(index).arg((**endpoint).toString(QUuid::WithoutBraces),
+                            .arg(index).arg(endpoint->toString(),
                                 candidate ? QStringLiteral("target is not a legal direct child")
                                           : QStringLiteral("target does not exist"))};
             }
@@ -1860,8 +1855,6 @@ ActionResult handleSelectionsProperty(ProjectManager* manager, ProjectItem* item
     candidate.selections = *parsed;
     if (!ContainerBehaviorSemantics::validateSelections(candidate, &error))
         return {false, {}, "INVALID_SELECTIONS", error};
-    const auto activation = validateSelectionActivation(*item, candidate);
-    if (!activation) return {false, {}, "AUTHORING_RESTRICTED", activation.message};
     const auto before = selection->selections;
     const auto after = *parsed;
     ActionResult result;
@@ -1930,9 +1923,6 @@ ActionResult handleSelectionItemProperty(ProjectManager* projectManager, Project
         failed.errorMessage = QString("Failed to set '%1' on '%2'").arg(propertyName, item->name);
         return failed;
     }
-    const auto activation = validateSelectionActivation(*item, candidate);
-    if (!activation)
-        return {false, {}, "AUTHORING_RESTRICTED", activation.message};
     QString selectionError;
     if (!ContainerBehaviorSemantics::validateSelections(candidate, &selectionError))
         return {false, {}, "INVALID_SELECTIONS", selectionError};

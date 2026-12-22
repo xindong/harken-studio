@@ -53,6 +53,7 @@ enum class CurrentWorldBuildDiagnosticKind
 {
     Definition,
     Container,
+    Capability,
     Action,
 };
 

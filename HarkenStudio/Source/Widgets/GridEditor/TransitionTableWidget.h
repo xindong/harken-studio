@@ -1,8 +1,6 @@
 #pragma once
 
 #include "Core/ExternalEditorSelection.h"
-#include "Core/PlacementContext.h"
-#include "Core/TransitionFieldGating.h"
 #include "Core/TransitionSemantics.h"
 #include "Widgets/TransitionFade/TransitionRuleEditing.h"
 
@@ -28,7 +26,6 @@ public:
     explicit TransitionTableWidget(QWidget* parent = nullptr);
 
     void setBoundItem(ProjectItem* item);
-    void setPlacementContext(const std::optional<PlacementContext>& placement);
 
 signals:
     void externalEditorRequested(const ExternalEditorSelection& selection);
@@ -44,11 +41,13 @@ private:
     void rebuildRows();
     QWidget* buildRow(int displayIndex, const TransitionRuleDef& rule);
     QWidget* buildEndpointCell(QWidget* row, const TransitionRuleDef& rule, bool source);
-    QWidget* buildExitCell(QWidget* row, const TransitionRuleDef& rule, const TransitionFieldGating& gating);
-    QWidget* buildEntryCell(QWidget* row, const TransitionRuleDef& rule, const TransitionFieldGating& gating);
+    QWidget* buildExitCell(QWidget* row, const TransitionRuleDef& rule,
+                           const TransitionField<TransitionExitAt>& exitAt);
+    QWidget* buildEntryCell(QWidget* row, const TransitionRuleDef& rule,
+                            const TransitionField<TransitionEnterAt>& enterAt);
     QWidget* buildSwitchCell(QWidget* row, const TransitionRuleDef& rule, const QString& name, const QString& topic,
                              const QString& label, const QString& description,
-                             const TransitionOptionEffect& effect, const QString& undoText,
+                             const TransitionField<bool>& value, const QString& undoText,
                              bool TransitionRuleDef::* field);
     QWidget* buildFadeCell(QWidget* row, const TransitionRuleDef& rule);
     void selectRow(int displayIndex);
@@ -58,10 +57,9 @@ private:
     bool updateRule(const Endpoints& endpoints, const std::function<void(TransitionRuleDef&)>& edit,
                     const QString& undoText);
     bool commit(const TransitionTableDef& candidate, const QString& undoText);
-    void setEndpoint(const Endpoints& endpoints, bool source, const std::optional<QUuid>& guid);
+    void setEndpoint(const Endpoints& endpoints, bool source, const TransitionEndpoint& endpoint);
 
     ProjectItem* boundItem_ = nullptr;
-    std::optional<PlacementContext> placement_;
     std::optional<Endpoints> selected_;
     std::vector<QWidget*> rows_;
     std::vector<Endpoints> rowEndpoints_;

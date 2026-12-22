@@ -32,13 +32,15 @@ TimelineValidation validateDependencies(const ProjectItem& item,
         }
         if (const auto* selection = current->comp<VSelection>()) {
             if (newAuthoring) {
-                const auto validity = validateTransitions(selection->transitions);
-                if (!validity) return validity;
+                const auto validity = selection->transitions.validate();
+                if (!validity)
+                    return TimelineValidation::failure(
+                        TimelineError::InvalidJson, validity.message, validity.index);
             }
             if (resolve)
                 for (const TransitionRuleDef& rule : selection->transitions.rules)
-                    for (const auto* reference : {&rule.source, &rule.target})
-                        if (*reference) pending.push_back(resolve(**reference));
+                    for (const auto* endpoint : {&rule.source, &rule.target})
+                        if (endpoint->isChild()) pending.push_back(resolve(endpoint->child));
         }
         if (const auto* action = current->comp<VAction>()) {
             const auto reference = [&](uint32_t objectID, const QString& name,
@@ -83,23 +85,6 @@ bool supportsObjectColorEditing()
     return false;
 }
 
-const std::vector<TransitionExitTiming>& allowedTransitionExitTimings()
-{
-    static const std::vector<TransitionExitTiming> timings{
-        TransitionExitTiming::Immediate,
-        TransitionExitTiming::NaturalEnd,
-        TransitionExitTiming::NextBeat,
-        TransitionExitTiming::NextMeasure,
-        TransitionExitTiming::ExitMarker};
-    return timings;
-}
-
-bool allowsTransitionExitTiming(TransitionExitTiming timing)
-{
-    const auto& timings = allowedTransitionExitTimings();
-    return std::find(timings.begin(), timings.end(), timing) != timings.end();
-}
-
 TimelineValidation validateTemplate(const QJsonObject& templateData)
 {
     std::vector<QJsonObject> pending;
@@ -142,40 +127,6 @@ TimelineValidation validateNewSubtree(const ProjectItem& item,
         if (!context) return context;
     }
     return validateDependencies(item, resolve, resolveObject, true);
-}
-
-TimelineValidation validateTransitions(const TransitionTableDef& replacement,
-                                       const TransitionTableDef*)
-{
-    const auto validity = replacement.validate();
-    if (!validity)
-        return TimelineValidation::failure(
-            TimelineError::InvalidJson, validity.message, validity.index);
-    for (size_t index = 0; index < replacement.rules.size(); ++index) {
-        const auto& rule = replacement.rules[index];
-        if (allowsTransitionExitTiming(rule.exitTiming)) continue;
-        return TimelineValidation::failure(
-            TimelineError::InvalidJson,
-            QStringLiteral("Unknown transition exit timing."),
-            static_cast<int>(index));
-    }
-    return TimelineValidation::success();
-}
-
-TimelineValidation validateTransitionActivation(const ProjectItem& container,
-                                                const VSelection& replacement,
-                                                PlatformScope scope)
-{
-    const auto* previous = container.comp<VSelection>();
-    if (!previous || TransitionSemantics::transitionMountState(container, scope)
-            == TransitionMountState::Editable)
-        return TimelineValidation::success();
-    ProjectItem candidate(container.name, container.type);
-    auto* selection = candidate.compOrCreate<VSelection>();
-    *selection = replacement;
-    if (TransitionSemantics::transitionMountState(candidate, scope) != TransitionMountState::Editable)
-        return TimelineValidation::success();
-    return validateTransitions(previous->transitions);
 }
 
 }

@@ -93,10 +93,6 @@ add_library(harken_studio_core STATIC
     VariableRangeEditing.h
     BindingEditing.cpp
     BindingEditing.h
-    TransitionFieldGating.cpp
-    TransitionFieldGating.h
-    TransitionRehearsal.cpp
-    TransitionRehearsal.h
     StructureSettlement.cpp
     StructureSettlement.h
     Timeline/TimelineEditing.cpp

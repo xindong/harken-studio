@@ -9,8 +9,6 @@ namespace harken::studio::AuthoringPolicy {
 using ObjectResolver = std::function<const ProjectItem*(uint32_t)>;
 
 bool supportsObjectColorEditing();
-const std::vector<TransitionExitTiming>& allowedTransitionExitTimings();
-bool allowsTransitionExitTiming(TransitionExitTiming timing);
 TimelineValidation validateTemplate(const QJsonObject& templateData);
 TimelineValidation validateTimeline(const ProjectItem& item,
                                     const TimelineItemResolver& resolve,
@@ -19,10 +17,5 @@ TimelineValidation validateNewSubtree(const ProjectItem& item,
                                       const ProjectItem* destinationParent,
                                       const TimelineItemResolver& resolve,
                                       const ObjectResolver& resolveObject = {});
-TimelineValidation validateTransitions(const TransitionTableDef& replacement,
-                                       const TransitionTableDef* previous = nullptr);
-TimelineValidation validateTransitionActivation(const ProjectItem& container,
-                                                const VSelection& replacement,
-                                                PlatformScope scope = std::nullopt);
 
 }

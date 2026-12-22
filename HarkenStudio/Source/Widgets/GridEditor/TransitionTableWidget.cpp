@@ -1,13 +1,11 @@
 #include "TransitionTableWidget.h"
 
 #include "Core/ActionStepUtils.h"
-#include "Core/AuthoringPolicy.h"
+#include "Core/Components/VSelection.h"
 #include "Core/ContextInfo.h"
 #include "Core/ItemTypeCatalog.h"
-#include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
 #include "Core/QtControlSkin.h"
-#include "Core/TransitionFieldGating.h"
 #include "Widgets/Common/LayoutDebugTint.h"
 #include "Widgets/Common/ListFooter.h"
 #include "Widgets/Common/TableWidget.h"
@@ -32,62 +30,21 @@ namespace harken::studio {
 
 namespace {
 
-ProjectItem* findItem(const std::optional<QUuid>& guid)
+QString exitAtText(TransitionExitAt exitAt)
 {
-    return guid ? ProjectManager::instance().findItemByGuid(*guid) : nullptr;
-}
-
-TimelineItemResolver itemResolver()
-{
-    return [](const QUuid& guid) { return ProjectManager::instance().findItemByGuid(guid); };
-}
-
-QString exitTimingText(TransitionExitTiming timing)
-{
-    switch (timing) {
-        case TransitionExitTiming::Immediate:   return TransitionTableWidget::tr("Immediate");
-        case TransitionExitTiming::NaturalEnd:  return TransitionTableWidget::tr("Natural End");
-        case TransitionExitTiming::NextBeat:    return TransitionTableWidget::tr("Next Beat");
-        case TransitionExitTiming::NextMeasure: return TransitionTableWidget::tr("Next Measure");
-        case TransitionExitTiming::ExitMarker:  return TransitionTableWidget::tr("Exit Marker");
+    switch (exitAt) {
+        case TransitionExitAt::Immediate:   return TransitionTableWidget::tr("Immediate");
+        case TransitionExitAt::NextBeat:    return TransitionTableWidget::tr("Next Beat");
+        case TransitionExitAt::NextMeasure: return TransitionTableWidget::tr("Next Measure");
+        case TransitionExitAt::ExitPoint:   return TransitionTableWidget::tr("Exit Point");
     }
     return QString();
 }
 
-QString exitTimingDescription(TransitionExitTiming timing)
+QString enterAtText(TransitionEnterAt enterAt)
 {
-    switch (timing) {
-        case TransitionExitTiming::Immediate:   return TransitionTableWidget::tr("Leave the source as soon as the transition is requested.");
-        case TransitionExitTiming::NaturalEnd:  return TransitionTableWidget::tr("Leave the source when it finishes playing.");
-        case TransitionExitTiming::NextBeat:    return TransitionTableWidget::tr("Leave the source on its next beat.");
-        case TransitionExitTiming::NextMeasure: return TransitionTableWidget::tr("Leave the source at the start of its next measure.");
-        case TransitionExitTiming::ExitMarker:  return TransitionTableWidget::tr("Leave the source at its exit marker.");
-    }
-    return QString();
-}
-
-QString entryModeText(TransitionEntryMode mode)
-{
-    return mode == TransitionEntryMode::InitialPosition ? TransitionTableWidget::tr("Initial Position")
-                                                        : TransitionTableWidget::tr("Entry Marker");
-}
-
-QString entryModeDescription(TransitionEntryMode mode)
-{
-    return mode == TransitionEntryMode::InitialPosition
-        ? TransitionTableWidget::tr("Start the target from its beginning at the transition point.")
-        : TransitionTableWidget::tr("Start the target so its entry marker lands on the transition point.");
-}
-
-QString effectToolTip(const QString& description, const TransitionOptionEffect& effect)
-{
-    return effect.note.isEmpty() ? description : description + QStringLiteral("\n\n") + effect.note;
-}
-
-void showEffect(QWidget* widget, const QString& description, const TransitionOptionEffect& effect, bool active)
-{
-    widget->setToolTip(active ? effectToolTip(description, effect) : description);
-    QtControlSkin::setSemanticProperty(widget, "inputInvalid", active && !effect.effective());
+    return enterAt == TransitionEnterAt::EntryPoint ? TransitionTableWidget::tr("Entry Point")
+                                                    : TransitionTableWidget::tr("Same Position");
 }
 
 QToolButton* createChevron(QWidget* parent, const QString& name, const QString& toolTip)
@@ -145,8 +102,6 @@ TransitionTableWidget::TransitionTableWidget(QWidget* parent)
     connect(removeButton_, &QToolButton::clicked, this, [this] { removeSelected(); });
 
     auto& manager = ProjectManager::instance();
-    connect(&PlatformContextService::instance(), &PlatformContextService::contextChanged,
-            this, [this](const PlatformContext&) { rebuildRows(); });
     connect(&manager, &ProjectManager::itemPropertyChanged, this,
             [this](ProjectItem* item, const QString& property, const QObject*) {
         if (selfWriting_ || !boundItem_)
@@ -180,17 +135,9 @@ TransitionTableWidget::TransitionTableWidget(QWidget* parent)
 
 void TransitionTableWidget::setBoundItem(ProjectItem* item)
 {
-    if (boundItem_ != item) {
+    if (boundItem_ != item)
         selected_.reset();
-        placement_.reset();
-    }
     boundItem_ = item;
-    rebuildRows();
-}
-
-void TransitionTableWidget::setPlacementContext(const std::optional<PlacementContext>& placement)
-{
-    placement_ = placement;
     rebuildRows();
 }
 
@@ -221,7 +168,7 @@ void TransitionTableWidget::rebuildRows()
         for (size_t display = 0; display < order.size(); ++display) {
             const TransitionRuleDef& rule = rules->rules[static_cast<size_t>(order[display])];
             layout->addWidget(buildRow(static_cast<int>(display), rule));
-            rowEndpoints_.push_back({rule.source, rule.target});
+            rowEndpoints_.push_back(rule.endpoints());
         }
     }
     table_->refreshLayout();
@@ -250,22 +197,22 @@ QWidget* TransitionTableWidget::buildRow(int displayIndex, const TransitionRuleD
     auto* number = table_->createRowNumber(row, displayIndex);
     number->setObjectName(QStringLiteral("transitionRuleNumber"));
 
-    const TransitionFieldGating gating = TransitionSemantics::gatingFor(
-        *boundItem_, rule, placement_ ? &*placement_ : nullptr, itemResolver());
+    const EffectiveTransitionRule effective =
+        TransitionSemantics::effectiveRule(*boundItem_->comp<VSelection>(), rule);
 
     const QList<QWidget*> cells{
         number,
         buildEndpointCell(row, rule, true),
-        buildExitCell(row, rule, gating),
+        buildExitCell(row, rule, effective.exitAt),
         buildSwitchCell(row, rule, QStringLiteral("transitionSourceTail"), QStringLiteral("transition.sourceTail"),
                         tr("Source Tail"), tr("Keep playing the source content after its exit marker."),
-                        gating.sourceTail, tr("Set Transition Source Tail"), &TransitionRuleDef::sourceTail),
+                        effective.postExit, tr("Set Transition Post-Exit"), &TransitionRuleDef::postExit),
         buildEndpointCell(row, rule, false),
-        buildEntryCell(row, rule, gating),
+        buildEntryCell(row, rule, effective.enterAt),
         buildSwitchCell(row, rule, QStringLiteral("transitionTargetLeadIn"), QStringLiteral("transition.targetLeadIn"),
                         tr("Target Lead-In"),
                         tr("Play the target content before its entry marker ahead of the transition point."),
-                        gating.targetLeadIn, tr("Set Transition Target Lead-In"), &TransitionRuleDef::targetLeadIn),
+                        effective.preEntry, tr("Set Transition Pre-Entry"), &TransitionRuleDef::preEntry),
         buildFadeCell(row, rule)};
     for (QWidget* cell : cells)
         layout->addWidget(cell);
@@ -290,14 +237,17 @@ QWidget* TransitionTableWidget::buildEndpointCell(QWidget* row, const Transition
         chevron->setEnabled(false);
         auto* any = new QLabel(QStringLiteral("*"), cell);
         any->setAlignment(Qt::AlignCenter);
-        any->setToolTip(TransitionSemantics::defaultRuleEndpointReason());
+        any->setToolTip(tr("The default rule matches every transition that no other rule covers"));
         QtControlSkin::setSemanticProperty(any, "textRole", QStringLiteral("muted"));
         cell->addWidget(any);
         return cell;
     }
 
-    const std::optional<QUuid>& endpoint = source ? rule.source : rule.target;
-    const Endpoints endpoints{rule.source, rule.target};
+    const TransitionEndpoint& endpoint = source ? rule.source : rule.target;
+    const TransitionEndpoint& other = source ? rule.target : rule.source;
+    const Endpoints endpoints = rule.endpoints();
+    const ProjectItem* child = endpoint.isChild()
+        ? ProjectManager::instance().findItemByGuid(endpoint.child) : nullptr;
     auto* reference = new ObjectRefWidget(cell);
     reference->setObjectName(source ? QStringLiteral("transitionSourceRef")
                                     : QStringLiteral("transitionTargetRef"));
@@ -305,8 +255,8 @@ QWidget* TransitionTableWidget::buildEndpointCell(QWidget* row, const Transition
     reference->setCompactPickable(true);
     reference->setRequired(false);
     reference->setClearSupport(true);
-    reference->setEmptyText(QStringLiteral("*"));
-    reference->setSupplementalToolTip(endpoint ? QString() : tr("* (Any)"));
+    reference->setEmptyText(endpoint.isNone() ? tr("None") : QStringLiteral("*"));
+    reference->setSupplementalToolTip(endpoint.isAny() ? tr("* (Any)") : QString());
     reference->setSelectorTitle(source ? tr("Select Source") : tr("Select Target"));
     reference->setFilterTypes(EditorUtils::userFacingActionStepTargetTypes(VActionStep::Type::Play));
     reference->setDirectChildParentGuid(boundItem_->guid);
@@ -316,35 +266,39 @@ QWidget* TransitionTableWidget::buildEndpointCell(QWidget* row, const Transition
         return boundItem_ && item && ItemTypeCatalog::isUserFacingType(item->type)
             && TransitionSemantics::isEndpointCandidate(*boundItem_, *item);
     });
-    if (endpoint && !findItem(endpoint))
-        reference->setUnresolvedReference(endpoint->toString(QUuid::WithoutBraces));
+    if (endpoint.isChild() && !child)
+        reference->setUnresolvedReference(endpoint.toString());
     else
-        reference->setCurrentObjectID(endpoint ? findItem(endpoint)->objectID : 0);
+        reference->setCurrentObjectID(child ? child->objectID : 0);
     connect(reference, &ObjectRefWidget::objectChanged, this,
             [this, endpoints, source, generation = generation_](uint32_t id) {
         if (generation != generation_)
             return;
         const ProjectItem* item = id ? ProjectManager::instance().findItemByObjectID(id) : nullptr;
-        setEndpoint(endpoints, source, item ? std::make_optional(item->guid) : std::nullopt);
+        setEndpoint(endpoints, source, item ? TransitionEndpoint::of(item->guid) : TransitionEndpoint::any());
     });
     cell->addWidget(reference);
 
     auto* menu = new QMenu(chevron);
     menu->setObjectName(QStringLiteral("transitionEndpointMenu"));
     menu->setToolTipsVisible(true);
-    const Endpoints anyEndpoints = source ? Endpoints{std::nullopt, rule.target}
-                                          : Endpoints{rule.source, std::nullopt};
-    auto* any = menu->addAction(tr("* (Any)"), this, [this, endpoints, source, generation = generation_] {
-        if (generation == generation_)
-            setEndpoint(endpoints, source, std::nullopt);
-    });
-    any->setObjectName(QStringLiteral("transitionEndpointAny"));
-    any->setCheckable(true);
-    any->setChecked(!endpoint);
-    const bool anyTaken = endpoint && TransitionRuleEditing::find(boundItem_, anyEndpoints);
-    any->setEnabled(endpoint && !anyTaken);
-    if (anyTaken)
-        any->setToolTip(tr("A rule for this combination already exists"));
+    const auto addKind = [&](const QString& text, const TransitionEndpoint& kind, const QString& name) {
+        auto* action = menu->addAction(text, this, [this, endpoints, source, kind, generation = generation_] {
+            if (generation == generation_)
+                setEndpoint(endpoints, source, kind);
+        });
+        const bool current = endpoint == kind;
+        const bool taken = !current && TransitionRuleEditing::find(boundItem_,
+            source ? Endpoints{kind, other} : Endpoints{other, kind});
+        action->setObjectName(name);
+        action->setCheckable(true);
+        action->setChecked(current);
+        action->setEnabled(!current && !taken && !(kind.isNone() && other.isNone()));
+        if (taken)
+            action->setToolTip(tr("A rule for this combination already exists"));
+    };
+    addKind(tr("* (Any)"), TransitionEndpoint::any(), QStringLiteral("transitionEndpointAny"));
+    addKind(tr("None"), TransitionEndpoint::none(), QStringLiteral("transitionEndpointNone"));
     auto* select = menu->addAction(tr("Select Child..."), this, [reference, chevron] {
         reference->openSelector(chevron);
     });
@@ -359,27 +313,23 @@ QWidget* TransitionTableWidget::buildEndpointCell(QWidget* row, const Transition
 }
 
 QWidget* TransitionTableWidget::buildExitCell(QWidget* row, const TransitionRuleDef& rule,
-                                              const TransitionFieldGating& gating)
+                                              const TransitionField<TransitionExitAt>& exitAt)
 {
     auto* cell = table_->createCell(row);
     cell->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto* combo = new QComboBox(cell);
-    combo->setObjectName(QStringLiteral("transitionExitTiming"));
-    ContextInfo::tag(combo, ContextTopic::forPanel(QStringLiteral("transition.exit")));
-    for (TransitionExitTiming timing : AuthoringPolicy::allowedTransitionExitTimings()) {
-        combo->addItem(exitTimingText(timing), static_cast<int>(timing));
-        combo->setItemData(combo->count() - 1,
-                           effectToolTip(exitTimingDescription(timing), gating.exit(timing)), Qt::ToolTipRole);
-    }
-    combo->setCurrentIndex(combo->findData(static_cast<int>(rule.exitTiming)));
-    showEffect(combo, exitTimingDescription(rule.exitTiming), gating.exit(rule.exitTiming), true);
+    combo->setObjectName(QStringLiteral("transitionExitAt"));
+    ContextInfo::tag(combo, ContextTopic::forPanel(QStringLiteral("transition.exitAt")));
+    for (TransitionExitAt value : {TransitionExitAt::Immediate, TransitionExitAt::NextBeat, TransitionExitAt::NextMeasure, TransitionExitAt::ExitPoint})
+        combo->addItem(exitAtText(value), static_cast<int>(value));
+    combo->setCurrentIndex(combo->findData(static_cast<int>(exitAt.value)));
+    combo->setEnabled(exitAt.editable());
     connect(combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            [this, combo, endpoints = Endpoints{rule.source, rule.target}, generation = generation_] {
+            [this, combo, endpoints = rule.endpoints(), generation = generation_] {
         if (generation != generation_)
             return;
-        const auto timing = static_cast<TransitionExitTiming>(combo->currentData().toInt());
-        updateRule(endpoints, [timing](TransitionRuleDef& rule) { rule.exitTiming = timing; },
-                   tr("Set Transition Exit Timing"));
+        const auto value = static_cast<TransitionExitAt>(combo->currentData().toInt());
+        updateRule(endpoints, [value](TransitionRuleDef& rule) { rule.exitAt = value; }, tr("Set Transition Exit At"));
         rebuildRows();
     });
     cell->addWidget(combo);
@@ -387,27 +337,23 @@ QWidget* TransitionTableWidget::buildExitCell(QWidget* row, const TransitionRule
 }
 
 QWidget* TransitionTableWidget::buildEntryCell(QWidget* row, const TransitionRuleDef& rule,
-                                               const TransitionFieldGating& gating)
+                                              const TransitionField<TransitionEnterAt>& enterAt)
 {
     auto* cell = table_->createCell(row);
     cell->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto* combo = new QComboBox(cell);
-    combo->setObjectName(QStringLiteral("transitionEntryMode"));
-    ContextInfo::tag(combo, ContextTopic::forPanel(QStringLiteral("transition.entry")));
-    for (TransitionEntryMode mode : {TransitionEntryMode::InitialPosition, TransitionEntryMode::EntryMarker}) {
-        combo->addItem(entryModeText(mode), static_cast<int>(mode));
-        combo->setItemData(combo->count() - 1,
-                           effectToolTip(entryModeDescription(mode), gating.entry(mode)), Qt::ToolTipRole);
-    }
-    combo->setCurrentIndex(combo->findData(static_cast<int>(rule.entryMode)));
-    showEffect(combo, entryModeDescription(rule.entryMode), gating.entry(rule.entryMode), true);
+    combo->setObjectName(QStringLiteral("transitionEnterAt"));
+    ContextInfo::tag(combo, ContextTopic::forPanel(QStringLiteral("transition.enterAt")));
+    for (TransitionEnterAt value : {TransitionEnterAt::EntryPoint, TransitionEnterAt::SamePosition})
+        combo->addItem(enterAtText(value), static_cast<int>(value));
+    combo->setCurrentIndex(combo->findData(static_cast<int>(enterAt.value)));
+    combo->setEnabled(enterAt.editable());
     connect(combo, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            [this, combo, endpoints = Endpoints{rule.source, rule.target}, generation = generation_] {
+            [this, combo, endpoints = rule.endpoints(), generation = generation_] {
         if (generation != generation_)
             return;
-        const auto mode = static_cast<TransitionEntryMode>(combo->currentData().toInt());
-        updateRule(endpoints, [mode](TransitionRuleDef& rule) { rule.entryMode = mode; },
-                   tr("Set Transition Entry Mode"));
+        const auto value = static_cast<TransitionEnterAt>(combo->currentData().toInt());
+        updateRule(endpoints, [value](TransitionRuleDef& rule) { rule.enterAt = value; }, tr("Set Transition Enter At"));
         rebuildRows();
     });
     cell->addWidget(combo);
@@ -416,7 +362,7 @@ QWidget* TransitionTableWidget::buildEntryCell(QWidget* row, const TransitionRul
 
 QWidget* TransitionTableWidget::buildSwitchCell(QWidget* row, const TransitionRuleDef& rule, const QString& name,
                                                 const QString& topic, const QString& label,
-                                                const QString& description, const TransitionOptionEffect& effect,
+                                                const QString& description, const TransitionField<bool>& value,
                                                 const QString& undoText, bool TransitionRuleDef::* field)
 {
     auto* cell = table_->createCell(row);
@@ -424,11 +370,12 @@ QWidget* TransitionTableWidget::buildSwitchCell(QWidget* row, const TransitionRu
     auto* box = new QCheckBox(cell);
     box->setObjectName(name);
     box->setAccessibleName(label);
-    box->setChecked(rule.*field);
-    showEffect(box, description, effect, rule.*field);
+    box->setChecked(value.value);
+    box->setEnabled(value.editable());
+    box->setToolTip(description);
     ContextInfo::tag(box, ContextTopic::forPanel(topic));
     connect(box, &QCheckBox::toggled, this,
-            [this, endpoints = Endpoints{rule.source, rule.target}, field, undoText, generation = generation_](bool on) {
+            [this, endpoints = rule.endpoints(), field, undoText, generation = generation_](bool on) {
         if (generation != generation_)
             return;
         updateRule(endpoints, [&](TransitionRuleDef& rule) { rule.*field = on; }, undoText);
@@ -445,12 +392,13 @@ QWidget* TransitionTableWidget::buildFadeCell(QWidget* row, const TransitionRule
     auto* fade = new TransitionFadePreviewField(cell);
     fade->setObjectName(QStringLiteral("transitionFade"));
     fade->setAccessibleName(tr("Fade"));
-    fade->setPreview(buildTransitionPreview(*boundItem_, rule), rule.hasFade());
+    const TransitionPreview preview = buildTransitionPreview(*boundItem_, rule);
+    fade->setPreview(preview, preview.fadeOut.durationSeconds > 0.0f || preview.fadeIn.durationSeconds > 0.0f);
     ContextInfo::tag(fade, ContextTopic::forPanel(QStringLiteral("transition.fade")));
-    connect(fade, &PreviewField::clicked, this, [this, endpoints = Endpoints{rule.source, rule.target}] {
+    connect(fade, &PreviewField::clicked, this, [this, endpoints = rule.endpoints()] {
         if (boundItem_)
             emit externalEditorRequested(
-                ExternalEditorSelection::transition(boundItem_->guid, endpoints.first, endpoints.second));
+                ExternalEditorSelection::transition(boundItem_->guid, endpoints));
     });
     cell->addWidget(fade);
     return cell;
@@ -479,14 +427,13 @@ void TransitionTableWidget::refreshFooter()
     }
     const TransitionRuleDef* selectedRule = selected_ ? TransitionRuleEditing::find(boundItem_, *selected_)
                                                       : nullptr;
-    const TransitionLedgerGating ledger = TransitionSemantics::ledgerGatingFor(
-        *boundItem_, *rules, selectedRule, itemResolver());
-    const bool canAdd = ledger.addRule == FieldAvail::Available;
+    const bool canAdd = TransitionSemantics::unusedEndpoints(*boundItem_, *rules).has_value();
     addButton_->setEnabled(canAdd);
-    addButton_->setToolTip(canAdd ? tr("Add Rule") : ledger.reasonAddRule);
-    const bool canRemove = ledger.removeRule == FieldAvail::Available;
+    addButton_->setToolTip(canAdd ? tr("Add Rule") : tr("Every source and target combination already has a rule"));
+    const bool canRemove = selectedRule && !selectedRule->isDefault();
     removeButton_->setEnabled(canRemove);
-    removeButton_->setToolTip(canRemove ? tr("Remove Rule") : ledger.reasonRemoveRule);
+    removeButton_->setToolTip(canRemove ? tr("Remove Rule")
+        : selectedRule ? tr("The default rule cannot be removed") : tr("Select a rule to remove it"));
 }
 
 void TransitionTableWidget::addRule()
@@ -494,17 +441,17 @@ void TransitionTableWidget::addRule()
     const TransitionTableDef* rules = table();
     if (!boundItem_ || !rules)
         return;
-    const auto combo = TransitionSemantics::firstUnusedCombination(*boundItem_, *rules, itemResolver());
-    if (!combo)
+    const auto endpoints = TransitionSemantics::unusedEndpoints(*boundItem_, *rules);
+    if (!endpoints)
         return;
     TransitionRuleDef rule = canonicalTransitionRule();
-    rule.source = combo->first;
-    rule.target = combo->second;
+    rule.source = endpoints->source;
+    rule.target = endpoints->target;
     TransitionTableDef candidate = *rules;
     if (!candidate.addRule(rule))
         return;
     if (commit(candidate, tr("Add Transition Rule")))
-        selected_ = Endpoints{rule.source, rule.target};
+        selected_ = endpoints;
     rebuildRows();
 }
 
@@ -513,20 +460,14 @@ void TransitionTableWidget::removeSelected()
     const TransitionTableDef* rules = table();
     if (!rules || !selected_)
         return;
-    for (size_t index = 0; index < rules->rules.size(); ++index) {
-        const TransitionRuleDef& rule = rules->rules[index];
-        if (rule.isDefault() || rule.source != selected_->first || rule.target != selected_->second)
-            continue;
-        TransitionTableDef candidate = *rules;
-        if (!candidate.removeRule(static_cast<int>(index)))
-            return;
-        table_->removeSelectedRow([this, candidate] {
-            const bool removed = commit(candidate, tr("Remove Transition Rule"));
-            rebuildRows();
-            return removed;
-        });
+    TransitionTableDef candidate = *rules;
+    if (!candidate.removeRule(rules->indexOf(*selected_)))
         return;
-    }
+    table_->removeSelectedRow([this, candidate] {
+        const bool removed = commit(candidate, tr("Remove Transition Rule"));
+        rebuildRows();
+        return removed;
+    });
 }
 
 bool TransitionTableWidget::updateRule(const Endpoints& endpoints,
@@ -548,11 +489,12 @@ bool TransitionTableWidget::commit(const TransitionTableDef& candidate, const QS
 }
 
 void TransitionTableWidget::setEndpoint(const Endpoints& endpoints, bool source,
-                                        const std::optional<QUuid>& guid)
+                                        const TransitionEndpoint& endpoint)
 {
-    const Endpoints replaced = source ? Endpoints{guid, endpoints.second} : Endpoints{endpoints.first, guid};
+    const Endpoints replaced = source ? Endpoints{endpoint, endpoints.target} : Endpoints{endpoints.source, endpoint};
     if (updateRule(endpoints, [&](TransitionRuleDef& rule) {
-            (source ? rule.source : rule.target) = guid;
+            rule.source = replaced.source;
+            rule.target = replaced.target;
         }, tr("Set Transition Endpoints")))
         selected_ = replaced;
     rebuildRows();

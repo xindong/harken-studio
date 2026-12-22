@@ -6,6 +6,7 @@
 #include "Core/AssetPipeline/AssetRegistry.h"
 #include "Core/Components/VSound.h"
 #include "Core/Components/VMixNode.h"
+#include "Core/ContainerBehaviorSemantics.h"
 #include "Core/LanguageContextService.h"
 #include "Core/PlayablePropertyAuthoringV1.h"
 #include "Core/PlatformContextService.h"
@@ -36,7 +37,7 @@ NodeContentInfo nodeContent(ProjectItem& item, PlatformScope scope)
     };
     content.volume = property("volume");
     content.pitch = property("pitch");
-    if (const auto loop = property("loopCount"))
+    if (const auto loop = property("loopCount"); loop && ContainerBehaviorSemantics::hasLoop(item))
         content.loopCount = static_cast<uint32_t>(*loop);
     if (const auto* sound = item.comp<VSound>())
         content.offsetOfStart = sound->scheduleOffsetSec;
@@ -169,7 +170,9 @@ std::span<const size_t> SignalPathSource::refreshNodeContents(ProjectItem& item,
         if (propertyName == QLatin1String("volume")) info.volume = value.toFloat();
         else if (propertyName == QLatin1String("pitch")) info.pitch = value.toFloat();
         else if (propertyName == QLatin1String("scheduleOffsetSec")) info.offsetOfStart = value.toDouble();
-        else if (propertyName == QLatin1String("loopCount")) info.loopCount = value.toUInt();
+        else if (propertyName == QLatin1String("loopCount")) {
+            if (ContainerBehaviorSemantics::hasLoop(item)) info.loopCount = value.toUInt();
+        }
         else return {};
     }
     return *occurrences;

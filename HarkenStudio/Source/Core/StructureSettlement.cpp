@@ -237,7 +237,7 @@ bool StructureSettlement::wrap(ProjectItem& item)
     }
     for (auto& rule : rules.rules)
         for (auto* endpoint : {&rule.source, &rule.target})
-            if (*endpoint == replaced) *endpoint = track->guid;
+            endpoint->remap({{replaced, track->guid}});
     applySelection(parent->guid, remapped, rules);
     undo.push(new RuntimeActionCommand(QObject::tr("Keep references"),
         [guid = parent->guid, before, rulesBefore] { applySelection(guid, before, rulesBefore); },

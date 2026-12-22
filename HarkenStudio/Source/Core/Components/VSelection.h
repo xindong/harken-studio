@@ -6,6 +6,7 @@
 #include "../GridSemantics.h"
 #include "../PropertyDescriptor.h"
 #include "../SelectionData.h"
+#include "../Timeline/TimelineTypes.h"
 #include "../TransitionSemantics.h"
 
 #include <QHash>

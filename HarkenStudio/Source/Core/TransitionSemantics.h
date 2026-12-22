@@ -1,9 +1,8 @@
 #pragma once
-#include "ProjectPlatform.h"
-
 #include "CurveSemantics.h"
-#include "Timeline/TimelineSemantics.h"
 
+#include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
 #include <QUuid>
@@ -14,22 +13,57 @@
 
 namespace harken::studio {
 
-class PlacementContext;
 struct ProjectItem;
+struct VSelection;
 
-enum class TransitionExitTiming : uint8_t
+enum class TransitionExitAt : uint8_t
 {
     Immediate = 0,
-    NaturalEnd,
     NextBeat,
     NextMeasure,
-    ExitMarker
+    ExitPoint
 };
 
-enum class TransitionEntryMode : uint8_t
+enum class TransitionEnterAt : uint8_t
 {
-    InitialPosition = 0,
-    EntryMarker
+    EntryPoint = 0,
+    SamePosition
+};
+
+enum class TransitionWhenLate : uint8_t
+{
+    Postpone = 0,
+    StayOnTime
+};
+
+struct TransitionEndpoint
+{
+    enum class Kind : uint8_t { Any = 0, None, Child };
+
+    Kind kind = Kind::Any;
+    QUuid child;
+
+    static TransitionEndpoint any() { return {}; }
+    static TransitionEndpoint none() { return {Kind::None, {}}; }
+    static TransitionEndpoint of(const QUuid& guid) { return {Kind::Child, guid}; }
+
+    bool isAny() const { return kind == Kind::Any; }
+    bool isNone() const { return kind == Kind::None; }
+    bool isChild() const { return kind == Kind::Child; }
+    void remap(const QHash<QUuid, QUuid>& guids) { child = guids.value(child, child); }
+
+    QString toString() const;
+    static std::optional<TransitionEndpoint> fromString(const QString& text);
+
+    bool operator==(const TransitionEndpoint&) const = default;
+};
+
+struct TransitionEndpoints
+{
+    TransitionEndpoint source;
+    TransitionEndpoint target;
+
+    bool operator==(const TransitionEndpoints&) const = default;
 };
 
 struct TransitionFadeDef
@@ -42,19 +76,18 @@ struct TransitionFadeDef
     bool operator==(const TransitionFadeDef& other) const;
 };
 
-struct TransitionRuleDef
+struct TransitionRuleDef : TransitionEndpoints
 {
-    std::optional<QUuid> source;
-    std::optional<QUuid> target;
-    TransitionExitTiming exitTiming = TransitionExitTiming::ExitMarker;
-    TransitionFadeDef sourceFadeOut;
-    TransitionEntryMode entryMode = TransitionEntryMode::EntryMarker;
-    TransitionFadeDef targetFadeIn;
-    bool sourceTail = true;
-    bool targetLeadIn = true;
+    std::optional<TransitionExitAt> exitAt;
+    TransitionEnterAt enterAt = TransitionEnterAt::EntryPoint;
+    TransitionFadeDef fadeOut;
+    TransitionFadeDef fadeIn;
+    bool postExit = true;
+    bool preEntry = true;
+    TransitionWhenLate whenLate = TransitionWhenLate::Postpone;
 
-    bool isDefault() const { return !source && !target; }
-    bool hasFade() const;
+    bool isDefault() const { return source.isAny() && target.isAny(); }
+    const TransitionEndpoints& endpoints() const { return *this; }
     bool operator==(const TransitionRuleDef&) const = default;
 };
 
@@ -67,13 +100,11 @@ enum class TransitionError : uint8_t
     MissingDefault,
     MultipleDefaults,
     DuplicateEndpoints,
+    SilentEndpoints,
     DefaultEndpoints,
     RuleNotFound,
     DefaultRuleRemoval,
-    InvalidContainer,
-    UnknownTimeline,
-    CoordinateOverflow,
-    Cycle
+    LockedField
 };
 
 struct TransitionValidation
@@ -99,6 +130,7 @@ struct TransitionTableDef
     static std::optional<TransitionTableDef> fromJson(
         const QJsonObject& json, QString* error = nullptr);
 
+    int indexOf(const TransitionEndpoints& endpoints) const;
     TransitionValidation validate() const;
     TransitionValidation replaceRules(std::vector<TransitionRuleDef> replacement);
     TransitionValidation addRule(const TransitionRuleDef& rule);
@@ -112,94 +144,46 @@ TransitionFadeDef canonicalTransitionFade(float durationSeconds = 0.0f);
 TransitionRuleDef canonicalTransitionRule();
 TransitionTableDef canonicalTransitionTable();
 
-enum class TransitionMountState : uint8_t { None = 0, Idle = 1, Editable = 2 };
+enum class TransitionFieldState : uint8_t
+{
+    Editable = 0,
+    Locked,
+    Unused
+};
+
+template <typename Value>
+struct TransitionField
+{
+    Value value{};
+    TransitionFieldState state = TransitionFieldState::Editable;
+
+    bool editable() const { return state == TransitionFieldState::Editable; }
+};
+
+struct EffectiveTransitionRule
+{
+    TransitionField<TransitionExitAt> exitAt;
+    TransitionField<TransitionEnterAt> enterAt;
+    TransitionField<TransitionFadeDef> fadeOut;
+    TransitionField<TransitionFadeDef> fadeIn;
+    TransitionField<bool> postExit;
+    TransitionField<bool> preEntry;
+    TransitionField<TransitionWhenLate> whenLate;
+};
 
 namespace TransitionSemantics {
 
-TransitionMountState transitionMountState(const ProjectItem& item, PlatformScope scope = std::nullopt);
+bool applies(const ProjectItem& item);
+bool applies(const VSelection& selection);
+TransitionExitAt defaultExitAt(const VSelection& selection);
+EffectiveTransitionRule effectiveRule(const VSelection& selection, const TransitionRuleDef& rule);
+QJsonArray effectiveJson(const VSelection& selection);
+TransitionValidation validateEdit(const VSelection& selection, const TransitionTableDef& replacement);
 bool isEndpointCandidate(const ProjectItem& container,
                          const ProjectItem& candidate);
-int ruleSpecificity(const TransitionRuleDef& rule);
 std::vector<int> rulesForDisplay(const TransitionTableDef& table);
-const TransitionRuleDef* matchRule(const TransitionTableDef& table,
-                                   const QUuid& source,
-                                   const QUuid& target,
-                                   int* index = nullptr);
-
-enum class TransitionWatchDirection : uint8_t
-{
-    None = 0,
-    Down,
-    UpPlacement,
-    UpOrganization
-};
-
-struct TransitionWatchResult
-{
-    const ProjectItem* referenceSegment = nullptr;
-    TransitionWatchDirection direction = TransitionWatchDirection::None;
-    std::vector<QUuid> path;
-    QString failureReason;
-    bool placementContextProvided = false;
-    bool placementContextValid = true;
-
-    bool found() const { return referenceSegment != nullptr; }
-    explicit operator bool() const { return found(); }
-};
-
-TransitionWatchResult resolveWatchReference(
-    const ProjectItem* source,
-    const ProjectItem& container,
-    const PlacementContext* placement,
-    const TimelineItemResolver& resolve);
-
-struct TransitionWatchView
-{
-    QUuid containerGuid;
-    bool hasSource = false;
-    TransitionWatchDirection direction = TransitionWatchDirection::None;
-    std::vector<QUuid> path;
-    std::optional<QUuid> referenceSegment;
-    bool placementContextProvided = false;
-    bool placementContextValid = true;
-    QString failureReason;
-    QString caption;
-
-    bool found() const { return referenceSegment.has_value(); }
-    bool operator==(const TransitionWatchView&) const = default;
-};
-
-TransitionWatchView buildTransitionWatchView(
-    const ProjectItem& container,
-    const std::optional<QUuid>& sourceWinner,
-    const PlacementContext* placement,
-    const TimelineItemResolver& resolve);
-
-enum class HandoverKind : uint8_t
-{
-    Transition = 0,
-    SourceExit,
-    SilentEntry,
-    NoMatch
-};
-
-struct HandoverResult
-{
-    HandoverKind kind = HandoverKind::NoMatch;
-    int ruleIndex = -1;
-    std::vector<QUuid> referenceChain;
-    std::vector<QUuid> ruleChain;
-
-    bool hasTransition() const
-    {
-        return kind == HandoverKind::Transition
-            || kind == HandoverKind::SourceExit;
-    }
-};
-
-HandoverResult deriveHandover(const TransitionTableDef& table,
-                              const std::optional<QUuid>& source,
-                              const std::optional<QUuid>& target);
+std::optional<TransitionEndpoints> unusedEndpoints(const ProjectItem& container,
+                                                   const TransitionTableDef& table);
 
 }
 }

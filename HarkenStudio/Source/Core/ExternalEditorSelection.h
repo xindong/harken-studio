@@ -2,6 +2,7 @@
 
 #include "CurveSelection.h"
 #include "PlacementContext.h"
+#include "TransitionSemantics.h"
 
 #include <optional>
 
@@ -16,8 +17,7 @@ struct ExternalEditorSelection
     CurveSelection curve;
     BindingAddress bindingAddress;
     QUuid sourceEntryId;
-    std::optional<QUuid> transitionSource;
-    std::optional<QUuid> transitionTarget;
+    TransitionEndpoints transitionEndpoints;
     bool attenuationSlot = false;
     std::optional<PlacementContext> placement;
 
@@ -63,15 +63,12 @@ struct ExternalEditorSelection
         return selection;
     }
 
-    static ExternalEditorSelection transition(const QUuid& container,
-                                              const std::optional<QUuid>& source,
-                                              const std::optional<QUuid>& target)
+    static ExternalEditorSelection transition(const QUuid& container, const TransitionEndpoints& endpoints)
     {
         ExternalEditorSelection selection;
         selection.kind = Kind::Transition;
         selection.ownerGuid = container;
-        selection.transitionSource = source;
-        selection.transitionTarget = target;
+        selection.transitionEndpoints = endpoints;
         return selection;
     }
 
@@ -90,8 +87,7 @@ struct ExternalEditorSelection
         case Kind::Filter:
             return true;
         case Kind::Transition:
-            return transitionSource == other.transitionSource
-                && transitionTarget == other.transitionTarget;
+            return transitionEndpoints == other.transitionEndpoints;
         case Kind::None:
             return false;
         }

@@ -702,6 +702,7 @@ RuntimeCapabilityAssessment assessForContext(const ProjectItem& item,
     case T::Action: add(F::ContentClosure); break;
     case T::Container:
         if (const auto* selection = item.comp<VSelection>(); selection
+            && TransitionSemantics::applies(*selection)
             && selection->transitions != canonicalTransitionTable())
             add(F::Transition);
         if (assessment.state == S::Ready) add(F::FlatContainer);

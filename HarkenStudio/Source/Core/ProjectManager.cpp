@@ -2558,7 +2558,6 @@ bool ProjectManager::closeProject()
 
         m_auditionOverlay.clearAll();
         m_variableRehearsal.clearAll();
-        m_transitionRehearsal.clearAll();
         clearClipboard();
 
         PackExportSelectionStore::instance().closeProject();
@@ -4338,14 +4337,8 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
             for (auto* table : data.tables())
                 for (auto& entry : table->entries)
                     for (auto& curve : entry.curves) curve.rowGuid = rowGuids.value(curve.rowGuid, curve.rowGuid);
-            for (TransitionRuleDef& rule : selection->transitions.rules) {
-                for (auto* reference : {&rule.source, &rule.target}) {
-                    if (!*reference) continue;
-                    const auto mapped = guidMap.constFind(**reference);
-                    if (mapped != guidMap.cend())
-                        *reference = mapped.value();
-                }
-            }
+            for (TransitionRuleDef& rule : selection->transitions.rules)
+                for (auto* endpoint : {&rule.source, &rule.target}) endpoint->remap(guidMap);
         }
         if (auto* sound = node->comp<VSound>())
             SoundSourceSemantics::remintEntries(*sound);
@@ -5151,9 +5144,9 @@ DeletedSubtreeRefLog ProjectManager::cleanupIllegalPlaybackReferences(ProjectDat
         return !GridSemantics::isGridTargetCandidate(owner, target);
     };
     auto transitionEndpointIllegal = [&](const ProjectItem& owner,
-                                         const std::optional<QUuid>& endpoint) {
-        if (!endpoint) return false;
-        const ProjectItem* candidate = resolve(*endpoint);
+                                         const TransitionEndpoint& endpoint) {
+        if (!endpoint.isChild()) return false;
+        const ProjectItem* candidate = resolve(endpoint.child);
         return !candidate
             || !TransitionSemantics::isEndpointCandidate(owner, *candidate);
     };

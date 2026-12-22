@@ -209,8 +209,7 @@ void ExternalEditorPanel::bindSelection(const ExternalEditorSelection& selection
             transition_ = new TransitionFadeEditor(this);
             layout()->addWidget(transition_);
         }
-        transition_->bindRule(selection_.ownerGuid,
-                              {selection_.transitionSource, selection_.transitionTarget});
+        transition_->bindRule(selection_.ownerGuid, selection_.transitionEndpoints);
         showContent(transition_);
         break;
     case Kind::None:
@@ -327,10 +326,8 @@ QVariantMap ExternalEditorPanel::snapshotState() const
         state[QStringLiteral("filter")] = true;
     } else if (selection_.kind == ExternalEditorSelection::Kind::Transition) {
         state[QStringLiteral("transition")] = true;
-        if (selection_.transitionSource)
-            state[QStringLiteral("transitionSource")] = selection_.transitionSource->toString(QUuid::WithoutBraces);
-        if (selection_.transitionTarget)
-            state[QStringLiteral("transitionTarget")] = selection_.transitionTarget->toString(QUuid::WithoutBraces);
+        state[QStringLiteral("transitionSource")] = selection_.transitionEndpoints.source.toString();
+        state[QStringLiteral("transitionTarget")] = selection_.transitionEndpoints.target.toString();
     } else if (selection_.kind == ExternalEditorSelection::Kind::Binding) {
         state[QStringLiteral("bindingHostGuid")] = selection_.curve.hostGuid.toString(QUuid::WithoutBraces);
         state[QStringLiteral("bindingHostClass")] = BindingContractSemantics::hostClassName(selection_.bindingAddress.hostClass);
@@ -367,10 +364,10 @@ void ExternalEditorPanel::restoreState(const QVariantMap& state)
         selection = ExternalEditorSelection::filter(owner);
     } else if (state.value(QStringLiteral("transition")).toBool()) {
         const auto endpoint = [&state](const QString& key) {
-            return state.contains(key) ? std::make_optional(state.value(key).toUuid()) : std::nullopt;
+            return TransitionEndpoint::fromString(state.value(key).toString()).value_or(TransitionEndpoint::any());
         };
         selection = ExternalEditorSelection::transition(owner,
-            endpoint(QStringLiteral("transitionSource")), endpoint(QStringLiteral("transitionTarget")));
+            {endpoint(QStringLiteral("transitionSource")), endpoint(QStringLiteral("transitionTarget"))});
     } else if (state.contains(QStringLiteral("bindingHostGuid"))) {
         BindingAddress address;
         address.hostClass = BindingContractSemantics::parseHostClass(

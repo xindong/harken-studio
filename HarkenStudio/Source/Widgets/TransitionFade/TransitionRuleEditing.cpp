@@ -11,7 +11,6 @@
 #include "Core/SoundSourceEditing.h"
 #include "Core/Timeline/TimelineCoordinates.h"
 #include "Core/Timeline/TimelineSemantics.h"
-#include "Core/TransitionFieldGating.h"
 
 #include <QCoreApplication>
 #include <QJsonObject>
@@ -30,11 +29,9 @@ const TransitionTableDef* table(const ProjectItem* container)
 
 const TransitionRuleDef* find(const ProjectItem* container, const TransitionEndpoints& endpoints)
 {
-    if (const TransitionTableDef* rules = table(container))
-        for (const TransitionRuleDef& rule : rules->rules)
-            if (rule.source == endpoints.first && rule.target == endpoints.second)
-                return &rule;
-    return nullptr;
+    const TransitionTableDef* rules = table(container);
+    const int index = rules ? rules->indexOf(endpoints) : -1;
+    return index < 0 ? nullptr : &rules->rules[static_cast<size_t>(index)];
 }
 
 bool commit(ProjectItem* container, const TransitionTableDef& candidate,
@@ -57,20 +54,15 @@ bool update(ProjectItem* container, const TransitionEndpoints& endpoints,
             const QString& undoText, QObject* source)
 {
     const TransitionTableDef* rules = table(container);
-    if (!rules)
+    const int index = rules ? rules->indexOf(endpoints) : -1;
+    if (index < 0)
         return false;
-    for (size_t index = 0; index < rules->rules.size(); ++index) {
-        TransitionRuleDef rule = rules->rules[index];
-        if (rule.source != endpoints.first || rule.target != endpoints.second)
-            continue;
-        edit(rule);
-        if (rule == rules->rules[index])
-            return false;
-        TransitionTableDef candidate = *rules;
-        return candidate.updateRule(static_cast<int>(index), rule)
-            && commit(container, candidate, undoText, source);
-    }
-    return false;
+    TransitionRuleDef rule = rules->rules[static_cast<size_t>(index)];
+    edit(rule);
+    if (rule == rules->rules[static_cast<size_t>(index)])
+        return false;
+    TransitionTableDef candidate = *rules;
+    return candidate.updateRule(index, rule) && commit(container, candidate, undoText, source);
 }
 
 }
@@ -92,15 +84,19 @@ double seconds(int64_t coordinate, const SegmentTimeSpec& time)
     return std::max(0.0, TimelineCoordinates::toSeconds(coordinate, time).value_or(0.0));
 }
 
-Extent describe(const std::optional<QUuid>& guid, TransitionPreviewClip* clip)
+Extent describe(const TransitionEndpoint& endpoint, TransitionPreviewClip* clip)
 {
     Extent extent;
-    if (!guid) {
+    if (endpoint.isAny()) {
         clip->name = QCoreApplication::translate("TransitionPreview", "* (Any)");
         return extent;
     }
+    if (endpoint.isNone()) {
+        clip->name = QCoreApplication::translate("TransitionPreview", "None");
+        return {0.0, 0.0, 0.0};
+    }
     auto& manager = ProjectManager::instance();
-    const ProjectItem* item = manager.findItemByGuid(*guid);
+    const ProjectItem* item = manager.findItemByGuid(endpoint.child);
     if (!item) {
         clip->name = QCoreApplication::translate("TransitionPreview", "Missing");
         return extent;
@@ -138,34 +134,21 @@ Extent describe(const std::optional<QUuid>& guid, TransitionPreviewClip* clip)
 
 TransitionPreview buildTransitionPreview(const ProjectItem& container, const TransitionRuleDef& rule)
 {
-    const TransitionFieldGating gating = TransitionSemantics::gatingFor(container, rule, nullptr,
-        [](const QUuid& guid) { return ProjectManager::instance().findItemByGuid(guid); });
+    const EffectiveTransitionRule effective = TransitionSemantics::effectiveRule(*container.comp<VSelection>(), rule);
     TransitionPreview preview;
-    preview.fadeOut = rule.sourceFadeOut;
-    preview.fadeIn = rule.targetFadeIn;
+    preview.fadeOut = effective.fadeOut.value;
+    preview.fadeIn = effective.fadeIn.value;
 
     const Extent source = describe(rule.source, &preview.source);
-    const bool naturalEnd = rule.exitTiming == TransitionExitTiming::NaturalEnd
-        || (rule.exitTiming == TransitionExitTiming::ExitMarker
-            && gating.exitMarker.effect == FieldAvail::Unavailable);
-    if (naturalEnd) {
-        preview.source.start = -(source.pickup + source.body + source.tail);
-        preview.source.end = 0.0;
-    } else {
-        preview.source.start = -(source.pickup + source.body);
-        preview.source.end = source.tail;
-    }
+    preview.source.start = -(source.pickup + source.body);
+    preview.source.end = source.tail;
     preview.source.playedStart = preview.source.start;
-    preview.source.playedEnd = rule.sourceTail && gating.sourceTail.effect != FieldAvail::Unavailable
-        ? preview.source.end : 0.0;
+    preview.source.playedEnd = effective.postExit.value ? preview.source.end : 0.0;
 
     const Extent target = describe(rule.target, &preview.target);
-    const bool entryMarker = rule.entryMode == TransitionEntryMode::EntryMarker
-        && gating.entryMarker.effect != FieldAvail::Unavailable;
-    preview.target.start = entryMarker ? -target.pickup : 0.0;
-    preview.target.end = preview.target.start + target.pickup + target.body + target.tail;
-    preview.target.playedStart = rule.targetLeadIn && gating.targetLeadIn.effect != FieldAvail::Unavailable
-        ? preview.target.start : 0.0;
+    preview.target.start = -target.pickup;
+    preview.target.end = target.body + target.tail;
+    preview.target.playedStart = effective.preEntry.value ? preview.target.start : 0.0;
     preview.target.playedEnd = preview.target.end;
     return preview;
 }

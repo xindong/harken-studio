@@ -112,8 +112,8 @@ TransitionFadeEditor::TransitionFadeEditor(QWidget* parent)
         const TransitionRuleDef* rule = TransitionRuleEditing::find(container(), endpoints_);
         if (!rule)
             return;
-        TransitionFadeDef fadeOut = rule->sourceFadeOut;
-        TransitionFadeDef fadeIn = rule->targetFadeIn;
+        TransitionFadeDef fadeOut = rule->fadeOut;
+        TransitionFadeDef fadeIn = rule->fadeIn;
         fadeOut.offsetSeconds = float(outStart_->value());
         fadeOut.durationSeconds = float(outDuration_->value());
         fadeIn.offsetSeconds = float(inStart_->value());
@@ -237,8 +237,8 @@ void TransitionFadeEditor::refreshTheme()
 void TransitionFadeEditor::commit(const TransitionFadeDef& fadeOut, const TransitionFadeDef& fadeIn)
 {
     TransitionRuleEditing::update(container(), endpoints_, [&](TransitionRuleDef& rule) {
-        rule.sourceFadeOut = fadeOut;
-        rule.targetFadeIn = fadeIn;
+        rule.fadeOut = fadeOut;
+        rule.fadeIn = fadeIn;
     }, tr("Set Transition Fade"), this);
     refresh();
 }
