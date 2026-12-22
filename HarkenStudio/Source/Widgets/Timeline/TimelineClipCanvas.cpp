@@ -99,6 +99,7 @@ TimelineRenderData TimelineMarkerRuler::buildRenderData() const
         marker.shape = markerShapeForKind(marker.kind);
         marker.selected = guid == panel_->selectedMarkerGuid();
         marker.hovered = guid == panel_->hoveredMarkerGuid();
+        marker.outlined = panel_->markerFollowsContent(index);
         data.markers.append(marker);
     }
     std::sort(data.markers.begin(), data.markers.end(),
@@ -160,7 +161,8 @@ void TimelineMarkerRuler::mousePressEvent(QMouseEvent* event)
         return;
     }
     const QPoint point = event->position().toPoint();
-    if (panel_->hitsEditCursor(point.x())) {
+    const int index = markerAt(point);
+    if (index < 0 && panel_->hitsEditCursor(point.x())) {
         panel_->cancelMarkerInteraction();
         panel_->setCursorHovered(true);
         setFocus();
@@ -170,7 +172,6 @@ void TimelineMarkerRuler::mousePressEvent(QMouseEvent* event)
         event->accept();
         return;
     }
-    const int index = markerAt(point);
     if (index < 0) {
         panel_->setSelectedMarker(QUuid());
         return;
@@ -202,8 +203,8 @@ void TimelineMarkerRuler::mouseMoveEvent(QMouseEvent* event)
 
 void TimelineMarkerRuler::updateHover(const QPoint& position)
 {
-    const bool cursor = rect().contains(position) && panel_->hitsEditCursor(position.x());
-    const int index = cursor ? -1 : markerAt(position);
+    const int index = markerAt(position);
+    const bool cursor = index < 0 && rect().contains(position) && panel_->hitsEditCursor(position.x());
     const QUuid marker = index >= 0 ? panel_->markerGuid(index) : QUuid();
     const bool changed = panel_->isCursorHovered() != cursor || panel_->hoveredMarkerGuid() != marker;
     panel_->setCursorHovered(cursor);
@@ -246,14 +247,14 @@ void TimelineMarkerRuler::mouseReleaseEvent(QMouseEvent* event)
 void TimelineMarkerRuler::mouseDoubleClickEvent(QMouseEvent* event)
 {
     if (event->button() == Qt::LeftButton) {
-        if (panel_->hitsEditCursor(event->position().toPoint().x())) {
-            panel_->editCursorValue();
-            event->accept();
-            return;
-        }
         const int index = markerAt(event->position().toPoint());
         if (index >= 0) {
             panel_->editMarkerValue(panel_->markerGuid(index));
+            event->accept();
+            return;
+        }
+        if (panel_->hitsEditCursor(event->position().toPoint().x())) {
+            panel_->editCursorValue();
             event->accept();
             return;
         }
@@ -300,7 +301,7 @@ QMenu* TimelineMarkerRuler::createContextMenu(const QPoint& localPos)
 void TimelineMarkerRuler::contextMenuEvent(QContextMenuEvent* event)
 {
     cancelInteraction();
-    if (panel_->hitsEditCursor(event->pos().x())) {
+    if (markerAt(event->pos()) < 0 && panel_->hitsEditCursor(event->pos().x())) {
         panel_->showCursorContextMenu(event->globalPos());
         event->accept();
         return;

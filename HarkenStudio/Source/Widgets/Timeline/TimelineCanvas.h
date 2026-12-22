@@ -3,6 +3,7 @@
 #include "TimelineRenderer.h"
 
 #include "Core/AssetPipeline/WaveformCache.h"
+#include "Core/Timeline/TimelineSemantics.h"
 
 #include <QHash>
 #include <QPoint>
@@ -13,12 +14,14 @@
 #include <QWidget>
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 class QKeyEvent;
 class QDialog;
 class QMenu;
 class QMimeData;
+class QTimer;
 
 namespace harken::studio {
 
@@ -46,6 +49,7 @@ public:
     int previewLane() const { return previewLane_; }
     int64_t previewStart() const { return previewStart_; }
     int64_t previewDuration() const { return previewDuration_; }
+    std::optional<TimelineSpan> previewSpan(const QUuid& clipGuid) const;
     bool snapGuideVisible() const { return snapGuideVisible_; }
     int hoveredClipIndex() const { return hoveredClip_; }
     const WaveformPeakData* cachedWaveform(const QString& absolutePath) const
@@ -97,6 +101,7 @@ private:
     Hit hitAt(const QPoint& point) const;
     bool hitsResizeEnd(const Hit& hit, const QPoint& point) const;
     bool hitsEditCursor(const QPoint& point) const;
+    QUuid markerAt(const QPoint& point) const;
     int laneAtY(int y) const;
     const ThemeMetrics::Timeline& timelineMetrics() const;
     const WaveformPeakData* waveformForPath(const QString& absolutePath) const;
@@ -107,12 +112,14 @@ private:
     void clearSelection();
     void updateLassoSelection(const QPoint& pos);
     void armDrag(const Hit& hit, const QPoint& pos);
-    bool applyDragPreview(const QPoint& pos, bool disableSnap);
-    void commitDrag(bool disableSnap);
+    void applyDragPreview(const QPoint& pos, bool disableSnap);
+    void scrollDrag();
+    void commitDrag();
     void cancelGesture();
-    int64_t magnetSnap(int laneIndex, int64_t coordinate, int64_t excludeStart,
-                       int64_t excludeEnd) const;
     bool clipSelected(const QUuid& guid) const;
+    std::vector<int> trackLanes() const;
+    int laneAfter(int laneIndex, int steps) const;
+    int laneSteps(int from, int to) const;
     int destinationLaneAt(int y) const;
     int previewLaneForClip(const GestureClip& clip) const;
     void updateHoverCursor(const QPoint& pos);
@@ -135,6 +142,9 @@ private:
     DragMode dragMode_ = DragMode::None;
     bool dragMoved_ = false;
     QPoint pressPos_;
+    QPoint dragPos_;
+    bool dragDisablesSnap_ = false;
+    QTimer* edgeScroll_ = nullptr;
     int64_t pressCoordinate_ = 0;
     int64_t originalStart_ = 0;
     int64_t originalDuration_ = 1;

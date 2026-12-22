@@ -1,18 +1,28 @@
 add_library(harken_editor_timeline STATIC
+    TimelineArrivalPreview.cpp
+    TimelineArrivalPreview.h
     TimelineCanvas.cpp
     TimelineCanvas.h
     TimelineClipCanvas.cpp
     TimelineClipCanvas.h
+    TimelineClipContent.cpp
+    TimelineClipContent.h
     TimelineEditorPanel.cpp
     TimelineEditorPanel.h
     TimelineHeaderColumn.cpp
     TimelineHeaderColumn.h
+    TimelineLanes.cpp
+    TimelineLanes.h
+    TimelineParts.cpp
+    TimelineParts.h
     TimelineRenderer.cpp
     TimelineRenderer.h
     TimelineRuler.cpp
     TimelineRuler.h
     TimelineTicks.cpp
     TimelineTicks.h
+    TimelineTimeBar.cpp
+    TimelineTimeBar.h
 )
 
 set_target_properties(harken_editor_timeline PROPERTIES

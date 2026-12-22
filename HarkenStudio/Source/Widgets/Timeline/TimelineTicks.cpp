@@ -6,6 +6,8 @@
 #include "Core/Timeline/TimelineSemantics.h"
 #include "Widgets/Common/TimeAxis.h"
 
+#include <QFontMetrics>
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -184,6 +186,69 @@ TimelineTickSet buildMusicalTicks(const SegmentTimeSpec& spec,
     return set;
 }
 
+int pixelAt(const NanosecondPosition& start, double span, int width, int64_t coordinate)
+{
+    return int(std::lround(start.distanceTo(coordinate) / span * std::max(1, width - 1)));
+}
+
+TimelineAxis buildSecondsAxis(const SegmentTimeSpec& spec, const NanosecondPosition& start,
+                              double span, int width, const QFontMetrics& font)
+{
+    if (spec.domain == TimelineDomain::Absolute) {
+        TimelineAxis axis{buildNanosecondTimeAxisTicks(start, span, width, font, 1,
+            TimeAxisLabelFormat::MinutesSecondsMilliseconds)};
+        axis.grid = std::max<int64_t>(1, TimelineCoordinates::fromSeconds(axis.ticks.minorStep, {}).value);
+        return axis;
+    }
+    const double secondsPerQuarter = double(spec.tempoMap.front().microsecondsPerQuarter) / 1e6;
+    const double nanosecondsPerTick = secondsPerQuarter * 1e9 / TimelineCoordinates::kPpq;
+    const auto time = TimelineCoordinates::toNanoseconds(start.nanoseconds, spec);
+    if (!time) return {};
+    TimelineAxis axis{buildNanosecondTimeAxisTicks(
+        NanosecondPosition{time.value}.shifted(start.fraction * nanosecondsPerTick),
+        span * nanosecondsPerTick, width, font,
+        std::max<int64_t>(1, int64_t(std::ceil(nanosecondsPerTick))),
+        TimeAxisLabelFormat::MinutesSecondsMilliseconds)};
+    axis.grid = std::max<int64_t>(1, TimelineCoordinates::fromSeconds(axis.ticks.minorStep, {}).value);
+    axis.ticks.majorStep /= secondsPerQuarter;
+    axis.ticks.minorStep /= secondsPerQuarter;
+    for (auto& tick : axis.ticks.ticks) {
+        tick.coordinate = TimelineCoordinates::fromNanoseconds(tick.coordinate, spec).value;
+        tick.value = double(tick.coordinate) / TimelineCoordinates::kPpq;
+        tick.pixel = pixelAt(start, span, width, tick.coordinate);
+    }
+    return axis;
+}
+
+TimelineAxis buildMeasuresAxis(const SegmentTimeSpec& spec, const NanosecondPosition& start,
+                               double span, int width, const QFontMetrics& font,
+                               ThemeMetrics::Timeline metrics)
+{
+    if (spec.domain == TimelineDomain::Absolute) return {};
+    const double pixelsPerUnit = std::max(1, width - 1) * double(timelineCoordinateUnit(spec)) / span;
+    const int extent = width + int(std::ceil(start.fraction * pixelsPerUnit / double(timelineCoordinateUnit(spec))));
+    metrics.minTickSpacing *= 2;
+    auto set = buildTimelineTicks(spec, start.nanoseconds, 0, pixelsPerUnit, extent, metrics);
+    const int labelGap = font.horizontalAdvance(QStringLiteral("  "));
+    int labelSpacing = metrics.minLabelSpacing;
+    for (const auto& tick : set.ticks)
+        labelSpacing = std::max(labelSpacing, font.horizontalAdvance(tick.label) + labelGap);
+    if (labelSpacing != metrics.minLabelSpacing) {
+        metrics.minLabelSpacing = labelSpacing;
+        set = buildTimelineTicks(spec, start.nanoseconds, 0, pixelsPerUnit, extent, metrics);
+    }
+    TimelineAxis axis;
+    axis.ticks.majorStep = double(set.majorStep) / TimelineCoordinates::kPpq;
+    axis.ticks.minorStep = double(set.minorStep) / TimelineCoordinates::kPpq;
+    axis.grid = std::max<int64_t>(1, set.minorStep);
+    for (const auto& tick : set.ticks) {
+        const int pixel = pixelAt(start, span, width, tick.coordinate);
+        if (pixel >= 0 && pixel < width)
+            axis.ticks.ticks.append({double(tick.coordinate) / TimelineCoordinates::kPpq,
+                pixel, tick.major, tick.label, tick.beat, {}, tick.coordinate});
+    }
+    return axis;
+}
 
 }
 
@@ -201,7 +266,7 @@ QString formatTimelineBar(int64_t coordinate, const SegmentTimeSpec& spec)
 {
     const int64_t bar = saturatingMul(timelineCoordinateUnit(spec), spec.meterMap.front().numerator);
     const int64_t index = floorDiv(coordinate, bar);
-    return index >= 0 ? QString::number(qulonglong(index) + 1) : QString::number(index + 1);
+    return index >= 0 ? QString::number(qulonglong(index) + 1) : QString::number(index);
 }
 
 TimelineTickSet buildTimelineTicks(const SegmentTimeSpec& spec,
@@ -224,6 +289,14 @@ TimelineTickSet buildTimelineTicks(const SegmentTimeSpec& spec,
             unit, metrics, pixelOrigin);
     return buildAbsoluteTicks(viewOrigin, viewOffset, pixelsPerUnit, span,
                               unit, snapGrid, metrics, pixelOrigin);
+}
+
+TimelineAxes buildTimelineAxes(const SegmentTimeSpec& spec, const NanosecondPosition& start,
+                               double span, int width, const QFontMetrics& secondsFont,
+                               const QFontMetrics& measuresFont, const ThemeMetrics::Timeline& metrics)
+{
+    return {buildSecondsAxis(spec, start, span, width, secondsFont),
+            buildMeasuresAxis(spec, start, span, width, measuresFont, metrics)};
 }
 
 }

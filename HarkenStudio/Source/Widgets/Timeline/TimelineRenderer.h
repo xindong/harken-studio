@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TimelineClipContent.h"
 #include "TimelineTicks.h"
 
 #include "Core/AssetPipeline/WaveformCache.h"
@@ -18,6 +19,7 @@
 #include <QVector>
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 
 class QPainter;
@@ -34,6 +36,8 @@ struct TimelineStyleView
     QColor axisTick;
     QColor trackBackground;
     QColor trackBackgroundAlt;
+    QColor groupBackground;
+    QColor dropTarget;
     QColor accent;
     QColor textPrimary;
     DomainColors::Timeline timeline;
@@ -51,6 +55,21 @@ struct TimelineLaneRect
     bool highlighted = false;
     bool selected = false;
     QColor accent;
+};
+
+struct TimelineMiniatureBar
+{
+    QRectF rect;
+    QColor color;
+};
+
+struct TimelineGroupBand
+{
+    QRect rect;
+    QRect textRect;
+    QString text;
+    QVector<TimelineMiniatureBar> bars;
+    bool highlighted = false;
 };
 
 struct TimelineGridLine
@@ -103,6 +122,7 @@ struct TimelineClipItem
     QRect waveformViewport;
     double waveformStartFrame = 0.0;
     double waveformFrameCount = 0.0;
+    QVector<TimelineMiniatureBar> miniature;
 };
 
 struct TimelineCrossfadeRegion
@@ -129,6 +149,7 @@ struct TimelineMarker
     int labelMaxWidth = 0;
     bool selected = false;
     bool hovered = false;
+    bool outlined = false;
 };
 
 struct TimelineNominalBar
@@ -175,6 +196,7 @@ struct TimelineRenderData
     qreal pxPerUnit = 0.0;
     TimelineDomain domain = TimelineDomain::Absolute;
     QVector<TimelineLaneRect> laneRects;
+    QVector<TimelineGroupBand> groupBands;
     QVector<TimelineGridLine> gridLines;
     QVector<AmplitudeAxisTick> amplitudeTicks;
     TimeAxisTicks timeAxis;
@@ -197,6 +219,8 @@ class TimelineRenderer
 {
 public:
     static int clipTitleHeight(const ThemeMetrics& metrics);
+    static QVector<TimelineMiniatureBar> miniatureBars(const TimelineMiniature& miniature, const QRectF& area, qreal rowLimit,
+                                                       const std::function<double(int64_t)>& pixelAt);
     static QRect markerHandleRect(int x, int height, TimelineMarkerShape shape,
                                   const ThemeMetrics::TimeAxis& geometry);
     static void render(QPainter& painter,

@@ -5,7 +5,9 @@
 #include "Widgets/Common/TableWidget.h"
 #include "TimelineRuler.h"
 #include "TimelineClipCanvas.h"
-#include "TimelineTicks.h"
+#include "TimelineArrivalPreview.h"
+#include "TimelineParts.h"
+#include "TimelineTimeBar.h"
 
 #include "Core/ActionManager.h"
 #include "Core/AuthoringPolicy.h"
@@ -14,7 +16,6 @@
 #include "Core/Components/VMixNode.h"
 #include "Core/BindingSemantics.h"
 #include "Core/Components/VSegment.h"
-#include "Core/Components/VTime.h"
 #include "Core/Components/VSound.h"
 #include "Core/Components/VTrack.h"
 #include "Core/ItemTypeCatalog.h"
@@ -37,6 +38,7 @@
 #include "Core/UndoCommands.h"
 #include "Widgets/Common/DecimalSpinBox.h"
 #include "Widgets/Common/FocusFilter.h"
+#include "Widgets/Shared/ProjectItemMime.h"
 
 #include <QEvent>
 #include <QCoreApplication>
@@ -75,9 +77,6 @@
 #include <QWheelEvent>
 
 #include <algorithm>
-#include <QComboBox>
-#include <QDoubleSpinBox>
-#include <QSpinBox>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -88,29 +87,7 @@ namespace {
 
 constexpr int kScrollSteps = 1000000;
 constexpr double kMinimumViewNanoseconds = 1000.0;
-
-int laneIndexFromWidget(const TimelineEditorPanel* panel, const QWidget* widget)
-{
-    for (const QWidget* current = widget; current; current = current->parentWidget()) {
-        const QVariant guidValue = current->property("trackGuid");
-        if (!guidValue.isValid())
-            continue;
-        const QUuid guid = QUuid::fromString(guidValue.toString());
-        for (int index = 0; index < panel->laneCount(); ++index)
-            if (panel->laneGuid(index) == guid)
-                return index;
-    }
-    return -1;
-}
-
-bool isOrDescendsFrom(const ProjectItem* item, const ProjectItem* ancestor)
-{
-    for (const ProjectItem* current = item; current; current = current->parent) {
-        if (current == ancestor)
-            return true;
-    }
-    return false;
-}
+constexpr double kLeadingRoomDivisor = 16.0;
 
 void clearLayout(QLayout* layout)
 {
@@ -120,9 +97,17 @@ void clearLayout(QLayout* layout)
     }
 }
 
-int64_t coordinateUnit(const SegmentTimeSpec& spec)
+template <typename Visitor>
+void visitTracks(const ProjectItem& owner, const Visitor& visit)
 {
-    return timelineCoordinateUnit(spec);
+    if (owner.type == ProjectItem::Type::Track) visit(owner);
+    else PartLayer::visitPartTracks(owner, visit);
+}
+
+int64_t clipEnd(const Clip& clip)
+{
+    return clip.start > std::numeric_limits<int64_t>::max() - clip.duration
+        ? std::numeric_limits<int64_t>::max() : clip.start + clip.duration;
 }
 
 std::optional<int64_t> sourceSpan(const ProjectItem* item, QSet<QUuid>& visiting)
@@ -239,58 +224,11 @@ TimelineEditorPanel::TimelineEditorPanel(QWidget* parent,
     auto* timelineLayout = new QVBoxLayout(timelinePage_);
     timelineLayout->setContentsMargins(0, 0, 0, 0);
     timelineLayout->setSpacing(0);
-    timeControls_ = new QWidget(this);
-    timeControls_->setObjectName(QStringLiteral("timelineSegmentControls"));
-    auto* timeLayout = new QHBoxLayout(timeControls_);
-    ThemeLayout::margins(timeLayout, ThemeLayout::Space::None, ThemeLayout::Space::None, ThemeLayout::Space::None, ThemeLayout::Space::Panel, *themeManager_);
-    ThemeLayout::spacing(timeLayout, ThemeLayout::Space::Section, *themeManager_);
-    auto* tempoLabel = new QLabel(tr("Tempo"), timeControls_);
-    timeLayout->addWidget(tempoLabel);
-    tempoSpin_ = new DecimalSpinBox(timeControls_);
-    tempoSpin_->setObjectName(QStringLiteral("timelineTempo"));
-    tempoSpin_->setRange(1.0, 999.0);
-    tempoSpin_->setDecimals(3);
-    tempoSpin_->setKeyboardTracking(false);
-    tempoSpin_->setAccessibleName(tr("Tempo"));
-    tempoLabel->setBuddy(tempoSpin_);
-    timeLayout->addWidget(tempoSpin_);
-    ThemeLayout::addSpacing(timeLayout, ThemeLayout::Space::Section, *themeManager_);
-    auto* timeSignatureLabel = new QLabel(tr("Time Signature"), timeControls_);
-    timeLayout->addWidget(timeSignatureLabel);
-    meterNumeratorSpin_ = new QSpinBox(timeControls_);
-    meterNumeratorSpin_->setObjectName(QStringLiteral("timelineTimeSignatureNumerator"));
-    meterNumeratorSpin_->setRange(1, 32);
-    meterNumeratorSpin_->setKeyboardTracking(false);
-    meterNumeratorSpin_->setAccessibleName(tr("Time Signature Numerator"));
-    timeSignatureLabel->setBuddy(meterNumeratorSpin_);
-    timeLayout->addWidget(meterNumeratorSpin_);
-    auto* meterSlash = new QLabel(QStringLiteral("/"), timeControls_);
-    timeLayout->addWidget(meterSlash);
-    meterDenominatorCombo_ = new QComboBox(timeControls_);
-    meterDenominatorCombo_->setObjectName(QStringLiteral("timelineTimeSignatureDenominator"));
-    meterDenominatorCombo_->setAccessibleName(tr("Time Signature Denominator"));
-    for (int denominator : {1, 2, 4, 8, 16, 32})
-        meterDenominatorCombo_->addItem(QString::number(denominator), denominator);
-    timeLayout->addWidget(meterDenominatorCombo_);
-    timeLayout->addStretch(1);
-    root->insertWidget(root->indexOf(stack_), timeControls_);
-    connect(tempoSpin_, &QDoubleSpinBox::valueChanged, this, [this](double bpm) {
-        auto settings = boundItem_->comp<VTime>()->effective;
-        settings.microsecondsPerQuarter = TimeSettings::fromTempo(bpm, 4, 4)->microsecondsPerQuarter;
+    timeBar_ = new TimelineTimeBar(*themeManager_, this);
+    root->insertWidget(root->indexOf(stack_), timeBar_);
+    connect(timeBar_, &TimelineTimeBar::edited, this, [this](const TimeSettings& settings) {
         setTime(settings);
-        refreshTimeControls();
-    });
-    connect(meterNumeratorSpin_, &QSpinBox::valueChanged, this, [this](int numerator) {
-        auto settings = boundItem_->comp<VTime>()->effective;
-        settings.numerator = numerator;
-        setTime(settings);
-        refreshTimeControls();
-    });
-    connect(meterDenominatorCombo_, &QComboBox::activated, this, [this](int index) {
-        auto settings = boundItem_->comp<VTime>()->effective;
-        settings.denominator = meterDenominatorCombo_->itemData(index).toInt();
-        setTime(settings);
-        refreshTimeControls();
+        refreshTimeBar();
     });
     ruler_ = new TimelineRuler(this, timelinePage_);
     ruler_->installEventFilter(this);
@@ -303,7 +241,7 @@ TimelineEditorPanel::TimelineEditorPanel(QWidget* parent,
     addTrackButton_->setAutoRaise(true);
     addTrackButton_->setProperty("flatIconButton", true);
     addTrackButton_->setCursor(Qt::PointingHandCursor);
-    connect(addTrackButton_, &QToolButton::clicked, this, &TimelineEditorPanel::addTrack);
+    connect(addTrackButton_, &QToolButton::clicked, this, [this] { addTrack(boundItem_); });
 
     scrollArea_ = new QScrollArea(timelinePage_);
     scrollArea_->setObjectName(QStringLiteral("timelineViewport"));
@@ -322,6 +260,7 @@ TimelineEditorPanel::TimelineEditorPanel(QWidget* parent,
     laneRow->addWidget(headerColumn_);
     laneRow->addWidget(canvas_, 1);
     laneLayout_ = headerColumn_->laneLayout();
+    arrivalPreview_ = new TimelineArrivalPreview(laneHost_);
     scrollArea_->setWidget(laneHost_);
     auto* contentRow = new QHBoxLayout;
     contentRow->setContentsMargins(0, 0, 0, 0);
@@ -433,8 +372,10 @@ TimelineEditorPanel::TimelineEditorPanel(QWidget* parent,
     refreshStatusBar();
 
     auto& manager = ProjectManager::instance();
-    connect(&manager, &ProjectManager::itemPropertyChanged, this,
-        [this] { invalidateModelCache(); });
+    connect(&manager, &ProjectManager::itemPropertyChanged, this, [this] {
+        followOrigin();
+        invalidateModelCache();
+    });
     connect(&manager, &ProjectManager::itemMoved, this,
         [this] { invalidateModelCache(); });
     connect(&manager, &ProjectManager::itemCreated, this, [this](ProjectItem*) {
@@ -448,16 +389,14 @@ TimelineEditorPanel::TimelineEditorPanel(QWidget* parent,
     connect(&manager, &ProjectManager::itemRenamed, this,
             [this](ProjectItem*, const QString&) { refreshLaneChrome(); });
     connect(&manager, &ProjectManager::itemPropertyChanged, this,
-            [this](ProjectItem* item, const QString& field, const QObject*) {
-        if (item == boundItem_ && field == QLatin1String("childOrder")) rebuild();
-        else refreshLaneChrome();
-    }, Qt::QueuedConnection);
+            [this] { refreshLaneChrome(); }, Qt::QueuedConnection);
     connect(&manager, &ProjectManager::itemDeleted, this, [this](ProjectItem* item) {
         invalidateModelCache();
-        if (item && isOrDescendsFrom(boundItem_, item)) {
-            clearEditor();
-            return;
-        }
+        for (const ProjectItem* current = boundItem_; current; current = current->parent)
+            if (current == item) {
+                clearEditor();
+                return;
+            }
         rebuild();
     });
     connect(&manager, &ProjectManager::projectClosed, this, [this] {
@@ -507,16 +446,12 @@ TimelineEditorPanel::~TimelineEditorPanel()
 
 bool TimelineEditorPanel::acceptsItem(const ProjectItem* item)
 {
-    return item && (item->type == ProjectItem::Type::Segment || item->type == ProjectItem::Type::Track)
-        && ItemTypeCatalog::isUserFacingType(item->type);
+    return TimelineEditing::timelineOwner(const_cast<ProjectItem*>(item));
 }
 
 ProjectItem* TimelineEditorPanel::timelineOwner(ProjectItem* item)
 {
-    if (item && item->type == ProjectItem::Type::Track
-        && item->parent && item->parent->type == ProjectItem::Type::Segment)
-        item = item->parent;
-    return acceptsItem(item) ? item : nullptr;
+    return TimelineEditing::timelineOwner(item);
 }
 
 const ThemeMetrics::Timeline& TimelineEditorPanel::timelineMetrics() const
@@ -555,6 +490,15 @@ QRect TimelineEditorPanel::laneRect(int index) const
 int TimelineEditorPanel::laneHeight(int index) const
 {
     const auto& metrics = themeManager_->metrics();
+    const TimelineLane* row = lane(index);
+    if (row && row->group) {
+        const int captionHeight = QFontMetrics(FontManager::instance().getFont(FontRole::Caption)).height();
+        const int height = std::max(metrics.table.rowHeight,
+            QFontMetrics(FontManager::instance().getFont(FontRole::Body)).height()
+                + (row->condition.isEmpty() ? 0 : captionHeight) + metrics.table.cellPaddingY * 2) + metrics.borderWidth;
+        return row->collapsed ? height + std::clamp(row->parts * metrics.layout.controlGap,
+            metrics.table.rowHeight, metrics.timeline.laneHeight) : height;
+    }
     const int collapseHeight = std::max(metrics.table.rowHeight,
         headerColumn_->fontMetrics().height() + metrics.table.cellPaddingY * 2 + metrics.borderWidth);
     const int minimum = TimelineRenderer::clipTitleHeight(metrics)
@@ -624,7 +568,6 @@ void TimelineEditorPanel::applyLaneHeaderWidth()
     }
     if (horizontalSpacer_)
         horizontalSpacer_->setFixedWidth(width);
-    elideLaneHeaderText();
     if (ruler_) {
         ruler_->refresh();
         const int margin = (ruler_->timeRulerHeight() - addTrackButton_->height()) / 2;
@@ -644,29 +587,11 @@ void TimelineEditorPanel::applyLaneHeaderWidth()
     refreshTimelinePaint();
 }
 
-void TimelineEditorPanel::elideLaneHeaderText()
-{
-    for (auto* name : findChildren<QLabel*>(QStringLiteral("timelineLaneName"))) {
-        const int index = laneIndexFromWidget(this, name);
-        if (index < 0)
-            continue;
-        const QString full = lanes_[index].name;
-        name->setToolTip(full);
-        if (name->isVisible() && name->width() > 24)
-            name->setText(QFontMetrics(name->font()).elidedText(
-                full, Qt::ElideRight, name->contentsRect().width()));
-        else
-            name->setText(full);
-    }
-}
-
 void TimelineEditorPanel::refreshLaneSelectionChrome()
 {
-    const int selected = headerSelectedLane();
-    for (auto* row : findChildren<QWidget*>(QStringLiteral("timelineLane"))) {
-        const int index = laneIndexFromWidget(this, row);
-        QtControlSkin::setSemanticProperty(row, "selected", index == selected);
-    }
+    for (auto* row : findChildren<QWidget*>(QStringLiteral("timelineLane")))
+        QtControlSkin::setSemanticProperty(row, "selected",
+            selectedLanes_.contains(laneGuid(headerColumn_->laneIndexOf(row))));
     if (headerColumn_)
         headerColumn_->update();
 }
@@ -718,6 +643,7 @@ void TimelineEditorPanel::refreshThemeIcons()
         QString::fromLatin1(ThemeAssetIds::TableRemove), zoomVariant).icon);
     verticalZoomInButton_->setIcon(zoomInButton_->icon());
     verticalZoomOutButton_->setIcon(zoomOutButton_->icon());
+    headerColumn_->refreshTexts();
 }
 
 void TimelineEditorPanel::applyPresentation()
@@ -744,14 +670,34 @@ QString TimelineEditorPanel::stateText() const
     return stateLabel_->text();
 }
 
+const TimelineLane* TimelineEditorPanel::lane(int index) const
+{
+    return index >= 0 && index < laneCount() ? &lanes_[index] : nullptr;
+}
+
+bool TimelineEditorPanel::isTrackLane(int index) const
+{
+    const TimelineLane* row = lane(index);
+    return row && !row->group;
+}
+
+int TimelineEditorPanel::laneIndex(const QUuid& guid) const
+{
+    const auto row = std::find_if(lanes_.begin(), lanes_.end(),
+        [&guid](const TimelineLane& candidate) { return candidate.guid == guid; });
+    return row == lanes_.end() ? -1 : static_cast<int>(row - lanes_.begin());
+}
+
 QUuid TimelineEditorPanel::laneGuid(int index) const
 {
-    return index >= 0 && index < laneCount() ? lanes_[index].guid : QUuid();
+    const TimelineLane* row = lane(index);
+    return row ? row->guid : QUuid();
 }
 
 QString TimelineEditorPanel::laneName(int index) const
 {
-    return index >= 0 && index < laneCount() ? lanes_[index].name : QString();
+    const TimelineLane* row = lane(index);
+    return row ? row->name : QString();
 }
 
 int TimelineEditorPanel::clipCount(int laneIndex) const
@@ -827,9 +773,9 @@ int TimelineEditorPanel::findLaneOfClip(const QUuid& guid) const
 {
     if (guid.isNull())
         return -1;
-    for (int lane = 0; lane < laneCount(); ++lane) {
-        if (findClipIndex(lane, guid) >= 0)
-            return lane;
+    for (int index = 0; index < laneCount(); ++index) {
+        if (findClipIndex(index, guid) >= 0)
+            return index;
     }
     return -1;
 }
@@ -851,10 +797,14 @@ int TimelineEditorPanel::minimumZoomPercent()
     return 100;
 }
 
+double TimelineEditorPanel::minimumSpan() const
+{
+    return timelineDomain() == TimelineDomain::Musical ? 1.0 : kMinimumViewNanoseconds;
+}
+
 double TimelineEditorPanel::maximumZoomPercent() const
 {
-    return NanosecondPosition{viewOriginCoordinate()}.distanceTo(contentEndCoordinate())
-        / (timelineDomain() == TimelineDomain::Musical ? 1.0 : kMinimumViewNanoseconds) * 100.0;
+    return NanosecondPosition{viewOriginCoordinate()}.distanceTo(contentEndCoordinate()) / minimumSpan() * 100.0;
 }
 
 double TimelineEditorPanel::horizontalScrollMaximum() const
@@ -862,12 +812,18 @@ double TimelineEditorPanel::horizontalScrollMaximum() const
     return std::max(0.0, (canvas_->width() - 1) * (zoomPercent_ / 100.0 - 1.0));
 }
 
+double TimelineEditorPanel::shownSpan() const
+{
+    if (heldSpan_)
+        return *heldSpan_;
+    const double total = NanosecondPosition{viewRange_.start}.distanceTo(viewRange_.end);
+    return zoomPercent_ >= total / minimumSpan() * 100.0 ? minimumSpan() : total / (zoomPercent_ / 100.0);
+}
+
 double TimelineEditorPanel::viewSpan() const
 {
-    if (zoomPercent_ >= maximumZoomPercent())
-        return timelineDomain() == TimelineDomain::Musical ? 1.0 : kMinimumViewNanoseconds;
-    return NanosecondPosition{viewOriginCoordinate()}.distanceTo(contentEndCoordinate())
-        / (zoomPercent_ / 100.0);
+    viewRange();
+    return shownSpan();
 }
 
 NanosecondPosition TimelineEditorPanel::positionAtPixel(double pixel) const
@@ -929,7 +885,7 @@ int TimelineEditorPanel::timelineViewportWidth() const
 
 double TimelineEditorPanel::pixelsPerUnit() const
 {
-    return std::max(1, canvas_->width() - 1) * double(coordinateUnit(effectiveTimeSpec(0))) / viewSpan();
+    return std::max(1, canvas_->width() - 1) * double(timelineCoordinateUnit(effectiveTimeSpec(0))) / viewSpan();
 }
 
 double TimelineEditorPanel::horizontalScroll() const
@@ -940,8 +896,13 @@ double TimelineEditorPanel::horizontalScroll() const
 
 TimeAxisTicks TimelineEditorPanel::timeTicks() const
 {
-    refreshTickCache();
-    return hasMeasureBeatsPrimaryAxis() ? timeTickCache_->clock : timeTickCache_->seconds;
+    return hasMeasureBeatsPrimaryAxis() ? axes().measures.ticks : axes().seconds.ticks;
+}
+
+TimeAxisTicks TimelineEditorPanel::secondaryTicks() const
+{
+    if (!hasSecondaryAxis()) return {};
+    return hasMeasureBeatsPrimaryAxis() ? axes().seconds.ticks : axes().measures.ticks;
 }
 
 TimelineEditorPanel::AxisMode TimelineEditorPanel::axisMode() const
@@ -970,96 +931,34 @@ bool TimelineEditorPanel::hasSecondaryAxis() const
     return mode == AxisMode::SecondsWithMeasureBeats || mode == AxisMode::MeasureBeatsWithSeconds;
 }
 
-void TimelineEditorPanel::refreshTickCache() const
+int64_t TimelineEditorPanel::previewedOrigin() const
 {
+    return markerDrag_ && markerKind(markerIndex(markerDrag_->guid)) == MarkerKind::Entry
+        ? markerDrag_->previewPosition : 0;
+}
+
+const TimelineAxes& TimelineEditorPanel::axes() const
+{
+    const NanosecondPosition start{viewStart_.nanoseconds - previewedOrigin(), viewStart_.fraction};
     const double span = viewSpan();
     const int width = canvas_->width();
     const bool timePrimary = !hasMeasureBeatsPrimaryAxis();
-    const QFontMetrics secondsMetrics(FontManager::instance().getFont(
+    const QFontMetrics secondsFont(FontManager::instance().getFont(
         timePrimary ? FontRole::Body : FontRole::Caption), canvas_);
-    const QFontMetrics clockMetrics(FontManager::instance().getFont(
+    const QFontMetrics measuresFont(FontManager::instance().getFont(
         timePrimary ? FontRole::Caption : FontRole::Body), canvas_);
-    const auto spec = effectiveTimeSpec(0);
+    const auto time = effectiveTimeSpec(0);
     const auto& spacing = timelineMetrics();
-    if (!timeTickCache_ || timeTickCache_->start.nanoseconds != viewStart_.nanoseconds
-        || timeTickCache_->start.fraction != viewStart_.fraction
-        || timeTickCache_->span != span || timeTickCache_->width != width
-        || timeTickCache_->secondsFontMetrics != secondsMetrics
-        || timeTickCache_->clockFontMetrics != clockMetrics || timeTickCache_->time != spec
-        || timeTickCache_->labelSpacing != spacing.minLabelSpacing
-        || timeTickCache_->tickSpacing != spacing.minTickSpacing) {
-        TimeTickCache cache{viewStart_, span, width, secondsMetrics, clockMetrics, spec,
-            spacing.minLabelSpacing, spacing.minTickSpacing, {}, {}};
-        if (spec.domain == TimelineDomain::Musical) {
-            const double nanosecondsPerTick = double(spec.tempoMap.front().microsecondsPerQuarter)
-                * 1000.0 / TimelineCoordinates::kPpq;
-            const auto start = TimelineCoordinates::toNanoseconds(viewStart_.nanoseconds, spec);
-            if (start) {
-                cache.seconds = buildNanosecondTimeAxisTicks(
-                    NanosecondPosition{start.value}.shifted(viewStart_.fraction * nanosecondsPerTick),
-                    span * nanosecondsPerTick, width, secondsMetrics,
-                    std::max<int64_t>(1, int64_t(std::ceil(nanosecondsPerTick))),
-                    TimeAxisLabelFormat::MinutesSecondsMilliseconds);
-                const auto grid = TimelineCoordinates::fromSeconds(cache.seconds.minorStep, {});
-                if (grid) cache.secondsGrid = std::max<int64_t>(1, grid.value);
-                const double secondsPerQuarter = double(spec.tempoMap.front().microsecondsPerQuarter) / 1e6;
-                cache.seconds.majorStep /= secondsPerQuarter;
-                cache.seconds.minorStep /= secondsPerQuarter;
-                QVector<TimeAxisTick> converted;
-                converted.reserve(cache.seconds.ticks.size());
-                std::optional<int64_t> previous;
-                const int64_t bar = timelineCoordinateUnit(spec) * spec.meterMap.front().numerator;
-                for (auto tick : cache.seconds.ticks) {
-                    const auto coordinate = TimelineCoordinates::fromNanoseconds(tick.coordinate, spec);
-                    if (!coordinate || (previous && coordinate.value <= *previous)) continue;
-                    if (!tick.label.isEmpty() && coordinate.value % bar == 0) {
-                        const auto time = TimelineCoordinates::toNanoseconds(coordinate.value, spec);
-                        if (time && time.value == tick.coordinate)
-                            tick.secondaryLabel = formatTimelineBar(coordinate.value, spec);
-                    }
-                    tick.coordinate = coordinate.value;
-                    tick.value = double(coordinate.value) / TimelineCoordinates::kPpq;
-                    tick.pixel = viewportPixelAtCoordinate(0, coordinate.value);
-                    converted.append(std::move(tick));
-                    previous = coordinate.value;
-                }
-                cache.seconds.ticks = std::move(converted);
-            }
-            const int extraWidth = int(std::ceil(viewStart_.fraction * pixelsPerUnit()
-                / coordinateUnit(spec)));
-            auto clockSpacing = spacing;
-            clockSpacing.minTickSpacing *= 2;
-            auto musical = buildTimelineTicks(spec, viewStart_.nanoseconds,
-                0, pixelsPerUnit(), width + extraWidth, clockSpacing, 0);
-            for (const auto& tick : musical.ticks)
-                clockSpacing.minLabelSpacing = std::max(clockSpacing.minLabelSpacing,
-                    clockMetrics.horizontalAdvance(tick.label) + 12);
-            if (clockSpacing.minLabelSpacing != spacing.minLabelSpacing)
-                musical = buildTimelineTicks(spec, viewStart_.nanoseconds,
-                    0, pixelsPerUnit(), width + extraWidth, clockSpacing, 0);
-            cache.clock.majorStep = double(musical.majorStep) / TimelineCoordinates::kPpq;
-            cache.clock.minorStep = double(musical.minorStep) / TimelineCoordinates::kPpq;
-            cache.clockGrid = std::max<int64_t>(1, musical.minorStep);
-            for (const auto& tick : musical.ticks) {
-                const int pixel = viewportPixelAtCoordinate(0, tick.coordinate);
-                if (pixel < 0 || pixel >= width) continue;
-                QString secondaryLabel;
-                if (!tick.label.isEmpty()) {
-                    const auto nanoseconds = TimelineCoordinates::toNanoseconds(tick.coordinate, spec);
-                    if (nanoseconds)
-                        secondaryLabel = formatTimeMinutesSecondsMilliseconds(nanoseconds.value, 0);
-                }
-                cache.clock.ticks.append({double(tick.coordinate) / TimelineCoordinates::kPpq,
-                    pixel, tick.major, tick.label, tick.beat, secondaryLabel, tick.coordinate});
-            }
-        } else {
-            cache.seconds = buildNanosecondTimeAxisTicks(viewStart_, span, width, secondsMetrics,
-                1, TimeAxisLabelFormat::MinutesSecondsMilliseconds);
-            const auto grid = TimelineCoordinates::fromSeconds(cache.seconds.minorStep, {});
-            if (grid) cache.secondsGrid = std::max<int64_t>(1, grid.value);
-        }
-        timeTickCache_ = std::move(cache);
-    }
+    if (!axesCache_ || axesCache_->start.nanoseconds != start.nanoseconds
+        || axesCache_->start.fraction != start.fraction
+        || axesCache_->span != span || axesCache_->width != width
+        || axesCache_->secondsFont != secondsFont || axesCache_->measuresFont != measuresFont
+        || axesCache_->time != time || axesCache_->labelSpacing != spacing.minLabelSpacing
+        || axesCache_->tickSpacing != spacing.minTickSpacing)
+        axesCache_ = AxesCache{start, span, width, secondsFont, measuresFont, time,
+            spacing.minLabelSpacing, spacing.minTickSpacing,
+            buildTimelineAxes(time, start, span, width, secondsFont, measuresFont, spacing)};
+    return axesCache_->axes;
 }
 
 void TimelineEditorPanel::resetView()
@@ -1068,8 +967,11 @@ void TimelineEditorPanel::resetView()
     ToolTip::hideText();
     finishLaneResize(true);
     ruler_->markerLane()->cancelInteraction();
-    presentedTime_.reset();
     laneHeights_.clear();
+    collapsedGroups_.clear();
+    releaseHeldView();
+    const auto* timeline = bounds();
+    followedOrigin_ = timeline ? timeline->originShift : 0;
     if (cursorValueEditor_) cursorValueEditor_->reject();
     endCursorDrag();
     editCursor_ = 0;
@@ -1079,7 +981,27 @@ void TimelineEditorPanel::resetView()
     pendingHorizontalRatio_.reset();
     segmentVerticalZoom_ = 1.0;
     selectedLaneGuid_ = QUuid();
+    selectedLanes_.clear();
+    laneAnchor_ = QUuid();
     scrollArea_->verticalScrollBar()->setValue(0);
+}
+
+void TimelineEditorPanel::followOrigin()
+{
+    const auto* timeline = bounds();
+    const int64_t moved = timeline ? timeline->originShift - followedOrigin_ : 0;
+    if (moved == 0) return;
+    const double span = shownSpan();
+    followedOrigin_ += moved;
+    viewStart_.nanoseconds -= moved;
+    editCursor_ -= moved;
+    if (playhead_) *playhead_ -= moved;
+    if (cursorDrag_) cursorDrag_->originalCoordinate -= moved;
+    endMarkerDrag(true);
+    heldView_ = TimelineSpan{viewStart_.nanoseconds, viewStart_.shifted(span).rounded()};
+    viewRangeValid_ = false;
+    zoomPercent_ = NanosecondPosition{viewOriginCoordinate()}.distanceTo(contentEndCoordinate()) / span * 100.0;
+    heldSpan_ = span;
 }
 
 QVariantMap TimelineEditorPanel::snapshotState() const
@@ -1089,7 +1011,6 @@ QVariantMap TimelineEditorPanel::snapshotState() const
         {QStringLiteral("zoom"), zoomPercent()},
         {QStringLiteral("axisMode"), QString::fromLatin1(
             QMetaEnum::fromType<AxisMode>().valueToKey(static_cast<int>(axisMode_)))},
-        {QStringLiteral("musical"), timelineDomain() == TimelineDomain::Musical},
         {QStringLiteral("cursor"), QString::number(editCursor_)},
         {QStringLiteral("laneHeaderWidth"), laneHeaderWidth_},
         {QStringLiteral("selectedLaneGuid"), selectedLaneGuid_.toString(QUuid::WithoutBraces)},
@@ -1100,10 +1021,13 @@ QVariantMap TimelineEditorPanel::snapshotState() const
             {QStringLiteral("startFraction"), viewStart_.fraction}}}
     };
     QVariantList selected;
+    QVariantList collapsed;
     QVariantMap heights;
     for (auto it = laneHeights_.cbegin(); it != laneHeights_.cend(); ++it)
         heights.insert(it.key().toString(QUuid::WithoutBraces), it.value());
     state.insert(QStringLiteral("laneHeights"), heights);
+    for (const auto& guid : collapsedGroups_) collapsed.append(guid.toString(QUuid::WithoutBraces));
+    state.insert(QStringLiteral("collapsedGroups"), collapsed);
     for (const auto& guid : selectedClipGuids()) selected.append(guid.toString(QUuid::WithoutBraces));
     state.insert(QStringLiteral("selectedClips"), selected);
     state.insert(QStringLiteral("selectionAnchor"), selectedClipAnchor().toString(QUuid::WithoutBraces));
@@ -1124,23 +1048,28 @@ QVariantMap TimelineEditorPanel::snapshotState() const
 void TimelineEditorPanel::bindItem(ProjectItem* item)
 {
     if (suppressSelectionPush_) return;
-    const QUuid track = item && item->type == ProjectItem::Type::Track ? item->guid : QUuid();
-    item = timelineOwner(item);
-    if (!item) {
+    ProjectItem* owner = timelineOwner(item);
+    if (!owner) {
         clearEditor();
         return;
     }
+    bindOwner(owner, item->guid);
+}
+
+void TimelineEditorPanel::bindOwner(ProjectItem* owner, const QUuid& part)
+{
     pendingRestoreState_.clear();
-    if (boundItem_ != item || boundGuid_ != item->guid) {
+    if (boundItem_ != owner || boundGuid_ != owner->guid) {
         drillPath_.clear();
         selectedMarkerGuid_ = QUuid();
         canvas_->restoreSelectedClips({}, {});
-        boundItem_ = item;
-        boundGuid_ = item->guid;
+        boundItem_ = owner;
+        boundGuid_ = owner->guid;
+        lanes_.clear();
         resetView();
         rebuild();
     }
-    if (!track.isNull()) selectLane(track);
+    selectLane(part);
 }
 
 void TimelineEditorPanel::bindGuid(const QUuid& guid)
@@ -1160,6 +1089,7 @@ void TimelineEditorPanel::clearEditor()
 {
     finishLaneResize(true);
     laneHeights_.clear();
+    collapsedGroups_.clear();
     drillPath_.clear();
     selectedMarkerGuid_ = QUuid();
     if (canvas_)
@@ -1167,6 +1097,8 @@ void TimelineEditorPanel::clearEditor()
     boundGuid_ = QUuid();
     boundItem_ = nullptr;
     selectedLaneGuid_ = QUuid();
+    selectedLanes_.clear();
+    laneAnchor_ = QUuid();
     pendingRestoreState_.clear();
     lanes_.clear();
     showState(ViewKind::Empty, {});
@@ -1175,14 +1107,24 @@ void TimelineEditorPanel::clearEditor()
 void TimelineEditorPanel::setZoomPercent(double percent)
 {
     if (!std::isfinite(percent)) return;
+    const bool released = percent <= 100.0 && heldView_;
+    if (released) releaseHeldView();
     const double clamped = std::clamp(percent, 100.0, maximumZoomPercent());
-    if (zoomPercent_ == clamped) return;
+    if (zoomPercent_ == clamped && !released) return;
     const double ratio = horizontalRatio();
     zoomPercent_ = clamped;
+    heldSpan_.reset();
     setHorizontalRatio(ratio);
     refreshHorizontalRange();
     refreshTimelinePaint();
     refreshStatusBar();
+}
+
+void TimelineEditorPanel::releaseHeldView()
+{
+    heldView_.reset();
+    heldSpan_.reset();
+    viewRangeValid_ = false;
 }
 
 void TimelineEditorPanel::setHorizontalScroll(double value)
@@ -1240,9 +1182,9 @@ void TimelineEditorPanel::zoomVertically(int canvasY, double factor)
     const int scroll = verticalScroll();
     const int anchor = std::clamp(canvasY - scroll, 0, scrollArea_->viewport()->height());
     int anchorLane = laneCount() - 1;
-    for (int lane = 0; lane < laneCount(); ++lane) {
-        if (laneRect(lane).bottom() >= scroll + anchor) {
-            anchorLane = lane;
+    for (int index = 0; index < laneCount(); ++index) {
+        if (laneRect(index).bottom() >= scroll + anchor) {
+            anchorLane = index;
             break;
         }
     }
@@ -1268,9 +1210,10 @@ double TimelineEditorPanel::minimumVerticalZoom() const
         headerColumn_->fontMetrics().height() + metrics.table.cellPaddingY * 2 + metrics.borderWidth});
     const qreal scale = themeManager_->snapshot()->uiScale;
     double largest = 0.0;
-    for (int lane = 0; lane < laneCount(); ++lane)
-        largest = std::max(largest,
-            laneHeights_.value(laneGuid(lane), metrics.timeline.laneHeight / scale) * scale);
+    for (const TimelineLane& row : lanes_)
+        if (!row.group)
+            largest = std::max(largest,
+                laneHeights_.value(row.guid, metrics.timeline.laneHeight / scale) * scale);
     return largest > 0.0 ? std::min(1.0, collapse / largest) : 1.0;
 }
 
@@ -1307,11 +1250,7 @@ void TimelineEditorPanel::setEditCursorVisible(bool visible)
 
 void TimelineEditorPanel::setEditCursor(int64_t coordinate, bool disableSnap)
 {
-    bool ok = true;
-    editCursor_ = snapCoordinate(0, coordinate, disableSnap, &ok);
-    if (!ok)
-        editCursor_ = coordinate;
-    editCursor_ = std::max<int64_t>(0, editCursor_);
+    editCursor_ = std::max(viewOriginCoordinate(), snapCoordinate(0, coordinate, disableSnap));
     refreshTimelinePaint();
     refreshStatusBar();
 }
@@ -1373,31 +1312,32 @@ void TimelineEditorPanel::updateCursorDrag(int canvasX, bool disableSnap)
         applyCursorDrag();
 }
 
-void TimelineEditorPanel::applyCursorDrag()
+int TimelineEditorPanel::edgeScrollStep(int viewportX) const
 {
     const int width = std::max(1, timelineViewportWidth());
+    const int outside = viewportX < 0 ? viewportX : viewportX >= width ? viewportX - width + 1 : 0;
+    const bool available = outside < 0 ? viewStart_.distanceTo(viewOriginCoordinate()) < 0.0
+        : outside > 0 && viewStart_.distanceTo(contentEndCoordinate()) > viewSpan();
+    const int limit = std::max(1, width * 8 / 100);
+    return available ? std::clamp(outside, -limit, limit) : 0;
+}
+
+void TimelineEditorPanel::applyCursorDrag()
+{
     const int intendedX = cursorDrag_->pointerX - cursorDrag_->grabOffset;
-    const int x = std::clamp(intendedX, 0, width - 1);
+    const int x = std::clamp(intendedX, 0, std::max(1, timelineViewportWidth()) - 1);
     const int64_t coordinate = snapCoordinate(0,
         coordinateAtViewportPixel(0, x), cursorDrag_->disableSnap);
     setEditCursor(std::clamp(coordinate, viewOriginCoordinate(), contentEndCoordinate()), true);
-    const bool scrollLeft = intendedX < 0 && viewStart_.distanceTo(viewOriginCoordinate()) < 0.0;
-    const bool scrollRight = intendedX >= width && viewStart_.distanceTo(contentEndCoordinate()) > viewSpan();
-    if (scrollLeft || scrollRight) {
-        if (!cursorEdgeScroll_->isActive())
-            cursorEdgeScroll_->start();
-    } else {
+    if (edgeScrollStep(intendedX) == 0)
         cursorEdgeScroll_->stop();
-    }
+    else if (!cursorEdgeScroll_->isActive())
+        cursorEdgeScroll_->start();
 }
 
 void TimelineEditorPanel::scrollCursorDrag()
 {
-    const int width = std::max(1, timelineViewportWidth());
-    const int x = cursorDrag_->pointerX - cursorDrag_->grabOffset;
-    const int outside = x < 0 ? x : x >= width ? x - width + 1 : 0;
-    const int maximumStep = std::max(1, width * 8 / 100);
-    panHorizontally(std::clamp(outside, -maximumStep, maximumStep));
+    panHorizontally(edgeScrollStep(cursorDrag_->pointerX - cursorDrag_->grabOffset));
     applyCursorDrag();
 }
 
@@ -1449,7 +1389,7 @@ void TimelineEditorPanel::editCursorValue()
     spin->setDecimals(9);
     const bool musical = timelineDomain() == TimelineDomain::Musical;
     const double divisor = musical ? TimelineCoordinates::kPpq : TimelineCoordinates::kNanosecondsPerSecond;
-    spin->setRange(0.0,
+    spin->setRange(double(viewOriginCoordinate()) / divisor,
         double(std::max(initial, contentEndCoordinate())) / divisor);
     spin->setSingleStep(musical ? 1.0 / TimelineCoordinates::kPpq : 0.001);
     spin->setSuffix(musical ? tr(" beats") : QStringLiteral(" s"));
@@ -1519,7 +1459,15 @@ void TimelineEditorPanel::restoreViewport(const QVariantMap& state)
     bool validAxisMode = false;
     const int axisMode = QMetaEnum::fromType<AxisMode>().keyToValue(
         state.value(QStringLiteral("axisMode")).toString().toLatin1().constData(), &validAxisMode);
-    axisMode_ = validAxisMode ? static_cast<AxisMode>(axisMode) : AxisMode::MeasureBeats;
+    axisMode_ = validAxisMode ? static_cast<AxisMode>(axisMode) : AxisMode::SecondsWithMeasureBeats;
+    releaseHeldView();
+    QSet<QUuid> collapsed;
+    for (const auto& value : state.value(QStringLiteral("collapsedGroups")).toList())
+        collapsed.insert(QUuid::fromString(value.toString()));
+    if (collapsedGroups_ != collapsed) {
+        collapsedGroups_ = collapsed;
+        rebuild();
+    }
     laneHeights_.clear();
     const auto heights = state.value(QStringLiteral("laneHeights")).toMap();
     for (auto it = heights.cbegin(); it != heights.cend(); ++it) {
@@ -1552,26 +1500,21 @@ void TimelineEditorPanel::restoreViewport(const QVariantMap& state)
         viewStart_ = {viewOriginCoordinate()};
     } else {
         const double scale = std::clamp(state.value(QStringLiteral("zoom"), 100).toDouble(), 4.0, 800.0);
-        const double unit = double(coordinateUnit(effectiveTimeSpec(0)));
+        const double unit = double(timelineCoordinateUnit(effectiveTimeSpec(0)));
         const double span = std::max(1, timelineViewportWidth() - 1) / scale * unit;
         zoomPercent_ = std::max(100.0,
             NanosecondPosition{viewOriginCoordinate()}.distanceTo(contentEndCoordinate()) / span * 100.0);
         viewStart_ = NanosecondPosition{viewOriginCoordinate()}.shifted(
             (state.value(QStringLiteral("horizontalScroll")).toDouble() - 8) / scale * unit);
     }
-    int64_t cursor = state.value(QStringLiteral("cursor")).toLongLong();
-    if (state.value(QStringLiteral("musical")).toBool() != (timelineDomain() == TimelineDomain::Musical)) {
-        viewStart_ = {viewOriginCoordinate()};
-        cursor = 0;
-    }
     refreshHorizontalRange();
-    setEditCursor(cursor, true);
+    setEditCursor(state.value(QStringLiteral("cursor")).toLongLong(), true);
     QSet<QUuid> clips;
     for (const auto& value : state.value(QStringLiteral("selectedClips")).toList())
         clips.insert(QUuid::fromString(value.toString()));
     canvas_->restoreSelectedClips(clips,
         QUuid::fromString(state.value(QStringLiteral("selectionAnchor")).toString()));
-    selectedLaneGuid_ = laneGuid(headerSelectedLane());
+    publishClipSelection();
     if (canvas_->selectedClipGuids().isEmpty())
         selectLane(QUuid::fromString(state.value(QStringLiteral("selectedLaneGuid")).toString()));
     scrollArea_->verticalScrollBar()->setValue(state.value(QStringLiteral("verticalScroll")).toInt());
@@ -1587,6 +1530,7 @@ void TimelineEditorPanel::restoreState(const QVariantMap& state)
         if (!guid.isNull() && !ProjectManager::instance().findItemByGuid(guid)) pendingRestoreState_ = state;
         return;
     }
+    if (boundGuid_ != guid) return;
     restoreViewport(state);
     drillPath_.clear();
     const QVariantList frames = state.value(QStringLiteral("drillFrames")).toList();
@@ -1600,10 +1544,9 @@ void TimelineEditorPanel::restoreState(const QVariantMap& state)
             stored.value(QStringLiteral("viewport")).toMap(),
         };
         const auto* timelineItem = ProjectManager::instance().findItemByGuid(frame.timelineGuid);
-        const auto* track = ProjectManager::instance().findItemByGuid(frame.ownerTrackGuid);
+        auto* track = ProjectManager::instance().findItemByGuid(frame.ownerTrackGuid);
         const auto* timeline = track ? track->comp<VTrack>() : nullptr;
-        const bool valid = acceptsItem(timelineItem) && timeline
-            && (timelineItem == track || track->parent == timelineItem)
+        const bool valid = timeline && timelineOwner(track) == timelineItem
             && std::any_of(timeline->clips.items.begin(), timeline->clips.items.end(),
                            [&frame](const Clip& clip) {
                                return clip.clipGuid == frame.clipGuid
@@ -1621,10 +1564,9 @@ void TimelineEditorPanel::restoreState(const QVariantMap& state)
     refreshBreadcrumbs();
 }
 
-SegmentTimeSpec TimelineEditorPanel::effectiveTimeSpec(int laneIndex) const
+SegmentTimeSpec TimelineEditorPanel::effectiveTimeSpec(int) const
 {
-    ProjectItem* track = laneItem(laneIndex);
-    return TimelineEditing::timeSpecForTrackParent(track ? track->parent : boundItem_);
+    return TimelineEditing::timeSpecForTrackParent(boundItem_);
 }
 
 QString TimelineEditorPanel::formatCoordinate(int laneIndex, int64_t coordinate) const
@@ -1690,7 +1632,19 @@ TimelineDomain TimelineEditorPanel::timelineDomain() const
 
 const TimelineBounds* TimelineEditorPanel::bounds() const
 {
-    return TimelineEditing::boundsOf(boundItem_);
+    return TimelineEditing::boundsOf(static_cast<const ProjectItem*>(boundItem_));
+}
+
+bool TimelineEditorPanel::exitFollowsContent() const
+{
+    const auto* timeline = bounds();
+    return timeline && timeline->exitFollowsContent;
+}
+
+bool TimelineEditorPanel::setExitFollowsContent(bool follows)
+{
+    return commitTimelineAction(TimelineEditing::setExitFollowsContent(
+        &ProjectManager::instance(), boundItem_, follows, this));
 }
 
 int TimelineEditorPanel::markerCount() const
@@ -1731,7 +1685,28 @@ int64_t TimelineEditorPanel::markerDisplayPosition(int index) const
 {
     if (markerDrag_ && markerDrag_->guid == markerGuid(index))
         return markerDrag_->previewPosition;
-    return markerPosition(index);
+    return markerFollowsContent(index) ? previewedExit().value_or(markerPosition(index)) : markerPosition(index);
+}
+
+bool TimelineEditorPanel::markerFollowsContent(int index) const
+{
+    const bool moved = markerDrag_ && markerDrag_->guid == markerGuid(index)
+        && markerDrag_->previewPosition != markerDrag_->originalPosition;
+    return markerKind(index) == MarkerKind::Exit && exitFollowsContent() && !moved;
+}
+
+std::optional<int64_t> TimelineEditorPanel::previewedExit() const
+{
+    bool previewing = false;
+    int64_t end = 0;
+    visitTracks(*boundItem_, [&](const ProjectItem& track) {
+        for (const Clip& clip : track.comp<VTrack>()->clips.items) {
+            const auto preview = canvas_->previewSpan(clip.clipGuid);
+            previewing = previewing || preview;
+            end = std::max(end, preview ? preview->end : clipEnd(clip));
+        }
+    });
+    return previewing ? std::optional(end) : std::nullopt;
 }
 
 QUuid TimelineEditorPanel::hoveredMarkerGuid() const
@@ -1792,33 +1767,44 @@ QString TimelineEditorPanel::markerCaption(const QUuid& guid) const
     return markerKind(index) == MarkerKind::Entry ? tr("Entry Marker") : tr("Exit Marker");
 }
 
-QString TimelineEditorPanel::markerTooltip(const QUuid& guid) const
+QString TimelineEditorPanel::markerReadout(const QUuid& guid) const
 {
     const int index = markerIndex(guid);
     if (index < 0 || markerKind(index) == MarkerKind::Custom)
         return {};
     const auto spec = effectiveTimeSpec(0);
     const int64_t position = markerDisplayPosition(index);
-    const auto time = TimelineCoordinates::toNanoseconds(position, spec);
     QString text = tr("%1\nTime: %2").arg(markerCaption(guid),
-        formatTimeMinutesSecondsMilliseconds(time.value));
+        formatTimeMinutesSecondsMilliseconds(TimelineCoordinates::toNanoseconds(position, spec).value));
     if (spec.domain == TimelineDomain::Musical)
         text += tr("\nClock: %1").arg(TimelineSemantics::formatReadableCoordinate(position, spec));
+    if (markerKind(index) == MarkerKind::Entry)
+        if (const auto clips = clipExtent(); clips && clips->start < position)
+            text += tr("\nPre-Entry: %1").arg(formatTimeMinutesSecondsMilliseconds(
+                TimelineCoordinates::toNanoseconds(position - clips->start, spec).value));
     return text;
+}
+
+QString TimelineEditorPanel::markerTooltip(const QUuid& guid) const
+{
+    const QString readout = markerReadout(guid);
+    if (readout.isEmpty())
+        return {};
+    const int index = markerIndex(guid);
+    if (markerKind(index) == MarkerKind::Entry)
+        return tr("%1\nTime starts here. The content stays in place when Entry moves.").arg(readout);
+    return markerFollowsContent(index) ? tr("%1\nFollows the end of the content until it is moved.").arg(readout)
+                                       : tr("%1\nFixed. Follow Content in the context menu releases it.").arg(readout);
 }
 
 int64_t TimelineEditorPanel::clampMarkerPosition(const QUuid& guid, int64_t position) const
 {
-    const MarkerKind kind = markerKind(markerIndex(guid));
-    int64_t minimum = 0;
-    int64_t maximum = std::numeric_limits<int64_t>::max();
-    for (int index = 0; index < markerCount(); ++index) {
-        if (kind == MarkerKind::Entry && markerKind(index) == MarkerKind::Exit)
-            maximum = std::max<int64_t>(0, markerPosition(index));
-        if (kind == MarkerKind::Exit && markerKind(index) == MarkerKind::Entry)
-            minimum = std::max<int64_t>(0, markerPosition(index));
-    }
-    return std::clamp(position, minimum, maximum);
+    if (markerKind(markerIndex(guid)) != MarkerKind::Entry)
+        return std::max<int64_t>(0, position);
+    const auto* exit = bounds()->markers.find(MarkerKind::Exit);
+    const auto clips = clipExtent();
+    const int64_t limit = exit ? exit->position : clips ? clips->end : std::numeric_limits<int64_t>::max();
+    return std::min(position, limit);
 }
 
 void TimelineEditorPanel::beginMarkerDrag(const QUuid& guid, int viewportX, bool disableSnap)
@@ -1853,30 +1839,21 @@ void TimelineEditorPanel::updateMarkerDrag(int viewportX, bool disableSnap)
 
 void TimelineEditorPanel::applyMarkerDrag()
 {
-    const int width = std::max(1, timelineViewportWidth());
     const int intendedX = markerDrag_->pointerX - markerDrag_->grabOffset;
-    const int x = std::clamp(intendedX, 0, width - 1);
+    const int x = std::clamp(intendedX, 0, std::max(1, timelineViewportWidth()) - 1);
     markerDrag_->previewPosition = clampMarkerPosition(markerDrag_->guid,
         snapCoordinate(0, coordinateAtViewportPixel(0, x), markerDrag_->disableSnap));
-    const bool scrollLeft = intendedX < 0 && viewStart_.distanceTo(viewOriginCoordinate()) < 0.0;
-    const bool scrollRight = intendedX >= width && viewStart_.distanceTo(contentEndCoordinate()) > viewSpan();
-    if (scrollLeft || scrollRight) {
-        if (!markerEdgeScroll_->isActive())
-            markerEdgeScroll_->start();
-    } else {
+    if (edgeScrollStep(intendedX) == 0)
         markerEdgeScroll_->stop();
-    }
+    else if (!markerEdgeScroll_->isActive())
+        markerEdgeScroll_->start();
     showMarkerValue();
     refreshTimelinePaint();
 }
 
 void TimelineEditorPanel::scrollMarkerDrag()
 {
-    const int width = std::max(1, timelineViewportWidth());
-    const int x = markerDrag_->pointerX - markerDrag_->grabOffset;
-    const int outside = x < 0 ? x : x >= width ? x - width + 1 : 0;
-    const int maximumStep = std::max(1, width * 8 / 100);
-    panHorizontally(std::clamp(outside, -maximumStep, maximumStep));
+    panHorizontally(edgeScrollStep(markerDrag_->pointerX - markerDrag_->grabOffset));
     applyMarkerDrag();
 }
 
@@ -1912,7 +1889,7 @@ void TimelineEditorPanel::showMarkerValue()
 {
     if (!markerDrag_)
         return;
-    markerValue_->setText(markerTooltip(markerDrag_->guid));
+    markerValue_->setText(markerReadout(markerDrag_->guid));
     markerValue_->adjustSize();
     const QRect axis = ruler_->timeAxisRect();
     const int x = axis.left() + viewportPixelAtCoordinate(0, markerDrag_->previewPosition);
@@ -1959,7 +1936,8 @@ void TimelineEditorPanel::editMarkerValue(const QUuid& guid)
     const bool musical = timelineDomain() == TimelineDomain::Musical;
     const double divisor = musical ? TimelineCoordinates::kPpq : TimelineCoordinates::kNanosecondsPerSecond;
     const double limit = std::nextafter(double(std::numeric_limits<int64_t>::max()) / divisor, 0.0);
-    spin->setRange(double(clampMarkerPosition(guid, 0)) / divisor,
+    spin->setRange(
+        std::max(-limit, double(clampMarkerPosition(guid, std::numeric_limits<int64_t>::min())) / divisor),
         std::min(limit, double(clampMarkerPosition(guid, std::numeric_limits<int64_t>::max())) / divisor));
     spin->setSingleStep(musical ? 1.0 / TimelineCoordinates::kPpq : 0.001);
     spin->setSuffix(musical ? tr(" beats") : QStringLiteral(" s"));
@@ -1983,7 +1961,10 @@ void TimelineEditorPanel::editMarkerValue(const QUuid& guid)
             return;
         const auto coordinate = musical ? TimelineCoordinates::beatsToTicks(spin->value())
             : TimelineCoordinates::fromSeconds(spin->value(), {});
-        if (coordinate && moveMarker(guid, clampMarkerPosition(guid, coordinate.value), true))
+        if (!coordinate || !moveMarker(guid, clampMarkerPosition(guid, coordinate.value), true))
+            return;
+        const int pixel = viewportPixelAtCoordinate(0, markerPosition(markerIndex(guid)));
+        if (pixel < 0 || pixel >= timelineViewportWidth())
             revealMarker(guid);
     });
     connect(dialog, &QDialog::finished, this, [this, dialog] {
@@ -2022,6 +2003,16 @@ QMenu* TimelineEditorPanel::createMarkerContextMenu(const QUuid& guid, QWidget* 
             editMarkerValue(guid);
     });
     enter->setObjectName(QStringLiteral("timelineMarkerEnterValue"));
+    if (markerKind(index) == MarkerKind::Exit) {
+        auto* follow = menu->addAction(tr("Follow Content"));
+        follow->setObjectName(QStringLiteral("timelineExitFollowContent"));
+        follow->setCheckable(true);
+        follow->setChecked(exitFollowsContent());
+        connect(follow, &QAction::triggered, this, [this, owner](bool checked) {
+            if (boundGuid_ == owner)
+                setExitFollowsContent(checked);
+        });
+    }
     menu->addSeparator();
     menu->addAction(tr("Delete Marker"), this, [this, guid, owner] {
         if (boundGuid_ == owner && deleteMarker(guid))
@@ -2105,15 +2096,14 @@ int64_t TimelineEditorPanel::snapCoordinate(int laneIndex, int64_t coordinate,
         if (ok) *ok = true;
         return coordinate;
     }
-    refreshTickCache();
     CoordinateResult snapped;
     if (hasMeasureBeatsPrimaryAxis()) {
-        snapped = TimelineCoordinates::snap(coordinate, timeTickCache_->clockGrid);
+        snapped = TimelineCoordinates::snap(coordinate, axes().measures.grid);
     } else {
         const auto spec = effectiveTimeSpec(laneIndex);
         const auto nanoseconds = TimelineCoordinates::toNanoseconds(coordinate, spec);
         const auto time = nanoseconds
-            ? TimelineCoordinates::snap(nanoseconds.value, timeTickCache_->secondsGrid) : nanoseconds;
+            ? TimelineCoordinates::snap(nanoseconds.value, axes().seconds.grid) : nanoseconds;
         snapped = time ? TimelineCoordinates::fromNanoseconds(time.value, spec) : time;
     }
     if (ok) *ok = snapped.ok();
@@ -2133,13 +2123,13 @@ int64_t TimelineEditorPanel::snapCoordinate(int laneIndex, int64_t coordinate,
     };
     const int top = scrollArea_->verticalScrollBar()->value();
     const int bottom = top + scrollArea_->viewport()->height();
-    for (int lane = 0; lane < laneCount(); ++lane) {
-        const auto row = laneRect(lane);
+    for (int index = 0; index < laneCount(); ++index) {
+        const auto row = laneRect(index);
         if (row.bottom() < top || row.top() > bottom) continue;
-        for (int clip = 0; clip < clipCount(lane); ++clip) {
-            if (excludedClips.contains(clipGuid(lane, clip))) continue;
-            const int64_t start = clipStart(lane, clip);
-            const int64_t duration = clipDuration(lane, clip);
+        for (int clip = 0; clip < clipCount(index); ++clip) {
+            if (excludedClips.contains(clipGuid(index, clip))) continue;
+            const int64_t start = clipStart(index, clip);
+            const int64_t duration = clipDuration(index, clip);
             consider(start);
             if (start <= std::numeric_limits<int64_t>::max() - duration) consider(start + duration);
         }
@@ -2147,35 +2137,24 @@ int64_t TimelineEditorPanel::snapCoordinate(int laneIndex, int64_t coordinate,
     for (int marker = 0; marker < markerCount(); ++marker) {
         if (excludedClips.contains(markerGuid(marker))) continue;
         if (markerDrag_ && markerDrag_->guid == markerGuid(marker)) continue;
-        consider(markerDisplayPosition(marker));
+        consider(markerPosition(marker));
     }
     return best;
 }
 
-int64_t TimelineEditorPanel::authoredDuration(ProjectItem* target, int laneIndex) const
-{
-    QSet<QUuid> visiting;
-    const auto source = sourceSpan(target, visiting);
-    if (source) {
-        const auto duration = TimelineCoordinates::fromNanoseconds(*source, effectiveTimeSpec(laneIndex));
-        if (duration && duration.value > 0) return duration.value;
-    }
-    return coordinateUnit(effectiveTimeSpec(laneIndex));
-}
-
 int64_t TimelineEditorPanel::viewOriginCoordinate() const
 {
-    return 0;
+    return viewRange().start;
 }
 
 bool TimelineEditorPanel::validateClipTarget(ProjectItem* target, int laneIndex,
                                              QString* error) const
 {
-    ProjectItem* track = laneItem(laneIndex);
-    if (!track) {
+    if (!isTrackLane(laneIndex)) {
         if (error) *error = tr("Drop onto a Track lane.");
         return false;
     }
+    ProjectItem* track = laneItem(laneIndex);
     if (!target || ProjectManager::instance().findItemByGuid(target->guid) != target) {
         if (error) *error = tr("The dropped target no longer exists.");
         return false;
@@ -2311,7 +2290,8 @@ bool TimelineEditorPanel::placeItem(ProjectItem* target, int laneIndex, int64_t 
         rejectInteraction(tr("The Clip position cannot be represented in this timeline."));
         return false;
     }
-    Clip clip{QUuid::createUuid(), target->guid, std::max<int64_t>(0, start), authoredDuration(target, laneIndex)};
+    Clip clip{QUuid::createUuid(), target->guid, start,
+              TimelineEditing::initialClipLength(*track, *target, start)};
     return commitTimelineAction(TimelineEditing::addClip(
         &ProjectManager::instance(), track, clip, this));
 }
@@ -2332,7 +2312,7 @@ bool TimelineEditorPanel::moveClip(int sourceLaneIndex, const QUuid& guid,
         rejectInteraction(tr("The Clip position cannot be represented in the destination Track."));
         return false;
     }
-    return commitClipMoves({{source->guid, destination->guid, guid, std::max<int64_t>(0, start)}});
+    return commitClipMoves({{source->guid, destination->guid, guid, start}});
 }
 
 bool TimelineEditorPanel::resizeClip(int laneIndex, const QUuid& guid,
@@ -2351,7 +2331,7 @@ bool TimelineEditorPanel::resizeClip(int laneIndex, const QUuid& guid,
         return false;
     }
     return commitTimelineAction(TimelineEditing::resizeClip(
-        &ProjectManager::instance(), track, guid, std::max<int64_t>(0, start), duration, this));
+        &ProjectManager::instance(), track, guid, start, duration, this));
 }
 
 bool TimelineEditorPanel::deleteClip(int laneIndex, const QUuid& guid)
@@ -2371,16 +2351,35 @@ bool TimelineEditorPanel::setTime(const TimeSettings& settings)
         &ProjectManager::instance(), boundItem_, settings, this));
 }
 
-void TimelineEditorPanel::addTrack()
+void TimelineEditorPanel::addTrack(ProjectItem* parent)
 {
-    if (viewKind_ != ViewKind::Segment) return;
-    auto* track = ProjectManager::instance().createItem(
-        boundItem_, QStringLiteral("Track"), ProjectItem::Type::Track);
-    if (!track) return;
-    selectLane(track->guid, true);
-    QTimer::singleShot(0, this, [this, guid = track->guid] {
-        if (selectedLaneGuid_ != guid) return;
-        headerColumn_->renameLane(guid);
+    renameNewLane(ProjectManager::instance().createItem(
+        parent, QStringLiteral("Track"), ProjectItem::Type::Track));
+}
+
+void TimelineEditorPanel::addContainer(ProjectItem* parent, SelectionMode mode)
+{
+    renameNewLane(TimelineParts::createContainer(*parent, mode));
+}
+
+bool TimelineEditorPanel::groupLanes(const QList<ProjectItem*>& parts, SelectionMode mode)
+{
+    const ProjectItem* container = TimelineParts::createParent(parts, mode);
+    if (!container) {
+        rejectInteraction(tr("The selected parts could not be placed in a new Container."));
+        return false;
+    }
+    renameNewLane(container);
+    return true;
+}
+
+void TimelineEditorPanel::renameNewLane(const ProjectItem* item)
+{
+    if (!item) return;
+    rebuild();
+    selectLane(item->guid, true);
+    QTimer::singleShot(0, this, [this, guid = item->guid] {
+        if (selectedLaneGuid_ == guid) headerColumn_->renameLane(guid);
     });
 }
 
@@ -2411,7 +2410,7 @@ bool TimelineEditorPanel::moveMarker(const QUuid& guid, int64_t position, bool d
     bool snapped = false;
     position = snapCoordinate(-1, position, disableSnap, &snapped, {guid});
     if (!snapped) {
-        rejectInteraction(tr("The Marker position cannot be represented in this Segment."));
+        rejectInteraction(tr("The Marker position cannot be represented in this timeline."));
         return false;
     }
     Marker marker = *it;
@@ -2572,73 +2571,230 @@ bool TimelineEditorPanel::inspectClip(int laneIndex, const QUuid& guid)
 
 bool TimelineEditorPanel::selectLane(const QUuid& guid, bool publish)
 {
+    if (suppressSelectionPush_) return laneIndex(guid) >= 0;
     if (guid.isNull()) {
-        selectedLaneGuid_ = QUuid();
-        canvas_->setSelectedClip(-1, {});
-        refreshLaneSelectionChrome();
+        laneAnchor_ = QUuid();
+        applyLaneSelection({}, {});
         return true;
     }
-    for (int lane = 0; lane < laneCount(); ++lane) {
-        if (laneGuid(lane) != guid) continue;
-        selectedLaneGuid_ = guid;
-        if (headerSelectedLane() != lane || !selectedClipGuids().isEmpty())
-            canvas_->setSelectedClip(lane, {});
-        const auto row = laneRect(lane);
-        scrollArea_->ensureVisible(0, row.center().y(), 0, row.height() / 2);
-        refreshLaneSelectionChrome();
-        if (publish) {
-            QScopedValueRollback<bool> guard(suppressSelectionPush_, true);
-            emit laneSelectionRequested(laneItem(lane), placementContextForLane(lane));
-        }
-        return true;
+    if (!showLane(guid)) return false;
+    laneAnchor_ = guid;
+    applyLaneSelection({guid}, guid);
+    const int index = laneIndex(guid);
+    const auto row = laneRect(index);
+    scrollArea_->ensureVisible(0, row.center().y(), 0, row.height() / 2);
+    if (publish) {
+        QScopedValueRollback<bool> guard(suppressSelectionPush_, true);
+        emit laneSelectionRequested(laneItem(index), placementContextForLane(index));
     }
-    return false;
+    return true;
+}
+
+void TimelineEditorPanel::toggleLaneSelection(const QUuid& guid)
+{
+    QSet<QUuid> lanes = selectedLanes_;
+    if (!lanes.remove(guid)) lanes.insert(guid);
+    laneAnchor_ = guid;
+    applyLaneSelection(lanes, lanes.contains(guid) ? guid : QUuid());
+}
+
+void TimelineEditorPanel::extendLaneSelection(const QUuid& guid)
+{
+    const int target = laneIndex(guid);
+    const int anchor = laneIndex(laneAnchor_);
+    if (anchor < 0) {
+        selectLane(guid);
+        return;
+    }
+    QSet<QUuid> lanes;
+    for (int index = std::min(anchor, target); index <= std::max(anchor, target); ++index)
+        lanes.insert(laneGuid(index));
+    applyLaneSelection(lanes, guid);
+}
+
+void TimelineEditorPanel::applyLaneSelection(QSet<QUuid> lanes, QUuid current)
+{
+    for (const TimelineLane& row : lanes_)
+        if (current.isNull() && lanes.contains(row.guid)) current = row.guid;
+    const int index = laneIndex(current);
+    const QUuid anchor = laneAnchor_;
+    if (headerSelectedLane() != index || !selectedClipGuids().isEmpty())
+        canvas_->setSelectedClip(index, {});
+    laneAnchor_ = anchor;
+    selectedLaneGuid_ = current;
+    selectedLanes_ = std::move(lanes);
+    refreshLaneSelectionChrome();
+}
+
+bool TimelineEditorPanel::showLane(const QUuid& guid)
+{
+    if (laneIndex(guid) >= 0) return true;
+    const ProjectItem* item = ProjectManager::instance().findItemByGuid(guid);
+    if (!hasTimeline() || !item || item == boundItem_
+        || TimelineEditing::timelineOwner(const_cast<ProjectItem*>(item)) != boundItem_)
+        return false;
+    for (const ProjectItem* parent = item->parent; parent != boundItem_; parent = parent->parent)
+        collapsedGroups_.remove(parent->guid);
+    rebuild();
+    return laneIndex(guid) >= 0;
+}
+
+void TimelineEditorPanel::setGroupCollapsed(const QUuid& guid, bool collapsed)
+{
+    if (collapsedGroups_.contains(guid) == collapsed) return;
+    if (collapsed) collapsedGroups_.insert(guid);
+    else collapsedGroups_.remove(guid);
+    rebuild();
+}
+
+QList<ProjectItem*> TimelineEditorPanel::lanesForMenu(int index)
+{
+    if (!selectedLanes_.contains(laneGuid(index))) selectLane(laneGuid(index));
+    QList<ProjectItem*> items;
+    for (const TimelineLane& row : lanes_)
+        if (selectedLanes_.contains(row.guid)) items.append(row.item);
+    return items;
+}
+
+QMenu* TimelineEditorPanel::createLaneMenu(int index)
+{
+    return headerColumn_->createLaneMenu(index);
+}
+
+void TimelineEditorPanel::addPartActions(QMenu& menu, ProjectItem* parent)
+{
+    menu.addAction(tr("New Track"), this, [this, parent] { addTrack(parent); })
+        ->setObjectName(QStringLiteral("timelineAddTrack"));
+    TimelineParts::addModeMenu(menu, tr("New Container"), QStringLiteral("timelineAddContainer"), true,
+        [this, parent](SelectionMode mode) { addContainer(parent, mode); });
+}
+
+int TimelineEditorPanel::siblingLane(int index, const ProjectItem* parent) const
+{
+    const ProjectItem* item = laneItem(index);
+    while (item && item->parent != parent) item = item->parent;
+    return item ? laneIndex(item->guid) : -1;
+}
+
+int TimelineEditorPanel::lastLaneUnder(int index) const
+{
+    int last = index;
+    while (last + 1 < laneCount() && lanes_[last + 1].depth > lanes_[index].depth) ++last;
+    return last;
+}
+
+bool TimelineEditorPanel::canReorderLane(int from, int to) const
+{
+    if (viewKind_ != ViewKind::Segment || !lane(from) || !lane(to)) return false;
+    const int sibling = siblingLane(to, lanes_[from].item->parent);
+    return sibling >= 0 && sibling != from && to == (to < from ? sibling : lastLaneUnder(sibling));
 }
 
 bool TimelineEditorPanel::reorderLane(int from, int to)
 {
-    if (viewKind_ != ViewKind::Segment || from < 0 || to < 0
-        || from >= laneCount() || to >= laneCount() || from == to) return false;
-    auto order = boundItem_->children;
-    const auto moving = std::find_if(order.begin(), order.end(), [this, from](const auto& child) {
-        return child->guid == laneGuid(from);
-    });
-    const auto destination = std::find_if(order.begin(), order.end(), [this, to](const auto& child) {
-        return child->guid == laneGuid(to);
-    });
-    const auto target = std::distance(order.begin(), destination);
-    const auto track = *moving;
-    order.erase(moving);
-    order.insert(order.begin() + target, track);
-    QJsonArray guids;
-    for (const auto& child : order) guids.append(child->guid.toString());
+    if (!canReorderLane(from, to)) return false;
+    const ProjectItem* moving = laneItem(from);
+    const ProjectItem* sibling = laneItem(siblingLane(to, moving->parent));
+    QStringList order;
+    for (const auto& child : moving->parent->children) order.append(child->guid.toString());
+    order.move(order.indexOf(moving->guid.toString()), order.indexOf(sibling->guid.toString()));
     const auto result = ActionManager::instance().execute(QStringLiteral("reorder_container_children"),
-        {{QStringLiteral("container_path"), boundGuid_.toString()},
-         {QStringLiteral("child_order"), guids}}, ActionSource::Internal, this);
+        {{QStringLiteral("container_path"), moving->parent->guid.toString()},
+         {QStringLiteral("child_order"), QJsonArray::fromStringList(order)}}, ActionSource::Internal, this);
     if (!result.success) {
         rejectInteraction(result.errorMessage);
         return false;
     }
-    selectedLaneGuid_ = track->guid;
     rebuild();
-    selectLane(track->guid, true);
+    selectLane(moving->guid, true);
     return true;
+}
+
+bool TimelineEditorPanel::stepLane(int direction)
+{
+    const int from = laneIndex(selectedLaneGuid_);
+    if (viewKind_ != ViewKind::Segment || from < 0) return false;
+    const int depth = lanes_[from].depth;
+    int target = direction > 0 ? lastLaneUnder(from) + 1 : from - 1;
+    while (target >= 0 && target < laneCount() && lanes_[target].depth > depth) --target;
+    if (target < 0 || target >= laneCount() || lanes_[target].depth < depth) return false;
+    return reorderLane(from, direction > 0 ? lastLaneUnder(target) : target);
+}
+
+ProjectItem* TimelineEditorPanel::arrivalParent(int index) const
+{
+    if (viewKind_ != ViewKind::Segment) return nullptr;
+    const TimelineLane* row = lane(index);
+    return !row ? boundItem_ : row->group ? row->item : nullptr;
+}
+
+bool TimelineEditorPanel::acceptArrival(const QMimeData* mime, int index, bool commit, QString* message)
+{
+    ProjectItem* destination = arrivalParent(index);
+    QList<ProjectItem*> items;
+    for (const uint32_t id : ProjectItemMime::readObjectIDs(mime))
+        if (ProjectItem* item = ProjectManager::instance().findItemByObjectID(id)) items.append(item);
+    items = TimelineParts::withoutNested(items);
+    if (!TimelineParts::canAdd(items, *destination, message)) {
+        clearArrival();
+        return false;
+    }
+    *message = items.size() == 1 ? tr("Add %1 to %2").arg(items.front()->name, destination->name)
+                                 : tr("Add %n objects to %1", nullptr, int(items.size())).arg(destination->name);
+    if (!commit) {
+        const TimelineLane* row = lane(index);
+        const int last = row ? lastLaneUnder(index) : laneCount() - 1;
+        arrivalPreview_->present(
+            TimelineParts::preview(items, *destination, row ? row->number : QString(), row ? row->depth + 1 : 0),
+            last < 0 ? 0 : laneRect(last).bottom() + 1, headerColumn_->numberWidth(), canvas_->x());
+        return true;
+    }
+    clearArrival();
+    QList<QUuid> guids;
+    for (const ProjectItem* item : items) guids.append(item->guid);
+    QTimer::singleShot(0, this, [this, guids, parent = destination->guid] {
+        auto& manager = ProjectManager::instance();
+        ProjectItem* destination = manager.findItemByGuid(parent);
+        QList<ProjectItem*> items;
+        for (const QUuid& guid : guids)
+            if (ProjectItem* item = manager.findItemByGuid(guid)) items.append(item);
+        if (!destination || items.isEmpty()) return;
+        if (!TimelineParts::add(items, *destination)) {
+            rejectInteraction(tr("The object could not be added here."));
+            return;
+        }
+        rebuild();
+        selectLane(TimelineParts::laneItemOf(*items.front())->guid, true);
+    });
+    return true;
+}
+
+void TimelineEditorPanel::clearArrival()
+{
+    arrivalPreview_->hide();
 }
 
 bool TimelineEditorPanel::revealClip(const QUuid& guid)
 {
-    const int lane = findLaneOfClip(guid);
-    const int clip = findClipIndex(lane, guid);
-    if (lane < 0 || clip < 0 || !canvas_) return false;
+    if (hasTimeline())
+        visitTracks(*boundItem_, [&](const ProjectItem& track) {
+            const auto& clips = track.comp<VTrack>()->clips.items;
+            if (std::any_of(clips.begin(), clips.end(),
+                    [&guid](const Clip& clip) { return clip.clipGuid == guid; }))
+                showLane(track.guid);
+        });
+    const int index = findLaneOfClip(guid);
+    const int clip = findClipIndex(index, guid);
+    if (index < 0 || clip < 0 || !canvas_) return false;
     setSelectedMarker({});
-    canvas_->setSelectedClip(lane, guid);
-    panHorizontally(viewportPositionAtCoordinate(lane, clipStart(lane, clip))
+    canvas_->setSelectedClip(index, guid);
+    panHorizontally(viewportPositionAtCoordinate(index, clipStart(index, clip))
                     - timelineViewportWidth() * 0.25);
     if (viewKind_ == ViewKind::Segment && scrollArea_) {
-        const auto row = laneRect(lane);
+        const auto row = laneRect(index);
         scrollArea_->ensureVisible(0, row.center().y(), 0, row.height() / 2);
     }
-    inspectClip(lane, guid);
+    inspectClip(index, guid);
     canvas_->setFocus(Qt::OtherFocusReason);
     return true;
 }
@@ -2697,11 +2853,11 @@ bool TimelineEditorPanel::deleteSelectedClips()
 bool TimelineEditorPanel::importAudioFiles(const QStringList& files, int laneIndex,
                                            int64_t start, bool disableSnap)
 {
-    ProjectItem* track = laneItem(laneIndex);
-    if (!track) {
+    if (!isTrackLane(laneIndex)) {
         rejectInteraction(tr("The destination Track is unavailable."));
         return false;
     }
+    ProjectItem* track = laneItem(laneIndex);
     const ImportPlacement placement = AudioImportGate::resolveImportParent(track);
     if (placement.kind != ImportPlacementKind::Parent || !placement.parent) {
         rejectInteraction(tr("Audio cannot be imported into this Track."));
@@ -2775,14 +2931,17 @@ void TimelineEditorPanel::fitClips()
 void TimelineEditorPanel::publishClipSelection()
 {
     selectedLaneGuid_ = laneGuid(headerSelectedLane());
+    selectedLanes_ = selectedLaneGuid_.isNull() ? QSet<QUuid>() : QSet<QUuid>{selectedLaneGuid_};
+    laneAnchor_ = selectedLaneGuid_;
     refreshLaneSelectionChrome();
     refreshStatusBar();
 }
 
 void TimelineEditorPanel::bindDrillItem(ProjectItem* item)
 {
-    boundGuid_ = item ? item->guid : QUuid();
+    boundGuid_ = item->guid;
     boundItem_ = item;
+    lanes_.clear();
     resetView();
     rebuild();
 }
@@ -3087,7 +3246,7 @@ bool TimelineEditorPanel::eventFilter(QObject* watched, QEvent* event)
         applyLaneHeaderWidth();
     if (event->type() == QEvent::Resize || event->type() == QEvent::FontChange) {
         if (auto* label = qobject_cast<QLabel*>(watched);
-            label && (label == titleLabel_ || label->objectName() == QLatin1String("timelineLaneName"))) {
+            label && label == titleLabel_) {
             label->setText(label->fontMetrics().elidedText(
                 label->toolTip(), Qt::ElideRight, label->contentsRect().width()));
         } else if (auto* button = qobject_cast<QToolButton*>(watched);
@@ -3126,91 +3285,43 @@ void TimelineEditorPanel::rebuild()
         showState(ViewKind::Empty, {});
         return;
     }
-    if (timelineOwner(boundItem_) != boundItem_) {
-        const auto viewport = snapshotState();
-        bindItem(boundItem_);
-        restoreViewport(viewport);
+    if (ProjectItem* owner = timelineOwner(boundItem_); owner != boundItem_) {
+        bindOwner(owner, boundItem_->guid);
         return;
     }
-    lanes_.clear();
-
     const TimelineValidation authoring = AuthoringPolicy::validateTimeline(
         *boundItem_, [](const QUuid& guid) {
             return ProjectManager::instance().findItemByGuid(guid);
         });
     if (!authoring) {
+        lanes_.clear();
         showState(ViewKind::Unsupported,
                   tr("Unsupported arrangement. This timeline is read-only. %1")
                       .arg(authoring.message));
         return;
     }
-
-    if (boundItem_->type == ProjectItem::Type::Track) {
-        lanes_.push_back({boundItem_->guid, boundItem_->objectID, boundItem_->name, boundItem_});
-        viewKind_ = ViewKind::Track;
-        rebuildTimelinePage();
-        return;
-    }
-
-    if (boundItem_->type == ProjectItem::Type::Segment) {
-        for (const auto& child : boundItem_->children) {
-            if (child && child->type == ProjectItem::Type::Track)
-                lanes_.push_back({child->guid, child->objectID, child->name, child.get()});
-        }
-        viewKind_ = ViewKind::Segment;
-        rebuildTimelinePage();
-        return;
-    }
-
-    showState(ViewKind::Unsupported,
-              tr("%1 cannot be edited in Timeline. Select a Segment or Track.")
-                  .arg(boundItem_->name));
+    lanes_ = currentLanes();
+    viewKind_ = boundItem_->type == ProjectItem::Type::Track ? ViewKind::Track : ViewKind::Segment;
+    rebuildTimelinePage();
 }
 
-void TimelineEditorPanel::refreshTimeControls()
+std::vector<TimelineLane> TimelineEditorPanel::currentLanes() const
 {
-    const bool segment = viewKind_ == ViewKind::Segment;
-    const auto spec = effectiveTimeSpec(0);
-    timeControls_->setVisible(segment && spec.domain == TimelineDomain::Musical);
-    if (!segment) return;
-    if (presentedTime_ && presentedTime_->domain != spec.domain) {
-        endCursorDrag(true);
-        ruler_->markerLane()->cancelInteraction();
-        if (cursorValueEditor_) cursorValueEditor_->reject();
-        const auto start = TimelineCoordinates::convert(viewStart_.rounded(), *presentedTime_, spec);
-        const auto cursor = TimelineCoordinates::convert(editCursor_, *presentedTime_, spec);
-        viewStart_ = {start ? start.value : viewOriginCoordinate()};
-        editCursor_ = cursor ? cursor.value : 0;
-        if (playhead_) {
-            const auto playhead = TimelineCoordinates::convert(*playhead_, *presentedTime_, spec);
-            playhead_ = playhead ? std::optional<int64_t>(playhead.value) : std::nullopt;
-        }
-    }
-    presentedTime_ = spec;
-    if (spec.domain != TimelineDomain::Musical) return;
-    const QSignalBlocker tempoBlocker(tempoSpin_);
-    const QSignalBlocker numeratorBlocker(meterNumeratorSpin_);
-    const QSignalBlocker denominatorBlocker(meterDenominatorCombo_);
-    const double bpm = 60000000.0 / double(spec.tempoMap.front().microsecondsPerQuarter);
-    tempoSpin_->setRange(std::min(1.0, bpm), std::max(999.0, bpm));
-    tempoSpin_->setValue(bpm);
-    const auto meter = spec.meterMap.front();
-    meterNumeratorSpin_->setMaximum(std::max(32, meter.numerator));
-    meterNumeratorSpin_->setValue(meter.numerator);
-    int denominator = meterDenominatorCombo_->findData(meter.denominator);
-    if (denominator < 0) {
-        meterDenominatorCombo_->addItem(QString::number(meter.denominator), meter.denominator);
-        denominator = meterDenominatorCombo_->count() - 1;
-    }
-    meterDenominatorCombo_->setCurrentIndex(denominator);
+    return buildTimelineLanes(*boundItem_, collapsedGroups_,
+        currentWorldPlatformScope(PlatformContextService::instance().context()));
+}
+
+void TimelineEditorPanel::refreshTimeBar()
+{
+    timeBar_->setVisible(viewKind_ == ViewKind::Segment);
+    if (viewKind_ == ViewKind::Segment) timeBar_->display(*boundItem_);
 }
 
 void TimelineEditorPanel::rebuildTimelinePage()
 {
     invalidateModelCache();
-    if (!hasTimeline()) return;
     applyPresentation();
-    refreshTimeControls();
+    refreshTimeBar();
     refreshBreadcrumbs();
     const auto selectedClips = canvas_->selectedClipGuids();
     const auto selectedAnchor = canvas_->selectedClipAnchor();
@@ -3218,10 +3329,11 @@ void TimelineEditorPanel::rebuildTimelinePage()
     laneResizeBars_.clear();
     headerColumn_->rebuildRows();
     if (viewKind_ == ViewKind::Segment) {
-        for (int lane = 0; lane < laneCount(); ++lane) {
+        for (int index = 0; index < laneCount(); ++index) {
+            if (!isTrackLane(index)) continue;
             auto* bar = new QFrame(laneHost_);
             bar->setObjectName(QStringLiteral("timelineLaneResizeBar"));
-            bar->setProperty("laneIndex", lane);
+            bar->setProperty("laneIndex", index);
             bar->setCursor(Qt::SplitVCursor);
             bar->setFocusPolicy(Qt::ClickFocus);
             bar->setAccessibleName(tr("Resize track height"));
@@ -3230,7 +3342,11 @@ void TimelineEditorPanel::rebuildTimelinePage()
         }
     }
     canvas_->restoreSelectedClips(selectedClips, selectedAnchor);
-    if (selectedClips.isEmpty()) selectLane(selectedLaneGuid_);
+    if (canvas_->selectedClipGuids().isEmpty()) {
+        QSet<QUuid> lanes = selectedLanes_;
+        lanes.removeIf([this](const QUuid& guid) { return laneIndex(guid) < 0; });
+        applyLaneSelection(lanes, lanes.contains(selectedLaneGuid_) ? selectedLaneGuid_ : QUuid());
+    }
     applyThemeMetrics();
     refreshLaneSelectionChrome();
     stack_->setCurrentWidget(timelinePage_);
@@ -3272,22 +3388,24 @@ void TimelineEditorPanel::refreshLaneChrome()
             return;
         }
     }
-    for (int index = 0; index < laneCount(); ++index) {
-        if (index < static_cast<int>(lanes_.size()) && laneItem(index)) {
-            ProjectItem* track = laneItem(index);
-            lanes_[index].name = track->name;
-        }
-    }
     if (hasTimeline()) {
+        auto lanes = currentLanes();
+        if (!std::equal(lanes.begin(), lanes.end(), lanes_.begin(), lanes_.end(),
+                [](const TimelineLane& left, const TimelineLane& right) { return left.sameRow(right); })) {
+            rebuild();
+            return;
+        }
+        lanes_ = std::move(lanes);
+        headerColumn_->refreshTexts();
+        syncLaneGeometry();
         refreshBreadcrumbs();
-        refreshTimeControls();
+        refreshTimeBar();
     }
     if (canvas_ && !canvas_->selectedClipGuids().isEmpty()) {
         canvas_->restoreSelectedClips(canvas_->selectedClipGuids(),
                                       canvas_->selectedClipAnchor());
-        selectedLaneGuid_ = laneGuid(headerSelectedLane());
+        publishClipSelection();
     }
-    elideLaneHeaderText();
     refreshLaneSelectionChrome();
     refreshHorizontalRange();
     refreshTimelinePaint();
@@ -3315,9 +3433,8 @@ void TimelineEditorPanel::syncLaneGeometry()
 void TimelineEditorPanel::updateLaneResizeBars()
 {
     const auto& metrics = themeManager_->metrics();
-    for (int lane = 0; lane < static_cast<int>(laneResizeBars_.size()); ++lane) {
-        auto* bar = laneResizeBars_[lane];
-        const auto area = laneRect(lane);
+    for (auto* bar : laneResizeBars_) {
+        const auto area = laneRect(bar->property("laneIndex").toInt());
         bar->setGeometry(0, area.bottom() + 1 - metrics.spacingXSmall,
             headerColumn_->width() - metrics.borderWidth, metrics.spacingXSmall);
         bar->setVisible(!area.isEmpty());
@@ -3346,38 +3463,55 @@ void TimelineEditorPanel::finishLaneResize(bool cancel)
 
 int64_t TimelineEditorPanel::contentEndCoordinate() const
 {
-    return contentBounds().end;
+    return viewRange().end;
 }
 
 void TimelineEditorPanel::invalidateModelCache()
 {
-    contentBounds_.reset();
+    viewRangeValid_ = false;
     clipTargets_.clear();
-    timeTickCache_.reset();
+    axesCache_.reset();
 }
 
-const TimelineSpan& TimelineEditorPanel::contentBounds() const
+std::optional<TimelineSpan> TimelineEditorPanel::clipExtent() const
 {
-    if (contentBounds_)
-        return *contentBounds_;
-    const auto initialEnd = TimelineCoordinates::fromSeconds(
-        VSegment::kDefaultDurationSeconds, effectiveTimeSpec(0));
-    TimelineSpan bounds{0, initialEnd.value};
-    for (const auto& lane : lanes_) {
-        const auto* track = lane.item ? lane.item->comp<VTrack>() : nullptr;
-        if (!track)
-            continue;
-        for (const auto& clip : track->clips.items) {
-            const int64_t end = clip.start > std::numeric_limits<int64_t>::max() - clip.duration
-                ? std::numeric_limits<int64_t>::max() : clip.start + clip.duration;
-            bounds.end = std::max(bounds.end, end);
-        }
+    std::optional<TimelineSpan> extent;
+    if (bounds())
+        visitTracks(*boundItem_, [&extent](const ProjectItem& track) {
+            for (const Clip& clip : track.comp<VTrack>()->clips.items)
+                extent = extent ? TimelineSpan{std::min(extent->start, clip.start), std::max(extent->end, clipEnd(clip))}
+                                : TimelineSpan{clip.start, clipEnd(clip)};
+        });
+    return extent;
+}
+
+TimelineSpan TimelineEditorPanel::contentExtent() const
+{
+    TimelineSpan extent;
+    if (const auto clips = clipExtent())
+        extent = {std::min<int64_t>(0, clips->start), std::max<int64_t>(0, clips->end)};
+    for (int marker = 0; marker < markerCount(); ++marker)
+        extent.end = std::max(extent.end, markerPosition(marker));
+    return extent;
+}
+
+const TimelineSpan& TimelineEditorPanel::viewRange() const
+{
+    if (viewRangeValid_)
+        return viewRange_;
+    TimelineSpan range = contentExtent();
+    range.end = std::max(range.end, range.start + TimelineCoordinates::fromSeconds(
+        VSegment::kDefaultDurationSeconds, effectiveTimeSpec(0)).value);
+    range.start = NanosecondPosition{range.start}.shifted(
+        std::floor(-NanosecondPosition{range.start}.distanceTo(range.end) / kLeadingRoomDivisor)).nanoseconds;
+    if (heldView_) {
+        range.start = std::min(range.start, heldView_->start);
+        range.end = std::max(range.end, heldView_->end);
     }
-    for (int marker = 0; marker < markerCount(); ++marker) {
-        bounds.end = std::max(bounds.end, markerPosition(marker));
-    }
-    contentBounds_ = bounds;
-    return *contentBounds_;
+    if (viewRange_ != range) heldSpan_.reset();
+    viewRange_ = range;
+    viewRangeValid_ = true;
+    return viewRange_;
 }
 
 void TimelineEditorPanel::refreshHorizontalRange()
@@ -3418,7 +3552,7 @@ void TimelineEditorPanel::showState(ViewKind kind, const QString& text)
         clearLayout(laneLayout_);
     viewKind_ = kind;
     applyPresentation();
-    refreshTimeControls();
+    refreshTimeBar();
     refreshBreadcrumbs();
     if (titleLabel_ && kind == ViewKind::Unsupported)
         titleLabel_->setText(tr("Timeline unavailable"));
@@ -3431,8 +3565,8 @@ void TimelineEditorPanel::showState(ViewKind kind, const QString& text)
 
 ProjectItem* TimelineEditorPanel::laneItem(int index) const
 {
-    return index >= 0 && index < laneCount()
-        ? lanes_[index].item : nullptr;
+    const TimelineLane* row = lane(index);
+    return row ? row->item : nullptr;
 }
 
 }

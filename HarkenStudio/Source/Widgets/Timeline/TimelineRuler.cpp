@@ -145,11 +145,17 @@ int TimelineRuler::timeRulerHeight() const
     const QFontMetrics metrics(FontManager::instance().getFont(FontRole::Body), this);
     const int primaryHeight = std::max(metrics.height() + ThemeManager::instance().metrics().timeAxis.majorTickLength,
         ThemeManager::instance().metrics().iconExtent);
-    const int secondaryHeight = panel_->hasSecondaryAxis()
-        ? QFontMetrics(FontManager::instance().getFont(FontRole::Caption), this).height() : 0;
     const int markerHeight = panel_->bounds()
         ? ThemeManager::instance().metrics().timeAxis.handleBandHeight : 0;
-    return primaryHeight + secondaryHeight + markerHeight;
+    return primaryHeight + secondaryAxisHeight() + markerHeight;
+}
+
+int TimelineRuler::secondaryAxisHeight() const
+{
+    return panel_->hasSecondaryAxis()
+        ? QFontMetrics(FontManager::instance().getFont(FontRole::Caption), this).height()
+            + ThemeManager::instance().metrics().timeAxis.minorTickLength
+        : 0;
 }
 
 QRect TimelineRuler::timeAxisRect() const
@@ -189,13 +195,21 @@ void TimelineRuler::paintEvent(QPaintEvent*)
 
     const int canvasWidth = std::max(1, panel_->timelineViewportWidth());
     const auto theme = ThemeManager::instance().snapshot();
-    const bool dualAxis = panel_->hasSecondaryAxis();
+    const int secondaryHeight = secondaryAxisHeight();
     const int labelHeight = markerLane_->isVisible() ? markerLane_->y() : rulerHeight;
+    if (secondaryHeight > 0) {
+        auto geometry = theme->ui.metrics.timeAxis;
+        geometry.majorTickLength = geometry.minorTickLength;
+        geometry.minorTickLength /= 2;
+        drawTimeAxisRuler(painter, theme->ui.colors, geometry,
+            QRect(headerWidth, 0, canvasWidth, secondaryHeight),
+            panel_->secondaryTicks(), FontRole::Caption, TimeAxisLabelAlignment::AfterTick);
+    }
     auto primaryColors = theme->ui.colors;
     primaryColors.textSecondary = primaryColors.textPrimary;
     drawTimeAxisRuler(painter, primaryColors, theme->ui.metrics.timeAxis,
-        QRect(headerWidth, 0, canvasWidth, labelHeight),
-        panel_->timeTicks(), FontRole::Body, TimeAxisLabelAlignment::AfterTick, dualAxis);
+        QRect(headerWidth, secondaryHeight, canvasWidth, labelHeight - secondaryHeight),
+        panel_->timeTicks(), FontRole::Body, TimeAxisLabelAlignment::AfterTick);
     painter.setPen(style.canvasBorder);
     painter.drawLine(0, rulerHeight - 1, width(), rulerHeight - 1);
     if (const int gap = panel_->laneHeaderGap(); gap > 0) {
