@@ -430,6 +430,134 @@ TEST_F(ProjectDocumentRoundTripTest, RetiredFieldsAreDroppedWithoutLosingAuthore
     EXPECT_EQ(savedDocumentContent(), normalized);
 }
 
+TEST_F(ProjectDocumentRoundTripTest, VoiceLimitsSurviveSavingAndReopening)
+{
+    auto& manager = ProjectManager::instance();
+    ASSERT_TRUE(manager.loadProject(projectPath_));
+    auto* project = manager.currentProject();
+    ASSERT_GE(project->platforms.size(), 3);
+    const auto unlimited = project->platforms[0].id;
+    const auto limited = project->platforms[1].id;
+    const auto untouched = project->platforms[2].id;
+    const VoiceLimit shared{true, 4, VoiceLimitScope::PerEmitter, VoiceLimitBehavior::StopOldest};
+    const VoiceLimit disabledOverride{false, 7, VoiceLimitScope::Global, VoiceLimitBehavior::RejectNew};
+    std::vector<QUuid> owners;
+    for (const auto type : {ProjectItem::Type::Layer, ProjectItem::Type::Container, ProjectItem::Type::Sound,
+                            ProjectItem::Type::Track, ProjectItem::Type::Segment}) {
+        const auto items = project->registry().itemsOfType(type);
+        ASSERT_FALSE(items.empty());
+        owners.push_back(items.front()->guid());
+    }
+    const auto edit = [&](const auto& change) {
+        for (const auto& guid : owners) {
+            auto* item = manager.findItemByGuid(guid);
+            ASSERT_NE(item, nullptr);
+            change(*item);
+            item->touch();
+        }
+    };
+    const auto documents = [&] {
+        QMap<QString, QJsonObject> result;
+        for (const auto& path : documentPathsById(projectDirectory_)) result.insert(path, readObject(path));
+        return result;
+    };
+    const auto original = documents();
+
+    project->globalMaxVoiceInstances = {{unlimited, 0}, {limited, 48}};
+    edit([&](ProjectItem& item) {
+        item.comp<VMixNode>()->shareParentVoiceLimit = false;
+        item.comp<VMixNode>()->voiceLimit = shared;
+        item.platformOverrides.ensure(limited)->voiceLimit = disabledOverride;
+    });
+    ASSERT_TRUE(manager.saveProject());
+    ASSERT_TRUE(manager.closeProject());
+
+    ASSERT_TRUE(manager.loadProject(projectPath_));
+    project = manager.currentProject();
+    EXPECT_EQ(project->globalMaxVoiceInstancesFor(unlimited), 0);
+    EXPECT_EQ(project->globalMaxVoiceInstancesFor(limited), 48);
+    EXPECT_EQ(project->globalMaxVoiceInstancesFor(untouched), 256);
+    for (const auto& guid : owners) {
+        const auto* item = manager.findItemByGuid(guid);
+        ASSERT_NE(item, nullptr);
+        EXPECT_FALSE(item->comp<VMixNode>()->shareParentVoiceLimit);
+        EXPECT_EQ(item->comp<VMixNode>()->voiceLimit, shared);
+        ASSERT_NE(item->platformOverrides.find(limited), nullptr);
+        EXPECT_EQ(item->platformOverrides.find(limited)->voiceLimit, disabledOverride);
+    }
+
+    project->globalMaxVoiceInstances.clear();
+    edit([&](ProjectItem& item) {
+        item.comp<VMixNode>()->shareParentVoiceLimit = true;
+        item.comp<VMixNode>()->voiceLimit = {};
+        item.platformOverrides.erase(limited);
+    });
+    ASSERT_TRUE(manager.saveProject());
+    EXPECT_EQ(documents(), original);
+}
+
+TEST_F(ProjectDocumentRoundTripTest, InvalidVoiceLimitsAreRejectedWithTheirLocation)
+{
+    auto& manager = ProjectManager::instance();
+    ASSERT_TRUE(manager.loadProject(projectPath_));
+    const auto platform = ProjectPlatformSemantics::idString(
+        manager.currentProject()->platforms.first().id);
+    const auto busId = std::as_const(*manager.currentProject()).busses().front()
+        .rootItem->guid().toString(QUuid::WithoutBraces);
+    ASSERT_TRUE(manager.closeProject());
+    const QJsonObject valid = VoiceLimitSemantics::toJson({});
+    const auto changed = [&](const QString& key, const QJsonValue& value) {
+        auto limit = valid;
+        if (value.isUndefined()) limit.remove(key);
+        else limit.insert(key, value);
+        return limit;
+    };
+    const auto expectRejected = [&](const QString& path, const QStringList& target,
+                                    const QJsonValue& value) {
+        const auto original = readFile(path);
+        const auto insert = [&](const auto& self, QJsonObject object, qsizetype depth) -> QJsonObject {
+            const auto& key = target[depth];
+            object.insert(key, depth + 1 == target.size() ? value
+                : QJsonValue(self(self, object.value(key).toObject(), depth + 1)));
+            return object;
+        };
+        writeObject(path, insert(insert, readObject(path), 0));
+        QString error;
+        EXPECT_FALSE(manager.loadProject(path == projectPath_ ? path : projectPath_, false, &error))
+            << target.join(QLatin1Char('/')).toStdString();
+        EXPECT_TRUE(error.contains(target.last())) << error.toStdString();
+        manager.closeProject();
+        QFile file(path);
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        ASSERT_EQ(file.write(original), original.size());
+    };
+    const auto paths = documentPathsById(projectDirectory_);
+    const auto containerPath = paths.value(containerGuid_.toString(QUuid::WithoutBraces));
+    const QStringList mix{QStringLiteral("content"), QStringLiteral("components"), QStringLiteral("mixnode")};
+    const QStringList limit = mix + QStringList{QStringLiteral("voiceLimit")};
+    for (const auto& [key, value] : {
+             std::pair{QStringLiteral("maxInstances"), QJsonValue(0)},
+             std::pair{QStringLiteral("maxInstances"), QJsonValue(1001)},
+             std::pair{QStringLiteral("maxInstances"), QJsonValue(2.5)},
+             std::pair{QStringLiteral("scope"), QJsonValue(QStringLiteral("bus"))},
+             std::pair{QStringLiteral("behavior"), QJsonValue(QJsonValue::Undefined)}})
+        expectRejected(containerPath, limit, changed(key, value));
+    expectRejected(containerPath, mix + QStringList{QStringLiteral("shareParentVoiceLimit")}, 1);
+
+    const QStringList instances{QStringLiteral("content"), QStringLiteral("audio"),
+                                QStringLiteral("globalMaxVoiceInstances")};
+    expectRejected(projectPath_, instances, QJsonObject{{platform, 16385}});
+    expectRejected(projectPath_, instances, QJsonObject{{platform, -1}});
+
+    const auto busPath = paths.value(busId);
+    const auto overrides = QStringList{QStringLiteral("content"), QStringLiteral("playableProperties"),
+                                       QStringLiteral("platformOverrides")};
+    expectRejected(busPath, overrides, QJsonArray{QJsonObject{
+        {QStringLiteral("platformId"), platform},
+        {QStringLiteral("presence"), QStringLiteral("0000000000000000")},
+        {QStringLiteral("voiceLimit"), valid}}});
+}
+
 TEST_F(ProjectDocumentRoundTripTest, RenamingAnAncestorDoesNotRewriteDescendantDocuments)
 {
     auto& manager = ProjectManager::instance();

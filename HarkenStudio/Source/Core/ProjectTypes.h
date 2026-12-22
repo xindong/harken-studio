@@ -31,6 +31,7 @@
 #include "CurveSemantics.h"
 #include "GridSemantics.h"
 #include "VariableSemantics.h"
+#include "VoiceLimit.h"
 #include "ProjectFormatVersion.h"
 #include "Timeline/TimelineTypes.h"
 #include "TransitionSemantics.h"
@@ -926,6 +927,11 @@ struct ProjectData
     AudioChannelConfig channelConfig      = AudioChannelConfig::Stereo_2_0;
     QMap<ProjectPlatformId, QUuid> defaultConversionRefs;
     QUuid defaultConversionFor(const ProjectPlatformId& platform) const { return defaultConversionRefs.value(platform); }
+    QMap<ProjectPlatformId, int> globalMaxVoiceInstances;
+    int globalMaxVoiceInstancesFor(const ProjectPlatformId& platform) const
+    {
+        return globalMaxVoiceInstances.value(platform, VoiceLimitSemantics::kDefaultGlobalInstances);
+    }
 
     QString packBuildOutputDir;
     bool buildAutoCleanRedundantExports = true;

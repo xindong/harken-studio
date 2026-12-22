@@ -5,6 +5,7 @@
 #include "../BindingSemantics.h"
 #include "../EffectChainSemantics.h"
 #include "../FilterSemantics.h"
+#include "../VoiceLimit.h"
 #include "../PropertyDescriptor.h"
 #include "../ProjectTypes.h"
 #include <harken_pack/PackBus.h>
@@ -73,6 +74,8 @@ public:
     float volume = 0.0f;
     float pitch  = 0.0f;
     FilterState filter;
+    bool shareParentVoiceLimit = true;
+    VoiceLimit voiceLimit;
 
     QUuid    outputBusGuid;
     float    outputBusVolume = 0.0f;
@@ -117,6 +120,8 @@ public:
                 platforms.insert(ProjectPlatformSemantics::idString(platform), chain.toJson());
             j.insert(QStringLiteral("effectsPlatforms"), platforms);
         }
+        if (!shareParentVoiceLimit) j[QStringLiteral("shareParentVoiceLimit")] = false;
+        if (voiceLimit != VoiceLimit{}) j[QStringLiteral("voiceLimit")] = VoiceLimitSemantics::toJson(voiceLimit);
     }
 
     bool fromJson(const QJsonObject& j) override
@@ -124,6 +129,10 @@ public:
         const auto value = j.value(QStringLiteral("filter"));
         if (!value.isUndefined()
             && (!value.isObject() || !FilterSemantics::fromJson(value.toObject()))) return false;
+        const auto share = j.value(QStringLiteral("shareParentVoiceLimit"));
+        const auto limit = j.value(QStringLiteral("voiceLimit"));
+        if ((!share.isUndefined() && !share.isBool())
+            || (!limit.isUndefined() && !VoiceLimitSemantics::fromJson(limit.toObject()))) return false;
         if (!ReflectedComponent<VMixNode>::fromJson(j)) return false;
         for (const auto* key : {"sends", "sidechains"}) {
             const auto routes = j.value(QLatin1String(key));
@@ -141,6 +150,9 @@ public:
         const auto platforms = j.value(QStringLiteral("effectsPlatforms")).toObject();
         for (auto it = platforms.begin(); it != platforms.end(); ++it)
             effectPlatforms.emplace(QUuid(it.key()), EffectChainLedger::fromJson(it.value().toArray()));
+        shareParentVoiceLimit = j.value(QStringLiteral("shareParentVoiceLimit")).toBool(true);
+        voiceLimit = VoiceLimitSemantics::fromJson(
+            j.value(QStringLiteral("voiceLimit")).toObject()).value_or(VoiceLimit{});
     }
 };
 

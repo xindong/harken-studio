@@ -1076,7 +1076,7 @@ bool PlayablePropertyAuthoringV1::definitionFromJson(const QJsonObject& envelope
     if (!platformOverridesFromJson(
             envelope.value(QLatin1String(PlayablePropertyAuthoringV1::kPlatformOverridesJsonKey)),
             &overlays,
-            error, item.type == ProjectItem::Type::Bus, true))
+            error, item.type == ProjectItem::Type::Bus, true, isFieldGroupDefinitionType(item.type)))
         return false;
 
     for (const PendingValue& value : pending) {
@@ -1174,6 +1174,8 @@ QJsonArray PlayablePropertyAuthoringV1::platformOverridesToJson(
     for (const auto& row : ledger.rows) {
         QJsonObject json = occurrenceToJson(row.properties, allowFieldGroupFields);
         if (!row.filter.isEmpty()) json.insert(QStringLiteral("filter"), row.filter);
+        if (row.voiceLimit)
+            json.insert(QStringLiteral("voiceLimit"), VoiceLimitSemantics::toJson(*row.voiceLimit));
         json[QLatin1String(kPlatformJsonKey)] = ProjectPlatformSemantics::idString(row.platformId);
         rows.append(json);
     }
@@ -1183,7 +1185,7 @@ QJsonArray PlayablePropertyAuthoringV1::platformOverridesToJson(
 bool PlayablePropertyAuthoringV1::platformOverridesFromJson(
     const QJsonValue& value,
     PlatformOverrideLedgerV1* ledger,
-    QString* error, bool allowFieldGroupFields, bool allowFilter)
+    QString* error, bool allowFieldGroupFields, bool allowFilter, bool allowVoiceLimit)
 {
     if (!ledger) return false;
     if (value.isUndefined() || value.isNull()) {
@@ -1222,11 +1224,18 @@ bool PlayablePropertyAuthoringV1::platformOverridesFromJson(
             setError(error, QStringLiteral("platformOverrides filter is invalid"));
             return false;
         }
+        const auto voiceLimitJson = propertiesJson.take(QStringLiteral("voiceLimit"));
+        const auto voiceLimit = VoiceLimitSemantics::fromJson(voiceLimitJson.toObject());
+        if (!voiceLimitJson.isUndefined() && (!allowVoiceLimit || !voiceLimit)) {
+            setError(error, QStringLiteral("platformOverrides voiceLimit is invalid"));
+            return false;
+        }
         auto properties = occurrenceFromJson(propertiesJson, error, allowFieldGroupFields);
         if (!properties) return false;
         auto* row = parsed.ensure(platform);
         row->properties = std::move(*properties);
         row->filter = filter.toObject();
+        row->voiceLimit = voiceLimit;
     }
     *ledger = std::move(parsed);
     return true;

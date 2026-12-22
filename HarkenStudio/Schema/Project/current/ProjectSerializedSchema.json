@@ -548,6 +548,12 @@
         "pitch": {
           "type": "number"
         },
+        "shareParentVoiceLimit": {
+          "type": "boolean"
+        },
+        "voiceLimit": {
+          "$ref": "#/$defs/voiceLimit"
+        },
         "volume": {
           "type": "number"
         }
@@ -584,6 +590,38 @@
         "highShelf",
         "lowPass",
         "lowShelf"
+      ],
+      "type": "object"
+    },
+    "voiceLimit": {
+      "additionalProperties": false,
+      "properties": {
+        "behavior": {
+          "enum": [
+            "rejectNew",
+            "stopOldest"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "maxInstances": {
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "scope": {
+          "enum": [
+            "global",
+            "perEmitter"
+          ]
+        }
+      },
+      "required": [
+        "enabled",
+        "maxInstances",
+        "scope",
+        "behavior"
       ],
       "type": "object"
     },
@@ -913,6 +951,9 @@
           "minimum": 0,
           "type": "integer"
         },
+        "voiceLimit": {
+          "$ref": "#/$defs/voiceLimit"
+        },
         "volume": {
           "type": "number"
         }
@@ -991,6 +1032,17 @@
         "defaultConversions": {
           "additionalProperties": {
             "$ref": "#/$defs/objectReference"
+          },
+          "type": "object"
+        },
+        "globalMaxVoiceInstances": {
+          "additionalProperties": {
+            "maximum": 16384,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/projectPlatformId"
           },
           "type": "object"
         }
