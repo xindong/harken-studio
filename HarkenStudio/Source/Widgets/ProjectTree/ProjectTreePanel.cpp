@@ -1377,9 +1377,6 @@ ProjectTreePanel::ViewState ProjectTreePanel::captureViewState()
     ViewState state;
     state.items = selectedItems();
     state.folders = selectedFolders();
-    state.currentItem = selectedItem();
-    state.currentFolder = selectedFolder();
-    state.currentBucket = categoryFolders_.key(activeTree_->currentItem());
     for (auto it = itemMap_.cbegin(); it != itemMap_.cend(); ++it)
         itemExpansion_.insert(it.value()->guid(), it.key()->isExpanded());
     for (auto it = folderMap_.cbegin(); it != folderMap_.cend(); ++it) {
@@ -1393,8 +1390,12 @@ ProjectTreePanel::ViewState ProjectTreePanel::captureViewState()
         if (it.value()->isSelected()) state.selectedBuckets.append(it.key());
     }
     for (auto* tree : trees_) {
-        state.scrollPositions.insert(tree, QPoint(tree->horizontalScrollBar()->value(),
-                                                  tree->verticalScrollBar()->value()));
+        auto* current = tree->currentItem();
+        auto& view = state.trees[tree];
+        view.currentItem = itemMap_.value(current);
+        view.currentFolder = folderMap_.value(current);
+        view.currentBucket = categoryFolders_.key(current);
+        view.scroll = QPoint(tree->horizontalScrollBar()->value(), tree->verticalScrollBar()->value());
     }
     return state;
 }
@@ -1416,16 +1417,15 @@ void ProjectTreePanel::restoreViewState(const ViewState& state)
     for (const QString& bucket : state.selectedBuckets) {
         if (auto* row = categoryFolders_.value(bucket)) row->setSelected(true);
     }
-    auto* current = reverseItemMap_.value(state.currentItem);
-    if (!current) current = reverseFolderMap_.value(state.currentFolder);
-    if (!current) current = categoryFolders_.value(state.currentBucket);
-    if (current) activeTree_ = current->treeWidget();
-    activeTree_->setCurrentItem(current, 0, QItemSelectionModel::NoUpdate);
     for (auto* tree : trees_) {
+        const auto view = state.trees.value(tree);
+        auto* current = reverseItemMap_.value(view.currentItem);
+        if (!current) current = reverseFolderMap_.value(view.currentFolder);
+        if (!current) current = categoryFolders_.value(view.currentBucket);
+        tree->setCurrentItem(current, 0, QItemSelectionModel::NoUpdate);
         tree->doItemsLayout();
-        const auto scroll = state.scrollPositions.value(tree);
-        tree->horizontalScrollBar()->setValue(scroll.x());
-        tree->verticalScrollBar()->setValue(scroll.y());
+        tree->horizontalScrollBar()->setValue(view.scroll.x());
+        tree->verticalScrollBar()->setValue(view.scroll.y());
     }
 }
 
@@ -1457,8 +1457,11 @@ void ProjectTreePanel::setSelectedEntries(const QList<ProjectItem*>& items,
     if (reveal && first) activeTree_ = first->treeWidget();
     for (auto* tree : trees_) {
         tree->clearSelection();
-        if (reveal)
-            tree->setCurrentItem(tree == activeTree_ ? first : nullptr, 0, QItemSelectionModel::NoUpdate);
+        if (reveal) {
+            const auto it = std::find_if(rows.cbegin(), rows.cend(),
+                                         [tree](auto* row) { return row->treeWidget() == tree; });
+            tree->setCurrentItem(it == rows.cend() ? nullptr : *it, 0, QItemSelectionModel::NoUpdate);
+        }
     }
     for (auto* row : rows) {
         row->setSelected(true);

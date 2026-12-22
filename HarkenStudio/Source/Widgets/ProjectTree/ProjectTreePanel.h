@@ -178,16 +178,20 @@ private slots:
     void onNewParent(ProjectItem::Type containerType);
 
 private:
-    struct ViewState {
-        QList<ProjectItem*> items;
-        QList<PhysicalFolder*> folders;
+    struct TreeViewState {
         ProjectItem* currentItem = nullptr;
         PhysicalFolder* currentFolder = nullptr;
         QString currentBucket;
+        QPoint scroll;
+    };
+
+    struct ViewState {
+        QList<ProjectItem*> items;
+        QList<PhysicalFolder*> folders;
         QStringList selectedBuckets;
         QMap<PhysicalFolder*, bool> folderExpansion;
         QMap<QString, bool> bucketExpansion;
-        QHash<ProjectTreeWidget*, QPoint> scrollPositions;
+        QHash<ProjectTreeWidget*, TreeViewState> trees;
     };
 
     ViewState captureViewState();
