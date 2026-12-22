@@ -297,7 +297,8 @@ bool FeedResampler(VoiceRenderContext& ctx) {
 // the meantime. Only the producer's generation-bound terminal winner
 // (natural end of file and mid-stream integrity abort look identical)
 // converts a drained ring into MarkInputEnd and the normal look-ahead flush.
-bool FeedResamplerFromStream(VoiceRenderContext& ctx) {
+bool FeedResamplerFromStream(VoiceRenderContext& ctx,
+                             std::uint32_t requested = kResampleChunkFrames) {
     ResamplerView& rs = ctx.resampler;
     StreamRing& ring = *ctx.streamRing;
     // Sample end-of-data BEFORE reading the write index. The producer
@@ -308,10 +309,23 @@ bool FeedResamplerFromStream(VoiceRenderContext& ctx) {
     // order could pair a stale (empty) span with a fresh ended flag and
     // truncate the tail.
     const bool ended = ring.SourceEnded();
+    if (ring.packetDecoder && ring.ReadAvailable()) {
+        const auto count = std::min(requested, rs.FreeFrames());
+        if (!count) return false;
+        PCMView view{};
+        const auto result = ring.packetDecoder->ReadStream(ring, count, ctx.mediaRenderThread, view);
+        if (result != StreamDecodeResult::Ready) {
+            ctx.mediaDecodeFailed = result == StreamDecodeResult::Invalid;
+            return false;
+        }
+        rs.PushPCM(view, 0, static_cast<std::uint32_t>(view.frames));
+        ring.AdvanceRead(static_cast<std::uint32_t>(view.frames));
+        return true;
+    }
     const float* planes[kMaxChannels] = {};
-    const std::uint32_t span = ring.ContiguousRead(planes);
+    const std::uint32_t span = ring.packetDecoder ? 0 : ring.ContiguousRead(planes);
     if (span > 0) {
-        const std::uint32_t chunk = std::min(kResampleChunkFrames,
+        const std::uint32_t chunk = std::min(requested,
             std::min(span, rs.FreeFrames()));
         if (chunk == 0) {
             return false; // resampler FIFO full; output emission is due
@@ -627,6 +641,13 @@ bool PreparePlainPcm(const VoiceRenderContext& ctx, std::uint32_t blockFrames,
             extra > UINT64_MAX - rs.writeIndex || ctx.streamRing->SourceEnded())
             return false;
         const float* planes[kMaxChannels] = {};
+        if (ctx.streamRing->packetDecoder) {
+            const auto upper = needed == 0 ? 0 : needed + kResampleChunkFrames - 1;
+            if (upper > rs.FreeFrames() || upper > UINT64_MAX - rs.writeIndex ||
+                upper > ctx.streamRing->ReadAvailable()) return false;
+            feedFrames = static_cast<std::uint32_t>(needed);
+            return true;
+        }
         if (ctx.streamRing->ContiguousRead(planes) < extra) return false;
         feedFrames = static_cast<std::uint32_t>(extra);
         return true;
@@ -668,18 +689,19 @@ void CopyPlainPcm(const VoiceRenderContext& ctx, float* const* planes,
 bool RunPlainPcm(VoiceRenderContext& ctx, std::uint32_t frames) {
     const auto feedFrames = ctx.cascade.plainPcmFeedFrames;
     if (feedFrames != 0) {
-        if (ctx.streamRing != nullptr) {
-            // Preparation proved that each complete feed fits both FIFOs.
-            // Only the voice-owned FIFO is borrowed; the stream read lease
-            // ends inside FeedResamplerFromStream, after its PCM copy.
-            for (std::uint32_t fed = 0; fed < feedFrames; fed += kResampleChunkFrames) {
-                const bool supplied = FeedResamplerFromStream(ctx);
-                assert(supplied);
-                (void)supplied;
-            }
-        } else if (ctx.mediaDecoder != nullptr) {
+        if (ctx.streamRing != nullptr && !ctx.streamRing->packetDecoder) {
+            // The input span is contiguous and the voice FIFO has room for the full feed.
+            const bool supplied = FeedResamplerFromStream(ctx, feedFrames);
+            assert(supplied);
+            (void)supplied;
+        } else if (ctx.streamRing != nullptr || ctx.mediaDecoder != nullptr) {
             while (ctx.resampler.writeIndex - ctx.resampler.readIndex <= frames) {
-                if (!FeedResampler(ctx)) {
+                // Keep the same look-ahead as successive chunk reads, also after a short packet.
+                const auto needed = frames + 1 - (ctx.resampler.writeIndex - ctx.resampler.readIndex);
+                const auto request = static_cast<std::uint32_t>(
+                    (needed + kResampleChunkFrames - 1) / kResampleChunkFrames * kResampleChunkFrames);
+                const bool supplied = ctx.streamRing ? FeedResamplerFromStream(ctx, request) : FeedResampler(ctx);
+                if (!supplied) {
                     // Match the consumption of the interleaved path before
                     // terminal cleanup discards output from a failed read.
                     ctx.resampler.Produce(ctx.cascade.scratch, 0, frames);
@@ -851,6 +873,12 @@ bool PrepareVoiceCascade(VoiceRenderContext& ctx, BlockArena& arena,
     ctx.cascade.borrowed = {};
     ctx.cascade.plainPcmCandidate = false;
     ctx.logicalSourceOutputFramesThisBlock = 0;
+    if (ctx.phase == SourcePhase::Done && ctx.musicTerminal != SourceTerminalKind::None) {
+        // A contended arm must retain its original terminal receipt. Never
+        // consume a late timeline Start while waiting to return the row.
+        ctx.lastResult = StageResult{0, SourcePhase::Done};
+        return false;
+    }
     ctx.stagedSourceTerminal = SourceTerminalKind::None;
     ctx.stagedSourceTerminalOffset = 0;
     ctx.stagedPlaybackEnd = SourceTerminalKind::None;
@@ -884,8 +912,33 @@ bool PrepareVoiceCascade(VoiceRenderContext& ctx, BlockArena& arena,
         ctx.authoredSourceDeadlineFrame < quantumStart + blockFrames;
     const bool rootStopArrived = ctx.authoredRootStopFrame < quantumStart + blockFrames;
     const bool prebufferWaiting = ctx.streamRing != nullptr && !ctx.streamGateOpen &&
-        ctx.streamRing->ReadAvailable() < ctx.prebufferTargetFrames &&
+        ctx.streamRing->ReadAvailable() < ctx.streamRing->PrebufferTarget(ctx.prebufferTargetFrames) &&
         !ctx.streamRing->SourceEnded();
+    std::uint32_t musicBegin{};
+    ctx.musicWindowEnd = blockFrames;
+    ctx.musicTerminal = SourceTerminalKind::None;
+    if (ctx.musicView.Valid()) {
+        auto begin = quantumStart;
+        auto end = quantumStart + blockFrames;
+        bool terminal = false, natural = false;
+        ctx.musicView.Window(begin, end, terminal, &natural);
+        musicBegin = static_cast<std::uint32_t>(std::max(begin, quantumStart) - quantumStart);
+        ctx.musicWindowEnd = static_cast<std::uint32_t>(std::max(end, quantumStart) - quantumStart);
+        if (terminal) {
+            ctx.musicTerminal = natural ? SourceTerminalKind::Natural : SourceTerminalKind::Stop;
+            // A cancelled future leaf can be gated indefinitely. Retire its
+            // real timeline voice and stream even if no Start was consumed.
+            if (musicBegin == ctx.musicWindowEnd || prebufferWaiting ||
+                (ctx.timelineGated && earliestStart >= ctx.musicWindowEnd)) {
+                ctx.stagedSourceTerminal = ctx.stagedPlaybackEnd = ctx.musicTerminal;
+                ctx.stagedSourceTerminalOffset = ctx.stagedPlaybackEndOffset = ctx.musicWindowEnd;
+                ctx.phase = SourcePhase::Done;
+                ctx.starvedThisBlock = false;
+                ctx.lastResult = StageResult{0, SourcePhase::Done};
+                return false;
+            }
+        }
+    }
     if (rootStopArrived && (prebufferWaiting ||
         (ctx.timelineGated && ctx.authoredRootStopFrame <= quantumStart + earliestStart))) {
         ctx.authoredRootStopApplied = true;
@@ -915,7 +968,7 @@ bool PrepareVoiceCascade(VoiceRenderContext& ctx, BlockArena& arena,
     // gate opens. Underruns after the gate opens are starvation, never a
     // return to Preparing.
     if (ctx.streamRing != nullptr && !ctx.streamGateOpen) {
-        if (ctx.streamRing->ReadAvailable() >= ctx.prebufferTargetFrames ||
+        if (ctx.streamRing->ReadAvailable() >= ctx.streamRing->PrebufferTarget(ctx.prebufferTargetFrames) ||
             ctx.streamRing->SourceEnded() || authoredDeadlineArrives) {
             ctx.streamGateOpen = true;
         } else {
@@ -1021,7 +1074,9 @@ bool PrepareVoiceCascade(VoiceRenderContext& ctx, BlockArena& arena,
             ApplyTimelineControlEvent(ctx, event, blockFrames);
         }
     }
-    if (!started) {
+    if (ctx.musicView.Valid()) offset = std::max(offset, musicBegin);
+    if (!started || (ctx.musicView.Valid() && offset >= ctx.musicWindowEnd)) {
+        if (ctx.musicView.Valid()) ctx.starvedThisBlock = false;
         ctx.lastResult = StageResult{0, ctx.phase};
         return false;
     }
@@ -1047,7 +1102,7 @@ bool PrepareVoiceCascade(VoiceRenderContext& ctx, BlockArena& arena,
             ctx.resyncFadeOutDone = 0;
         }
     }
-    ctx.cascade.plainPcmCandidate =
+    ctx.cascade.plainPcmCandidate = !ctx.musicView.Valid() &&
         PreparePlainPcm(ctx, blockFrames, offset, ctx.cascade.plainPcmFeedFrames);
     float* scratch[kMaxChannels] = {};
     for (std::uint32_t ch = 0; ch < channels; ++ch) {
@@ -1176,7 +1231,7 @@ void RunVoiceCascade(VoiceRenderContext& ctx, std::uint32_t blockFrames) {
     const std::uint32_t channels = ctx.pcm.channelCount;
     const VoiceEventSpan& timelineSpan = ctx.timelineEvents;
     const std::uint32_t offset = ctx.cascade.offset;
-    std::uint32_t target = blockFrames - offset;
+    std::uint32_t target = (ctx.musicView.Valid() ? ctx.musicWindowEnd : blockFrames) - offset;
     if (ctx.streamParkActive && ctx.fading) {
         target = static_cast<std::uint32_t>(std::min<std::uint64_t>(
             target, ctx.fadeTotalFrames - ctx.fadeDoneFrames));
@@ -1237,6 +1292,7 @@ void RunVoiceCascade(VoiceRenderContext& ctx, std::uint32_t blockFrames) {
             std::fill_n(scratch[ch] + offset, silent, 0.0f);
         produced = silent;
     }
+    const auto sourcePrefix = produced;
     while (!ctx.resyncLatched && !ctx.mediaDecodeFailed && produced < sourceTarget) {
         produced += ctx.resampler.Produce(scratch, offset + produced,
                                           sourceTarget - produced);
@@ -1256,6 +1312,7 @@ void RunVoiceCascade(VoiceRenderContext& ctx, std::uint32_t blockFrames) {
         produced = 0;
     }
     ctx.logicalSourceOutputFramesThisBlock = produced;
+    const auto actualSourceEnd = produced;
     if (ctx.resyncFadeOutTotal != 0 && !ctx.resyncLatched &&
         ctx.streamRing != nullptr &&
         ctx.streamRing->TerminalReason() == StreamTerminalReason::NaturalEnd) {
@@ -1820,6 +1877,40 @@ void RunVoiceCascade(VoiceRenderContext& ctx, std::uint32_t blockFrames) {
         ctx.timelineStopAuthored = false;
         ctx.timelineEnvelopes[0].active = false;
         ctx.timelineEnvelopes[1].active = false;
+    }
+
+    if (ctx.musicView.Valid()) {
+        std::uint64_t firstNonzero = UINT64_MAX;
+        for (std::uint32_t i = 0; i < produced; ++i) {
+            const auto gain = ctx.musicView.Gain(sourceBlockStart + i);
+            for (std::uint32_t channel = 0; channel < channels; ++channel) {
+                auto& sample = scratch[channel][offset + i];
+                sample *= gain;
+                if (firstNonzero == UINT64_MAX && i >= sourcePrefix && i < actualSourceEnd && sample != 0.0f)
+                    firstNonzero = sourceBlockStart + i;
+            }
+        }
+        if (sourcePrefix < std::min(actualSourceEnd, produced)) {
+            ctx.musicView.Observe(sourceBlockStart + sourcePrefix, firstNonzero, false);
+            const auto& resampler = ctx.resampler;
+            const auto read = resampler.SourceFrame();
+            ctx.musicView.ObservePitch({sourceBlockStart + actualSourceEnd,
+                read > kResampleHistoryPad ? read - kResampleHistoryPad : 0u,
+                resampler.phaseHigh, resampler.phaseLow, resampler.CurrentRatio(),
+                resampler.TargetRatio(), resampler.RampStep(), resampler.RampFramesRemaining()});
+        }
+        if (ctx.mediaDecodeFailed || sourceResult == SourceTerminalKind::ProducerFailure ||
+            sourceResult == SourceTerminalKind::IntegrityAbort || ctx.starvedThisBlock)
+            ctx.musicView.Observe(sourceBlockStart + actualSourceEnd, UINT64_MAX, true);
+
+        if (ctx.musicTerminal != SourceTerminalKind::None &&
+            (phase != SourcePhase::Done || offset + produced == ctx.musicWindowEnd)) {
+            if (ctx.musicTerminal == SourceTerminalKind::Stop)
+                stopCutoff = std::min(stopCutoff, ctx.musicWindowEnd);
+            else if (sourceResult == SourceTerminalKind::None)
+                sourceResult = SourceTerminalKind::Natural;
+            phase = SourcePhase::Done;
+        }
     }
 
     // Select after all same-block clipping. At an equal boundary Stop wins;

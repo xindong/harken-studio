@@ -332,36 +332,6 @@ case 24: { /* Vn_SetVoiceEffectParam */
     EncodeReply(reply, sequence, 24, result, nullptr, 0);
     return;
 }
-case 25: { /* Vn_RegisterStreamFile */
-    VnObjectId p0{};
-    const char* p1 = nullptr;
-    if (!reader.ReadObjectId(&p0) ||
-        !ReadWireString(reader, arena, &p1)) {
-        EncodeWireError(reply, sequence, kWireErrMalformedPayload, 25);
-        return;
-    }
-    if (!reader.AtEnd()) {
-        EncodeWireError(reply, sequence, kWireErrMalformedPayload, 25);
-        return;
-    }
-    const VnResult result = Vn_RegisterStreamFile(p0, p1);
-    EncodeReply(reply, sequence, 25, result, nullptr, 0);
-    return;
-}
-case 26: { /* Vn_UnregisterStreamFile */
-    VnObjectId p0{};
-    if (!reader.ReadObjectId(&p0)) {
-        EncodeWireError(reply, sequence, kWireErrMalformedPayload, 26);
-        return;
-    }
-    if (!reader.AtEnd()) {
-        EncodeWireError(reply, sequence, kWireErrMalformedPayload, 26);
-        return;
-    }
-    const VnResult result = Vn_UnregisterStreamFile(p0);
-    EncodeReply(reply, sequence, 26, result, nullptr, 0);
-    return;
-}
 case 27: { /* Vn_CreateEmitter */
     std::uint64_t p0 = 0;
     if (!reader.AtEnd()) {
@@ -687,22 +657,6 @@ case 51: { /* ReservedLegacyActionTriggerByName */
 }
 case 52: { /* Vn_ReplacePCM */
     EncodeWireError(reply, sequence, kWireErrRefusedMemoryDesc, 52);
-    return;
-}
-case 53: { /* Vn_ReplaceStreamFile */
-    VnObjectId p0{};
-    const char* p1 = nullptr;
-    if (!reader.ReadObjectId(&p0) ||
-        !ReadWireString(reader, arena, &p1)) {
-        EncodeWireError(reply, sequence, kWireErrMalformedPayload, 53);
-        return;
-    }
-    if (!reader.AtEnd()) {
-        EncodeWireError(reply, sequence, kWireErrMalformedPayload, 53);
-        return;
-    }
-    const VnResult result = Vn_ReplaceStreamFile(p0, p1);
-    EncodeReply(reply, sequence, 53, result, nullptr, 0);
     return;
 }
 case 54: { /* Vn_ReplacePack */
@@ -1816,5 +1770,32 @@ case 198: { /* Vn_CreateEmitterEx */
     const VnResult result = Vn_CreateEmitterEx(p0, reinterpret_cast<VnEmitterHandle*>(&p1));
     const std::uint64_t outs[] = { p1 };
     EncodeReply(reply, sequence, 198, result, outs, 1);
+    return;
+}
+case 199: { /* Vn_ControlMusicAction */
+    const VnMusicActionControlV1* p0 = nullptr;
+    VnMusicActionStatusV1 p1{};
+    if (!DecodeWireDesc<VnMusicActionControlV1>(reader, arena, &p0)) {
+        EncodeWireError(reply, sequence, kWireErrMalformedPayload, 199);
+        return;
+    }
+    if (!reader.AtEnd()) {
+        EncodeWireError(reply, sequence, kWireErrMalformedPayload, 199);
+        return;
+    }
+    p1.structSize = sizeof(VnMusicActionStatusV1);
+    const VnResult result = Vn_ControlMusicAction(p0, &p1);
+    EncodeReply(reply, sequence, 199, result, nullptr, 0);
+    WireWriter outWriter(&reply->payload);
+    outWriter.U32(p1.structSize);
+    outWriter.U32(p1.state);
+    outWriter.U64(p1.firing);
+    outWriter.U64(p1.transportGeneration);
+    outWriter.U64(p1.positionFrame);
+    outWriter.U64(p1.effectiveMixFrame);
+    outWriter.U32(p1.rootCount);
+    outWriter.U32(p1.mixRate);
+    outWriter.I32(p1.result);
+    outWriter.U32(p1.reserved0);
     return;
 }

@@ -242,12 +242,11 @@ VariableServiceV1::VariableServiceV1(
     std::uint64_t readCutCapacity, std::uint32_t timelineReadUseCapacity,
     std::uint32_t withdrawalSliceCapacity)
     : overridesPerEmitter_(overridesPerEmitter),
-      censusScratch_(maxPropertiesPerCurrentSlice <=
-                             kVariableSliceTargetHardLimit
-                         ? maxPropertiesPerCurrentSlice
-                         : 0),
+      censusLimit_(maxPropertiesPerCurrentSlice <= kVariableSliceTargetHardLimit
+                      ? maxPropertiesPerCurrentSlice : 0),
       commits_(commits),
       transport_(transport), slices_(slices), timeline_(timeline) {
+    censusScratch_.reserve(censusLimit_);
     definitions_.reserve(kVariableTransactionBaseline);
     queryHistoryCapacity_ = kVariableHistoryCapacity;
     completionCapacity_ = applyPayloadCapacity_ = std::max(1u, withdrawalSliceCapacity);
@@ -377,10 +376,6 @@ void VariableServiceV1::OwnedSegmentScheduleProgram::Refresh() noexcept {
 }
 
 void VariableServiceV1::OwnedTransitionProgram::Refresh() noexcept {
-    view.downwardPathStepCount =
-        static_cast<std::uint32_t>(downwardPathSteps.size());
-    view.downwardPathSteps = downwardPathSteps.empty()
-        ? nullptr : downwardPathSteps.data();
     view.ruleCount = static_cast<std::uint32_t>(rules.size());
     view.rules = rules.empty() ? nullptr : rules.data();
 }
@@ -773,11 +768,6 @@ void VariableServiceV1::BuildCurrentWorldImageV1(
         auto& destination = nextTransitions[i];
         const auto& source = install.transitions[i];
         destination.view = source;
-        if (source.downwardPathStepCount != 0) {
-            destination.downwardPathSteps.assign(
-                source.downwardPathSteps,
-                source.downwardPathSteps + source.downwardPathStepCount);
-        }
         if (source.ruleCount != 0) {
             destination.rules.assign(source.rules, source.rules + source.ruleCount);
         }
@@ -1375,6 +1365,7 @@ VariableAcceptResult VariableServiceV1::Prepare(
     }
     WriteRow row{};
     row.reserved = true;
+    row.writer = writer;
     row.publicationOwner = publicationOwner_;
     row.operation = operation;
     row.world = worldGeneration_;
@@ -1484,6 +1475,26 @@ void VariableServiceV1::CommitPreparedActionWrite(PreparedVariableWriteToken* pr
     CommitPreparedWriteImpl(prepared, activated.Sequence(), nullptr, &activated);
 }
 
+void VariableServiceV1::VisitFutureWrites(VnVariableId variable, std::uint64_t after, void* context,
+    AcceptedWriteObserver observer) const noexcept {
+    if (!observer) return;
+    for (const auto& row : history_) {
+        if (!row.used || row.variableId != variable || row.state == RowState::Terminal ||
+            row.world != worldGeneration_ || row.transport != transport_.Current()) continue;
+        const auto due = row.state == RowState::PageCommitted || row.placementHeld ?
+            row.committedFrame : row.requestedFrame;
+        if (due > after)
+            observer(context, row.scope, row.variableId, row.receivedFrame, due,
+                     row.ticket.sequence, row.executionOrdinal);
+    }
+}
+
+static std::uint64_t SlicePublicationEnd(const ScheduledTransactionPool& timeline,
+    std::uint64_t frame) noexcept {
+    const std::uint64_t quantum = timeline.QuantumFrames();
+    return frame > UINT64_MAX - quantum ? UINT64_MAX : frame + quantum;
+}
+
 void VariableServiceV1::CommitPreparedWriteImpl(PreparedVariableWriteToken* prepared,
     LogicCommitSequence sequence, const LogicCommitCoordinator::ConsumedIssue* consumed,
     const ActionFiringTable::ChildActivationReceipt* activated, bool supersede) noexcept {
@@ -1530,7 +1541,13 @@ void VariableServiceV1::CommitPreparedWriteImpl(PreparedVariableWriteToken* prep
     historyHighWater_ = std::max<std::uint64_t>(
         historyHighWater_, occupiedRevisions_);
     ++acceptedCount_;
+    const auto blocks = writeClock_ ? writeClock_->mixer.BlocksRendered() : 0;
+    const auto size = timeline_.QuantumFrames();
+    row.receivedFrame = !writeClock_ ? timeline_.WindowStartFrame() :
+        (size && blocks > UINT64_MAX / size ? UINT64_MAX : blocks * size);
     NotifyHistorySource(row);
+    if (acceptedWriteObserver_) acceptedWriteObserver_(writeObserverContext_, row.scope,
+        row.variableId, row.receivedFrame, row.requestedFrame, sequence, row.executionOrdinal);
     prepared->owner_ = nullptr;
     prepared->slot_ = UINT32_MAX;
     prepared->prepared_ = false;
@@ -1621,7 +1638,7 @@ void VariableServiceV1::CommitPreparedActionSourcesImpl(const LogicCommitCoordin
         row.placementHeld = false;
         row.preparedEngine = nullptr;
         pendingPlaybackPublicationThrough_ = std::max(pendingPlaybackPublicationThrough_,
-            row.committedFrame + timeline_.QuantumFrames());
+            SlicePublicationEnd(timeline_, row.committedFrame));
     }
 }
 
@@ -2452,10 +2469,11 @@ bool VariableServiceV1::GatherTargets(Engine& engine, WriteRow& batchRow,
         for (std::uint32_t i = 0; i < *outCount; ++i) {
             if (SameTarget(censusScratch_[i].locator, locator)) return;
         }
-        if (*outCount >= censusScratch_.size()) {
+        if (*outCount >= censusLimit_) {
             overflow = true;
             return;
         }
+        if (*outCount == censusScratch_.size()) censusScratch_.emplace_back();
         censusScratch_[*outCount] = {locator, revision};
         ++*outCount;
     });
@@ -3324,6 +3342,10 @@ void VariableServiceV1::BeginService(Engine& engine,
             ? (blockFrames == 0 ? blocksRendered : UINT64_MAX)
             : blocksRendered * blockFrames;
     slices_.DispatchSourceChanges();
+    if (scheduledGroupCount_ == 0) {
+        ordinaryDebt_ = {};
+        return;
+    }
     ReleaseOrdinaryReservations(engine);
     ReserveOrdinaryWork(engine);
 }
@@ -3391,7 +3413,7 @@ void VariableServiceV1::PrepareClaimedSlices(Engine& engine) {
 }
 
 void VariableServiceV1::PrepareClaimedSlicesImpl(Engine& engine, WorkSpan work,
-    bool allowUnsettledFrontier, bool publishPages,
+    bool preparingReadCut, bool publishPages,
     const ActionOrderIdentity* privateIssue, bool reserveOnly) {
     if (workCandidateCount_ == 0) {
         assert(work.empty());
@@ -3421,7 +3443,7 @@ void VariableServiceV1::PrepareClaimedSlicesImpl(Engine& engine, WorkSpan work,
             if (row.state == RowState::Pending && !PrepareCurrentSlice(engine, row)) continue;
             if (!row.slice.Valid() || (row.state != RowState::WaitingFrontier &&
                 row.state != RowState::SlicePrepared)) continue;
-            if (!allowUnsettledFrontier &&
+            if (!preparingReadCut &&
                 (engine.commands.SettledFrontier() < row.requiredCommandFrontier ||
                  engine.commands.InitialSourceSettledFrontier() < row.requiredInitialSourceFrontier)) continue;
             if (!RecensusMatches(engine, row)) { ResetPreparedRow(engine, row); continue; }
@@ -3522,7 +3544,11 @@ void VariableServiceV1::PrepareClaimedSlicesImpl(Engine& engine, WorkSpan work,
         row.state = RowState::PageCommitted;
         NotifyHistorySource(row);
         SyncBatchState(row);
-        publishThrough = std::max(publishThrough, row.committedFrame + timeline_.QuantumFrames());
+        // Only a future Action step with no playback dependency can wait
+        // for rolling publication. Publishing it now would freeze every
+        // page before its delay expires. A late write is due at nextOpenFrame.
+        if (preparingReadCut || row.writer != VariableWriterIdentityV1::Action || row.committedFrame <= nextOpenFrame)
+            publishThrough = std::max(publishThrough, SlicePublicationEnd(timeline_, row.committedFrame));
     }
     pendingPlaybackPublicationThrough_ = std::max(pendingPlaybackPublicationThrough_, publishThrough);
     if (publishPages) PublishPreparedPlaybackPages();
@@ -3553,6 +3579,11 @@ void VariableServiceV1::PublishPreparedPlaybackPages(std::uint64_t requestedPubl
 void VariableServiceV1::EndService(Engine& engine) {
     slices_.DispatchSourceChanges();
     const std::uint64_t blocksRendered = engine.mixer.BlocksRendered();
+    if (scheduledGroupCount_ == 0) {
+        observedBlock_ = blocksRendered;
+        ReclaimHistoryRows();
+        return;
+    }
     auto& rows = settledRows_;
     std::size_t rowCount = 0;
     for (std::uint32_t index = 0; index < scheduledGroupCount_; ++index) {
@@ -3623,7 +3654,6 @@ void VariableServiceV1::EndService(Engine& engine) {
     }
     observedBlock_ = blocksRendered;
     ReclaimHistoryRows();
-    slices_.ReclaimSettled(blocksRendered);
 }
 
 VariableServiceV1::PreparedPackDefinitions::PreparedPackDefinitions(
@@ -4396,7 +4426,8 @@ bool VariableServiceV1::RecycleHistoryRow(std::uint32_t slot) noexcept {
 }
 
 void VariableServiceV1::ReclaimHistoryRows() noexcept {
-    slices_.ReclaimSettled(observedBlock_);
+    if (slices_.UsedRowCount() != 0) slices_.ReclaimSettled(observedBlock_);
+    if (occupiedRevisions_ == 0) return;
     for (std::uint32_t slot = 0;
          occupiedRevisions_ != 0 && slot < history_.size(); ++slot) {
         auto& row = history_[slot];
@@ -4420,7 +4451,7 @@ void VariableServiceV1::ReclaimHistoryRows() noexcept {
         }
         if (row.outcomeDelivered) (void)RecycleHistoryRow(slot);
     }
-    slices_.ReclaimSettled(observedBlock_);
+    if (slices_.UsedRowCount() != 0) slices_.ReclaimSettled(observedBlock_);
 }
 
 std::size_t VariableServiceV1::ReadCutStorageBytes() const noexcept {
@@ -5148,7 +5179,7 @@ bool VariableServiceV1::HasNativePublicationHold(VnVoiceHandle nativeHandle) con
     return false;
 }
 
-void VariableServiceV1::ShutdownReadCutsAfterQuiescence() noexcept {
+void VariableServiceV1::ReleaseReadCutUsesAfterQuiescence() noexcept {
     for (std::uint32_t index = 0; index < timelineReadUses_.ConstructedCount(); ++index) {
         auto& use = timelineReadUses_[index];
         const auto state = use.state.load(std::memory_order_relaxed);
@@ -5171,6 +5202,15 @@ void VariableServiceV1::ShutdownReadCutsAfterQuiescence() noexcept {
         cut.entryDescriptor = {};
         cut.entryDecisions = nullptr;
         cut.entryPool = nullptr;
+    }
+}
+
+void VariableServiceV1::ShutdownReadCutsAfterQuiescence() noexcept {
+    ReleaseReadCutUsesAfterQuiescence();
+    for (std::uint32_t index = 0; index < readCuts_.size(); ++index) {
+        auto& cut = readCuts_[index];
+        const auto state = cut.state.load(std::memory_order_relaxed);
+        if (state != ReadCutState::Capturing && state != ReadCutState::Published) continue;
         (void)ReleaseReadCut({index, cut.generation.load(std::memory_order_relaxed)});
     }
 }
@@ -6508,7 +6548,9 @@ bool VariableServiceV1::ScheduledValue(VnEmitterHandle emitter,
                                        VnVariableId id, std::uint64_t frame,
                                        float* out,
                                        std::uint64_t* bankOrdinal,
-                                       std::uint64_t* requestedFrame) const noexcept {
+                                       std::uint64_t* requestedFrame,
+                                       bool* awaitingPlacement) const noexcept {
+    if (awaitingPlacement) *awaitingPlacement = false;
     if (out == nullptr) {
         return false;
     }
@@ -6546,6 +6588,8 @@ bool VariableServiceV1::ScheduledValue(VnEmitterHandle emitter,
     }
     if (winner != nullptr) {
         *out = winner->value;
+        if (awaitingPlacement)
+            *awaitingPlacement = !winner->placementHeld && winner->state != RowState::PageCommitted;
         if (bankOrdinal != nullptr) {
             *bankOrdinal = winner->bankOrdinal;
         }

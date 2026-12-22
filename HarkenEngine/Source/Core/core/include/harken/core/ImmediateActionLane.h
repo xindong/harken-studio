@@ -523,11 +523,14 @@ public:
         void* context_ = nullptr;
         Prepare prepare_ = nullptr;
         Prepare prepareAttempts_ = nullptr;
+        Prepare prepareGroups_ = nullptr;
     };
     std::uint32_t EventStorageHighWater() const noexcept;
+    bool HasGroupStorage() const noexcept;
     void AttachEventStorage(EventStorageRegistration& registration,
         void* context, EventStorageRegistration::Prepare prepare,
-        EventStorageRegistration::Prepare prepareAttempts = nullptr) const noexcept;
+        EventStorageRegistration::Prepare prepareAttempts = nullptr,
+        EventStorageRegistration::Prepare prepareGroups = nullptr) const noexcept;
     struct Config {
         std::uint32_t attempts = 0;
         std::uint32_t eventsPerAttempt = 0;

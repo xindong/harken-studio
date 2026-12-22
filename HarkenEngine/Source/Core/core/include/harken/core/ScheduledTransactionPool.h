@@ -1257,6 +1257,7 @@ public:
         immediateLaneRowStorageContext_ = nullptr;
         prepareImmediateLaneRowStorage_ = nullptr;
     }
+    bool HasImmediateLaneGroups() const noexcept { return immediateLaneGroups_.ConstructedCount() != 0; }
     std::size_t ImmediateLaneRowStorageBytes() const noexcept { return immediateLaneGroups_.RequestedBytes(); }
     std::size_t ImmediateLaneRowCommittedBytes() const noexcept { return immediateLaneGroups_.CommittedBytes(); }
     std::size_t ImmediateLaneRowReservedBytes() const noexcept { return immediateLaneGroups_.ReservedBytes(); }
@@ -1466,9 +1467,9 @@ public:
             privateCohortRequests_.ReservedBytes() + privateCohortGroups_.ReservedBytes();
     }
     std::size_t GroupDirectoryStorageBytes() const noexcept {
-        return pageGroupSlots_.capacity() * sizeof(std::size_t) +
+        return nativeGroupRows_.Capacity() * sizeof(std::size_t) +
             pageScheduleGroupRowStates_.capacity() * sizeof(ScheduleGroupRowState) +
-            pageScheduleGroupClaimGenerations_.capacity() * sizeof(std::uint32_t);
+            nativeGroupRows_.Capacity() * sizeof(std::uint32_t);
     }
     std::size_t PageEventDirectoryStorageBytes() const noexcept {
         return pageEventSlots_.RequestedBytes() + pageEventOrder_.RequestedBytes() +
@@ -1569,6 +1570,9 @@ public:
         std::uint32_t* prepared) const noexcept;
 #endif
     bool IsFrozen(std::uint32_t page) const;
+    // On the control lane, find the last complete page with committed
+    // work in the requested interval. Returns floor when none exists.
+    std::uint64_t LastCommittedPageEnd(std::uint64_t floor, std::uint64_t through) const noexcept;
     std::uint64_t PublishCutoffFrame() const { return publishCutoffFrame_; }
 
     // Freezes every page whose whole frame range is below cutoffFrame, recording
@@ -1783,6 +1787,10 @@ public:
         std::size_t outCapacity) const noexcept;
     std::size_t CaptureLiveScheduleGroups(
         SchedulePageGroupView* out, std::size_t outCapacity) const noexcept;
+    // Single producer only. A refusal must leave every scheduled Start available to audio.
+    TimelineArmOperationDisposition WithdrawOrdinaryStarts(
+        TimelineArmTable& arms, std::span<const TimelineArmToken> starts,
+        std::span<SchedulePageGroupView> scratch) noexcept;
     bool CaptureExactScheduleGroup(
         const ScheduleGroupSliceIdentity& identity,
         ScheduleExactGroupSnapshot* out) const noexcept;
@@ -2558,7 +2566,8 @@ private:
     };
 
     bool HasPageGroupStorage(std::size_t index) const noexcept {
-        return index < pageGroupSlots_.size() && pageGroupSlots_[index] != SIZE_MAX;
+        return nativeGroupRows_.ConstructedCount() != 0 && index < nativeGroupRows_.Capacity() &&
+            pageGroupSlots_[index] != SIZE_MAX;
     }
     NativeGroupRow& PageGroupData(std::size_t index) noexcept {
         assert(HasPageGroupStorage(index));
@@ -2648,14 +2657,14 @@ private:
     TimelineArmTable::GroupMemberReceiver groupMemberReceiver_{};
     std::size_t pageMemberBytes_ = 0;
     StableRowStorage<NativeGroupRow, std::size_t> nativeGroupRows_;
-    std::vector<std::size_t> pageGroupSlots_;
+    std::unique_ptr<std::size_t[]> pageGroupSlots_;
     std::size_t issuedGroupSlots_ = 0;
     std::size_t occupiedGroupSlots_ = 0;
     std::size_t freeGroupSlot_ = SIZE_MAX;
     std::unique_ptr<TimelineArmTable::OriginalGroupMember[]> replacementGroupMemberOriginals_;
     TimelineArmTable::OriginalGroupIdentity replacementGroupIdentity_{};
     std::vector<ScheduleGroupRowState> pageScheduleGroupRowStates_;
-    std::vector<std::uint32_t> pageScheduleGroupClaimGenerations_;
+    std::unique_ptr<std::uint32_t[]> pageScheduleGroupClaimGenerations_;
     std::uint64_t nextOriginalLaneGroupFactoryMarker_ = 0;
     std::size_t immediateMemberBytes_ = 0;
     std::uint32_t immediateBackingHolds_ = 0;

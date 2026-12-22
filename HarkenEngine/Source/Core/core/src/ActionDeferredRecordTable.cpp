@@ -25,6 +25,7 @@ bool ActionDeferredRecordTable::Reset() {
     rows_.Swap(rows);
     preparedCount_ = 0;
     liveCount_ = 0;
+    pendingStops_ = 0;
     highWater_ = 0;
     quarantinedCount_ = 0;
     return true;
@@ -220,6 +221,7 @@ void ActionDeferredRecordTable::CommitValidated(
     row.state = ActionDeferredRecordState::Held;
     --preparedCount_;
     ++liveCount_;
+    if (row.record.pendingPlayFiring) ++pendingStops_;
     highWater_ = std::max(highWater_, liveCount_);
     *token = {};
 }
@@ -256,9 +258,22 @@ bool ActionDeferredRecordTable::InspectPlayPrerequisites(
     for (std::uint32_t slot = 0; slot < rows_.size(); ++slot) {
         const Row& prerequisite = rows_[slot];
         if (prerequisite.state != ActionDeferredRecordState::Held || prerequisite.heldCancelOwned ||
-            (prerequisite.record.step.opcode != ActionOpcodeV1::Reset &&
-             prerequisite.record.step.opcode != ActionOpcodeV1::SetVariable) ||
             prerequisite.record.intendedBoundaryFrame > candidate.dueFrame) continue;
+        // Keep every earlier dependent Sound in order, including untried
+        // peers behind a different open. A later disjoint play may proceed.
+        if (slot != candidateSlot && prerequisite.record.step.opcode == ActionOpcodeV1::Play &&
+            !IsNull(candidate.independentSound) && prerequisite.record.intendedBoundaryFrame == candidate.dueFrame) {
+            const auto* prior = pool.Validate(prerequisite.poolToken, DeferredIntentEntryState::Held);
+            if (prior && DeferredPrecedes(prior->intent, slot, candidate, candidateSlot) &&
+                (prior->intent.mediaWait == DeferredMediaWait::Opening
+                    ? !prior->intent.CanYieldTo(candidate)
+                    : prior->intent.OrdersSoundBefore(candidate))) {
+                *outHeld = true;
+                return true;
+            }
+        }
+        if (prerequisite.record.step.opcode != ActionOpcodeV1::Reset &&
+            prerequisite.record.step.opcode != ActionOpcodeV1::SetVariable) continue;
         const auto* prior = pool.Validate(prerequisite.poolToken, DeferredIntentEntryState::Held);
         if (prior == nullptr || prior->intent.ownerDomain != DeferredIntentOwnerDomain::Action ||
             prior->intent.ownerHandle != prerequisite.record.firing ||
@@ -378,13 +393,7 @@ FixedPlayClaimStatus ActionDeferredRecordTable::ClaimFixedPlayPair(
             continue;
         }
         const std::uint64_t target = row.record.intendedBoundaryFrame;
-        const bool expired = renderedQuantum > target / blockFrames ||
-                             publishCutoffFrame > target;
-        if (mode == FixedPlayClaimMode::BeforeDeadline) {
-            if (expired || target >= windowEndFrame) continue;
-        } else if (!expired) {
-            continue;
-        }
+        if (mode == FixedPlayClaimMode::BeforeDeadline && target >= windowEndFrame) continue;
         DeferredIntentPool::Entry* entry = pool->Validate(
             row.poolToken, DeferredIntentEntryState::Held);
         if (entry == nullptr ||
@@ -401,19 +410,41 @@ FixedPlayClaimStatus ActionDeferredRecordTable::ClaimFixedPlayPair(
             }
             return FixedPlayClaimStatus::ProtocolViolation;
         }
-        if (mode == FixedPlayClaimMode::BeforeDeadline &&
-            entry->intent.notBeforeQuantum > renderedQuantum) {
-            continue;
+        const bool expired = renderedQuantum > target / blockFrames ||
+            publishCutoffFrame > target ||
+            entry->intent.mediaWait == DeferredMediaWait::Missed;
+        if ((mode == FixedPlayClaimMode::Expired) != expired) continue;
+        if (expired && pendingStops_ && row.record.pendingMediaEntry && renderedQuantum <= target / blockFrames) {
+            // Missing the installation window prevents a late start. A Stop
+            // in the same window is still revocable until its audio block.
+            const auto waiting = [&](const ActionStepProgramViewV1& step) {
+                const auto* stop = SelectPendingStopAndUnblockPages(
+                    *pool, row.record.firing, step.authoredEventIndex, target);
+                return stop && renderedQuantum <= stop->intendedBoundaryFrame / blockFrames;
+            };
+            bool awaitingRender = false;
+            if (row.record.soundGroup) {
+                // Every member can have a different observer holding a page.
+                for (const auto& member : *row.record.soundGroup) awaitingRender |= waiting(member.step);
+            } else {
+                awaitingRender = waiting(row.record.step);
+            }
+            if (awaitingRender) {
+                entry->intent.mediaWait = DeferredMediaWait::Missed;
+                continue;
+            }
         }
         if (mode == FixedPlayClaimMode::BeforeDeadline) {
+            if (entry->intent.notBeforeQuantum > renderedQuantum) continue;
             bool prerequisiteHeld = false;
             if (!InspectPlayPrerequisites(*pool, entry->intent, slot, &prerequisiteHeld, outFaultState))
                 return FixedPlayClaimStatus::ProtocolViolation;
             if (prerequisiteHeld) continue;
         }
-        if (selected == nullptr ||
-            DeferredPrecedes(entry->intent, slot, selected->intent,
-                     static_cast<std::uint32_t>(selected->intent.payload))) {
+        if (selected == nullptr || selected->intent.YieldsClaimTo(entry->intent) ||
+            (!entry->intent.YieldsClaimTo(selected->intent) &&
+             DeferredPrecedes(entry->intent, slot, selected->intent,
+                     static_cast<std::uint32_t>(selected->intent.payload)))) {
             selected = entry;
             selectedToken = row.poolToken;
         }
@@ -459,6 +490,8 @@ FixedPlayClaimStatus ActionDeferredRecordTable::ClaimFixedPlayPair(
             if ((row.retryReservation.Valid() ||
                  blocker->retryReservation.Valid() ||
                  (mode == FixedPlayClaimMode::BeforeDeadline &&
+                  blocker->intent.mediaWait != DeferredMediaWait::Missed &&
+                  !blocker->intent.CanYieldTo(selected->intent) &&
                   blocker->intent.notBeforeQuantum > renderedQuantum)) &&
                 DeferredPrecedes(blocker->intent, slot, selected->intent,
                          static_cast<std::uint32_t>(selected->intent.payload))) {
@@ -475,7 +508,7 @@ bool ActionDeferredRecordTable::RetryFixedPlayPair(
     DeferredIntentPool* pool, DeferredIntentToken poolToken,
     ActionDeferredRecordToken recordToken,
     std::uint64_t notBeforeQuantum,
-    bool reserveForRetryOwner) noexcept {
+    bool reserveForRetryOwner, bool waitingForOpen, bool missedStart) noexcept {
     Row* row = Resolve(recordToken);
     if (pool == nullptr || row == nullptr ||
         row->state != ActionDeferredRecordState::Claimed ||
@@ -498,16 +531,76 @@ bool ActionDeferredRecordTable::RetryFixedPlayPair(
         entry->intent.executionOrdinal != row->record.executionOrdinal) {
         return false;
     }
-    entry->intent.notBeforeQuantum = notBeforeQuantum;
     if (reserveForRetryOwner) {
         const DeferredIntentRetryReservation reservation{
             poolToken, recordToken.slot, recordToken.generation};
         entry->retryReservation = reservation;
         row->retryReservation = reservation;
     }
-    entry->state = DeferredIntentEntryState::Held;
+    // Control siblings can forbid reordering without extending the deadline.
+    // A mixed group has independent media readiness, even if its leader is
+    // a Track or Container. Its scheduling dependencies stay unchanged.
+    const bool opening = waitingForOpen && !reserveForRetryOwner &&
+        (row->record.step.target.kind == ActionTargetKindV1::Sound ||
+         (row->record.playInputs && row->record.playInputs->prebuffer)) &&
+        entry->intent.soundTiming == DeferredSoundTiming::Fixed;
+    pool->HoldForRetry(*entry, notBeforeQuantum, opening);
+    if (missedStart) entry->intent.mediaWait = DeferredMediaWait::Missed;
     row->state = ActionDeferredRecordState::Held;
     return true;
+}
+
+// Reconcile opening records before publishing. Ownership and lease release
+// stay with the ordinary claim path, including when a deadline was missed.
+bool ActionDeferredRecordTable::RefreshOpeningPlays(
+    DeferredIntentPool& pool, std::uint64_t renderedQuantum,
+    std::uint32_t blockFrames, std::uint64_t requiredQuanta,
+    std::uint64_t installationQuanta, std::uint64_t requestedFrame,
+    const void* context, bool (*isReady)(const void*, ActionDeferredRecordToken),
+    bool canResumeOnCompletion) noexcept {
+    if (!blockFrames || !liveCount_ || pool.m_firstOpeningFrame == UINT64_MAX) return false;
+    const auto hasTime = [&](std::uint64_t target) {
+        return target > renderedQuantum && target - renderedQuantum >= requiredQuanta;
+    };
+    bool resumed = false;
+    pool.m_firstOpeningFrame = UINT64_MAX;
+    for (std::uint32_t slot = 0; slot < rows_.size(); ++slot) {
+        const auto& row = rows_[slot];
+        if (row.state != ActionDeferredRecordState::Held || row.heldCancelOwned ||
+            row.retryReservation.Valid() || !row.record.intendedBoundaryFrame) continue;
+        const auto target = row.record.intendedBoundaryFrame / blockFrames;
+        auto* entry = pool.Validate(row.poolToken, DeferredIntentEntryState::Held);
+        if (!entry || entry->retryReservation.Valid() ||
+            entry->intent.soundTiming != DeferredSoundTiming::Fixed ||
+            entry->intent.mediaWait != DeferredMediaWait::Opening ||
+            entry->intent.payload != slot || entry->intent.ownerHandle != row.record.firing ||
+            entry->intent.ownerEpoch != row.record.ownerCancellationEpoch ||
+            entry->intent.dueFrame != row.record.intendedBoundaryFrame) continue;
+        // Completion and expiry are independent. The next host pull can
+        // be longer than the last one, even with a full lead remaining.
+        const bool canWait = hasTime(target);
+        const bool polling = target > renderedQuantum &&
+            entry->intent.notBeforeQuantum == renderedQuantum + 1;
+        const bool hasPeer = requestedFrame && requestedFrame / blockFrames >= target;
+        const bool canInstall = target > renderedQuantum &&
+            target - renderedQuantum >= installationQuanta;
+        const bool completed = (polling || !canWait) && canInstall && (canWait || !hasPeer) &&
+            isReady && isReady(context, {slot, row.generation});
+        // A subscribed completion can still install before the next pull.
+        // Never hold a committed peer or shorten the actual install lead.
+        if (!canWait && !completed && !(canResumeOnCompletion && canInstall && !hasPeer)) {
+            entry->intent.mediaWait = DeferredMediaWait::Missed;
+            continue;
+        }
+        // Only clear the one-quantum media polling delay. The normal
+        // claim path still checks ordering, ownership and the budget.
+        if (polling && completed) {
+            entry->intent.notBeforeQuantum = renderedQuantum;
+            resumed = true;
+        }
+        pool.m_firstOpeningFrame = std::min(pool.m_firstOpeningFrame, entry->intent.dueFrame);
+    }
+    return resumed;
 }
 
 bool ActionDeferredRecordTable::ClearFixedPlayPairRetryReservation(
@@ -628,6 +721,67 @@ bool ActionDeferredRecordTable::RetryClaim(
     return true;
 }
 
+bool ActionDeferredRecordTable::InstallObservedPlayInputs(ActionDeferredRecordToken token,
+    std::shared_ptr<const DeferredPlayInputs> inputs) noexcept {
+    auto* row = Resolve(token);
+    if (!row || row->state != ActionDeferredRecordState::Held || row->heldCancelOwned ||
+        !row->record.pendingMediaEntry || !inputs || !inputs->prebuffer ||
+        (row->record.playInputs && row->record.playInputs->prebuffer)) return false;
+    row->record.playInputs = std::move(inputs);
+    return true;
+}
+
+ActionDeferredRecord* ActionDeferredRecordTable::SelectPendingStopAndUnblockPages(
+    DeferredIntentPool& pool, ActionFiringHandle firing, std::uint32_t step, std::uint64_t cutoff) noexcept {
+    if (!pendingStops_) return nullptr;
+    // Multiple observers can be withdrawn independently. Only the earliest
+    // surviving Stop can claim a Play that never obtained an instance.
+    ActionDeferredRecord* winner = nullptr;
+    const DeferredIntent* selected = nullptr;
+    for (auto& row : rows_) {
+        auto& target = row.record;
+        if (row.state != ActionDeferredRecordState::Held || row.heldCancelOwned ||
+            target.pendingPlayFiring != firing || target.pendingPlayStepIndex != step ||
+            target.intendedBoundaryFrame > cutoff) continue;
+        auto* entry = pool.Validate(row.poolToken, DeferredIntentEntryState::Held);
+        if (!entry) continue;
+        // An uninstalled target cannot need a timeline command before
+        // onset. Keep the observer claimable without holding other pages.
+        entry->intent.soundTiming = DeferredSoundTiming::Relative;
+        if (!selected || DeferredPrecedes(entry->intent, static_cast<std::uint32_t>(entry->intent.payload),
+                                           *selected, static_cast<std::uint32_t>(selected->payload))) {
+            winner = &target;
+            selected = &entry->intent;
+        }
+    }
+    return winner;
+}
+
+PendingStopState ActionDeferredRecordTable::StopBeforeOnset(DeferredIntentPool& pool,
+    ActionFiringHandle firing, std::uint32_t step, std::uint64_t cutoff,
+    std::uint64_t renderedQuantum, std::uint32_t blockFrames) noexcept {
+    auto* winner = SelectPendingStopAndUnblockPages(pool, firing, step, cutoff);
+    if (!winner) return PendingStopState::None;
+    if (renderedQuantum <= winner->intendedBoundaryFrame / blockFrames) return PendingStopState::AwaitingRender;
+    winner->stoppedBeforeOnset = true;
+    return PendingStopState::Applied;
+}
+
+void ActionDeferredRecordTable::BindPendingStops(ActionFiringHandle firing, std::uint32_t step,
+    PlayableInstanceHandle root, std::uint64_t epoch) noexcept {
+    if (!pendingStops_) return;
+    for (auto& row : rows_) {
+        auto& target = row.record;
+        if (row.state != ActionDeferredRecordState::Held || row.heldCancelOwned ||
+            target.pendingPlayFiring != firing || target.pendingPlayStepIndex != step) continue;
+        target.rootPlayable = root;
+        target.rootScheduleEpoch = epoch;
+        target.pendingPlayFiring = 0;
+        target.pendingPlayStepIndex = UINT32_MAX;
+        --pendingStops_;
+    }
+}
+
 bool ActionDeferredRecordTable::RebaseHeldPendingStop(
     ActionDeferredRecordToken token, DeferredIntentPool* pool,
     std::uint64_t firstRowFrame, std::uint64_t lastRowFrame) noexcept {
@@ -701,6 +855,7 @@ bool ActionDeferredRecordTable::Finalize(Row& row) noexcept {
         return false;
     }
     --liveCount_;
+    if (row.record.pendingPlayFiring) --pendingStops_;
     row.record = {};
     row.poolToken = {};
     row.heldCancelOwned = false;

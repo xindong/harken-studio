@@ -5,6 +5,8 @@
 #include "harken/core/CurrentWorldCodec.h"
 #include "harken/core/VariableExecutionFingerprint.h"
 #include "harken/media/PackFormat.h"
+#include "harken/core/MediaContentRevision.h"
+#include "harken/media/PackMediaRange.h"
 #include "harken/media/PackFormatV2.h"
 #include "harken/media/PackLogicImage.h"
 #include "harken/media/CanonicalAttenuationFingerprint.h"
@@ -407,7 +409,6 @@ std::vector<std::uint8_t> AdvancedTransitionPartitionPayload(
     rule.sourceAny = 1;
     rule.targetAny = 1;
     rule.sourceExit = TransitionSourceExitV1::NextMarker;
-    rule.requiredMarkerStableId = harkentest::ObjectId(0x1234);
     TransitionProgramViewV1 transition{};
     transition.ownerContainerStableId = properties[1].stableId;
     transition.ruleCount = 1;
@@ -634,6 +635,7 @@ std::filesystem::path CanonicalReadTestPath(const char* filename) {
     std::filesystem::create_directories(directory);
     return directory / filename;
 }
+
 
 TEST(PackCanonicalFormat, BoundedFileKeepsDirectoryOrderAndFinalSampleIdentity) {
     auto bytes = BuildCanonicalMediaFixture({40006, 17000, 90001});
@@ -1157,18 +1159,21 @@ TEST(PackCanonicalFormat, RetiredProgramBodyVintageIsIncompatible) {
 }
 
 TEST(PackCanonicalFormat, UnknownProgramBodyVintageIsIncompatible) {
-    ImageBuilder builder(HK_PACK_KIND_INIT);
-    std::vector<std::uint8_t> requirement = RequirementPayload(11, 1, 1);
-    StampRequirementCoverage(&requirement);
-    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, 11,
-                     std::move(requirement));
-    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, 11,
-                     PartitionPayload(11, 1,
-                                      kCurrentWorldBodyVintageV20 + 1));
-    const std::vector<std::uint8_t> bytes = builder.Build();
-    PackCanonicalImage image;
-    EXPECT_EQ(VN_PACK_INCOMPATIBLE,
-              ParsePackCanonicalImage(bytes.data(), bytes.size(), &image));
+    const auto parseAs = [](std::uint32_t vintage) {
+        ImageBuilder builder(HK_PACK_KIND_INIT);
+        std::vector<std::uint8_t> requirement = RequirementPayload(11, 1, 1);
+        StampRequirementCoverage(&requirement);
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, 11,
+                         std::move(requirement));
+        builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, 11,
+                         PartitionPayload(11, 1, vintage));
+        const std::vector<std::uint8_t> bytes = builder.Build();
+        PackCanonicalImage image;
+        return ParsePackCanonicalImage(bytes.data(), bytes.size(), &image);
+    };
+    EXPECT_EQ(VN_PACK_INCOMPATIBLE, parseAs(kCurrentWorldBodyVintageV22 + 1));
+    EXPECT_EQ(VN_BAD_PACK, parseAs(kCurrentWorldBodyVintageV22));
+    EXPECT_EQ(VN_BAD_PACK, parseAs(kCurrentWorldBodyVintageV21));
 }
 
 TEST(PackCanonicalFormat, CurrentProgramBodyDamageIsBadPack) {

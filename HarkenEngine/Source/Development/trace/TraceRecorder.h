@@ -14,6 +14,7 @@
 
 #include "TraceFormat.h"
 #include "TraceSeam.h"
+#include "harken/media/ExternalMediaRoot.h"
 #include "harken/core/EngineConfig.h"
 #include "harken/param/MeterProbe.h"
 #include "harken/param/VariableService.h"
@@ -22,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <deque>
 #include <memory>
 #include <map>
 #include <vector>
@@ -43,6 +45,7 @@ TraceRecorderFault TraceRecorderFaultForTests() noexcept;
 struct Engine;
 struct PlayableControlState;
 class TraceRecorder;
+struct TraceRuntimeMediaImage;
 struct ProjectGenerationReservationDomainV1;
 
 class PreparedProjectGenerationTraceV1 {
@@ -54,6 +57,7 @@ public:
 
 private:
     friend class TraceRecorder;
+struct TraceRuntimeMediaImage;
     void Reset() noexcept {
         domain_.reset();
         recorder_ = nullptr;
@@ -93,6 +97,9 @@ public:
     bool Active() const noexcept { return m_active; }
     std::size_t BufferedBytes() const noexcept { return m_buffer.size(); }
     std::uint64_t NextOrdinal() const noexcept { return m_ordinal; }
+    bool DiscardUnreadablePack(std::uint64_t resource) noexcept;
+    std::uint64_t ObservePackSource(std::shared_ptr<const StreamByteSource>& file) noexcept;
+    std::uint64_t ObserveRuntimeMediaOpens(const ExternalMediaLocator& locator) noexcept;
     std::uint64_t RecordPackBytes(const void* bytes, std::uint64_t count) noexcept;
     static bool PrepareProjectGenerationTraceV1(
         Engine& engine, const TopologyPlanView& plan,
@@ -116,6 +123,7 @@ public:
     // emits the block barriers observed since the previous record first.
     void UpdateBegin() noexcept;
     void UpdateEnd() noexcept;
+    void MarkAsyncMedia() noexcept { m_asyncMedia = true; }
     void RecordCurrentWorldInstall(
         const ContainerWorldInstallViewV1& install,
         const WorldInstallResult& result, std::uint32_t encoding = 0,
@@ -197,6 +205,22 @@ private:
     std::vector<VnEmitterHandle> m_emitterHandles;
     std::vector<std::uint64_t> m_previewHandles;
     std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> m_packResources;
+    std::shared_ptr<ExternalMediaLocator::Observer> m_runtimeMediaObserver;
+    std::uint64_t m_nextRuntimeMediaLocator = 1;
+    struct PendingRuntimeMediaOpen {
+        VnResult result;
+        std::shared_ptr<TraceRuntimeMediaImage> image;
+        std::weak_ptr<const StreamByteSource> reader;
+        std::weak_ptr<ExternalMediaLocator::Observer> opening;
+        bool asynchronous = false;
+    };
+    std::map<std::uint64_t, std::deque<PendingRuntimeMediaOpen>> m_pendingRuntimeMediaOpens;
+    bool m_runtimeMediaReadMismatch = false;
+    bool m_asyncMedia = false;
+    std::shared_ptr<ExternalMediaLocator::Observer> BeginBackgroundOpen(std::uint64_t token) noexcept;
+    unsigned m_openScribes = 0;
+    void FlushRuntimeMediaOpens(bool stopping = false) noexcept;
+    void RecordRuntimeMediaOpen(std::uint64_t locator, VnResult result, std::shared_ptr<const StreamByteSource>& file) noexcept;
     bool m_active = false;
     bool m_appendFailed = false;
     bool m_injectWriteFailure = false;

@@ -171,6 +171,26 @@ struct WireDescMeta<VnCanonicalPackSetActivationDescV2> {
                 return false;
             }
         }
+        if (offsetof(VnCanonicalPackSetActivationDescV2, expectedFileHashes) + sizeof(void*) <= declared) {
+            if (!ReadArraySection(reader, arena, desc->memberCount,
+                                  static_cast<std::uint32_t>(sizeof(uint64_t)), true,
+                                  reinterpret_cast<const void**>(&desc->expectedFileHashes))) {
+                return false;
+            }
+        }
+        return true;
+    }
+};
+
+template <>
+struct WireDescMeta<VnPackInspectDescV1> {
+    static bool DecodeSections(WireReader& reader, WireArena& arena,
+                               VnPackInspectDescV1* desc, std::uint32_t declared) {
+        if (offsetof(VnPackInspectDescV1, utf8ContainmentRoot) + sizeof(void*) <= declared) {
+            if (!ReadStringSection(reader, arena, &desc->utf8ContainmentRoot)) {
+                return false;
+            }
+        }
         return true;
     }
 };
@@ -232,6 +252,19 @@ struct WireDescMeta<VnRuntimeFaultInfoV1> {
         }
         if (offsetof(VnRuntimeFaultInfoV1, function) + sizeof(void*) <= declared) {
             if (!ReadStringSection(reader, arena, &desc->function)) {
+                return false;
+            }
+        }
+        return true;
+    }
+};
+
+template <>
+struct WireDescMeta<VnPackExternalMediaInspectDescV1> {
+    static bool DecodeSections(WireReader& reader, WireArena& arena,
+                               VnPackExternalMediaInspectDescV1* desc, std::uint32_t declared) {
+        if (offsetof(VnPackExternalMediaInspectDescV1, utf8Path) + sizeof(void*) <= declared) {
+            if (!ReadStringSection(reader, arena, &desc->utf8Path)) {
                 return false;
             }
         }

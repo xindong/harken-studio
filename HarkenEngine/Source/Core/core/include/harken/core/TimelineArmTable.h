@@ -211,6 +211,7 @@ public:
         bool pendingImmediateStart = false;
         bool startBound = true;
         bool publishOnLaneStart = false;
+        bool transientControl = false;
         ProgramGeneration programGeneration = 0;
         TimelineSemanticTarget target{};
         ParentAudioGroupRef parentGroup{};
@@ -806,7 +807,8 @@ public:
                  std::uint64_t startFrame, std::uint64_t armDeadline,
                  ProgramGeneration programGeneration,
                  const TimelineSemanticTarget& target,
-                 TimelineArmToken* outToken) noexcept;
+                 TimelineArmToken* outToken,
+                 TimelineArmOperationKind kind = TimelineArmOperationKind::Start) noexcept;
     bool ReserveGrouped(std::uint32_t renderSlot,
                         std::uint32_t renderGeneration,
                         std::uint64_t startFrame,
@@ -911,6 +913,9 @@ public:
     }
     bool Publish(TimelineArmToken token) noexcept;
     ArmPublishStatus PublishExact(TimelineArmToken token) noexcept;
+    // The control thread still owns the unpublished page at this boundary.
+    ArmPublishStatus PublishFixedBatch(const TimelineArmToken* tokens,
+        std::size_t count, std::uint64_t startFrame) noexcept;
     bool ClaimAudioSlice(TimelineArmToken token) noexcept;
     bool ProveLaneStart(TimelineArmToken token,
                         std::uint64_t executeFrame,
@@ -1034,6 +1039,8 @@ public:
     bool AcknowledgeLogicalComplete(
         TimelineArmToken token,
         std::uint64_t completionSequence) noexcept;
+    TimelineArmOperationDisposition CancelUnclaimedPlainStarts(
+        const std::vector<TimelineArmToken>& starts) noexcept;
     bool RequestCancel(TimelineArmToken token, bool* newlyCancelled = nullptr) noexcept;
     bool RequestCancelNeverPublished(TimelineArmToken token) noexcept;
     void SetNeverPublishedCancelHookForTests(
@@ -1052,6 +1059,7 @@ public:
     bool State(TimelineArmToken token, ArmState* outState) const noexcept;
     bool AckSnapshot(TimelineArmToken token, ArmState* outState,
                      std::uint64_t* outCompletionSequence) const noexcept;
+    bool StartedWithoutLogicalCompletion(TimelineArmToken token) const noexcept;
     bool Observe(TimelineArmToken token,
                  TimelineArmObservation* out) const noexcept;
     // Producer-only query for a cancelled member with no audio publication.
@@ -1186,7 +1194,8 @@ private:
                          std::uint16_t memberIndex,
                          bool grouped, bool prepared, bool pendingImmediateStart,
                          TimelineArmToken* outToken,
-                         const AuthoredControlMetadata* control = nullptr) noexcept;
+                         const AuthoredControlMetadata* control = nullptr,
+                         bool transientControl = false) noexcept;
     static void ReleaseAuthoredControlProof(AuthoredControlBucketProof& proof) noexcept;
 
     // Producer-only issuance bookkeeping; audio never reads or resets these records.

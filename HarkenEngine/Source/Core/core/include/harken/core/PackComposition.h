@@ -118,6 +118,7 @@ public:
         PackOwnerReadiness readiness = PackOwnerReadiness::Inactive;
         std::shared_ptr<CurrentWorldBodyImage> body;
         ContainerWorldInstallViewV1 view{};
+        std::vector<VnObjectId> residentSounds;
         std::shared_ptr<const std::vector<PackVoiceBinding>> voiceBindings;
         std::uint64_t definitionBytes = 0;
         std::vector<PackDependencyEdge> dependencyEdges;
@@ -200,6 +201,7 @@ public:
         bool hasPartition = false;
         std::shared_ptr<CurrentWorldBodyImage> body;
         ContainerWorldInstallViewV1 view{};
+        std::vector<VnObjectId> residentSounds;
         std::shared_ptr<const std::vector<PackVoiceBinding>> voiceBindings;
         std::uint64_t definitionBytes = 0;
         std::vector<PackDependencyEdge> dependencyEdges;
@@ -251,6 +253,8 @@ public:
                       const ProgramSourceIdentityV1&)) const;
     bool RetainedDefinitionsChanged() const noexcept { return retainedDefinitionsChanged_; }
     void AcknowledgeRetainedDefinitions() const noexcept { retainedDefinitionsChanged_ = false; }
+    std::uint32_t RetiredLeaseRevision() const noexcept { return retiredLeaseRevision_; }
+    bool HasRetainedGeneration(std::uint64_t generation) const noexcept;
     std::shared_ptr<const PublishedView> PublishedHandle() const noexcept {
         return published_;
     }
@@ -416,6 +420,7 @@ private:
     mutable std::size_t playableOccupied_ = 0;
     mutable GrowingRowStorage<LeaseRow> leases_;
     mutable bool retainedDefinitionsChanged_ = false;
+    mutable std::uint32_t retiredLeaseRevision_ = 0;
     mutable GrowingRowStorage<OriginalLeaseRecord> originalLeaseRecords_;
     std::uint64_t originalLeaseIncarnation_ = 0;
     mutable bool originalLeasesQuiesced_ = false;

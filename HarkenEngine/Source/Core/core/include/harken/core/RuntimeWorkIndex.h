@@ -256,6 +256,35 @@ public:
         *cursor = UINT32_MAX;
         return {};
     }
+    // All four summary levels are maintained by the same serialized owner.
+    bool Any(RuntimeActivitySet set) const noexcept {
+        const auto index = static_cast<std::uint32_t>(set);
+        const auto& root = summaries_.back();
+        return index < kSetCount && root.IsConstructed(0) && root[0][index] != 0;
+    }
+
+    // The visitor may erase the current slot. Other entries of this set must
+    // remain unchanged throughout the visit; other sets are independent.
+    template <class Visitor>
+    void VisitCurrent(RuntimeActivitySet set, Visitor&& visit) const noexcept {
+        const auto index = static_cast<std::uint32_t>(set);
+        if (!Any(set)) return;
+        for (auto page = NextSummaryBit(index, 0, 0); page != UINT32_MAX;
+             page = NextSummaryBit(index, 0, page + 1u)) {
+            const auto& bits = pages_[page].sets[index];
+            auto words = bits.summary;
+            while (words != 0) {
+                const auto word = static_cast<std::uint32_t>(std::countr_zero(words));
+                words &= words - 1;
+                auto slots = bits.leaves[word];
+                while (slots != 0) {
+                    const auto bit = static_cast<std::uint32_t>(std::countr_zero(slots));
+                    slots &= slots - 1;
+                    visit(page * 256u + word * 64u + bit);
+                }
+            }
+        }
+    }
     std::size_t RequestedBytes() const noexcept {
         auto bytes = pages_.RequestedBytes();
         for (const auto& level : summaries_) bytes += level.RequestedBytes();

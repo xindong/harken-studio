@@ -10,6 +10,7 @@
 #include "harken/core/LogicAllocCheckpoint.h"
 
 #include "PlayableRuntime.h"
+#include "TimelineControl.h"
 #include "TraceSeam.h"
 #include "harken/media/PackTable.h"
 #include "harken/core/QueueRuntime.h"
@@ -144,12 +145,13 @@ namespace harken::detail {
 
 extern Engine* g_engine;
 
-// One call owns its allocation evidence and the preexisting fault snapshot.
+// Snapshot and resolve under timeline control. Only detached inspection
+// may release control in between, without retaining an Engine pointer.
 class ApiCallScope final : public LogicAllocCallScope {
 public:
     ApiCallScope() noexcept;
     ~ApiCallScope();
-    const Engine* faultedAtEntry = nullptr;
+    bool faultedAtEntry = false;
     std::uint64_t faultedInstanceAtEntry = 0;
 private:
     ApiCallScope* previous_;
@@ -160,15 +162,20 @@ VnResult NormalizeApiResult(VnResult result) noexcept;
 VnResult ResolveApiResult(VnResult result, const LogicAllocFailure& failure) noexcept;
 
 template<class Operation>
-VnResult InvokeApi(Operation&& operation) noexcept {
-    ApiCallScope scope;
-    VnResult result;
-    try { result = operation(); }
-    catch (const PackDecodeCapacity&) { result = VN_PACK_RESIDENT_CAPACITY; }
+VnResult CaptureApiResult(Operation&& operation) noexcept {
+    try { return operation(); }
+    catch (const PackDecodeCapacity&) { return VN_PACK_RESIDENT_CAPACITY; }
     catch (const std::bad_alloc& failure) {
         RecordLogicAllocFailure(failure, LogicAllocSite::ApiEntry);
-        result = VN_DEVICE_ERROR;
-    } catch (...) { result = VN_DEVICE_ERROR; }
+        return VN_DEVICE_ERROR;
+    } catch (...) { return VN_DEVICE_ERROR; }
+}
+
+template<class Operation>
+VnResult InvokeApi(Operation&& operation) noexcept {
+    TimelineControlScope control;
+    ApiCallScope scope;
+    const auto result = CaptureApiResult(operation);
     return ResolveApiResult(result, scope.Failure());
 }
 

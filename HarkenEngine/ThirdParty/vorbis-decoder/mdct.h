@@ -66,6 +66,8 @@ typedef struct {
 extern void mdct_init(HvAllocator *allocator, mdct_lookup *lookup,int n);
 extern void mdct_clear(HvAllocator *allocator, mdct_lookup *l);
 extern void mdct_forward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out);
+/* activeBins is a multiple of 16. Bins from activeBins to n/2 are positive zero. */
+extern void mdct_backward_bounded(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out, int activeBins);
 extern void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out);
 
 #endif

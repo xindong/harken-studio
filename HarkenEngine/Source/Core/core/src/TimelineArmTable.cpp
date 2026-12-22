@@ -863,10 +863,11 @@ bool TimelineArmTable::Prepare(
     std::uint32_t renderSlot, std::uint32_t renderGeneration,
     std::uint64_t startFrame, std::uint64_t armDeadline,
     ProgramGeneration programGeneration, const TimelineSemanticTarget& target,
-    TimelineArmToken* outToken) noexcept {
+    TimelineArmToken* outToken, TimelineArmOperationKind kind) noexcept {
     return ReserveInternal(renderSlot, renderGeneration, startFrame,
                            armDeadline, programGeneration, target, {},
-                           UINT16_MAX, false, true, false, outToken);
+                           UINT16_MAX, false, true, false, outToken, nullptr,
+                           kind == TimelineArmOperationKind::TransientControl);
 }
 
 bool TimelineArmTable::ReserveGrouped(
@@ -935,7 +936,8 @@ bool TimelineArmTable::ReserveInternal(
     ProgramGeneration programGeneration, const TimelineSemanticTarget& target,
     ParentAudioGroupRef parentGroup, std::uint16_t memberIndex, bool grouped,
     bool prepared, bool pendingImmediateStart,
-    TimelineArmToken* outToken, const AuthoredControlMetadata* control) noexcept {
+    TimelineArmToken* outToken, const AuthoredControlMetadata* control,
+    bool transientControl) noexcept {
     if (memguard::IsAudioTagged() || outToken == nullptr || renderSlot == UINT32_MAX ||
         renderGeneration == 0 ||
         (grouped && (!parentGroup.Valid() || memberIndex == UINT16_MAX)) ||
@@ -968,6 +970,7 @@ bool TimelineArmTable::ReserveInternal(
         row.startFrame = startFrame;
         row.armDeadline = armDeadline;
         row.pendingImmediateStart = pendingImmediateStart;
+        row.transientControl = transientControl;
         row.startBound = !pendingImmediateStart &&
             (control == nullptr || control->stage != AuthoredControlStage::Pending);
         row.programGeneration = programGeneration;
@@ -2090,6 +2093,42 @@ ArmPublishStatus TimelineArmTable::PublishExact(
         return ArmPublishStatus::Invalid;
     return Transition(row, ArmState::Armed, ArmState::Published)
         ? ArmPublishStatus::Published : ArmPublishStatus::Invalid;
+}
+
+ArmPublishStatus TimelineArmTable::PublishFixedBatch(const TimelineArmToken* tokens,
+    std::size_t count, std::uint64_t startFrame) noexcept {
+    if (!tokens || count == 0) return ArmPublishStatus::Invalid;
+    // An armed source cannot be claimed by audio until its timeline page
+    // is submitted. Reserve the whole set before changing any arm state.
+    std::size_t held = 0;
+    auto result = ArmPublishStatus::Published;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto token = tokens[i];
+        auto* row = Resolve(token);
+        if (!row) {
+            result = ArmPublishStatus::Invalid;
+            break;
+        }
+        if (row->reservation.test_and_set(std::memory_order_acquire)) {
+            result = ArmPublishStatus::DeferredReservation;
+            break;
+        }
+        ++held;
+        if (!IdentityMatches(*row, token) || row->renderSlot != token.renderSlot ||
+            row->renderGeneration != token.renderGeneration || row->startFrame != startFrame ||
+            row->pendingImmediateStart || row->parentGroup.Valid() ||
+            row->authoredControl.stage == AuthoredControlStage::Pending ||
+            row->state.load(std::memory_order_acquire) != ArmState::Armed) {
+            result = ArmPublishStatus::Invalid;
+            break;
+        }
+    }
+    if (result == ArmPublishStatus::Published) {
+        for (std::size_t i = 0; i < count; ++i)
+            rows_[tokens[i].slot].state.store(ArmState::Published, std::memory_order_release);
+    }
+    while (held) rows_[tokens[--held].slot].reservation.clear(std::memory_order_release);
+    return result;
 }
 
 bool TimelineArmTable::BindPendingImmediateStart(
@@ -3773,6 +3812,34 @@ bool TimelineArmTable::AcknowledgeLogicalComplete(
     return expected != 0;
 }
 
+TimelineArmOperationDisposition TimelineArmTable::CancelUnclaimedPlainStarts(
+    const std::vector<TimelineArmToken>& starts) noexcept {
+    using Result = TimelineArmOperationDisposition;
+    std::size_t held = 0;
+    auto result = Result::Cancelled;
+    for (const auto token : starts) {
+        auto* row = Resolve(token);
+        if (row == nullptr) { result = Result::Stale; break; }
+        if (row->reservation.test_and_set(std::memory_order_acquire)) { result = Result::Deferred; break; }
+        ++held;
+        if (!IdentityMatches(*row, token) || row->renderSlot != token.renderSlot ||
+            row->renderGeneration != token.renderGeneration) { result = Result::Stale; break; }
+        const auto state = row->state.load(std::memory_order_acquire);
+        if (state == ArmState::AudioClaimed || state == ArmState::Started ||
+            row->startedBlockSequence.load(std::memory_order_acquire) != 0) { result = Result::Claimed; break; }
+        if ((state != ArmState::PendingApply && state != ArmState::Armed && state != ArmState::Published &&
+             state != ArmState::CancelRequested) || row->parentGroup.Valid() || row->authoredControl.operation != nullptr ||
+            row->frontierOperation.Valid() || row->frontierAdmission != nullptr ||
+            row->nativePrivateWithdrawn.load(std::memory_order_acquire) ||
+            ActiveBoundAudioProofLease(row, token) != nullptr) { result = Result::Ineligible; break; }
+    }
+    // No arm changes until the whole set excludes the audio apply proofs.
+    if (result == Result::Cancelled)
+        for (const auto token : starts) rows_[token.slot].state.store(ArmState::CancelRequested, std::memory_order_release);
+    while (held != 0) rows_[starts[--held].slot].reservation.clear(std::memory_order_release);
+    return result;
+}
+
 bool TimelineArmTable::RequestCancel(TimelineArmToken token, bool* newlyCancelled) noexcept {
     if (newlyCancelled != nullptr) *newlyCancelled = false;
     Row* row = Resolve(token);
@@ -3894,6 +3961,13 @@ bool TimelineArmTable::AckSnapshot(
     *outCompletionSequence = row.armedCompletionSequence.load(
         std::memory_order_relaxed);
     return true;
+}
+
+bool TimelineArmTable::StartedWithoutLogicalCompletion(TimelineArmToken token) const noexcept {
+    const Row* row = token.Valid() ? rows_.TryAt(token.slot) : nullptr;
+    return row != nullptr && row->state.load(std::memory_order_acquire) == ArmState::Started &&
+        IdentityMatches(*row, token) && row->startedBlockSequence.load(std::memory_order_acquire) != 0 &&
+        row->logicalCompletionSequence.load(std::memory_order_acquire) == 0;
 }
 
 bool TimelineArmTable::Observe(

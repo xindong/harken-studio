@@ -193,7 +193,8 @@ public:
                         float outputBusVolumeDb = 0.0f,
                         bool prepared = false,
                         float spatializationMix = 1.0f,
-                        ExactSourcePhase sourcePhase = {});
+                        ExactSourcePhase sourcePhase = {},
+                        bool prepareOwnedWeights = true, bool prepareTimelineCurves = true);
 
     bool BindStreamRingToken(VnVoiceHandle handle, StreamRing* ring,
                              std::uint64_t ringToken) noexcept;
@@ -553,6 +554,8 @@ public:
         StreamParkTokenRef ref) const;
     void ReleaseParkOwnedToken(StreamParkTokenRef ref);
     void BeginAudioBlock(std::uint64_t blockIndex = 0);
+    music::MusicAudioQueue& MusicAudio() noexcept { return m_music; }
+    void BeginMusicAudio(std::uint64_t first, std::uint32_t frames) noexcept;
     void EndAudioBlock() noexcept;
     void StageCompletionProgressForSilentBlock(
         std::uint64_t blockIndex) noexcept;
@@ -1046,6 +1049,7 @@ public:
 
 private:
     friend struct detail::VoicePoolReleaseTestAccess;
+    music::MusicAudioQueue m_music;
     // Free -> Claimed on logic-side play; Claimed -> Rendering when the
     // audio side applies the play command; back to Free on release.
     //
@@ -1188,9 +1192,10 @@ private:
     void SupersedeDeferredFirstOutput(const CommandRecord& command,
         VnVoiceHandle initializingVoice = 0) noexcept;
     void ApplyDeferredFirstOutput(Slot& slot) noexcept;
+    void ApplyDeferredEndpoints(Slot& slot, std::uint64_t through) noexcept;
     DeferredFirstOutputWeight* FindFirstOutputWeightEndpoint(Slot& slot,
         VariableWeightControlIdentity owner, bool create) noexcept;
-    void PrepareFirstOutputTimelineWeights(Slot& slot) noexcept;
+    void PrepareFirstOutput(Slot& slot) noexcept;
     static bool FirstOutputProtected(const Slot& slot) noexcept;
     void ServiceStreamResync(std::uint32_t slotIndex, Slot& slot,
                              std::uint32_t blockFrames) noexcept;
@@ -1343,6 +1348,8 @@ private:
     std::uint32_t m_mixLayout;
     const output_gain_detail::MonoStereoMixKernel m_monoStereoMix;
     const ResampleTables* m_tables;
+    // The logic thread builds this table before publishing the first professional voice.
+    std::unique_ptr<MultirateResampleTables> m_ownedMultirateTables;
     const MultirateResampleTables* m_multirateTables;
     const BiquadTrigTable* m_biquadTrig;
     EffectPoolBank& m_effectBank; // effect instance pools + retire channel

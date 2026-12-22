@@ -143,14 +143,15 @@ VnPreviewResult VnPreview_CapturePlaybackPaths(
         VnPreviewPlaybackPathV1* paths;
         uint32_t capacity;
         uint32_t count;
-        bool sendsOverflow = false;
+        bool overflow = false;
     } capture{outPaths, capacity, 0};
     const bool available = harken::ObserveCurrentPlaybackPaths(
         [](const harken::PlaybackPathObservation& source, void* context) {
             auto& result = *static_cast<Capture*>(context);
             const uint32_t index = result.count++;
-            if (source.sendCount > VN_PREVIEW_PATH_SEND_CAPACITY) {
-                result.sendsOverflow = true;
+            if (source.sendCount > VN_PREVIEW_PATH_SEND_CAPACITY ||
+                source.Rows().size() > VN_PREVIEW_PATH_ROW_CAPACITY) {
+                result.overflow = true;
                 return;
             }
             if (index >= result.capacity) return;
@@ -173,7 +174,7 @@ VnPreviewResult VnPreview_CapturePlaybackPaths(
         }, &capture);
     if (!available) return VN_PREVIEW_HOST_ERROR;
     *requiredCount = capture.count;
-    return capture.sendsOverflow || capture.count > capacity ? VN_PREVIEW_RESULT_CAPACITY : VN_PREVIEW_OK;
+    return capture.overflow || capture.count > capacity ? VN_PREVIEW_RESULT_CAPACITY : VN_PREVIEW_OK;
 }
 
 VnPreviewResult VnPreview_CapturePlaybackPathsV2(
@@ -192,6 +193,7 @@ VnPreviewResult VnPreview_CapturePlaybackPathsV2(
         uint64_t sendCapacity;
         uint32_t count = 0;
         uint64_t sendCount = 0;
+        bool overflow = false;
     } capture{outPaths, outSends, capacity, sendCapacity};
     const bool available = harken::ObserveCurrentPlaybackPaths(
         [](const harken::PlaybackPathObservation& source, void* context) {
@@ -199,6 +201,10 @@ VnPreviewResult VnPreview_CapturePlaybackPathsV2(
             const auto index = result.count++;
             const auto offset = result.sendCount;
             result.sendCount += source.sendCount;
+            if (source.Rows().size() > VN_PREVIEW_PATH_ROW_CAPACITY) {
+                result.overflow = true;
+                return;
+            }
             if (index >= result.capacity) return;
             auto& path = result.paths[index];
             path = {};
@@ -224,7 +230,7 @@ VnPreviewResult VnPreview_CapturePlaybackPathsV2(
     if (!available) return VN_PREVIEW_HOST_ERROR;
     *requiredCount = capture.count;
     *requiredSendCount = capture.sendCount;
-    return capture.count > capacity || capture.sendCount > sendCapacity
+    return capture.overflow || capture.count > capacity || capture.sendCount > sendCapacity
         ? VN_PREVIEW_RESULT_CAPACITY : VN_PREVIEW_OK;
 }
 

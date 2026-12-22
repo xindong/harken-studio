@@ -706,6 +706,76 @@ TEST(SignalRenderPlan, ActivityObservationCopiesOnePinnedBlockAndKeepsUnrelatedH
     EXPECT_EQ(observed.nodes[3].quietFrames, 1000u * kFrames);
 }
 
+TEST(SignalRenderPlan, ReplacedCarrierOrRouteWakesWholeComponentColdAndPreservesIndependentSleep) {
+    enum class Edit { Revision, Reroute, AddedEdge, RemovedEdge };
+    for (auto edit : {Edit::Revision, Edit::Reroute, Edit::AddedEdge, Edit::RemovedEdge}) {
+        SCOPED_TRACE(static_cast<int>(edit));
+        std::array<SignalRenderNodeInput, 5> nodes{};
+        for (unsigned i = 0; i < nodes.size(); ++i) {
+            nodes[i].kind = SignalEndpointKindV1::Sound;
+            nodes[i].stableId = {0, i + 1u};
+            nodes[i].receiver = i != 0 && i != 3;
+        }
+        std::array relations{SignalConnectionInput{0, 1, .1f, {0, 10}},
+            SignalConnectionInput{1, 2, .2f, {0, 11}}, SignalConnectionInput{3, 4, .2f, {0, 12}}};
+        std::array proofs{SignalMemberProof{nodes[0].stableId, 11, {1, 22, 1}, 0}};
+        auto boot = SignalRenderPlan::Prepare(kFormat, {}, {}, {});
+        ASSERT_NE(boot, nullptr);
+        ASSERT_TRUE(boot->ConfigurePublication(1, 100, nullptr, 256));
+        ASSERT_TRUE(boot->BeginBlock(Block(0)));
+        ASSERT_TRUE(boot->ProcessContent({}));
+        ASSERT_TRUE(boot->CommitBlock());
+        auto active = SignalRenderPlan::Prepare(kFormat, nodes, relations, {}, proofs);
+        ASSERT_NE(active, nullptr);
+        ASSERT_TRUE(active->ConfigurePublication(2, 100, boot.get(), 256));
+        DuckingDormantState fixed;
+        fixed.channels = 1;
+        fixed.sampleRate = kFormat.sampleRate;
+        fixed.gain = std::nextafter(1.0, 0.0);
+        for (auto i : {1u, 2u, 4u}) ASSERT_TRUE(active->PrepareDormantReceiver(i, fixed));
+        ASSERT_TRUE(active->AdoptContinuityFrom(*boot));
+        ASSERT_TRUE(active->BeginBlock(Block(1)));
+        ASSERT_TRUE(active->ProcessContent({}));
+        ASSERT_TRUE(active->CommitBlock());
+        auto sleep = SignalRenderPlan::Prepare(kFormat, {}, {}, {});
+        ASSERT_TRUE(sleep->ConfigurePublication(3, 100, active.get(), 256));
+        auto cold = sleep->PrepareDormantState(*active);
+        ASSERT_NE(cold, nullptr);
+        auto replacement = relations;
+        std::size_t count = 2;
+        if (edit == Edit::Revision) ++proofs[0].source.ownerRevision;
+        if (edit == Edit::Reroute) replacement[1].source = 0;
+        if (edit == Edit::AddedEdge) replacement[count++] = {0, 2, .1f, {0, 13}};
+        if (edit == Edit::RemovedEdge) --count;
+        auto partial = SignalRenderPlan::Prepare(kFormat, {nodes.data(), 3}, {replacement.data(), count}, {}, proofs);
+        ASSERT_NE(partial, nullptr);
+        ASSERT_TRUE(partial->ConfigurePublication(4, 100, sleep.get(), 256, active.get()));
+        ASSERT_TRUE(partial->PrepareDormantContinuity(*sleep, cold));
+        ASSERT_TRUE(sleep->CaptureDormantState(*active, *cold));
+        ASSERT_TRUE(sleep->AdoptContinuityFrom(*active));
+        ASSERT_TRUE(partial->AdoptContinuityFrom(*sleep));
+        ASSERT_TRUE(partial->BeginBlock(Block(2)));
+        ASSERT_TRUE(partial->ProcessContent({}));
+        ASSERT_TRUE(partial->CommitBlock());
+        DuckingDormantState restored;
+        for (auto i : {1u, 2u}) {
+            ASSERT_TRUE(partial->CaptureDormantReceiver(i, false, restored));
+            EXPECT_EQ(std::bit_cast<std::uint64_t>(1.0), std::bit_cast<std::uint64_t>(restored.gain));
+        }
+        std::shared_ptr<const SignalRenderPlan::DormantState> remaining;
+        ASSERT_TRUE(partial->PruneDormantState(cold, remaining));
+        ASSERT_NE(remaining, nullptr);
+        auto wake = SignalRenderPlan::Prepare(kFormat, nodes, relations, {}, proofs);
+        ASSERT_TRUE(wake->ConfigurePublication(5, 100, partial.get(), 256));
+        ASSERT_TRUE(wake->PrepareDormantContinuity(*partial, remaining));
+        ASSERT_TRUE(wake->AdoptContinuityFrom(*partial));
+        ASSERT_TRUE(wake->CaptureDormantReceiver(4, false, restored));
+        EXPECT_EQ(std::bit_cast<std::uint64_t>(fixed.gain), std::bit_cast<std::uint64_t>(restored.gain));
+        ASSERT_TRUE(wake->PruneDormantState(remaining, remaining));
+        EXPECT_EQ(nullptr, remaining);
+    }
+}
+
 TEST(SignalRenderPlan, ColdRegistryPrunesOnlyRestoredComponents) {
     std::array<SignalRenderNodeInput, 4> nodes{};
     for (unsigned i = 0; i < nodes.size(); ++i) {

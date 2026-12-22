@@ -198,7 +198,7 @@ public:
     bool CaptureWorkObservation(BusSlotRef bus, WorkRef work, WorkObservation& out) noexcept;
     // Audio coordinator only, after the worker join and before publication.
     void BeginWorkObservations() noexcept;
-    void NoteAudioBusUser(BusSlotRef bus) noexcept;
+    bool NoteAudioBusUser(BusSlotRef bus) noexcept;
     void PublishWorkObservations(std::uint64_t blockSequence, std::uint64_t frameEnd,
         std::uint32_t frames, bool rendered, std::uint64_t commandFrontier = 0,
         std::uint64_t initialSourceFrontier = 0) noexcept;

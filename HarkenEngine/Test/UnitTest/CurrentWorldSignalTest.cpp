@@ -71,6 +71,69 @@ TEST(CurrentWorldSignal, V20OwnsRoundtripTablesAndFingerprintIncludesEveryConfig
     EXPECT_EQ(artifact.ProductionView()->signalRelationCount, 2u);
 }
 
+TEST(CurrentWorldSignal, V21MatchesStudioBytesAndFingerprintsWithoutChangingReplayOrDirectWorld) {
+    // Studio PackBuild at 12676eda0, indexed by variable and signal presence.
+    constexpr std::uint64_t expected[] = {0xd1053916ff7e4f9dull, 0xa7508d89e2cb9c7dull,
+                                          0x3153a79e040abd39ull, 0x8e957d6823bb0169ull};
+    const auto variable = harkentest::MakeVariableDefinition(
+        harkentest::ObjectId(27), VariableKindV1::Smooth, 0, 1, 0.5f);
+    for (unsigned mask = 0; mask < 4; ++mask) {
+        SCOPED_TRACE(mask);
+        SignalWorld fixture;
+        auto& world = fixture.world;
+        if (!(mask & 2)) world = {};
+        if (mask & 1) {
+            world.variables = &variable;
+            world.variableCount = 1;
+        }
+        world.sourceBodyVintage = kCurrentWorldBodyVintageV21;
+        fixture.Refresh();
+        EXPECT_EQ(expected[mask], world.identity.runtimeSemanticFingerprint);
+        EXPECT_EQ(ValidateCurrentWorldV1(world), WorldInstallStatus::InvalidFormat);
+        EXPECT_EQ(detail::ValidateCurrentWorldPartitionLocalV1(world), WorldInstallStatus::Ok);
+        // Construct the new wire layout from V20 at fixed offsets, independently of its reader.
+        auto previous = world;
+        previous.sourceBodyVintage = kCurrentWorldBodyVintageV20;
+        std::vector<std::uint8_t> reference, bytes;
+        ASSERT_TRUE(EncodeCurrentWorldBodyV20(previous, reference));
+        ASSERT_GE(reference.size(), 392u + 8u);
+        reference.erase(reference.begin() + 228, reference.begin() + 232);
+        if (!(mask & 1)) reference.erase(reference.begin() + 40, reference.begin() + 44);
+        if (!(mask & 2)) reference.resize(reference.size() - 8);
+        ASSERT_TRUE(EncodeCurrentWorldBodyV21(world, bytes));
+        EXPECT_EQ(reference, bytes);
+        if (!mask) EXPECT_EQ(384u, bytes.size());
+        CurrentWorldBodyImage image;
+        auto decode = [&] {
+            return image.Decode(bytes.data(), bytes.size(), 21, CurrentWorldDecodeMode::StrictPackPartition);
+        };
+        ASSERT_TRUE(decode());
+        const auto* view = image.ProductionView();
+        EXPECT_EQ(kHardVariableDefinitionCapacity, view->capacity.maxVariableDefinitions);
+        EXPECT_EQ(expected[mask], ComputeCurrentWorldFingerprintV7(*view));
+        EXPECT_FALSE(image.Decode(bytes.data(), bytes.size(), 21, CurrentWorldDecodeMode::StrictArtifact));
+        EXPECT_FALSE(image.Decode(bytes.data(), bytes.size(), 21, CurrentWorldDecodeMode::ReplayCurrentAttempt));
+        bytes.pop_back();
+        EXPECT_FALSE(decode());
+        bytes = reference;
+        bytes.push_back(0);
+        EXPECT_FALSE(decode());
+        bytes = reference;
+        bytes[32] ^= 1;
+        EXPECT_FALSE(decode());
+        bytes = reference;
+        bytes[33] ^= 8;
+        EXPECT_FALSE(decode());
+        if (mask & 1) {
+            bytes = reference;
+            const auto tooMany = kHardVariableDefinitionCapacity + 1u;
+            std::memcpy(bytes.data() + 40, &tooMany, sizeof(tooMany));
+            EXPECT_FALSE(decode());
+        }
+        EXPECT_EQ(view, image.ProductionView());
+    }
+}
+
 TEST(CurrentWorldSignal, TruncatedOrOversizedTablesPreservePreviousDecodedImage) {
     SignalWorld f;
     std::vector<std::uint8_t> bytes;

@@ -1159,6 +1159,83 @@ TEST(BusActivity, SignalOnlySleepWaitsForFreshHoldAndRejectsLateMembersOrMutatio
     }
 }
 
+TEST(BusActivity, AcknowledgedSidechainSurvivesTheNextSleepDecision) {
+    using namespace harken;
+    for (bool reject : {false, true}) {
+        SCOPED_TRACE(reject);
+        EngineSession session(MakeNullConfig(2, 64, 48000));
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        auto& buses = engine.buses;
+        const auto unrelated = harkentest::ObjectId(641);
+        const auto source = harkentest::ObjectId(642);
+        const auto target = harkentest::ObjectId(643);
+        for (auto id : {unrelated, source, target}) {
+            ASSERT_EQ(VN_OK, Vn_CreateBus(id, VN_BUS_MASTER));
+            engine.nullBackend.Pump(1);
+            ASSERT_EQ(VN_OK, Vn_Update());
+        }
+        SignalRelationV1 link;
+        link.stableId = harkentest::ObjectId(644);
+        link.source.stableId = source;
+        link.target.stableId = target;
+        SignalReceiverV1 receiver;
+        receiver.target = link.target;
+        PreparedSignalPublication signals;
+        ASSERT_EQ(WorldInstallStatus::Ok, PrepareSignalPublication(engine, {&link, 1}, {&receiver, 1},
+            {}, 1, nullptr, signals));
+        PrivateSignalTopology topology(engine);
+        ASSERT_TRUE(topology.Prepare(signals));
+        CommitSignals(engine, signals);
+        topology.Commit();
+
+        // Drive a real receiver to a non-default fixed point and acknowledge its sleep.
+        const auto pcm = harkentest::MakeDC(4096, .75f);
+        const auto descriptor = MonoDesc(pcm, 48000);
+        const auto sound = harkentest::ObjectId(645);
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(sound, &descriptor));
+        auto play = MakePlayDesc(sound);
+        play.busId = source;
+        VnVoiceHandle voice = 0;
+        ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
+        ASSERT_EQ(VN_OK, Vn_Update());
+        engine.nullBackend.Pump(1600);
+        const auto bus = buses.FindRef(target);
+        const auto capture = [&](DuckingDormantState& out) {
+            const auto* plan = buses.InstalledSignals();
+            return plan && plan->CaptureDormantReceiver(
+                plan->NodeForBus(bus.index, target, bus.generation), false, out);
+        };
+        DuckingDormantState before;
+        ASSERT_TRUE(capture(before));
+        ASSERT_LT(before.gain, 1.0);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        ASSERT_NE(buses.PendingSleep(), nullptr);
+        engine.nullBackend.Pump(1);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        ASSERT_EQ(buses.PendingSleep(), nullptr);
+        ASSERT_EQ(buses.BusState(bus.index), nullptr);
+
+        // The next sleep concerns only the unrelated Bus. An earlier undrained
+        // volume command can invalidate its completed-block proof on audio.
+        ASSERT_EQ(VN_OK, Vn_SetBusVolume(unrelated, -1, 0));
+        engine.nullBackend.Pump(500);
+        if (reject) ASSERT_EQ(VN_OK, Vn_SetBusVolume(unrelated, -3, 0));
+        ASSERT_EQ(VN_OK, Vn_Update());
+        auto* sleep = buses.PendingSleep();
+        ASSERT_NE(sleep, nullptr);
+        ASSERT_EQ(VN_OK, Vn_SetBusVolume(target, -2, 0));
+        engine.nullBackend.Pump(1);
+        ASSERT_EQ(sleep->sleepDecision.load(), reject ? BusActivityPlan::SleepDecision::Rejected
+                                                      : BusActivityPlan::SleepDecision::Accepted);
+        DuckingDormantState after;
+        ASSERT_TRUE(capture(after));
+        EXPECT_EQ(before.gain, after.gain);
+        EXPECT_EQ(buses.ActivityFallbackCount(), 0u);
+        ASSERT_EQ(VN_OK, Vn_Update());
+    }
+}
+
 TEST(BusActivity, AcceptedSleepKeepsColdHistoryUntilAckThenReturnsEffects) {
     using namespace harken;
     EngineSession session(MakeNullConfig(2, 64, 48000));

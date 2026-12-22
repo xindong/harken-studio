@@ -6,6 +6,8 @@
 #include "harken/core/PlayablePropertyCut.h"
 #include "harken/core/VariableExecutionFingerprint.h"
 #include "harken/core/detail/CurrentWorldValidation.h"
+#include "harken/core/detail/MusicProgramInstall.h"
+#include "harken/core/detail/MusicFingerprint.h"
 #include "harken/param/ParamTargetTable.h"
 #include "harken/param/VariableService.h"
 
@@ -37,7 +39,7 @@ static bool BuildProgramCapabilitySummariesWithBudget(
     if (worldCount != 0 && worlds == nullptr) return false;
     bool needsSummary = forceSummary;
     for (std::uint32_t w = 0; w < worldCount; ++w) {
-        if (!IsReadableCurrentWorldBodyVintage(worlds[w].sourceBodyVintage)) return false;
+        if (!IsReadablePackBodyVintage(worlds[w].sourceBodyVintage)) return false;
         needsSummary |= worlds[w].sourceBodyVintage == kCurrentWorldBodyVintageV19;
     }
     // A homogeneous legacy installation has no Entry19 dependency to cache.
@@ -1090,17 +1092,15 @@ VnResult ValidateSameOwnerCompanions(
         if (!CompanionTablesSorted(view)) {
             return VN_BAD_PACK;
         }
-        const VnResult containers = ValidateContainerCompanions(view);
-        if (containers != VN_OK) {
-            return containers;
-        }
-        const VnResult schedules = ValidateScheduleCompanions(view);
-        if (schedules != VN_OK) {
-            return schedules;
-        }
-        const VnResult occurrences = ValidateOccurrences(published, slot, view);
-        if (occurrences != VN_OK) {
-            return occurrences;
+        // Music companions and occurrences are checked by ValidateMusicLocal.
+        // A child may be in another member of the declared closure.
+        if (!view.musicProgram) {
+            const VnResult containers = ValidateContainerCompanions(view);
+            if (containers != VN_OK) return containers;
+            const VnResult schedules = ValidateScheduleCompanions(view);
+            if (schedules != VN_OK) return schedules;
+            const VnResult occurrences = ValidateOccurrences(published, slot, view);
+            if (occurrences != VN_OK) return occurrences;
         }
         detail::PackDecodeCharge memberCharge(published.staging.Budget());
         std::vector<std::uint8_t> member;
@@ -1477,6 +1477,9 @@ VnResult ValidateSignalEndpointInClosure(
         property->programSemanticFingerprint != ref.expectedPropertyFingerprint)
         return VN_BAD_PACK;
     if (ref.kind == SignalEndpointKindV1::Container) {
+        if (owner->view.musicProgram)
+            return music::ProgramFingerprint(owner->view, ref.stableId) == ref.expectedProgramFingerprint
+                ? VN_OK : VN_BAD_PACK;
         const auto* program = FindContainerProgram(owner->view, ref.stableId);
         if (program == nullptr || program->programSemanticFingerprint != ref.expectedProgramFingerprint)
             return VN_BAD_PACK;
@@ -1508,6 +1511,22 @@ VnResult ValidateOwnerExternalRefs(
     const PackComposition::PublishedView& published, std::uint32_t slot,
     const std::vector<std::uint8_t>& member) noexcept {
     const ContainerWorldInstallViewV1& view = published.owners[slot].view;
+    if (const auto* music = view.musicProgram) {
+        for (const auto& child : music->children) {
+            const auto status = ValidatePlayableRefInClosure(published, member, child.target);
+            if (status != VN_OK) return status;
+        }
+        for (const auto& container : music->containers) {
+            for (const auto& axis : music->axes.subspan(container.axes.first, container.axes.count)) {
+                const VariableDefinitionV1* definition = nullptr;
+                const auto status = ResolveVariableDefinitionInClosure(
+                    published, member, axis.variable, &definition);
+                if (status != VN_OK) return status;
+                if (container.mode == music::Mode::Match && !DiscreteRangeCanRoundToInt32(*definition))
+                    return VN_BAD_PACK;
+            }
+        }
+    }
     for (std::uint32_t i = 0; i < view.signalRelationCount; ++i) {
         const auto& row = view.signalRelations[i];
         auto result = ValidateSignalEndpointInClosure(published, member, row.source);
@@ -1524,7 +1543,16 @@ VnResult ValidateOwnerExternalRefs(
     }
     if (const auto& bindings = published.owners[slot].voiceBindings) {
         for (const auto& binding : *bindings) {
-            if (!IdentityOwnedInSlot(published, slot, binding.objectId)) {
+            if (UsesSharedInit(view.sourceBodyVintage)) {
+                const auto* host = FindIdentityProvider(published, binding.objectId,
+                    [slot](std::uint32_t candidate) { return candidate == slot; });
+                if (host == nullptr || host->identityClass != kInitCatalogIdentityClassPlayable)
+                    return VN_BAD_PACK;
+                const bool layer = view.playableProperties[host->localRow].contentPropertyKind ==
+                    playableproperties::ContentPropertyKindV1::Layer;
+                if (layer != (published.owners[slot].packStableId == published.initPackStableId))
+                    return VN_BAD_PACK;
+            } else if (!IdentityOwnedInSlot(published, slot, binding.objectId)) {
                 const auto* host = FindIdentityInClosure(
                     published, member, binding.objectId);
                 if (host == nullptr ||
@@ -1658,9 +1686,7 @@ VnResult ValidateOwnerExternalRefs(
     }
     for (std::uint32_t i = 0; i < view.transitionCount; ++i) {
         const TransitionProgramViewV1& transition = view.transitions[i];
-        if (!PointerCountOk(transition.ruleCount, transition.rules) ||
-            !PointerCountOk(transition.downwardPathStepCount,
-                            transition.downwardPathSteps)) {
+        if (!PointerCountOk(transition.ruleCount, transition.rules)) {
             return VN_BAD_PACK;
         }
         for (std::uint32_t r = 0; r < transition.ruleCount; ++r) {
@@ -1678,20 +1704,6 @@ VnResult ValidateOwnerExternalRefs(
                 if (target != VN_OK) {
                     return target;
                 }
-            }
-            if (rule.bridgePresent != 0) {
-                const VnResult bridge = ValidatePlayableRefInClosure(
-                    published, member, rule.bridge);
-                if (bridge != VN_OK) {
-                    return bridge;
-                }
-            }
-        }
-        for (std::uint32_t p = 0; p < transition.downwardPathStepCount; ++p) {
-            const VnResult path = ValidatePlayableRefInClosure(
-                published, member, transition.downwardPathSteps[p].playable);
-            if (path != VN_OK) {
-                return path;
             }
         }
     }
@@ -1856,6 +1868,7 @@ struct CompositeWorldScratch {
     std::vector<ActionProgramViewV1> actions;
     std::vector<SignalRelationV1> signalRelations;
     std::vector<SignalReceiverV1> signalReceivers;
+    std::vector<music::DefinitionIdentity> musicDefinitions;
 };
 
 WorldInstallStatus EncodeIdentityDefinition(const PackComposition::PublishedOwner& owner,
@@ -1918,7 +1931,6 @@ WorldInstallStatus EncodeIdentityDefinition(const PackComposition::PublishedOwne
     std::vector<ScheduleTrackRefV1> tracks;
     std::vector<ContainerChildProgramViewV2> children;
     std::vector<TransitionRuleViewV1> rules;
-    std::vector<StableAuthoredPathStepV1> paths;
     const auto copyRows = [&](auto& destination, const auto* source, std::uint32_t count) {
         if (!PointerCountOk(count, source)) return false;
         detail::DecodeReserve(destination, count, scratch);
@@ -1989,17 +2001,13 @@ WorldInstallStatus EncodeIdentityDefinition(const PackComposition::PublishedOwne
         }
         if (slice.transitionCount != 0) {
             transition = *slice.transitions;
-            if (!copyRows(rules, transition.rules, transition.ruleCount) ||
-                !copyRows(paths, transition.downwardPathSteps, transition.downwardPathStepCount))
+            if (!copyRows(rules, transition.rules, transition.ruleCount))
                 return WorldInstallStatus::InvalidWorld;
             for (auto& rule : rules) {
                 normalizeRef(rule.source);
                 normalizeRef(rule.target);
-                normalizeRef(rule.bridge);
             }
-            for (auto& path : paths) normalizeRef(path.playable);
             transition.rules = rules.data();
-            transition.downwardPathSteps = paths.data();
             slice.transitions = &transition;
         }
     }
@@ -2009,6 +2017,35 @@ WorldInstallStatus EncodeIdentityDefinition(const PackComposition::PublishedOwne
     const auto encoded = detail::EncodeCurrentWorldIdentityBodyWithBudget(
         slice, bytes, staging, requestedSlots);
     if (encoded != WorldInstallStatus::Ok) return encoded;
+    if (const auto* program = world.musicProgram) {
+        if (const auto* node = music::FindNode(*program, entry.stableId)) {
+            auto identity = music::DefinitionAt(*program,
+                static_cast<std::uint32_t>(node - program->nodes.data()));
+            if (compareMediaVariants) {
+                // Compare the local definition only. Each child definition is
+                // compared independently, and each closure checks exact refs.
+                auto normalized = *program;
+                auto definition = *node;
+                const auto direct = program->Children(*node);
+                std::vector<music::Child> edges;
+                if (!direct.empty() && !copyRows(edges, direct.data(), definition.children.count))
+                    return WorldInstallStatus::InvalidWorld;
+                for (auto& edge : edges) {
+                    normalizeRef(edge.target);
+                    edge.expectedMusicFingerprint = 0;
+                }
+                normalizeRef(definition.self);
+                definition.children.first = 0;
+                normalized.children = edges;
+                identity.fingerprint = music::indexed::Program(normalized, definition,
+                    normalized.curveFingerprints);
+            }
+            if (!identity.fingerprint) return WorldInstallStatus::InvalidWorld;
+            for (auto field : {identity.fingerprint, identity.stemFingerprint})
+                for (unsigned shift = 0; shift < 64; shift += 8)
+                    detail::DecodeAppend(bytes, static_cast<std::uint8_t>(field >> shift), staging, requestedSlots);
+        }
+    }
     if (owner.voiceBindings != nullptr) {
         for (const PackVoiceBinding& binding : *owner.voiceBindings) {
             if (binding.objectId != entry.stableId) {
@@ -2182,8 +2219,8 @@ VnResult ValidateCompositeScope(
     std::uint64_t containerCount = 0;
     std::uint64_t transitionCount = 0;
     std::uint64_t actionCount = 0;
-    std::uint64_t signalRelationCount = 0, signalReceiverCount = 0;
-    bool signalsVintage = false;
+    std::uint64_t signalRelationCount = 0, signalReceiverCount = 0, musicCount = 0;
+    std::uint32_t signalsVintage = 0;
     bool entryVintage = false;
     detail::PackDecodeCharge vintageStaging(published.staging.Budget());
     std::map<VnObjectId, std::uint32_t> segmentVintages, actionVintages;
@@ -2193,7 +2230,11 @@ VnResult ValidateCompositeScope(
             continue;
         }
         entryVintage |= owner.view.sourceBodyVintage == kCurrentWorldBodyVintageV19;
-        signalsVintage |= owner.view.sourceBodyVintage == kCurrentWorldBodyVintageV20;
+        if (HasSignalTables(owner.view.sourceBodyVintage))
+            signalsVintage = std::max(signalsVintage, owner.view.sourceBodyVintage);
+        if (owner.view.musicProgram && !CheckedCompositeCount(&musicCount,
+                static_cast<std::uint32_t>(owner.view.musicProgram->nodes.size()), UINT32_MAX))
+            return VN_PACK_RESIDENT_CAPACITY;
         if (first == nullptr) {
             first = &owner;
         } else if (first->view.identity.projectId != owner.view.identity.projectId ||
@@ -2244,7 +2285,8 @@ VnResult ValidateCompositeScope(
     detail::DecodeReserve(scratch.actions, static_cast<std::size_t>(actionCount), scratch.staging);
     detail::DecodeReserve(scratch.signalRelations, static_cast<std::size_t>(signalRelationCount), scratch.signalStaging);
     detail::DecodeReserve(scratch.signalReceivers, static_cast<std::size_t>(signalReceiverCount), scratch.signalStaging);
-    if (signalsVintage) scratch.view.sourceBodyVintage = kCurrentWorldBodyVintageV20;
+    detail::DecodeReserve(scratch.musicDefinitions, static_cast<std::size_t>(musicCount), scratch.staging);
+    if (signalsVintage) scratch.view.sourceBodyVintage = signalsVintage;
     else if (entryVintage) scratch.view.sourceBodyVintage = kCurrentWorldBodyVintageV19;
     scratch.view.identity.format = first->view.identity.format;
     scratch.view.identity.projectId = first->view.identity.projectId;
@@ -2253,6 +2295,10 @@ VnResult ValidateCompositeScope(
         if (owner.readiness != PackOwnerReadiness::Active ||
             (member != nullptr && (*member)[&owner - published.owners.data()] == 0)) {
             continue;
+        }
+        if (const auto* music = owner.view.musicProgram) {
+            for (std::uint32_t i = 0; i < music->nodes.size(); ++i)
+                scratch.musicDefinitions.push_back(music::DefinitionAt(*music, i));
         }
         {
             for (std::uint32_t i = 0; i < owner.view.segmentScheduleCount; ++i) {
@@ -2450,8 +2496,23 @@ VnResult ValidateCompositeScope(
     scratch.view.signalReceivers = scratch.signalReceivers.empty()
         ? nullptr : scratch.signalReceivers.data();
     scratch.view.signalReceiverCount = static_cast<std::uint32_t>(scratch.signalReceivers.size());
+    auto& definitions = scratch.musicDefinitions;
+    std::sort(definitions.begin(), definitions.end(), [](const auto& a, const auto& b) {
+        return std::pair(a.id, a.fingerprint) < std::pair(b.id, b.fingerprint);
+    });
+    for (std::size_t i = 1; i < definitions.size(); ++i) {
+        const auto& a = definitions[i - 1];
+        const auto& b = definitions[i];
+        if (a.id == b.id && ((member && a.fingerprint != b.fingerprint) ||
+                             a.stemFingerprint != b.stemFingerprint))
+            return VN_BAD_PACK;
+    }
+    definitions.erase(std::unique(definitions.begin(), definitions.end(),
+        [](const auto& a, const auto& b) { return a.id == b.id; }), definitions.end());
+    scratch.view.musicDefinitions = definitions;
     scratch.view.identity.runtimeSemanticFingerprint =
-        signalsVintage ? ComputeCurrentWorldFingerprintV7(scratch.view)
+        signalsVintage == kCurrentWorldBodyVintageV22 ? ComputeCurrentWorldFingerprintV8(scratch.view)
+                       : signalsVintage ? ComputeCurrentWorldFingerprintV7(scratch.view)
                        : entryVintage ? ComputeCurrentWorldFingerprintV6(scratch.view)
                                       : ComputeCurrentWorldFingerprintV5(scratch.view);
 
@@ -2617,6 +2678,10 @@ VnResult ValidateInitVariablePolicy(
         addOverlays(initOwner->variablePolicyOverlays);
     }
     if (!hasOverlay) {
+        if (initOwner != nullptr && UsesSharedInit(initOwner->view.sourceBodyVintage) &&
+            initOwner->view.variableCount != 0) {
+            return VN_VARIABLE_POLICY_INCOMPLETE;
+        }
         return VN_OK;
     }
 
@@ -2954,6 +3019,8 @@ VnResult BuildPlaybackOwnerStore(PackComposition::PublishedView& published,
     std::sort(store->programCapabilities.begin(), store->programCapabilities.end(), [](const auto& a, const auto& b) {
         return std::pair(a.kind, a.stableId) < std::pair(b.kind, b.stableId);
     });
+    const auto musicStatus = music::BuildMusicIndex(published, *store);
+    if (musicStatus != VN_OK) return musicStatus;
     published.playbackStore = std::move(store);
     return VN_OK;
 }
@@ -3139,6 +3206,8 @@ PackComposition::CandidateOwner PackComposition::Keep(const PublishedOwner& exis
         keep.partitionBodyVintage = existing.view.sourceBodyVintage;
         keep.voiceBindings = existing.voiceBindings;
         keep.definitionBytes = existing.definitionBytes;
+        keep.staging.AddRows<VnObjectId>(existing.residentSounds.size());
+        keep.residentSounds = existing.residentSounds;
         keep.hasPartition = existing.body != nullptr;
         keep.dependencyEdges = existing.dependencyEdges;
         keep.variablePolicyOverlays = existing.variablePolicyOverlays;
@@ -3183,6 +3252,16 @@ VnResult PackComposition::PrepareCandidate(const PackCanonicalImage& image,
     candidate.resourceToken = resourceToken;
     candidate.slotIndex = static_cast<std::uint32_t>(handle);
     candidate.hasPartition = image.hasPartition;
+    if (!image.soundMediaReferences.empty()) {
+        detail::DecodeReserve(candidate.residentSounds, image.soundMediaReferences.size(), staging);
+        for (const auto& ref : image.soundMediaReferences)
+            if (ref.loadMode == HK_PACK_MEDIA_LOAD_RESIDENT) candidate.residentSounds.push_back(ref.soundId);
+    } else {
+        detail::DecodeReserve(candidate.residentSounds, image.media.size(), staging);
+        for (const auto& media : image.media)
+            if (!media.explicitMediaReference) candidate.residentSounds.push_back(media.soundId);
+    }
+    std::sort(candidate.residentSounds.begin(), candidate.residentSounds.end());
     if (image.hasPartition) {
         candidate.partitionBody = image.partitionBody;
         candidate.partitionBodyVintage = image.partitionHeader.bodyVintage;
@@ -3196,7 +3275,7 @@ VnResult PackComposition::PrepareCandidate(const PackCanonicalImage& image,
         if (attachment.scopeKind != VN_TARGET_SCOPE_VOICE) {
             continue;
         }
-        if (image.packKind == HK_PACK_KIND_INIT) {
+        if (!image.AllowsVoiceBinding(attachment.scopeKind)) {
             return VN_BAD_PACK;
         }
         const auto definition = std::find_if(image.bindingDefinitions.begin(),
@@ -3246,7 +3325,7 @@ VnResult PackComposition::PrepareCandidate(const PackCanonicalImage& image,
             definition.desc.targetScopeKind != VN_TARGET_SCOPE_VOICE_EFFECT_PARAM) {
             continue;
         }
-        if (image.packKind == HK_PACK_KIND_INIT) {
+        if (!image.AllowsVoiceBinding(definition.desc.targetScopeKind)) {
             return VN_BAD_PACK;
         }
         if (definition.desc.targetScopeKind != VN_TARGET_SCOPE_VOICE) {
@@ -3326,7 +3405,8 @@ VnResult PackComposition::BuildIndex(PublishedView& view,
         }
         // Native candidates and decoded partitions have the same obligation.
         // Validate new tables before closure lookups rely on their ordering.
-        if (owner.view.sourceBodyVintage == kCurrentWorldBodyVintageV20 ||
+        if (owner.view.musicProgram || !owner.view.musicDefinitions.empty() ||
+            HasSignalTables(owner.view.sourceBodyVintage) ||
             owner.view.sourceBodyVintage == kCurrentWorldBodyVintageV19) {
             const auto status = detail::ValidateCurrentWorldPartitionLocalWithBudget(
                 owner.view, view.staging.Budget());
@@ -3533,6 +3613,7 @@ VnResult PackComposition::PrepareCommit(
         owner.providerClosureFingerprint = ProviderClosureFingerprint(owner, budget);
         owner.voiceBindings = std::move(candidate.voiceBindings);
         owner.definitionBytes = candidate.definitionBytes;
+        owner.residentSounds = std::move(candidate.residentSounds);
         if (candidate.body != nullptr) {
             if (candidate.body->ProductionView() == nullptr) {
                 return VN_BAD_PACK;
@@ -3547,7 +3628,7 @@ VnResult PackComposition::PrepareCommit(
                     candidate.partitionBody.data(),
                     candidate.partitionBody.size(),
                     candidate.partitionBodyVintage,
-                    CurrentWorldDecodeMode::StrictArtifact, budget);
+                    CurrentWorldDecodeMode::StrictPackPartition, budget);
             if (decoded != CurrentWorldBodyDecodeResult::Ok) {
                 return decoded == CurrentWorldBodyDecodeResult::Capacity
                            ? VN_PACK_RESIDENT_CAPACITY
@@ -3608,15 +3689,32 @@ VnResult PackComposition::PrepareCommit(
         initOwner->setMember;
     if (!clearInit && published_ != nullptr && published_->initHandle != 0 &&
         published_->setActivated != next->setActivated) return VN_AUTHORITY_CONFLICT;
-    if (next->setActivated) {
+    if (initOwner != next->owners.end() && !clearInit) {
+        // Check the decoded owner, including KEEP and V1 single-member replacements.
+        const bool sharedLayers = UsesSharedInit(initOwner->view.sourceBodyVintage);
         for (const auto& owner : next->owners) {
-            if (!owner.setMember) return VN_AUTHORITY_CONFLICT;
-            if (owner.handle != next->initHandle &&
-                !std::any_of(owner.dependencyEdges.begin(), owner.dependencyEdges.end(),
-                    [&](const auto& edge) {
-                        return edge.edgeKind == HK_PACK_DEPENDENCY_EDGE_KIND_INIT && edge.required01 == 1 &&
-                            edge.prerequisitePackStableId == next->initPackStableId;
-                    })) return VN_BAD_PACK;
+            if (next->setActivated && !owner.setMember) return VN_AUTHORITY_CONFLICT;
+            if (owner.handle == next->initHandle) continue;
+            const bool shared = UsesSharedInit(owner.view.sourceBodyVintage);
+            if (!next->setActivated && !sharedLayers && !shared) continue;
+            const auto edge = std::find_if(owner.dependencyEdges.begin(), owner.dependencyEdges.end(),
+                [&](const auto& row) {
+                    return row.edgeKind == HK_PACK_DEPENDENCY_EDGE_KIND_INIT && row.required01 == 1 &&
+                           row.prerequisitePackStableId == next->initPackStableId;
+                });
+            if (edge == owner.dependencyEdges.end()) {
+                if (next->setActivated || shared) return VN_BAD_PACK;
+            } else if (sharedLayers || shared) {
+                // A zero revision relaxes only the whole-Init version check.
+                if (edge->expectedPrerequisiteContentRevision != 0 &&
+                    edge->expectedPrerequisiteContentRevision != initOwner->contentRevision)
+                    return VN_PACK_STALE_REVISION;
+                if (shared && !CanonicalBusTripleEqual(DependencyBusTriple(*edge),
+                                                    SnapshotBusTriple(initOwner->busDefinitionSnapshotHeader)))
+                    return VN_PACK_STALE_REVISION;
+            }
+            if (sharedLayers != shared && (owner.body || (owner.voiceBindings && !owner.voiceBindings->empty())))
+                return VN_PACK_INCOMPATIBLE;
         }
     }
     const VnResult effectPresets = ValidateEffectPresetReferences(*next);
@@ -3733,7 +3831,10 @@ std::size_t& PackComposition::SliceOccupied(PackLeaseSlice slice) const noexcept
 }
 
 void PackComposition::ClearLeaseRow(LeaseRow& row) const noexcept {
-    if (row.state != LeaseState::Free) retainedDefinitionsChanged_ = true;
+    if (row.state != LeaseState::Free) {
+        retainedDefinitionsChanged_ = true;
+        if (row.lease.compositeGeneration != CompositeGeneration()) ++retiredLeaseRevision_;
+    }
     const auto index = LeaseIndex(row);
     if (index < originalLeaseRecords_.size() && originalLeaseRecords_[index].active) {
         FrozenClosure(row) = PackFrozenClosure{};
@@ -4276,6 +4377,14 @@ bool PackComposition::RequiredConsumerExists(std::uint64_t providerStableId,
     return false;
 }
 
+bool PackComposition::HasRetainedGeneration(std::uint64_t generation) const noexcept {
+    for (const auto& row : leases_) {
+        if (row.lease.compositeGeneration == generation &&
+            (row.state == LeaseState::Prepared || (row.state == LeaseState::Live && row.refs))) return true;
+    }
+    return false;
+}
+
 bool PackComposition::HasLiveLease(std::uint64_t packStableId,
                                    std::uint64_t partitionRevision,
                                    std::uint64_t resourceRevision) const
@@ -4570,6 +4679,39 @@ std::uint32_t PackPlaybackView::InitialClosureCapabilities(
         });
     return found != summaries.end() && found->kind == kind && found->stableId == stableId
         ? found->initialClosureCapabilities : 0;
+}
+
+VnResult music::ResolveMusicNode(const PackPlaybackView& world, const PlayableRefV1& ref,
+                                 ResolvedNode* out) noexcept {
+    if (!out) return VN_INVALID_ARG;
+    *out = {};
+    if (!world.closure_ || !world.ownerStore_ || ref.reserved != 0 ||
+        ref.stableId == Id{} || ref.kind > PlayableKindV1::Segment) return VN_BAD_PACK;
+    const auto kind = static_cast<playableproperties::ContentPropertyKindV1>(
+        static_cast<U32>(ref.kind) + 1);
+    for (U32 index = 0; index < world.closure_->ownerCount; ++index) {
+        const auto* owner = world.OwnerAt(index);
+        if (!owner) return VN_BAD_PACK;
+        const auto& view = owner->snapshot.definitionView;
+        const auto* property = FindPlayableProperty(view, kind, ref.stableId);
+        if (!property) continue;
+        if (!SameRef(ref, RefFromProperty(*property))) return VN_BAD_PACK;
+        if (ref.kind == PlayableKindV1::Sound || view.sourceBodyVintage != kCurrentWorldBodyVintageV22)
+            return VN_UNKNOWN_ID;
+        if (!view.musicProgram) return VN_BAD_PACK;
+        const auto* node = FindNode(*view.musicProgram, ref.stableId);
+        if (!node || !SameRef(ref, node->self)) return VN_BAD_PACK;
+        const auto slot = static_cast<std::size_t>(node - view.musicProgram->nodes.data());
+        if (slot >= owner->musicNodes.size()) return VN_BAD_PACK;
+        const auto& resolved = owner->musicNodes[slot];
+        if (resolved.handle.programView != node || resolved.program != view.musicProgram ||
+            resolved.handle.semanticFingerprint != node->programFingerprint) return VN_BAD_PACK;
+        *out = resolved;
+        out->handle.source = world.SourceOf(owner->snapshot);
+        out->handle.initialClosureCapabilities = world.InitialClosureCapabilities(ref.kind, ref.stableId);
+        return VN_OK;
+    }
+    return VN_BAD_PACK;
 }
 
 ContainerProgramHandleV1 PackPlaybackView::ResolveContainer(

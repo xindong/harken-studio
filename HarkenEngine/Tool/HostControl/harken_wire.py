@@ -170,6 +170,22 @@ TABLE_JSON = r'''
         ],
         "missingFields": "legacy-proximity-frequency-and-disabled-highpass",
         "unknownSize": "reject"
+      },
+      "VnCanonicalPackSetActivationDescV2": {
+        "mode": "exact-discrete-prefix",
+        "boundaryFields": [
+          "expectedFileHashes"
+        ],
+        "missingFields": "unchecked-file-content",
+        "unknownSize": "reject"
+      },
+      "VnPackInspectDescV1": {
+        "mode": "exact-discrete-prefix",
+        "boundaryFields": [
+          "utf8ContainmentRoot"
+        ],
+        "missingFields": "no-containment-root-or-expected-file-length",
+        "unknownSize": "reject"
       }
     },
     "nonStandaloneStructSizePolicies": {
@@ -3126,6 +3142,17 @@ TABLE_JSON = r'''
             },
             "ctype": "VnCanonicalPackSetMemberResultV1*"
           }
+        ],
+        [
+          "expectedFileHashes",
+          {
+            "ptr": {
+              "kind": "array",
+              "count": "memberCount",
+              "stride": "uint64_t"
+            },
+            "ctype": "const uint64_t*"
+          }
         ]
       ]
     },
@@ -3384,6 +3411,17 @@ TABLE_JSON = r'''
             },
             "ctype": "VnPackMediaFactV1*"
           }
+        ],
+        [
+          "utf8ContainmentRoot",
+          {
+            "ptr": "string",
+            "ctype": "const char*"
+          }
+        ],
+        [
+          "expectedFileBytes",
+          "u64"
         ]
       ]
     },
@@ -3658,6 +3696,260 @@ TABLE_JSON = r'''
         ],
         [
           "livePlayableCount",
+          "u32"
+        ]
+      ]
+    },
+    "VnMusicActionControlV1": {
+      "fields": [
+        [
+          "structSize",
+          "u32"
+        ],
+        [
+          "command",
+          "u32"
+        ],
+        [
+          "firing",
+          "u64"
+        ],
+        [
+          "positionFrame",
+          "u64"
+        ]
+      ]
+    },
+    "VnMusicActionStatusV1": {
+      "fields": [
+        [
+          "structSize",
+          "u32"
+        ],
+        [
+          "state",
+          "u32"
+        ],
+        [
+          "firing",
+          "u64"
+        ],
+        [
+          "transportGeneration",
+          "u64"
+        ],
+        [
+          "positionFrame",
+          "u64"
+        ],
+        [
+          "effectiveMixFrame",
+          "u64"
+        ],
+        [
+          "rootCount",
+          "u32"
+        ],
+        [
+          "mixRate",
+          "u32"
+        ],
+        [
+          "result",
+          "i32"
+        ],
+        [
+          "reserved0",
+          "u32"
+        ]
+      ]
+    },
+    "VnMusicTransitionV1": {
+      "fields": [
+        [
+          "structSize",
+          "u32"
+        ],
+        [
+          "stage",
+          "u32"
+        ],
+        [
+          "sequence",
+          "u64"
+        ],
+        [
+          "droppedBefore",
+          "u64"
+        ],
+        [
+          "firing",
+          "u64"
+        ],
+        [
+          "root",
+          "u64"
+        ],
+        [
+          "transportGeneration",
+          "u64"
+        ],
+        [
+          "ownerInstance",
+          "u64"
+        ],
+        [
+          "transition",
+          "u64"
+        ],
+        [
+          "attempt",
+          "u64"
+        ],
+        [
+          "contentRevision",
+          "u64"
+        ],
+        [
+          "ruleRevision",
+          "u64"
+        ],
+        [
+          "ownerId",
+          {
+            "struct": "VnObjectId"
+          }
+        ],
+        [
+          "sourceId",
+          {
+            "struct": "VnObjectId"
+          }
+        ],
+        [
+          "targetId",
+          {
+            "struct": "VnObjectId"
+          }
+        ],
+        [
+          "sourceInstance",
+          "u64"
+        ],
+        [
+          "targetInstance",
+          "u64"
+        ],
+        [
+          "sourceOrdinal",
+          "u32"
+        ],
+        [
+          "targetOrdinal",
+          "u32"
+        ],
+        [
+          "ruleOrdinal",
+          "u32"
+        ],
+        [
+          "executionOrdinal",
+          "u32"
+        ],
+        [
+          "requestedExit",
+          "u32"
+        ],
+        [
+          "actualExit",
+          "u32"
+        ],
+        [
+          "requestedEnter",
+          "u32"
+        ],
+        [
+          "actualEnter",
+          "u32"
+        ],
+        [
+          "exitReason",
+          "u32"
+        ],
+        [
+          "enterReason",
+          "u32"
+        ],
+        [
+          "timingReason",
+          "u32"
+        ],
+        [
+          "result",
+          "i32"
+        ],
+        [
+          "receivedFrame",
+          "u64"
+        ],
+        [
+          "dueFrame",
+          "u64"
+        ],
+        [
+          "decisionFrame",
+          "u64"
+        ],
+        [
+          "immutableThroughExclusive",
+          "u64"
+        ],
+        [
+          "firstExecutionFrame",
+          "u64"
+        ],
+        [
+          "lockFrame",
+          "u64"
+        ],
+        [
+          "syncFrame",
+          "u64"
+        ],
+        [
+          "sourceEndFrame",
+          "u64"
+        ],
+        [
+          "hardEndFrame",
+          "u64"
+        ],
+        [
+          "actualFadeFrame",
+          "u64"
+        ],
+        [
+          "actualStartFrame",
+          "u64"
+        ],
+        [
+          "actualSyncFrame",
+          "u64"
+        ],
+        [
+          "observedFrame",
+          "u64"
+        ],
+        [
+          "targetPositionFrame",
+          "u64"
+        ],
+        [
+          "beforeEntry",
+          "u32"
+        ],
+        [
+          "reserved0",
           "u32"
         ]
       ]
@@ -7415,26 +7707,6 @@ TABLE_JSON = r'''
         ]
       ]
     },
-    "VnStreamSourceInfoV1": {
-      "fields": [
-        [
-          "structSize",
-          "u32"
-        ],
-        [
-          "state",
-          "u32"
-        ],
-        [
-          "result",
-          "i32"
-        ],
-        [
-          "reserved0",
-          "u32"
-        ]
-      ]
-    },
     "VnPlaybackReadinessMemberV1": {
       "fields": [
         [
@@ -8712,6 +8984,132 @@ TABLE_JSON = r'''
           }
         ]
       ]
+    },
+    "VnPackExternalMediaRowV1": {
+      "fields": [
+        [
+          "mediaId",
+          {
+            "struct": "VnObjectId"
+          }
+        ],
+        [
+          "languageOffset",
+          "u32"
+        ],
+        [
+          "languageBytes",
+          "u32"
+        ]
+      ]
+    },
+    "VnPackExternalMediaInspectDescV1": {
+      "fields": [
+        [
+          "structSize",
+          "u32"
+        ],
+        [
+          "flags",
+          "u32"
+        ],
+        [
+          "utf8Path",
+          {
+            "ptr": "string",
+            "ctype": "const char*"
+          }
+        ],
+        [
+          "pack",
+          {
+            "struct": "VnPackByteSpan"
+          }
+        ],
+        [
+          "maxMetadataBytes",
+          "u64"
+        ],
+        [
+          "rowCapacity",
+          "u32"
+        ],
+        [
+          "languageCapacity",
+          "u32"
+        ],
+        [
+          "rows",
+          {
+            "ptr": {
+              "kind": "array",
+              "count": "rowCapacity",
+              "stride": "VnPackExternalMediaRowV1"
+            },
+            "ctype": "VnPackExternalMediaRowV1*"
+          }
+        ],
+        [
+          "languages",
+          {
+            "ptr": "opaque",
+            "ctype": "char*"
+          }
+        ]
+      ]
+    },
+    "VnPackExternalMediaInspectReportV1": {
+      "fields": [
+        [
+          "structSize",
+          "u32"
+        ],
+        [
+          "rowCount",
+          "u32"
+        ],
+        [
+          "languageBytes",
+          "u32"
+        ],
+        [
+          "reserved0",
+          "u32"
+        ]
+      ]
+    },
+    "VnMediaSourceResolverV1": {
+      "fields": [
+        [
+          "structSize",
+          "u32"
+        ],
+        [
+          "flags",
+          "u32"
+        ],
+        [
+          "userData",
+          {
+            "ptr": "opaque",
+            "ctype": "void*"
+          }
+        ],
+        [
+          "resolve",
+          {
+            "ptr": "opaque",
+            "ctype": "VnResolveMediaSourceFn"
+          }
+        ],
+        [
+          "release",
+          {
+            "ptr": "opaque",
+            "ctype": "VnByteSourceReleaseFn"
+          }
+        ]
+      ]
     }
   },
   "functions": [
@@ -8730,6 +9128,103 @@ TABLE_JSON = r'''
           "ctype": "VnCanonicalPackSetActivationReportV1*",
           "wire": "outstruct",
           "type": "VnCanonicalPackSetActivationReportV1"
+        }
+      ]
+    },
+    {
+      "name": "Vn_SetMediaRoot",
+      "note": "Local session media directory.",
+      "params": [
+        {
+          "name": "utf8MediaDirectory",
+          "ctype": "const char*",
+          "wire": "string"
+        }
+      ]
+    },
+    {
+      "name": "Vn_InspectMediaFileRevisionV1",
+      "note": "Local inspection of media content revision.",
+      "params": [
+        {
+          "name": "utf8Path",
+          "ctype": "const char*",
+          "wire": "string"
+        },
+        {
+          "name": "maxMetadataBytes",
+          "ctype": "uint64_t",
+          "wire": "u64"
+        },
+        {
+          "name": "outRevision",
+          "ctype": "uint64_t*",
+          "wire": "out"
+        }
+      ]
+    },
+    {
+      "name": "Vn_InspectPackExternalMediaV1",
+      "note": "Local inspection of external media IDs and language strings.",
+      "params": [
+        {
+          "name": "desc",
+          "ctype": "const VnPackExternalMediaInspectDescV1*",
+          "wire": "desc",
+          "type": "VnPackExternalMediaInspectDescV1"
+        },
+        {
+          "name": "outReport",
+          "ctype": "VnPackExternalMediaInspectReportV1*",
+          "wire": "outstruct",
+          "type": "VnPackExternalMediaInspectReportV1"
+        }
+      ]
+    },
+    {
+      "name": "Vn_InspectCanonicalPackFileV1",
+      "note": "Inspect a local Pack file and borrow Init bytes. No remote opcode.",
+      "params": [
+        {
+          "name": "utf8PackPath",
+          "ctype": "const char*",
+          "wire": "string"
+        },
+        {
+          "name": "desc",
+          "ctype": "const VnPackInspectDescV1*",
+          "wire": "desc",
+          "type": "VnPackInspectDescV1"
+        },
+        {
+          "name": "outReport",
+          "ctype": "VnPackInspectReportV1*",
+          "wire": "outstruct",
+          "type": "VnPackInspectReportV1"
+        }
+      ]
+    },
+    {
+      "name": "Vn_InspectCanonicalPackSourceV1",
+      "note": "Inspect a borrowed random-access Pack and borrow Init bytes. No remote opcode.",
+      "params": [
+        {
+          "name": "source",
+          "ctype": "const VnByteSourceDescV1*",
+          "wire": "desc",
+          "type": "VnByteSourceDescV1"
+        },
+        {
+          "name": "desc",
+          "ctype": "const VnPackInspectDescV1*",
+          "wire": "desc",
+          "type": "VnPackInspectDescV1"
+        },
+        {
+          "name": "report",
+          "ctype": "VnPackInspectReportV1*",
+          "wire": "outstruct",
+          "type": "VnPackInspectReportV1"
         }
       ]
     },
@@ -9358,35 +9853,6 @@ TABLE_JSON = r'''
       ]
     },
     {
-      "opcode": 25,
-      "name": "Vn_RegisterStreamFile",
-      "policy": "mirror",
-      "params": [
-        {
-          "name": "soundId",
-          "ctype": "VnSoundId",
-          "wire": "objectid"
-        },
-        {
-          "name": "utf8Path",
-          "ctype": "const char*",
-          "wire": "string"
-        }
-      ]
-    },
-    {
-      "opcode": 26,
-      "name": "Vn_UnregisterStreamFile",
-      "policy": "mirror",
-      "params": [
-        {
-          "name": "soundId",
-          "ctype": "VnSoundId",
-          "wire": "objectid"
-        }
-      ]
-    },
-    {
       "opcode": 27,
       "name": "Vn_CreateEmitter",
       "policy": "mirror",
@@ -9810,23 +10276,6 @@ TABLE_JSON = r'''
           "ctype": "const VnPCMDesc*",
           "wire": "desc",
           "type": "VnPCMDesc"
-        }
-      ]
-    },
-    {
-      "opcode": 53,
-      "name": "Vn_ReplaceStreamFile",
-      "policy": "mirror",
-      "params": [
-        {
-          "name": "soundId",
-          "ctype": "VnSoundId",
-          "wire": "objectid"
-        },
-        {
-          "name": "utf8Path",
-          "ctype": "const char*",
-          "wire": "string"
         }
       ]
     },
@@ -11625,6 +12074,42 @@ TABLE_JSON = r'''
       ]
     },
     {
+      "opcode": 199,
+      "name": "Vn_ControlMusicAction",
+      "policy": "mirror",
+      "params": [
+        {
+          "name": "desc",
+          "ctype": "const VnMusicActionControlV1*",
+          "wire": "desc",
+          "type": "VnMusicActionControlV1"
+        },
+        {
+          "name": "outStatus",
+          "ctype": "VnMusicActionStatusV1*",
+          "wire": "outstruct",
+          "type": "VnMusicActionStatusV1"
+        }
+      ]
+    },
+    {
+      "name": "Vn_MonitorReadMusicTransition",
+      "note": "Development music transition history. Process-local, no remote opcode.",
+      "params": [
+        {
+          "name": "afterSequence",
+          "ctype": "uint64_t",
+          "wire": "u64"
+        },
+        {
+          "name": "outRecord",
+          "ctype": "VnMusicTransitionV1*",
+          "wire": "outstruct",
+          "type": "VnMusicTransitionV1"
+        }
+      ]
+    },
+    {
       "name": "Vn_MonitorBeginHostSession",
       "params": [
         {
@@ -11675,98 +12160,6 @@ TABLE_JSON = r'''
         }
       ],
       "note": "Optional atomic host identity and description; local C ABI only, no remote mutation opcode."
-    },
-    {
-      "name": "Vn_BeginStreamSource",
-      "params": [
-        {
-          "name": "soundId",
-          "ctype": "VnSoundId",
-          "wire": "objectid"
-        },
-        {
-          "name": "mode",
-          "ctype": "uint32_t",
-          "wire": "u32"
-        },
-        {
-          "name": "source",
-          "ctype": "const VnByteSourceDescV1*",
-          "wire": "desc",
-          "type": "VnByteSourceDescV1"
-        },
-        {
-          "name": "outRequest",
-          "ctype": "VnStreamSourceRequest*",
-          "wire": "out"
-        }
-      ],
-      "note": "Local native host API; process-local source/request lifetime. No remote opcode."
-    },
-    {
-      "name": "Vn_BeginStreamFile",
-      "params": [
-        {
-          "name": "soundId",
-          "ctype": "VnSoundId",
-          "wire": "objectid"
-        },
-        {
-          "name": "mode",
-          "ctype": "uint32_t",
-          "wire": "u32"
-        },
-        {
-          "name": "utf8Path",
-          "ctype": "const char*",
-          "wire": "string"
-        },
-        {
-          "name": "outRequest",
-          "ctype": "VnStreamSourceRequest*",
-          "wire": "out"
-        }
-      ],
-      "note": "Local native host API; process-local source/request lifetime. No remote opcode."
-    },
-    {
-      "name": "Vn_QueryStreamSource",
-      "params": [
-        {
-          "name": "request",
-          "ctype": "VnStreamSourceRequest",
-          "wire": "u64"
-        },
-        {
-          "name": "outInfo",
-          "ctype": "VnStreamSourceInfoV1*",
-          "wire": "outstruct",
-          "type": "VnStreamSourceInfoV1"
-        }
-      ],
-      "note": "Local native host API; process-local source/request lifetime. No remote opcode."
-    },
-    {
-      "name": "Vn_CancelStreamSource",
-      "params": [
-        {
-          "name": "request",
-          "ctype": "VnStreamSourceRequest",
-          "wire": "u64"
-        }
-      ],
-      "note": "Local native host API; process-local source/request lifetime. No remote opcode."
-    },
-    {
-      "name": "Vn_CommitStreamSource",
-      "params": [
-        {
-          "name": "request",
-          "ctype": "VnStreamSourceRequest",
-          "wire": "u64"
-        }
-      ],
-      "note": "Local native host API; process-local source/request lifetime. No remote opcode."
     },
     {
       "name": "Vn_QueryActionPlaybackReadiness",
@@ -12500,6 +12893,18 @@ TABLE_JSON = r'''
           "wire": "out"
         }
       ]
+    },
+    {
+      "name": "Vn_SetMediaSourceResolverV1",
+      "note": "Process-local media resolver callbacks. No remote opcode.",
+      "params": [
+        {
+          "name": "resolver",
+          "ctype": "const VnMediaSourceResolverV1*",
+          "wire": "desc",
+          "type": "VnMediaSourceResolverV1"
+        }
+      ]
     }
   ],
   "binding_overloads": [
@@ -12642,6 +13047,12 @@ TABLE_JSON = r'''
       "VnCurrentWorldLoadStatus": "u32",
       "VnActionFiringHandle": "u64",
       "VnActionSeekTicket": "u64",
+      "VnMusicActionCommand": "u32",
+      "VnMusicActionState": "u32",
+      "VnMusicTransitionStage": "u32",
+      "VnMusicTransitionReason": "u32",
+      "VnMusicExitAt": "u32",
+      "VnMusicEnterAt": "u32",
       "VnActionSeekMode": "u32",
       "VnActionSeekState": "u32",
       "VnActionOpcode": "u32",
@@ -12667,7 +13078,6 @@ TABLE_JSON = r'''
       "VnMonitorValidityFlags": "u32",
       "VnMonitorRemoteOpcode": "u32",
       "VnMonitorChannelMode": "u32",
-      "VnStreamSourceRequest": "u64",
       "VnPlaybackReadinessState": "u32",
       "VnRemoteClient": "u64",
       "VnPreviewResult": "i32",
@@ -13317,6 +13727,79 @@ TABLE_JSON = r'''
           "VN_ACTION_FIRING_TERMINAL_RETAINED": 2
         }
       },
+      "VnMusicActionCommand": {
+        "backing": "u32",
+        "values": {
+          "VN_MUSIC_ACTION_QUERY": 0,
+          "VN_MUSIC_ACTION_PAUSE": 1,
+          "VN_MUSIC_ACTION_RESUME": 2,
+          "VN_MUSIC_ACTION_SEEK": 3
+        }
+      },
+      "VnMusicActionState": {
+        "backing": "u32",
+        "values": {
+          "VN_MUSIC_ACTION_PLAYING": 0,
+          "VN_MUSIC_ACTION_PAUSING": 1,
+          "VN_MUSIC_ACTION_PAUSED": 2,
+          "VN_MUSIC_ACTION_RESUMING": 3,
+          "VN_MUSIC_ACTION_SEEKING": 4,
+          "VN_MUSIC_ACTION_FAILED": 5
+        }
+      },
+      "VnMusicTransitionStage": {
+        "backing": "u32",
+        "values": {
+          "VN_MUSIC_TRANSITION_PREPARED": 0,
+          "VN_MUSIC_TRANSITION_STARTED": 1,
+          "VN_MUSIC_TRANSITION_SYNCED": 2,
+          "VN_MUSIC_TRANSITION_COMPLETE": 3,
+          "VN_MUSIC_TRANSITION_CANCELLED": 4,
+          "VN_MUSIC_TRANSITION_WAITING": 5,
+          "VN_MUSIC_TRANSITION_FAILED": 6,
+          "VN_MUSIC_TRANSITION_FADE": 7
+        }
+      },
+      "VnMusicTransitionReason": {
+        "backing": "u32",
+        "values": {
+          "VN_MUSIC_REASON_NONE": 0,
+          "VN_MUSIC_REASON_NO_SECTION": 1,
+          "VN_MUSIC_REASON_NO_CLOCK": 2,
+          "VN_MUSIC_REASON_NO_MORE_BEATS": 3,
+          "VN_MUSIC_REASON_NO_EXIT": 4,
+          "VN_MUSIC_REASON_PAST_EXIT": 5,
+          "VN_MUSIC_REASON_NO_POSITION": 6,
+          "VN_MUSIC_REASON_TARGET_TOO_SHORT": 7,
+          "VN_MUSIC_REASON_FIXED_ONSET": 8,
+          "VN_MUSIC_REASON_POSTPONED": 9,
+          "VN_MUSIC_REASON_ELASTIC": 10,
+          "VN_MUSIC_REASON_LATE_MEDIA": 11,
+          "VN_MUSIC_REASON_SEGMENT_ENDED": 12,
+          "VN_MUSIC_REASON_SUPERSEDED": 13,
+          "VN_MUSIC_REASON_CANCELLED": 14,
+          "VN_MUSIC_REASON_HARD_END": 15,
+          "VN_MUSIC_REASON_STOPPED": 16,
+          "VN_MUSIC_REASON_SOUGHT": 17,
+          "VN_MUSIC_REASON_MEDIA_FAILURE": 18
+        }
+      },
+      "VnMusicExitAt": {
+        "backing": "u32",
+        "values": {
+          "VN_MUSIC_EXIT_IMMEDIATE": 0,
+          "VN_MUSIC_EXIT_NEXT_BEAT": 1,
+          "VN_MUSIC_EXIT_NEXT_MEASURE": 2,
+          "VN_MUSIC_EXIT_EXIT_POINT": 3
+        }
+      },
+      "VnMusicEnterAt": {
+        "backing": "u32",
+        "values": {
+          "VN_MUSIC_ENTER_ENTRY_POINT": 0,
+          "VN_MUSIC_ENTER_SAME_POSITION": 1
+        }
+      },
       "VnActionSeekMode": {
         "backing": "u32",
         "values": {
@@ -13846,11 +14329,11 @@ TABLE_JSON = r'''
     "defines": {
       "VN_ABI_VERSION_MAJOR": {
         "type": "u32",
-        "value": 1
+        "value": 2
       },
       "VN_ABI_VERSION_MINOR": {
         "type": "u32",
-        "value": 6
+        "value": 0
       },
       "VN_EMITTER_CREATE_STATE_ONLY": {
         "type": "u32",
@@ -14146,26 +14629,6 @@ TABLE_JSON = r'''
       "VN_MONITOR_PLAYABLE_PROVENANCE_KNOWN": {
         "type": "u32",
         "value": 1
-      },
-      "VN_STREAM_SOURCE_REGISTER": {
-        "type": "u32",
-        "value": 0
-      },
-      "VN_STREAM_SOURCE_REPLACE": {
-        "type": "u32",
-        "value": 1
-      },
-      "VN_STREAM_SOURCE_PREPARING": {
-        "type": "u32",
-        "value": 1
-      },
-      "VN_STREAM_SOURCE_READY": {
-        "type": "u32",
-        "value": 2
-      },
-      "VN_STREAM_SOURCE_FAILED": {
-        "type": "u32",
-        "value": 3
       },
       "VN_BYTE_READ_OK": {
         "type": "i32",
@@ -14529,6 +14992,32 @@ TABLE_JSON = r'''
             "name": "memberCount",
             "kind": "u32",
             "ctype": "uint32_t"
+          }
+        ]
+      },
+      "VnResolveMediaSourceFn": {
+        "returnType": "VnResult",
+        "callingConvention": "cdecl",
+        "params": [
+          {
+            "name": "userData",
+            "kind": "ptr",
+            "ctype": "void*"
+          },
+          {
+            "name": "mediaId",
+            "kind": "struct",
+            "ctype": "VnObjectId"
+          },
+          {
+            "name": "utf8Language",
+            "kind": "ptr",
+            "ctype": "const char*"
+          },
+          {
+            "name": "outSource",
+            "kind": "ptr",
+            "ctype": "VnByteSourceDescV1*"
           }
         ]
       }

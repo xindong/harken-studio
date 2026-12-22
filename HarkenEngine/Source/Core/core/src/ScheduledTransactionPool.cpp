@@ -1193,7 +1193,7 @@ void ScheduledTransactionPool::ReturnGroupMemberOriginals(
 }
 
 void ScheduledTransactionPool::ReturnAllGroupMemberOriginals() noexcept {
-    for (std::size_t row = 0; row < pageGroupSlots_.size(); ++row) {
+    for (std::size_t row = 0; row < nativeGroupRows_.Capacity(); ++row) {
         if (!HasPageGroupStorage(row)) continue;
         const auto* storage = PageGroupData(row).members.Storage();
         ClearPageGroupMembers(row, storage == nullptr ? 0u : storage->capacity);
@@ -1247,6 +1247,13 @@ bool ScheduledTransactionPool::PrepareGroupStorage(std::size_t additionalGroups,
         additionalGroups > capacity - occupiedGroupSlots_ - unplacedGroupHeaders_) return false;
     const auto required = occupiedGroupSlots_ + unplacedGroupHeaders_ + additionalGroups;
     if (consumeAcceptedBacking) return required <= nativeGroupRows_.ConstructedCount();
+    // All directory pages are ready before the first native row is published.
+    // An accepted unplaced credit can later select any quantum without touching new pages.
+    if (required != 0 && nativeGroupRows_.ConstructedCount() == 0) {
+        if (memguard::IsAudioTagged()) return false;
+        std::fill_n(pageGroupSlots_.get(), capacity, SIZE_MAX);
+        std::fill_n(pageScheduleGroupClaimGenerations_.get(), capacity, 1u);
+    }
     if (!nativeGroupRows_.ConstructThrough(required)) return false;
     auto demand = CapturePendingEventStorageDemand();
     demand.nativeGroups = required;
@@ -1694,7 +1701,7 @@ ScheduledTransactionPool::~ScheduledTransactionPool() {
         privateUnboundPageArmRetirements_->Release();
     for (std::size_t slot = 0; slot < preparedTransactionClaims_.size(); ++slot)
         DetachPreparedPageBatchTransfer(slot);
-    for (std::size_t row = 0; row < pageGroupSlots_.size(); ++row)
+    for (std::size_t row = 0; row < nativeGroupRows_.Capacity(); ++row)
         DetachPreparedPageGroupTransfer(row);
 }
 
@@ -3094,7 +3101,7 @@ bool ScheduledTransactionPool::Reset(const Config& config,
                     [](auto count) { return count != 0; }) ||
         std::any_of(pagePreparedScheduleGroupCount_.begin(), pagePreparedScheduleGroupCount_.end(),
                     [](auto count) { return count != 0; })) return false;
-    for (std::size_t row = 0; row < pageGroupSlots_.size(); ++row)
+    for (std::size_t row = 0; row < nativeGroupRows_.Capacity(); ++row)
         DetachPreparedPageGroupTransfer(row);
     for (std::size_t slot = 0; slot < preparedTransactionClaims_.size(); ++slot)
         DetachPreparedPageBatchTransfer(slot);
@@ -3254,7 +3261,7 @@ bool ScheduledTransactionPool::Reset(const Config& config,
     pagePreparedScheduleGroupCount_.assign(pageCount_, 0);
     StableRowStorage<NativeGroupRow, std::size_t> groupStorage;
     if (!groupStorage.Reserve(groupRows)) return false;
-    pageGroupSlots_.assign(groupRows, SIZE_MAX);
+    pageGroupSlots_ = std::make_unique_for_overwrite<std::size_t[]>(groupRows);
     nativeGroupRows_.Swap(groupStorage);
     issuedGroupSlots_ = occupiedGroupSlots_ = 0;
     freeGroupSlot_ = SIZE_MAX;
@@ -3262,7 +3269,7 @@ bool ScheduledTransactionPool::Reset(const Config& config,
         std::make_unique<TimelineArmTable::OriginalGroupMember[]>(config_.maxArmsPerGroup);
     pageScheduleGroupRowStates_.assign(
         groupRows, ScheduleGroupRowState::Free);
-    pageScheduleGroupClaimGenerations_.assign(groupRows, 1);
+    pageScheduleGroupClaimGenerations_ = std::make_unique_for_overwrite<std::uint32_t[]>(groupRows);
     const auto laneRows = static_cast<std::size_t>(config_.maxImmediateLaneGroupRows);
     if (config_.maxArmsPerGroup != 0 &&
         laneRows > SIZE_MAX / config_.maxArmsPerGroup) return false;
@@ -4402,10 +4409,8 @@ bool ScheduledTransactionPool::CanResetForEpoch(
         pageScheduleGroupCount_.size() != pageCount ||
         pagePreparedScheduleGroupCount_.size() != pageCount ||
         !exactProduct(pageCount, config_.maxScheduleGroupHeadersPerPage,
-                      pageGroupSlots_.size()) ||
-        pageScheduleGroupRowStates_.size() != pageGroupSlots_.size() ||
-        pageScheduleGroupClaimGenerations_.size() !=
-            pageGroupSlots_.size() ||
+                      pageScheduleGroupRowStates_.size()) ||
+        (groupRows != 0 && (!pageGroupSlots_ || !pageScheduleGroupClaimGenerations_)) ||
         nativeGroupRows_.Capacity() != groupRows ||
         issuedGroupSlots_ > nativeGroupRows_.ConstructedCount() ||
         occupiedGroupSlots_ > issuedGroupSlots_ ||
@@ -4494,7 +4499,7 @@ bool ScheduledTransactionPool::ResetForEpoch(
     ReturnAllGroupMemberOriginals();
     for (std::size_t slot = 0; slot < preparedTransactionClaims_.size(); ++slot)
         DetachPreparedPageBatchTransfer(slot);
-    for (std::size_t row = 0; row < pageGroupSlots_.size(); ++row)
+    for (std::size_t row = 0; row < nativeGroupRows_.Capacity(); ++row)
         DetachPreparedPageGroupTransfer(row);
 
     for (std::uint32_t page = 0; page < pageCount_; ++page) {
@@ -4562,13 +4567,14 @@ bool ScheduledTransactionPool::ResetForEpoch(
         storage.identity = {};
         storage.nextFree = SIZE_MAX;
     }
-    std::fill(pageGroupSlots_.begin(), pageGroupSlots_.end(), SIZE_MAX);
+    if (nativeGroupRows_.ConstructedCount() != 0)
+        std::fill_n(pageGroupSlots_.get(), nativeGroupRows_.Capacity(), SIZE_MAX);
     issuedGroupSlots_ = occupiedGroupSlots_ = 0;
     freeGroupSlot_ = SIZE_MAX;
     std::fill(pageScheduleGroupRowStates_.begin(),
               pageScheduleGroupRowStates_.end(), ScheduleGroupRowState::Free);
-    std::fill(pageScheduleGroupClaimGenerations_.begin(),
-              pageScheduleGroupClaimGenerations_.end(), 1);
+    if (nativeGroupRows_.ConstructedCount() != 0)
+        std::fill_n(pageScheduleGroupClaimGenerations_.get(), nativeGroupRows_.Capacity(), 1u);
     std::fill(pageBatchCount_.begin(), pageBatchCount_.end(), 0);
     std::fill(pageBatchOccupiedCount_.begin(),
               pageBatchOccupiedCount_.end(), 0);
@@ -4710,6 +4716,19 @@ bool ScheduledTransactionPool::IsFrozen(std::uint32_t page) const {
         return false;
     }
     return pageHeaders_[RingIndex(page)].frozen;
+}
+
+std::uint64_t ScheduledTransactionPool::LastCommittedPageEnd(
+    std::uint64_t floor, std::uint64_t through) const noexcept {
+    if (!Valid() || through <= baseFrame_ || through <= floor) return floor;
+    auto pages = (std::min(through, WindowEndFrame()) - baseFrame_) / quantumFrames_;
+    while (pages && baseFrame_ + pages * quantumFrames_ > floor) {
+        const auto ring = RingIndex(static_cast<std::uint32_t>(pages - 1));
+        if (pageEventCount_[ring] || pageScheduleGroupCount_[ring] || pageCurrentSliceCount_[ring])
+            return baseFrame_ + pages * quantumFrames_;
+        --pages;
+    }
+    return floor;
 }
 
 void ScheduledTransactionPool::Publish(
@@ -7394,14 +7413,14 @@ ScheduleGroupReserveStatus ScheduledTransactionPool::ReserveScheduleGroupSlice(
     const std::size_t rowBase =
         static_cast<std::size_t>(ring) *
         config_.maxScheduleGroupHeadersPerPage;
-    std::size_t groupRow = pageGroupSlots_.size();
+    std::size_t groupRow = nativeGroupRows_.Capacity();
     for (std::uint32_t existing = 0;
          existing < config_.maxScheduleGroupHeadersPerPage; ++existing) {
         const std::size_t rowIndex = rowBase + existing;
         const ScheduleGroupRowState state =
             pageScheduleGroupRowStates_[rowIndex];
         if (state == ScheduleGroupRowState::Free) {
-            if (groupRow == pageGroupSlots_.size()) {
+            if (groupRow == nativeGroupRows_.Capacity()) {
                 groupRow = rowIndex;
             }
             continue;
@@ -7417,7 +7436,7 @@ ScheduleGroupReserveStatus ScheduledTransactionPool::ReserveScheduleGroupSlice(
             return ScheduleGroupReserveStatus::DuplicateSlice;
         }
     }
-    if (groupRow == pageGroupSlots_.size() ||
+    if (groupRow == nativeGroupRows_.Capacity() ||
         !HasUnplacedGroupBudget(1)) {
         return ScheduleGroupReserveStatus::PageGroupCapacity;
     }
@@ -7527,14 +7546,14 @@ ScheduleGroupReserveStatus ScheduledTransactionPool::PrepareScheduleGroupSliceIm
     const std::size_t rowBase =
         static_cast<std::size_t>(ring) *
         config_.maxScheduleGroupHeadersPerPage;
-    std::size_t rowIndex = pageGroupSlots_.size();
+    std::size_t rowIndex = nativeGroupRows_.Capacity();
     for (std::uint32_t existing = 0;
          existing < config_.maxScheduleGroupHeadersPerPage; ++existing) {
         const std::size_t candidate = rowBase + existing;
         const ScheduleGroupRowState state =
             pageScheduleGroupRowStates_[candidate];
         if (state == ScheduleGroupRowState::Free) {
-            if (rowIndex == pageGroupSlots_.size()) {
+            if (rowIndex == nativeGroupRows_.Capacity()) {
                 rowIndex = candidate;
             }
             continue;
@@ -7550,7 +7569,7 @@ ScheduleGroupReserveStatus ScheduledTransactionPool::PrepareScheduleGroupSliceIm
             return ScheduleGroupReserveStatus::DuplicateSlice;
         }
     }
-    if (rowIndex == pageGroupSlots_.size() ||
+    if (rowIndex == nativeGroupRows_.Capacity() ||
         !HasUnplacedGroupBudget(1)) {
         return ScheduleGroupReserveStatus::PageGroupCapacity;
     }
@@ -8340,6 +8359,109 @@ std::size_t ScheduledTransactionPool::CaptureLiveScheduleGroups(
     return needed > outCapacity ? needed : written;
 }
 
+TimelineArmOperationDisposition ScheduledTransactionPool::WithdrawOrdinaryStarts(
+    TimelineArmTable& arms, std::span<const TimelineArmToken> starts,
+    std::span<SchedulePageGroupView> scratch) noexcept {
+    using Result = TimelineArmOperationDisposition;
+    if (starts.empty()) return Result::Cancelled;
+    if (!Valid() || (scheduleArmTable_ && scheduleArmTable_ != &arms)) return Result::Ineligible;
+    const auto count = CaptureLiveScheduleGroups(scratch.data(), scratch.size());
+    if (count > scratch.size()) return Result::Deferred;
+    const auto groups = scratch.first(count);
+    const auto unpublished = [&](std::uint32_t ring) noexcept {
+        const auto& page = pageHeaders_[ring];
+        return page.transportEpoch == epoch_ && !page.frozen && page.publishCutoffFrame == 0 &&
+            pageQuantumStamp_[ring].load(std::memory_order_acquire) == kUnpublishedQuantumStamp &&
+            pageEmptyQuantumStamp_[ring].load(std::memory_order_acquire) == kUnpublishedQuantumStamp &&
+            (!consumerFrontierEnabled_ ||
+             consumedFrontierQuantum_->load(std::memory_order_acquire) <= page.absoluteQuantumIndex);
+    };
+    std::vector<TimelineArmToken> plain;
+    std::vector<AudioSliceLease*> leases;
+    try {
+        for (const auto arm : starts) {
+            const auto* row = arms.Resolve(arm);
+            if (!row) return Result::Stale;
+            const auto state = row->state.load(std::memory_order_acquire);
+            if (state == ArmState::AudioClaimed || state == ArmState::Started ||
+                row->startedBlockSequence.load(std::memory_order_acquire) != 0) return Result::Claimed;
+            std::uint32_t page = 0;
+            if (!row->startBound || row->pendingImmediateStart || row->publishOnLaneStart ||
+                !PageForFrame(row->startFrame, &page)) return Result::Ineligible;
+            const auto ring = RingIndex(page);
+            if (!unpublished(ring)) return Result::Ineligible;
+
+            // A live Page event, not the arm state alone, proves which reader can see this Start.
+            const auto base = static_cast<std::size_t>(ring) * config_.maxEventsPerQuantum;
+            bool filed = false;
+            for (std::uint32_t i = 0; i < pageEventCount_[ring]; ++i) {
+                const auto& event = PageEvent(base + i);
+                if (event.executeFrame != row->startFrame) continue;
+                const auto& txn = transactions_[event.txnSlot];
+                if (!SameJointArm(event.armToken.Valid() ? event.armToken : txn.armToken, arm)) continue;
+                if (!txn.used || txn.prepared || txn.epoch != epoch_ || txn.immediateEntry.Valid())
+                    return Result::Ineligible;
+                filed = true;
+            }
+            if (!filed) return Result::Ineligible;
+            if (!row->parentGroup.Valid()) {
+                plain.push_back(arm);
+                continue;
+            }
+            bool found = false;
+            for (const auto& group : groups) {
+                if (group.identity.decision.slot != row->parentGroup.decision.slot ||
+                    group.identity.decision.generation != row->parentGroup.decision.generation) continue;
+                for (std::uint16_t j = 0; j < group.memberCount; ++j) {
+                    if (!SameJointArm(group.members[j], arm)) continue;
+                    if (!group.lease || group.identity.backing != ScheduleGroupBacking::Page ||
+                        group.identity.absoluteQuantum != pageHeaders_[ring].absoluteQuantumIndex)
+                        return Result::Ineligible;
+                    if (std::find(leases.begin(), leases.end(), group.lease) == leases.end())
+                        leases.push_back(group.lease);
+                    found = true;
+                }
+            }
+            if (!found) return Result::Ineligible;
+        }
+    } catch (const std::bad_alloc&) {
+        detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::EngineStorage);
+        return Result::Deferred;
+    }
+
+    // Entry members share the coordinator's lease. Check the entire set, including
+    // rows reached only through that alias, before changing any arm or lease.
+    for (const auto& group : groups) {
+        if (std::find(leases.begin(), leases.end(), group.lease) == leases.end()) continue;
+        const auto& id = group.identity;
+        ScheduleExactGroupSnapshot snapshot{};
+        if (!CaptureExactScheduleGroup(id, &snapshot)) return Result::Ineligible;
+        const auto& row = PageGroupData(id.committedRow).value;
+        if (!unpublished(RingIndex(static_cast<std::uint32_t>(id.absoluteQuantum - baseQuantumIndex_))) ||
+            row.sourceControlCount || row.immediateEntry.Valid() || row.frontier.prerequisite.Valid() ||
+            row.publicationHeld || row.unpublishedRetirementStage || row.jointCancellation ||
+            row.privateUnboundArmRetirement || row.frontierBindings || row.transferProof ||
+            snapshot.lastAudioSequence || snapshot.readerPins != row.frontierDependents + (row.frontierPinsOwned ? 1u : 0u))
+            return Result::Ineligible;
+        const auto& lease = snapshot.effectiveLease;
+        if (lease.state == AudioSliceState::SliceClaimed || lease.state == AudioSliceState::SliceApplied ||
+            lease.state == AudioSliceState::SliceClaimedWithInvalidation) return Result::Claimed;
+        if (lease.state != AudioSliceState::Ready || lease.pendingReasonBits || lease.invalidateAfterSlice)
+            return Result::Deferred;
+        for (std::uint16_t j = 0; j < group.memberCount; ++j)
+            if (std::none_of(starts.begin(), starts.end(), [&](auto own) noexcept {
+                    return SameJointArm(own, group.members[j]);
+                })) return Result::Ineligible;
+    }
+
+    // Only this producer can publish the checked pages. A temporary lease state
+    // would make an audio claim fail even if a later plain arm refused withdrawal.
+    const auto result = arms.CancelUnclaimedPlainStarts(plain);
+    if (result != Result::Cancelled) return result;
+    for (auto* lease : leases) (void)lease->Invalidate(AudioSliceInvalidateReason::Supersede);
+    return Result::Cancelled;
+}
+
 bool ScheduledTransactionPool::CaptureExactScheduleGroup(
     const ScheduleGroupSliceIdentity& identity,
     ScheduleExactGroupSnapshot* out) const noexcept {
@@ -8617,7 +8739,7 @@ void ScheduledTransactionPool::DropPreparedOccupancy() noexcept {
     if (!Valid() || pageCount_ == 0) {
         return;
     }
-    for (std::size_t index = 0; index < pageGroupSlots_.size(); ++index) {
+    for (std::size_t index = 0; index < nativeGroupRows_.Capacity(); ++index) {
         if (!HasPageGroupStorage(index)) continue;
         const auto state = PageGroupData(index).lease.Capture().state;
         if (state != AudioSliceState::Ready && state != AudioSliceState::SliceApplied &&
@@ -9015,7 +9137,7 @@ bool ScheduledTransactionPool::PageReplacementScopeReady(const FrontierOwnerIden
             (gate.state.load(std::memory_order_acquire) & kLaneGateClaims) != 0) return false;
     }
     std::uint32_t slices = 0;
-    for (std::size_t i = 0; i < pageGroupSlots_.size(); ++i) {
+    for (std::size_t i = 0; i < nativeGroupRows_.Capacity(); ++i) {
         if (!HasPageGroupStorage(i)) continue;
         const auto& row = PageGroupData(i).value;
         const auto& binding = row.frontier;
@@ -9084,7 +9206,7 @@ FrontierOwnerInvalidationDisposition ScheduledTransactionPool::TryInvalidateFron
         mutableOwner = invalidateGate(
             immediateLaneOwnerGates_[owner.serviceSlot], owner.serviceGeneration);
     }
-    for (std::size_t i = 0; i < pageGroupSlots_.size(); ++i) {
+    for (std::size_t i = 0; i < nativeGroupRows_.Capacity(); ++i) {
         if (!HasPageGroupStorage(i)) continue;
         const auto& row = PageGroupData(i).value;
         const auto& binding = row.frontier;
@@ -9171,7 +9293,7 @@ bool ScheduledTransactionPool::HasFrontierOwnerOperations(const FrontierOwnerIde
             (!decision.Valid() || (row.decision.slot == decision.slot &&
                 row.decision.generation == decision.generation))) return true;
     }
-    for (std::size_t i = 0; i < pageGroupSlots_.size(); ++i) {
+    for (std::size_t i = 0; i < nativeGroupRows_.Capacity(); ++i) {
         if (!HasPageGroupStorage(i)) continue;
         const auto& row = PageGroupData(i).value;
         if (pageScheduleGroupRowStates_[i] == ScheduleGroupRowState::Live && row.frontierPinsOwned &&
@@ -10664,11 +10786,13 @@ std::uint32_t ScheduledTransactionPool::Advance() {
         ++advanceBlockedByConsumer_;
         return 0;
     }
+    // No page can hold a group or a reader pin without a backing slot.
+    const auto groupLimit = occupiedGroupSlots_ == 0 ? 0u : config_.maxScheduleGroupHeadersPerPage;
     const std::size_t groupRowBase =
         static_cast<std::size_t>(leaving) *
         config_.maxScheduleGroupHeadersPerPage;
     for (std::uint32_t group = 0;
-         group < config_.maxScheduleGroupHeadersPerPage; ++group) {
+         group < groupLimit; ++group) {
         const std::size_t rowIndex = groupRowBase + group;
         if (!HasPageGroupStorage(rowIndex)) continue;
         if (PageGroupData(rowIndex).readers.pins.load(std::memory_order_acquire) != 0) {
@@ -10758,7 +10882,7 @@ std::uint32_t ScheduledTransactionPool::Advance() {
     pagePreparedEventCount_[leaving] = 0;
     RecycleCurrentSlicePage(leaving);
     for (std::uint32_t group = 0;
-         group < config_.maxScheduleGroupHeadersPerPage; ++group) {
+         group < groupLimit; ++group) {
         const std::size_t rowIndex = groupRowBase + group;
         if (pageScheduleGroupRowStates_[rowIndex] !=
             ScheduleGroupRowState::Live) {

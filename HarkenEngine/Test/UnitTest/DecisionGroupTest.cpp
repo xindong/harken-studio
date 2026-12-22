@@ -43,7 +43,7 @@ struct OriginalGroupMemberTestAccess {
     }
     static ScheduleGroupSliceIdentity ObservePreparedOrigin(const ScheduledTransactionPool& pool,
         DecisionToken decision, std::uint32_t slice) {
-        for (std::size_t row = 0; row < pool.pageGroupSlots_.size(); ++row) {
+        for (std::size_t row = 0; row < pool.nativeGroupRows_.Capacity(); ++row) {
             if (!pool.HasPageGroupStorage(row)) continue;
             if (pool.PageGroupData(row).value.memberCount == 0) continue;
             const auto& original = pool.PageGroupOriginals(row)[0];
@@ -3631,6 +3631,95 @@ TEST(DecisionGroup, InvalidatedUnstartedMemberIsExcludedUnlessSliceClaimed) {
     ASSERT_NE(nullptr, view.lease);
     ASSERT_TRUE(view.lease->TryClaim());
     EXPECT_FALSE(sink.AdmitQuantum(0));
+}
+
+TEST(DecisionGroup, OrdinaryWithdrawalPreservesTheWholeSetOnRefusal) {
+    using Result = harken::TimelineArmOperationDisposition;
+    enum class Case { Frozen, Incomplete, Busy, Deadline, Commit };
+    for (auto scenario : {Case::Frozen, Case::Incomplete, Case::Busy, Case::Deadline, Case::Commit}) {
+        SCOPED_TRACE(static_cast<int>(scenario));
+        harken::ScheduledTransactionPool pool;
+        ASSERT_TRUE(pool.Reset(MakePoolConfig(), 0, 3));
+        harken::TimelineArmTable arms(4);
+        harken::TimelineSemanticTarget target{};
+        target.programSemanticFingerprint = 7;
+        target.subjectId = harkentest::ObjectId(11);
+        const harken::ParentAudioGroupRef first{{13, 17}}, second{{14, 17}};
+        harken::TimelineArmToken a{}, b{}, c{}, plain{};
+        ASSERT_TRUE(arms.ReserveGrouped(3, 5, 100, 200, 19, target, first, 0, &a));
+        ASSERT_TRUE(arms.ReserveGrouped(4, 5, 100, 200, 19, target, first, 1, &b));
+        ASSERT_TRUE(arms.ReserveGrouped(5, 5, 0, 100, 19, target, second, 0, &c));
+        ASSERT_TRUE(arms.Reserve(6, 5, 200, 300, 19, target, &plain));
+        const harken::TimelineArmToken members[]{a, b};
+        harken::ScheduleGroupSliceInput group{};
+        group.executeFrame = 100;
+        group.decision = first.decision;
+        group.members = members;
+        group.memberCount = 2;
+        ASSERT_EQ(harken::ScheduleGroupReserveStatus::Committed, pool.ReserveScheduleGroupSlice(group, arms));
+        group.executeFrame = 0;
+        group.decision = second.decision;
+        group.members = &c;
+        group.memberCount = 1;
+        ASSERT_EQ(harken::ScheduleGroupReserveStatus::Committed, pool.ReserveScheduleGroupSlice(group, arms));
+        harken::TransactionRequest request{};
+        request.transportEpoch = 3;
+        request.eventCount = 1;
+        for (auto arm : {a, b, c, plain}) {
+            harken::ScheduledEventInput event{};
+            event.executeFrame = arms.Resolve(arm)->startFrame;
+            event.logicCommitSequence = ++request.transactionId;
+            event.armToken = arm;
+            request.events = &event;
+            ASSERT_EQ(harken::ReserveStatus::Committed,
+                      pool.Reserve(request, harken::PrePublishLatePolicy::Refuse).status);
+        }
+
+        harken::SchedulePageGroupView scratch[2]{};
+        ASSERT_EQ(2u, pool.CaptureLiveScheduleGroups(scratch, 2));
+        auto* earlier = scratch[0].lease;
+        auto* later = scratch[1].lease;
+        ASSERT_NE(nullptr, earlier);
+        ASSERT_NE(nullptr, later);
+        auto* single = arms.Resolve(plain);
+        ASSERT_NE(nullptr, single);
+        const auto initial = single->state.load();
+        if (scenario == Case::Frozen) pool.Publish(100, nullptr, nullptr, &arms);
+        if (scenario == Case::Busy) ASSERT_FALSE(single->reservation.test_and_set());
+        if (scenario == Case::Deadline)
+            ASSERT_EQ(harken::AudioSliceInvalidateDisposition::InvalidatedReady,
+                      earlier->Invalidate(harken::AudioSliceInvalidateReason::Deadline));
+        std::vector<harken::TimelineArmToken> starts{a, c, plain};
+        if (scenario != Case::Incomplete) starts.push_back(b);
+        const auto result = pool.WithdrawOrdinaryStarts(arms, starts, scratch);
+        if (scenario == Case::Busy) single->reservation.clear();
+        if (scenario == Case::Commit) {
+            ASSERT_EQ(Result::Cancelled, result);
+            EXPECT_EQ(harken::ArmState::CancelRequested, single->state.load());
+            for (const auto* lease : {earlier, later}) {
+                EXPECT_EQ(harken::AudioSliceState::SliceInvalidated, lease->Capture().state);
+                EXPECT_EQ(harken::AudioSliceReasonSupersede, lease->Capture().pendingReasonBits);
+            }
+            continue;
+        }
+        EXPECT_EQ(scenario == Case::Busy || scenario == Case::Deadline ? Result::Deferred : Result::Ineligible, result);
+        EXPECT_EQ(initial, single->state.load());
+        EXPECT_EQ(0u, later->Capture().pendingReasonBits);
+        pool.Publish(300, nullptr, nullptr, &arms);
+        harken::SchedulePageGroupView audio{};
+        ASSERT_EQ(1u, pool.CaptureSchedulePageGroupsRt(1, &audio, 1));
+        ASSERT_EQ(later, audio.lease);
+        ASSERT_TRUE(audio.lease->TryClaim());
+        EXPECT_TRUE(audio.lease->MarkApplied());
+        if (scenario == Case::Deadline) {
+            EXPECT_FALSE(earlier->TryClaim());
+            EXPECT_EQ(harken::AudioSliceReasonDeadline, earlier->Capture().pendingReasonBits);
+        } else {
+            ASSERT_EQ(1u, pool.CaptureSchedulePageGroupsRt(0, &audio, 1));
+            ASSERT_TRUE(audio.lease->TryClaim());
+            EXPECT_TRUE(audio.lease->MarkApplied());
+        }
+    }
 }
 
 TEST(DecisionGroup, FrozenPagePublishesExactDeduplicatedGroupSummary) {

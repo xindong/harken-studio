@@ -253,7 +253,10 @@ void TimelineExecutor::CleanupCancelledArms(
         const TimelineArmToken token{
             slot, static_cast<std::uint32_t>(identity >> 32), row->renderSlot,
             row->renderGeneration};
-        if (sink_->CancelBinding(token.renderSlot, token.renderGeneration) ||
+        // A transient control shares the render handle with its source.
+        // Cancelling it must leave the gated source and its Start arm intact.
+        if (row->transientControl ||
+            sink_->CancelBinding(token.renderSlot, token.renderGeneration) ||
             !sink_->BindingValid(token.renderSlot,
                                  token.renderGeneration)) {
             (void)armTable_->Tombstone(token, audioSequence);
@@ -489,7 +492,13 @@ TimelineExecutionResult TimelineExecutor::ExecuteQuantum(
             armTable_->Observe(first.armToken, &parentObservation) &&
             parentObservation.parentGroup.Valid() && decisionTable_ != nullptr &&
             decisionTable_->CaptureCommitted(parentObservation.parentGroup.decision, &parent);
-        if (parentCaptured && parent.authoredStopInvalidated) {
+        const bool cancelledStart = first.frozenTxnValid && transaction.eventCount == 1 &&
+            program != nullptr && program->cancelledStartGeneration != nullptr &&
+            program->generation == first.program.programGeneration &&
+            first.ownerInstanceHandle == program->generation && program->payloadCount == 1 &&
+            program->payloads != nullptr && program->payloads[0].kind == TimelineEventKind::Start &&
+            program->cancelledStartGeneration->load(std::memory_order_acquire) == program->generation;
+        if (cancelledStart || (parentCaptured && parent.authoredStopInvalidated)) {
             for (auto index = transaction.firstEvent; index != UINT32_MAX; index = nextEvent_[index]) {
                 FoldEvent(decoded_[index], nullptr,
                     std::max(quantumStart, decoded_[index].executeFrame),

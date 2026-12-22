@@ -26,6 +26,19 @@ namespace harken {
 
 namespace {
 
+MediaContentMatch MatchPackMedia(bool leftExplicit, const PCMView& left, const PackMediaRange* leftRange,
+                                bool rightExplicit, const PCMView& right, const PackMediaRange* rightRange) {
+    if (leftExplicit && rightExplicit && !leftRange && !rightRange && left.Valid() && right.Valid())
+        return EqualResidentSamples(left, right) ? MediaContentMatch::Equal : MediaContentMatch::Different;
+    if (leftExplicit || rightExplicit) {
+        // A runtime media stream belongs to its specific file range or external locator.
+        // Byte comparison would open and read a stream during activation.
+        return (leftExplicit && rightExplicit && leftRange && leftRange == rightRange &&
+                left.Valid() == right.Valid()) ? MediaContentMatch::Equal : MediaContentMatch::Different;
+    }
+    return MatchMediaContent(left, leftRange, right, rightRange);
+}
+
 bool EqualPlanarSamples(const PCMView& view, const float* samples) noexcept {
     PCMView source = view;
     source.encoded = nullptr;
@@ -558,6 +571,7 @@ VnResult PackTable::Load(const char* utf8Path, PCMRegistry& registry,
         entry.soundId = e.soundId;
         entry.mediaChecksum = e.blobChecksum;
         entry.mediaChecksumKnown = true;
+        entry.explicitMediaReference = e.explicitMediaReference;
         entry.flags = e.flags;
         entry.frameCount = e.frameCount;
         entry.loopStartFrame = e.loopStartFrame;
@@ -745,6 +759,7 @@ VnResult PackTable::PrepareReplace(VnPackHandle handle, const char* utf8Path,
         entry.soundId = e.soundId;
         entry.mediaChecksum = e.blobChecksum;
         entry.mediaChecksumKnown = true;
+        entry.explicitMediaReference = e.explicitMediaReference;
         entry.flags = e.flags;
         entry.frameCount = e.frameCount;
         entry.loopStartFrame = e.loopStartFrame;
@@ -1229,6 +1244,7 @@ VnResult PackTable::PrepareCanonicalSet(
                 next.soundId = media.soundId;
                 next.mediaChecksum = media.blobChecksum;
                 next.mediaChecksumKnown = true;
+                next.explicitMediaReference = media.explicitMediaReference;
                 next.flags = media.flags;
                 next.frameCount = media.frameCount;
                 next.loopStartFrame = media.loopStartFrame;
@@ -1287,7 +1303,8 @@ VnResult PackTable::PrepareCanonicalSet(
             if (left.prepared != nullptr && right.prepared != nullptr &&
                 left.prepared->SharesEntry(*right.prepared))
                 return MediaContentMatch::Equal;
-            return MatchMediaContent(left.View(), left.Range(), right.View(), right.Range());
+            return MatchPackMedia(a.explicitMediaReference, left.View(), left.Range(),
+                                  b.explicitMediaReference, right.View(), right.Range());
         };
         std::vector<std::size_t> memberOrder(members.size());
         for (std::size_t i = 0; i < members.size(); ++i) memberOrder[i] = i;
@@ -1310,7 +1327,8 @@ VnResult PackTable::PrepareCanonicalSet(
                     const auto loop = CanonicalPcmLoop(media);
                     if (!source.prepared->IsPrepared() || source.prepared->SoundId() != media.soundId ||
                         facts.sampleRate != media.sampleRate || facts.channelCount != media.channelCount ||
-                        facts.frames != media.frameCount || (view.Valid() && view.stride != 1) ||
+                        facts.frames != media.frameCount || (view.Valid() && view.stride != 1 &&
+                        !(media.explicitMediaReference && view.stride == media.channelCount)) ||
                         facts.loop.startFrame != loop.startFrame || facts.loop.endFrame != loop.endFrame)
                         return VN_INVALID_ARG;
                 } else {
@@ -1356,7 +1374,8 @@ VnResult PackTable::PrepareCanonicalSet(
                 old.loopStartFrame != media.loopStartFrame || old.loopEndFrame != media.loopEndFrame)
                 return MediaContentMatch::Different;
             const auto range = old.registration.Range();
-            return MatchMediaContent(old.registration.View(), range.get(), source.View(), source.Range());
+            return MatchPackMedia(old.explicitMediaReference, old.registration.View(), range.get(),
+                                  media.explicitMediaReference, source.View(), source.Range());
         };
         for (auto& [id, groups] : mediaUnion) {
             const auto cookie = registry.CookieOf(id);
@@ -1474,10 +1493,7 @@ VnResult PackTable::PrepareCanonicalSet(
     }
 }
 
-bool PackTable::FitsResidentMediaBudget(const PreparedSetMutation& prepared, std::uint64_t limit,
-                                       std::uint64_t newResidentPcmBytes) const {
-    if (newResidentPcmBytes > limit) return false;
-    std::uint64_t available = limit - newResidentPcmBytes;
+bool PackTable::FitsResidentMediaBudget(const PreparedSetMutation& prepared, std::uint64_t available) const {
     std::unordered_set<const void*> counted;
     const auto admit = [&](const void* owner, std::uint64_t bytes) {
         if (!owner || !counted.insert(owner).second) return true;
@@ -1648,7 +1664,8 @@ VnResult PackTable::PrepareCanonicalMedia(
             const auto facts = prepared->Facts();
             if (!prepared->IsPrepared() || prepared->SoundId() != media.soundId ||
                 facts.sampleRate != media.sampleRate || facts.channelCount != media.channelCount ||
-                facts.frames != media.frameCount || (candidate.Valid() && candidate.stride != 1) ||
+                facts.frames != media.frameCount || (candidate.Valid() && candidate.stride != 1 &&
+                        !(media.explicitMediaReference && candidate.stride == media.channelCount)) ||
                 facts.loop.startFrame != loop.startFrame || facts.loop.endFrame != loop.endFrame)
                 return VN_INVALID_ARG;
         } else {
@@ -1675,7 +1692,8 @@ VnResult PackTable::PrepareCanonicalMedia(
                 old.loopStartFrame != media.loopStartFrame || old.loopEndFrame != media.loopEndFrame)
                 return MediaContentMatch::Different;
             const auto oldRange = old.registration.Range();
-            const auto match = MatchMediaContent(old.registration.View(), oldRange.get(), candidate, range);
+            const auto match = MatchPackMedia(old.explicitMediaReference, old.registration.View(), oldRange.get(),
+                                             media.explicitMediaReference, candidate, range);
             if (match == MediaContentMatch::Equal) matching = old.registration;
             return match;
         };
@@ -2411,7 +2429,8 @@ VnResult PackTable::LookupExact(
 VnResult PackTable::LookupExactReference(
     PackResourceRevisionToken resourceToken, VnSoundId soundId,
     const PCMRegistry& registry, PCMRegistry::PackReference* out,
-    std::uint64_t* mediaChecksum, bool* checksumKnown) const noexcept {
+    std::uint64_t* mediaChecksum, bool* checksumKnown, bool* explicitMediaReference) const noexcept {
+    if (explicitMediaReference) *explicitMediaReference = false;
     if (checksumKnown != nullptr) *checksumKnown = false;
     if (mediaChecksum != nullptr) *mediaChecksum = 0;
     if (resourceToken == 0 || out == nullptr) {
@@ -2430,6 +2449,7 @@ VnResult PackTable::LookupExactReference(
                     if (metadata.soundId == soundId) {
                         if (mediaChecksum != nullptr) *mediaChecksum = metadata.mediaChecksum;
                         if (checksumKnown != nullptr) *checksumKnown = metadata.mediaChecksumKnown;
+                        if (explicitMediaReference) *explicitMediaReference = metadata.explicitMediaReference;
                         break;
                     }
                 return VN_OK;
@@ -2440,6 +2460,7 @@ VnResult PackTable::LookupExactReference(
                 *out = entry.registration;
                 if (mediaChecksum != nullptr) *mediaChecksum = entry.mediaChecksum;
                 if (checksumKnown != nullptr) *checksumKnown = entry.mediaChecksumKnown;
+                if (explicitMediaReference) *explicitMediaReference = entry.explicitMediaReference;
                 return VN_OK;
             }
         }
@@ -2454,6 +2475,7 @@ VnResult PackTable::LookupExactReference(
                 *out = entry.registration;
                 if (mediaChecksum != nullptr) *mediaChecksum = entry.mediaChecksum;
                 if (checksumKnown != nullptr) *checksumKnown = entry.mediaChecksumKnown;
+                if (explicitMediaReference) *explicitMediaReference = entry.explicitMediaReference;
                 return VN_OK;
             }
             if (entry.soundId != soundId ||
@@ -2465,6 +2487,7 @@ VnResult PackTable::LookupExactReference(
                 *out = reference;
                 if (mediaChecksum != nullptr) *mediaChecksum = entry.mediaChecksum;
                 if (checksumKnown != nullptr) *checksumKnown = entry.mediaChecksumKnown;
+                if (explicitMediaReference) *explicitMediaReference = entry.explicitMediaReference;
                 return VN_OK;
             }
         }
@@ -2488,7 +2511,8 @@ VnResult PackTable::LookupExactClosure(
 VnResult PackTable::LookupExactClosureReference(
     PackResourceClosureToken closureToken, VnSoundId soundId,
     const PCMRegistry& registry, PCMRegistry::PackReference* out,
-    std::uint64_t* mediaChecksum, bool* checksumKnown) const noexcept {
+    std::uint64_t* mediaChecksum, bool* checksumKnown, bool* explicitMediaReference) const noexcept {
+    if (explicitMediaReference) *explicitMediaReference = false;
     if (checksumKnown != nullptr) *checksumKnown = false;
     if (mediaChecksum != nullptr) *mediaChecksum = 0;
     if (out == nullptr || closureToken == 0) {
@@ -2505,7 +2529,7 @@ VnResult PackTable::LookupExactClosureReference(
         ResourceClosureTokens(rowIndex);
     for (std::size_t i = 0; i < row->resourceCount; ++i) {
         const VnResult result = LookupExactReference(stored[i], soundId, registry, out,
-                                                     mediaChecksum, checksumKnown);
+                                                     mediaChecksum, checksumKnown, explicitMediaReference);
         if (result == VN_OK) {
             return VN_OK;
         }

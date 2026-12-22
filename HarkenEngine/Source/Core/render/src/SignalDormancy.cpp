@@ -98,6 +98,95 @@ struct SignalRenderPlan::DormantState {
     std::uint64_t observedHistory = 0, observedMutation = 0, observedBlock = 0;
     bool sleepProof = false;
     std::atomic<bool> captured{false};
+
+    std::vector<std::uint8_t> Project(const SignalRenderPlan& next, const Continuity* live = nullptr,
+                                      DormantRestore* restore = nullptr) const {
+        struct Component {
+            std::uint32_t parent;
+            bool touched = false, compatible = true;
+        };
+        std::vector<Component> groups(nodes.size());
+        for (std::uint32_t i = 0; i < nodes.size(); ++i) groups[i].parent = i;
+        const auto root = [&](std::uint32_t i) {
+            while (groups[i].parent != i) {
+                groups[i].parent = groups[groups[i].parent].parent;
+                i = groups[i].parent;
+            }
+            return i;
+        };
+        for (const auto& edge : connections) {
+            const auto a = root(edge.source), b = root(edge.target);
+            if (a != b) groups[b].parent = a;
+        }
+        const auto sameProof = [](const SignalMemberProof& a, const SignalMemberProof& b) {
+            return a.stableId == b.stableId && a.propertyFingerprint == b.propertyFingerprint &&
+                SameDefinitionSource(a.source, b.source);
+        };
+        std::vector<std::uint32_t> savedFor(next.nodes_.size(), UINT32_MAX);
+        for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+            const auto& saved = nodes[i];
+            const auto& old = saved.definition;
+            auto& group = groups[root(i)];
+            bool found = false;
+            for (std::uint32_t j = 0; j < next.nodes_.size(); ++j) {
+                const auto& node = next.nodes_[j];
+                if (node.kind != old.kind || node.stableId != old.stableId) continue;
+                group.touched = true;
+                if (found || savedFor[j] != UINT32_MAX || node.stableId == VnObjectId{} ||
+                    node.busId != old.busId || node.busGeneration != old.busGeneration ||
+                    saved.receiver != (node.target != UINT32_MAX) ||
+                    (live && live->nodes[j] != UINT32_MAX)) group.compatible = false;
+                found = true;
+                savedFor[j] = i;
+                if (!restore || !group.compatible) continue;
+                for (const auto& proof : next.membership_)
+                    if (proof.node == j && std::none_of(saved.membership.begin(), saved.membership.end(),
+                        [&](const auto& other) { return sameProof(proof, other); })) group.compatible = false;
+                for (const auto& proof : saved.membership)
+                    if (std::none_of(next.membership_.begin(), next.membership_.end(),
+                        [&](const auto& other) { return other.node == j && sameProof(proof, other); }))
+                        group.compatible = false;
+            }
+            if (!found) group.compatible = false;
+        }
+        std::vector<std::uint32_t> edgeFor(connections.size(), UINT32_MAX);
+        for (std::uint32_t i = 0; i < next.relations_.size(); ++i) {
+            const auto& edge = next.relations_[i];
+            const auto source = savedFor[edge.source], target = savedFor[edge.target];
+            bool matched = false;
+            for (std::uint32_t j = 0; j < connections.size(); ++j) {
+                const auto& saved = connections[j];
+                if (edge.stableId == VnObjectId{} || saved.id != edge.stableId) continue;
+                auto& group = groups[root(saved.source)];
+                group.touched = true;
+                if (saved.source != source || saved.target != target || edgeFor[j] != UINT32_MAX ||
+                    (live && live->connections[i] != UINT32_MAX)) {
+                    group.compatible = false;
+                    continue;
+                }
+                matched = true;
+                edgeFor[j] = i;
+            }
+            if (!matched) {
+                if (source != UINT32_MAX) groups[root(source)].compatible = false;
+                if (target != UINT32_MAX) groups[root(target)].compatible = false;
+            }
+        }
+        if (restore) {
+            for (std::uint32_t j = 0; j < connections.size(); ++j)
+                if (edgeFor[j] == UINT32_MAX) groups[root(connections[j].source)].compatible = false;
+            for (std::uint32_t j = 0; j < savedFor.size(); ++j) {
+                const auto i = savedFor[j];
+                if (i != UINT32_MAX && nodes[i].receiver && groups[root(i)].compatible)
+                    restore->receivers[j] = i;
+            }
+            for (std::uint32_t j = 0; j < connections.size(); ++j)
+                if (groups[root(connections[j].source)].compatible) restore->connections[edgeFor[j]] = j;
+        }
+        std::vector<std::uint8_t> consumed(nodes.size());
+        for (std::uint32_t i = 0; i < nodes.size(); ++i) consumed[i] = groups[root(i)].touched;
+        return consumed;
+    }
 };
 
 std::shared_ptr<SignalRenderPlan::DormantState> SignalRenderPlan::PrepareDormantState(
@@ -236,42 +325,7 @@ bool SignalRenderPlan::PrepareDormantContinuity(const SignalRenderPlan& previous
         restore.predecessor = previous.publicationIdentity_;
         restore.receivers.assign(nodes_.size(), UINT32_MAX);
         restore.connections.assign(relations_.size(), UINT32_MAX);
-        std::vector<std::uint32_t> matches(nodes_.size(), UINT32_MAX);
-        const auto sameProof = [](const SignalMemberProof& a, const SignalMemberProof& b) {
-            return a.stableId == b.stableId && a.propertyFingerprint == b.propertyFingerprint &&
-                SameDefinitionSource(a.source, b.source);
-        };
-        for (std::uint32_t i = 0; i < nodes_.size(); ++i) {
-            const auto& node = nodes_[i];
-            if (node.stableId == VnObjectId{}) continue;
-            for (std::uint32_t j = 0; j < state->nodes.size(); ++j) {
-                const auto& saved = state->nodes[j];
-                const auto& old = saved.definition;
-                if (node.kind != old.kind || node.stableId != old.stableId ||
-                    node.busId != old.busId || node.busGeneration != old.busGeneration) continue;
-                bool same = true;
-                for (const auto& proof : membership_)
-                    if (proof.node == i && std::none_of(saved.membership.begin(), saved.membership.end(),
-                        [&](const auto& other) { return sameProof(proof, other); })) same = false;
-                for (const auto& proof : saved.membership)
-                    if (std::none_of(membership_.begin(), membership_.end(),
-                        [&](const auto& other) { return other.node == i && sameProof(proof, other); })) same = false;
-                if (!same) continue;
-                matches[i] = j;
-                if (node.target != UINT32_MAX && saved.receiver && mapping->receivers[i] == UINT32_MAX)
-                    restore.receivers[i] = j;
-                break;
-            }
-        }
-        for (std::uint32_t i = 0; i < relations_.size(); ++i) {
-            if (mapping->connections[i] != UINT32_MAX || relations_[i].stableId == VnObjectId{}) continue;
-            const auto& relation = relations_[i];
-            for (std::uint32_t j = 0; j < state->connections.size(); ++j) {
-                const auto& old = state->connections[j];
-                if (relation.stableId == old.id && matches[relation.source] == old.source &&
-                    matches[relation.target] == old.target) { restore.connections[i] = j; break; }
-            }
-        }
+        state->Project(*this, mapping, &restore);
         for (const auto& existing : dormantRestores_) {
             if (existing.predecessor != restore.predecessor) continue;
             for (std::size_t i = 0; i < nodes_.size(); ++i)
@@ -301,28 +355,9 @@ bool SignalRenderPlan::PruneDormantState(std::shared_ptr<const DormantState> sta
     try {
         std::vector<std::uint32_t> remap(state->nodes.size(), UINT32_MAX);
         std::uint32_t kept = 0;
-        const auto sameProof = [](const SignalMemberProof& a, const SignalMemberProof& b) {
-            return a.stableId == b.stableId && a.propertyFingerprint == b.propertyFingerprint &&
-                SameDefinitionSource(a.source, b.source);
-        };
-        for (std::uint32_t i = 0; i < state->nodes.size(); ++i) {
-            const auto& saved = state->nodes[i];
-            const auto& old = saved.definition;
-            bool restored = false;
-            for (std::uint32_t j = 0; j < nodes_.size() && !restored; ++j) {
-                const auto& node = nodes_[j];
-                if (node.kind != old.kind || node.stableId != old.stableId ||
-                    node.busId != old.busId || node.busGeneration != old.busGeneration) continue;
-                restored = true;
-                for (const auto& proof : membership_)
-                    if (proof.node == j && std::none_of(saved.membership.begin(), saved.membership.end(),
-                        [&](const auto& other) { return sameProof(proof, other); })) restored = false;
-                for (const auto& proof : saved.membership)
-                    if (std::none_of(membership_.begin(), membership_.end(),
-                        [&](const auto& other) { return other.node == j && sameProof(proof, other); })) restored = false;
-            }
-            if (!restored) remap[i] = kept++;
-        }
+        const auto consumed = state->Project(*this);
+        for (std::uint32_t i = 0; i < consumed.size(); ++i)
+            if (!consumed[i]) remap[i] = kept++;
         if (kept == 0) { remaining.reset(); return true; }
         if (kept == state->nodes.size()) { remaining = std::move(state); return true; }
         auto next = std::make_shared<DormantState>();
