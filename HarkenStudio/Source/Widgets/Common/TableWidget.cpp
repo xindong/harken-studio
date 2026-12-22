@@ -1443,6 +1443,14 @@ bool TableWidget::eventFilter(QObject* watched, QEvent* event)
         event->ignore();
         return true;
     }
+    if (header_ && watched == header_ && event->type() == QEvent::ToolTip) {
+        const auto* help = static_cast<QHelpEvent*>(event);
+        for (const auto* label : labels_)
+            if (label->isVisible() && !label->toolTip().isEmpty() && label->geometry().contains(help->pos())) {
+                ToolTip::showText(help->globalPos(), label->toolTip(), header_);
+                return true;
+            }
+    }
     auto* widget = qobject_cast<QWidget*>(watched);
     if (widget && widget->parentWidget() == rows_) {
         if (event->type() == QEvent::DynamicPropertyChange) {

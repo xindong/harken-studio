@@ -6,6 +6,7 @@
 #include <QWidget>
 
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 class QToolButton;
@@ -36,7 +37,7 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    void setWeightVisible(bool visible);
+    void refreshColumns();
     QWidget* buildHeader();
     QWidget* buildFooter();
     QWidget* buildRow(int index, const SelectionEntry& occurrence, ProjectItem* child);
@@ -52,8 +53,8 @@ private:
     PlatformScope displayedPlatform() const;
     bool commitOccurrences(const std::vector<SelectionEntry>& edited);
     void moveRow(int from, int to);
-    void commitWeight(uint32_t stableOccurrenceOrdinal, int value);
-    void refreshWeightValues();
+    void editOccurrence(uint32_t stableOccurrenceOrdinal, const std::function<void(SelectionEntry&)>& edit);
+    void refreshValues();
     bool hasRowForChild(const QUuid& childGuid) const;
     ProjectItem* occurrenceTarget(const QUuid& childGuid) const;
     void rebuildRows();
@@ -66,7 +67,7 @@ private:
     std::vector<QWidget*> rowWidgets_;
     int selected_ = -1;
     bool weightVisible_ = true;
-    bool refreshingWeights_ = false;
+    bool repeatVisible_ = true;
     bool selfWriting_ = false;
     quint64 generation_ = 0;
 };

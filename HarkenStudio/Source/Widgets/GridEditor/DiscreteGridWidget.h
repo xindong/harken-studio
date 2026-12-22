@@ -33,7 +33,7 @@ public:
     bool commitAddAxis(const QUuid& variableId);
     bool commitRemoveAxis(int axis);
     bool commitReplaceAxis(int axis, const QUuid& variableId);
-    bool commitAddRow();
+    bool commitAddRow(const QUuid& target);
     bool commitRemoveRow(int row);
     bool commitMoveRow(int from, int to);
     bool commitReplaceRow(int row, const QUuid& target);
@@ -66,6 +66,7 @@ private:
     void rebuildReferenceWidgets();
     void refreshActions();
 
+    QUuid nextChild() const;
     std::vector<std::optional<float>> axisEvalValues() const;
     bool isNestedGridTarget(const QUuid& target) const;
     void requestAudition(const QUuid& target);

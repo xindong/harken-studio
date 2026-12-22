@@ -5,6 +5,7 @@
 #include "Components/VSelection.h"
 #include "Components/VTime.h"
 #include "Components/VTrack.h"
+#include "Components/VVariable.h"
 #include "Core/IPC/IPCServer.h"
 #include "Core/MemorySettingsStorage.h"
 #include "Core/ItemTypeCatalog.h"
@@ -16,18 +17,33 @@
 #include "LanguageContextService.h"
 #include "ProjectManager.h"
 #include "UndoCommands.h"
+#include "Widgets/Common/ValueSegmentedControl.h"
+#include "Widgets/GridEditor/DiscreteGridWidget.h"
+#include "Widgets/GridEditor/GridEditorPanel.h"
+#include "Widgets/GridEditor/SelectionListWidget.h"
+#include "Widgets/Inspector/InspectorCustomizationBootstrap.h"
+#include "Widgets/Inspector/InspectorPanel.h"
+#include "Widgets/Selector/ObjectRefWidget.h"
 
 #include <gtest/gtest.h>
 
+#include <QApplication>
+#include <QCheckBox>
 #include <QDataStream>
+#include <QDoubleSpinBox>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSpinBox>
+#include <QTableWidget>
 #include <QTemporaryDir>
+#include <QToolButton>
 
+#include <algorithm>
 #include <functional>
 #include <memory>
+#include <tuple>
 #include <vector>
 
 namespace harken::studio {
@@ -338,6 +354,178 @@ TEST_F(MusicAuthoringTest, BlendAndQueueKeepSeparatePlayTypes)
     EXPECT_TRUE(selection.isQueue());
     ASSERT_TRUE(set(container, "mode", 4).success);
     EXPECT_FALSE(set(container, "playType", 0).success);
+}
+
+TEST_F(MusicAuthoringTest, InspectorOffersWhatCanBeWritten)
+{
+    registerBuiltinInspectorCustomizations();
+    auto* segment = create(nullptr, "Bars", Type::Segment);
+    auto* track = create(segment, "Part", Type::Track);
+    auto* part = create(segment, "Lead", Type::Container);
+    auto* container = create(nullptr, "List", Type::Container);
+    auto* sound = create(container, "Hit", Type::Sound);
+    InspectorPanel panel;
+    const auto check = [&](ProjectItem* item) {
+        panel.showItemInspector(item);
+        for (const auto& [property, control, value] : {
+                 std::tuple{"loopCount", "prop_loopCount", QJsonValue(3)},
+                 std::tuple{"playType", "prop_playType", QJsonValue(1)},
+                 std::tuple{"time", "section_time", QJsonValue(QJsonObject{{QStringLiteral("inherit"), false}})}}) {
+            SCOPED_TRACE(property);
+            const auto editors = panel.findChildren<QWidget*>(QString::fromLatin1(control));
+            const bool offered = std::any_of(editors.begin(), editors.end(),
+                [&](const QWidget* editor) { return editor->isVisibleTo(&panel); });
+            UndoRedoManager::instance().clear();
+            EXPECT_EQ(offered, set(item, property, value).success);
+            UndoRedoManager::instance().undo();
+        }
+    };
+    for (ProjectItem* item : {segment, track, sound}) {
+        SCOPED_TRACE(item->name.toStdString());
+        check(item);
+    }
+    for (ProjectItem* item : {container, part})
+        for (const auto mode : {SelectionMode::Random, SelectionMode::Sequence, SelectionMode::Match, SelectionMode::Blend})
+            for (const auto playType : {SelectionPlayType::Single, SelectionPlayType::Queue}) {
+                SCOPED_TRACE(item->name.toStdString());
+                SCOPED_TRACE(static_cast<int>(mode));
+                SCOPED_TRACE(static_cast<int>(playType));
+                item->comp<VSelection>()->mode = mode;
+                item->comp<VSelection>()->playType = playType;
+                check(item);
+            }
+}
+
+TEST_F(MusicAuthoringTest, InspectorFollowsAContainerIntoASegment)
+{
+    registerBuiltinInspectorCustomizations();
+    auto* segment = create(nullptr, "Bars", Type::Segment);
+    auto* container = create(nullptr, "List", Type::Container);
+    InspectorPanel panel;
+    panel.showItemInspector(container);
+    const auto offered = [&](const char* name) {
+        return panel.findChild<QWidget*>(QString::fromLatin1(name))->isVisibleTo(&panel);
+    };
+    const auto expectOffered = [&](bool value) {
+        QApplication::processEvents();
+        for (const char* name : {"prop_playType", "section_time"}) EXPECT_EQ(offered(name), value) << name;
+    };
+    expectOffered(true);
+    ASSERT_TRUE(manager().moveItem(container, segment));
+    expectOffered(false);
+    ASSERT_TRUE(UndoRedoManager::instance().undo());
+    expectOffered(true);
+}
+
+TEST_F(MusicAuthoringTest, InspectorTimeShowsAndEditsTheEffectiveValue)
+{
+    registerBuiltinInspectorCustomizations();
+    auto* music = create(nullptr, "Music", Type::Container);
+    auto* segment = create(music, "Loop", Type::Segment);
+    InspectorPanel panel;
+    panel.showItemInspector(segment);
+    auto* inherit = panel.findChild<QCheckBox*>(QStringLiteral("inherit_Time"));
+    auto* tempo = panel.findChild<QDoubleSpinBox*>(QStringLiteral("prop_tempo"));
+    auto* numerator = panel.findChild<QSpinBox*>(QStringLiteral("prop_timeSignatureNumerator"));
+    const auto expectShown = [&](bool inherited) {
+        const auto& time = *segment->comp<VTime>();
+        EXPECT_EQ(time.inherit, inherited);
+        EXPECT_EQ(inherit->isChecked(), inherited);
+        EXPECT_EQ(tempo->isEnabled(), !inherited);
+        EXPECT_NEAR(tempo->value(), time.effective.tempo(), 0.001);
+        EXPECT_EQ(numerator->value(), time.effective.numerator);
+    };
+    expectShown(true);
+    ASSERT_TRUE(set(music, "time", QJsonObject{{QStringLiteral("tempo"), 97.5},
+                                               {QStringLiteral("timeSignature"), QStringLiteral("7/8")}}).success);
+    expectShown(true);
+    const TimeSettings inherited = segment->comp<VTime>()->effective;
+    expectReversible("turn inherit off", [&] { inherit->click(); });
+    expectShown(false);
+    EXPECT_EQ(segment->comp<VTime>()->effective, inherited);
+    expectReversible("edit the tempo", [&] { tempo->setValue(133.0); });
+    expectReversible("edit the time signature", [&] { numerator->setValue(5); });
+    expectShown(false);
+    ASSERT_TRUE(UndoRedoManager::instance().undo());
+    expectShown(false);
+    expectReversible("inherit again", [&] { inherit->click(); });
+    expectShown(true);
+    EXPECT_EQ(segment->comp<VTime>()->effective, inherited);
+}
+
+TEST_F(MusicAuthoringTest, QueueRowsEditRepeatInOneStep)
+{
+    auto* list = create(nullptr, "List", Type::Container);
+    create(list, "First", Type::Sound);
+    create(list, "Second", Type::Sound);
+    ASSERT_TRUE(set(list, "playType", 1).success);
+    SelectionListWidget editor;
+    editor.setBoundItem(list);
+    const auto controls = [&] {
+        return editor.findChildren<ValueSegmentedControl*>(QStringLiteral("selectionBehaviorRepeat"));
+    };
+    const auto expectShown = [&](uint32_t first, uint32_t second) {
+        const auto rows = list->comp<VSelection>()->activeRows();
+        ASSERT_EQ(rows.size(), 2u);
+        ASSERT_EQ(controls().size(), 2);
+        EXPECT_EQ(rows[0].repeat, first);
+        EXPECT_EQ(rows[1].repeat, second);
+        for (size_t row = 0; row < rows.size(); ++row) EXPECT_EQ(controls()[row]->value().toUInt(), rows[row].repeat);
+    };
+    expectShown(1, 1);
+    expectReversible("repeat endlessly", [&] {
+        for (auto* button : controls().front()->findChildren<QToolButton*>())
+            if (button->property("segmentPosition").toString() == QLatin1String("last")) button->click();
+    });
+    expectShown(0, 1);
+    expectReversible("count the repeats", [&] { emit controls().back()->segmentPicked(4); });
+    expectShown(0, 4);
+}
+
+TEST_F(MusicAuthoringTest, NoneRowsAreMatchedAndEditedLikeOthers)
+{
+    auto* state = create(nullptr, "State", Type::Variable);
+    auto* music = create(nullptr, "Music", Type::Container);
+    auto* explore = create(music, "Explore", Type::Sound);
+    auto* battle = create(music, "Battle", Type::Sound);
+    auto* other = create(nullptr, "Other", Type::Container);
+    ASSERT_TRUE(set(music, "mode", 4).success);
+    GridEditorPanel panel;
+    panel.bindItem(music);
+    auto& editor = *panel.discreteGrid();
+    const auto expectTargets = [&](const std::vector<QUuid>& targets) {
+        const auto rows = music->comp<VSelection>()->matchGrid().rows;
+        ASSERT_EQ(rows.size(), targets.size());
+        ASSERT_EQ(editor.table()->rowCount(), static_cast<int>(targets.size()));
+        for (size_t row = 0; row < targets.size(); ++row) {
+            EXPECT_EQ(rows[row].target, targets[row]);
+            const auto* target = manager().findItemByGuid(targets[row]);
+            const auto* reference = qobject_cast<ObjectRefWidget*>(editor.table()->cellWidget(static_cast<int>(row), 1));
+            EXPECT_EQ(reference->currentObjectID(), target ? target->objectID : 0u);
+        }
+    };
+    const auto edit = [&](const char* what, const std::function<bool()>& change) {
+        expectReversible(what, [&] { ASSERT_TRUE(change()); });
+        QApplication::processEvents();
+    };
+    edit("add a condition", [&] { return editor.commitAddAxis(state->guid); });
+    while (editor.table()->rowCount() > 0) edit("start empty", [&] { return editor.commitRemoveRow(0); });
+    edit("add a child", [&] { return editor.commitAddRow(explore->guid); });
+    edit("add another child", [&] { return editor.commitAddRow(battle->guid); });
+    edit("add None", [&] { return editor.commitAddRow({}); });
+    edit("match None by default", [&] {
+        return editor.commitCellEdit(2, 0, static_cast<int>(state->comp<VVariable>()->defaultValue));
+    });
+    expectTargets({explore->guid, battle->guid, {}});
+    EXPECT_EQ(editor.winnerRow(), 2);
+    edit("play a child instead", [&] { return editor.commitReplaceRow(2, explore->guid); });
+    expectTargets({explore->guid, battle->guid, explore->guid});
+    edit("back to None", [&] { return editor.commitReplaceRow(2, {}); });
+    edit("move a child away", [&] { return manager().moveItem(battle, other); });
+    expectTargets({explore->guid, {}, {}});
+    edit("delete a child", [&] { return manager().deleteItem(explore); });
+    expectTargets({{}, {}, {}});
+    EXPECT_EQ(editor.winnerRow(), 2);
 }
 
 TEST_F(MusicAuthoringTest, EnteringASegmentWrapsContentAndKeepsReferences)
