@@ -455,11 +455,11 @@
     },
     "timeline.parts": {
       "title": "Parts",
-      "body": "Each part of a Segment has its own row, numbered like the object tree. A Container is a group of parts that expands and collapses; the text on its right says how it chooses and when it is silent. Under each part in a group is the condition it plays under; Not used means no list row points to it.\n\nHold Ctrl or Shift to select several parts, then use New Parent Container in the context menu to group them. Parts are reordered within their group, by dragging or with Alt+Up and Alt+Down."
+      "body": "Each part of a Segment has its own row, numbered like the object tree. A Container is a group of parts that expands and collapses; the text on its right says how it chooses and, when it has a None row, which values are silent. The group is also silent for Variable values that no row matches. Under each part in a group is the condition it plays under; Not used means no list row points to it.\n\nHold Ctrl or Shift to select several parts, then use New Parent Container in the context menu to group them. Parts are reordered within their group, by dragging or with Alt+Up and Alt+Down."
     },
     "timeline.clips": {
       "title": "Timeline Clips",
-      "body": "Drop an object on a Track to place a clip. Drop it on a group or on empty space to add it as a new part: a Sound, Segment, or Queue gets its own Track, and the rows that will appear are shown before you let go.\n\nA clip plays its object from the object's Entry. A pickup before that Entry is not played in the clip; the tooltip says how long it is."
+      "body": "Drop an object on a Track to place a clip where you let go; an object from elsewhere moves into the Track. Drop it on a group or on empty space to add it as a new part: a Sound, Segment, or Queue gets its own Track, and the rows that will appear are shown before you let go.\n\nA clip plays its object from the object's Entry. A pickup before that Entry is not played in the clip; the tooltip says how long it is."
     }
   }
 }

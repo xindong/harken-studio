@@ -39,6 +39,7 @@
 #include "Core/UndoCommands.h"
 #include "Widgets/Common/DecimalSpinBox.h"
 #include "Widgets/Common/FocusFilter.h"
+#include "Widgets/Shared/PartArrivalText.h"
 #include "Widgets/Shared/ProjectItemMime.h"
 
 #include <QEvent>
@@ -88,7 +89,7 @@ namespace {
 
 constexpr int kScrollSteps = 1000000;
 constexpr double kMinimumViewNanoseconds = 1000.0;
-constexpr double kLeadingRoomDivisor = 16.0;
+constexpr double kEdgeRoomDivisor = 16.0;
 
 void clearLayout(QLayout* layout)
 {
@@ -1003,6 +1004,7 @@ void TimelineEditorPanel::followOrigin()
     if (playhead_) *playhead_ -= moved;
     if (cursorDrag_) cursorDrag_->originalCoordinate -= moved;
     endMarkerDrag(true);
+    canvas_->cancelClipDrag();
     heldView_ = TimelineSpan{viewStart_.nanoseconds, viewStart_.shifted(span).rounded()};
     viewRangeValid_ = false;
     zoomPercent_ = NanosecondPosition{viewOriginCoordinate()}.distanceTo(contentEndCoordinate()) / span * 100.0;
@@ -2152,6 +2154,27 @@ int64_t TimelineEditorPanel::viewOriginCoordinate() const
     return viewRange().start;
 }
 
+bool TimelineEditorPanel::arrivesInTrack(const ProjectItem* target, int laneIndex) const
+{
+    return target && isTrackLane(laneIndex) && target->parent != laneItem(laneIndex);
+}
+
+bool TimelineEditorPanel::validateTrackArrival(const ProjectItem* target, int laneIndex, QString* error) const
+{
+    return ProjectManager::instance().validateMoveConstraints(target, laneItem(laneIndex), error);
+}
+
+void TimelineEditorPanel::moveIntoTrack(const ProjectItem* target, int laneIndex, int64_t start)
+{
+    QTimer::singleShot(0, this, [this, item = target->guid, track = laneGuid(laneIndex), start] {
+        auto& manager = ProjectManager::instance();
+        ProjectItem* moving = manager.findItemByGuid(item);
+        ProjectItem* destination = manager.findItemByGuid(track);
+        if (moving && destination && !TimelineParts::place(*moving, *destination, start))
+            rejectInteraction(tr("The object could not be added here."));
+    });
+}
+
 bool TimelineEditorPanel::validateClipTarget(ProjectItem* target, int laneIndex,
                                              QString* error) const
 {
@@ -2658,7 +2681,7 @@ QList<ProjectItem*> TimelineEditorPanel::lanesForMenu(int index)
     QList<ProjectItem*> items;
     for (const TimelineLane& row : lanes_)
         if (selectedLanes_.contains(row.guid)) items.append(row.item);
-    return items;
+    return TimelineParts::withoutNested(items);
 }
 
 QMenu* TimelineEditorPanel::createLaneMenu(int index)
@@ -2668,10 +2691,12 @@ QMenu* TimelineEditorPanel::createLaneMenu(int index)
 
 void TimelineEditorPanel::addPartActions(QMenu& menu, ProjectItem* parent)
 {
-    menu.addAction(tr("New Track"), this, [this, parent] { addTrack(parent); })
-        ->setObjectName(QStringLiteral("timelineAddTrack"));
+    const auto resolve = [guid = parent->guid] { return ProjectManager::instance().findItemByGuid(guid); };
+    menu.addAction(tr("New Track"), this, [this, resolve] {
+        if (ProjectItem* parent = resolve()) addTrack(parent);
+    })->setObjectName(QStringLiteral("timelineAddTrack"));
     TimelineParts::addModeMenu(menu, tr("New Container"), QStringLiteral("timelineAddContainer"), true,
-        [this, parent](SelectionMode mode) { addContainer(parent, mode); });
+        [this, resolve](SelectionMode mode) { if (ProjectItem* parent = resolve()) addContainer(parent, mode); });
 }
 
 int TimelineEditorPanel::siblingLane(int index, const ProjectItem* parent) const
@@ -2860,6 +2885,16 @@ bool TimelineEditorPanel::deleteSelectedClips()
     return true;
 }
 
+bool TimelineEditorPanel::acceptAudioArrival(const QMimeData* mime, int index, bool commit, QString* message)
+{
+    const TimelineLane* row = lane(index);
+    const QStringList files = AudioImportGate::extractAudioFiles(mime);
+    if (!row || !row->group || files.isEmpty()) return false;
+    *message = tr("Import into %1").arg(row->name) + QLatin1Char('\n')
+        + PartArrivalText::importPreview(static_cast<int>(files.size()), row->item);
+    return !commit || importAudioParts(files, index);
+}
+
 bool TimelineEditorPanel::importAudioParts(const QStringList& files, int laneIndex)
 {
     ProjectItem* group = arrivalParent(laneIndex);
@@ -2894,6 +2929,7 @@ bool TimelineEditorPanel::importAudioFiles(const QStringList& files, int laneInd
         rejectInteraction(tr("Could not resolve an import target for the dropped files."));
         return false;
     }
+    const int64_t origin = bounds()->originShift;
     auto* command = ImportAssetsCommand::pushImport(files, binding, placement.parent);
     if (!command || command->successCount() <= 0) {
         rejectInteraction(tr("Audio import failed."));
@@ -2908,7 +2944,7 @@ bool TimelineEditorPanel::importAudioFiles(const QStringList& files, int laneInd
         const auto clip = std::find_if(clips.begin(), clips.end(),
             [sound](const Clip& entry) { return entry.targetGuid == sound->guid; });
         if (clip == clips.end()
-            || !moveClip(laneIndex, clip->clipGuid, laneIndex, start, disableSnap))
+            || !moveClip(laneIndex, clip->clipGuid, laneIndex, start - (bounds()->originShift - origin), disableSnap))
             return false;
         placed = true;
     }
@@ -3471,8 +3507,10 @@ void TimelineEditorPanel::finishLaneResize(bool cancel)
     if (!laneResizeDrag_) return;
     const auto drag = *laneResizeDrag_;
     laneResizeDrag_.reset();
-    auto* bar = laneResizeBars_[drag.lane];
-    bar->releaseMouse();
+    const auto bar = std::find_if(laneResizeBars_.begin(), laneResizeBars_.end(),
+        [&drag](const QFrame* candidate) { return candidate->property("laneIndex").toInt() == drag.lane; });
+    if (bar == laneResizeBars_.end()) return;
+    (*bar)->releaseMouse();
     if (cancel) {
         const auto guid = laneGuid(drag.lane);
         if (drag.storedHeight > 0)
@@ -3482,7 +3520,7 @@ void TimelineEditorPanel::finishLaneResize(bool cancel)
         syncLaneGeometry();
         refreshTimelinePaint();
     }
-    QtControlSkin::setSemanticProperty(bar, "highlighted", bar->underMouse());
+    QtControlSkin::setSemanticProperty(*bar, "highlighted", (*bar)->underMouse());
 }
 
 int64_t TimelineEditorPanel::contentEndCoordinate() const
@@ -3526,8 +3564,9 @@ const TimelineSpan& TimelineEditorPanel::viewRange() const
     TimelineSpan range = contentExtent();
     range.end = std::max(range.end, range.start + TimelineCoordinates::fromSeconds(
         VSegment::kDefaultDurationSeconds, effectiveTimeSpec(0)).value);
-    range.start = NanosecondPosition{range.start}.shifted(
-        std::floor(-NanosecondPosition{range.start}.distanceTo(range.end) / kLeadingRoomDivisor)).nanoseconds;
+    const double room = std::ceil(NanosecondPosition{range.start}.distanceTo(range.end) / kEdgeRoomDivisor);
+    range.start = NanosecondPosition{range.start}.shifted(-room).nanoseconds;
+    range.end = NanosecondPosition{range.end}.shifted(room).nanoseconds;
     if (heldView_) {
         range.start = std::min(range.start, heldView_->start);
         range.end = std::max(range.end, heldView_->end);

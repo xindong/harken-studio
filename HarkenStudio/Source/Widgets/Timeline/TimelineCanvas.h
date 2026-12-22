@@ -44,6 +44,7 @@ public:
     void restoreSelectedClips(const QSet<QUuid>& guids, const QUuid& anchor);
     const TimelineRenderData& lastRenderData() const { return lastRenderData_; }
     bool isGestureActive() const;
+    void cancelClipDrag();
     void clearHover();
     void invalidateWaveforms();
     int previewLane() const { return previewLane_; }
@@ -115,7 +116,6 @@ private:
     void applyDragPreview(const QPoint& pos, bool disableSnap);
     void scrollDrag();
     void commitDrag();
-    void cancelGesture();
     bool clipSelected(const QUuid& guid) const;
     std::vector<int> trackLanes() const;
     int laneAfter(int laneIndex, int steps) const;
@@ -123,6 +123,7 @@ private:
     int destinationLaneAt(int y) const;
     int previewLaneForClip(const GestureClip& clip) const;
     void updateHoverCursor(const QPoint& pos);
+    void cancelGesture();
     void editClipStart(int laneIndex, const QUuid& guid);
     bool acceptDrop(const QMimeData* mime, const QPoint& point, bool commit,
                     Qt::KeyboardModifiers modifiers);

@@ -683,9 +683,20 @@ TableGroupHeader* TableWidget::createGroupHeader(const QString& text, const Tabl
 void TableWidget::setRowMoveHandler(std::function<void(int, int)> handler,
                                     std::function<bool(int, int)> guard)
 {
+    setNestedRowMoveHandler([handler = std::move(handler)](int from, int to) {
+        handler(from, to);
+        return to;
+    }, std::move(guard), {});
+}
+
+void TableWidget::setNestedRowMoveHandler(std::function<int(int, int)> handler,
+                                          std::function<bool(int, int)> guard,
+                                          std::function<int(int, int)> step)
+{
     cancelRowMove();
     rowMoveHandler_ = std::move(handler);
     rowMoveGuard_ = std::move(guard);
+    rowStep_ = std::move(step);
     qApp->installEventFilter(this);
 }
 
@@ -965,12 +976,12 @@ void TableWidget::moveRow(int from, int to)
         const auto generation = selectionGeneration_;
         const QPointer<TableWidget> self(this);
         const auto handler = rowMoveHandler_;
-        handler(from, to);
+        const int landed = handler(from, to);
         if (self)
-            QTimer::singleShot(0, this, [this, model, generation, to] {
+            QTimer::singleShot(0, this, [this, model, generation, landed] {
                 if (model != view_->model() || generation != selectionGeneration_) return;
                 for (const auto& index : movableViewRows()) {
-                    if (index.row() != to) continue;
+                    if (index.row() != landed) continue;
                     view_->selectionModel()->setCurrentIndex(index,
                         QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
                     view_->scrollTo(index);
@@ -983,11 +994,11 @@ void TableWidget::moveRow(int from, int to)
     const bool restoreFocus = focusWidget() && focusWidget()->property("dragHandleRow").isValid();
     const QPointer<TableWidget> self(this);
     const auto handler = rowMoveHandler_;
-    handler(from, to);
+    const int landed = handler(from, to);
     if (self && restoreFocus)
-        QTimer::singleShot(0, this, [this, to] {
+        QTimer::singleShot(0, this, [this, landed] {
             for (auto* number : movableRows())
-                if (number->property("dragHandleRow").toInt() == to) {
+                if (number->property("dragHandleRow").toInt() == landed) {
                     number->setFocus(Qt::OtherFocusReason);
                     break;
                 }
@@ -1614,8 +1625,8 @@ bool TableWidget::eventFilter(QObject* watched, QEvent* event)
         const int from = isNumber ? widget->property("dragHandleRow").toInt() : viewNumber.row();
         const int position = rows.indexOf(from);
         if (position < 0) return false;
-        const int up = position > 0 ? rows[position - 1] : -1;
-        const int down = position + 1 < rows.size() ? rows[position + 1] : -1;
+        const int up = rowStep_ ? rowStep_(from, -1) : position > 0 ? rows[position - 1] : -1;
+        const int down = rowStep_ ? rowStep_(from, 1) : position + 1 < rows.size() ? rows[position + 1] : -1;
         if (event->type() == QEvent::KeyPress) {
             auto* key = static_cast<QKeyEvent*>(event);
             if (key->modifiers() == Qt::AltModifier && (key->key() == Qt::Key_Up || key->key() == Qt::Key_Down)) {

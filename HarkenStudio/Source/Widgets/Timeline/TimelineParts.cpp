@@ -2,18 +2,21 @@
 
 #include "Core/ActionManager.h"
 #include "Core/Components/VSelection.h"
+#include "Core/Components/VTrack.h"
 #include "Core/ItemTypeCatalog.h"
 #include "Core/ItemTypeIcons.h"
 #include "Core/PartConditions.h"
 #include "Core/PartLayer.h"
 #include "Core/ProjectManager.h"
 #include "Core/StructureSettlement.h"
+#include "Core/Timeline/TimelineEditing.h"
 #include "Core/UndoCommands.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMenu>
 #include <QObject>
+#include <QSet>
 
 #include <algorithm>
 #include <utility>
@@ -93,20 +96,20 @@ bool contains(const ProjectItem& ancestor, const ProjectItem& item)
     return false;
 }
 
-void appendPreview(const ProjectItem& item, const PartArrival& arrival, const QString& number, int depth,
-                   std::vector<TimelineArrivingPart>* parts)
+void appendPreview(const ProjectItem& item, const QString& name, const PartArrival& arrival, const QString& number,
+                   int depth, std::vector<TimelineArrivingPart>* parts)
 {
     const bool wrapped = std::find(arrival.wrapped.begin(), arrival.wrapped.end(), &item) != arrival.wrapped.end();
     if (wrapped) {
-        parts->push_back({number, item.name, QObject::tr("new Track around %1").arg(item.name),
+        parts->push_back({number, name, QObject::tr("new Track around %1").arg(item.name),
                           iconForItemType(ProjectItem::Type::Track), depth, true});
         return;
     }
-    parts->push_back({number, item.name, PartConditions::summaryOf(item), iconForItem(item), depth});
+    parts->push_back({number, name, PartConditions::summaryOf(item), iconForItem(item), depth});
     if (item.type != ProjectItem::Type::Container) return;
     int ordinal = 0;
     for (const auto& child : item.children)
-        appendPreview(*child, arrival, QStringLiteral("%1.%2").arg(number).arg(++ordinal), depth + 1, parts);
+        appendPreview(*child, child->name, arrival, QStringLiteral("%1.%2").arg(number).arg(++ordinal), depth + 1, parts);
 }
 
 }
@@ -199,14 +202,44 @@ bool add(const QList<ProjectItem*>& items, ProjectItem& destination)
     }) != nullptr;
 }
 
+bool place(ProjectItem& item, ProjectItem& track, int64_t start)
+{
+    auto& manager = ProjectManager::instance();
+    return asOneStep(QObject::tr("Place %1").arg(item.name), [&](ProjectItem** created) {
+        const TimelineBounds& timeline = *TimelineEditing::boundsOf(TimelineEditing::timelineOwner(&track));
+        const int64_t origin = timeline.originShift;
+        if (!manager.moveItem(&item, &track)) return false;
+        const int64_t position = start - (timeline.originShift - origin);
+        const auto& clips = track.comp<VTrack>()->clips.items;
+        const auto clip = std::find_if(clips.begin(), clips.end(),
+            [&item](const Clip& entry) { return entry.targetGuid == item.guid; });
+        if (clip == clips.end()) return false;
+        auto result = TimelineEditing::resizeClip(&manager, &track, clip->clipGuid, position,
+                                                  TimelineEditing::initialClipLength(track, item, position));
+        if (!result.success) return false;
+        if (result.undoFn)
+            UndoRedoManager::instance().push(new RuntimeActionCommand(
+                result.undoText, std::move(result.undoFn), std::move(result.redoFn)));
+        *created = &item;
+        return true;
+    }) != nullptr;
+}
+
 std::vector<TimelineArrivingPart> preview(const QList<ProjectItem*>& items, const ProjectItem& destination,
                                           const QString& destinationNumber, int depth)
 {
     std::vector<TimelineArrivingPart> parts;
     int ordinal = static_cast<int>(destination.children.size());
     const QString prefix = destinationNumber.isEmpty() ? QString() : destinationNumber + QLatin1Char('.');
-    for (const ProjectItem* item : items)
-        appendPreview(*item, PartArrival::plan(*item, &destination), prefix + QString::number(++ordinal), depth, &parts);
+    QSet<QString> taken;
+    for (const ProjectItem* item : items) {
+        const PartArrival arrival = PartArrival::plan(*item, &destination);
+        const QString name = std::find(arrival.wrapped.begin(), arrival.wrapped.end(), item) != arrival.wrapped.end()
+            ? ProjectManager::instance().suggestUniqueName(ProjectItem::Type::Track, item->name, item, taken, &destination)
+            : item->name;
+        taken.insert(name);
+        appendPreview(*item, name, arrival, prefix + QString::number(++ordinal), depth, &parts);
+    }
     return parts;
 }
 

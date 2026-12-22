@@ -1190,6 +1190,11 @@ void TimelineCanvas::commitDrag()
     panel_->commitClipMoves(moves);
 }
 
+void TimelineCanvas::cancelClipDrag()
+{
+    if (dragMode_ == DragMode::Move || dragMode_ == DragMode::ResizeEnd) cancelGesture();
+}
+
 void TimelineCanvas::cancelGesture()
 {
     if (dragMode_ == DragMode::Cursor)
@@ -1296,12 +1301,12 @@ bool TimelineCanvas::acceptDrop(const QMimeData* mime, const QPoint& point, bool
                 panel_->rejectInteraction(blankAudioError);
             return false;
         }
-        if (const ProjectItem* group = panel_->arrivalParent(hit.laneIndex)) {
-            setDropFeedback(true, point.x(), hit.laneIndex,
-                            tr("Import into %1").arg(group->name) + QLatin1Char('\n')
-                                + PartArrivalText::importPreview(static_cast<int>(files.size()), group), true);
-            setCursor(Qt::DragCopyCursor);
-            return !commit || panel_->importAudioParts(files, hit.laneIndex);
+        if (panel_->arrivalParent(hit.laneIndex)) {
+            QString message;
+            const bool accepted = panel_->acceptAudioArrival(mime, hit.laneIndex, commit, &message);
+            setDropFeedback(true, point.x(), hit.laneIndex, message, accepted);
+            setCursor(accepted ? Qt::DragCopyCursor : Qt::ForbiddenCursor);
+            return accepted;
         }
         if (!panel_->isTrackLane(hit.laneIndex)) {
             const QString error = tr("Audio can only be imported into a Track.");
@@ -1347,7 +1352,9 @@ bool TimelineCanvas::acceptDrop(const QMimeData* mime, const QPoint& point, bool
     const uint32_t id = ProjectItemMime::readSingleObjectID(mime);
     ProjectItem* target = ProjectManager::instance().findItemByObjectID(id);
     QString error;
-    if (!panel_->validateClipTarget(target, hit.laneIndex, &error)) {
+    const bool arriving = panel_->arrivesInTrack(target, hit.laneIndex);
+    if (arriving ? !panel_->validateTrackArrival(target, hit.laneIndex, &error)
+                 : !panel_->validateClipTarget(target, hit.laneIndex, &error)) {
         setDropFeedback(true, dropX, hit.laneIndex, error, false);
         setCursor(Qt::ForbiddenCursor);
         if (commit)
@@ -1355,13 +1362,20 @@ bool TimelineCanvas::acceptDrop(const QMimeData* mime, const QPoint& point, bool
         return false;
     }
     setDropFeedback(true, dropX, hit.laneIndex,
-                    tr("Place %1 at %2")
-                        .arg(target->name,
-                             panel_->formatCoordinate(hit.laneIndex, start)),
+                    arriving
+                        ? tr("Move %1 into %2 and place it at %3")
+                              .arg(target->name, panel_->laneName(hit.laneIndex),
+                                   panel_->formatCoordinate(hit.laneIndex, start))
+                        : tr("Place %1 at %2")
+                              .arg(target->name, panel_->formatCoordinate(hit.laneIndex, start)),
                     true);
-    setCursor(Qt::DragCopyCursor);
+    setCursor(arriving ? Qt::DragMoveCursor : Qt::DragCopyCursor);
     if (!commit)
         return true;
+    if (arriving) {
+        panel_->moveIntoTrack(target, hit.laneIndex, start);
+        return true;
+    }
     return panel_->placeItem(target, hit.laneIndex, start, disableSnap);
 }
 

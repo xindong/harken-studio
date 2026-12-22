@@ -226,21 +226,20 @@ QList<PhysicalFolder*> ProjectTreeWidget::draggedFolders() const
 
 bool ProjectTreeWidget::canDropSelectionOn(ProjectItem* target) const
 {
-    if (!target || !panel_) return false;
-    const auto dragged = draggedItems();
-    if (dragged.isEmpty()) return false;
+    return !itemsAcceptedBy(target).isEmpty();
+}
 
-    for (ProjectItem* source : dragged) {
-        if (ProjectTreePanel::wouldCreateCycle(source, target))
-            continue;
-        if (source->parent == target)
-            continue;
-        if (source == ProjectManager::instance().getMasterBusItem())
-            continue;
-        if (ProjectManager::canBeChildOf(source->type, target->type))
-            return true;
-    }
-    return false;
+QList<ProjectItem*> ProjectTreeWidget::itemsAcceptedBy(ProjectItem* target) const
+{
+    if (!target || !panel_) return {};
+    QList<ProjectItem*> accepted = draggedItems();
+    accepted.removeIf([target](ProjectItem* source) {
+        return ProjectTreePanel::wouldCreateCycle(source, target)
+            || source->parent == target
+            || source == ProjectManager::instance().getMasterBusItem()
+            || !ProjectManager::canBeChildOf(source->type, target->type);
+    });
+    return accepted;
 }
 
 bool ProjectTreeWidget::canDropSelectionIntoFolderRow(QTreeWidgetItem* row) const
@@ -535,7 +534,8 @@ void ProjectTreeWidget::dragMoveEvent(QDragMoveEvent* event)
         highlightedItem_ = targetItem;
         viewport()->update();
         unsetCursor();
-        preview = PartArrivalText::preview(draggedItems(), ontoObject ? target : nullptr);
+        preview = ontoObject ? PartArrivalText::preview(itemsAcceptedBy(target), target)
+                             : PartArrivalText::preview(draggedItems(), nullptr);
     }
     else
     {

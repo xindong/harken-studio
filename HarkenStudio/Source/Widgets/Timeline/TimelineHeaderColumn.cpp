@@ -8,6 +8,7 @@
 #include "Widgets/Common/TableWidget.h"
 #include "Core/QtControlSkin.h"
 
+#include "Core/AssetPipeline/AudioImportGate.h"
 #include "Core/FontManager.h"
 #include "Core/ItemTypeIcons.h"
 #include "Core/ProjectManager.h"
@@ -40,7 +41,6 @@
 #include <QWheelEvent>
 
 #include <algorithm>
-#include <cstdlib>
 #include <utility>
 
 namespace harken::studio {
@@ -71,11 +71,14 @@ TimelineHeaderColumn::TimelineHeaderColumn(TimelineEditorPanel* panel, QWidget* 
     laneLayout_ = table_->rowsLayout();
     layout->addWidget(table_);
     layout->addStretch(1);
-    const auto landing = [this](int from, int to) {
-        return std::abs(to - from) == 1 ? panel_->laneStepTarget(from, to - from) : to;
-    };
-    table_->setRowMoveHandler([this, landing](int from, int to) { panel_->reorderLane(from, landing(from, to)); },
-                              [this, landing](int from, int to) { return panel_->canReorderLane(from, landing(from, to)); });
+    table_->setNestedRowMoveHandler(
+        [this](int from, int to) {
+            const QUuid moving = panel_->laneGuid(from);
+            panel_->reorderLane(from, to);
+            return panel_->laneIndex(moving);
+        },
+        [this](int from, int to) { return panel_->canReorderLane(from, to); },
+        [this](int from, int direction) { return panel_->laneStepTarget(from, direction); });
     table_->setRowSelectionHandler([this](QWidget* row) {
         panel_->selectLane(panel_->laneGuid(laneIndexOf(row)), true);
     });
@@ -348,8 +351,11 @@ void TimelineHeaderColumn::acceptDrag(QDropEvent* event, bool commit)
     const QPoint point = event->position().toPoint();
     const int lane = laneIndexOf(childAt(point));
     QString message;
-    if (ProjectItemMime::hasObjectIDs(event->mimeData()) && panel_->arrivalParent(lane)
-        && panel_->acceptArrival(event->mimeData(), lane, commit, &message)) {
+    const QMimeData* mime = event->mimeData();
+    const bool audio = AudioImportGate::mimeHasAudio(mime);
+    if (audio ? panel_->acceptAudioArrival(mime, lane, commit, &message)
+              : ProjectItemMime::hasObjectIDs(mime) && panel_->arrivalParent(lane)
+                  && panel_->acceptArrival(mime, lane, commit, &message)) {
         event->acceptProposedAction();
     } else {
         panel_->clearArrival();
@@ -362,7 +368,8 @@ void TimelineHeaderColumn::acceptDrag(QDropEvent* event, bool commit)
 void TimelineHeaderColumn::dragEnterEvent(QDragEnterEvent* event)
 {
     acceptDrag(event, false);
-    if (ProjectItemMime::hasObjectIDs(event->mimeData())) event->accept();
+    if (ProjectItemMime::hasObjectIDs(event->mimeData()) || AudioImportGate::mimeHasAudio(event->mimeData()))
+        event->accept();
 }
 
 void TimelineHeaderColumn::dragMoveEvent(QDragMoveEvent* event)

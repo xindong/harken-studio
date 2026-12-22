@@ -612,7 +612,7 @@ private:
             return false;
         for (const auto& change : timelines_) {
             if (manager.findItemByGuid(change.owner->guid) != change.owner
-                || captureTimeline(*change.owner) != (redo ? change.before : change.after)) {
+                || !holds(*change.owner, redo ? change.before : change.after)) {
                 emit manager.errorOccurred(QStringLiteral("The tracks changed after this clip move was prepared."));
                 return false;
             }
@@ -681,6 +681,14 @@ private:
             if (change.before.bounds != change.after.bounds)
                 emit manager.itemPropertyChanged(change.owner, QStringLiteral("markers"));
         return true;
+    }
+
+    static bool holds(ProjectItem& owner, const TimelineState& expected)
+    {
+        TimelineState current = captureTimeline(owner);
+        for (auto it = current.clips.begin(); it != current.clips.end(); ++it)
+            it->occurrenceOrdinalHighWater = expected.clips.value(it.key()).occurrenceOrdinalHighWater;
+        return current == expected;
     }
 
     std::vector<ProjectItem*> changedTracks() const
@@ -1070,10 +1078,11 @@ bool TimelineState::settle()
             if (!TimelineEditing::offset(marker.position, origin)) return false;
         bounds.originShift += origin;
     }
-    for (Marker& marker : bounds.markers.items)
-        if (marker.kind == MarkerKind::Exit)
-            marker.position = std::max<int64_t>(0, bounds.exitFollowsContent && span
-                ? span->end - origin : marker.position);
+    for (Marker& marker : bounds.markers.items) {
+        if (marker.kind != MarkerKind::Exit) continue;
+        if (bounds.exitFollowsContent && span) marker.position = std::max<int64_t>(0, span->end - origin);
+        else if (!entry) marker.position = std::max<int64_t>(0, marker.position);
+    }
     return true;
 }
 

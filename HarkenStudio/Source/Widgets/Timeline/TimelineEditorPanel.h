@@ -89,6 +89,7 @@ public:
     void addPartActions(QMenu& menu, ProjectItem* parent);
     ProjectItem* arrivalParent(int index) const;
     bool acceptArrival(const QMimeData* mime, int index, bool commit, QString* message);
+    bool acceptAudioArrival(const QMimeData* mime, int index, bool commit, QString* message);
     void clearArrival();
 
     int panelId() const { return panelId_; }
@@ -213,6 +214,9 @@ public:
     bool placeItem(ProjectItem* target, int laneIndex, int64_t start,
                    bool disableSnap = false);
     bool validateClipTarget(ProjectItem* target, int laneIndex, QString* error = nullptr) const;
+    bool arrivesInTrack(const ProjectItem* target, int laneIndex) const;
+    bool validateTrackArrival(const ProjectItem* target, int laneIndex, QString* error) const;
+    void moveIntoTrack(const ProjectItem* target, int laneIndex, int64_t start);
     bool moveClip(int sourceLaneIndex, const QUuid& clipGuid,
                   int destinationLaneIndex, int64_t start,
                   bool disableSnap = false);

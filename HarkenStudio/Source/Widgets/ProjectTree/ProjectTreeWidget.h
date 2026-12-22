@@ -29,6 +29,7 @@ public:
     ContextTopic contextTopicAt(const QPoint& pos) const override;
 
     bool canDropSelectionOn(ProjectItem* target) const;
+    QList<ProjectItem*> itemsAcceptedBy(ProjectItem* target) const;
     void showDropPreview(const QPoint& position, const QString& text);
     bool canDropSelectionAtBucketRoot(const QString& bucketKey) const;
     bool canDropSelectionIntoFolderRow(QTreeWidgetItem* row) const;
