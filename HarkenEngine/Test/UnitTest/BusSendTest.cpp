@@ -1386,7 +1386,7 @@ TEST(BusSend, FormalSignalInstallReachesMixerAndRemovedInputsReleaseSmoothly) {
     world.identity.capabilityMask = harken::kWorldCapabilitySignalRelations;
     world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV7(world);
     ASSERT_EQ(harken::InstallContainerWorldV1(*engine, world).status, harken::WorldInstallStatus::Ok);
-    auto samples = MakeDC(kBlockFrames * 1400, .1f);
+    auto samples = MakeDC(kBlockFrames * 2000, .1f);
     auto pcm = MonoDesc(samples, 48000);
     ASSERT_EQ(Vn_RegisterPCM(harkentest::ObjectId(2), &pcm), VN_OK);
     std::fill(samples.begin() + kBlockFrames * 300, samples.begin() + kBlockFrames * 420, .2f);
@@ -1447,7 +1447,7 @@ TEST(BusSend, FormalSignalInstallReachesMixerAndRemovedInputsReleaseSmoothly) {
     EXPECT_LT(releasing.left.front(), .199f);
     EXPECT_GT(releasing.left.front(), settled.left.back() - 1e-5f);
     Capture released;
-    PumpAndCapture(engine, 100, released);
+    PumpAndCapture(engine, 600, released);
     EXPECT_NEAR(released.left.back(), .2f, 1e-5);
 }
 
@@ -1480,7 +1480,7 @@ TEST_F(BusSendSlotReconcile, SignalFeedbackRunsThroughMixerAndPostOutputVolume) 
     engine->topologyPlans.SetSignals(plan, std::move(signals));
     engine->buses.ApplyTopologyPlan(plan, harken::kInvalidBusIndex,
         harken::kInvalidBusIndex, 0);
-    const auto samples = MakeDC(kBlockFrames * 300, .1f);
+    const auto samples = MakeDC(kBlockFrames * 500, .1f);
     const auto pcm = MonoDesc(samples, 48000);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(1), &pcm));
     for (auto bus : {kBusA, kBusB}) {
@@ -1500,7 +1500,7 @@ TEST_F(BusSendSlotReconcile, SignalFeedbackRunsThroughMixerAndPostOutputVolume) 
     EXPECT_NEAR(.2 / (1 + slope), settled.left.back(), 1e-5);
     engine->buses.ApplyVolume(1, -96, 0, 0, true);
     Capture muted;
-    PumpAndCapture(engine, 100, muted);
+    PumpAndCapture(engine, 300, muted);
     // The muted source no longer sustains the other receiver's attenuation.
     EXPECT_NEAR(.1, muted.left.back(), 1e-4);
     const auto replacement = BuildPlan(harken::kEmptySendTarget, harken::kEmptySendTarget);

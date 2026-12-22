@@ -25,6 +25,44 @@ void ExpectPlane(const float* actual, const Samples& expected) {
         EXPECT_FLOAT_EQ(expected[i], actual[i]) << i;
 }
 
+TEST(SignalBlockExchange, FanoutMatchesIndependentDetectorsAcrossRampsAndSilence) {
+    constexpr unsigned frames = 256;
+    constexpr harken::SignalBlockFormat format{2, frames, 48000, VN_CHANNEL_LAYOUT_STEREO};
+    SignalBlockExchange shared, separate;
+    const SignalConnectionInput fanout[]{{0, 0, 1}, {1, 0, 1}, {0, 1, 1}, {2, 1, 1}};
+    const SignalConnectionInput copies[]{{0, 0, 1}, {1, 0, 1}, {3, 1, 1}, {2, 1, 1}};
+    ASSERT_TRUE(shared.Prepare(format, 3, 2, fanout));
+    ASSERT_TRUE(separate.Prepare(format, 4, 2, copies));
+    std::array<float, frames> signal{}, other{}, zero{};
+    const float* common[]{zero.data(), signal.data()};
+    const float* distinct[]{other.data(), zero.data()};
+    for (unsigned i = 0; i < 72; ++i) {
+        SCOPED_TRACE(i);
+        for (auto* x : {&shared, &separate}) {
+            if (i == 8 || i == 11) ASSERT_TRUE(x->SetLevel(2, i == 8 ? 0.f : 1.f, 64));
+            if (i == 42) {
+                ASSERT_TRUE(x->SetLevel(0, .7f, 511));
+                ASSERT_TRUE(x->SetLevel(2, .7f, 511));
+            }
+            ASSERT_TRUE(x->BeginBlock({1, 2, 3, i, i * frames, frames}));
+        }
+        for (unsigned t = 0; t < 2; ++t) {
+            for (unsigned ch = 0; ch < 2; ++ch)
+                ASSERT_TRUE(std::equal(shared.Target(t, ch), shared.Target(t, ch) + frames, separate.Target(t, ch)));
+            ASSERT_TRUE(std::equal(shared.Impacts(t), shared.Impacts(t) + frames, separate.Impacts(t)));
+        }
+        signal.fill(i < 4 || i > 54 ? 0.f : i < 11 ? .55f : .65f);
+        other.fill(i == 17 ? 1.f : 0.f);
+        for (auto* x : {&shared, &separate}) {
+            ASSERT_TRUE(x->Capture(0, common, 0, frames));
+            ASSERT_TRUE(x->Capture(1, distinct, 0, frames));
+        }
+        ASSERT_TRUE(separate.Capture(3, common, 0, frames));
+        ASSERT_TRUE(shared.CommitBlock());
+        ASSERT_TRUE(separate.CommitBlock());
+    }
+}
+
 TEST(SignalBlockExchange, SignedMixReadsOneCompleteBlockAndPreservesSource) {
     SignalBlockExchange exchange;
     const SignalConnectionInput routes[]{{0, 0, .5f}, {1, 0, 1}, {0, 1, 2}};
