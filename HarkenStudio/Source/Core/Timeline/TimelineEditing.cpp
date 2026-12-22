@@ -148,14 +148,16 @@ std::optional<FixedLength> fixedLength(const ProjectItem& item);
 std::optional<FixedLength> fixedContainerLength(const ProjectItem& container)
 {
     const auto& selection = *container.comp<VSelection>();
-    if (selection.mode == SelectionMode::Match) return std::nullopt;
+    if (selection.mode == SelectionMode::Match || selection.isBlendByRegion()) return std::nullopt;
     std::vector<FixedLength> rows;
     for (const auto& row : selection.activeRows()) {
         const auto child = std::find_if(container.children.begin(), container.children.end(),
             [&row](const auto& candidate) { return candidate->guid == row.childGuid; });
         const auto length = child != container.children.end() ? fixedLength(**child) : std::nullopt;
         if (!length) return std::nullopt;
-        rows.push_back(*length);
+        const int64_t repeat = selection.isQueue() ? row.repeat : 1;
+        if (repeat == 0) return std::nullopt;
+        rows.push_back({length->body * repeat, length->tail});
     }
     if (rows.empty()) return std::nullopt;
     if (selection.mode == SelectionMode::Blend) {

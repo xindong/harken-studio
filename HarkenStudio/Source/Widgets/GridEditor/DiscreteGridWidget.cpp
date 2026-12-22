@@ -535,9 +535,6 @@ void DiscreteGridWidget::refreshDerived()
                 warning = tr("Unreachable row: same conditions as row %1 with a different target. The earlier row always wins.")
                     .arg(finding->blockingRow + 1);
                 break;
-            case GridSemantics::GridLintKind::UnassignedRow:
-                warning = tr("No Child assigned. The row is skipped at playback.");
-                break;
             }
         }
         table_->item(r, 0)->setData(TableTextRole, static_cast<int>(

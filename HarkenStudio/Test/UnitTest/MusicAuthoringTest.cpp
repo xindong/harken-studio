@@ -135,6 +135,13 @@ protected:
                 EXPECT_TRUE(track->markers.empty());
                 EXPECT_FALSE(track->exitFollowsContent);
             }
+            if (item->parent && PartLayer::owningSegmentUnder(item->parent)) {
+                EXPECT_TRUE(item->type == Type::Track || item->type == Type::Container);
+            }
+            if (const auto* selection = item->comp<VSelection>()) {
+                EXPECT_EQ(selection->isPart(), PartLayer::isPart(*item));
+                EXPECT_FALSE(selection->isPart() && selection->isQueue());
+            }
             if (TimelineEditing::boundsOf(item)) {
                 TimelineState state = TimelineEditing::captureTimeline(*item);
                 const TimelineState before = state;
@@ -297,6 +304,141 @@ TEST_F(MusicAuthoringTest, TimeIsInheritedOnlyFromParentContainers)
     });
 }
 
+TEST_F(MusicAuthoringTest, OnlySoundsAndQueuesLoop)
+{
+    auto* container = create(nullptr, "List", Type::Container);
+    auto* segment = create(nullptr, "Bars", Type::Segment);
+    auto* track = create(nullptr, "Seconds", Type::Track);
+    auto* sound = create(container, "Hit", Type::Sound);
+    EXPECT_TRUE(set(sound, "loopCount", 0).success);
+    for (ProjectItem* item : {container, segment, track}) EXPECT_FALSE(set(item, "loopCount", 2).success);
+    ASSERT_TRUE(set(container, "playType", 1).success);
+    EXPECT_TRUE(set(container, "loopCount", 0).success);
+    EXPECT_FALSE(set(segment, "loopCount", 2).success);
+}
+
+TEST_F(MusicAuthoringTest, BlendAndQueueKeepSeparatePlayTypes)
+{
+    auto* container = create(nullptr, "List", Type::Container);
+    auto& selection = *container->comp<VSelection>();
+    ASSERT_TRUE(set(container, "playType", 1).success);
+    ASSERT_TRUE(set(container, "mode", 5).success);
+    EXPECT_FALSE(selection.isBlendByRegion());
+    ASSERT_TRUE(set(container, "playType", 1).success);
+    EXPECT_TRUE(selection.isBlendByRegion());
+    ASSERT_TRUE(set(container, "playType", 0).success);
+    ASSERT_TRUE(set(container, "mode", 0).success);
+    EXPECT_TRUE(selection.isQueue());
+    ASSERT_TRUE(set(container, "mode", 4).success);
+    EXPECT_FALSE(set(container, "playType", 0).success);
+}
+
+TEST_F(MusicAuthoringTest, EnteringASegmentWrapsContentAndKeepsReferences)
+{
+    auto* lead = create(nullptr, "Lead", Type::Container);
+    auto* variable = create(nullptr, "Intensity", Type::Variable);
+    auto* low = create(lead, "Low", Type::Sound);
+    auto* high = create(lead, "High", Type::Sound);
+    auto* fills = create(lead, "Fills", Type::Container);
+    auto* fill = create(fills, "Fill", Type::Sound);
+    ASSERT_NE(fill, nullptr);
+    ASSERT_TRUE(set(fills, "playType", 1).success);
+    ASSERT_TRUE(set(lead, "mode", 4).success);
+    SelectionData selections = lead->comp<VSelection>()->selections;
+    DiscreteGridDef grid;
+    grid.addAxis(variable->guid);
+    for (const QUuid& target : {low->guid, high->guid, fills->guid, QUuid{}}) {
+        grid.addRow(target);
+        grid.setCell(static_cast<int>(grid.rows.size()) - 1, 0, static_cast<int>(grid.rows.size()));
+    }
+    ASSERT_TRUE(selections.setMatchGrid(grid));
+    ASSERT_TRUE(set(lead, "selections", selections.toJson()).success);
+    ASSERT_TRUE(set(lead, "variableResponse", 1).success);
+
+    auto* battle = create(nullptr, "Battle", Type::Segment);
+    auto* drums = create(battle, "Drums", Type::Track);
+    ASSERT_NE(drums, nullptr);
+    UndoRedoManager::instance().clear();
+    expectReversible("enter", [&] { ASSERT_TRUE(manager().moveItem(lead, battle)); });
+    ASSERT_EQ(lead->children.size(), 3u);
+    const auto rows = lead->comp<VSelection>()->matchGrid().rows;
+    ASSERT_EQ(rows.size(), 4u);
+    for (size_t index = 0; index < 3; ++index) {
+        const ProjectItem& track = *lead->children[index];
+        EXPECT_EQ(track.type, Type::Track);
+        EXPECT_EQ(rows[index].target, track.guid);
+        ASSERT_EQ(track.children.size(), 1u);
+        EXPECT_EQ(track.name, track.children.front()->name);
+        ASSERT_EQ(track.comp<VTrack>()->clips.items.size(), 1u);
+        EXPECT_EQ(track.comp<VTrack>()->clips.items.front().start, 0);
+    }
+    EXPECT_TRUE(rows.back().target.isNull());
+    EXPECT_TRUE(fills->comp<VSelection>()->isQueue());
+
+    expectReversible("leave", [&] { ASSERT_TRUE(manager().moveItemToBucketRoot(lead, QStringLiteral("Layers"))); });
+    for (const auto& child : lead->children) {
+        EXPECT_EQ(child->type, Type::Track);
+        EXPECT_EQ(exitOf(child.get()), 10 * TimelineCoordinates::kNanosecondsPerSecond);
+        EXPECT_FALSE(bounds(child.get()).exitFollowsContent);
+    }
+    expectReversible("delete a referenced child", [&] { ASSERT_TRUE(manager().deleteItem(lead->children.front().get())); });
+    EXPECT_TRUE(lead->comp<VSelection>()->matchGrid().rows.front().target.isNull());
+    EXPECT_EQ(lead->comp<VSelection>()->matchGrid().rows.size(), 4u);
+}
+
+TEST_F(MusicAuthoringTest, MovingTracksBetweenLayersKeepsTheirTiming)
+{
+    auto* seconds = create(nullptr, "Lead", Type::Track);
+    auto* hit = create(seconds, "Hit", Type::Sound);
+    place(seconds, hit, -500000000LL, 4500000000LL);
+    moveMarker(seconds, MarkerKind::Exit, 3000000000LL);
+    auto* battle = create(nullptr, "Battle", Type::Segment);
+    ASSERT_TRUE(set(battle, "time", QJsonObject{{QStringLiteral("tempo"), 90}}).success);
+    const auto toTicks = [&](int64_t nanoseconds) {
+        return TimelineCoordinates::fromNanoseconds(nanoseconds, battle->comp<VSegment>()->segmentTime).value;
+    };
+    const auto clip = [&]() -> const Clip& { return seconds->comp<VTrack>()->clips.items.front(); };
+
+    expectReversible("enter an empty Segment", [&] { ASSERT_TRUE(manager().moveItem(seconds, battle)); });
+    EXPECT_EQ(clip().start, toTicks(-500000000LL));
+    EXPECT_EQ(exitOf(battle), toTicks(3000000000LL));
+    EXPECT_FALSE(bounds(battle).exitFollowsContent);
+
+    auto* other = create(nullptr, "Other", Type::Track);
+    moveMarker(other, MarkerKind::Exit, 1000000000LL);
+    expectReversible("enter a Segment that has parts", [&] { ASSERT_TRUE(manager().moveItem(other, battle)); });
+    EXPECT_EQ(exitOf(battle), toTicks(3000000000LL));
+
+    expectReversible("leave", [&] { ASSERT_TRUE(manager().moveItemToBucketRoot(seconds, QStringLiteral("Layers"))); });
+    EXPECT_NEAR(static_cast<double>(clip().start), -500000000.0, 1e6);
+    EXPECT_NEAR(static_cast<double>(exitOf(seconds)), 3000000000.0, 1e6);
+
+    ASSERT_EQ(manager().setClipboard({seconds}, ProjectManager::ClipboardOp::Copy), 1);
+    expectReversible("paste a copy", [&] { ASSERT_EQ(manager().pasteClipboard(battle).size(), 1u); });
+    EXPECT_EQ(battle->children.back()->comp<VTrack>()->clips.items.front().start, toTicks(clip().start));
+    ASSERT_EQ(manager().setClipboard({other}, ProjectManager::ClipboardOp::Copy), 1);
+    ASSERT_TRUE(manager().deleteItem(battle));
+    expectReversible("paste a part whose Segment is gone", [&] {
+        ASSERT_EQ(manager().pasteClipboardAtBucketRoot(QStringLiteral("Layers")).size(), 1u);
+    });
+}
+
+TEST_F(MusicAuthoringTest, CreatingInsideAPartContainerWrapsToo)
+{
+    auto* battle = create(nullptr, "Battle", Type::Segment);
+    auto* group = create(battle, "Lead", Type::Container);
+    EXPECT_FALSE(set(group, "playType", 1).success);
+    expectReversible("create a Sound", [&] { create(group, "Hit", Type::Sound); });
+    ASSERT_EQ(group->children.size(), 1u);
+    EXPECT_EQ(group->children.front()->type, Type::Track);
+    ProjectItem* track = group->children.front().get();
+    expectReversible("group a part", [&] {
+        ASSERT_NE(manager().createParentContainer({track}, Type::Container, QStringLiteral("Inner")), nullptr);
+    });
+    EXPECT_EQ(track->parent->name, QStringLiteral("Inner"));
+    EXPECT_TRUE(PartLayer::isPart(*track->parent));
+}
+
 TEST_F(MusicAuthoringTest, SavedProjectsReadBackUnchanged)
 {
     auto* music = create(nullptr, "Music", Type::Container);
@@ -309,6 +451,18 @@ TEST_F(MusicAuthoringTest, SavedProjectsReadBackUnchanged)
     moveMarker(segment, MarkerKind::Entry, 960);
     auto* seconds = create(nullptr, "Seconds", Type::Track);
     moveMarker(seconds, MarkerKind::Exit, 2500000000LL);
+    auto* variable = create(nullptr, "Intensity", Type::Variable);
+    SelectionData selections = music->comp<VSelection>()->selections;
+    ASSERT_FALSE(selections.random.shared.entries.empty());
+    selections.random.shared.entries.front().occurrences.front().repeat = 0;
+    DiscreteGridDef grid;
+    grid.addAxis(variable->guid);
+    grid.addRow(segment->guid);
+    grid.addRow(QUuid{});
+    grid.setCell(0, 0, 1);
+    grid.setCell(1, 0, 2);
+    ASSERT_TRUE(selections.setMatchGrid(grid));
+    ASSERT_TRUE(set(music, "selections", selections.toJson()).success);
 
     const std::string saved = snapshot();
     const QString path = manager().currentProject()->projectPath;

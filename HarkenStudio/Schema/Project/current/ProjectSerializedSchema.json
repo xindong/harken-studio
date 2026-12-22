@@ -1480,6 +1480,13 @@
         "behavior": {
           "$ref": "#/$defs/selectionBehavior"
         },
+        "blendPlayType": {
+          "type": "integer",
+          "enum": [
+            0,
+            1
+          ]
+        },
         "playType": {
           "type": "integer",
           "enum": [
@@ -2216,12 +2223,18 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 100
+        },
+        "repeat": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
         }
       },
       "required": [
         "stableOccurrenceOrdinal",
         "order",
-        "weight"
+        "weight",
+        "repeat"
       ]
     },
     "selectionMatchCell": {

@@ -2082,6 +2082,13 @@
         "behavior": {
           "$ref": "#/$defs/selectionBehavior"
         },
+        "blendPlayType": {
+          "enum": [
+            0,
+            1
+          ],
+          "type": "integer"
+        },
         "blendResponse": {
           "enum": [
             0,
@@ -2265,6 +2272,11 @@
           "minimum": 0,
           "type": "integer"
         },
+        "repeat": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
         "stableOccurrenceOrdinal": {
           "maximum": 4294967295,
           "minimum": 0,
@@ -2279,7 +2291,8 @@
       "required": [
         "stableOccurrenceOrdinal",
         "order",
-        "weight"
+        "weight",
+        "repeat"
       ],
       "type": "object"
     },

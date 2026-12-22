@@ -302,7 +302,7 @@ bool isFolderAddressable(ProjectItem::Type type)
 
 bool allowsLoop(ProjectItem::Type type)
 {
-    return isContentObject(type);
+    return type == T::Sound || type == T::Container;
 }
 
 const BucketFacts* bucketFacts(Bucket bucket)

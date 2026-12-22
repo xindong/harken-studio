@@ -12,6 +12,7 @@
 #include "Components/VTrack.h"
 #include "Components/VVariable.h"
 #include "BindingSemantics.h"
+#include "ContainerBehaviorSemantics.h"
 #include "Tooling/Harkenizer/Core/CurrentWorldProjectAdapter.h"
 #include "PlayablePropertyAuthoringV1.h"
 #include "AudioEngine.h"
@@ -319,8 +320,10 @@ void authorDefaultPlayableProperties(harken::studio::ProjectItem& item)
         item, *locator, static_cast<uint8_t>(Id::Volume), QJsonValue(0.0), std::nullopt));
     ASSERT_TRUE(harken::studio::PlayablePropertyAuthoringV1::setOverride(
         item, *locator, static_cast<uint8_t>(Id::Pitch), QJsonValue(0.0), std::nullopt));
-    ASSERT_TRUE(harken::studio::PlayablePropertyAuthoringV1::setOverride(
-        item, *locator, static_cast<uint8_t>(Id::LoopCount), QJsonValue(1), std::nullopt));
+    if (harken::studio::ContainerBehaviorSemantics::hasLoop(item)) {
+        ASSERT_TRUE(harken::studio::PlayablePropertyAuthoringV1::setOverride(
+            item, *locator, static_cast<uint8_t>(Id::LoopCount), QJsonValue(1), std::nullopt));
+    }
     ASSERT_TRUE(harken::studio::PlayablePropertyAuthoringV1::setOverride(
         item, *locator, static_cast<uint8_t>(Id::StreamingMode), QJsonValue(0), std::nullopt));
     ASSERT_EQ(item.fieldGroups, harken::studio::DefinitionFieldGroups{});

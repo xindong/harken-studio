@@ -36,6 +36,8 @@ struct Visibility
     bool avoidRepeat = false;
     bool memoryScope = false;
     bool resumeFromLast = false;
+    bool repeat = false;
+    bool playType = false;
 };
 
 struct StepResult
@@ -52,6 +54,7 @@ struct Memory
 };
 
 Visibility visibilityFor(const VSelection& selection);
+bool hasLoop(const ProjectItem& item);
 QString childWeightLabel(const VSelection& selection);
 int effectiveChildWeight(const VSelection& selection,
                          uint32_t stableOccurrenceOrdinal,

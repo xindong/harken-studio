@@ -93,7 +93,7 @@ inline QJsonObject setItemPropertySchema()
             {QStringLiteral("playType"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("integer")},
                 {QStringLiteral("enum"), QJsonArray{0, 1}},
-                {QStringLiteral("description"), QStringLiteral("Container play type: 0 Single, 1 Queue. Queue applies to Random and Sequence modes.")}}},
+                {QStringLiteral("description"), QStringLiteral("Play type of the current mode. Random and Sequence: 0 Single, 1 Queue. Blend: 0 Simultaneous, 1 By Region. Not available in Match mode or for a Container inside a Segment.")}}},
             {QStringLiteral("steps"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("array")},
                 {QStringLiteral("description"), QStringLiteral("Ordered Action steps. Use targetObjectID (authoring handle) or an unambiguous targetName. get_action_definition.steps returns the editable array.")},
@@ -147,7 +147,8 @@ inline QJsonObject setItemPropertySchema()
                 {QStringLiteral("type"), QStringLiteral("object")},
                 {QStringLiteral("description"), QStringLiteral("Container transition table. Exit timings: Immediate, NaturalEnd, NextBeat, NextMeasure, ExitMarker; entry modes: InitialPosition, EntryMarker. Every option is accepted; when an endpoint cannot honor it the rule falls back: NextBeat and NextMeasure without a reachable musical clock act as Immediate, ExitMarker without an exit marker acts as NaturalEnd, EntryMarker without an entry marker acts as InitialPosition. sourceTail plays source content after its exit marker and targetLeadIn plays target content before its entry marker; otherwise they count as zero length. Runtime support is assessed separately for each operation and target.")}}},
             {QStringLiteral("volume"), QJsonObject{{QStringLiteral("type"), QStringLiteral("number")}}},
-            {QStringLiteral("loopCount"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}, {QStringLiteral("minimum"), 0}}},
+            {QStringLiteral("loopCount"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}, {QStringLiteral("minimum"), 0},
+                {QStringLiteral("description"), QStringLiteral("How often a Sound plays its audio, or a Queue its whole list; 0 is endless. Other objects have no loop.")}}},
             {QStringLiteral("scheduleOffsetSec"), QJsonObject{{QStringLiteral("type"), QStringLiteral("number")}, {QStringLiteral("minimum"), 0}}},
             {QStringLiteral("distinguishLanguage"), QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
             {QStringLiteral("behavior"), QJsonObject{
@@ -158,7 +159,7 @@ inline QJsonObject setItemPropertySchema()
                     QStringLiteral("resumeFromLast")}}}},
             {QStringLiteral("selections"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("object")},
-                {QStringLiteral("description"), QStringLiteral("Complete selection lists. matchAxes (ordered Variable GUIDs) and blendAxes ({guid, variable}) are shared by every mode and every platform. random, sequence, match and blend each hold occurrenceOrdinalHighWater, ruleOrdinalHighWater, a shared list and optional platforms {platformId: list}; a platform list replaces the shared list of that mode on that platform as a whole, and mode picks the mode that plays. Every list has entries and matchRows. matchRows are ordered Match rules {stableRuleOrdinal, target, cells}: stableRuleOrdinal is unique and below ruleOrdinalHighWater; target is the childGuid of an entry, or null for a rule without a child; cells maps a matchAxes Variable GUID to an integer Variable value or {labelId}, and a missing Variable matches any value. Curves name their blendAxes row with blendGuid. Rules without a target are kept in the project and skipped at playback.")},
+                {QStringLiteral("description"), QStringLiteral("Complete selection lists. matchAxes (ordered Variable GUIDs) and blendAxes ({guid, variable}) are shared by every mode and every platform. random, sequence, match and blend each hold occurrenceOrdinalHighWater, ruleOrdinalHighWater, a shared list and optional platforms {platformId: list}; a platform list replaces the shared list of that mode on that platform as a whole, and mode picks the mode that plays. Every list has entries and matchRows. An entry holds its childGuid, stableMemberOrdinal, curves and occurrences {stableOccurrenceOrdinal, order, weight, repeat}: repeat is how many times a Queue plays that row before it moves on, 0 for endless. matchRows are ordered Match rules {stableRuleOrdinal, target, cells}: stableRuleOrdinal is unique and below ruleOrdinalHighWater; target is the childGuid of an entry, or null for None, which plays nothing while the rule matches; cells maps a matchAxes Variable GUID to an integer Variable value or {labelId}, and a missing Variable matches any value. Curves name their blendAxes row with blendGuid.")},
                 {QStringLiteral("required"), QJsonArray{QStringLiteral("matchAxes"), QStringLiteral("blendAxes"),
                                                         QStringLiteral("random"), QStringLiteral("sequence"),
                                                         QStringLiteral("match"), QStringLiteral("blend")}}}},

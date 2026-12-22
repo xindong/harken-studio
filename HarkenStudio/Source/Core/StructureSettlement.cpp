@@ -20,30 +20,19 @@
 namespace harken::studio {
 namespace {
 
-bool storesQueue(const ProjectItem& item)
+bool needsTrack(const ProjectItem& item)
 {
     const auto* selection = item.comp<VSelection>();
-    return item.type == ProjectItem::Type::Container && selection && selection->isQueue();
-}
-
-bool needsTrack(const ProjectItem& item, bool entering)
-{
     return item.type == ProjectItem::Type::Sound || item.type == ProjectItem::Type::Segment
-        || (entering && storesQueue(item));
+        || (selection && selection->isQueue());
 }
 
 void planContainer(const ProjectItem& container, std::vector<const ProjectItem*>* wrapped)
 {
     for (const auto& child : container.children) {
-        if (needsTrack(*child, true)) wrapped->push_back(child.get());
+        if (needsTrack(*child)) wrapped->push_back(child.get());
         else if (child->type == ProjectItem::Type::Container) planContainer(*child, wrapped);
     }
-}
-
-bool enteredPart(const ProjectItem& container)
-{
-    const auto& frame = container.comp<VSelection>()->frame;
-    return !frame || frame->segment.isNull();
 }
 
 template <typename Visitor>
@@ -143,7 +132,7 @@ PartArrival PartArrival::plan(const ProjectItem& item, const ProjectItem* destin
     const bool becomesPart = PartLayer::owningSegmentUnder(destination) != nullptr;
     arrival.leavesPart = wasPart && !becomesPart;
     if (!becomesPart) return arrival;
-    if (needsTrack(item, !wasPart)) {
+    if (needsTrack(item)) {
         arrival.entersPart = true;
         arrival.wrapped.push_back(&item);
         return arrival;
@@ -199,8 +188,7 @@ bool StructureSettlement::wrapParts(const std::vector<ProjectItem*>& roots)
     for (ProjectItem* root : roots)
         visitTree(*root, [&parts](ProjectItem& item) {
             if (!PartLayer::owningSegmentUnder(item.parent) || parts.contains(&item)) return;
-            if (needsTrack(item, item.type == ProjectItem::Type::Container && enteredPart(item)))
-                parts.append(&item);
+            if (needsTrack(item)) parts.append(&item);
         });
     bool wrapped = false;
     for (ProjectItem* part : parts) wrapped = wrap(*part) || wrapped;

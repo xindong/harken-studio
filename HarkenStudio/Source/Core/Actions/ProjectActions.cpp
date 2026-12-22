@@ -595,6 +595,9 @@ ActionResult handlePlayableItemProperty(ProjectManager* projectManager,
         return {false, {}, "UNKNOWN_PROPERTY", "Playable property is unavailable"};
     if (!PlayablePropertyAuthoringV1::isEditorExposed(field->id))
         return {false, {}, "UNKNOWN_PROPERTY", "Playable property is unavailable"};
+    if (propertyName == QStringLiteral("loopCount") && !ContainerBehaviorSemantics::hasLoop(*item))
+        return {false, {}, "NO_LOOP",
+                "Only a Sound and a Queue Container loop; repeat other objects with Repeat on a Queue row"};
     const auto locator = playableLocatorFromArgs(*item, args);
     if (!locator)
         return {false, {}, "INVALID_ARGS", "Playable property occurrence identity is invalid"};
@@ -1910,6 +1913,13 @@ ActionResult handleSelectionItemProperty(ProjectManager* projectManager, Project
     if (propertyName == QStringLiteral("variableResponse")
         && sel->mode != SelectionMode::Match && sel->mode != SelectionMode::Blend)
         return {false, {}, "INVALID_ARGS", "Variable response requires Match or Blend mode"};
+    if (propertyName == QStringLiteral("playType")) {
+        if (sel->mode == SelectionMode::Match)
+            return {false, {}, "INVALID_ARGS", "Play Type requires Random, Sequence or Blend mode"};
+        if (PartLayer::isPart(*item))
+            return {false, {}, "PART_PLAY_TYPE",
+                    "A Container inside a Segment is always Single, or Simultaneous in Blend mode"};
+    }
     const VSelection previous = *sel;
     VSelection candidate = *sel;
 
