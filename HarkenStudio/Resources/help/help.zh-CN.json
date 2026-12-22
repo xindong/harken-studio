@@ -307,7 +307,7 @@
     },
     "settings.config.global_max_voice_instances": {
       "title": "Global Max Voice Instances",
-      "body": "此平台上整个游戏同时发声的 Sound 数量上限。默认 256，设为 0（∞）表示不限制。计数的是 Sound 发声，不是 Action 或容器。达到上限后，新的声音不发声，之后也不会补播，正在发声的不受影响。如果调低到当前发声数以下，新的声音会一直被拒绝，直到总数降下来。"
+      "body": "此平台上整个游戏同时发声的 Sound 数量上限，范围 1～1000，默认 256。计数的是 Sound 发声，不是 Action 或容器。达到上限后，新的声音不发声，之后也不会补播，正在发声的不受影响。如果调低到当前发声数以下，新的声音会一直被拒绝，直到总数降下来。"
     },
     "settings.config.languages": {
       "title": "Language Configuration",

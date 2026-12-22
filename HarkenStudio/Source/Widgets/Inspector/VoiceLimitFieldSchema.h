@@ -22,7 +22,8 @@ inline PropertySchema voiceLimitInspectorRows()
     auto parents = row(kParentVoiceLimitsField, "Parent Limits", PropType::String);
     parents.flags.readOnly = true;
     parents.flags.settableByName = false;
-    auto instances = row("voiceLimitMaxInstances", "Max Voice Instances", PropType::Int);
+    auto instances = row("voiceLimitMaxInstances", "Max Voice Instances", PropType::Float);
+    instances.decimals = 0;
     instances.min = VoiceLimitSemantics::kMinInstances;
     instances.max = VoiceLimitSemantics::kMaxInstances;
     instances.def = VoiceLimit{}.maxInstances;

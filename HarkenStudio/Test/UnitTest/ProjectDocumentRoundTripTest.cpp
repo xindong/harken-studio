@@ -436,7 +436,7 @@ TEST_F(ProjectDocumentRoundTripTest, VoiceLimitsSurviveSavingAndReopening)
     ASSERT_TRUE(manager.loadProject(projectPath_));
     auto* project = manager.currentProject();
     ASSERT_GE(project->platforms.size(), 3);
-    const auto unlimited = project->platforms[0].id;
+    const auto minimal = project->platforms[0].id;
     const auto limited = project->platforms[1].id;
     const auto untouched = project->platforms[2].id;
     const VoiceLimit shared{true, 4, VoiceLimitScope::PerEmitter, VoiceLimitBehavior::StopOldest};
@@ -463,7 +463,7 @@ TEST_F(ProjectDocumentRoundTripTest, VoiceLimitsSurviveSavingAndReopening)
     };
     const auto original = documents();
 
-    project->globalMaxVoiceInstances = {{unlimited, 0}, {limited, 48}};
+    project->globalMaxVoiceInstances = {{minimal, 1}, {limited, 48}};
     edit([&](ProjectItem& item) {
         item.comp<VMixNode>()->shareParentVoiceLimit = false;
         item.comp<VMixNode>()->voiceLimit = shared;
@@ -474,7 +474,7 @@ TEST_F(ProjectDocumentRoundTripTest, VoiceLimitsSurviveSavingAndReopening)
 
     ASSERT_TRUE(manager.loadProject(projectPath_));
     project = manager.currentProject();
-    EXPECT_EQ(project->globalMaxVoiceInstancesFor(unlimited), 0);
+    EXPECT_EQ(project->globalMaxVoiceInstancesFor(minimal), 1);
     EXPECT_EQ(project->globalMaxVoiceInstancesFor(limited), 48);
     EXPECT_EQ(project->globalMaxVoiceInstancesFor(untouched), 256);
     for (const auto& guid : owners) {
@@ -513,7 +513,7 @@ TEST_F(ProjectDocumentRoundTripTest, InvalidVoiceLimitsAreRejectedWithTheirLocat
         return limit;
     };
     const auto expectRejected = [&](const QString& path, const QStringList& target,
-                                    const QJsonValue& value) {
+                                    const QJsonValue& value, const QString& reason = {}) {
         const auto original = readFile(path);
         const auto insert = [&](const auto& self, QJsonObject object, qsizetype depth) -> QJsonObject {
             const auto& key = target[depth];
@@ -525,7 +525,7 @@ TEST_F(ProjectDocumentRoundTripTest, InvalidVoiceLimitsAreRejectedWithTheirLocat
         QString error;
         EXPECT_FALSE(manager.loadProject(path == projectPath_ ? path : projectPath_, false, &error))
             << target.join(QLatin1Char('/')).toStdString();
-        EXPECT_TRUE(error.contains(target.last())) << error.toStdString();
+        EXPECT_TRUE(error.contains(reason.isEmpty() ? target.last() : reason)) << error.toStdString();
         manager.closeProject();
         QFile file(path);
         ASSERT_TRUE(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
@@ -546,10 +546,14 @@ TEST_F(ProjectDocumentRoundTripTest, InvalidVoiceLimitsAreRejectedWithTheirLocat
 
     const QStringList instances{QStringLiteral("content"), QStringLiteral("audio"),
                                 QStringLiteral("globalMaxVoiceInstances")};
-    expectRejected(projectPath_, instances, QJsonObject{{platform, 16385}});
-    expectRejected(projectPath_, instances, QJsonObject{{platform, -1}});
+    expectRejected(projectPath_, instances, QJsonObject{{platform, 1001}});
+    expectRejected(projectPath_, instances, QJsonObject{{platform, 0}});
+    expectRejected(projectPath_, instances, QJsonObject{
+        {ProjectPlatformSemantics::idString(QUuid::createUuid()), 32}}, QStringLiteral("unknown platform"));
 
     const auto busPath = paths.value(busId);
+    expectRejected(busPath, limit, valid);
+    expectRejected(busPath, mix + QStringList{QStringLiteral("shareParentVoiceLimit")}, false);
     const auto overrides = QStringList{QStringLiteral("content"), QStringLiteral("playableProperties"),
                                        QStringLiteral("platformOverrides")};
     expectRejected(busPath, overrides, QJsonArray{QJsonObject{

@@ -23,14 +23,7 @@ namespace VoiceLimitSemantics {
 inline constexpr int kMinInstances = 1;
 inline constexpr int kMaxInstances = 1000;
 
-inline constexpr int kUnlimitedGlobalInstances = 0;
 inline constexpr int kDefaultGlobalInstances = 256;
-inline constexpr int kMaxGlobalInstances = 16384;
-
-constexpr bool isGlobalInstances(int value)
-{
-    return value >= kUnlimitedGlobalInstances && value <= kMaxGlobalInstances;
-}
 
 QJsonObject toJson(const VoiceLimit& limit);
 std::optional<VoiceLimit> fromJson(const QJsonObject& json);

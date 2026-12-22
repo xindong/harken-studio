@@ -22018,8 +22018,8 @@ void validateNode2408(const QJsonValue& value, ValidationContext& context, const
 void validateNode2409(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::Integer}, path)) return;
-    context.requireMinimum(value, 0, path);
-    context.requireMaximum(value, 16384, path);
+    context.requireMinimum(value, 1, path);
+    context.requireMaximum(value, 1000, path);
 }
 
 void validateNode2410(const QJsonValue& value, ValidationContext& context, const QString& path)

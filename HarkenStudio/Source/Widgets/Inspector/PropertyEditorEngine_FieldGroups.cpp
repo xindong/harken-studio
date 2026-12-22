@@ -332,7 +332,6 @@ void PropertyEditorEngine::setFieldGroupSelection(const QList<ProjectItem*>& ite
     if (selected == fieldGroupSelection_) return;
     fieldGroupSelection_ = std::move(selected);
     refreshFieldGroups();
-    voiceLimitError_.clear();
     refreshVoiceLimit();
 }
 

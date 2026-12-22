@@ -184,7 +184,7 @@ private:
     bool voiceLimitEditable(const QString& field) const;
     QVariant voiceLimitValue(const QString& field) const;
     void refreshParentVoiceLimits(QLabel& label) const;
-    void refreshVoiceLimit();
+    void refreshVoiceLimit(const QString& error = {});
     void commitVoiceLimit(const QString& field, const QVariant& value);
 
     static bool evalCondition(const QString& expr, const std::function<QVariant(const QString&)>& get);
@@ -203,7 +203,6 @@ private:
     std::map<QUuid, DefinitionFieldGroups> groupPreviews_;
     QVector<QUuid> fieldGroupSelection_;
     quint64 groupEditRevision_ = 0;
-    QString voiceLimitError_;
     ProjectItem* currentItem_ = nullptr;
     bool updating_ = false;
 };

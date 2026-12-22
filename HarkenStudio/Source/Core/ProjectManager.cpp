@@ -1382,26 +1382,14 @@ bool ProjectManager::setDefaultConversion(const ProjectPlatformId& platform, con
     return true;
 }
 
-bool ProjectManager::setGlobalMaxVoiceInstances(const ProjectPlatformId& platform, int instances)
+void ProjectManager::setGlobalMaxVoiceInstancesInternal(const ProjectPlatformId& platform, int instances)
 {
-    if (!m_currentProject || !ProjectPlatformSemantics::find(m_currentProject->platforms, platform)
-        || !VoiceLimitSemantics::isGlobalInstances(instances))
-        return false;
-    const auto before = m_currentProject->globalMaxVoiceInstancesFor(platform);
-    if (before == instances) return true;
-    const std::weak_ptr<ProjectData> lease = m_currentProject;
-    const auto apply = [this, lease, platform](int value) {
-        const auto project = lease.lock();
-        if (!project || project != m_currentProject) return;
-        project->globalMaxVoiceInstances.insert(platform, value);
-        emit globalMaxVoiceInstancesChanged(platform, value);
-    };
-    apply(instances);
-    UndoRedoManager::instance().push(new RuntimeActionCommand(
-        tr("Set Global Max Voice Instances"), [apply, before] { apply(before); },
-        [apply, instances] { apply(instances); }, 0, nullptr,
-        [this, lease] { return lease.lock() == m_currentProject; }, {}, true));
-    return true;
+    if (!m_currentProject || m_currentProject->globalMaxVoiceInstancesFor(platform) == instances) return;
+    if (instances == VoiceLimitSemantics::kDefaultGlobalInstances)
+        m_currentProject->globalMaxVoiceInstances.remove(platform);
+    else
+        m_currentProject->globalMaxVoiceInstances.insert(platform, instances);
+    emit globalMaxVoiceInstancesChanged(platform, instances);
 }
 
 void ProjectManager::setProjectPlatformsInternal(const QVector<ProjectPlatform>& value)

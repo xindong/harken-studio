@@ -340,24 +340,35 @@ TEST_F(ProjectPlatformCommand, GlobalMaxVoiceInstancesArePerPlatformAndFollowUnd
     EXPECT_EQ(undo().undoStack()->count(), 0);
     EXPECT_FALSE(manager().hasUnsavedChanges());
 
-    ASSERT_TRUE(edit(desktop, 0));
+    const auto untouched = authoredState();
+    ASSERT_TRUE(edit(desktop, 1000));
     ASSERT_TRUE(edit(handheld, 24));
-    const QJsonObject changed{{desktop, 0}, {handheld, 24}};
+    const QJsonObject changed{{desktop, 1000}, {handheld, 24}};
     EXPECT_EQ(values(), changed);
     EXPECT_TRUE(manager().hasUnsavedChanges());
-    for (const auto& invalid : {QJsonValue(-1), QJsonValue(16385), QJsonValue(1.5), QJsonValue("24"), QJsonValue()})
+    for (const auto& invalid : {QJsonValue(0), QJsonValue(1001), QJsonValue(1.5), QJsonValue("24"), QJsonValue()})
         EXPECT_FALSE(edit(desktop, invalid));
     EXPECT_FALSE(edit(Platforms::idString(QUuid::createUuid()), 24));
+    EXPECT_FALSE(ActionManager::instance().findAction("set_global_max_voice_instances")
+        ->handler({{"platform_id", desktop}}).success);
     EXPECT_EQ(values(), changed);
     EXPECT_EQ(undo().undoStack()->count(), 2);
 
     ASSERT_TRUE(undo().undo());
     ASSERT_TRUE(undo().undo());
-    EXPECT_EQ(values(), initial);
+    EXPECT_EQ(authoredState(), untouched);
     EXPECT_FALSE(manager().hasUnsavedChanges());
     ASSERT_TRUE(undo().redo());
     ASSERT_TRUE(undo().redo());
     EXPECT_EQ(values(), changed);
+    {
+        UndoCommand batch("Batch");
+        ASSERT_TRUE(ActionManager::instance().execute("set_global_max_voice_instances",
+            {{"platform_id", desktop}, {"max_voice_instances", 7}}, ActionSource::GUI, nullptr, &batch).success);
+        EXPECT_EQ(undo().undoStack()->count(), 2);
+        batch.undo();
+        EXPECT_EQ(values(), changed);
+    }
     reopen();
     EXPECT_EQ(values(), changed);
 
@@ -527,6 +538,11 @@ TEST_F(ProjectPlatformCommand, PlatformMembershipEditsRoundTripAllAuthoredOwners
     ASSERT_TRUE(undo().redo());
     EXPECT_EQ(authoredState(), changed);
 
+    QVector<int> announced;
+    const auto listener = QObject::connect(&manager(), &ProjectManager::globalMaxVoiceInstancesChanged,
+        [&](const QUuid& id, int instances) {
+            if (id == QUuid(platform.toString())) announced.append(instances);
+        });
     const auto remove = ActionManager::instance().execute("delete_project_platform",
         {{"platform_id", platform}}, ActionSource::IPC);
     ASSERT_TRUE(remove.success) << remove.errorMessage.toStdString();
@@ -538,6 +554,8 @@ TEST_F(ProjectPlatformCommand, PlatformMembershipEditsRoundTripAllAuthoredOwners
     ASSERT_TRUE(undo().redo());
     EXPECT_EQ(authoredState(), removed);
     ASSERT_TRUE(undo().undo());
+    QObject::disconnect(listener);
+    EXPECT_EQ(announced, (QVector<int>{256, 24, 256, 24}));
     reopen();
     EXPECT_EQ(authoredState(), changed);
 }

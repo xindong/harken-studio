@@ -307,7 +307,7 @@
     },
     "settings.config.global_max_voice_instances": {
       "title": "Global Max Voice Instances",
-      "body": "The most Sound voices that can play at once on this platform across the whole game. The default is 256; 0 (∞) removes the limit. Sound voices are counted, not Actions or containers. At the limit, new voices stay silent and are not played later, while playing voices continue. If you lower it below the number already playing, new voices are rejected until the total drops."
+      "body": "The most Sound voices that can play at once on this platform across the whole game (1 to 1000, 256 by default). Sound voices are counted, not Actions or containers. At the limit, new voices stay silent and are not played later, while playing voices continue. If you lower it below the number already playing, new voices are rejected until the total drops."
     },
     "settings.config.languages": {
       "title": "Language Configuration",

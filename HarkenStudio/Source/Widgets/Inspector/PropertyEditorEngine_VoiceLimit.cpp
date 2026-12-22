@@ -8,14 +8,16 @@
 #include "Core/UndoCommands.h"
 #include "Core/VoiceLimitAuthoring.h"
 #include "Core/VoiceLimitResolution.h"
+#include "Widgets/Common/ParameterPresenter.h"
+#include "Widgets/Common/ParameterSlider.h"
 #include "Widgets/Shared/PlatformLocalMarker.h"
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QLabel>
 #include <QScopedValueRollback>
 #include <QSignalBlocker>
-#include <QSpinBox>
 
 #include <algorithm>
 
@@ -34,7 +36,7 @@ QString poolText(const VoiceLimitPool& pool)
         .arg(pool.owner.toString(QUuid::WithoutBraces), owner ? owner->name().toHtmlEscaped() : QString());
     return (pool.limit.scope == VoiceLimitScope::PerEmitter
         ? PropertyEditorEngine::tr("%1: %2 per emitter") : PropertyEditorEngine::tr("%1: %2"))
-        .arg(link).arg(pool.limit.maxInstances);
+        .arg(link, QString::number(pool.limit.maxInstances));
 }
 
 }
@@ -96,13 +98,18 @@ void PropertyEditorEngine::refreshParentVoiceLimits(QLabel& label) const
     label.setText(rows.isEmpty() ? tr("Not limited by parents") : rows.join(QStringLiteral("<br>")));
 }
 
-void PropertyEditorEngine::refreshVoiceLimit()
+void PropertyEditorEngine::refreshVoiceLimit(const QString& error)
 {
     if (!currentItem_) return;
     const auto targets = voiceLimitTargets();
+    const bool hasParent = std::any_of(targets.begin(), targets.end(), [](const ProjectItem* item) {
+        return item && VoiceLimitAuthoring::canShareParent(*item);
+    });
     const QScopedValueRollback guard(updating_, true);
     for (const auto& binding : bindings_) {
         if (!binding.widget || !voiceLimitField(binding.field)) continue;
+        if (binding.topicHost && !VoiceLimitAuthoring::isLimitField(binding.field))
+            binding.topicHost->setVisible(hasParent);
         if (auto* label = qobject_cast<QLabel*>(binding.widget.data())) {
             refreshParentVoiceLimits(*label);
             continue;
@@ -110,11 +117,13 @@ void PropertyEditorEngine::refreshVoiceLimit()
         const auto value = voiceLimitValue(binding.field);
         const bool mixed = !value.isValid();
         const QSignalBlocker blocker(innerWidget(binding.widget, binding.widgetType));
-        if (auto* spin = binding.widget->findChild<QSpinBox*>()) {
+        if (auto* slider = qobject_cast<ParameterSlider*>(binding.widget.data())) {
             // Zero stands for the mixed state, so entering any legal number is a change.
-            spin->setMinimum(mixed ? 0 : VoiceLimitSemantics::kMinInstances);
-            spin->setSpecialValueText(mixed ? tr("Mixed") : QString());
-            spin->setValue(mixed ? 0 : value.toInt());
+            slider->cancelPendingInput();
+            slider->setRange(mixed ? 0 : VoiceLimitSemantics::kMinInstances, VoiceLimitSemantics::kMaxInstances, 0);
+            slider->setValue(mixed ? 0 : value.toInt());
+            if (auto* editor = slider->presenter()->valueEditor())
+                editor->setSpecialValueText(mixed ? tr("Mixed") : QString());
         } else if (mixed) {
             if (auto* check = qobject_cast<QCheckBox*>(binding.widget.data())) {
                 check->setTristate(true);
@@ -126,12 +135,8 @@ void PropertyEditorEngine::refreshVoiceLimit()
         } else {
             setWidgetValue(binding.widget, binding.widgetType, value);
         }
-        binding.widget->setToolTip(!voiceLimitError_.isEmpty() ? voiceLimitError_
+        binding.widget->setToolTip(!error.isEmpty() ? error
             : mixed ? tr("Mixed values across selected objects.") : QString());
-        if (isShareParentField(binding.field) && binding.topicHost)
-            binding.topicHost->setVisible(std::any_of(targets.begin(), targets.end(), [](const ProjectItem* item) {
-                return item && VoiceLimitAuthoring::canShareParent(*item);
-            }));
         if (binding.marker) binding.marker->bind(currentItem_, platformLocalAddress(binding.field));
     }
     evalEditConditions();
@@ -144,7 +149,8 @@ void PropertyEditorEngine::commitVoiceLimit(const QString& field, const QVariant
     const auto context = PlatformContextService::instance().context();
     const auto targets = voiceLimitTargets();
     auto batch = std::make_unique<UndoCommand>(tr("Set Voice Limit"));
-    voiceLimitError_.clear();
+    QString error;
+    bool success = true;
     for (auto* item : targets) {
         QJsonObject args{{QStringLiteral("id"), item->guid().toString(QUuid::WithoutBraces)},
                          {QStringLiteral("property"), field},
@@ -156,13 +162,13 @@ void PropertyEditorEngine::commitVoiceLimit(const QString& field, const QVariant
         const auto result = ActionManager::instance().execute(QStringLiteral("set_item_property"), args,
             ActionSource::GUI, this, targets.size() > 1 ? batch.get() : nullptr);
         if (result.success) continue;
-        voiceLimitError_ = result.errorMessage;
+        success = false;
+        error = result.errorMessage;
         batch->undo();
         break;
     }
-    const bool success = voiceLimitError_.isEmpty();
     if (success && batch->childCount() > 0) UndoRedoManager::instance().push(batch.release());
-    refreshVoiceLimit();
+    refreshVoiceLimit(error);
     if (success) emit fieldGroupChanged();
 }
 

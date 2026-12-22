@@ -7,6 +7,8 @@
 #include <QCheckBox>
 #include "Widgets/Inspector/PropertyEditorEngine.h"
 #include "Widgets/Inspector/ProjectItemInspectorRows.h"
+#include "Widgets/Common/ParameterBinding.h"
+#include "Widgets/Common/ParameterPresenter.h"
 #include "Widgets/Common/ParameterSlider.h"
 #include "Widgets/Common/TableWidget.h"
 #include "Widgets/FilterEditor/FilterPreviewField.h"
@@ -31,10 +33,11 @@
 #include <QImage>
 #include <QLabel>
 #include <QLayout>
+#include <QLineEdit>
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QScopeGuard>
-#include <QSpinBox>
+#include <QDoubleSpinBox>
 #include <QTemporaryDir>
 #include <QToolButton>
 
@@ -341,9 +344,14 @@ protected:
         return typed ? typed : widget->parentWidget()->findChild<T*>();
     }
 
-    static bool shareRowHidden(QWidget& host)
+    static bool parentRowsHidden(QWidget& host)
     {
-        return host.findChild<QLabel*>("label_shareParentVoiceLimit")->parentWidget()->isHidden();
+        const auto hidden = [&](const char* label) {
+            return host.findChild<QLabel*>(QLatin1String(label))->parentWidget()->isHidden();
+        };
+        const bool share = hidden("label_shareParentVoiceLimit");
+        EXPECT_EQ(hidden("label_parentVoiceLimits"), share);
+        return share;
     }
 
     bool set(const harken::studio::ProjectItem* item, const char* property, const QJsonValue& value)
@@ -380,13 +388,13 @@ TEST_F(VoiceLimitInspector, SwitchesAreIndependentAndParentLimitsStayCurrent)
     panel->showItemInspector(first);
     auto* share = control<QCheckBox>(*panel, "shareParentVoiceLimit");
     auto* own = control<QCheckBox>(*panel, "voiceLimitEnabled");
-    auto* instances = control<QSpinBox>(*panel, "voiceLimitMaxInstances");
+    auto* instances = control<ParameterSlider>(*panel, "voiceLimitMaxInstances");
     auto* scope = control<QComboBox>(*panel, "voiceLimitScope");
     auto* behavior = control<QComboBox>(*panel, "voiceLimitBehavior");
     auto* parents = control<QLabel>(*panel, "parentVoiceLimits");
     ASSERT_TRUE(share && own && instances && scope && behavior && parents);
     const auto unlimited = parents->text();
-    EXPECT_FALSE(shareRowHidden(*panel));
+    EXPECT_FALSE(parentRowsHidden(*panel));
     EXPECT_TRUE(share->isChecked());
     EXPECT_FALSE(own->isChecked());
     for (auto* widget : std::initializer_list<QWidget*>{instances, scope, behavior}) EXPECT_FALSE(widget->isEnabled());
@@ -395,13 +403,18 @@ TEST_F(VoiceLimitInspector, SwitchesAreIndependentAndParentLimitsStayCurrent)
     EXPECT_EQ(behavior->currentText(), "Reject New");
 
     own->click();
-    instances->setValue(3);
+    instances->binding()->commitValue(3);
+    auto* typed = instances->presenter()->valueEditor()->findChild<QLineEdit*>();
+    ASSERT_NE(typed, nullptr);
+    typed->setText("77");
+    ASSERT_TRUE(set(layer, "voiceLimitMaxInstances", 16));
+    EXPECT_EQ(typed->text(), "3");
     scope->setCurrentIndex(scope->findText("Per Emitter"));
     behavior->setCurrentIndex(behavior->findText("Stop Oldest"));
     const VoiceLimit authored{true, 3, VoiceLimitScope::PerEmitter, VoiceLimitBehavior::StopOldest};
     EXPECT_EQ(limit(first), authored);
     EXPECT_TRUE(share->isChecked());
-    EXPECT_EQ(history.undoStack()->count(), 4);
+    EXPECT_EQ(history.undoStack()->count(), 5);
     own->click();
     EXPECT_FALSE(instances->isEnabled());
     EXPECT_EQ(instances->value(), 3);
@@ -416,8 +429,8 @@ TEST_F(VoiceLimitInspector, SwitchesAreIndependentAndParentLimitsStayCurrent)
     EXPECT_TRUE(parents->isEnabled());
     emit parents->linkActivated(layer->guid().toString(QUuid::WithoutBraces));
     EXPECT_EQ(located, layer->guid());
-    ASSERT_TRUE(manager.renameItem(layer, "Effects"));
-    EXPECT_TRUE(parents->text().contains("Effects"));
+    ASSERT_TRUE(manager.renameItem(layer, "Effects %1"));
+    EXPECT_TRUE(parents->text().contains("Effects %1")) << parents->text().toStdString();
     share->click();
     EXPECT_EQ(parents->text(), unlimited);
     EXPECT_EQ(limit(first), authored);
@@ -427,7 +440,7 @@ TEST_F(VoiceLimitInspector, SwitchesAreIndependentAndParentLimitsStayCurrent)
 
     InspectorPanel layerPanel;
     layerPanel.showItemInspector(layer);
-    EXPECT_TRUE(shareRowHidden(layerPanel));
+    EXPECT_TRUE(parentRowsHidden(layerPanel));
     EXPECT_TRUE(control<QCheckBox>(layerPanel, "voiceLimitEnabled")->isChecked());
 }
 
@@ -440,12 +453,12 @@ TEST_F(VoiceLimitInspector, PlatformOverrideCoversTheWholeOwnLimit)
     ASSERT_TRUE(set(first, "voiceLimitEnabled", true));
     panel->showItemInspector(first);
     auto* own = control<QCheckBox>(*panel, "voiceLimitEnabled");
-    auto* instances = control<QSpinBox>(*panel, "voiceLimitMaxInstances");
+    auto* instances = control<ParameterSlider>(*panel, "voiceLimitMaxInstances");
     ASSERT_TRUE(own && instances);
     platforms.setPrimary(android);
     ASSERT_TRUE(PlatformLocalState::setLocal(*manager.currentProject(), *first,
         {PlatformLocalAddress::Kind::VoiceLimit, "voiceLimitMaxInstances"}, android).success);
-    instances->setValue(2);
+    instances->binding()->commitValue(2);
     own->click();
     EXPECT_EQ(limit(first, android), (VoiceLimit{false, 2}));
     EXPECT_EQ(limit(first, windows), (VoiceLimit{true, 32}));
@@ -472,13 +485,13 @@ TEST_F(VoiceLimitInspector, SelectionEditsOneMemberAtomically)
     panel->setFieldGroupSelection({first, second});
     auto* share = control<QCheckBox>(*panel, "shareParentVoiceLimit");
     auto* own = control<QCheckBox>(*panel, "voiceLimitEnabled");
-    auto* instances = control<QSpinBox>(*panel, "voiceLimitMaxInstances");
+    auto* instances = control<ParameterSlider>(*panel, "voiceLimitMaxInstances");
     auto* scope = control<QComboBox>(*panel, "voiceLimitScope");
     auto* parents = control<QLabel>(*panel, "parentVoiceLimits");
     ASSERT_TRUE(share && own && instances && scope && parents);
     EXPECT_EQ(own->checkState(), Qt::PartiallyChecked);
     EXPECT_FALSE(instances->isEnabled());
-    EXPECT_EQ(instances->text(), "Mixed");
+    EXPECT_EQ(instances->presenter()->valueEditor()->text(), "Mixed");
     EXPECT_EQ(scope->currentIndex(), -1);
     EXPECT_TRUE(parents->text().contains("SFX"));
 
@@ -487,14 +500,18 @@ TEST_F(VoiceLimitInspector, SelectionEditsOneMemberAtomically)
     EXPECT_EQ(limit(second), (VoiceLimit{true, 32}));
     EXPECT_EQ(history.undoStack()->count(), 1);
     ASSERT_TRUE(instances->isEnabled());
-    instances->setValue(5);
+    instances->binding()->beginEdit();
+    instances->binding()->previewEdit(9);
+    EXPECT_EQ(limit(first).maxInstances, 3);
+    instances->binding()->previewEdit(5);
+    instances->binding()->commitEdit();
     EXPECT_EQ(limit(first), (VoiceLimit{true, 5, VoiceLimitScope::PerEmitter, VoiceLimitBehavior::StopOldest}));
     EXPECT_EQ(limit(second), (VoiceLimit{true, 5}));
     EXPECT_EQ(history.undoStack()->count(), 2);
     history.undo();
     EXPECT_EQ(limit(first).maxInstances, 3);
     EXPECT_EQ(limit(second).maxInstances, 32);
-    EXPECT_EQ(instances->text(), "Mixed");
+    EXPECT_EQ(instances->presenter()->valueEditor()->text(), "Mixed");
     history.redo();
     EXPECT_EQ(instances->value(), 5);
 
@@ -505,14 +522,17 @@ TEST_F(VoiceLimitInspector, SelectionEditsOneMemberAtomically)
             ? ActionResult{false, {}, "REJECTED", "Rejected"} : original(args);
     };
     actions.registerAction(failing);
-    instances->setValue(9);
+    instances->binding()->commitValue(9);
     EXPECT_EQ(limit(first).maxInstances, 5);
     EXPECT_EQ(limit(second).maxInstances, 5);
     EXPECT_EQ(instances->value(), 5);
     EXPECT_EQ(history.undoStack()->count(), 2);
+    EXPECT_EQ(instances->toolTip(), "Rejected");
+    ASSERT_TRUE(set(first, "voiceLimitBehavior", "rejectNew"));
+    EXPECT_NE(instances->toolTip(), "Rejected");
 
     panel->setFieldGroupSelection({first, layer});
-    EXPECT_FALSE(shareRowHidden(*panel));
+    EXPECT_FALSE(parentRowsHidden(*panel));
     EXPECT_FALSE(share->isEnabled());
     EXPECT_TRUE(own->isEnabled());
 }

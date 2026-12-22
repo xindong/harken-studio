@@ -1037,8 +1037,8 @@
         },
         "globalMaxVoiceInstances": {
           "additionalProperties": {
-            "maximum": 16384,
-            "minimum": 0,
+            "maximum": 1000,
+            "minimum": 1,
             "type": "integer"
           },
           "propertyNames": {

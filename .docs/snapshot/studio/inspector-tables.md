@@ -52,14 +52,14 @@ Send 与 Sidechain 音量范围为 −96 至 +24 dB。同一目标可分别配�
 
 | 字段 | 规则 |
 |---|---|
-| Share Parent Limit | 默认开启，发声同时计入上层上限。跨平台共享，根对象不显示 |
-| Parent Limits | 只读列出当前平台生效的上层上限，由近到远，点击名称定位对象 |
+| Share Parent Limit | 默认开启，发声同时计入上层上限。跨平台共享 |
+| Parent Limits | 只读列出当前平台生效的上层上限，由近到远，点击名称定位对象。根对象不显示此行与 Share Parent Limit |
 | Own Limit | 默认关闭，与 Share Parent Limit 相互独立。关闭时下列三项置灰并保留原值 |
 | Max Voice Instances | 1–1000，默认 32 |
 | Limit Scope | Per Emitter 或 Global，默认 Global |
 | When Limit Reached | Reject New 或 Stop Oldest，默认 Reject New |
 
-工程级上限 Global Max Voice Instances 在 Project Settings → General → Platform Configuration 按平台设置，范围 0–16384，默认 256，0 显示为 ∞，表示不限制。
+工程级上限 Global Max Voice Instances 在 Project Settings → General → Platform Configuration 按平台设置，范围 1–1000，默认 256。
 
 ## 继承与平台
 

@@ -55,7 +55,7 @@ std::optional<VoiceLimit> fromJson(const QJsonObject& json)
 
 std::optional<int> globalInstancesFromJson(const QJsonValue& value)
 {
-    return boundedInteger(value, kUnlimitedGlobalInstances, kMaxGlobalInstances);
+    return boundedInteger(value, kMinInstances, kMaxInstances);
 }
 
 }
