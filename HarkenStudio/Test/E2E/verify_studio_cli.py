@@ -606,6 +606,16 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         assert searched["items"] and searched["items"][0]["name"] == "PlayTone", searched
         typo = execute("search_objects", {"text": "PlayTon", "types": ["Action"]})["result"]
         assert any(row["name"] == "PlayTone" for row in typo["items"]), typo
+        execute("set_object_conversion", {"id": tone_guid, "inherit": False, "conversion_id": conversion}, save=True)
+        execute("set_preview_context", {"media_mode": "Converted"})
+        for command in ("post_action", "post_action_3d"):
+            direct = call("run", "--project", str(project), "--input", "-", data=[
+                {"cmd": "init_engine", "args": {"device_mode": "null_realtime"}},
+                {"cmd": command, "args": {"name": "PlayTone"}},
+                {"cmd": command, "args": {"name": "Action:PlayTone"}}])["results"]
+            assert all(row["result"]["action_handle"] != 0 for row in direct[1:]), direct
+        execute("set_preview_context", {"media_mode": "Original"})
+        execute("set_object_conversion", {"id": tone_guid, "inherit": False, "conversion_id": None}, save=True)
         for retired in ("query", "search_fulltext", "search_status", "run_search_benchmark", "get_referencing_actions"):
             assert call("exec", retired, "--project", str(project), exit_code=1)["code"] == "UNKNOWN_COMMAND"
         if audio_output:

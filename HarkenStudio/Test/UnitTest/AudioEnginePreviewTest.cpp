@@ -23,6 +23,7 @@
 #include "Components/VAudio.h"
 #include "IPC/IPCServer.h"
 #include "ObjectRegistry.h"
+#include "PlaybackReadiness.h"
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
 #include "PropertyEditSession.h"
@@ -63,6 +64,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace {
@@ -772,6 +774,14 @@ protected:
         ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
     }
 
+    bool collectMedia(harken::studio::bridge::CurrentWorldSoundPreparation& preparation, QString* error)
+    {
+        const auto snapshot = harken::studio::buildFieldGroupEffectiveSnapshot(*projects.currentProject(),
+            harken::studio::toFieldGroupScope(harken::studio::currentWorldPlatformScope(
+                harken::studio::PlatformContextService::instance().context())));
+        return projects.playbackReadiness().collect(snapshot, preparation, error);
+    }
+
     void poll()
     {
         ASSERT_TRUE(QMetaObject::invokeMethod(
@@ -822,7 +832,7 @@ TEST_F(AuditionLifecycleTest, ConvertedMediaIsPreparedOnlyForRequestedPlaybackAn
     };
     QString error;
     harken::studio::bridge::CurrentWorldSoundPreparation preparation;
-    ASSERT_TRUE(harken::studio::ProjectManager::prepareRuntimeSounds(*project, preparation, &error));
+    ASSERT_TRUE(collectMedia(preparation, &error));
     EXPECT_TRUE(preparation.sounds.empty());
     EXPECT_TRUE(encodedFiles().empty());
     EXPECT_EQ(preparation.contentRevisions.at(sounds[0]->runtimeId()), 0u);
@@ -836,7 +846,7 @@ TEST_F(AuditionLifecycleTest, ConvertedMediaIsPreparedOnlyForRequestedPlaybackAn
     EXPECT_GT(pump(64), 0.0f);
     const auto originalFiles = encodedFiles();
     ASSERT_EQ(originalFiles.size(), 1);
-    ASSERT_TRUE(harken::studio::ProjectManager::prepareRuntimeSounds(*project, preparation, &error));
+    ASSERT_TRUE(collectMedia(preparation, &error));
     ASSERT_EQ(preparation.sounds.size(), 1u);
     EXPECT_EQ(preparation.sounds.front().binding.soundId, sounds[0]->runtimeId());
     const auto preparedMedia = preparation.sounds.front().media;
@@ -845,7 +855,7 @@ TEST_F(AuditionLifecycleTest, ConvertedMediaIsPreparedOnlyForRequestedPlaybackAn
 
     otherConversion->comp<harken::studio::VConversion>()->config.rules.back().vorbisQuality = 8;
     projects.itemPropertyChanged(otherConversion, QStringLiteral("conversion"));
-    ASSERT_TRUE(harken::studio::ProjectManager::prepareRuntimeSounds(*project, preparation, &error));
+    ASSERT_TRUE(collectMedia(preparation, &error));
     ASSERT_EQ(preparation.sounds.size(), 1u);
     EXPECT_EQ(preparation.sounds.front().media, preparedMedia);
     EXPECT_EQ(encodedFiles(), originalFiles);
@@ -853,7 +863,7 @@ TEST_F(AuditionLifecycleTest, ConvertedMediaIsPreparedOnlyForRequestedPlaybackAn
 
     conversionItem->comp<harken::studio::VConversion>()->config.rules.back().vorbisQuality = 8;
     projects.itemPropertyChanged(conversionItem, QStringLiteral("conversion"));
-    ASSERT_TRUE(harken::studio::ProjectManager::prepareRuntimeSounds(*project, preparation, &error));
+    ASSERT_TRUE(collectMedia(preparation, &error));
     EXPECT_TRUE(preparation.sounds.empty());
     EXPECT_EQ(preparation.contentRevisions.at(sounds[0]->runtimeId()), 0u);
     EXPECT_EQ(encodedFiles(), originalFiles);
@@ -866,9 +876,118 @@ TEST_F(AuditionLifecycleTest, ConvertedMediaIsPreparedOnlyForRequestedPlaybackAn
     ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
     EXPECT_GT(pump(64), 0.0f);
     EXPECT_EQ(encodedFiles().size(), 2);
-    ASSERT_TRUE(harken::studio::ProjectManager::prepareRuntimeSounds(*project, preparation, &error));
+    ASSERT_TRUE(collectMedia(preparation, &error));
     ASSERT_EQ(preparation.sounds.size(), 1u);
     EXPECT_NE(preparation.sounds.front().media, preparedMedia);
+}
+
+TEST_F(AuditionLifecycleTest, EveryProjectPlaybackPreparesConvertedMediaOnce)
+{
+    namespace bridge = harken::studio::bridge;
+    makeLooping();
+    const auto platform = projects.currentProject()->platforms.front().id;
+    harken::studio::PlatformContextService::instance().setPrimary(platform);
+    ASSERT_NE(bindRootConversion(projects, sounds[0], platform, QStringLiteral("Converted")), nullptr);
+    auto& modes = harken::studio::PreviewMediaModeService::instance();
+    const auto previousMode = modes.mode();
+    const auto restoreMode = qScopeGuard([&] { modes.setMode(previousMode); });
+    const auto& coordinator = engine.runtimeSyncCoordinator();
+    const std::array<std::function<bridge::EngineResult()>, 4> playbacks{
+        [&] { return engine.playByNameDetailed(action->name()).engineResult; },
+        [&] { return engine.playByName3DDetailed(action->name(), {}).engineResult; },
+        [&] {
+            return engine.playPreviewPlayable(bridge::kPreviewPlayableSound, sounds[0]->runtimeId()).status
+                == bridge::kPreviewOk ? bridge::kEngineOk : bridge::kEngineBackpressure;
+        },
+        [&] {
+            audition.playItem(*action);
+            return audition.lastPlayEngineResult();
+        }};
+    for (size_t first = 0; first < playbacks.size(); ++first) {
+        SCOPED_TRACE(first);
+        modes.setMode(harken::studio::PreviewMediaMode::Original);
+        modes.setMode(harken::studio::PreviewMediaMode::Converted);
+        ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+        EXPECT_FALSE(bridge::runtimeObjectExists(sounds[0]->runtimeId()));
+        EXPECT_EQ(playbacks[first](), bridge::kEngineBackpressure);
+        const auto prepared = coordinator.currentAuthoringRevision();
+        EXPECT_EQ(playbacks[first](), bridge::kEngineBackpressure);
+        ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+        for (const auto& play : playbacks) EXPECT_EQ(play(), bridge::kEngineOk);
+        EXPECT_EQ(coordinator.currentAuthoringRevision(), prepared);
+        EXPECT_GT(pump(64), 0.0f);
+        audition.stopAll();
+        engine.stopAll();
+        pump(32);
+    }
+}
+
+TEST_F(AuditionLifecycleTest, SourceRefreshInterruptsPlaybackOnlyWhenItsContentChanged)
+{
+    const auto waitForMedia = qScopeGuard([] { QThreadPool::globalInstance()->waitForDone(); });
+    makeLooping();
+    const auto platform = projects.currentProject()->platforms.front().id;
+    harken::studio::PlatformContextService::instance().setPrimary(platform);
+    ASSERT_NE(bindRootConversion(projects, sounds[0], platform, QStringLiteral("Converted")), nullptr);
+    auto& modes = harken::studio::PreviewMediaModeService::instance();
+    const auto previousMode = modes.mode();
+    const auto restoreMode = qScopeGuard([&] { modes.setMode(previousMode); });
+    auto& registry = harken::studio::AssetRegistry::instance();
+    auto& media = harken::studio::MediaPool::instance();
+    const auto& coordinator = engine.runtimeSyncCoordinator();
+    float level = 0.125f;
+    for (const auto mode : {harken::studio::PreviewMediaMode::Original, harken::studio::PreviewMediaMode::Converted}) {
+        SCOPED_TRACE(static_cast<int>(mode));
+        modes.setMode(mode);
+        const auto playing = audition.playItem(*action);
+        ASSERT_NE(playing, 0u);
+        ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+        EXPECT_GT(pump(64), 0.0f);
+        const auto revision = coordinator.currentAuthoringRevision();
+        {
+            QFile file(paths[0]);
+            ASSERT_TRUE(file.open(QIODevice::ReadWrite));
+            ASSERT_TRUE(file.setFileTime(QDateTime::currentDateTime().addSecs(-3600 * (1 + static_cast<int>(mode))),
+                                         QFileDevice::FileModificationTime));
+        }
+        ASSERT_TRUE(media.refreshSourceFile(930001, paths[0]));
+        emit registry.assetModified(930001);
+        QCoreApplication::processEvents();
+        EXPECT_GT(pump(64), 0.0f);
+        EXPECT_EQ(audition.getAudition(playing).stopState, harken::studio::AuditionStopState::None);
+        EXPECT_EQ(audition.getAudition(playing).playingId, playing);
+        EXPECT_EQ(coordinator.currentAuthoringRevision(), revision);
+        EXPECT_EQ(engine.playByNameDetailed(action->name()).engineResult, harken::studio::bridge::kEngineOk);
+        engine.stopAll();
+        audition.stopAll();
+        pump(64);
+
+        for (const bool keepFileTime : {false, true}) {
+            SCOPED_TRACE(keepFileTime);
+            const auto replaced = audition.playItem(*action);
+            ASSERT_NE(replaced, 0u);
+            pump(32);
+            level *= 1.5f;
+            const auto fileTime = QFileInfo(paths[0]).lastModified();
+            writeWavF32(paths[0], std::vector<float>(65536, level));
+            if (keepFileTime) {
+                QFile file(paths[0]);
+                ASSERT_TRUE(file.open(QIODevice::ReadWrite));
+                ASSERT_TRUE(file.setFileTime(fileTime, QFileDevice::FileModificationTime));
+            }
+            ASSERT_TRUE(media.refreshSourceFile(930001, paths[0]));
+            QCoreApplication::processEvents();
+            pump(128);
+            EXPECT_EQ(audition.getAudition(replaced).playingId, 0u);
+            ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+            const auto updated = audition.playItem(*action);
+            ASSERT_NE(updated, 0u);
+            ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+            EXPECT_NEAR(pump(64), level, level * 0.2f);
+            audition.stopAll();
+            pump(64);
+        }
+    }
 }
 
 TEST_F(AuditionLifecycleTest, FirstConversionChangeAfterCreatingASoundStopsItsPreview)
@@ -893,7 +1012,7 @@ TEST_F(AuditionLifecycleTest, FirstConversionChangeAfterCreatingASoundStopsItsPr
     projects.itemPropertyChanged(conversionItem, QStringLiteral("conversion"));
     harken::studio::bridge::CurrentWorldSoundPreparation preparation;
     QString error;
-    ASSERT_TRUE(harken::studio::ProjectManager::prepareRuntimeSounds(*project, preparation, &error));
+    ASSERT_TRUE(collectMedia(preparation, &error));
     EXPECT_EQ(preparation.contentRevisions.at(added->runtimeId()), 0u);
     ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
     pump(128);

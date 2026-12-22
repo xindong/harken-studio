@@ -9,6 +9,8 @@
 #include "PackGenerationRecord.h"
 #include "PackBuildRunner.h"
 #include "RuntimeSyncCoordinator.h"
+#include "../ObjectCommand.h"
+#include "../PlaybackReadiness.h"
 #include "../CommandErrors.h"
 #include <QFileInfo>
 #include <QSet>
@@ -451,6 +453,12 @@ QJsonObject IPCServer::dispatchCommand(const QString& cmd, const QJsonObject& ar
         && engine_ && engine_->isInitialized() && !engine_->isSimulationMode()) {
         if (cmd == QLatin1String("audition_play") && !engine_->isPlaying() && !engine_->startOutput())
             return withRequestId(errorResponse(CommandError::kStartOutputFailed, "Failed to start audio output."));
+        if (cmd == QLatin1String("post_action") || cmd == QLatin1String("post_action_3d")) {
+            const QString name = args.value(QStringLiteral("name")).toString();
+            const auto resolved = resolveObject(projectManager_->currentProject(), name);
+            const auto* target = resolved.item ? resolved.item : AudioEngine::playbackTarget(name);
+            if (target) projectManager_->playbackReadiness().require(*target);
+        }
         auto& coordinator = engine_->runtimeSyncCoordinator();
         coordinator.flushPendingMutationNow();
         const auto barrier = engine_->currentWorldPlaybackBarrier();

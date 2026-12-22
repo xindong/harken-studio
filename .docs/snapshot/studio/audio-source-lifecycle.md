@@ -82,7 +82,8 @@ Resources 是 Explorer 的原始音频文件树，Sources 是 Sound 的音频引
 | 入口 | 使用的音频 |
 |---|---|
 | File Viewer | 始终播放原文件，忽略引用裁剪、淡变和工具栏转换开关 |
-| 对象试听 | Original 与 Converted 都应用引用编辑。模式按工程在本机记忆。Converted 按当前平台生效的 Conversion 规则转换，缺少产物时按需生成 |
+| 对象试听、触发 Action | Original 与 Converted 都应用引用编辑。模式按工程在本机记忆。Converted 按当前平台生效的 Conversion 规则转换，缺少产物时按需生成，已就绪时直接播放 |
+| 播放中的源文件变化 | 内容、裁剪或转换结果改变时停止相关试听。只更新修改时间或重新扫描时继续播放 |
 | External Editor → File Properties | 可查路径、声道、采样率、时长、大小与编码。Original 显示原文件。Converted 显示已有产物，已引用 Conversion 但未转换时留空，无有效引用时显示原文件 |
 | 层级树 | 可用 Sound 按当前平台显示 Converted 或 Not Converted，未引用 Conversion 时显示 Available。Missing、Orphaned、Error 优先显示 |
 | Conversion Editor → Convert | 处理当前平台引用该 Conversion的各语言 Active Source，复用有效产物。Result 显示对照结果，错误进入日志 |

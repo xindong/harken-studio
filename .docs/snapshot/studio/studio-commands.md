@@ -49,7 +49,7 @@ HarkenStudioCLI 的 `commands <命令名>` 显示参数与限制。连接运行�
 | 操作 | 如何判断结果 |
 |---|---|
 | 试听上下文 | `set_preview_context` 可单独设置 `platform_id`、`language` 或 `media_mode`（Original / Converted）。未传项保持不变，返回完整选择 |
-| 发起播放或重置 | 工程尚未同步时返回 `RUNTIME_SYNC_PENDING`，操作未提交。CLI 等待就绪，等待中工程切换则失败。已有实例的停止与定位不受此限制 |
+| 发起播放或重置 | 工程尚未同步，或目标的转换声音尚未就绪时返回 `RUNTIME_SYNC_PENDING`，操作未提交。CLI 等待就绪，等待中工程切换则失败。已有实例的停止与定位不受此限制 |
 | 试听定位 | `audition_set_position` 使用 `audition_id` 和采样位置 `sample_position`。按 `audition_seek_request_id` 查询最终 applied / failed，保留最近 128 条已完成请求 |
 | Action 定位 | `seek_action` 使用 `action_handle` 和毫秒位置 `position`。`is_relative` 为真时按有符号偏移量定位。用 `seek_operation_id` 查询完成状态，结束后释放记录 |
 | 停止试听 | 省略 `audition_id` 会停止全部非原文件试听。stopping 表示仍在停止，stop_failed 时实例保留，可重试。用 `audition_get_state` 确认目标实例消失 |
