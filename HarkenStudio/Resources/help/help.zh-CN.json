@@ -189,7 +189,7 @@
     },
     "selection.resumeFromLast": {
       "title": "Resume From Last",
-      "body": "从当前发射体保存的列表项开始播放队列。关闭此项或没有保存记录时，从新一轮开始。"
+      "body": "从当前发射体上次停下的那一行开始播放队列，这一行从第一次 Repeat 算起。关闭此项或没有保存记录时，从新一轮开始。"
     },
     "selection.variableResponse": {
       "title": "Variable Response",
@@ -207,9 +207,9 @@
       "title": "Time Signature",
       "body": "每小节几拍，以几分音符为一拍。影响小节线、吸附，以及 Next Measure 等到哪里。"
     },
-    "time.inherit": {
-      "title": "Inherit Time",
-      "body": "打开时使用上级 Container 的 Tempo 与 Time Signature；上面没有这样的 Container 时，只能单独设置。关闭后从当前的值开始。"
+    "time.time": {
+      "title": "Time",
+      "body": "Segment 的 Tempo 与 Time Signature，所有平台相同。打开 Inherit 时使用上级 Container 的值；上面没有这样的 Container 时，只能在这里设置。关闭 Inherit 后从当前的值开始。\n\nContainer 自己没有时间轴，它的 Time 只供下级继承。改变速度时，片段与 Marker 保持在原来的小节和拍上。"
     }
   },
   "panels": {

@@ -189,7 +189,7 @@
     },
     "selection.resumeFromLast": {
       "title": "Resume From Last",
-      "body": "Start a queue from this Emitter's saved entry. When disabled, or no entry is saved, start a new round."
+      "body": "Start a queue from the row this Emitter stopped at, beginning with that row's first Repeat. When disabled, or no row is saved, start a new round."
     },
     "selection.variableResponse": {
       "title": "Variable Response",
@@ -207,9 +207,9 @@
       "title": "Time Signature",
       "body": "Beats per bar and the note value of a beat. It sets the bar lines, snapping, and where Next Measure lands."
     },
-    "time.inherit": {
-      "title": "Inherit Time",
-      "body": "When on, uses the Tempo and Time Signature of the parent Container; without such a Container they are set here. Turning it off starts from the current values."
+    "time.time": {
+      "title": "Time",
+      "body": "The Tempo and Time Signature of a Segment, shared by all platforms. With Inherit on, they come from the parent Container; without such a Container they are set here. Turning Inherit off starts from the current values.\n\nA Container has no timeline of its own, so its Time is only passed on to its children. Clips and markers keep their bars and beats when the tempo changes."
     }
   },
   "panels": {
