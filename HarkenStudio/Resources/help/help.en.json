@@ -11,15 +11,15 @@
     },
     "Container": {
       "title": "Container",
-      "body": "Selects or mixes child Sounds, Containers, Tracks, and Segments using Random, Sequence, Match, or Blend mode. Nest Containers to combine selection rules."
+      "body": "Selects or mixes child Sounds, Containers, Tracks, and Segments using Random, Sequence, Match, or Blend mode. Nest Containers to combine selection rules.\n\nInside a Segment, a Container chooses between parts of the same music: its children are Tracks and Containers, and they share the Segment's time and tempo. A Sound, Segment, or Queue placed there gets its own Track."
     },
     "Track": {
       "title": "Track",
-      "body": "Places Sound, Container, or Segment clips on one timeline using its parent Segment's time domain. Clip positions and durations use seconds or musical beats; overlapping clips play together."
+      "body": "Places Sound, Container, or Segment clips on one timeline; overlapping clips play together.\n\nOutside a Segment, a Track counts in seconds and has its own Entry and Exit. Inside a Segment, it is one part of that music: positions use the Segment's beats, and the Segment decides where it starts and ends."
     },
     "Segment": {
       "title": "Segment",
-      "body": "Aligns several Tracks on a shared musical timeline with Tempo and Time Signature. Time and Clock rulers are shown together; choose the primary axis to switch the grid and snapping between seconds and beats. New Segments start with a ten-second timeline, an Entry marker at the start, and an Exit marker at the end."
+      "body": "Lets several parts share one musical timeline. Zero is Entry, the first beat of the body; content before Entry is the pickup and content after Exit is the tail. Exit follows the end of the content until you move or remove it.\n\nTempo and Time Signature are set in Time or inherited from a parent Container."
     },
     "Layer": {
       "title": "Layer",
@@ -82,9 +82,9 @@
     },
     "audio.loopCount": {
       "title": "Loop",
-      "body": "Total playback passes: 1 plays once. Inf repeats until stopped. Set this on the object that should repeat.",
+      "body": "Total playback passes: 1 plays once. Inf repeats until stopped. A Sound repeats its whole audio, end to start.",
       "byType": {
-        "Container": "For a Random or Sequence Queue, each pass is one complete round."
+        "Container": "How many times a Queue plays its whole list, including the Repeat of every row. To repeat a single entry, use that row's Repeat."
       }
     },
     "spatial.spatialPanning": {
@@ -105,7 +105,7 @@
     },
     "selection.mode": {
       "title": "Mode",
-      "body": "Random selects by weight; Sequence follows list order. Match selects one row using Variable conditions; Blend plays all configured members together and controls their gains with Variable curves."
+      "body": "Random selects by weight; Sequence follows list order. Match selects one row using Variable conditions, and plays nothing when no row or a None row matches. Blend mixes all configured members and controls their gains with Variable curves."
     },
     "bus.pan": {
       "title": "Pan",
@@ -149,7 +149,7 @@
     },
     "selection.selections": {
       "title": "Selections",
-      "body": "Waveform shows the active source a child Sound uses for the current platform and language.\n\nRandom uses Frequency to control draw chance (0 excludes an entry), or Order to bias shuffle order; Sequence follows list order. Match uses Variable conditions to choose one row.\n\nIn Blend, each mixing row gives its children independent 0–100% gain curves, without normalization; gain is 0% outside a curve's span, and a row without a Variable contributes 100%. All members play together, including at 0%; a child used in several rows shares one playback, with the row gains multiplied."
+      "body": "Waveform shows the active source a child Sound uses for the current platform and language.\n\nRandom uses Frequency to control draw chance (0 excludes an entry), or Order to bias shuffle order; Sequence follows list order. In a Queue, Repeat is how many times a row plays before the Queue moves on, starting over each time; Inf stays on that row and later rows are never reached. Repeats of a drawn row do not count as draws, so they do not affect Min Repeat Gap.\n\nMatch uses Variable conditions to choose one row. A None row matches like any other and plays nothing.\n\nIn Blend, each mixing row gives its children independent 0–100% gain curves, without normalization; gain is 0% outside a curve's span, and a row without a Variable contributes 100%. A child used in several rows shares one playback, with the row gains multiplied."
     },
     "selection.behavior": {
       "title": "Behavior",
@@ -169,7 +169,7 @@
     },
     "tracktimeline.clips": {
       "title": "Clips",
-      "body": "Schedules child playback at each clip's start time. The displayed width does not trim playback; length, loops, and fades follow the child. Overlaps play together without an automatic crossfade."
+      "body": "A clip says when a child starts and how long it takes. The child plays from its own Entry; a pickup before its Entry is not played in the clip. Overlaps play together without an automatic crossfade."
     },
     "attenuation.dimensions": {
       "title": "Dimensions",
@@ -193,11 +193,23 @@
     },
     "selection.variableResponse": {
       "title": "Variable Response",
-      "body": "Fixed holds the starting Match selection or Blend gains; Live updates them as Variables change during playback. This does not freeze property Bindings or keep completed content playing."
+      "body": "Fixed holds the starting Match selection or Blend gains and ends with its content. Live follows Variables during playback: when Match changes to another child, it hands over through Transitions, and it keeps waiting even while nothing plays, until it is stopped. This does not freeze property Bindings."
     },
     "selection.playType": {
       "title": "Play Type",
-      "body": "Single selects one entry per trigger; Queue plays a full round, with Loop setting the number of rounds. Random Queue shuffles the entries by Order weight and plays each once per round; Sequence Queue follows list order."
+      "body": "Random and Sequence: Single selects one entry per trigger; Queue plays the whole list, handing over to the next entry through Transitions when one ends. Random Queue shuffles the rows by Order weight and draws each once per round; Sequence Queue follows list order.\n\nBlend: Simultaneous starts all children together, and Variables only change their gains. By Region starts a child from its Entry when the Variable enters that child's curve span, and stops it when the Variable leaves.\n\nContainers inside a Segment do not have this setting."
+    },
+    "time.tempo": {
+      "title": "Tempo",
+      "body": "Quarter notes per minute. Clips and markers keep their bars and beats when the tempo changes. A Container has no timeline of its own; its value is only passed on to its children."
+    },
+    "time.timeSignature": {
+      "title": "Time Signature",
+      "body": "Beats per bar and the note value of a beat. It sets the bar lines, snapping, and where Next Measure lands."
+    },
+    "time.inherit": {
+      "title": "Inherit Time",
+      "body": "When on, uses the Tempo and Time Signature of the parent Container; without such a Container they are set here. Turning it off starts from the current values."
     }
   },
   "panels": {
@@ -401,25 +413,37 @@
       "title": "Reset Container Selection",
       "body": "Clear the selected Random or Sequence Container's preview selection memory, including queue progress."
     },
-    "transition.exit": {
-      "title": "Exit",
-      "body": "When the playing source hands over to the target. Immediate leaves at once; Natural End waits for the source to finish; Next Beat and Next Measure wait for the source's musical grid; Exit Marker leaves at the source's exit marker.\n\nEvery option can be chosen. When the source cannot honor it, the field shows a warning and the rule falls back: Next Beat and Next Measure without a reachable musical clock act as Immediate; Exit Marker without an exit marker acts as Natural End; Natural End on a source that loops forever never happens. With * (Any), the result depends on which child is playing."
-    },
-    "transition.entry": {
-      "title": "Entry",
-      "body": "Where the target starts relative to the transition point. Initial Position starts the target from its beginning; Entry Marker places the target's entry marker on the transition point.\n\nWhen the target has no entry marker, Entry Marker shows a warning and acts as Initial Position. With * (Any), the result depends on which child is chosen."
-    },
-    "transition.sourceTail": {
-      "title": "Source Tail",
-      "body": "Keeps playing the source content after its exit marker, overlapping the target. It only applies with the Exit Marker exit on a source that has an exit marker; otherwise it is shown with a warning and counts as 0 seconds."
-    },
-    "transition.targetLeadIn": {
-      "title": "Target Lead-In",
-      "body": "Plays the target content before its entry marker ahead of the transition point. It only applies with the Entry Marker entry on a target that has an entry marker; otherwise it is shown with a warning and counts as 0 seconds."
-    },
     "transition.fade": {
       "title": "Fade",
-      "body": "Fade-out of the source and fade-in of the target around the transition point. Off by default; any change from the default turns it on. Click to edit both curves on the transition timeline in the External Editor, where the center line is the transition point."
+      "body": "The source's fade-out and the target's fade-in, each with its own start, duration, and curve relative to the sync point; a duration of 0 turns it off. While a fade-out continues past the sync point, the source keeps playing on; a fade-in that starts early makes the target start early. Fades that reach into a tail or pickup also need Post-Exit or Pre-Entry. Click to open the fade editor."
+    },
+    "transition.source": {
+      "title": "Source",
+      "body": "What leaves: a direct child, None (nothing is playing), or * (anything, including None). When several rules fit the same change, the more specific one wins, comparing Source first and then Target."
+    },
+    "transition.target": {
+      "title": "Target",
+      "body": "What enters: a direct child, None (nothing plays any more), or * (anything, including None). A change from None to None does not exist, so it has no rule."
+    },
+    "transition.exitAt": {
+      "title": "Exit At",
+      "body": "Where the source leaves, which is the sync point.\n\nImmediate starts the change at once; when the target has a pickup, it plays first. Next Beat and Next Measure wait for the next beat or bar line of the section that is playing; without a clock, or with no beat left to wait for, they act as Immediate. Exit Point waits for that section's Exit; without one, or once it has passed, it acts as Immediate.\n\nA Queue always uses Exit Point. Inside a Segment, beats and Exit are the Segment's own, and the default is Next Beat."
+    },
+    "transition.enterAt": {
+      "title": "Enter At",
+      "body": "Where in the target playback begins at the sync point.\n\nEntry Point starts at the target's Entry. Same Position continues from the position the source has reached, aligned by time; when nothing is playing, or that position is already at the target's Exit, it acts as Entry Point.\n\nA Queue always uses Entry Point; inside a Segment it is always Same Position."
+    },
+    "transition.postExit": {
+      "title": "Post-Exit",
+      "body": "Whether the source's content after its Exit may sound. When on, the tail rings out over the target, or fades with the fade-out; when off, the source stops at Exit. A source that leaves in the middle of its body never plays a tail it had not reached."
+    },
+    "transition.preEntry": {
+      "title": "Pre-Entry",
+      "body": "Whether the target's content before its Entry may sound. When on, the pickup starts early so that Entry lands on the sync point; when off, the target starts at Entry."
+    },
+    "transition.whenLate": {
+      "title": "When Late",
+      "body": "What happens when a change comes too late to play everything the target needs before the sync point.\n\nPostpone moves the sync point back, so the pickup and fade-in play in full. Stay on Time keeps the sync point: the part of the fade-in before it runs faster, and only the rest of the pickup is heard."
     }
   }
 }

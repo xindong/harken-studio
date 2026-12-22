@@ -11,15 +11,15 @@
     },
     "Container": {
       "title": "Container",
-      "body": "按 Random、Sequence、Match 或 Blend 模式，选择或混合子级 Sound、Container、Track 和 Segment。嵌套 Container 可以组合选择规则。"
+      "body": "按 Random、Sequence、Match 或 Blend 模式，选择或混合子级 Sound、Container、Track 和 Segment。嵌套 Container 可以组合选择规则。\n\n放在 Segment 之下时，Container 在同一段音乐的几条声部之间选择：子级是 Track 或 Container，时间与速度都随所属 Segment。放进来的 Sound、Segment 与 Queue 会自动各包一层 Track。"
     },
     "Track": {
       "title": "Track",
-      "body": "\u5728\u7236\u7ea7 Segment \u7684\u65f6\u949f\u57df\u4e0b\u7f16\u6392 Sound\u3001Container \u6216 Segment \u7247\u6bb5\u3002\u7247\u6bb5\u4f4d\u7f6e\u548c\u65f6\u957f\u4f7f\u7528\u79d2\u6216\u97f3\u4e50\u8282\u62cd\uff1b\u91cd\u53e0\u7247\u6bb5\u540c\u65f6\u64ad\u653e\u3002"
+      "body": "在一条时间轴上摆放 Sound、Container 或 Segment 片段，重叠片段同时播放。\n\n在 Segment 之外，Track 用秒计时，有自己的 Entry 与 Exit。在 Segment 之内，它是这段音乐的一条声部，位置用所属 Segment 的节拍，起止由 Segment 决定。"
     },
     "Segment": {
       "title": "Segment",
-      "body": "\u5728\u5171\u540c\u7684\u97f3\u4e50\u65f6\u95f4\u8f74\u4e0a\u5bf9\u9f50\u591a\u6761 Track\uff0c\u63d0\u4f9b Tempo \u548c Time Signature\u3002\u540c\u65f6\u663e\u793a Time \u4e0e Clock \u4e24\u884c\u523b\u5ea6\uff0c\u9009\u62e9\u4e3b\u8f74\u540e\uff0c\u7f51\u683c\u4e0e\u5438\u9644\u968f\u4e4b\u5207\u6362\u4e3a\u65f6\u95f4\u6216\u8282\u62cd\u3002\u65b0\u5efa Segment \u7684\u521d\u59cb\u65f6\u95f4\u8f74\u4e3a 10 \u79d2\uff0c\u5728\u8d77\u70b9\u9884\u7f6e Entry Marker\uff0c\u5728\u672b\u5c3e\u9884\u7f6e Exit Marker\u3002"
+      "body": "让几条声部共用一条音乐时间轴。0 点是 Entry，也就是正文的第一拍；Entry 之前是弱起，Exit 之后是尾音。Exit 跟随内容末尾，直到你移动或删除它。\n\nTempo 与 Time Signature 在 Time 中设置，或从上级 Container 继承。"
     },
     "Layer": {
       "title": "Layer",
@@ -82,9 +82,9 @@
     },
     "audio.loopCount": {
       "title": "Loop",
-      "body": "播放总次数：1 为一次，Inf 持续循环直到停止。在哪个对象上设置，就让哪个对象重复。",
+      "body": "播放总次数：1 为一次，Inf 持续循环直到停止。Sound 重复整段音频，首尾相接。",
       "byType": {
-        "Container": "Random 或 Sequence 的 Queue 模式下，一次指完整播放一轮队列。"
+        "Container": "Queue 把整个列表播放几遍，每一遍都包含各行的 Repeat。只想重复其中一项时，用那一行的 Repeat。"
       }
     },
     "spatial.spatialPanning": {
@@ -105,7 +105,7 @@
     },
     "selection.mode": {
       "title": "Mode",
-      "body": "Random 按权重随机选择，Sequence 按列表顺序选择。Match 根据 Variable 条件选中一行；Blend 同时播放所有配置的成员，用 Variable 曲线控制各自的增益。"
+      "body": "Random 按权重随机选择，Sequence 按列表顺序选择。Match 根据 Variable 条件选中一行，没有命中或命中 None 行时不播放。Blend 混合所有配置的成员，用 Variable 曲线控制各自的增益。"
     },
     "bus.pan": {
       "title": "Pan",
@@ -149,7 +149,7 @@
     },
     "selection.selections": {
       "title": "Selections",
-      "body": "Waveform 显示子 Sound 在当前平台和语言下使用的音源。\n\nRandom 的 Frequency 控制抽中概率（0 表示不参与），Order 影响打乱后的先后顺序；Sequence 按列表顺序播放。Match 用 Variable 条件选中一行。\n\nBlend 的每个混合行为子对象设置独立的 0–100% 增益曲线，不做归一化；曲线横向范围之外增益为 0%，未设置 Variable 的行贡献 100%。所有成员同时播放，0% 时也保持进度；同一子对象出现在多行时共用一份播放，各行增益相乘。"
+      "body": "Waveform 显示子 Sound 在当前平台和语言下使用的音源。\n\nRandom 的 Frequency 控制抽中概率（0 表示不参与），Order 影响打乱后的先后顺序；Sequence 按列表顺序播放。Queue 的 Repeat 是这一行连续播放几次再往下走，每次都重新开始；Inf 停在这一行，后面的行不再轮到。Random Queue 抽中一行之后的 Repeat 不算抽取，不影响 Min Repeat Gap。\n\nMatch 用 Variable 条件选中一行。None 行照常参与匹配，命中时不播放。\n\nBlend 的每个混合行为子对象设置独立的 0–100% 增益曲线，不做归一化；曲线横向范围之外增益为 0%，未设置 Variable 的行贡献 100%。同一子对象出现在多行时共用一份播放，各行增益相乘。"
     },
     "selection.behavior": {
       "title": "Behavior",
@@ -169,7 +169,7 @@
     },
     "tracktimeline.clips": {
       "title": "Clips",
-      "body": "按片段起点安排子对象播放。显示宽度不裁剪音频，时长、循环和淡化由子对象决定。重叠片段同时播放，不自动交叉淡化。"
+      "body": "片段写明子对象从何时开始、占用多长时间。子对象从自己的 Entry 开始播放，Entry 之前的弱起不在片段里播放。重叠片段同时播放，不自动交叉淡化。"
     },
     "attenuation.dimensions": {
       "title": "Dimensions",
@@ -193,11 +193,23 @@
     },
     "selection.variableResponse": {
       "title": "Variable Response",
-      "body": "Fixed 固定起播时的 Match 选择或 Blend 增益；Live 在播放期间随 Variable 变化更新。此设置不冻结属性 Binding，也不会让已结束的内容继续播放。"
+      "body": "Fixed 固定起播时的 Match 选择或 Blend 增益，内容播完即结束。Live 在播放期间随 Variable 更新：Match 换成另一个子对象时，按 Transitions 交接；没有内容在播时也继续等待，直到被停止。此设置不冻结属性 Binding。"
     },
     "selection.playType": {
       "title": "Play Type",
-      "body": "Single 每次触发选择一项；Queue 连续播放一轮，轮数由 Loop 决定。Random Queue 按 Order 权重打乱顺序，每轮每项播放一次；Sequence Queue 按列表顺序播放。"
+      "body": "Random 与 Sequence：Single 每次触发选择一项；Queue 依次播放整个列表，一项播完就按 Transitions 交接到下一项。Random Queue 按 Order 权重打乱顺序，每轮每行抽中一次；Sequence Queue 按列表顺序播放。\n\nBlend：Simultaneous 让全部子对象一起开播，Variable 只改变增益；By Region 在 Variable 进入一个子对象的曲线范围时，让它从 Entry 开始播放，离开时停止。\n\nSegment 之内的 Container 没有这一项。"
+    },
+    "time.tempo": {
+      "title": "Tempo",
+      "body": "每分钟的四分音符数。改变速度时，片段与 Marker 保持在原来的小节和拍上。Container 自己没有时间轴，这里的值只供下级继承。"
+    },
+    "time.timeSignature": {
+      "title": "Time Signature",
+      "body": "每小节几拍，以几分音符为一拍。影响小节线、吸附，以及 Next Measure 等到哪里。"
+    },
+    "time.inherit": {
+      "title": "Inherit Time",
+      "body": "打开时使用上级 Container 的 Tempo 与 Time Signature；上面没有这样的 Container 时，只能单独设置。关闭后从当前的值开始。"
     }
   },
   "panels": {
@@ -401,25 +413,37 @@
       "title": "Reset Container Selection",
       "body": "清除选中 Random 或 Sequence Container 的试听选择记忆，包括队列进度。"
     },
-    "transition.exit": {
-      "title": "Exit",
-      "body": "正在播放的 Source 何时交接给 Target。Immediate 立即离开；Natural End 等 Source 播完；Next Beat 与 Next Measure 等待 Source 的下一拍或下一小节；Exit Marker 在 Source 的 Exit Marker 处离开。\n\n所有选项都可选。Source 无法满足所选项时，字段显示警告并按以下方式兜底：没有可用音乐时钟时，Next Beat 与 Next Measure 按 Immediate 执行；没有 Exit Marker 时，Exit Marker 按 Natural End 执行；Source 无限循环时，Natural End 永远不会发生。选择 * (Any) 时，结果取决于当前播放的子对象。"
-    },
-    "transition.entry": {
-      "title": "Entry",
-      "body": "Target 相对交接点从哪里开始。Initial Position 从 Target 开头播放；Entry Marker 让 Target 的 Entry Marker 对齐交接点。\n\nTarget 没有 Entry Marker 时，Entry Marker 显示警告并按 Initial Position 执行。选择 * (Any) 时，结果取决于被选中的子对象。"
-    },
-    "transition.sourceTail": {
-      "title": "Source Tail",
-      "body": "在 Exit Marker 之后继续播放 Source 的内容，与 Target 重叠。仅在 Exit 为 Exit Marker 且 Source 有 Exit Marker 时生效；否则显示警告，并视为 0 秒。"
-    },
-    "transition.targetLeadIn": {
-      "title": "Target Lead-In",
-      "body": "在交接点之前提前播放 Target 位于 Entry Marker 之前的内容。仅在 Entry 为 Entry Marker 且 Target 有 Entry Marker 时生效；否则显示警告，并视为 0 秒。"
-    },
     "transition.fade": {
       "title": "Fade",
-      "body": "交接点附近 Source 的淡出与 Target 的淡入。默认关闭，偏离默认值即视为开启。点击后在 External Editor 的过渡时间轴上编辑两条曲线，中央竖线即交接点。"
+      "body": "Source 的淡出与 Target 的淡入，各有起点、时长和曲线，都以交接点为准；时长为 0 即关闭。淡出在交接点之后继续时，Source 接着往下播；淡入提前开始时，Target 提前开播。覆盖到尾音或弱起的部分，还要打开 Post-Exit 或 Pre-Entry。单击打开淡变编辑器。"
+    },
+    "transition.source": {
+      "title": "Source",
+      "body": "离场的一方：某个直接子对象、None（没有子对象在播），或 *（任意，包括 None）。同一次交接有几条规则都能用时，写得更具体的优先，先比较 Source，再比较 Target。"
+    },
+    "transition.target": {
+      "title": "Target",
+      "body": "进场的一方：某个直接子对象、None（不再播放），或 *（任意，包括 None）。None 到 None 没有交接，不能写成规则。"
+    },
+    "transition.exitAt": {
+      "title": "Exit At",
+      "body": "Source 在哪里离场，也就是交接点在哪里。\n\nImmediate 立即开始换；Target 有弱起时，先放完弱起再交接。Next Beat 与 Next Measure 等到正在播的那一段的下一拍或下一条小节线；那一段没有节拍，或后面没有拍子可等时，按 Immediate 执行。Exit Point 等到那一段的 Exit；没有 Exit 或已经越过时，按 Immediate 执行。\n\nQueue 固定为 Exit Point。Segment 之内，节拍与 Exit 取所属 Segment 的，默认为 Next Beat。"
+    },
+    "transition.enterAt": {
+      "title": "Enter At",
+      "body": "交接点时，Target 从自己的哪个位置进场。\n\nEntry Point 从 Target 的 Entry 开始。Same Position 从与 Source 相同的位置接着播，只按时间对齐；Source 没有正在播的内容，或这个位置已到 Target 的 Exit 时，按 Entry Point 执行。\n\nQueue 固定为 Entry Point；Segment 之内固定为 Same Position。"
+    },
+    "transition.postExit": {
+      "title": "Post-Exit",
+      "body": "Source 在 Exit 之后的尾音能否发声。打开时尾音叠在 Target 上放完，有淡出时随它减弱；关闭时停在 Exit。Source 在正文中途离场时，没有放到的尾音不会补放。"
+    },
+    "transition.preEntry": {
+      "title": "Pre-Entry",
+      "body": "Target 在 Entry 之前的弱起能否发声。打开时弱起提前开始，让 Entry 正好落在交接点；关闭时从 Entry 开始。"
+    },
+    "transition.whenLate": {
+      "title": "When Late",
+      "body": "变化来得太晚，来不及放完 Target 在交接点之前要响的部分时怎么办。\n\nPostpone 把交接点往后推，弱起与淡入完整放完。Stay on Time 不动交接点：淡入在交接点之前的部分加快走完，弱起只播剩下的部分。"
     }
   }
 }
