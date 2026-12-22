@@ -25,6 +25,7 @@
 #include <QScopedValueRollback>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QSpinBox>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -87,6 +88,19 @@ ProjectConfigPage::ProjectConfigPage(QWidget* parent)
             && (ref.isNull() || (item && item->type == ProjectItem::Type::Conversion)))
             manager.setDefaultConversion(platform, item ? item->guid() : QUuid{});
         syncDefaultConversion();
+    });
+    globalMaxVoiceInstances_ = new QSpinBox(platformEditor_);
+    globalMaxVoiceInstances_->setObjectName(QStringLiteral("projectGlobalMaxVoiceInstances"));
+    globalMaxVoiceInstances_->setRange(VoiceLimitSemantics::kUnlimitedGlobalInstances,
+                                       VoiceLimitSemantics::kMaxGlobalInstances);
+    globalMaxVoiceInstances_->setSpecialValueText(QStringLiteral("∞"));
+    globalMaxVoiceInstances_->setToolTip(tr("0 removes the limit (∞)."));
+    globalMaxVoiceInstances_->setKeyboardTracking(false);
+    platformEditor_->addField(tr("Global Max Voice Instances:"), globalMaxVoiceInstances_);
+    connect(globalMaxVoiceInstances_, &QSpinBox::valueChanged, this, [this](int instances) {
+        if (hasCurrentProject() && !ProjectPlatformActivity::instance().isBusy())
+            ProjectManager::instance().setGlobalMaxVoiceInstances(platformEditor_->platform().id, instances);
+        syncGlobalMaxVoiceInstances();
     });
     body->addWidget(platformsGroup);
 
@@ -156,6 +170,8 @@ ProjectConfigPage::ProjectConfigPage(QWidget* parent)
     connect(&manager, &ProjectManager::projectLanguagesChanged, this, [this] { syncLanguages(); });
     connect(&manager, &ProjectManager::defaultConversionChanged,
             this, &ProjectConfigPage::syncDefaultConversion);
+    connect(&manager, &ProjectManager::globalMaxVoiceInstancesChanged,
+            this, &ProjectConfigPage::syncGlobalMaxVoiceInstances);
     connect(&ProjectPlatformActivity::instance(), &ProjectPlatformActivity::busyChanged,
             this, &ProjectConfigPage::updatePlatformAvailability);
 }
@@ -182,6 +198,7 @@ void ProjectConfigPage::load()
     targetLanguageEdit_->setModified(false);
     projectLease_ = ProjectManager::instance().currentProjectLease();
     selectedLanguage_.clear();
+    syncGlobalMaxVoiceInstances();
     syncPlatforms(true, 0);
     syncLanguages(true, 0);
     syncDefaultConversion();
@@ -191,6 +208,7 @@ void ProjectConfigPage::load()
 void ProjectConfigPage::finishEditing()
 {
     platformEditor_->finishNameEditing();
+    globalMaxVoiceInstances_->interpretText();
     commitLanguageName();
 }
 
@@ -223,6 +241,15 @@ void ProjectConfigPage::syncDefaultConversion()
         defaultConversion_->setCurrentGuid(item ? item->guid() : QUuid());
 }
 
+void ProjectConfigPage::syncGlobalMaxVoiceInstances()
+{
+    const auto project = projectLease_.lock();
+    const QSignalBlocker blocker(globalMaxVoiceInstances_);
+    globalMaxVoiceInstances_->setValue(hasCurrentProject()
+        ? project->globalMaxVoiceInstancesFor(platformEditor_->platform().id)
+        : VoiceLimitSemantics::kDefaultGlobalInstances);
+}
+
 void ProjectConfigPage::refreshPlatforms(int selectedIndex)
 {
     if (selectedIndex < 0) {
@@ -253,6 +280,7 @@ void ProjectConfigPage::selectPlatform(int index)
     auto id = platformList_->item(index)
         ? platformList_->item(index)->data(Qt::UserRole).toUuid() : QUuid{};
     platformEditor_->finishNameEditing();
+    globalMaxVoiceInstances_->interpretText();
     if (!ProjectPlatformSemantics::find(platforms_, id) && platformList_->currentItem())
         id = platformList_->currentItem()->data(Qt::UserRole).toUuid();
     const auto* selected = ProjectPlatformSemantics::find(platforms_, id);
@@ -270,6 +298,7 @@ void ProjectConfigPage::selectPlatform(int index)
         platformEditor_->setPlatform(*selected, otherNames);
     }
     syncDefaultConversion();
+    syncGlobalMaxVoiceInstances();
     updatePlatformAvailability();
 }
 
@@ -281,6 +310,7 @@ void ProjectConfigPage::updatePlatformAvailability()
     platformRemoveButton_->setEnabled(hasCurrentProject() && !busy
         && platformList_->currentRow() >= 0 && platforms_.size() > 1);
     platformEditor_->setReadOnly(busy);
+    globalMaxVoiceInstances_->setEnabled(!busy);
 }
 
 void ProjectConfigPage::commitPlatform(const ProjectPlatform& before)

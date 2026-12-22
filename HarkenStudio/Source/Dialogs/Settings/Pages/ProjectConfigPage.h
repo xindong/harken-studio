@@ -10,6 +10,7 @@
 class QListWidget;
 class QFrame;
 class QLineEdit;
+class QSpinBox;
 class QToolButton;
 class QLabel;
 
@@ -40,6 +41,7 @@ private:
     void syncPlatforms(bool finishEditing = false, int selectedIndex = -1);
     void syncLanguages(bool finishEditing = false, int selectedIndex = -1);
     void syncDefaultConversion();
+    void syncGlobalMaxVoiceInstances();
     void updatePlatformAvailability();
     void commitPlatform(const ProjectPlatform& before);
     void addPlatform();
@@ -59,6 +61,7 @@ private:
     QToolButton* platformAddButton_ = nullptr;
     QLabel* platformBusyLabel_ = nullptr;
     ObjectRefWidget* defaultConversion_ = nullptr;
+    QSpinBox* globalMaxVoiceInstances_ = nullptr;
     QVector<ProjectPlatform> platforms_;
     std::weak_ptr<ProjectData> projectLease_;
     QListWidget* targetLanguagesList_ = nullptr;

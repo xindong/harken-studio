@@ -16,6 +16,7 @@
 #include <QJsonDocument>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QSpinBox>
 #include <QTemporaryDir>
 #include <QToolButton>
 
@@ -119,6 +120,51 @@ TEST_F(ProjectSettingsPanelTest, CompletedEditsUseProjectHistoryAndExternalChang
     UndoRedoManager::instance().undo();
     EXPECT_EQ(conversion->currentGuid(), preset->guid());
     EXPECT_EQ(UndoRedoManager::instance().undoStack()->count(), 4);
+}
+
+TEST_F(ProjectSettingsPanelTest, GlobalMaxVoiceInstancesFollowTheSelectedPlatformAndHistory)
+{
+    auto& manager = ProjectManager::instance();
+    auto& history = UndoRedoManager::instance();
+    auto* project = manager.currentProject();
+    const auto first = project->platforms.first().id;
+    const auto second = project->platforms.last().id;
+    ProjectSettingsPanel panel;
+    auto* platforms = panel.findChild<QListWidget*>("projectPlatformList");
+    auto* voices = panel.findChild<QSpinBox*>("projectGlobalMaxVoiceInstances");
+    ASSERT_NE(platforms, nullptr);
+    ASSERT_NE(voices, nullptr);
+    auto* text = voices->findChild<QLineEdit*>();
+    ASSERT_NE(text, nullptr);
+    EXPECT_EQ(voices->text(), QStringLiteral("256"));
+
+    text->setText(QStringLiteral("32"));
+    EXPECT_EQ(history.undoStack()->count(), 0);
+    platforms->setCurrentRow(1);
+    EXPECT_EQ(project->globalMaxVoiceInstancesFor(first), 32);
+    EXPECT_EQ(project->globalMaxVoiceInstancesFor(second), 256);
+    EXPECT_EQ(voices->value(), 256);
+    voices->setValue(0);
+    EXPECT_EQ(voices->text(), QStringLiteral("∞"));
+    EXPECT_EQ(project->globalMaxVoiceInstancesFor(second), 0);
+    EXPECT_EQ(history.undoStack()->count(), 2);
+
+    text->clear();
+    panel.finishEditing();
+    EXPECT_EQ(project->globalMaxVoiceInstancesFor(second), 0);
+    EXPECT_EQ(history.undoStack()->count(), 2);
+
+    history.undo();
+    EXPECT_EQ(voices->value(), 256);
+    platforms->setCurrentRow(0);
+    EXPECT_EQ(voices->value(), 32);
+    ASSERT_TRUE(manager.setGlobalMaxVoiceInstances(first, 64));
+    EXPECT_EQ(voices->value(), 64);
+
+    ProjectPlatformActivity::instance().begin();
+    EXPECT_FALSE(voices->isEnabled());
+    ProjectPlatformActivity::instance().end();
+    EXPECT_TRUE(voices->isEnabled());
 }
 
 TEST_F(ProjectSettingsPanelTest, ConcurrentChangesCannotBeOverwrittenByUnfinishedFields)
