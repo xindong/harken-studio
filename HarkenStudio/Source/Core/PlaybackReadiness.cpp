@@ -308,11 +308,14 @@ PlaybackReadiness::Identity PlaybackReadiness::identify(
     return identity;
 }
 
-// The file stamp only says whether the content has to be looked at again.
+// The file stamp and the registry's own hash only say whether the content has to be
+// looked at again. Either can move first: the registry refreshes files after a delay,
+// and a replaced file can keep its size and time.
 QString PlaybackReadiness::contentHash(const AssetInfo& asset, Files files)
 {
     const auto known = contents_.constFind(asset.absolutePath);
-    if (files == Files::Known && known != contents_.cend()) return known->hash;
+    const bool registryUnchanged = known != contents_.cend() && known->registryHash == asset.contentHash;
+    if (files == Files::Known && registryUnchanged) return known->hash;
     const QFileInfo file(asset.absolutePath);
     if (!file.isFile()) {
         contents_.remove(asset.absolutePath);
@@ -320,15 +323,14 @@ QString PlaybackReadiness::contentHash(const AssetInfo& asset, Files files)
     }
     const auto size = file.size();
     const auto modified = file.lastModified();
-    if (known != contents_.cend() && known->size == size && known->modifiedMs == modified.toMSecsSinceEpoch())
+    if (registryUnchanged && known->size == size && known->modifiedMs == modified.toMSecsSinceEpoch())
         return known->hash;
-    const bool registryIsCurrent = !asset.contentHash.isEmpty()
+    const bool registryIsCurrent = !registryUnchanged && !asset.contentHash.isEmpty()
         && asset.metadata.fileSize == static_cast<uint64_t>(size)
-        && asset.lastModified == static_cast<uint64_t>(modified.toSecsSinceEpoch())
-        && (known == contents_.cend() || known->hash != asset.contentHash);
+        && asset.lastModified == static_cast<uint64_t>(modified.toSecsSinceEpoch());
     const QString hash = registryIsCurrent
         ? asset.contentHash : AssetImporter::computeContentHash(asset.absolutePath);
-    contents_.insert(asset.absolutePath, {size, modified.toMSecsSinceEpoch(), hash});
+    contents_.insert(asset.absolutePath, {size, modified.toMSecsSinceEpoch(), asset.contentHash, hash});
     return hash;
 }
 

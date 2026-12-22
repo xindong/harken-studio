@@ -962,22 +962,31 @@ TEST_F(AuditionLifecycleTest, SourceRefreshInterruptsPlaybackOnlyWhenItsContentC
         audition.stopAll();
         pump(64);
 
-        const auto replaced = audition.playItem(*action);
-        ASSERT_NE(replaced, 0u);
-        pump(32);
-        level *= 2;
-        writeWavF32(paths[0], std::vector<float>(65536, level));
-        ASSERT_TRUE(media.refreshSourceFile(930001, paths[0]));
-        QCoreApplication::processEvents();
-        pump(128);
-        EXPECT_EQ(audition.getAudition(replaced).playingId, 0u);
-        ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
-        const auto updated = audition.playItem(*action);
-        ASSERT_NE(updated, 0u);
-        ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
-        EXPECT_NEAR(pump(64), level, level * 0.2f);
-        audition.stopAll();
-        pump(64);
+        for (const bool keepFileTime : {false, true}) {
+            SCOPED_TRACE(keepFileTime);
+            const auto replaced = audition.playItem(*action);
+            ASSERT_NE(replaced, 0u);
+            pump(32);
+            level *= 1.5f;
+            const auto fileTime = QFileInfo(paths[0]).lastModified();
+            writeWavF32(paths[0], std::vector<float>(65536, level));
+            if (keepFileTime) {
+                QFile file(paths[0]);
+                ASSERT_TRUE(file.open(QIODevice::ReadWrite));
+                ASSERT_TRUE(file.setFileTime(fileTime, QFileDevice::FileModificationTime));
+            }
+            ASSERT_TRUE(media.refreshSourceFile(930001, paths[0]));
+            QCoreApplication::processEvents();
+            pump(128);
+            EXPECT_EQ(audition.getAudition(replaced).playingId, 0u);
+            ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+            const auto updated = audition.playItem(*action);
+            ASSERT_NE(updated, 0u);
+            ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+            EXPECT_NEAR(pump(64), level, level * 0.2f);
+            audition.stopAll();
+            pump(64);
+        }
     }
 }
 

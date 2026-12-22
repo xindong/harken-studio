@@ -84,6 +84,7 @@ private:
     struct FileContent {
         qint64 size = 0;
         qint64 modifiedMs = 0;
+        QString registryHash;
         QString hash;
     };
     struct Request {
