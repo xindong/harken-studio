@@ -152,7 +152,7 @@ TransitionTableWidget::TransitionTableWidget(QWidget* parent)
         if (selfWriting_ || !boundItem_)
             return;
         if ((item == boundItem_ && property == QStringLiteral("transitions"))
-            || property == QStringLiteral("segmentTime")
+            || property == QStringLiteral("time")
             || property == QStringLiteral("markers")
             || property == QStringLiteral("clips"))
             rebuildRows();

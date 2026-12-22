@@ -212,7 +212,7 @@ TimelineTickSet buildTimelineTicks(const SegmentTimeSpec& spec,
                                    const ThemeMetrics::Timeline& metrics,
                                    int pixelOrigin)
 {
-    if (!AuthoringPolicy::validateSegmentTime(spec))
+    if (!TimelineCoordinates::validate(spec))
         return {};
     const int64_t unit = std::max<int64_t>(1, timelineCoordinateUnit(spec));
     const int64_t snapGrid = std::max<int64_t>(1, timelineSnapGrid(spec));

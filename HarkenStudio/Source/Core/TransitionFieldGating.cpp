@@ -2,6 +2,7 @@
 
 #include "AuthoringPolicy.h"
 #include "Components/VAudio.h"
+#include "Components/VSegment.h"
 #include "PlacementContext.h"
 #include "ProjectTypes.h"
 #include "Timeline/TimelineSemantics.h"
@@ -88,9 +89,10 @@ EndpointTraits traitsOf(const ProjectItem& item)
 {
     EndpointTraits traits;
     if (item.type == ProjectItem::Type::Segment) {
-        traits.clock = lift(TimelineSemantics::hasMusicalClock(item));
-        traits.exitMarker = lift(TimelineSemantics::hasMarkerKind(item, MarkerKind::Exit));
-        traits.entryMarker = lift(TimelineSemantics::hasMarkerKind(item, MarkerKind::Entry));
+        const auto& markers = item.comp<VSegment>()->markers;
+        traits.clock = FieldAvail::Available;
+        traits.exitMarker = lift(markers.find(MarkerKind::Exit) != nullptr);
+        traits.entryMarker = lift(markers.find(MarkerKind::Entry) != nullptr);
     } else if (item.type == ProjectItem::Type::Container) {
         traits = childrenTraits(item);
     }
@@ -116,9 +118,7 @@ EndpointTraits endpointTraits(const ProjectItem& container, const std::optional<
 bool inheritsClock(const ProjectItem& container, const PlacementContext* placement,
                    const TimelineItemResolver& resolve)
 {
-    const ProjectItem* segment =
-        resolveWatchReference(nullptr, container, placement, resolve).referenceSegment;
-    return segment && TimelineSemantics::hasMusicalClock(*segment);
+    return resolveWatchReference(nullptr, container, placement, resolve).referenceSegment != nullptr;
 }
 
 TransitionOptionEffect option(FieldAvail effect, const QString& unavailable, const QString& uncertain)

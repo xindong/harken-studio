@@ -51,6 +51,7 @@ public:
     ~UndoStack() override;
 
     void push(UndoCommand* command);
+    void amend(UndoCommand* command);
     void undo();
     void redo();
     void clear();

@@ -128,6 +128,25 @@ void UndoStack::push(UndoCommand* command)
     publish(before);
 }
 
+void UndoStack::amend(UndoCommand* command)
+{
+    if (!macros_.empty() || index_ == 0) {
+        push(command);
+        return;
+    }
+    const auto before = state();
+    command->redo();
+    discardRedo();
+    auto& latest = commands_[index_ - 1];
+    auto entry = std::make_unique<UndoCommand>(latest->actionText());
+    entry->text_ = latest->text();
+    entry->adopt(latest.release());
+    entry->adopt(command);
+    latest = std::move(entry);
+    emit indexChanged(index_);
+    publish(before);
+}
+
 void UndoStack::undo()
 {
     if (!canUndo()) return;

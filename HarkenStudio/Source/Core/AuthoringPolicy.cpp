@@ -2,11 +2,9 @@
 
 #include "ActionStepUtils.h"
 #include "Components/VAction.h"
-#include "Components/VSegment.h"
 #include "Components/VSelection.h"
 #include "Components/VTrack.h"
 #include "ProjectTypes.h"
-#include "Timeline/TimelineCoordinates.h"
 
 #include <QSet>
 
@@ -16,7 +14,6 @@ namespace harken::studio::AuthoringPolicy {
 namespace {
 
 TimelineValidation validateDependencies(const ProjectItem& item,
-                                        const ProjectItem* destinationParent,
                                         const TimelineItemResolver& resolve,
                                         const ObjectResolver& resolveObject,
                                         bool newAuthoring)
@@ -28,21 +25,7 @@ TimelineValidation validateDependencies(const ProjectItem& item,
         pending.pop_back();
         if (!current || visited.contains(current)) continue;
         visited.insert(current);
-        if (const auto* segment = current->comp<VSegment>()) {
-            const auto validity = validateSegmentTime(segment->segmentTime);
-            if (!validity) return validity;
-        }
         if (const auto* track = current->comp<VTrack>()) {
-            const ProjectItem* parent = current == &item
-                ? destinationParent : current->parent;
-            const ProjectItem* sourceParent = current->parent;
-            for (const ProjectItem* context : {sourceParent, parent}) {
-                const auto* segment = context ? context->comp<VSegment>() : nullptr;
-                if (segment) {
-                    const auto validity = validateSegmentTime(segment->segmentTime);
-                    if (!validity) return validity;
-                }
-            }
             if (resolve)
                 for (const Clip& clip : track->clips.items)
                     pending.push_back(resolve(clip.targetGuid));
@@ -100,11 +83,6 @@ bool supportsObjectColorEditing()
     return false;
 }
 
-bool supportsMusicalTime()
-{
-    return true;
-}
-
 const std::vector<TransitionExitTiming>& allowedTransitionExitTimings()
 {
     static const std::vector<TransitionExitTiming> timings{
@@ -122,20 +100,6 @@ bool allowsTransitionExitTiming(TransitionExitTiming timing)
     return std::find(timings.begin(), timings.end(), timing) != timings.end();
 }
 
-TimelineValidation validateSegmentTime(const SegmentTimeSpec& time)
-{
-    return TimelineCoordinates::validate(time);
-}
-
-TimelineValidation validateSegmentTime(const QJsonObject& time)
-{
-    QString error;
-    if (!SegmentTimeSpec::fromJson(time, &error))
-        return TimelineValidation::failure(
-            TimelineError::InvalidTimeSpec, error);
-    return TimelineValidation::success();
-}
-
 TimelineValidation validateTemplate(const QJsonObject& templateData)
 {
     std::vector<QJsonObject> pending;
@@ -146,11 +110,6 @@ TimelineValidation validateTemplate(const QJsonObject& templateData)
         const QJsonObject item = pending.back();
         pending.pop_back();
         const auto components = item.value(QStringLiteral("components")).toObject();
-        const auto segment = components.value(QStringLiteral("segmenttimeline")).toObject();
-        if (segment.contains(QStringLiteral("segmentTime"))) {
-            const auto time = validateSegmentTime(segment.value(QStringLiteral("segmentTime")).toObject());
-            if (!time) return time;
-        }
         const auto selection = components.value(QStringLiteral("selection")).toObject();
         if (selection.contains(QStringLiteral("transitions"))) {
             QString error;
@@ -168,7 +127,7 @@ TimelineValidation validateTimeline(const ProjectItem& item,
                                     const TimelineItemResolver& resolve,
                                     const ObjectResolver& resolveObject)
 {
-    return validateDependencies(item, item.parent, resolve, resolveObject, false);
+    return validateDependencies(item, resolve, resolveObject, false);
 }
 
 TimelineValidation validateNewSubtree(const ProjectItem& item,
@@ -182,7 +141,7 @@ TimelineValidation validateNewSubtree(const ProjectItem& item,
         const auto context = validateTimeline(*destinationParent, resolve, resolveObject);
         if (!context) return context;
     }
-    return validateDependencies(item, destinationParent, resolve, resolveObject, true);
+    return validateDependencies(item, resolve, resolveObject, true);
 }
 
 TimelineValidation validateTransitions(const TransitionTableDef& replacement,

@@ -14,10 +14,12 @@
 #include "Core/Components/VMixNode.h"
 #include "Core/BindingSemantics.h"
 #include "Core/Components/VSegment.h"
+#include "Core/Components/VTime.h"
 #include "Core/Components/VSound.h"
 #include "Core/Components/VTrack.h"
 #include "Core/ItemTypeCatalog.h"
 #include "Core/LanguageContextService.h"
+#include "Core/PartLayer.h"
 #include "Core/NumericFormat.h"
 #include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
@@ -171,15 +173,12 @@ std::optional<int64_t> sourceSpan(const ProjectItem* item, QSet<QUuid>& visiting
             end = std::max(end, start.value + *duration);
         }
     } else if (const auto* segment = item->comp<VSegment>();
-               segment && AuthoringPolicy::validateSegmentTime(segment->segmentTime)) {
-        for (const auto& track : item->children) {
-            const auto duration = sourceSpan(track.get(), visiting);
-            if (!duration) {
-                known = false;
-                break;
-            }
-            end = std::max(end, *duration);
-        }
+               segment) {
+        PartLayer::visitPartTracks(*item, [&](const ProjectItem& track) {
+            const auto duration = sourceSpan(&track, visiting);
+            if (!duration) known = false;
+            else end = std::max(end, *duration);
+        });
     } else {
         known = false;
     }
@@ -276,15 +275,21 @@ TimelineEditorPanel::TimelineEditorPanel(QWidget* parent,
     timeLayout->addStretch(1);
     root->insertWidget(root->indexOf(stack_), timeControls_);
     connect(tempoSpin_, &QDoubleSpinBox::valueChanged, this, [this](double bpm) {
-        setTempoMicrosecondsPerQuarter(int64_t(std::llround(60000000.0 / bpm)));
+        auto settings = boundItem_->comp<VTime>()->effective;
+        settings.microsecondsPerQuarter = TimeSettings::fromTempo(bpm, 4, 4)->microsecondsPerQuarter;
+        setTime(settings);
         refreshTimeControls();
     });
     connect(meterNumeratorSpin_, &QSpinBox::valueChanged, this, [this](int numerator) {
-        setMeter(numerator, meterDenominatorCombo_->currentData().toInt());
+        auto settings = boundItem_->comp<VTime>()->effective;
+        settings.numerator = numerator;
+        setTime(settings);
         refreshTimeControls();
     });
     connect(meterDenominatorCombo_, &QComboBox::activated, this, [this](int index) {
-        setMeter(meterNumeratorSpin_->value(), meterDenominatorCombo_->itemData(index).toInt());
+        auto settings = boundItem_->comp<VTime>()->effective;
+        settings.denominator = meterDenominatorCombo_->itemData(index).toInt();
+        setTime(settings);
         refreshTimeControls();
     });
     ruler_ = new TimelineRuler(this, timelinePage_);
@@ -1084,7 +1089,7 @@ QVariantMap TimelineEditorPanel::snapshotState() const
         {QStringLiteral("zoom"), zoomPercent()},
         {QStringLiteral("axisMode"), QString::fromLatin1(
             QMetaEnum::fromType<AxisMode>().valueToKey(static_cast<int>(axisMode_)))},
-        {QStringLiteral("timelineTime"), effectiveTimeSpec(0).toJson().toVariantMap()},
+        {QStringLiteral("musical"), timelineDomain() == TimelineDomain::Musical},
         {QStringLiteral("cursor"), QString::number(editCursor_)},
         {QStringLiteral("laneHeaderWidth"), laneHeaderWidth_},
         {QStringLiteral("selectedLaneGuid"), selectedLaneGuid_.toString(QUuid::WithoutBraces)},
@@ -1555,14 +1560,9 @@ void TimelineEditorPanel::restoreViewport(const QVariantMap& state)
             (state.value(QStringLiteral("horizontalScroll")).toDouble() - 8) / scale * unit);
     }
     int64_t cursor = state.value(QStringLiteral("cursor")).toLongLong();
-    const auto storedTime = SegmentTimeSpec::fromJson(
-        QJsonObject::fromVariantMap(state.value(QStringLiteral("timelineTime")).toMap()));
-    const auto spec = effectiveTimeSpec(0);
-    if (storedTime && storedTime->domain != spec.domain) {
-        const auto start = TimelineCoordinates::convert(viewStart_.rounded(), *storedTime, spec);
-        const auto convertedCursor = TimelineCoordinates::convert(cursor, *storedTime, spec);
-        viewStart_ = {start ? start.value : viewOriginCoordinate()};
-        cursor = convertedCursor ? convertedCursor.value : 0;
+    if (state.value(QStringLiteral("musical")).toBool() != (timelineDomain() == TimelineDomain::Musical)) {
+        viewStart_ = {viewOriginCoordinate()};
+        cursor = 0;
     }
     refreshHorizontalRange();
     setEditCursor(cursor, true);
@@ -1629,7 +1629,7 @@ SegmentTimeSpec TimelineEditorPanel::effectiveTimeSpec(int laneIndex) const
 
 QString TimelineEditorPanel::formatCoordinate(int laneIndex, int64_t coordinate) const
 {
-    if (viewKind_ == ViewKind::Unsupported || !AuthoringPolicy::validateSegmentTime(effectiveTimeSpec(laneIndex)))
+    if (viewKind_ == ViewKind::Unsupported || !TimelineCoordinates::validate(effectiveTimeSpec(laneIndex)))
         return tr("Unsupported arrangement");
     if (effectiveTimeSpec(laneIndex).domain == TimelineDomain::Musical)
         return TimelineSemantics::formatReadableCoordinate(coordinate, effectiveTimeSpec(laneIndex));
@@ -1688,57 +1688,41 @@ TimelineDomain TimelineEditorPanel::timelineDomain() const
     return effectiveTimeSpec(0).domain;
 }
 
-int64_t TimelineEditorPanel::tempoMicrosecondsPerQuarter() const
+const TimelineBounds* TimelineEditorPanel::bounds() const
 {
-    const auto* timeline = boundItem_ ? boundItem_->comp<VSegment>() : nullptr;
-    return timeline && !timeline->segmentTime.tempoMap.empty()
-        ? timeline->segmentTime.tempoMap.front().microsecondsPerQuarter : 0;
-}
-
-int TimelineEditorPanel::meterNumerator() const
-{
-    const auto* timeline = boundItem_ ? boundItem_->comp<VSegment>() : nullptr;
-    return timeline && !timeline->segmentTime.meterMap.empty()
-        ? timeline->segmentTime.meterMap.front().numerator : 0;
-}
-
-int TimelineEditorPanel::meterDenominator() const
-{
-    const auto* timeline = boundItem_ ? boundItem_->comp<VSegment>() : nullptr;
-    return timeline && !timeline->segmentTime.meterMap.empty()
-        ? timeline->segmentTime.meterMap.front().denominator : 0;
+    return TimelineEditing::boundsOf(boundItem_);
 }
 
 int TimelineEditorPanel::markerCount() const
 {
-    const auto* timeline = boundItem_ ? boundItem_->comp<VSegment>() : nullptr;
+    const auto* timeline = bounds();
     return timeline ? static_cast<int>(timeline->markers.items.size()) : 0;
 }
 
 QUuid TimelineEditorPanel::markerGuid(int index) const
 {
-    const auto* timeline = boundItem_ ? boundItem_->comp<VSegment>() : nullptr;
+    const auto* timeline = bounds();
     return timeline && index >= 0 && index < static_cast<int>(timeline->markers.items.size())
         ? timeline->markers.items[index].markerGuid : QUuid{};
 }
 
 MarkerKind TimelineEditorPanel::markerKind(int index) const
 {
-    const auto* timeline = boundItem_ ? boundItem_->comp<VSegment>() : nullptr;
+    const auto* timeline = bounds();
     return timeline && index >= 0 && index < static_cast<int>(timeline->markers.items.size())
         ? timeline->markers.items[index].kind : MarkerKind::Custom;
 }
 
 QString TimelineEditorPanel::markerName(int index) const
 {
-    const auto* timeline = boundItem_ ? boundItem_->comp<VSegment>() : nullptr;
+    const auto* timeline = bounds();
     return timeline && index >= 0 && index < static_cast<int>(timeline->markers.items.size())
         ? timeline->markers.items[index].name : QString{};
 }
 
 int64_t TimelineEditorPanel::markerPosition(int index) const
 {
-    const auto* timeline = boundItem_ ? boundItem_->comp<VSegment>() : nullptr;
+    const auto* timeline = bounds();
     return timeline && index >= 0 && index < static_cast<int>(timeline->markers.items.size())
         ? timeline->markers.items[index].position : 0;
 }
@@ -2064,11 +2048,8 @@ void TimelineEditorPanel::setSelectedMarker(const QUuid& guid)
 
 bool TimelineEditorPanel::hasMarkerKind(MarkerKind kind) const
 {
-    const auto* timeline = boundItem_ ? boundItem_->comp<VSegment>() : nullptr;
-    if (!timeline)
-        return false;
-    return std::any_of(timeline->markers.items.begin(), timeline->markers.items.end(),
-                       [kind](const Marker& marker) { return marker.kind == kind; });
+    const auto* timeline = bounds();
+    return timeline && timeline->markers.find(kind) != nullptr;
 }
 
 TimelineSemanticsResult TimelineEditorPanel::timelineSemantics() const
@@ -2086,34 +2067,10 @@ TimelineSemanticsResult TimelineEditorPanel::timelineSemantics() const
     if (!bound)
         return TimelineSemanticsResult::unknown(
             TimelineError::MissingTimeline, QStringLiteral("Timeline item is unavailable"));
-    const auto displayTrack = [](const ProjectItem& track) {
-        auto display = std::make_shared<ProjectItem>(track.name, ProjectItem::Type::Track);
-        display->guid = track.guid;
-        display->compOrCreate<VTrack>()->clips = track.comp<VTrack>()->clips;
-        return display;
-    };
-    if (bound->type == ProjectItem::Type::Segment) {
-        ProjectItem display(bound->name, ProjectItem::Type::Segment);
-        display.guid = bound->guid;
-        auto* timeline = display.compOrCreate<VSegment>();
-        const auto* original = bound->comp<VSegment>();
-        timeline->segmentTime = original->segmentTime;
-        timeline->markers = original->markers;
-        for (const auto& child : bound->children) {
-            if (!child || child->type != ProjectItem::Type::Track)
-                continue;
-            auto track = displayTrack(*child);
-            track->parent = &display;
-            display.children.push_back(std::move(track));
-        }
-        return TimelineSemantics::segmentNominalSpan(display, resolver);
-    }
-    if (bound->type == ProjectItem::Type::Track) {
-        SegmentTimeSpec time;
-        if (const auto* segment = bound->parent ? bound->parent->comp<VSegment>() : nullptr)
-            time = segment->segmentTime;
-        return TimelineSemantics::trackNominalSpan(*displayTrack(*bound), resolver, time);
-    }
+    if (bound->type == ProjectItem::Type::Segment)
+        return TimelineSemantics::segmentNominalSpan(*bound, resolver);
+    if (bound->type == ProjectItem::Type::Track)
+        return TimelineSemantics::trackNominalSpan(*bound, resolver, effectiveTimeSpec(0));
     return TimelineSemanticsResult::unknown(
         TimelineError::InvalidTargetType,
         QStringLiteral("Nominal span is defined only for Track and Segment"));
@@ -2140,7 +2097,7 @@ int64_t TimelineEditorPanel::snapCoordinate(int laneIndex, int64_t coordinate,
     bool disableSnap, bool* ok, const QSet<QUuid>& excludedClips) const
 {
     if (viewKind_ == ViewKind::Unsupported
-        || !AuthoringPolicy::validateSegmentTime(effectiveTimeSpec(laneIndex))) {
+        || !TimelineCoordinates::validate(effectiveTimeSpec(laneIndex))) {
         if (ok) *ok = false;
         return coordinate;
     }
@@ -2408,47 +2365,10 @@ bool TimelineEditorPanel::deleteClip(int laneIndex, const QUuid& guid)
         &ProjectManager::instance(), track, guid, this));
 }
 
-bool TimelineEditorPanel::setTimelineDomain(TimelineDomain domain)
+bool TimelineEditorPanel::setTime(const TimeSettings& settings)
 {
-    auto* timeline = boundItem_ ? boundItem_->comp<VSegment>() : nullptr;
-    if (!timeline) {
-        rejectInteraction(tr("Clock editing requires a Segment."));
-        return false;
-    }
-    SegmentTimeSpec spec = domain == TimelineDomain::Musical
-        ? (timeline->segmentTime.domain == TimelineDomain::Musical
-               ? timeline->segmentTime : SegmentTimeSpec::musical())
-        : SegmentTimeSpec{};
-    const bool changed = commitTimelineAction(TimelineEditing::replaceSegmentTime(
-        &ProjectManager::instance(), boundItem_, spec, this, tr("Change Segment clock")));
-    if (changed) refreshLaneChrome();
-    return changed;
-}
-
-bool TimelineEditorPanel::setTempoMicrosecondsPerQuarter(int64_t microsecondsPerQuarter)
-{
-    auto* timeline = boundItem_ ? boundItem_->comp<VSegment>() : nullptr;
-    if (!timeline || timeline->segmentTime.domain != TimelineDomain::Musical) {
-        rejectInteraction(tr("Tempo and meter editing require a musical Segment."));
-        return false;
-    }
-    SegmentTimeSpec spec = timeline->segmentTime;
-    spec.tempoMap = {{0, microsecondsPerQuarter}};
-    return commitTimelineAction(TimelineEditing::replaceSegmentTime(
-        &ProjectManager::instance(), boundItem_, spec, this, tr("Change Segment tempo")));
-}
-
-bool TimelineEditorPanel::setMeter(int numerator, int denominator)
-{
-    auto* timeline = boundItem_ ? boundItem_->comp<VSegment>() : nullptr;
-    if (!timeline || timeline->segmentTime.domain != TimelineDomain::Musical) {
-        rejectInteraction(tr("Tempo and meter editing require a musical Segment."));
-        return false;
-    }
-    SegmentTimeSpec spec = timeline->segmentTime;
-    spec.meterMap = {{0, numerator, denominator}};
-    return commitTimelineAction(TimelineEditing::replaceSegmentTime(
-        &ProjectManager::instance(), boundItem_, spec, this, tr("Change Segment meter")));
+    return commitTimelineAction(TimelineEditing::setTime(
+        &ProjectManager::instance(), boundItem_, settings, this));
 }
 
 void TimelineEditorPanel::addTrack()
@@ -2466,10 +2386,6 @@ void TimelineEditorPanel::addTrack()
 
 bool TimelineEditorPanel::addMarker(MarkerKind kind, int64_t position, const QString& name)
 {
-    if (!boundItem_ || boundItem_->type != ProjectItem::Type::Segment) {
-        rejectInteraction(tr("Marker creation requires a Segment."));
-        return false;
-    }
     Marker marker{QUuid::createUuid(), kind, kind == MarkerKind::Custom ? name : QString{}, position};
     const QUuid guid = marker.markerGuid;
     if (!commitTimelineAction(TimelineEditing::addMarker(
@@ -2481,7 +2397,7 @@ bool TimelineEditorPanel::addMarker(MarkerKind kind, int64_t position, const QSt
 
 bool TimelineEditorPanel::moveMarker(const QUuid& guid, int64_t position, bool disableSnap)
 {
-    auto* timeline = boundItem_ ? boundItem_->comp<VSegment>() : nullptr;
+    const auto* timeline = bounds();
     if (!timeline || guid.isNull()) {
         rejectInteraction(tr("The Marker is unavailable."));
         return false;
@@ -2506,7 +2422,7 @@ bool TimelineEditorPanel::moveMarker(const QUuid& guid, int64_t position, bool d
 
 bool TimelineEditorPanel::renameMarker(const QUuid& guid, const QString& name)
 {
-    auto* timeline = boundItem_ ? boundItem_->comp<VSegment>() : nullptr;
+    const auto* timeline = bounds();
     if (!timeline || guid.isNull()) {
         rejectInteraction(tr("The Marker is unavailable."));
         return false;
@@ -2525,7 +2441,7 @@ bool TimelineEditorPanel::renameMarker(const QUuid& guid, const QString& name)
 
 bool TimelineEditorPanel::deleteMarker(const QUuid& guid)
 {
-    if (!boundItem_ || boundItem_->type != ProjectItem::Type::Segment || guid.isNull()) {
+    if (!bounds() || guid.isNull()) {
         rejectInteraction(tr("The Marker is unavailable."));
         return false;
     }

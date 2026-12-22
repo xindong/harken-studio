@@ -47,6 +47,8 @@ public:
 
     TransitionTableDef transitions = canonicalTransitionTable();
 
+    std::optional<LayerFrame> frame;
+
     VariableResponse variableResponse() const
     {
         return mode == SelectionMode::Blend ? blendResponse : matchResponse;

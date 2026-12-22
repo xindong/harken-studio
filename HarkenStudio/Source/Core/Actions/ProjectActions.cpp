@@ -33,6 +33,7 @@
 #include "../Components/VEffect.h"
 #include "../Components/VSelection.h"
 #include "../Components/VSound.h"
+#include "../Components/VTime.h"
 #include "../ContainerBehaviorSemantics.h"
 #include "../GridSemantics.h"
 #include "../SoundSourceEditing.h"
@@ -1501,11 +1502,12 @@ bool claimsSelectionItemProperty(ProjectItem* item, const QString& propertyName)
 
 bool claimsTimelineItemProperty(ProjectItem* item, const QString& propertyName)
 {
-    return (propertyName == QStringLiteral("clips")
-            && item->comp<VTrack>() != nullptr)
-        || ((propertyName == QStringLiteral("segmentTime")
-             || propertyName == QStringLiteral("markers"))
-            && item->comp<VSegment>() != nullptr);
+    const bool track = item->type == ProjectItem::Type::Track;
+    const bool segment = item->type == ProjectItem::Type::Segment;
+    if (propertyName == QStringLiteral("clips")) return track;
+    if (propertyName == QStringLiteral("markers") || propertyName == QStringLiteral("exitFollowsContent"))
+        return track || segment;
+    return propertyName == QStringLiteral("time") && (segment || item->type == ProjectItem::Type::Container);
 }
 
 bool claimsEffectsItemProperty(ProjectItem* item, const QString& propertyName)
@@ -1961,6 +1963,49 @@ ActionResult handleSelectionItemProperty(ProjectManager* projectManager, Project
     return r;
 }
 
+ActionResult handleTimeItemProperty(ProjectManager* projectManager, ProjectItem* item,
+                                    const QJsonObject& value, const QObject* originator)
+{
+    static const QSet<QString> fields{QStringLiteral("inherit"), QStringLiteral("tempo"),
+                                      QStringLiteral("timeSignature")};
+    const QStringList keys = value.keys();
+    const bool inheritGiven = value.contains(QStringLiteral("inherit"));
+    const bool settingsGiven = keys.size() > (inheritGiven ? 1 : 0);
+    if (keys.isEmpty() || std::any_of(keys.begin(), keys.end(), [](const QString& key) { return !fields.contains(key); })
+        || (inheritGiven && !value.value(QStringLiteral("inherit")).isBool())
+        || (inheritGiven && settingsGiven && value.value(QStringLiteral("inherit")).toBool()))
+        return {false, {}, "INVALID_ARGS",
+                "Property 'time' takes inherit, or tempo and timeSignature with inherit off"};
+    ActionResult switched;
+    if (inheritGiven) {
+        switched = TimelineEditing::setTimeInherited(
+            projectManager, item, value.value(QStringLiteral("inherit")).toBool(), originator);
+        if (!switched.success || !settingsGiven) return switched;
+    }
+    const auto* time = item->comp<VTime>();
+    const TimeSettings current = time->effective;
+    const auto signature = value.value(QStringLiteral("timeSignature"))
+        .toString(current.timeSignature()).split(QLatin1Char('/'));
+    const QJsonValue tempo = value.value(QStringLiteral("tempo"));
+    const auto settings = signature.size() != 2 || !(tempo.isUndefined() || tempo.isDouble()) ? std::nullopt
+        : tempo.isDouble() ? TimeSettings::fromTempo(tempo.toDouble(), signature[0].toInt(), signature[1].toInt())
+        : std::optional(TimeSettings{current.microsecondsPerQuarter, signature[0].toInt(), signature[1].toInt()});
+    ActionResult edited = TimelineEditing::setTime(
+        projectManager, item, settings.value_or(TimeSettings{0, 0, 0}), originator);
+    if (!switched.undoFn) return edited;
+    if (!edited.success) {
+        switched.undoFn();
+        return edited;
+    }
+    if (!edited.undoFn) {
+        switched.data = edited.data;
+        return switched;
+    }
+    edited.undoFn = [first = switched.undoFn, last = edited.undoFn] { last(); first(); };
+    edited.redoFn = [first = switched.redoFn, last = edited.redoFn] { first(); last(); };
+    return edited;
+}
+
 ActionResult handleTimelineItemProperty(ProjectManager* projectManager, ProjectItem* item,
                                         const QString& propertyName, const QJsonObject& args,
                                         const QObject* originator)
@@ -1989,15 +2034,13 @@ ActionResult handleTimelineItemProperty(ProjectManager* projectManager, ProjectI
         return TimelineEditing::replaceMarkers(
             projectManager, item, *markers, originator, undoText);
     }
-    if (!value.isObject())
-        return {false, {}, "INVALID_ARGS",
-                "Property 'segmentTime' value must be a JSON object"};
-    QString error;
-    auto segmentTime = SegmentTimeSpec::fromJson(value.toObject(), &error);
-    if (!segmentTime)
-        return {false, {}, "INVALID_ARGS", error};
-    return TimelineEditing::replaceSegmentTime(
-        projectManager, item, *segmentTime, originator, undoText);
+    if (propertyName == QStringLiteral("exitFollowsContent")) {
+        if (!value.isBool())
+            return {false, {}, "INVALID_ARGS",
+                    "Property 'exitFollowsContent' value must be a boolean"};
+        return TimelineEditing::setExitFollowsContent(projectManager, item, value.toBool(), originator);
+    }
+    return handleTimeItemProperty(projectManager, item, value.toObject(), originator);
 }
 
 ActionResult handleEffectsItemProperty(ProjectManager* projectManager, ProjectItem* item,

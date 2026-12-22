@@ -223,7 +223,7 @@ void InspectorPanelPrivate::refreshBoundPages(ProjectItem* item, const QString& 
         if (!related && current->type == ProjectItem::Type::Segment
             && (prop == QLatin1String("clips")
                 || prop == QLatin1String("markers")
-                || prop == QLatin1String("segmentTime")))
+                || prop == QLatin1String("time")))
             related = true;
         if (!related) return;
         if (engine->refreshField(prop))

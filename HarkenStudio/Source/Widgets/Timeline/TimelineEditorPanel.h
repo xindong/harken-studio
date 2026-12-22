@@ -4,6 +4,7 @@
 #include "Core/PlacementContext.h"
 #include "Core/ProjectTypes.h"
 #include "Core/ThemeSnapshot.h"
+#include "Core/Timeline/TimeSettings.h"
 #include "Core/Timeline/TimelineSemantics.h"
 #include "Widgets/Common/TimeAxis.h"
 
@@ -138,9 +139,7 @@ public:
     std::optional<int64_t> emergenceCoordinate(int laneIndex, int clipIndex) const;
     SegmentTimeSpec effectiveTimeSpec(int laneIndex) const;
     TimelineDomain timelineDomain() const;
-    int64_t tempoMicrosecondsPerQuarter() const;
-    int meterNumerator() const;
-    int meterDenominator() const;
+    const TimelineBounds* bounds() const;
     int markerCount() const;
     QUuid markerGuid(int index) const;
     MarkerKind markerKind(int index) const;
@@ -191,9 +190,7 @@ public:
                     int64_t start, int64_t duration,
                     bool disableSnap = false);
     bool deleteClip(int laneIndex, const QUuid& clipGuid);
-    bool setTimelineDomain(TimelineDomain domain);
-    bool setTempoMicrosecondsPerQuarter(int64_t microsecondsPerQuarter);
-    bool setMeter(int numerator, int denominator);
+    bool setTime(const TimeSettings& settings);
     bool addMarker(MarkerKind kind, int64_t position, const QString& name = {});
     bool moveMarker(const QUuid& markerGuid, int64_t position, bool disableSnap = false);
     bool renameMarker(const QUuid& markerGuid, const QString& name);

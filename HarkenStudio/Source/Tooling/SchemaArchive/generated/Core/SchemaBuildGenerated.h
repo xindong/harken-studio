@@ -2,6 +2,6 @@
 
 namespace harken::studio::SchemaBuild {
 
-inline constexpr char kSnapshotHash[] = "4c4734600e6210619538843d1e4776351d375517d88be01037209d66c6306a72";
+inline constexpr char kSnapshotHash[] = "54e2cc46de931a42e3672a31270c43cc41178edad4e41878c01b5d7d79651543";
 
 }

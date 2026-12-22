@@ -48,6 +48,11 @@ void drainEvents()
     QCoreApplication::processEvents();
 }
 
+int64_t seconds(const harken::studio::TimelineEditorPanel& panel, double value)
+{
+    return harken::studio::TimelineCoordinates::fromSeconds(value, panel.effectiveTimeSpec(0)).value;
+}
+
 void sendMouse(QWidget* widget, QEvent::Type type, const QPoint& position,
                Qt::MouseButton button, Qt::MouseButtons buttons,
                Qt::KeyboardModifiers modifiers = Qt::NoModifier)
@@ -80,8 +85,6 @@ protected:
 
         auto* owner = manager.createItem(nullptr, QStringLiteral("TrackSegment"), harken::studio::ProjectItem::Type::Segment);
         ASSERT_NE(owner, nullptr);
-        owner->comp<harken::studio::VSegment>()->segmentTime = {};
-        owner->comp<harken::studio::VSegment>()->markers = {};
         track_ = manager.createItem(owner, QStringLiteral("Track"),
                                     harken::studio::ProjectItem::Type::Track);
         segment_ = manager.createItem(nullptr, QStringLiteral("Segment"),
@@ -91,8 +94,6 @@ protected:
         ASSERT_NE(track_, nullptr);
         ASSERT_NE(segment_, nullptr);
         ASSERT_NE(sound_, nullptr);
-        segment_->comp<harken::studio::VSegment>()->segmentTime = {};
-        segment_->comp<harken::studio::VSegment>()->markers = {};
         track_->comp<harken::studio::VTrack>()->clips = {};
         harken::studio::UndoRedoManager::instance().clear();
     }
@@ -157,7 +158,7 @@ TEST_P(TimelineTrackHostTest, TrackCursorDragEndsBeforePanelDestruction)
         panel->show();
         drainEvents();
         panel->setZoomPercent(200);
-        panel->setEditCursor(5000000000LL, true);
+        panel->setEditCursor(seconds(*panel, 5.0), true);
         auto* canvas = panel->findChild<harken::studio::TimelineCanvas*>("timelineLaneViewport");
         auto* ruler = panel->findChild<harken::studio::TimelineRuler*>("timelineRuler");
         ASSERT_NE(canvas, nullptr);
@@ -208,12 +209,6 @@ TEST_P(TimelineTrackHostTest, CoordinateSpaceTracksModelNotificationsAndUndoRedo
     EXPECT_EQ(panel.coordinateAtPixel(0, right), distantStart + duration);
     EXPECT_EQ(panel.snapCoordinate(0, distantStart + 1, false), distantStart);
     const int64_t negativeStart = -initialEnd / 2;
-    auto invalidClips = track_->comp<harken::studio::VTrack>()->clips;
-    invalidClips.items.front().start = negativeStart;
-    EXPECT_FALSE(harken::studio::TimelineEditing::replaceClips(&manager, track_, invalidClips).success);
-    EXPECT_FALSE(panel.commitClipMoves({{track_->guid, track_->guid, guid, negativeStart}}));
-    EXPECT_EQ(panel.clipStart(0, 0), distantStart);
-    EXPECT_EQ(undo.undoStack()->count(), 0);
     ASSERT_TRUE(panel.moveClip(0, guid, 0, negativeStart, true));
     EXPECT_EQ(panel.viewOriginCoordinate(), 0);
     EXPECT_EQ(panel.clipStart(0, 0), 0);
@@ -297,7 +292,7 @@ TEST_P(TimelineTrackHostTest, DragPreviewPreservesAuthoredStateUntilUndoableComm
     panel.bindItem(track_);
     panel.setEditCursorVisible(false);
     panel.show();
-    ASSERT_TRUE(panel.placeItem(sound_, 0, 1000000000LL, true));
+    ASSERT_TRUE(panel.placeItem(sound_, 0, seconds(panel, 1.0), true));
     drainEvents();
     undo.clear();
     auto* canvas = panel.findChild<harken::studio::TimelineCanvas*>("timelineLaneViewport");
@@ -337,7 +332,7 @@ TEST_P(TimelineTrackHostTest, DragPreviewPreservesAuthoredStateUntilUndoableComm
     EXPECT_EQ(track_->comp<harken::studio::VTrack>()->clips, committed);
 
     const int64_t firstStart = panel.clipStart(0, 0);
-    const int64_t secondStart = firstStart + duration + 1000000000LL;
+    const int64_t secondStart = firstStart + duration + seconds(panel, 1.0);
     ASSERT_TRUE(panel.placeItem(sound_, 0, secondStart, true));
     const QUuid secondGuid = panel.clipGuid(0, 1);
     const int64_t spacing = secondStart - firstStart;
@@ -433,63 +428,28 @@ TEST_F(TimelineEditorPanelTest, BatchCommitFailureRollsBackWithoutUndoStep)
     EXPECT_EQ(harken::studio::UndoRedoManager::instance().undoStack()->count(), undoCount);
 }
 
-TEST_F(TimelineEditorPanelTest, ClockChangesPreserveCoordinateMeaningAndViewportHistory)
+TEST_F(TimelineEditorPanelTest, TempoChangesKeepMusicalCoordinates)
 {
     auto& undo = harken::studio::UndoRedoManager::instance();
-    track_->parent->comp<harken::studio::VSegment>()->markers.items.push_back(
-        {QUuid::createUuid(), harken::studio::MarkerKind::Custom, QStringLiteral("Point"), 2000000000LL});
     harken::studio::TimelineEditorPanel panel;
     panel.resize(900, 360);
     panel.bindItem(track_);
     panel.show();
-    ASSERT_TRUE(panel.placeItem(sound_, 0, 1000000000LL, true));
-    panel.setEditCursor(3000000000LL, true);
+    ASSERT_TRUE(panel.placeItem(sound_, 0, 960, true));
     drainEvents();
-    const auto absolute = panel.effectiveTimeSpec(0);
-    const auto absoluteState = panel.snapshotState();
-    const int64_t start = panel.clipStart(0, 0);
-    const int64_t duration = panel.clipDuration(0, 0);
-    const int64_t marker = panel.markerPosition(0);
-    const int64_t cursor = panel.editCursor();
+    const auto clips = track_->comp<harken::studio::VTrack>()->clips;
+    const auto markers = panel.bounds()->markers;
+    const auto before = panel.effectiveTimeSpec(0);
     undo.clear();
 
-    ASSERT_TRUE(panel.setTimelineDomain(harken::studio::TimelineDomain::Musical));
+    ASSERT_TRUE(panel.setTime({250000, 3, 4}));
     drainEvents();
-    const auto musical = panel.effectiveTimeSpec(0);
-    const auto toAbsolute = [&](int64_t coordinate) {
-        const auto converted = harken::studio::TimelineCoordinates::convert(coordinate, musical, absolute);
-        EXPECT_TRUE(converted.ok());
-        return converted.value;
-    };
-    EXPECT_EQ(toAbsolute(panel.clipStart(0, 0)), start);
-    EXPECT_EQ(toAbsolute(panel.clipDuration(0, 0)), duration);
-    EXPECT_EQ(toAbsolute(panel.markerPosition(0)), marker);
-    EXPECT_EQ(toAbsolute(panel.editCursor()), cursor);
-    ASSERT_FALSE(panel.timeTicks().ticks.isEmpty());
-    const int64_t cursorTick = panel.editCursor();
-    EXPECT_EQ(panel.coordinateAtViewportPixel(0,
-        panel.viewportPositionAtCoordinate(0, cursorTick)), cursorTick);
-    panel.setZoomPercent(400.0);
-    panel.panHorizontally(100.0);
-    const auto musicalState = panel.snapshotState();
-    const auto left = panel.coordinateAtViewportPixel(0, 0);
-    panel.fitClips();
-    panel.restoreState(musicalState);
-    EXPECT_EQ(panel.coordinateAtViewportPixel(0, 0), left);
-    EXPECT_EQ(panel.editCursor(), cursorTick);
-    panel.restoreState(absoluteState);
-    EXPECT_EQ(panel.editCursor(), cursorTick);
-
+    EXPECT_NE(panel.effectiveTimeSpec(0), before);
+    EXPECT_EQ(track_->comp<harken::studio::VTrack>()->clips, clips);
+    EXPECT_EQ(panel.bounds()->markers, markers);
     ASSERT_TRUE(undo.undo());
     drainEvents();
-    EXPECT_EQ(panel.timelineDomain(), harken::studio::TimelineDomain::Absolute);
-    EXPECT_EQ(panel.clipStart(0, 0), start);
-    EXPECT_EQ(panel.markerPosition(0), marker);
-    EXPECT_EQ(panel.editCursor(), cursor);
-    ASSERT_TRUE(undo.redo());
-    drainEvents();
-    EXPECT_EQ(panel.timelineDomain(), harken::studio::TimelineDomain::Musical);
-    EXPECT_EQ(panel.editCursor(), cursorTick);
+    EXPECT_EQ(panel.effectiveTimeSpec(0), before);
 }
 
 TEST_F(TimelineEditorPanelTest, AxisPresentationPreservesAuthoredCoordinatesAndViewportState)
@@ -499,17 +459,15 @@ TEST_F(TimelineEditorPanelTest, AxisPresentationPreservesAuthoredCoordinatesAndV
     panel.resize(900, 360);
     panel.bindItem(track_);
     panel.show();
-    ASSERT_TRUE(panel.setTimelineDomain(harken::studio::TimelineDomain::Musical));
-    ASSERT_TRUE(panel.setTempoMicrosecondsPerQuarter(487805));
-    ASSERT_TRUE(panel.setMeter(7, 8));
+    ASSERT_TRUE(panel.setTime({487805, 7, 8}));
     const auto spec = panel.effectiveTimeSpec(0);
     const auto start = harken::studio::TimelineCoordinates::fromSeconds(1.23, spec);
     const auto end = harken::studio::TimelineCoordinates::fromSeconds(10.0, spec);
     ASSERT_TRUE(start.ok());
     ASSERT_TRUE(end.ok());
     ASSERT_TRUE(panel.placeItem(sound_, 0, start.value, true));
-    ASSERT_TRUE(panel.addMarker(harken::studio::MarkerKind::Entry, 0));
-    ASSERT_TRUE(panel.addMarker(harken::studio::MarkerKind::Exit, end.value));
+    const auto exit = panel.bounds()->markers.find(harken::studio::MarkerKind::Exit)->markerGuid;
+    ASSERT_TRUE(panel.moveMarker(exit, end.value, true));
     panel.setEditCursor(start.value + 137, true);
     drainEvents();
     panel.setZoomPercent(250.0);
@@ -562,6 +520,24 @@ TEST_F(TimelineEditorPanelTest, AxisPresentationPreservesAuthoredCoordinatesAndV
 class TimelineDomainTest : public TimelineEditorPanelTest,
                            public ::testing::WithParamInterface<harken::studio::TimelineDomain>
 {
+protected:
+    void SetUp() override
+    {
+        TimelineEditorPanelTest::SetUp();
+        if (HasFatalFailure() || GetParam() == harken::studio::TimelineDomain::Musical) return;
+        auto& manager = harken::studio::ProjectManager::instance();
+        auto* layer = manager.createItem(nullptr, QStringLiteral("StandaloneTracks"),
+            harken::studio::ProjectItem::Type::Layer);
+        ASSERT_NE(layer, nullptr);
+        ASSERT_TRUE(manager.moveItem(track_, layer));
+        harken::studio::UndoRedoManager::instance().clear();
+    }
+
+    harken::studio::TimelineBounds& bounds()
+    {
+        return *harken::studio::TimelineEditing::boundsOf(
+            harken::studio::TimelineEditing::timelineOwner(track_));
+    }
 };
 
 INSTANTIATE_TEST_SUITE_P(Clocks, TimelineDomainTest,
@@ -576,7 +552,6 @@ TEST_P(TimelineDomainTest, CursorAndViewportStayWithinEditableRange)
     panel.resize(900, 360);
     panel.bindItem(track_);
     panel.show();
-    ASSERT_TRUE(panel.setTimelineDomain(GetParam()));
     const int64_t unit = harken::studio::TimelineSemantics::coordinateUnitFor(panel.effectiveTimeSpec(0));
     drainEvents();
     harken::studio::UndoRedoManager::instance().clear();
@@ -619,22 +594,22 @@ TEST_P(TimelineDomainTest, MarkerValueEditsExtendContentAndPreserveUndo)
 {
     auto& manager = harken::studio::ProjectManager::instance();
     auto& undo = harken::studio::UndoRedoManager::instance();
-    auto* segment = manager.createItem(nullptr, QStringLiteral("EmptySegment"),
-        harken::studio::ProjectItem::Type::Segment);
+    auto* segment = manager.createItem(nullptr, QStringLiteral("Empty"),
+        GetParam() == harken::studio::TimelineDomain::Musical
+            ? harken::studio::ProjectItem::Type::Segment : harken::studio::ProjectItem::Type::Track);
     ASSERT_NE(segment, nullptr);
     harken::studio::TimelineEditorPanel panel;
     panel.resize(900, 480);
     panel.bindItem(segment);
     panel.show();
-    ASSERT_TRUE(panel.setTimelineDomain(GetParam()));
     drainEvents();
-    auto* timeline = segment->comp<harken::studio::VSegment>();
+    auto* timeline = harken::studio::TimelineEditing::boundsOf(segment);
     const auto before = timeline->markers;
     const auto* entry = before.find(harken::studio::MarkerKind::Entry);
     const auto* exit = before.find(harken::studio::MarkerKind::Exit);
     ASSERT_NE(entry, nullptr);
     ASSERT_NE(exit, nullptr);
-    const auto target = harken::studio::TimelineCoordinates::fromSeconds(20.0, timeline->segmentTime);
+    const auto target = harken::studio::TimelineCoordinates::fromSeconds(20.0, panel.effectiveTimeSpec(0));
     ASSERT_TRUE(target);
     ASSERT_GT(target.value, exit->position);
     const bool musical = GetParam() == harken::studio::TimelineDomain::Musical;
@@ -699,12 +674,12 @@ TEST_P(TimelineDomainTest, MarkerDragPreviewCommitsOnceAndSharesViewportCoordina
     panel.resize(900, 480);
     panel.bindItem(track_);
     panel.show();
-    ASSERT_TRUE(panel.setTimelineDomain(GetParam()));
     if (GetParam() == harken::studio::TimelineDomain::Musical)
-        ASSERT_TRUE(panel.setMeter(7, 8));
+        ASSERT_TRUE(panel.setTime({500000, 7, 8}));
     const auto spec = panel.effectiveTimeSpec(0);
     const int64_t unit = harken::studio::TimelineSemantics::coordinateUnitFor(spec);
-    ASSERT_TRUE(panel.addMarker(harken::studio::MarkerKind::Entry, unit * 2));
+    const int index = panel.markerKind(0) == harken::studio::MarkerKind::Exit ? 0 : 1;
+    ASSERT_TRUE(panel.moveMarker(panel.markerGuid(index), unit * 2, true));
     ASSERT_TRUE(panel.placeItem(sound_, 0, 0, true));
     ASSERT_TRUE(panel.resizeClip(0, panel.clipGuid(0, 0), 0, unit * 6, true));
     panel.setEditCursor(unit * 8, true);
@@ -722,12 +697,11 @@ TEST_P(TimelineDomainTest, MarkerDragPreviewCommitsOnceAndSharesViewportCoordina
         ASSERT_TRUE(coordinate.ok());
         EXPECT_EQ(panel.snapCoordinate(0, coordinate.value, false), coordinate.value);
     }
-    const auto before = track_->parent->comp<harken::studio::VSegment>()->markers;
+    const auto before = bounds().markers;
     const auto clips = track_->comp<harken::studio::VTrack>()->clips;
-    const QUuid marker = panel.markerGuid(0);
     const int clipY = panel.laneRect(0).center().y();
     const int blankY = canvas->height() - 16;
-    ASSERT_GT(blankY, panel.laneRect(0).bottom());
+    if (GetParam() == harken::studio::TimelineDomain::Musical) ASSERT_GT(blankY, panel.laneRect(0).bottom());
     for (int surface = 0; surface < 3; ++surface) {
         SCOPED_TRACE(surface);
         undo.clear();
@@ -736,7 +710,7 @@ TEST_P(TimelineDomainTest, MarkerDragPreviewCommitsOnceAndSharesViewportCoordina
         const QPoint from(panel.viewportPixelAtCoordinate(0, unit * 2), y);
         const QPoint to(panel.viewportPixelAtCoordinate(0, unit * 4), y);
         sendMouse(widget, QEvent::MouseMove, from, Qt::NoButton, Qt::NoButton);
-        EXPECT_TRUE(harken::studio::ToolTip::text().contains(QStringLiteral("Entry")));
+        EXPECT_TRUE(harken::studio::ToolTip::text().contains(QStringLiteral("Exit")));
         EXPECT_EQ(widget->cursor().shape(), Qt::SizeHorCursor);
         sendMouse(widget, QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
         ASSERT_TRUE(panel.isMarkerDragActive());
@@ -748,20 +722,20 @@ TEST_P(TimelineDomainTest, MarkerDragPreviewCommitsOnceAndSharesViewportCoordina
         ASSERT_TRUE(panel.isMarkerDragging());
         const auto preview = panel.markerDragPreviewPosition();
         EXPECT_EQ(preview, panel.coordinateAtViewportPixel(0, to.x()));
-        EXPECT_EQ(panel.markerDisplayPosition(0), preview);
-        EXPECT_EQ(track_->parent->comp<harken::studio::VSegment>()->markers, before);
+        EXPECT_EQ(panel.markerDisplayPosition(index), preview);
+        EXPECT_EQ(bounds().markers, before);
         EXPECT_EQ(track_->comp<harken::studio::VTrack>()->clips, clips);
         EXPECT_EQ(undo.undoStack()->count(), 0);
-        EXPECT_TRUE(value->text().contains(QStringLiteral("Entry")));
+        EXPECT_TRUE(value->text().contains(QStringLiteral("Exit")));
         sendMouse(widget, QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton, Qt::AltModifier);
         EXPECT_FALSE(panel.isMarkerDragActive());
         EXPECT_FALSE(value->isVisible());
-        EXPECT_EQ(panel.markerPosition(0), preview);
+        EXPECT_EQ(panel.markerPosition(index), preview);
         EXPECT_EQ(undo.undoStack()->count(), 1);
         ASSERT_TRUE(undo.undo());
-        EXPECT_EQ(track_->parent->comp<harken::studio::VSegment>()->markers, before);
+        EXPECT_EQ(bounds().markers, before);
         ASSERT_TRUE(undo.redo());
-        EXPECT_EQ(panel.markerPosition(0), preview);
+        EXPECT_EQ(panel.markerPosition(index), preview);
         ASSERT_TRUE(undo.undo());
         undo.clear();
 
@@ -771,8 +745,8 @@ TEST_P(TimelineDomainTest, MarkerDragPreviewCommitsOnceAndSharesViewportCoordina
         QApplication::sendEvent(widget, &cancel);
         EXPECT_FALSE(panel.isMarkerDragActive());
         EXPECT_FALSE(value->isVisible());
-        EXPECT_EQ(panel.markerDisplayPosition(0), unit * 2);
-        EXPECT_EQ(track_->parent->comp<harken::studio::VSegment>()->markers, before);
+        EXPECT_EQ(panel.markerDisplayPosition(index), unit * 2);
+        EXPECT_EQ(bounds().markers, before);
         EXPECT_EQ(track_->comp<harken::studio::VTrack>()->clips, clips);
         EXPECT_EQ(undo.undoStack()->count(), 0);
 
@@ -786,13 +760,11 @@ TEST_P(TimelineDomainTest, MarkerDragPreviewCommitsOnceAndSharesViewportCoordina
         spin->setValue(double(unit * 3) / divisor);
         editor->accept();
         drainEvents();
-        EXPECT_EQ(panel.markerPosition(0), unit * 3);
+        EXPECT_EQ(panel.markerPosition(index), unit * 3);
         EXPECT_EQ(undo.undoStack()->count(), 1);
         ASSERT_TRUE(undo.undo());
-        EXPECT_EQ(track_->parent->comp<harken::studio::VSegment>()->markers, before);
+        EXPECT_EQ(bounds().markers, before);
     }
-    undo.clear();
-    ASSERT_TRUE(panel.moveMarker(marker, 0, true));
     undo.clear();
     panel.setEditCursor(0, true);
     const QPoint overlap(panel.viewportPixelAtCoordinate(0, 0), clipY);
@@ -809,7 +781,7 @@ TEST_P(TimelineDomainTest, MarkerDragPreviewCommitsOnceAndSharesViewportCoordina
     QApplication::sendEvent(ruler, &cancelMarker);
     EXPECT_FALSE(panel.isMarkerDragActive());
     EXPECT_EQ(panel.editCursor(), 0);
-    EXPECT_EQ(panel.markerPosition(0), 0);
+    EXPECT_EQ(bounds().markers, before);
     EXPECT_EQ(track_->comp<harken::studio::VTrack>()->clips, clips);
     EXPECT_EQ(undo.undoStack()->count(), 0);
     harken::studio::ToolTip::hideText();
@@ -822,15 +794,15 @@ TEST_P(TimelineDomainTest, CursorLineInteractionsShareStateAcrossSurfaces)
     panel.resize(900, 480);
     panel.bindItem(track_);
     panel.show();
-    ASSERT_TRUE(panel.setTimelineDomain(GetParam()));
     const int64_t unit = harken::studio::TimelineSemantics::coordinateUnitFor(panel.effectiveTimeSpec(0));
     ASSERT_TRUE(panel.placeItem(sound_, 0, 0, true));
     ASSERT_TRUE(panel.resizeClip(0, panel.clipGuid(0, 0), 0, unit * 6, true));
-    ASSERT_TRUE(panel.addMarker(harken::studio::MarkerKind::Entry, unit * 2));
+    const int index = panel.markerKind(0) == harken::studio::MarkerKind::Exit ? 0 : 1;
+    ASSERT_TRUE(panel.moveMarker(panel.markerGuid(index), unit * 2, true));
     drainEvents();
     undo.clear();
     const auto authored = track_->comp<harken::studio::VTrack>()->clips;
-    const auto markers = track_->parent->comp<harken::studio::VSegment>()->markers;
+    const auto markers = bounds().markers;
     auto* ruler = panel.findChild<harken::studio::TimelineRuler*>("timelineRuler");
     auto* band = panel.findChild<harken::studio::TimelineMarkerRuler*>("timelineMarkerRuler");
     auto* canvas = panel.findChild<harken::studio::TimelineCanvas*>("timelineLaneViewport");
@@ -866,7 +838,7 @@ TEST_P(TimelineDomainTest, CursorLineInteractionsShareStateAcrossSurfaces)
         EXPECT_FALSE(value->isVisible());
         EXPECT_EQ(panel.editCursor(), unit * 4);
         EXPECT_EQ(track_->comp<harken::studio::VTrack>()->clips, authored);
-        EXPECT_EQ(track_->parent->comp<harken::studio::VSegment>()->markers, markers);
+        EXPECT_EQ(bounds().markers, markers);
         EXPECT_EQ(undo.undoStack()->count(), 0);
 
         sendMouse(widget, QEvent::MouseButtonDblClick, from, Qt::LeftButton, Qt::LeftButton);

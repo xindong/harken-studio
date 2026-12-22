@@ -101,6 +101,7 @@ add_executable(harken_studio_tests
     UnitTest/SourceEditorPanelTest.cpp
     UnitTest/FileViewerPcmSliceTest.cpp
     UnitTest/StandaloneEditorDispatchTest.cpp
+    UnitTest/MusicAuthoringTest.cpp
     UnitTest/TimelineEditorPanelTest.cpp
     UnitTest/ItemTypeIconAssetTest.cpp
     UnitTest/NewObjectNamingTest.cpp

@@ -1,7 +1,11 @@
 #pragma once
 
+#include "TimelineSemantics.h"
 #include "TimelineTypes.h"
+#include "TimeSettings.h"
 #include "../ActionManager.h"
+
+#include <QMap>
 
 #include <optional>
 #include <memory>
@@ -12,9 +16,29 @@ namespace harken::studio {
 class ProjectManager;
 class TransactionalUndoCommand;
 
+struct TimelineState
+{
+    QMap<QUuid, ClipLedger> clips;
+    TimelineBounds bounds;
+
+    std::optional<TimelineSpan> content() const;
+    bool settle();
+
+    bool operator==(const TimelineState&) const = default;
+};
+
 namespace TimelineEditing {
 
 SegmentTimeSpec timeSpecForTrackParent(const ProjectItem* parent);
+ProjectItem* timelineOwner(ProjectItem* item);
+TimelineBounds* boundsOf(ProjectItem* owner);
+const TimelineBounds* boundsOf(const ProjectItem* owner);
+TimelineState captureTimeline(ProjectItem& owner);
+void applyTimeline(const QUuid& ownerGuid, const TimelineState& state,
+                   const QObject* originator = nullptr);
+TimelineBounds initialBounds(const SegmentTimeSpec& time);
+int64_t initialClipLength(const ProjectItem& track, const ProjectItem& child);
+
 std::optional<ClipLedger> convertClipLedger(const ClipLedger& source,
                                             const SegmentTimeSpec& sourceTime,
                                             const SegmentTimeSpec& destinationTime,
@@ -60,27 +84,37 @@ std::unique_ptr<TransactionalUndoCommand> makeClipMoveCommand(
     QString* error = nullptr);
 
 ActionResult replaceMarkers(ProjectManager* projectManager,
-                         ProjectItem* segment,
+                         ProjectItem* owner,
                          const MarkerLedger& markers,
                          const QObject* originator = nullptr,
                          const QString& undoText = {});
 ActionResult addMarker(ProjectManager* projectManager,
-                    ProjectItem* segment,
+                    ProjectItem* owner,
                     Marker marker,
                     const QObject* originator = nullptr);
 ActionResult updateMarker(ProjectManager* projectManager,
-                       ProjectItem* segment,
+                       ProjectItem* owner,
                        const Marker& marker,
                        const QObject* originator = nullptr);
 ActionResult removeMarker(ProjectManager* projectManager,
-                       ProjectItem* segment,
+                       ProjectItem* owner,
                        const QUuid& markerGuid,
                        const QObject* originator = nullptr);
-ActionResult replaceSegmentTime(ProjectManager* projectManager,
-                              ProjectItem* segment,
-                              const SegmentTimeSpec& segmentTime,
-                              const QObject* originator = nullptr,
-                              const QString& undoText = {});
+ActionResult setExitFollowsContent(ProjectManager* projectManager,
+                                   ProjectItem* owner,
+                                   bool follows,
+                                   const QObject* originator = nullptr);
+
+ActionResult setTimeInherited(ProjectManager* projectManager,
+                              ProjectItem* item,
+                              bool inherit,
+                              const QObject* originator = nullptr);
+ActionResult setTime(ProjectManager* projectManager,
+                     ProjectItem* item,
+                     const TimeSettings& settings,
+                     const QObject* originator = nullptr);
+void applyTime(const QUuid& guid, bool inherit, const std::optional<TimeSettings>& local,
+               const QObject* originator = nullptr);
 
 }
 }

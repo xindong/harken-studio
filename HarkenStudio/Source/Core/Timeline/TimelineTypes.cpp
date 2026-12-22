@@ -41,17 +41,6 @@ bool readInt64(const QJsonValue& value, int64_t* out)
     return true;
 }
 
-bool readInt32(const QJsonValue& value, int32_t* out)
-{
-    int64_t number = 0;
-    if (!readInt64(value, &number)
-        || number < std::numeric_limits<int32_t>::min()
-        || number > std::numeric_limits<int32_t>::max())
-        return false;
-    *out = static_cast<int32_t>(number);
-    return true;
-}
-
 std::optional<QUuid> readGuid(const QJsonValue& value)
 {
     if (!value.isString()) return std::nullopt;
@@ -65,13 +54,24 @@ void setError(QString* error, const QString& message)
     if (error) *error = message;
 }
 
+void writeBounds(const TimelineBounds& bounds, QJsonObject& json)
+{
+    if (!bounds.markers.empty()) json[QStringLiteral("markers")] = bounds.markers.toJson();
+    if (bounds.exitFollowsContent) json[QStringLiteral("exitFollowsContent")] = true;
 }
 
-QString timelineDomainName(TimelineDomain domain)
+std::optional<TimelineBounds> readBounds(const QJsonObject& json)
 {
-    if (domain == TimelineDomain::Absolute) return QStringLiteral("Absolute");
-    if (domain == TimelineDomain::Musical) return QStringLiteral("Musical");
-    return QString();
+    TimelineBounds bounds;
+    bounds.exitFollowsContent = json.value(QStringLiteral("exitFollowsContent")).toBool();
+    if (json.contains(QStringLiteral("markers"))) {
+        auto markers = MarkerLedger::fromJson(json.value(QStringLiteral("markers")).toArray());
+        if (!markers || !markers->validate()) return std::nullopt;
+        bounds.markers = std::move(*markers);
+    }
+    return bounds;
+}
+
 }
 
 QString markerKindName(MarkerKind kind)
@@ -92,96 +92,6 @@ SegmentTimeSpec SegmentTimeSpec::musical(int64_t microsecondsPerQuarter,
     spec.domain = TimelineDomain::Musical;
     spec.tempoMap.push_back({0, microsecondsPerQuarter});
     spec.meterMap.push_back({0, numerator, denominator});
-    return spec;
-}
-
-bool SegmentTimeSpec::isDefault() const
-{
-    return domain == TimelineDomain::Absolute && tempoMap.empty() && meterMap.empty();
-}
-
-QJsonObject SegmentTimeSpec::toJson() const
-{
-    QJsonObject json;
-    json[QStringLiteral("domain")] = timelineDomainName(domain);
-    if (domain == TimelineDomain::Musical) {
-        QJsonArray tempos;
-        for (const TempoPoint& point : tempoMap) {
-            QJsonObject value;
-            value[QStringLiteral("tick")] = static_cast<qint64>(point.tick);
-            value[QStringLiteral("microsecondsPerQuarter")] =
-                static_cast<qint64>(point.microsecondsPerQuarter);
-            tempos.append(value);
-        }
-        QJsonArray meters;
-        for (const MeterPoint& point : meterMap) {
-            QJsonObject value;
-            value[QStringLiteral("tick")] = static_cast<qint64>(point.tick);
-            value[QStringLiteral("numerator")] = point.numerator;
-            value[QStringLiteral("denominator")] = point.denominator;
-            meters.append(value);
-        }
-        json[QStringLiteral("tempoMap")] = tempos;
-        json[QStringLiteral("meterMap")] = meters;
-    }
-    return json;
-}
-
-std::optional<SegmentTimeSpec> SegmentTimeSpec::fromJson(const QJsonObject& json,
-                                                      QString* error)
-{
-    SegmentTimeSpec spec;
-    const QString domain = json.value(QStringLiteral("domain")).toString();
-    if (domain == QStringLiteral("Absolute")) {
-        if (json.contains(QStringLiteral("tempoMap"))
-            || json.contains(QStringLiteral("meterMap"))) {
-            setError(error, QStringLiteral("Absolute time must not carry maps"));
-            return std::nullopt;
-        }
-        spec.domain = TimelineDomain::Absolute;
-    } else if (domain == QStringLiteral("Musical")) {
-        spec.domain = TimelineDomain::Musical;
-        const QJsonArray tempos = json.value(QStringLiteral("tempoMap")).toArray();
-        const QJsonArray meters = json.value(QStringLiteral("meterMap")).toArray();
-        for (const QJsonValue& raw : tempos) {
-            if (!raw.isObject()) {
-                setError(error, QStringLiteral("tempoMap entries must be objects"));
-                return std::nullopt;
-            }
-            TempoPoint point;
-            const QJsonObject value = raw.toObject();
-            if (!readInt64(value.value(QStringLiteral("tick")), &point.tick)
-                || !readInt64(value.value(QStringLiteral("microsecondsPerQuarter")),
-                              &point.microsecondsPerQuarter)) {
-                setError(error, QStringLiteral("tempoMap entries require integer fields"));
-                return std::nullopt;
-            }
-            spec.tempoMap.push_back(point);
-        }
-        for (const QJsonValue& raw : meters) {
-            if (!raw.isObject()) {
-                setError(error, QStringLiteral("meterMap entries must be objects"));
-                return std::nullopt;
-            }
-            MeterPoint point;
-            const QJsonObject value = raw.toObject();
-            if (!readInt64(value.value(QStringLiteral("tick")), &point.tick)
-                || !readInt32(value.value(QStringLiteral("numerator")), &point.numerator)
-                || !readInt32(value.value(QStringLiteral("denominator")), &point.denominator)) {
-                setError(error, QStringLiteral("meterMap entries require integer fields"));
-                return std::nullopt;
-            }
-            spec.meterMap.push_back(point);
-        }
-    } else {
-        setError(error, QStringLiteral("Unknown timeline domain"));
-        return std::nullopt;
-    }
-    const TimelineValidation validation = TimelineCoordinates::validate(spec);
-    if (!validation) {
-        setError(error, validation.message);
-        return std::nullopt;
-    }
     return spec;
 }
 
@@ -456,19 +366,23 @@ TimelineValidation MarkerLedger::validate() const
             if (entry)
                 return TimelineValidation::failure(
                     TimelineError::DuplicateMarkerKind,
-                    QStringLiteral("A Segment may contain only one Entry marker"),
+                    QStringLiteral("A timeline may contain only one Entry marker"),
                     static_cast<int>(i));
             entry = &marker;
         } else if (marker.kind == MarkerKind::Exit) {
             if (exit)
                 return TimelineValidation::failure(
                     TimelineError::DuplicateMarkerKind,
-                    QStringLiteral("A Segment may contain only one Exit marker"),
+                    QStringLiteral("A timeline may contain only one Exit marker"),
                     static_cast<int>(i));
             exit = &marker;
         }
     }
-    if (entry && exit && entry->position > exit->position)
+    if (entry && entry->position != 0)
+        return TimelineValidation::failure(
+            TimelineError::MarkerOrder,
+            QStringLiteral("The Entry marker is the zero point of its timeline"));
+    if (exit && exit->position < 0)
         return TimelineValidation::failure(
             TimelineError::MarkerOrder,
             QStringLiteral("Entry marker must not follow Exit marker"));
@@ -499,11 +413,6 @@ std::optional<MarkerLedger> MarkerLedger::fromJson(const QJsonArray& json, QStri
         }
         ledger.items.push_back(*marker);
     }
-    const TimelineValidation validation = ledger.validate();
-    if (!validation) {
-        setError(error, validation.message);
-        return std::nullopt;
-    }
     return ledger;
 }
 
@@ -514,6 +423,7 @@ QJsonObject VTrack::toJson() const
     if (clips.occurrenceOrdinalHighWater != 0)
         json[QStringLiteral("occurrenceOrdinalHighWater")] =
             static_cast<qint64>(clips.occurrenceOrdinalHighWater);
+    writeBounds(*this, json);
     return json;
 }
 
@@ -540,41 +450,28 @@ bool VTrack::fromJson(const QJsonObject& json)
         if (!value) return false;
         parsed = std::move(*value);
     }
+    auto bounds = readBounds(json);
+    if (!bounds) return false;
     clips = std::move(parsed);
+    static_cast<TimelineBounds&>(*this) = std::move(*bounds);
     return true;
 }
 
 QJsonObject VSegment::toJson() const
 {
     QJsonObject json;
-    if (!segmentTime.isDefault())
-        json[QStringLiteral("segmentTime")] = segmentTime.toJson();
-    if (!markers.empty()) json[QStringLiteral("markers")] = markers.toJson();
+    writeBounds(*this, json);
     return json;
 }
 
 bool VSegment::fromJson(const QJsonObject& json)
 {
     for (auto it = json.begin(); it != json.end(); ++it)
-        if (it.key() != QStringLiteral("segmentTime")
-            && it.key() != QStringLiteral("markers")) return false;
-    SegmentTimeSpec parsedTime;
-    MarkerLedger parsedMarkers;
-    if (json.contains(QStringLiteral("segmentTime"))) {
-        if (!json.value(QStringLiteral("segmentTime")).isObject()) return false;
-        auto value = SegmentTimeSpec::fromJson(
-            json.value(QStringLiteral("segmentTime")).toObject());
-        if (!value) return false;
-        parsedTime = std::move(*value);
-    }
-    if (json.contains(QStringLiteral("markers"))) {
-        if (!json.value(QStringLiteral("markers")).isArray()) return false;
-        auto value = MarkerLedger::fromJson(json.value(QStringLiteral("markers")).toArray());
-        if (!value) return false;
-        parsedMarkers = std::move(*value);
-    }
-    segmentTime = std::move(parsedTime);
-    markers = std::move(parsedMarkers);
+        if (it.key() != QStringLiteral("markers")
+            && it.key() != QStringLiteral("exitFollowsContent")) return false;
+    auto bounds = readBounds(json);
+    if (!bounds) return false;
+    static_cast<TimelineBounds&>(*this) = std::move(*bounds);
     return true;
 }
 

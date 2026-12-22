@@ -117,11 +117,12 @@ void TimelineRuler::refresh()
 void TimelineRuler::syncGeometry()
 {
     const bool segment = panel_->viewKind() == TimelineEditorPanel::ViewKind::Segment;
-    const int markerHeight = segment ? ThemeManager::instance().metrics().timeAxis.handleBandHeight : 0;
+    const bool markers = panel_->bounds() != nullptr;
+    const int markerHeight = markers ? ThemeManager::instance().metrics().timeAxis.handleBandHeight : 0;
     setFixedHeight(timeRulerHeight());
     markerLane_->setGeometry(panel_->laneHeaderWidth(), height() - markerHeight,
         panel_->timelineViewportWidth(), markerHeight);
-    markerLane_->setVisible(segment);
+    markerLane_->setVisible(markers);
     const auto& metrics = ThemeManager::instance().metrics();
     const int extent = metrics.iconExtent;
     const int x = segment
@@ -146,7 +147,7 @@ int TimelineRuler::timeRulerHeight() const
         ThemeManager::instance().metrics().iconExtent);
     const int secondaryHeight = panel_->hasSecondaryAxis()
         ? QFontMetrics(FontManager::instance().getFont(FontRole::Caption), this).height() : 0;
-    const int markerHeight = panel_->viewKind() == TimelineEditorPanel::ViewKind::Segment
+    const int markerHeight = panel_->bounds()
         ? ThemeManager::instance().metrics().timeAxis.handleBandHeight : 0;
     return primaryHeight + secondaryHeight + markerHeight;
 }

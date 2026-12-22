@@ -49,10 +49,6 @@ struct SegmentTimeSpec
     static SegmentTimeSpec musical(int64_t microsecondsPerQuarter = 500000,
                                  int32_t numerator = 4,
                                  int32_t denominator = 4);
-    bool isDefault() const;
-    QJsonObject toJson() const;
-    static std::optional<SegmentTimeSpec> fromJson(const QJsonObject& json,
-                                                  QString* error = nullptr);
 
     bool operator==(const SegmentTimeSpec&) const = default;
 };
@@ -169,7 +165,21 @@ struct MarkerLedger
     bool operator==(const MarkerLedger&) const = default;
 };
 
-QString timelineDomainName(TimelineDomain domain);
+struct TimelineBounds
+{
+    MarkerLedger markers;
+    bool exitFollowsContent = false;
+
+    bool operator==(const TimelineBounds&) const = default;
+};
+
+struct LayerFrame
+{
+    QUuid segment;
+    SegmentTimeSpec time;
+    std::optional<int64_t> exit;
+};
+
 QString markerKindName(MarkerKind kind);
 
 }

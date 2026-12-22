@@ -132,7 +132,7 @@ TransitionFadeEditor::TransitionFadeEditor(QWidget* parent)
         if (!hasRule())
             return;
         if ((item && item->guid == containerGuid_ && property == QStringLiteral("transitions"))
-            || property == QStringLiteral("segmentTime")
+            || property == QStringLiteral("time")
             || property == QStringLiteral("markers")
             || property == QStringLiteral("clips")
             || property == QStringLiteral("sources")

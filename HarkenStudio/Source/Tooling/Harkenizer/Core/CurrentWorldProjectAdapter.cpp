@@ -1944,9 +1944,10 @@ bool affectsCurrentWorld(ProjectItemType itemType,
                 || name == QStringLiteral("blends")
                 || name == QStringLiteral("transitions");
         case ProjectItemType::Track:
-            return name == QStringLiteral("clips");
+            return name == QStringLiteral("clips")
+                || name == QStringLiteral("markers");
         case ProjectItemType::Segment:
-            return name == QStringLiteral("segmentTime")
+            return name == QStringLiteral("time")
                 || name == QStringLiteral("markers");
         case ProjectItemType::Variable:
             return name == QStringLiteral("kind")

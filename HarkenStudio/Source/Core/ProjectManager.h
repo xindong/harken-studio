@@ -23,6 +23,7 @@
 #include "ProjectTypes.h"
 #include "Tooling/Harkenizer/Core/PackExportSelection.h"
 #include "Components/VBus.h"
+#include "StructureSettlement.h"
 #include "ProjectSerializer.h"
 #include "Tooling/Harkenizer/Core/ProjectLoader.h"
 #include "ProjectContract.h"
@@ -88,6 +89,7 @@ public:
     friend class CreateProjectItemCommand;
     friend class DeleteProjectItemCommand;
     friend class MoveItemCommand;
+    friend class StructureSettlement;
     friend class CloneClipTargetCommand;
     friend class SequenceReorderCommand;
     friend class BlueprintSendConnectCommand;
@@ -468,6 +470,7 @@ private:
         const std::vector<SelectionEntry>* restoredOccurrences = nullptr,
         bool createDefaultClip = true);
     bool ensureTrackChildClip(ProjectItem* track, ProjectItem* child);
+    StructureSettlement& structure() { return structure_; }
     bool deleteItemInternal(ProjectItem* parent, const std::shared_ptr<ProjectItem>& item, int* removedIndex = nullptr,
                             DeletedSubtreeRefLog* outLog = nullptr);
     bool moveItemInternal(
@@ -641,6 +644,7 @@ private:
     std::unique_ptr<FolderSaveState> m_folderSaveState;
     std::unique_ptr<ProjectItemSaveState> m_itemSaveState;
     ProjectSerializer m_serializer;
+    StructureSettlement structure_;
     std::unique_ptr<ProjectSaveBaseline> m_saveBaseline;
     QSet<QString> m_externalSavePaths;
     std::function<void(StartupPhase)> m_startupProgressCallback;

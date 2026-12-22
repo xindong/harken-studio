@@ -37,6 +37,7 @@
 #include "Core/Components/VSpatial.h"
 #include "Core/Components/VTrack.h"
 #include "Core/Components/VSegment.h"
+#include "Core/Components/VTime.h"
 #include "Core/Components/VVariable.h"
 #include "Core/ThemeManager.h"
 #include "Core/FontManager.h"
@@ -1371,6 +1372,7 @@ IComponent* PropertyEditorEngine::resolveComponentTyped(ProjectItem* item, Compo
         case ComponentType::Spatial:     return item->comp<VSpatial>();
         case ComponentType::Track:       return item->comp<VTrack>();
         case ComponentType::Segment:       return item->comp<VSegment>();
+        case ComponentType::Time:          return item->comp<VTime>();
         case ComponentType::Sound:       return item->comp<VSound>();
         case ComponentType::Conversion:  return item->comp<VConversion>();
         default:                         return nullptr;

@@ -18,8 +18,8 @@ inline QJsonObject setItemPropertySchema()
         QStringLiteral("behavior"), QStringLiteral("selections"),
         QStringLiteral("loopCount"), QStringLiteral("sources"),
         QStringLiteral("scheduleOffsetSec"), QStringLiteral("distinguishLanguage"),
-        QStringLiteral("clips"), QStringLiteral("segmentTime"),
-        QStringLiteral("markers"),
+        QStringLiteral("clips"), QStringLiteral("markers"),
+        QStringLiteral("exitFollowsContent"), QStringLiteral("time"),
         QStringLiteral("dimensions"), QStringLiteral("maxDistance"),
         QStringLiteral("kind"), QStringLiteral("range"), QStringLiteral("rangeMin"),
         QStringLiteral("rangeMax"), QStringLiteral("defaultValue"), QStringLiteral("labels"),
@@ -126,18 +126,23 @@ inline QJsonObject setItemPropertySchema()
                 {QStringLiteral("type"), QStringLiteral("number")}, {QStringLiteral("minimum"), 0}}},
             {QStringLiteral("clips"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("object")},
-                {QStringLiteral("description"), QStringLiteral("Track ClipLedger with rows and occurrenceOrdinalHighWater. Start and duration use the parent Segment's time domain: nanoseconds for Absolute, ticks at 960 PPQ for Musical. Positive duration is the authored playback boundary.")},
+                {QStringLiteral("description"), QStringLiteral("Track clips with rows and occurrenceOrdinalHighWater. Start is measured from the Entry Point, so it may be negative. Inside a Segment, start and duration are ticks at 960 PPQ of that Segment; elsewhere they are nanoseconds. Duration is positive and is the only clip length.")},
                 {QStringLiteral("required"), QJsonArray{
                     QStringLiteral("rows"), QStringLiteral("occurrenceOrdinalHighWater")}}}},
-            {QStringLiteral("segmentTime"), QJsonObject{
-                {QStringLiteral("type"), QStringLiteral("object")},
-                {QStringLiteral("description"), QStringLiteral("Segment time domain. Musical requires one tempoMap point and one meterMap point at tick zero. Tempo uses microsecondsPerQuarter; meter uses numerator and denominator. Changing domain converts clip boundaries and markers while preserving their time in seconds.")},
-                {QStringLiteral("properties"), QJsonObject{
-                    {QStringLiteral("domain"), QJsonObject{
-                        {QStringLiteral("enum"), QJsonArray{QStringLiteral("Absolute"), QStringLiteral("Musical")}}}}}}}},
             {QStringLiteral("markers"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("array")},
-                {QStringLiteral("description"), QStringLiteral("Segment Entry and Exit markers with markerGuid, kind, name and position in the Segment's time domain. Entry and Exit are unique, and Entry must not follow Exit. Custom marker authoring is hidden.")}}},
+                {QStringLiteral("description"), QStringLiteral("Entry and Exit markers of a Segment, or of a Track outside Segments, with markerGuid, kind, name and position. Positions use the timeline's own unit: ticks at 960 PPQ for a Segment, nanoseconds for a Track. The Entry marker is the zero point: writing another Entry position moves the zero point there and shifts everything else. Without an Entry marker the zero point is the start of the content. Changing or removing Exit stops it from following the content. Exit must not come before Entry. Custom marker authoring is hidden.")}}},
+            {QStringLiteral("exitFollowsContent"), QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("boolean")},
+                {QStringLiteral("description"), QStringLiteral("Whether Exit stays at the end of the content of a Segment, or of a Track outside Segments, after every edit.")}}},
+            {QStringLiteral("time"), QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("object")},
+                {QStringLiteral("description"), QStringLiteral("Tempo and time signature of a Segment, or of a Container outside Segments. A Container only passes them on to its children. inherit takes the parent Container's values. Give tempo in quarter notes per minute and timeSignature as \"4/4\", together with inherit false or while it is already off. Clip and marker ticks are kept.")},
+                {QStringLiteral("properties"), QJsonObject{
+                    {QStringLiteral("inherit"), QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
+                    {QStringLiteral("tempo"), QJsonObject{{QStringLiteral("type"), QStringLiteral("number")},
+                        {QStringLiteral("minimum"), 1}, {QStringLiteral("maximum"), 999}}},
+                    {QStringLiteral("timeSignature"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}}}}}},
             {QStringLiteral("transitions"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("object")},
                 {QStringLiteral("description"), QStringLiteral("Container transition table. Exit timings: Immediate, NaturalEnd, NextBeat, NextMeasure, ExitMarker; entry modes: InitialPosition, EntryMarker. Every option is accepted; when an endpoint cannot honor it the rule falls back: NextBeat and NextMeasure without a reachable musical clock act as Immediate, ExitMarker without an exit marker acts as NaturalEnd, EntryMarker without an entry marker acts as InitialPosition. sourceTail plays source content after its exit marker and targetLeadIn plays target content before its entry marker; otherwise they count as zero length. Runtime support is assessed separately for each operation and target.")}}},

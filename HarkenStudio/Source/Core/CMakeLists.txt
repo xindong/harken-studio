@@ -97,6 +97,8 @@ add_library(harken_studio_core STATIC
     TransitionFieldGating.h
     TransitionRehearsal.cpp
     TransitionRehearsal.h
+    StructureSettlement.cpp
+    StructureSettlement.h
     Timeline/TimelineEditing.cpp
     Timeline/TimelineEditing.h
     AuditionManager.cpp

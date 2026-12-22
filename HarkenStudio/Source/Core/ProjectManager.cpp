@@ -68,6 +68,10 @@
 #include "SoundSourceSemantics.h"
 #include "Components/VTrack.h"
 #include "Components/VSegment.h"
+#include "Components/VTime.h"
+#include "LayerState.h"
+#include "PartLayer.h"
+#include "Timeline/TimeInheritance.h"
 #include "Timeline/TimelineCoordinates.h"
 #include "Timeline/TimelineEditing.h"
 #include "ActionStepUtils.h"
@@ -902,6 +906,7 @@ ProjectManager::ProjectManager(QObject* parent)
             refreshGroups();
     });
     connect(this, &ProjectManager::itemMoved, this, refreshGroups);
+    UndoRedoManager::instance().setSettlement([this] { if (m_currentProject) structure_.settle(); });
     initializeRuntimeSync();
     connect(this, &ProjectManager::itemPropertyPreviewed, this, [this](ProjectItem* item) {
         if (m_itemSaveState && item) m_itemSaveState->recordPreview(item->guid);
@@ -1900,6 +1905,7 @@ bool ProjectManager::commitPreparedProject(PreparedProject&& prepared)
         prepared.releaseUpgradeRecovery();
     }
     m_currentProject = std::move(prepared.project);
+    structure_.clear();
     m_saveBaseline = std::move(saveBaseline);
     m_externalSavePaths.clear();
     m_projectInstance = std::move(prepared.instance);
@@ -2899,15 +2905,18 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
         conversion->config = ConversionDefaults::newPreset();
     if (auto* variable = newItem->comp<VVariable>())
         VariableSemantics::initializeNewVariable(*variable, variableKind);
-    if (auto* segment = newItem->comp<VSegment>()) {
-        segment->segmentTime = SegmentTimeSpec::musical();
-        const auto end = TimelineCoordinates::fromSeconds(
-            VSegment::kDefaultDurationSeconds, segment->segmentTime);
-        segment->markers.items = {
-            {QUuid::createUuid(), MarkerKind::Entry, {}, 0},
-            {QUuid::createUuid(), MarkerKind::Exit, {}, end.value}
-        };
+    if (auto* time = newItem->comp<VTime>()) {
+        time->inherit = parent && parent->type == ProjectItem::Type::Container
+            && TimeInheritance::carriesTime(*parent);
+        time->effective = TimeInheritance::settingsFor(parent);
+        if (!time->inherit) time->local = time->effective;
     }
+    if (auto* segment = newItem->comp<VSegment>()) {
+        segment->segmentTime = newItem->comp<VTime>()->effective.clock();
+        static_cast<TimelineBounds&>(*segment) = TimelineEditing::initialBounds(segment->segmentTime);
+    }
+    if (auto* track = newItem->comp<VTrack>(); track && !PartLayer::owningSegmentUnder(parent))
+        static_cast<TimelineBounds&>(*track) = TimelineEditing::initialBounds({});
     if (initialClip) {
         auto* timeline = newItem->comp<VTrack>();
         if (!timeline) return nullptr;
@@ -2987,6 +2996,7 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
         identityGuard.dismiss();
         m_currentProject->setObjectFileLocation(newItem.get(), parentFolder, {});
         newItem->markDirty();
+        structure_.arrived(newItem.get());
         emit itemCreated(newItem.get());
         auto* command = new CreateProjectItemCommand(nullptr, newItem, undoParent);
         if (!undoParent)
@@ -3968,24 +3978,25 @@ bool ProjectManager::isMonoRootBucketRoot(const ProjectItem* item) const
 
 bool ProjectManager::ensureTrackChildClip(ProjectItem* track, ProjectItem* child)
 {
-    const auto* timeline = track->comp<VTrack>();
+    auto* timeline = track->comp<VTrack>();
     if (!timeline || std::any_of(timeline->clips.items.begin(), timeline->clips.items.end(),
             [child](const Clip& clip) { return clip.targetGuid == child->guid; }))
         return true;
-    const auto duration = TimelineCoordinates::fromSeconds(
-        1.0, TimelineEditing::timeSpecForTrackParent(track->parent));
-    if (!duration) {
-        emit errorOccurred(duration.validation.message);
-        return false;
-    }
     Clip clip;
     clip.clipGuid = QUuid::createUuid();
     clip.targetGuid = child->guid;
-    clip.duration = std::max<int64_t>(1, duration.value);
-    const auto result = TimelineEditing::addClip(this, track, std::move(clip));
-    if (!result.success)
-        emit errorOccurred(result.errorMessage);
-    return result.success;
+    clip.duration = TimelineEditing::initialClipLength(*track, *child);
+    ClipLedger clips = timeline->clips;
+    if (!clips.mintOccurrenceOrdinal(&clip)) return false;
+    clips.items.push_back(std::move(clip));
+    const auto placement = TimelineEditing::validateClipPlacement(this, track, clips);
+    if (!placement) {
+        emit errorOccurred(placement.message);
+        return false;
+    }
+    timeline->clips = std::move(clips);
+    emit itemPropertyChanged(track, QStringLiteral("clips"));
+    return true;
 }
 
 bool ProjectManager::restoreItemInternal(
@@ -4080,6 +4091,8 @@ bool ProjectManager::restoreItemInternal(
 
     item->markDirty();
     parent->markDirty();
+    structure_.arrived(item.get());
+    structure_.contentChanged(parent);
 
     // Extension point ④: buses mirror into the engine BusTree at insertion time,
     // covering both fresh creation and undo/redo restore (which both funnel
@@ -4199,6 +4212,8 @@ int ProjectManager::setClipboard(const QList<ProjectItem*>& items, ClipboardOp o
                 emit errorOccurred(serializer->lastError());
                 return 0;
             }
+            LayerState::adopt(*snapshot);
+            LayerState::carryOver(*it, *snapshot);
             auto groups = PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(it->type)
                 ? captureRootFieldGroups(it) : std::nullopt;
             copies.push_back({std::move(snapshot), std::move(groups)});
@@ -4347,14 +4362,15 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
                 if (target != guidMap.cend()) clip.targetGuid = target.value();
             }
         }
-        if (auto* timeline = node->comp<VSegment>())
-            for (Marker& marker : timeline->markers.items) {
+        if (auto* bounds = TimelineEditing::boundsOf(node))
+            for (Marker& marker : bounds->markers.items)
                 marker.markerGuid = QUuid::createUuid();
-            }
         for (auto& child : node->children)
             remintInternalEntities(child.get());
     };
     remintInternalEntities(clone.get());
+    LayerState::adopt(*clone);
+    LayerState::carryOver(*src, *clone);
     if (!validatePlaybackReferences(*clone, &referenceError)) {
         emit errorOccurred(referenceError);
         return nullptr;
@@ -5099,6 +5115,7 @@ bool ProjectManager::deleteItemInternal(ProjectItem* parent, const std::shared_p
 
     parent->children.erase(it);
     parent->markDirty();
+    structure_.contentChanged(parent);
 
     ProjectData* project = currentProject();
     if (project)
@@ -5796,6 +5813,9 @@ bool ProjectManager::moveItemInternal(
     oldParent->markDirty();
     newParent->markDirty();
     itemRef->markDirty();
+    structure_.arrived(item);
+    structure_.contentChanged(oldParent);
+    structure_.contentChanged(newParent);
     if (removedSource) removedSource->reset();
     if (installedDestination) installedDestination->reset();
     if (removedSources) removedSources->clear();
