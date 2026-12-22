@@ -30,10 +30,12 @@
 #include "Widgets/Inspector/InspectorPanel.h"
 #include "Widgets/Selector/ObjectRefWidget.h"
 #include "Widgets/TransitionFade/TransitionFadeEditor.h"
+#include "Widgets/TransitionFade/TransitionFadeTimeline.h"
 
 #include <gtest/gtest.h>
 
 #include <QAbstractButton>
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -937,7 +939,10 @@ TEST_F(MusicAuthoringTest, OnlyEditableTransitionFieldsAcceptEdits)
         return nullptr;
     };
     const auto drive = [](QWidget* control) {
-        if (auto* combo = qobject_cast<QComboBox*>(control)) combo->setCurrentIndex((combo->currentIndex() + 1) % combo->count());
+        if (auto* combo = qobject_cast<QComboBox*>(control)) {
+            combo->setCurrentIndex((combo->currentIndex() + 1) % combo->count());
+            emit combo->activated(combo->currentIndex());
+        }
         else if (auto* button = qobject_cast<QAbstractButton*>(control)) button->click();
         else qobject_cast<QDoubleSpinBox*>(control)->setValue(1.0);
     };
@@ -1152,6 +1157,94 @@ TEST_F(MusicAuthoringTest, FadeGesturesCommitWhatTheyShowInOneStep)
     ASSERT_TRUE(undo.undo());
     QApplication::processEvents();
     EXPECT_EQ(editor.endpoints(), rule.endpoints());
+
+    auto* timeline = editor.findChild<TransitionFadeTimeline*>();
+    table.rules.back() = rule;
+    table.rules.back().fadeOut.durationSeconds = 400.0f;
+    ASSERT_TRUE(set(places, "transitions", table.toJson()).success);
+    QApplication::processEvents();
+    timeline->fitView();
+    EXPECT_LE(timeline->viewStart(), 0.0);
+    EXPECT_GE(timeline->viewStart() + timeline->viewSpan(), 400.0);
+    timeline->zoomBy(0.8);
+    EXPECT_GE(timeline->viewStart() + timeline->viewSpan(), 400.0);
+
+    const auto handle = findHandle(true);
+    ASSERT_TRUE(handle);
+    const auto* duration = editor.findChild<QDoubleSpinBox*>(QStringLiteral("transitionFadeInDuration"));
+    send(QEvent::MouseButtonPress, *handle, Qt::LeftButton);
+    send(QEvent::MouseMove, *handle - QPoint(90, 0), Qt::LeftButton);
+    EXPECT_GT(duration->value(), 0.0);
+    editor.hide();
+    editor.show();
+    send(QEvent::MouseMove, *handle - QPoint(120, 0), Qt::NoButton);
+    EXPECT_EQ(duration->value(), 0.0);
+    EXPECT_EQ(transitions, table);
+}
+
+TEST_F(MusicAuthoringTest, OpenEditorsStayOnTheirOwnRule)
+{
+    auto* scene = create(nullptr, "Scene", Type::Container);
+    auto* places = create(scene, "Places", Type::Container);
+    auto* forest = create(places, "Forest", Type::Segment);
+    auto* cave = create(places, "Cave", Type::Segment);
+    ASSERT_TRUE(set(places, "mode", 4).success);
+    ASSERT_TRUE(set(places, "variableResponse", 1).success);
+    const auto ruleFor = [](const TransitionEndpoint& source, const TransitionEndpoint& target) {
+        TransitionRuleDef rule = canonicalTransitionRule();
+        rule.source = source;
+        rule.target = target;
+        return rule;
+    };
+    const auto childOf = [](const ProjectItem* item) { return TransitionEndpoint::of(item->guid); };
+    const auto write = [&](const std::vector<TransitionRuleDef>& rules) {
+        TransitionTableDef table = canonicalTransitionTable();
+        table.rules.insert(table.rules.end(), rules.begin(), rules.end());
+        ASSERT_TRUE(set(places, "transitions", table.toJson()).success);
+        QApplication::processEvents();
+    };
+    const TransitionRuleDef fromForest = ruleFor(childOf(forest), TransitionEndpoint::any());
+    const TransitionRuleDef forestToCave = ruleFor(childOf(forest), childOf(cave));
+    write({fromForest});
+    TransitionTableWidget rows;
+    rows.setBoundItem(places);
+    rows.show();
+    auto* row = rows.findChildren<TransitionRuleRow*>().front();
+    ASSERT_EQ(row->endpoints(), fromForest.endpoints());
+    auto* choice = row->findChild<QComboBox*>(QStringLiteral("transitionExitAt"));
+    choice->showPopup();
+    ASSERT_TRUE(choice->view()->isVisible());
+    write({fromForest, forestToCave});
+    ASSERT_EQ(row->endpoints(), forestToCave.endpoints());
+    EXPECT_FALSE(choice->view()->isVisible());
+
+    emit choice->activated(choice->currentIndex());
+    const auto stored = [&] { return places->comp<VSelection>()->transitions.rules.back().exitAt; };
+    EXPECT_EQ(stored(), TransitionExitAt::ExitPoint);
+
+    TransitionFadeEditor editor;
+    bool shown = false;
+    QObject::connect(&editor, &TransitionFadeEditor::ruleChanged, [&] { shown = editor.hasRule(); });
+    editor.bindRule(places->guid, forestToCave);
+    ASSERT_TRUE(shown);
+    write({fromForest, ruleFor(childOf(cave), TransitionEndpoint::none())});
+    EXPECT_FALSE(shown);
+    ASSERT_TRUE(UndoRedoManager::instance().undo());
+    QApplication::processEvents();
+    EXPECT_TRUE(shown);
+    ASSERT_TRUE(manager().deleteItem(scene));
+    QApplication::processEvents();
+    EXPECT_FALSE(shown);
+    ASSERT_TRUE(UndoRedoManager::instance().undo());
+    QApplication::processEvents();
+    EXPECT_TRUE(shown);
+
+    auto* battle = create(nullptr, "Battle", Type::Segment);
+    ASSERT_TRUE(manager().moveItem(manager().findItemByGuid(places->guid), battle));
+    QApplication::processEvents();
+    EXPECT_TRUE(shown);
+    EXPECT_EQ(editor.endpoints().source, childOf(battle->children.front()->children.front().get()));
+    EXPECT_EQ(stored(), TransitionExitAt::ExitPoint);
 }
 
 TEST_F(MusicAuthoringTest, TransitionSectionShowsExactlyWhileItApplies)
@@ -1253,6 +1346,11 @@ TEST_F(MusicAuthoringTest, ExitNeverFallsBeforeTheContentStart)
     UndoRedoManager::instance().push(new RuntimeActionCommand(removed.undoText, removed.undoFn, removed.redoFn));
     expectReversible("delete the first clip", [&] { ASSERT_TRUE(manager().deleteItem(first)); });
     EXPECT_EQ(exitOf(segment), 0);
+    const auto add = [&](int64_t position) {
+        return TimelineEditing::addMarker(&manager(), segment, {{}, MarkerKind::Entry, {}, position});
+    };
+    EXPECT_FALSE(add(960).success);
+    EXPECT_TRUE(add(-960).success);
     expectReopensUnchanged();
 }
 
@@ -1419,7 +1517,7 @@ TEST_F(MusicAuthoringTest, RandomEditsStaySettledReversibleAndSaveable)
             ProjectItem* item = pick(items);
             ProjectItem* other = pick(items);
             const int entries = UndoRedoManager::instance().undoStack()->index();
-            switch (random.bounded(8)) {
+            switch (random.bounded(10)) {
             case 0: case 1: manager().createItem(item, QStringLiteral("New"), types[random.bounded(4)]); break;
             case 2: manager().moveItem(item, other); break;
             case 3:
@@ -1430,7 +1528,23 @@ TEST_F(MusicAuthoringTest, RandomEditsStaySettledReversibleAndSaveable)
             case 4: if (items.size() > 8) manager().deleteItem(item); break;
             case 5: manager().createParentContainer({item}, types[random.bounded(3)], QStringLiteral("Group")); break;
             case 6: manager().duplicateItems({item}); break;
-            case 7:
+            case 7: case 8: {
+                std::vector<TimelineEditing::ClipMove> moves;
+                for (ProjectItem* from : items)
+                    if (from->type == Type::Track && !from->comp<VTrack>()->clips.empty()
+                        && (other->type != Type::Track
+                            || PartLayer::owningSegment(*from) == PartLayer::owningSegment(*other)))
+                        moves.push_back({from->guid, other->type == Type::Track ? other->guid : from->guid,
+                                         from->comp<VTrack>()->clips.items.front().clipGuid,
+                                         random.bounded(6) * 480 - 960});
+                if (moves.empty()) break;
+                std::swap(moves.front(), moves[random.bounded(static_cast<quint32>(moves.size()))]);
+                moves.resize(1);
+                if (auto command = TimelineEditing::makeClipMoveCommand(&manager(), moves))
+                    UndoRedoManager::instance().push(command.release());
+                break;
+            }
+            case 9:
                 if (item->type == Type::Track && !item->comp<VTrack>()->clips.empty())
                     TimelineEditing::resizeClip(&manager(), item, item->comp<VTrack>()->clips.items.front().clipGuid,
                                                 random.bounded(4) * 480 - 960, 480 * (1 + random.bounded(8)));

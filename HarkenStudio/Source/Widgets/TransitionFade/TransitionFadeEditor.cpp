@@ -2,6 +2,7 @@
 #include "TransitionFadeTimeline.h"
 #include "TransitionWhenLateDiagram.h"
 
+#include "Core/AssetPipeline/AssetRegistry.h"
 #include "Core/ContextInfo.h"
 #include "Core/ProjectManager.h"
 #include "Core/QtControlSkin.h"
@@ -100,9 +101,11 @@ TransitionFadeEditor::TransitionFadeEditor(QWidget* parent)
             || (item && item->guid == containerGuid_ && TransitionRuleEditing::affectsRules(property)))
             scheduleRefresh();
     });
+    connect(&manager, &ProjectManager::itemCreated, this, scheduleRefresh);
     connect(&manager, &ProjectManager::itemRenamed, this, scheduleRefresh);
     connect(&manager, &ProjectManager::itemMoved, this, scheduleRefresh);
     connect(&manager, &ProjectManager::itemDeleted, this, scheduleRefresh);
+    connect(&AssetRegistry::instance(), &AssetRegistry::assetModified, this, scheduleRefresh);
     connect(&manager, &ProjectManager::activePropertyEditsFinishing, timeline_,
             &TransitionFadeTimeline::finishGesture);
 }
@@ -175,7 +178,6 @@ void TransitionFadeEditor::buildFadeRow(QGridLayout* grid, int row, TransitionFa
     FadeRow& fields = fades_[slot(side)];
     fields.start = createSpin(name + QStringLiteral("Start"), -kMaximumSeconds);
     fields.duration = createSpin(name + QStringLiteral("Duration"), 0.0);
-    fields.duration->setSpecialValueText(tr("Off"));
     fields.start->setAccessibleName(tr("%1 Start").arg(label->text()));
     fields.duration->setAccessibleName(tr("%1 Duration").arg(label->text()));
     fields.reason = createReason(name + QStringLiteral("Reason"));
@@ -259,7 +261,7 @@ void TransitionFadeEditor::bindRule(const QUuid& containerGuid, const Transition
     const bool changed = containerGuid_ != containerGuid || endpoints_ != endpoints;
     if (changed) {
         timeline_->finishGesture(false);
-        ruleIndex_ = -1;
+        followed_.reset();
     }
     containerGuid_ = containerGuid;
     endpoints_ = endpoints;
@@ -293,12 +295,22 @@ void TransitionFadeEditor::followRule()
 {
     const TransitionTableDef* table = TransitionRuleEditing::table(container());
     if (!table) return;
-    int index = table->indexOf(endpoints_);
-    if (index < 0 && ruleIndex_ >= 0 && table->rules.size() == ruleCount_) {
-        index = ruleIndex_;
-        endpoints_ = table->rules[static_cast<size_t>(index)].endpoints();
+    if (table->indexOf(endpoints_) < 0 && followed_ && table->rules.size() == ruleCount_) {
+        const TransitionRuleDef& candidate = table->rules[static_cast<size_t>(followedIndex_)];
+        TransitionRuleDef expected = *followed_;
+        static_cast<TransitionEndpoints&>(expected) = candidate.endpoints();
+        const auto left = [owner = container()](const TransitionEndpoint& endpoint) {
+            return endpoint.isChild() && std::none_of(owner->children.begin(), owner->children.end(),
+                [&endpoint](const auto& child) { return child->guid == endpoint.child; });
+        };
+        if (candidate == expected
+            && (candidate.source == followed_->source || candidate.target == followed_->target
+                || (left(followed_->source) && left(followed_->target))))
+            endpoints_ = candidate.endpoints();
     }
-    ruleIndex_ = index;
+    followedIndex_ = table->indexOf(endpoints_);
+    followed_ = followedIndex_ < 0 ? std::nullopt
+        : std::optional(table->rules[static_cast<size_t>(followedIndex_)]);
     ruleCount_ = table->rules.size();
 }
 
@@ -313,6 +325,8 @@ void TransitionFadeEditor::refresh()
         refreshFade(TransitionFadeSide::Out, preview.rule.fadeOut);
         refreshFade(TransitionFadeSide::In, preview.rule.fadeIn);
         refreshWhenLate(preview.rule.whenLate);
+    } else {
+        timeline_->finishGesture(false);
     }
     if (endpoints_ != before || hasRule() != available_) {
         available_ = hasRule();

@@ -9,6 +9,7 @@
 #include <QWidget>
 
 #include <array>
+#include <optional>
 
 class QDoubleSpinBox;
 class QGridLayout;
@@ -64,7 +65,8 @@ private:
 
     QUuid containerGuid_;
     TransitionEndpoints endpoints_;
-    int ruleIndex_ = -1;
+    std::optional<TransitionRuleDef> followed_;
+    int followedIndex_ = -1;
     size_t ruleCount_ = 0;
     bool available_ = false;
     TransitionFadeTimeline* timeline_ = nullptr;

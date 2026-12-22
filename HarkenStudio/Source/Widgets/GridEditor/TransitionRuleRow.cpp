@@ -183,7 +183,7 @@ QComboBox* TransitionRuleRow::buildChoice(TransitionColumn column, const QString
         combo->addItem(TransitionText::name(value), static_cast<int>(value));
         combo->setItemData(combo->count() - 1, TransitionText::description(value), Qt::ToolTipRole);
     }
-    connect(combo, &QComboBox::currentIndexChanged, this, [this, combo, apply, undoText] {
+    connect(combo, &QComboBox::activated, this, [this, combo, apply, undoText] {
         const auto value = static_cast<Value>(combo->currentData().toInt());
         emit edited(undoText, [apply, value](TransitionRuleDef& rule) { apply(rule, value); });
     });
@@ -270,6 +270,9 @@ void TransitionRuleRow::refreshChoice(TransitionColumn column, QComboBox* combo,
     if (field.state == TransitionFieldState::Locked && stored && *stored != field.value)
         combo->setToolTip(tr("%1\n%2 is kept and applies again when this field can be edited.")
             .arg(combo->toolTip(), TransitionText::name(*stored)));
+    if (field.editable() && !stored)
+        combo->setToolTip(tr("%1\nThis is the default here. Choose a value to keep it when the Container moves.")
+            .arg(combo->toolTip()));
 }
 
 void TransitionRuleRow::refreshSwitch(TransitionColumn column, QCheckBox* box, TransitionFieldId id,
@@ -335,6 +338,7 @@ void TransitionRuleRow::dismissPopups()
         controls->menu->close();
         controls->reference->cancelPendingSelection();
     }
+    for (QComboBox* choice : {exitAt_, enterAt_, whenLate_}) choice->hidePopup();
 }
 
 int TransitionRuleRow::minimumColumnWidth(TransitionColumn column) const

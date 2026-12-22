@@ -164,7 +164,7 @@ void TransitionFadeTimeline::fitView()
             reach = std::max({reach, std::abs(double(fade(side).offsetSeconds)),
                               std::abs(double(fade(side).offsetSeconds) + fade(side).durationSeconds)});
     }
-    reach = std::min(reach * kFitMargin, kMaximumSpan / 2.0);
+    reach *= kFitMargin;
     setView(-reach, reach * 2.0);
 }
 
@@ -175,7 +175,7 @@ void TransitionFadeTimeline::setViewStart(double seconds)
 
 void TransitionFadeTimeline::zoomBy(double factor)
 {
-    const double span = std::clamp(viewSpan_ / factor, kMinimumSpan, kMaximumSpan);
+    const double span = std::clamp(viewSpan_ / factor, kMinimumSpan, std::max(kMaximumSpan, viewSpan_));
     setView(viewStart_ + (viewSpan_ - span) / 2.0, span);
 }
 
@@ -750,10 +750,18 @@ void TransitionFadeTimeline::wheelEvent(QWheelEvent* event)
         setViewStart(viewStart_ - steps * viewSpan_ * 0.1);
     } else {
         const double pivot = secondsAt(event->position().x());
-        const double span = std::clamp(viewSpan_ * std::pow(0.8, steps), kMinimumSpan, kMaximumSpan);
+        const double span = std::clamp(viewSpan_ * std::pow(0.8, steps), kMinimumSpan,
+                                       std::max(kMaximumSpan, viewSpan_));
         setView(pivot - (pivot - viewStart_) * span / viewSpan_, span);
     }
     event->accept();
+}
+
+void TransitionFadeTimeline::hideEvent(QHideEvent* event)
+{
+    finishGesture(false);
+    panOrigin_.reset();
+    QWidget::hideEvent(event);
 }
 
 void TransitionFadeTimeline::contextMenuEvent(QContextMenuEvent* event)

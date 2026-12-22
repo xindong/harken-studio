@@ -30,9 +30,7 @@ protected:
 private:
     void refresh()
     {
-        const QString text = editor_->text();
-        const bool special = !text.isEmpty() && text == editor_->specialValueText();
-        editor_->setToolTip(special ? text : QStringLiteral("%1 %2").arg(text, unit_).trimmed());
+        editor_->setToolTip(QStringLiteral("%1 %2").arg(editor_->text(), unit_).trimmed());
     }
 
     QAbstractSpinBox* editor_;
