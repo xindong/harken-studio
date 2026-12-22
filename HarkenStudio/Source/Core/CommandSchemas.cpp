@@ -287,7 +287,7 @@ const QMap<QString, Contract>& contracts()
                                 "get_last_pack_build_records", "get_media_status"})
             put({name}, projectPlatformCommandSchema(QLatin1String(name)), true);
         for (const auto* name : {"create_project_platform", "rename_project_platform", "delete_project_platform",
-                                "set_project_platform_base", "apply_project_platforms",
+                                "set_project_platform_base", "apply_project_platforms", "set_global_max_voice_instances",
                                 "export_pack", "rescan_media_sources"})
             put({name}, projectPlatformCommandSchema(QLatin1String(name)));
 

@@ -76,8 +76,12 @@ protected:
         QJsonObject defaults;
         for (auto it = project().defaultConversionRefs.cbegin(); it != project().defaultConversionRefs.cend(); ++it)
             defaults.insert(Platforms::idString(it.key()), it.value().toString(QUuid::WithoutBraces));
+        QJsonObject globalMaxVoiceInstances;
+        for (auto it = project().globalMaxVoiceInstances.cbegin(); it != project().globalMaxVoiceInstances.cend(); ++it)
+            globalMaxVoiceInstances.insert(Platforms::idString(it.key()), it.value());
         return {{"platforms", Platforms::platformsToJson(project().platforms)}, {"items", items},
             {"defaultConversions", defaults},
+            {"globalMaxVoiceInstances", globalMaxVoiceInstances},
             {"targeting", targeting},
             {"current", manager().getPackExportCurrentPlatform()},
             {"selected", QJsonArray::fromStringList(manager().getPackExportSelectedPlatforms())}};
@@ -247,6 +251,70 @@ TEST_F(ProjectPlatformCommand, VoiceLimitCommandsEditWholeOverridesAndReplay)
     EXPECT_EQ(authoredState(), edited);
 }
 
+TEST_F(ProjectPlatformCommand, GlobalMaxVoiceInstancesArePerPlatformAndFollowUndoSaveAndDiscard)
+{
+    IPCServer server(nullptr, nullptr, CommandHost::Cli);
+    server.setProjectManager(&manager());
+    server.setAppState(IPCServer::AppState::Ready);
+    ASSERT_TRUE(ActionManager::instance().execute("create_project_platform",
+        {{"name", "Handheld"}, {"base_platform", "Windows"}}, ActionSource::IPC).success);
+    const auto desktop = Platforms::idString(project().platforms.front().id);
+    const auto handheld = Platforms::idString(project().platforms.back().id);
+    ASSERT_TRUE(manager().saveProject());
+    undo().clear();
+
+    const auto values = [&] {
+        return server.dispatchCommand("get_project_info", {}).value("result").toObject()
+            .value("global_max_voice_instances").toObject();
+    };
+    const auto edit = [&](const QString& platform, const QJsonValue& instances) {
+        return server.dispatchCommand("set_global_max_voice_instances",
+            {{"platform_id", platform}, {"max_voice_instances", instances}}).value("status") == "ok";
+    };
+    const QJsonObject initial{{desktop, 256}, {handheld, 256}};
+    EXPECT_EQ(values(), initial);
+    EXPECT_TRUE(edit(desktop, 256));
+    EXPECT_EQ(undo().undoStack()->count(), 0);
+    EXPECT_FALSE(manager().hasUnsavedChanges());
+
+    ASSERT_TRUE(edit(desktop, 0));
+    ASSERT_TRUE(edit(handheld, 24));
+    const QJsonObject changed{{desktop, 0}, {handheld, 24}};
+    EXPECT_EQ(values(), changed);
+    EXPECT_TRUE(manager().hasUnsavedChanges());
+    for (const auto& invalid : {QJsonValue(-1), QJsonValue(16385), QJsonValue(1.5), QJsonValue("24"), QJsonValue()})
+        EXPECT_FALSE(edit(desktop, invalid));
+    EXPECT_FALSE(edit(Platforms::idString(QUuid::createUuid()), 24));
+    EXPECT_EQ(values(), changed);
+    EXPECT_EQ(undo().undoStack()->count(), 2);
+
+    ASSERT_TRUE(undo().undo());
+    ASSERT_TRUE(undo().undo());
+    EXPECT_EQ(values(), initial);
+    EXPECT_FALSE(manager().hasUnsavedChanges());
+    ASSERT_TRUE(undo().redo());
+    ASSERT_TRUE(undo().redo());
+    EXPECT_EQ(values(), changed);
+    reopen();
+    EXPECT_EQ(values(), changed);
+
+    ASSERT_TRUE(edit(desktop, 32));
+    const auto path = project().projectPath;
+    ASSERT_TRUE(manager().closeProject());
+    auto discarded = ProjectManager::prepareProject(path);
+    ASSERT_NE(discarded.project, nullptr) << discarded.error.toStdString();
+    ASSERT_TRUE(manager().commitPreparedProject(std::move(discarded)));
+    EXPECT_EQ(values(), changed);
+
+    ASSERT_TRUE(edit(desktop, 32));
+    QString error;
+    ASSERT_TRUE(QDir(directory.path()).mkpath("Copy"));
+    ASSERT_TRUE(manager().saveProjectAs(directory.filePath("Copy/Copy.hsp"), &error)) << error.toStdString();
+    EXPECT_NE(project().projectPath, path);
+    reopen();
+    EXPECT_EQ(values(), (QJsonObject{{desktop, 32}, {handheld, 24}}));
+}
+
 TEST_F(ProjectPlatformCommand, ConversionBatchEditsRejectStaleMembersWithoutPartialWrites)
 {
     auto* layer = manager().createItem(nullptr, "ConversionLayer", ProjectItem::Type::Layer);
@@ -380,6 +448,9 @@ TEST_F(ProjectPlatformCommand, PlatformMembershipEditsRoundTripAllAuthoredOwners
     ASSERT_TRUE(ActionManager::instance().execute("set_item_property",
         {{"id", layer->guid().toString(QUuid::WithoutBraces)}, {"property", "voiceLimitEnabled"}, {"value", true},
          {"platform_ids", QJsonArray{platform}}}, ActionSource::IPC).success);
+    EXPECT_EQ(project().globalMaxVoiceInstancesFor(QUuid(platform.toString())), 256);
+    ASSERT_TRUE(ActionManager::instance().execute("set_global_max_voice_instances",
+        {{"platform_id", platform}, {"max_voice_instances", 24}}, ActionSource::IPC).success);
     created = authoredState();
     const auto changeBase = ActionManager::instance().execute("set_project_platform_base",
         {{"platform_id", platform}, {"base_platform", "Linux"}}, ActionSource::IPC);

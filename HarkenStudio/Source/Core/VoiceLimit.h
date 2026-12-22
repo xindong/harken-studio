@@ -27,6 +27,11 @@ inline constexpr int kUnlimitedGlobalInstances = 0;
 inline constexpr int kDefaultGlobalInstances = 256;
 inline constexpr int kMaxGlobalInstances = 16384;
 
+constexpr bool isGlobalInstances(int value)
+{
+    return value >= kUnlimitedGlobalInstances && value <= kMaxGlobalInstances;
+}
+
 QJsonObject toJson(const VoiceLimit& limit);
 std::optional<VoiceLimit> fromJson(const QJsonObject& json);
 std::optional<int> globalInstancesFromJson(const QJsonValue& value);

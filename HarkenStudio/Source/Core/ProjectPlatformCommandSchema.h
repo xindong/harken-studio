@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ProjectPlatform.h"
+#include "VoiceLimit.h"
 
 namespace harken::studio {
 
@@ -29,6 +30,12 @@ inline QJsonObject projectPlatformCommandSchema(const QString& command)
         return object({{"platform_id", projectPlatformIdSchema()}, {"base_platform", QJsonObject{
             {"type", "string"}, {"enum", QJsonArray{"Windows", "macOS", "Linux", "Android", "iOS"}}}}},
             {"platform_id", "base_platform"});
+    if (command == "set_global_max_voice_instances")
+        return object({{"platform_id", projectPlatformIdSchema()}, {"max_voice_instances", QJsonObject{
+            {"type", "integer"}, {"minimum", VoiceLimitSemantics::kUnlimitedGlobalInstances},
+            {"maximum", VoiceLimitSemantics::kMaxGlobalInstances},
+            {"description", "Maximum simultaneous Sound voices on this platform. 0 means no limit."}}}},
+            {"platform_id", "max_voice_instances"});
     if (command == "delete_project_platform" || command == "rescan_media_sources")
         return object({{"platform_id", projectPlatformIdSchema()}}, {"platform_id"});
     if (command == "get_media_status")

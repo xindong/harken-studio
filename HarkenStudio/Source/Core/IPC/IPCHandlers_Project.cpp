@@ -431,6 +431,10 @@ QJsonObject IPCServer::handleGetProjectInfo(const QJsonObject& args)
     QJsonObject defaultConversions;
     for (auto it = project->defaultConversionRefs.cbegin(); it != project->defaultConversionRefs.cend(); ++it)
         defaultConversions.insert(ProjectPlatformSemantics::idString(it.key()), it.value().toString(QUuid::WithoutBraces));
+    QJsonObject globalMaxVoiceInstances;
+    for (const auto& platform : project->platforms)
+        globalMaxVoiceInstances.insert(ProjectPlatformSemantics::idString(platform.id),
+                                       project->globalMaxVoiceInstancesFor(platform.id));
 
     return successResponse(QJsonObject{
         {"project_open", true},
@@ -441,6 +445,7 @@ QJsonObject IPCServer::handleGetProjectInfo(const QJsonObject& args)
         {"actions", actions},
         {"platforms", platformsArr},
         {"default_conversions", defaultConversions},
+        {"global_max_voice_instances", globalMaxVoiceInstances},
         {"sample_rate", project->sampleRate},
         {"revision", revisionToken(project)},
         {"channel_config", static_cast<int>(project->channelConfig)}

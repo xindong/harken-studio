@@ -930,6 +930,7 @@ ProjectManager::ProjectManager(QObject* parent)
     connect(this, &ProjectManager::packBuildOutputDirChanged, this, notifySaveState);
     connect(this, &ProjectManager::projectPublishSettingsChanged, this, notifySaveState);
     connect(this, &ProjectManager::defaultConversionChanged, this, notifySaveState);
+    connect(this, &ProjectManager::globalMaxVoiceInstancesChanged, this, notifySaveState);
     connect(this, &ProjectManager::targetPlatformsChanged, this, notifySaveState);
     connect(this, &ProjectManager::projectLanguagesChanged, this, notifySaveState);
     connect(this, &ProjectManager::projectOpened, this, notifySaveState);
@@ -1377,6 +1378,28 @@ bool ProjectManager::setDefaultConversion(const ProjectPlatformId& platform, con
     UndoRedoManager::instance().push(new RuntimeActionCommand(
         tr("Set Default Conversion"), [apply, before] { apply(before); },
         [apply, guid] { apply(guid); }, 0, nullptr,
+        [this, lease] { return lease.lock() == m_currentProject; }, {}, true));
+    return true;
+}
+
+bool ProjectManager::setGlobalMaxVoiceInstances(const ProjectPlatformId& platform, int instances)
+{
+    if (!m_currentProject || !ProjectPlatformSemantics::find(m_currentProject->platforms, platform)
+        || !VoiceLimitSemantics::isGlobalInstances(instances))
+        return false;
+    const auto before = m_currentProject->globalMaxVoiceInstancesFor(platform);
+    if (before == instances) return true;
+    const std::weak_ptr<ProjectData> lease = m_currentProject;
+    const auto apply = [this, lease, platform](int value) {
+        const auto project = lease.lock();
+        if (!project || project != m_currentProject) return;
+        project->globalMaxVoiceInstances.insert(platform, value);
+        emit globalMaxVoiceInstancesChanged(platform, value);
+    };
+    apply(instances);
+    UndoRedoManager::instance().push(new RuntimeActionCommand(
+        tr("Set Global Max Voice Instances"), [apply, before] { apply(before); },
+        [apply, instances] { apply(instances); }, 0, nullptr,
         [this, lease] { return lease.lock() == m_currentProject; }, {}, true));
     return true;
 }

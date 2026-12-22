@@ -557,6 +557,7 @@ public:
     void setBuildPackMetadataExportInternal(bool enabled);
     void setBuildWaveformSettingsInternal(bool enabled, const QString& directory);
     bool setDefaultConversion(const ProjectPlatformId& platform, const QUuid& guid);
+    bool setGlobalMaxVoiceInstances(const ProjectPlatformId& platform, int instances);
 
     PackExportSelection packExportSelection() const;
     void setPackExportSelectionInternal(PackExportSelection selection);
@@ -610,6 +611,7 @@ signals:
     void packBuildOutputDirChanged(QString newValue);
     void projectPublishSettingsChanged();
     void defaultConversionChanged(const QUuid& platform, const QUuid& guid);
+    void globalMaxVoiceInstancesChanged(const QUuid& platform, int instances);
     void previewMediaInvalidated(const QUuid& soundGuid);
     void packExportCurrentPlatformChanged(QString newValue);
     void packExportSelectedPlatformsChanged(QStringList newValue);
