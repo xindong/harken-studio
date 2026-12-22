@@ -54,8 +54,9 @@ void SignalRenderPlan::PublishActivityObservation() noexcept {
         snapshot.nodes[i].ready = (nodes_[i].source != UINT32_MAX || nodes_[i].target != UINT32_MAX) &&
             historyRevision_ != UINT64_MAX && activityMutation_ != UINT64_MAX && NodeRecoveryReady(i);
     for (std::uint32_t i = 0; i < relations_.size(); ++i) {
-        const auto& gain = exchange_.m_connections[i].gain;
-        if (gain.remainingFrames != 0 || !std::isfinite(gain.current) || !std::isfinite(gain.target)) {
+        const auto& send = exchange_.m_connections[i];
+        const auto& gain = send.gain;
+        if (!send.DetectorSilent() || gain.remainingFrames != 0 || !std::isfinite(gain.current) || !std::isfinite(gain.target)) {
             snapshot.nodes[relations_[i].source].ready = false;
             snapshot.nodes[relations_[i].target].ready = false;
         }
@@ -211,7 +212,9 @@ bool SignalRenderPlan::CaptureDormantState(SignalRenderPlan& previous,
     for (auto& saved : state.connections) {
         if (saved.prior >= previous.exchange_.m_connections.size()) return false;
         const auto& old = previous.exchange_.m_connections[saved.prior];
-        if (old.gain.remainingFrames != 0 || !std::isfinite(old.gain.current) ||
+        // Sleeping sends store no detector history. Signed cancellation
+        // alone cannot prove that their independent detectors have settled.
+        if (!old.DetectorSilent() || old.gain.remainingFrames != 0 || !std::isfinite(old.gain.current) ||
             !std::isfinite(old.gain.target)) return false;
         saved.gain = old.gain;
         saved.hasPrevious = old.hasPrevious;
@@ -386,6 +389,17 @@ bool SignalRenderPlan::AdoptContinuityFrom(SignalRenderPlan& previous) noexcept 
             nodes_[i].receiver.AdoptStateFrom(previous.nodes_[mapping->receivers[i]].receiver);
     for (std::uint32_t i = 0; i < relations_.size(); ++i) {
         const auto prior = mapping->exchangeContinuous ? i : mapping->connections[i];
+        // The connection map proves the same send and both endpoint IDs.
+        // A whole-exchange swap never changes the number of inputs.
+        if (!mapping->exchangeContinuous && prior != UINT32_MAX) {
+            auto& target = nodes_[relations_[i].target];
+            auto& send = exchange_.m_connections[i];
+            const auto& old = previous.exchange_.m_connections[prior];
+            // Only the first promotion needs the receiver detector. Once
+            // independent, the exchange migrates energy and baseline together.
+            if (!old.independentImpact && send.independentImpact)
+                target.receiver.ExportSingleSendDetector(send.energy, send.baseline);
+        }
         if (prior == UINT32_MAX || relations_[i].level != previous.relations_[prior].level) {
             nodes_[relations_[i].source].activity = {};
             nodes_[relations_[i].target].activity = {};
