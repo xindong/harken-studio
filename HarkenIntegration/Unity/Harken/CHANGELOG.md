@@ -7,7 +7,7 @@ and this package adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.10.2] - 2026-12-21
+## [0.10.2] - 2026-12-22
 
 Paired with Harken Studio 0.10.2. Projects using 0.10.0 or 0.10.1 can keep their existing Packs and Action bindings.
 
@@ -15,6 +15,8 @@ Paired with Harken Studio 0.10.2. Projects using 0.10.0 or 0.10.1 can keep their
 
 - Shutting down the engine (`Vn_Term`) while variable-driven sounds are starting or in their initial audio blocks releases active voice variable-slice holds before closing pending variable groups, preventing an access-violation crash on exit or PlayMode stop.
 - Activating multiple Action Packs in the same frame reuses accepted bus-only signal plans when bus routing is unchanged instead of exhausting plan slots and dropping subsequent `PlayAction` calls with `VN_BACKPRESSURE`.
+- One-way sidechain ducking uses a cubic response relative to the unducked target peak, smooths sustained attenuation while preserving fast transient attacks, and applies a fixed 40 ms recovery time constant across receivers (including existing Packs), eliminating volume flutter when sustained skills overlap repeated impacts.
+- Scheduled and immediate `Stop` Actions on shared emitters count public-root captures consistently and skip unrelated rows or retiring tails with released parents instead of falsely triggering `VN_RUNTIME_RECREATE_REQUIRED` or rejecting valid Stops with `VN_BACKPRESSURE`.
 - `ActionCatalog.cs.meta` and `GameplayPublication.cs.meta` no longer share a script GUID, eliminating the Unity package import GUID conflict warning and automatic `.meta` rewrite.
 
 ## [0.10.1] - 2026-12-03
