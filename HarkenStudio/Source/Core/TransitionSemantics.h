@@ -151,13 +151,25 @@ enum class TransitionFieldState : uint8_t
     Unused
 };
 
+enum class TransitionFieldReason : uint8_t
+{
+    None = 0,
+    Queue,
+    Part,
+    SourceNone,
+    TargetNone,
+    ExitImmediate
+};
+
 template <typename Value>
 struct TransitionField
 {
     Value value{};
     TransitionFieldState state = TransitionFieldState::Editable;
+    TransitionFieldReason reason = TransitionFieldReason::None;
 
     bool editable() const { return state == TransitionFieldState::Editable; }
+    bool used() const { return state != TransitionFieldState::Unused; }
 };
 
 struct EffectiveTransitionRule

@@ -255,9 +255,9 @@ std::optional<TransitionRuleDef> ruleFromJson(const QJsonValue& value)
 }
 
 template <typename Value>
-void fix(TransitionField<Value>& field, TransitionFieldState state, Value value)
+void fix(TransitionField<Value>& field, TransitionFieldState state, TransitionFieldReason reason, Value value)
 {
-    field = {std::move(value), state};
+    field = {std::move(value), state, reason};
 }
 
 }
@@ -471,6 +471,7 @@ TransitionExitAt defaultExitAt(const VSelection& selection)
 EffectiveTransitionRule effectiveRule(const VSelection& selection, const TransitionRuleDef& rule)
 {
     using State = TransitionFieldState;
+    using Reason = TransitionFieldReason;
     const TransitionRuleDef base = canonicalTransitionRule();
     const bool fromNone = rule.source.isNone();
     const bool toNone = rule.target.isNone();
@@ -485,26 +486,28 @@ EffectiveTransitionRule effectiveRule(const VSelection& selection, const Transit
     effective.whenLate.value = rule.whenLate;
 
     if (selection.isPart()) {
-        fix(effective.enterAt, State::Locked, TransitionEnterAt::SamePosition);
+        fix(effective.enterAt, State::Locked, Reason::Part, TransitionEnterAt::SamePosition);
     } else if (selection.isQueue()) {
-        fix(effective.exitAt, State::Locked, TransitionExitAt::ExitPoint);
-        fix(effective.enterAt, State::Locked, TransitionEnterAt::EntryPoint);
+        fix(effective.exitAt, State::Locked, Reason::Queue, TransitionExitAt::ExitPoint);
+        fix(effective.enterAt, State::Locked, Reason::Queue, TransitionEnterAt::EntryPoint);
     }
     if (fromNone) {
-        fix(effective.fadeOut, State::Unused, base.fadeOut);
-        fix(effective.postExit, State::Unused, base.postExit);
+        fix(effective.fadeOut, State::Unused, Reason::SourceNone, base.fadeOut);
+        fix(effective.postExit, State::Unused, Reason::SourceNone, base.postExit);
         if (!selection.isPart()) {
-            fix(effective.exitAt, State::Locked, TransitionExitAt::Immediate);
-            fix(effective.enterAt, State::Locked, TransitionEnterAt::EntryPoint);
+            fix(effective.exitAt, State::Locked, Reason::SourceNone, TransitionExitAt::Immediate);
+            fix(effective.enterAt, State::Locked, Reason::SourceNone, TransitionEnterAt::EntryPoint);
         }
     }
     if (toNone) {
-        fix(effective.enterAt, State::Unused, base.enterAt);
-        fix(effective.fadeIn, State::Unused, base.fadeIn);
-        fix(effective.preEntry, State::Unused, base.preEntry);
+        fix(effective.enterAt, State::Unused, Reason::TargetNone, base.enterAt);
+        fix(effective.fadeIn, State::Unused, Reason::TargetNone, base.fadeIn);
+        fix(effective.preEntry, State::Unused, Reason::TargetNone, base.preEntry);
+        fix(effective.whenLate, State::Unused, Reason::TargetNone, base.whenLate);
+    } else if (effective.exitAt.value == TransitionExitAt::Immediate) {
+        fix(effective.whenLate, State::Unused,
+            effective.exitAt.editable() ? Reason::ExitImmediate : effective.exitAt.reason, base.whenLate);
     }
-    if (toNone || effective.exitAt.value == TransitionExitAt::Immediate)
-        fix(effective.whenLate, State::Unused, base.whenLate);
     return effective;
 }
 

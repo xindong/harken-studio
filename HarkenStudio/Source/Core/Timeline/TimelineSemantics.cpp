@@ -339,8 +339,17 @@ TimelineSemanticsResult segmentNominalSpan(const ProjectItem& segment,
 TimelineSemanticsResult nominalSpanOf(const ProjectItem& item,
                                      const TimelineItemResolver& resolve)
 {
-    if (item.type == ProjectItem::Type::Track)
-        return resolveTrack(item, resolve, {});
+    if (item.type == ProjectItem::Type::Track) {
+        const ProjectItem* segment = PartLayer::owningSegment(item);
+        if (!segment) return resolveTrack(item, resolve, {});
+        const TimelineSemanticsResult owner = resolveSegment(*segment, resolve);
+        if (!owner) return owner;
+        TimelineSemanticsResult part = resolveTrack(item, resolve, owner.time);
+        if (!part) return part;
+        part.nominal = owner.nominal;
+        part.tail = std::max<int64_t>(0, part.content.end - part.nominal.end);
+        return part;
+    }
     if (item.type == ProjectItem::Type::Segment)
         return resolveSegment(item, resolve);
     return TimelineSemanticsResult::unknown(
