@@ -92,7 +92,7 @@ struct PreparedMedia
 };
 
 QString mediaId(const SoundSourceDef& source, const QString& language, double scheduleOffsetSec,
-                const QUuid& conversionPreset);
+                const QUuid& conversionGuid);
 QString cacheKey(const QString& inputFingerprint, const SoundSourceDef& source,
                  double scheduleOffsetSec, const std::optional<ResolvedConversion>& conversion,
                  const AudioMetadata& metadata);

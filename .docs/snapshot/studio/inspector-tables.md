@@ -28,10 +28,10 @@ Send 与 Sidechain 音量范围为 −96 至 +24 dB。同一目标可分别配�
 
 | 效果来源 | 行为 |
 |---|---|
-| Custom | 可添加 Limiter。Save As Preset 创建共享预设并将当前槽切换为引用 |
-| Preset | 同一 Effect 可供多处引用。预设参数跨平台共享，Custom 参数按平台作用域编辑。继承的 Custom 只读 |
-| 替换与转换 | 保留槽位、顺序和 Active。替换插件使用默认参数，Convert to Custom 复制预设当前参数并解除共享 |
-| Effect Editor | 双击打开或复用编辑器，Detach 新开浮窗。未固定的窗口跟随有效的预设或单个效果槽选择。改选所属对象或清选时保留当前效果 |
+| Custom | 可添加 Limiter。Convert to Shared... 用当前参数创建共享 Effect 并将当前槽切换为引用 |
+| Shared | Select Shared Effect... 引用已有 Effect。修改参数会影响所有引用该对象的槽位，参数跨平台共享，Custom 参数按平台作用域编辑。继承的 Custom 只读 |
+| 替换与转换 | 保留槽位、顺序和 Active。替换插件使用默认参数，Convert to Custom 复制共享 Effect 的当前参数并解除共享 |
+| Effect Editor | 双击打开或复用编辑器，Detach 新开浮窗。未固定的窗口跟随有效的 Effect 对象或单个效果槽选择。改选所属对象或清选时保留当前效果 |
 | Pin | 固定当前效果，解除时跟随最近一次有效选择。槽位删除后隐藏参数，撤销可恢复 |
 | Limiter | Ceiling 为 −24 至 0 dB，默认 0 dB。Release 为 1 至 1000 ms，默认 100 ms |
 | 在播编辑 | 前后都只含 Limiter 的链支持即时增删、重排、替换和参数调整，空链也适用。涉及其他类型时，结构和来源替换延后生效，已安装槽位的 Active 和来源兼容的参数可即时更新 |
@@ -55,9 +55,9 @@ Send 与 Sidechain 音量范围为 −96 至 +24 dB。同一目标可分别配�
 | Rebuild Local | 重新开启继承会保留本地配置。单对象可用当前生效值重建本地配置，替换原本地值 |
 | 平台标记 | 单击对比各平台值，继承时显示来源的值。右键 Override on Current Platform 复制当前生效值。已有覆盖时只改当前平台，否则改共享值 |
 | 覆盖单位 | Effect 整条链、Filter 全部参数、当前 Selection 模式整张列表分别整体建立或移除覆盖。Inherit 跨平台共享 |
-| Performance → Conversion | Settings 指向转换预设，可清空。继承时仍能定位和打开该预设 |
+| Performance → Conversion | Settings 引用 Conversion 对象，可清空。继承时仍能定位和打开该对象 |
 | Performance → Media Loading | Stream 与 Separate Media File 默认关闭，共用继承和平台覆盖，分别决定读取方式与存放位置。移除覆盖时两者一起回到共享值 |
-| 多选 Conversion / Media Loading | 不同预设显示混合值，开关分别显示半选。只改一项时各对象保留另一项。全部可继承时可切换继承，全部可编辑时可批改本地值。任一目标失效则整组拒绝，成功合为一步撤销 |
+| 多选 Conversion / Media Loading | 引用不同 Conversion 时显示混合值，开关分别显示半选。只改一项时各对象保留另一项。全部可继承时可切换继承，全部可编辑时可批改本地值。任一目标失效则整组拒绝，成功合为一步撤销 |
 
 ## 变量与步骤
 

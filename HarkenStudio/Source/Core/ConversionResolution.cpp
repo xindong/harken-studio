@@ -7,7 +7,7 @@
 
 namespace harken::studio {
 
-std::optional<ConversionPresetSnapshot> captureConversionPreset(
+std::optional<ConversionSnapshot> captureConversion(
     const ReferenceSlotResolution::ResolutionScope& scope, QString* error)
 {
     if (error) error->clear();
@@ -20,31 +20,31 @@ std::optional<ConversionPresetSnapshot> captureConversionPreset(
         if (error) *error = resolved.error;
         return std::nullopt;
     }
-    if (!resolved.target) return ConversionPresetSnapshot{};
+    if (!resolved.target) return ConversionSnapshot{};
     const auto* conversion = resolved.target->comp<VConversion>();
     if (resolved.target->type != ProjectItem::Type::Conversion || !conversion) {
-        if (error) *error = QStringLiteral("Conversion reference does not target a Conversion preset");
+        if (error) *error = QStringLiteral("Conversion reference does not target a Conversion object");
         return std::nullopt;
     }
     if (!validateConversionConfig(conversion->config, error)) return std::nullopt;
-    return ConversionPresetSnapshot{resolved.target->guid(), conversion->config};
+    return ConversionSnapshot{resolved.target->guid(), conversion->config};
 }
 
 std::optional<ResolvedConversion> resolveConversion(
-    const ConversionPresetSnapshot& preset, const AssetInfo& source, QString* error)
+    const ConversionSnapshot& snapshot, const AssetInfo& source, QString* error)
 {
     if (error) error->clear();
-    if (preset.presetGuid.isNull()) return std::nullopt;
-    if (!validateConversionConfig(preset.config, error)) return std::nullopt;
+    if (snapshot.conversionGuid.isNull()) return std::nullopt;
+    if (!validateConversionConfig(snapshot.config, error)) return std::nullopt;
     if (source.metadata.sampleRate == 0 || source.metadata.fileSize == 0) {
         if (error) *error = QStringLiteral("Conversion resolution requires source sample rate and file size");
         return std::nullopt;
     }
-    const auto& rules = preset.config.rules;
+    const auto& rules = snapshot.config.rules;
     const auto rule = std::find_if(rules.begin(), rules.end(),
         [&](const auto& value) { return !value.maxBytes || source.metadata.fileSize <= *value.maxBytes; });
     const auto sampleRate = rule->sampleRate < source.metadata.sampleRate ? rule->sampleRate : 0u;
-    return ResolvedConversion{rule->format, rule->vorbisQuality, sampleRate, preset.presetGuid};
+    return ResolvedConversion{rule->format, rule->vorbisQuality, sampleRate, snapshot.conversionGuid};
 }
 
 std::optional<ResolvedConversion> resolveConversion(
@@ -56,10 +56,10 @@ std::optional<ResolvedConversion> resolveConversion(
         if (error) *error = QStringLiteral("Conversion platform does not belong to the project");
         return std::nullopt;
     }
-    const auto preset = captureConversionPreset(ReferenceSlotResolution::buildResolutionScope(
+    const auto snapshot = captureConversion(ReferenceSlotResolution::buildResolutionScope(
         project, &sound, toFieldGroupGuid(platform)), error);
-    if (!preset) return std::nullopt;
-    return resolveConversion(*preset, source, error);
+    if (!snapshot) return std::nullopt;
+    return resolveConversion(*snapshot, source, error);
 }
 
 }

@@ -13,7 +13,7 @@ HarkenStudioCLI 的 `commands <命令名>` 显示参数与限制。连接运行�
 | 查询与引用 | `query_objects`、`search_objects`、`get_references`、`get_changes`、`get_signal_chain`、`get_bus_hierarchy`、`get_unused_assets` |
 | 字段与继承 | `get_inspector_schema`、`set_item_property`、`set_field_group_field`、`set_field_group_mode`、`rebuild_field_group_local` |
 | 音频资源 | `list_audio_resources`、`import_audio_resources`、`import_audio_files`、`relink_audio_resource`、`restore_audio_resource` |
-| 转换预设 | `create_conversion`、`set_conversion_fields`、`set_object_conversion`、`get_effective_conversion`、`convert`、`get_conversion_results` |
+| 转换对象 | `create_conversion`、`set_conversion_fields`、`set_object_conversion`、`get_effective_conversion`、`convert`、`get_conversion_results` |
 | 容器与时间线 | `get_container_info`、`add_child_to_container`、`reorder_container_children`、`set_item_property`、`move_track_clips` |
 | Action 与绑定 | `create_action`、`get_action_definition`、`set_binding`、`remove_binding`、`reorder_bindings` |
 | 总线与效果 | `get_bus_properties`、`move_bus`、`replace_field_group_sends`、`replace_field_group_sidechains`、`replace_field_group_effects` |

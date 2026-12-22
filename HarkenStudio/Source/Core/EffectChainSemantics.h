@@ -36,13 +36,13 @@ struct EffectDefinition
     static std::optional<EffectDefinition> fromJson(const QJsonObject& json);
 };
 
-enum class EffectMode { Custom, Preset };
+enum class EffectMode { Custom, Shared };
 
 struct EffectEntry
 {
     QUuid guid;
     harken::studio::types::ObjectId runtimeId() const { return runtimeObjectId(guid); }
-    EffectMode mode = EffectMode::Preset;
+    EffectMode mode = EffectMode::Shared;
     EffectDefinition custom;
     QUuid effectGuid;
     bool bypass = false;

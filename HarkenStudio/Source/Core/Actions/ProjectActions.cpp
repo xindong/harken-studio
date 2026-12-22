@@ -1522,7 +1522,7 @@ ActionResult handleEffectParameterItemProperty(ProjectManager* manager, ProjectI
 {
     if (args.contains(QStringLiteral("platform_ids"))
         || args.contains(QStringLiteral("override_operation")))
-        return {false, {}, CommandError::kInvalidArguments, "Effect preset parameters are shared across platforms"};
+        return {false, {}, CommandError::kInvalidArguments, "Shared Effect parameters are shared across platforms"};
     PropertyEditSession::cancelActiveFor(item, QStringLiteral("parameters"));
     auto* effect = item->comp<VEffect>();
     auto candidate = *effect;

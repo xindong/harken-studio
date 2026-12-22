@@ -1,6 +1,6 @@
 # 对象树与右键菜单
 
-适用于 Explorer 的 Assets 树与 Hierarchy。Resources 文件树使用独立的文件菜单。
+Explorer 的 Assets 包含 Layers、Busses、Actions、Variables，Shared 包含 Attenuations、Effects、Conversions。两个分区共用对象选区和搜索框，各自折叠、滚动。Resources 同步搜索，使用独立的文件菜单。Hierarchy 在同一棵树中显示全部对象分类。
 
 ## 目标与选区
 
@@ -8,13 +8,13 @@
 |---|---|
 | 已选行 / 未选行 | 已选行保留整组选区，未选行改为本树单选。右键不切换编辑或试听目标 |
 | 分类根 / 空白 | 清除本地对象选区。分类根提供创建位置，空白处只保留禁用的 Operation |
-| 键盘菜单 / 快捷键 | 当前行与焦点所在树的选区，两棵树各自保留浏览状态 |
+| 键盘菜单 / 快捷键 | 使用当前行与所在面板的对象选区。Explorer 和 Hierarchy 各自保留浏览状态 |
 | 混选 | 显示选区内相关候选，整组满足条件才可执行。执行前有目标失效时整组拒绝 |
 
 | 操作 | 面板联动 |
 |---|---|
 | 选择或双击 | Explorer 选择更新 Blueprint 高亮，双击定位画布并打开编辑器。Hierarchy 双击打开编辑器，保留画布选区和视口 |
-| 画布选择 / Locate / Open in Blueprint | 画布选择可联动 Explorer，Hierarchy 保留原选区。Locate 只定位 Explorer，Open in Blueprint 定位画布 |
+| 画布选择 / Locate / Open in Blueprint | 画布选择可联动 Explorer，Hierarchy 保留原选区。Locate 展开目标所在分区并定位，不改变选区，Open in Blueprint 定位画布 |
 | 搜索、滚动、展开或关闭菜单 | 保留编辑和试听目标。取消菜单不回退右键确定的本地选区 |
 | 新建、复制副本或粘贴 | 仅发起命令的树选中结果。其他树刷新内容并保留有效选区 |
 
@@ -30,7 +30,7 @@
 | Segment | Track | Container、Track、Layer |
 | Busses 根 | Bus，挂在 Master Bus 下 | — |
 | Bus | Bus | Bus |
-| Actions、Variables、Attenuations、Effects、Conversions 根及其 Folder | Folder 和对应资源。Variable 可选 Smooth / Step，Effect 可选 Limiter | — |
+| Actions、Variables、Attenuations、Effects、Conversions 根及其 Folder | Folder 和对应类型的对象。Variable 可选 Smooth / Step，Effect 可选 Limiter | — |
 
 Folder 用于组织文件。New Child 限单目标，New Parent 要求选中对象同父且可整体移入，根对象或跨父级选择禁用。Container 可选 Random、Sequence、Match、Blend。Random 和 Sequence 默认 Single，也可切换为 Queue。
 
@@ -65,6 +65,6 @@ Folder 用于组织文件。New Child 限单目标，New Parent 要求选中对�
 | Variable | 移除关联绑定、曲线及 Match 条件列，Blend 行保留并清空变量 |
 | Match 的 Child | 行与条件保留，Child 留空 |
 | Action 的引用目标 | 步骤保留，清空相应目标或时序引用 |
-| Effect 预设 | 移除引用该预设的槽位，保留 Custom |
-| Conversion 预设 | 清空对象和平台默认预设中的对应引用 |
+| Effect | 移除引用该对象的槽位，保留 Custom |
+| Conversion | 清空对象和平台默认转换中的对应引用 |
 | Attenuation | 清空对应衰减引用 |

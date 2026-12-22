@@ -82,17 +82,17 @@ Resources 是 Explorer 的原始音频文件树，Sources 是 Sound 的音频引
 | 入口 | 使用的音频 |
 |---|---|
 | File Viewer | 始终播放原文件，忽略引用裁剪、淡变和工具栏转换开关 |
-| 对象试听 | Original 与 Converted 都应用引用编辑。模式按工程在本机记忆。Converted 按当前平台的预设转换，缺少产物时按需生成 |
-| External Editor → File Properties | 可查路径、声道、采样率、时长、大小与编码。Original 显示原文件。Converted 显示已有产物，有预设但未转换时留空，无有效预设时显示原文件 |
-| 层级树 | 可用 Sound 按当前平台显示 Converted 或 Not Converted，无预设显示 Available。Missing、Orphaned、Error 优先显示 |
-| Conversion Editor → Convert | 处理当前平台引用该预设的各语言 Active Source，复用有效产物。Result 显示对照结果，错误进入日志 |
+| 对象试听 | Original 与 Converted 都应用引用编辑。模式按工程在本机记忆。Converted 按当前平台生效的 Conversion 规则转换，缺少产物时按需生成 |
+| External Editor → File Properties | 可查路径、声道、采样率、时长、大小与编码。Original 显示原文件。Converted 显示已有产物，已引用 Conversion 但未转换时留空，无有效引用时显示原文件 |
+| 层级树 | 可用 Sound 按当前平台显示 Converted 或 Not Converted，未引用 Conversion 时显示 Available。Missing、Orphaned、Error 优先显示 |
+| Conversion Editor → Convert | 处理当前平台引用该 Conversion的各语言 Active Source，复用有效产物。Result 显示对照结果，错误进入日志 |
 | 打包 | 使用目标平台的有效规则。Settings 为空时按原采样率输出 PCM。Vorbis 支持 1、2、4、6、8 声道 |
 
-### 新工程预设
+### 新工程的转换对象
 
-平台默认预设只在创建根对象时写入。文件按原始字节数从小到大匹配，等于切点时归入左段，大小单位按 1024 进位。
+平台默认的 Conversion 引用只在创建根对象时写入。文件按原始字节数从小到大匹配，等于切点时归入左段，大小单位按 1024 进位。
 
-| 预设 | 默认平台 | 文件大小上限 | 采样率上限 | 格式与质量 |
+| Conversion | 默认平台 | 文件大小上限 | 采样率上限 | 格式与质量 |
 |---|---|---|---|---|
 | Default Quality | Windows、macOS | 不限 | 原采样率 | PCM |
 | Medium Quality | Android、iOS | 1 MB / 不限 | 48 / 44.1 kHz | Vorbis 6 / 4 |

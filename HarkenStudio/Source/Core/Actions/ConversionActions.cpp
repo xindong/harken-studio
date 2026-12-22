@@ -68,7 +68,7 @@ QJsonObject describeConfig(const ConversionConfig& config)
     return result;
 }
 
-QJsonObject describePreset(const ProjectData& project, const ProjectItem& item)
+QJsonObject describeConversion(const ProjectData& project, const ProjectItem& item)
 {
     auto result = describeConfig(item.comp<VConversion>()->config);
     const auto identity = objectIdentity(&project, &item);
@@ -107,8 +107,8 @@ ActionResult execute(ProjectManager& manager, const QString& name, const QJsonOb
             return failure(requested.code, requested.message);
         auto* item = manager.createItem(nullptr, requestedName, ProjectItem::Type::Conversion, folder, {}, nullptr,
             VariableKind::Smooth, requested.present ? requested.guid : QUuid{});
-        if (!item) return failure(CommandError::kCreateConversionFailed, QStringLiteral("Cannot create Conversion preset"));
-        return success(describePreset(*project, *item));
+        if (!item) return failure(CommandError::kCreateConversionFailed, QStringLiteral("Cannot create Conversion object"));
+        return success(describeConversion(*project, *item));
     }
     if (name == QStringLiteral("set_default_conversion") && args.value(QStringLiteral("conversion_id")).isNull()) {
         const auto platform = platformFor(*project, args);
@@ -127,18 +127,18 @@ ActionResult execute(ProjectManager& manager, const QString& name, const QJsonOb
         if (!resolved.item)
             return failure(resolved.code, resolved.message);
         if (!objectCommand && resolved.item->type != ProjectItem::Type::Conversion)
-            return invalid(QStringLiteral("Object is not a Conversion preset"));
+            return invalid(QStringLiteral("Object is not a Conversion object"));
         item = resolved.item;
     }
     if (objectCommand && !PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type))
         return invalid(QStringLiteral("Object does not support Conversion settings"));
     if (name == QStringLiteral("get_conversion_fields"))
-        return success(describePreset(*project, *item));
+        return success(describeConversion(*project, *item));
     if (name == QStringLiteral("set_conversion_rule_range")) {
         const auto before = item->comp<VConversion>()->config;
         const auto index = args.value("rule_index").toInteger(-1);
         if (index < 0 || index >= std::ssize(before.rules))
-            return invalid(QStringLiteral("rule_index is outside the preset's rules"));
+            return invalid(QStringLiteral("rule_index is outside the Conversion object's rules"));
         auto next = before;
         if (args.contains("min_bytes")) {
             if (index == 0) return invalid(QStringLiteral("The first rule's lower boundary is fixed at zero"));
@@ -154,7 +154,7 @@ ActionResult execute(ProjectManager& manager, const QString& name, const QJsonOb
         }
         if (!ConversionEditing::setConfig(manager, item->guid(), next, before, originator, &error))
             return invalid(error);
-        return success(describePreset(*project, *item));
+        return success(describeConversion(*project, *item));
     }
     if (name == QStringLiteral("set_default_conversion")) {
         const auto platform = platformFor(*project, args);
@@ -168,12 +168,12 @@ ActionResult execute(ProjectManager& manager, const QString& name, const QJsonOb
         if (args.contains(QStringLiteral("conversion_id"))) {
             settings = QUuid{};
             if (!args.value(QStringLiteral("conversion_id")).isNull()) {
-                const auto preset = resolveObject(project, args.value(QStringLiteral("conversion_id")).toString());
-                if (!preset.item)
-                    return failure(preset.code, preset.message);
-                if (preset.item->type != ProjectItem::Type::Conversion)
-                    return invalid(QStringLiteral("conversion_id must identify a Conversion preset"));
-                settings = preset.item->guid();
+                const auto conversion = resolveObject(project, args.value(QStringLiteral("conversion_id")).toString());
+                if (!conversion.item)
+                    return failure(conversion.code, conversion.message);
+                if (conversion.item->type != ProjectItem::Type::Conversion)
+                    return invalid(QStringLiteral("conversion_id must identify a Conversion object"));
+                settings = conversion.item->guid();
             }
         }
         PlatformScope platform;
@@ -200,7 +200,7 @@ ActionResult execute(ProjectManager& manager, const QString& name, const QJsonOb
         auto requested = args.value("rules").toArray();
         if (!args.contains("rules")) {
             const auto previous = describeConfig(before);
-            if (!previous.contains("format")) return invalid(QStringLiteral("Specify rules to edit a mixed-format or mixed-quality preset"));
+            if (!previous.contains("format")) return invalid(QStringLiteral("Specify rules to edit a mixed-format or mixed-quality Conversion object"));
             const auto format = (args.contains("format") ? args : previous).value("format").toString();
             const auto quality = args.value("quality").toInt(before.rules.front().vorbisQuality.value_or(kDefaultVorbisQuality));
             for (const auto& value : (args.contains("sample_rate_tiers") ? args : previous).value("sample_rate_tiers").toArray()) {
@@ -221,7 +221,7 @@ ActionResult execute(ProjectManager& manager, const QString& name, const QJsonOb
         if (!parsed) return invalid(error);
         if (!ConversionEditing::setConfig(manager, item->guid(), *parsed, before, originator, &error))
             return invalid(error);
-        return success(describePreset(*project, *item));
+        return success(describeConversion(*project, *item));
     }
     const auto platform = platformFor(*project, args);
     if (!platform) return invalid(QStringLiteral("Unknown project platform ID"));
@@ -236,7 +236,7 @@ ActionResult execute(ProjectManager& manager, const QString& name, const QJsonOb
         result.insert(QStringLiteral("inherited_from_id"), resolved.owner ? QJsonValue(resolved.owner->guid().toString(QUuid::WithoutBraces))
             : QJsonValue(QJsonValue::Null));
         result.insert(QStringLiteral("sample_rate"), QJsonValue(QJsonValue::Null));
-        if (resolved.target) result.insert(QStringLiteral("preset"), describePreset(*project, *resolved.target));
+        if (resolved.target) result.insert(QStringLiteral("conversion"), describeConversion(*project, *resolved.target));
         if (item->type == ProjectItem::Type::Sound) {
             const auto* source = SoundSourceEditing::activeSource(*item, *platform,
                 SoundSourceEditing::previewLanguage(*item, LanguageContextService::instance().language()));

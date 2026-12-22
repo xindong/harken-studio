@@ -28,7 +28,7 @@ struct FileProperties
 struct SourceResult
 {
     QUuid soundGuid;
-    QUuid presetGuid;
+    QUuid conversionGuid;
     SoundSourceDef source;
     QString soundName;
     QString sourcePath;
@@ -45,7 +45,7 @@ std::optional<SourceResult> inspectSource(const ProjectData& project,
     double scheduleOffsetSec = 0.0, QString* error = nullptr);
 bool hasCachedSource(const ProjectData& project, const ResolvedConversion& conversion,
     const SoundSourceDef& source, const AssetInfo& asset, double scheduleOffsetSec = 0.0);
-QVector<SourceResult> query(const ProjectData& project, const QUuid& presetGuid,
+QVector<SourceResult> query(const ProjectData& project, const QUuid& conversionGuid,
     ProjectPlatformId platform, QString* error = nullptr);
 QJsonArray toJson(const QVector<SourceResult>& results);
 
@@ -63,7 +63,7 @@ class Batch
 {
 public:
     static std::shared_ptr<Batch> create(const ProjectData& project,
-        const QUuid& presetGuid, ProjectPlatformId platform, QString* error = nullptr);
+        const QUuid& conversionGuid, ProjectPlatformId platform, QString* error = nullptr);
     ~Batch();
     BatchResult run(const std::function<bool()>& cancelCheck = {});
     void cancel();

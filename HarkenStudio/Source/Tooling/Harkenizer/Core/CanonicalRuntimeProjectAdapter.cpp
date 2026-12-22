@@ -556,11 +556,11 @@ compileBusResult(
                 effectSource.fieldPath = effectsPath + std::to_string(slot);
                 const uint32_t parameterFirst =
                     static_cast<uint32_t>(input.effectParameters.size());
-                const bool preset = effect.mode == EffectMode::Preset;
-                const QUuid definitionGuid = preset ? effect.effectGuid : item->guid();
-                const auto& definitionPath = preset
+                const bool isShared = effect.mode == EffectMode::Shared;
+                const QUuid definitionGuid = isShared ? effect.effectGuid : item->guid();
+                const auto& definitionPath = isShared
                     ? index.documentPaths.at(index.byQtGuid.at(effect.effectGuid)) : documentPath;
-                const auto parameterPath = preset ? std::string("/parameters/")
+                const auto parameterPath = isShared ? std::string("/parameters/")
                     : effectSource.fieldPath + "/custom/parameters/";
                 for (uint32_t i = 0; i < asset->parameters.size(); ++i) {
                     harken::studio::bus_compiler::BusSourceLocationV1 parameterSource{
@@ -789,7 +789,7 @@ bool copyStudioDefinitionPayload(
     const CanonicalRuntimeProjectSourceIndexV1& index,
     const FieldGroupEffectiveSnapshot& groups,
     const RuntimeIdentityIndexV1& identity, InputNode* output, QString* error,
-    bool exportPresetReferences)
+    bool exportSharedEffectReferences)
 {
     using Property = harkenplayableproperties::PlayablePropertyIdV1;
     const auto fail = [&](const QString& message) {
@@ -868,11 +868,11 @@ bool copyStudioDefinitionPayload(
         if (!effect.typed || harken::studio::types::IsNull(effect.runtimeId()))
             return fail(QStringLiteral("Effect chain contains an untyped entry"));
         const auto target = index.byQtGuid.find(effect.effectGuid);
-        const auto* preset = target != index.byQtGuid.end()
+        const auto* sharedEffect = target != index.byQtGuid.end()
                 && target->second->type == ProjectItem::Type::Effect
             ? target->second->comp<VEffect>() : nullptr;
         const auto* asset = effect.mode == EffectMode::Custom ? &effect.custom
-            : preset ? &preset->definition : nullptr;
+            : sharedEffect ? &sharedEffect->definition : nullptr;
         QString effectError;
         if (!EffectChainSemantics::validate(effect, &effectError)
             || !asset || !EffectChainSemantics::validate(*asset, &effectError))
@@ -884,10 +884,10 @@ bool copyStudioDefinitionPayload(
         graphNode.effectType = static_cast<uint32_t>(asset->type);
         graphNode.effectId = effect.runtimeId();
         graphNode.flags = effect.bypass ? 1u : 0u;
-        if (exportPresetReferences && effect.mode == EffectMode::Preset) {
-            graphNode.presetId = target->second->runtimeId();
-            if (harken::studio::types::IsNull(graphNode.presetId))
-                return fail(QStringLiteral("Effect preset is missing a stable identity"));
+        if (exportSharedEffectReferences && effect.mode == EffectMode::Shared) {
+            graphNode.sharedEffectId = target->second->runtimeId();
+            if (harken::studio::types::IsNull(graphNode.sharedEffectId))
+                return fail(QStringLiteral("Shared Effect is missing a stable identity"));
         }
         for (size_t i = 0; i < asset->parameters.size(); ++i)
             graphNode.params.push_back({static_cast<uint32_t>(i),

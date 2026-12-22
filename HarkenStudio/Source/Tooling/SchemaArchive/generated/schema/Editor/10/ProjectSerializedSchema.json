@@ -677,7 +677,7 @@
               "$ref": "#/$defs/uuid"
             },
             "mode": {
-              "const": "preset",
+              "const": "shared",
               "type": "string"
             }
           },

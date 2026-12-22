@@ -343,7 +343,7 @@ bool buildDefinitionNode(ProjectItem& item, const ProjectIndex& index,
                          const FieldGroupEffectiveSnapshot& groups,
                          int64_t editorOrder, PlatformScope scope,
                          BridgeRequest* request, QString* error,
-                         bool exportPresetReferences)
+                         bool exportSharedEffectReferences)
 {
     const auto kind = contentKind(item.type);
     const auto locator = PlayablePropertyAuthoringV1::definitionLocator(item);
@@ -358,10 +358,10 @@ bool buildDefinitionNode(ProjectItem& item, const ProjectIndex& index,
     node.editorOrder = editorOrder;
     if (!harken::studio::bridge::copyStudioDefinitionPayload(
             item, scope, index, groups, *request->identityIndex, &node, error,
-            exportPresetReferences)) {
+            exportSharedEffectReferences)) {
         return false;
     }
-    if (!exportPresetReferences) {
+    if (!exportSharedEffectReferences) {
         auto& effects = request->previewEffects[item.runtimeId()];
         const auto& entries = groups.definitions.at(toFieldGroupGuid(item.guid())).effects.effects.entries();
         for (std::size_t i = 0; i < node.signalGraph.nodes.size(); ++i) {
@@ -371,8 +371,8 @@ bool buildDefinitionNode(ProjectItem& item, const ProjectIndex& index,
             effect.id = compiled.effectId;
             effect.type = compiled.effectType;
             effect.bypass = (compiled.flags & 1u) != 0;
-            if (authored.mode == EffectMode::Preset)
-                effect.presetId = index.byQtGuid.at(authored.effectGuid)->runtimeId();
+            if (authored.mode == EffectMode::Shared)
+                effect.sharedEffectId = index.byQtGuid.at(authored.effectGuid)->runtimeId();
             for (const auto& parameter : compiled.params)
                 effect.parameters.push_back(std::bit_cast<float>(parameter.valueBits));
             effects.push_back(std::move(effect));

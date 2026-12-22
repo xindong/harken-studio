@@ -714,7 +714,7 @@ ProjectPackExporter::ExportInitPack(const ProjectData& project,
     if (!CollectBuses(project, builder, exportScope, &result.error)) return result;
     if (!CollectSends(project, builder, exportScope, &result.error)) return result;
     CollectAttenuations(project, builder);
-    if (!CollectEffectPresets(project, builder, &result.error)) return result;
+    if (!CollectSharedEffects(project, builder, &result.error)) return result;
     if (!options.deferBindings
         && !CollectTypedBindings(project, builder, nullptr, &result.error, options.buildContext.get()))
         return result;
@@ -1457,7 +1457,7 @@ bool ProjectPackExporter::CollectSends(const ProjectData& project,
     return valid;
 }
 
-bool ProjectPackExporter::CollectEffectPresets(const ProjectData& project,
+bool ProjectPackExporter::CollectSharedEffects(const ProjectData& project,
                                               bridge::PackBuildSession& builder,
                                               QString* errorOut)
 {
@@ -1468,12 +1468,12 @@ bool ProjectPackExporter::CollectEffectPresets(const ProjectData& project,
             QString diagnostic;
             if (!effect || harken::studio::types::IsNull(item->runtimeId())
                 || !EffectChainSemantics::validate(effect->definition, &diagnostic)) {
-                if (errorOut) *errorOut = QStringLiteral("Effect preset '%1': %2").arg(item->name(),
+                if (errorOut) *errorOut = QStringLiteral("Shared Effect '%1': %2").arg(item->name(),
                     diagnostic.isEmpty() ? QStringLiteral("Effect definition or identity is invalid")
                                          : diagnostic);
                 return false;
             }
-            builder.addEffectPreset({item->runtimeId(),
+            builder.addSharedEffect({item->runtimeId(),
                 static_cast<uint32_t>(effect->definition.type), effect->definition.parameters});
         }
         for (const auto& child : item->children())

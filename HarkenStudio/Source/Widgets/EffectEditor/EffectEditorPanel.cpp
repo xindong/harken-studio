@@ -34,7 +34,7 @@ struct EffectEditorPanel::Selection
 {
     QUuid ownerGuid;
     QUuid rowGuid;
-    QUuid presetGuid;
+    QUuid sharedEffectGuid;
     PlatformContext context;
     PlatformScope editPlatform;
     EffectDefinition definition;
@@ -46,7 +46,7 @@ struct EffectEditorPanel::Selection
     bool operator==(const Selection& other) const
     {
         return ownerGuid == other.ownerGuid && rowGuid == other.rowGuid
-            && presetGuid == other.presetGuid && context == other.context
+            && sharedEffectGuid == other.sharedEffectGuid && context == other.context
             && editPlatform == other.editPlatform
             && definition.toJson() == other.definition.toJson() && chain == other.chain
             && groupView.expectedBefore == other.groupView.expectedBefore
@@ -65,7 +65,7 @@ std::unique_ptr<EffectEditorPanel::Selection> EffectEditorPanel::resolveSelectio
     if (rowGuid.isNull()) {
         const auto* effect = item->type == ProjectItem::Type::Effect ? item->comp<VEffect>() : nullptr;
         if (!effect || !EffectChainSemantics::validate(effect->definition)) return {};
-        selection->presetGuid = item->guid();
+        selection->sharedEffectGuid = item->guid();
         selection->definition = effect->definition;
         selection->editable = true;
         return selection;
@@ -97,8 +97,8 @@ std::unique_ptr<EffectEditorPanel::Selection> EffectEditorPanel::resolveSelectio
         {PlatformLocalAddress::Kind::EffectChain, QStringLiteral("effects"), FieldGroupId::Effect,
          selection->grouped && selection->groupView.canInherit},
         context);
-    if (row->mode == EffectMode::Preset) {
-        selection->presetGuid = row->effectGuid;
+    if (row->mode == EffectMode::Shared) {
+        selection->sharedEffectGuid = row->effectGuid;
         selection->editable = true;
     }
     return selection;
@@ -196,8 +196,8 @@ EffectEditorPanel::EffectEditorPanel(QWidget* parent, Presentation presentation)
     connect(&project, &ProjectManager::propertyEditsCancelling, this,
         [this](ProjectItem* item, const QString& field) {
             if (!item || !selection_) return;
-            if ((!selection_->presetGuid.isNull() && item->guid() == selection_->presetGuid)
-                || (selection_->presetGuid.isNull() && item->guid() == ownerGuid_
+            if ((!selection_->sharedEffectGuid.isNull() && item->guid() == selection_->sharedEffectGuid)
+                || (selection_->sharedEffectGuid.isNull() && item->guid() == ownerGuid_
                     && field == QLatin1String("effects"))) cancelPendingEdits();
         });
     connect(&project, &ProjectManager::activePropertyEditsFinishing, this,
@@ -276,10 +276,10 @@ void EffectEditorPanel::refreshEffect()
     const auto* item = boundItem();
     auto selection = resolveSelection(item, rowGuid_);
     if (selection) {
-        const auto* preset = rowGuid_.isNull() ? nullptr
-            : ProjectManager::instance().findItemByGuid(selection->presetGuid);
+        const auto* sharedEffect = rowGuid_.isNull() ? nullptr
+            : ProjectManager::instance().findItemByGuid(selection->sharedEffectGuid);
         title += QStringLiteral(" - %1/%2").arg(item->name(),
-            preset ? preset->name() : EffectChainSemantics::displayName(selection->definition.type));
+            sharedEffect ? sharedEffect->name() : EffectChainSemantics::displayName(selection->definition.type));
     }
     setWindowTitle(title);
     if (detachButton_) detachButton_->setEnabled(static_cast<bool>(selection));
@@ -328,10 +328,10 @@ void EffectEditorPanel::previewParameter(size_t index, double value)
     auto definition = selection_->definition;
     definition.parameters[index] = static_cast<float>(value);
     if (!std::isfinite(value) || !EffectChainSemantics::validate(definition)) return;
-    if (!selection_->presetGuid.isNull()) {
-        auto* preset = manager.findItemByGuid(selection_->presetGuid);
-        if (!preset) return;
-        if (!editSession_) editSession_ = std::make_unique<PropertyEditSession>(preset,
+    if (!selection_->sharedEffectGuid.isNull()) {
+        auto* sharedEffect = manager.findItemByGuid(selection_->sharedEffectGuid);
+        if (!sharedEffect) return;
+        if (!editSession_) editSession_ = std::make_unique<PropertyEditSession>(sharedEffect,
             VEffect::schema()[index].field, selection_->definition.parameters[index], this);
         editSession_->preview(value);
         return;
@@ -377,10 +377,10 @@ void EffectEditorPanel::commitParameter(size_t index, double value)
     if (definition.parameters == current->definition.parameters) return;
     QJsonObject args;
     QString command = QStringLiteral("set_item_property");
-    if (!current->presetGuid.isNull()) {
-        const auto* preset = ProjectManager::instance().findItemByGuid(current->presetGuid);
-        if (!preset) return;
-        args = {{QStringLiteral("id"), preset->guid().toString(QUuid::WithoutBraces)},
+    if (!current->sharedEffectGuid.isNull()) {
+        const auto* sharedEffect = ProjectManager::instance().findItemByGuid(current->sharedEffectGuid);
+        if (!sharedEffect) return;
+        args = {{QStringLiteral("id"), sharedEffect->guid().toString(QUuid::WithoutBraces)},
                 {QStringLiteral("property"), VEffect::schema()[index].field},
                 {QStringLiteral("value"), value}};
     } else {

@@ -534,6 +534,7 @@ QToolButton[paneRole="sectionToggle"]:disabled {
 }
 
 QTreeWidget#projectResourcesTree,
+QTreeWidget#projectSharedTree,
 QWidget#Explorer QTreeWidget#ProjectTreeWidget {
     border: none;
     border-radius: 0;
@@ -1003,6 +1004,7 @@ QTreeView::item, QListView::item, QTableView::item {
 }
 
 QTreeWidget#ProjectTreeWidget::item,
+QTreeWidget#projectSharedTree::item,
 QTreeWidget#projectResourcesTree::item,
 QTreeWidget#SelectorTreeWidget::item {
     padding: @rowInset@px @controlGap@px @rowInset@px 0px;
@@ -1263,6 +1265,7 @@ QScrollBar::handle:vertical {
 }
 
 QTreeWidget#ProjectTreeWidget QScrollBar::handle:vertical:disabled,
+QTreeWidget#projectSharedTree QScrollBar::handle:vertical:disabled,
 QTreeWidget#SelectorTreeWidget QScrollBar::handle:vertical:disabled,
 QTreeWidget#projectResourcesTree QScrollBar::handle:vertical:disabled,
 QScrollBar[scrollRole="panel"]::handle:vertical:disabled,

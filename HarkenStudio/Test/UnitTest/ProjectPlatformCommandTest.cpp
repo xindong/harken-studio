@@ -115,12 +115,12 @@ TEST_F(ProjectPlatformCommand, OldCommandCannotReplayIntoReopenedProjectWithSame
 TEST_F(ProjectPlatformCommand, ConversionCommandsValidateAtomicallyAndReplayWithAuthoredState)
 {
     auto& actions = ActionManager::instance();
-    const auto created = actions.execute("create_conversion", {{"name", "CommandPreset"}}, ActionSource::IPC);
+    const auto created = actions.execute("create_conversion", {{"name", "CommandConversion"}}, ActionSource::IPC);
     ASSERT_TRUE(created.success) << created.errorMessage.toStdString();
     const auto guid = QUuid(created.data.value("id").toString());
-    auto* preset = manager().findItemByGuid(guid);
-    ASSERT_NE(preset, nullptr);
-    const auto initial = preset->comp<VConversion>()->config;
+    auto* conversionItem = manager().findItemByGuid(guid);
+    ASSERT_NE(conversionItem, nullptr);
+    const auto initial = conversionItem->comp<VConversion>()->config;
     const auto platform = Platforms::idString(project().platforms.front().id);
     const QJsonObject edit{{"id", guid.toString(QUuid::WithoutBraces)},
         {"rules", QJsonArray{QJsonObject{{"max_bytes", 1024}, {"sample_rate", 0}, {"format", "PCM"}},
@@ -128,7 +128,7 @@ TEST_F(ProjectPlatformCommand, ConversionCommandsValidateAtomicallyAndReplayWith
     undo().clear();
     const auto changed = actions.execute("set_conversion_fields", edit, ActionSource::IPC);
     ASSERT_TRUE(changed.success) << changed.errorMessage.toStdString();
-    const auto updated = preset->comp<VConversion>()->config;
+    const auto updated = conversionItem->comp<VConversion>()->config;
     EXPECT_NE(updated, initial);
     EXPECT_EQ(undo().undoStack()->count(), 1);
     auto invalid = edit;
@@ -137,19 +137,19 @@ TEST_F(ProjectPlatformCommand, ConversionCommandsValidateAtomicallyAndReplayWith
     invalid = edit;
     invalid.insert("rules", QJsonArray{QJsonObject{{"max_bytes", 1024}, {"sample_rate", 24000}, {"format", "PCM"}}});
     EXPECT_FALSE(actions.execute("set_conversion_fields", invalid, ActionSource::IPC).success);
-    EXPECT_EQ(preset->comp<VConversion>()->config, updated);
+    EXPECT_EQ(conversionItem->comp<VConversion>()->config, updated);
     EXPECT_EQ(undo().undoStack()->count(), 1);
     ASSERT_TRUE(undo().undo());
-    EXPECT_EQ(preset->comp<VConversion>()->config, initial);
+    EXPECT_EQ(conversionItem->comp<VConversion>()->config, initial);
     ASSERT_TRUE(undo().redo());
-    EXPECT_EQ(preset->comp<VConversion>()->config, updated);
-    preset->comp<VConversion>()->config.rules.back().vorbisQuality = 9;
-    const auto externallyChanged = preset->comp<VConversion>()->config;
+    EXPECT_EQ(conversionItem->comp<VConversion>()->config, updated);
+    conversionItem->comp<VConversion>()->config.rules.back().vorbisQuality = 9;
+    const auto externallyChanged = conversionItem->comp<VConversion>()->config;
     EXPECT_FALSE(undo().undo());
-    EXPECT_EQ(preset->comp<VConversion>()->config, externallyChanged);
-    preset->comp<VConversion>()->config = updated;
+    EXPECT_EQ(conversionItem->comp<VConversion>()->config, externallyChanged);
+    conversionItem->comp<VConversion>()->config = updated;
     ASSERT_TRUE(undo().undo());
-    EXPECT_EQ(preset->comp<VConversion>()->config, initial);
+    EXPECT_EQ(conversionItem->comp<VConversion>()->config, initial);
     ASSERT_TRUE(undo().redo());
     ASSERT_TRUE(manager().saveProject());
     reopen();
@@ -163,15 +163,15 @@ TEST_F(ProjectPlatformCommand, ConversionBatchEditsRejectStaleMembersWithoutPart
     ASSERT_NE(layer, nullptr);
     auto* first = manager().createItem(layer, "First", ProjectItem::Type::Sound);
     auto* second = manager().createItem(nullptr, "Second", ProjectItem::Type::Sound);
-    auto* preset = manager().createItem(nullptr, "BatchPreset", ProjectItem::Type::Conversion);
+    auto* conversionItem = manager().createItem(nullptr, "BatchConversion", ProjectItem::Type::Conversion);
     ASSERT_NE(first, nullptr);
     ASSERT_NE(second, nullptr);
-    ASSERT_NE(preset, nullptr);
+    ASSERT_NE(conversionItem, nullptr);
     const QVector<QUuid> definitions{first->guid(), second->guid()};
     const QVector<FieldGroupDefinitionSnapshot> before{{first->guid(), first->fieldGroups}, {second->guid(), second->fieldGroups}};
     undo().clear();
     QString error;
-    ASSERT_TRUE(ConversionEditing::setObjects(manager(), definitions, false, preset->guid(), {}, before, nullptr, &error))
+    ASSERT_TRUE(ConversionEditing::setObjects(manager(), definitions, false, conversionItem->guid(), {}, before, nullptr, &error))
         << error.toStdString();
     const auto changed = authoredState();
     EXPECT_EQ(undo().undoStack()->count(), 1);
@@ -182,21 +182,21 @@ TEST_F(ProjectPlatformCommand, ConversionBatchEditsRejectStaleMembersWithoutPart
     EXPECT_EQ(second->fieldGroups, before.back().groups);
     ASSERT_TRUE(undo().redo());
     EXPECT_EQ(authoredState(), changed);
-    EXPECT_FALSE(ConversionEditing::setObjects(manager(), {first->guid(), preset->guid()}, false,
+    EXPECT_FALSE(ConversionEditing::setObjects(manager(), {first->guid(), conversionItem->guid()}, false,
         QUuid{}, {}, {}, nullptr, &error));
     EXPECT_EQ(authoredState(), changed);
     auto& actions = ActionManager::instance();
     const auto effective = actions.execute("get_effective_conversion", {{"id", first->guid().toString(QUuid::WithoutBraces)}});
     ASSERT_TRUE(effective.success) << effective.errorMessage.toStdString();
-    EXPECT_EQ(effective.data.value("conversion_id").toString(), preset->guid().toString(QUuid::WithoutBraces));
+    EXPECT_EQ(effective.data.value("conversion_id").toString(), conversionItem->guid().toString(QUuid::WithoutBraces));
     const auto platform = project().platforms.front().id;
     const auto previousDefault = project().defaultConversionFor(platform);
     ASSERT_TRUE(actions.execute("set_default_conversion", {{"platform_id", Platforms::idString(platform)},
-        {"conversion_id", preset->guid().toString(QUuid::WithoutBraces)}}).success);
+        {"conversion_id", conversionItem->guid().toString(QUuid::WithoutBraces)}}).success);
     ASSERT_TRUE(undo().undo());
     EXPECT_EQ(project().defaultConversionFor(platform), previousDefault);
     ASSERT_TRUE(undo().redo());
-    EXPECT_EQ(project().defaultConversionFor(platform), preset->guid());
+    EXPECT_EQ(project().defaultConversionFor(platform), conversionItem->guid());
 }
 
 TEST_F(ProjectPlatformCommand, LocalPreviewModeFollowsProjectIdentityBeforeOpenedNotification)
@@ -261,14 +261,14 @@ TEST_F(ProjectPlatformCommand, LocalPreviewModeFollowsProjectIdentityBeforeOpene
 
 TEST_F(ProjectPlatformCommand, PlatformMembershipEditsRoundTripAllAuthoredOwners)
 {
-    auto* preset = manager().createItem(nullptr, "Custom", ProjectItem::Type::Conversion);
+    auto* conversionItem = manager().createItem(nullptr, "Custom", ProjectItem::Type::Conversion);
     auto* layer = manager().createItem(nullptr, "Layer", ProjectItem::Type::Layer);
-    ASSERT_NE(preset, nullptr);
+    ASSERT_NE(conversionItem, nullptr);
     ASSERT_NE(layer, nullptr);
-    auto* conversion = preset->comp<VConversion>();
+    auto* conversion = conversionItem->comp<VConversion>();
     ASSERT_NE(conversion, nullptr);
     conversion->config.rules = {{1024, 32000}, {std::nullopt, 22050}};
-    layer->fieldGroups.conversion.shared.localHistory = ConversionFieldGroup{toFieldGroupGuid(preset->guid())};
+    layer->fieldGroups.conversion.shared.localHistory = ConversionFieldGroup{toFieldGroupGuid(conversionItem->guid())};
     layer->fieldGroups.output.platforms[toFieldGroupGuid(project().platforms.front().id)] = {
         FieldGroupMode::UseShared, OutputFieldGroup{toFieldGroupGuid(manager().getMasterBusItem()->guid()), -6.0f},
         FieldGroupPlatformMask(FieldGroupId::Output)};
@@ -315,11 +315,11 @@ TEST_F(ProjectPlatformCommand, PlatformMembershipEditsRoundTripAllAuthoredOwners
 
 TEST_F(ProjectPlatformCommand, DeletingReferencedAssetsRestoresDefaultsAndInheritedHistory)
 {
-    auto* preset = manager().createItem(nullptr, "Doomed", ProjectItem::Type::Conversion);
-    ASSERT_NE(preset, nullptr);
-    const auto presetGuid = preset->guid();
+    auto* conversionItem = manager().createItem(nullptr, "Doomed", ProjectItem::Type::Conversion);
+    ASSERT_NE(conversionItem, nullptr);
+    const auto conversionGuid = conversionItem->guid();
     const auto platform = project().platforms.front().id;
-    ASSERT_TRUE(manager().setDefaultConversion(platform, presetGuid));
+    ASSERT_TRUE(manager().setDefaultConversion(platform, conversionGuid));
     auto* layer = manager().createItem(nullptr, "Layer", ProjectItem::Type::Layer);
     ASSERT_NE(layer, nullptr);
     ASSERT_TRUE(layer->fieldGroups.conversion.platforms.contains(toFieldGroupGuid(platform)));
@@ -327,14 +327,14 @@ TEST_F(ProjectPlatformCommand, DeletingReferencedAssetsRestoresDefaultsAndInheri
     auto* local = manager().createItem(layer, "Local", ProjectItem::Type::Sound);
     ASSERT_NE(inherited, nullptr);
     ASSERT_NE(local, nullptr);
-    const ConversionFieldGroup reference{toFieldGroupGuid(presetGuid)};
+    const ConversionFieldGroup reference{toFieldGroupGuid(conversionGuid)};
     inherited->fieldGroups.conversion.shared.localHistory = reference;
     local->fieldGroups.conversion.shared = {FieldGroupMode::Local, reference};
     project().registry().touch({inherited->guid(), local->guid()});
     undo().clear();
     const auto before = authoredState();
-    ASSERT_TRUE(manager().deleteItem(preset));
-    EXPECT_EQ(manager().findItemByGuid(presetGuid), nullptr);
+    ASSERT_TRUE(manager().deleteItem(conversionItem));
+    EXPECT_EQ(manager().findItemByGuid(conversionGuid), nullptr);
     EXPECT_TRUE(project().defaultConversionFor(platform).isNull());
     const auto effective = buildFieldGroupEffectiveSnapshot(project(), toFieldGroupGuid(platform));
     ASSERT_TRUE(effective.ok());

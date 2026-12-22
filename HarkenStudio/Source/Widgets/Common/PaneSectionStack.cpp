@@ -26,14 +26,24 @@ PaneSectionStack::PaneSectionStack(const QString& settingsGroup, QWidget* parent
     collapsedSpace_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     layout->addWidget(collapsedSpace_, 1);
     connect(splitter_, &QSplitter::splitterMoved, this, [this]() {
-        if (!std::all_of(sections_.cbegin(), sections_.cend(), [this](const PaneSection* section) {
-                return !isShown(section) || section->isExpanded();
-            }))
-            return;
-        const QList<int> sizes = splitter_->sizes();
-        for (int index = 0; index < sections_.size(); ++index)
-            if (isShown(sections_[index]))
-                expandedSizes_[index] = sizes[index];
+        QList<int> sizes = splitter_->sizes();
+        int openHeight = 0;
+        int previousOpenHeight = 0;
+        for (int index = 0; index < sections_.size(); ++index) {
+            if (!isShown(sections_[index]) || !sections_[index]->isExpanded()) {
+                sizes[index] = 0;
+                continue;
+            }
+            openHeight += sizes[index];
+            previousOpenHeight += expandedSizes_[index];
+        }
+        if (!previousOpenHeight) return;
+        // Keep dragged heights in pixels. QSplitter clamps smaller weights to each section's minimum.
+        const double scale = double(openHeight) / previousOpenHeight;
+        for (int index = 0; index < sizes.size(); ++index)
+            if (sizes[index] == 0)
+                sizes[index] = qMax(1, qRound(expandedSizes_[index] * scale));
+        expandedSizes_ = sizes;
         save();
     });
 }
@@ -75,29 +85,21 @@ bool PaneSectionStack::isShown(const PaneSection* section) const
 void PaneSectionStack::updateLayout()
 {
     const auto open = [this](const PaneSection* section) { return isShown(section) && section->isExpanded(); };
-    const bool anyOpen = std::any_of(sections_.cbegin(), sections_.cend(), open);
-    const bool allOpen = std::all_of(sections_.cbegin(), sections_.cend(), [&](const PaneSection* section) {
-        return !isShown(section) || section->isExpanded();
-    });
-    collapsedSpace_->setVisible(!anyOpen);
+    const auto openCount = std::count_if(sections_.cbegin(), sections_.cend(), open);
+    collapsedSpace_->setVisible(openCount == 0);
     layout()->activate();
     splitter_->refresh();
-    const PaneSection* previous = nullptr;
-    for (int index = 0; index < sections_.size(); ++index) {
-        if (!isShown(sections_[index]))
-            continue;
-        if (previous)
-            splitter_->handle(index)->setEnabled(open(previous) && open(sections_[index]));
-        previous = sections_[index];
-    }
+    int openAbove = 0;
     QList<int> sizes;
     for (int index = 0; index < sections_.size(); ++index) {
         const PaneSection* section = sections_[index];
+        if (index > 0)
+            splitter_->handle(index)->setEnabled(openAbove > 0 && openAbove < openCount);
+        if (open(section)) ++openAbove;
         sizes.append(!isShown(section) ? 0
-            : allOpen ? expandedSizes_[index]
-            : section->isExpanded() ? 10000 : section->minimumHeight());
+            : section->isExpanded() ? expandedSizes_[index] : section->minimumHeight());
     }
-    if (anyOpen)
+    if (openCount > 0)
         splitter_->setSizes(sizes);
 }
 

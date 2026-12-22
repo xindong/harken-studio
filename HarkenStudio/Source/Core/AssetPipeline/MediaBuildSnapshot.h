@@ -38,7 +38,7 @@ private:
         bool capture, QString* error) const;
     struct SoundSettings
     {
-        ConversionPresetSnapshot conversion;
+        ConversionSnapshot conversion;
         MediaLoadingValues mediaLoading;
     };
     std::shared_ptr<const QHash<ProjectPlatformId, QHash<QUuid, SoundSettings>>> settings_;

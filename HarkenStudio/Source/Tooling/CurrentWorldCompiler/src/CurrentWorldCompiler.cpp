@@ -441,12 +441,12 @@ CompileResultV1 CompileCurrentWorldV1(
                 harken::studio::build::EffectNodeV1 node{};
                 node.nodeId = sourceNode.nodeId;
                 node.effectId = sourceNode.effectId;
-                node.effectType = harken::studio::types::IsNull(sourceNode.presetId)
+                node.effectType = harken::studio::types::IsNull(sourceNode.sharedEffectId)
                     ? sourceNode.effectType : HK_PACK_EFFECT_PRESET_REFERENCE_TYPE;
                 node.flags = sourceNode.flags;
-                node.presetId = sourceNode.presetId;
+                node.presetId = sourceNode.sharedEffectId;
                 output.effectNodes.push_back(node);
-                auto params = harken::studio::types::IsNull(sourceNode.presetId)
+                auto params = harken::studio::types::IsNull(sourceNode.sharedEffectId)
                     ? sourceNode.params : std::vector<harken::studio::project_schema::EffectParam>{};
                 std::sort(params.begin(), params.end(),
                           [](const auto& a, const auto& b) {

@@ -63,7 +63,7 @@ bool setConfig(ProjectManager& manager, const QUuid& conversion,
     auto* project = manager.currentProject();
     auto* item = project ? manager.findItemByGuid(conversion) : nullptr;
     const auto* component = item ? item->comp<VConversion>() : nullptr;
-    if (!component) return fail(error, QStringLiteral("Conversion preset is unavailable"));
+    if (!component) return fail(error, QStringLiteral("Conversion object is unavailable"));
     if (expectedBefore && component->config != *expectedBefore)
         return fail(error, QStringLiteral("Conversion settings changed before commit"));
     if (!validateConversionConfig(replacement, error)) return false;

@@ -185,11 +185,11 @@ bool prepareConversionMigration(const QString& sourceDirectory,
             names.insert(document.value().value(QStringLiteral("content")).toObject()
                              .value(QStringLiteral("name")).toString().toCaseFolded());
     bool migrationValid = true;
-    QMap<QByteArray, QString> presets;
-    const auto addPreset = [&](const QJsonObject& config) {
+    QMap<QByteArray, QString> conversionIds;
+    const auto addConversion = [&](const QJsonObject& config) {
         const auto key = QJsonDocument(config).toJson(QJsonDocument::Compact);
-        const auto found = presets.constFind(key);
-        if (found != presets.cend()) return found.value();
+        const auto found = conversionIds.constFind(key);
+        if (found != conversionIds.cend()) return found.value();
         const auto normalized = ConversionConfig::fromJson(config, error);
         if (!normalized) {
             migrationValid = false;
@@ -212,11 +212,11 @@ bool prepareConversionMigration(const QString& sourceDirectory,
             {QStringLiteral("schemaVersion"), projectHeader.value(QStringLiteral("schemaVersion"))}};
         documents.insert(path, QJsonObject{{QStringLiteral("harkenDocument"), header},
                                            {QStringLiteral("content"), content}});
-        presets.insert(key, id);
+        conversionIds.insert(key, id);
         return id;
     };
     QStringList defaultIds;
-    for (const auto& config : defaults) defaultIds.append(config.isEmpty() ? QString{} : addPreset(config));
+    for (const auto& config : defaults) defaultIds.append(config.isEmpty() ? QString{} : addConversion(config));
     if (!migrationValid) return false;
     QJsonArray differences;
     QMap<QString, QJsonObject> metadataBySource;
@@ -341,7 +341,7 @@ bool prepareConversionMigration(const QString& sourceDirectory,
                 }
                 if (conflict) tiers = singleTier(mappedRate(*selected));
                 const auto replacement = preservesOriginal(tiers) ? QJsonObject{} : pcmConfig(tiers);
-                platformGroups.insert(platformId, conversionGroup(replacement.isEmpty() ? QString{} : addPreset(replacement)));
+                platformGroups.insert(platformId, conversionGroup(replacement.isEmpty() ? QString{} : addConversion(replacement)));
                 for (const auto& source : sources) {
                     const quint32 previous = oldRate(source, platform, overrides);
                     const quint32 current = newRate(source, replacement);

@@ -159,7 +159,7 @@ QJsonObject binding()
 
 QJsonObject effect()
 {
-    auto schema = object({{"guid", uuid()}, {"mode", choice({"custom", "preset"})},
+    auto schema = object({{"guid", uuid()}, {"mode", choice({"custom", "shared"})},
         {"effectGuid", uuid()}, {"bypass", boolean()},
         {"custom", object({{"type", choice({EffectChainSemantics::typeName(EffectType::Limiter)})},
                             {"parameters", described(tuple(EffectChainSemantics::parameterCount(EffectType::Limiter)),
@@ -167,7 +167,7 @@ QJsonObject effect()
     schema.insert("oneOf", QJsonArray{
         QJsonObject{{"required", QJsonArray{"mode", "custom"}}, {"properties", QJsonObject{{"mode", QJsonObject{{"const", "custom"}}}}},
                     {"not", QJsonObject{{"required", QJsonArray{"effectGuid"}}}}},
-        QJsonObject{{"required", QJsonArray{"effectGuid"}}, {"properties", QJsonObject{{"mode", QJsonObject{{"const", "preset"}}}}},
+        QJsonObject{{"required", QJsonArray{"effectGuid"}}, {"properties", QJsonObject{{"mode", QJsonObject{{"const", "shared"}}}}},
                     {"not", QJsonObject{{"required", QJsonArray{"custom"}}}}}});
     return schema;
 }
@@ -322,12 +322,12 @@ const QMap<QString, Contract>& contracts()
             alternatives({"format", "quality", "sample_rate_tiers"})});
         put({"set_conversion_fields"}, conversionFields);
         put({"set_conversion_rule_range"}, requireAny(itemSelector({
-            {"rule_index", described(integer(), "Zero-based index in the preset's ordered rules.")},
+            {"rule_index", described(integer(), "Zero-based index in the Conversion object's ordered rules.")},
             {"min_bytes", described(nonnegativeInt64, "Exclusive lower boundary in original file bytes, shared with the preceding rule. Omit for the first rule.")},
             {"max_bytes", described(nonnegativeInt64, "Inclusive upper boundary in original file bytes, shared with the following rule. Omit for the final rule.")}},
             {"rule_index"}), {"min_bytes", "max_bytes"}));
         put({"set_object_conversion"}, object({{"id", objectReference()}, {"inherit", boolean()},
-            {"conversion_id", described(nullableConversion, "Local preset reference, or null for no conversion. Omit to retain local history; unavailable when inherit is true.")},
+            {"conversion_id", described(nullableConversion, "Local Conversion reference, or null for no conversion. Omit to retain local history; unavailable when inherit is true.")},
             {"platform_id", described(projectPlatformIdSchema(), "Platform override to edit. Omit to edit Shared.")}},
             {"id", "inherit"}));
         put({"set_default_conversion"}, object({{"platform_id", projectPlatformIdSchema()}, {"conversion_id", nullableConversion}},

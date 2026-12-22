@@ -328,7 +328,7 @@ private:
                        PlatformScope scope, QString* errorOut);
     void CollectAttenuations(const ProjectData& project,
                                      harken::studio::bridge::PackBuildSession& builder);
-    bool CollectEffectPresets(const ProjectData& project,
+    bool CollectSharedEffects(const ProjectData& project,
                              harken::studio::bridge::PackBuildSession& builder,
                              QString* errorOut);
     bool CollectTypedBindings(const ProjectData& project,

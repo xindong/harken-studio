@@ -37,11 +37,11 @@ struct SelectedSource
 
 struct SourceSelection
 {
-    const ProjectItem* preset = nullptr;
+    const ProjectItem* conversionItem = nullptr;
     QVector<SelectedSource> sources;
 };
 
-SourceSelection selectedSources(const ProjectData& project, const QUuid& presetGuid,
+SourceSelection selectedSources(const ProjectData& project, const QUuid& conversionGuid,
     ProjectPlatformId platform, QString* error)
 {
     if (error) error->clear();
@@ -50,12 +50,12 @@ SourceSelection selectedSources(const ProjectData& project, const QUuid& presetG
         return {};
     }
     const auto& registry = project.registry();
-    const ProjectItem* preset = registry.item(presetGuid);
-    if (!preset || preset->type != ProjectItem::Type::Conversion) {
-        if (error) *error = QStringLiteral("Conversion preset is unavailable");
+    const ProjectItem* conversionItem = registry.item(conversionGuid);
+    if (!conversionItem || conversionItem->type != ProjectItem::Type::Conversion) {
+        if (error) *error = QStringLiteral("Conversion object is unavailable");
         return {};
     }
-    SourceSelection selected{preset, {}};
+    SourceSelection selected{conversionItem, {}};
     const auto effective = std::make_shared<const FieldGroupEffectiveSnapshot>(
         buildFieldGroupEffectiveSnapshot(project, toFieldGroupGuid(platform)));
     std::vector<ProjectItem*> sounds = registry.itemsOfType(ProjectItem::Type::Sound);
@@ -69,7 +69,7 @@ SourceSelection selectedSources(const ProjectData& project, const QUuid& presetG
             if (error) *error = resolved.error;
             return {};
         }
-        if (!resolved.target || resolved.target->guid() != presetGuid) continue;
+        if (!resolved.target || resolved.target->guid() != conversionGuid) continue;
         const auto languages = sound->distinguishLanguage ? project.projectLanguages : QStringList{QString()};
         for (const auto& language : languages) {
             const auto* sourceSet = SoundSourceSemantics::sourceSet(*sound, language);
@@ -118,8 +118,8 @@ QJsonObject SourceResult::toJson() const
         {QStringLiteral("source_entry"), source.entryId.toString(QUuid::WithoutBraces)},
         {QStringLiteral("source_name"), source.name},
         {QStringLiteral("source_path"), sourcePath}, {QStringLiteral("language"), language},
-        {QStringLiteral("conversion"), presetGuid.isNull() ? QJsonValue(QJsonValue::Null)
-            : QJsonValue(presetGuid.toString(QUuid::WithoutBraces))},
+        {QStringLiteral("conversion"), conversionGuid.isNull() ? QJsonValue(QJsonValue::Null)
+            : QJsonValue(conversionGuid.toString(QUuid::WithoutBraces))},
         {QStringLiteral("original"), original.toJson()},
         {QStringLiteral("converted"), converted ? QJsonValue(converted->toJson()) : QJsonValue(QJsonValue::Null)}};
     if (converted && original.bytes != 0)
@@ -141,7 +141,7 @@ SourceResult describeSource(const ProjectItem& sound, const SoundSourceDef& sour
     result.language = language;
     result.original = FileProperties::fromSource(asset);
     if (!conversion) return result;
-    result.presetGuid = conversion->presetGuid;
+    result.conversionGuid = conversion->conversionGuid;
     const auto key = SoundSourceDerivative::cacheKey(asset.contentHash,
         SoundSourceSemantics::authoredView(source, &asset), scheduleOffsetSec, conversion, asset.metadata);
     const auto artifact = SoundSourceDerivative::inspectCachedArtifact(key, directory, conversion->format);
@@ -169,17 +169,17 @@ std::optional<SourceResult> inspectSource(const ProjectData& project,
     return describeSource(sound, source, asset, language, scheduleOffsetSec, conversion, cacheDirectory(project));
 }
 
-QVector<SourceResult> query(const ProjectData& project, const QUuid& presetGuid,
+QVector<SourceResult> query(const ProjectData& project, const QUuid& conversionGuid,
     ProjectPlatformId platform, QString* error)
 {
-    const auto selection = selectedSources(project, presetGuid, platform, error);
+    const auto selection = selectedSources(project, conversionGuid, platform, error);
     if (selection.sources.isEmpty()) return {};
-    const auto* config = selection.preset->comp<VConversion>();
+    const auto* config = selection.conversionItem->comp<VConversion>();
     if (!config) {
-        if (error) *error = QStringLiteral("Conversion reference does not target a Conversion preset");
+        if (error) *error = QStringLiteral("Conversion reference does not target a Conversion object");
         return {};
     }
-    const ConversionPresetSnapshot preset{presetGuid, config->config};
+    const ConversionSnapshot snapshot{conversionGuid, config->config};
     const auto directory = cacheDirectory(project);
     QVector<SourceResult> results;
     results.reserve(selection.sources.size());
@@ -189,7 +189,7 @@ QVector<SourceResult> query(const ProjectData& project, const QUuid& presetGuid,
             if (error) *error = QStringLiteral("Conversion source %1 is unavailable").arg(selected.source->sourceId);
             return {};
         }
-        const auto conversion = resolveConversion(preset, *asset, error);
+        const auto conversion = resolveConversion(snapshot, *asset, error);
         if (!conversion) return {};
         results.push_back(describeSource(*selected.sound, *selected.source, *asset, selected.language,
             selected.sound->comp<VSound>()->scheduleOffsetSec, conversion, directory));
@@ -239,10 +239,10 @@ Batch::Batch() : impl_(std::make_unique<Impl>()) {}
 Batch::~Batch() = default;
 
 std::shared_ptr<Batch> Batch::create(const ProjectData& project,
-    const QUuid& presetGuid, ProjectPlatformId platform, QString* error)
+    const QUuid& conversionGuid, ProjectPlatformId platform, QString* error)
 {
     QString selectionError;
-    const auto selection = selectedSources(project, presetGuid, platform, &selectionError);
+    const auto selection = selectedSources(project, conversionGuid, platform, &selectionError);
     if (!selectionError.isEmpty()) {
         if (error) *error = selectionError;
         return {};
