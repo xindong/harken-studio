@@ -1,12 +1,18 @@
 add_library(harken_editor_transition_fade STATIC
     TransitionFadeEditor.cpp
     TransitionFadeEditor.h
+    TransitionFadePath.cpp
+    TransitionFadePath.h
     TransitionFadePreviewField.cpp
     TransitionFadePreviewField.h
     TransitionFadeTimeline.cpp
     TransitionFadeTimeline.h
     TransitionRuleEditing.cpp
     TransitionRuleEditing.h
+    TransitionText.cpp
+    TransitionText.h
+    TransitionWhenLateDiagram.cpp
+    TransitionWhenLateDiagram.h
 )
 
 set_target_properties(harken_editor_transition_fade PROPERTIES

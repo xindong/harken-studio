@@ -59,6 +59,7 @@ private:
     void installFocusFilterRecursively(QObject* root);
     void showContent(QWidget* content);
     void refreshSource();
+    void refreshTransition();
     void refreshAttenuationReference();
     void commitSource(const SoundSourceDef& replacement);
     const SoundSourceDef* currentSource() const;

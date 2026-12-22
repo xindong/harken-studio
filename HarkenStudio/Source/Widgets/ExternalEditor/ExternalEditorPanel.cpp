@@ -208,9 +208,10 @@ void ExternalEditorPanel::bindSelection(const ExternalEditorSelection& selection
         if (!transition_) {
             transition_ = new TransitionFadeEditor(this);
             layout()->addWidget(transition_);
+            connect(transition_, &TransitionFadeEditor::ruleChanged, this, &ExternalEditorPanel::refreshTransition);
         }
         transition_->bindRule(selection_.ownerGuid, selection_.transitionEndpoints);
-        showContent(transition_);
+        refreshTransition();
         break;
     case Kind::None:
         showContent(nullptr);
@@ -270,6 +271,13 @@ void ExternalEditorPanel::refreshSource()
     sourceProperties_->setSource(selection_.ownerGuid, selection_.sourceEntryId,
         source ? source->sourceId : 0);
     showContent(source ? sourceView_ : nullptr);
+}
+
+void ExternalEditorPanel::refreshTransition()
+{
+    if (selection_.kind != ExternalEditorSelection::Kind::Transition) return;
+    selection_.transitionEndpoints = transition_->endpoints();
+    showContent(transition_->hasRule() ? transition_ : nullptr);
 }
 
 void ExternalEditorPanel::refreshAttenuationReference()

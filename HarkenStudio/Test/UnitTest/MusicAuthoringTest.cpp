@@ -8,8 +8,8 @@
 #include "Components/VTrack.h"
 #include "Components/VVariable.h"
 #include "Core/IPC/IPCServer.h"
-#include "Core/MemorySettingsStorage.h"
 #include "Core/ItemTypeCatalog.h"
+#include "Core/MemorySettingsStorage.h"
 #include "Core/PartLayer.h"
 #include "Core/StructureSettlement.h"
 #include "Core/Timeline/TimeInheritance.h"
@@ -22,21 +22,30 @@
 #include "Widgets/Common/ValueSegmentedControl.h"
 #include "Widgets/GridEditor/DiscreteGridWidget.h"
 #include "Widgets/GridEditor/GridEditorPanel.h"
+#include "Widgets/GridEditor/GridEditorWidget.h"
 #include "Widgets/GridEditor/SelectionListWidget.h"
+#include "Widgets/GridEditor/TransitionRuleRow.h"
+#include "Widgets/GridEditor/TransitionTableWidget.h"
 #include "Widgets/Inspector/InspectorCustomizationBootstrap.h"
 #include "Widgets/Inspector/InspectorPanel.h"
 #include "Widgets/Selector/ObjectRefWidget.h"
+#include "Widgets/TransitionFade/TransitionFadeEditor.h"
 
 #include <gtest/gtest.h>
 
+#include <QAbstractButton>
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDataStream>
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeyEvent>
+#include <QMenu>
+#include <QMouseEvent>
 #include <QRandomGenerator>
 #include <QSpinBox>
 #include <QTableWidget>
@@ -338,6 +347,17 @@ TEST_F(MusicAuthoringTest, PartTracksHaveNoMarkersOfTheirOwn)
     EXPECT_FALSE(set(track, "exitFollowsContent", true).success);
     EXPECT_FALSE(set(group, "time", QJsonObject{{QStringLiteral("inherit"), false}}).success);
     expectSettled();
+
+    place(track, create(track, "Theme", Type::Sound), -480, 5760);
+    moveMarker(segment, MarkerKind::Exit, 3840);
+    const TimelineItemResolver resolve = [](const QUuid& guid) { return manager().findItemByGuid(guid); };
+    const auto part = TimelineSemantics::nominalSpanOf(*track, resolve);
+    const auto whole = TimelineSemantics::nominalSpanOf(*segment, resolve);
+    ASSERT_TRUE(part && whole);
+    EXPECT_EQ(part.time, whole.time);
+    EXPECT_EQ(part.nominal, whole.nominal);
+    EXPECT_EQ(part.pickup, 480);
+    EXPECT_EQ(part.tail, 1440);
 }
 
 TEST_F(MusicAuthoringTest, TimeIsInheritedOnlyFromParentContainers)
@@ -906,6 +926,22 @@ TEST_F(MusicAuthoringTest, OnlyEditableTransitionFieldsAcceptEdits)
         {"postExit", [](auto& rule) { rule.postExit = false; }},
         {"preEntry", [](auto& rule) { rule.preEntry = false; }},
         {"whenLate", [](auto& rule) { rule.whenLate = TransitionWhenLate::StayOnTime; }}};
+    TransitionTableWidget rules;
+    TransitionFadeEditor editor;
+    const auto controlFor = [&](const QString& field, const TransitionEndpoints& endpoints) -> QWidget* {
+        if (field.startsWith(QStringLiteral("fade")))
+            return editor.findChild<QWidget*>(QStringLiteral("transitionFade%1Duration").arg(field.mid(4)));
+        const QString name = QStringLiteral("transition") + field.at(0).toUpper() + field.mid(1);
+        for (auto* row : rules.findChildren<TransitionRuleRow*>())
+            if (row->endpoints() == endpoints) return row->findChild<QWidget*>(name);
+        return nullptr;
+    };
+    const auto drive = [](QWidget* control) {
+        if (auto* combo = qobject_cast<QComboBox*>(control)) combo->setCurrentIndex((combo->currentIndex() + 1) % combo->count());
+        else if (auto* button = qobject_cast<QAbstractButton*>(control)) button->click();
+        else qobject_cast<QDoubleSpinBox*>(control)->setValue(1.0);
+    };
+    auto& undo = UndoRedoManager::instance();
     for (ProjectItem* container : {queue, places, lead}) {
         auto* child = create(container, "First", container == lead ? Type::Track : Type::Sound);
         const auto& selection = *container->comp<VSelection>();
@@ -924,6 +960,8 @@ TEST_F(MusicAuthoringTest, OnlyEditableTransitionFieldsAcceptEdits)
                 ASSERT_EQ(set(container, "transitions", table.toJson()).success, possible);
                 if (!possible) continue;
                 const QJsonObject effective = TransitionSemantics::effectiveJson(selection).last().toObject();
+                rules.setBoundItem(container);
+                editor.bindRule(container->guid, rule);
                 for (const auto& [field, edit] : edits) {
                     SCOPED_TRACE(field);
                     const QString name = QString::fromLatin1(field);
@@ -933,6 +971,18 @@ TEST_F(MusicAuthoringTest, OnlyEditableTransitionFieldsAcceptEdits)
                     edit(edited.rules.back());
                     EXPECT_EQ(set(container, "transitions", edited.toJson()).success, !fixed);
                     ASSERT_TRUE(set(container, "transitions", table.toJson()).success);
+                    QWidget* control = controlFor(name, rule);
+                    ASSERT_NE(control, nullptr);
+                    EXPECT_EQ(control->isEnabled() && !control->isHidden(), !fixed);
+                    if (fixed) continue;
+                    undo.clear();
+                    drive(control);
+                    EXPECT_NE(selection.transitions, table);
+                    ASSERT_EQ(undo.undoStack()->index(), 1);
+                    ASSERT_TRUE(undo.undo());
+                    EXPECT_EQ(selection.transitions, table);
+                    rules.setBoundItem(container);
+                    editor.bindRule(container->guid, rule);
                 }
             }
     }
@@ -978,6 +1028,165 @@ TEST_F(MusicAuthoringTest, TransitionsFollowTheirLayerModeAndChildren)
     EXPECT_EQ(selection.transitions.rules.size(), 2u);
     ASSERT_TRUE(set(places, "variableResponse", 1).success);
     EXPECT_EQ(exits(), (std::vector{Exit::NextBeat, Exit::NextBeat}));
+}
+
+TEST_F(MusicAuthoringTest, EndpointMenusOfferExactlyTheLegalEndpoints)
+{
+    auto* places = create(nullptr, "Places", Type::Container);
+    auto* forest = create(places, "Forest", Type::Sound);
+    auto* cave = create(places, "Cave", Type::Container);
+    ASSERT_TRUE(set(places, "mode", 4).success);
+    ASSERT_TRUE(set(places, "variableResponse", 1).success);
+    const auto& selection = *places->comp<VSelection>();
+    TransitionTableDef table = canonicalTransitionTable();
+    const std::vector<TransitionEndpoints> endpoints{
+        {TransitionEndpoint::of(forest->guid), TransitionEndpoint::of(cave->guid)},
+        {TransitionEndpoint::of(forest->guid), TransitionEndpoint::none()},
+        {TransitionEndpoint::none(), TransitionEndpoint::of(cave->guid)},
+        {TransitionEndpoint::any(), TransitionEndpoint::of(cave->guid)}};
+    for (const auto& pair : endpoints) {
+        TransitionRuleDef rule = canonicalTransitionRule();
+        rule.source = pair.source;
+        rule.target = pair.target;
+        ASSERT_TRUE(table.addRule(rule));
+    }
+    ASSERT_TRUE(set(places, "transitions", table.toJson()).success);
+    TransitionTableWidget rules;
+    rules.setBoundItem(places);
+    for (auto* row : rules.findChildren<TransitionRuleRow*>())
+        for (const bool source : {true, false}) {
+            auto* chevron = row->findChild<QAbstractButton*>(source ? QStringLiteral("transitionSourceChevron")
+                                                                    : QStringLiteral("transitionTargetChevron"));
+            const int index = selection.transitions.indexOf(row->endpoints());
+            ASSERT_EQ(chevron->isEnabled(), !table.rules[static_cast<size_t>(index)].isDefault());
+            if (!chevron->isEnabled()) continue;
+            chevron->click();
+            auto* menu = chevron->findChild<QMenu*>();
+            int offered = 0;
+            for (const QAction* action : menu->actions()) {
+                if (action->isSeparator()) continue;
+                ++offered;
+                TransitionTableDef edited = table;
+                auto& rule = edited.rules[static_cast<size_t>(index)];
+                (source ? rule.source : rule.target) = *TransitionEndpoint::fromString(action->data().toString());
+                SCOPED_TRACE((row->endpoints().source.toString() + QStringLiteral(" > ")
+                              + row->endpoints().target.toString() + QStringLiteral(": ") + action->text()).toStdString());
+                EXPECT_EQ(set(places, "transitions", edited.toJson()).success, action->isEnabled());
+                ASSERT_TRUE(set(places, "transitions", table.toJson()).success);
+            }
+            EXPECT_EQ(offered, 4);
+            menu->close();
+        }
+}
+
+TEST_F(MusicAuthoringTest, FadeGesturesCommitWhatTheyShowInOneStep)
+{
+    auto* places = create(nullptr, "Places", Type::Container);
+    auto* forest = create(places, "Forest", Type::Segment);
+    auto* cave = create(places, "Cave", Type::Track);
+    ASSERT_TRUE(set(places, "mode", 4).success);
+    ASSERT_TRUE(set(places, "variableResponse", 1).success);
+    const auto& transitions = places->comp<VSelection>()->transitions;
+    TransitionFadeEditor editor;
+    editor.resize(800, 600);
+    editor.show();
+    editor.bindRule(places->guid, canonicalTransitionRule());
+    QApplication::processEvents();
+    auto* canvas = editor.findChild<QWidget*>(QStringLiteral("transitionFadeTimeline"));
+    ASSERT_NE(canvas, nullptr);
+    const auto send = [canvas](QEvent::Type type, const QPoint& position, Qt::MouseButtons buttons) {
+        QMouseEvent event(type, position, canvas->mapToGlobal(position),
+                          type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, buttons, Qt::NoModifier);
+        QApplication::sendEvent(canvas, &event);
+    };
+    const auto findHandle = [&](bool lower) -> std::optional<QPoint> {
+        const int center = canvas->height() / 2;
+        for (int y = lower ? center : 0; y < (lower ? canvas->height() : center); ++y) {
+            const QPoint position(canvas->width() / 2, y);
+            send(QEvent::MouseMove, position, Qt::NoButton);
+            if (canvas->cursor().shape() == Qt::SizeHorCursor) return position;
+        }
+        return std::nullopt;
+    };
+    auto& undo = UndoRedoManager::instance();
+    for (const bool target : {false, true})
+        for (const bool cancelled : {true, false}) {
+            SCOPED_TRACE(testing::Message() << "target " << target << ", cancelled " << cancelled);
+            const auto stored = [&] { return target ? transitions.rules.front().fadeIn : transitions.rules.front().fadeOut; };
+            const QString name = target ? QStringLiteral("transitionFadeIn") : QStringLiteral("transitionFadeOut");
+            const auto* start = editor.findChild<QDoubleSpinBox*>(name + QStringLiteral("Start"));
+            const auto* duration = editor.findChild<QDoubleSpinBox*>(name + QStringLiteral("Duration"));
+            const auto handle = findHandle(target);
+            ASSERT_TRUE(handle);
+            const TransitionFadeDef before = stored();
+            const int steps = undo.undoStack()->index();
+            send(QEvent::MouseButtonPress, *handle, Qt::LeftButton);
+            for (const int distance : {40, 90, 120})
+                send(QEvent::MouseMove, *handle + QPoint(distance, 0) * (target ? -1 : 1), Qt::LeftButton);
+            EXPECT_GT(duration->value(), 0.0);
+            EXPECT_EQ(stored(), before);
+            if (cancelled) {
+                QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+                QApplication::sendEvent(canvas, &escape);
+            }
+            const double shownStart = start->value();
+            const double shownDuration = duration->value();
+            send(QEvent::MouseButtonRelease, *handle, Qt::NoButton);
+            EXPECT_EQ(undo.undoStack()->index(), steps + (cancelled ? 0 : 1));
+            EXPECT_EQ(stored() == before, cancelled);
+            EXPECT_NEAR(stored().offsetSeconds, shownStart, 0.001);
+            EXPECT_NEAR(stored().durationSeconds, shownDuration, 0.001);
+        }
+
+    TransitionTableDef table = transitions;
+    TransitionRuleDef rule = canonicalTransitionRule();
+    rule.source = TransitionEndpoint::of(forest->guid);
+    rule.target = TransitionEndpoint::of(cave->guid);
+    ASSERT_TRUE(table.addRule(rule));
+    ASSERT_TRUE(set(places, "transitions", table.toJson()).success);
+    editor.bindRule(places->guid, rule);
+    table.rules.back().target = TransitionEndpoint::none();
+    ASSERT_TRUE(set(places, "transitions", table.toJson()).success);
+    QApplication::processEvents();
+    EXPECT_EQ(editor.endpoints(), table.rules.back().endpoints());
+    ASSERT_TRUE(undo.undo());
+    QApplication::processEvents();
+    EXPECT_EQ(editor.endpoints(), rule.endpoints());
+}
+
+TEST_F(MusicAuthoringTest, TransitionSectionShowsExactlyWhileItApplies)
+{
+    auto* battle = create(nullptr, "Battle", Type::Segment);
+    auto* places = create(nullptr, "Places", Type::Container);
+    create(places, "Cave", Type::Track);
+    GridEditorWidget editor;
+    editor.bindItem(places);
+    const auto* section = editor.findChild<QWidget*>(QStringLiteral("selectionTransitionSection"));
+    ASSERT_NE(section, nullptr);
+    const auto expectSection = [&](const char* step, bool shown) {
+        SCOPED_TRACE(step);
+        QApplication::processEvents();
+        EXPECT_EQ(TransitionSemantics::applies(*places), shown);
+        EXPECT_EQ(section->isVisibleTo(&editor), shown);
+        const auto* exitAt = editor.findChild<QComboBox*>(QStringLiteral("transitionExitAt"));
+        if (shown && exitAt)
+            EXPECT_EQ(exitAt->currentData().toInt(), static_cast<int>(TransitionSemantics::effectiveRule(
+                *places->comp<VSelection>(), places->comp<VSelection>()->transitions.rules.front()).exitAt.value));
+    };
+    expectSection("Single", false);
+    ASSERT_TRUE(set(places, "playType", 1).success);
+    expectSection("Queue", true);
+    ASSERT_TRUE(set(places, "mode", 4).success);
+    expectSection("Match Fixed", false);
+    ASSERT_TRUE(set(places, "variableResponse", 1).success);
+    expectSection("Match Live", true);
+    ASSERT_TRUE(manager().moveItem(places, battle));
+    expectSection("Match Live in a Segment", true);
+    ASSERT_TRUE(set(places, "mode", 0).success);
+    expectSection("Random in a Segment", false);
+    ASSERT_TRUE(UndoRedoManager::instance().undo());
+    ASSERT_TRUE(UndoRedoManager::instance().undo());
+    expectSection("undone", true);
 }
 
 TEST_F(MusicAuthoringTest, SavedProjectsReadBackUnchanged)

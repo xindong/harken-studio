@@ -1,16 +1,26 @@
 #pragma once
 
+#include "TransitionFadePath.h"
 #include "TransitionRuleEditing.h"
+#include "TransitionText.h"
 
+#include <QTimer>
+#include <QUuid>
 #include <QWidget>
 
+#include <array>
+
 class QDoubleSpinBox;
+class QGridLayout;
+class QLabel;
 class QScrollBar;
 class QToolButton;
 
 namespace harken::studio {
 
+class SegmentedControl;
 class TransitionFadeTimeline;
+class TransitionWhenLateDiagram;
 
 class TransitionFadeEditor final : public QWidget
 {
@@ -22,26 +32,51 @@ public:
     void bindRule(const QUuid& containerGuid, const TransitionEndpoints& endpoints);
     void clear();
     bool hasRule() const;
+    const TransitionEndpoints& endpoints() const { return endpoints_; }
+
+signals:
+    void ruleChanged();
 
 private:
+    struct FadeRow
+    {
+        QDoubleSpinBox* start = nullptr;
+        QDoubleSpinBox* duration = nullptr;
+        QLabel* reason = nullptr;
+    };
+
     ProjectItem* container() const;
+    const TransitionRuleDef* rule() const;
+    QWidget* buildViewport();
+    QWidget* buildFields();
+    void buildFadeRow(QGridLayout* grid, int row, TransitionFadeSide side);
+    void buildWhenLateRow(QGridLayout* grid, int row);
+    QLabel* createReason(const QString& name);
+    QDoubleSpinBox* createSpin(const QString& name, double minimum);
     void refresh();
-    void refreshFields(const TransitionFadeDef& fadeOut, const TransitionFadeDef& fadeIn);
+    void followRule();
+    void refreshFade(TransitionFadeSide side, const TransitionField<TransitionFadeDef>& field);
+    void refreshWhenLate(const TransitionField<TransitionWhenLate>& field);
     void refreshScroll();
     void refreshTheme();
-    void commit(const TransitionFadeDef& fadeOut, const TransitionFadeDef& fadeIn);
-    QDoubleSpinBox* createSpin(const QString& name, double minimum);
+    void editFade(TransitionFadeSide side, const std::function<void(TransitionFadeDef&)>& edit);
+    void editWhenLate(TransitionWhenLate value);
 
     QUuid containerGuid_;
     TransitionEndpoints endpoints_;
+    int ruleIndex_ = -1;
+    size_t ruleCount_ = 0;
+    bool available_ = false;
     TransitionFadeTimeline* timeline_ = nullptr;
     QScrollBar* scroll_ = nullptr;
     QToolButton* zoomIn_ = nullptr;
     QToolButton* zoomOut_ = nullptr;
-    QDoubleSpinBox* outStart_ = nullptr;
-    QDoubleSpinBox* outDuration_ = nullptr;
-    QDoubleSpinBox* inStart_ = nullptr;
-    QDoubleSpinBox* inDuration_ = nullptr;
+    std::array<FadeRow, 2> fades_;
+    QWidget* whenLate_ = nullptr;
+    SegmentedControl* whenLateChoice_ = nullptr;
+    TransitionWhenLateDiagram* whenLateDiagram_ = nullptr;
+    QLabel* whenLateReason_ = nullptr;
+    QTimer refreshTimer_;
 };
 
 }
