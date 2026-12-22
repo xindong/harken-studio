@@ -75,6 +75,7 @@ const PropertySchema& soundInspectorSchema()
             return sound ? sound->toJson().value(QStringLiteral("sources")).toVariant() : QVariant();
         };
         rows.push_back(withInspectorRowOrder(std::move(sources)));
+        rows.push_back(loopInspectorDescriptor(PropertySection::Source));
         return rows;
     }();
     return s;

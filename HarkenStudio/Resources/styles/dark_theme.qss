@@ -1752,6 +1752,10 @@ QLabel[roValue="true"]:disabled { color: @textDisabled@; }
 QWidget[readOnlyNumbers="true"]:enabled harken--studio--TableCell[readableNumber="true"]:enabled QLabel[roValue="true"]:disabled,
 QWidget[readOnlyNumbers="true"]:enabled harken--studio--TableCell[readableNumber="true"]:enabled QDoubleSpinBox:disabled,
 QWidget[readOnlyNumbers="true"]:enabled harken--studio--TableCell[readableNumber="true"]:enabled QDoubleSpinBox QLineEdit:disabled,
+QWidget[readOnlyNumbers="true"]:enabled > QAbstractSpinBox:disabled,
+QWidget[readOnlyNumbers="true"]:enabled > QAbstractSpinBox QLineEdit:disabled,
+QWidget[readOnlyNumbers="true"]:enabled > QComboBox:disabled,
+QWidget[readOnlyNumbers="true"]:enabled > QLabel[roValue="true"]:disabled,
 QWidget[readOnlyNumbers="true"]:enabled > harken--studio--ParameterSlider QDoubleSpinBox:disabled,
 QWidget[readOnlyNumbers="true"]:enabled > harken--studio--ParameterSlider QDoubleSpinBox QLineEdit:disabled {
     color: @textPrimary@;

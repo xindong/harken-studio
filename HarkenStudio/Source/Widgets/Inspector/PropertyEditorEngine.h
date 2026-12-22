@@ -84,6 +84,7 @@ signals:
     void launchRequested(const QString& slot);
 
     void fieldGroupChanged();
+    void applicabilityChanged();
     void externalEditorRequested(const ExternalEditorSelection& selection);
 
 protected:
@@ -137,6 +138,7 @@ private:
     std::optional<PlayablePropertyLocatorV1> editablePlayableLocator(
         const QString& field, ProjectItem** owner = nullptr) const;
 
+    void refreshApplicability();
     void evalEditConditions();
 
     struct GroupBinding {
@@ -183,6 +185,7 @@ private:
     static bool evalCondition(const QString& expr, const std::function<QVariant(const QString&)>& get);
 
     void tagFieldTopic(const FieldBinding& binding, ProjectItem* owner);
+    static QWidget* customFieldEditor(const SectionBinding& section, const QString& field);
     void tagCustomFields(ProjectItem* owner);
 
     PropertySchema schema_;
@@ -191,6 +194,7 @@ private:
     const InspectorCustomization* custom_ = nullptr;
     InspectorCustomizationRegistry::DecoratorFactory perPageBinding_;
     std::vector<FieldBinding> bindings_;
+    std::vector<std::pair<PropertySection, QPointer<QWidget>>> pageSections_;
     std::vector<SectionBinding> sectionBindings_;
     std::map<FieldGroupId, GroupBinding> groupBindings_;
     std::map<QUuid, DefinitionFieldGroups> groupPreviews_;

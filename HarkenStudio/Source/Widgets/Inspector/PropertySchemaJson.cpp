@@ -42,6 +42,7 @@ const std::vector<InspectorSectionInfo>& inspectorSections()
         {PropertySection::Advanced, PropertyCategory::Basic, "advanced", "Advanced"},
         {PropertySection::Source, PropertyCategory::Basic, "sources", "Source"},
         {PropertySection::Selection, PropertyCategory::Basic, "selection", "Selection"},
+        {PropertySection::Time, PropertyCategory::Basic, "time", "Time"},
         {PropertySection::Step, PropertyCategory::Basic, "steps", "Step"},
         {PropertySection::Dimension, PropertyCategory::Basic, "dimensions", "Dimension"},
         {PropertySection::Label, PropertyCategory::Basic, "labels", "Label"},

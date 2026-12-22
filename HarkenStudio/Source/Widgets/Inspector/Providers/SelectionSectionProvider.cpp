@@ -9,6 +9,7 @@
 #include "Core/ActionManager.h"
 #include "Core/ContextInfo.h"
 #include "Core/FontManager.h"
+#include "Core/NumericFormat.h"
 #include "Core/ProjectManager.h"
 #include "Core/ProjectTypes.h"
 #include "Core/PlatformContextService.h"
@@ -61,6 +62,33 @@ QString cellText(const QUuid& axis, const DiscreteGridCell& cell)
                     : QString::number(*value);
 }
 
+QString targetName(const SelectionMatchRow& row)
+{
+    return row.target.isNull() ? QObject::tr("None") : itemName(row.target);
+}
+
+QString repeatSuffix(const VSelection& selection, const SelectionEntry& occurrence)
+{
+    if (!ContainerBehaviorSemantics::visibilityFor(selection).repeat || occurrence.repeat == 1) return {};
+    return QStringLiteral(" ×") + (occurrence.repeat == 0 ? kPositiveInfinityText : QString::number(occurrence.repeat));
+}
+
+std::vector<EnumOption> playTypeOptions(SelectionMode mode)
+{
+    if (mode != SelectionMode::Blend)
+        return pickSchemaField(VSelection::schema(), QLatin1String("playType"))->options;
+    return {{QObject::tr("Simultaneous"), static_cast<int>(BlendPlayType::Simultaneous)},
+            {QObject::tr("By Region"), static_cast<int>(BlendPlayType::ByRegion)}};
+}
+
+QString playTypeToolTip(SelectionMode mode, int playType)
+{
+    if (mode != SelectionMode::Blend) return {};
+    return playType == static_cast<int>(BlendPlayType::ByRegion)
+        ? QObject::tr("A child plays only while the Variable is inside its region. It starts from its Entry Point when the Variable enters and stops when the Variable leaves.\nWith Variable Response set to Fixed, the region is checked once, when the Blend starts.")
+        : QObject::tr("All children start together with the Blend and the Variable only changes their gain. A child is heard from partway through when the Variable enters its region.");
+}
+
 class SelectionsPreview final : public PreviewField
 {
 public:
@@ -109,22 +137,24 @@ protected:
                              ThemeManager::instance().colors().borderSecondary);
         switch (selection->mode) {
         case SelectionMode::Random: {
-            std::vector<std::pair<QString, double>> cells;
+            std::vector<Cell> cells;
             for (const auto& occurrence : table.occurrenceRows())
-                cells.push_back({itemName(occurrence.childGuid), static_cast<double>(occurrence.weight)});
+                cells.push_back({itemName(occurrence.childGuid), repeatSuffix(*selection, occurrence),
+                                 static_cast<double>(occurrence.weight)});
             paintCells(painter, band(0), cells);
             break;
         }
         case SelectionMode::Sequence: {
-            std::vector<std::pair<QString, double>> cells;
+            std::vector<Cell> cells;
             const auto occurrences = table.occurrenceRows();
             for (size_t index = 0; index < occurrences.size(); ++index)
-                cells.push_back({QStringLiteral("%1 %2").arg(index + 1).arg(itemName(occurrences[index].childGuid)), 1.0});
+                cells.push_back({QStringLiteral("%1 %2").arg(index + 1).arg(itemName(occurrences[index].childGuid)),
+                                 repeatSuffix(*selection, occurrences[index])});
             paintCells(painter, band(0), cells);
             break;
         }
         case SelectionMode::Match: {
-            std::vector<std::pair<QString, double>> cells;
+            std::vector<Cell> cells;
             for (const auto& rule : table.matchRows) {
                 QStringList conditions;
                 for (const auto& axis : data.matchAxes)
@@ -132,7 +162,7 @@ protected:
                         conditions.append(cellText(axis, cell->second));
                 cells.push_back({QStringLiteral("%1 → %2").arg(
                     conditions.isEmpty() ? QStringLiteral("*") : conditions.join(QStringLiteral(", ")),
-                    rule.target.isNull() ? QObject::tr("(none)") : itemName(rule.target)), 1.0});
+                    targetName(rule))});
             }
             paintCells(painter, band(0), cells);
             break;
@@ -151,6 +181,13 @@ protected:
     }
 
 private:
+    struct Cell
+    {
+        QString text;
+        QString suffix;
+        double weight = 1.0;
+    };
+
     const VSelection* boundSelection() const
     {
         const auto* item = item_.isNull() ? nullptr : ProjectManager::instance().findItemByGuid(item_);
@@ -173,14 +210,14 @@ private:
         return QRectF(0, row * pitch(), width(), pitch() + border()).adjusted(padding, padding, -padding, -padding);
     }
 
-    void paintCells(QPainter& painter, const QRectF& area, const std::vector<std::pair<QString, double>>& cells) const
+    void paintCells(QPainter& painter, const QRectF& area, const std::vector<Cell>& cells) const
     {
         double total = 0.0;
-        for (const auto& [text, weight] : cells) total += weight;
+        for (const auto& cell : cells) total += cell.weight;
         const auto& colors = ThemeManager::instance().colors();
         double left = area.left();
         for (size_t index = 0; index < cells.size(); ++index) {
-            const double width = total > 0.0 ? area.width() * cells[index].second / total : area.width() / cells.size();
+            const double width = total > 0.0 ? area.width() * cells[index].weight / total : area.width() / cells.size();
             const QRectF cell(left, area.top(), width, area.height());
             left += width;
             if (width <= 0.0) continue;
@@ -188,8 +225,12 @@ private:
             fill.setAlphaF(fill.alphaF() * 0.45);
             painter.fillRect(cell.adjusted(0.5, 0, -0.5, 0), fill);
             painter.setPen(colors.textPrimary);
-            painter.drawText(cell.adjusted(3, 0, -2, 0), Qt::AlignVCenter | Qt::AlignLeft,
-                painter.fontMetrics().elidedText(cells[index].first, Qt::ElideRight, static_cast<int>(cell.width() - 5)));
+            const auto metrics = painter.fontMetrics();
+            const int available = static_cast<int>(cell.width() - 5);
+            const QString name = metrics.elidedText(cells[index].text, Qt::ElideRight,
+                available - metrics.horizontalAdvance(cells[index].suffix));
+            painter.drawText(cell.adjusted(3, 0, -2, 0), Qt::AlignVCenter | Qt::AlignLeft, name.size() > 1
+                ? name + cells[index].suffix : metrics.elidedText(cells[index].text, Qt::ElideRight, available));
         }
     }
 
@@ -198,7 +239,7 @@ private:
 
 QString conditionText(const SelectionMatchRow& row, const SelectionData& data)
 {
-    QStringList parts{row.target.isNull() ? QObject::tr("(none)") : itemName(row.target)};
+    QStringList parts{targetName(row)};
     for (const auto& axis : data.matchAxes) {
         const auto cell = row.cells.find(axis);
         if (cell == row.cells.end()) continue;
@@ -207,9 +248,10 @@ QString conditionText(const SelectionMatchRow& row, const SelectionData& data)
     return parts.join(QStringLiteral(" · "));
 }
 
-std::vector<QStringList> selectionRows(SelectionMode mode, const std::vector<SelectionTable>& tables,
-                                       const SelectionData& data)
+std::vector<QStringList> selectionRows(const VSelection& selection, const std::vector<SelectionTable>& tables)
 {
+    const auto mode = selection.mode;
+    const auto& data = selection.selections;
     std::vector<QStringList> rows;
     const QString absent = QStringLiteral("—");
     if (mode == SelectionMode::Sequence) {
@@ -219,7 +261,8 @@ std::vector<QStringList> selectionRows(SelectionMode mode, const std::vector<Sel
             QStringList cells{QString::number(index + 1)};
             for (const auto& table : tables) {
                 const auto occurrences = table.occurrenceRows();
-                cells.append(index < occurrences.size() ? itemName(occurrences[index].childGuid) : absent);
+                cells.append(index < occurrences.size() ? itemName(occurrences[index].childGuid)
+                    + repeatSuffix(selection, occurrences[index]) : absent);
             }
             rows.push_back(cells);
         }
@@ -269,8 +312,11 @@ std::vector<QStringList> selectionRows(SelectionMode mode, const std::vector<Sel
     for (const auto& occurrence : occurrences) {
         QStringList cells{itemName(occurrence.childGuid)};
         for (const auto& table : tables) {
-            const auto* row = table.find(occurrence.stableOccurrenceOrdinal);
-            cells.append(row ? QString::number(row->weight) : absent);
+            const auto entries = table.occurrenceRows();
+            const auto row = std::find_if(entries.begin(), entries.end(), [&](const SelectionEntry& entry) {
+                return entry.stableOccurrenceOrdinal == occurrence.stableOccurrenceOrdinal;
+            });
+            cells.append(row == entries.end() ? absent : QString::number(row->weight) + repeatSuffix(selection, *row));
         }
         rows.push_back(cells);
     }
@@ -295,7 +341,7 @@ void showSelectionDifferences(const QUuid& owner, QGridLayout* layout, QWidget* 
     const QString title = selection->mode == SelectionMode::Sequence ? QStringLiteral("#")
         : selection->mode == SelectionMode::Match ? QObject::tr("Rule") : QObject::tr("Child");
     showPlatformComparison(layout, popup, title, values,
-                           identical ? std::vector<QStringList>{} : selectionRows(selection->mode, tables, data),
+                           identical ? std::vector<QStringList>{} : selectionRows(*selection, tables),
                            QObject::tr("All platforms use the same selection list"), Qt::AlignLeft);
 }
 
@@ -331,8 +377,6 @@ public:
             VSelection::schema(), QLatin1String("playType"));
         Q_ASSERT(playTypeDescriptor);
         playType_->setAccessibleName(playTypeDescriptor->label);
-        for (const EnumOption& option : playTypeDescriptor->options)
-            playType_->addItem(option.text, option.value);
         playTypeRow_ = makeInspectorFormRow(
             this, playTypeDescriptor->field, playTypeDescriptor->label,
             playType_, {}, occupiedSlots).row;
@@ -415,9 +459,9 @@ public:
             behavior_, QStringLiteral("resumeFromLast"),
             tr("Resume From Last"), resumeFromLast_, Qt::AlignLeft,
             occupiedSlots).row;
-        behaviorLayout->addWidget(resumeFromLastRow_);
         behaviorLayout->addWidget(avoidRepeatRow_);
         behaviorLayout->addWidget(memoryScopeRow_);
+        behaviorLayout->addWidget(resumeFromLastRow_);
         layout->addWidget(behavior_);
 
         connect(mode_, qOverload<int>(&QComboBox::currentIndexChanged),
@@ -646,12 +690,17 @@ private:
                 static_cast<int>(selection->variableResponse())));
         }
         const bool behavior = selection && !variableDriven;
-        playTypeRow_->setVisible(behavior);
-        playType_->setEnabled(behavior);
+        playTypeRow_->setVisible(selection && ContainerBehaviorSemantics::visibilityFor(*selection).playType);
         if (selection) {
             QSignalBlocker blocker(playType_);
-            playType_->setCurrentIndex(playType_->findData(
-                static_cast<int>(selection->playType)));
+            playType_->clear();
+            for (const EnumOption& option : playTypeOptions(selection->mode)) {
+                playType_->addItem(option.text, option.value);
+                playType_->setItemData(playType_->count() - 1,
+                    playTypeToolTip(selection->mode, option.value.toInt()), Qt::ToolTipRole);
+            }
+            playType_->setCurrentIndex(playType_->findData(selection->getField(QStringLiteral("playType"))));
+            playType_->setToolTip(playType_->currentData(Qt::ToolTipRole).toString());
         }
         behavior_->setVisible(behavior);
         placeholder_->setVisible(!selection);

@@ -79,11 +79,12 @@ void applyTrack(const QUuid& guid, const TrackState& state)
 
 void applyContainerFrame(const QUuid& guid, const std::optional<LayerFrame>& frame)
 {
-    ProjectItem* item = ProjectManager::instance().findItemByGuid(guid);
+    auto& manager = ProjectManager::instance();
+    ProjectItem* item = manager.findItemByGuid(guid);
     auto* selection = item ? item->comp<VSelection>() : nullptr;
     if (!selection) return;
     selection->frame = frame;
-    emit ProjectManager::instance().itemPropertyChanged(item, QStringLiteral("layer"));
+    emit manager.itemPropertyChanged(item, QStringLiteral("playType"));
 }
 
 class Steps
