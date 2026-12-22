@@ -15,6 +15,7 @@
 #include "Core/ProjectSerializer.h"
 #include "Core/ProjectUserData.h"
 #include "Core/UndoCommands.h"
+#include "Core/VoiceLimitResolution.h"
 
 #include <gtest/gtest.h>
 #include <QApplication>
@@ -249,6 +250,68 @@ TEST_F(ProjectPlatformCommand, VoiceLimitCommandsEditWholeOverridesAndReplay)
     EXPECT_EQ(authoredState(), edited);
     reopen();
     EXPECT_EQ(authoredState(), edited);
+}
+
+TEST_F(ProjectPlatformCommand, VoiceLimitPoolsFollowTheHierarchySwitchesAndPlatform)
+{
+    auto& actions = ActionManager::instance();
+    ASSERT_TRUE(actions.execute("create_project_platform",
+        {{"name", "Mobile"}, {"base_platform", "Android"}}, ActionSource::IPC).success);
+    const PlatformScope pc = project().platforms.front().id;
+    const PlatformScope mobile = project().platforms.back().id;
+    auto* sfx = manager().createItem(nullptr, "SFX", ProjectItem::Type::Layer);
+    auto* footsteps = manager().createItem(sfx, "Footsteps", ProjectItem::Type::Container);
+    auto* step = manager().createItem(footsteps, "FS_1", ProjectItem::Type::Sound);
+    auto* gunshot = manager().createItem(sfx, "Gunshot", ProjectItem::Type::Sound);
+    auto* explosion = manager().createItem(sfx, "Explosion", ProjectItem::Type::Container);
+    auto* boom = manager().createItem(explosion, "Boom_Low", ProjectItem::Type::Sound);
+    auto* music = manager().createItem(nullptr, "Music", ProjectItem::Type::Layer);
+    ASSERT_TRUE(sfx && footsteps && step && gunshot && explosion && boom && music);
+    const auto edit = [&](const ProjectItem* item, const char* property, const QJsonValue& value,
+                          PlatformScope platform = {}) {
+        QJsonObject args{{"id", item->guid().toString(QUuid::WithoutBraces)}, {"property", property}, {"value", value}};
+        if (platform) args.insert("platform_ids", QJsonArray{Platforms::idString(*platform)});
+        const auto result = actions.execute("set_item_property", args, ActionSource::IPC);
+        EXPECT_TRUE(result.success) << result.errorMessage.toStdString();
+    };
+    const auto limit = [&](const ProjectItem* item, int instances, PlatformScope platform = {}) {
+        edit(item, "voiceLimit", QJsonObject{{"enabled", true}, {"maxInstances", instances},
+            {"scope", "global"}, {"behavior", "rejectNew"}}, platform);
+    };
+    using Chain = std::vector<std::pair<QUuid, int>>;
+    const auto chain = [](const std::vector<VoiceLimitPool>& pools) {
+        Chain result;
+        for (const auto& pool : pools) result.emplace_back(pool.owner, pool.limit.maxInstances);
+        return result;
+    };
+    const auto pools = [&](const ProjectItem* item, PlatformScope platform) {
+        return chain(VoiceLimitResolution::pools(*item, platform));
+    };
+    EXPECT_TRUE(pools(step, pc).empty());
+
+    limit(sfx, 8);
+    limit(gunshot, 3);
+    EXPECT_EQ(pools(step, pc), (Chain{{sfx->guid(), 8}}));
+    EXPECT_EQ(pools(gunshot, pc), (Chain{{gunshot->guid(), 3}, {sfx->guid(), 8}}));
+    EXPECT_EQ(chain(VoiceLimitResolution::parentPools(*gunshot, pc)), (Chain{{sfx->guid(), 8}}));
+    edit(gunshot, "shareParentVoiceLimit", false);
+    EXPECT_EQ(pools(gunshot, pc), (Chain{{gunshot->guid(), 3}}));
+    EXPECT_TRUE(VoiceLimitResolution::parentPools(*gunshot, pc).empty());
+    edit(gunshot, "voiceLimitEnabled", false);
+    EXPECT_TRUE(pools(gunshot, pc).empty());
+
+    limit(explosion, 4);
+    edit(explosion, "shareParentVoiceLimit", false);
+    limit(boom, 1);
+    EXPECT_EQ(pools(boom, pc), (Chain{{boom->guid(), 1}, {explosion->guid(), 4}}));
+
+    limit(footsteps, 4);
+    limit(footsteps, 2, mobile);
+    EXPECT_EQ(pools(step, pc), (Chain{{footsteps->guid(), 4}, {sfx->guid(), 8}}));
+    EXPECT_EQ(pools(step, mobile), (Chain{{footsteps->guid(), 2}, {sfx->guid(), 8}}));
+
+    ASSERT_TRUE(manager().moveItem(footsteps, music));
+    EXPECT_EQ(pools(step, pc), (Chain{{footsteps->guid(), 4}}));
 }
 
 TEST_F(ProjectPlatformCommand, GlobalMaxVoiceInstancesArePerPlatformAndFollowUndoSaveAndDiscard)
