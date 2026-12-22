@@ -47,6 +47,10 @@
         <file alias="container-sequence-queue.svg">Resources/icons/container-sequence-queue.svg</file>
         <file alias="container-match.svg">Resources/icons/container-match.svg</file>
         <file alias="container-blend.svg">Resources/icons/container-blend.svg</file>
+        <file alias="container-part-random.svg">Resources/icons/container-part-random.svg</file>
+        <file alias="container-part-sequence.svg">Resources/icons/container-part-sequence.svg</file>
+        <file alias="container-part-match.svg">Resources/icons/container-part-match.svg</file>
+        <file alias="container-part-blend.svg">Resources/icons/container-part-blend.svg</file>
         <file alias="copy.svg">Resources/icons/copy.svg</file>
         <file alias="minimize.svg">Resources/icons/minimize.svg</file>
         <file alias="minus.svg">Resources/icons/minus.svg</file>

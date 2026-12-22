@@ -7,6 +7,7 @@
 #include "../Components/VMixNode.h"
 #include "../Components/VTrack.h"
 #include "../ProjectManager.h"
+#include "../PartLayer.h"
 #include "../PhysicalFolderOperations.h"
 #include "../UndoCommands.h"
 
@@ -167,9 +168,9 @@ SegmentTimeSnapshot captureSegmentTime(ProjectItem* segment)
     const auto* timeline = segment->comp<VSegment>();
     snapshot.segmentTime = timeline->segmentTime;
     snapshot.markers = timeline->markers;
-    for (const auto& child : segment->children)
-        if (const auto* track = child->comp<VTrack>())
-            snapshot.tracks.insert(child->guid, track->clips);
+    PartLayer::visitPartTracks(*segment, [&snapshot](const ProjectItem& track) {
+        snapshot.tracks.insert(track.guid, track.comp<VTrack>()->clips);
+    });
     return snapshot;
 }
 
@@ -191,20 +192,18 @@ bool segmentReaches(ProjectManager* projectManager,
         if (!current || visited.contains(current->guid))
             continue;
         visited.insert(current->guid);
-        for (const auto& child : current->children) {
-            if (!child || child->type != ProjectItem::Type::Track)
-                continue;
-            const auto* timeline = child->comp<VTrack>();
+        PartLayer::visitPartTracks(*current, [&](const ProjectItem& track) {
+            const auto* timeline = track.comp<VTrack>();
             if (!timeline)
-                continue;
-            const ClipLedger& clips = child.get() == replacedTrack
+                return;
+            const ClipLedger& clips = &track == replacedTrack
                 ? replacement : timeline->clips;
             for (const Clip& clip : clips.items) {
                 const ProjectItem* referenced = projectManager->findItemByGuid(clip.targetGuid);
                 if (referenced && referenced->type == ProjectItem::Type::Segment)
                     stack.push_back(referenced);
             }
-        }
+        });
     }
     return false;
 }
@@ -233,8 +232,8 @@ void applySegmentTime(const QUuid& segmentGuid,
 
 SegmentTimeSpec timeSpecForTrackParent(const ProjectItem* parent)
 {
-    if (parent && parent->type == ProjectItem::Type::Segment)
-        if (const auto* timeline = parent->comp<VSegment>())
+    if (const ProjectItem* segment = PartLayer::owningSegmentUnder(parent))
+        if (const auto* timeline = segment->comp<VSegment>())
             return timeline->segmentTime;
     return {};
 }
@@ -302,8 +301,7 @@ TimelineValidation validateClipPlacement(ProjectManager* projectManager,
                 QStringLiteral("Clip start must be at or after zero"),
                 static_cast<int>(index));
     }
-    ProjectItem* hostSegment = track->parent && track->parent->type == ProjectItem::Type::Segment
-        ? track->parent : nullptr;
+    const ProjectItem* hostSegment = PartLayer::owningSegment(*track);
     if (!hostSegment)
         return TimelineValidation::success();
     for (const Clip& clip : clips.items) {

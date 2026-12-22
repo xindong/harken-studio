@@ -482,7 +482,7 @@ struct Builder
             break;
         case ProjectItem::Type::Segment:
             for (const auto& child : item.children) {
-                if (!child || child->type != ProjectItem::Type::Track)
+                if (!child)
                     continue;
                 std::vector<harken::studio::types::ObjectId> childPath = path;
                 childPath.push_back(child->runtimeId());

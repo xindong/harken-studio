@@ -7,6 +7,7 @@
 #include "../BusRouteGraph.h"
 #include "../ItemTypeCatalog.h"
 #include "../ItemPropertySchema.h"
+#include "../PartLayer.h"
 #include "../ProjectManager.h"
 #include "../ProjectTemplateLoader.h"
 #include "../AssetPipeline/PathUtils.h"
@@ -2165,8 +2166,8 @@ void registerProjectActions(ActionManager& mgr,
                 if (!source.ok) return {false, {{"candidates", source.candidates}}, source.errorCode, source.errorMessage};
                 const auto destination = resolveProjectSelector(project, row.value("destination_track").toString(), ProjectItem::Type::Track);
                 if (!destination.ok) return {false, {{"candidates", destination.candidates}}, destination.errorCode, destination.errorMessage};
-                if (source.item != destination.item && (!source.item->parent || source.item->parent != destination.item->parent
-                        || source.item->parent->type != ProjectItem::Type::Segment))
+                if (source.item != destination.item && (!PartLayer::isPart(*source.item)
+                        || PartLayer::owningSegment(*source.item) != PartLayer::owningSegment(*destination.item)))
                     return {false, {}, "INVALID_ARGUMENTS", "A cross-track move requires tracks of the same Segment"};
                 moves.push_back({source.item->guid, destination.item->guid, QUuid(row.value("clip_guid").toString()),
                                  row.value("start").toInteger(-1)});

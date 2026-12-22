@@ -5,6 +5,7 @@
 #include "Components/VSpatial.h"
 #include "Components/VTrack.h"
 #include "ItemTypeCatalog.h"
+#include "PartLayer.h"
 #include "PlayablePropertyAuthoringV1.h"
 
 #include <QSet>
@@ -66,6 +67,15 @@ struct PlacementMaterialization
     std::vector<const ProjectItem*> items;
 };
 
+void appendAncestorsUpTo(std::vector<const ProjectItem*>* items,
+                         const ProjectItem& item, const ProjectItem& last)
+{
+    for (const ProjectItem* ancestor = item.parent; ancestor; ancestor = ancestor->parent) {
+        items->push_back(ancestor);
+        if (ancestor == &last) return;
+    }
+}
+
 PlacementMaterialization materializePlacement(
     const ProjectItem* subject, const PlacementContext& placement,
     const PlacementItemResolver& resolveItem)
@@ -83,10 +93,9 @@ PlacementMaterialization materializePlacement(
     }
 
     QUuid expectedTarget = subject->guid;
-    if (subject->type == ProjectItem::Type::Track && subject->parent
-        && subject->parent->type == ProjectItem::Type::Segment) {
-        result.items.push_back(subject->parent);
-        expectedTarget = subject->parent->guid;
+    if (const ProjectItem* segment = PartLayer::owningSegment(*subject)) {
+        appendAncestorsUpTo(&result.items, *subject, *segment);
+        expectedTarget = segment->guid;
     }
 
     const auto& occurrences = placement.occurrences();
@@ -141,10 +150,8 @@ PlacementMaterialization materializePlacement(
         }
 
         result.items.push_back(track);
-        const ProjectItem* segment = track->parent
-            && track->parent->type == ProjectItem::Type::Segment
-            ? track->parent : nullptr;
-        if (segment) result.items.push_back(segment);
+        const ProjectItem* segment = PartLayer::owningSegment(*track);
+        if (segment) appendAncestorsUpTo(&result.items, *track, *segment);
 
         if (index + 1 < occurrences.size()) {
             if (!segment) {

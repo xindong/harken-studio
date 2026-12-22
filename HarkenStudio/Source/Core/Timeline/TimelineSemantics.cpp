@@ -7,6 +7,7 @@
 #include "../Components/VTrack.h"
 #include "../ItemTypeCatalog.h"
 #include "../NumericFormat.h"
+#include "../PartLayer.h"
 #include "../ProjectTypes.h"
 
 #include <QHash>
@@ -72,7 +73,7 @@ TimelineValidation inspectTrack(const ProjectItem& track,
     if (track.type != ProjectItem::Type::Track)
         return TimelineValidation::failure(
             TimelineError::InvalidTargetType,
-            QStringLiteral("Segment children must be Track items"));
+            QStringLiteral("Clip placement requires a Track item"));
     const VTrack* timeline = track.comp<VTrack>();
     if (!timeline)
         return TimelineValidation::failure(
@@ -114,16 +115,11 @@ TimelineValidation inspectSegment(const ProjectItem& segment,
     if (!timeValidity) return timeValidity;
     const TimelineValidation markerValidity = timeline->markers.validate();
     if (!markerValidity) return markerValidity;
-    for (const auto& child : segment.children) {
-        if (!child)
-            return TimelineValidation::failure(
-                TimelineError::InvalidTargetType,
-                QStringLiteral("Segment contains an invalid child"));
-        const TimelineValidation trackValidity = inspectTrack(
-            *child, resolve, segmentTargets);
-        if (!trackValidity) return trackValidity;
-    }
-    return TimelineValidation::success();
+    TimelineValidation trackValidity;
+    PartLayer::visitPartTracks(segment, [&](const ProjectItem& track) {
+        if (trackValidity) trackValidity = inspectTrack(track, resolve, segmentTargets);
+    });
+    return trackValidity;
 }
 
 TimelineValidation validateSegmentGraph(
@@ -212,8 +208,11 @@ TimelineSemanticsResult resolveSegment(const ProjectItem& segment,
     const VSegment* timeline = segment.comp<VSegment>();
     TimelineSpan content;
     bool hasContent = false;
-    for (const auto& child : segment.children) {
-        const VTrack* trackTimeline = child->comp<VTrack>();
+    std::vector<const VTrack*> parts;
+    PartLayer::visitPartTracks(segment, [&parts](const ProjectItem& track) {
+        parts.push_back(track.comp<VTrack>());
+    });
+    for (const VTrack* trackTimeline : parts) {
         const TimelineSemanticsResult track = TimelineSemantics::contentBounds(
             trackTimeline->clips, timeline->segmentTime);
         if (!track) return track;

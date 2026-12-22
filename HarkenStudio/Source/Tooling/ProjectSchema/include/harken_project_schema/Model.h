@@ -57,12 +57,12 @@ enum class ContentKind : std::uint32_t {
 //   Layer     -> Layer | Sound | Container | Track | Segment
 //   Container -> Sound | Container | Track | Segment         (never a Layer)
 //   Track     -> Sound | Container | Segment                 (never a Track, never a Layer)
-//   Segment     -> Track                                     (only Tracks)
+//   Segment   -> Track | Container                           (the parts of the Segment)
 //   Sound     -> nothing
 //
 // The two absences that carry the most contract weight are Track never owning a
 // Track (Tracks are flat; deeper structure is Track<->Segment content nesting)
-// and Segment owning only Tracks.
+// and Segment never owning content without a Track around it.
 inline bool MayOwn(ContentKind owner, ContentKind child) {
     switch (owner) {
         case ContentKind::Layer:
@@ -74,7 +74,7 @@ inline bool MayOwn(ContentKind owner, ContentKind child) {
                    child == ContentKind::Container ||
                    child == ContentKind::Segment;
         case ContentKind::Segment:
-            return child == ContentKind::Track;
+            return child == ContentKind::Track || child == ContentKind::Container;
         case ContentKind::Sound:
             return false;
     }

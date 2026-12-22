@@ -147,6 +147,7 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PackGenerationRecord.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PlacementContext.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PlayablePropertyAuthoringV1.h
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PartLayer.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PlaybackReferenceValidation.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectContract.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectDataPolicy.h

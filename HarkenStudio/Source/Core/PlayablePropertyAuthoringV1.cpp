@@ -5,6 +5,7 @@
 #include "ComponentCatalog.h"
 #include "FilterSemantics.h"
 #include "ItemTypeCatalog.h"
+#include "PartLayer.h"
 #include "PlacementContext.h"
 #include "PlaybackReferenceValidation.h"
 #include "ProjectTypes.h"
@@ -930,8 +931,8 @@ PlayablePropertyAuthoringV1::resolveSource(
     const auto& occurrences = placement->occurrences();
     if (occurrences.empty()) return std::nullopt;
     ProjectItem* outerTrack = resolveItem(occurrences.back().trackGuid);
-    ProjectItem* outerSegment = outerTrack ? outerTrack->parent : nullptr;
-    if (!outerTrack || !outerSegment || outerSegment->type != ProjectItemType::Segment)
+    ProjectItem* outerSegment = outerTrack ? PartLayer::owningSegment(*outerTrack) : nullptr;
+    if (!outerSegment)
         return std::nullopt;
     if (!inherits) return localSource();
 
