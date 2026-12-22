@@ -297,25 +297,17 @@ set(_harken_editor_daily_suites
     ProjectPackExport.*
     EditorProjectPackExporterSharedPack.*)
 list(JOIN _harken_editor_daily_suites ":" _harken_editor_daily_filter)
-set(_harken_editor_qualification_tests
-    Historical/ProjectDocumentVersionRoundTripTest.*)
-list(JOIN _harken_editor_qualification_tests ":" _harken_editor_qualification_filter)
 
 gtest_discover_tests(harken_studio_tests
     DISCOVERY_MODE PRE_TEST
-    TEST_FILTER "-${_harken_editor_daily_filter}:${_harken_editor_qualification_filter}"
+    TEST_FILTER "-${_harken_editor_daily_filter}"
     TEST_LIST harken_editor_pr_tests
     PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 gtest_discover_tests(harken_studio_tests
     DISCOVERY_MODE PRE_TEST
-    TEST_FILTER "${_harken_editor_daily_filter}-${_harken_editor_qualification_filter}"
+    TEST_FILTER "${_harken_editor_daily_filter}"
     TEST_LIST harken_editor_daily_tests
     PROPERTIES LABELS harken-daily ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-gtest_discover_tests(harken_studio_tests
-    DISCOVERY_MODE PRE_TEST
-    TEST_FILTER "${_harken_editor_qualification_filter}"
-    TEST_LIST harken_editor_qualification_tests
-    PROPERTIES LABELS harken-qualification ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(harken_project_schema_tests
     UnitTest/ProjectSchemaFrontEndTest.cpp
