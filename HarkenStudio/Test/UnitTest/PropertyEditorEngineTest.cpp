@@ -17,12 +17,16 @@
 #include "Core/ProjectManager.h"
 #include "Core/ProjectSerializer.h"
 #include "Core/UndoCommands.h"
+#include "Core/VoiceLimitAuthoring.h"
+#include "Widgets/Selector/ObjectRefNavigation.h"
+#include "Widgets/Shared/PlatformLocalMarker.h"
 #include "Support/ProjectPlatformTestUtils.h"
 #include "ProjectTypes.h"
 
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QComboBox>
 #include <QEvent>
 #include <QImage>
 #include <QLabel>
@@ -30,6 +34,7 @@
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QScopeGuard>
+#include <QSpinBox>
 #include <QTemporaryDir>
 #include <QToolButton>
 
@@ -286,4 +291,228 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     history.redo();
     EXPECT_EQ(stream->checkState(), Qt::Checked);
     EXPECT_EQ(separate->checkState(), Qt::PartiallyChecked);
+}
+
+namespace {
+
+class VoiceLimitInspector : public testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        using namespace harken::studio;
+        ensureApp();
+        registerBuiltinInspectorCustomizations();
+        if (manager.isProjectOpen()) manager.closeProject();
+        PlatformContextService::instance().setStorageForTesting(std::make_unique<MemorySettingsStorage>());
+        ActionManager::instance().clearAllForTesting();
+        registerProjectActions(ActionManager::instance(), &manager, nullptr);
+        ASSERT_TRUE(directory.isValid());
+        ProjectConfig config;
+        config.name = QStringLiteral("VoiceLimitInspector");
+        config.location = directory.path();
+        config.platforms = HarkenTest::platforms({"Windows", "Android"});
+        ASSERT_TRUE(manager.createProject(config));
+        PlatformContextService::instance().setPrimary(HarkenTest::PlatformIds::Windows);
+        layer = manager.createItem(nullptr, "SFX", ProjectItem::Type::Layer);
+        first = manager.createItem(layer, "Gunshot", ProjectItem::Type::Sound);
+        second = manager.createItem(layer, "Rain", ProjectItem::Type::Sound);
+        ASSERT_TRUE(layer && first && second);
+        history.clear();
+        panel = std::make_unique<InspectorPanel>();
+    }
+
+    void TearDown() override
+    {
+        panel.reset();
+        history.clear();
+        if (manager.isProjectOpen()) manager.closeProject();
+        harken::studio::ActionManager::instance().clearAllForTesting();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+
+    // Each panel only shows one object type, so object names are unique in it.
+    template <class T>
+    static T* control(QWidget& host, const char* field)
+    {
+        auto* widget = host.findChild<QWidget*>(QStringLiteral("prop_") + QLatin1String(field));
+        if (!widget) return nullptr;
+        auto* typed = qobject_cast<T*>(widget);
+        return typed ? typed : widget->parentWidget()->findChild<T*>();
+    }
+
+    static bool shareRowHidden(QWidget& host)
+    {
+        return host.findChild<QLabel*>("label_shareParentVoiceLimit")->parentWidget()->isHidden();
+    }
+
+    bool set(const harken::studio::ProjectItem* item, const char* property, const QJsonValue& value)
+    {
+        return harken::studio::ActionManager::instance().execute("set_item_property",
+            {{"id", item->guid().toString(QUuid::WithoutBraces)}, {"property", property}, {"value", value}},
+            harken::studio::ActionSource::IPC).success;
+    }
+
+    harken::studio::VoiceLimit limit(const harken::studio::ProjectItem* item,
+                                     harken::studio::PlatformScope platform = {})
+    {
+        return harken::studio::VoiceLimitAuthoring::effectiveLimit(*item, platform);
+    }
+
+    harken::studio::ProjectManager& manager = harken::studio::ProjectManager::instance();
+    harken::studio::UndoRedoManager& history = harken::studio::UndoRedoManager::instance();
+    QTemporaryDir directory;
+    harken::studio::ProjectItem* layer = nullptr;
+    harken::studio::ProjectItem* first = nullptr;
+    harken::studio::ProjectItem* second = nullptr;
+    std::unique_ptr<harken::studio::InspectorPanel> panel;
+};
+
+}
+
+TEST_F(VoiceLimitInspector, SwitchesAreIndependentAndParentLimitsStayCurrent)
+{
+    using namespace harken::studio;
+    ObjectRefNavigation navigation(panel.get());
+    QUuid located;
+    QObject::connect(&navigation, &ObjectRefNavigation::locateRequested, &navigation,
+                     [&](const RefId& ref) { located = ref.guid; });
+    panel->showItemInspector(first);
+    auto* share = control<QCheckBox>(*panel, "shareParentVoiceLimit");
+    auto* own = control<QCheckBox>(*panel, "voiceLimitEnabled");
+    auto* instances = control<QSpinBox>(*panel, "voiceLimitMaxInstances");
+    auto* scope = control<QComboBox>(*panel, "voiceLimitScope");
+    auto* behavior = control<QComboBox>(*panel, "voiceLimitBehavior");
+    auto* parents = control<QLabel>(*panel, "parentVoiceLimits");
+    ASSERT_TRUE(share && own && instances && scope && behavior && parents);
+    const auto unlimited = parents->text();
+    EXPECT_FALSE(shareRowHidden(*panel));
+    EXPECT_TRUE(share->isChecked());
+    EXPECT_FALSE(own->isChecked());
+    for (auto* widget : std::initializer_list<QWidget*>{instances, scope, behavior}) EXPECT_FALSE(widget->isEnabled());
+    EXPECT_EQ(instances->value(), 32);
+    EXPECT_EQ(scope->currentText(), "Global");
+    EXPECT_EQ(behavior->currentText(), "Reject New");
+
+    own->click();
+    instances->setValue(3);
+    scope->setCurrentIndex(scope->findText("Per Emitter"));
+    behavior->setCurrentIndex(behavior->findText("Stop Oldest"));
+    const VoiceLimit authored{true, 3, VoiceLimitScope::PerEmitter, VoiceLimitBehavior::StopOldest};
+    EXPECT_EQ(limit(first), authored);
+    EXPECT_TRUE(share->isChecked());
+    EXPECT_EQ(history.undoStack()->count(), 4);
+    own->click();
+    EXPECT_FALSE(instances->isEnabled());
+    EXPECT_EQ(instances->value(), 3);
+    history.undo();
+    EXPECT_TRUE(own->isChecked());
+    EXPECT_TRUE(instances->isEnabled());
+
+    ASSERT_TRUE(set(layer, "voiceLimitMaxInstances", 8));
+    EXPECT_EQ(parents->text(), unlimited);
+    ASSERT_TRUE(set(layer, "voiceLimitEnabled", true));
+    EXPECT_TRUE(parents->text().contains("SFX") && parents->text().contains("8")) << parents->text().toStdString();
+    EXPECT_TRUE(parents->isEnabled());
+    emit parents->linkActivated(layer->guid().toString(QUuid::WithoutBraces));
+    EXPECT_EQ(located, layer->guid());
+    ASSERT_TRUE(manager.renameItem(layer, "Effects"));
+    EXPECT_TRUE(parents->text().contains("Effects"));
+    share->click();
+    EXPECT_EQ(parents->text(), unlimited);
+    EXPECT_EQ(limit(first), authored);
+    history.undo();
+    EXPECT_TRUE(share->isChecked());
+    EXPECT_NE(parents->text(), unlimited);
+
+    InspectorPanel layerPanel;
+    layerPanel.showItemInspector(layer);
+    EXPECT_TRUE(shareRowHidden(layerPanel));
+    EXPECT_TRUE(control<QCheckBox>(layerPanel, "voiceLimitEnabled")->isChecked());
+}
+
+TEST_F(VoiceLimitInspector, PlatformOverrideCoversTheWholeOwnLimit)
+{
+    using namespace harken::studio;
+    auto& platforms = PlatformContextService::instance();
+    const auto windows = HarkenTest::PlatformIds::Windows;
+    const auto android = HarkenTest::PlatformIds::Android;
+    ASSERT_TRUE(set(first, "voiceLimitEnabled", true));
+    panel->showItemInspector(first);
+    auto* own = control<QCheckBox>(*panel, "voiceLimitEnabled");
+    auto* instances = control<QSpinBox>(*panel, "voiceLimitMaxInstances");
+    ASSERT_TRUE(own && instances);
+    platforms.setPrimary(android);
+    ASSERT_TRUE(PlatformLocalState::setLocal(*manager.currentProject(), *first,
+        {PlatformLocalAddress::Kind::VoiceLimit, "voiceLimitMaxInstances"}, android).success);
+    instances->setValue(2);
+    own->click();
+    EXPECT_EQ(limit(first, android), (VoiceLimit{false, 2}));
+    EXPECT_EQ(limit(first, windows), (VoiceLimit{true, 32}));
+    platforms.setPrimary(windows);
+    EXPECT_TRUE(own->isChecked());
+    EXPECT_EQ(instances->value(), 32);
+    platforms.setPrimary(android);
+    EXPECT_FALSE(own->isChecked());
+    EXPECT_EQ(instances->value(), 2);
+    ASSERT_TRUE(PlatformLocalState::clearLocal(*first,
+        {PlatformLocalAddress::Kind::VoiceLimit, "voiceLimitEnabled"}, android).success);
+    EXPECT_TRUE(own->isChecked());
+    EXPECT_EQ(instances->value(), 32);
+}
+
+TEST_F(VoiceLimitInspector, SelectionEditsOneMemberAtomically)
+{
+    using namespace harken::studio;
+    ASSERT_TRUE(set(first, "voiceLimit", QJsonObject{{"enabled", true}, {"maxInstances", 3},
+        {"scope", "perEmitter"}, {"behavior", "stopOldest"}}));
+    ASSERT_TRUE(set(layer, "voiceLimitEnabled", true));
+    history.clear();
+    panel->showItemInspector(first);
+    panel->setFieldGroupSelection({first, second});
+    auto* share = control<QCheckBox>(*panel, "shareParentVoiceLimit");
+    auto* own = control<QCheckBox>(*panel, "voiceLimitEnabled");
+    auto* instances = control<QSpinBox>(*panel, "voiceLimitMaxInstances");
+    auto* scope = control<QComboBox>(*panel, "voiceLimitScope");
+    auto* parents = control<QLabel>(*panel, "parentVoiceLimits");
+    ASSERT_TRUE(share && own && instances && scope && parents);
+    EXPECT_EQ(own->checkState(), Qt::PartiallyChecked);
+    EXPECT_FALSE(instances->isEnabled());
+    EXPECT_EQ(instances->text(), "Mixed");
+    EXPECT_EQ(scope->currentIndex(), -1);
+    EXPECT_TRUE(parents->text().contains("SFX"));
+
+    own->click();
+    EXPECT_EQ(own->checkState(), Qt::Checked);
+    EXPECT_EQ(limit(second), (VoiceLimit{true, 32}));
+    EXPECT_EQ(history.undoStack()->count(), 1);
+    ASSERT_TRUE(instances->isEnabled());
+    instances->setValue(5);
+    EXPECT_EQ(limit(first), (VoiceLimit{true, 5, VoiceLimitScope::PerEmitter, VoiceLimitBehavior::StopOldest}));
+    EXPECT_EQ(limit(second), (VoiceLimit{true, 5}));
+    EXPECT_EQ(history.undoStack()->count(), 2);
+    history.undo();
+    EXPECT_EQ(limit(first).maxInstances, 3);
+    EXPECT_EQ(limit(second).maxInstances, 32);
+    EXPECT_EQ(instances->text(), "Mixed");
+    history.redo();
+    EXPECT_EQ(instances->value(), 5);
+
+    auto& actions = ActionManager::instance();
+    auto failing = *actions.findAction("set_item_property");
+    failing.handler = [original = failing.handler, rejected = second->guid()](const QJsonObject& args) {
+        return QUuid(args.value("id").toString()) == rejected
+            ? ActionResult{false, {}, "REJECTED", "Rejected"} : original(args);
+    };
+    actions.registerAction(failing);
+    instances->setValue(9);
+    EXPECT_EQ(limit(first).maxInstances, 5);
+    EXPECT_EQ(limit(second).maxInstances, 5);
+    EXPECT_EQ(instances->value(), 5);
+    EXPECT_EQ(history.undoStack()->count(), 2);
+
+    panel->setFieldGroupSelection({first, layer});
+    EXPECT_FALSE(shareRowHidden(*panel));
+    EXPECT_FALSE(share->isEnabled());
+    EXPECT_TRUE(own->isEnabled());
 }

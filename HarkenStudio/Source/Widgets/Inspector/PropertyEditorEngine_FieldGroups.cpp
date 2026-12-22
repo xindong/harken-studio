@@ -12,6 +12,7 @@
 #include "Drawers/ListFieldDrawer.h"
 #include "Widgets/Shared/PlatformLocalMarker.h"
 #include "Core/FilterAuthoring.h"
+#include "Core/VoiceLimitAuthoring.h"
 #include "Widgets/Common/CollapsibleSection.h"
 #include "Widgets/Common/ParameterBinding.h"
 #include "Widgets/Common/ParameterSlider.h"
@@ -175,7 +176,7 @@ bool PropertyEditorEngine::supportsPlatformLocal(const QString& field) const
         return !property || (FieldGroupFieldMask(static_cast<harkenplayableproperties::PlayablePropertyIdV1>(property->id))
             & FieldGroupPlatformMask(*group)) != 0;
     }
-    if (field == QLatin1String("filter")) return true;
+    if (field == QLatin1String("filter") || VoiceLimitAuthoring::isLimitMember(field)) return true;
     const auto* property = PlayablePropertyAuthoringV1::fieldByName(field);
     return property && !PlayablePropertyAuthoringV1::isComponentStored(property->id)
         && PlayablePropertyAuthoringV1::isEditorExposed(property->id)
@@ -192,6 +193,10 @@ std::optional<PlatformLocalAddress> PropertyEditorEngine::platformLocalAddress(c
         return PlatformLocalAddress{Kind::GroupField, field, *group, found->second.view.canInherit};
     }
     if (FilterAuthoring::isField(field)) return PlatformLocalAddress{Kind::Filter, field};
+    if (VoiceLimitAuthoring::isLimitMember(field)) {
+        if (fieldGroupSelection_.size() > 1) return {};
+        return PlatformLocalAddress{Kind::VoiceLimit, field};
+    }
     return PlatformLocalAddress{Kind::Property,
         QString::fromLatin1(PlayablePropertyAuthoringV1::fieldByName(field)->fieldName)};
 }
@@ -327,6 +332,8 @@ void PropertyEditorEngine::setFieldGroupSelection(const QList<ProjectItem*>& ite
     if (selected == fieldGroupSelection_) return;
     fieldGroupSelection_ = std::move(selected);
     refreshFieldGroups();
+    voiceLimitError_.clear();
+    refreshVoiceLimit();
 }
 
 void PropertyEditorEngine::cancelGroupEdits(bool preserveListRows)
@@ -696,6 +703,8 @@ PropertyEditorEngine::FieldAccess PropertyEditorEngine::fieldAccess(const FieldB
     if (!binding.editCondition.isEmpty()
         && !evalCondition(binding.editCondition, [this](const QString& field) { return readField(field); }))
         return FieldAccess::Disabled;
+    if (voiceLimitField(binding.field))
+        return voiceLimitEditable(binding.field) ? FieldAccess::Editable : FieldAccess::Disabled;
     const auto group = fieldGroup(binding.field);
     if (!group) return FieldAccess::Editable;
     const auto found = groupBindings_.find(*group);
@@ -713,6 +722,10 @@ void PropertyEditorEngine::commitFieldChange(
     const auto found = std::find_if(bindings_.begin(), bindings_.end(),
         [&](const FieldBinding& binding) { return binding.field == field && (!source || binding.widget == source); });
     if (found == bindings_.end() || !canEditField(*found)) return;
+    if (voiceLimitField(field)) {
+        commitVoiceLimit(field, value);
+        return;
+    }
     const auto group = fieldGroup(field);
     if (!group) {
         if (currentItem_->type == ProjectItem::Type::Bus

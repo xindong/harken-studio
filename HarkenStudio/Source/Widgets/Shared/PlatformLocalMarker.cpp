@@ -273,6 +273,8 @@ std::function<QString(const QVariant&)> PlatformLocalMarker::formatterFor(const 
             return target ? target->name() : tr("Missing");
         }
         if (descriptor.type == PropType::Bool) return value.toBool() ? tr("On") : tr("Off");
+        for (const auto& option : descriptor.options)
+            if (option.value == value) return option.text;
         for (const auto& segment : descriptor.segments)
             if (!segment.numeric && segment.value.toDouble() == value.toDouble()) return segment.text;
         const int decimals = descriptor.type == PropType::Int ? 0 : descriptor.decimals;

@@ -7,6 +7,7 @@
 #include "Core/PlayablePropertyAuthoringV1.h"
 #include "Core/FieldGroups.h"
 #include "SendsFieldSchema.h"
+#include "VoiceLimitFieldSchema.h"
 #include "EffectsFieldSchema.h"
 #include "ProjectItemInspectorRows.h"
 #include "Shared/SchemaFieldPick.h"
@@ -86,6 +87,7 @@ inline PropertySchema contentObjectInspectorRows(ProjectItem::Type type)
         mediaLoading.flags.serialize = false;
         out.push_back(std::move(mediaLoading));
     }
+    for (auto& row : voiceLimitInspectorRows()) out.push_back(std::move(row));
     out.push_back(notesInspectorDescriptor());
     return out;
 }

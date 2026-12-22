@@ -20,6 +20,8 @@
 #include "Core/ProjectTypes.h"
 #include "Core/PropertyEditSession.h"
 #include "Core/FilterAuthoring.h"
+#include "VoiceLimitFieldSchema.h"
+#include "Widgets/Selector/ObjectRefNavigation.h"
 #include "Widgets/FilterEditor/FilterPreviewField.h"
 #include "Core/BindingContract.h"
 #include "Core/BindingEditing.h"
@@ -223,6 +225,8 @@ PropertyEditorEngine::PropertyEditorEngine(QObject* parent)
         for (const auto& parameter : pending)
             if (parameter && parameter->isEditing()) parameter->commitEdit();
     });
+    connect(&ProjectManager::instance(), &ProjectManager::itemRenamed,
+            this, &PropertyEditorEngine::refreshVoiceLimit);
     connect(&PlatformContextService::instance(),
             &PlatformContextService::contextChanged,
             this, [this](const PlatformContext&) {
@@ -245,6 +249,7 @@ PropertyEditorEngine::PropertyEditorEngine(QObject* parent)
             refreshField(binding.field);
         }
         refreshFieldGroups();
+        refreshVoiceLimit();
         for (const auto& section : sectionBindings_) {
             if (section.provider && section.widget)
                 section.provider->bindGroups(section.widget, currentItem_, groupLookup());
@@ -407,6 +412,19 @@ QWidget* PropertyEditorEngine::buildField(const PropertyDescriptor& d, QWidget* 
                 emit externalEditorRequested(ExternalEditorSelection::filter(currentItem_->guid()));
         });
     }
+    else if (field == QLatin1String(kParentVoiceLimitsField))
+    {
+        auto* limits = new QLabel(parent);
+        limits->setObjectName(QStringLiteral("prop_") + field);
+        limits->setTextFormat(Qt::RichText);
+        limits->setWordWrap(true);
+        control = limits;
+        type = QStringLiteral("parent_voice_limits");
+        drawer = nullptr;
+        connect(limits, &QLabel::linkActivated, limits, [limits](const QString& link) {
+            ObjectRefNavigation::locate(limits, RefId::projectObject(QUuid(link)));
+        });
+    }
     else if (drawer)
     {
         auto descriptor = d;
@@ -466,7 +484,8 @@ QWidget* PropertyEditorEngine::buildField(const PropertyDescriptor& d, QWidget* 
         slider->binding()->setDefaultValue(d.def.isValid() ? d.def.toDouble() : 0.0);
         slider->binding()->setName(d.label.isEmpty() ? d.field : d.label);
     }
-    if (d.flags.readOnly && d.type != PropType::List && d.type != PropType::ObjectRef)
+    const bool readOnly = d.flags.readOnly && field != QLatin1String(kParentVoiceLimitsField);
+    if (readOnly && d.type != PropType::List && d.type != PropType::ObjectRef)
         control->setEnabled(false);
 
     auto* strip = new InspectorSlotStrip(parent);
@@ -543,6 +562,8 @@ QWidget* PropertyEditorEngine::buildField(const PropertyDescriptor& d, QWidget* 
         marker = new PlatformLocalMarker(row);
         marker->setValueFormatter(PlatformLocalMarker::formatterFor(d));
         if (qobject_cast<FilterPreviewField*>(control)) marker->setValuesView(showFilterDifferences);
+        if (voiceLimitField(field))
+            connect(marker, &PlatformLocalMarker::localChanged, this, &PropertyEditorEngine::refreshVoiceLimit);
     }
     auto fillValueColumn = [&](QWidget* w, Qt::Alignment align = {}) {
         auto* cell = new QWidget(row);
@@ -644,7 +665,7 @@ QWidget* PropertyEditorEngine::buildField(const PropertyDescriptor& d, QWidget* 
     b.bindingAddress = BindingContractSemantics::addressFromDescriptor(d, itemType_);
     b.editCondition = d.editCondition;
     b.domain = d.domain;
-    b.readOnly = d.flags.readOnly;
+    b.readOnly = readOnly;
     bindings_.push_back(std::move(b));
 
     if (drawer)
@@ -1263,6 +1284,7 @@ QVariant PropertyEditorEngine::readField(const QString& field) const
         return state ? state->value.toVariant() : QVariant{};
     }
     if (fieldGroup(field)) return groupFieldValue(field);
+    if (currentItem_ && voiceLimitField(field)) return voiceLimitValue(field);
     if (currentItem_ && currentItem_->type == ProjectItem::Type::Bus
         && (field == QLatin1String("sends") || field == QLatin1String("sidechains"))) {
         const auto* mix = currentItem_->comp<VMixNode>();
@@ -1344,7 +1366,7 @@ void PropertyEditorEngine::bindItem(ProjectItem* item)
         if (item && b.bindingAddress)
             b.bindingAddress->hostClass = BindingContractSemantics::hostClassOf(item->type);
         if (!b.widget) continue;
-        if (fieldGroup(b.field)) continue;
+        if (fieldGroup(b.field) || voiceLimitField(b.field)) continue;
         if (b.drawer) {
             b.drawer->bind(b.widget, readField(b.field), item);
         }
@@ -1377,6 +1399,8 @@ void PropertyEditorEngine::bindItem(ProjectItem* item)
     }
     updating_ = false;
     refreshPlatformMarkers();
+    voiceLimitError_.clear();
+    refreshVoiceLimit();
 
     for (const auto& s : sectionBindings_)
         if (s.provider && s.widget)
@@ -1420,6 +1444,10 @@ bool PropertyEditorEngine::refreshField(const QString& field)
     if (field == QLatin1String("fieldGroups") || field == QLatin1String("mediaLoading") || fieldGroup(field)) {
         refreshFieldGroups();
         return !groupBindings_.empty();
+    }
+    if (voiceLimitField(field)) {
+        refreshVoiceLimit();
+        return true;
     }
 
     for (const auto& binding : bindings_)
@@ -1486,7 +1514,8 @@ bool PropertyEditorEngine::playablePropertyEventRelated(
     ProjectItem* owner, const QString& field) const
 {
     if (owner && currentItem_
-        && (field == QLatin1String("fieldGroups") || field == QLatin1String("mediaLoading") || fieldGroup(field))) {
+        && (field == QLatin1String("fieldGroups") || field == QLatin1String("mediaLoading") || fieldGroup(field)
+            || voiceLimitField(field))) {
         for (const auto& guid : fieldGroupSelection_)
             for (auto* ancestor = ProjectManager::instance().findItemByGuid(guid);
                  ancestor; ancestor = ancestor->parent())
