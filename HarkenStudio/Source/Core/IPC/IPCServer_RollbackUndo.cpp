@@ -314,7 +314,8 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
         *rollbackStep = QJsonObject{
             {"kind", "restore_item_parent"},
             {"child_id", static_cast<qint64>(child->objectID)},
-            {"old_parent_id", static_cast<qint64>(oldParent->objectID)}
+            {"old_parent_id", static_cast<qint64>(oldParent->objectID)},
+            {"undo_position", UndoRedoManager::instance().undoStack()->position()}
         };
         const auto position = std::find_if(oldParent->children.begin(), oldParent->children.end(),
             [child](const auto& entry) { return entry.get() == child; });
@@ -652,6 +653,11 @@ bool IPCServer::executeRollbackStep(const QJsonObject& step, QString* error)
             return false;
         }
 
+        if (child->parent != oldParent
+            && UndoRedoManager::instance().undoStack()->revert(step.value("undo_position").toInteger(-1))
+            && child->parent == oldParent)
+            return true;
+
         ProjectItem* currentParent = child->parent;
         if (currentParent != oldParent)
         {
@@ -686,6 +692,7 @@ bool IPCServer::executeRollbackStep(const QJsonObject& step, QString* error)
                 ProjectManager::resyncItemToRuntime(currentParent);
             }
             emit ProjectManager::instance().itemMoved(child, currentParent, oldParent);
+            ProjectManager::instance().structure().settle();
         }
 
         ProjectManager::resyncItemToRuntime(oldParent);

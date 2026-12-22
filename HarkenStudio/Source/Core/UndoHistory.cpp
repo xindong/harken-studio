@@ -83,6 +83,7 @@ void UndoStack::trim()
     const int removed = count() - undoLimit_;
     commands_.erase(commands_.begin(), commands_.begin() + removed);
     index_ -= removed;
+    trimmed_ += removed;
     cleanIndex_ = cleanIndex_ < removed ? -1 : cleanIndex_ - removed;
 }
 
@@ -170,11 +171,20 @@ void UndoStack::redo()
     publish(before);
 }
 
+bool UndoStack::revert(qint64 position)
+{
+    const qint64 index = position - trimmed_;
+    if (index < 0 || index >= index_ || commands_[index]->isObsolete()) return false;
+    commands_[index]->undo();
+    return true;
+}
+
 void UndoStack::clear()
 {
     if (commands_.empty()) return;
     const auto before = state();
     macros_.clear();
+    trimmed_ += count();
     commands_.clear();
     index_ = 0;
     cleanIndex_ = 0;

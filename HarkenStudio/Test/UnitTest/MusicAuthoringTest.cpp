@@ -1,9 +1,13 @@
 #include "ActionManager.h"
+#include "AssetPipeline/ImportAssetsCommand.h"
+#include "AssetPipeline/MediaPool.h"
 #include "Components/VSegment.h"
 #include "Components/VSelection.h"
 #include "Components/VTime.h"
 #include "Components/VTrack.h"
+#include "Core/IPC/IPCServer.h"
 #include "Core/MemorySettingsStorage.h"
+#include "Core/ItemTypeCatalog.h"
 #include "Core/PartLayer.h"
 #include "Core/Timeline/TimeInheritance.h"
 #include "Core/Timeline/TimelineCoordinates.h"
@@ -14,6 +18,8 @@
 
 #include <gtest/gtest.h>
 
+#include <QDataStream>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -437,6 +443,164 @@ TEST_F(MusicAuthoringTest, CreatingInsideAPartContainerWrapsToo)
     });
     EXPECT_EQ(track->parent->name, QStringLiteral("Inner"));
     EXPECT_TRUE(PartLayer::isPart(*track->parent));
+}
+
+TEST_F(MusicAuthoringTest, ImportedAudioBecomesAPartOfItsOwnLength)
+{
+    MediaPool::instance();
+    auto* battle = create(nullptr, "Battle", Type::Segment);
+    auto* lead = create(battle, "Lead", Type::Container);
+    const QString path = directory_.filePath(QStringLiteral("OneSecond.wav"));
+    QFile file(path);
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    QByteArray bytes;
+    QDataStream stream(&bytes, QIODevice::WriteOnly);
+    stream.setByteOrder(QDataStream::LittleEndian);
+    constexpr quint32 rate = 48000;
+    const QByteArray samples(rate * 2, '\0');
+    stream.writeRawData("RIFF", 4);
+    stream << quint32(36 + samples.size());
+    stream.writeRawData("WAVEfmt ", 8);
+    stream << quint32(16) << quint16(1) << quint16(1) << rate << rate * 2 << quint16(2) << quint16(16);
+    stream.writeRawData("data", 4);
+    stream << quint32(samples.size());
+    stream.writeRawData(samples.constData(), static_cast<int>(samples.size()));
+    ASSERT_EQ(file.write(bytes), bytes.size());
+    file.close();
+
+    auto* binding = findFileBindingForItem(*manager().currentProject(), battle);
+    expectReversible("import", [&] {
+        ASSERT_EQ(ImportAssetsCommand::pushImport({path}, binding, lead)->importedIDs().size(), 1);
+    });
+    ASSERT_EQ(lead->children.size(), 1u);
+    const auto& track = *lead->children.front();
+    ASSERT_EQ(track.type, Type::Track);
+    const Clip& clip = track.comp<VTrack>()->clips.items.front();
+    EXPECT_EQ(clip.start, 0);
+    EXPECT_EQ(clip.duration, TimelineCoordinates::fromSeconds(1.0, battle->comp<VSegment>()->segmentTime).value);
+}
+
+TEST_F(MusicAuthoringTest, GoingIntoASegmentAndOutAgainKeepsSelectionRowsAndRules)
+{
+    auto* intensity = create(nullptr, "Intensity", Type::Variable);
+    auto* lead = create(nullptr, "Lead", Type::Container);
+    auto* low = create(lead, "LeadLow", Type::Sound);
+    auto* high = create(lead, "LeadHigh", Type::Sound);
+    ASSERT_TRUE(set(lead, "mode", 4).success);
+    ASSERT_TRUE(set(lead, "variableResponse", 1).success);
+    SelectionData selections = lead->comp<VSelection>()->selections;
+    DiscreteGridDef grid;
+    grid.addAxis(intensity->guid);
+    int value = 0;
+    for (const QUuid& target : {low->guid, high->guid, QUuid{}}) {
+        grid.addRow(target);
+        grid.setCell(value, 0, value + 1);
+        ++value;
+    }
+    ASSERT_TRUE(selections.setMatchGrid(grid));
+    ASSERT_TRUE(set(lead, "selections", selections.toJson()).success);
+    TransitionTableDef table = canonicalTransitionTable();
+    table.rules.front().exitAt = TransitionExitAt::NextMeasure;
+    TransitionRuleDef silence = canonicalTransitionRule();
+    silence.target = TransitionEndpoint::none();
+    silence.exitAt = TransitionExitAt::NextMeasure;
+    silence.fadeOut.durationSeconds = 0.2f;
+    ASSERT_TRUE(table.addRule(silence));
+    ASSERT_TRUE(set(lead, "transitions", table.toJson()).success);
+    auto* battle = create(nullptr, "Battle", Type::Segment);
+    create(battle, "Drums", Type::Track);
+
+    const auto& selection = *lead->comp<VSelection>();
+    const auto enterAt = [&] {
+        return TransitionSemantics::effectiveRule(selection, selection.transitions.rules.front()).enterAt.value;
+    };
+    expectReversible("drag into the Segment", [&] { ASSERT_TRUE(manager().moveItem(lead, battle)); });
+    const auto rowsInside = selection.selections.match.shared.matchRows;
+    EXPECT_EQ(rowsInside[0].target, lead->children[0]->guid);
+    EXPECT_EQ(rowsInside[1].target, lead->children[1]->guid);
+    EXPECT_TRUE(rowsInside[2].target.isNull());
+    EXPECT_EQ(selection.transitions, table);
+    EXPECT_EQ(enterAt(), TransitionEnterAt::SamePosition);
+
+    const int64_t exit = exitOf(battle);
+    expectReversible("drag out again", [&] {
+        ASSERT_TRUE(manager().moveItemToBucketRoot(lead, QString::fromLatin1(ItemTypeCatalog::kLayersFolderName)));
+    });
+    EXPECT_EQ(selection.selections.match.shared.matchRows, rowsInside);
+    EXPECT_EQ(selection.transitions, table);
+    EXPECT_EQ(enterAt(), TransitionEnterAt::EntryPoint);
+    for (const auto& child : lead->children) {
+        ASSERT_EQ(child->type, Type::Track);
+        EXPECT_EQ(TimelineCoordinates::fromNanoseconds(exitOf(child.get()),
+                      battle->comp<VSegment>()->segmentTime).value, exit);
+    }
+}
+
+TEST_F(MusicAuthoringTest, PartsKeepTheirPlaceWhenCutIntoAnotherSegment)
+{
+    auto* slow = create(nullptr, "Slow", Type::Segment);
+    auto* fast = create(nullptr, "Fast", Type::Segment);
+    ASSERT_TRUE(set(slow, "time", QJsonObject{{QStringLiteral("tempo"), 60}}).success);
+    ASSERT_TRUE(set(fast, "time", QJsonObject{{QStringLiteral("tempo"), 180}}).success);
+    auto* lead = create(slow, "Lead", Type::Container);
+    auto* high = create(lead, "High", Type::Track);
+    auto* hit = create(high, "Hit", Type::Sound);
+    place(high, hit, 960, 1920);
+    const auto seconds = [](const ProjectItem* segment, int64_t ticks) {
+        return *TimelineCoordinates::toSeconds(ticks, segment->comp<VSegment>()->segmentTime);
+    };
+    const auto clip = [&]() -> const Clip& { return high->comp<VTrack>()->clips.items.front(); };
+    const double start = seconds(slow, clip().start);
+    const double duration = seconds(slow, clip().duration);
+    const int64_t exit = 4800;
+    moveMarker(fast, MarkerKind::Exit, exit);
+    ASSERT_EQ(manager().setClipboard({lead}, ProjectManager::ClipboardOp::Cut), 1);
+    expectReversible("cut and paste", [&] { ASSERT_EQ(manager().pasteClipboard(fast).size(), 1u); });
+    EXPECT_NEAR(seconds(fast, clip().start), start, 1e-3);
+    EXPECT_NEAR(seconds(fast, clip().duration), duration, 1e-3);
+    EXPECT_EQ(exitOf(fast), exit);
+}
+
+TEST_F(MusicAuthoringTest, RolledBackAutomationMovesRestoreBothLayers)
+{
+    auto* home = create(nullptr, "Home", Type::Layer);
+    auto* lead = create(home, "Lead", Type::Container);
+    auto* seconds = create(lead, "Seconds", Type::Track);
+    auto* hit = create(seconds, "Hit", Type::Sound);
+    place(seconds, hit, -500000000LL, 4500000000LL);
+    create(lead, "Loose", Type::Sound);
+    auto* battle = create(nullptr, "Battle", Type::Segment);
+    ASSERT_TRUE(set(battle, "time", QJsonObject{{QStringLiteral("tempo"), 90}}).success);
+
+    registerContainerActions(ActionManager::instance(), &manager());
+    IPCServer server(nullptr, nullptr, CommandHost::Cli);
+    server.setProjectManager(&manager());
+    server.setAppState(IPCServer::AppState::Ready);
+    const auto handle = [](const ProjectItem* item) { return item->guid.toString(QUuid::WithoutBraces); };
+    const QJsonArray requests{
+        QJsonObject{{QStringLiteral("cmd"), QStringLiteral("add_child_to_container")},
+                    {QStringLiteral("args"), QJsonObject{{QStringLiteral("container_path"), handle(battle)},
+                                                         {QStringLiteral("child_path"), handle(lead)}}}},
+        QJsonObject{{QStringLiteral("cmd"), QStringLiteral("set_container_property")},
+                    {QStringLiteral("args"), QJsonObject{{QStringLiteral("container_path"), handle(lead)},
+                                                         {QStringLiteral("property"), QStringLiteral("volume")},
+                                                         {QStringLiteral("value"), -6.0}}}}};
+    const auto run = [&](const char* command, const QJsonObject& args) {
+        const auto response = server.dispatchCommand(QString::fromLatin1(command), args);
+        EXPECT_EQ(response.value(QStringLiteral("status")), QStringLiteral("ok"))
+            << command << QJsonDocument(response).toJson().toStdString();
+        return response.value(QStringLiteral("result")).toObject();
+    };
+    const std::string before = snapshot();
+    const QJsonObject transaction{{QStringLiteral("tx_id"),
+        run("preview_actions", {{QStringLiteral("actions"), requests}}).value(QStringLiteral("tx_id"))}};
+    run("confirm_actions", transaction);
+    run("apply_actions", transaction);
+    EXPECT_EQ(lead->parent, battle);
+    EXPECT_EQ(lead->children.back()->type, Type::Track);
+    run("rollback_actions", transaction);
+    EXPECT_EQ(snapshot(), before);
+    expectSettled();
 }
 
 TEST_F(MusicAuthoringTest, OnlyEditableTransitionFieldsAcceptEdits)
