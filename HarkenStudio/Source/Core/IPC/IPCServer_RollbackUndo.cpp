@@ -654,7 +654,7 @@ bool IPCServer::executeRollbackStep(const QJsonObject& step, QString* error)
         }
 
         if (child->parent != oldParent
-            && UndoRedoManager::instance().undoStack()->revert(step.value("undo_position").toInteger(-1))
+            && UndoRedoManager::instance().revert(step.value("undo_position").toInteger(-1))
             && child->parent == oldParent)
             return true;
 
@@ -692,7 +692,7 @@ bool IPCServer::executeRollbackStep(const QJsonObject& step, QString* error)
                 ProjectManager::resyncItemToRuntime(currentParent);
             }
             emit ProjectManager::instance().itemMoved(child, currentParent, oldParent);
-            ProjectManager::instance().structure().settle();
+            UndoRedoManager::instance().settle();
         }
 
         ProjectManager::resyncItemToRuntime(oldParent);

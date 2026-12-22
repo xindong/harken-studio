@@ -47,8 +47,13 @@ public:
     UndoStack* undoStack() { return &undoStack_; }
     
     void push(UndoCommand* command);
-    void setSettlement(std::function<void()> settle) { settle_ = std::move(settle); }
+    void setSettlement(std::function<void()> settle, std::function<void()> replayed)
+    {
+        settle_ = std::move(settle);
+        replayed_ = std::move(replayed);
+    }
     
+    void settle();
     void beginMacro(const QString& text);
     void endMacro();
     void clear();
@@ -58,6 +63,7 @@ public:
     bool canRedo() const;
     bool undo();
     bool redo();
+    bool revert(qint64 position);
     bool isClean() const;
     void setClean() { undoStack_.setClean(); }
     const QSet<QUuid>* currentAuthoringWriteSet() const { return authoringWriteSet_; }
@@ -78,6 +84,7 @@ private:
     
     UndoStack undoStack_;
     std::function<void()> settle_;
+    std::function<void()> replayed_;
     bool settling_ = false;
     bool clean_ = true;
     const QSet<QUuid>* authoringWriteSet_ = nullptr;

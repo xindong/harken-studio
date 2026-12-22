@@ -906,7 +906,9 @@ ProjectManager::ProjectManager(QObject* parent)
             refreshGroups();
     });
     connect(this, &ProjectManager::itemMoved, this, refreshGroups);
-    UndoRedoManager::instance().setSettlement([this] { if (m_currentProject) structure_.settle(); });
+    UndoRedoManager::instance().setSettlement(
+        [this] { if (m_currentProject) structure_.settle(); },
+        [this] { if (m_currentProject) structure_.replayed(); });
     initializeRuntimeSync();
     connect(this, &ProjectManager::itemPropertyPreviewed, this, [this](ProjectItem* item) {
         if (m_itemSaveState && item) m_itemSaveState->recordPreview(item->guid);
@@ -2905,8 +2907,9 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
     if (auto* variable = newItem->comp<VVariable>())
         VariableSemantics::initializeNewVariable(*variable, variableKind);
     if (auto* time = newItem->comp<VTime>()) {
-        time->inherit = parent && parent->type == ProjectItem::Type::Container
-            && TimeInheritance::carriesTime(*parent);
+        const bool part = type == ProjectItem::Type::Container && PartLayer::owningSegmentUnder(parent);
+        time->inherit = part || (parent && parent->type == ProjectItem::Type::Container
+                                 && TimeInheritance::carriesTime(*parent));
         time->effective = TimeInheritance::settingsFor(parent);
         if (!time->inherit) time->local = time->effective;
     }
@@ -3624,8 +3627,10 @@ int ProjectManager::deleteItems(const QList<ProjectItem*>& items)
 
     const bool macro = roots.size() > 1;
     if (macro) UndoRedoManager::instance().beginMacro(tr("Delete %1 items").arg(roots.size()));
+    structure_.hold();
     for (ProjectItem* item : roots)
         UndoRedoManager::instance().push(new DeleteProjectItemCommand(item));
+    structure_.release();
     if (macro) UndoRedoManager::instance().endMacro();
     return static_cast<int>(roots.size());
 }
@@ -4211,7 +4216,6 @@ int ProjectManager::setClipboard(const QList<ProjectItem*>& items, ClipboardOp o
                 emit errorOccurred(serializer->lastError());
                 return 0;
             }
-            LayerState::adopt(*snapshot);
             LayerState::carryOver(*it, *snapshot);
             auto groups = PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(it->type)
                 ? captureRootFieldGroups(it) : std::nullopt;
@@ -4362,7 +4366,6 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
             remintInternalEntities(child.get());
     };
     remintInternalEntities(clone.get());
-    LayerState::adopt(*clone);
     LayerState::carryOver(*src, *clone);
     if (!validatePlaybackReferences(*clone, &referenceError)) {
         emit errorOccurred(referenceError);
@@ -4715,6 +4718,7 @@ std::vector<ProjectItem*> ProjectManager::pasteClipboardAtBucketRoot(const QStri
             UndoRedoManager::instance().beginMacro(tr("Paste"));
             pasteMacroStarted = true;
         }
+        structure_.arrived(clone.get());
         emit itemCreated(clone.get());
         UndoRedoManager::instance().push(new CreateProjectItemCommand(nullptr, clone));
         requestResync(clone.get());
@@ -5573,6 +5577,8 @@ void ProjectManager::restoreReferencesFromLog(const DeletedSubtreeRefLog& log,
         const int index = std::clamp(
             ref.originalIndex, 0, static_cast<int>(timeline->clips.items.size()));
         timeline->clips.items.insert(timeline->clips.items.begin() + index, ref.clip);
+        timeline->clips.occurrenceOrdinalHighWater = std::max(
+            timeline->clips.occurrenceOrdinalHighWater, uint64_t(ref.clip.stableOccurrenceOrdinal) + 1);
         changedTrackIDs.insert(ref.ownerObjectID);
     }
     for (uint32_t objectID : changedTrackIDs) {

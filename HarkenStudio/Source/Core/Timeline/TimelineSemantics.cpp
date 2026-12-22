@@ -337,30 +337,12 @@ TimelineSemanticsResult segmentNominalSpan(const ProjectItem& segment,
 }
 
 TimelineSemanticsResult nominalSpanOf(const ProjectItem& item,
-                                     const TimelineItemResolver& resolve,
-                                     const TimelineNaturalDurationResolver& naturalDuration)
+                                     const TimelineItemResolver& resolve)
 {
     if (item.type == ProjectItem::Type::Track)
         return resolveTrack(item, resolve, {});
     if (item.type == ProjectItem::Type::Segment)
         return resolveSegment(item, resolve);
-    if (item.type == ProjectItem::Type::Sound && naturalDuration) {
-        const std::optional<int64_t> duration = naturalDuration(item);
-        if (!duration)
-            return TimelineSemanticsResult::unknown(
-                TimelineError::MissingTimeline,
-                QStringLiteral("Sound natural duration is unavailable"));
-        if (*duration > 0) {
-            TimelineSemanticsResult result;
-            result.validation = TimelineValidation::success();
-            result.content = {0, *duration};
-            result.nominal = result.content;
-            return result;
-        }
-        return TimelineSemanticsResult::unknown(
-            TimelineError::NonPositiveDuration,
-            QStringLiteral("Sound natural duration must be positive"));
-    }
     return TimelineSemanticsResult::unknown(
         TimelineError::InvalidTargetType,
         QStringLiteral("Nominal span is unavailable for this object"));

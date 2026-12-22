@@ -1,6 +1,7 @@
 #include "ActionManager.h"
 #include "AssetPipeline/ImportAssetsCommand.h"
 #include "AssetPipeline/MediaPool.h"
+#include "Components/VAction.h"
 #include "Components/VSegment.h"
 #include "Components/VSelection.h"
 #include "Components/VTime.h"
@@ -16,6 +17,7 @@
 #include "Core/Timeline/TimelineEditing.h"
 #include "LanguageContextService.h"
 #include "ProjectManager.h"
+#include "Tooling/Harkenizer/Core/CurrentWorldProjectAdapter.h"
 #include "UndoCommands.h"
 #include "Widgets/Common/ValueSegmentedControl.h"
 #include "Widgets/GridEditor/DiscreteGridWidget.h"
@@ -35,6 +37,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRandomGenerator>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -117,6 +120,31 @@ protected:
         return items;
     }
 
+    static QJsonObject rowsByRank(QJsonObject table)
+    {
+        QJsonArray entries = table.value(QStringLiteral("entries")).toArray();
+        std::vector<int> orders;
+        for (const auto& entry : entries)
+            for (const auto& row : entry.toObject().value(QStringLiteral("occurrences")).toArray())
+                orders.push_back(row.toObject().value(QStringLiteral("order")).toInt());
+        std::sort(orders.begin(), orders.end());
+        for (qsizetype index = 0; index < entries.size(); ++index) {
+            QJsonObject entry = entries.at(index).toObject();
+            QJsonArray rows = entry.value(QStringLiteral("occurrences")).toArray();
+            for (qsizetype position = 0; position < rows.size(); ++position) {
+                QJsonObject row = rows.at(position).toObject();
+                row.insert(QStringLiteral("order"), static_cast<qint64>(
+                    std::lower_bound(orders.begin(), orders.end(), row.value(QStringLiteral("order")).toInt())
+                    - orders.begin()));
+                rows.replace(position, row);
+            }
+            entry.insert(QStringLiteral("occurrences"), rows);
+            entries.replace(index, entry);
+        }
+        if (!entries.isEmpty()) table.insert(QStringLiteral("entries"), entries);
+        return table;
+    }
+
     static QJsonValue withoutCounters(const QJsonValue& value)
     {
         if (value.isArray()) {
@@ -126,7 +154,7 @@ protected:
         }
         if (!value.isObject()) return value;
         QJsonObject result;
-        const QJsonObject source = value.toObject();
+        const QJsonObject source = rowsByRank(value.toObject());
         for (auto it = source.begin(); it != source.end(); ++it)
             if (!it.key().endsWith(QStringLiteral("HighWater"))) result.insert(it.key(), withoutCounters(it.value()));
         return result;
@@ -142,8 +170,10 @@ protected:
             });
             QJsonArray children;
             for (const auto& child : item->children) children.append(child->guid.toString());
+            const auto* time = TimeInheritance::carriesTime(*item) ? item->comp<VTime>() : nullptr;
             objects.insert(item->guid.toString(), QJsonObject{
                 {QStringLiteral("name"), item->name},
+                {QStringLiteral("effectiveTime"), time ? QJsonValue(time->effective.toJson()) : QJsonValue()},
                 {QStringLiteral("components"), components},
                 {QStringLiteral("children"), children}});
         }
@@ -171,7 +201,11 @@ protected:
                 EXPECT_TRUE(state.settle());
                 EXPECT_EQ(state, before);
                 EXPECT_TRUE(state.bounds.markers.validate().ok());
+                for (const Marker& marker : state.bounds.markers.items) EXPECT_GE(marker.position, 0);
             }
+            if (const auto* track = item->comp<VTrack>())
+                for (const Clip& clip : track->clips.items)
+                    EXPECT_LT(clip.stableOccurrenceOrdinal, track->clips.occurrenceOrdinalHighWater);
             if (TimeInheritance::carriesTime(*item)) {
                 const auto& time = *item->comp<VTime>();
                 const ProjectItem* source = TimeInheritance::source(*item);
@@ -203,6 +237,17 @@ protected:
         expectSettled();
         ASSERT_TRUE(undo.redo());
         ASSERT_EQ(snapshot(), after);
+        expectSettled();
+    }
+
+    static void expectReopensUnchanged()
+    {
+        const std::string saved = snapshot();
+        const QString path = manager().currentProject()->projectPath;
+        ASSERT_TRUE(manager().saveProject());
+        ASSERT_TRUE(manager().closeProject());
+        ASSERT_TRUE(manager().loadProject(path));
+        ASSERT_EQ(snapshot(), saved);
         expectSettled();
     }
 
@@ -325,6 +370,11 @@ TEST_F(MusicAuthoringTest, TimeIsInheritedOnlyFromParentContainers)
         ASSERT_TRUE(set(inner, "time", QJsonObject{{QStringLiteral("inherit"), false},
                                                    {QStringLiteral("tempo"), 128}}).success);
     });
+    ASSERT_TRUE(set(inner, "time", QJsonObject{{QStringLiteral("inherit"), true}}).success);
+    ASSERT_TRUE(set(music, "time", QJsonObject{{QStringLiteral("timeSignature"), QStringLiteral("7/8")}}).success);
+    ASSERT_TRUE(set(inner, "time", QJsonObject{{QStringLiteral("inherit"), false},
+                                               {QStringLiteral("tempo"), 100}}).success);
+    EXPECT_EQ(inner->comp<VTime>()->effective.timeSignature(), QStringLiteral("7/8"));
 }
 
 TEST_F(MusicAuthoringTest, OnlySoundsAndQueuesLoop)
@@ -955,13 +1005,251 @@ TEST_F(MusicAuthoringTest, SavedProjectsReadBackUnchanged)
     ASSERT_TRUE(selections.setMatchGrid(grid));
     ASSERT_TRUE(set(music, "selections", selections.toJson()).success);
 
-    const std::string saved = snapshot();
-    const QString path = manager().currentProject()->projectPath;
-    ASSERT_TRUE(manager().saveProject());
-    manager().closeProject();
-    ASSERT_TRUE(manager().loadProject(path));
-    EXPECT_EQ(snapshot(), saved);
+    expectReopensUnchanged();
+}
+
+TEST_F(MusicAuthoringTest, ProjectsReopenFromEveryPointOfTheHistory)
+{
+    auto* music = create(nullptr, "Music", Type::Container);
+    auto* segment = create(music, "Loop", Type::Segment);
+    auto* part = create(segment, "Part", Type::Track);
+    auto* seconds = create(nullptr, "Seconds", Type::Track);
+    for (ProjectItem* track : {part, seconds}) {
+        auto* first = create(track, "First", Type::Sound);
+        auto* second = create(track, "Second", Type::Sound);
+        place(track, first, 0, 1920);
+        place(track, second, 1920, 960);
+        moveMarker(TimelineEditing::timelineOwner(track), MarkerKind::Exit, 960);
+    }
+    auto& undo = UndoRedoManager::instance();
+    int steps = 0;
+    while (undo.undo()) ++steps;
+    ASSERT_GT(steps, 10);
+    for (int redone = 0; redone < steps; ++redone) ASSERT_TRUE(undo.redo());
+    expectReopensUnchanged();
+}
+
+TEST_F(MusicAuthoringTest, ExitNeverFallsBeforeTheContentStart)
+{
+    auto* segment = create(nullptr, "Bars", Type::Segment);
+    auto* track = create(segment, "Part", Type::Track);
+    auto* first = create(track, "First", Type::Sound);
+    auto* second = create(track, "Second", Type::Sound);
+    place(track, first, 0, 1920);
+    place(track, second, 3840, 1920);
+    moveMarker(segment, MarkerKind::Exit, 1920);
+    const auto removed = TimelineEditing::removeMarker(
+        &manager(), segment, bounds(segment).markers.find(MarkerKind::Entry)->markerGuid);
+    ASSERT_TRUE(removed.success);
+    UndoRedoManager::instance().push(new RuntimeActionCommand(removed.undoText, removed.undoFn, removed.redoFn));
+    expectReversible("delete the first clip", [&] { ASSERT_TRUE(manager().deleteItem(first)); });
+    EXPECT_EQ(exitOf(segment), 0);
+    expectReopensUnchanged();
+}
+
+TEST_F(MusicAuthoringTest, CopiesKeepInheritingTime)
+{
+    auto* fast = create(nullptr, "Fast", Type::Container);
+    auto* slow = create(nullptr, "Slow", Type::Container);
+    ASSERT_TRUE(set(fast, "time", QJsonObject{{QStringLiteral("tempo"), 180}}).success);
+    ASSERT_TRUE(set(slow, "time", QJsonObject{{QStringLiteral("tempo"), 60}}).success);
+    auto* segment = create(fast, "Loop", Type::Segment);
+    const auto tempo = [](const ProjectItem* item) { return item->comp<VTime>()->effective.tempo(); };
+    expectReversible("duplicate", [&] { ASSERT_EQ(manager().duplicateItems({segment}).size(), 1); });
+    EXPECT_TRUE(fast->children.back()->comp<VTime>()->inherit);
+    EXPECT_NEAR(tempo(fast->children.back().get()), 180.0, 0.001);
+    ASSERT_EQ(manager().setClipboard({segment}, ProjectManager::ClipboardOp::Copy), 1);
+    expectReversible("paste under another tempo", [&] { ASSERT_EQ(manager().pasteClipboard(slow).size(), 1u); });
+    EXPECT_TRUE(slow->children.back()->comp<VTime>()->inherit);
+    EXPECT_NEAR(tempo(slow->children.back().get()), 60.0, 0.001);
+    std::vector<ProjectItem*> pasted;
+    expectReversible("paste without a source", [&] {
+        const auto items = manager().pasteClipboardAtBucketRoot(QString::fromLatin1(ItemTypeCatalog::kLayersFolderName));
+        ASSERT_EQ(items.size(), 1u);
+        pasted.push_back(items.front());
+    });
+    EXPECT_FALSE(pasted.front()->comp<VTime>()->inherit);
+    EXPECT_NEAR(tempo(pasted.front()), 180.0, 0.001);
+    expectReversible("move under another tempo", [&] { ASSERT_TRUE(manager().moveItem(segment, slow)); });
+    expectReopensUnchanged();
+}
+
+TEST_F(MusicAuthoringTest, CopiedPartsKeepTheTimingTheyWereCopiedWith)
+{
+    auto* battle = create(nullptr, "Battle", Type::Segment);
+    auto* lead = create(battle, "Lead", Type::Container);
+    auto* high = create(lead, "High", Type::Track);
+    auto* hit = create(high, "Hit", Type::Sound);
+    place(high, hit, 1920, 1920);
+    const auto removed = TimelineEditing::removeMarker(
+        &manager(), battle, bounds(battle).markers.find(MarkerKind::Exit)->markerGuid);
+    ASSERT_TRUE(removed.success);
+    ASSERT_EQ(manager().setClipboard({lead}, ProjectManager::ClipboardOp::Copy), 1);
+    ASSERT_TRUE(set(battle, "time", QJsonObject{{QStringLiteral("tempo"), 60}}).success);
+    ASSERT_TRUE(manager().deleteItem(battle));
+    ProjectItem* pasted = nullptr;
+    expectReversible("paste outside", [&] {
+        const auto items = manager().pasteClipboardAtBucketRoot(QString::fromLatin1(ItemTypeCatalog::kLayersFolderName));
+        ASSERT_EQ(items.size(), 1u);
+        pasted = items.front();
+    });
+    ASSERT_NE(pasted, nullptr);
+    const auto* track = pasted->children.front().get();
+    constexpr int64_t second = TimelineCoordinates::kNanosecondsPerSecond;
+    EXPECT_EQ(track->comp<VTrack>()->clips.items.front().start, second);
+    EXPECT_EQ(track->comp<VTrack>()->clips.items.front().duration, second);
+    EXPECT_EQ(exitOf(track), 2 * second);
+    EXPECT_NEAR(pasted->comp<VTime>()->effective.tempo(), 120.0, 0.001);
+    expectReopensUnchanged();
+}
+
+TEST_F(MusicAuthoringTest, TheFirstTrackInASegmentBringsItsMarkers)
+{
+    auto* group = create(nullptr, "Group", Type::Container);
+    create(group, "Loose", Type::Sound);
+    auto* seconds = create(group, "Seconds", Type::Track);
+    moveMarker(seconds, MarkerKind::Exit, 3 * TimelineCoordinates::kNanosecondsPerSecond);
+    auto* battle = create(nullptr, "Battle", Type::Segment);
+    expectReversible("enter", [&] { ASSERT_TRUE(manager().moveItem(group, battle)); });
+    const int64_t exit = TimelineCoordinates::fromSeconds(3.0, battle->comp<VSegment>()->segmentTime).value;
+    EXPECT_EQ(exitOf(battle), exit);
+    EXPECT_FALSE(bounds(battle).exitFollowsContent);
+    EXPECT_EQ(group->children.front()->comp<VTrack>()->clips.items.front().duration, exit);
+}
+
+TEST_F(MusicAuthoringTest, PartsLeaveWithTheTempoTheyWerePlayingAt)
+{
+    auto* battle = create(nullptr, "Battle", Type::Segment);
+    ASSERT_TRUE(set(battle, "time", QJsonObject{{QStringLiteral("tempo"), 90}}).success);
+    auto* group = create(battle, "Group", Type::Container);
+    create(group, "Lead", Type::Track);
+    expectReversible("leave", [&] { ASSERT_TRUE(manager().moveItemToBucketRoot(group, QStringLiteral("Layers"))); });
+    EXPECT_NEAR(group->comp<VTime>()->effective.tempo(), 90.0, 0.001);
+    expectReopensUnchanged();
+}
+
+TEST_F(MusicAuthoringTest, ActionsWaitForBarsOnlyWhereThePickupKeepsThemInPlace)
+{
+    auto* segment = create(nullptr, "Bars", Type::Segment);
+    auto* track = create(segment, "Part", Type::Track);
+    auto* hit = create(track, "Hit", Type::Sound);
+    auto* action = create(nullptr, "Go", Type::Action);
+    const int64_t beat = TimelineCoordinates::kPpq;
+    for (const auto& [pickup, timing, playable] : {
+             std::tuple{int64_t{0}, QuantizeTiming::NextBar, true},
+             std::tuple{beat / 2, QuantizeTiming::NextBeat, false},
+             std::tuple{beat, QuantizeTiming::NextBeat, true},
+             std::tuple{beat, QuantizeTiming::NextBar, false},
+             std::tuple{4 * beat, QuantizeTiming::NextBar, true}}) {
+        SCOPED_TRACE(pickup);
+        place(track, hit, -pickup, 8 * beat + pickup);
+        VActionStep step;
+        step.type = VActionStep::Type::Stop;
+        step.targetName = segment->name;
+        step.targetObjectID = segment->objectID;
+        step.quantize.timing = timing;
+        step.quantize.referenceObjectID = segment->objectID;
+        action->comp<VAction>()->steps = {step};
+        QString error;
+        CurrentWorldBuildStatus status = CurrentWorldBuildStatus::Ready;
+        const auto request = buildCurrentWorldSyncRequest(*manager().currentProject(), std::nullopt, &error, &status);
+        EXPECT_EQ(request != nullptr, playable) << error.toStdString();
+        if (!playable) EXPECT_EQ(status, CurrentWorldBuildStatus::CapabilityUnavailable) << error.toStdString();
+    }
+}
+
+TEST_F(MusicAuthoringTest, DeletingAllContentAtOnceLeavesExitWhereItWas)
+{
+    auto* segment = create(nullptr, "Bars", Type::Segment);
+    auto* track = create(segment, "Part", Type::Track);
+    QList<ProjectItem*> sounds;
+    for (int index = 0; index < 3; ++index) {
+        sounds.append(create(track, "Hit", Type::Sound));
+        place(track, sounds.back(), index * 1920, 1920);
+    }
+    expectReversible("delete everything", [&] { ASSERT_EQ(manager().deleteItems(sounds), 3); });
+    EXPECT_EQ(exitOf(segment), 5760);
+}
+
+TEST_F(MusicAuthoringTest, ClipsMoveBetweenTracksWithTheirPickup)
+{
+    auto* segment = create(nullptr, "Bars", Type::Segment);
+    auto* from = create(segment, "From", Type::Track);
+    auto* to = create(segment, "To", Type::Track);
+    auto* hit = create(from, "Hit", Type::Sound);
+    place(from, hit, -960, 1920);
+    const auto guid = [](const QUuid& value) { return value.toString(QUuid::WithoutBraces); };
+    const QJsonObject move{{QStringLiteral("source_track"), guid(from->guid)},
+                           {QStringLiteral("destination_track"), guid(to->guid)},
+                           {QStringLiteral("clip_guid"), guid(from->comp<VTrack>()->clips.items.front().clipGuid)},
+                           {QStringLiteral("start"), -480}};
+    const auto result = ActionManager::instance().execute(QStringLiteral("move_track_clips"),
+        {{QStringLiteral("moves"), QJsonArray{move}}}, ActionSource::GUI, nullptr);
+    ASSERT_TRUE(result.success) << result.errorMessage.toStdString();
+    EXPECT_EQ(to->comp<VTrack>()->clips.items.front().start, -480);
     expectSettled();
+}
+
+TEST_F(MusicAuthoringTest, RandomEditsStaySettledReversibleAndSaveable)
+{
+    for (const uint32_t seed : {1u, 2u, 3u, 4u}) {
+        SCOPED_TRACE(seed);
+        QRandomGenerator random(seed);
+        const auto pick = [&random](const std::vector<ProjectItem*>& items) {
+            return items[random.bounded(static_cast<quint32>(items.size()))];
+        };
+        const std::vector<Type> types{Type::Container, Type::Segment, Type::Track, Type::Sound};
+        for (const Type type : types) create(nullptr, "Seed", type);
+        std::vector<std::string> states{snapshot()};
+        UndoRedoManager::instance().clear();
+        for (int step = 0; step < 60; ++step) {
+            std::vector<ProjectItem*> items = allItems();
+            std::erase_if(items, [&](const ProjectItem* item) {
+                return std::find(types.begin(), types.end(), item->type) == types.end();
+            });
+            ProjectItem* item = pick(items);
+            ProjectItem* other = pick(items);
+            const int entries = UndoRedoManager::instance().undoStack()->index();
+            switch (random.bounded(8)) {
+            case 0: case 1: manager().createItem(item, QStringLiteral("New"), types[random.bounded(4)]); break;
+            case 2: manager().moveItem(item, other); break;
+            case 3:
+                if (manager().setClipboard({item}, random.bounded(2) ? ProjectManager::ClipboardOp::Copy
+                                                                    : ProjectManager::ClipboardOp::Cut) > 0)
+                    manager().pasteClipboard(other);
+                break;
+            case 4: if (items.size() > 8) manager().deleteItem(item); break;
+            case 5: manager().createParentContainer({item}, types[random.bounded(3)], QStringLiteral("Group")); break;
+            case 6: manager().duplicateItems({item}); break;
+            case 7:
+                if (item->type == Type::Track && !item->comp<VTrack>()->clips.empty())
+                    TimelineEditing::resizeClip(&manager(), item, item->comp<VTrack>()->clips.items.front().clipGuid,
+                                                random.bounded(4) * 480 - 960, 480 * (1 + random.bounded(8)));
+                else if (TimeInheritance::carriesTime(*item))
+                    set(item, "time", QJsonObject{{QStringLiteral("inherit"), false},
+                                                  {QStringLiteral("tempo"), 60 + int(random.bounded(3)) * 60}});
+                break;
+            }
+            expectSettled();
+            if (::testing::Test::HasFailure()) FAIL() << "step " << step;
+            if (UndoRedoManager::instance().undoStack()->index() != entries) states.push_back(snapshot());
+            else if (snapshot() != states.back()) {
+                UndoRedoManager::instance().clear();
+                states = {snapshot()};
+            }
+        }
+        const auto last = states.size() - 1;
+        for (size_t index = last; index-- > 0;) {
+            ASSERT_TRUE(UndoRedoManager::instance().undo());
+            ASSERT_EQ(snapshot(), states[index]) << "undo to " << index;
+        }
+        for (size_t index = 1; index <= last; ++index) {
+            ASSERT_TRUE(UndoRedoManager::instance().redo());
+            ASSERT_EQ(snapshot(), states[index]) << "redo to " << index;
+        }
+        expectReopensUnchanged();
+        UndoRedoManager::instance().clear();
+    }
 }
 
 }

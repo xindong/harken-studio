@@ -940,7 +940,6 @@ bool copyStudioOccurrencePayload(
     };
     const PlayablePropertyOccurrenceV1* occurrence = nullptr;
     const PlatformOverrideLedgerV1* platforms = nullptr;
-    const ProjectItem* target = nullptr;
     if (locator.kind == PlayablePropertyTargetKindV1::ContainerChild) {
         const auto resolved = PlayablePropertyAuthoringV1::containerChildLocator(
             owner, locator.stableOccurrenceOrdinal, scope);
@@ -953,9 +952,6 @@ bool copyStudioOccurrencePayload(
                 if (clip.clipGuid != locator.occurrenceGuid) continue;
                 occurrence = &clip.playableProperties;
                 platforms = &clip.platformOverrides;
-                const auto child = std::find_if(owner.children.begin(), owner.children.end(),
-                    [&](const auto& item) { return item && item->guid == clip.targetGuid; });
-                if (child != owner.children.end()) target = child->get();
                 break;
             }
         }
@@ -979,10 +975,7 @@ bool copyStudioOccurrencePayload(
         switch (property) {
         case Property::Volume: payload.volume = static_cast<float>(state->value.toDouble()); break;
         case Property::Pitch: payload.pitch = static_cast<float>(state->value.toDouble()); break;
-        case Property::LoopCount:
-            payload.loopCount = static_cast<uint32_t>(state->value.toInteger());
-            if (target) payload.loopCount = LegacyPack::loopCount(*target, payload.loopCount);
-            break;
+        case Property::LoopCount: payload.loopCount = static_cast<uint32_t>(state->value.toInteger()); break;
         case Property::StreamingMode: payload.streamingMode = static_cast<uint32_t>(state->value.toInteger()); break;
         default: return fail();
         }

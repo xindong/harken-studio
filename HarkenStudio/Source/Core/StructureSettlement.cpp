@@ -69,7 +69,7 @@ void applyTrack(const QUuid& guid, const TrackState& state)
     ProjectItem* item = manager.findItemByGuid(guid);
     auto* track = item ? item->comp<VTrack>() : nullptr;
     if (!track) return;
-    track->clips = state.clips;
+    track->clips.restore(state.clips);
     static_cast<TimelineBounds&>(*track) = state.bounds;
     track->frame = state.frame;
     item->markDirty();
@@ -163,8 +163,25 @@ void StructureSettlement::clear()
     changed_.clear();
 }
 
+void StructureSettlement::release()
+{
+    if (--held_ == 0) UndoRedoManager::instance().settle();
+}
+
+void StructureSettlement::replayed()
+{
+    auto& manager = ProjectManager::instance();
+    for (const QUuid& guid : std::exchange(arrived_, {}))
+        if (ProjectItem* item = manager.findItemByGuid(guid))
+            TimeInheritance::refresh(*item, [&manager](ProjectItem& changed) {
+                emit manager.itemPropertyChanged(&changed, QStringLiteral("time"));
+            });
+    changed_.clear();
+}
+
 void StructureSettlement::settle()
 {
+    if (held_ > 0) return;
     const auto resolve = [](const QList<QUuid>& guids) {
         std::vector<ProjectItem*> items;
         for (const QUuid& guid : guids)
@@ -268,12 +285,17 @@ void StructureSettlement::convert(const std::vector<ProjectItem*>& roots,
     Steps steps;
 
     for (ProjectItem* root : roots) {
-        visitTree(*root, [&steps](ProjectItem& item) {
+        visitTree(*root, [&](ProjectItem& item) {
             const auto* time = item.comp<VTime>();
             if (!time || !time->inherit || !TimeInheritance::carriesTime(item) || TimeInheritance::source(item))
                 return;
+            const auto* selection = item.comp<VSelection>();
+            const ProjectItem* left = selection && selection->isPart() && !selection->frame->time
+                ? manager.findItemByGuid(selection->frame->segment) : nullptr;
             steps.run([guid = item.guid, local = time->local] { TimelineEditing::applyTime(guid, true, local); },
-                      [guid = item.guid, local = time->effective] { TimelineEditing::applyTime(guid, false, local); });
+                      [guid = item.guid, local = left ? left->comp<VTime>()->effective : time->effective] {
+                          TimelineEditing::applyTime(guid, false, local);
+                      });
         });
         TimeInheritance::refresh(*root, [&manager](ProjectItem& item) {
             emit manager.itemPropertyChanged(&item, QStringLiteral("time"));
@@ -281,6 +303,7 @@ void StructureSettlement::convert(const std::vector<ProjectItem*>& roots,
     }
 
     std::vector<ProjectItem*> moved;
+    std::vector<ProjectItem*> created;
     QSet<QUuid> visited;
     QSet<QUuid> populated;
     for (ProjectItem* root : roots)
@@ -297,22 +320,26 @@ void StructureSettlement::convert(const std::vector<ProjectItem*>& roots,
             }
             auto* track = item.comp<VTrack>();
             if (!track) return;
-            if (!track->frame) track->frame = actual;
-            else if (track->frame->segment != actual.segment) moved.push_back(&item);
+            if (!track->frame) {
+                track->frame = actual;
+                created.push_back(&item);
+            } else if (track->frame->segment != actual.segment) moved.push_back(&item);
         });
     for (ProjectItem* track : moved)
         if (ProjectItem* segment = PartLayer::owningSegment(*track))
-            PartLayer::visitPartTracks(*segment, [&](const ProjectItem& part) {
-                if (part.comp<VTrack>()->frame->segment == segment->guid) populated.insert(segment->guid);
+            PartLayer::visitPartTracks(*segment, [&](ProjectItem& part) {
+                if (part.comp<VTrack>()->frame->segment == segment->guid
+                    && std::find(created.begin(), created.end(), &part) == created.end())
+                    populated.insert(segment->guid);
             });
 
     for (ProjectItem* item : moved) {
         const auto& track = *item->comp<VTrack>();
         const TrackState before{track.clips, track, track.frame};
-        ProjectItem* from = manager.findItemByGuid(track.frame->segment);
+        ProjectItem* from = track.frame->time ? nullptr : manager.findItemByGuid(track.frame->segment);
         ProjectItem* to = PartLayer::owningSegment(*item);
         const SegmentTimeSpec fromTime = track.frame->segment.isNull() ? SegmentTimeSpec{}
-            : from ? from->comp<VSegment>()->segmentTime : track.frame->time;
+            : from ? from->comp<VSegment>()->segmentTime : track.frame->time.value_or(SegmentTimeSpec{});
         const SegmentTimeSpec toTime = to ? to->comp<VSegment>()->segmentTime : SegmentTimeSpec{};
         TrackState after{TimelineEditing::convertClipLedger(track.clips, fromTime, toTime).value_or(track.clips),
                          {}, LayerFrame{to ? to->guid : QUuid{}, {}, {}}};
@@ -332,6 +359,15 @@ void StructureSettlement::convert(const std::vector<ProjectItem*>& roots,
             segmentAfter.bounds.exitFollowsContent = before.bounds.exitFollowsContent;
             steps.run([guid = to->guid, segmentBefore] { TimelineEditing::applyTimeline(guid, segmentBefore); },
                       [guid = to->guid, segmentAfter] { TimelineEditing::applyTimeline(guid, segmentAfter); });
+            for (ProjectItem* track : created) {
+                if (PartLayer::owningSegment(*track) != to || track->comp<VTrack>()->clips.items.size() != 1) continue;
+                const TrackState drafted{track->comp<VTrack>()->clips, *track->comp<VTrack>(), track->comp<VTrack>()->frame};
+                TrackState fitted = drafted;
+                fitted.clips.items.front().duration =
+                    TimelineEditing::initialClipLength(*track, *track->children.front());
+                steps.run([guid = track->guid, drafted] { applyTrack(guid, drafted); },
+                          [guid = track->guid, fitted] { applyTrack(guid, fitted); });
+            }
         }
         if (to) populated.insert(to->guid);
         steps.run([guid = item->guid, before] { applyTrack(guid, before); },

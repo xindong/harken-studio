@@ -18,7 +18,6 @@ struct PartArrival
     bool leavesPart = false;
 
     static PartArrival plan(const ProjectItem& item, const ProjectItem* destination);
-    bool changesLayer() const { return entersPart || leavesPart; }
 };
 
 class StructureSettlement
@@ -28,6 +27,9 @@ public:
     void contentChanged(const ProjectItem* parent);
     void clear();
     void settle();
+    void replayed();
+    void hold() { ++held_; }
+    void release();
 
 private:
     bool wrapParts(const std::vector<ProjectItem*>& roots);
@@ -38,6 +40,7 @@ private:
     QList<QUuid> changed_;
     QStringList wrapped_;
     QStringList detached_;
+    int held_ = 0;
 };
 
 }

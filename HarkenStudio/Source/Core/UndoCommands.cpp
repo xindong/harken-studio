@@ -159,6 +159,14 @@ bool UndoRedoManager::replay(bool redo)
     }
     if (redo) undoStack_.redo();
     else undoStack_.undo();
+    if (replayed_) replayed_();
+    return true;
+}
+
+bool UndoRedoManager::revert(qint64 position)
+{
+    if (!undoStack_.revert(position)) return false;
+    if (replayed_) replayed_();
     return true;
 }
 
@@ -191,7 +199,12 @@ void UndoRedoManager::push(UndoCommand* command)
         return;
     }
     undoStack_.push(command);
-    if (!settle_) return;
+    settle();
+}
+
+void UndoRedoManager::settle()
+{
+    if (!settle_ || settling_) return;
     const QScopedValueRollback<bool> settling(settling_, true);
     settle_();
 }

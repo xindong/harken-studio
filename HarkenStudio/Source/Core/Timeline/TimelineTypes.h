@@ -148,6 +148,7 @@ struct ClipLedger
                                               const TimelineItemResolver& resolve,
                                               QString* error = nullptr);
 
+    bool restore(const ClipLedger& saved);
     bool operator==(const ClipLedger&) const = default;
 };
 
@@ -177,7 +178,7 @@ struct TimelineBounds
 struct LayerFrame
 {
     QUuid segment;
-    SegmentTimeSpec time;
+    std::optional<SegmentTimeSpec> time;
     std::optional<int64_t> exit;
 };
 

@@ -209,7 +209,7 @@
     },
     "time.time": {
       "title": "Time",
-      "body": "Segment 的 Tempo 与 Time Signature，所有平台相同。打开 Inherit 时使用上级 Container 的值；上面没有这样的 Container 时，只能在这里设置。关闭 Inherit 后从当前的值开始。\n\nContainer 自己没有时间轴，它的 Time 只供下级继承。改变速度时，片段与 Marker 保持在原来的小节和拍上。"
+      "body": "Segment 的 Tempo 与 Time Signature，所有平台相同。打开 Inherit 时使用上级 Container 的值；上面没有这样的 Container 时，只能在这里设置。关闭 Inherit 后回到这里之前设过的值，没设过就沿用当前的值。\n\nContainer 自己没有时间轴，它的 Time 只供下级继承。改变速度时，片段与 Marker 保持在原来的小节和拍上。"
     }
   },
   "panels": {

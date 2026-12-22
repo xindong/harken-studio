@@ -1976,14 +1976,14 @@ ActionResult handleTimeItemProperty(ProjectManager* projectManager, ProjectItem*
         || (inheritGiven && settingsGiven && value.value(QStringLiteral("inherit")).toBool()))
         return {false, {}, "INVALID_ARGS",
                 "Property 'time' takes inherit, or tempo and timeSignature with inherit off"};
+    const auto* time = item->comp<VTime>();
+    const TimeSettings current = time ? time->effective : TimeSettings{};
     ActionResult switched;
     if (inheritGiven) {
         switched = TimelineEditing::setTimeInherited(
             projectManager, item, value.value(QStringLiteral("inherit")).toBool(), originator);
         if (!switched.success || !settingsGiven) return switched;
     }
-    const auto* time = item->comp<VTime>();
-    const TimeSettings current = time->effective;
     const auto signature = value.value(QStringLiteral("timeSignature"))
         .toString(current.timeSignature()).split(QLatin1Char('/'));
     const QJsonValue tempo = value.value(QStringLiteral("tempo"));
@@ -2213,7 +2213,7 @@ void registerProjectActions(ActionManager& mgr,
                         || PartLayer::owningSegment(*source.item) != PartLayer::owningSegment(*destination.item)))
                     return {false, {}, "INVALID_ARGUMENTS", "A cross-track move requires tracks of the same Segment"};
                 moves.push_back({source.item->guid, destination.item->guid, QUuid(row.value("clip_guid").toString()),
-                                 row.value("start").toInteger(-1)});
+                                 row.value("start").toInteger()});
             }
             QString error;
             auto command = TimelineEditing::makeClipMoveCommand(projectManager, moves, &error);

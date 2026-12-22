@@ -3,7 +3,6 @@
 #include "Components/VSelection.h"
 #include "ContainerBehaviorSemantics.h"
 #include "PartLayer.h"
-#include "ProjectTypes.h"
 #include "Timeline/TimelineSemantics.h"
 
 #include <algorithm>
@@ -120,6 +119,24 @@ std::int64_t coordinateShift(const ProjectItem& timeline, const TimelineItemReso
 std::uint32_t loopCount(const ProjectItem& item, std::uint32_t authored)
 {
     return ContainerBehaviorSemantics::hasLoop(item) ? authored : 1;
+}
+
+std::optional<QString> quantizeLimitation(const ProjectItem& reference, QuantizeTiming timing,
+                                          PlatformScope scope, const TimelineItemResolver& resolve)
+{
+    if (timing != QuantizeTiming::NextBeat && timing != QuantizeTiming::NextBar) return std::nullopt;
+    const bool misaligned = Sections{scope, resolve}.any(reference, [&](const ProjectItem& section) {
+        if (section.type != Type::Segment) return false;
+        const auto span = TimelineSemantics::nominalSpanOf(section, resolve);
+        const std::int64_t beat = TimelineSemantics::coordinateUnitFor(span.time);
+        const std::int64_t unit = timing == QuantizeTiming::NextBeat
+            ? beat : beat * span.time.meterMap.front().numerator;
+        return span.pickup % unit != 0;
+    });
+    if (!misaligned) return std::nullopt;
+    return timing == QuantizeTiming::NextBeat
+        ? unsupported("Next Beat on music whose pickup is not a whole number of beats")
+        : unsupported("Next Bar on music whose pickup is not a whole number of bars");
 }
 
 std::optional<QString> limitation(const ProjectItem& item, PlatformScope scope,

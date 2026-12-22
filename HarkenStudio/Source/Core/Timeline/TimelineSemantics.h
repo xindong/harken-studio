@@ -31,9 +31,6 @@ struct TimelineSemanticsResult
                                            const QString& message);
 };
 
-using TimelineNaturalDurationResolver =
-    std::function<std::optional<int64_t>(const ProjectItem&)>;
-
 namespace TimelineSemantics {
 
 TimelineSemanticsResult contentBounds(const ClipLedger& clips,
@@ -45,8 +42,7 @@ TimelineSemanticsResult trackNominalSpan(const ProjectItem& track,
 TimelineSemanticsResult segmentNominalSpan(const ProjectItem& segment,
                                         const TimelineItemResolver& resolve);
 TimelineSemanticsResult nominalSpanOf(const ProjectItem& item,
-                                     const TimelineItemResolver& resolve,
-                                     const TimelineNaturalDurationResolver& naturalDuration = {});
+                                     const TimelineItemResolver& resolve);
 QString formatConciseNumber(double value);
 QString formatReadableCoordinate(int64_t coordinate, const SegmentTimeSpec& time);
 QString formatNominalSummary(const TimelineSemanticsResult& semantics);

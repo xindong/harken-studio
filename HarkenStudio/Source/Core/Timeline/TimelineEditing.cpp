@@ -145,6 +145,12 @@ struct FixedLength
 
 std::optional<FixedLength> fixedLength(const ProjectItem& item);
 
+std::optional<int64_t> repeated(int64_t length, uint32_t times)
+{
+    if (times == 0 || length > std::numeric_limits<int64_t>::max() / times) return std::nullopt;
+    return length * times;
+}
+
 std::optional<FixedLength> fixedContainerLength(const ProjectItem& container)
 {
     const auto& selection = *container.comp<VSelection>();
@@ -155,9 +161,9 @@ std::optional<FixedLength> fixedContainerLength(const ProjectItem& container)
             [&row](const auto& candidate) { return candidate->guid == row.childGuid; });
         const auto length = child != container.children.end() ? fixedLength(**child) : std::nullopt;
         if (!length) return std::nullopt;
-        const int64_t repeat = selection.isQueue() ? row.repeat : 1;
-        if (repeat == 0) return std::nullopt;
-        rows.push_back({length->body * repeat, length->tail});
+        const auto body = repeated(length->body, selection.isQueue() ? row.repeat : 1);
+        if (!body) return std::nullopt;
+        rows.push_back({*body, length->tail});
     }
     if (rows.empty()) return std::nullopt;
     if (selection.mode == SelectionMode::Blend) {
@@ -170,12 +176,15 @@ std::optional<FixedLength> fixedContainerLength(const ProjectItem& container)
     const uint32_t loops = container.comp<VAudio>()->loopCount;
     const bool sameTail = std::all_of(rows.begin(), rows.end(),
         [&rows](const FixedLength& row) { return row.tail == rows.front().tail; });
-    if (loops == 0 || selection.behavior.resumeFromLast
+    if (selection.behavior.resumeFromLast
         || (selection.mode == SelectionMode::Random && !sameTail)) return std::nullopt;
-    FixedLength total{0, rows.back().tail};
-    for (const auto& row : rows) total.body += row.body;
-    total.body *= loops;
-    return total;
+    int64_t round = 0;
+    for (const auto& row : rows) {
+        if (row.body > std::numeric_limits<int64_t>::max() - round) return std::nullopt;
+        round += row.body;
+    }
+    const auto body = repeated(round, loops);
+    return body ? std::optional(FixedLength{*body, rows.back().tail}) : std::nullopt;
 }
 
 std::optional<FixedLength> fixedLength(const ProjectItem& item)
@@ -186,8 +195,9 @@ std::optional<FixedLength> fixedLength(const ProjectItem& item)
         const auto seconds = SoundSourceEditing::activeTrimmedDuration(item,
             PlatformContextService::instance().context().primary,
             SoundSourceEditing::previewLanguage(item, LanguageContextService::instance().language()));
-        if (loops == 0 || !seconds || *seconds <= 0.0) return std::nullopt;
-        return FixedLength{TimelineCoordinates::fromSeconds(*seconds, {}).value * loops, 0};
+        const auto body = seconds && *seconds > 0.0
+            ? repeated(TimelineCoordinates::fromSeconds(*seconds, {}).value, loops) : std::nullopt;
+        return body ? std::optional(FixedLength{*body, 0}) : std::nullopt;
     }
     const TimelineState timeline = captureTimeline(const_cast<ProjectItem&>(item));
     const auto content = timeline.content();
@@ -304,8 +314,7 @@ void applyTimeline(const QUuid& ownerGuid, const TimelineState& state, const QOb
     for (auto it = state.clips.cbegin(); it != state.clips.cend(); ++it) {
         ProjectItem* track = manager.findItemByGuid(it.key());
         auto* timeline = track ? track->comp<VTrack>() : nullptr;
-        if (!timeline || timeline->clips == it.value()) continue;
-        timeline->clips = it.value();
+        if (!timeline || !timeline->clips.restore(it.value())) continue;
         track->markDirty();
         changed.push_back(track);
     }
@@ -1061,10 +1070,10 @@ bool TimelineState::settle()
             if (!TimelineEditing::offset(marker.position, origin)) return false;
         bounds.originShift += origin;
     }
-    if (!bounds.exitFollowsContent || !span) return true;
     for (Marker& marker : bounds.markers.items)
         if (marker.kind == MarkerKind::Exit)
-            marker.position = std::max<int64_t>(0, span->end - origin);
+            marker.position = std::max<int64_t>(0, bounds.exitFollowsContent && span
+                ? span->end - origin : marker.position);
     return true;
 }
 

@@ -1292,7 +1292,7 @@ bool appendActionPrograms(
     const ProjectIndex& index,
     const std::unordered_set<ProjectItem*>& included,
     const std::unordered_set<ProjectItem*>& languageUnavailable,
-    const EditorUtils::ActionTargetLookup& lookup,
+    const EditorUtils::ActionTargetLookup& lookup, PlatformScope scope,
     BridgeRequest* request, QString* error,
     const CurrentWorldBuildOptions* options, CurrentWorldBuildStatus* status)
 {
@@ -1380,6 +1380,18 @@ bool appendActionPrograms(
                             .arg(item->name).arg(stepIndex)
                             .arg(sourceStep.typeString(), target)
                             .arg(static_cast<std::uint32_t>(*timing)));
+                        return false;
+                    }
+                    const ProjectItem* reference = findActionQuantizeReference(sourceStep, index, lookup);
+                    if (const auto limitation = reference ? LegacyPack::quantizeLimitation(
+                            *reference, sourceStep.quantize.timing, scope, itemResolver(index)) : std::nullopt) {
+                        setStatus(status, CurrentWorldBuildStatus::CapabilityUnavailable);
+                        setError(error, QStringLiteral("Action '%1' step %2: %3")
+                            .arg(item->name).arg(stepIndex).arg(*limitation));
+                        if (options && options->isolateUnavailable) {
+                            unavailableActions.insert(action.actionStableId);
+                            break;
+                        }
                         return false;
                     }
                     step.quantizeTiming = *timing;
@@ -1703,7 +1715,7 @@ buildCurrentWorldSyncRequestForContext(ProjectData& project, PlatformScope scope
               [](const auto& a, const auto& b) {
                   return a.variableId < b.variableId;
               });
-    if (!appendActionPrograms(index, included, languageUnavailable, actionLookup,
+    if (!appendActionPrograms(index, included, languageUnavailable, actionLookup, scope,
                               request.get(), error, options, status)) {
         return {};
     }
