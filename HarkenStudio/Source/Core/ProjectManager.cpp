@@ -3,6 +3,7 @@
 #include "FieldGroupDerivedView.h"
 
 #include "ProjectManager.h"
+#include "PlaybackReadiness.h"
 #include "Core/ProjectLoaderPrivate.h"
 #include "ProjectInstance.h"
 #include "AssetPipeline/SourceFileSystem.h"

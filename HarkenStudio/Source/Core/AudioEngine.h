@@ -114,6 +114,8 @@ public:
 
     PlaybackStartResult playByNameDetailed(const QString& name);
     PlaybackStartResult playByName3DDetailed(const QString& name, const harken::studio::Vec3& position);
+    // The project object a name plays: the Action with that name, otherwise the Sound.
+    static const ProjectItem* playbackTarget(const QString& name);
     PlaybackStartResult playByNameWithPreviewContext(const QString& name);
 
     bool setPlaybackPosition(quintptr playbackHandle, const harken::studio::Vec3& position);
@@ -363,6 +365,7 @@ private:
     AudioEngine(const AudioEngine&) = delete;
     AudioEngine& operator=(const AudioEngine&) = delete;
     PlaybackStartResult playByNameInternal(const QString& name, bool usePreviewContext);
+    RuntimeSyncCoordinator::RevisionBarrierSnapshot requirePlaybackTarget(const QString& name);
     quint64 ensurePreviewEmitter(harken::studio::bridge::EngineResult* outResult = nullptr);
     void releasePreviewEmitter();
     void capturePreviewVariableOverride(const QUuid& variableId);

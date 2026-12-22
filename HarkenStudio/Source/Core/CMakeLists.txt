@@ -42,6 +42,8 @@ add_library(harken_studio_core STATIC
     FileWatcher.cpp
     FileWatcher.h
     IPCBinaryProtocol.h
+    PlaybackReadiness.cpp
+    PlaybackReadiness.h
     ProjectManager_RuntimeSync.cpp
     RuntimeSyncCoordinator.cpp
     RuntimeSyncCoordinator.h
