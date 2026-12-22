@@ -24,7 +24,10 @@ inline QJsonObject setItemPropertySchema()
         QStringLiteral("kind"), QStringLiteral("range"), QStringLiteral("rangeMin"),
         QStringLiteral("rangeMax"), QStringLiteral("defaultValue"), QStringLiteral("labels"),
         QStringLiteral("transitions"), QStringLiteral("steps"), QStringLiteral("filter"),
-        QStringLiteral("effects"), QStringLiteral("sidechains")};
+        QStringLiteral("effects"), QStringLiteral("sidechains"),
+        QStringLiteral("shareParentVoiceLimit"), QStringLiteral("voiceLimit"),
+        QStringLiteral("voiceLimitEnabled"), QStringLiteral("voiceLimitMaxInstances"),
+        QStringLiteral("voiceLimitScope"), QStringLiteral("voiceLimitBehavior")};
     for (const auto& field : FilterSemantics::fields())
         propertyNames.append(QLatin1String(field.field));
     for (const auto& field : VEffect::schema())
@@ -177,6 +180,24 @@ inline QJsonObject setItemPropertySchema()
         {QStringLiteral("required"), QJsonArray{
             QStringLiteral("lowPass"), QStringLiteral("highPass"),
             QStringLiteral("lowShelf"), QStringLiteral("highShelf")}}});
+    values.insert(QStringLiteral("shareParentVoiceLimit"), QJsonObject{{"type", "boolean"}, {"description",
+        "Whether voices under this object also count toward parent voice limits. Default true. Shared by all platforms and unavailable on top-level objects."}});
+    const QJsonObject voiceLimitFields{
+        {"enabled", QJsonObject{{"type", "boolean"}, {"description",
+            "Own Limit: whether this object limits the voices under it. Independent of shareParentVoiceLimit; both can apply."}}},
+        {"maxInstances", QJsonObject{{"type", "integer"},
+            {"minimum", VoiceLimitSemantics::kMinInstances}, {"maximum", VoiceLimitSemantics::kMaxInstances}}},
+        {"scope", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"global", "perEmitter"}}}},
+        {"behavior", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"rejectNew", "stopOldest"}}, {"description",
+            "When the limit is reached: rejectNew keeps current voices, stopOldest stops the oldest voice."}}}};
+    values.insert(QStringLiteral("voiceLimit"), QJsonObject{{"type", "object"},
+        {"description", "Complete own voice limit. Omitted from object data while it equals the default: disabled, 32, global, rejectNew. Platform overrides replace all four fields together."},
+        {"properties", voiceLimitFields}, {"additionalProperties", false},
+        {"required", QJsonArray{"enabled", "maxInstances", "scope", "behavior"}}});
+    values.insert(QStringLiteral("voiceLimitEnabled"), voiceLimitFields.value("enabled"));
+    values.insert(QStringLiteral("voiceLimitMaxInstances"), voiceLimitFields.value("maxInstances"));
+    values.insert(QStringLiteral("voiceLimitScope"), voiceLimitFields.value("scope"));
+    values.insert(QStringLiteral("voiceLimitBehavior"), voiceLimitFields.value("behavior"));
     for (const auto& field : FilterSemantics::fields())
         values.insert(QLatin1String(field.field), QJsonObject{
             {QStringLiteral("type"), QStringLiteral("number")},

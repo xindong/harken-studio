@@ -15,7 +15,6 @@ bool restoreProperty(ProjectItem& item, const QString& field,
                      const PlayablePropertyStateV1& state, PlatformScope scope);
 bool setOverride(ProjectItem& item, const QString& field,
                  const QJsonValue& value, PlatformScope scope);
-bool clearOverride(ProjectItem& item, const QString& field, PlatformScope scope);
 
 }
 }

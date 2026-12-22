@@ -66,6 +66,36 @@ QJsonObject withoutMediaGroups(QJsonObject fields)
     return fields;
 }
 
+void removeVoiceLimits(QJsonObject& item)
+{
+    const auto componentsKey = QStringLiteral("components");
+    const auto mixKey = QStringLiteral("mixnode");
+    const auto propertiesKey = QStringLiteral("playableProperties");
+    const auto overridesKey = QStringLiteral("platformOverrides");
+    const auto limitKey = QStringLiteral("voiceLimit");
+    auto components = item.value(componentsKey).toObject();
+    auto mix = components.value(mixKey).toObject();
+    mix.remove(limitKey);
+    mix.remove(QStringLiteral("shareParentVoiceLimit"));
+    if (components.contains(mixKey)) {
+        components.insert(mixKey, mix);
+        item.insert(componentsKey, components);
+    }
+    auto properties = item.value(propertiesKey).toObject();
+    QJsonArray rows;
+    for (const auto& value : properties.value(overridesKey).toArray()) {
+        auto row = value.toObject();
+        const bool onlyLimit = row.contains(limitKey) && row.size() == 3
+            && row.value(QStringLiteral("presence")).toString().toULongLong(nullptr, 16) == 0;
+        row.remove(limitKey);
+        if (!onlyLimit) rows.append(row);
+    }
+    if (!properties.contains(overridesKey)) return;
+    if (rows.isEmpty()) properties.remove(overridesKey);
+    else properties.insert(overridesKey, rows);
+    item.insert(propertiesKey, properties);
+}
+
 QJsonObject externalMediaState(const QJsonObject& previous, const QJsonObject& packs,
                                const QMap<QString, QJsonObject>& current)
 {
@@ -209,6 +239,7 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
             if (!valid) return QString();
             if (!effects.isEmpty()) json.insert(QStringLiteral("effectAssets"), effects);
         }
+        removeVoiceLimits(json);
         json.remove(QStringLiteral("notes"));
         json.remove(QStringLiteral("color"));
         QJsonArray children;

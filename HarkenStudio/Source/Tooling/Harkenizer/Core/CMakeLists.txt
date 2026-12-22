@@ -92,6 +92,7 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/VariableConsumerSemantics.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/VariableSemantics.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/VoiceLimit.cpp
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/VoiceLimitAuthoring.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AssetAnalysis.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/AttenuationQueries.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/CanonicalPackSetExport.cpp
@@ -190,6 +191,7 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/VariableConsumerSemantics.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/VariableSemantics.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/VoiceLimit.h
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/VoiceLimitAuthoring.h
     ${CMAKE_CURRENT_SOURCE_DIR}/CanonicalPackSetExport.h
     ${CMAKE_CURRENT_SOURCE_DIR}/CanonicalRuntimeProjectAdapter.h
     ${CMAKE_CURRENT_SOURCE_DIR}/CurrentWorldArtifactWriter.h

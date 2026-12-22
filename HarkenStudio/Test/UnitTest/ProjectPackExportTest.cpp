@@ -2482,6 +2482,24 @@ void verifyIncrementalPublication(const QString& directory)
     EXPECT_EQ(forced.builtPackCount, 3);
     EXPECT_EQ(forced.skippedPackCount, 0);
     EXPECT_NE(QFileInfo(live.filePath("Init.bytes")).lastModified(), timestamps.value(QStringLiteral("Init.bytes")));
+    QMap<QString, QByteArray> published;
+    for (const auto& name : publicationFiles(live.path())) published.insert(name, readFileBytes(live.filePath(name)));
+    const auto platformId = project.platforms.front().id;
+    project.globalMaxVoiceInstances.insert(platformId, 8);
+    for (auto* item : {project.layers().front().rootItem.get(),
+                       project.layers().front().rootItem->children().front().get()}) {
+        item->comp<harken::studio::VMixNode>()->voiceLimit.enabled = true;
+        item->comp<harken::studio::VMixNode>()->shareParentVoiceLimit = false;
+        item->platformOverrides.ensure(platformId)->voiceLimit = harken::studio::VoiceLimit{true, 2};
+    }
+    opts.forceReexport = false;
+    const auto limited = buildPersistedPackSet(project, outputRoot, opts);
+    ASSERT_TRUE(limited.success) << limited.error.toStdString();
+    EXPECT_EQ(limited.builtPackCount, 0);
+    opts.forceReexport = true;
+    ASSERT_TRUE(buildPersistedPackSet(project, outputRoot, opts).success);
+    for (auto it = published.cbegin(); it != published.cend(); ++it)
+        EXPECT_EQ(readFileBytes(live.filePath(it.key())), it.value()) << it.key().toStdString();
     registry.clear();
 }
 

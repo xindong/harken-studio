@@ -19,6 +19,7 @@
 #include "../PlayablePropertyAuthoringV1.h"
 #include "../FieldGroups.h"
 #include "../FilterAuthoring.h"
+#include "../VoiceLimitAuthoring.h"
 #include "../LanguageContextService.h"
 #include "../PlatformContext.h"
 #include "../PlatformContextService.h"
@@ -917,14 +918,18 @@ ActionResult handleAudioItemProperty(ProjectManager* projectManager, ProjectItem
     return r;
 }
 
-bool claimsFilterItemProperty(ProjectItem* item, const QString& propertyName)
-{
-    return item->comp<VMixNode>() && FilterAuthoring::isField(propertyName);
-}
+struct WholeOverrideProperty {
+    QString field;
+    QString label;
+    bool (*isMember)(const QString&);
+    std::optional<PlayablePropertyStateV1> (*read)(const ProjectItem&, const QString&, PlatformScope, bool);
+    bool (*restore)(ProjectItem&, const QString&, const PlayablePropertyStateV1&, PlatformScope);
+};
 
-ActionResult handleFilterItemProperty(ProjectManager* projectManager, ProjectItem* item,
-                                      const QString& propertyName, const QJsonObject& args,
-                                      const QObject* originator)
+ActionResult handleWholeOverrideProperty(const WholeOverrideProperty& group,
+                                         ProjectManager* projectManager, ProjectItem* item,
+                                         const QString& propertyName, const QJsonObject& args,
+                                         const QObject* originator)
 {
     if (!args.value(QStringLiteral("occurrence_kind")).toString().isEmpty())
         return {false, {}, CommandError::kUnknownProperty, "Playback properties belong to the child object"};
@@ -933,7 +938,7 @@ ActionResult handleFilterItemProperty(ProjectManager* projectManager, ProjectIte
     if (operation != QLatin1String("set_override")
         && operation != QLatin1String("clear_override")
         && operation != QLatin1String("clear_platform_override"))
-        return {false, {}, CommandError::kInvalidArguments, "Unknown filter property operation"};
+        return {false, {}, CommandError::kInvalidArguments, QStringLiteral("Unknown %1 property operation").arg(group.label.toLower())};
     const auto plan = parsePlayableLandingPlan(args, projectManager->getTargetPlatforms());
     if (!plan.error.isEmpty()) return {false, {}, CommandError::kInvalidArguments, plan.error};
     if (operation == QLatin1String("clear_platform_override")
@@ -941,10 +946,11 @@ ActionResult handleFilterItemProperty(ProjectManager* projectManager, ProjectIte
         return {false, {}, CommandError::kInvalidArguments, "clear_platform_override requires platform_ids"};
     if (operation != QLatin1String("set_override"))
         PropertyEditSession::cancelActiveFor(item, propertyName);
-    if (FilterSemantics::fieldInfo(propertyName) && plan.kind == PlayableLandingKind::Overlay
+    if (group.isMember(propertyName) && plan.kind == PlayableLandingKind::Overlay
         && operation != QLatin1String("set_override"))
         return {false, {}, CommandError::kInvalidArguments,
-                "Filter platform overrides cover the whole filter; clear the platform override of 'filter' instead"};
+                QStringLiteral("%1 platform overrides cover the whole %2; clear the platform override of '%3' instead")
+                    .arg(group.label, group.label.toLower(), group.field)};
     const auto scopes = playableLandingScopes(plan);
     struct Snapshot {
         PlatformScope scope;
@@ -954,23 +960,23 @@ ActionResult handleFilterItemProperty(ProjectManager* projectManager, ProjectIte
     };
     std::vector<Snapshot> snapshots;
     for (const auto& scope : scopes) {
-        const QString field = scope ? QStringLiteral("filter") : propertyName;
-        const auto before = FilterAuthoring::readProperty(*item, field, scope, true);
-        if (!before) return {false, {}, CommandError::kInvalidArguments, "Filter property target is unavailable"};
+        const QString field = scope ? group.field : propertyName;
+        const auto before = group.read(*item, field, scope, true);
+        if (!before) return {false, {}, CommandError::kInvalidArguments, QStringLiteral("%1 property target is unavailable").arg(group.label)};
         snapshots.push_back({scope, field, *before, {}});
     }
     for (auto& snapshot : snapshots) {
         const bool applied = operation == QLatin1String("set_override")
-            ? FilterAuthoring::setOverride(*item, propertyName, args.value(QStringLiteral("value")), snapshot.scope)
-            : FilterAuthoring::clearOverride(*item, snapshot.field, snapshot.scope);
+            ? group.restore(*item, propertyName, {true, args.value(QStringLiteral("value"))}, snapshot.scope)
+            : group.restore(*item, snapshot.field, {false, {}}, snapshot.scope);
         if (!applied) {
             for (auto it = snapshots.rbegin(); it != snapshots.rend(); ++it)
-                FilterAuthoring::restoreProperty(*item, it->field, it->before, it->scope);
-            return {false, {}, CommandError::kInvalidArguments, "Filter value has an invalid type or range"};
+                group.restore(*item, it->field, it->before, it->scope);
+            return {false, {}, CommandError::kInvalidArguments, QStringLiteral("%1 value has an invalid type or range").arg(group.label)};
         }
-        snapshot.after = *FilterAuthoring::readProperty(*item, snapshot.field, snapshot.scope, true);
+        snapshot.after = *group.read(*item, snapshot.field, snapshot.scope, true);
     }
-    const auto reported = *FilterAuthoring::readProperty(*item, propertyName, scopes.front(), true);
+    const auto reported = *group.read(*item, propertyName, scopes.front(), true);
     ActionResult result;
     result.success = true;
     result.data = propertyPayload(projectManager, item, propertyName, reported.value);
@@ -980,12 +986,12 @@ ActionResult handleFilterItemProperty(ProjectManager* projectManager, ProjectIte
             return snapshot.before == snapshot.after;
         })) return result;
     projectManager->notifyItemPropertyChanged(item, propertyName, originator);
-    const auto restore = [guid = item->guid(), propertyName, snapshots](bool before) {
+    const auto restore = [guid = item->guid(), propertyName, snapshots, restoreProperty = group.restore](bool before) {
         auto& manager = ProjectManager::instance();
         auto* target = manager.findItemByGuid(guid);
         if (!target) return;
         for (auto it = snapshots.rbegin(); it != snapshots.rend(); ++it)
-            FilterAuthoring::restoreProperty(*target, it->field, before ? it->before : it->after, it->scope);
+            restoreProperty(*target, it->field, before ? it->before : it->after, it->scope);
         manager.notifyItemPropertyChanged(target, propertyName);
     };
     result.undoFn = [restore]() { restore(true); };
@@ -994,6 +1000,44 @@ ActionResult handleFilterItemProperty(ProjectManager* projectManager, ProjectIte
         ? QObject::tr("Set Property Override") : QObject::tr("Clear Property Override");
     result.authoringWriteSet = QSet<QUuid>{item->guid()};
     return result;
+}
+
+bool claimsFilterItemProperty(ProjectItem* item, const QString& propertyName)
+{
+    return item->comp<VMixNode>() && FilterAuthoring::isField(propertyName);
+}
+
+ActionResult handleFilterItemProperty(ProjectManager* projectManager, ProjectItem* item,
+                                      const QString& propertyName, const QJsonObject& args,
+                                      const QObject* originator)
+{
+    const WholeOverrideProperty group{QStringLiteral("filter"), QStringLiteral("Filter"),
+        [](const QString& field) { return FilterSemantics::fieldInfo(field) != nullptr; },
+        FilterAuthoring::readProperty, FilterAuthoring::restoreProperty};
+    return handleWholeOverrideProperty(group, projectManager, item, propertyName, args, originator);
+}
+
+bool claimsVoiceLimitItemProperty(ProjectItem* item, const QString& propertyName)
+{
+    return VoiceLimitAuthoring::isSupported(*item)
+        && (propertyName == QLatin1String(VoiceLimitAuthoring::kShareParentField)
+            || VoiceLimitAuthoring::isLimitField(propertyName));
+}
+
+ActionResult handleVoiceLimitItemProperty(ProjectManager* projectManager, ProjectItem* item,
+                                          const QString& propertyName, const QJsonObject& args,
+                                          const QObject* originator)
+{
+    const bool shareParent = propertyName == QLatin1String(VoiceLimitAuthoring::kShareParentField);
+    if (shareParent && !VoiceLimitAuthoring::canShareParent(*item))
+        return {false, {}, CommandError::kInvalidArguments, "A top-level object has no parent limit to share"};
+    if (shareParent && args.contains(QStringLiteral("platform_ids")))
+        return {false, {}, CommandError::kInvalidArguments, "Share Parent Limit is shared by all platforms"};
+    const WholeOverrideProperty group{
+        shareParent ? propertyName : QLatin1String(VoiceLimitAuthoring::kLimitField), QStringLiteral("Voice Limit"),
+        VoiceLimitAuthoring::isLimitMember, VoiceLimitAuthoring::readProperty,
+        VoiceLimitAuthoring::restoreProperty};
+    return handleWholeOverrideProperty(group, projectManager, item, propertyName, args, originator);
 }
 
 bool claimsSoundItemProperty(ProjectItem* item, const QString& propertyName)
@@ -2142,6 +2186,7 @@ const ItemPropertyRoute kItemPropertyRoutes[] = {
     {claimsBusRoutesItemProperty,     handleBusRoutesItemProperty},
     {claimsPlayableItemProperty,      handlePlayableItemProperty},
     {claimsFilterItemProperty,        handleFilterItemProperty},
+    {claimsVoiceLimitItemProperty,    handleVoiceLimitItemProperty},
     {claimsSoundItemProperty,       handleSoundItemProperty},
     {claimsColorItemProperty,         handleColorItemProperty},
     {claimsNotesItemProperty,         handleNotesItemProperty},
@@ -2945,7 +2990,8 @@ void registerProjectActions(ActionManager& mgr,
                 return {false, {}, CommandError::kFieldGroupCommandRequired,
                         "Use field group commands to edit Output, Send, or Spatial Rating"};
             if (clearOverride && !claimsPlayableItemProperty(item, propertyName)
-                && !claimsFilterItemProperty(item, propertyName)) {
+                && !claimsFilterItemProperty(item, propertyName)
+                && !claimsVoiceLimitItemProperty(item, propertyName)) {
                 const bool busOutputVolume =
                     item->comp<VBus>() != nullptr
                     && propertyName == QStringLiteral("outputBusVolume");

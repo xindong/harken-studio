@@ -9,6 +9,7 @@
 #include "ProjectTypes.h"
 #include "SoundSourceSemantics.h"
 #include "VariableConsumerSemanticsPrivate.h"
+#include "VoiceLimitAuthoring.h"
 #include "CommandErrors.h"
 
 #include <QJsonArray>
@@ -253,6 +254,10 @@ QSet<ProjectPlatformId> localPlatforms(const ProjectData& project, const Project
             if (state && state->present) result.insert(row.platformId);
         }
         break;
+    case Kind::VoiceLimit:
+        for (const auto& row : item.platformOverrides.rows)
+            if (row.voiceLimit) result.insert(row.platformId);
+        break;
     case Kind::GroupField:
         visitGroup(item.fieldGroups, address.group, [&](const auto& group) {
             for (const auto& [platform, state] : group.platforms)
@@ -310,6 +315,7 @@ bool hasScalarValue(const PlatformLocalAddress& address)
     case Kind::GroupField:
     case Kind::SourceActive:
     case Kind::RowCell: return true;
+    case Kind::VoiceLimit: return VoiceLimitAuthoring::isLimitMember(address.field);
     case Kind::Filter:
     case Kind::EffectChain:
     case Kind::Selections: return false;
@@ -330,6 +336,10 @@ QVariant effectiveValue(const ProjectData& project, ProjectItem& item,
     }
     case Kind::Filter: {
         const auto state = FilterAuthoring::readProperty(item, address.field, platform);
+        return state ? state->value.toVariant() : QVariant{};
+    }
+    case Kind::VoiceLimit: {
+        const auto state = VoiceLimitAuthoring::readProperty(item, address.field, platform);
         return state ? state->value.toVariant() : QVariant{};
     }
     case Kind::GroupField: {
@@ -381,6 +391,14 @@ ActionResult setLocal(const ProjectData& project, ProjectItem& item,
         args.insert(QStringLiteral("value"), QJsonValue::fromVariant(value));
         return execute(QStringLiteral("set_item_property"), args, originator);
     }
+    case Kind::VoiceLimit: {
+        if (!value.isValid()) return unavailable();
+        auto args = overrideArgs(item, QLatin1String(VoiceLimitAuthoring::kLimitField), platform,
+                                 QStringLiteral("set_override"));
+        args.insert(QStringLiteral("value"),
+                    VoiceLimitSemantics::toJson(VoiceLimitAuthoring::effectiveLimit(item, platform)));
+        return execute(QStringLiteral("set_item_property"), args, originator);
+    }
     case Kind::GroupField: {
         if (!value.isValid()) return unavailable();
         auto args = groupArgs(item, address.group, platform);
@@ -426,6 +444,10 @@ ActionResult clearLocal(ProjectItem& item, const PlatformLocalAddress& address,
     case Kind::Filter:
         return execute(QStringLiteral("set_item_property"),
             overrideArgs(item, address.field, platform, QStringLiteral("clear_platform_override")), originator);
+    case Kind::VoiceLimit:
+        return execute(QStringLiteral("set_item_property"),
+            overrideArgs(item, QLatin1String(VoiceLimitAuthoring::kLimitField), platform,
+                         QStringLiteral("clear_platform_override")), originator);
     case Kind::GroupField: {
         auto args = groupArgs(item, address.group, platform);
         args.insert(QStringLiteral("field"), groupFieldKey(address));
