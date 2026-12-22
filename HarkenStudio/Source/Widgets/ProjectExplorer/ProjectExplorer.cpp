@@ -11,6 +11,7 @@
 #include "Core/AssetPipeline/PathUtils.h"
 #include "Core/AssetPipeline/SourceFileSystem.h"
 #include "Core/ItemTypeIcons.h"
+#include "Core/ItemTypeCatalog.h"
 #include "Core/ProjectManager.h"
 #include "Core/ThemeAssetCatalog.h"
 #include "Core/ThemeManager.h"
@@ -141,19 +142,28 @@ void ProjectExplorer::setupPanelChrome()
     sections->splitter()->setObjectName(QStringLiteral("projectExplorerSplitter"));
     layout->addWidget(sections, 1);
 
+    const auto attachTree = [](PaneSection* section, QTreeWidget* tree) {
+        auto* layout = new QVBoxLayout(section->content());
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(0);
+        tree->setMinimumSize(0, 0);
+        layout->addWidget(tree, 1);
+    };
+
     assetsSection_ = sections->addSection(tr("Assets"), QStringLiteral("assets"), 300);
     assetsSection_->setObjectName(QStringLiteral("projectAssetsSection"));
-    auto* assetsLayout = new QVBoxLayout(assetsSection_->content());
-    assetsLayout->setContentsMargins(0, 0, 0, 0);
-    assetsLayout->setSpacing(0);
-    assetsLayout->addWidget(treeWidget_, 1);
-    treeWidget_->setMinimumSize(0, 0);
+    attachTree(assetsSection_, treeWidget_);
+
+    sharedSection_ = sections->addSection(tr("Shared"), QStringLiteral("shared"), 200);
+    sharedSection_->setObjectName(QStringLiteral("projectSharedSection"));
+    sharedTree_ = createTree({ItemTypeCatalog::kAttenuationsFolderName,
+                              ItemTypeCatalog::kEffectsFolderName,
+                              ItemTypeCatalog::kConversionsFolderName});
+    sharedTree_->setObjectName(QStringLiteral("projectSharedTree"));
+    attachTree(sharedSection_, sharedTree_);
 
     resourcesSection_ = sections->addSection(tr("Resources"), QStringLiteral("sources"), 200);
     resourcesSection_->setObjectName(QStringLiteral("projectResourcesSection"));
-    auto* resourcesLayout = new QVBoxLayout(resourcesSection_->content());
-    resourcesLayout->setContentsMargins(0, 0, 0, 0);
-    resourcesLayout->setSpacing(0);
 
     auto* resourcesTree = new ResourcesTreeWidget();
     resourcesTree_ = resourcesTree;
@@ -169,7 +179,6 @@ void ProjectExplorer::setupPanelChrome()
     resourcesTree_->setIconSize(QSize(iconExtent, iconExtent));
     resourcesTree_->setExpandsOnDoubleClick(false);
     resourcesTree_->setRootIsDecorated(true);
-    resourcesTree_->setMinimumSize(0, 0);
     resourcesTree_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     if (QScrollBar* scrollBar = resourcesTree_->verticalScrollBar()) {
         connect(scrollBar, &QScrollBar::rangeChanged, scrollBar,
@@ -189,7 +198,7 @@ void ProjectExplorer::setupPanelChrome()
                 }
                 emit fileViewerRequested(sourceId);
             });
-    resourcesLayout->addWidget(resourcesTree_, 1);
+    attachTree(resourcesSection_, resourcesTree_);
 
     connect(resourcesSection_, &PaneSection::headerContextMenuRequested,
             resourcesTree, &ResourcesTreeWidget::showRootContextMenu);
@@ -213,9 +222,10 @@ void ProjectExplorer::addAction(const QString& packName, const QString& actionNa
     if (created) selectCreatedItem(created);
 }
 
-void ProjectExplorer::prepareItemReveal(QTreeWidgetItem*)
+void ProjectExplorer::prepareItemReveal(QTreeWidgetItem* item)
 {
-    assetsSection_->setExpanded(true);
+    auto* section = item->treeWidget() == sharedTree_ ? sharedSection_ : assetsSection_;
+    section->setExpanded(true);
 }
 
 bool ProjectExplorer::pingResource(uint32_t sourceId)

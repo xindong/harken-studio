@@ -3,6 +3,7 @@
 #include "Components/VSelection.h"
 #include "ThemeManager.h"
 #include "UndoCommands.h"
+#include "Widgets/Common/PaneSection.h"
 #include "Widgets/Hierarchy/Hierarchy.h"
 #include "Widgets/ProjectExplorer/ProjectExplorer.h"
 #include "Widgets/Shared/InlineRenameEdit.h"
@@ -54,6 +55,7 @@ public:
 class PresentationProbeExplorer : public ProjectExplorer
 {
 public:
+    using ProjectTreePanel::rebuildTree;
     using ProjectTreePanel::treeItemForProjectItem;
     using ProjectTreePanel::updateTreeItem;
 };
@@ -93,6 +95,30 @@ protected:
     ProjectItem* selectedLayer_ = nullptr;
 };
 
+}
+
+TEST_F(ProjectTreePanelAnchorTest, LocateRevealsTheOwningSectionWithoutChangingTheSelection)
+{
+    auto& pm = ProjectManager::instance();
+    PresentationProbeExplorer explorer;
+    auto* effect = pm.createItem(nullptr, QStringLiteral("Limiter"), ProjectItem::Type::Effect);
+    ASSERT_NE(effect, nullptr);
+    ASSERT_TRUE(explorer.selectProjectItem(selectedLayer_));
+    explorer.assetsSection()->setExpanded(false);
+    explorer.sharedSection()->setExpanded(false);
+    ASSERT_TRUE(explorer.pingProjectItem(effect));
+    EXPECT_TRUE(explorer.sharedSection()->isExpanded());
+    EXPECT_FALSE(explorer.assetsSection()->isExpanded());
+    EXPECT_EQ(explorer.selectedItem(), selectedLayer_);
+
+    ASSERT_TRUE(explorer.selectProjectItem(effect));
+    EXPECT_EQ(explorer.selectedItems(), QList<ProjectItem*>{effect});
+    explorer.rebuildTree();
+    ASSERT_TRUE(explorer.pingProjectItem(selectedLayer_));
+    EXPECT_TRUE(explorer.assetsSection()->isExpanded());
+    EXPECT_EQ(explorer.selectedItem(), effect);
+    EXPECT_EQ(explorer.selectedItems(), QList<ProjectItem*>{effect});
+    EXPECT_EQ(panel_->selectedItem(), selectedLayer_);
 }
 
 TEST_F(ProjectTreePanelAnchorTest, ColorDialogDoesNotUseDestroyedTargets)

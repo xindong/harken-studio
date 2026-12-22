@@ -100,7 +100,7 @@ void SourceFilePropertiesView::refresh()
                 PlatformContextService::instance().context().primary, {}, sound->scheduleOffsetSec);
             if (!result)
                 return;
-            if (!result->presetGuid.isNull()) {
+            if (!result->conversionGuid.isNull()) {
                 if (!result->converted)
                     return;
                 properties = *result->converted;

@@ -94,8 +94,8 @@ public:
         addMenu_->setObjectName(QStringLiteral("effectAddMenu"));
         addMenu_->addAction(tr("Limiter"), this, [this] { replaceCustom({}); });
         addMenu_->addSeparator();
-        addMenu_->addAction(tr("Select Preset..."), this, [this] {
-            queuePresetSelector({});
+        addMenu_->addAction(tr("Select Shared Effect..."), this, [this] {
+            queueSharedEffectSelector({});
         });
         connect(add_, &QToolButton::clicked, this, [this] {
             if (canEdit() && isCurrentContext() && effects_.size() < EffectChainLedger::kCapacity)
@@ -270,21 +270,21 @@ private:
             && target->type == ProjectItem::Type::Effect;
     }
 
-    void queuePresetSelector(const QUuid& guid)
+    void queueSharedEffectSelector(const QUuid& guid)
     {
         QMetaObject::invokeMethod(this, [this, generation = generation_, guid] {
-            if (generation == generation_) showPresetSelector(guid);
+            if (generation == generation_) showSharedEffectSelector(guid);
         }, Qt::QueuedConnection);
     }
 
-    void showPresetSelector(const QUuid& guid)
+    void showSharedEffectSelector(const QUuid& guid)
     {
         if (!canEdit() || !isCurrentContext()) return;
         if (guid.isNull() && effects_.size() >= EffectChainLedger::kCapacity) return;
         const QPointer<EffectsListWidget> self(this);
         const uint64_t generation = generation_;
         SelectorRequest request;
-        request.title = tr("Select Effect");
+        request.title = tr("Select Shared Effect");
         request.filterType = ProjectItem::Type::Effect;
         request.isSelectable = [self, generation](const RefId& ref) {
             return self && self->generation_ == generation
@@ -302,7 +302,7 @@ private:
             auto effects = self->effects_.entries();
             EffectEntry effect;
             effect.guid = QUuid::createUuid();
-            effect.mode = EffectMode::Preset;
+            effect.mode = EffectMode::Shared;
             effect.effectGuid = target->guid();
             effects.push_back(effect);
             if (self->commit(std::move(effects))) {
@@ -321,8 +321,8 @@ private:
         const auto found = std::find_if(effects.begin(), effects.end(),
             [&guid](const EffectEntry& effect) { return effect.guid == guid; });
         if (found == effects.end()
-            || (found->mode == EffectMode::Preset && found->effectGuid == target->guid())) return;
-        found->mode = EffectMode::Preset;
+            || (found->mode == EffectMode::Shared && found->effectGuid == target->guid())) return;
+        found->mode = EffectMode::Shared;
         found->custom = EffectDefinition{};
         found->effectGuid = target->guid();
         if (!commit(std::move(effects))) rebuild();
@@ -358,7 +358,7 @@ private:
         auto effects = effects_.entries();
         const auto found = std::find_if(effects.begin(), effects.end(),
             [&guid](const EffectEntry& effect) { return effect.guid == guid; });
-        if (found == effects.end() || found->mode != EffectMode::Preset) return;
+        if (found == effects.end() || found->mode != EffectMode::Shared) return;
         const auto* project = ProjectManager::instance().currentProject();
         const auto* definition = project ? EffectChainSemantics::resolve(*found, *project) : nullptr;
         if (!definition) return;
@@ -368,13 +368,13 @@ private:
         if (!commit(std::move(effects))) rebuild();
     }
 
-    void saveAsPreset(const QUuid& guid)
+    void convertToShared(const QUuid& guid)
     {
         if (!canEdit() || !isCurrentContext()) return;
         const QPointer<EffectsListWidget> self(this);
         const uint64_t generation = generation_;
         SelectorRequest request;
-        request.title = tr("Save As Preset...");
+        request.title = tr("Convert to Shared...");
         request.creation = SelectorCreationRequest{
             ProjectItem::Type::Effect,
             ProjectManager::instance().suggestUniqueName(ProjectItem::Type::Effect, tr("Limiter")),
@@ -387,14 +387,14 @@ private:
                     [&guid](const EffectEntry& effect) { return effect.guid == guid; });
                 if (found == effects.end() || found->mode != EffectMode::Custom)
                     return tr("The effect slot is no longer available.");
-                auto command = std::make_unique<harken::studio::UndoCommand>(tr("Save Effect As Preset"));
+                auto command = std::make_unique<harken::studio::UndoCommand>(tr("Convert to Shared Effect"));
                 auto& manager = ProjectManager::instance();
                 auto* created = manager.createItem(
                     nullptr, name, ProjectItem::Type::Effect, folderPath, {}, command.get());
-                if (!created) return tr("Failed to create the Effect preset.");
+                if (!created) return tr("Failed to create the shared Effect.");
                 created->comp<VEffect>()->definition = found->custom;
                 manager.notifyItemPropertyChanged(created, QStringLiteral("parameters"));
-                found->mode = EffectMode::Preset;
+                found->mode = EffectMode::Shared;
                 found->effectGuid = created->guid();
                 found->custom = EffectDefinition{};
                 if (!self || self->generation_ != generation || !self->commit(std::move(effects), command.get())) {
@@ -417,7 +417,7 @@ private:
         if (!commit(std::move(effects))) rebuild();
     }
 
-    static const ProjectItem* presetTarget(const EffectEntry& effect)
+    static const ProjectItem* sharedEffectTarget(const EffectEntry& effect)
     {
         const auto* target = effect.mode == EffectMode::Custom
             ? nullptr : ProjectManager::instance().findItemByGuid(effect.effectGuid);
@@ -428,7 +428,7 @@ private:
     {
         if (effect.mode == EffectMode::Custom)
             return tr("%1 (Local)").arg(EffectChainSemantics::displayName(effect.custom.type));
-        const auto* target = presetTarget(effect);
+        const auto* target = sharedEffectTarget(effect);
         return target ? target->name() : tr("Missing");
     }
 
@@ -518,7 +518,7 @@ private:
                 const QUuid guid = effect.guid;
                 const uint64_t generation = generation_;
                 const bool custom = effect.mode == EffectMode::Custom;
-                const auto* target = presetTarget(effect);
+                const auto* target = sharedEffectTarget(effect);
                 const QString name = slotName(effect);
                 auto* row = new QWidget(table_->rowsWidget());
                 row->setObjectName(QStringLiteral("effectRow"));
@@ -589,7 +589,7 @@ private:
                     reference->setCompactPickable(true);
                     reference->setReadOnly(!editable);
                     reference->setFilterType(ProjectItem::Type::Effect);
-                    reference->setSelectorTitle(tr("Select Effect"));
+                    reference->setSelectorTitle(tr("Select Shared Effect"));
                     reference->setEditGuard([this, generation] {
                         return generation == generation_ && canEdit() && isCurrentContext();
                     });
@@ -612,12 +612,12 @@ private:
                 menu->addSeparator();
                 if (custom) {
                     replace->addSeparator();
-                    replace->addAction(tr("Select Preset..."), this, [this, generation, guid] {
-                        if (generation == generation_) queuePresetSelector(guid);
+                    replace->addAction(tr("Select Shared Effect..."), this, [this, generation, guid] {
+                        if (generation == generation_) queueSharedEffectSelector(guid);
                     });
-                    menu->addAction(tr("Save As Preset..."), this, [this, generation, guid] {
+                    menu->addAction(tr("Convert to Shared..."), this, [this, generation, guid] {
                         QMetaObject::invokeMethod(this, [this, generation, guid] {
-                            if (generation == generation_) saveAsPreset(guid);
+                            if (generation == generation_) convertToShared(guid);
                         }, Qt::QueuedConnection);
                     });
                 } else {

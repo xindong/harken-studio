@@ -692,7 +692,7 @@ private:
     struct PreviewConversionState {
         bool converted = false;
         ProjectPlatformId platform;
-        QUuid presetGuid;
+        QUuid conversionGuid;
         std::optional<ConversionConfig> config;
         QString error;
 

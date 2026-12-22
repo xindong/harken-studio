@@ -841,9 +841,9 @@ TEST_P(ProjectDocumentVersionRoundTripTest, SupportedDocumentVersionsPreserveCon
             ASSERT_NE(effective, snapshot.definitions.end());
             std::vector<ConversionRule> tiers;
             if (!harken::studio::project_schema::IsNull(effective->second.conversion.settingsRef)) {
-                const auto preset = snapshot.objects.find(effective->second.conversion.settingsRef);
-                ASSERT_NE(preset, snapshot.objects.end());
-                const auto* conversion = preset->second->comp<VConversion>();
+                const auto conversionItem = snapshot.objects.find(effective->second.conversion.settingsRef);
+                ASSERT_NE(conversionItem, snapshot.objects.end());
+                const auto* conversion = conversionItem->second->comp<VConversion>();
                 ASSERT_NE(conversion, nullptr);
                 tiers = conversion->config.rules;
             }

@@ -725,7 +725,7 @@ struct PackBuildSession::Impl
     std::vector<PackBus> buses;
     std::vector<PackBusSend> busSends;
     std::vector<PackAttenuation> attenuations;
-    std::vector<PackEffectPreset> effectPresets;
+    std::vector<PackSharedEffect> sharedEffects;
     std::vector<harken::studio::types::ObjectId> discreteVariables;
     std::vector<PackMeterWiring> meterWirings;
     std::vector<PackParameterBinding> bindings;
@@ -1017,44 +1017,44 @@ struct PackBuildSession::Impl
         return result;
     }
 
-    bool appendEffectPresetEntries(std::vector<CanonicalPackEntry>* entries)
+    bool appendSharedEffectEntries(std::vector<CanonicalPackEntry>* entries)
     {
-        if (!initPack && !effectPresets.empty()) {
-            lastError = QStringLiteral("Effect presets are only allowed in Init packs");
+        if (!initPack && !sharedEffects.empty()) {
+            lastError = QStringLiteral("Shared Effects are only allowed in Init packs");
             return false;
         }
-        std::sort(effectPresets.begin(), effectPresets.end(), [](const auto& a, const auto& b) {
+        std::sort(sharedEffects.begin(), sharedEffects.end(), [](const auto& a, const auto& b) {
             return a.id < b.id;
         });
         harken::studio::types::ObjectId previousId{};
-        for (const auto& preset : effectPresets) {
-            const auto* schema = harken::studio::build::FindPackEffectSchemaByType(preset.type);
-            if (harken::studio::types::IsNull(preset.id) || preset.id == previousId || !schema
-                || preset.parameters.size() != schema->paramCount) {
-                lastError = QStringLiteral("Effect preset identity or descriptor is invalid");
+        for (const auto& effect : sharedEffects) {
+            const auto* schema = harken::studio::build::FindPackEffectSchemaByType(effect.type);
+            if (harken::studio::types::IsNull(effect.id) || effect.id == previousId || !schema
+                || effect.parameters.size() != schema->paramCount) {
+                lastError = QStringLiteral("Shared Effect identity or descriptor is invalid");
                 return false;
             }
-            previousId = preset.id;
+            previousId = effect.id;
             CanonicalPackEntry entry;
             entry.kind = HK_PACK_ENTRY_KIND_EFFECT_PRESET;
             entry.vintage = HK_PACK_EFFECT_PRESET_VINTAGE;
-            entry.id = preset.id;
+            entry.id = effect.id;
             entry.payload.resize(harken::studio::build::kPackBytes<HkPackEffectPresetHeader>
-                + preset.parameters.size() * harken::studio::build::kPackBytes<HkPackEffectPresetParameter>);
+                + effect.parameters.size() * harken::studio::build::kPackBytes<HkPackEffectPresetParameter>);
             harken::studio::build::PackWireBuffer<uint8_t> buffer{
                 entry.payload.data(), entry.payload.size()};
             const harken::studio::build::PackEffectPresetHeader header{
-                preset.id, preset.type, schema->descriptorVintage, schema->paramCount};
+                effect.id, effect.type, schema->descriptorVintage, schema->paramCount};
             if (!harken::studio::build::AppendPackRow<HkPackEffectPresetHeader>(buffer, header)) {
-                lastError = QStringLiteral("Effect preset header could not be encoded");
+                lastError = QStringLiteral("Shared Effect header could not be encoded");
                 return false;
             }
             for (uint32_t i = 0; i < schema->paramCount; ++i) {
-                if (!harken::studio::build::PackEffectParamInAuthoredRange(preset.type, i, preset.parameters[i])
+                if (!harken::studio::build::PackEffectParamInAuthoredRange(effect.type, i, effect.parameters[i])
                     || !harken::studio::build::AppendPackRow<HkPackEffectPresetParameter>(buffer,
                         harken::studio::build::PackEffectPresetParameter{
-                            i, std::bit_cast<uint32_t>(preset.parameters[i])})) {
-                    lastError = QStringLiteral("Effect preset parameter is invalid");
+                            i, std::bit_cast<uint32_t>(effect.parameters[i])})) {
+                    lastError = QStringLiteral("Shared Effect parameter is invalid");
                     return false;
                 }
             }
@@ -1122,9 +1122,9 @@ void PackBuildSession::addAttenuation(const PackAttenuation& attenuation)
     impl_->attenuations.push_back(attenuation);
 }
 
-void PackBuildSession::addEffectPreset(const PackEffectPreset& preset)
+void PackBuildSession::addSharedEffect(const PackSharedEffect& effect)
 {
-    impl_->effectPresets.push_back(preset);
+    impl_->sharedEffects.push_back(effect);
 }
 
 void PackBuildSession::addDiscreteVariable(harken::studio::types::ObjectId variableId)
@@ -1407,7 +1407,7 @@ bool PackBuildSession::buildEntries(std::vector<CanonicalPackEntry>* entries)
         entry.embeddedBytes = std::move(source.embeddedBytes);
         entries->push_back(std::move(entry));
     }
-    return impl_->appendEffectPresetEntries(entries);
+    return impl_->appendSharedEffectEntries(entries);
 }
 
 QString PackBuildSession::inputFingerprint()
@@ -1420,9 +1420,9 @@ QString PackBuildSession::inputFingerprint()
     hash.addData(QJsonDocument(description).toJson(QJsonDocument::Compact));
     hash.addData(impl_->initPack ? "resident" : "content");
     hash.addData(Harkenizer::resourceCompilerIdentity());
-    std::vector<CanonicalPackEntry> presetEntries;
-    if (!impl_->appendEffectPresetEntries(&presetEntries)) return {};
-    for (const auto& entry : presetEntries)
+    std::vector<CanonicalPackEntry> sharedEffectEntries;
+    if (!impl_->appendSharedEffectEntries(&sharedEffectEntries)) return {};
+    for (const auto& entry : sharedEffectEntries)
         hash.addData(QByteArrayView(reinterpret_cast<const char*>(entry.payload.data()),
             static_cast<qsizetype>(entry.payload.size())));
     if (!impl_->initPack) {

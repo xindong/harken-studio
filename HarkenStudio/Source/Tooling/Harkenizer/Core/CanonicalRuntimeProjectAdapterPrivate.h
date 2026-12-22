@@ -52,7 +52,7 @@ bool copyStudioDefinitionPayload(
     const harken::studio::FieldGroupEffectiveSnapshot& groups,
     const harken::studio::project_schema::RuntimeIdentityIndexV1& identity,
     harken::studio::project_schema::InputNode* output, QString* error,
-    bool exportPresetReferences = false);
+    bool exportSharedEffectReferences = false);
 
 bool copyStudioOccurrencePayload(
     harken::studio::ProjectItem& owner, const harken::studio::PlayablePropertyLocatorV1& locator,

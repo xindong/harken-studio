@@ -25,10 +25,10 @@ bool MediaBuildSnapshot::captureConversions(const ProjectData& project, QString*
         auto& sounds = captured[platform.id];
         for (const auto& [guid, item] : effective->objects) {
             if (item->type != ProjectItem::Type::Sound) continue;
-            const auto preset = captureConversionPreset(
+            const auto conversion = captureConversion(
                 ReferenceSlotResolution::buildResolutionScope(item, effective), error);
-            if (!preset) return false;
-            sounds.insert(fromFieldGroupGuid(guid), {*preset, effective->definitions.at(guid).mediaLoading});
+            if (!conversion) return false;
+            sounds.insert(fromFieldGroupGuid(guid), {*conversion, effective->definitions.at(guid).mediaLoading});
         }
     }
     platforms = project.platforms;

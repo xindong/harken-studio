@@ -301,13 +301,13 @@ struct EffectNode {
     std::vector<EffectParam> params;
     harken::studio::types::ObjectId effectId{};
     std::uint32_t flags = 0;
-    harken::studio::types::ObjectId presetId{};
+    harken::studio::types::ObjectId sharedEffectId{};
 };
 
 inline bool operator==(const EffectNode& a, const EffectNode& b) {
     return a.nodeId == b.nodeId && a.effectType == b.effectType &&
            a.params == b.params && a.effectId == b.effectId && a.flags == b.flags
-           && a.presetId == b.presetId;
+           && a.sharedEffectId == b.sharedEffectId;
 }
 inline bool operator!=(const EffectNode& a, const EffectNode& b) {
     return !(a == b);

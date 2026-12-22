@@ -226,11 +226,11 @@ void AudioEngine::applyLivePropertyPreview()
             for (const auto& entry : groups.effects.effects.entries()) {
                 const auto* effect = EffectChainSemantics::resolve(entry, *project);
                 if (!effect) continue;
-                const auto* preset = entry.mode == EffectMode::Preset
+                const auto* sharedEffect = entry.mode == EffectMode::Shared
                     ? registry.item(entry.effectGuid) : nullptr;
-                const auto presetId = preset
-                    ? preset->runtimeId() : harken::studio::types::ObjectId{};
-                definition.effects.push_back({entry.runtimeId(), presetId,
+                const auto sharedEffectId = sharedEffect
+                    ? sharedEffect->runtimeId() : harken::studio::types::ObjectId{};
+                definition.effects.push_back({entry.runtimeId(), sharedEffectId,
                     static_cast<uint32_t>(effect->type), effect->parameters, entry.bypass});
             }
         }
@@ -244,7 +244,7 @@ void AudioEngine::applyLivePropertyPreview()
                 const auto* effect = EffectChainSemantics::resolve(entry, *project);
                 if (!effect) continue;
                 const auto definitionId = toFieldGroupGuid(
-                    entry.mode == EffectMode::Preset ? entry.effectGuid : item->guid());
+                    entry.mode == EffectMode::Shared ? entry.effectGuid : item->guid());
                 preview.busEffects.push_back({item->runtimeId(), definitionId,
                     {entry.runtimeId(), {}, static_cast<uint32_t>(effect->type),
                         effect->parameters, entry.bypass}});
@@ -284,7 +284,7 @@ void AudioEngine::applyLivePropertyPreview()
             const auto previous = appliedEffects.find(effect.id);
             if (previous == appliedEffects.end()) continue;
             auto next = previous->second;
-            if (next.type == effect.type && next.presetId == effect.presetId)
+            if (next.type == effect.type && next.sharedEffectId == effect.sharedEffectId)
                 next.parameters = effect.parameters;
             next.bypass = effect.bypass;
             if (next == previous->second) continue;

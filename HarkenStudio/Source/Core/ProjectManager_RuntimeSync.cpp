@@ -676,11 +676,11 @@ void ProjectManager::refreshPreviewConversions()
         next.converted = converted;
         next.platform = platform;
         if (converted) {
-            const auto preset = captureConversionPreset(
+            const auto conversionSnapshot = captureConversion(
                 ReferenceSlotResolution::buildResolutionScope(item, snapshot), &next.error);
-            if (preset && !preset->presetGuid.isNull()) {
-                next.presetGuid = preset->presetGuid;
-                next.config = preset->config;
+            if (conversionSnapshot && !conversionSnapshot->conversionGuid.isNull()) {
+                next.conversionGuid = conversionSnapshot->conversionGuid;
+                next.config = conversionSnapshot->config;
             }
         }
         const auto previous = m_previewConversions.constFind(item->runtimeId());
@@ -768,9 +768,9 @@ bool ProjectManager::prepareRuntimeSounds(const FieldGroupEffectiveSnapshot& sna
         if (sound && asset && binding && binding->sourceId != 0) {
             std::optional<ResolvedConversion> conversion;
             if (converted && manager.m_currentProject) {
-                const auto preset = captureConversionPreset(
+                const auto conversionSnapshot = captureConversion(
                     ReferenceSlotResolution::buildResolutionScope(item, effectiveGroups), &mediaError);
-                if (preset) conversion = resolveConversion(*preset, *asset, &mediaError);
+                if (conversionSnapshot) conversion = resolveConversion(*conversionSnapshot, *asset, &mediaError);
                 if (!mediaError.isEmpty()) {
                     LogService::logWarning(LogCategory::RuntimeSync, mediaError);
                     continue;

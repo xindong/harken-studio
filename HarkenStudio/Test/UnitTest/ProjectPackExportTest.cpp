@@ -4055,12 +4055,12 @@ TEST(ResidentVorbisPackPlayback, EnginePlaysSeeksAndLoopsStudioExport)
     auto& sound = *project.layers().front().rootItem->children().front();
     sound.comp<VAudio>()->loopCount = 0;
     sound.comp<VSound>()->sources.plain.entries.front().loopRegion = SoundLoopRegion{loopStart, loopEnd};
-    auto preset = makeItem("Vorbis", ProjectItem::Type::Conversion, 601);
-    auto& rules = preset->comp<VConversion>()->config.rules;
+    auto conversionItem = makeItem("Vorbis", ProjectItem::Type::Conversion, 601);
+    auto& rules = conversionItem->comp<VConversion>()->config.rules;
     rules = {{std::nullopt, rate}};
     rules.front().setFormat(ConversionFormat::Vorbis);
-    ASSERT_TRUE(project.registry().attachRoot(preset, ItemTypeCatalog::Bucket::Conversions));
-    sound.fieldGroups.conversion.shared = {FieldGroupMode::Local, ConversionFieldGroup{toFieldGroupGuid(preset->guid())}};
+    ASSERT_TRUE(project.registry().attachRoot(conversionItem, ItemTypeCatalog::Bucket::Conversions));
+    sound.fieldGroups.conversion.shared = {FieldGroupMode::Local, ConversionFieldGroup{toFieldGroupGuid(conversionItem->guid())}};
 
     const QDir output(dir.filePath("published"));
     ProjectPackExporter::ExportOptions options;
@@ -4185,25 +4185,25 @@ TEST(ProjectPackExport, EffectiveMediaChangesRebuildOnlyTheirConsumers)
     play.targetGuid = secondSound->guid();
     secondAction->comp<VAction>()->steps.push_back(play);
     addChild(context.project, context.project.actions().front().rootItem, secondAction);
-    const auto addPreset = [&](const QString& name, uint32_t id, uint32_t rate) {
+    const auto addConversion = [&](const QString& name, uint32_t id, uint32_t rate) {
         auto item = makeItem(name, ProjectItem::Type::Conversion, id);
         item->comp<VConversion>()->config.rules = {{std::nullopt, rate}};
         EXPECT_TRUE(context.project.registry().attachRoot(item, ItemTypeCatalog::Bucket::Conversions));
         return item;
     };
-    const auto firstPreset = addPreset(QStringLiteral("First"), 601, 24000);
-    const auto secondPreset = addPreset(QStringLiteral("Second"), 602, 16000);
-    const auto unusedPreset = addPreset(QStringLiteral("Unused"), 603, 0);
-    const auto androidPreset = addPreset(QStringLiteral("Android"), 604, 0);
-    const auto bind = [](ProjectItem& item, const ProjectItem& preset) {
+    const auto firstConversion = addConversion(QStringLiteral("First"), 601, 24000);
+    const auto secondConversion = addConversion(QStringLiteral("Second"), 602, 16000);
+    const auto unusedConversion = addConversion(QStringLiteral("Unused"), 603, 0);
+    const auto androidConversion = addConversion(QStringLiteral("Android"), 604, 0);
+    const auto bind = [](ProjectItem& item, const ProjectItem& conversionItem) {
         auto& group = item.fieldGroups.conversion.shared;
         group.mode = FieldGroupMode::Local;
-        group.localHistory = ConversionFieldGroup{toFieldGroupGuid(preset.guid())};
+        group.localHistory = ConversionFieldGroup{toFieldGroupGuid(conversionItem.guid())};
     };
-    bind(*layer, *firstPreset);
-    bind(*secondSound, *secondPreset);
+    bind(*layer, *firstConversion);
+    bind(*secondSound, *secondConversion);
     layer->fieldGroups.conversion.platforms[toFieldGroupGuid(HarkenTest::platformId("Android"))] =
-        {FieldGroupMode::UseShared, ConversionFieldGroup{toFieldGroupGuid(androidPreset->guid())},
+        {FieldGroupMode::UseShared, ConversionFieldGroup{toFieldGroupGuid(androidConversion->guid())},
          FieldGroupPropertyMask(FieldGroupId::Conversion)};
     bool compiled = false;
     const auto build = [&](bool force = false) {
@@ -4270,9 +4270,9 @@ TEST(ProjectPackExport, EffectiveMediaChangesRebuildOnlyTheirConsumers)
     const auto initialReport = mediaReport(initial);
     ASSERT_NO_FATAL_FAILURE(expectPcmReport(initialReport));
     const auto secondBytes = readFileBytes(context.live.filePath(QStringLiteral("Two.bytes")));
-    auto* firstConfig = &firstPreset->comp<VConversion>()->config;
-    androidPreset->comp<VConversion>()->config.rules.front().setFormat(ConversionFormat::Vorbis);
-    unusedPreset->comp<VConversion>()->config.rules.front().setFormat(ConversionFormat::Vorbis);
+    auto* firstConfig = &firstConversion->comp<VConversion>()->config;
+    androidConversion->comp<VConversion>()->config.rules.front().setFormat(ConversionFormat::Vorbis);
+    unusedConversion->comp<VConversion>()->config.rules.front().setFormat(ConversionFormat::Vorbis);
     const auto unrelated = build();
     ASSERT_TRUE(unrelated.allPlatformsSucceeded) << unrelated.preflightError.toStdString();
     ASSERT_TRUE(unrelated.finalizationResult.success) << unrelated.finalizationResult.error.toStdString();
@@ -4309,7 +4309,7 @@ TEST(ProjectPackExport, EffectiveMediaChangesRebuildOnlyTheirConsumers)
     ASSERT_TRUE(forced.finalizationResult.success) << forced.finalizationResult.error.toStdString();
     EXPECT_EQ(readFileBytes(context.live.filePath(QStringLiteral("One.bytes"))), firstBytes);
     EXPECT_EQ(readFileBytes(context.live.filePath(QStringLiteral("Two.bytes"))), secondBytes);
-    bind(*layer, *secondPreset);
+    bind(*layer, *secondConversion);
     const auto ancestorChanged = build();
     ASSERT_TRUE(ancestorChanged.allPlatformsSucceeded) << ancestorChanged.preflightError.toStdString();
     ASSERT_TRUE(ancestorChanged.finalizationResult.success) << ancestorChanged.finalizationResult.error.toStdString();
@@ -4320,8 +4320,8 @@ TEST(ProjectPackExport, EffectiveMediaChangesRebuildOnlyTheirConsumers)
         ancestorChanged.platforms.front().records.end(), [](const auto& record) { return record.packName == QStringLiteral("Two"); });
     ASSERT_NE(overridden, ancestorChanged.platforms.front().records.end());
     EXPECT_TRUE(overridden->skipped);
-    bind(*layer, *firstPreset);
-    bind(*firstSound, *secondPreset);
+    bind(*layer, *firstConversion);
+    bind(*firstSound, *secondConversion);
     const auto redirected = build();
     ASSERT_TRUE(redirected.allPlatformsSucceeded) << redirected.preflightError.toStdString();
     ASSERT_TRUE(redirected.finalizationResult.success) << redirected.finalizationResult.error.toStdString();

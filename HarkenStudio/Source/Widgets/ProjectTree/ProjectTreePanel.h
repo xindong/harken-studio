@@ -11,6 +11,7 @@
 #include <QHash>
 #include <QPoint>
 #include <QSet>
+#include <QSignalBlocker>
 #include <QUuid>
 
 #include "Core/ProjectTypes.h"
@@ -97,6 +98,7 @@ signals:
 
 protected:
     void initPanel();
+    ProjectTreeWidget* createTree(const QStringList& buckets = {});
 
     virtual void setupPanelChrome() = 0;
     virtual QIcon decorateItemIcon(const QIcon& icon, const ProjectItem* item) const;
@@ -160,7 +162,6 @@ private slots:
     void onItemExpanded(QTreeWidgetItem* item);
     void onItemCollapsed(QTreeWidgetItem* item);
     void onSearchTextChanged(const QString& text);
-    void onContextMenu(const QPoint& pos);
     void onSelectionChanged();
     void onFontSettingsChanged(PanelId panelId, int size);
 
@@ -186,7 +187,7 @@ private:
         QStringList selectedBuckets;
         QMap<PhysicalFolder*, bool> folderExpansion;
         QMap<QString, bool> bucketExpansion;
-        QPoint scrollPosition;
+        QHash<ProjectTreeWidget*, QPoint> scrollPositions;
     };
 
     ViewState captureViewState();
@@ -195,7 +196,10 @@ private:
     void setSelectedEntries(const QList<ProjectItem*>& items,
                             const QList<PhysicalFolder*>& folders, bool reveal);
     void setupUI();
-    void setupTree();
+    void onContextMenu(ProjectTreeWidget* tree, const QPoint& pos);
+    void activateTree(QTreeWidget* tree, bool keepSelection);
+    std::vector<QSignalBlocker> blockTreeSignals() const;
+    ProjectTreeWidget* treeForBucket(const QString& bucket) const;
     void setupContextMenu();
     void buildItemMenu();
     void applyMenuContext(const ProjectItemMenuController::MenuContext& context);
@@ -224,6 +228,9 @@ private:
     PhysicalFolder* folderForTreeItem(QTreeWidgetItem* row) const;
     QTreeWidgetItem* treeItemForFolder(PhysicalFolder* folder) const;
 
+    QList<ProjectTreeWidget*> trees_;
+    QHash<QString, ProjectTreeWidget*> bucketTrees_;
+    QTreeWidget* activeTree_ = nullptr;
     QTreeWidgetItem* bussesFolder_ = nullptr;
     QTreeWidgetItem* busTreeRootItem_ = nullptr;
 

@@ -298,9 +298,9 @@ TEST(FieldGroupProjectAdapter, TemplateInstancesUseDestinationDefaultsThroughout
     ASSERT_TRUE(DetachedItemBuilder::setName(*master, QStringLiteral("Master Bus")));
     ASSERT_TRUE(project.registry().attachRoot(master, ItemTypeCatalog::Bucket::Busses));
     const auto platform = project.platforms.front().id;
-    for (const auto& preset : {original, destination}) {
-        preset->comp<VConversion>()->config = ConversionDefaults::newPreset();
-        ASSERT_TRUE(project.registry().attachRoot(preset, ItemTypeCatalog::Bucket::Conversions));
+    for (const auto& conversionItem : {original, destination}) {
+        conversionItem->comp<VConversion>()->config = ConversionDefaults::newConfig();
+        ASSERT_TRUE(project.registry().attachRoot(conversionItem, ItemTypeCatalog::Bucket::Conversions));
     }
     project.defaultConversionRefs.insert(platform, original->guid());
     layer->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid()));

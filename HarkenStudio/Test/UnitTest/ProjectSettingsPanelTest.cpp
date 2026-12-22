@@ -84,8 +84,8 @@ TEST_F(ProjectSettingsPanelTest, CompletedEditsUseProjectHistoryAndExternalChang
     ASSERT_NE(conversion, nullptr);
     EXPECT_TRUE(conversion->currentGuid().isNull());
     ASSERT_FALSE(project->conversionItems().empty());
-    const auto* preset = project->conversionItems().front().rootItem.get();
-    ASSERT_NE(preset, nullptr);
+    const auto* conversionItem = project->conversionItems().front().rootItem.get();
+    ASSERT_NE(conversionItem, nullptr);
     const QString originalName = ProjectManager::instance().currentProject()->platforms.first().name;
 
     editText(name, QStringLiteral("Desktop"));
@@ -107,17 +107,17 @@ TEST_F(ProjectSettingsPanelTest, CompletedEditsUseProjectHistoryAndExternalChang
     UndoRedoManager::instance().undo();
     EXPECT_FALSE(exported->isChecked());
     EXPECT_EQ(UndoRedoManager::instance().undoStack()->count(), 3);
-    emit conversion->refChanged(RefId::projectObject(preset->guid()));
-    EXPECT_EQ(project->defaultConversionFor(platform), preset->guid());
-    EXPECT_EQ(conversion->currentGuid(), preset->guid());
+    emit conversion->refChanged(RefId::projectObject(conversionItem->guid()));
+    EXPECT_EQ(project->defaultConversionFor(platform), conversionItem->guid());
+    EXPECT_EQ(conversion->currentGuid(), conversionItem->guid());
     UndoRedoManager::instance().undo();
     EXPECT_TRUE(conversion->currentGuid().isNull());
     UndoRedoManager::instance().redo();
-    EXPECT_EQ(conversion->currentGuid(), preset->guid());
+    EXPECT_EQ(conversion->currentGuid(), conversionItem->guid());
     ASSERT_TRUE(manager.setDefaultConversion(platform, QUuid{}));
     EXPECT_TRUE(conversion->currentGuid().isNull());
     UndoRedoManager::instance().undo();
-    EXPECT_EQ(conversion->currentGuid(), preset->guid());
+    EXPECT_EQ(conversion->currentGuid(), conversionItem->guid());
     EXPECT_EQ(UndoRedoManager::instance().undoStack()->count(), 4);
 }
 

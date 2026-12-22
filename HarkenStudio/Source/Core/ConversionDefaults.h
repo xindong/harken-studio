@@ -7,8 +7,8 @@ namespace harken::studio { struct ProjectData; }
 
 namespace harken::studio::ConversionDefaults {
 
-void createProjectPresets(ProjectData& project);
-ConversionConfig newPreset();
+void createProjectConversions(ProjectData& project);
+ConversionConfig newConfig();
 void applyRootDefaults(const ProjectData& project, AuthoredGroup<ConversionFieldGroup>& conversion);
 
 }
