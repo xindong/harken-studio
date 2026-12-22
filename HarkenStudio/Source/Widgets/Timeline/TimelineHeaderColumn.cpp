@@ -40,6 +40,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <cstdlib>
 #include <utility>
 
 namespace harken::studio {
@@ -70,8 +71,11 @@ TimelineHeaderColumn::TimelineHeaderColumn(TimelineEditorPanel* panel, QWidget* 
     laneLayout_ = table_->rowsLayout();
     layout->addWidget(table_);
     layout->addStretch(1);
-    table_->setRowMoveHandler([this](int from, int to) { panel_->reorderLane(from, to); },
-                              [this](int from, int to) { return panel_->canReorderLane(from, to); });
+    const auto landing = [this](int from, int to) {
+        return std::abs(to - from) == 1 ? panel_->laneStepTarget(from, to - from) : to;
+    };
+    table_->setRowMoveHandler([this, landing](int from, int to) { panel_->reorderLane(from, landing(from, to)); },
+                              [this, landing](int from, int to) { return panel_->canReorderLane(from, landing(from, to)); });
     table_->setRowSelectionHandler([this](QWidget* row) {
         panel_->selectLane(panel_->laneGuid(laneIndexOf(row)), true);
     });

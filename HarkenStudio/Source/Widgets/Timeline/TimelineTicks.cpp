@@ -245,7 +245,7 @@ TimelineAxis buildMeasuresAxis(const SegmentTimeSpec& spec, const NanosecondPosi
         const int pixel = pixelAt(start, span, width, tick.coordinate);
         if (pixel >= 0 && pixel < width)
             axis.ticks.ticks.append({double(tick.coordinate) / TimelineCoordinates::kPpq,
-                pixel, tick.major, tick.label, tick.beat, {}, tick.coordinate});
+                pixel, tick.major, tick.label, tick.beat, tick.coordinate});
     }
     return axis;
 }

@@ -79,6 +79,7 @@ public:
     QList<ProjectItem*> lanesForMenu(int index);
     bool canReorderLane(int from, int to) const;
     bool reorderLane(int from, int to);
+    int laneStepTarget(int from, int direction) const;
     bool stepLane(int direction);
     void setGroupCollapsed(const QUuid& guid, bool collapsed);
     void addTrack(ProjectItem* parent);
@@ -239,6 +240,7 @@ public:
                            bool disableSnap, bool* ok = nullptr,
                            const QSet<QUuid>& excludedClips = {}) const;
     bool deleteSelectedClips();
+    bool importAudioParts(const QStringList& files, int laneIndex);
     bool importAudioFiles(const QStringList& files, int laneIndex, int64_t start,
                           bool disableSnap = false);
     void zoomAroundPixel(int canvasX, double factor);

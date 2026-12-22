@@ -38,6 +38,7 @@
 #include "Core/AI/AIDurableMemoryStore.h"
 #include "Core/AI/OpenAICompatibleLLMProvider.h"
 #include "Core/PanelInstanceRegistry.h"
+#include "Core/PartLayer.h"
 #include "Core/LayoutController.h"
 #include "Core/WindowPlacement.h"
 #include "Core/BuiltinLayouts.h"
@@ -2893,6 +2894,15 @@ void MainWindow::registerStandaloneEditorType(const QString& type, StandaloneEdi
     standaloneEditorTypes_.insert(type, std::move(info));
 }
 
+namespace {
+
+bool isTimelineLane(const ProjectItem& item)
+{
+    return item.type == ProjectItem::Type::Track || PartLayer::isPart(item);
+}
+
+}
+
 QWidget* MainWindow::createStandaloneEditorPanel(const QString& type)
 {
     QWidget* editor = createStandaloneEditorPanelWithId(
@@ -2903,13 +2913,13 @@ QWidget* MainWindow::createStandaloneEditorPanel(const QString& type)
                    || type == QLatin1String("GridEditor"))) {
         const StandaloneEditorTypeInfo ti = standaloneEditorTypes_.value(type);
         ProjectItem* item = currentStandaloneEditorSelection();
-        ProjectItem* track = type == QLatin1String("TimelineEditor") && item
-            && item->type == ProjectItem::Type::Track ? item : nullptr;
+        ProjectItem* lane = type == QLatin1String("TimelineEditor") && item && isTimelineLane(*item)
+            ? item : nullptr;
         if (type == QLatin1String("TimelineEditor")) item = TimelineEditorPanel::timelineOwner(item);
         if (ti.accepts && ti.accepts(item) && ti.bind)
             ti.bind(editor, item);
-        if (track)
-            if (auto* timeline = qobject_cast<TimelineEditorPanel*>(editor)) timeline->selectLane(track->guid);
+        if (lane)
+            if (auto* timeline = qobject_cast<TimelineEditorPanel*>(editor)) timeline->selectLane(lane->guid);
     }
     return editor;
 }
@@ -3028,9 +3038,9 @@ QWidget* MainWindow::activeStandaloneEditorPanel(const QString& type,
 
 QWidget* MainWindow::openStandaloneEditor(const QString& type, ProjectItem* item)
 {
-    ProjectItem* track = nullptr;
+    ProjectItem* lane = nullptr;
     if (type == QLatin1String("TimelineEditor") && item) {
-        if (item->type == ProjectItem::Type::Track) track = item;
+        if (isTimelineLane(*item)) lane = item;
         item = TimelineEditorPanel::timelineOwner(item);
         if (!item) return nullptr;
     }
@@ -3055,8 +3065,8 @@ QWidget* MainWindow::openStandaloneEditor(const QString& type, ProjectItem* item
     const StandaloneEditorTypeInfo ti = standaloneEditorTypes_.value(type);
     if (item && ti.bind)
         ti.bind(editor, item);
-    if (track)
-        if (auto* timeline = qobject_cast<TimelineEditorPanel*>(editor)) timeline->selectLane(track->guid);
+    if (lane)
+        if (auto* timeline = qobject_cast<TimelineEditorPanel*>(editor)) timeline->selectLane(lane->guid);
     setStandaloneEditorVisible(editor, true);
     editor->setFocus(Qt::OtherFocusReason);
     return editor;
@@ -3074,7 +3084,7 @@ void MainWindow::pushSelectionToStandaloneEditors(ProjectItem* item,
                 pushEffectSelectionToEditors(item->guid, {});
             continue;
         }
-        if (type == QLatin1String("TimelineEditor") && item && item->type == ProjectItem::Type::Track) {
+        if (type == QLatin1String("TimelineEditor") && item && isTimelineLane(*item)) {
             auto* owner = TimelineEditorPanel::timelineOwner(item);
             ads::CDockWidget* matchingDock = nullptr;
             for (auto* timeline : allTimelineEditorPanels()) {

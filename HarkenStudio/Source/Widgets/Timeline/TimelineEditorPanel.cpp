@@ -2710,15 +2710,20 @@ bool TimelineEditorPanel::reorderLane(int from, int to)
     return true;
 }
 
-bool TimelineEditorPanel::stepLane(int direction)
+int TimelineEditorPanel::laneStepTarget(int from, int direction) const
 {
-    const int from = laneIndex(selectedLaneGuid_);
-    if (viewKind_ != ViewKind::Segment || from < 0) return false;
+    if (viewKind_ != ViewKind::Segment || !lane(from)) return -1;
     const int depth = lanes_[from].depth;
     int target = direction > 0 ? lastLaneUnder(from) + 1 : from - 1;
     while (target >= 0 && target < laneCount() && lanes_[target].depth > depth) --target;
-    if (target < 0 || target >= laneCount() || lanes_[target].depth < depth) return false;
-    return reorderLane(from, direction > 0 ? lastLaneUnder(target) : target);
+    if (target < 0 || target >= laneCount() || lanes_[target].depth < depth) return -1;
+    return direction > 0 ? lastLaneUnder(target) : target;
+}
+
+bool TimelineEditorPanel::stepLane(int direction)
+{
+    const int from = laneIndex(selectedLaneGuid_);
+    return reorderLane(from, laneStepTarget(from, direction));
 }
 
 ProjectItem* TimelineEditorPanel::arrivalParent(int index) const
@@ -2847,6 +2852,20 @@ bool TimelineEditorPanel::deleteSelectedClips()
     if (!commitTimelineActions(std::move(results), tr("Delete Clips")))
         return false;
     canvas_->restoreSelectedClips({}, QUuid());
+    return true;
+}
+
+bool TimelineEditorPanel::importAudioParts(const QStringList& files, int laneIndex)
+{
+    ProjectItem* group = arrivalParent(laneIndex);
+    ProjectFileBinding* binding = group
+        ? findFileBindingForItem(*ProjectManager::instance().currentProject(), group) : nullptr;
+    const auto* command = binding ? ImportAssetsCommand::pushImport(files, binding, group) : nullptr;
+    if (!command || command->successCount() <= 0) {
+        rejectInteraction(tr("Audio import failed."));
+        return false;
+    }
+    setStatusMessage(tr("Imported into %1").arg(group->name), false);
     return true;
 }
 

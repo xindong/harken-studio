@@ -7,6 +7,7 @@
 #include "TimelineTicks.h"
 #include "Core/AssetPipeline/AssetRegistry.h"
 #include "Core/AssetPipeline/AudioImportGate.h"
+#include "Widgets/Shared/PartArrivalText.h"
 #include "Core/Components/VSegment.h"
 #include "Core/ItemTypeCatalog.h"
 #include "Core/ItemTypeIcons.h"
@@ -1294,6 +1295,13 @@ bool TimelineCanvas::acceptDrop(const QMimeData* mime, const QPoint& point, bool
             if (commit)
                 panel_->rejectInteraction(blankAudioError);
             return false;
+        }
+        if (const ProjectItem* group = panel_->arrivalParent(hit.laneIndex)) {
+            setDropFeedback(true, point.x(), hit.laneIndex,
+                            tr("Import into %1").arg(group->name) + QLatin1Char('\n')
+                                + PartArrivalText::importPreview(static_cast<int>(files.size()), group), true);
+            setCursor(Qt::DragCopyCursor);
+            return !commit || panel_->importAudioParts(files, hit.laneIndex);
         }
         if (!panel_->isTrackLane(hit.laneIndex)) {
             const QString error = tr("Audio can only be imported into a Track.");
