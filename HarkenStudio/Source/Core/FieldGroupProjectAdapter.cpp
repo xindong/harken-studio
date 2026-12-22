@@ -517,7 +517,7 @@ FieldGroupEffectiveSnapshot buildFieldGroupEffectiveSnapshotForItems(
         recordTarget(groups.conversion.settingsRef, ProjectItem::Type::Conversion,
                      definition.guid, QStringLiteral("settingsRef"));
         for (const auto& entry : groups.effects.effects.entries()) {
-            if (entry.mode == EffectMode::Preset && !entry.effectGuid.isNull())
+            if (entry.mode == EffectMode::Shared && !entry.effectGuid.isNull())
                 recordTarget(toFieldGroupGuid(entry.effectGuid), ProjectItem::Type::Effect,
                              definition.guid, QStringLiteral("effectRef"));
         }

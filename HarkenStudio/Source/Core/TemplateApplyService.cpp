@@ -137,7 +137,7 @@ void remapTree(ProjectItem* item, const TemplateIdentityMap& identities)
     const auto remapEffects = [&](EffectChainLedger& ledger, FieldGroupScope) {
         auto entries = ledger.entries();
         for (auto& entry : entries)
-            if (entry.mode == EffectMode::Preset)
+            if (entry.mode == EffectMode::Shared)
                 entry.effectGuid = identities.guids.value(entry.effectGuid, entry.effectGuid);
         ledger.replace(std::move(entries));
     };

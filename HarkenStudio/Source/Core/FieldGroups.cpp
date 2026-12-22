@@ -508,7 +508,7 @@ std::vector<FieldGroupDiagnostic> FieldGroupReferenceCatalog::Validate(
         const auto& effects = std::get<EffectFieldGroup>(payload).effects.entries();
         for (std::size_t i = 0; i < effects.size(); ++i) {
             const auto& row = effects[i];
-            if (row.mode != EffectMode::Preset) continue;
+            if (row.mode != EffectMode::Shared) continue;
             const auto bytes = row.effectGuid.toRfc4122();
             AuthoringGuid guid{};
             for (int index = 0; index < bytes.size(); ++index) {

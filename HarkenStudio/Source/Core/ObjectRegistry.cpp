@@ -147,7 +147,7 @@ bool rewriteEffectRows(QJsonArray& effects, bool encode, const RefJsonCodec& cod
             effect.remove(QStringLiteral("effectRef"));
             effect[QStringLiteral("effectGuid")] = targetGuid.toString(QUuid::WithoutBraces);
             if (!EffectChainSemantics::validate(EffectEntry::fromJson(effect))) {
-                codec.setError(QStringLiteral("Project contains an invalid preset Effect"));
+                codec.setError(QStringLiteral("Project contains an invalid shared Effect"));
                 return false;
             }
             result.append(effect);
@@ -440,7 +440,7 @@ void scrubEffectFieldGroup(DefinitionFieldGroups& after, bool, const RefDeleteCo
     VisitAuthoredEffectChains(after, [&](EffectChainLedger& ledger, FieldGroupScope) {
         auto effects = ledger.entries();
         std::erase_if(effects, [&](const auto& row) {
-            return row.mode == EffectMode::Preset
+            return row.mode == EffectMode::Shared
                 && ctx.deletedFieldGroupGuids.contains(toFieldGroupGuid(row.effectGuid));
         });
         ledger.replace(std::move(effects));
@@ -456,7 +456,7 @@ bool scrubEffectItem(ProjectItem& item, const RefDeleteContext& ctx, DeletedSubt
         auto entries = ledger.entries();
         const size_t beforeCount = entries.size();
         std::erase_if(entries, [&](const EffectEntry& row) {
-            return row.mode == EffectMode::Preset && ctx.deletedGuids.contains(row.effectGuid);
+            return row.mode == EffectMode::Shared && ctx.deletedGuids.contains(row.effectGuid);
         });
         if (entries.size() == beforeCount) return false;
         ledger.replace(std::move(entries));
@@ -982,7 +982,7 @@ void extractEffect(const ProjectItem& node,
 {
     const auto visitLedger = [&](const EffectChainLedger& ledger) {
         for (const auto& effect : ledger.entries()) {
-            if (effect.mode == EffectMode::Preset)
+            if (effect.mode == EffectMode::Shared)
                 emitItemRef(node, effect.guid, RefRole::Effect, effect.effectGuid, visitor);
         }
     };

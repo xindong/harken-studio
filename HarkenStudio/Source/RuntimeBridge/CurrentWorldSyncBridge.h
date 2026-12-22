@@ -19,7 +19,7 @@ struct PreparedPreviewMedia;
 
 struct PreviewEffectSource {
     harken::studio::types::ObjectId id{};
-    harken::studio::types::ObjectId presetId{};
+    harken::studio::types::ObjectId sharedEffectId{};
     std::uint32_t type = 0;
     std::vector<float> parameters;
     bool bypass = false;

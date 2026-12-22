@@ -4,6 +4,7 @@
 #include "ActionStepUtils.h"
 #include "AudioEngine.h"
 #include "Components/VAction.h"
+#include "PlaybackReadiness.h"
 #include "ProjectManager.h"
 #include "RuntimeSyncCoordinator.h"
 
@@ -143,17 +144,13 @@ AuditionManager::AuditionManager(harken::studio::AudioEngine* engine, QObject* p
     connect(&previewRevisionTimeoutTimer_, &QTimer::timeout,
             this, &AuditionManager::expirePendingRevisionStarts);
 
-    const auto invalidateMedia = [this](const QUuid& soundGuid) {
+    connect(&harken::studio::ProjectManager::instance().playbackReadiness(),
+            &harken::studio::PlaybackReadiness::soundsInvalidated, this,
+            [this](const QSet<harken::studio::types::ObjectId>& sounds) {
         const auto active = getActiveAuditions();
         for (const auto& audition : active)
-            if (audition.previewSounds.contains(harken::studio::runtimeObjectId(soundGuid)))
+            if (audition.previewSounds.intersects(sounds))
                 stop(audition.playingId);
-    };
-    connect(&harken::studio::ProjectManager::instance(), &harken::studio::ProjectManager::previewMediaInvalidated,
-            this, invalidateMedia);
-    connect(&harken::studio::ProjectManager::instance(), &harken::studio::ProjectManager::itemPropertyChanged,
-            this, [invalidateMedia](harken::studio::ProjectItem* item, const QString& property) {
-        if (item && property == QStringLiteral("sources")) invalidateMedia(item->guid());
     });
 
     if (engine_) {
@@ -304,7 +301,7 @@ bool AuditionManager::startPreviewNow(AuditionInfo& info)
     if (!engine_ || !engine_->isInitialized())
         return fail(QStringLiteral("runtime"), bridge::kEngineNotInit);
 
-    const auto barrier = engine_->currentWorldPlaybackBarrier();
+    auto barrier = engine_->currentWorldPlaybackBarrier();
     if (barrier.projectSessionId != info.projectSessionId
         || barrier.runtimeEpoch != info.runtimeEpoch)
         return fail(QStringLiteral("runtime"), bridge::kEngineNotInit);
@@ -317,6 +314,12 @@ bool AuditionManager::startPreviewNow(AuditionInfo& info)
     if (!item || (named ? item->type != harken::studio::ProjectItem::Type::Action
                        : previewKind(item->type) != info.previewPlayableKind))
         return fail(QStringLiteral("unavailable"), bridge::kEngineUnknownId);
+    auto requirement = harken::studio::ProjectManager::instance().playbackReadiness().require(*item);
+    // Outdated media stops every playback of it, which can include this queued one.
+    if (!auditions_.contains(playingId))
+        return false;
+    info.previewSounds = std::move(requirement.sounds);
+    barrier = requirement.barrier;
     info.requiredRevision = barrier.requiredRevision;
     using State = harken::studio::RuntimeSyncCoordinator::RevisionBarrierState;
     if (barrier.state == State::Pending)
@@ -466,7 +469,6 @@ uint32_t AuditionManager::playAuthoredPreview(
         return 0;
     }
 
-    const auto previewSounds = harken::studio::ProjectManager::instance().prepareRuntimePreview(item);
     const auto barrier = engine_->currentWorldPlaybackBarrier();
     const auto kind = previewKind(item.type);
     AuditionInfo info;
@@ -475,7 +477,6 @@ uint32_t AuditionManager::playAuthoredPreview(
     info.mode = kind ? AuditionMode::Preview : AuditionMode::NamedPlayback;
     info.previewPlayableKind = kind.value_or(0);
     info.runtimeStableId = item.runtimeId();
-    info.previewSounds = previewSounds;
     info.gameObjId = gameObjectId;
     info.projectSessionId = barrier.projectSessionId;
     info.runtimeEpoch = barrier.runtimeEpoch;

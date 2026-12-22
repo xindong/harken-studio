@@ -31,7 +31,7 @@
 - 在执行具体开发和编程前阅读 [产品哲学 | 质量合规 | 清单快照 | 开发规范](.docs/README.md)，了解产品知识分布和开发约定，再按需阅读特定文档；
 - 在需要构建或编译产品前阅读 [日常构建](README.md#5-generate-the-build-system) 或 [日常编译](README.md#6-build-and-test)，了解建议的方式；
 - 在需要提交 PR 或 ISSUE 前阅读 [贡献指南](.github/CONTRIBUTING.zh-CN.md)、[PR 模板](.github/PULL_REQUEST_TEMPLATE.md) 或 [ISSUE 模板](.github/ISSUE_TEMPLATE/)，了解提交和提意见时的模板；
-- 在需要修改仓库的 CI/CD 代码以及其他与产品业务无关的运维代码前，阅读 [自动流程](.scripts/README.md)，了解仓库的自动化流程和维护手段；
+- 在需要修改仓库的 CI/CD 代码以及其他与产品功能业务无关的运维代码前，阅读 [自动流程](.scripts/README.md)，了解仓库的自动化流程和维护手段；
 
 # 项目结构规范
 

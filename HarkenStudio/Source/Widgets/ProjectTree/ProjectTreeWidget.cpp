@@ -83,7 +83,10 @@ ProjectTreeWidget::ProjectTreeWidget(QWidget* parent)
                 scrollBar->setEnabled(minimum < maximum);
             });
     scrollBar->setEnabled(scrollBar->minimum() < scrollBar->maximum());
-    connect(this, &QTreeWidget::itemClicked, this, [this] { mouseReleaseHandled_ = true; });
+    connect(this, &QTreeWidget::itemClicked, this, [this] {
+        mouseReleaseHandled_ = true;
+        if (panel_) panel_->activateTree(this, additiveSelection_);
+    });
     connect(this, &QTreeWidget::itemExpanded, this, [this] { mouseReleaseHandled_ = true; });
     connect(this, &QTreeWidget::itemCollapsed, this, [this] { mouseReleaseHandled_ = true; });
 }
@@ -104,6 +107,15 @@ bool ProjectTreeWidget::event(QEvent* event)
 bool ProjectTreeWidget::viewportEvent(QEvent* event)
 {
     switch (event->type()) {
+    case QEvent::DragEnter:
+    case QEvent::DragMove:
+    case QEvent::Drop:
+        if (panel_ && static_cast<QDropEvent*>(event)->mimeData()->hasUrls()
+            && panel_->treeForBucket(ItemTypeCatalog::kLayersFolderName) != this) {
+            event->ignore();
+            return true;
+        }
+        break;
     case QEvent::Enter:
         updateAuditionMarkerPointer(static_cast<QEnterEvent*>(event)->position().toPoint());
         break;
@@ -153,18 +165,21 @@ void ProjectTreeWidget::keyPressEvent(QKeyEvent* event)
     const auto selection = selectedItems();
     auto* current = currentItem();
     if (event->key() == Qt::Key_Escape && state() != QAbstractItemView::EditingState) {
-        clearSelection();
+        if (panel_) panel_->selectNone();
+        else clearSelection();
         event->accept();
-        if (panel_) panel_->onSelectionChanged();
         return;
     }
     TreeExpansionWidget::keyPressEvent(event);
-    if (panel_ && (selection != selectedItems() || current != currentItem()))
+    if (panel_ && (selection != selectedItems() || current != currentItem())) {
+        panel_->activateTree(this, event->modifiers().testFlag(Qt::ControlModifier));
         panel_->onSelectionChanged();
+    }
 }
 
 void ProjectTreeWidget::selectAll()
 {
+    if (panel_) panel_->activateTree(this, false);
     TreeExpansionWidget::selectAll();
     if (panel_) panel_->onSelectionChanged();
 }
@@ -179,11 +194,17 @@ void ProjectTreeWidget::mousePressEvent(QMouseEvent* event)
             return;
         }
     }
+    additiveSelection_ = event->modifiers().testFlag(Qt::ControlModifier);
+    if (panel_ && event->button() == Qt::RightButton) {
+        auto* row = itemAt(event->position().toPoint());
+        panel_->activateTree(this, row && row->isSelected());
+    }
     mousePressSelection_ = selectedItems();
     mousePressCurrent_ = currentItem();
     TreeExpansionWidget::mousePressEvent(event);
     if (panel_ && event->button() == Qt::LeftButton && !itemAt(event->position().toPoint())
         && selectedItems().isEmpty()) {
+        panel_->activateTree(this, additiveSelection_);
         panel_->onSelectionChanged();
         mousePressSelection_ = selectedItems();
         mousePressCurrent_ = currentItem();
@@ -208,8 +229,10 @@ void ProjectTreeWidget::mouseReleaseEvent(QMouseEvent* event)
     mouseReleaseHandled_ = false;
     TreeExpansionWidget::mouseReleaseEvent(event);
     if (panel_ && !mouseReleaseHandled_
-        && (mousePressSelection_ != selectedItems() || mousePressCurrent_ != currentItem()))
+        && (mousePressSelection_ != selectedItems() || mousePressCurrent_ != currentItem())) {
+        panel_->activateTree(this, additiveSelection_);
         panel_->onSelectionChanged();
+    }
 }
 
 void ProjectTreeWidget::mouseDoubleClickEvent(QMouseEvent* event)
@@ -246,8 +269,13 @@ QMimeData* ProjectTreeWidget::mimeData(const QList<QTreeWidgetItem*>& items) con
 
 void ProjectTreeWidget::startDrag(Qt::DropActions)
 {
-    const auto items = selectedItems();
+    auto items = selectedItems();
     if (items.isEmpty()) return;
+    if (panel_) {
+        panel_->activateTree(this, additiveSelection_ || mousePressSelection_.contains(currentItem()));
+        for (auto* tree : panel_->trees_)
+            if (tree != this) items.append(tree->selectedItems());
+    }
     QDrag drag(this);
     drag.setMimeData(mimeData(items));
     drag.setPixmap(items.first()->icon(0).pixmap(iconSize()));

@@ -3,6 +3,7 @@
 #include "FieldGroupDerivedView.h"
 
 #include "ProjectManager.h"
+#include "PlaybackReadiness.h"
 #include "Core/ProjectLoaderPrivate.h"
 #include "ProjectInstance.h"
 #include "AssetPipeline/SourceFileSystem.h"
@@ -1563,7 +1564,7 @@ bool validateProjectTemplate(const ProjectConfig& config, QString* error)
     ProjectData candidate;
     candidate.platforms = config.platforms;
     ensureDefaultMasterBus(candidate);
-    ConversionDefaults::createProjectPresets(candidate);
+    ConversionDefaults::createProjectConversions(candidate);
     return TemplateApplyService::seedTemplateInto(candidate, config.templateData, error);
 }
 
@@ -1687,7 +1688,7 @@ bool ProjectManager::createMainProjectFile(const ProjectConfig& config, const QS
         if (!ProjectLoaderInternal::loadS3Hierarchy(projectRoot, spec, project, serializer, &error)) return false;
     }
     if (!ProjectLoaderInternal::loadLayersPacksImpl(projectRoot, project, serializer, &error)) return false;
-    ConversionDefaults::createProjectPresets(project);
+    ConversionDefaults::createProjectConversions(project);
     if (!config.templateId.isEmpty() && !config.templateData.isEmpty()
         && !TemplateApplyService::seedTemplateInto(project, config.templateData, &error))
         return false;
@@ -3004,7 +3005,7 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
     if (!newItem) return nullptr;
     if (!m_currentProject) newItem->attachDefaultComponents();
     if (auto* conversion = newItem->comp<VConversion>())
-        conversion->config = ConversionDefaults::newPreset();
+        conversion->config = ConversionDefaults::newConfig();
     if (auto* variable = newItem->comp<VVariable>())
         VariableSemantics::initializeNewVariable(*variable, variableKind);
     if (auto* selection = newItem->comp<VSelection>())

@@ -87,8 +87,8 @@ PackMediaReference mediaReference(const SoundSourceDef& source, const QString& l
                                   double scheduleOffsetSec, const MediaConversionRequest& input,
                                   const QString& conversionKey)
 {
-    const auto preset = input.conversion ? input.conversion->presetGuid : QUuid{};
-    return {SoundSourceDerivative::mediaId(source, language, scheduleOffsetSec, preset),
+    const auto conversionGuid = input.conversion ? input.conversion->conversionGuid : QUuid{};
+    return {SoundSourceDerivative::mediaId(source, language, scheduleOffsetSec, conversionGuid),
             conversionKey, language,
             input.mediaLoading.separateMediaFile ? PackMediaLocation::SeparateMediaFile : PackMediaLocation::Embedded,
             input.mediaLoading.stream ? PackMediaReadMode::Stream : PackMediaReadMode::Resident};

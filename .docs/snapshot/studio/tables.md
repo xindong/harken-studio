@@ -58,14 +58,14 @@
 |---|---|
 | Original size range | 从 0 B 到 Inf 连续分段，等于切点时归左段。加号添加切点，双击区间同时编辑与相邻行共用的边界，首尾固定，末行不可删除 |
 | Target sample rate | Original 保留原采样率。可选上限为 8000、11025、16000、22050、24000、32000、44100、48000 Hz |
-| Target format / quality | 新建预设为不限大小、Original、Vorbis 4。Vorbis 质量取 0–10 的整数，PCM 质量留空 |
-| Result | Convert 处理当前平台引用本预设的各语言激活源。可对照源文件、语言、转换前后大小和比例 |
+| Target format / quality | 新建 Conversion 默认为不限大小、Original、Vorbis 4。Vorbis 质量取 0–10 的整数，PCM 质量留空 |
+| Result | Convert 处理当前平台引用该 Conversion的各语言激活源。可对照源文件、语言、转换前后大小和比例 |
 
 ## 工程配置与布局
 
 | 入口 | 保存范围与恢复 |
 |---|---|
-| Project Settings → Platform | 新工程含 Windows、Android、macOS、iOS。各平台可指定或清空新建根对象的默认转换预设，不回写已有对象 |
+| Project Settings → Platform | 新工程含 Windows、Android、macOS、iOS。各平台可指定或清空新建根对象的默认转换对象，不回写已有对象 |
 | Project Settings → Language | 允许空列表。平台和语言编辑结束时提交，无效输入恢复原值。两者均随工程保存，可撤销 |
 | Toolbar | 当前平台、语言与 Original / Converted 选择按工程在本机记忆。语言选择失效时使用首个语言，空列表隐藏语言下拉框 |
 | Layout | 切换时保留各布局在当前工程的工作状态。同名保存更新预设，另存后切换至新布局 |

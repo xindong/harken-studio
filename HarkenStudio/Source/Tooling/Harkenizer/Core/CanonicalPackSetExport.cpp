@@ -1796,7 +1796,7 @@ bool mergeCapacity(harken::studio::build::WorldCapacitySummaryV1* target,
     return changed;
 }
 
-std::set<harken::studio::types::ObjectId> effectPresetReferences(
+std::set<harken::studio::types::ObjectId> sharedEffectReferences(
     const harken::studio::build::ContainerWorldInstallViewV1& world)
 {
     std::set<harken::studio::types::ObjectId> references;
@@ -1825,11 +1825,11 @@ bool harmonizePublicationCapacity(std::vector<PackMeta>* packs,
     std::vector<harken::studio::build::PackCanonicalPartitionHeader> headers;
     harken::studio::build::WorldCapacitySummaryV1 common;
     QStringList languages{QString()};
-    std::set<harken::studio::types::ObjectId> presets;
+    std::set<harken::studio::types::ObjectId> sharedEffects;
     std::set<harken::studio::types::ObjectId> receiverTargets;
     for (const auto& entry : packs->front().resourceEntries)
         if (entry.kind == HK_PACK_ENTRY_KIND_EFFECT_PRESET)
-            presets.insert(entry.id);
+            sharedEffects.insert(entry.id);
     for (auto& pack : *packs) {
         auto body = std::make_unique<harken::studio::build::CurrentWorldBodyImage>();
         if (pack.retained) {
@@ -1868,10 +1868,10 @@ bool harmonizePublicationCapacity(std::vector<PackMeta>* packs,
             *error = QStringLiteral("Cannot decode Pack capacity for '%1'").arg(pack.fileName);
             return false;
         }
-        for (const auto& presetId : effectPresetReferences(*body->ProductionView())) {
-            if (!presets.contains(presetId)) {
-                *error = QStringLiteral("Pack '%1' references missing Effect preset %2; re-export Init with its Actions")
-                    .arg(pack.fileName, objectIdString(presetId));
+        for (const auto& sharedEffectId : sharedEffectReferences(*body->ProductionView())) {
+            if (!sharedEffects.contains(sharedEffectId)) {
+                *error = QStringLiteral("Pack '%1' references missing shared Effect %2; re-export Init with its Actions")
+                    .arg(pack.fileName, objectIdString(sharedEffectId));
                 return false;
             }
         }
@@ -2108,7 +2108,7 @@ bool inspectPackPublication(const QString& directory, const QString& projectId,
     QSet<qulonglong> ids;
     std::unordered_map<std::uint64_t, std::uint32_t> kinds;
     std::vector<harken::studio::build::PackDependencyEdge> dependencyEdges;
-    std::set<harken::studio::types::ObjectId> presetIds, presetReferences;
+    std::set<harken::studio::types::ObjectId> sharedEffectIds, sharedReferences;
     QSet<QString> names;
     QSet<QString> actionIds;
     QSet<QString> localizedNames;
@@ -2327,17 +2327,17 @@ bool inspectPackPublication(const QString& directory, const QString& projectId,
         ids.insert(image.packStableId);
         kinds.emplace(image.packStableId, image.packKind);
         dependencyEdges.insert(dependencyEdges.end(), image.dependencyEdges.begin(), image.dependencyEdges.end());
-        for (const auto& preset : image.effectPresets)
-            presetIds.insert(preset.header.presetId);
-        const auto references = effectPresetReferences(world);
-        presetReferences.insert(references.begin(), references.end());
+        for (const auto& effect : image.effectPresets)
+            sharedEffectIds.insert(effect.header.presetId);
+        const auto references = sharedEffectReferences(world);
+        sharedReferences.insert(references.begin(), references.end());
         packs->append(row);
     }
     if (requireComplete) {
-        for (const auto& presetId : presetReferences)
-            if (presetIds.count(presetId) == 0)
-                return reject(QStringLiteral("Pack publication references missing Effect preset %1")
-                    .arg(objectIdString(presetId)));
+        for (const auto& sharedEffectId : sharedReferences)
+            if (sharedEffectIds.count(sharedEffectId) == 0)
+                return reject(QStringLiteral("Pack publication references missing shared Effect %1")
+                    .arg(objectIdString(sharedEffectId)));
     }
     if (requireComplete && !selectedInit) return reject(QStringLiteral("Pack publication is missing Init.bytes and Init.json; re-export all Packs with the current Studio version"));
     if (requireComplete && initId != 0) {

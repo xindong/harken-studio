@@ -295,7 +295,7 @@ std::optional<CachedMediaProperties> inspectCachedArtifact(const QString& key,
 }
 
 QString mediaId(const SoundSourceDef& source, const QString& language, double scheduleOffsetSec,
-                const QUuid& conversionPreset)
+                const QUuid& conversionGuid)
 {
     QByteArray identity;
     QDataStream stream(&identity, QIODevice::WriteOnly);
@@ -311,7 +311,7 @@ QString mediaId(const SoundSourceDef& source, const QString& language, double sc
         stream << static_cast<quint64>(fade->durationFrames);
         writeFadeCurve(stream, *fade);
     }
-    stream << (scheduleOffsetSec == 0.0 ? 0.0 : scheduleOffsetSec) << conversionPreset;
+    stream << (scheduleOffsetSec == 0.0 ? 0.0 : scheduleOffsetSec) << conversionGuid;
     return QString::fromLatin1(longId(identity));
 }
 

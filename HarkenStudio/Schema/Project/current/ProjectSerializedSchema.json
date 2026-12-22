@@ -411,7 +411,7 @@
               "type": "boolean"
             },
             "mode": {
-              "const": "preset",
+              "const": "shared",
               "type": "string"
             }
           },

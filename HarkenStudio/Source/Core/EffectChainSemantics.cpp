@@ -109,7 +109,7 @@ QJsonValue EffectEntry::toJson() const
     QJsonObject object = extensions;
     object[QStringLiteral("guid")] = guid.toString(QUuid::WithoutBraces);
     object[QStringLiteral("mode")] = mode == EffectMode::Custom
-        ? QStringLiteral("custom") : QStringLiteral("preset");
+        ? QStringLiteral("custom") : QStringLiteral("shared");
     if (mode == EffectMode::Custom)
         object[QStringLiteral("custom")] = custom.toJson();
     else
@@ -130,7 +130,7 @@ EffectEntry EffectEntry::fromJson(const QJsonValue& value)
     const auto mode = object.value(QStringLiteral("mode"));
     const bool isCustom = mode == QStringLiteral("custom");
     const QJsonValue bypass = object.value(QStringLiteral("bypass"));
-    if ((!mode.isUndefined() && mode != QStringLiteral("custom") && mode != QStringLiteral("preset"))
+    if ((!mode.isUndefined() && mode != QStringLiteral("custom") && mode != QStringLiteral("shared"))
         || object.contains(QStringLiteral("type")) || object.contains(QStringLiteral("parameters"))
         || object.contains(QStringLiteral("effectRef"))
         || (isCustom ? object.contains(QStringLiteral("effectGuid"))
@@ -141,7 +141,7 @@ EffectEntry EffectEntry::fromJson(const QJsonValue& value)
         return entry;
     }
     entry.guid = QUuid::fromString(object.value(QStringLiteral("guid")).toString());
-    entry.mode = isCustom ? EffectMode::Custom : EffectMode::Preset;
+    entry.mode = isCustom ? EffectMode::Custom : EffectMode::Shared;
     if (isCustom) {
         const auto definition = object.value(QStringLiteral("custom"));
         const auto parsed = definition.isObject()
@@ -262,11 +262,11 @@ bool validate(const EffectEntry& entry, QString* diagnostic)
     }
     if (entry.mode == EffectMode::Custom) {
         if (!entry.effectGuid.isNull()) {
-            if (diagnostic) *diagnostic = QStringLiteral("Custom effect cannot reference a preset");
+            if (diagnostic) *diagnostic = QStringLiteral("Custom effect cannot reference a shared Effect");
             return false;
         }
         if (!validate(entry.custom, diagnostic)) return false;
-    } else if (entry.mode != EffectMode::Preset || entry.effectGuid.isNull()) {
+    } else if (entry.mode != EffectMode::Shared || entry.effectGuid.isNull()) {
         if (diagnostic) *diagnostic = QStringLiteral("Effect reference is missing");
         return false;
     }

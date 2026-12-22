@@ -8,7 +8,7 @@
 | [编辑器表格](tables.md) | 表格位置、行操作、Match 与 Blend、转换规则与 Publisher |
 | [Inspector](inspector-tables.md) | 对象字段、效果与路由、平台覆盖、变量范围与步骤 |
 | [外观设置](colors.md) | 主题、默认色值、局部配色、字体与缩放 |
-| [音频源与转换](audio-source-lifecycle.md) | 导入落点、同名冲突、缺失恢复、移动、裁剪与转换预设 |
+| [音频源与转换](audio-source-lifecycle.md) | 导入落点、同名冲突、缺失恢复、移动、裁剪与转换对象 |
 | [Segment、Track 与 Transition](segment-track-authoring.md) | 时间尺、定位与选择、跨轨移动、标记与过渡限制 |
 | [打包输出](pack-output.md) | 导出范围、交付文件、元数据字段、复用与清理、部分失败 |
 | [对象身份与查询](object-registry.md) | 对象身份、写入原语、寻址与命令契约、引用角色、变更日志、原子批量与查询 |

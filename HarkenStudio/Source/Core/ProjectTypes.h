@@ -421,7 +421,7 @@ struct AudioSourceData
     QString  language;
     float    trimStartSec = 0.0f;
     float    trimEndSec = 0.0f;
-    QString  conversionPreset;
+    QString  conversionRef;
 };
 
 enum class QuantizeTiming : uint8_t {

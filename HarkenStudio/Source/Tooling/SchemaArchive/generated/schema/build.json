@@ -2,7 +2,7 @@
   "files": [
     {
       "path": "Editor/10/ProjectSerializedSchema.json",
-      "sha256": "cd7aa38de7e29c5e978afd1682fd79e705ddb2df9edd6a89aa0f98c1a611757a",
+      "sha256": "4cf46accc6c01a8c3f5dfb5ccfccb450b7b50454facb93227658d0fa41aceb4e",
       "size": 91202
     },
     {
@@ -44,7 +44,7 @@
     },
     {
       "path": "ProjectSchemaValidator.generated.cpp",
-      "sha256": "d3ff4d5d49bd8c810c7c3e1175a257e9d57ad51531a07a2e92695b88d3504d6c",
+      "sha256": "64d276f881a1f2c1f9a769b5802c012fd065cc354fdccb79503c476c34663ac5",
       "size": 1396677
     },
     {
@@ -71,7 +71,7 @@
     },
     {
       "path": "Editor/current/ProjectSerializedSchema.json",
-      "sha256": "cd7aa38de7e29c5e978afd1682fd79e705ddb2df9edd6a89aa0f98c1a611757a",
+      "sha256": "4cf46accc6c01a8c3f5dfb5ccfccb450b7b50454facb93227658d0fa41aceb4e",
       "size": 91202
     },
     {
@@ -101,7 +101,7 @@
     }
   ],
   "manifestVersion": 1,
-  "snapshotHash": "760f651e710fd9f482a19309c13ef210434535747220b45a77c053bf6ce78b94",
+  "snapshotHash": "0cb269a2d3fe90ab110c155115b9d1bf4732cef26c8bbc27f5bf9633004f316a",
   "trees": {
     "Editor": {
       "currentVersion": 10,

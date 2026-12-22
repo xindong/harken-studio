@@ -79,6 +79,7 @@ private:
     QTreeWidgetItem* highlightedItem_ = nullptr;
     QList<QTreeWidgetItem*> mousePressSelection_;
     QTreeWidgetItem* mousePressCurrent_ = nullptr;
+    bool additiveSelection_ = false;
     QUuid auditionMarkerPressed_;
     bool mouseReleaseHandled_ = false;
 };

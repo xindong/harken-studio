@@ -6,6 +6,7 @@ add_executable(harken_studio_tests
     UnitTest/ThemeManagerTest.cpp
     UnitTest/ThemeAssetResolverTest.cpp
     UnitTest/TableWidgetTest.cpp
+    UnitTest/PaneSectionStackTest.cpp
     UnitTest/ThemeMetricsMigrationTest.cpp
     UnitTest/ShortcutManagerTest.cpp
     UnitTest/ToastPresenterTest.cpp

@@ -269,7 +269,7 @@ def create_seed_project(cli: Path, work_dir: Path, project_name: str) -> Path:
                 "effects": [
                     {
                         "guid": str(uuid.uuid4()),
-                        "mode": "preset",
+                        "mode": "shared",
                         "effectGuid": effect_guid,
                         "bypass": False,
                     }

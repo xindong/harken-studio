@@ -505,14 +505,15 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         platform = platforms[0]["id"]
         previous_default = execute("get_project_info")["result"]["default_conversions"].get(platform)
         execute("create_folder", {"path": "Conversions/CLI"}, save=True)
-        preset = execute("create_conversion", {"name": "CLIConversion", "folder": "Conversions/CLI"}, save=True)["result"]
-        conversion = preset["id"]
+        created_conversion = execute("create_conversion", {"name": "CLIConversion", "folder": "Conversions/CLI"}, save=True)["result"]
+        conversion = created_conversion["id"]
         execute("set_conversion_fields", {"id": conversion,
             "format": "PCM", "sample_rate_tiers": [{"max_bytes": None, "sample_rate": 24000}]}, save=True)
         execute("set_object_conversion", {"id": tone_guid, "inherit": False, "conversion_id": conversion,
                                           "platform_id": platform}, save=True)
         effective = execute("get_effective_conversion", {"id": tone_guid, "platform_id": platform})["result"]
-        assert effective["conversion_id"] == conversion and effective["sample_rate"] == 24000, effective
+        assert effective["conversion_id"] == effective["conversion"]["id"] == conversion, effective
+        assert effective["sample_rate"] == 24000, effective
         readback = execute("get_item_info", {"id": tone_guid})["result"]
         assert readback["fieldGroups"]["platforms"][platform]["conversion"]["values"]["settingsRef"] == conversion, readback
         conversion_args = {"id": conversion, "platform_id": platform}
@@ -527,17 +528,17 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         execute("set_conversion_fields", {"id": conversion, "rules": [
             {"max_bytes": 1, "sample_rate": 0, "format": "PCM"},
             {"max_bytes": None, "sample_rate": 24000, "format": "Vorbis", "quality": 6}]}, save=True)
-        preset_args = {"id": conversion}
-        saved_rules = execute("get_conversion_fields", preset_args)["result"]["rules"]
+        rules_args = {"id": conversion}
+        saved_rules = execute("get_conversion_fields", rules_args)["result"]["rules"]
         preview = execute("set_preview_context", {"platform_id": platform, "media_mode": "Converted"})["result"]
         assert preview["platform_id"] == platform
         assert execute("get_preview_context")["result"] == preview
         boundary = call("run", "--project", str(project), "--input", "-", data=[
             {"cmd": "set_conversion_rule_range", "args": {
-                **preset_args, "rule_index": 1, "min_bytes": audio.stat().st_size}},
+                **rules_args, "rule_index": 1, "min_bytes": audio.stat().st_size}},
             {"cmd": "get_effective_conversion", "args": {"id": tone_guid}},
             {"cmd": "undo"},
-            {"cmd": "get_conversion_fields", "args": preset_args},
+            {"cmd": "get_conversion_fields", "args": rules_args},
             {"cmd": "get_effective_conversion", "args": {"id": tone_guid}}])["results"]
         assert boundary[1]["result"]["format"] == "PCM", boundary
         assert boundary[3]["result"]["rules"] == saved_rules, boundary
@@ -605,6 +606,16 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         assert searched["items"] and searched["items"][0]["name"] == "PlayTone", searched
         typo = execute("search_objects", {"text": "PlayTon", "types": ["Action"]})["result"]
         assert any(row["name"] == "PlayTone" for row in typo["items"]), typo
+        execute("set_object_conversion", {"id": tone_guid, "inherit": False, "conversion_id": conversion}, save=True)
+        execute("set_preview_context", {"media_mode": "Converted"})
+        for command in ("post_action", "post_action_3d"):
+            direct = call("run", "--project", str(project), "--input", "-", data=[
+                {"cmd": "init_engine", "args": {"device_mode": "null_realtime"}},
+                {"cmd": command, "args": {"name": "PlayTone"}},
+                {"cmd": command, "args": {"name": "Action:PlayTone"}}])["results"]
+            assert all(row["result"]["action_handle"] != 0 for row in direct[1:]), direct
+        execute("set_preview_context", {"media_mode": "Original"})
+        execute("set_object_conversion", {"id": tone_guid, "inherit": False, "conversion_id": None}, save=True)
         for retired in ("query", "search_fulltext", "search_status", "run_search_benchmark", "get_referencing_actions"):
             assert call("exec", retired, "--project", str(project), exit_code=1)["code"] == "UNKNOWN_COMMAND"
         if audio_output:

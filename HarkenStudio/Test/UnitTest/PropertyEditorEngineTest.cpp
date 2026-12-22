@@ -191,8 +191,8 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     const auto secondBefore = second->fieldGroups;
     const auto parentBefore = parent->fieldGroups;
     ASSERT_FALSE(manager.currentProject()->conversionItems().empty());
-    auto* preset = manager.currentProject()->conversionItems().front().rootItem.get();
-    ASSERT_NE(preset, nullptr);
+    auto* conversionItem = manager.currentProject()->conversionItems().front().rootItem.get();
+    ASSERT_NE(conversionItem, nullptr);
     history.clear();
     InspectorPanel panel;
     panel.showItemInspector(first);
@@ -216,7 +216,7 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     EXPECT_FALSE(settings->isReadOnly());
     const auto firstLocal = first->fieldGroups;
     const auto secondLocal = second->fieldGroups;
-    emit settings->refChanged(RefId::projectObject(preset->guid()));
+    emit settings->refChanged(RefId::projectObject(conversionItem->guid()));
     EXPECT_EQ(history.undoStack()->count(), 3);
     history.undo();
     EXPECT_EQ(first->fieldGroups, firstLocal);
@@ -224,7 +224,7 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     history.redo();
     for (const auto& platform : manager.currentProject()->platforms) {
         PlatformContextService::instance().setPrimary(platform.id);
-        EXPECT_EQ(settings->currentGuid(), preset->guid());
+        EXPECT_EQ(settings->currentGuid(), conversionItem->guid());
         EXPECT_FALSE(settings->isReadOnly());
     }
     emit settings->refChanged(RefId::projectObject(QUuid()));
@@ -232,7 +232,7 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     EXPECT_TRUE(harken::studio::project_schema::IsNull(first->fieldGroups.conversion.shared.localHistory->settingsRef));
     EXPECT_TRUE(harken::studio::project_schema::IsNull(second->fieldGroups.conversion.shared.localHistory->settingsRef));
     history.undo();
-    EXPECT_EQ(settings->currentGuid(), preset->guid());
+    EXPECT_EQ(settings->currentGuid(), conversionItem->guid());
     EXPECT_EQ(parent->fieldGroups, parentBefore);
     const auto firstStable = first->fieldGroups;
     const auto secondStable = second->fieldGroups;

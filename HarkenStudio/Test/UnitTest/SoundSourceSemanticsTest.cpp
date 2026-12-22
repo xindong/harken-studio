@@ -194,37 +194,37 @@ TEST(SoundSourceSemanticsTest, PublicationIdentityAndConversionRecipeTrackIndepe
     metadata.sampleRate = 48000;
     metadata.totalSamples = 48000;
     ResolvedConversion first;
-    first.presetGuid = QUuid::createUuid();
+    first.conversionGuid = QUuid::createUuid();
     auto second = first;
-    second.presetGuid = QUuid::createUuid();
-    const auto identity = [&](const QUuid& preset) {
-        return SoundSourceDerivative::mediaId(row, {}, 0.0, preset);
+    second.conversionGuid = QUuid::createUuid();
+    const auto identity = [&](const QUuid& conversionInput) {
+        return SoundSourceDerivative::mediaId(row, {}, 0.0, conversionInput);
     };
-    const auto recipe = [&](const ResolvedConversion& preset) {
-        return SoundSourceDerivative::cacheKey(QStringLiteral("asset-content"), row, 0.0, preset, metadata);
+    const auto recipe = [&](const ResolvedConversion& conversionInput) {
+        return SoundSourceDerivative::cacheKey(QStringLiteral("asset-content"), row, 0.0, conversionInput, metadata);
     };
-    const auto originalId = identity(first.presetGuid);
+    const auto originalId = identity(first.conversionGuid);
     const auto originalKey = recipe(first);
     EXPECT_FALSE(QUuid(originalId).isNull());
     EXPECT_FALSE(QUuid(originalKey).isNull());
-    EXPECT_NE(identity(second.presetGuid), originalId);
+    EXPECT_NE(identity(second.conversionGuid), originalId);
     EXPECT_EQ(recipe(second), originalKey);
     const auto defaultFade = row.fadeIn;
     row.fadeIn.handles = {{0.1f, 0.8f, 0.6f, 1.0f}};
-    EXPECT_NE(identity(first.presetGuid), originalId);
+    EXPECT_NE(identity(first.conversionGuid), originalId);
     EXPECT_EQ(recipe(first), originalKey);
     row.fadeIn = defaultFade;
     first.sampleRate = 24000;
     row.entryId = QUuid::createUuid();
     row.name = QStringLiteral("renamed");
-    EXPECT_EQ(identity(first.presetGuid), originalId);
+    EXPECT_EQ(identity(first.conversionGuid), originalId);
     EXPECT_NE(recipe(first), originalKey);
     row.loopProvenance = SoundLoopProvenance::File;
     row.loopRegion = SoundLoopRegion{100, 200};
-    EXPECT_EQ(identity(first.presetGuid), originalId);
+    EXPECT_EQ(identity(first.conversionGuid), originalId);
     row.loopProvenance = SoundLoopProvenance::Authored;
-    EXPECT_NE(identity(first.presetGuid), originalId);
-    EXPECT_NE(SoundSourceDerivative::mediaId(row, QStringLiteral("fr"), 0.0, first.presetGuid), identity(first.presetGuid));
+    EXPECT_NE(identity(first.conversionGuid), originalId);
+    EXPECT_NE(SoundSourceDerivative::mediaId(row, QStringLiteral("fr"), 0.0, first.conversionGuid), identity(first.conversionGuid));
 }
 
 TEST(SoundSourceSemanticsTest, DerivativeCachePreservesMediaAcrossInputChanges)
@@ -792,11 +792,11 @@ TEST(SoundSourceSemanticsTest, CacheIdentityTracksEffectiveMediaParameters)
             definition, 0.001, conversion, metadata);
     };
     ResolvedConversion pcm;
-    pcm.presetGuid = QUuid::createUuid();
+    pcm.conversionGuid = QUuid::createUuid();
     const auto original = key(std::nullopt);
     ASSERT_FALSE(original.isEmpty());
     EXPECT_EQ(key(pcm), original);
-    pcm.presetGuid = QUuid::createUuid();
+    pcm.conversionGuid = QUuid::createUuid();
     pcm.vorbisQuality = 9;
     EXPECT_EQ(key(pcm), original);
     pcm.sampleRate = 24000;
@@ -808,7 +808,7 @@ TEST(SoundSourceSemanticsTest, CacheIdentityTracksEffectiveMediaParameters)
     vorbis.format = ConversionFormat::Vorbis;
     const auto encoded = key(vorbis);
     EXPECT_NE(encoded, key(pcm));
-    vorbis.presetGuid = QUuid::createUuid();
+    vorbis.conversionGuid = QUuid::createUuid();
     EXPECT_EQ(key(vorbis), encoded);
     vorbis.vorbisQuality = 4;
     EXPECT_NE(key(vorbis), encoded);
@@ -818,26 +818,26 @@ TEST(SoundSourceSemanticsTest, CacheIdentityTracksEffectiveMediaParameters)
     AssetInfo asset;
     asset.metadata = metadata;
     asset.metadata.fileSize = 100;
-    ConversionPresetSnapshot preset;
-    preset.presetGuid = QUuid::createUuid();
-    preset.config.rules = {{100, 24000}, {200, 22050, ConversionFormat::Vorbis, 9},
+    ConversionSnapshot conversionInput;
+    conversionInput.conversionGuid = QUuid::createUuid();
+    conversionInput.config.rules = {{100, 24000}, {200, 22050, ConversionFormat::Vorbis, 9},
                            {std::nullopt, 22050, ConversionFormat::Vorbis, 4}};
     QString resolutionError;
-    const auto selected = resolveConversion(preset, asset, &resolutionError);
+    const auto selected = resolveConversion(conversionInput, asset, &resolutionError);
     ASSERT_TRUE(selected) << resolutionError.toStdString();
     EXPECT_EQ(key(selected), resampled);
     asset.metadata.fileSize = 101;
-    EXPECT_EQ(key(resolveConversion(preset, asset)), encoded);
+    EXPECT_EQ(key(resolveConversion(conversionInput, asset)), encoded);
     asset.metadata.fileSize = 200;
-    EXPECT_EQ(key(resolveConversion(preset, asset)), encoded);
+    EXPECT_EQ(key(resolveConversion(conversionInput, asset)), encoded);
     asset.metadata.fileSize = 201;
-    EXPECT_EQ(key(resolveConversion(preset, asset)), key(ResolvedConversion{
+    EXPECT_EQ(key(resolveConversion(conversionInput, asset)), key(ResolvedConversion{
         .format = ConversionFormat::Vorbis, .vorbisQuality = 4, .sampleRate = 22050}));
-    preset.presetGuid = QUuid::createUuid();
-    preset.config.rules = {{std::nullopt, 24000}};
-    EXPECT_EQ(key(resolveConversion(preset, asset)), resampled);
+    conversionInput.conversionGuid = QUuid::createUuid();
+    conversionInput.config.rules = {{std::nullopt, 24000}};
+    EXPECT_EQ(key(resolveConversion(conversionInput, asset)), resampled);
     asset.metadata.sampleRate = 16000;
-    const auto originalRate = resolveConversion(preset, asset, &resolutionError);
+    const auto originalRate = resolveConversion(conversionInput, asset, &resolutionError);
     ASSERT_TRUE(originalRate) << resolutionError.toStdString();
     EXPECT_EQ(originalRate->sampleRate, 0u);
 

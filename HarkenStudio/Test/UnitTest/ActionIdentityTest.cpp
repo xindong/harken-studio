@@ -923,7 +923,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                 if (auto* fx = pickItem(ProjectItem::Type::Effect)) {
                     EffectEntry entry;
                     entry.guid = QUuid::createUuid();
-                    entry.mode = EffectMode::Preset;
+                    entry.mode = EffectMode::Shared;
                     entry.effectGuid = fx->guid();
                     actions.execute(QStringLiteral("set_field_group_mode"), {
                         {QStringLiteral("definition_id"), guidStr(host->guid())},
@@ -1059,7 +1059,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
             if (bus && fx) {
                 EffectEntry entry;
                 entry.guid = QUuid::createUuid();
-                entry.mode = EffectMode::Preset;
+                entry.mode = EffectMode::Shared;
                 entry.effectGuid = fx->guid();
                 actions.execute(QStringLiteral("set_item_property"), {
                     {QStringLiteral("id"), bus->guid().toString(QUuid::WithoutBraces)},

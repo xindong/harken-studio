@@ -27,7 +27,6 @@
 #include "ProjectContract.h"
 #include "FileWatcher.h"
 #include "StartupProgress.h"
-#include "ConversionResolution.h"
 
 
 namespace harken::studio::bus_compiler {
@@ -43,6 +42,7 @@ namespace harken::studio {
 
 class UndoCommand;
 
+class PlaybackReadiness;
 class ProjectInstance;
 class FolderSaveState;
 class ProjectItemSaveState;
@@ -117,18 +117,9 @@ public:
     static void resyncItemToRuntime(ProjectItem* item);
     static void syncPlayablePropertyToRuntime(ProjectItem* item, uint8_t propertyId);
     static void resyncItemsToRuntime(std::span<ProjectItem* const> items);
-    static void resyncSourceToRuntime(uint32_t sourceId);
-    static void resyncRefreshedSourceToRuntime(uint32_t sourceId);
     static void syncActionNameForPreview(ProjectItem* actionItem);
     static void syncProjectToRuntime(ProjectData* project);
-    static bool prepareRuntimeSounds(const ProjectData& project,
-        harken::studio::bridge::CurrentWorldSoundPreparation& preparation,
-        QString* error = nullptr);
-    static bool prepareRuntimeSounds(const FieldGroupEffectiveSnapshot& snapshot,
-        harken::studio::bridge::CurrentWorldSoundPreparation& preparation,
-        QString* error = nullptr,
-        const QSet<harken::studio::types::ObjectId>* requested = nullptr);
-    QSet<harken::studio::types::ObjectId> prepareRuntimePreview(const ProjectItem& root);
+    PlaybackReadiness& playbackReadiness() const { return *m_playbackReadiness; }
     static void syncProjectToRuntimeAsync(ProjectData* project,
                                           QObject* context,
                                           std::function<void()> finished);
@@ -612,7 +603,6 @@ signals:
     void projectPublishSettingsChanged();
     void defaultConversionChanged(const QUuid& platform, const QUuid& guid);
     void globalMaxVoiceInstancesChanged(const QUuid& platform, int instances);
-    void previewMediaInvalidated(const QUuid& soundGuid);
     void packExportCurrentPlatformChanged(QString newValue);
     void packExportSelectedPlatformsChanged(QStringList newValue);
     void actionPackTargetingChanged();
@@ -630,9 +620,6 @@ private:
     void refreshSaveState();
     ~ProjectManager() override;
     void initializeRuntimeSync();
-    void bindPreviewMediaContext();
-    void refreshPreviewConversions();
-    void invalidatePreviewMedia(const QVector<ProjectItem*>& sounds);
 
     bool createDirectoryStructure(const QString& projectRoot);
     static bool createMainProjectFile(const ProjectConfig& config, const QString& projectRoot, QString& error);
@@ -674,35 +661,7 @@ private:
     bool m_closing = false;
     bool m_runtimePrepared = false;
 
-    struct RuntimeSoundPreparationKey {
-        QString path;
-        QString contentHash;
-        qint64 fileSize = 0;
-        qint64 modifiedMs = 0;
-        SoundSourceDef source;
-        double scheduleOffsetSec = 0;
-        std::optional<ResolvedConversion> conversion;
-
-        bool operator==(const RuntimeSoundPreparationKey&) const = default;
-    };
-    struct RuntimeSoundPreparationEntry {
-        RuntimeSoundPreparationKey key;
-        uint64_t revision = 0;
-        std::shared_ptr<const harken::studio::bridge::PreparedPreviewMedia> media = {};
-    };
-    QHash<harken::studio::types::ObjectId, RuntimeSoundPreparationEntry> m_runtimeSoundPreparation;
-    struct PreviewConversionState {
-        bool converted = false;
-        ProjectPlatformId platform;
-        QUuid presetGuid;
-        std::optional<ConversionConfig> config;
-        QString error;
-
-        bool operator==(const PreviewConversionState&) const = default;
-    };
-    QHash<harken::studio::types::ObjectId, PreviewConversionState> m_previewConversions;
-    bool m_previewMediaContextBound = false;
-    bool m_refreshingPreviewConversions = false;
+    std::unique_ptr<PlaybackReadiness> m_playbackReadiness;
 
     std::shared_ptr<ProjectData> m_pendingDestruction;
     void drainPendingDestruction();

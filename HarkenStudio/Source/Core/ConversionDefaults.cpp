@@ -9,9 +9,9 @@
 
 namespace harken::studio::ConversionDefaults {
 
-void createProjectPresets(ProjectData& project)
+void createProjectConversions(ProjectData& project)
 {
-    const auto addPreset = [&project](const QString& name, ConversionConfig config) {
+    const auto addConversion = [&project](const QString& name, ConversionConfig config) {
         auto item = project.registry().create(ProjectItem::Type::Conversion, name);
         Q_ASSERT(item != nullptr);
         item->comp<VConversion>()->config = std::move(config);
@@ -22,12 +22,12 @@ void createProjectPresets(ProjectData& project)
 
     constexpr std::uint64_t KiB = 1024;
     constexpr std::uint64_t MiB = 1024 * KiB;
-    const auto defaultQuality = addPreset(QStringLiteral("Default Quality"), {});
-    const auto mediumQuality = addPreset(QStringLiteral("Medium Quality"), {{
+    const auto defaultQuality = addConversion(QStringLiteral("Default Quality"), {});
+    const auto mediumQuality = addConversion(QStringLiteral("Medium Quality"), {{
         {MiB, 48000, ConversionFormat::Vorbis, 6},
         {std::nullopt, 44100, ConversionFormat::Vorbis, 4}
     }});
-    addPreset(QStringLiteral("Multiple Quality"), {{
+    addConversion(QStringLiteral("Multiple Quality"), {{
         {64 * KiB, 44100, ConversionFormat::Vorbis, 10},
         {256 * KiB, 44100, ConversionFormat::Vorbis, 8},
         {MiB, 44100, ConversionFormat::Vorbis, 6},
@@ -43,7 +43,7 @@ void createProjectPresets(ProjectData& project)
     }
 }
 
-ConversionConfig newPreset()
+ConversionConfig newConfig()
 {
     return {{{std::nullopt, 0, ConversionFormat::Vorbis, kDefaultVorbisQuality}}};
 }

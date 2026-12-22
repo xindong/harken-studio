@@ -19818,7 +19818,7 @@ void validateNode2132(const QJsonValue& value, ValidationContext& context, const
 void validateNode2133(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requireConst(value, QJsonValue(QStringLiteral("preset")), path);
+    context.requireConst(value, QJsonValue(QStringLiteral("shared")), path);
 }
 
 void validateNode2134(const QJsonValue& value, ValidationContext& context, const QString& path)
