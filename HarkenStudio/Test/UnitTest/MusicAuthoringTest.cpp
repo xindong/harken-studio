@@ -9,6 +9,7 @@
 #include "Core/MemorySettingsStorage.h"
 #include "Core/ItemTypeCatalog.h"
 #include "Core/PartLayer.h"
+#include "Core/StructureSettlement.h"
 #include "Core/Timeline/TimeInheritance.h"
 #include "Core/Timeline/TimelineCoordinates.h"
 #include "Core/Timeline/TimelineEditing.h"
@@ -559,6 +560,50 @@ TEST_F(MusicAuthoringTest, PartsKeepTheirPlaceWhenCutIntoAnotherSegment)
     EXPECT_NEAR(seconds(fast, clip().start), start, 1e-3);
     EXPECT_NEAR(seconds(fast, clip().duration), duration, 1e-3);
     EXPECT_EQ(exitOf(fast), exit);
+}
+
+TEST_F(MusicAuthoringTest, AnnouncedLayerChangesAreTheOnesThatHappen)
+{
+    auto* battle = create(nullptr, "Battle", Type::Segment);
+    auto* group = create(battle, "Group", Type::Container);
+    auto* lead = create(nullptr, "Lead", Type::Container);
+    create(lead, "Low", Type::Sound);
+    create(lead, "High", Type::Track);
+    auto* fills = create(lead, "Fills", Type::Container);
+    create(fills, "Fill", Type::Sound);
+    auto* playlist = create(nullptr, "Playlist", Type::Container);
+    create(playlist, "Song", Type::Segment);
+    ASSERT_TRUE(set(playlist, "playType", 1).success);
+    auto* solo = create(nullptr, "Solo", Type::Track);
+
+    QStringList wrapped;
+    QStringList detached;
+    const auto connection = QObject::connect(&manager(), &ProjectManager::layersSettled,
+        [&](const QStringList& tracks, const QStringList& released) {
+            wrapped = tracks;
+            detached = released;
+        });
+    const auto move = [&](ProjectItem* item, ProjectItem* destination) {
+        SCOPED_TRACE(item->name.toStdString());
+        QStringList announced;
+        for (const ProjectItem* child : PartArrival::plan(*item, destination).wrapped) announced.append(child->name);
+        wrapped.clear();
+        detached.clear();
+        ASSERT_TRUE(destination ? manager().moveItem(item, destination)
+            : manager().moveItemToBucketRoot(item, QString::fromLatin1(ItemTypeCatalog::kLayersFolderName)));
+        EXPECT_EQ(QSet<QString>(wrapped.begin(), wrapped.end()), QSet<QString>(announced.begin(), announced.end()));
+    };
+    move(lead, battle);
+    EXPECT_EQ(wrapped.size(), 2);
+    move(playlist, group);
+    EXPECT_EQ(wrapped, QStringList{QStringLiteral("Playlist")});
+    move(solo, group);
+    EXPECT_TRUE(wrapped.isEmpty());
+    move(lead, group);
+    EXPECT_TRUE(wrapped.isEmpty() && detached.isEmpty());
+    move(lead, nullptr);
+    EXPECT_EQ(detached.size(), 3);
+    QObject::disconnect(connection);
 }
 
 TEST_F(MusicAuthoringTest, RolledBackAutomationMovesRestoreBothLayers)

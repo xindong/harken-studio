@@ -44,6 +44,7 @@
 #include "Core/NamedLayoutStore.h"
 #include "Core/SelectionRouter.h"
 #include "Widgets/Selector/ObjectRefNavigation.h"
+#include "Widgets/Shared/PartArrivalText.h"
 #include "Core/StandaloneEditorDispatch.h"
 #include "Core/BusController.h"
 #include "Core/WorkspaceWindowManager.h"
@@ -3897,6 +3898,13 @@ void MainWindow::connectSignals()
         if (swapCount > 0)
             statusBar()->showMessage(
                 tr("Hot-swapped %1 audio file(s)").arg(swapCount), 5000);
+    });
+    connect(&ProjectManager::instance(), &ProjectManager::layersSettled, this,
+            [this](const QStringList& wrapped, const QStringList& detached) {
+        QStringList messages;
+        if (!wrapped.isEmpty()) messages.append(PartArrivalText::wrapped(wrapped));
+        if (!detached.isEmpty()) messages.append(PartArrivalText::detached(detached));
+        statusBar()->showMessage(messages.join(QStringLiteral("  ")), 8000);
     });
     auto* externalChangeTimer = new QTimer(this);
     externalChangeTimer->setSingleShot(true);

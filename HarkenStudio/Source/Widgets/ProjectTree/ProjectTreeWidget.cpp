@@ -1,12 +1,14 @@
 
 #include "ProjectTreeWidget.h"
 #include "ProjectTreePanel.h"
+#include "Widgets/Shared/PartArrivalText.h"
 #include "Widgets/Shared/ProjectItemMime.h"
 #include "Widgets/Shared/TreeRowStyle.h"
 #include "Core/ProjectManager.h"
 #include "Core/ItemTypeCatalog.h"
 #include "Core/AssetPipeline/AudioImportGate.h"
 #include "Core/ThemeManager.h"
+#include "Core/ToolTip.h"
 
 #include "Core/MessageBox.h"
 #include <QDrag>
@@ -19,6 +21,7 @@
 #include <QKeyEvent>
 #include <QContextMenuEvent>
 #include <QPainter>
+#include <QScopeGuard>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QFileInfo>
@@ -291,6 +294,18 @@ bool ProjectTreeWidget::canDropSelectionAtBucketRoot(const QString& bucketKey) c
     return anyMoved;
 }
 
+void ProjectTreeWidget::showDropPreview(const QPoint& position, const QString& text)
+{
+    if (dropPreview_ == text) return;
+    dropPreview_ = text;
+    if (text.isEmpty()) {
+        ToolTip::hideText();
+        return;
+    }
+    const int offset = ThemeManager::instance().metrics().controlHeight;
+    ToolTip::showText(viewport()->mapToGlobal(position + QPoint(offset / 2, offset)), text, this);
+}
+
 void ProjectTreeWidget::clearDropHighlight()
 {
     if (highlightedItem_)
@@ -408,6 +423,8 @@ void ProjectTreeWidget::dragEnterEvent(QDragEnterEvent* event)
 void ProjectTreeWidget::dragMoveEvent(QDragMoveEvent* event)
 {
     clearDropHighlight();
+    QString preview;
+    const auto showPreview = qScopeGuard([&] { showDropPreview(event->position().toPoint(), preview); });
     QTreeWidgetItem* targetItem = itemAt(event->position().toPoint());
 
     bool isExternalAudioDrag = canAcceptAudioDrop(event->mimeData());
@@ -469,6 +486,8 @@ void ProjectTreeWidget::dragMoveEvent(QDragMoveEvent* event)
             highlightedItem_ = targetItem;
             viewport()->update();
             setCursor(Qt::DragCopyCursor);
+            preview = PartArrivalText::importPreview(
+                static_cast<int>(event->mimeData()->urls().size()), target);
         }
         else
         {
@@ -498,6 +517,7 @@ void ProjectTreeWidget::dragMoveEvent(QDragMoveEvent* event)
             highlightedItem_ = targetItem;
             viewport()->update();
             unsetCursor();
+            preview = PartArrivalText::preview(draggedItems(), nullptr);
         }
         else
         {
@@ -507,13 +527,15 @@ void ProjectTreeWidget::dragMoveEvent(QDragMoveEvent* event)
         return;
     }
 
-    if (canDropSelectionOn(target) || canDropSelectionIntoFolderRow(targetItem))
+    const bool ontoObject = canDropSelectionOn(target);
+    if (ontoObject || canDropSelectionIntoFolderRow(targetItem))
     {
         event->setDropAction(Qt::MoveAction);
         event->accept();
         highlightedItem_ = targetItem;
         viewport()->update();
         unsetCursor();
+        preview = PartArrivalText::preview(draggedItems(), ontoObject ? target : nullptr);
     }
     else
     {
@@ -524,6 +546,7 @@ void ProjectTreeWidget::dragMoveEvent(QDragMoveEvent* event)
 
 void ProjectTreeWidget::dragLeaveEvent(QDragLeaveEvent* event)
 {
+    showDropPreview({}, {});
     draggedObjectIDs_.clear();
     draggedFolders_.clear();
     typedDrag_ = false;
@@ -534,6 +557,7 @@ void ProjectTreeWidget::dragLeaveEvent(QDragLeaveEvent* event)
 
 void ProjectTreeWidget::dropEvent(QDropEvent* event)
 {
+    showDropPreview({}, {});
     clearDropHighlight();
     unsetCursor();
 

@@ -80,7 +80,10 @@ void applyTrack(const QUuid& guid, const TrackState& state)
 void applyContainerFrame(const QUuid& guid, const std::optional<LayerFrame>& frame)
 {
     ProjectItem* item = ProjectManager::instance().findItemByGuid(guid);
-    if (auto* selection = item ? item->comp<VSelection>() : nullptr) selection->frame = frame;
+    auto* selection = item ? item->comp<VSelection>() : nullptr;
+    if (!selection) return;
+    selection->frame = frame;
+    emit ProjectManager::instance().itemPropertyChanged(item, QStringLiteral("layer"));
 }
 
 class Steps
@@ -180,18 +183,30 @@ void StructureSettlement::settle()
         }
         convert(roots, resolve(changes));
     }
+    const QStringList wrapped = std::exchange(wrapped_, {});
+    const QStringList detached = std::exchange(detached_, {});
+    if (!wrapped.isEmpty() || !detached.isEmpty())
+        emit ProjectManager::instance().layersSettled(wrapped, detached);
 }
 
 bool StructureSettlement::wrapParts(const std::vector<ProjectItem*>& roots)
 {
     QList<ProjectItem*> parts;
-    for (ProjectItem* root : roots)
-        visitTree(*root, [&parts](ProjectItem& item) {
-            if (!PartLayer::owningSegmentUnder(item.parent) || parts.contains(&item)) return;
-            if (needsTrack(item)) parts.append(&item);
-        });
+    const auto collect = [&parts](ProjectItem& item, const auto& self) -> void {
+        if (needsTrack(item) && PartLayer::owningSegmentUnder(item.parent)) {
+            if (!parts.contains(&item)) parts.append(&item);
+            return;
+        }
+        for (const auto& child : item.children)
+            if (child) self(*child, self);
+    };
+    for (ProjectItem* root : roots) collect(*root, collect);
     bool wrapped = false;
-    for (ProjectItem* part : parts) wrapped = wrap(*part) || wrapped;
+    for (ProjectItem* part : parts) {
+        if (!wrap(*part)) continue;
+        wrapped_.append(part->name);
+        wrapped = true;
+    }
     return wrapped;
 }
 
@@ -303,6 +318,7 @@ void StructureSettlement::convert(const std::vector<ProjectItem*>& roots,
         if (!to) {
             const int64_t exit = from ? exitPointOf(*from, moved) : track.frame->exit.value_or(0);
             after.bounds.markers = entryAndExit(TimelineCoordinates::convert(exit, fromTime, toTime).value);
+            detached_.append(item->name);
         } else if (before.frame->segment.isNull() && !populated.contains(to->guid)) {
             TimelineState segmentBefore = TimelineEditing::captureTimeline(*to);
             TimelineState segmentAfter = segmentBefore;

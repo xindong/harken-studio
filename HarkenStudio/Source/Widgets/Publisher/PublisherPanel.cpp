@@ -359,8 +359,9 @@ PublisherPanel::PublisherPanel(QWidget* parent)
             [this](ProjectItem* item, const QString& property) {
         static const QSet<QString> closureProperties = {
             QStringLiteral("distinguishLanguage"), QStringLiteral("selections"),
-            QStringLiteral("transitions"),
-            QStringLiteral("clips"), QStringLiteral("mode"), QStringLiteral("playType"),
+            QStringLiteral("transitions"), QStringLiteral("variableResponse"),
+            QStringLiteral("clips"), QStringLiteral("markers"), QStringLiteral("time"),
+            QStringLiteral("mode"), QStringLiteral("playType"),
             QStringLiteral("behavior")};
         if (item && (item->type == ProjectItem::Type::Action
                      || closureProperties.contains(property)))

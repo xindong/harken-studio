@@ -587,6 +587,7 @@ signals:
     void itemDeleted(ProjectItem* item);
     void propertyEditsCancelling(ProjectItem* item, const QString& field);
     void itemMoved(ProjectItem* item, ProjectItem* oldParent, ProjectItem* newParent);
+    void layersSettled(const QStringList& wrapped, const QStringList& detached);
     void itemPropertyChanged(ProjectItem* item, const QString& propertyName,
                              const QObject* originator = nullptr);
     void itemPropertyPreviewed(ProjectItem* item, const QString& propertyName,

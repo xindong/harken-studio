@@ -36,6 +36,8 @@ private:
 
     QList<QUuid> arrived_;
     QList<QUuid> changed_;
+    QStringList wrapped_;
+    QStringList detached_;
 };
 
 }

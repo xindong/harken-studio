@@ -29,6 +29,8 @@ add_library(harken_editor_shared STATIC
     LocationPingAnimation.h
     ProjectItemMime.cpp
     ProjectItemMime.h
+    PartArrivalText.cpp
+    PartArrivalText.h
     RefDomain.h
     RefIdMime.cpp
     RefIdMime.h
