@@ -91,7 +91,7 @@ void AppendSignalGraph(std::string* s, bool declared, const SignalGraph& g) {
     for (const EffectNode& node : g.nodes) {
         *s += "  fxnode id=" + U(node.nodeId) + " object=" + U(node.effectId) + " type=" + U(node.effectType);
         if (node.flags != 0) *s += " flags=" + U(node.flags);
-        if (!harken::studio::types::IsNull(node.presetId)) *s += " preset=" + U(node.presetId);
+        if (!harken::studio::types::IsNull(node.sharedEffectId)) *s += " sharedEffect=" + U(node.sharedEffectId);
         *s += "\n";
         for (const EffectParam& param : node.params) {
             *s += "    param id=" + U(param.paramId) +
@@ -131,7 +131,6 @@ void AppendChassis(std::string* s, const ContentObject& obj) {
           " guid=" + Guid(c.guid) + " editorOrder=" + I(c.editorOrder) +
           " volume=" + F(c.volume) + " pitch=" + F(c.pitch) +
           " loopCount=" + U(c.loopCount) +
-          " streamingMode=" + U(c.streamingMode) +
           " outputBusVolume=" + F(c.outputBusVolume) + "\n";
     AppendSpatial(s, c.spatial);
     AppendReferenceSlots(s, c);

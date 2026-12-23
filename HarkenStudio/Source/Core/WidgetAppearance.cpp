@@ -40,9 +40,12 @@ struct VisualPatch
         };
         if (values.background.isValid()) {
             result.background = values.background;
+            result.backgroundGradient = values.backgroundGradient;
             result.backgroundOverlay = values.backgroundOverlay;
-        } else {
-            color(result.backgroundOverlay, values.backgroundOverlay);
+            result.backgroundOverlayGradient = values.backgroundOverlayGradient;
+        } else if (values.backgroundOverlay.isValid()) {
+            result.backgroundOverlay = values.backgroundOverlay;
+            result.backgroundOverlayGradient = values.backgroundOverlayGradient;
         }
         color(result.foreground, values.foreground);
         color(result.alternateBackground, values.alternateBackground);
@@ -149,6 +152,48 @@ QColor parseColor(QString value)
     return QColor::fromString(value);
 }
 
+std::optional<QLinearGradient> parseLinearGradient(const QString& value)
+{
+    const QLatin1String prefix("qlineargradient(");
+    if (!value.startsWith(prefix) || !value.endsWith(QLatin1Char(')'))) return std::nullopt;
+    QStringList arguments(QString{});
+    int depth = 0;
+    for (const QChar character : QStringView(value).sliced(prefix.size()).chopped(1)) {
+        if (character == QLatin1Char('(')) ++depth;
+        else if (character == QLatin1Char(')')) --depth;
+        if (character == QLatin1Char(',') && depth == 0) arguments.append(QString());
+        else arguments.last() += character;
+    }
+    QLinearGradient gradient;
+    gradient.setCoordinateMode(QGradient::ObjectBoundingMode);
+    QPointF start;
+    QPointF finalStop;
+    bool hasStop = false;
+    for (const auto& argument : std::as_const(arguments)) {
+        const int colon = argument.indexOf(QLatin1Char(':'));
+        if (colon < 0) return std::nullopt;
+        const auto key = argument.left(colon).trimmed();
+        const auto data = argument.mid(colon + 1).trimmed();
+        if (key == QLatin1String("x1")) start.setX(data.toDouble());
+        else if (key == QLatin1String("y1")) start.setY(data.toDouble());
+        else if (key == QLatin1String("x2")) finalStop.setX(data.toDouble());
+        else if (key == QLatin1String("y2")) finalStop.setY(data.toDouble());
+        else if (key == QLatin1String("stop")) {
+            const int space = data.indexOf(QLatin1Char(' '));
+            const QColor color = space < 0 ? QColor() : parseColor(data.mid(space + 1));
+            if (!color.isValid()) return std::nullopt;
+            gradient.setColorAt(data.left(space).toDouble(), color);
+            hasStop = true;
+        } else {
+            return std::nullopt;
+        }
+    }
+    if (!hasStop) return std::nullopt;
+    gradient.setStart(start);
+    gradient.setFinalStop(finalStop);
+    return gradient;
+}
+
 qreal length(QString value)
 {
     value = value.trimmed();
@@ -217,10 +262,15 @@ bool parseDeclaration(VisualPatch& patch, const QString& property, const QString
                       QStringList& native, bool& borderGeometry)
 {
     auto& result = patch.values;
-    if (property == QLatin1String("background") || property == QLatin1String("background-color"))
-        result.background = parseColor(value);
-    else if (property == QLatin1String("background-overlay")) result.backgroundOverlay = parseColor(value);
-    else if (property == QLatin1String("color")) result.foreground = parseColor(value);
+    if (property == QLatin1String("background") || property == QLatin1String("background-color")) {
+        result.backgroundGradient = parseLinearGradient(value);
+        result.background = result.backgroundGradient
+            ? result.backgroundGradient->stops().constFirst().second : parseColor(value);
+    } else if (property == QLatin1String("background-overlay")) {
+        result.backgroundOverlayGradient = parseLinearGradient(value);
+        result.backgroundOverlay = result.backgroundOverlayGradient
+            ? result.backgroundOverlayGradient->stops().constFirst().second : parseColor(value);
+    } else if (property == QLatin1String("color")) result.foreground = parseColor(value);
     else if (property == QLatin1String("alternate-background-color")) result.alternateBackground = parseColor(value);
     else if (property == QLatin1String("selection-background-color")) result.selectionBackground = parseColor(value);
     else if (property == QLatin1String("selection-color")) result.selectionForeground = parseColor(value);

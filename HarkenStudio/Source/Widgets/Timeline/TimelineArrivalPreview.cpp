@@ -54,8 +54,8 @@ void TimelineArrivalPreview::paintEvent(QPaintEvent*)
     const int height = rowHeight();
     const int padding = metrics.table.cellPaddingX;
     QPainter painter(this);
-    painter.fillRect(rect(), colors.bgPrimary);
-    painter.fillRect(rect(), colors.bgDropTarget);
+    painter.fillRect(rect(), theme->domains.timeline.trackBackground);
+    painter.fillRect(rect(), colors.dropTargetOverlay);
     int top = 0;
     for (const TimelineArrivingPart& part : parts_) {
         const QRect row(0, top, width(), height);
@@ -70,13 +70,13 @@ void TimelineArrivalPreview::paintEvent(QPaintEvent*)
                          bodyMetrics.elidedText(part.name, Qt::ElideRight, detailLeft_ - left - padding));
         left = detailLeft_ + metrics.layout.panelPadding;
         painter.setFont(caption);
-        painter.setPen(part.created ? colors.accent : colors.textSecondary);
+        painter.setPen(part.created ? colors.activated : colors.textSecondary);
         painter.drawText(row.adjusted(left, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter,
                          painter.fontMetrics().elidedText(part.detail, Qt::ElideRight, width() - left - padding));
         top += height;
-        painter.fillRect(0, top - metrics.borderWidth, width(), metrics.borderWidth, colors.borderPrimary);
+        painter.fillRect(0, top - metrics.borderWidth, width(), metrics.borderWidth, theme->domains.timeline.border);
     }
-    painter.setPen(QPen(colors.accent, metrics.borderWidth));
+    painter.setPen(QPen(colors.activated, metrics.borderWidth));
     painter.drawRect(rect().adjusted(0, 0, -1, -1));
 }
 

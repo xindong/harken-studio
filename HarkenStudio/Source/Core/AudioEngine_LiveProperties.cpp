@@ -3,8 +3,8 @@
 #include "AttenuationStore.h"
 #include "Components/VMixNode.h"
 #include "Tooling/Harkenizer/Core/CurrentWorldProjectAdapter.h"
-#include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapterPrivate.h"
 #include "FieldGroupProjectAdapter.h"
+#include "ObjectRegistry.h"
 #include "PlatformContextService.h"
 #include "ProjectManager.h"
 #include "RuntimeSyncCoordinator.h"
@@ -84,7 +84,7 @@ void AudioEngine::bindProjectPropertyPreview(ProjectManager& project)
     livePropertyPreview_ = std::make_shared<LivePropertyPreview>();
     const auto invalidate = [this] { livePropertyPreview_->dirty = true; };
     const auto updateProperty = [this](ProjectItem* item, const QString& property) {
-        if (property == QLatin1String("dirty")) return;
+        if (property == QLatin1String("dirty") || property == QLatin1String("mediaLoading")) return;
         auto& preview = *livePropertyPreview_;
         if (preview.dirty) return;
         if (item && (property == QLatin1String("volume")
@@ -114,8 +114,8 @@ void AudioEngine::bindProjectPropertyPreview(ProjectManager& project)
     connect(&project, &ProjectManager::fieldGroupsPreviewed, this,
         [this](ProjectItem* item, const DefinitionFieldGroups& groups) {
             if (!item) return;
-            if (groups == item->fieldGroups) livePropertyPreview_->groups.remove(item->guid);
-            else livePropertyPreview_->groups[item->guid] = groups;
+            if (groups == item->fieldGroups) livePropertyPreview_->groups.remove(item->guid());
+            else livePropertyPreview_->groups[item->guid()] = groups;
             livePropertyPreview_->dirty = true;
         });
     connect(&project, &ProjectManager::bindingCurvePreviewed, this,
@@ -180,25 +180,26 @@ void AudioEngine::applyLivePropertyPreview()
         const auto scope = currentWorldPlatformScope(PlatformContextService::instance().context());
         const auto snapshot = buildFieldGroupEffectiveSnapshot(*project, toFieldGroupScope(scope),
             [&preview](const ProjectItem& item) {
-                const auto found = preview.groups.constFind(item.guid);
+                const auto found = preview.groups.constFind(item.guid());
                 return found == preview.groups.cend() ? &item.fieldGroups : &*found;
             });
         if (!snapshot.ok()) return;
-        const auto sourceIndex = harken::studio::bridge::canonicalRuntimeProjectSourceIndex(*project);
-        if (!sourceIndex || !sourceIndex->valid) return;
+        const auto& registry = project->registry();
         preview.definitions.clear();
         bool unresolvedEffects = false;
         for (const auto& [guid, groups] : snapshot.definitions) {
-            auto* item = ProjectManager::instance().findItemByGuid(fromFieldGroupGuid(guid));
+            auto* item = registry.item(fromFieldGroupGuid(guid));
             const auto locator = item ? PlayablePropertyAuthoringV1::definitionLocator(*item) : std::nullopt;
             if (!locator) continue;
+            const auto mixSource = PlayablePropertyAuthoringV1::resolveSpatializationMix(*item);
+            const float spatializationMix = mixSource
+                ? static_cast<float>(mixSource->state.value.toDouble()) : 1.0f;
             auto& definition = preview.definitions[item->runtimeId()];
             definition.refreshMix(*item, *locator, scope);
             definition.fields = {
                 {{static_cast<uint8_t>(LiveProperty::OutputBusVolume), {}}, groups.output.outputBusVolume},
                 {{static_cast<uint8_t>(LiveProperty::SpatialPanning), {}}, groups.spatialRating.spatialPanning},
-                {{static_cast<uint8_t>(LiveProperty::SpatializationMix), {}},
-                    harken::studio::bridge::resolvedStudioSpatializationMix(*item, *sourceIndex)},
+                {{static_cast<uint8_t>(LiveProperty::SpatializationMix), {}}, spatializationMix},
                 {{static_cast<uint8_t>(LiveProperty::SpatialAttenuationDistanceScaling), {}},
                     groups.spatialRating.spatialAttenuationDistanceScaling}};
             definition.chain.emplace();
@@ -225,22 +226,25 @@ void AudioEngine::applyLivePropertyPreview()
             for (const auto& entry : groups.effects.effects.entries()) {
                 const auto* effect = EffectChainSemantics::resolve(entry, *project);
                 if (!effect) continue;
-                const auto preset = sourceIndex->byQtGuid.find(entry.effectGuid);
-                const auto presetId = entry.mode == EffectMode::Preset && preset != sourceIndex->byQtGuid.end()
-                    ? preset->second->runtimeId() : harken::studio::types::ObjectId{};
-                definition.effects.push_back({entry.runtimeId(), presetId,
+                const auto* sharedEffect = entry.mode == EffectMode::Shared
+                    ? registry.item(entry.effectGuid) : nullptr;
+                const auto sharedEffectId = sharedEffect
+                    ? sharedEffect->runtimeId() : harken::studio::types::ObjectId{};
+                definition.effects.push_back({entry.runtimeId(), sharedEffectId,
                     static_cast<uint32_t>(effect->type), effect->parameters, entry.bypass});
             }
         }
         preview.busEffects.clear();
-        for (const auto* item : sourceIndex->buses) {
+        std::vector<ProjectItem*> buses = registry.itemsOfType(ProjectItem::Type::Bus);
+        registry.sortInTreeOrder(buses);
+        for (const auto* item : buses) {
             const auto* mix = item->comp<VMixNode>();
             if (!mix) continue;
             for (const auto& entry : mix->effectsForPlatform(scope).entries()) {
                 const auto* effect = EffectChainSemantics::resolve(entry, *project);
                 if (!effect) continue;
                 const auto definitionId = toFieldGroupGuid(
-                    entry.mode == EffectMode::Preset ? entry.effectGuid : item->guid);
+                    entry.mode == EffectMode::Shared ? entry.effectGuid : item->guid());
                 preview.busEffects.push_back({item->runtimeId(), definitionId,
                     {entry.runtimeId(), {}, static_cast<uint32_t>(effect->type),
                         effect->parameters, entry.bypass}});
@@ -280,7 +284,7 @@ void AudioEngine::applyLivePropertyPreview()
             const auto previous = appliedEffects.find(effect.id);
             if (previous == appliedEffects.end()) continue;
             auto next = previous->second;
-            if (next.type == effect.type && next.presetId == effect.presetId)
+            if (next.type == effect.type && next.sharedEffectId == effect.sharedEffectId)
                 next.parameters = effect.parameters;
             next.bypass = effect.bypass;
             if (next == previous->second) continue;

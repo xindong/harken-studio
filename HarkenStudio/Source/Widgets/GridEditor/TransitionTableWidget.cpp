@@ -76,7 +76,7 @@ TransitionTableWidget::TransitionTableWidget(QWidget* parent)
     const auto scheduleRefresh = [this] { refreshTimer_.start(); };
     connect(&manager, &ProjectManager::itemPropertyChanged, this,
             [this](ProjectItem* item, const QString& property, const QObject*) {
-        if (item && item->guid == containerGuid_ && TransitionRuleEditing::affectsRules(property))
+        if (item && item->guid() == containerGuid_ && TransitionRuleEditing::affectsRules(property))
             refreshTimer_.start();
     });
     connect(&manager, &ProjectManager::itemCreated, this, scheduleRefresh);
@@ -91,7 +91,7 @@ TransitionTableWidget::TransitionTableWidget(QWidget* parent)
 
 void TransitionTableWidget::setBoundItem(const ProjectItem* item)
 {
-    const QUuid guid = item ? item->guid : QUuid();
+    const QUuid guid = item ? item->guid() : QUuid();
     if (containerGuid_ != guid) selected_.reset();
     containerGuid_ = guid;
     refresh();

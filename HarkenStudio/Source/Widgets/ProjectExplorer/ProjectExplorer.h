@@ -27,6 +27,7 @@ public:
 
     QTreeWidget* resourcesTree() const { return resourcesTree_; }
     PaneSection* assetsSection() const { return assetsSection_; }
+    PaneSection* sharedSection() const { return sharedSection_; }
     PaneSection* resourcesSection() const { return resourcesSection_; }
 
 signals:
@@ -44,6 +45,8 @@ private:
     void updateResourceRow(QTreeWidgetItem* row, const AssetInfo& asset);
     QTreeWidgetItem* ensureResourceFolder(const QString& path);
     PaneSection* assetsSection_ = nullptr;
+    PaneSection* sharedSection_ = nullptr;
+    ProjectTreeWidget* sharedTree_ = nullptr;
     PaneSection* resourcesSection_ = nullptr;
     QTreeWidget* resourcesTree_ = nullptr;
     QHash<uint32_t, QTreeWidgetItem*> resourceRows_;

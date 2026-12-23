@@ -61,8 +61,6 @@ std::vector<VariableConsumerRef> consumersOf(
 AuditionVariableDependencies dependenciesForAudition(
     const ProjectData* project, const ProjectItem* root,
     FieldGroupScope platform = {});
-bool retarget(ProjectData* project, const QUuid& fromGuid, const QUuid& toGuid);
-bool clear(ProjectData* project, const QUuid& fromGuid);
 std::vector<InvalidDiscreteGridCell> invalidDiscreteGridCells(
     const ProjectData* project, const QUuid& variableId,
     float rangeMin, float rangeMax,

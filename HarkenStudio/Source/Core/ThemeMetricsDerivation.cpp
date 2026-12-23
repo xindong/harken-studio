@@ -135,8 +135,8 @@ void deriveUiMetrics(ThemeMetrics& m, const ThemeMetrics& base, const Scale& s)
     axis.cursorWidth = smallIcon;
     axis.cursorHeight = medium;
     axis.labelPadding = xSmall;
-    axis.minorTickLength = xSmall;
     axis.majorTickLength = medium;
+    axis.minorTickLength = qRound(axis.majorTickLength * 0.5);
     axis.waveformInset = small;
     axis.channelHeight = s.px(88);
 
@@ -204,7 +204,7 @@ void deriveNodeMetrics(ThemeMetrics::Node& node, const ThemeMetrics& w, const Sc
     node.pinSpacing = len(largeHeight);
     node.pinRadius = len(w.spacingXSmall);
     node.pinHitRadius = len(w.spacingSmall);
-    node.badgeExtent = len(w.control.largeIconExtent);
+    node.portShellThickness = len(12);
     node.columnSpacing = len(56);
     node.rowSpacing = len(w.spacingLarge);
     node.pathColumnSpacing = len(96);
@@ -230,13 +230,10 @@ void deriveCurveMetrics(CurveStyle::Metrics& c, const ThemeMetrics& m, const Sca
     c.plotBorderWidth = line;
     c.curveLineWidth = s.len(1.5);
     c.discreteGuideLineWidth = line;
-    c.ghostLineWidth = line;
-    c.lassoBorderWidth = line;
     c.handleLineWidth = line;
     c.handleBorderWidth = s.len(1.5);
     c.pointBorderWidth = s.len(1.5);
     c.crosshairLineWidth = line;
-    c.ghostRadius = s.len(2.5);
     c.handleRadius = s.len(3.0);
     c.pointRadius = m.spacingXSmall;
     c.pointSelectedRadius = s.len(5.0);
@@ -290,10 +287,6 @@ void deriveMeterMetrics(MeterStyle& meter, const ThemeMetrics& m, const Scale& s
     peak.channelGap = m.borderWidth;
     peak.reservedWidth = m.borderWidth;
     peak.barHorizontalInset = 0.0;
-    peak.rmsLeftInsetRatio = 0.2;
-    peak.rmsWidthRatio = 0.6;
-    peak.holdHaloTopOffset = s.len(-2.5);
-    peak.holdHaloHeight = s.len(6.0);
     peak.holdLineTopOffset = s.len(-0.5);
     peak.holdLineHeight = m.accentBorderWidth;
     peak.gridLineWidth = line;
@@ -347,8 +340,6 @@ void deriveWaveformMetrics(WaveformStyle& waveform, const ThemeMetrics& m, const
     waveform.splitStereo.dividerWidth = m.borderWidth;
     waveform.splitStereo.labelRightInset = s.px(18);
     waveform.splitStereo.labelBaselineOffset = m.spacingMedium;
-    waveform.rawPeaks.cornerRadius = m.radiusCompact;
-    waveform.rawPeaks.centerLineWidth = s.len(0.5);
     waveform.dbScale.gridWidth = m.borderWidth;
     waveform.dbScale.amplitudeScale = 0.9;
     waveform.dbScale.labelLeftInset = m.spacingCompact;

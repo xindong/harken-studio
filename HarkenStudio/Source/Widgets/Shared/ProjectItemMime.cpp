@@ -6,24 +6,25 @@
 namespace harken::studio {
 namespace ProjectItemMime {
 
-void writeObjectIDs(QMimeData* mime, const QList<uint32_t>& objectIDs)
+void writeGuids(QMimeData* mime, const QList<QUuid>& guids)
 {
-    RefIdMime::write(mime, RefDomain::ProjectObject, objectIDs);
+    RefIdMime::writeGuids(mime, guids);
 }
 
-bool hasObjectIDs(const QMimeData* mime)
+bool hasGuids(const QMimeData* mime)
 {
     return RefIdMime::has(mime, RefDomain::ProjectObject);
 }
 
-QList<uint32_t> readObjectIDs(const QMimeData* mime)
+QList<QUuid> readGuids(const QMimeData* mime)
 {
-    return RefIdMime::read(mime, RefDomain::ProjectObject);
+    return RefIdMime::readGuids(mime);
 }
 
-uint32_t readSingleObjectID(const QMimeData* mime)
+QUuid readSingleGuid(const QMimeData* mime)
 {
-    return RefIdMime::readSingle(mime, RefDomain::ProjectObject);
+    const QList<QUuid> guids = readGuids(mime);
+    return guids.size() == 1 ? guids.first() : QUuid();
 }
 
 }

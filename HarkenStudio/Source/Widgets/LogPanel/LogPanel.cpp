@@ -43,6 +43,7 @@ LogTextEdit::LogTextEdit(QWidget* parent)
     : QPlainTextEdit(parent)
 {
     setObjectName("logTextView");
+    setProperty("surfaceRole", QStringLiteral("content"));
     setReadOnly(true);
     setLineWrapMode(QPlainTextEdit::NoWrap);
     setMaximumBlockCount(10000);

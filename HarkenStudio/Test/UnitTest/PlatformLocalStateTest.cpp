@@ -79,10 +79,10 @@ TEST(PlatformLocalState, EveryStoreKeepsEqualLocalValuesAndRestoresHistory)
     busEffect.custom.parameters = {0.0f, 20.0f};
     auto layerEffect = busEffect;
     layerEffect.guid = row();
-    ASSERT_TRUE(restoreBusSendState(*bus, {bus->guid, {{busSend, target->objectID, -6.0f, false, {}}},
-                                           {{busSidechain, target->objectID, -3.0f, true, {}}}}));
+    ASSERT_TRUE(restoreBusSendState(*bus, {bus->guid(), {{busSend, target->guid(), -6.0f, false, {}}},
+                                           {{busSidechain, target->guid(), -3.0f, true, {}}}}));
     ASSERT_TRUE(bus->comp<VMixNode>()->effects.replace({busEffect}));
-    const auto targetGuid = toFieldGroupGuid(target->guid);
+    const auto targetGuid = toFieldGroupGuid(target->guid());
     layer->fieldGroups.send.shared = {FieldGroupMode::Local,
         SendFieldGroup{{{toFieldGroupGuid(layerSend), targetGuid, -6.0f}}}};
     layer->fieldGroups.sidechain.shared = {FieldGroupMode::Local,
@@ -95,11 +95,11 @@ TEST(PlatformLocalState, EveryStoreKeepsEqualLocalValuesAndRestoresHistory)
     variable->labels = {{1, QStringLiteral("One")}};
     auto& selections = container->comp<VSelection>()->selections;
     auto grid = selections.matchGrid();
-    ASSERT_TRUE(grid.addAxis(variableItem->guid) && grid.addRow(member->guid)
+    ASSERT_TRUE(grid.addAxis(variableItem->guid()) && grid.addRow(member->guid())
                 && grid.setCell(0, 0, DiscreteGridCell(variable->labels.front().id)));
     ASSERT_TRUE(selections.setMatchGrid(grid, std::nullopt));
-    ASSERT_TRUE(selections.setMixing({{{variableItem->guid,
-        {{member->guid, {{0.0f, 0.0f}, {100.0f, 1.0f}}, {{25.0f, 0.25f, 75.0f, 0.75f}}}}}}}, std::nullopt));
+    ASSERT_TRUE(selections.setMixing({{{variableItem->guid(),
+        {{member->guid(), {{0.0f, 0.0f}, {100.0f, 1.0f}}, {{25.0f, 0.25f, 75.0f, 0.75f}}}}}}}, std::nullopt));
     ASSERT_FALSE(selections.random.shared.occurrenceRows().empty());
     history.clear();
 
@@ -132,7 +132,7 @@ TEST(PlatformLocalState, EveryStoreKeepsEqualLocalValuesAndRestoresHistory)
 
     ProjectSerializer serializer;
     for (const auto& [item, address] : cases) {
-        SCOPED_TRACE(QStringLiteral("%1 %2 %3").arg(item->name, address.field)
+        SCOPED_TRACE(QStringLiteral("%1 %2 %3").arg(item->name(), address.field)
             .arg(static_cast<int>(address.kind) * 10 + static_cast<int>(address.group)).toStdString());
         const auto& project = *manager.currentProject();
         for (const auto& platform : PlatformLocalState::localPlatforms(project, *item, address))

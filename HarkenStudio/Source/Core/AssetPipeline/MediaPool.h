@@ -35,19 +35,13 @@ struct PoolStats {
 
     QJsonObject toJson() const {
         QJsonObject obj;
-        obj["totalMedia"]        = static_cast<qint64>(totalMedia);
-        obj["availableCount"]     = static_cast<qint64>(availableCount);
-        obj["missingCount"]      = static_cast<qint64>(missingCount);
-        obj["orphanedCount"]     = static_cast<qint64>(orphanedCount);
-        obj["totalOriginalBytes"] = static_cast<qint64>(totalOriginalBytes);
+        obj["total_media"] = static_cast<qint64>(totalMedia);
+        obj["available_count"] = static_cast<qint64>(availableCount);
+        obj["missing_count"] = static_cast<qint64>(missingCount);
+        obj["orphaned_count"] = static_cast<qint64>(orphanedCount);
+        obj["total_original_bytes"] = static_cast<qint64>(totalOriginalBytes);
         return obj;
     }
-};
-
-struct BatchReplaceResult {
-    uint32_t sourceID = 0;
-    bool success = false;
-    QString errorMessage;
 };
 
 class MediaPool : public QObject
@@ -76,12 +70,6 @@ public:
 
     int rescan(ProjectPlatformId platform = {});
 
-
-    QVector<BatchReplaceResult> batchReplace(const QMap<uint32_t, QString>& replacements);
-
-
-
-
     PoolStats getStats(ProjectPlatformId platform = {}) const;
 
 
@@ -89,21 +77,14 @@ public:
 
     void refreshStatusCacheAsync(ProjectPlatformId platform = {});
 
-
-    void batchReplaceAsync(const QMap<uint32_t, QString>& replacements);
-
-
     bool refreshSourceFile(uint32_t sourceID, const QString& absolutePath);
     void refreshWaveform(uint32_t sourceID);
 
 signals:
     void mediaStatusChanged(uint32_t sourceID, harken::studio::MediaStatus newStatus);
-    void batchOperationProgress(int current, int total, const QString& currentFile);
-    void batchOperationComplete(int succeeded, int failed);
     void mediaHotSwapped(uint32_t sourceID, const QString& path);
     void statusCacheRefreshed();
     void waveformReady(uint32_t sourceID);
-    void batchReplaceFinished(QVector<harken::studio::BatchReplaceResult> results);
 
 private:
     explicit MediaPool(QObject* parent = nullptr);
@@ -112,39 +93,6 @@ private:
     MediaPool(const MediaPool&) = delete;
     MediaPool& operator=(const MediaPool&) = delete;
 
-    // Shared core for batchReplace (sync) and batchReplaceAsync (worker thread).
-    // Each replacement is first *staged* — validate the new file, read its
-    // metadata and copy it over the asset's AudioSources/ path — which is pure
-    // filesystem work, safe on any thread. The resulting PendingReplace list is
-    // then *committed* on the owning thread: registry fields are updated, caches
-    // invalidated and the runtime bridge / status signals fired.
-    struct PendingReplace {
-        uint32_t      sourceID = 0;
-        AudioMetadata newMeta;
-        QString       destPath;
-        QString       contentHash;
-        qint64        lastModified = 0;
-    };
-
-    struct ReplacementBatchResult {
-        QVector<PendingReplace> pending;
-        QVector<BatchReplaceResult> results;
-    };
-
-    struct ReplacementBatch {
-        QFuture<ReplacementBatchResult> future;
-        uint64_t generation = 0;
-        bool published = false;
-    };
-
-    static bool stageReplacement(AssetImporter& importer,
-                                 const QString& projectRoot,
-                                 uint32_t sourceID,
-                                 const QString& newFilePath,
-                                 PendingReplace& pending,
-                                 BatchReplaceResult& result);
-    void commitReplacements(const QVector<PendingReplace>& pending);
-    void finishReplacementBatch(const std::shared_ptr<ReplacementBatch>& batch);
     void synchronizeSourceFiles(const QStringList& paths);
     void synchronizeSourceFilesAsync(const QStringList& paths);
     void trackSourceFileTask(const QFuture<void>& future);
@@ -154,11 +102,7 @@ private:
 
     bool isSourceFileMissing(const AssetInfo& info) const;
     bool isReferencedByAnyObject(uint32_t sourceID) const;
-
-    void rebuildReferenceCache() const;
-    void invalidateReferenceCache();
-    mutable QHash<uint32_t, bool> referenceCache_;
-    mutable bool referenceCacheValid_ = false;
+    quint64 currentMediaRevision() const;
 
     MediaStatus computeStatusInternal(uint32_t sourceID, ProjectPlatformId platform) const;
     void rebuildStatusCache(ProjectPlatformId platform = {}) const;
@@ -166,15 +110,14 @@ private:
     mutable QHash<uint32_t, MediaStatus> statusCache_;
     mutable bool statusCacheValid_ = false;
     mutable ProjectPlatformId statusCachePlatform_ = {};
+    mutable quint64 statusCacheMediaRevision_ = 0;
 
     std::atomic<bool> asyncRefreshRunning_{false};
     QFutureWatcherBase* sourceRefreshWatcher_ = nullptr;
     QList<QFuture<void>> sourceFileFutures_;
-    QList<std::shared_ptr<ReplacementBatch>> replacementBatches_;
     QStringList sourceRefreshPaths_;
     QSet<QString> deferredSourceRefreshPaths_;
     QSet<uint32_t> deferredWaveformIds_;
-    QMap<uint32_t, QString> deferredReplacements_;
     ProjectPlatformId deferredStatusPlatform_;
     bool deferredStatusRefresh_ = false;
     bool projectClosedDuringFileChange_ = false;

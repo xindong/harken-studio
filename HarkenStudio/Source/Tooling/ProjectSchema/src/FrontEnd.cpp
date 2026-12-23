@@ -89,8 +89,6 @@ std::uint32_t NonCanonicalAbsentField(
     if (absent(PlayablePropertyIdV1::Pitch) &&
         std::bit_cast<std::uint32_t>(payload.pitch) != 0) return 2;
     if (absent(PlayablePropertyIdV1::LoopCount) && payload.loopCount != 1) return 4;
-    if (absent(PlayablePropertyIdV1::StreamingMode) &&
-        payload.streamingMode != 0) return 5;
     if (absent(PlayablePropertyIdV1::OutputBusVolume) &&
         std::bit_cast<std::uint32_t>(payload.outputBusVolume) != 0) return 6;
     if (absent(PlayablePropertyIdV1::OutputBusRef) &&

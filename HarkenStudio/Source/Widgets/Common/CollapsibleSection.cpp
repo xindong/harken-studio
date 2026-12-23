@@ -1,6 +1,8 @@
 
 #include "CollapsibleSection.h"
+#include "InspectorTabContainer.h"
 #include "LayoutDebugTint.h"
+#include "PaneSection.h"
 #include "../../Core/ThemeManager.h"
 #include "../../Core/QtControlSkin.h"
 #include "../../Core/ThemeAssetCatalog.h"
@@ -22,7 +24,7 @@ CollapsibleSection::CollapsibleSection(const QString& title,
 {
     setObjectName("CollapsibleSection");
     auto& theme = ThemeManager::instance();
-    indicatorColor_ = theme.colors().accent;
+    indicatorColor_ = theme.colors().activated;
 
     toggleButton_ = new QToolButton(this);
     toggleButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -248,6 +250,9 @@ void CollapsibleSection::refreshAppearance()
     const QtControlSkin skin(theme.snapshot());
     const auto& colors = theme.colors();
     const int lvl = level_ < 0 ? 0 : level_;
+    bool nested = lvl > 0;
+    for (QWidget* parent = parentWidget(); parent && !nested; parent = parent->parentWidget())
+        nested = qobject_cast<InspectorTabContainer*>(parent) || qobject_cast<PaneSection*>(parent);
     const auto applyStyle = [&theme](QWidget* widget, QString source) {
         const auto& native = theme.widgetAppearance().updateWidgetStyle(widget, std::move(source));
         if (widget->styleSheet() != native) widget->setStyleSheet(native);
@@ -255,14 +260,15 @@ void CollapsibleSection::refreshAppearance()
         widget->update();
     };
     QString headerStyle = skin.collapsibleHeaderStyle(
-        indicatorColor_, hasCustomIndicator_, lvl, hasTopSeparator_, headerTintColor_);
+        indicatorColor_, hasCustomIndicator_, lvl, hasTopSeparator_,
+        nested ? colors.secondaryHeaderBackground : colors.primaryHeaderBackground, headerTintColor_);
     if (headerWidget_)
         headerStyle += QStringLiteral("QToolButton { padding-right: %1px; }")
             .arg(headerWidget_->sizeHint().width() + 2 * theme.metrics().layout.sectionGap);
     applyStyle(toggleButton_, std::move(headerStyle));
     applyStyle(headerLine_, skin.collapsibleIndicatorStyle(indicatorColor_, 180, false));
     if (railFrame_ && lvl >= 1) {
-        const QColor color = hasCustomIndicator_ ? indicatorColor_ : colors.accent;
+        const QColor color = hasCustomIndicator_ ? indicatorColor_ : colors.activated;
         applyStyle(railFrame_, skin.collapsibleIndicatorStyle(color, lvl == 1 ? 150 : 100, true));
     }
     toggleButton_->setIcon(theme.resolveIcon(

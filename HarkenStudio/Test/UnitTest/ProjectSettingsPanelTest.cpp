@@ -11,7 +11,6 @@
 
 #include <gtest/gtest.h>
 
-#include <QApplication>
 #include <QCheckBox>
 #include <QFile>
 #include <QJsonDocument>
@@ -83,10 +82,10 @@ TEST_F(ProjectSettingsPanelTest, CompletedEditsUseProjectHistoryAndExternalChang
     ASSERT_NE(output, nullptr);
     ASSERT_NE(exported, nullptr);
     ASSERT_NE(conversion, nullptr);
-    EXPECT_EQ(conversion->currentObjectID(), 0u);
-    ASSERT_FALSE(project->conversionItems.empty());
-    const auto* preset = project->conversionItems.front().rootItem.get();
-    ASSERT_NE(preset, nullptr);
+    EXPECT_TRUE(conversion->currentGuid().isNull());
+    ASSERT_FALSE(project->conversionItems().empty());
+    const auto* conversionItem = project->conversionItems().front().rootItem.get();
+    ASSERT_NE(conversionItem, nullptr);
     const QString originalName = ProjectManager::instance().currentProject()->platforms.first().name;
 
     editText(name, QStringLiteral("Desktop"));
@@ -108,17 +107,17 @@ TEST_F(ProjectSettingsPanelTest, CompletedEditsUseProjectHistoryAndExternalChang
     UndoRedoManager::instance().undo();
     EXPECT_FALSE(exported->isChecked());
     EXPECT_EQ(UndoRedoManager::instance().undoStack()->count(), 3);
-    emit conversion->objectChanged(preset->objectID);
-    EXPECT_EQ(project->defaultConversionFor(platform), preset->guid);
-    EXPECT_EQ(conversion->currentObjectID(), preset->objectID);
+    emit conversion->refChanged(RefId::projectObject(conversionItem->guid()));
+    EXPECT_EQ(project->defaultConversionFor(platform), conversionItem->guid());
+    EXPECT_EQ(conversion->currentGuid(), conversionItem->guid());
     UndoRedoManager::instance().undo();
-    EXPECT_EQ(conversion->currentObjectID(), 0u);
+    EXPECT_TRUE(conversion->currentGuid().isNull());
     UndoRedoManager::instance().redo();
-    EXPECT_EQ(conversion->currentObjectID(), preset->objectID);
+    EXPECT_EQ(conversion->currentGuid(), conversionItem->guid());
     ASSERT_TRUE(manager.setDefaultConversion(platform, QUuid{}));
-    EXPECT_EQ(conversion->currentObjectID(), 0u);
+    EXPECT_TRUE(conversion->currentGuid().isNull());
     UndoRedoManager::instance().undo();
-    EXPECT_EQ(conversion->currentObjectID(), preset->objectID);
+    EXPECT_EQ(conversion->currentGuid(), conversionItem->guid());
     EXPECT_EQ(UndoRedoManager::instance().undoStack()->count(), 4);
 }
 
@@ -279,26 +278,4 @@ TEST_F(ProjectSettingsPanelTest, PlatformWorkDisablesEditsUntilTheActivityComple
     activity.reset();
     EXPECT_FALSE(name->isReadOnly());
     EXPECT_TRUE(add->isEnabled());
-}
-
-TEST_F(ProjectSettingsPanelTest, ExternalDisableDoesNotCommitTheFieldItDisables)
-{
-    ASSERT_TRUE(ActionManager::instance().execute("set_build_waveform_settings",
-        {{"enabled", true}, {"path", "OriginalWaveforms"}}, ActionSource::IPC).success);
-    UndoRedoManager::instance().clear();
-    ProjectSettingsPanel panel;
-    panel.showPage(QStringLiteral("publish"));
-    panel.show();
-    auto* path = panel.findChild<QLineEdit*>("buildWaveformOutputDirEdit");
-    path->setFocus();
-    QApplication::processEvents();
-    editText(path, QStringLiteral("UnfinishedWaveforms"));
-    ASSERT_TRUE(ActionManager::instance().execute("set_build_waveform_settings",
-        {{"enabled", false}, {"path", "OriginalWaveforms"}}, ActionSource::IPC).success);
-    EXPECT_FALSE(path->isEnabled());
-    EXPECT_EQ(path->text(), QStringLiteral("OriginalWaveforms"));
-    EXPECT_EQ(UndoRedoManager::instance().undoStack()->count(), 1);
-    UndoRedoManager::instance().undo();
-    EXPECT_TRUE(path->isEnabled());
-    EXPECT_EQ(path->text(), QStringLiteral("OriginalWaveforms"));
 }

@@ -1,7 +1,8 @@
 #include "FieldGroupProjectAdapter.h"
 #include "AttenuationStore.h"
+#include "ObjectCommand.h"
+#include "ObjectRegistry.h"
 #include "ActionManager.h"
-
 #include "Components/VSpatial.h"
 #include "Components/VAttenuation.h"
 #include "Components/VTrack.h"
@@ -9,6 +10,7 @@
 #include "ProjectManager.h"
 #include "NameValidator.h"
 #include "RuntimeBridge/ProjectSyncBridge.h"
+#include "CommandErrors.h"
 
 #include <algorithm>
 #include <map>
@@ -24,36 +26,6 @@ QString trimmedName(const QString& name)
     return name.trimmed();
 }
 
-ProjectItem* findItemByObjectID(ProjectData* project, uint32_t objectID)
-{
-    if (!project || objectID == 0)
-        return nullptr;
-
-    for (auto* binding : project->allFileBindings())
-    {
-        if (!binding || !binding->rootItem)
-            continue;
-
-        std::vector<ProjectItem*> stack;
-        stack.push_back(binding->rootItem.get());
-        while (!stack.empty())
-        {
-            ProjectItem* item = stack.back();
-            stack.pop_back();
-            if (item && item->objectID == objectID)
-                return item;
-            if (!item)
-                continue;
-            for (auto& child : item->children)
-            {
-                if (child)
-                    stack.push_back(child.get());
-            }
-        }
-    }
-    return nullptr;
-}
-
 VAttenuation* attenuationComponent(ProjectItem* item)
 {
     if (!item || item->type != ProjectItem::Type::Attenuation)
@@ -61,44 +33,39 @@ VAttenuation* attenuationComponent(ProjectItem* item)
     return item->comp<VAttenuation>();
 }
 
-ProjectFileBinding* findBindingByGuid(ProjectData& project, const QUuid& guid)
+ProjectItem* findAttenuationItemByGuid(ProjectData& project, const QUuid& guid)
 {
     if (guid.isNull())
         return nullptr;
-
-    for (auto& binding : project.attenuationItems)
-    {
-        if (binding.rootItem && binding.rootItem->guid == guid)
-            return &binding;
-    }
-    return nullptr;
+    ProjectItem* item = project.registry().item(guid);
+    return (item && item->type == ProjectItem::Type::Attenuation) ? item : nullptr;
 }
 
-ProjectFileBinding* findBindingByName(ProjectData& project, const QString& name)
+ProjectItem* findAttenuationItemByName(ProjectData& project, const QString& name)
 {
-    const auto* item = project.findItemBySelector(name, ProjectItem::Type::Attenuation);
-    return item ? findBindingByGuid(project, item->guid) : nullptr;
+    const QString key = trimmedName(name).normalized(QString::NormalizationForm_C);
+    if (key.isEmpty())
+        return nullptr;
+    ProjectItem* match = nullptr;
+    for (ProjectItem* item : project.registry().itemsOfType(ProjectItem::Type::Attenuation)) {
+        if (!item) continue;
+        if (item->name().normalized(QString::NormalizationForm_C).compare(key, Qt::CaseInsensitive) != 0)
+            continue;
+        if (match) return nullptr;
+        match = item;
+    }
+    return match;
 }
 
 ProjectItem* createItem(ProjectData& project, const AttenuationSnapshot& def)
 {
-    const QString name = def.name;
-
-    auto item = std::make_shared<ProjectItem>(name, ProjectItem::Type::Attenuation);
-    item->attachDefaultComponents();
-    item->guid = def.guid;
-    item->objectID = project.generateObjectID();
-    item->parent = nullptr;
-    if (!item->comp<VAttenuation>()->fromJson(def.toJson()))
+    auto item = project.registry().create(ProjectItem::Type::Attenuation, def.name, def.guid);
+    if (!item || !item->comp<VAttenuation>()->fromJson(def.toJson()))
         return nullptr;
-    item->markDirty();
-
-    ProjectFileBinding binding;
-    binding.parentFolder = QStringLiteral("Attenuations");
-    project.setObjectFileLocation(item.get(), nullptr, {});
-    binding.rootItem = std::move(item);
-    project.attenuationItems.push_back(std::move(binding));
-    return project.attenuationItems.back().rootItem.get();
+    item->touch();
+    if (!project.registry().attachRoot(item, ItemTypeCatalog::Bucket::Attenuations))
+        return nullptr;
+    return item.get();
 }
 
 }
@@ -119,12 +86,7 @@ VAttenuation* AttenuationStore::find(ProjectData* project, const QString& name)
     if (!project || trimmedName(name).isEmpty())
         return nullptr;
 
-    if (auto* binding = findBindingByName(*project, name))
-    {
-        if (auto* comp = attenuationComponent(binding->rootItem.get()))
-            return comp;
-    }
-    return nullptr;
+    return attenuationComponent(findAttenuationItemByName(*project, name));
 }
 
 const VAttenuation* AttenuationStore::find(const ProjectData* project, const QString& name)
@@ -137,12 +99,7 @@ VAttenuation* AttenuationStore::findByGuid(ProjectData* project, const QUuid& gu
     if (!project || guid.isNull())
         return nullptr;
 
-    if (auto* binding = findBindingByGuid(*project, guid))
-    {
-        if (auto* comp = attenuationComponent(binding->rootItem.get()))
-            return comp;
-    }
-    return nullptr;
+    return attenuationComponent(findAttenuationItemByGuid(*project, guid));
 }
 
 const VAttenuation* AttenuationStore::findByGuid(const ProjectData* project, const QUuid& guid)
@@ -154,14 +111,7 @@ ProjectItem* AttenuationStore::findItemByStableId(ProjectData* project, harken::
 {
     if (!project || harken::studio::types::IsNull(stableId))
         return nullptr;
-    for (auto& binding : project->attenuationItems)
-    {
-        auto* item = binding.rootItem.get();
-        if (item && item->type == ProjectItem::Type::Attenuation
-            && item->runtimeId() == stableId)
-            return item;
-    }
-    return nullptr;
+    return findAttenuationItemByGuid(*project, authoringUuid(stableId));
 }
 
 const ProjectItem* AttenuationStore::findItemByStableId(const ProjectData* project, harken::studio::types::ObjectId stableId)
@@ -194,9 +144,9 @@ const VAttenuation* AttenuationStore::find(const ProjectData* project, const QUu
 bool AttenuationStore::exists(const ProjectData* project, const QString& name)
 {
     if (!project) return false;
-    return std::any_of(project->attenuationItems.begin(), project->attenuationItems.end(),
+    return std::any_of(project->attenuationItems().begin(), project->attenuationItems().end(),
         [&](const auto& binding) {
-            return binding.rootItem && binding.rootItem->name.compare(name.normalized(QString::NormalizationForm_C), Qt::CaseInsensitive) == 0;
+            return binding.rootItem && binding.rootItem->name().compare(name.normalized(QString::NormalizationForm_C), Qt::CaseInsensitive) == 0;
         });
 }
 
@@ -244,12 +194,12 @@ VAttenuation* AttenuationStore::create(ProjectData* project,
     if (!NameValidator::validateItemName(def.name, ProjectItem::Type::Attenuation)) return nullptr;
     ensureGuid(def);
 
-    if (!findBindingByGuid(*project, def.guid)) {
+    if (!findAttenuationItemByGuid(*project, def.guid)) {
         def.name = NameValidator::makeUniqueName(def.name, [&](const QString& candidate) {
-            return std::none_of(project->attenuationItems.begin(), project->attenuationItems.end(),
+            return std::none_of(project->attenuationItems().begin(), project->attenuationItems().end(),
                 [&](const auto& binding) {
                     return binding.rootItem && !project->objectFolder(binding.rootItem.get())
-                        && binding.rootItem->name.compare(candidate, Qt::CaseInsensitive) == 0;
+                        && binding.rootItem->name().compare(candidate, Qt::CaseInsensitive) == 0;
                 });
         });
     }
@@ -266,20 +216,20 @@ VAttenuation* AttenuationStore::upsertJson(ProjectData* project, const QString& 
     if (!NameValidator::validateItemName(def.name, ProjectItem::Type::Attenuation)) return nullptr;
     ensureGuid(def);
 
-    if (auto* existing = findBindingByGuid(*project, def.guid))
+    if (ProjectItem* item = findAttenuationItemByGuid(*project, def.guid))
     {
-        ProjectItem* item = existing->rootItem.get();
         auto* comp = item->compOrCreate<VAttenuation>();
         if (!comp)
             return nullptr;
         if (!comp->fromJson(def.toJson()))
             return nullptr;
-        if (item->name != def.name)
+        if (item->name() != def.name)
         {
-            item->name = def.name;
-            item->markDirty();
+            if (!project->registry().rename(item->guid(), def.name))
+                return nullptr;
+            item->touch();
         }
-        item->markDirty();
+        item->touch();
         syncToRuntime(*project, *comp);
         return comp;
     }
@@ -311,25 +261,15 @@ bool AttenuationStore::erase(ProjectData* project,
     if (!project)
         return false;
 
-    const auto* target = guid.isNull() ? findBindingByName(*project, name) : findBindingByGuid(*project, guid);
+    ProjectItem* target = guid.isNull()
+        ? findAttenuationItemByName(*project, name)
+        : findAttenuationItemByGuid(*project, guid);
     if (!target) return false;
-    const QUuid targetGuid = target->rootItem->guid;
-    auto& items = project->attenuationItems;
-    for (auto it = items.begin(); it != items.end(); ++it)
-    {
-        ProjectItem* item = it->rootItem.get();
-        if (!item)
-            continue;
-        if (item->guid != targetGuid)
-            continue;
-
-        const auto removed = std::move(it->rootItem);
-        items.erase(it);
-        if (projectManager)
-            emit projectManager->itemDeleted(removed.get());
-        return true;
-    }
-    return false;
+    const auto removed = project->registry().detach(target->guid());
+    if (!removed) return false;
+    if (projectManager)
+        emit projectManager->itemDeleted(removed.get());
+    return true;
 }
 
 std::vector<AttenuationReference> AttenuationStore::references(
@@ -344,7 +284,7 @@ std::vector<AttenuationReference> AttenuationStore::references(
         fail(QStringLiteral("No project is available for Attenuation reference inspection."));
         return out;
     }
-    const auto attenuationGuid = toFieldGroupGuid(attenuation.guid);
+    const auto attenuationGuid = toFieldGroupGuid(attenuation.guid());
     if (harken::studio::project_schema::IsNull(attenuationGuid)) {
         fail(QStringLiteral("Attenuation reference inspection requires a persistent GUID."));
         return out;
@@ -354,9 +294,9 @@ std::vector<AttenuationReference> AttenuationStore::references(
         fail(view.diagnostics.front().message);
         return out;
     }
-    const auto* master = project->busses.empty() ? nullptr : project->busses.front().rootItem.get();
+    const auto* master = project->busses().empty() ? nullptr : project->busses().front().rootItem.get();
     const FieldGroupResolver resolver(view.definitions,
-        master ? toFieldGroupGuid(master->guid) : harken::studio::project_schema::AuthoringGuid{});
+        master ? toFieldGroupGuid(master->guid()) : harken::studio::project_schema::AuthoringGuid{});
     if (!resolver.ok()) {
         const auto& diagnostic = resolver.diagnostics().front();
         fail(QStringLiteral("Cannot inspect Attenuation references: invalid field group state (%1, %2).")
@@ -390,7 +330,7 @@ std::vector<AttenuationReference> AttenuationStore::references(
             if (!item || !visited.insert(item).second)
                 continue;
 
-            const auto root = roots.find(toFieldGroupGuid(item->guid));
+            const auto root = roots.find(toFieldGroupGuid(item->guid()));
             if (root != roots.end()) {
                 bool referenced = references(item->fieldGroups.spatialRating.shared, root->second);
                 for (const auto& platform : project->platforms)
@@ -398,12 +338,12 @@ std::vector<AttenuationReference> AttenuationStore::references(
                         item->fieldGroups.spatialRating, toFieldGroupGuid(platform.id)), root->second);
                 if (referenced) {
                     out.push_back(AttenuationReference{
-                        item, binding->parentFolder, attenuation.name, attenuation.guid
+                        item, binding->parentFolder, attenuation.name(), attenuation.guid()
                     });
                 }
             }
 
-            for (auto& child : item->children)
+            for (auto& child : item->children())
             {
                 if (child)
                     stack.push_back(child.get());
@@ -420,14 +360,10 @@ QJsonArray AttenuationStore::referencesJson(
     for (const auto& reference : references(project, attenuation, error))
     {
         const auto* item = reference.item;
-        refs.append(QJsonObject{
-            {"object_id", static_cast<qint64>(item->objectID)},
-            {"name", item->name},
-            {"object_path", item->objectPath()},
-            {"binding", reference.binding},
-            {"attenuation", reference.attenuationName},
-            {"attenuation_guid", guidString(reference.attenuationGuid)}
-        });
+        QJsonObject row = objectIdentity(project, item);
+        row.insert(QStringLiteral("binding"), reference.binding);
+        row.insert(QStringLiteral("attenuation"), reference.attenuationName);
+        refs.append(row);
     }
     return refs;
 }
@@ -449,26 +385,26 @@ bool AttenuationStore::rename(ProjectData* project,
     if (!project || trimmedName(newName).isEmpty())
         return false;
 
-    ProjectFileBinding* binding = findBindingByName(*project, oldName);
-    if (!binding)
+    ProjectItem* item = findAttenuationItemByName(*project, oldName);
+    if (!item)
         return false;
-    ProjectItem* item = binding->rootItem.get();
     auto* comp = item->compOrCreate<VAttenuation>();
     if (!comp)
         return false;
 
     const QString displayName = newName.normalized(QString::NormalizationForm_C);
     if (!NameValidator::validateItemName(displayName, ProjectItem::Type::Attenuation)) return false;
-    if (item->name != displayName)
+    if (item->name() != displayName)
     {
-        const QString previous = item->name;
-        item->name = displayName;
-        item->markDirty();
+        const QString previous = item->name();
+        if (!project->registry().rename(item->guid(), displayName))
+            return false;
+        item->touch();
         if (projectManager)
             emit projectManager->itemRenamed(item, previous);
     }
 
-    notifyReferencesChanged(project, item->guid, projectManager, {QStringLiteral("attenuationRef")});
+    notifyReferencesChanged(project, item->guid(), projectManager, {QStringLiteral("attenuationRef")});
     return true;
 }
 
@@ -484,11 +420,10 @@ void AttenuationStore::notifyReferencesChanged(ProjectData* project,
     const auto* attenuation = findByGuid(project, guid);
     if (!attenuation) return;
     auto* item = attenuation->hostItem();
-    item->markDirty();
     syncToRuntime(*project, *attenuation);
     if (projectManager)
         for (const auto& propertyName : propertyNames)
-            emit projectManager->itemPropertyChanged(item, propertyName, originator);
+            projectManager->notifyItemPropertyChanged(item, propertyName, originator);
 
     QString error;
     const auto refs = references(project, *item, &error);
@@ -504,17 +439,17 @@ void AttenuationStore::notifyReferencesChanged(ProjectData* project,
     if (projectManager)
         for (auto* owner : owners)
             for (const auto& propertyName : propertyNames)
-                emit projectManager->itemPropertyChanged(owner, propertyName);
+                projectManager->notifyItemPropertyChanged(owner, propertyName);
 }
 
 bool AttenuationStore::applyBinding(ProjectManager* projectManager,
-                                            uint32_t objectID,
+                                            const QUuid& itemGuid,
                                             const PlayablePropertyStateV1& state)
 {
     auto* project = projectManager && projectManager->isProjectOpen()
         ? projectManager->currentProject()
         : ProjectManager::instance().currentProject();
-    auto* item = findItemByObjectID(project, objectID);
+    auto* item = project ? project->registry().item(itemGuid) : nullptr;
     if (!item)
         return false;
 
@@ -524,20 +459,17 @@ bool AttenuationStore::applyBinding(ProjectManager* projectManager,
     if (!locator || !PlayablePropertyAuthoringV1::restoreProperty(
             *item, *locator, propertyId, state, std::nullopt))
         return false;
-    item->markDirty();
     ProjectManager::resyncItemToRuntime(item);
     if (projectManager)
-        emit projectManager->itemPropertyChanged(item, QStringLiteral("attenuationRef"));
+        projectManager->notifyItemPropertyChanged(item, QStringLiteral("attenuationRef"));
     return true;
 }
 
 QJsonObject AttenuationStore::summaryJson(const VAttenuation& def)
 {
-    return QJsonObject{
-        {"guid", guidString(def.hostItem()->guid)},
-        {"name", def.hostItem()->name},
-        {"max_distance", static_cast<double>(def.maxDistance)}
-    };
+    QJsonObject result = objectIdentity(ProjectManager::instance().currentProject(), def.hostItem());
+    result.insert(QStringLiteral("max_distance"), static_cast<double>(def.maxDistance));
+    return result;
 }
 
 ActionResult AttenuationStore::edit(ProjectManager* projectManager, VAttenuation& attenuation,
@@ -545,16 +477,16 @@ ActionResult AttenuationStore::edit(ProjectManager* projectManager, VAttenuation
                                    const QObject* originator)
 {
     if (!projectManager || !attenuation.hostItem())
-        return {false, {}, "INVALID_PROJECT", "Attenuation has no project owner"};
+        return {false, {}, CommandError::kInvalidProject, "Attenuation has no project owner"};
     const QJsonObject before = attenuation.toJson();
     VAttenuation candidate;
     if (!candidate.fromJson(before))
-        return {false, {}, "INVALID_PROJECT", "Invalid stored Attenuation fields"};
+        return {false, {}, CommandError::kInvalidProject, "Invalid stored Attenuation fields"};
     for (auto field = fields.begin(); field != fields.end(); ++field)
         if (!candidate.setField(field.key(), field.value().toVariant()))
-            return {false, {}, "INVALID_PARAM", "Invalid Attenuation field: " + field.key()};
+            return {false, {}, CommandError::kInvalidArguments, "Invalid Attenuation field: " + field.key()};
     const QJsonObject after = candidate.toJson();
-    const QUuid guid = attenuation.hostItem()->guid;
+    const QUuid guid = attenuation.hostItem()->guid();
     ActionResult result;
     result.success = true;
     if (before != after) {

@@ -1,5 +1,6 @@
 #include "DesktopWidgetTargets.h"
 #include "PackGenerationRecord.h"
+#include "../CommandErrors.h"
 
 #include <QApplication>
 #include <QHash>
@@ -74,12 +75,12 @@ QList<QWidget*> desktopWidgets()
 
 QJsonObject desktopWidgetInteractionError(QWidget* widget)
 {
-    if (!widget) return failure("STALE_WIDGET", "The widget no longer exists. Discover the target again.");
-    if (!widget->isVisible()) return failure("WIDGET_NOT_VISIBLE", "The target widget is hidden.");
-    if (!widget->isEnabled()) return failure("WIDGET_DISABLED", "The target widget is disabled.");
+    if (!widget) return failure(CommandError::kStaleWidget, "The widget no longer exists. Discover the target again.");
+    if (!widget->isVisible()) return failure(CommandError::kWidgetNotVisible, "The target widget is hidden.");
+    if (!widget->isEnabled()) return failure(CommandError::kWidgetDisabled, "The target widget is disabled.");
     if (auto* modal = QApplication::activeModalWidget()) {
         if (modal != widget && !modal->isAncestorOf(widget))
-            return failure("WIDGET_BLOCKED_BY_DIALOG", "Close or answer the active modal dialog before interacting with this widget.");
+            return failure(CommandError::kWidgetBlockedByDialog, "Close or answer the active modal dialog before interacting with this widget.");
     }
     return {};
 }
@@ -95,18 +96,18 @@ QWidget* resolveDesktopWidget(const QJsonObject& args, QJsonObject* error,
     const QString id = args.value("widget_id").toString();
     const QString name = args.value("name").toString();
     if (args.contains("widget_id") && args.contains("name"))
-        return fail("INVALID_ARGS", "Use exactly one of widget_id or name to identify a widget.");
+        return fail(CommandError::kInvalidArguments, "Use exactly one of widget_id or name to identify a widget.");
     QWidget* scope = nullptr;
     if (args.contains("scope_widget_id")) {
         scope = targets().widgets.value(args.value("scope_widget_id").toString());
-        if (!scope) return fail("STALE_WIDGET", "scope_widget_id is unknown or its widget no longer exists.");
+        if (!scope) return fail(CommandError::kStaleWidget, "scope_widget_id is unknown or its widget no longer exists.");
     }
     QWidget* selected = nullptr;
     if (args.contains("widget_id")) {
         selected = targets().widgets.value(id);
-        if (!selected) return fail("STALE_WIDGET", "widget_id is unknown or its widget no longer exists. Discover the target again.");
+        if (!selected) return fail(CommandError::kStaleWidget, "widget_id is unknown or its widget no longer exists. Discover the target again.");
         if (scope && scope != selected && !scope->isAncestorOf(selected))
-            return fail("WIDGET_OUTSIDE_SCOPE", "The target widget is outside scope_widget_id.");
+            return fail(CommandError::kWidgetOutsideScope, "The target widget is outside scope_widget_id.");
     } else if (!name.isEmpty()) {
         QJsonArray candidates;
         for (auto* widget : desktopWidgets()) {
@@ -117,17 +118,17 @@ QWidget* resolveDesktopWidget(const QJsonObject& args, QJsonObject* error,
                 {"name", widget->objectName()}, {"type", widget->metaObject()->className()},
                 {"visible", widget->isVisible()}, {"enabled", widget->isEnabled()}});
         }
-        if (candidates.isEmpty()) return fail("WIDGET_NOT_FOUND", QString("No widget is named '%1'. Use find_widget.").arg(name));
+        if (candidates.isEmpty()) return fail(CommandError::kWidgetNotFound, QString("No widget is named '%1'. Use find_widget.").arg(name));
         if (candidates.size() > 1) {
-            *error = failure("AMBIGUOUS_WIDGET", "Several widgets match name. Use a widget_id from candidates.");
+            *error = failure(CommandError::kAmbiguousWidget, "Several widgets match name. Use a widget_id from candidates.");
             error->insert("result", QJsonObject{{"candidates", candidates}});
             return nullptr;
         }
     } else {
         selected = defaultTarget;
-        if (!selected) return fail("INVALID_ARGS", "Provide widget_id or a unique widget name.");
+        if (!selected) return fail(CommandError::kInvalidArguments, "Provide widget_id or a unique widget name.");
         if (scope && scope != selected && !scope->isAncestorOf(selected))
-            return fail("WIDGET_OUTSIDE_SCOPE", "The default target widget is outside scope_widget_id.");
+            return fail(CommandError::kWidgetOutsideScope, "The default target widget is outside scope_widget_id.");
     }
     if (interaction) {
         *error = desktopWidgetInteractionError(selected);
@@ -144,7 +145,7 @@ QJsonObject queueDesktopWidgetOperation(QWidget* widget,
     if (!error.isEmpty()) return error;
     auto& state = targets();
     if (state.operations.size() - state.completed.size() >= 256)
-        return failure("UI_QUEUE_FULL", "Wait for pending UI operations to finish before queuing more.");
+        return failure(CommandError::kUiQueueFull, "Wait for pending UI operations to finish before queuing more.");
     const QString id = state.session + ":ui:" + QString::number(++state.nextOperation);
     state.operations.insert(id, QJsonObject{{"operation_id", id}, {"state", "queued"},
         {"widget_id", desktopWidgetId(widget)}, {"completion", "ui_operation_returned"}});
@@ -181,7 +182,7 @@ QJsonObject desktopUiOperation(const QString& operationId)
 {
     const auto found = targets().operations.constFind(operationId);
     if (found == targets().operations.cend())
-        return failure("UI_OPERATION_NOT_FOUND", "Unknown or expired operation_id. The latest 256 completed UI operations are retained for this session.");
+        return failure(CommandError::kUiOperationNotFound, "Unknown or expired operation_id. The latest 256 completed UI operations are retained for this session.");
     return {{"status", "ok"}, {"result", *found}};
 }
 

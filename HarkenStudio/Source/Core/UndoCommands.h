@@ -19,6 +19,13 @@
 
 namespace harken::studio {
 
+class ProjectManager;
+struct FieldGroupDefinitionSnapshot;
+
+bool commitFieldGroupSnapshots(ProjectManager& manager, const QString& text,
+    QVector<FieldGroupDefinitionSnapshot> before, QVector<FieldGroupDefinitionSnapshot> after,
+    const QObject* originator);
+
 class TransactionalUndoCommand : public UndoCommand
 {
 public:
@@ -56,6 +63,7 @@ public:
     void settle();
     void beginMacro(const QString& text);
     void endMacro();
+    void cancelMacro();
     void clear();
     void clearHistory();
     
@@ -63,10 +71,8 @@ public:
     bool canRedo() const;
     bool undo();
     bool redo();
-    bool revert(qint64 position);
     bool isClean() const;
     void setClean() { undoStack_.setClean(); }
-    const QSet<QUuid>* currentAuthoringWriteSet() const { return authoringWriteSet_; }
 
 signals:
     void canUndoChanged(bool canUndo);
@@ -79,6 +85,7 @@ private:
     ~UndoRedoManager() override = default;
 
     bool replay(bool redo);
+    void commit(const std::function<void()>& operation, const UndoWriteSet& writes, bool forceIndexChanged = false);
     void refreshReplayAvailability();
     void refreshCleanState();
     
@@ -87,8 +94,9 @@ private:
     std::function<void()> replayed_;
     bool settling_ = false;
     bool clean_ = true;
-    const QSet<QUuid>* authoringWriteSet_ = nullptr;
-    std::vector<std::optional<QSet<QUuid>>> macroWriteSets_;
+    int macroDepth_ = 0;
+    int commitDepth_ = 0;
+    bool indexChangePending_ = false;
 };
 
 class PropertyChangeCommand : public UndoCommand
@@ -190,7 +198,6 @@ private:
     QString itemName_;
     ProjectItem::Type itemType_;
     uint32_t sourceID_;
-    uint32_t objectID_;
 
     std::shared_ptr<ProjectItem> parentRef_;
     ProjectItem* parent_;
@@ -258,6 +265,7 @@ public:
 
     void undo() override;
     void redo() override;
+    UndoWriteSet writeSet() const override { return item_ ? UndoWriteSet{{item_->guid()}} : UndoWriteSet{}; }
 
 private:
     ProjectItem* item_;
@@ -350,7 +358,8 @@ class CreateParentContainerCommand : public TransactionalUndoCommand
 {
 public:
     CreateParentContainerCommand(const QList<ProjectItem*>& items,
-                                 ProjectItem::Type type, const QString& name);
+                                 ProjectItem::Type type, const QString& name,
+                                 const QUuid& guid = {});
     ProjectItem* container() const { return container_; }
 
 private:
@@ -358,6 +367,7 @@ private:
     QList<ProjectItem*> items_;
     ProjectItem::Type type_;
     QString name_;
+    QUuid guid_;
     ProjectItem* parent_ = nullptr;
     ProjectItem* container_ = nullptr;
     std::unique_ptr<UndoCommand> creation_;
@@ -375,6 +385,7 @@ public:
     void redo() override;
 
     int appliedCount() const { return static_cast<int>(snaps_.size()); }
+    UndoWriteSet writeSet() const override;
 
 private:
     struct Snap { ProjectItem* item = nullptr; QJsonObject before; QJsonObject after; };
@@ -398,6 +409,7 @@ public:
     void redo() override;
     
     int id() const override { return 1010; }
+    UndoWriteSet writeSet() const override { return item_ ? UndoWriteSet{{item_->guid()}} : UndoWriteSet{}; }
     bool mergeWith(const UndoCommand* other) override;
 
 private:
@@ -414,11 +426,11 @@ class BusPropertyChangeCommand : public UndoCommand
 {
 public:
     BusPropertyChangeCommand(
-        uint32_t busID,
+        const QUuid& busGuid,
         const QString& propertyName,
         const QVariant& oldValue,
         const QVariant& newValue,
-        std::function<void(uint32_t, const QVariant&)> applyFn,
+        std::function<void(const QUuid&, const QVariant&)> applyFn,
         const QString& text = QString(),
         UndoCommand* parent = nullptr
     );
@@ -427,14 +439,15 @@ public:
     void redo() override;
     
     int id() const override { return 1011; }
+    UndoWriteSet writeSet() const override { return {{busGuid_}}; }
     bool mergeWith(const UndoCommand* other) override;
 
 private:
-    uint32_t objectID_;
+    QUuid busGuid_;
     QString propertyName_;
     QVariant oldValue_;
     QVariant newValue_;
-    std::function<void(uint32_t, const QVariant&)> applyFn_;
+    std::function<void(const QUuid&, const QVariant&)> applyFn_;
     bool firstRedo_ = true;
 };
 
@@ -442,12 +455,12 @@ class BusSendCommand : public UndoCommand
 {
 public:
     BusSendCommand(
-        uint32_t busID,
-        uint32_t targetBusID,
+        const QUuid& busGuid,
+        const QUuid& targetBusGuid,
         float sendLevel,
         bool isAdd,
-        std::function<void(uint32_t, uint32_t, float)> addFn,
-        std::function<void(uint32_t, uint32_t)> removeFn,
+        std::function<void(const QUuid&, const QUuid&, float)> addFn,
+        std::function<void(const QUuid&, const QUuid&)> removeFn,
         const QString& text = QString(),
         UndoCommand* parent = nullptr
     );
@@ -456,14 +469,15 @@ public:
     void redo() override;
 
     int id() const override { return 1012; }
+    UndoWriteSet writeSet() const override { return {{busGuid_}}; }
 
 private:
-    uint32_t objectID_;
-    uint32_t targetBusId_;
+    QUuid busGuid_;
+    QUuid targetBusGuid_;
     float sendLevel_;
     bool isAdd_;
-    std::function<void(uint32_t, uint32_t, float)> addFn_;
-    std::function<void(uint32_t, uint32_t)> removeFn_;
+    std::function<void(const QUuid&, const QUuid&, float)> addFn_;
+    std::function<void(const QUuid&, const QUuid&)> removeFn_;
     bool firstRedo_ = true;
 };
 
@@ -507,6 +521,7 @@ public:
     void undo() override;
     void redo() override;
     int id() const override { return 1050; }
+    UndoWriteSet writeSet() const override { return item_ ? UndoWriteSet{{item_->guid()}} : UndoWriteSet{}; }
     bool mergeWith(const UndoCommand* other) override;
 
 private:
@@ -582,17 +597,26 @@ public:
                          int mergeId = 0,
                          UndoCommand* parent = nullptr,
                          std::function<bool()> canReplay = {},
-                         std::optional<QSet<QUuid>> authoringWriteSet = std::nullopt)
+                         QSet<QUuid> authoringWriteSet = {},
+                         bool projectMetadataWrite = false)
         : UndoCommand(text, parent)
         , undoFn_(std::move(undoFn))
         , redoFn_(std::move(redoFn))
         , mergeId_(mergeId)
         , canReplay_(std::move(canReplay))
-        , authoringWriteSet_(std::move(authoringWriteSet)) {}
+        , authoringWriteSet_(std::move(authoringWriteSet))
+        , projectMetadataWrite_(projectMetadataWrite) {}
 
     bool canReplay() const { return !canReplay_ || canReplay_(); }
     const QSet<QUuid>* authoringWriteSet() const {
-        return authoringWriteSet_ ? &*authoringWriteSet_ : nullptr;
+        return projectMetadataWrite_ ? nullptr : &authoringWriteSet_;
+    }
+    UndoWriteSet writeSet() const override
+    {
+        UndoWriteSet writes = UndoCommand::writeSet();
+        writes.objects |= authoringWriteSet_;
+        writes.project = writes.project || projectMetadataWrite_;
+        return writes;
     }
 
     void undo() override { undoFn_(); }
@@ -605,10 +629,8 @@ public:
         auto* o = dynamic_cast<const RuntimeActionCommand*>(other);
         if (!o || o->mergeId_ != mergeId_ || mergeId_ == 0) return false;
         redoFn_ = o->redoFn_;
-        if (authoringWriteSet_ && o->authoringWriteSet_)
-            *authoringWriteSet_ |= *o->authoringWriteSet_;
-        else
-            authoringWriteSet_.reset();
+        authoringWriteSet_ |= o->authoringWriteSet_;
+        projectMetadataWrite_ = projectMetadataWrite_ || o->projectMetadataWrite_;
         setText(o->text());
         return true;
     }
@@ -619,7 +641,8 @@ private:
     int mergeId_ = 0;
     bool firstRedo_ = true;
     std::function<bool()> canReplay_;
-    std::optional<QSet<QUuid>> authoringWriteSet_;
+    QSet<QUuid> authoringWriteSet_;
+    bool projectMetadataWrite_ = false;
 };
 
 }

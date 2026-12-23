@@ -58,7 +58,7 @@ SelectionListWidget::SelectionListWidget(QWidget* parent)
     box_ = new TableWidget(TableOptions{TableKind::Config, TableBodySizing::Expanding}, this);
     box_->setSelectionClearHandler([this] {
         selectRow(-1);
-        if (boundItem_) emit auditionTargetRequested(boundItem_->guid);
+        if (boundItem_) emit auditionTargetRequested(boundItem_->guid());
     });
     box_->setRowSelectionHandler([this](QWidget* row) {
         selectRow(row->property("rowIndex").toInt());
@@ -72,9 +72,9 @@ SelectionListWidget::SelectionListWidget(QWidget* parent)
     box_->setRowMoveHandler([this](int from, int to) { moveRow(from, to); },
                            [this](int, int) { return boundItem_ != nullptr; });
     box_->setDropHandler([this](const QMimeData* mime) {
-        return addChildren(ProjectItemMime::readObjectIDs(mime));
+        return addChildren(ProjectItemMime::readGuids(mime));
     }, [this](const QMimeData* mime) {
-        return canAddChildren(ProjectItemMime::readObjectIDs(mime));
+        return canAddChildren(ProjectItemMime::readGuids(mime));
     });
 
     qApp->installEventFilter(this);
@@ -87,14 +87,18 @@ SelectionListWidget::SelectionListWidget(QWidget* parent)
 
     auto* navigation = new ObjectRefNavigation(this);
     connect(navigation, &ObjectRefNavigation::locateRequested, this,
-            [this](RefDomain, uint32_t id) { emit locateItem(id); });
+            [this](const RefId& ref) {
+        if (ref.domain == RefDomain::ProjectObject)
+            emit locateItem(ref.guid);
+    });
     connect(navigation, &ObjectRefNavigation::navigateRequested, this,
-            [this](RefDomain, uint32_t id) {
-        const auto* item = ProjectManager::instance().findItemByObjectID(id);
+            [this](const RefId& ref) {
+        if (ref.domain != RefDomain::ProjectObject) return;
+        const auto* item = ProjectManager::instance().findItemByGuid(ref.guid);
         if (GridEditorWidget::acceptsItem(item))
-            emit drillRequested(item->guid);
+            emit drillRequested(item->guid());
         else
-            emit navigateToItem(id);
+            emit navigateToItem(ref.guid);
     });
 
     auto& manager = ProjectManager::instance();
@@ -102,7 +106,7 @@ SelectionListWidget::SelectionListWidget(QWidget* parent)
             [this] { setBoundItem(nullptr); });
     connect(&manager, &ProjectManager::itemCreated, this,
             [this](ProjectItem* item) {
-        if (selfWriting_ || !boundItem_ || !item || item->parent != boundItem_)
+        if (selfWriting_ || !boundItem_ || !item || item->parent() != boundItem_)
             return;
         rebuildRows();
     });
@@ -112,22 +116,22 @@ SelectionListWidget::SelectionListWidget(QWidget* parent)
         if (selfWriting_ || !boundItem_) return;
         if (item == boundItem_ || oldParent == boundItem_
             || newParent == boundItem_
-            || (item && item->parent == boundItem_)) {
+            || (item && item->parent() == boundItem_)) {
             rebuildRows();
         }
     });
     connect(&manager, &ProjectManager::itemDeleted, this,
             [this](ProjectItem* item) {
         if (selfWriting_) return;
-        for (const auto* ancestor = boundItem_; ancestor; ancestor = ancestor->parent)
+        for (const auto* ancestor = boundItem_; ancestor; ancestor = ancestor->parent())
             if (ancestor == item) { setBoundItem(nullptr); return; }
-        if (boundItem_ && item && hasRowForChild(item->guid)) {
+        if (boundItem_ && item && hasRowForChild(item->guid())) {
             rebuildRows();
         }
     });
     connect(&manager, &ProjectManager::itemRenamed, this,
             [this](ProjectItem* item, const QString&) {
-        if (boundItem_ && item && hasRowForChild(item->guid)) {
+        if (boundItem_ && item && hasRowForChild(item->guid())) {
             rebuildRows();
         }
     });
@@ -240,7 +244,7 @@ QWidget* SelectionListWidget::buildRow(int index, const SelectionEntry& occurren
     row->setAttribute(Qt::WA_StyledBackground, true);
     row->setProperty("rowIndex", index);
     row->setProperty("childGuid",
-                     child->guid.toString(QUuid::WithoutBraces));
+                     child->guid().toString(QUuid::WithoutBraces));
     row->setProperty("listRow", true);
     row->setProperty("selected", false);
     DebugTint::tint(row, DebugTint::Role::Row);
@@ -267,19 +271,19 @@ QWidget* SelectionListWidget::buildRow(int index, const SelectionEntry& occurren
     reference->setFilterTypes(ItemTypeCatalog::userFacingChildTypesOf(
         ProjectItem::Type::Container));
     reference->setSelectorTitle(tr("Select Child"));
-    reference->setDirectChildParentGuid(boundItem_->guid);
+    reference->setDirectChildParentGuid(boundItem_->guid());
     reference->setEditGuard([this, generation] { return boundItem_ && generation == generation_; });
     reference->setIsSelectable(
-        [this](uint32_t objectId) {
-            return canSelectChild(objectId);
+        [this](const RefId& ref) {
+            return ref.domain == RefDomain::ProjectObject && canSelectChild(ref.guid);
         });
-    reference->setCurrentObjectID(child->objectID);
-    connect(reference, &ObjectRefWidget::objectChanged, this,
+    reference->setCurrentGuid(child->guid());
+    connect(reference, &ObjectRefWidget::refChanged, this,
             [this, ordinal = occurrence.stableOccurrenceOrdinal,
-             reference, oldObjectId = child->objectID, generation](uint32_t objectId) {
+             reference, oldGuid = child->guid(), generation](const RefId& ref) {
         if (generation != generation_) return;
-        if (!replaceOccurrence(ordinal, objectId))
-            reference->setCurrentObjectID(oldObjectId);
+        if (ref.domain != RefDomain::ProjectObject || !replaceOccurrence(ordinal, ref.guid))
+            reference->setCurrentGuid(oldGuid);
     });
     childCell->addWidget(reference);
     layout->addWidget(childCell);
@@ -326,7 +330,7 @@ QWidget* SelectionListWidget::buildRow(int index, const SelectionEntry& occurren
         {.value = 1, .numeric = true, .numericMin = 1, .numericMax = std::numeric_limits<int>::max()},
         {.text = kPositiveInfinityText, .value = 0}});
     repeat->setContext(QStringLiteral("%1/repeat/%2").arg(
-        boundItem_->guid.toString(QUuid::WithoutBraces)).arg(occurrence.stableOccurrenceOrdinal));
+        boundItem_->guid().toString(QUuid::WithoutBraces)).arg(occurrence.stableOccurrenceOrdinal));
     const auto commitRepeat = [this, generation, ordinal = occurrence.stableOccurrenceOrdinal](const QVariant& value) {
         if (generation != generation_) return;
         editOccurrence(ordinal, [&value](SelectionEntry& entry) { entry.repeat = value.toUInt(); });
@@ -342,7 +346,7 @@ QWidget* SelectionListWidget::buildRow(int index, const SelectionEntry& occurren
 
     auto* activeSourceCell = box_->createCell(row);
     activeSourceCell->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    auto* activeSource = new ActiveSourcePreview(child->guid, activeSourceCell);
+    auto* activeSource = new ActiveSourcePreview(child->guid(), activeSourceCell);
     connect(activeSource, &ActiveSourcePreview::sourceEditorRequested,
             this, &SelectionListWidget::sourceEditorRequested);
     activeSourceCell->addWidget(activeSource);
@@ -368,12 +372,12 @@ void SelectionListWidget::selectRow(int index)
         && index < static_cast<int>(rowWidgets_.size()));
 }
 
-bool SelectionListWidget::canSelectChild(uint32_t objectId) const
+bool SelectionListWidget::canSelectChild(const QUuid& childGuid) const
 {
     if (!boundItem_) return false;
     ProjectItem* candidate =
-        ProjectManager::instance().findItemByObjectID(objectId);
-    if (!candidate || candidate->parent != boundItem_
+        ProjectManager::instance().findItemByGuid(childGuid);
+    if (!candidate || candidate->parent() != boundItem_
         || !ItemTypeCatalog::isUserFacingType(candidate->type)
         || !ItemTypeCatalog::canBeChildOf(
             candidate->type, ProjectItem::Type::Container))
@@ -385,42 +389,42 @@ void SelectionListWidget::showAddSelector()
 {
     if (!boundItem_) return;
     QPointer<SelectionListWidget> self(this);
-    const uint32_t containerObjectId = boundItem_->objectID;
+    const QUuid containerGuid = boundItem_->guid();
     const auto generation = generation_;
     SelectorRequest request;
     request.title = tr("Add Child");
-    request.directChildParentGuid = boundItem_->guid;
+    request.directChildParentGuid = boundItem_->guid();
     request.filterTypes = ItemTypeCatalog::userFacingChildTypesOf(
         ProjectItem::Type::Container);
     if (!request.filterTypes.empty())
         request.filterType = request.filterTypes.front();
-    request.isSelectable = [self](uint32_t objectId) {
-        return self && self->canSelectChild(objectId);
+    request.isSelectable = [self](const RefId& ref) {
+        return self && ref.domain == RefDomain::ProjectObject && self->canSelectChild(ref.guid);
     };
-    request.onSelected = [self, containerObjectId, generation](uint32_t objectId) {
+    request.onSelected = [self, containerGuid, generation](const RefId& ref) {
         if (!self || !self->boundItem_
             || self->generation_ != generation
-            || self->boundItem_->objectID != containerObjectId)
+            || self->boundItem_->guid() != containerGuid
+            || ref.domain != RefDomain::ProjectObject)
             return;
-        self->addChildren({objectId});
+        self->addChildren({ref.guid});
     };
     SelectorWindow::open(request, addButton_);
 }
 
-bool SelectionListWidget::canAddChildren(const QList<uint32_t>& objectIds) const
+bool SelectionListWidget::canAddChildren(const QList<QUuid>& childGuids) const
 {
-    return !objectIds.isEmpty()
-        && std::all_of(objectIds.cbegin(), objectIds.cend(),
-                       [this](uint32_t objectId) { return canSelectChild(objectId); });
+    return !childGuids.isEmpty()
+        && std::all_of(childGuids.cbegin(), childGuids.cend(),
+                       [this](const QUuid& guid) { return canSelectChild(guid); });
 }
 
-bool SelectionListWidget::addChildren(const QList<uint32_t>& objectIds)
+bool SelectionListWidget::addChildren(const QList<QUuid>& childGuids)
 {
-    if (!canAddChildren(objectIds)) return false;
+    if (!canAddChildren(childGuids)) return false;
     SelectionTable table = modeTable();
-    for (uint32_t objectId : objectIds) {
-        const auto* child = ProjectManager::instance().findItemByObjectID(objectId);
-        if (!PlayablePropertyAuthoringV1::addContainerChildOccurrence(*boundItem_, table, child->guid))
+    for (const QUuid& childGuid : childGuids) {
+        if (!PlayablePropertyAuthoringV1::addContainerChildOccurrence(*boundItem_, table, childGuid))
             return false;
     }
     if (!commitOccurrences(table.occurrenceRows())) return false;
@@ -428,22 +432,22 @@ bool SelectionListWidget::addChildren(const QList<uint32_t>& objectIds)
     return true;
 }
 
-bool SelectionListWidget::replaceOccurrence(uint32_t stableOccurrenceOrdinal, uint32_t objectId)
+bool SelectionListWidget::replaceOccurrence(uint32_t stableOccurrenceOrdinal, const QUuid& childGuid)
 {
-    if (!boundItem_ || !canSelectChild(objectId)) return false;
+    if (!boundItem_ || !canSelectChild(childGuid)) return false;
     ProjectItem* child =
-        ProjectManager::instance().findItemByObjectID(objectId);
+        ProjectManager::instance().findItemByGuid(childGuid);
     if (!child) return false;
     SelectionTable table = modeTable();
     if (!PlayablePropertyAuthoringV1::replaceContainerChildOccurrence(
-            *boundItem_, table, stableOccurrenceOrdinal, child->guid))
+            *boundItem_, table, stableOccurrenceOrdinal, child->guid()))
         return false;
     const bool updateAudition = selected_ >= 0
         && selected_ < static_cast<int>(rowWidgets_.size())
         && rowWidgets_[selected_]->property("stableOccurrenceOrdinal").toUInt() == stableOccurrenceOrdinal;
     if (!commitOccurrences(table.occurrenceRows())) return false;
     rebuildRows();
-    if (updateAudition) emit auditionTargetRequested(child->guid);
+    if (updateAudition) emit auditionTargetRequested(child->guid());
     return true;
 }
 
@@ -469,9 +473,7 @@ SelectionTable SelectionListWidget::modeTable() const
 
 bool SelectionListWidget::canEditTable() const
 {
-    const auto* selection = boundItem_ ? boundItem_->comp<VSelection>() : nullptr;
-    return selection && selection->selections.canEdit(selection->mode, displayedPlatform(),
-        platformEditScope(PlatformContextService::instance().context()));
+    return boundItem_ && boundItem_->comp<VSelection>();
 }
 
 PlatformScope SelectionListWidget::displayedPlatform() const
@@ -485,12 +487,12 @@ bool SelectionListWidget::commitOccurrences(const std::vector<SelectionEntry>& e
     const auto* selection = boundItem_->comp<VSelection>();
     auto candidate = selection->selections;
     if (!canEditTable() || !candidate.setOccurrenceRows(selection->mode, edited,
-            platformEditScope(PlatformContextService::instance().context())))
+            candidate.editTarget(selection->mode, displayedPlatform())))
         return false;
     selfWriting_ = true;
     const ActionResult result = ActionManager::instance().execute(
         QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(boundItem_->objectID)},
+        {{QStringLiteral("id"), boundItem_->guid().toString(QUuid::WithoutBraces)},
          {QStringLiteral("property"), QStringLiteral("selections")},
          {QStringLiteral("value"), candidate.toJson()}},
         ActionSource::GUI, this);
@@ -578,11 +580,11 @@ ProjectItem* SelectionListWidget::occurrenceTarget(const QUuid& childGuid) const
         return item;
     if (!boundItem_) return nullptr;
     const auto it = std::find_if(
-        boundItem_->children.cbegin(), boundItem_->children.cend(),
+        boundItem_->children().cbegin(), boundItem_->children().cend(),
         [&](const auto& child) {
-            return child && child->guid == childGuid;
+            return child && child->guid() == childGuid;
         });
-    return it == boundItem_->children.cend() ? nullptr : it->get();
+    return it == boundItem_->children().cend() ? nullptr : it->get();
 }
 
 void SelectionListWidget::rebuildRows()

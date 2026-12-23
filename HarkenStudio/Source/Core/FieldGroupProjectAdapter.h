@@ -70,6 +70,8 @@ struct EffectiveDefinitionFieldGroups {
     FieldGroupSource conversionSource;
     SidechainFieldGroup sidechain;
     FieldGroupSource sidechainSource;
+    MediaLoadingValues mediaLoading;
+    FieldGroupSource mediaLoadingSource;
 };
 
 struct FieldGroupEffectiveSnapshot {
@@ -96,5 +98,9 @@ FieldGroupEffectiveSnapshot buildFieldGroupEffectiveSnapshot(
     const ProjectData& project, FieldGroupScope scope,
     const harken::studio::bridge::CanonicalRuntimeProjectSourceIndexV1& source,
     const std::function<const DefinitionFieldGroups*(const ProjectItem&)>& groupsForDefinition);
+
+FieldGroupEffectiveSnapshot buildFieldGroupEffectiveSnapshotForItems(
+    const ProjectData& project, FieldGroupScope scope,
+    const std::vector<const ProjectItem*>& items);
 
 }

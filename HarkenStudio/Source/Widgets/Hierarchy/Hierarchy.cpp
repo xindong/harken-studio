@@ -70,9 +70,7 @@ void Hierarchy::setupPanelChrome()
     filterCombo_->setObjectName("projectFilterCombo");
     filterCombo_->addItem(tr("All"), static_cast<int>(ItemTypeCatalog::Bucket::None));
     for (ItemTypeCatalog::Bucket bucket : ItemTypeCatalog::allBuckets()) {
-        const QString folder = ItemTypeCatalog::folderNameOf(bucket);
-        filterCombo_->addItem(ItemTypeCatalog::bucketDisplayName(folder),
-                              static_cast<int>(bucket));
+        filterCombo_->addItem(ItemTypeCatalog::folderNameOf(bucket), static_cast<int>(bucket));
     }
     connect(filterCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &Hierarchy::onFilterChanged);
     auto* filterLabel = new QLabel(tr("Filter:"));

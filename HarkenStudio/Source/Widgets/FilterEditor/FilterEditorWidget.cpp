@@ -5,6 +5,7 @@
 #include "Core/Components/VMixNode.h"
 #include "Core/FilterAuthoring.h"
 #include "Core/PlatformContextService.h"
+#include "Core/PlatformLocalState.h"
 #include "Core/ProjectManager.h"
 #include "Core/PropertyEditSession.h"
 #include "Core/QtControlSkin.h"
@@ -21,11 +22,13 @@
 namespace harken::studio {
 namespace {
 
-std::optional<QVector<ProjectPlatformId>> authoringPlatforms()
+PlatformScope filterEditScope(const ProjectItem& item)
 {
-    const auto& context = PlatformContextService::instance().context();
-    return context.all || context.selected.isEmpty() ? std::nullopt
-        : std::optional<QVector<ProjectPlatformId>>(context.selected);
+    const auto* project = ProjectManager::instance().currentProject();
+    if (!project) return {};
+    return PlatformLocalState::editScope(*project, item,
+        {PlatformLocalAddress::Kind::Filter, QStringLiteral("filter")},
+        PlatformContextService::instance().context());
 }
 
 }
@@ -38,7 +41,7 @@ FilterEditorWidget::FilterEditorWidget(QWidget* parent) : QWidget(parent)
     layout->setSpacing(0);
     auto* frame = new QFrame(this);
     frame->setObjectName(QStringLiteral("filterEditorContent"));
-    QtControlSkin::setSemanticProperty(frame, "surfaceRole", QStringLiteral("panel"));
+    QtControlSkin::setSemanticProperty(frame, "surfaceRole", QStringLiteral("framedContent"));
     auto* content = new QVBoxLayout(frame);
     content->setContentsMargins(0, 0, 0, 0);
     content->setSpacing(0);
@@ -58,12 +61,15 @@ FilterEditorWidget::FilterEditorWidget(QWidget* parent) : QWidget(parent)
     fields_->setItemType(ProjectItem::Type::Sound);
     fields_->setSchema(schema, ComponentType::MixNode);
     fieldsPage_ = fields_->buildPage(this);
+    fieldsPage_->setProperty("surfaceRole", QVariant());
     fieldsPage_->layout()->setContentsMargins(0, 0, 0, 0);
     auto* scroll = new QScrollArea(splitter);
+    scroll->setProperty("surfaceRole", QStringLiteral("fields"));
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setWidget(fieldsPage_);
+    fieldsPage_->setAutoFillBackground(false);
     splitter->addWidget(scroll);
     splitter->setStretchFactor(0, 1);
     splitter->setStretchFactor(1, 1);
@@ -73,7 +79,7 @@ FilterEditorWidget::FilterEditorWidget(QWidget* parent) : QWidget(parent)
     connect(fields_, &PropertyEditorEngine::fieldChanged, this,
         [this](const QString& field, const QVariant&, const QVariant& value) {
             ActionManager::instance().execute(QStringLiteral("set_item_property"),
-                fields_->buildSetItemPropertyArgs(field, value, authoringPlatforms()),
+                fields_->buildSetItemPropertyArgs(field, value),
                 ActionSource::GUI, fields_);
             fields_->refreshField(field);
             refresh(fields_);
@@ -88,12 +94,11 @@ FilterEditorWidget::FilterEditorWidget(QWidget* parent) : QWidget(parent)
             if (!gestureActive_ || !item) return;
             auto filter = canvas_->filter();
             filter.sections[static_cast<size_t>(kind)] = {frequency, q, gain};
-            const auto platforms = authoringPlatforms();
             if (!gesture_) {
                 gestureBase_ = FilterAuthoring::effectiveState(*item,
-                    platforms ? PlatformScope(platforms->front()) : std::nullopt);
+                    currentWorldPlatformScope(PlatformContextService::instance().context()));
                 gesture_ = std::make_unique<PropertyEditSession>(item, QStringLiteral("filter"),
-                    FilterSemantics::toJson(gestureBase_).toVariantMap(), this, platforms);
+                    FilterSemantics::toJson(gestureBase_).toVariantMap(), this, filterEditScope(*item));
             }
             auto next = gestureBase_;
             for (const auto& field : FilterSemantics::fields())
@@ -120,13 +125,13 @@ FilterEditorWidget::FilterEditorWidget(QWidget* parent) : QWidget(parent)
         else cancelGesture();
     });
     const auto propertyChanged = [this](ProjectItem* item, const QString& field, const QObject* originator) {
-        if (item && item->guid == ownerGuid_ && FilterAuthoring::isField(field)) refresh(originator);
+        if (item && item->guid() == ownerGuid_ && FilterAuthoring::isField(field)) refresh(originator);
     };
     connect(&project, &ProjectManager::itemPropertyChanged, this, propertyChanged);
     connect(&project, &ProjectManager::itemPropertyPreviewed, this, propertyChanged);
     connect(&project, &ProjectManager::projectClosed, this, [this] { bindItem(nullptr); });
     connect(&project, &ProjectManager::itemDeleted, this, [this](ProjectItem* item) {
-        if (item && item->guid == ownerGuid_) bindItem(nullptr);
+        if (item && item->guid() == ownerGuid_) bindItem(nullptr);
     });
     connect(&PlatformContextService::instance(), &PlatformContextService::contextChanged, this, [this] {
         cancelGesture();
@@ -146,7 +151,7 @@ FilterEditorWidget::~FilterEditorWidget()
 void FilterEditorWidget::bindItem(ProjectItem* item)
 {
     cancelGesture();
-    ownerGuid_ = item ? item->guid : QUuid{};
+    ownerGuid_ = item ? item->guid() : QUuid{};
     fields_->setItemType(item ? item->type : ProjectItem::Type::Sound);
     fields_->bindItem(item);
     refresh();

@@ -17,7 +17,6 @@ inline constexpr JsonFieldV1 kJsonFieldsV1[] = {
     {HK_PACK_PROPERTY_VOLUME, HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_VOLUME), static_cast<PlayablePropertyWireV1>(HK_PACK_PROPERTY_VOLUME_WIRE), static_cast<PlayablePropertyDefaultV1>(HK_PACK_PROPERTY_VOLUME_DEFAULT), PlayablePropertyReferenceRoleV1::None, "mixnode", "volume", "volume", "volume"},
     {HK_PACK_PROPERTY_PITCH, HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_PITCH), static_cast<PlayablePropertyWireV1>(HK_PACK_PROPERTY_PITCH_WIRE), static_cast<PlayablePropertyDefaultV1>(HK_PACK_PROPERTY_PITCH_DEFAULT), PlayablePropertyReferenceRoleV1::None, "mixnode", "pitch", "pitch", "pitch"},
     {HK_PACK_PROPERTY_LOOP_COUNT, HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_LOOP_COUNT), static_cast<PlayablePropertyWireV1>(HK_PACK_PROPERTY_LOOP_COUNT_WIRE), static_cast<PlayablePropertyDefaultV1>(HK_PACK_PROPERTY_LOOP_COUNT_DEFAULT), PlayablePropertyReferenceRoleV1::None, "audio", "loopCount", "loopCount", "loopCount"},
-    {HK_PACK_PROPERTY_STREAMING_MODE, HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_STREAMING_MODE), static_cast<PlayablePropertyWireV1>(HK_PACK_PROPERTY_STREAMING_MODE_WIRE), static_cast<PlayablePropertyDefaultV1>(HK_PACK_PROPERTY_STREAMING_MODE_DEFAULT), PlayablePropertyReferenceRoleV1::None, "audio", "streamingMode", "streamingMode", "streamingMode"},
     {HK_PACK_PROPERTY_OUTPUT_BUS_VOLUME, HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_OUTPUT_BUS_VOLUME), static_cast<PlayablePropertyWireV1>(HK_PACK_PROPERTY_OUTPUT_BUS_VOLUME_WIRE), static_cast<PlayablePropertyDefaultV1>(HK_PACK_PROPERTY_OUTPUT_BUS_VOLUME_DEFAULT), PlayablePropertyReferenceRoleV1::None, "mixnode", "outputBusVolume", "outputBusVolume", "outputBusVolume"},
     {HK_PACK_PROPERTY_OUTPUT_BUS_REF, HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_OUTPUT_BUS_REF), static_cast<PlayablePropertyWireV1>(HK_PACK_PROPERTY_OUTPUT_BUS_REF_WIRE), static_cast<PlayablePropertyDefaultV1>(HK_PACK_PROPERTY_OUTPUT_BUS_REF_DEFAULT), PlayablePropertyReferenceRoleV1::OutputBus, "mixnode", "outputBusRef", "outputBusRef", "outputBusRef"},
     {HK_PACK_PROPERTY_SENDS, HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_SENDS), static_cast<PlayablePropertyWireV1>(HK_PACK_PROPERTY_SENDS_WIRE), static_cast<PlayablePropertyDefaultV1>(HK_PACK_PROPERTY_SENDS_DEFAULT), PlayablePropertyReferenceRoleV1::None, "mixnode", "sends", "sends", "sends"},
@@ -29,7 +28,7 @@ inline constexpr JsonFieldV1 kJsonFieldsV1[] = {
     {HK_PACK_PROPERTY_SIGNAL_GRAPH, HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_SIGNAL_GRAPH), static_cast<PlayablePropertyWireV1>(HK_PACK_PROPERTY_SIGNAL_GRAPH_WIRE), static_cast<PlayablePropertyDefaultV1>(HK_PACK_PROPERTY_SIGNAL_GRAPH_DEFAULT), PlayablePropertyReferenceRoleV1::None, "mixnode", "signalGraph", "signalGraph", "signalGraph"},
     {HK_PACK_PROPERTY_SPATIALIZATION_MIX, HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_SPATIALIZATION_MIX), static_cast<PlayablePropertyWireV1>(HK_PACK_PROPERTY_SPATIALIZATION_MIX_WIRE), static_cast<PlayablePropertyDefaultV1>(HK_PACK_PROPERTY_SPATIALIZATION_MIX_DEFAULT), PlayablePropertyReferenceRoleV1::None, "spatial", "spatializationMix", "spatializationMix", "spatial.spatializationMix"},
 };
-static_assert(std::size(kJsonFieldsV1) == 14);
+static_assert(std::size(kJsonFieldsV1) == 13);
 
 } }
 

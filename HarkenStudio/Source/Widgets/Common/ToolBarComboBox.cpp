@@ -2,6 +2,8 @@
 
 #include "Core/QtControlSkin.h"
 
+#include <QStyleOptionComboBox>
+
 namespace harken::studio {
 
 namespace {
@@ -20,6 +22,14 @@ ToolBarComboBox::ToolBarComboBox(QWidget* parent)
     : QComboBox(parent)
 {
     configureToolBarCombo(this);
+}
+
+QSize ToolBarComboBox::minimumSizeHint() const
+{
+    QStyleOptionComboBox option;
+    initStyleOption(&option);
+    const QSize textSize(option.fontMetrics.horizontalAdvance(QChar(0x2026)), option.fontMetrics.height());
+    return style()->sizeFromContents(QStyle::CT_ComboBox, &option, textSize, this);
 }
 
 ToolBarMenuComboBox::ToolBarMenuComboBox(QWidget* parent)

@@ -7,9 +7,34 @@ and this package adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Packs can stream PCM and Vorbis from embedded ranges or external `Media/` files. Directory startup passes plain Packs by path and discovers the adjacent media directory.
+- On Android, Harken reads Pack and media assets directly from uncompressed APK entries by offset. The Gradle build hook marks the discovered Harken asset paths for uncompressed delivery.
+
 ### Changed
 
 - `HarkenEditorCatalog.RefreshPlatformDirectory(root, platformName, basePlatform, language)` refreshes a directory by platform name. The released `RefreshPlatform` overload still takes a platform ID as its second argument. Code written against the unreleased four-argument, name-based overload should call `RefreshPlatformDirectory` to keep its platform and language selection.
+
+### Removed
+
+- Removed selected-Action resource copying and platform ZIP publication and loading. Publish and load the platform directory instead.
+
+- Native ABI 2.0 removes standalone stream registration. Export a Sound with a streamed media reference and load its Pack.
+
+- Removed the obsolete managed stream registration API (`StreamSources`, `StreamByteSource`, `StreamReadCancellation` and `StreamSourceRequest`).
+
+## [0.10.2] - 2026-12-22
+
+Paired with Harken Studio 0.10.2. Projects using 0.10.0 or 0.10.1 can keep their existing Packs and Action bindings.
+
+### Fixed
+
+- Shutting down the engine (`Vn_Term`) while variable-driven sounds are starting or in their initial audio blocks releases active voice variable-slice holds before closing pending variable groups, preventing an access-violation crash on exit or PlayMode stop.
+- Activating multiple Action Packs in the same frame reuses accepted bus-only signal plans when bus routing is unchanged instead of exhausting plan slots and dropping subsequent `PlayAction` calls with `VN_BACKPRESSURE`.
+- One-way sidechain ducking uses a cubic response relative to the unducked target peak, smooths sustained attenuation while preserving fast transient attacks, and applies a fixed 40 ms recovery time constant across receivers (including existing Packs), eliminating volume flutter when sustained skills overlap repeated impacts.
+- Scheduled and immediate `Stop` Actions on shared emitters count public-root captures consistently and skip unrelated rows or retiring tails with released parents instead of falsely triggering `VN_RUNTIME_RECREATE_REQUIRED` or rejecting valid Stops with `VN_BACKPRESSURE`.
+- `ActionCatalog.cs.meta` and `GameplayPublication.cs.meta` no longer share a script GUID, eliminating the Unity package import GUID conflict warning and automatic `.meta` rewrite.
 
 ## [0.10.1] - 2026-12-03
 
@@ -145,7 +170,8 @@ First public release, paired with Harken Studio 0.9.2.
 
 - Editor Action browsing, selection and preview are unavailable; enter Action Name and Project Id manually in the Inspector.
 
-[Unreleased]: https://github.com/xindong/harken-studio/compare/HarkenStudio-0.10.1...HEAD
+[Unreleased]: https://github.com/xindong/harken-studio/compare/HarkenStudio-0.10.2...HEAD
+[0.10.2]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.10.2
 [0.10.1]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.10.1
 [0.10.0]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.10.0
 [0.9.4]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.9.4

@@ -1,0 +1,1426 @@
+#!/usr/bin/env python3
+"""Repository-wide and pull-request compliance audit.
+
+The audit scans the complete tracked tree for repository findings. On pull
+requests it also validates the pull request description against the base
+revision's template.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import html
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Iterable
+
+import publish_report_to_github as github
+
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+SEVERITY_ORDER = {
+    "critical": 0,
+    "high": 1,
+    "medium": 2,
+    "low": 3,
+}
+
+SEVERITY_LABELS = {
+    "critical": "严重",
+    "high": "高",
+    "medium": "中",
+    "low": "低",
+}
+
+RULE_STANDARDS = {
+    "LIC-001": "根目录必须存在项目自身许可证文件，例如 LICENSE、LICENSE.md 或 COPYING，否则项目自身授权边界不明确。",
+    "LIC-002": "每个已跟踪的 vendored 第三方依赖必须在 NOTICE 中登记名称、版本、许可证、用途和获取方式。",
+    "LIC-003": "每个已跟踪的 vendored 第三方依赖必须保留许可证/NOTICE 文本，或在根目录 NOTICE 中明确记录许可证全文嵌入的文件。",
+    "LIC-004": "运行时/集成包 依赖闭包只允许宽松许可证；Studio 的弱 copyleft 依赖必须记录链接方式和发布义务；GPL/AGPL 禁止进入任何产品闭包。",
+    "TEL-001": "产品或演示可执行程序不得默认链接会采集或上报身份信息的遥测模块，除非有明确告知和显式同意。",
+    "TEL-002": "程序启动阶段不得默认触发遥测入口，除非有明确告知和显式同意。",
+    "TEL-003": "遥测不得默认采集稳定设备或账号标识，例如 MachineGuid、Windows SID、本地 IP、第三方账号标识、用户名或主机名。",
+    "TEL-004": "遥测记录不得默认写入隐藏或系统属性文件。",
+    "TEL-005": "遥测记录不得默认写入 NTFS 备用数据流等不透明位置。",
+    "TEL-006": "遥测记录不得默认写入注册表缓存等不透明位置。",
+    "PRIV-001": "面向发布的构建产物不得嵌入本地主机名、用户名等个人环境信息。",
+    "DEP-001": "FetchContent 下载归档必须使用 URL_HASH SHA256 或等价内容完整性校验。",
+    "DEP-002": "vendored 依赖的编译能力范围应与项目声明一致；若未裁剪，需在发布声明中说明。",
+    "DEP-003": "文件加载器实际支持的格式必须与公开声明一致，或限制为声明范围内的格式。",
+    "DEP-005": "通过 CMake 获取 Git 仓库时必须把 GIT_TAG 固定到完整 40 位 commit SHA，不得只使用分支或可变标签。",
+    "SEC-002": "API key、token、密码等凭据不得明文或仅 Base64 写入 QSettings、INI 等普通配置存储。",
+    "GOV-001": "PR 描述必须保留目标分支 PR 模板的章节与全部条目条数；条目可只保留单一语言，但不得删减条数，以便评审者看到完整待确认项。",
+    "GOV-002": "PR 描述的摘要、验证信息、各章节勾选结果以及已勾选项的说明内容必须填写，不得留空。",
+    "GOV-003": "PR 描述条目文案应与模板语义一致；该项仅提示人工核对，不作为阻断条件。",
+    "GOV-004": "PR 引入的每个非 merge commit 必须带有合法行首 Signed-off-by: Name <email>（trailer email 像邮箱即可，不比 author/committer 身份）；模板勾选不能替代 trailer。",
+}
+
+TEXT_SUFFIXES = {
+    ".bat",
+    ".c",
+    ".cc",
+    ".cmake",
+    ".cmd",
+    ".cpp",
+    ".cs",
+    ".css",
+    ".filters",
+    ".h",
+    ".htm",
+    ".html",
+    ".hpp",
+    ".in",
+    ".ini",
+    ".js",
+    ".json",
+    ".m",
+    ".md",
+    ".mm",
+    ".props",
+    ".ps1",
+    ".py",
+    ".qrc",
+    ".rc",
+    ".sh",
+    ".sql",
+    ".svg",
+    ".targets",
+    ".toml",
+    ".txt",
+    ".ts",
+    ".ui",
+    ".vcproj",
+    ".vcxproj",
+    ".xml",
+    ".yml",
+    ".yaml",
+}
+
+MAX_TEXT_BYTES = 10_000_000
+
+VENDORED_DIRECTORY_NAMES = {"thirdparty", "third_party", "vendor", "vendored"}
+LICENSE_FILENAMES = re.compile(
+    r"(?i)^(license|licence|copying|notice|copyright)(?:\.[^/]+)?$"
+)
+PULL_REQUEST_TEMPLATE_PATH = ".github/PULL_REQUEST_TEMPLATE.md"
+CONTRIBUTING_DCO_PATH = ".github/CONTRIBUTING.md"
+SHA40_RE = re.compile(r"[0-9a-fA-F]{40}")
+SIGNED_OFF_BY_LINE_RE = re.compile(
+    r"^Signed-off-by: ([^<\n]{1,256}) <([^>\n]{1,254})>\s*$",
+    re.IGNORECASE,
+)
+DCO_GIT_LOG_FIELD_SEP = "\x1f"
+DCO_GIT_LOG_RECORD_SEP = "\x1e"
+DCO_MAX_SIGN_OFF_LINE = 512
+DCO_PARSE_ERROR = "dco-parse-error"
+DCO_GIT_LOG_FORMAT = DCO_GIT_LOG_FIELD_SEP.join(
+    ("%H", "%P", "%B")
+) + DCO_GIT_LOG_RECORD_SEP
+DCO_EMAIL_ATEXT = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]"
+DCO_EMAIL_DOMAIN_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+DCO_EMAIL_LOCAL_PART_RE = re.compile(rf"^{DCO_EMAIL_ATEXT}+(?:\.{DCO_EMAIL_ATEXT}+)*$")
+DCO_EMAIL_DOMAIN_RE = re.compile(
+    rf"^{DCO_EMAIL_DOMAIN_LABEL}(?:\.{DCO_EMAIL_DOMAIN_LABEL})*\.[A-Za-z]{{2,}}$"
+)
+DCO_EMAIL_MAX_TOTAL = 254
+DCO_EMAIL_MAX_LOCAL_PART = 64
+DCO_EMAIL_MAX_DOMAIN = 254
+DCO_EMAIL_MAX_DOMAIN_LABEL = 63
+DCO_FINDING_EVIDENCE_LIMIT = 8
+
+PR_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+PR_ITEM_RE = re.compile(r"^[-*]\s+\[([ xX])\]\s*(.*)$")
+PR_BULLET_RE = re.compile(r"^[-*]\s+(.*)$")
+PR_QUOTE_RE = re.compile(r"^>\s*(.*)$")
+PR_PUNCTUATION_MAP = str.maketrans(
+    {
+        "“": '"',
+        "”": '"',
+        "‘": "'",
+        "’": "'",
+        "：": ":",
+        "（": "(",
+        "）": ")",
+    }
+)
+ALL_CHECKED_SECTION_HINTS = ("提交前检查", "pre-submission")
+
+PRODUCT_SOURCE_PREFIXES = (
+    "HarkenEngine/",
+    "HarkenIntegration/",
+    "HarkenStudio/",
+)
+
+PRODUCT_SOURCE_EXCLUDED_PARTS = (
+    "/ThirdParty/",
+    "/Test/",
+)
+
+
+@dataclasses.dataclass
+class Finding:
+    rule_id: str
+    severity: str
+    title: str
+    detail: str
+    recommendation: str
+    file: str | None = None
+    line: int | None = None
+    evidence: str | None = None
+
+    def description(self) -> str:
+        location = self.file or "仓库整体"
+        if self.line is not None:
+            location += f":{self.line}"
+        evidence = f"`{location}`"
+        if self.evidence:
+            evidence += f" — {html.escape(self.evidence, quote=False)}"
+        return "\n\n".join([
+            f"**问题详情**　{html.escape(self.detail, quote=False)}",
+            f"**判定依据**　{html.escape(RULE_STANDARDS[self.rule_id], quote=False)}",
+            f"**证据来源**　{evidence}",
+            f"**整改建议**　{html.escape(self.recommendation, quote=False)}",
+        ])
+
+
+@dataclasses.dataclass(frozen=True)
+class PullRequestContext:
+    base_sha: str
+    body: str
+    head_sha: str | None
+
+
+@dataclasses.dataclass(frozen=True)
+class DcoSignOff:
+    name: str
+    email: str
+
+
+@dataclasses.dataclass(frozen=True)
+class DcoCommit:
+    sha: str
+    parents: tuple[str, ...]
+    message: str
+
+
+@dataclasses.dataclass
+class MarkdownSection:
+    level: int
+    title: str
+    lines: list[str]
+
+
+@dataclasses.dataclass(frozen=True)
+class SectionSpec:
+    title: str
+    aliases: tuple[str, ...]
+    items: int
+    fields: int
+    require_all_checked: bool
+    item_aliases: tuple[tuple[str, ...], ...]
+    item_detail_prompts: tuple[tuple[tuple[str, ...], ...], ...]
+
+
+@dataclasses.dataclass(frozen=True)
+class BodyItem:
+    checked: bool
+    text: str
+    own_content: str
+    has_colon: bool
+    details: list[str]
+
+
+def run_git(args: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args],
+        cwd=REPO_ROOT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+
+
+def tracked_files() -> list[str]:
+    result = run_git(["ls-files"])
+    if result.returncode != 0:
+        raise RuntimeError(f"git ls-files failed: {result.stderr.strip()}")
+    return [line.strip().replace("\\", "/") for line in result.stdout.splitlines() if line.strip()]
+
+
+def load_pull_request_context() -> PullRequestContext | None:
+    event_path_value = os.environ.get("GITHUB_EVENT_PATH")
+    if not event_path_value:
+        return None
+
+    event_path = Path(event_path_value)
+    try:
+        event = json.loads(event_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"failed to read GitHub event payload: {event_path}") from exc
+
+    pull_request = event.get("pull_request")
+    if pull_request is None:
+        return None
+    if not isinstance(pull_request, dict):
+        raise RuntimeError("GitHub pull_request payload must be an object")
+
+    base = pull_request.get("base")
+    base_sha = base.get("sha") if isinstance(base, dict) else None
+    head = pull_request.get("head")
+    head_sha = head.get("sha") if isinstance(head, dict) else None
+    body = pull_request.get("body")
+    if not isinstance(base_sha, str) or not SHA40_RE.fullmatch(base_sha):
+        raise RuntimeError("GitHub pull_request payload has an invalid base.sha")
+    if body is not None and not isinstance(body, str):
+        raise RuntimeError("GitHub pull_request payload body must be a string or null")
+    if not isinstance(head_sha, str) or not SHA40_RE.fullmatch(head_sha):
+        head_sha = None
+    return PullRequestContext(base_sha=base_sha, body=body or "", head_sha=head_sha)
+
+
+def read_git_text(revision: str, rel: str) -> str:
+    result = run_git(["show", f"{revision}:{rel}"])
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"required file is unavailable at {revision}: {rel}: {result.stderr.strip()}"
+        )
+    return result.stdout
+
+
+def read_text(rel: str, max_bytes: int = MAX_TEXT_BYTES) -> str:
+    path = REPO_ROOT / rel
+    try:
+        if path.stat().st_size > max_bytes:
+            return ""
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def is_text_file(rel: str) -> bool:
+    path = Path(rel)
+    if path.suffix.lower() in TEXT_SUFFIXES:
+        return True
+    return path.name in {"CMakeLists.txt", ".gitignore", ".gitattributes", "VERSION"}
+
+
+def exists(rel: str) -> bool:
+    return (REPO_ROOT / rel).exists()
+
+
+def find_line(text: str, pattern: str) -> tuple[int | None, str | None]:
+    for index, line in enumerate(text.splitlines(), start=1):
+        if pattern in line:
+            return index, line.strip()
+    return None, None
+
+
+def add(
+    findings: list[Finding],
+    rule_id: str,
+    severity: str,
+    title: str,
+    detail: str,
+    recommendation: str,
+    file: str | None = None,
+    line: int | None = None,
+    evidence: str | None = None,
+) -> None:
+    findings.append(
+        Finding(
+            rule_id=rule_id,
+            severity=severity,
+            title=title,
+            detail=detail,
+            recommendation=recommendation,
+            file=file,
+            line=line,
+            evidence=evidence,
+        )
+    )
+
+
+def normalize_pr_text(value: str) -> str:
+    return re.sub(r"\s+", " ", value.translate(PR_PUNCTUATION_MAP)).strip()
+
+
+def strip_html_comments(text: str) -> str:
+    return re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+
+
+def split_markdown_sections(text: str) -> list[MarkdownSection]:
+    sections: list[MarkdownSection] = []
+    for raw in strip_html_comments(text).splitlines():
+        heading = PR_HEADING_RE.match(raw.strip())
+        if heading:
+            sections.append(
+                MarkdownSection(len(heading.group(1)), normalize_pr_text(heading.group(2)), [])
+            )
+        elif sections:
+            sections[-1].lines.append(raw)
+    return sections
+
+
+def list_entry_indent(raw: str) -> int | None:
+    stripped = raw.lstrip()
+    if not PR_ITEM_RE.match(stripped) and not PR_BULLET_RE.match(stripped):
+        return None
+    expanded = raw.expandtabs(4)
+    return len(expanded) - len(expanded.lstrip())
+
+
+def top_level_list_indent(lines: list[str]) -> int | None:
+    indents = [
+        indent
+        for raw in lines
+        if (indent := list_entry_indent(raw)) is not None
+    ]
+    return min(indents, default=None)
+
+
+def count_section_structure(lines: list[str]) -> tuple[int, int]:
+    items = fields = 0
+    top_level_indent = top_level_list_indent(lines)
+    for raw in lines:
+        if list_entry_indent(raw) != top_level_indent:
+            continue
+        stripped = raw.strip()
+        if PR_ITEM_RE.match(stripped):
+            items += 1
+        elif PR_BULLET_RE.match(stripped):
+            fields += 1
+    return items, fields
+
+
+def heading_aliases(title: str) -> tuple[str, ...]:
+    parts = tuple(part for part in (p.strip() for p in title.split(" / ")) if part)
+    return parts or (title,)
+
+
+def alias_hit(title: str, aliases: Iterable[str]) -> bool:
+    lowered = title.lower()
+    return any(alias.lower() in lowered for alias in aliases)
+
+
+def pull_request_section_specs(template: str) -> list[SectionSpec]:
+    specs: list[SectionSpec] = []
+    for section in split_markdown_sections(template):
+        if section.level < 2:
+            continue
+        items, fields = count_section_structure(section.lines)
+        aliases = heading_aliases(section.title)
+        specs.append(
+            SectionSpec(
+                title=section.title,
+                aliases=aliases,
+                items=items,
+                fields=fields,
+                require_all_checked=any(
+                    hint in alias.lower()
+                    for alias in aliases
+                    for hint in ALL_CHECKED_SECTION_HINTS
+                ),
+                item_aliases=tuple(template_item_aliases(section.lines)),
+                item_detail_prompts=tuple(item_detail_prompts(section.lines)),
+            )
+        )
+    return specs
+
+
+def template_item_aliases(lines: list[str]) -> list[tuple[str, ...]]:
+    entries: list[list[str]] = []
+    for raw in lines:
+        stripped = raw.strip()
+        item = PR_ITEM_RE.match(stripped)
+        if item:
+            entries.append([item.group(2), ""])
+        elif entries and stripped.startswith("/ "):
+            entries[-1][1] = stripped[2:]
+    return [item_aliases(text, tail) for text, tail in entries]
+
+
+def item_detail_prompts(lines: list[str]) -> list[tuple[tuple[str, ...], ...]]:
+    prompts: list[list[tuple[str, ...]]] = []
+    for raw in lines:
+        stripped = raw.strip()
+        if PR_ITEM_RE.match(stripped):
+            prompts.append([])
+            continue
+        quote = PR_QUOTE_RE.match(stripped) if prompts else None
+        if quote:
+            prompts[-1].append(item_aliases(quote.group(1), ""))
+    return [tuple(entry) for entry in prompts]
+
+
+def item_aliases(text: str, tail: str) -> tuple[str, ...]:
+    normalized = normalize_pr_text(text)
+    aliases = [normalized]
+    for separator in re.finditer(r" / ", normalized):
+        remainder = normalized[separator.end():]
+        if remainder and sum(char.isascii() for char in remainder) / len(remainder) > 0.8:
+            aliases.append(normalized[: separator.start()])
+            aliases.append(remainder)
+            break
+    if tail:
+        aliases.append(normalize_pr_text(tail))
+    return tuple(dict.fromkeys(alias for alias in aliases if alias))
+
+
+def label_content(label: str, following: list[str], parent_indent: int) -> str:
+    normalized = normalize_pr_text(label)
+    _, separator, after = normalized.rpartition(":")
+    parts = [after] if separator else []
+    for raw in following:
+        stripped = raw.strip()
+        if not stripped:
+            break
+        if PR_HEADING_RE.match(stripped):
+            break
+        item = PR_ITEM_RE.match(stripped)
+        bullet = PR_BULLET_RE.match(stripped)
+        if item or bullet:
+            indent = list_entry_indent(raw)
+            if indent is None or indent <= parent_indent:
+                break
+            parts.append(item.group(2) if item else bullet.group(1))
+            continue
+        if PR_QUOTE_RE.match(stripped):
+            break
+        parts.append(stripped)
+    return normalize_pr_text(" ".join(parts))
+
+
+def quote_block_text(label: str, following: list[str]) -> str:
+    parts = [label]
+    for raw in following:
+        stripped = raw.strip()
+        if not stripped:
+            break
+        if PR_HEADING_RE.match(stripped) or PR_ITEM_RE.match(stripped):
+            break
+        if PR_BULLET_RE.match(stripped):
+            break
+        quote = PR_QUOTE_RE.match(stripped)
+        parts.append(quote.group(1) if quote else stripped)
+    return normalize_pr_text(" ".join(parts))
+
+
+def item_detail_contents(following: list[str]) -> list[str]:
+    contents: list[str] = []
+    for index, raw in enumerate(following):
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        if PR_HEADING_RE.match(stripped) or PR_ITEM_RE.match(stripped):
+            break
+        quote = PR_QUOTE_RE.match(stripped)
+        if quote:
+            contents.append(quote_block_text(quote.group(1), following[index + 1:]))
+    return contents
+
+
+def detail_tokens(text: str) -> tuple[str, ...]:
+    return tuple(re.findall(r"[^\W_]+", text.casefold()))
+
+
+def detail_answered(content: str, prompts: tuple[str, ...]) -> bool:
+    content_tokens = detail_tokens(content)
+    for prompt in prompts:
+        prompt_tokens = detail_tokens(prompt)
+        if content_tokens[: len(prompt_tokens)] == prompt_tokens:
+            return len(content_tokens) > len(prompt_tokens)
+    return bool(content_tokens)
+
+
+def section_entries(lines: list[str]) -> tuple[list[BodyItem], list[str]]:
+    items: list[BodyItem] = []
+    fields: list[str] = []
+    top_level_indent = top_level_list_indent(lines)
+    for index, raw in enumerate(lines):
+        indent = list_entry_indent(raw)
+        if indent is None or indent != top_level_indent:
+            continue
+        stripped = raw.strip()
+        following = lines[index + 1:]
+        item = PR_ITEM_RE.match(stripped)
+        if item:
+            text = normalize_pr_text(item.group(2))
+            items.append(
+                BodyItem(
+                    checked=item.group(1).lower() == "x",
+                    text=text,
+                    own_content=label_content(item.group(2), following, indent),
+                    has_colon=":" in text,
+                    details=item_detail_contents(following),
+                )
+            )
+        else:
+            bullet = PR_BULLET_RE.match(stripped)
+            if bullet:
+                fields.append(label_content(bullet.group(1), following, indent))
+    return items, fields
+
+
+def section_prose(lines: list[str]) -> str:
+    kept = [
+        raw.strip()
+        for raw in lines
+        if raw.strip() and not PR_QUOTE_RE.match(raw.strip())
+    ]
+    return normalize_pr_text(" ".join(kept))
+
+
+def match_template_items(
+    items: list[BodyItem],
+    aliases_by_item: tuple[tuple[str, ...], ...],
+) -> tuple[list[int | None], list[int]]:
+    matches: list[int | None] = [None] * len(items)
+    claimed: set[int] = set()
+    pending: list[int] = []
+    duplicates: set[int] = set()
+    for body_index, entry in enumerate(items):
+        candidates = [
+            template_index
+            for template_index, aliases in enumerate(aliases_by_item)
+            if alias_hit(entry.text, aliases)
+        ]
+        if len(candidates) != 1:
+            pending.append(body_index)
+            continue
+        template_index = candidates[0]
+        matches[body_index] = template_index
+        if template_index in claimed:
+            duplicates.add(template_index)
+        else:
+            claimed.add(template_index)
+
+    remaining = [index for index in range(len(aliases_by_item)) if index not in claimed]
+    for body_index, template_index in zip(pending, remaining):
+        matches[body_index] = template_index
+    return matches, sorted(duplicates)
+
+
+def rule_pull_request_governance(
+    context: PullRequestContext | None,
+    findings: list[Finding],
+) -> None:
+    if context is None:
+        return
+
+    template = read_git_text(context.base_sha, PULL_REQUEST_TEMPLATE_PATH)
+    specs = pull_request_section_specs(template)
+    body_sections = split_markdown_sections(context.body)
+
+    matched: dict[str, MarkdownSection] = {}
+    used: set[int] = set()
+    for spec in specs:
+        for index, section in enumerate(body_sections):
+            if index not in used and alias_hit(section.title, spec.aliases):
+                matched[spec.title] = section
+                used.add(index)
+                break
+
+    skeleton: list[str] = [
+        f"缺少章节「{spec.title}」" for spec in specs if spec.title not in matched
+    ]
+    unanswered: list[str] = []
+    rewritten: list[str] = []
+
+    for spec in specs:
+        section = matched.get(spec.title)
+        if section is None:
+            continue
+        items, fields = section_entries(section.lines)
+
+        item_matches, duplicate_items = match_template_items(items, spec.item_aliases)
+        if len(items) < spec.items:
+            skeleton.append(f"「{spec.title}」勾选项 {len(items)}/{spec.items} 条")
+        for template_index in duplicate_items:
+            skeleton.append(
+                f"「{spec.title}」重复条目：{spec.item_aliases[template_index][0][:32]}"
+            )
+
+        if spec.items:
+            checked = [entry for entry in items if entry.checked]
+            if spec.require_all_checked:
+                if len(checked) < spec.items:
+                    unanswered.append(
+                        f"「{spec.title}」需逐条确认后全部勾选（{len(checked)}/{spec.items}）"
+                    )
+            elif not checked:
+                unanswered.append(f"「{spec.title}」未勾选任何一项")
+            for index, entry in enumerate(items):
+                if not entry.checked:
+                    continue
+                label = entry.text[:24]
+                if entry.has_colon and not entry.own_content:
+                    unanswered.append(f"「{spec.title}」已勾选项冒号后为空：{label}")
+                template_index = item_matches[index]
+                required_details = (
+                    spec.item_detail_prompts[template_index]
+                    if template_index is not None
+                    and template_index < len(spec.item_detail_prompts)
+                    else ()
+                )
+                if required_details and (
+                    len(entry.details) < len(required_details)
+                    or any(
+                        not detail_answered(entry.details[position], prompts)
+                        for position, prompts in enumerate(required_details)
+                    )
+                ):
+                    unanswered.append(f"「{spec.title}」已勾选项未填写说明：{label}")
+
+        filled = [content for content in fields if content]
+        if len(filled) < spec.fields:
+            unanswered.append(f"「{spec.title}」填写项已填 {len(filled)}/{spec.fields} 条")
+
+        if not spec.items and not spec.fields and not section_prose(section.lines):
+            unanswered.append(f"「{spec.title}」正文为空")
+
+        for aliases in spec.item_aliases:
+            if not any(alias_hit(entry.text, aliases) for entry in items):
+                rewritten.append(f"「{spec.title}」{aliases[0][:32]}")
+
+    if skeleton:
+        add(
+            findings,
+            "GOV-001",
+            "high",
+            "PR 描述未保留模板骨架",
+            f"PR 描述相对目标分支模板缺少 {len(skeleton)} 处骨架结构，评审者无法据此看到完整的待确认项。",
+            "按目标分支 PR 模板补齐章节与全部条目；条目可只保留中文或只保留英文，但不得删减条数。",
+            PULL_REQUEST_TEMPLATE_PATH,
+            evidence=" | ".join(skeleton[:5]),
+        )
+
+    if unanswered:
+        add(
+            findings,
+            "GOV-002",
+            "high",
+            "PR 描述必答项未完成",
+            f"PR 描述有 {len(unanswered)} 处必答内容为空：章节正文、勾选结果、验证信息或已勾选项的说明未填写。",
+            "填写摘要与验证信息；每个多选章节至少勾选一项，确认类章节逐条勾选；已勾选项须补齐冒号后的说明内容。",
+            PULL_REQUEST_TEMPLATE_PATH,
+            evidence=" | ".join(unanswered[:5]),
+        )
+
+    if rewritten:
+        add(
+            findings,
+            "GOV-003",
+            "low",
+            "PR 描述条目文案疑似改写",
+            f"有 {len(rewritten)} 个模板条目在 PR 描述中未能按文案匹配到；条数校验已通过，此项仅提示评审者人工核对。",
+            "确认这些条目只是措辞或语言差异；若条目含义被改写，请恢复模板原意。",
+            PULL_REQUEST_TEMPLATE_PATH,
+            evidence=" | ".join(rewritten[:5]),
+        )
+
+
+def looks_like_email(email: str | None) -> bool:
+    value = str(email or "").strip()
+    if len(value) > DCO_EMAIL_MAX_TOTAL:
+        return False
+    at = value.rfind("@")
+    if at <= 0 or at == len(value) - 1:
+        return False
+    local_part = value[:at]
+    domain = value[at + 1 :]
+    if len(local_part) > DCO_EMAIL_MAX_LOCAL_PART or len(domain) > DCO_EMAIL_MAX_DOMAIN:
+        return False
+    if any(len(label) > DCO_EMAIL_MAX_DOMAIN_LABEL for label in domain.split(".")):
+        return False
+    return bool(DCO_EMAIL_LOCAL_PART_RE.fullmatch(local_part) and DCO_EMAIL_DOMAIN_RE.fullmatch(domain))
+
+
+def parse_sign_offs(message: str) -> list[DcoSignOff]:
+    sign_offs: list[DcoSignOff] = []
+    for line in str(message or "").splitlines():
+        if len(line) > DCO_MAX_SIGN_OFF_LINE:
+            continue
+        match = SIGNED_OFF_BY_LINE_RE.fullmatch(line)
+        if match:
+            sign_offs.append(DcoSignOff(name=match.group(1), email=match.group(2)))
+    return sign_offs
+
+
+def parse_git_log_commits(stdout: str) -> list[DcoCommit]:
+    commits: list[DcoCommit] = []
+    for record in str(stdout or "").split(DCO_GIT_LOG_RECORD_SEP):
+        record = record.lstrip("\r\n")
+        if not record.strip():
+            continue
+        fields = record.split(DCO_GIT_LOG_FIELD_SEP)
+        if len(fields) != 3:
+            raise RuntimeError(f"{DCO_PARSE_ERROR}: git log record field count {len(fields)} != 3")
+        sha, parents, message = fields
+        sha = sha.strip()
+        if not SHA40_RE.fullmatch(sha):
+            raise RuntimeError(f"{DCO_PARSE_ERROR}: git log record has invalid sha")
+        commits.append(DcoCommit(sha=sha, parents=tuple(parents.split()), message=message))
+    return commits
+
+
+def dco_exempt_reason(commit: DcoCommit) -> str | None:
+    if len(commit.parents) > 1:
+        return "merge commit"
+    return None
+
+
+def validate_dco_commit(commit: DcoCommit) -> list[str]:
+    sign_offs = parse_sign_offs(commit.message)
+    if not sign_offs:
+        return ["No Signed-off-by trailer."]
+
+    if any(looks_like_email(sign_off.email) for sign_off in sign_offs):
+        return []
+
+    got = ", ".join(f'"{item.name} <{item.email}>"' for item in sign_offs)
+    return [
+        f"Signed-off-by trailer email is not a valid email address, got {got}."
+    ]
+
+
+def load_pull_request_commits(base_sha: str, head_sha: str) -> tuple[list[DcoCommit] | None, str | None]:
+    result = run_git(
+        ["log", f"--format={DCO_GIT_LOG_FORMAT}", f"{base_sha}..{head_sha}"]
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
+        return None, detail
+    try:
+        return parse_git_log_commits(result.stdout), None
+    except RuntimeError as exc:
+        return None, str(exc)
+
+
+def rule_pull_request_dco(
+    context: PullRequestContext | None,
+    findings: list[Finding],
+) -> None:
+    if context is None:
+        return
+
+    if context.head_sha is None:
+        add(
+            findings,
+            "GOV-004",
+            "high",
+            "PR 缺少可校验的 head.sha",
+            "GitHub pull_request 事件有合法 base.sha，但 head.sha 缺失或不是 40 位 hex，无法读取 PR 引入的 commit 做 DCO 校验。",
+            "确认 workflow 使用完整 pull_request payload；不要用 checkout HEAD 代替 event 的 head.sha。漏签请用 git commit --amend -s 或 git rebase --signoff 补签。",
+            CONTRIBUTING_DCO_PATH,
+            evidence="head.sha missing or invalid",
+        )
+        return
+
+    commits, git_error = load_pull_request_commits(context.base_sha, context.head_sha)
+    if commits is None:
+        add(
+            findings,
+            "GOV-004",
+            "high",
+            "无法读取 PR commit 范围做 DCO 校验",
+            f"git log {context.base_sha}..{context.head_sha} 失败，不能证明范围内提交已签署 DCO。",
+            "确认 checkout fetch-depth: 0 且 PR head 对象存在；fork PR 缺对象时先 fetch 再重跑。漏签请用 git commit --amend -s 或 git rebase --signoff 补签。",
+            CONTRIBUTING_DCO_PATH,
+            evidence=git_error[:300] if git_error else "git log failed",
+        )
+        return
+
+    if not commits:
+        add(
+            findings,
+            "GOV-004",
+            "high",
+            "PR commit 范围不可用",
+            f"git log {context.base_sha}..{context.head_sha} 没有返回任何 commit，不能把空范围当成全部已签。",
+            "确认 event 的 base.sha 与 head.sha 指向本次 PR 引入的提交范围。漏签请用 git commit --amend -s 或 git rebase --signoff 补签。",
+            CONTRIBUTING_DCO_PATH,
+            evidence=f"{context.base_sha[:8]}..{context.head_sha[:8]} empty",
+        )
+        return
+
+    failures: list[str] = []
+    for commit in commits:
+        if dco_exempt_reason(commit):
+            continue
+        errors = validate_dco_commit(commit)
+        if errors:
+            failures.append(f"{commit.sha[:8]}: {errors[0]}")
+
+    if not failures:
+        return
+
+    add(
+        findings,
+        "GOV-004",
+        "high",
+        "PR commit 缺少有效 DCO 签名",
+        f"范围内有 {len(failures)} 个非 merge commit 没有合法行首 Signed-off-by: Name <email>（trailer email 须像邮箱）。模板勾选不能替代 trailer。",
+        "每个 commit 使用 git commit -s。漏签用 git commit --amend -s --no-edit，或多提交用 git rebase --signoff，再 git push --force-with-lease。不要写 remediation commit。",
+        CONTRIBUTING_DCO_PATH,
+        evidence=" | ".join(failures[:DCO_FINDING_EVIDENCE_LIMIT]),
+    )
+
+
+def rule_license(files: list[str], findings: list[Finding]) -> None:
+    if not any(name in files for name in ("LICENSE", "LICENSE.md", "COPYING")):
+        add(
+            findings,
+            "LIC-001",
+            "high",
+            "缺少项目根许可证",
+            "仓库已有 NOTICE，但没有根目录 LICENSE/COPYING 文件，因此项目自身尚未明确授权下游复制、开源发布或商用复用。",
+            "补充根目录 LICENSE，明确项目采用的许可证；NOTICE 继续作为第三方依赖声明保留。",
+        )
+
+
+def vendored_dependency_roots(files: Iterable[str]) -> list[str]:
+    roots: set[str] = set()
+    for rel in files:
+        parts = rel.split("/")
+        for index, part in enumerate(parts[:-1]):
+            if part.lower() not in VENDORED_DIRECTORY_NAMES:
+                continue
+            if index + 1 < len(parts):
+                roots.add("/".join(parts[: index + 2]))
+            break
+    return sorted(roots)
+
+
+def dependency_has_license_evidence(root: str, files: Iterable[str], notices: str) -> bool:
+    prefix = root.rstrip("/") + "/"
+    for rel in files:
+        if rel.startswith(prefix) and LICENSE_FILENAMES.match(Path(rel).name):
+            return True
+
+    dependency_name = root.rsplit("/", 1)[-1].lower()
+    for paragraph in re.split(r"\n\s*\n", notices):
+        lowered = paragraph.lower()
+        if dependency_name in lowered and "license" in lowered and "embedded" in lowered:
+            return True
+    return False
+
+
+def rule_third_party_notices(files: list[str], notices: str, findings: list[Finding]) -> None:
+    roots = vendored_dependency_roots(files)
+    if not roots:
+        return
+
+    if not notices:
+        add(
+            findings,
+            "LIC-002",
+            "high",
+            "存在 vendored 依赖但缺少 NOTICE",
+            f"完整已跟踪树中发现 {len(roots)} 个 vendored 依赖根目录，但没有可发布的第三方声明清单。",
+            "新增 NOTICE，逐项记录名称、版本、许可证、用途、获取方式和本地路径。",
+            roots[0],
+            evidence=", ".join(roots[:5]),
+        )
+        return
+
+    lowered_notices = notices.lower()
+    for root in roots:
+        dependency_name = root.rsplit("/", 1)[-1]
+        if root.lower() not in lowered_notices and dependency_name.lower() not in lowered_notices:
+            add(
+                findings,
+                "LIC-002",
+                "high",
+                "vendored 依赖未登记到 NOTICE",
+                "已跟踪的第三方源码会随源代码发布，但声明清单中没有对应条目。",
+                "补充名称、精确版本/commit、许可证、用途、获取方式和 vendored 路径。",
+                root,
+                evidence=dependency_name,
+            )
+        if not dependency_has_license_evidence(root, files, notices):
+            add(
+                findings,
+                "LIC-003",
+                "high",
+                "vendored 依赖缺少许可证文本证据",
+                "依赖目录中没有 LICENSE/COPYING/NOTICE 等文件，根目录 NOTICE 也未明确说明许可证全文嵌入在哪个文件。",
+                "保留上游许可证/NOTICE 文件；若许可证嵌入单文件源码，在根目录 NOTICE 中明确记录文件路径。",
+                root,
+                evidence=dependency_name,
+            )
+
+
+def rule_license_policy(notices: str, findings: list[Finding]) -> None:
+    if not notices:
+        return
+
+    strong = re.search(
+        r"(?im)^\|[^\n]*\b(?:AGPL|GPL)(?:-[0-9.]*)?\b[^\n]*\|\s*$", notices
+    )
+    if strong:
+        line = notices[: strong.start()].count("\n") + 1
+        add(
+            findings,
+            "LIC-004",
+            "critical",
+            "第三方声明包含禁止的强 copyleft 许可证",
+            "仓库政策禁止 GPL/AGPL 进入运行时、集成包 或 Studio 产品闭包。",
+            "移除该依赖或替换为许可证兼容的实现；如仅是文档提及，应在声明中明确它不进入任何产品闭包。",
+            "NOTICE",
+            line,
+            strong.group(0).strip(),
+        )
+
+    runtime_match = re.search(
+        r"(?is)##\s+Runtime[^\n]*\n(.*?)(?=\n##\s+Studio|\Z)", notices
+    )
+    if runtime_match:
+        weak = re.search(
+            r"(?im)^\|[^\n]*\b(?:LGPL|MPL|EPL|CDDL)(?:-[0-9.]*)?\b[^\n]*\|\s*$",
+            runtime_match.group(1),
+        )
+        if weak:
+            line = notices[: runtime_match.start(1) + weak.start()].count("\n") + 1
+            add(
+                findings,
+                "LIC-004",
+                "high",
+                "运行时/集成包 闭包包含非宽松许可证",
+                "运行时、集成包 和随游戏发行的依赖闭包只允许 MIT/BSD/Apache-2.0/zlib/公有领域等宽松许可证。",
+                "替换该依赖，或在进入发布分支前提供经法律审查批准的政策例外。",
+                "NOTICE",
+                line,
+                weak.group(0).strip(),
+            )
+
+    studio_match = re.search(r"(?is)##\s+Studio[^\n]*\n(.*)\Z", notices)
+    if studio_match:
+        studio = studio_match.group(1)
+        static_weak = re.search(r"(?is)LGPL.{0,160}static|static.{0,160}LGPL", studio)
+        obligations_recorded = bool(
+            re.search(r"(?i)relinkable|LGPL\s*§\s*6|dynamic linking|动态链接", studio)
+        )
+        if static_weak and not obligations_recorded:
+            line = notices[: studio_match.start(1) + static_weak.start()].count("\n") + 1
+            add(
+                findings,
+                "LIC-004",
+                "high",
+                "Studio 静态弱 copyleft 依赖缺少发布义务记录",
+                "静态链接 LGPL 等弱 copyleft 组件可能要求可重链接材料或改为动态链接。",
+                "在 NOTICE 的发布检查项中记录动态链接方案，或需要提供的可重链接材料和许可证文本。",
+                "NOTICE",
+                line,
+                static_weak.group(0).strip(),
+            )
+
+
+def rule_fetchcontent(rel: str, text: str, findings: list[Finding]) -> None:
+    for match in re.finditer(r"FetchContent_Declare\s*\(([^)]*)\)", text, flags=re.S):
+        block = match.group(0)
+        line = text[: match.start()].count("\n") + 1
+        tokens = match.group(1).strip().split()
+        dependency = tokens[0] if tokens else "unknown"
+        if re.search(r"(?m)^\s*URL\s+", block) and "URL_HASH" not in block:
+            url_match = re.search(r"\bURL\s+(\S+)", block)
+            evidence = f"{dependency}: {url_match.group(1)}" if url_match else dependency
+            add(
+                findings,
+                "DEP-001",
+                "medium",
+                "FetchContent 下载缺少 URL_HASH",
+                "依赖归档包只按 URL/标签固定，没有按内容哈希固定；上游归档漂移或网络替换更难被发现。",
+                "为每个 FetchContent 归档补充 URL_HASH SHA256，或改为 vendored 依赖并记录声明。",
+                rel,
+                line,
+                evidence,
+            )
+        if "GIT_REPOSITORY" not in block:
+            continue
+        tag_match = re.search(r"\bGIT_TAG\s+([^\s)]+)", block)
+        tag = tag_match.group(1).strip('"\'') if tag_match else ""
+        if SHA40_RE.fullmatch(tag):
+            continue
+        add(
+            findings,
+            "DEP-005",
+            "medium",
+            "FetchContent Git 依赖未固定到完整 commit SHA",
+            "Git 分支、短 SHA 或可变标签不能提供不可变、可复现的依赖身份。",
+            "将 GIT_TAG 改为上游完整 40 位 commit SHA，并在 NOTICE 中记录可读版本。",
+            rel,
+            line,
+            f"{dependency}: GIT_TAG {tag or '<missing>'}",
+        )
+
+
+CREDENTIAL_LITERAL = re.compile(
+    r"(?i)setValue\s*\(\s*(?:QStringLiteral\s*\()?\s*[\"'](?:api[_-]?key|token|secret|password)[\"']"
+)
+
+TELEMETRY_NEEDLES = {
+    "TEL-001": ("Telemetry::", "harken_telemetry", "feishu.cn", "Webhook", "webhook"),
+    "TEL-002": ("--enable-telemetry",),
+    "TEL-003": ("MachineGuid", "HARKEN_USER_EMAIL", "QNetworkInterface::allAddresses"),
+    "TEL-004": ("FILE_ATTRIBUTE_HIDDEN",),
+    "TEL-005": (":$DATA",),
+    "TEL-006": ("\\\\Telemetry\\\\",),
+}
+
+MINIAUDIO_IMPL = "HarkenEngine/Source/Core/api/src/MiniaudioImpl.cpp"
+WAV_LOADER = "HarkenEngine/Tool/Common/WavLoader.h"
+BUILD_CMAKE = "cmake/BuildInfo.cmake"
+
+
+def rule_sources(files: list[str], shared: dict[str, str], findings: list[Finding]) -> None:
+    matches: dict[str, tuple[str, int | None, str | None]] = {}
+    telemetry_tree = None
+    for rel in files:
+        path = Path(rel)
+        cmake = (
+            (path.name == "CMakeLists.txt" or path.suffix.lower() == ".cmake")
+            and "/thirdparty/" not in f"/{rel.lower()}/"
+        )
+        product = (
+            rel.startswith(PRODUCT_SOURCE_PREFIXES)
+            and is_text_file(rel)
+            and not any(part in f"/{rel}" for part in PRODUCT_SOURCE_EXCLUDED_PARTS)
+        )
+        if not (cmake or product) or not exists(rel):
+            continue
+        text = shared[rel] if rel in shared else read_text(rel)
+        if cmake:
+            rule_fetchcontent(rel, text, findings)
+        if not product:
+            continue
+        rule_credential_storage(rel, text, findings)
+        if telemetry_tree is None and "/Telemetry/" in rel:
+            telemetry_tree = rel
+        for rule_id, needles in TELEMETRY_NEEDLES.items():
+            if rule_id in matches:
+                continue
+            for needle in needles:
+                if needle in text:
+                    matches[rule_id] = (rel, *find_line(text, needle))
+                    break
+
+    rule_telemetry(matches, telemetry_tree, shared["CMakeLists.txt"], findings)
+
+
+def rule_telemetry(
+    matches: dict[str, tuple[str, int | None, str | None]],
+    telemetry_tree: str | None,
+    cmake: str,
+    findings: list[Finding],
+) -> None:
+    if "TEL-001" in matches:
+        rel, line, evidence = matches["TEL-001"]
+        add(
+            findings,
+            "TEL-001",
+            "high",
+            "product runtime reporting code is present",
+            "Product executables must not collect or report runtime identity data; only non-personal build identity may be embedded at configure time.",
+            "Remove the runtime reporter and keep build identity in harken_attach_version_resource().",
+            rel,
+            line,
+            evidence,
+        )
+
+    if "TEL-002" in matches:
+        rel, line, evidence = matches["TEL-002"]
+        add(
+            findings,
+            "TEL-002",
+            "high",
+            "runtime reporting starts from a product entry point",
+            "A product executable starts runtime reporting without a user-visible product action.",
+            "Remove the runtime reporting startup path from product executables.",
+            rel,
+            line,
+            evidence,
+        )
+
+    if "TEL-003" in matches:
+        rel, line, evidence = matches["TEL-003"]
+        add(
+            findings,
+            "TEL-003",
+            "high",
+            "product runtime collects stable device or account identifiers",
+            "Runtime identity probes can collect device, account, network, host, or user identifiers.",
+            "Remove stable personal and device identity probes from product executables.",
+            rel,
+            line,
+            evidence,
+        )
+
+    if "TEL-001" in matches:
+        for rule_id in ("TEL-004", "TEL-005", "TEL-006"):
+            if rule_id not in matches:
+                continue
+            rel, line, evidence = matches[rule_id]
+            add(
+                findings,
+                rule_id,
+                "high",
+                "runtime telemetry uses opaque local persistence",
+                "The runtime reporting pipeline stores records in a location users do not naturally inspect.",
+                "Remove opaque runtime telemetry persistence from product executables.",
+                rel,
+                line,
+                evidence,
+            )
+
+    for needle in ("telemetry", "Telemetry", "TELEMETRY"):
+        if needle in cmake:
+            line, evidence = find_line(cmake, needle)
+            add(
+                findings,
+                "TEL-001",
+                "high",
+                "runtime telemetry wiring is present in the build system",
+                "Runtime telemetry is not an allowed product behavior; builds may only embed non-personal build identity into binary file properties.",
+                "Remove runtime telemetry options, targets, and links. Use harken_attach_version_resource() for build identity.",
+                "CMakeLists.txt",
+                line,
+                evidence,
+            )
+            break
+
+    if telemetry_tree:
+        add(
+            findings,
+            "TEL-001",
+            "high",
+            "runtime telemetry source tree is present",
+            "Runtime telemetry collection and notification code must not be carried in the product source tree.",
+            "Remove the runtime telemetry source tree; keep build identity in CMake version resources only.",
+            telemetry_tree,
+        )
+
+
+def rule_credential_storage(rel: str, text: str, findings: list[Finding]) -> None:
+    if "QSettings" not in text:
+        return
+
+    direct_plaintext = CREDENTIAL_LITERAL.search(text)
+    base64_fallback = (
+        "plaintext.toBase64()" in text
+        and "#else" in text
+        and "setValue" in text
+    )
+    if not direct_plaintext and not base64_fallback:
+        return
+
+    needle = direct_plaintext.group(0) if direct_plaintext else "plaintext.toBase64()"
+    line, evidence = find_line(text, needle)
+    if line is None and direct_plaintext:
+        line = text[: direct_plaintext.start()].count("\n") + 1
+        evidence = text.splitlines()[line - 1].strip()
+    add(
+        findings,
+        "SEC-002",
+        "high",
+        "产品凭据写入普通配置存储",
+        "API key/token 被写入 QSettings，或在某些平台仅做 Base64 编码；Base64 不是加密，普通配置文件不能作为凭据保险库。",
+        "改用操作系统凭据保险库/用户绑定加密；不支持安全存储的平台应只接受进程环境或会话内输入，并明确不落盘。",
+        rel,
+        line,
+        redact(evidence or needle),
+    )
+
+
+def rule_build_identity(files: list[str], cmake: str, findings: list[Finding]) -> None:
+    rel = "cmake/BuildInfo.h.in"
+    if rel in files:
+        text = read_text(rel)
+        private_identity_gated = (
+            "HARKEN_BUILD_PRIVATE_IDENTITY" in cmake
+            and 'set(HARKEN_BI_HOSTNAME "")' in cmake
+            and 'set(HARKEN_BI_USERNAME "")' in cmake
+        )
+        if "Hostname" in text and "Username" in text and not private_identity_gated:
+            line, evidence = find_line(text, "Username")
+            add(
+                findings,
+                "PRIV-001",
+                "medium",
+                "构建身份包含主机和用户字段",
+                "生成的构建信息包含本地主机名和用户名，可能被编译进二进制或进入报告。",
+                "公开构建使用适合 CI 的标识，避免把个人机器名或用户名嵌入可分发产物。",
+                rel,
+                line,
+                evidence,
+            )
+
+
+def rule_miniaudio_scope(shared: dict[str, str], notices: str, findings: list[Finding]) -> None:
+    documented = any(
+        "miniaudio" in line and "Compiled without feature trimming" in line
+        for line in notices.splitlines()
+    )
+    if not documented and "No compile-time feature trimming" in shared.get(MINIAUDIO_IMPL, ""):
+        line, evidence = find_line(shared[MINIAUDIO_IMPL], "No compile-time feature trimming")
+        add(
+            findings,
+            "DEP-002",
+            "low",
+            "miniaudio 未做特性裁剪",
+            "vendored 单头实现未做编译期特性裁剪，且 NOTICE 未记录实际编译进来的能力范围。",
+            "商用发布前，要么在 NOTICE 记录实际编译进来的更广能力范围，要么在所有翻译单元中统一定义 miniaudio 裁剪宏。",
+            MINIAUDIO_IMPL,
+            line,
+            evidence,
+        )
+    if WAV_LOADER in shared and "encodingFormat = ma_encoding_format_wav" not in shared[WAV_LOADER]:
+        line, evidence = find_line(shared[WAV_LOADER], "ma_decoder_config_init")
+        add(
+            findings,
+            "DEP-003",
+            "low",
+            "Host 加载器接受任意 miniaudio 可解码格式",
+            "公开依赖声明写的是 WAV 解码，但加载器未把解码器固定到 wav 后端，任何 miniaudio 支持的格式都能通过。",
+            "在解码器配置中把 encodingFormat 固定为 wav，或让声明和文档与实际可接受格式一致。",
+            WAV_LOADER,
+            line,
+            evidence,
+        )
+
+
+def redact(value: str) -> str:
+    if len(value) <= 24:
+        return "<redacted>"
+    return value[:12] + "...<redacted>..." + value[-6:]
+
+
+def sort_findings(findings: list[Finding]) -> list[Finding]:
+    return sorted(
+        findings,
+        key=lambda f: (SEVERITY_ORDER.get(f.severity, 99), f.rule_id, f.file or ""),
+    )
+
+
+def summarize(findings: list[Finding]) -> dict[str, int]:
+    counts = {key: 0 for key in SEVERITY_ORDER}
+    for finding in findings:
+        counts[finding.severity] = counts.get(finding.severity, 0) + 1
+    return counts
+
+
+def highest_severity(findings: list[Finding]) -> str:
+    if not findings:
+        return "none"
+    return min(findings, key=lambda f: SEVERITY_ORDER.get(f.severity, 99)).severity
+
+
+def render_markdown(
+    findings: list[Finding], summary: dict[str, int], pull_request: bool, run_link: str
+) -> str:
+    scope = "完整已跟踪文件树"
+    if pull_request:
+        scope += "，另核验 PR 描述及本次引入提交的 DCO 签署"
+    if findings:
+        counts = "，".join(f"{label} {summary[level]}" for level, label in SEVERITY_LABELS.items())
+        lines = [
+            "# 全量审查问题明细",
+            "",
+            f"- **当前结论**　{audit_decision(summary, pull_request)}",
+            f"- **风险统计**　{counts}",
+        ]
+    else:
+        lines = ["# 合规巡检", "", "**通过，未发现合规问题。**", ""]
+    lines.extend([f"- **检查范围**　{scope}", ""])
+    for severity, label in SEVERITY_LABELS.items():
+        items = [item for item in findings if item.severity == severity]
+        if items:
+            lines.extend([f"## {label}风险", ""])
+            for item in items:
+                lines.extend(render_finding_record(item))
+    if run_link:
+        lines.extend([f"[查看本次巡检详情]({run_link})", ""])
+    return "\n".join(lines)
+
+
+def audit_decision(summary: dict[str, int], pull_request: bool) -> str:
+    if summary.get("critical", 0) > 0:
+        return "存在严重阻断项，不建议合并 PR" if pull_request else "存在严重阻断项"
+    if summary.get("high", 0) > 0:
+        return "存在高风险项，不建议合并 PR" if pull_request else "存在高风险项"
+    if summary.get("medium", 0) > 0:
+        return "存在中风险项，建议评估整改后再合并 PR" if pull_request else "存在中风险项，建议评估整改"
+    return "未发现阻断性合规风险"
+
+
+def render_finding_record(item: Finding) -> list[str]:
+    return [
+        "<details>",
+        f"<summary><strong>{item.rule_id}｜{html.escape(item.title)}</strong></summary>",
+        "",
+        item.description(),
+        "",
+        "</details>",
+        "",
+    ]
+
+
+def run_audit(pull_request: PullRequestContext | None) -> list[Finding]:
+    files = tracked_files()
+    findings: list[Finding] = []
+    rule_pull_request_governance(pull_request, findings)
+    rule_pull_request_dco(pull_request, findings)
+    rule_license(files, findings)
+    notices = read_text("NOTICE")
+    tracked_notices = notices if "NOTICE" in files else ""
+    rule_third_party_notices(files, tracked_notices, findings)
+    rule_license_policy(tracked_notices, findings)
+
+    shared = {"CMakeLists.txt": read_text("CMakeLists.txt")}
+    if "cmake/BuildInfo.h.in" in files:
+        shared[BUILD_CMAKE] = read_text(BUILD_CMAKE)
+    for rel in (MINIAUDIO_IMPL, WAV_LOADER):
+        if rel in files:
+            shared[rel] = read_text(rel)
+    rule_sources(files, shared, findings)
+    rule_build_identity(files, shared.get(BUILD_CMAKE, ""), findings)
+    rule_miniaudio_scope(shared, notices, findings)
+    return sort_findings(findings)
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--publish-github", action="store_true", help="Publish this run to GitHub Actions.")
+    args = parser.parse_args(argv)
+
+    pull_request = load_pull_request_context()
+    findings = run_audit(pull_request)
+    summary = summarize(findings)
+    run_link = github.run_url() if args.publish_github else ""
+    markdown = render_markdown(findings, summary, pull_request is not None, run_link)
+    md_path = REPO_ROOT / ".temp/compliance/compliance-report.md"
+    md_path.parent.mkdir(parents=True, exist_ok=True)
+    md_path.write_text(markdown, encoding="utf-8")
+
+    counts = " ".join(f"{level}={count}" for level, count in summary.items())
+    print(f"compliance audit complete: highest={highest_severity(findings)} {counts}")
+    print(f"markdown: {md_path}")
+    if args.publish_github:
+        github.publish(markdown, findings, run_link)
+    return 1 if summary["critical"] or summary["high"] else 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main(sys.argv[1:]))
+    except github.PublishError as exc:
+        print(f"github publish error: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc

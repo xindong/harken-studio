@@ -79,13 +79,12 @@ bool openSourceFile(QFile& file, bool attributesOnly)
 #endif
 }
 
-FileState fileState(const QFile& file, bool source)
+#if defined(Q_OS_WIN)
+static FileState fileStateForHandle(HANDLE handle, bool source)
 {
     FileState result;
     QDataStream stream(&result.identity, QIODevice::WriteOnly);
     stream.setVersion(QDataStream::Qt_6_0);
-#if defined(Q_OS_WIN)
-    const auto handle = reinterpret_cast<HANDLE>(_get_osfhandle(file.handle()));
     FILE_BASIC_INFO basic{};
     FILE_STANDARD_INFO standard{};
     FILE_ID_INFO id{};
@@ -113,7 +112,18 @@ FileState fileState(const QFile& file, bool source)
             && (type == QStringLiteral("NTFS") || type == QStringLiteral("ReFS"))
             && appendSourceJournalState(handle, stream);
     }
+    return result;
+}
+#endif
+
+FileState fileState(const QFile& file, bool source)
+{
+#if defined(Q_OS_WIN)
+    return fileStateForHandle(reinterpret_cast<HANDLE>(_get_osfhandle(file.handle())), source);
 #elif defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
+    FileState result;
+    QDataStream stream(&result.identity, QIODevice::WriteOnly);
+    stream.setVersion(QDataStream::Qt_6_0);
     struct stat info{};
     if (fstat(file.handle(), &info) != 0 || !S_ISREG(info.st_mode)) return {};
 #if defined(Q_OS_MACOS)
@@ -139,8 +149,12 @@ FileState fileState(const QFile& file, bool source)
                 || type == 0x01021994 || type == 0x2FC12FC1);
 #endif
     }
-#endif
     return result;
+#else
+    Q_UNUSED(file);
+    Q_UNUSED(source);
+    return {};
+#endif
 }
 
 QByteArray sourceFileState(const QFile& file, bool* reusable)
@@ -148,6 +162,26 @@ QByteArray sourceFileState(const QFile& file, bool* reusable)
     const auto state = fileState(file, true);
     if (reusable) *reusable = state.reusable;
     return state.identity;
+}
+
+QByteArray querySourceFileState(const QString& path, bool* reusable)
+{
+    if (reusable) *reusable = false;
+#if defined(Q_OS_WIN)
+    const auto handle = CreateFileW(reinterpret_cast<LPCWSTR>(path.utf16()),
+        FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return {};
+    const auto state = fileStateForHandle(handle, true);
+    CloseHandle(handle);
+    if (reusable) *reusable = state.reusable;
+    return state.identity;
+#else
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    return sourceFileState(file, reusable);
+#endif
 }
 
 QByteArray outputFileState(const QFile& file)

@@ -45,7 +45,8 @@ std::optional<ClipLedger> convertClipLedger(const ClipLedger& source,
                                             QString* error = nullptr);
 TimelineValidation validateClipPlacement(ProjectManager* projectManager,
                                          ProjectItem* track,
-                                         const ClipLedger& clips);
+                                         const ClipLedger& clips,
+                                         ProjectItem* parentOverride = nullptr);
 
 ActionResult replaceClips(ProjectManager* projectManager,
                           ProjectItem* track,

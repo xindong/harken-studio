@@ -224,7 +224,7 @@ bool validateGridRowTargets(const ProjectItem& owner, const Grid& grid,
         if (error) {
             *error = QStringLiteral(
                 "Container '%1' %2 grid row %3 target %4 is not a direct child")
-                .arg(owner.name, QLatin1String(kind))
+                .arg(owner.name(), QLatin1String(kind))
                 .arg(i)
                 .arg(target.toString(QUuid::WithoutBraces));
         }

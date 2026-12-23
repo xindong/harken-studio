@@ -8,9 +8,9 @@
 #include "LanguageContextService.h"
 #include "PlatformContextService.h"
 #include "SoundSourceEditing.h"
+#include "ObjectRegistry.h"
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
-#include "ProjectObjectIndex.h"
 #include "Components/VAttenuation.h"
 #include "Components/VBus.h"
 #include "Components/VMixNode.h"
@@ -74,21 +74,17 @@ void SelectionRouter::onProjectItemSelected(ProjectItem* item)
     routeSelection(item, false, nullptr, items, source);
 }
 
-void SelectionRouter::onBlueprintNodeSelected(uint32_t anchorId)
+void SelectionRouter::onBlueprintNodeSelected(const QUuid& anchorGuid)
 {
-    auto& manager = ProjectManager::instance();
-    auto* item = manager.findItemByObjectID(anchorId);
-    if (!item) item = manager.findBusItem(anchorId);
+    auto* item = ProjectManager::instance().findItemByGuid(anchorGuid);
     const auto placement = blueprintCanvas_->selectedPlacementContext();
     routeSelection(item, false, placement ? &*placement : nullptr,
                     blueprintCanvas_->selectedProjectItems(), blueprintCanvas_);
 }
 
-void SelectionRouter::onBlueprintNodeDoubleClicked(uint32_t anchorId)
+void SelectionRouter::onBlueprintNodeDoubleClicked(const QUuid& anchorGuid)
 {
-    auto& manager = ProjectManager::instance();
-    auto* item = manager.findItemByObjectID(anchorId);
-    if (!item) item = manager.findBusItem(anchorId);
+    auto* item = ProjectManager::instance().findItemByGuid(anchorGuid);
     const auto placement = blueprintCanvas_->selectedPlacementContext();
     activateItem(item, placement ? &*placement : nullptr);
 }
@@ -107,34 +103,34 @@ void SelectionRouter::routeSelection(ProjectItem* item, bool reveal, const QObje
 bool SelectionRouter::revealProjectObject(harken::studio::types::ObjectId id)
 {
     auto& manager = ProjectManager::instance();
-    const auto index = ProjectObjectIndex::fromProject(manager.currentProject());
-    const auto* location = index.find(id);
-    if (!location || !host_) return false;
-    auto* owner = manager.findItemByGuid(location->ownerGuid);
-    if (!owner) return false;
+    ProjectData* project = manager.currentProject();
+    if (!project || !host_) return false;
+    const ObjectEntry* entry = project->registry().entry(authoringUuid(id));
+    if (!entry || !entry->item) return false;
+    ProjectItem* owner = entry->item;
     routeSelection(owner, true);
     if (projectExplorer_) projectExplorer_->pingProjectItem(owner);
-    switch (location->kind) {
-    case ProjectObjectLocation::Kind::Item:
+    switch (entry->kind) {
+    case ObjectKind::Item:
         activateItem(owner);
         return true;
-    case ProjectObjectLocation::Kind::Effect:
+    case ObjectKind::Effect:
         host_->openOrFocusInspectorForItem(owner);
         return true;
-    case ProjectObjectLocation::Kind::Binding: {
+    case ObjectKind::Binding: {
         const auto* mix = owner->comp<VMixNode>();
         const auto* binding = mix ? mix->bindings.find(id) : nullptr;
         if (!binding) return false;
-        const auto selection = CurveSelection::binding(owner->guid, binding->address, id);
+        const auto selection = CurveSelection::binding(owner->guid(), binding->address, id);
         selectCurve(selection);
         return host_->openCurveEditor(selection) != nullptr;
     }
-    case ProjectObjectLocation::Kind::Clip:
-    case ProjectObjectLocation::Kind::Marker: {
+    case ObjectKind::Clip:
+    case ObjectKind::Marker: {
         auto* timeline = qobject_cast<TimelineEditorPanel*>(
             host_->openStandaloneEditor(QStringLiteral("TimelineEditor"), owner));
         if (!timeline) return false;
-        return location->kind == ProjectObjectLocation::Kind::Clip
+        return entry->kind == ObjectKind::Clip
             ? timeline->revealClip(authoringUuid(id))
             : timeline->revealMarker(authoringUuid(id));
     }
@@ -153,10 +149,10 @@ void SelectionRouter::routeSelection(ProjectItem* item, bool reveal,
         return;
     }
 
-    activeItemGuid_ = item->guid;
+    activeItemGuid_ = item->guid();
     emit selectionChanged(item);
     emit auditionTargetRequested(item);
-    emit statusMessage(tr("Selected: %1").arg(item->name));
+    emit statusMessage(tr("Selected: %1").arg(item->name()));
     reconcileCurveSelection(item);
 
     if (host_) {
@@ -178,7 +174,7 @@ void SelectionRouter::routeSelection(ProjectItem* item, bool reveal,
             if (ip) {
                 if (placement) ip->showItemInspector(item, *placement);
                 else ip->showItemInspector(item);
-                ip->setConversionSelection(items);
+                ip->setFieldGroupSelection(items);
             }
 
             bringUpInspector();
@@ -198,7 +194,7 @@ void SelectionRouter::routeSelection(ProjectItem* item, bool reveal,
                 case ProjectItem::Type::Bus:
                 {
                     if (item->comp<VBus>()) {
-                        host_->syncBusSelectionViews(item->objectID);
+                        host_->syncBusSelectionViews(item->guid());
                     } else {
                         surfaceInspector = false;
                     }
@@ -252,7 +248,7 @@ void SelectionRouter::selectCurve(const CurveSelection& selection)
         if (!binding)
             return;
         curveSelection_ = CurveSelection::binding(
-            host->guid, binding->address, binding->runtimeId());
+            host->guid(), binding->address, binding->runtimeId());
         emit curveSelectionChanged(curveSelection_);
         return;
     }
@@ -272,14 +268,14 @@ void SelectionRouter::selectCurve(const CurveSelection& selection)
     if (!attenuation || !attenuation->dimension(selection.dimension))
         return;
     curveSelection_ = CurveSelection::attenuation(
-        attenuation->hostItem()->guid, attenuation->hostItem()->name, selection.dimension);
+        attenuation->hostItem()->guid(), attenuation->hostItem()->name(), selection.dimension);
     emit curveSelectionChanged(curveSelection_);
 }
 
 void SelectionRouter::reconcileCurveSelection(ProjectItem* item)
 {
     if (curveSelection_.hasBinding()) {
-        if (item && item->guid == curveSelection_.hostGuid)
+        if (item && item->guid() == curveSelection_.hostGuid)
             return;
         curveSelection_ = {};
         emit curveSelectionChanged({});

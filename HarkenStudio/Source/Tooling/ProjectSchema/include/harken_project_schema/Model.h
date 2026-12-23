@@ -301,13 +301,13 @@ struct EffectNode {
     std::vector<EffectParam> params;
     harken::studio::types::ObjectId effectId{};
     std::uint32_t flags = 0;
-    harken::studio::types::ObjectId presetId{};
+    harken::studio::types::ObjectId sharedEffectId{};
 };
 
 inline bool operator==(const EffectNode& a, const EffectNode& b) {
     return a.nodeId == b.nodeId && a.effectType == b.effectType &&
            a.params == b.params && a.effectId == b.effectId && a.flags == b.flags
-           && a.presetId == b.presetId;
+           && a.sharedEffectId == b.sharedEffectId;
 }
 inline bool operator!=(const EffectNode& a, const EffectNode& b) {
     return !(a == b);
@@ -391,7 +391,6 @@ struct PlayablePropertyPayloadV1 {
     float volume = 0.0f;
     float pitch = 0.0f;
     std::uint32_t loopCount = 1;
-    std::uint32_t streamingMode = 0;
     float outputBusVolume = 0.0f;
     std::vector<Send> sends;
     harken::studio::types::ObjectId outputBusRef{};

@@ -2,6 +2,7 @@
 
 #include "Core/PlatformLocalState.h"
 
+#include <QPointer>
 #include <QUuid>
 #include <QWidget>
 
@@ -29,14 +30,16 @@ class PlatformLocalMarker final : public QWidget
 
 public:
     enum class State { None, OtherPlatform, CurrentPlatform };
+    enum class Surface { Field, TableFrame, TableHeader };
 
-    explicit PlatformLocalMarker(QWidget* parent = nullptr);
+    explicit PlatformLocalMarker(QWidget* parent = nullptr, Surface surface = Surface::Field);
 
     void setValueFormatter(std::function<QString(const QVariant&)> formatter);
     void setValuesView(PlatformValuesView view);
     void bind(const ProjectItem* item, const std::optional<PlatformLocalAddress>& address);
     void setEditable(bool editable);
     void setEdges(Qt::Edges edges);
+    void setField(QWidget* field);
     void refresh();
     State state() const { return state_; }
 
@@ -46,6 +49,7 @@ signals:
     void localChanged();
 
 protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void contextMenuEvent(QContextMenuEvent* event) override;
     void enterEvent(QEnterEvent* event) override;
@@ -62,10 +66,12 @@ private:
     std::optional<PlatformLocalAddress> address_;
     std::function<QString(const QVariant&)> formatter_;
     PlatformValuesView valuesView_;
+    Surface surface_;
     State state_ = State::None;
     bool editable_ = true;
     bool hovered_ = false;
     Qt::Edges edges_ = Qt::TopEdge | Qt::RightEdge | Qt::BottomEdge;
+    QPointer<QWidget> field_;
 };
 
 enum class PlatformMarkerHeight { Control, Field };

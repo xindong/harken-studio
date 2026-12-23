@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DirectJumpSlider.h"
 #include "ParameterPresenter.h"
 
 class QDoubleSpinBox;
@@ -33,6 +34,7 @@ public:
 private:
     void syncMetadata();
     void syncValue(double value);
+    void syncFill();
     void onSliderChanged(int position);
     void onSpinBoxChanged(double value);
     void applyTheme();
@@ -40,7 +42,7 @@ private:
     ParameterBinding* binding_;
     ThemeManager* themeManager_;
     QLabel* label_;
-    QSlider* slider_;
+    DirectJumpSlider* slider_;
     QDoubleSpinBox* spinBox_;
     bool updating_ = false;
     bool compactValueColumn_ = false;

@@ -88,7 +88,7 @@ enum class NodeKind {
 constexpr int kNodeKindRole  = Qt::UserRole + 1;
 constexpr int kGroupNameRole = Qt::UserRole + 2;
 constexpr int kStableIdRole  = Qt::UserRole + 3;
-constexpr int kObjectIdRole  = Qt::UserRole + 4;
+constexpr int kObjectGuidRole = Qt::UserRole + 4;
 constexpr int kPackPathRole  = Qt::UserRole + 5;
 constexpr int kLanguageRole = Qt::UserRole + 6;
 constexpr int kFolderRole = Qt::UserRole + 7;
@@ -476,7 +476,6 @@ void PublisherPanel::setupUI()
     packTree_->headerItem()->setToolTip(kColCost,
         tr("Media preparation and pack writing time; excludes shared compilation and publication."));
     packTree_->setPinnedTrailingColumns({kColResult, kColCost});
-    packTree_->setAccentedColumns({kColResult, kColCost});
     packTree_->setColumnSeparatorBefore(kColResult);
     packTree_->setSelectionMode(QAbstractItemView::NoSelection);
     packTree_->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -804,7 +803,7 @@ void PublisherPanel::populateProjectPackTable()
     const auto viewScope = currentWorldPlatformScope(context);
     const QStringList viewPlatforms = viewScope
         ? QStringList{ProjectPlatformSemantics::idString(*viewScope)} : QStringList{};
-    const auto& editPlatforms = context.selected;
+    const QStringList editPlatforms = ProjectPlatformSemantics::ids(project->platforms);
     QHash<QString, QString> outputDirs;
     for (const QString& platform : viewPlatforms)
         outputDirs.insert(platform, platformOutputDirFor(platform));
@@ -879,7 +878,7 @@ void PublisherPanel::populateProjectPackTable()
             const std::function<bool(const QString&)>& included) {
         int onCount = 0;
         for (const auto& platform : editPlatforms)
-            if (included(ProjectPlatformSemantics::idString(platform)))
+            if (included(platform))
                 ++onCount;
         return onCount == 0 ? Qt::Unchecked
             : onCount == editPlatforms.size() ? Qt::Checked
@@ -889,10 +888,8 @@ void PublisherPanel::populateProjectPackTable()
             const std::function<bool(const QString&)>& included) {
         QStringList inc;
         QStringList exc;
-        for (const auto& platform : editPlatforms) {
-            const QString id = ProjectPlatformSemantics::idString(platform);
-            (included(id) ? inc : exc) << platformName(id);
-        }
+        for (const auto& platform : editPlatforms)
+            (included(platform) ? inc : exc) << platformName(platform);
         return tr("Included: %1\nExcluded: %2")
             .arg(inc.join(QStringLiteral(", ")), exc.join(QStringLiteral(", ")));
     };
@@ -900,7 +897,7 @@ void PublisherPanel::populateProjectPackTable()
     const bool matrixEditable = !editPlatforms.isEmpty();
     const auto actionIcon = iconForItemType(ProjectItem::Type::Action);
     for (const auto& unit : units) {
-        const auto* folder = project->folderForItem(pm.findItemByObjectID(unit.objectID));
+        const auto* folder = project->folderForItem(pm.findItemByGuid(unit.guid));
         QStringList languages = languagesByAction.value(unit.stableId);
         const bool missingLanguages = languages.isEmpty();
         if (missingLanguages) languages.append(QString());
@@ -911,7 +908,7 @@ void PublisherPanel::populateProjectPackTable()
             item->setIcon(kColName, actionIcon);
             item->setData(0, kNodeKindRole, static_cast<int>(NodeKind::Action));
             item->setData(0, kStableIdRole, QVariant::fromValue(unit.stableId));
-            item->setData(0, kObjectIdRole, unit.objectID);
+            item->setData(0, kObjectGuidRole, QVariant::fromValue(unit.guid));
             item->setData(0, kLanguageRole, language);
             Qt::ItemFlags flags = Qt::ItemIsEnabled;
             if (matrixEditable) flags |= Qt::ItemIsUserCheckable;
@@ -1109,8 +1106,7 @@ void PublisherPanel::updatePackCheckStates()
 void PublisherPanel::toggleUnitPlatforms(const QList<QTreeWidgetItem*>& items, bool include)
 {
     const auto project = ProjectManager::instance().currentProjectLease();
-    const auto editPlatforms = PlatformContextService::instance().context().selected;
-    if (!project || editPlatforms.isEmpty())
+    if (!project || project->platforms.isEmpty())
         return;
 
     QSet<QPair<harken::studio::types::ObjectId, QString>> targets;
@@ -1132,7 +1128,7 @@ void PublisherPanel::toggleUnitPlatforms(const QList<QTreeWidgetItem*>& items, b
     }
     if (targets.isEmpty()) return;
 
-    QTimer::singleShot(0, this, [this, targets, project, editPlatforms, include] {
+    QTimer::singleShot(0, this, [this, targets, project, include] {
         if (PackGenerationRecordStore::instance().isExporting()) return;
         if (ProjectManager::instance().currentProject() != project.get()) return;
         const QStringList allPlatforms = effectivePlatforms(project.get());
@@ -1141,11 +1137,9 @@ void PublisherPanel::toggleUnitPlatforms(const QList<QTreeWidgetItem*>& items, b
         const bool available = std::all_of(targets.cbegin(), targets.cend(), [&](const auto& target) {
             return validActions.contains(target.first)
                 && (target.second.isEmpty() || languages.contains(target.second));
-        }) && std::all_of(editPlatforms.cbegin(), editPlatforms.cend(), [&](const auto& platform) {
-            return allPlatforms.contains(ProjectPlatformSemantics::idString(platform));
         });
         if (!available) {
-            showStatusTip(this, tr("The selected packs or platforms are no longer available."));
+            showStatusTip(this, tr("The selected packs are no longer available."));
             requestPackTableRefresh();
             return;
         }
@@ -1156,18 +1150,16 @@ void PublisherPanel::toggleUnitPlatforms(const QList<QTreeWidgetItem*>& items, b
                 QJsonArray platforms;
                 bool changed = false;
                 for (const auto& platform : allPlatforms) {
-                    const bool before = selection.includesActionPack(target.first, platform, target.second);
-                    const bool edited = std::any_of(editPlatforms.cbegin(), editPlatforms.cend(),
-                        [&](const auto& id) { return ProjectPlatformSemantics::idString(id) == platform; });
-                    const bool after = edited ? include : before;
-                    changed |= before != after;
-                    if (after) platforms.append(platform);
+                    changed |= selection.includesActionPack(target.first, platform, target.second) != include;
+                    if (include) platforms.append(platform);
                 }
                 if (!changed) continue;
                 const bool all = platforms.size() == allPlatforms.size();
-                const QJsonObject payload{{QStringLiteral("stableId"), objectIdString(target.first)},
+                const auto* action = ProjectManager::instance().findItemByRuntimeStableId(target.first);
+                if (!action) continue;
+                const QJsonObject payload{{QStringLiteral("id"), action->guid().toString(QUuid::WithoutBraces)},
                     {QStringLiteral("language"), target.second},
-                    {QStringLiteral("allPlatforms"), all},
+                    {QStringLiteral("all_platforms"), all},
                     {QStringLiteral("platform_ids"), all ? QJsonArray() : platforms}};
                 const auto result = ActionManager::instance().execute(
                     QStringLiteral("set_action_pack_targeting"), payload, ActionSource::GUI);
@@ -1226,10 +1218,10 @@ void PublisherPanel::onPackTreeContextMenu(const QPoint& pos)
         menu.addAction(tr("Force Re-export"), this, [this, units]() { requestExport(units, false, true); })->setEnabled(enabled);
     }
 
-    const uint32_t objectID = item ? item->data(0, kObjectIdRole).toUInt() : 0u;
-    if (kind == NodeKind::Action && objectID != 0)
+    const QUuid actionGuid = item ? item->data(0, kObjectGuidRole).toUuid() : QUuid();
+    if (kind == NodeKind::Action && !actionGuid.isNull())
         menu.addAction(tr("Select in Explorer"), this,
-            [this, objectID]() { emit revealActionRequested(objectID); });
+            [this, actionGuid]() { emit revealActionRequested(actionGuid); });
     if (kind == NodeKind::SystemPack || kind == NodeKind::Action) {
         const QString packPath = item->data(0, kPackPathRole).toString();
         QAction* show = menu.addAction(tr("Show Pack in Explorer"), this,

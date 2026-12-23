@@ -1,11 +1,11 @@
 
 #include "AudioEngine.h"
-#include "AssetPipeline/MediaPool.h"
 #include "AssetPipeline/AssetRegistry.h"
 #include "BindingRuntimeLowering.h"
 #include "LanguageContextService.h"
 #include "PlatformContextService.h"
 #include "ProjectManager.h"
+#include "PlaybackReadiness.h"
 #include "Tooling/Harkenizer/Core/CurrentWorldProjectAdapter.h"
 #include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapterPrivate.h"
 #include "RuntimeSyncCoordinator.h"
@@ -210,10 +210,6 @@ bool sameBindingProgram(const BindingRuntimeProgram& a, const BindingRuntimeProg
 
 }
 
-ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path);
-
-ProjectItem* findItemByShortIDInProject(ProjectData* project, uint32_t shortID);
-
 AudioEngine* AudioEngine::instance_ = nullptr;
 
 AudioEngine& AudioEngine::instance()
@@ -294,7 +290,7 @@ AudioEngine::AudioEngine(QObject* parent)
             const auto fieldGroups = buildFieldGroupEffectiveSnapshot(
                 *project, toFieldGroupScope(scope), *sourceIndex);
             auto sounds = std::make_shared<bridge::CurrentWorldSoundPreparation>();
-            if (!ProjectManager::prepareRuntimeSounds(fieldGroups, *sounds, &error)) {
+            if (!ProjectManager::instance().playbackReadiness().collect(fieldGroups, *sounds, &error)) {
                 qWarning().noquote()
                     << "[CurrentWorldSync] Sound preparation rejected:" << error;
                 bridge::CurrentWorldSyncResult result;
@@ -389,7 +385,8 @@ void AudioEngine::bindCurrentWorldPlatformContext()
         return;
     currentWorldPlatformBound_ = true;
     const auto trackProperty = [this](ProjectItem* item, const QString& property) {
-        if (property == QLatin1String("dirty") || property == QLatin1String("sourceName")) return;
+        if (property == QLatin1String("dirty") || property == QLatin1String("sourceName")
+            || property == QLatin1String("mediaLoading")) return;
         const auto* field = PlayablePropertyAuthoringV1::fieldByName(property);
         using Property = harkenplayableproperties::PlayablePropertyIdV1;
         if (item && item->type != ProjectItem::Type::Bus && field
@@ -409,8 +406,6 @@ void AudioEngine::bindCurrentWorldPlatformContext()
             this, trackProperty);
     connect(&ProjectManager::instance(), &ProjectManager::itemPropertyChanged,
             this, trackProperty);
-    connect(&MediaPool::instance(), &MediaPool::mediaHotSwapped, this,
-            &ProjectManager::resyncRefreshedSourceToRuntime, Qt::QueuedConnection);
     lastCurrentWorldPrimary_ =
         PlatformContextService::instance().context().primary;
     connect(&PlatformContextService::instance(),
@@ -446,7 +441,7 @@ void AudioEngine::bindCurrentWorldPlatformContext()
                         ? item->comp<VSound>() : nullptr;
                     if (sound && sound->distinguishLanguage)
                         sounds.push_back(item);
-                    for (const auto& child : item->children)
+                    for (const auto& child : item->children())
                         self(child.get(), self);
                 };
                 for (auto* binding : project->allFileBindings())
@@ -739,6 +734,26 @@ bool AudioEngine::stopRawPcm(uint64_t playbackHandle, uint32_t fadeMs)
     return session_ ? session_->stopRawPcm(playbackHandle, fadeMs) : false;
 }
 
+const ProjectItem* AudioEngine::playbackTarget(const QString& name)
+{
+    const auto* project = ProjectManager::instance().currentProject();
+    if (!project) return nullptr;
+    for (const auto type : {ProjectItem::Type::Action, ProjectItem::Type::Sound}) {
+        const auto& items = project->registry().itemsOfType(type);
+        const auto found = std::find_if(items.begin(), items.end(),
+            [&](const auto* item) { return item->name() == name; });
+        if (found != items.end()) return *found;
+    }
+    return nullptr;
+}
+
+RuntimeSyncCoordinator::RevisionBarrierSnapshot AudioEngine::requirePlaybackTarget(const QString& name)
+{
+    const auto* target = playbackTarget(name);
+    return target ? ProjectManager::instance().playbackReadiness().require(*target).barrier
+                  : currentWorldPlaybackBarrier();
+}
+
 AudioEngine::PlaybackStartResult AudioEngine::playByNameDetailed(const QString& name)
 {
     return playByNameInternal(name, false);
@@ -761,8 +776,7 @@ AudioEngine::PlaybackStartResult AudioEngine::playByNameInternal(
         return result;
     }
 
-    const bridge::EngineResult gate = currentWorldPlaybackGate(
-        currentWorldPlaybackBarrier());
+    const bridge::EngineResult gate = currentWorldPlaybackGate(requirePlaybackTarget(name));
     if (gate != bridge::kEngineOk)
     {
         result.engineResult = gate;
@@ -820,7 +834,7 @@ AudioEngine::PlaybackStartResult AudioEngine::playByName3DDetailed(
         emit playbackStarted(0, name);
         return result;
     }
-    result.engineResult = currentWorldPlaybackGate(currentWorldPlaybackBarrier());
+    result.engineResult = currentWorldPlaybackGate(requirePlaybackTarget(name));
     if (result.engineResult != bridge::kEngineOk)
     {
         result.failure = bridge::PlaybackFailure::RuntimeRefused;
@@ -1245,14 +1259,6 @@ void AudioEngine::consumeRuntimeNotifications()
     if (notifications.empty())
         return;
 
-    auto* project = ProjectManager::instance().currentProject();
-    auto resolveName = [project](uint32_t shortID) -> QString {
-        if (project && shortID != 0)
-            if (auto* item = findItemByShortIDInProject(project, shortID))
-                return item->name;
-        return QString();
-    };
-
     using Kind = bridge::EngineNotification::Kind;
     for (const auto& n : notifications)
     {
@@ -1260,7 +1266,7 @@ void AudioEngine::consumeRuntimeNotifications()
         {
         case Kind::ExecError:
             addExecError(static_cast<ExecErrorDomain>(n.domain), n.severity,
-                         n.objectId, n.playingId, resolveName(n.objectId),
+                         n.objectId, n.playingId, QString(),
                          n.errorType, n.message);
             break;
         case Kind::PlaybackEnded:

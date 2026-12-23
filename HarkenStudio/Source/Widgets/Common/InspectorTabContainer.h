@@ -27,6 +27,8 @@ public:
     int currentTabIndex() const;
     int tabCount() const;
     QWidget* tabWidget(int index) const;
+    void setPreferredHeight(int height);
+    bool hasPreferredHeight() const { return preferredHeight_ >= 0; }
     QSize sizeHint() const override;
 
 signals:
@@ -37,6 +39,7 @@ protected:
 
 private:
     FramePlacement frame_;
+    int preferredHeight_ = -1;
     QWidget*        bar_ = nullptr;
     QHBoxLayout*    barLayout_ = nullptr;
     QButtonGroup*   buttons_ = nullptr;

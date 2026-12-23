@@ -60,8 +60,8 @@ AttenuationSnapshot VAttenuation::snapshot() const
 {
     AttenuationSnapshot result;
     if (const auto* item = hostItem()) {
-        result.guid = item->guid;
-        result.name = item->name;
+        result.guid = item->guid();
+        result.name = item->name();
     }
     result.maxDistance = maxDistance;
     result.dimensions = dimensions;

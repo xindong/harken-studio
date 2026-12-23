@@ -5,7 +5,7 @@
 
 # Editor tree opts into C++ exceptions. Runtime stays exception-disabled
 # (Audio Thread no-throw discipline); Editor is Qt6 GUI and uses try/catch
-# for LMDB recovery + QtConcurrent async safety. clang-cl defaults EH off,
+# for QtConcurrent async safety. clang-cl defaults EH off,
 # so  this must be explicit; MSVC accepts /EHsc as a harmless duplicate.
 # /permissive- and _CRT_SECURE_NO_WARNINGS mirror the reference project's
 # global settings, scoped here so the runtime tree keeps its own flags.
@@ -72,12 +72,6 @@ endfunction()
 add_subdirectory(ThirdParty/libogg)
 add_subdirectory(ThirdParty/libvorbis)
 add_subdirectory(ThirdParty/r8brain-free-src)
-
-# LMDB support (optional — persistent search index backend)
-option(HARKEN_DISABLE_LMDB "Disable LMDB search backend (fallback to memory)" OFF)
-if(NOT HARKEN_DISABLE_LMDB)
-    add_subdirectory(ThirdParty/lmdb)
-endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Core Network Concurrent)
 
@@ -202,6 +196,8 @@ set(HARKEN_STUDIO_COMMAND_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/HubClient/HubIntake.h
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/CommandSchemas.h
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/CommandSchemas.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/ObjectCommand.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/ObjectCommand.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/CommandArgumentValidator.h
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/CommandArgumentValidator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/IPC/DesktopCommandSchemas.h
@@ -210,6 +206,8 @@ set(HARKEN_STUDIO_COMMAND_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/EditorCommandCatalog.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/EditorCommandRegistration.h
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/EditorCommandRegistration.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/PackBuildRunner.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/PackBuildRunner.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/IPC/IPCServer.h
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/IPC/IPCServer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/IPC/StudioInstanceTransport.h
@@ -225,7 +223,6 @@ set(HARKEN_STUDIO_COMMAND_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/AI/AIResultNormalizer.h
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/AI/AIResultNormalizer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/IPC/IPCServerInternal.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/IPC/IPCServer_RollbackUndo.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/IPC/IPCHandlers_Advanced.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/IPC/IPCHandlers_Asset.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/IPC/IPCHandlers_Container.cpp
@@ -255,8 +252,6 @@ set(HARKEN_STUDIO_COMMAND_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/Actions/AssetActions.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/Actions/AudioResourceActions.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/Actions/TemplateActions.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/Actions/ActionSelectors.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/Actions/ActionSelectors.h
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/Actions/ReadonlyActions.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/AssetPipeline/AudioImportTarget.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/AssetPipeline/AudioImportTarget.h
@@ -408,7 +403,7 @@ add_subdirectory(Source/Widgets/Information)
 add_subdirectory(Source/Widgets/Assistant)
 add_subdirectory(Source/Widgets/TitleBar)
 add_subdirectory(Source/Widgets/ControlPanel)
-add_subdirectory(Source/Widgets/PlatformBar)
+add_subdirectory(Source/Widgets/MainToolBar)
 
 add_library(harken_editor_lib OBJECT ${HARKEN_EDITOR_LIB_SOURCES})
 
@@ -441,7 +436,7 @@ target_link_libraries(harken_editor_lib PUBLIC harken_editor_information)
 target_link_libraries(harken_editor_lib PUBLIC harken_editor_assistant)
 target_link_libraries(harken_editor_lib PUBLIC harken_editor_titlebar)
 target_link_libraries(harken_editor_lib PUBLIC harken_editor_control)
-target_link_libraries(harken_editor_lib PUBLIC harken_editor_platformbar)
+target_link_libraries(harken_editor_lib PUBLIC harken_editor_maintoolbar)
 
 set_target_properties(harken_editor_lib PROPERTIES
     AUTOMOC ON
@@ -487,11 +482,6 @@ target_link_libraries(harken_editor_lib PUBLIC
 )
 
 target_compile_definitions(harken_editor_lib PUBLIC HARKEN_HAS_QWINDOWKIT)
-
-if(NOT HARKEN_DISABLE_LMDB)
-    target_link_libraries(harken_editor_lib PUBLIC lmdb)
-    target_compile_definitions(harken_editor_lib PUBLIC HARKEN_HAS_LMDB)
-endif()
 
 # SecretStore backend on macOS uses Keychain Services + CoreFoundation.
 # Windows side links Advapi32 via #pragma comment inside SecretStore_Win.cpp.

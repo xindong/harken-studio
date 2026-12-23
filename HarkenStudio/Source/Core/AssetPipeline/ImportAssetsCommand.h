@@ -23,7 +23,7 @@ class ImportAssetsCommand : public TransactionalUndoCommand
 {
 public:
     ImportAssetsCommand(const QStringList& externalPaths,
-                        ProjectFileBinding* targetBinding,
+                        const ProjectFileBinding* targetBinding,
                         ProjectItem* targetParent = nullptr,
                         UndoCommand* parent = nullptr);
 
@@ -41,18 +41,21 @@ public:
     // undo stack. A failed command is not pushed and is retained by this
     // module until process exit; do not delete it.
     static ImportAssetsCommand* pushImport(const QStringList& externalPaths,
-                                           ProjectFileBinding* targetBinding,
-                                           ProjectItem* targetParent = nullptr);
+                                           const ProjectFileBinding* targetBinding,
+                                           ProjectItem* targetParent = nullptr,
+                                           const QList<QUuid>& itemGuids = {});
 
     // Same chokepoint for root-level imports (no target binding/parent).
     static ImportAssetsCommand* pushImportAtRoot(const QStringList& externalPaths,
-                                                const QUuid& outputBusGuid = {});
+                                                const QUuid& outputBusGuid = {},
+                                                const QList<QUuid>& itemGuids = {});
     static ImportAssetsCommand* pushImportResources(const QStringList& externalPaths,
                                                     const QString& resourceFolder = {},
                                                     const QMap<QString, QString>& replacements = {});
 
     QList<uint32_t> importedIDs() const;
     QList<QUuid> importedItemGuids() const;
+    UndoWriteSet writeSet() const override;
 
     int successCount() const { return successCount_; }
 
@@ -85,8 +88,9 @@ private:
     void undoRootMode();
 
     QStringList externalPaths_;
-    ProjectFileBinding* targetBinding_ = nullptr;
-    uint32_t targetParentObjectID_ = 0;
+    QList<QUuid> itemGuids_;
+    const ProjectFileBinding* targetBinding_ = nullptr;
+    QUuid targetParentGuid_;
     bool rootMode_ = false;
     QUuid rootOutputBusGuid_;
     QString resourceFolder_;

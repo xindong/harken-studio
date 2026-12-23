@@ -72,7 +72,7 @@ protected:
         }
         QPainter painter(viewport());
         painter.setClipRegion(edges);
-        painter.fillRect(bounds, theme.colors().borderPrimary);
+        painter.fillRect(bounds, theme.colors().borderZone);
     }
 
 private:
@@ -85,6 +85,7 @@ SettingsPanel::SettingsPanel(QWidget* parent)
     : QWidget(parent)
 {
     ContextInfo::tag(this, ContextTopic::forPanel(QStringLiteral("settings")));
+    setAttribute(Qt::WA_StyledBackground);
 
     auto* mainLayout = new QVBoxLayout(this);
     mainLayout->setContentsMargins(0, 0, 0, 0);
@@ -108,6 +109,8 @@ SettingsPanel::SettingsPanel(QWidget* parent)
     contentLayout->setSpacing(0);
 
     categorySidebar_ = new QWidget(this);
+    categorySidebar_->setObjectName(QStringLiteral("settingsCategorySidebar"));
+    categorySidebar_->setAttribute(Qt::WA_StyledBackground, true);
     auto* sidebarLayout = new QHBoxLayout(categorySidebar_);
     sidebarLayout->setContentsMargins(0, 0, 0, 0);
     sidebarLayout->setSpacing(0);
@@ -132,6 +135,7 @@ SettingsPanel::SettingsPanel(QWidget* parent)
 
     emptyState_ = new QLabel(tr("No matching settings."), this);
     emptyState_->setObjectName(QStringLiteral("settingsSearchEmptyState"));
+    emptyState_->setProperty("surfaceRole", QStringLiteral("content"));
     emptyState_->setProperty("textRole", QStringLiteral("muted"));
     emptyState_->setAlignment(Qt::AlignCenter);
     emptyState_->setWordWrap(true);

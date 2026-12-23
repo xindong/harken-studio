@@ -45,7 +45,7 @@ jobs:
           fetch-depth: 0
 
       - name: Verify Integration version identity
-        run: python3 .scripts/check_integration_version.py
+        run: python3 .scripts/CD/check_integration_version.py
 
       - name: Download release Runtime libraries
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -104,7 +104,7 @@ jobs:
 
       - name: Record Integration dependencies and build evidence
         run: >-
-          python3 .scripts/release/release_evidence.py
+          python3 .scripts/CD/release_evidence.py
           --integration-payload .temp/package --runtime-receipts .temp/runtime
           --output-dir .temp/package
 

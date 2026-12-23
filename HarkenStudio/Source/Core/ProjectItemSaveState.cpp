@@ -1,5 +1,6 @@
 #include "ProjectItemSaveState.h"
 
+#include "ObjectRegistry.h"
 #include "ProjectSerializer.h"
 #include "ProjectTypes.h"
 
@@ -10,10 +11,17 @@ QJsonObject persistentState(const ProjectItem& item, QJsonObject state)
 {
     if (state.isEmpty()) return {};
     QJsonArray children;
-    for (const auto& child : item.children)
-        children.append(child->guid.toString(QUuid::WithoutBraces));
+    for (const auto& child : item.children())
+        children.append(child->guid().toString(QUuid::WithoutBraces));
     state.insert(QStringLiteral("children"), children);
     return state;
+}
+
+void collectSubtree(const ProjectItem& item, QSet<QUuid>& out)
+{
+    out.insert(item.guid());
+    for (const auto& child : item.children())
+        collectSubtree(*child, out);
 }
 
 }
@@ -21,29 +29,18 @@ QJsonObject persistentState(const ProjectItem& item, QJsonObject state)
 ProjectItemSaveState::ProjectItemSaveState() = default;
 ProjectItemSaveState::~ProjectItemSaveState() = default;
 
-bool ProjectItemSaveState::rebuildIndex(const ProjectData& project)
+bool ProjectItemSaveState::rebuildSerializer(const ProjectData& project)
 {
     auto serializer = std::make_unique<ProjectSerializer>();
     if (!serializer->prepareReferenceWrite(project)) return false;
-    QHash<QUuid, ProjectItem*> index;
-    QList<ProjectItem*> items;
-    const auto visit = [&](const auto& self, ProjectItem& item) -> void {
-        index.insert(item.guid, &item);
-        items.append(&item);
-        for (const auto& child : item.children)
-            self(self, *child);
-    };
-    for (const auto* binding : project.allFileBindings())
-        visit(visit, *binding->rootItem);
     serializer_ = std::move(serializer);
-    index_ = std::move(index);
-    items_ = std::move(items);
     return true;
 }
 
 bool ProjectItemSaveState::ensurePrepared(const ProjectData& project)
 {
-    return serializer_ || rebuildIndex(project);
+    sync(project);
+    return serializer_ || rebuildSerializer(project);
 }
 
 ProjectSerializer& ProjectItemSaveState::serializer()
@@ -51,9 +48,9 @@ ProjectSerializer& ProjectItemSaveState::serializer()
     return *serializer_;
 }
 
-ProjectItem* ProjectItemSaveState::findItem(const QUuid& guid) const
+ProjectItem* ProjectItemSaveState::findItem(const ProjectData& project, const QUuid& guid) const
 {
-    return index_.value(guid, nullptr);
+    return serializer_ ? project.registry().item(guid) : nullptr;
 }
 
 bool ProjectItemSaveState::markSaved(const ProjectData& project)
@@ -69,21 +66,24 @@ bool ProjectItemSaveState::markSaved(
 {
     QHash<QUuid, QJsonObject> next;
     const auto visit = [&](const auto& self, const ProjectItem& item) -> bool {
-        const auto serialized = serializedItems.constFind(item.guid);
+        const auto serialized = serializedItems.constFind(item.guid());
         auto state = persistentState(item, serialized == serializedItems.cend()
             ? serializer.projectItemToJson(item, false) : *serialized);
         if (state.isEmpty()) return false;
-        next.insert(item.guid, std::move(state));
-        for (const auto& child : item.children)
+        next.insert(item.guid(), std::move(state));
+        for (const auto& child : item.children())
             if (!self(self, *child)) return false;
         return true;
     };
     for (const auto* binding : project.allFileBindings())
         if (!visit(visit, *binding->rootItem)) return false;
-    if (!rebuildIndex(project)) return false;
+    if (!rebuildSerializer(project)) return false;
     saved_ = std::move(next);
     pending_.clear();
     candidates_.clear();
+    dirty_.clear();
+    structuralChanges_.clear();
+    consumedRevision_ = project.registry().revision();
     requiresFullRefresh_ = false;
     requiresFullSave_ = false;
     return true;
@@ -109,7 +109,7 @@ bool ProjectItemSaveState::prepareAccepted(
     if (!states || !ensurePrepared(project)) return false;
     QHash<QUuid, QJsonObject> next;
     for (const auto& guid : accepted) {
-        const auto* item = findItem(guid);
+        const auto* item = findItem(project, guid);
         if (!item) return false;
         const auto serialized = serializedItems.constFind(guid);
         auto state = persistentState(*item, serialized == serializedItems.cend()
@@ -127,31 +127,60 @@ void ProjectItemSaveState::publishAccepted(const QHash<QUuid, QJsonObject>& stat
         saved_.insert(it.key(), it.value());
         pending_.remove(it.key());
         candidates_.remove(it.key());
+        dirty_.remove(it.key());
     }
 }
 
-void ProjectItemSaveState::recordChange(ProjectItem* item)
+void ProjectItemSaveState::publishStructuralChanges(const ProjectData& project)
 {
-    if (!item) return;
-    if (findItem(item->guid) != item) invalidate();
-    recordPreview(item->guid);
+    for (const auto& guid : std::as_const(structuralChanges_))
+        if (!project.registry().item(guid)) saved_.remove(guid);
+    structuralChanges_.clear();
 }
 
-void ProjectItemSaveState::recordPreview(const QUuid& guid)
-{
-    pending_.insert(guid);
-    candidates_.insert(guid);
-    ++revision_;
-}
-
-void ProjectItemSaveState::invalidate()
+void ProjectItemSaveState::requireFullSave()
 {
     serializer_.reset();
-    index_.clear();
-    items_.clear();
     requiresFullRefresh_ = true;
     requiresFullSave_ = true;
-    ++revision_;
+}
+
+void ProjectItemSaveState::sync(const ProjectData& project)
+{
+    const auto& registry = project.registry();
+    if (registry.revision() == consumedRevision_) return;
+    const ObjectChanges changes = registry.changesSince(consumedRevision_);
+    consumedRevision_ = changes.toRevision;
+    for (const auto& guid : changes.removed) {
+        pending_.remove(guid);
+        candidates_.remove(guid);
+        dirty_.remove(guid);
+    }
+    if (!changes.complete) {
+        requireFullSave();
+        return;
+    }
+    const bool referencesChanged = changes.folders || !changes.created.isEmpty()
+        || !changes.removed.isEmpty() || !changes.moved.isEmpty() || !changes.renamed.isEmpty();
+    if (referencesChanged) serializer_.reset();
+    if (changes.folders || changes.project) requiresFullSave_ = true;
+    structuralChanges_ |= changes.created | changes.removed | changes.moved | changes.renamed;
+    QSet<QUuid> affected = changes.created | changes.renamed | changes.touched;
+    for (const auto& guid : changes.renamed)
+        for (const auto& reference : registry.referencesTo(guid))
+            affected.insert(reference.source);
+    for (const auto& guid : changes.moved) {
+        const auto* item = registry.item(guid);
+        if (!item) continue;
+        QSet<QUuid> subtree;
+        collectSubtree(*item, subtree);
+        for (const auto& member : subtree)
+            for (const auto& reference : registry.referencesTo(member))
+                affected.insert(reference.source);
+        affected |= subtree;
+    }
+    for (const auto& guid : affected)
+        if (registry.item(guid)) pending_.insert(guid);
 }
 
 QList<ProjectItem*> ProjectItemSaveState::refreshItems(const QList<ProjectItem*>& items)
@@ -159,72 +188,63 @@ QList<ProjectItem*> ProjectItemSaveState::refreshItems(const QList<ProjectItem*>
     QList<ProjectItem*> changed;
     bool complete = true;
     for (auto* item : items) {
+        const QUuid guid = item->guid();
+        const bool wasDirty = dirty_.contains(guid);
+        pending_.remove(guid);
         const auto state = persistentState(*item, serializer_->projectItemToJson(*item, false));
         if (state.isEmpty()) {
             complete = false;
-            candidates_.insert(item->guid);
+            candidates_.insert(guid);
             continue;
         }
-        const auto saved = saved_.constFind(item->guid);
-        if (saved == saved_.cend() || *saved != state)
-            candidates_.insert(item->guid);
-        else
-            candidates_.remove(item->guid);
-        const bool dirty = saved == saved_.cend()
-            || *saved != state;
-        if (item->dirtyBit != dirty) {
-            item->dirtyBit = dirty;
-            changed.append(item);
+        const auto saved = saved_.constFind(guid);
+        const bool dirty = saved == saved_.cend() || *saved != state;
+        if (dirty) {
+            candidates_.insert(guid);
+            dirty_.insert(guid);
+        } else {
+            candidates_.remove(guid);
+            dirty_.remove(guid);
         }
-        pending_.remove(item->guid);
+        if (wasDirty != dirty) changed.append(item);
     }
     requiresFullRefresh_ = !complete;
     if (!complete) requiresFullSave_ = true;
     return changed;
 }
 
-QList<ProjectItem*> ProjectItemSaveState::refresh(
-    ProjectData& project, const QSet<QUuid>* authoringWriteSet)
+bool ProjectItemSaveState::isDirty(const ProjectData& project, const QUuid& guid)
 {
-    if (!rebuildIndex(project)) {
-        invalidate();
-        return {};
-    }
-    if (!authoringWriteSet || requiresFullRefresh_) {
-        const auto changed = refreshItems(items_);
-        if (!requiresFullRefresh_) pending_.clear();
-        return changed;
-    }
-    auto pending = *authoringWriteSet | pending_;
-    QList<ProjectItem*> candidates;
-    for (auto* item : items_)
-        if (pending.remove(item->guid) || item->dirtyBit)
-            candidates.append(item);
-    const auto changed = refreshItems(pending.isEmpty() ? candidates : items_);
-    if (!requiresFullRefresh_) pending_.clear();
-    return changed;
+    sync(project);
+    if (pending_.contains(guid) && !requiresFullRefresh_ && ensurePrepared(project))
+        if (auto* item = project.registry().item(guid)) refreshItems({item});
+    return dirty_.contains(guid);
 }
 
-QList<ProjectItem*> ProjectItemSaveState::refreshPending(ProjectData& project)
+QList<ProjectItem*> ProjectItemSaveState::refresh(const ProjectData& project)
 {
     if (!ensurePrepared(project)) {
-        invalidate();
+        requireFullSave();
         return {};
     }
-    if (requiresFullRefresh_) {
-        const auto changed = refreshItems(items_);
-        if (!requiresFullRefresh_) pending_.clear();
-        return changed;
-    }
     QList<ProjectItem*> items;
-    items.reserve(pending_.size());
-    for (const auto& guid : pending_) {
-        auto* item = findItem(guid);
-        if (!item) {
-            invalidate();
-            return refresh(project);
+    if (requiresFullRefresh_) {
+        const auto visit = [&](const auto& self, ProjectItem& item) -> void {
+            items.append(&item);
+            for (const auto& child : item.children())
+                self(self, *child);
+        };
+        for (const auto* binding : project.allFileBindings())
+            visit(visit, *binding->rootItem);
+        for (auto* tracked : {&pending_, &candidates_, &dirty_})
+            tracked->removeIf([&](const QUuid& guid) { return !project.registry().item(guid); });
+    } else {
+        items.reserve(pending_.size());
+        const QSet<QUuid> pending = pending_;
+        for (const auto& guid : pending) {
+            if (auto* item = project.registry().item(guid)) items.append(item);
+            else pending_.remove(guid);
         }
-        items.append(item);
     }
     return refreshItems(items);
 }

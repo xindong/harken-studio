@@ -113,6 +113,9 @@ TEST_F(ConsentStoreTest, LegacyRecordWithoutHashStaysValid)
     EXPECT_TRUE(ConsentStore::hasConsent(QStringLiteral("hub-eula"),
                                          QStringLiteral("draft-2"),
                                          QStringLiteral("any-hash")));
+    EXPECT_FALSE(ConsentStore::hasConsent(QStringLiteral("hub-eula"),
+                                          QStringLiteral("draft-3"),
+                                          QStringLiteral("any-hash")));
 }
 
 TEST_F(ConsentStoreTest, RejectsEmptyIdentity)

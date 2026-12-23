@@ -1,12 +1,26 @@
 #pragma once
 
 #include <QObject>
+#include <QSet>
 #include <QString>
+#include <QUuid>
 
 #include <memory>
 #include <vector>
 
 namespace harken::studio {
+
+struct UndoWriteSet
+{
+    QSet<QUuid> objects;
+    bool project = false;
+
+    void merge(const UndoWriteSet& other)
+    {
+        objects |= other.objects;
+        project = project || other.project;
+    }
+};
 
 class UndoCommand
 {
@@ -22,6 +36,7 @@ public:
     virtual void redo();
     virtual int id() const { return -1; }
     virtual bool mergeWith(const UndoCommand*) { return false; }
+    virtual UndoWriteSet writeSet() const;
 
     QString text() const { return text_; }
     QString actionText() const { return actionText_; }
@@ -54,10 +69,10 @@ public:
     void amend(UndoCommand* command);
     void undo();
     void redo();
-    bool revert(qint64 position);
     void clear();
     void beginMacro(const QString& text);
     void endMacro();
+    void cancelMacro();
     void setClean();
     void resetClean();
     void setUndoLimit(int limit);
@@ -65,7 +80,6 @@ public:
 
     int count() const { return static_cast<int>(commands_.size()); }
     int index() const { return index_; }
-    qint64 position() const { return trimmed_ + index_; }
     int cleanIndex() const { return cleanIndex_; }
     int undoLimit() const { return undoLimit_; }
     bool isClean() const { return macros_.empty() && index_ == cleanIndex_; }
@@ -75,6 +89,7 @@ public:
     QString redoText() const;
     QString text(int index) const;
     const UndoCommand* command(int index) const;
+    const UndoCommand* activeMacro() const { return macros_.empty() ? nullptr : macros_.back(); }
 
 signals:
     void canUndoChanged(bool available);
@@ -101,9 +116,9 @@ private:
     void remove(int index);
 
     std::vector<std::unique_ptr<UndoCommand>> commands_;
+    std::unique_ptr<UndoCommand> pendingMacro_;
     std::vector<UndoCommand*> macros_;
     int index_ = 0;
-    qint64 trimmed_ = 0;
     int cleanIndex_ = 0;
     int undoLimit_ = 0;
 };

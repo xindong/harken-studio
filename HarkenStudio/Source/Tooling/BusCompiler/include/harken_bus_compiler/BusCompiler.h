@@ -61,12 +61,9 @@ struct BusDiagnosticV1 {
 };
 
 struct BusCompilerCapacityV1 {
-    std::uint32_t maxBusesIncludingOutputRoot = 32;
     std::uint32_t maxSendsPerBus = 4;
     std::uint32_t maxTotalSends = 128;
     std::uint32_t maxEffectsPerBus = 8;
-    std::uint32_t maxDownmixRows = 32;
-    std::uint64_t maxDownmixCoefficients = 2048;
     std::uint64_t maxCompiledBytes = UINT64_C(64) * 1024 * 1024;
 };
 

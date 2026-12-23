@@ -20,7 +20,7 @@ QString unsupported(const char* feature)
 
 QString unsupported(const char* feature, const ProjectItem& item)
 {
-    return QStringLiteral("%1 ('%2')").arg(unsupported(feature), item.name);
+    return QStringLiteral("%1 ('%2')").arg(unsupported(feature), item.name());
 }
 
 struct Sections
@@ -150,14 +150,14 @@ std::optional<QString> limitation(const ProjectItem& item, PlatformScope scope,
     if (const auto* selection = item.comp<VSelection>())
         return containerLimitation(item, *selection, sections);
     if (item.type == Type::Segment) {
-        if (std::any_of(item.children.begin(), item.children.end(),
+        if (std::any_of(item.children().begin(), item.children().end(),
                 [](const auto& child) { return child && child->type == Type::Container; }))
             return unsupported("Containers inside a Segment");
     }
     if (item.type == Type::Track) {
-        if (item.parent && item.parent->type == Type::Container && PartLayer::isPart(item))
+        if (item.parent() && item.parent()->type == Type::Container && PartLayer::isPart(item))
             return unsupported("Containers inside a Segment");
-        for (const auto& child : item.children)
+        for (const auto& child : item.children())
             if (child && sections.any(*child, [&](const ProjectItem& section) { return sections.hasPickup(section); }))
                 return unsupported("Clips whose content starts before its Entry Point", *child);
     }

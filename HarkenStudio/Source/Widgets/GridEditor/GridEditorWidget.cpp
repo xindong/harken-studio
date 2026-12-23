@@ -57,7 +57,7 @@ protected:
 
 bool isOrDescendsFrom(const ProjectItem* item, const ProjectItem* ancestor)
 {
-    for (const ProjectItem* it = item; it; it = it->parent)
+    for (const ProjectItem* it = item; it; it = it->parent())
         if (it == ancestor)
             return true;
     return false;
@@ -77,8 +77,6 @@ GridEditorWidget::GridEditorWidget(QWidget* parent)
 
     crumbBar_ = new QWidget(this);
     crumbBar_->setObjectName(QStringLiteral("gridEditorCrumbBar"));
-    crumbBar_->setAttribute(Qt::WA_StyledBackground);
-    crumbBar_->setProperty("surfaceRole", QStringLiteral("secondary"));
     auto* crumbBarLayout = new QHBoxLayout(crumbBar_);
     crumbBarLayout->setContentsMargins(0, 0, 0, 0);
 
@@ -227,12 +225,12 @@ bool GridEditorWidget::acceptsItemType(ProjectItem::Type type)
 
 QUuid GridEditorWidget::currentItemGuid() const
 {
-    return boundItem_ ? boundItem_->guid : QUuid();
+    return boundItem_ ? boundItem_->guid() : QUuid();
 }
 
 QUuid GridEditorWidget::displayedItemGuid() const
 {
-    return displayItem_ ? displayItem_->guid : QUuid();
+    return displayItem_ ? displayItem_->guid() : QUuid();
 }
 
 bool GridEditorWidget::isShowingGrid() const
@@ -347,10 +345,10 @@ void GridEditorWidget::rebuildCrumbs(const std::vector<ProjectItem*>& chain)
     for (size_t i = 0; i + 1 < chain.size(); ++i) {
         auto* crumb = new GridCrumbButton(crumbsHost_);
         crumb->setObjectName(QStringLiteral("gridEditorCrumb"));
-        crumb->setText(chain[i]->name);
+        crumb->setText(chain[i]->name());
         crumb->setAutoRaise(true);
         crumb->setCursor(Qt::PointingHandCursor);
-        crumb->setToolTip(tr("Back to %1").arg(chain[i]->name));
+        crumb->setToolTip(tr("Back to %1").arg(chain[i]->name()));
         const int depth = static_cast<int>(i);
         connect(crumb, &QToolButton::clicked, this,
                 [this, depth]() { drillBackTo(depth); });
@@ -359,9 +357,9 @@ void GridEditorWidget::rebuildCrumbs(const std::vector<ProjectItem*>& chain)
         QtControlSkin::setSemanticProperty(sep, "textRole", QStringLiteral("muted"));
         crumbLayout_->addWidget(sep);
     }
-    auto* last = new ElidedLabel(chain.back()->name, crumbsHost_);
+    auto* last = new ElidedLabel(chain.back()->name(), crumbsHost_);
     last->setObjectName(QStringLiteral("gridEditorTitle"));
-    last->setToolTip(chain.back()->name);
+    last->setToolTip(chain.back()->name());
     QtControlSkin::setSemanticProperty(last, "textRole", QStringLiteral("secondary"));
     QtControlSkin::setSemanticProperty(last, "fontEmphasis", QStringLiteral("strong"));
     crumbLayout_->addWidget(last, 1);

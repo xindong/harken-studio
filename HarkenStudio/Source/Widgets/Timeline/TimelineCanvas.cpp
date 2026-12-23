@@ -1,4 +1,5 @@
 #include "TimelineCanvas.h"
+#include "Widgets/Common/AmbientLightLayer.h"
 #include "Core/ThemeLayout.h"
 
 #include "TimelineEditorPanel.h"
@@ -14,6 +15,7 @@
 #include "Core/LanguageContextService.h"
 #include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
+#include "Core/QtControlSkin.h"
 #include "Core/ShortcutManager.h"
 #include "Core/SoundSourceEditing.h"
 #include "Core/ThemeManager.h"
@@ -81,6 +83,7 @@ TimelineCanvas::TimelineCanvas(TimelineEditorPanel* panel, QWidget* parent)
     : QWidget(parent)
     , panel_(panel)
 {
+    AmbientLightLayer::exclude(this);
     setObjectName(QStringLiteral("timelineLaneViewport"));
     setAcceptDrops(true);
     setFocusPolicy(Qt::StrongFocus);
@@ -258,8 +261,8 @@ QString TimelineCanvas::clipTooltip(int laneIndex, int clipIndex) const
         return {};
     const QString length = formatTimeMinutesSecondsMilliseconds(pickup.longest);
     return pickup.shortest == pickup.longest
-        ? tr("%1\nNot played: %2 before Entry").arg(target->name, length)
-        : tr("%1\nNot played: up to %2 before Entry").arg(target->name, length);
+        ? tr("%1\nNot played: %2 before Entry").arg(target->name(), length)
+        : tr("%1\nNot played: up to %2 before Entry").arg(target->name(), length);
 }
 
 QVector<int> TimelineCanvas::clipDrawOrder(int laneIndex) const
@@ -343,24 +346,21 @@ TimelineStyleView TimelineCanvas::styleView() const
 {
     TimelineStyleView style;
     const auto snapshot = ThemeManager::instance().snapshot();
-    style.canvasBackground = snapshot->ui.colors.bgPrimary;
-    style.canvasBorder = snapshot->ui.colors.borderPrimary;
+    style.canvasBackground = snapshot->ui.colors.canvasBackground;
+    style.canvasBorder = snapshot->domains.timeline.border;
     style.placeholderText = snapshot->ui.colors.textSecondary;
     style.axisText = snapshot->ui.colors.textSecondary;
-    style.axisTick = snapshot->ui.colors.borderTick;
-    style.trackBackground = snapshot->ui.colors.trackBackground;
-    style.trackBackgroundAlt = snapshot->ui.colors.trackBackgroundAlt;
-    style.groupBackground = snapshot->ui.colors.bgSecondary;
-    style.dropTarget = snapshot->ui.colors.bgDropTarget;
     style.timeline = snapshot->domains.timeline;
     style.music = snapshot->domains.music;
     style.waveform = snapshot->domains.waveform;
     style.waveformExponent = panel_->viewKind() == TimelineEditorPanel::ViewKind::Track
         ? panel_->amplitudeExponent() : 1.0;
-    style.curve = snapshot->domains.curve;
     style.metrics = snapshot->ui.metrics;
-    style.accent = snapshot->ui.colors.accent;
+    style.accent = snapshot->ui.colors.activated;
     style.textPrimary = snapshot->ui.colors.textPrimary;
+    style.lasso = snapshot->ui.colors.lasso;
+    style.groupBackground = snapshot->ui.colors.secondaryHeaderBackground;
+    style.dropTarget = snapshot->ui.colors.dropTargetOverlay;
     return style;
 }
 
@@ -419,7 +419,7 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
         if (entry == contents.end()) {
             ClipContent content;
             const auto* target = panel_->clipTarget(laneIndex, clipIndex);
-            content.label = target ? target->name : tr("Missing");
+            content.label = target ? target->name() : tr("Missing");
             if (target && target->color != 0)
                 content.color = QColor::fromRgba(target->color);
             if (target)
@@ -453,7 +453,6 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
         }
         const ClipContent& content = *entry;
         item.rect = area;
-        item.laneIndex = laneIndex;
         item.clipIndex = clipIndex;
         item.guid = guid;
         item.label = content.label;
@@ -511,7 +510,6 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
         rect.rect = laneRect(lane);
         if (rect.rect.bottom() < exposed.top() || rect.rect.top() > exposed.bottom())
             continue;
-        rect.alternate = lane % 2 == 1;
         rect.highlighted = !data.frameless && ((dropVisible_ && dropLegal_ && dropLane_ == lane)
             || (dragMode_ == DragMode::Move && previewLane_ == lane));
         rect.selected = false;
@@ -1327,7 +1325,7 @@ bool TimelineCanvas::acceptDrop(const QMimeData* mime, const QPoint& point, bool
         }
         setDropFeedback(true, dropX, hit.laneIndex,
                         tr("Import into %1 and place a Clip at %2")
-                            .arg(track ? track->name : tr("Track"),
+                            .arg(track ? track->name() : tr("Track"),
                                  panel_->formatCoordinate(hit.laneIndex, start)),
                         true);
         setCursor(Qt::DragCopyCursor);
@@ -1336,7 +1334,7 @@ bool TimelineCanvas::acceptDrop(const QMimeData* mime, const QPoint& point, bool
         return panel_->importAudioFiles(files, hit.laneIndex, start, disableSnap);
     }
 
-    if (!ProjectItemMime::hasObjectIDs(mime)) {
+    if (!ProjectItemMime::hasGuids(mime)) {
         setDropFeedback(true, dropX, hit.laneIndex,
                         tr("This drop is not a project object."), false);
         setCursor(Qt::ForbiddenCursor);
@@ -1349,8 +1347,7 @@ bool TimelineCanvas::acceptDrop(const QMimeData* mime, const QPoint& point, bool
         setCursor(accepted ? Qt::DragMoveCursor : Qt::ForbiddenCursor);
         return accepted;
     }
-    const uint32_t id = ProjectItemMime::readSingleObjectID(mime);
-    ProjectItem* target = ProjectManager::instance().findItemByObjectID(id);
+    ProjectItem* target = ProjectManager::instance().findItemByGuid(ProjectItemMime::readSingleGuid(mime));
     QString error;
     const bool arriving = panel_->arrivesInTrack(target, hit.laneIndex);
     if (arriving ? !panel_->validateTrackArrival(target, hit.laneIndex, &error)
@@ -1364,10 +1361,10 @@ bool TimelineCanvas::acceptDrop(const QMimeData* mime, const QPoint& point, bool
     setDropFeedback(true, dropX, hit.laneIndex,
                     arriving
                         ? tr("Move %1 into %2 and place it at %3")
-                              .arg(target->name, panel_->laneName(hit.laneIndex),
+                              .arg(target->name(), panel_->laneName(hit.laneIndex),
                                    panel_->formatCoordinate(hit.laneIndex, start))
                         : tr("Place %1 at %2")
-                              .arg(target->name, panel_->formatCoordinate(hit.laneIndex, start)),
+                              .arg(target->name(), panel_->formatCoordinate(hit.laneIndex, start)),
                     true);
     setCursor(arriving ? Qt::DragMoveCursor : Qt::DragCopyCursor);
     if (!commit)
@@ -1428,6 +1425,7 @@ void TimelineCanvas::editClipStart(int laneIndex, const QUuid& guid)
     const QUuid target = panel_->clipTargetGuid(laneIndex, index);
     const int64_t initial = panel_->clipStart(laneIndex, index);
     auto* dialog = new QDialog(this, Qt::Popup);
+    QtControlSkin::setSemanticProperty(dialog, "surfaceRole", QStringLiteral("popup"));
     valueEditor_ = dialog;
     dialog->setObjectName(QStringLiteral("timelineClipStartEditor"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -1507,16 +1505,18 @@ QMenu* TimelineCanvas::createLaneBlankMenu(int laneIndex, int64_t position)
             request.title = tr("Add Clip");
             request.directChildParentGuid = trackGuid;
             request.filterTypes = ItemTypeCatalog::userFacingChildTypesOf(ProjectItem::Type::Track);
-            request.isSelectable = [self, owner, trackGuid, laneIndex](uint32_t id) {
+            request.isSelectable = [self, owner, trackGuid, laneIndex](const RefId& ref) {
                 return self && self->panel_->currentItemGuid() == owner
                     && self->panel_->laneGuid(laneIndex) == trackGuid
+                    && ref.domain == RefDomain::ProjectObject
                     && self->panel_->validateClipTarget(
-                        ProjectManager::instance().findItemByObjectID(id), laneIndex);
+                        ProjectManager::instance().findItemByGuid(ref.guid), laneIndex);
             };
-            request.onSelected = [self, owner, trackGuid, laneIndex, position](uint32_t id) {
+            request.onSelected = [self, owner, trackGuid, laneIndex, position](const RefId& ref) {
                 if (!self || self->panel_->currentItemGuid() != owner
-                    || self->panel_->laneGuid(laneIndex) != trackGuid) return;
-                self->panel_->placeItem(ProjectManager::instance().findItemByObjectID(id),
+                    || self->panel_->laneGuid(laneIndex) != trackGuid
+                    || ref.domain != RefDomain::ProjectObject) return;
+                self->panel_->placeItem(ProjectManager::instance().findItemByGuid(ref.guid),
                                        laneIndex, position);
             };
             SelectorWindow::open(request, this, QRect(menu->pos(), QSize(1, 1)));
@@ -1524,7 +1524,7 @@ QMenu* TimelineCanvas::createLaneBlankMenu(int laneIndex, int64_t position)
     }
     if (panel_->viewKind() == TimelineEditorPanel::ViewKind::Segment) {
         menu->addSeparator();
-        panel_->addPartActions(*menu, lane ? lane->item->parent : panel_->boundItem());
+        panel_->addPartActions(*menu, lane ? lane->item->parent() : panel_->boundItem());
     }
     return menu;
 }

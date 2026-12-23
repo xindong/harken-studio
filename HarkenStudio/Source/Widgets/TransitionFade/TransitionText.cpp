@@ -124,7 +124,7 @@ QString endpoint(const TransitionEndpoint& endpoint)
     if (endpoint.isAny()) return QObject::tr("* (Any)");
     if (endpoint.isNone()) return QObject::tr("None");
     const ProjectItem* item = ProjectManager::instance().findItemByGuid(endpoint.child);
-    return item ? item->name : QObject::tr("Missing");
+    return item ? item->name() : QObject::tr("Missing");
 }
 
 QString endpointDescription(const TransitionEndpoint& endpoint, bool source)

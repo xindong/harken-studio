@@ -50,12 +50,12 @@ private:
     {
         if (!name_)
             return;
-        const auto* item = ProjectManager::instance().findItemByObjectID(currentObjectID());
+        const auto* item = ProjectManager::instance().findItemByGuid(currentGuid());
         if (!item) {
             name_->setToolTip(toolTip());
             return;
         }
-        const QString text = name_->fontMetrics().elidedText(item->name, Qt::ElideRight, name_->width());
+        const QString text = name_->fontMetrics().elidedText(item->name(), Qt::ElideRight, name_->width());
         if (name_->text() != text)
             name_->setText(text);
         name_->setToolTip(toolTip());

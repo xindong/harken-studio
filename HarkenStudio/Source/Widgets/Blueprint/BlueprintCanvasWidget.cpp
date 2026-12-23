@@ -32,8 +32,6 @@
 #include "Widgets/Common/ToastPresenter.h"
 #include "Widgets/LogPanel/LogPanel.h"
 #include "Core/ThemeManager.h"
-#include "Core/PartLayer.h"
-#include "Core/VariableRehearsal.h"
 #include "NodeItem.h"
 #include "Widgets/Shared/LocationPingAnimation.h"
 #include "Widgets/Shared/RenameClickHandler.h"
@@ -64,6 +62,7 @@
 #include <QLabel>
 #include <QLineF>
 #include "Core/ToolTip.h"
+#include "Core/CommandErrors.h"
 #include <QTextDocument>
 #include <QPainter>
 #include <QPointer>
@@ -89,24 +88,6 @@ namespace harken::studio {
 
 namespace {
 
-ProjectItem* canvasFindItem(ProjectData* project, uint32_t id)
-{
-    if (!project || id == 0) return nullptr;
-    std::function<ProjectItem*(ProjectItem*)> walk = [&](ProjectItem* node) -> ProjectItem* {
-        if (!node) return nullptr;
-        if (node->objectID == id) return node;
-        for (auto const& child : node->children) {
-            if (auto* hit = walk(child.get())) return hit;
-        }
-        return nullptr;
-    };
-    for (const auto* binding : project->allFileBindings()) {
-        if (!binding || !binding->rootItem) continue;
-        if (auto* hit = walk(binding->rootItem.get())) return hit;
-    }
-    return nullptr;
-}
-
 NodeRole translateRole(BlueprintNodeRole r)
 {
     switch (r) {
@@ -117,18 +98,6 @@ NodeRole translateRole(BlueprintNodeRole r)
     case BlueprintNodeRole::ReceiveBus: return NodeRole::ReceiveBus;
     }
     return NodeRole::Self;
-}
-
-// Pin "signal domain" is a pure UI inference (never sourced from the engine):
-// absolute-leaf items receive a Control trigger and emit Audio; everything else
-// routes Audio straight through.
-NodePin::Domain inputDomainForDesc(const BlueprintNodeDesc& d)
-{
-    if (d.kind == BlueprintNodeKind::ProjectItem &&
-        !ItemTypeCatalog::canAcceptAnyChild(d.itemType)) {
-        return NodePin::Domain::Control;
-    }
-    return NodePin::Domain::Audio;
 }
 
 QPainterPath buildTempBezier(const QPointF& a, const QPointF& b,
@@ -206,7 +175,7 @@ QString pathPositionKey(const QString& projectId, CanvasFlowDirection direction,
 QString chainPositionKey(const ProjectData& project, const ProjectItem& item)
 {
     return QStringLiteral("Blueprint/SignalChainLayout/Nodes/%1/%2")
-        .arg(project.projectId, item.guid.toString(QUuid::WithoutBraces));
+        .arg(project.projectId, item.guid().toString(QUuid::WithoutBraces));
 }
 
 QByteArray pathEdgeIdentity(const SignalPathGraph& graph, size_t index)
@@ -301,12 +270,12 @@ TreeVisibility treeVisibility(const SignalPathGraph& graph, const ProjectData& p
     const auto collect = [&](const ProjectItem& item, const auto& visit) -> void {
         const bool hidden = std::any_of(ancestors.begin(), ancestors.end(), [&](const QUuid& guid) {
             const auto found = reveals.find(guid);
-            return found == reveals.end() || !found->second.nodes.contains(item.guid);
+            return found == reveals.end() || !found->second.nodes.contains(item.guid());
         });
-        if (hidden) hiddenObjects.insert(item.guid);
-        const bool root = hiddenHierarchyRoots.contains(item.guid);
-        if (root) ancestors.push_back(item.guid);
-        for (const auto& child : item.children) visit(*child, visit);
+        if (hidden) hiddenObjects.insert(item.guid());
+        const bool root = hiddenHierarchyRoots.contains(item.guid());
+        if (root) ancestors.push_back(item.guid());
+        for (const auto& child : item.children()) visit(*child, visit);
         if (root) ancestors.pop_back();
     };
     for (const auto* binding : project.allFileBindings()) {
@@ -400,9 +369,7 @@ UpstreamScope upstreamScope(const SignalPathGraph& graph, size_t root,
 
 size_t BlueprintCanvasWidget::NodeKeyHash::operator()(NodeKey const& k) const noexcept
 {
-    const auto objectHash = std::hash<uint64_t>()(
-        (static_cast<uint64_t>(static_cast<uint8_t>(k.kind)) << 32) ^
-        static_cast<uint64_t>(k.id));
+    const size_t objectHash = qHashMulti(0, static_cast<uint8_t>(k.kind), k.id);
     return objectHash ^ (std::hash<std::optional<size_t>>{}(k.occurrenceIndex) << 1);
 }
 
@@ -433,7 +400,7 @@ BlueprintCanvasWidget::BlueprintCanvasWidget(QWidget* parent)
     locationPing_->setDuration(LocationPingAnimation::kDurationMs);
     connect(locationPing_, &QVariantAnimation::valueChanged, this, [this] { viewport()->update(); });
     connect(locationPing_, &QVariantAnimation::finished, this, [this] {
-        locationPingObjectID_ = 0;
+        locationPingObjectGuid_ = QUuid();
         viewport()->update();
     });
 
@@ -479,9 +446,9 @@ BlueprintCanvasWidget::BlueprintCanvasWidget(QWidget* parent)
         if (!node || !node->isSelected() || scene_->selectedItems().size() != 1
             || !node->titleRect().contains(node->mapFromScene(mapToScene(point))))
             return {};
-        const auto* item = ProjectManager::instance().findItemByObjectID(node->objectID());
+        const auto* item = ProjectManager::instance().findItemByGuid(node->objectGuid());
         if (!item) return {};
-        return {QVariantList{item->guid, QVariant::fromValue(reinterpret_cast<quintptr>(node)),
+        return {QVariantList{item->guid(), QVariant::fromValue(reinterpret_cast<quintptr>(node)),
                              node->pos()}, [node] { node->beginTitleEditing(); }};
     });
 
@@ -566,7 +533,7 @@ void BlueprintCanvasWidget::clearScene()
 {
     pathSceneState_.reset();
     locationPing_->stop();
-    locationPingObjectID_ = 0;
+    locationPingObjectGuid_ = QUuid();
     chainRefreshPending_ = false;
     finishNodeEdits_(false);
     ToolTip::hideText();
@@ -630,12 +597,12 @@ void BlueprintCanvasWidget::materializeFromSource_()
     QSignalBlocker sceneBlocker(scene_);
     if (reusePathScene) {
         if (locationPing_) locationPing_->stop();
-        locationPingObjectID_ = 0;
+        locationPingObjectGuid_ = QUuid();
         const auto& graph = pathSceneState_->graph;
         for (size_t index = 0; index < graph.nodes.size(); ++index) {
             const auto& node = graph.nodes[index];
             const auto kind = node.type == ProjectItemType::Bus ? NodeKind::Bus : NodeKind::ProjectItem;
-            previousNodes.insert(node.key.objectGuid, nodeMap_.at({kind, node.objectID, index}));
+            previousNodes.insert(node.key.objectGuid, nodeMap_.at({kind, node.key.objectGuid, index}));
         }
         for (size_t index = 0; index < graph.edges.size(); ++index)
             previousEdgeIndices.insert(pathEdgeIdentity(graph, index), index);
@@ -651,19 +618,9 @@ void BlueprintCanvasWidget::materializeFromSource_()
     }
 
     auto nodes = activeSource_->buildNodes();
-    auto* project = ProjectManager::instance().currentProject();
-    const auto* master = ProjectManager::instance().getMasterBusItem();
-    QHash<uint32_t, ProjectItem*> objects;
-    if (project) {
-        const auto collect = [&](auto&& self, ProjectItem* item) -> void {
-            if (!item) return;
-            if (!objects.contains(item->objectID)) objects.insert(item->objectID, item);
-            for (const auto& child : item->children) self(self, child.get());
-        };
-        for (const auto* binding : project->allFileBindings()) {
-            if (binding) collect(collect, binding->rootItem.get());
-        }
-    }
+    auto& pm = ProjectManager::instance();
+    auto* project = pm.currentProject();
+    const auto* master = pm.getMasterBusItem();
     NodeContentFields shownFields;
     for (const auto& desc : nodes) shownFields |= desc.content.fields() & nodeContentFields_;
     const int labelWidth = NodeContentEditor::labelWidth(shownFields);
@@ -673,13 +630,13 @@ void BlueprintCanvasWidget::materializeFromSource_()
     const QSettings settings;
     for (auto const& d : nodes) {
         const int inputCount = d.itemType == ProjectItemType::Sound ? 0 : d.portPairCount;
-        const int outputCount = d.itemType == ProjectItemType::Bus && master && d.id == master->objectID
+        const int outputCount = d.itemType == ProjectItemType::Bus && master && d.id == master->guid()
             ? 0 : d.portPairCount;
         NodeItem* item = nullptr;
         if (reusePathScene && d.occurrenceIndex) {
             const auto guid = pathSource_->graph().nodes[*d.occurrenceIndex].key.objectGuid;
             auto* previous = previousNodes.value(guid);
-            if (previous && previous->objectID() == d.id && previous->itemType() == d.itemType
+            if (previous && previous->objectGuid() == d.id && previous->itemType() == d.itemType
                 && previous->inputCount() == inputCount && previous->outputCount() == outputCount
                 && previous->contentInfo().fields() == d.content.fields())
                 item = previousNodes.take(guid);
@@ -687,7 +644,7 @@ void BlueprintCanvasWidget::materializeFromSource_()
         const bool created = !item;
         if (created) item = new NodeItem(d.title, nullptr);
         else item->setTitle(d.title);
-        item->setObjectID(d.id);
+        item->setObjectGuid(d.id);
         item->setRole(translateRole(d.role));
         item->setCanvasFlowDirection(flowDir_);
         item->setContentFields(nodeContentFields_);
@@ -695,15 +652,14 @@ void BlueprintCanvasWidget::materializeFromSource_()
         item->setSubtitle(d.subtitle);
 
         item->setItemType(d.itemType);
-        for (int pair = 0; created && pair < inputCount; ++pair) {
+        ProjectItem* definition = d.id.isNull() ? nullptr : pm.findItemByGuid(d.id);
+        const auto* object = d.kind == BlueprintNodeKind::ProjectItem ? definition : nullptr;
+        item->setIconLogicalId(QString::fromLatin1(
+            object ? iconLogicalIdForItem(*object) : ItemTypeCatalog::iconSpecOf(d.itemType).logicalId));
+        for (int pair = 0; created && pair < inputCount; ++pair)
             item->addInputPin();
-            item->inputPin(pair)->setDomain(d.occurrenceIndex
-                ? NodePin::Domain::Audio : inputDomainForDesc(d));
-        }
-        for (int pair = 0; created && pair < outputCount; ++pair) {
+        for (int pair = 0; created && pair < outputCount; ++pair)
             item->addOutputPin();
-            item->outputPin(pair)->setDomain(NodePin::Domain::Audio);
-        }
 
         if (item->contentInfo() != d.content) item->setContentInfo(d.content);
         if (created && d.occurrenceIndex && d.content.fields())
@@ -715,17 +671,12 @@ void BlueprintCanvasWidget::materializeFromSource_()
                 item->refreshContentPresentation();
             }
             if (auto* editor = qobject_cast<NodeContentEditor*>(item->contentWidget()))
-                tagContentEditor_(editor, ProjectManager::instance().findItemByGuid(
+                tagContentEditor_(editor, pm.findItemByGuid(
                     pathSource_->graph().nodes[*d.occurrenceIndex].key.objectGuid));
         }
 
-        const bool isRealNode = (d.id != 0);
-        ProjectItem* owner = nullptr;
-        if (isRealNode && !d.occurrenceIndex) {
-            owner = (d.kind == BlueprintNodeKind::ProjectItem)
-                        ? objects.value(d.id)
-                        : ProjectManager::instance().findBusItem(d.id);
-        }
+        const bool isRealNode = !d.id.isNull();
+        ProjectItem* owner = (isRealNode && !d.occurrenceIndex) ? definition : nullptr;
 
         QPointF pos = d.hasPosition ? d.position : defaultLayoutPos(globalIndex);
         QString positionKey;
@@ -744,16 +695,14 @@ void BlueprintCanvasWidget::materializeFromSource_()
             item->setFlag(QGraphicsItem::ItemIsMovable, !d.occurrenceIndex || d.draggable);
             item->setFlag(QGraphicsItem::ItemIsSelectable, true);
             item->setBlueprintGridSnap(!d.occurrenceIndex && gridSnapEnabled_, gridSpacing());
-            const auto* definition = d.kind == BlueprintNodeKind::ProjectItem
-                ? objects.value(d.id) : ProjectManager::instance().findBusItem(d.id);
             if (definition) {
-                item->setTitleRenameHandler(InlineRenameEdit::projectItemHandler(definition->guid));
+                item->setTitleRenameHandler(InlineRenameEdit::projectItemHandler(definition->guid()));
                 item->setTitleEditFinishedCallback(
-                    [this, item, guid = definition->guid](const QString&, bool) {
+                    [this, item, guid = definition->guid()](const QString&, bool) {
                         auto& manager = ProjectManager::instance();
                         if (auto* current = manager.findItemByGuid(guid)) {
-                            item->setTitle(current->name);
-                            item->setTitleDirty(current->isDirtyObject());
+                            item->setTitle(current->name());
+                            item->setTitleDirty(manager.isItemDirty(*current));
                         }
                         if (pathRefreshPending_) {
                             queuePathRefresh_(pathContentOnlyRefresh_);
@@ -777,13 +726,6 @@ void BlueprintCanvasWidget::materializeFromSource_()
             waveformNodes_[d.mediaPath].push_back({item, d.waveformView});
         else if (!created)
             item->setWaveformPeakData({});
-
-        if (d.overrideBadge >= 0) {
-            item->setOverrideBadge(d.overrideBadge != 0);
-        }
-        if (d.receiveBadge >= 0) {
-            item->setReceiveBadge(d.receiveBadge);
-        }
 
         const NodeKind nk = (d.kind == BlueprintNodeKind::ProjectItem)
                                 ? NodeKind::ProjectItem : NodeKind::Bus;
@@ -1010,12 +952,6 @@ void BlueprintCanvasWidget::refreshPlaybackActivity_()
     const auto activity = projectSignalPathActivity(*project, source->graph(), AudioEngine::instance().playbackPaths());
     for (size_t index = 0; index < activity.portPairs.size(); ++index) {
         auto* node = signalPathNode(index);
-        for (size_t pair = 0; pair < activity.portPairs[index].size(); ++pair) {
-            if (auto* input = node->inputPin(static_cast<int>(pair)))
-                input->setPlaybackActive(activity.portPairs[index][pair]);
-            if (auto* output = node->outputPin(static_cast<int>(pair)))
-                output->setPlaybackActive(activity.portPairs[index][pair]);
-        }
         node->setPlaybackActive(std::any_of(activity.portPairs[index].begin(), activity.portPairs[index].end(),
             [](bool active) { return active; }));
     }
@@ -1023,8 +959,6 @@ void BlueprintCanvasWidget::refreshPlaybackActivity_()
         edges_[index]->setPlaybackActive(activity.edges[index]);
         if (auto* gain = signalPathGainNode(index)) {
             gain->setPlaybackActive(activity.edges[index]);
-            gain->inputPin()->setPlaybackActive(activity.edges[index]);
-            gain->outputPin()->setPlaybackActive(activity.edges[index]);
             gainOutputEdges_[index]->setPlaybackActive(activity.edges[index]);
         }
     }
@@ -1074,7 +1008,7 @@ void BlueprintCanvasWidget::onProjectOpened(ProjectData* )
     if (!master) return;
     const auto& nodes = pathSource_->graph().nodes;
     for (size_t index = 0; index < nodes.size(); ++index) {
-        if (nodes[index].key.objectGuid == master->guid) {
+        if (nodes[index].key.objectGuid == master->guid()) {
             setZoomFactor(1.0);
             centerOn(signalPathNode(index));
             break;
@@ -1105,7 +1039,7 @@ void BlueprintCanvasWidget::onItemCreated(ProjectItem* )
 void BlueprintCanvasWidget::onItemDeleted(ProjectItem* )
 {
     for (const auto& [key, node] : nodeMap_) {
-        if (node->isTitleEditing() && !ProjectManager::instance().findItemByObjectID(key.id))
+        if (node->isTitleEditing() && !ProjectManager::instance().findItemByGuid(key.id))
             node->finishTitleEditing(false);
     }
     if (activeSource_ == pathSource_.get()) { schedulePathRefresh_(); return; }
@@ -1163,7 +1097,7 @@ void BlueprintCanvasWidget::onItemPropertyChanged(ProjectItem* item,
     scheduleChainRefresh_();
 }
 
-void BlueprintCanvasWidget::onBusChanged(uint32_t ,
+void BlueprintCanvasWidget::onBusChanged(const QUuid& ,
                                          const QString& propertyName)
 {
     refreshNodeTitles_();
@@ -1177,13 +1111,13 @@ void BlueprintCanvasWidget::onBusChanged(uint32_t ,
 }
 
 BlueprintCanvasWidget::ConnectResult
-BlueprintCanvasWidget::connectNodes(uint32_t fromId, uint32_t toId, QString edgeType,
+BlueprintCanvasWidget::connectNodes(const QUuid& fromGuid, const QUuid& toGuid, QString edgeType,
                                     QString fromKind, QString toKind, SendType sendType, bool duckTarget)
 {
     ConnectResult r;
     if (!activeSource_) { r.error = QStringLiteral("no_source"); return r; }
     if (!activeSource_->supportsEditing()) { r.error = QStringLiteral("unsupported"); return r; }
-    r.success = activeSource_->onConnect(fromId, toId, edgeType, fromKind, toKind, sendType, duckTarget);
+    r.success = activeSource_->onConnect(fromGuid, toGuid, edgeType, fromKind, toKind, sendType, duckTarget);
     if (activeSource_ == chainSource_.get()) r = chainSource_->lastConnectResult();
     if (r.success) {
         materializeFromSource_();
@@ -1221,19 +1155,19 @@ bool BlueprintCanvasWidget::applyConnectPlan_(SignalPathConnectPlan plan)
     if (!hiddenHierarchyRoots_.empty() || !hiddenBuses_.empty()) refreshProjectPaths_();
     const auto* target = ProjectManager::instance().findItemByGuid(targetGuid);
     if (target && supportsHierarchyCollapse(target->type)
-        && hierarchyVisibility(target->objectID) != Qt::Checked)
-        setHierarchyVisible(target->objectID, true);
+        && hierarchyVisibility(target->guid()) != Qt::Checked)
+        setHierarchyVisible(target->guid(), true);
     else if (target && target->type == ProjectItemType::Bus
-        && busVisibility(target->objectID) != Qt::Checked)
-        setBusVisible(target->objectID, true);
+        && busVisibility(target->guid()) != Qt::Checked)
+        setBusVisible(target->guid(), true);
     return true;
 }
 
-bool BlueprintCanvasWidget::disconnectNodes(uint32_t fromId, uint32_t toId, QString edgeType,
+bool BlueprintCanvasWidget::disconnectNodes(const QUuid& fromGuid, const QUuid& toGuid, QString edgeType,
                                             QString fromKind, QString toKind, SendType sendType, bool duckTarget)
 {
     if (!activeSource_ || !activeSource_->supportsEditing()) return false;
-    const bool ok = activeSource_->onDisconnect(fromId, toId, edgeType, fromKind, toKind, sendType, duckTarget);
+    const bool ok = activeSource_->onDisconnect(fromGuid, toGuid, edgeType, fromKind, toKind, sendType, duckTarget);
     if (ok) materializeFromSource_();
     return ok;
 }
@@ -1266,30 +1200,30 @@ BlueprintCanvasWidget::ConnectResult BlueprintCanvasWidget::disconnectSignalPath
     return result;
 }
 
-bool BlueprintCanvasWidget::setNodeOverride(uint32_t itemId, bool override)
+bool BlueprintCanvasWidget::setNodeOverride(const QUuid& itemGuid, bool override)
 {
     if (!activeSource_ || !activeSource_->supportsEditing()) return false;
     auto* project = ProjectManager::instance().currentProject();
     if (!project) return false;
-    auto* item = canvasFindItem(project, itemId);
+    auto* item = ProjectManager::instance().findItemByGuid(itemGuid);
     if (!item) return false;
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type))
         return false;
 
-    uint32_t autoRoute = 0;
+    QUuid autoRoute;
     const auto* mc = item->comp<VMixNode>();
-    if (override && (mc ? mc->outputBusId : 0) == 0) {
-        autoRoute = harken::studio::kMasterBusID;
+    if (override && (!mc || mc->outputBusGuid.isNull())) {
+        autoRoute = ProjectManager::instance().masterBusGuid();
     }
 
-    if (autoRoute != 0
-        && !ProjectManager::instance().outputBusSelectable(itemId, autoRoute)) {
+    if (!autoRoute.isNull()
+        && !ProjectManager::instance().outputBusSelectable(item->guid(), autoRoute)) {
         return false;
     }
 
     auto& undoMgr = UndoRedoManager::instance();
     undoMgr.beginMacro(QStringLiteral("Blueprint Override Toggle"));
-    undoMgr.push(new BlueprintOverrideToggleCommand(itemId, override, autoRoute));
+    undoMgr.push(new BlueprintOverrideToggleCommand(item->guid(), override, autoRoute));
     undoMgr.endMacro();
 
     materializeFromSource_();
@@ -1302,9 +1236,9 @@ void BlueprintCanvasWidget::dragEnterEvent(QDragEnterEvent* event)
     if (!event) return;
     event->ignore();
     if (!activeSource_ || !activeSource_->supportsEditing() || !event->mimeData()) return;
-    if (ProjectItemMime::hasObjectIDs(event->mimeData())) {
+    if (ProjectItemMime::hasGuids(event->mimeData())) {
         if (activeSource_ != pathSource_.get()
-            || ProjectItemMime::readObjectIDs(event->mimeData()).isEmpty()
+            || ProjectItemMime::readGuids(event->mimeData()).isEmpty()
             || !event->possibleActions().testFlag(Qt::MoveAction)) return;
         event->setDropAction(Qt::MoveAction);
     } else {
@@ -1327,7 +1261,7 @@ void BlueprintCanvasWidget::dragMoveEvent(QDragMoveEvent* event)
 
     NodePin* pin = nullptr;
     auto* target = connectTargetAt_(event->position().toPoint(), pin);
-    const bool objects = ProjectItemMime::hasObjectIDs(event->mimeData());
+    const bool objects = ProjectItemMime::hasGuids(event->mimeData());
     bool valid = false;
     if (objects && !pin) {
         const auto plan = prepareObjectDrop_(event->mimeData(), target);
@@ -1370,7 +1304,7 @@ void BlueprintCanvasWidget::dropEvent(QDropEvent* event)
         clearExternalDrop_();
         return;
     }
-    if (ProjectItemMime::hasObjectIDs(event->mimeData())) {
+    if (ProjectItemMime::hasGuids(event->mimeData())) {
         auto plan = prepareObjectDrop_(event->mimeData(), target);
         clearExternalDrop_();
         if (!plan.ok()) return;
@@ -1386,7 +1320,7 @@ void BlueprintCanvasWidget::dropEvent(QDropEvent* event)
 
     const auto files = externalAudioFiles_;
     const bool valid = !files.isEmpty() && canImportAudioAt_(target);
-    const uint32_t targetContainerID = target ? target->objectID() : 0;
+    const QUuid targetContainerGuid = target ? target->objectGuid() : QUuid();
     clearExternalDrop_();
     if (!valid) return;
 
@@ -1397,14 +1331,15 @@ void BlueprintCanvasWidget::dropEvent(QDropEvent* event)
     for (const QString& p : files) filesJson.append(p);
     QJsonObject args;
     args.insert(QStringLiteral("files"),  filesJson);
-    if (targetContainerID != 0) {
-        args.insert(QStringLiteral("target_container_id"),
-                    static_cast<qint64>(targetContainerID));
+    if (const auto* targetItem = targetContainerGuid.isNull()
+            ? nullptr : ProjectManager::instance().findItemByGuid(targetContainerGuid)) {
+        args.insert(QStringLiteral("parent_id"),
+                    targetItem->guid().toString(QUuid::WithoutBraces));
     }
     const ActionResult result =
         ActionManager::instance().execute(QStringLiteral("import_audio_files"), args);
-    if (!result.success && result.errorCode != QStringLiteral("IMPORT_PARTIAL_FAILURE")) {
-        if (result.errorCode != QStringLiteral("IMPORT_FAILED"))
+    if (!result.success && result.errorCode != CommandError::kImportPartialFailure) {
+        if (result.errorCode != CommandError::kImportFailed)
             LogPanel::logError(LogCategory::Import, result.errorMessage);
         return;
     }
@@ -1413,21 +1348,21 @@ void BlueprintCanvasWidget::dropEvent(QDropEvent* event)
         .arg(result.data.value(QStringLiteral("success_count")).toInt()).arg(failed));
 
     QList<ProjectItem*> created;
-    for (const auto& value : result.data.value(QStringLiteral("created_authoring_handles")).toArray()) {
-        if (auto* item = ProjectManager::instance().findItemByObjectID(
-                static_cast<uint32_t>(value.toInteger())))
+    for (const auto& value : result.data.value(QStringLiteral("items")).toArray()) {
+        const QString id = value.toObject().value(QStringLiteral("id")).toString();
+        if (auto* item = ProjectManager::instance().findItemByGuid(QUuid::fromString(id)))
             created.push_back(item);
     }
     if (!created.isEmpty()) {
         rebuildFromProject();
-        if (targetContainerID == 0) {
+        if (targetContainerGuid.isNull()) {
             LayoutPositions positions;
             auto position = gridSnapEnabled_ ? snapped : scenePos;
             const bool vertical = flowDir_ == CanvasFlowDirection::TB || flowDir_ == CanvasFlowDirection::BT;
             const auto& nodes = pathSource_->graph().nodes;
             for (const auto* item : created) {
                 const auto found = std::find_if(nodes.begin(), nodes.end(),
-                    [item](const auto& node) { return node.key.objectGuid == item->guid; });
+                    [item](const auto& node) { return node.key.objectGuid == item->guid(); });
                 if (found == nodes.end()) continue;
                 const auto index = static_cast<size_t>(found - nodes.begin());
                 positions.emplace_back(pathPositionKeys_[index], position);
@@ -1457,12 +1392,12 @@ SignalPathConnectPlan BlueprintCanvasWidget::prepareObjectDrop_(const QMimeData*
         plan.error = tr("Gain nodes cannot receive objects");
         return plan;
     }
-    const auto ids = ProjectItemMime::readObjectIDs(mime);
+    const auto guids = ProjectItemMime::readGuids(mime);
     const auto& graph = pathSource_->graph();
     std::vector<SignalPathEndpoint> sources;
-    for (const auto id : ids) {
+    for (const auto& guid : guids) {
         const auto found = std::find_if(graph.nodes.begin(), graph.nodes.end(),
-            [id](const auto& node) { return node.objectID == id; });
+            [&guid](const auto& node) { return node.key.objectGuid == guid; });
         if (found == graph.nodes.end()) {
             plan.error = tr("The dragged objects are not supported in this blueprint");
             return plan;
@@ -1479,7 +1414,7 @@ bool BlueprintCanvasWidget::canImportAudioAt_(NodeItem* target) const
     ProjectItem* context = nullptr;
     if (target) {
         if (target->routeGainMode()) return false;
-        context = canvasFindItem(project, target->objectID());
+        context = ProjectManager::instance().findItemByGuid(target->objectGuid());
         if (!context) return false;
     }
     return resolveAudioImportTarget(context).ok();
@@ -1498,7 +1433,7 @@ void BlueprintCanvasWidget::clearExternalDrop_()
 
 void BlueprintCanvasWidget::onSceneSelectionChanged()
 {
-    selectionClickObjectID_ = 0;
+    selectionClickObjectGuid_ = QUuid();
     if (activeSource_ == pathSource_.get()) {
         const QSignalBlocker blocker(scene_);
         for (size_t index = 0; index < edges_.size(); ++index) {
@@ -1537,24 +1472,24 @@ void BlueprintCanvasWidget::onSceneSelectionChanged()
     }
     NodeItem* anchor = nullptr;
     for (auto* it : items) {
-        if (auto* n = dynamic_cast<NodeItem*>(it); n && n->objectID() != 0) {
+        if (auto* n = dynamic_cast<NodeItem*>(it); n && !n->objectGuid().isNull()) {
             anchor = n;
             break;
         }
     }
-    if (anchor == nullptr || anchor->objectID() == 0) {
+    if (anchor == nullptr || anchor->objectGuid().isNull()) {
         emit selectionCleared();
         return;
     }
-    emit nodeSelected(anchor->objectID());
+    emit nodeSelected(anchor->objectGuid());
 }
 
 ContextTopic BlueprintCanvasWidget::contentFieldTopic_(NodeContentField field,
                                                        ProjectItem* item) const
 {
-    const QUuid guid = item ? item->guid : QUuid();
+    const QUuid guid = item ? item->guid() : QUuid();
     const auto type = item ? item->type : ProjectItem::Type::Sound;
-    const QString name = item ? item->name : QString();
+    const QString name = item ? item->name() : QString();
     switch (field) {
     case NodeContentField::Volume:
         return ContextTopic::forField(ComponentType::MixNode, QStringLiteral("volume"),
@@ -1610,9 +1545,7 @@ ProjectItem* BlueprintCanvasWidget::routeGainTopicItem_(size_t edgeIndex) const
     const auto edges = activeSource_->buildEdges();
     if (edgeIndex >= edges.size())
         return nullptr;
-    const bool bus = edges[edgeIndex].fromKind == BlueprintNodeKind::Bus;
-    return bus ? manager.findBusItem(edges[edgeIndex].fromId)
-               : manager.findItemByObjectID(edges[edgeIndex].fromId);
+    return manager.findItemByGuid(edges[edgeIndex].fromId);
 }
 
 ContextTopic BlueprintCanvasWidget::contextTopicAt(const QPoint& pos) const
@@ -1621,17 +1554,10 @@ ContextTopic BlueprintCanvasWidget::contextTopicAt(const QPoint& pos) const
     QGraphicsItem* hit = itemAt(viewPos);
     NodeItem* node = findOwningNodeItem(hit);
 
-    auto itemForId = [](uint32_t objectId, bool bus) -> ProjectItem* {
-        auto& pm = ProjectManager::instance();
-        return bus ? pm.findBusItem(objectId)
-                   : canvasFindItem(pm.currentProject(), objectId);
-    };
-
     if (node != nullptr) {
         ProjectItem* item = nullptr;
-        if (node->objectID() != 0) {
-            const bool bus = node->role() == NodeRole::Bus || node->role() == NodeRole::ReceiveBus;
-            item = itemForId(node->objectID(), bus);
+        if (!node->objectGuid().isNull()) {
+            item = ProjectManager::instance().findItemByGuid(node->objectGuid());
         } else if (node->routeGainMode()) {
             const auto found = std::find(gainNodes_.begin(), gainNodes_.end(), node);
             if (found != gainNodes_.end())
@@ -1645,7 +1571,7 @@ ContextTopic BlueprintCanvasWidget::contextTopicAt(const QPoint& pos) const
             return contentFieldTopic_(node->contentInfo().sendVolume
                 ? NodeContentField::SendVolume : NodeContentField::OutputVolume, item);
         if (item)
-            return ContextTopic::forObject(item->guid, item->type, item->name);
+            return ContextTopic::forObject(item->guid(), item->type, item->name());
     }
 
     if (auto* edge = dynamic_cast<ConnectionPath*>(hit)) {
@@ -1658,8 +1584,7 @@ ContextTopic BlueprintCanvasWidget::contextTopicAt(const QPoint& pos) const
                 ProjectItem* item = activeSource_ == pathSource_.get()
                     ? routeGainTopicItem_(index) : nullptr;
                 if (!item) {
-                    const bool bus = describedEdge.fromKind == BlueprintNodeKind::Bus;
-                    item = itemForId(describedEdge.fromId, bus);
+                    item = ProjectManager::instance().findItemByGuid(describedEdge.fromId);
                 }
                 const auto kind = static_cast<BlueprintEdgeKind>(describedEdge.edgeKind);
                 if (kind == BlueprintEdgeKind::Send)
@@ -1667,7 +1592,7 @@ ContextTopic BlueprintCanvasWidget::contextTopicAt(const QPoint& pos) const
                 if (kind == BlueprintEdgeKind::BusRoute || kind == BlueprintEdgeKind::Override)
                     return contentFieldTopic_(NodeContentField::OutputVolume, item);
                 if (item)
-                    return ContextTopic::forObject(item->guid, item->type, item->name);
+                    return ContextTopic::forObject(item->guid(), item->type, item->name());
             }
         }
     }
@@ -1679,7 +1604,7 @@ void BlueprintCanvasWidget::populateContextMenu(QMenu& menu, QContextMenuEvent* 
 {
     auto* hit = event ? itemAt(event->pos()) : nullptr;
     auto* node = findOwningNodeItem(hit);
-    if (node != nullptr && node->objectID() != 0) {
+    if (node != nullptr && !node->objectGuid().isNull()) {
         populateNodeContextMenu_(menu, node);
         return;
     }
@@ -1742,7 +1667,7 @@ bool BlueprintCanvasWidget::signalPathEdgeDeletable_(size_t index) const
     const auto& edge = graph.edges[index];
     const auto* master = ProjectManager::instance().getMasterBusItem();
     return edge.kind != SignalPathEdgeKind::Output
-        || (master && graph.nodes[edge.to.occurrenceIndex].key.objectGuid != master->guid);
+        || (master && graph.nodes[edge.to.occurrenceIndex].key.objectGuid != master->guid());
 }
 
 std::vector<size_t> BlueprintCanvasWidget::selectedSignalPathEdges_(bool deletableOnly) const
@@ -1760,14 +1685,10 @@ std::vector<size_t> BlueprintCanvasWidget::selectedSignalPathEdges_(bool deletab
 void BlueprintCanvasWidget::populateNodeContextMenu_(QMenu& menu, NodeItem* node)
 {
     auto& pm = ProjectManager::instance();
-    const uint32_t id = node->objectID();
-    const bool isBus = (node->role() == NodeRole::Bus ||
-                        node->role() == NodeRole::ReceiveBus);
-    ProjectItem* target = isBus ? pm.findBusItem(id)
-                                : canvasFindItem(pm.currentProject(), id);
+    ProjectItem* target = pm.findItemByGuid(node->objectGuid());
     if (target == nullptr) return;
 
-    const QUuid guid = target->guid;
+    const QUuid guid = target->guid();
     ProjectItemMenuController::Callbacks callbacks;
     callbacks.selectResult = [this](ProjectItem* item) { showCreatedItem_(item, std::nullopt); };
     auto* controller = new ProjectItemMenuController(std::move(callbacks), &menu);
@@ -1780,7 +1701,7 @@ void BlueprintCanvasWidget::populateNodeContextMenu_(QMenu& menu, NodeItem* node
         const auto* current = ProjectManager::instance().findItemByGuid(guid);
         if (!current) return;
         for (const auto& [key, candidate] : nodeMap_) {
-            if (candidate == node && key.id == current->objectID) {
+            if (candidate == node && key.id == current->guid()) {
                 candidate->beginTitleEditing();
                 return;
             }
@@ -1818,7 +1739,7 @@ void BlueprintCanvasWidget::showCreatedItem_(ProjectItem* item, std::optional<QP
     rebuildFromProject();
     const auto& nodes = pathSource_->graph().nodes;
     const auto found = std::find_if(nodes.begin(), nodes.end(),
-        [&](const auto& node) { return node.key.objectGuid == item->guid; });
+        [&](const auto& node) { return node.key.objectGuid == item->guid(); });
     if (found == nodes.end()) return;
     const auto index = static_cast<size_t>(found - nodes.begin());
     auto* node = signalPathNode(index);
@@ -1833,7 +1754,7 @@ void BlueprintCanvasWidget::showCreatedItem_(ProjectItem* item, std::optional<QP
         node->setSelected(true);
     }
     onSceneSelectionChanged();
-    QTimer::singleShot(0, this, [this, guid = item->guid] {
+    QTimer::singleShot(0, this, [this, guid = item->guid()] {
         if (!projectView_ || activeSource_ != pathSource_.get()) return;
         auto* created = ProjectManager::instance().findItemByGuid(guid);
         if (!created) return;
@@ -1870,10 +1791,8 @@ void BlueprintCanvasWidget::resetNodeLayout()
     LayoutPositions positions;
     QSettings settings;
     for (auto const& kv : nodeMap_) {
-        if (kv.second == nullptr || kv.first.id == 0) continue;
-        ProjectItem* owner = (kv.first.kind == NodeKind::ProjectItem)
-                                 ? canvasFindItem(project, kv.first.id)
-                                 : pm.findBusItem(kv.first.id);
+        if (kv.second == nullptr || kv.first.id.isNull()) continue;
+        ProjectItem* owner = pm.findItemByGuid(kv.first.id);
         if (owner) {
             const auto key = chainPositionKey(*project, *owner);
             if (settings.contains(key)) positions.emplace_back(key, QVariant{});
@@ -2003,34 +1922,34 @@ void BlueprintCanvasWidget::setSoundsFiltered(bool filtered)
     emit viewportFilterChanged();
 }
 
-void BlueprintCanvasWidget::setHierarchyVisible(uint32_t objectId, bool visible)
+void BlueprintCanvasWidget::setHierarchyVisible(const QUuid& objectGuid, bool visible)
 {
-    const auto* root = ProjectManager::instance().findItemByObjectID(objectId);
-    if (!root || !supportsHierarchyCollapse(root->type) || !canCollapseChain(objectId)) return;
+    const auto* root = ProjectManager::instance().findItemByGuid(objectGuid);
+    if (!root || !supportsHierarchyCollapse(root->type) || !canCollapseChain(objectGuid)) return;
     if (visible) {
         revealChain_(*root, RevealScope::Inputs);
         return;
     }
-    for (const auto* ancestor = root->parent; ancestor; ancestor = ancestor->parent)
-        if (hiddenHierarchyRoots_.contains(ancestor->guid)
-            && hierarchyVisibility(objectId) == Qt::Unchecked) return;
+    for (const auto* ancestor = root->parent(); ancestor; ancestor = ancestor->parent())
+        if (hiddenHierarchyRoots_.contains(ancestor->guid())
+            && hierarchyVisibility(objectGuid) == Qt::Unchecked) return;
     auto hidden = hiddenHierarchyRoots_;
-    hidden.insert(root->guid);
-    if (hiddenHierarchyRoots_ == hidden && !collapseReveals_.contains(root->guid)) return;
+    hidden.insert(root->guid());
+    if (hiddenHierarchyRoots_ == hidden && !collapseReveals_.contains(root->guid())) return;
     cancelConnection_();
     finishNodeEdits_(true);
     hiddenHierarchyRoots_ = std::move(hidden);
-    collapseReveals_.erase(root->guid);
+    collapseReveals_.erase(root->guid());
     applyTreeVisibility_();
     emit hierarchyCollapseChanged();
 }
 
-Qt::CheckState BlueprintCanvasWidget::hierarchyVisibility(uint32_t objectId) const
+Qt::CheckState BlueprintCanvasWidget::hierarchyVisibility(const QUuid& objectGuid) const
 {
-    const auto* root = ProjectManager::instance().findItemByObjectID(objectId);
+    const auto* root = ProjectManager::instance().findItemByGuid(objectGuid);
     if (!root || !supportsHierarchyCollapse(root->type)) return Qt::Unchecked;
-    if (const auto entry = inputVisibility_.find(objectId); entry != inputVisibility_.end())
-        return entry->second;
+    if (const auto entry = inputVisibility_.constFind(objectGuid); entry != inputVisibility_.cend())
+        return *entry;
     return Qt::Unchecked;
 }
 
@@ -2043,34 +1962,34 @@ bool BlueprintCanvasWidget::hasCollapsedHierarchy() const
     });
 }
 
-void BlueprintCanvasWidget::setBusVisible(uint32_t busObjectId, bool visible)
+void BlueprintCanvasWidget::setBusVisible(const QUuid& busGuid, bool visible)
 {
-    const auto* bus = ProjectManager::instance().findBusItem(busObjectId);
-    if (!bus || !canCollapseChain(busObjectId)) return;
+    const auto* bus = ProjectManager::instance().findBusItem(busGuid);
+    if (!bus || !canCollapseChain(busGuid)) return;
     if (visible) {
         revealChain_(*bus, RevealScope::Inputs);
         return;
     }
     const auto& graph = pathSource_->graph();
-    if (busTree(graph, hiddenBuses_).buses.contains(bus->guid)
-        && busVisibility(busObjectId) == Qt::Unchecked) return;
+    if (busTree(graph, hiddenBuses_).buses.contains(bus->guid())
+        && busVisibility(busGuid) == Qt::Unchecked) return;
     auto hidden = hiddenBuses_;
-    hidden.insert(bus->guid);
-    if (hiddenBuses_ == hidden && !collapseReveals_.contains(bus->guid)) return;
+    hidden.insert(bus->guid());
+    if (hiddenBuses_ == hidden && !collapseReveals_.contains(bus->guid())) return;
     cancelConnection_();
     finishNodeEdits_(true);
     hiddenBuses_ = std::move(hidden);
-    collapseReveals_.erase(bus->guid);
+    collapseReveals_.erase(bus->guid());
     applyTreeVisibility_();
     emit busCollapseChanged();
 }
 
-Qt::CheckState BlueprintCanvasWidget::busVisibility(uint32_t busObjectId) const
+Qt::CheckState BlueprintCanvasWidget::busVisibility(const QUuid& busGuid) const
 {
-    const auto* bus = ProjectManager::instance().findBusItem(busObjectId);
+    const auto* bus = ProjectManager::instance().findBusItem(busGuid);
     if (!bus) return Qt::Unchecked;
-    if (const auto entry = inputVisibility_.find(busObjectId); entry != inputVisibility_.end())
-        return entry->second;
+    if (const auto entry = inputVisibility_.constFind(busGuid); entry != inputVisibility_.cend())
+        return *entry;
     return Qt::Unchecked;
 }
 
@@ -2083,24 +2002,24 @@ bool BlueprintCanvasWidget::hasCollapsedBuses() const
     });
 }
 
-void BlueprintCanvasWidget::setChainVisible(uint32_t objectId, bool visible, bool recursive)
+void BlueprintCanvasWidget::setChainVisible(const QUuid& objectGuid, bool visible, bool recursive)
 {
-    const auto* item = ProjectManager::instance().findItemByObjectID(objectId);
-    if (!item || !canCollapseChain(objectId)) return;
+    const auto* item = ProjectManager::instance().findItemByGuid(objectGuid);
+    if (!item || !canCollapseChain(objectGuid)) return;
     if (visible) {
         revealChain_(*item, recursive ? RevealScope::Upstream : RevealScope::Inputs);
         return;
     }
     if (!recursive) {
-        if (item->type == ProjectItemType::Bus) setBusVisible(objectId, false);
-        else setHierarchyVisible(objectId, false);
+        if (item->type == ProjectItemType::Bus) setBusVisible(objectGuid, false);
+        else setHierarchyVisible(objectGuid, false);
         return;
     }
     const auto& graph = pathSource_->graph();
     const auto inputs = viewportInputs(graph, soundsFiltered_);
     QSet<size_t> targets;
     for (size_t index = 0; index < graph.nodes.size(); ++index) {
-        if (graph.nodes[index].objectID != objectId) continue;
+        if (graph.nodes[index].key.objectGuid != objectGuid) continue;
         targets.insert(index);
         for (size_t edgeIndex : upstreamScope(graph, index, inputs).edges)
             targets.insert(graph.edges[edgeIndex].from.occurrenceIndex);
@@ -2109,7 +2028,7 @@ void BlueprintCanvasWidget::setChainVisible(uint32_t objectId, bool visible, boo
     finishNodeEdits_(true);
     for (size_t index : targets) {
         const auto& node = graph.nodes[index];
-        if (!canCollapseChain(node.objectID)) continue;
+        if (!canCollapseChain(node.key.objectGuid)) continue;
         if (node.type == ProjectItemType::Bus) hiddenBuses_.insert(node.key.objectGuid);
         else hiddenHierarchyRoots_.insert(node.key.objectGuid);
         collapseReveals_.erase(node.key.objectGuid);
@@ -2119,22 +2038,22 @@ void BlueprintCanvasWidget::setChainVisible(uint32_t objectId, bool visible, boo
     emit busCollapseChanged();
 }
 
-Qt::CheckState BlueprintCanvasWidget::chainVisibility(uint32_t objectId) const
+Qt::CheckState BlueprintCanvasWidget::chainVisibility(const QUuid& objectGuid) const
 {
     const auto& manager = ProjectManager::instance();
-    const auto* item = manager.findItemByObjectID(objectId);
+    const auto* item = manager.findItemByGuid(objectGuid);
     if (!item || (!supportsHierarchyCollapse(item->type) && item->type != ProjectItemType::Bus))
         return Qt::Unchecked;
-    const auto entry = inputVisibility_.find(objectId);
-    if (entry == inputVisibility_.end()) return Qt::Unchecked;
-    if (entry->second != Qt::Checked)
-        return entry->second;
+    const auto entry = inputVisibility_.constFind(objectGuid);
+    if (entry == inputVisibility_.cend()) return Qt::Unchecked;
+    if (*entry != Qt::Checked)
+        return *entry;
     const auto* source = activeSignalPathSource();
     const auto* project = manager.currentProject();
     if (!source || !project) return Qt::Unchecked;
     const auto& graph = source->graph();
     for (size_t index = 0; index < graph.nodes.size(); ++index) {
-        if (graph.nodes[index].objectID != objectId) continue;
+        if (graph.nodes[index].key.objectGuid != objectGuid) continue;
         const auto inputs = viewportInputs(graph, soundsFiltered_);
         const auto scope = upstreamScope(graph, index, inputs);
         const auto visibility = treeVisibility(graph, *project, hiddenHierarchyRoots_, hiddenBuses_,
@@ -2148,9 +2067,44 @@ Qt::CheckState BlueprintCanvasWidget::chainVisibility(uint32_t objectId) const
     return Qt::Unchecked;
 }
 
-bool BlueprintCanvasWidget::canCollapseChain(uint32_t objectId) const
+bool BlueprintCanvasWidget::canCollapseChain(const QUuid& objectGuid) const
 {
-    return inputVisibility_.contains(objectId);
+    return inputVisibility_.contains(objectGuid);
+}
+
+const NodeItem* BlueprintCanvasWidget::auditionMarkerNodeAt_(const QPoint& pos) const
+{
+    if (auditionTarget_.isNull() || dragSourcePin_) return nullptr;
+    auto* hit = itemAt(pos);
+    auto* node = findOwningNodeItem(hit);
+    if (!node || dynamic_cast<NodePin*>(hit)) return nullptr;
+    return node->auditionIconRect().contains(node->mapFromScene(mapToScene(pos))) ? node : nullptr;
+}
+
+QRect BlueprintCanvasWidget::auditionMarkerAt_(const QPoint& pos) const
+{
+    if (const auto* node = auditionMarkerNodeAt_(pos))
+        return mapFromScene(node->mapRectToScene(node->auditionIconRect())).boundingRect();
+    return {};
+}
+
+void BlueprintCanvasWidget::updateAuditionMarkerPointer_(std::optional<QPoint> position)
+{
+    if (auditionMarkerPointer_ == position) return;
+    const auto before = auditionMarkerPointer_ ? auditionMarkerAt_(*auditionMarkerPointer_) : QRect();
+    auditionMarkerPointer_ = position;
+    const auto after = position ? auditionMarkerAt_(*position) : QRect();
+    if (before == after) return;
+    if (!before.isEmpty()) viewport()->update(before);
+    if (!after.isEmpty()) viewport()->update(after);
+}
+
+void BlueprintCanvasWidget::scrollContentsBy(int dx, int dy)
+{
+    const bool hovered = auditionMarkerPointer_ && !auditionMarkerAt_(*auditionMarkerPointer_).isEmpty();
+    BlueprintCanvasView::scrollContentsBy(dx, dy);
+    if (hovered || (auditionMarkerPointer_ && !auditionMarkerAt_(*auditionMarkerPointer_).isEmpty()))
+        viewport()->update();
 }
 
 bool BlueprintCanvasWidget::viewportEvent(QEvent* event)
@@ -2164,18 +2118,34 @@ bool BlueprintCanvasWidget::viewportEvent(QEvent* event)
     case QEvent::DevicePixelRatioChange:
         scheduleContentPresentationRefresh_();
         break;
+    case QEvent::Enter:
+        updateAuditionMarkerPointer_(static_cast<QEnterEvent*>(event)->position().toPoint());
+        break;
     case QEvent::MouseMove:
     case QEvent::MouseButtonPress:
-    case QEvent::MouseButtonDblClick:
-        activateNodeEditorAt_(static_cast<QMouseEvent*>(event)->position().toPoint());
+    case QEvent::MouseButtonDblClick: {
+        const auto pos = static_cast<QMouseEvent*>(event)->position().toPoint();
+        updateAuditionMarkerPointer_(pos);
+        activateNodeEditorAt_(pos);
         scheduleContentRetirement_();
         break;
+    }
     case QEvent::Wheel:
         activateNodeEditorAt_(static_cast<QWheelEvent*>(event)->position().toPoint());
         break;
     case QEvent::ToolTip: {
         auto* help = static_cast<QHelpEvent*>(event);
         activateNodeEditorAt_(help->pos());
+        if (!dragSourcePin_) {
+            const auto marker = auditionMarkerAt_(help->pos());
+            if (!marker.isEmpty()) {
+                ToolTip::showText(help->globalPos(), auditionTargetLocked_
+                    ? tr("Unlock current audition target") : tr("Lock current audition target"),
+                    viewport(), marker);
+                event->accept();
+                return true;
+            }
+        }
         auto* hit = itemAt(help->pos());
         auto* node = findOwningNodeItem(hit);
         if (!dragSourcePin_ && node && !dynamic_cast<NodePin*>(hit)
@@ -2186,9 +2156,6 @@ bool BlueprintCanvasWidget::viewportEvent(QEvent* event)
             if (!node->subtitle().isEmpty()) lines.append(node->subtitle());
             const auto content = nodeContentToolTip(node->contentInfo(), node->contentFields());
             if (!content.isEmpty()) lines.append(content);
-            if (node->isSandboxBypassed()) lines.append(tr("Bypassed"));
-            if (node->overrideBadge()) lines.append(tr("Override active"));
-            if (node->receiveBadge() > 0) lines.append(tr("Receives: %1").arg(node->receiveBadge()));
             ToolTip::showText(help->globalPos(), Qt::convertFromPlainText(lines.join(QLatin1Char('\n'))),
                 viewport(), mapFromScene(node->sceneBoundingRect()).boundingRect());
             event->accept();
@@ -2197,15 +2164,19 @@ bool BlueprintCanvasWidget::viewportEvent(QEvent* event)
         break;
     }
     case QEvent::MouseButtonRelease:
+        updateAuditionMarkerPointer_(static_cast<QMouseEvent*>(event)->position().toPoint());
+        scheduleContentRetirement_();
+        break;
     case QEvent::Leave:
     case QEvent::Hide:
+        updateAuditionMarkerPointer_(std::nullopt);
         scheduleContentRetirement_();
         break;
     default: break;
     }
     if (locationPing_ && event->type() == QEvent::Hide) {
         locationPing_->stop();
-        locationPingObjectID_ = 0;
+        locationPingObjectGuid_ = QUuid();
     }
     if (dragSourcePin_ && event->type() == QEvent::ToolTip) {
         event->accept();
@@ -2218,11 +2189,19 @@ bool BlueprintCanvasWidget::viewportEvent(QEvent* event)
 
 void BlueprintCanvasWidget::mousePressEvent(QMouseEvent* event)
 {
-    selectionClickObjectID_ = 0;
+    selectionClickObjectGuid_ = QUuid();
     if (dragSourcePin_) {
         if (event->button() == Qt::RightButton) cancelConnection_();
         event->accept();
         return;
+    }
+    if (event->button() == Qt::LeftButton) {
+        auditionMarkerPressed_ = QUuid();
+        if (!auditionMarkerAt_(event->pos()).isEmpty()) {
+            auditionMarkerPressed_ = auditionTarget_;
+            event->accept();
+            return;
+        }
     }
     if (interactionMode() == InteractionMode::Pan) {
         BlueprintCanvasView::mousePressEvent(event);
@@ -2272,11 +2251,9 @@ void BlueprintCanvasWidget::mousePressEvent(QMouseEvent* event)
     if (event->button() == Qt::LeftButton && event->modifiers() == Qt::NoModifier) {
         auto* node = dynamic_cast<NodeItem*>(itemAt(event->pos()));
         if (node && node->isSelected() && !node->routeGainMode()) {
-            auto& manager = ProjectManager::instance();
-            auto* item = manager.findItemByObjectID(node->objectID());
-            if (!item) item = manager.findBusItem(node->objectID());
+            auto* item = ProjectManager::instance().findItemByGuid(node->objectGuid());
             if (item && ItemTypeCatalog::isUserFacingType(item->type)) {
-                selectionClickObjectID_ = node->objectID();
+                selectionClickObjectGuid_ = node->objectGuid();
                 selectionClickStart_ = event->pos();
             }
         }
@@ -2294,9 +2271,13 @@ void BlueprintCanvasWidget::mousePressEvent(QMouseEvent* event)
 
 void BlueprintCanvasWidget::mouseMoveEvent(QMouseEvent* event)
 {
-    if (selectionClickObjectID_
+    if (!auditionMarkerPressed_.isNull()) {
+        event->accept();
+        return;
+    }
+    if (!selectionClickObjectGuid_.isNull()
         && (event->pos() - selectionClickStart_).manhattanLength() >= QApplication::startDragDistance())
-        selectionClickObjectID_ = 0;
+        selectionClickObjectGuid_ = QUuid();
     if (dragSourcePin_ != nullptr) {
         if (!tempPath_) {
             if ((event->pos() - connectStartPosition_).manhattanLength() < QApplication::startDragDistance()) {
@@ -2321,6 +2302,14 @@ void BlueprintCanvasWidget::mouseMoveEvent(QMouseEvent* event)
 
 void BlueprintCanvasWidget::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (event->button() == Qt::LeftButton && !auditionMarkerPressed_.isNull()) {
+        const auto target = auditionMarkerPressed_;
+        auditionMarkerPressed_ = QUuid();
+        if (target == auditionTarget_ && !auditionMarkerAt_(event->pos()).isEmpty())
+            emit auditionTargetLockRequested(target);
+        event->accept();
+        return;
+    }
     if (dragSourcePin_ && !tempPath_ && event->button() == Qt::LeftButton
         && (event->pos() - connectStartPosition_).manhattanLength() >= QApplication::startDragDistance())
         beginConnectionDrag_(event->pos());
@@ -2333,7 +2322,7 @@ void BlueprintCanvasWidget::mouseReleaseEvent(QMouseEvent* event)
         auto* node = findOwningNodeItem(pin);
         cancelConnection_();
         if (clicked && state && node) {
-            setChainVisible(node->objectID(), *state != Qt::Checked,
+            setChainVisible(node->objectGuid(), *state != Qt::Checked,
                 event->modifiers().testFlag(Qt::ControlModifier));
         }
         event->accept();
@@ -2374,9 +2363,9 @@ void BlueprintCanvasWidget::mouseReleaseEvent(QMouseEvent* event)
                 const bool srcIsOutput = (sourcePin->pinType() == NodePin::Output);
                 NodeItem* fromNode = srcIsOutput ? srcNode : dstNode;
                 NodeItem* toNode   = srcIsOutput ? dstNode : srcNode;
-                const uint32_t fromId = fromNode ? fromNode->objectID() : 0;
-                const uint32_t toId   = toNode   ? toNode->objectID()   : 0;
-                if (fromId != 0 && toId != 0) {
+                const QUuid fromId = fromNode ? fromNode->objectGuid() : QUuid();
+                const QUuid toId   = toNode   ? toNode->objectGuid()   : QUuid();
+                if (!fromId.isNull() && !toId.isNull()) {
                     ConnectResult r = connectNodes(fromId, toId);
                     if (r.operationFailed) {
                         LogPanel::logError(LogCategory::GUI, tr("The connection could not be applied"));
@@ -2392,13 +2381,13 @@ void BlueprintCanvasWidget::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
     BlueprintCanvasView::mouseReleaseEvent(event);
-    const uint32_t selectedObjectID = selectionClickObjectID_;
-    selectionClickObjectID_ = 0;
-    if (selectedObjectID && event->button() == Qt::LeftButton
+    const QUuid selectedObjectGuid = selectionClickObjectGuid_;
+    selectionClickObjectGuid_ = QUuid();
+    if (!selectedObjectGuid.isNull() && event->button() == Qt::LeftButton
         && (event->pos() - selectionClickStart_).manhattanLength() < QApplication::startDragDistance()) {
         auto* node = dynamic_cast<NodeItem*>(itemAt(event->pos()));
-        if (node && node->isSelected() && node->objectID() == selectedObjectID)
-            emit nodeSelected(selectedObjectID);
+        if (node && node->isSelected() && node->objectGuid() == selectedObjectGuid)
+            emit nodeSelected(selectedObjectGuid);
     }
     if (event->button() == Qt::LeftButton && !pathDragStartPositions_.empty()) {
         NodePin* pin = nullptr;
@@ -2552,7 +2541,7 @@ bool BlueprintCanvasWidget::evaluateConnect_(NodePin* source, NodePin* target,
         reason = tr("Cannot connect a node to itself");
         return false;
     }
-    if (srcNode->objectID() == 0 || dstNode->objectID() == 0) {
+    if (srcNode->objectGuid().isNull() || dstNode->objectGuid().isNull()) {
         reason = tr("Collapsed placeholders cannot be connected");
         return false;
     }
@@ -2565,29 +2554,15 @@ bool BlueprintCanvasWidget::evaluateConnect_(NodePin* source, NodePin* target,
         return false;
     }
 
-    if (source->domain() != target->domain()) {
-        auto label = [](NodePin::Domain d) -> QString {
-            switch (d) {
-            case NodePin::Domain::Audio:   return tr("Audio");
-            case NodePin::Domain::Control: return tr("Control");
-            case NodePin::Domain::Value:   return tr("Value");
-            }
-            return tr("Audio");
-        };
-        reason = tr("Pin type mismatch: %1 → %2")
-                     .arg(label(source->domain()), label(target->domain()));
-        return false;
-    }
-
-    const uint32_t aId = srcNode->objectID();
-    const uint32_t bId = dstNode->objectID();
+    const QUuid aId = srcNode->objectGuid();
+    const QUuid bId = dstNode->objectGuid();
     for (const ConnectionPath* e : edges_) {
         if (e == nullptr) continue;
         auto* efrom = e->startPin() ? dynamic_cast<NodeItem*>(e->startPin()->parentItem()) : nullptr;
         auto* eto   = e->endPin()   ? dynamic_cast<NodeItem*>(e->endPin()->parentItem())   : nullptr;
         if (efrom == nullptr || eto == nullptr) continue;
-        const uint32_t f = efrom->objectID();
-        const uint32_t t = eto->objectID();
+        const QUuid f = efrom->objectGuid();
+        const QUuid t = eto->objectGuid();
         if ((f == aId && t == bId) || (f == bId && t == aId)) {
             reason = tr("Connection already exists");
             return false;
@@ -2665,7 +2640,7 @@ QString BlueprintCanvasWidget::connectPreviewText_(const NodeItem* target, const
     const auto& manager = ProjectManager::instance();
     const auto* from = manager.findItemByGuid(plan.from);
     const auto* to = manager.findItemByGuid(plan.to);
-    const auto& targetName = reverse ? from->name : to->name;
+    const auto& targetName = reverse ? from->name() : to->name();
     if (dragAddsSend_)
         return (reverse ? tr("Receive from %1") : tr("Send to %1")).arg(targetName);
     if (plan.moves.empty())
@@ -2921,7 +2896,6 @@ void BlueprintCanvasWidget::drawForeground(QPainter* painter, const QRectF& rect
     BlueprintCanvasView::drawForeground(painter, rect);
     if (painter == nullptr) return;
 
-    paintTimingReference_(painter);
     paintLocationPing_(painter);
 }
 
@@ -2936,25 +2910,25 @@ void BlueprintCanvasWidget::setNavigationViewportMargins(const QMargins& margins
 bool BlueprintCanvasWidget::pingProjectItem(ProjectItem* item)
 {
     locationPing_->stop();
-    locationPingObjectID_ = 0;
+    locationPingObjectGuid_ = QUuid();
     viewport()->update();
     if (!item) return false;
     const bool found = std::any_of(nodeMap_.begin(), nodeMap_.end(), [item](const auto& entry) {
-        return entry.first.id == item->objectID && entry.second->isVisible();
+        return entry.first.id == item->guid() && entry.second->isVisible();
     });
     if (!found) return false;
-    locationPingObjectID_ = item->objectID;
+    locationPingObjectGuid_ = item->guid();
     locationPing_->start();
     return true;
 }
 
 void BlueprintCanvasWidget::paintLocationPing_(QPainter* painter)
 {
-    if (locationPingObjectID_ == 0) return;
+    if (locationPingObjectGuid_.isNull()) return;
     const QRectF available = viewport()->rect().marginsRemoved(navigationViewportMargins_);
     if (available.isEmpty()) return;
     const auto target = std::find_if(nodeMap_.begin(), nodeMap_.end(), [this](const auto& entry) {
-        return entry.first.id == locationPingObjectID_ && entry.second->isVisible();
+        return entry.first.id == locationPingObjectGuid_ && entry.second->isVisible();
     });
     if (target == nodeMap_.end()) return;
     const auto* node = target->second;
@@ -2962,7 +2936,7 @@ void BlueprintCanvasWidget::paintLocationPing_(QPainter* painter)
     const double progress = locationPing_->currentValue().toDouble();
     const double pop = LocationPingAnimation::popProgress(progress);
     const double fade = LocationPingAnimation::fadeOpacity(progress);
-    const QColor accent = ThemeManager::instance().colors().accent;
+    const QColor accent = ThemeManager::instance().colors().activated;
     QColor edge = accent;
     edge.setAlphaF(edge.alphaF() * fade);
     QColor fill = accent;
@@ -3036,72 +3010,6 @@ void BlueprintCanvasWidget::paintLocationPing_(QPainter* painter)
     painter->restore();
 }
 
-void BlueprintCanvasWidget::paintTimingReference_(QPainter* painter)
-{
-    const auto* source = activeSignalChainSource();
-    const ProjectItem* container = source ? source->currentItem() : nullptr;
-    const ProjectItem* segment = container && TransitionSemantics::applies(*container)
-        ? PartLayer::owningSegment(*container) : nullptr;
-    if (!segment) return;
-
-    std::vector<NodeItem*> path;
-    for (const ProjectItem* item = container; item; item = item == segment ? nullptr : item->parent) {
-        const auto found = nodeMap_.find(NodeKey{NodeKind::ProjectItem, item->objectID});
-        path.push_back(found != nodeMap_.end() && found->second->isVisible() ? found->second : nullptr);
-    }
-
-    const auto theme = ThemeManager::instance().snapshot();
-    const auto sceneTheme = ThemeManager::instance().unscaledSnapshot();
-    const auto& geometry = sceneTheme->ui.metrics;
-    const QColor color = theme->domains.blueprint.organizationChain;
-    const bool overview = detailLevel_ == BlueprintDetailLevel::Overview;
-    const double overviewWidth = geometry.accentBorderWidth * 0.75 * theme->uiScale;
-    QPen nodePen(color, overview ? overviewWidth : geometry.accentBorderWidth,
-                 Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
-    nodePen.setCosmetic(overview);
-    QPen edgePen(color, overview ? overviewWidth : geometry.accentBorderWidth + geometry.borderWidth);
-    edgePen.setCosmetic(overview);
-
-    painter->save();
-    painter->setRenderHint(QPainter::Antialiasing, true);
-    painter->setBrush(Qt::NoBrush);
-    painter->setPen(nodePen);
-    const int inset = geometry.spacingCompact;
-    for (NodeItem* node : path)
-        if (node)
-            painter->drawRect(node->mapRectToScene(node->shape().boundingRect())
-                                  .adjusted(-inset, -inset, inset, inset));
-
-    painter->setPen(edgePen);
-    for (ConnectionPath* edge : edges_) {
-        if (!edge->isVisible() || !edge->startPin() || !edge->endPin()) continue;
-        const auto* from = edge->startPin()->parentItem();
-        const auto* to = edge->endPin()->parentItem();
-        const bool onPath = std::adjacent_find(path.begin(), path.end(), [&](NodeItem* lower, NodeItem* upper) {
-            return lower && upper && ((lower == from && upper == to) || (lower == to && upper == from));
-        }) != path.end();
-        if (onPath) painter->drawPath(edge->path());
-    }
-
-    if (NodeItem* node = overview ? nullptr : path.back()) {
-        const QRectF bounds = node->sceneBoundingRect();
-        const QFont font = FontManager::instance().getFont(sceneTheme, FontRole::Caption, FontEmphasis::Strong);
-        const QFontMetrics metrics(font);
-        const QString label = tr("Timing reference");
-        const QSizeF size(metrics.horizontalAdvance(label) + geometry.spacingSmall * 2,
-                          metrics.height() + geometry.spacingXSmall * 2);
-        const QRectF chip(QPointF(bounds.right() - size.width() - geometry.spacingXSmall,
-                                  bounds.bottom() - size.height() - geometry.spacingCompact), size);
-        painter->setPen(QPen(theme->domains.blueprint.canvasBackground, geometry.accentBorderWidth));
-        painter->setBrush(theme->domains.pinDomain.targetOk);
-        painter->drawRoundedRect(chip, geometry.radiusMedium, geometry.radiusMedium);
-        painter->setPen(theme->ui.colors.accentText);
-        painter->setFont(font);
-        painter->drawText(chip, Qt::AlignCenter, label);
-    }
-    painter->restore();
-}
-
 void BlueprintCanvasWidget::useSignalChain(ProjectItem* item)
 {
     projectView_ = false;
@@ -3138,7 +3046,7 @@ IBlueprintSource::Scope BlueprintCanvasWidget::currentScope() const
     return activeSource_ ? activeSource_->scope() : IBlueprintSource::Scope::SingleObject;
 }
 
-void BlueprintCanvasWidget::useSignalChainForBus(uint32_t busID)
+void BlueprintCanvasWidget::useSignalChainForBus(const QUuid& busGuid)
 {
     projectView_ = false;
     selectedPathKeys_.clear();
@@ -3146,11 +3054,11 @@ void BlueprintCanvasWidget::useSignalChainForBus(uint32_t busID)
     selectedObjectGuids_.reset();
     if (!chainSource_) return;
     activeSource_ = chainSource_.get();
-    if (busID == 0) {
+    if (busGuid.isNull()) {
         chainSource_->clear();
         return;
     }
-    chainSource_->loadBus(busID);
+    chainSource_->loadBus(busGuid);
 }
 
 void BlueprintCanvasWidget::clear()
@@ -3195,7 +3103,7 @@ bool BlueprintCanvasWidget::focusItem(ProjectItem* item, const PlacementContext*
     else if (pathRefreshPending_) refreshProjectPaths_();
     const auto& nodes = pathSource_->graph().nodes;
     const auto found = std::find_if(nodes.begin(), nodes.end(),
-        [&](const auto& node) { return node.key.objectGuid == item->guid; });
+        [&](const auto& node) { return node.key.objectGuid == item->guid(); });
     if (found == nodes.end()) return false;
     auto* target = signalPathNode(static_cast<size_t>(found - nodes.begin()));
     if (target && !target->isVisible()) revealChain_(*item, RevealScope::Node);
@@ -3342,7 +3250,7 @@ void BlueprintCanvasWidget::applyTreeVisibility_(bool publishSelection)
             [&visibility](size_t edgeIndex) { return visibility.edges[edgeIndex]; });
         const auto state = visibleCount == inputs[index].size() ? Qt::Checked
             : visibleCount == 0 ? Qt::Unchecked : Qt::PartiallyChecked;
-        inputVisibility_.emplace(node.objectID, state);
+        inputVisibility_.insert(node.key.objectGuid, state);
     }
     bool selectionChanged = false;
     const auto setVisible = [&selectionChanged](QGraphicsItem* item, bool visible) {
@@ -3380,9 +3288,9 @@ void BlueprintCanvasWidget::revealChain_(const ProjectItem& item, RevealScope re
     auto buses = hiddenBuses_;
     auto reveals = collapseReveals_;
     if (revealScope != RevealScope::Node) {
-        hierarchy.remove(item.guid);
-        buses.remove(item.guid);
-        reveals.erase(item.guid);
+        hierarchy.remove(item.guid());
+        buses.remove(item.guid());
+        reveals.erase(item.guid());
     }
     const auto current = treeVisibility(graph, *project, hierarchy, buses, reveals, soundsFiltered_);
     const auto inputs = viewportInputs(graph, soundsFiltered_);
@@ -3403,7 +3311,7 @@ void BlueprintCanvasWidget::revealChain_(const ProjectItem& item, RevealScope re
         pending.push_back(index);
     };
     for (size_t index = 0; index < graph.nodes.size(); ++index) {
-        if (graph.nodes[index].objectID != item.objectID) continue;
+        if (graph.nodes[index].key.objectGuid != item.guid()) continue;
         addNode(index);
         if (revealScope == RevealScope::Node) {
             for (const auto& pair : graph.nodes[index].portPairs)
@@ -3474,25 +3382,16 @@ void BlueprintCanvasWidget::revealChain_(const ProjectItem& item, RevealScope re
 void BlueprintCanvasWidget::refreshChainPins_()
 {
     auto& manager = ProjectManager::instance();
-    std::vector<uint32_t> hierarchyIds;
-    if (activeSource_ == pathSource_.get()) {
-        for (const auto& [key, node] : nodeMap_)
-            if (canCollapseChain(key.id) && node->itemType()
-                && supportsHierarchyCollapse(*node->itemType()))
-                hierarchyIds.push_back(key.id);
-    }
-    const auto hierarchies = manager.findItemsByObjectID(hierarchyIds);
-    QHash<uint32_t, bool> validHierarchies;
-    for (size_t index = 0; index < hierarchyIds.size(); ++index)
-        validHierarchies.insert(hierarchyIds[index], hierarchies[index]
-            && supportsHierarchyCollapse(hierarchies[index]->type));
     for (const auto& [key, node] : nodeMap_) {
         std::optional<Qt::CheckState> state;
         if (activeSource_ == pathSource_.get() && canCollapseChain(key.id)) {
-            if (node->itemType() && supportsHierarchyCollapse(*node->itemType()))
-                state = validHierarchies.value(key.id) ? inputVisibility_.at(key.id) : Qt::Unchecked;
-            else if (node->itemType() == ProjectItemType::Bus)
+            if (node->itemType() && supportsHierarchyCollapse(*node->itemType())) {
+                const auto* item = manager.findItemByGuid(key.id);
+                state = (item && supportsHierarchyCollapse(item->type))
+                    ? inputVisibility_.value(key.id) : Qt::Unchecked;
+            } else if (node->itemType() == ProjectItemType::Bus) {
                 state = busVisibility(key.id);
+            }
         }
         for (int index = 0; index < node->inputCount(); ++index)
             node->inputPin(index)->setChainVisibility(state, interactionMode() == InteractionMode::Select);
@@ -3511,8 +3410,7 @@ QList<ProjectItem*> BlueprintCanvasWidget::selectedProjectItems() const
     for (auto* selected : scene_->selectedItems()) {
         const auto* node = dynamic_cast<NodeItem*>(selected);
         if (!node || node->routeGainMode()) continue;
-        auto* item = manager.findItemByObjectID(node->objectID());
-        if (!item) item = manager.findBusItem(node->objectID());
+        auto* item = manager.findItemByGuid(node->objectGuid());
         if (item && !items.contains(item)) items.push_back(item);
     }
     return items;
@@ -3523,7 +3421,7 @@ void BlueprintCanvasWidget::setSelectedProjectItems(const QList<ProjectItem*>& i
 {
     selectedObjectGuids_.emplace();
     for (const auto* item : items) {
-        if (item) selectedObjectGuids_->insert(item->guid);
+        if (item) selectedObjectGuids_->insert(item->guid());
     }
     applyProjectItemSelection_();
 }
@@ -3534,7 +3432,6 @@ void BlueprintCanvasWidget::applyProjectItemSelection_()
     scene_->clearSelection();
     selectedPathKeys_.clear();
     selectedPathEdgeKeys_.clear();
-    auto& manager = ProjectManager::instance();
     for (const auto& [key, node] : nodeMap_) {
         bool selected = false;
         if (activeSource_ == pathSource_.get() && key.occurrenceIndex) {
@@ -3542,9 +3439,7 @@ void BlueprintCanvasWidget::applyProjectItemSelection_()
             selected = node->isVisible() && selectedObjectGuids_->contains(pathKey.objectGuid);
             if (selected) selectedPathKeys_.push_back(pathKey);
         } else {
-            auto* item = manager.findItemByObjectID(node->objectID());
-            if (!item) item = manager.findBusItem(node->objectID());
-            selected = item && selectedObjectGuids_->contains(item->guid);
+            selected = !node->objectGuid().isNull() && selectedObjectGuids_->contains(node->objectGuid());
         }
         node->setSelected(selected && node->isVisible());
     }
@@ -3553,6 +3448,10 @@ void BlueprintCanvasWidget::applyProjectItemSelection_()
 
 void BlueprintCanvasWidget::mouseDoubleClickEvent(QMouseEvent* event)
 {
+    if (!dragSourcePin_ && event->button() == Qt::LeftButton && !auditionMarkerAt_(event->pos()).isEmpty()) {
+        mousePressEvent(event);
+        return;
+    }
     if (interactionMode() == InteractionMode::Pan) {
         event->accept();
         return;
@@ -3594,8 +3493,8 @@ void BlueprintCanvasWidget::mouseDoubleClickEvent(QMouseEvent* event)
                 return;
             }
         }
-        if (node && node->objectID() != 0) {
-            const auto id = node->objectID();
+        if (node && !node->objectGuid().isNull()) {
+            const auto id = node->objectGuid();
             {
                 const QSignalBlocker blocker(scene_);
                 scene_->clearSelection();
@@ -3621,14 +3520,14 @@ NodeItem* BlueprintCanvasWidget::signalPathNode(size_t occurrenceIndex) const
     if (!source || occurrenceIndex >= source->graph().nodes.size()) return nullptr;
     const auto& node = source->graph().nodes[occurrenceIndex];
     const NodeKind kind = node.type == ProjectItemType::Bus ? NodeKind::Bus : NodeKind::ProjectItem;
-    const auto found = nodeMap_.find({kind, node.objectID, occurrenceIndex});
+    const auto found = nodeMap_.find({kind, node.key.objectGuid, occurrenceIndex});
     return found == nodeMap_.end() ? nullptr : found->second;
 }
 
-std::optional<QPointF> BlueprintCanvasWidget::nodePosition(uint32_t objectId) const
+std::optional<QPointF> BlueprintCanvasWidget::nodePosition(const QUuid& objectGuid) const
 {
     for (const auto& [key, node] : nodeMap_)
-        if (key.id == objectId && node && node->isVisible()) return node->pos();
+        if (key.id == objectGuid && node && node->isVisible()) return node->pos();
     return std::nullopt;
 }
 

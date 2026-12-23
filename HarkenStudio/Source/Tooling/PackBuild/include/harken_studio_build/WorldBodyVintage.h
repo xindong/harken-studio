@@ -22,11 +22,13 @@ inline constexpr std::uint32_t kCurrentWorldBodyVintageV16 = 16;
 inline constexpr std::uint32_t kCurrentWorldBodyVintageV17 = 17;
 inline constexpr std::uint32_t kCurrentWorldBodyVintageV18 = 18;
 inline constexpr std::uint32_t kCurrentWorldBodyVintageV20 = 20;
+inline constexpr std::uint32_t kCurrentWorldBodyVintageV21 = 21;
 inline constexpr std::uint32_t kCurrentWorldShippingBodyVintage =
     HK_PACK_SHIPPING_BODY_VINTAGE;
 
 inline constexpr bool IsReadableCurrentWorldBodyVintage(std::uint32_t vintage) noexcept {
-    return vintage == kCurrentWorldShippingBodyVintage || vintage == kCurrentWorldBodyVintageV20;
+    return vintage == kCurrentWorldShippingBodyVintage || vintage == kCurrentWorldBodyVintageV20 ||
+           vintage == kCurrentWorldBodyVintageV21;
 }
 
 } // namespace harken::studio::build

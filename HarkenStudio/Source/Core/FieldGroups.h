@@ -23,7 +23,8 @@ enum class FieldGroupId : std::uint8_t {
     Sidechain,
     SpatialRating,
     Effect,
-    Conversion
+    Conversion,
+    MediaLoading
 };
 
 enum class FieldGroupMode : std::uint8_t {
@@ -137,6 +138,21 @@ struct ConversionFieldGroup {
     bool operator==(const ConversionFieldGroup&) const = default;
 };
 
+enum class MediaLoadingField : std::uint8_t { SeparateMediaFile, Stream };
+
+constexpr std::uint64_t FieldGroupFieldMask(MediaLoadingField field)
+{
+    return UINT64_C(1) << static_cast<unsigned>(field);
+}
+
+struct MediaLoadingValues {
+    static constexpr auto groupId = FieldGroupId::MediaLoading;
+    bool separateMediaFile = false;
+    bool stream = false;
+
+    bool operator==(const MediaLoadingValues&) const = default;
+};
+
 template <typename Payload>
 struct GroupState {
     FieldGroupMode mode = FieldGroupMode::Inherit;
@@ -175,6 +191,9 @@ void VisitFieldGroupFields(Payload& payload, Visitor&& visit)
         visit(Property::SignalGraph, "effects", payload.effects);
     } else if constexpr (std::is_same_v<Type, ConversionFieldGroup>) {
         visit(ConversionFieldId::Settings, "settingsRef", payload.settingsRef);
+    } else if constexpr (std::is_same_v<Type, MediaLoadingValues>) {
+        visit(MediaLoadingField::SeparateMediaFile, "separateMediaFile", payload.separateMediaFile);
+        visit(MediaLoadingField::Stream, "stream", payload.stream);
     }
 }
 
@@ -232,6 +251,7 @@ struct DefinitionFieldGroups {
     AuthoredGroup<SpatialRatingFieldGroup> spatialRating;
     AuthoredGroup<EffectFieldGroup> effects;
     AuthoredGroup<ConversionFieldGroup> conversion;
+    AuthoredGroup<MediaLoadingValues> mediaLoading;
 
     bool operator==(const DefinitionFieldGroups&) const = default;
 };
@@ -259,7 +279,7 @@ inline std::uint64_t FieldGroupOverrideMask(const DefinitionFieldGroups& groups,
 
 using FieldGroupPayload = std::variant<
     OutputFieldGroup, SendFieldGroup, SidechainFieldGroup, SpatialRatingFieldGroup, EffectFieldGroup,
-    ConversionFieldGroup>;
+    ConversionFieldGroup, MediaLoadingValues>;
 
 constexpr bool IsFieldGroupRowList(FieldGroupId group) noexcept
 {

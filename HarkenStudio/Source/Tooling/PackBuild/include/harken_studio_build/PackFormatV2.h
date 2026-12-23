@@ -146,7 +146,7 @@ struct PackContainerChild {
 };
 
 inline constexpr std::uint32_t kCanonicalDefinitionPartitionBodyVintage =
-    kCurrentWorldShippingBodyVintage;
+    kCurrentWorldBodyVintageV21;
 inline constexpr std::uint32_t kInitCatalogIdentityClassAction = 1;
 inline constexpr std::uint32_t kInitCatalogIdentityClassPlayable = 2;
 inline constexpr std::uint32_t kInitCatalogIdentityClassVariable = 3;

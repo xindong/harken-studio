@@ -2,18 +2,18 @@
 #include "../CommandSchemas.h"
 #include "../IPC/DesktopCommandSchemas.h"
 #include "../ActionManager.h"
+#include "../ObjectCommand.h"
 #include "../ProjectManager.h"
 #include "../NameValidator.h"
-#include "ActionSelectors.h"
 #include "../IPC/IPCServer.h"
 #include "../AudioEngine.h"
 #include "../AudioEngine.h"
 #include "../UndoCommands.h"
 #include "../ActionStepUtils.h"
-#include "ActionSelectors.h"
 #include "../Components/VAction.h"
 #include "../Components/VBus.h"
 #include "../ProjectTypes.h"
+#include "../CommandErrors.h"
 
 #include <QJsonArray>
 #include <QMetaObject>
@@ -25,15 +25,6 @@
 
 namespace harken::studio {
 
-
-
-ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path);
-ProjectItem* findItemByObjectIDInProject(ProjectData* project, uint32_t objectID);
-uint32_t itemShortID(const ProjectItem* item);
-ProjectItem* resolveItemByPathOrObjectID(ProjectData* project,
-                                         const QString& path,
-                                         uint32_t objectID);
-ProjectFileBinding* findBindingByFolder(ProjectData* project, const QString& folder);
 
 
 void registerEditorActions(ActionManager& mgr,
@@ -109,43 +100,43 @@ void registerEditorActions(ActionManager& mgr,
         def.displayName = "Create Action";
         def.category = "editor";
         def.paramSchema = commandInputSchema(def.id);
-        def.undoable = false;
+        def.undoable = true;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             if (!projectManager || !projectManager->isProjectOpen())
-                return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
+                return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
 
             QString name = args["name"].toString();
             if (name.isEmpty())
-                return {false, {}, "INVALID_ARGS", "Action name is required"};
+                return {false, {}, CommandError::kInvalidArguments, "Action name is required"};
 
             ProjectData* project = projectManager->currentProject();
-            if (!project) return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
+            if (!project) return {false, {}, CommandError::kNoProjectOpen, "Project closed during command"};
 
             // Surface the specific validation reason (e.g. ASCII-only) so an AI
             // caller can correct the name; createItem otherwise reports it only
             // via errorOccurred, which never reaches the caller.
             NameValidator::Result vr;
             if (!NameValidator::validateItemName(name, ProjectItem::Type::Action, &vr))
-                return {false, {}, "INVALID_NAME", NameValidator::resultMessage(vr)};
+                return {false, {}, CommandError::kInvalidName, NameValidator::resultMessage(vr)};
 
+            const auto requested = readCreateGuid(project, args.value(QStringLiteral("id")));
+            if (!requested.code.isEmpty())
+                return {false, {}, requested.code, requested.message};
             ProjectItem* parent = nullptr;
-            if (!args["parent"].toString().isEmpty()) {
-                const auto selected = resolveProjectSelector(project, args["parent"].toString());
-                if (!selected.ok)
-                    return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
+            if (args.contains(QStringLiteral("parent_id"))) {
+                const auto selected = resolveObject(project, args.value(QStringLiteral("parent_id")).toString());
+                if (!selected.item)
+                    return {false, {}, selected.code, selected.message};
                 parent = selected.item;
             }
-            ProjectItem* actionItem = projectManager->createItem(parent, name, ProjectItem::Type::Action);
+            ProjectItem* actionItem = projectManager->createItem(parent, name, ProjectItem::Type::Action, {}, {}, nullptr,
+                VariableKind::Smooth, requested.present ? requested.guid : QUuid{});
             if (!actionItem)
-                return {false, {}, "CREATE_FAILED", "Failed to create Action item"};
+                return {false, {}, CommandError::kCreateFailed, "Failed to create Action item"};
 
-            return {true, QJsonObject{
-                {"success", true},
-                {"name", actionItem->name},
-                {"guid", actionItem->guid.toString(QUuid::WithoutBraces)},
-                {"object_id", static_cast<qint64>(itemShortID(actionItem))},
-                {"authoring_handle", static_cast<qint64>(actionItem->objectID)}
-            }};
+            QJsonObject data = objectIdentity(project, actionItem);
+            data.insert(QStringLiteral("success"), true);
+            return {true, data};
         };
         mgr.registerAction(def);
     }

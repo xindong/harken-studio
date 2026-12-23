@@ -54,13 +54,13 @@ bool writePackage(const QString& themesRoot,
     return writeFile(QDir(packageRoot).filePath(QStringLiteral("manifest.json")),
                      manifest)
         && writeFile(QDir(packageRoot).filePath(QStringLiteral("tokens.json")),
-                     R"json({"colors":{"accent.primary":"#ff00f0ff"}})json")
+                     R"json({"colors":{"state.activated":"#ff00f0ff"}})json")
         && writeFile(QDir(packageRoot).filePath(
                          QStringLiteral("visuals/curve.json")),
                      R"json({"colors":{"curve.attenuationVolume":"#ff112233"}})json")
         && writeFile(QDir(packageRoot).filePath(
                          QStringLiteral("visuals/meter.json")),
-                     R"json({"colors":{"meter.spectrum.fillTop":"#ff22aa44"}})json")
+                     R"json({"colors":{"meter.peakMeter.holdHalo":"#ff22aa44"}})json")
         && writeFile(QDir(packageRoot).filePath(
                          QStringLiteral("visuals/waveform.json")),
                      R"json({"colors":{"waveform.rawPeaks.centerLine":"#ff334455"}})json")
@@ -94,7 +94,7 @@ TEST(ThemeAssetResolver, ReloadSeparatesCacheAndKeepsOldHandleAlive)
     ASSERT_TRUE(writeImage(imagePath, Qt::blue));
 
     auto preview = manager.appearance();
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("accent.primary"), Qt::green);
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.state.activated"), Qt::green);
     ASSERT_TRUE(manager.previewAppearance(preview).ok());
     EXPECT_EQ(manager.assetResolver().resolveImage(
                   manager.snapshot(), QStringLiteral("meter.peak.cap")).resource,

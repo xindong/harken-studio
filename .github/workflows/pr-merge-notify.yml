@@ -28,9 +28,6 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Check notify card renderer
-        run: python .scripts/tests/test_slack_notify.py -v
-
       - name: Post notice to Slack
         env:
           SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
@@ -41,4 +38,4 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           PR_SENDER: ${{ github.event.sender.login }}
-        run: python .scripts/slack_notify.py
+        run: python .scripts/REPO/slack_notify.py

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QJsonObject>
 #include <QObject>
 #include <QString>
 
@@ -15,18 +16,20 @@ class ProjectInstance : public QObject
 
 public:
     enum class Status { Acquired, Forwarded, Failed };
-    enum class ActivationPolicy { Allow, Deny };
+    enum class Role { Editor, Cli, Build };
 
     struct Acquisition {
         Status status = Status::Failed;
         std::shared_ptr<ProjectInstance> instance;
         QString error;
+        QJsonObject occupant = {};
     };
 
     ~ProjectInstance() override;
 
-    static Acquisition acquire(const QString& projectFile,
-                               ActivationPolicy activation = ActivationPolicy::Allow);
+    Role role() const;
+    static Acquisition acquire(const QString& projectFile, Role role = Role::Editor,
+                               bool activateExisting = true);
     static QString identityForProject(const QString& projectFile);
     static void setActivationWindow(QWidget* window);
     static void activateWindow();

@@ -36,9 +36,9 @@ const ProjectItem* resolveOutputBusSlotOwner(const ProjectItem* item)
     return resolveOutputBusSlotOwner(buildResolutionScope(item));
 }
 
-uint32_t resolveEffectiveOutputBusId(const ProjectItem* item)
+QUuid resolveEffectiveOutputBusGuid(const ProjectItem* item)
 {
-    return resolveEffectiveOutputBusId(buildResolutionScope(item));
+    return resolveEffectiveOutputBusGuid(buildResolutionScope(item));
 }
 
 AttenuationSlot resolveEffectiveAttenuation(const ProjectItem* item)

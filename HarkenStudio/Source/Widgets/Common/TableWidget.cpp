@@ -3,6 +3,7 @@
 #include "Core/FontManager.h"
 #include "Core/QtControlSkin.h"
 #include "Core/ThemeManager.h"
+#include "HighlightLineOverlay.h"
 #include "LayoutDebugTint.h"
 #include "ListFooter.h"
 #include "ProportionalTreeWidget.h"
@@ -214,6 +215,7 @@ void TableWidget::ensureRows()
     rowsLayout->setAlignment(Qt::AlignTop);
     rows_->installEventFilter(this);
     scroll_->setWidget(rows_);
+    rows_->setAutoFillBackground(false);
     layout_->insertWidget(0, scroll_);
     initializeScrollArea(scroll_);
     applySizing();
@@ -240,6 +242,9 @@ void TableWidget::setColumns(const QString& key, const QList<TableColumn>& colum
         label->setAttribute(Qt::WA_TransparentForMouseEvents);
         label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         header_->layout()->addWidget(label);
+        auto* resizeLine = new HighlightLineOverlay(label, Qt::Vertical);
+        resizeLine->followEdge(Qt::RightEdge);
+        resizeLine->bindProperty("resizeHovered");
         labels_.append(label);
         weights.append(column.weight);
         keys.append(column.id);
@@ -362,6 +367,7 @@ QListWidget* TableWidget::createNavigationView(const QString& name)
 {
     Q_ASSERT(!rows_ && !view_);
     navigation_ = true;
+    QtControlSkin::setSemanticProperty(this, "tableRole", QStringLiteral("navigation"));
     auto* view = new TableNavigationList(this);
     view->setObjectName(name);
     view->setSelectionMode(QAbstractItemView::SingleSelection);

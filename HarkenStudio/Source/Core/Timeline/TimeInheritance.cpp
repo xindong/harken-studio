@@ -14,8 +14,8 @@ bool carriesTime(const ProjectItem& item)
 
 const ProjectItem* source(const ProjectItem& item)
 {
-    return carriesTime(item) && item.parent && item.parent->type == ProjectItem::Type::Container
-        && carriesTime(*item.parent) ? item.parent : nullptr;
+    return carriesTime(item) && item.parent() && item.parent()->type == ProjectItem::Type::Container
+        && carriesTime(*item.parent()) ? item.parent() : nullptr;
 }
 
 TimeSettings settingsFor(const ProjectItem* parent)
@@ -36,7 +36,7 @@ void refresh(ProjectItem& root, const std::function<void(ProjectItem&)>& changed
         if (auto* segment = root.comp<VSegment>()) segment->segmentTime = effective.clock();
         if (differs && changed) changed(root);
     }
-    for (const auto& child : root.children)
+    for (const auto& child : root.children())
         if (child) refresh(*child, changed);
 }
 

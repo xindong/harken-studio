@@ -29,8 +29,8 @@ public:
 signals:
     void auditionTargetRequested(const QUuid& target);
     void drillRequested(const QUuid& target);
-    void navigateToItem(uint32_t objectID);
-    void locateItem(uint32_t objectID);
+    void navigateToItem(const QUuid& itemGuid);
+    void locateItem(const QUuid& itemGuid);
     void sourceEditorRequested(const QUuid& soundGuid, const QUuid& entryId);
 
 protected:
@@ -42,11 +42,11 @@ private:
     QWidget* buildFooter();
     QWidget* buildRow(int index, const SelectionEntry& occurrence, ProjectItem* child);
     void selectRow(int index);
-    bool canSelectChild(uint32_t objectId) const;
+    bool canSelectChild(const QUuid& childGuid) const;
     void showAddSelector();
-    bool canAddChildren(const QList<uint32_t>& objectIds) const;
-    bool addChildren(const QList<uint32_t>& objectIds);
-    bool replaceOccurrence(uint32_t stableOccurrenceOrdinal, uint32_t objectId);
+    bool canAddChildren(const QList<QUuid>& childGuids) const;
+    bool addChildren(const QList<QUuid>& childGuids);
+    bool replaceOccurrence(uint32_t stableOccurrenceOrdinal, const QUuid& childGuid);
     void removeSelected();
     SelectionTable modeTable() const;
     bool canEditTable() const;

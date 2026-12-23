@@ -78,7 +78,7 @@ void StartupCoordinator::start()
               .filePath(startupArguments_.projectName.trimmed() + QStringLiteral(".hsp"))
         : projectFile_;
     auto acquisition = ProjectInstance::acquire(instancePath, startupArguments_.shell
-        ? ProjectInstance::ActivationPolicy::Deny : ProjectInstance::ActivationPolicy::Allow);
+        ? ProjectInstance::Role::Cli : ProjectInstance::Role::Editor);
     if (acquisition.status == ProjectInstance::Status::Failed) {
         fail(ProjectUpgradeMessages::presentation(acquisition.error),
              QStringLiteral("PROJECT_INSTANCE_UNAVAILABLE"));

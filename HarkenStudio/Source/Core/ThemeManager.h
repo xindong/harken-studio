@@ -37,6 +37,8 @@ struct ThemeAppearance
     QMap<QString, ColorPaletteCustomizations> colors;
     QMap<QString, QMap<QString, int>> metrics;
     QMap<QString, QMap<QString, ThemeFontOverride>> fonts;
+    QMap<QString, QMap<QString, ThemeColorSources>> colorSources;
+    QSet<QString> pendingBorderRoleMigrations;
 
     bool operator==(const ThemeAppearance&) const = default;
 };
@@ -73,6 +75,7 @@ public:
     const QList<ThemePackageDescriptor>& availableThemes() const { return themes_; }
     QList<ColorPaletteDescriptor> availablePalettes() const;
     const QVector<ThemeColorRole>& colorRoles() const { return committedCandidate_.colorRoles; }
+    const QVector<ThemeColorPreviewItem>& colorPreview() const { return committedCandidate_.colorPreview; }
     const QList<ThemePackageDiagnostic>& lastDiagnostics() const
     {
         return lastDiagnostics_;
@@ -114,24 +117,23 @@ public:
     const ThemeMetrics& metrics() const { return snapshot_->ui.metrics; }
     QMetaObject::Connection bindMetrics(QObject* context, std::function<void(const ThemeMetrics&)> apply);
 
-    QString accent() const { return colors().accent.name(QColor::HexArgb); }
-    QString bgPrimary() const { return colors().bgPrimary.name(QColor::HexArgb); }
-    QString bgSecondary() const { return colors().bgSecondary.name(QColor::HexArgb); }
-    QString bgTertiary() const { return colors().bgTertiary.name(QColor::HexArgb); }
-    QString bgSelected() const
+    QString accent() const { return colors().activated.name(QColor::HexArgb); }
+    QString workspaceBackground() const { return colors().workspaceBackground.name(QColor::HexArgb); }
+    QString inputBackground() const { return colors().inputBackground.name(QColor::HexArgb); }
+    QString popupBackground() const { return colors().popupBackground.name(QColor::HexArgb); }
+    QString selectedBackground() const
     {
-        const QColor& color = colors().bgSelected;
+        const QColor& color = colors().selectedBackground;
         return QString("rgba(%1, %2, %3, %4)")
             .arg(color.red())
             .arg(color.green())
             .arg(color.blue())
             .arg(color.alpha());
     }
-    QString borderPrimary() const { return colors().borderPrimary.name(QColor::HexArgb); }
-    QString borderSecondary() const { return colors().borderSecondary.name(QColor::HexArgb); }
+    QString borderZone() const { return colors().borderZone.name(QColor::HexArgb); }
+    QString inputBorder() const { return colors().inputBorder.name(QColor::HexArgb); }
     QString textPrimary() const { return colors().textPrimary.name(QColor::HexArgb); }
     QString textSecondary() const { return colors().textSecondary.name(QColor::HexArgb); }
-    QString textDisabled() const { return colors().textDisabled.name(QColor::HexArgb); }
     enum class BindGlyph { StateLayers = 1 };
     void paintBindAffordance(QPainter& p, const QRect& rect, BindGlyph glyph,
                              bool active, bool hover, bool enabled) const;

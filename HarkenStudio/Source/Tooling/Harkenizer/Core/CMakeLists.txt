@@ -1,5 +1,12 @@
 set(HARKENIZER_SHARED_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
 
+set(HARKEN_STUDIO_MEDIA_FILE_SUFFIX "smf" CACHE STRING "Filename suffix for converted Studio media, without the leading dot")
+if(NOT "${HARKEN_STUDIO_MEDIA_FILE_SUFFIX}" MATCHES "^[A-Za-z0-9_-]*$")
+    message(FATAL_ERROR "HARKEN_STUDIO_MEDIA_FILE_SUFFIX must contain only letters, digits, underscores or hyphens")
+endif()
+set_source_files_properties(${HARKENIZER_SHARED_SOURCE_DIR}/Core/AssetPipeline/CacheArtifactWriter.cpp
+    PROPERTIES COMPILE_DEFINITIONS "HARKEN_STUDIO_MEDIA_FILE_SUFFIX=\"${HARKEN_STUDIO_MEDIA_FILE_SUFFIX}\"")
+
 add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ActionClosureSemantics.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ActionStepEditing.cpp
@@ -30,6 +37,7 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ConversionResolution.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ConversionMigration.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/CurveSemantics.cpp
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/DetachedItemBuilder.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/EffectChainSemantics.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/FieldGroupDerivedView.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/FieldGroupEditing.cpp
@@ -45,6 +53,7 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/MigrationManager.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/MixingSemantics.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/NameValidator.cpp
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ObjectRegistry.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PackArtifactCache.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PackGenerationRecord.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PlacementContext.cpp
@@ -54,7 +63,6 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectDataPolicy.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectUserData.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectDocument.cpp
-    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectIndex.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectInstance.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectIssue.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectItemComponents.cpp
@@ -99,7 +107,7 @@ add_library(harkenizer_core STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/PackMediaPreparation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/PackOutputIndex.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/ProjectBuildSnapshot.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/ProjectLoader.cpp
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectLoader.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/ProjectPackBuildService.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/ProjectPackExporter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/SoundSourceDerivative.cpp
@@ -147,6 +155,7 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/MigrationManager.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/MixingSemantics.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/NameValidator.h
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ObjectRegistry.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PackArtifactCache.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PackGenerationRecord.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PlacementContext.h
@@ -157,7 +166,6 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectDataPolicy.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectUserData.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectDocument.h
-    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectIndex.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectInstance.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectIssue.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectLanguageSemantics.h
@@ -199,7 +207,8 @@ add_library(harkenizer_core STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/PackExportSelection.h
     ${CMAKE_CURRENT_SOURCE_DIR}/PackMediaPreparation.h
     ${CMAKE_CURRENT_SOURCE_DIR}/ProjectBuildSnapshot.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/ProjectLoader.h
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectLoader.h
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectLoaderPrivate.h
     ${CMAKE_CURRENT_SOURCE_DIR}/ProjectPackBuildService.h
     ${CMAKE_CURRENT_SOURCE_DIR}/ProjectPackExporter.h
     ${CMAKE_CURRENT_SOURCE_DIR}/SoundSourceDerivative.h
@@ -237,6 +246,7 @@ target_link_libraries(harkenizer_core PUBLIC
     vorbisenc
     ogg
     r8brain
+    PRIVATE Harken::EngineDev harkenizer_resource_compiler
 )
 
 if(WIN32)

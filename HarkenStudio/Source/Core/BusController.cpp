@@ -31,7 +31,7 @@ void BusController::setViews(const Views& v)
 
 void BusController::clearSelection()
 {
-    selectedBusId_ = kInvalidBusSelection;
+    selectedBusGuid_ = QUuid();
 }
 
 
@@ -40,33 +40,33 @@ void BusController::scheduleBusRefresh()
     if (busRefreshPending_) return;
     busRefreshPending_ = true;
     QMetaObject::invokeMethod(this, [this]() {
-        if (selectedBusId_ != kInvalidBusSelection) {
+        if (!selectedBusGuid_.isNull()) {
             auto& pm = ProjectManager::instance();
-            const bool exists = pm.findVBus(selectedBusId_) != nullptr;
+            const bool exists = pm.findVBus(selectedBusGuid_) != nullptr;
             if (!exists) {
-                selectedBusId_ = kInvalidBusSelection;
+                selectedBusGuid_ = QUuid();
             }
         }
         busRefreshPending_ = false;
     }, Qt::QueuedConnection);
 }
 
-void BusController::handleBusParameterChanged(uint32_t busID, const QString& parameterName,
+void BusController::handleBusParameterChanged(const QUuid& busGuid, const QString& parameterName,
                                               const QObject* origin)
 {
     auto& pm = ProjectManager::instance();
-    const auto* busItem = pm.findBusItem(busID);
+    const auto* busItem = pm.findBusItem(busGuid);
     const auto* bc = busItem ? busItem->comp<VBus>() : nullptr;
     if (bc == nullptr) return;
 
     if (parameterName == "pan") {
-        AudioEngine::instance().setBusPanById(pm.busRuntimeHandleForId(busID), bc->pan);
+        AudioEngine::instance().setBusPanById(pm.busRuntimeHandleForGuid(busGuid), bc->pan);
     }
 
-    if (selectedBusId_ == busID) {
+    if (selectedBusGuid_ == busGuid) {
         if (auto* ip = host_->activeInspectorPanel()) {
             if (!(origin && ip->ownsEditorOrigin(origin))) {
-                ip->showBusInspector(busID);
+                ip->showBusInspector(busGuid);
                 ip->refreshBusInspector();
             }
         }
@@ -74,42 +74,42 @@ void BusController::handleBusParameterChanged(uint32_t busID, const QString& par
 
 }
 
-void BusController::loadBusSignalChain(uint32_t busID)
+void BusController::loadBusSignalChain(const QUuid& busGuid)
 {
     if (!blueprintCanvas_) return;
 
     auto& pm = ProjectManager::instance();
-    auto* busItem = pm.findBusItem(busID);
+    auto* busItem = pm.findBusItem(busGuid);
     if (busItem == nullptr) return;
 
     blueprintCanvas_->focusItem(busItem);
 }
 
-void BusController::focusBusInBlueprint(uint32_t busID)
+void BusController::focusBusInBlueprint(const QUuid& busGuid)
 {
     if (!blueprintCanvas_) return;
     if (host_ && blueprintDock_)
         host_->revealDock(blueprintDock_);
-    blueprintCanvas_->focusItem(ProjectManager::instance().findBusItem(busID));
+    blueprintCanvas_->focusItem(ProjectManager::instance().findBusItem(busGuid));
 }
 
-void BusController::selectBus(uint32_t busID)
+void BusController::selectBus(const QUuid& busGuid)
 {
     if (selectionSyncGuard_) return;
 
     auto& pm = ProjectManager::instance();
-    const auto* bc = pm.findVBus(busID);
+    const auto* bc = pm.findVBus(busGuid);
     if (!bc) {
-        selectedBusId_ = kInvalidBusSelection;
-        if (auto* ip = host_->activeInspectorPanel()) ip->showBusInspector(UINT32_MAX);
+        selectedBusGuid_ = QUuid();
+        if (auto* ip = host_->activeInspectorPanel()) ip->showBusInspector(QUuid());
         return;
     }
 
-    selectedBusId_ = busID;
+    selectedBusGuid_ = busGuid;
     selectionSyncGuard_ = true;
 
     if (auto* ip = host_->activeInspectorPanel())
-        ip->showBusInspector(busID);
+        ip->showBusInspector(busGuid);
 
     selectionSyncGuard_ = false;
 }

@@ -66,7 +66,7 @@ QJsonObject hostArgs(const ProjectItem* item, const QString& text)
 {
     QJsonObject args;
     if (item)
-        args[QStringLiteral("guid")] = item->guid.toString(QUuid::WithoutBraces);
+        args[QStringLiteral("id")] = item->guid().toString(QUuid::WithoutBraces).toLower();
     if (!text.isEmpty())
         args[QStringLiteral("undo_text")] = text;
     return args;
@@ -86,7 +86,10 @@ QJsonObject removeArgs(const ProjectItem* item, harken::studio::types::ObjectId 
                        const QString& text)
 {
     QJsonObject args = hostArgs(item, text);
-    args[QStringLiteral("runtime_stable_id")] = objectIdString(runtimeStableId);
+    if (const auto* mix = ledgerHost(item, hostClassOf(item))) {
+        if (const auto* binding = mix->bindings.find(runtimeStableId))
+            args[QStringLiteral("binding_id")] = binding->guid.toString(QUuid::WithoutBraces).toLower();
+    }
     return args;
 }
 
@@ -136,14 +139,13 @@ bool apply(ProjectItem* item, const BindingLedger& ledger,
     collect(checked);
 
     mix->bindings = std::move(checked);
-    item->markDirty();
     if (addresses.empty()) {
-        emit ProjectManager::instance().itemPropertyChanged(
+        ProjectManager::instance().notifyItemPropertyChanged(
             item, QStringLiteral("bindings"), originator);
         return true;
     }
     for (const BindingAddress& address : addresses) {
-        emit ProjectManager::instance().itemPropertyChanged(
+        ProjectManager::instance().notifyItemPropertyChanged(
             item, changeKey(address), originator);
     }
     return true;
@@ -159,8 +161,7 @@ bool apply(ProjectItem* item, const BindingLedger& ledger,
     BindingLedger checked;
     if (!checked.replace(std::move(entries))) return false;
     mix->bindings = std::move(checked);
-    item->markDirty();
-    emit ProjectManager::instance().itemPropertyChanged(
+    ProjectManager::instance().notifyItemPropertyChanged(
         item, changeKey(address), originator);
     return true;
 }

@@ -141,19 +141,19 @@ void TransitionRuleRow::buildEndpoint(bool source)
     reference->setRequired(false);
     reference->setSelectorTitle(source ? tr("Select Source") : tr("Select Target"));
     reference->setFilterTypes(EditorUtils::userFacingActionStepTargetTypes(VActionStep::Type::Play));
-    reference->setIsSelectable([this](uint32_t id) {
+    reference->setIsSelectable([this](const RefId& ref) {
         const ProjectItem* owner = container();
-        const ProjectItem* item = ProjectManager::instance().findItemByObjectID(id);
+        const ProjectItem* item = ProjectManager::instance().findItemByGuid(ref.guid);
         return owner && item && TransitionSemantics::isEndpointCandidate(*owner, *item);
     });
-    reference->setSelectionError([this, source](uint32_t id) {
-        const ProjectItem* item = ProjectManager::instance().findItemByObjectID(id);
-        return item ? endpointError(source, TransitionEndpoint::of(item->guid)) : QString();
+    reference->setSelectionError([this, source](const RefId& ref) {
+        const ProjectItem* item = ProjectManager::instance().findItemByGuid(ref.guid);
+        return item ? endpointError(source, TransitionEndpoint::of(item->guid())) : QString();
     });
     reference->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(reference, &ObjectRefWidget::objectChanged, this, [this, source](uint32_t id) {
-        if (const ProjectItem* item = ProjectManager::instance().findItemByObjectID(id))
-            retarget(source, TransitionEndpoint::of(item->guid));
+    connect(reference, &ObjectRefWidget::refChanged, this, [this, source](const RefId& ref) {
+        if (const ProjectItem* item = ProjectManager::instance().findItemByGuid(ref.guid))
+            retarget(source, TransitionEndpoint::of(item->guid()));
     });
     connect(reference, &QWidget::customContextMenuRequested, this, [this, source, reference](const QPoint& position) {
         openEndpointMenu(source, reference->mapToGlobal(position));
@@ -210,8 +210,8 @@ QCheckBox* TransitionRuleRow::buildSwitch(TransitionColumn column, const QString
 
 void TransitionRuleRow::setRule(const ProjectItem& container, const TransitionRuleDef& rule)
 {
-    if (containerGuid_ != container.guid || endpoints_ != rule.endpoints()) dismissPopups();
-    containerGuid_ = container.guid;
+    if (containerGuid_ != container.guid() || endpoints_ != rule.endpoints()) dismissPopups();
+    containerGuid_ = container.guid();
     endpoints_ = rule.endpoints();
     const EffectiveTransitionRule effective =
         TransitionSemantics::effectiveRule(*container.comp<VSelection>(), rule);
@@ -237,7 +237,7 @@ void TransitionRuleRow::refreshEndpoint(bool source, bool fixed)
     reference->setDirectChildParentGuid(containerGuid_);
     reference->setEmptyText(endpoint.isNone() ? tr("None") : QStringLiteral("*"));
     if (endpoint.isChild() && !child) reference->setUnresolvedReference(endpoint.toString());
-    else reference->setCurrentObjectID(child ? child->objectID : 0);
+    else reference->setCurrentGuid(child ? child->guid() : QUuid());
     if (reference->isReadOnly() != fixed) reference->setReadOnly(fixed);
     const QString fixedText = tr("The default rule applies when no other rule matches.\n"
                                  "It is always present, and its Source and Target are fixed.");
@@ -266,7 +266,6 @@ void TransitionRuleRow::refreshChoice(TransitionColumn column, QComboBox* combo,
     const QSignalBlocker blocker(combo);
     combo->setCurrentIndex(combo->findData(static_cast<int>(field.value)));
     refreshState(column, combo, id, field, TransitionText::description(field.value));
-    QtControlSkin::setSemanticProperty(combo, "readableValue", field.state == TransitionFieldState::Locked);
     if (field.state == TransitionFieldState::Locked && stored && *stored != field.value)
         combo->setToolTip(tr("%1\n%2 is kept and applies again when this field can be edited.")
             .arg(combo->toolTip(), TransitionText::name(*stored)));
@@ -304,9 +303,9 @@ void TransitionRuleRow::openEndpointMenu(bool source, const QPoint& position)
     add({}, tr("* (Any)"), TransitionEndpoint::any());
     add({}, tr("None"), TransitionEndpoint::none());
     menu->addSeparator();
-    for (const auto& child : owner->children)
+    for (const auto& child : owner->children())
         if (child && TransitionSemantics::isEndpointCandidate(*owner, *child))
-            add(iconForItem(*child), child->name, TransitionEndpoint::of(child->guid));
+            add(iconForItem(*child), child->name(), TransitionEndpoint::of(child->guid()));
     menu->popup(position);
 }
 

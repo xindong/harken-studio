@@ -3,7 +3,9 @@
 #include "MeterInteractionRenderer.h"
 #include "MeterScale.h"
 #include "Core/FontManager.h"
+#include "Widgets/Common/ChartBackground.h"
 
+#include <QImage>
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
@@ -64,7 +66,8 @@ void SpectrumMeterRenderer::render(QPainter& painter,
 {
     const auto& colors = style.spectrumMeter.colors;
     const auto& metrics = style.spectrumMeter.metrics;
-    painter.fillRect(frame.canvasBounds, colors.canvasBackground);
+    drawChartCanvas(painter, frame.canvasBounds, frame.hasPlot ? frame.plotBounds : QRect{},
+        colors.canvasBackground, style.rulerBackground);
     if (!frame.hasPlot)
         return;
 
@@ -114,24 +117,44 @@ void SpectrumMeterRenderer::render(QPainter& painter,
     fillPath.lineTo(frame.plotBounds.left(), frame.plotBounds.bottom());
     fillPath.closeSubpath();
 
-    QLinearGradient fillGradient(0,
-                                 frame.plotBounds.top(),
-                                 0,
-                                 frame.plotBounds.bottom());
-    fillGradient.setColorAt(metrics.fillTopStop, colors.fillTop);
-    fillGradient.setColorAt(metrics.fillUpperMiddleStop, colors.fillUpperMiddle);
-    fillGradient.setColorAt(metrics.fillLowerMiddleStop, colors.fillLowerMiddle);
-    fillGradient.setColorAt(metrics.fillBottomStop, colors.fillBottom);
-    painter.fillPath(fillPath, fillGradient);
+    const auto band = [&](qreal opacity) {
+        const auto scaled = [opacity](QColor color) {
+            color.setAlphaF(color.alphaF() * opacity);
+            return color;
+        };
+        QLinearGradient gradient(frame.plotBounds.left(), 0, frame.plotBounds.right(), 0);
+        gradient.setColorAt(0, scaled(colors.gradientLow));
+        gradient.setColorAt(1, scaled(colors.gradientHigh));
+        return QBrush(gradient);
+    };
+
+    QLinearGradient fade(0, frame.plotBounds.top(), 0, frame.plotBounds.bottom());
+    fade.setColorAt(metrics.fillTopStop, QColor(0, 0, 0, 210));
+    fade.setColorAt(metrics.fillUpperMiddleStop, QColor(0, 0, 0, 160));
+    fade.setColorAt(metrics.fillLowerMiddleStop, QColor(0, 0, 0, 105));
+    fade.setColorAt(metrics.fillBottomStop, QColor(0, 0, 0, 34));
+    const qreal dpr = painter.device()->devicePixelRatioF();
+    QImage fill((QSizeF(frame.plotBounds.size()) * dpr).toSize(), QImage::Format_ARGB32_Premultiplied);
+    fill.setDevicePixelRatio(dpr);
+    fill.fill(Qt::transparent);
+    {
+        QPainter layer(&fill);
+        layer.setRenderHint(QPainter::Antialiasing);
+        layer.translate(-frame.plotBounds.topLeft());
+        layer.fillPath(fillPath, band(1.0));
+        layer.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+        layer.fillRect(frame.plotBounds, fade);
+    }
+    painter.drawImage(frame.plotBounds.topLeft(), fill);
 
     painter.setBrush(Qt::NoBrush);
-    painter.setPen(QPen(colors.lineGlowWide, metrics.lineGlowWideWidth));
+    painter.setPen(QPen(band(12 / 255.0), metrics.lineGlowWideWidth));
     painter.drawPath(linePath);
-    painter.setPen(QPen(colors.lineGlowMedium, metrics.lineGlowMediumWidth));
+    painter.setPen(QPen(band(28 / 255.0), metrics.lineGlowMediumWidth));
     painter.drawPath(linePath);
-    painter.setPen(QPen(colors.lineGlowNarrow, metrics.lineGlowNarrowWidth));
+    painter.setPen(QPen(band(70 / 255.0), metrics.lineGlowNarrowWidth));
     painter.drawPath(linePath);
-    painter.setPen(QPen(colors.lineHighlight, metrics.lineHighlightWidth));
+    painter.setPen(QPen(band(1.0), metrics.lineHighlightWidth));
     painter.drawPath(linePath);
 
     QPainterPath peakPath;

@@ -198,9 +198,9 @@ TimeAxisTicks buildNanosecondTimeAxisTicks(NanosecondPosition start, double span
     return result;
 }
 
-void drawTimeAxisRuler(QPainter& painter, const ThemeColors& colors,
+void drawTimeAxisRuler(QPainter& painter, const QColor& gridColor, const QColor& textColor,
     const ThemeMetrics::TimeAxis& geometry,
-    const QRect& bounds, const TimeAxisTicks& ticks, FontRole role,
+    const QRect& bounds, int tickBottom, const TimeAxisTicks& ticks, FontRole role,
     TimeAxisLabelAlignment alignment)
 {
     painter.save();
@@ -211,9 +211,9 @@ void drawTimeAxisRuler(QPainter& painter, const ThemeColors& colors,
     int lastLabelRight = bounds.left();
     for (const auto& tick : ticks.ticks) {
         const int x = bounds.left() + tick.pixel;
-        painter.setPen(timeAxisTickColor(colors.borderTick, tick.major));
+        painter.setPen(timeAxisTickColor(gridColor, tick.major));
         const int tickHeight = tick.major ? geometry.majorTickLength : geometry.minorTickLength;
-        painter.drawLine(x, bounds.bottom() + 1 - tickHeight, x, bounds.bottom());
+        painter.drawLine(x, tickBottom + 1 - tickHeight, x, tickBottom);
         if (tick.label.isEmpty())
             continue;
         const int textWidth = metrics.horizontalAdvance(tick.label);
@@ -223,7 +223,7 @@ void drawTimeAxisRuler(QPainter& painter, const ThemeColors& colors,
                 std::max(bounds.left() + padding, bounds.right() - padding - textWidth));
         if (left >= lastLabelRight + padding && left + textWidth <= bounds.right() - padding) {
             painter.setFont(font);
-            painter.setPen(colors.textSecondary);
+            painter.setPen(textColor);
             painter.drawText(QRect(left, bounds.top(), textWidth, bounds.height() - geometry.majorTickLength),
                 Qt::AlignLeft | Qt::AlignVCenter, tick.label);
             lastLabelRight = left + textWidth;

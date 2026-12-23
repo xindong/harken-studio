@@ -30,7 +30,7 @@ bool needsTrack(const ProjectItem& item)
 
 void planContainer(const ProjectItem& container, std::vector<const ProjectItem*>* wrapped)
 {
-    for (const auto& child : container.children) {
+    for (const auto& child : container.children()) {
         if (needsTrack(*child)) wrapped->push_back(child.get());
         else if (child->type == ProjectItem::Type::Container) planContainer(*child, wrapped);
     }
@@ -40,7 +40,7 @@ template <typename Visitor>
 void visitTree(ProjectItem& item, const Visitor& visit)
 {
     visit(item);
-    for (const auto& child : item.children)
+    for (const auto& child : item.children())
         if (child) visitTree(*child, visit);
 }
 
@@ -52,9 +52,9 @@ void applySelection(const QUuid& guid, const SelectionData& selections, const Tr
     if (!selection) return;
     selection->selections = selections;
     selection->transitions = transitions;
-    item->markDirty();
-    emit manager.itemPropertyChanged(item, QStringLiteral("selections"));
-    emit manager.itemPropertyChanged(item, QStringLiteral("transitions"));
+    item->touch();
+    manager.notifyItemPropertyChanged(item, QStringLiteral("selections"));
+    manager.notifyItemPropertyChanged(item, QStringLiteral("transitions"));
 }
 
 struct TrackState
@@ -70,12 +70,12 @@ void applyTrack(const QUuid& guid, const TrackState& state)
     ProjectItem* item = manager.findItemByGuid(guid);
     auto* track = item ? item->comp<VTrack>() : nullptr;
     if (!track) return;
-    track->clips.restore(state.clips);
+    track->clips = state.clips;
     static_cast<TimelineBounds&>(*track) = state.bounds;
     track->frame = state.frame;
-    item->markDirty();
-    emit manager.itemPropertyChanged(item, QStringLiteral("clips"));
-    emit manager.itemPropertyChanged(item, QStringLiteral("markers"));
+    item->touch();
+    manager.notifyItemPropertyChanged(item, QStringLiteral("clips"));
+    manager.notifyItemPropertyChanged(item, QStringLiteral("markers"));
 }
 
 void applyContainerFrame(const QUuid& guid, const std::optional<LayerFrame>& frame)
@@ -85,14 +85,15 @@ void applyContainerFrame(const QUuid& guid, const std::optional<LayerFrame>& fra
     auto* selection = item ? item->comp<VSelection>() : nullptr;
     if (!selection) return;
     selection->frame = frame;
-    emit manager.itemPropertyChanged(item, QStringLiteral("playType"));
+    manager.notifyItemPropertyChanged(item, QStringLiteral("playType"));
 }
 
 class Steps
 {
 public:
-    void run(std::function<void()> undo, std::function<void()> redo)
+    void run(const QSet<QUuid>& writes, std::function<void()> undo, std::function<void()> redo)
     {
+        writes_ |= writes;
         redo();
         steps_.push_back({std::move(undo), std::move(redo)});
     }
@@ -102,12 +103,20 @@ public:
         if (steps_.empty()) return;
         UndoRedoManager::instance().push(new RuntimeActionCommand(text,
             [steps = steps_] { for (auto it = steps.rbegin(); it != steps.rend(); ++it) it->first(); },
-            [steps = steps_] { for (const auto& step : steps) step.second(); }));
+            [steps = steps_] { for (const auto& step : steps) step.second(); }, 0, nullptr, {}, writes_));
     }
 
 private:
+    QSet<QUuid> writes_;
     std::vector<std::pair<std::function<void()>, std::function<void()>>> steps_;
 };
+
+QSet<QUuid> writesOf(const ProjectItem& owner, const TimelineState& state)
+{
+    QSet<QUuid> writes{owner.guid()};
+    for (auto it = state.clips.cbegin(); it != state.clips.cend(); ++it) writes.insert(it.key());
+    return writes;
+}
 
 MarkerLedger entryAndExit(int64_t exit)
 {
@@ -121,8 +130,8 @@ int64_t exitPointOf(ProjectItem& segment, const std::vector<ProjectItem*>& leavi
     if (const Marker* exit = state.bounds.markers.find(MarkerKind::Exit)) return exit->position;
     for (ProjectItem* track : leaving) {
         const auto& timeline = *track->comp<VTrack>();
-        if (timeline.frame && timeline.frame->segment == segment.guid)
-            state.clips.insert(track->guid, timeline.clips);
+        if (timeline.frame && timeline.frame->segment == segment.guid())
+            state.clips.insert(track->guid(), timeline.clips);
     }
     const auto content = state.content();
     return content ? content->end : 0;
@@ -150,17 +159,17 @@ PartArrival PartArrival::plan(const ProjectItem& item, const ProjectItem* destin
 
 void StructureSettlement::arrived(const ProjectItem* item)
 {
-    if (item && !arrived_.contains(item->guid)) arrived_.append(item->guid);
+    if (item && !arrived_.contains(item->guid())) arrived_.append(item->guid());
 }
 
 void StructureSettlement::contentChanged(const ProjectItem* parent)
 {
-    if (parent && !changed_.contains(parent->guid)) changed_.append(parent->guid);
+    if (parent && !changed_.contains(parent->guid())) changed_.append(parent->guid());
 }
 
 void StructureSettlement::clipDrafted(const ProjectItem& track, const Clip& clip)
 {
-    drafted_.push_back({track.guid, clip.clipGuid, clip.duration});
+    drafted_.push_back({track.guid(), clip.clipGuid, clip.duration});
 }
 
 void StructureSettlement::clear()
@@ -181,7 +190,7 @@ void StructureSettlement::replayed()
     for (const QUuid& guid : std::exchange(arrived_, {}))
         if (ProjectItem* item = manager.findItemByGuid(guid))
             TimeInheritance::refresh(*item, [&manager](ProjectItem& changed) {
-                emit manager.itemPropertyChanged(&changed, QStringLiteral("time"));
+                manager.notifyItemPropertyChanged(&changed, QStringLiteral("time"));
             });
     changed_.clear();
     drafted_.clear();
@@ -219,18 +228,18 @@ bool StructureSettlement::wrapParts(const std::vector<ProjectItem*>& roots)
 {
     QList<ProjectItem*> parts;
     const auto collect = [&parts](ProjectItem& item, const auto& self) -> void {
-        if (needsTrack(item) && PartLayer::owningSegmentUnder(item.parent)) {
+        if (needsTrack(item) && PartLayer::owningSegmentUnder(item.parent())) {
             if (!parts.contains(&item)) parts.append(&item);
             return;
         }
-        for (const auto& child : item.children)
+        for (const auto& child : item.children())
             if (child) self(*child, self);
     };
     for (ProjectItem* root : roots) collect(*root, collect);
     bool wrapped = false;
     for (ProjectItem* part : parts) {
         if (!wrap(*part)) continue;
-        wrapped_.append(part->name);
+        wrapped_.append(part->name());
         wrapped = true;
     }
     return wrapped;
@@ -240,19 +249,19 @@ bool StructureSettlement::wrap(ProjectItem& item)
 {
     auto& manager = ProjectManager::instance();
     auto& undo = UndoRedoManager::instance();
-    ProjectItem* parent = item.parent;
-    const auto position = std::find_if(parent->children.begin(), parent->children.end(),
-        [&item](const auto& child) { return child.get() == &item; }) - parent->children.begin();
-    const QUuid replaced = item.guid;
+    ProjectItem* parent = item.parent();
+    const auto position = std::find_if(parent->children().begin(), parent->children().end(),
+        [&item](const auto& child) { return child.get() == &item; }) - parent->children().begin();
+    const QUuid replaced = item.guid();
     const auto* selection = parent->comp<VSelection>();
     const auto selections = selection ? std::optional(selection->selections) : std::nullopt;
     const auto transitions = selection ? std::optional(selection->transitions) : std::nullopt;
 
-    ProjectItem* track = manager.createParentContainer({&item}, ProjectItem::Type::Track, item.name);
+    ProjectItem* track = manager.createParentContainer({&item}, ProjectItem::Type::Track, item.name());
     if (!track) return false;
-    manager.renameItem(track, item.name);
+    manager.renameItem(track, item.name());
 
-    const auto appended = parent->children;
+    const auto appended = parent->children();
     auto ordered = appended;
     std::rotate(ordered.begin() + position, ordered.end() - 1, ordered.end());
     if (ordered != appended) {
@@ -272,17 +281,18 @@ bool StructureSettlement::wrap(ProjectItem& item)
         table.occurrenceOrdinalHighWater = std::max(table.occurrenceOrdinalHighWater,
                                                     current[index]->occurrenceOrdinalHighWater);
         for (auto& entry : table.entries)
-            if (entry.childGuid == replaced) entry.childGuid = track->guid;
+            if (entry.childGuid == replaced) entry.childGuid = track->guid();
         for (auto& row : table.matchRows)
-            if (row.target == replaced) row.target = track->guid;
+            if (row.target == replaced) row.target = track->guid();
     }
     for (auto& rule : rules.rules)
         for (auto* endpoint : {&rule.source, &rule.target})
-            endpoint->remap({{replaced, track->guid}});
-    applySelection(parent->guid, remapped, rules);
+            endpoint->remap({{replaced, track->guid()}});
+    applySelection(parent->guid(), remapped, rules);
     undo.push(new RuntimeActionCommand(QObject::tr("Keep references"),
-        [guid = parent->guid, before, rulesBefore] { applySelection(guid, before, rulesBefore); },
-        [guid = parent->guid, remapped, rules] { applySelection(guid, remapped, rules); }));
+        [guid = parent->guid(), before, rulesBefore] { applySelection(guid, before, rulesBefore); },
+        [guid = parent->guid(), remapped, rules] { applySelection(guid, remapped, rules); },
+        0, nullptr, {}, {parent->guid()}));
     return true;
 }
 
@@ -300,13 +310,13 @@ void StructureSettlement::convert(const std::vector<ProjectItem*>& roots,
             const auto* selection = item.comp<VSelection>();
             const ProjectItem* left = selection && selection->isPart() && !selection->frame->time
                 ? manager.findItemByGuid(selection->frame->segment) : nullptr;
-            steps.run([guid = item.guid, local = time->local] { TimelineEditing::applyTime(guid, true, local); },
-                      [guid = item.guid, local = left ? left->comp<VTime>()->effective : time->effective] {
+            steps.run({item.guid()}, [guid = item.guid(), local = time->local] { TimelineEditing::applyTime(guid, true, local); },
+                      [guid = item.guid(), local = left ? left->comp<VTime>()->effective : time->effective] {
                           TimelineEditing::applyTime(guid, false, local);
                       });
         });
         TimeInheritance::refresh(*root, [&manager](ProjectItem& item) {
-            emit manager.itemPropertyChanged(&item, QStringLiteral("time"));
+            manager.notifyItemPropertyChanged(&item, QStringLiteral("time"));
         });
     }
 
@@ -316,15 +326,15 @@ void StructureSettlement::convert(const std::vector<ProjectItem*>& roots,
     QSet<QUuid> populated;
     for (ProjectItem* root : roots)
         visitTree(*root, [&](ProjectItem& item) {
-            if (visited.contains(item.guid)) return;
-            visited.insert(item.guid);
+            if (visited.contains(item.guid())) return;
+            visited.insert(item.guid());
             const ProjectItem* segment = PartLayer::owningSegment(item);
-            const LayerFrame actual{segment ? segment->guid : QUuid{}, {}, {}};
+            const LayerFrame actual{segment ? segment->guid() : QUuid{}, {}, {}};
             if (auto* selection = item.comp<VSelection>()) {
                 if (!selection->frame) selection->frame = actual;
                 else if (selection->frame->segment != actual.segment)
-                    steps.run([guid = item.guid, frame = selection->frame] { applyContainerFrame(guid, frame); },
-                              [guid = item.guid, actual] { applyContainerFrame(guid, actual); });
+                    steps.run({}, [guid = item.guid(), frame = selection->frame] { applyContainerFrame(guid, frame); },
+                              [guid = item.guid(), actual] { applyContainerFrame(guid, actual); });
             }
             auto* track = item.comp<VTrack>();
             if (!track) return;
@@ -336,16 +346,16 @@ void StructureSettlement::convert(const std::vector<ProjectItem*>& roots,
     for (ProjectItem* track : moved)
         if (ProjectItem* segment = PartLayer::owningSegment(*track))
             PartLayer::visitPartTracks(*segment, [&](ProjectItem& part) {
-                if (part.comp<VTrack>()->frame->segment == segment->guid
+                if (part.comp<VTrack>()->frame->segment == segment->guid()
                     && std::find(created.begin(), created.end(), &part) == created.end())
-                    populated.insert(segment->guid);
+                    populated.insert(segment->guid());
             });
 
     QHash<QUuid, int64_t> exits;
     for (const ProjectItem* item : moved) {
         const LayerFrame& frame = *item->comp<VTrack>()->frame;
         ProjectItem* segment = frame.time ? nullptr : manager.findItemByGuid(frame.segment);
-        if (segment && !exits.contains(segment->guid)) exits.insert(segment->guid, exitPointOf(*segment, moved));
+        if (segment && !exits.contains(segment->guid())) exits.insert(segment->guid(), exitPointOf(*segment, moved));
     }
 
     for (ProjectItem* item : moved) {
@@ -357,12 +367,12 @@ void StructureSettlement::convert(const std::vector<ProjectItem*>& roots,
             : from ? from->comp<VSegment>()->segmentTime : track.frame->time.value_or(SegmentTimeSpec{});
         const SegmentTimeSpec toTime = to ? to->comp<VSegment>()->segmentTime : SegmentTimeSpec{};
         TrackState after{TimelineEditing::convertClipLedger(track.clips, fromTime, toTime).value_or(track.clips),
-                         {}, LayerFrame{to ? to->guid : QUuid{}, {}, {}}};
+                         {}, LayerFrame{to ? to->guid() : QUuid{}, {}, {}}};
         if (!to) {
-            const int64_t exit = from ? exits.value(from->guid) : track.frame->exit.value_or(0);
+            const int64_t exit = from ? exits.value(from->guid()) : track.frame->exit.value_or(0);
             after.bounds.markers = entryAndExit(TimelineCoordinates::convert(exit, fromTime, toTime).value);
-            detached_.append(item->name);
-        } else if (before.frame->segment.isNull() && !populated.contains(to->guid)) {
+            detached_.append(item->name());
+        } else if (before.frame->segment.isNull() && !populated.contains(to->guid())) {
             TimelineState segmentBefore = TimelineEditing::captureTimeline(*to);
             TimelineState segmentAfter = segmentBefore;
             auto& markers = segmentAfter.bounds.markers.items;
@@ -372,12 +382,12 @@ void StructureSettlement::convert(const std::vector<ProjectItem*>& roots,
                 markers.push_back(marker);
             }
             segmentAfter.bounds.exitFollowsContent = before.bounds.exitFollowsContent;
-            steps.run([guid = to->guid, segmentBefore] { TimelineEditing::applyTimeline(guid, segmentBefore); },
-                      [guid = to->guid, segmentAfter] { TimelineEditing::applyTimeline(guid, segmentAfter); });
+            steps.run(writesOf(*to, segmentBefore), [guid = to->guid(), segmentBefore] { TimelineEditing::applyTimeline(guid, segmentBefore); },
+                      [guid = to->guid(), segmentAfter] { TimelineEditing::applyTimeline(guid, segmentAfter); });
         }
-        if (to) populated.insert(to->guid);
-        steps.run([guid = item->guid, before] { applyTrack(guid, before); },
-                  [guid = item->guid, after] { applyTrack(guid, after); });
+        if (to) populated.insert(to->guid());
+        steps.run({item->guid()}, [guid = item->guid(), before] { applyTrack(guid, before); },
+                  [guid = item->guid(), after] { applyTrack(guid, after); });
     }
 
     for (const DraftedClip& draft : std::exchange(drafted_, {})) {
@@ -392,8 +402,8 @@ void StructureSettlement::convert(const std::vector<ProjectItem*>& roots,
         if (clip == fitted.clips.items.end()) continue;
         clip->duration = TimelineEditing::initialClipLength(*item, *manager.findItemByGuid(clip->targetGuid), clip->start);
         if (clip->duration == draft.duration) continue;
-        steps.run([guid = item->guid, before] { applyTrack(guid, before); },
-                  [guid = item->guid, fitted] { applyTrack(guid, fitted); });
+        steps.run({item->guid()}, [guid = item->guid(), before] { applyTrack(guid, before); },
+                  [guid = item->guid(), fitted] { applyTrack(guid, fitted); });
     }
 
     QSet<ProjectItem*> owners;
@@ -406,8 +416,8 @@ void StructureSettlement::convert(const std::vector<ProjectItem*>& roots,
         const TimelineState before = TimelineEditing::captureTimeline(*owner);
         TimelineState after = before;
         if (!after.settle() || after == before) continue;
-        steps.run([guid = owner->guid, before] { TimelineEditing::applyTimeline(guid, before); },
-                  [guid = owner->guid, after] { TimelineEditing::applyTimeline(guid, after); });
+        steps.run(writesOf(*owner, before), [guid = owner->guid(), before] { TimelineEditing::applyTimeline(guid, before); },
+                  [guid = owner->guid(), after] { TimelineEditing::applyTimeline(guid, after); });
     }
     steps.push(QObject::tr("Settle structure"));
 }

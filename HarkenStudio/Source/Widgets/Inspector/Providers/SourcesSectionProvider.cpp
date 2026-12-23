@@ -97,7 +97,7 @@ public:
         });
         v->addWidget(box_);
         buildHeader();
-        marker_ = new PlatformLocalMarker(this);
+        marker_ = new PlatformLocalMarker(this, PlatformLocalMarker::Surface::TableHeader);
         marker_->setEdges(Qt::LeftEdge);
         box_->setHeaderTrailingWidget(kActiveColumn, marker_);
         rows_ = box_->rowsWidget();
@@ -407,14 +407,15 @@ private:
         if (!boundItem_)
             return;
         QPointer<SourcesListWidget> self(this);
-        const uint32_t ownerAtOpen = boundItem_->objectID;
+        const QUuid ownerAtOpen = boundItem_->guid();
         SelectorRequest req;
         req.title = QObject::tr("Add Existing Resource");
         req.domain = RefDomain::AudioAsset;
-        req.onSelected = [self, ownerAtOpen, language](uint32_t id) {
-            if (!self || !self->boundItem_ || self->boundItem_->objectID != ownerAtOpen)
+        req.onSelected = [self, ownerAtOpen, language](const RefId& ref) {
+            if (!self || !self->boundItem_ || self->boundItem_->guid() != ownerAtOpen
+                || ref.domain != RefDomain::AudioAsset)
                 return;
-            self->appendExisting(id, language);
+            self->appendExisting(ref.sourceId, language);
         };
         SelectorWindow::open(req, this, QRect(anchor->mapToGlobal(QPoint()), anchor->size()));
     }
@@ -424,11 +425,11 @@ private:
         if (!boundItem_)
             return;
         const QPointer<SourcesListWidget> self(this);
-        const uint32_t ownerAtOpen = boundItem_->objectID;
+        const QUuid ownerAtOpen = boundItem_->guid();
         const QStringList paths = QFileDialog::getOpenFileNames(
             this, QObject::tr("Import Audio Files"), {},
             QObject::tr("Audio Files (%1)").arg(AudioFormatCatalog::filePatterns().join(' ')));
-        if (paths.isEmpty() || !self || !self->boundItem_ || self->boundItem_->objectID != ownerAtOpen)
+        if (paths.isEmpty() || !self || !self->boundItem_ || self->boundItem_->guid() != ownerAtOpen)
             return;
         self->importExternalPaths(paths, language);
     }
@@ -443,7 +444,7 @@ private:
             if (source.entry.entryId == targetEntry && source.language == language)
                 restoreEntry = targetEntry;
         ProjectData* project = ProjectManager::instance().currentProject();
-        ProjectFileBinding* binding = project
+        const ProjectFileBinding* binding = project
             ? findFileBindingForItem(*project, boundItem_) : nullptr;
         if (binding)
             ImportSoundSourcesCommand::pushImport(
@@ -597,7 +598,7 @@ private:
             return;
         const ActionResult result = ActionManager::instance().execute(
             QStringLiteral("set_item_property"),
-            {{QStringLiteral("authoring_handle"), static_cast<qint64>(boundItem_->objectID)},
+            {{QStringLiteral("id"), boundItem_->guid().toString(QUuid::WithoutBraces)},
              {QStringLiteral("property"), QStringLiteral("distinguishLanguage")},
              {QStringLiteral("value"), enabled}},
             ActionSource::GUI, this);
@@ -666,7 +667,7 @@ private:
         if (!boundItem_) return false;
         const ActionResult result = ActionManager::instance().execute(
             QStringLiteral("set_item_property"),
-            {{QStringLiteral("authoring_handle"), static_cast<qint64>(boundItem_->objectID)},
+            {{QStringLiteral("id"), boundItem_->guid().toString(QUuid::WithoutBraces)},
              {QStringLiteral("property"), QStringLiteral("sources")},
              {QStringLiteral("value"), SoundSourceSemantics::toJson(sources)}},
             ActionSource::GUI, this);
@@ -766,7 +767,7 @@ private:
             auto* inspector = qobject_cast<InspectorPanel*>(parent);
             if (!inspector) continue;
             inspector->requestExternalEditor(
-                ExternalEditorSelection::source(boundItem_->guid, sources_[index].entry.entryId));
+                ExternalEditorSelection::source(boundItem_->guid(), sources_[index].entry.entryId));
             return;
         }
     }
@@ -778,8 +779,8 @@ private:
         auto* sound = boundItem_->comp<VSound>();
         if (!sound)
             return;
-        const PlatformContext& context = PlatformContextService::instance().context();
-        if (context.selected.isEmpty())
+        const auto current = currentWorldPlatformScope(PlatformContextService::instance().context());
+        if (!current)
             return;
         if (distinguishLanguage() && !buildLanguages().contains(sources_[index].language))
             return;
@@ -788,8 +789,8 @@ private:
         const QUuid entryId = sources_[index].entry.entryId;
         auto sources = sound->sources;
         auto& set = distinguishLanguage() ? sources.localized[language] : sources.plain;
-        SoundSourceSemantics::assignActive(set, entryId, context.all ? QString()
-            : ProjectPlatformSemantics::idString(context.primary));
+        const QString platform = ProjectPlatformSemantics::idString(*current);
+        SoundSourceSemantics::assignActive(set, entryId, set.platforms.contains(platform) ? platform : QString());
         commit(sources);
     }
 
@@ -983,10 +984,13 @@ private:
         reference->setCompact(true);
         reference->setCompactPickable(true);
         reference->setClearSupport(false);
-        reference->setCurrentObjectID(source.sourceId);
+        reference->setCurrentSourceId(source.sourceId);
         reference->setReadOnly(!canEdit);
-        QObject::connect(reference, &ObjectRefWidget::objectChanged, this,
-                         [this, index](uint32_t id) { relinkRow(index, id); });
+        QObject::connect(reference, &ObjectRefWidget::refChanged, this,
+                         [this, index](const RefId& ref) {
+                             if (ref.domain == RefDomain::AudioAsset)
+                                 relinkRow(index, ref.sourceId);
+                         });
         originalCell->addWidget(reference);
         h->addWidget(originalCell);
 
@@ -1042,7 +1046,7 @@ private:
             auto* header = box_->createGroupHeader(language);
             header->setObjectName(QStringLiteral("sourceLanguageGroup"));
             header->setProperty("groupLanguage", language);
-            auto* marker = new PlatformLocalMarker(header);
+            auto* marker = new PlatformLocalMarker(header, PlatformLocalMarker::Surface::TableHeader);
             marker->setEdges(Qt::LeftEdge);
             header->setTrailingWidget(marker);
             groupMarkers_.insert(language, marker);

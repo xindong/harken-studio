@@ -1194,12 +1194,14 @@ TEST(BusActivity, AcknowledgedSidechainSurvivesTheNextSleepDecision) {
         const auto descriptor = MonoDesc(pcm, 48000);
         const auto sound = harkentest::ObjectId(645);
         ASSERT_EQ(VN_OK, Vn_RegisterPCM(sound, &descriptor));
-        auto play = MakePlayDesc(sound);
-        play.busId = source;
-        VnVoiceHandle voice = 0;
-        ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
+        for (auto id : {source, target}) {
+            auto play = MakePlayDesc(sound);
+            play.busId = id;
+            VnVoiceHandle voice = 0;
+            ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
+        }
         ASSERT_EQ(VN_OK, Vn_Update());
-        engine.nullBackend.Pump(1600);
+        engine.nullBackend.Pump(2400);
         const auto bus = buses.FindRef(target);
         const auto capture = [&](DuckingDormantState& out) {
             const auto* plan = buses.InstalledSignals();

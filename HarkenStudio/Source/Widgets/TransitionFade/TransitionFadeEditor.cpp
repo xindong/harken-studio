@@ -98,7 +98,7 @@ TransitionFadeEditor::TransitionFadeEditor(QWidget* parent)
     connect(&manager, &ProjectManager::itemPropertyChanged, this,
             [this, scheduleRefresh](ProjectItem* item, const QString& property, const QObject*) {
         if (TransitionRuleEditing::affectsPreview(property)
-            || (item && item->guid == containerGuid_ && TransitionRuleEditing::affectsRules(property)))
+            || (item && item->guid() == containerGuid_ && TransitionRuleEditing::affectsRules(property)))
             scheduleRefresh();
     });
     connect(&manager, &ProjectManager::itemCreated, this, scheduleRefresh);
@@ -300,8 +300,8 @@ void TransitionFadeEditor::followRule()
         TransitionRuleDef expected = *followed_;
         static_cast<TransitionEndpoints&>(expected) = candidate.endpoints();
         const auto left = [owner = container()](const TransitionEndpoint& endpoint) {
-            return endpoint.isChild() && std::none_of(owner->children.begin(), owner->children.end(),
-                [&endpoint](const auto& child) { return child->guid == endpoint.child; });
+            return endpoint.isChild() && std::none_of(owner->children().begin(), owner->children().end(),
+                [&endpoint](const auto& child) { return child->guid() == endpoint.child; });
         };
         if (candidate == expected
             && (candidate.source == followed_->source || candidate.target == followed_->target

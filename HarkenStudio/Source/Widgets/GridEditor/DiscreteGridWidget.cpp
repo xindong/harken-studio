@@ -71,7 +71,7 @@ QString invalidCellMessage(int value, const ProjectItem& variableItem,
         "Value %1 is outside Variable \"%2\" reachable range [%3, %4] "
         "and can never match.")
         .arg(value)
-        .arg(variableItem.name)
+        .arg(variableItem.name())
         .arg(variable.rangeMin)
         .arg(variable.rangeMax);
 }
@@ -173,19 +173,24 @@ DiscreteGridWidget::DiscreteGridWidget(QWidget* parent)
     qApp->installEventFilter(this);
     auto* navigation = new ObjectRefNavigation(this);
     connect(navigation, &ObjectRefNavigation::locateRequested, this,
-        [this](RefDomain, uint32_t id) { emit locateItem(id); });
+        [this](const RefId& ref) {
+            if (ref.domain == RefDomain::ProjectObject)
+                emit locateItem(ref.guid);
+        });
     connect(navigation, &ObjectRefNavigation::navigateRequested, this,
-        [this](RefDomain, uint32_t id) {
-            const auto* item = ProjectManager::instance().findItemByObjectID(id);
-            if (item && isNestedGridTarget(item->guid))
-                emit drillRequested(item->guid);
+        [this](const RefId& ref) {
+            if (ref.domain != RefDomain::ProjectObject)
+                return;
+            const auto* item = ProjectManager::instance().findItemByGuid(ref.guid);
+            if (item && isNestedGridTarget(item->guid()))
+                emit drillRequested(item->guid());
             else
-                emit navigateToItem(id);
+                emit navigateToItem(ref.guid);
         });
     connect(&ThemeManager::instance(), &ThemeManager::appearanceChanged, this, [this] {
         if (winner_ >= 0 && winner_ < table_->rowCount()) {
             const QSignalBlocker blocker(table_->model());
-            const QBrush highlight(ThemeManager::instance().colors().accentSecondary);
+            const QBrush highlight(ThemeManager::instance().colors().marked);
             for (int axis = 0; axis < static_cast<int>(grid_.axes.size()); ++axis)
                 table_->item(winner_, axis + kFirstAxisColumn)->setBackground(highlight);
         }
@@ -210,15 +215,15 @@ DiscreteGridWidget::DiscreteGridWidget(QWidget* parent)
         refreshActions();
         if (!item)
             return;
-        const int axis = grid_.axisIndex(item->guid);
+        const int axis = grid_.axisIndex(item->guid());
         bool referenced = axis >= 0;
         if (axis >= 0 && axis < static_cast<int>(axisHeaderRefs_.size())) {
-            axisHeaderRefs_[axis]->setCurrentObjectID(item->objectID);
+            axisHeaderRefs_[axis]->setCurrentGuid(item->guid());
             table_->horizontalHeaderItem(axis + kFirstAxisColumn)->setToolTip(axisHeaderRefs_[axis]->toolTip());
         }
         for (int row = 0; row < static_cast<int>(grid_.rows.size()); ++row) {
-            if (grid_.rows[row].target == item->guid) {
-                targetRefs_[row]->setCurrentObjectID(item->objectID);
+            if (grid_.rows[row].target == item->guid()) {
+                targetRefs_[row]->setCurrentGuid(item->guid());
                 referenced = true;
             }
         }
@@ -232,7 +237,7 @@ DiscreteGridWidget::DiscreteGridWidget(QWidget* parent)
     connect(&manager, &ProjectManager::itemPropertyChanged, this,
             [this](ProjectItem* item, const QString& property, const QObject*) {
         if (item == boundItem_ && property == QStringLiteral("mode")) refreshActions();
-        const int axis = item ? grid_.axisIndex(item->guid) : -1;
+        const int axis = item ? grid_.axisIndex(item->guid()) : -1;
         if (axis >= 0) {
             refreshDerived();
         }
@@ -264,15 +269,17 @@ void DiscreteGridWidget::buildUi()
     axisAdder_->setObjectName(QStringLiteral("gridAddAxisRef"));
     axisAdder_->setFilterType(ProjectItem::Type::Variable);
     axisAdder_->setSelectorTitle(tr("Add Variable"));
-    axisAdder_->setIsSelectable([this](uint32_t id) {
-        ProjectItem* item = ProjectManager::instance().findItemByObjectID(id);
+    axisAdder_->setIsSelectable([this](const RefId& ref) {
+        if (ref.domain != RefDomain::ProjectObject) return false;
+        ProjectItem* item = ProjectManager::instance().findItemByGuid(ref.guid);
         return boundItem_ && item && item->comp<VVariable>()
-            && grid_.axisIndex(item->guid) < 0;
+            && grid_.axisIndex(item->guid()) < 0;
     });
-    connect(axisAdder_, &ObjectRefWidget::objectChanged, this, [this](uint32_t id) {
-        if (ProjectItem* item = ProjectManager::instance().findItemByObjectID(id))
-            commitAddAxis(item->guid);
-        axisAdder_->setCurrentObjectID(0);
+    connect(axisAdder_, &ObjectRefWidget::refChanged, this, [this](const RefId& ref) {
+        if (ref.domain == RefDomain::ProjectObject)
+            if (ProjectItem* item = ProjectManager::instance().findItemByGuid(ref.guid))
+                commitAddAxis(item->guid());
+        axisAdder_->setCurrentGuid(QUuid());
     });
     axisAdder_->hide();
 
@@ -328,7 +335,7 @@ void DiscreteGridWidget::buildUi()
             const auto rows = table_->selectionModel()->selectedRows();
             if (!boundItem_) return;
             if (rows.isEmpty())
-                emit auditionTargetRequested(boundItem_->guid);
+                emit auditionTargetRequested(boundItem_->guid());
             else if (rows.front().row() < static_cast<int>(grid_.rows.size()))
                 requestAudition(grid_.rows[rows.front().row()].target);
         });
@@ -411,7 +418,7 @@ void DiscreteGridWidget::rebuildTable()
         columns.append({axis.toString(QUuid::WithoutBraces), {}, 500});
     if (grid_.axes.empty()) columns.append({QStringLiteral("empty"), {}, 500});
     matrix_->setViewColumns(QStringLiteral("matches.%1").arg(
-        boundItem_ ? boundItem_->guid.toString(QUuid::WithoutBraces) : QString()), columns);
+        boundItem_ ? boundItem_->guid().toString(QUuid::WithoutBraces) : QString()), columns);
     matrix_->setRowNumberColumn(0);
 
     if (axisCount == 0)
@@ -421,9 +428,9 @@ void DiscreteGridWidget::rebuildTable()
         ProjectItem* varItem = ProjectManager::instance().findItemByGuid(grid_.axes[a]);
         const auto* var = varItem ? varItem->comp<VVariable>() : nullptr;
         if (var) {
-            header->setText(varItem->name);
+            header->setText(varItem->name());
             header->setToolTip(tr("%1 · %2 · [%3, %4]")
-                                   .arg(varItem->name, variableKindName(var->kind))
+                                   .arg(varItem->name(), variableKindName(var->kind))
                                    .arg(var->rangeMin)
                                    .arg(var->rangeMax));
         } else {
@@ -522,7 +529,7 @@ void DiscreteGridWidget::refreshDerived()
 
     const auto findings = GridSemantics::lintDiscreteGrid(grid_);
     const auto& colors = ThemeManager::instance().colors();
-    const QBrush highlight(colors.accentSecondary);
+    const QBrush highlight(colors.marked);
     const QSignalBlocker blocker(table_->model());
     for (int r = 0; r < static_cast<int>(grid_.rows.size()); ++r) {
         QString warning;
@@ -590,7 +597,7 @@ bool DiscreteGridWidget::isNestedGridTarget(const QUuid& target) const
 
 void DiscreteGridWidget::requestAudition(const QUuid& target)
 {
-    emit auditionTargetRequested(target.isNull() && boundItem_ ? boundItem_->guid : target);
+    emit auditionTargetRequested(target.isNull() && boundItem_ ? boundItem_->guid() : target);
 }
 
 bool DiscreteGridWidget::commitGrid(const DiscreteGridDef& next, const QString& undoText)
@@ -598,15 +605,15 @@ bool DiscreteGridWidget::commitGrid(const DiscreteGridDef& next, const QString& 
     const auto* sel = boundItem_ ? boundItem_->comp<VSelection>() : nullptr;
     if (!sel || updating_)
         return false;
-    const auto& context = PlatformContextService::instance().context();
     SelectionData candidate = sel->selections;
-    if (!candidate.canEdit(SelectionMode::Match, currentWorldPlatformScope(context), platformEditScope(context))
-        || !candidate.setMatchGrid(next, platformEditScope(context)))
+    const auto target = candidate.editTarget(SelectionMode::Match,
+        currentWorldPlatformScope(PlatformContextService::instance().context()));
+    if (!candidate.setMatchGrid(next, target))
         return false;
     const auto result = ActionManager::instance().execute(
         QStringLiteral("set_item_property"),
         QJsonObject{
-            {QStringLiteral("authoring_handle"), static_cast<qint64>(boundItem_->objectID)},
+            {QStringLiteral("id"), boundItem_->guid().toString(QUuid::WithoutBraces)},
             {QStringLiteral("property"), QStringLiteral("selections")},
             {QStringLiteral("value"), candidate.toJson()},
             {QStringLiteral("undo_text"), undoText}
@@ -684,12 +691,12 @@ QUuid DiscreteGridWidget::nextChild() const
 {
     QUuid first;
     if (!boundItem_) return first;
-    for (const auto& child : boundItem_->children) {
-        if (!child || !GridSemantics::isGridTargetCandidate(*boundItem_, child->guid)) continue;
+    for (const auto& child : boundItem_->children()) {
+        if (!child || !GridSemantics::isGridTargetCandidate(*boundItem_, child->guid())) continue;
         if (std::none_of(grid_.rows.begin(), grid_.rows.end(),
-                [&child](const auto& row) { return row.target == child->guid; }))
-            return child->guid;
-        if (first.isNull()) first = child->guid;
+                [&child](const auto& row) { return row.target == child->guid(); }))
+            return child->guid();
+        if (first.isNull()) first = child->guid();
     }
     return first;
 }
@@ -712,7 +719,7 @@ bool DiscreteGridWidget::commitRemoveRow(int row)
         return commitGrid(next, tr("Remove Match Row"));
     }, table_->model()->index(row, 0));
     if (removed && next.rows.empty() && boundItem_)
-        emit auditionTargetRequested(boundItem_->guid);
+        emit auditionTargetRequested(boundItem_->guid());
     return removed;
 }
 
@@ -772,10 +779,11 @@ void DiscreteGridWidget::rebuildReferenceWidgets()
         ref->setCompactPickable(true);
         const QUuid axisId = axis < static_cast<int>(grid_.axes.size()) ? grid_.axes[axis] : QUuid{};
         ref->setRequired(!axisId.isNull());
-        ref->setIsSelectable([this, axis](uint32_t id) {
-            const auto* variable = ProjectManager::instance().findItemByObjectID(id);
+        ref->setIsSelectable([this, axis](const RefId& refId) {
+            if (refId.domain != RefDomain::ProjectObject) return false;
+            const auto* variable = ProjectManager::instance().findItemByGuid(refId.guid);
             if (!variable || !variable->comp<VVariable>()) return false;
-            const int existing = grid_.axisIndex(variable->guid);
+            const int existing = grid_.axisIndex(variable->guid());
             return existing < 0 || existing == axis;
         });
         ref->setEditGuard([this, axis, axisId] {
@@ -783,18 +791,19 @@ void DiscreteGridWidget::rebuildReferenceWidgets()
                 : axis < static_cast<int>(grid_.axes.size()) && grid_.axes[axis] == axisId);
         });
         if (auto* variable = ProjectManager::instance().findItemByGuid(axisId))
-            ref->setCurrentObjectID(variable->objectID);
+            ref->setCurrentGuid(variable->guid());
         else if (!axisId.isNull())
             ref->setUnresolvedReference(axisId.toString(QUuid::WithoutBraces));
-        connect(ref, &ObjectRefWidget::objectChanged, this, [this, ref, axis, axisId](uint32_t id) {
-            const auto* variable = ProjectManager::instance().findItemByObjectID(id);
-            if (variable && commitReplaceAxis(axis, variable->guid)) return;
+        connect(ref, &ObjectRefWidget::refChanged, this, [this, ref, axis, axisId](const RefId& refId) {
+            const auto* variable = refId.domain == RefDomain::ProjectObject
+                ? ProjectManager::instance().findItemByGuid(refId.guid) : nullptr;
+            if (variable && commitReplaceAxis(axis, variable->guid())) return;
             if (auto* original = ProjectManager::instance().findItemByGuid(axisId))
-                ref->setCurrentObjectID(original->objectID);
+                ref->setCurrentGuid(original->guid());
             else if (!axisId.isNull())
                 ref->setUnresolvedReference(axisId.toString(QUuid::WithoutBraces));
             else
-                ref->setCurrentObjectID(0);
+                ref->setCurrentGuid(QUuid());
         });
         matrix_->setHeaderWidget(axis + kFirstAxisColumn, ref);
         ref->parentWidget()->setToolTip(table_->horizontalHeaderItem(axis + kFirstAxisColumn)->toolTip());
@@ -814,10 +823,11 @@ void DiscreteGridWidget::rebuildReferenceWidgets()
         ref->setCompactPickable(true);
         ref->setFilterTypes(ItemTypeCatalog::allowedChildTypesOf(ProjectItem::Type::Container));
         ref->setSelectorTitle(tr("Select Child"));
-        ref->setDirectChildParentGuid(boundItem_->guid);
-        ref->setIsSelectable([this](uint32_t id) {
-            const auto* child = ProjectManager::instance().findItemByObjectID(id);
-            return boundItem_ && child && GridSemantics::isGridTargetCandidate(*boundItem_, child->guid);
+        ref->setDirectChildParentGuid(boundItem_->guid());
+        ref->setIsSelectable([this](const RefId& refId) {
+            if (refId.domain != RefDomain::ProjectObject) return false;
+            const auto* child = ProjectManager::instance().findItemByGuid(refId.guid);
+            return boundItem_ && child && GridSemantics::isGridTargetCandidate(*boundItem_, child->guid());
         });
         const QUuid target = grid_.rows[row].target;
         ref->setEditGuard([this, row, target] {
@@ -825,18 +835,19 @@ void DiscreteGridWidget::rebuildReferenceWidgets()
         });
         const auto* item = ProjectManager::instance().findItemByGuid(target);
         if (item)
-            ref->setCurrentObjectID(item->objectID);
+            ref->setCurrentGuid(item->guid());
         else if (!target.isNull())
             ref->setUnresolvedReference(target.toString(QUuid::WithoutBraces));
-        connect(ref, &ObjectRefWidget::objectChanged, this, [this, ref, row, target](uint32_t id) {
-            const auto* child = ProjectManager::instance().findItemByObjectID(id);
-            if ((id == 0 || child) && commitReplaceRow(row, child ? child->guid : QUuid{})) return;
+        connect(ref, &ObjectRefWidget::refChanged, this, [this, ref, row, target](const RefId& refId) {
+            const auto* child = refId.domain == RefDomain::ProjectObject
+                ? ProjectManager::instance().findItemByGuid(refId.guid) : nullptr;
+            if ((refId.isNull() || child) && commitReplaceRow(row, child ? child->guid() : QUuid{})) return;
             if (auto* original = ProjectManager::instance().findItemByGuid(target))
-                ref->setCurrentObjectID(original->objectID);
+                ref->setCurrentGuid(original->guid());
             else if (!target.isNull())
                 ref->setUnresolvedReference(target.toString(QUuid::WithoutBraces));
             else
-                ref->setCurrentObjectID(0);
+                ref->setCurrentGuid(QUuid());
         });
         table_->setCellWidget(row, 1, ref);
         targetRefs_.push_back(ref);

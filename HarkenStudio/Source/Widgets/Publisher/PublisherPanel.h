@@ -54,7 +54,7 @@ public:
 signals:
     void exportRequested(const QStringList& platforms, const QStringList& packPaths,
                          bool includeUnchecked, bool forceReexport);
-    void revealActionRequested(uint32_t objectID);
+    void revealActionRequested(const QUuid& actionGuid);
     void publishSettingsRequested();
 
 protected:

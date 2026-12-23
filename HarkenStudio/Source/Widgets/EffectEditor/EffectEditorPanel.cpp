@@ -4,6 +4,7 @@
 #include "Core/Components/VEffect.h"
 #include "Core/Components/VMixNode.h"
 #include "Core/PlatformContextService.h"
+#include "Core/PlatformLocalState.h"
 #include "Core/ProjectManager.h"
 #include "Core/PropertyEditSession.h"
 #include "Core/QtControlSkin.h"
@@ -33,8 +34,9 @@ struct EffectEditorPanel::Selection
 {
     QUuid ownerGuid;
     QUuid rowGuid;
-    QUuid presetGuid;
+    QUuid sharedEffectGuid;
     PlatformContext context;
+    PlatformScope editPlatform;
     EffectDefinition definition;
     EffectChainLedger chain;
     FieldGroupInspectorView groupView;
@@ -44,7 +46,8 @@ struct EffectEditorPanel::Selection
     bool operator==(const Selection& other) const
     {
         return ownerGuid == other.ownerGuid && rowGuid == other.rowGuid
-            && presetGuid == other.presetGuid && context == other.context
+            && sharedEffectGuid == other.sharedEffectGuid && context == other.context
+            && editPlatform == other.editPlatform
             && definition.toJson() == other.definition.toJson() && chain == other.chain
             && groupView.expectedBefore == other.groupView.expectedBefore
             && grouped == other.grouped && editable == other.editable;
@@ -56,13 +59,13 @@ std::unique_ptr<EffectEditorPanel::Selection> EffectEditorPanel::resolveSelectio
 {
     if (!item) return {};
     auto selection = std::make_unique<Selection>();
-    selection->ownerGuid = item->guid;
+    selection->ownerGuid = item->guid();
     selection->rowGuid = rowGuid;
     selection->context = PlatformContextService::instance().context();
     if (rowGuid.isNull()) {
         const auto* effect = item->type == ProjectItem::Type::Effect ? item->comp<VEffect>() : nullptr;
         if (!effect || !EffectChainSemantics::validate(effect->definition)) return {};
-        selection->presetGuid = item->guid;
+        selection->sharedEffectGuid = item->guid();
         selection->definition = effect->definition;
         selection->editable = true;
         return selection;
@@ -72,10 +75,10 @@ std::unique_ptr<EffectEditorPanel::Selection> EffectEditorPanel::resolveSelectio
     if (!mix || !project) return {};
     const auto& context = selection->context;
     selection->chain = mix->effectsForPlatform(currentWorldPlatformScope(context));
-    selection->editable = context.all || context.selected.size() == 1;
+    selection->editable = context.primary != ProjectPlatformId{};
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
         selection->grouped = true;
-        selection->groupView = buildFieldGroupInspectorView(*project, item->guid,
+        selection->groupView = buildFieldGroupInspectorView(*project, item->guid(),
             FieldGroupId::Effect, context);
         const auto effective = selection->groupView.effectChain();
         if (!effective) return {};
@@ -90,8 +93,12 @@ std::unique_ptr<EffectEditorPanel::Selection> EffectEditorPanel::resolveSelectio
     const auto* definition = EffectChainSemantics::resolve(*row, *project);
     if (!definition) return {};
     selection->definition = *definition;
-    if (row->mode == EffectMode::Preset) {
-        selection->presetGuid = row->effectGuid;
+    selection->editPlatform = PlatformLocalState::editScope(*project, *item,
+        {PlatformLocalAddress::Kind::EffectChain, QStringLiteral("effects"), FieldGroupId::Effect,
+         selection->grouped && selection->groupView.canInherit},
+        context);
+    if (row->mode == EffectMode::Shared) {
+        selection->sharedEffectGuid = row->effectGuid;
         selection->editable = true;
     }
     return selection;
@@ -181,6 +188,7 @@ EffectEditorPanel::EffectEditorPanel(QWidget* parent, Presentation presentation)
     }
     fieldsLayout->addStretch();
     scroll->setWidget(fields_);
+    fields_->setAutoFillBackground(false);
     layout->addWidget(scroll);
 
     auto& project = ProjectManager::instance();
@@ -188,8 +196,8 @@ EffectEditorPanel::EffectEditorPanel(QWidget* parent, Presentation presentation)
     connect(&project, &ProjectManager::propertyEditsCancelling, this,
         [this](ProjectItem* item, const QString& field) {
             if (!item || !selection_) return;
-            if ((!selection_->presetGuid.isNull() && item->guid == selection_->presetGuid)
-                || (selection_->presetGuid.isNull() && item->guid == ownerGuid_
+            if ((!selection_->sharedEffectGuid.isNull() && item->guid() == selection_->sharedEffectGuid)
+                || (selection_->sharedEffectGuid.isNull() && item->guid() == ownerGuid_
                     && field == QLatin1String("effects"))) cancelPendingEdits();
         });
     connect(&project, &ProjectManager::activePropertyEditsFinishing, this,
@@ -210,7 +218,7 @@ EffectEditorPanel::EffectEditorPanel(QWidget* parent, Presentation presentation)
     connect(&project, &ProjectManager::itemPropertyChanged, this,
             [this](ProjectItem* item, const QString& property, const QObject*) {
         if (item && (property == QLatin1String("fieldGroups")
-            || (item->guid == ownerGuid_ && property == QLatin1String("effects"))
+            || (item->guid() == ownerGuid_ && property == QLatin1String("effects"))
             || item->type == ProjectItem::Type::Effect))
             QMetaObject::invokeMethod(this, &EffectEditorPanel::refreshEffect, Qt::QueuedConnection);
     });
@@ -268,10 +276,10 @@ void EffectEditorPanel::refreshEffect()
     const auto* item = boundItem();
     auto selection = resolveSelection(item, rowGuid_);
     if (selection) {
-        const auto* preset = rowGuid_.isNull() ? nullptr
-            : ProjectManager::instance().findItemByGuid(selection->presetGuid);
-        title += QStringLiteral(" - %1/%2").arg(item->name,
-            preset ? preset->name : EffectChainSemantics::displayName(selection->definition.type));
+        const auto* sharedEffect = rowGuid_.isNull() ? nullptr
+            : ProjectManager::instance().findItemByGuid(selection->sharedEffectGuid);
+        title += QStringLiteral(" - %1/%2").arg(item->name(),
+            sharedEffect ? sharedEffect->name() : EffectChainSemantics::displayName(selection->definition.type));
     }
     setWindowTitle(title);
     if (detachButton_) detachButton_->setEnabled(static_cast<bool>(selection));
@@ -320,10 +328,10 @@ void EffectEditorPanel::previewParameter(size_t index, double value)
     auto definition = selection_->definition;
     definition.parameters[index] = static_cast<float>(value);
     if (!std::isfinite(value) || !EffectChainSemantics::validate(definition)) return;
-    if (!selection_->presetGuid.isNull()) {
-        auto* preset = manager.findItemByGuid(selection_->presetGuid);
-        if (!preset) return;
-        if (!editSession_) editSession_ = std::make_unique<PropertyEditSession>(preset,
+    if (!selection_->sharedEffectGuid.isNull()) {
+        auto* sharedEffect = manager.findItemByGuid(selection_->sharedEffectGuid);
+        if (!sharedEffect) return;
+        if (!editSession_) editSession_ = std::make_unique<PropertyEditSession>(sharedEffect,
             VEffect::schema()[index].field, selection_->definition.parameters[index], this);
         editSession_->preview(value);
         return;
@@ -339,16 +347,15 @@ void EffectEditorPanel::previewParameter(size_t index, double value)
     if (selection_->grouped) {
         const auto& view = selection_->groupView;
         const auto prepared = prepareFieldGroupEdit(*manager.currentProject(), {
-            item->guid, FieldGroupId::Effect, view.editScopes,
+            item->guid(), FieldGroupId::Effect, fieldGroupEditScopes(selection_->editPlatform),
             ReplaceFieldGroupEffects{std::move(group)}, view.expectedBefore});
         if (!prepared.ok()) return;
         groupPreviewActive_ = true;
         emit manager.fieldGroupsPreviewed(item, *prepared.after);
     } else {
-        const auto& context = selection_->context;
         if (!editSession_) editSession_ = std::make_unique<PropertyEditSession>(item,
             QStringLiteral("effects"), selection_->chain.toJson().toVariantList(), this,
-            context.all ? std::optional<QVector<ProjectPlatformId>>{} : context.selected);
+            selection_->editPlatform);
         editSession_->preview(group.effects.toJson().toVariantList());
     }
 }
@@ -370,10 +377,10 @@ void EffectEditorPanel::commitParameter(size_t index, double value)
     if (definition.parameters == current->definition.parameters) return;
     QJsonObject args;
     QString command = QStringLiteral("set_item_property");
-    if (!current->presetGuid.isNull()) {
-        const auto* preset = ProjectManager::instance().findItemByGuid(current->presetGuid);
-        if (!preset) return;
-        args = {{QStringLiteral("authoring_handle"), static_cast<qint64>(preset->objectID)},
+    if (!current->sharedEffectGuid.isNull()) {
+        const auto* sharedEffect = ProjectManager::instance().findItemByGuid(current->sharedEffectGuid);
+        if (!sharedEffect) return;
+        args = {{QStringLiteral("id"), sharedEffect->guid().toString(QUuid::WithoutBraces)},
                 {QStringLiteral("property"), VEffect::schema()[index].field},
                 {QStringLiteral("value"), value}};
     } else {
@@ -386,14 +393,15 @@ void EffectEditorPanel::commitParameter(size_t index, double value)
         if (!chain.replace(std::move(effects))) return;
         if (current->grouped) {
             command = QStringLiteral("replace_field_group_effects");
-            args = current->groupView.actionArgs();
+            args = current->groupView.actionArgs(current->editPlatform);
             args.insert(QStringLiteral("effects"), chain.toJson());
         } else {
-            args = {{QStringLiteral("authoring_handle"), static_cast<qint64>(boundItem()->objectID)},
+            args = {{QStringLiteral("id"), boundItem()->guid().toString(QUuid::WithoutBraces)},
                     {QStringLiteral("property"), QStringLiteral("effects")},
                     {QStringLiteral("value"), chain.toJson()}};
-            if (const auto platform = platformEditScope(current->context))
-                args.insert(QStringLiteral("platform_ids"), QJsonArray{ProjectPlatformSemantics::idString(*platform)});
+            if (current->editPlatform)
+                args.insert(QStringLiteral("platform_ids"),
+                            QJsonArray{ProjectPlatformSemantics::idString(*current->editPlatform)});
         }
     }
     const auto result = ActionManager::instance().execute(command, args, ActionSource::GUI, this);

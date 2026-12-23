@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Ducking
+
+- One-way ducking uses a cubic response to the ratio of sidechain RMS to the unducked target peak. Equal detector levels target 25% of the original amplitude. Feedback paths retain their linear response.
+- One-way ducking now reduces gain flutter during sustained sounds while preserving fast attacks on new impacts. All receivers use a fixed 40 ms recovery time constant, including those in existing Packs.
+
 ### Deprecated APIs
 
 - Use `Vn_ActivateCanonicalPackSetV2` for Pack set activation and member replacement. `Vn_ActivateCanonicalPackSetV1` and `Vn_ReplacePack` are deprecated. Use `Vn_UnloadCanonicalPackSetV1` to unload the set.

@@ -1,19 +1,27 @@
 #include "Core/ActionManager.h"
+#include "Core/AssetPipeline/PathUtils.h"
 #include "Core/Components/VConversion.h"
 #include "Core/ConversionEditing.h"
 #include "Core/FieldGroupProjectAdapter.h"
 #include "Core/IPC/IPCServer.h"
+#include "Core/ObjectCommand.h"
+#include "Core/ObjectRegistry.h"
 #include "Core/PlayablePropertyAuthoringV1.h"
 #include "Core/MemorySettingsStorage.h"
 #include "Core/PlatformContextService.h"
 #include "Core/PreviewMediaModeService.h"
 #include "Core/ProjectManager.h"
 #include "Core/ProjectSerializer.h"
+#include "Core/ProjectUserData.h"
 #include "Core/UndoCommands.h"
 
 #include <gtest/gtest.h>
 #include <QApplication>
+#include <QDir>
 #include <QEvent>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
 #include <QTemporaryDir>
 
 namespace {
@@ -61,7 +69,7 @@ protected:
         EXPECT_TRUE(serializer.prepareReferenceWrite(project()));
         QJsonObject items;
         for (const auto* item : Platforms::referenceOwners(project()))
-            items.insert(item->guid.toString(), serializer.projectItemToJson(*item));
+            items.insert(item->guid().toString(), serializer.projectItemToJson(*item));
         QJsonArray targeting;
         for (const auto& row : manager().getActionPackTargeting()) targeting.append(row.toJson());
         QJsonObject defaults;
@@ -107,20 +115,20 @@ TEST_F(ProjectPlatformCommand, OldCommandCannotReplayIntoReopenedProjectWithSame
 TEST_F(ProjectPlatformCommand, ConversionCommandsValidateAtomicallyAndReplayWithAuthoredState)
 {
     auto& actions = ActionManager::instance();
-    const auto created = actions.execute("create_conversion", {{"name", "CommandPreset"}}, ActionSource::IPC);
+    const auto created = actions.execute("create_conversion", {{"name", "CommandConversion"}}, ActionSource::IPC);
     ASSERT_TRUE(created.success) << created.errorMessage.toStdString();
-    const auto guid = QUuid(created.data.value("guid").toString());
-    auto* preset = manager().findItemByGuid(guid);
-    ASSERT_NE(preset, nullptr);
-    const auto initial = preset->comp<VConversion>()->config;
+    const auto guid = QUuid(created.data.value("id").toString());
+    auto* conversionItem = manager().findItemByGuid(guid);
+    ASSERT_NE(conversionItem, nullptr);
+    const auto initial = conversionItem->comp<VConversion>()->config;
     const auto platform = Platforms::idString(project().platforms.front().id);
-    const QJsonObject edit{{"conversion", guid.toString(QUuid::WithoutBraces)},
+    const QJsonObject edit{{"id", guid.toString(QUuid::WithoutBraces)},
         {"rules", QJsonArray{QJsonObject{{"max_bytes", 1024}, {"sample_rate", 0}, {"format", "PCM"}},
                              QJsonObject{{"max_bytes", QJsonValue::Null}, {"sample_rate", 24000}, {"format", "Vorbis"}, {"quality", 6}}}}};
     undo().clear();
     const auto changed = actions.execute("set_conversion_fields", edit, ActionSource::IPC);
     ASSERT_TRUE(changed.success) << changed.errorMessage.toStdString();
-    const auto updated = preset->comp<VConversion>()->config;
+    const auto updated = conversionItem->comp<VConversion>()->config;
     EXPECT_NE(updated, initial);
     EXPECT_EQ(undo().undoStack()->count(), 1);
     auto invalid = edit;
@@ -129,19 +137,19 @@ TEST_F(ProjectPlatformCommand, ConversionCommandsValidateAtomicallyAndReplayWith
     invalid = edit;
     invalid.insert("rules", QJsonArray{QJsonObject{{"max_bytes", 1024}, {"sample_rate", 24000}, {"format", "PCM"}}});
     EXPECT_FALSE(actions.execute("set_conversion_fields", invalid, ActionSource::IPC).success);
-    EXPECT_EQ(preset->comp<VConversion>()->config, updated);
+    EXPECT_EQ(conversionItem->comp<VConversion>()->config, updated);
     EXPECT_EQ(undo().undoStack()->count(), 1);
     ASSERT_TRUE(undo().undo());
-    EXPECT_EQ(preset->comp<VConversion>()->config, initial);
+    EXPECT_EQ(conversionItem->comp<VConversion>()->config, initial);
     ASSERT_TRUE(undo().redo());
-    EXPECT_EQ(preset->comp<VConversion>()->config, updated);
-    preset->comp<VConversion>()->config.rules.back().vorbisQuality = 9;
-    const auto externallyChanged = preset->comp<VConversion>()->config;
+    EXPECT_EQ(conversionItem->comp<VConversion>()->config, updated);
+    conversionItem->comp<VConversion>()->config.rules.back().vorbisQuality = 9;
+    const auto externallyChanged = conversionItem->comp<VConversion>()->config;
     EXPECT_FALSE(undo().undo());
-    EXPECT_EQ(preset->comp<VConversion>()->config, externallyChanged);
-    preset->comp<VConversion>()->config = updated;
+    EXPECT_EQ(conversionItem->comp<VConversion>()->config, externallyChanged);
+    conversionItem->comp<VConversion>()->config = updated;
     ASSERT_TRUE(undo().undo());
-    EXPECT_EQ(preset->comp<VConversion>()->config, initial);
+    EXPECT_EQ(conversionItem->comp<VConversion>()->config, initial);
     ASSERT_TRUE(undo().redo());
     ASSERT_TRUE(manager().saveProject());
     reopen();
@@ -155,15 +163,15 @@ TEST_F(ProjectPlatformCommand, ConversionBatchEditsRejectStaleMembersWithoutPart
     ASSERT_NE(layer, nullptr);
     auto* first = manager().createItem(layer, "First", ProjectItem::Type::Sound);
     auto* second = manager().createItem(nullptr, "Second", ProjectItem::Type::Sound);
-    auto* preset = manager().createItem(nullptr, "BatchPreset", ProjectItem::Type::Conversion);
+    auto* conversionItem = manager().createItem(nullptr, "BatchConversion", ProjectItem::Type::Conversion);
     ASSERT_NE(first, nullptr);
     ASSERT_NE(second, nullptr);
-    ASSERT_NE(preset, nullptr);
-    const QVector<QUuid> definitions{first->guid, second->guid};
-    const QVector<FieldGroupDefinitionSnapshot> before{{first->guid, first->fieldGroups}, {second->guid, second->fieldGroups}};
+    ASSERT_NE(conversionItem, nullptr);
+    const QVector<QUuid> definitions{first->guid(), second->guid()};
+    const QVector<FieldGroupDefinitionSnapshot> before{{first->guid(), first->fieldGroups}, {second->guid(), second->fieldGroups}};
     undo().clear();
     QString error;
-    ASSERT_TRUE(ConversionEditing::setObjects(manager(), definitions, false, preset->guid, {}, before, nullptr, &error))
+    ASSERT_TRUE(ConversionEditing::setObjects(manager(), definitions, false, conversionItem->guid(), {}, before, nullptr, &error))
         << error.toStdString();
     const auto changed = authoredState();
     EXPECT_EQ(undo().undoStack()->count(), 1);
@@ -174,21 +182,21 @@ TEST_F(ProjectPlatformCommand, ConversionBatchEditsRejectStaleMembersWithoutPart
     EXPECT_EQ(second->fieldGroups, before.back().groups);
     ASSERT_TRUE(undo().redo());
     EXPECT_EQ(authoredState(), changed);
-    EXPECT_FALSE(ConversionEditing::setObjects(manager(), {first->guid, preset->guid}, false,
+    EXPECT_FALSE(ConversionEditing::setObjects(manager(), {first->guid(), conversionItem->guid()}, false,
         QUuid{}, {}, {}, nullptr, &error));
     EXPECT_EQ(authoredState(), changed);
     auto& actions = ActionManager::instance();
-    const auto effective = actions.execute("get_effective_conversion", {{"object", first->guid.toString(QUuid::WithoutBraces)}});
+    const auto effective = actions.execute("get_effective_conversion", {{"id", first->guid().toString(QUuid::WithoutBraces)}});
     ASSERT_TRUE(effective.success) << effective.errorMessage.toStdString();
-    EXPECT_EQ(effective.data.value("conversion").toString(), preset->guid.toString(QUuid::WithoutBraces));
+    EXPECT_EQ(effective.data.value("conversion_id").toString(), conversionItem->guid().toString(QUuid::WithoutBraces));
     const auto platform = project().platforms.front().id;
     const auto previousDefault = project().defaultConversionFor(platform);
     ASSERT_TRUE(actions.execute("set_default_conversion", {{"platform_id", Platforms::idString(platform)},
-        {"conversion", preset->guid.toString(QUuid::WithoutBraces)}}).success);
+        {"conversion_id", conversionItem->guid().toString(QUuid::WithoutBraces)}}).success);
     ASSERT_TRUE(undo().undo());
     EXPECT_EQ(project().defaultConversionFor(platform), previousDefault);
     ASSERT_TRUE(undo().redo());
-    EXPECT_EQ(project().defaultConversionFor(platform), preset->guid);
+    EXPECT_EQ(project().defaultConversionFor(platform), conversionItem->guid());
 }
 
 TEST_F(ProjectPlatformCommand, LocalPreviewModeFollowsProjectIdentityBeforeOpenedNotification)
@@ -253,16 +261,16 @@ TEST_F(ProjectPlatformCommand, LocalPreviewModeFollowsProjectIdentityBeforeOpene
 
 TEST_F(ProjectPlatformCommand, PlatformMembershipEditsRoundTripAllAuthoredOwners)
 {
-    auto* preset = manager().createItem(nullptr, "Custom", ProjectItem::Type::Conversion);
+    auto* conversionItem = manager().createItem(nullptr, "Custom", ProjectItem::Type::Conversion);
     auto* layer = manager().createItem(nullptr, "Layer", ProjectItem::Type::Layer);
-    ASSERT_NE(preset, nullptr);
+    ASSERT_NE(conversionItem, nullptr);
     ASSERT_NE(layer, nullptr);
-    auto* conversion = preset->comp<VConversion>();
+    auto* conversion = conversionItem->comp<VConversion>();
     ASSERT_NE(conversion, nullptr);
     conversion->config.rules = {{1024, 32000}, {std::nullopt, 22050}};
-    layer->fieldGroups.conversion.shared.localHistory = ConversionFieldGroup{toFieldGroupGuid(preset->guid)};
+    layer->fieldGroups.conversion.shared.localHistory = ConversionFieldGroup{toFieldGroupGuid(conversionItem->guid())};
     layer->fieldGroups.output.platforms[toFieldGroupGuid(project().platforms.front().id)] = {
-        FieldGroupMode::UseShared, OutputFieldGroup{toFieldGroupGuid(manager().getMasterBusItem()->guid), -6.0f},
+        FieldGroupMode::UseShared, OutputFieldGroup{toFieldGroupGuid(manager().getMasterBusItem()->guid()), -6.0f},
         FieldGroupPlatformMask(FieldGroupId::Output)};
     undo().clear();
     const auto initial = authoredState();
@@ -307,11 +315,11 @@ TEST_F(ProjectPlatformCommand, PlatformMembershipEditsRoundTripAllAuthoredOwners
 
 TEST_F(ProjectPlatformCommand, DeletingReferencedAssetsRestoresDefaultsAndInheritedHistory)
 {
-    auto* preset = manager().createItem(nullptr, "Doomed", ProjectItem::Type::Conversion);
-    ASSERT_NE(preset, nullptr);
-    const auto presetGuid = preset->guid;
+    auto* conversionItem = manager().createItem(nullptr, "Doomed", ProjectItem::Type::Conversion);
+    ASSERT_NE(conversionItem, nullptr);
+    const auto conversionGuid = conversionItem->guid();
     const auto platform = project().platforms.front().id;
-    ASSERT_TRUE(manager().setDefaultConversion(platform, presetGuid));
+    ASSERT_TRUE(manager().setDefaultConversion(platform, conversionGuid));
     auto* layer = manager().createItem(nullptr, "Layer", ProjectItem::Type::Layer);
     ASSERT_NE(layer, nullptr);
     ASSERT_TRUE(layer->fieldGroups.conversion.platforms.contains(toFieldGroupGuid(platform)));
@@ -319,19 +327,20 @@ TEST_F(ProjectPlatformCommand, DeletingReferencedAssetsRestoresDefaultsAndInheri
     auto* local = manager().createItem(layer, "Local", ProjectItem::Type::Sound);
     ASSERT_NE(inherited, nullptr);
     ASSERT_NE(local, nullptr);
-    const ConversionFieldGroup reference{toFieldGroupGuid(presetGuid)};
+    const ConversionFieldGroup reference{toFieldGroupGuid(conversionGuid)};
     inherited->fieldGroups.conversion.shared.localHistory = reference;
     local->fieldGroups.conversion.shared = {FieldGroupMode::Local, reference};
+    project().registry().touch({inherited->guid(), local->guid()});
     undo().clear();
     const auto before = authoredState();
-    ASSERT_TRUE(manager().deleteItem(preset));
-    EXPECT_EQ(manager().findItemByGuid(presetGuid), nullptr);
+    ASSERT_TRUE(manager().deleteItem(conversionItem));
+    EXPECT_EQ(manager().findItemByGuid(conversionGuid), nullptr);
     EXPECT_TRUE(project().defaultConversionFor(platform).isNull());
     const auto effective = buildFieldGroupEffectiveSnapshot(project(), toFieldGroupGuid(platform));
     ASSERT_TRUE(effective.ok());
     for (const auto* item : {layer, inherited, local})
         EXPECT_TRUE(harken::studio::project_schema::IsNull(
-            effective.definitions.at(toFieldGroupGuid(item->guid)).conversion.settingsRef));
+            effective.definitions.at(toFieldGroupGuid(item->guid())).conversion.settingsRef));
     const auto deleted = authoredState();
     ASSERT_TRUE(manager().saveProject());
     ASSERT_TRUE(undo().undo());
@@ -353,8 +362,8 @@ TEST_F(ProjectPlatformCommand, TransactionRollbackPreservesAuthoredPropertiesAcr
     server.setAppState(IPCServer::AppState::Ready);
     const auto created = server.dispatchCommand("create_bus", {{"name", "TransactionBus"}});
     ASSERT_EQ(created.value("status"), "ok") << QJsonDocument(created).toJson().toStdString();
-    auto* bus = manager().findBusItem(static_cast<uint32_t>(
-        created.value("result").toObject().value("bus_id").toInteger()));
+    auto* bus = manager().findItemByGuid(QUuid::fromString(
+        created.value("result").toObject().value("id").toString()));
     auto* container = manager().createItem(nullptr, "TransactionContainer", ProjectItem::Type::Container);
     ASSERT_NE(bus, nullptr);
     ASSERT_NE(container, nullptr);
@@ -388,23 +397,23 @@ TEST_F(ProjectPlatformCommand, TransactionRollbackPreservesAuthoredPropertiesAcr
             }
         }
         const auto initialized = server.dispatchCommand("set_bus_properties", {
-            {"bus_id", static_cast<qint64>(bus->objectID)}, {"pan", initial ? -0.25 : 0.0},
+            {"id", bus->guid().toString(QUuid::WithoutBraces)}, {"pan", initial ? -0.25 : 0.0},
             {"mute", initial != 0}, {"solo", initial != 0}});
         ASSERT_EQ(initialized.value("status"), "ok") << QJsonDocument(initialized).toJson().toStdString();
         QVector<QJsonArray> cases;
         QJsonArray combined;
-        QJsonObject allBusFields{{"bus_id", static_cast<qint64>(bus->objectID)}};
+        QJsonObject allBusFields{{"id", bus->guid().toString(QUuid::WithoutBraces)}};
         for (auto it = busPatch.begin(); it != busPatch.end(); ++it) {
             const QJsonValue value = it.value().isBool() ? QJsonValue(initial == 0) : it.value();
             const QJsonObject request{{"cmd", "set_bus_properties"},
-                {"args", QJsonObject{{"bus_id", static_cast<qint64>(bus->objectID)}, {it.key(), value}}}};
+                {"args", QJsonObject{{"id", bus->guid().toString(QUuid::WithoutBraces)}, {it.key(), value}}}};
             cases.append(QJsonArray{request});
             allBusFields.insert(it.key(), value);
         }
         combined.append(QJsonObject{{"cmd", "set_bus_properties"}, {"args", allBusFields}});
         for (auto it = containerPatch.begin(); it != containerPatch.end(); ++it) {
             const QJsonObject request{{"cmd", "set_container_property"},
-                {"args", QJsonObject{{"container_path", container->guid.toString(QUuid::WithoutBraces)},
+                {"args", QJsonObject{{"id", container->guid().toString(QUuid::WithoutBraces)},
                     {"property", it.key()}, {"value", it.value()}}}};
             cases.append(QJsonArray{request});
             combined.append(request);
@@ -413,30 +422,334 @@ TEST_F(ProjectPlatformCommand, TransactionRollbackPreservesAuthoredPropertiesAcr
         for (const auto& requests : cases) {
             SCOPED_TRACE(QJsonDocument(requests).toJson(QJsonDocument::Compact).toStdString());
             const auto before = snapshot();
-            const auto preview = server.dispatchCommand("preview_actions", {{"actions", requests}});
-            ASSERT_EQ(preview.value("status"), "ok") << QJsonDocument(preview).toJson().toStdString();
+            QJsonArray failing = requests;
+            failing.append(QJsonObject{{"cmd", "set_container_property"},
+                {"args", QJsonObject{{"id", container->guid().toString(QUuid::WithoutBraces)},
+                    {"property", "spatializationMix"}, {"value", 0.5}}}});
+            const auto rejected = server.dispatchCommand("batch", {{"commands", failing}, {"label", "reject"}});
+            ASSERT_EQ(rejected.value("status"), "error") << QJsonDocument(rejected).toJson().toStdString();
             EXPECT_EQ(snapshot(), before);
-            const QJsonObject transaction{{"tx_id", preview.value("result").toObject().value("tx_id")}};
-            const auto confirmed = server.dispatchCommand("confirm_actions", transaction);
-            ASSERT_EQ(confirmed.value("status"), "ok") << QJsonDocument(confirmed).toJson().toStdString();
-            const auto applied = server.dispatchCommand("apply_actions", transaction);
+            const auto applied = server.dispatchCommand("batch", {{"commands", requests}, {"label", "apply"}});
             ASSERT_EQ(applied.value("status"), "ok") << QJsonDocument(applied).toJson().toStdString();
             EXPECT_NE(snapshot(), before);
-            const auto rolledBack = server.dispatchCommand("rollback_actions", transaction);
-            ASSERT_EQ(rolledBack.value("status"), "ok") << QJsonDocument(rolledBack).toJson().toStdString();
+            const auto undone = server.dispatchCommand("undo", {});
+            ASSERT_EQ(undone.value("status"), "ok") << QJsonDocument(undone).toJson().toStdString();
             EXPECT_EQ(snapshot(), before);
         }
     }
     const QJsonObject unavailable{{"spatializationMix", 0.5}, {"attenuationDistanceScaling", 2.0}, {"is3DEnabled", true}};
     for (auto it = unavailable.begin(); it != unavailable.end(); ++it) {
-        const QJsonObject args{{"container_path", container->guid.toString(QUuid::WithoutBraces)},
+        const QJsonObject args{{"id", container->guid().toString(QUuid::WithoutBraces)},
             {"property", it.key()}, {"value", it.value()}};
         const auto before = snapshot();
         EXPECT_EQ(server.dispatchCommand("set_container_property", args).value("status"), "error");
-        EXPECT_EQ(server.dispatchCommand("preview_actions", {{"actions", QJsonArray{
+        EXPECT_EQ(server.dispatchCommand("batch", {{"commands", QJsonArray{
             QJsonObject{{"cmd", "set_container_property"}, {"args", args}}}}}).value("status"), "error");
         EXPECT_EQ(snapshot(), before);
     }
+}
+
+TEST_F(ProjectPlatformCommand, PackExportSettingsReadbackRoundTripsAndFollowsUndo)
+{
+    IPCServer server(nullptr, nullptr, CommandHost::Cli);
+    server.setProjectManager(&manager());
+    server.setAppState(IPCServer::AppState::Ready);
+    ASSERT_TRUE(manager().saveProject());
+    ASSERT_FALSE(manager().hasUnsavedChanges());
+
+    const auto readSettings = [&]() -> QJsonObject {
+        const auto resp = server.dispatchCommand("get_pack_export_settings", {});
+        EXPECT_EQ(resp.value("status"), "ok") << QJsonDocument(resp).toJson().toStdString();
+        return resp.value("result").toObject();
+    };
+    const auto writeSetting = [&](const QString& cmd, const QJsonObject& args) {
+        const auto resp = server.dispatchCommand(cmd, args);
+        ASSERT_EQ(resp.value("status"), "ok") << cmd.toStdString() << ": "
+            << QJsonDocument(resp).toJson().toStdString();
+    };
+
+    const QJsonObject initial = readSettings();
+    EXPECT_EQ(initial.value("auto_clean_redundant_exports"), true);
+    EXPECT_EQ(initial.value("project_data_export"), false);
+    EXPECT_EQ(initial.value("pack_metadata_export"), false);
+    const QJsonObject initialWaveform = initial.value("waveform_export").toObject();
+    EXPECT_EQ(initialWaveform.value("enabled"), false);
+    EXPECT_EQ(initialWaveform.value("path"), QString());
+    EXPECT_EQ(initialWaveform.value("root"),
+              PathUtils::waveformBuildOutputRoot(project().projectPath, QString()));
+
+    // Round-trip every read value back into its setter: must be a no-op with zero undo entries.
+    writeSetting("set_build_auto_clean_redundant_exports",
+                 {{"enabled", initial.value("auto_clean_redundant_exports")}});
+    writeSetting("set_build_project_data_export",
+                 {{"enabled", initial.value("project_data_export")}});
+    writeSetting("set_build_pack_metadata_export",
+                 {{"enabled", initial.value("pack_metadata_export")}});
+    writeSetting("set_build_waveform_settings",
+                 {{"enabled", initialWaveform.value("enabled")},
+                  {"path", initialWaveform.value("path")}});
+    EXPECT_EQ(undo().undoStack()->count(), 0);
+    EXPECT_FALSE(manager().hasUnsavedChanges());
+    EXPECT_EQ(readSettings(), initial);
+
+    // Modify every publish setting, verify readback and round-trip idempotence.
+    writeSetting("set_build_auto_clean_redundant_exports", {{"enabled", false}});
+    writeSetting("set_build_project_data_export", {{"enabled", true}});
+    writeSetting("set_build_pack_metadata_export", {{"enabled", true}});
+    writeSetting("set_build_waveform_settings", {{"enabled", true}, {"path", "CustomWaveforms"}});
+    EXPECT_EQ(undo().undoStack()->count(), 4);
+
+    const QJsonObject updated = readSettings();
+    EXPECT_EQ(updated.value("auto_clean_redundant_exports"), false);
+    EXPECT_EQ(updated.value("project_data_export"), true);
+    EXPECT_EQ(updated.value("pack_metadata_export"), true);
+    const QJsonObject updatedWaveform = updated.value("waveform_export").toObject();
+    EXPECT_EQ(updatedWaveform.value("enabled"), true);
+    EXPECT_EQ(updatedWaveform.value("path"), QStringLiteral("CustomWaveforms"));
+    EXPECT_EQ(updatedWaveform.value("root"),
+              PathUtils::waveformBuildOutputRoot(project().projectPath, QStringLiteral("CustomWaveforms")));
+
+    writeSetting("set_build_auto_clean_redundant_exports",
+                 {{"enabled", updated.value("auto_clean_redundant_exports")}});
+    writeSetting("set_build_project_data_export",
+                 {{"enabled", updated.value("project_data_export")}});
+    writeSetting("set_build_pack_metadata_export",
+                 {{"enabled", updated.value("pack_metadata_export")}});
+    writeSetting("set_build_waveform_settings",
+                 {{"enabled", updatedWaveform.value("enabled")},
+                  {"path", updatedWaveform.value("path")}});
+    EXPECT_EQ(undo().undoStack()->count(), 4);
+    EXPECT_EQ(readSettings(), updated);
+
+    // Undo each modification and verify readback returns to original values.
+    ASSERT_TRUE(undo().undo());
+    EXPECT_EQ(readSettings().value("waveform_export").toObject(), initialWaveform);
+    ASSERT_TRUE(undo().undo());
+    EXPECT_EQ(readSettings().value("pack_metadata_export"), false);
+    ASSERT_TRUE(undo().undo());
+    EXPECT_EQ(readSettings().value("project_data_export"), false);
+    ASSERT_TRUE(undo().undo());
+    EXPECT_EQ(readSettings(), initial);
+    EXPECT_FALSE(manager().hasUnsavedChanges());
+}
+
+TEST_F(ProjectPlatformCommand, PackExportSelectionReadbackRoundTripsWithoutRevisionChangeAndIsolatesUsers)
+{
+    IPCServer server(nullptr, nullptr, CommandHost::Cli);
+    server.setProjectManager(&manager());
+    server.setAppState(IPCServer::AppState::Ready);
+
+    const auto createMobile = server.dispatchCommand("create_project_platform",
+        {{"name", "Mobile"}, {"base_platform", "Android"}});
+    ASSERT_EQ(createMobile.value("status"), "ok");
+    const QString winId = Platforms::idString(project().platforms.at(0).id);
+    const QString mobileId = createMobile.value("result").toObject().value("platform_id").toString();
+    ASSERT_FALSE(mobileId.isEmpty());
+
+    ASSERT_EQ(server.dispatchCommand("set_project_languages",
+        {{"languages", QJsonArray{"en_US", "ja_JP"}}}).value("status"), "ok");
+
+    auto* actionA = manager().createItem(nullptr, "PlayA", ProjectItem::Type::Action);
+    auto* actionB = manager().createItem(nullptr, "PlayB", ProjectItem::Type::Action);
+    auto* actionC = manager().createItem(nullptr, "PlayC", ProjectItem::Type::Action);
+    auto* sound = manager().createItem(nullptr, "Voice", ProjectItem::Type::Sound);
+    ASSERT_NE(actionA, nullptr);
+    ASSERT_NE(actionB, nullptr);
+    ASSERT_NE(actionC, nullptr);
+    ASSERT_NE(sound, nullptr);
+    const QString actionAId = actionA->guid().toString(QUuid::WithoutBraces).toLower();
+    const QString actionBId = actionB->guid().toString(QUuid::WithoutBraces).toLower();
+    const QString actionCId = actionC->guid().toString(QUuid::WithoutBraces).toLower();
+    const auto actionCRuntimeId = actionC->runtimeId();
+    ASSERT_TRUE(manager().saveProject());
+    undo().clear();
+    ASSERT_FALSE(manager().hasUnsavedChanges());
+
+    const auto readSelection = [&](const QJsonObject& args = {}) -> QJsonObject {
+        const auto resp = server.dispatchCommand("get_pack_export_selection", args);
+        EXPECT_EQ(resp.value("status"), "ok") << QJsonDocument(resp).toJson().toStdString();
+        return resp.value("result").toObject();
+    };
+
+    // Initial selection: no explicit action targeting; ids query returns defaults with explicit=false.
+    const QJsonObject initial = readSelection();
+    EXPECT_EQ(initial.value("current_platform_id"), winId);
+    EXPECT_EQ(initial.value("action_targeting").toArray().size(), 0);
+
+    const QJsonObject initialByIds = readSelection({{"ids", QJsonArray{"Action:PlayA", actionBId}}});
+    const QJsonArray initialRows = initialByIds.value("action_targeting").toArray();
+    ASSERT_EQ(initialRows.size(), 2);
+    EXPECT_EQ(initialRows.at(0).toObject(), (QJsonObject{
+        {"id", actionAId}, {"all_platforms", true}, {"platform_ids", QJsonArray{}}, {"explicit", false}}));
+    EXPECT_EQ(initialRows.at(1).toObject(), (QJsonObject{
+        {"id", actionBId}, {"all_platforms", true}, {"platform_ids", QJsonArray{}}, {"explicit", false}}));
+
+    // Reject non-Action references in ids.
+    EXPECT_EQ(server.dispatchCommand("get_pack_export_selection",
+        {{"ids", QJsonArray{sound->guid().toString(QUuid::WithoutBraces)}}}).value("code"),
+        "INVALID_ARGUMENTS");
+
+    // Mutate personal selection: must not bump revision token, appear in get_changes, or dirty project.
+    const QString revBefore = revisionToken(&project());
+    ASSERT_EQ(server.dispatchCommand("set_pack_export_current_platform",
+        {{"platform_id", mobileId}}).value("status"), "ok");
+    ASSERT_EQ(server.dispatchCommand("set_pack_export_selected_platforms",
+        {{"platform_ids", QJsonArray{mobileId}}}).value("status"), "ok");
+    ASSERT_EQ(server.dispatchCommand("set_action_pack_targeting",
+        {{"id", "Action:PlayA"}, {"all_platforms", false}, {"platform_ids", QJsonArray{winId}}}).value("status"), "ok");
+    ASSERT_EQ(server.dispatchCommand("set_action_pack_targeting",
+        {{"id", "Action:PlayA"}, {"all_platforms", false}, {"platform_ids", QJsonArray{mobileId}},
+         {"language", "en_US"}}).value("status"), "ok");
+    ASSERT_EQ(server.dispatchCommand("set_action_pack_targeting",
+        {{"id", actionBId}, {"all_platforms", false}, {"platform_ids", QJsonArray{mobileId}},
+         {"language", "en_US"}}).value("status"), "ok");
+
+    EXPECT_EQ(revisionToken(&project()), revBefore);
+    EXPECT_FALSE(manager().hasUnsavedChanges());
+    const QJsonObject changes = server.dispatchCommand("get_changes", {{"revision", revBefore}}).value("result").toObject();
+    EXPECT_TRUE(changes.value("complete").toBool());
+    EXPECT_FALSE(changes.value("project").toBool());
+    EXPECT_FALSE(changes.value("folders").toBool());
+    EXPECT_TRUE(changes.value("created").toArray().isEmpty());
+    EXPECT_TRUE(changes.value("removed").toArray().isEmpty());
+    EXPECT_TRUE(changes.value("moved").toArray().isEmpty());
+    EXPECT_TRUE(changes.value("renamed").toArray().isEmpty());
+    EXPECT_TRUE(changes.value("touched").toArray().isEmpty());
+
+    // Without ids: only explicitly targeted Actions (PlayA global + en_US, PlayB en_US) are returned.
+    const QJsonObject explicitOnly = readSelection();
+    EXPECT_EQ(explicitOnly.value("current_platform_id"), mobileId);
+    EXPECT_EQ(explicitOnly.value("selected_platform_ids").toArray(), QJsonArray{mobileId});
+    const QJsonArray explicitRows = explicitOnly.value("action_targeting").toArray();
+    ASSERT_EQ(explicitRows.size(), 3);
+    EXPECT_EQ(explicitRows.at(0).toObject(), (QJsonObject{
+        {"id", actionAId}, {"all_platforms", false}, {"platform_ids", QJsonArray{winId}}, {"explicit", true}}));
+    EXPECT_EQ(explicitRows.at(1).toObject(), (QJsonObject{
+        {"id", actionAId}, {"all_platforms", false}, {"platform_ids", QJsonArray{mobileId}},
+        {"language", "en_US"}, {"explicit", true}}));
+    EXPECT_EQ(explicitRows.at(2).toObject(), (QJsonObject{
+        {"id", actionBId}, {"all_platforms", false}, {"platform_ids", QJsonArray{mobileId}},
+        {"language", "en_US"}, {"explicit", true}}));
+
+    // With ids including unset Action PlayC: PlayC returns default with explicit=false.
+    const QJsonObject withIds = readSelection({{"ids", QJsonArray{actionAId, actionBId, "Action:PlayC"}}});
+    const QJsonArray withIdsRows = withIds.value("action_targeting").toArray();
+    ASSERT_EQ(withIdsRows.size(), 4);
+    EXPECT_EQ(withIdsRows.at(0).toObject(), explicitRows.at(0).toObject());
+    EXPECT_EQ(withIdsRows.at(1).toObject(), explicitRows.at(1).toObject());
+    EXPECT_EQ(withIdsRows.at(2).toObject(), explicitRows.at(2).toObject());
+    EXPECT_EQ(withIdsRows.at(3).toObject(), (QJsonObject{
+        {"id", actionCId}, {"all_platforms", true}, {"platform_ids", QJsonArray{}}, {"explicit", false}}));
+
+    // Round-trip contract: writing back just the global row of PlayA must preserve PlayA's en_US override,
+    // and feeding every read value back into its setter produces zero state or order change.
+    const PackExportSelection selectionBeforeRoundTrip = manager().packExportSelection();
+    {
+        QJsonObject globalOnlyArgs = withIdsRows.at(0).toObject();
+        globalOnlyArgs.remove(QStringLiteral("explicit"));
+        ASSERT_EQ(server.dispatchCommand("set_action_pack_targeting", globalOnlyArgs).value("status"), "ok");
+        EXPECT_EQ(manager().packExportSelection(), selectionBeforeRoundTrip);
+    }
+    ASSERT_EQ(server.dispatchCommand("set_pack_export_current_platform",
+        {{"platform_id", withIds.value("current_platform_id")}}).value("status"), "ok");
+    ASSERT_EQ(server.dispatchCommand("set_pack_export_selected_platforms",
+        {{"platform_ids", withIds.value("selected_platform_ids")}}).value("status"), "ok");
+    for (const QJsonValue& rowVal : withIdsRows) {
+        QJsonObject args = rowVal.toObject();
+        args.remove(QStringLiteral("explicit"));
+        ASSERT_EQ(server.dispatchCommand("set_action_pack_targeting", args).value("status"), "ok");
+    }
+    EXPECT_EQ(manager().packExportSelection(), selectionBeforeRoundTrip);
+    EXPECT_EQ(readSelection(), explicitOnly);
+
+    // Persists across close & reopen.
+    const QString projectPath = project().projectPath;
+    const QString projectRoot = QFileInfo(projectPath).absolutePath();
+    reopen();
+    EXPECT_EQ(readSelection(), explicitOnly);
+
+    // Swapping .user/pack-export-selection.json simulates another team member's personal selection.
+    ASSERT_TRUE(manager().closeProject());
+    const QJsonObject otherMemberSelection{
+        {QStringLiteral("currentPlatformId"), winId},
+        {QStringLiteral("selectedPlatformIds"), QJsonArray{winId, mobileId}},
+        {QStringLiteral("actionTargeting"), QJsonArray{
+            ActionPackTargeting{actionCRuntimeId, false, {mobileId}, std::nullopt}.toJson()
+        }}
+    };
+    ASSERT_TRUE(ProjectUserData::write(projectRoot, QLatin1String(ProjectUserData::kPackExportSelection),
+                                       otherMemberSelection));
+    auto prepared = ProjectManager::prepareProject(projectPath);
+    ASSERT_NE(prepared.project, nullptr) << prepared.error.toStdString();
+    ASSERT_TRUE(manager().commitPreparedProject(std::move(prepared)));
+
+    const QJsonObject otherRead = readSelection();
+    EXPECT_EQ(otherRead.value("current_platform_id"), winId);
+    EXPECT_EQ(otherRead.value("selected_platform_ids").toArray(), (QJsonArray{winId, mobileId}));
+    const QJsonArray otherRows = otherRead.value("action_targeting").toArray();
+    ASSERT_EQ(otherRows.size(), 1);
+    EXPECT_EQ(otherRows.at(0).toObject(), (QJsonObject{
+        {"id", actionCId}, {"all_platforms", false}, {"platform_ids", QJsonArray{mobileId}}, {"explicit", true}}));
+}
+
+TEST_F(ProjectPlatformCommand, ProjectLevelChangesKeepItemSaveStateCacheAccurate)
+{
+    auto& actions = ActionManager::instance();
+    const auto createMobile = actions.execute("create_project_platform",
+        {{"name", "Mobile"}, {"base_platform", "Android"}}, ActionSource::IPC);
+    ASSERT_TRUE(createMobile.success) << createMobile.errorMessage.toStdString();
+    const QUuid mobileGuid(createMobile.data.value("platform_id").toString());
+    ASSERT_FALSE(mobileGuid.isNull());
+
+    auto* layer = manager().createItem(nullptr, "LayerA", ProjectItem::Type::Layer);
+    auto* untouched = manager().createItem(nullptr, "LayerB", ProjectItem::Type::Layer);
+    ASSERT_NE(layer, nullptr);
+    ASSERT_NE(untouched, nullptr);
+    const QString layerGuid = layer->guid().toString(QUuid::WithoutBraces);
+    const QString mobileScope = Platforms::idString(mobileGuid);
+    const auto setOverride = actions.execute("set_field_group_field", {
+        {"definition_id", layerGuid}, {"group", "output"},
+        {"platform_ids", QJsonArray{mobileScope}}, {"field", "outputBusVolume"}, {"value", -6.0}
+    }, ActionSource::IPC);
+    ASSERT_TRUE(setOverride.success) << setOverride.errorMessage.toStdString();
+    ASSERT_TRUE(manager().saveProject());
+    undo().clear();
+    ASSERT_FALSE(manager().hasUnsavedChanges());
+    EXPECT_FALSE(manager().isItemDirty(*layer));
+    EXPECT_FALSE(manager().isItemDirty(*untouched));
+
+    // Pure project-level edits mark the project unsaved without falsely dirtying objects.
+    ASSERT_TRUE(actions.execute("set_pack_build_output_dir", {{"path", "OutPacks"}}, ActionSource::IPC).success);
+    EXPECT_TRUE(manager().hasUnsavedChanges());
+    EXPECT_FALSE(manager().isItemDirty(*layer));
+    EXPECT_FALSE(manager().isItemDirty(*untouched));
+
+    ASSERT_TRUE(actions.execute("set_project_languages", {{"languages", QJsonArray{"en_US"}}}, ActionSource::IPC).success);
+    EXPECT_TRUE(manager().hasUnsavedChanges());
+    EXPECT_FALSE(manager().isItemDirty(*layer));
+
+    ASSERT_TRUE(actions.execute("rename_project_platform",
+        {{"platform_id", Platforms::idString(mobileGuid)}, {"name", "Handheld"}}, ActionSource::IPC).success);
+    EXPECT_TRUE(manager().hasUnsavedChanges());
+    EXPECT_FALSE(manager().isItemDirty(*layer));
+
+    // Deleting a platform that cleans an item's platform override still marks that item dirty.
+    ASSERT_TRUE(actions.execute("delete_project_platform",
+        {{"platform_id", Platforms::idString(mobileGuid)}}, ActionSource::IPC).success);
+    EXPECT_TRUE(manager().hasUnsavedChanges());
+    EXPECT_TRUE(manager().isItemDirty(*layer));
+    EXPECT_FALSE(manager().isItemDirty(*untouched));
+
+    // Undoing back through all project-level edits restores clean item and project states.
+    ASSERT_TRUE(undo().undo());
+    EXPECT_FALSE(manager().isItemDirty(*layer));
+    EXPECT_TRUE(manager().hasUnsavedChanges());
+    ASSERT_TRUE(undo().undo());
+    ASSERT_TRUE(undo().undo());
+    ASSERT_TRUE(undo().undo());
+    EXPECT_FALSE(manager().isItemDirty(*layer));
+    EXPECT_FALSE(manager().isItemDirty(*untouched));
+    EXPECT_FALSE(manager().hasUnsavedChanges());
 }
 
 }

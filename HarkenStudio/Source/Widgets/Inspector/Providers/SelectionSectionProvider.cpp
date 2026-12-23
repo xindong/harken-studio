@@ -49,7 +49,7 @@ const PropertyDescriptor& selectionModeDescriptor()
 QString itemName(const QUuid& guid)
 {
     const auto* item = ProjectManager::instance().findItemByGuid(guid);
-    return item ? item->name : QObject::tr("(missing)");
+    return item ? item->name() : QObject::tr("(missing)");
 }
 
 QString cellText(const QUuid& axis, const DiscreteGridCell& cell)
@@ -104,7 +104,7 @@ public:
 
     void bind(const ProjectItem* item)
     {
-        item_ = item ? item->guid : QUuid{};
+        item_ = item ? item->guid() : QUuid{};
         refresh();
     }
 
@@ -134,7 +134,7 @@ protected:
         const auto& table = data.table(selection->mode, scope);
         for (int row = 1; row < rowCount(); ++row)
             painter.fillRect(QRectF(0, row * pitch(), width(), border()),
-                             ThemeManager::instance().colors().borderSecondary);
+                             ThemeManager::instance().colors().tableBorder);
         switch (selection->mode) {
         case SelectionMode::Random: {
             std::vector<Cell> cells;
@@ -385,7 +385,7 @@ public:
         selections_ = new SelectionsPreview(this);
         selectionsMark_ = new PlatformLocalMarker(this);
         selectionsMark_->setValuesView([this](QGridLayout* grid, QWidget* popup, const QList<PlatformMarkValue>& values) {
-            showSelectionDifferences(boundItem_ ? boundItem_->guid : QUuid{}, grid, popup, values);
+            showSelectionDifferences(boundItem_ ? boundItem_->guid() : QUuid{}, grid, popup, values);
         });
         selectionsRow_ = makeInspectorFormRow(
             this, QStringLiteral("selections"), tr("Selections"),
@@ -523,9 +523,9 @@ public:
         ensurePanelConnections();
         boundItem_ = item;
         const PropertyDescriptor& descriptor = selectionModeDescriptor();
-        const QUuid guid = item ? item->guid : QUuid();
+        const QUuid guid = item ? item->guid() : QUuid();
         const auto type = item ? item->type : ProjectItem::Type::Container;
-        const QString name = item ? item->name : QString();
+        const QString name = item ? item->name() : QString();
         ContextInfo::tag(
             modeRow_, ContextTopic::forField(
                 descriptor.ownerComponent, descriptor.field, descriptor.label,
@@ -585,8 +585,7 @@ private:
             return;
         const ActionResult result = ActionManager::instance().execute(
             QStringLiteral("set_item_property"),
-            {{QStringLiteral("authoring_handle"),
-              static_cast<qint64>(boundItem_->objectID)},
+            {{QStringLiteral("id"), boundItem_->guid().toString(QUuid::WithoutBraces)},
              {QStringLiteral("property"), QStringLiteral("mode")},
              {QStringLiteral("value"), mode_->currentData().toInt()}},
             ActionSource::GUI, mode_);
@@ -609,7 +608,7 @@ private:
         if (!boundItem_) return;
         const ActionResult result = ActionManager::instance().execute(
             QStringLiteral("set_item_property"),
-            {{QStringLiteral("authoring_handle"), static_cast<qint64>(boundItem_->objectID)},
+            {{QStringLiteral("id"), boundItem_->guid().toString(QUuid::WithoutBraces)},
              {QStringLiteral("property"), QStringLiteral("playType")},
              {QStringLiteral("value"), playType_->currentData().toInt()}},
             ActionSource::GUI, playType_);
@@ -621,7 +620,7 @@ private:
         if (!boundItem_) return;
         const ActionResult result = ActionManager::instance().execute(
             QStringLiteral("set_item_property"),
-            {{QStringLiteral("authoring_handle"), static_cast<qint64>(boundItem_->objectID)},
+            {{QStringLiteral("id"), boundItem_->guid().toString(QUuid::WithoutBraces)},
              {QStringLiteral("property"), QStringLiteral("variableResponse")},
              {QStringLiteral("value"), variableResponse_->currentData().toInt()}},
             ActionSource::GUI, variableResponse_);
@@ -640,7 +639,7 @@ private:
         behavior.resumeFromLast = resumeFromLast_->isChecked();
         const ActionResult result = ActionManager::instance().execute(
             QStringLiteral("set_item_property"),
-            {{QStringLiteral("authoring_handle"), static_cast<qint64>(boundItem_->objectID)},
+            {{QStringLiteral("id"), boundItem_->guid().toString(QUuid::WithoutBraces)},
              {QStringLiteral("property"), QStringLiteral("behavior")},
              {QStringLiteral("value"), ContainerBehaviorSemantics::toJson(behavior)}},
             ActionSource::GUI, this);

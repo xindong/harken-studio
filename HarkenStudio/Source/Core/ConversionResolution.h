@@ -17,22 +17,22 @@ struct ResolvedConversion
     ConversionFormat format = ConversionFormat::PCM;
     std::optional<int> vorbisQuality = defaultConversionQuality(format);
     std::uint32_t sampleRate = 0;
-    QUuid presetGuid;
+    QUuid conversionGuid;
 
     bool operator==(const ResolvedConversion&) const = default;
 };
 
-struct ConversionPresetSnapshot
+struct ConversionSnapshot
 {
-    QUuid presetGuid;
+    QUuid conversionGuid;
     ConversionConfig config;
 };
 
-std::optional<ConversionPresetSnapshot> captureConversionPreset(
+std::optional<ConversionSnapshot> captureConversion(
     const ReferenceSlotResolution::ResolutionScope& scope, QString* error = nullptr);
 
 std::optional<ResolvedConversion> resolveConversion(
-    const ConversionPresetSnapshot& preset, const AssetInfo& source, QString* error = nullptr);
+    const ConversionSnapshot& snapshot, const AssetInfo& source, QString* error = nullptr);
 
 std::optional<ResolvedConversion> resolveConversion(
     const ProjectData& project, const ProjectItem& sound,

@@ -4,6 +4,7 @@
 #include "Component.h"
 
 #include <QString>
+#include <QUuid>
 #include <QVariant>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -25,7 +26,7 @@ enum class PropertyCategory : uint8_t { Basic, Route, Spatial, Performance };
 enum class PropertySection : uint8_t {
     None, Playback, Status, Advanced, Source, Selection, Step, Dimension,
     Label, Clip, Custom, Output, Input, Send, Receive, Rating, PlaybackPriority, Effect,
-    FilterLowPass, FilterHighPass, FilterLowShelf, FilterHighShelf, Conversion, Sidechain, Time
+    FilterLowPass, FilterHighPass, FilterLowShelf, FilterHighShelf, Conversion, Sidechain, MediaLoading, Time
 };
 
 struct EnumOption { QString text; QVariant value; QString addActionText{}; };
@@ -96,13 +97,13 @@ struct PropertyDescriptor
     std::function<bool(IComponent*, const QVariant&)> set;
     std::function<QVariant(const QVariant&)>          coerce;
     std::function<bool(const IComponent*)>            serializeWhen;
-    std::function<bool(uint32_t, uint32_t)>           refSelectable;
+    std::function<bool(const QUuid&, const QUuid&)>   refSelectable;
     std::function<QVariant(const ProjectItem*)>        getItem;
     std::function<bool(const ProjectItem&)>            appliesTo;
     std::function<std::optional<FieldDomain>(const IComponent*)> domain;
     std::function<QString(const QVariantList&, int, const QString&)> validateElement;
     QString listAddChoiceField;
-    std::function<bool(uint32_t, const QVariantMap&, uint32_t)> refSelectableForElement;
+    std::function<bool(const QUuid&, const QVariantMap&, const QUuid&)> refSelectableForElement;
     QString toolTip;
     std::function<QVariantMap(const QVariantMap&, const QString&, const QVariant&)> editElement;
 };
@@ -125,6 +126,10 @@ inline QJsonValue propToJsonValue(const QVariant& v, PropType t)
         case PropType::Int:
         case PropType::Enum:   return QJsonValue(v.toInt());
         case PropType::String: return QJsonValue(v.toString());
+        case PropType::ObjectRef:
+            if (v.metaType().id() == QMetaType::QUuid)
+                return QJsonValue(v.toUuid().toString(QUuid::WithoutBraces));
+            return QJsonValue(v.toString());
         case PropType::Struct: return QJsonValue::fromVariant(v);
         case PropType::Float:
         default:               return QJsonValue(v.toDouble());
@@ -140,6 +145,8 @@ inline QVariant propFromJsonValue(const QJsonObject& j, const QString& key, Prop
         case PropType::Int:
         case PropType::Enum:   return jv.toInt(def.toInt());
         case PropType::String: return jv.toString(def.toString());
+        case PropType::ObjectRef:
+            return jv.isString() ? QVariant(jv.toString()) : def;
         case PropType::Struct: return jv.isObject() ? jv.toVariant() : def;
         case PropType::Float:
         default:               return jv.toDouble(def.toDouble());

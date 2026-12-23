@@ -88,6 +88,8 @@ void appendWidgetSearchText(const QWidget* widget, QStringList& text)
 SettingsPage::SettingsPage(QWidget* parent)
     : QWidget(parent)
 {
+    setProperty("surfaceRole", QStringLiteral("content"));
+    setAttribute(Qt::WA_StyledBackground);
 }
 
 bool SettingsPage::applySearchFilter(const QString& query)
@@ -142,6 +144,7 @@ QVBoxLayout* SettingsPage::makePageBody()
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     auto* content = new QWidget(scroll);
     scroll->setWidget(content);
+    content->setAutoFillBackground(false);
     outer->addWidget(scroll);
     auto* layout = new QVBoxLayout(content);
     ThemeLayout::margins(layout, ThemeLayout::Space::Panel);

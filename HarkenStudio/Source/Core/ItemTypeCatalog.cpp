@@ -139,13 +139,13 @@ constexpr std::array<AliasEntry, 0> kAliases{};
 
 // Order = ProjectManager::getStandardDirectories() serialization order.
 constexpr BucketFacts kBucketFacts[] = {
-    { Bucket::Layers,       kLayersFolderName,       "Layer",       true,  true  },
-    { Bucket::Busses,       kBussesFolderName,       "Bus",         false, false },
-    { Bucket::Actions,      kActionsFolderName,      "Action",      true,  false },
-    { Bucket::Variables,    kVariablesFolderName,    "Variable",    true,  false },
-    { Bucket::Attenuations, kAttenuationsFolderName, "Attenuation", true,  false },
-    { Bucket::Effects,      kEffectsFolderName,      "Effect",      true,  false },
-    { Bucket::Conversions,  kConversionsFolderName,  "Conversion",  true,  false },
+    { Bucket::Layers,       kLayersFolderName,       true,  true  },
+    { Bucket::Busses,       kBussesFolderName,       false, false },
+    { Bucket::Actions,      kActionsFolderName,      true,  false },
+    { Bucket::Variables,    kVariablesFolderName,    true,  false },
+    { Bucket::Attenuations, kAttenuationsFolderName, true,  false },
+    { Bucket::Effects,      kEffectsFolderName,      true,  false },
+    { Bucket::Conversions,  kConversionsFolderName,  true,  false },
 };
 
 constexpr char kUnknownName[] = "Unknown";
@@ -294,6 +294,11 @@ bool isTriggerable(ProjectItem::Type type)
     return facts && facts->triggerable;
 }
 
+bool isAuditionable(ProjectItem::Type type)
+{
+    return isTriggerable(type) && isUserFacingType(type);
+}
+
 bool isFolderAddressable(ProjectItem::Type type)
 {
     const TypeFacts* facts = factsOrNull(type);
@@ -341,12 +346,6 @@ const std::array<Bucket, 7>& allBuckets()
         Bucket::Conversions,
     };
     return buckets;
-}
-
-QString bucketDisplayName(const QString& folderName)
-{
-    const BucketFacts* facts = bucketFactsForFolder(folderName);
-    return facts ? QString::fromLatin1(facts->displayName) : folderName;
 }
 
 std::vector<ProjectItem::Type> allowedTopLevelTypesForBucket(const QString& folderName)
@@ -442,31 +441,30 @@ const std::vector<ProjectFileBinding>* bucketMember(const ProjectData& data,
                                                     ItemTypeCatalog::Bucket bucket)
 {
     switch (bucket) {
-        case ItemTypeCatalog::Bucket::Layers:       return &data.layers;
-        case ItemTypeCatalog::Bucket::Actions:      return &data.actions;
-        case ItemTypeCatalog::Bucket::Attenuations: return &data.attenuationItems;
-        case ItemTypeCatalog::Bucket::Effects:      return &data.effectItems;
-        case ItemTypeCatalog::Bucket::Conversions:  return &data.conversionItems;
-        case ItemTypeCatalog::Bucket::Busses:       return &data.busses;
-        case ItemTypeCatalog::Bucket::Variables:    return &data.variables;
+        case ItemTypeCatalog::Bucket::Layers:       return &data.layers();
+        case ItemTypeCatalog::Bucket::Actions:      return &data.actions();
+        case ItemTypeCatalog::Bucket::Attenuations: return &data.attenuationItems();
+        case ItemTypeCatalog::Bucket::Effects:      return &data.effectItems();
+        case ItemTypeCatalog::Bucket::Conversions:  return &data.conversionItems();
+        case ItemTypeCatalog::Bucket::Busses:       return &data.busses();
+        case ItemTypeCatalog::Bucket::Variables:    return &data.variables();
         default:                                    return nullptr;
     }
 }
 
 }
 
-std::vector<ProjectFileBinding>* ProjectData::getBucketForType(ProjectItem::Type t)
+const std::vector<ProjectFileBinding>* ProjectData::getBucketForType(ProjectItem::Type t) const
 {
-    return const_cast<std::vector<ProjectFileBinding>*>(
-        bucketMember(*this, ItemTypeCatalog::bucketOf(t)));
+    return bucketMember(*this, ItemTypeCatalog::bucketOf(t));
 }
 
-std::vector<ProjectFileBinding>* ProjectData::getBucketForFolder(const QString& parentFolder)
+const std::vector<ProjectFileBinding>* ProjectData::getBucketForFolder(const QString& parentFolder) const
 {
     const ItemTypeCatalog::BucketFacts* facts =
         ItemTypeCatalog::bucketFactsForFolder(parentFolder);
     if (!facts) return nullptr;
-    return const_cast<std::vector<ProjectFileBinding>*>(bucketMember(*this, facts->bucket));
+    return bucketMember(*this, facts->bucket);
 }
 
 QString ProjectData::folderNameForBucket(const std::vector<ProjectFileBinding>* bucket) const
@@ -489,15 +487,6 @@ std::vector<const ProjectFileBinding*> ProjectData::allFileBindings() const
             out.push_back(&binding);
         }
     }
-    return out;
-}
-
-std::vector<ProjectFileBinding*> ProjectData::allFileBindings()
-{
-    std::vector<ProjectFileBinding*> out;
-    for (const ProjectFileBinding* binding :
-         static_cast<const ProjectData&>(*this).allFileBindings())
-        out.push_back(const_cast<ProjectFileBinding*>(binding));
     return out;
 }
 

@@ -7,7 +7,7 @@ namespace harken::studio::PartLayer {
 inline const ProjectItem* owningSegmentUnder(const ProjectItem* parent)
 {
     while (parent && parent->type == ProjectItem::Type::Container)
-        parent = parent->parent;
+        parent = parent->parent();
     return parent && parent->type == ProjectItem::Type::Segment ? parent : nullptr;
 }
 
@@ -19,7 +19,7 @@ inline ProjectItem* owningSegmentUnder(ProjectItem* parent)
 inline const ProjectItem* owningSegment(const ProjectItem& item)
 {
     return item.type == ProjectItem::Type::Container || item.type == ProjectItem::Type::Track
-        ? owningSegmentUnder(item.parent) : nullptr;
+        ? owningSegmentUnder(item.parent()) : nullptr;
 }
 
 inline ProjectItem* owningSegment(ProjectItem& item)
@@ -35,7 +35,7 @@ inline bool isPart(const ProjectItem& item)
 template <typename Item, typename Visitor>
 void visitPartTracks(Item& parent, const Visitor& visit)
 {
-    for (const auto& child : parent.children) {
+    for (const auto& child : parent.children()) {
         if (!child) continue;
         Item& item = *child;
         if (item.type == ProjectItem::Type::Track) visit(item);

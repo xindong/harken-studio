@@ -3,29 +3,8 @@
 #include <QDebug>
 
 #include <algorithm>
-#include <memory>
-#include <utility>
 
 namespace harken::studio {
-namespace {
-
-class SharedCommand final : public UndoCommand
-{
-public:
-    SharedCommand(std::shared_ptr<UndoCommand> command, const QString& text, bool reversed)
-        : UndoCommand(text), command_(std::move(command)), reversed_(reversed) {}
-
-    void undo() override { replay(reversed_); }
-    void redo() override { replay(!reversed_); }
-
-private:
-    void replay(bool redo) { redo ? command_->redo() : command_->undo(); }
-
-    std::shared_ptr<UndoCommand> command_;
-    bool reversed_;
-};
-
-}
 
 UndoCommand::UndoCommand(UndoCommand* parent)
 {
@@ -59,6 +38,13 @@ void UndoCommand::undo()
 void UndoCommand::redo()
 {
     for (auto* command : children_) command->redo();
+}
+
+UndoWriteSet UndoCommand::writeSet() const
+{
+    UndoWriteSet writes;
+    for (const auto* command : children_) writes.merge(command->writeSet());
+    return writes;
 }
 
 void UndoCommand::setText(const QString& text)
@@ -104,7 +90,6 @@ void UndoStack::trim()
     const int removed = count() - undoLimit_;
     commands_.erase(commands_.begin(), commands_.begin() + removed);
     index_ -= removed;
-    trimmed_ += removed;
     cleanIndex_ = cleanIndex_ < removed ? -1 : cleanIndex_ - removed;
 }
 
@@ -192,22 +177,12 @@ void UndoStack::redo()
     publish(before);
 }
 
-bool UndoStack::revert(qint64 position)
-{
-    const qint64 index = position - trimmed_;
-    if (!macros_.empty() || index < 0 || index >= index_ || commands_[index]->isObsolete()) return false;
-    const std::shared_ptr<UndoCommand> command = std::move(commands_[index]);
-    commands_[index] = std::make_unique<SharedCommand>(command, command->text(), false);
-    push(new SharedCommand(command, QObject::tr("Roll back %1").arg(command->text()), true));
-    return true;
-}
-
 void UndoStack::clear()
 {
-    if (commands_.empty()) return;
+    if (commands_.empty() && !pendingMacro_) return;
     const auto before = state();
     macros_.clear();
-    trimmed_ += count();
+    pendingMacro_.reset();
     commands_.clear();
     index_ = 0;
     cleanIndex_ = 0;
@@ -219,9 +194,8 @@ void UndoStack::beginMacro(const QString& text)
     const auto before = state();
     UndoCommand* macro;
     if (macros_.empty()) {
-        discardRedo();
-        commands_.push_back(std::make_unique<UndoCommand>(text));
-        macro = commands_.back().get();
+        pendingMacro_ = std::make_unique<UndoCommand>(text);
+        macro = pendingMacro_.get();
     } else {
         macro = new UndoCommand(text, macros_.back());
     }
@@ -233,10 +207,32 @@ void UndoStack::endMacro()
 {
     if (macros_.empty()) return;
     const auto before = state();
+    UndoCommand* macro = macros_.back();
     macros_.pop_back();
-    if (macros_.empty()) {
+    if (!macros_.empty()) {
+        if (macro->childCount() == 0) delete macro;
+    } else if (pendingMacro_->childCount() == 0) {
+        pendingMacro_.reset();
+    } else {
+        discardRedo();
+        commands_.push_back(std::move(pendingMacro_));
         ++index_;
         trim();
+    }
+    publish(before);
+}
+
+void UndoStack::cancelMacro()
+{
+    if (macros_.empty()) return;
+    const auto before = state();
+    UndoCommand* macro = macros_.back();
+    macro->undo();
+    macros_.pop_back();
+    if (macros_.empty()) {
+        pendingMacro_.reset();
+    } else {
+        delete macro;
     }
     publish(before);
 }

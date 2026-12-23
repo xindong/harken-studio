@@ -36,6 +36,7 @@ DefinitionFieldGroups LocalGroups(std::uint64_t bus, float volume)
         SpatialRatingFieldGroup{0.5f, true, G(bus + 2), 2.0f});
     groups.effects.shared = Local(EffectFieldGroup{});
     groups.conversion.shared = Local(ConversionFieldGroup{G(bus + 3)});
+    groups.mediaLoading.shared = Local(MediaLoadingValues{true, false});
     return groups;
 }
 
@@ -95,7 +96,8 @@ TEST(FieldGroupResolution, InheritanceIsSharedByEveryPlatform)
         FieldGroupDefinitionView{G(3), ContentKind::Sound, G(2), &child}};
     const FieldGroupResolver resolver(definitions, kMaster);
     ASSERT_TRUE(resolver.ok());
-    for (const auto group : {Group::Output, Group::Send, Group::SpatialRating, Group::Effect, Group::Conversion}) {
+    for (const auto group : {Group::Output, Group::Send, Group::SpatialRating, Group::Effect, Group::Conversion,
+                             Group::MediaLoading}) {
         SCOPED_TRACE(FieldGroupName(group));
         const auto shared = resolver.Resolve(G(3), {}, group);
         const auto scoped = resolver.Resolve(G(3), platform, group);

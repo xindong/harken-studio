@@ -10,6 +10,7 @@
 #include "Core/IPC/IPCServer.h"
 #include "Core/ItemTypeCatalog.h"
 #include "Core/MemorySettingsStorage.h"
+#include "Core/ObjectRegistry.h"
 #include "Core/PartLayer.h"
 #include "Core/StructureSettlement.h"
 #include "Core/Timeline/TimeInheritance.h"
@@ -58,6 +59,7 @@
 #include <algorithm>
 #include <functional>
 #include <memory>
+#include <set>
 #include <tuple>
 #include <vector>
 
@@ -104,7 +106,7 @@ protected:
     ActionResult set(ProjectItem* item, const char* property, const QJsonValue& value)
     {
         return ActionManager::instance().execute(QStringLiteral("set_item_property"),
-            {{QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)},
+            {{QStringLiteral("id"), item->guid().toString(QUuid::WithoutBraces)},
              {QStringLiteral("property"), QString::fromLatin1(property)},
              {QStringLiteral("value"), value}}, ActionSource::GUI, nullptr);
     }
@@ -125,7 +127,7 @@ protected:
         std::vector<ProjectItem*> items;
         const std::function<void(ProjectItem*)> visit = [&](ProjectItem* item) {
             items.push_back(item);
-            for (const auto& child : item->children) visit(child.get());
+            for (const auto& child : item->children()) visit(child.get());
         };
         for (auto* binding : manager().currentProject()->allFileBindings())
             if (binding->rootItem) visit(binding->rootItem.get());
@@ -181,10 +183,10 @@ protected:
                 components.insert(QString::number(static_cast<int>(component.getType())), withoutCounters(component.toJson()));
             });
             QJsonArray children;
-            for (const auto& child : item->children) children.append(child->guid.toString());
+            for (const auto& child : item->children()) children.append(child->guid().toString());
             const auto* time = TimeInheritance::carriesTime(*item) ? item->comp<VTime>() : nullptr;
-            objects.insert(item->guid.toString(), QJsonObject{
-                {QStringLiteral("name"), item->name},
+            objects.insert(item->guid().toString(), QJsonObject{
+                {QStringLiteral("name"), item->name()},
                 {QStringLiteral("effectiveTime"), time ? QJsonValue(time->effective.toJson()) : QJsonValue()},
                 {QStringLiteral("components"), components},
                 {QStringLiteral("children"), children}});
@@ -195,12 +197,12 @@ protected:
     static void expectSettled()
     {
         for (ProjectItem* item : allItems()) {
-            SCOPED_TRACE(item->objectPath().toStdString());
+            SCOPED_TRACE(item->name().toStdString());
             if (const auto* track = item->comp<VTrack>(); track && PartLayer::isPart(*item)) {
                 EXPECT_TRUE(track->markers.empty());
                 EXPECT_FALSE(track->exitFollowsContent);
             }
-            if (item->parent && PartLayer::owningSegmentUnder(item->parent)) {
+            if (item->parent() && PartLayer::owningSegmentUnder(item->parent())) {
                 EXPECT_TRUE(item->type == Type::Track || item->type == Type::Container);
             }
             if (const auto* selection = item->comp<VSelection>()) {
@@ -252,6 +254,26 @@ protected:
         expectSettled();
     }
 
+    static void expectIndexed()
+    {
+        const auto& project = *manager().currentProject();
+        const auto& index = project.registry();
+        ObjectRegistry rebuilt;
+        ASSERT_TRUE(rebuilt.loadFromProject(project));
+        ASSERT_EQ(index.size(), rebuilt.size());
+        const auto links = [](const ObjectRegistry& registry, const QUuid& guid) {
+            std::multiset<std::tuple<QUuid, QUuid, RefRole>> result;
+            for (const auto& reference : registry.referencesFrom(guid))
+                result.emplace(reference.sourceObject, reference.target, reference.role);
+            return result;
+        };
+        for (const QUuid& guid : rebuilt.guids()) {
+            ASSERT_NE(index.entry(guid), nullptr);
+            EXPECT_EQ(index.entry(guid)->owner, rebuilt.entry(guid)->owner);
+            EXPECT_EQ(links(index, guid), links(rebuilt, guid));
+        }
+    }
+
     static void expectReopensUnchanged()
     {
         const std::string saved = snapshot();
@@ -267,7 +289,7 @@ protected:
     {
         const auto& clips = track->comp<VTrack>()->clips.items;
         const auto clip = std::find_if(clips.begin(), clips.end(),
-            [child](const Clip& candidate) { return candidate.targetGuid == child->guid; });
+            [child](const Clip& candidate) { return candidate.targetGuid == child->guid(); });
         ASSERT_NE(clip, clips.end());
         const auto result = TimelineEditing::resizeClip(&manager(), track, clip->clipGuid, start, duration);
         ASSERT_TRUE(result.success) << result.errorMessage.toStdString();
@@ -454,13 +476,13 @@ TEST_F(MusicAuthoringTest, InspectorOffersWhatCanBeWritten)
         }
     };
     for (ProjectItem* item : {segment, track, sound}) {
-        SCOPED_TRACE(item->name.toStdString());
+        SCOPED_TRACE(item->name().toStdString());
         check(item);
     }
     for (ProjectItem* item : {container, part})
         for (const auto mode : {SelectionMode::Random, SelectionMode::Sequence, SelectionMode::Match, SelectionMode::Blend})
             for (const auto playType : {SelectionPlayType::Single, SelectionPlayType::Queue}) {
-                SCOPED_TRACE(item->name.toStdString());
+                SCOPED_TRACE(item->name().toStdString());
                 SCOPED_TRACE(static_cast<int>(mode));
                 SCOPED_TRACE(static_cast<int>(playType));
                 item->comp<VSelection>()->mode = mode;
@@ -572,30 +594,29 @@ TEST_F(MusicAuthoringTest, NoneRowsAreMatchedAndEditedLikeOthers)
         ASSERT_EQ(editor.table()->rowCount(), static_cast<int>(targets.size()));
         for (size_t row = 0; row < targets.size(); ++row) {
             EXPECT_EQ(rows[row].target, targets[row]);
-            const auto* target = manager().findItemByGuid(targets[row]);
             const auto* reference = qobject_cast<ObjectRefWidget*>(editor.table()->cellWidget(static_cast<int>(row), 1));
-            EXPECT_EQ(reference->currentObjectID(), target ? target->objectID : 0u);
+            EXPECT_EQ(reference->currentGuid(), targets[row]);
         }
     };
     const auto edit = [&](const char* what, const std::function<bool()>& change) {
         expectReversible(what, [&] { ASSERT_TRUE(change()); });
         QApplication::processEvents();
     };
-    edit("add a condition", [&] { return editor.commitAddAxis(state->guid); });
+    edit("add a condition", [&] { return editor.commitAddAxis(state->guid()); });
     while (editor.table()->rowCount() > 0) edit("start empty", [&] { return editor.commitRemoveRow(0); });
-    edit("add a child", [&] { return editor.commitAddRow(explore->guid); });
-    edit("add another child", [&] { return editor.commitAddRow(battle->guid); });
+    edit("add a child", [&] { return editor.commitAddRow(explore->guid()); });
+    edit("add another child", [&] { return editor.commitAddRow(battle->guid()); });
     edit("add None", [&] { return editor.commitAddRow({}); });
     edit("match None by default", [&] {
         return editor.commitCellEdit(2, 0, static_cast<int>(state->comp<VVariable>()->defaultValue));
     });
-    expectTargets({explore->guid, battle->guid, {}});
+    expectTargets({explore->guid(), battle->guid(), {}});
     EXPECT_EQ(editor.winnerRow(), 2);
-    edit("play a child instead", [&] { return editor.commitReplaceRow(2, explore->guid); });
-    expectTargets({explore->guid, battle->guid, explore->guid});
+    edit("play a child instead", [&] { return editor.commitReplaceRow(2, explore->guid()); });
+    expectTargets({explore->guid(), battle->guid(), explore->guid()});
     edit("back to None", [&] { return editor.commitReplaceRow(2, {}); });
     edit("move a child away", [&] { return manager().moveItem(battle, other); });
-    expectTargets({explore->guid, {}, {}});
+    expectTargets({explore->guid(), {}, {}});
     edit("delete a child", [&] { return manager().deleteItem(explore); });
     expectTargets({{}, {}, {}});
     EXPECT_EQ(editor.winnerRow(), 2);
@@ -614,8 +635,8 @@ TEST_F(MusicAuthoringTest, EnteringASegmentWrapsContentAndKeepsReferences)
     ASSERT_TRUE(set(lead, "mode", 4).success);
     SelectionData selections = lead->comp<VSelection>()->selections;
     DiscreteGridDef grid;
-    grid.addAxis(variable->guid);
-    for (const QUuid& target : {low->guid, high->guid, fills->guid, QUuid{}}) {
+    grid.addAxis(variable->guid());
+    for (const QUuid& target : {low->guid(), high->guid(), fills->guid(), QUuid{}}) {
         grid.addRow(target);
         grid.setCell(static_cast<int>(grid.rows.size()) - 1, 0, static_cast<int>(grid.rows.size()));
     }
@@ -628,15 +649,15 @@ TEST_F(MusicAuthoringTest, EnteringASegmentWrapsContentAndKeepsReferences)
     ASSERT_NE(drums, nullptr);
     UndoRedoManager::instance().clear();
     expectReversible("enter", [&] { ASSERT_TRUE(manager().moveItem(lead, battle)); });
-    ASSERT_EQ(lead->children.size(), 3u);
+    ASSERT_EQ(lead->children().size(), 3u);
     const auto rows = lead->comp<VSelection>()->matchGrid().rows;
     ASSERT_EQ(rows.size(), 4u);
     for (size_t index = 0; index < 3; ++index) {
-        const ProjectItem& track = *lead->children[index];
+        const ProjectItem& track = *lead->children()[index];
         EXPECT_EQ(track.type, Type::Track);
-        EXPECT_EQ(rows[index].target, track.guid);
-        ASSERT_EQ(track.children.size(), 1u);
-        EXPECT_EQ(track.name, track.children.front()->name);
+        EXPECT_EQ(rows[index].target, track.guid());
+        ASSERT_EQ(track.children().size(), 1u);
+        EXPECT_EQ(track.name(), track.children().front()->name());
         ASSERT_EQ(track.comp<VTrack>()->clips.items.size(), 1u);
         EXPECT_EQ(track.comp<VTrack>()->clips.items.front().start, 0);
     }
@@ -644,12 +665,12 @@ TEST_F(MusicAuthoringTest, EnteringASegmentWrapsContentAndKeepsReferences)
     EXPECT_TRUE(fills->comp<VSelection>()->isQueue());
 
     expectReversible("leave", [&] { ASSERT_TRUE(manager().moveItemToBucketRoot(lead, QStringLiteral("Layers"))); });
-    for (const auto& child : lead->children) {
+    for (const auto& child : lead->children()) {
         EXPECT_EQ(child->type, Type::Track);
         EXPECT_EQ(exitOf(child.get()), 10 * TimelineCoordinates::kNanosecondsPerSecond);
         EXPECT_FALSE(bounds(child.get()).exitFollowsContent);
     }
-    expectReversible("delete a referenced child", [&] { ASSERT_TRUE(manager().deleteItem(lead->children.front().get())); });
+    expectReversible("delete a referenced child", [&] { ASSERT_TRUE(manager().deleteItem(lead->children().front().get())); });
     EXPECT_TRUE(lead->comp<VSelection>()->matchGrid().rows.front().target.isNull());
     EXPECT_EQ(lead->comp<VSelection>()->matchGrid().rows.size(), 4u);
 }
@@ -683,7 +704,7 @@ TEST_F(MusicAuthoringTest, MovingTracksBetweenLayersKeepsTheirTiming)
 
     ASSERT_EQ(manager().setClipboard({seconds}, ProjectManager::ClipboardOp::Copy), 1);
     expectReversible("paste a copy", [&] { ASSERT_EQ(manager().pasteClipboard(battle).size(), 1u); });
-    EXPECT_EQ(battle->children.back()->comp<VTrack>()->clips.items.front().start, toTicks(clip().start));
+    EXPECT_EQ(battle->children().back()->comp<VTrack>()->clips.items.front().start, toTicks(clip().start));
     ASSERT_EQ(manager().setClipboard({other}, ProjectManager::ClipboardOp::Copy), 1);
     ASSERT_TRUE(manager().deleteItem(battle));
     expectReversible("paste a part whose Segment is gone", [&] {
@@ -697,14 +718,14 @@ TEST_F(MusicAuthoringTest, CreatingInsideAPartContainerWrapsToo)
     auto* group = create(battle, "Lead", Type::Container);
     EXPECT_FALSE(set(group, "playType", 1).success);
     expectReversible("create a Sound", [&] { create(group, "Hit", Type::Sound); });
-    ASSERT_EQ(group->children.size(), 1u);
-    EXPECT_EQ(group->children.front()->type, Type::Track);
-    ProjectItem* track = group->children.front().get();
+    ASSERT_EQ(group->children().size(), 1u);
+    EXPECT_EQ(group->children().front()->type, Type::Track);
+    ProjectItem* track = group->children().front().get();
     expectReversible("group a part", [&] {
         ASSERT_NE(manager().createParentContainer({track}, Type::Container, QStringLiteral("Inner")), nullptr);
     });
-    EXPECT_EQ(track->parent->name, QStringLiteral("Inner"));
-    EXPECT_TRUE(PartLayer::isPart(*track->parent));
+    EXPECT_EQ(track->parent()->name(), QStringLiteral("Inner"));
+    EXPECT_TRUE(PartLayer::isPart(*track->parent()));
 }
 
 TEST_F(MusicAuthoringTest, ImportedAudioBecomesAPartOfItsOwnLength)
@@ -734,8 +755,8 @@ TEST_F(MusicAuthoringTest, ImportedAudioBecomesAPartOfItsOwnLength)
     expectReversible("import", [&] {
         ASSERT_EQ(ImportAssetsCommand::pushImport({path}, binding, lead)->importedIDs().size(), 1);
     });
-    ASSERT_EQ(lead->children.size(), 1u);
-    const auto& track = *lead->children.front();
+    ASSERT_EQ(lead->children().size(), 1u);
+    const auto& track = *lead->children().front();
     ASSERT_EQ(track.type, Type::Track);
     const Clip& clip = track.comp<VTrack>()->clips.items.front();
     EXPECT_EQ(clip.start, 0);
@@ -752,9 +773,9 @@ TEST_F(MusicAuthoringTest, GoingIntoASegmentAndOutAgainKeepsSelectionRowsAndRule
     ASSERT_TRUE(set(lead, "variableResponse", 1).success);
     SelectionData selections = lead->comp<VSelection>()->selections;
     DiscreteGridDef grid;
-    grid.addAxis(intensity->guid);
+    grid.addAxis(intensity->guid());
     int value = 0;
-    for (const QUuid& target : {low->guid, high->guid, QUuid{}}) {
+    for (const QUuid& target : {low->guid(), high->guid(), QUuid{}}) {
         grid.addRow(target);
         grid.setCell(value, 0, value + 1);
         ++value;
@@ -778,8 +799,8 @@ TEST_F(MusicAuthoringTest, GoingIntoASegmentAndOutAgainKeepsSelectionRowsAndRule
     };
     expectReversible("drag into the Segment", [&] { ASSERT_TRUE(manager().moveItem(lead, battle)); });
     const auto rowsInside = selection.selections.match.shared.matchRows;
-    EXPECT_EQ(rowsInside[0].target, lead->children[0]->guid);
-    EXPECT_EQ(rowsInside[1].target, lead->children[1]->guid);
+    EXPECT_EQ(rowsInside[0].target, lead->children()[0]->guid());
+    EXPECT_EQ(rowsInside[1].target, lead->children()[1]->guid());
     EXPECT_TRUE(rowsInside[2].target.isNull());
     EXPECT_EQ(selection.transitions, table);
     EXPECT_EQ(enterAt(), TransitionEnterAt::SamePosition);
@@ -791,7 +812,7 @@ TEST_F(MusicAuthoringTest, GoingIntoASegmentAndOutAgainKeepsSelectionRowsAndRule
     EXPECT_EQ(selection.selections.match.shared.matchRows, rowsInside);
     EXPECT_EQ(selection.transitions, table);
     EXPECT_EQ(enterAt(), TransitionEnterAt::EntryPoint);
-    for (const auto& child : lead->children) {
+    for (const auto& child : lead->children()) {
         ASSERT_EQ(child->type, Type::Track);
         EXPECT_EQ(TimelineCoordinates::fromNanoseconds(exitOf(child.get()),
                       battle->comp<VSegment>()->segmentTime).value, exit);
@@ -845,9 +866,9 @@ TEST_F(MusicAuthoringTest, AnnouncedLayerChangesAreTheOnesThatHappen)
             detached = released;
         });
     const auto move = [&](ProjectItem* item, ProjectItem* destination) {
-        SCOPED_TRACE(item->name.toStdString());
+        SCOPED_TRACE(item->name().toStdString());
         QStringList announced;
-        for (const ProjectItem* child : PartArrival::plan(*item, destination).wrapped) announced.append(child->name);
+        for (const ProjectItem* child : PartArrival::plan(*item, destination).wrapped) announced.append(child->name());
         wrapped.clear();
         detached.clear();
         ASSERT_TRUE(destination ? manager().moveItem(item, destination)
@@ -867,7 +888,7 @@ TEST_F(MusicAuthoringTest, AnnouncedLayerChangesAreTheOnesThatHappen)
     QObject::disconnect(connection);
 }
 
-TEST_F(MusicAuthoringTest, RolledBackAutomationMovesRestoreBothLayers)
+TEST_F(MusicAuthoringTest, BatchedMovesAreOneStepAndFailedOnesRestoreBothLayers)
 {
     auto* home = create(nullptr, "Home", Type::Layer);
     auto* lead = create(home, "Lead", Type::Container);
@@ -882,57 +903,38 @@ TEST_F(MusicAuthoringTest, RolledBackAutomationMovesRestoreBothLayers)
     IPCServer server(nullptr, nullptr, CommandHost::Cli);
     server.setProjectManager(&manager());
     server.setAppState(IPCServer::AppState::Ready);
-    const auto handle = [](const ProjectItem* item) { return item->guid.toString(QUuid::WithoutBraces); };
-    const QJsonObject move{{QStringLiteral("cmd"), QStringLiteral("add_child_to_container")},
-                           {QStringLiteral("args"), QJsonObject{{QStringLiteral("container_path"), handle(battle)},
-                                                                {QStringLiteral("child_path"), handle(lead)}}}};
-    const QJsonArray requests{move,
-        QJsonObject{{QStringLiteral("cmd"), QStringLiteral("set_container_property")},
-                    {QStringLiteral("args"), QJsonObject{{QStringLiteral("container_path"), handle(lead)},
-                                                         {QStringLiteral("property"), QStringLiteral("volume")},
-                                                         {QStringLiteral("value"), -6.0}}}}};
-    const auto run = [&](const char* command, const QJsonObject& args) {
-        const auto response = server.dispatchCommand(QString::fromLatin1(command), args);
-        EXPECT_EQ(response.value(QStringLiteral("status")), QStringLiteral("ok"))
-            << command << QJsonDocument(response).toJson().toStdString();
-        return response.value(QStringLiteral("result")).toObject();
+    const auto command = [](const char* name, const QJsonObject& args) {
+        return QJsonObject{{QStringLiteral("cmd"), QString::fromLatin1(name)}, {QStringLiteral("args"), args}};
     };
-    const auto apply = [&](const QJsonArray& actions) {
-        const QJsonObject transaction{{QStringLiteral("tx_id"),
-            run("preview_actions", {{QStringLiteral("actions"), actions}}).value(QStringLiteral("tx_id"))}};
-        run("confirm_actions", transaction);
-        run("apply_actions", transaction);
-        EXPECT_EQ(lead->parent, battle);
-        EXPECT_EQ(lead->children.back()->type, Type::Track);
-        return transaction;
+    const auto handle = [](const ProjectItem* item) { return item->guid().toString(QUuid::WithoutBraces); };
+    const auto add = [&](const ProjectItem* parent, const ProjectItem* child) {
+        return command("add_child_to_container",
+            {{QStringLiteral("id"), handle(parent)}, {QStringLiteral("child_id"), handle(child)}});
     };
-    const std::string before = snapshot();
-    run("rollback_actions", apply(requests));
-    EXPECT_EQ(snapshot(), before);
-    expectSettled();
+    const auto volume = command("set_container_property", {{QStringLiteral("id"), handle(lead)},
+        {QStringLiteral("property"), QStringLiteral("volume")}, {QStringLiteral("value"), -6.0}});
+    const auto run = [&](const QJsonArray& commands) {
+        return server.dispatchCommand(QStringLiteral("batch"), {{QStringLiteral("commands"), commands}});
+    };
 
     auto& undo = UndoRedoManager::instance();
     undo.clear();
-    const QJsonObject transaction = apply({move});
-    const std::string applied = snapshot();
     ASSERT_TRUE(manager().saveProject());
-    ASSERT_TRUE(undo.isClean());
-    run("rollback_actions", transaction);
+    const std::string before = snapshot();
+    const auto failed = run({add(battle, lead), volume, add(lead, battle)});
+    EXPECT_EQ(failed.value(QStringLiteral("index")).toInt(), 2) << QJsonDocument(failed).toJson().toStdString();
     EXPECT_EQ(snapshot(), before);
     expectSettled();
-    EXPECT_TRUE(manager().hasUnsavedChanges());
-    EXPECT_FALSE(undo.isClean());
-    std::vector<std::string> states{before};
-    while (undo.undo()) {
-        expectSettled();
-        states.push_back(snapshot());
-    }
-    EXPECT_EQ(states, (std::vector<std::string>{before, applied, before}));
-    for (size_t index = states.size() - 1; index-- > 0;) {
-        ASSERT_TRUE(undo.redo());
-        EXPECT_EQ(snapshot(), states[index]);
-    }
-    EXPECT_FALSE(undo.redo());
+    EXPECT_FALSE(undo.canUndo());
+    EXPECT_TRUE(undo.isClean());
+
+    expectReversible("batch", [&] {
+        const auto applied = run({add(battle, lead), volume});
+        ASSERT_EQ(applied.value(QStringLiteral("status")), QStringLiteral("ok"))
+            << QJsonDocument(applied).toJson().toStdString();
+        EXPECT_EQ(lead->parent(), battle);
+        EXPECT_EQ(lead->children().back()->type, Type::Track);
+    });
 }
 
 TEST_F(MusicAuthoringTest, PartsPlacedOnATrackGetAClipOfTheirRealLength)
@@ -988,7 +990,7 @@ TEST_F(MusicAuthoringTest, ClipsFitTheListOfTheCurrentPlatform)
     moveMarker(loop, MarkerKind::Exit, 7680);
     auto& tables = queue->comp<VSelection>()->selections.random;
     tables.platforms[*platform] = tables.shared;
-    tables.platforms[*platform].removeMembers([&](const SelectionMember& member) { return member.childGuid == intro->guid; });
+    tables.platforms[*platform].removeMembers([&](const SelectionMember& member) { return member.childGuid == intro->guid(); });
     auto* track = create(nullptr, "Seconds", Type::Track);
     ASSERT_TRUE(manager().moveItem(queue, track));
     EXPECT_EQ(track->comp<VTrack>()->clips.items.front().duration, 4 * TimelineCoordinates::kNanosecondsPerSecond);
@@ -1013,7 +1015,7 @@ TEST_F(MusicAuthoringTest, UnsupportedContentOnlyStopsWhatUsesIt)
     EXPECT_FALSE(built(list));
     EXPECT_TRUE(built(supported));
     list->comp<VSelection>()->selections.random.shared.removeMembers(
-        [&](const SelectionMember& member) { return member.childGuid == unsupported->guid; });
+        [&](const SelectionMember& member) { return member.childGuid == unsupported->guid(); });
     EXPECT_TRUE(built(list));
     EXPECT_FALSE(built(unsupported));
 }
@@ -1086,7 +1088,7 @@ TEST_F(MusicAuthoringTest, OnlyEditableTransitionFieldsAcceptEdits)
         auto* child = create(container, "First", container == lead ? Type::Track : Type::Sound);
         const auto& selection = *container->comp<VSelection>();
         const std::vector<TransitionEndpoint> endpoints{
-            TransitionEndpoint::any(), TransitionEndpoint::none(), TransitionEndpoint::of(child->guid)};
+            TransitionEndpoint::any(), TransitionEndpoint::none(), TransitionEndpoint::of(child->guid())};
         for (const auto& source : endpoints)
             for (const auto& target : endpoints) {
                 TransitionTableDef table = canonicalTransitionTable();
@@ -1094,14 +1096,14 @@ TEST_F(MusicAuthoringTest, OnlyEditableTransitionFieldsAcceptEdits)
                 rule.source = source;
                 rule.target = target;
                 if (!rule.isDefault()) table.rules.push_back(rule);
-                SCOPED_TRACE((container->name + QStringLiteral(": ") + source.toString()
+                SCOPED_TRACE((container->name() + QStringLiteral(": ") + source.toString()
                               + QStringLiteral(" > ") + target.toString()).toStdString());
                 const bool possible = !(source.isNone() && target.isNone());
                 ASSERT_EQ(set(container, "transitions", table.toJson()).success, possible);
                 if (!possible) continue;
                 const QJsonObject effective = TransitionSemantics::effectiveJson(selection).last().toObject();
                 rules.setBoundItem(container);
-                editor.bindRule(container->guid, rule);
+                editor.bindRule(container->guid(), rule);
                 for (const auto& [field, edit] : edits) {
                     SCOPED_TRACE(field);
                     const QString name = QString::fromLatin1(field);
@@ -1122,7 +1124,7 @@ TEST_F(MusicAuthoringTest, OnlyEditableTransitionFieldsAcceptEdits)
                     ASSERT_TRUE(undo.undo());
                     EXPECT_EQ(selection.transitions, table);
                     rules.setBoundItem(container);
-                    editor.bindRule(container->guid, rule);
+                    editor.bindRule(container->guid(), rule);
                 }
             }
     }
@@ -1139,11 +1141,11 @@ TEST_F(MusicAuthoringTest, TransitionsFollowTheirLayerModeAndChildren)
     const auto& selection = *places->comp<VSelection>();
     TransitionTableDef table = canonicalTransitionTable();
     TransitionRuleDef rule = canonicalTransitionRule();
-    rule.source = TransitionEndpoint::of(forest->guid);
+    rule.source = TransitionEndpoint::of(forest->guid());
     rule.target = TransitionEndpoint::none();
     rule.exitAt = TransitionExitAt::NextMeasure;
     ASSERT_TRUE(table.addRule(rule));
-    rule.source = TransitionEndpoint::of(cave->guid);
+    rule.source = TransitionEndpoint::of(cave->guid());
     rule.exitAt.reset();
     ASSERT_TRUE(table.addRule(rule));
     ASSERT_TRUE(set(places, "transitions", table.toJson()).success);
@@ -1180,10 +1182,10 @@ TEST_F(MusicAuthoringTest, EndpointMenusOfferExactlyTheLegalEndpoints)
     const auto& selection = *places->comp<VSelection>();
     TransitionTableDef table = canonicalTransitionTable();
     const std::vector<TransitionEndpoints> endpoints{
-        {TransitionEndpoint::of(forest->guid), TransitionEndpoint::of(cave->guid)},
-        {TransitionEndpoint::of(forest->guid), TransitionEndpoint::none()},
-        {TransitionEndpoint::none(), TransitionEndpoint::of(cave->guid)},
-        {TransitionEndpoint::any(), TransitionEndpoint::of(cave->guid)}};
+        {TransitionEndpoint::of(forest->guid()), TransitionEndpoint::of(cave->guid())},
+        {TransitionEndpoint::of(forest->guid()), TransitionEndpoint::none()},
+        {TransitionEndpoint::none(), TransitionEndpoint::of(cave->guid())},
+        {TransitionEndpoint::any(), TransitionEndpoint::of(cave->guid())}};
     for (const auto& pair : endpoints) {
         TransitionRuleDef rule = canonicalTransitionRule();
         rule.source = pair.source;
@@ -1230,7 +1232,7 @@ TEST_F(MusicAuthoringTest, FadeGesturesCommitWhatTheyShowInOneStep)
     TransitionFadeEditor editor;
     editor.resize(800, 600);
     editor.show();
-    editor.bindRule(places->guid, canonicalTransitionRule());
+    editor.bindRule(places->guid(), canonicalTransitionRule());
     QApplication::processEvents();
     auto* canvas = editor.findChild<QWidget*>(QStringLiteral("transitionFadeTimeline"));
     ASSERT_NE(canvas, nullptr);
@@ -1280,11 +1282,11 @@ TEST_F(MusicAuthoringTest, FadeGesturesCommitWhatTheyShowInOneStep)
 
     TransitionTableDef table = transitions;
     TransitionRuleDef rule = canonicalTransitionRule();
-    rule.source = TransitionEndpoint::of(forest->guid);
-    rule.target = TransitionEndpoint::of(cave->guid);
+    rule.source = TransitionEndpoint::of(forest->guid());
+    rule.target = TransitionEndpoint::of(cave->guid());
     ASSERT_TRUE(table.addRule(rule));
     ASSERT_TRUE(set(places, "transitions", table.toJson()).success);
-    editor.bindRule(places->guid, rule);
+    editor.bindRule(places->guid(), rule);
     table.rules.back().target = TransitionEndpoint::none();
     ASSERT_TRUE(set(places, "transitions", table.toJson()).success);
     QApplication::processEvents();
@@ -1331,7 +1333,7 @@ TEST_F(MusicAuthoringTest, OpenEditorsStayOnTheirOwnRule)
         rule.target = target;
         return rule;
     };
-    const auto childOf = [](const ProjectItem* item) { return TransitionEndpoint::of(item->guid); };
+    const auto childOf = [](const ProjectItem* item) { return TransitionEndpoint::of(item->guid()); };
     const auto write = [&](const std::vector<TransitionRuleDef>& rules) {
         TransitionTableDef table = canonicalTransitionTable();
         table.rules.insert(table.rules.end(), rules.begin(), rules.end());
@@ -1360,7 +1362,7 @@ TEST_F(MusicAuthoringTest, OpenEditorsStayOnTheirOwnRule)
     TransitionFadeEditor editor;
     bool shown = false;
     QObject::connect(&editor, &TransitionFadeEditor::ruleChanged, [&] { shown = editor.hasRule(); });
-    editor.bindRule(places->guid, forestToCave);
+    editor.bindRule(places->guid(), forestToCave);
     ASSERT_TRUE(shown);
     write({fromForest, ruleFor(childOf(cave), TransitionEndpoint::none())});
     EXPECT_FALSE(shown);
@@ -1375,10 +1377,10 @@ TEST_F(MusicAuthoringTest, OpenEditorsStayOnTheirOwnRule)
     EXPECT_TRUE(shown);
 
     auto* battle = create(nullptr, "Battle", Type::Segment);
-    ASSERT_TRUE(manager().moveItem(manager().findItemByGuid(places->guid), battle));
+    ASSERT_TRUE(manager().moveItem(manager().findItemByGuid(places->guid()), battle));
     QApplication::processEvents();
     EXPECT_TRUE(shown);
-    EXPECT_EQ(editor.endpoints().source, childOf(battle->children.front()->children.front().get()));
+    EXPECT_EQ(editor.endpoints().source, childOf(battle->children().front()->children().front().get()));
     EXPECT_EQ(stored(), TransitionExitAt::ExitPoint);
 }
 
@@ -1434,8 +1436,8 @@ TEST_F(MusicAuthoringTest, SavedProjectsReadBackUnchanged)
     ASSERT_FALSE(selections.random.shared.entries.empty());
     selections.random.shared.entries.front().occurrences.front().repeat = 0;
     DiscreteGridDef grid;
-    grid.addAxis(variable->guid);
-    grid.addRow(segment->guid);
+    grid.addAxis(variable->guid());
+    grid.addRow(segment->guid());
     grid.addRow(QUuid{});
     grid.setCell(0, 0, 1);
     grid.setCell(1, 0, 2);
@@ -1498,12 +1500,12 @@ TEST_F(MusicAuthoringTest, CopiesKeepInheritingTime)
     auto* segment = create(fast, "Loop", Type::Segment);
     const auto tempo = [](const ProjectItem* item) { return item->comp<VTime>()->effective.tempo(); };
     expectReversible("duplicate", [&] { ASSERT_EQ(manager().duplicateItems({segment}).size(), 1); });
-    EXPECT_TRUE(fast->children.back()->comp<VTime>()->inherit);
-    EXPECT_NEAR(tempo(fast->children.back().get()), 180.0, 0.001);
+    EXPECT_TRUE(fast->children().back()->comp<VTime>()->inherit);
+    EXPECT_NEAR(tempo(fast->children().back().get()), 180.0, 0.001);
     ASSERT_EQ(manager().setClipboard({segment}, ProjectManager::ClipboardOp::Copy), 1);
     expectReversible("paste under another tempo", [&] { ASSERT_EQ(manager().pasteClipboard(slow).size(), 1u); });
-    EXPECT_TRUE(slow->children.back()->comp<VTime>()->inherit);
-    EXPECT_NEAR(tempo(slow->children.back().get()), 60.0, 0.001);
+    EXPECT_TRUE(slow->children().back()->comp<VTime>()->inherit);
+    EXPECT_NEAR(tempo(slow->children().back().get()), 60.0, 0.001);
     std::vector<ProjectItem*> pasted;
     expectReversible("paste without a source", [&] {
         const auto items = manager().pasteClipboardAtBucketRoot(QString::fromLatin1(ItemTypeCatalog::kLayersFolderName));
@@ -1536,7 +1538,7 @@ TEST_F(MusicAuthoringTest, CopiedPartsKeepTheTimingTheyWereCopiedWith)
         pasted = items.front();
     });
     ASSERT_NE(pasted, nullptr);
-    const auto* track = pasted->children.front().get();
+    const auto* track = pasted->children().front().get();
     constexpr int64_t second = TimelineCoordinates::kNanosecondsPerSecond;
     EXPECT_EQ(track->comp<VTrack>()->clips.items.front().start, second);
     EXPECT_EQ(track->comp<VTrack>()->clips.items.front().duration, second);
@@ -1556,7 +1558,7 @@ TEST_F(MusicAuthoringTest, TheFirstTrackInASegmentBringsItsMarkers)
     const int64_t exit = TimelineCoordinates::fromSeconds(3.0, battle->comp<VSegment>()->segmentTime).value;
     EXPECT_EQ(exitOf(battle), exit);
     EXPECT_FALSE(bounds(battle).exitFollowsContent);
-    EXPECT_EQ(group->children.front()->comp<VTrack>()->clips.items.front().duration, exit);
+    EXPECT_EQ(group->children().front()->comp<VTrack>()->clips.items.front().duration, exit);
 }
 
 TEST_F(MusicAuthoringTest, PartsLeaveWithTheTempoTheyWerePlayingAt)
@@ -1587,10 +1589,9 @@ TEST_F(MusicAuthoringTest, ActionsWaitForBarsOnlyWhereThePickupKeepsThemInPlace)
         place(track, hit, -pickup, 8 * beat + pickup);
         VActionStep step;
         step.type = VActionStep::Type::Stop;
-        step.targetName = segment->name;
-        step.targetObjectID = segment->objectID;
+        step.targetGuid = segment->guid();
         step.quantize.timing = timing;
-        step.quantize.referenceObjectID = segment->objectID;
+        step.quantize.referenceGuid = segment->guid();
         action->comp<VAction>()->steps = {step};
         QString error;
         CurrentWorldBuildStatus status = CurrentWorldBuildStatus::Ready;
@@ -1602,8 +1603,7 @@ TEST_F(MusicAuthoringTest, ActionsWaitForBarsOnlyWhereThePickupKeepsThemInPlace)
     auto* seconds = create(nullptr, "Seconds", Type::Track);
     place(seconds, create(seconds, "Hit", Type::Sound), 0, 2 * TimelineCoordinates::kNanosecondsPerSecond);
     VActionStep& step = action->comp<VAction>()->steps.front();
-    step.targetName = seconds->name;
-    step.targetObjectID = step.quantize.referenceObjectID = seconds->objectID;
+    step.targetGuid = step.quantize.referenceGuid = seconds->guid();
     for (const auto& [timing, length, playable] : {
              std::tuple{QuantizeTiming::ExitMarker, 2, true}, std::tuple{QuantizeTiming::ExitMarker, 1, false},
              std::tuple{QuantizeTiming::ExitMarker, 3, false}, std::tuple{QuantizeTiming::Immediate, 3, true}}) {
@@ -1637,15 +1637,19 @@ TEST_F(MusicAuthoringTest, ClipsMoveBetweenTracksWithTheirPickup)
     auto* hit = create(from, "Hit", Type::Sound);
     place(from, hit, -960, 1920);
     const auto guid = [](const QUuid& value) { return value.toString(QUuid::WithoutBraces); };
-    const QJsonObject move{{QStringLiteral("source_track"), guid(from->guid)},
-                           {QStringLiteral("destination_track"), guid(to->guid)},
-                           {QStringLiteral("clip_guid"), guid(from->comp<VTrack>()->clips.items.front().clipGuid)},
+    const QJsonObject move{{QStringLiteral("source_track_id"), guid(from->guid())},
+                           {QStringLiteral("destination_track_id"), guid(to->guid())},
+                           {QStringLiteral("clip_id"), guid(from->comp<VTrack>()->clips.items.front().clipGuid)},
                            {QStringLiteral("start"), -480}};
+    ASSERT_TRUE(manager().saveProject());
     const auto result = ActionManager::instance().execute(QStringLiteral("move_track_clips"),
         {{QStringLiteral("moves"), QJsonArray{move}}}, ActionSource::GUI, nullptr);
     ASSERT_TRUE(result.success) << result.errorMessage.toStdString();
     EXPECT_EQ(to->comp<VTrack>()->clips.items.front().start, -480);
     expectSettled();
+    EXPECT_TRUE(manager().hasUnsavedChanges());
+    ASSERT_TRUE(UndoRedoManager::instance().undo());
+    EXPECT_FALSE(manager().hasUnsavedChanges());
 }
 
 TEST_F(MusicAuthoringTest, RandomEditsStaySettledReversibleAndSaveable)
@@ -1685,7 +1689,7 @@ TEST_F(MusicAuthoringTest, RandomEditsStaySettledReversibleAndSaveable)
                     if (from->type == Type::Track && !from->comp<VTrack>()->clips.empty()
                         && (other->type != Type::Track
                             || PartLayer::owningSegment(*from) == PartLayer::owningSegment(*other)))
-                        moves.push_back({from->guid, other->type == Type::Track ? other->guid : from->guid,
+                        moves.push_back({from->guid(), other->type == Type::Track ? other->guid() : from->guid(),
                                          from->comp<VTrack>()->clips.items.front().clipGuid,
                                          random.bounded(6) * 480 - 960});
                 if (moves.empty()) break;
@@ -1705,6 +1709,10 @@ TEST_F(MusicAuthoringTest, RandomEditsStaySettledReversibleAndSaveable)
                 break;
             }
             expectSettled();
+            if (step % 5 == 0) {
+                expectIndexed();
+                EXPECT_TRUE(manager().saveProject());
+            }
             if (::testing::Test::HasFailure()) FAIL() << "step " << step;
             if (UndoRedoManager::instance().undoStack()->index() != entries) states.push_back(snapshot());
             else if (snapshot() != states.back()) {
@@ -1716,6 +1724,9 @@ TEST_F(MusicAuthoringTest, RandomEditsStaySettledReversibleAndSaveable)
         for (size_t index = last; index-- > 0;) {
             ASSERT_TRUE(UndoRedoManager::instance().undo());
             ASSERT_EQ(snapshot(), states[index]) << "undo to " << index;
+            if (index % 5 != 0) continue;
+            expectIndexed();
+            ASSERT_TRUE(manager().saveProject());
         }
         for (size_t index = 1; index <= last; ++index) {
             ASSERT_TRUE(UndoRedoManager::instance().redo());

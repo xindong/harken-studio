@@ -18,7 +18,7 @@ namespace {
 QString variableName(const QUuid& guid)
 {
     const ProjectItem* variable = ProjectManager::instance().findItemByGuid(guid);
-    return variable ? variable->name : QObject::tr("(missing)");
+    return variable ? variable->name() : QObject::tr("(missing)");
 }
 
 QString valueText(const DiscreteGridCell& cell, const QUuid& axis)
@@ -105,13 +105,13 @@ QString matchSummary(const VSelection& selection, PlatformScope scope)
 
 PartCondition conditionOf(const ProjectItem& child, PlatformScope scope)
 {
-    const auto* selection = child.parent ? child.parent->comp<VSelection>() : nullptr;
+    const auto* selection = child.parent() ? child.parent()->comp<VSelection>() : nullptr;
     if (!selection) return {};
-    if (selection->mode == SelectionMode::Match) return matchCondition(*selection, child.guid, scope);
+    if (selection->mode == SelectionMode::Match) return matchCondition(*selection, child.guid(), scope);
     const auto rows = selection->activeRows(scope);
     QStringList places;
     for (size_t row = 0; row < rows.size(); ++row)
-        if (rows[row].childGuid == child.guid) places.append(QString::number(row + 1));
+        if (rows[row].childGuid == child.guid()) places.append(QString::number(row + 1));
     if (places.isEmpty()) return {QObject::tr("Not used"), false};
     if (selection->mode == SelectionMode::Blend) return {QObject::tr("Always")};
     return {QObject::tr("Item %1 of %2").arg(places.join(QObject::tr(", "))).arg(rows.size())};

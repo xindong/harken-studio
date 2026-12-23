@@ -1,5 +1,6 @@
 #include "OpenAICompatibleLLMProvider.h"
 #include "AIEndpointValidation.h"
+#include "../CommandErrors.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -141,10 +142,10 @@ bool parseArguments(const QJsonValue& value, QJsonObject* arguments)
 
 QString protocolErrorCode(int status)
 {
-    if (status == 401 || status == 403) return QStringLiteral("AUTH_MISSING");
-    if (status >= 400 && status < 500) return QStringLiteral("HTTP_4XX");
-    if (status >= 500 && status < 600) return QStringLiteral("HTTP_5XX");
-    return QStringLiteral("NETWORK_ERROR");
+    if (status == 401 || status == 403) return CommandError::kAuthMissing;
+    if (status >= 400 && status < 500) return CommandError::kHttp4xx;
+    if (status >= 500 && status < 600) return CommandError::kHttp5xx;
+    return CommandError::kNetworkError;
 }
 
 }
@@ -174,9 +175,9 @@ QString OpenAICompatibleLLMProvider::providerId() const { return QStringLiteral(
 void OpenAICompatibleLLMProvider::submit(const Request& request)
 {
     abandonActiveReply();
-    if (request.apiKey.isEmpty()) { fail(request.requestId, QStringLiteral("AUTH_MISSING"), QStringLiteral("The configured LLM provider requires an API key.")); return; }
+    if (request.apiKey.isEmpty()) { fail(request.requestId, CommandError::kAuthMissing, QStringLiteral("The configured LLM provider requires an API key.")); return; }
     if (request.requestId.isEmpty() || !isValidAIEndpoint(request.endpoint.toString(), request.model) || request.timeoutMs <= 0 || request.maxTokens <= 0)
-    { fail(request.requestId, QStringLiteral("INVALID_ARGUMENTS"), QStringLiteral("The AI provider request was invalid.")); return; }
+    { fail(request.requestId, CommandError::kInvalidArguments, QStringLiteral("The AI provider request was invalid.")); return; }
     QJsonArray messages;
     if (!request.systemPrompt.isEmpty()) messages.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("system")}, {QStringLiteral("content"), request.systemPrompt}});
     for (const QJsonValue& message : request.messages) messages.append(message);
@@ -216,7 +217,7 @@ void OpenAICompatibleLLMProvider::handleFinished(QNetworkReply* reply, const QSt
     const QByteArray body = reply->readAll(); const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QNetworkReply::NetworkError networkError = reply->error();
     const bool timedOut = timedOut_; const bool oversized = responseOversized_; reply->deleteLater();
-    if (oversized) { fail(requestId, QStringLiteral("INVALID_RESPONSE"), QStringLiteral("The AI provider response exceeded the size limit.")); return; }
+    if (oversized) { fail(requestId, CommandError::kInvalidResponse, QStringLiteral("The AI provider response exceeded the size limit.")); return; }
     if (timedOut) { fail(requestId, QStringLiteral("TIMEOUT"), QStringLiteral("The AI provider request timed out.")); return; }
     if (status > 0 && (status < 200 || status >= 300)) { fail(requestId, protocolErrorCode(status), protocolErrorMessage(status, body, apiKey)); return; }
     if (networkError != QNetworkReply::NoError)
@@ -225,17 +226,17 @@ void OpenAICompatibleLLMProvider::handleFinished(QNetworkReply* reply, const QSt
         const QString errorDetail = errorKey
             ? QStringLiteral("%1, %2").arg(QLatin1String(errorKey)).arg(static_cast<int>(networkError))
             : QString::number(static_cast<int>(networkError));
-        fail(requestId, QStringLiteral("NETWORK_ERROR"),
+        fail(requestId, CommandError::kNetworkError,
              boundedMessage(QStringLiteral("The AI provider request failed (%1).").arg(errorDetail)));
         return;
     }
     QJsonParseError parseError; const QJsonDocument document = QJsonDocument::fromJson(body, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isObject()) { fail(requestId, QStringLiteral("INVALID_RESPONSE"), QStringLiteral("The AI provider returned an invalid response.")); return; }
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) { fail(requestId, CommandError::kInvalidResponse, QStringLiteral("The AI provider returned an invalid response.")); return; }
     const QJsonObject root = document.object();
     const QJsonArray choices = root.value(QStringLiteral("choices")).toArray();
     if (choices.isEmpty() || !choices.first().isObject())
     {
-        fail(requestId, QStringLiteral("INVALID_RESPONSE"),
+        fail(requestId, CommandError::kInvalidResponse,
              QStringLiteral("The AI provider returned an invalid response."));
         return;
     }
@@ -243,7 +244,7 @@ void OpenAICompatibleLLMProvider::handleFinished(QNetworkReply* reply, const QSt
     const QJsonValue messageValue = choice.value(QStringLiteral("message"));
     if (!messageValue.isObject())
     {
-        fail(requestId, QStringLiteral("INVALID_RESPONSE"),
+        fail(requestId, CommandError::kInvalidResponse,
              QStringLiteral("The AI provider returned an invalid response."));
         return;
     }
@@ -252,7 +253,7 @@ void OpenAICompatibleLLMProvider::handleFinished(QNetworkReply* reply, const QSt
     if (message.contains(QStringLiteral("content"))
         && !parseTextContent(message.value(QStringLiteral("content")), &text))
     {
-        fail(requestId, QStringLiteral("INVALID_RESPONSE"),
+        fail(requestId, CommandError::kInvalidResponse,
              QStringLiteral("The AI provider returned unsupported message content."));
         return;
     }
@@ -265,7 +266,7 @@ void OpenAICompatibleLLMProvider::handleFinished(QNetworkReply* reply, const QSt
         if (!callsValue.isArray()
             || callsValue.toArray().size() > kMaximumToolCallsPerResponse)
         {
-            fail(requestId, QStringLiteral("INVALID_RESPONSE"),
+            fail(requestId, CommandError::kInvalidResponse,
                  QStringLiteral("The AI provider returned invalid tool calls."));
             return;
         }
@@ -275,7 +276,7 @@ void OpenAICompatibleLLMProvider::handleFinished(QNetworkReply* reply, const QSt
         {
             if (!callValue.isObject())
             {
-                fail(requestId, QStringLiteral("INVALID_RESPONSE"),
+                fail(requestId, CommandError::kInvalidResponse,
                      QStringLiteral("The AI provider returned a malformed tool call."));
                 return;
             }
@@ -288,7 +289,7 @@ void OpenAICompatibleLLMProvider::handleFinished(QNetworkReply* reply, const QSt
                 || typeValue.toString() != QLatin1String("function")
                 || !functionValue.isObject())
             {
-                fail(requestId, QStringLiteral("INVALID_RESPONSE"),
+                fail(requestId, CommandError::kInvalidResponse,
                      QStringLiteral("The AI provider returned a malformed tool call."));
                 return;
             }
@@ -298,7 +299,7 @@ void OpenAICompatibleLLMProvider::handleFinished(QNetworkReply* reply, const QSt
             if (!nameValue.isString() || nameValue.toString().isEmpty()
                 || !parseArguments(function.value(QStringLiteral("arguments")), &arguments))
             {
-                fail(requestId, QStringLiteral("INVALID_RESPONSE"),
+                fail(requestId, CommandError::kInvalidResponse,
                      QStringLiteral("The AI provider returned a malformed tool call."));
                 return;
             }

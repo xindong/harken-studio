@@ -5,9 +5,7 @@
 
 #include <QObject>
 #include <QString>
-
-#include <cstdint>
-#include <limits>
+#include <QUuid>
 
 namespace harken::studio {
 
@@ -25,10 +23,10 @@ public:
     };
     void setViews(const Views& v);
 
-    void selectBus(uint32_t busID);
-    void loadBusSignalChain(uint32_t busID);
-    void focusBusInBlueprint(uint32_t busID);
-    void handleBusParameterChanged(uint32_t busID, const QString& parameterName,
+    void selectBus(const QUuid& busGuid);
+    void loadBusSignalChain(const QUuid& busGuid);
+    void focusBusInBlueprint(const QUuid& busGuid);
+    void handleBusParameterChanged(const QUuid& busGuid, const QString& parameterName,
                                    const QObject* origin = nullptr);
     void scheduleBusRefresh();
     void clearSelection();
@@ -41,8 +39,7 @@ private:
     BlueprintCanvasWidget* blueprintCanvas_ = nullptr;
     ads::CDockWidget* blueprintDock_ = nullptr;
 
-    static constexpr uint32_t kInvalidBusSelection = std::numeric_limits<uint32_t>::max();
-    uint32_t selectedBusId_ = kInvalidBusSelection;
+    QUuid selectedBusGuid_;
     bool selectionSyncGuard_ = false;
     bool busRefreshPending_ = false;
 };

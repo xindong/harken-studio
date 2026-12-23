@@ -66,18 +66,13 @@ TimelineStyleView TimelineMarkerRuler::styleView() const
 {
     TimelineStyleView style;
     const auto snapshot = ThemeManager::instance().snapshot();
-    style.canvasBackground = snapshot->ui.colors.bgSecondary;
-    style.canvasBorder = snapshot->ui.colors.borderPrimary;
+    style.canvasBackground = snapshot->domains.timeline.rulerBackground;
+    style.canvasBorder = snapshot->domains.timeline.border;
     style.placeholderText = snapshot->ui.colors.textSecondary;
     style.axisText = snapshot->ui.colors.textSecondary;
-    style.axisTick = snapshot->ui.colors.borderTick;
     style.textPrimary = snapshot->ui.colors.textPrimary;
-    style.uniformTimeAxisGrid = snapshot->ui.colors.borderTick;
-    style.trackBackground = snapshot->ui.colors.trackBackground;
-    style.trackBackgroundAlt = snapshot->ui.colors.trackBackgroundAlt;
     style.timeline = snapshot->domains.timeline;
     style.music = snapshot->domains.music;
-    style.curve = snapshot->domains.curve;
     style.metrics = snapshot->ui.metrics;
     return style;
 }
@@ -86,8 +81,7 @@ TimelineRenderData TimelineMarkerRuler::buildRenderData() const
 {
     TimelineRenderData data;
     data.viewport = rect();
-    data.bottomBorder = true;
-    data.timeAxis = panel_->timeTicks();
+    data.markerStrip = true;
     data.markers.reserve(panel_->markerCount());
     for (int index = 0; index < panel_->markerCount(); ++index) {
         const QUuid guid = panel_->markerGuid(index);

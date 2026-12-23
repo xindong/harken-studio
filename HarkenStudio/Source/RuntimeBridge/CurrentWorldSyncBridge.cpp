@@ -426,7 +426,7 @@ CurrentWorldSyncResult installCompiledWorld(
             for (const auto& effect : effects) {
                 const auto old = std::find_if(sound->second.begin(), sound->second.end(),
                     [&](const auto& candidate) { return candidate.id == effect.id; });
-                if (old != sound->second.end() && old->presetId != effect.presetId)
+                if (old != sound->second.end() && old->sharedEffectId != effect.sharedEffectId)
                     hold.effectView.forceWorldReplacement = 1;
             }
         }

@@ -29,6 +29,7 @@ inline constexpr char DockClose[] = "dock.close";
 inline constexpr char DockPin[] = "dock.pin";
 inline constexpr char DockPinFilled[] = "dock.pin.filled";
 inline constexpr char AuditionPlay[] = "audition.play";
+inline constexpr char AuditionTarget[] = "audition.target";
 inline constexpr char AuditionPause[] = "audition.pause";
 inline constexpr char AuditionStop[] = "audition.stop";
 inline constexpr char AuditionReset[] = "audition.reset";

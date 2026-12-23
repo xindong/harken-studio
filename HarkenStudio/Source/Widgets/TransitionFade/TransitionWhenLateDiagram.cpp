@@ -88,9 +88,9 @@ void TransitionWhenLateDiagram::paintPanel(QPainter& painter, TransitionWhenLate
     const QRect panel = panelRect(value);
     painter.save();
     painter.setClipRect(panel);
-    painter.fillRect(panel, colors.trackBackground);
+    painter.fillRect(panel, timeline.trackBackground);
     if (hovered_ == value) painter.fillRect(panel, colors.hoverOverlay);
-    painter.setPen(QPen(colors.borderSecondary, metrics.borderWidth));
+    painter.setPen(QPen(timeline.border, metrics.borderWidth));
     painter.drawRect(panel.adjusted(value == TransitionWhenLate::Postpone ? 0 : -metrics.borderWidth,
                                     -metrics.borderWidth, -metrics.borderWidth, -metrics.borderWidth));
     if (value != value_) painter.setOpacity(kUnselectedOpacity);
@@ -132,8 +132,8 @@ void TransitionWhenLateDiagram::paintPanel(QPainter& painter, TransitionWhenLate
         painter.drawLine(QPointF(x(time), lanes.top()), QPointF(x(time), lanes.bottom()));
     };
     line(kChange, colors.textSecondary, Qt::DotLine);
-    if (postponed) line(kWantedSync, timeline.transition, Qt::DashLine);
-    line(sync, timeline.transition, Qt::SolidLine);
+    if (postponed) line(kWantedSync, timeline.entry, Qt::DashLine);
+    line(sync, timeline.entry, Qt::SolidLine);
     if (postponed) {
         const qreal y = source.center().y();
         const qreal head = metrics.spacingXSmall;
@@ -156,7 +156,7 @@ void TransitionWhenLateDiagram::paintPanel(QPainter& painter, TransitionWhenLate
         return left + textWidth + gap * 2;
     };
     const int next = label(kChange, tr("Change"), colors.textSecondary, labels.left());
-    label(sync, tr("Sync Point"), timeline.transition, next);
+    label(sync, tr("Sync Point"), timeline.entry, next);
     painter.restore();
 }
 

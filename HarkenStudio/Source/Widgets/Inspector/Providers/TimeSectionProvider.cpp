@@ -33,8 +33,8 @@ QString sourceToolTip(const ProjectItem& item)
         owner = parent;
     }
     if (TimeInheritance::source(*owner) || owner->comp<VTime>()->effective != TimeSettings{})
-        return QObject::tr("From %1").arg(owner->name);
-    return owner == &item ? QObject::tr("Default") : QObject::tr("Default, from %1").arg(owner->name);
+        return QObject::tr("From %1").arg(owner->name());
+    return owner == &item ? QObject::tr("Default") : QObject::tr("Default, from %1").arg(owner->name());
 }
 
 class TimeSectionWidget final : public QWidget
@@ -128,9 +128,9 @@ public:
     void bind(ProjectItem* item)
     {
         item_ = item;
-        const QUuid guid = item ? item->guid : QUuid();
+        const QUuid guid = item ? item->guid() : QUuid();
         const auto type = item ? item->type : ProjectItem::Type::Segment;
-        const QString name = item ? item->name : QString();
+        const QString name = item ? item->name() : QString();
         for (const auto& [row, field] : {std::pair{&tempoRow_, "tempo"}, {&signatureRow_, "timeSignature"}})
             ContextInfo::tag(row->row, ContextTopic::forField(
                 ComponentType::Time, QLatin1String(field), row->label->text(), guid, type, name));
@@ -156,7 +156,7 @@ private:
     {
         if (!item_) return;
         ActionManager::instance().execute(QStringLiteral("set_item_property"),
-            {{QStringLiteral("authoring_handle"), static_cast<qint64>(item_->objectID)},
+            {{QStringLiteral("id"), item_->guid().toString(QUuid::WithoutBraces)},
              {QStringLiteral("property"), QStringLiteral("time")},
              {QStringLiteral("value"), value}},
             ActionSource::GUI, this);
@@ -202,7 +202,6 @@ private:
         for (const auto* row : {&tempoRow_, &signatureRow_}) row->label->setEnabled(!time.inherit);
         for (QWidget* field : {static_cast<QWidget*>(tempo_), static_cast<QWidget*>(numerator_),
                                static_cast<QWidget*>(slash_), static_cast<QWidget*>(denominator_)}) {
-            QtControlSkin::setSemanticProperty(field->parentWidget(), "readOnlyNumbers", time.inherit);
             field->setEnabled(!time.inherit);
             field->setToolTip(source);
         }

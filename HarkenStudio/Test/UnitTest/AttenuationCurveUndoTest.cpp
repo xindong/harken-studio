@@ -52,14 +52,8 @@ protected:
         ASSERT_TRUE(harken::studio::ProjectManager::instance().createProject(config));
 
         const auto seeded = harken::studio::ActionManager::instance().execute(
-            QStringLiteral("set_attenuation_curve"),
-            QJsonObject{
-                {"name", QStringLiteral("TestAtt")},
-                {"curve", QStringLiteral("volume")},
-                {"points", makePoints({{0.0, 0.0}, {100.0, -96.0}})},
-                {"create_if_missing", true},
-                {"max_distance", 100.0}
-            });
+            QStringLiteral("create_attenuation"),
+            QJsonObject{{"name", QStringLiteral("TestAtt")}, {"max_distance", 100.0}});
         ASSERT_TRUE(seeded.success);
         harken::studio::UndoRedoManager::instance().clear();
     }
@@ -86,7 +80,7 @@ TEST_F(AttenuationCurveUndoTest, DuplicatedAttenuationHasIndependentIdentityAndC
     ASSERT_NE(copy, nullptr);
     auto* component = copy->comp<harken::studio::VAttenuation>();
     ASSERT_NE(component, nullptr);
-    EXPECT_NE(copy->guid, original->hostItem()->guid);
+    EXPECT_NE(copy->guid(), original->hostItem()->guid());
     EXPECT_EQ(component->toJson(), data);
     ASSERT_TRUE(component->setDimensions({}));
     EXPECT_EQ(original->toJson(), data);

@@ -58,7 +58,7 @@ TEST_F(NewObjectNamingTest, CopiesRemapDescendantIdentitiesAndReferences)
     ASSERT_NE(root, nullptr);
     ASSERT_NE(pm.createItem(root, QStringLiteral("Copy_01"), ProjectItem::Type::Sound), nullptr);
     ASSERT_NE(pm.createItem(root, QStringLiteral("Copy_02"), ProjectItem::Type::Sound), nullptr);
-    ASSERT_TRUE(pm.renameItem(root->children[1].get(), QStringLiteral("Copy_01")));
+    ASSERT_TRUE(pm.renameItem(root->children()[1].get(), QStringLiteral("Copy_01")));
     for (int operation = 0; operation < 3; ++operation) {
         ASSERT_EQ(pm.setClipboard({root}, ProjectManager::ClipboardOp::Copy), 1);
         ProjectItem* clone = nullptr;
@@ -70,15 +70,15 @@ TEST_F(NewObjectNamingTest, CopiesRemapDescendantIdentitiesAndReferences)
             clone = pasted.front();
         }
         ASSERT_NE(clone, nullptr);
-        ASSERT_EQ(clone->children.size(), 2u);
-        for (size_t i = 0; i < clone->children.size(); ++i) {
-            const auto& child = clone->children[i];
-            EXPECT_NE(child->guid, root->children[i]->guid);
-            EXPECT_EQ(child->parent, clone);
-            EXPECT_EQ(child->parentRef.guid, clone->guid);
-            EXPECT_EQ(clone->comp<VSelection>()->selections.random.shared.occurrenceRows()[i].childGuid, child->guid);
+        ASSERT_EQ(clone->children().size(), 2u);
+        for (size_t i = 0; i < clone->children().size(); ++i) {
+            const auto& child = clone->children()[i];
+            EXPECT_NE(child->guid(), root->children()[i]->guid());
+            EXPECT_EQ(child->parent(), clone);
+            EXPECT_EQ(child->parentRef.guid, clone->guid());
+            EXPECT_EQ(clone->comp<VSelection>()->selections.random.shared.occurrenceRows()[i].childGuid, child->guid());
         }
-        const QUuid guid = clone->guid;
+        const QUuid guid = clone->guid();
         ASSERT_TRUE(UndoRedoManager::instance().undo());
         EXPECT_EQ(pm.findItemByGuid(guid), nullptr);
         ASSERT_TRUE(UndoRedoManager::instance().redo());
@@ -96,12 +96,12 @@ TEST_F(NewObjectNamingTest, DuplicateUnicodeAndSanitizedNamesPersistWithIndepend
                             QString(128, QChar(0x97f3))}) {
         auto* item = pm.createItem(layer_, name, ProjectItem::Type::Sound);
         ASSERT_NE(item, nullptr);
-        expected.insert(item->guid, item->name);
+        expected.insert(item->guid(), item->name());
     }
     auto* duplicate = pm.createItem(layer_, QStringLiteral("Temporary"), ProjectItem::Type::Sound);
     ASSERT_NE(duplicate, nullptr);
     ASSERT_TRUE(pm.renameItem(duplicate, QStringLiteral("\u811a\u6b65")));
-    expected.insert(duplicate->guid, duplicate->name);
+    expected.insert(duplicate->guid(), duplicate->name());
     const QString projectPath = pm.currentProject()->projectPath;
     ASSERT_TRUE(pm.saveProject()) << errors_.join(QLatin1Char('\n')).toStdString();
     ASSERT_TRUE(pm.closeProject());
@@ -109,7 +109,7 @@ TEST_F(NewObjectNamingTest, DuplicateUnicodeAndSanitizedNamesPersistWithIndepend
     for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
         auto* item = pm.findItemByGuid(it.key());
         ASSERT_NE(item, nullptr);
-        EXPECT_EQ(item->name, it.value());
+        EXPECT_EQ(item->name(), it.value());
     }
 }
 

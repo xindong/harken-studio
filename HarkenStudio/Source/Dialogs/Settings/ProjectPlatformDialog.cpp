@@ -24,6 +24,7 @@ ProjectPlatformDialog::ProjectPlatformDialog(QWidget* parent)
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     auto* body = new QWidget(scroll);
     scroll->setWidget(body);
+    body->setAutoFillBackground(false);
     auto* content = new QHBoxLayout(body);
     content->setContentsMargins(0, 0, 0, 0);
     content->setSpacing(0);

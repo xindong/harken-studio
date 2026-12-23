@@ -6,16 +6,12 @@
 
 namespace harken::studio::AuthoringPolicy {
 
-using ObjectResolver = std::function<const ProjectItem*(uint32_t)>;
-
 bool supportsObjectColorEditing();
 TimelineValidation validateTemplate(const QJsonObject& templateData);
 TimelineValidation validateTimeline(const ProjectItem& item,
-                                    const TimelineItemResolver& resolve,
-                                    const ObjectResolver& resolveObject = {});
+                                    const TimelineItemResolver& resolve);
 TimelineValidation validateNewSubtree(const ProjectItem& item,
                                       const ProjectItem* destinationParent,
-                                      const TimelineItemResolver& resolve,
-                                      const ObjectResolver& resolveObject = {});
+                                      const TimelineItemResolver& resolve);
 
 }

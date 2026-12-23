@@ -1,54 +1,24 @@
 
 #include "../CommandSchemas.h"
+#include "../RuntimeU64Json.h"
 #include "../IPC/DesktopCommandSchemas.h"
 #include "../ActionManager.h"
 #include "../AudioEngine.h"
 #include "../ProjectManager.h"
 #include "../HarkenMath.h"
 #include "AdvancedActionResult.h"
-#include "ActionSelectors.h"
 #include "RuntimeBridge/PlaybackBridge.h"
+#include "../CommandErrors.h"
 #include <QJsonArray>
 #include <algorithm>
 #include <cmath>
-
-namespace harken::studio { ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path); }
 
 namespace harken::studio {
 
 
 static ActionResult engineNotAvailable()
 {
-    return {false, {}, "ENGINE_NOT_AVAILABLE", "AudioEngine not available"};
-}
-
-static QJsonValue exactUint64Json(uint64_t value)
-{
-    constexpr uint64_t kMaximumExactJsonInteger = (uint64_t{1} << 53) - 1;
-    if (value <= kMaximumExactJsonInteger)
-        return QJsonValue(static_cast<qint64>(value));
-    return QJsonValue(QString::number(value));
-}
-
-static bool parseExactPositiveUint64(const QJsonValue& value, uint64_t& parsed)
-{
-    if (value.isString()) {
-        bool ok = false;
-        const qulonglong id = value.toString().toULongLong(&ok, 10);
-        if (!ok || id == 0)
-            return false;
-        parsed = static_cast<uint64_t>(id);
-        return true;
-    }
-
-    constexpr double kMaximumExactJsonInteger = 9007199254740991.0;
-    const double number = value.toDouble(0.0);
-    if (!std::isfinite(number) || number <= 0.0
-        || number > kMaximumExactJsonInteger || std::trunc(number) != number) {
-        return false;
-    }
-    parsed = static_cast<uint64_t>(number);
-    return true;
+    return {false, {}, CommandError::kEngineNotAvailable, "AudioEngine not available"};
 }
 
 static bool parseOptionalBool(const QJsonObject& args, const char* name,
@@ -117,39 +87,39 @@ ActionResult AdvancedActionDetail::fromEngineResult(
     if (result == harken::studio::bridge::kEngineOk)
         return {true, successData};
 
-    QString errorCode = QStringLiteral("ENGINE_ERROR");
+    QString errorCode = CommandError::kEngineError;
     QString errorMessage = QStringLiteral("%1 failed (engine result %2)")
                                .arg(operation)
                                .arg(signedResult);
     if (result == harken::studio::bridge::kEngineNotInit) {
         if (engineInitialized) {
-            errorCode = QStringLiteral("NOT_AVAILABLE");
+            errorCode = CommandError::kNotAvailable;
             errorMessage = QStringLiteral("%1 is not available in the current engine path")
                                .arg(operation);
         } else {
-            errorCode = QStringLiteral("NOT_INIT");
+            errorCode = CommandError::kNotInit;
             errorMessage = QStringLiteral("Audio engine not initialized");
         }
     } else if (result == harken::studio::bridge::kEngineInvalidArg) {
-        errorCode = QStringLiteral("INVALID_PARAM");
+        errorCode = CommandError::kInvalidArguments;
     } else if (result == harken::studio::bridge::kEngineUnknownId) {
-        errorCode = QStringLiteral("UNKNOWN_ID");
+        errorCode = CommandError::kUnknownId;
     } else if (result == harken::studio::bridge::kEngineStaleHandle) {
-        errorCode = QStringLiteral("STALE_HANDLE");
+        errorCode = CommandError::kStaleHandle;
     } else if (result == harken::studio::bridge::kEngineNoVoice) {
-        errorCode = QStringLiteral("NO_VOICE");
+        errorCode = CommandError::kNoVoice;
     } else if (result == harken::studio::bridge::kEngineBackpressure) {
         errorCode = QStringLiteral("BACKPRESSURE");
     } else if (result == harken::studio::bridge::kEngineInUse) {
-        errorCode = QStringLiteral("IN_USE");
+        errorCode = CommandError::kInUse;
     } else if (result == harken::studio::bridge::kEngineSendCycle) {
-        errorCode = QStringLiteral("SEND_CYCLE");
+        errorCode = CommandError::kSendCycle;
     } else if (result == harken::studio::bridge::kEngineCapabilityUnavailable) {
-        errorCode = QStringLiteral("NOT_AVAILABLE");
+        errorCode = CommandError::kNotAvailable;
     } else if (result == harken::studio::bridge::kEngineRuntimeRecreateRequired) {
-        errorCode = QStringLiteral("RUNTIME_RECREATE_REQUIRED");
+        errorCode = CommandError::kRuntimeRecreateRequired;
     } else if (result == harken::studio::bridge::kEngineDeviceError) {
-        errorCode = QStringLiteral("DEVICE_ERROR");
+        errorCode = CommandError::kDeviceError;
     }
     return {false, successData, errorCode, errorMessage};
 }
@@ -168,11 +138,11 @@ void registerAdvancedActions(ActionManager& mgr,
         def.handler = [engine](const QJsonObject& args) -> ActionResult {
             if (!engine) return engineNotAvailable();
             if (!engine->isInitialized() || engine->isSimulationMode())
-                return {false, {}, "ENGINE_NOT_INITIALIZED", "Audio runtime is not initialized"};
+                return {false, {}, CommandError::kEngineNotInitialized, "Audio runtime is not initialized"};
             float volume = args["volume"].toDouble(1.0);
             int fadeMs = args["fade_ms"].toInt(0);
             if (!engine->setMasterVolume(volume, fadeMs))
-                return {false, {}, "SET_MASTER_VOLUME_FAILED", "The runtime rejected the master volume"};
+                return {false, {}, CommandError::kSetMasterVolumeFailed, "The runtime rejected the master volume"};
             return {true, QJsonObject{{"volume", engine->masterVolume()}}};
         };
         mgr.registerAction(def);
@@ -189,7 +159,7 @@ void registerAdvancedActions(ActionManager& mgr,
             if (!engine) return engineNotAvailable();
             uint64_t gameObjId = 0;
             if (!parseExactPositiveUint64(args["game_object_id"], gameObjId))
-                return {false, {}, "INVALID_PARAM", "game_object_id must be a positive exact uint64 number or decimal string"};
+                return {false, {}, CommandError::kInvalidArguments, "game_object_id must be a positive exact uint64 number or decimal string"};
             float volume = static_cast<float>(args["volume"].toDouble(1.0));
             const auto result = engine->setGameObjectVolume(gameObjId, volume);
             return AdvancedActionDetail::fromEngineResult(
@@ -212,7 +182,7 @@ void registerAdvancedActions(ActionManager& mgr,
             if (!engine) return engineNotAvailable();
             uint64_t gameObjId = 0;
             if (!parseExactPositiveUint64(args["game_object_id"], gameObjId))
-                return {false, {}, "INVALID_PARAM", "game_object_id must be a positive exact uint64 number or decimal string"};
+                return {false, {}, CommandError::kInvalidArguments, "game_object_id must be a positive exact uint64 number or decimal string"};
             bool mute = args["mute"].toBool(false);
             const auto result = engine->setGameObjectMute(gameObjId, mute);
             return AdvancedActionDetail::fromEngineResult(
@@ -235,28 +205,23 @@ void registerAdvancedActions(ActionManager& mgr,
             if (!engine) return engineNotAvailable();
             bool snapToMarker = false;
             if (!parseOptionalBool(args, "snap_to_marker", snapToMarker))
-                return {false, {}, "INVALID_PARAM", "snap_to_marker must be a boolean"};
+                return {false, {}, CommandError::kInvalidArguments, "snap_to_marker must be a boolean"};
             if (snapToMarker) {
                 return {false, {}, "UNSUPPORTED", "snap_to_marker is not supported: Action seek is time-based only (audio sources carry no marker data)"};
             }
             uint64_t actionHandle = 0;
             if (!parseExactPositiveUint64(args["action_handle"], actionHandle))
-                return {false, {}, "INVALID_PARAM", "action_handle must be a positive exact uint64 number or decimal string"};
-            QString name = args["name"].toString();
-            if (!name.isEmpty()) {
-                auto sel = harken::studio::resolveSelector(name);
-                if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
-                name = sel.name;
-            }
+                return {false, {}, CommandError::kInvalidArguments, "action_handle must be a positive exact uint64 number or decimal string"};
+            const QString name = args["name"].toString();
             const QJsonValue positionValue = args["position"];
             if (!positionValue.isDouble())
-                return {false, {}, "INVALID_PARAM", "position must be a finite number"};
+                return {false, {}, CommandError::kInvalidArguments, "position must be a finite number"};
             const double pos = positionValue.toDouble();
             if (!std::isfinite(pos))
-                return {false, {}, "INVALID_PARAM", "position must be a finite number"};
+                return {false, {}, CommandError::kInvalidArguments, "position must be a finite number"};
             bool relative = false;
             if (!parseOptionalBool(args, "is_relative", relative))
-                return {false, {}, "INVALID_PARAM", "is_relative must be a boolean"};
+                return {false, {}, CommandError::kInvalidArguments, "is_relative must be a boolean"};
 
             const auto result = engine->seekAction(
                 static_cast<quintptr>(actionHandle), name, pos, relative);
@@ -289,7 +254,7 @@ void registerAdvancedActions(ActionManager& mgr,
             if (!engine) return engineNotAvailable();
             uint64_t operationId = 0;
             if (!parseExactPositiveUint64(args["seek_operation_id"], operationId))
-                return {false, {}, "INVALID_PARAM", "seek_operation_id must be a positive exact uint64 number or decimal string"};
+                return {false, {}, CommandError::kInvalidArguments, "seek_operation_id must be a positive exact uint64 number or decimal string"};
             harken::studio::bridge::ActionSeekInfo info;
             const auto queryResult = engine->queryActionSeek(operationId, info);
             if (queryResult != harken::studio::bridge::kEngineOk) {
@@ -323,7 +288,7 @@ void registerAdvancedActions(ActionManager& mgr,
             if (!engine) return engineNotAvailable();
             uint64_t operationId = 0;
             if (!parseExactPositiveUint64(args["seek_operation_id"], operationId))
-                return {false, {}, "INVALID_PARAM", "seek_operation_id must be a positive exact uint64 number or decimal string"};
+                return {false, {}, CommandError::kInvalidArguments, "seek_operation_id must be a positive exact uint64 number or decimal string"};
             const auto result = engine->releaseActionSeek(operationId);
             return AdvancedActionDetail::fromEngineResult(
                 engine->isInitialized(), result,
@@ -342,17 +307,12 @@ void registerAdvancedActions(ActionManager& mgr,
         def.paramSchema = QJsonObject{{"preset_name", "string"}};
         def.undoable = false;
         def.handler = [](const QJsonObject& args) -> ActionResult {
-            QString presetName = args["preset_name"].toString();
-            {
-                auto sel = harken::studio::resolveSelector(presetName);
-                if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
-                presetName = sel.name;
-            }
+            const QString presetName = args["preset_name"].toString();
             if (presetName.isEmpty())
-                return {false, {}, "INVALID_PARAM", "preset_name required"};
+                return {false, {}, CommandError::kInvalidArguments, "preset_name required"};
             harken::studio::bridge::ModulatorPresetDesc presetDesc;
             if (!harken::studio::bridge::findModulatorPreset(presetName, presetDesc))
-                return {false, {}, "NOT_FOUND",
+                return {false, {}, CommandError::kNotFound,
                     QString("Modulator preset '%1' not found").arg(presetName)};
             const harken::studio::bridge::ModulatorPresetDesc* preset = &presetDesc;
             static const char* typeNames[] = { "lfo", "envelope", "time", "step" };
@@ -418,14 +378,9 @@ void registerAdvancedActions(ActionManager& mgr,
         def.paramSchema = QJsonObject{{"preset_name", "string"}, {"type", "string"}, {"category", "string"}, {"scope", "int"}, {"params", "object"}, {"binding", "object"}};
         def.undoable = false;
         def.handler = [](const QJsonObject& args) -> ActionResult {
-            QString presetName = args["preset_name"].toString();
-            {
-                auto sel = harken::studio::resolveSelector(presetName);
-                if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
-                presetName = sel.name;
-            }
+            const QString presetName = args["preset_name"].toString();
             if (presetName.isEmpty())
-                return {false, {}, "INVALID_PARAM", "preset_name required"};
+                return {false, {}, CommandError::kInvalidArguments, "preset_name required"};
             QString typeName = args["type"].toString();
             uint8_t modType = 255;
             if (typeName == "lfo")        modType = 0;
@@ -433,7 +388,7 @@ void registerAdvancedActions(ActionManager& mgr,
             else if (typeName == "time")     modType = 2;
             else if (typeName == "step")     modType = 3;
             if (modType > 3)
-                return {false, {}, "INVALID_PARAM", "type required: lfo, envelope, time, step"};
+                return {false, {}, CommandError::kInvalidArguments, "type required: lfo, envelope, time, step"};
             harken::studio::bridge::ModulatorPresetDesc preset;
             preset.name = presetName;
             preset.category = args["category"].toString("User");
@@ -481,7 +436,7 @@ void registerAdvancedActions(ActionManager& mgr,
             preset.bindMappedMax   = static_cast<float>(bindingObj["mapped_max"].toDouble(1.0));
             bool ok = harken::studio::bridge::saveModulatorUserPreset(preset);
             if (!ok)
-                return {false, {}, "PRESET_FULL", "Max user presets reached for this modulator type"};
+                return {false, {}, CommandError::kPresetFull, "Max user presets reached for this modulator type"};
             static const char* typeNames[] = { "lfo", "envelope", "time", "step" };
             return {true, QJsonObject{
                 {"preset_name", presetName},
@@ -498,14 +453,9 @@ void registerAdvancedActions(ActionManager& mgr,
         def.paramSchema = QJsonObject{{"preset_name", "string"}, {"type", "string"}};
         def.undoable = false;
         def.handler = [](const QJsonObject& args) -> ActionResult {
-            QString presetName = args["preset_name"].toString();
-            {
-                auto sel = harken::studio::resolveSelector(presetName);
-                if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
-                presetName = sel.name;
-            }
+            const QString presetName = args["preset_name"].toString();
             if (presetName.isEmpty())
-                return {false, {}, "INVALID_PARAM", "preset_name required"};
+                return {false, {}, CommandError::kInvalidArguments, "preset_name required"};
             QString typeName = args["type"].toString();
             uint8_t modType = 255;
             if (typeName == "lfo")        modType = 0;
@@ -513,10 +463,10 @@ void registerAdvancedActions(ActionManager& mgr,
             else if (typeName == "time")     modType = 2;
             else if (typeName == "step")     modType = 3;
             if (modType > 3)
-                return {false, {}, "INVALID_PARAM", "type required: lfo, envelope, time, step"};
+                return {false, {}, CommandError::kInvalidArguments, "type required: lfo, envelope, time, step"};
             bool ok = harken::studio::bridge::deleteModulatorUserPreset(modType, presetName);
             if (!ok)
-                return {false, {}, "NOT_FOUND", "Preset not found or is a factory preset"};
+                return {false, {}, CommandError::kNotFound, "Preset not found or is a factory preset"};
             static const char* typeNames[] = { "lfo", "envelope", "time", "step" };
             return {true, QJsonObject{
                 {"preset_name", presetName},

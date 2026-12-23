@@ -1,5 +1,7 @@
 #include "ValueSegmentedControl.h"
 
+#include "Core/QtControlSkin.h"
+
 #include <QEvent>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -113,7 +115,7 @@ void ValueSegmentedControl::setSegments(const std::vector<SegmentSpec>& segments
         decrementButton_ = stepButton(Qt::LeftArrow, -1, tr("Decrease value"));
         incrementButton_ = stepButton(Qt::RightArrow, 1, tr("Increase value"));
         countLabel_ = new QLabel(host);
-        countLabel_->setProperty("textRole", QStringLiteral("secondary"));
+        countLabel_->setProperty("textRole", QStringLiteral("primary"));
         countLabel_->setAttribute(Qt::WA_TransparentForMouseEvents);
         hostLayout->addWidget(decrementButton_, 0, 1);
         hostLayout->addWidget(countLabel_, 0, 2, Qt::AlignCenter);
@@ -248,6 +250,9 @@ void ValueSegmentedControl::refreshSegments()
     const int index = numericIndex();
     if (index < 0)
         return;
+    for (QWidget* content : {static_cast<QWidget*>(countLabel_), static_cast<QWidget*>(decrementButton_),
+                             static_cast<QWidget*>(incrementButton_)})
+        QtControlSkin::setSemanticProperty(content, "onSwitchTarget", onNumeric);
     const qlonglong shown = displayedNumeric().toLongLong();
     countLabel_->setText(QString::number(shown));
     const bool steppersFit = segments_[static_cast<size_t>(index)].button->width()

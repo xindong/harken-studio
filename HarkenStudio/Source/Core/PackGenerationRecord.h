@@ -3,6 +3,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
+#include <QUuid>
 #include <QVector>
 #include <atomic>
 #include <cstdint>
@@ -54,7 +55,7 @@ struct PackBuildObservation
 struct PackGenerationRecord
 {
     QString packName;
-    uint32_t objectID = 0;
+    QUuid objectGuid;
     QString source;
     QString platform;
     QString language;

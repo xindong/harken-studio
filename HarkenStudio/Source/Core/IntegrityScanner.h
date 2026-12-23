@@ -36,7 +36,6 @@ public:
     {
         RefKind  kind = RefKind::OutputBus;
         QUuid    sourceGuid;
-        uint32_t sourceBusId = 0;
         QString  sourceName;
         QString  detail;
         QString  missingTarget;

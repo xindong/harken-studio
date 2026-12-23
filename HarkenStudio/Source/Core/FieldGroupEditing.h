@@ -12,6 +12,7 @@
 
 namespace harken::studio {
 
+struct ObjectChanges;
 struct ProjectData;
 struct ProjectItem;
 
@@ -57,10 +58,18 @@ struct ClearFieldGroupFieldOverride {
 
 struct ClearConversionFieldGroupOverride {};
 
+struct SetMediaLoadingField {
+    MediaLoadingField field;
+    bool value;
+};
+
+struct ClearMediaLoadingOverride {};
+
 using FieldGroupEditOperation = std::variant<
     SetFieldGroupMode, RebuildLocalFieldGroup,
     SetFieldGroupField, ReplaceFieldGroupSends, ReplaceFieldGroupSidechains, ReplaceFieldGroupEffects,
-    SetConversionFieldGroup, ClearFieldGroupFieldOverride, ClearConversionFieldGroupOverride>;
+    SetConversionFieldGroup, ClearFieldGroupFieldOverride, ClearConversionFieldGroupOverride,
+    SetMediaLoadingField, ClearMediaLoadingOverride>;
 
 struct FieldGroupEditRequest {
     QUuid definition;
@@ -142,9 +151,12 @@ FieldGroupEditResult prepareFieldGroupRestore(
     const std::optional<DefinitionFieldGroups>& expectedBefore = {});
 
 FieldGroupProjectValidation validateFieldGroupProject(
-    ProjectData& project,
+    const ProjectData& project,
     std::span<const FieldGroupDefinitionSnapshot> replacements = {},
     std::span<const FieldGroupParentSnapshot> parents = {},
     std::span<const FieldGroupCopySnapshot> copies = {});
+
+FieldGroupProjectValidation validateFieldGroupChanges(const ProjectData& project,
+                                                      const ObjectChanges& changes);
 
 }

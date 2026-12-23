@@ -189,15 +189,6 @@ TimelineValidation TimelineValidation::failure(TimelineError error,
     return {error, message, index};
 }
 
-bool ClipLedger::restore(const ClipLedger& saved)
-{
-    ClipLedger next = saved;
-    next.occurrenceOrdinalHighWater = std::max(next.occurrenceOrdinalHighWater, occurrenceOrdinalHighWater);
-    if (*this == next) return false;
-    *this = std::move(next);
-    return true;
-}
-
 QJsonArray ClipLedger::toJson() const
 {
     QJsonArray json;

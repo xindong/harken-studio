@@ -47,7 +47,7 @@ protected:
 
 private:
     void installFocusFilter(QObject* object);
-    void refreshPreset();
+    void refreshConversion();
     void updateConversionState();
     void refreshRules();
     void refreshResults();

@@ -47,7 +47,6 @@ class NodePin : public QGraphicsItem
 public:
     enum Type { Input, Output };
 
-    enum class Domain : uint8_t { Audio, Control, Value };
     enum class ConnectState : uint8_t { None, Ok, Bad };
 
     NodePin(Type type, QGraphicsItem* parent = nullptr);
@@ -59,16 +58,12 @@ public:
     QPointF scenePos() const;
     void refreshMetrics();
 
-    void    setDomain(Domain domain);
-    Domain  domain() const { return domain_; }
 
     void         setConnectState(ConnectState state);
     ConnectState connectState() const { return connectState_; }
     void setChainVisibility(std::optional<Qt::CheckState> state, bool toggleEnabled = true);
     std::optional<Qt::CheckState> chainVisibility() const { return chainVisibility_; }
     void setConnectionDragging(bool dragging);
-    void setPlaybackActive(bool active) { if (playbackActive_ != active) { playbackActive_ = active; update(); } }
-    bool playbackActive() const { return playbackActive_; }
 
     QRectF boundingRect() const override;
     QPainterPath shape() const override;
@@ -84,10 +79,8 @@ private:
     qreal radius_ = 0;
     qreal hitRadius_ = 0;
     QList<ConnectionPath*> connections_;
-    Domain       domain_       = Domain::Audio;
     ConnectState connectState_ = ConnectState::None;
     bool         hovered_      = false;
-    bool playbackActive_ = false;
     std::optional<Qt::CheckState> chainVisibility_;
     bool chainToggleEnabled_ = true;
     bool connectionDragging_ = false;
@@ -124,6 +117,8 @@ public:
     QColor titleColor() const { return titleColor_; }
     QString displayTitle() const { return titleDirty_ ? title_ + QStringLiteral(" *") : title_; }
     QRectF titleRect() const;
+    void setAuditionTarget(bool target, bool locked = false);
+    QRectF auditionIconRect() const;
     void beginTitleEditing();
     void finishTitleEditing(bool committed);
     bool isTitleEditing() const { return titleEditing_; }
@@ -137,16 +132,10 @@ public:
     void setRouteGainMode(bool enabled);
     bool routeGainMode() const { return routeGainMode_; }
 
-    uint32_t objectID() const { return objectID_; }
-    void setObjectID(uint32_t id) { objectID_ = id; }
+    QUuid objectGuid() const { return objectGuid_; }
+    void setObjectGuid(const QUuid& guid) { objectGuid_ = guid; }
 
-    void setSandboxBypassed(bool bypassed) { sandboxBypassed_ = bypassed; update(); }
-    bool isSandboxBypassed() const { return sandboxBypassed_; }
 
-    void setOverrideBadge(bool on)        { overrideBadge_ = on;  update(); }
-    void setReceiveBadge(int count)       { receiveBadge_ = count; update(); }
-    bool overrideBadge() const            { return overrideBadge_; }
-    int  receiveBadge() const             { return receiveBadge_; }
 
     void setDropFeedback(DropFeedback feedback);
     DropFeedback dropFeedback() const { return dropFeedback_; }
@@ -159,6 +148,7 @@ public:
 
     void setItemType(std::optional<ProjectItem::Type> t) { itemType_ = t; update(); }
     std::optional<ProjectItem::Type> itemType() const { return itemType_; }
+    void setIconLogicalId(const QString& id) { if (iconLogicalId_ != id) { iconLogicalId_ = id; update(); } }
 
     void setBlueprintWaveformMode(bool on);
     bool blueprintWaveformMode() const     { return blueprintWaveformMode_; }
@@ -192,7 +182,6 @@ public:
 
     std::optional<NodeContentField> contentFieldAt(const QPointF& localPos) const;
 
-    void setWaveformPeaks(const std::vector<float>& peaks);
 
     void setWaveformPeakData(std::shared_ptr<const WaveformPeakData> data,
                              std::optional<SourceWaveformView> view = {});
@@ -219,15 +208,15 @@ public:
 protected:
     void mousePressEvent(QGraphicsSceneMouseEvent* event) override;
     void mouseReleaseEvent(QGraphicsSceneMouseEvent* event) override;
-    void hoverEnterEvent(QGraphicsSceneHoverEvent* event) override;
-    void hoverLeaveEvent(QGraphicsSceneHoverEvent* event) override;
 
 private:
     QString title_;
     bool titleDirty_ = false;
+    bool auditionTarget_ = false;
+    bool auditionTargetLocked_ = false;
     QColor titleColor_;
     std::optional<ProjectItem::Type> itemType_;
-    bool    hovered_ = false;
+    QString iconLogicalId_;
     bool    routeGainMode_ = false;
     QList<NodePin*> inputs_;
     QList<NodePin*> outputs_;
@@ -239,8 +228,8 @@ private:
     QGraphicsProxyWidget* titleProxy_ = nullptr;
     float width_;
     float paintMargin_ = 0;
+    qreal portShellThickness_;
     float height_ = 100.0f;
-    bool sandboxBypassed_ = false;
     QPointF pressPos_;
     bool    blueprintGridSnap_ = false;
     double  blueprintGridCell_ = 20.0;
@@ -249,10 +238,8 @@ private:
     DropFeedback dropFeedback_ = DropFeedback::None;
     QGraphicsRectItem* dropOverlay_ = nullptr;
     bool playbackActive_ = false;
-    bool overrideBadge_ = false;
-    int  receiveBadge_ = 0;
     NodeRole role_ = NodeRole::Self;
-    uint32_t objectID_ = 0;
+    QUuid objectGuid_;
 
     NodeContentInfo contentInfo_;
     NodeContentFields contentFields_ = kAllNodeContentFields;
@@ -265,7 +252,6 @@ private:
     std::function<NodeContentPresentation()> contentPresentationFactory_;
     std::optional<NodeContentPresentation> contentPresentation_;
 
-    std::vector<float> waveformPeaks_;
 
     std::shared_ptr<const WaveformPeakData> waveformPeakData_;
     std::optional<SourceWaveformView> waveformView_;
@@ -273,10 +259,13 @@ private:
     void updateContentHeight();
     void refreshContentVisibility_();
     void retireContentProxy_();
+    qreal overviewTitleScale(const QFont& font) const;
+    QRectF titleContentRect() const;
     QRectF titleEditorRect() const;
+    QRectF portShellRect(NodePin::Type type) const;
+    QRectF nodeRectWithShells() const;
 
     void paintContentBody(QPainter* painter, float bodyTop) const;
-    QPainterPath routeGainShape(qreal inset) const;
     void paintWaveform(QPainter* painter, const QRectF& rect) const;
 
     CanvasFlowDirection flowDir_ = CanvasFlowDirection::LR;

@@ -14,12 +14,12 @@
 #include <QButtonGroup>
 #include <QEvent>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QToolButton>
-#include <QVBoxLayout>
 
 #include <algorithm>
 
@@ -29,6 +29,7 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
     : QWidget(parent)
 {
     setObjectName(QStringLiteral("BlueprintPanel"));
+    setAttribute(Qt::WA_StyledBackground);
     canvas_ = new BlueprintCanvasWidget(this);
 
     auto* toolbar = new QFrame(this);
@@ -123,7 +124,6 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
         canvas_->setNodeContentFields((current & fields) == fields
             ? current & ~fields : current | fields);
     });
-    canvas_->installEventFilter(this);
     for (auto* button : {filterButton_, visibilityButton_}) {
         button->setAccessibleName(button->text());
         button->setToolTip(button->text());
@@ -218,15 +218,19 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
     barLayout->addStretch(1);
     barLayout->addWidget(zoomButton_);
 
-    auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(0);
-    layout->addSpacing(0);
-    layout->addWidget(canvas_, 1);
-    layout->addWidget(statusBar, 0);
     meter_ = new MeterPanel(this, MeterPanel::Presentation::Embedded);
     meter_->setObjectName(QStringLiteral("BlueprintPeakMeter"));
     connect(meter_, &MeterPanel::detachRequested, this, &BlueprintPanel::meterDetachRequested);
+
+    auto* layout = new QGridLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addWidget(meter_, 0, 0, 2, 1);
+    layout->addWidget(toolbar, 0, 1);
+    layout->addWidget(canvas_, 1, 1);
+    layout->addWidget(statusBar, 2, 0, 1, 2);
+    layout->setRowStretch(1, 1);
+    layout->setColumnStretch(1, 1);
     meterResizeHandle_ = new QWidget(this);
     meterResizeHandle_->setObjectName(QStringLiteral("BlueprintMeterResizeHandle"));
     meterResizeHandle_->setCursor(Qt::SplitHCursor);
@@ -238,12 +242,11 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
     connect(meter_, &MeterPanel::expandedChanged, this, [this](bool expanded) {
         resizingMeter_ = false;
         meterResizeHandle_->setVisible(expanded);
-        positionOverlays_();
+        positionMeterHandle_();
     });
-    setMinimumHeight(meter_->minimumHeight() + statusBar->height());
     updateHeaderHeight_();
     connect(meter_, &MeterPanel::embeddedHeaderHeightChanged, this, &BlueprintPanel::updateHeaderHeight_);
-    positionOverlays_();
+    positionMeterHandle_();
 
     connect(canvas_, &BlueprintCanvasView::zoomChanged,
             this, &BlueprintPanel::updateZoomText_);
@@ -254,7 +257,7 @@ void BlueprintPanel::refreshIcons_()
     auto& theme = ThemeManager::instance();
     const auto refresh = [&theme](QToolButton* button, const char* asset) {
         const ThemeAssetVariant variant{button->iconSize(), button->devicePixelRatioF(), 0,
-            button->isChecked() ? theme.colors().accent : QColor()};
+            button->isChecked() ? theme.colors().activated : QColor()};
         button->setIcon(theme.resolveIcon(QString::fromLatin1(asset), variant).icon);
     };
     refresh(selectButton_, ThemeAssetIds::BlueprintSelect);
@@ -291,34 +294,15 @@ void BlueprintPanel::openMenu_(QMenu* menu, QToolButton* button)
 
 void BlueprintPanel::updateHeaderHeight_()
 {
-    const int height = meter_->embeddedHeaderHeight();
-    toolbar_->setFixedHeight(height);
-    layout()->itemAt(0)->spacerItem()->changeSize(0, height, QSizePolicy::Minimum, QSizePolicy::Fixed);
-    layout()->invalidate();
+    toolbar_->setFixedHeight(meter_->embeddedHeaderHeight());
 }
 
-void BlueprintPanel::positionOverlays_()
+void BlueprintPanel::positionMeterHandle_()
 {
-    if (!meter_ || !meterResizeHandle_)
-        return;
-    const int toolbarMinimumWidth = toolbar_->minimumSizeHint().width();
-    setMinimumWidth(meter_->minimumWidth() + toolbarMinimumWidth);
-    const int meterWidth = std::clamp(meter_->sizeHint().width(), meter_->minimumWidth(),
-        std::max(meter_->minimumWidth(), width() - toolbarMinimumWidth));
-    meter_->setGeometry(0, 0, meterWidth, canvas_->geometry().bottom() + 1);
-    toolbar_->setGeometry(meterWidth, 0, width() - meterWidth, toolbar_->height());
-    meterResizeHandle_->setGeometry(meterWidth - 3, 0, 6, meter_->height());
+    const QRect meter = meter_->geometry();
+    meterResizeHandle_->setGeometry(meter.right() + 1 - 3, meter.top(), 6, meter.height());
     meterResizeHandle_->raise();
-    const QPoint viewportOrigin = canvas_->viewport()->mapTo(this, QPoint());
-    canvas_->setNavigationViewportMargins(QMargins(
-        std::max(0, meter_->geometry().right() + 1 - viewportOrigin.x())
-            + (meterResizeHandle_->isHidden() ? 0 : 3), 0, 0, 0));
-}
-
-void BlueprintPanel::resizeEvent(QResizeEvent* event)
-{
-    QWidget::resizeEvent(event);
-    positionOverlays_();
+    canvas_->setNavigationViewportMargins(QMargins(meterResizeHandle_->isHidden() ? 0 : 3, 0, 0, 0));
 }
 
 bool BlueprintPanel::eventFilter(QObject* watched, QEvent* event)
@@ -329,9 +313,9 @@ bool BlueprintPanel::eventFilter(QObject* watched, QEvent* event)
         if (button->rect().contains(button->mapFromGlobal(position)))
             static_cast<QMenu*>(watched)->setAttribute(Qt::WA_NoMouseReplay);
     }
-    if ((watched == canvas_ || watched == meter_) && (event->type() == QEvent::Resize || event->type() == QEvent::Move
+    if (watched == meter_ && (event->type() == QEvent::Resize || event->type() == QEvent::Move
         || event->type() == QEvent::Show))
-        positionOverlays_();
+        positionMeterHandle_();
     if (watched == meterResizeHandle_) {
         if (event->type() == QEvent::Paint) {
             if (meterResizeHandle_->isEnabled() && meterResizeHandle_->underMouse()) {
@@ -339,7 +323,7 @@ bool BlueprintPanel::eventFilter(QObject* watched, QEvent* event)
                 const int borderWidth = ThemeManager::instance().metrics().borderWidth;
                 const int x = meter_->geometry().right() - meterResizeHandle_->x() - borderWidth + 1;
                 painter.fillRect(QRect(x, 0, borderWidth, meterResizeHandle_->height()),
-                                 ThemeManager::instance().colors().accent);
+                                 ThemeManager::instance().colors().activated);
             }
             return true;
         } else if (event->type() == QEvent::Enter || event->type() == QEvent::Leave) {
@@ -356,7 +340,7 @@ bool BlueprintPanel::eventFilter(QObject* watched, QEvent* event)
             const auto* mouse = static_cast<QMouseEvent*>(event);
             const int delta = mouse->globalPosition().toPoint().x() - meterPressX_;
             const int meterWidth = std::clamp(meterPressWidth_ + delta, meter_->minimumWidth(),
-                std::max(meter_->minimumWidth(), width() - toolbar_->minimumSizeHint().width()));
+                std::max(meter_->minimumWidth(), contentsRect().width() - toolbar_->minimumSizeHint().width()));
             meter_->setEmbeddedPreferredWidth(meterWidth);
             return true;
         } else if (event->type() == QEvent::MouseButtonRelease

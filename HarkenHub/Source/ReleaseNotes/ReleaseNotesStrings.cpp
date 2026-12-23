@@ -7,6 +7,7 @@ static const char* const kReleaseNotesStrings[] = {
     QT_TRANSLATE_NOOP("HubReleaseNotes", "Open projects without blocking the Hub window, using fast asynchronous launch checks and showing an immediate Opening... state on the clicked row."),
     QT_TRANSLATE_NOOP("HubReleaseNotes", "Add HarkenHubCLI.exe on Windows for synchronous terminal execution with direct exit codes, and support offline Studio ZIP installation, automatic version reset, and deleted project or Unity target cleanup in the CLI."),
     QT_TRANSLATE_NOOP("HubReleaseNotes", "On Windows, Hub updates taskbar shortcuts after an upgrade or a change of installation folder. They show the current icon and launch Hub from its current location."),
+    QT_TRANSLATE_NOOP("HubReleaseNotes", "When you open Hub after upgrading, review and accept the updated license agreement and privacy policy to continue."),
     QT_TRANSLATE_NOOP("HubReleaseNotes", "Add and refresh standalone Studio versions that use the legacy self-test, including Studio 0.9.4."),
     QT_TRANSLATE_NOOP("HubReleaseNotes", "On Windows, Hub starts in Dark mode until you choose a theme in Settings. The title bar shows the Hub icon and name, and upgrading refreshes the running Hub's taskbar icon."),
     QT_TRANSLATE_NOOP("HubReleaseNotes", "Windows setup can upgrade Hub while its first-use license agreement is open. The upgraded Hub still asks for consent on the next launch."),

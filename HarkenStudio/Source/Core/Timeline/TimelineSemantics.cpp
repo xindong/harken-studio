@@ -417,15 +417,15 @@ TimelineValidation validateProjectTimelineIdentities(
         stack.pop_back();
         if (!item || visited.contains(item)) continue;
         visited.insert(item);
-        if (item->guid.isNull())
+        if (item->guid().isNull())
             return TimelineValidation::failure(
                 TimelineError::EmptyGuid,
                 QStringLiteral("Project item GUID must not be empty"));
-        if (identities.contains(item->guid))
+        if (identities.contains(item->guid()))
             return TimelineValidation::failure(
                 TimelineError::DuplicateGuid,
                 QStringLiteral("Timeline entity GUIDs must be project-wide unique"));
-        identities.insert(item->guid);
+        identities.insert(item->guid());
         if (const VTrack* track = item->comp<VTrack>()) {
             const TimelineValidation validity = track->clips.validateStructure();
             if (!validity) return validity;
@@ -450,7 +450,7 @@ TimelineValidation validateProjectTimelineIdentities(
                 identities.insert(marker.markerGuid);
             }
         }
-        for (const auto& child : item->children) stack.push_back(child.get());
+        for (const auto& child : item->children()) stack.push_back(child.get());
     }
     return TimelineValidation::success();
 }

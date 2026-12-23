@@ -28,6 +28,7 @@ bool runtimeInit(const EngineSessionConfig& config);
 void runtimeTerm();
 bool runtimeIsActive();
 bool runtimeCaptureSnapshot(VnSnapshot& outSnapshot);
+VnResult runtimeCaptureBusStates(std::vector<VnBusState>& outStates);
 bool runtimeSetListenerTransform(VnVec3 position, VnVec3 forward, VnVec3 up);
 bool runtimeListenerTransform(VnVec3& position, VnVec3& forward);
 uint64_t runtimeCreatePreviewEmitter(EngineResult* outResult);

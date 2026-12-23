@@ -75,7 +75,7 @@ public:
     {
         auto& manager = ProjectManager::instance();
         const auto setReference = [](ObjectRefWidget* reference, const ProjectItem* item) {
-            reference->setCurrentObjectID(item ? item->objectID : 0);
+            reference->setCurrentGuid(item ? item->guid() : QUuid());
             if (item) reference->setFilterType(item->type);
         };
         setReference(variable_, manager.findItemByGuid(entry_.variableGuid));

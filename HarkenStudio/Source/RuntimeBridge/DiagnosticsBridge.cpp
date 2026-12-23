@@ -135,7 +135,46 @@ bool getDebugBuses(std::vector<DebugBusData>& out)
     VnSnapshot snapshot{};
     if (!capture(snapshot))
         return false;
-    mapSnapshotToDebugBuses(snapshot, out);
+    std::vector<VnBusState> busStates;
+    if (Detail::runtimeCaptureBusStates(busStates) != VN_OK)
+        return false;
+    out.reserve(busStates.size());
+    for (const auto& state : busStates)
+    {
+        DebugBusData d;
+        const auto rawId = fromNative(state.busId);
+        if (!harken::studio::types::IsNull(rawId))
+        {
+            d.busId = rawId;
+            d.busIdAvailable = kAvailable;
+        }
+        const bool inSnapshot = state.busIndex < VN_SNAPSHOT_MAX_BUSES
+            && state.busGeneration != 0
+            && snapshot.busIds[state.busIndex] == state.busId
+            && snapshot.busGenerations[state.busIndex] == state.busGeneration;
+        if (inSnapshot)
+        {
+            if (!harken::studio::types::IsNull(rawId))
+            {
+                d.peakL = snapshot.busChannelPeaks[state.busIndex * VN_MAX_CHANNELS];
+                d.peakR = snapshot.busChannelPeaks[state.busIndex * VN_MAX_CHANNELS
+                    + (snapshot.mixChannelCount == 1 ? 0 : 1)];
+                d.peakAvailable = kAvailable;
+            }
+            d.muted = ((snapshot.busMuteMask >> state.busIndex) & 1u) != 0u;
+            d.mutedAvailable = kAvailable;
+            d.soloed = ((snapshot.busSoloEffectiveMask >> state.busIndex) & 1u) != 0u;
+            d.soloedAvailable = kAvailable;
+        }
+        else if (!harken::studio::types::IsNull(rawId)
+                 && (state.flags & VN_BUS_STATE_VALID) != 0u)
+        {
+            d.peakL = state.peakPostEffects;
+            d.peakR = state.peakPostEffects;
+            d.peakAvailable = kAvailable;
+        }
+        out.push_back(d);
+    }
     return true;
 }
 
@@ -208,19 +247,18 @@ bool mapSnapshotToRenderPlan(const VnSnapshot& snapshot, RenderPlanInfo& out)
 {
     out = {};
     const uint32_t count = reportedBusRows(snapshot);
-    uint32_t live = 0;
+    out.busOrder.reserve(count);
     for (uint32_t i = 0; i < count; ++i)
     {
         const auto rawId = fromNative(snapshot.busIds[i]);
         if (harken::studio::types::IsNull(rawId))
             continue;
-        if (live >= 64u)
-            return false;
-        out.busOrder[live++] = rawId;
+        out.busOrder.push_back(rawId);
     }
-    if (live == 0)
+    if (out.busOrder.empty())
         return false;
 
+    const uint32_t live = static_cast<uint32_t>(out.busOrder.size());
     out.busCount = live;
     out.standardBusEnd = live;
     out.receiveBusEnd = live;
@@ -236,7 +274,28 @@ bool getRenderPlan(RenderPlanInfo& out)
     VnSnapshot snapshot{};
     if (!capture(snapshot))
         return false;
-    return mapSnapshotToRenderPlan(snapshot, out);
+    std::vector<VnBusState> busStates;
+    if (Detail::runtimeCaptureBusStates(busStates) != VN_OK)
+        return false;
+    out.busOrder.reserve(busStates.size());
+    for (const auto& state : busStates)
+    {
+        const auto rawId = fromNative(state.busId);
+        if (harken::studio::types::IsNull(rawId))
+            continue;
+        out.busOrder.push_back(rawId);
+    }
+    if (out.busOrder.empty())
+        return false;
+
+    const uint32_t live = static_cast<uint32_t>(out.busOrder.size());
+    out.busCount = live;
+    out.standardBusEnd = live;
+    out.receiveBusEnd = live;
+    out.version = static_cast<uint32_t>(
+        std::min<uint64_t>(snapshot.topologyPlanCount, UINT32_MAX));
+    out.valid = true;
+    return true;
 }
 
 bool getJobStats(JobStatsInfo& out)

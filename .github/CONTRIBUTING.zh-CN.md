@@ -4,10 +4,6 @@
 
 本仓库的贡献活动适用以下规则。提交 Issue 或 Pull Request 前，请阅读本指南。
 
-## 开发环境
-
-部署要求、构建与测试步骤见根目录 [README.md](../README.md)。
-
 ## 提交 Issue
 
 - **缺陷报告**：请包含所用版本（Hub/Studio 的关于框或安装目录中的构建号）、复现步骤、预期与实际行为，并尽量附上日志（Hub 可用 `--export-logs` 导出）。
@@ -25,4 +21,4 @@
 
 ## 知识产权确认（DCO）
 
-本项目采用 [Developer Certificate of Origin 1.1](https://developercertificate.org/)（DCO）。提交贡献即表示你按 DCO 作出承诺：贡献内容为本人创作或你有权授权本项目使用，不包含未经授权的第三方代码或侵犯他人版权、专利、商业秘密的内容。每个 commit 须使用 `git commit -s` 附带 `Signed-off-by: 姓名 <邮箱>` 签署行，表明你同意 DCO。引入新的第三方依赖前，须确认其许可证符合仓库依赖政策（见 `.docs/quality/DEPENDENCY_POLICY.md`），并在 `NOTICE` 中登记。
+本项目采用 [Developer Certificate of Origin 1.1](https://developercertificate.org/)（DCO）。提交贡献即表示你按 DCO 作出承诺：贡献内容为本人创作或你有权授权本项目使用，不包含未经授权的第三方代码或侵犯他人版权、专利、商业秘密的内容。每个 commit 须使用 `git commit -s` 附带 `Signed-off-by: 姓名 <邮箱>` 签署行，表明你同意 DCO。引入新的第三方依赖前，须确认其许可证符合仓库依赖政策（见 `.docs/quality/dependency-policy.md`），并在 `NOTICE` 中登记。

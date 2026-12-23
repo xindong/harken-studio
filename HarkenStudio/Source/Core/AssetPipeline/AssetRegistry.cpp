@@ -2,9 +2,11 @@
 #include "AssetRegistry.h"
 #include "AssetImporter.h"
 #include "PathUtils.h"
+#include "SourceFileState.h"
 #include "../ProjectDataPolicy.h"
 #include "../ProjectLocator.h"
 #include "Utils/FileOperationRetry.h"
+#include <QCoreApplication>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -12,9 +14,12 @@
 #include <QDir>
 #include <QDateTime>
 #include <QDebug>
+#include <QMetaObject>
 #include <QMutexLocker>
 #include <QRandomGenerator>
 #include <QSaveFile>
+#include <QThread>
+#include <QTimer>
 
 namespace harken::studio {
 
@@ -49,7 +54,11 @@ void AssetRegistry::setProjectRoot(const QString& root)
     }
 
     qDebug() << "[AssetRegistry] Setting project root:" << root;
+    stopCacheWriteTimer();
     QMutexLocker lock(&mutex_);
+    ++cacheSession_;
+    cacheDirty_ = false;
+    cacheWriteScheduled_ = false;
     platforms_.clear();
     projectRoot_ = root;
 
@@ -73,7 +82,11 @@ void AssetRegistry::setProjectRoot(const QString& root)
 
 void AssetRegistry::clear()
 {
+    stopCacheWriteTimer();
     QMutexLocker lock(&mutex_);
+    ++cacheSession_;
+    cacheDirty_ = false;
+    cacheWriteScheduled_ = false;
     platforms_.clear();
     assets_.clear();
     pathToID_.clear();
@@ -321,8 +334,12 @@ void AssetRegistry::updateWaveformState(const QString& path, const QString& sour
     const auto source = pathToID_.constFind(relative);
     if (source == pathToID_.cend()) return;
     auto asset = assets_.find(*source);
-    if (asset != assets_.end() && asset->contentHash == sourceHash)
+    if (asset != assets_.end() && asset->contentHash == sourceHash
+        && asset->waveformState != waveformState) {
         asset->waveformState = waveformState;
+        cacheDirty_ = true;
+        scheduleCacheWriteLocked();
+    }
 }
 
 bool AssetRegistry::updateSourceFile(uint32_t sourceID, const AudioMetadata& metadata,
@@ -330,6 +347,29 @@ bool AssetRegistry::updateSourceFile(uint32_t sourceID, const AudioMetadata& met
                                      const QString& contentHash,
                                      uint64_t lastModified)
 {
+    QByteArray existingSourceState;
+    bool verifySourceState = false;
+    {
+        QMutexLocker lock(&mutex_);
+        const auto it = assets_.constFind(sourceID);
+        if (it == assets_.cend())
+            return false;
+        const AssetInfo& asset = it.value();
+        const bool contentChanged = !audioMetadataEqual(asset.metadata, metadata)
+            || asset.contentHash != contentHash;
+        if (!contentChanged && !asset.sourceState.isEmpty() && asset.absolutePath == absolutePath) {
+            existingSourceState = asset.sourceState;
+            verifySourceState = true;
+        }
+    }
+
+    bool sourceStateMatches = false;
+    if (verifySourceState) {
+        bool reusable = false;
+        const QByteArray currentState = querySourceFileState(absolutePath, &reusable);
+        sourceStateMatches = reusable && currentState == existingSourceState;
+    }
+
     QMutexLocker lock(&mutex_);
     auto it = assets_.find(sourceID);
     if (it == assets_.end())
@@ -337,12 +377,25 @@ bool AssetRegistry::updateSourceFile(uint32_t sourceID, const AudioMetadata& met
     AssetInfo& asset = it.value();
     const bool changed = !audioMetadataEqual(asset.metadata, metadata)
         || asset.contentHash != contentHash;
+    const bool keepSourceState = sourceStateMatches
+        && !changed
+        && asset.absolutePath == absolutePath
+        && asset.sourceState == existingSourceState;
+    const bool clearSourceState = !keepSourceState && !asset.sourceState.isEmpty();
+    const bool cacheChanged = changed
+        || clearSourceState
+        || asset.absolutePath != absolutePath
+        || asset.lastModified != lastModified;
     if (asset.contentHash != contentHash) asset.waveformState.clear();
-    asset.sourceState.clear();
+    if (!keepSourceState) asset.sourceState.clear();
     asset.metadata = metadata;
     asset.absolutePath = absolutePath;
     asset.contentHash = contentHash;
     asset.lastModified = lastModified;
+    if (cacheChanged) {
+        cacheDirty_ = true;
+        scheduleCacheWriteLocked();
+    }
     if (changed) {
         lock.unlock();
         emit assetModified(sourceID);
@@ -455,8 +508,10 @@ bool AssetRegistry::saveToFile(const QString& path)
 {
     QMutexLocker lock(&mutex_);
     const QString filePath = path.isEmpty() ? PathUtils::assetRegistryFilePath(projectRoot_) : path;
-    if (filePath.isEmpty() || !PathUtils::ensureDirectory(QFileInfo(filePath).absolutePath()))
+    if (filePath.isEmpty() || !PathUtils::ensureDirectory(QFileInfo(filePath).absolutePath())) {
+        qWarning() << "Failed to save asset registry: invalid path" << projectRoot_;
         return false;
+    }
 
     const QByteArray bytes = QJsonDocument(toJsonLocked()).toJson(QJsonDocument::Indented);
     const char* failedOperation = nullptr;
@@ -482,9 +537,76 @@ bool AssetRegistry::saveToFile(const QString& path)
     }
 
     if (path.isEmpty()) {
-        uncommittedIDs_.clear();
+        cacheDirty_ = false;
+        cacheWriteScheduled_ = false;
     }
     return true;
+}
+
+void AssetRegistry::flushCache(bool force)
+{
+    stopCacheWriteTimer();
+    {
+        QMutexLocker lock(&mutex_);
+        cacheWriteScheduled_ = false;
+        if (projectRoot_.isEmpty() || (!force && !cacheDirty_))
+            return;
+    }
+    saveToFile();
+}
+
+void AssetRegistry::invalidateCache()
+{
+    stopCacheWriteTimer();
+    QString filePath;
+    {
+        QMutexLocker lock(&mutex_);
+        ++cacheSession_;
+        cacheDirty_ = false;
+        cacheWriteScheduled_ = false;
+        if (!projectRoot_.isEmpty())
+            filePath = PathUtils::assetRegistryFilePath(projectRoot_);
+    }
+    if (!filePath.isEmpty() && QFileInfo::exists(filePath)
+        && !retryFileOperation([&] { return !QFileInfo::exists(filePath) || QFile::remove(filePath); })) {
+        qWarning() << "Failed to invalidate asset registry cache:" << filePath;
+    }
+}
+
+void AssetRegistry::scheduleCacheWriteLocked()
+{
+    if (projectRoot_.isEmpty() || cacheWriteScheduled_ || !QCoreApplication::instance())
+        return;
+    cacheWriteScheduled_ = true;
+    const uint64_t session = cacheSession_;
+    QMetaObject::invokeMethod(this, [this, session]() {
+        startCacheWriteTimer(session);
+    }, Qt::QueuedConnection);
+}
+
+void AssetRegistry::startCacheWriteTimer(uint64_t session)
+{
+    {
+        QMutexLocker lock(&mutex_);
+        if (session != cacheSession_ || !cacheDirty_ || projectRoot_.isEmpty()) {
+            cacheWriteScheduled_ = false;
+            return;
+        }
+    }
+    if (!cacheWriteTimer_) {
+        cacheWriteTimer_ = new QTimer(this);
+        cacheWriteTimer_->setSingleShot(true);
+        connect(cacheWriteTimer_, &QTimer::timeout, this, [this]() {
+            flushCache(false);
+        });
+    }
+    cacheWriteTimer_->start(250);
+}
+
+void AssetRegistry::stopCacheWriteTimer()
+{
+    if (cacheWriteTimer_ && QThread::currentThread() == thread())
+        cacheWriteTimer_->stop();
 }
 
 bool AssetRegistry::loadFromFile(const QString& path)
@@ -605,7 +727,28 @@ bool AssetRegistry::reconcileSnapshot(const QString& projectRoot,
     for (auto it = references.cbegin(); it != references.cend(); ++it) {
         const auto found = cached.constFind(it.key());
         AssetInfo info;
-        if (found != cached.cend() && found->relativePath == it.value()) {
+        bool useCached = found != cached.cend() && found->relativePath == it.value();
+        if (useCached && analyzeMissingSources) {
+            const QString absPath = found->absolutePath.isEmpty()
+                ? audioRoot.filePath(it.value()) : found->absolutePath;
+            const QFileInfo file(absPath);
+            if (file.isFile()) {
+                const uint64_t diskSize = static_cast<uint64_t>(file.size());
+                const uint64_t diskModified = static_cast<uint64_t>(file.lastModified().toSecsSinceEpoch());
+                const bool metadataStale = (found->metadata.fileSize != 0 && found->metadata.fileSize != diskSize)
+                    || (found->lastModified != 0 && found->lastModified != diskModified)
+                    || found->metadata.totalSamples == 0;
+                if (metadataStale) {
+                    useCached = false;
+                } else if (!found->sourceState.isEmpty()) {
+                    bool reusable = false;
+                    const QByteArray currentState = querySourceFileState(absPath, &reusable);
+                    if (!reusable || currentState != found->sourceState)
+                        useCached = false;
+                }
+            }
+        }
+        if (useCached) {
             info = *found;
             if (info.metadata.codec.isEmpty() && QFileInfo(info.absolutePath).isFile()) {
                 info.metadata.codec = importer.readMetadata(info.absolutePath).codec;
@@ -616,6 +759,8 @@ bool AssetRegistry::reconcileSnapshot(const QString& projectRoot,
             info.sourceID = it.key();
             info.relativePath = it.value();
             info.absolutePath = audioRoot.filePath(info.relativePath);
+            if (found != cached.cend())
+                info.ownerObjectGuid = found->ownerObjectGuid;
             const QFileInfo file(info.absolutePath);
             if (analyzeMissingSources && file.isFile()) {
                 info.lastModified = file.lastModified().toSecsSinceEpoch();
@@ -635,10 +780,23 @@ QList<AssetInfo> AssetRegistry::snapshot() const
     return assets_.values();
 }
 
+QMap<uint32_t, QString> AssetRegistry::sourceAssetPaths() const
+{
+    QMutexLocker lock(&mutex_);
+    QMap<uint32_t, QString> paths;
+    for (auto it = assets_.cbegin(); it != assets_.cend(); ++it)
+        paths.insert(it.key(), it.value().relativePath);
+    return paths;
+}
+
 void AssetRegistry::replaceSnapshot(const QString& projectRoot,
                                     const QList<AssetInfo>& assets)
 {
+    stopCacheWriteTimer();
     QMutexLocker lock(&mutex_);
+    ++cacheSession_;
+    cacheDirty_ = false;
+    cacheWriteScheduled_ = false;
     projectRoot_ = projectRoot;
     assets_.clear();
     pathToID_.clear();
@@ -703,7 +861,12 @@ bool AssetRegistry::saveBuildSources(const QString& projectRoot,
             if (asset != current.cend()) registry.updatePathIndex(*asset);
         }
     }
-    return saveSnapshotToFile(projectRoot, current.values());
+    const bool saved = saveSnapshotToFile(projectRoot, current.values());
+    if (live && saved) {
+        registry.cacheDirty_ = false;
+        registry.cacheWriteScheduled_ = false;
+    }
+    return saved;
 }
 
 
@@ -711,6 +874,27 @@ bool AssetRegistry::isUncommitted(uint32_t sourceID) const
 {
     QMutexLocker lock(&mutex_);
     return uncommittedIDs_.contains(sourceID);
+}
+
+bool AssetRegistry::hasUncommittedExistingFiles() const
+{
+    QStringList paths;
+    {
+        QMutexLocker lock(&mutex_);
+        if (uncommittedIDs_.isEmpty())
+            return false;
+        paths.reserve(uncommittedIDs_.size());
+        for (const uint32_t id : uncommittedIDs_) {
+            const auto it = assets_.constFind(id);
+            if (it != assets_.cend())
+                paths.append(it->absolutePath);
+        }
+    }
+    for (const QString& path : paths) {
+        if (QFileInfo::exists(path))
+            return true;
+    }
+    return false;
 }
 
 void AssetRegistry::markAllCommitted()

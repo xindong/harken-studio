@@ -1259,7 +1259,7 @@ bool ValidateSignalTables(const ContainerWorldInstallViewV1& world,
                           ValidationScope scope) noexcept {
     if (!PointerMatches(world.signalRelationCount, world.signalRelations) ||
         !PointerMatches(world.signalReceiverCount, world.signalReceivers)) return false;
-    if (world.sourceBodyVintage != kCurrentWorldBodyVintageV20)
+    if (world.sourceBodyVintage != kCurrentWorldBodyVintageV20 && world.sourceBodyVintage != kCurrentWorldBodyVintageV21)
         return world.signalRelationCount == 0 && world.signalReceiverCount == 0;
     for (std::uint32_t i = 0; i < world.signalReceiverCount; ++i) {
         const auto& row = world.signalReceivers[i];
@@ -1831,10 +1831,12 @@ std::uint64_t ComputeCurrentWorldFingerprintV5(const ContainerWorldInstallViewV1
         !PointerMatches(world.actionCount, world.actions)) {
         return 0;
     }
-    VisitCurrentWorldV3Prefix(prefix, hash);
+    VisitCurrentWorldV3Prefix(prefix, hash, world.sourceBodyVintage);
     hash.U32(world.actionCount);
     WorldCapacitySummaryV1 capacity = world.capacity;
-    VisitWorldCapacitySummaryV1(capacity, hash);
+    if (world.sourceBodyVintage != kCurrentWorldBodyVintageV21)
+        hash.U32(capacity.maxVariableDefinitions);
+    VisitSharedWorldCapacity(capacity, hash);
     for (std::uint32_t i = 0; i < world.variableCount; ++i) {
         const auto &row = world.variables[i];
         hash.ObjectId(row.variableId);
@@ -1925,7 +1927,8 @@ std::uint64_t ComputeCurrentWorldFingerprintV7(
 std::uint64_t ComputeCurrentWorldBodyFingerprint(const ContainerWorldInstallViewV1& world) noexcept {
     switch (world.sourceBodyVintage) {
     case kCurrentWorldShippingBodyVintage: return ComputeCurrentWorldFingerprintV5(world);
-    case kCurrentWorldBodyVintageV20: return ComputeCurrentWorldFingerprintV7(world);
+    case kCurrentWorldBodyVintageV20:
+    case kCurrentWorldBodyVintageV21: return ComputeCurrentWorldFingerprintV7(world);
     default: return 0;
     }
 }
@@ -1957,14 +1960,16 @@ WorldInstallStatus ValidateCurrentWorldImpl(const ContainerWorldInstallViewV1 &w
         world.capacity.maxTrackSegmentScheduleDepth > 64) {
         return WorldInstallStatus::InvalidWorld;
     }
-    if (world.variableCount > world.capacity.maxVariableDefinitions ||
+    const auto variableLimit = world.sourceBodyVintage == kCurrentWorldBodyVintageV21
+        ? kHardVariableDefinitionCapacity : world.capacity.maxVariableDefinitions;
+    if (world.variableCount > variableLimit ||
         world.playablePropertyCount > world.capacity.maxPlayablePropertyPrograms ||
         world.playableOccurrenceCount > world.capacity.maxPlayableOccurrencePropertyRows ||
         world.trackScheduleCount > world.capacity.maxTrackSchedulePrograms ||
         world.segmentScheduleCount > world.capacity.maxSegmentSchedulePrograms ||
         world.containerCount > world.capacity.maxContainerPrograms ||
         world.actionCount > world.capacity.maxActionDefinitions ||
-        world.capacity.maxVariableDefinitions > kHardVariableDefinitionCapacity ||
+        variableLimit > kHardVariableDefinitionCapacity ||
         world.capacity.maxContainerPrograms > kHardContainerProgramCapacity ||
         world.capacity.maxPlayablePropertyPrograms > kHardPlayablePropertyProgramCapacity ||
         world.capacity.maxPlayableOccurrencePropertyRows >

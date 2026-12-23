@@ -1,4 +1,5 @@
 #include "Core/Components/VTrack.h"
+#include "Core/DetachedItemBuilder.h"
 #include "Core/ProjectTypes.h"
 #include "Core/Timeline/TimelineSemantics.h"
 
@@ -14,15 +15,12 @@ namespace {
 
 std::shared_ptr<ProjectItem> makeItem(ProjectItem::Type type, const QString& name)
 {
-    auto item = std::make_shared<ProjectItem>(name, type);
-    item->guid = QUuid::createUuid();
-    item->attachDefaultComponents();
-    return item;
+    return DetachedItemBuilder::create(type, name);
 }
 
 Clip clipTo(const ProjectItem& target, int64_t start, int64_t duration)
 {
-    return {QUuid::createUuid(), target.guid, start, duration};
+    return {QUuid::createUuid(), target.guid(), start, duration};
 }
 
 ClipLedger makeLedger(std::initializer_list<Clip> clips)
@@ -38,7 +36,7 @@ ClipLedger makeLedger(std::initializer_list<Clip> clips)
 TimelineItemResolver resolverFor(const std::vector<std::shared_ptr<ProjectItem>>& items)
 {
     auto index = std::make_shared<QHash<QUuid, const ProjectItem*>>();
-    for (const auto& item : items) index->insert(item->guid, item.get());
+    for (const auto& item : items) index->insert(item->guid(), item.get());
     return [index](const QUuid& guid) { return index->value(guid, nullptr); };
 }
 
@@ -50,14 +48,14 @@ TEST(TimelineSemantics, SharedNestedSegmentInDagDoesNotLookLikeCycle)
     auto shared = makeItem(ProjectItem::Type::Segment, QStringLiteral("Shared"));
     auto sharedTrack = makeItem(ProjectItem::Type::Track, QStringLiteral("SharedTrack"));
     sharedTrack->comp<VTrack>()->clips = makeLedger({clipTo(*sound, 0, 1)});
-    shared->children = {sharedTrack};
+    ASSERT_TRUE(DetachedItemBuilder::attachChild(*shared, sharedTrack));
 
     auto root = makeItem(ProjectItem::Type::Segment, QStringLiteral("Root"));
     auto rootTrack = makeItem(ProjectItem::Type::Track, QStringLiteral("RootTrack"));
     rootTrack->comp<VTrack>()->clips = makeLedger({
         clipTo(*shared, 0, 1), clipTo(*shared, 2, 1)
     });
-    root->children = {rootTrack};
+    ASSERT_TRUE(DetachedItemBuilder::attachChild(*root, rootTrack));
 
     const TimelineSemanticsResult result = TimelineSemantics::segmentNominalSpan(
         *root, resolverFor({sound, shared, sharedTrack, root, rootTrack}));
@@ -74,7 +72,7 @@ TEST(TimelineSemantics, DeepSegmentReferenceGraphIsResolvedIteratively)
         auto track = makeItem(ProjectItem::Type::Track, QStringLiteral("Track"));
         const ProjectItem& target = i == 0 ? *sound : *items[items.size() - 2];
         track->comp<VTrack>()->clips = makeLedger({clipTo(target, 0, 1)});
-        segment->children = {track};
+        ASSERT_TRUE(DetachedItemBuilder::attachChild(*segment, track));
         items.push_back(segment);
         items.push_back(track);
     }

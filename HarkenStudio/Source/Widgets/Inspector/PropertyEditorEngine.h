@@ -55,12 +55,9 @@ public:
     void releasePage();
 
     void bindItem(ProjectItem* item);
-    void setConversionSelection(const QList<ProjectItem*>& items);
+    void setFieldGroupSelection(const QList<ProjectItem*>& items);
 
-    QJsonObject buildSetItemPropertyArgs(
-        const QString& field,
-        const QVariant& value,
-        std::optional<QVector<ProjectPlatformId>> platforms = std::nullopt) const;
+    QJsonObject buildSetItemPropertyArgs(const QString& field, const QVariant& value) const;
 
     bool refreshField(const QString& field);
 
@@ -143,6 +140,7 @@ private:
 
     struct GroupBinding {
         FieldGroupInspectorView view;
+        std::vector<FieldGroupInspectorView> selection;
         std::vector<QPointer<QCheckBox>> inheritControls;
         QString error;
     };
@@ -150,6 +148,7 @@ private:
     std::optional<FieldGroupId> fieldGroup(const QString& field) const;
     bool supportsPlatformLocal(const QString& field) const;
     std::optional<PlatformLocalAddress> platformLocalAddress(const QString& field) const;
+    PlatformScope fieldEditScope(const QString& field) const;
     std::optional<PlatformLocalAddress> routeCellAddress(const QString& field, const QUuid& row,
                                                          const QString& cell) const;
     void decorateRouteCells(QWidget* control, const PropertyDescriptor& descriptor);
@@ -166,15 +165,14 @@ private:
     void previewGroupRoutes(FieldBinding& binding, const QVariant& value);
     void previewBusRoutes(FieldBinding& binding, const QVariant& value);
     void finishGroupPreview(FieldBinding& binding);
-    bool applyGroupFieldView(FieldBinding& binding, const FieldGroupInspectorRead* reader);
+    bool applyGroupFieldView(FieldBinding& binding);
     void setGroupFieldWidgetValue(const FieldBinding& binding, const QVariant& value);
     QVariant groupFieldValue(const QString& field, const FieldGroupInspectorView* preview = nullptr) const;
-    bool groupReferenceSelectable(const QString& field, uint32_t candidate,
+    bool groupReferenceSelectable(const QString& field, const QUuid& candidate,
                                   harken::studio::project_schema::SendType type = harken::studio::project_schema::SendType::Send,
                                   bool duckTarget = false) const;
     enum class FieldAccess { Disabled, Inherited, Editable };
     FieldAccess fieldAccess(const FieldBinding& binding) const;
-    void updateInheritedNumber(const FieldBinding& binding, FieldAccess access, const QVariant& value);
     bool canEditField(const FieldBinding& binding) const { return fieldAccess(binding) == FieldAccess::Editable; }
     bool groupContextMatches(const FieldGroupInspectorView& view, quint64 revision) const;
     void commitFieldChange(const QString& field, const QVariant& value,
@@ -198,8 +196,7 @@ private:
     std::vector<SectionBinding> sectionBindings_;
     std::map<FieldGroupId, GroupBinding> groupBindings_;
     std::map<QUuid, DefinitionFieldGroups> groupPreviews_;
-    QVector<QUuid> conversionSelection_;
-    std::vector<FieldGroupInspectorView> conversionViews_;
+    QVector<QUuid> fieldGroupSelection_;
     quint64 groupEditRevision_ = 0;
     ProjectItem* currentItem_ = nullptr;
     bool updating_ = false;

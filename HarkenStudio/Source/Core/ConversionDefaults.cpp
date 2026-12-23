@@ -1,6 +1,7 @@
 #include "ConversionDefaults.h"
 
 #include "FieldGroupProjectAdapter.h"
+#include "ObjectRegistry.h"
 #include "ProjectTypes.h"
 
 #include <memory>
@@ -8,31 +9,25 @@
 
 namespace harken::studio::ConversionDefaults {
 
-void createProjectPresets(ProjectData& project)
+void createProjectConversions(ProjectData& project)
 {
-    const auto addPreset = [&project](const QString& name, ConversionConfig config) {
-        auto item = std::make_shared<ProjectItem>(name, ProjectItem::Type::Conversion);
-        item->attachDefaultComponents();
-        item->objectID = project.generateObjectID();
-        item->guid = QUuid::createUuid();
+    const auto addConversion = [&project](const QString& name, ConversionConfig config) {
+        auto item = project.registry().create(ProjectItem::Type::Conversion, name);
+        Q_ASSERT(item != nullptr);
         item->comp<VConversion>()->config = std::move(config);
-
-        ProjectFileBinding binding;
-        binding.parentFolder = QStringLiteral("Conversions");
-        binding.rootItem = item;
-        project.conversionItems.push_back(std::move(binding));
-        project.setObjectFileLocation(item.get(), nullptr, {});
-        return item->guid;
+        const bool attached = project.registry().attachRoot(item, ItemTypeCatalog::Bucket::Conversions);
+        Q_ASSERT(attached);
+        return item->guid();
     };
 
     constexpr std::uint64_t KiB = 1024;
     constexpr std::uint64_t MiB = 1024 * KiB;
-    const auto defaultQuality = addPreset(QStringLiteral("Default Quality"), {});
-    const auto mediumQuality = addPreset(QStringLiteral("Medium Quality"), {{
+    const auto defaultQuality = addConversion(QStringLiteral("Default Quality"), {});
+    const auto mediumQuality = addConversion(QStringLiteral("Medium Quality"), {{
         {MiB, 48000, ConversionFormat::Vorbis, 6},
         {std::nullopt, 44100, ConversionFormat::Vorbis, 4}
     }});
-    addPreset(QStringLiteral("Multiple Quality"), {{
+    addConversion(QStringLiteral("Multiple Quality"), {{
         {64 * KiB, 44100, ConversionFormat::Vorbis, 10},
         {256 * KiB, 44100, ConversionFormat::Vorbis, 8},
         {MiB, 44100, ConversionFormat::Vorbis, 6},
@@ -48,7 +43,7 @@ void createProjectPresets(ProjectData& project)
     }
 }
 
-ConversionConfig newPreset()
+ConversionConfig newConfig()
 {
     return {{{std::nullopt, 0, ConversionFormat::Vorbis, kDefaultVorbisQuality}}};
 }

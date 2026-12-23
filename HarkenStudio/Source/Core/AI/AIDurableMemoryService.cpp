@@ -1,4 +1,5 @@
 #include "AIDurableMemoryService.h"
+#include "../CommandErrors.h"
 
 #include <QDateTime>
 #include <QUuid>
@@ -8,9 +9,9 @@
 namespace harken::studio {
 namespace {
 
-constexpr auto kInvalidCode = "AI_DURABLE_MEMORY_INVALID";
-constexpr auto kNotFoundCode = "AI_DURABLE_MEMORY_NOT_FOUND";
-constexpr auto kConflictCode = "AI_DURABLE_MEMORY_CONFLICT";
+constexpr auto kInvalidCode = CommandError::kAiDurableMemoryInvalid;
+constexpr auto kNotFoundCode = CommandError::kAiDurableMemoryNotFound;
+constexpr auto kConflictCode = CommandError::kAiDurableMemoryConflict;
 constexpr qint64 kMaximumExactJsonInteger = 9007199254740991LL;
 
 QString canonicalKey(const QString& key)
@@ -71,7 +72,7 @@ AIDurableMemoryLoadResult AIDurableMemoryService::list(
     {
         AIDurableMemoryLoadResult result;
         result.status = AIDurableMemoryLoadResult::Status::IoError;
-        result.code = QStringLiteral("AI_DURABLE_MEMORY_UNAVAILABLE");
+        result.code = CommandError::kAiDurableMemoryUnavailable;
         result.message = QStringLiteral("Durable memory storage is unavailable.");
         return result;
     }
@@ -153,7 +154,7 @@ AIDurableMemoryService::UpsertResult AIDurableMemoryService::upsert(
     if (!store_)
     {
         return upsertFailure(
-            QStringLiteral("AI_DURABLE_MEMORY_UNAVAILABLE"),
+            CommandError::kAiDurableMemoryUnavailable,
             QStringLiteral("Durable memory storage is unavailable."));
     }
 
@@ -282,7 +283,7 @@ AIDurableMemoryOperationResult AIDurableMemoryService::remove(
     if (!store_)
     {
         return failure(
-            QStringLiteral("AI_DURABLE_MEMORY_UNAVAILABLE"),
+            CommandError::kAiDurableMemoryUnavailable,
             QStringLiteral("Durable memory storage is unavailable."));
     }
 
@@ -343,7 +344,7 @@ AIDurableMemoryOperationResult AIDurableMemoryService::clear(
     if (!store_)
     {
         return failure(
-            QStringLiteral("AI_DURABLE_MEMORY_UNAVAILABLE"),
+            CommandError::kAiDurableMemoryUnavailable,
             QStringLiteral("Durable memory storage is unavailable."));
     }
     return store_->clear(scope.trimmed());

@@ -347,7 +347,7 @@ void TransitionFadeTimeline::paintEvent(QPaintEvent*)
     const int sync = int(std::lround(xAt(0.0)));
     const int tick = theme->ui.metrics.timeAxis.majorTickLength;
     painter.fillRect(QRect(sync, rulerRect().bottom() + 1 - tick, theme->ui.metrics.borderWidth,
-                           plotRect().height() + tick), theme->domains.timeline.transition);
+                           plotRect().height() + tick), theme->domains.timeline.entry);
     for (const Side side : kSides) paintFade(painter, *theme, side);
 }
 
@@ -355,7 +355,7 @@ void TransitionFadeTimeline::paintRuler(QPainter& painter, const ThemeSnapshot& 
 {
     const QRect ruler = rulerRect();
     const auto& metrics = theme.ui.metrics;
-    painter.fillRect(ruler, theme.ui.colors.bgSecondary);
+    painter.fillRect(ruler, theme.domains.timeline.rulerBackground);
     painter.setFont(FontManager::instance().getFont(FontRole::Caption));
     const QFontMetrics caption = painter.fontMetrics();
     const QString text = tr("Sync Point");
@@ -369,9 +369,10 @@ void TransitionFadeTimeline::paintRuler(QPainter& painter, const ThemeSnapshot& 
         const int half = caption.horizontalAdvance(tick.label) / 2 + padding;
         if (visible && tick.pixel + half >= label.left() && tick.pixel - half <= label.right()) tick.label.clear();
     }
-    drawTimeAxisRuler(painter, theme.ui.colors, metrics.timeAxis, ruler, ticks);
+    drawTimeAxisRuler(painter, theme.domains.timeline.grid, theme.ui.colors.textPrimary, metrics.timeAxis,
+                      ruler, ruler.bottom(), ticks);
     if (!visible) return;
-    painter.setPen(theme.domains.timeline.transition);
+    painter.setPen(theme.domains.timeline.entry);
     painter.drawText(label, Qt::AlignCenter, text);
 }
 
@@ -381,15 +382,15 @@ void TransitionFadeTimeline::paintLane(QPainter& painter, const ThemeSnapshot& t
     const QRect content = contentRect(side);
     painter.save();
     painter.setClipRect(laneRect(side));
-    painter.fillRect(content, theme.ui.colors.trackBackground);
-    drawTimeAxisGrid(painter, theme.domains.curve.colors.grid, content, ticks,
-                     faded(theme.domains.curve.colors.grid, 0.5));
+    painter.fillRect(content, theme.domains.timeline.trackBackground);
+    const QColor grid = faded(theme.domains.timeline.grid, 100 / 255.0);
+    drawTimeAxisGrid(painter, grid, content, ticks, faded(grid, 0.5));
     paintContent(painter, theme, side);
     paintEdge(painter, theme, side);
     paintTitle(painter, theme, side);
     if (side == Side::Out)
         painter.fillRect(QRect(content.left(), content.bottom() + 1, content.width(), theme.ui.metrics.borderWidth),
-                         theme.ui.colors.borderPrimary);
+                         theme.domains.timeline.border);
     painter.restore();
 }
 
@@ -398,9 +399,9 @@ void TransitionFadeTimeline::paintTitle(QPainter& painter, const ThemeSnapshot& 
     const auto& metrics = theme.ui.metrics;
     const auto& content = lane(side);
     const QRect bounds = titleRect(side);
-    painter.fillRect(bounds, theme.ui.colors.headerBackground);
+    painter.fillRect(bounds, theme.domains.timeline.trackHeaderBackground);
     painter.fillRect(QRect(bounds.left(), bounds.bottom() + 1 - metrics.borderWidth, bounds.width(), metrics.borderWidth),
-                     theme.ui.colors.borderPrimary);
+                     theme.domains.timeline.border);
     const int gap = metrics.layout.controlGap;
     QRect area = bounds.adjusted(metrics.layout.panelPadding, 0, -metrics.layout.panelPadding, 0);
     painter.setFont(FontManager::instance().getFont(FontRole::Body));
@@ -552,7 +553,7 @@ void TransitionFadeTimeline::paintFade(QPainter& painter, const ThemeSnapshot& t
         held.moveTo(partPoint({side, Part::End}));
         held.lineTo(gainPoint(side, std::max(viewStart_ + viewSpan_,
             double(definition.offsetSeconds) + definition.durationSeconds), 1.0 - before));
-        data.overlays.append({held, std::nullopt, CurveColorRole::GridFade, {}, false});
+        data.overlays.append({held, std::nullopt, style.colors.gridFade});
         data.continuousPath = curvePath(side);
     }
     if (showsHandles(side)) {
@@ -563,7 +564,7 @@ void TransitionFadeTimeline::paintFade(QPainter& painter, const ThemeSnapshot& t
     }
     painter.save();
     painter.setClipRect(contentRect(side));
-    CurveRenderer::renderForeground(painter, style, CurveColorRole::GridFade, data);
+    CurveRenderer::renderForeground(painter, style, data);
     if (!on) {
         const int gap = theme.ui.metrics.spacingSmall;
         const double x = xAt(definition.offsetSeconds);

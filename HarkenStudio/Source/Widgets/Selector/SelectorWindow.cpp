@@ -61,7 +61,7 @@ public:
     {
         QStyleOptionViewItem opt = option;
         const auto objectIndex = index.siblingAtColumn(0);
-        if (objectIndex.data(kRoleObjectID).isValid() && !objectIndex.data(kRoleSelectable).toBool())
+        if (objectIndex.data(kRoleRefId).isValid() && !objectIndex.data(kRoleSelectable).toBool())
             opt.state &= ~QStyle::State_Enabled;
         if (index.column() != 1) {
             TreeRowStyle::ItemRowDelegate::paint(painter, opt, index);
@@ -77,8 +77,10 @@ public:
                 && index.flags().testFlag(Qt::ItemIsUserCheckable);
             SwitchIndicator::draw(painter, switchRect(opt.rect), opt.checkState,
                                   enabled && opt.state.testFlag(QStyle::State_MouseOver),
-                                  !enabled ? colors.textDisabled
-                                      : opt.checkState == Qt::Unchecked ? colors.textPrimary : colors.accent);
+                                  [&] {
+                                      const QColor normal = opt.checkState == Qt::Unchecked ? colors.textPrimary : colors.activated;
+                                      return enabled ? normal : colors.disabled(normal);
+                                  }());
         }
     }
 
@@ -138,15 +140,15 @@ protected:
     }
 };
 
-QTreeWidgetItem* findSelectableRow(QTreeWidget* tree, uint32_t objectID)
+QTreeWidgetItem* findSelectableRow(QTreeWidget* tree, const RefId& ref)
 {
-    if (objectID == 0)
+    if (ref.isNull())
         return nullptr;
     QTreeWidgetItem* found = nullptr;
     std::function<void(QTreeWidgetItem*)> walk = [&](QTreeWidgetItem* item) {
         if (found || !item)
             return;
-        if (item->data(0, kRoleObjectID).toUInt() == objectID
+        if (item->data(0, kRoleRefId).value<RefId>() == ref
             && item->data(0, kRoleSelectable).toBool()) {
             found = item;
             return;
@@ -362,15 +364,15 @@ SelectorWindow::SelectorWindow()
                 if (column != 1 || !request_.onToggled || !item
                     || !item->data(0, kRoleSelectable).toBool())
                     return;
-                const uint32_t objectID = item->data(0, kRoleObjectID).toUInt();
-                if (request_.canToggle && !request_.canToggle(objectID)) {
+                const RefId ref = item->data(0, kRoleRefId).value<RefId>();
+                if (request_.canToggle && !request_.canToggle(ref)) {
                     refreshSwitches();
                     return;
                 }
                 const bool checked = item->checkState(1) == Qt::Checked;
                 const auto onToggled = request_.onToggled;
                 tree_->setCurrentItem(item, column);
-                onToggled(objectID, checked);
+                onToggled(ref, checked);
                 refreshSwitches();
             });
 }
@@ -384,7 +386,7 @@ void SelectorWindow::applyRequest(const SelectorRequest& request)
     creationProjectId_ = request.creation && project ? project->projectId : QString{};
     creationForm_->setVisible(request.creation.has_value());
     nameEdit_->setText(request.creation ? request.creation->suggestedName : QString{});
-    lastNotifiedID_ = request.currentObjectID;
+    lastNotifiedRef_ = request.currentRef;
     setWindowTitle(request.title.isEmpty() ? tr("Select") : request.title);
     tree_->setColumnCount(request.onToggled ? 2 : 1);
     tree_->setRootIsDecorated(!request.creation
@@ -409,19 +411,19 @@ void SelectorWindow::rebuildTree(bool preserveState)
         return;
     }
     locationFolders_.clear();
-    QSet<uint32_t> collapsedObjects;
+    QSet<RefId> collapsedObjects;
     QSet<QString> collapsedFolders;
-    uint32_t currentID = request_.currentObjectID;
+    RefId currentRef = request_.currentRef;
     const int scrollPosition = tree_->verticalScrollBar()->value();
     if (preserveState) {
         if (QTreeWidgetItem* current = tree_->currentItem())
-            currentID = current->data(0, kRoleObjectID).toUInt();
+            currentRef = current->data(0, kRoleRefId).value<RefId>();
         for (QTreeWidgetItemIterator it(tree_); *it; ++it) {
             const auto* item = *it;
             if (item->childCount() == 0 || item->isExpanded())
                 continue;
-            if (item->data(0, kRoleObjectID).isValid())
-                collapsedObjects.insert(item->data(0, kRoleObjectID).toUInt());
+            if (item->data(0, kRoleRefId).isValid())
+                collapsedObjects.insert(item->data(0, kRoleRefId).value<RefId>());
             else
                 collapsedFolders.insert(item->data(0, kRoleFolderPath).toString());
         }
@@ -435,13 +437,13 @@ void SelectorWindow::rebuildTree(bool preserveState)
     if (preserveState) {
         for (QTreeWidgetItemIterator it(tree_); *it; ++it) {
             auto* item = *it;
-            if (item->data(0, kRoleObjectID).isValid()
-                    ? collapsedObjects.contains(item->data(0, kRoleObjectID).toUInt())
+            if (item->data(0, kRoleRefId).isValid()
+                    ? collapsedObjects.contains(item->data(0, kRoleRefId).value<RefId>())
                     : collapsedFolders.contains(item->data(0, kRoleFolderPath).toString()))
                 item->setExpanded(false);
         }
     }
-    if (QTreeWidgetItem* currentRow = findSelectableRow(tree_, currentID)) {
+    if (QTreeWidgetItem* currentRow = findSelectableRow(tree_, currentRef)) {
         tree_->setCurrentItem(currentRow);
         if (!preserveState)
             tree_->scrollToItem(currentRow);
@@ -541,10 +543,10 @@ void SelectorWindow::refreshSwitches()
             item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
             continue;
         }
-        const uint32_t objectID = item->data(0, kRoleObjectID).toUInt();
-        item->setFlags(request_.canToggle && !request_.canToggle(objectID)
+        const RefId ref = item->data(0, kRoleRefId).value<RefId>();
+        item->setFlags(request_.canToggle && !request_.canToggle(ref)
             ? item->flags() & ~Qt::ItemIsUserCheckable : item->flags() | Qt::ItemIsUserCheckable);
-        item->setCheckState(1, request_.checkState ? request_.checkState(objectID) : Qt::Checked);
+        item->setCheckState(1, request_.checkState ? request_.checkState(ref) : Qt::Checked);
     }
 }
 
@@ -576,13 +578,13 @@ void SelectorWindow::notifyItem(QTreeWidgetItem* item)
 {
     if (!item || !item->data(0, kRoleSelectable).toBool())
         return;
-    const uint32_t id = item->data(0, kRoleObjectID).toUInt();
-    if (id == lastNotifiedID_)
+    const RefId ref = item->data(0, kRoleRefId).value<RefId>();
+    if (ref == lastNotifiedRef_)
         return;
-    lastNotifiedID_ = id;
+    lastNotifiedRef_ = ref;
     const auto onSelected = request_.onSelected;
     if (onSelected)
-        onSelected(id);
+        onSelected(ref);
 }
 
 void SelectorWindow::accept()

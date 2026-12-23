@@ -15,7 +15,6 @@ add_library(harken_studio_core STATIC
     CurrentWorldEditorAdapter.cpp
     ReferenceSlotEditorAdapter.cpp
     RuntimeCapabilityEditorAdapter.cpp
-    VariableConsumerEditing.cpp
     AppSettings.cpp
     AppSettings.h
     AuthoringPolicy.cpp
@@ -43,9 +42,9 @@ add_library(harken_studio_core STATIC
     FileWatcher.cpp
     FileWatcher.h
     IPCBinaryProtocol.h
+    PlaybackReadiness.cpp
+    PlaybackReadiness.h
     ProjectManager_RuntimeSync.cpp
-    ProjectObjectIndex.cpp
-    ProjectObjectIndex.h
     RuntimeSyncCoordinator.cpp
     RuntimeSyncCoordinator.h
     RuntimeCapabilityTypes.h
@@ -129,32 +128,12 @@ add_library(harken_studio_core STATIC
     Components/VSegment.h
     ObjectLists/IObjectList.h
     ObjectLists/IObjectList.cpp
-    ../Query/IVQLDataSource.h
-    ../Query/LMDBBenchmark.cpp
-    ../Query/LMDBBenchmark.h
-    ../Query/LMDBIndexer.cpp
-    ../Query/LMDBIndexer.h
-    ../Query/LMDBQueryPipeline.cpp
-    ../Query/LMDBQueryPipeline.h
-    ../Query/LMDBQueryTask.cpp
-    ../Query/LMDBQueryTask.h
-    ../Query/LMDBService.cpp
-    ../Query/LMDBService.h
-    ../Query/MemoryDataSource.cpp
-    ../Query/MemoryDataSource.h
-    ../Query/VQLEngine.cpp
-    ../Query/VQLEngine.h
-    ../Query/VQLEvaluator.cpp
-    ../Query/VQLEvaluator.h
-    ../Query/VQLFieldCatalog.cpp
-    ../Query/VQLFieldCatalog.h
-    ../Query/VQLLexer.cpp
-    ../Query/VQLLexer.h
-    ../Query/VQLObserver.cpp
-    ../Query/VQLObserver.h
-    ../Query/VQLParser.cpp
-    ../Query/VQLParser.h
-    ../Query/VQLTypes.h
+    ../ObjectQuery/ObjectDocument.cpp
+    ../ObjectQuery/ObjectDocument.h
+    ../ObjectQuery/ObjectQuery.cpp
+    ../ObjectQuery/ObjectQuery.h
+    ../ObjectQuery/ObjectSearchIndex.cpp
+    ../ObjectQuery/ObjectSearchIndex.h
     LogService.cpp
     LogService.h
     UndoHistory.cpp
@@ -171,7 +150,7 @@ target_include_directories(harken_studio_core PUBLIC
     ${HARKEN_SCHEMA_GENERATED_CORE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/..
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Query
+    ${CMAKE_CURRENT_SOURCE_DIR}/../ObjectQuery
     ${CMAKE_CURRENT_SOURCE_DIR}/../Utils
     ${CMAKE_CURRENT_SOURCE_DIR}/../../ThirdParty)
 target_include_directories(harken_studio_core PRIVATE
@@ -188,10 +167,6 @@ if(APPLE)
     find_library(IOKIT_FRAMEWORK IOKit REQUIRED)
     find_library(COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
     target_link_libraries(harken_studio_core PUBLIC ${IOKIT_FRAMEWORK} ${COREFOUNDATION_FRAMEWORK})
-endif()
-if(NOT HARKEN_DISABLE_LMDB)
-    target_link_libraries(harken_studio_core PUBLIC lmdb)
-    target_compile_definitions(harken_studio_core PUBLIC HARKEN_HAS_LMDB)
 endif()
 if(MSVC)
     target_compile_options(harken_studio_core PRIVATE /W4 /wd4100 /wd4189 /utf-8)
@@ -228,6 +203,8 @@ add_library(harken_editor_foundation STATIC
     ShortcutManager.h
     ThemeManager.cpp
     ThemeManager.h
+    HighlightLine.cpp
+    HighlightLine.h
     QtControlSkin.cpp
     QtControlSkin.h
     ToolTip.cpp

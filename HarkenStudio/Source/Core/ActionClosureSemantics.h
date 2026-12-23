@@ -53,7 +53,6 @@ enum class ActionClosureDiagnosticCode : uint8_t
 struct ActionClosureMember
 {
     harken::studio::types::ObjectId stableId = {};
-    uint32_t objectId = 0;
     QUuid guid;
     ProjectItem::Type type = ProjectItem::Type::None;
     QString name;
@@ -134,7 +133,7 @@ public:
                             const BuildVariant& variant,
                             const RuntimeCapabilityContext& context) const;
     ActionClosurePlan contentReferences(harken::studio::types::ObjectId actionStableId) const;
-    const ProjectItem* findObject(uint32_t objectId) const;
+    const ProjectItem* findObject(const QUuid& guid) const;
     const EditorUtils::ActionTargetLookup& targetLookup() const;
 
 private:

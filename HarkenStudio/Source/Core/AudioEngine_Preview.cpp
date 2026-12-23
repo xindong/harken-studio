@@ -3,6 +3,7 @@
 
 #include "Components/VVariable.h"
 #include "ProjectManager.h"
+#include "PlaybackReadiness.h"
 #include "RuntimeSyncCoordinator.h"
 #include "VariableRehearsal.h"
 #include "VariableSemantics.h"
@@ -21,7 +22,10 @@ AudioEngine::PreviewPlayableStartResult AudioEngine::playPreviewPlayable(
         result.status = harken::studio::bridge::kPreviewHostError;
         return result;
     }
-    const auto barrier = currentWorldPlaybackBarrier();
+    auto& projects = ProjectManager::instance();
+    const auto* target = projects.findItemByRuntimeStableId(stableId);
+    const auto barrier = target ? projects.playbackReadiness().require(*target).barrier
+                                : currentWorldPlaybackBarrier();
     if (barrier.state != RuntimeSyncCoordinator::RevisionBarrierState::Ready) {
         result.status = barrier.state == RuntimeSyncCoordinator::RevisionBarrierState::Pending
             ? harken::studio::bridge::kPreviewBackpressure : harken::studio::bridge::kPreviewHostError;

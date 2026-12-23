@@ -185,14 +185,14 @@ void ProjectItemMenuController::updateActionVisibility(ProjectItem* contextItem,
                                                        const QString& folderPath)
 {
     MenuContext context;
-    context.contextItemGuid = contextItem ? contextItem->guid : QUuid{};
+    context.contextItemGuid = contextItem ? contextItem->guid() : QUuid{};
     context.bucketFolderName = bucketFolderName;
     context.folderPath = folderPath;
     context.useSelectionForCreation = false;
     if (cb_.getSelection) {
         for (ProjectItem* item : cb_.getSelection()) {
-            if (item && !item->guid.isNull())
-                context.selectionGuids.append(item->guid);
+            if (item && !item->guid().isNull())
+                context.selectionGuids.append(item->guid());
         }
     }
     if (contextItem) {
@@ -389,7 +389,7 @@ bool ProjectItemMenuController::canCreateFromSpec(const ItemCreationSpec& spec) 
     ProjectItem* anchor = pm.findItemByGuid(ctx.contextItemGuid);
     if (ctx.kind == ContextKind::Object) {
         if (!anchor || ctx.selectionGuids.size() != 1
-            || ctx.selectionGuids.front() != anchor->guid
+            || ctx.selectionGuids.front() != anchor->guid()
             || !ctx.selectionFolders.isEmpty()) return false;
     } else if (ctx.kind == ContextKind::Folder) {
         if (!ctx.contextFolder || !ctx.selectionGuids.isEmpty()
@@ -501,9 +501,8 @@ ProjectItem* ProjectItemMenuController::createContainerWithMode(SelectionMode mo
     spec.postCreate = [mode](ProjectItem* created, const Callbacks&) {
         if (auto* sel = created->comp<VSelection>()) {
             sel->mode = mode;
-            created->markDirty();
             ProjectManager::resyncItemToRuntime(created);
-            emit ProjectManager::instance().itemPropertyChanged(
+            ProjectManager::instance().notifyItemPropertyChanged(
                 created, QStringLiteral("mode"));
         }
     };

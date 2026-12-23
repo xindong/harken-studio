@@ -59,7 +59,7 @@ bool commit(ProjectItem* container, const TransitionTableDef& candidate,
     return ActionManager::instance().execute(
         QStringLiteral("set_item_property"),
         QJsonObject{
-            {QStringLiteral("authoring_handle"), static_cast<qint64>(container->objectID)},
+            {QStringLiteral("id"), container->guid().toString(QUuid::WithoutBraces)},
             {QStringLiteral("property"), QStringLiteral("transitions")},
             {QStringLiteral("value"), candidate.toJson()},
             {QStringLiteral("undo_text"), undoText}},

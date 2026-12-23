@@ -15,7 +15,7 @@ namespace {
 QString variableName(const QUuid& guid)
 {
     const ProjectItem* item = ProjectManager::instance().findItemByGuid(guid);
-    return item ? item->name : QObject::tr("Missing Variable");
+    return item ? item->name() : QObject::tr("Missing Variable");
 }
 
 }
@@ -35,8 +35,8 @@ BindingFieldDecorator::BindingFieldDecorator(const BindingAddress& address, QWid
     addMenu_ = new BindingAddMenu(this);
     connect(addMenu_, &BindingAddMenu::bindingAdded, this, [this](harken::studio::types::ObjectId id) {
         if (!item_) return;
-        QMetaObject::invokeMethod(this, [this, guid = item_->guid, address = address_, id] {
-            if (item_ && item_->guid == guid && address_ == address)
+        QMetaObject::invokeMethod(this, [this, guid = item_->guid(), address = address_, id] {
+            if (item_ && item_->guid() == guid && address_ == address)
                 showEditor(id);
         }, Qt::QueuedConnection);
     });
@@ -56,7 +56,7 @@ BindingFieldDecorator::BindingFieldDecorator(const BindingAddress& address, QWid
         const auto* mix = BindingEditing::ledgerHost(item_, address_);
         if (!mix) return;
         for (const auto* binding : mix->bindings.findAll(address_)) {
-            if (binding->variable == renamed->guid) {
+            if (binding->variable == renamed->guid()) {
                 refreshPresentation();
                 return;
             }
@@ -74,7 +74,7 @@ BindingFieldDecorator::BindingFieldDecorator(const BindingAddress& address, QWid
         const auto* mix = BindingEditing::ledgerHost(item_, address_);
         if (!mix) return;
         for (const auto* binding : mix->bindings.findAll(address_)) {
-            if (binding->variable == deleted->guid) {
+            if (binding->variable == deleted->guid()) {
                 refreshPresentation();
                 return;
             }
@@ -120,7 +120,7 @@ void BindingFieldDecorator::showEditor(harken::studio::types::ObjectId bindingId
         if (!binding || binding->address != address_) return;
     }
     emit externalEditorRequested(ExternalEditorSelection::fromCurve(
-        CurveSelection::binding(item_->guid, address_, bindingId)));
+        CurveSelection::binding(item_->guid(), address_, bindingId)));
 }
 
 QString BindingFieldDecorator::hoverSummary() const

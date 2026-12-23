@@ -148,7 +148,6 @@ struct ClipLedger
                                               const TimelineItemResolver& resolve,
                                               QString* error = nullptr);
 
-    bool restore(const ClipLedger& saved);
     bool operator==(const ClipLedger&) const = default;
 };
 

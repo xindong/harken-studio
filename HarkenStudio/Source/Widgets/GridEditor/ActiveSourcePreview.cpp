@@ -19,16 +19,16 @@ ActiveSourcePreview::ActiveSourcePreview(const QUuid& targetGuid, QWidget* paren
     auto& manager = ProjectManager::instance();
     connect(&manager, &ProjectManager::itemPropertyChanged, this,
             [this](ProjectItem* item, const QString& property, const QObject*) {
-        if (item && item->guid == targetGuid_
+        if (item && item->guid() == targetGuid_
             && (property == QStringLiteral("sources")
                 || property == QStringLiteral("distinguishLanguage")))
             refresh();
     });
     connect(&manager, &ProjectManager::itemCreated, this, [this](ProjectItem* item) {
-        if (item && item->guid == targetGuid_) refresh();
+        if (item && item->guid() == targetGuid_) refresh();
     });
     connect(&manager, &ProjectManager::itemDeleted, this, [this](ProjectItem* item) {
-        if (item && item->guid == targetGuid_) clear();
+        if (item && item->guid() == targetGuid_) clear();
     });
     connect(&manager, &ProjectManager::projectClosed, this, &ActiveSourcePreview::clear);
     connect(&manager, &ProjectManager::projectLanguagesChanged, this,
@@ -68,7 +68,7 @@ void ActiveSourcePreview::refresh()
     setVisible(true);
     setToolTip({});
     const auto& context = PlatformContextService::instance().context();
-    if (context.selected.isEmpty()) {
+    if (context.primary == ProjectPlatformId{}) {
         clearSource();
         return;
     }

@@ -37,7 +37,8 @@ std::string Block(std::string_view output = kInherit,
     std::string result = "{\"shared\":{\"output\":" + std::string(output)
         + ",\"send\":" + std::string(send) + ",\"sidechain\":" + kInherit
         + ",\"spatialRating\":" + std::string(rating)
-        + ",\"effect\":" + std::string(effects) + ",\"conversion\":" + kInherit + "}";
+        + ",\"effect\":" + std::string(effects) + ",\"conversion\":" + kInherit
+        + ",\"mediaLoading\":" + kInherit + "}";
     if (!platforms.empty()) result += ",\"platforms\":" + std::string(platforms);
     return result + "}";
 }
@@ -92,8 +93,11 @@ TEST(FieldGroupJson, DormantReferencesPreserveAll128BitsWithoutTargetLookup)
     EffectFieldGroup effects;
     ASSERT_TRUE(effects.effects.replace({effect}));
     groups.effects.shared.localHistory = effects;
+    groups.mediaLoading.platforms[kBus] = {FieldGroupMode::UseShared, MediaLoadingValues{true, false}};
     std::string text;
     ASSERT_TRUE(WriteFieldGroupsJson(groups, text, error)) << error;
+    ExpectRejected(Block(kInherit, kInherit, kInherit,
+        R"({"12345678-9abc-def0-0123-456789abcdef":{"mediaLoading":{"values":{"stream":true}}}})"));
     DefinitionFieldGroups roundTrip;
     ASSERT_TRUE(ReadFieldGroupsJson(text, roundTrip, error)) << error;
     EXPECT_EQ(roundTrip, groups);
@@ -129,14 +133,14 @@ TEST(FieldGroupJson, FiniteFloatBitsAndTableRowOrderRoundTripDeterministically)
     custom.extensions.insert(QStringLiteral("extension"), QJsonObject{
         {QStringLiteral("values"), QJsonArray{QJsonValue::Null, true,
             QJsonValue(qint64{9007199254740993}), QString::fromLatin1("a\0b", 3)}}});
-    EffectEntry preset;
-    preset.guid = QUuid(QStringLiteral("a0b1c2d3-e4f5-4638-9876-123456789abd"));
-    preset.effectGuid = QUuid(QStringLiteral("fedcba98-7654-3210-ffff-ffffffffffff"));
-    preset.bypass = true;
+    EffectEntry sharedEffect;
+    sharedEffect.guid = QUuid(QStringLiteral("a0b1c2d3-e4f5-4638-9876-123456789abd"));
+    sharedEffect.effectGuid = QUuid(QStringLiteral("fedcba98-7654-3210-ffff-ffffffffffff"));
+    sharedEffect.bypass = true;
     EffectFieldGroup effects;
-    ASSERT_TRUE(effects.effects.replace({custom, preset}));
+    ASSERT_TRUE(effects.effects.replace({custom, sharedEffect}));
     groups.effects.shared = {FieldGroupMode::Local, effects};
-    ASSERT_TRUE(effects.effects.replace({preset, custom}));
+    ASSERT_TRUE(effects.effects.replace({sharedEffect, custom}));
     groups.effects.platforms[{0, 101}] = {FieldGroupMode::UseShared, effects};
     std::string text;
     std::string error;

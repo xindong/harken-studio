@@ -23,8 +23,8 @@ enum class BlueprintEdgeKind : uint8_t
 
 struct BlueprintEdgeView
 {
-    uint32_t          fromItemId = 0;
-    uint32_t          toItemId   = 0;
+    QUuid             fromItemGuid;
+    QUuid             toItemGuid;
     BlueprintEdgeKind kind       = BlueprintEdgeKind::Containment;
 
     uint32_t          sendIndex  = 0;

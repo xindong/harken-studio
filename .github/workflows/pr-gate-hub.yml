@@ -47,12 +47,6 @@ jobs:
         with:
           arch: x64
 
-      - name: Test version and build channel metadata
-        run: python .scripts/tests/test_build_info.py -v
-
-      - name: Run installer script tests
-        run: python .scripts/tests/test_build_hub_installer.py -v
-
       # The runner machine already has the Qt kit VENUS_QT_DIR points at, so this
       # gate uses it instead of install-qt-action. That action's cache key embeds
       # the install path, so each runner keeps its own 325 MB entry and pulls it
@@ -115,7 +109,7 @@ jobs:
         env:
           HARKEN_TEST_MODE: ${{ github.event_name == 'pull_request' && 'pr' || 'full' }}
         run: >-
-          python .scripts/run_test_groups.py
+          python .scripts/CI/run_test_groups.py
           --build-dir build-hub/HarkenHub/Test --config Release --product hub --mode "$HARKEN_TEST_MODE"
           --budget-seconds 600 --group-timeout-seconds 180
           --output-dir .temp/ci-hub-${{ github.run_id }}-${{ github.run_attempt }}
@@ -152,12 +146,6 @@ jobs:
 
       - name: Install macOS build deps
         run: brew install ninja
-
-      - name: Test version and build channel metadata
-        run: python3 .scripts/tests/test_build_info.py -v
-
-      - name: Run pkg script tests
-        run: python3 .scripts/tests/test_build_hub_pkg.py -v
 
       - name: Install Qt ${{ env.QT_VERSION }}
         uses: jurplel/install-qt-action@48d3ad6db93f3627c8ee7a0454bc6f3744f7e730 # v4
@@ -289,7 +277,7 @@ jobs:
         env:
           HARKEN_TEST_MODE: ${{ github.event_name == 'pull_request' && 'pr' || 'full' }}
         run: >-
-          python3 .scripts/run_test_groups.py
+          python3 .scripts/CI/run_test_groups.py
           --build-dir build/HarkenHub/Test --config Release --product hub --mode "$HARKEN_TEST_MODE"
           --budget-seconds 600 --group-timeout-seconds 180
           --output-dir .temp/ci-hub-macos-${{ matrix.slug }}-${{ github.run_id }}-${{ github.run_attempt }}

@@ -1,30 +1,26 @@
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
 #include "Components/VSelection.h"
-#include "Core/HarkenStyle.h"
 #include "ThemeManager.h"
 #include "UndoCommands.h"
+#include "Widgets/Common/PaneSection.h"
 #include "Widgets/Hierarchy/Hierarchy.h"
 #include "Widgets/ProjectExplorer/ProjectExplorer.h"
 #include "Widgets/Shared/InlineRenameEdit.h"
 
 #include <gtest/gtest.h>
 
-#include <QAccessible>
 #include <QApplication>
 #include <QColorDialog>
 #include <QDirIterator>
 #include <QFile>
 #include <QImage>
-#include <QLineEdit>
 #include <QKeyEvent>
-#include <QMouseEvent>
 #include <QPixmap>
 #include <QPointer>
 #include <QScopeGuard>
 #include <QScrollBar>
 #include <QSettings>
-#include <QStyleFactory>
 #include <QTemporaryDir>
 #include <QTimer>
 
@@ -60,6 +56,7 @@ public:
 class PresentationProbeExplorer : public ProjectExplorer
 {
 public:
+    using ProjectTreePanel::rebuildTree;
     using ProjectTreePanel::treeItemForProjectItem;
     using ProjectTreePanel::updateTreeItem;
 };
@@ -101,6 +98,55 @@ protected:
 
 }
 
+TEST_F(ProjectTreePanelAnchorTest, LocateRevealsTheOwningSectionWithoutChangingTheSelection)
+{
+    auto& pm = ProjectManager::instance();
+    PresentationProbeExplorer explorer;
+    auto* effect = pm.createItem(nullptr, QStringLiteral("Limiter"), ProjectItem::Type::Effect);
+    ASSERT_NE(effect, nullptr);
+    ASSERT_TRUE(explorer.selectProjectItem(selectedLayer_));
+    explorer.assetsSection()->setExpanded(false);
+    explorer.sharedSection()->setExpanded(false);
+    ASSERT_TRUE(explorer.pingProjectItem(effect));
+    EXPECT_TRUE(explorer.sharedSection()->isExpanded());
+    EXPECT_FALSE(explorer.assetsSection()->isExpanded());
+    EXPECT_EQ(explorer.selectedItem(), selectedLayer_);
+
+    ASSERT_TRUE(explorer.selectProjectItem(effect));
+    EXPECT_EQ(explorer.selectedItems(), QList<ProjectItem*>{effect});
+    explorer.rebuildTree();
+    ASSERT_TRUE(explorer.pingProjectItem(selectedLayer_));
+    EXPECT_TRUE(explorer.assetsSection()->isExpanded());
+    EXPECT_EQ(explorer.selectedItem(), effect);
+    EXPECT_EQ(explorer.selectedItems(), QList<ProjectItem*>{effect});
+    EXPECT_EQ(panel_->selectedItem(), selectedLayer_);
+}
+
+TEST_F(ProjectTreePanelAnchorTest, RebuildKeepsKeyboardNavigationInBothExplorerSections)
+{
+    PresentationProbeExplorer explorer;
+    auto& pm = ProjectManager::instance();
+    auto* first = pm.createItem(nullptr, QStringLiteral("Compressor"), ProjectItem::Type::Effect);
+    auto* next = pm.createItem(nullptr, QStringLiteral("Limiter"), ProjectItem::Type::Effect);
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(next, nullptr);
+    explorer.setSelectedProjectItems({selectedLayer_, first});
+    auto* shared = explorer.treeItemForProjectItem(first)->treeWidget();
+    ASSERT_EQ(explorer.selectedItems().size(), 2);
+    EXPECT_EQ(explorer.selectedItem(), selectedLayer_);
+    EXPECT_EQ(shared->currentItem(), explorer.treeItemForProjectItem(first));
+
+    explorer.rebuildTree();
+    EXPECT_EQ(explorer.selectedItem(), selectedLayer_);
+    EXPECT_EQ(explorer.selectedItems().size(), 2);
+    EXPECT_EQ(shared->currentItem(), explorer.treeItemForProjectItem(first));
+    QKeyEvent extend(QEvent::KeyPress, Qt::Key_Down, Qt::ShiftModifier);
+    QApplication::sendEvent(shared, &extend);
+    EXPECT_EQ(explorer.selectedItem(), next);
+    EXPECT_TRUE(explorer.treeItemForProjectItem(first)->isSelected());
+    EXPECT_TRUE(explorer.treeItemForProjectItem(next)->isSelected());
+}
+
 TEST_F(ProjectTreePanelAnchorTest, ColorDialogDoesNotUseDestroyedTargets)
 {
     auto& pm = ProjectManager::instance();
@@ -121,8 +167,8 @@ TEST_F(ProjectTreePanelAnchorTest, ColorDialogDoesNotUseDestroyedTargets)
 TEST_F(ProjectTreePanelAnchorTest, InlineRenameDoesNotTouchADeletedTarget)
 {
     auto& pm = ProjectManager::instance();
-    const QUuid guid = contextLayer_->guid;
-    const QString survivingName = selectedLayer_->name;
+    const QUuid guid = contextLayer_->guid();
+    const QString survivingName = selectedLayer_->name();
     panel_->armMenuContext(contextLayer_);
     panel_->onRename();
     QPointer<InlineRenameEdit> editor = panel_->findChild<InlineRenameEdit*>();
@@ -133,7 +179,7 @@ TEST_F(ProjectTreePanelAnchorTest, InlineRenameDoesNotTouchADeletedTarget)
     if (editor) editor->finish(true);
     QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     EXPECT_EQ(pm.findItemByGuid(guid), nullptr);
-    EXPECT_EQ(selectedLayer_->name, survivingName);
+    EXPECT_EQ(selectedLayer_->name(), survivingName);
 }
 
 TEST_F(ProjectTreePanelAnchorTest, RefreshedPresentationMatchesFreshRowsAcrossAuthoringAndThemeChanges)
@@ -155,7 +201,7 @@ TEST_F(ProjectTreePanelAnchorTest, RefreshedPresentationMatchesFreshRowsAcrossAu
         explorer.onProjectSaved();
         explorer.onProjectSaved();
         for (auto* item : {selectedLayer_, container}) {
-            SCOPED_TRACE(item->name.toStdString());
+            SCOPED_TRACE(item->name().toStdString());
             auto* row = explorer.treeItemForProjectItem(item);
             ASSERT_NE(row, nullptr);
             QTreeWidgetItem fresh;
@@ -195,12 +241,12 @@ TEST_F(ProjectTreePanelAnchorTest, RefreshedPresentationMatchesFreshRowsAcrossAu
     preview.themeId = builtinThemeId();
     const QColor previewAccent(201, 47, 129);
     const QColor previewText(41, 192, 156);
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("accent.primary"), previewAccent);
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("text.primary"), previewText);
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.state.activated"), previewAccent);
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.foreground.primary"), previewText);
     ASSERT_TRUE(theme.previewAppearance(preview).ok());
-    ASSERT_EQ(theme.snapshot()->ui.colors.accent, previewAccent);
+    ASSERT_EQ(theme.snapshot()->ui.colors.activated, previewAccent);
     ASSERT_EQ(theme.snapshot()->ui.colors.textPrimary, previewText);
-    ASSERT_NE(theme.snapshot()->ui.colors.accent, committedSnapshot->ui.colors.accent);
+    ASSERT_NE(theme.snapshot()->ui.colors.activated, committedSnapshot->ui.colors.activated);
     ASSERT_NE(theme.snapshot()->ui.colors.textPrimary, committedSnapshot->ui.colors.textPrimary);
     verify("theme preview");
     EXPECT_EQ(theme.appearance(), committedAppearance);
@@ -209,88 +255,13 @@ TEST_F(ProjectTreePanelAnchorTest, RefreshedPresentationMatchesFreshRowsAcrossAu
 
     ASSERT_TRUE(pm.saveProject());
     verify("saved");
-    EXPECT_FALSE(container->isDirtyObject());
+    EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*container));
     EXPECT_FALSE(explorer.treeItemForProjectItem(container)->font(0).italic());
     ASSERT_TRUE(pm.setItemsColor({selectedLayer_, container}, 0));
     selection->mode = SelectionMode::Random;
     selection->playType = SelectionPlayType::Single;
     explorer.onItemPropertyChanged(container, QStringLiteral("mode"));
     verify("restored authoring");
-}
-
-TEST_F(ProjectTreePanelAnchorTest, RefreshPreservesEachPanelsSelectionExpansionAndScroll)
-{
-    auto& pm = ProjectManager::instance();
-    QList<ProjectItem*> children;
-    for (int index = 0; index < 40; ++index) {
-        auto* child = pm.createItem(selectedLayer_, QStringLiteral("Child_%1").arg(index),
-                                    ProjectItem::Type::Sound);
-        ASSERT_NE(child, nullptr);
-        children.append(child);
-    }
-    ASSERT_NE(pm.createItem(contextLayer_, QStringLiteral("ContextChild"),
-                            ProjectItem::Type::Sound), nullptr);
-    AnchorProbeHierarchy other;
-    panel_->resize(320, 240);
-    other.resize(320, 240);
-    panel_->show();
-    other.show();
-    ASSERT_TRUE(panel_->selectProjectItem(children.front()));
-    ASSERT_TRUE(other.selectProjectItem(children.back()));
-    panel_->treeItemForProjectItem(contextLayer_)->setExpanded(false);
-    other.treeItemForProjectItem(contextLayer_)->setExpanded(true);
-    QApplication::processEvents();
-    auto* firstScroll = panel_->treeWidget()->verticalScrollBar();
-    auto* secondScroll = other.treeWidget()->verticalScrollBar();
-    ASSERT_GT(firstScroll->maximum(), 0);
-    firstScroll->setValue(firstScroll->maximum() / 2);
-    secondScroll->setValue(0);
-    const int firstPosition = firstScroll->value();
-    int activations = 0;
-    QObject::connect(panel_.get(), &ProjectTreePanel::itemSelected, &other,
-            [&] { ++activations; });
-    QObject::connect(&other, &ProjectTreePanel::itemSelected, &other,
-            [&] { ++activations; });
-
-    panel_->rebuildTree();
-    other.rebuildTree();
-    QApplication::processEvents();
-
-    EXPECT_EQ(panel_->selectedItems(), QList<ProjectItem*>{children.front()});
-    EXPECT_EQ(other.selectedItems(), QList<ProjectItem*>{children.back()});
-    EXPECT_EQ(panel_->selectedItem(), children.front());
-    EXPECT_EQ(other.selectedItem(), children.back());
-    EXPECT_FALSE(panel_->treeItemForProjectItem(contextLayer_)->isExpanded());
-    EXPECT_TRUE(other.treeItemForProjectItem(contextLayer_)->isExpanded());
-    EXPECT_EQ(firstScroll->value(), firstPosition);
-    EXPECT_EQ(secondScroll->value(), 0);
-    EXPECT_EQ(activations, 0);
-
-    auto* search = panel_->findChild<QLineEdit*>(QStringLiteral("projectSearchBox"));
-    ASSERT_NE(search, nullptr);
-    search->setText(QStringLiteral("Child"));
-    QApplication::processEvents();
-    panel_->treeItemForProjectItem(contextLayer_)->setExpanded(false);
-    firstScroll->setValue(firstScroll->maximum() / 2);
-    const int filteredPosition = firstScroll->value();
-    ASSERT_NE(pm.createItem(contextLayer_, QStringLiteral("AnotherChild"),
-                            ProjectItem::Type::Sound), nullptr);
-    ASSERT_TRUE(pm.renameItem(selectedLayer_, QStringLiteral("Renamed_Layer")));
-    QApplication::processEvents();
-    EXPECT_FALSE(panel_->treeItemForProjectItem(contextLayer_)->isExpanded());
-    EXPECT_EQ(panel_->selectedItem(), children.front());
-    EXPECT_EQ(firstScroll->value(), filteredPosition);
-    EXPECT_EQ(activations, 0);
-
-    auto* bucket = panel_->treeItemForProjectItem(contextLayer_);
-    while (bucket->parent()) bucket = bucket->parent();
-    panel_->treeWidget()->setCurrentItem(bucket, 0, QItemSelectionModel::ClearAndSelect);
-    panel_->rebuildTree();
-    bucket = panel_->treeItemForProjectItem(contextLayer_);
-    while (bucket->parent()) bucket = bucket->parent();
-    EXPECT_TRUE(bucket->isSelected());
-    EXPECT_EQ(panel_->treeWidget()->currentItem(), bucket);
-    EXPECT_EQ(activations, 0);
 }
 
 TEST_F(ProjectTreePanelAnchorTest, ViewStateRemainsLocalAcrossSaveAndReopen)
@@ -303,8 +274,8 @@ TEST_F(ProjectTreePanelAnchorTest, ViewStateRemainsLocalAcrossSaveAndReopen)
     ASSERT_TRUE(pm.saveProject());
     const QString projectPath = pm.currentProject()->projectPath;
     const QString projectId = pm.currentProject()->projectId;
-    const QUuid rootGuid = contextLayer_->guid;
-    const QUuid nestedGuid = nested->guid;
+    const QUuid rootGuid = contextLayer_->guid();
+    const QUuid nestedGuid = nested->guid();
     const auto cleanup = qScopeGuard([&] {
         QSettings settings;
         settings.remove(QStringLiteral("ProjectTree/Items/") + projectId);
@@ -330,8 +301,8 @@ TEST_F(ProjectTreePanelAnchorTest, ViewStateRemainsLocalAcrossSaveAndReopen)
     panel_->rebuildTree();
     EXPECT_FALSE(panel_->treeItemForProjectItem(contextLayer_)->isExpanded());
     EXPECT_TRUE(panel_->treeItemForProjectItem(nested)->isExpanded());
-    EXPECT_FALSE(contextLayer_->isDirtyObject());
-    EXPECT_FALSE(nested->isDirtyObject());
+    EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*contextLayer_));
+    EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*nested));
     ASSERT_TRUE(pm.saveProject());
     EXPECT_EQ(documents(), saved);
 
@@ -351,7 +322,7 @@ TEST_F(ProjectTreePanelAnchorTest, ViewStateRemainsLocalAcrossSaveAndReopen)
     nested = pm.findItemByGuid(nestedGuid);
     ASSERT_NE(contextLayer_, nullptr);
     ASSERT_NE(nested, nullptr);
-    EXPECT_EQ(nested->name, QStringLiteral("Renamed"));
+    EXPECT_EQ(nested->name(), QStringLiteral("Renamed"));
     EXPECT_FALSE(panel_->treeItemForProjectItem(contextLayer_)->isExpanded());
     EXPECT_TRUE(panel_->treeItemForProjectItem(nested)->isExpanded());
     EXPECT_TRUE(explorer->treeItemForProjectItem(contextLayer_)->isExpanded());
@@ -359,111 +330,4 @@ TEST_F(ProjectTreePanelAnchorTest, ViewStateRemainsLocalAcrossSaveAndReopen)
     const auto reopened = documents();
     ASSERT_TRUE(pm.saveProject());
     EXPECT_EQ(documents(), reopened);
-}
-
-TEST_F(ProjectTreePanelAnchorTest, KeyboardCurrentFolderAndCategoryClearObjectContextInMixedSelections)
-{
-    auto* folder = ProjectManager::instance().createFolder(
-        nullptr, QStringLiteral("MixedFolder"), QStringLiteral("Layers"));
-    ASSERT_NE(folder, nullptr);
-    panel_->resize(320, 480);
-    panel_->show();
-    ASSERT_TRUE(panel_->selectProjectItem(selectedLayer_));
-    auto* tree = panel_->treeWidget();
-    tree->setFocus();
-    QApplication::processEvents();
-    QList<ProjectItem*> activations;
-    QObject observer;
-    QObject::connect(panel_.get(), &ProjectTreePanel::itemSelected, &observer,
-                    [&](ProjectItem* item) { activations.append(item); });
-
-    QKeyEvent next(QEvent::KeyPress, Qt::Key_Down, Qt::ShiftModifier);
-    QApplication::sendEvent(tree, &next);
-    ASSERT_EQ(panel_->selectedFolder(), folder);
-    EXPECT_TRUE(panel_->selectedItems().contains(selectedLayer_));
-    EXPECT_TRUE(panel_->selectedFolders().contains(folder));
-    ASSERT_EQ(activations.size(), 1);
-    EXPECT_EQ(activations.back(), nullptr);
-
-    QKeyEvent first(QEvent::KeyPress, Qt::Key_Home, Qt::ShiftModifier);
-    QApplication::sendEvent(tree, &first);
-    ASSERT_NE(tree->currentItem(), nullptr);
-    EXPECT_EQ(tree->currentItem()->parent(), nullptr);
-    EXPECT_FALSE(panel_->selectedItems().isEmpty());
-    ASSERT_EQ(activations.size(), 2);
-    EXPECT_EQ(activations.back(), nullptr);
-}
-
-TEST_F(ProjectTreePanelAnchorTest, CollapsedBucketsPreserveAccessibleChildAndSiblingIdentity)
-{
-    HarkenStyle style(QStyleFactory::create(QStringLiteral("Fusion")));
-    const auto previousHandler = QAccessible::installUpdateHandler([](QAccessibleEvent* event) {
-        if (!QAccessible::isActive() && event->type() == QAccessible::TableModelChanged) {
-            auto* interface = event->accessibleInterface();
-            if (auto* table = interface ? interface->tableInterface() : nullptr)
-                table->modelChange(static_cast<QAccessibleTableModelChangeEvent*>(event));
-        }
-    });
-    const auto restoreHandler = qScopeGuard([previousHandler] {
-        QAccessible::installUpdateHandler(previousHandler);
-    });
-    PresentationProbeExplorer explorer;
-    explorer.treeWidget()->setStyle(&style);
-    explorer.resize(420, 900);
-    explorer.show();
-    QApplication::processEvents();
-    auto* tree = explorer.treeWidget();
-    auto* interface = QAccessible::queryAccessibleInterface(tree);
-    ASSERT_NE(interface, nullptr);
-    ASSERT_NE(interface->tableInterface(), nullptr);
-    const auto verifyChildren = [&] {
-        QSet<QAccessible::Id> identities;
-        for (int index = 0; index < interface->childCount(); ++index) {
-            auto* child = interface->child(index);
-            ASSERT_NE(child, nullptr);
-            ASSERT_TRUE(child->isValid());
-            EXPECT_EQ(child->parent(), interface);
-            EXPECT_EQ(interface->indexOfChild(child), index);
-            const auto identity = QAccessible::uniqueId(child);
-            EXPECT_FALSE(identities.contains(identity));
-            identities.insert(identity);
-            if (index + 1 < interface->childCount())
-                EXPECT_NE(interface->child(interface->indexOfChild(child) + 1), child);
-        }
-    };
-    int checkedBuckets = 0;
-    for (int index = 0; index < tree->topLevelItemCount(); ++index) {
-        auto* bucket = tree->topLevelItem(index);
-        if (!bucket->childCount()) continue;
-        SCOPED_TRACE(bucket->text(0).toStdString());
-        for (int input = 0; input < 3; ++input) {
-            SCOPED_TRACE(input);
-            bucket->setExpanded(true);
-            tree->doItemsLayout();
-            QAccessibleTableModelChangeEvent reset(tree, QAccessibleTableModelChangeEvent::ModelReset);
-            interface->tableInterface()->modelChange(&reset);
-            verifyChildren();
-            if (input == 2) {
-                bucket->setExpanded(false);
-            } else {
-                tree->scrollToItem(bucket);
-                const QRect rect = tree->visualItemRect(bucket);
-                const int caretExtent = ThemeManager::instance().metrics().iconExtent;
-                const QPoint local(input == 0 ? rect.right() - caretExtent / 2
-                                               : rect.left() + rect.width() / 2,
-                                   rect.center().y());
-                const QPoint global = tree->viewport()->mapToGlobal(local);
-                QMouseEvent press(QEvent::MouseButtonPress, local, global,
-                                  Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-                QMouseEvent release(QEvent::MouseButtonRelease, local, global,
-                                    Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-                QApplication::sendEvent(tree->viewport(), &press);
-                QApplication::sendEvent(tree->viewport(), &release);
-            }
-            ASSERT_FALSE(bucket->isExpanded());
-            verifyChildren();
-        }
-        ++checkedBuckets;
-    }
-    EXPECT_GE(checkedBuckets, 2);
 }

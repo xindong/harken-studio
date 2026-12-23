@@ -5,11 +5,8 @@
 
 #include <QObject>
 #include <QString>
-#include <QStringList>
-#include <QVector>
 
 #include <memory>
-#include <optional>
 
 namespace harken::studio {
 
@@ -25,9 +22,7 @@ public:
 
     const PlatformContext& context() const { return context_; }
 
-    void setAll(bool all);
-    void setSelected(const QVector<ProjectPlatformId>& selected, ProjectPlatformId primary);
-    void setSelected(const QVector<ProjectPlatformId>& selected, ProjectPlatformId primary, bool all);
+    void setPrimary(ProjectPlatformId primary);
     void setStorageForTesting(std::unique_ptr<ISettingsStorage> storage);
 
 signals:
@@ -38,9 +33,7 @@ private:
 
     QString storageGroup() const;
     void persistContext(const PlatformContext& context);
-    QStringList persistedSelectedIds() const;
     QString persistedPrimaryId() const;
-    std::optional<bool> persistedAll() const;
     void recompute();
     void applyContext(const PlatformContext& next);
     void setStorage(std::unique_ptr<ISettingsStorage> storage);

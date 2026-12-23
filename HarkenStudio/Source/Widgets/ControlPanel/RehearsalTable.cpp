@@ -22,7 +22,7 @@ void RehearsalTable::setVariables(const std::vector<const ProjectItem*>& variabl
 {
     bool same = variables.size() == static_cast<size_t>(rows_.size());
     for (int i = 0; same && i < rows_.size(); ++i)
-        same = variables[static_cast<size_t>(i)]->guid == rows_[i]->variableId();
+        same = variables[static_cast<size_t>(i)]->guid() == rows_[i]->variableId();
     if (same) {
         for (auto* row : rows_)
             row->refresh();

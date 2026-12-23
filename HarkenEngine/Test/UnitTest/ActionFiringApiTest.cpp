@@ -77547,3 +77547,200 @@ TEST(ActionFiringApi,
     }
     EXPECT_TRUE(observedMaterialization);
 }
+
+namespace {
+
+void InstallContainerPlayAndSeparateStop(harken::Engine& engine, CanonicalActionWorld& image,
+                                         bool randomToVariableControl, bool delayedFade) {
+    if (delayedFade) {
+        image.MakeDelayedSeparateSoundStopAction(DelayNanosecondsForTargetFrame(engine, 9600));
+        image.SetSeparateStopFade(20000000);
+    } else {
+        image.MakeImmediateSoundPlayAndSeparateStopActions();
+    }
+    if (randomToVariableControl) {
+        image.MakeImmediateRandomToVariableControlPlayAction();
+    } else {
+        image.MakeImmediateNestedContainerPlayAction();
+    }
+    image.steps[10].target = image.steps[11].target;
+    for (auto& action : image.actions)
+        action.programSemanticFingerprint = harken::ComputeActionProgramFingerprintV1(action);
+    image.world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image.world);
+    ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(engine, image.world).status);
+}
+
+void PumpActionBlocks(harken::Engine& engine, std::uint32_t blocks) {
+    for (std::uint32_t block = 0; block < blocks; ++block) {
+        ASSERT_EQ(VN_OK, Vn_Update());
+        engine.nullBackend.Pump(1);
+        ASSERT_EQ(VN_OK, Vn_Update());
+    }
+}
+
+harken::EnginePlayableServiceRow* FiringChildRow(harken::Engine& engine, VnActionFiringHandle firing) {
+    for (auto& row : engine.playableServices) {
+        if (row.phase == harken::EnginePlayableStartPhase::Free && !row.actionPrepared) continue;
+        if (row.Invocation().actionFiring == firing && row.parentService.Valid()) return &row;
+    }
+    return nullptr;
+}
+
+harken::EnginePlayableServiceRow* FiringRootRow(harken::Engine& engine, VnActionFiringHandle firing) {
+    for (auto& row : engine.playableServices) {
+        if (row.phase == harken::EnginePlayableStartPhase::Free && !row.actionPrepared) continue;
+        if (row.Invocation().actionFiring == firing && !row.parentService.Valid()) return &row;
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+TEST(ActionFiringApi, ScheduledStopCapturingOnlyChildRowsCompletesAndKeepsRuntimeUsable) {
+    for (const std::uint32_t playCount : {1u, 2u}) {
+        SCOPED_TRACE(playCount);
+        (void)Vn_Term();
+        harkentest::EngineSession session(harkentest::MakeNullConfig(8, 256, 48000));
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        std::vector<float> samples(48000, 0.25f);
+        const auto pcm = harkentest::MonoDesc(samples, 48000);
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kFirstSound, &pcm));
+        CanonicalActionWorld image(engine.registry.Lookup(CanonicalActionWorld::kFirstSound).contentRevision);
+        ASSERT_NO_FATAL_FAILURE(InstallContainerPlayAndSeparateStop(engine, image, true, true));
+
+        VnEmitterHandle emitter = 0;
+        ASSERT_EQ(VN_OK, Vn_CreateEmitter(&emitter));
+        auto play = ValidPostDesc();
+        play.actionId = image.actions[9].actionStableId;
+        play.emitter = emitter;
+        std::vector<VnActionFiringHandle> plays(playCount, 0);
+        for (auto& firing : plays) {
+            ASSERT_EQ(VN_OK, Vn_PostAction(&play, &firing));
+            ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(engine, 1));
+        }
+        // The selected variable-control row precedes its outer public root
+        // in service order, so the Stop reaches that root through the child.
+        for (const auto firing : plays) {
+            const auto* child = FiringChildRow(engine, firing);
+            const auto* root = FiringRootRow(engine, firing);
+            ASSERT_NE(nullptr, child);
+            ASSERT_NE(nullptr, root);
+            ASSERT_LT(child->identity.slot, root->identity.slot);
+        }
+
+        auto stop = ValidPostDesc();
+        stop.actionId = image.actions[8].actionStableId;
+        stop.emitter = emitter;
+        VnActionFiringHandle stopFiring = 0;
+        ASSERT_EQ(VN_OK, Vn_PostAction(&stop, &stopFiring));
+        VnActionStepResult step{};
+        step.structSize = sizeof(step);
+        for (std::uint32_t block = 0; block < 200; ++block) {
+            ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(engine, 1));
+            ASSERT_EQ(VN_OK, Vn_QueryActionStep(stopFiring, 0, &step));
+            if (step.state == VN_ACTION_STEP_SUCCEEDED) break;
+        }
+        EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, step.state);
+        EXPECT_EQ(VN_OK, step.result);
+        EXPECT_EQ(playCount, step.capturedPlayableCount);
+        EXPECT_EQ(0u, step.remainingPlayableCount);
+        for (const auto firing : plays) {
+            VnActionFiringInfo info{};
+            info.structSize = sizeof(info);
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+            EXPECT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, info.state);
+        }
+
+        VnActionFiringHandle next = 0;
+        EXPECT_EQ(VN_OK, Vn_PostAction(&play, &next));
+    }
+}
+
+TEST(ActionFiringApi, ImmediateStopRejectsOnlyCapturableRowsWithUnresolvedParent) {
+    (void)Vn_Term();
+    harkentest::EngineSession session(harkentest::MakeNullConfig(16, 256, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    std::vector<float> samples(48000, 0.25f);
+    const auto pcm = harkentest::MonoDesc(samples, 48000);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kFirstSound, &pcm));
+    CanonicalActionWorld image(engine.registry.Lookup(CanonicalActionWorld::kFirstSound).contentRevision);
+    ASSERT_NO_FATAL_FAILURE(InstallContainerPlayAndSeparateStop(engine, image, true, false));
+
+    const auto postPlay = [&](VnEmitterHandle emitter) {
+        auto play = ValidPostDesc();
+        play.actionId = image.actions[9].actionStableId;
+        play.emitter = emitter;
+        VnActionFiringHandle firing = 0;
+        EXPECT_EQ(VN_OK, Vn_PostAction(&play, &firing));
+        return firing;
+    };
+    const auto postStop = [&](VnEmitterHandle emitter) {
+        auto stop = ValidPostDesc();
+        stop.actionId = image.actions[8].actionStableId;
+        stop.emitter = emitter;
+        VnActionFiringHandle firing = 0;
+        return Vn_PostAction(&stop, &firing);
+    };
+    // A parent reference whose invocation generation no longer matches
+    // resolves to nothing, as if the parent row had been released.
+    const auto detachParent = [](harken::EnginePlayableServiceRow& row) { ++row.parentService.invocationGeneration; };
+    const auto reattachParent = [](harken::EnginePlayableServiceRow& row) { --row.parentService.invocationGeneration; };
+    const auto stopped = [&](VnActionFiringHandle firing) {
+        for (const auto& row : engine.playableServices) {
+            if (row.phase == harken::EnginePlayableStartPhase::Free && !row.actionPrepared) continue;
+            if (row.Invocation().actionFiring == firing &&
+                engine.playableInstances.HasCancellationClaim(row.rootInstance)) return true;
+        }
+        return false;
+    };
+
+    VnEmitterHandle target = 0, unrelated = 0, tailEmitter = 0, blocked = 0;
+    ASSERT_EQ(VN_OK, Vn_CreateEmitter(&target));
+    ASSERT_EQ(VN_OK, Vn_CreateEmitter(&unrelated));
+    ASSERT_EQ(VN_OK, Vn_CreateEmitter(&tailEmitter));
+    ASSERT_EQ(VN_OK, Vn_CreateEmitter(&blocked));
+    const auto targetPlay = postPlay(target);
+    const auto unrelatedPlay = postPlay(unrelated);
+    const auto tailPlay = postPlay(tailEmitter);
+    const auto tailTargetPlay = postPlay(tailEmitter);
+    const auto blockedFirst = postPlay(blocked);
+    const auto blockedSecond = postPlay(blocked);
+    ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(engine, 2));
+
+    // Another emitter's row with an unresolved parent cannot block this Stop.
+    auto* unrelatedChild = FiringChildRow(engine, unrelatedPlay);
+    ASSERT_NE(nullptr, unrelatedChild);
+    detachParent(*unrelatedChild);
+    EXPECT_EQ(VN_OK, postStop(target));
+    reattachParent(*unrelatedChild);
+    EXPECT_TRUE(stopped(targetPlay));
+    EXPECT_FALSE(stopped(unrelatedPlay));
+
+    // An audible tail orphaned from its parent is left to finish naturally
+    // while the live target on the same emitter still stops.
+    auto* tail = FiringChildRow(engine, tailPlay);
+    ASSERT_NE(nullptr, tail);
+    const auto tailLifecycle = tail->controlLifecycle;
+    tail->controlLifecycle = harken::PlayableControlLifecycle::AudibleRetiring;
+    detachParent(*tail);
+    EXPECT_EQ(VN_OK, postStop(tailEmitter));
+    EXPECT_FALSE(engine.playableInstances.HasCancellationClaim(tail->rootInstance));
+    reattachParent(*tail);
+    tail->controlLifecycle = tailLifecycle;
+    EXPECT_TRUE(stopped(tailTargetPlay));
+
+    // A capturable row whose parent cannot be resolved still refuses the
+    // whole Stop without cancelling the rows captured before it.
+    auto* blockedChild = FiringChildRow(engine, blockedSecond);
+    ASSERT_NE(nullptr, blockedChild);
+    detachParent(*blockedChild);
+    EXPECT_EQ(VN_BACKPRESSURE, postStop(blocked));
+    reattachParent(*blockedChild);
+    EXPECT_FALSE(stopped(blockedFirst));
+    EXPECT_FALSE(stopped(blockedSecond));
+    EXPECT_EQ(VN_OK, postStop(blocked));
+    EXPECT_TRUE(stopped(blockedFirst));
+    EXPECT_TRUE(stopped(blockedSecond));
+}

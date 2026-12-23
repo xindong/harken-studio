@@ -7,6 +7,7 @@
 #include "AssetPipeline/AssetImporter.h"
 #include "AssetPipeline/MediaPool.h"
 #include "Tooling/Harkenizer/Core/CurrentWorldProjectAdapter.h"
+#include "Tooling/Harkenizer/Core/SoundSourceDerivative.h"
 #include "Components/VAction.h"
 #include "Components/VTrack.h"
 #include "Components/VEffect.h"
@@ -21,6 +22,8 @@
 #include "Widgets/Common/ParameterBinding.h"
 #include "Components/VAudio.h"
 #include "IPC/IPCServer.h"
+#include "ObjectRegistry.h"
+#include "PlaybackReadiness.h"
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
 #include "PropertyEditSession.h"
@@ -32,6 +35,8 @@
 #include "RuntimeBridge/CurrentWorldSyncBridgeInternal.h"
 #include "RuntimeBridge/ProjectSyncBridge.h"
 #include "Core/Build/PackagingBridge.h"
+#include "RuntimeBridge/MeterBridge.h"
+#include "RuntimeBridge/MonitorBridge.h"
 #include "RuntimeBridge/PreviewBridge.h"
 #include "RuntimeBridge/RuntimeLink.h"
 #include "harken/Harken.h"
@@ -59,6 +64,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace {
@@ -602,7 +608,7 @@ TEST_F(AudioPlaybackRegression, EffectEditorDragPreviewsBeforeCommitAndCancelsWi
         harken::studio::bridge::kEngineOk);
     const auto dry = settledPeak();
     harken::studio::EffectEditorPanel panel;
-    panel.bindEffect(sounds[0]->guid, entry.guid);
+    panel.bindEffect(sounds[0]->guid(), entry.guid);
     auto* slider = panel.findChild<harken::studio::ParameterSlider*>(QStringLiteral("effectParameter_ceilingDb"));
     ASSERT_NE(slider, nullptr);
     auto* undo = harken::studio::UndoRedoManager::instance().undoStack();
@@ -629,16 +635,16 @@ TEST_F(AudioPlaybackRegression, EffectEditorDragPreviewsBeforeCommitAndCancelsWi
     EXPECT_NEAR(settledPeak(), dry, 0.002f);
 }
 
-TEST_F(AudioPlaybackRegression, EffectEditorPresetDragRestoresOnSelectionChange)
+TEST_F(AudioPlaybackRegression, EffectEditorSharedEffectDragRestoresOnSelectionChange)
 {
     harken::studio::registerProjectActions(harken::studio::ActionManager::instance(), &projects, nullptr);
-    auto* preset = projects.createItem(nullptr, QStringLiteral("DragPreset"), harken::studio::ProjectItem::Type::Effect);
-    ASSERT_NE(preset, nullptr);
-    auto* effect = preset->comp<harken::studio::VEffect>();
+    auto* sharedEffect = projects.createItem(nullptr, QStringLiteral("DragSharedEffect"), harken::studio::ProjectItem::Type::Effect);
+    ASSERT_NE(sharedEffect, nullptr);
+    auto* effect = sharedEffect->comp<harken::studio::VEffect>();
     ASSERT_NE(effect, nullptr);
     const auto original = effect->definition.parameters[0];
     harken::studio::EffectEditorPanel panel;
-    panel.bindEffect(preset->guid);
+    panel.bindEffect(sharedEffect->guid());
     auto* slider = panel.findChild<harken::studio::ParameterSlider*>(QStringLiteral("effectParameter_ceilingDb"));
     ASSERT_NE(slider, nullptr);
     auto* undo = harken::studio::UndoRedoManager::instance().undoStack();
@@ -652,15 +658,15 @@ TEST_F(AudioPlaybackRegression, EffectEditorPresetDragRestoresOnSelectionChange)
     EXPECT_EQ(0, undo->count());
 }
 
-TEST_F(AudioPlaybackRegression, EffectEditorExternalPresetEditEndsDragBeforeTakingUndoSnapshot)
+TEST_F(AudioPlaybackRegression, EffectEditorExternalSharedEffectEditEndsDragBeforeTakingUndoSnapshot)
 {
     harken::studio::registerProjectActions(harken::studio::ActionManager::instance(), &projects, nullptr);
-    auto* preset = projects.createItem(nullptr, QStringLiteral("ExternalPreset"), harken::studio::ProjectItem::Type::Effect);
-    ASSERT_NE(preset, nullptr);
-    auto* effect = preset->comp<harken::studio::VEffect>();
+    auto* sharedEffect = projects.createItem(nullptr, QStringLiteral("ExternalSharedEffect"), harken::studio::ProjectItem::Type::Effect);
+    ASSERT_NE(sharedEffect, nullptr);
+    auto* effect = sharedEffect->comp<harken::studio::VEffect>();
     const auto original = effect->definition.parameters[0];
     harken::studio::EffectEditorPanel panel;
-    panel.bindEffect(preset->guid);
+    panel.bindEffect(sharedEffect->guid());
     auto* slider = panel.findChild<harken::studio::ParameterSlider*>(QStringLiteral("effectParameter_ceilingDb"));
     ASSERT_NE(slider, nullptr);
     auto* undo = harken::studio::UndoRedoManager::instance().undoStack();
@@ -668,7 +674,7 @@ TEST_F(AudioPlaybackRegression, EffectEditorExternalPresetEditEndsDragBeforeTaki
     slider->binding()->beginEdit();
     slider->binding()->previewEdit(-24);
     ASSERT_TRUE(harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(preset->objectID)},
+        {{QStringLiteral("id"), sharedEffect->guid().toString(QUuid::WithoutBraces)},
          {QStringLiteral("property"), QStringLiteral("ceilingDb")},
          {QStringLiteral("value"), -12.0}}, harken::studio::ActionSource::IPC).success);
     QCoreApplication::processEvents();
@@ -682,20 +688,19 @@ TEST_F(AudioPlaybackRegression, EffectEditorExternalPresetEditEndsDragBeforeTaki
     QCoreApplication::processEvents();
     slider->binding()->beginEdit();
     slider->binding()->previewEdit(-18);
-    projects.itemCreated(preset);
+    projects.itemCreated(sharedEffect);
     EXPECT_FLOAT_EQ(original, effect->definition.parameters[0]);
     EXPECT_DOUBLE_EQ(original, slider->value());
 }
 
-TEST_F(AudioPlaybackRegression, EffectEditorBusDragCannotRestoreADeletedPresetReference)
+TEST_F(AudioPlaybackRegression, EffectEditorBusDragCannotRestoreADeletedSharedEffectReference)
 {
     harken::studio::registerProjectActions(harken::studio::ActionManager::instance(), &projects, nullptr);
-    harken::studio::PlatformContextService::instance().setAll(true);
     for (const bool overlay : {false, true}) {
     SCOPED_TRACE(overlay);
-    auto* preset = projects.createItem(nullptr, QStringLiteral("DeletedPreset"), harken::studio::ProjectItem::Type::Effect);
+    auto* sharedEffect = projects.createItem(nullptr, QStringLiteral("DeletedSharedEffect"), harken::studio::ProjectItem::Type::Effect);
     auto* bus = projects.createItem(projects.getMasterBusItem(), QStringLiteral("DragBus"), harken::studio::ProjectItem::Type::Bus);
-    ASSERT_NE(preset, nullptr);
+    ASSERT_NE(sharedEffect, nullptr);
     ASSERT_NE(bus, nullptr);
     harken::studio::EffectEntry custom;
     custom.guid = QUuid::createUuid();
@@ -703,32 +708,37 @@ TEST_F(AudioPlaybackRegression, EffectEditorBusDragCannotRestoreADeletedPresetRe
     custom.custom.parameters = {0.0f, 20.0f};
     harken::studio::EffectEntry reference;
     reference.guid = QUuid::createUuid();
-    reference.effectGuid = preset->guid;
+    reference.effectGuid = sharedEffect->guid();
     auto* mix = bus->comp<harken::studio::VMixNode>();
     const auto platform = projects.currentProject()->platforms.front().id;
     ASSERT_TRUE(mix->effects.replace(overlay ? std::vector<harken::studio::EffectEntry>{custom}
         : std::vector<harken::studio::EffectEntry>{custom, reference}));
     if (overlay) ASSERT_TRUE(mix->effectPlatforms[platform].replace({custom, reference}));
+    projects.currentProject()->registry().touch(bus->guid());
+    harken::studio::PlatformContextService::instance().setPrimary(platform);
+    const auto edited = [&]() -> const harken::studio::EffectChainLedger& {
+        return overlay ? mix->effectPlatforms.at(platform) : mix->effects;
+    };
     harken::studio::EffectEditorPanel panel;
-    panel.bindEffect(bus->guid, custom.guid);
+    panel.bindEffect(bus->guid(), custom.guid);
     auto* slider = panel.findChild<harken::studio::ParameterSlider*>(QStringLiteral("effectParameter_ceilingDb"));
     ASSERT_NE(slider, nullptr);
     auto* undo = harken::studio::UndoRedoManager::instance().undoStack();
     undo->clear();
     slider->binding()->beginEdit();
     slider->binding()->previewEdit(-24);
-    EXPECT_FLOAT_EQ(-24, mix->effects.entries()[0].custom.parameters[0]);
-    ASSERT_TRUE(projects.deleteItem(preset));
+    EXPECT_FLOAT_EQ(-24, edited().entries()[0].custom.parameters[0]);
+    ASSERT_TRUE(projects.deleteItem(sharedEffect));
     QCoreApplication::processEvents();
     ASSERT_EQ(1u, mix->effects.entries().size());
     if (overlay) {
         ASSERT_TRUE(mix->effectPlatforms.contains(platform));
         EXPECT_EQ(1u, mix->effectPlatforms.at(platform).entries().size());
     }
-    EXPECT_FLOAT_EQ(0, mix->effects.entries()[0].custom.parameters[0]);
+    EXPECT_FLOAT_EQ(0, edited().entries()[0].custom.parameters[0]);
     EXPECT_EQ(1, undo->count());
     undo->undo();
-    const auto& restored = overlay ? mix->effectPlatforms.at(platform) : mix->effects;
+    const auto& restored = edited();
     ASSERT_EQ(2u, restored.entries().size());
     EXPECT_FLOAT_EQ(0, restored.entries()[0].custom.parameters[0]);
     EXPECT_EQ(reference.effectGuid, restored.entries()[1].effectGuid);
@@ -739,17 +749,17 @@ harken::studio::ProjectItem* bindRootConversion(harken::studio::ProjectManager& 
     const harken::studio::ProjectPlatformId& platform, const QString& name)
 {
     auto* root = item;
-    for (auto* ancestor = item; ancestor; ancestor = ancestor->parent)
+    for (auto* ancestor = item; ancestor; ancestor = ancestor->parent())
         if (harken::studio::PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(ancestor->type)) root = ancestor;
-    auto* preset = projects.createItem(nullptr, name, harken::studio::ProjectItem::Type::Conversion);
-    if (!preset) return nullptr;
-    preset->comp<harken::studio::VConversion>()->config.rules = {{std::nullopt, 22050, harken::studio::ConversionFormat::Vorbis, 4}};
+    auto* conversionItem = projects.createItem(nullptr, name, harken::studio::ProjectItem::Type::Conversion);
+    if (!conversionItem) return nullptr;
+    conversionItem->comp<harken::studio::VConversion>()->config.rules = {{std::nullopt, 22050, harken::studio::ConversionFormat::Vorbis, 4}};
     QString error;
-    if (!harken::studio::ConversionEditing::setObject(projects, root->guid, false, preset->guid, platform, nullptr, &error)) {
+    if (!harken::studio::ConversionEditing::setObject(projects, root->guid(), false, conversionItem->guid(), platform, nullptr, &error)) {
         ADD_FAILURE() << error.toStdString();
         return nullptr;
     }
-    return preset;
+    return conversionItem;
 }
 
 class AuditionLifecycleTest : public AudioPlaybackRegression {
@@ -762,6 +772,14 @@ protected:
             sound->comp<harken::studio::VAudio>()->loopCount = 0;
         harken::studio::ProjectManager::syncProjectToRuntime(projects.currentProject());
         ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    }
+
+    bool collectMedia(harken::studio::bridge::CurrentWorldSoundPreparation& preparation, QString* error)
+    {
+        const auto snapshot = harken::studio::buildFieldGroupEffectiveSnapshot(*projects.currentProject(),
+            harken::studio::toFieldGroupScope(harken::studio::currentWorldPlatformScope(
+                harken::studio::PlatformContextService::instance().context())));
+        return projects.playbackReadiness().collect(snapshot, preparation, error);
     }
 
     void poll()
@@ -794,20 +812,27 @@ TEST_F(AuditionLifecycleTest, ConvertedMediaIsPreparedOnlyForRequestedPlaybackAn
     ASSERT_GE(project->platforms.size(), 2);
     const auto primary = project->platforms.front().id;
     const auto other = project->platforms[1].id;
-    harken::studio::PlatformContextService::instance().setSelected({primary}, primary);
-    auto* preset = bindRootConversion(projects, sounds[0], primary, QStringLiteral("PrimaryConversion"));
-    ASSERT_NE(preset, nullptr);
-    auto* otherPreset = bindRootConversion(projects, sounds[0], other, QStringLiteral("OtherConversion"));
-    ASSERT_NE(otherPreset, nullptr);
+    harken::studio::PlatformContextService::instance().setPrimary(primary);
+    auto* conversionItem = bindRootConversion(projects, sounds[0], primary, QStringLiteral("PrimaryConversion"));
+    ASSERT_NE(conversionItem, nullptr);
+    auto* otherConversion = bindRootConversion(projects, sounds[0], other, QStringLiteral("OtherConversion"));
+    ASSERT_NE(otherConversion, nullptr);
     auto& modes = harken::studio::PreviewMediaModeService::instance();
     const auto previousMode = modes.mode();
     const auto restoreMode = qScopeGuard([&] { modes.setMode(previousMode); });
     modes.setMode(harken::studio::PreviewMediaMode::Converted);
     const QDir artifacts(QFileInfo(project->projectPath).dir().filePath(QStringLiteral(".cache/pack/media")));
-    const auto encodedFiles = [&] { return artifacts.entryList({QStringLiteral("*.vcm")}, QDir::Files); };
+    const auto encodedFiles = [&] {
+        QStringList files;
+        for (const auto& file : artifacts.entryInfoList({harken::studio::mediaArtifactFileName(QStringLiteral("*"))}, QDir::Files)) {
+            if (harken::studio::SoundSourceDerivative::inspectCachedArtifact(file.completeBaseName(),
+                    artifacts.path(), harken::studio::ConversionFormat::Vorbis)) files.push_back(file.fileName());
+        }
+        return files;
+    };
     QString error;
     harken::studio::bridge::CurrentWorldSoundPreparation preparation;
-    ASSERT_TRUE(harken::studio::ProjectManager::prepareRuntimeSounds(*project, preparation, &error));
+    ASSERT_TRUE(collectMedia(preparation, &error));
     EXPECT_TRUE(preparation.sounds.empty());
     EXPECT_TRUE(encodedFiles().empty());
     EXPECT_EQ(preparation.contentRevisions.at(sounds[0]->runtimeId()), 0u);
@@ -821,24 +846,24 @@ TEST_F(AuditionLifecycleTest, ConvertedMediaIsPreparedOnlyForRequestedPlaybackAn
     EXPECT_GT(pump(64), 0.0f);
     const auto originalFiles = encodedFiles();
     ASSERT_EQ(originalFiles.size(), 1);
-    ASSERT_TRUE(harken::studio::ProjectManager::prepareRuntimeSounds(*project, preparation, &error));
+    ASSERT_TRUE(collectMedia(preparation, &error));
     ASSERT_EQ(preparation.sounds.size(), 1u);
     EXPECT_EQ(preparation.sounds.front().binding.soundId, sounds[0]->runtimeId());
     const auto preparedMedia = preparation.sounds.front().media;
     ASSERT_TRUE(preparedMedia);
     EXPECT_EQ(preparation.contentRevisions.at(sounds[1]->runtimeId()), 0u);
 
-    otherPreset->comp<harken::studio::VConversion>()->config.rules.back().vorbisQuality = 8;
-    projects.itemPropertyChanged(otherPreset, QStringLiteral("conversion"));
-    ASSERT_TRUE(harken::studio::ProjectManager::prepareRuntimeSounds(*project, preparation, &error));
+    otherConversion->comp<harken::studio::VConversion>()->config.rules.back().vorbisQuality = 8;
+    projects.itemPropertyChanged(otherConversion, QStringLiteral("conversion"));
+    ASSERT_TRUE(collectMedia(preparation, &error));
     ASSERT_EQ(preparation.sounds.size(), 1u);
     EXPECT_EQ(preparation.sounds.front().media, preparedMedia);
     EXPECT_EQ(encodedFiles(), originalFiles);
     EXPECT_EQ(audition.getAudition(playing).stopState, harken::studio::AuditionStopState::None);
 
-    preset->comp<harken::studio::VConversion>()->config.rules.back().vorbisQuality = 8;
-    projects.itemPropertyChanged(preset, QStringLiteral("conversion"));
-    ASSERT_TRUE(harken::studio::ProjectManager::prepareRuntimeSounds(*project, preparation, &error));
+    conversionItem->comp<harken::studio::VConversion>()->config.rules.back().vorbisQuality = 8;
+    projects.itemPropertyChanged(conversionItem, QStringLiteral("conversion"));
+    ASSERT_TRUE(collectMedia(preparation, &error));
     EXPECT_TRUE(preparation.sounds.empty());
     EXPECT_EQ(preparation.contentRevisions.at(sounds[0]->runtimeId()), 0u);
     EXPECT_EQ(encodedFiles(), originalFiles);
@@ -851,18 +876,127 @@ TEST_F(AuditionLifecycleTest, ConvertedMediaIsPreparedOnlyForRequestedPlaybackAn
     ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
     EXPECT_GT(pump(64), 0.0f);
     EXPECT_EQ(encodedFiles().size(), 2);
-    ASSERT_TRUE(harken::studio::ProjectManager::prepareRuntimeSounds(*project, preparation, &error));
+    ASSERT_TRUE(collectMedia(preparation, &error));
     ASSERT_EQ(preparation.sounds.size(), 1u);
     EXPECT_NE(preparation.sounds.front().media, preparedMedia);
+}
+
+TEST_F(AuditionLifecycleTest, EveryProjectPlaybackPreparesConvertedMediaOnce)
+{
+    namespace bridge = harken::studio::bridge;
+    makeLooping();
+    const auto platform = projects.currentProject()->platforms.front().id;
+    harken::studio::PlatformContextService::instance().setPrimary(platform);
+    ASSERT_NE(bindRootConversion(projects, sounds[0], platform, QStringLiteral("Converted")), nullptr);
+    auto& modes = harken::studio::PreviewMediaModeService::instance();
+    const auto previousMode = modes.mode();
+    const auto restoreMode = qScopeGuard([&] { modes.setMode(previousMode); });
+    const auto& coordinator = engine.runtimeSyncCoordinator();
+    const std::array<std::function<bridge::EngineResult()>, 4> playbacks{
+        [&] { return engine.playByNameDetailed(action->name()).engineResult; },
+        [&] { return engine.playByName3DDetailed(action->name(), {}).engineResult; },
+        [&] {
+            return engine.playPreviewPlayable(bridge::kPreviewPlayableSound, sounds[0]->runtimeId()).status
+                == bridge::kPreviewOk ? bridge::kEngineOk : bridge::kEngineBackpressure;
+        },
+        [&] {
+            audition.playItem(*action);
+            return audition.lastPlayEngineResult();
+        }};
+    for (size_t first = 0; first < playbacks.size(); ++first) {
+        SCOPED_TRACE(first);
+        modes.setMode(harken::studio::PreviewMediaMode::Original);
+        modes.setMode(harken::studio::PreviewMediaMode::Converted);
+        ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+        EXPECT_FALSE(bridge::runtimeObjectExists(sounds[0]->runtimeId()));
+        EXPECT_EQ(playbacks[first](), bridge::kEngineBackpressure);
+        const auto prepared = coordinator.currentAuthoringRevision();
+        EXPECT_EQ(playbacks[first](), bridge::kEngineBackpressure);
+        ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+        for (const auto& play : playbacks) EXPECT_EQ(play(), bridge::kEngineOk);
+        EXPECT_EQ(coordinator.currentAuthoringRevision(), prepared);
+        EXPECT_GT(pump(64), 0.0f);
+        audition.stopAll();
+        engine.stopAll();
+        pump(32);
+    }
+}
+
+TEST_F(AuditionLifecycleTest, SourceRefreshInterruptsPlaybackOnlyWhenItsContentChanged)
+{
+    const auto waitForMedia = qScopeGuard([] { QThreadPool::globalInstance()->waitForDone(); });
+    makeLooping();
+    const auto platform = projects.currentProject()->platforms.front().id;
+    harken::studio::PlatformContextService::instance().setPrimary(platform);
+    ASSERT_NE(bindRootConversion(projects, sounds[0], platform, QStringLiteral("Converted")), nullptr);
+    auto& modes = harken::studio::PreviewMediaModeService::instance();
+    const auto previousMode = modes.mode();
+    const auto restoreMode = qScopeGuard([&] { modes.setMode(previousMode); });
+    auto& registry = harken::studio::AssetRegistry::instance();
+    auto& media = harken::studio::MediaPool::instance();
+    const auto& coordinator = engine.runtimeSyncCoordinator();
+    float level = 0.125f;
+    for (const auto mode : {harken::studio::PreviewMediaMode::Original, harken::studio::PreviewMediaMode::Converted}) {
+        SCOPED_TRACE(static_cast<int>(mode));
+        modes.setMode(mode);
+        const auto playing = audition.playItem(*action);
+        ASSERT_NE(playing, 0u);
+        ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+        EXPECT_GT(pump(64), 0.0f);
+        const auto revision = coordinator.currentAuthoringRevision();
+        {
+            QFile file(paths[0]);
+            ASSERT_TRUE(file.open(QIODevice::ReadWrite));
+            ASSERT_TRUE(file.setFileTime(QDateTime::currentDateTime().addSecs(-3600 * (1 + static_cast<int>(mode))),
+                                         QFileDevice::FileModificationTime));
+        }
+        ASSERT_TRUE(media.refreshSourceFile(930001, paths[0]));
+        emit registry.assetModified(930001);
+        QCoreApplication::processEvents();
+        EXPECT_GT(pump(64), 0.0f);
+        EXPECT_EQ(audition.getAudition(playing).stopState, harken::studio::AuditionStopState::None);
+        EXPECT_EQ(audition.getAudition(playing).playingId, playing);
+        EXPECT_EQ(coordinator.currentAuthoringRevision(), revision);
+        EXPECT_EQ(engine.playByNameDetailed(action->name()).engineResult, harken::studio::bridge::kEngineOk);
+        engine.stopAll();
+        audition.stopAll();
+        pump(64);
+
+        for (const bool keepFileTime : {false, true}) {
+            SCOPED_TRACE(keepFileTime);
+            const auto replaced = audition.playItem(*action);
+            ASSERT_NE(replaced, 0u);
+            pump(32);
+            level *= 1.5f;
+            const auto fileTime = QFileInfo(paths[0]).lastModified();
+            writeWavF32(paths[0], std::vector<float>(65536, level));
+            if (keepFileTime) {
+                QFile file(paths[0]);
+                ASSERT_TRUE(file.open(QIODevice::ReadWrite));
+                ASSERT_TRUE(file.setFileTime(fileTime, QFileDevice::FileModificationTime));
+            }
+            ASSERT_TRUE(media.refreshSourceFile(930001, paths[0]));
+            QCoreApplication::processEvents();
+            pump(128);
+            EXPECT_EQ(audition.getAudition(replaced).playingId, 0u);
+            ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+            const auto updated = audition.playItem(*action);
+            ASSERT_NE(updated, 0u);
+            ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+            EXPECT_NEAR(pump(64), level, level * 0.2f);
+            audition.stopAll();
+            pump(64);
+        }
+    }
 }
 
 TEST_F(AuditionLifecycleTest, FirstConversionChangeAfterCreatingASoundStopsItsPreview)
 {
     auto* project = projects.currentProject();
     const auto primary = project->platforms.front().id;
-    harken::studio::PlatformContextService::instance().setSelected({primary}, primary);
-    auto* preset = bindRootConversion(projects, layer, primary, QStringLiteral("PrimaryConversion"));
-    ASSERT_NE(preset, nullptr);
+    harken::studio::PlatformContextService::instance().setPrimary(primary);
+    auto* conversionItem = bindRootConversion(projects, layer, primary, QStringLiteral("PrimaryConversion"));
+    ASSERT_NE(conversionItem, nullptr);
     auto& modes = harken::studio::PreviewMediaModeService::instance();
     const auto previousMode = modes.mode();
     const auto restoreMode = qScopeGuard([&] { modes.setMode(previousMode); });
@@ -874,11 +1008,11 @@ TEST_F(AuditionLifecycleTest, FirstConversionChangeAfterCreatingASoundStopsItsPr
     ASSERT_NE(playing, 0u);
     ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
     EXPECT_GT(pump(64), 0.0f);
-    preset->comp<harken::studio::VConversion>()->config.rules.back().sampleRate = 16000;
-    projects.itemPropertyChanged(preset, QStringLiteral("conversion"));
+    conversionItem->comp<harken::studio::VConversion>()->config.rules.back().sampleRate = 16000;
+    projects.itemPropertyChanged(conversionItem, QStringLiteral("conversion"));
     harken::studio::bridge::CurrentWorldSoundPreparation preparation;
     QString error;
-    ASSERT_TRUE(harken::studio::ProjectManager::prepareRuntimeSounds(*project, preparation, &error));
+    ASSERT_TRUE(collectMedia(preparation, &error));
     EXPECT_EQ(preparation.contentRevisions.at(added->runtimeId()), 0u);
     ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
     pump(128);
@@ -890,12 +1024,10 @@ TEST_F(AuditionLifecycleTest, PlaybackMediaClosureExcludesControlAndQuantization
     const auto platform = projects.currentProject()->platforms.front().id;
     auto& steps = action->comp<harken::studio::VAction>()->steps;
     steps.front().quantize.timing = harken::studio::QuantizeTiming::NextBeat;
-    steps.front().quantize.referenceObjectID = sounds[1]->objectID;
-    steps.front().quantize.referenceName = sounds[1]->name;
+    steps.front().quantize.referenceGuid = sounds[1]->guid();
     harken::studio::VActionStep stop;
     stop.type = harken::studio::VActionStep::Type::Stop;
-    stop.targetObjectID = sounds[1]->objectID;
-    stop.targetName = sounds[1]->name;
+    stop.targetGuid = sounds[1]->guid();
     steps.push_back(stop);
     auto* parent = projects.createActionTargeting(action, harken::studio::VActionStep::Type::PostAction,
         QStringLiteral("PlayNested"));
@@ -1024,8 +1156,7 @@ TEST_F(AuditionLifecycleTest, QueuedStartsUsePublishedDefinitionsAcrossPlaybackK
         ASSERT_NE(added, nullptr);
         added->comp<harken::studio::VAudio>()->loopCount = 0;
         auto& step = action->comp<harken::studio::VAction>()->steps.front();
-        step.targetObjectID = sounds[1]->objectID;
-        step.targetName = sounds[1]->name;
+        step.targetGuid = sounds[1]->guid();
         coordinator.markCurrentWorldMutation();
 
         ASSERT_NE(audition.playItem(*added), 0u);
@@ -1073,9 +1204,9 @@ TEST_F(AuditionLifecycleTest, PendingAuthoringBlocksNewOperationsWithoutBlocking
     const auto release = qScopeGuard([&] { coordinator.endSubmissionBatch(); });
     coordinator.markCurrentWorldMutation();
     for (const auto& result : {
-             engine.playByNameDetailed(action->name),
-             engine.playByNameWithPreviewContext(action->name),
-             engine.playByName3DDetailed(action->name, {})}) {
+             engine.playByNameDetailed(action->name()),
+             engine.playByNameWithPreviewContext(action->name()),
+             engine.playByName3DDetailed(action->name(), {})}) {
         EXPECT_NE(result.engineResult, harken::studio::bridge::kEngineOk);
         EXPECT_EQ(result.playbackHandle, 0u);
     }
@@ -1208,8 +1339,8 @@ TEST_F(AuditionLifecycleTest, FailedPublicationCannotFallBackToPreviouslyPlayabl
     ASSERT_TRUE(engine.hasActionProgram(action->runtimeId()));
     EXPECT_EQ(audition.playItem(*sounds[0]), 0u);
     EXPECT_EQ(audition.playItem(*action), 0u);
-    EXPECT_EQ(engine.playByNameDetailed(action->name).playbackHandle, 0u);
-    EXPECT_EQ(engine.playByName3DDetailed(action->name, {}).playbackHandle, 0u);
+    EXPECT_EQ(engine.playByNameDetailed(action->name()).playbackHandle, 0u);
+    EXPECT_EQ(engine.playByName3DDetailed(action->name(), {}).playbackHandle, 0u);
     EXPECT_EQ(engine.playPreviewPlayable(harken::studio::bridge::kPreviewPlayableSound,
                                          sounds[0]->runtimeId()).handle, 0u);
     EXPECT_FLOAT_EQ(pump(64), 0.0f);
@@ -1285,7 +1416,7 @@ TEST_F(AudioPlaybackRegression, LimiterEditsPreserveRunningInstancesAndApplyStru
     effect.bypass = true;
     const auto replace = [&](const QJsonArray& effects) {
         return harken::studio::ActionManager::instance().execute(QStringLiteral("replace_field_group_effects"),
-            {{QStringLiteral("definition_guid"), layer->guid.toString(QUuid::WithoutBraces)},
+            {{QStringLiteral("definition_id"), layer->guid().toString(QUuid::WithoutBraces)},
              {QStringLiteral("group"), QStringLiteral("effect")},
              {QStringLiteral("scope"), QStringLiteral("Shared")},
              {QStringLiteral("effects"), effects}}, harken::studio::ActionSource::GUI).success;
@@ -1316,11 +1447,11 @@ TEST_F(AudioPlaybackRegression, LimiterEditsPreserveRunningInstancesAndApplyStru
     ASSERT_EQ(after.size(), 1u);
     EXPECT_EQ(after.front().voiceInstance, before.front().voiceInstance);
 
-    auto* preset = projects.createItem(nullptr, QStringLiteral("ReplacementLimiter"),
+    auto* sharedEffect = projects.createItem(nullptr, QStringLiteral("ReplacementLimiter"),
                                       harken::studio::ProjectItem::Type::Effect);
-    ASSERT_NE(preset, nullptr);
-    effect.mode = harken::studio::EffectMode::Preset;
-    effect.effectGuid = preset->guid;
+    ASSERT_NE(sharedEffect, nullptr);
+    effect.mode = harken::studio::EffectMode::Shared;
+    effect.effectGuid = sharedEffect->guid();
     ASSERT_TRUE(replace({effect.toJson()}));
     EXPECT_GT(settledPeak(), dry * 0.9f);
     effect.bypass = true;
@@ -1337,7 +1468,7 @@ TEST_F(AudioPlaybackRegression, LimiterEditsPreserveRunningInstancesAndApplyStru
     EXPECT_NEAR(settledPeak(), dry, 0.002f);
 
     ASSERT_TRUE(harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(preset->objectID)},
+        {{QStringLiteral("id"), sharedEffect->guid().toString(QUuid::WithoutBraces)},
          {QStringLiteral("property"), QStringLiteral("ceilingDb")},
          {QStringLiteral("value"), -24.0}}, harken::studio::ActionSource::GUI).success);
     EXPECT_NEAR(settledPeak(), limited, 0.002f);
@@ -1354,16 +1485,16 @@ TEST_F(AudioPlaybackRegression, LimiterEditsPreserveRunningInstancesAndApplyStru
 TEST_F(AudioPlaybackRegression, LimiterSourceReplacementBeforeFirstLiveTickAdoptsLatestSource)
 {
     harken::studio::registerProjectActions(harken::studio::ActionManager::instance(), &projects, nullptr);
-    auto* preset = projects.createItem(nullptr, QStringLiteral("FirstTickReplacement"),
+    auto* sharedEffect = projects.createItem(nullptr, QStringLiteral("FirstTickReplacement"),
                                       harken::studio::ProjectItem::Type::Effect);
-    ASSERT_NE(preset, nullptr);
+    ASSERT_NE(sharedEffect, nullptr);
     harken::studio::EffectEntry effect;
     effect.guid = QUuid::createUuid();
     effect.mode = harken::studio::EffectMode::Custom;
     effect.custom.parameters = {-24.0f, 1.0f};
     const auto replace = [&] {
         return harken::studio::ActionManager::instance().execute(QStringLiteral("replace_field_group_effects"),
-            {{QStringLiteral("definition_guid"), layer->guid.toString(QUuid::WithoutBraces)},
+            {{QStringLiteral("definition_id"), layer->guid().toString(QUuid::WithoutBraces)},
              {QStringLiteral("group"), QStringLiteral("effect")},
              {QStringLiteral("scope"), QStringLiteral("Shared")},
              {QStringLiteral("effects"), QJsonArray{effect.toJson()}}}, harken::studio::ActionSource::GUI).success;
@@ -1373,8 +1504,8 @@ TEST_F(AudioPlaybackRegression, LimiterSourceReplacementBeforeFirstLiveTickAdopt
     ASSERT_EQ(engine.playByNameDetailed(QStringLiteral("Play_Good")).engineResult,
               harken::studio::bridge::kEngineOk);
     ASSERT_GT(pumpUntilPreviewAudible(), 0.0f);
-    effect.mode = harken::studio::EffectMode::Preset;
-    effect.effectGuid = preset->guid;
+    effect.mode = harken::studio::EffectMode::Shared;
+    effect.effectGuid = sharedEffect->guid();
     ASSERT_TRUE(replace());
     const float limited = settledPeak();
     ASSERT_GT(limited, 0.0f);
@@ -1398,11 +1529,11 @@ TEST_F(AudioPlaybackRegression, BusLimiterSourceReplacementAppliesDuringPlayback
     harken::studio::registerProjectActions(harken::studio::ActionManager::instance(), &projects, nullptr);
     auto* bus = projects.getMasterBusItem();
     ASSERT_NE(bus, nullptr);
-    auto* preset = projects.createItem(nullptr, QStringLiteral("BusReplacementLimiter"),
+    auto* sharedEffect = projects.createItem(nullptr, QStringLiteral("BusReplacementLimiter"),
                                       harken::studio::ProjectItem::Type::Effect);
-    ASSERT_NE(preset, nullptr);
+    ASSERT_NE(sharedEffect, nullptr);
     ASSERT_TRUE(harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(preset->objectID)},
+        {{QStringLiteral("id"), sharedEffect->guid().toString(QUuid::WithoutBraces)},
          {QStringLiteral("property"), QStringLiteral("releaseMs")},
          {QStringLiteral("value"), 1.0}}, harken::studio::ActionSource::GUI).success);
     harken::studio::EffectEntry effect;
@@ -1418,7 +1549,7 @@ TEST_F(AudioPlaybackRegression, BusLimiterSourceReplacementAppliesDuringPlayback
         QJsonArray effects{effect.toJson()};
         if (includeAdded) effects.append(added.toJson());
         return harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-            {{QStringLiteral("authoring_handle"), static_cast<qint64>(bus->objectID)},
+            {{QStringLiteral("id"), bus->guid().toString(QUuid::WithoutBraces)},
              {QStringLiteral("property"), QStringLiteral("effects")},
              {QStringLiteral("value"), effects}},
             harken::studio::ActionSource::GUI).success;
@@ -1436,8 +1567,8 @@ TEST_F(AudioPlaybackRegression, BusLimiterSourceReplacementAppliesDuringPlayback
     EXPECT_GT(limited, 0.0f);
     EXPECT_LT(limited, dry * 0.7f);
 
-    effect.mode = harken::studio::EffectMode::Preset;
-    effect.effectGuid = preset->guid;
+    effect.mode = harken::studio::EffectMode::Shared;
+    effect.effectGuid = sharedEffect->guid();
     ASSERT_TRUE(replace());
     engine.runtimeSyncCoordinator().flushPendingMutationNow();
     QElapsedTimer wait;
@@ -1462,7 +1593,7 @@ TEST_F(AudioPlaybackRegression, BusLimiterSourceReplacementAppliesDuringPlayback
     EXPECT_NEAR(settledPeak(), dry, 0.002f);
 
     ASSERT_TRUE(harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(preset->objectID)},
+        {{QStringLiteral("id"), sharedEffect->guid().toString(QUuid::WithoutBraces)},
          {QStringLiteral("property"), QStringLiteral("ceilingDb")},
          {QStringLiteral("value"), -24.0}}, harken::studio::ActionSource::GUI).success);
     ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
@@ -1472,7 +1603,7 @@ TEST_F(AudioPlaybackRegression, BusLimiterSourceReplacementAppliesDuringPlayback
     engine.runtimeSyncCoordinator().flushPendingMutationNow();
     EXPECT_NEAR(settledPeak(), limited, 0.002f);
     ASSERT_TRUE(harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(preset->objectID)},
+        {{QStringLiteral("id"), sharedEffect->guid().toString(QUuid::WithoutBraces)},
          {QStringLiteral("property"), QStringLiteral("ceilingDb")},
          {QStringLiteral("value"), 0.0}}, harken::studio::ActionSource::GUI).success);
     engine.runtimeSyncCoordinator().flushPendingMutationNow();
@@ -1600,7 +1731,7 @@ protected:
         ASSERT_NE(sound, nullptr);
         ASSERT_NE(action, nullptr);
         harken::studio::VActionStep play;
-        play.targetObjectID = sound->objectID;
+        play.targetGuid = sound->guid();
         action->comp<harken::studio::VAction>()->steps = {play};
 
         harken::studio::ProjectManager::syncProjectToRuntime(project);
@@ -1643,7 +1774,7 @@ TEST_F(StudioActionSeekTest, CommandDispatchRequiresCurrentWorldAndMatchingProje
     auto& coordinator = engine.runtimeSyncCoordinator();
     coordinator.beginSubmissionBatch();
     coordinator.markCurrentWorldMutation();
-    const QJsonObject args{{QStringLiteral("name"), action->name}};
+    const QJsonObject args{{QStringLiteral("name"), action->name()}};
     const auto pending = dispatcher.dispatchCommand(QStringLiteral("post_action"), args);
     coordinator.endSubmissionBatch();
     EXPECT_EQ(pending.value(QStringLiteral("code")).toString(), QStringLiteral("RUNTIME_SYNC_PENDING"));
@@ -1659,6 +1790,139 @@ TEST_F(StudioActionSeekTest, CommandDispatchRequiresCurrentWorldAndMatchingProje
     const auto ready = dispatcher.dispatchCommand(QStringLiteral("post_action"), args, context);
     EXPECT_EQ(ready.value(QStringLiteral("status")).toString(), QStringLiteral("ok"));
     EXPECT_EQ(executions, 1);
+}
+
+TEST_F(StudioActionSeekTest, ObservesMetersAndDiagnosticsBeyondThirtyTwoBuses)
+{
+    auto* master = projects.getMasterBusItem();
+    ASSERT_NE(master, nullptr);
+    constexpr int kGroupCount = 6;
+    constexpr int kChildrenPerGroup = 11;
+    std::vector<harken::studio::ProjectItem*> authoredChildBuses;
+    authoredChildBuses.reserve(kGroupCount * kChildrenPerGroup);
+    for (int group = 0; group < kGroupCount; ++group)
+    {
+        auto* groupBus = projects.createItem(
+            master,
+            QStringLiteral("BusGroup_%1").arg(group),
+            harken::studio::ProjectItem::Type::Bus);
+        ASSERT_NE(groupBus, nullptr);
+        for (int child = 0; child < kChildrenPerGroup; ++child)
+        {
+            auto* childBus = projects.createItem(
+                groupBus,
+                QStringLiteral("ExtraBus_%1_%2").arg(group).arg(child),
+                harken::studio::ProjectItem::Type::Bus);
+            ASSERT_NE(childBus, nullptr);
+            authoredChildBuses.push_back(childBus);
+        }
+    }
+
+    harken::studio::ProjectManager::syncProjectToRuntime(projects.currentProject());
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    VnPreview_PumpNullMixer(2);
+    engine.serviceRuntime();
+
+    std::vector<VnBusState> busStates;
+    ASSERT_EQ(harken::studio::bridge::Detail::runtimeCaptureBusStates(busStates), VN_OK);
+    const size_t expectedLiveBusCount = 2u + static_cast<size_t>(kGroupCount * (1 + kChildrenPerGroup));
+    ASSERT_EQ(busStates.size(), expectedLiveBusCount);
+
+    harken::studio::ProjectItem* targetBus = nullptr;
+    for (const auto& state : busStates)
+    {
+        if (state.busIndex < 64u)
+            continue;
+        const auto found = std::find_if(authoredChildBuses.begin(), authoredChildBuses.end(),
+            [&](const harken::studio::ProjectItem* item) {
+                return item->runtimeId() == state.busId;
+            });
+        if (found != authoredChildBuses.end())
+        {
+            targetBus = *found;
+            break;
+        }
+    }
+    ASSERT_NE(targetBus, nullptr);
+
+    auto& layerOutput = sound->parent()->fieldGroups.output.shared;
+    layerOutput.mode = harken::studio::FieldGroupMode::Local;
+    layerOutput.localHistory.emplace();
+    layerOutput.localHistory->outputBusRef = targetBus->runtimeId();
+
+    harken::studio::ProjectManager::syncProjectToRuntime(projects.currentProject());
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    VnPreview_PumpNullMixer(2);
+    engine.serviceRuntime();
+
+    const auto targetBusId = targetBus->runtimeId();
+
+    VnSnapshot snapshot{};
+    ASSERT_TRUE(harken::studio::bridge::Detail::runtimeCaptureSnapshot(snapshot));
+    for (uint32_t i = 0; i < VN_SNAPSHOT_MAX_BUSES; ++i)
+        ASSERT_NE(targetBusId, snapshot.busIds[i]);
+
+    std::vector<harken::studio::AudioEngine::DebugBusData> debugBuses;
+    ASSERT_TRUE(engine.getDebugBuses(debugBuses));
+    EXPECT_EQ(debugBuses.size(), expectedLiveBusCount);
+    const auto debugIt = std::find_if(debugBuses.begin(), debugBuses.end(),
+        [&](const auto& row) { return row.busId == targetBusId; });
+    ASSERT_NE(debugIt, debugBuses.end());
+    EXPECT_EQ(debugIt->busIdAvailable, harken::studio::bridge::DebugValueAvailability::Available);
+    EXPECT_EQ(debugIt->peakAvailable, harken::studio::bridge::DebugValueAvailability::Available);
+
+    harken::studio::AudioEngine::RenderPlanInfo renderPlan;
+    ASSERT_TRUE(engine.getRenderPlan(renderPlan));
+    EXPECT_EQ(renderPlan.busCount, expectedLiveBusCount);
+    EXPECT_EQ(renderPlan.busCount, renderPlan.busOrder.size());
+    EXPECT_NE(std::find(renderPlan.busOrder.begin(), renderPlan.busOrder.end(), targetBusId),
+              renderPlan.busOrder.end());
+
+    namespace Monitoring = harken::studio::bridge::Monitoring;
+    uint64_t session = 0;
+    harken::studio::Monitor::MonitorSessionDesc desc{};
+    desc.requestedStreamKindMask =
+        harken::studio::Monitor::kMonitorStreamOptionalAudio
+        | harken::studio::Monitor::kMonitorStreamEvent;
+    desc.requestedPermissionMask =
+        harken::studio::Monitor::kMonitorPermObserveMeasurements
+        | harken::studio::Monitor::kMonitorPermObserveEvents
+        | harken::studio::Monitor::kMonitorPermCaptureControl;
+    desc.consumerQueueBytes = 1048576;
+    ASSERT_EQ(Monitoring::openSession(&desc, &session), harken::studio::Monitor::kOk);
+    harken::studio::Monitor::MonitorCaptureControlStatus control{};
+    ASSERT_EQ(Monitoring::acquireCaptureControl(session, &control), harken::studio::Monitor::kOk);
+    const std::array<harken::studio::bridge::MeterCaptureRequest, 1> requests{{
+        {targetBusId, harken::studio::bridge::MeterMeasurement::Rms, 1}
+    }};
+    harken::studio::Monitor::MonitorEffectiveCapturePlan accepted{};
+    EXPECT_EQ(harken::studio::bridge::applyMeterCapture(
+                  session, control.leaseGeneration, requests, accepted),
+              harken::studio::Monitor::kOk);
+    harken::studio::Monitor::MonitorEffectiveCapturePlan stopped{};
+    Monitoring::stopCapture(session, control.leaseGeneration, &stopped);
+    Monitoring::releaseCaptureControl(session, control.leaseGeneration);
+    Monitoring::closeSession(session);
+
+    harken::studio::AuditionManager audition{&engine};
+    ASSERT_NE(audition.playItem(*action), 0u);
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    float peakL = 0.0f;
+    float peakR = 0.0f;
+    bool observedAudible = false;
+    for (int block = 0; block < 32; ++block)
+    {
+        VnPreview_PumpNullMixer(1);
+        engine.serviceRuntime();
+        if (engine.getBusMeterPeakById(targetBusId, peakL, peakR)
+                == harken::studio::bridge::IpcQueryStatus::Ok
+            && peakL > 0.0f && peakR > 0.0f)
+        {
+            observedAudible = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(observedAudible);
 }
 
 }

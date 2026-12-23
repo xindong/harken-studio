@@ -6,6 +6,7 @@
 #include "../LanguageContextService.h"
 #include "../PlatformContextService.h"
 #include "../ProjectLanguageSemantics.h"
+#include "../ObjectRegistry.h"
 #include "../ProjectManager.h"
 #include "../ProjectTypes.h"
 #include "../SoundSourceEditing.h"
@@ -25,14 +26,14 @@ namespace harken::studio {
 
 ImportSoundSourcesCommand::ImportSoundSourcesCommand(
     const QStringList& externalPaths,
-    ProjectFileBinding* targetBinding,
+    const ProjectFileBinding* targetBinding,
     ProjectItem* targetSound,
     QString language,
     UndoCommand* parent)
     : TransactionalUndoCommand({}, parent, false)
     , externalPaths_(externalPaths)
     , targetBinding_(targetBinding)
-    , targetObjectID_(targetSound ? targetSound->objectID : 0)
+    , targetGuid_(targetSound ? targetSound->guid() : QUuid())
     , language_(std::move(language))
 {
     setText(externalPaths.size() == 1
@@ -42,7 +43,7 @@ ImportSoundSourcesCommand::ImportSoundSourcesCommand(
 
 ImportSoundSourcesCommand* ImportSoundSourcesCommand::pushImport(
     const QStringList& externalPaths,
-    ProjectFileBinding* targetBinding,
+    const ProjectFileBinding* targetBinding,
     ProjectItem* targetSound,
     const QString& language,
     const QUuid& targetEntry)
@@ -75,7 +76,7 @@ ProjectItem* ImportSoundSourcesCommand::resolveTarget() const
 {
     ProjectData* project = ProjectManager::instance().currentProject();
     if (!project) return nullptr;
-    ProjectItem* target = ProjectManager::instance().findItemByObjectID(targetObjectID_);
+    ProjectItem* target = ProjectManager::instance().findItemByGuid(targetGuid_);
     if (!target || target->type != ProjectItem::Type::Sound) return nullptr;
     if (!targetBinding_ || findFileBindingForItem(*project, target) != targetBinding_)
         return nullptr;
@@ -89,8 +90,7 @@ void ImportSoundSourcesCommand::notifyChanged(ProjectItem* target) const
         *target, PlatformContextService::instance().context().primary,
         SoundSourceEditing::previewLanguage(
             *target, LanguageContextService::instance().language()));
-    target->markDirty();
-    emit ProjectManager::instance().itemPropertyChanged(
+    ProjectManager::instance().notifyItemPropertyChanged(
         target, QStringLiteral("sources"));
     ProjectManager::resyncItemToRuntime(target);
 }

@@ -9,6 +9,7 @@
 #include "ProjectTypes.h"
 #include "SoundSourceSemantics.h"
 #include "VariableConsumerSemanticsPrivate.h"
+#include "CommandErrors.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -28,6 +29,7 @@ void visitGroup(Groups& groups, FieldGroupId group, Visitor&& visit)
     case FieldGroupId::SpatialRating: visit(groups.spatialRating); break;
     case FieldGroupId::Effect: visit(groups.effects); break;
     case FieldGroupId::Conversion: visit(groups.conversion); break;
+    case FieldGroupId::MediaLoading: visit(groups.mediaLoading); break;
     }
 }
 
@@ -59,10 +61,10 @@ std::optional<ResolvedFieldGroup> resolveGroup(const ProjectData& project, const
                                                FieldGroupId group, PlatformScope platform)
 {
     const auto view = buildFieldGroupProjectView(project);
-    if (!view.ok() || project.busses.empty()) return {};
+    if (!view.ok() || project.busses().empty()) return {};
     const FieldGroupResolver resolver(view.definitions,
-        toFieldGroupGuid(project.busses.front().rootItem->guid));
-    return resolver.Resolve(toFieldGroupGuid(item.guid), toFieldGroupScope(platform), group).value;
+        toFieldGroupGuid(project.busses().front().rootItem->guid()));
+    return resolver.Resolve(toFieldGroupGuid(item.guid()), toFieldGroupScope(platform), group).value;
 }
 
 const ProjectItem* valueSource(const ProjectData& project, const ProjectItem& item,
@@ -96,7 +98,7 @@ const SoundSourceSet* sourceSet(const VSound& sound, const QString& language)
 
 QJsonObject itemArgs(const ProjectItem& item, const QString& property)
 {
-    return {{QStringLiteral("authoring_handle"), static_cast<qint64>(item.objectID)},
+    return {{QStringLiteral("id"), item.guid().toString(QUuid::WithoutBraces).toLower()},
             {QStringLiteral("property"), property}};
 }
 
@@ -111,14 +113,14 @@ QJsonObject overrideArgs(const ProjectItem& item, const QString& property,
 
 QJsonObject groupArgs(const ProjectItem& item, FieldGroupId group, const ProjectPlatformId& platform)
 {
-    return {{QStringLiteral("definition_guid"), item.guid.toString(QUuid::WithoutBraces)},
+    return {{QStringLiteral("definition_id"), item.guid().toString(QUuid::WithoutBraces).toLower()},
             {QStringLiteral("group"), QString::fromLatin1(FieldGroupName(group).data())},
             {QStringLiteral("platform_ids"), QJsonArray{ProjectPlatformSemantics::idString(platform)}}};
 }
 
 QString groupFieldKey(const PlatformLocalAddress& address)
 {
-    if (address.group == FieldGroupId::Conversion)
+    if (address.group == FieldGroupId::Conversion || address.group == FieldGroupId::MediaLoading)
         return address.field;
     return QString::fromLatin1(PlayablePropertyAuthoringV1::fieldByName(address.field)->jsonKey);
 }
@@ -137,7 +139,7 @@ ActionResult commitSources(const ProjectItem& item, const SoundSources& sources,
 
 ActionResult unavailable()
 {
-    return {false, {}, QStringLiteral("INVALID_ARGS"), QStringLiteral("Platform value is unavailable")};
+    return {false, {}, CommandError::kInvalidArguments, QStringLiteral("Platform value is unavailable")};
 }
 
 template <typename Payload>
@@ -188,7 +190,7 @@ ActionResult commitRows(const ProjectItem& item, const PlatformLocalAddress& add
     }
     const auto action = address.field == QLatin1String("sidechains") ? QStringLiteral("replace_field_group_sidechains")
         : QStringLiteral("replace_field_group_sends");
-    return execute(action, {{QStringLiteral("definition_guid"), item.guid.toString(QUuid::WithoutBraces)},
+    return execute(action, {{QStringLiteral("definition_id"), item.guid().toString(QUuid::WithoutBraces).toLower()},
                             {QStringLiteral("group"), QString::fromLatin1(FieldGroupName(address.group).data())},
                             {QStringLiteral("scope"), QStringLiteral("Shared")},
                             {address.field, rows}}, originator);
@@ -292,6 +294,13 @@ QSet<ProjectPlatformId> localPlatforms(const ProjectData& project, const Project
         break;
     }
     return result;
+}
+
+PlatformScope editScope(const ProjectData& project, const ProjectItem& item,
+                        const PlatformLocalAddress& address, const PlatformContext& context)
+{
+    const auto current = currentWorldPlatformScope(context);
+    return current && localPlatforms(project, item, address).contains(*current) ? current : PlatformScope{};
 }
 
 bool hasScalarValue(const PlatformLocalAddress& address)

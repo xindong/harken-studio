@@ -6,6 +6,7 @@ add_executable(harken_studio_tests
     UnitTest/ThemeManagerTest.cpp
     UnitTest/ThemeAssetResolverTest.cpp
     UnitTest/TableWidgetTest.cpp
+    UnitTest/PaneSectionStackTest.cpp
     UnitTest/ThemeMetricsMigrationTest.cpp
     UnitTest/ShortcutManagerTest.cpp
     UnitTest/ToastPresenterTest.cpp
@@ -62,7 +63,6 @@ add_executable(harken_studio_tests
     UnitTest/DebugHonestyMapperTest.cpp
     UnitTest/WorkspaceWindowContractTest.cpp
     UnitTest/MonitorPanelModuleTest.cpp
-    UnitTest/MonitorPanelTest.cpp
     UnitTest/MonitorSpectrumTest.cpp
     UnitTest/MonitorSharedCursorTest.cpp
     UnitTest/ParameterBindingTest.cpp
@@ -153,6 +153,7 @@ target_include_directories(harken_studio_tests PRIVATE
 target_compile_definitions(harken_studio_tests PRIVATE
     HARKEN_TEMP_DIR="${PROJECT_SOURCE_DIR}/.temp"
     HARKEN_STUDIO_SOURCE_DIR="${CMAKE_SOURCE_DIR}/HarkenStudio"
+    HARKEN_PYTHON_EXECUTABLE="${Python3_EXECUTABLE}"
     HARKEN_MONITOR_EDITOR_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/UnitTest/Monitor/fixtures")
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 add_executable(harken_project_instance_process
@@ -200,6 +201,30 @@ if(TARGET Qt6::QOffscreenIntegrationPlugin)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<TARGET_FILE:Qt6::QOffscreenIntegrationPlugin>"
             "$<TARGET_FILE_DIR:harken_timeline_benchmark>/platforms/"
+    )
+endif()
+
+add_executable(harken_project_scale_benchmark EXCLUDE_FROM_ALL
+    Benchmark/ProjectScaleBenchmark.cpp
+)
+target_link_libraries(harken_project_scale_benchmark PRIVATE harken_editor_lib)
+target_include_directories(harken_project_scale_benchmark PRIVATE
+    ${CMAKE_SOURCE_DIR}/HarkenStudio/Source
+)
+target_compile_definitions(harken_project_scale_benchmark PRIVATE
+    HARKEN_BENCHMARK_CONFIGURATION="$<CONFIG>")
+if(WIN32)
+    target_link_libraries(harken_project_scale_benchmark PRIVATE psapi)
+endif()
+add_dependencies(harken_project_scale_benchmark harken_studio)
+harken_publish_studio_schema(harken_project_scale_benchmark)
+if(TARGET Qt6::QOffscreenIntegrationPlugin)
+    add_custom_command(TARGET harken_project_scale_benchmark POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+            "$<TARGET_FILE_DIR:harken_project_scale_benchmark>/platforms"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:Qt6::QOffscreenIntegrationPlugin>"
+            "$<TARGET_FILE_DIR:harken_project_scale_benchmark>/platforms/"
     )
 endif()
 

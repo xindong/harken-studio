@@ -3,12 +3,17 @@
 # Consumers: harken_editor_lib, harken_editor_blueprint (NodeItem uses WaveformRenderer)
 
 add_library(harken_editor_common STATIC
+    AmbientLightLayer.cpp
+    AmbientLightLayer.h
     AmplitudeAxis.cpp
     AmplitudeAxis.h
     AmplitudeCurvePopup.cpp
     AmplitudeCurvePopup.h
     AxisCrosshair.cpp
     AxisCrosshair.h
+    BottomResizeEdge.cpp
+    BottomResizeEdge.h
+    ChartBackground.h
     TimeAxis.cpp
     TimeAxis.h
     CollapsibleSection.cpp
@@ -21,13 +26,15 @@ add_library(harken_editor_common STATIC
     DialogFormLayout.h
     InspectorTabContainer.cpp
     InspectorTabContainer.h
-    DropZoneWidget.cpp
-    DropZoneWidget.h
+    AudioDropTarget.cpp
+    AudioDropTarget.h
     FocusFilter.h
     ComponentRecipeHost.cpp
     ComponentRecipeHost.h
     DirectJumpSlider.cpp
     DirectJumpSlider.h
+    HighlightLineOverlay.cpp
+    HighlightLineOverlay.h
     ParameterBinding.cpp
     ParameterBinding.h
     ParameterValueEditor.cpp
@@ -93,8 +100,6 @@ add_library(harken_editor_common STATIC
     PreviewField.cpp
     PreviewField.h
     SourceRangeThumb.h
-    ToggleSwitch.cpp
-    ToggleSwitch.h
     ToastPresenter.cpp
     ToastPresenter.h
     ValueSegmentedControl.cpp

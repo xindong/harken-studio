@@ -1,7 +1,7 @@
 #include "BuiltinTheme.h"
+#include "ColorPalette.h"
 #include "ThemeColorResolver.h"
 #include "ThemeMetricsDerivation.h"
-#include "ThemePackageLoader.h"
 
 #include <QFont>
 
@@ -29,13 +29,12 @@ ThemeSnapshot createBuiltinDarkTheme()
     theme.ui.typography = builtinThemeTypography();
     auto& colors = theme.ui.colors;
 
-    colors.accent = QColor("#00F0FF");
-    colors.accentSecondary = QColor("#085F6A");
-    colors.legacyAccentHover = QColor("#33F5FF");
-    colors.accentText = QColor("#000000");
+    colors.activated = QColor("#00F0FF");
+    colors.marked = QColor("#085F6A");
+    colors.activatedText = QColor("#000000");
 
     colors.categoricalPalette = {{
-        colors.accent,
+        colors.activated,
         QColor("#B69CFF"),
         QColor("#F4C66A"),
         QColor("#6AAEFF"),
@@ -44,45 +43,65 @@ ThemeSnapshot createBuiltinDarkTheme()
         QColor("#EE8FCB"),
     }};
 
-    colors.bgPrimary = QColor("#0D111A");
-    colors.bgSecondary = QColor("#171C28");
-    colors.bgTertiary = QColor("#222836");
-    colors.legacyBgHover = QColor("#212838");
+    colors.workspaceBackground = QColor("#06080D");
+    colors.inputBackground = QColor("#171C28");
+    colors.dropdownBackground = colors.inputBackground;
+    colors.popupBackground = QColor("#222836");
+    colors.panelBackground = QColor("#10151F");
+    colors.contentBackground = QColor("#0D111A");
+    colors.fieldsBackground = colors.contentBackground;
+    colors.canvasBackground = colors.contentBackground;
+    colors.shellHeaderBackground = QColor("#171C28");
+    colors.shellFooterBackground = QColor("#0D111A");
+    colors.primaryHeaderBackground = QColor("#1B2130");
+    colors.dockHeaderBackground = colors.primaryHeaderBackground;
+    colors.secondaryHeaderBackground = QColor("#171C28");
+    colors.tableShellBackground = QColor("#1B2130");
+    colors.tableContentBackground = colors.contentBackground;
     colors.hoverOverlay = QColor("#14E0E0E0");
-    colors.bgSelected = QColor("#143C48");
-    colors.bgDropTarget = QColor("#2400F0FF");
+    colors.selectedBackground = QColor("#233C5F");
+    colors.dropTargetOverlay = QColor("#2400F0FF");
+    colors.highlightFirst = QColor("#E633F5FF");
+    colors.highlightSecond = QColor("#E62196F3");
+    colors.bloom = QColor("#003393E5");
+    colors.lasso = QColor("#968CBAE8");
 
-    colors.borderPrimary = QColor("#313848");
-    colors.borderSecondary = QColor("#3D4554");
+    colors.borderPanel = QColor("#313848");
+    colors.borderZone = colors.borderPanel;
+    colors.inputBorder = QColor("#3D4554");
+    colors.dropdownBorder = colors.inputBorder;
+    colors.tableBorder = colors.inputBorder;
     colors.borderTick = QColor("#272E3C");
+    colors.scrollbarThumb = colors.borderPanel;
+    colors.scrollbarTrack = Qt::transparent;
+    colors.sliderTrack = QColor("#2A3140");
+    colors.sliderFill = QColor("#378191");
+    colors.sliderFillStart = colors.sliderFill;
+    colors.sliderThumb = QColor("#A9B4C2");
+    colors.buttonBackground = QColor("#242A3A");
+    colors.buttonBorder = QColor("#3D4554");
+    colors.toolbarBackground = colors.panelBackground;
+    colors.toolbarControlBackground = colors.buttonBackground;
+    colors.toolbarControlBorder = colors.buttonBorder;
 
     colors.textPrimary = QColor("#E0E0E0");
     colors.textSecondary = QColor("#AAAAAA");
     colors.textTitle = colors.textPrimary;
-    colors.textDisabled = QColor("#555555");
+    colors.disabledOverlay = QColor("#B410151F");
 
     colors.success = QColor("#4CAF50");
     colors.warning = QColor("#FF9800");
     colors.error = QColor("#F44336");
-    colors.info = QColor("#2196F3");
+    colors.play = colors.success;
+    colors.stop = colors.error;
 
-    colors.toolPlay = colors.success;
-    colors.toolStop = colors.error;
+    colors.toolStop = colors.stop;
     colors.toolReset = colors.warning;
-    colors.toolAll = colors.success;
+    colors.toolLockAudition = colors.activated;
     colors.toolRemote = colors.warning;
     colors.toolCapture = colors.error;
-
-    colors.trackBackground = QColor("#0F1318");
-    colors.trackBackgroundAlt = QColor("#131820");
-
-    theme.inheritedColorSources.insert(QStringLiteral("slider.track"), QStringLiteral("background.tertiary"));
-
-    colors.panelBackground = QColor("#10151F");
-    colors.headerBackground = QColor("#1B2130");
-
-    colors.shellCloseHover = QColor("#E81123");
-    colors.shellClosePressed = QColor("#F1707A");
+    colors.toolOriginal = QColor("#85E255");
+    colors.toolConverted = QColor("#D4A42A");
 
     auto& metrics = theme.ui.metrics;
     metrics.radiusSmall = 4;
@@ -142,68 +161,31 @@ ThemeSnapshot createBuiltinDarkTheme()
                    makeTrackHeader(ComponentRecipeBreakpoint::Compact));
 
     auto& palette = theme.qtPalette;
-    palette.window = QColor(0x0B, 0x0E, 0x14);
-    palette.base = QColor(0x08, 0x0A, 0x0F);
-    palette.alternateBase = QColor(0x10, 0x14, 0x1C);
-    palette.toolTipBase = QColor(0x15, 0x19, 0x22);
-    palette.button = QColor(0x25, 0x2A, 0x35);
     palette.brightText = QColor(0xFF, 0xFF, 0xFF);
     palette.light = QColor(0xE0, 0xE0, 0xE0);
     palette.dark = QColor(0x88, 0x88, 0x88);
     palette.mid = QColor(0x2A, 0x2E, 0x35);
-    palette.disabledHighlight = QColor(0x3C, 0x3C, 0x3C);
 
     auto& qtAds = theme.thirdParty.qtAds;
-    qtAds.chromeBackground = QColor(0x06, 0x08, 0x0D);
     qtAds.activeTabAccentOpacity = 0.35;
     qtAds.dropOverlayOpacity = 0.08;
 
     auto& domains = theme.domains;
+    domains.timeline.border = colors.tableBorder;
 
-    domains.startup.wavePalette = {{
-        QColor("#06121F"),
-        QColor("#173D5C"),
-        QColor("#5F9EC7"),
-        QColor("#E4F3FF"),
-    }};
-    domains.startup.logoPalette = {{
-        QColor(181, 181, 181), QColor(211, 211, 213), QColor(255, 255, 255),
-    }};
 
     auto& meterInteractionColors = domains.meter.interaction.colors;
     meterInteractionColors.accentGuide = QColor(0xFF, 0x88, 0x00);
 
     auto& peakColors = domains.meter.peakMeter.colors;
-    peakColors.gradientError = colors.error;
-    peakColors.gradientWarning = QColor(0xFF, 0xD6, 0x00);
-    peakColors.gradientYellow = QColor(0xFF, 0xD6, 0x00);
-    peakColors.gradientAccent = colors.accent;
-    peakColors.rmsOverlay = QColor(0xFF, 0xFF, 0xFF, 0x3C);
-    peakColors.holdHalo = QColor(0xE0, 0xE0, 0xE0, 0x19);
     peakColors.holdLine = QColor(0xE0, 0xE0, 0xE0, 0xEA);
-    peakColors.clipText = QColor(0xFF, 0xFF, 0xFF);
 
     auto& peakMetrics = domains.meter.peakMeter.metrics;
     peakMetrics.gradientErrorStop = 6.0 / 102.0;
     peakMetrics.gradientWarningStop = 12.0 / 102.0;
-    peakMetrics.gradientYellowStop = 18.0 / 102.0;
     peakMetrics.gradientAccentStop = 30.0 / 102.0;
 
     auto& spectrumColors = domains.meter.spectrumMeter.colors;
-    spectrumColors.fillTop = colors.accent;
-    spectrumColors.fillTop.setAlpha(160);
-    spectrumColors.fillUpperMiddle = QColor("#782196F3");
-    spectrumColors.fillLowerMiddle = colors.accent;
-    spectrumColors.fillLowerMiddle.setAlpha(80);
-    spectrumColors.fillBottom = colors.accent;
-    spectrumColors.fillBottom.setAlpha(24);
-    spectrumColors.lineGlowWide = colors.accent;
-    spectrumColors.lineGlowWide.setAlpha(15);
-    spectrumColors.lineGlowMedium = colors.accent;
-    spectrumColors.lineGlowMedium.setAlpha(40);
-    spectrumColors.lineGlowNarrow = colors.accent;
-    spectrumColors.lineGlowNarrow.setAlpha(120);
-    spectrumColors.lineHighlight = QColor("#DC33F5FF");
     spectrumColors.peakLine = QColor(0xFF, 0xFF, 0xFF);
     spectrumColors.peakLine.setAlpha(128);
 
@@ -214,74 +196,46 @@ ThemeSnapshot createBuiltinDarkTheme()
     spectrumMetrics.fillBottomStop = 1.0;
 
     auto& spectrogramColors = domains.meter.spectrogramMeter.colors;
-    spectrogramColors.emptyHistory = colors.bgPrimary;
+    spectrogramColors.gradientLow = QColor("#1A0A2E");
+    spectrogramColors.gradientLowerMiddle = QColor("#4A1A6E");
+    spectrogramColors.gradientMiddle = QColor("#CC4422");
+    spectrogramColors.gradientUpperMiddle = QColor("#EE8833");
+    spectrogramColors.gradientHigh = QColor("#FFCC44");
 
     domains.waveform.trimHandle = QColor(0x3E, 0x8E, 0xF7);
     domains.waveform.loopHandle = QColor(0x4A, 0xBD, 0x80);
+    domains.waveform.fadeHandle = QColor(0x4A, 0xBD, 0x80);
     domains.waveform.staticMode.quiet = QColor(60, 140, 255, 180);
     domains.waveform.staticMode.peak = QColor(60, 255, 255, 180);
     domains.waveform.staticMode.accentQuietAlpha = 100;
     domains.waveform.staticMode.accentPeakAlpha = 255;
-    domains.waveform.multiBandMode.colors = {
-        QColor(0xFF, 0x00, 0x00),
-        QColor(0x00, 0xFF, 0x00),
-        QColor(0x00, 0x00, 0xFF),
-    };
-    domains.waveform.multiBandMode.gains = {1.7f, 0.8f, 2.0f};
-    domains.waveform.multiBandMode.alpha = 0.85f;
     domains.waveform.colorMapMode.offset = {0.4f, 0.0f, 0.67f, 0.10f};
     domains.waveform.colorMapMode.slope = {0.6f, 0.27f, -0.34f, 0.75f};
-    domains.waveform.rawPeaks.background = QColor(11, 14, 20, 120);
-    domains.waveform.rawPeaks.centerLine = QColor(60, 60, 60, 100);
 
     auto& curveColors = domains.curve.colors;
-    curveColors.attenuationVolume = colors.accent;
+    curveColors.attenuationVolume = QColor("#E8B568");
     curveColors.attenuationPitch = QColor(0x4A, 0x9D, 0xE0);
-    curveColors.parameterBinding = colors.accent;
-    curveColors.gridFade = colors.accent;
-    curveColors.crosshair = colors.borderTick;
     domains.meter.interaction.colors.crosshair = colors.borderTick;
-    curveColors.ghost = QColor(0xFF, 0xFF, 0xFF, 90);
-    curveColors.lassoBorder = QColor(0xFF, 0xFF, 0xFF, 150);
-    curveColors.lassoFill = QColor(0xFF, 0xFF, 0xFF, 28);
-    curveColors.playhead = QColor(0xC8, 0xD2, 0xDC, 90);
+    curveColors.crosshair = colors.borderTick;
 
     auto& curveMetrics = domains.curve.metrics;
     curveMetrics.discreteGuideAlpha = 75;
 
-    domains.pinDomain.audio = QColor(0x00, 0xF0, 0xFF);
-    domains.pinDomain.control = QColor(0x9B, 0x6E, 0xFF);
-    domains.pinDomain.value = QColor(0xFF, 0xB8, 0x00);
-    domains.pinDomain.ring = QColor(0x0B, 0x0E, 0x14);
-    domains.pinDomain.targetOk = QColor(0x3D, 0xBA, 0x6E);
-    domains.pinDomain.targetBad = QColor(0xDC, 0x3C, 0x3C);
 
-    domains.nodeGraphNode.bodySelected = colors.legacyBgHover;
-    domains.nodeGraphNode.borderNormal = QColor(0x10, 0x11, 0x14);
-    domains.nodeGraphNode.borderHoverMix = QColor(0xFF, 0xFF, 0xFF);
-    domains.nodeGraphNode.shadow = QColor(0x00, 0x00, 0x00, 0x3C);
-    domains.nodeGraphNode.sandboxBadgeBg = QColor(0xDC, 0x3C, 0x3C, 0xC8);
-    domains.nodeGraphNode.sandboxBadgeText = QColor(0xFF, 0xFF, 0xFF);
-    domains.nodeGraphNode.badgeOverride = QColor(0xFF, 0x98, 0x00);
-    domains.nodeGraphNode.badgeReceive = QColor(0xFF, 0x4D, 0x8F);
-    domains.nodeGraphNode.waveformBg = QColor(0x16, 0x17, 0x1B);
-    domains.nodeGraphNode.waveformCenter = QColor(0x3C, 0x3C, 0x3C, 0x64);
-    domains.nodeGraphNode.blueprintWaveform = QColor(0x0F, 0xB5, 0xA8, 0xCC);
+    domains.nodeGraphNode.headerBackground = QColor("#1B2130");
+    domains.nodeGraphNode.bodyNormal = QColor("#222836");
 
-    domains.blueprint.canvasBackground = QColor(0x0B, 0x0E, 0x14);
-    domains.blueprint.gridDot = QColor(0x33, 0x3C, 0x4D);
-    domains.blueprint.edgeLabelBg = QColor(0x0B, 0x0E, 0x14, 0xE6);
-    domains.blueprint.placementChain = QColor(0x00, 0xF0, 0xFF);
-    domains.blueprint.organizationChain = QColor(0x9B, 0x6E, 0xFF);
-    domains.blueprint.containment = QColor(0x64, 0x64, 0x64);
-    domains.blueprint.send = QColor(0xFF, 0x4D, 0x8F);
+    domains.blueprint.nodeBorder = colors.borderZone;
+    domains.blueprint.nodeShellBackground = QColor("#151B27");
+    domains.blueprint.nodePortBackground = colors.activated;
+    domains.blueprint.nodePortForeground = colors.activatedText;
+    domains.blueprint.connection = QColor("#646464");
+    domains.blueprint.selected = colors.selectedBackground;
+    domains.blueprint.shadow = QColor("#3C000000");
 
     domains.timeline.entry = QColor(0xFF, 0xCA, 0x28);
     domains.timeline.exit = colors.error;
-    domains.timeline.transition = QColor(232, 184, 74);
     domains.timeline.clip = QColor(54, 105, 168);
-    domains.timeline.clipSelected = QColor(62, 142, 247);
-    domains.timeline.clipText = QColor(230, 240, 255);
     domains.timeline.emergenceMarker = QColor(255, 190, 64);
     domains.timeline.unavailableOverlay = QColor(128, 128, 128, 28);
     domains.timeline.unavailableText = QColor(255, 255, 255, 70);
@@ -289,7 +243,6 @@ ThemeSnapshot createBuiltinDarkTheme()
 
     domains.music.beatGridMajor = QColor(0xFF, 0xFF, 0xFF, 0x30);
     domains.music.beatGridMinor = QColor(0xFF, 0xFF, 0xFF, 0x12);
-    domains.music.cursor = colors.success;
 
     domains.log.debug = QColor(0x80, 0x80, 0x80);
     domains.log.info = QColor(0xBB, 0xBB, 0xBB);
@@ -301,10 +254,7 @@ ThemeSnapshot createBuiltinDarkTheme()
 
     deriveThemeMetrics(theme);
 
-    ThemeColorOverrides roleColors;
-    for (const auto& role : studioDefaultColorRoles())
-        roleColors.insert(role.key, readThemeColor(theme, role.key));
-    resolveThemeColors(theme, studioDefaultColorRoles(), roleColors);
+    resolveThemeColors(theme, studioDefaultColorRoles(), studioDefaultRoleColors(theme));
     return theme;
 }
 
@@ -313,158 +263,126 @@ ThemeSnapshot createBuiltinLightTheme()
     ThemeSnapshot theme = createBuiltinDarkTheme();
     theme.colorScheme = ThemeColorScheme::Light;
     auto& colors = theme.ui.colors;
-    colors.accent = QColor("#007B8B");
-    colors.accentSecondary = QColor("#CEE2E8");
-    colors.legacyAccentHover = QColor("#006674");
-    colors.accentText = QColor("#FFFFFF");
+    colors.activated = QColor("#007B8B");
+    colors.marked = QColor("#CEE2E8");
+    colors.activatedText = QColor("#FFFFFF");
     colors.categoricalPalette = {{
-        colors.accent, QColor("#7753B8"), QColor("#A87312"), QColor("#326EB4"),
+        colors.activated, QColor("#7753B8"), QColor("#A87312"), QColor("#326EB4"),
         QColor("#C05A48"), QColor("#2B8352"), QColor("#AD4D86"),
     }};
-    colors.bgPrimary = QColor("#F4F6F9");
-    colors.bgSecondary = QColor("#FFFFFF");
-    colors.bgTertiary = QColor("#E8EDF3");
-    colors.legacyBgHover = QColor("#DCE5EE");
+    colors.workspaceBackground = QColor("#BCC7D3");
+    colors.inputBackground = QColor("#E8EDF3");
+    colors.dropdownBackground = colors.inputBackground;
+    colors.popupBackground = QColor("#FAFCFE");
+    colors.panelBackground = QColor("#EEF2F6");
+    colors.contentBackground = QColor("#FFFFFF");
+    colors.fieldsBackground = colors.contentBackground;
+    colors.canvasBackground = colors.contentBackground;
+    colors.shellHeaderBackground = QColor("#DCE4EC");
+    colors.shellFooterBackground = QColor("#E2E8EF");
+    colors.primaryHeaderBackground = QColor("#DCE4EC");
+    colors.dockHeaderBackground = colors.primaryHeaderBackground;
+    colors.secondaryHeaderBackground = QColor("#EEF3F7");
+    colors.tableShellBackground = QColor("#E2E8EF");
+    colors.tableContentBackground = colors.contentBackground;
     colors.hoverOverlay = QColor("#14202B38");
-    colors.bgSelected = QColor("#ACD6E0");
-    colors.bgDropTarget = QColor("#24007B8B");
-    colors.borderPrimary = QColor("#BCC7D3");
-    colors.borderSecondary = QColor("#8D9EAF");
+    colors.selectedBackground = QColor("#C2D4EC");
+    colors.dropTargetOverlay = QColor("#24007B8B");
+    colors.highlightFirst = QColor("#E6007B8B");
+    colors.highlightSecond = QColor("#E6326EB4");
+    colors.bloom = QColor("#1F33A5E5");
+    colors.lasso = QColor("#965E8FCB");
+    colors.borderPanel = QColor("#BCC7D3");
+    colors.borderZone = colors.borderPanel;
+    colors.inputBorder = QColor("#8D9EAF");
+    colors.dropdownBorder = colors.inputBorder;
+    colors.tableBorder = colors.inputBorder;
     colors.borderTick = QColor("#B9C5D1");
+    colors.scrollbarThumb = colors.borderPanel;
+    colors.scrollbarTrack = Qt::transparent;
+    colors.sliderTrack = QColor("#D3DBE4");
+    colors.sliderFill = QColor("#4A95A6");
+    colors.sliderFillStart = colors.sliderFill;
+    colors.sliderThumb = QColor("#5C6B7D");
+    colors.buttonBackground = colors.inputBackground;
+    colors.buttonBorder = Qt::transparent;
+    colors.toolbarBackground = colors.panelBackground;
+    colors.toolbarControlBackground = colors.buttonBackground;
+    colors.toolbarControlBorder = colors.buttonBorder;
     colors.textPrimary = QColor("#202B38");
     colors.textSecondary = QColor("#506174");
     colors.textTitle = colors.textPrimary;
-    colors.textDisabled = QColor("#98A4B1");
+    colors.disabledOverlay = QColor("#B4EEF2F6");
     colors.success = QColor("#217A45");
     colors.warning = QColor("#A76400");
     colors.error = QColor("#C53642");
-    colors.info = QColor("#176DB0");
+    colors.play = colors.success;
+    colors.stop = colors.error;
 
-    colors.toolPlay = colors.success;
-    colors.toolStop = colors.error;
+    colors.toolStop = colors.stop;
     colors.toolReset = colors.warning;
-    colors.toolAll = colors.success;
+    colors.toolLockAudition = colors.activated;
     colors.toolRemote = colors.warning;
     colors.toolCapture = colors.error;
-    colors.trackBackground = QColor("#F8FAFC");
-    colors.trackBackgroundAlt = QColor("#EEF3F7");
-    colors.panelBackground = QColor("#EEF2F6");
-    colors.headerBackground = QColor("#E2E8EF");
-    colors.shellCloseHover = QColor("#C93042");
-    colors.shellClosePressed = QColor("#A92234");
+    colors.toolOriginal = QColor("#A87312");
+    colors.toolConverted = QColor("#326EB4");
 
     auto& palette = theme.qtPalette;
-    palette.window = QColor("#EEF2F6");
-    palette.base = QColor("#FFFFFF");
-    palette.alternateBase = QColor("#F1F5F9");
-    palette.toolTipBase = QColor("#FAFCFE");
-    palette.button = QColor("#E8EDF3");
     palette.brightText = QColor("#FFFFFF");
     palette.light = QColor("#FFFFFF");
     palette.dark = QColor("#8696A7");
     palette.mid = QColor("#B6C2D0");
-    palette.disabledHighlight = QColor("#CAD5E0");
 
     auto& qtAds = theme.thirdParty.qtAds;
-    qtAds.chromeBackground = QColor("#DCE4EC");
     qtAds.activeTabAccentOpacity = 0.16;
     qtAds.dropOverlayOpacity = 0.10;
 
     auto& domains = theme.domains;
-    domains.startup.wavePalette = {{
-        QColor("#BACFDF"), QColor("#92B6CD"), QColor("#578BAA"), QColor("#256585"),
-    }};
-    domains.startup.logoPalette = {{
-        QColor("#344B60"), QColor("#286B83"), QColor("#007B8B"),
-    }};
+    domains.timeline.border = colors.tableBorder;
 
     auto& meter = domains.meter;
     meter.interaction.colors.accentGuide = QColor("#A76400");
 
     auto& peak = meter.peakMeter.colors;
-    peak.gradientAccent = QColor("#008E94");
-    peak.gradientYellow = QColor("#A99216");
-    peak.gradientWarning = QColor("#C17B13");
-    peak.gradientError = colors.error;
-    peak.rmsOverlay = QColor("#60203040");
-    peak.holdHalo = QColor("#30334557");
     peak.holdLine = QColor("#E0334557");
-    peak.clipText = QColor("#FFFFFF");
 
     auto& spectrum = meter.spectrumMeter.colors;
-    spectrum.fillTop = QColor("#80007B8B");
-    spectrum.fillUpperMiddle = QColor("#60326EB4");
-    spectrum.fillLowerMiddle = QColor("#40007B8B");
-    spectrum.fillBottom = QColor("#12007B8B");
-    spectrum.lineGlowWide = QColor("#18007B8B");
-    spectrum.lineGlowMedium = QColor("#30007B8B");
-    spectrum.lineGlowNarrow = QColor("#70007B8B");
-    spectrum.lineHighlight = QColor("#E0006374");
     spectrum.peakLine = QColor("#A0506174");
-    meter.spectrogramMeter.colors.emptyHistory = colors.bgPrimary;
 
     auto& waveform = domains.waveform;
     waveform.trimHandle = QColor("#326EB4");
     waveform.loopHandle = QColor("#278250");
+    waveform.fadeHandle = QColor("#278250");
     waveform.staticMode.quiet = QColor("#B43078AD");
     waveform.staticMode.peak = QColor("#C0007E8A");
-    waveform.multiBandMode.colors = {
-        QColor("#C64B4B"), QColor("#388C4F"), QColor("#3B64B7"),
-    };
     waveform.colorMapMode.offset = {0.05f, 0.25f, 0.50f, 0.18f};
     waveform.colorMapMode.slope = {0.0f, 0.35f, 0.15f, 0.75f};
     waveform.splitStereo.divider = QColor("#AEBCCA");
-    waveform.rawPeaks.background = QColor("#90E1E8F0");
-    waveform.rawPeaks.centerLine = QColor("#60607488");
 
     auto& curve = domains.curve.colors;
-    curve.attenuationVolume = colors.accent;
+    curve.attenuationVolume = QColor("#915A18");
     curve.attenuationPitch = QColor("#326EB4");
-    curve.parameterBinding = QColor("#7753B8");
-    curve.gridFade = colors.accent;
-    curve.crosshair = colors.borderTick;
     meter.interaction.colors.crosshair = colors.borderTick;
-    curve.ghost = QColor("#70506174");
-    curve.lassoBorder = QColor("#A0326EB4");
-    curve.lassoFill = QColor("#20326EB4");
-    curve.playhead = QColor("#80202B38");
+    curve.crosshair = colors.borderTick;
 
-    domains.pinDomain.audio = colors.accent;
-    domains.pinDomain.control = QColor("#7753B8");
-    domains.pinDomain.value = QColor("#A87312");
-    domains.pinDomain.ring = QColor("#F8FAFC");
-    domains.pinDomain.targetOk = colors.success;
-    domains.pinDomain.targetBad = colors.error;
 
     auto& node = domains.nodeGraphNode;
-    node.bodySelected = colors.legacyBgHover;
-    node.borderNormal = QColor("#A9B7C6");
-    node.borderHoverMix = QColor("#34485C");
-    node.shadow = QColor("#22304458");
-    node.sandboxBadgeBg = QColor("#E0C53642");
-    node.sandboxBadgeText = QColor("#FFFFFF");
-    node.badgeOverride = QColor("#B36C00");
-    node.badgeReceive = QColor("#B54C80");
-    node.waveformBg = QColor("#F8FAFC");
-    node.waveformCenter = QColor("#60A0AFBE");
-    node.blueprintWaveform = QColor("#D0007B80");
+    node.headerBackground = QColor("#DCE4EC");
+    node.bodyNormal = QColor("#E8EDF3");
 
     auto& blueprint = domains.blueprint;
-    blueprint.canvasBackground = QColor("#F5F8FB");
-    blueprint.gridDot = QColor("#C1CEDA");
-    blueprint.edgeLabelBg = QColor("#EBF5F8FB");
-    blueprint.placementChain = colors.accent;
-    blueprint.organizationChain = QColor("#7753B8");
-    blueprint.containment = QColor("#74859A");
-    blueprint.send = QColor("#B54C80");
+    blueprint.nodeBorder = colors.borderZone;
+    blueprint.nodeShellBackground = QColor("#C8D3E1");
+    blueprint.nodePortBackground = colors.activated;
+    blueprint.nodePortForeground = colors.activatedText;
+    blueprint.connection = QColor("#74859A");
+    blueprint.selected = colors.selectedBackground;
+    blueprint.shadow = QColor("#22304458");
 
     auto& timeline = domains.timeline;
     timeline.entry = QColor("#A88214");
     timeline.exit = colors.error;
-    timeline.transition = QColor("#A87312");
     timeline.clip = QColor("#C6DDF0");
-    timeline.clipSelected = QColor("#77AED8");
-    timeline.clipText = QColor("#24425F");
     timeline.emergenceMarker = QColor("#AF7915");
     timeline.unavailableOverlay = QColor("#30758595");
     timeline.unavailableText = QColor("#90607080");
@@ -472,7 +390,6 @@ ThemeSnapshot createBuiltinLightTheme()
 
     domains.music.beatGridMajor = QColor("#40506174");
     domains.music.beatGridMinor = QColor("#20506174");
-    domains.music.cursor = colors.success;
 
     domains.log.debug = colors.textSecondary;
     domains.log.info = colors.textPrimary;
@@ -480,12 +397,9 @@ ThemeSnapshot createBuiltinLightTheme()
     domains.log.error = colors.error;
     domains.log.critical = QColor("#A91930");
 
-    domains.ai.brandAccent = colors.accent;
+    domains.ai.brandAccent = colors.activated;
 
-    ThemeColorOverrides roleColors;
-    for (const auto& role : studioDefaultColorRoles())
-        roleColors.insert(role.key, readThemeColor(theme, role.key));
-    resolveThemeColors(theme, studioDefaultColorRoles(), roleColors);
+    resolveThemeColors(theme, studioDefaultColorRoles(), studioDefaultRoleColors(theme));
     return theme;
 }
 

@@ -2,9 +2,11 @@
 #include "MeterBridge.h"
 
 #include "NativeMonitorValues.h"
+#include "RuntimeLink.h"
 
 #include <QtEndian>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <limits>
@@ -14,20 +16,18 @@ namespace harken::studio::bridge {
 int32_t applyMeterCapture(uint64_t session, uint64_t lease, std::span<const MeterCaptureRequest> requests,
                          harken::studio::Monitor::MonitorEffectiveCapturePlan& accepted)
 {
-    VnSnapshot snapshot{};
-    snapshot.structSize = sizeof(snapshot);
-    const auto captured = Vn_CaptureSnapshot(&snapshot);
+    std::vector<VnBusState> busStates;
+    const auto captured = Detail::runtimeCaptureBusStates(busStates);
     if (captured != VN_OK)
         return captured;
     std::vector<VnMonitorTapDescriptor> taps;
     std::vector<VnMonitorMeasurementRequest> measurements;
-    const auto count = uint32_t(VN_SNAPSHOT_MAX_BUSES);
     for (const auto& capture : requests) {
         const auto nativeBus = toNative(capture.bus);
-        uint32_t index = 0;
-        while (index < count && (snapshot.busIds[index] != nativeBus || snapshot.busGenerations[index] == 0))
-            ++index;
-        if (index == count)
+        const auto it = std::find_if(busStates.begin(), busStates.end(), [&](const VnBusState& state) {
+            return state.busId == nativeBus && state.busGeneration != 0;
+        });
+        if (it == busStates.end())
             return VN_UNKNOWN_ID;
 
         VnMonitorTapDescriptor tap{};
@@ -35,11 +35,11 @@ int32_t applyMeterCapture(uint64_t session, uint64_t lease, std::span<const Mete
         tap.tapKind = nativeBus == VN_BUS_MASTER
             ? VN_MONITOR_TAP_MASTER_OUTPUT : VN_MONITOR_TAP_BUS_POST_EFFECTS;
         tap.tapDescriptorId = capture.tapId;
-        tap.tapDescriptorGeneration = snapshot.busGenerations[index];
+        tap.tapDescriptorGeneration = it->busGeneration;
         tap.ownerKind = VN_MONITOR_ENTITY_BUS;
         tap.selectorMode = VN_MONITOR_TAP_SELECTOR_EXACT_INSTANCE;
         tap.ownerStableId = nativeBus;
-        tap.ownerGeneration = snapshot.busGenerations[index];
+        tap.ownerGeneration = it->busGeneration;
         taps.push_back(tap);
 
         VnMonitorMeasurementRequest request{};

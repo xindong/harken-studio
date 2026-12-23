@@ -92,7 +92,7 @@ protected:
         for (int i = 0; i <= 6; ++i)
             spectrum.setColorAt(i / 6.0, QColor::fromHsvF(i / 6.0, 1.0, 1.0));
         painter.fillRect(hue, spectrum);
-        painter.setPen(ThemeManager::instance().colors().borderSecondary);
+        painter.setPen(ThemeManager::instance().colors().inputBorder);
         painter.drawRect(plane.adjusted(0, 0, -1, -1));
         painter.drawRect(hue.adjusted(0, 0, -1, -1));
 
@@ -201,10 +201,12 @@ ColorEditorDialog::ColorEditorDialog(const QColor& color, QWidget* parent, bool 
     outer->setSpacing(0);
     auto* scroll = new PanelScrollArea(this);
     scroll->setObjectName(QStringLiteral("colorEditorScroll"));
+    scroll->setProperty("surfaceRole", QStringLiteral("fields"));
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     auto* content = new QWidget(scroll);
     scroll->setWidget(content);
+    content->setAutoFillBackground(false);
     outer->addWidget(scroll);
     auto* layout = new QVBoxLayout(content);
     ThemeLayout::margins(layout, ThemeLayout::Space::Panel);

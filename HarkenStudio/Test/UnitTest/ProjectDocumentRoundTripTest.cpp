@@ -5,6 +5,7 @@
 #include "Core/EffectChainSemantics.h"
 #include "Core/Components/VConversion.h"
 #include "Core/FieldGroupProjectAdapter.h"
+#include "Core/ItemTypeCatalog.h"
 #include "Core/NameValidator.h"
 #include "Core/SoundSourceSemantics.h"
 #include "Core/Components/VBus.h"
@@ -12,6 +13,7 @@
 #include "Core/Components/VSegment.h"
 #include "Core/Components/VSelection.h"
 #include "Core/Components/VVariable.h"
+#include "Core/ObjectRegistry.h"
 #include "Core/ProjectManager.h"
 #include "Core/ProjectContract.h"
 #include "Core/ProjectOpenProtocol.h"
@@ -32,6 +34,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMap>
+#include <QProcess>
 #include <QScopeGuard>
 #include <QTemporaryDir>
 
@@ -41,6 +44,7 @@
 
 #include <algorithm>
 #include <array>
+#include <random>
 #include <utility>
 
 namespace {
@@ -170,12 +174,12 @@ ProjectItem* findItem(ProjectData& project, const QUuid& guid)
 {
     const auto find = [&](auto&& self, ProjectItem* item) -> ProjectItem* {
         if (!item) return nullptr;
-        if (item->guid == guid) return item;
-        for (const auto& child : item->children)
+        if (item->guid() == guid) return item;
+        for (const auto& child : item->children())
             if (ProjectItem* found = self(self, child.get())) return found;
         return nullptr;
     };
-    for (ProjectFileBinding* binding : project.allFileBindings())
+    for (const ProjectFileBinding* binding : project.allFileBindings())
         if (ProjectItem* item = find(find, binding->rootItem.get())) return item;
     return nullptr;
 }
@@ -248,7 +252,7 @@ protected:
         auto* segment = manager.createItem(layer, QStringLiteral("Piece"),
                                            ProjectItem::Type::Segment);
         ASSERT_NE(segment, nullptr);
-        segmentGuid_ = segment->guid;
+        segmentGuid_ = segment->guid();
         ASSERT_NE(manager.createItem(segment, QStringLiteral("Timeline"),
                                      ProjectItem::Type::Track), nullptr);
         segment->comp<VSegment>()->markers.items.push_back(
@@ -257,7 +261,7 @@ protected:
         ASSERT_NE(container, nullptr);
         for (const auto& name : {QStringLiteral("First"), QStringLiteral("Second")})
             ASSERT_NE(manager.createItem(container, name, ProjectItem::Type::Sound), nullptr);
-        containerGuid_ = container->guid;
+        containerGuid_ = container->guid();
         for (const auto& [name, type] : {
                  std::pair{QStringLiteral("Trigger"), ProjectItem::Type::Action},
                  std::pair{QStringLiteral("Space"), ProjectItem::Type::Attenuation},
@@ -265,7 +269,7 @@ protected:
              }) {
             auto* item = manager.createItem(nullptr, name, type);
             ASSERT_NE(item, nullptr);
-            if (type == ProjectItem::Type::Variable) variableGuid_ = item->guid;
+            if (type == ProjectItem::Type::Variable) variableGuid_ = item->guid();
         }
         if (includeEffectDocuments_)
             ASSERT_NE(manager.createItem(nullptr, QStringLiteral("Limiter"),
@@ -383,7 +387,7 @@ TEST_F(ProjectDocumentRoundTripTest, AllDocumentMetadataSurvivesEditingSavingAnd
         ProjectItem* item = findItem(project, QUuid::fromString(it.key()));
         ASSERT_NE(item, nullptr);
         if (item == manager.getMasterBusItem()) continue;
-        const QString name = QStringLiteral("Edited_") + item->name;
+        const QString name = QStringLiteral("Edited_") + item->name();
         ASSERT_TRUE(manager.renameItem(item, name));
     }
     ASSERT_TRUE(manager.saveProject());
@@ -837,9 +841,9 @@ TEST_P(ProjectDocumentVersionRoundTripTest, SupportedDocumentVersionsPreserveCon
             ASSERT_NE(effective, snapshot.definitions.end());
             std::vector<ConversionRule> tiers;
             if (!harken::studio::project_schema::IsNull(effective->second.conversion.settingsRef)) {
-                const auto preset = snapshot.objects.find(effective->second.conversion.settingsRef);
-                ASSERT_NE(preset, snapshot.objects.end());
-                const auto* conversion = preset->second->comp<VConversion>();
+                const auto conversionItem = snapshot.objects.find(effective->second.conversion.settingsRef);
+                ASSERT_NE(conversionItem, snapshot.objects.end());
+                const auto* conversion = conversionItem->second->comp<VConversion>();
                 ASSERT_NE(conversion, nullptr);
                 tiers = conversion->config.rules;
             }
@@ -881,7 +885,7 @@ TEST_P(ProjectDocumentVersionRoundTripTest, SupportedDocumentVersionsPreserveCon
     auto* segment = manager.findItemByGuid(segmentGuid_);
     ASSERT_NE(segment, nullptr);
     EXPECT_EQ(segment->type, ProjectItem::Type::Segment);
-    EXPECT_EQ(segment->name, QStringLiteral("Piece"));
+    EXPECT_EQ(segment->name(), QStringLiteral("Piece"));
     ASSERT_NE(segment->comp<VSegment>(), nullptr);
     const auto originalSegment = HarkenTest::projectContent(
         documentsById_.value(segmentGuid_.toString(QUuid::WithoutBraces)))
@@ -976,15 +980,15 @@ TEST_F(ProjectDocumentRoundTripTest, RenamingAnAncestorDoesNotRewriteDescendantD
     UndoRedoManager::instance().clearHistory();
     auto* segment = manager.findItemByGuid(segmentGuid_);
     ASSERT_NE(segment, nullptr);
-    auto* ancestor = segment->parent;
+    auto* ancestor = segment->parent();
     ASSERT_NE(ancestor, nullptr);
-    const auto ancestorId = ancestor->guid.toString(QUuid::WithoutBraces);
+    const auto ancestorId = ancestor->guid().toString(QUuid::WithoutBraces);
     const auto committed = savedDocumentContent();
     QMap<QString, QDateTime> modificationTimes;
     for (auto it = pathsById_.cbegin(); it != pathsById_.cend(); ++it)
         modificationTimes.insert(it.key(), QFileInfo(it.value()).lastModified());
     ASSERT_TRUE(manager.renameItem(ancestor, QStringLiteral("RenamedMain")));
-    EXPECT_FALSE(segment->isDirtyObject());
+    EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*segment));
     ASSERT_TRUE(manager.saveProject());
     const auto renamedPaths = documentPathsById(projectDirectory_);
     for (auto it = pathsById_.cbegin(); it != pathsById_.cend(); ++it) {
@@ -1001,8 +1005,8 @@ TEST_F(ProjectDocumentRoundTripTest, RenamingAnAncestorDoesNotRewriteDescendantD
     ASSERT_TRUE(manager.loadProject(projectPath_));
     segment = manager.findItemByGuid(segmentGuid_);
     ASSERT_NE(segment, nullptr);
-    ASSERT_NE(segment->parent, nullptr);
-    EXPECT_EQ(segment->parent->name, QStringLiteral("RenamedMain"));
+    ASSERT_NE(segment->parent(), nullptr);
+    EXPECT_EQ(segment->parent()->name(), QStringLiteral("RenamedMain"));
     ASSERT_TRUE(manager.saveProject());
     EXPECT_EQ(savedDocumentContent(), renamed);
 }
@@ -1104,7 +1108,7 @@ TEST_F(ProjectDocumentRoundTripTest, UnchangedDocumentsPreserveBytesAndModificat
     const auto clearActions = qScopeGuard([&] { actions.clearAllForTesting(); });
     registerProjectActions(actions, &manager, nullptr);
     const auto edit = actions.execute(QStringLiteral("set_item_property"), {
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(container->objectID)},
+        {QStringLiteral("id"), container->guid().toString(QUuid::WithoutBraces)},
         {QStringLiteral("property"), QStringLiteral("filterLowPassFrequency")},
         {QStringLiteral("value"), 4812.0}});
     ASSERT_TRUE(edit.success) << edit.errorMessage.toStdString();
@@ -1137,38 +1141,37 @@ TEST_F(ProjectDocumentRoundTripTest, OrdinaryEditsAndUndoPreserveTheSameDocument
             == QStringLiteral("project.root")) continue;
         auto* item = manager.findItemByGuid(QUuid(it.key()));
         ASSERT_NE(item, nullptr);
-        SCOPED_TRACE(item->name.toStdString());
+        SCOPED_TRACE(item->name().toStdString());
         QList<std::pair<QString, QJsonValue>> properties{
-            {QStringLiteral("notes"), QStringLiteral("Edited after opening\n") + item->name}};
+            {QStringLiteral("notes"), QStringLiteral("Edited after opening\n") + item->name()}};
         if (item->type == ProjectItem::Type::Bus) {
             properties.append({QStringLiteral("volume"), -6.0});
             if (item != manager.getMasterBusItem())
                 properties.append({QStringLiteral("sidechains"), QJsonArray{QJsonObject{
                     {QStringLiteral("id"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
-                    {QStringLiteral("targetBusID"), static_cast<qint64>(manager.getMasterBusItem()->objectID)},
+                    {QStringLiteral("targetBusID"), manager.getMasterBusItem()->guid().toString(QUuid::WithoutBraces)},
                     {QStringLiteral("duckTarget"), false},
                     {QStringLiteral("sendLevel"), -6.0}}}});
         } else if (item->type == ProjectItem::Type::Action) {
             const auto* target = manager.findItemByGuid(segmentGuid_);
             ASSERT_NE(target, nullptr);
             VActionStep step;
-            step.targetObjectID = target->objectID;
-            step.targetName = target->name;
+            step.targetGuid = target->guid();
             properties.append({QStringLiteral("steps"), ActionStepEditing::stepsToJson({step})});
         }
         for (const auto& [property, value] : properties) {
             const auto result = actions.execute(QStringLiteral("set_item_property"), {
-                {QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)},
+                {QStringLiteral("id"), item->guid().toString(QUuid::WithoutBraces)},
                 {QStringLiteral("property"), property}, {QStringLiteral("value"), value}});
             ASSERT_TRUE(result.success) << result.errorMessage.toStdString();
             ++editCount;
         }
-        EXPECT_TRUE(item->dirtyBit);
-        edited.append(item->guid);
+        EXPECT_TRUE(harken::studio::ProjectManager::instance().isItemDirty(*item));
+        edited.append(item->guid());
     }
     ASSERT_FALSE(edited.isEmpty());
     for (qsizetype i = 0; i < editCount; ++i) ASSERT_TRUE(undo.undo());
-    for (const auto& guid : edited) EXPECT_FALSE(manager.findItemByGuid(guid)->dirtyBit);
+    for (const auto& guid : edited) EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*manager.findItemByGuid(guid)));
     ASSERT_TRUE(manager.saveProject());
     EXPECT_EQ(savedDocumentContent(), original);
 
@@ -1195,7 +1198,7 @@ TEST_F(ProjectDocumentRoundTripTest, OrdinaryEditsAndUndoPreserveTheSameDocument
     const auto authored = authoredItems();
     EXPECT_NE(saved, original);
     EXPECT_EQ(saved.value(projectPath_), original.value(projectPath_));
-    for (const auto& guid : edited) EXPECT_FALSE(manager.findItemByGuid(guid)->dirtyBit);
+    for (const auto& guid : edited) EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*manager.findItemByGuid(guid)));
     undo.clear();
     ASSERT_TRUE(manager.saveProject());
     EXPECT_EQ(savedDocumentContent(), saved);
@@ -1207,10 +1210,113 @@ TEST_F(ProjectDocumentRoundTripTest, OrdinaryEditsAndUndoPreserveTheSameDocument
     for (const auto& guid : edited) {
         const auto* item = manager.findItemByGuid(guid);
         ASSERT_NE(item, nullptr);
-        EXPECT_FALSE(item->dirtyBit);
+        EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*item));
     }
     ASSERT_TRUE(manager.saveProject());
     EXPECT_EQ(savedDocumentContent(), saved);
+}
+
+TEST_F(ProjectDocumentRoundTripTest, StructuralEditsSaveTheSameFilesIncrementallyAndInFull)
+{
+    auto& manager = ProjectManager::instance();
+    auto& undo = UndoRedoManager::instance();
+    const auto cleanup = qScopeGuard([&] { undo.clearHistory(); });
+    ASSERT_TRUE(manager.loadProject(projectPath_));
+    undo.clearHistory();
+    const QDir root(projectDirectory_);
+    const auto projectFiles = [&] {
+        QMap<QString, QByteArray> files;
+        QDirIterator it(root.path(), QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString relative = root.relativeFilePath(it.next());
+            if (!relative.startsWith(QStringLiteral(".cache/"))) files.insert(relative, readFile(it.filePath()));
+        }
+        return files;
+    };
+    const auto expectSameFiles = [](const QMap<QString, QByteArray>& actual,
+                                     const QMap<QString, QByteArray>& expected) {
+        EXPECT_EQ(actual.keys(), expected.keys());
+        for (auto it = expected.cbegin(); it != expected.cend(); ++it)
+            EXPECT_EQ(actual.value(it.key()), it.value()) << it.key().toStdString();
+    };
+    const auto objects = [&](const auto& predicate) {
+        QList<ProjectItem*> result;
+        const auto visit = [&](const auto& self, ProjectItem& item) -> void {
+            if (predicate(item)) result.append(&item);
+            for (const auto& child : item.children()) self(self, *child);
+        };
+        for (const auto* binding : manager.currentProject()->allFileBindings())
+            visit(visit, *binding->rootItem);
+        return result;
+    };
+    std::mt19937 rng(20261218u);
+    const auto pick = [&](const QList<ProjectItem*>& list) {
+        return list.isEmpty() ? nullptr : list.at(static_cast<qsizetype>(rng() % list.size()));
+    };
+    const auto isLayerObject = [](const ProjectItem& item) {
+        return ItemTypeCatalog::bucketOf(item.type) == ItemTypeCatalog::Bucket::Layers;
+    };
+    int counter = 0;
+    for (int step = 0; step < 240; ++step) {
+        SCOPED_TRACE(step);
+        const auto parents = objects([](const ProjectItem& item) {
+            return item.type == ProjectItem::Type::Layer || item.type == ProjectItem::Type::Container;
+        });
+        const auto nested = objects([&](const ProjectItem& item) { return isLayerObject(item) && item.parent(); });
+        const auto busses = objects([](const ProjectItem& item) { return item.type == ProjectItem::Type::Bus; });
+        const auto removable = objects([&](const ProjectItem& item) {
+            return item.guid() != manager.getMasterBusItem()->guid()
+                && (item.parent() || !isLayerObject(item) || item.type == ProjectItem::Type::Layer);
+        });
+        const QString name = QStringLiteral("Step%1").arg(counter++);
+        switch (rng() % 10) {
+        case 0:
+        case 1:
+            manager.createItem(pick(parents), name,
+                               (rng() & 1u) ? ProjectItem::Type::Sound : ProjectItem::Type::Container);
+            break;
+        case 2: {
+            constexpr std::array kRootTypes{ProjectItem::Type::Layer, ProjectItem::Type::Action,
+                ProjectItem::Type::Variable, ProjectItem::Type::Attenuation};
+            if (rng() & 1u) manager.createItem(nullptr, name, kRootTypes[rng() % kRootTypes.size()]);
+            else manager.createItem(pick(busses), name, ProjectItem::Type::Bus);
+            break;
+        }
+        case 3:
+            if (auto* item = pick(removable)) manager.deleteItem(item);
+            break;
+        case 4:
+            if (auto* item = pick(removable)) manager.renameItem(item, name);
+            break;
+        case 5:
+            if (auto* item = pick(nested)) manager.moveItem(item, pick(parents));
+            break;
+        case 6:
+            if (auto* item = pick(busses); item && item->parent()) manager.moveItem(item, pick(busses));
+            break;
+        case 7:
+        case 8:
+            undo.undo();
+            break;
+        default:
+            undo.redo();
+            break;
+        }
+        if (step % 6 == 5) {
+            ASSERT_TRUE(manager.saveProject());
+            const auto incremental = projectFiles();
+            emit manager.packExternallyModified(root.filePath(QStringLiteral("Layers")));
+            ASSERT_TRUE(manager.saveProject());
+            expectSameFiles(projectFiles(), incremental);
+        }
+    }
+    const auto saved = projectFiles();
+    ASSERT_TRUE(manager.closeProject());
+    ASSERT_TRUE(manager.loadProject(projectPath_));
+    undo.clearHistory();
+    emit manager.packExternallyModified(root.filePath(QStringLiteral("Layers")));
+    ASSERT_TRUE(manager.saveProject());
+    expectSameFiles(projectFiles(), saved);
 }
 
 #ifdef Q_OS_WIN
@@ -1242,23 +1348,23 @@ TEST_F(ProjectDocumentRoundTripTest, FailedObjectSaveRetainsEditsForRetryAndSubs
         if (occupied != INVALID_HANDLE_VALUE) CloseHandle(occupied);
     });
     const auto result = actions.execute(QStringLiteral("set_item_property"), {
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)},
+        {QStringLiteral("id"), item->guid().toString(QUuid::WithoutBraces)},
         {QStringLiteral("property"), QStringLiteral("notes")},
         {QStringLiteral("value"), QStringLiteral("Retained after failed save")}});
     ASSERT_TRUE(result.success) << result.errorMessage.toStdString();
     EXPECT_FALSE(manager.saveProject());
     EXPECT_EQ(savedDocumentContent(), committed);
     EXPECT_EQ(readFile(projectPath_), committedRoot);
-    EXPECT_TRUE(item->dirtyBit);
+    EXPECT_TRUE(harken::studio::ProjectManager::instance().isItemDirty(*item));
     EXPECT_FALSE(undo.isClean());
     ASSERT_TRUE(CloseHandle(occupied));
     occupied = INVALID_HANDLE_VALUE;
     ASSERT_TRUE(manager.saveProject());
-    EXPECT_FALSE(item->dirtyBit);
+    EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*item));
     EXPECT_TRUE(undo.isClean());
     EXPECT_NE(savedDocumentContent(), committed);
     ASSERT_TRUE(undo.undo());
-    EXPECT_TRUE(item->dirtyBit);
+    EXPECT_TRUE(harken::studio::ProjectManager::instance().isItemDirty(*item));
     ASSERT_TRUE(manager.saveProject());
     const auto restored = savedDocumentContent();
     EXPECT_EQ(restored.keys(), committed.keys());
@@ -1319,5 +1425,103 @@ TEST_F(ProjectDocumentRoundTripTest, OccupiedFilesDoNotDamageCommittedContentWhe
     EXPECT_TRUE(QDir(emptyPath).exists());
 }
 #endif
+
+TEST(ProjectDocumentScaleRoundTripTest, TenThousandObjectProjectRoundTripsByteIdentically)
+{
+    int argc = 1;
+    char appName[] = "harken_studio_tests";
+    char* argv[] = {appName, nullptr};
+    std::unique_ptr<QApplication> ownedApp;
+    if (!QCoreApplication::instance()) {
+        ownedApp = std::make_unique<QApplication>(argc, argv);
+    }
+
+    QTemporaryDir workDir(QStringLiteral(HARKEN_TEMP_DIR "/roundtrip-10k-XXXXXX"));
+    ASSERT_TRUE(workDir.isValid());
+
+    const QString prebuiltDir = QStringLiteral(HARKEN_TEMP_DIR "/scale-projects/scale_10k");
+    QString sourceDir;
+    if (QFileInfo::exists(QDir(prebuiltDir).filePath(QStringLiteral("scale_10k.hsp")))) {
+        sourceDir = prebuiltDir;
+    } else {
+        const QString genOut = workDir.filePath(QStringLiteral("generated"));
+        ASSERT_TRUE(QDir().mkpath(genOut));
+        const QString scriptPath = QDir(QStringLiteral(HARKEN_STUDIO_SOURCE_DIR))
+            .filePath(QStringLiteral("Test/Benchmark/generate_scale_project.py"));
+        QProcess proc;
+        proc.start(QStringLiteral(HARKEN_PYTHON_EXECUTABLE), {
+            scriptPath,
+            QStringLiteral("--cli"), QStringLiteral(HARKEN_STUDIO_CLI_PATH),
+            QStringLiteral("--output-dir"), genOut,
+            QStringLiteral("--scales"), QStringLiteral("10000"),
+            QStringLiteral("--seed"), QStringLiteral("20261215"),
+            QStringLiteral("--skip-verify")
+        });
+        ASSERT_TRUE(proc.waitForFinished(180000)) << proc.readAllStandardError().toStdString();
+        ASSERT_EQ(proc.exitCode(), 0) << proc.readAllStandardError().toStdString();
+        sourceDir = QDir(genOut).filePath(QStringLiteral("scale_10k"));
+    }
+
+    const QString copyDir = workDir.filePath(QStringLiteral("scale_10k_copy"));
+    ASSERT_TRUE(QDir().mkpath(copyDir));
+    const QDir srcRoot(sourceDir);
+    QDirIterator copyIt(sourceDir, QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot,
+                        QDirIterator::Subdirectories);
+    while (copyIt.hasNext()) {
+        const QString srcPath = copyIt.next();
+        const QString relPath = srcRoot.relativeFilePath(srcPath);
+        if (relPath.startsWith(QStringLiteral(".cache")) || relPath.startsWith(QStringLiteral(".user")))
+            continue;
+        const QString dstPath = QDir(copyDir).filePath(relPath);
+        if (copyIt.fileInfo().isDir()) {
+            ASSERT_TRUE(QDir().mkpath(dstPath));
+        } else {
+            ASSERT_TRUE(QDir().mkpath(QFileInfo(dstPath).absolutePath()));
+            ASSERT_TRUE(QFile::copy(srcPath, dstPath)) << srcPath.toStdString();
+        }
+    }
+
+    auto snapshotDocs = [](const QString& dir) {
+        QMap<QString, QByteArray> files;
+        const QDir root(dir);
+        QDirIterator it(dir, {QStringLiteral("*.hsp"), QStringLiteral("*.vp")},
+                        QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString path = it.next();
+            files.insert(root.relativeFilePath(path), readFile(path));
+        }
+        return files;
+    };
+
+    const QString hspPath = QDir(copyDir).filePath(QStringLiteral("scale_10k.hsp"));
+    ASSERT_TRUE(QFileInfo::exists(hspPath));
+    const auto initialDocs = snapshotDocs(copyDir);
+    ASSERT_GT(initialDocs.size(), 100);
+
+    auto& manager = ProjectManager::instance();
+    if (manager.isProjectOpen()) manager.closeProject();
+    const auto closeGuard = qScopeGuard([&] {
+        UndoRedoManager::instance().clear();
+        if (manager.isProjectOpen()) manager.closeProject();
+    });
+
+    ASSERT_TRUE(manager.loadProject(hspPath));
+    ASSERT_GE(manager.currentProject()->registry().size(), 10000u);
+    ASSERT_TRUE(manager.saveProject());
+    const auto afterFirstSave = snapshotDocs(copyDir);
+    ASSERT_EQ(afterFirstSave.keys(), initialDocs.keys());
+    for (auto it = initialDocs.cbegin(); it != initialDocs.cend(); ++it) {
+        EXPECT_EQ(afterFirstSave.value(it.key()), it.value()) << it.key().toStdString();
+    }
+
+    ASSERT_TRUE(manager.closeProject());
+    ASSERT_TRUE(manager.loadProject(hspPath));
+    ASSERT_TRUE(manager.saveProject());
+    const auto afterSecondSave = snapshotDocs(copyDir);
+    ASSERT_EQ(afterSecondSave.keys(), initialDocs.keys());
+    for (auto it = initialDocs.cbegin(); it != initialDocs.cend(); ++it) {
+        EXPECT_EQ(afterSecondSave.value(it.key()), it.value()) << it.key().toStdString();
+    }
+}
 
 }

@@ -579,7 +579,7 @@ bool isEndpointCandidate(const ProjectItem& container,
                          const ProjectItem& candidate)
 {
     return container.type == ProjectItem::Type::Container
-        && validateDirectPlaybackTarget(container, candidate.guid, &candidate);
+        && validateDirectPlaybackTarget(container, candidate.guid(), &candidate);
 }
 
 std::vector<int> rulesForDisplay(const TransitionTableDef& table)
@@ -600,8 +600,8 @@ std::optional<TransitionEndpoints> unusedEndpoints(const ProjectItem& container,
                                                    const TransitionTableDef& table)
 {
     std::vector<TransitionEndpoint> candidates;
-    for (const auto& child : container.children)
-        if (child) candidates.push_back(TransitionEndpoint::of(child->guid));
+    for (const auto& child : container.children())
+        if (child) candidates.push_back(TransitionEndpoint::of(child->guid()));
     candidates.push_back(TransitionEndpoint::none());
     candidates.push_back(TransitionEndpoint::any());
     for (const bool repeated : {false, true})

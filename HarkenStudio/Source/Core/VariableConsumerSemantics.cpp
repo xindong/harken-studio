@@ -10,6 +10,7 @@
 #include "Components/VVariable.h"
 #include "ItemTypeCatalog.h"
 #include "FieldGroupProjectAdapter.h"
+#include "ObjectRegistry.h"
 #include "ProjectTypes.h"
 #include "ReferenceSlotResolution.h"
 #include "VariableSemantics.h"
@@ -25,22 +26,20 @@ namespace VariableConsumerSemantics {
 
 namespace {
 
-void visitItem(const ProjectItem* item, const QUuid& variableId,
-               uint32_t variableObjectId,
-               std::vector<VariableConsumerRef>& out)
+void visitSingleItem(const ProjectItem* item, const QUuid& variableId,
+                     std::vector<VariableConsumerRef>& out)
 {
     if (!item || variableId.isNull())
         return;
 
-    if (const auto* action = item->comp<VAction>();
-        action && variableObjectId != 0) {
+    if (const auto* action = item->comp<VAction>()) {
         for (const auto& step : action->steps) {
             if (step.type != VActionStep::Type::SetVariable
-                || step.targetObjectID != variableObjectId)
+                || step.targetGuid != variableId)
                 continue;
             VariableConsumerRef ref;
             ref.kind = VariableConsumerKind::ActionSetVariable;
-            ref.hostGuid = item->guid;
+            ref.hostGuid = item->guid();
             out.push_back(ref);
         }
     }
@@ -51,7 +50,7 @@ void visitItem(const ProjectItem* item, const QUuid& variableId,
                 continue;
             VariableConsumerRef ref;
             ref.kind = VariableConsumerKind::Binding;
-            ref.hostGuid = item->guid;
+            ref.hostGuid = item->guid();
             ref.address = binding.address;
             ref.bindingStableId = binding.runtimeId();
             out.push_back(ref);
@@ -63,7 +62,7 @@ void visitItem(const ProjectItem* item, const QUuid& variableId,
             if (variable != variableId) return;
             VariableConsumerRef ref;
             ref.kind = kind;
-            ref.hostGuid = item->guid;
+            ref.hostGuid = item->guid();
             ref.axisIndex = static_cast<int>(index);
             out.push_back(ref);
         };
@@ -74,27 +73,6 @@ void visitItem(const ProjectItem* item, const QUuid& variableId,
         for (size_t i = 0; i < blend.size(); ++i)
             axis(blend[i].variable, i, VariableConsumerKind::ContinuousGridAxis);
     }
-
-    for (const auto& child : item->children)
-        visitItem(child.get(), variableId, variableObjectId, out);
-}
-
-ProjectItem* findItemInTree(ProjectItem* item, const QUuid& guid)
-{
-    if (!item)
-        return nullptr;
-    if (item->guid == guid)
-        return item;
-    for (auto& child : item->children) {
-        if (ProjectItem* found = findItemInTree(child.get(), guid))
-            return found;
-    }
-    return nullptr;
-}
-
-const ProjectItem* findItemInTree(const ProjectItem* item, const QUuid& guid)
-{
-    return findItemInTree(const_cast<ProjectItem*>(item), guid);
 }
 
 }
@@ -105,18 +83,14 @@ ProjectItem* findItem(ProjectData* project, const QUuid& guid)
 {
     if (!project || guid.isNull())
         return nullptr;
-    for (ProjectFileBinding* binding : project->allFileBindings()) {
-        if (binding && binding->rootItem) {
-            if (ProjectItem* found = findItemInTree(binding->rootItem.get(), guid))
-                return found;
-        }
-    }
-    return nullptr;
+    return project->registry().item(guid);
 }
 
 const ProjectItem* findItem(const ProjectData* project, const QUuid& guid)
 {
-    return findItem(const_cast<ProjectData*>(project), guid);
+    if (!project || guid.isNull())
+        return nullptr;
+    return project->registry().item(guid);
 }
 
 }
@@ -128,18 +102,19 @@ std::vector<VariableConsumerRef> consumersOf(
     if (!project || variableId.isNull())
         return out;
 
-    const ProjectItem* variable = Internal::findItem(project, variableId);
-    const uint32_t variableObjectId = variable ? variable->objectID : 0;
-
-    std::function<void(const ProjectItem*)> visit =
-        [&](const ProjectItem* item) {
-            visitItem(item, variableId, variableObjectId, out);
-        };
-
-    for (const ProjectFileBinding* binding : project->allFileBindings()) {
-        if (binding && binding->rootItem)
-            visit(binding->rootItem.get());
+    const auto& registry = project->registry();
+    std::vector<const ProjectItem*> owners;
+    QSet<QUuid> seen;
+    for (const ObjectReference& ref : registry.referencesTo(variableId)) {
+        if (seen.contains(ref.source)) continue;
+        if (const ProjectItem* owner = registry.item(ref.source)) {
+            seen.insert(ref.source);
+            owners.push_back(owner);
+        }
     }
+    registry.sortInTreeOrder(owners);
+    for (const ProjectItem* owner : owners)
+        visitSingleItem(owner, variableId, out);
     return out;
 }
 
@@ -153,18 +128,10 @@ AuditionVariableDependencies dependenciesForAudition(
             && root->type != ProjectItem::Type::Action))
         return result;
 
-    QHash<uint32_t, const ProjectItem*> byObject;
-    QHash<QUuid, const ProjectItem*> byGuid;
-    const auto index = [&](const ProjectItem* item, const auto& self) -> void {
-        if (!item || byGuid.contains(item->guid)) return;
-        byObject.insert(item->objectID, item);
-        byGuid.insert(item->guid, item);
-        for (const auto& child : item->children)
-            self(child.get(), self);
+    const auto& registry = project->registry();
+    const auto byGuid = [&](const QUuid& guid) -> const ProjectItem* {
+        return registry.item(guid);
     };
-    index(project->root.get(), index);
-    for (const auto* file : project->allFileBindings())
-        if (file) index(file->rootItem.get(), index);
 
     const auto groups = std::make_shared<FieldGroupEffectiveSnapshot>(
         buildFieldGroupEffectiveSnapshot(*project, platform));
@@ -181,19 +148,17 @@ AuditionVariableDependencies dependenciesForAudition(
         if (const auto* action = item->comp<VAction>()) {
             for (const auto& step : action->steps) {
                 const auto target = EditorUtils::resolveActionStepTarget(
-                    step.type, step.targetObjectID, step.targetName,
-                    actionLookup, item->objectID);
+                    step.type, step.targetGuid, actionLookup, item->guid());
                 if (target.state == EditorUtils::ActionTargetState::Resolved)
-                    self(byObject.value(target.objectID), self);
+                    self(byGuid(target.guid), self);
                 if ((step.type == VActionStep::Type::Play
                      || step.type == VActionStep::Type::Stop
                      || step.type == VActionStep::Type::PostAction)
                     && step.quantize.timing != QuantizeTiming::Immediate) {
                     const auto reference = EditorUtils::resolveActionStepTarget(
-                        VActionStep::Type::Play, step.quantize.referenceObjectID,
-                        step.quantize.referenceName, actionLookup);
+                        VActionStep::Type::Play, step.quantize.referenceGuid, actionLookup);
                     if (reference.state == EditorUtils::ActionTargetState::Resolved)
-                        self(byObject.value(reference.objectID), self);
+                        self(byGuid(reference.guid), self);
                 }
             }
             return;
@@ -210,63 +175,65 @@ AuditionVariableDependencies dependenciesForAudition(
             bindingHosts.insert(candidate.item);
             for (const auto& binding : mix->bindings.entries()) {
                 if (!binding.typed || binding.address.hostClass != hostClass) continue;
-                const auto* variable = byGuid.value(binding.variable);
+                const auto* variable = byGuid(binding.variable);
                 if (!variable || !variable->comp<VVariable>()) continue;
                 self(variable, self);
                 VariableConsumerRef ref;
-                ref.hostGuid = candidate.item->guid;
+                ref.hostGuid = candidate.item->guid();
                 ref.address = binding.address;
                 ref.bindingStableId = binding.runtimeId();
-                result.consumers.push_back({variable->guid, ref});
+                result.consumers.push_back({variable->guid(), ref});
             }
         }
 
         if (item->type == ProjectItem::Type::Bus) {
-            if (item->parent && item->parent->type == ProjectItem::Type::Bus)
-                self(item->parent, self);
+            if (item->parent() && item->parent()->type == ProjectItem::Type::Bus)
+                self(item->parent(), self);
         } else {
-            self(byObject.value(
-                ReferenceSlotResolution::resolveEffectiveOutputBusId(scope)), self);
+            const QUuid busGuid = ReferenceSlotResolution::resolveEffectiveOutputBusGuid(scope);
+            self(busGuid.isNull()
+                ? (!project->busses().empty() ? project->busses().front().rootItem.get() : nullptr)
+                : byGuid(busGuid), self);
         }
         for (const auto& send : ReferenceSlotResolution::resolveEffectiveSends(scope).sends)
             if (send.type == SendType::Send)
-                self(byObject.value(send.targetBusID), self);
+                self(byGuid(send.targetBusGuid), self);
         if (item->type == ProjectItem::Type::Bus) return;
 
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             if (child && ItemTypeCatalog::hasMixingCapability(child->type))
                 self(child.get(), self);
         if (const auto* selection = item->comp<VSelection>())
             for (const auto& occurrence : selection->activeRows(selectionScope))
-                self(byGuid.value(occurrence.childGuid), self);
+                self(byGuid(occurrence.childGuid), self);
         if (const auto* track = item->comp<VTrack>())
             for (const auto& clip : track->clips.items)
-                self(byGuid.value(clip.targetGuid), self);
+                self(byGuid(clip.targetGuid), self);
         if (const auto* selection = item->comp<VSelection>()) {
             if (selection->mode == SelectionMode::Match || selection->mode == SelectionMode::Blend) {
                 const auto collectAxes = [&](const auto& axes, VariableConsumerKind kind) {
                     for (size_t i = 0; i < axes.size(); ++i) {
                         if (axes[i].isNull()) continue;
-                        const ProjectItem* variable = byGuid.value(axes[i]);
+                        const ProjectItem* variable = byGuid(axes[i]);
                         if (!variable || !variable->comp<VVariable>()) continue;
                         self(variable, self);
                         VariableConsumerRef ref;
                         ref.kind = kind;
-                        ref.hostGuid = item->guid;
+                        ref.hostGuid = item->guid();
                         ref.axisIndex = static_cast<int>(i);
                         ref.platform = selectionScope;
-                        result.consumers.push_back({variable->guid, ref});
+                        result.consumers.push_back({variable->guid(), ref});
                     }
                 };
                 if (selection->mode == SelectionMode::Match) {
                     collectAxes(selection->selections.matchAxes, VariableConsumerKind::DiscreteGridAxis);
                     for (const auto& row : selection->matchGrid(selectionScope).rows)
-                        self(byGuid.value(row.target), self);
+                        self(byGuid(row.target), self);
                 } else {
                     std::vector<QUuid> variables;
                     for (const auto& row : selection->mixing(selectionScope).rows) {
                         variables.push_back(row.variable);
-                        for (const auto& child : row.children) self(byGuid.value(child.target), self);
+                        for (const auto& child : row.children) self(byGuid(child.target), self);
                     }
                     collectAxes(variables, VariableConsumerKind::ContinuousGridAxis);
                 }
@@ -275,16 +242,16 @@ AuditionVariableDependencies dependenciesForAudition(
     };
     visit(root, visit);
     const auto compareItems = [](const ProjectItem* a, const ProjectItem* b) {
-        const int order = a->name.localeAwareCompare(b->name);
-        return order == 0 ? a->guid < b->guid : order < 0;
+        const int order = a->name().localeAwareCompare(b->name());
+        return order == 0 ? a->guid() < b->guid() : order < 0;
     };
     std::sort(result.variables.begin(), result.variables.end(), compareItems);
     std::stable_sort(result.consumers.begin(), result.consumers.end(),
         [&](const AuditionVariableConsumer& a, const AuditionVariableConsumer& b) {
             if (a.variableGuid != b.variableGuid)
-                return compareItems(byGuid.value(a.variableGuid), byGuid.value(b.variableGuid));
+                return compareItems(byGuid(a.variableGuid), byGuid(b.variableGuid));
             if (a.consumer.hostGuid != b.consumer.hostGuid)
-                return compareItems(byGuid.value(a.consumer.hostGuid), byGuid.value(b.consumer.hostGuid));
+                return compareItems(byGuid(a.consumer.hostGuid), byGuid(b.consumer.hostGuid));
             if (a.consumer.kind != b.consumer.kind)
                 return a.consumer.kind < b.consumer.kind;
             if (a.consumer.address.family != b.consumer.address.family)

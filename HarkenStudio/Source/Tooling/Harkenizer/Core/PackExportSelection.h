@@ -53,6 +53,8 @@ struct ActionPackTargeting
     }
 };
 
+struct ProjectData;
+
 struct PackExportSelection
 {
     QString currentPlatformId;
@@ -61,10 +63,9 @@ struct PackExportSelection
 
     bool includesActionPack(harken::studio::types::ObjectId id, const QString& platform,
                             const QString& language) const;
+    PackExportSelection reconciled(const ProjectData& project) const;
     bool operator==(const PackExportSelection&) const = default;
 };
-
-struct ProjectData;
 
 class PackExportSelectionStore
 {

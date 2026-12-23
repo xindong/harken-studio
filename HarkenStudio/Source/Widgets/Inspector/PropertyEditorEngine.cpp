@@ -1,6 +1,5 @@
 
 #include "PropertyEditorEngine.h"
-#include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapterPrivate.h"
 #include "WidgetFactory.h"
 #include "Widgets/Common/InspectorTabContainer.h"
 #include "InspectorLayout.h"
@@ -11,6 +10,7 @@
 #include "Drawers/ListFieldDrawer.h"
 #include "Core/PlatformContextService.h"
 #include "Widgets/Selector/ObjectRefWidget.h"
+#include "Widgets/Common/BottomResizeEdge.h"
 #include "Widgets/Common/CollapsibleSection.h"
 #include "Widgets/Common/LayoutDebugTint.h"
 #include "Widgets/Common/ParameterBinding.h"
@@ -60,16 +60,12 @@
 #include <QPlainTextEdit>
 #include <QEvent>
 #include <QEnterEvent>
-#include <QCursor>
-#include <QMouseEvent>
-#include <QResizeEvent>
 #include <QScrollBar>
 #include <QFont>
 #include <QHash>
 #include <QJsonArray>
 #include <QSignalBlocker>
 #include <array>
-#include <cmath>
 #include <limits>
 #include <set>
 #include <stdexcept>
@@ -80,15 +76,6 @@ namespace {
 
 using harkenplayableproperties::PlayablePropertyReferenceRoleV1;
 using harkenplayableproperties::PlayablePropertyIdV1;
-
-std::optional<QVector<ProjectPlatformId>> currentAuthoringPlatforms()
-{
-    const QVector<ProjectPlatformId> selected =
-        PlatformContextService::instance().context().selected;
-    if (PlatformContextService::instance().context().all || selected.isEmpty())
-        return std::nullopt;
-    return selected;
-}
 
 PlatformScope displayedPlatform()
 {
@@ -122,127 +109,25 @@ public:
     explicit ResizablePlainTextEdit(QWidget* parent = nullptr)
         : QPlainTextEdit(parent)
     {
-        fieldHeight_ = QtControlSkin::current().fieldHeight();
-        setFixedHeight(fieldHeight_);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
-        setViewportMargins(QtControlSkin::current().fieldTextMargins());
         QtControlSkin::setSemanticProperty(this, "fieldRole",
                                           QStringLiteral("inspectorText"));
-        edge_ = new ResizeEdge(this);
-        edge_->setObjectName(QStringLiteral("plainTextResizeEdge"));
+        auto& theme = ThemeManager::instance();
+        auto* edge = new BottomResizeEdge(this, theme);
+        edge->setObjectName(QStringLiteral("plainTextResizeEdge"));
+        connect(edge, &BottomResizeEdge::heightRequested, this, &QWidget::setFixedHeight);
+        theme.bindMetrics(edge, [this, edge](const ThemeMetrics&) {
+            const auto skin = QtControlSkin::current();
+            setViewportMargins(skin.fieldTextMargins());
+            edge->setHeights(skin.fieldHeight(), skin.fieldHeight());
+        });
         auto* scrollBar = verticalScrollBar();
         connect(scrollBar, &QScrollBar::rangeChanged, this,
                 [scrollBar](int minimum, int maximum) { scrollBar->setEnabled(minimum < maximum); });
         scrollBar->setEnabled(scrollBar->minimum() < scrollBar->maximum());
-        connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
-                [this] {
-                    setViewportMargins(QtControlSkin::current().fieldTextMargins());
-                    const int nextHeight = QtControlSkin::current().fieldHeight();
-                    setFixedHeight(requestedBaseHeight_ > 0
-                        ? std::max(qRound(requestedBaseHeight_
-                            * ThemeManager::instance().snapshot()->uiScale), nextHeight)
-                        : nextHeight);
-                    fieldHeight_ = nextHeight;
-                    edge_->rebaseDrag();
-                });
     }
-
-protected:
-    void resizeEvent(QResizeEvent* event) override
-    {
-        QPlainTextEdit::resizeEvent(event);
-        positionEdge();
-    }
-
-private:
-    class ResizeEdge final : public QWidget
-    {
-    public:
-        explicit ResizeEdge(ResizablePlainTextEdit* edit)
-            : QWidget(edit), edit_(edit)
-        {
-            ThemeManager::instance().bindMetrics(this, [this](const ThemeMetrics& metrics) {
-                setFixedHeight(std::max(2, metrics.table.resizeHandleRadius) * 2);
-                edit_->positionEdge();
-            });
-            setCursor(Qt::SizeVerCursor);
-        }
-
-        void rebaseDrag()
-        {
-            if (!dragging_) return;
-            startGlobalY_ = QCursor::pos().y();
-            startHeight_ = edit_->height();
-        }
-
-    protected:
-        void mousePressEvent(QMouseEvent* event) override
-        {
-            if (event->button() != Qt::LeftButton) return;
-            dragging_ = true;
-            startGlobalY_ = event->globalPosition().y();
-            startHeight_ = edit_->height();
-            grabMouse();
-            event->accept();
-        }
-
-        void mouseMoveEvent(QMouseEvent* event) override
-        {
-            if (!dragging_) return;
-            if (!(event->buttons() & Qt::LeftButton)) {
-                finishDragging();
-                return;
-            }
-            const int delta = qRound(event->globalPosition().y() - startGlobalY_);
-            const int height = std::max(edit_->fieldHeight_, startHeight_ + delta);
-            edit_->requestedBaseHeight_ = height / ThemeManager::instance().snapshot()->uiScale;
-            edit_->setFixedHeight(height);
-            event->accept();
-        }
-
-        void mouseReleaseEvent(QMouseEvent* event) override
-        {
-            if (!dragging_ || event->button() != Qt::LeftButton) return;
-            finishDragging();
-            event->accept();
-        }
-
-        bool event(QEvent* event) override
-        {
-            if (event->type() == QEvent::UngrabMouse
-                || event->type() == QEvent::Hide
-                || event->type() == QEvent::WindowDeactivate)
-                dragging_ = false;
-            return QWidget::event(event);
-        }
-
-    private:
-        void finishDragging()
-        {
-            if (!dragging_) return;
-            dragging_ = false;
-            if (QWidget::mouseGrabber() == this)
-                releaseMouse();
-        }
-
-        ResizablePlainTextEdit* edit_ = nullptr;
-        bool dragging_ = false;
-        qreal startGlobalY_ = 0.0;
-        int startHeight_ = 0;
-    };
-
-    void positionEdge()
-    {
-        if (!edge_) return;
-        edge_->setGeometry(0, height() - edge_->height(), width(), edge_->height());
-        edge_->raise();
-    }
-
-    ResizeEdge* edge_ = nullptr;
-    int fieldHeight_ = 0;
-    qreal requestedBaseHeight_ = 0;
 };
 
 bool objectReferenceRole(PlayablePropertyReferenceRoleV1 role)
@@ -265,13 +150,19 @@ std::optional<QJsonValue> editorWireValue(
 {
     if (!objectReferenceRole(field.referenceRole))
         return PlayablePropertyAuthoringV1::wireValueFromVariant(field.id, value);
-    bool ok = false;
-    const qulonglong authoredId = value.toULongLong(&ok);
-    if (!ok || authoredId > std::numeric_limits<uint32_t>::max())
+    QUuid guid;
+    if (value.metaType().id() == QMetaType::QUuid) {
+        guid = value.toUuid();
+    } else if (value.metaType().id() == QMetaType::QString) {
+        const QString text = value.toString();
+        if (text.isEmpty()) return QJsonValue(objectIdString({}));
+        guid = QUuid::fromString(text);
+        if (guid.isNull()) return std::nullopt;
+    } else {
         return std::nullopt;
-    if (authoredId == 0) return QJsonValue(objectIdString({}));
-    ProjectItem* item = ProjectManager::instance().findItemByObjectID(
-        static_cast<uint32_t>(authoredId));
+    }
+    if (guid.isNull()) return QJsonValue(objectIdString({}));
+    ProjectItem* item = ProjectManager::instance().findItemByGuid(guid);
     if (!item || harken::studio::types::IsNull(item->runtimeId())
         || !itemMatchesReferenceRole(*item, field.referenceRole)
         || ProjectManager::instance().findItemByRuntimeStableId(
@@ -287,11 +178,11 @@ std::optional<QVariant> editorValue(
     if (!value.isString()) return std::nullopt;
     harken::studio::types::ObjectId stableId{};
     if (!parseObjectIdJson(value, &stableId)) return std::nullopt;
-    if (harken::studio::types::IsNull(stableId)) return QVariant::fromValue(static_cast<uint32_t>(0));
+    if (harken::studio::types::IsNull(stableId)) return QVariant(QString());
     ProjectItem* item = ProjectManager::instance().findItemByRuntimeStableId(stableId);
     if (!item || !itemMatchesReferenceRole(*item, field.referenceRole))
         return QVariant(value.toString());
-    return QVariant::fromValue(item->objectID);
+    return QVariant(item->guid().toString(QUuid::WithoutBraces));
 }
 
 QVariant playableBaseEditorValue(ProjectItem& owner,
@@ -299,11 +190,6 @@ QVariant playableBaseEditorValue(ProjectItem& owner,
                                  const PlayablePropertyAuthoringV1::Field& property)
 {
     if (PlayablePropertyAuthoringV1::isComponentStored(property.id)) {
-        if (const auto* project = ProjectManager::instance().currentProject()) {
-            const auto index = harken::studio::bridge::canonicalRuntimeProjectSourceIndex(*project);
-            if (index && index->valid)
-                return harken::studio::bridge::resolvedStudioSpatializationMix(owner, *index);
-        }
         const auto source = PlayablePropertyAuthoringV1::resolveSpatializationMix(owner);
         return source ? source->state.value.toVariant() : QVariant(1.0f);
     }
@@ -390,8 +276,7 @@ void PropertyEditorEngine::releasePage()
     sectionBindings_.clear();
     groupBindings_.clear();
     groupPreviews_.clear();
-    conversionSelection_.clear();
-    conversionViews_.clear();
+    fieldGroupSelection_.clear();
 }
 
 std::optional<PlayablePropertyLocatorV1>
@@ -408,10 +293,7 @@ PropertyEditorEngine::editablePlayableLocator(
     return locator;
 }
 
-QJsonObject PropertyEditorEngine::buildSetItemPropertyArgs(
-    const QString& field,
-    const QVariant& value,
-    std::optional<QVector<ProjectPlatformId>> platforms) const
+QJsonObject PropertyEditorEngine::buildSetItemPropertyArgs(const QString& field, const QVariant& value) const
 {
     ProjectItem* owner = currentItem_;
     const auto* property = PlayablePropertyAuthoringV1::fieldByName(field);
@@ -419,16 +301,11 @@ QJsonObject PropertyEditorEngine::buildSetItemPropertyArgs(
         ? editablePlayableLocator(field, &owner)
         : std::nullopt;
     QJsonObject args{
-        {QStringLiteral("authoring_handle"),
-         owner ? static_cast<qint64>(owner->objectID) : 0},
+        {QStringLiteral("id"), owner ? owner->guid().toString(QUuid::WithoutBraces) : QString()},
         {QStringLiteral("property"), field},
         {QStringLiteral("value"), QJsonValue::fromVariant(value)}};
-    if (platforms && !(property && PlayablePropertyAuthoringV1::isComponentStored(property->id))) {
-        QJsonArray names;
-        for (ProjectPlatformId platform : *platforms)
-            names.append(ProjectPlatformSemantics::idString(platform));
-        args[QStringLiteral("platform_ids")] = names;
-    }
+    if (const auto platform = fieldEditScope(field))
+        args[QStringLiteral("platform_ids")] = QJsonArray{ProjectPlatformSemantics::idString(*platform)};
     if (!locator) return args;
     const auto wireValue = property
         ? editorWireValue(*property, value)
@@ -533,14 +410,14 @@ QWidget* PropertyEditorEngine::buildField(const PropertyDescriptor& d, QWidget* 
         drawer = nullptr;
         connect(preview, &PreviewField::clicked, this, [this] {
             if (currentItem_)
-                emit externalEditorRequested(ExternalEditorSelection::filter(currentItem_->guid));
+                emit externalEditorRequested(ExternalEditorSelection::filter(currentItem_->guid()));
         });
     }
     else if (drawer)
     {
         auto descriptor = d;
         if (fieldGroup(field)) {
-            const auto selectable = [self = QPointer<PropertyEditorEngine>(this), field](uint32_t, uint32_t candidate) {
+            const auto selectable = [self = QPointer<PropertyEditorEngine>(this), field](const QUuid&, const QUuid& candidate) {
                 return self && self->groupReferenceSelectable(field, candidate);
             };
             if (d.type == PropType::ObjectRef) descriptor.refSelectable = selectable;
@@ -551,7 +428,7 @@ QWidget* PropertyEditorEngine::buildField(const PropertyDescriptor& d, QWidget* 
                     element.refSelectable = {};
                     element.refSelectableForElement =
                         [self = QPointer<PropertyEditorEngine>(this), field, type]
-                        (uint32_t, const QVariantMap& row, uint32_t candidate) {
+                        (const QUuid&, const QVariantMap& row, const QUuid& candidate) {
                             return self && self->groupReferenceSelectable(
                                 field, candidate, type, row.value(QStringLiteral("duckTarget")).toBool());
                         };
@@ -839,9 +716,9 @@ void PropertyEditorEngine::tagFieldTopic(const FieldBinding& binding, ProjectIte
 
     ContextInfo::tag(binding.topicHost,
                      ContextTopic::forField(binding.ownerComponent, binding.widget->property("inspectorField").toString(), binding.fieldLabel,
-                                            owner ? owner->guid : QUuid(),
+                                            owner ? owner->guid() : QUuid(),
                                             owner ? owner->type : itemType_,
-                                            owner ? owner->name : QString()));
+                                            owner ? owner->name() : QString()));
 }
 
 QWidget* PropertyEditorEngine::customFieldEditor(const SectionBinding& section, const QString& field)
@@ -870,8 +747,8 @@ void PropertyEditorEngine::tagCustomFields(ProjectItem* owner)
                 throw std::invalid_argument("Custom Inspector field has no editor");
             ContextInfo::tag(editor, ContextTopic::forField(
                 field.ownerComponent, field.field, field.label,
-                owner ? owner->guid : QUuid(), owner ? owner->type : itemType_,
-                owner ? owner->name : QString()));
+                owner ? owner->guid() : QUuid(), owner ? owner->type : itemType_,
+                owner ? owner->name() : QString()));
         }
     }
 }
@@ -884,9 +761,13 @@ QWidget* PropertyEditorEngine::buildPage(QWidget* parent)
     sectionBindings_.clear();
     groupBindings_.clear();
 
-    auto* page = new QWidget(parent);
-    setInspectorFormSlotCount(page, 2);
     const bool tabbed = custom_ && custom_->tabbedLayout;
+    auto* page = new QWidget(parent);
+    if (!tabbed) {
+        page->setProperty("surfaceRole", QStringLiteral("fields"));
+        page->setAttribute(Qt::WA_StyledBackground);
+    }
+    setInspectorFormSlotCount(page, 2);
     auto* layout = new QVBoxLayout(page);
     ThemeManager::instance().bindMetrics(layout, [layout, tabbed](const ThemeMetrics& metrics) {
         const int margin = tabbed ? 0 : metrics.inspector.pageMargin;
@@ -997,7 +878,7 @@ void PropertyEditorEngine::connectWidgetSignal(QWidget* widget, const QString& w
                     return;
                 }
                 if (const auto group = fieldGroup(field)) {
-                    entry.groupEditArgs = groupBindings_.at(*group).view.actionArgs();
+                    entry.groupEditArgs = groupBindings_.at(*group).view.actionArgs(fieldEditScope(field));
                     entry.groupEditRevision = groupEditRevision_;
                     return;
                 }
@@ -1006,12 +887,11 @@ void PropertyEditorEngine::connectWidgetSignal(QWidget* widget, const QString& w
                 const auto* property = PlayablePropertyAuthoringV1::fieldByName(field);
                 if (locator && property) {
                     entry.editSession = std::make_unique<PropertyEditSession>(
-                        owner, *locator, property->id, this,
-                        currentAuthoringPlatforms());
+                        owner, *locator, property->id, this, fieldEditScope(field));
                 } else {
                     entry.editSession = std::make_unique<PropertyEditSession>(
                         currentItem_, field, QVariant(startValue), this,
-                        FilterAuthoring::isField(field) ? currentAuthoringPlatforms() : std::nullopt);
+                        FilterAuthoring::isField(field) ? fieldEditScope(field) : std::nullopt);
                 }
                 return;
             }
@@ -1131,8 +1011,7 @@ void PropertyEditorEngine::connectWidgetSignal(QWidget* widget, const QString& w
                 const auto* property = PlayablePropertyAuthoringV1::fieldByName(field);
                 if (locator && property) {
                     entry.editSession = std::make_unique<PropertyEditSession>(
-                        owner, *locator, property->id, this,
-                        currentAuthoringPlatforms());
+                        owner, *locator, property->id, this, fieldEditScope(field));
                 } else {
                     entry.editSession = std::make_unique<PropertyEditSession>(
                         currentItem_, field, readField(field), this);
@@ -1451,7 +1330,7 @@ void PropertyEditorEngine::bindItem(ProjectItem* item)
 {
     cancelGroupEdits(item == currentItem_);
     ProjectItem* previousItem = currentItem_;
-    if (item != previousItem) conversionSelection_.clear();
+    if (item != previousItem) fieldGroupSelection_.clear();
     for (auto& binding : bindings_)
     {
         if (binding.parameterBinding && binding.parameterBinding->isEditing())
@@ -1496,7 +1375,7 @@ void PropertyEditorEngine::bindItem(ProjectItem* item)
             // bound object, so the context lands before the value does.
             if (auto* seg = qobject_cast<ValueSegmentedControl*>(b.widget.data()))
                 seg->setContext(item
-                    ? item->guid.toString(QUuid::WithoutBraces) + QLatin1Char('/') + b.field
+                    ? item->guid().toString(QUuid::WithoutBraces) + QLatin1Char('/') + b.field
                     : QString());
             const bool handled = (PlayablePropertyAuthoringV1::fieldByName(b.field) || FilterAuthoring::isField(b.field))
                 && !preserveActiveEdit
@@ -1552,7 +1431,7 @@ void PropertyEditorEngine::refreshDomains()
 bool PropertyEditorEngine::refreshField(const QString& field)
 {
     if (!currentItem_) return false;
-    if (field == QLatin1String("fieldGroups") || fieldGroup(field)) {
+    if (field == QLatin1String("fieldGroups") || field == QLatin1String("mediaLoading") || fieldGroup(field)) {
         refreshFieldGroups();
         return !groupBindings_.empty();
     }
@@ -1621,12 +1500,12 @@ bool PropertyEditorEngine::playablePropertyEventRelated(
     ProjectItem* owner, const QString& field) const
 {
     if (owner && currentItem_
-        && (field == QLatin1String("fieldGroups") || fieldGroup(field))) {
-        for (const auto& guid : conversionSelection_)
+        && (field == QLatin1String("fieldGroups") || field == QLatin1String("mediaLoading") || fieldGroup(field))) {
+        for (const auto& guid : fieldGroupSelection_)
             for (auto* ancestor = ProjectManager::instance().findItemByGuid(guid);
-                 ancestor; ancestor = ancestor->parent)
+                 ancestor; ancestor = ancestor->parent())
                 if (ancestor == owner) return true;
-        for (auto* ancestor = currentItem_; ancestor; ancestor = ancestor->parent)
+        for (auto* ancestor = currentItem_; ancestor; ancestor = ancestor->parent())
             if (ancestor == owner) return true;
         return false;
     }
@@ -1634,29 +1513,14 @@ bool PropertyEditorEngine::playablePropertyEventRelated(
     if (!owner || !currentItem_ || !property)
         return false;
     if (PlayablePropertyAuthoringV1::isComponentStored(property->id)) {
-        const auto* project = ProjectManager::instance().currentProject();
-        if (!project) return owner == currentItem_;
-        const auto index = harken::studio::bridge::canonicalRuntimeProjectSourceIndex(*project);
-        if (!index || !index->valid) return false;
-        for (auto* ancestor = currentItem_; ancestor;) {
+        for (auto* ancestor = currentItem_; ancestor; ancestor = ancestor->parent()) {
             if (ancestor == owner) return true;
-            const auto parent = index->parentDefinition.find(ancestor);
-            ancestor = parent == index->parentDefinition.end() ? nullptr : parent->second;
         }
         return false;
     }
     ProjectItem* editableOwner = nullptr;
     const auto locator = editablePlayableLocator(field, &editableOwner);
     return locator && editableOwner == owner;
-}
-
-void PropertyEditorEngine::updateInheritedNumber(const FieldBinding& binding, FieldAccess access,
-                                                const QVariant& value)
-{
-    bool converted = false;
-    const double number = value.toDouble(&converted);
-    QtControlSkin::setSemanticProperty(binding.widget->parentWidget(), "readOnlyNumbers",
-        access == FieldAccess::Inherited && !value.isNull() && converted && std::isfinite(number));
 }
 
 void PropertyEditorEngine::refreshApplicability()
@@ -1689,12 +1553,9 @@ void PropertyEditorEngine::evalEditConditions()
         if (!b.widget) continue;
         const auto access = fieldAccess(b);
         const bool editable = access == FieldAccess::Editable;
-        if (b.type == PropType::Float && fieldGroup(b.field))
-            updateInheritedNumber(b, access, access == FieldAccess::Inherited ? groupFieldValue(b.field) : QVariant{});
         if (auto* ref = qobject_cast<ObjectRefWidget*>(b.widget.data()))
             ref->setReadOnly(!editable);
         else if (b.type == PropType::List) {
-            QtControlSkin::setSemanticProperty(b.widget, "readOnlyNumbers", access == FieldAccess::Inherited);
             ListFieldDrawer::setWidgetReadOnly(b.widget, !editable);
         } else
             b.widget->setEnabled(editable);

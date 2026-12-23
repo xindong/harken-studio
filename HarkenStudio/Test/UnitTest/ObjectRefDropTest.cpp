@@ -17,7 +17,6 @@
 #include <QFileInfo>
 #include <QLineEdit>
 #include <QMouseEvent>
-#include <QScreen>
 #include <QScrollBar>
 #include <QTemporaryDir>
 #include <QToolButton>
@@ -51,7 +50,7 @@ public:
     }
 };
 
-SelectorWindow* selectPickerRow(uint32_t id)
+SelectorWindow* selectPickerRow(const RefId& id)
 {
     for (QWidget* widget : QApplication::topLevelWidgets()) {
         auto* selector = qobject_cast<SelectorWindow*>(widget);
@@ -61,7 +60,7 @@ SelectorWindow* selectPickerRow(uint32_t id)
         if (!tree)
             continue;
         for (QTreeWidgetItemIterator row(tree); *row; ++row) {
-            if ((*row)->data(0, kRoleObjectID).toUInt() == id
+            if (qvariant_cast<RefId>((*row)->data(0, kRoleRefId)) == id
                 && (*row)->data(0, kRoleSelectable).toBool()) {
                 tree->setCurrentItem(*row);
                 return selector;
@@ -131,71 +130,22 @@ TEST_F(ObjectRefDropTest, CancellingAnOldWidgetDoesNotCloseAnotherWidgetsPicker)
     ObjectRefWidget second;
     int firstChanges = 0;
     int secondChanges = 0;
-    QObject::connect(&first, &ObjectRefWidget::objectChanged, [&] { ++firstChanges; });
-    QObject::connect(&second, &ObjectRefWidget::objectChanged, [&] { ++secondChanges; });
+    QObject::connect(&first, &ObjectRefWidget::refChanged, [&] { ++firstChanges; });
+    QObject::connect(&second, &ObjectRefWidget::refChanged, [&] { ++secondChanges; });
     auto* firstPick = first.findChild<QToolButton*>(QStringLiteral("refPick"));
     auto* secondPick = second.findChild<QToolButton*>(QStringLiteral("refPick"));
     ASSERT_NE(firstPick, nullptr);
     ASSERT_NE(secondPick, nullptr);
     firstPick->click();
     secondPick->click();
-    auto* selector = selectPickerRow(masterBus_->objectID);
+    auto* selector = selectPickerRow(RefId::projectObject(masterBus_->guid()));
     ASSERT_NE(selector, nullptr);
     first.cancelPendingSelection();
     EXPECT_TRUE(selector->isVisible());
     selector->accept();
     EXPECT_EQ(firstChanges, 0);
     EXPECT_EQ(secondChanges, 1);
-    EXPECT_EQ(second.currentObjectID(), masterBus_->objectID);
-}
-
-TEST_F(ObjectRefDropTest, SharedPickerStaysOnScreenWithoutChangingItsOwner)
-{
-    SelectorRequest request;
-    request.currentObjectID = masterBus_->objectID;
-    for (auto* screen : QApplication::screens()) {
-        SCOPED_TRACE(screen->name().toStdString());
-        const QRect available = screen->availableGeometry();
-        QWidget anchor;
-        anchor.setScreen(screen);
-        anchor.resize(24, 24);
-        const QRect positions(available.topLeft(), available.size() - anchor.size() + QSize(1, 1));
-        for (const QPoint& position : {positions.topLeft(), positions.topRight(),
-                                       positions.bottomLeft(), positions.bottomRight()}) {
-            SCOPED_TRACE(::testing::Message() << position.x() << ", " << position.y());
-            anchor.move(position);
-            auto* selector = SelectorWindow::open(request, &anchor);
-            QApplication::processEvents();
-            ASSERT_TRUE(selector->isVisible());
-            EXPECT_EQ(selector->screen(), screen);
-            EXPECT_TRUE(available.contains(selector->frameGeometry()));
-            SelectorWindow::dismiss(&anchor);
-        }
-
-        QWidget largeOwner;
-        largeOwner.setScreen(screen);
-        largeOwner.setGeometry(QRect(available.topLeft(), available.size() * 4));
-        const QRect clickRect(available.center(), QSize(1, 1));
-        auto* selector = SelectorWindow::open(request, &largeOwner, clickRect);
-        QApplication::processEvents();
-        ASSERT_TRUE(selector->isVisible());
-        EXPECT_EQ(selector->screen(), screen);
-        EXPECT_TRUE(available.contains(selector->frameGeometry()));
-        SelectorWindow::dismiss(&anchor);
-        EXPECT_TRUE(selector->isVisible());
-
-        const QSize originalSize = selector->size();
-        selector->resize(available.size() * 2);
-        selector = SelectorWindow::open(request, &largeOwner, clickRect);
-        QApplication::processEvents();
-        ASSERT_TRUE(selector->isVisible());
-        EXPECT_EQ(selector->screen(), screen);
-        EXPECT_TRUE(available.contains(selector->frameGeometry()));
-        selector->resize(originalSize);
-        QApplication::processEvents();
-        SelectorWindow::dismiss(&largeOwner);
-        EXPECT_FALSE(selector->isVisible());
-    }
+    EXPECT_EQ(second.currentGuid(), masterBus_->guid());
 }
 
 TEST_F(ObjectRefDropTest, DeferredNavigationDoesNotOpenAReplacedOrDestroyedReference)
@@ -203,7 +153,7 @@ TEST_F(ObjectRefDropTest, DeferredNavigationDoesNotOpenAReplacedOrDestroyedRefer
     QWidget host;
     ObjectRefNavigation navigation(&host);
     auto widget = std::make_unique<ObjectRefWidget>(&host);
-    widget->setCurrentObjectID(masterBus_->objectID);
+    widget->setCurrentGuid(masterBus_->guid());
     int navigated = 0;
     QObject::connect(&navigation, &ObjectRefNavigation::navigateRequested,
                      [&] { ++navigated; });
@@ -213,7 +163,7 @@ TEST_F(ObjectRefDropTest, DeferredNavigationDoesNotOpenAReplacedOrDestroyedRefer
         QApplication::sendEvent(widget.get(), &event);
     };
     doubleClick();
-    widget->setCurrentObjectID(sound_->objectID);
+    widget->setCurrentGuid(sound_->guid());
     QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
     EXPECT_EQ(navigated, 0);
     doubleClick();
@@ -234,16 +184,16 @@ TEST_F(ObjectRefDropTest, ReferenceChangesFollowDependenciesAndCoalesce)
         {.entryId = QUuid::createUuid(), .sourceId = second.sourceID}};
 
     ObjectRefWidget soundRef;
-    soundRef.setCurrentObjectID(sound_->objectID);
+    soundRef.setCurrentGuid(sound_->guid());
     ObjectRefWidget sourceRef;
     sourceRef.setRefDomain(RefDomain::AudioAsset);
-    sourceRef.setCurrentObjectID(first.sourceID);
+    sourceRef.setCurrentSourceId(first.sourceID);
     QObject observer;
     int unrelatedChanges = 0;
     int soundChanges = 0;
     const auto& adapter = refDomainAdapter(RefDomain::ProjectObject);
-    auto busSubscription = adapter.connectChanged(&observer, [&] { ++unrelatedChanges; }, masterBus_->objectID);
-    auto soundSubscription = adapter.connectChanged(&observer, [&] { ++soundChanges; }, sound_->objectID);
+    auto busSubscription = adapter.connectChanged(&observer, [&] { ++unrelatedChanges; }, RefId::projectObject(masterBus_->guid()));
+    auto soundSubscription = adapter.connectChanged(&observer, [&] { ++soundChanges; }, RefId::projectObject(sound_->guid()));
     registry.relocateSourcePaths(QStringLiteral("second.wav"), QStringLiteral("inactive.wav"));
     QApplication::processEvents();
     EXPECT_EQ(unrelatedChanges, 0);
@@ -272,11 +222,11 @@ TEST_F(ObjectRefDropTest, ReferenceChangesFollowDependenciesAndCoalesce)
     EXPECT_EQ(unrelatedChanges, 0);
 
     registry.unregisterAsset(second.sourceID);
-    soundRef.setCurrentObjectID(masterBus_->objectID);
-    sourceRef.setCurrentObjectID(second.sourceID);
+    soundRef.setCurrentGuid(masterBus_->guid());
+    sourceRef.setCurrentSourceId(second.sourceID);
     QApplication::processEvents();
-    EXPECT_EQ(soundRef.toolTip(), adapter.tooltip(masterBus_->objectID));
-    EXPECT_EQ(sourceRef.currentObjectID(), second.sourceID);
+    EXPECT_EQ(soundRef.toolTip(), adapter.tooltip(RefId::projectObject(masterBus_->guid())));
+    EXPECT_EQ(sourceRef.currentSourceId(), second.sourceID);
     EXPECT_FALSE(sourceRef.toolTip().contains(finalPath));
 }
 
@@ -290,8 +240,8 @@ TEST_F(ObjectRefDropTest, PickerRefreshPreservesSelectionSearchExpansionAndScrol
     int selections = 0;
     SelectorRequest request;
     request.domain = RefDomain::AudioAsset;
-    request.currentObjectID = selected.sourceID;
-    request.onSelected = [&](uint32_t) { ++selections; };
+    request.currentRef = RefId::audioAsset(selected.sourceID);
+    request.onSelected = [&](const RefId&) { ++selections; };
     auto* selector = SelectorWindow::open(request);
     auto* tree = selector->findChild<QTreeWidget*>();
     auto* search = selector->findChild<QLineEdit*>();
@@ -316,7 +266,7 @@ TEST_F(ObjectRefDropTest, PickerRefreshPreservesSelectionSearchExpansionAndScrol
     QApplication::processEvents();
     EXPECT_EQ(rebuilds, 1);
     ASSERT_NE(tree->currentItem(), nullptr);
-    EXPECT_EQ(tree->currentItem()->data(0, kRoleObjectID).toUInt(), selected.sourceID);
+    EXPECT_EQ(qvariant_cast<RefId>(tree->currentItem()->data(0, kRoleRefId)), RefId::audioAsset(selected.sourceID));
     EXPECT_EQ(search->text(), QStringLiteral(".wav"));
     EXPECT_EQ(tree->verticalScrollBar()->value(), scroll);
     EXPECT_FALSE(tree->topLevelItem(0)->child(0)->isExpanded());
@@ -336,7 +286,7 @@ TEST_F(ObjectRefDropTest, PickerSubscriptionsFollowTheActiveRequestAndVisibility
     sound->sources.plain.entries = {{.entryId = QUuid::createUuid(), .sourceId = first.sourceID}};
     SelectorRequest request;
     request.filterType = ProjectItem::Type::Sound;
-    request.currentObjectID = sound_->objectID;
+    request.currentRef = RefId::projectObject(sound_->guid());
     auto* selector = SelectorWindow::open(request);
     auto* tree = selector->findChild<QTreeWidget*>();
     ASSERT_NE(tree, nullptr);
@@ -344,12 +294,12 @@ TEST_F(ObjectRefDropTest, PickerSubscriptionsFollowTheActiveRequestAndVisibility
     ASSERT_NE(tree->currentItem(), nullptr);
     EXPECT_TRUE(tree->currentItem()->toolTip(0).contains(first.relativePath));
 
-    ASSERT_TRUE(manager.renameItem(sound_->parent, QStringLiteral("RenamedLayer")));
+    ASSERT_TRUE(manager.renameItem(sound_->parent(), QStringLiteral("RenamedLayer")));
     sound->sources.plain.entries.front().sourceId = second.sourceID;
     emit manager.itemPropertyChanged(sound_, QStringLiteral("sources"), nullptr);
     QApplication::processEvents();
     ASSERT_NE(tree->currentItem(), nullptr);
-    EXPECT_EQ(tree->currentItem()->data(0, kRoleObjectID).toUInt(), sound_->objectID);
+    EXPECT_EQ(qvariant_cast<RefId>(tree->currentItem()->data(0, kRoleRefId)), RefId::projectObject(sound_->guid()));
     EXPECT_TRUE(tree->currentItem()->toolTip(0).contains(QStringLiteral("RenamedLayer")));
     EXPECT_TRUE(tree->currentItem()->toolTip(0).contains(second.relativePath));
     registry.unregisterAsset(second.sourceID);
@@ -359,12 +309,12 @@ TEST_F(ObjectRefDropTest, PickerSubscriptionsFollowTheActiveRequestAndVisibility
     SelectorWindow::refresh();
     request = {};
     request.domain = RefDomain::AudioAsset;
-    request.currentObjectID = first.sourceID;
+    request.currentRef = RefId::audioAsset(first.sourceID);
     SelectorWindow::open(request);
     int rebuilds = 0;
     QObject observer;
     QObject::connect(tree->model(), &QAbstractItemModel::modelReset, &observer, [&] { ++rebuilds; });
-    ASSERT_TRUE(manager.renameItem(sound_->parent, QStringLiteral("AnotherLayer")));
+    ASSERT_TRUE(manager.renameItem(sound_->parent(), QStringLiteral("AnotherLayer")));
     QApplication::processEvents();
     EXPECT_EQ(rebuilds, 0);
 

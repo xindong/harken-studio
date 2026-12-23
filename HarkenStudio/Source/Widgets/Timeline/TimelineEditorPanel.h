@@ -31,6 +31,7 @@ class QResizeEvent;
 class QLabel;
 class QDialog;
 class QFrame;
+class QGridLayout;
 class QHBoxLayout;
 class QScrollArea;
 class QScrollBar;
@@ -45,6 +46,7 @@ class QWheelEvent;
 namespace harken::studio {
 
 struct ProjectItem;
+class HighlightLineOverlay;
 class ThemeManager;
 class TimelineArrivalPreview;
 class TimelineCanvas;
@@ -201,8 +203,7 @@ public:
     std::vector<TimelineSpan> overlapRegions(int laneIndex) const;
     const ThemeMetrics::Timeline& timelineMetrics() const;
     int laneHeaderWidth() const;
-    int laneHeaderGap() const;
-    bool laneHeaderResizeHighlighted() const { return laneHeaderResizeHighlighted_; }
+    int laneHeaderDividerWidth() const;
     QRect laneRect(int index) const;
     int laneHeight(int index) const;
     void setLaneHeight(int index, int height);
@@ -438,9 +439,10 @@ private:
     QLabel* stateLabel_ = nullptr;
     QFrame* timelinePage_ = nullptr;
     QFrame* laneHeaderResizeBar_ = nullptr;
+    QFrame* laneHeaderGapEdges_ = nullptr;
     QFrame* laneHeaderRulerResizeBar_ = nullptr;
+    HighlightLineOverlay* laneHeaderResizeLine_ = nullptr;
     bool forwardingRulerPress_ = false;
-    bool laneHeaderResizeHighlighted_ = false;
     QWidget* toolbar_ = nullptr;
     TimelineTimeBar* timeBar_ = nullptr;
     QToolButton* addTrackButton_ = nullptr;
@@ -466,7 +468,7 @@ private:
     TimelineCanvas* canvas_ = nullptr;
     TimelineArrivalPreview* arrivalPreview_ = nullptr;
     QScrollBar* horizontalScrollBar_ = nullptr;
-    QHBoxLayout* scrollRow_ = nullptr;
+    QGridLayout* scrollRow_ = nullptr;
     QWidget* horizontalSpacer_ = nullptr;
     QFrame* scrollCorner_ = nullptr;
     QVBoxLayout* laneLayout_ = nullptr;

@@ -92,9 +92,11 @@ private:
                 || !manager.isFolderNameUniqueAmongSiblings(placement_.parent, placement_.bucket,
                                                             placement_.folder->name)) return false;
             attachFolder(*project, placement_);
+            manager.notifyFoldersChanged({placement_.folder.get()});
             emit manager.folderCreated(placement_.folder.get());
         } else {
             if (project->folderBucket(placement_.folder.get()) != placement_.bucket) return false;
+            manager.notifyFoldersChanged({placement_.folder.get()});
             detachFolder(*project, placement_.folder.get());
             emit manager.folderDeleted(placement_.folder.get());
         }
@@ -124,6 +126,7 @@ private:
                 folder_->parent, bucket, name, folder_.get())) return false;
         const QString previous = folder_->name;
         folder_->name = name;
+        manager.notifyFoldersChanged({folder_.get()});
         emit manager.folderRenamed(folder_.get(), previous);
         return true;
     }
@@ -164,7 +167,7 @@ private:
             auto* destination = redo ? placement.after : placement.before;
             const QString bucket = ItemTypeCatalog::folderNameOf(
                 ItemTypeCatalog::bucketOf(placement.item->type));
-            if (manager.findItemByGuid(placement.item->guid) != placement.item
+            if (manager.findItemByGuid(placement.item->guid()) != placement.item
                 || (destination && project->folderBucket(destination) != bucket)) return false;
         }
         for (const auto& move : folders_) {
@@ -188,9 +191,14 @@ private:
                 return left->index < right->index;
             });
         for (const auto* placement : destinations) attachFolder(*project, *placement);
+        std::vector<const PhysicalFolder*> moved;
+        for (const auto& move : folders_) moved.push_back(move.before.folder.get());
+        QSet<QUuid> movedItems;
+        for (const auto& placement : items_) movedItems.insert(placement.item->guid());
+        manager.notifyFoldersChanged(moved, std::move(movedItems));
         for (const auto& move : folders_) emit manager.folderMoved(move.before.folder.get());
         for (const auto& placement : items_)
-            emit manager.itemMoved(placement.item, placement.item->parent, placement.item->parent);
+            emit manager.itemMoved(placement.item, placement.item->parent(), placement.item->parent());
         return true;
     }
 
@@ -202,11 +210,11 @@ private:
 bool collectItems(ProjectItem* item, PhysicalFolder* destination,
                   QHash<ProjectItem*, PhysicalFolder*>& items)
 {
-    if (!item || ProjectManager::instance().findItemByGuid(item->guid) != item
+    if (!item || ProjectManager::instance().findItemByGuid(item->guid()) != item
         || !ItemTypeCatalog::isFolderAddressable(item->type)) return false;
     if (items.contains(item)) return items.value(item) == destination;
     items.insert(item, destination);
-    for (const auto& child : item->children)
+    for (const auto& child : item->children())
         if (!collectItems(child.get(), destination, items)) return false;
     return true;
 }

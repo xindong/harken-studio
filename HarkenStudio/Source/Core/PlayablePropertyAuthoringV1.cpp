@@ -33,8 +33,8 @@ using harkenplayableproperties::PlayablePropertyWireV1;
 using harkenplayableproperties::studio::JsonFieldV1;
 
 constexpr auto kEditableFields = [] {
-    constexpr std::array<uint8_t, 12> ids{
-        1, 2, 4, 5, 6, 7, 8, 9, 11, 12, 14, 17};
+    constexpr std::array<uint8_t, 11> ids{
+        1, 2, 4, 6, 7, 8, 9, 11, 12, 14, 17};
     std::array<JsonFieldV1, ids.size()> fields{};
     for (size_t index = 0; index < ids.size(); ++index)
         for (const auto& field : harkenplayableproperties::studio::kJsonFieldsV1)
@@ -273,7 +273,7 @@ struct AuthoringLocusV1
 
 AuthoringLocusV1 locusFor(ProjectItem& owner, const PlayablePropertyLocatorV1& locator, PlatformScope scope = std::nullopt)
 {
-    if (owner.guid.isNull() || owner.guid != locator.ownerGuid) return {};
+    if (owner.guid().isNull() || owner.guid() != locator.ownerGuid) return {};
     if (locator.kind == PlayablePropertyTargetKindV1::Definition)
         return {nullptr, &owner.platformOverrides, true};
     if (locator.kind == PlayablePropertyTargetKindV1::TrackClip) {
@@ -392,7 +392,7 @@ void appendStructuralParents(std::optional<PlayablePropertySourceV1>* source,
                              PlatformScope scope)
 {
     std::vector<ProjectItem*> parents;
-    for (ProjectItem* item = directRoot.parent; item; item = item->parent)
+    for (ProjectItem* item = directRoot.parent(); item; item = item->parent())
         if (isStructuralParentType(item->type))
             parents.push_back(item);
     std::reverse(parents.begin(), parents.end());
@@ -471,7 +471,7 @@ PlayablePropertyAuthoringV1::resolveSpatializationMix(
 {
     QSet<const ProjectItem*> visited;
     for (auto* item = &subject; item && !visited.contains(item);
-         item = parentOf ? parentOf(*item) : item->parent) {
+         item = parentOf ? parentOf(*item) : item->parent()) {
         visited.insert(item);
         const auto* spatial = item->comp<VSpatial>();
         const auto locator = definitionLocator(*item);
@@ -505,8 +505,6 @@ bool PlayablePropertyAuthoringV1::isSlotApplicable(ProjectItemType type,
         return ItemTypeCatalog::hasSpatialCapability(type);
     case PlayablePropertyCapabilityRoleV1::Playback:
         return ItemTypeCatalog::allowsLoop(type);
-    case PlayablePropertyCapabilityRoleV1::Streaming:
-        return ItemTypeCatalog::isContentObject(type);
     }
     return false;
 }
@@ -536,12 +534,7 @@ PlayablePropertyValueRuleV1 PlayablePropertyAuthoringV1::valueRule(
 
 bool PlayablePropertyAuthoringV1::isEditorExposed(uint8_t propertyId) noexcept
 {
-    // Streaming media delivery is not implemented end to end: the pack build
-    // never emits a streamed container, and the runtime refuses a cut whose
-    // streamingMode is non-zero. Exposing the slot would only offer a choice
-    // that silently stops the object from playing.
-    return fieldById(propertyId) && propertyId != static_cast<uint8_t>(
-        harkenplayableproperties::PlayablePropertyIdV1::StreamingMode);
+    return fieldById(propertyId) != nullptr;
 }
 
 bool PlayablePropertyAuthoringV1::isInspectorVisible(uint8_t propertyId) noexcept
@@ -600,9 +593,9 @@ PlayablePropertyAuthoringV1::wireValueFromVariant(
 std::optional<PlayablePropertyLocatorV1>
 PlayablePropertyAuthoringV1::definitionLocator(const ProjectItem& item)
 {
-    if (!isDefinitionType(item.type) || item.guid.isNull()) return std::nullopt;
+    if (!isDefinitionType(item.type) || item.guid().isNull()) return std::nullopt;
     PlayablePropertyLocatorV1 locator;
-    locator.ownerGuid = item.guid;
+    locator.ownerGuid = item.guid();
     return locator;
 }
 
@@ -610,7 +603,7 @@ std::optional<PlayablePropertyLocatorV1>
 PlayablePropertyAuthoringV1::trackClipLocator(const ProjectItem& track,
                                                const QUuid& clipGuid)
 {
-    if (track.type != ProjectItemType::Track || track.guid.isNull()
+    if (track.type != ProjectItemType::Track || track.guid().isNull()
         || clipGuid.isNull())
         return std::nullopt;
     const auto* timeline = track.comp<VTrack>();
@@ -619,7 +612,7 @@ PlayablePropertyAuthoringV1::trackClipLocator(const ProjectItem& track,
         if (clip.clipGuid != clipGuid) continue;
         return PlayablePropertyLocatorV1{
             PlayablePropertyTargetKindV1::TrackClip,
-            track.guid,
+            track.guid(),
             clip.clipGuid,
             clip.targetGuid,
             clip.stableOccurrenceOrdinal};
@@ -631,13 +624,13 @@ std::optional<PlayablePropertyLocatorV1>
 PlayablePropertyAuthoringV1::containerChildLocator(
     const ProjectItem& container, const QUuid& childGuid, PlatformScope scope)
 {
-    if (container.type != ProjectItemType::Container || container.guid.isNull()
+    if (container.type != ProjectItemType::Container || container.guid().isNull()
         || childGuid.isNull())
         return std::nullopt;
     for (const auto& row : container.comp<VSelection>()->activeRows(scope)) {
         if (row.childGuid == childGuid)
             return PlayablePropertyLocatorV1{
-                PlayablePropertyTargetKindV1::ContainerChild, container.guid,
+                PlayablePropertyTargetKindV1::ContainerChild, container.guid(),
                 childGuid, childGuid, row.stableOccurrenceOrdinal};
     }
     return std::nullopt;
@@ -661,12 +654,12 @@ std::optional<PlayablePropertyLocatorV1>
 PlayablePropertyAuthoringV1::containerChildLocator(
     const ProjectItem& container, uint32_t stableOccurrenceOrdinal, PlatformScope scope)
 {
-    if (container.type != ProjectItemType::Container || container.guid.isNull())
+    if (container.type != ProjectItemType::Container || container.guid().isNull())
         return std::nullopt;
     for (const auto& row : container.comp<VSelection>()->activeRows(scope)) {
         if (row.stableOccurrenceOrdinal == stableOccurrenceOrdinal)
             return PlayablePropertyLocatorV1{
-                PlayablePropertyTargetKindV1::ContainerChild, container.guid,
+                PlayablePropertyTargetKindV1::ContainerChild, container.guid(),
                 row.childGuid, row.childGuid, stableOccurrenceOrdinal};
     }
     return std::nullopt;
@@ -683,7 +676,7 @@ PlayablePropertyAuthoringV1::placementLocator(
         &subject, placement, resolveItem, {});
     if (!scope.placementContextValid) return std::nullopt;
     const PlacementOccurrence& occurrence = placement.occurrences().front();
-    if (occurrence.targetGuid != subject.guid) return std::nullopt;
+    if (occurrence.targetGuid != subject.guid()) return std::nullopt;
     ProjectItem* track = resolveItem(occurrence.trackGuid);
     if (!track) return std::nullopt;
     const auto locator = trackClipLocator(*track, occurrence.clipGuid);
@@ -700,7 +693,7 @@ PlayablePropertyAuthoringV1::readProperty(
     PlatformScope scope)
 {
     const Field* field = fieldById(propertyId);
-    if (!field || owner.guid.isNull() || owner.guid != locator.ownerGuid)
+    if (!field || owner.guid().isNull() || owner.guid() != locator.ownerGuid)
         return std::nullopt;
     if (scope && *scope == ProjectPlatformId{})
         return std::nullopt;
@@ -746,7 +739,7 @@ PlayablePropertyAuthoringV1::readPlatformOverlay(
     ProjectPlatformId platform)
 {
     const Field* field = fieldById(propertyId);
-    if (!field || owner.guid.isNull() || owner.guid != locator.ownerGuid)
+    if (!field || owner.guid().isNull() || owner.guid() != locator.ownerGuid)
         return std::nullopt;
     if (platform == ProjectPlatformId{})
         return std::nullopt;
@@ -781,7 +774,7 @@ bool PlayablePropertyAuthoringV1::setOverride(
         && isFieldGroupDefinitionType(owner.type))
         return false;
     const Field* field = fieldById(propertyId);
-    if (!field || owner.guid.isNull() || owner.guid != locator.ownerGuid)
+    if (!field || owner.guid().isNull() || owner.guid() != locator.ownerGuid)
         return false;
     if (scope && (*scope == ProjectPlatformId{} || field->wire == PlayablePropertyWireV1::RowSpan))
         return false;
@@ -820,7 +813,7 @@ bool PlayablePropertyAuthoringV1::clearOverride(
         && isFieldGroupDefinitionType(owner.type))
         return false;
     const Field* field = fieldById(propertyId);
-    if (!field || owner.guid.isNull() || owner.guid != locator.ownerGuid)
+    if (!field || owner.guid().isNull() || owner.guid() != locator.ownerGuid)
         return false;
     if (scope && *scope == ProjectPlatformId{})
         return false;
@@ -875,7 +868,7 @@ PlayablePropertyAuthoringV1::resolveSource(
     const bool inherits = valueRule(subject.type, propertyId)
         == PlayablePropertyValueRuleV1::Inherit;
     auto localSource = [&]() -> std::optional<PlayablePropertySourceV1> {
-        ProjectItem* owner = editedLocator.ownerGuid == subject.guid
+        ProjectItem* owner = editedLocator.ownerGuid == subject.guid()
             ? &subject : resolveItem ? resolveItem(editedLocator.ownerGuid) : nullptr;
         if (!owner) return std::nullopt;
         const auto state = readProperty(*owner, editedLocator, propertyId, scope);
@@ -890,7 +883,7 @@ PlayablePropertyAuthoringV1::resolveSource(
         if (!resolveItem) return std::nullopt;
         ProjectItem* container = resolveItem(editedLocator.ownerGuid);
         ProjectItem* child = resolveItem(editedLocator.targetGuid);
-        if (!container || !child || child->parent != container)
+        if (!container || !child || child->parent() != container)
             return std::nullopt;
         if (!inherits) return localSource();
         std::optional<PlayablePropertySourceV1> source;

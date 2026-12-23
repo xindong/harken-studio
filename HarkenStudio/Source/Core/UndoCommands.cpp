@@ -3,6 +3,7 @@
 #include "ContainerBehaviorSemantics.h"
 #include "FieldGroupDerivedView.h"
 #include "FieldGroupEditing.h"
+#include "ObjectRegistry.h"
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
 #include "AudioEngine.h"
@@ -25,6 +26,60 @@
 namespace harken::studio {
 
 namespace {
+class FieldGroupEditCommand final : public TransactionalUndoCommand
+{
+public:
+    FieldGroupEditCommand(ProjectManager& manager, const QString& text, QVector<FieldGroupDefinitionSnapshot> before,
+        QVector<FieldGroupDefinitionSnapshot> after, const QObject* originator)
+        : TransactionalUndoCommand(text, nullptr, false),
+          manager_(manager), project_(manager.currentProjectLease()),
+          before_(std::move(before)), after_(std::move(after)), originator_(originator) {}
+
+    UndoWriteSet writeSet() const override
+    {
+        UndoWriteSet writes;
+        for (const auto& snapshot : after_) writes.objects.insert(snapshot.definition);
+        return writes;
+    }
+
+private:
+    bool apply(bool redo) override
+    {
+        const auto project = project_.lock();
+        if (!project || manager_.currentProject() != project.get()) return false;
+        const auto& expected = redo ? before_ : after_;
+        const auto& replacement = redo ? after_ : before_;
+        for (qsizetype index = 0; index < expected.size(); ++index) {
+            auto* item = manager_.findItemByGuid(expected[index].definition);
+            if (!item || item->fieldGroups != expected[index].groups) return false;
+        }
+        if (!validateFieldGroupProject(*project,
+            std::span<const FieldGroupDefinitionSnapshot>(replacement.data(), static_cast<size_t>(replacement.size()))).ok()) return false;
+        for (qsizetype index = 0; index < replacement.size(); ++index) {
+            auto* item = manager_.findItemByGuid(replacement[index].definition);
+            if (item && manager_.restoreFieldGroupsInternal(item, replacement[index].groups,
+                expected[index].groups, originator_))
+                continue;
+            while (index > 0) {
+                --index;
+                if (auto* rolled = manager_.findItemByGuid(expected[index].definition)) {
+                    manager_.restoreFieldGroupsInternal(rolled,
+                        expected[index].groups, replacement[index].groups, originator_);
+                }
+            }
+            return false;
+        }
+        originator_ = nullptr;
+        return true;
+    }
+
+    ProjectManager& manager_;
+    std::weak_ptr<ProjectData> project_;
+    QVector<FieldGroupDefinitionSnapshot> before_;
+    QVector<FieldGroupDefinitionSnapshot> after_;
+    const QObject* originator_;
+};
+
 std::optional<QSet<QUuid>> authoringWriteSet(const UndoCommand* command)
 {
     if (!command) return std::nullopt;
@@ -42,6 +97,14 @@ std::optional<QSet<QUuid>> authoringWriteSet(const UndoCommand* command)
     return combined;
 }
 
+void applyCommandWrites(const UndoWriteSet& writes)
+{
+    auto* project = ProjectManager::instance().currentProject();
+    if (!project) return;
+    if (!writes.objects.isEmpty()) project->registry().touch(writes.objects);
+    if (writes.project) project->registry().touchProject();
+}
+
 bool canReplayCommand(const UndoCommand* command)
 {
     if (!command) return false;
@@ -54,20 +117,20 @@ bool canReplayCommand(const UndoCommand* command)
     return true;
 }
 
-ProjectFileBinding* findBindingByRootGuid(ProjectData* proj, const QString& guidStr)
+}
+
+
+bool commitFieldGroupSnapshots(ProjectManager& manager, const QString& text,
+    QVector<FieldGroupDefinitionSnapshot> before, QVector<FieldGroupDefinitionSnapshot> after,
+    const QObject* originator)
 {
-    if (!proj || guidStr.isEmpty()) return nullptr;
-    for (auto* binding : proj->allFileBindings()) {
-        if (binding && binding->rootItem
-            && binding->rootItem->guid.toString(QUuid::WithoutBraces) == guidStr) {
-            return binding;
-        }
-    }
-    return nullptr;
+    if (after.isEmpty()) return true;
+    auto command = std::make_unique<FieldGroupEditCommand>(manager, text,
+        std::move(before), std::move(after), originator);
+    if (!command->tryReplay(true)) return false;
+    UndoRedoManager::instance().push(command.release());
+    return true;
 }
-
-}
-
 
 bool TransactionalUndoCommand::tryReplay(bool redo)
 {
@@ -96,7 +159,10 @@ UndoRedoManager::UndoRedoManager()
             this, &UndoRedoManager::refreshReplayAvailability);
     connect(&undoStack_, &UndoStack::cleanChanged, this, &UndoRedoManager::refreshCleanState);
     connect(&undoStack_, &UndoStack::indexChanged, this, &UndoRedoManager::refreshCleanState);
-    connect(&undoStack_, &UndoStack::indexChanged, this, &UndoRedoManager::indexChanged);
+    connect(&undoStack_, &UndoStack::indexChanged, this, [this](int index) {
+        if (commitDepth_ > 0) indexChangePending_ = true;
+        else emit indexChanged(index);
+    });
 }
 
 bool UndoRedoManager::canUndo() const
@@ -145,9 +211,6 @@ bool UndoRedoManager::replay(bool redo)
 {
     auto* command = const_cast<UndoCommand*>(
         undoStack_.command(undoStack_.index() - (redo ? 0 : 1)));
-    const auto writes = authoringWriteSet(command);
-    const QScopedValueRollback<const QSet<QUuid>*> scope(
-        authoringWriteSet_, writes ? &*writes : nullptr);
     if (auto* transaction = dynamic_cast<TransactionalUndoCommand*>(command)) {
         if (!transaction->tryReplay(redo)) {
             if (transaction->isObsolete()) {
@@ -157,18 +220,24 @@ bool UndoRedoManager::replay(bool redo)
             return false;
         }
     }
-    if (redo) undoStack_.redo();
-    else undoStack_.undo();
-    if (replayed_) replayed_();
+    commit([this, redo] {
+        if (redo) undoStack_.redo();
+        else undoStack_.undo();
+        if (replayed_) replayed_();
+    }, command->writeSet());
     return true;
 }
 
-bool UndoRedoManager::revert(qint64 position)
+void UndoRedoManager::commit(const std::function<void()>& operation, const UndoWriteSet& writes,
+                             bool forceIndexChanged)
 {
-    if (macroWriteSets_.empty() && isClean()) undoStack_.setClean();
-    if (!undoStack_.revert(position)) return false;
-    if (replayed_) replayed_();
-    return true;
+    ++commitDepth_;
+    operation();
+    applyCommandWrites(writes);
+    indexChangePending_ = indexChangePending_ || forceIndexChanged;
+    if (--commitDepth_ > 0 || !indexChangePending_) return;
+    indexChangePending_ = false;
+    emit indexChanged(undoStack_.index());
 }
 
 void UndoRedoManager::refreshReplayAvailability()
@@ -179,28 +248,20 @@ void UndoRedoManager::refreshReplayAvailability()
 
 void UndoRedoManager::push(UndoCommand* command)
 {
-    const auto writes = authoringWriteSet(command);
-    const QScopedValueRollback<const QSet<QUuid>*> scope(
-        authoringWriteSet_, writes ? &*writes : nullptr);
     if (auto* transaction = dynamic_cast<TransactionalUndoCommand*>(command);
         transaction && !transaction->tryReplay(true)) {
         delete command;
         return;
     }
-    if (!macroWriteSets_.empty()) {
-        auto& macroWrites = macroWriteSets_.back();
-        if (macroWrites && writes)
-            *macroWrites |= *writes;
-        else
-            macroWrites.reset();
-    }
-    if (macroWriteSets_.empty() && isClean()) undoStack_.setClean();
-    if (settling_) {
-        undoStack_.amend(command);
-        return;
-    }
-    undoStack_.push(command);
-    settle();
+    if (macroDepth_ == 0 && !settling_ && isClean()) undoStack_.setClean();
+    commit([this, command] {
+        if (settling_) {
+            undoStack_.amend(command);
+            return;
+        }
+        undoStack_.push(command);
+        settle();
+    }, command->writeSet());
 }
 
 void UndoRedoManager::settle()
@@ -212,43 +273,38 @@ void UndoRedoManager::settle()
 
 void UndoRedoManager::beginMacro(const QString& text)
 {
-    if (macroWriteSets_.empty() && isClean()) undoStack_.setClean();
-    const QScopedValueRollback<const QSet<QUuid>*> scope(authoringWriteSet_, nullptr);
-    macroWriteSets_.emplace_back(QSet<QUuid>{});
+    if (macroDepth_ == 0 && isClean()) undoStack_.setClean();
+    ++macroDepth_;
     undoStack_.beginMacro(text);
 }
 
 void UndoRedoManager::endMacro()
 {
-    std::optional<QSet<QUuid>> writes;
-    if (!macroWriteSets_.empty()) {
-        writes = std::move(macroWriteSets_.back());
-        macroWriteSets_.pop_back();
-        if (!macroWriteSets_.empty()) {
-            auto& parentWrites = macroWriteSets_.back();
-            if (parentWrites && writes)
-                *parentWrites |= *writes;
-            else
-                parentWrites.reset();
-        }
-    }
-    const QScopedValueRollback<const QSet<QUuid>*> scope(
-        authoringWriteSet_, writes ? &*writes : nullptr);
+    if (macroDepth_ > 0) --macroDepth_;
     undoStack_.endMacro();
+}
+
+void UndoRedoManager::cancelMacro()
+{
+    const UndoWriteSet writes = undoStack_.activeMacro() ? undoStack_.activeMacro()->writeSet() : UndoWriteSet{};
+    if (macroDepth_ > 0) --macroDepth_;
+    commit([this] {
+        undoStack_.cancelMacro();
+        if (replayed_) replayed_();
+    }, writes, true);
 }
 
 void UndoRedoManager::clear()
 {
-    const QScopedValueRollback<const QSet<QUuid>*> scope(authoringWriteSet_, nullptr);
-    macroWriteSets_.clear();
+    macroDepth_ = 0;
+    if (auto* project = ProjectManager::instance().currentProject())
+        project->registry().touchAll();
     undoStack_.clear();
 }
 
 void UndoRedoManager::clearHistory()
 {
-    const QSet<QUuid> writes;
-    const QScopedValueRollback<const QSet<QUuid>*> scope(authoringWriteSet_, &writes);
-    macroWriteSets_.clear();
+    macroDepth_ = 0;
     undoStack_.clear();
 }
 
@@ -412,35 +468,34 @@ DeleteProjectItemCommand::DeleteProjectItemCommand(
     ProjectItem* item,
     UndoCommand* parent)
     : UndoCommand(parent)
-    , parent_(item->parent)
+    , parent_(item->parent())
     , originalIndex_(-1)
 {
     if (ProjectData* project = ProjectManager::instance().currentProject()) {
-        ProjectFileBinding* binding = findFileBindingForItem(*project, item);
+        const ProjectFileBinding* binding = findFileBindingForItem(*project, item);
         if (!binding && parent_) {
             binding = findFileBindingForItem(*project, parent_);
         }
         if (binding && binding->rootItem) {
-            packGuid_ = binding->rootItem->guid.toString(QUuid::WithoutBraces);
+            packGuid_ = binding->rootItem->guid().toString(QUuid::WithoutBraces);
         }
     }
 
-    itemName_ = item->name;
+    itemName_ = item->name();
     itemType_ = item->type;
     sourceID_ = item->sourceID;
-    objectID_ = item->objectID;
 
     if (parent_) {
-        for (size_t i = 0; i < parent_->children.size(); ++i) {
-            if (parent_->children[i].get() == item) {
+        for (size_t i = 0; i < parent_->children().size(); ++i) {
+            if (parent_->children()[i].get() == item) {
                 originalIndex_ = static_cast<int>(i);
-                savedItem_ = parent_->children[i];
+                savedItem_ = parent_->children()[i];
                 break;
             }
         }
 
-        if (parent_->parent) {
-            for (const auto& child : parent_->parent->children) {
+        if (parent_->parent()) {
+            for (const auto& child : parent_->parent()->children()) {
                 if (child.get() == parent_) {
                     parentRef_ = child;
                     break;
@@ -449,20 +504,20 @@ DeleteProjectItemCommand::DeleteProjectItemCommand(
         }
     } else {
         if (ProjectData* project = ProjectManager::instance().currentProject()) {
-            if (ProjectFileBinding* binding = ProjectManager::findRootBinding(project, item)) {
+            if (const ProjectFileBinding* binding = ProjectManager::findRootBinding(project, item)) {
                 isTopLevelBinding_ = true;
                 savedItem_         = binding->rootItem;
             }
         }
     }
 
-    setText(QObject::tr("Delete %1").arg(item->name));
+    setText(QObject::tr("Delete %1").arg(item->name()));
 }
 
 bool DeleteProjectItemCommand::isPackValid() const
 {
-    return findBindingByRootGuid(ProjectManager::instance().currentProject(),
-                                 packGuid_) != nullptr;
+    ProjectData* project = ProjectManager::instance().currentProject();
+    return project && findFileBindingByRootGuid(*project, packGuid_) != nullptr;
 }
 
 void DeleteProjectItemCommand::undo()
@@ -518,35 +573,6 @@ void DeleteProjectItemCommand::redo()
 }
 
 
-namespace {
-using ObjectDirtyState = std::vector<std::pair<ProjectItem*, bool>>;
-
-void appendDirtyState(ProjectItem* item, ObjectDirtyState& state)
-{
-    if (!item) return;
-    state.emplace_back(item, item->dirtyBit);
-    for (const auto& child : item->children) appendDirtyState(child.get(), state);
-}
-
-ObjectDirtyState projectDirtyState(ProjectData& project)
-{
-    ObjectDirtyState result;
-    for (const auto* binding : project.allFileBindings())
-        appendDirtyState(binding->rootItem.get(), result);
-    return result;
-}
-
-void restoreDirtyState(const ObjectDirtyState& state)
-{
-    auto& manager = ProjectManager::instance();
-    for (const auto& [item, dirty] : state) {
-        if (item->dirtyBit == dirty) continue;
-        item->dirtyBit = dirty;
-        emit manager.itemPropertyChanged(item, QStringLiteral("dirty"));
-    }
-}
-}
-
 CreateProjectItemCommand::CreateProjectItemCommand(
     ProjectItem* parent,
     std::shared_ptr<ProjectItem> newItem,
@@ -563,7 +589,7 @@ CreateProjectItemCommand::CreateProjectItemCommand(
             }
         }
     }
-    setText(QObject::tr("Create %1").arg(item_->name));
+    setText(QObject::tr("Create %1").arg(item_->name()));
 }
 
 void CreateProjectItemCommand::undo()
@@ -648,10 +674,10 @@ SetItemColorCommand::SetItemColorCommand(
 
 void SetItemColorCommand::undo()
 {
-    if (!item_) return;
-    item_->color = oldColor_;
-    item_->markDirty();
-    emit ProjectManager::instance().itemPropertyChanged(item_, QStringLiteral("color"));
+    if (item_) {
+        item_->color = oldColor_;
+        ProjectManager::instance().notifyItemPropertyChanged(item_, QStringLiteral("color"));
+    }
 }
 
 void SetItemColorCommand::redo()
@@ -662,8 +688,7 @@ void SetItemColorCommand::redo()
         return;
     }
     item_->color = newColor_;
-    item_->markDirty();
-    emit ProjectManager::instance().itemPropertyChanged(item_, QStringLiteral("color"));
+    ProjectManager::instance().notifyItemPropertyChanged(item_, QStringLiteral("color"));
 }
 
 namespace {
@@ -697,8 +722,7 @@ void putPasteProps(ProjectItem* it, const QJsonObject& o)
     }
     it->playablePropertyPresence.bits = (it->playablePropertyPresence.bits & ~kPastePropertyMask)
         | o["presence"].toString().toULongLong();
-    it->markDirty();
-    emit ProjectManager::instance().itemPropertyChanged(it, QStringLiteral("pasteProperties"));
+    ProjectManager::instance().notifyItemPropertyChanged(it, QStringLiteral("pasteProperties"));
 }
 }
 
@@ -717,6 +741,13 @@ PastePropertiesCommand::PastePropertiesCommand(const std::vector<ProjectItem*>& 
         }
     }
     setText(QObject::tr("Paste Properties"));
+}
+
+UndoWriteSet PastePropertiesCommand::writeSet() const
+{
+    UndoWriteSet writes;
+    for (const auto& snap : snaps_) writes.objects.insert(snap.item->guid());
+    return writes;
 }
 
 void PastePropertiesCommand::undo()
@@ -738,20 +769,20 @@ static QString parentSlotGuid(ProjectItem* parent)
 {
     if (!parent) return QString();
 
-    ProjectFileBinding* ownerBinding = nullptr;
+    const ProjectFileBinding* ownerBinding = nullptr;
     if (ProjectData* project = ProjectManager::instance().currentProject()) {
         ownerBinding = findFileBindingForItem(*project, parent);
     }
     if (ownerBinding && ownerBinding->rootItem.get() == parent) {
-        return ownerBinding->rootItem->guid.toString(QUuid::WithoutBraces);
+        return ownerBinding->rootItem->guid().toString(QUuid::WithoutBraces);
     }
 
-    if (!parent->guid.isNull()) {
-        return parent->guid.toString(QUuid::WithoutBraces);
+    if (!parent->guid().isNull()) {
+        return parent->guid().toString(QUuid::WithoutBraces);
     }
 
     return (ownerBinding && ownerBinding->rootItem)
-               ? ownerBinding->rootItem->guid.toString(QUuid::WithoutBraces)
+               ? ownerBinding->rootItem->guid().toString(QUuid::WithoutBraces)
                : QString();
 }
 
@@ -774,14 +805,12 @@ private:
         }
         auto* project = ProjectManager::instance().currentProject();
         if (!project) return false;
-        const auto dirty = projectDirtyState(*project);
         std::vector<TransactionalUndoCommand*> applied;
         for (size_t step = 0; step < commands_.size(); ++step) {
             auto* command = commands_[redo ? step : commands_.size() - step - 1].get();
             if (!command->tryReplay(redo)) {
                 for (auto it = applied.crbegin(); it != applied.crend(); ++it)
                     if (!(*it)->tryReplay(!redo)) blocked_ = true;
-                restoreDirtyState(dirty);
                 return false;
             }
             applied.push_back(command);
@@ -813,26 +842,26 @@ std::unique_ptr<TransactionalUndoCommand> makeMoveCommand(
 }
 
 CreateParentContainerCommand::CreateParentContainerCommand(
-    const QList<ProjectItem*>& items, ProjectItem::Type type, const QString& name)
+    const QList<ProjectItem*>& items, ProjectItem::Type type, const QString& name,
+    const QUuid& guid)
     : TransactionalUndoCommand(QObject::tr("New Parent"), nullptr, false)
-    , items_(items), type_(type), name_(name)
-    , parent_(items.isEmpty() ? nullptr : items.front()->parent)
+    , items_(items), type_(type), name_(name), guid_(guid)
+    , parent_(items.isEmpty() ? nullptr : items.front()->parent())
 {}
 
 bool CreateParentContainerCommand::apply(bool redo)
 {
     auto& manager = ProjectManager::instance();
     auto* project = manager.currentProject();
-    if (!project || !parent_ || manager.findItemByGuid(parent_->guid) != parent_) return false;
-    const auto dirty = projectDirtyState(*project);
+    if (!project || !parent_ || manager.findItemByGuid(parent_->guid()) != parent_) return false;
     if (redo) {
         const bool first = !creation_;
         if (first) {
             creation_ = std::make_unique<UndoCommand>();
-            container_ = manager.createItem(parent_, name_, type_, {}, {}, creation_.get());
+            container_ = manager.createItem(parent_, name_, type_, {}, {}, creation_.get(),
+                                            VariableKind::Smooth, guid_);
             if (!container_) {
                 creation_.reset();
-                restoreDirtyState(dirty);
                 return false;
             }
             std::vector<std::unique_ptr<TransactionalUndoCommand>> commands;
@@ -841,23 +870,20 @@ bool CreateParentContainerCommand::apply(bool redo)
             moves_ = makeMoveCommand(std::move(commands), text());
         }
         creation_->redo();
-        if (manager.findItemByGuid(container_->guid) != container_) {
-            restoreDirtyState(dirty);
+        if (manager.findItemByGuid(container_->guid()) != container_) {
             return false;
         }
         if (moves_ && !moves_->tryReplay(true)) {
             creation_->undo();
-            if (first) project->documentBindings.remove(container_->guid);
-            restoreDirtyState(dirty);
+            if (first) project->documentBindings.remove(container_->guid());
             return false;
         }
         return true;
     }
     if (!creation_ || (moves_ && !moves_->tryReplay(false))) return false;
     creation_->undo();
-    if (manager.findItemByGuid(container_->guid)) {
+    if (manager.findItemByGuid(container_->guid())) {
         if (moves_) moves_->tryReplay(true);
-        restoreDirtyState(dirty);
         return false;
     }
     return true;
@@ -868,22 +894,22 @@ MoveItemCommand::MoveItemCommand(
     ProjectItem* item,
     ProjectItem* newParent,
     UndoCommand* parent)
-    : TransactionalUndoCommand(QObject::tr("Move %1").arg(item->name), parent, false)
+    : TransactionalUndoCommand(QObject::tr("Move %1").arg(item->name()), parent, false)
     , item_(item)
-    , oldParent_(item->parent)
+    , oldParent_(item->parent())
     , newParent_(newParent)
     , originalIndex_(-1)
 {
     if (oldParent_) {
-        for (size_t i = 0; i < oldParent_->children.size(); ++i) {
-            if (oldParent_->children[i].get() == item) {
+        for (size_t i = 0; i < oldParent_->children().size(); ++i) {
+            if (oldParent_->children()[i].get() == item) {
                 originalIndex_ = static_cast<int>(i);
-                itemRef_ = oldParent_->children[i];
+                itemRef_ = oldParent_->children()[i];
                 break;
             }
         }
     } else if (ProjectData* project = ProjectManager::instance().currentProject()) {
-        if (ProjectFileBinding* binding = ProjectManager::findRootBinding(project, item)) {
+        if (const ProjectFileBinding* binding = ProjectManager::findRootBinding(project, item)) {
             wasTopLevelBinding_ = true;
             itemRef_            = binding->rootItem;
 
@@ -896,33 +922,33 @@ MoveItemCommand::MoveItemCommand(
     if (item->type == ProjectItem::Type::Bus && newParent
         && newParent->type == ProjectItem::Type::Bus) {
         const auto before = captureBusSendState(*item);
-        const auto after = withoutOutputConflicts(*before, newParent->objectID);
+        const auto after = withoutOutputConflicts(*before, newParent->guid());
         if (after != *before) {
             sendsBeforeMove_.push_back(*before);
             sendsAfterMove_.push_back(after);
         }
     }
 
-    setText(QObject::tr("Move %1").arg(item->name));
+    setText(QObject::tr("Move %1").arg(item->name()));
 }
 
 MoveItemCommand::MoveItemCommand(
     ProjectItem* item,
     const QString& bucketRootFolder,
     UndoCommand* parent)
-    : TransactionalUndoCommand(QObject::tr("Move %1").arg(item->name), parent, false)
+    : TransactionalUndoCommand(QObject::tr("Move %1").arg(item->name()), parent, false)
     , item_(item)
-    , oldParent_(item->parent)
+    , oldParent_(item->parent())
     , newParent_(nullptr)
     , originalIndex_(-1)
     , bucketRootFolder_(bucketRootFolder)
     , savedParentRef_(item->parentRef)
 {
     if (oldParent_) {
-        for (size_t i = 0; i < oldParent_->children.size(); ++i) {
-            if (oldParent_->children[i].get() == item) {
+        for (size_t i = 0; i < oldParent_->children().size(); ++i) {
+            if (oldParent_->children()[i].get() == item) {
                 originalIndex_ = static_cast<int>(i);
-                itemRef_ = oldParent_->children[i];
+                itemRef_ = oldParent_->children()[i];
                 break;
             }
         }
@@ -935,19 +961,19 @@ MoveItemCommand::MoveItemCommand(
             item, &fieldGroupConversionError_);
     }
 
-    setText(QObject::tr("Move %1").arg(item->name));
+    setText(QObject::tr("Move %1").arg(item->name()));
 }
 
 bool MoveItemCommand::apply(bool redo)
 {
     auto& manager = ProjectManager::instance();
     auto* project = manager.currentProject();
-    if (blocked_ || !project || !item_ || manager.findItemByGuid(item_->guid) != item_) {
+    if (blocked_ || !project || !item_ || manager.findItemByGuid(item_->guid()) != item_) {
         emit manager.errorOccurred(QObject::tr("The object can no longer be moved."));
         return false;
     }
     const bool firstRedo = firstRedo_;
-    ProjectItem* previousParent = item_->parent;
+    ProjectItem* previousParent = item_->parent();
     const auto& expectedSends = redo ? sendsBeforeMove_ : sendsAfterMove_;
     const auto& replacementSends = redo ? sendsAfterMove_ : sendsBeforeMove_;
     for (const auto& expected : expectedSends) {
@@ -957,20 +983,18 @@ bool MoveItemCommand::apply(bool redo)
     if (item_->type == ProjectItemType::Bus) {
         const auto* parent = redo ? newParent_ : oldParent_;
         if (!validateBusRouting(*project, replacementSends,
-                {{item_->guid, parent ? parent->guid : QUuid{}}}).isEmpty()) return false;
+                {{item_->guid(), parent ? parent->guid() : QUuid{}}}).isEmpty()) return false;
     }
     if (redo && firstRedo_ && oldParent_) {
-        const auto position = std::find_if(oldParent_->children.begin(), oldParent_->children.end(),
+        const auto position = std::find_if(oldParent_->children().begin(), oldParent_->children().end(),
             [&](const auto& child) { return child.get() == item_; });
-        if (position == oldParent_->children.end()) return false;
-        originalIndex_ = static_cast<int>(std::distance(oldParent_->children.begin(), position));
+        if (position == oldParent_->children().end()) return false;
+        originalIndex_ = static_cast<int>(std::distance(oldParent_->children().begin(), position));
     }
-    const auto dirty = projectDirtyState(*project);
     if (!(redo ? redoHierarchy() : undoHierarchy())) {
-        if (item_->parent != previousParent && !(redo ? undoHierarchy() : redoHierarchy()))
+        if (item_->parent() != previousParent && !(redo ? undoHierarchy() : redoHierarchy()))
             blocked_ = true;
         firstRedo_ = firstRedo;
-        restoreDirtyState(dirty);
         return false;
     }
     for (const auto& replacement : replacementSends) {
@@ -978,17 +1002,15 @@ bool MoveItemCommand::apply(bool redo)
         for (const auto& expected : expectedSends) restoreBusSendState(*item_, expected);
         if (!(redo ? undoHierarchy() : redoHierarchy())) blocked_ = true;
         firstRedo_ = firstRedo;
-        restoreDirtyState(dirty);
         return false;
     }
     if (!replacementSends.empty()) {
-        item_->markDirty();
         manager.applyBusRuntimeState(item_);
-        emit manager.busChanged(item_->objectID, QStringLiteral("send"));
+        manager.notifyBusChanged(item_->guid(), QStringLiteral("send"));
     }
     manager.structure().arrived(item_);
     manager.structure().contentChanged(previousParent);
-    emit manager.itemMoved(item_, previousParent, item_->parent);
+    emit manager.itemMoved(item_, previousParent, item_->parent());
     return true;
 }
 
@@ -1023,8 +1045,7 @@ void MoveItemCommand::applySelections(ProjectItem* parent, const std::optional<S
     auto* selection = parent ? parent->comp<VSelection>() : nullptr;
     if (!selection || !value) return;
     selection->selections = *value;
-    parent->markDirty();
-    emit ProjectManager::instance().itemPropertyChanged(parent, QStringLiteral("selections"));
+    ProjectManager::instance().notifyItemPropertyChanged(parent, QStringLiteral("selections"));
 }
 
 void MoveItemCommand::finishSelectionMove()
@@ -1071,7 +1092,7 @@ bool MoveItemCommand::undoHierarchy()
     }
 
     if (wasTopLevelBinding_) {
-        ProjectItem* currentParent = item_->parent;
+        ProjectItem* currentParent = item_->parent();
         ProjectData* project = ProjectManager::instance().currentProject();
         if (!project || !savedBindingSlot_.valid()) return false;
         const ParentRef previousParentRef = item_->parentRef;
@@ -1079,38 +1100,44 @@ bool MoveItemCommand::undoHierarchy()
         const auto previousSelections = parentSelection ? std::optional(parentSelection->selections) : std::nullopt;
         int previousIndex = -1;
         std::optional<SelectionEntry> removedOccurrence;
+        std::shared_ptr<ProjectItem> detached;
         if (currentParent) {
-            const auto child = std::find_if(currentParent->children.begin(),
-                currentParent->children.end(), [this](const auto& entry) {
+            const auto& siblings = currentParent->children();
+            const auto child = std::find_if(siblings.begin(),
+                siblings.end(), [this](const auto& entry) {
                     return entry.get() == item_;
                 });
-            if (child == currentParent->children.end()) return false;
-            previousIndex = static_cast<int>(std::distance(currentParent->children.begin(), child));
+            if (child == siblings.end()) return false;
+            previousIndex = static_cast<int>(std::distance(siblings.begin(), child));
             if (currentParent->type == ProjectItem::Type::Container) {
                 auto removed =
                     PlayablePropertyAuthoringV1::removeContainerChildOccurrences(
-                        *currentParent, item_->guid);
+                        *currentParent, item_->guid());
                 if (!removed.empty())
                     removedOccurrence = removed.front();
             }
-            currentParent->children.erase(child);
+            detached = project->registry().detach(item_->guid());
+            if (!detached) return false;
         }
-        item_->parent = nullptr;
         if (ItemTypeCatalog::bucketOf(item_->type) == ItemTypeCatalog::Bucket::Layers) {
             item_->parentRef = ParentRef{};
             item_->parentRef.kind = ParentRef::Kind::Root;
         }
         if (!ProjectManager::attachRootBinding(project, savedBindingSlot_)) {
-            item_->parent = currentParent;
             item_->parentRef = previousParentRef;
-            if (currentParent) {
-                currentParent->children.insert(currentParent->children.begin() + previousIndex, itemRef_);
+            if (currentParent && detached) {
+                const bool restored = project->registry().attach(
+                    std::move(detached), currentParent->guid(), previousIndex);
+                Q_ASSERT(restored);
                 if (previousSelections) currentParent->comp<VSelection>()->selections = *previousSelections;
             }
             return false;
         }
         if (removedOccurrence) newOccurrence_ = std::move(removedOccurrence);
-        if (currentParent) currentParent->markDirty();
+        if (currentParent) {
+            project->registry().touch(currentParent->guid());
+        }
+        project->registry().touch(item_->guid());
         redoPlaybackRefLog_ = ProjectManager::cleanupIllegalPlaybackReferences(project);
         applySelections(newParent_, newParentSelections_);
 
@@ -1118,7 +1145,7 @@ bool MoveItemCommand::undoHierarchy()
     }
 
     if (!oldParent_) return false;
-    ProjectItem* currentParent = item_->parent;
+    ProjectItem* currentParent = item_->parent();
     const std::optional<SelectionEntry> restoredDestination =
         !oldOccurrences_.empty() ? std::optional<SelectionEntry>(
             oldOccurrences_.front())
@@ -1131,15 +1158,17 @@ bool MoveItemCommand::undoHierarchy()
         if (oldParent_->type == ProjectItem::Type::Container) {
             for (size_t i = 1; i < oldOccurrences_.size(); ++i) {
                 if (!PlayablePropertyAuthoringV1::addContainerChildOccurrence(
-                        *oldParent_, item_->guid, oldOccurrences_[i]))
+                        *oldParent_, item_->guid(), oldOccurrences_[i]))
                     return false;
             }
+            if (auto* project = ProjectManager::instance().currentProject())
+                project->registry().touch(oldParent_->guid());
         }
         applySelections(oldParent_, oldParentSelections_);
         applySelections(newParent_, newParentSelections_);
         if (ProjectData* project = ProjectManager::instance().currentProject())
             ProjectManager::restoreReferencesFromLog(playbackRefLog_, project);
-        item_->markDirty();
+        item_->touch();
 
         return true;
     }
@@ -1157,7 +1186,7 @@ bool MoveItemCommand::redoHierarchy()
 
     if (!bucketRootFolder_.isEmpty()) {
         firstRedo_ = false;
-        ProjectItem* currentParent = item_->parent;
+        ProjectItem* currentParent = item_->parent();
         if (!currentParent || !itemRef_) return false;
 
         ProjectData* project = ProjectManager::instance().currentProject();
@@ -1168,13 +1197,13 @@ bool MoveItemCommand::redoHierarchy()
                 return false;
         }
 
-        auto& siblings = currentParent->children;
+        const auto& siblings = currentParent->children();
         const auto it = std::find_if(siblings.begin(), siblings.end(),
             [this](const auto& entry) { return entry.get() == item_; });
         if (it == siblings.end()) {
                 return false;
         }
-        const auto previousIndex = std::distance(siblings.begin(), it);
+        const int previousIndex = static_cast<int>(std::distance(siblings.begin(), it));
         const auto* parentSelection = currentParent->comp<VSelection>();
         const auto previousSelections = parentSelection ? std::optional(parentSelection->selections) : std::nullopt;
         const ParentRef previousParentRef = item_->parentRef;
@@ -1182,12 +1211,12 @@ bool MoveItemCommand::redoHierarchy()
         if (currentParent->type == ProjectItem::Type::Container) {
             removedOccurrences =
                 PlayablePropertyAuthoringV1::removeContainerChildOccurrences(
-                    *currentParent, item_->guid);
+                    *currentParent, item_->guid());
         }
-        siblings.erase(it);
+        auto detached = project->registry().detach(item_->guid());
+        if (!detached) return false;
 
         if (rootFieldGroups_) item_->fieldGroups = *rootFieldGroups_;
-        item_->parent = nullptr;
         if (ItemTypeCatalog::bucketOf(item_->type) == ItemTypeCatalog::Bucket::Layers) {
             item_->parentRef = ParentRef{};
             item_->parentRef.kind = ParentRef::Kind::Root;
@@ -1207,20 +1236,21 @@ bool MoveItemCommand::redoHierarchy()
                 && refreshFieldGroupDerivedViews(*project);
         }
         if (!valid) {
-            siblings.insert(siblings.begin() + previousIndex, itemRef_);
-            if (previousSelections) currentParent->comp<VSelection>()->selections = *previousSelections;
-            item_->parent = currentParent;
             item_->parentRef = previousParentRef;
             if (oldFieldGroups_) item_->fieldGroups = *oldFieldGroups_;
-                return false;
+            const bool restored = project->registry().attach(
+                std::move(detached), currentParent->guid(), previousIndex);
+            Q_ASSERT(restored);
+            if (previousSelections) currentParent->comp<VSelection>()->selections = *previousSelections;
+            return false;
         }
 
         if (attached) createdBinding_ = true;
         if (!removedOccurrences.empty()) oldOccurrence_ = removedOccurrences.front();
         oldOccurrences_ = std::move(removedOccurrences);
         capturedOldOccurrences_ = true;
-        currentParent->markDirty();
-        item_->markDirty();
+        currentParent->touch();
+        item_->touch();
         playbackRefLog_ = ProjectManager::cleanupIllegalPlaybackReferences(project);
         finishSelectionMove();
 
@@ -1229,7 +1259,7 @@ bool MoveItemCommand::redoHierarchy()
 
     if (!newParent_) return false;
 
-    ProjectItem* currentParent = item_->parent;
+    ProjectItem* currentParent = item_->parent();
     const bool createDefaultClip = firstRedo_;
     if (firstRedo_) {
         firstRedo_ = false;
@@ -1244,13 +1274,12 @@ bool MoveItemCommand::redoHierarchy()
         }
         ProjectData* project = ProjectManager::instance().currentProject();
         if (!project || !ProjectManager::findRootBinding(project, item_)) return false;
-        const bool wasDirty = item_->dirtyBit;
         if (!ProjectManager::detachRootBinding(project, item_, &savedBindingSlot_)) return false;
         if (!ProjectManager::instance().restoreItemInternal(
                 newParent_, itemRef_, -1, newOccurrence_, nullptr,
                 createDefaultClip)) {
-            ProjectManager::attachRootBinding(project, savedBindingSlot_);
-            item_->dirtyBit = wasDirty;
+            const bool restoredRoot = ProjectManager::attachRootBinding(project, savedBindingSlot_);
+            Q_ASSERT(restoredRoot);
                 return false;
         }
         if (newParent_->type == ProjectItem::Type::Container
@@ -1280,7 +1309,7 @@ bool MoveItemCommand::redoHierarchy()
         playbackRefLog_ = std::move(playbackLog);
         ProjectManager::restoreReferencesFromLog(redoPlaybackRefLog_, project);
         finishSelectionMove();
-        item_->markDirty();
+        item_->touch();
 
         return true;
     }
@@ -1310,7 +1339,7 @@ void ContainerPropertyChangeCommand::undo()
     if (item_ && applyFn_)
     {
         applyFn_(item_, oldValue_);
-        emit ProjectManager::instance().itemPropertyChanged(item_, propertyName_);
+        ProjectManager::instance().notifyItemPropertyChanged(item_, propertyName_);
     }
 }
 
@@ -1325,7 +1354,7 @@ void ContainerPropertyChangeCommand::redo()
     if (item_ && applyFn_)
     {
         applyFn_(item_, newValue_);
-        emit ProjectManager::instance().itemPropertyChanged(item_, propertyName_);
+        ProjectManager::instance().notifyItemPropertyChanged(item_, propertyName_);
     }
 }
 
@@ -1344,15 +1373,15 @@ bool ContainerPropertyChangeCommand::mergeWith(const UndoCommand* other)
 
 
 BusPropertyChangeCommand::BusPropertyChangeCommand(
-    uint32_t busID,
+    const QUuid& busGuid,
     const QString& propertyName,
     const QVariant& oldValue,
     const QVariant& newValue,
-    std::function<void(uint32_t, const QVariant&)> applyFn,
+    std::function<void(const QUuid&, const QVariant&)> applyFn,
     const QString& text,
     UndoCommand* parent)
     : UndoCommand(text.isEmpty() ? QObject::tr("Change Bus %1").arg(propertyName) : text, parent)
-    , objectID_(busID)
+    , busGuid_(busGuid)
     , propertyName_(propertyName)
     , oldValue_(oldValue)
     , newValue_(newValue)
@@ -1362,8 +1391,9 @@ BusPropertyChangeCommand::BusPropertyChangeCommand(
 
 void BusPropertyChangeCommand::undo()
 {
-    if (applyFn_)
-        applyFn_(objectID_, oldValue_);
+    if (applyFn_) {
+        applyFn_(busGuid_, oldValue_);
+    }
 }
 
 void BusPropertyChangeCommand::redo()
@@ -1372,8 +1402,9 @@ void BusPropertyChangeCommand::redo()
         firstRedo_ = false;
         return;
     }
-    if (applyFn_)
-        applyFn_(objectID_, newValue_);
+    if (applyFn_) {
+        applyFn_(busGuid_, newValue_);
+    }
 }
 
 bool BusPropertyChangeCommand::mergeWith(const UndoCommand* other)
@@ -1382,7 +1413,7 @@ bool BusPropertyChangeCommand::mergeWith(const UndoCommand* other)
         return false;
     
     auto cmd = static_cast<const BusPropertyChangeCommand*>(other);
-    if (cmd->objectID_ != objectID_ || cmd->propertyName_ != propertyName_)
+    if (cmd->busGuid_ != busGuid_ || cmd->propertyName_ != propertyName_)
         return false;
     
     newValue_ = cmd->newValue_;
@@ -1390,13 +1421,13 @@ bool BusPropertyChangeCommand::mergeWith(const UndoCommand* other)
 }
 
 BusSendCommand::BusSendCommand(
-    uint32_t busID, uint32_t targetBusID,
+    const QUuid& busGuid, const QUuid& targetBusGuid,
     float sendLevel, bool isAdd,
-    std::function<void(uint32_t, uint32_t, float)> addFn,
-    std::function<void(uint32_t, uint32_t)> removeFn,
+    std::function<void(const QUuid&, const QUuid&, float)> addFn,
+    std::function<void(const QUuid&, const QUuid&)> removeFn,
     const QString& text, UndoCommand* parent)
     : UndoCommand(text.isEmpty() ? (isAdd ? "Add Send" : "Remove Send") : text, parent)
-    , objectID_(busID), targetBusId_(targetBusID)
+    , busGuid_(busGuid), targetBusGuid_(targetBusGuid)
     , sendLevel_(sendLevel)
     , isAdd_(isAdd)
     , addFn_(std::move(addFn)), removeFn_(std::move(removeFn))
@@ -1406,9 +1437,9 @@ BusSendCommand::BusSendCommand(
 void BusSendCommand::undo()
 {
     if (isAdd_) {
-        removeFn_(objectID_, targetBusId_);
+        removeFn_(busGuid_, targetBusGuid_);
     } else {
-        addFn_(objectID_, targetBusId_, sendLevel_);
+        addFn_(busGuid_, targetBusGuid_, sendLevel_);
     }
 }
 
@@ -1420,9 +1451,9 @@ void BusSendCommand::redo()
     }
 
     if (isAdd_) {
-        addFn_(objectID_, targetBusId_, sendLevel_);
+        addFn_(busGuid_, targetBusGuid_, sendLevel_);
     } else {
-        removeFn_(objectID_, targetBusId_);
+        removeFn_(busGuid_, targetBusGuid_);
     }
 }
 
@@ -1470,7 +1501,7 @@ SpatialPropertyChangeCommand::SpatialPropertyChangeCommand(
     std::function<void(ProjectItem*, const QVariant&)> applyFn,
     const QString& text, UndoCommand* parent)
     : UndoCommand(text.isEmpty()
-          ? QString("Change %1 '%2'").arg(propertyName, item ? item->name : "")
+          ? QString("Change %1 '%2'").arg(propertyName, item ? item->name() : "")
           : text, parent)
     , item_(item), propertyName_(propertyName)
     , oldValue_(oldValue), newValue_(newValue), applyFn_(applyFn)
@@ -1480,7 +1511,6 @@ void SpatialPropertyChangeCommand::undo()
 {
     if (!item_ || !applyFn_) return;
     applyFn_(item_, oldValue_);
-    item_->markDirty();
 }
 
 void SpatialPropertyChangeCommand::redo()
@@ -1488,7 +1518,6 @@ void SpatialPropertyChangeCommand::redo()
     if (firstRedo_) { firstRedo_ = false; return; }
     if (!item_ || !applyFn_) return;
     applyFn_(item_, newValue_);
-    item_->markDirty();
 }
 
 bool SpatialPropertyChangeCommand::mergeWith(const UndoCommand* other)

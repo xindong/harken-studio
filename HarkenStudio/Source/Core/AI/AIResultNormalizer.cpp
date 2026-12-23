@@ -1,4 +1,5 @@
 #include "AIResultNormalizer.h"
+#include "../CommandErrors.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -75,8 +76,8 @@ QString categoryFor(const QString& status, const QString& code)
 bool retryableFor(const QString& category, const QString& code)
 {
     return category == QLatin1String("timeout")
-        || code == QLatin1String("NETWORK_ERROR")
-        || code == QLatin1String("HTTP_5XX");
+        || code == CommandError::kNetworkError
+        || code == CommandError::kHttp5xx;
 }
 
 int updateReturnedBytes(QJsonObject* result)

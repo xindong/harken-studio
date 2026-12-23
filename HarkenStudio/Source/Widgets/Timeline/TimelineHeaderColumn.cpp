@@ -31,6 +31,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPaintEvent>
 #include <QScrollArea>
 #include <QShortcut>
 #include <QStyle>
@@ -211,7 +212,7 @@ void TimelineHeaderColumn::refreshTexts()
         cell->setToolTip(details.join(QLatin1Char('\n')));
         if (lane->group) {
             QPalette palette = cell->palette();
-            palette.setColor(QPalette::Window, ThemeManager::instance().colors().bgSecondary);
+            palette.setColor(QPalette::Window, ThemeManager::instance().colors().secondaryHeaderBackground);
             cell->setPalette(palette);
             cell->setAutoFillBackground(true);
         }
@@ -275,11 +276,16 @@ QRect TimelineHeaderColumn::laneRect(int index) const
 
 void TimelineHeaderColumn::paintEvent(QPaintEvent*)
 {
-    if (panel_->viewKind() != TimelineEditorPanel::ViewKind::Track)
-        return;
     const auto theme = ThemeManager::instance().snapshot();
     QPainter painter(this);
-    painter.fillRect(rect(), theme->ui.colors.bgSecondary);
+    if (panel_->viewKind() != TimelineEditorPanel::ViewKind::Track) {
+        const int rows = laneLayout_->count();
+        const int tracksHeight = rows ? laneRect(rows - 1).bottom() + 1 : 0;
+        painter.fillRect(0, 0, width(), tracksHeight, theme->domains.timeline.trackHeaderBackground);
+        painter.fillRect(0, tracksHeight, width(), height() - tracksHeight, theme->ui.colors.canvasBackground);
+        return;
+    }
+    painter.fillRect(rect(), theme->domains.timeline.rulerBackground);
     painter.setFont(FontManager::instance().getFont(FontRole::Caption));
     const QFontMetrics metrics(painter.font());
     const auto ticks = TimelineRenderer::amplitudeTicks(panel_->trackWaveformRect(),
@@ -287,9 +293,10 @@ void TimelineHeaderColumn::paintEvent(QPaintEvent*)
     for (const auto& tick : ticks) {
         if (tick.label.isEmpty())
             continue;
-        painter.setPen(theme->ui.colors.borderTick);
+        painter.setPen(theme->domains.timeline.grid);
         const auto& geometry = theme->ui.metrics;
-        painter.drawLine(width() - geometry.timeAxis.minorTickLength - geometry.borderWidth, tick.y,
+        const int tickLength = geometry.spacingXSmall;
+        painter.drawLine(width() - tickLength - geometry.borderWidth, tick.y,
                          width() - geometry.borderWidth, tick.y);
         int labelTop = tick.y - metrics.height() / 2;
         if (tick.major) {
@@ -299,9 +306,11 @@ void TimelineHeaderColumn::paintEvent(QPaintEvent*)
         }
         painter.setPen(theme->ui.colors.textSecondary);
         painter.drawText(QRect(geometry.borderWidth, labelTop,
-                              width() - geometry.timeAxis.minorTickLength - geometry.timeAxis.labelPadding - geometry.borderWidth, metrics.height()),
+                              width() - tickLength - geometry.timeAxis.labelPadding - geometry.borderWidth, metrics.height()),
             Qt::AlignRight | Qt::AlignVCenter, tick.label);
     }
+    const int border = theme->ui.metrics.borderWidth;
+    painter.fillRect(width() - border, 0, border, height(), theme->domains.timeline.border);
 }
 
 void TimelineHeaderColumn::selectFrom(int laneIndex, Qt::KeyboardModifiers modifiers)
@@ -354,7 +363,7 @@ void TimelineHeaderColumn::acceptDrag(QDropEvent* event, bool commit)
     const QMimeData* mime = event->mimeData();
     const bool audio = AudioImportGate::mimeHasAudio(mime);
     if (audio ? panel_->acceptAudioArrival(mime, lane, commit, &message)
-              : ProjectItemMime::hasObjectIDs(mime) && panel_->arrivalParent(lane)
+              : ProjectItemMime::hasGuids(mime) && panel_->arrivalParent(lane)
                   && panel_->acceptArrival(mime, lane, commit, &message)) {
         event->acceptProposedAction();
     } else {
@@ -368,7 +377,7 @@ void TimelineHeaderColumn::acceptDrag(QDropEvent* event, bool commit)
 void TimelineHeaderColumn::dragEnterEvent(QDragEnterEvent* event)
 {
     acceptDrag(event, false);
-    if (ProjectItemMime::hasObjectIDs(event->mimeData()) || AudioImportGate::mimeHasAudio(event->mimeData()))
+    if (ProjectItemMime::hasGuids(event->mimeData()) || AudioImportGate::mimeHasAudio(event->mimeData()))
         event->accept();
 }
 
@@ -403,7 +412,7 @@ void TimelineHeaderColumn::renameLane(const QUuid& guid)
     auto* text = name->parentWidget();
     auto* editor = text->findChild<InlineRenameEdit*>();
     if (!editor) {
-        editor = new InlineRenameEdit(item->name, InlineRenameEdit::projectItemHandler(guid), text);
+        editor = new InlineRenameEdit(item->name(), InlineRenameEdit::projectItemHandler(guid), text);
         auto* lines = static_cast<QVBoxLayout*>(text->layout());
         lines->insertWidget(lines->indexOf(name), editor);
         connect(editor, &InlineRenameEdit::finished, name, [name, editor] {
@@ -412,7 +421,7 @@ void TimelineHeaderColumn::renameLane(const QUuid& guid)
         });
     }
     name->hide();
-    editor->begin(item->name);
+    editor->begin(item->name());
 }
 
 QMenu* TimelineHeaderColumn::createLaneMenu(int laneIndex)
@@ -430,7 +439,7 @@ QMenu* TimelineHeaderColumn::createLaneMenu(int laneIndex)
     QAction* rename = menu->addAction(item->type == ProjectItem::Type::Container
         ? tr("Rename Container") : tr("Rename Track"));
     rename->setEnabled(parts.size() == 1);
-    connect(rename, &QAction::triggered, this, [this, guid = item->guid] { renameLane(guid); });
+    connect(rename, &QAction::triggered, this, [this, guid = item->guid()] { renameLane(guid); });
     menu->addSeparator();
     QAction* blueprint = menu->addAction(tr("Open in Blueprint"));
     blueprint->setObjectName(QStringLiteral("timelineLaneMenuBlueprint"));

@@ -21,7 +21,6 @@ TransitionFadePreviewField::TransitionFadePreviewField(QWidget* parent)
 void TransitionFadePreviewField::setRule(const EffectiveTransitionRule& rule)
 {
     rule_ = rule;
-    setDimmed(rule_.fadeOut.value.durationSeconds <= 0.0f && rule_.fadeIn.value.durationSeconds <= 0.0f);
     const auto summary = [](const TransitionField<TransitionFadeDef>& fade, TransitionFieldId id) {
         return fade.used() ? TransitionText::fadeSummary(fade.value) : TransitionText::reason(id, fade.reason);
     };
@@ -51,7 +50,7 @@ void TransitionFadePreviewField::paintPreview(QPainter& painter, const QRectF& b
     };
     painter.setClipRect(bounds);
     painter.fillRect(QRectF(map(0.0, 0.0).x(), bounds.top(), theme->ui.metrics.borderWidth, bounds.height()),
-                     theme->domains.timeline.transition);
+                     theme->domains.timeline.entry);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setBrush(Qt::NoBrush);
     painter.setPen(QPen(theme->domains.curve.colors.gridFade, lineWidth));

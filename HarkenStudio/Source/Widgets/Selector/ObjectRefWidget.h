@@ -45,17 +45,21 @@ public:
     QSize minimumSizeHint() const override;
     void setCompact(bool compact);
     void setCompactPickable(bool v);
-    void setIsSelectable(std::function<bool(uint32_t)> pred);
-    void setSelectionError(std::function<QString(uint32_t)> error);
+    void setIsSelectable(std::function<bool(const RefId&)> pred);
+    void setSelectionError(std::function<QString(const RefId&)> error);
     void setEditGuard(std::function<bool()> guard);
     void cancelPendingSelection();
     void openSelector(QWidget* anchor = nullptr);
 
-    void setCurrentObjectID(uint32_t objectID);
+    void setCurrentRef(const RefId& ref);
+    void setCurrentGuid(const QUuid& guid);
+    void setCurrentSourceId(uint32_t sourceId);
     void setUnresolvedReference(QString stableId);
-    uint32_t currentObjectID() const noexcept { return objectID_; }
+    RefId currentRef() const noexcept { return ref_; }
+    QUuid currentGuid() const noexcept { return ref_.domain == RefDomain::ProjectObject ? ref_.guid : QUuid(); }
+    uint32_t currentSourceId() const noexcept { return ref_.domain == RefDomain::AudioAsset ? ref_.sourceId : 0; }
 
-    bool canAcceptObject(uint32_t objectID) const;
+    bool canAcceptRef(const RefId& ref) const;
 
     void setInheritSupport(bool supported) { inheritSupport_ = supported; }
     void setInherited(bool inherited, const QString& tooltip = {});
@@ -65,7 +69,7 @@ public:
     void setClearText(const QString& text) { clearText_ = text; }
 
 signals:
-    void objectChanged(uint32_t newObjectID);
+    void refChanged(const harken::studio::RefId& newRef);
 
 protected:
     bool event(QEvent* e) override;
@@ -81,7 +85,7 @@ protected:
 
 private:
     void bindChanged();
-    void applySelection(uint32_t objectID);
+    void applySelection(const RefId& ref);
     bool canEdit() const;
     bool canAcceptMime(const QMimeData* mime) const;
     void refreshDisplay();
@@ -89,7 +93,6 @@ private:
     void refreshMetrics();
     void refreshLayout();
     void refreshIcon();
-    bool hasReadableReadOnlyValue() const;
     void refreshStyle();
     void updatePickVisibility();
     void setHovered(bool hovered);
@@ -106,7 +109,7 @@ private:
     QString emptyText_;
     QString clearText_ = tr("Clear Reference");
     EmptyRole emptyRole_ = EmptyRole::Placeholder;
-    uint32_t objectID_ = 0;
+    RefId ref_;
     bool readOnly_ = false;
     bool required_ = true;
     bool selectorEnabled_ = true;
@@ -118,8 +121,8 @@ private:
     bool inheritSupport_ = false;
     bool clearSupport_ = false;
     QString inheritedTooltip_;
-    std::function<bool(uint32_t)> isSelectable_;
-    std::function<QString(uint32_t)> selectionError_;
+    std::function<bool(const RefId&)> isSelectable_;
+    std::function<QString(const RefId&)> selectionError_;
     std::function<bool()> editGuard_;
     uint64_t selectionGeneration_ = 0;
     std::unique_ptr<QObject> changeSubscription_;

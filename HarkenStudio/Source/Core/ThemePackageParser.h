@@ -75,7 +75,8 @@ ThemePackageParseResult<ThemeManifestDto> parseThemeManifest(
 
 ThemePackageParseResult<ThemeColorDefinitionDto> parseThemeColorDefinition(
     const QByteArray& json,
-    const QString& file = QStringLiteral("colors.json"));
+    const QString& file = QStringLiteral("colors.json"),
+    int schemaVersion = ThemePackageContract::maximumSchemaVersion);
 
 ThemePackageParseResult<ThemeTokenDto> parseThemeTokens(
     const QByteArray& json,

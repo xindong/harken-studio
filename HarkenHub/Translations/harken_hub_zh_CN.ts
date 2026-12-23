@@ -184,6 +184,10 @@
         <translation>在 Windows 上升级 Hub 或更换安装目录后，任务栏快捷方式会显示新版图标。点击图标即可启动当前安装目录中的 Hub。</translation>
     </message>
     <message>
+        <source>When you open Hub after upgrading, review and accept the updated license agreement and privacy policy to continue.</source>
+        <translation>升级后首次打开 Hub 时，请阅读并同意更新后的许可协议和隐私政策以继续使用。</translation>
+    </message>
+    <message>
         <source>Add and refresh standalone Studio versions that use the legacy self-test, including Studio 0.9.4.</source>
         <translation>支持添加和刷新使用旧版自检方式的独立 Studio，包括 Studio 0.9.4。</translation>
     </message>

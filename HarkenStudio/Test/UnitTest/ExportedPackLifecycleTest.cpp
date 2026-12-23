@@ -23,6 +23,8 @@
 #include "Tooling/Harkenizer/Core/ProjectPackExporter.h"
 #include "Tooling/Harkenizer/Core/CanonicalPackSetExport.h"
 #include "RuntimeSyncCoordinator.h"
+#include "DetachedItemBuilder.h"
+#include "ObjectRegistry.h"
 #include "ProjectTypes.h"
 #include "FieldGroupProjectAdapter.h"
 #include "Core/Build/CurrentWorldCompile.h"
@@ -276,28 +278,24 @@ std::shared_ptr<harken::studio::ProjectItem> makeItem(const QString& name,
                                            harken::studio::ProjectItem::Type type,
                                            uint32_t objectId)
 {
-    auto item = std::make_shared<harken::studio::ProjectItem>();
-    item->name = name;
-    item->type = type;
-    item->objectID = objectId;
-    item->guid = harken::studio::authoringUuid(harkentest::StudioObjectId(objectId + kStableIdBias));
-    item->attachDefaultComponents();
+    harken::studio::ObjectRegistry scratch;
+    auto item = scratch.create(
+        type, name,
+        harken::studio::authoringUuid(harkentest::StudioObjectId(objectId + kStableIdBias)));
     return item;
 }
 
 void addChild(const std::shared_ptr<harken::studio::ProjectItem>& parent,
               const std::shared_ptr<harken::studio::ProjectItem>& child)
 {
-    child->parent = parent.get();
-    parent->children.push_back(child);
+    EXPECT_TRUE(harken::studio::DetachedItemBuilder::attachChild(*parent, child));
 }
 
-void addBinding(std::vector<harken::studio::ProjectFileBinding>& bindings,
+void addBinding(harken::studio::ProjectData& project,
+                harken::studio::ItemTypeCatalog::Bucket bucket,
                 const std::shared_ptr<harken::studio::ProjectItem>& root)
 {
-    harken::studio::ProjectFileBinding binding;
-    binding.rootItem = root;
-    bindings.push_back(std::move(binding));
+    EXPECT_TRUE(project.registry().attachRoot(root, bucket));
 }
 
 void addAudioSource(harken::studio::ProjectData& project, uint32_t sourceId)
@@ -324,8 +322,6 @@ void authorDefaultPlayableProperties(harken::studio::ProjectItem& item)
         ASSERT_TRUE(harken::studio::PlayablePropertyAuthoringV1::setOverride(
             item, *locator, static_cast<uint8_t>(Id::LoopCount), QJsonValue(1), std::nullopt));
     }
-    ASSERT_TRUE(harken::studio::PlayablePropertyAuthoringV1::setOverride(
-        item, *locator, static_cast<uint8_t>(Id::StreamingMode), QJsonValue(0), std::nullopt));
     ASSERT_EQ(item.fieldGroups, harken::studio::DefinitionFieldGroups{});
 }
 
@@ -336,10 +332,9 @@ void attachPlayableSound(const std::shared_ptr<harken::studio::ProjectItem>& par
     sound->sourceID = sourceId;
     auto* audio = sound->comp<harken::studio::VAudio>();
     audio->loopCount = 1;
-    audio->streamingMode = 0;
     auto* authored = sound->comp<harken::studio::VSound>();
     harken::studio::SoundSourceDef source;
-    source.entryId = sound->guid;
+    source.entryId = sound->guid();
     source.sourceId = sourceId;
     authored->sources.plain.entries = {source};
     authored->sources.plain.platforms[HarkenTest::platformIdString("Windows")].active = source.entryId;
@@ -351,7 +346,7 @@ void attachContainerChild(const std::shared_ptr<harken::studio::ProjectItem>& co
                           const std::shared_ptr<harken::studio::ProjectItem>& child)
 {
     ASSERT_TRUE(harken::studio::PlayablePropertyAuthoringV1::addContainerChildOccurrence(
-        *container, child->guid));
+        *container, child->guid()));
 }
 
 void prepareContainer(const std::shared_ptr<harken::studio::ProjectItem>& container,
@@ -381,7 +376,7 @@ void attachTrackClip(const std::shared_ptr<harken::studio::ProjectItem>& track,
     auto* timeline = track->comp<harken::studio::VTrack>();
     ASSERT_NE(timeline, nullptr);
     harken::studio::Clip clip;
-    clip.targetGuid = sound->guid;
+    clip.targetGuid = sound->guid();
     clip.start = start;
     clip.duration = 1000000;
     clip.clipGuid = harken::studio::authoringUuid(harkentest::OffsetObjectId(track->runtimeId(), 500000 + clipOrdinal));
@@ -439,8 +434,7 @@ harken::studio::VActionStep playStep(const harken::studio::ProjectItem& target, 
 {
     harken::studio::VActionStep step;
     step.type = harken::studio::VActionStep::Type::Play;
-    step.targetObjectID = target.objectID;
-    step.targetName = target.name;
+    step.targetGuid = target.guid();
     step.delay = delayMs;
     return step;
 }
@@ -469,9 +463,9 @@ void authorDiscreteVariableControl(const std::shared_ptr<harken::studio::Project
     auto* selection = container->comp<harken::studio::VSelection>();
     {
         auto grid = selection->matchGrid();
-        ASSERT_TRUE(grid.addAxis(variable->guid));
-        ASSERT_TRUE(grid.addRow(silentChild->guid));
-        ASSERT_TRUE(grid.addRow(audibleChild->guid));
+        ASSERT_TRUE(grid.addAxis(variable->guid()));
+        ASSERT_TRUE(grid.addRow(silentChild->guid()));
+        ASSERT_TRUE(grid.addRow(audibleChild->guid()));
         ASSERT_TRUE(grid.setCell(0, 0, silentValue));
         ASSERT_TRUE(grid.setCell(1, 0, audibleValue));
         EXPECT_TRUE(selection->selections.setMatchGrid(grid));
@@ -487,9 +481,9 @@ void authorContinuousVariableControl(const std::shared_ptr<harken::studio::Proje
     auto* selection = container->comp<harken::studio::VSelection>();
     {
         auto mixing = selection->mixing();
-        mixing.rows.push_back({variable->guid, {}});
-        mixing.rows.back().children.push_back(harken::studio::MixingChildDef::unity(silentChild->guid, 0.0f, 100.0f));
-        mixing.rows.back().children.push_back(harken::studio::MixingChildDef::unity(audibleChild->guid, 0.0f, 100.0f));
+        mixing.rows.push_back({variable->guid(), {}});
+        mixing.rows.back().children.push_back(harken::studio::MixingChildDef::unity(silentChild->guid(), 0.0f, 100.0f));
+        mixing.rows.back().children.push_back(harken::studio::MixingChildDef::unity(audibleChild->guid(), 0.0f, 100.0f));
         mixing.rows.front().children[0].points = {{0.0f, 1.0f}, {0.25f, 1.0f}, {0.75f, 0.0f}, {1.0f, 0.0f}};
         mixing.rows.front().children[1].points = {{0.0f, 0.0f}, {0.25f, 0.0f}, {0.75f, 1.0f}, {1.0f, 1.0f}};
         for (auto& child : mixing.rows.front().children) child.normalize();
@@ -531,13 +525,15 @@ void buildExportedPack(harken::studio::ProjectData& project, const QString& proj
     auto master = makeItem(QStringLiteral("MasterBus"),
                            harken::studio::ProjectItem::Type::Bus,
                            kMasterBusObjectId);
-    master->guid = harken::studio::authoringUuid(harkentest::StudioObjectId(0x4d4153544552));
-    addBinding(project.busses, master);
+    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(
+        *master, harken::studio::authoringUuid(harkentest::StudioObjectId(0x4d4153544552)),
+        master->name()));
+    addBinding(project, harken::studio::ItemTypeCatalog::Bucket::Busses, master);
 
     auto layer = makeItem(QStringLiteral("Root"),
                           harken::studio::ProjectItem::Type::Layer,
                           kRootLayerObjectId);
-    layer->fieldGroups = harken::studio::MakeRootFieldGroups(harken::studio::toFieldGroupGuid(master->guid));
+    layer->fieldGroups = harken::studio::MakeRootFieldGroups(harken::studio::toFieldGroupGuid(master->guid()));
 
     auto sharedSound = makeItem(QStringLiteral("ExportedPackSharedSound"),
                                 harken::studio::ProjectItem::Type::Sound,
@@ -669,7 +665,7 @@ void buildExportedPack(harken::studio::ProjectData& project, const QString& proj
         kQueueSegmentSourceId, &queueSegment));
     {
         std::shared_ptr<harken::studio::ProjectItem> queueSegmentTrack;
-        for (const auto& child : queueSegment->children) {
+        for (const auto& child : queueSegment->children()) {
             if (child && child->type == harken::studio::ProjectItem::Type::Track) {
                 queueSegmentTrack = child;
                 break;
@@ -743,7 +739,6 @@ void buildExportedPack(harken::studio::ProjectData& project, const QString& proj
                                                 kInitiallyAudibleSourceId));
     ASSERT_NO_FATAL_FAILURE(attachContainerChild(initiallySilentContainer, initiallySilent));
     ASSERT_NO_FATAL_FAILURE(attachContainerChild(initiallySilentContainer, initiallyAudible));
-    addBinding(project.layers, layer);
 
     auto attenuation = makeItem(QStringLiteral("ExportedPackSpatialAttenuation"),
                                 harken::studio::ProjectItem::Type::Attenuation,
@@ -762,7 +757,7 @@ void buildExportedPack(harken::studio::ProjectData& project, const QString& proj
     };
     harken::studio::attenuationNormalizeCurve(volume.type, volume.curve, volume.handles);
     attenuationComp->dimensions = {volume};
-    addBinding(project.attenuationItems, attenuation);
+    addBinding(project, harken::studio::ItemTypeCatalog::Bucket::Attenuations, attenuation);
 
     auto spatialSound = makeItem(QStringLiteral("ExportedPackSpatialNearFarSound"),
                                  harken::studio::ProjectItem::Type::Sound,
@@ -771,9 +766,10 @@ void buildExportedPack(harken::studio::ProjectData& project, const QString& proj
                                                 kSpatialNearFarSourceId));
     harken::studio::SpatialRatingFieldGroup spatialRating;
     spatialRating.spatialIs3DEnabled = true;
-    spatialRating.spatialAttenuationRef = harken::studio::toFieldGroupGuid(attenuation->guid);
+    spatialRating.spatialAttenuationRef = harken::studio::toFieldGroupGuid(attenuation->guid());
     spatialSound->fieldGroups.spatialRating.shared = {
         harken::studio::FieldGroupMode::Local, spatialRating};
+    addBinding(project, harken::studio::ItemTypeCatalog::Bucket::Layers, layer);
 
     auto stepVariable = makeItem(QStringLiteral("ExportedPackStepGlobal"),
                                  harken::studio::ProjectItem::Type::Variable,
@@ -813,7 +809,7 @@ void buildExportedPack(harken::studio::ProjectData& project, const QString& proj
                                   30);
     addChild(variablesRoot, stepVariable);
     addChild(variablesRoot, smoothVariable);
-    addBinding(project.variables, variablesRoot);
+    addBinding(project, harken::studio::ItemTypeCatalog::Bucket::Variables, variablesRoot);
 
     auto actionsRoot = makeItem(QStringLiteral("Actions"),
                                 harken::studio::ProjectItem::Type::None,
@@ -874,7 +870,7 @@ void buildExportedPack(harken::studio::ProjectData& project, const QString& proj
     auto spatialAction = makePlayAction(
         actionsRoot, QStringLiteral("ExportedPackSpatialNearFar"),
         kSpatialNearFarActionObjectId, *spatialSound);
-    addBinding(project.actions, actionsRoot);
+    addBinding(project, harken::studio::ItemTypeCatalog::Bucket::Actions, actionsRoot);
 
 }
 
@@ -1524,8 +1520,9 @@ void att05PostSpatial(VnActionFiringHandle* firing)
 
 harken::studio::VAttenuation* att05Attenuation(harken::studio::ProjectData& project)
 {
-    for (auto& binding : project.attenuationItems) {
-        if (binding.rootItem && binding.rootItem->objectID == kSpatialAttenuationObjectId)
+    const auto expectedId = harkentest::StudioObjectId(kSpatialAttenuationObjectId + kStableIdBias);
+    for (auto& binding : project.attenuationItems()) {
+        if (binding.rootItem && binding.rootItem->runtimeId() == expectedId)
             return binding.rootItem->comp<harken::studio::VAttenuation>();
     }
     return nullptr;

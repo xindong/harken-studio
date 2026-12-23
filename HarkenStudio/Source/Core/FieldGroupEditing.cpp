@@ -8,6 +8,8 @@
 #include "PlayablePropertyAuthoringV1.h"
 #include "ProjectTypes.h"
 #include "FieldGroupProjectAdapter.h"
+#include "FieldGroupDerivedView.h"
+#include "ObjectRegistry.h"
 
 #include <algorithm>
 #include <array>
@@ -106,7 +108,7 @@ void validateLegacyGroupState(const ProjectItem& item, Diagnostics& diagnostics)
         if ((bits & kFieldGroupPropertyMask) != 0)
             addDiagnostic(diagnostics, EditCode::InvalidGroups,
                 QStringLiteral("Field group fields cannot use legacy property slots"),
-                item.guid, {}, scope, field, row);
+                item.guid(), {}, scope, field, row);
     };
     const auto validatePlatforms = [&](const PlatformOverrideLedgerV1& ledger,
                                        const QString& field, std::optional<std::size_t> row = {}) {
@@ -120,7 +122,7 @@ void validateLegacyGroupState(const ProjectItem& item, Diagnostics& diagnostics)
     } else if (item.fieldGroups != DefinitionFieldGroups{}) {
         addDiagnostic(diagnostics, EditCode::UnsupportedDefinition,
             QStringLiteral("This object type cannot author field groups"),
-            item.guid, {}, {}, QStringLiteral("fieldGroups"));
+            item.guid(), {}, {}, QStringLiteral("fieldGroups"));
     }
     if (const auto* track = item.comp<VTrack>()) {
         for (std::size_t row = 0; row < track->clips.items.size(); ++row) {
@@ -133,7 +135,7 @@ void validateLegacyGroupState(const ProjectItem& item, Diagnostics& diagnostics)
     }
 }
 
-EditingContext buildContext(ProjectData& project,
+EditingContext buildContext(const ProjectData& project,
                             std::span<const FieldGroupDefinitionSnapshot> replacements = {},
                             std::span<const FieldGroupParentSnapshot> parents = {})
 {
@@ -173,7 +175,7 @@ EditingContext buildContext(ProjectData& project,
     }
     if (!context.diagnostics.empty()) return context;
     context.view = buildFieldGroupProjectView(project, *context.source, [&](const ProjectItem& item) {
-        const auto replacement = authored.find(item.guid);
+        const auto replacement = authored.find(item.guid());
         return replacement == authored.end() ? &item.fieldGroups : replacement->second;
     });
     for (const auto& diagnostic : context.view.diagnostics)
@@ -191,8 +193,8 @@ EditingContext buildContext(ProjectData& project,
             found->parentGuid = toFieldGroupGuid(replacement.parent);
         }
     }
-    const auto* master = project.busses.empty() ? nullptr : project.busses.front().rootItem.get();
-    if (!master || master->type != ProjectItem::Type::Bus || master->guid.isNull() ||
+    const auto* master = project.busses().empty() ? nullptr : project.busses().front().rootItem.get();
+    if (!master || master->type != ProjectItem::Type::Bus || master->guid().isNull() ||
         !context.identities.contains(master)) {
         addDiagnostic(context.diagnostics, EditCode::InvalidMasterBus,
                       QStringLiteral("Project Master Bus must have a valid persistent GUID"));
@@ -219,8 +221,8 @@ ProjectItem* findDefinition(const EditingContext& context, const QUuid& guid,
     return found->second;
 }
 
-Diagnostics validateView(const EditingContext& context,
-                         std::span<const FieldGroupDefinitionView> definitions)
+Diagnostics claimIdentities(const EditingContext& context,
+                            std::span<const FieldGroupDefinitionView> definitions)
 {
     Diagnostics diagnostics;
     std::map<Guid, std::optional<Guid>> identities;
@@ -228,7 +230,7 @@ Diagnostics validateView(const EditingContext& context,
         identities.emplace(toFieldGroupGuid(identity), std::nullopt);
     };
     for (const auto& [guid, item] : context.source->byGuid) {
-        claimObject(item->guid);
+        claimObject(item->guid());
         if (const auto* mix = item->comp<VMixNode>())
             for (const auto& binding : mix->bindings.entries()) claimObject(binding.guid);
         if (const auto* track = item->comp<VTrack>())
@@ -261,6 +263,14 @@ Diagnostics validateView(const EditingContext& context,
                 [&](const EffectChainLedger& effects, FieldGroupScope scope) {
                     claimEffects(effects, definition.guid, scope);
                 });
+    return diagnostics;
+}
+
+Diagnostics validateView(const EditingContext& context,
+                         std::span<const FieldGroupDefinitionView> definitions,
+                         const std::set<Guid>* checked = nullptr)
+{
+    Diagnostics diagnostics = checked ? Diagnostics{} : claimIdentities(context, definitions);
     if (!diagnostics.empty()) return diagnostics;
     const FieldGroupResolver resolver(definitions, context.masterBus);
     if (!resolver.ok()) {
@@ -275,6 +285,7 @@ Diagnostics validateView(const EditingContext& context,
         return std::find(context.platforms.begin(), context.platforms.end(), platform) != context.platforms.end();
     };
     for (const auto& definition : definitions) {
+        if (checked && !checked->contains(definition.guid)) continue;
         const auto& groups = *definition.groups;
         const auto checkRows = [&](FieldGroupId group, const auto& rows) {
             for (const auto& row : rows)
@@ -294,7 +305,8 @@ Diagnostics validateView(const EditingContext& context,
             const auto spatial = resolver.Resolve(definition.guid, scope, FieldGroupId::SpatialRating);
             const auto effects = resolver.Resolve(definition.guid, scope, FieldGroupId::Effect);
             const auto conversion = resolver.Resolve(definition.guid, scope, FieldGroupId::Conversion);
-            for (const auto* result : {&output, &send, &sidechain, &spatial, &effects, &conversion}) {
+            const auto mediaLoading = resolver.Resolve(definition.guid, scope, FieldGroupId::MediaLoading);
+            for (const auto* result : {&output, &send, &sidechain, &spatial, &effects, &conversion, &mediaLoading}) {
                 appendGroupDiagnostics(diagnostics, context, result->diagnostics);
                 if (result->value)
                     appendGroupDiagnostics(diagnostics, context,
@@ -426,6 +438,11 @@ bool setField(ConversionFieldGroup&, const SetFieldGroupField&, Guid)
     return false;
 }
 
+bool setField(MediaLoadingValues&, const SetFieldGroupField&, Guid)
+{
+    return false;
+}
+
 template <typename Payload>
 Payload localPayload(const ResolvedFieldGroup& resolved, Guid definition,
                      std::map<QUuid, QUuid>& copiedIdentities)
@@ -478,8 +495,10 @@ void editGroup(const EditingContext& context, const FieldGroupResolver& resolver
         || std::holds_alternative<ReplaceFieldGroupSidechains>(request.operation);
     const bool effectsEdit = std::holds_alternative<ReplaceFieldGroupEffects>(request.operation);
     const bool conversionEdit = std::holds_alternative<SetConversionFieldGroup>(request.operation);
-    const bool conversionClear = std::holds_alternative<ClearConversionFieldGroupOverride>(request.operation);
-    if (field || sendsEdit || effectsEdit || conversionEdit || clear || conversionClear) {
+    const auto* mediaField = std::get_if<SetMediaLoadingField>(&request.operation);
+    const bool clearGroup = std::holds_alternative<ClearConversionFieldGroupOverride>(request.operation)
+        || std::holds_alternative<ClearMediaLoadingOverride>(request.operation);
+    if (field || sendsEdit || effectsEdit || conversionEdit || mediaField || clear || clearGroup) {
         auto inspected = scopes;
         if (request.scopes.shared) {
             inspected.clear();
@@ -539,10 +558,10 @@ void editGroup(const EditingContext& context, const FieldGroupResolver& resolver
             replaceLocal(localPayload<Payload>(*current.value, definition, copiedIdentities));
             next.mode = FieldGroupMode::Local;
             if (!scope) after.platforms.clear();
-        } else if (clear || conversionClear) {
+        } else if (clear || clearGroup) {
             if (next.localHistory)
                 next.localFields &= ~(clear ? FieldGroupFieldMask(clear->property)
-                                            : FieldGroupPropertyMask(FieldGroupId::Conversion));
+                                            : FieldGroupPropertyMask(request.group));
         } else {
             if (scope && field && (FieldGroupFieldMask(field->property) & ~FieldGroupPlatformMask(request.group))) {
                 addDiagnostic(diagnostics, EditCode::InvalidOperation,
@@ -552,12 +571,15 @@ void editGroup(const EditingContext& context, const FieldGroupResolver& resolver
             }
             if (!scope && !initializeLocal()) continue;
             if (!next.localHistory) {
-                next.localHistory.emplace();
+                if constexpr (std::is_same_v<Payload, MediaLoadingValues>)
+                    next.localHistory = before.shared.localHistory;
+                else
+                    next.localHistory.emplace();
                 next.localFields = 0;
             }
             const auto property = field ? field->property
                 : effectsEdit ? Property::SignalGraph : Property::Sends;
-            const auto bit = conversionEdit || request.group == FieldGroupId::Sidechain
+            const auto bit = conversionEdit || mediaField || request.group == FieldGroupId::Sidechain
                 ? FieldGroupPropertyMask(request.group) : FieldGroupFieldMask(property);
             if (field) {
                 if (!setField(*next.localHistory, *field, context.masterBus)) {
@@ -574,11 +596,13 @@ void editGroup(const EditingContext& context, const FieldGroupResolver& resolver
                 *next.localHistory = std::get<ReplaceFieldGroupEffects>(request.operation).value;
             } else if constexpr (std::is_same_v<Payload, ConversionFieldGroup>) {
                 *next.localHistory = std::get<SetConversionFieldGroup>(request.operation).value;
+            } else if constexpr (std::is_same_v<Payload, MediaLoadingValues>) {
+                if (mediaField->field == MediaLoadingField::SeparateMediaFile)
+                    next.localHistory->separateMediaFile = mediaField->value;
+                else
+                    next.localHistory->stream = mediaField->value;
             }
             next.localFields |= bit;
-            if (!scope)
-                for (auto& [platform, state] : after.platforms)
-                    if (state.localHistory) state.localFields &= ~bit;
         }
     }
     normalizeGroup(after);
@@ -616,14 +640,14 @@ std::optional<DefinitionFieldGroups> previewFieldGroupNumber(
 {
     const auto group = FieldGroupForProperty(property);
     if (!group || (*group != FieldGroupId::Output && *group != FieldGroupId::SpatialRating)
-        || ancestry.empty() || ancestry.front().guid != toFieldGroupGuid(item.guid)
-        || project.busses.empty() || !project.busses.front().rootItem) return {};
-    FieldGroupEditRequest request{item.guid, *group, editScopes, SetFieldGroupField{property, value}, {}};
+        || ancestry.empty() || ancestry.front().guid != toFieldGroupGuid(item.guid())
+        || project.busses().empty() || !project.busses().front().rootItem) return {};
+    FieldGroupEditRequest request{item.guid(), *group, editScopes, SetFieldGroupField{property, value}, {}};
     Diagnostics diagnostics;
     const auto scopes = targetScopes(project, request, diagnostics);
     if (!diagnostics.empty()) return {};
     EditingContext context;
-    context.masterBus = toFieldGroupGuid(project.busses.front().rootItem->guid);
+    context.masterBus = toFieldGroupGuid(project.busses().front().rootItem->guid());
     for (const auto& platform : project.platforms)
         context.platforms.push_back(toFieldGroupGuid(platform.id));
     const FieldGroupResolver resolver(ancestry, context.masterBus);
@@ -686,10 +710,18 @@ FieldGroupEditResult prepareFieldGroupEdit(
                       QStringLiteral("Inheritance is shared across platforms"),
                       request.definition, request.group, {}, QStringLiteral("inherit"));
     const bool conversionClear = std::holds_alternative<ClearConversionFieldGroupOverride>(request.operation);
-    if (conversionClear && request.scopes.shared)
+    const bool mediaClear = std::holds_alternative<ClearMediaLoadingOverride>(request.operation);
+    if ((conversionClear || mediaClear) && request.scopes.shared)
         addDiagnostic(result.diagnostics, EditCode::InvalidOperation,
                       QStringLiteral("Select platforms to reset a field in this field group"),
-                      request.definition, request.group, {}, QStringLiteral("settingsRef"));
+                      request.definition, request.group, {}, conversionClear
+                          ? QStringLiteral("settingsRef") : QStringLiteral("mediaLoading"));
+    const auto* mediaField = std::get_if<SetMediaLoadingField>(&request.operation);
+    if ((mediaClear || mediaField) && (request.group != FieldGroupId::MediaLoading
+        || (mediaField && mediaField->field != MediaLoadingField::SeparateMediaFile
+            && mediaField->field != MediaLoadingField::Stream)))
+        addDiagnostic(result.diagnostics, EditCode::InvalidOperation,
+                      QStringLiteral("Select a Media Loading field"), request.definition, request.group);
     if ((conversionClear || std::holds_alternative<SetConversionFieldGroup>(request.operation))
         && request.group != FieldGroupId::Conversion)
         addDiagnostic(result.diagnostics, EditCode::InvalidOperation,
@@ -748,6 +780,10 @@ FieldGroupEditResult prepareFieldGroupEdit(
         editGroup(context, resolver, definition, canInherit, request, scopes,
                   result.before->conversion, candidate.conversion, result.diagnostics);
         break;
+    case FieldGroupId::MediaLoading:
+        editGroup(context, resolver, definition, canInherit, request, scopes,
+                  result.before->mediaLoading, candidate.mediaLoading, result.diagnostics);
+        break;
     }
     if (result.diagnostics.empty())
         finishCandidate(context, definition, std::move(candidate), result);
@@ -773,7 +809,7 @@ FieldGroupEditResult prepareFieldGroupRestore(
 }
 
 FieldGroupProjectValidation validateFieldGroupProject(
-    ProjectData& project, std::span<const FieldGroupDefinitionSnapshot> replacements,
+    const ProjectData& project, std::span<const FieldGroupDefinitionSnapshot> replacements,
     std::span<const FieldGroupParentSnapshot> parents,
     std::span<const FieldGroupCopySnapshot> copies)
 {
@@ -809,7 +845,7 @@ FieldGroupProjectValidation validateFieldGroupProject(
                         == context.platforms.end())
                         addDiagnostic(diagnostics, EditCode::InvalidScopes,
                             QStringLiteral("Copied field group platform does not belong to the project"),
-                            item.guid);
+                            item.guid());
             };
             validatePlatforms(definition.groups->output);
             validatePlatforms(definition.groups->send);
@@ -817,13 +853,95 @@ FieldGroupProjectValidation validateFieldGroupProject(
             validatePlatforms(definition.groups->spatialRating);
             validatePlatforms(definition.groups->effects);
             definitions.push_back(definition);
-            for (const auto& child : item.children)
+            for (const auto& child : item.children())
                 self(self, *child, definition.guid);
         };
         collect(collect, *copy.root, toFieldGroupGuid(copy.parent));
     }
     if (!diagnostics.empty()) return {diagnostics};
     return {validateView(context, definitions)};
+}
+
+FieldGroupProjectValidation validateFieldGroupChanges(const ProjectData& project,
+                                                      const ObjectChanges& changes)
+{
+    Diagnostics diagnostics;
+    const auto& registry = project.registry();
+    for (const auto* guids : {&changes.created, &changes.moved, &changes.renamed, &changes.touched})
+        for (const QUuid& guid : *guids)
+            if (const auto* item = registry.item(guid)) validateLegacyGroupState(*item, diagnostics);
+    if (!diagnostics.empty()) return {diagnostics};
+    const QSet<ProjectItem*> definitions = affectedFieldGroupDefinitions(project, changes);
+    if (definitions.isEmpty()) return {};
+
+    EditingContext context;
+    for (const auto& platform : project.platforms)
+        context.platforms.push_back(toFieldGroupGuid(platform.id));
+    const auto* master = project.busses().empty() ? nullptr : project.busses().front().rootItem.get();
+    if (!master || master->type != ProjectItem::Type::Bus || master->guid().isNull()) {
+        addDiagnostic(diagnostics, EditCode::InvalidMasterBus,
+                      QStringLiteral("Project Master Bus must have a valid persistent GUID"));
+        return {diagnostics};
+    }
+    context.masterBus = toFieldGroupGuid(master->guid());
+    const auto definitionParent = [](const ProjectItem* item) -> const ProjectItem* {
+        for (const ProjectItem* parent = item->parent(); parent; parent = parent->parent())
+            if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(parent->type)) return parent;
+        return nullptr;
+    };
+    std::set<Guid> checked;
+    QSet<const ProjectItem*> involved;
+    for (const ProjectItem* item : definitions) {
+        checked.insert(toFieldGroupGuid(item->guid()));
+        for (const ProjectItem* current = item; current && !involved.contains(current);
+             current = definitionParent(current))
+            involved.insert(current);
+    }
+    const auto knownPlatform = [&](Guid platform) {
+        return std::find(context.platforms.begin(), context.platforms.end(), platform)
+            != context.platforms.end();
+    };
+    std::vector<FieldGroupDefinitionView> views;
+    views.reserve(static_cast<std::size_t>(involved.size()));
+    for (const ProjectItem* item : std::as_const(involved)) {
+        const ProjectItem* parent = definitionParent(item);
+        if (item->parentRef.hasGuid() && (item->parentRef.kind != ParentRef::Kind::Item
+                                          || !parent || item->parentRef.guid != parent->guid())) {
+            addDiagnostic(diagnostics, EditCode::InvalidProject,
+                          QStringLiteral("Field group parent reference is not attached to its ownership parent"),
+                          item->guid(), {}, {}, QStringLiteral("parentRef"));
+            continue;
+        }
+        const auto validatePlatforms = [&](const auto& authored) {
+            for (const auto& [platform, state] : authored.platforms)
+                if (!knownPlatform(platform))
+                    addDiagnostic(diagnostics, EditCode::InvalidProject,
+                                  QStringLiteral("Field group platform ID does not belong to the project"),
+                                  item->guid(), {}, {}, QStringLiteral("fieldGroups.platforms"));
+        };
+        validatePlatforms(item->fieldGroups.output);
+        validatePlatforms(item->fieldGroups.send);
+        validatePlatforms(item->fieldGroups.sidechain);
+        validatePlatforms(item->fieldGroups.spatialRating);
+        validatePlatforms(item->fieldGroups.effects);
+        validatePlatforms(item->fieldGroups.conversion);
+        validatePlatforms(item->fieldGroups.mediaLoading);
+        auto view = fieldGroupDefinitionView(*item);
+        view.guid = toFieldGroupGuid(item->guid());
+        view.parentGuid = parent ? toFieldGroupGuid(parent->guid()) : Guid{};
+        view.groups = &item->fieldGroups;
+        views.push_back(view);
+    }
+    if (!diagnostics.empty()) return {diagnostics};
+    constexpr std::array kTargets{
+        std::pair{ProjectItem::Type::Bus, FieldGroupReferenceKind::Bus},
+        std::pair{ProjectItem::Type::Attenuation, FieldGroupReferenceKind::Attenuation},
+        std::pair{ProjectItem::Type::Effect, FieldGroupReferenceKind::Effect},
+        std::pair{ProjectItem::Type::Conversion, FieldGroupReferenceKind::Conversion}};
+    for (const auto& [type, kind] : kTargets)
+        for (const ProjectItem* target : registry.itemsOfType(type))
+            context.view.referenceTargets.push_back({toFieldGroupGuid(target->guid()), kind});
+    return {validateView(context, views, &checked)};
 }
 
 }

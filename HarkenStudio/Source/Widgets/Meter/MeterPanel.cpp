@@ -77,10 +77,12 @@ MeterPanel::MeterPanel(QWidget* parent, Presentation presentation)
     modeSelector_->addItem(tr("Spectrogram"), static_cast<int>(Mode::Spectrogram));
     masterLabel_->setFixedHeight(modeSelector_->sizeHint().height());
     if (presentation_ == Presentation::Embedded) {
-        ThemeLayout::margins(root, ThemeLayout::Space::None, ThemeLayout::Space::None, ThemeLayout::Space::Tight, ThemeLayout::Space::None);
         root->setSpacing(0);
         header_ = new QWidget(this);
-        ThemeLayout::margins(header_, ThemeLayout::Space::None, ThemeLayout::Space::None, ThemeLayout::Space::None, ThemeLayout::Space::Tight);
+        ThemeManager::instance().bindMetrics(this, [this, root](const ThemeMetrics& metrics) {
+            root->setContentsMargins(0, 0, metrics.borderWidth, 0);
+            header_->setContentsMargins(0, 0, 0, metrics.borderWidth);
+        });
         header_->installEventFilter(this);
         auto* header = new QHBoxLayout(header_);
         ThemeLayout::margins(header, ThemeLayout::Space::Panel, ThemeLayout::Space::Tight, ThemeLayout::Space::Panel, ThemeLayout::Space::Tight);
@@ -104,7 +106,7 @@ MeterPanel::MeterPanel(QWidget* parent, Presentation presentation)
         root->addWidget(header_);
         connect(expandButton_, &QToolButton::toggled, this, [this]() {
             updatePresentation();
-            resize(sizeHint().width(), height());
+            updateGeometry();
             emit expandedChanged(expandButton_->isChecked());
         });
         connect(detachButton_, &QToolButton::clicked, this,
@@ -133,13 +135,17 @@ MeterPanel::MeterPanel(QWidget* parent, Presentation presentation)
     spectrogramSpeedControl_->hide();
     connect(spectrogramSpeedControl_->binding(), &ParameterBinding::valueUpdated,
         this, &MeterPanel::setSpectrogramSpeed);
-    connect(busSelector_, &ObjectRefWidget::objectChanged, this, &MeterPanel::setBus);
+    connect(busSelector_, &ObjectRefWidget::refChanged, this, [this](const RefId& ref) {
+        const ProjectItem* bus = ref.domain == RefDomain::ProjectObject
+            ? ProjectManager::instance().findBusItem(ref.guid) : nullptr;
+        setBus(bus ? bus->guid() : QUuid());
+    });
     auto& projects = ProjectManager::instance();
-    connect(&projects, &ProjectManager::projectOpened, this, [this] { setBus(0); });
-    connect(&projects, &ProjectManager::projectClosed, this, [this] { setBus(0); });
+    connect(&projects, &ProjectManager::projectOpened, this, [this] { setBus(QUuid()); });
+    connect(&projects, &ProjectManager::projectClosed, this, [this] { setBus(QUuid()); });
     connect(&projects, &ProjectManager::itemDeleted, this, [this] {
-        if (busObjectID_ != 0 && !ProjectManager::instance().findBusItem(busObjectID_))
-            setBus(0);
+        if (!busGuid_.isNull() && !ProjectManager::instance().findBusItem(busGuid_))
+            setBus(QUuid());
     });
     refreshTimer_->setInterval(33);
     connect(refreshTimer_, &QTimer::timeout, this, &MeterPanel::refresh);
@@ -170,10 +176,11 @@ MeterPanel::MeterPanel(QWidget* parent, Presentation presentation)
                 QString::fromLatin1(ThemeAssetIds::NavigationChevronRight)).icon);
             detachButton_->setIcon(theme.resolveIcon(QString::fromLatin1(ThemeAssetIds::InspectorDetach)).icon);
         }
+        canvas_->update();
         update();
     });
     connect(&FontManager::instance(), &FontManager::fontChanged, this, &MeterPanel::updatePresentation);
-    setBus(0);
+    setBus(QUuid());
     setMinimumSize(minimumSizeHint());
 }
 
@@ -191,7 +198,7 @@ QSize MeterPanel::sizeHint() const
 void MeterPanel::setEmbeddedPreferredWidth(int width)
 {
     expandedWidth_ = width;
-    resize(sizeHint().width(), height());
+    updateGeometry();
 }
 
 QSize MeterPanel::minimumSizeHint() const
@@ -232,7 +239,8 @@ void MeterPanel::updatePresentation()
 {
     const bool compact = presentation_ == Presentation::Embedded && !expandButton_->isChecked();
     modeSelector_->setVisible(presentation_ == Presentation::Standalone);
-    busSelector_->setVisible(!compact && ProjectManager::instance().findBusItem(busSelector_->currentObjectID()));
+    const ProjectItem* selectedBus = ProjectManager::instance().findBusItem(busSelector_->currentGuid());
+    busSelector_->setVisible(!compact && selectedBus != nullptr);
     masterLabel_->setVisible(!compact && busSelector_->isHidden());
     if (presentation_ == Presentation::Embedded) {
         auto& theme = ThemeManager::instance();
@@ -264,8 +272,8 @@ void MeterPanel::updatePresentation()
 QVariantMap MeterPanel::saveState() const
 {
     QVariantMap state;
-    if (const auto* bus = ProjectManager::instance().findBusItem(busObjectID_))
-        state["busGuid"] = bus->guid.toString(QUuid::WithoutBraces);
+    if (const auto* bus = ProjectManager::instance().findBusItem(busGuid_))
+        state["busGuid"] = bus->guid().toString(QUuid::WithoutBraces);
     state["mode"] = static_cast<int>(mode_);
     state["loudnessMeasurement"] = static_cast<int>(loudnessMeasurement_);
     state["peakAmplitudeExponent"] = peakAmplitudeExponent_;
@@ -276,8 +284,8 @@ QVariantMap MeterPanel::saveState() const
 
 void MeterPanel::restoreState(const QVariantMap& state)
 {
-    const auto* bus = ProjectManager::instance().findItemByGuid(QUuid::fromString(state.value("busGuid").toString()));
-    setBus(bus && bus->type == ProjectItem::Type::Bus ? bus->objectID : 0);
+    const auto* bus = ProjectManager::instance().findBusItem(QUuid::fromString(state.value("busGuid").toString()));
+    setBus(bus ? bus->guid() : QUuid());
     const auto exponent = [&state](const char* key) {
         const double value = state.value(key, 0.3).toDouble();
         return std::isfinite(value) ? std::clamp(value, 0.0, 1.0) : 0.3;
@@ -289,16 +297,16 @@ void MeterPanel::restoreState(const QVariantMap& state)
     setMode(static_cast<Mode>(state.value("mode", 0).toInt()));
 }
 
-void MeterPanel::setBus(uint32_t objectID)
+void MeterPanel::setBus(const QUuid& busGuid)
 {
     auto& projects = ProjectManager::instance();
-    auto* bus = projects.findBusItem(objectID);
-    if (objectID != 0 && (!bus || bus->type != ProjectItem::Type::Bus))
+    auto* bus = busGuid.isNull() ? projects.getMasterBusItem() : projects.findBusItem(busGuid);
+    if (!busGuid.isNull() && !bus)
         return;
     setDisplayPaused(false);
-    busObjectID_ = bus && bus != projects.getMasterBusItem() ? bus->objectID : 0;
-    busRuntimeId_ = busObjectID_ != 0 ? projects.busRuntimeHandle(bus) : harken::studio::types::ObjectId{};
-    busSelector_->setCurrentObjectID(bus ? bus->objectID : 0);
+    busGuid_ = bus && bus != projects.getMasterBusItem() ? bus->guid() : QUuid();
+    busRuntimeId_ = !busGuid_.isNull() ? projects.busRuntimeHandle(bus) : harken::studio::types::ObjectId{};
+    busSelector_->setCurrentGuid(bus ? bus->guid() : QUuid());
     updatePresentation();
     resetLevels();
     sampleLevels();
@@ -383,7 +391,7 @@ void MeterPanel::sampleLevels()
         return;
     float left = 0.0f;
     float right = 0.0f;
-    if (busObjectID_ == 0) {
+    if (busGuid_.isNull()) {
         engine.getMasterMeterPeak(left, right);
     } else if (engine.getBusMeterPeakById(busRuntimeId_, left, right)
                != harken::studio::bridge::IpcQueryStatus::Ok) {
@@ -453,7 +461,7 @@ void MeterPanel::sampleMeasurements()
             return;
         retryTimer_.start();
     }
-    const auto bus = busObjectID_ == 0 ? harken::studio::bridge::kEngineMasterBusId : busRuntimeId_;
+    const auto bus = busGuid_.isNull() ? harken::studio::bridge::kEngineMasterBusId : busRuntimeId_;
     const auto measurement = mode_ != Mode::Loudness ? harken::studio::bridge::MeterMeasurement::Spectrum
         : loudnessMeasurement_ == LoudnessMeasurement::Rms ? harken::studio::bridge::MeterMeasurement::Rms
         : harken::studio::bridge::MeterMeasurement::LufsMomentary;
@@ -704,9 +712,11 @@ void MeterPanel::paintEvent(QPaintEvent* event)
     QWidget::paintEvent(event);
     if (presentation_ == Presentation::Embedded) {
         QPainter painter(this);
-        painter.setPen(ThemeManager::instance().snapshot()->ui.colors.borderPrimary);
-        painter.drawLine(width() - 1, 0, width() - 1, height() - 1);
-        painter.drawLine(0, header_->geometry().bottom(), width() - 1, header_->geometry().bottom());
+        const auto& theme = ThemeManager::instance();
+        const int border = theme.metrics().borderWidth;
+        painter.fillRect(width() - border, 0, border, height(), theme.colors().borderZone);
+        painter.fillRect(0, header_->geometry().bottom() + 1 - border, width() - border, border,
+                         theme.colors().borderZone);
     }
 }
 
@@ -850,7 +860,7 @@ void MeterPanel::paintCanvas(QPainter& painter)
         if (cursor.visible) {
             drawAxisCrosshairLines(painter, curve,
                 QRectF(QPointF(plot.topLeft()), QPointF(plot.bottomRight())),
-                cursor.position, Qt::Horizontal);
+                cursor.position, Qt::Horizontal, style.interaction.colors.crosshair);
             const qreal labelHeight = std::min(qreal(canvas.height()),
                 std::max(curve.metrics.readoutHeight, qreal(font.height() + MeterScale::labelPadding(font))));
             const qreal labelWidth = compact
@@ -889,16 +899,17 @@ void MeterPanel::paintCanvas(QPainter& painter)
             painter.setRenderHint(QPainter::Antialiasing);
             painter.setOpacity(painter.opacity() * (compact ? 0.5 : 1.0));
             if (mode_ == Mode::Loudness ? measurementAvailable() : (levelAvailable() && bar.showHold))
-                painter.fillPath(value, snapshot->ui.colors.accentText);
+                painter.fillPath(value, snapshot->ui.colors.activatedText);
             painter.restore();
         }
     } else {
         paintMeasurement(painter, canvas);
         drawAxisCrosshair(painter, curve,
-            QRectF(QPointF(plot.topLeft()), QPointF(plot.bottomRight())), crosshair());
+            QRectF(QPointF(plot.topLeft()), QPointF(plot.bottomRight())), crosshair(),
+            style.interaction.colors.crosshair);
     }
     painter.restore();
-    painter.setPen(snapshot->ui.colors.borderPrimary);
+    painter.setPen(snapshot->ui.colors.tableBorder);
     painter.setBrush(Qt::NoBrush);
     if (presentation_ == Presentation::Standalone)
         painter.drawRect(canvas_->rect().adjusted(0, 0, -1, -1));

@@ -9,9 +9,9 @@ namespace {
 TimelineLane laneOf(ProjectItem& item)
 {
     TimelineLane lane;
-    lane.guid = item.guid;
+    lane.guid = item.guid();
     lane.item = &item;
-    lane.name = item.name;
+    lane.name = item.name();
     return lane;
 }
 
@@ -19,7 +19,7 @@ void appendParts(ProjectItem& parent, int depth, const QString& prefix, const QS
                  PlatformScope scope, std::vector<TimelineLane>* lanes)
 {
     int ordinal = 0;
-    for (const auto& child : parent.children) {
+    for (const auto& child : parent.children()) {
         TimelineLane lane = laneOf(*child);
         lane.number = prefix + QString::number(++ordinal);
         lane.depth = depth;

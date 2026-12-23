@@ -409,20 +409,24 @@ void ConversionSizeSplits::paintEvent(QPaintEvent*)
     QPainter painter(viewport());
     const int offset = horizontalScrollBar()->value();
     painter.translate(-offset, 0);
+    painter.fillRect(scaleBand_, colors.contentBackground);
     const int first = rangeAt(offset);
     const int last = rangeAt(offset + viewport()->width());
     for (int index = first; index <= last; ++index) {
         const auto block = rangeRect(index);
         const auto color = colors.categoricalColor(index);
         const bool selected = index == selected_;
-        painter.fillRect(block, colors.bgSecondary);
         auto fill = color;
-        fill.setAlpha(selected ? 100 : ThemeSoftTintAlpha);
+        fill.setAlphaF(color.alphaF() * ThemeSoftTintAlpha / 255.0);
+        painter.fillRect(QRect(block.left(), scaleBand_.top(), edge(index + 1) - block.left(), scaleBand_.height()), fill);
+        painter.fillRect(block, colors.inputBackground);
+        if (selected)
+            fill.setAlphaF(color.alphaF() * 100 / 255.0);
         painter.fillRect(block, fill);
         if (hover_ && hover_->splitBytes && hover_->index == index) {
             painter.save();
             painter.setClipRect(block);
-            painter.setPen(QPen(colors.accent, metrics.borderWidth, Qt::DashLine, Qt::FlatCap));
+            painter.setPen(QPen(colors.activated, metrics.borderWidth, Qt::DashLine, Qt::FlatCap));
             painter.drawLine(hover_->canvasX, block.top(), hover_->canvasX, block.bottom() + 1);
             painter.restore();
         }
@@ -435,7 +439,7 @@ void ConversionSizeSplits::paintEvent(QPaintEvent*)
         painter.drawText(block, Qt::AlignCenter, QString::number(index + 1));
     }
     const int active = activeBoundary();
-    if (isEnabled() && active >= 0) painter.fillRect(boundaryRect(active), colors.accent);
+    if (isEnabled() && active >= 0) painter.fillRect(boundaryRect(active), colors.activated);
     painter.setPen(colors.textSecondary);
     for (const auto& tick : visibleTicks()) {
         painter.drawText(tick.rect, Qt::AlignCenter, tick.text);

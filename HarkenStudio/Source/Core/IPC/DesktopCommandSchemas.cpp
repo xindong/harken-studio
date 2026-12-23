@@ -103,34 +103,30 @@ const QMap<QString, QJsonObject>& schemas()
         result["set_theme"] = object({{"theme", text()}}, {"theme"});
         result["get_panel_rect"] = object({{"name", text("Unique name from list_panels.")}}, {"name"});
         result["get_inspector_context"] = object({{"panel_id", integer()}});
-        result["create_inspector_panel"] = object({{"path", text()}});
+        result["create_inspector_panel"] = object({{"id", text("Object reference: guid, project path, Action:Name, or Variable:Name.")}});
         result["create_editor"] = object({{"type", text("Creatable workspace panel type or label.")}}, {"type"});
         result["set_inspector_pinned"] = object({{"panel_id", integer()}, {"pinned", flag(true)}}, {"panel_id"});
         result["close_inspector_panel"] = object({{"panel_id", integer()}}, {"panel_id"});
         result["get_recent_logs"] = object({{"count", integer(1, 10000)}, {"level", text()}});
-        result["select_bus"] = object({{"bus_id", integer(1, 4294967295.0)}}, {"bus_id"});
-        for (const auto* name : {"select_item", "select_project_item", "select_folder"})
-            result[name] = object({{"path", text()}}, {"path"});
+        result["select_bus"] = object({{"id", text("Object reference: guid, project path, Action:Name, or Variable:Name.")}}, {"id"});
+        for (const auto* name : {"select_item", "select_project_item"})
+            result[name] = object({{"id", text("Object reference: guid, project path, Action:Name, or Variable:Name.")}}, {"id"});
+        result["select_folder"] = object({{"path", text()}}, {"path"});
         result["switch_layout"] = object({{"layout", text("Built-in layout ID from get_layout_state.")}}, {"layout"});
         result["reset_layout"] = object({{"layout", text("Omit to reset the current layout.")}});
         result["toggle_panel"] = object({{"name", text("Unique name from list_panels.")}, {"visible", QJsonObject{{"type", "boolean"}}}}, {"name"});
         for (const auto* name : {"save_named_layout", "load_named_layout", "delete_named_layout"})
             result[name] = object({{"name", text()}}, {"name"});
-        result["open_curve_editor"] = object({{"name", text()},
-            {"guid", QJsonObject{{"type", "string"}, {"format", "uuid"}}},
-            {"dimension", choice({"volume", "pitch"})}});
-        result["open_curve_editor"].insert("oneOf", QJsonArray{needs("name"), needs("guid")});
+        result["open_curve_editor"] = object({{"id", text("Object reference: guid, project path, Action:Name, or Variable:Name.")},
+            {"dimension", choice({"volume", "pitch"})}}, {"id"});
         for (const auto* name : {"connect_nodes", "disconnect_nodes"})
-            result[name] = object({{"output_node", integer(1, 4294967295.0)}, {"input_node", integer(1, 4294967295.0)},
-                {"output_node_kind", choice({"item", "bus"})}, {"input_node_kind", choice({"item", "bus"})},
+            result[name] = object({{"output_node_id", text("Object reference: guid, project path, Action:Name, or Variable:Name.")},
+                {"input_node_id", text("Object reference: guid, project path, Action:Name, or Variable:Name.")},
                 {"edge_type", text("Connection kind supported by the active Blueprint source.")},
-                {"send_type", choice({"Send", "Sidechain"})}, {"duck_target", flag(false)}}, {"output_node", "input_node"});
-        result["set_node_override"] = object({{"node_id", integer(1, 4294967295.0)},
-            {"override", QJsonObject{{"type", "boolean"}}}}, {"node_id", "override"});
+                {"send_type", choice({"Send", "Sidechain"})}, {"duck_target", flag(false)}}, {"output_node_id", "input_node_id"});
+        result["set_node_override"] = object({{"id", text("Object reference: guid, project path, Action:Name, or Variable:Name.")},
+            {"override", QJsonObject{{"type", "boolean"}}}}, {"id", "override"});
         result["set_canvas_flow"] = object({{"direction", choice({"LR", "RL", "TB", "BT"})}}, {"direction"});
-        result["batch"] = object({{"commands", QJsonObject{{"type", "array"}, {"minItems", 1},
-            {"items", object({{"cmd", text()}, {"args", QJsonObject{{"type", "object"}}}}, {"cmd"})}}},
-            {"stop_on_error", flag(true)}}, {"commands"});
         return result;
     }();
     return values;

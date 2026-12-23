@@ -11,6 +11,7 @@
 #include "Core/AssetPipeline/PathUtils.h"
 #include "Core/AssetPipeline/SourceFileSystem.h"
 #include "Core/ItemTypeIcons.h"
+#include "Core/ItemTypeCatalog.h"
 #include "Core/ProjectManager.h"
 #include "Core/ThemeAssetCatalog.h"
 #include "Core/ThemeManager.h"
@@ -141,19 +142,28 @@ void ProjectExplorer::setupPanelChrome()
     sections->splitter()->setObjectName(QStringLiteral("projectExplorerSplitter"));
     layout->addWidget(sections, 1);
 
+    const auto attachTree = [](PaneSection* section, QTreeWidget* tree) {
+        auto* layout = new QVBoxLayout(section->content());
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(0);
+        tree->setMinimumSize(0, 0);
+        layout->addWidget(tree, 1);
+    };
+
     assetsSection_ = sections->addSection(tr("Assets"), QStringLiteral("assets"), 300);
     assetsSection_->setObjectName(QStringLiteral("projectAssetsSection"));
-    auto* assetsLayout = new QVBoxLayout(assetsSection_->content());
-    assetsLayout->setContentsMargins(0, 0, 0, 0);
-    assetsLayout->setSpacing(0);
-    assetsLayout->addWidget(treeWidget_, 1);
-    treeWidget_->setMinimumSize(0, 0);
+    attachTree(assetsSection_, treeWidget_);
+
+    sharedSection_ = sections->addSection(tr("Shared"), QStringLiteral("shared"), 200);
+    sharedSection_->setObjectName(QStringLiteral("projectSharedSection"));
+    sharedTree_ = createTree({ItemTypeCatalog::kAttenuationsFolderName,
+                              ItemTypeCatalog::kEffectsFolderName,
+                              ItemTypeCatalog::kConversionsFolderName});
+    sharedTree_->setObjectName(QStringLiteral("projectSharedTree"));
+    attachTree(sharedSection_, sharedTree_);
 
     resourcesSection_ = sections->addSection(tr("Resources"), QStringLiteral("sources"), 200);
     resourcesSection_->setObjectName(QStringLiteral("projectResourcesSection"));
-    auto* resourcesLayout = new QVBoxLayout(resourcesSection_->content());
-    resourcesLayout->setContentsMargins(0, 0, 0, 0);
-    resourcesLayout->setSpacing(0);
 
     auto* resourcesTree = new ResourcesTreeWidget();
     resourcesTree_ = resourcesTree;
@@ -169,7 +179,6 @@ void ProjectExplorer::setupPanelChrome()
     resourcesTree_->setIconSize(QSize(iconExtent, iconExtent));
     resourcesTree_->setExpandsOnDoubleClick(false);
     resourcesTree_->setRootIsDecorated(true);
-    resourcesTree_->setMinimumSize(0, 0);
     resourcesTree_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     if (QScrollBar* scrollBar = resourcesTree_->verticalScrollBar()) {
         connect(scrollBar, &QScrollBar::rangeChanged, scrollBar,
@@ -189,7 +198,7 @@ void ProjectExplorer::setupPanelChrome()
                 }
                 emit fileViewerRequested(sourceId);
             });
-    resourcesLayout->addWidget(resourcesTree_, 1);
+    attachTree(resourcesSection_, resourcesTree_);
 
     connect(resourcesSection_, &PaneSection::headerContextMenuRequested,
             resourcesTree, &ResourcesTreeWidget::showRootContextMenu);
@@ -213,9 +222,10 @@ void ProjectExplorer::addAction(const QString& packName, const QString& actionNa
     if (created) selectCreatedItem(created);
 }
 
-void ProjectExplorer::prepareItemReveal(QTreeWidgetItem*)
+void ProjectExplorer::prepareItemReveal(QTreeWidgetItem* item)
 {
-    assetsSection_->setExpanded(true);
+    auto* section = item->treeWidget() == sharedTree_ ? sharedSection_ : assetsSection_;
+    section->setExpanded(true);
 }
 
 bool ProjectExplorer::pingResource(uint32_t sourceId)
@@ -238,31 +248,34 @@ QIcon ProjectExplorer::iconWithColorChip(const QIcon& base, uint32_t color) cons
     if (color == 0) return base;
 
     const int sz = ThemeManager::instance().metrics().iconExtent;
-    QPixmap px = base.pixmap(QSize(sz, sz), devicePixelRatioF());
-    if (px.isNull()) {
-        px = QPixmap(QSize(sz, sz) * devicePixelRatioF());
-        px.setDevicePixelRatio(devicePixelRatioF());
-        px.fill(ThemeManager::instance().colors().bgPrimary);
-    }
-
-    const qreal dpr = px.devicePixelRatio() > 0 ? px.devicePixelRatio() : 1.0;
-    const int w = static_cast<int>(px.width() / dpr);
-    const int h = static_cast<int>(px.height() / dpr);
-    const int chip = qRound(std::min(w, h) * 0.35);
     const auto& metrics = ThemeManager::instance().metrics();
-    const int margin = metrics.borderWidth;
-    QRectF chipRect(w - chip - margin, h - chip - margin, chip, chip);
-
-    QPainter p(&px);
-    p.setRenderHint(QPainter::Antialiasing, true);
-    QColor outline = ThemeManager::instance().colors().bgPrimary;
+    QColor outline = ThemeManager::instance().colors().contentBackground;
     outline.setAlphaF(outline.alphaF() * 160 / 255.0);
-    p.setPen(outline);
-    p.setBrush(QColor::fromRgba(color));
-    p.drawRoundedRect(chipRect, metrics.radiusCompact, metrics.radiusCompact);
-    p.end();
+    QIcon icon;
+    for (const auto mode : {QIcon::Normal, QIcon::Active}) {
+        QPixmap px = base.pixmap(QSize(sz, sz), devicePixelRatioF(), mode);
+        if (px.isNull()) {
+            px = QPixmap(QSize(sz, sz) * devicePixelRatioF());
+            px.setDevicePixelRatio(devicePixelRatioF());
+            px.fill(Qt::transparent);
+        }
 
-    return QIcon(px);
+        const qreal dpr = px.devicePixelRatio() > 0 ? px.devicePixelRatio() : 1.0;
+        const int w = static_cast<int>(px.width() / dpr);
+        const int h = static_cast<int>(px.height() / dpr);
+        const int chip = qRound(std::min(w, h) * 0.35);
+        const int margin = metrics.borderWidth;
+        QRectF chipRect(w - chip - margin, h - chip - margin, chip, chip);
+
+        QPainter p(&px);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(outline);
+        p.setBrush(QColor::fromRgba(color));
+        p.drawRoundedRect(chipRect, metrics.radiusCompact, metrics.radiusCompact);
+        p.end();
+        icon.addPixmap(px, mode);
+    }
+    return icon;
 }
 
 void ProjectExplorer::rebuildResourcesTree()

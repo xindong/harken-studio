@@ -29,6 +29,7 @@ std::unique_ptr<TransactionalUndoCommand> registerImport(
 bool replayFiles(const QList<std::shared_ptr<TransactionalUndoCommand>>& commands,
                  bool redo, bool* rollbackFailed);
 bool copyFile(const QString& source, const QString& destination, QString* error = nullptr);
+bool hasUncommittedChanges();
 void commitChanges();
 bool recoverDiscard(QString* error = nullptr);
 bool discardChanges(QString* error = nullptr, bool* rollbackFailed = nullptr, bool retainUntilCommit = false);

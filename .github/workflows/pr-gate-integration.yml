@@ -45,7 +45,7 @@ jobs:
 
       - name: Check Integration source contracts before compilation
         run: |
-          python .scripts/check_integration_version.py
+          python .scripts/CD/check_integration_version.py
           python HarkenIntegration/Test/Package/check_unity_integration_contract.py
           python HarkenIntegration/Test/Package/test_check_unity_integration_contract.py -v
 
@@ -115,7 +115,7 @@ jobs:
           fetch-depth: 0
 
       - name: Check Integration version identity
-        run: python3 .scripts/check_integration_version.py
+        run: python3 .scripts/CD/check_integration_version.py
 
       - name: Check Unity Integration source contract
         run: python3 HarkenIntegration/Test/Package/check_unity_integration_contract.py

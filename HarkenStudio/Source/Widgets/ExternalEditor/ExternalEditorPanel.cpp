@@ -41,9 +41,9 @@ ExternalEditorPanel::ExternalEditorPanel(QWidget* parent)
     connect(&project, &ProjectManager::itemRenamed, this, &ExternalEditorPanel::titleChanged,
             Qt::QueuedConnection);
     connect(&project, &ProjectManager::itemDeleted, this, [this](ProjectItem* item) {
-        if (item && item->guid == selection_.ownerGuid)
+        if (item && item->guid() == selection_.ownerGuid)
             clearEditor();
-        else if (item && item->guid == selection_.curve.attenuationGuid) {
+        else if (item && item->guid() == selection_.curve.attenuationGuid) {
             if (selection_.attenuationSlot && !pinned_)
                 QMetaObject::invokeMethod(this, &ExternalEditorPanel::refreshAttenuationReference,
                                           Qt::QueuedConnection);
@@ -53,10 +53,10 @@ ExternalEditorPanel::ExternalEditorPanel(QWidget* parent)
     });
     connect(&project, &ProjectManager::itemPropertyChanged, this,
             [this](ProjectItem* item, const QString& property, const QObject*) {
-        if (item && item->guid == selection_.ownerGuid
+        if (item && item->guid() == selection_.ownerGuid
             && (property == QLatin1String("sources") || property == QLatin1String("distinguishLanguage")))
             refreshSource();
-        if (item && item->guid == selection_.ownerGuid && property == QLatin1String("sourceName"))
+        if (item && item->guid() == selection_.ownerGuid && property == QLatin1String("sourceName"))
             emit titleChanged();
         if (property == QLatin1String("fieldGroups") || property == QLatin1String("attenuationRef")
             || property == QLatin1String("dimensions") || property == QLatin1String("maxDistance"))
@@ -76,6 +76,7 @@ void ExternalEditorPanel::ensureCurveEditor()
     curvesScroll_ = new QScrollArea(this);
     curvesScroll_->setWidgetResizable(true);
     curvesScroll_->setFrameShape(QFrame::NoFrame);
+    curvesScroll_->viewport()->setAutoFillBackground(false);
     curvesScroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto* curves = new QWidget();
     auto* curvesLayout = new QVBoxLayout(curves);
@@ -85,6 +86,7 @@ void ExternalEditorPanel::ensureCurveEditor()
     curve_->layout()->setContentsMargins(0, 0, 0, 0);
     curvesLayout->addWidget(curve_, 1);
     curvesScroll_->setWidget(curves);
+    curves->setAutoFillBackground(false);
     layout()->addWidget(curvesScroll_);
 }
 
@@ -135,7 +137,7 @@ ProjectItem* ExternalEditorPanel::boundItem() const
 
 bool ExternalEditorPanel::acceptsSelection(const ProjectItem* item) const
 {
-    return item && !selection_.ownerGuid.isNull() && item->guid == selection_.ownerGuid;
+    return item && !selection_.ownerGuid.isNull() && item->guid() == selection_.ownerGuid;
 }
 
 void ExternalEditorPanel::setPinned(bool pinned)
@@ -150,7 +152,7 @@ void ExternalEditorPanel::bindItem(ProjectItem* item)
 {
     if (acceptsSelection(item)) return;
     clearEditor();
-    if (item) selection_.ownerGuid = item->guid;
+    if (item) selection_.ownerGuid = item->guid();
 }
 
 void ExternalEditorPanel::bindSelection(const CurveSelection& selection)
@@ -293,7 +295,7 @@ void ExternalEditorPanel::refreshAttenuationReference()
         ? AttenuationStore::findByGuid(project, reference.value.toUuid()) : nullptr;
     const auto dimension = selection_.curve.dimension;
     selection_.curve = CurveSelection::attenuation(
-        attenuation ? attenuation->hostItem()->guid : QUuid{}, attenuation ? attenuation->hostItem()->name : QString{}, dimension);
+        attenuation ? attenuation->hostItem()->guid() : QUuid{}, attenuation ? attenuation->hostItem()->name() : QString{}, dimension);
     curve_->bindSelection(selection_.curve);
     showContent(attenuation && attenuation->dimension(dimension) ? curvesScroll_ : nullptr);
 }
@@ -314,7 +316,7 @@ void ExternalEditorPanel::commitSource(const SoundSourceDef& replacement)
     source->fadeOut = replacement.fadeOut;
     source->rangeContentHash = replacement.rangeContentHash;
     ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)},
+        {{QStringLiteral("id"), item->guid().toString(QUuid::WithoutBraces)},
          {QStringLiteral("property"), QStringLiteral("sources")},
          {QStringLiteral("value"), SoundSourceSemantics::toJson(sources)}},
         ActionSource::GUI, this);

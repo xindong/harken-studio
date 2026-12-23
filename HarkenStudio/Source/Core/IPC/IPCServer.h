@@ -7,7 +7,6 @@
 #include <QVector>
 #include <QMap>
 #include <QSet>
-#include <atomic>
 #include <functional>
 #include <memory>
 
@@ -27,9 +26,8 @@ class MainWindow;
 class AudioEngine;
 class ProjectManager;
 class AssetImporter;
-struct ProjectData;
 class InspectorPanel;
-class VQLEngine;
+class ObjectSearchIndex;
 class VBus;
 }
 
@@ -103,8 +101,6 @@ public:
     bool hasCommandHandler(const QString& cmd) const { return commandHandlers_.contains(cmd); }
     bool isReadOnlyCommand(const QString& cmd) const;
 
-    VQLEngine* vqlEngine() const;
-
 signals:
     void runningChanged(bool running);
     void clientCountChanged(int count);
@@ -123,7 +119,6 @@ private slots:
     void onClientDisconnected();
     void onClientError();
 
-    friend void setupTransactionCallbacks(IPCServer* ipcServer);
     friend void registerReadonlyActions(ActionManager& mgr, IPCServer* ipcServer);
 
 private:
@@ -131,11 +126,6 @@ private:
     std::optional<QJsonObject> enforceAIPolicyGate(const QString& cmd, const QJsonObject& args,
                                                    const IPCDispatchContext& context,
                                                    bool consumeGrant);
-    TransactionExecutionContext transactionContextFor(
-        const IPCDispatchContext& context) const;
-    IPCDispatchContext dispatchContextFrom(
-        const TransactionExecutionContext& context) const;
-
     using CommandHandler = std::function<QJsonObject(const QJsonObject&)>;
     void registerDesktopHandler(const QString& name, CommandHandler handler = {});
     void registerDesktopSystemHandlers();
@@ -167,18 +157,9 @@ private:
     QJsonObject errorResponse(const QString& code, const QString& message, 
                               const QString& suggestion = QString());
 
-    VBus* resolveBusByName(const QString& rawName) const;
-
     bool isJsonCommandAvailableInCurrentState(const QString& cmd) const;
     bool isBinaryCommandAvailableInCurrentState(IPCBinaryCommandType cmd) const;
     QJsonObject commandUnavailableInCurrentStateResponse(const QString& cmd);
-    bool isPreviewSupportedCommand(const QString& cmd) const;
-    VBus* resolveBusByNameForTx(const QString& rawName) const;
-    bool prepareRollbackStepForAction(const QString& cmd, const QJsonObject& args,
-                                      QJsonObject* rollbackStep, QJsonObject* previewEntry, QString* error);
-    bool executeRollbackStep(const QJsonObject& step, QString* error);
-
-    
     QJsonObject handlePing(const QJsonObject& args);
     QJsonObject handleGetVersion(const QJsonObject& args);
     QJsonObject handleGetStatus(const QJsonObject& args);
@@ -278,7 +259,6 @@ private:
     QJsonObject handleExportPack(const QJsonObject& args);
     QJsonObject handleGetPackBuildStatus(const QJsonObject& args);
     QJsonObject handleCancelPackBuild(const QJsonObject& args);
-    void finishPackBuild();
     QJsonObject handleGetPackInfo(const QJsonObject& args);
     QJsonObject handleValidatePack(const QJsonObject& args);
     QJsonObject handleGetPackDependencies(const QJsonObject& args);
@@ -290,7 +270,6 @@ private:
     QJsonObject handleGetSignalChain(const QJsonObject& args);
     QJsonObject handleSetBlueprintLayer(const QJsonObject& args);
     QJsonObject handleGetBlueprintLayers(const QJsonObject& args);
-    QJsonObject handleGetReferencingActions(const QJsonObject& args);
 
 
 
@@ -307,7 +286,6 @@ private:
     QJsonObject handleAIResponse(const QJsonObject& args);
     QJsonObject handleAIEvent(const QJsonObject& args);
 
-    QJsonObject handleImportAudio(const QJsonObject& args);
     QJsonObject handleGetAssetInfo(const QJsonObject& args);
     QJsonObject handleCleanupCache(const QJsonObject& args);
     QJsonObject handleListAssets(const QJsonObject& args);
@@ -315,9 +293,11 @@ private:
 
     QJsonObject handleGetMediaStatus(const QJsonObject& args);
     QJsonObject handleRescanMediaSources(const QJsonObject& args);
-    QJsonObject handleBatchReplaceMedia(const QJsonObject& args);
 
-    QJsonObject handleQuery(const QJsonObject& args);
+    QJsonObject handleQueryObjects(const QJsonObject& args);
+    QJsonObject handleSearchObjects(const QJsonObject& args);
+    QJsonObject handleGetReferences(const QJsonObject& args);
+    QJsonObject handleGetChanges(const QJsonObject& args);
     QJsonObject handleBatch(const QJsonObject& args);
 
     void handleBinaryFrame(QTcpSocket* client, const QByteArray& frameData);
@@ -339,21 +319,12 @@ private:
     QSet<QTcpSocket*> commandOnlyClients_;
     int port_ = DEFAULT_PORT;
     AppState appState_ = AppState::Starting;
-    quint64 actionCounter_ = 0;
     int ipcDispatchDepth_ = 0;
     QVector<IPCDispatchContext> dispatchContextStack_;
     AIDispatchPolicy aiDispatchPolicy_;
     QMap<QString, CommandHandler> commandHandlers_;
     QMap<quintptr, QJsonObject> activePlaybacks_;
-    bool packBuildInProgress_ = false;
-    int packBuildProgress_ = 0;
-    QString packBuildMessage_;
-    QJsonObject packBuildResult_;
-    std::function<void()> packBuildCompletion_;
-    std::weak_ptr<ProjectData> packBuildProject_;
-    QThread* packBuildThread_ = nullptr;
-    std::shared_ptr<std::atomic_bool> packBuildCancel_;
-    std::unique_ptr<VQLEngine> vqlEngine_;
+    std::unique_ptr<ObjectSearchIndex> searchIndex_;
     QMap<QTcpSocket*, QByteArray> binaryBuffers_;
 };
 

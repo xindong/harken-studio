@@ -114,9 +114,9 @@ void TimelineTimeBar::display(const ProjectItem& segment)
     for (QWidget* editor : editors_) editor->setVisible(!source);
     for (QWidget* value : {static_cast<QWidget*>(tempoValue_), static_cast<QWidget*>(signatureValue_)})
         value->setVisible(source);
-    source_->setText(source ? tr("Inherited from %1").arg(source->name) : QString());
+    source_->setText(source ? tr("Inherited from %1").arg(source->name()) : QString());
     setToolTip(source ? tr("Tempo and Time Signature come from the Container %1.\n"
-                           "Turn off Inherit in the Time section of the Inspector to set them here.").arg(source->name)
+                           "Turn off Inherit in the Time section of the Inspector to set them here.").arg(source->name())
                       : QString());
 }
 

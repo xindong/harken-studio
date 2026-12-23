@@ -8,6 +8,7 @@
 #include "WaveformCache.h"
 #include "Core/Build/PackagingBridge.h"
 #include "../ProjectManager.h"
+#include "../ObjectRegistry.h"
 #include "../PlatformContextService.h"
 #include <QFutureWatcher>
 
@@ -46,12 +47,7 @@ void MediaPool::beginSourceFileChange()
         future.waitForFinished();
     sourceFileFutures_.clear();
     asyncRefreshRunning_.store(false);
-    const auto replacements = replacementBatches_;
-    for (const auto& batch : replacements)
-        batch->future.waitForFinished();
     WaveformCache::beginSourceFileChange();
-    for (const auto& batch : replacements)
-        finishReplacementBatch(batch);
     ++sourceFileGeneration_;
 }
 
@@ -63,7 +59,6 @@ void MediaPool::endSourceFileChange()
     WaveformCache::endSourceFileChange(resume);
     const auto paths = std::exchange(deferredSourceRefreshPaths_, {});
     const auto waveforms = std::exchange(deferredWaveformIds_, {});
-    const auto replacements = std::exchange(deferredReplacements_, {});
     const bool refreshStatus = std::exchange(deferredStatusRefresh_, false);
     if (!resume)
         return;
@@ -73,8 +68,6 @@ void MediaPool::endSourceFileChange()
         refreshWaveform(sourceID);
     if (refreshStatus)
         refreshStatusCacheAsync(deferredStatusPlatform_);
-    if (!replacements.isEmpty())
-        batchReplaceAsync(replacements);
 }
 
 void MediaPool::trackSourceFileTask(const QFuture<void>& future)
@@ -95,25 +88,10 @@ MediaPool::MediaPool(QObject* parent)
     connect(&pm, &ProjectManager::externalFilesAdded, this, &MediaPool::synchronizeSourceFiles);
     connect(&pm, &ProjectManager::externalFilesRemoved, this, &MediaPool::synchronizeSourceFiles);
     connect(&pm, &ProjectManager::externalFilesModified, this, &MediaPool::synchronizeSourceFiles);
-    connect(&pm, &ProjectManager::itemCreated, this, [this](ProjectItem*) {
-        invalidateReferenceCache();
-    });
-    connect(&pm, &ProjectManager::itemDeleted, this, [this](ProjectItem*) {
-        invalidateReferenceCache();
-    });
-    connect(&pm, &ProjectManager::itemMoved, this, [this](ProjectItem*, ProjectItem*, ProjectItem*) {
-        invalidateReferenceCache();
-    });
-    connect(&pm, &ProjectManager::itemPropertyChanged, this,
-            [this](ProjectItem*, const QString& propertyName) {
-        if (propertyName == QStringLiteral("sources"))
-            invalidateReferenceCache();
-    });
     connect(&pm, &ProjectManager::projectOpened, this, [this](ProjectData*) {
-        referenceCache_.clear();
-        referenceCacheValid_ = false;
         statusCache_.clear();
         statusCacheValid_ = false;
+        statusCacheMediaRevision_ = 0;
         ++cacheGeneration_;
         synchronizeSourceFilesAsync(ProjectManager::instance().fileWatcher()->sourceFiles());
         refreshStatusCacheAsync();
@@ -126,14 +104,12 @@ MediaPool::MediaPool(QObject* parent)
         sourceRefreshPaths_.clear();
         deferredSourceRefreshPaths_.clear();
         deferredWaveformIds_.clear();
-        deferredReplacements_.clear();
         deferredStatusRefresh_ = false;
         ++sourceFileGeneration_;
         ++sourceRefreshGeneration_;
-        referenceCache_.clear();
-        referenceCacheValid_ = false;
         statusCache_.clear();
         statusCacheValid_ = false;
+        statusCacheMediaRevision_ = 0;
         ++cacheGeneration_;
     });
 
@@ -226,6 +202,8 @@ QVector<MediaInfo> MediaPool::getMediaByStatus(MediaStatus status) const
 MediaStatus MediaPool::computeStatus(uint32_t sourceID, ProjectPlatformId platform) const
 {
     if (platform.isNull()) platform = PlatformContextService::instance().context().primary;
+    if (statusCacheMediaRevision_ != currentMediaRevision())
+        ensureStatusCacheValid(platform);
     if (statusCacheValid_ && statusCachePlatform_ == platform) {
         auto it = statusCache_.find(sourceID);
         if (it != statusCache_.end())
@@ -254,8 +232,13 @@ MediaStatus MediaPool::cachedStatus(uint32_t sourceID) const
 {
     auto it = statusCache_.find(sourceID);
     if (statusCachePlatform_ == PlatformContextService::instance().context().primary
-        && it != statusCache_.end())
-        return it.value();
+        && it != statusCache_.end()) {
+        if (it.value() == MediaStatus::Missing || statusCacheMediaRevision_ == currentMediaRevision())
+            return it.value();
+        const AssetInfo* asset = AssetRegistry::instance().getAsset(sourceID);
+        return asset && !asset->isOrphaned && isReferencedByAnyObject(sourceID)
+            ? MediaStatus::Available : MediaStatus::Orphaned;
+    }
     return AssetRegistry::instance().contains(sourceID) ? MediaStatus::Available : MediaStatus::Missing;
 }
 
@@ -272,116 +255,11 @@ QMap<uint32_t, MediaStatus> MediaPool::batchGetStatus(
 int MediaPool::rescan(ProjectPlatformId platform)
 {
     if (platform.isNull()) platform = PlatformContextService::instance().context().primary;
-    invalidateReferenceCache();
+    statusCacheValid_ = false;
+    ++cacheGeneration_;
     const int queued = AssetRegistry::instance().getAllSourceIDs().size();
     refreshStatusCacheAsync(platform);
     return queued;
-}
-
-
-bool MediaPool::stageReplacement(AssetImporter& importer,
-                                 const QString& projectRoot,
-                                 uint32_t sourceID,
-                                 const QString& newFilePath,
-                                 PendingReplace& pending,
-                                 BatchReplaceResult& result)
-{
-    result.sourceID = sourceID;
-
-    QString assetRelPath;
-    {
-        const AssetInfo* asset = AssetRegistry::instance().getAsset(sourceID);
-        if (!asset) {
-            result.errorMessage = QStringLiteral("Asset not found: ") + QString::number(sourceID);
-            return false;
-        }
-        assetRelPath = asset->relativePath;
-    }
-
-    if (!QFileInfo::exists(newFilePath)) {
-        result.errorMessage = QStringLiteral("Replacement file not found: ") + newFilePath;
-        return false;
-    }
-
-    AudioMetadata newMeta = importer.analyzeFile(newFilePath);
-    if (newMeta.sampleRate == 0) {
-        result.errorMessage = QStringLiteral("Cannot read metadata: ") + newFilePath;
-        return false;
-    }
-
-    const QString audioSourcesDir = PathUtils::getAudioSourcesDir(projectRoot);
-    const QString destPath = PathUtils::toAbsolutePath(assetRelPath, audioSourcesDir);
-
-    if (!SourceFileSystem::copyFile(newFilePath, destPath)) {
-        result.errorMessage = QStringLiteral("Failed to copy file to AudioSources/");
-        return false;
-    }
-
-    pending.sourceID = sourceID;
-    pending.newMeta = newMeta;
-    pending.destPath = destPath;
-    pending.contentHash = AssetImporter::computeContentHash(destPath);
-    pending.lastModified = QFileInfo(destPath).lastModified().toSecsSinceEpoch();
-    result.success = true;
-    return true;
-}
-
-void MediaPool::commitReplacements(const QVector<PendingReplace>& pending)
-{
-    for (const PendingReplace& pr : pending) {
-        if (!AssetRegistry::instance().getAsset(pr.sourceID))
-            continue;
-
-        if (!AssetRegistry::instance().updateSourceFile(
-            pr.sourceID, pr.newMeta, pr.destPath, pr.contentHash,
-            static_cast<uint64_t>(pr.lastModified)))
-            emit AssetRegistry::instance().assetModified(pr.sourceID);
-        WaveformCache::remove(pr.destPath);
-        refreshWaveform(pr.sourceID);
-        harken::studio::bridge::mediaRegistryRegister(pr.sourceID, pr.destPath);
-
-        emit mediaStatusChanged(pr.sourceID, MediaStatus::Available);
-        emit mediaHotSwapped(pr.sourceID, pr.destPath);
-    }
-}
-
-QVector<BatchReplaceResult> MediaPool::batchReplace(
-    const QMap<uint32_t, QString>& replacements)
-{
-    QVector<BatchReplaceResult> results;
-    results.reserve(replacements.size());
-    QVector<PendingReplace> pending;
-    pending.reserve(replacements.size());
-
-    AssetImporter importer;
-    importer.setProjectRoot(projectRoot());
-
-    int current = 0;
-    const int total = replacements.size();
-
-    for (auto it = replacements.constBegin(); it != replacements.constEnd(); ++it) {
-        PendingReplace pr;
-        BatchReplaceResult res;
-        const bool ok = stageReplacement(importer, projectRoot(), it.key(), it.value(), pr, res);
-        results.append(res);
-        if (ok)
-            pending.append(pr);
-
-        ++current;
-        emit batchOperationProgress(current, total,
-            ok ? QFileInfo(it.value()).fileName() : it.value());
-    }
-
-    commitReplacements(pending);
-
-    int succeeded = 0, failed = 0;
-    for (const auto& r : results) {
-        if (r.success) ++succeeded;
-        else ++failed;
-    }
-
-    emit batchOperationComplete(succeeded, failed);
-    return results;
 }
 
 
@@ -429,43 +307,22 @@ bool MediaPool::isSourceFileMissing(const AssetInfo& info) const
 
 bool MediaPool::isReferencedByAnyObject(uint32_t sourceID) const
 {
-    if (!referenceCacheValid_)
-        rebuildReferenceCache();
-
-    return referenceCache_.value(sourceID, false);
+    const ProjectData* project = ProjectManager::instance().currentProject();
+    if (!project || sourceID == 0)
+        return false;
+    return project->registry().isMediaReferenced(sourceID);
 }
 
-
-void MediaPool::rebuildReferenceCache() const
+quint64 MediaPool::currentMediaRevision() const
 {
-    referenceCache_.clear();
-
-    ProjectData* project = ProjectManager::instance().currentProject();
-    if (!project) {
-        referenceCacheValid_ = true;
-        return;
-    }
-
-    for (const auto* binding : project->allFileBindings()) {
-        if (!binding || !binding->rootItem) continue;
-        for (uint32_t sourceID : getOwnedMedia(binding->rootItem.get()))
-            referenceCache_[sourceID] = true;
-    }
-
-    referenceCacheValid_ = true;
-    qDebug() << "[MediaPool] Reference cache rebuilt:" << referenceCache_.size() << "referenced sourceIDs";
-}
-
-void MediaPool::invalidateReferenceCache()
-{
-    referenceCacheValid_ = false;
-    statusCacheValid_ = false;
-    ++cacheGeneration_;
+    const ProjectData* project = ProjectManager::instance().currentProject();
+    return project ? project->registry().mediaRevision() : 0;
 }
 
 
 void MediaPool::rebuildStatusCache(ProjectPlatformId platform) const
 {
+    const quint64 mediaRevision = currentMediaRevision();
     statusCache_.clear();
     QList<uint32_t> ids = AssetRegistry::instance().getAllSourceIDs();
     statusCache_.reserve(ids.size());
@@ -475,12 +332,14 @@ void MediaPool::rebuildStatusCache(ProjectPlatformId platform) const
     }
 
     statusCachePlatform_ = platform;
+    statusCacheMediaRevision_ = mediaRevision;
     statusCacheValid_ = true;
 }
 
 void MediaPool::ensureStatusCacheValid(ProjectPlatformId platform) const
 {
-    if (!statusCacheValid_ || statusCachePlatform_ != platform) {
+    if (!statusCacheValid_ || statusCachePlatform_ != platform
+        || statusCacheMediaRevision_ != currentMediaRevision()) {
         rebuildStatusCache(platform);
     }
 }
@@ -498,11 +357,12 @@ void MediaPool::refreshStatusCacheAsync(ProjectPlatformId platform)
     if (!asyncRefreshRunning_.compare_exchange_strong(expected, true))
         return;
 
-    if (!referenceCacheValid_)
-        rebuildReferenceCache();
-
-    QHash<uint32_t, bool> refCacheSnapshot = referenceCache_;
+    const quint64 mediaRevision = currentMediaRevision();
     QList<uint32_t> ids = AssetRegistry::instance().getAllSourceIDs();
+    QHash<uint32_t, bool> refCacheSnapshot;
+    refCacheSnapshot.reserve(ids.size());
+    for (uint32_t id : ids)
+        refCacheSnapshot.insert(id, isReferencedByAnyObject(id));
     QString projRoot = projectRoot();
 
     auto mediaSnapshot = AssetRegistry::instance().buildSnapshot(false);
@@ -512,7 +372,7 @@ void MediaPool::refreshStatusCacheAsync(ProjectPlatformId platform)
 
     const auto future = QtConcurrent::run([this, platform, ids, refCacheSnapshot,
                        mediaSnapshot = std::move(mediaSnapshot), projRoot, startGeneration,
-                       sourceGeneration](QPromise<void>& promise) mutable {
+                       sourceGeneration, mediaRevision](QPromise<void>& promise) mutable {
         bool publicationQueued = false;
         const auto finish = qScopeGuard([&] {
             if (!publicationQueued)
@@ -551,16 +411,17 @@ void MediaPool::refreshStatusCacheAsync(ProjectPlatformId platform)
         }
 
         QMetaObject::invokeMethod(this, [this, platform, startGeneration, sourceGeneration,
-                                       cache = std::move(newCache)]() {
+                                       mediaRevision, cache = std::move(newCache)]() {
             if (sourceGeneration != sourceFileGeneration_)
                 return;
-            if (cacheGeneration_ != startGeneration) {
+            if (cacheGeneration_ != startGeneration || mediaRevision != currentMediaRevision()) {
                 asyncRefreshRunning_.store(false);
                 refreshStatusCacheAsync();
                 return;
             }
             statusCache_ = std::move(cache);
             statusCachePlatform_ = platform;
+            statusCacheMediaRevision_ = mediaRevision;
             statusCacheValid_ = true;
             asyncRefreshRunning_.store(false);
             emit statusCacheRefreshed();
@@ -573,78 +434,6 @@ void MediaPool::refreshStatusCacheAsync(ProjectPlatformId platform)
         }
     });
     trackSourceFileTask(future);
-}
-
-
-void MediaPool::batchReplaceAsync(const QMap<uint32_t, QString>& replacements)
-{
-    if (sourceFileChangeDepth_ != 0) {
-        deferredReplacements_.insert(replacements);
-        return;
-    }
-    const QString projRoot = projectRoot();
-    const auto generation = sourceFileGeneration_;
-    auto batch = std::make_shared<ReplacementBatch>();
-    batch->generation = generation;
-    batch->future = QtConcurrent::run([this, replacements, projRoot, generation]() {
-        ReplacementBatchResult output;
-        output.results.reserve(replacements.size());
-        output.pending.reserve(replacements.size());
-
-        AssetImporter importer;
-        importer.setProjectRoot(projRoot);
-
-        int current = 0;
-        const int total = replacements.size();
-
-        for (auto it = replacements.constBegin(); it != replacements.constEnd(); ++it) {
-            PendingReplace pr;
-            BatchReplaceResult res;
-            const bool ok = stageReplacement(importer, projRoot, it.key(), it.value(), pr, res);
-            output.results.append(res);
-            if (ok)
-                output.pending.append(pr);
-
-            ++current;
-            const QString label = ok ? QFileInfo(it.value()).fileName() : it.value();
-            QMetaObject::invokeMethod(this, [this, current, total, label, generation]() {
-                if (generation != sourceFileGeneration_)
-                    return;
-                emit batchOperationProgress(current, total, label);
-            }, Qt::QueuedConnection);
-        }
-
-        return output;
-    });
-    replacementBatches_.append(batch);
-    auto* watcher = new QFutureWatcher<ReplacementBatchResult>(this);
-    connect(watcher, &QFutureWatcher<ReplacementBatchResult>::finished, this, [this, watcher, batch] {
-        watcher->deleteLater();
-        finishReplacementBatch(batch);
-    });
-    watcher->setFuture(batch->future);
-}
-
-void MediaPool::finishReplacementBatch(const std::shared_ptr<ReplacementBatch>& batch)
-{
-    if (batch->published)
-        return;
-    batch->published = true;
-    replacementBatches_.removeAll(batch);
-    if (batch->generation != sourceFileGeneration_)
-        return;
-    const auto output = batch->future.result();
-    commitReplacements(output.pending);
-    int succeeded = 0;
-    int failed = 0;
-    for (const auto& result : output.results) {
-        if (result.success)
-            ++succeeded;
-        else
-            ++failed;
-    }
-    emit batchOperationComplete(succeeded, failed);
-    emit batchReplaceFinished(output.results);
 }
 
 

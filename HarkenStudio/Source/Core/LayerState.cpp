@@ -13,10 +13,10 @@ namespace {
 void adoptFrames(ProjectItem& item)
 {
     const ProjectItem* segment = PartLayer::owningSegment(item);
-    const LayerFrame frame{segment ? segment->guid : QUuid{}, {}, {}};
+    const LayerFrame frame{segment ? segment->guid() : QUuid{}, {}, {}};
     if (auto* track = item.comp<VTrack>()) track->frame = frame;
     if (auto* selection = item.comp<VSelection>()) selection->frame = frame;
-    for (const auto& child : item.children)
+    for (const auto& child : item.children())
         if (child) adoptFrames(*child);
 }
 
@@ -27,7 +27,7 @@ void pinUnsourcedTime(ProjectItem& item)
         time->inherit = false;
         time->local = time->local.value_or(time->effective);
     }
-    for (const auto& child : item.children)
+    for (const auto& child : item.children())
         if (child) pinUnsourcedTime(*child);
 }
 
@@ -60,8 +60,8 @@ void carryState(const ProjectItem& source, ProjectItem& copy)
         copy.comp<VTrack>()->frame = detachedFrame(*track->frame, segment);
     if (const auto* selection = source.comp<VSelection>(); selection && selection->frame && outsidePart)
         copy.comp<VSelection>()->frame = detachedFrame(*selection->frame, segment);
-    for (size_t index = 0; index < std::min(source.children.size(), copy.children.size()); ++index)
-        carryState(*source.children[index], *copy.children[index]);
+    for (size_t index = 0; index < std::min(source.children().size(), copy.children().size()); ++index)
+        carryState(*source.children()[index], *copy.children()[index]);
 }
 
 }

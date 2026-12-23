@@ -212,8 +212,8 @@ ConversionEditorPanel::ConversionEditorPanel(QWidget* parent) : QWidget(parent)
     connect(&projects, &ProjectManager::projectClosed, this, &ConversionEditorPanel::clearEditor);
     connect(&projects, &ProjectManager::itemPropertyChanged, this,
         [this](ProjectItem* item, const QString& property, const QObject*) {
-            if (item && item->guid == itemGuid_)
-                QMetaObject::invokeMethod(this, &ConversionEditorPanel::refreshPreset, Qt::QueuedConnection);
+            if (item && item->guid() == itemGuid_)
+                QMetaObject::invokeMethod(this, &ConversionEditorPanel::refreshConversion, Qt::QueuedConnection);
             if (property == QStringLiteral("fieldGroups") || property == QStringLiteral("sources")
                 || property == QStringLiteral("sourceName")
                 || property == QStringLiteral("distinguishLanguage") || (item && item->type == ProjectItem::Type::Conversion))
@@ -224,9 +224,9 @@ ConversionEditorPanel::ConversionEditorPanel(QWidget* parent) : QWidget(parent)
         else resultsRefresh_.start();
     });
     connect(&projects, &ProjectManager::itemCreated, this, [this] { resultsRefresh_.start(); });
-    connect(&projects, &ProjectManager::itemRenamed, this, [this] { refreshPreset(); });
+    connect(&projects, &ProjectManager::itemRenamed, this, [this] { refreshConversion(); });
     connect(&projects, &ProjectManager::itemMoved, this, [this] { resultsRefresh_.start(); });
-    connect(&projects, &ProjectManager::targetPlatformsChanged, this, &ConversionEditorPanel::refreshPreset);
+    connect(&projects, &ProjectManager::targetPlatformsChanged, this, &ConversionEditorPanel::refreshConversion);
     connect(&projects, &ProjectManager::projectLanguagesChanged, this, [this] { resultsRefresh_.start(); });
     connect(&PlatformContextService::instance(), &PlatformContextService::contextChanged,
         this, &ConversionEditorPanel::updateConversionState);
@@ -239,7 +239,7 @@ ConversionEditorPanel::ConversionEditorPanel(QWidget* parent) : QWidget(parent)
     connect(&SoundSourceDerivative::MaterializationEvents::instance(),
         &SoundSourceDerivative::MaterializationEvents::artifactReady, this,
         [this] { resultsRefresh_.start(); }, Qt::QueuedConnection);
-    refreshPreset();
+    refreshConversion();
     installFocusFilter(this);
 }
 
@@ -261,13 +261,13 @@ ProjectItem* ConversionEditorPanel::boundItem() const
 
 void ConversionEditorPanel::bindItem(ProjectItem* item)
 {
-    const auto guid = acceptsItem(item) ? item->guid : QUuid{};
+    const auto guid = acceptsItem(item) ? item->guid() : QUuid{};
     if (guid != itemGuid_) {
         cancelConversion();
         rulesTable_->clearSelection();
     }
     itemGuid_ = guid;
-    refreshPreset();
+    refreshConversion();
 }
 
 void ConversionEditorPanel::clearEditor()
@@ -292,12 +292,12 @@ void ConversionEditorPanel::restoreState(const QVariantMap& state)
     bindItem(ProjectManager::instance().findItemByGuid(QUuid(state.value(QStringLiteral("itemGuid")).toString())));
 }
 
-void ConversionEditorPanel::refreshPreset()
+void ConversionEditorPanel::refreshConversion()
 {
     const QScopedValueRollback refreshing(refreshing_, true);
     const auto* item = boundItem();
     const auto* project = ProjectManager::instance().currentProject();
-    setWindowTitle(item ? tr("Conversion Editor - %1").arg(item->name) : tr("Conversion Editor"));
+    setWindowTitle(item ? tr("Conversion Editor - %1").arg(item->name()) : tr("Conversion Editor"));
     displayed_ = item && project ? std::optional{item->comp<VConversion>()->config} : std::nullopt;
     refreshRules();
     sections_->setVisible(displayed_.has_value());
@@ -350,7 +350,7 @@ bool ConversionEditorPanel::commitConfig(const ConversionConfig& config)
     QString error;
     if (!ConversionEditing::setConfig(ProjectManager::instance(), itemGuid_, config, displayed_, this, &error)) {
         if (!error.isEmpty()) qWarning().noquote() << error;
-        QMetaObject::invokeMethod(this, &ConversionEditorPanel::refreshPreset, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, &ConversionEditorPanel::refreshConversion, Qt::QueuedConnection);
         return false;
     }
     displayed_ = config;
@@ -425,7 +425,7 @@ void ConversionEditorPanel::editRange(int index)
     if (!displayed_ || displayed_->rules.size() == 1
         || std::ssize(displayed_->rules) != rules_->topLevelItemCount()) return;
     const auto before = *displayed_;
-    const auto preset = itemGuid_;
+    const auto conversionGuid = itemGuid_;
     const auto project = ProjectManager::instance().currentProjectLease();
     const auto maximum = before.rules[index].maxBytes;
     BaseDialog dialog(this);
@@ -464,7 +464,7 @@ void ConversionEditorPanel::editRange(int index)
     };
     (minField ? minField : maxField)->setFocus();
     if (!execRuleDialog(dialog, form, validate) || ProjectManager::instance().currentProjectLease() != project
-        || itemGuid_ != preset || displayed_ != before) return;
+        || itemGuid_ != conversionGuid || displayed_ != before) return;
     if (commitConfig(next) && maximum)
         rules_->topLevelItem(index)->setData(RuleNumber, kRuleLimitRole, QVariant::fromValue(*next.rules[index].maxBytes));
 }
@@ -473,7 +473,7 @@ void ConversionEditorPanel::editSplit(int index, quint64 bytes, bool insert)
 {
     if (!displayed_) return;
     const auto before = *displayed_;
-    const auto preset = itemGuid_;
+    const auto conversionGuid = itemGuid_;
     const auto project = ProjectManager::instance().currentProjectLease();
     const auto& initial = before.rules[index];
     const quint64 first = index ? *before.rules[index - 1].maxBytes + 1 : 0;
@@ -515,7 +515,7 @@ void ConversionEditorPanel::editSplit(int index, quint64 bytes, bool insert)
     };
     field->setFocus();
     if (!execRuleDialog(dialog, form, validate) || ProjectManager::instance().currentProjectLease() != project
-        || itemGuid_ != preset || displayed_ != before) return;
+        || itemGuid_ != conversionGuid || displayed_ != before) return;
     auto next = before;
     if (insert) next.rules.insert(next.rules.begin() + index, rule);
     else next.rules[index] = rule;
@@ -560,7 +560,7 @@ void ConversionEditorPanel::refreshResults()
         reference->setSelectorEnabled(false);
         reference->setClearSupport(false);
         if (const auto* sound = ProjectManager::instance().findItemByGuid(row.soundGuid))
-            reference->setCurrentObjectID(sound->objectID);
+            reference->setCurrentGuid(sound->guid());
         results_->setItemWidget(item, 0, reference);
         item->setToolTip(1, row.source.name + QLatin1Char('\n') + row.sourcePath);
     }
