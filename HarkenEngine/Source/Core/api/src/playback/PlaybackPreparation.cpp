@@ -2328,8 +2328,7 @@ bool MatchesPrivateImmediateEntryReceiver(harken::Engine& engine,
         receiver.partition.slot == row.partition.slot &&
         receiver.partition.generation == row.partition.generation &&
         receiver.invocationGeneration == row.invocationGeneration &&
-        row.Invocation().actionFiring == receiver.root &&
-        row.PendingImmediateCohortRoot() == receiver.root &&
+        row.BelongsToImmediateCohort(receiver.root) &&
         receiver.entry.owner.child == row.ownerInstance &&
         receiver.entry.owner.childEpoch == row.ownerEpoch &&
         receiver.entry.owner.invocation == row.rootInstance &&
@@ -2599,7 +2598,7 @@ bool ValidatePrivateInitialVcLaneTransfer(harken::Engine& engine,
         scratch.row == nullptr ||
         held.sequence == 0 || held.attemptGeneration != scratch.storage.generation ||
         held.frame != scratch.row->startFrame ||
-        held.cohortRoot != scratch.row->Invocation().actionFiring) return false;
+        held.cohortRoot != scratch.row->PendingImmediateCohortRoot()) return false;
     const auto* attempt = FindImmediateEntryAttempt(engine, held.cohortRoot);
     if (attempt == nullptr || attempt->lane.slot != held.originalLane.slot ||
         attempt->lane.generation != held.originalLane.generation ||
@@ -3002,7 +3001,7 @@ bool CancelPrivateInitialVcPageCohort(harken::Engine& engine,
     if (held.attemptGeneration != scratch.storage.generation) return fail();
     if (held.backing == harken::EngineActionPlayScratch::PrivateInitialVcPageCohort::Backing::ImmediateLane) {
         if (held.cohortRoot == 0 || scratch.row == nullptr ||
-            held.cohortRoot != scratch.row->Invocation().actionFiring) return fail();
+            held.cohortRoot != scratch.row->PendingImmediateCohortRoot()) return fail();
         for (std::size_t side = held.laneSides.size(); side-- > 0;) {
             if (!held.laneSides[side].Exact()) continue;
             if (held.laneOriginals[side].Valid()) {
