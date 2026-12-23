@@ -3645,8 +3645,8 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             continue;
         }
         if (!scratch.prepared || scratch.row == nullptr ||
-            !engine.playableInstances.CommitPreparedCancellation(
-                &scratch.cancellation, MonitorCauseForInstance(engine, scratch.row->rootInstance, scratch.controlCause))) {
+            (scratch.treeObserver && !engine.playableInstances.CommitPreparedCancellation(
+                &scratch.cancellation, MonitorCauseForInstance(engine, scratch.publicInstance, scratch.controlCause)))) {
             ok = false;
             continue;
         }
