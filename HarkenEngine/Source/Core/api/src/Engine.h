@@ -1094,7 +1094,7 @@ public:
           variables(resolved.maxEmitters + 1u, resolved.emitterVariableSlots,
                      resolved.maxPropertiesPerCurrentSlice,
                      resolved.maxActions, logicCommits, transportEpochOwner,
-                     variableSlices, timelinePool,
+                     variableSlices, *this,
                      static_cast<std::uint64_t>(std::max(resolved.maxPlayableInstances, resolved.InitialRenderVoices() + resolved.voiceCapacity.Virtual())) +
                          resolved.InitialRenderVoices() + resolved.voiceCapacity.Virtual() +
                          resolved.maxDeferredIntents,
