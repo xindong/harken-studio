@@ -77750,3 +77750,195 @@ TEST(ActionFiringApi, ImmediateStopRejectsOnlyCapturableRowsWithUnresolvedParent
     EXPECT_TRUE(stopped(blockedFirst));
     EXPECT_TRUE(stopped(blockedSecond));
 }
+
+namespace {
+
+// Alternates an audible Sound with a Track whose placements lie beyond its end,
+// so every hand-over to the Track arrives without a leaf program.
+struct RotatingQueueSession {
+    static constexpr VnSoundId kFiller = harkentest::ObjectId(4242);
+    harkentest::EngineSession session{harkentest::MakeNullConfig(8, 64, 48000)};
+    std::vector<float> first = std::vector<float>(512, 0.25f);
+    std::vector<float> second = std::vector<float>(512, -0.25f);
+    std::vector<float> filler = std::vector<float>(48000 * 4, 0.0f);
+    std::unique_ptr<CanonicalActionWorld> image;
+    VnPostActionDesc play = ValidPostDesc();
+    std::vector<VnVoiceHandle> fillers;
+
+    harken::Engine& Engine() { return *session.Engine(); }
+
+    void Install(bool nested, bool delayTail = false) {
+        ASSERT_EQ(VN_OK, session.InitResult());
+        const VnPCMDesc firstPcm = harkentest::MonoDesc(first, 48000);
+        const VnPCMDesc secondPcm = harkentest::MonoDesc(second, 48000);
+        const VnPCMDesc fillerPcm = harkentest::MonoDesc(filler, 48000);
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kFirstSound, &firstPcm));
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kSecondSound, &secondPcm));
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(kFiller, &fillerPcm));
+        auto& registry = Engine().registry;
+        image = std::make_unique<CanonicalActionWorld>(
+            registry.Lookup(CanonicalActionWorld::kFirstSound).contentRevision,
+            registry.Lookup(CanonicalActionWorld::kSecondSound).contentRevision, delayTail);
+        if (nested) image->MakeImmediateContainerToQueuePlayAction();
+        else image->MakeImmediateSequenceQueuePlayAction();
+        image->MakeSecondQueueChildCompositeTrack();
+        for (std::int64_t index = 0; index < 2; ++index) {
+            image->trackPlacements[index].authoredStart = (index + 1) * 10000000;
+            image->trackPlacements[index].authoredDuration = 1;
+        }
+        auto& track = image->track;
+        track.scheduleSemanticFingerprint = harken::ComputeTrackScheduleFingerprintV1(track);
+        image->queueChildren[1].timingHint = harken::MakeScheduleReferenceTimingHint(
+            harken::PlayableKindV1::Track, track.rootDefinition.stableId, track.scheduleSemanticFingerprint);
+        image->containers[2].queueCycle = harken::QueueCycleV1::Loop;
+        image->world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image->world);
+        ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(Engine(), image->world).status);
+        play.actionId = image->actions[9].actionStableId;
+        ASSERT_EQ(VN_OK, Vn_CreateEmitter(&play.emitter));
+    }
+
+    harken::EnginePlayableServiceRow* Queue() {
+        for (auto& row : Engine().playableServices)
+            if (row.phase != harken::EnginePlayableStartPhase::Free && row.queueMode && row.HasFeatureArrays()) return &row;
+        return nullptr;
+    }
+
+    void FillVoices() {
+        const VnPlayDesc desc = harkentest::MakePlayDesc(kFiller, -6.0f);
+        for (VnVoiceHandle voice = 0; harkentest::PlayRaw(&desc, &voice) == VN_OK; voice = 0) fillers.push_back(voice);
+        ASSERT_FALSE(fillers.empty());
+    }
+
+    void ReleaseFillers() {
+        for (const auto voice : fillers) EXPECT_EQ(VN_OK, Vn_Stop(voice, 0));
+        fillers.clear();
+    }
+
+    void Finish(VnActionFiringHandle firing) {
+        EXPECT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+        ReleaseFillers();
+        ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(Engine(), 64));
+        EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(Engine(), 2));
+        EXPECT_FALSE(Engine().runtimeRecreateRequired);
+        EXPECT_EQ(0u, CaptureActionPreparationOwners(Engine()).occupiedQueueProgramBanks);
+    }
+};
+
+bool OwnsProgram(const harken::EngineQueueProgramBank* bank, const harken::TimelineProgramView* program) {
+    if (bank == nullptr) return false;
+    for (std::uint32_t index = 0; index < bank->programCount; ++index)
+        if (bank->schedules[index].runtimeProgram.program == program) return true;
+    for (std::uint32_t index = 0; index < bank->aggregateCount; ++index)
+        if (bank->aggregateSchedules[index].runtimeProgram.program == program) return true;
+    return false;
+}
+
+// Covers two full rotations, one play per block at which the voices run out.
+constexpr std::uint32_t kFirstVoiceLimitBlock = 10;
+constexpr std::uint32_t kLastVoiceLimitBlock = 65;
+
+void PlayQueueIntoVoiceLimit(RotatingQueueSession& queue, std::uint32_t block,
+                             VnActionFiringHandle* firing, std::uint32_t* refusedSuccessors) {
+    ASSERT_EQ(VN_OK, Vn_PostAction(&queue.play, firing));
+    ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(queue.Engine(), block));
+    ASSERT_NO_FATAL_FAILURE(queue.FillVoices());
+    ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(queue.Engine(), 61));
+    const auto* row = queue.Queue();
+    ASSERT_NE(nullptr, row);
+    if (row->hasZeroWorkCompletion && !row->queueContinuationPrepared) ++*refusedSuccessors;
+}
+
+void CheckRotatingQueueResumesAfterVoiceLimit(bool nested) {
+    RotatingQueueSession queue;
+    ASSERT_NO_FATAL_FAILURE(queue.Install(nested, true));
+    auto& engine = queue.Engine();
+    VnActionFiringHandle firing = 0;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&queue.play, &firing));
+    // The successor already owns its voice here, so only later rounds compete.
+    ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(engine, 20));
+    ASSERT_NO_FATAL_FAILURE(queue.FillVoices());
+    ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(engine, 4));
+    queue.ReleaseFillers();
+
+    const harken::EngineQueueProgramBank* current = nullptr;
+    const harken::EngineQueueProgramBank* superseded = nullptr;
+    std::uint32_t leaflessArrivals = 0;
+    std::uint32_t reclaimedBanks = 0;
+    std::uint32_t tailBlocks = 0;
+    for (std::uint32_t block = 0; block < 160; ++block) {
+        SCOPED_TRACE(block);
+        ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(engine, 1));
+        const auto* row = queue.Queue();
+        ASSERT_NE(nullptr, row);
+        const auto* bank = row->QueuePayload().queueCurrentProgramBank;
+        ASSERT_NE(nullptr, bank);
+        // The row may already mirror the prepared successor, never a superseded bank.
+        const auto* program = row->schedule.runtimeProgram.program;
+        if (program != nullptr && program != &row->runtimeProgram)
+            EXPECT_TRUE(OwnsProgram(bank, program) ||
+                        OwnsProgram(row->QueueFiling().queueSuccessorProgramBank, program));
+        if (bank != current && !row->arm.Valid()) {
+            ++leaflessArrivals;
+            superseded = current;
+        }
+        current = bank;
+        if (superseded == nullptr) continue;
+        if (!superseded->occupied) {
+            ++reclaimedBanks;
+            superseded = nullptr;
+        } else if (!engine.voices.ReleaseObserved(superseded->releaseObservers[0])) {
+            ++tailBlocks;
+        }
+    }
+    // The delay tail outlives the hand-over, so its bank must survive that long.
+    EXPECT_GT(tailBlocks, leaflessArrivals);
+    EXPECT_GE(leaflessArrivals, 4u);
+    EXPECT_GE(reclaimedBanks, 4u);
+    EXPECT_FALSE(engine.runtimeRecreateRequired);
+    ASSERT_NO_FATAL_FAILURE(queue.Finish(firing));
+}
+
+} // namespace
+
+TEST(ActionFiringApi, RotatingQueueStopsAtVoiceLimitAndReleasesEveryProgram) {
+    for (const bool delayTail : {false, true}) {
+        SCOPED_TRACE(delayTail);
+        RotatingQueueSession queue;
+        ASSERT_NO_FATAL_FAILURE(queue.Install(false, delayTail));
+        const auto idle = CaptureActionReclaimableOwners(queue.Engine());
+        std::uint32_t refusedSuccessors = 0;
+        for (std::uint32_t block = kFirstVoiceLimitBlock; block <= kLastVoiceLimitBlock; ++block) {
+            SCOPED_TRACE(block);
+            VnActionFiringHandle firing = 0;
+            ASSERT_NO_FATAL_FAILURE(PlayQueueIntoVoiceLimit(queue, block, &firing, &refusedSuccessors));
+            ASSERT_NO_FATAL_FAILURE(queue.Finish(firing));
+            EXPECT_EQ(idle, CaptureActionReclaimableOwners(queue.Engine()));
+        }
+        EXPECT_GT(refusedSuccessors, 0u);
+    }
+}
+
+TEST(ActionFiringApi, NestedRotatingQueueAcceptsStopAtVoiceLimit) {
+    std::uint32_t refusedSuccessors = 0;
+    for (std::uint32_t block = kFirstVoiceLimitBlock; block <= kLastVoiceLimitBlock; ++block) {
+        SCOPED_TRACE(block);
+        RotatingQueueSession queue;
+        ASSERT_NO_FATAL_FAILURE(queue.Install(true));
+        VnActionFiringHandle firing = 0;
+        ASSERT_NO_FATAL_FAILURE(PlayQueueIntoVoiceLimit(queue, block, &firing, &refusedSuccessors));
+        EXPECT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+        queue.ReleaseFillers();
+        ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(queue.Engine(), 64));
+        EXPECT_FALSE(queue.Engine().runtimeRecreateRequired);
+    }
+    EXPECT_GT(refusedSuccessors, 0u);
+}
+
+TEST(ActionFiringApi, RotatingQueueKeepsPlayingAfterVoiceLimitClears) {
+    ASSERT_NO_FATAL_FAILURE(CheckRotatingQueueResumesAfterVoiceLimit(false));
+}
+
+TEST(ActionFiringApi, NestedRotatingQueueKeepsPlayingAfterVoiceLimitClears) {
+    ASSERT_NO_FATAL_FAILURE(CheckRotatingQueueResumesAfterVoiceLimit(true));
+}
