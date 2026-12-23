@@ -137,7 +137,7 @@ Visibility visibilityFor(const VSelection& selection)
     case SelectionMode::Blend:
         break;
     }
-    result.repeat = selection.isQueue();
+    result.repeat = selection.rowsRepeat();
     result.playType = selection.mode != SelectionMode::Match && !selection.isPart();
     return result;
 }

@@ -16,7 +16,7 @@
 #include "Widgets/Common/ParameterBinding.h"
 #include "Widgets/Common/ParameterSlider.h"
 #include "Widgets/Common/SegmentedControl.h"
-#include "Widgets/Common/ValueSegmentedControl.h"
+#include "Widgets/Common/CountSpinBox.h"
 #include "Core/ProjectTypes.h"
 #include "Core/PropertyEditSession.h"
 #include "Core/FilterAuthoring.h"
@@ -37,7 +37,6 @@
 #include "Core/Components/VSpatial.h"
 #include "Core/Components/VTrack.h"
 #include "Core/Components/VSegment.h"
-#include "Core/Components/VTime.h"
 #include "Core/Components/VVariable.h"
 #include "Core/ThemeManager.h"
 #include "Core/FontManager.h"
@@ -232,8 +231,8 @@ PropertyEditorEngine::PropertyEditorEngine(QObject* parent)
         for (auto& binding : bindings_) {
             if (binding.parameterBinding && binding.parameterBinding->isEditing())
                 binding.parameterBinding->cancelEdit();
-            else if (auto* segmented = qobject_cast<ValueSegmentedControl*>(binding.widget.data()))
-                segmented->cancelNumericEdit();
+            else if (auto* count = qobject_cast<CountSpinBox*>(binding.widget.data()))
+                count->discardEdit();
             binding.editSession.reset();
         }
         for (const auto& binding : bindings_) {
@@ -327,9 +326,8 @@ void PropertyEditorEngine::setSchema(const PropertySchema& schema, ComponentType
 
 QString PropertyEditorEngine::widgetTypeFor(const PropertyDescriptor& d)
 {
-    if (d.flags.segmented)
-        return d.segments.empty() ? QStringLiteral("segmented")
-                                  : QStringLiteral("value_segmented");
+    if (d.flags.segmented) return QStringLiteral("segmented");
+    if (d.flags.endless) return QStringLiteral("count_spinbox");
 
     const PropType t = d.type;
     switch (t)
@@ -370,24 +368,6 @@ QJsonObject PropertyEditorEngine::synthConfig(const PropertyDescriptor& d)
             opts.append(oo);
         }
         cfg[QStringLiteral("options")] = opts;
-    }
-
-    if (!d.segments.empty())
-    {
-        QJsonArray segs;
-        for (const auto& s : d.segments)
-        {
-            QJsonObject so;
-            so[QStringLiteral("text")]    = s.text;
-            so[QStringLiteral("value")]   = QJsonValue::fromVariant(s.value);
-            so[QStringLiteral("numeric")] = s.numeric;
-            if (s.numericMin.isValid())
-                so[QStringLiteral("numericMin")] = QJsonValue::fromVariant(s.numericMin);
-            if (s.numericMax.isValid())
-                so[QStringLiteral("numericMax")] = QJsonValue::fromVariant(s.numericMax);
-            segs.append(so);
-        }
-        cfg[QStringLiteral("segments")] = segs;
     }
     return cfg;
 }
@@ -985,63 +965,13 @@ void PropertyEditorEngine::connectWidgetSignal(QWidget* widget, const QString& w
         return;
     }
 
-    // A segment click is one whole decision, so it commits on the spot like the
-    // fixed segmented row. The numeric segment's inline editor instead runs the
-    // slider's three-phase session: every keystroke previews so the count is
-    // audible while typing, and the whole edit still collapses into one undo.
-    if (widgetType == QStringLiteral("value_segmented"))
+    if (widgetType == QStringLiteral("count_spinbox"))
     {
-        auto* control = qobject_cast<ValueSegmentedControl*>(widget);
-        if (!control)
-            return;
-
-        connect(control, &ValueSegmentedControl::segmentPicked,
-                this, [this, field](const QVariant& value) {
-            if (updating_ || !currentItem_) return;
-            commitFieldChange(field, value);
-        });
-        connect(control, &ValueSegmentedControl::numericEditBegan,
-                this, [this, control, field] {
-            if (updating_ || !currentItem_) return;
-            for (auto& entry : bindings_)
-            {
-                if (entry.widget != control) continue;
-                ProjectItem* owner = nullptr;
-                const auto locator = editablePlayableLocator(field, &owner);
-                const auto* property = PlayablePropertyAuthoringV1::fieldByName(field);
-                if (locator && property) {
-                    entry.editSession = std::make_unique<PropertyEditSession>(
-                        owner, *locator, property->id, this, fieldEditScope(field));
-                } else {
-                    entry.editSession = std::make_unique<PropertyEditSession>(
-                        currentItem_, field, readField(field), this);
-                }
-                return;
-            }
-        });
-        connect(control, &ValueSegmentedControl::numericPreviewed,
-                this, [this, control](const QVariant& value) {
-            for (auto& entry : bindings_)
-            {
-                if (entry.widget == control && entry.editSession)
-                {
-                    entry.editSession->preview(value);
-                    return;
-                }
-            }
-        });
-        connect(control, &ValueSegmentedControl::numericEditEnded,
-                this, [this, control, field](bool committed) {
-            for (auto& entry : bindings_)
-            {
-                if (entry.widget != control || !entry.editSession) continue;
-                if (committed) entry.editSession->commit();
-                else           entry.editSession->cancel();
-                entry.editSession.reset();
-                refreshField(field);
-                return;
-            }
-        });
+        if (auto* count = qobject_cast<CountSpinBox*>(widget))
+            connect(count, &QSpinBox::valueChanged, this, [this, field](int value) {
+                if (updating_ || !currentItem_) return;
+                commitFieldChange(field, value);
+            });
         return;
     }
 
@@ -1195,13 +1125,9 @@ void PropertyEditorEngine::setWidgetValue(QWidget* widget, const QString& widget
     }
 
 
-    // Segment selection is a range question, not an equality one: the numeric
-    // segment owns a whole sub-range, so the control resolves membership itself
-    // rather than matching one stored value the way the fixed row does.
-    if (widgetType == QStringLiteral("value_segmented"))
+    if (widgetType == QStringLiteral("count_spinbox"))
     {
-        if (auto* control = qobject_cast<ValueSegmentedControl*>(widget))
-            control->setValue(value);
+        if (auto* count = qobject_cast<CountSpinBox*>(widget)) count->setCount(value.toUInt());
         return;
     }
 
@@ -1233,7 +1159,7 @@ QWidget* PropertyEditorEngine::innerWidget(QWidget* container, const QString& wi
         if (auto* c = container->findChild<QComboBox*>()) return c;
     if (widgetType == QStringLiteral("segmented"))
         return container;
-    if (widgetType == QStringLiteral("value_segmented"))
+    if (widgetType == QStringLiteral("count_spinbox"))
         return container;
     if (widgetType == QStringLiteral("text"))
         if (auto* edit = qobject_cast<QLineEdit*>(container)) return edit;
@@ -1263,7 +1189,6 @@ IComponent* PropertyEditorEngine::resolveComponentTyped(ProjectItem* item, Compo
         case ComponentType::Spatial:     return item->comp<VSpatial>();
         case ComponentType::Track:       return item->comp<VTrack>();
         case ComponentType::Segment:       return item->comp<VSegment>();
-        case ComponentType::Time:          return item->comp<VTime>();
         case ComponentType::Sound:       return item->comp<VSound>();
         case ComponentType::Conversion:  return item->comp<VConversion>();
         default:                         return nullptr;
@@ -1371,12 +1296,6 @@ void PropertyEditorEngine::bindItem(ProjectItem* item)
             const bool preserveActiveEdit = multilineEdit
                 && previousItem == item
                 && multilineEdit->hasFocus();
-            // Whose count a numeric segment should fall back to changes with the
-            // bound object, so the context lands before the value does.
-            if (auto* seg = qobject_cast<ValueSegmentedControl*>(b.widget.data()))
-                seg->setContext(item
-                    ? item->guid().toString(QUuid::WithoutBraces) + QLatin1Char('/') + b.field
-                    : QString());
             const bool handled = (PlayablePropertyAuthoringV1::fieldByName(b.field) || FilterAuthoring::isField(b.field))
                 && !preserveActiveEdit
                 && applyPlayableFieldView(b);

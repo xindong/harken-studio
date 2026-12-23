@@ -36,7 +36,6 @@
 #include "../Components/VEffect.h"
 #include "../Components/VSelection.h"
 #include "../Components/VSound.h"
-#include "../Components/VTime.h"
 #include "../ContainerBehaviorSemantics.h"
 #include "../GridSemantics.h"
 #include "../SoundSourceEditing.h"
@@ -640,7 +639,7 @@ ActionResult handlePlayableItemProperty(ProjectManager* projectManager,
         return {false, {}, CommandError::kUnknownProperty, "Playable property is unavailable"};
     if (propertyName == QStringLiteral("loopCount") && !ContainerBehaviorSemantics::hasLoop(*item))
         return {false, {}, CommandError::kNoLoop,
-                "Only a Sound and a Queue Container loop; repeat other objects with Repeat on a Queue row"};
+                "Only a Sound and a Queue Container loop; repeat other objects with Repeat on a Random or Sequence row"};
     const auto locator = playableLocatorFromArgs(*item, args);
     if (!locator)
         return {false, {}, CommandError::kInvalidArguments, "Playable property occurrence identity is invalid"};
@@ -1506,7 +1505,7 @@ bool claimsTimelineItemProperty(ProjectItem* item, const QString& propertyName)
     if (propertyName == QStringLiteral("clips")) return track;
     if (propertyName == QStringLiteral("markers") || propertyName == QStringLiteral("exitFollowsContent"))
         return track || segment;
-    return propertyName == QStringLiteral("time") && (segment || item->type == ProjectItem::Type::Container);
+    return propertyName == QStringLiteral("time") && segment;
 }
 
 bool claimsEffectsItemProperty(ProjectItem* item, const QString& propertyName)
@@ -1933,44 +1932,19 @@ ActionResult handleSelectionItemProperty(ProjectManager* projectManager, Project
 ActionResult handleTimeItemProperty(ProjectManager* projectManager, ProjectItem* item,
                                     const QJsonObject& value, const QObject* originator)
 {
-    static const QSet<QString> fields{QStringLiteral("inherit"), QStringLiteral("tempo"),
-                                      QStringLiteral("timeSignature")};
+    static const QSet<QString> fields{QStringLiteral("tempo"), QStringLiteral("timeSignature")};
     const QStringList keys = value.keys();
-    const bool inheritGiven = value.contains(QStringLiteral("inherit"));
-    const bool settingsGiven = keys.size() > (inheritGiven ? 1 : 0);
-    if (keys.isEmpty() || std::any_of(keys.begin(), keys.end(), [](const QString& key) { return !fields.contains(key); })
-        || (inheritGiven && !value.value(QStringLiteral("inherit")).isBool())
-        || (inheritGiven && settingsGiven && value.value(QStringLiteral("inherit")).toBool()))
+    if (keys.isEmpty() || std::any_of(keys.begin(), keys.end(), [](const QString& key) { return !fields.contains(key); }))
         return {false, {}, CommandError::kInvalidArguments,
-                "Property 'time' takes inherit, or tempo and timeSignature with inherit off"};
-    const auto* time = item->comp<VTime>();
-    const TimeSettings current = time ? time->effective : TimeSettings{};
-    ActionResult switched;
-    if (inheritGiven) {
-        switched = TimelineEditing::setTimeInherited(
-            projectManager, item, value.value(QStringLiteral("inherit")).toBool(), originator);
-        if (!switched.success || !settingsGiven) return switched;
-    }
+                "Property 'time' takes tempo, timeSignature or both"};
+    const TimeSettings current = item->comp<VSegment>()->time;
     const auto signature = value.value(QStringLiteral("timeSignature"))
         .toString(current.timeSignature()).split(QLatin1Char('/'));
     const QJsonValue tempo = value.value(QStringLiteral("tempo"));
     const auto settings = signature.size() != 2 || !(tempo.isUndefined() || tempo.isDouble()) ? std::nullopt
         : tempo.isDouble() ? TimeSettings::fromTempo(tempo.toDouble(), signature[0].toInt(), signature[1].toInt())
         : std::optional(TimeSettings{current.microsecondsPerQuarter, signature[0].toInt(), signature[1].toInt()});
-    ActionResult edited = TimelineEditing::setTime(
-        projectManager, item, settings.value_or(TimeSettings{0, 0, 0}), originator);
-    if (!switched.undoFn) return edited;
-    if (!edited.success) {
-        switched.undoFn();
-        return edited;
-    }
-    if (!edited.undoFn) {
-        switched.data = edited.data;
-        return switched;
-    }
-    edited.undoFn = [first = switched.undoFn, last = edited.undoFn] { last(); first(); };
-    edited.redoFn = [first = switched.redoFn, last = edited.redoFn] { first(); last(); };
-    return edited;
+    return TimelineEditing::setTime(projectManager, item, settings.value_or(TimeSettings{0, 0, 0}), originator);
 }
 
 ActionResult handleTimelineItemProperty(ProjectManager* projectManager, ProjectItem* item,

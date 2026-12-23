@@ -31,19 +31,6 @@ enum class PropertySection : uint8_t {
 
 struct EnumOption { QString text; QVariant value; QString addActionText{}; };
 
-// One segment of a segmented row. A fixed segment writes `value` when clicked
-// and reads as selected while the field holds it. A numeric segment owns a
-// sub-range of the field's domain instead of a single value: it shows whatever
-// the field currently holds, is editable in place, and `value` is the count it
-// falls back to when the field sits on another segment.
-struct SegmentSpec
-{
-    QString  text;
-    QVariant value;
-    bool     numeric = false;
-    QVariant numericMin, numericMax;
-};
-
 // Editing domain of a numeric field when the domain is not a constant of the
 // schema but a function of the owning component's other fields (a Variable's
 // declared range and kind govern its default value's domain and step form).
@@ -69,6 +56,7 @@ struct PropFlags
     bool settableByName = true;
     bool segmented   = false;
     bool state       = false;
+    bool endless     = false;
 };
 
 struct PropertyDescriptor
@@ -86,7 +74,6 @@ struct PropertyDescriptor
     double   displayScale = 1.0;
     PropFlags flags;
     std::vector<EnumOption> options;
-    std::vector<SegmentSpec> segments;
     std::vector<PropertyDescriptor> elementSchema;
     ListPresentation listPresentation = ListPresentation::Configuration;
     QString  editCondition;

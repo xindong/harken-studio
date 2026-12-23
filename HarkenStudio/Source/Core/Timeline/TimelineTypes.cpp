@@ -459,7 +459,7 @@ bool VTrack::fromJson(const QJsonObject& json)
 
 QJsonObject VSegment::toJson() const
 {
-    QJsonObject json;
+    QJsonObject json{{QStringLiteral("time"), time.toJson()}};
     writeBounds(*this, json);
     return json;
 }
@@ -467,10 +467,13 @@ QJsonObject VSegment::toJson() const
 bool VSegment::fromJson(const QJsonObject& json)
 {
     for (auto it = json.begin(); it != json.end(); ++it)
-        if (it.key() != QStringLiteral("markers")
+        if (it.key() != QStringLiteral("time") && it.key() != QStringLiteral("markers")
             && it.key() != QStringLiteral("exitFollowsContent")) return false;
+    const auto settings = json.contains(QStringLiteral("time"))
+        ? TimeSettings::fromJson(json.value(QStringLiteral("time")).toObject()) : std::optional(TimeSettings{});
     auto bounds = readBounds(json);
-    if (!bounds) return false;
+    if (!settings || !bounds) return false;
+    time = *settings;
     static_cast<TimelineBounds&>(*this) = std::move(*bounds);
     return true;
 }

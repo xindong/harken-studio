@@ -1225,15 +1225,16 @@ ProjectInputCompileResult compileStudioProjectInputForContext(
             if (!timeline) {
                 appendDiagnostic(result, ProjectInputDiagnosticCode::UnsupportedField,
                                  QStringLiteral("Segment timeline is missing"), item, {},
-                                 QStringLiteral("segmentTime"));
+                                 QStringLiteral("time"));
                 continue;
             }
+            const harken::studio::SegmentTimeSpec clock = timeline->clock();
             InputSegmentTimeSpec time;
-            time.kind = timeline->segmentTime.domain == TimelineDomain::Musical
+            time.kind = clock.domain == TimelineDomain::Musical
                 ? SegmentTimeKind::Musical : SegmentTimeKind::Absolute;
-            for (const auto& source : timeline->segmentTime.tempoMap)
+            for (const auto& source : clock.tempoMap)
                 time.tempoMap.push_back({source.tick, source.microsecondsPerQuarter});
-            for (const auto& source : timeline->segmentTime.meterMap)
+            for (const auto& source : clock.meterMap)
                 time.meterMap.push_back({source.tick,
                     static_cast<uint16_t>(source.numerator),
                     static_cast<uint16_t>(source.denominator)});

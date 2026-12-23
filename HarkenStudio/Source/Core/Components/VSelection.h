@@ -71,6 +71,11 @@ public:
 
     bool isPart() const { return frame && !frame->segment.isNull(); }
 
+    bool rowsRepeat() const
+    {
+        return (mode == SelectionMode::Random || mode == SelectionMode::Sequence) && !isPart();
+    }
+
     bool isQueue() const
     {
         return playType == SelectionPlayType::Queue && !isPart()

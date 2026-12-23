@@ -37,7 +37,7 @@ CoordinateResult initialClipDuration(const ProjectItem& track)
 {
     const auto* segment = track.parent() ? track.parent()->comp<VSegment>() : nullptr;
     auto duration = TimelineCoordinates::fromSeconds(
-        1.0, segment ? segment->segmentTime : SegmentTimeSpec{});
+        1.0, segment ? segment->clock() : SegmentTimeSpec{});
     if (duration) duration.value = std::max<int64_t>(1, duration.value);
     return duration;
 }

@@ -4,7 +4,6 @@
 #include "Components/VAction.h"
 #include "Components/VSegment.h"
 #include "Components/VSelection.h"
-#include "Components/VTime.h"
 #include "Components/VTrack.h"
 #include "Components/VVariable.h"
 #include "Core/IPC/IPCServer.h"
@@ -13,7 +12,6 @@
 #include "Core/ObjectRegistry.h"
 #include "Core/PartLayer.h"
 #include "Core/StructureSettlement.h"
-#include "Core/Timeline/TimeInheritance.h"
 #include "Core/Timeline/TimelineCoordinates.h"
 #include "Core/Timeline/TimelineEditing.h"
 #include "LanguageContextService.h"
@@ -21,7 +19,7 @@
 #include "ProjectManager.h"
 #include "Tooling/Harkenizer/Core/CurrentWorldProjectAdapter.h"
 #include "UndoCommands.h"
-#include "Widgets/Common/ValueSegmentedControl.h"
+#include "Widgets/Common/CountSpinBox.h"
 #include "Widgets/GridEditor/DiscreteGridWidget.h"
 #include "Widgets/GridEditor/GridEditorPanel.h"
 #include "Widgets/GridEditor/GridEditorWidget.h"
@@ -48,6 +46,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QRandomGenerator>
@@ -184,10 +183,8 @@ protected:
             });
             QJsonArray children;
             for (const auto& child : item->children()) children.append(child->guid().toString());
-            const auto* time = TimeInheritance::carriesTime(*item) ? item->comp<VTime>() : nullptr;
             objects.insert(item->guid().toString(), QJsonObject{
                 {QStringLiteral("name"), item->name()},
-                {QStringLiteral("effectiveTime"), time ? QJsonValue(time->effective.toJson()) : QJsonValue()},
                 {QStringLiteral("components"), components},
                 {QStringLiteral("children"), children}});
         }
@@ -220,18 +217,6 @@ protected:
             if (const auto* track = item->comp<VTrack>())
                 for (const Clip& clip : track->clips.items)
                     EXPECT_LT(clip.stableOccurrenceOrdinal, track->clips.occurrenceOrdinalHighWater);
-            if (TimeInheritance::carriesTime(*item)) {
-                const auto& time = *item->comp<VTime>();
-                const ProjectItem* source = TimeInheritance::source(*item);
-                if (time.inherit) {
-                    ASSERT_NE(source, nullptr);
-                    EXPECT_EQ(time.effective, source->comp<VTime>()->effective);
-                } else {
-                    EXPECT_EQ(time.effective, time.local);
-                }
-                if (const auto* segment = item->comp<VSegment>())
-                    EXPECT_EQ(segment->segmentTime, time.effective.clock());
-            }
         }
     }
 
@@ -316,7 +301,7 @@ TEST_F(MusicAuthoringTest, ExitFollowsContentUntilItIsEdited)
     auto* first = create(segment, "First", Type::Track);
     auto* second = create(segment, "Second", Type::Track);
     const int64_t empty = exitOf(segment);
-    EXPECT_EQ(empty, TimelineCoordinates::fromSeconds(10.0, segment->comp<VSegment>()->segmentTime).value);
+    EXPECT_EQ(empty, TimelineCoordinates::fromSeconds(10.0, segment->comp<VSegment>()->clock()).value);
 
     auto* intro = create(first, "Intro", Type::Sound);
     auto* tail = create(second, "Tail", Type::Sound);
@@ -370,7 +355,7 @@ TEST_F(MusicAuthoringTest, PartTracksHaveNoMarkersOfTheirOwn)
     EXPECT_EQ(PartLayer::owningSegment(*track), segment);
     EXPECT_FALSE(set(track, "markers", QJsonArray{}).success);
     EXPECT_FALSE(set(track, "exitFollowsContent", true).success);
-    EXPECT_FALSE(set(group, "time", QJsonObject{{QStringLiteral("inherit"), false}}).success);
+    EXPECT_FALSE(set(group, "time", QJsonObject{{QStringLiteral("tempo"), 90}}).success);
     expectSettled();
 
     place(track, create(track, "Theme", Type::Sound), -480, 5760);
@@ -385,41 +370,41 @@ TEST_F(MusicAuthoringTest, PartTracksHaveNoMarkersOfTheirOwn)
     EXPECT_EQ(part.tail, 1440);
 }
 
-TEST_F(MusicAuthoringTest, TimeIsInheritedOnlyFromParentContainers)
+TEST_F(MusicAuthoringTest, OnlySegmentsHaveTimeAndKeepItWhereverTheyGo)
 {
     auto* music = create(nullptr, "Music", Type::Container);
-    auto* inner = create(music, "Inner", Type::Container);
-    auto* segment = create(inner, "Loop", Type::Segment);
+    auto* segment = create(music, "Loop", Type::Segment);
     auto* track = create(nullptr, "Seconds", Type::Track);
-    EXPECT_FALSE(music->comp<VTime>()->inherit);
-    EXPECT_TRUE(segment->comp<VTime>()->inherit);
-    EXPECT_FALSE(set(music, "time", QJsonObject{{QStringLiteral("inherit"), true}}).success);
-    EXPECT_FALSE(set(segment, "time", QJsonObject{{QStringLiteral("tempo"), 90}}).success);
+    const QJsonObject time{{QStringLiteral("tempo"), 90}, {QStringLiteral("timeSignature"), QStringLiteral("3/4")}};
+    for (ProjectItem* item : {music, track}) EXPECT_FALSE(set(item, "time", time).success);
+    EXPECT_FALSE(set(segment, "time", QJsonObject{}).success);
+    EXPECT_FALSE(set(segment, "time", QJsonObject{{QStringLiteral("inherit"), true}}).success);
 
     auto* part = create(segment, "Part", Type::Track);
-    auto* sound = create(part, "Hit", Type::Sound);
-    place(part, sound, 0, 1920);
+    place(part, create(part, "Hit", Type::Sound), 0, 1920);
     const auto clips = part->comp<VTrack>()->clips;
-    expectReversible("change the source tempo", [&] {
-        ASSERT_TRUE(set(music, "time", QJsonObject{{QStringLiteral("tempo"), 90},
-                                                   {QStringLiteral("timeSignature"), QStringLiteral("3/4")}}).success);
-    });
-    EXPECT_EQ(segment->comp<VTime>()->effective.timeSignature(), QStringLiteral("3/4"));
-    EXPECT_NEAR(segment->comp<VTime>()->effective.tempo(), 90.0, 0.001);
+    expectReversible("set the time", [&] { ASSERT_TRUE(set(segment, "time", time).success); });
     EXPECT_EQ(part->comp<VTrack>()->clips, clips);
-
-    expectReversible("lose the source", [&] { ASSERT_TRUE(manager().moveItem(segment, track)); });
-    EXPECT_FALSE(segment->comp<VTime>()->inherit);
-    EXPECT_NEAR(segment->comp<VTime>()->effective.tempo(), 90.0, 0.001);
-    expectReversible("override and edit at once", [&] {
-        ASSERT_TRUE(set(inner, "time", QJsonObject{{QStringLiteral("inherit"), false},
-                                                   {QStringLiteral("tempo"), 128}}).success);
+    expectReversible("change the tempo alone", [&] {
+        ASSERT_TRUE(set(segment, "time", QJsonObject{{QStringLiteral("tempo"), 100}}).success);
     });
-    ASSERT_TRUE(set(inner, "time", QJsonObject{{QStringLiteral("inherit"), true}}).success);
-    ASSERT_TRUE(set(music, "time", QJsonObject{{QStringLiteral("timeSignature"), QStringLiteral("7/8")}}).success);
-    ASSERT_TRUE(set(inner, "time", QJsonObject{{QStringLiteral("inherit"), false},
-                                               {QStringLiteral("tempo"), 100}}).success);
-    EXPECT_EQ(inner->comp<VTime>()->effective.timeSignature(), QStringLiteral("7/8"));
+    const TimeSettings kept = segment->comp<VSegment>()->time;
+    EXPECT_NEAR(kept.tempo(), 100.0, 0.001);
+    EXPECT_EQ(kept.timeSignature(), QStringLiteral("3/4"));
+
+    std::vector<ProjectItem*> copies;
+    expectReversible("duplicate", [&] { ASSERT_EQ(manager().duplicateItems({segment}).size(), 1); });
+    copies.push_back(music->children().back().get());
+    ASSERT_EQ(manager().setClipboard({segment}, ProjectManager::ClipboardOp::Copy), 1);
+    expectReversible("paste at the top level", [&] {
+        const auto items = manager().pasteClipboardAtBucketRoot(QString::fromLatin1(ItemTypeCatalog::kLayersFolderName));
+        ASSERT_EQ(items.size(), 1u);
+        copies.push_back(items.front());
+    });
+    expectReversible("move", [&] { ASSERT_TRUE(manager().moveItem(segment, track)); });
+    copies.push_back(segment);
+    for (const ProjectItem* copy : copies) EXPECT_EQ(copy->comp<VSegment>()->time, kept);
+    expectReopensUnchanged();
 }
 
 TEST_F(MusicAuthoringTest, OnlySoundsAndQueuesLoop)
@@ -465,7 +450,7 @@ TEST_F(MusicAuthoringTest, InspectorOffersWhatCanBeWritten)
         for (const auto& [property, control, value] : {
                  std::tuple{"loopCount", "prop_loopCount", QJsonValue(3)},
                  std::tuple{"playType", "prop_playType", QJsonValue(1)},
-                 std::tuple{"time", "section_time", QJsonValue(QJsonObject{{QStringLiteral("inherit"), false}})}}) {
+                 std::tuple{"time", "section_time", QJsonValue(QJsonObject{{QStringLiteral("tempo"), 90}})}}) {
             SCOPED_TRACE(property);
             const auto editors = panel.findChildren<QWidget*>(QString::fromLatin1(control));
             const bool offered = std::any_of(editors.begin(), editors.end(),
@@ -503,7 +488,7 @@ TEST_F(MusicAuthoringTest, InspectorFollowsAContainerIntoASegment)
     };
     const auto expectOffered = [&](bool value) {
         QApplication::processEvents();
-        for (const char* name : {"prop_playType", "section_time"}) EXPECT_EQ(offered(name), value) << name;
+        EXPECT_EQ(offered("prop_playType"), value);
     };
     expectOffered(true);
     ASSERT_TRUE(manager().moveItem(container, segment));
@@ -512,40 +497,54 @@ TEST_F(MusicAuthoringTest, InspectorFollowsAContainerIntoASegment)
     expectOffered(true);
 }
 
-TEST_F(MusicAuthoringTest, InspectorTimeShowsAndEditsTheEffectiveValue)
+TEST_F(MusicAuthoringTest, InspectorTimeShowsAndEditsTheSegment)
 {
     registerBuiltinInspectorCustomizations();
-    auto* music = create(nullptr, "Music", Type::Container);
-    auto* segment = create(music, "Loop", Type::Segment);
+    auto* segment = create(nullptr, "Loop", Type::Segment);
     InspectorPanel panel;
     panel.showItemInspector(segment);
-    auto* inherit = panel.findChild<QCheckBox*>(QStringLiteral("inherit_Time"));
     auto* tempo = panel.findChild<QDoubleSpinBox*>(QStringLiteral("prop_tempo"));
     auto* numerator = panel.findChild<QSpinBox*>(QStringLiteral("prop_timeSignatureNumerator"));
-    const auto expectShown = [&](bool inherited) {
-        const auto& time = *segment->comp<VTime>();
-        EXPECT_EQ(time.inherit, inherited);
-        EXPECT_EQ(inherit->isChecked(), inherited);
-        EXPECT_EQ(tempo->isEnabled(), !inherited);
-        EXPECT_NEAR(tempo->value(), time.effective.tempo(), 0.001);
-        EXPECT_EQ(numerator->value(), time.effective.numerator);
+    const auto expectShown = [&](double bpm, int beats) {
+        const auto& time = segment->comp<VSegment>()->time;
+        EXPECT_NEAR(time.tempo(), bpm, 0.001);
+        EXPECT_EQ(time.numerator, beats);
+        EXPECT_NEAR(tempo->value(), bpm, 0.001);
+        EXPECT_EQ(numerator->value(), beats);
     };
-    expectShown(true);
-    ASSERT_TRUE(set(music, "time", QJsonObject{{QStringLiteral("tempo"), 97.5},
-                                               {QStringLiteral("timeSignature"), QStringLiteral("7/8")}}).success);
-    expectShown(true);
-    const TimeSettings inherited = segment->comp<VTime>()->effective;
-    expectReversible("turn inherit off", [&] { inherit->click(); });
-    expectShown(false);
-    EXPECT_EQ(segment->comp<VTime>()->effective, inherited);
+    expectShown(120.0, 4);
+    ASSERT_TRUE(set(segment, "time", QJsonObject{{QStringLiteral("tempo"), 97.5},
+                                                 {QStringLiteral("timeSignature"), QStringLiteral("7/8")}}).success);
+    expectShown(97.5, 7);
     expectReversible("edit the tempo", [&] { tempo->setValue(133.0); });
     expectReversible("edit the time signature", [&] { numerator->setValue(5); });
-    expectShown(false);
+    expectShown(133.0, 5);
     ASSERT_TRUE(UndoRedoManager::instance().undo());
-    expectShown(false);
-    expectReversible("inherit again", [&] { inherit->click(); });
-    expectShown(true);
-    EXPECT_EQ(segment->comp<VTime>()->effective, inherited);
+    expectShown(133.0, 7);
+}
+
+TEST_F(MusicAuthoringTest, RowsRepeatWhereverOneRowPlaysAtATime)
+{
+    auto* segment = create(nullptr, "Bars", Type::Segment);
+    auto* list = create(nullptr, "List", Type::Container);
+    auto* part = create(segment, "Part", Type::Container);
+    SelectionListWidget editor;
+    for (ProjectItem* container : {list, part}) {
+        create(container, "Row", container == part ? Type::Track : Type::Sound);
+        for (const auto mode : {SelectionMode::Random, SelectionMode::Sequence, SelectionMode::Match, SelectionMode::Blend})
+            for (const auto playType : {SelectionPlayType::Single, SelectionPlayType::Queue}) {
+                SCOPED_TRACE(testing::Message() << container->name().toStdString() << ' ' << int(mode) << ' ' << int(playType));
+                auto& selection = *container->comp<VSelection>();
+                selection.mode = mode;
+                selection.playType = playType;
+                const bool repeats = container == list && (mode == SelectionMode::Random || mode == SelectionMode::Sequence);
+                EXPECT_EQ(selection.rowsRepeat(), repeats);
+                editor.setBoundItem(nullptr);
+                editor.setBoundItem(container);
+                const auto* header = editor.findChild<QWidget*>(QStringLiteral("selectionChildRepeatHeader"));
+                EXPECT_EQ(!header->isHidden(), repeats);
+            }
+    }
 }
 
 TEST_F(MusicAuthoringTest, QueueRowsEditRepeatInOneStep)
@@ -557,7 +556,7 @@ TEST_F(MusicAuthoringTest, QueueRowsEditRepeatInOneStep)
     SelectionListWidget editor;
     editor.setBoundItem(list);
     const auto controls = [&] {
-        return editor.findChildren<ValueSegmentedControl*>(QStringLiteral("selectionBehaviorRepeat"));
+        return editor.findChildren<CountSpinBox*>(QStringLiteral("selectionBehaviorRepeat"));
     };
     const auto expectShown = [&](uint32_t first, uint32_t second) {
         const auto rows = list->comp<VSelection>()->activeRows();
@@ -565,16 +564,62 @@ TEST_F(MusicAuthoringTest, QueueRowsEditRepeatInOneStep)
         ASSERT_EQ(controls().size(), 2);
         EXPECT_EQ(rows[0].repeat, first);
         EXPECT_EQ(rows[1].repeat, second);
-        for (size_t row = 0; row < rows.size(); ++row) EXPECT_EQ(controls()[row]->value().toUInt(), rows[row].repeat);
+        for (size_t row = 0; row < rows.size(); ++row) EXPECT_EQ(static_cast<uint32_t>(controls()[row]->value()), rows[row].repeat);
     };
     expectShown(1, 1);
-    expectReversible("repeat endlessly", [&] {
-        for (auto* button : controls().front()->findChildren<QToolButton*>())
-            if (button->property("segmentPosition").toString() == QLatin1String("last")) button->click();
-    });
+    expectReversible("repeat endlessly", [&] { controls().front()->stepDown(); });
     expectShown(0, 1);
-    expectReversible("count the repeats", [&] { emit controls().back()->segmentPicked(4); });
+    expectReversible("count the repeats", [&] { controls().back()->setValue(4); });
     expectShown(0, 4);
+}
+
+TEST_F(MusicAuthoringTest, CountsStepAndTypeBetweenEndlessAndNumbers)
+{
+    CountSpinBox count;
+    count.resize(200, 24);
+    count.show();
+    auto& edit = *count.findChild<QLineEdit*>();
+    int commits = 0;
+    QObject::connect(&count, &QSpinBox::valueChanged, [&] { ++commits; });
+    const auto type = [&](const QString& text) {
+        edit.selectAll();
+        edit.insert(text);
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QApplication::sendEvent(&count, &enter);
+    };
+    count.setCount(5);
+    EXPECT_EQ(commits, 0);
+    count.stepBy(-10);
+    EXPECT_EQ(count.value(), 1);
+    count.stepDown();
+    EXPECT_EQ(count.value(), 0);
+    EXPECT_EQ(count.text(), QStringLiteral("Inf"));
+    count.stepDown();
+    EXPECT_EQ(count.value(), 0);
+    count.stepUp();
+    EXPECT_EQ(count.value(), 1);
+    EXPECT_EQ(commits, 3);
+    for (const auto& [text, value] : {std::pair{"12", 12}, std::pair{"inf", 0}, std::pair{"7", 7}, std::pair{"0", 0},
+                                      std::pair{"3", 3}, std::pair{"in", 3}}) {
+        SCOPED_TRACE(text);
+        type(QString::fromLatin1(text));
+        EXPECT_EQ(count.value(), value);
+        EXPECT_EQ(count.text(), value == 0 ? QStringLiteral("Inf") : QString::number(value));
+    }
+    commits = 0;
+    edit.selectAll();
+    edit.insert(QStringLiteral("8"));
+    count.stepUp();
+    EXPECT_EQ(count.value(), 9);
+    EXPECT_EQ(commits, 1);
+    edit.selectAll();
+    edit.insert(QStringLiteral("20"));
+    QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(&count, &escape);
+    EXPECT_EQ(count.text(), QStringLiteral("9"));
+    count.clearFocus();
+    EXPECT_EQ(count.value(), 9);
+    EXPECT_EQ(commits, 1);
 }
 
 TEST_F(MusicAuthoringTest, NoneRowsAreMatchedAndEditedLikeOthers)
@@ -684,7 +729,7 @@ TEST_F(MusicAuthoringTest, MovingTracksBetweenLayersKeepsTheirTiming)
     auto* battle = create(nullptr, "Battle", Type::Segment);
     ASSERT_TRUE(set(battle, "time", QJsonObject{{QStringLiteral("tempo"), 90}}).success);
     const auto toTicks = [&](int64_t nanoseconds) {
-        return TimelineCoordinates::fromNanoseconds(nanoseconds, battle->comp<VSegment>()->segmentTime).value;
+        return TimelineCoordinates::fromNanoseconds(nanoseconds, battle->comp<VSegment>()->clock()).value;
     };
     const auto clip = [&]() -> const Clip& { return seconds->comp<VTrack>()->clips.items.front(); };
 
@@ -760,7 +805,7 @@ TEST_F(MusicAuthoringTest, ImportedAudioBecomesAPartOfItsOwnLength)
     ASSERT_EQ(track.type, Type::Track);
     const Clip& clip = track.comp<VTrack>()->clips.items.front();
     EXPECT_EQ(clip.start, 0);
-    EXPECT_EQ(clip.duration, TimelineCoordinates::fromSeconds(1.0, battle->comp<VSegment>()->segmentTime).value);
+    EXPECT_EQ(clip.duration, TimelineCoordinates::fromSeconds(1.0, battle->comp<VSegment>()->clock()).value);
 }
 
 TEST_F(MusicAuthoringTest, GoingIntoASegmentAndOutAgainKeepsSelectionRowsAndRules)
@@ -815,7 +860,7 @@ TEST_F(MusicAuthoringTest, GoingIntoASegmentAndOutAgainKeepsSelectionRowsAndRule
     for (const auto& child : lead->children()) {
         ASSERT_EQ(child->type, Type::Track);
         EXPECT_EQ(TimelineCoordinates::fromNanoseconds(exitOf(child.get()),
-                      battle->comp<VSegment>()->segmentTime).value, exit);
+                      battle->comp<VSegment>()->clock()).value, exit);
     }
 }
 
@@ -830,7 +875,7 @@ TEST_F(MusicAuthoringTest, PartsKeepTheirPlaceWhenCutIntoAnotherSegment)
     auto* hit = create(high, "Hit", Type::Sound);
     place(high, hit, 960, 1920);
     const auto seconds = [](const ProjectItem* segment, int64_t ticks) {
-        return *TimelineCoordinates::toSeconds(ticks, segment->comp<VSegment>()->segmentTime);
+        return *TimelineCoordinates::toSeconds(ticks, segment->comp<VSegment>()->clock());
     };
     const auto clip = [&]() -> const Clip& { return high->comp<VTrack>()->clips.items.front(); };
     const double start = seconds(slow, clip().start);
@@ -959,6 +1004,8 @@ TEST_F(MusicAuthoringTest, PartsPlacedOnATrackGetAClipOfTheirRealLength)
     EXPECT_EQ(lengthIn(seconds), expected);
     expectReversible("move to a Track with another tempo", [&] { ASSERT_TRUE(manager().moveItem(group, bars)); });
     EXPECT_EQ(lengthIn(bars), 7680);
+    group->comp<VSelection>()->selections.random.shared.entries.front().occurrences.front().repeat = 3;
+    EXPECT_EQ(TimelineEditing::initialClipLength(*seconds, *group), 3 * expected);
 }
 
 TEST_F(MusicAuthoringTest, PartsLeavingTogetherKeepTheSameExit)
@@ -1422,9 +1469,9 @@ TEST_F(MusicAuthoringTest, TransitionSectionShowsExactlyWhileItApplies)
 TEST_F(MusicAuthoringTest, SavedProjectsReadBackUnchanged)
 {
     auto* music = create(nullptr, "Music", Type::Container);
-    ASSERT_TRUE(set(music, "time", QJsonObject{{QStringLiteral("tempo"), 123.5},
-                                               {QStringLiteral("timeSignature"), QStringLiteral("7/8")}}).success);
     auto* segment = create(music, "Loop", Type::Segment);
+    ASSERT_TRUE(set(segment, "time", QJsonObject{{QStringLiteral("tempo"), 123.5},
+                                                 {QStringLiteral("timeSignature"), QStringLiteral("7/8")}}).success);
     auto* part = create(segment, "Part", Type::Track);
     auto* sound = create(part, "Hit", Type::Sound);
     place(part, sound, 0, 9600);
@@ -1491,33 +1538,6 @@ TEST_F(MusicAuthoringTest, ExitNeverFallsBeforeTheContentStart)
     expectReopensUnchanged();
 }
 
-TEST_F(MusicAuthoringTest, CopiesKeepInheritingTime)
-{
-    auto* fast = create(nullptr, "Fast", Type::Container);
-    auto* slow = create(nullptr, "Slow", Type::Container);
-    ASSERT_TRUE(set(fast, "time", QJsonObject{{QStringLiteral("tempo"), 180}}).success);
-    ASSERT_TRUE(set(slow, "time", QJsonObject{{QStringLiteral("tempo"), 60}}).success);
-    auto* segment = create(fast, "Loop", Type::Segment);
-    const auto tempo = [](const ProjectItem* item) { return item->comp<VTime>()->effective.tempo(); };
-    expectReversible("duplicate", [&] { ASSERT_EQ(manager().duplicateItems({segment}).size(), 1); });
-    EXPECT_TRUE(fast->children().back()->comp<VTime>()->inherit);
-    EXPECT_NEAR(tempo(fast->children().back().get()), 180.0, 0.001);
-    ASSERT_EQ(manager().setClipboard({segment}, ProjectManager::ClipboardOp::Copy), 1);
-    expectReversible("paste under another tempo", [&] { ASSERT_EQ(manager().pasteClipboard(slow).size(), 1u); });
-    EXPECT_TRUE(slow->children().back()->comp<VTime>()->inherit);
-    EXPECT_NEAR(tempo(slow->children().back().get()), 60.0, 0.001);
-    std::vector<ProjectItem*> pasted;
-    expectReversible("paste without a source", [&] {
-        const auto items = manager().pasteClipboardAtBucketRoot(QString::fromLatin1(ItemTypeCatalog::kLayersFolderName));
-        ASSERT_EQ(items.size(), 1u);
-        pasted.push_back(items.front());
-    });
-    EXPECT_FALSE(pasted.front()->comp<VTime>()->inherit);
-    EXPECT_NEAR(tempo(pasted.front()), 180.0, 0.001);
-    expectReversible("move under another tempo", [&] { ASSERT_TRUE(manager().moveItem(segment, slow)); });
-    expectReopensUnchanged();
-}
-
 TEST_F(MusicAuthoringTest, CopiedPartsKeepTheTimingTheyWereCopiedWith)
 {
     auto* battle = create(nullptr, "Battle", Type::Segment);
@@ -1543,7 +1563,6 @@ TEST_F(MusicAuthoringTest, CopiedPartsKeepTheTimingTheyWereCopiedWith)
     EXPECT_EQ(track->comp<VTrack>()->clips.items.front().start, second);
     EXPECT_EQ(track->comp<VTrack>()->clips.items.front().duration, second);
     EXPECT_EQ(exitOf(track), 2 * second);
-    EXPECT_NEAR(pasted->comp<VTime>()->effective.tempo(), 120.0, 0.001);
     expectReopensUnchanged();
 }
 
@@ -1555,21 +1574,10 @@ TEST_F(MusicAuthoringTest, TheFirstTrackInASegmentBringsItsMarkers)
     moveMarker(seconds, MarkerKind::Exit, 3 * TimelineCoordinates::kNanosecondsPerSecond);
     auto* battle = create(nullptr, "Battle", Type::Segment);
     expectReversible("enter", [&] { ASSERT_TRUE(manager().moveItem(group, battle)); });
-    const int64_t exit = TimelineCoordinates::fromSeconds(3.0, battle->comp<VSegment>()->segmentTime).value;
+    const int64_t exit = TimelineCoordinates::fromSeconds(3.0, battle->comp<VSegment>()->clock()).value;
     EXPECT_EQ(exitOf(battle), exit);
     EXPECT_FALSE(bounds(battle).exitFollowsContent);
     EXPECT_EQ(group->children().front()->comp<VTrack>()->clips.items.front().duration, exit);
-}
-
-TEST_F(MusicAuthoringTest, PartsLeaveWithTheTempoTheyWerePlayingAt)
-{
-    auto* battle = create(nullptr, "Battle", Type::Segment);
-    ASSERT_TRUE(set(battle, "time", QJsonObject{{QStringLiteral("tempo"), 90}}).success);
-    auto* group = create(battle, "Group", Type::Container);
-    create(group, "Lead", Type::Track);
-    expectReversible("leave", [&] { ASSERT_TRUE(manager().moveItemToBucketRoot(group, QStringLiteral("Layers"))); });
-    EXPECT_NEAR(group->comp<VTime>()->effective.tempo(), 90.0, 0.001);
-    expectReopensUnchanged();
 }
 
 TEST_F(MusicAuthoringTest, ActionsWaitForBarsOnlyWhereThePickupKeepsThemInPlace)
@@ -1703,9 +1711,8 @@ TEST_F(MusicAuthoringTest, RandomEditsStaySettledReversibleAndSaveable)
                 if (item->type == Type::Track && !item->comp<VTrack>()->clips.empty())
                     TimelineEditing::resizeClip(&manager(), item, item->comp<VTrack>()->clips.items.front().clipGuid,
                                                 random.bounded(4) * 480 - 960, 480 * (1 + random.bounded(8)));
-                else if (TimeInheritance::carriesTime(*item))
-                    set(item, "time", QJsonObject{{QStringLiteral("inherit"), false},
-                                                  {QStringLiteral("tempo"), 60 + int(random.bounded(3)) * 60}});
+                else if (item->type == Type::Segment)
+                    set(item, "time", QJsonObject{{QStringLiteral("tempo"), 60 + int(random.bounded(3)) * 60}});
                 break;
             }
             expectSettled();

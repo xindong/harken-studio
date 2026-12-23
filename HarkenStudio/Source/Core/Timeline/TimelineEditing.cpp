@@ -1,12 +1,10 @@
 #include "../ObjectCommand.h"
 #include "TimelineEditing.h"
 
-#include "TimeInheritance.h"
 #include "TimelineCoordinates.h"
 #include "../AuthoringPolicy.h"
 #include "../Components/VSegment.h"
 #include "../Components/VSelection.h"
-#include "../Components/VTime.h"
 #include "../Components/VAudio.h"
 #include "../Components/VMixNode.h"
 #include "../Components/VTrack.h"
@@ -161,7 +159,7 @@ std::optional<FixedLength> fixedContainerLength(const ProjectItem& container)
             [&row](const auto& candidate) { return candidate->guid() == row.childGuid; });
         const auto length = child != container.children().end() ? fixedLength(**child) : std::nullopt;
         if (!length) return std::nullopt;
-        const auto body = repeated(length->body, selection.isQueue() ? row.repeat : 1);
+        const auto body = repeated(length->body, selection.rowsRepeat() ? row.repeat : 1);
         if (!body) return std::nullopt;
         rows.push_back({*body, length->tail});
     }
@@ -205,7 +203,7 @@ std::optional<FixedLength> fixedLength(const ProjectItem& item)
     const int64_t contentEnd = content ? content->end : 0;
     const int64_t exitPoint = exit ? exit->position : contentEnd;
     const auto* segment = item.comp<VSegment>();
-    const SegmentTimeSpec time = segment ? segment->segmentTime : SegmentTimeSpec{};
+    const SegmentTimeSpec time = segment ? segment->clock() : SegmentTimeSpec{};
     const int64_t body = TimelineCoordinates::toNanoseconds(exitPoint, time).value;
     const int64_t end = TimelineCoordinates::toNanoseconds(std::max(contentEnd, exitPoint), time).value;
     return end > 0 ? std::optional(FixedLength{body, end - body}) : std::nullopt;
@@ -356,7 +354,7 @@ SegmentTimeSpec timeSpecForTrackParent(const ProjectItem* parent)
 {
     if (const ProjectItem* segment = PartLayer::owningSegmentUnder(parent))
         if (const auto* timeline = segment->comp<VSegment>())
-            return timeline->segmentTime;
+            return timeline->clock();
     return {};
 }
 
@@ -970,82 +968,43 @@ ActionResult setExitFollowsContent(ProjectManager* projectManager,
     return result;
 }
 
-void applyTime(const QUuid& guid, bool inherit, const std::optional<TimeSettings>& local,
-               const QObject* originator)
+namespace {
+
+void applyTime(const QUuid& guid, const TimeSettings& settings, const QObject* originator = nullptr)
 {
     auto& manager = ProjectManager::instance();
     ProjectItem* item = manager.findItemByGuid(guid);
-    auto* time = item ? item->comp<VTime>() : nullptr;
-    if (!time) return;
-    time->inherit = inherit;
-    time->local = local;
+    auto* segment = item ? item->comp<VSegment>() : nullptr;
+    if (!segment) return;
+    segment->time = settings;
     item->touch();
-    QList<ProjectItem*> changed;
-    TimeInheritance::refresh(*item, [&](ProjectItem& affected) {
-        if (&affected != item) changed.append(&affected);
-    });
     manager.notifyItemPropertyChanged(item, QStringLiteral("time"), originator);
-    for (ProjectItem* affected : changed)
-        manager.notifyItemPropertyChanged(affected, QStringLiteral("time"));
 }
 
-namespace {
-
-ActionResult commitTime(ProjectItem& item, bool inherit, const std::optional<TimeSettings>& local,
-                        const QObject* originator, const QString& undoText)
-{
-    const auto& time = *item.comp<VTime>();
-    ActionResult result;
-    result.success = true;
-    const bool changed = time.inherit != inherit || time.local != local;
-    if (changed) {
-        const QUuid guid = item.guid();
-        result.undoFn = [guid, before = time.inherit, value = time.local] { applyTime(guid, before, value); };
-        result.redoFn = [guid, inherit, local] { applyTime(guid, inherit, local); };
-        result.undoText = undoText;
-        result.authoringWriteSet = QSet<QUuid>{guid};
-        applyTime(guid, inherit, local, originator);
-    }
-    result.data = propertyResult(&item, QStringLiteral("time"), QJsonObject{
-        {QStringLiteral("inherit"), time.inherit},
-        {QStringLiteral("tempo"), time.effective.tempo()},
-        {QStringLiteral("timeSignature"), time.effective.timeSignature()}});
-    return result;
-}
-
-ActionResult requireTime(const ProjectItem* item)
-{
-    if (!item || !TimeInheritance::carriesTime(*item))
-        return failure(CommandError::kNoTimeSettings,
-                       QStringLiteral("Only a Segment, or a Container outside Segments, has Time settings"));
-    ActionResult result;
-    result.success = true;
-    return result;
-}
-
-}
-
-ActionResult setTimeInherited(ProjectManager*, ProjectItem* item, bool inherit, const QObject* originator)
-{
-    if (auto requirement = requireTime(item); !requirement.success) return requirement;
-    if (inherit && !TimeInheritance::source(*item))
-        return failure(CommandError::kNoTimeToInherit,
-                       QStringLiteral("Time can only be inherited from a parent Container that has Time settings"));
-    const auto& time = *item->comp<VTime>();
-    return commitTime(*item, inherit, inherit || time.local ? time.local : std::optional(time.effective),
-                      originator, QStringLiteral("Set Inherit Time"));
 }
 
 ActionResult setTime(ProjectManager*, ProjectItem* item, const TimeSettings& settings, const QObject* originator)
 {
-    if (auto requirement = requireTime(item); !requirement.success) return requirement;
+    const auto* segment = item ? item->comp<VSegment>() : nullptr;
+    if (!segment)
+        return failure(CommandError::kNoTimeSettings, QStringLiteral("Only a Segment has Time settings"));
     if (!settings.isValid())
         return failure(CommandError::kInvalidArguments,
                        QStringLiteral("Tempo must be between 1 and 999 and the time signature must use a power of two up to 32"));
-    if (item->comp<VTime>()->inherit)
-        return failure(CommandError::kTimeInherited,
-                       QStringLiteral("Turn off inherit before editing Time"));
-    return commitTime(*item, false, settings, originator, QStringLiteral("Set Time"));
+    ActionResult result;
+    result.success = true;
+    if (segment->time != settings) {
+        const QUuid guid = item->guid();
+        result.undoFn = [guid, before = segment->time] { applyTime(guid, before); };
+        result.redoFn = [guid, settings] { applyTime(guid, settings); };
+        result.undoText = QStringLiteral("Set Time");
+        result.authoringWriteSet = QSet<QUuid>{guid};
+        applyTime(guid, settings, originator);
+    }
+    result.data = propertyResult(item, QStringLiteral("time"), QJsonObject{
+        {QStringLiteral("tempo"), segment->time.tempo()},
+        {QStringLiteral("timeSignature"), segment->time.timeSignature()}});
+    return result;
 }
 
 }

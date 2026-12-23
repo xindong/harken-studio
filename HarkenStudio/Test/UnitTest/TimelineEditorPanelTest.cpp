@@ -753,29 +753,20 @@ TEST_F(TimelinePartsTest, ClipDragsLandOnTracksAndSkipGroupRows)
     EXPECT_EQ(panel_->clipStart(lane, 0), start + 960);
 }
 
-TEST_F(TimelineEditorPanelTest, InheritedTimeIsReadOnlyAndNamesItsSource)
+TEST_F(TimelineEditorPanelTest, TempoIsAlwaysEditableOnASegment)
 {
     auto& manager = harken::studio::ProjectManager::instance();
     auto* music = manager.createItem(nullptr, QStringLiteral("Music"), harken::studio::ProjectItem::Type::Container);
-    auto* inner = manager.createItem(music, QStringLiteral("Inner"), harken::studio::ProjectItem::Type::Container);
-    auto* loop = manager.createItem(inner, QStringLiteral("Loop"), harken::studio::ProjectItem::Type::Segment);
+    auto* loop = manager.createItem(music, QStringLiteral("Loop"), harken::studio::ProjectItem::Type::Segment);
     ASSERT_NE(loop, nullptr);
     harken::studio::TimelineEditorPanel panel;
     panel.resize(900, 360);
     panel.bindItem(loop);
     panel.show();
     drainEvents();
-    auto* bar = panel.findChild<QWidget*>("timelineSegmentControls");
     auto* tempo = panel.findChild<QDoubleSpinBox*>("timelineTempo");
-    ASSERT_NE(bar, nullptr);
     ASSERT_NE(tempo, nullptr);
-    EXPECT_FALSE(tempo->isVisible());
-    EXPECT_TRUE(bar->toolTip().contains(music->name()));
-    EXPECT_FALSE(panel.setTime({400000, 3, 4}));
-    ASSERT_TRUE(harken::studio::TimelineEditing::setTimeInherited(&manager, loop, false).success);
-    drainEvents();
     EXPECT_TRUE(tempo->isVisible());
-    EXPECT_TRUE(bar->toolTip().isEmpty());
     tempo->setValue(150.0);
     drainEvents();
     EXPECT_EQ(panel.effectiveTimeSpec(0).tempoMap.front().microsecondsPerQuarter, 400000);

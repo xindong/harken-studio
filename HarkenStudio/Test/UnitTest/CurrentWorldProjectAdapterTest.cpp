@@ -258,8 +258,11 @@ TEST(CurrentWorldProjectAdapter, ContentTheEngineCannotPlayYetIsReportedWithoutA
         return selection;
     };
     const std::vector<std::pair<const char*, std::function<void(ProjectItem&)>>> cases{
-        {"repeat", [&](ProjectItem& container) {
+        {"repeat in a queue", [&](ProjectItem& container) {
             queue(container).selections.random.shared.find(1)->repeat = 2;
+        }},
+        {"repeat of a single row", [&](ProjectItem& container) {
+            container.comp<VSelection>()->selections.random.shared.find(1)->repeat = 2;
         }},
         {"fade offset", [&](ProjectItem& container) {
             queue(container).transitions.rules.front().fadeOut.offsetSeconds = 0.5f;

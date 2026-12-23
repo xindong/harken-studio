@@ -7,15 +7,14 @@
 #include "Core/ContainerBehaviorSemantics.h"
 #include "Core/FontManager.h"
 #include "Core/ItemTypeCatalog.h"
-#include "Core/NumericFormat.h"
 #include "Core/PlayablePropertyAuthoringV1.h"
 #include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
 #include "Core/QtControlSkin.h"
+#include "Widgets/Common/CountSpinBox.h"
 #include "Widgets/Common/LayoutDebugTint.h"
 #include "Widgets/Common/ListFooter.h"
 #include "Widgets/Common/TableWidget.h"
-#include "Widgets/Common/ValueSegmentedControl.h"
 #include "Widgets/Selector/ObjectRefNavigation.h"
 #include "Widgets/Selector/ObjectRefWidget.h"
 #include "Widgets/Selector/SelectorWindow.h"
@@ -34,14 +33,13 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
-#include <limits>
 #include <optional>
 
 namespace harken::studio {
 namespace {
 
 constexpr int kWeightColumn = 2;
-constexpr int kRepeatColumn = 3;
+constexpr int kRepeatColumn = 4;
 
 }
 
@@ -175,9 +173,9 @@ void SelectionListWidget::refreshColumns()
     box_->setColumnVisible(kRepeatColumn, repeatVisible_);
     box_->setColumnWeights(QStringLiteral("SelectionChildren.%1%2").arg(
         weightVisible_ ? QStringLiteral("Random") : QStringLiteral("Sequence"),
-        repeatVisible_ ? QStringLiteral(".Queue") : QString()),
-        {0, repeatVisible_ ? 300 : weightVisible_ ? 200 : 400, repeatVisible_ ? 150 : 200, 200,
-         !repeatVisible_ ? 600 : weightVisible_ ? 350 : 500});
+        repeatVisible_ ? QStringLiteral(".Repeat") : QString()),
+        {0, repeatVisible_ ? 300 : weightVisible_ ? 200 : 400, repeatVisible_ ? 150 : 200,
+         !repeatVisible_ ? 600 : weightVisible_ ? 350 : 500, 200});
 }
 
 bool SelectionListWidget::eventFilter(QObject* watched, QEvent* event)
@@ -206,16 +204,16 @@ bool SelectionListWidget::eventFilter(QObject* watched, QEvent* event)
 QWidget* SelectionListWidget::buildHeader()
 {
     box_->setAccessibleName(tr("Selections"));
-    box_->setColumns(QStringLiteral("SelectionChildren.Random.Queue"), {
+    box_->setColumns(QStringLiteral("SelectionChildren.Random.Repeat"), {
         {QStringLiteral("Number"), QStringLiteral("#"), 0},
         {QStringLiteral("Child"), tr("Child"), 300, 0, QStringLiteral("selectionChildHeader")},
         {QStringLiteral("Weight"), tr("Weight"), 150, 0, QStringLiteral("selectionChildWeightHeader")},
-        {QStringLiteral("Repeat"), tr("Repeat"), 200, 0, QStringLiteral("selectionChildRepeatHeader")},
-        {QStringLiteral("Waveform"), tr("Waveform"), 350}
+        {QStringLiteral("Waveform"), tr("Waveform"), 350},
+        {QStringLiteral("Repeat"), tr("Repeat"), 200, 0, QStringLiteral("selectionChildRepeatHeader")}
     });
     box_->headerCell(kRepeatColumn)->setToolTip(tr(
-        "How many times the Queue plays this row before it moves on, each time as a new instance.\n"
-        "A Random Queue draws the row once, however often it repeats: Min Repeat Gap and the shuffled order do not count repeats."));
+        "How many times this row plays each time it is chosen, each time as a new instance.\n"
+        "Repeats are not draws: Min Repeat Gap and the shuffled order do not count them."));
     return box_->header();
 }
 
@@ -321,29 +319,6 @@ QWidget* SelectionListWidget::buildRow(int index, const SelectionEntry& occurren
     weightCell->setVisible(weightVisible_);
     layout->addWidget(weightCell);
 
-    auto* repeatCell = box_->createCell(row);
-    repeatCell->setObjectName(QStringLiteral("selectionChildRepeatCell"));
-    repeatCell->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    auto* repeat = new ValueSegmentedControl(repeatCell);
-    repeat->setObjectName(QStringLiteral("selectionBehaviorRepeat"));
-    repeat->setSegments({
-        {.value = 1, .numeric = true, .numericMin = 1, .numericMax = std::numeric_limits<int>::max()},
-        {.text = kPositiveInfinityText, .value = 0}});
-    repeat->setContext(QStringLiteral("%1/repeat/%2").arg(
-        boundItem_->guid().toString(QUuid::WithoutBraces)).arg(occurrence.stableOccurrenceOrdinal));
-    const auto commitRepeat = [this, generation, ordinal = occurrence.stableOccurrenceOrdinal](const QVariant& value) {
-        if (generation != generation_) return;
-        editOccurrence(ordinal, [&value](SelectionEntry& entry) { entry.repeat = value.toUInt(); });
-    };
-    connect(repeat, &ValueSegmentedControl::segmentPicked, this, commitRepeat);
-    connect(repeat, &ValueSegmentedControl::numericEditEnded, this, [this, repeat, commitRepeat](bool committed) {
-        if (committed) commitRepeat(repeat->value());
-    });
-    repeat->setEnabled(canEditTable());
-    repeatCell->addWidget(repeat);
-    repeatCell->setVisible(repeatVisible_);
-    layout->addWidget(repeatCell);
-
     auto* activeSourceCell = box_->createCell(row);
     activeSourceCell->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto* activeSource = new ActiveSourcePreview(child->guid(), activeSourceCell);
@@ -352,8 +327,23 @@ QWidget* SelectionListWidget::buildRow(int index, const SelectionEntry& occurren
     activeSourceCell->addWidget(activeSource);
     layout->addWidget(activeSourceCell);
 
+    auto* repeatCell = box_->createCell(row);
+    repeatCell->setObjectName(QStringLiteral("selectionChildRepeatCell"));
+    repeatCell->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto* repeat = new CountSpinBox(repeatCell);
+    repeat->setObjectName(QStringLiteral("selectionBehaviorRepeat"));
+    connect(repeat, &QSpinBox::valueChanged, this,
+            [this, generation, ordinal = occurrence.stableOccurrenceOrdinal](int value) {
+        if (generation != generation_) return;
+        editOccurrence(ordinal, [value](SelectionEntry& entry) { entry.repeat = static_cast<uint32_t>(value); });
+    });
+    repeat->setEnabled(canEditTable());
+    repeatCell->addWidget(repeat);
+    repeatCell->setVisible(repeatVisible_);
+    layout->addWidget(repeatCell);
+
     rowWidgets_.push_back(row);
-    box_->registerRow(row, {number, childCell, weightCell, repeatCell, activeSourceCell});
+    box_->registerRow(row, {number, childCell, weightCell, activeSourceCell, repeatCell});
     return row;
 }
 
@@ -532,7 +522,7 @@ void SelectionListWidget::refreshValues()
     const auto* selection = boundItem_ ? boundItem_->comp<VSelection>() : nullptr;
     if (!selection) return;
     const auto table = modeTable();
-    const bool sequence = selection->mode == SelectionMode::Sequence;
+    const bool sequenceQueue = selection->mode == SelectionMode::Sequence && selection->isQueue();
     std::optional<int> endlessRow;
     for (QWidget* row : rowWidgets_) {
         const uint32_t ordinal = row->property("stableOccurrenceOrdinal").toUInt();
@@ -545,12 +535,12 @@ void SelectionListWidget::refreshValues()
             ContainerBehaviorSemantics::kMaxChildWeight);
         weight->setValue(
             ContainerBehaviorSemantics::effectiveChildWeight(*selection, ordinal, displayedPlatform()));
-        auto* repeat = row->findChild<ValueSegmentedControl*>(QStringLiteral("selectionBehaviorRepeat"));
-        repeat->setValue(occurrence->repeat);
+        auto* repeat = row->findChild<CountSpinBox*>(QStringLiteral("selectionBehaviorRepeat"));
+        repeat->setCount(occurrence->repeat);
         const bool endless = repeatVisible_ && occurrence->repeat == 0;
         repeat->setToolTip(!endless ? QString()
-            : sequence ? tr("Repeats endlessly: the Queue stays on this row and never reaches the rows after it.")
-                       : tr("Repeats endlessly: once the Queue draws this row, it stays on it."));
+            : sequenceQueue ? tr("Repeats endlessly: the Queue stays on this row and never reaches the rows after it.")
+                            : tr("Repeats endlessly: once this row is chosen, it plays until it is stopped."));
 
         const QString unreached = endlessRow
             ? tr("Never reached: row %1 repeats endlessly.").arg(*endlessRow) : QString();
@@ -559,7 +549,7 @@ void SelectionListWidget::refreshValues()
             unreached.isEmpty() ? QString() : QStringLiteral("warning"));
         number->setToolTip(unreached.isEmpty() ? tr("Move Row") : unreached);
         row->findChild<ObjectRefWidget*>(QStringLiteral("selectionChildObject"))->setSupplementalToolTip(unreached);
-        if (endless && sequence && !endlessRow) endlessRow = row->property("rowIndex").toInt() + 1;
+        if (endless && sequenceQueue && !endlessRow) endlessRow = row->property("rowIndex").toInt() + 1;
     }
 }
 
@@ -622,7 +612,7 @@ void SelectionListWidget::rebuildRows()
             selectRow(index);
         ++index;
     }
-    if (const auto* repeat = rows_->findChild<ValueSegmentedControl*>(QStringLiteral("selectionBehaviorRepeat")))
+    if (const auto* repeat = rows_->findChild<CountSpinBox*>(QStringLiteral("selectionBehaviorRepeat")))
         box_->setColumnMinimumWidth(kRepeatColumn, repeat->minimumSizeHint().width()
             + repeat->parentWidget()->minimumSizeHint().width());
     box_->refreshLayout();

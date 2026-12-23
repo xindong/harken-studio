@@ -1,7 +1,5 @@
 #include "TimeSettings.h"
 
-#include "../Components/VTime.h"
-
 #include <cmath>
 
 namespace harken::studio {
@@ -65,27 +63,6 @@ std::optional<TimeSettings> TimeSettings::fromJson(const QJsonObject& json)
                                 static_cast<int32_t>(integer("numerator")),
                                 static_cast<int32_t>(integer("denominator"))};
     return json.size() == 3 && settings.isValid() ? std::optional(settings) : std::nullopt;
-}
-
-QJsonObject VTime::toJson() const
-{
-    QJsonObject json{{QStringLiteral("inherit"), inherit}};
-    if (local) json.insert(QStringLiteral("local"), local->toJson());
-    return json;
-}
-
-bool VTime::fromJson(const QJsonObject& json)
-{
-    if (!json.value(QStringLiteral("inherit")).isBool()) return false;
-    std::optional<TimeSettings> parsed;
-    if (json.contains(QStringLiteral("local"))) {
-        parsed = TimeSettings::fromJson(json.value(QStringLiteral("local")).toObject());
-        if (!parsed) return false;
-    }
-    inherit = json.value(QStringLiteral("inherit")).toBool();
-    local = parsed;
-    effective = local.value_or(TimeSettings{});
-    return true;
 }
 
 }

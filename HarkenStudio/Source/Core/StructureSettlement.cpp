@@ -2,11 +2,9 @@
 
 #include "Components/VSegment.h"
 #include "Components/VSelection.h"
-#include "Components/VTime.h"
 #include "Components/VTrack.h"
 #include "PartLayer.h"
 #include "ProjectManager.h"
-#include "Timeline/TimeInheritance.h"
 #include "Timeline/TimelineCoordinates.h"
 #include "Timeline/TimelineEditing.h"
 #include "UndoCommands.h"
@@ -184,18 +182,6 @@ void StructureSettlement::release()
     if (--held_ == 0) UndoRedoManager::instance().settle();
 }
 
-void StructureSettlement::replayed()
-{
-    auto& manager = ProjectManager::instance();
-    for (const QUuid& guid : std::exchange(arrived_, {}))
-        if (ProjectItem* item = manager.findItemByGuid(guid))
-            TimeInheritance::refresh(*item, [&manager](ProjectItem& changed) {
-                manager.notifyItemPropertyChanged(&changed, QStringLiteral("time"));
-            });
-    changed_.clear();
-    drafted_.clear();
-}
-
 void StructureSettlement::settle()
 {
     if (held_ > 0) return;
@@ -302,24 +288,6 @@ void StructureSettlement::convert(const std::vector<ProjectItem*>& roots,
     auto& manager = ProjectManager::instance();
     Steps steps;
 
-    for (ProjectItem* root : roots) {
-        visitTree(*root, [&](ProjectItem& item) {
-            const auto* time = item.comp<VTime>();
-            if (!time || !time->inherit || !TimeInheritance::carriesTime(item) || TimeInheritance::source(item))
-                return;
-            const auto* selection = item.comp<VSelection>();
-            const ProjectItem* left = selection && selection->isPart() && !selection->frame->time
-                ? manager.findItemByGuid(selection->frame->segment) : nullptr;
-            steps.run({item.guid()}, [guid = item.guid(), local = time->local] { TimelineEditing::applyTime(guid, true, local); },
-                      [guid = item.guid(), local = left ? left->comp<VTime>()->effective : time->effective] {
-                          TimelineEditing::applyTime(guid, false, local);
-                      });
-        });
-        TimeInheritance::refresh(*root, [&manager](ProjectItem& item) {
-            manager.notifyItemPropertyChanged(&item, QStringLiteral("time"));
-        });
-    }
-
     std::vector<ProjectItem*> moved;
     std::vector<ProjectItem*> created;
     QSet<QUuid> visited;
@@ -364,8 +332,8 @@ void StructureSettlement::convert(const std::vector<ProjectItem*>& roots,
         ProjectItem* from = track.frame->time ? nullptr : manager.findItemByGuid(track.frame->segment);
         ProjectItem* to = PartLayer::owningSegment(*item);
         const SegmentTimeSpec fromTime = track.frame->segment.isNull() ? SegmentTimeSpec{}
-            : from ? from->comp<VSegment>()->segmentTime : track.frame->time.value_or(SegmentTimeSpec{});
-        const SegmentTimeSpec toTime = to ? to->comp<VSegment>()->segmentTime : SegmentTimeSpec{};
+            : from ? from->comp<VSegment>()->clock() : track.frame->time.value_or(SegmentTimeSpec{});
+        const SegmentTimeSpec toTime = to ? to->comp<VSegment>()->clock() : SegmentTimeSpec{};
         TrackState after{TimelineEditing::convertClipLedger(track.clips, fromTime, toTime).value_or(track.clips),
                          {}, LayerFrame{to ? to->guid() : QUuid{}, {}, {}}};
         if (!to) {

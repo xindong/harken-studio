@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Component.h"
+#include "../Timeline/TimeSettings.h"
 #include "../Timeline/TimelineTypes.h"
 
 namespace harken::studio {
@@ -15,7 +16,8 @@ public:
     QJsonObject toJson() const override;
     bool fromJson(const QJsonObject& json) override;
 
-    SegmentTimeSpec segmentTime = SegmentTimeSpec::musical();
+    TimeSettings time;
+    SegmentTimeSpec clock() const { return time.clock(); }
 };
 
 }

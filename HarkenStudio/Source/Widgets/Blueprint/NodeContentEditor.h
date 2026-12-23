@@ -38,10 +38,9 @@ public:
     static int labelWidth(NodeContentFields fields);
     void setValues(const NodeContentInfo& info);
     void setFields(NodeContentFields fields);
-    void setContext(const QString& context);
     void setRouteGainMode(bool enabled);
     void prepareForReuse(const NodeContentInfo& info, NodeContentFields fields,
-                         int labelWidth, bool routeGain, const QString& context);
+                         int labelWidth, bool routeGain);
     bool routeGainMode() const { return routeGainMode_; }
     bool isDragHandleAt(const QPoint& position) const;
     bool beginValueEditingAt(const QPoint& position);

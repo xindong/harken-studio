@@ -19,7 +19,7 @@
     },
     "Segment": {
       "title": "Segment",
-      "body": "让几条声部共用一条音乐时间轴。0 点是 Entry，也就是正文的第一拍；Entry 之前是弱起，Exit 之后是尾音。Exit 跟随内容末尾，直到你移动或删除它。\n\nTempo 与 Time Signature 在 Time 中设置，或从上级 Container 继承。"
+      "body": "让几条声部共用一条音乐时间轴。0 点是 Entry，也就是正文的第一拍；Entry 之前是弱起，Exit 之后是尾音。Exit 跟随内容末尾，直到你移动或删除它。\n\nTempo 与 Time Signature 在 Time 中设置，每个 Segment 各有自己的值。"
     },
     "Layer": {
       "title": "Layer",
@@ -82,7 +82,7 @@
     },
     "audio.loopCount": {
       "title": "Loop",
-      "body": "播放总次数：1 为一次，Inf 持续循环直到停止。Sound 重复整段音频，首尾相接。",
+      "body": "播放总次数：1 为一次，从 1 再往下调就是 Inf，持续循环直到停止。Sound 重复整段音频，首尾相接。",
       "byType": {
         "Container": "Queue 把整个列表播放几遍，每一遍都包含各行的 Repeat。只想重复其中一项时，用那一行的 Repeat。"
       }
@@ -149,7 +149,7 @@
     },
     "selection.selections": {
       "title": "Selections",
-      "body": "Waveform 显示子 Sound 在当前平台和语言下使用的音源。\n\nRandom 的 Frequency 控制抽中概率（0 表示不参与），Order 影响打乱后的先后顺序；Sequence 按列表顺序播放。Queue 的 Repeat 是这一行连续播放几次再往下走，每次都重新开始；Inf 停在这一行，后面的行不再轮到。Random Queue 抽中一行之后的 Repeat 不算抽取，不影响 Min Repeat Gap。\n\nMatch 用 Variable 条件选中一行。None 行照常参与匹配，命中时不播放。\n\nBlend 的每个混合行为子对象设置独立的 0–100% 增益曲线，不做归一化；曲线横向范围之外增益为 0%，未设置 Variable 的行贡献 100%。同一子对象出现在多行时共用一份播放，各行增益相乘。"
+      "body": "Waveform 显示子 Sound 在当前平台和语言下使用的音源。\n\nRandom 的 Frequency 控制抽中概率（0 表示不参与），Order 影响打乱后的先后顺序；Sequence 按列表顺序播放。Repeat 是这一行每次被选中时连续播放几次，每次都重新开始，播完后 Single 结束，Queue 往下走；Inf 停在这一行，直到被停止。重复不算抽取，不影响 Min Repeat Gap。\n\nMatch 用 Variable 条件选中一行。None 行照常参与匹配，命中时不播放。\n\nBlend 的每个混合行为子对象设置独立的 0–100% 增益曲线，不做归一化；曲线横向范围之外增益为 0%，未设置 Variable 的行贡献 100%。同一子对象出现在多行时共用一份播放，各行增益相乘。"
     },
     "selection.behavior": {
       "title": "Behavior",
@@ -197,19 +197,19 @@
     },
     "selection.playType": {
       "title": "Play Type",
-      "body": "Random 与 Sequence：Single 每次触发选择一项；Queue 依次播放整个列表，一项播完就按 Transitions 交接到下一项。Random Queue 按 Order 权重打乱顺序，每轮每行抽中一次；Sequence Queue 按列表顺序播放。\n\nBlend：Simultaneous 让全部子对象一起开播，Variable 只改变增益；By Region 在 Variable 进入一个子对象的曲线范围时，让它从 Entry 开始播放，离开时停止。\n\nSegment 之内的 Container 没有这一项。"
+      "body": "Random 与 Sequence：Single 每次触发选择一项，按这一行的 Repeat 播放，每次之间从 Exit 直接接到 Entry，不经过 Transitions；Queue 依次播放整个列表，一项播完就按 Transitions 交接到下一项。Random Queue 按 Order 权重打乱顺序，每轮每行抽中一次；Sequence Queue 按列表顺序播放。\n\nBlend：Simultaneous 让全部子对象一起开播，Variable 只改变增益；By Region 在 Variable 进入一个子对象的曲线范围时，让它从 Entry 开始播放，离开时停止。\n\nSegment 之内的 Container 没有这一项。"
     },
-    "time.tempo": {
+    "segmenttimeline.time": {
+      "title": "Time",
+      "body": "Segment 的 Tempo 与 Time Signature，所有平台相同，也可以在 Segment 的时间轴上修改。改变速度时，片段与 Marker 保持在原来的小节和拍上。"
+    },
+    "segmenttimeline.tempo": {
       "title": "Tempo",
-      "body": "每分钟的四分音符数。改变速度时，片段与 Marker 保持在原来的小节和拍上。Container 自己没有时间轴，这里的值只供下级继承。"
+      "body": "每分钟的四分音符数。改变速度时，片段与 Marker 保持在原来的小节和拍上。"
     },
-    "time.timeSignature": {
+    "segmenttimeline.timeSignature": {
       "title": "Time Signature",
       "body": "每小节几拍，以几分音符为一拍。影响小节线、吸附，以及 Next Measure 等到哪里。"
-    },
-    "time.time": {
-      "title": "Time",
-      "body": "Segment 的 Tempo 与 Time Signature，所有平台相同。打开 Inherit 时使用上级 Container 的值；上面没有这样的 Container 时，只能在这里设置。关闭 Inherit 后回到这里之前设过的值，没设过就沿用当前的值。\n\nContainer 自己没有时间轴，它的 Time 只供下级继承。改变速度时，片段与 Marker 保持在原来的小节和拍上。"
     }
   },
   "panels": {
@@ -451,7 +451,7 @@
     },
     "timeline.tempo": {
       "title": "Tempo",
-      "body": "这个 Segment 实际使用的 Tempo 与 Time Signature。继承时只显示来源，不能在这里修改：到来源 Container 上修改，或在 Inspector 的 Time 中关闭 Inherit。"
+      "body": "这个 Segment 的 Tempo 与 Time Signature，与 Inspector 中的 Time 相同。改变速度时，片段与 Marker 保持在原来的小节和拍上。"
     },
     "timeline.parts": {
       "title": "Parts",

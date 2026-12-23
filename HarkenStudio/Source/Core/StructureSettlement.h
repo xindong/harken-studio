@@ -30,7 +30,6 @@ public:
     void clipDrafted(const ProjectItem& track, const Clip& clip);
     void clear();
     void settle();
-    void replayed();
     void hold() { ++held_; }
     void release();
 

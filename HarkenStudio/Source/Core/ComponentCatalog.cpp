@@ -21,7 +21,6 @@ constexpr ComponentFacts kComponentFacts[] = {
     { ComponentType::Sound,        "sound" },
     { ComponentType::Effect,       "effect" },
     { ComponentType::Conversion,   "conversion" },
-    { ComponentType::Time,         "time" },
 };
 
 constexpr char kUnknownName[] = "unknown";
@@ -51,14 +50,14 @@ std::optional<ComponentType> parseComponentName(const QString& name)
     return std::nullopt;
 }
 
-const std::array<ComponentType, 14>& allComponentTypes()
+const std::array<ComponentType, 13>& allComponentTypes()
 {
-    static const std::array<ComponentType, 14> types = {
+    static const std::array<ComponentType, 13> types = {
         ComponentType::MixNode, ComponentType::Audio, ComponentType::Selection,
         ComponentType::Bus, ComponentType::Action, ComponentType::Variable,
         ComponentType::Attenuation, ComponentType::Spatial, ComponentType::Track,
         ComponentType::Segment, ComponentType::Sound, ComponentType::Effect,
-        ComponentType::Conversion, ComponentType::Time,
+        ComponentType::Conversion,
     };
     return types;
 }

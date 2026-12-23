@@ -482,14 +482,15 @@ bool buildDefinitionNode(ProjectItem& item, const ProjectIndex& index,
             setError(error, QStringLiteral("Segment timeline is unavailable"));
             return false;
         }
+        const SegmentTimeSpec clock = timeline->clock();
         harken::studio::project_schema::InputSegmentTimeSpec time;
-        time.kind = timeline->segmentTime.domain == TimelineDomain::Musical
+        time.kind = clock.domain == TimelineDomain::Musical
             ? harken::studio::project_schema::SegmentTimeKind::Musical
             : harken::studio::project_schema::SegmentTimeKind::Absolute;
-        for (const TempoPoint& source : timeline->segmentTime.tempoMap)
+        for (const TempoPoint& source : clock.tempoMap)
             time.tempoMap.push_back({source.tick,
                                      source.microsecondsPerQuarter});
-        for (const MeterPoint& source : timeline->segmentTime.meterMap) {
+        for (const MeterPoint& source : clock.meterMap) {
             if (source.numerator < 0 || source.numerator > UINT16_MAX
                 || source.denominator < 0 || source.denominator > UINT16_MAX) {
                 setError(error, QStringLiteral("Segment meter is invalid"));

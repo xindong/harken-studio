@@ -391,21 +391,6 @@ harken--studio--PlaybackControls QToolButton[flatIconButton="true"][playing="tru
     background: @toolPlayBackground@;
 }
 
-/* Inline editor of a numeric segment: it sits inside the segment button, so it
-   carries no box of its own -- the segment's own border and fill stay in charge
-   and the text simply becomes editable in place. */
-QLineEdit[fieldRole="segmentInline"],
-QLineEdit[fieldRole="segmentInline"]:focus {
-    background: transparent;
-    border: none;
-    border-radius: 0px;
-    padding: 0px;
-    min-height: 0px;
-    max-height: 16777215px;
-    color: @textPrimary@;
-}
-QLineEdit[fieldRole="segmentInline"]:disabled { color: @disabled:textPrimary@; }
-
 /* --- Flat Icon Buttons (opt-in via flatIconButton property) -------------- */
 
 QAbstractButton[flatIconButton="true"] {
@@ -1403,10 +1388,6 @@ QWidget#NodeContentEditor QAbstractSpinBox {
     max-height: 16777215px;
 }
 
-QWidget#NodeContentEditor QToolButton[segmentedControl="true"] {
-    min-height: 0px;
-}
-
 /* Blueprint status bar */
 #BlueprintStatusBar {
     background-color: transparent;
@@ -1692,8 +1673,6 @@ QLabel[textRole="warning"]:disabled { color: @disabled:warning@; }
 QLabel[textRole="error"]:disabled { color: @disabled:error@; }
 QLabel[nodeContentRole="label"]:disabled { color: @disabled:nodeContentLabel@; }
 QLabel[nodeContentRole="value"]:disabled { color: @disabled:nodeContentValue@; }
-QLabel[onSwitchTarget="true"], QToolButton[onSwitchTarget="true"] { color: @textPrimary@; }
-QLabel[onSwitchTarget="true"]:disabled, QToolButton[onSwitchTarget="true"]:disabled { color: @disabled:textPrimary@; }
 QWidget[fieldRole="preview"],
 harken--studio--ObjectRefWidget {
     background-color: @inputBackground@;

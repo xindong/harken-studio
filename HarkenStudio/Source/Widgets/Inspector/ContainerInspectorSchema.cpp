@@ -1,7 +1,6 @@
 
 #include "ContainerInspectorSchema.h"
 #include "ContentObjectSchemaRows.h"
-#include "TimeFieldSchema.h"
 #include "Core/ProjectTypes.h"
 #include "Core/Components/VSelection.h"
 #include "Core/ContainerBehaviorSemantics.h"
@@ -42,7 +41,6 @@ const PropertySchema& containerInspectorSchema()
         };
         rows.push_back(std::move(behavior));
         rows.push_back(loopInspectorDescriptor(PropertySection::Selection));
-        rows.push_back(timeInspectorDescriptor());
         return rows;
     }();
     return s;

@@ -6,13 +6,11 @@
 
 class QComboBox;
 class QDoubleSpinBox;
-class QLabel;
 class QSpinBox;
 
 namespace harken::studio {
 
 struct ProjectItem;
-class ElidedLabel;
 class ThemeManager;
 
 class TimelineTimeBar final : public QWidget
@@ -32,10 +30,6 @@ private:
     QDoubleSpinBox* tempo_ = nullptr;
     QSpinBox* numerator_ = nullptr;
     QComboBox* denominator_ = nullptr;
-    QLabel* tempoValue_ = nullptr;
-    QLabel* signatureValue_ = nullptr;
-    ElidedLabel* source_ = nullptr;
-    QList<QWidget*> editors_;
 };
 
 }

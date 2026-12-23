@@ -360,9 +360,6 @@
         "spatial": {
           "$ref": "#/$defs/spatialComponent"
         },
-        "time": {
-          "$ref": "#/$defs/timeComponent"
-        },
         "tracktimeline": {
           "$ref": "#/$defs/trackTimelineComponent"
         },
@@ -577,9 +574,6 @@
         },
         "spatial": {
           "$ref": "#/$defs/definitionSpatialComponent"
-        },
-        "time": {
-          "$ref": "#/$defs/timeComponent"
         },
         "tracktimeline": {
           "$ref": "#/$defs/trackTimelineComponent"
@@ -2066,6 +2060,9 @@
             "$ref": "#/$defs/marker"
           },
           "type": "array"
+        },
+        "time": {
+          "$ref": "#/$defs/timeSettings"
         }
       },
       "type": "object"
@@ -2752,21 +2749,6 @@
         "type": "string"
       },
       "type": "array"
-    },
-    "timeComponent": {
-      "additionalProperties": false,
-      "properties": {
-        "inherit": {
-          "type": "boolean"
-        },
-        "local": {
-          "$ref": "#/$defs/timeSettings"
-        }
-      },
-      "required": [
-        "inherit"
-      ],
-      "type": "object"
     },
     "timeSettings": {
       "additionalProperties": false,

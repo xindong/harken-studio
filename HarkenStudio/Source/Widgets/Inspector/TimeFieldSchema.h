@@ -1,9 +1,8 @@
 #pragma once
 
-#include "Core/Components/VTime.h"
+#include "Core/Components/VSegment.h"
 #include "Core/ProjectTypes.h"
 #include "Core/PropertyDescriptor.h"
-#include "Core/Timeline/TimeInheritance.h"
 
 #include <QVariantMap>
 
@@ -18,22 +17,19 @@ namespace harken::studio {
 inline PropertyDescriptor timeInspectorDescriptor()
 {
     return {
-        .field="time", .ownerComponent=ComponentType::Time, .type=PropType::Struct, .label="Time",
+        .field="time", .ownerComponent=ComponentType::Segment, .type=PropType::Struct, .label="Time",
         .section=PropertySection::Time, .flags={.serialize=false},
         .elementSchema={
-            {.field="inherit", .type=PropType::Bool, .label="Inherit"},
             {.field="tempo", .type=PropType::Float, .label="Tempo",
              .min=TimeSettings::kMinTempo, .max=TimeSettings::kMaxTempo, .decimals=3},
             {.field="timeSignature", .type=PropType::String, .label="Time Signature"},
         },
         .getItem=[](const ProjectItem* item) -> QVariant {
-            const auto* time = item ? item->comp<VTime>() : nullptr;
-            if (!time) return {};
-            return QVariantMap{{QStringLiteral("inherit"), time->inherit},
-                               {QStringLiteral("tempo"), time->effective.tempo()},
-                               {QStringLiteral("timeSignature"), time->effective.timeSignature()}};
+            const auto* segment = item ? item->comp<VSegment>() : nullptr;
+            if (!segment) return {};
+            return QVariantMap{{QStringLiteral("tempo"), segment->time.tempo()},
+                               {QStringLiteral("timeSignature"), segment->time.timeSignature()}};
         },
-        .appliesTo=TimeInheritance::carriesTime,
     };
 }
 

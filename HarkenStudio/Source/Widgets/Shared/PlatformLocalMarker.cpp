@@ -1,5 +1,6 @@
 #include "PlatformLocalMarker.h"
 
+#include "Core/NumericFormat.h"
 #include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
 #include "Core/PropertyDescriptor.h"
@@ -273,8 +274,7 @@ std::function<QString(const QVariant&)> PlatformLocalMarker::formatterFor(const 
             return target ? target->name() : tr("Missing");
         }
         if (descriptor.type == PropType::Bool) return value.toBool() ? tr("On") : tr("Off");
-        for (const auto& segment : descriptor.segments)
-            if (!segment.numeric && segment.value.toDouble() == value.toDouble()) return segment.text;
+        if (descriptor.flags.endless && value.toUInt() == 0) return kPositiveInfinityText;
         const int decimals = descriptor.type == PropType::Int ? 0 : descriptor.decimals;
         return QString::number(value.toDouble() * descriptor.displayScale, 'f', decimals) + descriptor.unit;
     };

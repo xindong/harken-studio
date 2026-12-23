@@ -5,7 +5,7 @@
 #include "Core/QtControlSkin.h"
 #include "Widgets/Common/LayoutDebugTint.h"
 #include "Widgets/Common/SegmentedControl.h"
-#include "Widgets/Common/ValueSegmentedControl.h"
+#include "Widgets/Common/CountSpinBox.h"
 #include "Widgets/Common/ParameterSlider.h"
 #include "Widgets/Common/NumericToolTip.h"
 #include "Widgets/Common/ParameterBinding.h"
@@ -174,26 +174,11 @@ void WidgetFactory::registerBuiltins()
         return control;
     };
 
-    creators_["value_segmented"] = [](const QJsonObject& cfg, QWidget* parent) -> QWidget* {
-        auto* control = new ValueSegmentedControl(parent);
-        const QString objectName = cfg.value(QStringLiteral("objectName")).toString();
-        if (!objectName.isEmpty())
-            control->setObjectName(objectName);
-        std::vector<SegmentSpec> specs;
-        for (const auto& value : cfg.value(QStringLiteral("segments")).toArray()) {
-            const QJsonObject segment = value.toObject();
-            SegmentSpec spec;
-            spec.text = segment.value(QStringLiteral("text")).toString();
-            spec.value = segment.value(QStringLiteral("value")).toVariant();
-            spec.numeric = segment.value(QStringLiteral("numeric")).toBool();
-            if (segment.contains(QStringLiteral("numericMin")))
-                spec.numericMin = segment.value(QStringLiteral("numericMin")).toVariant();
-            if (segment.contains(QStringLiteral("numericMax")))
-                spec.numericMax = segment.value(QStringLiteral("numericMax")).toVariant();
-            specs.push_back(spec);
-        }
-        control->setSegments(specs);
-        return control;
+    creators_["count_spinbox"] = [](const QJsonObject& cfg, QWidget* parent) -> QWidget* {
+        auto* count = new CountSpinBox(parent);
+        count->setObjectName(cfg.value(QStringLiteral("objectName")).toString());
+        count->setMaximum(cfg.value(QStringLiteral("max")).toInt(count->maximum()));
+        return count;
     };
 
     creators_["bus_selector"] = [](const QJsonObject& cfg, QWidget* parent) -> QWidget* {

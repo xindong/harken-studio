@@ -69,10 +69,8 @@
 #include "SoundSourceSemantics.h"
 #include "Components/VTrack.h"
 #include "Components/VSegment.h"
-#include "Components/VTime.h"
 #include "LayerState.h"
 #include "PartLayer.h"
-#include "Timeline/TimeInheritance.h"
 #include "Timeline/TimelineCoordinates.h"
 #include "Timeline/TimelineEditing.h"
 #include "ActionStepUtils.h"
@@ -900,7 +898,7 @@ ProjectManager::ProjectManager(QObject* parent)
     connect(&m_fileWatcher, &FileWatcher::packExternallyModified, this, &ProjectManager::packExternallyModified);
     UndoRedoManager::instance().setSettlement(
         [this] { if (m_currentProject) structure_.settle(); },
-        [this] { if (m_currentProject) structure_.replayed(); });
+        [this] { if (m_currentProject) structure_.clear(); });
     initializeRuntimeSync();
     connect(this, &ProjectManager::packExternallyModified, this, [this](const QString& path) {
         if (!m_currentProject) return;
@@ -3004,17 +3002,8 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
         conversion->config = ConversionDefaults::newConfig();
     if (auto* variable = newItem->comp<VVariable>())
         VariableSemantics::initializeNewVariable(*variable, variableKind);
-    if (auto* time = newItem->comp<VTime>()) {
-        const bool part = type == ProjectItem::Type::Container && PartLayer::owningSegmentUnder(parent);
-        time->inherit = part || (parent && parent->type == ProjectItem::Type::Container
-                                 && TimeInheritance::carriesTime(*parent));
-        time->effective = TimeInheritance::settingsFor(parent);
-        if (!time->inherit) time->local = time->effective;
-    }
-    if (auto* segment = newItem->comp<VSegment>()) {
-        segment->segmentTime = newItem->comp<VTime>()->effective.clock();
-        static_cast<TimelineBounds&>(*segment) = TimelineEditing::initialBounds(segment->segmentTime);
-    }
+    if (auto* segment = newItem->comp<VSegment>())
+        static_cast<TimelineBounds&>(*segment) = TimelineEditing::initialBounds(segment->clock());
     if (auto* track = newItem->comp<VTrack>(); track && !PartLayer::owningSegmentUnder(parent))
         static_cast<TimelineBounds&>(*track) = TimelineEditing::initialBounds({});
     if (initialClip) {

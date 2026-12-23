@@ -437,7 +437,7 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
             const auto* target = panel_->clipTarget(laneIndex, clipIndex);
             if (const auto* segment = target ? target->comp<VSegment>() : nullptr) {
                 content.miniature = miniatureOf(*target);
-                content.miniatureTime = segment->segmentTime;
+                content.miniatureTime = segment->clock();
             }
             if (target && target->comp<VSound>()) {
                 const auto* source = SoundSourceEditing::activeSource(*target,

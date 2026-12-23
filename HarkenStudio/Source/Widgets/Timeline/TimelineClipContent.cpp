@@ -34,7 +34,7 @@ UnplayedPickup unplayedPickupOf(const ProjectItem& target, PlatformScope scope)
         PartLayer::visitPartTracks(target, [&start](const ProjectItem& track) {
             for (const Clip& clip : track.comp<VTrack>()->clips.items) start = std::min(start, clip.start);
         });
-        const int64_t pickup = -TimelineCoordinates::toNanoseconds(start, segment->segmentTime).value;
+        const int64_t pickup = -TimelineCoordinates::toNanoseconds(start, segment->clock()).value;
         return {pickup, pickup};
     }
     const auto* selection = target.comp<VSelection>();

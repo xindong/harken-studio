@@ -15,7 +15,6 @@
 #include "Components/VConversion.h"
 #include "Components/VTrack.h"
 #include "Components/VSegment.h"
-#include "Components/VTime.h"
 
 namespace harken::studio {
 
@@ -50,7 +49,6 @@ void ProjectItem::attachDefaultComponents()
 
     case T::Container:
         components.getOrCreate<VSelection>();
-        components.getOrCreate<VTime>();
         break;
 
     case T::Track:
@@ -64,7 +62,6 @@ void ProjectItem::attachDefaultComponents()
     {
         auto* timeline = components.getOrCreate<VSegment>();
         if (timeline) timeline->setHostItem(this);
-        components.getOrCreate<VTime>();
         break;
     }
 

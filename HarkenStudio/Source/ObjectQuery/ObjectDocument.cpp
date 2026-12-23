@@ -1,15 +1,14 @@
 #include "ObjectDocument.h"
 
 #include "../Core/ComponentCatalog.h"
+#include "../Core/Components/VSegment.h"
 #include "../Core/Components/VSelection.h"
-#include "../Core/Components/VTime.h"
 #include "../Core/FieldGroupJson.h"
 #include "../Core/FieldGroups.h"
 #include "../Core/ObjectCommand.h"
 #include "../Core/PartLayer.h"
 #include "../Core/PlayablePropertyAuthoringV1.h"
 #include "../Core/ProjectTypes.h"
-#include "../Core/Timeline/TimeInheritance.h"
 #include "../Core/TransitionSemantics.h"
 
 #include <QJsonArray>
@@ -91,10 +90,10 @@ std::optional<QJsonObject> buildObjectDocument(const ProjectData& project,
     if (!components.isEmpty())
         info.insert(QStringLiteral("components"), components);
 
-    if (const auto* time = item.comp<VTime>(); time && TimeInheritance::carriesTime(item))
-        info.insert(QStringLiteral("effective_time"), QJsonObject{
-            {QStringLiteral("tempo"), time->effective.tempo()},
-            {QStringLiteral("timeSignature"), time->effective.timeSignature()}});
+    if (const auto* segment = item.comp<VSegment>())
+        info.insert(QStringLiteral("time"), QJsonObject{
+            {QStringLiteral("tempo"), segment->time.tempo()},
+            {QStringLiteral("timeSignature"), segment->time.timeSignature()}});
     if (const auto* selection = item.comp<VSelection>(); selection && TransitionSemantics::applies(*selection))
         info.insert(QStringLiteral("effective_transitions"), TransitionSemantics::effectiveJson(*selection));
     if (const auto* segment = PartLayer::owningSegment(item))

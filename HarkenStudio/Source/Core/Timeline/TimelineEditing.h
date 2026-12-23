@@ -106,16 +106,10 @@ ActionResult setExitFollowsContent(ProjectManager* projectManager,
                                    bool follows,
                                    const QObject* originator = nullptr);
 
-ActionResult setTimeInherited(ProjectManager* projectManager,
-                              ProjectItem* item,
-                              bool inherit,
-                              const QObject* originator = nullptr);
 ActionResult setTime(ProjectManager* projectManager,
                      ProjectItem* item,
                      const TimeSettings& settings,
                      const QObject* originator = nullptr);
-void applyTime(const QUuid& guid, bool inherit, const std::optional<TimeSettings>& local,
-               const QObject* originator = nullptr);
 
 }
 }

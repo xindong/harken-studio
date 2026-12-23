@@ -87,7 +87,7 @@ std::optional<QString> containerLimitation(const ProjectItem& item, const VSelec
         if (std::any_of(rows.begin(), rows.end(), [](const auto& row) { return row.target.isNull(); }))
             return unsupported("None rows");
     }
-    if (selection.isQueue()) {
+    if (selection.rowsRepeat()) {
         const auto rows = selection.activeRows(sections.scope);
         if (std::any_of(rows.begin(), rows.end(), [](const auto& row) { return row.repeat != 1; }))
             return unsupported("Repeat");

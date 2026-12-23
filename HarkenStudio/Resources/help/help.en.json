@@ -19,7 +19,7 @@
     },
     "Segment": {
       "title": "Segment",
-      "body": "Lets several parts share one musical timeline. Zero is Entry, the first beat of the body; content before Entry is the pickup and content after Exit is the tail. Exit follows the end of the content until you move or remove it.\n\nTempo and Time Signature are set in Time or inherited from a parent Container."
+      "body": "Lets several parts share one musical timeline. Zero is Entry, the first beat of the body; content before Entry is the pickup and content after Exit is the tail. Exit follows the end of the content until you move or remove it.\n\nTempo and Time Signature are set in Time; every Segment has its own."
     },
     "Layer": {
       "title": "Layer",
@@ -82,7 +82,7 @@
     },
     "audio.loopCount": {
       "title": "Loop",
-      "body": "Total playback passes: 1 plays once. Inf repeats until stopped. A Sound repeats its whole audio, end to start.",
+      "body": "Total playback passes: 1 plays once. One step below 1 is Inf, which repeats until stopped. A Sound repeats its whole audio, end to start.",
       "byType": {
         "Container": "How many times a Queue plays its whole list, including the Repeat of every row. To repeat a single entry, use that row's Repeat."
       }
@@ -149,7 +149,7 @@
     },
     "selection.selections": {
       "title": "Selections",
-      "body": "Waveform shows the active source a child Sound uses for the current platform and language.\n\nRandom uses Frequency to control draw chance (0 excludes an entry), or Order to bias shuffle order; Sequence follows list order. In a Queue, Repeat is how many times a row plays before the Queue moves on, starting over each time; Inf stays on that row and later rows are never reached. Repeats of a drawn row do not count as draws, so they do not affect Min Repeat Gap.\n\nMatch uses Variable conditions to choose one row. A None row matches like any other and plays nothing.\n\nIn Blend, each mixing row gives its children independent 0–100% gain curves, without normalization; gain is 0% outside a curve's span, and a row without a Variable contributes 100%. A child used in several rows shares one playback, with the row gains multiplied."
+      "body": "Waveform shows the active source a child Sound uses for the current platform and language.\n\nRandom uses Frequency to control draw chance (0 excludes an entry), or Order to bias shuffle order; Sequence follows list order. Repeat is how many times a row plays each time it is chosen, starting over each time; then a Single ends and a Queue moves on. Inf stays on that row until stopped. Repeats do not count as draws, so they do not affect Min Repeat Gap.\n\nMatch uses Variable conditions to choose one row. A None row matches like any other and plays nothing.\n\nIn Blend, each mixing row gives its children independent 0–100% gain curves, without normalization; gain is 0% outside a curve's span, and a row without a Variable contributes 100%. A child used in several rows shares one playback, with the row gains multiplied."
     },
     "selection.behavior": {
       "title": "Behavior",
@@ -197,19 +197,19 @@
     },
     "selection.playType": {
       "title": "Play Type",
-      "body": "Random and Sequence: Single selects one entry per trigger; Queue plays the whole list, handing over to the next entry through Transitions when one ends. Random Queue shuffles the rows by Order weight and draws each once per round; Sequence Queue follows list order.\n\nBlend: Simultaneous starts all children together, and Variables only change their gains. By Region starts a child from its Entry when the Variable enters that child's curve span, and stops it when the Variable leaves.\n\nContainers inside a Segment do not have this setting."
+      "body": "Random and Sequence: Single selects one entry per trigger and plays it as often as its Repeat says, joining Exit to Entry without using Transitions; Queue plays the whole list, handing over to the next entry through Transitions when one ends. Random Queue shuffles the rows by Order weight and draws each once per round; Sequence Queue follows list order.\n\nBlend: Simultaneous starts all children together, and Variables only change their gains. By Region starts a child from its Entry when the Variable enters that child's curve span, and stops it when the Variable leaves.\n\nContainers inside a Segment do not have this setting."
     },
-    "time.tempo": {
+    "segmenttimeline.time": {
+      "title": "Time",
+      "body": "The Tempo and Time Signature of a Segment, shared by all platforms. They can also be edited on the Segment's Timeline. Clips and markers keep their bars and beats when the tempo changes."
+    },
+    "segmenttimeline.tempo": {
       "title": "Tempo",
-      "body": "Quarter notes per minute. Clips and markers keep their bars and beats when the tempo changes. A Container has no timeline of its own; its value is only passed on to its children."
+      "body": "Quarter notes per minute. Clips and markers keep their bars and beats when the tempo changes."
     },
-    "time.timeSignature": {
+    "segmenttimeline.timeSignature": {
       "title": "Time Signature",
       "body": "Beats per bar and the note value of a beat. It sets the bar lines, snapping, and where Next Measure lands."
-    },
-    "time.time": {
-      "title": "Time",
-      "body": "The Tempo and Time Signature of a Segment, shared by all platforms. With Inherit on, they come from the parent Container; without such a Container they are set here. Turning Inherit off restores the values set here before, or keeps the current ones if there are none.\n\nA Container has no timeline of its own, so its Time is only passed on to its children. Clips and markers keep their bars and beats when the tempo changes."
     }
   },
   "panels": {
@@ -451,7 +451,7 @@
     },
     "timeline.tempo": {
       "title": "Tempo",
-      "body": "The Tempo and Time Signature this Segment uses. While inherited, they only name their source: change them on that Container, or turn off Inherit under Time in the Inspector."
+      "body": "The Tempo and Time Signature of this Segment, the same as Time in the Inspector. Clips and markers keep their bars and beats when the tempo changes."
     },
     "timeline.parts": {
       "title": "Parts",

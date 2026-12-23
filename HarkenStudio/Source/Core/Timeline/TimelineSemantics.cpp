@@ -88,7 +88,7 @@ TimelineValidation inspectSegment(const ProjectItem& segment,
             TimelineError::MissingTimeline,
             QStringLiteral("Segment has no timeline component"));
     const TimelineValidation timeValidity = TimelineCoordinates::validate(
-        timeline->segmentTime);
+        timeline->clock());
     if (!timeValidity) return timeValidity;
     const TimelineValidation markerValidity = timeline->markers.validate();
     if (!markerValidity) return markerValidity;
@@ -188,13 +188,14 @@ TimelineSemanticsResult resolveSegment(const ProjectItem& segment,
     const VSegment* timeline = segment.comp<VSegment>();
     TimelineSpan content;
     bool hasContent = false;
+    const SegmentTimeSpec clock = timeline->clock();
     std::vector<const VTrack*> parts;
     PartLayer::visitPartTracks(segment, [&parts](const ProjectItem& track) {
         parts.push_back(track.comp<VTrack>());
     });
     for (const VTrack* trackTimeline : parts) {
         const TimelineSemanticsResult track = TimelineSemantics::contentBounds(
-            trackTimeline->clips, timeline->segmentTime);
+            trackTimeline->clips, clock);
         if (!track) return track;
         if (trackTimeline->clips.empty()) continue;
         if (!hasContent) {
@@ -215,7 +216,7 @@ TimelineSemanticsResult resolveSegment(const ProjectItem& segment,
 
     const Marker* exit = timeline->markers.find(MarkerKind::Exit);
     TimelineSemanticsResult result;
-    result.time = timeline->segmentTime;
+    result.time = clock;
     result.content = content;
     result.nominal = {0, exit ? exit->position : std::max<int64_t>(0, content.end)};
     const TimelineValidation nominalValidity = validateSpan(

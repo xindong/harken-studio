@@ -179,7 +179,7 @@ void BlueprintCanvasWidget::installNodeEditor_(NodeItem* node, const BlueprintNo
     contentEditorPool_->prepare(node->contentInfo(), node->contentFields(), nodeContentLabelWidth_, false);
     node->setContentFactory([this, node, definition]() {
         auto* proxy = contentEditorPool_->acquire(node->contentInfo(), node->contentFields(),
-            nodeContentLabelWidth_, false, definition.toString(QUuid::WithoutBraces));
+            nodeContentLabelWidth_, false);
         auto* editor = static_cast<NodeContentEditor*>(proxy->widget());
         tagContentEditor_(editor, ProjectManager::instance().findItemByGuid(definition));
         const auto begin = [this, editor, node, definition](NodeContentField field) {
@@ -253,7 +253,7 @@ void BlueprintCanvasWidget::installGainEditor_(NodeItem* node)
         const auto edgeIndex = static_cast<size_t>(found - gainNodes_.begin());
         const auto fields = node->contentInfo().fields();
         auto* proxy = contentEditorPool_->acquire(node->contentInfo(), fields,
-            NodeContentEditor::labelWidth(fields), true, {});
+            NodeContentEditor::labelWidth(fields), true);
         auto* editor = static_cast<NodeContentEditor*>(proxy->widget());
         tagContentEditor_(editor, routeGainTopicItem_(edgeIndex));
         const auto begin = [this, editor](NodeContentField field) {

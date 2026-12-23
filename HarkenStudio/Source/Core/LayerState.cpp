@@ -2,10 +2,8 @@
 
 #include "Components/VSegment.h"
 #include "Components/VSelection.h"
-#include "Components/VTime.h"
 #include "Components/VTrack.h"
 #include "PartLayer.h"
-#include "Timeline/TimeInheritance.h"
 
 namespace harken::studio::LayerState {
 namespace {
@@ -20,23 +18,12 @@ void adoptFrames(ProjectItem& item)
         if (child) adoptFrames(*child);
 }
 
-void pinUnsourcedTime(ProjectItem& item)
-{
-    auto* time = item.comp<VTime>();
-    if (time && time->inherit && TimeInheritance::carriesTime(item) && !TimeInheritance::source(item)) {
-        time->inherit = false;
-        time->local = time->local.value_or(time->effective);
-    }
-    for (const auto& child : item.children())
-        if (child) pinUnsourcedTime(*child);
-}
-
 LayerFrame detachedFrame(const LayerFrame& frame, const ProjectItem* segment)
 {
     LayerFrame result = frame;
     if (!segment) return result;
     const auto& timeline = *segment->comp<VSegment>();
-    result.time = timeline.segmentTime;
+    result.time = timeline.clock();
     if (const Marker* exit = timeline.markers.find(MarkerKind::Exit)) {
         result.exit = exit->position;
         return result;
@@ -52,9 +39,6 @@ LayerFrame detachedFrame(const LayerFrame& frame, const ProjectItem* segment)
 void carryState(const ProjectItem& source, ProjectItem& copy)
 {
     const ProjectItem* segment = PartLayer::owningSegment(source);
-    if (const auto* time = source.comp<VTime>())
-        copy.comp<VTime>()->effective = (segment ? segment->comp<VTime>() : time)->effective;
-    if (const auto* timeline = source.comp<VSegment>()) copy.comp<VSegment>()->segmentTime = timeline->segmentTime;
     const bool outsidePart = PartLayer::owningSegment(copy) == nullptr;
     if (const auto* track = source.comp<VTrack>(); track && track->frame && outsidePart)
         copy.comp<VTrack>()->frame = detachedFrame(*track->frame, segment);
@@ -69,8 +53,6 @@ void carryState(const ProjectItem& source, ProjectItem& copy)
 void adopt(ProjectItem& root)
 {
     adoptFrames(root);
-    pinUnsourcedTime(root);
-    TimeInheritance::refresh(root);
 }
 
 void adoptProject(ProjectData& project)

@@ -88,7 +88,6 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/Timeline/TimelineCoordinates.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/Timeline/TimelineSemantics.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/LayerState.cpp
-    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/Timeline/TimeInheritance.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/Timeline/TimeSettings.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/Timeline/TimelineTypes.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/TransitionSemantics.cpp
@@ -189,9 +188,7 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/SoundSourceSemantics.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/Timeline/TimelineCoordinates.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/LayerState.h
-    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/Timeline/TimeInheritance.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/Timeline/TimeSettings.h
-    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/Components/VTime.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/Timeline/TimelineSemantics.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/Timeline/TimelineTypes.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/TransitionSemantics.h
