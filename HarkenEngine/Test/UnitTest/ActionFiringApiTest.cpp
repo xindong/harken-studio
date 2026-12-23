@@ -77694,6 +77694,202 @@ harken::EnginePlayableServiceRow* FiringRootRow(harken::Engine& engine, VnAction
 
 }  // namespace
 
+namespace {
+
+enum class StopTree { RandomRandom, SequenceRandom, SequenceSequence, RandomQueue, RandomVariable };
+
+struct NestedStopCase {
+    StopTree tree;
+    unsigned roots = 1;
+    bool repeatStep = false;
+    bool refuseSecond = false;
+    unsigned cycles = 1;
+    unsigned fadeMs = 0;
+    unsigned delayMs = 0;
+    bool stopSuccessor = false;
+};
+
+void CheckNestedStop(NestedStopCase scenario) {
+    const auto [tree, roots, repeatStep, refuseSecond, cycles, fadeMs, delayMs, stopSuccessor] = scenario;
+    using Access = harken::detail::PlayableInstanceTableTestAccess;
+    SCOPED_TRACE(static_cast<int>(tree));
+    (void)Vn_Term();
+    harkentest::EngineSession session(harkentest::MakeNullConfig(8, 256, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    std::vector<float> first(6144, 0.125f), next(2048, -0.25f);
+    const auto firstPcm = harkentest::MonoDesc(first, 48000);
+    const auto nextPcm = harkentest::MonoDesc(next, 48000);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kFirstSound, &firstPcm));
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kSecondSound, &nextPcm));
+    CanonicalActionWorld image(engine.registry.Lookup(CanonicalActionWorld::kFirstSound).contentRevision,
+                               engine.registry.Lookup(CanonicalActionWorld::kSecondSound).contentRevision);
+    image.MakeImmediateSoundPlayAndSeparateStopActions();
+    if (tree == StopTree::RandomVariable) image.MakeImmediateRandomToVariableControlPlayAction();
+    else image.MakeImmediateNestedContainerPlayAction();
+    if (tree == StopTree::SequenceRandom || tree == StopTree::SequenceSequence) {
+        image.world.identity.capabilityMask |= harken::kWorldCapabilitySequence;
+        image.containers[0].mode = harken::ContainerModeV1::Sequence;
+        image.child.frequencyWeight = 0;
+        if (tree == StopTree::SequenceSequence) {
+            image.world.identity.capabilityMask &= ~harken::kWorldCapabilityRandomDraw;
+            image.containers[1].mode = harken::ContainerModeV1::Sequence;
+            image.innerVariableControlChild.frequencyWeight = 0;
+        }
+    }
+    if (tree == StopTree::RandomQueue) {
+        const auto& queue = image.properties[4];
+        auto& target = image.child.playable;
+        target.stableId = queue.stableId;
+        target.expectedProgramSemanticFingerprint = queue.programSemanticFingerprint;
+        target.contentRevision = queue.contentRevision;
+        target.compatibilityFingerprint = queue.compatibilityFingerprint;
+        image.occurrences[0].childPlayable = target;
+        image.occurrences[0].occurrenceSemanticFingerprint =
+            harken::ComputePlayableOccurrenceFingerprintV1(image.occurrences[0]);
+    }
+    auto& action = image.actions[8];
+    image.steps[12] = image.steps[10];
+    image.steps[12].target = image.steps[11].target;
+    SetAbsoluteTime(&image.steps[12].fade, fadeMs * 1000000LL);
+    SetAbsoluteTime(&image.steps[12].delay, delayMs * 1000000LL);
+    image.steps[13] = image.steps[12];
+    image.steps[13].authoredEventIndex = 1;
+    SetAbsoluteTime(&image.steps[13].delay);
+    action.steps = &image.steps[12];
+    action.stepCount = action.expandedStepOccurrenceCount = repeatStep ? 2 : 1;
+    action.directFeatureMask = action.transitiveFeatureMask = delayMs ? 1u : 0u;
+    action.programSemanticFingerprint = harken::ComputeActionProgramFingerprintV1(action);
+    image.world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image.world);
+    ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(engine, image.world).status);
+    auto play = ValidPostDesc();
+    ASSERT_EQ(VN_OK, Vn_CreateEmitter(&play.emitter));
+    play.actionId = image.actions[9].actionStableId;
+    auto stop = play;
+    stop.actionId = action.actionStableId;
+    for (unsigned cycle = 0; cycle < cycles; ++cycle) {
+        SCOPED_TRACE(cycle);
+        std::vector<VnActionFiringHandle> plays(roots);
+        for (auto& firing : plays) ASSERT_EQ(VN_OK, Vn_PostAction(&play, &firing));
+        std::vector<float> output;
+        const auto pump = [&](unsigned blocks) {
+            for (unsigned block = 0; block < blocks; ++block) {
+                ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(engine, 1));
+                for (unsigned frame = 0; frame < 256; ++frame)
+                    output.push_back(engine.nullBackend.LastBlock()[frame * engine.nullBackend.Channels()]);
+            }
+        };
+        ASSERT_NO_FATAL_FAILURE(pump(stopSuccessor ? 34 : 10));
+        if (tree == StopTree::RandomVariable) {
+            const auto* child = FiringChildRow(engine, plays.front());
+            const auto* root = FiringRootRow(engine, plays.front());
+            ASSERT_NE(nullptr, child);
+            ASSERT_NE(nullptr, root);
+            ASSERT_LT(child->identity.slot, root->identity.slot);
+        }
+        VnActionFiringHandle stopped = 0;
+        if (refuseSecond) {
+            // Only one epoch remains, so the second root must fail.
+            Access::SeedNextScheduleEpoch(engine.playableInstances, UINT64_MAX);
+            EXPECT_EQ(VN_BACKPRESSURE, Vn_PostAction(&stop, &stopped));
+            EXPECT_EQ(0u, Access::PreparedCancellationCount(engine.playableInstances));
+            for (auto firing : plays) {
+                auto* root = FiringRootRow(engine, firing);
+                ASSERT_NE(nullptr, root);
+                EXPECT_FALSE(engine.playableInstances.HasCancellationClaim(root->rootInstance));
+            }
+            Access::SeedNextScheduleEpoch(engine.playableInstances, 10000);
+            ASSERT_NO_FATAL_FAILURE(pump(2));
+            EXPECT_NEAR(output[9 * 256], output.back(), 0.0001f);
+        }
+        const auto before = output.size();
+        ASSERT_EQ(VN_OK, Vn_PostAction(&stop, &stopped));
+        ASSERT_NO_FATAL_FAILURE(pump(36));
+        const auto audible = [](float sample) { return std::abs(sample) > 0.00001f; };
+        const auto start = std::find_if(output.begin(), output.end(), audible);
+        const auto end = std::find_if(output.rbegin(), output.rend(), audible).base();
+        const auto onset = tree == StopTree::RandomQueue ? 2048 : tree == StopTree::RandomVariable ? 1280 : 1024;
+        EXPECT_EQ(onset, start - output.begin());
+        // The last ramp sample is zero. Scheduled cuts without an authored
+        // fade still apply the timeline declick.
+        const auto fadeStart = before + (delayMs ? 1024 + delayMs * 48 : 0);
+        const auto ramp = 48 * (fadeMs ? fadeMs : delayMs ? harken::kTimelineStopDeclickMs : 0u);
+        const auto silence = fadeStart + (ramp ? ramp - 1 : 0);
+        EXPECT_EQ(silence, end - output.begin());
+        EXPECT_NEAR(0.125f * roots, output[onset], 0.0001f);
+        if (stopSuccessor) {
+            EXPECT_NEAR(-0.25f, output[before - 1], 0.0001f);
+        } else {
+            EXPECT_GE(*std::min_element(output.begin(), output.end()), 0.0f);
+        }
+        if (ramp) {
+            const float mid = output[fadeStart + ramp / 2];
+            EXPECT_GT(mid, 0.0f);
+            EXPECT_LT(mid, output[before - 1]);
+        }
+        VnActionStepResult step{};
+        step.structSize = sizeof(step);
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(stopped, 0, &step));
+        EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, step.state);
+        EXPECT_EQ(roots, step.capturedPlayableCount);
+        EXPECT_EQ(0u, step.remainingPlayableCount);
+        if (repeatStep) {
+            ASSERT_EQ(VN_OK, Vn_QueryActionStep(stopped, 1, &step));
+            EXPECT_EQ(VN_ACTION_STEP_NO_OP, step.state);
+            EXPECT_EQ(0u, step.capturedPlayableCount);
+            EXPECT_EQ(0u, step.remainingPlayableCount);
+        }
+        for (auto firing : plays) {
+            VnActionFiringInfo info{};
+            info.structSize = sizeof(info);
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+            EXPECT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, info.state);
+            EXPECT_EQ(VN_ACTION_TERMINAL_NATURAL, info.terminalReason);
+            EXPECT_EQ(nullptr, FiringChildRow(engine, firing));
+            EXPECT_EQ(nullptr, FiringRootRow(engine, firing));
+            ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        }
+        EXPECT_EQ(0u, Access::PreparedCancellationCount(engine.playableInstances));
+        EXPECT_EQ(0u, engine.playableInstances.LiveCount());
+        EXPECT_EQ(0u, engine.containerPlayback.LiveCount());
+        EXPECT_EQ(0u, engine.voices.ActiveCount());
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(stopped));
+    }
+}
+
+} // namespace
+
+TEST(ActionFiringApi, NestedImmediateStopFirstSelectionAndQueueSuccessor) {
+    for (auto tree : {StopTree::RandomRandom, StopTree::SequenceRandom, StopTree::SequenceSequence, StopTree::RandomQueue})
+        CheckNestedStop({tree});
+}
+
+TEST(ActionFiringApi, NestedImmediateStopFirstStepOwnsEachRootOnce) {
+    CheckNestedStop({.tree = StopTree::RandomRandom, .roots = 2, .repeatStep = true});
+    CheckNestedStop({.tree = StopTree::RandomVariable, .roots = 2, .repeatStep = true});
+}
+
+TEST(ActionFiringApi, NestedImmediateStopSecondRootRefusalRollsBackAndRetries) {
+    CheckNestedStop({.tree = StopTree::RandomRandom, .roots = 2, .refuseSecond = true});
+}
+
+TEST(ActionFiringApi, NestedImmediateStopFade) {
+    CheckNestedStop({.tree = StopTree::RandomRandom, .fadeMs = 5});
+}
+
+TEST(ActionFiringApi, NestedImmediateStopAfterQueueAdvances) {
+    CheckNestedStop({.tree = StopTree::RandomQueue, .stopSuccessor = true});
+}
+
+TEST(ActionFiringApi, NestedImmediateStopDoesNotStealScheduledObserver) {
+    CheckNestedStop({.tree = StopTree::RandomRandom, .repeatStep = true, .delayMs = 20});
+    CheckNestedStop({.tree = StopTree::SequenceRandom, .fadeMs = 5, .delayMs = 20});
+}
+
+TEST(ActionFiringApi, NestedImmediateStopReplaysWithoutRetainingClaims) {
+    CheckNestedStop({.tree = StopTree::RandomRandom, .cycles = 200});
+}
+
 TEST(ActionFiringApi, ScheduledStopCapturingOnlyChildRowsCompletesAndKeepsRuntimeUsable) {
     for (const std::uint32_t playCount : {1u, 2u}) {
         SCOPED_TRACE(playCount);
@@ -77774,12 +77970,12 @@ TEST(ActionFiringApi, ImmediateStopRejectsOnlyCapturableRowsWithUnresolvedParent
         EXPECT_EQ(VN_OK, Vn_PostAction(&play, &firing));
         return firing;
     };
-    const auto postStop = [&](VnEmitterHandle emitter) {
+    const auto postStop = [&](VnEmitterHandle emitter, VnActionFiringHandle* out = nullptr) {
         auto stop = ValidPostDesc();
         stop.actionId = image.actions[8].actionStableId;
         stop.emitter = emitter;
         VnActionFiringHandle firing = 0;
-        return Vn_PostAction(&stop, &firing);
+        return Vn_PostAction(&stop, out ? out : &firing);
     };
     // A parent reference whose invocation generation no longer matches
     // resolves to nothing, as if the parent row had been released.
@@ -77823,7 +78019,8 @@ TEST(ActionFiringApi, ImmediateStopRejectsOnlyCapturableRowsWithUnresolvedParent
     const auto tailLifecycle = tail->controlLifecycle;
     tail->controlLifecycle = harken::PlayableControlLifecycle::AudibleRetiring;
     detachParent(*tail);
-    EXPECT_EQ(VN_OK, postStop(tailEmitter));
+    VnActionFiringHandle tailStop = 0;
+    EXPECT_EQ(VN_OK, postStop(tailEmitter, &tailStop));
     EXPECT_FALSE(engine.playableInstances.HasCancellationClaim(tail->rootInstance));
     reattachParent(*tail);
     tail->controlLifecycle = tailLifecycle;
@@ -77841,6 +78038,12 @@ TEST(ActionFiringApi, ImmediateStopRejectsOnlyCapturableRowsWithUnresolvedParent
     EXPECT_EQ(VN_OK, postStop(blocked));
     EXPECT_TRUE(stopped(blockedFirst));
     EXPECT_TRUE(stopped(blockedSecond));
+    ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(engine, 210));
+    VnActionStepResult completed{};
+    completed.structSize = sizeof(completed);
+    ASSERT_EQ(VN_OK, Vn_QueryActionStep(tailStop, 0, &completed));
+    EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, completed.state);
+    EXPECT_EQ(0u, completed.remainingPlayableCount);
 }
 
 namespace {

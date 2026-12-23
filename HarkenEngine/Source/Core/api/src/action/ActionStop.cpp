@@ -1181,13 +1181,15 @@ bool VisitAuthoredStopInstallations(
 
 bool PrepareScheduledActionStop(
     ImmediateActionPlan& plan, harken::EnginePlayableServiceRow& row,
-    std::uint32_t stepIndex, std::uint64_t fadeStart, std::uint64_t silence) noexcept {
+    harken::PlayableInstanceHandle publicInstance, std::uint32_t stepIndex,
+    std::uint64_t fadeStart, std::uint64_t silence) noexcept {
     auto& engine = *plan.engine;
     if (plan.stopCaptureCount == UINT32_MAX ||
         !engine.actionStopScratch.ConstructThrough(plan.stopCaptureCount + 1u)) return false;
     auto& scratch = engine.actionStopScratch[plan.stopCaptureCount++];
     scratch = {};
     scratch.row = &row;
+    scratch.publicInstance = publicInstance;
     scratch.plannedStepIndex = stepIndex;
     scratch.fadeStartFrame = fadeStart;
     scratch.silenceFrame = silence;
@@ -1315,8 +1317,7 @@ bool PrepareImmediateActionStop(
              row.Invocation().actionExecutionOrdinal >= planned.executionOrdinal) ||
             (row.controlLifecycle != harken::PlayableControlLifecycle::Preparing &&
              row.controlLifecycle != harken::PlayableControlLifecycle::Active &&
-             row.controlLifecycle != harken::PlayableControlLifecycle::AudibleRetiring) ||
-            engine.playableInstances.HasCancellationClaim(row.rootInstance)) {
+             row.controlLifecycle != harken::PlayableControlLifecycle::AudibleRetiring)) {
             continue;
         }
         const auto* publicService = &row;
@@ -1377,9 +1378,7 @@ bool PrepareImmediateActionStop(
             (row.controlLifecycle !=
                  harken::PlayableControlLifecycle::Preparing &&
              row.controlLifecycle !=
-                 harken::PlayableControlLifecycle::Active && !retiringChild) ||
-            engine.playableInstances.HasCancellationClaim(
-                row.rootInstance)) {
+                 harken::PlayableControlLifecycle::Active && !retiringChild)) {
             continue;
         }
         if (plan.deferredStopRootCaptured &&
@@ -1471,13 +1470,27 @@ bool PrepareImmediateActionStop(
             return false;
         }
 
+        // A scheduled operation can already own this step's claim. Its
+        // other rows still need their own control arms and transactions.
+        if (engine.playableInstances.HasCancellationClaim(publicInstance)) {
+            bool currentStep = false;
+            for (auto index = captureStart; index < plan.stopCaptureCount; ++index) {
+                const auto& prior = engine.actionStopScratch[index];
+                if (prior.scheduledControl && prior.publicInstance == publicInstance) {
+                    currentStep = true;
+                    break;
+                }
+            }
+            if (!currentStep) continue;
+        }
+
         if (!CancelTransferredQueueArrivals(engine, row, true)) {
             plan.result = VN_BACKPRESSURE;
             (void)ReleaseImmediateActionStops(plan);
             return false;
         }
         if (scheduleControl) {
-            if (!PrepareScheduledActionStop(plan, row, plannedStepIndex, fadeStart, silence)) {
+            if (!PrepareScheduledActionStop(plan, row, publicInstance, plannedStepIndex, fadeStart, silence)) {
                 plan.result = VN_BACKPRESSURE;
                 (void)ReleaseImmediateActionStops(plan);
                 return false;
@@ -1510,14 +1523,7 @@ bool PrepareImmediateActionStop(
         scratch = {};
         const auto& stopFiring =
             engine.actionFiringPlanScratch[planned.firingIndex];
-        if (!engine.playableInstances.PrepareCancellation(
-                row.rootInstance, stopFiring.handle,
-                planned.executionOrdinal, &scratch.cancellation)) {
-            plan.result = VN_BACKPRESSURE;
-            plan.playCommandCount = commandBase;
-            (void)ReleaseImmediateActionStops(plan);
-            return false;
-        }
+        scratch.publicInstance = publicInstance;
         scratch.row = &row;
         scratch.controlCause = harken::MakeMonitorControlCause(plan.playbackRequest, stopFiring.handle, 0, planned.executionOrdinal);
         scratch.plannedStepIndex = plannedStepIndex;
@@ -1525,9 +1531,24 @@ bool PrepareImmediateActionStop(
         scratch.commandCount = commandCount;
         scratch.fadeStartFrame = fadeStart;
         scratch.silenceFrame = silence;
-        scratch.treeObserver = !row.parentService.Valid();
         scratch.prepared = true;
         ++plan.stopCaptureCount;
+    }
+
+    // All older claims were excluded during capture. A claim seen here
+    // belongs to this step, even when a child preceded its public service.
+    const auto& stopFiring = engine.actionFiringPlanScratch[planned.firingIndex];
+    for (auto index = captureStart; index < plan.stopCaptureCount; ++index) {
+        auto& scratch = engine.actionStopScratch[index];
+        if (scratch.scheduledControl || engine.playableInstances.HasCancellationClaim(scratch.publicInstance))
+            continue;
+        if (!engine.playableInstances.PrepareCancellation(scratch.publicInstance, stopFiring.handle,
+                planned.executionOrdinal, &scratch.cancellation)) {
+            plan.result = VN_BACKPRESSURE;
+            (void)ReleaseImmediateActionStops(plan);
+            return false;
+        }
+        scratch.treeObserver = true;
     }
 
     if (engine.actionFiringPlanScratch[planned.firingIndex].prepared.Valid()) {
