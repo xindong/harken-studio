@@ -78562,6 +78562,9 @@ void CheckRotatingQueueResumesAfterVoiceLimit(bool nested, SecondQueueChild seco
 
     const harken::EngineQueueProgramBank* current = nullptr;
     const harken::EngineQueueProgramBank* superseded = nullptr;
+    // Copied while the bank is current, because reclaiming it clears its own.
+    harken::VoiceReleaseObserver currentRelease{};
+    harken::VoiceReleaseObserver supersededRelease{};
     std::uint32_t leaflessArrivals = 0;
     std::uint32_t reclaimedBanks = 0;
     std::uint32_t tailBlocks = 0;
@@ -78580,13 +78583,17 @@ void CheckRotatingQueueResumesAfterVoiceLimit(bool nested, SecondQueueChild seco
         if (bank != current && !row->arm.Valid()) {
             ++leaflessArrivals;
             superseded = current;
+            supersededRelease = currentRelease;
         }
         current = bank;
+        if (bank->programCount != 0) currentRelease = bank->releaseObservers[0];
         if (superseded == nullptr) continue;
+        const bool released = engine.voices.ReleaseObserved(supersededRelease);
         if (!superseded->occupied) {
+            EXPECT_TRUE(released);
             ++reclaimedBanks;
             superseded = nullptr;
-        } else if (!engine.voices.ReleaseObserved(superseded->releaseObservers[0])) {
+        } else if (!released) {
             ++tailBlocks;
         }
     }
