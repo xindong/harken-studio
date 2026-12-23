@@ -6227,6 +6227,9 @@ void VariableServiceV1::AcknowledgeFinishedTimelineReadUses(std::uint64_t comple
 }
 
 void VariableServiceV1::ObserveAppliedWriteForReadCuts(const WriteRow& applied) noexcept {
+    if (capturingCuts_.empty()) return;
+    const auto nextOpenFrame = EarliestReadCutFrame(engine_);
+    const auto appliedOrder = ReadCutOrder(applied, nextOpenFrame);
     for (const auto slot : capturingCuts_) {
         auto& cut = readCuts_[slot];
         if (cut.state.load(std::memory_order_acquire) != ReadCutState::Capturing || cut.needsRebuild ||
@@ -6248,11 +6251,7 @@ void VariableServiceV1::ObserveAppliedWriteForReadCuts(const WriteRow& applied) 
                 if (applied.bankOrdinal > value.baselineOrdinal) cut.needsRebuild = true;
                 continue;
             }
-            const auto originalFrame = original->state == RowState::PageCommitted || original->state == RowState::Terminal
-                ? original->committedFrame : original->requestedFrame;
-            if (applied.committedFrame > originalFrame || (applied.committedFrame == originalFrame &&
-                (applied.ticket.sequence > original->ticket.sequence ||
-                    (applied.ticket.sequence == original->ticket.sequence && applied.executionOrdinal > original->executionOrdinal)))) {
+            if (appliedOrder > ReadCutOrder(*original, nextOpenFrame)) {
                 cut.needsRebuild = true;
             }
         }
@@ -6375,20 +6374,14 @@ bool VariableServiceV1::CaptureCurrentBankWithPreparedOverlay(
         }
         return row.executionOrdinal < executionOrdinalExclusive;
     };
-    const auto newerThan = [&](const WriteRow* current,
-                               const WriteRow& candidate) noexcept {
-        if (current == nullptr) {
-            return true;
-        }
-        if (candidate.requestedFrame != current->requestedFrame) {
-            return candidate.requestedFrame > current->requestedFrame;
-        }
-        const LogicCommitSequence currentSeq = writeSequence(*current);
-        const LogicCommitSequence candidateSeq = writeSequence(candidate);
-        if (candidateSeq != currentSeq) {
-            return candidateSeq > currentSeq;
-        }
-        return candidate.executionOrdinal > current->executionOrdinal;
+    // The overlay admits only this issue, including private writes that
+    // may not have a published ticket yet.
+    const auto nextOpenFrame = EarliestReadCutFrame(engine_);
+    const auto order = [&](const WriteRow& row) noexcept {
+        return std::pair{ExpectedFrame(row, nextOpenFrame), row.executionOrdinal};
+    };
+    const auto newerThan = [&](const WriteRow* current, const WriteRow& candidate) noexcept {
+        return current == nullptr || order(candidate) > order(*current);
     };
     VariableScopeKey emitterScope{};
     emitterScope.scope = VariableScopeV1::Emitter;

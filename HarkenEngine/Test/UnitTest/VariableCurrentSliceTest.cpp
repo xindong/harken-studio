@@ -7271,6 +7271,78 @@ TEST(VariableCurrentSlice, PendingReadOrdersBatchByPlacementBeforeAndAfterMoving
     EXPECT_EQ(0u, Access::TotalObservers(e.variables));
 }
 
+TEST(VariableCurrentSlice, AppliedPredecessorDoesNotInvalidatePendingReadWinner) {
+    EngineSession session(CurrentSliceConfig(2, kBlockFrames, kSampleRate));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& e = *session.Engine();
+    InstallVariable(&e);
+    auto observed = harken::ObserveVariableCallAt(e.variables.CurrentWorldGeneration(),
+        e.variables.CurrentTransportEpoch(), kBlockFrames, 0, 0);
+    observed.requestedEffectiveFrame = kBlockFrames;
+    const auto first = e.variables.AcceptGlobal(kVariable, 0.25f, observed, e.params, e.bindings, e.busTargets);
+    ASSERT_EQ(VN_OK, first.result);
+    e.variables.BeginService(e, 0, kBlockFrames);
+    e.variables.PrepareClaimedSlices(e);
+    const auto placed = e.variables.SliceForTicketForTests(first.ticket.sequence);
+    ASSERT_EQ(harken::VariableSliceState::PageCommitted, e.variableSlices.State(placed));
+    ASSERT_EQ(4 * kBlockFrames, e.variableSlices.EffectiveFrame(placed));
+
+    const auto later = e.variables.AcceptGlobal(kVariable, 0.75f, observed, e.params, e.bindings, e.busTargets);
+    ASSERT_EQ(VN_OK, later.result);
+    constexpr auto readFrame = 12 * kBlockFrames;
+    harken::VariableReadCutRef cut{};
+    ASSERT_TRUE(e.variables.CaptureReadCut(0, readFrame, later.ticket.sequence + 1, 0, &cut));
+    float value = 0;
+    ASSERT_TRUE(e.variables.ReadCutValue(cut, kVariable, &value));
+    ASSERT_FLOAT_EQ(0.75f, value);
+    e.nullBackend.Pump(5);
+    e.variables.EndService(e);
+    ASSERT_TRUE(e.variables.CurrentValue(kVariable, &value));
+    ASSERT_FLOAT_EQ(0.25f, value);
+    ASSERT_FALSE(e.variables.SliceForTicketForTests(later.ticket.sequence).Valid());
+    ASSERT_GT(e.variables.EarliestReadCutFrame(e), 4 * kBlockFrames);
+    EXPECT_TRUE(e.variables.ReadCutValue(cut, kVariable, &value));
+    EXPECT_FLOAT_EQ(0.75f, value);
+    EXPECT_EQ(harken::VariableReadCutStatus::Waiting, e.variables.PublishReadCut(cut, readFrame));
+    e.variables.BeginService(e, e.mixer.BlocksRendered(), kBlockFrames);
+    e.variables.PrepareClaimedSlices(e);
+    ASSERT_EQ(harken::VariableReadCutStatus::Waiting, e.variables.PublishReadCut(cut, readFrame));
+    e.nullBackend.Pump(10);
+    EXPECT_EQ(harken::VariableReadCutStatus::Applied, e.variables.ReadCutSourcesStatus(cut));
+    EXPECT_TRUE(e.variables.ReleaseReadCut(cut));
+}
+
+TEST(VariableCurrentSlice, PreparedOverlayAndReadCutAgreeWhenRequestsShareAnOnset) {
+    EngineSession session(CurrentSliceConfig(2, kBlockFrames, kSampleRate));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& e = *session.Engine();
+    InstallVariable(&e);
+    auto observed = harken::ObserveVariableCallAt(e.variables.CurrentWorldGeneration(),
+        e.variables.CurrentTransportEpoch(), kBlockFrames, 0, 0);
+    harken::PreparedVariableWriteToken first, second;
+    observed.requestedEffectiveFrame = 2 * kBlockFrames;
+    ASSERT_EQ(VN_OK, e.variables.PrepareGlobalWrite(kVariable, 0.25f, observed, 0, &first).result);
+    observed.requestedEffectiveFrame = kBlockFrames;
+    ASSERT_EQ(VN_OK, e.variables.PrepareGlobalWrite(kVariable, 0.75f, observed, 1, &second).result);
+    harken::LogicCommitCoordinator::PreparedIssue issue;
+    ASSERT_EQ(harken::LogicCommitCoordinator::IssueStatus::Issued, e.logicCommits.PrepareIssue(&issue));
+    ASSERT_TRUE(e.variables.BindPreparedActionWriteOrder(first, issue));
+    ASSERT_TRUE(e.variables.BindPreparedActionWriteOrder(second, issue));
+    const auto frame = e.variables.EarliestReadCutFrame(e);
+    harken::VariableReadCutRef cut{};
+    ASSERT_TRUE(e.variables.CaptureActionReadCut(0, frame, issue, 2, &cut));
+    float value = 0, overlay = 0;
+    harken::BankVersionToken bank{};
+    ASSERT_TRUE(e.variables.ReadCutValue(cut, kVariable, &value));
+    ASSERT_FLOAT_EQ(0.75f, value);
+    ASSERT_TRUE(e.variables.CaptureCurrentBankWithPreparedOverlay(
+        0, &kVariable, 1, frame, issue.Sequence(), 2, &overlay, &bank));
+    EXPECT_FLOAT_EQ(value, overlay);
+    EXPECT_TRUE(e.variables.ReleaseReadCut(cut));
+    e.variables.CancelPreparedWrite(&second);
+    e.variables.CancelPreparedWrite(&first);
+}
+
 TEST(VariableCurrentSlice, ReadCutMustRebuildWhenFinalPlacementChangesTheWinningWrite) {
     EngineSession session(CurrentSliceConfig(2, kBlockFrames, kSampleRate));
     ASSERT_EQ(VN_OK, session.InitResult());
@@ -8497,6 +8569,8 @@ TEST(VariableCurrentSlice, ReadCutRejectsChangedWinnerAfterThatWinnerHistoryWasR
     const auto winner = e.variables.SliceForTicketForTests(second.ticket.sequence);
     e.nullBackend.Pump(12);
     e.variables.EndService(e);
+    // Both writes applied at the same frame. The later issue now wins.
+    EXPECT_FALSE(e.variables.ReadCutValue(cut, kVariable, &value));
     e.variables.MarkOutcomeDeliveryComplete();
     e.variables.FinishOutcomeDelivery();
     e.nullBackend.Pump(1);
