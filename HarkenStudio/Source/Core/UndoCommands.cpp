@@ -165,6 +165,7 @@ bool UndoRedoManager::replay(bool redo)
 
 bool UndoRedoManager::revert(qint64 position)
 {
+    if (macroWriteSets_.empty() && isClean()) undoStack_.setClean();
     if (!undoStack_.revert(position)) return false;
     if (replayed_) replayed_();
     return true;

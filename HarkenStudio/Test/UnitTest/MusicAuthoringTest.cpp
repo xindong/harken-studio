@@ -882,10 +882,10 @@ TEST_F(MusicAuthoringTest, RolledBackAutomationMovesRestoreBothLayers)
     server.setProjectManager(&manager());
     server.setAppState(IPCServer::AppState::Ready);
     const auto handle = [](const ProjectItem* item) { return item->guid.toString(QUuid::WithoutBraces); };
-    const QJsonArray requests{
-        QJsonObject{{QStringLiteral("cmd"), QStringLiteral("add_child_to_container")},
-                    {QStringLiteral("args"), QJsonObject{{QStringLiteral("container_path"), handle(battle)},
-                                                         {QStringLiteral("child_path"), handle(lead)}}}},
+    const QJsonObject move{{QStringLiteral("cmd"), QStringLiteral("add_child_to_container")},
+                           {QStringLiteral("args"), QJsonObject{{QStringLiteral("container_path"), handle(battle)},
+                                                                {QStringLiteral("child_path"), handle(lead)}}}};
+    const QJsonArray requests{move,
         QJsonObject{{QStringLiteral("cmd"), QStringLiteral("set_container_property")},
                     {QStringLiteral("args"), QJsonObject{{QStringLiteral("container_path"), handle(lead)},
                                                          {QStringLiteral("property"), QStringLiteral("volume")},
@@ -896,16 +896,91 @@ TEST_F(MusicAuthoringTest, RolledBackAutomationMovesRestoreBothLayers)
             << command << QJsonDocument(response).toJson().toStdString();
         return response.value(QStringLiteral("result")).toObject();
     };
+    const auto apply = [&](const QJsonArray& actions) {
+        const QJsonObject transaction{{QStringLiteral("tx_id"),
+            run("preview_actions", {{QStringLiteral("actions"), actions}}).value(QStringLiteral("tx_id"))}};
+        run("confirm_actions", transaction);
+        run("apply_actions", transaction);
+        EXPECT_EQ(lead->parent, battle);
+        EXPECT_EQ(lead->children.back()->type, Type::Track);
+        return transaction;
+    };
     const std::string before = snapshot();
-    const QJsonObject transaction{{QStringLiteral("tx_id"),
-        run("preview_actions", {{QStringLiteral("actions"), requests}}).value(QStringLiteral("tx_id"))}};
-    run("confirm_actions", transaction);
-    run("apply_actions", transaction);
-    EXPECT_EQ(lead->parent, battle);
-    EXPECT_EQ(lead->children.back()->type, Type::Track);
+    run("rollback_actions", apply(requests));
+    EXPECT_EQ(snapshot(), before);
+    expectSettled();
+
+    auto& undo = UndoRedoManager::instance();
+    undo.clear();
+    const QJsonObject transaction = apply({move});
+    const std::string applied = snapshot();
+    ASSERT_TRUE(manager().saveProject());
+    ASSERT_TRUE(undo.isClean());
     run("rollback_actions", transaction);
     EXPECT_EQ(snapshot(), before);
     expectSettled();
+    EXPECT_TRUE(manager().hasUnsavedChanges());
+    EXPECT_FALSE(undo.isClean());
+    std::vector<std::string> states{before};
+    while (undo.undo()) {
+        expectSettled();
+        states.push_back(snapshot());
+    }
+    EXPECT_EQ(states, (std::vector<std::string>{before, applied, before}));
+    for (size_t index = states.size() - 1; index-- > 0;) {
+        ASSERT_TRUE(undo.redo());
+        EXPECT_EQ(snapshot(), states[index]);
+    }
+    EXPECT_FALSE(undo.redo());
+}
+
+TEST_F(MusicAuthoringTest, PartsPlacedOnATrackGetAClipOfTheirRealLength)
+{
+    auto* battle = create(nullptr, "Battle", Type::Segment);
+    auto* group = create(battle, "Group", Type::Container);
+    auto* part = create(group, "Part", Type::Track);
+    auto* hit = create(part, "Hit", Type::Sound);
+    place(part, hit, 0, 1920);
+    moveMarker(battle, MarkerKind::Exit, 3840);
+    auto* seconds = create(nullptr, "Seconds", Type::Track);
+    auto* fast = create(nullptr, "Fast", Type::Segment);
+    ASSERT_TRUE(set(fast, "time", QJsonObject{{QStringLiteral("tempo"), 240}}).success);
+    auto* bars = create(fast, "Bars", Type::Track);
+    const auto lengthIn = [](const ProjectItem* track) { return track->comp<VTrack>()->clips.items.back().duration; };
+    constexpr int64_t expected = 2 * TimelineCoordinates::kNanosecondsPerSecond;
+    expectReversible("move to a Track", [&] { ASSERT_TRUE(manager().moveItem(group, seconds)); });
+    EXPECT_EQ(lengthIn(seconds), expected);
+    ASSERT_TRUE(UndoRedoManager::instance().undo());
+    ASSERT_EQ(manager().setClipboard({group}, ProjectManager::ClipboardOp::Copy), 1);
+    expectReversible("paste into a Track", [&] { ASSERT_EQ(manager().pasteClipboard(seconds).size(), 1u); });
+    EXPECT_EQ(lengthIn(seconds), expected);
+    expectReversible("move to a Track with another tempo", [&] { ASSERT_TRUE(manager().moveItem(group, bars)); });
+    EXPECT_EQ(lengthIn(bars), 7680);
+}
+
+TEST_F(MusicAuthoringTest, DefaultHandOversPlayOnlyWhereTheEngineWaitsForExit)
+{
+    auto* queue = create(nullptr, "Playlist", Type::Container);
+    ASSERT_TRUE(set(queue, "playType", 1).success);
+    auto* segment = create(queue, "Verse", Type::Segment);
+    auto* track = create(segment, "Part", Type::Track);
+    auto* hit = create(track, "Hit", Type::Sound);
+    place(track, hit, 0, 7680);
+    for (const auto& [exit, playable] : {std::pair{3840, false}, std::pair{7680, true}, std::pair{11520, true}}) {
+        SCOPED_TRACE(exit);
+        moveMarker(segment, MarkerKind::Exit, exit);
+        for (const float fade : {0.0f, 1.0f}) {
+            SCOPED_TRACE(fade);
+            TransitionTableDef table = canonicalTransitionTable();
+            table.rules.front().fadeOut.durationSeconds = fade;
+            ASSERT_TRUE(set(queue, "transitions", table.toJson()).success);
+            QString error;
+            CurrentWorldBuildStatus status = CurrentWorldBuildStatus::Ready;
+            const auto request = buildCurrentWorldSyncRequest(*manager().currentProject(), std::nullopt, &error, &status);
+            EXPECT_EQ(request != nullptr, playable) << error.toStdString();
+            if (!playable) EXPECT_EQ(status, CurrentWorldBuildStatus::CapabilityUnavailable);
+        }
+    }
 }
 
 TEST_F(MusicAuthoringTest, OnlyEditableTransitionFieldsAcceptEdits)

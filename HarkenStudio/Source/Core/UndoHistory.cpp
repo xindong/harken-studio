@@ -3,8 +3,29 @@
 #include <QDebug>
 
 #include <algorithm>
+#include <memory>
+#include <utility>
 
 namespace harken::studio {
+namespace {
+
+class SharedCommand final : public UndoCommand
+{
+public:
+    SharedCommand(std::shared_ptr<UndoCommand> command, const QString& text, bool reversed)
+        : UndoCommand(text), command_(std::move(command)), reversed_(reversed) {}
+
+    void undo() override { replay(reversed_); }
+    void redo() override { replay(!reversed_); }
+
+private:
+    void replay(bool redo) { redo ? command_->redo() : command_->undo(); }
+
+    std::shared_ptr<UndoCommand> command_;
+    bool reversed_;
+};
+
+}
 
 UndoCommand::UndoCommand(UndoCommand* parent)
 {
@@ -174,8 +195,10 @@ void UndoStack::redo()
 bool UndoStack::revert(qint64 position)
 {
     const qint64 index = position - trimmed_;
-    if (index < 0 || index >= index_ || commands_[index]->isObsolete()) return false;
-    commands_[index]->undo();
+    if (!macros_.empty() || index < 0 || index >= index_ || commands_[index]->isObsolete()) return false;
+    const std::shared_ptr<UndoCommand> command = std::move(commands_[index]);
+    commands_[index] = std::make_unique<SharedCommand>(command, command->text(), false);
+    push(new SharedCommand(command, QObject::tr("Roll back %1").arg(command->text()), true));
     return true;
 }
 

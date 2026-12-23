@@ -157,10 +157,16 @@ void StructureSettlement::contentChanged(const ProjectItem* parent)
     if (parent && !changed_.contains(parent->guid)) changed_.append(parent->guid);
 }
 
+void StructureSettlement::clipDrafted(const ProjectItem& track, const Clip& clip)
+{
+    drafted_.push_back({track.guid, clip.clipGuid, clip.duration});
+}
+
 void StructureSettlement::clear()
 {
     arrived_.clear();
     changed_.clear();
+    drafted_.clear();
 }
 
 void StructureSettlement::release()
@@ -177,6 +183,7 @@ void StructureSettlement::replayed()
                 emit manager.itemPropertyChanged(&changed, QStringLiteral("time"));
             });
     changed_.clear();
+    drafted_.clear();
 }
 
 void StructureSettlement::settle()
@@ -359,19 +366,26 @@ void StructureSettlement::convert(const std::vector<ProjectItem*>& roots,
             segmentAfter.bounds.exitFollowsContent = before.bounds.exitFollowsContent;
             steps.run([guid = to->guid, segmentBefore] { TimelineEditing::applyTimeline(guid, segmentBefore); },
                       [guid = to->guid, segmentAfter] { TimelineEditing::applyTimeline(guid, segmentAfter); });
-            for (ProjectItem* track : created) {
-                if (PartLayer::owningSegment(*track) != to || track->comp<VTrack>()->clips.items.size() != 1) continue;
-                const TrackState drafted{track->comp<VTrack>()->clips, *track->comp<VTrack>(), track->comp<VTrack>()->frame};
-                TrackState fitted = drafted;
-                fitted.clips.items.front().duration =
-                    TimelineEditing::initialClipLength(*track, *track->children.front());
-                steps.run([guid = track->guid, drafted] { applyTrack(guid, drafted); },
-                          [guid = track->guid, fitted] { applyTrack(guid, fitted); });
-            }
         }
         if (to) populated.insert(to->guid);
         steps.run([guid = item->guid, before] { applyTrack(guid, before); },
                   [guid = item->guid, after] { applyTrack(guid, after); });
+    }
+
+    for (const DraftedClip& draft : std::exchange(drafted_, {})) {
+        const ProjectItem* item = manager.findItemByGuid(draft.track);
+        if (!item) continue;
+        const auto& track = *item->comp<VTrack>();
+        const TrackState before{track.clips, track, track.frame};
+        TrackState fitted = before;
+        const auto clip = std::find_if(fitted.clips.items.begin(), fitted.clips.items.end(), [&draft](const Clip& entry) {
+            return entry.clipGuid == draft.clip && entry.duration == draft.duration;
+        });
+        if (clip == fitted.clips.items.end()) continue;
+        clip->duration = TimelineEditing::initialClipLength(*item, *manager.findItemByGuid(clip->targetGuid), clip->start);
+        if (clip->duration == draft.duration) continue;
+        steps.run([guid = item->guid, before] { applyTrack(guid, before); },
+                  [guid = item->guid, fitted] { applyTrack(guid, fitted); });
     }
 
     QSet<ProjectItem*> owners;

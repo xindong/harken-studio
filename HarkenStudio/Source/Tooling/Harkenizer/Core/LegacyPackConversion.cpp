@@ -44,16 +44,15 @@ struct Sections
         return TimelineSemantics::nominalSpanOf(item, resolve).pickup > 0;
     }
 
-    bool exitsAtContentEnd(const ProjectItem& item) const
+    std::int64_t contentPastExit(const ProjectItem& item) const
     {
         const auto span = TimelineSemantics::nominalSpanOf(item, resolve);
-        return !span || span.nominal.end == std::max<std::int64_t>(0, span.content.end);
+        return span ? std::max<std::int64_t>(0, span.content.end) - span.nominal.end : 0;
     }
 };
 
-std::optional<QString> ruleLimitation(const VSelection& selection, bool exitsAtContentEnd)
+std::optional<QString> ruleLimitation(const VSelection& selection, bool contentPastExit)
 {
-    if (selection.transitions == canonicalTransitionTable()) return std::nullopt;
     for (const TransitionRuleDef& rule : selection.transitions.rules) {
         const EffectiveTransitionRule effective = TransitionSemantics::effectiveRule(selection, rule);
         if (rule.source.isNone() || rule.target.isNone())
@@ -63,7 +62,7 @@ std::optional<QString> ruleLimitation(const VSelection& selection, bool exitsAtC
         case TransitionExitAt::NextBeat: return unsupported("Exit At Next Beat");
         case TransitionExitAt::NextMeasure: return unsupported("Exit At Next Measure");
         case TransitionExitAt::ExitPoint:
-            if (!exitsAtContentEnd) return unsupported("transitions at an Exit Point before the end of the content");
+            if (contentPastExit) return unsupported("transitions at an Exit Point before the end of the content");
             break;
         }
         if (effective.enterAt.value == TransitionEnterAt::SamePosition)
@@ -100,11 +99,11 @@ std::optional<QString> containerLimitation(const ProjectItem& item, const VSelec
         return unsupported("content before the Entry Point inside this Container");
     if (!transitions) return std::nullopt;
     if (sections.any(item, [&](const ProjectItem& section) {
-            return section.type == Type::Track && !sections.exitsAtContentEnd(section);
+            return section.type == Type::Track && sections.contentPastExit(section) != 0;
         }))
         return unsupported("Track Exit Points away from the end of the content");
-    return ruleLimitation(selection, !sections.any(item, [&](const ProjectItem& section) {
-        return !sections.exitsAtContentEnd(section);
+    return ruleLimitation(selection, sections.any(item, [&](const ProjectItem& section) {
+        return sections.contentPastExit(section) > 0;
     }));
 }
 

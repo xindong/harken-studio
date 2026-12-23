@@ -3992,13 +3992,14 @@ bool ProjectManager::ensureTrackChildClip(ProjectItem* track, ProjectItem* child
     clip.duration = TimelineEditing::initialClipLength(*track, *child);
     ClipLedger clips = timeline->clips;
     if (!clips.mintOccurrenceOrdinal(&clip)) return false;
-    clips.items.push_back(std::move(clip));
+    clips.items.push_back(clip);
     const auto placement = TimelineEditing::validateClipPlacement(this, track, clips);
     if (!placement) {
         emit errorOccurred(placement.message);
         return false;
     }
     timeline->clips = std::move(clips);
+    structure_.clipDrafted(*track, clip);
     emit itemPropertyChanged(track, QStringLiteral("clips"));
     return true;
 }
