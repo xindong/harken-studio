@@ -56,7 +56,7 @@ RULE_STANDARDS = {
     "DEP-005": "通过 CMake 获取 Git 仓库时必须把 GIT_TAG 固定到完整 40 位 commit SHA，不得只使用分支或可变标签。",
     "SEC-002": "API key、token、密码等凭据不得明文或仅 Base64 写入 QSettings、INI 等普通配置存储。",
     "GOV-001": "PR 描述必须保留目标分支 PR 模板的章节与全部条目条数；条目可只保留单一语言，但不得删减条数，以便评审者看到完整待确认项。",
-    "GOV-002": "PR 描述的摘要、验证信息、各章节勾选结果以及已勾选项的说明内容必须填写，不得留空。",
+    "GOV-002": "正文与勾选结果须完整。勾选模板中以冒号结尾的条目须填写说明，提示原文不算作答。「以上均不涉及」只能单独勾选。",
     "GOV-003": "PR 描述条目文案应与模板语义一致；该项仅提示人工核对，不作为阻断条件。",
     "GOV-004": "PR 引入的每个非 merge commit 必须带有合法行首 Signed-off-by: Name <email>（trailer email 像邮箱即可，不比 author/committer 身份）；模板勾选不能替代 trailer。",
 }
@@ -137,7 +137,7 @@ DCO_FINDING_EVIDENCE_LIMIT = 8
 PR_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 PR_ITEM_RE = re.compile(r"^[-*]\s+\[([ xX])\]\s*(.*)$")
 PR_BULLET_RE = re.compile(r"^[-*]\s+(.*)$")
-PR_QUOTE_RE = re.compile(r"^>\s*(.*)$")
+PR_COMMENT_RE = re.compile(r"<!--(.*?)-->", re.DOTALL)
 PR_PUNCTUATION_MAP = str.maketrans(
     {
         "“": '"',
@@ -150,6 +150,7 @@ PR_PUNCTUATION_MAP = str.maketrans(
     }
 )
 ALL_CHECKED_SECTION_HINTS = ("提交前检查", "pre-submission")
+EXCLUSIVE_ITEM_ALIASES = ("以上均不涉及", "none of the above")
 
 PRODUCT_SOURCE_PREFIXES = (
     "HarkenEngine/",
@@ -217,23 +218,17 @@ class MarkdownSection:
 
 
 @dataclasses.dataclass(frozen=True)
-class SectionSpec:
-    title: str
+class TemplateItem:
     aliases: tuple[str, ...]
-    items: int
-    fields: int
-    require_all_checked: bool
-    item_aliases: tuple[tuple[str, ...], ...]
-    item_detail_prompts: tuple[tuple[tuple[str, ...], ...], ...]
+    requires_answer: bool
+    exclusive: bool
 
 
 @dataclasses.dataclass(frozen=True)
 class BodyItem:
     checked: bool
-    text: str
-    own_content: str
-    has_colon: bool
-    details: list[str]
+    label: str
+    answer: str
 
 
 def run_git(args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -353,13 +348,9 @@ def normalize_pr_text(value: str) -> str:
     return re.sub(r"\s+", " ", value.translate(PR_PUNCTUATION_MAP)).strip()
 
 
-def strip_html_comments(text: str) -> str:
-    return re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
-
-
 def split_markdown_sections(text: str) -> list[MarkdownSection]:
     sections: list[MarkdownSection] = []
-    for raw in strip_html_comments(text).splitlines():
+    for raw in PR_COMMENT_RE.sub("", text).splitlines():
         heading = PR_HEADING_RE.match(raw.strip())
         if heading:
             sections.append(
@@ -371,39 +362,37 @@ def split_markdown_sections(text: str) -> list[MarkdownSection]:
 
 
 def list_entry_indent(raw: str) -> int | None:
-    stripped = raw.lstrip()
-    if not PR_ITEM_RE.match(stripped) and not PR_BULLET_RE.match(stripped):
+    if not PR_BULLET_RE.match(raw.lstrip()):
         return None
     expanded = raw.expandtabs(4)
     return len(expanded) - len(expanded.lstrip())
 
 
-def top_level_list_indent(lines: list[str]) -> int | None:
-    indents = [
-        indent
-        for raw in lines
-        if (indent := list_entry_indent(raw)) is not None
-    ]
-    return min(indents, default=None)
-
-
-def count_section_structure(lines: list[str]) -> tuple[int, int]:
-    items = fields = 0
-    top_level_indent = top_level_list_indent(lines)
-    for raw in lines:
-        if list_entry_indent(raw) != top_level_indent:
+def checklist_lines(lines: list[str]) -> Iterable[tuple[re.Match[str], str]]:
+    indent = min(
+        (level for raw in lines if (level := list_entry_indent(raw)) is not None),
+        default=None,
+    )
+    if indent is None:
+        return
+    for index, raw in enumerate(lines):
+        item = PR_ITEM_RE.match(raw.strip())
+        if not item or list_entry_indent(raw) != indent:
             continue
-        stripped = raw.strip()
-        if PR_ITEM_RE.match(stripped):
-            items += 1
-        elif PR_BULLET_RE.match(stripped):
-            fields += 1
-    return items, fields
+        continuation = []
+        for pos in range(index + 1, len(lines)):
+            line = lines[pos].strip()
+            if not line or list_entry_indent(lines[pos]) == indent:
+                break
+            nested = PR_ITEM_RE.match(line)
+            continuation.append(nested.group(2) if nested else line)
+        yield item, " ".join(continuation)
 
 
-def heading_aliases(title: str) -> tuple[str, ...]:
-    parts = tuple(part for part in (p.strip() for p in title.split(" / ")) if part)
-    return parts or (title,)
+def pr_aliases(label: str) -> tuple[str, ...]:
+    if " / " not in label:
+        return (label,)
+    return (*label.rsplit(" / ", 1), label)
 
 
 def alias_hit(title: str, aliases: Iterable[str]) -> bool:
@@ -411,202 +400,81 @@ def alias_hit(title: str, aliases: Iterable[str]) -> bool:
     return any(alias.lower() in lowered for alias in aliases)
 
 
-def pull_request_section_specs(template: str) -> list[SectionSpec]:
-    specs: list[SectionSpec] = []
-    for section in split_markdown_sections(template):
-        if section.level < 2:
-            continue
-        items, fields = count_section_structure(section.lines)
-        aliases = heading_aliases(section.title)
-        specs.append(
-            SectionSpec(
-                title=section.title,
-                aliases=aliases,
-                items=items,
-                fields=fields,
-                require_all_checked=any(
-                    hint in alias.lower()
-                    for alias in aliases
-                    for hint in ALL_CHECKED_SECTION_HINTS
-                ),
-                item_aliases=tuple(template_item_aliases(section.lines)),
-                item_detail_prompts=tuple(item_detail_prompts(section.lines)),
-            )
-        )
-    return specs
+def template_items(lines: list[str]) -> list[TemplateItem]:
+    items: list[TemplateItem] = []
+    for item, _ in checklist_lines(lines):
+        text = normalize_pr_text(item.group(2))
+        aliases = pr_aliases(text.removesuffix(":").rstrip())
+        items.append(TemplateItem(
+            aliases=aliases,
+            requires_answer=text.endswith(":"),
+            exclusive=any(alias.lower() in EXCLUSIVE_ITEM_ALIASES for alias in aliases),
+        ))
+    return items
 
 
-def template_item_aliases(lines: list[str]) -> list[tuple[str, ...]]:
-    entries: list[list[str]] = []
-    for raw in lines:
-        stripped = raw.strip()
-        item = PR_ITEM_RE.match(stripped)
-        if item:
-            entries.append([item.group(2), ""])
-        elif entries and stripped.startswith("/ "):
-            entries[-1][1] = stripped[2:]
-    return [item_aliases(text, tail) for text, tail in entries]
-
-
-def item_detail_prompts(lines: list[str]) -> list[tuple[tuple[str, ...], ...]]:
-    prompts: list[list[tuple[str, ...]]] = []
-    for raw in lines:
-        stripped = raw.strip()
-        if PR_ITEM_RE.match(stripped):
-            prompts.append([])
-            continue
-        quote = PR_QUOTE_RE.match(stripped) if prompts else None
-        if quote:
-            prompts[-1].append(item_aliases(quote.group(1), ""))
-    return [tuple(entry) for entry in prompts]
-
-
-def item_aliases(text: str, tail: str) -> tuple[str, ...]:
-    normalized = normalize_pr_text(text)
-    aliases = [normalized]
-    for separator in re.finditer(r" / ", normalized):
-        remainder = normalized[separator.end():]
-        if remainder and sum(char.isascii() for char in remainder) / len(remainder) > 0.8:
-            aliases.append(normalized[: separator.start()])
-            aliases.append(remainder)
-            break
-    if tail:
-        aliases.append(normalize_pr_text(tail))
-    return tuple(dict.fromkeys(alias for alias in aliases if alias))
-
-
-def label_content(label: str, following: list[str], parent_indent: int) -> str:
-    normalized = normalize_pr_text(label)
-    _, separator, after = normalized.rpartition(":")
-    parts = [after] if separator else []
-    for raw in following:
-        stripped = raw.strip()
-        if not stripped:
-            break
-        if PR_HEADING_RE.match(stripped):
-            break
-        item = PR_ITEM_RE.match(stripped)
-        bullet = PR_BULLET_RE.match(stripped)
-        if item or bullet:
-            indent = list_entry_indent(raw)
-            if indent is None or indent <= parent_indent:
-                break
-            parts.append(item.group(2) if item else bullet.group(1))
-            continue
-        if PR_QUOTE_RE.match(stripped):
-            break
-        parts.append(stripped)
-    return normalize_pr_text(" ".join(parts))
-
-
-def quote_block_text(label: str, following: list[str]) -> str:
-    parts = [label]
-    for raw in following:
-        stripped = raw.strip()
-        if not stripped:
-            break
-        if PR_HEADING_RE.match(stripped) or PR_ITEM_RE.match(stripped):
-            break
-        if PR_BULLET_RE.match(stripped):
-            break
-        quote = PR_QUOTE_RE.match(stripped)
-        parts.append(quote.group(1) if quote else stripped)
-    return normalize_pr_text(" ".join(parts))
-
-
-def item_detail_contents(following: list[str]) -> list[str]:
-    contents: list[str] = []
-    for index, raw in enumerate(following):
-        stripped = raw.strip()
-        if not stripped:
-            continue
-        if PR_HEADING_RE.match(stripped) or PR_ITEM_RE.match(stripped):
-            break
-        quote = PR_QUOTE_RE.match(stripped)
-        if quote:
-            contents.append(quote_block_text(quote.group(1), following[index + 1:]))
-    return contents
-
-
-def detail_tokens(text: str) -> tuple[str, ...]:
+def answer_tokens(text: str) -> tuple[str, ...]:
     return tuple(re.findall(r"[^\W_]+", text.casefold()))
 
 
-def detail_answered(content: str, prompts: tuple[str, ...]) -> bool:
-    content_tokens = detail_tokens(content)
-    for prompt in prompts:
-        prompt_tokens = detail_tokens(prompt)
-        if content_tokens[: len(prompt_tokens)] == prompt_tokens:
-            return len(content_tokens) > len(prompt_tokens)
-    return bool(content_tokens)
+def template_prompts(template: str) -> set[tuple[str, ...]]:
+    return {
+        answer_tokens(alias)
+        for comment in PR_COMMENT_RE.findall(template)
+        for alias in pr_aliases(normalize_pr_text(comment))
+    }
 
 
-def section_entries(lines: list[str]) -> tuple[list[BodyItem], list[str]]:
+def has_answer(text: str, prompts: set[tuple[str, ...]]) -> bool:
+    tokens = answer_tokens(text)
+    return bool(tokens) and tokens not in prompts
+
+
+def body_items(lines: list[str]) -> list[BodyItem]:
     items: list[BodyItem] = []
-    fields: list[str] = []
-    top_level_indent = top_level_list_indent(lines)
-    for index, raw in enumerate(lines):
-        indent = list_entry_indent(raw)
-        if indent is None or indent != top_level_indent:
-            continue
-        stripped = raw.strip()
-        following = lines[index + 1:]
-        item = PR_ITEM_RE.match(stripped)
-        if item:
-            text = normalize_pr_text(item.group(2))
-            items.append(
-                BodyItem(
-                    checked=item.group(1).lower() == "x",
-                    text=text,
-                    own_content=label_content(item.group(2), following, indent),
-                    has_colon=":" in text,
-                    details=item_detail_contents(following),
-                )
-            )
-        else:
-            bullet = PR_BULLET_RE.match(stripped)
-            if bullet:
-                fields.append(label_content(bullet.group(1), following, indent))
-    return items, fields
-
-
-def section_prose(lines: list[str]) -> str:
-    kept = [
-        raw.strip()
-        for raw in lines
-        if raw.strip() and not PR_QUOTE_RE.match(raw.strip())
-    ]
-    return normalize_pr_text(" ".join(kept))
+    for item, continuation in checklist_lines(lines):
+        label, _, answer = normalize_pr_text(item.group(2)).partition(":")
+        items.append(BodyItem(
+            checked=item.group(1).lower() == "x",
+            label=label.rstrip(),
+            answer=f"{answer} {continuation}".strip(),
+        ))
+    return items
 
 
 def match_template_items(
     items: list[BodyItem],
-    aliases_by_item: tuple[tuple[str, ...], ...],
-) -> tuple[list[int | None], list[int]]:
-    matches: list[int | None] = [None] * len(items)
+    expected: list[TemplateItem],
+) -> tuple[list[TemplateItem | None], list[TemplateItem], list[TemplateItem]]:
+    matches: list[TemplateItem | None] = [None] * len(items)
     claimed: set[int] = set()
     pending: list[int] = []
     duplicates: set[int] = set()
     for body_index, entry in enumerate(items):
+        label = entry.label.casefold().strip("*_")
+        labels = set(pr_aliases(label))
+        # A single-language label may retain the shared list of paths in parentheses.
+        if label.endswith(")"):
+            labels.add(label.rsplit(" (", 1)[0])
         candidates = [
-            template_index
-            for template_index, aliases in enumerate(aliases_by_item)
-            if alias_hit(entry.text, aliases)
+            index for index, spec in enumerate(expected)
+            if any(alias.casefold() in labels for alias in spec.aliases)
         ]
         if len(candidates) != 1:
             pending.append(body_index)
             continue
-        template_index = candidates[0]
-        matches[body_index] = template_index
-        if template_index in claimed:
-            duplicates.add(template_index)
+        index = candidates[0]
+        matches[body_index] = expected[index]
+        if index in claimed:
+            duplicates.add(index)
         else:
-            claimed.add(template_index)
+            claimed.add(index)
 
-    remaining = [index for index in range(len(aliases_by_item)) if index not in claimed]
-    for body_index, template_index in zip(pending, remaining):
-        matches[body_index] = template_index
-    return matches, sorted(duplicates)
+    # Preserve the template order for rewritten labels without consuming known matches.
+    remaining = [spec for index, spec in enumerate(expected) if index not in claimed]
+    for body_index, spec in zip(pending, remaining):
+        matches[body_index] = spec
+    return matches, [expected[i] for i in sorted(duplicates)], remaining
 
 
 def rule_pull_request_governance(
@@ -617,79 +485,55 @@ def rule_pull_request_governance(
         return
 
     template = read_git_text(context.base_sha, PULL_REQUEST_TEMPLATE_PATH)
-    specs = pull_request_section_specs(template)
+    prompts = template_prompts(template)
     body_sections = split_markdown_sections(context.body)
-
-    matched: dict[str, MarkdownSection] = {}
-    used: set[int] = set()
-    for spec in specs:
-        for index, section in enumerate(body_sections):
-            if index not in used and alias_hit(section.title, spec.aliases):
-                matched[spec.title] = section
-                used.add(index)
-                break
-
-    skeleton: list[str] = [
-        f"缺少章节「{spec.title}」" for spec in specs if spec.title not in matched
-    ]
-    unanswered: list[str] = []
+    skeleton: list[str] = []
+    incomplete: list[str] = []
     rewritten: list[str] = []
 
-    for spec in specs:
-        section = matched.get(spec.title)
-        if section is None:
+    for section in split_markdown_sections(template):
+        if section.level < 2:
             continue
-        items, fields = section_entries(section.lines)
+        title = section.title
+        aliases = pr_aliases(title)
+        body = next((s for s in body_sections if alias_hit(s.title, aliases)), None)
+        if body is None:
+            skeleton.append(f"缺少章节「{title}」")
+            continue
+        body_sections.remove(body)
 
-        item_matches, duplicate_items = match_template_items(items, spec.item_aliases)
-        if len(items) < spec.items:
-            skeleton.append(f"「{spec.title}」勾选项 {len(items)}/{spec.items} 条")
-        for template_index in duplicate_items:
-            skeleton.append(
-                f"「{spec.title}」重复条目：{spec.item_aliases[template_index][0][:32]}"
-            )
+        expected = template_items(section.lines)
+        if not expected:
+            prose = " ".join(line for line in body.lines if not line.lstrip().startswith(">"))
+            if not has_answer(prose, prompts):
+                incomplete.append(f"「{title}」正文为空或只保留了提示")
+            continue
 
-        if spec.items:
-            checked = [entry for entry in items if entry.checked]
-            if spec.require_all_checked:
-                if len(checked) < spec.items:
-                    unanswered.append(
-                        f"「{spec.title}」需逐条确认后全部勾选（{len(checked)}/{spec.items}）"
-                    )
-            elif not checked:
-                unanswered.append(f"「{spec.title}」未勾选任何一项")
-            for index, entry in enumerate(items):
-                if not entry.checked:
-                    continue
-                label = entry.text[:24]
-                if entry.has_colon and not entry.own_content:
-                    unanswered.append(f"「{spec.title}」已勾选项冒号后为空：{label}")
-                template_index = item_matches[index]
-                required_details = (
-                    spec.item_detail_prompts[template_index]
-                    if template_index is not None
-                    and template_index < len(spec.item_detail_prompts)
-                    else ()
-                )
-                if required_details and (
-                    len(entry.details) < len(required_details)
-                    or any(
-                        not detail_answered(entry.details[position], prompts)
-                        for position, prompts in enumerate(required_details)
-                    )
-                ):
-                    unanswered.append(f"「{spec.title}」已勾选项未填写说明：{label}")
+        items = body_items(body.lines)
+        matches, duplicates, unmatched = match_template_items(items, expected)
+        if len(items) < len(expected):
+            skeleton.append(f"「{title}」勾选项 {len(items)}/{len(expected)} 条")
+        for spec in duplicates:
+            skeleton.append(f"「{title}」重复条目：{spec.aliases[0][:32]}")
+        for spec in unmatched:
+            rewritten.append(f"「{title}」{spec.aliases[0][:32]}")
 
-        filled = [content for content in fields if content]
-        if len(filled) < spec.fields:
-            unanswered.append(f"「{spec.title}」填写项已填 {len(filled)}/{spec.fields} 条")
+        checked = sum(entry.checked for entry in items)
+        selected = [
+            (entry, spec) for entry, spec in zip(items, matches)
+            if entry.checked and spec is not None
+        ]
+        if alias_hit(title, ALL_CHECKED_SECTION_HINTS):
+            if checked < len(expected):
+                incomplete.append(f"「{title}」需逐条确认后全部勾选（{checked}/{len(expected)}）")
+        elif not checked or (not selected and any(spec.exclusive for spec in expected)):
+            incomplete.append(f"「{title}」未勾选任何模板条目")
 
-        if not spec.items and not spec.fields and not section_prose(section.lines):
-            unanswered.append(f"「{spec.title}」正文为空")
-
-        for aliases in spec.item_aliases:
-            if not any(alias_hit(entry.text, aliases) for entry in items):
-                rewritten.append(f"「{spec.title}」{aliases[0][:32]}")
+        for entry, spec in selected:
+            if spec.exclusive and checked > 1:
+                incomplete.append(f"「{title}」不能同时勾选「{spec.aliases[0]}」和其他条目")
+            if spec.requires_answer and not has_answer(entry.answer, prompts):
+                incomplete.append(f"「{title}」已勾选项未填写说明：{entry.label[:24]}")
 
     if skeleton:
         add(
@@ -703,16 +547,16 @@ def rule_pull_request_governance(
             evidence=" | ".join(skeleton[:5]),
         )
 
-    if unanswered:
+    if incomplete:
         add(
             findings,
             "GOV-002",
             "high",
-            "PR 描述必答项未完成",
-            f"PR 描述有 {len(unanswered)} 处必答内容为空：章节正文、勾选结果、验证信息或已勾选项的说明未填写。",
-            "填写摘要与验证信息；每个多选章节至少勾选一项，确认类章节逐条勾选；已勾选项须补齐冒号后的说明内容。",
+            "PR 描述填写不完整或勾选冲突",
+            f"PR 描述有 {len(incomplete)} 处未填写、仅保留提示或勾选冲突。",
+            "填写摘要和验证信息，每个多选章节至少勾选一项，提交前检查须全部勾选。按模板要求在冒号后或续行填写说明。「以上均不涉及」只能单独勾选。",
             PULL_REQUEST_TEMPLATE_PATH,
-            evidence=" | ".join(unanswered[:5]),
+            evidence=" | ".join(incomplete[:5]),
         )
 
     if rewritten:
@@ -721,7 +565,7 @@ def rule_pull_request_governance(
             "GOV-003",
             "low",
             "PR 描述条目文案疑似改写",
-            f"有 {len(rewritten)} 个模板条目在 PR 描述中未能按文案匹配到；条数校验已通过，此项仅提示评审者人工核对。",
+            f"有 {len(rewritten)} 个模板条目未能按中英文文案匹配到，请评审者人工核对。",
             "确认这些条目只是措辞或语言差异；若条目含义被改写，请恢复模板原意。",
             PULL_REQUEST_TEMPLATE_PATH,
             evidence=" | ".join(rewritten[:5]),

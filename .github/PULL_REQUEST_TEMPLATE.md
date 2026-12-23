@@ -34,7 +34,7 @@
 
 - [ ] 包含字体、图像、图标、音频、预编译库等版权敏感文件，不限格式 / Includes copyright-sensitive files in any format, such as fonts, images, icons, audio, or prebuilt libraries: <!-- 请说明 / please specify -->
 - [ ] 新增或升级了第三方依赖 / Adds or upgrades third-party dependencies: <!-- 请说明 / please specify -->
-- [ ] 包含"网络 / 遥测 / 数据采集"等隐私敏感的功能代码 / Includes code for privacy-sensitive features such as networking, telemetry, or data collection: <!-- 请说明 / please specify -->
+- [ ] 包含网络遥测、数据采集等隐私敏感的功能代码 / Includes code for privacy-sensitive features such as network telemetry or data collection: <!-- 请说明 / please specify -->
 - [ ] 包含需要许可证的数据、算法（如 HRTF 数据集、脉冲响应、滤波器系数表），或具有专利等知识产权的技术 / Includes data or algorithms that require a license (e.g., HRTF datasets, impulse responses, or filter coefficient tables), or technology protected by patents or other intellectual property rights: <!-- 请说明 / please specify -->
 - [ ] 改变了 HarkenStudio 或 HarkenEngine 的 Schema 或 Version / Changes the Schema or Version of HarkenStudio or HarkenEngine: <!-- 请说明 / please specify -->
 - [ ] 改变了 HarkenIntegration 的公开接口、导致用户业务代码受影响的行为语义、或版本文件 / Changes HarkenIntegration's public API or version files, or changes its behavior in ways that affect users' application code: <!-- 请说明 / please specify -->
