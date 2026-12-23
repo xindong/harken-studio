@@ -1572,6 +1572,78 @@ TEST(MusicQueueHost, ADelayedThirdRowCannotBlockThePitchAdjustedSecondRow) {
     }
 }
 
+TEST(MusicQueueHost, ARefusedPrefixKeepsItsReadAndPitchSeamForTheRetry) {
+    std::size_t expected = 0;
+    // The run without a refusal shows that the first update after the pitch
+    // change does try the prefix, and where the moved seam belongs.
+    for (unsigned refusals : {0u, 6u}) {
+        SCOPED_TRACE(refusals);
+        Host host;
+        ScoreBuilder score{host.pack};
+        // B is already published when the pitch changes. The boundary moves it
+        // with A, and without one it would be built a second time. C is new in
+        // the same prefix, and D waits for its read.
+        host.pack.rootId = score.Group({score.Sound(.3, .125f, 0), score.Sound(.04, 0, .25f),
+                                        score.Sound(.03, .5f, 0), score.Sound(.065, -.125f, 0)}, {}, {}).stableId;
+        host.pack.additionalMedia.back().stream = true;
+        BindPitch(host.pack, host.pack.soundId, 0, 1200, 0, score.inner);
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        auto config = HostConfig();
+        config.prebufferMs = 190;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_TRUE(host.pack.Build());
+        ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia.back().planar));
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content, &content));
+        ASSERT_NO_FATAL_FAILURE(host.Render(20, true));
+        auto& tree = *session.Engine()->musicSession->trees.front();
+        ASSERT_EQ(2u, tree.leaves.size());
+
+        const auto ordinal = tree.nextOrdinal;
+        // Without a free ordinal C is refused, and the whole prefix with it.
+        if (refusals) tree.nextOrdinal = UINT32_MAX;
+        ASSERT_EQ(VN_OK, Vn_SetValue(score.inner, 1));
+        const auto reading = [&]() -> const void* {
+            for (const auto& item : tree.proposal->media)
+                if (item.reservation) return item.reservation.get();
+            return nullptr;
+        };
+        const void* read = nullptr;
+        for (unsigned i = 0; i < refusals; ++i) {
+            ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
+            ASSERT_NE(nullptr, tree.proposal);
+            ASSERT_FALSE(tree.proposal->write);
+            ASSERT_FALSE(tree.proposal->hasPrefix);
+            ASSERT_EQ(2u, tree.leaves.size());
+            EXPECT_EQ(1u, tree.proposal->pitchBoundaries.size());
+            ASSERT_NE(nullptr, reading());
+            if (i) EXPECT_EQ(read, reading());
+            read = reading();
+        }
+        if (refusals) tree.nextOrdinal = ordinal;
+        ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
+        ASSERT_NE(nullptr, tree.proposal);
+        EXPECT_TRUE(tree.proposal->hasPrefix);
+        EXPECT_TRUE(tree.proposal->pitchBoundaries.empty());
+        EXPECT_EQ(3u, tree.leaves.size());
+        EXPECT_NE(nullptr, reading());
+        if (refusals) EXPECT_EQ(read, reading());
+
+        content.hold.store(false);
+        ASSERT_NO_FATAL_FAILURE(host.Render(60, true));
+        const auto seam = FirstRight(host);
+        EXPECT_LT(seam, host.Onset() + Frames(.3));
+        if (refusals) EXPECT_EQ(expected, seam);
+        expected = seam;
+        CheckSample(host, seam - 1, .125f, 0);
+        CheckSample(host, seam + Frames(.04) - 1, 0, .25f);
+        CheckSample(host, seam + Frames(.04), .5f, 0);
+        CheckSample(host, seam + Frames(.07) - 1, .5f, 0);
+        CheckSample(host, seam + Frames(.07), -.125f, 0);
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    }
+}
+
 TEST(MusicQueueHost, WaitingLiveSwitchFollowsPitchAndCutsOnlyAtTheNextExit) {
     for (unsigned release : {0u, 30u, 47u}) {
         SCOPED_TRACE(release);
