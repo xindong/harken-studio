@@ -156,7 +156,8 @@ std::optional<FixedLength> fixedContainerLength(const ProjectItem& container)
     const auto& selection = *container.comp<VSelection>();
     if (selection.mode == SelectionMode::Match || selection.isBlendByRegion()) return std::nullopt;
     std::vector<FixedLength> rows;
-    for (const auto& row : selection.activeRows()) {
+    for (const auto& row : selection.activeRows(
+             currentWorldPlatformScope(PlatformContextService::instance().context()))) {
         const auto child = std::find_if(container.children.begin(), container.children.end(),
             [&row](const auto& candidate) { return candidate->guid == row.childGuid; });
         const auto length = child != container.children.end() ? fixedLength(**child) : std::nullopt;

@@ -16,6 +16,7 @@
 #include "Core/Timeline/TimelineCoordinates.h"
 #include "Core/Timeline/TimelineEditing.h"
 #include "LanguageContextService.h"
+#include "PlatformContextService.h"
 #include "ProjectManager.h"
 #include "Tooling/Harkenizer/Core/CurrentWorldProjectAdapter.h"
 #include "UndoCommands.h"
@@ -958,6 +959,65 @@ TEST_F(MusicAuthoringTest, PartsPlacedOnATrackGetAClipOfTheirRealLength)
     EXPECT_EQ(lengthIn(bars), 7680);
 }
 
+TEST_F(MusicAuthoringTest, PartsLeavingTogetherKeepTheSameExit)
+{
+    auto* battle = create(nullptr, "Battle", Type::Segment);
+    auto* group = create(battle, "Group", Type::Container);
+    std::vector<ProjectItem*> tracks;
+    for (const int64_t length : {7680, 1920, 3840}) {
+        tracks.push_back(create(group, "Part", Type::Track));
+        place(tracks.back(), create(tracks.back(), "Hit", Type::Sound), 0, length);
+    }
+    const auto removed = TimelineEditing::removeMarker(
+        &manager(), battle, bounds(battle).markers.find(MarkerKind::Exit)->markerGuid);
+    ASSERT_TRUE(removed.success);
+    expectReversible("leave", [&] { ASSERT_TRUE(manager().moveItemToBucketRoot(group, QStringLiteral("Layers"))); });
+    for (const ProjectItem* track : tracks)
+        EXPECT_EQ(exitOf(track), 4 * TimelineCoordinates::kNanosecondsPerSecond);
+}
+
+TEST_F(MusicAuthoringTest, ClipsFitTheListOfTheCurrentPlatform)
+{
+    const PlatformScope platform = currentWorldPlatformScope(PlatformContextService::instance().context());
+    ASSERT_TRUE(platform);
+    auto* queue = create(nullptr, "Playlist", Type::Container);
+    ASSERT_TRUE(set(queue, "playType", 1).success);
+    auto* intro = create(queue, "Intro", Type::Segment);
+    auto* loop = create(queue, "Loop", Type::Segment);
+    moveMarker(intro, MarkerKind::Exit, 1920);
+    moveMarker(loop, MarkerKind::Exit, 7680);
+    auto& tables = queue->comp<VSelection>()->selections.random;
+    tables.platforms[*platform] = tables.shared;
+    tables.platforms[*platform].removeMembers([&](const SelectionMember& member) { return member.childGuid == intro->guid; });
+    auto* track = create(nullptr, "Seconds", Type::Track);
+    ASSERT_TRUE(manager().moveItem(queue, track));
+    EXPECT_EQ(track->comp<VTrack>()->clips.items.front().duration, 4 * TimelineCoordinates::kNanosecondsPerSecond);
+}
+
+TEST_F(MusicAuthoringTest, UnsupportedContentOnlyStopsWhatUsesIt)
+{
+    auto* list = create(nullptr, "List", Type::Container);
+    auto* supported = create(list, "Bars", Type::Segment);
+    auto* unsupported = create(list, "Grouped", Type::Segment);
+    create(unsupported, "Group", Type::Container);
+    CurrentWorldBuildOptions options;
+    options.isolateUnavailable = true;
+    const auto built = [&](const ProjectItem* item) {
+        QString error;
+        const auto request = buildCurrentWorldSyncRequest(
+            *manager().currentProject(), std::nullopt, &error, nullptr, &options);
+        EXPECT_NE(request, nullptr) << error.toStdString();
+        return request && std::any_of(request->materializations.begin(), request->materializations.end(),
+            [item](const auto& row) { return row.stableId == item->runtimeId(); });
+    };
+    EXPECT_FALSE(built(list));
+    EXPECT_TRUE(built(supported));
+    list->comp<VSelection>()->selections.random.shared.removeMembers(
+        [&](const SelectionMember& member) { return member.childGuid == unsupported->guid; });
+    EXPECT_TRUE(built(list));
+    EXPECT_FALSE(built(unsupported));
+}
+
 TEST_F(MusicAuthoringTest, DefaultHandOversPlayOnlyWhereTheEngineWaitsForExit)
 {
     auto* queue = create(nullptr, "Playlist", Type::Container);
@@ -1537,6 +1597,22 @@ TEST_F(MusicAuthoringTest, ActionsWaitForBarsOnlyWhereThePickupKeepsThemInPlace)
         const auto request = buildCurrentWorldSyncRequest(*manager().currentProject(), std::nullopt, &error, &status);
         EXPECT_EQ(request != nullptr, playable) << error.toStdString();
         if (!playable) EXPECT_EQ(status, CurrentWorldBuildStatus::CapabilityUnavailable) << error.toStdString();
+    }
+
+    auto* seconds = create(nullptr, "Seconds", Type::Track);
+    place(seconds, create(seconds, "Hit", Type::Sound), 0, 2 * TimelineCoordinates::kNanosecondsPerSecond);
+    VActionStep& step = action->comp<VAction>()->steps.front();
+    step.targetName = seconds->name;
+    step.targetObjectID = step.quantize.referenceObjectID = seconds->objectID;
+    for (const auto& [timing, length, playable] : {
+             std::tuple{QuantizeTiming::ExitMarker, 2, true}, std::tuple{QuantizeTiming::ExitMarker, 1, false},
+             std::tuple{QuantizeTiming::ExitMarker, 3, false}, std::tuple{QuantizeTiming::Immediate, 3, true}}) {
+        SCOPED_TRACE(length);
+        moveMarker(seconds, MarkerKind::Exit, length * TimelineCoordinates::kNanosecondsPerSecond);
+        step.quantize.timing = timing;
+        QString error;
+        const auto request = buildCurrentWorldSyncRequest(*manager().currentProject(), std::nullopt, &error);
+        EXPECT_EQ(request != nullptr, playable) << error.toStdString();
     }
 }
 

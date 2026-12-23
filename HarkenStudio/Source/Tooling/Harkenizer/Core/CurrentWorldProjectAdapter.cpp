@@ -118,6 +118,36 @@ TimelineItemResolver itemResolver(const ProjectIndex& index)
     };
 }
 
+void spreadToUsers(const ProjectIndex& index, PlatformScope scope,
+                   std::unordered_set<ProjectItem*>* unavailable)
+{
+    const auto unavailableTarget = [&](const QUuid& guid) {
+        const auto target = index.byQtGuid.find(guid);
+        return target != index.byQtGuid.end() && unavailable->count(target->second) != 0;
+    };
+    bool changed = !unavailable->empty();
+    while (changed) {
+        changed = false;
+        for (ProjectItem* item : index.definitions) {
+            if (unavailable->count(item) != 0)
+                continue;
+            bool uses = false;
+            if (item->type == ProjectItem::Type::Container) {
+                const auto members = item->comp<VSelection>()->activeRows(scope);
+                uses = std::any_of(members.begin(), members.end(),
+                    [&](const auto& row) { return unavailableTarget(row.childGuid); });
+            } else if (const auto* timeline = item->comp<VTrack>()) {
+                uses = std::any_of(timeline->clips.items.begin(), timeline->clips.items.end(),
+                    [&](const auto& clip) { return unavailableTarget(clip.targetGuid); });
+            } else if (item->type == ProjectItem::Type::Segment) {
+                for (const auto& [child, parent] : index.parentDefinition)
+                    uses = uses || (parent == item && unavailable->count(child) != 0);
+            }
+            if (uses) changed = unavailable->insert(item).second;
+        }
+    }
+}
+
 std::unordered_set<ProjectItem*> runtimeDefinitions(
     const ProjectIndex& index, const ProjectData& project, PlatformScope scope,
     const CurrentWorldBuildOptions* options, const QString& languageFallback,
@@ -217,36 +247,8 @@ std::unordered_set<ProjectItem*> runtimeDefinitions(
             }
         }
     }
-    changed = !mediaUnavailable.empty();
-    while (changed) {
-        changed = false;
-        const auto unavailableTarget = [&](const QUuid& guid) {
-            const auto target = index.byQtGuid.find(guid);
-            return target != index.byQtGuid.end()
-                && mediaUnavailable.count(target->second) != 0;
-        };
-        for (ProjectItem* item : index.definitions) {
-            if (mediaUnavailable.count(item) != 0)
-                continue;
-            bool unavailable = false;
-            if (item->type == ProjectItem::Type::Container) {
-                const auto members = item->comp<VSelection>()->activeRows(scope);
-                unavailable = std::any_of(members.begin(), members.end(),
-                    [&](const auto& row) { return unavailableTarget(row.childGuid); });
-            } else if (const auto* timeline = item->comp<VTrack>()) {
-                unavailable = std::any_of(timeline->clips.items.begin(), timeline->clips.items.end(),
-                    [&](const auto& clip) { return unavailableTarget(clip.targetGuid); });
-            } else if (item->type == ProjectItem::Type::Segment) {
-                for (const auto& [child, parent] : index.parentDefinition)
-                    unavailable = unavailable || (parent == item && mediaUnavailable.count(child) != 0);
-            }
-            if (unavailable) {
-                mediaUnavailable.insert(item);
-                included.erase(item);
-                changed = true;
-            }
-        }
-    }
+    spreadToUsers(index, scope, &mediaUnavailable);
+    for (ProjectItem* item : mediaUnavailable) included.erase(item);
     return included;
 }
 
@@ -1573,12 +1575,13 @@ buildCurrentWorldSyncRequestForContext(ProjectData& project, PlatformScope scope
     auto included = runtimeDefinitions(
         index, project, scope, options, languageFallback, &languageUnavailable);
     const TimelineItemResolver resolveItem = itemResolver(index);
-    if (options && options->isolateUnavailable)
-        for (ProjectItem* item : index.definitions) {
-            if (!LegacyPack::limitation(*item, scope, resolveItem)) continue;
-            for (ProjectItem* user = item; user && user->type != ProjectItem::Type::Layer; user = user->parent)
-                included.erase(user);
-        }
+    if (options && options->isolateUnavailable) {
+        std::unordered_set<ProjectItem*> unsupported;
+        for (ProjectItem* item : index.definitions)
+            if (LegacyPack::limitation(*item, scope, resolveItem)) unsupported.insert(item);
+        spreadToUsers(index, scope, &unsupported);
+        for (ProjectItem* item : unsupported) included.erase(item);
+    }
 
     int64_t editorOrder = 0;
     uint32_t containerOrder = 0;

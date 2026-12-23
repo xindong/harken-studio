@@ -11,6 +11,7 @@
 #include "Timeline/TimelineEditing.h"
 #include "UndoCommands.h"
 
+#include <QHash>
 #include <QMap>
 #include <QSet>
 
@@ -340,6 +341,13 @@ void StructureSettlement::convert(const std::vector<ProjectItem*>& roots,
                     populated.insert(segment->guid);
             });
 
+    QHash<QUuid, int64_t> exits;
+    for (const ProjectItem* item : moved) {
+        const LayerFrame& frame = *item->comp<VTrack>()->frame;
+        ProjectItem* segment = frame.time ? nullptr : manager.findItemByGuid(frame.segment);
+        if (segment && !exits.contains(segment->guid)) exits.insert(segment->guid, exitPointOf(*segment, moved));
+    }
+
     for (ProjectItem* item : moved) {
         const auto& track = *item->comp<VTrack>();
         const TrackState before{track.clips, track, track.frame};
@@ -351,7 +359,7 @@ void StructureSettlement::convert(const std::vector<ProjectItem*>& roots,
         TrackState after{TimelineEditing::convertClipLedger(track.clips, fromTime, toTime).value_or(track.clips),
                          {}, LayerFrame{to ? to->guid : QUuid{}, {}, {}}};
         if (!to) {
-            const int64_t exit = from ? exitPointOf(*from, moved) : track.frame->exit.value_or(0);
+            const int64_t exit = from ? exits.value(from->guid) : track.frame->exit.value_or(0);
             after.bounds.markers = entryAndExit(TimelineCoordinates::convert(exit, fromTime, toTime).value);
             detached_.append(item->name);
         } else if (before.frame->segment.isNull() && !populated.contains(to->guid)) {

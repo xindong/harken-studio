@@ -123,8 +123,13 @@ std::uint32_t loopCount(const ProjectItem& item, std::uint32_t authored)
 std::optional<QString> quantizeLimitation(const ProjectItem& reference, QuantizeTiming timing,
                                           PlatformScope scope, const TimelineItemResolver& resolve)
 {
+    const Sections sections{scope, resolve};
+    if (timing == QuantizeTiming::ExitMarker)
+        return sections.any(reference, [&](const ProjectItem& section) {
+            return section.type == Type::Track && sections.contentPastExit(section) != 0;
+        }) ? std::optional(unsupported("Track Exit Points away from the end of the content")) : std::nullopt;
     if (timing != QuantizeTiming::NextBeat && timing != QuantizeTiming::NextBar) return std::nullopt;
-    const bool misaligned = Sections{scope, resolve}.any(reference, [&](const ProjectItem& section) {
+    const bool misaligned = sections.any(reference, [&](const ProjectItem& section) {
         if (section.type != Type::Segment) return false;
         const auto span = TimelineSemantics::nominalSpanOf(section, resolve);
         const std::int64_t beat = TimelineSemantics::coordinateUnitFor(span.time);
