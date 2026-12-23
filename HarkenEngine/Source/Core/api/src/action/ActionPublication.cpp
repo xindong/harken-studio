@@ -1879,8 +1879,7 @@ bool FreezePrivateImmediateVcProducerChain(ImmediateActionPlan& plan) noexcept {
             held.laneMemberCount > attempt->originalLaneDemand.members - firstMember ||
             held.originalLane.slot != attempt->lane.slot ||
             held.originalLane.generation != attempt->lane.generation ||
-            !row.partition.Valid() || !row.InvocationValid() ||
-            row.Invocation().actionFiring != attempt->root || row.invocationGeneration == 0 ||
+            !row.partition.Valid() || !row.BelongsToImmediateCohort(attempt->root) ||
             held.rootProducerGeneration != 0 || held.rootProducerNext.slot != UINT32_MAX ||
             held.rootProducerNext.generation != 0 || held.rootProducerPartition.Valid() ||
             held.rootProducerInvocationGeneration != 0) return false;
@@ -2031,7 +2030,8 @@ bool PreparePrivateInitialVcPageCohorts(ImmediateActionPlan& plan) noexcept {
         held.backing = row.pendingImmediateEntry
             ? harken::EngineActionPlayScratch::PrivateInitialVcPageCohort::Backing::ImmediateLane
             : harken::EngineActionPlayScratch::PrivateInitialVcPageCohort::Backing::Page;
-        held.cohortRoot = row.Invocation().actionFiring;
+        held.cohortRoot = row.pendingImmediateEntry
+            ? row.PendingImmediateCohortRoot() : row.Invocation().actionFiring;
         held.sequence = sequence;
         held.frame = row.startFrame;
         held.attemptGeneration = scratch.storage.generation;
@@ -2192,8 +2192,7 @@ bool DeclareAcceptedPrivateInitialVcCohort(ImmediateActionPlan& plan,
             held.laneOwnedGroupCount != 0 || held.laneEntryOrdinal != UINT32_MAX ||
             held.cohortRoot != attempt->root || held.attemptGeneration != producer->storage.generation ||
             held.originalLane.slot != attempt->lane.slot || held.originalLane.generation != attempt->lane.generation ||
-            row.ticket != sequence || !row.pendingImmediateEntry || !row.InvocationValid() ||
-            row.Invocation().actionFiring != attempt->root ||
+            row.ticket != sequence || !row.pendingImmediateEntry || !row.BelongsToImmediateCohort(attempt->root) ||
             !CapturePrivateInitialVcPreparedOwner(engine, *producer, &owner) ||
             owner != producer->frontierDescriptor.entry.owner) return false;
         observe(*producer, 82);
@@ -3034,6 +3033,7 @@ bool CommitInitialPlayableAttempt(
     if (row.scheduleAggregate != nullptr)
         return CommitPreparedScheduleAggregate(engine, scratch, sequence, publishLinks);
     if (scratch.variableControl) {
+        if (row.pendingImmediateEntry && !row.BelongsToImmediateCohort(cohortRoot)) return false;
         if (vcPageBatchCommitAttempted != nullptr)
             *vcPageBatchCommitAttempted = *vcPageBatchCommitAttempted ||
                 scratch.privateInitialVcPageCohort.pageTransferRequired;
@@ -3043,10 +3043,8 @@ bool CommitInitialPlayableAttempt(
             scratch.privateInitialVcPageCohort.laneAcceptedOriginals)
             engine.privateInitialVcLaneTransferHookForTest(engine, scratch, committed ? 78u : 79u,
                 engine.privateInitialVcLaneTransferContextForTest);
-        if (committed && row.pendingImmediateEntry) {
-            engine.SetPlayableServiceCohortRoot(row, cohortRoot);
+        if (committed && row.pendingImmediateEntry)
             row.phase = harken::EnginePlayableStartPhase::PendingImmediateEntry;
-        }
         return committed;
     }
     ok = PrepareOriginalSingleNonVariableOwners(engine, scratch, sequence) && ok;

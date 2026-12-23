@@ -3412,6 +3412,8 @@ bool PromoteInitialVariableControlQueuesToLane(
     if (root == nullptr || !root->pendingImmediateEntry ||
         scratch.continuationExecution || scratch.queueFutureExecution ||
         firing == 0) return true;
+    if (!root->BelongsToImmediateCohort(plan.rootHandle) ||
+        root->Invocation().actionFiring != firing) return false;
     root->queueInitialCohortEntryFrame = plan.admittedImmediateFrame;
     for (std::uint32_t index = 0;
          index < scratch.frontierQueueCount; ++index) {
@@ -3423,7 +3425,7 @@ bool PromoteInitialVariableControlQueuesToLane(
             return false;
         SetQueueTimingPending(*plan.engine, *queue, true);
         queue->queueInitialCohortEntryFrame = plan.admittedImmediateFrame;
-        plan.engine->SetPlayableServiceCohortRoot(*queue, firing);
+        plan.engine->SetPlayableServiceCohortRoot(*queue, plan.rootHandle);
     }
     return true;
 }

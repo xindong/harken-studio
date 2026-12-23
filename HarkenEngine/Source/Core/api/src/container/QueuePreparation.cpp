@@ -218,8 +218,7 @@ bool PrepareQueueEntryDecisionCore(
     auto&& owners, std::uint32_t& ownerCount) noexcept {
     if (!row.queueTimingPending) return true;
     if (root == 0 || sliceCount == 0 ||
-        !row.identity.Valid() || !row.InvocationValid() ||
-        row.Invocation().actionFiring != root) return false;
+        !row.identity.Valid() || !row.BelongsToImmediateCohort(root)) return false;
     if (ownerCount != 0 &&
         owners[0].root != root) return false;
     for (std::uint32_t index = 0;
@@ -1653,8 +1652,7 @@ bool ValidatePreparedQueueCurrentCompositeCore(
     bool* outSameOnset) noexcept {
     if (outSameOnset == nullptr ||
         !row.queueTimingPending || !row.QueuePayload().queueCurrentCompositeOwner.Valid() ||
-        !row.InvocationValid() || row.Invocation().actionFiring != root ||
-        row.PendingImmediateCohortRoot() != root ||
+        !row.BelongsToImmediateCohort(root) ||
         row.queueInitialCohortEntryFrame != entryFrame) return false;
     if (engine.ResolvePlayableService(row.identity, row.ownerInstance, row.ownerEpoch) != &row ||
         !engine.playablePartitions.Owns(row.partition, row.identity) ||
@@ -2079,10 +2077,9 @@ bool PrepareQueueContinuation(
             row.PendingImmediateCohortRoot() != 0 &&
             row.PendingImmediateCohortRoot() == entry.RootHandle() &&
             row.queueInitialCohortEntryFrame == entry.EntryFrame() &&
-            row.InvocationValid() && scratch->row->InvocationValid() &&
+            row.InvocationValid() && scratch->row->BelongsToImmediateCohort(entry.RootHandle()) &&
             row.invocation == scratch->row->invocation &&
-            row.invocationGeneration == scratch->row->invocationGeneration &&
-            row.Invocation().actionFiring == row.PendingImmediateCohortRoot();
+            row.invocationGeneration == scratch->row->invocationGeneration;
         SetQueueTimingPending(engine, row, sameInitialCohort || scratch->row->pendingImmediateEntry);
         if (row.queueTimingPending && !sameInitialCohort)
             row.queueInitialCohortEntryFrame =
@@ -2483,6 +2480,8 @@ bool PrepareQueueContinuation(
         event = {};
         event.frameOffsetFromEntry = static_cast<std::int64_t>(
             startFrame - successorEntryFrame);
+        // The lane coordinator precedes its starts within the same Play step.
+        if (row.queueTimingPending) event.executionOrdinal = row.Invocation().actionExecutionOrdinal;
         event.eventIndex = eventBase;
         event.transactionOrdinal = index;
         event.subeventPhase = 20;
@@ -2512,6 +2511,7 @@ bool PrepareQueueContinuation(
         schedule.armToken = installed.armToken;
         auto& transactionEvent = transactionEvents[eventBase];
         transactionEvent.executeFrame = startFrame;
+        transactionEvent.executionOrdinal = event.executionOrdinal;
         transactionEvent.eventIndex = eventBase;
         transactionEvent.transactionOrdinal = index;
         transactionEvent.subeventPhase = 20;
@@ -2990,9 +2990,7 @@ bool SelectCanonicalInitialQueueProfile(harken::Engine& engine, VnActionFiringHa
     const harken::KnownCompletionPredicateV1& predicate, bool* matched) noexcept {
     *matched = false;
     if (!row.queueTimingPending || parent.packLeaseOwned || parent.packLeaseBorrowed ||
-        queueOwner.program == nullptr || !queueOwner.hasSuccessor || !row.InvocationValid() ||
-        row.Invocation().actionFiring != root ||
-        row.PendingImmediateCohortRoot() != root ||
+        queueOwner.program == nullptr || !queueOwner.hasSuccessor || !row.BelongsToImmediateCohort(root) ||
         predicate.absoluteLogicalCompleteFrame >= engine.timelinePool.WindowEndFrame()) return true;
     std::uint64_t clipDuration = UINT64_MAX;
     const auto clipStatus = LimitInheritedNaturalClipDuration(engine, &row,
@@ -3060,7 +3058,7 @@ bool PrepareCanonicalQueueCurrentDecision(harken::Engine& engine, VnActionFiring
     harken::EnginePlayableServiceRow& row,
     const harken::DecisionReserveRequest& request) noexcept {
     auto& current = queueOwner.current;
-    if (root == 0 || !row.InvocationValid() || row.Invocation().actionFiring != root ||
+    if (!row.BelongsToImmediateCohort(root) ||
         request.world != row.Invocation().worldGeneration ||
         request.transport != engine.timelinePool.Epoch() ||
         request.expectedContinuationGeneration != row.invocationGeneration || request.sliceCount != 2u ||
@@ -3234,8 +3232,7 @@ bool PrepareQueueCurrentCore(harken::Engine& engine,
                     !initial->InvocationValid() || !row->InvocationValid() ||
                     initial->invocation != row->invocation ||
                     initial->invocationGeneration != row->invocationGeneration ||
-                    row->Invocation().actionFiring != entryRoot ||
-                    row->PendingImmediateCohortRoot() != entryRoot ||
+                    !row->BelongsToImmediateCohort(entryRoot) ||
                     row->queueInitialCohortEntryFrame != anchor ||
                     queueOwner.engine != &engine || !queueOwner.prepared.Valid() ||
                     queueOwner.prepared.Token().slot != row->queueInstance.slot ||
@@ -3289,7 +3286,6 @@ bool PrepareQueueCurrentCore(harken::Engine& engine,
                     if (!child->actionPrepared || !child->InvocationValid() ||
                         child->invocation != row->invocation ||
                         child->invocationGeneration != row->invocationGeneration ||
-                        child->Invocation().actionFiring != entryRoot ||
                         (child->queueTimingPending &&
                          (child->PendingImmediateCohortRoot() != entryRoot ||
                           child->queueInitialCohortEntryFrame != row->queueInitialCohortEntryFrame))) return false;

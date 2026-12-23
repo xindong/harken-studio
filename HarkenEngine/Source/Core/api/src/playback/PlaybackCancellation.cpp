@@ -1839,13 +1839,11 @@ bool CaptureFullyPrivateAbortVoices(harken::Engine& engine,
         const auto* service = engine.ResolveSourceResourceOwner(
             source->resourceOwner);
         if (service == nullptr ||
-            service->PendingImmediateCohortRoot() != attempt.root ||
+            !service->BelongsToImmediateCohort(attempt.root) ||
             service->invocationGeneration != attempt.initialInvocationGeneration ||
             service->rootInstance != source->controller ||
             service->ownerInstance != source->resourceOwner.instance ||
-            service->ownerEpoch != source->resourceOwner.epoch ||
-            !service->InvocationValid() ||
-            service->Invocation().actionFiring != attempt.root) continue;
+            service->ownerEpoch != source->resourceOwner.epoch) continue;
         harken::EngineTimelineVoiceInstallIdentity installation{};
         const auto owner = engine.ledger.OwnerForRender(source->render);
         harken::TimelineArmObservation arm{};
@@ -2086,10 +2084,9 @@ bool ProveUnboundInitialVariableQueueRecord(
         (owner.parent != 0 && !parent.live) || !expectedOwner.Valid() ||
         !(record.descriptor.entry.owner == expectedOwner) || !holder->InvocationValid() ||
         !IsPlayableServiceDescendant(engine, *holder, *producer.row) ||
-        holder->PendingImmediateCohortRoot() != attempt.root ||
+        !holder->BelongsToImmediateCohort(attempt.root) ||
         holder->invocation != producer.row->invocation ||
         holder->invocationGeneration != producer.row->invocationGeneration ||
-        holder->Invocation().actionFiring != attempt.root ||
         holder->queueFirstContinuationLane != continuation ||
         (canonical && (!holder->QueuePayload().canonicalInitialQueueDecision.Valid() ||
             !SameCanonicalDecision(holder->QueuePayload().canonicalInitialQueueDecision, record.memberDecision) ||
@@ -2655,9 +2652,8 @@ bool CaptureRegisteredPrivateVcAbortVoices(harken::Engine& engine,
             const auto* source = engine.sourceTerminals.At(sourceSlot);
             const auto* service = engine.ResolveSourceResourceOwner(source->resourceOwner);
             const auto owner = engine.ledger.OwnerForRender(render);
-            if (service == nullptr || (originalOwner != nullptr && service != originalOwner) || !service->InvocationValid() ||
-                service->PendingImmediateCohortRoot() != attempt.root ||
-                service->Invocation().actionFiring != attempt.root ||
+            if (service == nullptr || (originalOwner != nullptr && service != originalOwner) ||
+                !service->BelongsToImmediateCohort(attempt.root) ||
                 service->invocationGeneration != held.rootProducerInvocationGeneration ||
                 service->rootInstance != source->controller ||
                 service->ownerInstance != source->resourceOwner.instance ||

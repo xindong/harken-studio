@@ -646,8 +646,8 @@ bool Engine::MatchesPendingVariableQueueRecordChains(const EngineImmediateEntryA
                 record.attemptGeneration != attempt.generation || !record.service.Valid() ||
                 record.service.slot >= playableServices.size()) return false;
             const auto& service = playableServices[record.service.slot];
-            if (service.identity != record.service || !service.InvocationValid() ||
-                service.Invocation().actionFiring != attempt.root || service.ownerInstance != record.ownerInstance ||
+            if (service.identity != record.service || !service.BelongsToImmediateCohort(attempt.root) ||
+                service.ownerInstance != record.ownerInstance ||
                 service.ownerEpoch != record.ownerEpoch || !service.queueInstance.Valid() ||
                 service.queueInstance.slot != record.queue.slot || service.queueInstance.generation != record.queue.generation ||
                 service.queueFirstContinuationLane != continuation ||
@@ -735,7 +735,7 @@ bool Engine::MatchesPendingVariableRetiredNativeScope(const OriginalPendingVaria
         !playableInstances.IsOriginalLifetimePinFor(group.root,
             service->Invocation().variableControlOuterRootInstance != 0
                 ? service->Invocation().variableControlOuterRootInstance : service->rootInstance) ||
-        !playableInstances.IsOriginalLifetimeCurrent(group.root) || service->Invocation().actionFiring != root ||
+        !playableInstances.IsOriginalLifetimeCurrent(group.root) || !service->BelongsToImmediateCohort(root) ||
         !PendingVariableGroupSourcesSettled(group) || identity.committedRow >= originalQueueGroupHolders.size() ||
         input.sourceControlCount > input.memberCount || (input.memberCount != 0 && input.members == nullptr) ||
         !timelinePool.IsOriginalQueueFutureGroupRegistrationFor(

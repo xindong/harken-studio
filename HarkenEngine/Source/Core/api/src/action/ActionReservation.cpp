@@ -760,7 +760,7 @@ bool HasOriginalQueueSuccessorCancelDependency(harken::Engine& engine,
         later->initialOriginalGroupRoot == 0 ||
         later->initialOriginalCohortService != row->identity ||
         later->initialOriginalCohortInvocationGeneration != row->invocationGeneration ||
-        later->initialOriginalGroupRoot != row->Invocation().actionFiring ||
+        later->initialOriginalGroupRoot != row->PendingImmediateCohortRoot() ||
         later->row->Invocation().actionFiring != row->Invocation().actionFiring)
         return false;
     return true;
@@ -1693,8 +1693,7 @@ bool ComputeInitialActionLaneDemand(
             continue;
         }
         hasInitialQueueHolder = true;
-        if (!holder.InvocationValid() ||
-            holder.Invocation().actionFiring != plan.rootHandle ||
+        if (!holder.BelongsToImmediateCohort(plan.rootHandle) ||
             holder.queueInitialCohortEntryFrame !=
                 plan.admittedImmediateFrame ||
             !holder.QueuePayload().queueUnplacedCredit.Valid() ||
@@ -2293,6 +2292,10 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
         auto& nextScratch = *attempt;
         if (!PrepareImmediateActionPlay(
                 *plan, stepIndex, &nextScratch) ||
+            (nextScratch.row != nullptr && nextScratch.row->pendingImmediateEntry &&
+             (!nextScratch.row->InvocationValid() ||
+              nextScratch.row->Invocation().actionFiring != engine.actionFiringPlanScratch[planned.firingIndex].handle ||
+              nextScratch.row->PendingImmediateCohortRoot() != plan->rootHandle || plan->rootHandle == 0)) ||
             !PrepareInitialNestedQueueActionResources(*plan, nextScratch)) {
             (void)ReleaseImmediateActionPlay(engine, &nextScratch, plan);
             (void)ReleaseImmediateActionStops(*plan);
@@ -2463,8 +2466,7 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
                         return false;
                     }
                 }
-                if (!holder.identity.Valid() || !holder.InvocationValid() ||
-                    holder.Invocation().actionFiring != plan->rootHandle ||
+                if (!holder.identity.Valid() || !holder.BelongsToImmediateCohort(plan->rootHandle) ||
                     (holder.invocationGeneration !=
                          plan->reservedCohortAttempt->initialInvocationGeneration && vcProducers != 1 &&
                      !engine.MatchesInitialSoundQueueParticipant(

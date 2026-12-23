@@ -293,12 +293,12 @@ bool PrepareFrontierQueueMode(harken::Engine& engine, harken::EngineActionPlaySc
         initialService->InvocationValid() && service.InvocationValid() &&
         initialService->invocation == service.invocation &&
         initialService->invocationGeneration == service.invocationGeneration &&
-        initialService->Invocation().actionFiring != 0) {
+        initialService->PendingImmediateCohortRoot() != 0) {
         SetQueueTimingPending(engine, service, true);
         service.queueInitialCohortEntryFrame =
             initialService->queueInitialCohortEntryFrame;
         engine.SetPlayableServiceCohortRoot(service,
-            initialService->Invocation().actionFiring);
+            initialService->PendingImmediateCohortRoot());
     }
     if (!RegisterFrontierPreparedOwner(scratch, &context, ValidateFrontierQueueOwner,
             CommitFrontierQueueOwner, CancelFrontierQueueOwner)) {

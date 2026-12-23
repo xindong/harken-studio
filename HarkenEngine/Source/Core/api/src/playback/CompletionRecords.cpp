@@ -733,10 +733,8 @@ void ServiceImmediateLaneReceipts(harken::Engine& engine,
                 const auto& descriptor = attempt.QueueCoordinators().initialQueueDescriptor;
                 auto* initial = engine.ResolvePlayableService(attempt.initialService,
                     descriptor.entry.owner.child, descriptor.entry.owner.childEpoch);
-                if (initial == nullptr || !initial->InvocationValid() ||
-                    initial->invocationGeneration != attempt.initialInvocationGeneration ||
-                    initial->Invocation().actionFiring != attempt.root ||
-                    initial->PendingImmediateCohortRoot() != attempt.root ||
+                if (initial == nullptr || initial->invocationGeneration != attempt.initialInvocationGeneration ||
+                    !initial->BelongsToImmediateCohort(attempt.root) ||
                     !descriptor.Valid() || descriptor.entry.attempt != attempt.generation ||
                     descriptor.entry.owner.serviceSlot != initial->identity.slot ||
                     descriptor.entry.owner.serviceGeneration != initial->identity.generation ||
@@ -982,10 +980,9 @@ void ServiceImmediateLaneReceipts(harken::Engine& engine,
         }
         const auto stopOwner = std::find_if(engine.playableServices.begin(),
             engine.playableServices.end(), [&](const auto& row) {
-                return row.identity == attempt.initialService && row.InvocationValid() &&
+                return row.identity == attempt.initialService &&
                     row.invocationGeneration == attempt.initialInvocationGeneration &&
-                    row.Invocation().actionFiring == attempt.root &&
-                    row.PendingImmediateCohortRoot() == attempt.root;
+                    row.BelongsToImmediateCohort(attempt.root);
             });
         const bool explicitStop = observation.cancelled && !observation.missed &&
             stopOwner != engine.playableServices.end() &&
@@ -1043,8 +1040,7 @@ void ServiceImmediateLaneReceipts(harken::Engine& engine,
                     SameCanonicalDecision(entry.coordinator, record.coordinator) &&
                     entry.owner.child == record.ownerInstance && entry.owner.childEpoch == record.ownerEpoch &&
                     entry.owner.serviceSlot == record.service.slot && entry.owner.serviceGeneration == record.service.generation &&
-                    service != nullptr && service->PendingImmediateCohortRoot() == attempt.root &&
-                    service->Invocation().actionFiring == attempt.root &&
+                    service != nullptr && service->BelongsToImmediateCohort(attempt.root) &&
                     expectedOwner.Valid() && entry.owner == expectedOwner &&
                     service->Invocation().worldGeneration == record.descriptor.worldGeneration &&
                     record.descriptor.primary == record.primaryGroup &&
@@ -1237,11 +1233,8 @@ void ServiceImmediateLaneReceipts(harken::Engine& engine,
                 auto root = std::find_if(engine.playableServices.begin(),
                     engine.playableServices.end(), [&](const auto& member) {
                         return member.identity == attempt.initialService &&
-                            member.PendingImmediateCohortRoot() == attempt.root &&
-                            member.InvocationValid() &&
-                            member.invocationGeneration ==
-                                attempt.initialInvocationGeneration &&
-                            member.Invocation().actionFiring == attempt.root;
+                            member.invocationGeneration == attempt.initialInvocationGeneration &&
+                            member.BelongsToImmediateCohort(attempt.root);
                     });
                 harken::FrontierReceiptRead read =
                     harken::FrontierReceiptRead::Stale;
