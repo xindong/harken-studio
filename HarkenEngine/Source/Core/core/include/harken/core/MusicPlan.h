@@ -274,8 +274,9 @@ struct Motive {
     // A terminal refusal is retried only after its own selection changes.
     RowsView<InstanceId> refused{};
     RowsView<PitchBoundary> pitchBoundaries{};
-    // A fixed entry can still change its choice on an unpublished page.
+    // Fixed entries and resident beat grids can still use unpublished pages.
     U64 fixedWritableFrom = forever;
+    U64 fixedWritableMixFrame = forever;
 };
 
 struct TreePlan {

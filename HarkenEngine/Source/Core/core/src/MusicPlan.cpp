@@ -593,10 +593,19 @@ void Cut(TreePlan& p, Continuation& c, Change& change, std::optional<GainWindow>
     const U64 bodyLimit = stopAtExit ? section.exit :
         fade ? Nonnegative(fade->last) : change.sync;
     std::unordered_map<InstanceId, U64> ends;
+    // A tail already playing at the motive may continue to Sync. A newly
+    // crossed Exit must not introduce a tail, even through a finite Queue.
+    auto withoutTail = [&](const Instance& i) {
+        if (post || i.window.last <= i.exit) return change.sourceEnd;
+        const auto limit = i.exit < change.due ? change.sync :
+            std::max({i.exit, change.decided, change.immutableThroughExclusive});
+        return std::min(change.sourceEnd, limit);
+    };
     U64 last = change.sourceEnd;
     for (auto& i : p.instances) {
         if (wholeRow) break;
         if (!ids.contains(i.id)) continue;
+        if (i.id == change.source) last = withoutTail(i);
         const auto inherited = ends.find(i.parent);
         const auto* config = Config(i.node);
         if (inherited != ends.end()) ends.emplace(i.id, inherited->second);
@@ -604,27 +613,21 @@ void Cut(TreePlan& p, Continuation& c, Change& change, std::optional<GainWindow>
         // along with its body so a hidden pickup cannot commit a draw.
         else if (!config || config->mode == Mode::Blend || i.role == Role::Stem ||
                  (i.id != section.id && i.entry >= Limit(bodyLimit))) {
-            auto end = change.sourceEnd;
+            auto end = withoutTail(i);
             if (i.id != section.id && i.entry >= Limit(bodyLimit)) {
                 end = i.actualStart == forever ? std::min(i.window.first, bodyLimit) : bodyLimit;
             } else if (i.exit <= change.sync && i.window.last > change.sync && post && !fade) {
                 end = i.window.last;
-            } else if (i.exit < end && i.window.last > i.exit && !post) {
-                // Tails already sounding at the motive stop at Sync. A
-                // newly crossed Exit must not introduce a fresh tail.
-                const auto limit = i.exit < change.due ? change.sync :
-                    std::max({i.exit, change.decided, change.immutableThroughExclusive});
-                end = std::min(end, limit);
             }
             ends.emplace(i.id, end);
             last = std::max(last, std::min(end, i.window.last));
         }
     }
-    change.sourceEnd = last;
     auto cutoff = [&](InstanceId id) {
         const auto found = ends.find(id);
         return found == ends.end() ? last : found->second;
     };
+    change.sourceEnd = last;
     for (auto& anchor : c.anchors) {
         if (!ids.contains(anchor.id)) continue;
         const auto instance = Find(p, anchor.id);
@@ -1473,6 +1476,31 @@ VnResult FollowPitch(const ReadContext& read, const SelectionHistory& history, T
     return ReconsiderQueue(read, history, p, c, *queue, motive, now, true, row->id);
 }
 
+// Only reclaim a beat or bar that the normal preparation lead would skip.
+// Other changes retain their launch time, including already viable elastic fades.
+bool HasWritableGridPoint(const ReadContext& read, const TreePlan& plan, const Continuation& c,
+                          const Instance& owner, Endpoint target, const Motive& motive) {
+    const auto first = std::max({motive.fixedWritableFrom, motive.due, motive.service.now});
+    if (first >= motive.immutableThroughExclusive || motive.mediaReadyAt || !motive.waiting.empty() ||
+        !owner.window.Contains(first) || Blocked(plan, owner.id, first)) return false;
+    const auto id = CurrentChild(plan, owner.id, first, false);
+    const auto source = Find(plan, id);
+    const auto from = source == plan.instances.end() ? none : ChildEnd(source->childOrdinal);
+    RuleHandle rule;
+    if (RuleFor(read, owner.resourceClosureToken, owner.node, from, target, rule, Retained(c, owner.id)) != VN_OK)
+        return false;
+    const auto exit = rule.rule->exitAt;
+    if (exit != ExitAt::NextBeat && exit != ExitAt::NextMeasure) return false;
+    Section section;
+    std::vector<InstanceId> locks;
+    if (ResolveSection(plan, c, owner, id, first, section, locks) != VN_OK || !section.clock) return false;
+    Instant point;
+    const auto after = std::max(motive.due, first ? first - 1 : 0);
+    return NextGrid(*section.clock, section.ticks, section.entry, read.mixRate, Limit(after),
+                    exit == ExitAt::NextMeasure, point) &&
+           Nonnegative(point.frame) <= section.through && Nonnegative(point.frame) < motive.immutableThroughExclusive;
+}
+
 VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
                  Continuation& c, InstanceId id, const Motive& motive, const TreePlan& before) {
     auto found = Find(p, id);
@@ -1536,6 +1564,12 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
         if (const auto rc = Cancel(p, c, pending, now); rc != VN_OK) return rc;
         if (endpoint == pending.from) return VN_OK;
     } else if (endpoint == owner.selected) return VN_OK;
+    else if (HasWritableGridPoint(read, p, c, owner, endpoint, motive)) {
+        auto live = motive;
+        live.immutableThroughExclusive = motive.fixedWritableFrom;
+        live.physical.immutable = motive.fixedWritableMixFrame;
+        return Prepare(read, history, p, c, owner, endpoint, row, live, nullptr, 0, &before);
+    }
     return Prepare(read, history, p, c, owner, endpoint, row, motive, nullptr, motive.mediaReadyAt, &before);
 }
 

@@ -283,6 +283,75 @@ TEST(MusicLiveHost, StopAndSeekCancelOnlyUnsyncedTransitions) {
         if (seek) host.Stop();
     }
 }
+
+TEST(MusicLiveHost, ResidentSwitchUsesTheLastWritableBeatAndMeasure) {
+    enum class Write { InTime, AtExit, PastCutoff, TargetPitch };
+    for (const auto exit : {Exit::NextBeat, Exit::NextMeasure}) for (const auto write :
+            {Write::InTime, Write::AtExit, Write::PastCutoff, Write::TargetPitch}) {
+        SCOPED_TRACE(static_cast<unsigned>(write));
+        SCOPED_TRACE(static_cast<unsigned>(exit));
+        Scene host;
+        const auto a = host.score.Part(.25f, 0, 6);
+        const auto b = host.score.Part(0, .25f, 4);
+        // Put the bar line inside the last writable page, away from a block boundary.
+        host.score.music.segments.front().clock.microsPerQuarter = 500625;
+        if (write == Write::AtExit) {
+            auto& bounds = host.score.music.segments.front().ticks;
+            bounds.contentEnd = bounds.exit = host.score.music.clips.front().duration = 3840;
+        }
+        if (write == Write::TargetPitch)
+            BindVoice(host.pack, host.pack.additionalMedia.back().id, VN_TARGET_VOICE_PITCH, 0, 100, 0);
+        const auto root = host.score.Group({a, b}, host.pack.variableId,
+            {{.from = firstChild, .to = secondChild, .exitAt = exit}, {}});
+        ASSERT_NO_FATAL_FAILURE(host.Start(root));
+        ASSERT_NO_FATAL_FAILURE(host.Change(write == Write::PastCutoff ? 1.99 : 1.976, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Through(4.25));
+        const auto bar = host.start + frame(2.0025);
+        const auto next = frame(exit == Exit::NextBeat ? .500625 : 2.0025);
+        const auto cut = write == Write::InTime || write == Write::AtExit ? bar : bar + next;
+        EXPECT_EQ(cut, host.FirstRight());
+        Sample(host, cut - 1, .25f, 0);
+        Sample(host, cut, 0, .25f);
+        unsigned synced = 0;
+        for (const auto& row : host.Journal()) {
+            if (row.sourceId != a.stableId || row.stage != VN_MUSIC_TRANSITION_SYNCED) continue;
+            EXPECT_EQ(write == Write::PastCutoff, row.dueFrame > bar);
+            EXPECT_LE(row.immutableThroughExclusive, cut);
+            EXPECT_EQ(cut, row.actualSyncFrame);
+            ++synced;
+        }
+        EXPECT_EQ(1u, synced);
+        host.Stop();
+    }
+}
+
+TEST(MusicLiveHost, ImmediatePickupReportsOnlyThePerformedSourceWhenPostExitIsOff) {
+    for (bool wrapped : {false, true}) {
+        SCOPED_TRACE(wrapped);
+        Scene host;
+        const auto segment = host.score.Part(.25f, 0, 2, false, 1);
+        const auto a = wrapped ? host.score.Group({segment}, {}, {}) : segment;
+        const auto b = host.score.Part(0, .25f, 3, true);
+        const auto root = host.score.Group({a, b}, host.pack.variableId,
+            {{.from = firstChild, .to = secondChild, .exitAt = Exit::Immediate, .postExit = 0}, {}});
+        ASSERT_NO_FATAL_FAILURE(host.Start(root));
+        ASSERT_NO_FATAL_FAILURE(host.Change(1.75, 1));
+        ASSERT_NO_FATAL_FAILURE(host.Through(3.25));
+        const auto end = host.start + frame(2);
+        Sample(host, end - 1, .25f, .125f);
+        Sample(host, end, 0, .125f);
+        unsigned completed = 0;
+        for (const auto& row : host.Journal()) {
+            if (row.sourceId != a.stableId) continue;
+            EXPECT_LT(row.lockFrame, end);
+            EXPECT_GT(row.syncFrame, end);
+            EXPECT_EQ(end, row.sourceEndFrame);
+            if (row.stage == VN_MUSIC_TRANSITION_COMPLETE) ++completed;
+        }
+        EXPECT_EQ(1u, completed);
+        host.Stop();
+    }
+}
 #endif
 
 TEST(MusicLiveHost, Case5PickupMeetsTheMeasureAndReturnUsesTheSecondBattleExit) {
