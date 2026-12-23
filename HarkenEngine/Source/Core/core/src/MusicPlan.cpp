@@ -1479,10 +1479,7 @@ VnResult FollowPitch(const ReadContext& read, const SelectionHistory& history, T
 // Only reclaim a beat or bar that the normal preparation lead would skip.
 // Other changes retain their launch time, including already viable elastic fades.
 bool HasWritableGridPoint(const ReadContext& read, const TreePlan& plan, const Continuation& c,
-                          const Instance& owner, Endpoint target, const Motive& motive) {
-    const auto first = std::max({motive.fixedWritableFrom, motive.due, motive.service.now});
-    if (first >= motive.immutableThroughExclusive || motive.mediaReadyAt || !motive.waiting.empty() ||
-        !owner.window.Contains(first) || Blocked(plan, owner.id, first)) return false;
+                          const Instance& owner, Endpoint target, const Motive& motive, U64 first) {
     const auto id = CurrentChild(plan, owner.id, first, false);
     const auto source = Find(plan, id);
     const auto from = source == plan.instances.end() ? none : ChildEnd(source->childOrdinal);
@@ -1498,7 +1495,8 @@ bool HasWritableGridPoint(const ReadContext& read, const TreePlan& plan, const C
     const auto after = std::max(motive.due, first ? first - 1 : 0);
     return NextGrid(*section.clock, section.ticks, section.entry, read.mixRate, Limit(after),
                     exit == ExitAt::NextMeasure, point) &&
-           Nonnegative(point.frame) <= section.through && Nonnegative(point.frame) < motive.immutableThroughExclusive;
+           owner.window.Contains(Nonnegative(point.frame)) && Nonnegative(point.frame) <= section.through &&
+           Nonnegative(point.frame) < motive.immutableThroughExclusive;
 }
 
 VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
@@ -1509,8 +1507,12 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
     const auto mode = Config(owner.node)->mode;
     const auto writable = mode == Mode::Queue ? std::min(motive.immutableThroughExclusive, motive.fixedWritableFrom)
                                               : motive.immutableThroughExclusive;
-    const auto now = std::max({motive.due, motive.service.now, writable, motive.mediaReadyAt});
-    if (!owner.window.Contains(now) || Blocked(p, id, now)) return VN_OK;
+    auto now = std::max({motive.due, motive.service.now, writable, motive.mediaReadyAt});
+    const auto first = std::max({motive.fixedWritableFrom, motive.due, motive.service.now});
+    const bool canProbe = mode == Mode::Match && first < writable && !motive.mediaReadyAt &&
+        motive.waiting.empty() && owner.window.Contains(first) && !Blocked(p, id, first);
+    const bool active = owner.window.Contains(now) && !Blocked(p, id, now);
+    if (!active && !canProbe) return VN_OK;
     if (mode == Mode::Blend) return Blend(read, history, p, c, owner, motive, now);
     if (mode == Mode::Queue) return ReconsiderQueue(read, history, p, c, owner, motive, now);
     Endpoint endpoint;
@@ -1520,6 +1522,13 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
     auto prior = std::find_if(p.changes.rbegin(), p.changes.rend(), [&](const auto& change) {
         return change.attempt.op.owner == id && !Started(change) && !Cancelled(change);
     });
+    // Choose one cut for both withdrawal and replacement. A short Clip
+    // may still contain this grid point even if the normal lead is past it.
+    const bool fresh = prior == p.changes.rend() ? endpoint != owner.selected :
+        endpoint != prior->to && endpoint != prior->from;
+    const bool reclaim = canProbe && fresh && HasWritableGridPoint(read, p, c, owner, endpoint, motive, first);
+    if (reclaim) now = first;
+    else if (!active) return VN_OK;
     if (prior != p.changes.rend()) {
         const auto pending = *prior;
         if (endpoint == pending.to) {
@@ -1564,7 +1573,7 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
         if (const auto rc = Cancel(p, c, pending, now); rc != VN_OK) return rc;
         if (endpoint == pending.from) return VN_OK;
     } else if (endpoint == owner.selected) return VN_OK;
-    else if (HasWritableGridPoint(read, p, c, owner, endpoint, motive)) {
+    if (reclaim) {
         auto live = motive;
         live.immutableThroughExclusive = motive.fixedWritableFrom;
         live.physical.immutable = motive.fixedWritableMixFrame;

@@ -371,8 +371,25 @@ void CheckDelayedStreamPreparation(StreamTiming timing, unsigned streamPostBlock
     if (singleStream) {
         ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
         for (unsigned i = postBlock; i < 76; i += 4) {
-            ASSERT_NO_FATAL_FAILURE(PullAndUpdate(host, 4 * block));
-            std::this_thread::sleep_for(std::chrono::milliseconds(8));
+            // For postBlock 28 the last viable pull crosses the end of the
+            // first stream. Keep its retired ring pinned until Update returns.
+            if (i == 60) {
+                harken::SetStreamWorkerStallReleaseForTests(false);
+                const auto before = harken::StreamWorkerStallEntriesForTests();
+                harken::SetStreamRequestFaultForTests(harken::StreamRequestFault::WorkerStall);
+                const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+                while (before == harken::StreamWorkerStallEntriesForTests() && std::chrono::steady_clock::now() < limit)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                const bool stalled = before != harken::StreamWorkerStallEntriesForTests();
+                PullAndUpdate(host, 4 * block);
+                harken::SetStreamRequestFaultForTests(harken::StreamRequestFault::None);
+                harken::SetStreamWorkerStallReleaseForTests(true);
+                ASSERT_TRUE(stalled);
+                ASSERT_FALSE(::testing::Test::HasFatalFailure());
+            } else {
+                ASSERT_NO_FATAL_FAILURE(PullAndUpdate(host, 4 * block));
+            }
+            std::this_thread::sleep_for(std::chrono::microseconds(4 * block * 1000000ULL / rate));
         }
     } else if (timing == StreamTiming::BeforePull || tight) {
         // An idle host has not rendered or called Update since the post.
@@ -440,6 +457,9 @@ void CheckDelayedStreamPreparation(StreamTiming timing, unsigned streamPostBlock
         EXPECT_EQ(failed, content.rejected.load());
         EXPECT_EQ(0, std::count(host.right.begin(), host.right.end(), -.0625f));
     } else {
+        VnActionStepResult result{sizeof(result)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 0, &result));
+        EXPECT_EQ(VN_OK, result.result);
         EXPECT_EQ(host.Onset() + postBlock * block + Frames(delayMs / 1000.), FirstRight(host));
         EXPECT_EQ(1u, content.heads.load());
         EXPECT_EQ(Frames(.06), std::count(host.right.begin(), host.right.end(), -.0625f));
