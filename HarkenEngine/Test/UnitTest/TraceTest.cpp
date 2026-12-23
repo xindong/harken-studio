@@ -387,6 +387,43 @@ TEST(TraceV4, VariableWorldProbeCallsAndOutcomesUsePinnedRecords) {
     EXPECT_EQ(1u, emitterSetCalls);
 }
 
+TEST(Trace, MusicQueryPreservesTraceOriginAndSeekKeepsWidePosition) {
+    EngineSession session(MakeNullConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    const auto path = TracePath("music_call_203.vtrc");
+    VnMusicActionControlV1 desc{sizeof(desc), VN_MUSIC_ACTION_QUERY, 1, 0};
+    VnMusicActionStatusV1 status{};
+    status.structSize = sizeof(status);
+    ASSERT_EQ(VN_STALE_HANDLE, Vn_ControlMusicAction(&desc, &status));
+    ASSERT_EQ(VN_OK, Vn_TraceStart(path.c_str()));
+    ASSERT_EQ(VN_STALE_HANDLE, Vn_ControlMusicAction(&desc, &status));
+    desc.command = VN_MUSIC_ACTION_SEEK;
+    desc.positionFrame = (1ULL << 32) + 16000;
+    ASSERT_EQ(VN_STALE_HANDLE, Vn_ControlMusicAction(&desc, &status));
+    ASSERT_EQ(VN_OK, Vn_TraceStop());
+
+    unsigned calls = 0;
+    for (const auto& record : ReadJournalRecords(path)) {
+        if (PayloadCallId(record) != 203) continue;
+        ASSERT_EQ(32u, record.payload.size());
+        const auto* data = record.payload.data();
+        std::uint32_t version, command, result;
+        std::uint64_t firing, position;
+        std::memcpy(&version, data + 4, 4);
+        std::memcpy(&firing, data + 8, 8);
+        std::memcpy(&command, data + 16, 4);
+        std::memcpy(&position, data + 20, 8);
+        std::memcpy(&result, data + 28, 4);
+        EXPECT_EQ(1u, version);
+        EXPECT_EQ(desc.firing, firing);
+        EXPECT_EQ(calls ? VN_MUSIC_ACTION_SEEK : VN_MUSIC_ACTION_QUERY, command);
+        EXPECT_EQ(calls ? desc.positionFrame : 0, position);
+        EXPECT_EQ(static_cast<std::uint32_t>(VN_STALE_HANDLE), result);
+        ++calls;
+    }
+    EXPECT_EQ(2u, calls);
+}
+
 TEST(TraceV5, PostActionRecordsPinnedFieldWisePayload) {
     constexpr VnObjectId kActionId = harkentest::ObjectId(0xA099u);
     constexpr std::uint64_t kCallerSeed = UINT64_C(0x1020304050607080);
