@@ -31,6 +31,7 @@ class DeferredStreamBatch {
     std::vector<Entry> entries_;
     std::size_t cursor_ = 0;
     std::optional<VnResult> readiness_;
+    std::optional<std::uint32_t> waitingSlotReservations_;
     inline static thread_local DeferredStreamBatch* active_ = nullptr;
 
     static bool Matches(const Request& a, const Request& b) noexcept {
@@ -105,7 +106,15 @@ public:
         const auto admission = admit(needsStream);
         if (admission != VN_OK) return admission;
         if (needsStream) {
-            if (streams_.FreeSlotCount() <= request.pendingSlotReservations) return VN_NO_STREAM;
+            if (streams_.FreeSlotCount() <= request.pendingSlotReservations) {
+                // Render has finished with a retired ring, but only the stream
+                // worker can detach it. Its notification can still resume this
+                // Play on the same quantum, under the original install deadline.
+                if (streams_.FreeOrRetiringSlotCount() <= request.pendingSlotReservations) return VN_NO_STREAM;
+                waitingSlotReservations_ = request.pendingSlotReservations;
+                readiness_ = VN_BACKPRESSURE;
+                return VN_BACKPRESSURE;
+            }
             entries_.push_back({request, {}});
             StreamManager::PreparedToken token{};
             auto status = streams_.BeginReplacement(request, &token);
@@ -133,12 +142,23 @@ public:
 
     // The next reservation has to match the remaining requests before
     // readiness can be tested again. Borrow keeps their existing streams.
-    void Reselect() noexcept { readiness_.reset(); }
+    void Reselect() noexcept {
+        readiness_.reset();
+        waitingSlotReservations_.reset();
+    }
 
     // A completion belongs to this selection. Observers may poll it more
     // than once before the action gets its turn to install the voices.
     VnResult Readiness() noexcept {
         if (readiness_ && !Waiting()) return *readiness_;
+        if (waitingSlotReservations_) {
+            const auto reserved = *waitingSlotReservations_;
+            if (streams_.FreeOrRetiringSlotCount() > reserved && streams_.FreeSlotCount() <= reserved)
+                return VN_BACKPRESSURE;
+            // Retry admission even if a competing Play acquired the slot.
+            waitingSlotReservations_.reset();
+            readiness_ = VN_OK; // Keep completion visible until the next reservation.
+        }
         RetireFrom(cursor_);
         if (entries_.empty()) return VN_OK;
         readiness_ = PollSelection();

@@ -2593,8 +2593,10 @@ VnResult PlanNext(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
         motive.due = write->logicalDue == mu::forever ?
             tree.transport.ToLogicalFrame(write->due) : write->logicalDue;
         motive.immutableThroughExclusive = earliest;
-        if (!tree.root.demand.hasStreams && !tree.hasVoiceBindings)
-            motive.fixedWritableFrom = tree.transport.ToLogicalFrame(FirstWritableMusicFrame(engine));
+        if (!tree.root.demand.hasStreams && !tree.hasVoiceBindings) {
+            motive.fixedWritableMixFrame = FirstWritableMusicFrame(engine);
+            motive.fixedWritableFrom = tree.transport.ToLogicalFrame(motive.fixedWritableMixFrame);
+        }
         motive.physical = {write->received, write->due, tree.transport.ToMixFrame(now),
                            tree.transport.ToMixFrame(earliest)};
         motive.sequence = write->sequence;
@@ -2614,6 +2616,12 @@ VnResult PlanNext(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
             unavailable = {};
             motive.waiting = tree.waiting;
             result = mu::Reconcile(reader, tree.plan, motive, history, pending->plan);
+            // Resolving a newly selected target can reveal its first voice binding.
+            // Rebuild the private plan with the parameter publication lead.
+            if (tree.hasVoiceBindings && motive.fixedWritableFrom != mu::forever) {
+                motive.fixedWritableFrom = motive.fixedWritableMixFrame = mu::forever;
+                if (result == VN_OK) continue;
+            }
             const bool unfit = result == VN_PACK_RESIDENT_CAPACITY;
             if ((!inputs.blocked && !unfit) || !unavailable.attempt.op.owner || !listeners.empty()) break;
 
