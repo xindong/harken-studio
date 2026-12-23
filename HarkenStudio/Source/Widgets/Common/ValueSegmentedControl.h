@@ -36,6 +36,7 @@ public:
     void setContext(const QString& context);
 
     void setValue(const QVariant& value);
+    QVariant value() const { return value_; }
 
     bool isEditing() const { return editing_; }
 

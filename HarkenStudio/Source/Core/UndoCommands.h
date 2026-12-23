@@ -47,7 +47,13 @@ public:
     UndoStack* undoStack() { return &undoStack_; }
     
     void push(UndoCommand* command);
+    void setSettlement(std::function<void()> settle, std::function<void()> replayed)
+    {
+        settle_ = std::move(settle);
+        replayed_ = std::move(replayed);
+    }
     
+    void settle();
     void beginMacro(const QString& text);
     void endMacro();
     void clear();
@@ -57,6 +63,7 @@ public:
     bool canRedo() const;
     bool undo();
     bool redo();
+    bool revert(qint64 position);
     bool isClean() const;
     void setClean() { undoStack_.setClean(); }
     const QSet<QUuid>* currentAuthoringWriteSet() const { return authoringWriteSet_; }
@@ -76,6 +83,9 @@ private:
     void refreshCleanState();
     
     UndoStack undoStack_;
+    std::function<void()> settle_;
+    std::function<void()> replayed_;
+    bool settling_ = false;
     bool clean_ = true;
     const QSet<QUuid>* authoringWriteSet_ = nullptr;
     std::vector<std::optional<QSet<QUuid>>> macroWriteSets_;
@@ -287,8 +297,6 @@ private:
         bool restoreEmptySourceOccurrences = false,
         DeletedSubtreeRefLog* outLog = nullptr,
         bool createDefaultClip = true);
-    void prepareTrackTimeline(ProjectItem* targetParent);
-    void applyTrackTimeline(const std::optional<ClipLedger>& clips);
     void captureSelections();
     void applySelections(ProjectItem* parent, const std::optional<SelectionData>& value);
     void finishSelectionMove();
@@ -313,8 +321,6 @@ private:
     ParentRef savedParentRef_;
     bool createdBinding_ = false;
 
-    std::optional<ClipLedger> oldTrackClips_;
-    std::optional<ClipLedger> newTrackClips_;
     std::optional<DefinitionFieldGroups> oldFieldGroups_;
     std::optional<DefinitionFieldGroups> rootFieldGroups_;
     QString fieldGroupConversionError_;
@@ -324,7 +330,6 @@ private:
     std::optional<SelectionData> movedOldParentSelections_;
     std::optional<SelectionData> movedNewParentSelections_;
     bool capturedMovedSelections_ = false;
-    QString timelineConversionError_;
 
     std::optional<SelectionEntry> oldOccurrence_;
     std::optional<SelectionEntry> newOccurrence_;

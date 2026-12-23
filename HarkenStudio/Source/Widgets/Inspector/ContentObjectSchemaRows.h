@@ -4,6 +4,7 @@
 #include "Core/Components/VAudio.h"
 #include "Core/Components/VMixNode.h"
 #include "Core/Components/VSpatial.h"
+#include "Core/ContainerBehaviorSemantics.h"
 #include "Core/PlayablePropertyAuthoringV1.h"
 #include "Core/FieldGroups.h"
 #include "SendsFieldSchema.h"
@@ -22,7 +23,8 @@ inline PropertySchema contentObjectInspectorRows(ProjectItem::Type type)
     PropertySchema out;
     out.reserve(std::size(harken::studio::PlayablePropertyAuthoringV1::fields()));
     for (const auto& field : harken::studio::PlayablePropertyAuthoringV1::fields()) {
-        if (!PlayablePropertyAuthoringV1::isInspectorVisible(field.id))
+        if (!PlayablePropertyAuthoringV1::isInspectorVisible(field.id)
+            || field.id == static_cast<uint8_t>(harkenplayableproperties::PlayablePropertyIdV1::LoopCount))
             continue;
         const auto group = FieldGroupForProperty(
             static_cast<harkenplayableproperties::PlayablePropertyIdV1>(field.id));
@@ -79,6 +81,14 @@ inline PropertySchema contentObjectInspectorRows(ProjectItem::Type type)
     out.push_back(std::move(conversion));
     out.push_back(notesInspectorDescriptor());
     return out;
+}
+
+inline PropertyDescriptor loopInspectorDescriptor(PropertySection section)
+{
+    auto loop = *pickSchemaField(VAudio::schema(), QLatin1String("loopCount"));
+    loop.section = section;
+    loop.appliesTo = ContainerBehaviorSemantics::hasLoop;
+    return loop;
 }
 
 }

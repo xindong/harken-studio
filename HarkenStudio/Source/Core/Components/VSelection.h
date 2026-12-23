@@ -6,6 +6,7 @@
 #include "../GridSemantics.h"
 #include "../PropertyDescriptor.h"
 #include "../SelectionData.h"
+#include "../Timeline/TimelineTypes.h"
 #include "../TransitionSemantics.h"
 
 #include <QHash>
@@ -17,6 +18,7 @@
 namespace harken::studio {
 
 enum class SelectionPlayType : uint8_t { Single = 0, Queue = 1 };
+enum class BlendPlayType : uint8_t { Simultaneous = 0, ByRegion = 1 };
 enum class RandomDiscipline : uint8_t { Draw = 0, Shuffle = 1 };
 enum class SelectionMemoryScope : uint8_t { PerEmitter = 0, Global = 1 };
 
@@ -40,12 +42,15 @@ public:
 
     SelectionMode mode = SelectionMode::Random;
     SelectionPlayType playType = SelectionPlayType::Single;
+    BlendPlayType blendPlayType = BlendPlayType::Simultaneous;
     VariableResponse matchResponse = VariableResponse::AtStart;
     VariableResponse blendResponse = VariableResponse::Live;
     SelectionData selections;
     SelectionBehaviorDef behavior;
 
     TransitionTableDef transitions = canonicalTransitionTable();
+
+    std::optional<LayerFrame> frame;
 
     VariableResponse variableResponse() const
     {
@@ -64,10 +69,22 @@ public:
 
     std::vector<SelectionEntry> activeRows(PlatformScope scope = std::nullopt) const;
 
+    bool isPart() const { return frame && !frame->segment.isNull(); }
+
     bool isQueue() const
     {
-        return playType == SelectionPlayType::Queue
+        return playType == SelectionPlayType::Queue && !isPart()
             && (mode == SelectionMode::Random || mode == SelectionMode::Sequence);
+    }
+
+    bool isMatchLive() const
+    {
+        return mode == SelectionMode::Match && matchResponse == VariableResponse::Live;
+    }
+
+    bool isBlendByRegion() const
+    {
+        return mode == SelectionMode::Blend && blendPlayType == BlendPlayType::ByRegion && !isPart();
     }
 
     bool fromJson(const QJsonObject& j) override;
@@ -101,9 +118,12 @@ inline const PropertySchema& VSelection::schema()
               return true;
           } },
         { .field="playType", .type=PropType::Enum, .label="Play Type", .section=PropertySection::Selection,
+          .flags={.serialize=false},
           .options={{"Single",0},{"Queue",1}},
           .get=[](const harken::studio::IComponent* c) {
-              return QVariant(static_cast<int>(static_cast<const VSelection*>(c)->playType));
+              const auto* selection = static_cast<const VSelection*>(c);
+              return QVariant(selection->mode == SelectionMode::Blend
+                  ? static_cast<int>(selection->blendPlayType) : static_cast<int>(selection->playType));
           },
           .set=[](harken::studio::IComponent* c, const QVariant& v) -> bool {
               bool ok = false;
@@ -111,7 +131,10 @@ inline const PropertySchema& VSelection::schema()
               auto* selection = static_cast<VSelection*>(c);
               if (!ok || !QJsonValue::fromVariant(v).isDouble() || v.toDouble() != raw
                   || raw < 0 || raw > 1) return false;
-              selection->playType = static_cast<SelectionPlayType>(raw);
+              if (selection->mode == SelectionMode::Blend)
+                  selection->blendPlayType = static_cast<BlendPlayType>(raw);
+              else
+                  selection->playType = static_cast<SelectionPlayType>(raw);
               return true;
           } },
         { .field="variableResponse", .type=PropType::Enum, .label="Variable Response", .section=PropertySection::Selection,

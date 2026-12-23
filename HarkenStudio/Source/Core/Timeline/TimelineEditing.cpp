@@ -1,12 +1,19 @@
 #include "TimelineEditing.h"
 
+#include "TimeInheritance.h"
 #include "TimelineCoordinates.h"
 #include "../AuthoringPolicy.h"
 #include "../Components/VSegment.h"
 #include "../Components/VSelection.h"
+#include "../Components/VTime.h"
+#include "../Components/VAudio.h"
 #include "../Components/VMixNode.h"
 #include "../Components/VTrack.h"
+#include "../PlatformContextService.h"
 #include "../ProjectManager.h"
+#include "../SoundSourceEditing.h"
+#include "../LanguageContextService.h"
+#include "../PartLayer.h"
 #include "../PhysicalFolderOperations.h"
 #include "../UndoCommands.h"
 
@@ -110,7 +117,7 @@ TimelineValidation validateEntityIdentities(ProjectData* project,
                 if (const TimelineValidation validity = insert(clip.clipGuid); !validity)
                     return validity;
         }
-        if (const auto* timeline = item->comp<VSegment>()) {
+        if (const auto* timeline = boundsOf(item)) {
             const MarkerLedger& ledger = item == replacedOwner && replacementMarkers
                 ? *replacementMarkers : timeline->markers;
             for (const Marker& marker : ledger.items)
@@ -122,55 +129,114 @@ TimelineValidation validateEntityIdentities(ProjectData* project,
     return TimelineValidation::success();
 }
 
-void applyClips(const QUuid& trackGuid,
-                const ClipLedger& clips,
-                const QObject* originator = nullptr)
-{
-    auto& manager = ProjectManager::instance();
-    ProjectItem* track = manager.findItemByGuid(trackGuid);
-    auto* timeline = track ? track->comp<VTrack>() : nullptr;
-    if (!timeline) return;
-    timeline->clips = clips;
-    track->markDirty();
-    emit manager.itemPropertyChanged(track, QStringLiteral("clips"), originator);
-}
-
-void applyMarkers(const QUuid& segmentGuid,
-               const MarkerLedger& markers,
-               const QObject* originator = nullptr)
-{
-    auto& manager = ProjectManager::instance();
-    ProjectItem* segment = manager.findItemByGuid(segmentGuid);
-    auto* timeline = segment ? segment->comp<VSegment>() : nullptr;
-    if (!timeline) return;
-    timeline->markers = markers;
-    segment->markDirty();
-    emit manager.itemPropertyChanged(segment, QStringLiteral("markers"), originator);
-}
-
 int clipMergeId(const QUuid& clipGuid)
 {
     const uint value = qHash(clipGuid) & 0x3fffffffU;
     return static_cast<int>(value == 0 ? 1 : value);
 }
 
-struct SegmentTimeSnapshot
+struct FixedLength
 {
-    SegmentTimeSpec segmentTime;
-    MarkerLedger markers;
-    QHash<QUuid, ClipLedger> tracks;
+    int64_t body = 0;
+    int64_t tail = 0;
+
+    bool operator==(const FixedLength&) const = default;
 };
 
-SegmentTimeSnapshot captureSegmentTime(ProjectItem* segment)
+std::optional<FixedLength> fixedLength(const ProjectItem& item);
+
+std::optional<int64_t> repeated(int64_t length, uint32_t times)
 {
-    SegmentTimeSnapshot snapshot;
-    const auto* timeline = segment->comp<VSegment>();
-    snapshot.segmentTime = timeline->segmentTime;
-    snapshot.markers = timeline->markers;
-    for (const auto& child : segment->children)
-        if (const auto* track = child->comp<VTrack>())
-            snapshot.tracks.insert(child->guid, track->clips);
-    return snapshot;
+    if (times == 0 || length > std::numeric_limits<int64_t>::max() / times) return std::nullopt;
+    return length * times;
+}
+
+std::optional<FixedLength> fixedContainerLength(const ProjectItem& container)
+{
+    const auto& selection = *container.comp<VSelection>();
+    if (selection.mode == SelectionMode::Match || selection.isBlendByRegion()) return std::nullopt;
+    std::vector<FixedLength> rows;
+    for (const auto& row : selection.activeRows(
+             currentWorldPlatformScope(PlatformContextService::instance().context()))) {
+        const auto child = std::find_if(container.children.begin(), container.children.end(),
+            [&row](const auto& candidate) { return candidate->guid == row.childGuid; });
+        const auto length = child != container.children.end() ? fixedLength(**child) : std::nullopt;
+        if (!length) return std::nullopt;
+        const auto body = repeated(length->body, selection.isQueue() ? row.repeat : 1);
+        if (!body) return std::nullopt;
+        rows.push_back({*body, length->tail});
+    }
+    if (rows.empty()) return std::nullopt;
+    if (selection.mode == SelectionMode::Blend) {
+        int64_t longest = 0;
+        for (const auto& row : rows) longest = std::max(longest, row.body + row.tail);
+        return FixedLength{longest, 0};
+    }
+    const bool sameLength = std::equal(rows.begin() + 1, rows.end(), rows.begin());
+    if (!selection.isQueue()) return sameLength ? std::optional(rows.front()) : std::nullopt;
+    const uint32_t loops = container.comp<VAudio>()->loopCount;
+    const bool sameTail = std::all_of(rows.begin(), rows.end(),
+        [&rows](const FixedLength& row) { return row.tail == rows.front().tail; });
+    if (selection.behavior.resumeFromLast
+        || (selection.mode == SelectionMode::Random && !sameTail)) return std::nullopt;
+    int64_t round = 0;
+    for (const auto& row : rows) {
+        if (row.body > std::numeric_limits<int64_t>::max() - round) return std::nullopt;
+        round += row.body;
+    }
+    const auto body = repeated(round, loops);
+    return body ? std::optional(FixedLength{*body, rows.back().tail}) : std::nullopt;
+}
+
+std::optional<FixedLength> fixedLength(const ProjectItem& item)
+{
+    if (item.type == ProjectItem::Type::Container) return fixedContainerLength(item);
+    if (item.type == ProjectItem::Type::Sound) {
+        const uint32_t loops = item.comp<VAudio>()->loopCount;
+        const auto seconds = SoundSourceEditing::activeTrimmedDuration(item,
+            PlatformContextService::instance().context().primary,
+            SoundSourceEditing::previewLanguage(item, LanguageContextService::instance().language()));
+        const auto body = seconds && *seconds > 0.0
+            ? repeated(TimelineCoordinates::fromSeconds(*seconds, {}).value, loops) : std::nullopt;
+        return body ? std::optional(FixedLength{*body, 0}) : std::nullopt;
+    }
+    const TimelineState timeline = captureTimeline(const_cast<ProjectItem&>(item));
+    const auto content = timeline.content();
+    const Marker* exit = timeline.bounds.markers.find(MarkerKind::Exit);
+    const int64_t contentEnd = content ? content->end : 0;
+    const int64_t exitPoint = exit ? exit->position : contentEnd;
+    const auto* segment = item.comp<VSegment>();
+    const SegmentTimeSpec time = segment ? segment->segmentTime : SegmentTimeSpec{};
+    const int64_t body = TimelineCoordinates::toNanoseconds(exitPoint, time).value;
+    const int64_t end = TimelineCoordinates::toNanoseconds(std::max(contentEnd, exitPoint), time).value;
+    return end > 0 ? std::optional(FixedLength{body, end - body}) : std::nullopt;
+}
+
+bool offset(int64_t& coordinate, int64_t origin)
+{
+    if (origin > 0 ? coordinate < std::numeric_limits<int64_t>::min() + origin
+                   : coordinate > std::numeric_limits<int64_t>::max() + origin)
+        return false;
+    coordinate -= origin;
+    return true;
+}
+
+ActionResult commitTimeline(ProjectItem& owner, const TimelineState& before,
+                            const TimelineState& after, const QObject* originator,
+                            const QString& undoText)
+{
+    ActionResult result;
+    result.success = true;
+    if (before == after) return result;
+    const QUuid guid = owner.guid;
+    applyTimeline(guid, after, originator);
+    result.undoFn = [guid, before] { applyTimeline(guid, before); };
+    result.redoFn = [guid, after] { applyTimeline(guid, after); };
+    result.undoText = undoText;
+    result.authoringWriteSet = QSet<QUuid>{guid};
+    for (auto it = after.clips.cbegin(); it != after.clips.cend(); ++it)
+        if (before.clips.value(it.key()) != it.value()) result.authoringWriteSet->insert(it.key());
+    return result;
 }
 
 bool segmentReaches(ProjectManager* projectManager,
@@ -191,50 +257,105 @@ bool segmentReaches(ProjectManager* projectManager,
         if (!current || visited.contains(current->guid))
             continue;
         visited.insert(current->guid);
-        for (const auto& child : current->children) {
-            if (!child || child->type != ProjectItem::Type::Track)
-                continue;
-            const auto* timeline = child->comp<VTrack>();
+        PartLayer::visitPartTracks(*current, [&](const ProjectItem& track) {
+            const auto* timeline = track.comp<VTrack>();
             if (!timeline)
-                continue;
-            const ClipLedger& clips = child.get() == replacedTrack
+                return;
+            const ClipLedger& clips = &track == replacedTrack
                 ? replacement : timeline->clips;
             for (const Clip& clip : clips.items) {
                 const ProjectItem* referenced = projectManager->findItemByGuid(clip.targetGuid);
                 if (referenced && referenced->type == ProjectItem::Type::Segment)
                     stack.push_back(referenced);
             }
-        }
+        });
     }
     return false;
 }
 
-void applySegmentTime(const QUuid& segmentGuid,
-                    const SegmentTimeSnapshot& snapshot,
-                    bool coordinatesChanged,
-                    const QObject* originator = nullptr)
-{
-    auto& manager = ProjectManager::instance();
-    ProjectItem* segment = manager.findItemByGuid(segmentGuid);
-    auto* timeline = segment ? segment->comp<VSegment>() : nullptr;
-    if (!timeline) return;
-    timeline->segmentTime = snapshot.segmentTime;
-    timeline->markers = snapshot.markers;
-    segment->markDirty();
-    emit manager.itemPropertyChanged(segment, QStringLiteral("segmentTime"), originator);
-    if (coordinatesChanged)
-        emit manager.itemPropertyChanged(segment, QStringLiteral("markers"), originator);
-    if (coordinatesChanged)
-        for (auto it = snapshot.tracks.cbegin(); it != snapshot.tracks.cend(); ++it)
-            applyClips(it.key(), it.value(), originator);
 }
 
+ProjectItem* timelineOwner(ProjectItem* item)
+{
+    if (!item || item->type == ProjectItem::Type::Segment) return item;
+    if (ProjectItem* segment = PartLayer::owningSegment(*item)) return segment;
+    return item->type == ProjectItem::Type::Track ? item : nullptr;
+}
+
+const TimelineBounds* boundsOf(const ProjectItem* owner)
+{
+    if (!owner) return nullptr;
+    if (const auto* segment = owner->comp<VSegment>()) return segment;
+    return PartLayer::isPart(*owner) ? nullptr : owner->comp<VTrack>();
+}
+
+TimelineBounds* boundsOf(ProjectItem* owner)
+{
+    return const_cast<TimelineBounds*>(boundsOf(static_cast<const ProjectItem*>(owner)));
+}
+
+TimelineState captureTimeline(ProjectItem& owner)
+{
+    TimelineState state;
+    if (const auto* track = owner.comp<VTrack>()) state.clips.insert(owner.guid, track->clips);
+    else PartLayer::visitPartTracks(owner, [&state](const ProjectItem& track) {
+        state.clips.insert(track.guid, track.comp<VTrack>()->clips);
+    });
+    state.bounds = *boundsOf(&owner);
+    return state;
+}
+
+void applyTimeline(const QUuid& ownerGuid, const TimelineState& state, const QObject* originator)
+{
+    auto& manager = ProjectManager::instance();
+    ProjectItem* owner = manager.findItemByGuid(ownerGuid);
+    auto* bounds = boundsOf(owner);
+    if (!bounds) return;
+    std::vector<ProjectItem*> changed;
+    for (auto it = state.clips.cbegin(); it != state.clips.cend(); ++it) {
+        ProjectItem* track = manager.findItemByGuid(it.key());
+        auto* timeline = track ? track->comp<VTrack>() : nullptr;
+        if (!timeline || !timeline->clips.restore(it.value())) continue;
+        track->markDirty();
+        changed.push_back(track);
+    }
+    const bool boundsChanged = *bounds != state.bounds;
+    if (boundsChanged) {
+        *bounds = state.bounds;
+        owner->markDirty();
+    }
+    for (ProjectItem* track : changed)
+        emit manager.itemPropertyChanged(track, QStringLiteral("clips"), originator);
+    if (boundsChanged)
+        emit manager.itemPropertyChanged(owner, QStringLiteral("markers"), originator);
+}
+
+TimelineBounds initialBounds(const SegmentTimeSpec& time)
+{
+    TimelineBounds bounds;
+    bounds.markers.items = {
+        {QUuid::createUuid(), MarkerKind::Entry, {}, 0},
+        {QUuid::createUuid(), MarkerKind::Exit, {},
+         TimelineCoordinates::fromSeconds(VSegment::kDefaultDurationSeconds, time).value}};
+    bounds.exitFollowsContent = true;
+    return bounds;
+}
+
+int64_t initialClipLength(const ProjectItem& track, const ProjectItem& child, int64_t start)
+{
+    const SegmentTimeSpec time = timeSpecForTrackParent(track.parent);
+    if (const auto length = fixedLength(child))
+        return std::max<int64_t>(1, TimelineCoordinates::fromNanoseconds(length->body + length->tail, time).value);
+    const ProjectItem* segment = PartLayer::owningSegment(track);
+    const auto* bounds = boundsOf(segment ? segment : &track);
+    const Marker* exit = bounds ? bounds->markers.find(MarkerKind::Exit) : nullptr;
+    return exit && exit->position > start ? exit->position - start : TimelineCoordinates::fromSeconds(1.0, time).value;
 }
 
 SegmentTimeSpec timeSpecForTrackParent(const ProjectItem* parent)
 {
-    if (parent && parent->type == ProjectItem::Type::Segment)
-        if (const auto* timeline = parent->comp<VSegment>())
+    if (const ProjectItem* segment = PartLayer::owningSegmentUnder(parent))
+        if (const auto* timeline = segment->comp<VSegment>())
             return timeline->segmentTime;
     return {};
 }
@@ -264,14 +385,8 @@ std::optional<ClipLedger> convertClipLedger(const ClipLedger& source,
             if (error) *error = !start ? start.validation.message : end.validation.message;
             return std::nullopt;
         }
-        if (end.value <= start.value
-            || static_cast<uint64_t>(end.value) - static_cast<uint64_t>(start.value)
-                > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
-            if (error) *error = QStringLiteral("Converted clip duration must be positive");
-            return std::nullopt;
-        }
         clip.start = start.value;
-        clip.duration = end.value - start.value;
+        clip.duration = std::max<int64_t>(1, end.value - start.value);
     }
     const TimelineValidation validity = converted.validateStructure();
     if (!validity) {
@@ -295,15 +410,7 @@ TimelineValidation validateClipPlacement(ProjectManager* projectManager,
         });
     if (!targets)
         return targets;
-    for (size_t index = 0; index < clips.items.size(); ++index) {
-        if (clips.items[index].start < 0)
-            return TimelineValidation::failure(
-                TimelineError::AuthoringRestricted,
-                QStringLiteral("Clip start must be at or after zero"),
-                static_cast<int>(index));
-    }
-    ProjectItem* hostSegment = track->parent && track->parent->type == ProjectItem::Type::Segment
-        ? track->parent : nullptr;
+    const ProjectItem* hostSegment = PartLayer::owningSegment(*track);
     if (!hostSegment)
         return TimelineValidation::success();
     for (const Clip& clip : clips.items) {
@@ -359,20 +466,17 @@ ActionResult replaceClips(ProjectManager* projectManager,
     if (!identities)
         return failure(QStringLiteral("INVALID_ARGS"), identities.message);
 
-    ClipLedger normalized = clips;
-    const ClipLedger oldClips = timeline->clips;
-    ActionResult result;
-    result.success = true;
+    ProjectItem* owner = timelineOwner(track);
+    const TimelineState before = captureTimeline(*owner);
+    TimelineState after = before;
+    after.clips[track->guid] = clips;
+    if (!after.settle())
+        return failure(QStringLiteral("INVALID_ARGS"),
+                       QStringLiteral("Clip positions exceed the timeline coordinate range"));
+    ActionResult result = commitTimeline(*owner, before, after, originator,
+        undoText.isEmpty() ? QStringLiteral("Set clips") : undoText);
     result.data = propertyResult(
-        track, QStringLiteral("clips"), normalized.toJsonObject());
-    if (oldClips == normalized) return result;
-
-    const QUuid trackGuid = track->guid;
-    applyClips(trackGuid, normalized, originator);
-    result.undoFn = [trackGuid, oldClips] { applyClips(trackGuid, oldClips); };
-    result.redoFn = [trackGuid, normalized] { applyClips(trackGuid, normalized); };
-    result.undoText = undoText.isEmpty() ? QStringLiteral("Set clips") : undoText;
-    result.authoringWriteSet = QSet<QUuid>{trackGuid};
+        track, QStringLiteral("clips"), after.clips.value(track->guid).toJsonObject());
     return result;
 }
 
@@ -477,6 +581,12 @@ struct ClipMoveTrackState {
     ClipLedger after;
 };
 
+struct TimelineChange {
+    ProjectItem* owner = nullptr;
+    TimelineState before;
+    TimelineState after;
+};
+
 struct ClipMoveTargetState {
     ProjectItem* target = nullptr;
     ProjectItem* beforeParent = nullptr;
@@ -487,11 +597,11 @@ struct ClipMoveTargetState {
 class ClipMoveCommand final : public TransactionalUndoCommand
 {
 public:
-    ClipMoveCommand(ProjectData* project, std::vector<ClipMoveTrackState> tracks,
+    ClipMoveCommand(ProjectData* project, std::vector<TimelineChange> timelines,
                     std::vector<ClipMoveTargetState> targets,
                     std::unique_ptr<TransactionalUndoCommand> hierarchy)
         : TransactionalUndoCommand(QStringLiteral("Move clips"), nullptr, false)
-        , project_(project), tracks_(std::move(tracks)), targets_(std::move(targets))
+        , project_(project), timelines_(std::move(timelines)), targets_(std::move(targets))
         , hierarchy_(std::move(hierarchy))
     {}
 
@@ -501,10 +611,9 @@ private:
         auto& manager = ProjectManager::instance();
         if (blocked_ || manager.currentProject() != project_)
             return false;
-        for (const auto& state : tracks_) {
-            const auto* track = manager.findItemByGuid(state.track->guid);
-            if (track != state.track || !track->comp<VTrack>()
-                || track->comp<VTrack>()->clips != (redo ? state.before : state.after)) {
+        for (const auto& change : timelines_) {
+            if (manager.findItemByGuid(change.owner->guid) != change.owner
+                || !holds(*change.owner, redo ? change.before : change.after)) {
                 emit manager.errorOccurred(QStringLiteral("The tracks changed after this clip move was prepared."));
                 return false;
             }
@@ -524,17 +633,16 @@ private:
                     pending.push_back(child.get());
             }
             const auto install = [&](bool after) {
-                for (const auto& state : tracks_)
-                    applyClips(state.track->guid, after ? state.after : state.before);
+                for (const auto& change : timelines_)
+                    applyTimeline(change.owner->guid, after ? change.after : change.before);
             };
             const bool hierarchyApplied = !hierarchy_ || hierarchy_->tryReplay(redo);
             if (!hierarchyApplied) {
                 error = QStringLiteral("The clip objects could not be moved to their destination tracks.");
             } else {
                 install(redo);
-                for (const auto& state : tracks_) {
-                    const auto validity = validateClipPlacement(&manager, state.track,
-                        state.track->comp<VTrack>()->clips);
+                for (ProjectItem* track : changedTracks()) {
+                    const auto validity = validateClipPlacement(&manager, track, track->comp<VTrack>()->clips);
                     if (!validity) {
                         error = validity.message;
                         break;
@@ -568,13 +676,34 @@ private:
                     redo ? target.afterParent : target.beforeParent);
             }
         }
-        for (const auto& state : tracks_)
-            emit manager.itemPropertyChanged(state.track, QStringLiteral("clips"));
+        for (ProjectItem* track : changedTracks())
+            emit manager.itemPropertyChanged(track, QStringLiteral("clips"));
+        for (const auto& change : timelines_)
+            if (change.before.bounds != change.after.bounds)
+                emit manager.itemPropertyChanged(change.owner, QStringLiteral("markers"));
         return true;
     }
 
+    static bool holds(ProjectItem& owner, const TimelineState& expected)
+    {
+        TimelineState current = captureTimeline(owner);
+        for (auto it = current.clips.begin(); it != current.clips.end(); ++it)
+            it->occurrenceOrdinalHighWater = expected.clips.value(it.key()).occurrenceOrdinalHighWater;
+        return current == expected;
+    }
+
+    std::vector<ProjectItem*> changedTracks() const
+    {
+        std::vector<ProjectItem*> tracks;
+        for (const auto& change : timelines_)
+            for (auto it = change.after.clips.cbegin(); it != change.after.clips.cend(); ++it)
+                if (change.before.clips.value(it.key()) != it.value())
+                    tracks.push_back(ProjectManager::instance().findItemByGuid(it.key()));
+        return tracks;
+    }
+
     ProjectData* project_ = nullptr;
-    std::vector<ClipMoveTrackState> tracks_;
+    std::vector<TimelineChange> timelines_;
     std::vector<ClipMoveTargetState> targets_;
     std::unique_ptr<TransactionalUndoCommand> hierarchy_;
     bool blocked_ = false;
@@ -606,8 +735,6 @@ std::unique_ptr<TransactionalUndoCommand> makeClipMoveCommand(
         return projectManager->findItemByGuid(guid);
     };
     for (const auto& move : moves) {
-        if (move.start < 0)
-            return fail(QStringLiteral("Clip start must be at or after zero"));
         auto* source = resolve(move.sourceTrackGuid);
         auto* destination = resolve(move.destinationTrackGuid);
         if (!source || !destination || !source->comp<VTrack>() || !destination->comp<VTrack>())
@@ -713,77 +840,90 @@ std::unique_ptr<TransactionalUndoCommand> makeClipMoveCommand(
         makeMoveCommand(std::move(commands), QStringLiteral("Move clip objects")));
     if (!valid)
         return fail(QStringLiteral("The destination object folders are unavailable."));
-    return std::make_unique<ClipMoveCommand>(project, std::move(tracks), std::move(targets),
+    std::vector<TimelineChange> timelines;
+    for (const auto& state : tracks) {
+        ProjectItem* owner = timelineOwner(state.track);
+        auto change = std::find_if(timelines.begin(), timelines.end(),
+            [owner](const TimelineChange& candidate) { return candidate.owner == owner; });
+        if (change == timelines.end()) {
+            const TimelineState current = captureTimeline(*owner);
+            change = timelines.insert(timelines.end(), {owner, current, current});
+        }
+        change->after.clips[state.track->guid] = state.after;
+    }
+    for (auto& change : timelines)
+        if (!change.after.settle())
+            return fail(QStringLiteral("Clip positions exceed the timeline coordinate range"));
+    return std::make_unique<ClipMoveCommand>(project, std::move(timelines), std::move(targets),
         std::move(hierarchy));
 }
 
 ActionResult replaceMarkers(ProjectManager* projectManager,
-                         ProjectItem* segment,
+                         ProjectItem* owner,
                          const MarkerLedger& markers,
                          const QObject* originator,
                          const QString& undoText)
 {
-    auto* timeline = segment ? segment->comp<VSegment>() : nullptr;
-    if (!projectManager || !timeline)
+    if (owner && owner->type == ProjectItem::Type::Track && PartLayer::isPart(*owner))
+        return failure(QStringLiteral("PART_HAS_NO_MARKERS"),
+                       QStringLiteral("A Track inside a Segment uses the Entry and Exit of that Segment"));
+    if (!projectManager || !boundsOf(owner))
         return failure(QStringLiteral("INVALID_TIMELINE_OWNER"),
-                       QStringLiteral("markers requires a Segment timeline"));
-    ProjectData* project = projectManager ? projectManager->currentProject() : nullptr;
+                       QStringLiteral("markers requires a Segment or a Track timeline"));
+    ProjectData* project = projectManager->currentProject();
     if (!project)
         return failure(QStringLiteral("NO_PROJECT_OPEN"),
                        QStringLiteral("No project is currently open"));
-    const auto authoring = AuthoringPolicy::validateTimeline(*segment,
+    const auto authoring = AuthoringPolicy::validateTimeline(*owner,
         [projectManager](const QUuid& guid) { return projectManager->findItemByGuid(guid); });
     if (!authoring)
         return failure(QStringLiteral("AUTHORING_RESTRICTED"), authoring.message);
-    const TimelineValidation validity = markers.validate();
-    if (!validity)
-        return failure(QStringLiteral("INVALID_ARGS"), validity.message);
     const TimelineValidation identities = validateEntityIdentities(
-        project, segment, nullptr, &markers);
+        project, owner, nullptr, &markers);
     if (!identities)
         return failure(QStringLiteral("INVALID_ARGS"), identities.message);
 
-    MarkerLedger normalized = markers;
-    const MarkerLedger oldMarkers = timeline->markers;
-    ActionResult result;
-    result.success = true;
-    result.data = propertyResult(segment, QStringLiteral("markers"), normalized.toJson());
-    if (oldMarkers == normalized) return result;
-    const QUuid segmentGuid = segment->guid;
-    applyMarkers(segmentGuid, normalized, originator);
-    result.undoFn = [segmentGuid, oldMarkers] { applyMarkers(segmentGuid, oldMarkers); };
-    result.redoFn = [segmentGuid, normalized] { applyMarkers(segmentGuid, normalized); };
-    result.undoText = undoText.isEmpty() ? QStringLiteral("Set markers") : undoText;
-    result.authoringWriteSet = QSet<QUuid>{segmentGuid};
+    const TimelineState before = captureTimeline(*owner);
+    TimelineState after = before;
+    const auto exitPosition = [](const MarkerLedger& ledger) {
+        const Marker* exit = ledger.find(MarkerKind::Exit);
+        return exit ? std::optional(exit->position) : std::nullopt;
+    };
+    after.bounds.markers = markers;
+    if (exitPosition(markers) != exitPosition(before.bounds.markers))
+        after.bounds.exitFollowsContent = false;
+    if (!after.settle())
+        return failure(QStringLiteral("INVALID_ARGS"),
+                       QStringLiteral("Marker positions exceed the timeline coordinate range"));
+    const TimelineValidation validity = after.bounds.markers.validate();
+    if (!validity)
+        return failure(QStringLiteral("INVALID_ARGS"), validity.message);
+    ActionResult result = commitTimeline(*owner, before, after, originator,
+        undoText.isEmpty() ? QStringLiteral("Set markers") : undoText);
+    result.data = propertyResult(owner, QStringLiteral("markers"), after.bounds.markers.toJson());
     return result;
 }
 
 ActionResult addMarker(ProjectManager* projectManager,
-                    ProjectItem* segment,
+                    ProjectItem* owner,
                     Marker marker,
                     const QObject* originator)
 {
-    auto* timeline = segment ? segment->comp<VSegment>() : nullptr;
-    if (!timeline)
-        return failure(QStringLiteral("INVALID_TIMELINE_OWNER"),
-                       QStringLiteral("Marker creation requires a Segment timeline"));
+    const auto* bounds = boundsOf(owner);
     if (marker.markerGuid.isNull()) marker.markerGuid = QUuid::createUuid();
-    MarkerLedger markers = timeline->markers;
+    MarkerLedger markers = bounds ? bounds->markers : MarkerLedger{};
     markers.items.push_back(std::move(marker));
-    return replaceMarkers(projectManager, segment, markers, originator,
+    return replaceMarkers(projectManager, owner, markers, originator,
                        QStringLiteral("Add marker"));
 }
 
 ActionResult updateMarker(ProjectManager* projectManager,
-                       ProjectItem* segment,
+                       ProjectItem* owner,
                        const Marker& marker,
                        const QObject* originator)
 {
-    auto* timeline = segment ? segment->comp<VSegment>() : nullptr;
-    if (!timeline)
-        return failure(QStringLiteral("INVALID_TIMELINE_OWNER"),
-                       QStringLiteral("Marker update requires a Segment timeline"));
-    MarkerLedger markers = timeline->markers;
+    const auto* bounds = boundsOf(owner);
+    MarkerLedger markers = bounds ? bounds->markers : MarkerLedger{};
     const auto it = std::find_if(markers.items.begin(), markers.items.end(),
                                  [&marker](const Marker& current) {
                                      return current.markerGuid == marker.markerGuid;
@@ -792,98 +932,159 @@ ActionResult updateMarker(ProjectManager* projectManager,
         return failure(QStringLiteral("MARKER_NOT_FOUND"),
                        QStringLiteral("Marker does not exist"));
     *it = marker;
-    return replaceMarkers(projectManager, segment, markers, originator,
+    return replaceMarkers(projectManager, owner, markers, originator,
                        QStringLiteral("Edit marker"));
 }
 
 ActionResult removeMarker(ProjectManager* projectManager,
-                       ProjectItem* segment,
+                       ProjectItem* owner,
                        const QUuid& markerGuid,
                        const QObject* originator)
 {
-    auto* timeline = segment ? segment->comp<VSegment>() : nullptr;
-    if (!timeline)
-        return failure(QStringLiteral("INVALID_TIMELINE_OWNER"),
-                       QStringLiteral("Marker deletion requires a Segment timeline"));
-    MarkerLedger markers = timeline->markers;
-    const auto it = std::find_if(markers.items.begin(), markers.items.end(),
-                                 [&markerGuid](const Marker& marker) {
-                                     return marker.markerGuid == markerGuid;
-                                 });
-    if (it == markers.items.end())
+    const auto* bounds = boundsOf(owner);
+    MarkerLedger markers = bounds ? bounds->markers : MarkerLedger{};
+    if (std::erase_if(markers.items, [&markerGuid](const Marker& marker) {
+            return marker.markerGuid == markerGuid; }) == 0)
         return failure(QStringLiteral("MARKER_NOT_FOUND"),
                        QStringLiteral("Marker does not exist"));
-    markers.items.erase(it);
-    return replaceMarkers(projectManager, segment, markers, originator,
+    return replaceMarkers(projectManager, owner, markers, originator,
                        QStringLiteral("Delete marker"));
 }
 
-ActionResult replaceSegmentTime(ProjectManager* projectManager,
-                              ProjectItem* segment,
-                              const SegmentTimeSpec& segmentTime,
-                              const QObject* originator,
-                              const QString& undoText)
+ActionResult setExitFollowsContent(ProjectManager* projectManager,
+                                   ProjectItem* owner,
+                                   bool follows,
+                                   const QObject* originator)
 {
-    auto* timeline = segment ? segment->comp<VSegment>() : nullptr;
-    if (!projectManager || !timeline)
+    if (!projectManager || !boundsOf(owner))
         return failure(QStringLiteral("INVALID_TIMELINE_OWNER"),
-                       QStringLiteral("segmentTime requires a Segment timeline"));
-    const SegmentTimeSpec* previousTime = &timeline->segmentTime;
-    for (const SegmentTimeSpec* time : {previousTime, &segmentTime}) {
-        const auto authoring = AuthoringPolicy::validateSegmentTime(*time);
-        if (!authoring)
-            return failure(QStringLiteral("AUTHORING_RESTRICTED"), authoring.message);
+                       QStringLiteral("exitFollowsContent requires a Segment or a Track outside Segments"));
+    const TimelineState before = captureTimeline(*owner);
+    TimelineState after = before;
+    after.bounds.exitFollowsContent = follows;
+    if (follows && !after.bounds.markers.find(MarkerKind::Exit)) {
+        const auto content = after.content();
+        after.bounds.markers.items.push_back({QUuid::createUuid(), MarkerKind::Exit, {},
+            content ? content->end : TimelineCoordinates::fromSeconds(
+                VSegment::kDefaultDurationSeconds, timeSpecForTrackParent(owner)).value});
     }
-    const TimelineValidation validity = TimelineCoordinates::validate(segmentTime);
-    if (!validity)
-        return failure(QStringLiteral("INVALID_ARGS"), validity.message);
-
-    const SegmentTimeSnapshot oldSnapshot = captureSegmentTime(segment);
-    SegmentTimeSnapshot newSnapshot = oldSnapshot;
-    newSnapshot.segmentTime = segmentTime;
-    const bool coordinatesChanged = oldSnapshot.segmentTime.domain != segmentTime.domain;
-    if (coordinatesChanged) {
-        for (Marker& marker : newSnapshot.markers.items) {
-            const CoordinateResult converted = TimelineCoordinates::convert(
-                marker.position, oldSnapshot.segmentTime, segmentTime);
-            if (!converted)
-                return failure(QStringLiteral("INVALID_ARGS"), converted.validation.message);
-            marker.position = converted.value;
-        }
-        for (auto it = newSnapshot.tracks.begin(); it != newSnapshot.tracks.end(); ++it) {
-            QString error;
-            auto converted = convertClipLedger(
-                it.value(), oldSnapshot.segmentTime, segmentTime, &error);
-            if (!converted)
-                return failure(QStringLiteral("INVALID_ARGS"), error);
-            it.value() = std::move(*converted);
-        }
-        const TimelineValidation markerValidity = newSnapshot.markers.validate();
-        if (!markerValidity)
-            return failure(QStringLiteral("INVALID_ARGS"), markerValidity.message);
-    }
-
-    ActionResult result;
-    result.success = true;
-    result.data = propertyResult(segment, QStringLiteral("segmentTime"), segmentTime.toJson());
-    if (oldSnapshot.segmentTime == segmentTime) return result;
-    const QUuid segmentGuid = segment->guid;
-    applySegmentTime(segmentGuid, newSnapshot, coordinatesChanged, originator);
-    result.undoFn = [segmentGuid, oldSnapshot, coordinatesChanged] {
-        applySegmentTime(segmentGuid, oldSnapshot, coordinatesChanged);
-    };
-    result.redoFn = [segmentGuid, newSnapshot, coordinatesChanged] {
-        applySegmentTime(segmentGuid, newSnapshot, coordinatesChanged);
-    };
-    result.undoText = undoText.isEmpty()
-        ? QStringLiteral("Set segment time") : undoText;
-    result.authoringWriteSet = QSet<QUuid>{segmentGuid};
-    if (coordinatesChanged)
-        for (auto it = newSnapshot.tracks.cbegin(); it != newSnapshot.tracks.cend(); ++it)
-            result.authoringWriteSet->insert(it.key());
+    after.settle();
+    ActionResult result = commitTimeline(*owner, before, after, originator,
+        follows ? QStringLiteral("Follow content with Exit") : QStringLiteral("Fix Exit"));
+    result.data = propertyResult(owner, QStringLiteral("exitFollowsContent"), follows);
     return result;
 }
 
+void applyTime(const QUuid& guid, bool inherit, const std::optional<TimeSettings>& local,
+               const QObject* originator)
+{
+    auto& manager = ProjectManager::instance();
+    ProjectItem* item = manager.findItemByGuid(guid);
+    auto* time = item ? item->comp<VTime>() : nullptr;
+    if (!time) return;
+    time->inherit = inherit;
+    time->local = local;
+    item->markDirty();
+    QList<ProjectItem*> changed;
+    TimeInheritance::refresh(*item, [&](ProjectItem& affected) {
+        if (&affected != item) changed.append(&affected);
+    });
+    emit manager.itemPropertyChanged(item, QStringLiteral("time"), originator);
+    for (ProjectItem* affected : changed)
+        emit manager.itemPropertyChanged(affected, QStringLiteral("time"));
+}
+
+namespace {
+
+ActionResult commitTime(ProjectItem& item, bool inherit, const std::optional<TimeSettings>& local,
+                        const QObject* originator, const QString& undoText)
+{
+    const auto& time = *item.comp<VTime>();
+    ActionResult result;
+    result.success = true;
+    const bool changed = time.inherit != inherit || time.local != local;
+    if (changed) {
+        const QUuid guid = item.guid;
+        result.undoFn = [guid, before = time.inherit, value = time.local] { applyTime(guid, before, value); };
+        result.redoFn = [guid, inherit, local] { applyTime(guid, inherit, local); };
+        result.undoText = undoText;
+        applyTime(guid, inherit, local, originator);
+    }
+    result.data = propertyResult(&item, QStringLiteral("time"), QJsonObject{
+        {QStringLiteral("inherit"), time.inherit},
+        {QStringLiteral("tempo"), time.effective.tempo()},
+        {QStringLiteral("timeSignature"), time.effective.timeSignature()}});
+    return result;
+}
+
+ActionResult requireTime(const ProjectItem* item)
+{
+    if (!item || !TimeInheritance::carriesTime(*item))
+        return failure(QStringLiteral("NO_TIME_SETTINGS"),
+                       QStringLiteral("Only a Segment, or a Container outside Segments, has Time settings"));
+    ActionResult result;
+    result.success = true;
+    return result;
+}
+
+}
+
+ActionResult setTimeInherited(ProjectManager*, ProjectItem* item, bool inherit, const QObject* originator)
+{
+    if (auto requirement = requireTime(item); !requirement.success) return requirement;
+    if (inherit && !TimeInheritance::source(*item))
+        return failure(QStringLiteral("NO_TIME_TO_INHERIT"),
+                       QStringLiteral("Time can only be inherited from a parent Container that has Time settings"));
+    const auto& time = *item->comp<VTime>();
+    return commitTime(*item, inherit, inherit || time.local ? time.local : std::optional(time.effective),
+                      originator, QStringLiteral("Set Inherit Time"));
+}
+
+ActionResult setTime(ProjectManager*, ProjectItem* item, const TimeSettings& settings, const QObject* originator)
+{
+    if (auto requirement = requireTime(item); !requirement.success) return requirement;
+    if (!settings.isValid())
+        return failure(QStringLiteral("INVALID_ARGS"),
+                       QStringLiteral("Tempo must be between 1 and 999 and the time signature must use a power of two up to 32"));
+    if (item->comp<VTime>()->inherit)
+        return failure(QStringLiteral("TIME_INHERITED"),
+                       QStringLiteral("Turn off inherit before editing Time"));
+    return commitTime(*item, false, settings, originator, QStringLiteral("Set Time"));
+}
+
+}
+
+std::optional<TimelineSpan> TimelineState::content() const
+{
+    std::optional<TimelineSpan> span;
+    for (const ClipLedger& ledger : clips)
+        for (const Clip& clip : ledger.items) {
+            const int64_t end = clip.start + clip.duration;
+            span = span ? TimelineSpan{std::min(span->start, clip.start), std::max(span->end, end)}
+                        : TimelineSpan{clip.start, end};
+        }
+    return span;
+}
+
+bool TimelineState::settle()
+{
+    const auto span = content();
+    const Marker* entry = bounds.markers.find(MarkerKind::Entry);
+    const int64_t origin = entry ? entry->position : span ? span->start : 0;
+    if (origin != 0) {
+        for (ClipLedger& ledger : clips)
+            for (Clip& clip : ledger.items)
+                if (!TimelineEditing::offset(clip.start, origin)) return false;
+        for (Marker& marker : bounds.markers.items)
+            if (!TimelineEditing::offset(marker.position, origin)) return false;
+        bounds.originShift += origin;
+    }
+    for (Marker& marker : bounds.markers.items) {
+        if (marker.kind != MarkerKind::Exit) continue;
+        if (bounds.exitFollowsContent && span) marker.position = std::max<int64_t>(0, span->end - origin);
+        else if (!entry) marker.position = std::max<int64_t>(0, marker.position);
+    }
+    return true;
 }
 
 }

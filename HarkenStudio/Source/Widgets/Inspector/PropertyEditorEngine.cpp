@@ -37,6 +37,7 @@
 #include "Core/Components/VSpatial.h"
 #include "Core/Components/VTrack.h"
 #include "Core/Components/VSegment.h"
+#include "Core/Components/VTime.h"
 #include "Core/Components/VVariable.h"
 #include "Core/ThemeManager.h"
 #include "Core/FontManager.h"
@@ -364,6 +365,10 @@ PropertyEditorEngine::PropertyEditorEngine(QObject* parent)
                 section.provider->bindGroups(section.widget, currentItem_, groupLookup());
         }
     });
+    connect(&ProjectManager::instance(), &ProjectManager::itemPropertyChanged,
+            this, [this](const ProjectItem* item) {
+        if (item == currentItem_) refreshApplicability();
+    });
 }
 
 PropertyEditorEngine::~PropertyEditorEngine()
@@ -381,6 +386,7 @@ void PropertyEditorEngine::releasePage()
     }
     currentItem_ = nullptr;
     bindings_.clear();
+    pageSections_.clear();
     sectionBindings_.clear();
     groupBindings_.clear();
     groupPreviews_.clear();
@@ -838,24 +844,31 @@ void PropertyEditorEngine::tagFieldTopic(const FieldBinding& binding, ProjectIte
                                             owner ? owner->name : QString()));
 }
 
+QWidget* PropertyEditorEngine::customFieldEditor(const SectionBinding& section, const QString& field)
+{
+    for (QWidget* root : {section.widget.data(), section.header.data()}) {
+        if (!root) continue;
+        auto widgets = root->findChildren<QWidget*>();
+        widgets.prepend(root);
+        for (auto* widget : widgets)
+            if (widget->property("inspectorField").toString() == field) return widget;
+    }
+    return nullptr;
+}
+
 void PropertyEditorEngine::tagCustomFields(ProjectItem* owner)
 {
     for (const auto& section : sectionBindings_) {
         if (!section.widget) continue;
-        auto widgets = section.widget->findChildren<QWidget*>();
-        widgets.prepend(section.widget);
-        if (section.header) {
-            widgets.append(section.header);
-            widgets.append(section.header->findChildren<QWidget*>());
-        }
         for (const auto& field : schema_) {
-            if (field.section != section.section) continue;
-            const auto found = std::find_if(widgets.begin(), widgets.end(), [&](QWidget* widget) {
-                return widget->property("inspectorField").toString() == field.field;
-            });
-            if (found == widgets.end())
+            if (field.section != section.section
+                || std::any_of(bindings_.begin(), bindings_.end(), [&](const FieldBinding& binding) {
+                       return binding.field == field.field;
+                   })) continue;
+            auto* editor = customFieldEditor(section, field.field);
+            if (!editor)
                 throw std::invalid_argument("Custom Inspector field has no editor");
-            ContextInfo::tag(*found, ContextTopic::forField(
+            ContextInfo::tag(editor, ContextTopic::forField(
                 field.ownerComponent, field.field, field.label,
                 owner ? owner->guid : QUuid(), owner ? owner->type : itemType_,
                 owner ? owner->name : QString()));
@@ -867,6 +880,7 @@ QWidget* PropertyEditorEngine::buildPage(QWidget* parent)
 {
     validateInspectorSchema(schema_);
     bindings_.clear();
+    pageSections_.clear();
     sectionBindings_.clear();
     groupBindings_.clear();
 
@@ -907,15 +921,13 @@ QWidget* PropertyEditorEngine::buildPage(QWidget* parent)
         if (!present) continue;
         auto* section = new CollapsibleSection(info.title, 100, page);
         section->setObjectName(QStringLiteral("section_") + info.key);
-        QStringList fieldNames;
-        for (const auto& field : schema_)
-            if (field.section == info.section) fieldNames << field.field << field.label;
-        section->setProperty("inspectorFieldNames", fieldNames);
+        pageSections_.push_back({info.section, section});
         auto* content = new QVBoxLayout();
         ThemeManager::instance().bindMetrics(content, [content](const ThemeMetrics& metrics) {
             content->setSpacing(metrics.inspector.rowSpacing);
         });
-        if (auto* provider = reg.sectionProvider(itemType_, info.key)) {
+        auto* provider = reg.sectionProvider(itemType_, info.key);
+        if (provider) {
             auto* widget = provider->build(section);
             content->addWidget(widget);
             auto* header = provider->buildHeader(widget, section);
@@ -923,12 +935,12 @@ QWidget* PropertyEditorEngine::buildPage(QWidget* parent)
             sectionBindings_.push_back({provider, widget, info.section, header});
             section->setDynamicContent(true);
             section->setProperty("searchDescendants", true);
-        } else {
-            for (const auto& field : schema_) {
-                if (field.section != info.section) continue;
-                if (auto* widget = buildField(field, section))
-                    content->addWidget(widget);
-            }
+        }
+        for (const auto& field : schema_) {
+            if (field.section != info.section
+                || (provider && customFieldEditor(sectionBindings_.back(), field.field))) continue;
+            if (auto* widget = buildField(field, section))
+                content->addWidget(widget);
         }
         section->setContentLayout(content);
         section->setExpanded(true);
@@ -943,6 +955,7 @@ QWidget* PropertyEditorEngine::buildPage(QWidget* parent)
         addSection(info.category, section);
     }
     tagCustomFields(nullptr);
+    refreshApplicability();
 
     if (tabbed)
     {
@@ -1371,6 +1384,7 @@ IComponent* PropertyEditorEngine::resolveComponentTyped(ProjectItem* item, Compo
         case ComponentType::Spatial:     return item->comp<VSpatial>();
         case ComponentType::Track:       return item->comp<VTrack>();
         case ComponentType::Segment:       return item->comp<VSegment>();
+        case ComponentType::Time:          return item->comp<VTime>();
         case ComponentType::Sound:       return item->comp<VSound>();
         case ComponentType::Conversion:  return item->comp<VConversion>();
         default:                         return nullptr;
@@ -1645,8 +1659,31 @@ void PropertyEditorEngine::updateInheritedNumber(const FieldBinding& binding, Fi
         access == FieldAccess::Inherited && !value.isNull() && converted && std::isfinite(number));
 }
 
+void PropertyEditorEngine::refreshApplicability()
+{
+    bool changed = false;
+    for (const auto& [id, section] : pageSections_) {
+        if (!section) continue;
+        QStringList names;
+        for (const auto& field : schema_) {
+            if (field.section != id) continue;
+            const bool applies = !currentItem_ || !field.appliesTo || field.appliesTo(*currentItem_);
+            if (applies) names << field.field << field.label;
+            if (!field.appliesTo) continue;
+            for (const auto& binding : bindings_)
+                if (binding.field == field.field && binding.topicHost) binding.topicHost->setVisible(applies);
+        }
+        if (section->property("inspectorFieldNames").toStringList() == names) continue;
+        section->setProperty("inspectorFieldNames", names);
+        section->setVisible(!names.isEmpty());
+        changed = true;
+    }
+    if (changed) emit applicabilityChanged();
+}
+
 void PropertyEditorEngine::evalEditConditions()
 {
+    refreshApplicability();
     for (const auto& b : bindings_)
     {
         if (!b.widget) continue;

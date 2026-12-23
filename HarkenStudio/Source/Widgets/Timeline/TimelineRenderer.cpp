@@ -155,6 +155,41 @@ void drawSemanticBands(QPainter& painter,
     }
 }
 
+void drawMiniature(QPainter& painter, const QVector<TimelineMiniatureBar>& bars,
+                   const TimelineStyleView& style, qreal opacity)
+{
+    for (const TimelineMiniatureBar& bar : bars)
+        painter.fillRect(bar.rect, withOpacity(bar.color.isValid() ? bar.color : style.timeline.clipSelected, opacity));
+}
+
+void drawGroupBands(QPainter& painter, const TimelineStyleView& style, const TimelineRenderData& data)
+{
+    for (const TimelineGroupBand& band : data.groupBands) {
+        painter.fillRect(band.rect, style.groupBackground);
+        if (band.highlighted)
+            painter.fillRect(band.rect, style.dropTarget);
+        drawMiniature(painter, band.bars, style, 200 / 255.0);
+    }
+}
+
+void drawGroupTexts(QPainter& painter, const TimelineStyleView& style, const TimelineRenderData& data)
+{
+    painter.save();
+    painter.setFont(FontManager::instance().getFont(FontRole::Caption));
+    const QFontMetrics metrics(painter.font());
+    for (const TimelineGroupBand& band : data.groupBands) {
+        const QString text = metrics.elidedText(band.text, Qt::ElideRight, band.textRect.width());
+        const QRect plate(band.textRect.topLeft(),
+                          QSize(metrics.horizontalAdvance(text) + style.metrics.layout.controlGap, band.textRect.height()));
+        painter.fillRect(plate, style.groupBackground);
+        if (band.highlighted)
+            painter.fillRect(plate, style.dropTarget);
+        painter.setPen(style.placeholderText);
+        painter.drawText(plate, Qt::AlignVCenter | Qt::AlignLeft, text);
+    }
+    painter.restore();
+}
+
 void drawWaveform(QPainter& painter,
                   const TimelineClipItem& item,
                   const TimelineStyleView& style)
@@ -250,6 +285,7 @@ void drawClipItem(QPainter& painter,
         painter.setOpacity(0.3);
     painter.fillRect(item.rect, clipFill(item, style));
     drawWaveform(painter, item, style);
+    drawMiniature(painter, item.miniature, style, 110 / 255.0);
     drawEmergence(painter, item, style, titleHeight);
     const QRect title(item.rect.topLeft(), QSize(item.rect.width(),
         std::min(item.rect.height(), titleHeight)));
@@ -330,10 +366,17 @@ void drawMarkerHandle(QPainter& painter, const TimelineMarker& marker, const QCo
     QPolygon flag;
     switch (marker.shape) {
     case TimelineMarkerShape::EntryHandle:
-    case TimelineMarkerShape::ExitHandle:
-        drawTimeAxisHandle(painter, color, grooveColor,
-            TimelineRenderer::markerHandleRect(x, marker.height, marker.shape, metrics.timeAxis));
+    case TimelineMarkerShape::ExitHandle: {
+        const QRect handle = TimelineRenderer::markerHandleRect(x, marker.height, marker.shape, metrics.timeAxis);
+        if (marker.outlined) {
+            painter.setPen(QPen(color, metrics.borderWidth));
+            painter.setBrush(grooveColor);
+            painter.drawRect(handle.adjusted(0, 0, -1, -1));
+        } else {
+            drawTimeAxisHandle(painter, color, grooveColor, handle);
+        }
         return;
+    }
     case TimelineMarkerShape::Diamond:
         flag << QPoint(x, 1) << QPoint(x + metrics.timeAxis.handleWidth / 2, h / 2)
              << QPoint(x, h - 1) << QPoint(x - metrics.timeAxis.handleWidth / 2, h / 2);
@@ -364,7 +407,8 @@ void drawMarker(QPainter& painter, const TimelineMarker& marker, const QColor& c
         ? themeStateColor(color, stateOverlay, ThemeStateLayer::Highlight) : color;
     painter.setRenderHint(QPainter::Antialiasing, false);
     if (marker.kind == MarkerKind::Entry || marker.kind == MarkerKind::Exit) {
-        painter.setPen(QPen(handleColor, marker.selected || marker.hovered ? 2 : 1));
+        painter.setPen(QPen(handleColor, marker.selected || marker.hovered ? 2 : 1,
+                            marker.outlined ? Qt::DashLine : Qt::SolidLine));
         painter.drawLine(marker.x, 0, marker.x, marker.height - 1);
     } else {
         const int lineAlpha = marker.shape == TimelineMarkerShape::Line
@@ -463,6 +507,25 @@ int TimelineRenderer::clipTitleHeight(const ThemeMetrics& metrics)
         + metrics.table.cellPaddingY * 2;
 }
 
+QVector<TimelineMiniatureBar> TimelineRenderer::miniatureBars(
+    const TimelineMiniature& miniature, const QRectF& area, qreal rowLimit,
+    const std::function<double(int64_t)>& pixelAt)
+{
+    QVector<TimelineMiniatureBar> bars;
+    if (miniature.rows == 0 || area.isEmpty())
+        return bars;
+    const qreal height = std::min(rowLimit, area.height() / miniature.rows);
+    const qreal top = area.center().y() - height * miniature.rows / 2;
+    for (const auto& span : miniature.spans) {
+        const qreal left = pixelAt(span.start);
+        const qreal width = std::max(1.0, pixelAt(span.end) - left - 1.0);
+        const QRectF bar = QRectF(left, top + span.row * height, width, std::max(1.0, height - 1.0)) & area;
+        if (!bar.isEmpty())
+            bars.append({bar, span.color});
+    }
+    return bars;
+}
+
 QRect TimelineRenderer::markerHandleRect(int x, int height, TimelineMarkerShape shape,
                                           const ThemeMetrics::TimeAxis& geometry)
 {
@@ -483,6 +546,7 @@ void TimelineRenderer::render(QPainter& painter,
             drawLaneRects(painter, style, data);
         drawGrid(painter, style, data);
         drawSemanticBands(painter, style, data);
+        drawGroupBands(painter, style, data);
         if (!data.frameless)
             for (const TimelineLaneRect& lane : data.laneRects)
                 painter.fillRect(QRect(lane.rect.left(), lane.rect.bottom(), lane.rect.width(), 1),
@@ -509,6 +573,7 @@ void TimelineRenderer::render(QPainter& painter,
             : style.music.cursor, data.editCursor.x, data.viewport);
     if (data.playhead.visible)
         drawCursorLine(painter, style.music.cursor, data.playhead.x, data.viewport);
+    drawGroupTexts(painter, style, data);
     if (data.dropIndicator.visible)
         drawVerticalLine(painter, style.canvasBorder, data.dropIndicator.x, data.viewport);
     if (data.snapGuide.visible) {

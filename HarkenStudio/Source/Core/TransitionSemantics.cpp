@@ -1,21 +1,15 @@
 #include "TransitionSemantics.h"
 
-#include "Components/VSegment.h"
 #include "Components/VSelection.h"
-#include "Components/VTrack.h"
-#include "PlacementContext.h"
 #include "ProjectTypes.h"
 #include "PlaybackReferenceValidation.h"
-#include "ReferenceSlotResolution.h"
-#include "Timeline/TimelineCoordinates.h"
-#include "Timeline/TimelineSemantics.h"
-
-#include <QJsonArray>
-#include <QSet>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <numeric>
+#include <utility>
 
 namespace harken::studio {
 namespace {
@@ -50,64 +44,41 @@ bool equalHandles(const QVector<CurveHandlePairDef>& left,
     return true;
 }
 
-QString exitTimingName(TransitionExitTiming timing)
+template <typename Value>
+struct Named
 {
-    switch (timing) {
-    case TransitionExitTiming::Immediate: return QStringLiteral("Immediate");
-    case TransitionExitTiming::NaturalEnd: return QStringLiteral("NaturalEnd");
-    case TransitionExitTiming::NextBeat: return QStringLiteral("NextBeat");
-    case TransitionExitTiming::NextMeasure: return QStringLiteral("NextMeasure");
-    case TransitionExitTiming::ExitMarker: return QStringLiteral("ExitMarker");
-    }
-    return {};
+    Value value;
+    const char* name;
+};
+
+constexpr std::array kExitAt{
+    Named{TransitionExitAt::Immediate, "Immediate"},
+    Named{TransitionExitAt::NextBeat, "NextBeat"},
+    Named{TransitionExitAt::NextMeasure, "NextMeasure"},
+    Named{TransitionExitAt::ExitPoint, "ExitPoint"}};
+constexpr std::array kEnterAt{
+    Named{TransitionEnterAt::EntryPoint, "EntryPoint"},
+    Named{TransitionEnterAt::SamePosition, "SamePosition"}};
+constexpr std::array kWhenLate{
+    Named{TransitionWhenLate::Postpone, "Postpone"},
+    Named{TransitionWhenLate::StayOnTime, "StayOnTime"}};
+
+template <typename Value, size_t Size>
+QString nameOf(const std::array<Named<Value>, Size>& names, Value value)
+{
+    const auto found = std::find_if(names.begin(), names.end(),
+        [value](const auto& entry) { return entry.value == value; });
+    return QString::fromLatin1(found->name);
 }
 
-std::optional<TransitionExitTiming> parseExitTiming(const QJsonValue& value)
+template <typename Value, size_t Size>
+bool parseName(const std::array<Named<Value>, Size>& names, const QJsonValue& json, Value* value)
 {
-    if (!value.isString()) return std::nullopt;
-    const QString text = value.toString();
-    if (text == QStringLiteral("Immediate")) return TransitionExitTiming::Immediate;
-    if (text == QStringLiteral("NaturalEnd")) return TransitionExitTiming::NaturalEnd;
-    if (text == QStringLiteral("NextBeat")) return TransitionExitTiming::NextBeat;
-    if (text == QStringLiteral("NextMeasure")) return TransitionExitTiming::NextMeasure;
-    if (text == QStringLiteral("ExitMarker")) return TransitionExitTiming::ExitMarker;
-    return std::nullopt;
-}
-
-QString entryModeName(TransitionEntryMode mode)
-{
-    return mode == TransitionEntryMode::InitialPosition
-        ? QStringLiteral("InitialPosition") : QStringLiteral("EntryMarker");
-}
-
-std::optional<TransitionEntryMode> parseEntryMode(const QJsonValue& value)
-{
-    if (!value.isString()) return std::nullopt;
-    if (value.toString() == QStringLiteral("EntryMarker"))
-        return TransitionEntryMode::EntryMarker;
-    if (value.toString() == QStringLiteral("InitialPosition"))
-        return TransitionEntryMode::InitialPosition;
-    return std::nullopt;
-}
-
-QJsonValue identityToJson(const std::optional<QUuid>& identity)
-{
-    return identity
-        ? QJsonValue(identity->toString(QUuid::WithoutBraces))
-        : QJsonValue(QJsonValue::Null);
-}
-
-bool parseIdentity(const QJsonValue& value, std::optional<QUuid>* out)
-{
-    if (!out) return false;
-    if (value.isNull()) {
-        *out = std::nullopt;
-        return true;
-    }
-    if (!value.isString()) return false;
-    const QUuid identity(value.toString());
-    if (identity.isNull()) return false;
-    *out = identity;
+    const auto found = std::find_if(names.begin(), names.end(), [text = json.toString()](const auto& entry) {
+        return text == QLatin1StringView(entry.name);
+    });
+    if (found == names.end()) return false;
+    *value = found->value;
     return true;
 }
 
@@ -239,16 +210,18 @@ TransitionValidation validateFade(const TransitionFadeDef& fade, int index)
 
 QJsonObject ruleToJson(const TransitionRuleDef& rule)
 {
-    return QJsonObject{
-        {QStringLiteral("source"), identityToJson(rule.source)},
-        {QStringLiteral("target"), identityToJson(rule.target)},
-        {QStringLiteral("exitTiming"), exitTimingName(rule.exitTiming)},
-        {QStringLiteral("sourceFadeOut"), fadeToJson(rule.sourceFadeOut)},
-        {QStringLiteral("entryMode"), entryModeName(rule.entryMode)},
-        {QStringLiteral("targetFadeIn"), fadeToJson(rule.targetFadeIn)},
-        {QStringLiteral("sourceTail"), rule.sourceTail},
-        {QStringLiteral("targetLeadIn"), rule.targetLeadIn}
+    QJsonObject json{
+        {QStringLiteral("source"), rule.source.toString()},
+        {QStringLiteral("target"), rule.target.toString()},
+        {QStringLiteral("enterAt"), nameOf(kEnterAt, rule.enterAt)},
+        {QStringLiteral("fadeOut"), fadeToJson(rule.fadeOut)},
+        {QStringLiteral("fadeIn"), fadeToJson(rule.fadeIn)},
+        {QStringLiteral("postExit"), rule.postExit},
+        {QStringLiteral("preEntry"), rule.preEntry},
+        {QStringLiteral("whenLate"), nameOf(kWhenLate, rule.whenLate)}
     };
+    if (rule.exitAt) json.insert(QStringLiteral("exitAt"), nameOf(kExitAt, *rule.exitAt));
+    return json;
 }
 
 std::optional<TransitionRuleDef> ruleFromJson(const QJsonValue& value)
@@ -256,112 +229,55 @@ std::optional<TransitionRuleDef> ruleFromJson(const QJsonValue& value)
     if (!value.isObject()) return std::nullopt;
     const QJsonObject json = value.toObject();
     TransitionRuleDef rule;
-    if (!parseIdentity(json.value(QStringLiteral("source")), &rule.source)
-        || !parseIdentity(json.value(QStringLiteral("target")), &rule.target))
+    const auto fadeOut = fadeFromJson(json.value(QStringLiteral("fadeOut")));
+    const auto fadeIn = fadeFromJson(json.value(QStringLiteral("fadeIn")));
+    const QJsonValue postExit = json.value(QStringLiteral("postExit"));
+    const QJsonValue preEntry = json.value(QStringLiteral("preEntry"));
+    const auto source = TransitionEndpoint::fromString(json.value(QStringLiteral("source")).toString());
+    const auto target = TransitionEndpoint::fromString(json.value(QStringLiteral("target")).toString());
+    if (!source || !target
+        || !parseName(kEnterAt, json.value(QStringLiteral("enterAt")), &rule.enterAt)
+        || !parseName(kWhenLate, json.value(QStringLiteral("whenLate")), &rule.whenLate)
+        || !fadeOut || !fadeIn || !postExit.isBool() || !preEntry.isBool())
         return std::nullopt;
-    const auto exitTiming = parseExitTiming(json.value(QStringLiteral("exitTiming")));
-    const auto entryMode = parseEntryMode(json.value(QStringLiteral("entryMode")));
-    const auto sourceFade = fadeFromJson(json.value(QStringLiteral("sourceFadeOut")));
-    const auto targetFade = fadeFromJson(json.value(QStringLiteral("targetFadeIn")));
-    const QJsonValue sourceTail = json.value(QStringLiteral("sourceTail"));
-    const QJsonValue targetLeadIn = json.value(QStringLiteral("targetLeadIn"));
-    if (!exitTiming || !entryMode || !sourceFade || !targetFade
-        || !sourceTail.isBool() || !targetLeadIn.isBool())
-        return std::nullopt;
-    rule.exitTiming = *exitTiming;
-    rule.entryMode = *entryMode;
-    rule.sourceFadeOut = *sourceFade;
-    rule.targetFadeIn = *targetFade;
-    rule.sourceTail = sourceTail.toBool();
-    rule.targetLeadIn = targetLeadIn.toBool();
+    if (json.contains(QStringLiteral("exitAt"))) {
+        TransitionExitAt exitAt;
+        if (!parseName(kExitAt, json.value(QStringLiteral("exitAt")), &exitAt)) return std::nullopt;
+        rule.exitAt = exitAt;
+    }
+    rule.source = *source;
+    rule.target = *target;
+    rule.fadeOut = *fadeOut;
+    rule.fadeIn = *fadeIn;
+    rule.postExit = postExit.toBool();
+    rule.preEntry = preEntry.toBool();
     return rule;
 }
 
-bool sameEndpoints(const TransitionRuleDef& left,
-                   const TransitionRuleDef& right)
+template <typename Value>
+void fix(TransitionField<Value>& field, TransitionFieldState state, TransitionFieldReason reason, Value value)
 {
-    return left.source == right.source && left.target == right.target;
+    field = {std::move(value), state, reason};
 }
 
-class VisitSet
-{
-public:
-    bool enter(const ProjectItem* item)
-    {
-        if (!item) return false;
-        if (item->guid.isNull()) {
-            if (pointers_.contains(item)) return false;
-            pointers_.insert(item);
-            return true;
-        }
-        if (guids_.contains(item->guid)) return false;
-        guids_.insert(item->guid);
-        return true;
-    }
-
-private:
-    QSet<QUuid> guids_;
-    QSet<const ProjectItem*> pointers_;
-};
-
-struct DownResult
-{
-    const ProjectItem* segment = nullptr;
-    std::vector<QUuid> path;
-    bool cycle = false;
-};
-
-DownResult resolveDown(const ProjectItem* item,
-                       const TimelineItemResolver& resolve,
-                       VisitSet& visited,
-                       std::vector<QUuid> path)
-{
-    if (!item) return {};
-    if (!visited.enter(item)) return {nullptr, {}, true};
-    path.push_back(item->guid);
-    if (item->type == ProjectItem::Type::Segment)
-        return {item, std::move(path), false};
-    if (item->type == ProjectItem::Type::Sound) return {};
-    if (item->type == ProjectItem::Type::Track) {
-        const VTrack* timeline = item->comp<VTrack>();
-        if (!timeline) return {};
-        bool cycle = false;
-        std::vector<size_t> order(timeline->clips.items.size());
-        for (size_t i = 0; i < order.size(); ++i) order[i] = i;
-        std::stable_sort(order.begin(), order.end(), [&](size_t left, size_t right) {
-            return timeline->clips.items[left].start
-                < timeline->clips.items[right].start;
-        });
-        for (size_t index : order) {
-            const ProjectItem* target = resolve
-                ? resolve(timeline->clips.items[index].targetGuid) : nullptr;
-            DownResult result = resolveDown(target, resolve, visited, path);
-            if (result.segment) return result;
-            cycle = cycle || result.cycle;
-        }
-        return {nullptr, {}, cycle};
-    }
-    bool cycle = false;
-    for (const auto& child : item->children) {
-        DownResult result = resolveDown(child.get(), resolve, visited, path);
-        if (result.segment) return result;
-        cycle = cycle || result.cycle;
-    }
-    return {nullptr, {}, cycle};
 }
 
-QString watchPathNames(const std::vector<QUuid>& path, const TimelineItemResolver& resolve)
+QString TransitionEndpoint::toString() const
 {
-    QString text;
-    for (const QUuid& guid : path) {
-        const ProjectItem* item = resolve ? resolve(guid) : nullptr;
-        const QString label = item ? item->name : guid.toString(QUuid::WithoutBraces);
-        if (!text.isEmpty()) text += QStringLiteral(" -> ");
-        text += label;
+    switch (kind) {
+    case Kind::Any: return QStringLiteral("Any");
+    case Kind::None: return QStringLiteral("None");
+    case Kind::Child: return child.toString(QUuid::WithoutBraces);
     }
-    return text;
+    return {};
 }
 
+std::optional<TransitionEndpoint> TransitionEndpoint::fromString(const QString& text)
+{
+    if (text == QStringLiteral("Any")) return any();
+    if (text == QStringLiteral("None")) return none();
+    const QUuid guid(text);
+    return guid.isNull() ? std::nullopt : std::optional(of(guid));
 }
 
 bool TransitionFadeDef::operator==(const TransitionFadeDef& other) const
@@ -370,12 +286,6 @@ bool TransitionFadeDef::operator==(const TransitionFadeDef& other) const
         && offsetSeconds == other.offsetSeconds
         && equalCurve(curve, other.curve)
         && equalHandles(handles, other.handles);
-}
-
-bool TransitionRuleDef::hasFade() const
-{
-    const TransitionFadeDef canonical = canonicalTransitionFade();
-    return !(sourceFadeOut == canonical) || !(targetFadeIn == canonical);
 }
 
 TransitionValidation TransitionValidation::success()
@@ -402,8 +312,8 @@ TransitionFadeDef canonicalTransitionFade(float durationSeconds)
 TransitionRuleDef canonicalTransitionRule()
 {
     TransitionRuleDef rule;
-    rule.sourceFadeOut = canonicalTransitionFade();
-    rule.targetFadeIn = canonicalTransitionFade();
+    rule.fadeOut = canonicalTransitionFade();
+    rule.fadeIn = canonicalTransitionFade();
     return rule;
 }
 
@@ -445,30 +355,38 @@ std::optional<TransitionTableDef> TransitionTableDef::fromJson(
     return table;
 }
 
+int TransitionTableDef::indexOf(const TransitionEndpoints& endpoints) const
+{
+    const auto found = std::find_if(rules.begin(), rules.end(),
+        [&](const TransitionRuleDef& rule) { return rule.endpoints() == endpoints; });
+    return found == rules.end() ? -1 : static_cast<int>(found - rules.begin());
+}
+
 TransitionValidation TransitionTableDef::validate() const
 {
     int defaults = 0;
     for (size_t i = 0; i < rules.size(); ++i) {
         const TransitionRuleDef& rule = rules[i];
-        if (rule.source && rule.source->isNull())
+        for (const auto* endpoint : {&rule.source, &rule.target})
+            if (endpoint->isChild() && endpoint->child.isNull())
+                return TransitionValidation::failure(
+                    TransitionError::EmptyIdentity,
+                    QStringLiteral("Transition endpoint identity is empty"),
+                    static_cast<int>(i));
+        if (rule.source.isNone() && rule.target.isNone())
             return TransitionValidation::failure(
-                TransitionError::EmptyIdentity,
-                QStringLiteral("Transition source identity is empty"),
-                static_cast<int>(i));
-        if (rule.target && rule.target->isNull())
-            return TransitionValidation::failure(
-                TransitionError::EmptyIdentity,
-                QStringLiteral("Transition target identity is empty"),
+                TransitionError::SilentEndpoints,
+                QStringLiteral("A transition from None to None does not exist"),
                 static_cast<int>(i));
         if (rule.isDefault()) ++defaults;
-        const TransitionFadeDef* fades[] = {&rule.sourceFadeOut, &rule.targetFadeIn};
+        const TransitionFadeDef* fades[] = {&rule.fadeOut, &rule.fadeIn};
         for (const TransitionFadeDef* fade : fades) {
             const TransitionValidation validation = validateFade(
                 *fade, static_cast<int>(i));
             if (!validation) return validation;
         }
         for (size_t previous = 0; previous < i; ++previous)
-            if (sameEndpoints(rules[previous], rule))
+            if (rules[previous].endpoints() == rule.endpoints())
                 return TransitionValidation::failure(
                     TransitionError::DuplicateEndpoints,
                     QStringLiteral("Transition endpoint combination is duplicated"),
@@ -534,19 +452,127 @@ TransitionValidation TransitionTableDef::removeRule(int index)
 
 namespace TransitionSemantics {
 
-TransitionMountState transitionMountState(const ProjectItem& item, PlatformScope scope)
+bool applies(const VSelection& selection)
 {
-    if (item.type != ProjectItem::Type::Container)
-        return TransitionMountState::None;
-    const VSelection* selection = item.comp<VSelection>();
-    if (!selection) return TransitionMountState::None;
-    if (selection->isQueue())
-        return TransitionMountState::Editable;
-    if (selection->mode != SelectionMode::Match
-        || selection->selections.matchAxes.empty())
-        return TransitionMountState::None;
-    return selection->variableResponse() == VariableResponse::Live
-        ? TransitionMountState::Editable : TransitionMountState::Idle;
+    return selection.isQueue() || selection.isMatchLive();
+}
+
+bool applies(const ProjectItem& item)
+{
+    const auto* selection = item.comp<VSelection>();
+    return selection && applies(*selection);
+}
+
+TransitionExitAt defaultExitAt(const VSelection& selection)
+{
+    return selection.isPart() ? TransitionExitAt::NextBeat : TransitionExitAt::ExitPoint;
+}
+
+EffectiveTransitionRule effectiveRule(const VSelection& selection, const TransitionRuleDef& rule)
+{
+    using State = TransitionFieldState;
+    using Reason = TransitionFieldReason;
+    const TransitionRuleDef base = canonicalTransitionRule();
+    const bool fromNone = rule.source.isNone();
+    const bool toNone = rule.target.isNone();
+
+    EffectiveTransitionRule effective;
+    effective.exitAt.value = rule.exitAt.value_or(defaultExitAt(selection));
+    effective.enterAt.value = rule.enterAt;
+    effective.fadeOut.value = rule.fadeOut;
+    effective.fadeIn.value = rule.fadeIn;
+    effective.postExit.value = rule.postExit;
+    effective.preEntry.value = rule.preEntry;
+    effective.whenLate.value = rule.whenLate;
+
+    if (selection.isPart()) {
+        fix(effective.enterAt, State::Locked, Reason::Part, TransitionEnterAt::SamePosition);
+    } else if (selection.isQueue()) {
+        fix(effective.exitAt, State::Locked, Reason::Queue, TransitionExitAt::ExitPoint);
+        fix(effective.enterAt, State::Locked, Reason::Queue, TransitionEnterAt::EntryPoint);
+    }
+    if (fromNone) {
+        fix(effective.fadeOut, State::Unused, Reason::SourceNone, base.fadeOut);
+        fix(effective.postExit, State::Unused, Reason::SourceNone, base.postExit);
+        if (!selection.isPart()) {
+            fix(effective.exitAt, State::Locked, Reason::SourceNone, TransitionExitAt::Immediate);
+            fix(effective.enterAt, State::Locked, Reason::SourceNone, TransitionEnterAt::EntryPoint);
+        }
+    }
+    if (toNone) {
+        fix(effective.enterAt, State::Unused, Reason::TargetNone, base.enterAt);
+        fix(effective.fadeIn, State::Unused, Reason::TargetNone, base.fadeIn);
+        fix(effective.preEntry, State::Unused, Reason::TargetNone, base.preEntry);
+        fix(effective.whenLate, State::Unused, Reason::TargetNone, base.whenLate);
+    } else if (effective.exitAt.value == TransitionExitAt::Immediate) {
+        fix(effective.whenLate, State::Unused,
+            effective.exitAt.editable() ? Reason::ExitImmediate : effective.exitAt.reason, base.whenLate);
+    }
+    return effective;
+}
+
+QJsonArray effectiveJson(const VSelection& selection)
+{
+    QJsonArray rules;
+    for (const TransitionRuleDef& rule : selection.transitions.rules) {
+        const EffectiveTransitionRule effective = effectiveRule(selection, rule);
+        QJsonObject json{{QStringLiteral("source"), rule.source.toString()},
+                         {QStringLiteral("target"), rule.target.toString()}};
+        QJsonArray locked;
+        QJsonArray unused;
+        const auto add = [&](const char* name, const auto& field, const QJsonValue& value) {
+            const QString key = QString::fromLatin1(name);
+            if (field.state == TransitionFieldState::Unused) {
+                unused.append(key);
+                return;
+            }
+            json.insert(key, value);
+            if (!field.editable()) locked.append(key);
+        };
+        add("exitAt", effective.exitAt, nameOf(kExitAt, effective.exitAt.value));
+        add("enterAt", effective.enterAt, nameOf(kEnterAt, effective.enterAt.value));
+        add("fadeOut", effective.fadeOut, fadeToJson(effective.fadeOut.value));
+        add("fadeIn", effective.fadeIn, fadeToJson(effective.fadeIn.value));
+        add("postExit", effective.postExit, effective.postExit.value);
+        add("preEntry", effective.preEntry, effective.preEntry.value);
+        add("whenLate", effective.whenLate, nameOf(kWhenLate, effective.whenLate.value));
+        json.insert(QStringLiteral("locked"), locked);
+        json.insert(QStringLiteral("unused"), unused);
+        rules.append(json);
+    }
+    return rules;
+}
+
+TransitionValidation validateEdit(const VSelection& selection, const TransitionTableDef& replacement)
+{
+    const auto validity = replacement.validate();
+    if (!validity) return validity;
+    const TransitionTableDef& current = selection.transitions;
+    for (size_t index = 0; index < replacement.rules.size(); ++index) {
+        const TransitionRuleDef& rule = replacement.rules[index];
+        int origin = current.indexOf(rule);
+        if (origin < 0 && index < current.rules.size() && replacement.indexOf(current.rules[index]) < 0)
+            origin = static_cast<int>(index);
+        const TransitionRuleDef before = origin < 0 ? canonicalTransitionRule() : current.rules[origin];
+        const EffectiveTransitionRule effective = effectiveRule(selection, rule);
+        QString locked;
+        const auto check = [&locked](const auto& field, bool same, const char* name) {
+            if (locked.isEmpty() && !field.editable() && !same) locked = QString::fromLatin1(name);
+        };
+        check(effective.exitAt, rule.exitAt == before.exitAt, "exitAt");
+        check(effective.enterAt, rule.enterAt == before.enterAt, "enterAt");
+        check(effective.fadeOut, rule.fadeOut == before.fadeOut, "fadeOut");
+        check(effective.fadeIn, rule.fadeIn == before.fadeIn, "fadeIn");
+        check(effective.postExit, rule.postExit == before.postExit, "postExit");
+        check(effective.preEntry, rule.preEntry == before.preEntry, "preEntry");
+        check(effective.whenLate, rule.whenLate == before.whenLate, "whenLate");
+        if (!locked.isEmpty())
+            return TransitionValidation::failure(TransitionError::LockedField,
+                QStringLiteral("Transition rule %1: %2 is fixed for this Container and these endpoints")
+                    .arg(index).arg(locked),
+                static_cast<int>(index));
+    }
+    return TransitionValidation::success();
 }
 
 bool isEndpointCandidate(const ProjectItem& container,
@@ -556,178 +582,37 @@ bool isEndpointCandidate(const ProjectItem& container,
         && validateDirectPlaybackTarget(container, candidate.guid, &candidate);
 }
 
-int ruleSpecificity(const TransitionRuleDef& rule)
-{
-    return (rule.source ? 2 : 0) + (rule.target ? 1 : 0);
-}
-
 std::vector<int> rulesForDisplay(const TransitionTableDef& table)
 {
     std::vector<int> order(table.rules.size());
-    for (size_t i = 0; i < order.size(); ++i) order[i] = static_cast<int>(i);
+    std::iota(order.begin(), order.end(), 0);
     std::stable_sort(order.begin(), order.end(), [&](int left, int right) {
-        return ruleSpecificity(table.rules[left])
-            > ruleSpecificity(table.rules[right]);
+        const auto rank = [&](int index) {
+            const TransitionRuleDef& rule = table.rules[index];
+            return std::pair(rule.source.isAny(), rule.target.isAny());
+        };
+        return rank(left) < rank(right);
     });
     return order;
 }
 
-const TransitionRuleDef* matchRule(const TransitionTableDef& table,
-                                   const QUuid& source,
-                                   const QUuid& target,
-                                   int* index)
+std::optional<TransitionEndpoints> unusedEndpoints(const ProjectItem& container,
+                                                   const TransitionTableDef& table)
 {
-    for (int candidate : rulesForDisplay(table)) {
-        const TransitionRuleDef& rule = table.rules[candidate];
-        if ((!rule.source || *rule.source == source)
-            && (!rule.target || *rule.target == target)) {
-            if (index) *index = candidate;
-            return &rule;
-        }
-    }
-    if (index) *index = -1;
-    return nullptr;
-}
-
-TransitionWatchResult resolveWatchReference(
-    const ProjectItem* source,
-    const ProjectItem& container,
-    const PlacementContext* placement,
-    const TimelineItemResolver& resolve)
-{
-    TransitionWatchResult result;
-    result.placementContextProvided = placement != nullptr;
-    VisitSet visited;
-    DownResult down = resolveDown(source, resolve, visited, {});
-    if (down.segment) {
-        result.referenceSegment = down.segment;
-        result.direction = TransitionWatchDirection::Down;
-        result.path = std::move(down.path);
-        return result;
-    }
-    if (down.cycle) result.failureReason = QStringLiteral("Cycle detected while resolving downward");
-
-    if (placement) {
-        const auto scope = ReferenceSlotResolution::buildResolutionScope(
-            &container, *placement, resolve, {});
-        result.placementContextValid = scope.placementContextValid;
-        if (!scope.placementContextValid)
-            result.failureReason = scope.placementContextError;
-        else {
-            result.path.push_back(container.guid);
-            for (const ProjectItem* candidate : scope.placementChain) {
-                if (!candidate) continue;
-                result.path.push_back(candidate->guid);
-                if (candidate->type == ProjectItem::Type::Segment) {
-                    result.referenceSegment = candidate;
-                    result.direction = TransitionWatchDirection::UpPlacement;
-                    return result;
-                }
+    std::vector<TransitionEndpoint> candidates;
+    for (const auto& child : container.children)
+        if (child) candidates.push_back(TransitionEndpoint::of(child->guid));
+    candidates.push_back(TransitionEndpoint::none());
+    candidates.push_back(TransitionEndpoint::any());
+    for (const bool repeated : {false, true})
+        for (const auto& source : candidates)
+            for (const auto& target : candidates) {
+                const TransitionEndpoints endpoints{source, target};
+                if ((source == target) == repeated && !(source.isNone() && target.isNone())
+                    && table.indexOf(endpoints) < 0)
+                    return endpoints;
             }
-            result.path.clear();
-        }
-    }
-
-    VisitSet upwardVisited;
-    result.path = {container.guid};
-    upwardVisited.enter(&container);
-    for (const ProjectItem* candidate = container.parent;
-         candidate; candidate = candidate->parent) {
-        if (!upwardVisited.enter(candidate)) {
-            result.path.clear();
-            result.failureReason = QStringLiteral("Cycle detected while resolving upward");
-            return result;
-        }
-        result.path.push_back(candidate->guid);
-        if (candidate->type == ProjectItem::Type::Segment) {
-            result.referenceSegment = candidate;
-            result.direction = TransitionWatchDirection::UpOrganization;
-            return result;
-        }
-    }
-    result.path.clear();
-    if (result.failureReason.isEmpty())
-        result.failureReason = placement
-            ? QStringLiteral("No Segment exists in placement or organization scope")
-            : QStringLiteral("No placement context; organization scope has no Segment");
-    return result;
-}
-
-TransitionWatchView buildTransitionWatchView(
-    const ProjectItem& container,
-    const std::optional<QUuid>& sourceWinner,
-    const PlacementContext* placement,
-    const TimelineItemResolver& resolve)
-{
-    TransitionWatchView view;
-    view.containerGuid = container.guid;
-    view.placementContextProvided = placement != nullptr;
-
-    if (!sourceWinner) {
-        view.caption = QStringLiteral("no source — no clock lookup");
-        return view;
-    }
-    view.hasSource = true;
-
-    const ProjectItem* source = resolve ? resolve(*sourceWinner) : nullptr;
-    const TransitionWatchResult result = resolveWatchReference(source, container, placement, resolve);
-    view.direction = result.direction;
-    view.path = result.path;
-    view.placementContextValid = result.placementContextValid;
-    view.failureReason = result.failureReason;
-
-    if (result.found()) {
-        view.referenceSegment = result.referenceSegment->guid;
-        view.caption = watchPathNames(result.path, resolve);
-    } else {
-        view.caption = QStringLiteral("no reference — immediate + fade");
-    }
-
-    if (result.direction != TransitionWatchDirection::Down) {
-        if (!view.placementContextProvided) {
-            view.caption += QStringLiteral(" (no placement context; organization scope only)");
-        } else if (!view.placementContextValid) {
-            view.caption += QStringLiteral(" (placement context invalid: %1; fell back to organization scope)")
-                .arg(view.failureReason);
-        }
-    }
-
-    return view;
-}
-
-HandoverResult deriveHandover(const TransitionTableDef& table,
-                              const std::optional<QUuid>& source,
-                              const std::optional<QUuid>& target)
-{
-    HandoverResult result;
-    if (!source) {
-        result.kind = HandoverKind::SilentEntry;
-        return result;
-    }
-
-    const TransitionRuleDef* rule = nullptr;
-    if (target) {
-        rule = matchRule(table, *source, *target, &result.ruleIndex);
-    } else {
-        for (int candidate : rulesForDisplay(table)) {
-            const TransitionRuleDef& current = table.rules[candidate];
-            if ((!current.source || *current.source == *source) && !current.target) {
-                rule = &current;
-                result.ruleIndex = candidate;
-                break;
-            }
-        }
-    }
-    if (!rule) return result;
-
-    result.kind = target ? HandoverKind::Transition : HandoverKind::SourceExit;
-    result.ruleChain.push_back(*source);
-    result.referenceChain.push_back(*source);
-    if (target) {
-        result.ruleChain.push_back(*target);
-        result.referenceChain.push_back(*target);
-    }
-    return result;
+    return std::nullopt;
 }
 
 }

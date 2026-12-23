@@ -223,7 +223,7 @@ void InspectorPanelPrivate::refreshBoundPages(ProjectItem* item, const QString& 
         if (!related && current->type == ProjectItem::Type::Segment
             && (prop == QLatin1String("clips")
                 || prop == QLatin1String("markers")
-                || prop == QLatin1String("segmentTime")))
+                || prop == QLatin1String("time")))
             related = true;
         if (!related) return;
         if (engine->refreshField(prop))
@@ -717,6 +717,8 @@ void InspectorPanel::wireEngineLaunch(PropertyEditorEngine* engine)
             [this](const QString& slot) {
                 requestEditorLaunch(slot);
             });
+    connect(engine, &PropertyEditorEngine::applicabilityChanged,
+            this, &InspectorPanel::reapplySearchFilter);
 }
 
 void InspectorPanel::requestEditorLaunch(const QString& slot)
@@ -824,10 +826,14 @@ void InspectorPanel::onSearchTextChanged(const QString& text)
         return visible;
     };
     
+    const auto applies = [](const CollapsibleSection* section) {
+        const QVariant fields = section->property("inspectorFieldNames");
+        return !fields.isValid() || !fields.toStringList().isEmpty();
+    };
     if (isEmpty)
     {
         for (auto* section : current->findChildren<CollapsibleSection*>())
-            section->setVisible(true);
+            section->setVisible(applies(section));
     }
     else
     {
@@ -835,6 +841,7 @@ void InspectorPanel::onSearchTextChanged(const QString& text)
         auto sections = current->findChildren<CollapsibleSection*>();
         for (auto section : sections)
         {
+            if (!applies(section)) continue;
             // Sections carrying an inline row editor (e.g. the Steps list) own
             // their in-row filtering via searchFilterChanged; never collapse
             // them to empty on a text that only matches a row's contents.

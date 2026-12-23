@@ -25,7 +25,7 @@ enum class PropertyCategory : uint8_t { Basic, Route, Spatial, Performance };
 enum class PropertySection : uint8_t {
     None, Playback, Status, Advanced, Source, Selection, Step, Dimension,
     Label, Clip, Custom, Output, Input, Send, Receive, Rating, PlaybackPriority, Effect,
-    FilterLowPass, FilterHighPass, FilterLowShelf, FilterHighShelf, Conversion, Sidechain
+    FilterLowPass, FilterHighPass, FilterLowShelf, FilterHighShelf, Conversion, Sidechain, Time
 };
 
 struct EnumOption { QString text; QVariant value; QString addActionText{}; };
@@ -98,6 +98,7 @@ struct PropertyDescriptor
     std::function<bool(const IComponent*)>            serializeWhen;
     std::function<bool(uint32_t, uint32_t)>           refSelectable;
     std::function<QVariant(const ProjectItem*)>        getItem;
+    std::function<bool(const ProjectItem&)>            appliesTo;
     std::function<std::optional<FieldDomain>(const IComponent*)> domain;
     std::function<QString(const QVariantList&, int, const QString&)> validateElement;
     QString listAddChoiceField;

@@ -12,6 +12,7 @@
 #include "Widgets/Inspector/Providers/SelectionSectionProvider.h"
 #include "Widgets/Inspector/Providers/SourcesSectionProvider.h"
 #include "Widgets/Inspector/Providers/StepsSectionProvider.h"
+#include "Widgets/Inspector/Providers/TimeSectionProvider.h"
 #include "Widgets/Inspector/Providers/ClipsSectionProvider.h"
 #include "Widgets/Inspector/Providers/EffectsSectionProvider.h"
 #include "Widgets/Inspector/BindingFieldDecorator.h"
@@ -42,6 +43,7 @@ void registerBuiltinInspectorCustomizations()
     registerSourcesSectionProvider();
     registerClipsSectionProvider();
     registerEffectsSectionProvider();
+    registerTimeSectionProvider();
 
     registerBindingFieldDecorator();
     registerAttenuationFieldDecorator();

@@ -38,12 +38,14 @@
 #include "Core/AI/AIDurableMemoryStore.h"
 #include "Core/AI/OpenAICompatibleLLMProvider.h"
 #include "Core/PanelInstanceRegistry.h"
+#include "Core/PartLayer.h"
 #include "Core/LayoutController.h"
 #include "Core/WindowPlacement.h"
 #include "Core/BuiltinLayouts.h"
 #include "Core/NamedLayoutStore.h"
 #include "Core/SelectionRouter.h"
 #include "Widgets/Selector/ObjectRefNavigation.h"
+#include "Widgets/Shared/PartArrivalText.h"
 #include "Core/StandaloneEditorDispatch.h"
 #include "Core/BusController.h"
 #include "Core/WorkspaceWindowManager.h"
@@ -2892,6 +2894,15 @@ void MainWindow::registerStandaloneEditorType(const QString& type, StandaloneEdi
     standaloneEditorTypes_.insert(type, std::move(info));
 }
 
+namespace {
+
+bool isTimelineLane(const ProjectItem& item)
+{
+    return item.type == ProjectItem::Type::Track || PartLayer::isPart(item);
+}
+
+}
+
 QWidget* MainWindow::createStandaloneEditorPanel(const QString& type)
 {
     QWidget* editor = createStandaloneEditorPanelWithId(
@@ -2902,13 +2913,13 @@ QWidget* MainWindow::createStandaloneEditorPanel(const QString& type)
                    || type == QLatin1String("GridEditor"))) {
         const StandaloneEditorTypeInfo ti = standaloneEditorTypes_.value(type);
         ProjectItem* item = currentStandaloneEditorSelection();
-        ProjectItem* track = type == QLatin1String("TimelineEditor") && item
-            && item->type == ProjectItem::Type::Track ? item : nullptr;
+        ProjectItem* lane = type == QLatin1String("TimelineEditor") && item && isTimelineLane(*item)
+            ? item : nullptr;
         if (type == QLatin1String("TimelineEditor")) item = TimelineEditorPanel::timelineOwner(item);
         if (ti.accepts && ti.accepts(item) && ti.bind)
             ti.bind(editor, item);
-        if (track)
-            if (auto* timeline = qobject_cast<TimelineEditorPanel*>(editor)) timeline->selectLane(track->guid);
+        if (lane)
+            if (auto* timeline = qobject_cast<TimelineEditorPanel*>(editor)) timeline->selectLane(lane->guid);
     }
     return editor;
 }
@@ -3027,9 +3038,9 @@ QWidget* MainWindow::activeStandaloneEditorPanel(const QString& type,
 
 QWidget* MainWindow::openStandaloneEditor(const QString& type, ProjectItem* item)
 {
-    ProjectItem* track = nullptr;
+    ProjectItem* lane = nullptr;
     if (type == QLatin1String("TimelineEditor") && item) {
-        if (item->type == ProjectItem::Type::Track) track = item;
+        if (isTimelineLane(*item)) lane = item;
         item = TimelineEditorPanel::timelineOwner(item);
         if (!item) return nullptr;
     }
@@ -3054,8 +3065,8 @@ QWidget* MainWindow::openStandaloneEditor(const QString& type, ProjectItem* item
     const StandaloneEditorTypeInfo ti = standaloneEditorTypes_.value(type);
     if (item && ti.bind)
         ti.bind(editor, item);
-    if (track)
-        if (auto* timeline = qobject_cast<TimelineEditorPanel*>(editor)) timeline->selectLane(track->guid);
+    if (lane)
+        if (auto* timeline = qobject_cast<TimelineEditorPanel*>(editor)) timeline->selectLane(lane->guid);
     setStandaloneEditorVisible(editor, true);
     editor->setFocus(Qt::OtherFocusReason);
     return editor;
@@ -3073,7 +3084,7 @@ void MainWindow::pushSelectionToStandaloneEditors(ProjectItem* item,
                 pushEffectSelectionToEditors(item->guid, {});
             continue;
         }
-        if (type == QLatin1String("TimelineEditor") && item && item->type == ProjectItem::Type::Track) {
+        if (type == QLatin1String("TimelineEditor") && item && isTimelineLane(*item)) {
             auto* owner = TimelineEditorPanel::timelineOwner(item);
             ads::CDockWidget* matchingDock = nullptr;
             for (auto* timeline : allTimelineEditorPanels()) {
@@ -3284,9 +3295,8 @@ void MainWindow::wireInspectorPanelSignals(InspectorPanel* panel)
         [this](int, const QString&, const QString&) { refreshInspectorDockTitles(); });
 
     connect(panel, &InspectorPanel::editorLaunchRequested, this,
-        [this](int, const QString& slot, ProjectItem* item,
-               const PlacementContext* placement) {
-            openEditorForSlot(slot, item, placement);
+        [this](int, const QString& slot, ProjectItem* item, const PlacementContext*) {
+            openEditorForSlot(slot, item);
         });
 }
 
@@ -3300,8 +3310,7 @@ void MainWindow::locateProjectItem(uint32_t objectID)
     }
 }
 
-void MainWindow::openEditorForSlot(const QString& slot, ProjectItem* item,
-                                   const PlacementContext* placement)
+void MainWindow::openEditorForSlot(const QString& slot, ProjectItem* item)
 {
     if (EditorLaunchMap::isSlotDisabled(slot)) {
         if (statusBar())
@@ -3315,11 +3324,7 @@ void MainWindow::openEditorForSlot(const QString& slot, ProjectItem* item,
             statusBar()->showMessage(tr("The editor for this section is coming soon."), 4000);
         return;
     }
-    const std::optional<PlacementContext> context = placement
-        ? std::optional<PlacementContext>(*placement) : std::nullopt;
-    QWidget* editor = openStandaloneEditor(type, item);
-    if (auto* grid = qobject_cast<GridEditorPanel*>(editor))
-        grid->setPlacementContext(context);
+    openStandaloneEditor(type, item);
 }
 
 void MainWindow::showInspectorForItem(InspectorPanel* panel, ProjectItem* item)
@@ -3903,6 +3908,13 @@ void MainWindow::connectSignals()
         if (swapCount > 0)
             statusBar()->showMessage(
                 tr("Hot-swapped %1 audio file(s)").arg(swapCount), 5000);
+    });
+    connect(&ProjectManager::instance(), &ProjectManager::layersSettled, this,
+            [this](const QStringList& wrapped, const QStringList& detached) {
+        QStringList messages;
+        if (!wrapped.isEmpty()) messages.append(PartArrivalText::wrapped(wrapped));
+        if (!detached.isEmpty()) messages.append(PartArrivalText::detached(detached));
+        statusBar()->showMessage(messages.join(QStringLiteral("  ")), 8000);
     });
     auto* externalChangeTimer = new QTimer(this);
     externalChangeTimer->setSingleShot(true);

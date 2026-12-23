@@ -1,6 +1,7 @@
 #include "ContainerBehaviorSemantics.h"
 
 #include "Components/VSelection.h"
+#include "ProjectTypes.h"
 
 #include <harken_studio_build/World.h>
 
@@ -136,7 +137,15 @@ Visibility visibilityFor(const VSelection& selection)
     case SelectionMode::Blend:
         break;
     }
+    result.repeat = selection.isQueue();
+    result.playType = selection.mode != SelectionMode::Match && !selection.isPart();
     return result;
+}
+
+bool hasLoop(const ProjectItem& item)
+{
+    const auto* selection = item.comp<VSelection>();
+    return item.type == ProjectItem::Type::Sound || (selection && selection->isQueue());
 }
 
 QString childWeightLabel(const VSelection& selection)

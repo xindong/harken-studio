@@ -767,6 +767,8 @@ QComboBox:disabled {
     border-color: @borderSecondary@;
 }
 
+QComboBox[readableValue="true"]:disabled { color: @textPrimary@; }
+
 QComboBox:editable {
     padding-left: @lineEditPaddingX@px;
 }
@@ -1752,6 +1754,10 @@ QLabel[roValue="true"]:disabled { color: @textDisabled@; }
 QWidget[readOnlyNumbers="true"]:enabled harken--studio--TableCell[readableNumber="true"]:enabled QLabel[roValue="true"]:disabled,
 QWidget[readOnlyNumbers="true"]:enabled harken--studio--TableCell[readableNumber="true"]:enabled QDoubleSpinBox:disabled,
 QWidget[readOnlyNumbers="true"]:enabled harken--studio--TableCell[readableNumber="true"]:enabled QDoubleSpinBox QLineEdit:disabled,
+QWidget[readOnlyNumbers="true"]:enabled > QAbstractSpinBox:disabled,
+QWidget[readOnlyNumbers="true"]:enabled > QAbstractSpinBox QLineEdit:disabled,
+QWidget[readOnlyNumbers="true"]:enabled > QComboBox:disabled,
+QWidget[readOnlyNumbers="true"]:enabled > QLabel[roValue="true"]:disabled,
 QWidget[readOnlyNumbers="true"]:enabled > harken--studio--ParameterSlider QDoubleSpinBox:disabled,
 QWidget[readOnlyNumbers="true"]:enabled > harken--studio--ParameterSlider QDoubleSpinBox QLineEdit:disabled {
     color: @textPrimary@;
@@ -1797,6 +1803,7 @@ harken--studio--ObjectRefWidget QLabel#refName[emptyValue="true"] { color: @text
 harken--studio--ObjectRefWidget QLabel#refName[inputInvalid="true"] { color: @error@; }
 harken--studio--ObjectRefWidget QLabel#refName:disabled { color: @textDisabled@; }
 harken--studio--ObjectRefWidget:enabled QLabel#refName[readableReference="true"]:disabled { color: @textPrimary@; }
+harken--studio--ObjectRefWidget:enabled QLabel#refName[emptyValue="true"]:disabled { color: @textSecondary@; }
 
 QLineEdit[inputInvalid="true"]:enabled,
 QPlainTextEdit[inputInvalid="true"]:enabled,

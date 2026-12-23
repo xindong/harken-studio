@@ -248,13 +248,15 @@ void ValueSegmentedControl::refreshSegments()
     const int index = numericIndex();
     if (index < 0)
         return;
-    countLabel_->setVisible(!editing_);
-    decrementButton_->setVisible(!editing_);
-    incrementButton_->setVisible(!editing_);
-    if (editing_)
-        return;
     const qlonglong shown = displayedNumeric().toLongLong();
     countLabel_->setText(QString::number(shown));
+    const bool steppersFit = segments_[static_cast<size_t>(index)].button->width()
+        >= decrementButton_->sizeHint().width() + countLabel_->sizeHint().width() + incrementButton_->sizeHint().width();
+    countLabel_->setVisible(!editing_);
+    decrementButton_->setVisible(!editing_ && steppersFit);
+    incrementButton_->setVisible(!editing_ && steppersFit);
+    if (editing_)
+        return;
     segments_[static_cast<size_t>(index)].button->setAccessibleName(countLabel_->text());
     decrementButton_->setEnabled(clampNumeric(shown - 1).toLongLong() < shown);
     incrementButton_->setEnabled(clampNumeric(shown + 1).toLongLong() > shown);
@@ -354,6 +356,9 @@ bool ValueSegmentedControl::eventFilter(QObject* watched, QEvent* event)
         beginNumericEdit();
         return true;
     }
+
+    if (index >= 0 && watched == segments_[static_cast<size_t>(index)].button && event->type() == QEvent::Resize)
+        refreshSegments();
 
     if (editor_ && watched == editor_ && editing_)
     {

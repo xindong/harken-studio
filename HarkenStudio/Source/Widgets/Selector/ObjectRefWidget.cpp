@@ -147,11 +147,12 @@ void ObjectRefWidget::setValidationError(const QString& error)
     refreshDisplay();
 }
 
-void ObjectRefWidget::setEmptyText(const QString& text)
+void ObjectRefWidget::setEmptyText(const QString& text, EmptyRole role)
 {
-    if (emptyText_ == text)
+    if (emptyText_ == text && emptyRole_ == role)
         return;
     emptyText_ = text;
+    emptyRole_ = role;
     refreshDisplay();
 }
 
@@ -330,9 +331,9 @@ void ObjectRefWidget::setInherited(bool inherited, const QString& tooltip)
 
 void ObjectRefWidget::refreshDisplay()
 {
-    refreshMetrics();
     const IRefDomainAdapter& adapter = refDomainAdapter(domain_);
     hasItem_ = adapter.exists(objectID_);
+    refreshMetrics();
     if (hasItem_)
         nameLabel_->setText(adapter.displayName(objectID_));
     else if (!unresolvedReference_.isEmpty() || objectID_ != 0)
@@ -396,7 +397,7 @@ void ObjectRefWidget::refreshLayout()
     const int leftPadding = std::min(left, padding);
     h->setContentsMargins(leftPadding, 0, padding - leftPadding, 0);
     const int available = contentsRect().width() - padding;
-    iconLabel_->setVisible(available >= iconLabel_->width()
+    iconLabel_->setVisible((hasItem_ || emptyRole_ == EmptyRole::Placeholder) && available >= iconLabel_->width()
         + (buttonWidth > 0 ? buttonWidth + 2 * h->spacing() : 0));
     nameLabel_->setVisible(available >= (buttonWidth > 0 ? buttonWidth + h->spacing() : 0));
 }
@@ -433,8 +434,8 @@ void ObjectRefWidget::refreshStyle()
     QtControlSkin::setSemanticProperty(this, "inputInvalid", invalid);
     QtControlSkin::setSemanticProperty(this, "dimmed", dim);
     QtControlSkin::setSemanticProperty(nameLabel_, "inherited", inherited_);
-    QtControlSkin::setSemanticProperty(nameLabel_, "emptyValue",
-        !hasItem_ && objectID_ == 0 && unresolvedReference_.isEmpty());
+    QtControlSkin::setSemanticProperty(nameLabel_, "emptyValue", emptyRole_ == EmptyRole::Placeholder
+        && !hasItem_ && objectID_ == 0 && unresolvedReference_.isEmpty());
     QtControlSkin::setSemanticProperty(nameLabel_, "inputInvalid", invalid);
 }
 
@@ -548,7 +549,7 @@ void ObjectRefWidget::contextMenuEvent(QContextMenuEvent* e)
     QPointer<ObjectRefWidget> self(this);
     QMenu menu;
     QAction* reset = canReset ? menu.addAction(tr("Reset to Inherited")) : nullptr;
-    QAction* clear = canClear ? menu.addAction(tr("Clear Reference")) : nullptr;
+    QAction* clear = canClear ? menu.addAction(clearText_) : nullptr;
     const uint64_t generation = selectionGeneration_;
     QAction* chosen = menu.exec(e->globalPos());
     if (self && chosen && (chosen == reset || chosen == clear)

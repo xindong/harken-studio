@@ -380,6 +380,9 @@
         "spatial": {
           "$ref": "#/$defs/spatialComponent"
         },
+        "time": {
+          "$ref": "#/$defs/timeComponent"
+        },
         "tracktimeline": {
           "$ref": "#/$defs/trackTimelineComponent"
         },
@@ -550,6 +553,9 @@
         },
         "spatial": {
           "$ref": "#/$defs/definitionSpatialComponent"
+        },
+        "time": {
+          "$ref": "#/$defs/timeComponent"
         },
         "tracktimeline": {
           "$ref": "#/$defs/trackTimelineComponent"
@@ -833,74 +839,17 @@
       ],
       "type": "object"
     },
-    "segmentTime": {
-      "additionalProperties": false,
-      "properties": {
-        "domain": {
-          "enum": [
-            "Absolute",
-            "Musical"
-          ]
-        },
-        "meterMap": {
-          "items": {
-            "additionalProperties": false,
-            "properties": {
-              "denominator": {
-                "type": "integer"
-              },
-              "numerator": {
-                "type": "integer"
-              },
-              "tick": {
-                "type": "integer"
-              }
-            },
-            "required": [
-              "tick",
-              "numerator",
-              "denominator"
-            ],
-            "type": "object"
-          },
-          "type": "array"
-        },
-        "tempoMap": {
-          "items": {
-            "additionalProperties": false,
-            "properties": {
-              "microsecondsPerQuarter": {
-                "type": "integer"
-              },
-              "tick": {
-                "type": "integer"
-              }
-            },
-            "required": [
-              "tick",
-              "microsecondsPerQuarter"
-            ],
-            "type": "object"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "domain"
-      ],
-      "type": "object"
-    },
     "segmentTimelineComponent": {
       "additionalProperties": false,
       "properties": {
+        "exitFollowsContent": {
+          "type": "boolean"
+        },
         "markers": {
           "items": {
             "$ref": "#/$defs/marker"
           },
           "type": "array"
-        },
-        "segmentTime": {
-          "$ref": "#/$defs/segmentTime"
         }
       },
       "type": "object"
@@ -1531,6 +1480,13 @@
         "behavior": {
           "$ref": "#/$defs/selectionBehavior"
         },
+        "blendPlayType": {
+          "type": "integer",
+          "enum": [
+            0,
+            1
+          ]
+        },
         "playType": {
           "type": "integer",
           "enum": [
@@ -1946,12 +1902,67 @@
           },
           "type": "array"
         },
+        "exitFollowsContent": {
+          "type": "boolean"
+        },
+        "markers": {
+          "items": {
+            "$ref": "#/$defs/marker"
+          },
+          "type": "array"
+        },
         "occurrenceOrdinalHighWater": {
           "maximum": 4294967296,
           "minimum": 0,
           "type": "integer"
         }
       },
+      "type": "object"
+    },
+    "timeSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "denominator": {
+          "enum": [
+            1,
+            2,
+            4,
+            8,
+            16,
+            32
+          ]
+        },
+        "microsecondsPerQuarter": {
+          "maximum": 60000000,
+          "minimum": 60060,
+          "type": "integer"
+        },
+        "numerator": {
+          "maximum": 32,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "microsecondsPerQuarter",
+        "numerator",
+        "denominator"
+      ],
+      "type": "object"
+    },
+    "timeComponent": {
+      "additionalProperties": false,
+      "properties": {
+        "inherit": {
+          "type": "boolean"
+        },
+        "local": {
+          "$ref": "#/$defs/timeSettings"
+        }
+      },
+      "required": [
+        "inherit"
+      ],
       "type": "object"
     },
     "transitionFade": {
@@ -2026,59 +2037,81 @@
           "items": {
             "additionalProperties": false,
             "properties": {
-              "entryMode": {
+              "enterAt": {
                 "enum": [
-                  "InitialPosition",
-                  "EntryMarker"
+                  "EntryPoint",
+                  "SamePosition"
                 ],
                 "type": "string"
               },
-              "exitTiming": {
+              "exitAt": {
                 "enum": [
                   "Immediate",
-                  "NaturalEnd",
                   "NextBeat",
                   "NextMeasure",
-                  "ExitMarker"
+                  "ExitPoint"
                 ],
                 "type": "string"
               },
-              "source": {
-                "format": "uuid",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "sourceFadeOut": {
+              "fadeIn": {
                 "$ref": "#/$defs/transitionFade"
               },
-              "sourceTail": {
+              "fadeOut": {
+                "$ref": "#/$defs/transitionFade"
+              },
+              "postExit": {
                 "type": "boolean"
+              },
+              "preEntry": {
+                "type": "boolean"
+              },
+              "source": {
+                "oneOf": [
+                  {
+                    "enum": [
+                      "Any",
+                      "None"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "format": "uuid",
+                    "type": "string"
+                  }
+                ]
               },
               "target": {
-                "format": "uuid",
-                "type": [
-                  "string",
-                  "null"
+                "oneOf": [
+                  {
+                    "enum": [
+                      "Any",
+                      "None"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "format": "uuid",
+                    "type": "string"
+                  }
                 ]
               },
-              "targetFadeIn": {
-                "$ref": "#/$defs/transitionFade"
-              },
-              "targetLeadIn": {
-                "type": "boolean"
+              "whenLate": {
+                "enum": [
+                  "Postpone",
+                  "StayOnTime"
+                ],
+                "type": "string"
               }
             },
             "required": [
               "source",
               "target",
-              "exitTiming",
-              "sourceFadeOut",
-              "entryMode",
-              "targetFadeIn",
-              "sourceTail",
-              "targetLeadIn"
+              "enterAt",
+              "fadeOut",
+              "fadeIn",
+              "postExit",
+              "preEntry",
+              "whenLate"
             ],
             "type": "object"
           },
@@ -2212,12 +2245,18 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 100
+        },
+        "repeat": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
         }
       },
       "required": [
         "stableOccurrenceOrdinal",
         "order",
-        "weight"
+        "weight",
+        "repeat"
       ]
     },
     "selectionMatchCell": {

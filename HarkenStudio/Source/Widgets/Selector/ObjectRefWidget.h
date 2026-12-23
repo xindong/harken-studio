@@ -39,7 +39,8 @@ public:
     void setRequired(bool required);
     void setValidationError(const QString& error);
     void setSupplementalToolTip(const QString& text);
-    void setEmptyText(const QString& text);
+    enum class EmptyRole { Placeholder, Value };
+    void setEmptyText(const QString& text, EmptyRole role = EmptyRole::Placeholder);
     bool isReadOnly() const noexcept { return readOnly_; }
     QSize minimumSizeHint() const override;
     void setCompact(bool compact);
@@ -61,6 +62,7 @@ public:
     bool isInherited() const noexcept { return inherited_; }
 
     void setClearSupport(bool supported) { clearSupport_ = supported; }
+    void setClearText(const QString& text) { clearText_ = text; }
 
 signals:
     void objectChanged(uint32_t newObjectID);
@@ -102,6 +104,8 @@ private:
     QString validationError_;
     QString supplementalToolTip_;
     QString emptyText_;
+    QString clearText_ = tr("Clear Reference");
+    EmptyRole emptyRole_ = EmptyRole::Placeholder;
     uint32_t objectID_ = 0;
     bool readOnly_ = false;
     bool required_ = true;

@@ -425,8 +425,7 @@ private:
     void wireInspectorPanelSignals(InspectorPanel* panel);
     void locateProjectItem(uint32_t objectID);
 
-    void openEditorForSlot(const QString& slot, ProjectItem* item,
-                           const PlacementContext* placement);
+    void openEditorForSlot(const QString& slot, ProjectItem* item);
 
     void showInspectorForItem(InspectorPanel* panel, ProjectItem* item);
 

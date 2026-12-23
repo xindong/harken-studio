@@ -12,6 +12,7 @@
 #include "Components/VTrack.h"
 #include "Components/VVariable.h"
 #include "BindingSemantics.h"
+#include "ContainerBehaviorSemantics.h"
 #include "Tooling/Harkenizer/Core/CurrentWorldProjectAdapter.h"
 #include "PlayablePropertyAuthoringV1.h"
 #include "AudioEngine.h"
@@ -319,8 +320,10 @@ void authorDefaultPlayableProperties(harken::studio::ProjectItem& item)
         item, *locator, static_cast<uint8_t>(Id::Volume), QJsonValue(0.0), std::nullopt));
     ASSERT_TRUE(harken::studio::PlayablePropertyAuthoringV1::setOverride(
         item, *locator, static_cast<uint8_t>(Id::Pitch), QJsonValue(0.0), std::nullopt));
-    ASSERT_TRUE(harken::studio::PlayablePropertyAuthoringV1::setOverride(
-        item, *locator, static_cast<uint8_t>(Id::LoopCount), QJsonValue(1), std::nullopt));
+    if (harken::studio::ContainerBehaviorSemantics::hasLoop(item)) {
+        ASSERT_TRUE(harken::studio::PlayablePropertyAuthoringV1::setOverride(
+            item, *locator, static_cast<uint8_t>(Id::LoopCount), QJsonValue(1), std::nullopt));
+    }
     ASSERT_TRUE(harken::studio::PlayablePropertyAuthoringV1::setOverride(
         item, *locator, static_cast<uint8_t>(Id::StreamingMode), QJsonValue(0), std::nullopt));
     ASSERT_EQ(item.fieldGroups, harken::studio::DefinitionFieldGroups{});
@@ -612,8 +615,8 @@ void buildExportedPack(harken::studio::ProjectData& project, const QString& proj
                                         kQueueSoundContainerObjectId);
     ASSERT_NO_FATAL_FAILURE(prepareContainer(queueSoundContainer,
                                              harken::studio::SelectionMode::Sequence, harken::studio::SelectionPlayType::Queue));
-    queueSoundContainer->comp<harken::studio::VSelection>()->transitions.rules.front().exitTiming =
-        harken::studio::TransitionExitTiming::Immediate;
+    queueSoundContainer->comp<harken::studio::VSelection>()->transitions.rules.front().exitAt =
+        harken::studio::TransitionExitAt::Immediate;
     addChild(layer, queueSoundContainer);
     ASSERT_NO_FATAL_FAILURE(attachPlayableSound(queueSoundContainer, queueSoundChild,
                                                 kQueueSoundSourceId));
@@ -630,8 +633,8 @@ void buildExportedPack(harken::studio::ProjectData& project, const QString& proj
                                         kQueueTrackContainerObjectId);
     ASSERT_NO_FATAL_FAILURE(prepareContainer(queueTrackContainer,
                                              harken::studio::SelectionMode::Sequence, harken::studio::SelectionPlayType::Queue));
-    queueTrackContainer->comp<harken::studio::VSelection>()->transitions.rules.front().exitTiming =
-        harken::studio::TransitionExitTiming::Immediate;
+    queueTrackContainer->comp<harken::studio::VSelection>()->transitions.rules.front().exitAt =
+        harken::studio::TransitionExitAt::Immediate;
     addChild(layer, queueTrackContainer);
     std::shared_ptr<harken::studio::ProjectItem> queueTrack;
     ASSERT_NO_FATAL_FAILURE(makeTrackWithSound(
@@ -655,8 +658,8 @@ void buildExportedPack(harken::studio::ProjectData& project, const QString& proj
                                         kQueueSegmentContainerObjectId);
     ASSERT_NO_FATAL_FAILURE(prepareContainer(queueSegmentContainer,
                                              harken::studio::SelectionMode::Sequence, harken::studio::SelectionPlayType::Queue));
-    queueSegmentContainer->comp<harken::studio::VSelection>()->transitions.rules.front().exitTiming =
-        harken::studio::TransitionExitTiming::Immediate;
+    queueSegmentContainer->comp<harken::studio::VSelection>()->transitions.rules.front().exitAt =
+        harken::studio::TransitionExitAt::Immediate;
     addChild(layer, queueSegmentContainer);
     std::shared_ptr<harken::studio::ProjectItem> queueSegment;
     ASSERT_NO_FATAL_FAILURE(makeSegmentWithSound(
@@ -801,9 +804,9 @@ void buildExportedPack(harken::studio::ProjectData& project, const QString& proj
     initiallySilentContainer->comp<harken::studio::VSelection>()->matchResponse =
         harken::studio::VariableResponse::Live;
     auto& liveMatchTransition = initiallySilentContainer->comp<harken::studio::VSelection>()->transitions.rules.front();
-    liveMatchTransition.exitTiming = harken::studio::TransitionExitTiming::Immediate;
-    liveMatchTransition.sourceFadeOut.durationSeconds = 0.0f;
-    liveMatchTransition.targetFadeIn.durationSeconds = 0.0f;
+    liveMatchTransition.exitAt = harken::studio::TransitionExitAt::Immediate;
+    liveMatchTransition.fadeOut.durationSeconds = 0.0f;
+    liveMatchTransition.fadeIn.durationSeconds = 0.0f;
 
     auto variablesRoot = makeItem(QStringLiteral("Variables"),
                                   harken::studio::ProjectItem::Type::None,

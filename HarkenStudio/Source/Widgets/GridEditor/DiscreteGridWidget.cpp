@@ -305,12 +305,15 @@ void DiscreteGridWidget::buildUi()
     removeBtn_->setObjectName(QStringLiteral("gridRemoveBtn"));
     auto* addMenu = new QMenu(addBtn_);
     auto* addRow = addMenu->addAction(tr("Add Row"));
+    auto* addNoneRow = addMenu->addAction(tr("Add None Row"));
     auto* addVariable = addMenu->addAction(tr("Add Variable"));
-    connect(addBtn_, &QToolButton::clicked, this, [this, addMenu, addRow, addVariable] {
+    connect(addBtn_, &QToolButton::clicked, this, [this, addMenu, addRow, addNoneRow, addVariable] {
         const QPointer<DiscreteGridWidget> self(this);
+        addRow->setEnabled(!nextChild().isNull());
         const auto* chosen = addMenu->exec(addBtn_->mapToGlobal(QPoint(0, addBtn_->height())));
         if (!self) return;
-        if (chosen == addRow) commitAddRow();
+        if (chosen == addRow) commitAddRow(nextChild());
+        else if (chosen == addNoneRow) commitAddRow({});
         else if (chosen == addVariable) openAddAxisSelector();
     });
     connect(removeBtn_, &QToolButton::clicked, this, [this] {
@@ -535,9 +538,6 @@ void DiscreteGridWidget::refreshDerived()
                 warning = tr("Unreachable row: same conditions as row %1 with a different target. The earlier row always wins.")
                     .arg(finding->blockingRow + 1);
                 break;
-            case GridSemantics::GridLintKind::UnassignedRow:
-                warning = tr("No Child assigned. The row is skipped at playback.");
-                break;
             }
         }
         table_->item(r, 0)->setData(TableTextRole, static_cast<int>(
@@ -545,6 +545,8 @@ void DiscreteGridWidget::refreshDerived()
         table_->item(r, 0)->setToolTip(warning);
         QStringList targetDetails;
         if (!warning.isEmpty()) targetDetails.append(warning);
+        if (grid_.rows[r].target.isNull())
+            targetDetails.append(tr("None: matches like any other row and plays nothing"));
         if (isNestedGridTarget(grid_.rows[r].target))
             targetDetails.append(tr("Double-click to open Selection Editor"));
         if (r == winner_) targetDetails.append(tr("Current match"));
@@ -678,10 +680,24 @@ bool DiscreteGridWidget::commitReplaceAxis(int axis, const QUuid& variableId)
     return true;
 }
 
-bool DiscreteGridWidget::commitAddRow()
+QUuid DiscreteGridWidget::nextChild() const
+{
+    QUuid first;
+    if (!boundItem_) return first;
+    for (const auto& child : boundItem_->children) {
+        if (!child || !GridSemantics::isGridTargetCandidate(*boundItem_, child->guid)) continue;
+        if (std::none_of(grid_.rows.begin(), grid_.rows.end(),
+                [&child](const auto& row) { return row.target == child->guid; }))
+            return child->guid;
+        if (first.isNull()) first = child->guid;
+    }
+    return first;
+}
+
+bool DiscreteGridWidget::commitAddRow(const QUuid& target)
 {
     DiscreteGridDef next = grid_;
-    next.addRow();
+    next.addRow(target);
     if (!commitGrid(next, tr("Add Match Row"))) return false;
     requestedSelection_ = std::pair{static_cast<int>(next.rows.size()) - 1, (table_->currentColumn() - kFirstAxisColumn)};
     return true;
@@ -721,7 +737,7 @@ bool DiscreteGridWidget::commitReplaceRow(int row, const QUuid& target)
     DiscreteGridDef next = grid_;
     next.rows[row].target = target;
     const bool updateAudition = table_->selectionModel()->isRowSelected(row, {});
-    if (!commitGrid(next, target.isNull() ? tr("Clear Match Child") : tr("Replace Match Child"))) return false;
+    if (!commitGrid(next, target.isNull() ? tr("Set Match Child to None") : tr("Replace Match Child"))) return false;
     requestedSelection_ = std::pair{row, (table_->currentColumn() - kFirstAxisColumn)};
     if (updateAudition) requestAudition(target);
     return true;
@@ -792,6 +808,8 @@ void DiscreteGridWidget::rebuildReferenceWidgets()
         ref->setObjectName(QStringLiteral("gridTargetRef"));
         ref->setRequired(false);
         ref->setClearSupport(true);
+        ref->setClearText(tr("Set to None"));
+        ref->setEmptyText(tr("None"), ObjectRefWidget::EmptyRole::Value);
         ref->setCompact(true);
         ref->setCompactPickable(true);
         ref->setFilterTypes(ItemTypeCatalog::allowedChildTypesOf(ProjectItem::Type::Container));

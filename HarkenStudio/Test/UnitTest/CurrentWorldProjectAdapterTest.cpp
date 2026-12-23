@@ -24,8 +24,10 @@
 #include <QTemporaryDir>
 
 #include <algorithm>
+#include <functional>
 #include <memory>
 #include <utility>
+#include <vector>
 
 namespace harken::studio {
 namespace {
@@ -263,29 +265,52 @@ TEST(CurrentWorldProjectAdapter, SelectionHistoryAndOccurrencesSurviveAuthoringB
     EXPECT_TRUE(harken::studio::build::compileCurrentWorldRequest(*request, true).ok());
 }
 
-TEST(CurrentWorldProjectAdapter, UnsupportedTransitionTimingIsNeverSilentlyDiscarded)
+TEST(CurrentWorldProjectAdapter, ContentTheEngineCannotPlayYetIsReportedWithoutAffectingOthers)
 {
-    std::shared_ptr<ProjectItem> container;
-    auto project = makeRandomProject(&container, nullptr);
-    auto* selection = container->comp<VSelection>();
-    selection->playType = SelectionPlayType::Queue;
-    selection->transitions.rules.front().exitTiming = TransitionExitTiming::Immediate;
-    QString error;
-    CurrentWorldBuildStatus status = CurrentWorldBuildStatus::InvalidAuthoring;
-    ASSERT_NE(buildCurrentWorldSyncRequest(project, std::nullopt, &error, &status), nullptr)
-        << error.toStdString();
-    ASSERT_EQ(status, CurrentWorldBuildStatus::Ready);
-
-    selection->transitions.rules.front().sourceFadeOut.durationSeconds = 0.25f;
-    for (const auto timing : {TransitionExitTiming::NextBeat, TransitionExitTiming::NextMeasure,
-                              TransitionExitTiming::ExitMarker}) {
-        SCOPED_TRACE(static_cast<int>(timing));
-        selection->transitions.rules.front().exitTiming = timing;
-        error.clear();
-        status = CurrentWorldBuildStatus::Ready;
+    const auto queue = [](ProjectItem& container) -> VSelection& {
+        auto& selection = *container.comp<VSelection>();
+        selection.playType = SelectionPlayType::Queue;
+        return selection;
+    };
+    const std::vector<std::pair<const char*, std::function<void(ProjectItem&)>>> cases{
+        {"repeat", [&](ProjectItem& container) {
+            queue(container).selections.random.shared.find(1)->repeat = 2;
+        }},
+        {"fade offset", [&](ProjectItem& container) {
+            queue(container).transitions.rules.front().fadeOut.offsetSeconds = 0.5f;
+        }},
+        {"post-exit", [&](ProjectItem& container) {
+            queue(container).transitions.rules.front().postExit = false;
+        }},
+        {"None endpoint", [&](ProjectItem& container) {
+            TransitionRuleDef rule = canonicalTransitionRule();
+            rule.source = TransitionEndpoint::none();
+            rule.preEntry = false;
+            ASSERT_TRUE(queue(container).transitions.addRule(rule));
+        }}};
+    for (const auto& [name, author] : cases) {
+        SCOPED_TRACE(name);
+        std::shared_ptr<ProjectItem> container;
+        std::shared_ptr<ProjectItem> sound;
+        auto project = makeRandomProject(&container, &sound);
+        author(*container);
+        QString error;
+        CurrentWorldBuildStatus status = CurrentWorldBuildStatus::Ready;
         EXPECT_EQ(buildCurrentWorldSyncRequest(project, std::nullopt, &error, &status), nullptr);
         EXPECT_EQ(status, CurrentWorldBuildStatus::CapabilityUnavailable);
         EXPECT_FALSE(error.isEmpty());
+
+        std::unordered_map<harken::studio::types::ObjectId, std::uint64_t> revisions;
+        for (const auto& child : container->children) revisions[child->runtimeId()] = 1;
+        CurrentWorldBuildOptions options;
+        options.isolateUnavailable = true;
+        options.soundContentRevisions = &revisions;
+        const auto others = buildCurrentWorldSyncRequest(project, std::nullopt, &error, nullptr, &options);
+        ASSERT_NE(others, nullptr) << error.toStdString();
+        EXPECT_TRUE(others->containers.empty());
+        EXPECT_TRUE(std::any_of(others->materializations.begin(), others->materializations.end(),
+            [&](const auto& row) { return row.stableId == sound->runtimeId(); }));
+        EXPECT_TRUE(harken::studio::build::compileCurrentWorldRequest(*others, true).ok());
     }
 }
 

@@ -51,8 +51,10 @@ public:
     ~UndoStack() override;
 
     void push(UndoCommand* command);
+    void amend(UndoCommand* command);
     void undo();
     void redo();
+    bool revert(qint64 position);
     void clear();
     void beginMacro(const QString& text);
     void endMacro();
@@ -63,6 +65,7 @@ public:
 
     int count() const { return static_cast<int>(commands_.size()); }
     int index() const { return index_; }
+    qint64 position() const { return trimmed_ + index_; }
     int cleanIndex() const { return cleanIndex_; }
     int undoLimit() const { return undoLimit_; }
     bool isClean() const { return macros_.empty() && index_ == cleanIndex_; }
@@ -100,6 +103,7 @@ private:
     std::vector<std::unique_ptr<UndoCommand>> commands_;
     std::vector<UndoCommand*> macros_;
     int index_ = 0;
+    qint64 trimmed_ = 0;
     int cleanIndex_ = 0;
     int undoLimit_ = 0;
 };

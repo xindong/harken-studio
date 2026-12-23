@@ -3,8 +3,29 @@
 #include <QDebug>
 
 #include <algorithm>
+#include <memory>
+#include <utility>
 
 namespace harken::studio {
+namespace {
+
+class SharedCommand final : public UndoCommand
+{
+public:
+    SharedCommand(std::shared_ptr<UndoCommand> command, const QString& text, bool reversed)
+        : UndoCommand(text), command_(std::move(command)), reversed_(reversed) {}
+
+    void undo() override { replay(reversed_); }
+    void redo() override { replay(!reversed_); }
+
+private:
+    void replay(bool redo) { redo ? command_->redo() : command_->undo(); }
+
+    std::shared_ptr<UndoCommand> command_;
+    bool reversed_;
+};
+
+}
 
 UndoCommand::UndoCommand(UndoCommand* parent)
 {
@@ -83,6 +104,7 @@ void UndoStack::trim()
     const int removed = count() - undoLimit_;
     commands_.erase(commands_.begin(), commands_.begin() + removed);
     index_ -= removed;
+    trimmed_ += removed;
     cleanIndex_ = cleanIndex_ < removed ? -1 : cleanIndex_ - removed;
 }
 
@@ -128,6 +150,25 @@ void UndoStack::push(UndoCommand* command)
     publish(before);
 }
 
+void UndoStack::amend(UndoCommand* command)
+{
+    if (!macros_.empty() || index_ == 0) {
+        push(command);
+        return;
+    }
+    const auto before = state();
+    command->redo();
+    discardRedo();
+    auto& latest = commands_[index_ - 1];
+    auto entry = std::make_unique<UndoCommand>(latest->actionText());
+    entry->text_ = latest->text();
+    entry->adopt(latest.release());
+    entry->adopt(command);
+    latest = std::move(entry);
+    emit indexChanged(index_);
+    publish(before);
+}
+
 void UndoStack::undo()
 {
     if (!canUndo()) return;
@@ -151,11 +192,22 @@ void UndoStack::redo()
     publish(before);
 }
 
+bool UndoStack::revert(qint64 position)
+{
+    const qint64 index = position - trimmed_;
+    if (!macros_.empty() || index < 0 || index >= index_ || commands_[index]->isObsolete()) return false;
+    const std::shared_ptr<UndoCommand> command = std::move(commands_[index]);
+    commands_[index] = std::make_unique<SharedCommand>(command, command->text(), false);
+    push(new SharedCommand(command, QObject::tr("Roll back %1").arg(command->text()), true));
+    return true;
+}
+
 void UndoStack::clear()
 {
     if (commands_.empty()) return;
     const auto before = state();
     macros_.clear();
+    trimmed_ += count();
     commands_.clear();
     index_ = 0;
     cleanIndex_ = 0;

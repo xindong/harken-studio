@@ -11,6 +11,7 @@
 #include "ItemTypeCatalog.h"
 #include "ProjectSerializer.h"
 #include "SoundSourceSemantics.h"
+#include "Timeline/TimelineEditing.h"
 
 #include "Components/VAction.h"
 #include "Components/VAttenuation.h"
@@ -20,7 +21,6 @@
 #include "Components/VSound.h"
 #include "Components/VSpatial.h"
 #include "Components/VTrack.h"
-#include "Components/VSegment.h"
 #include "Components/VVariable.h"
 
 #include <QJsonArray>
@@ -157,9 +157,7 @@ void remapTree(ProjectItem* item, const TemplateIdentityMap& identities)
             }
         }
         for (auto& rule : selection->transitions.rules)
-            for (auto* reference : {&rule.source, &rule.target})
-                if (*reference)
-                    *reference = identities.guids.value(**reference, **reference);
+            for (auto* endpoint : {&rule.source, &rule.target}) endpoint->remap(identities.guids);
     }
     if (auto* sound = item->comp<VSound>()) SoundSourceSemantics::remintEntries(*sound);
     if (auto* timeline = item->comp<VTrack>())
@@ -169,10 +167,9 @@ void remapTree(ProjectItem* item, const TemplateIdentityMap& identities)
             remapAttenuationReference(clip.playableProperties, identities);
             remapAttenuationReferences(clip.platformOverrides, identities);
         }
-    if (auto* timeline = item->comp<VSegment>())
-        for (auto& marker : timeline->markers.items) {
+    if (auto* bounds = TimelineEditing::boundsOf(item))
+        for (auto& marker : bounds->markers.items)
             marker.markerGuid = QUuid::createUuid();
-        }
     for (auto& child : item->children) remapTree(child.get(), identities);
 }
 
@@ -203,8 +200,8 @@ void remintSubentityStableIds(ProjectData& project, ProjectItem* item)
     if (auto* timeline = item->comp<VTrack>())
         for (auto& clip : timeline->clips.items)
             clip.clipGuid = QUuid::createUuid();
-    if (auto* timeline = item->comp<VSegment>())
-        for (auto& marker : timeline->markers.items)
+    if (auto* bounds = TimelineEditing::boundsOf(item))
+        for (auto& marker : bounds->markers.items)
             marker.markerGuid = QUuid::createUuid();
     for (auto& child : item->children)
         remintSubentityStableIds(project, child.get());

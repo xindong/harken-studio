@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TransitionRuleEditing.h"
+#include "Core/TransitionSemantics.h"
 #include "Widgets/Common/PreviewField.h"
 
 namespace harken::studio {
@@ -11,14 +11,13 @@ class TransitionFadePreviewField final : public PreviewField
 
 public:
     explicit TransitionFadePreviewField(QWidget* parent = nullptr);
-    void setPreview(const TransitionPreview& preview, bool active);
+    void setRule(const EffectiveTransitionRule& rule);
 
 protected:
     void paintPreview(QPainter& painter, const QRectF& bounds) override;
 
 private:
-    TransitionPreview preview_;
-    bool active_ = false;
+    EffectiveTransitionRule rule_;
 };
 
 }

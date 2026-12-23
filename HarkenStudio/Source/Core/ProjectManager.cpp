@@ -68,6 +68,10 @@
 #include "SoundSourceSemantics.h"
 #include "Components/VTrack.h"
 #include "Components/VSegment.h"
+#include "Components/VTime.h"
+#include "LayerState.h"
+#include "PartLayer.h"
+#include "Timeline/TimeInheritance.h"
 #include "Timeline/TimelineCoordinates.h"
 #include "Timeline/TimelineEditing.h"
 #include "ActionStepUtils.h"
@@ -902,6 +906,9 @@ ProjectManager::ProjectManager(QObject* parent)
             refreshGroups();
     });
     connect(this, &ProjectManager::itemMoved, this, refreshGroups);
+    UndoRedoManager::instance().setSettlement(
+        [this] { if (m_currentProject) structure_.settle(); },
+        [this] { if (m_currentProject) structure_.replayed(); });
     initializeRuntimeSync();
     connect(this, &ProjectManager::itemPropertyPreviewed, this, [this](ProjectItem* item) {
         if (m_itemSaveState && item) m_itemSaveState->recordPreview(item->guid);
@@ -1900,6 +1907,7 @@ bool ProjectManager::commitPreparedProject(PreparedProject&& prepared)
         prepared.releaseUpgradeRecovery();
     }
     m_currentProject = std::move(prepared.project);
+    structure_.clear();
     m_saveBaseline = std::move(saveBaseline);
     m_externalSavePaths.clear();
     m_projectInstance = std::move(prepared.instance);
@@ -2552,7 +2560,6 @@ bool ProjectManager::closeProject()
 
         m_auditionOverlay.clearAll();
         m_variableRehearsal.clearAll();
-        m_transitionRehearsal.clearAll();
         clearClipboard();
 
         PackExportSelectionStore::instance().closeProject();
@@ -2899,15 +2906,19 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
         conversion->config = ConversionDefaults::newPreset();
     if (auto* variable = newItem->comp<VVariable>())
         VariableSemantics::initializeNewVariable(*variable, variableKind);
-    if (auto* segment = newItem->comp<VSegment>()) {
-        segment->segmentTime = SegmentTimeSpec::musical();
-        const auto end = TimelineCoordinates::fromSeconds(
-            VSegment::kDefaultDurationSeconds, segment->segmentTime);
-        segment->markers.items = {
-            {QUuid::createUuid(), MarkerKind::Entry, {}, 0},
-            {QUuid::createUuid(), MarkerKind::Exit, {}, end.value}
-        };
+    if (auto* time = newItem->comp<VTime>()) {
+        const bool part = type == ProjectItem::Type::Container && PartLayer::owningSegmentUnder(parent);
+        time->inherit = part || (parent && parent->type == ProjectItem::Type::Container
+                                 && TimeInheritance::carriesTime(*parent));
+        time->effective = TimeInheritance::settingsFor(parent);
+        if (!time->inherit) time->local = time->effective;
     }
+    if (auto* segment = newItem->comp<VSegment>()) {
+        segment->segmentTime = newItem->comp<VTime>()->effective.clock();
+        static_cast<TimelineBounds&>(*segment) = TimelineEditing::initialBounds(segment->segmentTime);
+    }
+    if (auto* track = newItem->comp<VTrack>(); track && !PartLayer::owningSegmentUnder(parent))
+        static_cast<TimelineBounds&>(*track) = TimelineEditing::initialBounds({});
     if (initialClip) {
         auto* timeline = newItem->comp<VTrack>();
         if (!timeline) return nullptr;
@@ -2987,6 +2998,7 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
         identityGuard.dismiss();
         m_currentProject->setObjectFileLocation(newItem.get(), parentFolder, {});
         newItem->markDirty();
+        structure_.arrived(newItem.get());
         emit itemCreated(newItem.get());
         auto* command = new CreateProjectItemCommand(nullptr, newItem, undoParent);
         if (!undoParent)
@@ -3615,8 +3627,10 @@ int ProjectManager::deleteItems(const QList<ProjectItem*>& items)
 
     const bool macro = roots.size() > 1;
     if (macro) UndoRedoManager::instance().beginMacro(tr("Delete %1 items").arg(roots.size()));
+    structure_.hold();
     for (ProjectItem* item : roots)
         UndoRedoManager::instance().push(new DeleteProjectItemCommand(item));
+    structure_.release();
     if (macro) UndoRedoManager::instance().endMacro();
     return static_cast<int>(roots.size());
 }
@@ -3968,24 +3982,26 @@ bool ProjectManager::isMonoRootBucketRoot(const ProjectItem* item) const
 
 bool ProjectManager::ensureTrackChildClip(ProjectItem* track, ProjectItem* child)
 {
-    const auto* timeline = track->comp<VTrack>();
+    auto* timeline = track->comp<VTrack>();
     if (!timeline || std::any_of(timeline->clips.items.begin(), timeline->clips.items.end(),
             [child](const Clip& clip) { return clip.targetGuid == child->guid; }))
         return true;
-    const auto duration = TimelineCoordinates::fromSeconds(
-        1.0, TimelineEditing::timeSpecForTrackParent(track->parent));
-    if (!duration) {
-        emit errorOccurred(duration.validation.message);
-        return false;
-    }
     Clip clip;
     clip.clipGuid = QUuid::createUuid();
     clip.targetGuid = child->guid;
-    clip.duration = std::max<int64_t>(1, duration.value);
-    const auto result = TimelineEditing::addClip(this, track, std::move(clip));
-    if (!result.success)
-        emit errorOccurred(result.errorMessage);
-    return result.success;
+    clip.duration = TimelineEditing::initialClipLength(*track, *child);
+    ClipLedger clips = timeline->clips;
+    if (!clips.mintOccurrenceOrdinal(&clip)) return false;
+    clips.items.push_back(clip);
+    const auto placement = TimelineEditing::validateClipPlacement(this, track, clips);
+    if (!placement) {
+        emit errorOccurred(placement.message);
+        return false;
+    }
+    timeline->clips = std::move(clips);
+    structure_.clipDrafted(*track, clip);
+    emit itemPropertyChanged(track, QStringLiteral("clips"));
+    return true;
 }
 
 bool ProjectManager::restoreItemInternal(
@@ -4080,6 +4096,8 @@ bool ProjectManager::restoreItemInternal(
 
     item->markDirty();
     parent->markDirty();
+    structure_.arrived(item.get());
+    structure_.contentChanged(parent);
 
     // Extension point ④: buses mirror into the engine BusTree at insertion time,
     // covering both fresh creation and undo/redo restore (which both funnel
@@ -4199,6 +4217,7 @@ int ProjectManager::setClipboard(const QList<ProjectItem*>& items, ClipboardOp o
                 emit errorOccurred(serializer->lastError());
                 return 0;
             }
+            LayerState::carryOver(*it, *snapshot);
             auto groups = PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(it->type)
                 ? captureRootFieldGroups(it) : std::nullopt;
             copies.push_back({std::move(snapshot), std::move(groups)});
@@ -4323,14 +4342,8 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
             for (auto* table : data.tables())
                 for (auto& entry : table->entries)
                     for (auto& curve : entry.curves) curve.rowGuid = rowGuids.value(curve.rowGuid, curve.rowGuid);
-            for (TransitionRuleDef& rule : selection->transitions.rules) {
-                for (auto* reference : {&rule.source, &rule.target}) {
-                    if (!*reference) continue;
-                    const auto mapped = guidMap.constFind(**reference);
-                    if (mapped != guidMap.cend())
-                        *reference = mapped.value();
-                }
-            }
+            for (TransitionRuleDef& rule : selection->transitions.rules)
+                for (auto* endpoint : {&rule.source, &rule.target}) endpoint->remap(guidMap);
         }
         if (auto* sound = node->comp<VSound>())
             SoundSourceSemantics::remintEntries(*sound);
@@ -4347,14 +4360,14 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
                 if (target != guidMap.cend()) clip.targetGuid = target.value();
             }
         }
-        if (auto* timeline = node->comp<VSegment>())
-            for (Marker& marker : timeline->markers.items) {
+        if (auto* bounds = TimelineEditing::boundsOf(node))
+            for (Marker& marker : bounds->markers.items)
                 marker.markerGuid = QUuid::createUuid();
-            }
         for (auto& child : node->children)
             remintInternalEntities(child.get());
     };
     remintInternalEntities(clone.get());
+    LayerState::carryOver(*src, *clone);
     if (!validatePlaybackReferences(*clone, &referenceError)) {
         emit errorOccurred(referenceError);
         return nullptr;
@@ -4706,6 +4719,7 @@ std::vector<ProjectItem*> ProjectManager::pasteClipboardAtBucketRoot(const QStri
             UndoRedoManager::instance().beginMacro(tr("Paste"));
             pasteMacroStarted = true;
         }
+        structure_.arrived(clone.get());
         emit itemCreated(clone.get());
         UndoRedoManager::instance().push(new CreateProjectItemCommand(nullptr, clone));
         requestResync(clone.get());
@@ -5099,6 +5113,7 @@ bool ProjectManager::deleteItemInternal(ProjectItem* parent, const std::shared_p
 
     parent->children.erase(it);
     parent->markDirty();
+    structure_.contentChanged(parent);
 
     ProjectData* project = currentProject();
     if (project)
@@ -5134,9 +5149,9 @@ DeletedSubtreeRefLog ProjectManager::cleanupIllegalPlaybackReferences(ProjectDat
         return !GridSemantics::isGridTargetCandidate(owner, target);
     };
     auto transitionEndpointIllegal = [&](const ProjectItem& owner,
-                                         const std::optional<QUuid>& endpoint) {
-        if (!endpoint) return false;
-        const ProjectItem* candidate = resolve(*endpoint);
+                                         const TransitionEndpoint& endpoint) {
+        if (!endpoint.isChild()) return false;
+        const ProjectItem* candidate = resolve(endpoint.child);
         return !candidate
             || !TransitionSemantics::isEndpointCandidate(owner, *candidate);
     };
@@ -5563,6 +5578,8 @@ void ProjectManager::restoreReferencesFromLog(const DeletedSubtreeRefLog& log,
         const int index = std::clamp(
             ref.originalIndex, 0, static_cast<int>(timeline->clips.items.size()));
         timeline->clips.items.insert(timeline->clips.items.begin() + index, ref.clip);
+        timeline->clips.occurrenceOrdinalHighWater = std::max(
+            timeline->clips.occurrenceOrdinalHighWater, uint64_t(ref.clip.stableOccurrenceOrdinal) + 1);
         changedTrackIDs.insert(ref.ownerObjectID);
     }
     for (uint32_t objectID : changedTrackIDs) {
@@ -5796,6 +5813,9 @@ bool ProjectManager::moveItemInternal(
     oldParent->markDirty();
     newParent->markDirty();
     itemRef->markDirty();
+    structure_.arrived(item);
+    structure_.contentChanged(oldParent);
+    structure_.contentChanged(newParent);
     if (removedSource) removedSource->reset();
     if (installedDestination) installedDestination->reset();
     if (removedSources) removedSources->clear();

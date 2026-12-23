@@ -48,6 +48,7 @@ private:
     void updateHover(const QPoint& position);
     void showCursorValue();
     void syncGeometry();
+    int secondaryAxisHeight() const;
 
     TimelineEditorPanel* panel_ = nullptr;
     DragMode dragMode_ = DragMode::None;

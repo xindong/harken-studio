@@ -5,7 +5,7 @@
 
 namespace harken::studio {
 
-class VTrack final : public IComponent
+class VTrack final : public IComponent, public TimelineBounds
 {
 public:
     static constexpr ComponentType kType = ComponentType::Track;
@@ -15,6 +15,8 @@ public:
     bool fromJson(const QJsonObject& json) override;
 
     ClipLedger clips;
+
+    std::optional<LayerFrame> frame;
 };
 
 }

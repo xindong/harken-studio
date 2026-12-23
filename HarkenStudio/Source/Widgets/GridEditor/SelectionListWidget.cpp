@@ -7,6 +7,7 @@
 #include "Core/ContainerBehaviorSemantics.h"
 #include "Core/FontManager.h"
 #include "Core/ItemTypeCatalog.h"
+#include "Core/NumericFormat.h"
 #include "Core/PlayablePropertyAuthoringV1.h"
 #include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
@@ -14,6 +15,7 @@
 #include "Widgets/Common/LayoutDebugTint.h"
 #include "Widgets/Common/ListFooter.h"
 #include "Widgets/Common/TableWidget.h"
+#include "Widgets/Common/ValueSegmentedControl.h"
 #include "Widgets/Selector/ObjectRefNavigation.h"
 #include "Widgets/Selector/ObjectRefWidget.h"
 #include "Widgets/Selector/SelectorWindow.h"
@@ -33,8 +35,15 @@
 
 #include <algorithm>
 #include <limits>
+#include <optional>
 
 namespace harken::studio {
+namespace {
+
+constexpr int kWeightColumn = 2;
+constexpr int kRepeatColumn = 3;
+
+}
 
 SelectionListWidget::SelectionListWidget(QWidget* parent)
     : QWidget(parent)
@@ -127,16 +136,14 @@ SelectionListWidget::SelectionListWidget(QWidget* parent)
                    const QObject*) {
         if (selfWriting_ || !boundItem_ || item != boundItem_) return;
         if (property == QStringLiteral("behavior")) {
-            refreshWeightValues();
+            refreshValues();
         } else if (property == QStringLiteral("childOrder")) {
             rebuildRows();
         } else if (property == QStringLiteral("selections")) {
             rebuildRows();
         } else if (property == QStringLiteral("mode") || property == QStringLiteral("playType")) {
-            const auto* selection = boundItem_->comp<VSelection>();
-            setWeightVisible(selection
-                && ContainerBehaviorSemantics::visibilityFor(*selection).childWeights);
-            refreshWeightValues();
+            refreshColumns();
+            refreshValues();
         }
     });
 }
@@ -148,21 +155,25 @@ void SelectionListWidget::setBoundItem(ProjectItem* item)
     const QSignalBlocker blocker(this);
     if (boundItem_ != item) box_->clearSelection();
     boundItem_ = item;
-    const auto* selection = item ? item->comp<VSelection>() : nullptr;
-    setWeightVisible(selection
-        && ContainerBehaviorSemantics::visibilityFor(*selection).childWeights);
+    refreshColumns();
     rebuildRows();
 }
 
-void SelectionListWidget::setWeightVisible(bool visible)
+void SelectionListWidget::refreshColumns()
 {
-    if (weightVisible_ == visible) return;
-    weightVisible_ = visible;
-    box_->setColumnVisible(2, visible);
-    box_->setColumnWeights(
-        visible ? QStringLiteral("SelectionChildren.Random")
-                : QStringLiteral("SelectionChildren.Sequence"),
-        {0, visible ? 200 : 400, 200, 600});
+    const auto* selection = boundItem_ ? boundItem_->comp<VSelection>() : nullptr;
+    if (!selection) return;
+    const auto visibility = ContainerBehaviorSemantics::visibilityFor(*selection);
+    if (weightVisible_ == visibility.childWeights && repeatVisible_ == visibility.repeat) return;
+    weightVisible_ = visibility.childWeights;
+    repeatVisible_ = visibility.repeat;
+    box_->setColumnVisible(kWeightColumn, weightVisible_);
+    box_->setColumnVisible(kRepeatColumn, repeatVisible_);
+    box_->setColumnWeights(QStringLiteral("SelectionChildren.%1%2").arg(
+        weightVisible_ ? QStringLiteral("Random") : QStringLiteral("Sequence"),
+        repeatVisible_ ? QStringLiteral(".Queue") : QString()),
+        {0, repeatVisible_ ? 300 : weightVisible_ ? 200 : 400, repeatVisible_ ? 150 : 200, 200,
+         !repeatVisible_ ? 600 : weightVisible_ ? 350 : 500});
 }
 
 bool SelectionListWidget::eventFilter(QObject* watched, QEvent* event)
@@ -191,12 +202,16 @@ bool SelectionListWidget::eventFilter(QObject* watched, QEvent* event)
 QWidget* SelectionListWidget::buildHeader()
 {
     box_->setAccessibleName(tr("Selections"));
-    box_->setColumns(QStringLiteral("SelectionChildren.Random"), {
+    box_->setColumns(QStringLiteral("SelectionChildren.Random.Queue"), {
         {QStringLiteral("Number"), QStringLiteral("#"), 0},
-        {QStringLiteral("Child"), tr("Child"), 200, 0, QStringLiteral("selectionChildHeader")},
-        {QStringLiteral("Weight"), tr("Weight"), 200, 0, QStringLiteral("selectionChildWeightHeader")},
-        {QStringLiteral("Waveform"), tr("Waveform"), 600}
+        {QStringLiteral("Child"), tr("Child"), 300, 0, QStringLiteral("selectionChildHeader")},
+        {QStringLiteral("Weight"), tr("Weight"), 150, 0, QStringLiteral("selectionChildWeightHeader")},
+        {QStringLiteral("Repeat"), tr("Repeat"), 200, 0, QStringLiteral("selectionChildRepeatHeader")},
+        {QStringLiteral("Waveform"), tr("Waveform"), 350}
     });
+    box_->headerCell(kRepeatColumn)->setToolTip(tr(
+        "How many times the Queue plays this row before it moves on, each time as a new instance.\n"
+        "A Random Queue draws the row once, however often it repeats: Min Repeat Gap and the shuffled order do not count repeats."));
     return box_->header();
 }
 
@@ -294,13 +309,36 @@ QWidget* SelectionListWidget::buildRow(int index, const SelectionEntry& occurren
             [this, generation, stableOccurrenceOrdinal =
                        occurrence.stableOccurrenceOrdinal](int value) {
         if (generation != generation_) return;
-        commitWeight(stableOccurrenceOrdinal, value);
+        editOccurrence(stableOccurrenceOrdinal, [value](SelectionEntry& entry) { entry.weight = value; });
     });
     weight->setEnabled(canEditTable());
     reference->setEnabled(canEditTable());
     weightCell->addWidget(weight);
     weightCell->setVisible(weightVisible_);
     layout->addWidget(weightCell);
+
+    auto* repeatCell = box_->createCell(row);
+    repeatCell->setObjectName(QStringLiteral("selectionChildRepeatCell"));
+    repeatCell->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto* repeat = new ValueSegmentedControl(repeatCell);
+    repeat->setObjectName(QStringLiteral("selectionBehaviorRepeat"));
+    repeat->setSegments({
+        {.value = 1, .numeric = true, .numericMin = 1, .numericMax = std::numeric_limits<int>::max()},
+        {.text = kPositiveInfinityText, .value = 0}});
+    repeat->setContext(QStringLiteral("%1/repeat/%2").arg(
+        boundItem_->guid.toString(QUuid::WithoutBraces)).arg(occurrence.stableOccurrenceOrdinal));
+    const auto commitRepeat = [this, generation, ordinal = occurrence.stableOccurrenceOrdinal](const QVariant& value) {
+        if (generation != generation_) return;
+        editOccurrence(ordinal, [&value](SelectionEntry& entry) { entry.repeat = value.toUInt(); });
+    };
+    connect(repeat, &ValueSegmentedControl::segmentPicked, this, commitRepeat);
+    connect(repeat, &ValueSegmentedControl::numericEditEnded, this, [this, repeat, commitRepeat](bool committed) {
+        if (committed) commitRepeat(repeat->value());
+    });
+    repeat->setEnabled(canEditTable());
+    repeatCell->addWidget(repeat);
+    repeatCell->setVisible(repeatVisible_);
+    layout->addWidget(repeatCell);
 
     auto* activeSourceCell = box_->createCell(row);
     activeSourceCell->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -311,7 +349,7 @@ QWidget* SelectionListWidget::buildRow(int index, const SelectionEntry& occurren
     layout->addWidget(activeSourceCell);
 
     rowWidgets_.push_back(row);
-    box_->registerRow(row, {number, childCell, weightCell, activeSourceCell});
+    box_->registerRow(row, {number, childCell, weightCell, repeatCell, activeSourceCell});
     return row;
 }
 
@@ -471,39 +509,56 @@ void SelectionListWidget::moveRow(int from, int to)
     selectRow(to);
 }
 
-void SelectionListWidget::commitWeight(uint32_t stableOccurrenceOrdinal, int value)
+void SelectionListWidget::editOccurrence(uint32_t stableOccurrenceOrdinal,
+                                         const std::function<void(SelectionEntry&)>& edit)
 {
-    if (refreshingWeights_ || !boundItem_) return;
+    if (!boundItem_) return;
     auto rows = modeTable().occurrenceRows();
     const auto row = std::find_if(rows.begin(), rows.end(), [&](const SelectionEntry& entry) {
         return entry.stableOccurrenceOrdinal == stableOccurrenceOrdinal;
     });
     if (row == rows.end()) return;
-    row->weight = value;
+    const SelectionEntry before = *row;
+    edit(*row);
+    if (*row == before) return;
     commitOccurrences(rows);
-    refreshWeightValues();
+    refreshValues();
 }
 
-void SelectionListWidget::refreshWeightValues()
+void SelectionListWidget::refreshValues()
 {
     const auto* selection = boundItem_ ? boundItem_->comp<VSelection>() : nullptr;
     if (!selection) return;
-    refreshingWeights_ = true;
+    const auto table = modeTable();
+    const bool sequence = selection->mode == SelectionMode::Sequence;
+    std::optional<int> endlessRow;
     for (QWidget* row : rowWidgets_) {
-        const QVariant ordinal = row->property("stableOccurrenceOrdinal");
-        auto* weight = row->findChild<QSpinBox*>(
-            QStringLiteral("selectionBehaviorWeight"));
-        if (!ordinal.isValid() || !weight) continue;
-        QSignalBlocker blocker(weight);
+        const uint32_t ordinal = row->property("stableOccurrenceOrdinal").toUInt();
+        const auto* occurrence = table.find(ordinal);
+        if (!occurrence) continue;
+        auto* weight = row->findChild<QSpinBox*>(QStringLiteral("selectionBehaviorWeight"));
+        const QSignalBlocker blocker(weight);
         weight->setRange(
             ContainerBehaviorSemantics::minimumChildWeight(*selection),
             ContainerBehaviorSemantics::kMaxChildWeight);
         weight->setValue(
-            ContainerBehaviorSemantics::effectiveChildWeight(
-                *selection, ordinal.toUInt(),
-                currentWorldPlatformScope(PlatformContextService::instance().context())));
+            ContainerBehaviorSemantics::effectiveChildWeight(*selection, ordinal, displayedPlatform()));
+        auto* repeat = row->findChild<ValueSegmentedControl*>(QStringLiteral("selectionBehaviorRepeat"));
+        repeat->setValue(occurrence->repeat);
+        const bool endless = repeatVisible_ && occurrence->repeat == 0;
+        repeat->setToolTip(!endless ? QString()
+            : sequence ? tr("Repeats endlessly: the Queue stays on this row and never reaches the rows after it.")
+                       : tr("Repeats endlessly: once the Queue draws this row, it stays on it."));
+
+        const QString unreached = endlessRow
+            ? tr("Never reached: row %1 repeats endlessly.").arg(*endlessRow) : QString();
+        auto* number = row->findChild<QLabel*>(QStringLiteral("selectionChildDragHandle"));
+        QtControlSkin::setSemanticProperty(number, "textRole",
+            unreached.isEmpty() ? QString() : QStringLiteral("warning"));
+        number->setToolTip(unreached.isEmpty() ? tr("Move Row") : unreached);
+        row->findChild<ObjectRefWidget*>(QStringLiteral("selectionChildObject"))->setSupplementalToolTip(unreached);
+        if (endless && sequence && !endlessRow) endlessRow = row->property("rowIndex").toInt() + 1;
     }
-    refreshingWeights_ = false;
 }
 
 bool SelectionListWidget::hasRowForChild(const QUuid& childGuid) const
@@ -565,8 +620,11 @@ void SelectionListWidget::rebuildRows()
             selectRow(index);
         ++index;
     }
+    if (const auto* repeat = rows_->findChild<ValueSegmentedControl*>(QStringLiteral("selectionBehaviorRepeat")))
+        box_->setColumnMinimumWidth(kRepeatColumn, repeat->minimumSizeHint().width()
+            + repeat->parentWidget()->minimumSizeHint().width());
     box_->refreshLayout();
-    refreshWeightValues();
+    refreshValues();
 }
 
 }

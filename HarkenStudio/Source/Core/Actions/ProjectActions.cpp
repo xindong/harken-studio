@@ -7,6 +7,7 @@
 #include "../BusRouteGraph.h"
 #include "../ItemTypeCatalog.h"
 #include "../ItemPropertySchema.h"
+#include "../PartLayer.h"
 #include "../ProjectManager.h"
 #include "../ProjectTemplateLoader.h"
 #include "../AssetPipeline/PathUtils.h"
@@ -32,6 +33,7 @@
 #include "../Components/VEffect.h"
 #include "../Components/VSelection.h"
 #include "../Components/VSound.h"
+#include "../Components/VTime.h"
 #include "../ContainerBehaviorSemantics.h"
 #include "../GridSemantics.h"
 #include "../SoundSourceEditing.h"
@@ -593,6 +595,9 @@ ActionResult handlePlayableItemProperty(ProjectManager* projectManager,
         return {false, {}, "UNKNOWN_PROPERTY", "Playable property is unavailable"};
     if (!PlayablePropertyAuthoringV1::isEditorExposed(field->id))
         return {false, {}, "UNKNOWN_PROPERTY", "Playable property is unavailable"};
+    if (propertyName == QStringLiteral("loopCount") && !ContainerBehaviorSemantics::hasLoop(*item))
+        return {false, {}, "NO_LOOP",
+                "Only a Sound and a Queue Container loop; repeat other objects with Repeat on a Queue row"};
     const auto locator = playableLocatorFromArgs(*item, args);
     if (!locator)
         return {false, {}, "INVALID_ARGS", "Playable property occurrence identity is invalid"};
@@ -1500,11 +1505,12 @@ bool claimsSelectionItemProperty(ProjectItem* item, const QString& propertyName)
 
 bool claimsTimelineItemProperty(ProjectItem* item, const QString& propertyName)
 {
-    return (propertyName == QStringLiteral("clips")
-            && item->comp<VTrack>() != nullptr)
-        || ((propertyName == QStringLiteral("segmentTime")
-             || propertyName == QStringLiteral("markers"))
-            && item->comp<VSegment>() != nullptr);
+    const bool track = item->type == ProjectItem::Type::Track;
+    const bool segment = item->type == ProjectItem::Type::Segment;
+    if (propertyName == QStringLiteral("clips")) return track;
+    if (propertyName == QStringLiteral("markers") || propertyName == QStringLiteral("exitFollowsContent"))
+        return track || segment;
+    return propertyName == QStringLiteral("time") && (segment || item->type == ProjectItem::Type::Container);
 }
 
 bool claimsEffectsItemProperty(ProjectItem* item, const QString& propertyName)
@@ -1621,11 +1627,6 @@ bool validGridTableJson(ProjectManager* projectManager, ProjectItem* owner,
     return true;
 }
 
-TimelineValidation validateSelectionActivation(const ProjectItem& item, const VSelection& candidate)
-{
-    return AuthoringPolicy::validateTransitionActivation(item, candidate);
-}
-
 void applySelectionTransitions(uint32_t objectID,
                                const TransitionTableDef& transitions)
 {
@@ -1653,33 +1654,33 @@ ActionResult handleSelectionTransitionsProperty(
         return {false, {}, "INVALID_ARGS", parseError};
 
     auto* selection = item->comp<VSelection>();
+    if (!TransitionSemantics::applies(*selection))
+        return {false, {}, "TRANSITIONS_UNUSED",
+                "Only a Queue outside a Segment and a Match Container with Live response have transitions"};
     const TransitionTableDef oldTransitions = selection->transitions;
-    const auto authoring = AuthoringPolicy::validateTransitions(*parsed, &oldTransitions);
+    const auto authoring = TransitionSemantics::validateEdit(*selection, *parsed);
     if (!authoring)
-        return {false, {}, "AUTHORING_RESTRICTED", authoring.message};
+        return {false, {}, authoring.error == TransitionError::LockedField
+                    ? "TRANSITION_FIELD_LOCKED" : "AUTHORING_RESTRICTED", authoring.message};
 
     for (size_t index = 0; index < parsed->rules.size(); ++index) {
         const TransitionRuleDef& rule = parsed->rules[index];
-        const auto previous = std::find_if(oldTransitions.rules.begin(), oldTransitions.rules.end(),
-            [&](const auto& old) { return old.source == rule.source && old.target == rule.target; });
-        const bool retained = previous != oldTransitions.rules.end() && *previous == rule;
-        if (!retained)
-            for (const auto* reference : {&rule.source, &rule.target}) {
-                if (!*reference) continue;
-                const auto validity = validateAuthoredReference(
-                    projectManager, projectManager->findItemByGuid(**reference));
+        const int previous = oldTransitions.indexOf(rule);
+        const bool retained = previous >= 0 && oldTransitions.rules[previous] == rule;
+        for (const auto* endpoint : {&rule.source, &rule.target}) {
+            if (!endpoint->isChild()) continue;
+            const ProjectItem* candidate = projectManager->findItemByGuid(endpoint->child);
+            if (!retained) {
+                const auto validity = validateAuthoredReference(projectManager, candidate);
                 if (!validity)
                     return {false, {}, "AUTHORING_RESTRICTED", validity.message};
             }
-        for (const auto* endpoint : {&rule.source, &rule.target}) {
-            if (!*endpoint) continue;
-            const ProjectItem* candidate = projectManager->findItemByGuid(**endpoint);
             if (!candidate
                 || !TransitionSemantics::isEndpointCandidate(*item, *candidate)) {
                 return {false, {}, "INVALID_TARGET",
                         QStringLiteral("Owner '%1' (%2), Transition rule %3 endpoint %4: %5")
                             .arg(item->name, item->guid.toString(QUuid::WithoutBraces))
-                            .arg(index).arg((**endpoint).toString(QUuid::WithoutBraces),
+                            .arg(index).arg(endpoint->toString(),
                                 candidate ? QStringLiteral("target is not a legal direct child")
                                           : QStringLiteral("target does not exist"))};
             }
@@ -1854,8 +1855,6 @@ ActionResult handleSelectionsProperty(ProjectManager* manager, ProjectItem* item
     candidate.selections = *parsed;
     if (!ContainerBehaviorSemantics::validateSelections(candidate, &error))
         return {false, {}, "INVALID_SELECTIONS", error};
-    const auto activation = validateSelectionActivation(*item, candidate);
-    if (!activation) return {false, {}, "AUTHORING_RESTRICTED", activation.message};
     const auto before = selection->selections;
     const auto after = *parsed;
     ActionResult result;
@@ -1907,6 +1906,13 @@ ActionResult handleSelectionItemProperty(ProjectManager* projectManager, Project
     if (propertyName == QStringLiteral("variableResponse")
         && sel->mode != SelectionMode::Match && sel->mode != SelectionMode::Blend)
         return {false, {}, "INVALID_ARGS", "Variable response requires Match or Blend mode"};
+    if (propertyName == QStringLiteral("playType")) {
+        if (sel->mode == SelectionMode::Match)
+            return {false, {}, "INVALID_ARGS", "Play Type requires Random, Sequence or Blend mode"};
+        if (PartLayer::isPart(*item))
+            return {false, {}, "PART_PLAY_TYPE",
+                    "A Container inside a Segment is always Single, or Simultaneous in Blend mode"};
+    }
     const VSelection previous = *sel;
     VSelection candidate = *sel;
 
@@ -1917,9 +1923,6 @@ ActionResult handleSelectionItemProperty(ProjectManager* projectManager, Project
         failed.errorMessage = QString("Failed to set '%1' on '%2'").arg(propertyName, item->name);
         return failed;
     }
-    const auto activation = validateSelectionActivation(*item, candidate);
-    if (!activation)
-        return {false, {}, "AUTHORING_RESTRICTED", activation.message};
     QString selectionError;
     if (!ContainerBehaviorSemantics::validateSelections(candidate, &selectionError))
         return {false, {}, "INVALID_SELECTIONS", selectionError};
@@ -1960,6 +1963,49 @@ ActionResult handleSelectionItemProperty(ProjectManager* projectManager, Project
     return r;
 }
 
+ActionResult handleTimeItemProperty(ProjectManager* projectManager, ProjectItem* item,
+                                    const QJsonObject& value, const QObject* originator)
+{
+    static const QSet<QString> fields{QStringLiteral("inherit"), QStringLiteral("tempo"),
+                                      QStringLiteral("timeSignature")};
+    const QStringList keys = value.keys();
+    const bool inheritGiven = value.contains(QStringLiteral("inherit"));
+    const bool settingsGiven = keys.size() > (inheritGiven ? 1 : 0);
+    if (keys.isEmpty() || std::any_of(keys.begin(), keys.end(), [](const QString& key) { return !fields.contains(key); })
+        || (inheritGiven && !value.value(QStringLiteral("inherit")).isBool())
+        || (inheritGiven && settingsGiven && value.value(QStringLiteral("inherit")).toBool()))
+        return {false, {}, "INVALID_ARGS",
+                "Property 'time' takes inherit, or tempo and timeSignature with inherit off"};
+    const auto* time = item->comp<VTime>();
+    const TimeSettings current = time ? time->effective : TimeSettings{};
+    ActionResult switched;
+    if (inheritGiven) {
+        switched = TimelineEditing::setTimeInherited(
+            projectManager, item, value.value(QStringLiteral("inherit")).toBool(), originator);
+        if (!switched.success || !settingsGiven) return switched;
+    }
+    const auto signature = value.value(QStringLiteral("timeSignature"))
+        .toString(current.timeSignature()).split(QLatin1Char('/'));
+    const QJsonValue tempo = value.value(QStringLiteral("tempo"));
+    const auto settings = signature.size() != 2 || !(tempo.isUndefined() || tempo.isDouble()) ? std::nullopt
+        : tempo.isDouble() ? TimeSettings::fromTempo(tempo.toDouble(), signature[0].toInt(), signature[1].toInt())
+        : std::optional(TimeSettings{current.microsecondsPerQuarter, signature[0].toInt(), signature[1].toInt()});
+    ActionResult edited = TimelineEditing::setTime(
+        projectManager, item, settings.value_or(TimeSettings{0, 0, 0}), originator);
+    if (!switched.undoFn) return edited;
+    if (!edited.success) {
+        switched.undoFn();
+        return edited;
+    }
+    if (!edited.undoFn) {
+        switched.data = edited.data;
+        return switched;
+    }
+    edited.undoFn = [first = switched.undoFn, last = edited.undoFn] { last(); first(); };
+    edited.redoFn = [first = switched.redoFn, last = edited.redoFn] { first(); last(); };
+    return edited;
+}
+
 ActionResult handleTimelineItemProperty(ProjectManager* projectManager, ProjectItem* item,
                                         const QString& propertyName, const QJsonObject& args,
                                         const QObject* originator)
@@ -1988,15 +2034,13 @@ ActionResult handleTimelineItemProperty(ProjectManager* projectManager, ProjectI
         return TimelineEditing::replaceMarkers(
             projectManager, item, *markers, originator, undoText);
     }
-    if (!value.isObject())
-        return {false, {}, "INVALID_ARGS",
-                "Property 'segmentTime' value must be a JSON object"};
-    QString error;
-    auto segmentTime = SegmentTimeSpec::fromJson(value.toObject(), &error);
-    if (!segmentTime)
-        return {false, {}, "INVALID_ARGS", error};
-    return TimelineEditing::replaceSegmentTime(
-        projectManager, item, *segmentTime, originator, undoText);
+    if (propertyName == QStringLiteral("exitFollowsContent")) {
+        if (!value.isBool())
+            return {false, {}, "INVALID_ARGS",
+                    "Property 'exitFollowsContent' value must be a boolean"};
+        return TimelineEditing::setExitFollowsContent(projectManager, item, value.toBool(), originator);
+    }
+    return handleTimeItemProperty(projectManager, item, value.toObject(), originator);
 }
 
 ActionResult handleEffectsItemProperty(ProjectManager* projectManager, ProjectItem* item,
@@ -2165,11 +2209,11 @@ void registerProjectActions(ActionManager& mgr,
                 if (!source.ok) return {false, {{"candidates", source.candidates}}, source.errorCode, source.errorMessage};
                 const auto destination = resolveProjectSelector(project, row.value("destination_track").toString(), ProjectItem::Type::Track);
                 if (!destination.ok) return {false, {{"candidates", destination.candidates}}, destination.errorCode, destination.errorMessage};
-                if (source.item != destination.item && (!source.item->parent || source.item->parent != destination.item->parent
-                        || source.item->parent->type != ProjectItem::Type::Segment))
+                if (source.item != destination.item && (!PartLayer::isPart(*source.item)
+                        || PartLayer::owningSegment(*source.item) != PartLayer::owningSegment(*destination.item)))
                     return {false, {}, "INVALID_ARGUMENTS", "A cross-track move requires tracks of the same Segment"};
                 moves.push_back({source.item->guid, destination.item->guid, QUuid(row.value("clip_guid").toString()),
-                                 row.value("start").toInteger(-1)});
+                                 row.value("start").toInteger()});
             }
             QString error;
             auto command = TimelineEditing::makeClipMoveCommand(projectManager, moves, &error);

@@ -202,7 +202,7 @@ std::vector<SelectionEntry> SelectionTable::occurrenceRows() const
     for (const auto& entry : entries)
         for (const auto& occurrence : entry.occurrences)
             ordered.push_back({occurrence.order,
-                {entry.childGuid, occurrence.stableOccurrenceOrdinal, occurrence.weight}});
+                {entry.childGuid, occurrence.stableOccurrenceOrdinal, occurrence.weight, occurrence.repeat}});
     std::stable_sort(ordered.begin(), ordered.end(),
         [](const auto& a, const auto& b) { return a.first < b.first; });
     std::vector<SelectionEntry> result;
@@ -281,7 +281,7 @@ bool SelectionTable::setOccurrenceRows(const std::vector<SelectionEntry>& rows)
             next.entries.push_back({row.childGuid, memberOrdinal, {}, {}});
             entry = &next.entries.back();
         }
-        entry->occurrences.push_back({row.stableOccurrenceOrdinal, static_cast<uint32_t>(index), row.weight});
+        entry->occurrences.push_back({row.stableOccurrenceOrdinal, static_cast<uint32_t>(index), row.weight, row.repeat});
         next.occurrenceOrdinalHighWater = std::max(next.occurrenceOrdinalHighWater,
             static_cast<uint64_t>(row.stableOccurrenceOrdinal) + 1);
     }
@@ -395,7 +395,8 @@ QJsonObject SelectionTable::toJson() const
             occurrences.append(QJsonObject{
                 {QStringLiteral("stableOccurrenceOrdinal"), static_cast<qint64>(occurrence.stableOccurrenceOrdinal)},
                 {QStringLiteral("order"), static_cast<qint64>(occurrence.order)},
-                {QStringLiteral("weight"), occurrence.weight}});
+                {QStringLiteral("weight"), occurrence.weight},
+                {QStringLiteral("repeat"), static_cast<qint64>(occurrence.repeat)}});
         for (const auto& curve : entry.curves) curves.append(curveJson(curve));
         values.append(QJsonObject{
             {QStringLiteral("childGuid"), entry.childGuid.toString(QUuid::WithoutBraces)},
@@ -455,7 +456,8 @@ std::optional<SelectionTable> SelectionTable::fromJson(const QJsonObject& json, 
         memberIds.insert(entry.stableMemberOrdinal);
         for (const auto& source : object.value(QStringLiteral("occurrences")).toArray()) {
             const auto row = source.toObject();
-            if (!source.isObject() || row.size() != 3
+            if (!source.isObject() || row.size() != 4
+                || !unsignedInteger(row.value(QStringLiteral("repeat")))
                 || !unsignedInteger(row.value(QStringLiteral("stableOccurrenceOrdinal")))
                 || !unsignedInteger(row.value(QStringLiteral("order")))
                 || !unsignedInteger(row.value(QStringLiteral("weight")), 100.0))
@@ -463,7 +465,8 @@ std::optional<SelectionTable> SelectionTable::fromJson(const QJsonObject& json, 
             SelectionOccurrence occurrence{
                 static_cast<uint32_t>(row.value(QStringLiteral("stableOccurrenceOrdinal")).toDouble()),
                 static_cast<uint32_t>(row.value(QStringLiteral("order")).toDouble()),
-                row.value(QStringLiteral("weight")).toInt()};
+                row.value(QStringLiteral("weight")).toInt(),
+                static_cast<uint32_t>(row.value(QStringLiteral("repeat")).toDouble())};
             if (occurrence.stableOccurrenceOrdinal >= parsed.occurrenceOrdinalHighWater
                 || occurrenceIds.contains(occurrence.stableOccurrenceOrdinal)
                 || occurrenceOrders.contains(occurrence.order))
@@ -796,14 +799,21 @@ std::optional<SelectionData> SelectionData::fromJson(const QJsonObject& json, QS
 bool VSelection::fromJson(const QJsonObject& json)
 {
     const QSet<QString> fields{QStringLiteral("mode"), QStringLiteral("playType"),
-        QStringLiteral("matchResponse"), QStringLiteral("blendResponse"), QStringLiteral("selections"),
+        QStringLiteral("blendPlayType"), QStringLiteral("matchResponse"), QStringLiteral("blendResponse"),
+        QStringLiteral("selections"),
         QStringLiteral("behavior"), QStringLiteral("transitions")};
     for (auto it = json.begin(); it != json.end(); ++it)
         if (!fields.contains(it.key())) return false;
     VSelection parsed;
-    for (const auto& field : {QStringLiteral("mode"), QStringLiteral("playType")}) {
-        if (json.contains(field) && !parsed.setField(field, json.value(field).toVariant()))
-            return false;
+    if (json.contains(QStringLiteral("mode"))
+        && !parsed.setField(QStringLiteral("mode"), json.value(QStringLiteral("mode")).toVariant()))
+        return false;
+    for (const auto& field : {QStringLiteral("playType"), QStringLiteral("blendPlayType")}) {
+        if (!json.contains(field)) continue;
+        if (!unsignedInteger(json.value(field), 1.0)) return false;
+        const int value = json.value(field).toInt();
+        if (field == QLatin1String("playType")) parsed.playType = static_cast<SelectionPlayType>(value);
+        else parsed.blendPlayType = static_cast<BlendPlayType>(value);
     }
     for (const auto& field : {QStringLiteral("matchResponse"), QStringLiteral("blendResponse")}) {
         if (!json.contains(field)) continue;
@@ -832,6 +842,7 @@ bool VSelection::fromJson(const QJsonObject& json)
     }
     mode = parsed.mode;
     playType = parsed.playType;
+    blendPlayType = parsed.blendPlayType;
     matchResponse = parsed.matchResponse;
     blendResponse = parsed.blendResponse;
     selections = std::move(parsed.selections);
@@ -843,6 +854,8 @@ bool VSelection::fromJson(const QJsonObject& json)
 void VSelection::toJsonExtra(QJsonObject& json) const
 {
     json[QStringLiteral("selections")] = selections.toJson();
+    json[QStringLiteral("playType")] = static_cast<int>(playType);
+    json[QStringLiteral("blendPlayType")] = static_cast<int>(blendPlayType);
     json[QStringLiteral("matchResponse")] = static_cast<int>(matchResponse);
     json[QStringLiteral("blendResponse")] = static_cast<int>(blendResponse);
     const auto behaviorJson = ContainerBehaviorSemantics::toJson(behavior);

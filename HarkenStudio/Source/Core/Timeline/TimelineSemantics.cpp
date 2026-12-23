@@ -1,12 +1,11 @@
 #include "TimelineSemantics.h"
 
 #include "TimelineCoordinates.h"
-#include "../Components/VAudio.h"
 #include "../Components/VSegment.h"
-#include "../Components/VSelection.h"
 #include "../Components/VTrack.h"
 #include "../ItemTypeCatalog.h"
 #include "../NumericFormat.h"
+#include "../PartLayer.h"
 #include "../ProjectTypes.h"
 
 #include <QHash>
@@ -30,27 +29,6 @@ bool checkedDistance(int64_t high, int64_t low, int64_t* out)
     return true;
 }
 
-bool checkedAdd(int64_t left, int64_t right, int64_t* out)
-{
-    if (!out) return false;
-    if (right > 0 && left > std::numeric_limits<int64_t>::max() - right)
-        return false;
-    if (right < 0 && left < std::numeric_limits<int64_t>::min() - right)
-        return false;
-    *out = left + right;
-    return true;
-}
-
-bool checkedSubtract(int64_t left, int64_t right, int64_t* out)
-{
-    if (right == std::numeric_limits<int64_t>::min()) {
-        if (left >= 0) return false;
-        *out = left - right;
-        return true;
-    }
-    return checkedAdd(left, -right, out);
-}
-
 TimelineValidation validateSpan(const TimelineSpan& span,
                                 TimelineError orderError,
                                 const QString& orderMessage)
@@ -72,7 +50,7 @@ TimelineValidation inspectTrack(const ProjectItem& track,
     if (track.type != ProjectItem::Type::Track)
         return TimelineValidation::failure(
             TimelineError::InvalidTargetType,
-            QStringLiteral("Segment children must be Track items"));
+            QStringLiteral("Clip placement requires a Track item"));
     const VTrack* timeline = track.comp<VTrack>();
     if (!timeline)
         return TimelineValidation::failure(
@@ -114,16 +92,11 @@ TimelineValidation inspectSegment(const ProjectItem& segment,
     if (!timeValidity) return timeValidity;
     const TimelineValidation markerValidity = timeline->markers.validate();
     if (!markerValidity) return markerValidity;
-    for (const auto& child : segment.children) {
-        if (!child)
-            return TimelineValidation::failure(
-                TimelineError::InvalidTargetType,
-                QStringLiteral("Segment contains an invalid child"));
-        const TimelineValidation trackValidity = inspectTrack(
-            *child, resolve, segmentTargets);
-        if (!trackValidity) return trackValidity;
-    }
-    return TimelineValidation::success();
+    TimelineValidation trackValidity;
+    PartLayer::visitPartTracks(segment, [&](const ProjectItem& track) {
+        if (trackValidity) trackValidity = inspectTrack(track, resolve, segmentTargets);
+    });
+    return trackValidity;
 }
 
 TimelineValidation validateSegmentGraph(
@@ -198,7 +171,10 @@ TimelineSemanticsResult resolveTrack(const ProjectItem& track,
     TimelineSemanticsResult result = TimelineSemantics::contentBounds(
         timeline->clips, time);
     if (!result) return result;
-    result.nominal = {0, std::max<int64_t>(0, result.content.end)};
+    const Marker* exit = timeline->markers.find(MarkerKind::Exit);
+    result.nominal = {0, exit ? exit->position : std::max<int64_t>(0, result.content.end)};
+    result.pickup = std::max<int64_t>(0, -result.content.start);
+    result.tail = std::max<int64_t>(0, result.content.end - result.nominal.end);
     return result;
 }
 
@@ -212,8 +188,11 @@ TimelineSemanticsResult resolveSegment(const ProjectItem& segment,
     const VSegment* timeline = segment.comp<VSegment>();
     TimelineSpan content;
     bool hasContent = false;
-    for (const auto& child : segment.children) {
-        const VTrack* trackTimeline = child->comp<VTrack>();
+    std::vector<const VTrack*> parts;
+    PartLayer::visitPartTracks(segment, [&parts](const ProjectItem& track) {
+        parts.push_back(track.comp<VTrack>());
+    });
+    for (const VTrack* trackTimeline : parts) {
         const TimelineSemanticsResult track = TimelineSemantics::contentBounds(
             trackTimeline->clips, timeline->segmentTime);
         if (!track) return track;
@@ -234,15 +213,11 @@ TimelineSemanticsResult resolveSegment(const ProjectItem& segment,
         return TimelineSemanticsResult::unknown(contentValidity.error,
                                                 contentValidity.message);
 
-    const Marker* entry = timeline->markers.find(MarkerKind::Entry);
     const Marker* exit = timeline->markers.find(MarkerKind::Exit);
     TimelineSemanticsResult result;
     result.time = timeline->segmentTime;
     result.content = content;
-    result.nominal = {
-        entry ? entry->position : content.start,
-        exit ? exit->position : content.end
-    };
+    result.nominal = {0, exit ? exit->position : std::max<int64_t>(0, content.end)};
     const TimelineValidation nominalValidity = validateSpan(
         result.nominal, TimelineError::MarkerOrder,
         QStringLiteral("Nominal start must not exceed nominal end"));
@@ -362,164 +337,24 @@ TimelineSemanticsResult segmentNominalSpan(const ProjectItem& segment,
 }
 
 TimelineSemanticsResult nominalSpanOf(const ProjectItem& item,
-                                     const TimelineItemResolver& resolve,
-                                     const TimelineNaturalDurationResolver& naturalDuration)
+                                     const TimelineItemResolver& resolve)
 {
-    if (item.type == ProjectItem::Type::Track)
-        return resolveTrack(item, resolve, {});
+    if (item.type == ProjectItem::Type::Track) {
+        const ProjectItem* segment = PartLayer::owningSegment(item);
+        if (!segment) return resolveTrack(item, resolve, {});
+        const TimelineSemanticsResult owner = resolveSegment(*segment, resolve);
+        if (!owner) return owner;
+        TimelineSemanticsResult part = resolveTrack(item, resolve, owner.time);
+        if (!part) return part;
+        part.nominal = owner.nominal;
+        part.tail = std::max<int64_t>(0, part.content.end - part.nominal.end);
+        return part;
+    }
     if (item.type == ProjectItem::Type::Segment)
         return resolveSegment(item, resolve);
-    if (item.type == ProjectItem::Type::Sound && naturalDuration) {
-        const std::optional<int64_t> duration = naturalDuration(item);
-        if (!duration)
-            return TimelineSemanticsResult::unknown(
-                TimelineError::MissingTimeline,
-                QStringLiteral("Sound natural duration is unavailable"));
-        if (*duration > 0) {
-            TimelineSemanticsResult result;
-            result.validation = TimelineValidation::success();
-            result.content = {0, *duration};
-            result.nominal = result.content;
-            return result;
-        }
-        return TimelineSemanticsResult::unknown(
-            TimelineError::NonPositiveDuration,
-            QStringLiteral("Sound natural duration must be positive"));
-    }
     return TimelineSemanticsResult::unknown(
         TimelineError::InvalidTargetType,
         QStringLiteral("Nominal span is unavailable for this object"));
-}
-
-QueuePreviewResult queuePreview(const ProjectItem& queue,
-                                const TimelineItemResolver& resolve,
-                                const TimelineNaturalDurationResolver& naturalDuration)
-{
-    QueuePreviewResult result;
-    const VSelection* selection = queue.comp<VSelection>();
-    if (queue.type != ProjectItem::Type::Container || !selection
-        || !selection->isQueue()) {
-        result.validation = TimelineValidation::failure(
-            TimelineError::InvalidTargetType,
-            QStringLiteral("Queue preview requires a Queue Container"));
-        return result;
-    }
-
-    result.validation = TimelineValidation::success();
-    int64_t cursor = 0;
-    QString blockingReason;
-    result.items.reserve(queue.children.size());
-    for (const auto& child : queue.children) {
-        QueuePreviewItem item;
-        if (!child) {
-            item.validation = TimelineValidation::failure(
-                TimelineError::MissingTarget,
-                QStringLiteral("Queue item does not exist"));
-            blockingReason = item.validation.message;
-            result.items.push_back(std::move(item));
-            continue;
-        }
-        item.itemGuid = child->guid;
-        if (const auto* audio = child->comp<VAudio>()) {
-            item.loopCount = audio->loopCount;
-            item.loopKind = audio->loopCount == 0 ? LoopPreviewKind::Infinite
-                : audio->loopCount == 1 ? LoopPreviewKind::Off
-                                        : LoopPreviewKind::Finite;
-            item.stopCompletesInfiniteBody = audio->loopCount == 0;
-        }
-        if (!blockingReason.isEmpty()) {
-            item.validation = TimelineValidation::failure(
-                TimelineError::MissingTarget,
-                QStringLiteral("Cannot position after unknown Queue item: %1")
-                    .arg(blockingReason));
-            result.items.push_back(std::move(item));
-            continue;
-        }
-        TimelineSemanticsResult semantics = nominalSpanOf(
-            *child, resolve, naturalDuration);
-        if (!semantics) {
-            item.validation = semantics.validation;
-            blockingReason = item.validation.message;
-            result.items.push_back(std::move(item));
-            continue;
-        }
-
-        const CoordinateResult contentStart = TimelineCoordinates::toNanoseconds(
-            semantics.content.start, semantics.time);
-        const CoordinateResult contentEnd = TimelineCoordinates::toNanoseconds(
-            semantics.content.end, semantics.time);
-        const CoordinateResult nominalStart = TimelineCoordinates::toNanoseconds(
-            semantics.nominal.start, semantics.time);
-        const CoordinateResult nominalEnd = TimelineCoordinates::toNanoseconds(
-            semantics.nominal.end, semantics.time);
-        const CoordinateResult* coordinates[] = {
-            &contentStart, &contentEnd, &nominalStart, &nominalEnd
-        };
-        for (const CoordinateResult* coordinate : coordinates) {
-            if (!*coordinate) {
-                item.validation = coordinate->validation;
-                break;
-            }
-        }
-        if (!item.validation.ok()) {
-            blockingReason = item.validation.message;
-            result.items.push_back(std::move(item));
-            continue;
-        }
-
-        int64_t contentDuration = 0;
-        int64_t projectedNominalEnd = 0;
-        int64_t nominalStartOffset = 0;
-        int64_t nominalEndOffset = 0;
-        int64_t projectedContentEnd = 0;
-        if (!checkedDistance(contentEnd.value, contentStart.value, &contentDuration)
-            || !checkedSubtract(nominalStart.value, contentStart.value,
-                                &nominalStartOffset)
-            || !checkedSubtract(nominalEnd.value, contentStart.value,
-                                &nominalEndOffset)
-            || !checkedAdd(cursor, nominalStartOffset,
-                           &item.anchorNanoseconds)
-            || !checkedAdd(cursor, nominalEndOffset, &projectedNominalEnd)
-            || !checkedAdd(cursor, contentDuration, &projectedContentEnd)) {
-            item.validation = TimelineValidation::failure(
-                TimelineError::CoordinateOverflow,
-                QStringLiteral("Queue preview projection overflows"));
-        }
-        const int64_t projectedContentStart = cursor;
-        if (!item.validation.ok()) {
-            blockingReason = item.validation.message;
-            result.items.push_back(std::move(item));
-            continue;
-        }
-
-        item.validation = TimelineValidation::success();
-        item.nominalNanoseconds = {item.anchorNanoseconds, projectedNominalEnd};
-        item.contentNanoseconds = {projectedContentStart, projectedContentEnd};
-        if (projectedContentStart < item.nominalNanoseconds.start)
-            if (!checkedDistance(item.nominalNanoseconds.start, projectedContentStart,
-                                 &item.pickupNanoseconds))
-                item.validation = TimelineValidation::failure(
-                    TimelineError::CoordinateOverflow,
-                    QStringLiteral("Queue pickup duration overflows"));
-        if (projectedContentEnd > item.nominalNanoseconds.end)
-            if (!checkedDistance(projectedContentEnd, item.nominalNanoseconds.end,
-                                 &item.tailNanoseconds))
-                item.validation = TimelineValidation::failure(
-                    TimelineError::CoordinateOverflow,
-                    QStringLiteral("Queue tail duration overflows"));
-        if (!item.validation) {
-            blockingReason = item.validation.message;
-            result.items.push_back(std::move(item));
-            continue;
-        }
-        const VSegment* segmentTimeline = child->comp<VSegment>();
-        item.entryAnchor = segmentTimeline
-            && segmentTimeline->markers.find(MarkerKind::Entry) != nullptr;
-        cursor = projectedContentEnd;
-        result.items.push_back(std::move(item));
-    }
-    result.endNanoseconds = cursor;
-    return result;
 }
 
 QString formatConciseNumber(double value)
@@ -555,65 +390,6 @@ QString formatNominalSummary(const TimelineSemanticsResult& semantics)
              formatReadableCoordinate(semantics.tail, semantics.time));
 }
 
-QString formatQueueLoopBadge(const QueuePreviewItem& item)
-{
-    if (item.loopKind == LoopPreviewKind::Finite)
-        return QObject::tr("×%1").arg(item.loopCount);
-    if (item.loopKind == LoopPreviewKind::Infinite)
-        return kPositiveInfinityText;
-    return {};
-}
-
-QString formatQueueItemTooltip(const QString& name, const QueuePreviewItem& item)
-{
-    QStringList lines;
-    lines << name;
-    if (!item) {
-        lines << QObject::tr("unknown — %1").arg(item.validation.message);
-        lines << QObject::tr("excluded from time calculation");
-        const QString badge = formatQueueLoopBadge(item);
-        if (!badge.isEmpty())
-            lines << badge;
-        if (item.loopKind == LoopPreviewKind::Infinite)
-            lines << QObject::tr("Stop completes the loop body and advances the parent Queue");
-        return lines.join(QLatin1Char('\n'));
-    }
-    const SegmentTimeSpec absolute;
-    lines << QObject::tr("%1 anchor %2 s")
-                 .arg(item.entryAnchor ? QObject::tr("entry")
-                                       : QObject::tr("nominal-start fallback"),
-                      formatConciseNumber(
-                          static_cast<double>(item.anchorNanoseconds)
-                          / static_cast<double>(TimelineCoordinates::kNanosecondsPerSecond)));
-    lines << QObject::tr("nominal [%1, %2] s")
-                 .arg(formatReadableCoordinate(item.nominalNanoseconds.start, absolute),
-                      formatReadableCoordinate(item.nominalNanoseconds.end, absolute));
-    lines << QObject::tr("content [%1, %2] s")
-                 .arg(formatReadableCoordinate(item.contentNanoseconds.start, absolute),
-                      formatReadableCoordinate(item.contentNanoseconds.end, absolute));
-    lines << QObject::tr("pickup %1 · tail %2")
-                 .arg(formatReadableCoordinate(item.pickupNanoseconds, absolute),
-                      formatReadableCoordinate(item.tailNanoseconds, absolute));
-    const QString badge = formatQueueLoopBadge(item);
-    if (!badge.isEmpty())
-        lines << badge;
-    if (item.loopKind == LoopPreviewKind::Infinite)
-        lines << QObject::tr("Stop completes the loop body and advances the parent Queue");
-    return lines.join(QLatin1Char('\n'));
-}
-
-bool hasMusicalClock(const ProjectItem& item)
-{
-    const VSegment* timeline = item.comp<VSegment>();
-    return timeline && timeline->segmentTime.domain == TimelineDomain::Musical;
-}
-
-bool hasAnyMarker(const ProjectItem& item)
-{
-    const VSegment* timeline = item.comp<VSegment>();
-    return timeline && !timeline->markers.empty();
-}
-
 int64_t coordinateUnitFor(const SegmentTimeSpec& spec)
 {
     if (spec.domain != TimelineDomain::Musical)
@@ -628,12 +404,6 @@ int64_t snapGridFor(const SegmentTimeSpec& spec)
     if (spec.domain == TimelineDomain::Musical)
         return std::max<int64_t>(1, coordinateUnitFor(spec));
     return TimelineCoordinates::kNanosecondsPerSecond;
-}
-
-bool hasMarkerKind(const ProjectItem& item, MarkerKind kind)
-{
-    const VSegment* timeline = item.comp<VSegment>();
-    return timeline && timeline->markers.find(kind) != nullptr;
 }
 
 TimelineValidation validateProjectTimelineIdentities(
@@ -667,10 +437,12 @@ TimelineValidation validateProjectTimelineIdentities(
                 identities.insert(clip.clipGuid);
             }
         }
-        if (const VSegment* segment = item->comp<VSegment>()) {
-            const TimelineValidation validity = segment->markers.validate();
+        const TimelineBounds* bounds = item->comp<VSegment>();
+        if (!bounds) bounds = item->comp<VTrack>();
+        if (bounds) {
+            const TimelineValidation validity = bounds->markers.validate();
             if (!validity) return validity;
-            for (const Marker& marker : segment->markers.items) {
+            for (const Marker& marker : bounds->markers.items) {
                 if (identities.contains(marker.markerGuid))
                     return TimelineValidation::failure(
                         TimelineError::DuplicateGuid,

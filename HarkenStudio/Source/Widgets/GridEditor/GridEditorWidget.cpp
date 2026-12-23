@@ -6,7 +6,6 @@
 #include "SelectionListWidget.h"
 #include "TransitionTableWidget.h"
 #include "Core/Components/VSelection.h"
-#include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
 #include "Core/ProjectTypes.h"
 #include "Core/QtControlSkin.h"
@@ -186,6 +185,8 @@ GridEditorWidget::GridEditorWidget(QWidget* parent)
             discreteGrid_->reload();
         }
     }, Qt::QueuedConnection);
+    connect(&pm, &ProjectManager::itemMoved, this, &GridEditorWidget::refreshTransitionSection,
+            Qt::QueuedConnection);
     connect(&pm, &ProjectManager::itemRenamed, this,
             [this](ProjectItem* item, const QString&) {
         if (!boundItem_)
@@ -208,8 +209,6 @@ GridEditorWidget::GridEditorWidget(QWidget* parent)
             refreshFromModel();
     });
     connect(&pm, &ProjectManager::projectClosed, this, [this]() { clearEditor(); });
-    connect(&PlatformContextService::instance(), &PlatformContextService::contextChanged,
-            this, [this](const PlatformContext&) { refreshTransitionSection(); });
 
     clearEditor();
 }
@@ -258,18 +257,10 @@ void GridEditorWidget::setPinned(bool pinned)
 
 void GridEditorWidget::bindItem(ProjectItem* item)
 {
-    if (item != boundItem_) {
+    if (item != boundItem_)
         drillPath_.clear();
-        placement_.reset();
-    }
     boundItem_ = item;
     refreshFromModel();
-}
-
-void GridEditorWidget::setPlacementContext(const std::optional<PlacementContext>& placement)
-{
-    placement_ = placement;
-    transitionTable_->setPlacementContext(displayItem_ == boundItem_ ? placement_ : std::nullopt);
 }
 
 void GridEditorWidget::clearEditor()
@@ -305,7 +296,7 @@ void GridEditorWidget::refreshFromModel()
         discreteGrid_->setBoundItem(nullptr);
         mixingEditor_->setBoundItem(nullptr);
         selectionList_->setBoundItem(nullptr);
-        transitionTable_->setBoundItem(nullptr);
+        refreshTransitionSection();
         rebuildCrumbs({});
         showEmptyState({});
         return;
@@ -333,8 +324,6 @@ void GridEditorWidget::refreshFromModel()
     editorStack_->setCurrentWidget(match ? static_cast<QWidget*>(discreteGrid_)
                                  : blend ? static_cast<QWidget*>(mixingEditor_)
                                          : static_cast<QWidget*>(selectionList_));
-    transitionTable_->setBoundItem(displayItem_);
-    transitionTable_->setPlacementContext(displayItem_ == boundItem_ ? placement_ : std::nullopt);
     refreshTransitionSection();
     stack_->setCurrentWidget(gridPage_);
     refreshChrome();
@@ -342,10 +331,9 @@ void GridEditorWidget::refreshFromModel()
 
 void GridEditorWidget::refreshTransitionSection()
 {
-    gridPage_->setSectionVisible(transitionSection_, displayItem_
-        && TransitionSemantics::transitionMountState(*displayItem_,
-               currentWorldPlatformScope(PlatformContextService::instance().context()))
-            == TransitionMountState::Editable);
+    const bool applies = displayItem_ && TransitionSemantics::applies(*displayItem_);
+    transitionTable_->setBoundItem(applies ? displayItem_ : nullptr);
+    gridPage_->setSectionVisible(transitionSection_, applies);
 }
 
 void GridEditorWidget::rebuildCrumbs(const std::vector<ProjectItem*>& chain)
