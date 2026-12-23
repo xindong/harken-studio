@@ -187,6 +187,14 @@ harken::DecisionToken QueuePreparationDecision(const harken::EngineActionPlayScr
     return scratch.queueFutureExecution ? scratch.queueFutureCurrentDecision : scratch.queueDecision.Token();
 }
 
+bool BorrowsInitialQueueCurrentFrom(const harken::EngineInitialQueueEntryDecisionOwner& owner,
+    const harken::EngineActionPlayStorage& storage) noexcept {
+    if (owner.borrowedCurrent == nullptr) return false;
+    for (std::uint32_t index = 0; index < storage.frontierQueues.size(); ++index)
+        if (&storage.frontierQueues[index].current == owner.borrowedCurrent) return true;
+    return false;
+}
+
 harken::EngineFrontierQueueCurrentOwnerContext* ResolveBorrowedInitialQueueCurrent(
     harken::Engine& engine, const harken::EngineInitialQueueEntryDecisionOwner& owner) noexcept {
     auto* current = owner.borrowedCurrent;

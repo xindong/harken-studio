@@ -814,6 +814,40 @@ bool CancelPreparedOrdinarySoundNativePrefix(harken::Engine& engine,
         !engine.originalSourceSubmissions.HasOriginalVoice(row->arm);
 }
 
+namespace {
+// Reservations stay in place because their address is registered elsewhere.
+void TrimInitialQueueEntryDecisionOwners(harken::Engine& engine) noexcept {
+    auto& count = engine.initialQueueEntryDecisionOwnerCount;
+    while (count != 0 && engine.initialQueueEntryDecisionOwnersScratch[count - 1u].root == 0) --count;
+}
+
+bool ReleaseBorrowedInitialQueueEntry(harken::Engine& engine,
+    harken::EngineInitialQueueEntryDecisionOwner& owner,
+    harken::EngineActionPlayStorage* storage) noexcept {
+    const bool resolved = storage != nullptr &&
+        ResolveBorrowedInitialQueueCurrent(engine, owner) != nullptr;
+    owner = {};
+    if (resolved) return true;
+    // The record no longer matches its entry. Keep its memory and drop the entry,
+    // so later cleanup cannot follow either one.
+    if (storage != nullptr) storage->phase = harken::EngineFrontierAttemptPhase::Quarantined;
+    engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+    return false;
+}
+
+bool WithdrawInitialQueueEntryBorrows(harken::Engine& engine,
+    harken::EngineActionPlayScratch& scratch) noexcept {
+    bool withdrawn = true;
+    for (std::uint32_t index = engine.initialQueueEntryDecisionOwnerCount; index-- > 0;) {
+        auto& owner = engine.initialQueueEntryDecisionOwnersScratch[index];
+        if (owner.transferred || !BorrowsInitialQueueCurrentFrom(owner, scratch.storage)) continue;
+        withdrawn = ReleaseBorrowedInitialQueueEntry(engine, owner, &scratch.storage) && withdrawn;
+    }
+    TrimInitialQueueEntryDecisionOwners(engine);
+    return withdrawn;
+}
+} // namespace
+
 bool ReleaseImmediateActionPlay(
     harken::Engine& engine, harken::EngineActionPlayScratch* scratch,
     const ImmediateActionPlan* plan,
@@ -899,6 +933,8 @@ bool ReleaseImmediateActionPlay(
             *wait = ImmediateActionReleaseWait::OriginalQueueSuccessor;
         return false;
     }
+    // Entries borrow this record's queues and must go before the queues are torn down.
+    if (!WithdrawInitialQueueEntryBorrows(engine, *scratch)) return false;
     // Original Action Queue forests own admissions before the complete ledger exists.
     // Seal their exposure before releasing any member, selection, or Queue owner.
     if (IsInitialQueueRootForest(engine, *scratch) &&
@@ -2986,12 +3022,28 @@ bool ReleaseInitialQueueEntryDecisionOwners(
             released = false;
             continue;
         }
-        released = ReleaseQueueEntryDecisionOwner(engine, owner) && released;
+        if (owner.borrowedCurrent != nullptr) {
+            const auto storage = std::find_if(engine.actionPlayStorage.begin(), engine.actionPlayStorage.end(),
+                [&owner](const auto& candidate) noexcept {
+                    return BorrowsInitialQueueCurrentFrom(owner, candidate);
+                });
+            released = ReleaseBorrowedInitialQueueEntry(engine, owner,
+                storage != engine.actionPlayStorage.end() ? &*storage : nullptr) && released;
+        } else {
+            released = ReleaseQueueEntryDecisionOwner(engine, owner) && released;
+        }
     }
-    if (released) {
-        engine.initialQueueEntryDecisionOwnerCount = 0;
-    }
+    TrimInitialQueueEntryDecisionOwners(engine);
     return released;
+}
+
+bool HasInitialQueueEntryDecisionOwners(
+    const harken::Engine& engine, harken::ActionFiringHandle root) noexcept {
+    for (std::uint32_t index = 0; index < engine.initialQueueEntryDecisionOwnerCount; ++index) {
+        const auto owner = engine.initialQueueEntryDecisionOwnersScratch[index].root;
+        if (owner != 0) return owner == root;
+    }
+    return false;
 }
 
 bool ReleaseInitialQueueEntryDecisionOwners(
@@ -3016,9 +3068,7 @@ bool ReserveImmediateActionPlays(void* opaque,
         FindImmediateEntryAttempt(*plan.engine, plan.rootHandle);
     if (attempt != nullptr && attempt->lane.Valid()) return false;
     if (plan.engine != nullptr &&
-        plan.engine->initialQueueEntryDecisionOwnerCount != 0 &&
-        plan.engine->initialQueueEntryDecisionOwnersScratch[0].root ==
-            plan.rootHandle &&
+        HasInitialQueueEntryDecisionOwners(*plan.engine, plan.rootHandle) &&
         !ReleaseInitialQueueEntryDecisionOwners(plan))
         plan.engine->RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     return false;

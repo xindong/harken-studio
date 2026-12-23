@@ -13,6 +13,7 @@
 #include "../TopologySlotPlan.h"
 #include "../container/ContainerSelection.h"
 #include "../container/QueueContinuation.h"
+#include "../container/QueuePreparation.h"
 #include "../container/QueueResources.h"
 #include "../container/RandomSequencePlayback.h"
 #include "../control/VoiceControl.h"
@@ -102,6 +103,10 @@ bool PrepareImmediateActionPlayScratchResourceReset(
 
 bool PrepareImmediateActionPlayScratchReset(harken::Engine& engine,
     harken::EngineActionPlayScratch* scratch, harken::Engine::NativeBackingReturnPlan* plan) noexcept {
+    // Resetting frees the queue records, so no registered entry may still point into them.
+    for (std::uint32_t index = 0; scratch != nullptr && index < engine.initialQueueEntryDecisionOwnerCount; ++index)
+        if (BorrowsInitialQueueCurrentFrom(
+                engine.initialQueueEntryDecisionOwnersScratch[index], scratch->storage)) return false;
     return PrepareImmediateActionPlayScratchResourceReset(scratch) && engine.PrepareNativeBackingReturn(*scratch, plan);
 }
 

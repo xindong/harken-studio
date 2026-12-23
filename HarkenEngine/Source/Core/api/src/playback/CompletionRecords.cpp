@@ -722,9 +722,7 @@ void ServiceImmediateLaneReceipts(harken::Engine& engine,
                 !MarkQueueFutureGroupsCancelled(engine, attempt))
                 continue;
             if (!ReleaseInitialQueueCoordinator(engine, attempt)) continue;
-            if (engine.initialQueueEntryDecisionOwnerCount != 0 &&
-                engine.initialQueueEntryDecisionOwnersScratch[0].root ==
-                    attempt.root &&
+            if (HasInitialQueueEntryDecisionOwners(engine, attempt.root) &&
                 !ReleaseInitialQueueEntryDecisionOwners(engine,
                     attempt.root)) continue;
             if (privateCleanupFinished) {
@@ -931,9 +929,7 @@ void ServiceImmediateLaneReceipts(harken::Engine& engine,
             MarkPrivateImmediateEntryPinsRetired(engine, attempt.lane);
             attempt.lane = {};
             if (!ReleaseInitialQueueCoordinator(engine, attempt)) continue;
-            if (engine.initialQueueEntryDecisionOwnerCount != 0 &&
-                engine.initialQueueEntryDecisionOwnersScratch[0].root ==
-                    attempt.root &&
+            if (HasInitialQueueEntryDecisionOwners(engine, attempt.root) &&
                 !ReleaseInitialQueueEntryDecisionOwners(engine,
                     attempt.root)) continue;
             // An already committed or missed gate needs retirement, not another abort.
