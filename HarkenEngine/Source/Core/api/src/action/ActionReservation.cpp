@@ -1539,6 +1539,30 @@ bool ValidatePreparedTerminalQueueCurrent(
         row.QueuePayload().queueCurrentCompletion.absoluteLogicalCompleteFrame == row.QueuePayload().queueCompletionFrame;
 }
 
+// Keep every Play for commit and rollback. Only the entry lane excludes
+// new sources already claimed by an immediate Stop in this firing.
+std::uint32_t SelectInitialActionEntries(ImmediateActionPlan& plan) noexcept {
+    auto count = plan.preparedPlayCount;
+    if (!plan.originalPlainSoundRoute || plan.stopCaptureCount == 0) return count;
+    for (std::uint32_t index = 0; index < plan.preparedPlayCount; ++index) {
+        auto* play = FindImmediateActionPlay(plan, index);
+        if (!play || !play->prepared || !play->row || !play->row->actionPrepared ||
+            !play->row->pendingImmediateEntry || !play->row->InvocationValid() ||
+            play->row->Invocation().actionFiring != plan.rootHandle ||
+            play->row->PendingImmediateCohortRoot() != plan.rootHandle) continue;
+        for (std::uint32_t capture = 0; capture < plan.stopCaptureCount; ++capture) {
+            const auto& stop = plan.engine->actionStopScratch[capture];
+            if (stop.prepared && !stop.scheduledControl && stop.row == play->row &&
+                play->plannedStepIndex < stop.plannedStepIndex) {
+                play->plainStartCancelled = true;
+                --count;
+                break;
+            }
+        }
+    }
+    return count;
+}
+
 bool ComputeInitialActionLaneDemand(
     ImmediateActionPlan& plan, std::uint32_t preparedCount,
     harken::ImmediateLaneDemand* out) noexcept {
@@ -1568,7 +1592,7 @@ bool ComputeInitialActionLaneDemand(
     for (std::uint32_t index = 0; index < preparedCount; ++index) {
         auto* play = FindImmediateActionPlay(plan, index);
         if (play == nullptr || play->row == nullptr ||
-            !play->row->pendingImmediateEntry) continue;
+            !play->row->pendingImmediateEntry || play->plainStartCancelled) continue;
         auto& row = *play->row;
         const auto firstEvent = eventCount;
         const auto firstGroup = groupCount;
@@ -1806,11 +1830,11 @@ bool ComputeInitialActionLaneDemand(
     return true;
 }
 
-bool ComputeImmediateEntryStorageDemand(const ImmediateActionPlan& plan, std::uint32_t preparedCount,
+bool ComputeImmediateEntryStorageDemand(const ImmediateActionPlan& plan, std::uint32_t entryCount,
     harken::EngineImmediateEntryStorageDemand* out) noexcept {
     auto& engine = *plan.engine;
     *out = {};
-    out->selectionProducers = preparedCount;
+    out->selectionProducers = entryCount;
     out->queueCoordinators = std::any_of(engine.playableServices.begin(), engine.playableServices.end(),
         [&](const auto& holder) {
             return holder.queueTimingPending && holder.PendingImmediateCohortRoot() == plan.rootHandle &&
@@ -1822,7 +1846,7 @@ bool ComputeImmediateEntryStorageDemand(const ImmediateActionPlan& plan, std::ui
         const auto addVoices = [&](std::uint32_t count) {
             out->privateVoices += std::min(count, engine.voices.Capacity() - out->privateVoices);
         };
-        for (std::uint32_t index = 0; index < preparedCount; ++index) {
+        for (std::uint32_t index = 0; index < plan.preparedPlayCount; ++index) {
             const auto* play = FindImmediateActionPlay(plan, index);
             if (play == nullptr || !play->prepared ||
                 play->voiceStartCount > play->voiceStarts.size() ||
@@ -1842,7 +1866,7 @@ bool ComputeImmediateEntryStorageDemand(const ImmediateActionPlan& plan, std::ui
         }
         return true;
     }
-    out->plainSources = preparedCount;
+    out->plainSources = entryCount;
     for (std::uint32_t capture = 0; capture < plan.stopCaptureCount; ++capture) {
         const auto& prepared = engine.actionStopScratch[capture].authoredStop;
         auto slot = prepared.firstResource;
@@ -1859,7 +1883,7 @@ bool ComputeImmediateEntryStorageDemand(const ImmediateActionPlan& plan, std::ui
     return true;
 }
 
-bool CaptureOriginalPlainActionManifest(ImmediateActionPlan& plan,
+bool CaptureOriginalPlainActionManifest(ImmediateActionPlan& plan, std::uint32_t entryCount,
     harken::EngineImmediateEntryAttempt& attempt) noexcept {
     auto& engine = *plan.engine;
     if (!plan.originalPlainSoundRoute || !attempt.active || attempt.root != plan.rootHandle ||
@@ -1869,6 +1893,7 @@ bool CaptureOriginalPlainActionManifest(ImmediateActionPlan& plan,
     attempt.plainSelected = true;
     for (std::uint32_t index = 0; index < plan.preparedPlayCount; ++index) {
         const auto* play = FindImmediateActionPlay(plan, index);
+        if (play != nullptr && play->plainStartCancelled) continue;
         if (play == nullptr || play->row == nullptr || !play->prepared ||
             play->voiceStartCount != 1 || attempt.plainSourceCount >= attempt.plainSources.size()) return false;
         auto& row = *play->row;
@@ -1964,7 +1989,7 @@ bool CaptureOriginalPlainActionManifest(ImmediateActionPlan& plan,
         if (row == nullptr) return false;
         row->immediateLane = attempt.lane;
     }
-    return attempt.plainSourceCount == plan.preparedPlayCount;
+    return attempt.plainSourceCount == entryCount;
 }
 
 bool OriginalInitialSingleQueueOriginRouteEligible(ImmediateActionPlan& plan,
@@ -2329,14 +2354,15 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
     plan->playCommandsReserved = plan->playCommandCount != 0 && !plan->nativeMusicResetPlaysFirst;
     harken::ImmediateLaneDemand laneDemand{};
     harken::EngineImmediateEntryStorageDemand entryStorageDemand{};
+    const auto entryCount = SelectInitialActionEntries(*plan);
     bool laneDemandComputed = false;
     for (std::uint32_t index = 0; index < preparedCount; ++index) {
         auto* play = FindImmediateActionPlay(*plan, index);
         if (play == nullptr || play->row == nullptr ||
-            !play->row->pendingImmediateEntry) continue;
+            !play->row->pendingImmediateEntry || play->plainStartCancelled) continue;
         if (!laneDemandComputed) {
             if (!ComputeInitialActionLaneDemand(*plan, preparedCount, &laneDemand) ||
-                !ComputeImmediateEntryStorageDemand(*plan, preparedCount, &entryStorageDemand)) {
+                !ComputeImmediateEntryStorageDemand(*plan, entryCount, &entryStorageDemand)) {
                 ReleaseImmediateActionPlays(plan, count);
                 plan->result = VN_BACKPRESSURE;
                 return false;
@@ -2378,7 +2404,7 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
             }
         }
         if (plan->originalPlainSoundRoute &&
-            !CaptureOriginalPlainActionManifest(*plan, *plan->reservedCohortAttempt)) {
+            !CaptureOriginalPlainActionManifest(*plan, entryCount, *plan->reservedCohortAttempt)) {
             ReleaseImmediateActionPlays(plan, count);
             plan->result = VN_BACKPRESSURE;
             return false;
