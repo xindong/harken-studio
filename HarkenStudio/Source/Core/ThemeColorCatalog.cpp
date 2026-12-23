@@ -249,7 +249,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("state.disabledOverlay"), std::nullopt},
          }},
         {QStringLiteral("global.overlay.drop"),
-         QStringLiteral("Tint over tree rows, section headers and graph nodes that accept a drop."),
+         QStringLiteral("Tint over tree rows, section headers, timeline tracks and graph nodes that accept a drop."),
          {
              {QStringLiteral("interaction.dropTarget"), std::nullopt},
          }},

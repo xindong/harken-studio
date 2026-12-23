@@ -19,7 +19,6 @@ struct PartCondition
 namespace PartConditions {
 
 PartCondition conditionOf(const ProjectItem& child, PlatformScope scope = std::nullopt);
-QString summaryOf(const ProjectItem& container, PlatformScope scope = std::nullopt);
 
 }
 }

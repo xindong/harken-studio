@@ -40,7 +40,6 @@ class QToolButton;
 class QTimer;
 class QMenu;
 class QMimeData;
-class QVBoxLayout;
 class QWheelEvent;
 
 namespace harken::studio {
@@ -73,17 +72,18 @@ public:
 
     const TimelineLane* lane(int index) const;
     bool isTrackLane(int index) const;
+    bool isRow(int index) const;
+    bool isLaneLifted(int index) const;
+    int laneLevels() const { return timelineLevels(lanes_); }
+    std::vector<int> siblingLanes(int index) const;
     int laneIndex(const QUuid& guid) const;
     bool selectLane(const QUuid& guid, bool publish = false);
     void toggleLaneSelection(const QUuid& guid);
     void extendLaneSelection(const QUuid& guid);
     const QSet<QUuid>& selectedLanes() const { return selectedLanes_; }
     QList<ProjectItem*> lanesForMenu(int index);
-    bool canReorderLane(int from, int to) const;
-    bool reorderLane(int from, int to);
-    int laneStepTarget(int from, int direction) const;
+    bool moveLane(int index, int position);
     bool stepLane(int direction);
-    void setGroupCollapsed(const QUuid& guid, bool collapsed);
     void addTrack(ProjectItem* parent);
     void addContainer(ProjectItem* parent, SelectionMode mode);
     bool groupLanes(const QList<ProjectItem*>& parts, SelectionMode mode);
@@ -126,6 +126,7 @@ public:
     double horizontalScroll() const;
     void panHorizontally(double pixels);
     int edgeScrollStep(int viewportX) const;
+    int verticalEdgeScrollStep(const QPoint& pointer) const;
     void scrollTracks(QWheelEvent* event);
     QRect trackWaveformRect() const;
     double verticalZoom() const { return segmentVerticalZoom_; }
@@ -207,6 +208,8 @@ public:
     int laneHeaderDividerWidth() const;
     QRect laneRect(int index) const;
     int laneHeight(int index) const;
+    int minimumLaneHeight() const;
+    int minimumLaneHeaderWidth() const;
     void setLaneHeight(int index, int height);
     int headerSelectedLane() const;
     void setLaneHeaderWidth(int width);
@@ -332,8 +335,8 @@ private:
     struct LaneResizeDrag {
         int lane;
         int pointerY;
-        int height;
-        double storedHeight;
+        std::vector<TimelineLaneSpan> spans;
+        QHash<QUuid, double> heights;
     };
 
     void bindOwner(ProjectItem* owner, const QUuid& part);
@@ -343,10 +346,10 @@ private:
     std::optional<int64_t> previewedExit() const;
     void followOrigin();
     std::vector<TimelineLane> currentLanes() const;
+    void setLanes(std::vector<TimelineLane> lanes);
     void applyLaneSelection(QSet<QUuid> lanes, QUuid current);
-    bool showLane(const QUuid& guid);
-    int siblingLane(int index, const ProjectItem* parent) const;
-    int lastLaneUnder(int index) const;
+    bool ensureLane(const QUuid& guid);
+    void revealLane(int index);
     void renameNewLane(const ProjectItem* item);
     int markerIndex(const QUuid& guid) const;
     QString markerCaption(const QUuid& guid) const;
@@ -362,7 +365,9 @@ private:
     void refreshLaneChrome();
     void syncLaneGeometry();
     void updateLaneResizeBars();
+    void resizeLane(int index, const std::vector<TimelineLaneSpan>& spans, int height);
     void finishLaneResize(bool cancel);
+    void cancelLaneGestures();
     void refreshVerticalRange();
     double minimumVerticalZoom() const;
     int64_t contentEndCoordinate() const;
@@ -399,7 +404,7 @@ private:
     ProjectItem* boundItem_ = nullptr;
     ViewKind viewKind_ = ViewKind::Empty;
     std::vector<TimelineLane> lanes_;
-    QSet<QUuid> collapsedGroups_;
+    std::vector<TimelineLaneSpan> laneSpans_;
     QSet<QUuid> selectedLanes_;
     QUuid laneAnchor_;
     mutable TimelineSpan viewRange_;
@@ -471,7 +476,6 @@ private:
     QGridLayout* scrollRow_ = nullptr;
     QWidget* horizontalSpacer_ = nullptr;
     QFrame* scrollCorner_ = nullptr;
-    QVBoxLayout* laneLayout_ = nullptr;
 };
 
 }

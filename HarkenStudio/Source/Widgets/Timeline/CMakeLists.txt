@@ -11,6 +11,10 @@ add_library(harken_editor_timeline STATIC
     TimelineEditorPanel.h
     TimelineHeaderColumn.cpp
     TimelineHeaderColumn.h
+    TimelineLaneCell.cpp
+    TimelineLaneCell.h
+    TimelineLaneReorder.cpp
+    TimelineLaneReorder.h
     TimelineLanes.cpp
     TimelineLanes.h
     TimelineParts.cpp

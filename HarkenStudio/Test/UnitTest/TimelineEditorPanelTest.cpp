@@ -6,7 +6,8 @@
 #include "Widgets/Timeline/TimelineClipContent.h"
 #include "Widgets/Timeline/TimelineTicks.h"
 #include "Widgets/Timeline/TimelineHeaderColumn.h"
-#include "Widgets/Common/TableWidget.h"
+#include "Widgets/Timeline/TimelineLaneCell.h"
+#include "Widgets/Shared/InlineRenameEdit.h"
 #include "Widgets/Shared/ProjectItemMime.h"
 
 #include "ActionManager.h"
@@ -28,6 +29,10 @@
 #include <QCoreApplication>
 #include <QDialog>
 #include <QDoubleSpinBox>
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDropEvent>
+#include <QEventLoop>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
@@ -36,6 +41,7 @@
 #include <QPointer>
 #include <QScopeGuard>
 #include <QTemporaryDir>
+#include <QTimer>
 
 #include <algorithm>
 #include <memory>
@@ -58,6 +64,14 @@ void drainEvents()
     QCoreApplication::processEvents();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     QCoreApplication::processEvents();
+}
+
+void settleAnimations()
+{
+    QEventLoop loop;
+    QTimer::singleShot(200, &loop, &QEventLoop::quit);
+    loop.exec();
+    drainEvents();
 }
 
 int64_t seconds(const harken::studio::TimelineEditorPanel& panel, double value)
@@ -459,6 +473,49 @@ protected:
         return items;
     }
 
+    QRect rectOf(const harken::studio::ProjectItem* item) const
+    {
+        return panel_->laneRect(panel_->laneIndex(item->guid()));
+    }
+
+    harken::studio::TimelineLaneCell* cellOf(const harken::studio::ProjectItem* item) const
+    {
+        const auto cells = panel_->findChildren<harken::studio::TimelineLaneCell*>();
+        const auto cell = std::find_if(cells.begin(), cells.end(),
+            [item](const auto* candidate) { return candidate->guid() == item->guid(); });
+        return cell == cells.end() ? nullptr : *cell;
+    }
+
+    QFrame* resizeBarOf(const harken::studio::ProjectItem* item) const
+    {
+        const int lane = panel_->laneIndex(item->guid());
+        for (auto* bar : panel_->findChildren<QFrame*>(QStringLiteral("timelineLaneResizeBar")))
+            if (bar->property("laneIndex").toInt() == lane) return bar;
+        return nullptr;
+    }
+
+    void grabHandle(const harken::studio::ProjectItem* item)
+    {
+        auto* header = panel_->findChild<harken::studio::TimelineHeaderColumn*>();
+        grip_ = cellOf(item)->pos() + QPoint(5, 5);
+        grabbed_ = header->childAt(grip_);
+        sendMouse(grabbed_, QEvent::MouseButtonPress, grabbed_->mapFrom(header, grip_), Qt::LeftButton, Qt::LeftButton);
+    }
+
+    void dragHandleBy(int distance)
+    {
+        auto* header = panel_->findChild<harken::studio::TimelineHeaderColumn*>();
+        sendMouse(grabbed_, QEvent::MouseMove, grabbed_->mapFrom(header, grip_ + QPoint(0, distance)),
+                  Qt::NoButton, Qt::LeftButton);
+        settleAnimations();
+    }
+
+    void releaseHandle()
+    {
+        sendMouse(grabbed_, QEvent::MouseButtonRelease, {5, 5}, Qt::LeftButton, Qt::NoButton);
+        settleAnimations();
+    }
+
     void expectReversible(const std::vector<harken::studio::ProjectItem*>& before)
     {
         auto& undo = harken::studio::UndoRedoManager::instance();
@@ -480,6 +537,8 @@ protected:
     harken::studio::ProjectItem* high_ = nullptr;
     harken::studio::ProjectItem* last_ = nullptr;
     std::unique_ptr<harken::studio::TimelineEditorPanel> panel_;
+    QWidget* grabbed_ = nullptr;
+    QPoint grip_;
 };
 
 TEST_F(TimelinePartsTest, ScalesReadTheSameWhicheverOneIsPrimary)
@@ -512,23 +571,18 @@ TEST_F(TimelinePartsTest, EveryRowShowsTheGridTheMarkersAndTheCursor)
     panel_->setEditCursor(1920 * 2, true);
     panel_->setEditCursorVisible(true);
     const auto theme = harken::studio::ThemeManager::instance().snapshot();
-    for (const bool collapsed : {false, true}) {
-        SCOPED_TRACE(collapsed);
-        panel_->setGroupCollapsed(group_->guid(), collapsed);
-        drainEvents();
-        const QImage image = canvas->grab().toImage();
-        const auto ticks = panel_->timeTicks().ticks;
-        const auto tick = std::find_if(ticks.rbegin(), ticks.rend(),
-            [&](const auto& candidate) { return candidate.major && candidate.pixel < image.width() - 2; });
-        ASSERT_NE(tick, ticks.rend());
-        for (int lane = 0; lane < panel_->laneCount(); ++lane) {
-            SCOPED_TRACE(lane);
-            const int y = panel_->laneRect(lane).center().y();
-            if (y >= image.height()) break;
-            EXPECT_EQ(image.pixelColor(panel_->viewportPixelAtCoordinate(0, 0), y), theme->domains.timeline.entry);
-            EXPECT_EQ(image.pixelColor(panel_->viewportPixelAtCoordinate(0, 1920 * 2), y), theme->domains.music.cursor);
-            EXPECT_NE(image.pixelColor(tick->pixel, y), image.pixelColor(tick->pixel + 2, y));
-        }
+    const QImage image = canvas->grab().toImage();
+    const auto ticks = panel_->timeTicks().ticks;
+    const auto tick = std::find_if(ticks.rbegin(), ticks.rend(),
+        [&](const auto& candidate) { return candidate.major && candidate.pixel < image.width() - 2; });
+    ASSERT_NE(tick, ticks.rend());
+    for (int lane = 0; lane < panel_->laneCount(); ++lane) {
+        SCOPED_TRACE(lane);
+        const int y = panel_->laneRect(lane).center().y();
+        if (y >= image.height()) break;
+        EXPECT_EQ(image.pixelColor(panel_->viewportPixelAtCoordinate(0, 0), y), theme->domains.timeline.entry);
+        EXPECT_EQ(image.pixelColor(panel_->viewportPixelAtCoordinate(0, 1920 * 2), y), theme->domains.music.cursor);
+        EXPECT_NE(image.pixelColor(tick->pixel, y), image.pixelColor(tick->pixel + 2, y));
     }
 }
 
@@ -553,47 +607,73 @@ TEST_F(TimelinePartsTest, RulerTicksKeepTheExactGridColor)
     EXPECT_GT(exact, 0);
 }
 
-TEST_F(TimelinePartsTest, LanesFollowTheTreeAndCollapsedGroupsOpenForTheirParts)
+TEST_F(TimelinePartsTest, LanesFollowTheTreeAndAContainerSpansItsParts)
 {
     using Items = std::vector<harken::studio::ProjectItem*>;
-    EXPECT_EQ(rows(), (Items{track_, group_, low_, high_, last_}));
-    EXPECT_EQ(panel_->lane(3)->number, QStringLiteral("2.2"));
-    EXPECT_EQ(panel_->lane(4)->number, QStringLiteral("3"));
-
-    panel_->setGroupCollapsed(group_->guid(), true);
-    EXPECT_EQ(rows(), (Items{track_, group_, last_}));
-    const auto collapsed = panel_->snapshotState();
-    panel_->bindItem(high_);
-    EXPECT_EQ(panel_->boundItem(), host_);
-    EXPECT_EQ(rows(), (Items{track_, group_, low_, high_, last_}));
-    EXPECT_EQ(panel_->selectedLanes(), QSet<QUuid>{high_->guid()});
-    panel_->restoreState(collapsed);
+    auto& manager = harken::studio::ProjectManager::instance();
+    auto* nested = manager.createItem(group_, QStringLiteral("Nested"), Type::Container);
+    auto* deep = manager.createItem(nested, QStringLiteral("Deep"), Type::Track);
+    auto* empty = manager.createItem(host_, QStringLiteral("Empty"), Type::Container);
     drainEvents();
-    EXPECT_EQ(rows(), (Items{track_, group_, last_}));
+    EXPECT_EQ(rows(), (Items{track_, group_, low_, high_, nested, deep, last_, empty}));
+    EXPECT_EQ(rectOf(group_), rectOf(low_) | rectOf(high_) | rectOf(deep));
+    EXPECT_EQ(rectOf(nested), rectOf(deep));
+    int bottom = 0;
+    for (const auto* row : {track_, low_, high_, deep, last_, empty}) {
+        EXPECT_EQ(rectOf(row).top(), bottom);
+        bottom = rectOf(row).bottom() + 1;
+    }
+    for (const auto* item : rows()) {
+        SCOPED_TRACE(item->name().toStdString());
+        EXPECT_EQ(cellOf(item)->y(), rectOf(item).top());
+        EXPECT_EQ(cellOf(item)->height(), rectOf(item).height());
+        EXPECT_EQ(cellOf(item)->x(), item->parent() == host_ ? 0
+            : cellOf(item->parent())->geometry().right() + 1);
+    }
 
+    panel_->bindItem(deep);
+    EXPECT_EQ(panel_->boundItem(), host_);
+    EXPECT_EQ(panel_->selectedLanes(), QSet<QUuid>{deep->guid()});
     panel_->bindItem(segment_);
     EXPECT_EQ(panel_->laneCount(), 0);
     panel_->bindItem(group_);
     EXPECT_EQ(panel_->boundItem(), host_);
     EXPECT_EQ(panel_->selectedLanes(), QSet<QUuid>{group_->guid()});
-    EXPECT_EQ(harken::studio::UndoRedoManager::instance().undoStack()->count(), 0);
+}
+
+TEST_F(TimelinePartsTest, AContainerColorMarksItsRowsUntilATrackHasItsOwn)
+{
+    group_->color = qRgb(10, 20, 30);
+    high_->color = qRgb(40, 50, 60);
+    auto* canvas = panel_->findChild<harken::studio::TimelineCanvas*>("timelineLaneViewport");
+    canvas->grab();
+    const auto& lanes = canvas->lastRenderData().laneRects;
+    ASSERT_EQ(lanes.size(), 4);
+    EXPECT_FALSE(lanes[0].accent.isValid());
+    EXPECT_EQ(lanes[1].accent, QColor(10, 20, 30));
+    EXPECT_EQ(lanes[2].accent, QColor(40, 50, 60));
+    EXPECT_FALSE(lanes[3].accent.isValid());
+}
+
+TEST_F(TimelinePartsTest, AContainerIsAtLeastAsTallAsItsTracksTogether)
+{
+    panel_->zoomVertically(0, 0.0001);
+    const int row = rectOf(track_).height();
+    EXPECT_EQ(rectOf(low_).height(), row);
+    EXPECT_EQ(rectOf(high_).height(), row);
+    EXPECT_EQ(rectOf(group_).height(), row * 2);
 }
 
 TEST_F(TimelinePartsTest, LanesReorderOnlyAmongSiblings)
 {
     using Items = std::vector<harken::studio::ProjectItem*>;
     const auto before = rows();
-    EXPECT_FALSE(panel_->canReorderLane(0, 2));
-    EXPECT_FALSE(panel_->canReorderLane(2, 0));
-    EXPECT_FALSE(panel_->canReorderLane(3, 4));
-    EXPECT_FALSE(panel_->canReorderLane(1, 3));
-    EXPECT_FALSE(panel_->canReorderLane(0, 1));
-    ASSERT_TRUE(panel_->canReorderLane(0, 3));
-    ASSERT_TRUE(panel_->reorderLane(0, 3));
+    const int low = panel_->laneIndex(low_->guid());
+    for (const int position : {-1, 0, 2}) EXPECT_FALSE(panel_->moveLane(low, position));
+    ASSERT_TRUE(panel_->moveLane(0, 1));
     EXPECT_EQ(childrenOf(host_), (Items{group_, track_, last_}));
     expectReversible(before);
 
-    ASSERT_TRUE(harken::studio::UndoRedoManager::instance().undoStack()->count() == 0);
     panel_->selectLane(high_->guid());
     ASSERT_TRUE(panel_->stepLane(-1));
     EXPECT_FALSE(panel_->stepLane(-1));
@@ -601,31 +681,245 @@ TEST_F(TimelinePartsTest, LanesReorderOnlyAmongSiblings)
     panel_->selectLane(group_->guid());
     ASSERT_TRUE(panel_->stepLane(1));
     EXPECT_EQ(childrenOf(host_), (Items{track_, group_, last_}));
-    drainEvents();
-
-    auto* rows = panel_->findChild<harken::studio::TimelineHeaderColumn*>()->findChild<harken::studio::TableWidget*>();
-    ASSERT_NE(rows, nullptr);
-    EXPECT_FALSE(rows->canMoveRow(4, 3));
-    EXPECT_FALSE(rows->canMoveRow(4, 2));
-    ASSERT_TRUE(rows->canMoveRow(4, 1));
-    rows->moveRow(4, 1);
-    drainEvents();
-    EXPECT_EQ(childrenOf(host_), (Items{track_, last_, group_}));
-    EXPECT_EQ(panel_->selectedLanes(), QSet<QUuid>{last_->guid()});
+    EXPECT_EQ(panel_->selectedLanes(), QSet<QUuid>{group_->guid()});
 }
 
-TEST_F(TimelinePartsTest, TrackHeightsResizeBelowGroupsToo)
+TEST_F(TimelinePartsTest, DraggingAHandleMovesWholeRowsLiveWithinTheirLevel)
 {
-    const int lane = panel_->laneIndex(last_->guid());
-    const int height = panel_->laneRect(lane).height();
-    const auto bars = panel_->findChildren<QFrame*>(QStringLiteral("timelineLaneResizeBar"));
-    const auto bar = std::find_if(bars.begin(), bars.end(),
-        [lane](const QFrame* candidate) { return candidate->property("laneIndex").toInt() == lane; });
-    ASSERT_NE(bar, bars.end());
-    sendMouse(*bar, QEvent::MouseButtonPress, {5, 1}, Qt::LeftButton, Qt::LeftButton);
-    sendMouse(*bar, QEvent::MouseMove, {5, 41}, Qt::NoButton, Qt::LeftButton);
-    sendMouse(*bar, QEvent::MouseButtonRelease, {5, 1}, Qt::LeftButton, Qt::NoButton);
-    EXPECT_NE(panel_->laneRect(lane).height(), height);
+    using Items = std::vector<harken::studio::ProjectItem*>;
+    auto& undo = harken::studio::UndoRedoManager::instance();
+    const auto before = rows();
+    const int height = rectOf(track_).height();
+    const QRect group = rectOf(group_);
+    const QRect low = rectOf(low_);
+    const QRect high = rectOf(high_);
+
+    grabHandle(track_);
+    EXPECT_TRUE(panel_->selectedLanes().isEmpty());
+    dragHandleBy(group.height());
+    EXPECT_EQ(rectOf(track_).top(), group.height());
+    EXPECT_EQ(rectOf(group_), group.translated(0, -height));
+    EXPECT_EQ(rectOf(low_), low.translated(0, -height));
+    EXPECT_EQ(cellOf(low_)->y(), rectOf(low_).top());
+    EXPECT_EQ(rows(), before);
+    EXPECT_EQ(undo.undoStack()->count(), 0);
+    releaseHandle();
+    EXPECT_EQ(childrenOf(host_), (Items{group_, track_, last_}));
+    EXPECT_TRUE(panel_->selectedLanes().isEmpty());
+    expectReversible(before);
+    ASSERT_TRUE(panel_->moveLane(panel_->laneIndex(track_->guid()), 0));
+    drainEvents();
+    undo.clear();
+
+    grabHandle(low_);
+    dragHandleBy(height * 10);
+    EXPECT_EQ(rectOf(low_).bottom(), group.bottom());
+    EXPECT_EQ(rectOf(high_).top(), group.top());
+    releaseHandle();
+    EXPECT_EQ(childrenOf(group_), (Items{high_, low_}));
+    EXPECT_EQ(childrenOf(host_), (Items{track_, group_, last_}));
+    ASSERT_TRUE(undo.undo());
+    drainEvents();
+    undo.clear();
+
+    grabHandle(high_);
+    dragHandleBy(-height);
+    EXPECT_NE(rectOf(low_), low);
+    QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(panel_.get(), &escape);
+    EXPECT_EQ(rectOf(low_), low);
+    EXPECT_EQ(rectOf(high_), high);
+    releaseHandle();
+    EXPECT_EQ(rows(), before);
+    EXPECT_EQ(undo.undoStack()->count(), 0);
+
+    grabHandle(high_);
+    dragHandleBy(-height);
+    ASSERT_TRUE(harken::studio::ProjectManager::instance().deleteItem(low_));
+    EXPECT_EQ(rectOf(high_), low);
+    dragHandleBy(-height * 2);
+    releaseHandle();
+    EXPECT_EQ(rows(), (Items{track_, group_, high_, last_}));
+}
+
+TEST_F(TimelinePartsTest, OnlyTheNameSelectsALane)
+{
+    const auto click = [&](harken::studio::ProjectItem* item, int x, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        sendMouse(cellOf(item), QEvent::MouseButtonPress, {x, 5}, Qt::LeftButton, Qt::LeftButton, modifiers);
+        sendMouse(cellOf(item), QEvent::MouseButtonRelease, {x, 5}, Qt::LeftButton, Qt::NoButton, modifiers);
+    };
+    const int name = harken::studio::ThemeManager::instance().metrics().table.compactColumnWidth + 5;
+    click(track_, 5);
+    EXPECT_TRUE(panel_->selectedLanes().isEmpty());
+    click(group_, name);
+    EXPECT_EQ(panel_->selectedLanes(), QSet<QUuid>{group_->guid()});
+    click(track_, 5);
+    EXPECT_EQ(panel_->selectedLanes(), QSet<QUuid>{group_->guid()});
+    click(low_, name, Qt::ControlModifier);
+    EXPECT_EQ(panel_->selectedLanes(), (QSet<QUuid>{group_->guid(), low_->guid()}));
+}
+
+TEST_F(TimelinePartsTest, SteppedLanesKeepTheKeyboardFocus)
+{
+    panel_->activateWindow();
+    drainEvents();
+    cellOf(last_)->setFocus();
+    ASSERT_EQ(QApplication::focusWidget(), cellOf(last_));
+    panel_->selectLane(last_->guid());
+    for (const int position : {1, 0}) {
+        ASSERT_TRUE(panel_->stepLane(-1));
+        drainEvents();
+        EXPECT_EQ(childrenOf(host_)[position], last_);
+        EXPECT_EQ(QApplication::focusWidget(), cellOf(last_));
+    }
+}
+
+TEST_F(TimelinePartsTest, SelectingAContainerTallerThanTheViewKeepsTheView)
+{
+    panel_->zoomVertically(0, 8);
+    drainEvents();
+    const int inside = rectOf(high_).top() + 20;
+    panel_->setVerticalScroll(inside);
+    ASSERT_EQ(panel_->verticalScroll(), inside);
+    EXPECT_TRUE(panel_->selectLane(group_->guid()));
+    EXPECT_EQ(panel_->verticalScroll(), inside);
+    panel_->setVerticalScroll(0);
+    EXPECT_TRUE(panel_->selectLane(group_->guid()));
+    EXPECT_EQ(panel_->verticalScroll(), rectOf(group_).top());
+}
+
+TEST_F(TimelinePartsTest, TheBottomEdgeOfAContainerScalesItsTracksTogether)
+{
+    const auto drag = [](QFrame* bar, int distance) {
+        sendMouse(bar, QEvent::MouseButtonPress, {5, 1}, Qt::LeftButton, Qt::LeftButton);
+        const QPoint to = bar->mapToGlobal(QPoint(5, 1 + distance));
+        QMouseEvent move(QEvent::MouseMove, bar->mapFromGlobal(to), to, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(bar, &move);
+    };
+    const auto reset = [](QFrame* bar) {
+        QMouseEvent event(QEvent::MouseButtonDblClick, {5, 1}, bar->mapToGlobal(QPoint(5, 1)),
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(bar, &event);
+    };
+    const int standard = rectOf(track_).height();
+    panel_->setLaneHeight(panel_->laneIndex(low_->guid()), 120);
+    panel_->setLaneHeight(panel_->laneIndex(high_->guid()), 60);
+    EXPECT_EQ(rectOf(group_).height(), 180);
+
+    drag(resizeBarOf(group_), 90);
+    EXPECT_EQ(rectOf(low_).height(), 180);
+    EXPECT_EQ(rectOf(high_).height(), 90);
+    EXPECT_EQ(rectOf(track_).height(), standard);
+    EXPECT_EQ(rectOf(last_).height(), standard);
+    QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(resizeBarOf(group_), &escape);
+    EXPECT_EQ(rectOf(low_).height(), 120);
+    EXPECT_EQ(rectOf(high_).height(), 60);
+
+    drag(resizeBarOf(high_), 30);
+    EXPECT_EQ(rectOf(low_).height(), 120);
+    EXPECT_EQ(rectOf(high_).height(), 90);
+    reset(resizeBarOf(group_));
+    EXPECT_EQ(rectOf(low_).height(), standard);
+    EXPECT_EQ(rectOf(high_).height(), standard);
+}
+
+TEST_F(TimelinePartsTest, LevelsShareAHeaderWidthThatOnlyGrowsWhenNothingFits)
+{
+    auto& manager = harken::studio::ProjectManager::instance();
+    auto* header = panel_->findChild<harken::studio::TimelineHeaderColumn*>();
+    const int narrowest = harken::studio::ThemeManager::instance().metrics().table.compactColumnWidth * 2;
+    const auto addLevel = [&] {
+        auto* nested = manager.createItem(group_, QStringLiteral("Nested"), Type::Container);
+        manager.createItem(nested, QStringLiteral("Deep"), Type::Track);
+        drainEvents();
+        return nested;
+    };
+    panel_->setLaneHeaderWidth(300);
+    drainEvents();
+    const int width = header->width();
+    EXPECT_EQ(cellOf(group_)->width(), width / 2);
+    EXPECT_EQ(cellOf(low_)->width(), width - width / 2);
+    auto* nested = addLevel();
+    EXPECT_EQ(header->width(), width);
+    EXPECT_EQ(cellOf(group_)->width(), width / 3);
+    EXPECT_EQ(cellOf(nested)->width(), width / 3);
+    EXPECT_EQ(cellOf(track_)->width(), width);
+    ASSERT_TRUE(manager.deleteItem(nested));
+    drainEvents();
+    EXPECT_EQ(header->width(), width);
+
+    panel_->setLaneHeaderWidth(1);
+    drainEvents();
+    EXPECT_EQ(header->width(), narrowest * 2);
+    nested = addLevel();
+    EXPECT_EQ(header->width(), narrowest * 3);
+    EXPECT_EQ(cellOf(nested)->width(), narrowest);
+    ASSERT_TRUE(manager.deleteItem(nested));
+    drainEvents();
+    EXPECT_EQ(header->width(), narrowest * 2);
+}
+
+TEST_F(TimelinePartsTest, RowsKeepTheirColorUnlessTheyAcceptADrop)
+{
+    ASSERT_TRUE(panel_->placeItem(sound_, 0, 0, true));
+    panel_->setEditCursorVisible(false);
+    drainEvents();
+    auto* canvas = panel_->findChild<harken::studio::TimelineCanvas*>("timelineLaneViewport");
+    const QColor background = harken::studio::ThemeManager::instance().snapshot()->domains.timeline.trackBackground;
+    int blank = 0;
+    const QImage still = canvas->grab().toImage();
+    while (still.pixelColor(blank, rectOf(low_).center().y()) != background) ++blank;
+    const auto colorOf = [&](const harken::studio::ProjectItem* row) {
+        return canvas->grab().toImage().pixelColor(blank, rectOf(row).center().y());
+    };
+    const QPoint clip(panel_->viewportPixelAtCoordinate(0, panel_->clipDuration(0, 0) / 2), rectOf(track_).center().y());
+    const QPoint low(clip.x(), rectOf(low_).center().y());
+    sendMouse(canvas, QEvent::MouseButtonPress, clip, Qt::LeftButton, Qt::LeftButton);
+    EXPECT_EQ(colorOf(track_), background);
+    sendMouse(canvas, QEvent::MouseMove, low, Qt::NoButton, Qt::LeftButton);
+    EXPECT_EQ(colorOf(low_), background);
+    sendMouse(canvas, QEvent::MouseMove, clip, Qt::NoButton, Qt::LeftButton);
+    sendMouse(canvas, QEvent::MouseButtonRelease, clip, Qt::LeftButton, Qt::NoButton);
+
+    grabHandle(track_);
+    dragHandleBy(40);
+    EXPECT_EQ(colorOf(track_), background);
+    dragHandleBy(0);
+    releaseHandle();
+
+    QMimeData mime;
+    harken::studio::ProjectItemMime::writeGuids(&mime, {sound_->guid()});
+    QDragEnterEvent enter(low, Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(canvas, &enter);
+    EXPECT_NE(colorOf(low_), background);
+    EXPECT_EQ(colorOf(high_), background);
+    QDragLeaveEvent leave;
+    QApplication::sendEvent(canvas, &leave);
+    EXPECT_EQ(colorOf(low_), background);
+}
+
+TEST_F(TimelinePartsTest, RenamingFitsTheNameAndGivesTheFocusBack)
+{
+    panel_->setLaneHeaderWidth(1);
+    panel_->activateWindow();
+    panel_->selectLane(low_->guid());
+    drainEvents();
+    auto* header = panel_->findChild<harken::studio::TimelineHeaderColumn*>();
+    header->renameLane(low_->guid());
+    auto* editor = panel_->findChild<harken::studio::InlineRenameEdit*>();
+    ASSERT_NE(editor, nullptr);
+    ASSERT_EQ(QApplication::focusWidget(), editor);
+    const QString name = QStringLiteral("A_name_much_wider_than_the_header");
+    editor->setText(name);
+    EXPECT_GT(editor->width(), editor->fontMetrics().horizontalAdvance(name));
+    QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QApplication::sendEvent(editor, &enter);
+    drainEvents();
+    EXPECT_EQ(low_->name(), name);
+    EXPECT_EQ(QApplication::focusWidget(), cellOf(low_));
+    EXPECT_EQ(panel_->selectedLanes(), QSet<QUuid>{low_->guid()});
+    EXPECT_EQ(panel_->findChild<harken::studio::InlineRenameEdit*>(), nullptr);
 }
 
 TEST_F(TimelinePartsTest, SelectionsAcrossGroupsActOnTheOutermostParts)
@@ -724,7 +1018,7 @@ TEST_F(TimelinePartsTest, ArrivalPreviewShowsExactlyTheRowsThatAppear)
         ASSERT_TRUE(panel_->acceptArrival(&mime, lane, false, &message)) << message.toStdString();
         ASSERT_TRUE(preview->isVisible());
         QStringList expected;
-        for (const auto& part : preview->parts()) expected.append(part.number + QLatin1Char(' ') + part.name);
+        for (const auto& part : preview->parts()) expected.append(QString::number(part.depth) + QLatin1Char(' ') + part.name);
         EXPECT_EQ(rows(), before);
         EXPECT_EQ(undo.undoStack()->count(), 0);
 
@@ -734,7 +1028,7 @@ TEST_F(TimelinePartsTest, ArrivalPreviewShowsExactlyTheRowsThatAppear)
         QStringList arrived;
         for (int index = 0; index < panel_->laneCount(); ++index)
             if (std::find(before.begin(), before.end(), panel_->lane(index)->item) == before.end())
-                arrived.append(panel_->lane(index)->number + QLatin1Char(' ') + panel_->lane(index)->name);
+                arrived.append(QString::number(panel_->lane(index)->depth) + QLatin1Char(' ') + panel_->lane(index)->name);
         EXPECT_EQ(arrived, expected);
         expectReversible(before);
     }
@@ -743,6 +1037,25 @@ TEST_F(TimelinePartsTest, ArrivalPreviewShowsExactlyTheRowsThatAppear)
     QString message;
     EXPECT_FALSE(panel_->acceptArrival(&own, panel_->laneIndex(group_->guid()), false, &message));
     EXPECT_FALSE(message.isEmpty());
+}
+
+TEST_F(TimelinePartsTest, PartsDroppedOnAContainerNameJoinIt)
+{
+    auto& manager = harken::studio::ProjectManager::instance();
+    auto* header = panel_->findChild<harken::studio::TimelineHeaderColumn*>();
+    for (const auto& [target, parent] : {std::pair{group_, group_}, std::pair{low_, segment_}}) {
+        SCOPED_TRACE(target->name().toStdString());
+        auto* part = manager.createItem(segment_, QStringLiteral("Part"), Type::Track);
+        QMimeData mime;
+        harken::studio::ProjectItemMime::writeGuids(&mime, {part->guid()});
+        const QPoint point = cellOf(target)->geometry().center();
+        QDragEnterEvent enter(point, Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(header, &enter);
+        QDropEvent drop(point, Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(header, &drop);
+        drainEvents();
+        EXPECT_EQ(part->parent(), parent);
+    }
 }
 
 TEST_F(TimelinePartsTest, ConditionsReportPartsThatNoRowPlays)
@@ -762,7 +1075,6 @@ TEST_F(TimelinePartsTest, ConditionsReportPartsThatNoRowPlays)
     };
     EXPECT_TRUE(used(low_));
     EXPECT_FALSE(used(high_));
-    const QString audible = panel_->lane(panel_->laneIndex(group_->guid()))->summary;
 
     auto* variable = harken::studio::ProjectManager::instance().createItem(
         nullptr, QStringLiteral("Mood"), Type::Variable);
@@ -774,21 +1086,19 @@ TEST_F(TimelinePartsTest, ConditionsReportPartsThatNoRowPlays)
     ASSERT_TRUE(selection->selections.setMatchGrid(grid));
     refresh();
     EXPECT_TRUE(used(high_));
-    const QString withoutNone = panel_->lane(panel_->laneIndex(group_->guid()))->summary;
-    EXPECT_NE(withoutNone, audible);
-    EXPECT_TRUE(withoutNone.contains(variable->name()));
     EXPECT_NE(panel_->lane(panel_->laneIndex(low_->guid()))->condition,
               panel_->lane(panel_->laneIndex(high_->guid()))->condition);
     grid.rows[1].target = QUuid();
     ASSERT_TRUE(selection->selections.setMatchGrid(grid));
     refresh();
     EXPECT_FALSE(used(high_));
-    EXPECT_NE(panel_->lane(panel_->laneIndex(group_->guid()))->summary, withoutNone);
 }
 
-TEST_F(TimelinePartsTest, ClipDragsLandOnTracksAndSkipGroupRows)
+TEST_F(TimelinePartsTest, ClipDragsLandOnTracksAndSkipEmptyContainers)
 {
     auto& undo = harken::studio::UndoRedoManager::instance();
+    auto* empty = harken::studio::ProjectManager::instance().createItem(host_, QStringLiteral("Empty"), Type::Container);
+    ASSERT_TRUE(panel_->moveLane(panel_->laneIndex(empty->guid()), 1));
     ASSERT_TRUE(panel_->placeItem(sound_, 0, 0, true));
     panel_->setEditCursorVisible(false);
     drainEvents();
@@ -798,11 +1108,11 @@ TEST_F(TimelinePartsTest, ClipDragsLandOnTracksAndSkipGroupRows)
     const QUuid clip = panel_->clipGuid(0, 0);
     const int x = panel_->viewportPixelAtCoordinate(0, panel_->clipDuration(0, 0) / 2);
     const QPoint from(x, panel_->laneRect(0).center().y());
-    const QPoint onGroup(x, panel_->laneRect(panel_->laneIndex(group_->guid())).center().y());
+    const QPoint onEmpty(x, rectOf(empty).center().y());
     sendMouse(canvas, QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
-    sendMouse(canvas, QEvent::MouseMove, onGroup, Qt::NoButton, Qt::LeftButton, Qt::AltModifier);
+    sendMouse(canvas, QEvent::MouseMove, onEmpty, Qt::NoButton, Qt::LeftButton, Qt::AltModifier);
     EXPECT_EQ(canvas->previewLane(), panel_->laneIndex(low_->guid()));
-    sendMouse(canvas, QEvent::MouseButtonRelease, onGroup, Qt::LeftButton, Qt::NoButton, Qt::AltModifier);
+    sendMouse(canvas, QEvent::MouseButtonRelease, onEmpty, Qt::LeftButton, Qt::NoButton, Qt::AltModifier);
     drainEvents();
     EXPECT_EQ(panel_->findLaneOfClip(clip), panel_->laneIndex(low_->guid()));
     EXPECT_EQ(undo.undoStack()->count(), 1);

@@ -48,21 +48,9 @@ harken--studio--ComponentRecipeHost {
     background: transparent;
 }
 
-QScrollArea#timelineViewport,
-QWidget#timelineHeaderColumn QFrame#listBox,
-QWidget#timelineHeaderColumn QScrollArea[tableBody="true"] {
+QScrollArea#timelineViewport {
     background: transparent;
     border: none;
-}
-
-QWidget#timelineHeaderColumn QWidget#timelineLane {
-    background: transparent;
-    border-left: none;
-    border-bottom: @borderWidth@px solid transparent;
-}
-
-QWidget#timelineHeaderColumn QFrame#listBox[cellSelection="true"] QWidget[tableRowNumber="true"] {
-    border-right: @borderWidth@px solid @timelineBorder@;
 }
 
 QFrame#timelineHeaderResizeBar,
@@ -81,7 +69,6 @@ QFrame#timelineHeaderGapEdges {
 QFrame#timelineLaneResizeBar {
     background: transparent;
     border: none;
-    border-bottom: @borderWidth@px solid @timelineBorder@;
 }
 
 QFrame#timelineViewportPage,

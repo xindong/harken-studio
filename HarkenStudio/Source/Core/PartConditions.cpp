@@ -85,22 +85,6 @@ PartCondition matchCondition(const VSelection& selection, const QUuid& child, Pl
     return {grid.axes.empty() ? QObject::tr("No condition yet") : QObject::tr("Any other value")};
 }
 
-QString matchSummary(const VSelection& selection, PlatformScope scope)
-{
-    const bool live = selection.variableResponse() == VariableResponse::Live;
-    const DiscreteGridDef grid = selection.matchGrid(scope);
-    if (grid.axes.empty())
-        return live ? QObject::tr("Match Live, no Variable yet") : QObject::tr("Match Fixed, no Variable yet");
-    QStringList variables;
-    for (const QUuid& axis : grid.axes) variables.append(variableName(axis));
-    const QString names = variables.join(QObject::tr(", "));
-    const QString summary = live ? QObject::tr("Match Live by %1").arg(names)
-                                 : QObject::tr("Match Fixed by %1").arg(names);
-    const Alternatives silent = alternativesFor(grid, {});
-    if (!silent.exact.empty()) return QObject::tr("%1, silent when %2").arg(summary, exactText(silent));
-    return silent.wildcard ? QObject::tr("%1, silent at any other value").arg(summary) : summary;
-}
-
 }
 
 PartCondition conditionOf(const ProjectItem& child, PlatformScope scope)
@@ -115,19 +99,6 @@ PartCondition conditionOf(const ProjectItem& child, PlatformScope scope)
     if (places.isEmpty()) return {QObject::tr("Not used"), false};
     if (selection->mode == SelectionMode::Blend) return {QObject::tr("Always")};
     return {QObject::tr("Item %1 of %2").arg(places.join(QObject::tr(", "))).arg(rows.size())};
-}
-
-QString summaryOf(const ProjectItem& container, PlatformScope scope)
-{
-    const auto* selection = container.comp<VSelection>();
-    if (!selection) return {};
-    switch (selection->mode) {
-    case SelectionMode::Random: return QObject::tr("Random, one part per pass");
-    case SelectionMode::Sequence: return QObject::tr("Sequence, one part per pass");
-    case SelectionMode::Match: return matchSummary(*selection, scope);
-    case SelectionMode::Blend: return QObject::tr("Blend, all parts together");
-    }
-    Q_UNREACHABLE();
 }
 
 }

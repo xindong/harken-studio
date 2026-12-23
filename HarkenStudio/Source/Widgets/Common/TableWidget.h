@@ -133,9 +133,6 @@ public:
     QWidget* createRowHandle(TableCell* cell, int index);
     void setRowMoveHandler(std::function<void(int, int)> handler,
                            std::function<bool(int, int)> guard = {});
-    void setNestedRowMoveHandler(std::function<int(int, int)> handler,
-                                 std::function<bool(int, int)> guard,
-                                 std::function<int(int, int)> step);
     void setDropHandler(std::function<bool(const QMimeData*)> handler,
                         std::function<bool(const QMimeData*)> guard);
     void setSelectionClearHandler(std::function<void()> handler);
@@ -234,9 +231,8 @@ private:
     int dragX_ = 0;
     bool layoutPending_ = false;
     bool applyingLayout_ = false;
-    std::function<int(int, int)> rowMoveHandler_;
+    std::function<void(int, int)> rowMoveHandler_;
     std::function<bool(int, int)> rowMoveGuard_;
-    std::function<int(int, int)> rowStep_;
     std::function<bool(const QMimeData*)> dropHandler_;
     std::function<bool(const QMimeData*)> dropGuard_;
     std::function<void()> selectionClearHandler_;

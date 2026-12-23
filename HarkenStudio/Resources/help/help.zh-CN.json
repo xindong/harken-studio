@@ -455,11 +455,11 @@
     },
     "timeline.parts": {
       "title": "Parts",
-      "body": "Segment 的每条声部占一行，编号与对象树一致。Container 是一组可以展开、收起的声部，收起后依次预览每条声部；右侧写明它怎样选择；有 None 行时，还写明在哪些取值下不发声。Variable 的取值没有对应的行时，这一组同样不发声。组内每条声部下面写明自己在什么条件下播放，Not used 表示没有任何列表行指向它。\n\n按住 Ctrl 或 Shift 可选中多条声部，在右键菜单中用 New Parent Container 把它们合成一组。声部只能在同一组内拖动排序，也可以用 Alt+Up、Alt+Down。"
+      "body": "Segment 的每条声部占一行。Container 把自己的几条声部收在同一行里，高度是它们的总和；拖 Container 那一格的下边缘，里面的声部按比例一起变高或变矮。每条声部下面写明自己在什么条件下播放，Not used 表示没有任何列表行指向它。\n\n按住左侧的把手上下拖动可以调整顺序，只能在同一层里换位置，也可以用 Alt+Up、Alt+Down。按住 Ctrl 或 Shift 点名称可选中多条声部，在右键菜单中用 New Parent Container 把它们合成一组。"
     },
     "timeline.clips": {
       "title": "Timeline Clips",
-      "body": "把对象拖到 Track 上，会在落点放置一个片段；它原来不在这条 Track 里时，会一起移进来。拖到声部组或空白处，则作为新的声部加入：Sound、Segment 与 Queue 会自动各包一层 Track，放下之前会显示将要新增的行。\n\n片段从对象的 Entry 开始播放。对象在 Entry 之前的弱起不在片段里播放，提示中写明有多长。"
+      "body": "把对象拖到 Track 上，会在落点放置一个片段；它原来不在这条 Track 里时，会一起移进来。拖到 Container 的名称格或空白处，则作为新的声部加入：Sound、Segment 与 Queue 会自动各包一层 Track，放下之前会显示将要新增的行。\n\n片段从对象的 Entry 开始播放。对象在 Entry 之前的弱起不在片段里播放，提示中写明有多长。"
     }
   }
 }

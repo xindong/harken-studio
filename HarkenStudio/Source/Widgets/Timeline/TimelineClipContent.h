@@ -32,7 +32,6 @@ struct UnplayedPickup
 };
 
 TimelineMiniature miniatureOf(const ProjectItem& owner);
-TimelineMiniature overviewOf(const ProjectItem& owner);
 UnplayedPickup unplayedPickupOf(const ProjectItem& target, PlatformScope scope);
 
 }

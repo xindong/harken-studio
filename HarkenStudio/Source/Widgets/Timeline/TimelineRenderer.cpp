@@ -71,16 +71,9 @@ void drawViewport(QPainter& painter,
     QRegion background(data.viewport);
     for (const TimelineLaneRect& lane : data.laneRects) {
         background -= lane.rect;
-        QColor fill = lane.group ? style.groupBackground : style.timeline.trackBackground;
-        if (lane.selected)
-            fill = themeStateColor(fill, style.textPrimary, ThemeStateLayer::Hover);
-        if (lane.highlighted && !lane.group)
-            fill = themeStateColor(fill, style.textPrimary, ThemeStateLayer::Emphasis);
-        painter.fillRect(lane.rect, fill);
-        if (lane.highlighted && lane.group)
+        painter.fillRect(lane.rect, style.timeline.trackBackground);
+        if (lane.dropTarget)
             painter.fillRect(lane.rect, style.dropTarget);
-        if (lane.selected)
-            painter.fillRect(lane.rect, withOpacity(style.accent.isValid() ? style.accent : fill, 28 / 255.0));
         if (lane.accent.isValid())
             painter.fillRect(QRect(lane.rect.left(), lane.rect.top(),
                                    3, lane.rect.height()),
@@ -149,20 +142,6 @@ void drawMiniature(QPainter& painter, const QVector<TimelineMiniatureBar>& bars,
 {
     for (const TimelineMiniatureBar& bar : bars)
         painter.fillRect(bar.rect, withOpacity(bar.color.isValid() ? bar.color : style.timeline.clip, opacity));
-}
-
-void drawGroupBands(QPainter& painter, const TimelineStyleView& style, const TimelineRenderData& data)
-{
-    painter.save();
-    painter.setFont(FontManager::instance().getFont(FontRole::Caption));
-    const QFontMetrics metrics(painter.font());
-    for (const TimelineGroupBand& band : data.groupBands) {
-        drawMiniature(painter, band.bars, style, 90 / 255.0);
-        painter.setPen(style.placeholderText);
-        painter.drawText(band.textRect, Qt::AlignVCenter | Qt::AlignLeft,
-                         metrics.elidedText(band.text, Qt::ElideRight, band.textRect.width()));
-    }
-    painter.restore();
 }
 
 void drawWaveform(QPainter& painter,
@@ -526,7 +505,6 @@ void TimelineRenderer::render(QPainter& painter,
             drawGrid(painter, style, data);
         }
         drawSemanticBands(painter, style, data);
-        drawGroupBands(painter, style, data);
         if (!data.frameless)
             for (const TimelineLaneRect& lane : data.laneRects)
                 painter.fillRect(lane.rect.left(), lane.rect.bottom() + 1 - style.metrics.borderWidth,

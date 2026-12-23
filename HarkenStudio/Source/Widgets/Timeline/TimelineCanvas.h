@@ -94,7 +94,7 @@ private:
     };
 
     TimelineStyleView styleView() const;
-    TimelineRenderData buildRenderData(const QRect& exposed) const;
+    TimelineRenderData buildRenderData(const QRect& exposed, bool lifted = false) const;
     QRect laneRect(int laneIndex) const;
     QRect blankRect() const;
     QRect rangeRect(int laneIndex, int64_t start, int64_t duration) const;

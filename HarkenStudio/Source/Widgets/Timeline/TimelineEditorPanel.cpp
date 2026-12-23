@@ -2,7 +2,6 @@
 #include "Core/ThemeLayout.h"
 #include "TimelineCanvas.h"
 #include "TimelineHeaderColumn.h"
-#include "Widgets/Common/TableWidget.h"
 #include "TimelineRuler.h"
 #include "TimelineClipCanvas.h"
 #include "TimelineArrivalPreview.h"
@@ -94,14 +93,6 @@ namespace {
 constexpr int kScrollSteps = 1000000;
 constexpr double kMinimumViewNanoseconds = 1000.0;
 constexpr double kEdgeRoomDivisor = 16.0;
-
-void clearLayout(QLayout* layout)
-{
-    while (QLayoutItem* item = layout->takeAt(0)) {
-        delete item->widget();
-        delete item;
-    }
-}
 
 template <typename Visitor>
 void visitTracks(const ProjectItem& owner, const Visitor& visit)
@@ -269,7 +260,6 @@ TimelineEditorPanel::TimelineEditorPanel(QWidget* parent,
         ContextInfo::tag(widget, ContextTopic::forPanel(QLatin1String(topic)));
     laneRow->addWidget(headerColumn_);
     laneRow->addWidget(canvas_, 1);
-    laneLayout_ = headerColumn_->laneLayout();
     arrivalPreview_ = new TimelineArrivalPreview(laneHost_);
     scrollArea_->setWidget(laneHost_);
     auto* contentRow = new QHBoxLayout;
@@ -417,7 +407,7 @@ TimelineEditorPanel::TimelineEditorPanel(QWidget* parent,
     });
     connect(&manager, &ProjectManager::projectClosed, this, [this] {
         boundItem_ = nullptr;
-        lanes_.clear();
+        setLanes({});
         showState(ViewKind::Empty, {});
     });
     connect(&manager, &ProjectManager::projectOpened, this, [this](ProjectData*) {
@@ -455,6 +445,7 @@ TimelineEditorPanel::~TimelineEditorPanel()
     cursorHovered_ = false;
     ToolTip::hideText();
     finishLaneResize(false);
+    headerColumn_->cancelReorder();
     if (cursorValueEditor_)
         cursorValueEditor_->reject();
     endCursorDrag();
@@ -482,12 +473,17 @@ int TimelineEditorPanel::laneHeaderWidth() const
         return std::max(metrics.horizontalAdvance(QStringLiteral("-96.00")) + themeManager_->metrics().spacingSmall,
             themeManager_->metrics().iconExtent);
     }
-    const int minimum = std::max(timelineMetrics().laneHeaderMinimumWidth, laneHeaderDividerWidth());
+    const int minimum = minimumLaneHeaderWidth();
     const int desired = laneHeaderWidth_ > 0 ? qRound(laneHeaderWidth_ * themeManager_->snapshot()->uiScale)
                                              : timelineMetrics().laneHeaderWidth;
     const int available = scrollArea_ && scrollArea_->isVisible()
         ? scrollArea_->viewport()->width() : width();
     return std::clamp(desired, minimum, std::max(minimum, available / 2));
+}
+
+int TimelineEditorPanel::minimumLaneHeaderWidth() const
+{
+    return laneLevels() * timelineMetrics().laneHeaderMinimumWidth + laneHeaderDividerWidth();
 }
 
 int TimelineEditorPanel::laneHeaderDividerWidth() const
@@ -500,43 +496,50 @@ QRect TimelineEditorPanel::laneRect(int index) const
 {
     if (viewKind_ == ViewKind::Track)
         return index == 0 ? canvas_->rect() : QRect();
-    const QRect header = headerColumn_->laneRect(index);
-    return QRect(0, header.top(), canvas_->width(), header.height());
+    if (!lane(index))
+        return {};
+    const TimelineLaneSpan& span = laneSpans_[index];
+    return QRect(0, span.top + headerColumn_->laneOffset(index), canvas_->width(), span.height);
 }
 
 int TimelineEditorPanel::laneHeight(int index) const
 {
     const auto& metrics = themeManager_->metrics();
-    const TimelineLane* row = lane(index);
-    const bool group = row && row->group;
-    const int groupHeight = metrics.table.rowHeight + metrics.borderWidth + (!group || row->condition.isEmpty() ? 0
-        : QFontMetrics(FontManager::instance().getFont(FontRole::Caption)).height());
-    if (group && !row->collapsed) return groupHeight;
     const int collapseHeight = std::max(metrics.table.rowHeight,
         headerColumn_->fontMetrics().height() + metrics.table.cellPaddingY * 2 + metrics.borderWidth);
-    const int minimum = TimelineRenderer::clipTitleHeight(metrics)
-        + metrics.timeline.clipBottomInset;
     const qreal scale = themeManager_->snapshot()->uiScale;
     const int height = int(std::lround(std::min(double(QWIDGETSIZE_MAX),
         laneHeights_.value(laneGuid(index), metrics.timeline.laneHeight / scale)
             * scale * segmentVerticalZoom_)));
-    if (group) return std::max(height, groupHeight);
+    const int minimum = minimumLaneHeight();
     return height <= std::max(minimum, collapseHeight) ? minimum : height;
+}
+
+int TimelineEditorPanel::minimumLaneHeight() const
+{
+    const auto& metrics = themeManager_->metrics();
+    return TimelineRenderer::clipTitleHeight(metrics) + metrics.timeline.clipBottomInset;
 }
 
 void TimelineEditorPanel::setLaneHeight(int index, int height)
 {
-    if (viewKind_ != ViewKind::Segment || index < 0 || index >= laneCount())
+    if (viewKind_ != ViewKind::Segment || !lane(index))
         return;
-    const auto guid = laneGuid(index);
-    const double baseHeight = height > 0
-        ? height / (segmentVerticalZoom_ * themeManager_->snapshot()->uiScale) : 0.0;
-    if (laneHeights_.value(guid) == baseHeight)
+    if (height > 0) {
+        resizeLane(index, laneSpans_, height);
         return;
-    if (height == 0)
-        laneHeights_.remove(guid);
-    else
-        laneHeights_.insert(guid, baseHeight);
+    }
+    for (int row = index; row <= lanes_[index].last; ++row) laneHeights_.remove(laneGuid(row));
+    syncLaneGeometry();
+    refreshTimelinePaint();
+}
+
+void TimelineEditorPanel::resizeLane(int index, const std::vector<TimelineLaneSpan>& spans, int height)
+{
+    const double factor = double(height) / spans[index].height
+        / (segmentVerticalZoom_ * themeManager_->snapshot()->uiScale);
+    for (int row = index; row <= lanes_[index].last; ++row)
+        if (isRow(row)) laneHeights_.insert(laneGuid(row), spans[row].height * factor);
     syncLaneGeometry();
     refreshTimelinePaint();
 }
@@ -548,8 +551,7 @@ int TimelineEditorPanel::headerSelectedLane() const
 
 void TimelineEditorPanel::setLaneHeaderWidth(int width)
 {
-    const qreal clamped = std::max(timelineMetrics().laneHeaderMinimumWidth, width)
-        / themeManager_->snapshot()->uiScale;
+    const qreal clamped = std::max(minimumLaneHeaderWidth(), width) / themeManager_->snapshot()->uiScale;
     if (laneHeaderWidth_ == clamped)
         return;
     laneHeaderWidth_ = clamped;
@@ -618,11 +620,7 @@ void TimelineEditorPanel::applyLaneHeaderWidth()
 
 void TimelineEditorPanel::refreshLaneSelectionChrome()
 {
-    for (auto* row : findChildren<QWidget*>(QStringLiteral("timelineLane")))
-        QtControlSkin::setSemanticProperty(row, "selected",
-            selectedLanes_.contains(laneGuid(headerColumn_->laneIndexOf(row))));
-    if (headerColumn_)
-        headerColumn_->update();
+    headerColumn_->refreshSelection();
 }
 
 void TimelineEditorPanel::applyThemeMetrics()
@@ -643,11 +641,11 @@ void TimelineEditorPanel::applyThemeMetrics()
     refreshThemeIcons();
     verticalTools_->setFixedWidth(extent + metrics.borderWidth);
     scrollCorner_->setFixedWidth(verticalTools_->width());
-    headerColumn_->refreshRows();
+    headerColumn_->cancelReorder();
     applyLaneHeaderWidth();
     syncLaneGeometry();
     if (laneResizeDrag_) {
-        laneResizeDrag_->height = laneRect(laneResizeDrag_->lane).height();
+        laneResizeDrag_->spans = laneSpans_;
         laneResizeDrag_->pointerY = QCursor::pos().y();
     }
     if (headerResizeDrag_) {
@@ -710,6 +708,25 @@ bool TimelineEditorPanel::isTrackLane(int index) const
 {
     const TimelineLane* row = lane(index);
     return row && !row->group;
+}
+
+bool TimelineEditorPanel::isRow(int index) const
+{
+    const TimelineLane* row = lane(index);
+    return row && row->last == index;
+}
+
+bool TimelineEditorPanel::isLaneLifted(int index) const
+{
+    return headerColumn_->isLifted(index);
+}
+
+std::vector<int> TimelineEditorPanel::siblingLanes(int index) const
+{
+    std::vector<int> siblings;
+    for (int other = 0; other < laneCount(); ++other)
+        if (lanes_[other].item->parent() == lanes_[index].item->parent()) siblings.push_back(other);
+    return siblings;
 }
 
 int TimelineEditorPanel::laneIndex(const QUuid& guid) const
@@ -997,10 +1014,9 @@ void TimelineEditorPanel::resetView()
 {
     cursorHovered_ = false;
     ToolTip::hideText();
-    finishLaneResize(true);
+    cancelLaneGestures();
     ruler_->markerLane()->cancelInteraction();
     laneHeights_.clear();
-    collapsedGroups_.clear();
     releaseHeldView();
     const auto* timeline = bounds();
     followedOrigin_ = timeline ? timeline->originShift : 0;
@@ -1054,13 +1070,10 @@ QVariantMap TimelineEditorPanel::snapshotState() const
             {QStringLiteral("startFraction"), viewStart_.fraction}}}
     };
     QVariantList selected;
-    QVariantList collapsed;
     QVariantMap heights;
     for (auto it = laneHeights_.cbegin(); it != laneHeights_.cend(); ++it)
         heights.insert(it.key().toString(QUuid::WithoutBraces), it.value());
     state.insert(QStringLiteral("laneHeights"), heights);
-    for (const auto& guid : collapsedGroups_) collapsed.append(guid.toString(QUuid::WithoutBraces));
-    state.insert(QStringLiteral("collapsedGroups"), collapsed);
     for (const auto& guid : selectedClipGuids()) selected.append(guid.toString(QUuid::WithoutBraces));
     state.insert(QStringLiteral("selectedClips"), selected);
     state.insert(QStringLiteral("selectionAnchor"), selectedClipAnchor().toString(QUuid::WithoutBraces));
@@ -1098,7 +1111,7 @@ void TimelineEditorPanel::bindOwner(ProjectItem* owner, const QUuid& part)
         canvas_->restoreSelectedClips({}, {});
         boundItem_ = owner;
         boundGuid_ = owner->guid();
-        lanes_.clear();
+        setLanes({});
         resetView();
         rebuild();
     }
@@ -1120,9 +1133,8 @@ void TimelineEditorPanel::bindGuid(const QUuid& guid)
 
 void TimelineEditorPanel::clearEditor()
 {
-    finishLaneResize(true);
+    cancelLaneGestures();
     laneHeights_.clear();
-    collapsedGroups_.clear();
     drillPath_.clear();
     selectedMarkerGuid_ = QUuid();
     if (canvas_)
@@ -1133,7 +1145,7 @@ void TimelineEditorPanel::clearEditor()
     selectedLanes_.clear();
     laneAnchor_ = QUuid();
     pendingRestoreState_.clear();
-    lanes_.clear();
+    setLanes({});
     showState(ViewKind::Empty, {});
 }
 
@@ -1211,12 +1223,12 @@ void TimelineEditorPanel::zoomVertically(int canvasY, double factor)
     if (viewKind_ != ViewKind::Segment || lanes_.empty()
         || !std::isfinite(factor) || factor <= 0.0)
         return;
-    finishLaneResize(true);
+    cancelLaneGestures();
     const int scroll = verticalScroll();
     const int anchor = std::clamp(canvasY - scroll, 0, scrollArea_->viewport()->height());
     int anchorLane = laneCount() - 1;
     for (int index = 0; index < laneCount(); ++index) {
-        if (laneRect(index).bottom() >= scroll + anchor) {
+        if (isRow(index) && laneRect(index).bottom() >= scroll + anchor) {
             anchorLane = index;
             break;
         }
@@ -1237,16 +1249,14 @@ void TimelineEditorPanel::zoomVertically(int canvasY, double factor)
 double TimelineEditorPanel::minimumVerticalZoom() const
 {
     const auto& metrics = themeManager_->metrics();
-    const int minimum = TimelineRenderer::clipTitleHeight(metrics)
-        + metrics.timeline.clipBottomInset;
-    const int collapse = std::max({minimum, metrics.table.rowHeight,
+    const int collapse = std::max({minimumLaneHeight(), metrics.table.rowHeight,
         headerColumn_->fontMetrics().height() + metrics.table.cellPaddingY * 2 + metrics.borderWidth});
     const qreal scale = themeManager_->snapshot()->uiScale;
     double largest = 0.0;
-    for (const TimelineLane& row : lanes_)
-        if (!row.group)
+    for (int index = 0; index < laneCount(); ++index)
+        if (isRow(index))
             largest = std::max(largest,
-                laneHeights_.value(row.guid, metrics.timeline.laneHeight / scale) * scale);
+                laneHeights_.value(laneGuid(index), metrics.timeline.laneHeight / scale) * scale);
     return largest > 0.0 ? std::min(1.0, collapse / largest) : 1.0;
 }
 
@@ -1352,6 +1362,18 @@ int TimelineEditorPanel::edgeScrollStep(int viewportX) const
     const bool available = outside < 0 ? viewStart_.distanceTo(viewOriginCoordinate()) < 0.0
         : outside > 0 && viewStart_.distanceTo(contentEndCoordinate()) > viewSpan();
     const int limit = std::max(1, width * 8 / 100);
+    return available ? std::clamp(outside, -limit, limit) : 0;
+}
+
+int TimelineEditorPanel::verticalEdgeScrollStep(const QPoint& pointer) const
+{
+    const auto* viewport = scrollArea_->viewport();
+    const auto* bar = scrollArea_->verticalScrollBar();
+    const int y = viewport->mapFromGlobal(pointer).y();
+    const int height = std::max(1, viewport->height());
+    const int outside = y < 0 ? y : y >= height ? y - height + 1 : 0;
+    const bool available = outside < 0 ? bar->value() > bar->minimum() : bar->value() < bar->maximum();
+    const int limit = std::max(1, height * 8 / 100);
     return available ? std::clamp(outside, -limit, limit) : 0;
 }
 
@@ -1489,19 +1511,12 @@ void TimelineEditorPanel::showCursorContextMenu(const QPoint& position)
 
 void TimelineEditorPanel::restoreViewport(const QVariantMap& state)
 {
-    finishLaneResize(true);
+    cancelLaneGestures();
     bool validAxisMode = false;
     const int axisMode = QMetaEnum::fromType<AxisMode>().keyToValue(
         state.value(QStringLiteral("axisMode")).toString().toLatin1().constData(), &validAxisMode);
     axisMode_ = validAxisMode ? static_cast<AxisMode>(axisMode) : AxisMode::SecondsWithMeasureBeats;
     releaseHeldView();
-    QSet<QUuid> collapsed;
-    for (const auto& value : state.value(QStringLiteral("collapsedGroups")).toList())
-        collapsed.insert(QUuid::fromString(value.toString()));
-    if (collapsedGroups_ != collapsed) {
-        collapsedGroups_ = collapsed;
-        rebuild();
-    }
     laneHeights_.clear();
     const auto heights = state.value(QStringLiteral("laneHeights")).toMap();
     for (auto it = heights.cbegin(); it != heights.cend(); ++it) {
@@ -2640,12 +2655,11 @@ bool TimelineEditorPanel::selectLane(const QUuid& guid, bool publish)
         applyLaneSelection({}, {});
         return true;
     }
-    if (!showLane(guid)) return false;
+    if (!ensureLane(guid)) return false;
+    const int index = laneIndex(guid);
     laneAnchor_ = guid;
     applyLaneSelection({guid}, guid);
-    const int index = laneIndex(guid);
-    const auto row = laneRect(index);
-    scrollArea_->ensureVisible(0, row.center().y(), 0, row.height() / 2);
+    revealLane(index);
     if (publish) {
         QScopedValueRollback<bool> guard(suppressSelectionPush_, true);
         emit laneSelectionRequested(laneItem(index), placementContextForLane(index));
@@ -2689,25 +2703,22 @@ void TimelineEditorPanel::applyLaneSelection(QSet<QUuid> lanes, QUuid current)
     refreshLaneSelectionChrome();
 }
 
-bool TimelineEditorPanel::showLane(const QUuid& guid)
+bool TimelineEditorPanel::ensureLane(const QUuid& guid)
 {
     if (laneIndex(guid) >= 0) return true;
-    const ProjectItem* item = ProjectManager::instance().findItemByGuid(guid);
-    if (!hasTimeline() || !item || item == boundItem_
-        || TimelineEditing::timelineOwner(const_cast<ProjectItem*>(item)) != boundItem_)
-        return false;
-    for (const ProjectItem* parent = item->parent(); parent != boundItem_; parent = parent->parent())
-        collapsedGroups_.remove(parent->guid());
+    ProjectItem* item = ProjectManager::instance().findItemByGuid(guid);
+    if (!hasTimeline() || item == boundItem_ || timelineOwner(item) != boundItem_) return false;
     rebuild();
     return laneIndex(guid) >= 0;
 }
 
-void TimelineEditorPanel::setGroupCollapsed(const QUuid& guid, bool collapsed)
+void TimelineEditorPanel::revealLane(int index)
 {
-    if (collapsedGroups_.contains(guid) == collapsed) return;
-    if (collapsed) collapsedGroups_.insert(guid);
-    else collapsedGroups_.remove(guid);
-    rebuild();
+    const QRect lane = laneRect(index);
+    const QRect shown(0, verticalScroll(), lane.width(), scrollArea_->viewport()->height());
+    const bool taller = lane.height() > shown.height();
+    if (taller ? shown.intersects(lane) : shown.contains(lane)) return;
+    setVerticalScroll(taller || lane.top() < shown.top() ? lane.top() : lane.bottom() + 1 - shown.height());
 }
 
 QList<ProjectItem*> TimelineEditorPanel::lanesForMenu(int index)
@@ -2734,37 +2745,16 @@ void TimelineEditorPanel::addPartActions(QMenu& menu, ProjectItem* parent)
         [this, resolve](SelectionMode mode) { if (ProjectItem* parent = resolve()) addContainer(parent, mode); });
 }
 
-int TimelineEditorPanel::siblingLane(int index, const ProjectItem* parent) const
+bool TimelineEditorPanel::moveLane(int index, int position)
 {
-    const ProjectItem* item = laneItem(index);
-    while (item && item->parent() != parent) item = item->parent();
-    return item ? laneIndex(item->guid()) : -1;
-}
-
-int TimelineEditorPanel::lastLaneUnder(int index) const
-{
-    int last = index;
-    while (last + 1 < laneCount() && lanes_[last + 1].depth > lanes_[index].depth) ++last;
-    return last;
-}
-
-bool TimelineEditorPanel::canReorderLane(int from, int to) const
-{
-    if (viewKind_ != ViewKind::Segment || !lane(from) || !lane(to)) return false;
-    const int sibling = siblingLane(to, lanes_[from].item->parent());
-    return sibling >= 0 && sibling != from && to == (to < from ? sibling : lastLaneUnder(sibling));
-}
-
-bool TimelineEditorPanel::reorderLane(int from, int to)
-{
-    if (!canReorderLane(from, to)) return false;
-    const ProjectItem* moving = laneItem(from);
-    const ProjectItem* sibling = laneItem(siblingLane(to, moving->parent()));
+    const ProjectItem* moving = viewKind_ == ViewKind::Segment ? laneItem(index) : nullptr;
+    if (!moving) return false;
     QStringList order;
     for (const auto& child : moving->parent()->children())
         order.append(child->guid().toString(QUuid::WithoutBraces));
-    order.move(order.indexOf(moving->guid().toString(QUuid::WithoutBraces)),
-               order.indexOf(sibling->guid().toString(QUuid::WithoutBraces)));
+    const auto from = order.indexOf(moving->guid().toString(QUuid::WithoutBraces));
+    if (position < 0 || position >= order.size() || position == from) return false;
+    order.move(from, position);
     const auto result = ActionManager::instance().execute(QStringLiteral("reorder_container_children"),
         {{QStringLiteral("id"), moving->parent()->guid().toString(QUuid::WithoutBraces)},
          {QStringLiteral("child_ids"), QJsonArray::fromStringList(order)}}, ActionSource::Internal, this);
@@ -2773,24 +2763,17 @@ bool TimelineEditorPanel::reorderLane(int from, int to)
         return false;
     }
     rebuild();
-    selectLane(moving->guid(), true);
     return true;
-}
-
-int TimelineEditorPanel::laneStepTarget(int from, int direction) const
-{
-    if (viewKind_ != ViewKind::Segment || !lane(from)) return -1;
-    const int depth = lanes_[from].depth;
-    int target = direction > 0 ? lastLaneUnder(from) + 1 : from - 1;
-    while (target >= 0 && target < laneCount() && lanes_[target].depth > depth) --target;
-    if (target < 0 || target >= laneCount() || lanes_[target].depth < depth) return -1;
-    return direction > 0 ? lastLaneUnder(target) : target;
 }
 
 bool TimelineEditorPanel::stepLane(int direction)
 {
-    const int from = laneIndex(selectedLaneGuid_);
-    return reorderLane(from, laneStepTarget(from, direction));
+    const QUuid moving = selectedLaneGuid_;
+    const int index = laneIndex(moving);
+    if (index < 0) return false;
+    const auto siblings = siblingLanes(index);
+    const auto position = std::find(siblings.begin(), siblings.end(), index) - siblings.begin();
+    return moveLane(index, static_cast<int>(position) + direction) && selectLane(moving, true);
 }
 
 ProjectItem* TimelineEditorPanel::arrivalParent(int index) const
@@ -2815,10 +2798,10 @@ bool TimelineEditorPanel::acceptArrival(const QMimeData* mime, int index, bool c
                                  : tr("Add %n objects to %1", nullptr, int(items.size())).arg(destination->name());
     if (!commit) {
         const TimelineLane* row = lane(index);
-        const int last = row ? lastLaneUnder(index) : laneCount() - 1;
-        arrivalPreview_->present(
-            TimelineParts::preview(items, *destination, row ? row->number : QString(), row ? row->depth + 1 : 0),
-            last < 0 ? 0 : laneRect(last).bottom() + 1, headerColumn_->numberWidth(), canvas_->x());
+        auto arriving = TimelineParts::preview(items, *destination, row ? row->depth + 1 : 0);
+        const TimelineHeaderGrid grid = headerColumn_->grid(timelineLevels(arriving));
+        arrivalPreview_->present(std::move(arriving), grid, laneRect(row ? index : laneCount() - 1).bottom() + 1,
+                                 canvas_->x());
         return true;
     }
     clearArrival();
@@ -2848,13 +2831,6 @@ void TimelineEditorPanel::clearArrival()
 
 bool TimelineEditorPanel::revealClip(const QUuid& guid)
 {
-    if (hasTimeline())
-        visitTracks(*boundItem_, [&](const ProjectItem& track) {
-            const auto& clips = track.comp<VTrack>()->clips.items;
-            if (std::any_of(clips.begin(), clips.end(),
-                    [&guid](const Clip& clip) { return clip.clipGuid == guid; }))
-                showLane(track.guid());
-        });
     const int index = findLaneOfClip(guid);
     const int clip = findClipIndex(index, guid);
     if (index < 0 || clip < 0 || !canvas_) return false;
@@ -2862,10 +2838,7 @@ bool TimelineEditorPanel::revealClip(const QUuid& guid)
     canvas_->setSelectedClip(index, guid);
     panHorizontally(viewportPositionAtCoordinate(index, clipStart(index, clip))
                     - timelineViewportWidth() * 0.25);
-    if (viewKind_ == ViewKind::Segment && scrollArea_) {
-        const auto row = laneRect(index);
-        scrollArea_->ensureVisible(0, row.center().y(), 0, row.height() / 2);
-    }
+    revealLane(index);
     inspectClip(index, guid);
     canvas_->setFocus(Qt::OtherFocusReason);
     return true;
@@ -3038,7 +3011,7 @@ void TimelineEditorPanel::bindDrillItem(ProjectItem* item)
 {
     boundGuid_ = item->guid();
     boundItem_ = item;
-    lanes_.clear();
+    setLanes({});
     resetView();
     rebuild();
 }
@@ -3158,7 +3131,7 @@ bool TimelineEditorPanel::eventFilter(QObject* watched, QEvent* event)
             if (mouse->button() == Qt::LeftButton) {
                 laneResizeBar->setFocus(Qt::MouseFocusReason);
                 laneResizeDrag_ = LaneResizeDrag{lane, mouse->globalPosition().toPoint().y(),
-                    laneRect(lane).height(), laneHeights_.value(laneGuid(lane))};
+                    laneSpans_, laneHeights_};
                 laneResizeBar->grabMouse();
                 QtControlSkin::setSemanticProperty(laneResizeBar, "highlighted", true);
                 event->accept();
@@ -3172,8 +3145,9 @@ bool TimelineEditorPanel::eventFilter(QObject* watched, QEvent* event)
             const bool released = event->type() == QEvent::MouseButtonRelease
                 && mouse->button() == Qt::LeftButton;
             if (laneResizeDrag_ && (released || mouse->buttons().testFlag(Qt::LeftButton))) {
-                setLaneHeight(laneResizeDrag_->lane, std::max(1, laneResizeDrag_->height
-                    + mouse->globalPosition().toPoint().y() - laneResizeDrag_->pointerY));
+                resizeLane(laneResizeDrag_->lane, laneResizeDrag_->spans,
+                    std::max(1, laneResizeDrag_->spans[laneResizeDrag_->lane].height
+                        + mouse->globalPosition().toPoint().y() - laneResizeDrag_->pointerY));
                 if (released) {
                     finishLaneResize(false);
                     QtControlSkin::setSemanticProperty(laneResizeBar, "highlighted",
@@ -3221,8 +3195,7 @@ bool TimelineEditorPanel::eventFilter(QObject* watched, QEvent* event)
             break;
         }
     }
-    if ((watched == laneHost_ || watched == headerColumn_
-            || watched->objectName() == QLatin1String("timelineLane"))
+    if ((watched == laneHost_ || watched == headerColumn_)
         && (event->type() == QEvent::Resize || event->type() == QEvent::Move)) {
         updateLaneResizeBars();
         canvas_->update();
@@ -3376,9 +3349,8 @@ void TimelineEditorPanel::resizeEvent(QResizeEvent* event)
 void TimelineEditorPanel::rebuild()
 {
     cancelMarkerInteraction();
-    finishLaneResize(true);
     if (!boundItem_) {
-        lanes_.clear();
+        setLanes({});
         showState(ViewKind::Empty, {});
         return;
     }
@@ -3391,21 +3363,45 @@ void TimelineEditorPanel::rebuild()
             return ProjectManager::instance().findItemByGuid(guid);
         });
     if (!authoring) {
-        lanes_.clear();
+        setLanes({});
         showState(ViewKind::Unsupported,
                   tr("Unsupported arrangement. This timeline is read-only. %1")
                       .arg(authoring.message));
         return;
     }
-    lanes_ = currentLanes();
     viewKind_ = boundItem_->type == ProjectItem::Type::Track ? ViewKind::Track : ViewKind::Segment;
+    setLanes(currentLanes());
     rebuildTimelinePage();
 }
 
 std::vector<TimelineLane> TimelineEditorPanel::currentLanes() const
 {
-    return buildTimelineLanes(*boundItem_, collapsedGroups_,
+    return buildTimelineLanes(*boundItem_,
         currentWorldPlatformScope(PlatformContextService::instance().context()));
+}
+
+void TimelineEditorPanel::setLanes(std::vector<TimelineLane> lanes)
+{
+    cancelLaneGestures();
+    qDeleteAll(laneResizeBars_);
+    laneResizeBars_.clear();
+    lanes_ = std::move(lanes);
+    headerColumn_->rebuildCells();
+    if (viewKind_ == ViewKind::Segment)
+        for (int index = 0; index < laneCount(); ++index) {
+            auto* bar = new QFrame(laneHost_);
+            bar->setObjectName(QStringLiteral("timelineLaneResizeBar"));
+            bar->setProperty("laneIndex", index);
+            bar->setCursor(Qt::SplitVCursor);
+            bar->setFocusPolicy(Qt::ClickFocus);
+            bar->setAccessibleName(tr("Resize track height"));
+            bar->installEventFilter(this);
+            auto* line = new HighlightLineOverlay(bar, Qt::Horizontal);
+            line->followEdge(Qt::BottomEdge);
+            line->bindProperty("highlighted");
+            laneResizeBars_.push_back(bar);
+        }
+    syncLaneGeometry();
 }
 
 void TimelineEditorPanel::refreshTimeBar()
@@ -3422,25 +3418,6 @@ void TimelineEditorPanel::rebuildTimelinePage()
     refreshBreadcrumbs();
     const auto selectedClips = canvas_->selectedClipGuids();
     const auto selectedAnchor = canvas_->selectedClipAnchor();
-    qDeleteAll(laneResizeBars_);
-    laneResizeBars_.clear();
-    headerColumn_->rebuildRows();
-    if (viewKind_ == ViewKind::Segment) {
-        for (int index = 0; index < laneCount(); ++index) {
-            if (lanes_[index].group && !lanes_[index].collapsed) continue;
-            auto* bar = new QFrame(laneHost_);
-            bar->setObjectName(QStringLiteral("timelineLaneResizeBar"));
-            bar->setProperty("laneIndex", index);
-            bar->setCursor(Qt::SplitVCursor);
-            bar->setFocusPolicy(Qt::ClickFocus);
-            bar->setAccessibleName(tr("Resize track height"));
-            bar->installEventFilter(this);
-            auto* line = new HighlightLineOverlay(bar, Qt::Horizontal);
-            line->followEdge(Qt::BottomEdge);
-            line->bindProperty("highlighted");
-            laneResizeBars_.push_back(bar);
-        }
-    }
     canvas_->restoreSelectedClips(selectedClips, selectedAnchor);
     if (canvas_->selectedClipGuids().isEmpty()) {
         QSet<QUuid> lanes = selectedLanes_;
@@ -3491,7 +3468,7 @@ void TimelineEditorPanel::refreshLaneChrome()
     if (hasTimeline()) {
         auto lanes = currentLanes();
         if (!std::equal(lanes.begin(), lanes.end(), lanes_.begin(), lanes_.end(),
-                [](const TimelineLane& left, const TimelineLane& right) { return left.sameRow(right); })) {
+                [](const TimelineLane& left, const TimelineLane& right) { return left.samePlace(right); })) {
             rebuild();
             return;
         }
@@ -3514,14 +3491,15 @@ void TimelineEditorPanel::refreshLaneChrome()
 
 void TimelineEditorPanel::syncLaneGeometry()
 {
-    headerColumn_->refreshRows();
+    laneSpans_ = stackTimelineLanes(lanes_, [this](int row) { return laneHeight(row); });
+    headerColumn_->arrangeCells();
     if (viewKind_ == ViewKind::Track) {
         canvas_->setMinimumHeight(0);
         laneHost_->setMinimumHeight(0);
         refreshVerticalRange();
         return;
     }
-    const int contentHeight = laneLayout_->totalSizeHint().height();
+    const int contentHeight = laneSpans_.empty() ? 0 : laneSpans_.back().bottom();
     canvas_->setMinimumHeight(contentHeight);
     laneHost_->setMinimumHeight(contentHeight);
     laneHost_->resize(laneHost_->width(), std::max(contentHeight, scrollArea_->viewport()->height()));
@@ -3531,12 +3509,13 @@ void TimelineEditorPanel::syncLaneGeometry()
 
 void TimelineEditorPanel::updateLaneResizeBars()
 {
-    const auto& metrics = themeManager_->metrics();
-    for (auto* bar : laneResizeBars_) {
-        const auto area = laneRect(bar->property("laneIndex").toInt());
-        bar->setGeometry(0, area.bottom() + 1 - metrics.spacingXSmall,
-            headerColumn_->width() - metrics.borderWidth, metrics.spacingXSmall);
-        bar->setVisible(!area.isEmpty());
+    const int thickness = themeManager_->metrics().spacingXSmall;
+    const TimelineHeaderGrid grid = headerColumn_->grid();
+    for (int index = 0; index < std::ssize(laneResizeBars_); ++index) {
+        QFrame* bar = laneResizeBars_[index];
+        const int left = grid.left(lanes_[index].depth);
+        bar->setGeometry(left, laneRect(index).bottom() + 1 - thickness, headerColumn_->width() - left, thickness);
+        bar->show();
         bar->raise();
     }
 }
@@ -3546,20 +3525,20 @@ void TimelineEditorPanel::finishLaneResize(bool cancel)
     if (!laneResizeDrag_) return;
     const auto drag = *laneResizeDrag_;
     laneResizeDrag_.reset();
-    const auto bar = std::find_if(laneResizeBars_.begin(), laneResizeBars_.end(),
-        [&drag](const QFrame* candidate) { return candidate->property("laneIndex").toInt() == drag.lane; });
-    if (bar == laneResizeBars_.end()) return;
-    (*bar)->releaseMouse();
+    QFrame* bar = laneResizeBars_[drag.lane];
+    bar->releaseMouse();
     if (cancel) {
-        const auto guid = laneGuid(drag.lane);
-        if (drag.storedHeight > 0)
-            laneHeights_.insert(guid, drag.storedHeight);
-        else
-            laneHeights_.remove(guid);
+        laneHeights_ = drag.heights;
         syncLaneGeometry();
         refreshTimelinePaint();
     }
-    QtControlSkin::setSemanticProperty(*bar, "highlighted", (*bar)->underMouse());
+    QtControlSkin::setSemanticProperty(bar, "highlighted", bar->underMouse());
+}
+
+void TimelineEditorPanel::cancelLaneGestures()
+{
+    finishLaneResize(true);
+    headerColumn_->cancelReorder();
 }
 
 int64_t TimelineEditorPanel::contentEndCoordinate() const
@@ -3646,12 +3625,7 @@ void TimelineEditorPanel::showState(ViewKind kind, const QString& text)
     cursorHovered_ = false;
     ToolTip::hideText();
     invalidateModelCache();
-    finishLaneResize(true);
-    qDeleteAll(laneResizeBars_);
-    laneResizeBars_.clear();
     endCursorDrag();
-    if (laneLayout_)
-        clearLayout(laneLayout_);
     viewKind_ = kind;
     applyPresentation();
     refreshTimeBar();

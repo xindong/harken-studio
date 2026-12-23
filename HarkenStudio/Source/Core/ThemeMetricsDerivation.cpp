@@ -176,7 +176,7 @@ void deriveUiMetrics(ThemeMetrics& m, const ThemeMetrics& base, const Scale& s)
 
     auto& timeline = m.timeline;
     timeline.laneHeaderWidth = s.px(200);
-    timeline.laneHeaderMinimumWidth = s.px(140);
+    timeline.laneHeaderMinimumWidth = table.compactColumnWidth * 2;
     timeline.laneHeight = s.px(112);
     timeline.rulerHeight = layout.rowHeight + xSmall;
     timeline.minLabelSpacing = layout.rowHeight * 2;

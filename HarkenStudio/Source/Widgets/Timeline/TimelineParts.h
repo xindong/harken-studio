@@ -18,12 +18,11 @@ struct ProjectItem;
 
 struct TimelineArrivingPart
 {
-    QString number;
     QString name;
-    QString detail;
+    QString origin;
     QIcon icon;
     int depth = 0;
-    bool created = false;
+    int last = 0;
 };
 
 namespace TimelineParts {
@@ -40,8 +39,7 @@ QList<ProjectItem*> withoutNested(const QList<ProjectItem*>& items);
 bool canAdd(const QList<ProjectItem*>& items, const ProjectItem& destination, QString* error);
 bool add(const QList<ProjectItem*>& items, ProjectItem& destination);
 bool place(ProjectItem& item, ProjectItem& track, int64_t start);
-std::vector<TimelineArrivingPart> preview(const QList<ProjectItem*>& items, const ProjectItem& destination,
-                                          const QString& destinationNumber, int depth);
+std::vector<TimelineArrivingPart> preview(const QList<ProjectItem*>& items, const ProjectItem& destination, int depth);
 
 }
 }

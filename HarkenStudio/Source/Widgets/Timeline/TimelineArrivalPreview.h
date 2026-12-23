@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TimelineLanes.h"
 #include "TimelineParts.h"
 
 #include <QWidget>
@@ -13,18 +14,17 @@ class TimelineArrivalPreview final : public QWidget
 public:
     explicit TimelineArrivalPreview(QWidget* parent = nullptr);
 
-    void present(std::vector<TimelineArrivingPart> parts, int top, int numberWidth, int detailLeft);
+    void present(std::vector<TimelineArrivingPart> parts, const TimelineHeaderGrid& grid, int top, int laneLeft);
     const std::vector<TimelineArrivingPart>& parts() const { return parts_; }
 
 protected:
     void paintEvent(QPaintEvent* event) override;
 
 private:
-    int rowHeight() const;
-
     std::vector<TimelineArrivingPart> parts_;
-    int numberWidth_ = 0;
-    int detailLeft_ = 0;
+    std::vector<TimelineLaneSpan> spans_;
+    TimelineHeaderGrid grid_;
+    int laneLeft_ = 0;
 };
 
 }
