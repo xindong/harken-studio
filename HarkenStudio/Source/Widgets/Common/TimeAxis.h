@@ -43,6 +43,7 @@ struct TimeAxisTicks
 
 enum class TimeAxisLabelFormat { Seconds, MinutesSecondsMilliseconds };
 enum class TimeAxisLabelAlignment { Center, AfterTick };
+enum class TimeAxisTickEdge { Bottom, Top };
 
 TimeAxisTicks buildTimeAxisTicks(double start, double span, int width,
     double minimumStep, int maximumDecimals, const QFontMetrics& metrics);
@@ -52,11 +53,12 @@ TimeAxisTicks buildNanosecondTimeAxisTicks(NanosecondPosition start, double span
 QString formatTimeNanoseconds(int64_t nanoseconds, int minimumDecimals = 0, int maximumDecimals = 9);
 QString formatTimeMinutesSecondsMilliseconds(int64_t nanoseconds,
     int minimumDecimals = 3, int maximumDecimals = 3);
-QColor timeAxisTickColor(const QColor& tick, bool major);
+QColor timeAxisTickColor(const QColor& tick, bool major, bool beat = false);
 void drawTimeAxisRuler(QPainter& painter, const QColor& gridColor, const QColor& textColor,
     const ThemeMetrics::TimeAxis& geometry,
     const QRect& bounds, int tickBottom, const TimeAxisTicks& ticks, FontRole role = FontRole::Caption,
-    TimeAxisLabelAlignment alignment = TimeAxisLabelAlignment::Center);
+    TimeAxisLabelAlignment alignment = TimeAxisLabelAlignment::Center,
+    TimeAxisTickEdge edge = TimeAxisTickEdge::Bottom);
 void drawTimeAxisGrid(QPainter& painter, const QColor& majorColor,
     const QRect& bounds, const TimeAxisTicks& ticks, const QColor& minorColor = {},
     const QColor& beatColor = {});

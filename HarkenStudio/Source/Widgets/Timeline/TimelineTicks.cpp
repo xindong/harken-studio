@@ -148,7 +148,8 @@ TimelineTickSet buildMusicalTicks(const SegmentTimeSpec& spec,
     constexpr int64_t minimumStep = TimelineCoordinates::kPpq / 4;
     const int64_t bar = saturatingMul(unit, spec.meterMap.front().numerator);
     const double pixelsPerTick = zoom / double(unit);
-    int64_t labelStep = bar;
+    int64_t labelStep = unit >= minimumStep && double(unit) * pixelsPerTick >= metrics.minLabelSpacing
+        ? unit : bar;
     while ((labelStep < minimumStep || double(labelStep) * pixelsPerTick < metrics.minLabelSpacing)
         && labelStep <= std::numeric_limits<int64_t>::max() / 2)
         labelStep *= 2;
@@ -178,7 +179,7 @@ TimelineTickSet buildMusicalTicks(const SegmentTimeSpec& spec,
         tick.beat = coordinate % unit == 0;
         tick.labeled = coordinate % labelStep == 0;
         if (tick.labeled)
-            tick.label = formatTimelineBar(coordinate, spec);
+            tick.label = formatTimelineBeat(coordinate, spec);
         set.ticks.append(tick);
         if (coordinate > std::numeric_limits<int64_t>::max() - minorStep) break;
         coordinate += minorStep;
@@ -269,6 +270,16 @@ QString formatTimelineBar(int64_t coordinate, const SegmentTimeSpec& spec)
     return index >= 0 ? QString::number(qulonglong(index) + 1) : QString::number(index);
 }
 
+QString formatTimelineBeat(int64_t coordinate, const SegmentTimeSpec& spec)
+{
+    const int64_t unit = timelineCoordinateUnit(spec);
+    const int beats = spec.meterMap.front().numerator;
+    const int64_t position = floorDiv(coordinate, unit) % beats;
+    const int64_t beat = position < 0 ? position + beats : position;
+    const QString bar = formatTimelineBar(coordinate, spec);
+    return beat == 0 ? bar : QStringLiteral("%1.%2").arg(bar).arg(beat + 1);
+}
+
 TimelineTickSet buildTimelineTicks(const SegmentTimeSpec& spec,
                                    int64_t viewOrigin,
                                    int viewOffset,
@@ -292,11 +303,11 @@ TimelineTickSet buildTimelineTicks(const SegmentTimeSpec& spec,
 }
 
 TimelineAxes buildTimelineAxes(const SegmentTimeSpec& spec, const NanosecondPosition& start,
-                               double span, int width, const QFontMetrics& secondsFont,
-                               const QFontMetrics& measuresFont, const ThemeMetrics::Timeline& metrics)
+                               double span, int width, const QFontMetrics& font,
+                               const ThemeMetrics::Timeline& metrics)
 {
-    return {buildSecondsAxis(spec, start, span, width, secondsFont),
-            buildMeasuresAxis(spec, start, span, width, measuresFont, metrics)};
+    return {buildSecondsAxis(spec, start, span, width, font),
+            buildMeasuresAxis(spec, start, span, width, font, metrics)};
 }
 
 }

@@ -92,7 +92,7 @@ TEST(TimelineTicks, TimeLabelsPreserveResolutionAcrossZoomLevels)
             precisions.insert(*precision);
         }
     }
-    EXPECT_EQ(precisions, (QSet<int>{0, 1, 2, 3}));
+    EXPECT_EQ(precisions, (QSet<int>{0, 2, 3}));
     EXPECT_EQ(harken::studio::formatTimeMinutesSecondsMilliseconds(59950000000LL, 1, 1), QStringLiteral("01:00.0"));
     EXPECT_EQ(harken::studio::formatTimeMinutesSecondsMilliseconds(-499999LL, 0), QStringLiteral("00:00"));
     EXPECT_EQ(harken::studio::formatTimeMinutesSecondsMilliseconds(1707317500LL, 0), QStringLiteral("00:01.707"));
@@ -181,7 +181,11 @@ TEST(TimelineTicks, MusicalGridPreservesMeterHierarchyAcrossZoomLevels)
                     EXPECT_EQ(tick.beat, tick.coordinate % beat == 0);
                     EXPECT_EQ(tick.major, tick.coordinate % bar == 0);
                     EXPECT_FALSE(tick.major && !tick.beat);
-                    if (tick.labeled) EXPECT_EQ(tick.coordinate % ticks.majorStep, 0);
+                    if (tick.labeled) {
+                        EXPECT_EQ(tick.coordinate % ticks.majorStep, 0);
+                        EXPECT_TRUE(tick.beat);
+                        EXPECT_EQ(tick.label.contains(QLatin1Char('.')), !tick.major);
+                    }
                     previous = tick.coordinate;
                 }
             }

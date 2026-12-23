@@ -10,6 +10,7 @@
 #include "Widgets/CurveEditor/CurveCanvas.h"
 #include "Widgets/CurveEditor/CurvePresetMenu.h"
 #include "Widgets/CurveEditor/CurveRenderer.h"
+#include "Widgets/Timeline/TimelineRenderer.h"
 
 #include <QContextMenuEvent>
 #include <QKeyEvent>
@@ -355,7 +356,7 @@ void TransitionFadeTimeline::paintRuler(QPainter& painter, const ThemeSnapshot& 
 {
     const QRect ruler = rulerRect();
     const auto& metrics = theme.ui.metrics;
-    painter.fillRect(ruler, theme.domains.timeline.rulerBackground);
+    painter.fillRect(ruler, theme.domains.timeline.rulerMajorBackground);
     painter.setFont(FontManager::instance().getFont(FontRole::Caption));
     const QFontMetrics caption = painter.fontMetrics();
     const QString text = tr("Sync Point");
@@ -383,7 +384,7 @@ void TransitionFadeTimeline::paintLane(QPainter& painter, const ThemeSnapshot& t
     painter.save();
     painter.setClipRect(laneRect(side));
     painter.fillRect(content, theme.domains.timeline.trackBackground);
-    const QColor grid = faded(theme.domains.timeline.grid, 100 / 255.0);
+    const QColor grid = timelineGridColor(theme);
     drawTimeAxisGrid(painter, grid, content, ticks, faded(grid, 0.5));
     paintContent(painter, theme, side);
     paintEdge(painter, theme, side);

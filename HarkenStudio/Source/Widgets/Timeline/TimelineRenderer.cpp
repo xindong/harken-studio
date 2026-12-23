@@ -19,6 +19,8 @@
 namespace harken::studio {
 namespace {
 
+constexpr qreal kGridOpacity = 0.5;
+
 QColor withOpacity(QColor color, qreal opacity)
 {
     color.setAlphaF(color.alphaF() * opacity);
@@ -69,12 +71,14 @@ void drawViewport(QPainter& painter,
     QRegion background(data.viewport);
     for (const TimelineLaneRect& lane : data.laneRects) {
         background -= lane.rect;
-        QColor fill = style.timeline.trackBackground;
+        QColor fill = lane.group ? style.groupBackground : style.timeline.trackBackground;
         if (lane.selected)
             fill = themeStateColor(fill, style.textPrimary, ThemeStateLayer::Hover);
-        if (lane.highlighted)
+        if (lane.highlighted && !lane.group)
             fill = themeStateColor(fill, style.textPrimary, ThemeStateLayer::Emphasis);
         painter.fillRect(lane.rect, fill);
+        if (lane.highlighted && lane.group)
+            painter.fillRect(lane.rect, style.dropTarget);
         if (lane.selected)
             painter.fillRect(lane.rect, withOpacity(style.accent.isValid() ? style.accent : fill, 28 / 255.0));
         if (lane.accent.isValid())
@@ -90,7 +94,7 @@ void drawGrid(QPainter& painter,
               const TimelineStyleView& style,
               const TimelineRenderData& data)
 {
-    const QColor grid = withOpacity(style.timeline.grid, 100 / 255.0);
+    const QColor& grid = style.grid;
     if (!data.timeAxis.ticks.isEmpty()) {
         drawTimeAxisGrid(painter, grid, data.viewport, data.timeAxis,
             withOpacity(grid, 0.5), withOpacity(grid, 0.75));
@@ -149,28 +153,14 @@ void drawMiniature(QPainter& painter, const QVector<TimelineMiniatureBar>& bars,
 
 void drawGroupBands(QPainter& painter, const TimelineStyleView& style, const TimelineRenderData& data)
 {
-    for (const TimelineGroupBand& band : data.groupBands) {
-        painter.fillRect(band.rect, style.groupBackground);
-        if (band.highlighted)
-            painter.fillRect(band.rect, style.dropTarget);
-        drawMiniature(painter, band.bars, style, 200 / 255.0);
-    }
-}
-
-void drawGroupTexts(QPainter& painter, const TimelineStyleView& style, const TimelineRenderData& data)
-{
     painter.save();
     painter.setFont(FontManager::instance().getFont(FontRole::Caption));
     const QFontMetrics metrics(painter.font());
     for (const TimelineGroupBand& band : data.groupBands) {
-        const QString text = metrics.elidedText(band.text, Qt::ElideRight, band.textRect.width());
-        const QRect plate(band.textRect.topLeft(),
-                          QSize(metrics.horizontalAdvance(text) + style.metrics.layout.controlGap, band.textRect.height()));
-        painter.fillRect(plate, style.groupBackground);
-        if (band.highlighted)
-            painter.fillRect(plate, style.dropTarget);
+        drawMiniature(painter, band.bars, style, 90 / 255.0);
         painter.setPen(style.placeholderText);
-        painter.drawText(plate, Qt::AlignVCenter | Qt::AlignLeft, text);
+        painter.drawText(band.textRect, Qt::AlignVCenter | Qt::AlignLeft,
+                         metrics.elidedText(band.text, Qt::ElideRight, band.textRect.width()));
     }
     painter.restore();
 }
@@ -440,6 +430,11 @@ void drawPlaceholder(QPainter& painter,
 
 } // namespace
 
+QColor timelineGridColor(const ThemeSnapshot& theme)
+{
+    return withOpacity(theme.domains.timeline.grid, kGridOpacity);
+}
+
 void TimelineRenderer::drawVerticalLine(QPainter& painter, const QColor& color, int x, const QRect& bounds)
 {
     if (!color.isValid() || bounds.isEmpty())
@@ -560,7 +555,6 @@ void TimelineRenderer::render(QPainter& painter,
             : style.music.cursor, data.editCursor.x, data.viewport);
     if (data.playhead.visible)
         drawCursorLine(painter, style.music.cursor, data.playhead.x, data.viewport);
-    drawGroupTexts(painter, style, data);
     if (data.dropIndicator.visible)
         drawVerticalLine(painter, style.canvasBorder, data.dropIndicator.x, data.viewport);
     if (data.snapGuide.visible) {

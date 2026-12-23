@@ -179,6 +179,7 @@ ThemeSnapshot createBuiltinDarkTheme()
 
     auto& peakColors = domains.meter.peakMeter.colors;
     peakColors.holdLine = QColor(0xE0, 0xE0, 0xE0, 0xEA);
+    peakColors.grid = QColor("#24262A");
 
     auto& peakMetrics = domains.meter.peakMeter.metrics;
     peakMetrics.gradientErrorStop = 6.0 / 102.0;
@@ -229,11 +230,14 @@ ThemeSnapshot createBuiltinDarkTheme()
     domains.blueprint.nodeShellBackground = QColor("#151B27");
     domains.blueprint.nodePortBackground = colors.activated;
     domains.blueprint.nodePortForeground = colors.activatedText;
+    domains.blueprint.gridDot = QColor("#3F4449");
     domains.blueprint.connection = QColor("#646464");
     domains.blueprint.selected = colors.selectedBackground;
     domains.blueprint.shadow = QColor("#3C000000");
 
     domains.timeline.entry = QColor(0xFF, 0xCA, 0x28);
+    domains.timeline.rulerMajorBackground = QColor("#1B1D20");
+    domains.timeline.rulerMinorBackground = QColor("#1B1D20");
     domains.timeline.exit = colors.error;
     domains.timeline.clip = QColor(54, 105, 168);
     domains.timeline.emergenceMarker = QColor(255, 190, 64);
@@ -297,7 +301,7 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.inputBorder = QColor("#8D9EAF");
     colors.dropdownBorder = colors.inputBorder;
     colors.tableBorder = colors.inputBorder;
-    colors.borderTick = QColor("#B9C5D1");
+    colors.borderTick = QColor("#939FAB");
     colors.scrollbarThumb = colors.borderPanel;
     colors.scrollbarTrack = Qt::transparent;
     colors.sliderTrack = QColor("#D3DBE4");
@@ -345,6 +349,7 @@ ThemeSnapshot createBuiltinLightTheme()
 
     auto& peak = meter.peakMeter.colors;
     peak.holdLine = QColor("#E0334557");
+    peak.grid = QColor("#B9C5D1");
 
     auto& spectrum = meter.spectrumMeter.colors;
     spectrum.peakLine = QColor("#A0506174");
@@ -362,8 +367,8 @@ ThemeSnapshot createBuiltinLightTheme()
     auto& curve = domains.curve.colors;
     curve.attenuationVolume = QColor("#915A18");
     curve.attenuationPitch = QColor("#326EB4");
-    meter.interaction.colors.crosshair = colors.borderTick;
-    curve.crosshair = colors.borderTick;
+    curve.crosshair = QColor("#B9C5D1");
+    meter.interaction.colors.crosshair = curve.crosshair;
 
 
     auto& node = domains.nodeGraphNode;
@@ -375,12 +380,15 @@ ThemeSnapshot createBuiltinLightTheme()
     blueprint.nodeShellBackground = QColor("#C8D3E1");
     blueprint.nodePortBackground = colors.activated;
     blueprint.nodePortForeground = colors.activatedText;
+    blueprint.gridDot = QColor("#B9C5D1");
     blueprint.connection = QColor("#74859A");
     blueprint.selected = colors.selectedBackground;
     blueprint.shadow = QColor("#22304458");
 
     auto& timeline = domains.timeline;
     timeline.entry = QColor("#A88214");
+    timeline.rulerMajorBackground = QColor("#F4F7FA");
+    timeline.rulerMinorBackground = QColor("#D3DCE6");
     timeline.exit = colors.error;
     timeline.clip = QColor("#C6DDF0");
     timeline.emergenceMarker = QColor("#AF7915");

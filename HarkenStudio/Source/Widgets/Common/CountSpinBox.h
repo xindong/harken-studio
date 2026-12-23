@@ -34,7 +34,7 @@ private:
 
     QToolButton* decrease_ = nullptr;
     QToolButton* increase_ = nullptr;
-    int gap_ = 0;
+    int stepperExtent_ = 0;
 };
 
 }

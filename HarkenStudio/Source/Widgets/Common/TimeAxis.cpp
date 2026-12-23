@@ -151,10 +151,14 @@ TimeAxisTicks buildNanosecondTimeAxisTicks(NanosecondPosition start, double span
         return static_cast<int64_t>(std::clamp(
             tickStep(std::max(double(std::max<int64_t>(1, minimumStep)), span * labelWidth / width)), 1.0, 5e18));
     };
+    const auto labelDecimals = [format](int64_t step) {
+        const int decimals = axisDecimalsForStep(double(step) / 1e9, 3);
+        return format == TimeAxisLabelFormat::MinutesSecondsMilliseconds && decimals == 1 ? 2 : decimals;
+    };
     int64_t majorStep = stepForDecimals(0);
     if (format == TimeAxisLabelFormat::MinutesSecondsMilliseconds) {
         for (;;) {
-            const int64_t nextStep = stepForDecimals(axisDecimalsForStep(double(majorStep) / 1e9, 3));
+            const int64_t nextStep = stepForDecimals(labelDecimals(majorStep));
             if (nextStep <= majorStep)
                 break;
             majorStep = nextStep;
@@ -163,7 +167,7 @@ TimeAxisTicks buildNanosecondTimeAxisTicks(NanosecondPosition start, double span
     const int64_t minorStep = majorStep >= 5 && majorStep / 5 >= minimumStep ? majorStep / 5 : majorStep;
     result.majorStep = double(majorStep) / 1e9;
     result.minorStep = double(minorStep) / 1e9;
-    const int decimals = axisDecimalsForStep(result.majorStep, 3);
+    const int decimals = labelDecimals(majorStep);
     const int64_t remainder = start.nanoseconds % minorStep;
     const int64_t offset = remainder < 0 ? -remainder
         : remainder > 0 ? minorStep - remainder : start.fraction > 0.0 ? minorStep : 0;
@@ -201,19 +205,24 @@ TimeAxisTicks buildNanosecondTimeAxisTicks(NanosecondPosition start, double span
 void drawTimeAxisRuler(QPainter& painter, const QColor& gridColor, const QColor& textColor,
     const ThemeMetrics::TimeAxis& geometry,
     const QRect& bounds, int tickBottom, const TimeAxisTicks& ticks, FontRole role,
-    TimeAxisLabelAlignment alignment)
+    TimeAxisLabelAlignment alignment, TimeAxisTickEdge edge)
 {
     painter.save();
     painter.setClipRect(bounds, Qt::IntersectClip);
     painter.setRenderHint(QPainter::Antialiasing, false);
     const QFont font = FontManager::instance().getFont(role);
     const QFontMetrics metrics(font, painter.device());
+    const bool hanging = edge == TimeAxisTickEdge::Top;
+    const QRect labels = hanging ? bounds.adjusted(0, geometry.minorTickLength, 0, 0)
+                                 : bounds.adjusted(0, 0, 0, -geometry.majorTickLength);
     int lastLabelRight = bounds.left();
     for (const auto& tick : ticks.ticks) {
         const int x = bounds.left() + tick.pixel;
-        painter.setPen(timeAxisTickColor(gridColor, tick.major));
-        const int tickHeight = tick.major ? geometry.majorTickLength : geometry.minorTickLength;
-        painter.drawLine(x, tickBottom + 1 - tickHeight, x, tickBottom);
+        painter.setPen(timeAxisTickColor(gridColor, tick.major, tick.beat));
+        const int tickHeight = tick.major ? geometry.majorTickLength
+            : tick.beat ? (geometry.majorTickLength + geometry.minorTickLength) / 2 : geometry.minorTickLength;
+        const int tickTop = hanging ? bounds.top() : tickBottom + 1 - tickHeight;
+        painter.drawLine(x, tickTop, x, tickTop + tickHeight - 1);
         if (tick.label.isEmpty())
             continue;
         const int textWidth = metrics.horizontalAdvance(tick.label);
@@ -224,7 +233,7 @@ void drawTimeAxisRuler(QPainter& painter, const QColor& gridColor, const QColor&
         if (left >= lastLabelRight + padding && left + textWidth <= bounds.right() - padding) {
             painter.setFont(font);
             painter.setPen(textColor);
-            painter.drawText(QRect(left, bounds.top(), textWidth, bounds.height() - geometry.majorTickLength),
+            painter.drawText(QRect(left, labels.top(), textWidth, labels.height()),
                 Qt::AlignLeft | Qt::AlignVCenter, tick.label);
             lastLabelRight = left + textWidth;
         }
@@ -232,11 +241,11 @@ void drawTimeAxisRuler(QPainter& painter, const QColor& gridColor, const QColor&
     painter.restore();
 }
 
-QColor timeAxisTickColor(const QColor& tick, bool major)
+QColor timeAxisTickColor(const QColor& tick, bool major, bool beat)
 {
     QColor color = tick;
     if (!major)
-        color.setAlphaF(color.alphaF() * 0.5);
+        color.setAlphaF(color.alphaF() * (beat ? 0.75 : 0.5));
     return color;
 }
 

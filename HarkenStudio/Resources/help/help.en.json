@@ -447,7 +447,7 @@
     },
     "timeline.ruler": {
       "title": "Timeline Ruler",
-      "body": "Zero is Entry, the first beat of the body. Content before Entry has negative time, and bars count back from -1. The menu in the corner shows seconds, bars, or both; the grid and snapping follow the main scale.\n\nDragging Entry leaves the content in place and moves zero. A hollow Exit handle follows the end of the content; moving it fixes its position, and Follow Content in its context menu makes it follow again. Content after Exit is the tail."
+      "body": "Zero is Entry, the first beat of the body. Content before Entry has negative time, and bars count back from -1. Zoomed in, the bar scale labels every beat as bar.beat. The menu in the corner shows seconds, bars, or both; the grid and snapping follow the main scale.\n\nDragging Entry leaves the content in place and moves zero. A hollow Exit handle follows the end of the content; moving it fixes its position, and Follow Content in its context menu makes it follow again. Content after Exit is the tail."
     },
     "timeline.tempo": {
       "title": "Tempo",
@@ -455,7 +455,7 @@
     },
     "timeline.parts": {
       "title": "Parts",
-      "body": "Each part of a Segment has its own row, numbered like the object tree. A Container is a group of parts that expands and collapses; the text on its right says how it chooses and, when it has a None row, which values are silent. The group is also silent for Variable values that no row matches. Under each part in a group is the condition it plays under; Not used means no list row points to it.\n\nHold Ctrl or Shift to select several parts, then use New Parent Container in the context menu to group them. Parts are reordered within their group, by dragging or with Alt+Up and Alt+Down."
+      "body": "Each part of a Segment has its own row, numbered like the object tree. A Container is a group of parts that expands and collapses, previewing each part while collapsed; the text on its right says how it chooses and, when it has a None row, which values are silent. The group is also silent for Variable values that no row matches. Under each part in a group is the condition it plays under; Not used means no list row points to it.\n\nHold Ctrl or Shift to select several parts, then use New Parent Container in the context menu to group them. Parts are reordered within their group, by dragging or with Alt+Up and Alt+Down."
     },
     "timeline.clips": {
       "title": "Timeline Clips",

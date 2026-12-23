@@ -620,6 +620,13 @@ TEST_F(MusicAuthoringTest, CountsStepAndTypeBetweenEndlessAndNumbers)
     count.clearFocus();
     EXPECT_EQ(count.value(), 9);
     EXPECT_EQ(commits, 1);
+
+    count.setMinimum(1);
+    count.setCount(4);
+    type(QStringLiteral("Inf"));
+    EXPECT_EQ(count.value(), 4);
+    count.stepBy(-10);
+    EXPECT_EQ(count.value(), 1);
 }
 
 TEST_F(MusicAuthoringTest, NoneRowsAreMatchedAndEditedLikeOthers)

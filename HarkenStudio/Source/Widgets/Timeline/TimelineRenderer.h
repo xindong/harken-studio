@@ -35,6 +35,7 @@ struct TimelineStyleView
     QColor accent;
     QColor textPrimary;
     QColor lasso;
+    QColor grid;
     QColor groupBackground;
     QColor dropTarget;
     DomainColors::Timeline timeline;
@@ -44,9 +45,12 @@ struct TimelineStyleView
     ThemeMetrics metrics;
 };
 
+QColor timelineGridColor(const ThemeSnapshot& theme);
+
 struct TimelineLaneRect
 {
     QRect rect;
+    bool group = false;
     bool highlighted = false;
     bool selected = false;
     QColor accent;
@@ -60,11 +64,9 @@ struct TimelineMiniatureBar
 
 struct TimelineGroupBand
 {
-    QRect rect;
     QRect textRect;
     QString text;
     QVector<TimelineMiniatureBar> bars;
-    bool highlighted = false;
 };
 
 struct TimelineGridLine

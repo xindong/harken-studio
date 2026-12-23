@@ -54,11 +54,13 @@ bool resolveThemeColors(ThemeSnapshot& theme, const QVector<ThemeColorRole>& rol
         for (const auto& binding : role.bindings)
         {
             QColor color = *source;
-            if (binding.alpha)
+            const auto& alpha = theme.colorScheme == ThemeColorScheme::Light && binding.lightAlpha
+                ? binding.lightAlpha : binding.alpha;
+            if (alpha)
             {
-                if (*binding.alpha < 0 || *binding.alpha > 255)
+                if (*alpha < 0 || *alpha > 255)
                     return false;
-                color.setAlphaF(color.alphaF() * *binding.alpha / 255.0);
+                color.setAlphaF(color.alphaF() * *alpha / 255.0);
             }
             if (!applyThemeColor(theme, binding.target, color))
                 return false;

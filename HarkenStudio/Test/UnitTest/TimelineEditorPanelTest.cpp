@@ -13,6 +13,7 @@
 #include "Components/VTrack.h"
 #include "Components/VSegment.h"
 #include "Components/VSelection.h"
+#include "Core/ThemeManager.h"
 #include "Core/Timeline/TimelineCoordinates.h"
 #include "Core/Timeline/TimelineEditing.h"
 #include "ProjectManager.h"
@@ -33,6 +34,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPointer>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 
 #include <algorithm>
@@ -479,6 +481,77 @@ protected:
     harken::studio::ProjectItem* last_ = nullptr;
     std::unique_ptr<harken::studio::TimelineEditorPanel> panel_;
 };
+
+TEST_F(TimelinePartsTest, ScalesReadTheSameWhicheverOneIsPrimary)
+{
+    using Mode = harken::studio::TimelineEditorPanel::AxisMode;
+    const auto labels = [](const harken::studio::TimeAxisTicks& axis) {
+        QStringList texts;
+        for (const auto& tick : axis.ticks)
+            if (!tick.label.isEmpty()) texts.append(QStringLiteral("%1 %2").arg(tick.pixel).arg(tick.label));
+        return texts;
+    };
+    for (const double zoom : {100.0, 700.0, 4000.0}) {
+        SCOPED_TRACE(zoom);
+        panel_->setZoomPercent(zoom);
+        panel_->setAxisMode(Mode::SecondsWithMeasureBeats);
+        const QStringList seconds = labels(panel_->timeTicks());
+        const QStringList measures = labels(panel_->secondaryTicks());
+        EXPECT_FALSE(seconds.isEmpty());
+        EXPECT_FALSE(measures.isEmpty());
+        panel_->setAxisMode(Mode::MeasureBeatsWithSeconds);
+        EXPECT_EQ(labels(panel_->secondaryTicks()), seconds);
+        EXPECT_EQ(labels(panel_->timeTicks()), measures);
+    }
+}
+
+TEST_F(TimelinePartsTest, EveryRowShowsTheGridTheMarkersAndTheCursor)
+{
+    auto* canvas = panel_->findChild<harken::studio::TimelineCanvas*>("timelineLaneViewport");
+    ASSERT_NE(canvas, nullptr);
+    panel_->setEditCursor(1920 * 2, true);
+    panel_->setEditCursorVisible(true);
+    const auto theme = harken::studio::ThemeManager::instance().snapshot();
+    for (const bool collapsed : {false, true}) {
+        SCOPED_TRACE(collapsed);
+        panel_->setGroupCollapsed(group_->guid(), collapsed);
+        drainEvents();
+        const QImage image = canvas->grab().toImage();
+        const auto ticks = panel_->timeTicks().ticks;
+        const auto tick = std::find_if(ticks.rbegin(), ticks.rend(),
+            [&](const auto& candidate) { return candidate.major && candidate.pixel < image.width() - 2; });
+        ASSERT_NE(tick, ticks.rend());
+        for (int lane = 0; lane < panel_->laneCount(); ++lane) {
+            SCOPED_TRACE(lane);
+            const int y = panel_->laneRect(lane).center().y();
+            if (y >= image.height()) break;
+            EXPECT_EQ(image.pixelColor(panel_->viewportPixelAtCoordinate(0, 0), y), theme->domains.timeline.entry);
+            EXPECT_EQ(image.pixelColor(panel_->viewportPixelAtCoordinate(0, 1920 * 2), y), theme->domains.music.cursor);
+            EXPECT_NE(image.pixelColor(tick->pixel, y), image.pixelColor(tick->pixel + 2, y));
+        }
+    }
+}
+
+TEST_F(TimelinePartsTest, RulerTicksKeepTheExactGridColor)
+{
+    auto& themes = harken::studio::ThemeManager::instance();
+    const auto restore = qScopeGuard([&] { themes.cancelAppearancePreview(); });
+    const QColor color(255, 0, 255);
+    auto look = themes.appearance();
+    look.colors[look.themeId][look.paletteId].insert(QStringLiteral("global.component.grid"), color);
+    ASSERT_TRUE(themes.previewAppearance(look).ok());
+    drainEvents();
+    auto* ruler = panel_->findChild<harken::studio::TimelineRuler*>();
+    ASSERT_NE(ruler, nullptr);
+    const QImage image = ruler->grab().toImage();
+    int exact = 0;
+    for (const auto& tick : panel_->timeTicks().ticks) {
+        const int x = panel_->laneHeaderWidth() + tick.pixel;
+        if (!tick.major || x >= image.width()) continue;
+        for (int y = 0; y < image.height(); ++y) exact += image.pixelColor(x, y) == color;
+    }
+    EXPECT_GT(exact, 0);
+}
 
 TEST_F(TimelinePartsTest, LanesFollowTheTreeAndCollapsedGroupsOpenForTheirParts)
 {

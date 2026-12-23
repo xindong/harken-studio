@@ -447,7 +447,7 @@
     },
     "timeline.ruler": {
       "title": "Timeline Ruler",
-      "body": "0 点是 Entry，也就是正文的第一拍。Entry 之前的内容位于负时间，小节从 -1 往回数。左上角的菜单选择按时间、按小节，或两种刻度一起显示；网格与吸附跟随主刻度。\n\n拖动 Entry 时内容留在原处，移动的是 0 点。Exit 为空心手柄时跟随内容末尾；移动它之后位置固定，右键菜单中的 Follow Content 可以恢复跟随。Exit 之后的内容是尾音。"
+      "body": "0 点是 Entry，也就是正文的第一拍。Entry 之前的内容位于负时间，小节从 -1 往回数。放大后，小节刻度会标出每一拍，写作“小节.拍”。左上角的菜单选择按时间、按小节，或两种刻度一起显示；网格与吸附跟随主刻度。\n\n拖动 Entry 时内容留在原处，移动的是 0 点。Exit 为空心手柄时跟随内容末尾；移动它之后位置固定，右键菜单中的 Follow Content 可以恢复跟随。Exit 之后的内容是尾音。"
     },
     "timeline.tempo": {
       "title": "Tempo",
@@ -455,7 +455,7 @@
     },
     "timeline.parts": {
       "title": "Parts",
-      "body": "Segment 的每条声部占一行，编号与对象树一致。Container 是一组可以展开、收起的声部，右侧写明它怎样选择；有 None 行时，还写明在哪些取值下不发声。Variable 的取值没有对应的行时，这一组同样不发声。组内每条声部下面写明自己在什么条件下播放，Not used 表示没有任何列表行指向它。\n\n按住 Ctrl 或 Shift 可选中多条声部，在右键菜单中用 New Parent Container 把它们合成一组。声部只能在同一组内拖动排序，也可以用 Alt+Up、Alt+Down。"
+      "body": "Segment 的每条声部占一行，编号与对象树一致。Container 是一组可以展开、收起的声部，收起后依次预览每条声部；右侧写明它怎样选择；有 None 行时，还写明在哪些取值下不发声。Variable 的取值没有对应的行时，这一组同样不发声。组内每条声部下面写明自己在什么条件下播放，Not used 表示没有任何列表行指向它。\n\n按住 Ctrl 或 Shift 可选中多条声部，在右键菜单中用 New Parent Container 把它们合成一组。声部只能在同一组内拖动排序，也可以用 Alt+Up、Alt+Down。"
     },
     "timeline.clips": {
       "title": "Timeline Clips",

@@ -3,13 +3,13 @@
 #include "Core/Components/VSegment.h"
 #include "Core/ProjectTypes.h"
 #include "Core/ThemeLayout.h"
+#include "Widgets/Common/CountSpinBox.h"
 #include "Widgets/Common/DecimalSpinBox.h"
 
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QSignalBlocker>
-#include <QSpinBox>
 
 namespace harken::studio {
 namespace {
@@ -36,11 +36,10 @@ TimelineTimeBar::TimelineTimeBar(ThemeManager& theme, QWidget* parent)
     tempo_->setKeyboardTracking(false);
     tempoLabel->setBuddy(tempo_);
     auto* signatureLabel = new QLabel(tr("Time Signature"), this);
-    numerator_ = new QSpinBox(this);
+    numerator_ = new CountSpinBox(this);
     numerator_->setObjectName(QStringLiteral("timelineTimeSignatureNumerator"));
     numerator_->setAccessibleName(tr("Time Signature Numerator"));
     numerator_->setRange(1, TimeSettings::kMaxNumerator);
-    numerator_->setKeyboardTracking(false);
     signatureLabel->setBuddy(numerator_);
     auto* slash = new QLabel(QStringLiteral("/"), this);
     denominator_ = new QComboBox(this);
@@ -74,9 +73,8 @@ void TimelineTimeBar::display(const ProjectItem& segment)
 {
     settings_ = segment.comp<VSegment>()->time;
     const QSignalBlocker tempoBlocker(tempo_);
-    const QSignalBlocker numeratorBlocker(numerator_);
     tempo_->setValue(settings_.tempo());
-    numerator_->setValue(settings_.numerator);
+    numerator_->setCount(static_cast<uint32_t>(settings_.numerator));
     denominator_->setCurrentIndex(denominator_->findData(settings_.denominator));
 }
 

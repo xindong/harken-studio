@@ -162,12 +162,13 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("header.secondary"), std::nullopt},
          }},
         {QStringLiteral("global.component.grid"),
-         QStringLiteral("Scale ticks and coordinate grids in timelines, curves and waveform views, and the default grid color in meters."),
+         QStringLiteral("Scale ticks and coordinate grids in timelines, curves and waveform views."),
          {
              {QStringLiteral("border.tick"), std::nullopt},
-             {QStringLiteral("curve.grid"), 100},
-             {QStringLiteral("waveform.grid"), std::nullopt},
-             {QStringLiteral("waveform.dbScale.grid"), 100},
+             {QStringLiteral("curve.grid"), 36, 61},
+             {QStringLiteral("waveform.rulerTick"), std::nullopt},
+             {QStringLiteral("waveform.grid"), 93, 155},
+             {QStringLiteral("waveform.dbScale.grid"), 36, 61},
              {QStringLiteral("timeline.grid"), std::nullopt},
              {QStringLiteral("music.beatGridMajor"), 48},
              {QStringLiteral("music.beatGridMinor"), 18},
@@ -414,6 +415,11 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("tool.converted"), std::nullopt},
          }},
+        {QStringLiteral("local.waveform.ruler"),
+         QStringLiteral("Time ruler above the waveform in the source editor."),
+         {
+             {QStringLiteral("waveform.timeRulerBackground"), std::nullopt},
+         }},
         {QStringLiteral("local.waveform.level.quiet"),
          QStringLiteral("Low-amplitude portions of level-colored waveforms, including Blueprint node previews."),
          {
@@ -522,6 +528,16 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          QStringLiteral("The high end of the spectrogram heatmap, reached at 0 dBFS."),
          {
              {QStringLiteral("meter.spectrogram.gradientHigh"), std::nullopt},
+         }},
+        {QStringLiteral("local.timeline.ruler.background.major"),
+         QStringLiteral("Main scale of the timeline ruler, with its labels and marker handles, and the ruler of the Transition fade editor."),
+         {
+             {QStringLiteral("timeline.rulerMajorBackground"), std::nullopt},
+         }},
+        {QStringLiteral("local.timeline.ruler.background.minor"),
+         QStringLiteral("Second scale above it, when the timeline ruler shows both seconds and bars."),
+         {
+             {QStringLiteral("timeline.rulerMinorBackground"), std::nullopt},
          }},
         {QStringLiteral("local.timeline.track.background.header"),
          QStringLiteral("Timeline track header rows."),

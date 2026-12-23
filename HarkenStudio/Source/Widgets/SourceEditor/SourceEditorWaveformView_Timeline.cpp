@@ -328,6 +328,7 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
     const QFontMetrics metrics(painter.font(), painter.device());
     const auto& waveStyle = theme->domains.waveform;
     painter.fillRect(0, 0, width(), rulerHeight, waveStyle.rulerBackground);
+    painter.fillRect(plot.left(), 0, plot.width(), rulerHeight, waveStyle.timeRulerBackground);
     painter.fillRect(0, rulerHeight, axisWidth, plot.height(), waveStyle.rulerBackground);
     painter.fillRect(plot.right() + 1, rulerHeight, width() - plot.right() - 1, plot.height(), waveStyle.rulerBackground);
     painter.fillRect(0, plot.bottom() + 1, width(), height() - plot.bottom() - 1, waveStyle.rulerBackground);
@@ -335,7 +336,7 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
     AmbientLightLayer::excludeArea(painter, plot, rect());
 
     const auto timeTicks = timeAxisTicks();
-    drawTimeAxisRuler(painter, waveStyle.grid, colors.textSecondary, timeAxisMetrics(),
+    drawTimeAxisRuler(painter, waveStyle.rulerTick, colors.textSecondary, timeAxisMetrics(),
         QRect(plot.left(), 0, plot.width(), rulerHeight), rulerHeight - theme->ui.metrics.borderWidth - 1, timeTicks);
     drawTimeAxisGrid(painter, waveStyle.dbScale.grid, plot, timeTicks);
 

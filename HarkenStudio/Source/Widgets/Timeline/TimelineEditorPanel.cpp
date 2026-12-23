@@ -508,14 +508,10 @@ int TimelineEditorPanel::laneHeight(int index) const
 {
     const auto& metrics = themeManager_->metrics();
     const TimelineLane* row = lane(index);
-    if (row && row->group) {
-        const int captionHeight = QFontMetrics(FontManager::instance().getFont(FontRole::Caption)).height();
-        const int height = std::max(metrics.table.rowHeight,
-            QFontMetrics(FontManager::instance().getFont(FontRole::Body)).height()
-                + (row->condition.isEmpty() ? 0 : captionHeight) + metrics.table.cellPaddingY * 2) + metrics.borderWidth;
-        return row->collapsed ? height + std::clamp(row->parts * metrics.layout.controlGap,
-            metrics.table.rowHeight, metrics.timeline.laneHeight) : height;
-    }
+    const bool group = row && row->group;
+    const int groupHeight = metrics.table.rowHeight + metrics.borderWidth + (!group || row->condition.isEmpty() ? 0
+        : QFontMetrics(FontManager::instance().getFont(FontRole::Caption)).height());
+    if (group && !row->collapsed) return groupHeight;
     const int collapseHeight = std::max(metrics.table.rowHeight,
         headerColumn_->fontMetrics().height() + metrics.table.cellPaddingY * 2 + metrics.borderWidth);
     const int minimum = TimelineRenderer::clipTitleHeight(metrics)
@@ -524,6 +520,7 @@ int TimelineEditorPanel::laneHeight(int index) const
     const int height = int(std::lround(std::min(double(QWIDGETSIZE_MAX),
         laneHeights_.value(laneGuid(index), metrics.timeline.laneHeight / scale)
             * scale * segmentVerticalZoom_)));
+    if (group) return std::max(height, groupHeight);
     return height <= std::max(minimum, collapseHeight) ? minimum : height;
 }
 
@@ -786,8 +783,13 @@ int64_t TimelineEditorPanel::clipDuration(int laneIndex, int clipIndex) const
 
 std::optional<int64_t> TimelineEditorPanel::clipSourceDuration(int laneIndex, int clipIndex) const
 {
+    return sourceDuration(clipTarget(laneIndex, clipIndex), laneIndex);
+}
+
+std::optional<int64_t> TimelineEditorPanel::sourceDuration(const ProjectItem* target, int laneIndex) const
+{
     QSet<QUuid> visiting;
-    const auto source = sourceSpan(clipTarget(laneIndex, clipIndex), visiting);
+    const auto source = sourceSpan(target, visiting);
     if (!source) return std::nullopt;
     const auto duration = TimelineCoordinates::fromNanoseconds(*source, effectiveTimeSpec(laneIndex));
     return duration && duration.value > 0 ? std::optional<int64_t>(duration.value) : std::nullopt;
@@ -976,22 +978,18 @@ const TimelineAxes& TimelineEditorPanel::axes() const
     const NanosecondPosition start{viewStart_.nanoseconds - previewedOrigin(), viewStart_.fraction};
     const double span = viewSpan();
     const int width = canvas_->width();
-    const bool timePrimary = !hasMeasureBeatsPrimaryAxis();
-    const QFontMetrics secondsFont(FontManager::instance().getFont(
-        timePrimary ? FontRole::Body : FontRole::Caption), canvas_);
-    const QFontMetrics measuresFont(FontManager::instance().getFont(
-        timePrimary ? FontRole::Caption : FontRole::Body), canvas_);
+    const QFontMetrics font(FontManager::instance().getFont(FontRole::Body), canvas_);
     const auto time = effectiveTimeSpec(0);
     const auto& spacing = timelineMetrics();
     if (!axesCache_ || axesCache_->start.nanoseconds != start.nanoseconds
         || axesCache_->start.fraction != start.fraction
         || axesCache_->span != span || axesCache_->width != width
-        || axesCache_->secondsFont != secondsFont || axesCache_->measuresFont != measuresFont
+        || axesCache_->font != font
         || axesCache_->time != time || axesCache_->labelSpacing != spacing.minLabelSpacing
         || axesCache_->tickSpacing != spacing.minTickSpacing)
-        axesCache_ = AxesCache{start, span, width, secondsFont, measuresFont, time,
+        axesCache_ = AxesCache{start, span, width, font, time,
             spacing.minLabelSpacing, spacing.minTickSpacing,
-            buildTimelineAxes(time, start, span, width, secondsFont, measuresFont, spacing)};
+            buildTimelineAxes(time, start, span, width, font, spacing)};
     return axesCache_->axes;
 }
 
@@ -3429,7 +3427,7 @@ void TimelineEditorPanel::rebuildTimelinePage()
     headerColumn_->rebuildRows();
     if (viewKind_ == ViewKind::Segment) {
         for (int index = 0; index < laneCount(); ++index) {
-            if (!isTrackLane(index)) continue;
+            if (lanes_[index].group && !lanes_[index].collapsed) continue;
             auto* bar = new QFrame(laneHost_);
             bar->setObjectName(QStringLiteral("timelineLaneResizeBar"));
             bar->setProperty("laneIndex", index);

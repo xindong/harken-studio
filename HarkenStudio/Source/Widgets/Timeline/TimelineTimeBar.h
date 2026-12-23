@@ -6,11 +6,11 @@
 
 class QComboBox;
 class QDoubleSpinBox;
-class QSpinBox;
 
 namespace harken::studio {
 
 struct ProjectItem;
+class CountSpinBox;
 class ThemeManager;
 
 class TimelineTimeBar final : public QWidget
@@ -28,7 +28,7 @@ signals:
 private:
     TimeSettings settings_;
     QDoubleSpinBox* tempo_ = nullptr;
-    QSpinBox* numerator_ = nullptr;
+    CountSpinBox* numerator_ = nullptr;
     QComboBox* denominator_ = nullptr;
 };
 

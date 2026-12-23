@@ -114,6 +114,7 @@ public:
     int64_t clipStart(int laneIndex, int clipIndex) const;
     int64_t clipDuration(int laneIndex, int clipIndex) const;
     std::optional<int64_t> clipSourceDuration(int laneIndex, int clipIndex) const;
+    std::optional<int64_t> sourceDuration(const ProjectItem* target, int laneIndex) const;
     QSet<QUuid> selectedClipGuids() const;
     QUuid selectedClipAnchor() const;
     int findLaneOfClip(const QUuid& guid) const;
@@ -297,8 +298,7 @@ private:
         NanosecondPosition start;
         double span;
         int width;
-        QFontMetrics secondsFont;
-        QFontMetrics measuresFont;
+        QFontMetrics font;
         SegmentTimeSpec time;
         int labelSpacing;
         int tickSpacing;

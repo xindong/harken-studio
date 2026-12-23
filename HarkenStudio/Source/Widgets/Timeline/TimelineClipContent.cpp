@@ -27,6 +27,20 @@ TimelineMiniature miniatureOf(const ProjectItem& owner)
     return miniature;
 }
 
+TimelineMiniature overviewOf(const ProjectItem& owner)
+{
+    std::vector<TimelineMiniature::Span> spans = miniatureOf(owner).spans;
+    std::sort(spans.begin(), spans.end(), [](const auto& a, const auto& b) { return a.start < b.start; });
+    TimelineMiniature overview{{}, 1};
+    for (const auto& span : spans) {
+        if (!overview.spans.empty() && span.start <= overview.spans.back().end)
+            overview.spans.back().end = std::max(overview.spans.back().end, span.end);
+        else
+            overview.spans.push_back({span.start, span.end, 0, {}});
+    }
+    return overview;
+}
+
 UnplayedPickup unplayedPickupOf(const ProjectItem& target, PlatformScope scope)
 {
     if (const auto* segment = target.comp<VSegment>()) {

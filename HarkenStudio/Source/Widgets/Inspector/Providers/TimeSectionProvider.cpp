@@ -6,6 +6,7 @@
 #include "Core/ProjectManager.h"
 #include "Core/QtControlSkin.h"
 #include "Core/ThemeLayout.h"
+#include "Widgets/Common/CountSpinBox.h"
 #include "Widgets/Common/DecimalSpinBox.h"
 #include "Widgets/Inspector/TimeFieldSchema.h"
 #include "Widgets/Shared/InspectorFormRow.h"
@@ -39,15 +40,17 @@ public:
         tempo_->setDecimals(tempo.decimals);
         tempo_->setAccessibleName(tempo.label);
         tempo_->setToolTip(tr("Quarter notes per minute"));
-        prepareSpinBox(tempo_);
+        tempo_->setKeyboardTracking(false);
+        tempo_->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        tempo_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        QtControlSkin::setSemanticProperty(tempo_, "fieldRole", QStringLiteral("inspectorValue"));
 
         signature_ = new QWidget(this);
         signature_->setObjectName(QStringLiteral("prop_timeSignature"));
-        numerator_ = new QSpinBox(signature_);
+        numerator_ = new CountSpinBox(signature_);
         numerator_->setObjectName(QStringLiteral("prop_timeSignatureNumerator"));
         numerator_->setRange(1, TimeSettings::kMaxNumerator);
         numerator_->setAccessibleName(tr("Time Signature Numerator"));
-        prepareSpinBox(numerator_);
         auto* slash = new QLabel(QStringLiteral("/"), signature_);
         slash->setProperty("roValue", true);
         denominator_ = new QComboBox(signature_);
@@ -103,14 +106,6 @@ public:
     }
 
 private:
-    static void prepareSpinBox(QAbstractSpinBox* spin)
-    {
-        spin->setKeyboardTracking(false);
-        spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
-        spin->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        QtControlSkin::setSemanticProperty(spin, "fieldRole", QStringLiteral("inspectorValue"));
-    }
-
     void commitSignature()
     {
         commit({{QStringLiteral("timeSignature"),
@@ -133,10 +128,9 @@ private:
         const auto* segment = item_ ? item_->comp<VSegment>() : nullptr;
         if (!segment) return;
         const QSignalBlocker tempoBlocker(tempo_);
-        const QSignalBlocker numeratorBlocker(numerator_);
         const QSignalBlocker denominatorBlocker(denominator_);
         tempo_->setValue(segment->time.tempo());
-        numerator_->setValue(segment->time.numerator);
+        numerator_->setCount(static_cast<uint32_t>(segment->time.numerator));
         denominator_->setCurrentIndex(denominator_->findData(segment->time.denominator));
     }
 
@@ -145,7 +139,7 @@ private:
     InspectorFormRow signatureRow_;
     DecimalSpinBox* tempo_ = nullptr;
     QWidget* signature_ = nullptr;
-    QSpinBox* numerator_ = nullptr;
+    CountSpinBox* numerator_ = nullptr;
     QComboBox* denominator_ = nullptr;
 };
 

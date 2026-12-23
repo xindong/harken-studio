@@ -164,11 +164,12 @@ void TimelineHeaderColumn::createRow(int laneIndex)
         connect(toggle, &QToolButton::clicked, this, [this, guid = lane.guid, collapse = !lane.collapsed] {
             QTimer::singleShot(0, panel_, [panel = panel_, guid, collapse] { panel->setGroupCollapsed(guid, collapse); });
         });
-        cell->addWidget(toggle, 0);
-        auto* icon = new QLabel(cell);
-        icon->setObjectName(QStringLiteral("timelineLaneIcon"));
-        cell->addWidget(icon, 0);
+        cell->addWidget(toggle, 0, Qt::AlignTop);
     }
+    auto* icon = new QLabel(cell);
+    icon->setObjectName(QStringLiteral("timelineLaneIcon"));
+    icon->setAlignment(Qt::AlignCenter);
+    cell->addWidget(icon, 0, Qt::AlignTop);
     auto* text = new QWidget(cell);
     text->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto* lines = new QVBoxLayout(text);
@@ -178,7 +179,6 @@ void TimelineHeaderColumn::createRow(int laneIndex)
     name->setObjectName(QStringLiteral("timelineLaneName"));
     auto* condition = new ElidedLabel(text);
     condition->setObjectName(QStringLiteral("timelineLaneCondition"));
-    lines->addStretch(1);
     lines->addWidget(name);
     lines->addWidget(condition);
     lines->addStretch(1);
@@ -210,19 +210,13 @@ void TimelineHeaderColumn::refreshTexts()
         if (!lane->summary.isEmpty()) details.append(lane->summary);
         auto* cell = row->findChild<TableCell*>();
         cell->setToolTip(details.join(QLatin1Char('\n')));
-        if (lane->group) {
-            QPalette palette = cell->palette();
-            palette.setColor(QPalette::Window, ThemeManager::instance().colors().secondaryHeaderBackground);
-            cell->setPalette(palette);
-            cell->setAutoFillBackground(true);
-        }
         row->findChild<QLabel*>(QStringLiteral("timelineLaneName"))->setText(lane->name);
         auto* condition = row->findChild<QLabel*>(QStringLiteral("timelineLaneCondition"));
         condition->setText(lane->condition);
         QtControlSkin::setSemanticProperty(condition, "textRole",
             lane->used ? QStringLiteral("secondary") : QStringLiteral("warning"));
-        if (auto* icon = row->findChild<QLabel*>(QStringLiteral("timelineLaneIcon")))
-            icon->setPixmap(iconForItem(*lane->item).pixmap(QSize(extent, extent), devicePixelRatioF()));
+        row->findChild<QLabel*>(QStringLiteral("timelineLaneIcon"))->setPixmap(
+            iconForItem(*lane->item).pixmap(QSize(extent, extent), devicePixelRatioF()));
     }
 }
 
@@ -238,25 +232,26 @@ int TimelineHeaderColumn::layoutRow(QWidget* row) const
     row->setFont(FontManager::instance().getFont(compact ? FontRole::Caption : FontRole::Body));
     const auto margins = row->contentsMargins();
     const int innerHeight = height - margins.top() - margins.bottom();
-    const int padding = compact ? std::max(0, (innerHeight - row->fontMetrics().height()) / 2)
-        : metrics.table.cellPaddingY;
+    const int line = std::min(innerHeight, lane->group ? metrics.table.rowHeight
+                                                       : TimelineRenderer::clipTitleHeight(metrics));
+    row->findChild<QLabel*>(QStringLiteral("timelineLaneName"))->setFixedHeight(line);
+    row->findChild<QLabel*>(QStringLiteral("timelineLaneIcon"))->setFixedSize(metrics.iconExtent, line);
     auto* condition = row->findChild<QLabel*>(QStringLiteral("timelineLaneCondition"));
     condition->setFont(FontManager::instance().getFont(FontRole::Caption));
     condition->setVisible(!lane->condition.isEmpty()
-        && innerHeight >= row->fontMetrics().height() + condition->fontMetrics().height() + padding * 2);
+        && innerHeight >= line + condition->fontMetrics().height());
     if (auto* indent = row->findChild<QWidget*>(QStringLiteral("timelineLaneIndent")))
         indent->setFixedWidth(lane->depth * metrics.layout.indent - metrics.layout.controlGap);
     if (auto* toggle = row->findChild<QToolButton*>(QStringLiteral("timelineLaneToggle"))) {
-        toggle->setFixedSize(metrics.iconExtent, metrics.iconExtent);
-        toggle->setIconSize(toggle->size());
+        toggle->setFixedSize(metrics.iconExtent, line);
+        toggle->setIconSize(QSize(metrics.iconExtent, metrics.iconExtent));
     }
     auto* cell = row->findChild<TableCell*>();
     cell->setMinimumHeight(innerHeight);
-    cell->layout()->setContentsMargins(metrics.table.cellPaddingX, padding,
-        metrics.table.cellPaddingX, padding);
+    cell->layout()->setContentsMargins(metrics.table.cellPaddingX, 0, metrics.table.cellPaddingX, 0);
     cell->layout()->setSpacing(metrics.layout.controlGap);
-    row->findChild<QLabel*>(QStringLiteral("tableRowNumber"))->setContentsMargins(
-        metrics.table.cellPaddingX, padding, metrics.table.cellPaddingX, padding);
+    auto* number = row->findChild<QLabel*>(QStringLiteral("tableRowNumber"));
+    number->setContentsMargins(metrics.table.cellPaddingX, 0, metrics.table.cellPaddingX, 0);
     return height;
 }
 
@@ -282,6 +277,15 @@ void TimelineHeaderColumn::paintEvent(QPaintEvent*)
         const int rows = laneLayout_->count();
         const int tracksHeight = rows ? laneRect(rows - 1).bottom() + 1 : 0;
         painter.fillRect(0, 0, width(), tracksHeight, theme->domains.timeline.trackHeaderBackground);
+        const int border = theme->ui.metrics.borderWidth;
+        for (int row = 0; row < rows; ++row) {
+            const TimelineLane* lane = panel_->lane(row);
+            if (!lane || !lane->group) continue;
+            const QRect area = laneRect(row);
+            painter.fillRect(area, theme->ui.colors.secondaryHeaderBackground);
+            painter.fillRect(area.left(), area.bottom() + 1 - border, area.width(), border,
+                             theme->domains.timeline.border);
+        }
         painter.fillRect(0, tracksHeight, width(), height() - tracksHeight, theme->ui.colors.canvasBackground);
         return;
     }

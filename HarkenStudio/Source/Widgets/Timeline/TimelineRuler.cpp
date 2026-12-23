@@ -192,16 +192,16 @@ void TimelineRuler::paintEvent(QPaintEvent*)
     const int divider = panel_->laneHeaderDividerWidth();
     const int headerEnd = headerWidth - divider;
     painter.fillRect(0, 0, headerEnd, height(), style.canvasBackground);
-    painter.fillRect(headerWidth, 0, canvasWidth, rulerHeight, style.canvasBackground);
+    painter.fillRect(headerWidth, 0, canvasWidth, secondaryHeight, style.timeline.rulerMinorBackground);
+    painter.fillRect(headerWidth, secondaryHeight, canvasWidth, rulerHeight - secondaryHeight,
+        style.timeline.rulerMajorBackground);
     painter.fillRect(headerWidth + canvasWidth, 0, width() - headerWidth - canvasWidth,
         height(), style.canvasBackground);
     if (secondaryHeight > 0) {
-        auto geometry = theme->ui.metrics.timeAxis;
-        geometry.majorTickLength = geometry.minorTickLength;
-        geometry.minorTickLength /= 2;
-        drawTimeAxisRuler(painter, style.timeline.grid, style.axisText, geometry,
+        drawTimeAxisRuler(painter, style.timeline.grid, style.axisText, theme->ui.metrics.timeAxis,
             QRect(headerWidth, 0, canvasWidth, secondaryHeight), secondaryHeight - 1,
-            panel_->secondaryTicks(), FontRole::Caption, TimeAxisLabelAlignment::AfterTick);
+            panel_->secondaryTicks(), FontRole::Caption, TimeAxisLabelAlignment::AfterTick,
+            TimeAxisTickEdge::Top);
     }
     drawTimeAxisRuler(painter, style.timeline.grid, style.textPrimary, theme->ui.metrics.timeAxis,
         QRect(headerWidth, secondaryHeight, canvasWidth, axisHeight - secondaryHeight), tickBottom,

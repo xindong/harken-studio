@@ -9,6 +9,11 @@
 #include <cmath>
 
 namespace harken::studio {
+namespace {
+
+constexpr qreal kDbScaleCanvasOpacity = 0.25;
+
+}
 
 AmplitudeScale WaveformRenderer::amplitudeScale(const WaveformStyle& style, double exponent)
 {
@@ -295,9 +300,13 @@ void WaveformRenderer::drawDbScale(QPainter& painter, const QRect& rect,
     const int half = rect.height() / 2;
     const auto ticks = buildAmplitudeAxisTicks(rect, rect.y() + half, half, metrics,
         metrics.height() * 2.0, amplitudeScale(style, amplitudeExponent));
+    QColor canvas = style.canvasBackground;
+    canvas.setAlphaF(canvas.alphaF() * kDbScaleCanvasOpacity);
     for (const auto& tick : ticks) {
-        painter.setPen(QPen(style.dbScale.grid, style.dbScale.gridWidth, Qt::DotLine));
-        painter.drawLine(rect.x(), tick.y, rect.right(), tick.y);
+        for (const QColor& color : {canvas, style.dbScale.grid}) {
+            painter.setPen(QPen(color, style.dbScale.gridWidth, Qt::DotLine));
+            painter.drawLine(rect.x(), tick.y, rect.right(), tick.y);
+        }
         painter.setPen(style.dbScale.label);
         const int top = std::clamp(tick.y - metrics.height() / 2,
             rect.top(), std::max(rect.top(), rect.bottom() - metrics.height() + 1));

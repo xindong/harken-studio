@@ -544,6 +544,8 @@ struct ThirdPartyStyles
 struct WaveformStyle
 {
     QColor rulerBackground;
+    QColor timeRulerBackground;
+    QColor rulerTick;
     QColor canvasBackground;
     QColor border;
     QColor grid;
@@ -859,6 +861,8 @@ struct DomainColors
     struct Timeline {
         QColor entry;
         QColor rulerBackground;
+        QColor rulerMajorBackground;
+        QColor rulerMinorBackground;
         QColor border;
         QColor grid;
         QColor trackHeaderBackground;

@@ -14,6 +14,11 @@
 #include <limits>
 
 namespace harken::studio {
+namespace {
+
+constexpr int kCursorWidth = 1;
+
+}
 
 CountSpinBox::CountSpinBox(QWidget* parent)
     : QSpinBox(parent)
@@ -44,7 +49,7 @@ CountSpinBox::CountSpinBox(QWidget* parent)
     connect(lineEdit(), &QLineEdit::textChanged, this, &CountSpinBox::refreshSteppers);
     lineEdit()->installEventFilter(this);
     ThemeManager::instance().bindMetrics(this, [this](const ThemeMetrics& metrics) {
-        gap_ = metrics.layout.controlGap;
+        stepperExtent_ = metrics.iconExtent;
         refreshSteppers();
     });
     refreshSteppers();
@@ -78,7 +83,7 @@ void CountSpinBox::stepBy(int steps)
 QSize CountSpinBox::minimumSizeHint() const
 {
     const int text = lineEdit()->fontMetrics().horizontalAdvance(QStringLiteral("0000"));
-    return {text + 2 * (gap_ + decrease_->sizeHint().width()), QSpinBox::minimumSizeHint().height()};
+    return {text + 2 * stepperExtent_, QSpinBox::minimumSizeHint().height()};
 }
 
 bool CountSpinBox::eventFilter(QObject* watched, QEvent* event)
@@ -104,7 +109,7 @@ QValidator::State CountSpinBox::validate(QString& text, int&) const
 {
     const QString typed = text.trimmed();
     if (typed.isEmpty()) return QValidator::Intermediate;
-    if (kPositiveInfinityText.startsWith(typed, Qt::CaseInsensitive))
+    if (minimum() == 0 && kPositiveInfinityText.startsWith(typed, Qt::CaseInsensitive))
         return typed.size() == kPositiveInfinityText.size() ? QValidator::Acceptable : QValidator::Intermediate;
     bool number = false;
     const int count = typed.toInt(&number);
@@ -136,17 +141,16 @@ void CountSpinBox::resizeEvent(QResizeEvent* event)
 void CountSpinBox::refreshSteppers()
 {
     const int textWidth = lineEdit()->fontMetrics().horizontalAdvance(text());
-    const QSize button = decrease_->sizeHint();
-    const bool fits = textWidth + 2 * (gap_ + button.width()) <= width();
-    const int left = (width() - textWidth) / 2;
-    const int top = (height() - button.height()) / 2;
-    decrease_->setGeometry(left - gap_ - button.width(), top, button.width(), button.height());
-    increase_->setGeometry(left + textWidth + gap_, top, button.width(), button.height());
+    const bool fits = textWidth + 2 * stepperExtent_ <= width();
+    const int left = (width() - textWidth - kCursorWidth) / 2;
+    const int top = (height() - stepperExtent_) / 2;
+    decrease_->setGeometry(left - stepperExtent_, top, stepperExtent_, stepperExtent_);
+    increase_->setGeometry(left + textWidth, top, stepperExtent_, stepperExtent_);
     decrease_->setVisible(fits);
     increase_->setVisible(fits);
     decrease_->setEnabled(value() > minimum());
     increase_->setEnabled(value() < maximum());
-    decrease_->setToolTip(value() == 1 ? kPositiveInfinityText : decrease_->accessibleName());
+    decrease_->setToolTip(value() == 1 && minimum() == 0 ? kPositiveInfinityText : decrease_->accessibleName());
 }
 
 }

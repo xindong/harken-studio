@@ -10,9 +10,12 @@
 #include "Core/AssetPipeline/AudioImportGate.h"
 #include "Widgets/Shared/PartArrivalText.h"
 #include "Core/Components/VSegment.h"
+#include "Core/Components/VTrack.h"
 #include "Core/ItemTypeCatalog.h"
 #include "Core/ItemTypeIcons.h"
 #include "Core/LanguageContextService.h"
+#include "Core/PartConditions.h"
+#include "Core/PartLayer.h"
 #include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
 #include "Core/QtControlSkin.h"
@@ -359,6 +362,7 @@ TimelineStyleView TimelineCanvas::styleView() const
     style.accent = snapshot->ui.colors.activated;
     style.textPrimary = snapshot->ui.colors.textPrimary;
     style.lasso = snapshot->ui.colors.lasso;
+    style.grid = timelineGridColor(*snapshot);
     style.groupBackground = snapshot->ui.colors.secondaryHeaderBackground;
     style.dropTarget = snapshot->ui.colors.dropTargetOverlay;
     return style;
@@ -411,14 +415,12 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
         bool contentResolved = false;
     };
     QHash<QUuid, ClipContent> contents;
-    const auto fillClipItem = [&](TimelineClipItem& item, int laneIndex, int clipIndex,
-                                  const QRect& area, const QUuid& guid, int64_t start,
-                                  int64_t duration) {
-        const QUuid targetGuid = panel_->clipTargetGuid(laneIndex, clipIndex);
+    const auto showContent = [&](TimelineClipItem& item, int laneIndex, const ProjectItem* target,
+                                 const QRect& area, int64_t start, int64_t duration) -> const ClipContent& {
+        const QUuid targetGuid = target ? target->guid() : QUuid();
         auto entry = contents.find(targetGuid);
         if (entry == contents.end()) {
             ClipContent content;
-            const auto* target = panel_->clipTarget(laneIndex, clipIndex);
             content.label = target ? target->name() : tr("Missing");
             if (target && target->color != 0)
                 content.color = QColor::fromRgba(target->color);
@@ -434,7 +436,6 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
         if (waveformVisible && !entry->contentResolved) {
             ClipContent& content = *entry;
             content.contentResolved = true;
-            const auto* target = panel_->clipTarget(laneIndex, clipIndex);
             if (const auto* segment = target ? target->comp<VSegment>() : nullptr) {
                 content.miniature = miniatureOf(*target);
                 content.miniatureTime = segment->clock();
@@ -447,21 +448,15 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
                 if (asset && !asset->absolutePath.isEmpty() && asset->metadata.totalSamples > 0) {
                     content.waveformPath = asset->absolutePath;
                     content.waveformView.emplace(*source, asset->metadata.totalSamples);
-                    content.sourceDuration = panel_->clipSourceDuration(laneIndex, clipIndex).value_or(0);
+                    content.sourceDuration = panel_->sourceDuration(target, laneIndex).value_or(0);
                 }
             }
         }
         const ClipContent& content = *entry;
         item.rect = area;
-        item.clipIndex = clipIndex;
-        item.guid = guid;
         item.label = content.label;
         item.objectColor = content.color;
         item.typeIcon = content.icon;
-        if (clipSelected(guid))
-            item.state = TimelineClipVisualState::Selected;
-        else if (laneIndex == hoveredLane_ && clipIndex == hoveredClip_)
-            item.state = TimelineClipVisualState::Hover;
         if (waveformVisible && content.sourceDuration > 0 && content.waveformView) {
             const double left = panel_->viewportPositionAtCoordinate(laneIndex, start);
             const double right = panel_->viewportPositionAtCoordinate(laneIndex,
@@ -493,7 +488,22 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
                 return panel_->viewportPositionAtCoordinate(laneIndex, saturatingAdd(start, std::min(offset, duration)));
             });
         }
-        if (waveformVisible && content.emergenceOffsetSec > 0.0) {
+        return content;
+    };
+    const auto fillClipItem = [&](TimelineClipItem& item, int laneIndex, int clipIndex,
+                                  const QRect& area, const QUuid& guid, int64_t start,
+                                  int64_t duration) {
+        const ClipContent& content = showContent(item, laneIndex, panel_->clipTarget(laneIndex, clipIndex),
+                                                 area, start, duration);
+        item.clipIndex = clipIndex;
+        item.guid = guid;
+        if (clipSelected(guid))
+            item.state = TimelineClipVisualState::Selected;
+        else if (laneIndex == hoveredLane_ && clipIndex == hoveredClip_)
+            item.state = TimelineClipVisualState::Hover;
+        const bool contentVisible = area.height() > titleHeight
+            && (!data.frameless || !trackViewport.isEmpty());
+        if (contentVisible && content.emergenceOffsetSec > 0.0) {
             const auto offset = TimelineCoordinates::fromSeconds(content.emergenceOffsetSec,
                 panel_->effectiveTimeSpec(laneIndex));
             if (offset) {
@@ -505,6 +515,35 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
             }
         }
     };
+    const int rowHeight = theme->ui.metrics.table.rowHeight;
+    const int captionHeight = QFontMetrics(FontManager::instance().getFont(FontRole::Caption)).height();
+    const auto showParts = [&](int lane, const ProjectItem& group, int count, const QRect& body) {
+        const PlatformScope scope = currentWorldPlatformScope(PlatformContextService::instance().context());
+        int index = 0;
+        PartLayer::visitPartTracks(group, [&](const ProjectItem& track) {
+            const int top = body.top() + body.height() * index / count;
+            const int bottom = body.top() + body.height() * ++index / count - theme->ui.metrics.borderWidth;
+            const QString condition = PartConditions::conditionOf(track, scope).text;
+            for (const Clip& clip : track.comp<VTrack>()->clips.items) {
+                QRect area = rangeRect(lane, clip.start, clip.duration);
+                if (area.isEmpty()) continue;
+                area.setTop(top);
+                area.setBottom(std::max(top, bottom - 1));
+                TimelineClipItem item;
+                showContent(item, lane, ProjectManager::instance().findItemByGuid(clip.targetGuid),
+                            area, clip.start, clip.duration);
+                if (track.color != 0) item.objectColor = QColor::fromRgba(track.color);
+                const bool labeled = area.height() >= captionHeight;
+                item.label = !labeled ? QString() : condition.isEmpty() ? track.name()
+                    : QStringLiteral("%1   %2").arg(track.name(), condition);
+                item.typeIcon = labeled ? iconForItem(track) : QIcon();
+                data.clipItems.append(item);
+            }
+        });
+    };
+    int textLeft = 0;
+    for (const TimelineMarker& marker : data.markers)
+        if (marker.kind == MarkerKind::Entry && marker.x < width() / 2) textLeft = std::max(0, marker.x);
     for (int lane = 0; lane < panel_->laneCount(); ++lane) {
         TimelineLaneRect rect;
         rect.rect = laneRect(lane);
@@ -517,21 +556,24 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
             panel_->laneGuid(lane));
         if (!data.frameless && track && track->color != 0)
             rect.accent = QColor::fromRgba(track->color);
-        data.laneRects.append(rect);
         const TimelineLane& row = *panel_->lane(lane);
-        if (!row.group)
+        rect.group = !data.frameless && row.group;
+        data.laneRects.append(rect);
+        if (!rect.group)
             continue;
         TimelineGroupBand band;
-        band.rect = rect.rect.adjusted(0, 0, 0, -theme->ui.metrics.borderWidth);
         band.text = row.summary;
-        band.highlighted = rect.highlighted;
-        band.textRect = band.rect.adjusted(theme->ui.metrics.layout.panelPadding, 0, -theme->ui.metrics.layout.panelPadding, 0);
-        if (row.collapsed) {
-            const int stripTop = band.rect.top() + theme->ui.metrics.table.rowHeight;
-            band.textRect.setBottom(stripTop - 1);
-            band.bars = TimelineRenderer::miniatureBars(miniatureOf(*row.item),
-                QRectF(band.rect.left(), stripTop, band.rect.width(), band.rect.bottom() + 1 - stripTop),
-                theme->ui.metrics.table.rowHeight / 2.0,
+        const int padding = theme->ui.metrics.layout.controlGap;
+        QRect body = rect.rect.adjusted(0, 0, 0, -theme->ui.metrics.borderWidth);
+        band.textRect = QRect(textLeft + padding, body.top(), body.width() - textLeft - 2 * padding,
+                              std::min(rowHeight, body.height()));
+        if (row.collapsed && row.parts > 0 && body.height() >= rowHeight * 2) {
+            body.setTop(band.textRect.bottom() + 1);
+            showParts(lane, *row.item, row.parts, body);
+        } else {
+            const int inset = theme->ui.metrics.layout.tightGap;
+            band.bars = TimelineRenderer::miniatureBars(overviewOf(*row.item),
+                QRectF(body.adjusted(0, inset, 0, -inset)), body.height(),
                 [this, lane](int64_t coordinate) { return panel_->viewportPositionAtCoordinate(lane, coordinate); });
         }
         data.groupBands.append(band);
