@@ -386,12 +386,16 @@ FixedPlayClaimStatus ActionDeferredRecordTable::ClaimFixedPlayPair(
     DeferredIntentToken selectedToken{};
     for (std::uint32_t slot = 0; slot < rows_.size(); ++slot) {
         const Row& row = rows_[slot];
+        const auto opcode = row.record.step.opcode;
+        const bool play = opcode == ActionOpcodeV1::Play;
         if (row.state != ActionDeferredRecordState::Held ||
             row.heldCancelOwned || row.retryReservation.Valid() ||
-            row.record.step.opcode != ActionOpcodeV1::Play ||
             row.record.intendedBoundaryFrame == 0) {
             continue;
         }
+        if (!play && (mode == FixedPlayClaimMode::BeforeDeadline ||
+                      (opcode != ActionOpcodeV1::PostAction && opcode != ActionOpcodeV1::SetVariable &&
+                       opcode != ActionOpcodeV1::Reset))) continue;
         const std::uint64_t target = row.record.intendedBoundaryFrame;
         if (mode == FixedPlayClaimMode::BeforeDeadline && target >= windowEndFrame) continue;
         DeferredIntentPool::Entry* entry = pool->Validate(
@@ -441,6 +445,18 @@ FixedPlayClaimStatus ActionDeferredRecordTable::ClaimFixedPlayPair(
                 return FixedPlayClaimStatus::ProtocolViolation;
             if (prerequisiteHeld) continue;
         }
+        // Expired plays only settle. They can bypass held controls at the
+        // same frame, whereas executable steps must retain their ticket order.
+        if (selected != nullptr && target == selected->intent.dueFrame) {
+            const bool selectedPlay = rows_[selected->intent.payload].record.step.opcode == ActionOpcodeV1::Play;
+            if (selectedPlay != play) {
+                if (play) {
+                    selected = entry;
+                    selectedToken = row.poolToken;
+                }
+                continue;
+            }
+        }
         if (selected == nullptr || selected->intent.YieldsClaimTo(entry->intent) ||
             (!entry->intent.YieldsClaimTo(selected->intent) &&
              DeferredPrecedes(entry->intent, slot, selected->intent,
@@ -450,6 +466,13 @@ FixedPlayClaimStatus ActionDeferredRecordTable::ClaimFixedPlayPair(
         }
     }
     if (selected == nullptr) return FixedPlayClaimStatus::None;
+    const auto selectedSlot = static_cast<std::uint32_t>(selected->intent.payload);
+    if (rows_[selectedSlot].record.step.opcode != ActionOpcodeV1::Play) {
+        bool held = false;
+        if (!InspectPlayPrerequisites(*pool, selected->intent, selectedSlot, &held, outFaultState))
+            return FixedPlayClaimStatus::ProtocolViolation;
+        if (held) return FixedPlayClaimStatus::None;
+    }
     {
         for (std::uint32_t slot = 0; slot < rows_.size(); ++slot) {
             const Row& row = rows_[slot];

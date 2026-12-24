@@ -78987,7 +78987,6 @@ TEST(ActionFiringApi, MismatchedQueueEntryIsIsolatedAndRecreationRecovers) {
 } // namespace
 
 namespace {
-
 enum class SecondQueueChild { SilentTrack, SilentSegment, SameSound };
 
 // Alternates an audible Sound with a second child. The silent Track and Segment

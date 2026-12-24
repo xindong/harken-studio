@@ -3692,7 +3692,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 planned.step->opcode == harken::ActionOpcodeV1::Play &&
                 !planned.cooldownSuppressed &&
                 !planned.quantizeSuppressed &&
-                (!planned.deferred || plan->materializingDeferred)) {
+                !planned.deferred) {
                 ++livePlayableCount;
             }
         }

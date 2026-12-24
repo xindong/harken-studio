@@ -61,7 +61,7 @@ bool ReleaseImmediateActionPlayableLease(
     harken::Engine& engine, harken::EngineActionPlayScratch* scratch,
     const ImmediateActionPlan* plan) noexcept {
     const bool releasePackLease =
-        plan == nullptr || !plan->materializingDeferred || plan->materializingSoundGroup;
+        plan == nullptr || !plan->BorrowsDeferredPlayLease();
     return ReleaseImmediateActionPlayableLease(engine, scratch,
                                                releasePackLease);
 }
@@ -88,9 +88,7 @@ bool AcquireImmediateActionPlayableAnchor(
         }
         return true;
     }
-    // Grouped Sounds acquire individual Playable leases through the captured
-    // firing's exact resource closure. The deferred record keeps its own pin.
-    if (plan.materializingDeferred && !plan.materializingSoundGroup) {
+    if (plan.BorrowsDeferredPlayLease()) {
         if (scratch->packLeaseOwned) {
             return true;
         }
@@ -139,10 +137,10 @@ bool AcquireImmediateActionPlayableAnchor(
         return true;
     }
     harken::PackIdentityLookup found;
-    const VnResult acquired = plan.engine->AcquirePackIdentityLease(
+    const VnResult acquired = plan.AcquirePackLease(
         target.stableId, harken::PackLeaseSlice::Playable, &found,
-        &scratch->storage.originalPackLease, 0,
-        &plan.engine->actionFiringPlanScratch[plan.engine->actionStepPlanScratch[plannedStepIndex].firingIndex].owner.pack);
+        &scratch->storage.originalPackLease,
+        plan.engine->actionFiringPlanScratch[plan.engine->actionStepPlanScratch[plannedStepIndex].firingIndex].owner.pack);
     if (acquired != VN_OK) {
         plan.result = acquired;
         return false;

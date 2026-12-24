@@ -68,6 +68,24 @@
 
 namespace harken_api {
 
+VnResult ImmediateActionPlan::AcquirePackLease(VnObjectId target, harken::PackLeaseSlice slice,
+    harken::PackIdentityLookup* lookup, harken::EngineOriginalPackIdentityLease* original,
+    const harken::PackPartitionLease& caller) noexcept {
+    const auto acquire = [&]() noexcept {
+        return engine->AcquirePackIdentityLease(target, slice, lookup, original, 0, &caller);
+    };
+    if (!materializingDeferred || deferredParentFiring == 0) return acquire();
+
+    // Attribute a physical allocation failure only to this acquisition, not
+    // to an earlier operation in the same timeline service pass.
+    harken::detail::LogicAllocCallScope attempt;
+    const VnResult acquired = acquire();
+    if (acquired == VN_OK || acquired == VN_RUNTIME_RECREATE_REQUIRED) return acquired;
+    if (attempt.Failure().site != harken::detail::LogicAllocSite::None) return VN_OUT_OF_MEMORY;
+    deferredPackLeaseRefused = true;
+    return acquired;
+}
+
 harken::EngineActionStepPlanRow* FindQueueInitializationReset(
     const QueueActionInitialization& view, const harken::QueueCheckpointKey& key, bool before) noexcept {
     if (view.plan == nullptr || view.plan->engine == nullptr) return nullptr;
@@ -2151,9 +2169,9 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
             harken::PackAuthorityMode::Pack) {
             harken::PackIdentityLookup found;
             const VnResult acquired =
-                plan->engine->AcquirePackIdentityLease(
+                plan->AcquirePackLease(
                     step.step->target.stableId, harken::PackLeaseSlice::SharedActionAndDeferred,
-                    &found, &plan->engine->originalActionFiringPreparation, 0, &owner.pack);
+                    &found, &plan->engine->originalActionFiringPreparation, owner.pack);
             if (acquired != VN_OK) {
                 plan->result = acquired;
                 return false;
@@ -2676,11 +2694,11 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
              planned.step->opcode == harken::ActionOpcodeV1::Play ||
              planned.step->opcode == harken::ActionOpcodeV1::PostAction)) {
             harken::PackIdentityLookup target{};
-            const VnResult acquired = engine.AcquirePackIdentityLease(
+            const VnResult acquired = plan->AcquirePackLease(
                 planned.step->target.stableId, harken::PackLeaseSlice::SharedActionAndDeferred, &target,
                 planned.step->opcode == harken::ActionOpcodeV1::Play
                     ? &engine.actionDeferredScratch[recordStart].originalPackLease
-                    : nativeTarget ? &engine.originalDeferredTargetPreparation : nullptr, 0, &firing.owner.pack);
+                    : nativeTarget ? &engine.originalDeferredTargetPreparation : nullptr, firing.owner.pack);
             if (acquired != VN_OK ||
                 target.readiness != harken::PackIdentityReadiness::Active) {
                 plan->result = acquired == VN_OK ? VN_UNKNOWN_ID : acquired;
@@ -2775,9 +2793,9 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                     targetPackLease = {};
                 } else {
                     harken::PackIdentityLookup extra{};
-                    const VnResult extraAcquired = engine.AcquirePackIdentityLease(
+                    const VnResult extraAcquired = plan->AcquirePackLease(
                         planned.step->target.stableId, harken::PackLeaseSlice::SharedActionAndDeferred,
-                        &extra, nativeTarget ? &scratch.originalPackLease : nullptr, 0, &firing.owner.pack);
+                        &extra, nativeTarget ? &scratch.originalPackLease : nullptr, firing.owner.pack);
                     if (extraAcquired != VN_OK ||
                         extra.readiness != harken::PackIdentityReadiness::Active) {
                         plan->result =
