@@ -737,6 +737,23 @@ TEST(CascadeProtocol, FutureTimelineEnvelopeDoesNotAffectEarlierSamples) {
     }
 }
 
+TEST(CascadeProtocol, TailHandoffKeepsTheOriginalSourceTerminalFrame) {
+    const auto samples = harkentest::MakeDC(100, .5f);
+    CascadeHarness harness(samples);
+    auto& ctx = harness.ctx;
+    ctx.fxSlots[0].process = AddOffsetProcess;
+    ctx.fxSlots[0].tailFrames = FixedTail300;
+    ctx.renderUntil = 192;
+    ASSERT_EQ(SourcePhase::Draining, harness.RenderBlock().phase);
+    ASSERT_EQ(harken::SourceTerminalKind::Natural, ctx.stagedSourceTerminal);
+    ASSERT_EQ(100u, ctx.stagedSourceTerminalOffset);
+    harken::FinishRenderHandoff(ctx, kBlock);
+    EXPECT_EQ(harken::SourceTerminalKind::Natural, ctx.stagedSourceTerminal);
+    EXPECT_EQ(100u, ctx.stagedSourceTerminalOffset);
+    EXPECT_EQ(100u, ctx.logicalSourceOutputFramesThisBlock);
+    EXPECT_EQ(192u, ctx.stagedPlaybackEndOffset);
+}
+
 TEST(CascadeProtocol, VirtualSuffixOwnsControlEventsOnTheHandoffFrame) {
     const auto dc = harkentest::MakeDC(2000, 1.0f);
     CascadeHarness harness(dc);

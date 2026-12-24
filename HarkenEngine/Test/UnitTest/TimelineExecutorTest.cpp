@@ -4394,6 +4394,60 @@ TEST(TimelineExecutor, TimelineArenaAdmissionUsesCascadeEstimator) {
     EXPECT_TRUE(engine->voices.AdmitTimelineQuantum(0, 256));
 }
 
+TEST(TimelineExecutor, InsufficientStereoScratchLeavesTheMonoOwnerPlaying) {
+    using namespace harken;
+    auto config = TimelineConfig(1, 256, 48000);
+    config.maxParkedVoices = 1;
+    config.audibilityParkEnabled = 1;
+    config.voiceStealPolicy = 1;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    const std::vector<float> samples(4096, .25f);
+    auto sound = harkentest::ObjectId(1);
+    const auto desc = harkentest::MonoDesc(samples, 48000);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(sound, &desc));
+    auto play = harkentest::MakePlayDesc(sound);
+    VnVoiceHandle raw{}, original{}, next{};
+    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &raw));
+    engine.nullBackend.Pump(1);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    engine.ledger.ForEachResource([&](auto source, auto...) { original = source; });
+    ASSERT_TRUE(engine.voices.CanYieldRender(original));
+    auto stereo = engine.registry.Lookup(sound);
+    stereo.channelCount = 2;
+    stereo.channels[1] = stereo.channels[0];
+    ASSERT_EQ(VN_OK, engine.voices.Play(stereo, 0, 1, 0, false, 0, 0, 0,
+        ResolvePanGains(engine.config.mixChannelLayout, 0), 0, stereo.frames, 1,
+        ResampleProfile::LegacyCompatibility, &next, 1, UINT32_MAX, 0, false, 0, 1,
+        true, true, {}, {original}));
+    engine.voices.ApplyPlay(next, next, 0, 1);
+    auto* first = engine.voices.Resolve(original);
+    auto* second = engine.voices.Resolve(next);
+    const auto before = first->resampler.SourceFrame();
+    BlockArena arena(4096);
+    arena.SetCapacityForTests(256 * sizeof(float));
+    std::array<float, 256> left{}, right{};
+    float* planes[]{left.data(), right.data()};
+    engine.voices.RenderAll(arena, planes, 256, engine.notifications, 1, 0, 256);
+    EXPECT_FALSE(first->virtualized);
+    EXPECT_TRUE(second->virtualized);
+    EXPECT_EQ(before + 256, first->resampler.SourceFrame());
+    EXPECT_EQ(kResampleHistoryPad, second->resampler.SourceFrame());
+    EXPECT_GT(left.front(), 0);
+    EXPECT_GT(left.back(), 0);
+    arena.Reset();
+    arena.RestoreCapacityForTests();
+    left.fill(0);
+    right.fill(0);
+    engine.voices.RenderAll(arena, planes, 256, engine.notifications, 2, 0, 512);
+    EXPECT_TRUE(first->virtualized);
+    EXPECT_FALSE(second->virtualized);
+    EXPECT_EQ(256u + kResampleHistoryPad, second->resampler.SourceFrame());
+    EXPECT_GT(left.front(), 0);
+    EXPECT_GT(right.back(), 0);
+}
+
 TEST(TimelineExecutor, FailedRoutingDoesNotPublishOrRetainASplitHandoff) {
     using namespace harken;
     for (bool gated : {false, true}) {

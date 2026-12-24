@@ -966,8 +966,14 @@ void RunVirtualSource(VoiceRenderContext& ctx, std::uint32_t offset,
             rs.RampStep(), rs.RampFramesRemaining()});
     }
     if (terminal != SourceTerminalKind::None) {
-        ctx.stagedSourceTerminal = ctx.stagedPlaybackEnd = terminal;
-        ctx.stagedSourceTerminalOffset = ctx.stagedPlaybackEndOffset = offset + advanced;
+        // The real prefix may have finished the source while effects
+        // were still draining. Only playback ends at the later boundary.
+        if (ctx.stagedSourceTerminal == SourceTerminalKind::None) {
+            ctx.stagedSourceTerminal = terminal;
+            ctx.stagedSourceTerminalOffset = offset + advanced;
+        }
+        ctx.stagedPlaybackEnd = terminal;
+        ctx.stagedPlaybackEndOffset = offset + advanced;
         ctx.phase = SourcePhase::Done;
     }
     ctx.lastResult = StageResult{0, ctx.phase};
@@ -1254,7 +1260,7 @@ bool PrepareVoiceCascade(VoiceRenderContext& ctx, BlockArena& arena,
         return false;
     }
     if (ctx.virtualized) {
-        if (ctx.waitingForRender && !ctx.fading && !ctx.authoredRootStopApplied) {
+        if (ctx.waitingForRender && ctx.firstBlock && !ctx.fading && !ctx.authoredRootStopApplied) {
             ctx.starvedThisBlock = false;
             ctx.lastResult = StageResult{0, ctx.phase};
             return false;

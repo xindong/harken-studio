@@ -1028,7 +1028,7 @@ void VoicePool::PlanRenderGrants(std::uint32_t blockFrames, bool collective) noe
             next->musicView = m_music.View(request);
             if (next->streamPressureWait &&
                 !ResumeStreamWait(request, m_slots[static_cast<std::uint32_t>(request)])) continue;
-            next->waitingForRender = old != nullptr;
+            next->waitingForRender = true;
             if (old) {
                 offset = FirstRenderableOffset(*next, blockFrames);
                 if (offset >= blockFrames) continue;
@@ -1043,28 +1043,53 @@ void VoicePool::PlanRenderGrants(std::uint32_t blockFrames, bool collective) noe
 
 bool VoicePool::CommitRenderGrants(BlockArena& arena, std::uint32_t blockFrames) noexcept {
     if (!m_renderSeats.Capacity()) return true;
-    // MatchMember has now selected the actual routes. Reserve the shared
-    // prefix/suffix planes for the whole batch before changing any owner.
-    const auto splitBytes = [&](const RenderSeat::Plan& plan) {
-        return std::max(VoiceCascadeScratchBytes(*plan.old, blockFrames, m_mixChannels),
-                        VoiceCascadeScratchBytes(*plan.next, blockFrames, m_mixChannels));
+    // A handoff must not silence an incumbent and only then discover that
+    // the incoming channels, sends or effects need more scratch. Reserve
+    // the complete batch once. Non-handoff blocks keep their usual paths.
+    const auto bytesFor = [=, this](const VoiceRenderContext& ctx) {
+        return VoiceCascadeScratchBytes(ctx, blockFrames, m_mixChannels);
     };
-    std::uint64_t bytes = 0;
-    for (const auto& seat : m_renderSeats) {
-        const auto& plan = seat.plan;
-        if (plan.offset != UINT32_MAX && plan.offset) bytes += splitBytes(plan);
+    const bool transfer = std::any_of(m_renderSeats.begin(), m_renderSeats.end(),
+        [](const auto& seat) { return seat.plan.old && seat.plan.next; });
+    if (transfer) {
+        std::uint64_t bytes = 0;
+        for (const auto& slot : m_slots) {
+            if (IsAudioRenderingState(slot.state.load(std::memory_order_relaxed)) &&
+                slot.render.plannedRender) bytes += bytesFor(slot.render);
+        }
+        for (const auto& seat : m_renderSeats) {
+            const auto& plan = seat.plan;
+            if (!plan.old || !plan.next) continue;
+            if (plan.offset) {
+                // The two jobs write disjoint samples of the larger plane set.
+                bytes -= std::min(bytesFor(*plan.old), bytesFor(*plan.next));
+            } else if (plan.terminal) {
+                // Check that the successor will fit before starting the fade.
+                bytes += std::max(bytesFor(*plan.old), bytesFor(*plan.next)) - bytesFor(*plan.old);
+            }
+        }
+        if (bytes > arena.CapacityBytes()) return false;
+        auto* planes = arena.AllocFloatsHigh(static_cast<std::size_t>(bytes / sizeof(float)));
+        if (!planes) return false;
+        for (const auto& seat : m_renderSeats) {
+            const auto& plan = seat.plan;
+            if (!plan.old || !plan.next || !plan.offset) continue;
+            plan.old->sharedPlaneBase = plan.next->sharedPlaneBase = planes;
+            planes += std::max(bytesFor(*plan.old), bytesFor(*plan.next)) / sizeof(float);
+        }
+        for (auto& slot : m_slots) {
+            if (!IsAudioRenderingState(slot.state.load(std::memory_order_relaxed))) continue;
+            auto& ctx = slot.render;
+            if (!ctx.plannedRender || ctx.sharedPlaneBase) continue;
+            ctx.sharedPlaneBase = planes;
+            planes += bytesFor(ctx) / sizeof(float);
+        }
     }
-    auto* planes = bytes ? arena.AllocFloatsHigh(bytes / sizeof(float)) : nullptr;
-    if (bytes && !planes) return false;
     for (auto& seat : m_renderSeats) {
         const auto& plan = seat.plan;
         if (plan.offset == UINT32_MAX) continue;
         auto* old = plan.old;
         auto* next = plan.next;
-        if (plan.offset) {
-            old->sharedPlaneBase = next->sharedPlaneBase = planes;
-            planes += splitBytes(plan) / sizeof(float);
-        }
         if (old) {
             if (plan.terminal) {
                 if (!old->fading) {
@@ -5351,8 +5376,10 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
         const bool routingReady = !signals || !signals->NeedsBlockRouting() ||
             (signalBuses && signals->ReserveRouting(*signalBuses, arena, members, pathRows, sendCount));
         if (!routingReady || !CommitRenderGrants(arena, blockFrames)) {
-            outcome.signalFailed = true;
-            if (signals) signals->Invalidate();
+            // Shared routing cannot use a partially prepared membership.
+            // Without it the old owners can still render this block.
+            outcome.signalFailed = !routingReady || collective;
+            if (outcome.signalFailed && signals) signals->Invalidate();
             // A submitted timeline Start is a one-shot event. After the
             // executor consumes it, waiting for the next span would leak
             // the gate forever. End the missed source without touching the
@@ -5387,7 +5414,7 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
                     break;
                 }
             }
-            return outcome;
+            if (outcome.signalFailed) return outcome;
         }
     }
     const auto beginEffects = [&](VoiceRenderContext& render) {
