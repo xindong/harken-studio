@@ -2199,8 +2199,16 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
             !ResolveActionQuantizeExecutionFrame(*plan, step, delayedFrame)) return false;
         const bool suppressed = step.cooldownSuppressed || step.quantizeSuppressed;
         if (suppressed || ActionDelayedFrameIsFar(*plan->engine, step.deferredFrame)) {
-            const auto definition = FindCanonicalActionProgram(*plan->engine,
-                step.step->target.stableId, plan->pinnedPublished);
+            const auto id = step.step->target.stableId;
+            const auto* definition = [&]() -> const harken::ActionProgramViewV1* {
+                if (owner.kind == harken::ActionFiringOwnerKind::Pack) {
+                    harken::PackPlaybackView view{};
+                    return plan->engine->packComposition.PlaybackViewAtLease(owner.pack, &view)
+                        ? view.ResolveActionDefinition(id) : nullptr;
+                }
+                const auto action = FindCanonicalActionProgram(*plan->engine, id, plan->pinnedPublished);
+                return action ? action.operator->() : nullptr;
+            }();
             if (!definition || definition->programSemanticFingerprint !=
                     step.step->target.expectedProgramSemanticFingerprint ||
                 definition->expandedStepOccurrenceCount > UINT32_MAX - nextOrdinal) {

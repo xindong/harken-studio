@@ -123,6 +123,7 @@ public:
     const PlayableOccurrencePropertyViewV1* ResolveOccurrence(
         playableproperties::ContentPropertyKindV1 parentKind,
         VnObjectId parentStableId, std::uint32_t ordinal) const noexcept;
+    const ActionProgramViewV1* ResolveActionDefinition(VnObjectId id) const noexcept;
     const TransitionProgramViewV1* ResolveTransition(
         VnObjectId ownerContainerStableId) const noexcept;
     std::uint32_t ResolveVoiceBindings(

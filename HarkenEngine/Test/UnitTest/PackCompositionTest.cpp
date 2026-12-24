@@ -8619,7 +8619,13 @@ std::vector<std::uint8_t> DeferredChildPartition(
     play.target.expectedProgramSemanticFingerprint = firstSound.programSemanticFingerprint;
     auto leaf = action;
     leaf.actionStableId = kDeferredLeaf;
-    leaf.steps = &play;
+    // The replacement changes the nested definition as well as the PCM.
+    auto leafPlay = play;
+    if (path == DeferredChildPath::Nested && partitionRevision > 1) {
+        SetAbsoluteTime(&leafPlay.delay, 10000000);
+        leaf.directFeatureMask = leaf.transitiveFeatureMask = 1;
+    }
+    leaf.steps = &leafPlay;
     leaf.programSemanticFingerprint = ComputeActionProgramFingerprintV1(leaf);
     const auto post = [&](const ActionProgramViewV1& target, std::int64_t delay) {
         auto step = play;
@@ -9089,7 +9095,7 @@ TEST_F(DeferredChildPack, StopBetweenDelayedPostsCancelsTheInnerStep) {
     Finish();
 }
 
-TEST_F(DeferredChildPack, NestedPostKeepsOriginalMediaUntilRootRelease) {
+TEST_F(DeferredChildPack, NestedPostKeepsOriginalProgramAndMediaUntilRootRelease) {
     ASSERT_NO_FATAL_FAILURE(Start(DeferredChildPath::Nested));
     Render(800);
     ASSERT_EQ(VN_OK, Replace(Build(DeferredChildPath::Nested, 2)));

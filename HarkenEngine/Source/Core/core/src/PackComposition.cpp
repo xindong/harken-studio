@@ -4812,6 +4812,18 @@ const PlayableOccurrencePropertyViewV1* PackPlaybackView::ResolveOccurrence(
     return nullptr;
 }
 
+const ActionProgramViewV1* PackPlaybackView::ResolveActionDefinition(VnObjectId id) const noexcept {
+    for (std::uint32_t i = 0; i < OwnerCount(); ++i) {
+        const auto* owner = OwnerAt(i);
+        if (!owner) return nullptr;
+        const auto& world = owner->snapshot.definitionView;
+        for (std::uint32_t j = 0; j < world.actionCount; ++j) {
+            if (world.actions[j].actionStableId == id) return &world.actions[j];
+        }
+    }
+    return nullptr;
+}
+
 const TransitionProgramViewV1* PackPlaybackView::ResolveTransition(
     VnObjectId ownerContainerStableId) const noexcept {
     if (closure_ == nullptr || ownerStore_ == nullptr) {
