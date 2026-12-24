@@ -587,6 +587,8 @@ struct ProcessOwner {
     std::array<std::uint64_t, 8> lateWorldGapSeen{};
     std::uint32_t lateWorldGapNext = 0;
     std::atomic<std::uint64_t> drainWakeGeneration{0};
+    // The last wake whose work the drain thread has finished.
+    std::atomic<std::uint64_t> drainIdleGeneration{UINT64_MAX};
 #if defined(__APPLE__)
     dispatch_semaphore_t drainWakeSemaphore = dispatch_semaphore_create(0);
     std::atomic<bool> drainWakePending{false};
@@ -2763,6 +2765,7 @@ void DrainLoopBody(ProcessOwner* owner) {
         if (!owner->drainStop.load(std::memory_order_acquire) &&
             owner->logicRing.Empty() && owner->producerRing.Empty() && owner->identityRing.Empty() && owner->symbolRing.Empty() &&
             !PendingReadyToActivate(*owner)) {
+            owner->drainIdleGeneration.store(wakeGeneration, std::memory_order_release);
             owner->WaitForDrainWake(wakeGeneration);
         }
     }
@@ -5397,6 +5400,12 @@ void StartDrainForTests() {
     ProcessOwner& owner = Owner();
     owner.drainPausedForTests = false;
     StartDrain(owner);
+}
+
+bool DrainSettledForTests() {
+    const auto& owner = Owner();
+    return owner.drainIdleGeneration.load(std::memory_order_acquire) ==
+           owner.drainWakeGeneration.load(std::memory_order_acquire);
 }
 
 bool DrainRunningForTests() {

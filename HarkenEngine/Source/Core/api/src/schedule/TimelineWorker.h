@@ -79,6 +79,7 @@ public:
     void InvalidateOffer() noexcept { offeredThrough_ = 0; }
 
 private:
+    friend struct HostPacingTestAccess;
     using Clock = std::chrono::steady_clock;
 
     std::uint64_t PullLead() const noexcept;

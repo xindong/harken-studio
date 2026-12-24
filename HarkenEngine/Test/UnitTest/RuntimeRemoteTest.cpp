@@ -1076,7 +1076,6 @@ TEST(RuntimeRemote, VersionMismatchAndMalformedPeerDoNotBreakNextConnection) {
     EXPECT_EQ(VN_MONITOR_INCOMPATIBLE, identity.result);
     wrong.Close();
     ASSERT_TRUE(WaitUntil([&] { return Status().clientCount == 0; }));
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
     Client malformed;
     ASSERT_TRUE(malformed.Connect(Status().tcpPort));
     ASSERT_TRUE(malformed.Welcome(identity));
@@ -1110,7 +1109,7 @@ TEST(RuntimeRemote, QueuedOldSessionCommandNeverRunsAfterReconnect) {
     command.target = VN_BUS_MASTER;
     command.value = -12;
     ASSERT_TRUE(first.Send(MakeFrame(Message::Command, 2, command)));
-    std::this_thread::sleep_for(std::chrono::milliseconds(75));
+    ASSERT_TRUE(WaitUntil([] { return harken::remote::PendingCommandsForTests() == 1; }, false));
     first.Close();
     ASSERT_TRUE(WaitUntil([&] { return Status().clientCount == 0; }, false));
     Client next;

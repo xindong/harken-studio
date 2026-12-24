@@ -1,3 +1,4 @@
+#include "Common/HostPacing.h"
 #include "Common/ObjectIdTestSupport.h"
 #include <harken/Harken.h>
 #include <harken/HarkenDevelopment.h>
@@ -563,7 +564,7 @@ TEST(MonitorMeasure, ExactInstanceStaleDoesNotBindReplacement) {
               Vn_MonitorApplyCapturePlan(handle, lease.leaseGeneration, &plan,
                                          &accepted));
     session.Engine()->nullBackend.Pump(1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ASSERT_TRUE(harkentest::WaitFor(harken::monitor::DrainSettledForTests));
     std::vector<unsigned char> buffer(1u << 20, 0);
     VnMonitorPollDesc pollDesc{};
     pollDesc.structSize = sizeof(pollDesc);
@@ -619,7 +620,7 @@ TEST(MonitorMeasure, CaptureOffStopsAudioChunks) {
     stopped.structSize = sizeof(stopped);
     ASSERT_EQ(VN_OK, Vn_MonitorStopCapture(handle, lease.leaseGeneration, &stopped));
     harken::monitor::AdvanceExecuteFrameForTests(1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    ASSERT_TRUE(harkentest::WaitFor(harken::monitor::DrainSettledForTests));
     std::vector<unsigned char> drain(1u << 20, 0);
     VnMonitorPollDesc drainDesc{};
     drainDesc.structSize = sizeof(drainDesc);
@@ -629,7 +630,7 @@ TEST(MonitorMeasure, CaptureOffStopsAudioChunks) {
     drainResult.structSize = sizeof(drainResult);
     (void)Vn_MonitorPoll(handle, &drainDesc, &drainResult);
     session.Engine()->nullBackend.Pump(1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ASSERT_TRUE(harkentest::WaitFor(harken::monitor::DrainSettledForTests));
     std::vector<unsigned char> buffer(1u << 20, 0);
     VnMonitorPollDesc pollDesc{};
     pollDesc.structSize = sizeof(pollDesc);
@@ -720,7 +721,7 @@ TEST(MonitorMeasure, FollowSlotEmitsBindingChangedOnOwnerChange) {
     harken::monitor::PublishPlanarAudioChunk(
         VN_MONITOR_TAP_MASTER_OUTPUT, 1, 99u, 0, planes, 8, 2, 0, 0,
         48000, 0);
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ASSERT_TRUE(harkentest::WaitFor(harken::monitor::DrainSettledForTests));
     std::vector<unsigned char> buffer(1u << 20, 0);
     VnMonitorPollDesc pollDesc{};
     pollDesc.structSize = sizeof(pollDesc);
@@ -1006,7 +1007,7 @@ TEST(MonitorMeasure, VoicePreAndPostChunksDifferAfterGain) {
     ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
     harkentest::Capture out;
     harkentest::PumpAndCapture(session.Engine(), 1, out);
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ASSERT_TRUE(harkentest::WaitFor(harken::monitor::DrainSettledForTests));
     std::vector<unsigned char> buffer(1u << 20, 0);
     VnMonitorPollDesc pollDesc{};
     pollDesc.structSize = sizeof(pollDesc);
@@ -1093,7 +1094,7 @@ TEST(MonitorMeasure, StopCaptureDoesNotReplayOldChunksAsActive) {
     ASSERT_EQ(VN_OK, Vn_MonitorStopCapture(handle, lease.leaseGeneration, &stopped));
     harken::monitor::AdvanceExecuteFrameForTests(1);
     session.Engine()->nullBackend.Pump(1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ASSERT_TRUE(harkentest::WaitFor(harken::monitor::DrainSettledForTests));
     std::vector<unsigned char> buffer(1u << 20, 0);
     VnMonitorPollDesc pollDesc{};
     pollDesc.structSize = sizeof(pollDesc);
@@ -1223,7 +1224,7 @@ TEST(MonitorMeasure, ApplyReplacementDoesNotReplayPriorPlanChunks) {
                                                 &accepted));
     harken::monitor::AdvanceExecuteFrameForTests(1);
     session.Engine()->nullBackend.Pump(1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ASSERT_TRUE(harkentest::WaitFor(harken::monitor::DrainSettledForTests));
     std::vector<unsigned char> buffer(1u << 20, 0);
     VnMonitorPollDesc pollDesc{};
     pollDesc.structSize = sizeof(pollDesc);
@@ -1294,7 +1295,7 @@ TEST(MonitorMeasure, VoiceExactInstancePublishesPublicHandleThenStalesOnStop) {
     ASSERT_TRUE(PollUntilAudioChunk(handle, &first, &armed));
     ASSERT_EQ(VN_OK, Vn_Stop(voice, 0));
     harkentest::PumpAndCapture(session.Engine(), 2, out);
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ASSERT_TRUE(harkentest::WaitFor(harken::monitor::DrainSettledForTests));
     std::vector<unsigned char> buffer(1u << 20, 0);
     VnMonitorPollDesc pollDesc{};
     pollDesc.structSize = sizeof(pollDesc);
@@ -1368,7 +1369,7 @@ TEST(MonitorMeasure, VoiceExactInstanceIgnoresSiblingVoice) {
     harken::monitor::AdvanceExecuteFrameForTests(1);
     harkentest::Capture out;
     harkentest::PumpAndCapture(session.Engine(), 2, out);
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    ASSERT_TRUE(harkentest::WaitFor(harken::monitor::DrainSettledForTests));
     std::vector<unsigned char> buffer(1u << 20, 0);
     VnMonitorPollDesc pollDesc{};
     pollDesc.structSize = sizeof(pollDesc);
@@ -1488,7 +1489,7 @@ TEST(MonitorMeasure, EffectExactInstanceStalesOnDirectClearAndLiveChainChanges) 
                 prepared.state->update->targetRevision, false});
         }
         session.Engine()->nullBackend.Pump(2);
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        ASSERT_TRUE(harkentest::WaitFor(harken::monitor::DrainSettledForTests));
         std::vector<unsigned char> buffer(1u << 20, 0);
         VnMonitorPollDesc pollDesc{};
         pollDesc.structSize = sizeof(pollDesc);

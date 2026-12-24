@@ -13,6 +13,7 @@
 // wait is what fails, and the process is expected to be terminated externally
 // rather than to unwind through engine state a stranded thread still touches.
 #include <harken/HarkenDevelopment.h>
+#include "Common/HostPacing.h"
 #include "Common/ObjectIdTestSupport.h"
 #include "Common/StreamBuilder.h"
 #include "Common/TestUtil.h"
@@ -433,8 +434,8 @@ TEST(StreamWorkerLifecycle, ShutdownCompletesRequestsStillQueued) {
 
         // Release the stall from another thread: the destructor below sets
         // shutdown and then joins, so the streaming thread must be free to run.
-        std::thread([] {
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        std::thread([raw] {
+            harkentest::WaitFor([raw] { return harken::detail::HostPacingTestAccess::Stopping(*raw); });
             harken::SetStreamWorkerStallReleaseForTests(true);
         }).detach();
 

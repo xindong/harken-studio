@@ -49,6 +49,9 @@ struct PackBytes {
         auto& barrier = header ? file.holdHeader : seeking ? file.holdSeek : file.hold;
         if ((header || payload) && barrier.load()) {
             (header ? file.enteredHeader : seeking ? file.enteredSeek : file.entered).store(true);
+            const harkentest::ParkedRead parked([&] {
+                return barrier.load() && !(cancel && cancel->isCancelled(cancel->context));
+            });
             const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(4);
             while (barrier.load()) {
                 if (cancel && cancel->isCancelled(cancel->context)) {

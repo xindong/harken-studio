@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Common/HostPacing.h"
 #include "Common/MusicPackFixture.h"
 #include "Engine.h"
 
@@ -75,7 +76,6 @@ struct Host {
     void Render(unsigned blocks, bool realtime = false) {
         pcm.reserve(pcm.size() + block * blocks);
         right.reserve(right.size() + block * blocks);
-        const auto start = std::chrono::steady_clock::now();
         for (unsigned i = 0; i < blocks; ++i) {
             ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), block, 2)) << "frame " << pcm.size();
             ASSERT_EQ(VN_OK, Vn_Update()) << "frame " << pcm.size();
@@ -83,8 +83,7 @@ struct Host {
                 pcm.push_back(output[j * 2]);
                 right.push_back(output[j * 2 + 1]);
             }
-            if (realtime) std::this_thread::sleep_until(start + std::chrono::microseconds(
-                static_cast<std::uint64_t>(i + 1) * block * 1000000 / rate));
+            if (realtime) harkentest::ElapseHostFrames(block);
         }
     }
     void RenderTo(std::uint64_t absoluteFrame) {

@@ -116,7 +116,7 @@ void PullMusicWithoutUpdate(Host& host, unsigned blocks, bool realtime = true) {
             host.pcm.push_back(host.output[2 * j]);
             host.right.push_back(host.output[2 * j + 1]);
         }
-        if (realtime) std::this_thread::sleep_for(std::chrono::microseconds(5334));
+        if (realtime) harkentest::ElapseHostFrames(block);
     }
 }
 
@@ -391,7 +391,7 @@ void CheckDelayedStreamPreparation(StreamTiming timing, unsigned streamPostBlock
             } else {
                 ASSERT_NO_FATAL_FAILURE(PullAndUpdate(host, 4 * block));
             }
-            std::this_thread::sleep_for(std::chrono::microseconds(4 * block * 1000000ULL / rate));
+            harkentest::ElapseHostFrames(4 * block);
         }
     } else if (timing == StreamTiming::BeforePull || tight) {
         // An idle host has not rendered or called Update since the post.
@@ -548,7 +548,7 @@ TEST(MusicQueueHost, AStreamLoanMustLeaveTimeToPrepareTheAcceptedQueueSeam) {
         for (unsigned i = 0; i < 16; i += pull) {
             if (slow && i == 4) ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
             ASSERT_NO_FATAL_FAILURE(PullAndUpdate(host, pull * block));
-            std::this_thread::sleep_for(std::chrono::microseconds(pull * block * 1000000ULL / rate));
+            harkentest::ElapseHostFrames(pull * block);
         }
         ASSERT_NO_FATAL_FAILURE(host.Render(40));
         EXPECT_EQ(Frames(.2), std::count(host.pcm.begin(), host.pcm.end(), .125f));
@@ -2511,8 +2511,7 @@ struct JoinFault {
 
 void CheckMusicReleased(Host& host, harken::Engine& engine, std::uint32_t freeStreams) {
     for (unsigned i = 0; i < 200 && engine.streams.FreeSlotCount() != freeStreams; ++i) {
-        ASSERT_NO_FATAL_FAILURE(host.Render(1));
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
     }
     EXPECT_EQ(freeStreams, engine.streams.FreeSlotCount());
     EXPECT_EQ(0u, engine.pendingStreamReservations);

@@ -1,3 +1,4 @@
+#include "Common/HostPacing.h"
 #include "Common/ObjectIdTestSupport.h"
 #include <harken/Harken.h>
 #include <harken/HarkenDevelopment.h>
@@ -207,7 +208,7 @@ TEST(MonitorHubFanout, DrainWakesAfterIdleAndRestart) {
             }
         }
         ASSERT_EQ(count, received);
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        ASSERT_TRUE(harkentest::WaitFor(harken::monitor::DrainSettledForTests));
     }
     EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(handle));
 }
@@ -429,7 +430,7 @@ TEST(MonitorHubFanout, CloseWhileDrainDoesNotUaf) {
     WaitDrainEntered(1);
     EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(handle));
     harken::monitor::SetDrainHoldForTests(false);
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    ASSERT_TRUE(harkentest::WaitFor(harken::monitor::DrainSettledForTests));
     EXPECT_EQ(VN_MONITOR_STALE_SESSION, Vn_MonitorCloseSession(handle));
 }
 
