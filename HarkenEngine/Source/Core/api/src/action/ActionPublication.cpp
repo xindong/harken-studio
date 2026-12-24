@@ -3345,6 +3345,12 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             engine.actionStepPlanScratch[attempt->plannedStepIndex].deferredFrame != 0;
         ok = CommitInitialPlayableAttempt(engine, *attempt, sequence, plan->rootHandle,
             refuseLate, &plan->privatePageBatchCommitAttempted);
+        if (ok && attempt->plainStartCancelled) {
+            // Commit the Play without posting a standalone start. Its Stop
+            // still owns cancellation, voice retirement and step completion.
+            attempt->row->pendingImmediateEntry = false;
+            attempt->row->pendingImmediateRetry = false;
+        }
     }
     if (ok && engine.initialQueueEntryDecisionOwnerCount != 0) {
         const auto& owners = engine.initialQueueEntryDecisionOwnersScratch;
