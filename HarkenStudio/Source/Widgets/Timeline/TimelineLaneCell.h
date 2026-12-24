@@ -3,7 +3,6 @@
 #include "TimelineLanes.h"
 
 #include <QFlags>
-#include <QIcon>
 #include <QUuid>
 #include <QWidget>
 
@@ -11,52 +10,49 @@ class QPainter;
 
 namespace harken::studio {
 
-struct TimelineLaneFace
+class ObjectRefWidget;
+
+struct TimelineLaneLayout
 {
-    QIcon icon;
-    QString name;
-    QString condition;
-    bool used = true;
-    bool divided = false;
-    bool compact = false;
+    QRect handle;
+    QRect reference;
+    QRect icon;
+    QRect name;
+    QRect condition;
 };
 
-void paintTimelineLaneFace(QPainter& painter, const QRect& area, const QRect& shown,
-                           const TimelineLaneFace& face, bool named = true);
+TimelineLaneLayout layoutTimelineLane(const QRect& area, const QRect& shown, bool conditioned = false);
+void paintTimelineLaneFrame(QPainter& painter, const QRect& area, const QRect& handle, bool divided);
 
 class TimelineLaneCell final : public QWidget
 {
     Q_OBJECT
 
 public:
-    enum class State { Selected = 1, Lifted = 2, DropTarget = 4, Renaming = 8 };
+    enum class State { Lifted = 1, DropTarget = 2 };
     Q_DECLARE_FLAGS(States, State)
 
     explicit TimelineLaneCell(const QUuid& guid, QWidget* parent = nullptr);
 
     QUuid guid() const { return guid_; }
     void display(const TimelineLane& lane, bool divided);
-    void place(const QRect& area, bool compact);
+    void place(const QRect& area);
     void setState(State state, bool on);
-    QRect nameRect() const;
+    QRect nameRect() const { return layout_.name; }
     bool isOnHandle(const QPoint& point) const;
-    bool isOnName(const QPoint& point) const;
-
-signals:
-    void tabbedInto();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
-    void resizeEvent(QResizeEvent* event) override;
-    void focusInEvent(QFocusEvent* event) override;
 
 private:
-    QRect shownRect() const;
-
     QUuid guid_;
-    TimelineLaneFace face_;
+    QString condition_;
+    bool used_ = true;
+    bool divided_ = false;
     States states_;
+    TimelineLaneLayout layout_;
     QWidget* handle_ = nullptr;
+    ObjectRefWidget* reference_ = nullptr;
 };
 
 }

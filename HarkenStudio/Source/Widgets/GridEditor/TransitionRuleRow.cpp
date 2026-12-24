@@ -238,7 +238,7 @@ void TransitionRuleRow::refreshEndpoint(bool source, bool fixed)
     reference->setEmptyText(endpoint.isNone() ? tr("None") : QStringLiteral("*"));
     if (endpoint.isChild() && !child) reference->setUnresolvedReference(endpoint.toString());
     else reference->setCurrentGuid(child ? child->guid() : QUuid());
-    if (reference->isReadOnly() != fixed) reference->setReadOnly(fixed);
+    if (reference->isLocked() != fixed) reference->setLocked(fixed);
     const QString fixedText = tr("The default rule applies when no other rule matches.\n"
                                  "It is always present, and its Source and Target are fixed.");
     reference->setSupplementalToolTip(fixed ? fixedText : TransitionText::endpointDescription(endpoint, source));

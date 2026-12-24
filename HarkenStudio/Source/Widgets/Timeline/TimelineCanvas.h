@@ -38,8 +38,7 @@ public:
     QUuid selectedClipGuid() const;
     QSet<QUuid> selectedClipGuids() const { return selectedGuids_; }
     QUuid selectedClipAnchor() const { return selectionAnchor_; }
-    int selectedLaneIndex() const { return selectedLane_; }
-    void setSelectedClip(int laneIndex, const QUuid& guid);
+    void setSelectedClip(const QUuid& guid);
     void restoreSelectedClip(const QUuid& guid);
     void restoreSelectedClips(const QSet<QUuid>& guids, const QUuid& anchor);
     const TimelineRenderData& lastRenderData() const { return lastRenderData_; }
@@ -107,8 +106,8 @@ private:
     const ThemeMetrics::Timeline& timelineMetrics() const;
     const WaveformPeakData* waveformForPath(const QString& absolutePath) const;
     QString clipTooltip(int laneIndex, int clipIndex) const;
-    void selectSingle(int laneIndex, const QUuid& guid);
-    void toggleSelected(int laneIndex, const QUuid& guid);
+    void selectSingle(const QUuid& guid);
+    void toggleSelected(const QUuid& guid);
     void selectRange(int laneIndex, const QUuid& guid);
     void clearSelection();
     void updateLassoSelection(const QPoint& pos);
@@ -137,7 +136,6 @@ private:
     QString hoverTipTarget_;
     QSet<QUuid> selectedGuids_;
     QUuid selectionAnchor_;
-    int selectedLane_ = -1;
     QUuid activeGuid_;
     int activeLane_ = -1;
     DragMode dragMode_ = DragMode::None;

@@ -1066,6 +1066,33 @@ TEST_F(AuditionLifecycleTest, SilentScheduledTreesRemainControllableUntilTheyRea
     EXPECT_FLOAT_EQ(pump(2000), 0.0f);
 }
 
+TEST_F(AuditionLifecycleTest, PartsAreRefusedInFavorOfTheirSegment)
+{
+    using Type = harken::studio::ProjectItem::Type;
+    auto& actions = harken::studio::ActionManager::instance();
+    const auto reset = qScopeGuard([&] { actions.clearAllForTesting(); });
+    harken::studio::registerAuditionActions(actions, &audition, &engine);
+    auto* segment = projects.createItem(layer, QStringLiteral("Battle"), Type::Segment);
+    auto* track = projects.createItem(segment, QStringLiteral("Drums"), Type::Track);
+    ASSERT_NE(projects.createAudioItem(track, QStringLiteral("Kick"), paths[0], 930001), nullptr);
+    harken::studio::ProjectManager::syncProjectToRuntime(projects.currentProject());
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    const auto play = [&](const harken::studio::ProjectItem* item) {
+        return actions.execute(QStringLiteral("audition_play"),
+            {{QStringLiteral("id"), item->guid().toString(QUuid::WithoutBraces)}}, harken::studio::ActionSource::Internal);
+    };
+    const auto refused = play(track);
+    EXPECT_FALSE(refused.success);
+    EXPECT_EQ(refused.data.value(QStringLiteral("segment_id")).toString(), segment->guid().toString(QUuid::WithoutBraces));
+    EXPECT_TRUE(refused.errorMessage.contains(segment->name()));
+    EXPECT_EQ(audition.activeAuditionCount(), 0);
+    ASSERT_TRUE(play(segment).success);
+    EXPECT_GT(pump(64), 0.05f);
+    audition.stopAll(0);
+    pump(64);
+    EXPECT_EQ(audition.activeAuditionCount(), 0);
+}
+
 TEST_F(AuditionLifecycleTest, CompletionAndToolbarScopeAreIndependentOfOtherAudio)
 {
     const auto rawSound = engine.mintRawPcmSoundId();

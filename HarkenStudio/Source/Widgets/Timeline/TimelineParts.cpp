@@ -1,15 +1,15 @@
 #include "TimelineParts.h"
 
 #include "Core/ActionManager.h"
-#include "Core/Components/VSelection.h"
 #include "Core/Components/VTrack.h"
+#include "Core/ContainerCreation.h"
 #include "Core/ItemTypeCatalog.h"
 #include "Core/ItemTypeIcons.h"
-#include "Core/PartLayer.h"
 #include "Core/ProjectManager.h"
 #include "Core/StructureSettlement.h"
 #include "Core/Timeline/TimelineEditing.h"
 #include "Core/UndoCommands.h"
+#include "Widgets/Shared/ProjectItemMenuController.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -22,40 +22,6 @@
 
 namespace harken::studio::TimelineParts {
 namespace {
-
-bool edit(ProjectItem& item, const QString& property, const QJsonValue& value)
-{
-    return ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        {{QStringLiteral("id"), item.guid().toString(QUuid::WithoutBraces)},
-         {QStringLiteral("property"), property}, {QStringLiteral("value"), value}},
-        ActionSource::GUI).success;
-}
-
-bool setMode(ProjectItem& container, SelectionMode mode)
-{
-    return edit(container, QStringLiteral("mode"), static_cast<int>(mode))
-        && (mode != SelectionMode::Match || edit(container, QStringLiteral("variableResponse"),
-                                                 static_cast<int>(VariableResponse::Live)));
-}
-
-bool listParts(ProjectItem& container, const QList<ProjectItem*>& parts, SelectionMode mode)
-{
-    SelectionData selections = container.comp<VSelection>()->selections;
-    if (mode == SelectionMode::Match) {
-        DiscreteGridDef grid = selections.matchGrid();
-        for (const ProjectItem* part : parts) grid.addRow(part->guid());
-        if (!selections.setMatchGrid(grid)) return false;
-    } else if (mode == SelectionMode::Blend) {
-        MixingDef mixing = selections.mixing();
-        MixingRowDef row;
-        for (const ProjectItem* part : parts) row.children.push_back({part->guid(), {}, {}});
-        mixing.rows.push_back(std::move(row));
-        if (!selections.setMixing(mixing)) return false;
-    } else {
-        return true;
-    }
-    return edit(container, QStringLiteral("selections"), selections.toJson());
-}
 
 bool moveLastChildTo(ProjectItem& parent, qsizetype position)
 {
@@ -114,22 +80,13 @@ void appendPreview(const ProjectItem& item, const QString& name, const PartArriv
 
 }
 
-ProjectItem* laneItemOf(ProjectItem& item)
-{
-    return PartLayer::isPart(item) ? &item : item.parent();
-}
-
 void addModeMenu(QMenu& menu, const QString& title, const QString& name, bool enabled,
                  const std::function<void(SelectionMode)>& choose)
 {
     QMenu* modes = menu.addMenu(title);
     modes->setObjectName(name);
     modes->setEnabled(enabled);
-    for (const auto& [label, mode] : {std::pair{QObject::tr("Random"), SelectionMode::Random},
-                                      std::pair{QObject::tr("Sequence"), SelectionMode::Sequence},
-                                      std::pair{QObject::tr("Match"), SelectionMode::Match},
-                                      std::pair{QObject::tr("Blend"), SelectionMode::Blend}})
-        modes->addAction(label, modes, [choose, mode = mode] { choose(mode); });
+    ProjectItemMenuController::addContainerModeActions(modes, choose);
 }
 
 ProjectItem* createContainer(ProjectItem& parent, SelectionMode mode)
@@ -137,20 +94,18 @@ ProjectItem* createContainer(ProjectItem& parent, SelectionMode mode)
     return asOneStep(QObject::tr("New Container"), [&](ProjectItem** created) {
         *created = ProjectManager::instance().createItem(
             &parent, QStringLiteral("New_Container"), ProjectItem::Type::Container);
-        return *created && setMode(**created, mode);
+        return *created && ContainerCreation::setMode(**created, mode);
     });
 }
 
-ProjectItem* createParent(const QList<ProjectItem*>& parts, SelectionMode mode)
+ProjectItem* createParent(ProjectItem& part, SelectionMode mode)
 {
-    ProjectItem* parent = parts.front()->parent();
-    const auto first = std::find_if(parent->children().begin(), parent->children().end(),
-        [&parts](const auto& child) { return parts.contains(child.get()); }) - parent->children().begin();
+    ProjectItem& parent = *part.parent();
+    const auto position = std::find_if(parent.children().begin(), parent.children().end(),
+        [&part](const auto& child) { return child.get() == &part; }) - parent.children().begin();
     return asOneStep(QObject::tr("New Parent"), [&](ProjectItem** created) {
-        *created = ProjectManager::instance().createParentContainer(
-            parts, ProjectItem::Type::Container, QStringLiteral("New_Container"));
-        return *created && setMode(**created, mode) && listParts(**created, parts, mode)
-            && moveLastChildTo(*parent, first);
+        *created = ContainerCreation::createParent({&part}, mode);
+        return *created && moveLastChildTo(parent, position);
     });
 }
 

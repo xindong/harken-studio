@@ -31,7 +31,6 @@ public:
     void rebuildCells();
     void arrangeCells();
     void refreshTexts();
-    void refreshSelection();
     int laneAt(const QPoint& point) const;
     int laneOffset(int lane) const;
     bool isLifted(int lane) const;
@@ -42,6 +41,7 @@ public:
 protected:
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
+    void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
@@ -68,7 +68,7 @@ private:
     void placeEditor();
     void lift(int lane);
     void followPointer();
-    void selectFrom(int laneIndex, Qt::KeyboardModifiers modifiers);
+    int focusedLane() const;
     void acceptDrag(QDropEvent* event, bool commit);
     void setDropTarget(int lane);
     void paintAmplitudeRuler(QPainter& painter) const;
@@ -81,6 +81,7 @@ private:
     std::optional<Grab> grab_;
     QPointer<InlineRenameEdit> editor_;
     QPointer<TimelineLaneCell> edited_;
+    QPointer<QWidget> focusBeforeRename_;
 };
 
 }

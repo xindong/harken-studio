@@ -195,7 +195,7 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     ASSERT_NE(inherit, nullptr);
     ASSERT_NE(settings, nullptr);
     EXPECT_EQ(inherit->checkState(), Qt::PartiallyChecked);
-    EXPECT_TRUE(settings->isReadOnly());
+    EXPECT_TRUE(settings->isLocked());
     inherit->click();
     EXPECT_EQ(inherit->checkState(), Qt::Checked);
     EXPECT_EQ(history.undoStack()->count(), 1);
@@ -206,7 +206,7 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     history.redo();
     inherit->click();
     EXPECT_EQ(inherit->checkState(), Qt::Unchecked);
-    EXPECT_FALSE(settings->isReadOnly());
+    EXPECT_FALSE(settings->isLocked());
     const auto firstLocal = first->fieldGroups;
     const auto secondLocal = second->fieldGroups;
     emit settings->refChanged(RefId::projectObject(conversionItem->guid()));
@@ -218,7 +218,7 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     for (const auto& platform : manager.currentProject()->platforms) {
         PlatformContextService::instance().setPrimary(platform.id);
         EXPECT_EQ(settings->currentGuid(), conversionItem->guid());
-        EXPECT_FALSE(settings->isReadOnly());
+        EXPECT_FALSE(settings->isLocked());
     }
     emit settings->refChanged(RefId::projectObject(QUuid()));
     EXPECT_EQ(history.undoStack()->count(), 4);

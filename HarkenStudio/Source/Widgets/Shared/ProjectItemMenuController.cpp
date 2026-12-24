@@ -107,11 +107,7 @@ void ProjectItemMenuController::buildCreationMenu(QMenu* menu, const std::vector
         QAction* action = nullptr;
         if (spec.type == ProjectItem::Type::Container) {
             QMenu* sub = menu->addMenu(typeDisplayName(spec.type));
-            for (const auto& entry : kContainerModes) {
-                sub->addAction(tr(entry.label), this, [this, mode = entry.mode]() {
-                    createContainerWithMode(mode);
-                });
-            }
+            addContainerModeActions(sub, [this](SelectionMode mode) { createContainerWithMode(mode); });
             action = sub->menuAction();
         } else if (spec.type == ProjectItem::Type::Variable) {
             QMenu* sub = menu->addMenu(typeDisplayName(spec.type));
@@ -133,6 +129,13 @@ void ProjectItemMenuController::buildCreationMenu(QMenu* menu, const std::vector
         newChildActions_[i] = action;
         if (spec.separatorAfter) menu->addSeparator();
     }
+}
+
+void ProjectItemMenuController::addContainerModeActions(
+    QMenu* menu, const std::function<void(SelectionMode)>& create)
+{
+    for (const auto& entry : kContainerModes)
+        menu->addAction(tr(entry.label), menu, [create, mode = entry.mode] { create(mode); });
 }
 
 void ProjectItemMenuController::addVariableKindActions(
@@ -332,6 +335,7 @@ void ProjectItemMenuController::refreshStandardSubmenus()
         if (spec.buildSubmenu && i < standardSubmenus_.size()) {
             if (QMenu* sub = standardSubmenus_[i]) {
                 sub->clear();
+                qDeleteAll(sub->findChildren<QMenu*>(QString(), Qt::FindDirectChildrenOnly));
                 spec.buildSubmenu(sub, menuContext_);
                 bool anyVisible = false;
                 bool anyEnabled = false;

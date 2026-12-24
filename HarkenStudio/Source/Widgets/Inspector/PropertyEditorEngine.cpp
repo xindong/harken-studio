@@ -1473,7 +1473,7 @@ void PropertyEditorEngine::evalEditConditions()
         const auto access = fieldAccess(b);
         const bool editable = access == FieldAccess::Editable;
         if (auto* ref = qobject_cast<ObjectRefWidget*>(b.widget.data()))
-            ref->setReadOnly(!editable);
+            ref->setLocked(!editable);
         else if (b.type == PropType::List) {
             ListFieldDrawer::setWidgetReadOnly(b.widget, !editable);
         } else

@@ -175,7 +175,7 @@ private slots:
 
     void onExternalFilesDropped(const QStringList& filePaths, QTreeWidgetItem* targetItem, const QString& bucketKey);
 
-    void onNewParent(ProjectItem::Type containerType);
+    void onNewParent(ProjectItem::Type type, SelectionMode mode = SelectionMode::Random);
 
 private:
     struct TreeViewState {

@@ -334,6 +334,7 @@ private:
     void enforceDisabledDocks();
     FileViewerPanel* focusedFileViewerPanel() const;
     void requestAuditionTarget(ProjectItem* item);
+    void reconcileAuditionTargets();
     void setAuditionTarget(ProjectItem* item);
     void toggleAuditionTargetLock(const QUuid& target);
     void refreshAuditionTargetMarkers();

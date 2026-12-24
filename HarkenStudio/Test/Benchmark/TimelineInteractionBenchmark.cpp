@@ -263,7 +263,7 @@ int main(int argc, char* argv[])
         settle();
         for (bool alt : {false, true}) {
             if ((snap == "on" && alt) || (snap == "off" && !alt)) continue;
-            canvas->setSelectedClip(0, dragGuid);
+            canvas->setSelectedClip(dragGuid);
             settle();
             QRect activeRect;
             for (const auto& item : canvas->lastRenderData().clipItems)

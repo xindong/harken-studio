@@ -27,6 +27,7 @@
 #include "Widgets/ProjectExplorer/ProjectExplorer.h"
 #include "Widgets/Publisher/PublisherPanel.h"
 #include "Widgets/Timeline/TimelineCanvas.h"
+#include "Widgets/Selector/ObjectRefWidget.h"
 #include "Widgets/Timeline/TimelineEditorPanel.h"
 #include "Support/AITestSupport.h"
 #include "Tooling/StudioCli/Shell.h"
@@ -1230,7 +1231,6 @@ TEST_F(EditorDockLayoutTest, LocalTimelineSelectionPreservesNavigationUntilExpli
     ASSERT_TRUE(timeline->placeItem(sound, 0, 0, true));
     ASSERT_EQ(timeline->clipCount(0), 1);
     const QUuid clip = timeline->clipGuid(0, 0);
-    ASSERT_TRUE(timeline->selectLane(track->guid()));
     timeline->setEditCursorVisible(false);
     timeline->fitClips();
     ASSERT_TRUE(explorer->selectProjectItem(parked));
@@ -1279,6 +1279,96 @@ TEST_F(EditorDockLayoutTest, LocalTimelineSelectionPreservesNavigationUntilExpli
     ASSERT_NE(inspector->placementContext(), nullptr);
     ASSERT_FALSE(inspector->placementContext()->empty());
     EXPECT_EQ(inspector->placementContext()->occurrences().front().clipGuid, clip);
+}
+
+TEST_F(EditorDockLayoutTest, PartsAreAuditionedWithTheirSegment)
+{
+    using namespace harken::studio;
+    using Type = ProjectItem::Type;
+    auto& manager = ProjectManager::instance();
+    auto* router = window_->findChild<SelectionRouter*>();
+    auto* explorer = window_->findChild<ProjectExplorer*>();
+    ASSERT_TRUE(router && explorer);
+    auto* segment = manager.createItem(nullptr, QStringLiteral("Battle"), Type::Segment);
+    auto* track = manager.createItem(segment, QStringLiteral("Drums"), Type::Track);
+    auto* group = manager.createItem(segment, QStringLiteral("Lead"), Type::Container);
+    auto* nested = manager.createItem(group, QStringLiteral("LeadLow"), Type::Track);
+    auto* sound = manager.createItem(track, QStringLiteral("Kick"), Type::Sound);
+    auto* loose = manager.createItem(nullptr, QStringLiteral("Loose"), Type::Track);
+    auto* other = manager.createItem(nullptr, QStringLiteral("Other"), Type::Sound);
+    ASSERT_TRUE(nested && sound && loose && other);
+    for (auto* part : {track, group, nested}) {
+        SCOPED_TRACE(part->name().toStdString());
+        router->selectItem(other, false);
+        ASSERT_EQ(window_->auditionTarget(), other);
+        ASSERT_TRUE(explorer->selectProjectItem(part));
+        EXPECT_EQ(router->activeItem(), part);
+        EXPECT_EQ(window_->auditionTarget(), segment);
+        EXPECT_EQ(window_->findChild<ControlPanel*>()->boundItem(), segment);
+    }
+    for (auto* own : {segment, sound, loose}) {
+        SCOPED_TRACE(own->name().toStdString());
+        router->selectItem(own, false);
+        EXPECT_EQ(window_->auditionTarget(), own);
+    }
+    auto* grid = qobject_cast<GridEditorPanel*>(window_->openStandaloneEditor(QStringLiteral("GridEditor"), group));
+    ASSERT_NE(grid, nullptr);
+    drainEvents();
+    selectChildRow(grid, 0);
+    EXPECT_EQ(window_->auditionTarget(), segment);
+
+    auto* timeline = qobject_cast<TimelineEditorPanel*>(
+        window_->openStandaloneEditor(QStringLiteral("TimelineEditor"), segment));
+    ASSERT_NE(timeline, nullptr);
+    router->selectItem(other, false);
+    window_->dockOfPanel(timeline)->setAsCurrentTab();
+    drainEvents();
+    const auto references = timeline->findChildren<ObjectRefWidget*>();
+    const auto reference = std::find_if(references.begin(), references.end(),
+        [nested](const ObjectRefWidget* candidate) { return candidate->currentGuid() == nested->guid(); });
+    ASSERT_NE(reference, references.end());
+    clickWidget(*reference, (*reference)->rect().center());
+    drainEvents();
+    EXPECT_EQ(router->activeItem(), other);
+    EXPECT_EQ(window_->auditionTarget(), other);
+    QMouseEvent open(QEvent::MouseButtonDblClick, (*reference)->rect().center(),
+                     (*reference)->mapToGlobal((*reference)->rect().center()),
+                     Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(*reference, &open);
+    drainEvents();
+    EXPECT_EQ(router->activeItem(), nested);
+    EXPECT_EQ(window_->auditionTarget(), segment);
+    EXPECT_EQ(timeline->boundItem(), segment);
+
+    router->selectItem(loose, false);
+    emit explorer->auditionTargetLockRequested(loose->guid());
+    ASSERT_TRUE(manager.moveItem(loose, segment));
+    drainEvents();
+    EXPECT_EQ(window_->auditionTarget(), segment);
+    router->selectItem(other, false);
+    EXPECT_EQ(window_->auditionTarget(), segment);
+}
+
+TEST_F(EditorDockLayoutTest, TheAuditionTargetFollowsTheTimelineIntoANestedSegment)
+{
+    using namespace harken::studio;
+    using Type = ProjectItem::Type;
+    auto& manager = ProjectManager::instance();
+    auto* outer = manager.createItem(nullptr, QStringLiteral("Outer"), Type::Segment);
+    auto* track = manager.createItem(outer, QStringLiteral("Track"), Type::Track);
+    auto* inner = manager.createItem(track, QStringLiteral("Inner"), Type::Segment);
+    ASSERT_NE(inner, nullptr);
+    window_->findChild<SelectionRouter*>()->selectItem(outer, false);
+    auto* timeline = qobject_cast<TimelineEditorPanel*>(
+        window_->openStandaloneEditor(QStringLiteral("TimelineEditor"), outer));
+    ASSERT_NE(timeline, nullptr);
+    ASSERT_EQ(timeline->clipTarget(0, 0), inner);
+    ASSERT_TRUE(timeline->drillIntoClip(0, timeline->clipGuid(0, 0)));
+    EXPECT_EQ(timeline->boundItem(), inner);
+    EXPECT_EQ(window_->auditionTarget(), inner);
+    ASSERT_TRUE(timeline->drillBack());
+    EXPECT_EQ(timeline->boundItem(), outer);
+    EXPECT_EQ(window_->auditionTarget(), outer);
 }
 
 TEST_F(EditorDockLayoutTest, EventIdentityIndexSurvivesObjectEdits)

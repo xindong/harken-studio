@@ -15,6 +15,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QScrollBar>
@@ -146,6 +147,29 @@ TEST_F(ObjectRefDropTest, CancellingAnOldWidgetDoesNotCloseAnotherWidgetsPicker)
     EXPECT_EQ(firstChanges, 0);
     EXPECT_EQ(secondChanges, 1);
     EXPECT_EQ(second.currentGuid(), masterBus_->guid());
+}
+
+TEST_F(ObjectRefDropTest, OnlyAnUnavailableReferenceLooksDisabled)
+{
+    ObjectRefWidget reference;
+    reference.setCurrentGuid(masterBus_->guid());
+    const auto* name = reference.findChild<QLabel*>(QStringLiteral("refName"));
+    const auto* pick = reference.findChild<QToolButton*>(QStringLiteral("refPick"));
+    ASSERT_TRUE(name && pick);
+    const auto expect = [&](bool editable, bool disabledLook) {
+        EXPECT_EQ(reference.canAcceptRef(RefId::projectObject(masterBus_->guid())), editable);
+        EXPECT_EQ(!pick->isHidden(), editable);
+        EXPECT_EQ(!name->isEnabled(), disabledLook);
+    };
+    expect(true, false);
+    reference.setReadOnly(true);
+    expect(false, false);
+    reference.setLocked(true);
+    expect(false, true);
+    reference.setReadOnly(false);
+    expect(false, true);
+    reference.setLocked(false);
+    expect(true, false);
 }
 
 TEST_F(ObjectRefDropTest, DeferredNavigationDoesNotOpenAReplacedOrDestroyedReference)

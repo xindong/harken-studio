@@ -36,12 +36,13 @@ public:
     void setSelectorTitle(const QString& title) { selectorTitle_ = title; }
     void setSelectorEnabled(bool enabled);
     void setReadOnly(bool readOnly);
+    void setLocked(bool locked);
     void setRequired(bool required);
     void setValidationError(const QString& error);
     void setSupplementalToolTip(const QString& text);
     enum class EmptyRole { Placeholder, Value };
     void setEmptyText(const QString& text, EmptyRole role = EmptyRole::Placeholder);
-    bool isReadOnly() const noexcept { return readOnly_; }
+    bool isLocked() const noexcept { return locked_; }
     QSize minimumSizeHint() const override;
     void setCompact(bool compact);
     void setCompactPickable(bool v);
@@ -87,6 +88,7 @@ private:
     void bindChanged();
     void applySelection(const RefId& ref);
     bool canEdit() const;
+    bool isDimmed() const { return locked_ || !selectorEnabled_; }
     bool canAcceptMime(const QMimeData* mime) const;
     void refreshDisplay();
     void refreshToolTip();
@@ -111,6 +113,7 @@ private:
     EmptyRole emptyRole_ = EmptyRole::Placeholder;
     RefId ref_;
     bool readOnly_ = false;
+    bool locked_ = false;
     bool required_ = true;
     bool selectorEnabled_ = true;
     bool compact_ = false;

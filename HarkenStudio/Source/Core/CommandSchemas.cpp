@@ -550,7 +550,8 @@ const QMap<QString, Contract>& contracts()
             {"is_relative", withDefault(boolean(), false)}, {"snap_to_marker", QJsonObject{{"type", "boolean"}, {"const", false}}}}, {"action_handle", "position"}));
         put({"query_seek_action"}, object({{"seek_operation_id", uint64()}}, {"seek_operation_id"}), true);
         put({"release_seek_action"}, object({{"seek_operation_id", uint64()}}, {"seek_operation_id"}));
-        put({"audition_play"}, object({{"id", objectReference()}, {"game_object_id", withDefault(integer(0, 9007199254740991.0), 0)}}, {"id"}));
+        put({"audition_play"}, described(object({{"id", objectReference()}, {"game_object_id", withDefault(integer(0, 9007199254740991.0), 0)}}, {"id"}),
+            "Audition an object. The Tracks and Containers inside a Segment only play with it, so they are refused: audition the Segment instead."));
         put({"audition_stop"}, object({{"audition_id", described(withDefault(uint32(false), 0), "Audition ID. Zero or omission stops all auditions.")}, {"fade_ms", withDefault(nonnegative(), 0)}}));
         put({"audition_close"}, object({{"audition_id", uint32()}}, {"audition_id"}));
         put({"audition_reset"}, object({{"id", objectReference()}}, {"id"}));

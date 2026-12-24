@@ -14,7 +14,6 @@
 #include "Core/ToolTip.h"
 #include "Widgets/Shared/InlineRenameEdit.h"
 #include "Widgets/Shared/ProjectItemMime.h"
-#include "Widgets/Shared/RenameClickHandler.h"
 
 #include <QApplication>
 #include <QContextMenuEvent>
@@ -28,6 +27,7 @@
 #include <QPaintEvent>
 #include <QPainter>
 #include <QShortcut>
+#include <QShowEvent>
 #include <QTimer>
 #include <QUuid>
 #include <QWheelEvent>
@@ -63,17 +63,10 @@ TimelineHeaderColumn::TimelineHeaderColumn(TimelineEditorPanel* panel, QWidget* 
     for (const auto& [key, direction] : {std::pair{Qt::Key_Up, -1}, std::pair{Qt::Key_Down, 1}}) {
         auto* shortcut = new QShortcut(QKeySequence(Qt::ALT | key), this);
         shortcut->setContext(Qt::WidgetWithChildrenShortcut);
-        connect(shortcut, &QShortcut::activated, this, [this, step = direction] { panel_->stepLane(step); });
+        connect(shortcut, &QShortcut::activated, this, [this, step = direction] {
+            panel_->stepLane(focusedLane(), step);
+        });
     }
-
-    new RenameClickHandler(this, this, [this](const QPoint& point) -> RenameClickHandler::Target {
-        const int lane = laneAt(point);
-        if (lane < 0 || panel_->selectedLanes() != QSet<QUuid>{panel_->laneGuid(lane)}
-            || !cells_[lane]->isOnName(cells_[lane]->mapFromParent(point)))
-            return {};
-        const QUuid guid = panel_->laneGuid(lane);
-        return {guid, [this, guid] { renameLane(guid); }};
-    });
 }
 
 TimelineHeaderGrid TimelineHeaderColumn::grid(int levels) const
@@ -86,7 +79,6 @@ TimelineHeaderGrid TimelineHeaderColumn::grid(int levels) const
 TimelineLaneCell* TimelineHeaderColumn::createCell(const QUuid& guid)
 {
     auto* cell = new TimelineLaneCell(guid, this);
-    connect(cell, &TimelineLaneCell::tabbedInto, this, [this, guid] { panel_->selectLane(guid, true); });
     cell->show();
     return cell;
 }
@@ -117,21 +109,12 @@ void TimelineHeaderColumn::refreshTexts()
         cells_[lane]->display(*panel_->lane(lane), !panel_->isRow(lane));
 }
 
-void TimelineHeaderColumn::refreshSelection()
-{
-    for (TimelineLaneCell* cell : cells_)
-        cell->setState(TimelineLaneCell::State::Selected, panel_->selectedLanes().contains(cell->guid()));
-}
-
 void TimelineHeaderColumn::arrangeCells()
 {
     const TimelineHeaderGrid columns = grid();
-    bool compact = false;
-    for (int lane = static_cast<int>(cells_.size()) - 1; lane >= 0; --lane) {
+    for (int lane = 0; lane < std::ssize(cells_); ++lane) {
         const QRect area = panel_->laneRect(lane);
-        const bool divided = !panel_->isRow(lane);
-        if (!divided) compact = area.height() == panel_->minimumLaneHeight();
-        cells_[lane]->place(columns.cell(panel_->lane(lane)->depth, divided, {area.top(), area.height()}), compact);
+        cells_[lane]->place(columns.cell(panel_->lane(lane)->depth, !panel_->isRow(lane), {area.top(), area.height()}));
         cells_[lane]->setState(TimelineLaneCell::State::Lifted, isLifted(lane)
             && area.top() == panel_->laneRect(siblings_[reorder_->lifted()]).top());
     }
@@ -142,6 +125,13 @@ int TimelineHeaderColumn::laneAt(const QPoint& point) const
 {
     const auto cell = std::find_if(cells_.begin(), cells_.end(),
         [&point](const TimelineLaneCell* candidate) { return candidate->geometry().contains(point); });
+    return cell == cells_.end() ? -1 : static_cast<int>(cell - cells_.begin());
+}
+
+int TimelineHeaderColumn::focusedLane() const
+{
+    const auto cell = std::find_if(cells_.begin(), cells_.end(),
+        [](const TimelineLaneCell* candidate) { return candidate->hasFocus(); });
     return cell == cells_.end() ? -1 : static_cast<int>(cell - cells_.begin());
 }
 
@@ -193,15 +183,12 @@ void TimelineHeaderColumn::mousePressEvent(QMouseEvent* event)
 {
     const QPoint point = event->position().toPoint();
     const int lane = event->button() == Qt::LeftButton && !reorder_->isActive() ? laneAt(point) : -1;
-    if (lane < 0) {
+    if (lane < 0 || !cells_[lane]->isOnHandle(cells_[lane]->mapFromParent(point))) {
         QWidget::mousePressEvent(event);
         return;
     }
     const QPoint pointer = event->globalPosition().toPoint();
-    if (cells_[lane]->isOnHandle(cells_[lane]->mapFromParent(point)))
-        grab_ = Grab{lane, point.y() - panel_->laneRect(lane).top(), pointer, pointer};
-    else
-        selectFrom(lane, event->modifiers());
+    grab_ = Grab{lane, point.y() - panel_->laneRect(lane).top(), pointer, pointer};
 }
 
 void TimelineHeaderColumn::mouseMoveEvent(QMouseEvent* event)
@@ -229,17 +216,19 @@ void TimelineHeaderColumn::mouseReleaseEvent(QMouseEvent* event)
 
 void TimelineHeaderColumn::keyPressEvent(QKeyEvent* event)
 {
-    if (event->key() == Qt::Key_Escape && event->modifiers() == Qt::NoModifier && !panel_->selectedLanes().isEmpty())
-        panel_->selectLane({});
-    else if (event->key() == Qt::Key_F2)
-        renameLane(panel_->laneGuid(panel_->headerSelectedLane()));
-    else
-        QWidget::keyPressEvent(event);
+    if (event->key() == Qt::Key_F2 && focusedLane() >= 0) renameLane(panel_->laneGuid(focusedLane()));
+    else QWidget::keyPressEvent(event);
 }
 
 void TimelineHeaderColumn::resizeEvent(QResizeEvent*)
 {
     arrangeCells();
+}
+
+void TimelineHeaderColumn::showEvent(QShowEvent* event)
+{
+    arrangeCells();
+    QWidget::showEvent(event);
 }
 
 void TimelineHeaderColumn::hideEvent(QHideEvent* event)
@@ -284,14 +273,6 @@ void TimelineHeaderColumn::paintAmplitudeRuler(QPainter& painter) const
     }
     const int border = theme->ui.metrics.borderWidth;
     painter.fillRect(width() - border, 0, border, height(), theme->domains.timeline.border);
-}
-
-void TimelineHeaderColumn::selectFrom(int laneIndex, Qt::KeyboardModifiers modifiers)
-{
-    const QUuid guid = panel_->laneGuid(laneIndex);
-    if (modifiers.testFlag(Qt::ControlModifier)) panel_->toggleLaneSelection(guid);
-    else if (modifiers.testFlag(Qt::ShiftModifier)) panel_->extendLaneSelection(guid);
-    else panel_->selectLane(guid, true);
 }
 
 void TimelineHeaderColumn::setDropTarget(int lane)
@@ -362,18 +343,17 @@ void TimelineHeaderColumn::renameLane(const QUuid& guid)
         editor_->begin(name);
         return;
     }
+    if (!editor_) focusBeforeRename_ = QApplication::focusWidget();
     auto* editor = new InlineRenameEdit(name, InlineRenameEdit::projectItemHandler(guid), parentWidget());
     editor_ = editor;
     edited_ = cell;
     connect(editor, &QLineEdit::textChanged, this, &TimelineHeaderColumn::placeEditor);
     connect(editor, &InlineRenameEdit::finished, editor, &QObject::deleteLater);
-    connect(editor, &InlineRenameEdit::finished, cell, [this, editor, cell] {
-        cell->setState(TimelineLaneCell::State::Renaming, false);
+    connect(editor, &InlineRenameEdit::finished, this, [this, editor] {
         if (editor_ == editor && QGuiApplication::mouseButtons() == Qt::NoButton)
-            cell->setFocus(Qt::OtherFocusReason);
+            (focusBeforeRename_ ? focusBeforeRename_.data() : panel_)->setFocus(Qt::OtherFocusReason);
     });
     connect(cell, &QObject::destroyed, editor, &QObject::deleteLater);
-    cell->setState(TimelineLaneCell::State::Renaming, true);
     placeEditor();
     editor->begin(name);
 }
@@ -392,19 +372,20 @@ QMenu* TimelineHeaderColumn::createLaneMenu(int laneIndex)
 {
     if (panel_->viewKind() != TimelineEditorPanel::ViewKind::Segment || !panel_->lane(laneIndex))
         return nullptr;
-    const QList<ProjectItem*> parts = panel_->lanesForMenu(laneIndex);
     ProjectItem* item = panel_->lane(laneIndex)->item;
     auto* menu = new QMenu(this);
     if (item->type == ProjectItem::Type::Container) panel_->addPartActions(*menu, item);
     TimelineParts::addModeMenu(*menu, tr("New Parent Container"), QStringLiteral("timelineNewParentContainer"),
-        ProjectManager::instance().canCreateParentContainer(parts, ProjectItem::Type::Container),
-        [this, parts](SelectionMode mode) { panel_->groupLanes(parts, mode); });
+        ProjectManager::instance().canCreateParentContainer({item}, ProjectItem::Type::Container),
+        [this, laneIndex](SelectionMode mode) { panel_->wrapLane(laneIndex, mode); });
     menu->addSeparator();
     QAction* rename = menu->addAction(item->type == ProjectItem::Type::Container
         ? tr("Rename Container") : tr("Rename Track"));
-    rename->setEnabled(parts.size() == 1);
     connect(rename, &QAction::triggered, this, [this, guid = item->guid()] { renameLane(guid); });
     menu->addSeparator();
+    QAction* inspect = menu->addAction(tr("Inspect Object"));
+    inspect->setObjectName(QStringLiteral("timelineLaneMenuInspect"));
+    connect(inspect, &QAction::triggered, this, [this, laneIndex] { panel_->inspectLane(laneIndex); });
     QAction* blueprint = menu->addAction(tr("Open in Blueprint"));
     blueprint->setObjectName(QStringLiteral("timelineLaneMenuBlueprint"));
     connect(blueprint, &QAction::triggered, this, [this, laneIndex] {

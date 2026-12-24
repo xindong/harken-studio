@@ -131,6 +131,15 @@ void ObjectRefWidget::setReadOnly(bool readOnly)
     refreshDisplay();
 }
 
+void ObjectRefWidget::setLocked(bool locked)
+{
+    if (locked)
+        cancelPendingSelection();
+    locked_ = locked;
+    updatePickVisibility();
+    refreshDisplay();
+}
+
 void ObjectRefWidget::setRequired(bool required)
 {
     if (required_ == required)
@@ -215,7 +224,7 @@ void ObjectRefWidget::cancelPendingSelection()
 
 bool ObjectRefWidget::canEdit() const
 {
-    return isEnabled() && !readOnly_ && selectorEnabled_ && (!editGuard_ || editGuard_());
+    return isEnabled() && !readOnly_ && !locked_ && selectorEnabled_ && (!editGuard_ || editGuard_());
 }
 
 void ObjectRefWidget::setCompact(bool compact)
@@ -234,7 +243,7 @@ void ObjectRefWidget::setCompactPickable(bool v)
 
 void ObjectRefWidget::updatePickVisibility()
 {
-    pickButton_->setVisible((!compact_ || compactPickable_) && !readOnly_ && selectorEnabled_);
+    pickButton_->setVisible((!compact_ || compactPickable_) && !readOnly_ && !locked_ && selectorEnabled_);
 }
 
 bool ObjectRefWidget::event(QEvent* e)
@@ -245,7 +254,7 @@ bool ObjectRefWidget::event(QEvent* e)
             refreshMetrics();
         else if (e->type() == QEvent::DevicePixelRatioChange)
             refreshIcon();
-        else if (e->type() == QEvent::EnabledChange && (readOnly_ || !selectorEnabled_)) {
+        else if (e->type() == QEvent::EnabledChange && isDimmed()) {
             refreshIcon();
             refreshStyle();
         } else if (e->type() == QEvent::Resize || e->type() == QEvent::LayoutRequest)
@@ -406,7 +415,8 @@ void ObjectRefWidget::refreshLayout()
     const int left = compact_ ? metrics.spacingXSmall : metrics.spacingSmall;
     const int right = compact_ ? metrics.spacingSmall : metrics.spacingXSmall;
     const int buttonWidth = pickButton_->isHidden() ? 0 : pickButton_->width();
-    const int padding = std::clamp(contentsRect().width() - buttonWidth, 0, left + right);
+    const int kept = buttonWidth > 0 ? buttonWidth : iconLabel_->width();
+    const int padding = std::clamp(contentsRect().width() - kept, 0, left + right);
     const int leftPadding = std::min(left, padding);
     h->setContentsMargins(leftPadding, 0, padding - leftPadding, 0);
     const int available = contentsRect().width() - padding;
@@ -421,17 +431,16 @@ void ObjectRefWidget::refreshIcon()
         iconLabel_->clear();
         return;
     }
-    const bool dim = readOnly_ || !selectorEnabled_;
     const auto& adapter = refDomainAdapter(domain_);
     const QIcon icon = adapter.icon(ref_, adapter.isAvailable(ref_)
         ? QColor() : ThemeManager::instance().colors().error);
     iconLabel_->setPixmap(icon.pixmap(iconLabel_->size(), devicePixelRatioF(),
-                                     dim ? QIcon::Disabled : QIcon::Normal));
+                                     isDimmed() ? QIcon::Disabled : QIcon::Normal));
 }
 
 void ObjectRefWidget::refreshStyle()
 {
-    const bool dim = readOnly_ || !selectorEnabled_;
+    const bool dim = isDimmed();
     nameLabel_->setEnabled(!dim);
     const bool invalid = !validationError_.isEmpty()
         || (hasItem_ && !refDomainAdapter(domain_).isAvailable(ref_))

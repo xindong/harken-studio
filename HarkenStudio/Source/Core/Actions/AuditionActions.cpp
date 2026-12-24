@@ -4,6 +4,7 @@
 #include "../IPC/DesktopCommandSchemas.h"
 #include "../ActionManager.h"
 #include "../ObjectCommand.h"
+#include "../PartLayer.h"
 #include "../AudioEngine.h"
 #include "AdvancedActionResult.h"
 
@@ -191,6 +192,11 @@ void registerAuditionActions(ActionManager& mgr,
             const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
             if (!resolved.item)
                 return {false, {}, resolved.code, resolved.message};
+            if (const ProjectItem* segment = PartLayer::owningSegment(*resolved.item))
+                return {false, {{"segment_id", segment->guid().toString(QUuid::WithoutBraces)}},
+                        CommandError::kPlayFailed,
+                        QStringLiteral("%1 only plays with its Segment. Audition %2 instead.")
+                            .arg(resolved.item->name(), segment->name())};
             uint64_t gameObjId = static_cast<uint64_t>(args["game_object_id"].toDouble(0));
             uint32_t id = auditionManager->playItem(*resolved.item, gameObjId);
             QJsonObject data = auditionManager->previewIpcSnapshot(id);

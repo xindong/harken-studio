@@ -77,16 +77,11 @@ public:
     int laneLevels() const { return timelineLevels(lanes_); }
     std::vector<int> siblingLanes(int index) const;
     int laneIndex(const QUuid& guid) const;
-    bool selectLane(const QUuid& guid, bool publish = false);
-    void toggleLaneSelection(const QUuid& guid);
-    void extendLaneSelection(const QUuid& guid);
-    const QSet<QUuid>& selectedLanes() const { return selectedLanes_; }
-    QList<ProjectItem*> lanesForMenu(int index);
     bool moveLane(int index, int position);
-    bool stepLane(int direction);
+    bool stepLane(int index, int direction);
     void addTrack(ProjectItem* parent);
     void addContainer(ProjectItem* parent, SelectionMode mode);
-    bool groupLanes(const QList<ProjectItem*>& parts, SelectionMode mode);
+    bool wrapLane(int index, SelectionMode mode);
     QMenu* createLaneMenu(int index);
     void addPartActions(QMenu& menu, ProjectItem* parent);
     ProjectItem* arrivalParent(int index) const;
@@ -211,7 +206,6 @@ public:
     int minimumLaneHeight() const;
     int minimumLaneHeaderWidth() const;
     void setLaneHeight(int index, int height);
-    int headerSelectedLane() const;
     void setLaneHeaderWidth(int width);
     void resetLaneHeaderWidth();
     void fitClips();
@@ -242,6 +236,7 @@ public:
     bool requestBlueprintForClip(int laneIndex, const QUuid& clipGuid);
     bool requestBlueprintForLane(int laneIndex);
     bool inspectClip(int laneIndex, const QUuid& clipGuid);
+    bool inspectLane(int laneIndex);
     bool revealClip(const QUuid& clipGuid);
     bool revealMarker(const QUuid& markerGuid);
     bool inspectItem(ProjectItem* item, const PlacementContext& context);
@@ -258,7 +253,6 @@ public:
     bool commitTimelineActions(std::vector<ActionResult> results, const QString& undoText);
     bool commitClipMoves(const std::vector<TimelineEditing::ClipMove>& moves);
     void setStatusMessage(const QString& text, bool error = false);
-    void publishClipSelection();
     static int minimumZoomPercent();
 
 public slots:
@@ -278,10 +272,9 @@ signals:
     void cursorDragFinished();
     void panelFocused(int panelId);
     void pinToggled(bool pinned);
-    void laneSelectionRequested(ProjectItem* track,
-                                const PlacementContext& context);
-    void clipSelectionRequested(ProjectItem* target, const PlacementContext& context);
+    void inspectionRequested(ProjectItem* item, const PlacementContext& context);
     void blueprintRequested(ProjectItem* subject, const PlacementContext& context);
+    void auditionTargetRequested(ProjectItem* target);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -339,7 +332,7 @@ private:
         QHash<QUuid, double> heights;
     };
 
-    void bindOwner(ProjectItem* owner, const QUuid& part);
+    void bindOwner(ProjectItem* owner);
     void restoreViewport(const QVariantMap& state);
     const TimelineAxes& axes() const;
     int64_t previewedOrigin() const;
@@ -347,8 +340,6 @@ private:
     void followOrigin();
     std::vector<TimelineLane> currentLanes() const;
     void setLanes(std::vector<TimelineLane> lanes);
-    void applyLaneSelection(QSet<QUuid> lanes, QUuid current);
-    bool ensureLane(const QUuid& guid);
     void revealLane(int index);
     void renameNewLane(const ProjectItem* item);
     int markerIndex(const QUuid& guid) const;
@@ -380,7 +371,6 @@ private:
     void refreshThemeIcons();
     void applyLaneHeaderWidth();
     void setLaneHeaderResizeHighlighted(bool highlighted);
-    void refreshLaneSelectionChrome();
     void bindDrillItem(ProjectItem* item);
     PlacementContext drillPlacementContext() const;
     bool drillToDepth(int depth);
@@ -405,8 +395,6 @@ private:
     ViewKind viewKind_ = ViewKind::Empty;
     std::vector<TimelineLane> lanes_;
     std::vector<TimelineLaneSpan> laneSpans_;
-    QSet<QUuid> selectedLanes_;
-    QUuid laneAnchor_;
     mutable TimelineSpan viewRange_;
     mutable bool viewRangeValid_ = false;
     std::optional<TimelineSpan> heldView_;
@@ -463,7 +451,6 @@ private:
     QTimer* markerEdgeScroll_ = nullptr;
     QLabel* markerValue_ = nullptr;
     QPointer<QDialog> markerValueEditor_;
-    QUuid selectedLaneGuid_;
     QVariantMap pendingRestoreState_;
     TimelineRuler* ruler_ = nullptr;
     QScrollArea* scrollArea_ = nullptr;

@@ -587,7 +587,7 @@ private:
                     reference->setObjectName(QStringLiteral("effectObject"));
                     reference->setCompact(true);
                     reference->setCompactPickable(true);
-                    reference->setReadOnly(!editable);
+                    reference->setLocked(!editable);
                     reference->setFilterType(ProjectItem::Type::Effect);
                     reference->setSelectorTitle(tr("Select Shared Effect"));
                     reference->setEditGuard([this, generation] {

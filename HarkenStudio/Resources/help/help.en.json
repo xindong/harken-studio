@@ -403,7 +403,7 @@
     },
     "audition.play": {
       "title": "Play",
-      "body": "Start a preview of the selected playable object or Action."
+      "body": "Start a preview of the selected playable object or Action. With a Track or Container inside a Segment selected, the whole Segment plays."
     },
     "audition.stop": {
       "title": "Stop",
@@ -455,7 +455,7 @@
     },
     "timeline.parts": {
       "title": "Parts",
-      "body": "Each part of a Segment has its own row. A Container holds its parts inside one row, as tall as all of them together; drag the bottom edge of the Container's own cell to resize its parts in proportion. Under each part is the condition it plays under; Not used means no list row points to it.\n\nDrag the handle on the left to change the order within the same level, or use Alt+Up and Alt+Down. Hold Ctrl or Shift and click names to select several parts, then use New Parent Container in the context menu to group them."
+      "body": "Each part of a Segment has its own row. A Container holds its parts inside one row, as tall as all of them together; drag the bottom edge of the Container's own cell to resize its parts in proportion. Under each part is the condition it plays under; Not used means no list row points to it.\n\nDrag the handle on the left to change the order within the same level, or Tab to a row and use Alt+Up and Alt+Down. The name is a reference to the object: click it to find the object in the Explorer, double-click to open it. To group several parts into a Container, select them in the Explorer and pick a mode from New Parent's Container submenu; the parts go straight into its list.\n\nParts are not previewed on their own; the whole Segment always plays."
     },
     "timeline.clips": {
       "title": "Timeline Clips",

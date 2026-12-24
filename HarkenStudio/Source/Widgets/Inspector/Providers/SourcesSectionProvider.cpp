@@ -985,7 +985,7 @@ private:
         reference->setCompactPickable(true);
         reference->setClearSupport(false);
         reference->setCurrentSourceId(source.sourceId);
-        reference->setReadOnly(!canEdit);
+        reference->setLocked(!canEdit);
         QObject::connect(reference, &ObjectRefWidget::refChanged, this,
                          [this, index](const RefId& ref) {
                              if (ref.domain == RefDomain::AudioAsset)

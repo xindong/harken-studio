@@ -153,9 +153,9 @@ void TimelineCanvas::invalidateWaveforms()
     update();
 }
 
-void TimelineCanvas::setSelectedClip(int laneIndex, const QUuid& guid)
+void TimelineCanvas::setSelectedClip(const QUuid& guid)
 {
-    selectSingle(laneIndex, guid);
+    selectSingle(guid);
 }
 
 void TimelineCanvas::restoreSelectedClip(const QUuid& guid)
@@ -169,22 +169,12 @@ void TimelineCanvas::restoreSelectedClips(const QSet<QUuid>& guids, const QUuid&
         valueEditor_->reject();
     selectedGuids_.clear();
     selectionAnchor_ = QUuid();
-    selectedLane_ = -1;
-    for (const QUuid& guid : guids) {
-        const int lane = panel_->findLaneOfClip(guid);
-        if (lane < 0)
-            continue;
-        selectedGuids_.insert(guid);
-        if (selectedLane_ < 0)
-            selectedLane_ = lane;
-    }
-    if (!anchor.isNull() && selectedGuids_.contains(anchor)) {
+    for (const QUuid& guid : guids)
+        if (panel_->findLaneOfClip(guid) >= 0) selectedGuids_.insert(guid);
+    if (!anchor.isNull() && selectedGuids_.contains(anchor))
         selectionAnchor_ = anchor;
-        selectedLane_ = panel_->findLaneOfClip(anchor);
-    } else if (!selectedGuids_.isEmpty()) {
+    else if (!selectedGuids_.isEmpty())
         selectionAnchor_ = *selectedGuids_.constBegin();
-        selectedLane_ = panel_->findLaneOfClip(selectionAnchor_);
-    }
 }
 
 const ThemeMetrics::Timeline& TimelineCanvas::timelineMetrics() const
@@ -705,15 +695,13 @@ void TimelineCanvas::mousePressEvent(QMouseEvent* event)
         hitsResizeEnd(hit, event->position().toPoint());
     const QUuid guid = panel_->clipGuid(hit.laneIndex, hit.clipIndex);
     if (event->modifiers().testFlag(Qt::ControlModifier))
-        toggleSelected(hit.laneIndex, guid);
+        toggleSelected(guid);
     else if (event->modifiers().testFlag(Qt::ShiftModifier))
         selectRange(hit.laneIndex, guid);
     else if (!clipSelected(guid))
-        selectSingle(hit.laneIndex, guid);
-    else {
+        selectSingle(guid);
+    else
         selectionAnchor_ = guid;
-        selectedLane_ = hit.laneIndex;
-    }
     armDrag(hit, event->position().toPoint());
     if (resizeEnd && selectedGuids_.size() == 1)
         dragMode_ = DragMode::ResizeEnd;
@@ -791,7 +779,6 @@ void TimelineCanvas::mouseReleaseEvent(QMouseEvent* event)
         lassoRect_ = {};
         lassoBaseSelection_.clear();
         dragMode_ = DragMode::None;
-        panel_->publishClipSelection();
         update();
         return;
     }
@@ -801,8 +788,6 @@ void TimelineCanvas::mouseReleaseEvent(QMouseEvent* event)
     }
     if (dragMoved_)
         commitDrag();
-    else
-        panel_->publishClipSelection();
     cancelGesture();
     update();
 }
@@ -865,7 +850,7 @@ void TimelineCanvas::contextMenuEvent(QContextMenuEvent* event)
     if (hit.clipIndex >= 0) {
         const QUuid guid = panel_->clipGuid(hit.laneIndex, hit.clipIndex);
         if (!clipSelected(guid))
-            selectSingle(hit.laneIndex, guid);
+            selectSingle(guid);
         menu = createClipMenu(hit.laneIndex, guid);
     } else {
         menu = createLaneBlankMenu(hit.blank ? -1 : hit.laneIndex, position);
@@ -936,7 +921,7 @@ bool TimelineCanvas::clipSelected(const QUuid& guid) const
     return !guid.isNull() && selectedGuids_.contains(guid);
 }
 
-void TimelineCanvas::selectSingle(int laneIndex, const QUuid& guid)
+void TimelineCanvas::selectSingle(const QUuid& guid)
 {
     if (valueEditor_)
         valueEditor_->reject();
@@ -944,12 +929,10 @@ void TimelineCanvas::selectSingle(int laneIndex, const QUuid& guid)
     if (!guid.isNull())
         selectedGuids_.insert(guid);
     selectionAnchor_ = guid;
-    selectedLane_ = laneIndex;
-    panel_->publishClipSelection();
     update();
 }
 
-void TimelineCanvas::toggleSelected(int laneIndex, const QUuid& guid)
+void TimelineCanvas::toggleSelected(const QUuid& guid)
 {
     if (valueEditor_)
         valueEditor_->reject();
@@ -960,8 +943,6 @@ void TimelineCanvas::toggleSelected(int laneIndex, const QUuid& guid)
     else
         selectedGuids_.insert(guid);
     selectionAnchor_ = guid;
-    selectedLane_ = laneIndex;
-    panel_->publishClipSelection();
     update();
 }
 
@@ -972,7 +953,7 @@ void TimelineCanvas::selectRange(int laneIndex, const QUuid& guid)
     if (guid.isNull())
         return;
     if (selectionAnchor_.isNull() || panel_->findLaneOfClip(selectionAnchor_) != laneIndex) {
-        selectSingle(laneIndex, guid);
+        selectSingle(guid);
         return;
     }
     struct Row {
@@ -995,7 +976,7 @@ void TimelineCanvas::selectRange(int laneIndex, const QUuid& guid)
             current = i;
     }
     if (anchor < 0 || current < 0) {
-        selectSingle(laneIndex, guid);
+        selectSingle(guid);
         return;
     }
     selectedGuids_.clear();
@@ -1004,8 +985,6 @@ void TimelineCanvas::selectRange(int laneIndex, const QUuid& guid)
     for (int i = from; i <= to; ++i)
         selectedGuids_.insert(rows[i].guid);
     selectionAnchor_ = guid;
-    selectedLane_ = laneIndex;
-    panel_->publishClipSelection();
     update();
 }
 
@@ -1015,7 +994,6 @@ void TimelineCanvas::clearSelection()
         valueEditor_->reject();
     selectedGuids_.clear();
     selectionAnchor_ = QUuid();
-    selectedLane_ = -1;
 }
 
 void TimelineCanvas::updateLassoSelection(const QPoint& pos)
@@ -1044,13 +1022,7 @@ void TimelineCanvas::updateLassoSelection(const QPoint& pos)
     } else {
         selectedGuids_ = hits;
     }
-    if (!selectedGuids_.isEmpty()) {
-        selectionAnchor_ = *selectedGuids_.constBegin();
-        selectedLane_ = panel_->findLaneOfClip(selectionAnchor_);
-    } else {
-        selectionAnchor_ = QUuid();
-        selectedLane_ = -1;
-    }
+    selectionAnchor_ = selectedGuids_.isEmpty() ? QUuid() : *selectedGuids_.constBegin();
 }
 
 void TimelineCanvas::armDrag(const Hit& hit, const QPoint& pos)
@@ -1412,7 +1384,7 @@ void TimelineCanvas::editClipStart(int laneIndex, const QUuid& guid)
     if (!panel_->hasTimeline() || index < 0)
         return;
     cancelGesture();
-    selectSingle(laneIndex, guid);
+    selectSingle(guid);
     const QUuid owner = panel_->currentItemGuid();
     const QUuid lane = panel_->laneGuid(laneIndex);
     const QUuid target = panel_->clipTargetGuid(laneIndex, index);

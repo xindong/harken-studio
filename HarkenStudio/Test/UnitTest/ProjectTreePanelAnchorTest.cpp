@@ -1,3 +1,4 @@
+#include "ActionManager.h"
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
 #include "Components/VSelection.h"
@@ -16,6 +17,7 @@
 #include <QFile>
 #include <QImage>
 #include <QKeyEvent>
+#include <QMenu>
 #include <QPixmap>
 #include <QPointer>
 #include <QScopeGuard>
@@ -180,6 +182,66 @@ TEST_F(ProjectTreePanelAnchorTest, InlineRenameDoesNotTouchADeletedTarget)
     QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     EXPECT_EQ(pm.findItemByGuid(guid), nullptr);
     EXPECT_EQ(selectedLayer_->name(), survivingName);
+}
+
+TEST_F(ProjectTreePanelAnchorTest, NewParentCreatesAContainerThatIsReadyForItsMode)
+{
+    using Type = ProjectItem::Type;
+    auto& pm = ProjectManager::instance();
+    auto& undo = UndoRedoManager::instance();
+    ActionManager::instance().clearAllForTesting();
+    const auto reset = qScopeGuard([] { ActionManager::instance().clearAllForTesting(); });
+    registerProjectActions(ActionManager::instance(), &pm, nullptr);
+    const auto choose = [&](const QStringList& path) {
+        const QMenu* menu = nullptr;
+        for (const auto* candidate : panel_->findChildren<QMenu*>(QString(), Qt::FindDirectChildrenOnly))
+            for (const QAction* action : candidate->actions())
+                if (action->text() == path.front()) menu = candidate;
+        for (const QString& title : path) {
+            const auto actions = menu ? menu->actions() : QList<QAction*>{};
+            const auto action = std::find_if(actions.begin(), actions.end(), [&](const QAction* entry) {
+                return entry->isVisible() && entry->isEnabled() && entry->text() == title;
+            });
+            if (action == actions.end()) return false;
+            menu = (*action)->menu();
+            if (!menu) (*action)->trigger();
+        }
+        return true;
+    };
+    for (const auto& [ownerType, childType] : {std::pair{Type::Segment, Type::Track}, std::pair{Type::Layer, Type::Sound}}) {
+        for (const auto& [title, mode] : {std::pair{QStringLiteral("Random"), SelectionMode::Random},
+                                          std::pair{QStringLiteral("Sequence"), SelectionMode::Sequence},
+                                          std::pair{QStringLiteral("Match"), SelectionMode::Match},
+                                          std::pair{QStringLiteral("Blend"), SelectionMode::Blend}}) {
+            SCOPED_TRACE((ItemTypeCatalog::displayName(ownerType) + QLatin1Char(' ') + title).toStdString());
+            auto* owner = pm.createItem(nullptr, QStringLiteral("Owner"), ownerType);
+            auto* first = pm.createItem(owner, QStringLiteral("First"), childType);
+            auto* second = pm.createItem(owner, QStringLiteral("Second"), childType);
+            ASSERT_NE(second, nullptr);
+            undo.clear();
+            panel_->setSelectedProjectItems({first, second});
+            panel_->armMenuContext(first);
+            ASSERT_TRUE(choose({QStringLiteral("New Parent"), QStringLiteral("Container"), title}));
+            auto* container = first->parent();
+            ASSERT_NE(container, owner);
+            EXPECT_EQ(second->parent(), container);
+            EXPECT_EQ(panel_->selectedItem(), container);
+            const auto& selection = *container->comp<VSelection>();
+            EXPECT_EQ(selection.mode, mode);
+            const auto rows = selection.activeRows();
+            ASSERT_EQ(rows.size(), 2u);
+            EXPECT_EQ(rows[0].childGuid, first->guid());
+            EXPECT_EQ(rows[1].childGuid, second->guid());
+            if (mode == SelectionMode::Match)
+                EXPECT_EQ(selection.variableResponse(), ownerType == Type::Segment
+                    ? VariableResponse::Live : VSelection().variableResponse());
+            ASSERT_EQ(undo.undoStack()->count(), 1);
+            ASSERT_TRUE(undo.undo());
+            EXPECT_EQ(first->parent(), owner);
+            EXPECT_EQ(second->parent(), owner);
+            undo.clear();
+        }
+    }
 }
 
 TEST_F(ProjectTreePanelAnchorTest, RefreshedPresentationMatchesFreshRowsAcrossAuthoringAndThemeChanges)

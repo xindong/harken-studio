@@ -94,6 +94,8 @@ add_library(harken_studio_core STATIC
     BindingEditing.h
     PartConditions.cpp
     PartConditions.h
+    ContainerCreation.cpp
+    ContainerCreation.h
     StructureSettlement.cpp
     StructureSettlement.h
     Timeline/TimelineEditing.cpp

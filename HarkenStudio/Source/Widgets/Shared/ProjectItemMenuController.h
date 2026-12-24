@@ -91,6 +91,7 @@ public:
 
     void buildNewChildMenu(QMenu* parentMenu);
     void buildCreationMenu(QMenu* menu, const std::vector<ProjectItem::Type>& types);
+    static void addContainerModeActions(QMenu* menu, const std::function<void(SelectionMode)>& create);
     static void addVariableKindActions(QMenu* menu, const std::function<void(VariableKind)>& create);
 
     void buildStandardItems(QMenu* parentMenu, std::vector<StandardItemSpec> items);

@@ -300,7 +300,7 @@ TimelineEditorPanel::TimelineEditorPanel(QWidget* parent,
     contentRow->addWidget(verticalTools_);
     timelineLayout->addLayout(contentRow, 1);
     connect(scrollArea_->verticalScrollBar(), &QScrollBar::valueChanged,
-        this, [this] { refreshVerticalRange(); refreshTimelinePaint(); });
+        this, [this] { refreshVerticalRange(); headerColumn_->arrangeCells(); refreshTimelinePaint(); });
     connect(scrollArea_->verticalScrollBar(), &QScrollBar::rangeChanged,
         this, [this] { refreshVerticalRange(); });
 
@@ -518,7 +518,8 @@ int TimelineEditorPanel::laneHeight(int index) const
 int TimelineEditorPanel::minimumLaneHeight() const
 {
     const auto& metrics = themeManager_->metrics();
-    return TimelineRenderer::clipTitleHeight(metrics) + metrics.timeline.clipBottomInset;
+    return std::max(TimelineRenderer::clipTitleHeight(metrics) + metrics.timeline.clipBottomInset,
+                    QtControlSkin(themeManager_->snapshot()).fieldHeight() + metrics.borderWidth);
 }
 
 void TimelineEditorPanel::setLaneHeight(int index, int height)
@@ -542,11 +543,6 @@ void TimelineEditorPanel::resizeLane(int index, const std::vector<TimelineLaneSp
         if (isRow(row)) laneHeights_.insert(laneGuid(row), spans[row].height * factor);
     syncLaneGeometry();
     refreshTimelinePaint();
-}
-
-int TimelineEditorPanel::headerSelectedLane() const
-{
-    return canvas_ ? canvas_->selectedLaneIndex() : -1;
 }
 
 void TimelineEditorPanel::setLaneHeaderWidth(int width)
@@ -616,11 +612,6 @@ void TimelineEditorPanel::applyLaneHeaderWidth()
     }
     refreshHorizontalRange();
     refreshTimelinePaint();
-}
-
-void TimelineEditorPanel::refreshLaneSelectionChrome()
-{
-    headerColumn_->refreshSelection();
 }
 
 void TimelineEditorPanel::applyThemeMetrics()
@@ -1028,9 +1019,6 @@ void TimelineEditorPanel::resetView()
     viewStart_ = {viewOriginCoordinate()};
     pendingHorizontalRatio_.reset();
     segmentVerticalZoom_ = 1.0;
-    selectedLaneGuid_ = QUuid();
-    selectedLanes_.clear();
-    laneAnchor_ = QUuid();
     scrollArea_->verticalScrollBar()->setValue(0);
 }
 
@@ -1062,7 +1050,6 @@ QVariantMap TimelineEditorPanel::snapshotState() const
             QMetaEnum::fromType<AxisMode>().valueToKey(static_cast<int>(axisMode_)))},
         {QStringLiteral("cursor"), QString::number(editCursor_)},
         {QStringLiteral("laneHeaderWidth"), laneHeaderWidth_},
-        {QStringLiteral("selectedLaneGuid"), selectedLaneGuid_.toString(QUuid::WithoutBraces)},
         {QStringLiteral("verticalScroll"), scrollArea_->verticalScrollBar()->value()},
         {QStringLiteral("segmentVerticalZoom"), segmentVerticalZoom_},
         {QStringLiteral("timelineViewport"), QVariantMap{
@@ -1099,23 +1086,21 @@ void TimelineEditorPanel::bindItem(ProjectItem* item)
         clearEditor();
         return;
     }
-    bindOwner(owner, item->guid());
+    bindOwner(owner);
 }
 
-void TimelineEditorPanel::bindOwner(ProjectItem* owner, const QUuid& part)
+void TimelineEditorPanel::bindOwner(ProjectItem* owner)
 {
     pendingRestoreState_.clear();
-    if (boundItem_ != owner || boundGuid_ != owner->guid()) {
-        drillPath_.clear();
-        selectedMarkerGuid_ = QUuid();
-        canvas_->restoreSelectedClips({}, {});
-        boundItem_ = owner;
-        boundGuid_ = owner->guid();
-        setLanes({});
-        resetView();
-        rebuild();
-    }
-    selectLane(part);
+    if (boundItem_ == owner && boundGuid_ == owner->guid()) return;
+    drillPath_.clear();
+    selectedMarkerGuid_ = QUuid();
+    canvas_->restoreSelectedClips({}, {});
+    boundItem_ = owner;
+    boundGuid_ = owner->guid();
+    setLanes({});
+    resetView();
+    rebuild();
 }
 
 void TimelineEditorPanel::bindGuid(const QUuid& guid)
@@ -1141,9 +1126,6 @@ void TimelineEditorPanel::clearEditor()
         canvas_->restoreSelectedClips({}, QUuid());
     boundGuid_ = QUuid();
     boundItem_ = nullptr;
-    selectedLaneGuid_ = QUuid();
-    selectedLanes_.clear();
-    laneAnchor_ = QUuid();
     pendingRestoreState_.clear();
     setLanes({});
     showState(ViewKind::Empty, {});
@@ -1563,11 +1545,7 @@ void TimelineEditorPanel::restoreViewport(const QVariantMap& state)
         clips.insert(QUuid::fromString(value.toString()));
     canvas_->restoreSelectedClips(clips,
         QUuid::fromString(state.value(QStringLiteral("selectionAnchor")).toString()));
-    publishClipSelection();
-    if (canvas_->selectedClipGuids().isEmpty())
-        selectLane(QUuid::fromString(state.value(QStringLiteral("selectedLaneGuid")).toString()));
     scrollArea_->verticalScrollBar()->setValue(state.value(QStringLiteral("verticalScroll")).toInt());
-    refreshLaneSelectionChrome();
     refreshTimelinePaint();
 }
 
@@ -1864,7 +1842,7 @@ void TimelineEditorPanel::beginMarkerDrag(const QUuid& guid, int viewportX, bool
     cancelMarkerInteraction();
     endCursorDrag(true);
     setCursorHovered(false);
-    canvas_->setSelectedClip(-1, {});
+    canvas_->setSelectedClip({});
     setSelectedMarker(guid);
     setHoveredMarker(guid);
     const int64_t position = markerPosition(index);
@@ -1961,7 +1939,7 @@ void TimelineEditorPanel::editMarkerValue(const QUuid& guid)
         return;
     cancelMarkerInteraction();
     endCursorDrag(true);
-    canvas_->setSelectedClip(-1, {});
+    canvas_->setSelectedClip({});
     setSelectedMarker(guid);
     const int64_t initial = markerPosition(index);
     const QUuid owner = boundGuid_;
@@ -2045,7 +2023,7 @@ QMenu* TimelineEditorPanel::createMarkerContextMenu(const QUuid& guid, QWidget* 
     const int index = markerIndex(guid);
     if (index < 0 || markerKind(index) == MarkerKind::Custom)
         return menu;
-    canvas_->setSelectedClip(-1, {});
+    canvas_->setSelectedClip({});
     setSelectedMarker(guid);
     const QUuid owner = boundGuid_;
     auto* enter = menu->addAction(tr("Enter Value..."), this, [this, guid, owner] {
@@ -2342,7 +2320,6 @@ bool TimelineEditorPanel::commitClipMoves(const std::vector<TimelineEditing::Cli
     if (success && command)
         UndoRedoManager::instance().push(command.release());
     canvas_->restoreSelectedClips(selection, anchor);
-    publishClipSelection();
     if (!success) {
         rejectInteraction(error.isEmpty() ? tr("The Clips could not be moved.") : error);
         return false;
@@ -2440,11 +2417,12 @@ void TimelineEditorPanel::addContainer(ProjectItem* parent, SelectionMode mode)
     renameNewLane(TimelineParts::createContainer(*parent, mode));
 }
 
-bool TimelineEditorPanel::groupLanes(const QList<ProjectItem*>& parts, SelectionMode mode)
+bool TimelineEditorPanel::wrapLane(int index, SelectionMode mode)
 {
-    const ProjectItem* container = TimelineParts::createParent(parts, mode);
+    ProjectItem* part = laneItem(index);
+    const ProjectItem* container = part ? TimelineParts::createParent(*part, mode) : nullptr;
     if (!container) {
-        rejectInteraction(tr("The selected parts could not be placed in a new Container."));
+        rejectInteraction(tr("The part could not be placed in a new Container."));
         return false;
     }
     renameNewLane(container);
@@ -2455,10 +2433,8 @@ void TimelineEditorPanel::renameNewLane(const ProjectItem* item)
 {
     if (!item) return;
     rebuild();
-    selectLane(item->guid(), true);
-    QTimer::singleShot(0, this, [this, guid = item->guid()] {
-        if (selectedLaneGuid_ == guid) headerColumn_->renameLane(guid);
-    });
+    revealLane(laneIndex(item->guid()));
+    QTimer::singleShot(0, this, [this, guid = item->guid()] { headerColumn_->renameLane(guid); });
 }
 
 bool TimelineEditorPanel::addMarker(MarkerKind kind, int64_t position, const QString& name)
@@ -2647,69 +2623,9 @@ bool TimelineEditorPanel::inspectClip(int laneIndex, const QUuid& guid)
     return inspectItem(subject, context);
 }
 
-bool TimelineEditorPanel::selectLane(const QUuid& guid, bool publish)
+bool TimelineEditorPanel::inspectLane(int laneIndex)
 {
-    if (suppressSelectionPush_) return laneIndex(guid) >= 0;
-    if (guid.isNull()) {
-        laneAnchor_ = QUuid();
-        applyLaneSelection({}, {});
-        return true;
-    }
-    if (!ensureLane(guid)) return false;
-    const int index = laneIndex(guid);
-    laneAnchor_ = guid;
-    applyLaneSelection({guid}, guid);
-    revealLane(index);
-    if (publish) {
-        QScopedValueRollback<bool> guard(suppressSelectionPush_, true);
-        emit laneSelectionRequested(laneItem(index), placementContextForLane(index));
-    }
-    return true;
-}
-
-void TimelineEditorPanel::toggleLaneSelection(const QUuid& guid)
-{
-    QSet<QUuid> lanes = selectedLanes_;
-    if (!lanes.remove(guid)) lanes.insert(guid);
-    laneAnchor_ = guid;
-    applyLaneSelection(lanes, lanes.contains(guid) ? guid : QUuid());
-}
-
-void TimelineEditorPanel::extendLaneSelection(const QUuid& guid)
-{
-    const int target = laneIndex(guid);
-    const int anchor = laneIndex(laneAnchor_);
-    if (anchor < 0) {
-        selectLane(guid);
-        return;
-    }
-    QSet<QUuid> lanes;
-    for (int index = std::min(anchor, target); index <= std::max(anchor, target); ++index)
-        lanes.insert(laneGuid(index));
-    applyLaneSelection(lanes, guid);
-}
-
-void TimelineEditorPanel::applyLaneSelection(QSet<QUuid> lanes, QUuid current)
-{
-    for (const TimelineLane& row : lanes_)
-        if (current.isNull() && lanes.contains(row.guid)) current = row.guid;
-    const int index = laneIndex(current);
-    const QUuid anchor = laneAnchor_;
-    if (headerSelectedLane() != index || !selectedClipGuids().isEmpty())
-        canvas_->setSelectedClip(index, {});
-    laneAnchor_ = anchor;
-    selectedLaneGuid_ = current;
-    selectedLanes_ = std::move(lanes);
-    refreshLaneSelectionChrome();
-}
-
-bool TimelineEditorPanel::ensureLane(const QUuid& guid)
-{
-    if (laneIndex(guid) >= 0) return true;
-    ProjectItem* item = ProjectManager::instance().findItemByGuid(guid);
-    if (!hasTimeline() || item == boundItem_ || timelineOwner(item) != boundItem_) return false;
-    rebuild();
-    return laneIndex(guid) >= 0;
+    return inspectItem(laneItem(laneIndex), placementContextForLane(laneIndex));
 }
 
 void TimelineEditorPanel::revealLane(int index)
@@ -2719,15 +2635,6 @@ void TimelineEditorPanel::revealLane(int index)
     const bool taller = lane.height() > shown.height();
     if (taller ? shown.intersects(lane) : shown.contains(lane)) return;
     setVerticalScroll(taller || lane.top() < shown.top() ? lane.top() : lane.bottom() + 1 - shown.height());
-}
-
-QList<ProjectItem*> TimelineEditorPanel::lanesForMenu(int index)
-{
-    if (!selectedLanes_.contains(laneGuid(index))) selectLane(laneGuid(index));
-    QList<ProjectItem*> items;
-    for (const TimelineLane& row : lanes_)
-        if (selectedLanes_.contains(row.guid)) items.append(row.item);
-    return TimelineParts::withoutNested(items);
 }
 
 QMenu* TimelineEditorPanel::createLaneMenu(int index)
@@ -2766,14 +2673,15 @@ bool TimelineEditorPanel::moveLane(int index, int position)
     return true;
 }
 
-bool TimelineEditorPanel::stepLane(int direction)
+bool TimelineEditorPanel::stepLane(int index, int direction)
 {
-    const QUuid moving = selectedLaneGuid_;
-    const int index = laneIndex(moving);
-    if (index < 0) return false;
+    if (!lane(index)) return false;
+    const QUuid moving = laneGuid(index);
     const auto siblings = siblingLanes(index);
     const auto position = std::find(siblings.begin(), siblings.end(), index) - siblings.begin();
-    return moveLane(index, static_cast<int>(position) + direction) && selectLane(moving, true);
+    if (!moveLane(index, static_cast<int>(position) + direction)) return false;
+    revealLane(laneIndex(moving));
+    return true;
 }
 
 ProjectItem* TimelineEditorPanel::arrivalParent(int index) const
@@ -2819,7 +2727,6 @@ bool TimelineEditorPanel::acceptArrival(const QMimeData* mime, int index, bool c
             return;
         }
         rebuild();
-        selectLane(TimelineParts::laneItemOf(*items.front())->guid(), true);
     });
     return true;
 }
@@ -2835,7 +2742,7 @@ bool TimelineEditorPanel::revealClip(const QUuid& guid)
     const int clip = findClipIndex(index, guid);
     if (index < 0 || clip < 0 || !canvas_) return false;
     setSelectedMarker({});
-    canvas_->setSelectedClip(index, guid);
+    canvas_->setSelectedClip(guid);
     panHorizontally(viewportPositionAtCoordinate(index, clipStart(index, clip))
                     - timelineViewportWidth() * 0.25);
     revealLane(index);
@@ -2848,7 +2755,7 @@ bool TimelineEditorPanel::revealMarker(const QUuid& guid)
 {
     for (int index = 0; index < markerCount(); ++index) {
         if (markerGuid(index) != guid) continue;
-        if (canvas_) canvas_->setSelectedClip(-1, {});
+        if (canvas_) canvas_->setSelectedClip({});
         setSelectedMarker(guid);
         panHorizontally(viewportPositionAtCoordinate(0, markerDisplayPosition(index))
                         - timelineViewportWidth() * 0.25);
@@ -2866,7 +2773,7 @@ bool TimelineEditorPanel::inspectItem(ProjectItem* item, const PlacementContext&
     }
     lastInteractionError_.clear();
     QScopedValueRollback<bool> selectionGuard(suppressSelectionPush_, true);
-    emit clipSelectionRequested(item, context);
+    emit inspectionRequested(item, context);
     return true;
 }
 
@@ -2998,15 +2905,6 @@ void TimelineEditorPanel::fitClips()
     setViewStart({viewOriginCoordinate()});
 }
 
-void TimelineEditorPanel::publishClipSelection()
-{
-    selectedLaneGuid_ = laneGuid(headerSelectedLane());
-    selectedLanes_ = selectedLaneGuid_.isNull() ? QSet<QUuid>() : QSet<QUuid>{selectedLaneGuid_};
-    laneAnchor_ = selectedLaneGuid_;
-    refreshLaneSelectionChrome();
-    refreshStatusBar();
-}
-
 void TimelineEditorPanel::bindDrillItem(ProjectItem* item)
 {
     boundGuid_ = item->guid();
@@ -3014,6 +2912,7 @@ void TimelineEditorPanel::bindDrillItem(ProjectItem* item)
     setLanes({});
     resetView();
     rebuild();
+    emit auditionTargetRequested(item);
 }
 
 void TimelineEditorPanel::refreshBreadcrumbs()
@@ -3312,8 +3211,10 @@ bool TimelineEditorPanel::eventFilter(QObject* watched, QEvent* event)
     if (hasTimeline() && navigationControl && event->type() == QEvent::Enter)
         canvas_->clearHover();
     if ((watched == timelinePage_ || (scrollArea_ && watched == scrollArea_->viewport()))
-        && event->type() == QEvent::Resize)
+        && event->type() == QEvent::Resize) {
         applyLaneHeaderWidth();
+        headerColumn_->arrangeCells();
+    }
     if (event->type() == QEvent::Resize || event->type() == QEvent::FontChange) {
         if (auto* label = qobject_cast<QLabel*>(watched);
             label && label == titleLabel_) {
@@ -3355,7 +3256,7 @@ void TimelineEditorPanel::rebuild()
         return;
     }
     if (ProjectItem* owner = timelineOwner(boundItem_); owner != boundItem_) {
-        bindOwner(owner, boundItem_->guid());
+        bindOwner(owner);
         return;
     }
     const TimelineValidation authoring = AuthoringPolicy::validateTimeline(
@@ -3416,16 +3317,8 @@ void TimelineEditorPanel::rebuildTimelinePage()
     applyPresentation();
     refreshTimeBar();
     refreshBreadcrumbs();
-    const auto selectedClips = canvas_->selectedClipGuids();
-    const auto selectedAnchor = canvas_->selectedClipAnchor();
-    canvas_->restoreSelectedClips(selectedClips, selectedAnchor);
-    if (canvas_->selectedClipGuids().isEmpty()) {
-        QSet<QUuid> lanes = selectedLanes_;
-        lanes.removeIf([this](const QUuid& guid) { return laneIndex(guid) < 0; });
-        applyLaneSelection(lanes, lanes.contains(selectedLaneGuid_) ? selectedLaneGuid_ : QUuid());
-    }
+    canvas_->restoreSelectedClips(canvas_->selectedClipGuids(), canvas_->selectedClipAnchor());
     applyThemeMetrics();
-    refreshLaneSelectionChrome();
     stack_->setCurrentWidget(timelinePage_);
 }
 
@@ -3478,12 +3371,7 @@ void TimelineEditorPanel::refreshLaneChrome()
         refreshBreadcrumbs();
         refreshTimeBar();
     }
-    if (canvas_ && !canvas_->selectedClipGuids().isEmpty()) {
-        canvas_->restoreSelectedClips(canvas_->selectedClipGuids(),
-                                      canvas_->selectedClipAnchor());
-        publishClipSelection();
-    }
-    refreshLaneSelectionChrome();
+    if (canvas_) canvas_->restoreSelectedClips(canvas_->selectedClipGuids(), canvas_->selectedClipAnchor());
     refreshHorizontalRange();
     refreshTimelinePaint();
     refreshStatusBar();

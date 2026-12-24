@@ -262,7 +262,7 @@ private:
                 reference->setObjectName(QStringLiteral("clipChildObject"));
                 reference->setCompact(true);
                 reference->setCompactPickable(true);
-                reference->setReadOnly(!editable);
+                reference->setLocked(!editable);
                 reference->setFilterTypes(ItemTypeCatalog::userFacingChildTypesOf(ProjectItem::Type::Track));
                 reference->setSelectorTitle(tr("Select Clip Child"));
                 reference->setDirectChildParentGuid(boundGuid_);

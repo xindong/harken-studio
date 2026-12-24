@@ -557,8 +557,6 @@ void ConversionEditorPanel::refreshResults()
         reference->setRefDomain(RefDomain::ProjectObject);
         reference->setFilterType(ProjectItem::Type::Sound);
         reference->setReadOnly(true);
-        reference->setSelectorEnabled(false);
-        reference->setClearSupport(false);
         if (const auto* sound = ProjectManager::instance().findItemByGuid(row.soundGuid))
             reference->setCurrentGuid(sound->guid());
         results_->setItemWidget(item, 0, reference);
