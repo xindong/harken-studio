@@ -557,7 +557,9 @@ static void CapturePendingMediaStops(ImmediateActionPlan& plan) {
     };
     for (std::uint32_t i = 0; i < plan.stepCount; ++i) {
         auto& row = steps[i];
-        if (row.pendingMediaEntry) row.followingStopIndex = capture(*row.step, i + 1, &row);
+        if (row.deferred && row.step && row.step->opcode == harken::ActionOpcodeV1::Play &&
+            !row.cooldownSuppressed && !row.quantizeSuppressed)
+            row.followingStopIndex = capture(*row.step, i + 1, &row);
     }
     if (!engine.actionDeferredRecords.LiveCount()) return;
     for (std::uint32_t i = 0; i < engine.actionDeferredRecords.Capacity(); ++i) {
@@ -722,15 +724,52 @@ std::uint64_t ActionImmediateStartFrame(const harken::Engine& engine) noexcept {
     return std::max(cutoff, SaturatingAddFrames(observed, lead));
 }
 
+static void ReclaimIdleStartPages(harken::Engine& engine, std::uint64_t needFrame) noexcept {
+    if (engine.runtimeTransportResetActive || engine.timelineStartScratch.retryCleanup.active ||
+        engine.timelinePlanner.HasDeferredMaintenance() ||
+        engine.actionDeferredRecords.LiveCount() || engine.actionDeferredRecords.PreparedCount() ||
+        engine.playableInstances.LiveCount() || engine.activeImmediateEntryAttemptCount ||
+        engine.timelineArms.LiveCount() || engine.ledger.AvailableEntryCount() != engine.ledger.Capacity())
+        return;
+    for (const auto& row : engine.playableServices)
+        if (row.phase != harken::EnginePlayableStartPhase::Free) return;
+    for (const auto& attempt : engine.actionPlayStorage) {
+        if (attempt.phase != harken::EngineFrontierAttemptPhase::Free ||
+            attempt.ordinaryDeferredRollback.active || attempt.deferredContainerOwner.active) return;
+    }
+
+    // A device burst can put the start beyond the normal silent lead.
+    // Only recycle completed pages, leaving earlier starts writable.
+    auto& pool = engine.timelinePool;
+    const auto block = pool.QuantumFrames();
+    const auto missing = needFrame / block - pool.WindowEndFrame() / block + 1;
+    const auto start = pool.WindowStartQuantum();
+    const auto limit = std::min({pool.ConsumerFrontier().load(std::memory_order_acquire),
+        pool.PublishCutoffFrame() / block, engine.mixer.BlocksRendered()});
+    if (missing > pool.PageCount() || limit <= start || missing > limit - start) return;
+
+    for (auto remaining = missing; remaining && pool.WindowEndFrame() <= needFrame; --remaining) {
+        if (!engine.timelinePlanner.ReclaimConsumedQuantum()) break;
+    }
+    if (!pool.Valid()) {
+        engine.RequireRecreation(pool.TerminalGenerationExhausted()
+            ? VN_RUNTIME_FAULT_GENERATION_EXHAUSTED : VN_RUNTIME_FAULT_INTERNAL_STATE);
+    }
+}
+
 bool EnsurePlayableTimelineWindowAtFrame(harken::Engine& engine,
     std::uint64_t needFrame, std::uint64_t* admittedFrame,
-    bool actionRecheck) noexcept {
+    bool actionRecheck, bool allowIdleReclaim) noexcept {
     auto& pool = engine.timelinePool;
     if (!pool.Valid() || engine.config.blockFrames == 0 ||
         pool.QuantumFrames() != engine.config.blockFrames) return false;
     const auto epoch = pool.Epoch();
     if (pool.WindowEndFrame() <= needFrame) {
         ReclaimSilentStartOccupancy(engine);
+        if (allowIdleReclaim && pool.Valid() && pool.Epoch() == epoch &&
+            pool.QuantumFrames() == engine.config.blockFrames &&
+            pool.WindowEndFrame() <= needFrame && pool.WindowEndFrame() > ActionImmediateStartFrame(engine))
+            ReclaimIdleStartPages(engine, needFrame);
     }
     const auto validWindow = [&] {
         return pool.Valid() && engine.config.blockFrames != 0 &&
@@ -1824,7 +1863,8 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
                            std::uint32_t depth,
                            std::uint32_t* outFiringIndex,
                            harken::EngineOriginalPackIdentityLease* original,
-                           std::uint64_t baseFrame) noexcept {
+                           std::uint64_t baseFrame,
+                           std::uint32_t firstOrdinal) noexcept {
     if (plan == nullptr || plan->engine == nullptr || action == nullptr ||
         !owner.Valid() || outFiringIndex == nullptr || depth == 0 ||
         depth > plan->engine->config.maxTriggerDepth ||
@@ -1860,13 +1900,20 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
     firing.ownerLeaseHeld = ownerLeaseHeld || firing.originalPackLease.Valid();
     firing.parentIndex = parentIndex;
     firing.depth = depth;
-    if (parentIndex == UINT32_MAX) {
+    if (parentIndex == UINT32_MAX && !plan->materializingDeferred) {
         plan->rootActionStableId = action->actionStableId;
         plan->rootActionProgramSemanticFingerprint =
             action->programSemanticFingerprint;
     }
     *outFiringIndex = firingIndex;
 
+    // Keep authored positions stable across page windows and suppression.
+    // Scratch storage remains dense even when an entire subtree is skipped.
+    if (action->expandedStepOccurrenceCount > UINT32_MAX - firstOrdinal) {
+        plan->result = VN_BAD_CURRENT_WORLD;
+        return false;
+    }
+    auto nextOrdinal = firstOrdinal;
     for (std::uint32_t index = 0; index < action->stepCount; ++index) {
         if (plan->stepCount >= plan->engine->actionStepPlanScratch.size()) {
             plan->result = VN_CAPABILITY_UNAVAILABLE;
@@ -1877,7 +1924,7 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
         step = {};
         step.step = &action->steps[index];
         step.firingIndex = firingIndex;
-        step.executionOrdinal = stepIndex;
+        step.executionOrdinal = nextOrdinal++;
         step.depth = depth;
         if (step.step->opcode == harken::ActionOpcodeV1::SetVariable) {
             if (step.step->scope == harken::ActionScopeV1::Emitter &&
@@ -2148,18 +2195,23 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
         if (!PrepareActionCooldown(*plan, step, owner)) {
             return false;
         }
-        if (step.cooldownSuppressed) {
-            continue;
-        }
-        if (!ResolveActionQuantizeExecutionFrame(*plan, step, delayedFrame)) {
-            return false;
-        }
-        if (step.quantizeSuppressed) {
-            continue;
-        }
-        if (ActionDelayedFrameIsFar(*plan->engine, step.deferredFrame)) {
-            step.deferred = true;
-            ++plan->deferredCount;
+        if (!step.cooldownSuppressed &&
+            !ResolveActionQuantizeExecutionFrame(*plan, step, delayedFrame)) return false;
+        const bool suppressed = step.cooldownSuppressed || step.quantizeSuppressed;
+        if (suppressed || ActionDelayedFrameIsFar(*plan->engine, step.deferredFrame)) {
+            const auto definition = FindCanonicalActionProgram(*plan->engine,
+                step.step->target.stableId, plan->pinnedPublished);
+            if (!definition || definition->programSemanticFingerprint !=
+                    step.step->target.expectedProgramSemanticFingerprint ||
+                definition->expandedStepOccurrenceCount > UINT32_MAX - nextOrdinal) {
+                plan->result = VN_BAD_CURRENT_WORLD;
+                return false;
+            }
+            nextOrdinal += definition->expandedStepOccurrenceCount;
+            if (!suppressed) {
+                step.deferred = true;
+                ++plan->deferredCount;
+            }
             continue;
         }
         harken::ActionProgramHandleV1 child{};
@@ -2221,7 +2273,9 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
         const bool expanded = ExpandImmediateAction(
             plan, child, childOwner, childLeaseHeld, firingIndex,
             depth + 1u, &step.childFiringIndex,
-            childLeaseHeld ? &plan->engine->originalActionFiringPreparation : nullptr, step.deferredFrame);
+            childLeaseHeld ? &plan->engine->originalActionFiringPreparation : nullptr,
+            step.deferredFrame, nextOrdinal);
+        if (expanded) nextOrdinal += child->expandedStepOccurrenceCount;
         if (plan->firingCount != childFiringStart) {
             childLeaseHeld = false;
         }
@@ -2429,15 +2483,17 @@ bool ReserveImmediateActionFirings(void* opaque,
             }
             plan->admittedImmediateFrame = std::max(plan->admittedImmediateFrame, frame * block);
         }
-        if (relativeSchedule && !plan->delayOriginFrame && !engine.config.nullDevice &&
-            !engine.gameOutputStartup.Opening()) {
+        const bool deviceSchedule = relativeSchedule && !plan->delayOriginFrame &&
+            !engine.config.nullDevice && !engine.gameOutputStartup.Opening();
+        if (deviceSchedule) {
             const auto earliest = engine.device.EarliestAcknowledgedStartQuantum();
             const auto block = engine.config.blockFrames;
             if (earliest <= UINT64_MAX / block)
                 plan->admittedImmediateFrame = std::max(plan->admittedImmediateFrame, earliest * block);
         }
         plan->pageWindowAdmitted = hasRelativePlay
-            ? EnsurePlayableTimelineWindowAtFrame(engine, plan->admittedImmediateFrame, &plan->admittedImmediateFrame, true)
+            ? EnsurePlayableTimelineWindowAtFrame(engine, plan->admittedImmediateFrame, &plan->admittedImmediateFrame,
+                true, deviceSchedule && !engine.config.hostDevice && !plan->materializingDeferred && !plan->deferredCount)
             : engine.timelinePool.PublishCutoffFrame() <= earliestPlay &&
                 EnsurePlayableTimelineWindowAtFrame(engine, earliestPlay, &plan->admittedImmediateFrame, true);
     }

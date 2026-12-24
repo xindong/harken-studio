@@ -194,7 +194,7 @@ bool TransitionActionDeferredStep(
     if (engine.actionFirings.TransitionStep(
             record.firing, record.stepIndex,
             ActionStepState::AwaitingMaterialization, result)) {
-        if (record.pendingMediaEntry && result.state == ActionStepState::Active) {
+        if (record.TracksPendingStops() && result.state == ActionStepState::Active) {
             const auto root = result.producedPlayableInstance;
             engine.actionDeferredRecords.BindPendingStops(record.firing, record.stepIndex,
                 root, engine.playableInstances.Classify(root).scheduleEpoch);
@@ -339,7 +339,7 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
     firingScratch.parentIndex = UINT32_MAX;
     const auto memberCount = plan.stepCount;
     const auto rendered = engine.mixer.BlocksRendered();
-    const auto earliest = record.pendingMediaEntry ? ActionImmediateStartFrame(engine) : 0;
+    const auto earliest = record.TracksPendingStops() ? ActionImmediateStartFrame(engine) : 0;
     const auto target = record.intendedBoundaryFrame / engine.config.blockFrames;
     const auto installLead = std::max<std::uint64_t>(
         engine.timelinePool.PublishLeadQuanta(), 2 * std::max<std::uint64_t>(1, engine.controlUpdateQuanta));
@@ -362,7 +362,7 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
         const auto ordinal = record.soundGroup ? (*record.soundGroup)[i].executionOrdinal : record.executionOrdinal;
         // A fixed Stop can outlive the open. Retire only its own Play
         // before considering any further reads or publishing a late onset.
-        if (record.pendingMediaEntry && record.playInputs) {
+        if (record.TracksPendingStops() && record.playInputs) {
             ActionFiringStepResult play{};
             if (!engine.actionFirings.CaptureStep(record.firing, step.authoredEventIndex, &play))
                 return TimelineDeferredMaterializeStatus::NotOwned;
@@ -1277,7 +1277,7 @@ static bool PreserveRenderedStop(Engine& engine, const ActionDeferredRecord& sto
         ActionDeferredRecord play{};
         ActionDeferredRecordState state{};
         if (!table.CaptureAt(slot, &token, &play, &state) || state != ActionDeferredRecordState::Held ||
-            !play.pendingMediaEntry || play.firing != stop.pendingPlayFiring ||
+            !play.TracksPendingStops() || play.firing != stop.pendingPlayFiring ||
             engine.OriginalDeferredHeldCancellationPending(token)) continue;
         if (play.soundGroup) {
             const auto member = std::find_if(play.soundGroup->begin(), play.soundGroup->end(),
@@ -1628,7 +1628,7 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPostAction(
                    : TimelineDeferredMaterializeStatus::NotOwned;
     };
     if (!ExpandImmediateAction(&plan, child, childOwner, false, UINT32_MAX, 1,
-                               &childIndex, nullptr, record.intendedBoundaryFrame) ||
+                               &childIndex, nullptr, record.intendedBoundaryFrame, record.executionOrdinal + 1u) ||
         childIndex != 0) {
         return failedAttempt();
     }

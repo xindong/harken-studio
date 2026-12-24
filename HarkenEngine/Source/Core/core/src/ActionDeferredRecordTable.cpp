@@ -418,7 +418,7 @@ FixedPlayClaimStatus ActionDeferredRecordTable::ClaimFixedPlayPair(
             publishCutoffFrame > target ||
             entry->intent.mediaWait == DeferredMediaWait::Missed;
         if ((mode == FixedPlayClaimMode::Expired) != expired) continue;
-        if (expired && pendingStops_ && row.record.pendingMediaEntry && renderedQuantum <= target / blockFrames) {
+        if (expired && pendingStops_ && row.record.TracksPendingStops() && renderedQuantum <= target / blockFrames) {
             // Missing the installation window prevents a late start. A Stop
             // in the same window is still revocable until its audio block.
             const auto waiting = [&](const ActionStepProgramViewV1& step) {

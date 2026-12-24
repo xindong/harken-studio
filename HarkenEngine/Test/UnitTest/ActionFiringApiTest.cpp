@@ -9968,7 +9968,8 @@ static void CheckQueueResetAndScheduledStop(bool deferred, bool refuseCommand, b
     harken::MonitorQueueResetObservation resetObservation{};
     ASSERT_TRUE(engine->queueInstances.CaptureMonitorReset(row.queueInstance, &resetObservation));
     EXPECT_EQ(stopFiring, resetObservation.cause.actionFiring);
-    EXPECT_EQ(0u, resetObservation.cause.executionOrdinal);
+    const auto resetOrdinal = deferred ? 1u : 0u;
+    EXPECT_EQ(resetOrdinal, resetObservation.cause.executionOrdinal);
     EXPECT_TRUE(resetObservation.cause.request.key.Valid());
     EXPECT_EQ(harken::MonitorQueueResetObservation::Stage::Selected, resetObservation.stage);
     const auto replacementOwner = engine->ledger.OwnerForRender(row.QueuePayload().queueSuccessorRenderHandle);
@@ -9977,7 +9978,7 @@ static void CheckQueueResetAndScheduledStop(bool deferred, bool refuseCommand, b
     ASSERT_TRUE(engine->ledger.CaptureMonitorIdentity(replacementOwner.ledgerSlot, &replacementIdentity));
     EXPECT_EQ(resetObservation.cause.request.key, replacementIdentity.selectionCause.request.key);
     EXPECT_EQ(stopFiring, replacementIdentity.selectionCause.actionFiring);
-    EXPECT_EQ(0u, replacementIdentity.selectionCause.executionOrdinal);
+    EXPECT_EQ(resetOrdinal, replacementIdentity.selectionCause.executionOrdinal);
     EXPECT_FALSE(replacementIdentity.controlCause.request.key.Valid());
     harken::MonitorRequestContext originalPlayback{};
     ASSERT_TRUE(engine->playableInstances.CapturePlaybackRequest(row.rootInstance, &originalPlayback));
@@ -79243,4 +79244,92 @@ TEST(ActionFiringApi, SameProgramQueueHandOverKeepsCurrentProgram) {
     EXPECT_EQ(generation, row->runtimeProgram.generation);
     EXPECT_NE(nullptr, row->schedule.events);
     ASSERT_NO_FATAL_FAILURE(queue.Finish(firing));
+}
+
+TEST(ActionFiringApi, FarPlayStopAndNestedVariableSelectionMatchInWindowPlayback) {
+    for (const auto horizon : {16384u, 65536u}) {
+        for (const bool nested : {false, true}) {
+            SCOPED_TRACE(::testing::Message() << "horizon=" << horizon << " nested=" << nested);
+            std::vector<float> first(9600, .25f), second(9600, -.125f);
+            auto config = harkentest::MakeNullConfig(16, 256, 48000);
+            config.scheduleHorizonFrames = horizon;
+            harkentest::EngineSession session(config);
+            ASSERT_EQ(VN_OK, session.InitResult());
+            auto& engine = *session.Engine();
+            auto left = harkentest::MonoDesc(first, 48000);
+            auto right = harkentest::MonoDesc(second, 48000);
+            ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kFirstSound, &left));
+            ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kSecondSound, &right));
+            CanonicalActionWorld image(engine.registry.Lookup(CanonicalActionWorld::kFirstSound).contentRevision,
+                                       engine.registry.Lookup(CanonicalActionWorld::kSecondSound).contentRevision);
+            auto write = image.steps[0];
+            auto post = image.steps[2];
+            if (nested) image.MakeImmediateVariableControlPlayAction();
+            else image.MakeImmediateSoundPlayAction();
+            auto play = image.steps[11];
+            play.authoredEventIndex = 0;
+            SetAbsoluteTime(&play.delay, 0);
+            write.target.stableId = image.variables[3].variableId;
+            write.valueBits = std::bit_cast<std::uint32_t>(1.f);
+            auto& child = image.actions[9];
+            const auto childId = child.actionStableId;
+            child = {};
+            child.actionStableId = childId;
+            child.steps = &play;
+            child.stepCount = child.expandedStepOccurrenceCount = child.expandedFiringCount = 1;
+            child.programSemanticFingerprint = harken::ComputeActionProgramFingerprintV1(child);
+            post.target.stableId = childId;
+            post.target.expectedProgramSemanticFingerprint = child.programSemanticFingerprint;
+            auto stop = play;
+            stop.opcode = harken::ActionOpcodeV1::Stop;
+            harken::ActionStepProgramViewV1 steps[] = {nested ? write : play, nested ? post : stop};
+            for (unsigned i = 0; i < 2; ++i) {
+                steps[i].authoredEventIndex = i;
+                SetAbsoluteTime(&steps[i].delay, 800'000'000);
+            }
+            auto& parent = image.actions[8];
+            const auto parentId = parent.actionStableId;
+            parent = {};
+            parent.actionStableId = parentId;
+            parent.steps = steps;
+            parent.stepCount = 2;
+            parent.expandedStepOccurrenceCount = nested ? 3 : 2;
+            parent.expandedFiringCount = nested ? 2 : 1;
+            parent.directFeatureMask = parent.transitiveFeatureMask = 1;
+            parent.programSemanticFingerprint = harken::ComputeActionProgramFingerprintV1(parent);
+            image.world.actions = &parent;
+            image.world.actionCount = parent.expandedFiringCount;
+            image.world.capacity.maxActionExpandedWork = 16;
+            image.world.capacity.maxActionStepsPerDefinition = 8;
+            image.world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image.world);
+            ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(engine, image.world).status);
+            auto desc = ValidPostDesc();
+            desc.actionId = parentId;
+            ASSERT_EQ(VN_OK, Vn_CreateEmitter(&desc.emitter));
+            VnActionFiringHandle firing{};
+            ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &firing));
+            unsigned positive = 0, negative = 0;
+            for (int i = 0; i < 300; ++i) {
+                ASSERT_EQ(VN_OK, Vn_Update());
+                engine.nullBackend.Pump(1);
+                const auto output = engine.nullBackend.LastBlock();
+                for (unsigned frame = 0; frame < config.blockFrames; ++frame) {
+                    const auto sample = output[frame * engine.nullBackend.Channels()];
+                    positive += sample > .0001f;
+                    negative += sample < -.0001f;
+                }
+            }
+            EXPECT_EQ(0u, positive);
+            EXPECT_EQ(nested ? 9600u : 0u, negative);
+            VnActionFiringInfo info{sizeof(info)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+            EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+            if (nested) {
+                VnActionStepResult step{sizeof(step)};
+                ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 1, &step));
+                ASSERT_EQ(VN_OK, Vn_QueryActionStep(step.childFiring, 0, &step));
+                EXPECT_EQ(2u, step.executionOrdinal);
+            }
+        }
+    }
 }
