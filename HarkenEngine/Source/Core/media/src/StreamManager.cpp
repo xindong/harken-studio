@@ -1077,14 +1077,19 @@ VnResult StreamManager::PostAndWait(Request& request) {
 
 void StreamManager::StartIoLane(int index) {
     auto& lane = m_ioLanes[index];
-    lane = std::make_unique<IoLane>();
-    lane->idleSince = std::chrono::steady_clock::now();
+    auto created = std::make_unique<IoLane>();
+    created->idleSince = std::chrono::steady_clock::now();
+    {
+        std::lock_guard lock(m_ioMutex);
+        lane = std::move(created);
+    }
     lane->thread = std::thread(&StreamManager::IoMain, this, index);
 }
 
 void StreamManager::AdjustStartReaders(StartReaders& pool, int first) {
-    // Only the manager changes pool membership. No engine mutex is held during
-    // thread creation or join. Never interrupt a partial read to free a worker.
+    // Only the manager changes pool membership, and publishes it under m_ioMutex.
+    // No engine mutex is held during thread creation or join. Never interrupt a
+    // partial read to free a worker.
     const auto now = std::chrono::steady_clock::now();
     if (pool.waiting) {
         if (pool.width == m_startWidthLimit) return;
@@ -1099,11 +1104,17 @@ void StreamManager::AdjustStartReaders(StartReaders& pool, int first) {
         } catch (...) {
             // Keep existing readers and deadlines. Do not retry thread creation
             // on every service tick while system resources are exhausted.
-            m_ioLanes[index].reset();
+            {
+                std::lock_guard lock(m_ioMutex);
+                m_ioLanes[index].reset();
+            }
             pool.saturatedSince = std::chrono::steady_clock::now() + std::chrono::milliseconds(128);
             return;
         }
-        ++pool.width;
+        {
+            std::lock_guard lock(m_ioMutex);
+            ++pool.width;
+        }
         m_serviceWake.Signal();
         return;
     }
@@ -1121,7 +1132,9 @@ void StreamManager::AdjustStartReaders(StartReaders& pool, int first) {
         }
         lane->wake.notify_one();
         lane->thread.join();
-        lane.reset();
+        std::unique_ptr<IoLane> retired;
+        std::lock_guard lock(m_ioMutex);
+        retired = std::move(lane);
         --pool.width;
     }
 }

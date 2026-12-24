@@ -10,7 +10,9 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -48,12 +50,46 @@ private:
 namespace harken::detail {
 
 struct HostPacingTestAccess {
-    // Runs one ordinary service pass, then checks for reads that can still
-    // make progress. It never asks for more data than playback would.
-    static bool ReadsSettled(StreamManager& streams) {
-        StreamManager::Request request{StreamManager::Request::Kind::Reap};
-        if (streams.PostAndWait(request) != VN_OK) return true;
-        std::lock_guard lock(streams.m_mutex);
+    // Runs ordinary service passes and checks after each one for reads that can
+    // still make progress. It never asks for more data than playback would, and
+    // never blocks, so the caller's deadline holds even if the manager stalls.
+    class ReadPasses {
+    public:
+        explicit ReadPasses(StreamManager& streams) : streams_(streams) {}
+        // The manager may still complete an abandoned request, so leave it alive.
+        ~ReadPasses() { if (posted_) static_cast<void>(request_.release()); }
+        ReadPasses(const ReadPasses&) = delete;
+        ReadPasses& operator=(const ReadPasses&) = delete;
+
+        // Empty until a pass has completed, then whether the reads had settled.
+        std::optional<bool> Poll() {
+            std::unique_lock lock(streams_.m_mutex, std::try_to_lock);
+            if (!lock.owns_lock()) return std::nullopt;
+            if (posted_ && request_->done) {
+                posted_ = false;
+                return request_->result != VN_OK || ReadsSettledLocked(streams_);
+            }
+            if (streams_.WorkerState() != StreamWorkerState::Ready) return true;
+            if (!posted_) {
+                *request_ = {StreamManager::Request::Kind::Reap};
+                streams_.m_requests.push_back(request_.get());
+                posted_ = true;
+                streams_.m_serviceWake.Signal();
+            }
+            return std::nullopt;
+        }
+
+    private:
+        StreamManager& streams_;
+        std::unique_ptr<StreamManager::Request> request_ =
+            std::make_unique<StreamManager::Request>(StreamManager::Request::Kind::Reap);
+        bool posted_ = false;
+    };
+
+    // Caller holds m_mutex. The manager resizes its reader pools outside that
+    // mutex, so lanes and pool widths also need m_ioMutex.
+    static bool ReadsSettledLocked(StreamManager& streams) {
+        std::lock_guard lock(streams.m_ioMutex);
         const auto growing = [&](const auto& pool) {
             return pool.waiting && pool.width < streams.m_startWidthLimit;
         };
@@ -138,9 +174,15 @@ inline void ElapseHostTime(std::chrono::microseconds time, TimelineGate gate = T
     if (!streams) return;
     // A stalled worker fails the test once instead of once per audio block.
     const auto limit = testing::Test::HasFailure() ? std::chrono::milliseconds(5) : std::chrono::seconds(4);
+    Access::ReadPasses passes(*streams);
+    // Reads and the timeline can start each other's work, so both must be idle
+    // after two passes in a row.
+    bool confirmed = false;
     EXPECT_TRUE(WaitFor([&] {
-        return Access::ReadsSettled(*streams) &&
-            (gate == TimelineGate::HeldByCaller || Access::TimelineSettled()) && Access::ReadsSettled(*streams);
+        const auto reads = passes.Poll();
+        if (!reads) return false;
+        const bool idle = *reads && (gate == TimelineGate::HeldByCaller || Access::TimelineSettled());
+        return std::exchange(confirmed, idle) && idle;
     }, limit)) << "background work did not settle";
     Access::Elapse(time);
 }
