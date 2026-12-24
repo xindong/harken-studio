@@ -10,8 +10,8 @@
 // or an applied stop) happens on the audio side and emits a completion
 // notification.
 //
-// Capacity terminology: every slot in this pool is a Render Voice. Public
-// Logical Voice identity and parked Virtual Voice state live outside it.
+// Source slots carry stable command and timeline identities. In managed
+// sessions a separate, bounded set of render seats authorizes DSP work.
 #ifndef HARKEN_RENDER_VOICE_POOL_H
 #define HARKEN_RENDER_VOICE_POOL_H
 
@@ -123,6 +123,14 @@ private:
     std::uint32_t mask_ = 0;
 };
 
+// A source keeps its timeline identity when it lends its DSP budget to another
+// source. Only an installed start may retire the incumbent of a reservation.
+struct VoiceRenderGrant {
+    VnVoiceHandle incumbent = 0;
+    bool startVirtual = false;
+    bool terminal = false;
+};
+
 class VoicePool {
     struct alignas(64) Slot;
 public:
@@ -161,7 +169,7 @@ public:
                   bool prepared = false, float outputBusVolumeDb = 0.0f,
                   float spatializationMix = 1.0f, bool prepareOwnedWeights = true,
                   bool prepareTimelineCurves = true,
-                  ExactSourcePhase sourcePhase = {});
+                  ExactSourcePhase sourcePhase = {}, VoiceRenderGrant grant = {});
 
     // Claims a Render Voice slot for a streamed Logical Voice. The independent
     // stream slot is owned by StreamManager; the source decode stage feeds
@@ -194,7 +202,8 @@ public:
                         bool prepared = false,
                         float spatializationMix = 1.0f,
                         ExactSourcePhase sourcePhase = {},
-                        bool prepareOwnedWeights = true, bool prepareTimelineCurves = true);
+                        bool prepareOwnedWeights = true, bool prepareTimelineCurves = true,
+                        VoiceRenderGrant grant = {});
 
     bool BindStreamRingToken(VnVoiceHandle handle, StreamRing* ring,
                              std::uint64_t ringToken) noexcept;
@@ -275,6 +284,17 @@ public:
     // logic side can branch on pool fullness (to choose the steal path)
     // without recording a refusal that may not happen. Logic thread only; the
     // observed slot stays Free until this thread claims it.
+    // Source storage and actual rendering have independent bounds. The following
+    // operations are logic-side only and validate full source generations.
+    bool HasFreeRender() const noexcept;
+    std::uint32_t ReservedVirtualCount(VnVoiceHandle exclude = 0) const noexcept;
+    bool GrantPreparedRender(VnVoiceHandle source, VoiceRenderGrant grant) noexcept;
+    bool HasRender(VnVoiceHandle source) const noexcept;
+    bool CanYieldRender(VnVoiceHandle source) const noexcept;
+    bool IsVirtual(VnVoiceHandle source) const noexcept;
+    bool YieldRender(VnVoiceHandle source) noexcept;
+    bool RestoreRender(VnVoiceHandle source, VnVoiceHandle incumbent) noexcept;
+    std::uint32_t RenderCapacity() const noexcept { return m_renderCapacity; }
     bool HasFreeSlot() const;
     std::uint32_t AvailableSlotCount() const;
 
@@ -1106,6 +1126,8 @@ private:
         bool weightRemoved = false;
     };
     struct alignas(64) Slot {
+        // Written and inspected only by the logic owner.
+        std::uint32_t renderSeat = UINT32_MAX;
         std::atomic<SlotState> state{SlotState::Free};
         std::atomic<std::uint32_t> generation{1};
         std::atomic<std::uint64_t> releaseSequence{0};
@@ -1368,6 +1390,17 @@ private:
     bool m_originalBodyMarkerExhausted = false;
     bool m_originalBodyShutdown = false;
     std::atomic<std::uint32_t> m_pendingEffectChains{0};
+    struct RenderSeat {
+        std::atomic<VnVoiceHandle> requested{0};
+        std::atomic<VnVoiceHandle> current{0};
+    };
+    std::uint32_t m_renderCapacity = 0;
+    StableRowStorage<RenderSeat> m_renderSeats;
+    VnVoiceHandle SeatOwner(const RenderSeat& seat) const noexcept;
+    std::uint32_t FindRenderSeat(VnVoiceHandle incumbent) const noexcept;
+    void ReserveRender(std::uint32_t index, VnVoiceHandle source) noexcept;
+    void WithdrawRender(Slot& slot, VnVoiceHandle source) noexcept;
+    void ApplyRenderGrants(std::uint32_t blockFrames) noexcept;
     StableRowStorage<Slot> m_slots;
     std::vector<std::unique_ptr<VoiceSendSet>> m_voiceSendSets;
     std::uint64_t m_retainedVoiceSends = 0;

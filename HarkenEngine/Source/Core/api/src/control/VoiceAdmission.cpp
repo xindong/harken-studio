@@ -773,7 +773,8 @@ PendingStartOutcome StartDeferredVoice(
             /*activationStartFrame=*/0, facts.frameCount,
             rec.loopStartFrame, rec.loopEndFrame, rec.loopCount,
             rec.resampleProfile, &render, rec.busGeneration, target.slot,
-            target.generation, nullptr, rec.outputBusVolumeDb, true);
+            target.generation, nullptr, rec.outputBusVolumeDb, true, 1.0f, {}, true, true,
+            {target.incumbent});
         if (played != VN_OK) {
             CancelPendingEffectSeeds(engine, rec);
             return PendingStartOutcome::Unavailable; // slot taken between checks
@@ -799,7 +800,8 @@ PendingStartOutcome StartDeferredVoice(
             harken::ResolvePanGains(engine.config.mixChannelLayout, 0.0f),
             rec.loopStartFrame, rec.loopEndFrame, rec.loopCount,
             rec.resampleProfile, &render, rec.busGeneration, target.slot,
-            target.generation, true, rec.outputBusVolumeDb);
+            target.generation, true, rec.outputBusVolumeDb, 1.0f, true, true, {},
+            {target.incumbent});
         if (played != VN_OK) {
             CancelPendingEffectSeeds(engine, rec);
             return PendingStartOutcome::Unavailable; // slot taken between checks
@@ -1560,9 +1562,7 @@ VnResult PlayImpl(const VnPlayDesc* desc, VnVoiceHandle* outHandle,
                  : harken::VoiceManager::Residency::
                        ApproximateParkingAllowed;
     const bool virtualCapacityAvailable =
-        !isStream &&
-        engine->ledger.ParkedCount() <
-            engine->config.voiceCapacity.Virtual();
+        !isStream && engine->HasVirtualCapacity();
     harken::VoiceManager::FreeRender noFree;
     const harken::VoiceManager::Decision virtualDecision =
         engine->voiceManager.Decide(
@@ -1926,6 +1926,7 @@ VnResult PlayImpl(const VnPlayDesc* desc, VnVoiceHandle* outHandle,
     freeRender.available = true;
     freeRender.slot = admission.renderSlot;
     freeRender.generation = admission.renderGeneration;
+    freeRender.incumbent = admission.victimRenderHandle;
 
     if (!variableCut.PrepareSources()) return VN_BACKPRESSURE;
 
@@ -2097,7 +2098,7 @@ VnResult PlayImpl(const VnPlayDesc* desc, VnVoiceHandle* outHandle,
             engine->buses.GenerationAt(busIndex),
             freeRender.slot, freeRender.generation,
             /*resumeToken=*/nullptr, /*outputBusVolumeDb=*/0.0f,
-            /*prepared=*/true);
+            /*prepared=*/true, 1.0f, {}, true, true, {freeRender.incumbent});
         if (played != VN_OK) {
             return played; // unreachable after the probe; defensive
         }
@@ -2124,7 +2125,8 @@ VnResult PlayImpl(const VnPlayDesc* desc, VnVoiceHandle* outHandle,
             harken::ResolvePanGains(engine->config.mixChannelLayout, 0.0f),
             loopStart, loopEnd, loopCount, resampleProfile, &renderHandle,
             engine->buses.GenerationAt(busIndex), freeRender.slot,
-            freeRender.generation, /*prepared=*/true);
+            freeRender.generation, /*prepared=*/true, 0.0f, 1.0f, true, true, {},
+            {freeRender.incumbent});
         if (result != VN_OK) {
             return result;
         }

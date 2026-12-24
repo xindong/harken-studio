@@ -137,6 +137,31 @@ TEST(VoiceManager, ExactClaimHasSingleOwnerAndRejectsGenerationReuse) {
     EXPECT_TRUE(manager.PublishClaim(Handle(0, 9), Handle(2, 1)));
 }
 
+TEST(VoiceManager, OngoingCompetitionRequiresStrictImprovementAndAnExactVirtualHandoff) {
+    Manager manager(1, 2);
+    auto incumbent = Candidate(0, 7, 128, 11, -20.0);
+    incumbent.canYield = true;
+    incumbent.internal = true;
+    auto request = Request(128, -20.0);
+    request.kind = Manager::RequestKind::Rebalance;
+    const auto decide = [&](std::uint32_t policy, bool quota = true) {
+        return manager.Decide(request, true, quota, -60.0, policy, {}, &incumbent, 1);
+    };
+    EXPECT_EQ(Manager::DecisionKind::Refuse, decide(1).kind);
+    request.audibilityDb = -19.99;
+    EXPECT_EQ(Manager::DecisionKind::Refuse, decide(0).kind);
+    EXPECT_EQ(Manager::DecisionKind::Refuse, decide(2).kind);
+    EXPECT_EQ(Manager::DecisionKind::YieldRender, decide(1).kind);
+    EXPECT_EQ(incumbent.renderHandle, decide(1).victimRenderHandle);
+    EXPECT_EQ(Manager::DecisionKind::Refuse, decide(1, false).kind);
+    request.priority = 129;
+    EXPECT_EQ(Manager::DecisionKind::YieldRender, decide(2).kind);
+    request.kind = Manager::RequestKind::Fresh;
+    EXPECT_EQ(Manager::DecisionKind::Refuse, decide(1, false).kind);
+    incumbent.protection = Manager::Protection::Protected;
+    EXPECT_EQ(Manager::DecisionKind::Refuse, decide(1).kind);
+}
+
 TEST(VoiceManager, RequestAndParkTiesAreStable) {
     Manager manager(3, 4);
     manager.AddRequest(Request(100, -20.0, 9));

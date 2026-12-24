@@ -2355,6 +2355,7 @@ bool MonitorSourceFinishedIndependently(harken::Engine& engine,
     if (!engine.sourceTerminals.Capture({slot, source->generation},
             engine.mixer.BlocksRendered(), &payload)) return false;
     return payload.kind == harken::SourceTerminalKind::Natural ||
+        payload.kind == harken::SourceTerminalKind::Capacity ||
         payload.kind == harken::SourceTerminalKind::ProducerFailure ||
         payload.kind == harken::SourceTerminalKind::IntegrityAbort;
 }

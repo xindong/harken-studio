@@ -274,7 +274,7 @@ VnResult CountDeferredInstanceRows(const ImmediateActionPlan& plan,
             harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
             return VN_OUT_OF_MEMORY;
         }
-        const auto controls = std::min(engine.config.voiceCapacity.Render(), engine.authoredStopResources.Capacity());
+        const auto controls = std::min(engine.config.VoiceSourceCapacity(), engine.authoredStopResources.Capacity());
         return trees->AddArms(controls) ? VN_OK : VN_BACKPRESSURE;
     }
     if (!stop && step.opcode != harken::ActionOpcodeV1::Play) return VN_OK;
@@ -303,7 +303,7 @@ VnResult CountDeferredInstanceRows(const ImmediateActionPlan& plan,
             // All starts in the preparation window need distinct records,
             // even when two consecutive clips never sound at the same time.
             // The actual branch is still chosen at materialization.
-            const auto leaves = std::min(music.demand.preparationVoices, engine.config.voiceCapacity.Render());
+            const auto leaves = std::min(music.demand.preparationVoices, engine.config.VoiceSourceCapacity());
             if (leaves != 0) {
                 try {
                     if (!trees) trees = std::make_unique<harken::Engine::DeferredTreeBacking>();
@@ -363,7 +363,7 @@ VnResult CountDeferredInstanceRows(const ImmediateActionPlan& plan,
             }
             if (!result) return pack ? VN_BAD_PACK : VN_BAD_CURRENT_WORLD;
             const auto leaves = backing::ReservedRows(result.profile);
-            const auto arms = stop ? std::min<std::uint64_t>(leaves, engine.config.voiceCapacity.Render())
+            const auto arms = stop ? std::min<std::uint64_t>(leaves, engine.config.VoiceSourceCapacity())
                                    : std::max(leaves + result.profile.Q, backing::DeferredArmMembers(result.profile));
             if (arms) {
                 if (!trees) trees = std::make_unique<harken::Engine::DeferredTreeBacking>();

@@ -194,6 +194,12 @@ struct PendingStartRecord {
 // Render slot at start for PCM audibility return and M9 stream pressure
 // waiting. Cleared when a slot's voice ends. Logic thread only.
 struct VoicePlayFacts {
+    // A resident source retains its original completion receiver and bindings.
+    bool timelineSource = false;
+    bool canVirtualize = false;
+    bool belowThreshold = false;
+    bool resourcePressure = false;
+    bool virtualReported = false;
     bool valid = false;
     VnVoiceHandle renderHandle = 0;
     VnSoundId originPlayable{};   // the Sound id the play named

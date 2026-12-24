@@ -1162,8 +1162,10 @@ TEST(PreviewAbi, AudibilityParkingPreservesPlayablePathsAndExcludesReturnedRawVo
         EXPECT_EQ(path.voiceInstance, playableRender);
     }
     ASSERT_EQ(engine->ledger.Classify(raw).kind, harken::VoiceLedger::HandleKind::Parked);
-    ASSERT_EQ(engine->ledger.ParkedCount(), 1u);
-    ASSERT_EQ(engine->voiceParkedCount, 1u);
+    ASSERT_TRUE(engine->voices.IsVirtual(playableRender));
+    ASSERT_EQ(engine->voices.ActiveCount(), 0u);
+    ASSERT_EQ(engine->ledger.ParkedCount(), 2u);
+    ASSERT_EQ(engine->voiceParkedCount, 2u);
 
     ASSERT_EQ(Vn_SetVoiceVolume(raw, 0.0f, 0), VN_OK);
     for (std::uint32_t block = 0; block < 8; ++block) {
@@ -1175,7 +1177,7 @@ TEST(PreviewAbi, AudibilityParkingPreservesPlayablePathsAndExcludesReturnedRawVo
     }
     ASSERT_EQ(engine->ledger.Classify(raw).kind, harken::VoiceLedger::HandleKind::Live);
     EXPECT_NE(harkentest::RenderHandle(engine, raw), originalRawRender);
-    ASSERT_EQ(engine->ledger.ParkedCount(), 0u);
+    ASSERT_EQ(engine->ledger.ParkedCount(), 1u);
     ASSERT_EQ(engine->voiceReturnedCount, 1u);
 
     ASSERT_EQ(VnPreview_StopPlayable(handle, 0), VN_PREVIEW_OK);
@@ -1203,7 +1205,7 @@ TEST(PreviewAbi, AudibilityParkingPreservesPlayablePathsAndExcludesReturnedRawVo
     EXPECT_EQ(static_cast<std::uint32_t>(returnedRawRender),
               static_cast<std::uint32_t>(playableRender));
     EXPECT_NE(returnedRawRender, playableRender);
-    EXPECT_EQ(engine->voiceParkedCount, 2u);
+    EXPECT_EQ(engine->voiceParkedCount, 3u);
     EXPECT_EQ(engine->voiceReturnedCount, 2u);
 }
 
@@ -1552,6 +1554,104 @@ TEST(PreviewAbi, DirectSoundKeepsOneExecutionIdentityAcrossConcurrentAndRepeated
     EXPECT_EQ(parkedBaseline, engine->ledger.ParkedCount());
     EXPECT_FALSE(engine->runtimeRecreateRequired);
     EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(capture));
+}
+
+TEST(PreviewAbi, QueueCurrentSourceKeepsTimeAndItsOwnerWhileDisplaced) {
+    enum class Case { Restore, NaturalEnd, Stop };
+    for (const auto scenario : {Case::Restore, Case::NaturalEnd, Case::Stop}) {
+        SCOPED_TRACE(static_cast<int>(scenario));
+        constexpr std::uint32_t rate = 48000;
+        constexpr std::uint32_t block = 256;
+        auto config = harkentest::MakeNullConfig(1, block, rate);
+        config.maxParkedVoices = 3;
+        config.audibilityParkEnabled = 1;
+        config.voiceStealPolicy = 1;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto* engine = session.Engine();
+        std::vector<float> a(10 * rate, 0.25f);
+        std::vector<float> b((scenario == Case::NaturalEnd ? 9 : 4) * rate, -0.25f);
+        const auto first = harkentest::MonoDesc(a, rate);
+        const auto second = harkentest::MonoDesc(b, rate);
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(kSound, &first));
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(kSecondSound, &second));
+        PreviewQueueWorldImage image(engine->registry.Lookup(kSound).contentRevision,
+                                     engine->registry.Lookup(kSecondSound).contentRevision);
+        constexpr auto volume = static_cast<std::size_t>(
+            harken::playableproperties::PlayablePropertyIdV1::Volume) - 1u;
+        auto& property = image.properties[0];
+        property.payload.presentMask |= UINT64_C(1) << volume;
+        property.payload.values[volume].bits = std::bit_cast<std::uint32_t>(-20.0f);
+        property.programSemanticFingerprint = harken::ComputePlayablePropertyFingerprintV1(property);
+        auto& child = image.children[0].playable;
+        child.expectedProgramSemanticFingerprint = property.programSemanticFingerprint;
+        image.occurrences[0].childPlayable = child;
+        image.occurrences[0].occurrenceSemanticFingerprint =
+            harken::ComputePlayableOccurrenceFingerprintV1(image.occurrences[0]);
+        auto& world = image.image.world;
+        image.image.container.childCount = world.playableOccurrenceCount = 2;
+        world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(world);
+        ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(*engine, world).status);
+        const auto queueDesc = Desc(VN_PREVIEW_PLAYABLE_KIND_CONTAINER, kContainer);
+        const auto soundDesc = Desc(VN_PREVIEW_PLAYABLE_KIND_SOUND, kSecondSound);
+        VnPreviewPlayableHandle queue = 0, challenger = 0;
+        ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayable(&queueDesc, &queue));
+        const auto pump = [&](unsigned blocks) {
+            for (unsigned n = 0; n < blocks; ++n) {
+                ASSERT_EQ(VN_OK, Vn_Update());
+                engine->nullBackend.Pump(1);
+                ASSERT_LE(engine->voices.ActiveCount(), 1u);
+            }
+        };
+        pump(2 * rate / block);
+        VnPreviewPlaybackPathV1 path{};
+        std::uint32_t required = 0;
+        ASSERT_EQ(VN_PREVIEW_OK, VnPreview_CapturePlaybackPaths(&path, 1, &required));
+        ASSERT_EQ(1u, required);
+        const auto original = path.voiceInstance;
+        ASSERT_TRUE(engine->voices.CanYieldRender(original));
+        ASSERT_EQ(0u, engine->ledger.ToPublic(original));
+        auto* const voice = engine->voices.Resolve(original);
+        ASSERT_NE(nullptr, voice);
+        const auto before = voice->resampler.SourceFrame();
+        ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayable(&soundDesc, &challenger));
+        pump(8);
+        ASSERT_TRUE(engine->voices.IsVirtual(original));
+        ASSERT_EQ(1u, engine->ledger.ParkedCount());
+        EXPECT_FALSE(voice->cascade.runnable);
+        EXPECT_EQ(before + 8 * block, voice->resampler.SourceFrame());
+        EXPECT_EQ(1u, engine->queueInstances.LiveCount());
+        EXPECT_EQ(0u, engine->voiceStolenCount);
+        if (scenario == Case::Stop) {
+            pump(3 * rate / block - 8);
+            ASSERT_EQ(VN_PREVIEW_OK, VnPreview_StopPlayable(queue, 0));
+            pump(2 * rate / block);
+            EXPECT_FALSE(engine->voices.IsAlive(original));
+            EXPECT_EQ(0u, engine->voiceReturnedCount);
+            EXPECT_EQ(0u, engine->queueInstances.LiveCount());
+        } else if (scenario == Case::Restore) {
+            pump(4 * rate / block);
+            ASSERT_TRUE(engine->voices.CanYieldRender(original));
+            EXPECT_EQ(before + 4 * rate + 8 * block, voice->resampler.SourceFrame());
+            EXPECT_EQ(1u, engine->voiceReturnedCount);
+            EXPECT_EQ(0u, engine->ledger.ParkedCount());
+            EXPECT_EQ(1u, engine->queueInstances.LiveCount());
+            ASSERT_EQ(VN_PREVIEW_OK, VnPreview_StopPlayable(queue, 0));
+            pump(16);
+        } else {
+            pump(8 * rate / block);
+            EXPECT_FALSE(engine->voices.IsAlive(original));
+            EXPECT_EQ(0u, engine->voiceReturnedCount);
+            EXPECT_EQ(0u, engine->voiceStolenCount);
+            pump(10 * rate / block);
+        }
+        EXPECT_EQ(0u, engine->ledger.ParkedCount());
+        EXPECT_EQ(0u, engine->voices.ActiveCount());
+        EXPECT_EQ(0u, engine->sourceTerminals.OccupiedCount());
+        EXPECT_EQ(0u, engine->timelineArms.LiveCount());
+        EXPECT_EQ(0u, engine->queueInstances.LiveCount());
+        EXPECT_FALSE(engine->runtimeRecreateRequired);
+    }
 }
 
 TEST(PreviewAbi, QueueSoundsKeepIndependentLifecyclesAndTheOriginalRequest) {

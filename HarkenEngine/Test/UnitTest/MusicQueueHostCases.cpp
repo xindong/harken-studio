@@ -185,6 +185,42 @@ TEST(MusicQueueHost, CallerOwnedTimelineRetriesOnlyTheSpeculativeInstall) {
     }
 }
 
+TEST(MusicQueueHost, VirtualFirstItemKeepsTheOriginalMusicSeamWithOrWithoutRecovery) {
+    std::size_t reference = 0;
+    for (unsigned scenario : {0u, 1u, 2u}) {
+        SCOPED_TRACE(scenario);
+        Host host;
+        QueueScore score{host.pack};
+        score.Queue({score.Tone(1, .125f, 0), score.Tone(.25, 0, .25f)});
+        BindVoice(host.pack, host.pack.soundId, VN_TARGET_VOICE_VOLUME,
+                  scenario ? -80.0f : 0.0f, 0.0f, 0);
+        auto config = HostConfig();
+        config.maxVoices = 2;
+        config.maxParkedVoices = 2;
+        config.audibilityParkEnabled = 1;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto* engine = session.Engine();
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.25)));
+        if (scenario) {
+            EXPECT_EQ(1u, engine->ledger.ParkedCount());
+            CheckSample(host, Frames(.2), 0, 0);
+        }
+        if (scenario == 1) ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(1.5)));
+        if (!scenario) reference = host.Onset() + Frames(1);
+        ASSERT_GT(reference, 0u);
+        EXPECT_EQ(reference, FirstRight(host));
+        CheckSample(host, reference - 1, scenario == 2 ? 0.0f : .125f, 0);
+        CheckSample(host, reference, 0, .25f);
+        EXPECT_EQ(scenario == 1 ? 1u : 0u, engine->voiceReturnedCount);
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+        EXPECT_EQ(0u, engine->sourceTerminals.OccupiedCount());
+        EXPECT_EQ(0u, engine->ledger.ParkedCount());
+    }
+}
+
 TEST(MusicQueueHost, ResidentHandoffSurvivesAChangeInHostPullSize) {
     for (unsigned lead : {4u, 8u}) {
         for (unsigned frames : {2 * block, 2 * block + 1, lead * block}) {

@@ -18,7 +18,7 @@ struct VoiceReleaseObserver {
 };
 
 enum class SourceTerminalKind : std::uint8_t {
-    None, Natural, Stop, Cancelled, ProducerFailure, IntegrityAbort, Parked
+    None, Natural, Stop, Cancelled, ProducerFailure, IntegrityAbort, Parked, Capacity
 };
 
 struct SourceTerminalToken {

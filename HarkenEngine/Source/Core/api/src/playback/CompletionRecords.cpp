@@ -238,20 +238,28 @@ void ObserveVariableControlMemberCompletion(
         // Terminal receipts remain authoritative until release. Pending fences
         // and retries stay in the service set after this first wake-up.
         engine.SetPlayableServiceNeedsWork(row, true);
-        if (source.retryAfterMissedEntry) {
+        const auto receipt = completed ? payload.kind : bypass;
+        const bool physicalReturn = receipt == harken::SourceTerminalKind::Parked;
+        if (source.retryAfterMissedEntry || physicalReturn) {
             if (!source.releaseSeen && engine.voices.ReleaseObserved(source.release)) {
                 source.releaseSeen = true;
                 source.releaseSeenAt = observedAudioSequence;
             }
             if (!source.releaseSeen || observedAudioSequence <= source.releaseSeenAt)
                 continue;
+            // A physical return retires only the old producer. The leaf and
+            // its parent still own their original logical completion.
+            if (physicalReturn) {
+                if (auto* member = engine.FindSourcePlayableMember(token, source))
+                    engine.SetPlayableMemberSource(*member, {});
+            }
             if (!engine.playableInstances.ReleaseSourceRetirementHold(source.leaf) ||
                 !engine.sourceTerminals.Release(token))
                 engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             else engine.ObservePendingVariableSourceTerminalReturn(token, source);
             continue;
         }
-        auto result = completed ? payload.kind : bypass;
+        auto result = receipt;
         if (row.controlReason == harken::PlayableControlReason::StopRequested)
             result = harken::SourceTerminalKind::Stop;
         else if (source.ownerResult != harken::SourceTerminalKind::None)
@@ -263,6 +271,7 @@ void ObserveVariableControlMemberCompletion(
             : result == harken::SourceTerminalKind::Stop
                 ? harken::PlayableTerminalKind::RequestedStop
                 : result == harken::SourceTerminalKind::ProducerFailure ||
+                    result == harken::SourceTerminalKind::Capacity ||
                     result == harken::SourceTerminalKind::IntegrityAbort
                     ? harken::PlayableTerminalKind::Failure
                     : harken::PlayableTerminalKind::ParentCancellation;
@@ -279,15 +288,20 @@ void ObserveVariableControlMemberCompletion(
             ObservePlayableMemberArm(engine, *record);
         }
         const VnResult terminalResult = terminal != harken::PlayableTerminalKind::Failure
-            ? VN_OK : result == harken::SourceTerminalKind::IntegrityAbort
+            ? VN_OK : result == harken::SourceTerminalKind::Capacity ? VN_NO_VOICE
+            : result == harken::SourceTerminalKind::IntegrityAbort
                 ? VN_BAD_STREAM_FILE : VN_RUNTIME_RECREATE_REQUIRED;
+        if (result == harken::SourceTerminalKind::Capacity &&
+            leaf.terminalOutcome.kind == harken::PlayableTerminalKind::None)
+            ++engine.voiceStolenCount;
         if (terminal == harken::PlayableTerminalKind::Failure) {
             row.controlLifecycle = harken::PlayableControlLifecycle::FailingSourceActive;
             row.controlReason = harken::PlayableControlReason::StartRefused;
             row.phase = harken::EnginePlayableStartPhase::Cancelling;
             if (row.Invocation().actionTerminalReason == harken::ActionTerminalReason::None) {
                 row.Invocation().actionTerminalResult = terminalResult;
-                row.Invocation().actionTerminalReason = result == harken::SourceTerminalKind::IntegrityAbort
+                row.Invocation().actionTerminalReason = result == harken::SourceTerminalKind::Capacity
+                    ? harken::ActionTerminalReason::Capacity : result == harken::SourceTerminalKind::IntegrityAbort
                     ? harken::ActionTerminalReason::MediaNotReady : harken::ActionTerminalReason::RuntimeError;
             }
         }

@@ -8,6 +8,7 @@
 
 #include "harken/abi/TimelineStopContract.h"
 #include "harken/core/ChannelLayout.h"
+#include "harken/core/ResamplerAdvance.h"
 #include "harken/core/SnapshotBuffer.h"
 #include "harken/dsp/InterpKernels.h"
 
@@ -851,6 +852,113 @@ void ApplyPendingTailRearm(VoiceRenderContext& ctx,
     ctx.tailRearmSuffixWasInfinite = false;
 }
 
+// Advance the same unfolded, fractional interpolation centre used by Produce.
+// FIFO look-ahead is not elapsed time. Discard it on a virtual interval and
+// repopulate it from the mapped media position on the first real block.
+std::uint32_t AdvanceVirtualPcm(VoiceRenderContext& ctx, std::uint32_t frames) noexcept {
+    auto& rs = ctx.resampler;
+    ExactSourcePhase phase{rs.phaseHigh, rs.phaseLow};
+    const auto map = [&](std::uint64_t distance) {
+        MapLoopedSourceFrame(ctx.sourceActivationStartFrame, ctx.sourceActivationLoopsRemaining,
+            distance, ctx.pcm.frames, ctx.loopStartFrame, ctx.loopEndFrame,
+            &ctx.srcCursor, &ctx.loopPassesRemaining);
+        return ctx.srcCursor >= ctx.pcm.frames;
+    };
+    auto distance = rs.readIndex >= kResampleHistoryPad ? rs.readIndex - kResampleHistoryPad : 0;
+    std::uint32_t consumed = 0;
+    bool ended = map(distance);
+    SourcePhaseStep step{};
+    while (rs.rampRemaining && consumed < frames && !ended) {
+        rs.ratio = rs.rampRemaining == 1 ? rs.targetRatio : rs.ratio + rs.rampStep;
+        --rs.rampRemaining;
+        if (!DecodeSourcePhaseStep(rs.ratio, &step)) break;
+        distance += StepSourcePhase(step, &phase);
+        ++consumed;
+        ended = map(distance);
+    }
+    if (!ended && consumed < frames && DecodeSourcePhaseStep(rs.ratio, &step)) {
+        auto count = frames - consumed;
+        if (map(distance + JumpSourcePhase(step, phase, count))) {
+            std::uint32_t lower = 1;
+            while (lower < count) {
+                const auto mid = lower + (count - lower) / 2;
+                if (map(distance + JumpSourcePhase(step, phase, mid))) count = mid;
+                else lower = mid + 1;
+            }
+        }
+        std::uint64_t whole = 0;
+        if (TryJumpSourcePhase(step, phase, count, &whole, &phase)) {
+            distance += whole;
+            consumed += count;
+        }
+        ended = map(distance);
+    }
+    if (!ctx.loopInfinite)
+        ctx.completedLoopPasses = ctx.sourceActivationLoopsRemaining - ctx.loopPassesRemaining;
+    rs.phaseHigh = phase.high;
+    rs.phaseLow = phase.low;
+    rs.readIndex = distance + kResampleHistoryPad;
+    rs.readFraction = SourcePhaseFraction(phase);
+    rs.readPos = static_cast<double>(rs.readIndex) + rs.readFraction;
+    rs.writeIndex = rs.readIndex;
+    rs.inputEnded = ended;
+    rs.inputEndIndex = ended ? rs.readIndex : 0;
+    rs.highRatioFilterIndex = rs.readIndex;
+    rs.highRatioFilterActive = false;
+    return consumed;
+}
+
+// Timeline controls, pitch and source completion remain owned by this source.
+// No audio planes, filter, effect, send, or worker are required in this path.
+void RunVirtualSource(VoiceRenderContext& ctx, std::uint32_t offset,
+                      std::uint32_t blockFrames) noexcept {
+    const auto& span = ctx.timelineEvents;
+    const auto begin = span.quantumIndex * blockFrames;
+    const auto start = begin + offset;
+    auto end = begin + ctx.musicWindowEnd;
+    auto terminal = ctx.musicTerminal;
+    for (std::uint32_t i = 0; i < span.eventCount; ++i) {
+        const auto& event = span.events[i];
+        if (event.offset <= offset || !TimelineEventPrecedesRootStop(ctx, i, blockFrames)) continue;
+        ApplyTimelineControlEvent(ctx, event, blockFrames);
+    }
+    if (ctx.authoredSourceDeadlineFrame < end ||
+        (ctx.authoredSourceDeadlineFrame == end && terminal == SourceTerminalKind::None)) {
+        end = ctx.authoredSourceDeadlineFrame;
+        terminal = SourceTerminalKind::Natural;
+    }
+    auto stop = ctx.authoredRootStopFrame;
+    if (ctx.timelineStopPending) stop = std::min(stop, ctx.timelineStopFrame);
+    if (ctx.fading) stop = std::min(stop, start + ctx.fadeStartOffsetInBlock);
+    if (stop <= end) {
+        end = stop;
+        terminal = SourceTerminalKind::Stop;
+        ctx.authoredRootStopApplied |= ctx.authoredRootStopFrame <= end;
+    }
+    const auto target = static_cast<std::uint32_t>(end > start ? end - start : 0);
+    const auto advanced = AdvanceVirtualPcm(ctx, target);
+    if (advanced < target || (ctx.resampler.Exhausted() && terminal == SourceTerminalKind::None))
+        terminal = SourceTerminalKind::Natural;
+    ctx.firstBlock = false;
+    ctx.starvedThisBlock = false;
+    ctx.logicalSourceOutputFramesThisBlock = advanced;
+    ctx.gain.Advance(advanced);
+    ctx.outputGain.Advance(advanced);
+    if (ctx.musicView.Valid() && advanced) {
+        const auto& rs = ctx.resampler;
+        ctx.musicView.Observe(start, UINT64_MAX, false);
+        ctx.musicView.ObservePitch({start + advanced, rs.readIndex - kResampleHistoryPad,
+            rs.phaseHigh, rs.phaseLow, rs.CurrentRatio(), rs.TargetRatio(),
+            rs.RampStep(), rs.RampFramesRemaining()});
+    }
+    if (terminal != SourceTerminalKind::None) {
+        ctx.stagedSourceTerminal = ctx.stagedPlaybackEnd = terminal;
+        ctx.stagedSourceTerminalOffset = ctx.stagedPlaybackEndOffset = offset + advanced;
+        ctx.phase = SourcePhase::Done;
+    }
+    ctx.lastResult = StageResult{0, ctx.phase};
+}
+
 } // namespace
 
 std::uint64_t VoiceCascadeScratchBytes(
@@ -883,6 +991,15 @@ bool PrepareVoiceCascade(VoiceRenderContext& ctx, BlockArena& arena,
     ctx.stagedSourceTerminalOffset = 0;
     ctx.stagedPlaybackEnd = SourceTerminalKind::None;
     ctx.stagedPlaybackEndOffset = 0;
+    if (ctx.virtualized) {
+        ctx.tapPostResample = ctx.tapPostFx = ctx.tapPostFilter = ctx.tapPostGain = 0.0f;
+        if (ctx.displaced) {
+            ctx.stagedSourceTerminal = ctx.stagedPlaybackEnd = SourceTerminalKind::Capacity;
+            ctx.phase = SourcePhase::Done;
+            ctx.lastResult = StageResult{0, ctx.phase};
+            return false;
+        }
+    }
 #if HARKEN_ENGINE_DEV
     ctx.monitorStoppedBeforeCascade = false;
 #endif
@@ -1078,6 +1195,10 @@ bool PrepareVoiceCascade(VoiceRenderContext& ctx, BlockArena& arena,
     if (!started || (ctx.musicView.Valid() && offset >= ctx.musicWindowEnd)) {
         if (ctx.musicView.Valid()) ctx.starvedThisBlock = false;
         ctx.lastResult = StageResult{0, ctx.phase};
+        return false;
+    }
+    if (ctx.virtualized) {
+        RunVirtualSource(ctx, offset, blockFrames);
         return false;
     }
     // Scratch for the whole cascade comes from the per-block arena; stages

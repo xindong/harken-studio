@@ -309,9 +309,7 @@ void DoParkVoice(harken::Engine& engine, VnVoiceHandle render,
 
 StreamVictimCompletionGuard PreflightStreamVictimCompletion(
     harken::Engine& engine, VnVoiceHandle victim) {
-    if (engine.config.audibilityParkEnabled == 0 ||
-        engine.ledger.ParkedCount() >=
-            engine.config.voiceCapacity.Virtual()) {
+    if (!engine.HasVirtualCapacity()) {
         return StreamVictimCompletionGuard::NotApplicable;
     }
     const std::uint32_t renderSlot =
@@ -506,9 +504,18 @@ StreamVictimWaitResult TryWaitStreamVictim(
     return StreamVictimWaitResult::Committed;
 }
 
-bool FindUnclaimedFreeRender(
-    harken::Engine& engine, harken::VoiceManager::FreeRender* out) {
-    *out = harken::VoiceManager::FreeRender{};
+// A successor owns both its exact source generation and a render seat from
+// release through installation. A different free source row cannot spend it.
+static bool HasUnclaimedRender(const harken::Engine& engine) noexcept {
+    if (!engine.voices.HasFreeRender()) return false;
+    if (engine.voices.RenderCapacity() == engine.voices.Capacity()) return true;
+    const auto promised = engine.voiceManager.ReleasedClaims(
+        [&](auto source) { return engine.voices.IsAlive(source); });
+    return !promised || engine.voices.ActiveCount() + promised < engine.voices.RenderCapacity();
+}
+
+bool FindUnclaimedSource(harken::Engine& engine, harken::VoiceManager::FreeRender* out) {
+    *out = {};
     for (std::uint32_t slot = 0; slot < engine.voices.Capacity(); ++slot) {
         if (engine.voiceManager.IsSlotClaimed(slot)) {
             continue;
@@ -522,6 +529,12 @@ bool FindUnclaimedFreeRender(
         }
     }
     return false;
+}
+
+bool FindUnclaimedFreeRender(
+    harken::Engine& engine, harken::VoiceManager::FreeRender* out) {
+    *out = {};
+    return HasUnclaimedRender(engine) && FindUnclaimedSource(engine, out);
 }
 
 bool FindRenderForClaimant(
@@ -548,43 +561,56 @@ bool FindRenderForClaimant(
     return true;
 }
 
-bool GatherStealCandidates(harken::Engine& engine) {
+static bool GatherStealCandidates(harken::Engine& engine) {
+    if (engine.voiceManager.CandidatesCollected()) return true;
+    using Manager = harken::VoiceManager;
     engine.voiceManager.ClearCandidates();
     bool complete = true;
-    engine.ledger.ForEachLive(
-        [&](VnVoiceHandle render, std::uint32_t priority,
-            std::uint64_t startOrder, bool stolen) {
-            if (!complete || !engine.voices.IsAlive(render)) {
-                return;
-            }
-            const std::uint32_t slot = static_cast<std::uint32_t>(render);
-            const bool terminating = engine.ledger.IsTerminating(render);
+    engine.ledger.ForEachResource(
+        [&](VnVoiceHandle render, VnVoiceHandle identity, std::uint32_t priority,
+            std::uint64_t startOrder, bool terminating, auto visibility) {
+            if (!complete || !engine.voices.HasRender(render)) return;
+            const auto slot = static_cast<std::uint32_t>(render);
+            const auto& facts = engine.voicePlayFacts[slot];
+            const bool internal = visibility == harken::VoiceLedger::PublicVisibility::PlayableOwnedInternal;
+            const bool resident = facts.timelineSource && facts.renderHandle == render;
+            if (internal && !resident) return;
+            const bool rawPcm = !internal && facts.valid && facts.renderHandle == render &&
+                !facts.isStream && !facts.view.encoded &&
+                facts.resampleProfile == harken::ResampleProfile::LegacyCompatibility;
             const bool claimed = engine.voiceManager.IsSlotClaimed(slot);
             harken::CompletionMutationBinding completionBinding{};
-            const bool completionProtected =
-                !engine.ledger.CaptureCompletionMutationForRender(
-                    render, &completionBinding) ||
-                CompletionMutationBindingBlocks(engine, completionBinding);
-            const double audibility = static_cast<double>(
-                engine.params.ResolvedValue(
-                    render, harken::kTargetVoiceVolume));
-            harken::VoiceManager::LiveCandidate candidate;
+            bool completionProtected =
+                !engine.ledger.CaptureCompletionMutationForRender(render, &completionBinding);
+            if (!completionProtected && !harken::IsCanonicalUnboundCompletionMutation(completionBinding)) {
+                harken::CompletionOwnerRef owner{};
+                // Trading only the DSP seat leaves the original completion
+                // producer installed. Stale or terminal ownership is never transferable.
+                completionProtected = !resident || !facts.canVirtualize ||
+                    !engine.config.audibilityParkEnabled ||
+                    !engine.timelineOccurrences.CaptureCompletionOwner(completionBinding.occurrence, &owner) ||
+                    harken::EvaluateCompletionMutationBinding(completionBinding, &owner) !=
+                        harken::CompletionMutationGuardResult::OwnerPinned;
+            }
+            const double audibility = engine.params.ResolvedValue(render, harken::kTargetVoiceVolume);
+            Manager::LiveCandidate candidate;
             candidate.renderHandle = render;
-            candidate.publicHandle = engine.ledger.ToPublic(render);
+            candidate.publicHandle = identity;
             candidate.priority = priority;
             candidate.startOrder = startOrder;
             candidate.audibilityDb = audibility;
-            candidate.residency =
-                slot < engine.voicePlayFacts.size() &&
-                        engine.voicePlayFacts[slot].valid &&
-                        engine.voicePlayFacts[slot].isStream
-                    ? harken::VoiceManager::Residency::RenderRequired
-                    : harken::VoiceManager::Residency::
-                          ApproximateParkingAllowed;
-            candidate.protection =
-                stolen || terminating || claimed || completionProtected
-                    ? harken::VoiceManager::Protection::Protected
-                    : harken::VoiceManager::Protection::Displaceable;
+            candidate.internal = internal;
+            candidate.canYield = resident && facts.canVirtualize;
+            candidate.directPcm = rawPcm && engine.voices.CanYieldRender(render) &&
+                !engine.variables.HasNativePublicationHold(render) &&
+                std::all_of(engine.effectSlotTypes[slot].begin(), engine.effectSlotTypes[slot].end(),
+                    [](auto type) { return type == harken::kEffectTypeNone; });
+            candidate.residency = facts.isStream ? Manager::Residency::RenderRequired
+                                                 : Manager::Residency::ApproximateParkingAllowed;
+            const bool protectedWindow = resident && (!engine.voices.CanYieldRender(render) ||
+                engine.variables.HasNativePublicationHold(render) || facts.isStream);
+            candidate.protection = terminating || claimed || completionProtected || protectedWindow
+                ? Manager::Protection::Protected : Manager::Protection::Displaceable;
             if (!engine.voiceManager.AddCandidate(candidate)) {
                 harken::LogRecord record{};
                 record.level = VN_LOG_ERROR;
@@ -603,10 +629,49 @@ bool GatherStealCandidates(harken::Engine& engine) {
                 engine.logicLogRing.Push(record);
             }
         });
-    if (!complete) {
-        engine.voiceManager.ClearCandidates();
-    }
+    if (complete) engine.voiceManager.FinishCollection();
+    else engine.voiceManager.ClearCandidates();
     return complete;
+}
+
+bool ReserveTimelineRender(harken::Engine& engine, VnVoiceHandle source,
+                           std::uint32_t ledgerSlot, float volumeDb, bool streamed,
+                           bool canVirtualize) {
+    using Manager = harken::VoiceManager;
+    const auto slot = static_cast<std::uint32_t>(source);
+    auto& facts = engine.voicePlayFacts[slot];
+    facts.timelineSource = true;
+    facts.renderHandle = source;
+    facts.isStream = streamed;
+    facts.canVirtualize = canVirtualize;
+    const bool parking = engine.config.audibilityParkEnabled != 0;
+    const auto threshold = engine.config.parkThresholdDb;
+    Manager::RenderRequest request;
+    request.kind = Manager::RequestKind::PlayableStart;
+    request.priority = Manager::kPlayablePriority;
+    request.ledgerSlot = ledgerSlot;
+    request.audibilityDb = volumeDb;
+    request.residency = canVirtualize ? Manager::Residency::ApproximateParkingAllowed
+                                     : Manager::Residency::RenderRequired;
+    Manager::FreeRender free;
+    free.available = HasUnclaimedRender(engine);
+    const bool available = engine.HasVirtualCapacity(source);
+    const bool quiet = canVirtualize && available && volumeDb < threshold;
+    const bool compete = !quiet && !free.available && engine.config.voiceStealPolicy;
+    if (compete && !GatherStealCandidates(engine)) return false;
+    const auto candidates = compete ? engine.voiceManager.Candidates()
+                                    : std::span<const Manager::LiveCandidate>{};
+    const auto decision = engine.voiceManager.Decide(request, parking, available, threshold,
+        engine.config.voiceStealPolicy, free, candidates.data(), static_cast<std::uint32_t>(candidates.size()));
+    if (decision.kind == Manager::DecisionKind::Refuse) return false;
+    const harken::VoiceRenderGrant grant{decision.victimRenderHandle,
+        decision.kind == Manager::DecisionKind::DirectVirtual,
+        decision.kind == Manager::DecisionKind::Steal};
+    if (!engine.voices.GrantPreparedRender(source, grant)) return false;
+    if (grant.incumbent) engine.voiceManager.ProtectCandidate(grant.incumbent);
+    facts.belowThreshold = grant.startVirtual;
+    engine.ledger.SetResidentVirtual(ledgerSlot, grant.startVirtual);
+    return true;
 }
 
 bool DecideRenderAdmission(
@@ -619,16 +684,28 @@ bool DecideRenderAdmission(
     }
     harken::VoiceManager::FreeRender freeRender;
     (void)FindUnclaimedFreeRender(engine, &freeRender);
-    if (!GatherStealCandidates(engine)) {
-        *outDecision = harken::VoiceManager::Decision{};
+    const bool compete = !freeRender.available && engine.config.voiceStealPolicy;
+    if (compete && !GatherStealCandidates(engine)) {
+        *outDecision = {};
         return false;
     }
-    const auto& candidates = engine.voiceManager.Candidates();
+    const auto candidates = compete ? engine.voiceManager.Candidates()
+        : std::span<const harken::VoiceManager::LiveCandidate>{};
+    if (request.kind == harken::VoiceManager::RequestKind::ParkedReturn)
+        virtualCapacityAvailable = true;
+    else if (request.residency == harken::VoiceManager::Residency::RenderRequired)
+        virtualCapacityAvailable = engine.HasVirtualCapacity();
     *outDecision = engine.voiceManager.Decide(
         request, engine.config.audibilityParkEnabled != 0,
         virtualCapacityAvailable, engine.config.parkThresholdDb,
         engine.config.voiceStealPolicy, freeRender, candidates.data(),
         static_cast<std::uint32_t>(candidates.size()));
+    if (outDecision->kind == harken::VoiceManager::DecisionKind::YieldRender) {
+        if (!FindUnclaimedSource(engine, &freeRender)) return false;
+        outDecision->renderSlot = freeRender.slot;
+        outDecision->renderGeneration = freeRender.generation;
+    }
+    if (outDecision->victimRenderHandle) engine.voiceManager.ProtectCandidate(outDecision->victimRenderHandle);
     return true;
 }
 
@@ -1123,8 +1200,9 @@ bool TryReturnParked(harken::Engine& engine, std::uint32_t ledgerSlot,
             decision.kind == harken::VoiceManager::DecisionKind::Refuse) {
             return false;
         }
-        if (decision.kind ==
-            harken::VoiceManager::DecisionKind::UseFreeRender) {
+        if (decision.kind == harken::VoiceManager::DecisionKind::UseFreeRender ||
+            decision.kind == harken::VoiceManager::DecisionKind::YieldRender) {
+            target.incumbent = decision.victimRenderHandle;
             target.available = true;
             target.slot = decision.renderSlot;
             target.generation = decision.renderGeneration;
@@ -1281,7 +1359,8 @@ bool TryReturnParked(harken::Engine& engine, std::uint32_t ledgerSlot,
             target.slot, target.generation,
             rec.streamParkToken.IsValid()
                 ? &rec.streamParkToken
-                : nullptr, rec.facts.outputBusVolumeDb, true);
+                : nullptr, rec.facts.outputBusVolumeDb, true, 1.0f, {}, true, true,
+            {target.incumbent});
     } else {
         r = engine.voices.Play(
             rec.facts.view, static_cast<float>(rec.facts.baseVolumeDb),
@@ -1293,7 +1372,8 @@ bool TryReturnParked(harken::Engine& engine, std::uint32_t ledgerSlot,
             rec.facts.loopStartFrame, rec.facts.loopEndFrame,
             activeLoopCount, rec.facts.resampleProfile, &newRender,
             rec.facts.busGeneration,
-            target.slot, target.generation, true, rec.facts.outputBusVolumeDb);
+            target.slot, target.generation, true, rec.facts.outputBusVolumeDb,
+            1.0f, true, true, {}, {target.incumbent});
     }
     if (r != VN_OK) {
         recyclePreparedEffects();
@@ -1733,9 +1813,7 @@ PendingStartOutcome ServicePendingRenderRequest(harken::Engine& engine,
                      : harken::VoiceManager::Residency::
                            ApproximateParkingAllowed;
     const bool virtualAvailable =
-        !rec.isStream &&
-        engine.ledger.ParkedCount() <
-            engine.config.voiceCapacity.Virtual();
+        !rec.isStream && engine.HasVirtualCapacity();
     harken::VoiceManager::FreeRender target;
     if (hasClaim) {
         if (!FindRenderForClaimant(engine, rec.publicHandle, &target)) {
@@ -1781,8 +1859,9 @@ PendingStartOutcome ServicePendingRenderRequest(harken::Engine& engine,
             harken::VoiceManager::DecisionKind::Refuse) {
             return PendingStartOutcome::NoRender;
         }
-        if (decision.kind ==
-            harken::VoiceManager::DecisionKind::UseFreeRender) {
+        if (decision.kind == harken::VoiceManager::DecisionKind::UseFreeRender ||
+            decision.kind == harken::VoiceManager::DecisionKind::YieldRender) {
+            target.incumbent = decision.victimRenderHandle;
             target.available = true;
             target.slot = decision.renderSlot;
             target.generation = decision.renderGeneration;
@@ -1848,7 +1927,86 @@ PendingStartOutcome ServicePendingRenderRequest(harken::Engine& engine,
 
 // Parks resident PCM voices, advances virtual timelines, ends finite voices at
 // EOF, and returns voices that cross the hysteresis threshold.
+// The source row stays installed while the DSP seat changes owners. The
+// audio thread advances the source clock, so no stale cursor copy or second
+// completion producer is involved in a handoff.
+static bool CollectResidentRequests(harken::Engine& engine) {
+    using Manager = harken::VoiceManager;
+    auto& manager = engine.voiceManager;
+    auto& pool = engine.voices;
+    if (pool.Capacity() == pool.RenderCapacity()) return true;
+    bool complete = true;
+    auto used = engine.ledger.DetachedParkedCount() + pool.ReservedVirtualCount();
+    const auto threshold = engine.config.parkThresholdDb;
+    engine.ledger.ForEachResource(
+        [&](VnVoiceHandle source, VnVoiceHandle identity, std::uint32_t priority,
+            std::uint64_t, bool terminating, auto visibility) {
+            if (!pool.IsAlive(source)) return;
+            const bool internal = visibility == harken::VoiceLedger::PublicVisibility::PlayableOwnedInternal;
+            const auto slot = static_cast<std::uint32_t>(source);
+            const auto logical = static_cast<std::uint32_t>(identity);
+            auto& facts = engine.voicePlayFacts[slot];
+            if (facts.renderHandle != source || (internal ? !facts.canVirtualize :
+                (!facts.virtualReported && !pool.IsVirtual(source)))) return;
+            const auto metric = engine.params.ResolvedValue(source, harken::kTargetVoiceVolume);
+            if (!std::isfinite(metric)) return;
+            const bool parked = pool.IsVirtual(source);
+            if (parked != facts.virtualReported && (parked || pool.CanYieldRender(source))) {
+                facts.virtualReported = parked;
+                if (parked) {
+                    ++engine.voiceParkedCount;
+                    facts.resourcePressure = !facts.belowThreshold;
+                } else {
+                    ++engine.voiceReturnedCount;
+                    facts.resourcePressure = false;
+                }
+                engine.ledger.SetResidentVirtual(logical, parked);
+            }
+            if (metric < threshold) facts.belowThreshold = true;
+            else if (metric >= threshold + kParkReturnHysteresisDb) facts.belowThreshold = false;
+            if (terminating || manager.IsSlotClaimed(slot) ||
+                engine.variables.HasNativePublicationHold(source)) return;
+            if (parked) {
+                if (!facts.belowThreshold) {
+                    Manager::RenderRequest request;
+                    request.kind = Manager::RequestKind::Rebalance;
+                    request.publicHandle = identity;
+                    request.ledgerSlot = logical;
+                    request.residentSource = source;
+                    request.priority = priority;
+                    request.audibilityDb = metric;
+                    if (!manager.AddRequest(request)) complete = false;
+                }
+            } else if (internal && metric < threshold && used < engine.config.voiceCapacity.Virtual() &&
+                       pool.YieldRender(source)) {
+                ++used;
+            }
+        });
+    engine.parkedHighWater = std::max<std::uint64_t>(engine.parkedHighWater, engine.ledger.ParkedCount());
+    return complete;
+}
+
+static void RestoreResident(harken::Engine& engine,
+                            const harken::VoiceManager::RenderRequest& request) {
+    using Manager = harken::VoiceManager;
+    auto& manager = engine.voiceManager;
+    const auto source = request.residentSource;
+    if (!engine.voices.IsVirtual(source)) return;
+    Manager::FreeRender free;
+    free.available = HasUnclaimedRender(engine);
+    if (!free.available && (!engine.config.voiceStealPolicy || !GatherStealCandidates(engine))) return;
+    const auto candidates = free.available ? std::span<const Manager::LiveCandidate>{} : manager.Candidates();
+    // A returning source trades its own virtual quota for the incumbent.
+    const auto decision = manager.Decide(request, true, true, engine.config.parkThresholdDb,
+        engine.config.voiceStealPolicy, free, candidates.data(), static_cast<std::uint32_t>(candidates.size()));
+    if ((decision.kind == Manager::DecisionKind::UseFreeRender ||
+         decision.kind == Manager::DecisionKind::YieldRender) &&
+        engine.voices.RestoreRender(source, decision.victimRenderHandle) && decision.victimRenderHandle)
+        manager.ProtectCandidate(decision.victimRenderHandle);
+}
+
 void RunAudibilityPass(harken::Engine& engine) {
+    const harken::VoiceManager::Batch batch(engine.voiceManager);
     harken::detail::LogicAllocCallScope backgroundAllocation;
     const bool parkingEnabled =
         engine.config.audibilityParkEnabled != 0;
@@ -1934,7 +2092,7 @@ void RunAudibilityPass(harken::Engine& engine) {
     // and its cursor advances by that record's elapsed service time scaled by
     // pitch and the source/engine rate ratio.
     engine.voiceManager.ClearRequests();
-    bool requestsComplete = true;
+    bool requestsComplete = CollectResidentRequests(engine);
     if (parkingEnabled) {
         engine.ledger.ForEachParked(
             [&](std::uint32_t ledgerSlot, VnVoiceHandle publicHandle) {
@@ -2146,6 +2304,10 @@ void RunAudibilityPass(harken::Engine& engine) {
     engine.voiceManager.SortRequests();
     for (const harken::VoiceManager::RenderRequest& request :
          engine.voiceManager.Requests()) {
+        if (request.kind == harken::VoiceManager::RequestKind::Rebalance) {
+            RestoreResident(engine, request);
+            continue;
+        }
         const harken::VoiceLedger::Resolved current =
             engine.ledger.Classify(request.publicHandle);
         if (request.kind ==
@@ -2177,7 +2339,7 @@ void RunAudibilityPass(harken::Engine& engine) {
     bool candidatesComplete = true;
     engine.ledger.ForEachLive([&](VnVoiceHandle render, std::uint32_t priority,
                                   std::uint64_t startOrder, bool stolen) {
-        if (!candidatesComplete || !engine.voices.IsAlive(render)) {
+        if (!candidatesComplete || !engine.voices.HasRender(render)) {
             return;
         }
         if (stolen || engine.ledger.IsTerminating(render) ||
@@ -2256,8 +2418,7 @@ void RunAudibilityPass(harken::Engine& engine) {
     engine.voiceManager.SortParkCandidates();
     for (const harken::VoiceManager::LiveCandidate& c :
          engine.voiceManager.Candidates()) {
-        if (engine.ledger.ParkedCount() >=
-            engine.config.voiceCapacity.Virtual()) {
+        if (!engine.HasVirtualCapacity()) {
             break; // parked pool full: remaining eligible voices stay live
         }
         if (!AdmitSingleCommand(engine)) {

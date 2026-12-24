@@ -558,6 +558,9 @@ struct VoiceRenderContext {
     // Sample-accurate start: frames skipped at the front of the first
     // rendered block. Rendering begins directly at this write position.
     std::uint32_t startOffsetFrames = 0;
+    bool virtualized = false;
+    VnVoiceHandle terminalVictim = 0;
+    bool displaced = false;
     bool firstBlock = true;
     bool timelineGated = false;
     std::uint32_t timelineArmSlot = UINT32_MAX;

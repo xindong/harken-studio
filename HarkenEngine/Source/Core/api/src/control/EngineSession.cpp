@@ -1265,6 +1265,7 @@ VnResult harken::detail::PostActionWithValidation(
             if (ownerPackStableId) trace.U64(ownerPackStableId);
         }
 
+        const harken::VoiceManager::Batch voiceBatch(engine->voiceManager);
         const auto result = SubmitImmediateAction(engine, desc, outFiring, validator, context,
                                                   request, ownerPackStableId, trace);
         if (result == VN_OK && !engine->runtimeRecreateRequired)
