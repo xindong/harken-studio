@@ -737,6 +737,38 @@ TEST(CascadeProtocol, FutureTimelineEnvelopeDoesNotAffectEarlierSamples) {
     }
 }
 
+TEST(CascadeProtocol, VirtualPcmKeepsTheTimelineStartCursorThroughRecoveryAndEnd) {
+    std::vector<float> samples(722);
+    for (std::size_t i = 0; i < samples.size(); ++i)
+        samples[i] = static_cast<float>(i) / 1024.f;
+    for (bool startVirtual : {false, true}) {
+        SCOPED_TRACE(startVirtual);
+        CascadeHarness harness(samples);
+        auto& ctx = harness.ctx;
+        ctx.timelineGated = true;
+        ctx.virtualized = startVirtual;
+        ctx.timelineEvents.eventCount = 2;
+        auto& cursor = ctx.timelineEvents.events[0];
+        cursor = harken::VoiceTimelineEvent{harken::TimelineEventKind::SetStartCursor};
+        cursor.value = 128;
+        ctx.timelineEvents.events[1] = harken::VoiceTimelineEvent{harken::TimelineEventKind::Start};
+        harness.RenderBlock();
+        if (!startVirtual) EXPECT_FLOAT_EQ(samples[128], harness.masterL[0]);
+        ctx.timelineEvents.eventCount = 0;
+        ctx.timelineEvents.quantumIndex = 1;
+        ctx.virtualized = true;
+        harness.RenderBlock();
+        EXPECT_EQ(640u, ctx.srcCursor);
+        ctx.timelineEvents.quantumIndex = 2;
+        ctx.virtualized = false;
+        const auto result = harness.RenderBlock();
+        EXPECT_FLOAT_EQ(samples[640], harness.masterL[0]);
+        EXPECT_EQ(82u, result.framesProduced);
+        EXPECT_EQ(harken::SourceTerminalKind::Natural, ctx.stagedSourceTerminal);
+        EXPECT_EQ(82u, ctx.stagedSourceTerminalOffset);
+    }
+}
+
 TEST(CascadeProtocol, TailHandoffKeepsTheOriginalSourceTerminalFrame) {
     const auto samples = harkentest::MakeDC(100, .5f);
     CascadeHarness harness(samples);

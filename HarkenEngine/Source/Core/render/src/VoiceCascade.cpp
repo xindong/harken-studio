@@ -1194,6 +1194,11 @@ bool PrepareVoiceCascade(VoiceRenderContext& ctx, BlockArena& arena,
         if (event.Kind() == TimelineEventKind::SetStartCursor) {
             if (ctx.timelineGated) {
                 ctx.srcCursor = event.value;
+                if (!ctx.streamRing && !ctx.streamPressureWait) {
+                    // The resampler counts from this admitted PCM start.
+                    ctx.sourceActivationStartFrame = event.value;
+                    ctx.sourceActivationLoopsRemaining = ctx.loopPassesRemaining;
+                }
             }
             continue;
         }
