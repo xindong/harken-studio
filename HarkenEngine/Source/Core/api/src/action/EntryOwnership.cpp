@@ -31,6 +31,7 @@
 #include "ActionSelection.h"
 #include "ImmediatePlan.h"
 
+#include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/core/PlayablePropertyCut.h"
 #include "harken/media/ExternalMediaRoot.h"
 #include "harken/render/BusActivityPlan.h"
@@ -219,6 +220,21 @@ harken::EngineActionPlayScratch* AcquireFrontierAttempt(
         return &scratch;
     }
     return nullptr;
+}
+
+harken::EngineActionPlayScratch* AcquireDeferredMusicAttempt(
+    harken::Engine& engine, harken::EngineFrontierAttemptToken& token,
+    bool leaf, VnResult& failure) noexcept {
+    // The service pass can include unrelated failures. Only this slot's allocation
+    // evidence distinguishes a physical failure from temporary pressure.
+    harken::detail::LogicAllocCallScope allocation;
+    auto* attempt = AcquireFrontierAttempt(engine, &token, leaf, !leaf);
+    if (attempt == nullptr) {
+        if (engine.runtimeRecreateRequired) failure = VN_RUNTIME_RECREATE_REQUIRED;
+        else if (allocation.Failure().site != harken::detail::LogicAllocSite::None) failure = VN_OUT_OF_MEMORY;
+        else failure = VN_BACKPRESSURE;
+    }
+    return attempt;
 }
 
 harken::EngineActionPlayScratch* FindFrontierAttempt(

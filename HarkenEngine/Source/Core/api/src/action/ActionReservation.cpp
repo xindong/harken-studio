@@ -52,6 +52,7 @@
 #include <cstddef>
 #include <memory>
 #include <new>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -2209,6 +2210,37 @@ bool InitialSoundSequenceQueueRouteEligible(const ImmediateActionPlan& plan) noe
     return true;
 }
 
+namespace {
+bool IsDeferredMusicPlay(const ImmediateActionPlan& plan, const harken::EngineActionStepPlanRow& step) noexcept {
+    const auto& target = step.step->target;
+    if (!plan.materializingDeferred || target.kind == harken::ActionTargetKindV1::Sound ||
+        plan.engine->packComposition.Authority() != harken::PackAuthorityMode::Pack) return false;
+    const auto& lease = plan.BorrowsDeferredPlayLease() ? plan.targetPackLease
+        : plan.engine->actionFiringPlanScratch[step.firingIndex].owner.pack;
+    harken::PackPlaybackView view{};
+    harken::music::ResolvedNode music;
+    return lease.leaseToken != 0 && plan.engine->packComposition.PlaybackViewAtLease(lease, &view) &&
+        ResolveActionMusicTarget(view, target, music) == VN_OK;
+}
+
+// Music builds its own initial voices. Other steps' tree reservations must
+// neither limit this preparation nor follow the music into later segments.
+struct DeferredMusicSlots {
+    harken::Engine& engine;
+    decltype(engine.actionPlayScratch)::SuspendedPreparedUse suspended;
+    const std::uint32_t width;
+    const harken::ActionFiringHandle owner;
+
+    explicit DeferredMusicSlots(harken::Engine& e) noexcept
+        : engine(e), suspended(e.actionPlayScratch), width(std::exchange(e.borrowedTreeWidth, 0u)),
+          owner(std::exchange(e.preparingDeferredTreeOwner, 0)) {}
+    ~DeferredMusicSlots() {
+        engine.preparingDeferredTreeOwner = owner;
+        engine.borrowedTreeWidth = width;
+    }
+};
+} // namespace
+
 bool ReserveImmediateActionPlaysImpl(void* opaque,
                                      std::uint32_t count) noexcept {
     auto* plan = static_cast<ImmediateActionPlan*>(opaque);
@@ -2307,10 +2339,19 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
             continue;
         }
         harken::EngineFrontierAttemptToken attemptToken{};
-        auto* attempt = preparedCount < engine.actionPlayAttemptTokens.size()
-            ? AcquireFrontierAttempt(engine, &attemptToken, false,
-                needsAttemptContainerState) : nullptr;
+        std::optional<DeferredMusicSlots> musicSlots;
+        VnResult failure = VN_BACKPRESSURE;
+        harken::EngineActionPlayScratch* attempt = nullptr;
+        if (preparedCount < engine.actionPlayAttemptTokens.size()) {
+            if (IsDeferredMusicPlay(*plan, planned)) {
+                musicSlots.emplace(engine);
+                attempt = AcquireDeferredMusicAttempt(engine, attemptToken, false, failure);
+            } else {
+                attempt = AcquireFrontierAttempt(engine, &attemptToken, false, needsAttemptContainerState);
+            }
+        }
         if (attempt == nullptr) {
+            musicSlots.reset();
             (void)ReleaseImmediateActionStops(*plan);
             for (std::uint32_t prior = preparedCount;
                  prior-- > 0;) {
@@ -2318,7 +2359,7 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
                     engine, FindImmediateActionPlay(*plan, prior), plan);
             }
             CancelImmediateActionPreparedVariables(*plan);
-            plan->result = VN_BACKPRESSURE;
+            plan->result = failure;
             return false;
         }
         engine.actionPlayAttemptTokens[preparedCount] = attemptToken;
@@ -2336,6 +2377,7 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
         if (preparedCount != 0) {
             auto* previous = FindImmediateActionPlay(*plan, preparedCount - 1u);
             if (previous == nullptr || previous->storage.rollbackSuccessor.Valid()) {
+                musicSlots.reset();
                 (void)ReleaseImmediateActionPlay(engine, attempt, plan);
                 (void)ReleaseImmediateActionStops(*plan);
                 for (std::uint32_t prior = preparedCount; prior-- > 0;) {
@@ -2349,8 +2391,9 @@ bool ReserveImmediateActionPlaysImpl(void* opaque,
             previous->storage.rollbackSuccessor = attemptToken;
         }
         auto& nextScratch = *attempt;
-        if (!PrepareImmediateActionPlay(
-                *plan, stepIndex, &nextScratch) ||
+        const bool prepared = PrepareImmediateActionPlay(*plan, stepIndex, &nextScratch);
+        musicSlots.reset();
+        if (!prepared ||
             (nextScratch.row != nullptr && nextScratch.row->pendingImmediateEntry &&
              (!nextScratch.row->InvocationValid() ||
               nextScratch.row->Invocation().actionFiring != engine.actionFiringPlanScratch[planned.firingIndex].handle ||
