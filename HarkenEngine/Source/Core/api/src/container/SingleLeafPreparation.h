@@ -413,7 +413,7 @@ bool PrepareContainerSingleLeaf(
             : harken::ImmediateLaneTimeDomain::FixedAbsoluteFrame;
         row->pendingImmediateFixedEntryFrame = planned.deferredFrame;
         row->queueInitialCohortEntryFrame = startFrame;
-        engine.SetPlayableServiceCohortRoot(*row, row->Invocation().actionFiring);
+        engine.SetPlayableServiceCohortRoot(*row, context.rootHandle);
     }
     if (scratch->initialForestPublication && instanceKind == harken::PlayableKind::Container) {
         const auto authority = (scratch->packLeaseOwned || scratch->packLeaseBorrowed)

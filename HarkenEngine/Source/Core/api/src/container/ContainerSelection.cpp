@@ -621,7 +621,7 @@ bool PrepareFrontierCoordinator(harken::Engine& engine,
     descriptor.programGeneration = scratch.storage.generation;
     if (immediateLane && privatelyReserved) {
         if (scratch.row == nullptr || descriptor.primary.Valid() ||
-            privatePages.cohortRoot != scratch.row->Invocation().actionFiring ||
+            privatePages.cohortRoot != scratch.row->PendingImmediateCohortRoot() ||
             std::any_of(privatePages.laneSides.begin(), privatePages.laneSides.end(),
                 [](const auto& side) noexcept { return side.Exact(); }) ||
             (!privatePages.laneTransferRequired &&
@@ -639,7 +639,7 @@ bool PrepareFrontierCoordinator(harken::Engine& engine,
     if (immediateLane) {
         return scratch.row != nullptr &&
             engine.ReserveOriginalQueueLaneGroup(
-                scratch.row->Invocation().actionFiring, frame, primary,
+                scratch.row->PendingImmediateCohortRoot(), frame, primary,
                 engine.timelineArms, &descriptor.primary);
     }
     if (privatelyReserved && privatePages.pageTransferRequired) {

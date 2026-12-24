@@ -871,6 +871,8 @@ bool PrepareNestedVariableControlInitialResources(
         (void)engine.variableControlInstances.CancelPreparedAcquire(&preparedControl);
         return false;
     }
+    if (scratch.row != nullptr && scratch.row->pendingImmediateEntry)
+        engine.SetPlayableServiceCohortRoot(*service, scratch.row->PendingImmediateCohortRoot());
     service->variableControlInstance = preparedControl.Token();
     if (nestedSide == harken::VariableControlSide::Continuous) {
         service->variableControlContinuousDecision = nestedDecision.Token();
@@ -925,6 +927,12 @@ bool ConfigureNestedVariableControlInitialPolicy(
     service.variableControlDiscreteNextEvaluationFrame = program.discreteTiming == 1
         ? startFrame + program.evaluationPeriodFrames : 0;
     return true;
+}
+
+VnActionFiringHandle VariableImmediateRoot(const ContainerPreparationContext* context,
+    VnActionFiringHandle stepFiring) noexcept {
+    return context != nullptr && stepFiring != 0 && context->actionFiring == stepFiring
+        ? context->rootHandle : 0;
 }
 
 harken::PlayableStartResult PrepareVariableControlInitial(
@@ -2000,7 +2008,7 @@ bool CompleteVariableControlInitialPlacement(
                 const auto& frozen = held.descriptors[side];
                 if (held.sequence != sequence || held.frame != row.startFrame ||
                     held.attemptGeneration != scratch->storage.generation ||
-                    held.cohortRoot != row.Invocation().actionFiring || identity.Valid() ||
+                    held.cohortRoot != row.PendingImmediateCohortRoot() || identity.Valid() ||
                     frozen.members != group.members || frozen.memberCount != group.memberCount ||
                     !SameCanonicalDecision(frozen.decision, decision) ||
                     (!held.laneTransferRequired &&
@@ -2015,7 +2023,7 @@ bool CompleteVariableControlInitialPlacement(
                 }
                 held.laneSides[side] = {};
             } else if (!engine.ReserveOriginalQueueLaneGroup(
-                    row.Invocation().actionFiring, row.startFrame, group,
+                    row.PendingImmediateCohortRoot(), row.startFrame, group,
                     engine.timelineArms, &identity)) return false;
             if (identity.committedRow >= UINT32_MAX) return false;
             const harken::PreparedGroupToken pages{
@@ -2028,7 +2036,7 @@ bool CompleteVariableControlInitialPlacement(
                     *scratch, service, discrete, identity, group)) return false;
             if (held.laneTransferRequired || held.laneAcceptedOriginals) return true;
             auto* attempt = FindImmediateEntryAttempt(
-                engine, row.Invocation().actionFiring);
+                engine, row.PendingImmediateCohortRoot());
             if (attempt == nullptr || !attempt->lane.Valid()) return false;
             for (std::uint32_t member = 0; member < count; ++member) {
                 harken::ImmediateLaneMemberManifest declaration{};
