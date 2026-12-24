@@ -2891,9 +2891,14 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         const auto expected = static_cast<VnResult>(static_cast<std::int32_t>(r.U32()));
         if (r.failed || !recordedFiring || desc.command > VN_MUSIC_ACTION_SEEK ||
             (desc.command != VN_MUSIC_ACTION_SEEK && desc.positionFrame) ||
-            desc.positionFrame > INT64_MAX ||
-            !TryRemapActionFiringHandle(actionFiringHandles, recordedFiring, &desc.firing)) {
+            desc.positionFrame > INT64_MAX) {
             return 1;
+        }
+        if (!TryRemapActionFiringHandle(actionFiringHandles, recordedFiring, &desc.firing)) {
+            if (expected != VN_STALE_HANDLE) return 1;
+            // Generation zero cannot name a live firing. Never pass an unmapped
+            // recorded value through to the replay engine, even for a refusal.
+            desc.firing = 1;
         }
         VnMusicActionStatusV1 status{};
         status.structSize = sizeof(status);

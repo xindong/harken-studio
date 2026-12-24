@@ -3501,6 +3501,34 @@ TEST(TraceReplayE2E, MusicQueryMismatchAndMalformedRecordsFailReplay) {
     }
 }
 
+TEST(TraceReplayE2E, MusicStaleQueryAndSeekReplayWithoutPost) {
+    const auto path = TempPath("music_stale.vtrc");
+    {
+        EngineSession session(MakeNullConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_EQ(VN_OK, Vn_TraceStart(path.c_str()));
+        VnMusicActionControlV1 desc{sizeof(desc), VN_MUSIC_ACTION_QUERY, 1, 0};
+        VnMusicActionStatusV1 status{};
+        status.structSize = sizeof(status);
+        ASSERT_EQ(VN_STALE_HANDLE, Vn_ControlMusicAction(&desc, &status));
+        desc.command = VN_MUSIC_ACTION_SEEK;
+        desc.positionFrame = (1ULL << 32) + 16000;
+        ASSERT_EQ(VN_STALE_HANDLE, Vn_ControlMusicAction(&desc, &status));
+        ASSERT_EQ(VN_OK, Vn_TraceStop());
+    }
+    const auto run = RunHost("trace-replay " + path);
+    ASSERT_EQ(0, run.exitCode) << run.output;
+    EXPECT_NE(std::string::npos, run.output.find("(2 non-OK)")) << run.output;
+    EXPECT_NE(std::string::npos, run.output.find("music_commands=1 music_queries=1")) << run.output;
+    auto bytes = ReadFileBytes(path);
+    ApiRecordLocation query;
+    ASSERT_TRUE(FindApiRecord(bytes, harken::kTraceCallControlMusicAction, 0, &query));
+    const std::int32_t success = VN_OK;
+    ASSERT_TRUE(PatchApiPayload(&bytes, query, 28, &success, sizeof(success)));
+    const auto wrong = RunMutatedTrace(bytes, "music_unmapped_success.vtrc");
+    EXPECT_EQ(1, wrong.exitCode) << wrong.output;
+}
+
 TEST(TraceReplayE2E, MusicParameterRejectionAloneIsSkipped) {
     const auto path = TempPath("music_invalid.vtrc");
     {
