@@ -129,7 +129,7 @@ void deriveUiMetrics(ThemeMetrics& m, const ThemeMetrics& base, const Scale& s)
     dialog.wideHeight = s.px(560);
 
     auto& axis = m.timeAxis;
-    axis.handleBandHeight = medium;
+    axis.handleBandHeight = medium + m.borderWidth;
     axis.handleWidth = medium;
     axis.handleHitRadius = small;
     axis.cursorWidth = smallIcon;

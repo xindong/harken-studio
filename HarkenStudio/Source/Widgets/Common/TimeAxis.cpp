@@ -5,6 +5,7 @@
 
 #include <QFontMetrics>
 #include <QPainter>
+#include <QPolygonF>
 
 #include <algorithm>
 #include <cmath>
@@ -267,15 +268,40 @@ void drawTimeAxisGrid(QPainter& painter, const QColor& majorColor,
     painter.restore();
 }
 
-void drawTimeAxisHandle(QPainter& painter, const QColor& color,
-    const QColor& grooveColor, const QRect& bounds)
+void drawTimeAxisMarker(QPainter& painter, const QColor& color, const QColor& grooveColor,
+    const QColor& hoverOverlay, const TimeAxisMarker& marker)
 {
     painter.save();
-    painter.fillRect(bounds, color);
-    painter.setPen(grooveColor);
-    const int inset = bounds.height() / 6;
-    for (int x : {bounds.left() + bounds.width() / 3, bounds.right() - bounds.width() / 3})
-        painter.drawLine(x, bounds.top() + inset, x, bounds.bottom() - inset);
+    painter.setRenderHint(QPainter::Antialiasing, false);
+    const int width = marker.emphasized || marker.hovered ? 2 : 1;
+    const QRect line(marker.start ? marker.x : marker.x + 1 - width, marker.top,
+                     width, marker.bottom + 1 - marker.top);
+    const auto drawLine = [&](const QColor& tint) {
+        if (marker.outlined) {
+            painter.setPen(QPen(tint, width, Qt::DashLine));
+            painter.drawLine(line.topRight(), line.bottomRight());
+        } else {
+            painter.fillRect(line, tint);
+        }
+    };
+    drawLine(color);
+    if (marker.hovered)
+        drawLine(hoverOverlay);
+    if (!marker.handle.isEmpty()) {
+        const QRect& handle = marker.handle;
+        if (marker.outlined) {
+            painter.setPen(QPen(color, 1));
+            painter.setBrush(grooveColor);
+            painter.drawRect(handle.adjusted(0, 0, -1, -1));
+        } else {
+            painter.fillRect(handle, color);
+            const int inset = handle.height() / 6;
+            for (int x : {handle.left() + handle.width() / 3, handle.right() - handle.width() / 3})
+                painter.fillRect(x, handle.top() + inset, 1, handle.height() - inset * 2, grooveColor);
+        }
+        if (marker.hovered)
+            painter.fillRect(handle, hoverOverlay);
+    }
     painter.restore();
 }
 
@@ -283,6 +309,33 @@ QRect timeAxisHandleRect(int x, int top, bool start, const ThemeMetrics::TimeAxi
 {
     return {start ? x : x - geometry.handleWidth + 1, top,
             geometry.handleWidth, geometry.handleBandHeight};
+}
+
+QRectF fadeHandleRect(double x, double edge, Qt::Corner corner, const ThemeMetrics::TimeAxis& geometry)
+{
+    const bool left = corner == Qt::TopLeftCorner || corner == Qt::BottomLeftCorner;
+    const bool top = corner == Qt::TopLeftCorner || corner == Qt::TopRightCorner;
+    const double column = std::round(x);
+    const double extent = geometry.handleWidth;
+    return {left ? column : column + 1 - extent, top ? edge : edge - extent, extent, extent};
+}
+
+void drawFadeHandle(QPainter& painter, const QColor& color, const QRectF& bounds, Qt::Corner corner,
+    const QColor& hoverOverlay)
+{
+    QPolygonF triangle{bounds.topLeft(), bounds.topRight(), bounds.bottomRight(), bounds.bottomLeft()};
+    triangle.remove(corner == Qt::TopLeftCorner ? 2 : corner == Qt::TopRightCorner ? 3
+        : corner == Qt::BottomRightCorner ? 0 : 1);
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    for (const QColor& layer : {color, hoverOverlay}) {
+        if (!layer.isValid())
+            continue;
+        painter.setBrush(layer);
+        painter.drawPolygon(triangle);
+    }
+    painter.restore();
 }
 
 }

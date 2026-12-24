@@ -1,6 +1,7 @@
 #include "SourceEditorWaveformView.h"
 
 #include "Core/ThemeManager.h"
+#include "Widgets/Common/TimeAxis.h"
 #include "Widgets/CurveEditor/CurveCanvas.h"
 #include "Widgets/CurveEditor/CurvePresetMenu.h"
 #include "Widgets/CurveEditor/CurveRenderer.h"
@@ -17,6 +18,13 @@
 
 namespace harken::studio {
 
+Qt::CursorShape SourceEditorWaveformView::fadeCursor(FadeHit target)
+{
+    if (target.part == FadePart::Curve)
+        return Qt::SizeVerCursor;
+    return target.part == fadeGripPart(target.index) ? Qt::SizeHorCursor : Qt::PointingHandCursor;
+}
+
 const SoundSourceFadeDef& SourceEditorWaveformView::fade(int index) const
 {
     return index == 0 ? previewSource_.fadeIn : previewSource_.fadeOut;
@@ -25,11 +33,23 @@ const SoundSourceFadeDef& SourceEditorWaveformView::fade(int index) const
 QRectF SourceEditorWaveformView::fadeGraphRect() const
 {
     const QRect plot = waveformRect();
-    const QRect viewport = channelViewportRect();
-    const auto theme = ThemeManager::instance().snapshot();
-    const qreal inset = theme->domains.curve.metrics.pointSelectedRadius + theme->ui.metrics.spacingXSmall;
-    return QRectF(QPointF(plot.left(), viewport.top() + inset),
-                  QPointF(plot.right(), viewport.bottom() - inset));
+    const qreal inset = ThemeManager::instance().snapshot()->domains.curve.metrics.curveLineWidth / 2;
+    return QRectF(QPointF(plot.left(), plot.top() + inset),
+                  QPointF(plot.right(), plot.bottom() + 1 - inset));
+}
+
+QRectF SourceEditorWaveformView::fadeGripRect(int index) const
+{
+    const QRect plot = waveformRect();
+    const double x = std::round(fadeTargetPosition({index, fadeGripPart(index)}).x());
+    if (x < plot.left() || x > plot.right())
+        return {};
+    QRectF grip = fadeHandleRect(x, plot.top(), fadeGripCorner(index), ThemeManager::instance().metrics().timeAxis);
+    const double first = std::round(fadeTargetPosition({0, FadePart::Start}).x());
+    const double last = std::round(fadeTargetPosition({1, FadePart::End}).x()) + 1 - grip.width();
+    grip.moveLeft(index == 0 ? std::max(first, std::min(grip.left(), last))
+                             : std::min(last, std::max(first, grip.left())));
+    return grip;
 }
 
 QPointF SourceEditorWaveformView::fadePointPosition(int index, float x, float value) const
@@ -57,6 +77,15 @@ QPointF SourceEditorWaveformView::fadeTargetPosition(FadeHit target) const
     return fadePointPosition(target.index, point.x, point.value);
 }
 
+std::optional<QPointF> SourceEditorWaveformView::fadeKnobPosition(FadeHit target) const
+{
+    const QRectF plot(waveformRect());
+    const QPointF point = fadeTargetPosition(target);
+    if (point.x() < plot.left() || point.x() > plot.right())
+        return std::nullopt;
+    return CurveRenderer::handleWithin(ThemeManager::instance().snapshot()->domains.curve, plot, point);
+}
+
 QPainterPath SourceEditorWaveformView::fadePath(int index) const
 {
     QPainterPath path(fadeTargetPosition({index, FadePart::Start}));
@@ -71,34 +100,37 @@ SourceEditorWaveformView::FadeHit SourceEditorWaveformView::hitTestFade(const QP
     if (!editable_ || presentation_ != Presentation::TrimEditor || totalFrames() == 0)
         return {};
 
-    const int first = selectedFade_ >= 0 ? selectedFade_ : 0;
-    const QRectF graph = fadeGraphRect().intersected(QRectF(channelViewportRect()));
     const auto theme = ThemeManager::instance().snapshot();
-    const auto& metrics = theme->domains.curve.metrics;
     const int padding = theme->ui.metrics.spacingXSmall;
-    const auto hit = [&](FadeHit target, qreal radius) {
-        const QPointF point = fadeTargetPosition(target);
-        return graph.contains(point) && QLineF(position, point).length() <= radius;
-    };
+    if (!waveformRect().adjusted(-padding, 0, padding, 0).contains(position))
+        return {};
+    const int first = selectedFade_ >= 0 ? selectedFade_ : 0;
+    FadeHit nearest;
+    qreal nearestDistance = 0.0;
     for (const int index : {first, 1 - first}) {
-        for (const FadePart part : {FadePart::Start, FadePart::End}) {
-            const FadeHit target{index, part};
-            if (hit(target, metrics.pointSelectedRadius + padding))
-                return target;
+        const QRectF grip = fadeGripRect(index);
+        if (grip.isEmpty() || !grip.adjusted(-padding, 0, padding, padding).contains(position))
+            continue;
+        const qreal centroid = index == 0 ? grip.left() + grip.width() / 3 : grip.right() - grip.width() / 3;
+        const qreal distance = std::abs(position.x() - centroid);
+        if (nearest.index < 0 || distance < nearestDistance) {
+            nearest = {index, fadeGripPart(index)};
+            nearestDistance = distance;
         }
     }
+    if (nearest.index >= 0)
+        return nearest;
     for (const int index : {first, 1 - first}) {
         if (fade(index).durationFrames == 0
             || (selectedFade_ != index && hoveredFade_.index != index))
             continue;
         for (const FadePart part : {FadePart::Handle1, FadePart::Handle2}) {
             const FadeHit target{index, part};
-            if (hit(target, metrics.handleRadius + padding))
+            const auto knob = fadeKnobPosition(target);
+            if (knob && QLineF(position, *knob).length() <= theme->domains.curve.metrics.handleRadius + padding)
                 return target;
         }
     }
-    if (!graph.contains(position))
-        return {};
     QPainterPathStroker stroke;
     stroke.setWidth(10.0);
     for (const int index : {first, 1 - first}) {
@@ -118,10 +150,8 @@ QString SourceEditorWaveformView::fadeTooltip(FadeHit target) const
         return duration + tr("\nDrag to shape the Bezier curve. Shift snaps to 45-degree angles.");
     if (target.part == FadePart::Curve)
         return duration + tr("\nDrag the curve to adjust its shape.");
-    const bool top = target.index == 0 ? target.part == FadePart::End : target.part == FadePart::Start;
-    return duration + (top ? tr("\nDrag horizontally to adjust duration. Double-click to enter a value.")
-                          : tr("\nFixed at the trim edge. Select to edit the Bezier handles."))
-        + tr("\nAlt-drag an anchor to pull its Bezier handle.");
+    return duration + tr("\nDrag horizontally to adjust duration. Double-click to enter a value.")
+        + tr("\nAlt-drag to pull its Bezier handle.");
 }
 
 uint64_t SourceEditorWaveformView::fadeDurationLimit(int index) const
@@ -132,51 +162,43 @@ uint64_t SourceEditorWaveformView::fadeDurationLimit(int index) const
     return span - std::min(span, fade(1 - index).durationFrames);
 }
 
+void SourceEditorWaveformView::paintFadeGrips(QPainter& painter) const
+{
+    if (!editable_)
+        return;
+    const auto theme = ThemeManager::instance().snapshot();
+    for (int index = 0; index < 2; ++index) {
+        const QRectF grip = fadeGripRect(index);
+        if (!grip.isEmpty())
+            drawFadeHandle(painter, theme->domains.waveform.fadeHandle, grip, fadeGripCorner(index),
+                hoveredFade_ == FadeHit{index, fadeGripPart(index)} ? theme->ui.colors.hoverOverlay : QColor());
+    }
+}
+
 void SourceEditorWaveformView::paintFades(QPainter& painter)
 {
     if (totalFrames() == 0)
         return;
     const auto theme = ThemeManager::instance().snapshot();
-    auto style = theme->domains.curve;
-    const QColor& fadeColor = theme->domains.waveform.fadeHandle;
-    style.colors.pointBorder = fadeColor;
-    style.colors.pointSelectedBorder = fadeColor;
-    style.colors.pointSelectedFill = fadeColor;
-    style.colors.handleActiveBorder = fadeColor;
-    style.colors.handleActiveFill = fadeColor;
-    const QRectF graph = fadeGraphRect().intersected(QRectF(channelViewportRect()));
-    if (graph.isEmpty())
-        return;
     painter.save();
     for (int index = 0; index < 2; ++index) {
-        const bool selected = selectedFade_ == index;
-        const bool hovered = hoveredFade_.index == index;
+        if (fade(index).durationFrames == 0)
+            continue;
         CurveRenderData data;
-        data.frameVisible = false;
-        data.graphRect = graph;
-        data.curveColor = fadeColor;
-        if (fade(index).durationFrames > 0)
-            data.continuousPath = fadePath(index);
-        if (editable_) {
-            for (const FadePart part : {FadePart::Start, FadePart::End}) {
+        data.clipToPlot = true;
+        data.graphRect = waveformRect();
+        data.curveColor = theme->domains.waveform.fadeHandle;
+        data.continuousPath = fadePath(index);
+        if (editable_ && (selectedFade_ == index || hoveredFade_.index == index)) {
+            for (const FadePart part : {FadePart::Handle1, FadePart::Handle2}) {
                 const FadeHit target{index, part};
-                const QPointF point = fadeTargetPosition(target);
-                if (graph.contains(point))
-                    data.points.append({point, selected && selectedFadeAnchor_ == part, hoveredFade_ == target, {}});
-            }
-            if ((selected || hovered) && fade(index).durationFrames > 0) {
-                for (const FadePart part : {FadePart::Handle1, FadePart::Handle2}) {
-                    const FadeHit target{index, part};
-                    const QPointF point = fadeTargetPosition(target);
-                    if (graph.contains(point)) {
-                        data.handles.append({fadeTargetPosition({index,
-                            part == FadePart::Handle1 ? FadePart::Start : FadePart::End}),
-                            point, activeFade_ == target});
-                    }
-                }
+                if (const auto knob = fadeKnobPosition(target))
+                    data.handles.append({fadeTargetPosition({index,
+                        part == FadePart::Handle1 ? FadePart::Start : FadePart::End}),
+                        *knob, activeFade_ == target, hoveredFade_ == target});
             }
         }
-        CurveRenderer::renderForeground(painter, style, data);
+        CurveRenderer::renderForeground(painter, theme->domains.curve, data);
     }
     painter.restore();
 }
@@ -188,8 +210,6 @@ void SourceEditorWaveformView::beginFadeDrag(FadeHit target, const QPoint& posit
     activeFade_ = target;
     hoveredFade_ = target;
     selectedFade_ = target.index;
-    selectedFadeAnchor_ = target.part == FadePart::End || target.part == FadePart::Handle2
-        ? FadePart::End : FadePart::Start;
     hoveredHandle_ = Handle::None;
     dragPosition_ = position;
     dragMoved_ = false;
@@ -199,7 +219,7 @@ void SourceEditorWaveformView::beginFadeDrag(FadeHit target, const QPoint& posit
     fadePullingHandle_ = pullHandle;
     if (pullHandle)
         activeFade_.part = target.part == FadePart::Start ? FadePart::Handle1 : FadePart::Handle2;
-    setCursor(target.part == FadePart::Curve ? Qt::SizeVerCursor : Qt::PointingHandCursor);
+    setCursor(fadeCursor(activeFade_));
     if (target.part == FadePart::Curve) {
         const QPainterPath path = fadePath(target.index);
         double lo = 0.0;
@@ -241,12 +261,9 @@ void SourceEditorWaveformView::dragFade(const QPoint& position, Qt::KeyboardModi
     }
     const int index = activeFade_.index;
     const FadePart part = activeFade_.part;
-    const bool top = index == 0 ? part == FadePart::End : part == FadePart::Start;
-    if (!top && (part == FadePart::Start || part == FadePart::End))
-        return;
     dragMoved_ = true;
     dragPosition_ = position;
-    if (top) {
+    if (part == fadeGripPart(index)) {
         const uint64_t frame = frameAt(position.x() + fadeGrabOffset_.x());
         const uint64_t edge = index == 0 ? previewSource_.trimStartFrame
             : previewSource_.trimEndFrame.value_or(totalFrames());
@@ -303,8 +320,6 @@ void SourceEditorWaveformView::showFadeMenu(FadeHit target, const QPoint& positi
     cancelGesture();
     const int index = target.index;
     selectedFade_ = index;
-    selectedFadeAnchor_ = target.part == FadePart::End || target.part == FadePart::Handle2
-        ? FadePart::End : FadePart::Start;
     ToolTip::hideText();
     auto* menu = new QMenu(this);
     menu->setObjectName(QStringLiteral("sourceFadeContextMenu"));
@@ -313,7 +328,7 @@ void SourceEditorWaveformView::showFadeMenu(FadeHit target, const QPoint& positi
         [this, index] { editHandleValue(Handle::None, index); });
     enter->setObjectName(QStringLiteral("sourceFadeEnterDuration"));
     const auto& definition = fade(index);
-    auto* presets = addCurvePresetMenu(menu, definition.curve.front(), definition.curve.back(),
+    addCurvePresetMenu(menu, definition.curve.front(), definition.curve.back(),
         definition.handles.front(), CurveAxisScale::LinearValue, [this, index](CurvePreset preset) {
         originalSource_ = previewSource_;
         auto& definition = index == 0 ? previewSource_.fadeIn : previewSource_.fadeOut;
@@ -326,7 +341,6 @@ void SourceEditorWaveformView::showFadeMenu(FadeHit target, const QPoint& positi
         }
         update();
     });
-    presets->menuAction()->setEnabled(selectedFadeAnchor_ == FadePart::Start);
     auto* remove = menu->addAction(tr("Remove Fade"), this, [this, index] {
         originalSource_ = previewSource_;
         setFadeDuration(index, 0);

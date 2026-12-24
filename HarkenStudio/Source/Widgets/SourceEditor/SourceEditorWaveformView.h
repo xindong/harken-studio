@@ -118,7 +118,6 @@ private:
     void refreshTimelineAppearance();
     QRect channelViewportRect() const;
     QRect channelWaveformRect() const;
-    QRect crosshairRect() const;
     void paintTimeline(QPainter& painter);
     void requestDetail();
     void showHandleValue();
@@ -131,14 +130,20 @@ private:
     QString formatFrame(uint64_t frame) const;
     bool isTimeRuler(const QPoint& position) const;
     bool isPanArea(const QPoint& position) const;
+    static FadePart fadeGripPart(int index) { return index == 0 ? FadePart::End : FadePart::Start; }
+    static Qt::Corner fadeGripCorner(int index) { return index == 0 ? Qt::TopLeftCorner : Qt::TopRightCorner; }
+    static Qt::CursorShape fadeCursor(FadeHit target);
     const SoundSourceFadeDef& fade(int index) const;
     QRectF fadeGraphRect() const;
+    QRectF fadeGripRect(int index) const;
     QPointF fadePointPosition(int index, float x, float value) const;
     QPointF fadeTargetPosition(FadeHit target) const;
+    std::optional<QPointF> fadeKnobPosition(FadeHit target) const;
     QPainterPath fadePath(int index) const;
     FadeHit hitTestFade(const QPoint& position) const;
     QString fadeTooltip(FadeHit target) const;
     uint64_t fadeDurationLimit(int index) const;
+    void paintFadeGrips(QPainter& painter) const;
     void paintFades(QPainter& painter);
     void beginFadeDrag(FadeHit target, const QPoint& position, bool pullHandle = false);
     void dragFade(const QPoint& position, Qt::KeyboardModifiers modifiers = Qt::NoModifier);
@@ -158,7 +163,6 @@ private:
     FadeHit activeFade_;
     FadeHit hoveredFade_;
     int selectedFade_ = -1;
-    FadePart selectedFadeAnchor_ = FadePart::Start;
     QPointF fadeGrabOffset_;
     QPointF fadeDragOrigin_;
     double fadeDragT_ = 0.5;

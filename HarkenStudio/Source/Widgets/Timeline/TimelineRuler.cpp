@@ -140,7 +140,7 @@ int TimelineRuler::timeRulerHeight() const
     const auto& metrics = ThemeManager::instance().metrics();
     const QFontMetrics primaryFont(FontManager::instance().getFont(FontRole::Body), this);
     const int tickBandHeight = panel_->bounds()
-        ? std::max(metrics.timeAxis.majorTickLength, metrics.timeAxis.handleBandHeight) + metrics.borderWidth
+        ? std::max(metrics.timeAxis.majorTickLength + metrics.borderWidth, metrics.timeAxis.handleBandHeight)
         : metrics.timeAxis.majorTickLength;
     return std::max(primaryFont.height() + tickBandHeight, metrics.iconExtent) + secondaryAxisHeight();
 }
@@ -172,6 +172,7 @@ TimelineStyleView TimelineRuler::styleView() const
     style.timeline = snapshot->domains.timeline;
     style.music = snapshot->domains.music;
     style.metrics = snapshot->ui.metrics;
+    style.hoverOverlay = snapshot->ui.colors.hoverOverlay;
     return style;
 }
 
@@ -218,23 +219,14 @@ void TimelineRuler::paintEvent(QPaintEvent*)
     const QRect grip = cursorHandleRect();
     if (!grip.isEmpty()) {
         const int x = headerWidth + panel_->viewportPixelAtCoordinate(0, panel_->editCursor());
-        const bool highlighted = panel_->isCursorDragActive() || panel_->isCursorHovered();
-        const QColor color = highlighted
-            ? themeStateColor(style.music.cursor, style.textPrimary, ThemeStateLayer::Highlight)
-            : style.music.cursor;
+        const QColor hoverOverlay = panel_->isCursorDragActive() || panel_->isCursorHovered()
+            ? style.hoverOverlay : QColor();
         QRect cursorLine = timeAxisRect();
         if (markerLane_->isVisible())
             cursorLine.setBottom(markerLane_->y() - 1);
-        TimelineRenderer::drawCursorLine(painter, color, x, cursorLine);
-        TimelineRenderer::drawCursorHandle(painter, color,
-            themeStateColor(color, style.textPrimary, ThemeStateLayer::Highlight), grip);
+        TimelineRenderer::drawCursorLine(painter, style.music.cursor, x, cursorLine, hoverOverlay);
+        TimelineRenderer::drawCursorHandle(painter, style.music.cursor, grip, hoverOverlay);
     }
-}
-
-QSize TimelineRuler::cursorHandleSize()
-{
-    const auto& metrics = ThemeManager::instance().metrics().timeAxis;
-    return {metrics.cursorWidth, metrics.cursorHeight};
 }
 
 QRect TimelineRuler::cursorHandleRect() const
@@ -246,8 +238,9 @@ QRect TimelineRuler::cursorHandleRect() const
         + panel_->viewportPixelAtCoordinate(0, panel_->editCursor());
     if (axis.isEmpty() || x < axis.left() || x > axis.right())
         return {};
-    const auto size = cursorHandleSize();
-    return QRect(QPoint(x - size.width() / 2, axis.top()), size);
+    const auto& metrics = ThemeManager::instance().metrics().timeAxis;
+    const int reach = metrics.cursorWidth / 2;
+    return {x - reach, axis.top(), reach * 2 + 1, metrics.cursorHeight};
 }
 
 bool TimelineRuler::hitsCursor(const QPoint& position) const

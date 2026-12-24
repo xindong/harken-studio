@@ -1906,6 +1906,11 @@ CurveRenderData CurveCanvas::renderData() const
     const bool amplitudeAxis = axisScale() != CurveAxisScale::LinearValue;
     const double xStep = axes.xStep;
     const double yStep = axes.yStep;
+    const bool interactionActive = draggedPoint_ >= 0
+        || draggedHandleSegment_ >= 0
+        || pulledHandleAnchor_ >= 0
+        || bodyDragSegment_ >= 0
+        || lassoActive_;
 
     const auto toScreen = [this](const CurvePointDef& point) { return pointToScreen(point); };
     const auto discretePath = [&](const QVector<CurvePointDef>& points,
@@ -1940,6 +1945,14 @@ CurveRenderData CurveCanvas::renderData() const
             data.overlays.append(drawn);
         }
 
+        int hoveredPoint = std::max(draggedPoint_, pulledHandleAnchor_);
+        int hoveredSegment = draggedHandleSegment_;
+        bool hoveredIsH1 = draggedHandleIsH1_;
+        if (hoverActive_ && !interactionActive) {
+            hoveredPoint = findPointAt(hoverPos_.toPoint());
+            if (hoveredPoint < 0)
+                findHandleAt(hoverPos_.toPoint(), &hoveredSegment, &hoveredIsH1);
+        }
         const bool activeHandleVisible = selectedHandleValid();
         for (int i : selectedPoints_) {
             if (i < 0 || i >= points_.size())
@@ -1954,13 +1967,13 @@ CurveRenderData CurveCanvas::renderData() const
                 handle.active = activeHandleVisible
                     && segment == selectedHandleSegment_
                     && isH1 == selectedHandleIsH1_;
+                handle.hovered = segment == hoveredSegment && isH1 == hoveredIsH1;
                 data.handles.append(handle);
             };
             addHandle(i - 1, false);
             addHandle(i, true);
         }
 
-        const int hoveredPoint = hoverActive_ ? findPointAt(hoverPos_.toPoint()) : -1;
         for (int i = 0; i < points_.size(); ++i) {
             CurveRenderPoint point;
             point.position = pointToScreen(points_.at(i));
@@ -1990,11 +2003,6 @@ CurveRenderData CurveCanvas::renderData() const
         data.points.clear();
         data.handles.clear();
     }
-    const bool interactionActive = draggedPoint_ >= 0
-        || draggedHandleSegment_ >= 0
-        || pulledHandleAnchor_ >= 0
-        || bodyDragSegment_ >= 0
-        || lassoActive_;
     data.crosshair.visible = isEnabled() && profile_.xAxisVisible && hoverActive_
         && !interactionActive
         && graph.contains(hoverPos_);

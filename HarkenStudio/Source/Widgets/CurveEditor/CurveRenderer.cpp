@@ -6,8 +6,25 @@
 #include <QPen>
 #include <QtGlobal>
 
+#include <algorithm>
+
 namespace harken::studio {
 namespace {
+
+constexpr qreal kHandleLineOpacity = 110 / 255.0;
+
+void drawKnob(QPainter& painter, const CurveStyle& style, const QColor& color, const QPointF& position,
+              qreal radius, qreal borderWidth, bool filled, bool hovered)
+{
+    painter.setPen(QPen(color, borderWidth));
+    painter.setBrush(filled ? color : style.colors.plotBackground);
+    painter.drawEllipse(position, radius, radius);
+    if (!hovered)
+        return;
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(style.colors.hoverOverlay);
+    painter.drawEllipse(position, radius + borderWidth / 2, radius + borderWidth / 2);
+}
 
 void drawGrid(QPainter& painter, const CurveStyle& style, const CurveRenderData& data)
 {
@@ -63,29 +80,19 @@ void drawCurve(QPainter& painter,
         painter.drawPath(data.continuousPath);
     }
 
+    QColor handleLine = color;
+    handleLine.setAlphaF(handleLine.alphaF() * kHandleLineOpacity);
     for (const CurveRenderHandle& handle : data.handles) {
-        painter.setPen(QPen(style.colors.handleLine, style.metrics.handleLineWidth));
-        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(handleLine, style.metrics.handleLineWidth));
         painter.drawLine(handle.anchor, handle.position);
-        painter.setPen(QPen(handle.active ? style.colors.handleActiveBorder
-                                         : style.colors.handleBorder,
-                            style.metrics.handleBorderWidth));
-        painter.setBrush(handle.active ? style.colors.handleActiveFill
-                                       : style.colors.handleFill);
-        painter.drawEllipse(handle.position,
-                            style.metrics.handleRadius,
-                            style.metrics.handleRadius);
+        drawKnob(painter, style, color, handle.position, style.metrics.handleRadius,
+                 style.metrics.handleBorderWidth, handle.active, handle.hovered);
     }
 
-    for (const CurveRenderPoint& point : data.points) {
-        painter.setPen(QPen(point.color.isValid() ? point.color
-                            : point.selected ? style.colors.pointSelectedBorder : style.colors.pointBorder,
-                            style.metrics.pointBorderWidth));
-        painter.setBrush(point.selected ? style.colors.pointSelectedFill : style.colors.plotBackground);
-        const qreal radius = point.selected || point.hovered ? style.metrics.pointSelectedRadius
-                                            : style.metrics.pointRadius;
-        painter.drawEllipse(point.position, radius, radius);
-    }
+    for (const CurveRenderPoint& point : data.points)
+        drawKnob(painter, style, point.color.isValid() ? point.color : color, point.position,
+                 point.selected || point.hovered ? style.metrics.pointSelectedRadius : style.metrics.pointRadius,
+                 style.metrics.pointBorderWidth, point.selected, point.hovered);
 }
 
 void drawAxisLabels(QPainter& painter,
@@ -192,6 +199,13 @@ void CurveRenderer::renderForeground(QPainter& painter, const CurveStyle& style,
     painter.restore();
     drawAxisLabels(painter, style, data);
     drawAxisCrosshair(painter, style, data.graphRect, data.crosshair);
+}
+
+QPointF CurveRenderer::handleWithin(const CurveStyle& style, const QRectF& bounds, const QPointF& position)
+{
+    const qreal reach = style.metrics.handleRadius + style.metrics.handleBorderWidth / 2;
+    return {std::max(bounds.left() + reach, std::min(position.x(), bounds.right() - reach)),
+            std::max(bounds.top() + reach, std::min(position.y(), bounds.bottom() - reach))};
 }
 
 }

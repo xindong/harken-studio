@@ -1,10 +1,14 @@
+#include "Core/ThemeManager.h"
 #include "Widgets/CurveEditor/CurveCanvas.h"
+#include "Widgets/FilterEditor/FilterPreviewField.h"
+#include "Widgets/FilterEditor/FilterResponseCanvas.h"
 
 #include <gtest/gtest.h>
 
 #include <QApplication>
 #include <QDialog>
 #include <QMouseEvent>
+#include <QScopeGuard>
 
 #include <memory>
 #include <limits>
@@ -99,6 +103,91 @@ TEST(CurveCanvasSelection, PresetsOnlyChangeThePrimaryPointsRightSegment)
             EXPECT_EQ(canvas.curveHandles(), applied);
             EXPECT_EQ(edits, 1);
         }
+    }
+}
+
+TEST(CurveCanvasColor, PointsAndHandlesBelongToTheirCurveAndOnlyHoverTintsThem)
+{
+    ensureApp();
+    auto& themes = harken::studio::ThemeManager::instance();
+    const auto restore = qScopeGuard([&] { themes.cancelAppearancePreview(); });
+    const QColor color(255, 0, 255);
+    const QColor hover(0, 255, 0);
+    const QColor activated(255, 128, 0);
+    auto look = themes.appearance();
+    auto& colors = look.colors[look.themeId][look.paletteId];
+    colors.insert(QStringLiteral("local.curve.volume"), color);
+    colors.insert(QStringLiteral("global.overlay.hover"), hover);
+    colors.insert(QStringLiteral("global.state.activated"), activated);
+    ASSERT_TRUE(themes.previewAppearance(look).ok());
+
+    auto canvas = makeCanvas();
+    auto profile = canvas->profile();
+    profile.colorRole = harken::studio::CurveColorRole::AttenuationVolume;
+    canvas->setProfile(profile);
+    canvas->resize(420, 300);
+    canvas->show();
+    canvas->setSelectedPointIndex(1);
+    const auto send = [&](QEvent::Type type, const QPointF& position, Qt::MouseButtons buttons) {
+        QMouseEvent event(type, position, canvas->mapToGlobal(position),
+            type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, buttons, Qt::NoModifier);
+        QApplication::sendEvent(canvas.get(), &event);
+    };
+    for (const bool isHandle : {false, true}) {
+        SCOPED_TRACE(isHandle ? "handle" : "point");
+        const auto knob = [&] {
+            const auto data = canvas->renderData();
+            return isHandle ? data.handles.at(1).position : data.points.at(1).position;
+        };
+        const auto shown = [&] { return canvas->grab().toImage().pixelColor(knob().toPoint()); };
+        const QPointF before = knob();
+        const QPointF pressed = before + QPointF(2.0, 2.0);
+        const QPointF released = pressed + QPointF(30.0, 30.0);
+        send(QEvent::MouseMove, pressed, Qt::NoButton);
+        EXPECT_EQ(shown(), hover) << "hovered";
+        send(QEvent::MouseButtonPress, pressed, Qt::LeftButton);
+        send(QEvent::MouseMove, released, Qt::LeftButton);
+        EXPECT_NE(knob(), before);
+        EXPECT_EQ(shown(), hover) << "dragged";
+        send(QEvent::MouseButtonRelease, released, Qt::NoButton);
+        send(QEvent::MouseMove, {1.0, 1.0}, Qt::NoButton);
+        EXPECT_EQ(shown(), color) << "selected";
+    }
+    const QImage image = canvas->grab().toImage();
+    int foreign = 0;
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x) foreign += image.pixelColor(x, y) == activated;
+    EXPECT_EQ(foreign, 0);
+}
+
+TEST(CurveCanvasColor, FilterResponseFollowsItsOwnRoleInsteadOfTheActivatedState)
+{
+    ensureApp();
+    auto& themes = harken::studio::ThemeManager::instance();
+    const auto restore = qScopeGuard([&] { themes.cancelAppearancePreview(); });
+    harken::studio::FilterState filter;
+    filter.sections[2].gain = 12.0;
+    harken::studio::FilterResponseCanvas canvas;
+    canvas.resize(420, 300);
+    canvas.setFilter(filter);
+    harken::studio::FilterPreviewField preview;
+    preview.resize(160, 40);
+    preview.setFilter(filter);
+    for (QWidget* widget : std::initializer_list<QWidget*>{&canvas, &preview}) {
+        SCOPED_TRACE(widget->metaObject()->className());
+        widget->ensurePolished();
+        const auto follows = [&](const QString& role) {
+            const auto shown = [&](const QColor& color) {
+                auto look = themes.appearance();
+                look.colors[look.themeId][look.paletteId].insert(role, color);
+                EXPECT_TRUE(themes.previewAppearance(look).ok());
+                return widget->grab().toImage();
+            };
+            const QImage red = shown(Qt::red);
+            return shown(Qt::blue) != red;
+        };
+        EXPECT_FALSE(follows(QStringLiteral("global.state.activated")));
+        EXPECT_TRUE(follows(QStringLiteral("local.curve.filter")));
     }
 }
 

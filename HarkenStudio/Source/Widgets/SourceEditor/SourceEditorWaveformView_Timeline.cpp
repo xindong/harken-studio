@@ -192,8 +192,7 @@ QRect SourceEditorWaveformView::waveformRect() const
 QRect SourceEditorWaveformView::channelViewportRect() const
 {
     const QRect plot = waveformRect();
-    return QRect(1, plot.top() + timeAxisMetrics().handleBandHeight, plot.right(),
-        std::max(1, plot.height() - timeAxisMetrics().handleBandHeight));
+    return QRect(1, plot.top(), plot.right(), plot.height());
 }
 
 QRect SourceEditorWaveformView::channelWaveformRect() const
@@ -252,7 +251,8 @@ QRect SourceEditorWaveformView::trimGripRect(Handle handle) const
     const int x = handlePosition(static_cast<int>(handle));
     if (x < 0)
         return {};
-    return timeAxisHandleRect(x, waveformRect().top(), handle == Handle::TrimStart, timeAxisMetrics());
+    return timeAxisHandleRect(x, waveformRect().top() - timeAxisMetrics().handleBandHeight,
+        handle == Handle::TrimStart, timeAxisMetrics());
 }
 
 int SourceEditorWaveformView::positionAt(double frame) const
@@ -384,8 +384,19 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
     }
     painter.restore();
 
+    const int border = theme->ui.metrics.borderWidth;
+    QRegion borders = QRegion(rect()).subtracted(rect().adjusted(border, border, -border, -border));
+    borders += QRect(plot.left() - border, 0, border, height());
+    borders += QRect(plot.right() + 1, 0, border, height());
+    borders += QRect(0, plot.top() - border, width(), border);
+    borders += QRect(0, plot.bottom() + 1, width(), border);
     painter.save();
-    painter.setClipRect(plot);
+    painter.setClipRegion(borders);
+    painter.fillRect(rect(), waveStyle.border);
+    painter.restore();
+
+    painter.save();
+    painter.setClipRect(QRect(plot.left(), 0, plot.width(), plot.bottom() + 1));
     if (totalFrames() > 0) {
         const auto edge = [&](uint64_t frame) {
             const double ratio = std::clamp((double(frame) - viewStart_)
@@ -398,20 +409,15 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
         muted.setAlphaF(muted.alphaF() * 175 / 255.0);
         painter.fillRect(QRect(plot.left(), plot.top(), left - plot.left(), plot.height()), muted);
         painter.fillRect(QRect(right, plot.top(), plot.right() - right + 1, plot.height()), muted);
-        QColor selection = waveStyle.trimHandle;
-        selection.setAlphaF(selection.alphaF() * 35 / 255.0);
-        painter.fillRect(QRect(left, plot.top(), std::max(0, right - left), timeAxisMetrics().handleBandHeight), selection);
+        paintFadeGrips(painter);
         for (Handle handle : {Handle::TrimStart, Handle::TrimEnd}) {
-            const int x = handlePosition(static_cast<int>(handle));
-            if (x < 0)
-                continue;
-            const bool highlighted = activeHandle_ == handle || hoveredHandle_ == handle;
-            const QColor color = highlighted
-                ? colors.stateColor(waveStyle.trimHandle, ThemeStateLayer::Highlight) : waveStyle.trimHandle;
-            painter.setPen(QPen(color, highlighted ? 2 : 1));
-            painter.drawLine(x, plot.top(), x, plot.bottom());
             const QRect grip = trimGripRect(handle);
-            drawTimeAxisHandle(painter, color, waveStyle.canvasBackground, grip);
+            if (grip.isEmpty())
+                continue;
+            drawTimeAxisMarker(painter, waveStyle.trimHandle, waveStyle.timeRulerBackground, colors.hoverOverlay,
+                {.x = handlePosition(static_cast<int>(handle)), .top = grip.top(), .bottom = plot.bottom(),
+                 .handle = grip, .start = handle == Handle::TrimStart, .emphasized = activeHandle_ == handle,
+                 .hovered = activeHandle_ == handle || hoveredHandle_ == handle});
         }
     }
     painter.restore();
@@ -419,7 +425,7 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
     if (asset_ && state_ != State::Ready) {
         painter.setFont(FontManager::instance().getFont(FontRole::Caption));
         painter.setPen(colors.textSecondary);
-        painter.drawText(plot.adjusted(timeAxisMetrics().labelPadding, timeAxisMetrics().handleBandHeight, -timeAxisMetrics().labelPadding, 0), Qt::AlignCenter,
+        painter.drawText(plot.adjusted(timeAxisMetrics().labelPadding, 0, -timeAxisMetrics().labelPadding, 0), Qt::AlignCenter,
             state_ == State::Generating ? tr("Generating waveform...") : tr("Waveform unavailable"));
     }
 }
@@ -497,7 +503,7 @@ void SourceEditorWaveformView::showHandleValue()
     const bool editingFade = activeFade_.index >= 0;
     if (!handleValue_ || (!editingFade && activeHandle_ == Handle::None))
         return;
-    if (editingFade && activeFade_.part != (activeFade_.index == 0 ? FadePart::End : FadePart::Start))
+    if (editingFade && activeFade_.part != fadeGripPart(activeFade_.index))
         return;
     const QString label = editingFade ? (activeFade_.index == 0 ? tr("Fade In") : tr("Fade Out"))
         : (activeHandle_ == Handle::TrimStart ? tr("Trim In") : tr("Trim Out"));
@@ -507,8 +513,7 @@ void SourceEditorWaveformView::showHandleValue()
     handleValue_->setText(tr("%1: %2").arg(label, formatFrame(frame)));
     handleValue_->adjustSize();
     placeAbove(handleValue_, mapToGlobal(QPoint(
-        std::clamp(x, waveformRect().left(), waveformRect().right()),
-        waveformRect().top())));
+        std::clamp(x, waveformRect().left(), waveformRect().right()), 0)));
     handleValue_->show();
 }
 
@@ -555,7 +560,6 @@ void SourceEditorWaveformView::editHandleValue(Handle handle, int fadeIndex)
         return;
     cancelGesture();
     selectedFade_ = fadeIndex;
-    selectedFadeAnchor_ = fadeIndex == 0 ? FadePart::End : FadePart::Start;
     ToolTip::hideText();
     auto* dialog = new QDialog(this, Qt::Popup);
     QtControlSkin::setSemanticProperty(dialog, "surfaceRole", QStringLiteral("popup"));
@@ -621,7 +625,7 @@ void SourceEditorWaveformView::editHandleValue(Handle handle, int fadeIndex)
     });
     dialog->adjustSize();
     const QPoint anchor = fadeIndex >= 0
-        ? fadeTargetPosition({fadeIndex, fadeIndex == 0 ? FadePart::End : FadePart::Start}).toPoint()
+        ? fadeTargetPosition({fadeIndex, fadeGripPart(fadeIndex)}).toPoint()
         : handleHitPoint(static_cast<int>(handle));
     placeAbove(dialog, mapToGlobal(anchor));
     dialog->show();

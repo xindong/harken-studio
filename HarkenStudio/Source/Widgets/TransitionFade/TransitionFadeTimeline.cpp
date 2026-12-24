@@ -225,9 +225,7 @@ QRect TransitionFadeTimeline::contentRect(Side side) const
 
 QRectF TransitionFadeTimeline::curveRect(Side side) const
 {
-    const auto theme = ThemeManager::instance().snapshot();
-    const auto& metrics = theme->domains.curve.metrics;
-    const qreal inset = metrics.pointSelectedRadius + metrics.pointBorderWidth;
+    const qreal inset = ThemeManager::instance().snapshot()->domains.curve.metrics.curveLineWidth / 2.0;
     return QRectF(contentRect(side)).adjusted(0, inset, 0, -inset);
 }
 
@@ -274,6 +272,29 @@ QPointF TransitionFadeTimeline::partPoint(Hit target) const
     return curvePoint(target.side, point.x, point.value);
 }
 
+Qt::Corner TransitionFadeTimeline::handleCorner(Hit target)
+{
+    const bool top = (target.side == Side::Out) == (target.part == Part::Start);
+    if (target.part == Part::Start) return top ? Qt::TopRightCorner : Qt::BottomRightCorner;
+    return top ? Qt::TopLeftCorner : Qt::BottomLeftCorner;
+}
+
+QRectF TransitionFadeTimeline::handleRect(Hit target) const
+{
+    const QRectF bounds = contentRect(target.side);
+    const Qt::Corner corner = handleCorner(target);
+    const bool top = corner == Qt::TopLeftCorner || corner == Qt::TopRightCorner;
+    return fadeHandleRect(partPoint(target).x(), top ? bounds.top() : bounds.bottom(), corner,
+                          ThemeManager::instance().metrics().timeAxis);
+}
+
+QPointF TransitionFadeTimeline::knobPoint(Hit target) const
+{
+    const QPointF point = partPoint(target);
+    return {point.x(), CurveRenderer::handleWithin(ThemeManager::instance().snapshot()->domains.curve,
+                                                   contentRect(target.side), point).y()};
+}
+
 QPainterPath TransitionFadeTimeline::curvePath(Side side) const
 {
     const TransitionFadeDef& definition = fade(side);
@@ -303,18 +324,15 @@ std::optional<TransitionFadeSide> TransitionFadeTimeline::laneAt(const QPoint& p
 TransitionFadeTimeline::Hit TransitionFadeTimeline::hitTest(const QPoint& position) const
 {
     const auto side = laneAt(position);
-    if (!side || !field(*side).used()) return {};
+    if (!side || !field(*side).used() || !contentRect(*side).contains(position)) return {};
     const auto theme = ThemeManager::instance().snapshot();
-    const auto& metrics = theme->domains.curve.metrics;
     const qreal margin = theme->ui.metrics.spacingXSmall;
-    const auto hits = [&](Part part, qreal radius) {
-        return QLineF(position, partPoint({*side, part})).length() <= radius + margin;
-    };
     for (const Part part : {Part::End, Part::Start})
-        if (hits(part, metrics.pointSelectedRadius)) return {*side, part};
+        if (handleRect({*side, part}).adjusted(-margin, -margin, margin, margin).contains(position)) return {*side, part};
     if (showsHandles(*side))
         for (const Part part : {Part::Handle1, Part::Handle2})
-            if (hits(part, metrics.handleRadius)) return {*side, part};
+            if (QLineF(position, knobPoint({*side, part})).length()
+                <= theme->domains.curve.metrics.handleRadius + margin) return {*side, part};
     if (fade(*side).durationSeconds <= 0.0f) return {};
     QPainterPathStroker stroke;
     stroke.setWidth(margin * 2.0);
@@ -345,6 +363,7 @@ void TransitionFadeTimeline::paintEvent(QPaintEvent*)
         QFontMetrics(FontManager::instance().getFont(FontRole::Caption), this));
     for (const Side side : kSides) paintLane(painter, *theme, ticks, side);
     paintRuler(painter, *theme, ticks);
+    for (const Side side : kSides) paintHandles(painter, *theme, side);
     const int sync = int(std::lround(xAt(0.0)));
     const int tick = theme->ui.metrics.timeAxis.majorTickLength;
     painter.fillRect(QRect(sync, rulerRect().bottom() + 1 - tick, theme->ui.metrics.borderWidth,
@@ -473,7 +492,9 @@ void TransitionFadeTimeline::paintWaveform(QPainter& painter, const ThemeSnapsho
 {
     const auto& content = lane(side);
     const auto peaks = content.waveformView ? WaveformCache::loadShared(content.waveformPath) : nullptr;
-    const QRect area = spanRect(side, content.start, content.end).toAlignedRect().intersected(contentRect(side));
+    const int inset = theme.ui.metrics.timeAxis.handleBandHeight;
+    const QRect area = spanRect(side, content.start, content.end).toAlignedRect()
+        .intersected(contentRect(side).adjusted(0, inset, 0, -inset));
     if (!peaks || !peaks->isValid() || area.isEmpty()) return;
     const double frames = double(content.waveformView->endFrame() - content.waveformView->startFrame())
         / (content.end - content.start);
@@ -528,9 +549,22 @@ void TransitionFadeTimeline::paintEdge(QPainter& painter, const ThemeSnapshot& t
         painter.drawRect(QRectF(left, area.top(), std::min(xAt(to), width() + margin) - left, area.height())
             .adjusted(0.5, 0.5, -0.5, -0.5));
     }
-    const qreal inset = theme.domains.curve.metrics.pointSelectedRadius + metrics.spacingSmall;
+    const qreal inset = metrics.timeAxis.handleWidth + metrics.spacingXSmall;
     label(out ? area.adjusted(inset, 0, -padding, -padding) : area.adjusted(padding, 0, -inset, -padding),
           Qt::AlignBottom | (out ? Qt::AlignLeft : Qt::AlignRight), plays ? theme.ui.colors.textPrimary : color);
+}
+
+void TransitionFadeTimeline::paintHandles(QPainter& painter, const ThemeSnapshot& theme, Side side) const
+{
+    if (!field(side).used()) return;
+    painter.save();
+    painter.setClipRect(contentRect(side));
+    for (const Part part : {Part::Start, Part::End}) {
+        const Hit handle{side, part};
+        drawFadeHandle(painter, theme.domains.curve.colors.gridFade, handleRect(handle), handleCorner(handle),
+                       hovered_ == handle || active_ == handle ? theme.ui.colors.hoverOverlay : QColor());
+    }
+    painter.restore();
 }
 
 void TransitionFadeTimeline::paintFade(QPainter& painter, const ThemeSnapshot& theme, Side side) const
@@ -540,12 +574,9 @@ void TransitionFadeTimeline::paintFade(QPainter& painter, const ThemeSnapshot& t
     const TransitionFadeDef& definition = fade(side);
     const bool on = definition.durationSeconds > 0.0f;
     CurveRenderData data;
-    data.frameVisible = false;
-    data.graphRect = curveRect(side);
+    data.clipToPlot = true;
+    data.graphRect = contentRect(side);
     data.curveColor = style.colors.gridFade;
-    for (const Part part : {Part::Start, Part::End})
-        data.points.append({partPoint({side, part}), on && selected_ == side, hovered_ == Hit{side, part},
-                            on ? QColor() : theme.ui.colors.textSecondary});
     if (on) {
         const double before = side == Side::Out ? 1.0 : 0.0;
         QPainterPath held(gainPoint(side, std::min(viewStart_, double(definition.offsetSeconds)), before));
@@ -557,10 +588,11 @@ void TransitionFadeTimeline::paintFade(QPainter& painter, const ThemeSnapshot& t
         data.continuousPath = curvePath(side);
     }
     if (showsHandles(side)) {
-        data.handles.append({partPoint({side, Part::Start}), partPoint({side, Part::Handle1}),
-                             active_ == Hit{side, Part::Handle1}});
-        data.handles.append({partPoint({side, Part::End}), partPoint({side, Part::Handle2}),
-                             active_ == Hit{side, Part::Handle2}});
+        for (const auto& [end, part] : {std::pair(Part::Start, Part::Handle1), std::pair(Part::End, Part::Handle2)}) {
+            const Hit knob{side, part};
+            data.handles.append({partPoint({side, end}), knobPoint(knob), active_ == knob,
+                                 hovered_ == knob || active_ == knob});
+        }
     }
     painter.save();
     painter.setClipRect(contentRect(side));

@@ -58,6 +58,10 @@ const QStringList retiredColorTargets{
     QStringLiteral("component.switchTargetBackground"),
     QStringLiteral("text.disabled"), QStringLiteral("tool.all"),
     QStringLiteral("curve.ghost"), QStringLiteral("curve.lassoBorder"), QStringLiteral("curve.crosshairContrast"),
+    QStringLiteral("curve.handleLine"), QStringLiteral("curve.handleBorder"),
+    QStringLiteral("curve.handleActiveBorder"), QStringLiteral("curve.handleFill"),
+    QStringLiteral("curve.handleActiveFill"), QStringLiteral("curve.pointBorder"),
+    QStringLiteral("curve.pointSelectedBorder"), QStringLiteral("curve.pointSelectedFill"),
     QStringLiteral("meter.spectrum.fillBottom"), QStringLiteral("meter.spectrum.fillLowerMiddle"),
     QStringLiteral("meter.spectrum.fillTop"), QStringLiteral("meter.spectrum.fillUpperMiddle"),
     QStringLiteral("meter.spectrum.lineGlowMedium"), QStringLiteral("meter.spectrum.lineGlowNarrow"),
@@ -1154,19 +1158,13 @@ auto curveColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("curve.plotBorder", domains.curve.colors.plotBorder);
     COLOR_SLOT("curve.rulerBackground", domains.curve.colors.rulerBackground);
     COLOR_SLOT("curve.axisText", domains.curve.colors.axisText);
-    COLOR_SLOT("curve.handleLine", domains.curve.colors.handleLine);
-    COLOR_SLOT("curve.handleBorder", domains.curve.colors.handleBorder);
-    COLOR_SLOT("curve.handleActiveBorder", domains.curve.colors.handleActiveBorder);
-    COLOR_SLOT("curve.handleFill", domains.curve.colors.handleFill);
-    COLOR_SLOT("curve.handleActiveFill", domains.curve.colors.handleActiveFill);
-    COLOR_SLOT("curve.pointBorder", domains.curve.colors.pointBorder);
-    COLOR_SLOT("curve.pointSelectedBorder", domains.curve.colors.pointSelectedBorder);
-    COLOR_SLOT("curve.pointSelectedFill", domains.curve.colors.pointSelectedFill);
+    COLOR_SLOT("curve.hoverOverlay", domains.curve.colors.hoverOverlay);
     COLOR_SLOT("curve.readoutBackground", domains.curve.colors.readoutBackground);
     COLOR_SLOT("curve.readoutText", domains.curve.colors.readoutText);
     COLOR_SLOT("curve.attenuationVolume", domains.curve.colors.attenuationVolume);
     COLOR_SLOT("curve.attenuationPitch", domains.curve.colors.attenuationPitch);
     COLOR_SLOT("curve.gridFade", domains.curve.colors.gridFade);
+    COLOR_SLOT("curve.filterResponse", domains.curve.colors.filterResponse);
     COLOR_SLOT("curve.crosshair", domains.curve.colors.crosshair);
     COLOR_SLOT("curve.playhead", domains.curve.colors.playhead);
 #undef COLOR_SLOT

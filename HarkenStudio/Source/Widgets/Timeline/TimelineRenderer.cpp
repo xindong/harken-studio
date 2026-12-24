@@ -312,34 +312,12 @@ QColor markerColor(const TimelineStyleView& style, const TimelineMarker& marker)
     return style.textPrimary;
 }
 
-void drawMarkerHandle(QPainter& painter, const TimelineMarker& marker, const QColor& color,
-                      const QColor& grooveColor, const ThemeMetrics& metrics)
+void drawDiamond(QPainter& painter, const TimelineMarker& marker, const QColor& color, const ThemeMetrics& metrics)
 {
     const int x = marker.x;
     const int h = std::min(marker.height, metrics.timeAxis.handleBandHeight);
-    QPolygon flag;
-    switch (marker.shape) {
-    case TimelineMarkerShape::EntryHandle:
-    case TimelineMarkerShape::ExitHandle: {
-        const QRect handle = TimelineRenderer::markerHandleRect(x, marker.height, marker.shape, metrics.timeAxis);
-        if (marker.outlined) {
-            painter.setPen(QPen(color, metrics.borderWidth));
-            painter.setBrush(grooveColor);
-            painter.drawRect(handle.adjusted(0, 0, -1, -1));
-        } else {
-            drawTimeAxisHandle(painter, color, grooveColor, handle);
-        }
-        return;
-    }
-    case TimelineMarkerShape::Diamond:
-        flag << QPoint(x, 1) << QPoint(x + metrics.timeAxis.handleWidth / 2, h / 2)
-             << QPoint(x, h - 1) << QPoint(x - metrics.timeAxis.handleWidth / 2, h / 2);
-        break;
-    case TimelineMarkerShape::Line:
-        break;
-    }
-    if (flag.isEmpty())
-        return;
+    const QPolygon flag{QPoint(x, 1), QPoint(x + metrics.timeAxis.handleWidth / 2, h / 2),
+                        QPoint(x, h - 1), QPoint(x - metrics.timeAxis.handleWidth / 2, h / 2)};
     if (marker.selected) {
         painter.setPen(QPen(withOpacity(color, 80 / 255.0), 6));
         painter.setBrush(Qt::NoBrush);
@@ -354,16 +332,17 @@ void drawMarkerHandle(QPainter& painter, const TimelineMarker& marker, const QCo
 }
 
 void drawMarker(QPainter& painter, const TimelineMarker& marker, const QColor& color,
-                const QColor& grooveColor, const QColor& stateOverlay, const ThemeMetrics& metrics)
+                const TimelineStyleView& style)
 {
+    const ThemeMetrics& metrics = style.metrics;
     painter.save();
-    const QColor handleColor = marker.selected || marker.hovered
-        ? themeStateColor(color, stateOverlay, ThemeStateLayer::Highlight) : color;
     painter.setRenderHint(QPainter::Antialiasing, false);
     if (marker.kind == MarkerKind::Entry || marker.kind == MarkerKind::Exit) {
-        painter.setPen(QPen(handleColor, marker.selected || marker.hovered ? 2 : 1,
-                            marker.outlined ? Qt::DashLine : Qt::SolidLine));
-        painter.drawLine(marker.x, 0, marker.x, marker.height - 1);
+        drawTimeAxisMarker(painter, color, style.canvasBackground, style.hoverOverlay,
+            {.x = marker.x, .top = 0, .bottom = marker.height - 1,
+             .handle = TimelineRenderer::markerHandleRect(marker.x, marker.height, marker.shape, metrics.timeAxis),
+             .start = marker.kind == MarkerKind::Entry, .emphasized = marker.selected,
+             .hovered = marker.hovered, .outlined = marker.outlined});
     } else {
         const int lineAlpha = marker.shape == TimelineMarkerShape::Line
             ? (marker.selected ? 160 : 90)
@@ -371,8 +350,10 @@ void drawMarker(QPainter& painter, const TimelineMarker& marker, const QColor& c
         painter.setPen(QPen(withOpacity(color, lineAlpha / 255.0), 2));
         painter.drawLine(marker.x, 1, marker.x, marker.height - 2);
     }
-    painter.setRenderHint(QPainter::Antialiasing, marker.shape == TimelineMarkerShape::Diamond);
-    drawMarkerHandle(painter, marker, handleColor, grooveColor, metrics);
+    if (marker.shape == TimelineMarkerShape::Diamond) {
+        painter.setRenderHint(QPainter::Antialiasing);
+        drawDiamond(painter, marker, color, metrics);
+    }
     const int labelWidth = marker.labelMaxWidth;
     if (!marker.label.isEmpty() && labelWidth >= metrics.timeAxis.handleWidth * 2) {
         painter.setFont(FontManager::instance().getFont(FontRole::Caption));
@@ -393,8 +374,7 @@ void drawMarkers(QPainter& painter,
               const TimelineRenderData& data)
 {
     for (const TimelineMarker& marker : data.markers)
-        drawMarker(painter, marker, markerColor(style, marker), style.canvasBackground, style.textPrimary,
-                   style.metrics);
+        drawMarker(painter, marker, markerColor(style, marker), style);
 }
 
 void drawPlaceholder(QPainter& painter,
@@ -426,7 +406,8 @@ void TimelineRenderer::drawVerticalLine(QPainter& painter, const QColor& color, 
     painter.restore();
 }
 
-void TimelineRenderer::drawCursorLine(QPainter& painter, const QColor& color, int x, const QRect& bounds)
+void TimelineRenderer::drawCursorLine(QPainter& painter, const QColor& color, int x, const QRect& bounds,
+                                      const QColor& hoverOverlay)
 {
     if (!color.isValid() || bounds.isEmpty())
         return;
@@ -434,29 +415,37 @@ void TimelineRenderer::drawCursorLine(QPainter& painter, const QColor& color, in
     painter.save();
     painter.setClipRect(bounds, Qt::IntersectClip);
     painter.setRenderHint(QPainter::Antialiasing, false);
-    painter.fillRect(QRectF(stroke.center - stroke.width / 2, bounds.top(),
-        stroke.width, bounds.height()), color);
+    const QRectF line(stroke.center - stroke.width / 2, bounds.top(), stroke.width, bounds.height());
+    painter.fillRect(line, color);
+    if (hoverOverlay.isValid())
+        painter.fillRect(line, hoverOverlay);
     painter.restore();
 }
 
-void TimelineRenderer::drawCursorHandle(QPainter& painter, const QColor& color, const QColor& outline,
-                                        const QRect& bounds)
+void TimelineRenderer::drawCursorHandle(QPainter& painter, const QColor& color, const QRect& bounds,
+                                        const QColor& hoverOverlay)
 {
     if (!color.isValid() || bounds.isEmpty())
         return;
     const auto stroke = cursorStroke(painter, bounds.center().x());
     const QTransform transform = painter.deviceTransform();
-    const qreal halfWidth = (std::round(bounds.width() * transform.m11()) - 1) / (2 * transform.m11());
-    const qreal top = (std::round(transform.map(QPointF(0, bounds.top())).y())
-        + 0.5 - transform.dy()) / transform.m22();
-    const qreal bottom = (std::round(transform.map(QPointF(0, bounds.bottom() + 1)).y())
-        - 0.5 - transform.dy()) / transform.m22();
+    const qreal reach = std::round(bounds.width() * transform.m11()) / (2 * transform.m11());
+    const auto row = [&](int y) {
+        return (std::round(transform.map(QPointF(0, y)).y()) - transform.dy()) / transform.m22();
+    };
+    const qreal top = row(bounds.top());
+    const qreal bottom = row(bounds.bottom() + 1);
+    const QPolygonF shape{QPointF(stroke.center - reach, top), QPointF(stroke.center + reach, top),
+        QPointF(stroke.center + stroke.width / 2, bottom), QPointF(stroke.center - stroke.width / 2, bottom)};
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setPen(QPen(outline, 0));
+    painter.setPen(Qt::NoPen);
     painter.setBrush(color);
-    painter.drawPolygon(QPolygonF{QPointF(stroke.center - halfWidth, top),
-        QPointF(stroke.center + halfWidth, top), QPointF(stroke.center, bottom)});
+    painter.drawPolygon(shape);
+    if (hoverOverlay.isValid()) {
+        painter.setBrush(hoverOverlay);
+        painter.drawPolygon(shape);
+    }
     painter.restore();
 }
 
@@ -528,9 +517,8 @@ void TimelineRenderer::render(QPainter& painter,
     if (data.nominalBar.visible)
         painter.fillRect(data.nominalBar.rect, style.timeline.entry);
     if (data.editCursor.visible)
-        drawCursorLine(painter, data.editCursor.highlighted
-            ? themeStateColor(style.music.cursor, style.textPrimary, ThemeStateLayer::Highlight)
-            : style.music.cursor, data.editCursor.x, data.viewport);
+        drawCursorLine(painter, style.music.cursor, data.editCursor.x, data.viewport,
+            data.editCursor.hovered ? style.hoverOverlay : QColor());
     if (data.playhead.visible)
         drawCursorLine(painter, style.music.cursor, data.playhead.x, data.viewport);
     if (data.dropIndicator.visible)

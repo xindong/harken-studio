@@ -24,14 +24,6 @@ enum class ThemeColorScheme
     Light
 };
 
-enum class ThemeStateLayer
-{
-    Hover,
-    Pressed,
-    Emphasis,
-    Highlight
-};
-
 inline constexpr int ThemeSoftTintAlpha = 36;
 inline constexpr int ThemeLassoFillAlpha = 48;
 
@@ -52,17 +44,6 @@ inline void paintThemeLasso(QPainter& painter, const QRectF& rect, const QColor&
     painter.setBrush(themeLassoFill(lasso));
     painter.drawRect(rect.normalized());
     painter.restore();
-}
-
-inline QColor themeStateColor(const QColor& base, const QColor& overlay, ThemeStateLayer layer)
-{
-    if (layer == ThemeStateLayer::Highlight)
-        return overlay.lightnessF() > base.lightnessF() ? base.lighter(135) : base.darker(135);
-    const qreal opacity = layer == ThemeStateLayer::Hover ? 0.08
-        : layer == ThemeStateLayer::Pressed ? 0.12 : 0.16;
-    const auto mix = [opacity](qreal from, qreal to) { return from + (to - from) * opacity; };
-    return QColor::fromRgbF(mix(base.redF(), overlay.redF()), mix(base.greenF(), overlay.greenF()),
-                            mix(base.blueF(), overlay.blueF()), base.alphaF());
 }
 
 struct ThemeColors
@@ -141,10 +122,6 @@ struct ThemeColors
     {
         Q_ASSERT(index >= 0);
         return categoricalPalette[static_cast<size_t>(index) % categoricalPalette.size()];
-    }
-    QColor stateColor(const QColor& base, ThemeStateLayer layer) const
-    {
-        return themeStateColor(base, textPrimary, layer);
     }
     QColor disabled(const QColor& color) const
     {
@@ -611,14 +588,8 @@ struct CurveStyle
         QColor attenuationVolume;
         QColor attenuationPitch;
         QColor gridFade;
-        QColor handleLine;
-        QColor handleBorder;
-        QColor handleActiveBorder;
-        QColor handleFill;
-        QColor handleActiveFill;
-        QColor pointBorder;
-        QColor pointSelectedBorder;
-        QColor pointSelectedFill;
+        QColor filterResponse;
+        QColor hoverOverlay;
         QColor crosshair;
         QColor playhead;
         QColor readoutBackground;

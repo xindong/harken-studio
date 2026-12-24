@@ -37,6 +37,7 @@ struct TimelineStyleView
     QColor lasso;
     QColor grid;
     QColor dropTarget;
+    QColor hoverOverlay;
     DomainColors::Timeline timeline;
     DomainColors::Music music;
     WaveformStyle waveform;
@@ -148,7 +149,7 @@ struct TimelineCursor
 {
     bool visible = false;
     int x = 0;
-    bool highlighted = false;
+    bool hovered = false;
 };
 
 struct TimelinePlayhead
@@ -212,9 +213,10 @@ public:
                        const TimelineStyleView& style,
                        const TimelineRenderData& data);
     static void drawVerticalLine(QPainter& painter, const QColor& color, int x, const QRect& bounds);
-    static void drawCursorLine(QPainter& painter, const QColor& color, int x, const QRect& bounds);
-    static void drawCursorHandle(QPainter& painter, const QColor& color, const QColor& outline,
-                                 const QRect& bounds);
+    static void drawCursorLine(QPainter& painter, const QColor& color, int x, const QRect& bounds,
+                               const QColor& hoverOverlay = {});
+    static void drawCursorHandle(QPainter& painter, const QColor& color, const QRect& bounds,
+                                 const QColor& hoverOverlay = {});
     static void drawTickSet(QPainter& painter,
                             const TimelineStyleView& style,
                             const TimelineTickSet& ticks,

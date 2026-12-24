@@ -589,6 +589,76 @@ TEST_F(TimelinePartsTest, EveryRowShowsTheGridTheMarkersAndTheCursor)
     }
 }
 
+TEST_F(TimelinePartsTest, CursorHandleNarrowsSymmetricallyOntoTheCursorLine)
+{
+    auto* ruler = panel_->findChild<harken::studio::TimelineRuler*>();
+    ASSERT_NE(ruler, nullptr);
+    panel_->setEditCursorVisible(true);
+    const QColor color = harken::studio::ThemeManager::instance().snapshot()->domains.music.cursor;
+    for (const int64_t position : {960, 1920, 2017}) {
+        SCOPED_TRACE(position);
+        panel_->setEditCursor(position, true);
+        const QImage image = ruler->grab().toImage();
+        const int line = panel_->laneHeaderWidth() + panel_->viewportPixelAtCoordinate(0, panel_->editCursor());
+        const QRect handle = ruler->cursorHandleRect();
+        int widest = 0;
+        for (int y = handle.top(); y <= handle.bottom(); ++y) {
+            const auto reach = [&](int side) {
+                int distance = 0;
+                while (image.pixelColor(line + (distance + 1) * side, y) == color) ++distance;
+                return distance;
+            };
+            EXPECT_EQ(reach(-1), reach(1)) << "row " << y;
+            widest = std::max(widest, reach(1));
+        }
+        EXPECT_GT(widest, 0);
+        EXPECT_EQ(image.pixelColor(line, handle.bottom() + 1), color);
+    }
+}
+
+TEST_F(TimelinePartsTest, NothingSticksOutAboveAMarkerHandleInAnyState)
+{
+    auto& themes = harken::studio::ThemeManager::instance();
+    const auto restore = qScopeGuard([&] { themes.cancelAppearancePreview(); });
+    const QColor color(255, 0, 255);
+    const QColor hover(0, 255, 0);
+    auto look = themes.appearance();
+    auto& colors = look.colors[look.themeId][look.paletteId];
+    colors.insert(QStringLiteral("local.timeline.marker.entry"), color);
+    colors.insert(QStringLiteral("global.overlay.hover"), hover);
+    ASSERT_TRUE(themes.previewAppearance(look).ok());
+    panel_->setEditCursorVisible(false);
+    drainEvents();
+
+    auto* ruler = panel_->findChild<harken::studio::TimelineRuler*>();
+    ASSERT_NE(ruler, nullptr);
+    const int width = themes.metrics().timeAxis.handleWidth;
+    const int entry = panel_->markerKind(0) == harken::studio::MarkerKind::Entry ? 0 : 1;
+    const QUuid guid = panel_->markerGuid(entry);
+    const int line = panel_->laneHeaderWidth()
+        + panel_->viewportPixelAtCoordinate(0, panel_->markerDisplayPosition(entry));
+    const auto expectFlatTop = [&](const QColor& shown) {
+        const QImage image = ruler->grab().toImage();
+        const auto painted = [&](int y) {
+            int count = 0;
+            for (int x = line - width; x <= line + width; ++x)
+                count += image.valid(x, y) && image.pixelColor(x, y) == shown;
+            return count;
+        };
+        int top = 0;
+        while (top < image.height() - 1 && painted(top) == 0) ++top;
+        EXPECT_EQ(painted(top), width);
+        EXPECT_EQ(image.pixelColor(line, top - 1), themes.snapshot()->domains.timeline.rulerMajorBackground);
+    };
+    expectFlatTop(color);
+    panel_->setHoveredMarker(guid);
+    expectFlatTop(hover);
+    panel_->setSelectedMarker(guid);
+    expectFlatTop(hover);
+    panel_->setHoveredMarker({});
+    expectFlatTop(color);
+}
+
 TEST_F(TimelinePartsTest, RulerTicksKeepTheExactGridColor)
 {
     auto& themes = harken::studio::ThemeManager::instance();

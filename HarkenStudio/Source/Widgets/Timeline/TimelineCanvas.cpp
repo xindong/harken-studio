@@ -352,6 +352,7 @@ TimelineStyleView TimelineCanvas::styleView() const
     style.lasso = snapshot->ui.colors.lasso;
     style.grid = timelineGridColor(*snapshot);
     style.dropTarget = snapshot->ui.colors.dropTargetOverlay;
+    style.hoverOverlay = snapshot->ui.colors.hoverOverlay;
     return style;
 }
 
@@ -576,7 +577,7 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed, bool li
 
     data.editCursor.visible = panel_->isEditCursorVisible();
     data.editCursor.x = panel_->viewportPixelAtCoordinate(0, panel_->editCursor());
-    data.editCursor.highlighted = panel_->isCursorHovered() || panel_->isCursorDragActive();
+    data.editCursor.hovered = panel_->isCursorHovered() || panel_->isCursorDragActive();
     if (const auto playhead = panel_->playheadCoordinate()) {
         data.playhead.visible = true;
         data.playhead.x = panel_->viewportPixelAtCoordinate(0, *playhead);

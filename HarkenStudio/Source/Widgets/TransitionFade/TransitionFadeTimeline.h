@@ -82,6 +82,9 @@ private:
     QPointF gainPoint(Side side, double seconds, double gain) const;
     QPointF curvePoint(Side side, float x, float progress) const;
     QPointF partPoint(Hit target) const;
+    static Qt::Corner handleCorner(Hit target);
+    QRectF handleRect(Hit target) const;
+    QPointF knobPoint(Hit target) const;
     QPainterPath curvePath(Side side) const;
     bool singleSegment(Side side) const;
     bool showsHandles(Side side) const;
@@ -100,6 +103,7 @@ private:
     void paintContent(QPainter& painter, const ThemeSnapshot& theme, Side side) const;
     void paintEdge(QPainter& painter, const ThemeSnapshot& theme, Side side) const;
     void paintWaveform(QPainter& painter, const ThemeSnapshot& theme, Side side) const;
+    void paintHandles(QPainter& painter, const ThemeSnapshot& theme, Side side) const;
     void paintFade(QPainter& painter, const ThemeSnapshot& theme, Side side) const;
 
     TransitionPreview preview_;

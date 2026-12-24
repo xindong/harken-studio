@@ -74,6 +74,7 @@ TimelineStyleView TimelineMarkerRuler::styleView() const
     style.timeline = snapshot->domains.timeline;
     style.music = snapshot->domains.music;
     style.metrics = snapshot->ui.metrics;
+    style.hoverOverlay = snapshot->ui.colors.hoverOverlay;
     return style;
 }
 
@@ -99,7 +100,7 @@ TimelineRenderData TimelineMarkerRuler::buildRenderData() const
     std::sort(data.markers.begin(), data.markers.end(),
         [](const TimelineMarker& left, const TimelineMarker& right) { return left.x < right.x; });
     data.editCursor.visible = panel_->isEditCursorVisible();
-    data.editCursor.highlighted = panel_->isCursorHovered() || panel_->isCursorDragActive();
+    data.editCursor.hovered = panel_->isCursorHovered() || panel_->isCursorDragActive();
     data.editCursor.x = panel_->viewportPixelAtCoordinate(0, panel_->editCursor());
     return data;
 }

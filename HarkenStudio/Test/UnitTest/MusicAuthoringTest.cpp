@@ -12,6 +12,7 @@
 #include "Core/ObjectRegistry.h"
 #include "Core/PartLayer.h"
 #include "Core/StructureSettlement.h"
+#include "Core/ThemeManager.h"
 #include "Core/Timeline/TimelineCoordinates.h"
 #include "Core/Timeline/TimelineEditing.h"
 #include "LanguageContextService.h"
@@ -58,6 +59,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QRandomGenerator>
+#include <QScopeGuard>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -1489,6 +1491,64 @@ TEST_F(MusicAuthoringTest, FadeGesturesCommitWhatTheyShowInOneStep)
     send(QEvent::MouseMove, *handle - QPoint(120, 0), Qt::NoButton);
     EXPECT_EQ(duration->value(), 0.0);
     EXPECT_EQ(transitions, table);
+}
+
+TEST_F(MusicAuthoringTest, FadeHandlesHugTheLaneAndOnlyHoverTintsThem)
+{
+    auto& themes = ThemeManager::instance();
+    const auto restore = qScopeGuard([&] { themes.cancelAppearancePreview(); });
+    const QColor color(255, 0, 255);
+    const QColor hover(0, 255, 0);
+    auto look = themes.appearance();
+    auto& colors = look.colors[look.themeId][look.paletteId];
+    colors.insert(QStringLiteral("local.curve.fade"), color);
+    colors.insert(QStringLiteral("global.overlay.hover"), hover);
+    ASSERT_TRUE(themes.previewAppearance(look).ok());
+
+    TransitionFadeTimeline timeline;
+    timeline.resize(640, 300);
+    TransitionPreview preview;
+    preview.rule.fadeOut.value.offsetSeconds = preview.rule.fadeIn.value.offsetSeconds = -0.5f;
+    preview.rule.fadeOut.value.durationSeconds = preview.rule.fadeIn.value.durationSeconds = 1.0f;
+    timeline.setPreview(preview);
+    timeline.show();
+    timeline.fitView();
+    const auto send = [&](QEvent::Type type, const QPoint& position, Qt::MouseButtons buttons) {
+        QMouseEvent event(type, position, timeline.mapToGlobal(position),
+                          type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, buttons, Qt::NoModifier);
+        QApplication::sendEvent(&timeline, &event);
+    };
+    const auto grabbable = [&](const QPoint& position) {
+        send(QEvent::MouseMove, position, Qt::NoButton);
+        return timeline.cursor().shape() == Qt::SizeHorCursor;
+    };
+    const auto leave = [&] { send(QEvent::MouseMove, {0, 0}, Qt::NoButton); };
+    int handles = 0;
+    for (const bool start : {true, false}) {
+        const double seconds = start ? -0.5 : 0.5;
+        const int x = int(std::lround((seconds - timeline.viewStart()) / timeline.viewSpan() * timeline.width()))
+            + (start ? -3 : 3);
+        for (int y = 0; y < timeline.height(); ++y) {
+            if (!grabbable({x, y})) continue;
+            const int first = y;
+            while (y + 1 < timeline.height() && grabbable({x, y + 1})) ++y;
+            leave();
+            const bool top = timeline.grab().toImage().pixelColor(x, first) == color;
+            const QPoint edge(x, top ? first : y);
+            SCOPED_TRACE(::testing::Message() << (start ? "start" : "end") << " at " << edge.y());
+            const auto shown = [&] { return timeline.grab().toImage().pixelColor(edge); };
+            EXPECT_EQ(shown(), color) << "idle";
+            send(QEvent::MouseMove, edge, Qt::NoButton);
+            EXPECT_EQ(shown(), hover) << "hovered";
+            send(QEvent::MouseButtonPress, edge, Qt::LeftButton);
+            EXPECT_EQ(shown(), hover) << "pressed";
+            send(QEvent::MouseButtonRelease, edge, Qt::NoButton);
+            leave();
+            EXPECT_EQ(shown(), color) << "selected";
+            ++handles;
+        }
+    }
+    EXPECT_EQ(handles, 4);
 }
 
 TEST_F(MusicAuthoringTest, OpenEditorsStayOnTheirOwnRule)
