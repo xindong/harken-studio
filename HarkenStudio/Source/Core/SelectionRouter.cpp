@@ -19,7 +19,7 @@
 
 #include "../Widgets/ProjectExplorer/ProjectExplorer.h"
 #include "../Widgets/Inspector/InspectorPanel.h"
-#include "../Widgets/Blueprint/BlueprintCanvasWidget.h"
+#include "../Widgets/Blueprint/BlueprintPanel.h"
 #include "../Widgets/GridEditor/GridEditorPanel.h"
 #include "../Widgets/Timeline/TimelineEditorPanel.h"
 
@@ -55,7 +55,7 @@ SelectionRouter::SelectionRouter(MainWindow* host)
 
 void SelectionRouter::setViews(const Views& v)
 {
-    blueprintCanvas_        = v.blueprintCanvas;
+    blueprint_              = v.blueprint;
     projectExplorer_        = v.projectExplorer;
     blueprintDock_          = v.blueprintDock;
 }
@@ -77,21 +77,17 @@ void SelectionRouter::onProjectItemSelected(ProjectItem* item)
 void SelectionRouter::onBlueprintNodeSelected(const QUuid& anchorGuid)
 {
     auto* item = ProjectManager::instance().findItemByGuid(anchorGuid);
-    const auto placement = blueprintCanvas_->selectedPlacementContext();
-    routeSelection(item, false, placement ? &*placement : nullptr,
-                    blueprintCanvas_->selectedProjectItems(), blueprintCanvas_);
+    routeSelection(item, false, nullptr, blueprint_->selectedProjectItems(), blueprint_);
 }
 
 void SelectionRouter::onBlueprintNodeDoubleClicked(const QUuid& anchorGuid)
 {
-    auto* item = ProjectManager::instance().findItemByGuid(anchorGuid);
-    const auto placement = blueprintCanvas_->selectedPlacementContext();
-    activateItem(item, placement ? &*placement : nullptr);
+    activateItem(ProjectManager::instance().findItemByGuid(anchorGuid));
 }
 
 void SelectionRouter::onBlueprintSelectionCleared()
 {
-    routeSelection(nullptr, false, nullptr, {}, blueprintCanvas_);
+    routeSelection(nullptr, false, nullptr, {}, blueprint_);
 }
 
 void SelectionRouter::routeSelection(ProjectItem* item, bool reveal, const QObject* source)
@@ -142,7 +138,7 @@ void SelectionRouter::routeSelection(ProjectItem* item, bool reveal,
                                      const PlacementContext* placement,
                                      const QList<ProjectItem*>& items, const QObject* source)
 {
-    syncSelectionViews(items, placement, source);
+    syncSelectionViews(items, source);
     if (!item) {
         clearActiveSelection();
         emit auditionTargetRequested(nullptr);
@@ -219,16 +215,15 @@ void SelectionRouter::routeSelection(ProjectItem* item, bool reveal,
     republishCurveSelection();
 }
 
-void SelectionRouter::syncSelectionViews(const QList<ProjectItem*>& items,
-                                         const PlacementContext* placement, const QObject* source)
+void SelectionRouter::syncSelectionViews(const QList<ProjectItem*>& items, const QObject* source)
 {
     const auto* tree = qobject_cast<const ProjectTreePanel*>(source);
     if (!projectExplorer_ || (tree && tree != projectExplorer_)) return;
     if (source != projectExplorer_)
         projectExplorer_->setSelectedEntries(items, {});
-    if (blueprintCanvas_ && source != blueprintCanvas_)
-        blueprintCanvas_->setSelectedProjectItems(
-            source == projectExplorer_ ? items : projectExplorer_->selectedItems(), placement);
+    if (blueprint_ && source != blueprint_)
+        blueprint_->setSelectedProjectItems(
+            source == projectExplorer_ ? items : projectExplorer_->selectedItems());
 }
 
 void SelectionRouter::clearActiveSelection()
@@ -329,8 +324,8 @@ void SelectionRouter::selectItem(ProjectItem* item, bool reveal, const QObject* 
     if (reveal) {
         const auto* tree = qobject_cast<const ProjectTreePanel*>(source);
         if (projectExplorer_ && (!tree || tree == projectExplorer_)
-            && blueprintCanvas_ && blueprintDock_ && !blueprintDock_->isClosed()
-            && blueprintCanvas_->focusItem(item) && host_)
+            && blueprint_ && blueprintDock_ && !blueprintDock_->isClosed()
+            && blueprint_->focusItem(item) && host_)
             host_->revealDock(blueprintDock_);
         activateItem(item);
     }

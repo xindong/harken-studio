@@ -21,6 +21,7 @@
         <file alias="magnet.svg">Resources/icons/magnet.svg</file>
         <file alias="blueprint-chain-filter.svg">Resources/icons/blueprint-chain-filter.svg</file>
         <file alias="blueprint-display-visibility.svg">Resources/icons/blueprint-display-visibility.svg</file>
+        <file alias="blueprint-node-fields.svg">Resources/icons/blueprint-node-fields.svg</file>
         <file alias="blueprint-properties-filter.svg">Resources/icons/blueprint-properties-filter.svg</file>
         <file alias="bus.svg">Resources/icons/bus.svg</file>
         <file alias="layer.svg">Resources/icons/layer.svg</file>
@@ -38,6 +39,7 @@
         <file alias="check-dim@2x.png">Resources/icons/check-dim@2x.png</file>
         <file alias="checkbox-indeterminate.svg">Resources/icons/checkbox-indeterminate.svg</file>
         <file alias="chevron-down.svg">Resources/icons/chevron-down.svg</file>
+        <file alias="chevron-down-right.svg">Resources/icons/chevron-down-right.svg</file>
         <file alias="chevron-right.svg">Resources/icons/chevron-right.svg</file>
         <file alias="close.svg">Resources/icons/close.svg</file>
         <file alias="container.svg">Resources/icons/container.svg</file>

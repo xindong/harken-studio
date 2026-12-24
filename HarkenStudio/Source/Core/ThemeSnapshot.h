@@ -324,6 +324,7 @@ struct ThemeMetrics
         float pinRadius = 0;
         float pinHitRadius = 0;
         float portShellThickness = 0;
+        float routeCardWidth = 0;
         float columnSpacing = 0;
         float rowSpacing = 0;
         float pathColumnSpacing = 0;

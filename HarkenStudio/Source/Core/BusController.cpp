@@ -7,7 +7,7 @@
 #include "Components/VBus.h"
 #include "Components/VMixNode.h"
 
-#include "../Widgets/Blueprint/BlueprintCanvasWidget.h"
+#include "../Widgets/Blueprint/BlueprintPanel.h"
 #include "../Widgets/Inspector/InspectorPanel.h"
 
 #include <DockWidget.h>
@@ -25,7 +25,7 @@ BusController::BusController(MainWindow* host)
 
 void BusController::setViews(const Views& v)
 {
-    blueprintCanvas_     = v.blueprintCanvas;
+    blueprint_ = v.blueprint;
     blueprintDock_ = v.blueprintDock;
 }
 
@@ -76,21 +76,21 @@ void BusController::handleBusParameterChanged(const QUuid& busGuid, const QStrin
 
 void BusController::loadBusSignalChain(const QUuid& busGuid)
 {
-    if (!blueprintCanvas_) return;
+    if (!blueprint_) return;
 
     auto& pm = ProjectManager::instance();
     auto* busItem = pm.findBusItem(busGuid);
     if (busItem == nullptr) return;
 
-    blueprintCanvas_->focusItem(busItem);
+    blueprint_->focusItem(busItem);
 }
 
 void BusController::focusBusInBlueprint(const QUuid& busGuid)
 {
-    if (!blueprintCanvas_) return;
+    if (!blueprint_) return;
     if (host_ && blueprintDock_)
         host_->revealDock(blueprintDock_);
-    blueprintCanvas_->focusItem(ProjectManager::instance().findBusItem(busGuid));
+    blueprint_->focusItem(ProjectManager::instance().findBusItem(busGuid));
 }
 
 void BusController::selectBus(const QUuid& busGuid)

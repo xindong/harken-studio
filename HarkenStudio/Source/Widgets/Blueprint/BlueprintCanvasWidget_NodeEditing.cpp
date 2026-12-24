@@ -1,13 +1,12 @@
 #include "BlueprintCanvasWidget.h"
 #include "SignalPathGainEditing.h"
 
-#include "Core/PlatformContextService.h"
-#include "Core/PlatformLocalState.h"
 #include "Core/PropertyEditSession.h"
 #include "Core/ProjectManager.h"
 #include "Core/FieldGroupProjectAdapter.h"
 #include "NodeContentEditor.h"
 #include "NodeContentEditorPool.h"
+#include "NodeContentSource.h"
 #include "ConnectionPath.h"
 #include "Core/ThemeManager.h"
 #include "Core/FontManager.h"
@@ -181,7 +180,7 @@ void BlueprintCanvasWidget::installNodeEditor_(NodeItem* node, const BlueprintNo
         auto* proxy = contentEditorPool_->acquire(node->contentInfo(), node->contentFields(),
             nodeContentLabelWidth_, false, definition.toString(QUuid::WithoutBraces));
         auto* editor = static_cast<NodeContentEditor*>(proxy->widget());
-        tagContentEditor_(editor, ProjectManager::instance().findItemByGuid(definition));
+        tagNodeContentEditor(*editor, ProjectManager::instance().findItemByGuid(definition));
         const auto begin = [this, editor, node, definition](NodeContentField field) {
             for (const auto& [key, candidate] : nodeMap_)
                 if (auto* content = qobject_cast<NodeContentEditor*>(candidate->contentWidget()))
@@ -193,21 +192,8 @@ void BlueprintCanvasWidget::installNodeEditor_(NodeItem* node, const BlueprintNo
             if (nodeEditSession_) nodeEditSession_->cancel();
             nodeEditSession_.reset();
             gainEditSession_.reset();
-            auto* item = ProjectManager::instance().findItemByGuid(definition);
-            if (!item) return;
-            const auto& info = node->contentInfo();
-            QVariant value;
-            switch (field) {
-            case NodeContentField::Volume: value = info.volume.value_or(0.0f); break;
-            case NodeContentField::Pitch: value = info.pitch.value_or(0.0f); break;
-            case NodeContentField::OffsetOfStart: value = info.offsetOfStart.value_or(0.0); break;
-            case NodeContentField::Loop: value = info.loopCount.value_or(1); break;
-            default: return;
-            }
-            const auto property = nodeContentProperty(field).field;
-            nodeEditSession_ = std::make_unique<PropertyEditSession>(item, property, value, this,
-                PlatformLocalState::editScope(*ProjectManager::instance().currentProject(), *item,
-                    {PlatformLocalAddress::Kind::Property, property}, PlatformContextService::instance().context()));
+            if (auto* item = ProjectManager::instance().findItemByGuid(definition))
+                nodeEditSession_ = beginNodeFieldEdit(*item, field, node->contentInfo(), this);
         };
         const auto preview = [this](NodeContentField, const QVariant& value) {
             if (nodeEditSession_ && nodeEditSession_->isActive())
@@ -255,7 +241,7 @@ void BlueprintCanvasWidget::installGainEditor_(NodeItem* node)
         auto* proxy = contentEditorPool_->acquire(node->contentInfo(), fields,
             NodeContentEditor::labelWidth(fields), true, {});
         auto* editor = static_cast<NodeContentEditor*>(proxy->widget());
-        tagContentEditor_(editor, routeGainTopicItem_(edgeIndex));
+        tagNodeContentEditor(*editor, routeGainTopicItem_(edgeIndex));
         const auto begin = [this, editor](NodeContentField field) {
             for (const auto& [key, candidate] : nodeMap_)
                 if (auto* content = qobject_cast<NodeContentEditor*>(candidate->contentWidget()))
