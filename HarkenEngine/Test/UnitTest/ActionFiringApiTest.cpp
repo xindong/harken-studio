@@ -29808,6 +29808,104 @@ TEST(ActionFiringApi,
     ExpectAuthoredStopOnlyMatchesNestedVariableControlOuterTarget(true, false);
 }
 
+TEST(ActionFiringApi, EachPlayReadsItsOwnPrecedingVariableWrite) {
+    enum class Order { Interleaved, PlayFirst, WritesFirst };
+    struct Scenario { float initial; unsigned delayMs; Order order = Order::Interleaved; };
+    const Scenario scenarios[] = {{1, 0}, {3, 0}, {1, 80}, {3, 800},
+                                  {3, 0, Order::PlayFirst}, {3, 0, Order::WritesFirst}};
+    for (const auto [initial, delayMs, order] : scenarios) {
+        SCOPED_TRACE(static_cast<int>(order));
+        SCOPED_TRACE(delayMs);
+        SCOPED_TRACE(initial);
+        (void)Vn_Term();
+        VnConfig config = harkentest::MakeNullConfig(2, 64, 48000);
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        harken::Engine* engine = session.Engine();
+        std::vector<float> first(64, 0.25f);
+        std::vector<float> second(128, -0.125f);
+        const VnPCMDesc firstPcm = harkentest::MonoDesc(first, 48000);
+        const VnPCMDesc secondPcm = harkentest::MonoDesc(second, 48000);
+        ASSERT_EQ(VN_OK,
+                  Vn_RegisterPCM(CanonicalActionWorld::kFirstSound, &firstPcm));
+        ASSERT_EQ(VN_OK,
+                  Vn_RegisterPCM(CanonicalActionWorld::kSecondSound,
+                                 &secondPcm));
+        CanonicalActionWorld image(
+            engine->registry.Lookup(CanonicalActionWorld::kFirstSound)
+                .contentRevision,
+            engine->registry.Lookup(CanonicalActionWorld::kSecondSound)
+                .contentRevision);
+        image.MakeSetValueThenImmediateVariableControlPlayAction();
+        image.steps[13] = image.steps[11];
+        image.steps[14] = image.steps[12];
+        image.steps[11].valueBits = std::bit_cast<std::uint32_t>(initial);
+        image.steps[13].valueBits = std::bit_cast<std::uint32_t>(4.0f - initial);
+        auto& action = image.actions[9];
+        image.world.capacity.maxActionStepsPerDefinition = 4;
+        image.world.capacity.maxActionExpandedWork = 4;
+        if (order == Order::PlayFirst) std::swap(image.steps[11], image.steps[12]);
+        if (order == Order::WritesFirst) {
+            image.steps[12] = image.steps[13];
+            image.steps[13] = image.steps[14];
+        }
+        action.stepCount = action.expandedStepOccurrenceCount = order == Order::WritesFirst ? 3 : 4;
+        for (unsigned i = 0; i < action.stepCount; ++i) image.steps[11 + i].authoredEventIndex = i;
+        const auto delay = delayMs * 1000000LL;
+        SetAbsoluteTime(&image.steps[13].delay, delay);
+        SetAbsoluteTime(&image.steps[14].delay, delay);
+        action.directFeatureMask = action.transitiveFeatureMask = delayMs ? 1u : 0u;
+        action.programSemanticFingerprint = harken::ComputeActionProgramFingerprintV1(action);
+        image.world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image.world);
+        ASSERT_EQ(harken::WorldInstallStatus::Ok,
+                  harken::InstallContainerWorldV1(*engine, image.world).status);
+        auto desc = ValidPostDesc();
+        desc.actionId = action.actionStableId;
+        VnActionFiringHandle firing = 0;
+        ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &firing));
+        for (unsigned index = 0; index < action.stepCount; ++index) {
+            if (action.steps[index].opcode != harken::ActionOpcodeV1::Play) continue;
+            if (index == 3 && delayMs != 0) continue;
+            SCOPED_TRACE(index);
+            VnActionStepResult play{};
+            play.structSize = sizeof(play);
+            ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, index, &play));
+            ASSERT_NE(0u, play.producedPlayableInstance);
+            const auto row = std::find_if(engine->playableServices.begin(), engine->playableServices.end(),
+                [&](const auto& candidate) { return candidate.rootInstance == play.producedPlayableInstance; });
+            ASSERT_NE(engine->playableServices.end(), row);
+            const bool firstSound = (initial == 3.0f) == (index < 2);
+            EXPECT_EQ(firstSound ? CanonicalActionWorld::kFirstSound : CanonicalActionWorld::kSecondSound,
+                      row->leaf.stableId);
+        }
+        const unsigned onset = engine->config.publishLeadQuanta * 64;
+        const unsigned positive = onset + (initial == 3 ? 0 : 48 * delayMs);
+        const unsigned negative = onset + (initial == 1 ? 0 : 48 * delayMs);
+        std::vector<int> signs;
+        for (unsigned block = 0; block < 16 + 48 * delayMs / 64; ++block) {
+            ASSERT_EQ(VN_OK, Vn_Update());
+            engine->nullBackend.Pump(1);
+            auto* pcm = engine->nullBackend.LastBlock();
+            for (unsigned frame = 0; frame < 64; ++frame) {
+                const auto sample = pcm[frame * engine->nullBackend.Channels()];
+                signs.push_back((sample > 0.001f) - (sample < -0.001f));
+            }
+        }
+        std::vector<int> expected(signs.size());
+        std::fill_n(expected.begin() + negative, second.size(), -1);
+        if (order != Order::WritesFirst) std::fill_n(expected.begin() + positive, first.size(), 1);
+        EXPECT_EQ(expected, signs);
+        VnActionFiringInfo info{};
+        info.structSize = sizeof(info);
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+        EXPECT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, info.state);
+        EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+        EXPECT_EQ(VN_ACTION_TERMINAL_NATURAL, info.terminalReason);
+        EXPECT_EQ(action.stepCount, info.directStepTerminalCount);
+        EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    }
+}
+
 TEST(ActionFiringApi,
      ImmediateVariableControlPlayUsesEarlierPreparedSetValue) {
     (void)Vn_Term();
