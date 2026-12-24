@@ -57,6 +57,7 @@ public:
         bool canYield = false;
         bool internal = false;
         bool directTransfer = false;
+        bool directReplace = false;
     };
 
     struct FreeRender {

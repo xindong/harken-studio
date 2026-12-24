@@ -162,6 +162,29 @@ TEST(VoiceManager, OngoingCompetitionRequiresStrictImprovementAndAnExactVirtualH
     EXPECT_EQ(Manager::DecisionKind::Refuse, decide(1).kind);
 }
 
+TEST(VoiceManager, TerminalOnlyDirectVoiceRequiresAnEligibleStartWithRoomForItsFade) {
+    Manager manager(1, 2);
+    auto incumbent = Candidate(0, 7, 128, 11, -20.0);
+    incumbent.directReplace = true;
+    auto request = Request(128, 0.0);
+    request.kind = Manager::RequestKind::PlayableStart;
+    const auto decide = [&] {
+        return manager.Decide(request, true, true, -60.0, 1, {}, &incumbent, 1).kind;
+    };
+    EXPECT_EQ(Manager::DecisionKind::ReplaceRender, decide());
+    request.canWaitForFade = false;
+    EXPECT_EQ(Manager::DecisionKind::Refuse, decide());
+    request.canWaitForFade = true;
+    request.priority = 127;
+    EXPECT_EQ(Manager::DecisionKind::Refuse, decide());
+    request.priority = 129;
+    request.kind = Manager::RequestKind::Rebalance;
+    EXPECT_EQ(Manager::DecisionKind::Refuse, decide());
+    request.kind = Manager::RequestKind::PlayableStart;
+    incumbent.protection = Manager::Protection::Protected;
+    EXPECT_EQ(Manager::DecisionKind::Refuse, decide());
+}
+
 TEST(VoiceManager, StagedVirtualBudgetCountsOncePerBatchAndResetsOnRollback) {
     Manager manager(1, 3);
     unsigned scans = 0;

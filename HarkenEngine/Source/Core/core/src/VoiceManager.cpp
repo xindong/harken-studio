@@ -70,7 +70,8 @@ VoiceManager::Decision VoiceManager::Decide(
         }
         // Raw-to-raw reservations reuse a source row. Other requests can
         // keep the source identity and hand off just its rendering budget.
-        if (residentRequest && !candidate.internal && !candidate.directTransfer) continue;
+        if (residentRequest && !candidate.internal && !candidate.directTransfer &&
+            !candidate.directReplace) continue;
         if (!request.canWaitForFade && !(parkingEnabled && mayYield(candidate))) continue;
         // A returning pressure victim must win on its merits. In particular,
         // "oldest" cannot make two equal voices trade places on every update.

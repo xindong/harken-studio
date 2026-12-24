@@ -603,8 +603,12 @@ static bool GatherStealCandidates(harken::Engine& engine) {
             const bool streamWait = facts.isStream && facts.canWaitForStream &&
                 engine.config.audibilityParkEnabled && facts.renderHandle == render;
             candidate.canYield = resident && (facts.canVirtualize || streamWait);
-            candidate.directTransfer = (rawPcm || (!internal && streamWait)) && engine.voices.CanYieldRender(render) &&
-                !engine.variables.HasNativePublicationHold(render) &&
+            const bool direct = (rawPcm || (!internal && streamWait)) && engine.voices.CanYieldRender(render) &&
+                !engine.variables.HasNativePublicationHold(render);
+            // A direct PCM insert prevents a resumable exchange. It does not
+            // prevent the original chain from finishing a terminal fade.
+            candidate.directReplace = direct && rawPcm;
+            candidate.directTransfer = direct &&
                 std::all_of(engine.effectSlotTypes[slot].begin(), engine.effectSlotTypes[slot].end(),
                     [](auto type) { return type == harken::kEffectTypeNone; });
             candidate.residency = facts.isStream ? Manager::Residency::RenderRequired
@@ -1978,6 +1982,7 @@ static bool CollectResidentRequests(harken::Engine& engine) {
                     VnNotification note{};
                     note.type = parked ? VN_NOTIFY_VOICE_PARKED : VN_NOTIFY_VOICE_RETURNED;
                     note.voiceHandle = handle;
+                    note.blockTimestamp = pool.RenderTransitionBlock(source);
                     engine.logicNotifications.Push(note);
 #if HARKEN_ENGINE_DEV
                     harken::MonitorLifecycleFacts observed{};

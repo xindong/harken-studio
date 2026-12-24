@@ -301,6 +301,7 @@ public:
     bool HasRender(VnVoiceHandle source) const noexcept;
     bool CanYieldRender(VnVoiceHandle source) const noexcept;
     bool IsVirtual(VnVoiceHandle source) const noexcept;
+    std::uint64_t RenderTransitionBlock(VnVoiceHandle source) const noexcept;
     bool YieldRender(VnVoiceHandle source) noexcept;
     bool RestoreRender(VnVoiceHandle source, VnVoiceHandle incumbent) noexcept;
     std::uint32_t RenderCapacity() const noexcept { return m_renderCapacity; }
@@ -1158,6 +1159,9 @@ private:
     struct alignas(64) Slot {
         // Written and inspected only by the logic owner.
         std::uint32_t renderSeat = UINT32_MAX;
+        // Published before seat.current so late logic updates report the
+        // actual handoff block, even if the seat subsequently changes again.
+        std::atomic<std::uint64_t> renderTransitionBlock{0};
         StreamWait streamWait;
         // Audio-owned scratch accounting. A split seat is charged once.
         mutable std::uint64_t renderBytes = 0;
@@ -1444,7 +1448,8 @@ private:
     void ReserveRender(std::uint32_t index, VnVoiceHandle source) noexcept;
     void WithdrawRender(Slot& slot, VnVoiceHandle source) noexcept;
     void PlanRenderGrants(std::uint32_t blockFrames, bool collective) noexcept;
-    bool CommitRenderGrants(BlockArena& arena, std::uint32_t blockFrames) noexcept;
+    bool CommitRenderGrants(BlockArena& arena, std::uint32_t blockFrames,
+                            std::uint64_t blockIndex) noexcept;
     void BudgetRenderSeats(std::uint32_t blockFrames) const noexcept;
     std::uint64_t RenderBytes(const Slot& slot, std::uint32_t blockFrames) const noexcept;
 

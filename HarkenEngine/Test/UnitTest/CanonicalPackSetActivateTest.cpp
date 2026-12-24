@@ -4841,12 +4841,15 @@ TEST(CanonicalPackSetActivate, TerminalStealReportsCapacityOnlyToTheDisplacedAct
 
 TEST(CanonicalPackSetActivate, CrossOwnerTerminalStealFadesAndNotifiesOnlyTheVictim) {
     using namespace packstream;
-    for (auto policy : {1u, 2u}) for (bool rawFirst : {false, true}) {
+    for (auto policy : {1u, 2u}) for (unsigned scenario : {0u, 1u, 2u, 3u}) {
+        const bool rawFirst = scenario != 0;
+        const bool effect = scenario >= 2;
+        SCOPED_TRACE(scenario);
         SCOPED_TRACE(policy);
         SCOPED_TRACE(rawFirst);
         auto config = CanonicalActivationConfig(1, 256, 48000);
         config.maxParkedVoices = 1;
-        config.audibilityParkEnabled = 0;
+        config.audibilityParkEnabled = scenario == 3;
         config.voiceStealPolicy = policy;
         std::vector<VnVoiceHandle> stolen;
         config.notificationUserData = &stolen;
@@ -4872,8 +4875,14 @@ TEST(CanonicalPackSetActivate, CrossOwnerTerminalStealFadesAndNotifiesOnlyTheVic
             return direct ? harkentest::PlayRaw(&play, &raw) : Vn_PostAction(&post, &firing);
         };
         ASSERT_EQ(VN_OK, start(rawFirst));
+        if (effect) {
+            const VnGainDesc gain{sizeof(VnGainDesc)};
+            ASSERT_EQ(VN_OK, Vn_SetVoiceEffect(raw, 0, VN_EFFECT_GAIN,
+                reinterpret_cast<const VnEffectDesc*>(&gain)));
+        }
         harkentest::Capture captured;
         PumpFiring(engine, 4, captured);
+        if (effect) ASSERT_EQ(1u, engine->effectBank.InUseOf(VN_EFFECT_GAIN));
         ASSERT_EQ(VN_OK, start(!rawFirst));
         PumpFiring(engine, 8, captured);
         EXPECT_EQ(1u, engine->voiceStolenCount);
@@ -4895,6 +4904,7 @@ TEST(CanonicalPackSetActivate, CrossOwnerTerminalStealFadesAndNotifiesOnlyTheVic
         EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
         EXPECT_EQ(0u, engine->voices.ActiveCount());
         EXPECT_EQ(0u, engine->sourceTerminals.OccupiedCount());
+        EXPECT_EQ(0u, engine->effectBank.InUseOf(VN_EFFECT_GAIN));
         EXPECT_FALSE(engine->runtimeRecreateRequired);
     }
 }
@@ -5184,8 +5194,28 @@ TEST(CanonicalPackSetActivate, RawAndPostedSourcesTradeOneRenderSeatWithoutResta
         auto* voice = engine->voices.Resolve(original);
         ASSERT_NE(nullptr, voice);
         const auto position = voice->resampler.SourceFrame();
+        // Delay observation after the actual audio handoff. The timestamp
+        // must identify the transition, not the update draining the queue.
+        const auto pumpTransition = [&](bool parking, unsigned blocks) {
+            std::uint64_t changed = UINT64_MAX;
+            for (unsigned n = 0; n < blocks; ++n) {
+                const auto block = engine->mixer.BlocksRendered();
+                harkentest::PumpAndCapture(engine, 1, captured);
+                if (changed == UINT64_MAX && (parking ? engine->voices.IsVirtual(original)
+                                                      : engine->voices.CanYieldRender(original))) {
+                    changed = block;
+                    if (n + 1 < blocks) continue;
+                }
+                ASSERT_EQ(VN_OK, Vn_Update());
+            }
+            ASSERT_NE(UINT64_MAX, changed);
+            if (rawFirst) {
+                ASSERT_FALSE(notes.history.empty());
+                EXPECT_EQ(changed, notes.history.back().blockTimestamp);
+            }
+        };
         ASSERT_EQ(VN_OK, start(!rawFirst));
-        PumpFiring(engine, 4, captured);
+        ASSERT_NO_FATAL_FAILURE(pumpTransition(true, 4));
         ASSERT_TRUE(engine->voices.IsVirtual(original));
         notes.Check(rawFirst ? raw : 0, false);
         ASSERT_EQ(1u, engine->voices.ActiveCount());
@@ -5193,7 +5223,7 @@ TEST(CanonicalPackSetActivate, RawAndPostedSourcesTradeOneRenderSeatWithoutResta
         EXPECT_EQ(0u, engine->voiceStolenCount);
         if (rawFirst) ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
         else ASSERT_EQ(VN_OK, Vn_Stop(raw, 0));
-        PumpFiring(engine, 8, captured);
+        ASSERT_NO_FATAL_FAILURE(pumpTransition(false, 8));
         ASSERT_TRUE(engine->voices.CanYieldRender(original));
         EXPECT_EQ(position + 12 * 256, voice->resampler.SourceFrame());
         EXPECT_EQ(1u, engine->voiceReturnedCount);
