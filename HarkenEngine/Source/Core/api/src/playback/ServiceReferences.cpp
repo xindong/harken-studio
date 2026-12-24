@@ -16,7 +16,7 @@ bool Engine::CapturePendingQueueSourceIdentity(const EnginePlayableServiceRow& m
     const SourceTerminalRecord& source, EngineTimelineVoiceInstallIdentity* out) noexcept {
     if (out == nullptr || !member.queueTimingPending || !member.InvocationValid() ||
         member.PendingImmediateCohortRoot() == 0 ||
-        member.PendingImmediateCohortRoot() != member.Invocation().actionFiring ||
+        !actionFirings.BelongsToTree(member.PendingImmediateCohortRoot(), member.Invocation().actionFiring) ||
         !source.occupied || source.controller != member.rootInstance ||
         sourceTerminals.At(playableInstances.SourceRetirementSlot(source.leaf)) != &source ||
         ResolveSourceResourceOwner(source.resourceOwner) != &member ||

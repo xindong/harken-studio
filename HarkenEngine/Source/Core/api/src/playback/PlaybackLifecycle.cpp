@@ -169,10 +169,8 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
     const auto* privateAttempt = FindImmediateEntryAttempt(
         engine, row.PendingImmediateCohortRoot());
     // The original replacement owner retains these controllers until their old Sources and fences return.
-    const auto* retirementAttempt = privateAttempt != nullptr ? privateAttempt : row.InvocationValid()
-        ? FindImmediateEntryAttempt(engine, row.Invocation().actionFiring) : nullptr;
-    if (retirementAttempt != nullptr &&
-        PendingVariableGroupOwnsNestedService(engine, row, *retirementAttempt)) return RowStep::Next;
+    if (privateAttempt != nullptr &&
+        PendingVariableGroupOwnsNestedService(engine, row, *privateAttempt)) return RowStep::Next;
     if (privateAttempt != nullptr &&
         privateAttempt->privateCleanupPhase !=
             harken::InitialQueuePrivateCleanupPhase::None &&
@@ -180,7 +178,7 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
             harken::InitialQueuePrivateCleanupPhase::Finished) return RowStep::Next;
     // Unrelated pending roots do not require this source's generic reconciliation.
     if (engine.activeImmediateEntryAttemptCount != 0 &&
-        privateAttempt == nullptr && retirementAttempt == nullptr &&
+        privateAttempt == nullptr &&
         ServiceStartedRootSoundWithoutPendingWork(engine, row)) return RowStep::Next;
     if (row.pendingImmediateEntry &&
         row.phase == harken::EnginePlayableStartPhase::Cancelling) {
@@ -300,8 +298,7 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
                 row.immediateLane.Valid() && privateAttempt != nullptr && row.InvocationValid() &&
                 privateAttempt->initialService == row.identity &&
                 privateAttempt->initialInvocationGeneration == row.invocationGeneration &&
-                privateAttempt->root == row.PendingImmediateCohortRoot() &&
-                row.Invocation().actionFiring == privateAttempt->root &&
+                row.BelongsToImmediateCohort(privateAttempt->root) &&
                 privateAttempt->lane.slot == row.immediateLane.slot &&
                 privateAttempt->lane.generation == row.immediateLane.generation &&
                 privateAttempt->privateVcProducerCount == 0u &&

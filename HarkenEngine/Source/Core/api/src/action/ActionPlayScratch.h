@@ -747,6 +747,7 @@ public:
     // Remains set after a VariableControl play commits so a later sibling
     // failure can still select the VC-specific rollback path.
     bool variableControlCommitted = false;
+    bool plainStartCancelled = false;
     bool prepared = false;
 
     // A deferred Container may select a VC below its authored root. Only

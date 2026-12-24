@@ -1,4 +1,5 @@
 #include "Common/MusicScore.h"
+#include "DeviceBackend.h"
 #include "container/MusicRuntime.h"
 #if HARKEN_ENGINE_DEV
 #include <harken/HarkenDevelopment.h>
@@ -6,6 +7,52 @@
 
 namespace {
 using namespace harkentest::musichost;
+
+TEST(MusicTransitionHost, FirstMusicAfterIdleStartsAtDeviceAcknowledgement) {
+    Host host;
+    ScoreBuilder score(host.pack);
+    host.pack.rootId = score.Group({score.Sound(.04, .125f, 0), score.Sound(.04, -.125f, 0)}, {}, {}).stableId;
+    ASSERT_TRUE(host.pack.Build());
+    harken::DeviceBackendTestState device{};
+    harken::SetDeviceBackendTestState(&device);
+    struct ResetDevice {
+        ~ResetDevice() { harken::SetDeviceBackendTestState(nullptr); }
+    } reset;
+    auto config = HostConfig();
+    config.deviceMode = VN_DEVICE_REAL;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    ASSERT_NE(nullptr, engine);
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(host.pack, report));
+
+    // Let the device outrun the idle window without a control update.
+    std::array<float, 4 * block * 2> burst{};
+    for (unsigned i = 0; i < 32; ++i)
+        ASSERT_TRUE(engine->device.PumpCallbackForTests(burst.data(), 4 * block));
+    const auto rendered = engine->mixer.BlocksRendered();
+    const auto target = engine->device.EarliestAcknowledgedStartQuantum();
+    ASSERT_EQ(rendered + 8, target);
+    ASSERT_LT(engine->timelinePool.WindowEndFrame(), rendered * block);
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = host.pack.actionId;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &host.firing));
+    EXPECT_LT(engine->timelinePool.PublishCutoffFrame(), target * block);
+    for (unsigned i = 0; i < 48; ++i) {
+        ASSERT_EQ(VN_OK, Vn_Update());
+        ASSERT_TRUE(engine->device.PumpCallbackForTests(host.output.data(), block));
+        for (unsigned j = 0; j < block; ++j) host.pcm.push_back(host.output[2 * j]);
+    }
+    ASSERT_EQ(VN_OK, Vn_Update());
+    const auto start = (target - rendered) * block;
+    EXPECT_EQ(start, host.Onset());
+    EXPECT_EQ(frame(.08), host.Audible());
+    for (auto i = start; i < start + frame(.08); ++i)
+        ASSERT_TRUE(i < start + frame(.04) ? host.pcm[i] > .01f : host.pcm[i] < -.01f) << i;
+    host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+}
 
 TEST(MusicTransitionHost, ResidentSegmentPlaysThroughRealPackActionAndClip) {
     Host host;

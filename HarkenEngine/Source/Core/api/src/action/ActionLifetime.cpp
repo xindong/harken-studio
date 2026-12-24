@@ -389,7 +389,7 @@ void Engine::ConsumeOriginalDeferredPackPreparation(EngineActionDeferredScratch&
 
 bool Engine::BindOriginalDeferredPlayAttempt(EngineActionPlayStorage& storage,
     ActionDeferredRecordToken token, const PackPartitionLease& lease) noexcept {
-    if (!MatchesOriginalDeferredPackRecord(token)) return true;
+    if (!MatchesOriginalDeferredPackRecord(token)) return false;
     auto& original = originalDeferredPackHolders[token.slot];
     if (!original.original_.Valid() || original.transferred_ || original.returned_ ||
         actionDeferredRecords.State(token) != ActionDeferredRecordState::Claimed ||

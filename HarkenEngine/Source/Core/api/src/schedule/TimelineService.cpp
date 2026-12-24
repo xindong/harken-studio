@@ -184,7 +184,7 @@ void TimelineServiceCoordinator::Service() {
     if (fixedPlayQuotaQuantum_ != observedAudioSequence) {
         fixedPlayQuotaQuantum_ = observedAudioSequence;
         fixedPlayBeforeDeadlineUsed_ = false;
-        fixedPlayExpiredUsed_ = false;
+        expiredActionsUsed_ = 0;
     }
 
     // With no retained programs or deferred claims, the current owners already
@@ -578,13 +578,14 @@ void TimelineServiceCoordinator::Service() {
     };
     if (!engine_.runtimeTransportResetActive && engine_.actionDeferredRecords.LiveCount() != 0) {
         refreshOpeningPlays();
-        for (const harken::FixedPlayClaimMode mode :
-             {harken::FixedPlayClaimMode::BeforeDeadline,
-              harken::FixedPlayClaimMode::Expired}) {
-            bool& used = mode == harken::FixedPlayClaimMode::BeforeDeadline
-                             ? fixedPlayBeforeDeadlineUsed_
-                             : fixedPlayExpiredUsed_;
-            if (used) continue;
+        // The publication window can be pinned by the very action that needs
+        // retrying. Pace expiry by rendered blocks, independently of that window.
+        constexpr std::uint32_t expiredBudget = 32;
+        bool tryBeforeDeadline = !fixedPlayBeforeDeadlineUsed_;
+        while (tryBeforeDeadline || expiredActionsUsed_ < expiredBudget) {
+            const auto mode = tryBeforeDeadline ? harken::FixedPlayClaimMode::BeforeDeadline
+                                                : harken::FixedPlayClaimMode::Expired;
+            tryBeforeDeadline = false;
             harken::DeferredIntentClaim claim{};
             harken::ActionDeferredPairState faultState{};
             const harken::FixedPlayClaimStatus claimStatus =
@@ -598,8 +599,14 @@ void TimelineServiceCoordinator::Service() {
                 recordPairFault(nullptr, &faultState);
                 return;
             }
-            if (claimStatus == harken::FixedPlayClaimStatus::None) continue;
-            used = true;
+            if (claimStatus == harken::FixedPlayClaimStatus::None) {
+                if (mode == harken::FixedPlayClaimMode::BeforeDeadline) continue;
+                break;
+            }
+            if (mode == harken::FixedPlayClaimMode::BeforeDeadline)
+                fixedPlayBeforeDeadlineUsed_ = true;
+            else
+                ++expiredActionsUsed_;
             const harken::TimelineDeferredMaterializeStatus result =
                 MaterializeActionDeferredClaim(
                     engine_, claim, observedAudioSequence, &blockingFrame);

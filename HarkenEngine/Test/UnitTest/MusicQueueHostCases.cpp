@@ -1959,7 +1959,7 @@ TEST(MusicQueueHost, Case4FixedChoosesAtOnsetAndFreezesAfterEntry) {
     Host host;
     QueueScore score{host.pack};
     auto intro = score.Tone(2, .125f, 0);
-    auto zone = score.Match({score.Tone(3, .25f, 0), score.Tone(3, 0, .375f)});
+    auto zone = score.Match({score.Tone(3, .25f, 0), score.Part(3, 0, .25, 0, .375f)});
     score.Queue({intro, zone, score.Tone(1, .5f, 0)});
     harkentest::EngineSession session(HostConfig());
     ASSERT_EQ(VN_OK, session.InitResult());
@@ -1974,7 +1974,9 @@ TEST(MusicQueueHost, Case4FixedChoosesAtOnsetAndFreezesAfterEntry) {
     CheckSample(host, first + Frames(2) - 1, .125f, 0);
     CheckSample(host, first + Frames(2), 0, .375f);
     CheckSample(host, first + Frames(4), 0, .375f);
-    CheckSample(host, first + Frames(5), .5f, 0);
+    CheckSample(host, first + Frames(5), .5f, .375f);
+    CheckSample(host, first + Frames(5.25) - 1, .5f, .375f);
+    CheckSample(host, first + Frames(5.25), .5f, 0);
     CheckSample(host, first + Frames(6), 0, 0);
     ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
 }

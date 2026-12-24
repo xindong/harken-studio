@@ -20,7 +20,7 @@
 | 值 | 名称 | 含义 |
 |---:|---|---|
 | -300 | `VN_NO_VOICE` | 声部容量耗尽 |
-| -301 | `VN_BACKPRESSURE` | 请求暂未接受，可重试 |
+| -301 | `VN_BACKPRESSURE` | 请求暂未接受，可重试。已受理的 Action 如果某一步以 -301（VN_BACKPRESSURE）失败，该步骤已结束，可能是容量不足或错过执行期限，不能据此重试整个 Action。 |
 | -302 | `VN_IN_USE` | 资源被占用 |
 | -303 | `VN_NOT_INITIALIZED` | 运行时未初始化 |
 | -304 | `VN_ALREADY_INITIALIZED` | 运行时已初始化 |

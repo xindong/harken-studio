@@ -75,6 +75,10 @@ struct ActionDeferredRecord {
     std::uint32_t pendingPlayStepIndex = UINT32_MAX;
     std::shared_ptr<const DeferredSoundGroup> soundGroup;
     std::shared_ptr<const DeferredPlayInputs> playInputs;
+
+    bool TracksPendingStops() const noexcept {
+        return pendingMediaEntry || (playInputs && !playInputs->stops.empty());
+    }
 };
 
 enum class ActionDeferredRecordState : std::uint8_t {

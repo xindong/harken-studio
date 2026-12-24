@@ -617,7 +617,7 @@ RowStep ObservePlaybackMembers(PlaybackVisit& visit) noexcept {
                 row.HasFeatureArrays() && row.QueuePayload().initialQueueEntryAttemptGeneration != 0 &&
                 row.initialQueueEntryDecision.Valid() &&
                 row.PendingImmediateCohortRoot() != 0 && row.InvocationValid() &&
-                row.Invocation().actionFiring == row.PendingImmediateCohortRoot() &&
+                row.Invocation().actionFiring != 0 &&
                 engine.playablePartitions.Owns(row.partition, row.identity) &&
                 observation.startedBlockSequence == 0 &&
                 observation.state != harken::ArmState::Tombstoned) {

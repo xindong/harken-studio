@@ -15,6 +15,10 @@ bool PrepareGenericQueueCurrent(
     harken::EngineFrontierQueueOwnerContext& queueOwner,
     bool prepareSignalOnlyCurrent, ImmediateActionPlan* initialPlan = nullptr) noexcept;
 
+// Compares addresses only, so it stays valid for entries whose record is gone.
+bool BorrowsInitialQueueCurrentFrom(const harken::EngineInitialQueueEntryDecisionOwner& owner,
+    const harken::EngineActionPlayStorage& storage) noexcept;
+
 harken::EngineFrontierQueueCurrentOwnerContext* ResolveBorrowedInitialQueueCurrent(
     harken::Engine& engine, const harken::EngineInitialQueueEntryDecisionOwner& owner) noexcept;
 

@@ -1426,8 +1426,8 @@ bool Engine::MatchesRegisteredPendingVariableCohortReprepare(const EngineActionP
             original.reference_.invocationGeneration != row.invocationGeneration ||
             !MatchesOriginalPlayableServiceLifetime(group.service) || service.token != row.identity ||
             service.owner != row.ownerInstance || service.epoch != row.ownerEpoch ||
-            service.invocationGeneration != row.invocationGeneration || !row.InvocationValid() ||
-            row.Invocation().actionFiring != attempt.root || row.PendingImmediateCohortRoot() != attempt.root ||
+            service.invocationGeneration != row.invocationGeneration ||
+            !row.BelongsToImmediateCohort(attempt.root) ||
             !playableInstances.IsOriginalLifetimePinFor(group.root, row.rootInstance) ||
             !playableInstances.IsOriginalLifetimeCurrent(group.root)) return false;
         const auto* successor = next.Valid() ? FindFrontierAttempt(*this, next) : nullptr;

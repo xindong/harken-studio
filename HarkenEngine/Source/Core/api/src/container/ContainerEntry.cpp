@@ -1410,6 +1410,7 @@ bool PrepareStaticScheduleExecution(
     row->pendingDirectStartBinding = context.directRoot && !markerOnly;
     row->pendingDirectEntryFrame = row->pendingDirectStartBinding ? baseStartFrame : 0;
     row->pendingImmediateEntry = pendingImmediateEntry;
+    if (pendingImmediateEntry) engine.SetPlayableServiceCohortRoot(*row, context.rootHandle);
     SetPendingImmediateEntryWork(engine, *row, pendingImmediateEntry || row->queueTimingPending);
     row->pendingFutureCount = markerOnly ? 1u : materialized.leafCount;
     row->startFrame = markerOnly

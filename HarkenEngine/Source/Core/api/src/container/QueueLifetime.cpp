@@ -482,7 +482,7 @@ bool Engine::BorrowOriginalQueueFutureGroup(const EnginePlayableServiceReference
         !sameDecision(identity.decision, row->queueArrivalDecision)) return false;
     const auto& original = originalQueueGroupHolders[identity.committedRow];
     return timelinePool.IsOriginalQueueFutureGroupRegistrationFor(original, identity,
-            row->Invocation().actionFiring) && original.BorrowLifetime(out);
+            row->PendingImmediateCohortRoot()) && original.BorrowLifetime(out);
 }
 
 bool Engine::PrepareBusDefinitionCapacity(std::uint64_t required) noexcept {
