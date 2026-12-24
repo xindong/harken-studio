@@ -287,7 +287,7 @@ void ServiceMusicControls(harken::Engine& engine) noexcept {
 }
 
 VnResult ControlMusicAction(harken::Engine& engine, const VnMusicActionControlV1& desc,
-    VnMusicActionStatusV1& status) noexcept try {
+    VnMusicActionStatusV1& status, std::uint64_t blocks) noexcept try {
     harken::ActionFiringSnapshot firing{};
     if (!engine.actionFirings.Capture(desc.firing, &firing)) return VN_STALE_HANDLE;
     if (firing.parent || firing.state != harken::ActionFiringState::Active) return VN_IN_USE;
@@ -296,7 +296,7 @@ VnResult ControlMusicAction(harken::Engine& engine, const VnMusicActionControlV1
     if (desc.command != VN_MUSIC_ACTION_QUERY) ObserveMusicAudio(engine);
     std::vector<Tree*> trees;
     const Tree* unsettled = nullptr;
-    const auto frame = MixFrame(engine);
+    const auto frame = blocks * engine.config.blockFrames;
     for (auto& tree : session.trees) {
         if (!tree->activated || tree->cancelled ||
             !engine.actionFirings.BelongsToTree(desc.firing, tree->plan.origin.identity.firing)) continue;

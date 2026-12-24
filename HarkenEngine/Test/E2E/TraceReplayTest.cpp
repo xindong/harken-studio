@@ -3501,7 +3501,7 @@ TEST(TraceReplayE2E, MusicQueryMismatchAndMalformedRecordsFailReplay) {
     }
 }
 
-TEST(TraceReplayE2E, MusicStaleQueryAndSeekReplayWithoutPost) {
+TEST(TraceReplayE2E, MusicNeverIssuedFiringIsExplicitlySkipped) {
     const auto path = TempPath("music_stale.vtrc");
     {
         EngineSession session(MakeNullConfig());
@@ -3518,14 +3518,62 @@ TEST(TraceReplayE2E, MusicStaleQueryAndSeekReplayWithoutPost) {
     }
     const auto run = RunHost("trace-replay " + path);
     ASSERT_EQ(0, run.exitCode) << run.output;
+    EXPECT_NE(std::string::npos, run.output.find("2 unreplayable skipped")) << run.output;
+}
+
+TEST(TraceReplayE2E, MusicReplayUsesPublishedClockAndReleasedFiringIdentity) {
+    using namespace harkentest::musichost;
+    const auto path = TempPath("music_clock_and_release.vtrc");
+    {
+        Host host;
+        host.pack.MakeSegment(Fixture::Stereo(rate, .25f, 0));
+        auto config = HostConfig();
+        config.deviceMode = VN_DEVICE_NULL;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto* engine = session.Engine();
+        ASSERT_EQ(VN_OK, Vn_TraceStart(path.c_str()));
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        auto pump = [&] {
+            engine->nullBackend.Pump(1);
+            ASSERT_EQ(VN_OK, Vn_Update());
+        };
+        for (int i = 0; i < 16; ++i) pump();
+        VnMusicActionControlV1 desc{sizeof(desc), VN_MUSIC_ACTION_QUERY, host.firing, 0};
+        VnMusicActionStatusV1 status{};
+        status.structSize = sizeof(status);
+        ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&desc, &status));
+        const auto before = status.positionFrame;
+        // Model the interval between snapshot publication and the mixer counter store.
+        auto& snapshots = const_cast<harken::SnapshotBuffer&>(engine->mixer.Snapshots());
+        harken::SnapshotPayload published{};
+        ASSERT_TRUE(snapshots.Capture(published));
+        ASSERT_EQ(engine->mixer.BlocksRendered(), published.blocksRendered);
+        ++published.blocksRendered;
+        snapshots.BeginWrite() = published;
+        snapshots.EndWrite();
+        ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&desc, &status));
+        EXPECT_EQ(before + config.blockFrames, status.positionFrame);
+        pump();
+        ASSERT_EQ(VN_OK, Vn_StopActionFiring(host.firing, 0));
+        for (int i = 0; i < 24; ++i) pump();
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(host.firing));
+        ASSERT_EQ(VN_STALE_HANDLE, Vn_ControlMusicAction(&desc, &status));
+        desc.command = VN_MUSIC_ACTION_SEEK;
+        desc.positionFrame = (1ULL << 32) + 16000;
+        ASSERT_EQ(VN_STALE_HANDLE, Vn_ControlMusicAction(&desc, &status));
+        ASSERT_EQ(VN_OK, Vn_TraceStop());
+    }
+    const auto run = RunHost("trace-replay " + path);
+    ASSERT_EQ(0, run.exitCode) << run.output;
     EXPECT_NE(std::string::npos, run.output.find("(2 non-OK)")) << run.output;
-    EXPECT_NE(std::string::npos, run.output.find("music_commands=1 music_queries=1")) << run.output;
+    EXPECT_NE(std::string::npos, run.output.find("music_commands=1 music_queries=3")) << run.output;
     auto bytes = ReadFileBytes(path);
     ApiRecordLocation query;
-    ASSERT_TRUE(FindApiRecord(bytes, harken::kTraceCallControlMusicAction, 0, &query));
-    const std::int32_t success = VN_OK;
-    ASSERT_TRUE(PatchApiPayload(&bytes, query, 28, &success, sizeof(success)));
-    const auto wrong = RunMutatedTrace(bytes, "music_unmapped_success.vtrc");
+    ASSERT_TRUE(FindApiRecord(bytes, harken::kTraceCallControlMusicAction, 2, &query));
+    const std::uint64_t unknown = UINT64_MAX;
+    ASSERT_TRUE(PatchApiPayload(&bytes, query, 8, &unknown, sizeof(unknown)));
+    const auto wrong = RunMutatedTrace(bytes, "music_unmapped_stale.vtrc");
     EXPECT_EQ(1, wrong.exitCode) << wrong.output;
 }
 

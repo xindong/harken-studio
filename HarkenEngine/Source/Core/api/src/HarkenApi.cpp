@@ -567,12 +567,17 @@ VnResult Vn_ControlMusicAction(const VnMusicActionControlV1* desc,
         const bool query = desc->command == VN_MUSIC_ACTION_QUERY;
         auto trace = query ? harken::detail::TraceQuery(engine, call)
                            : harken_api::TraceStateful(engine, call);
+        const auto blocks = trace.JournaledBlocksOr(engine->mixer.BlocksRendered());
         trace.U32(1).U64(desc->firing).U32(desc->command).U64(desc->positionFrame);
         const auto result = [&]() -> VnResult {
             if (engine->runtimeRecreateRequired) return VN_DEVICE_ERROR;
             if (harken::detail::CanonicalSetMutationBlocked()) return VN_IN_USE;
-            return harken_api::ControlMusicAction(*engine, *desc, *outStatus);
+            return harken_api::ControlMusicAction(*engine, *desc, *outStatus, blocks);
         }();
+        // Generation zero is never issued by PostAction. Preserve the failed
+        // call for diagnostics without creating a replay identity for it.
+        if (result == VN_STALE_HANDLE && !(desc->firing >> harken::kActionFiringSlotBits))
+            trace.MarkUnreplayable();
         trace.U32(static_cast<std::uint32_t>(harken::detail::NormalizeApiResult(result)));
         if (result == VN_OK) {
             // Acceptance and the observed transport outcome can differ.
