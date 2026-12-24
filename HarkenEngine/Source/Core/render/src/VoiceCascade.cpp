@@ -1042,7 +1042,8 @@ bool PrepareVoiceCascade(VoiceRenderContext& ctx, BlockArena& arena,
     ctx.cascade.borrowed = {};
     ctx.cascade.plainPcmCandidate = false;
     ctx.logicalSourceOutputFramesThisBlock = 0;
-    if (ctx.phase == SourcePhase::Done && ctx.musicTerminal != SourceTerminalKind::None) {
+    if (ctx.phase == SourcePhase::Done && (ctx.musicTerminal != SourceTerminalKind::None ||
+        (ctx.timelineGated && ctx.stagedPlaybackEnd != SourceTerminalKind::None))) {
         // A contended arm must retain its original terminal receipt. Never
         // consume a late timeline Start while waiting to return the row.
         ctx.lastResult = StageResult{0, SourcePhase::Done};

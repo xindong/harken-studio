@@ -5347,15 +5347,45 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
             signals->SelectPreparedSoundRouting(singleStageMembers);
         }
         if (signals != nullptr && signalBuses != nullptr) signals->SelectPreparedBusRouting(*signalBuses);
-        if (signals != nullptr && signals->NeedsBlockRouting() &&
-            (signalBuses == nullptr || !signals->ReserveRouting(*signalBuses, arena, members, pathRows, sendCount))) {
-            outcome.signalFailed = true;
-            signals->Invalidate();
-            return outcome;
-        }
-        if (!CommitRenderGrants(arena, blockFrames)) {
+        const bool routingReady = !signals || !signals->NeedsBlockRouting() ||
+            (signalBuses && signals->ReserveRouting(*signalBuses, arena, members, pathRows, sendCount));
+        if (!routingReady || !CommitRenderGrants(arena, blockFrames)) {
             outcome.signalFailed = true;
             if (signals) signals->Invalidate();
+            // A submitted timeline Start is a one-shot event. After the
+            // executor consumes it, waiting for the next span would leak
+            // the gate forever. End the missed source without touching the
+            // incumbent. Future and explicitly deferred starts still wait.
+            for (std::uint32_t index = 0; index < m_slots.size(); ++index) {
+                auto& slot = m_slots[index];
+                if (!IsAudioRenderingState(slot.state.load(std::memory_order_relaxed))) continue;
+                auto& render = slot.render;
+                const auto& span = render.timelineEvents;
+                if (!render.timelineGated || span.quantumIndex != blockIndex ||
+                    span.renderGeneration != slot.generation.load(std::memory_order_relaxed)) continue;
+                const auto stop = SelectAuthoredRootStop(span, blockFrames, render.authoredRootStopFrame,
+                    render.authoredRootStopControl.Stop().authoredStopOperation);
+                for (std::uint32_t i = 0; i < span.eventCount; ++i) {
+                    const auto& event = span.events[i];
+                    if (event.Kind() != TimelineEventKind::Start || event.offset >= blockFrames ||
+                        !TimelineEventGuardEligible(span, i)) continue;
+                    const bool cancelled = !TimelineEventPrecedesRootStop(
+                        span, i, blockFrames, stop, render.authoredRootStopApplied);
+                    render.authoredRootStopApplied |= cancelled;
+                    render.phase = SourcePhase::Done;
+                    render.lastResult = {0, SourcePhase::Done};
+                    render.stagedSourceTerminal = render.stagedPlaybackEnd =
+                        cancelled ? SourceTerminalKind::Stop : SourceTerminalKind::Capacity;
+                    const auto begin = blockIndex * blockFrames;
+                    render.stagedSourceTerminalOffset = render.stagedPlaybackEndOffset = cancelled ?
+                        static_cast<std::uint32_t>(stop.frame > begin ? stop.frame - begin : 0) : event.offset;
+                    render.logicalSourceOutputFramesThisBlock = 0;
+                    (void)StageCompletionProgress(slot, blockIndex, 0);
+                    PublishSourceTerminal(slot, blockIndex);
+                    HandleVoiceLifecycle(index, slot, render.lastResult, notifications, blockIndex);
+                    break;
+                }
+            }
             return outcome;
         }
     }
@@ -5917,7 +5947,8 @@ void VoicePool::HandleVoiceLifecycle(std::uint32_t slotIndex, Slot& slot,
                     slot.render.timelineArmGeneration, slotIndex,
                     slot.generation.load(std::memory_order_relaxed)};
                 if (slot.render.musicTerminal != SourceTerminalKind::None ||
-                    (slot.render.timelineGated && slot.render.authoredRootStopApplied)) {
+                    (slot.render.timelineGated && (slot.render.authoredRootStopApplied ||
+                    slot.render.stagedPlaybackEnd == SourceTerminalKind::Capacity))) {
                     // A future music leaf or an authored Stop can end a voice
                     // before Start. Its arm must first enter CancelRequested.
                     // Keep the native owner silent if a producer is still
@@ -5940,7 +5971,8 @@ void VoicePool::HandleVoiceLifecycle(std::uint32_t slotIndex, Slot& slot,
 #if HARKEN_ENGINE_DEV
         NoteMonitorVoiceRetired(slot.render.dynamicSourceIdentity);
 #endif
-        const bool displaced = slot.render.stagedPlaybackEnd == SourceTerminalKind::Capacity;
+        const bool displaced = slot.render.displaced &&
+            slot.render.stagedPlaybackEnd == SourceTerminalKind::Capacity;
         if (displaced) m_terminalDisplacements.fetch_add(1, std::memory_order_relaxed);
         ReleaseSlot(slot, ReleaseThread::Audio);
         notifications.Push(MakeVoiceNotification(
