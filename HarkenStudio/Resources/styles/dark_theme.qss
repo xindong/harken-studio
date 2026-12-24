@@ -1696,11 +1696,9 @@ harken--studio--ObjectRefWidget[dropActive="true"] { border-color: @activated@; 
 harken--studio--ObjectRefWidget QLabel { background: transparent; border: none; }
 harken--studio--ObjectRefWidget QLabel#refName { color: @textPrimary@; }
 harken--studio--ObjectRefWidget QLabel#refName[inherited="true"] { color: @textSecondary@; }
-harken--studio--ObjectRefWidget QLabel#refName[emptyValue="true"] { color: @textSecondary@; }
 harken--studio--ObjectRefWidget QLabel#refName[inputInvalid="true"] { color: @error@; }
 harken--studio--ObjectRefWidget QLabel#refName:disabled { color: @disabled:textPrimary@; }
-harken--studio--ObjectRefWidget QLabel#refName[inherited="true"]:disabled,
-harken--studio--ObjectRefWidget QLabel#refName[emptyValue="true"]:disabled { color: @disabled:textSecondary@; }
+harken--studio--ObjectRefWidget QLabel#refName[inherited="true"]:disabled { color: @disabled:textSecondary@; }
 harken--studio--ObjectRefWidget QLabel#refName[inputInvalid="true"]:disabled { color: @disabled:error@; }
 
 QLineEdit[inputInvalid="true"]:enabled,

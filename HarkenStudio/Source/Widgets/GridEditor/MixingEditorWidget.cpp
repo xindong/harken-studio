@@ -19,6 +19,7 @@
 #include "Widgets/CurveEditor/CurveCanvas.h"
 #include "Widgets/Selector/ObjectRefNavigation.h"
 #include "Widgets/Selector/ObjectRefWidget.h"
+#include "Widgets/Selector/SelectorWindow.h"
 
 #include <QAction>
 #include <QApplication>
@@ -308,7 +309,6 @@ void MixingEditorWidget::buildRow(int index)
     variable->setFilterType(ProjectItem::Type::Variable);
     variable->setSelectorTitle(tr("Select Variable"));
     variable->setRequired(false);
-    variable->setClearSupport(true);
     variable->setIsSelectable([this, index, generation](const RefId& ref) {
         if (ref.domain != RefDomain::ProjectObject) return false;
         const auto* item = ProjectManager::instance().findItemByGuid(ref.guid);
@@ -670,25 +670,17 @@ bool MixingEditorWidget::commitCurve(int row, int child, const QVector<CurvePoin
 void MixingEditorWidget::openChildSelector(int row, QWidget* anchor)
 {
     if (!validRow(row)) return;
-    auto* ref = new ObjectRefWidget(views_[row].page);
-    ref->hide();
-    ref->setRequired(false);
-    ref->setFilterTypes(ItemTypeCatalog::allowedChildTypesOf(ProjectItem::Type::Container));
-    ref->setSelectorTitle(tr("Add Child"));
-    ref->setDirectChildParentGuid(boundItem_->guid());
-    const auto generation = generation_;
-    ref->setEditGuard([this, generation] { return isCurrent(generation); });
-    ref->setIsSelectable([this, row, generation](const RefId& refId) {
-        if (refId.domain != RefDomain::ProjectObject) return false;
-        const auto* item = ProjectManager::instance().findItemByGuid(refId.guid);
-        return isCurrent(generation) && item && eligibleChild(row, item->guid());
-    });
-    connect(ref, &ObjectRefWidget::refChanged, this, [this, row, generation](const RefId& refId) {
-        const auto* item = refId.domain == RefDomain::ProjectObject
-            ? ProjectManager::instance().findItemByGuid(refId.guid) : nullptr;
-        if (isCurrent(generation) && item) commitAddChild(row, item->guid());
-    });
-    ref->openSelector(anchor);
+    SelectorRequest request;
+    request.title = tr("Add Child");
+    request.filterTypes = ItemTypeCatalog::allowedChildTypesOf(ProjectItem::Type::Container);
+    request.directChildParentGuid = boundItem_->guid();
+    request.isSelectable = [this, row, generation = generation_](const RefId& ref) {
+        return isCurrent(generation) && ref.domain == RefDomain::ProjectObject && eligibleChild(row, ref.guid);
+    };
+    request.onSelected = [this, row, canAdd = request.isSelectable](const RefId& ref) {
+        if (canAdd(ref)) commitAddChild(row, ref.guid);
+    };
+    SelectorWindow::open(request, anchor);
 }
 
 }

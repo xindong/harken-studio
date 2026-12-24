@@ -40,8 +40,6 @@ public:
     void setRequired(bool required);
     void setValidationError(const QString& error);
     void setSupplementalToolTip(const QString& text);
-    enum class EmptyRole { Placeholder, Value };
-    void setEmptyText(const QString& text, EmptyRole role = EmptyRole::Placeholder);
     bool isLocked() const noexcept { return locked_; }
     QSize minimumSizeHint() const override;
     void setCompact(bool compact);
@@ -55,7 +53,8 @@ public:
     void setCurrentRef(const RefId& ref);
     void setCurrentGuid(const QUuid& guid);
     void setCurrentSourceId(uint32_t sourceId);
-    void setUnresolvedReference(QString stableId);
+    void setUnresolvedReference(const QString& stableId);
+    void setIndeterminate();
     RefId currentRef() const noexcept { return ref_; }
     QUuid currentGuid() const noexcept { return ref_.domain == RefDomain::ProjectObject ? ref_.guid : QUuid(); }
     uint32_t currentSourceId() const noexcept { return ref_.domain == RefDomain::AudioAsset ? ref_.sourceId : 0; }
@@ -65,9 +64,6 @@ public:
     void setInheritSupport(bool supported) { inheritSupport_ = supported; }
     void setInherited(bool inherited, const QString& tooltip = {});
     bool isInherited() const noexcept { return inherited_; }
-
-    void setClearSupport(bool supported) { clearSupport_ = supported; }
-    void setClearText(const QString& text) { clearText_ = text; }
 
 signals:
     void refChanged(const harken::studio::RefId& newRef);
@@ -86,9 +82,12 @@ protected:
 
 private:
     void bindChanged();
+    void assign(const RefId& ref, const QString& unresolved, bool indeterminate);
     void applySelection(const RefId& ref);
     bool canEdit() const;
     bool isDimmed() const { return locked_ || !selectorEnabled_; }
+    bool isNone() const { return !indeterminate_ && ref_.isNull() && unresolvedReference_.isEmpty(); }
+    QString noneError() const;
     bool canAcceptMime(const QMimeData* mime) const;
     void refreshDisplay();
     void refreshToolTip();
@@ -108,9 +107,6 @@ private:
     QString unresolvedReference_;
     QString validationError_;
     QString supplementalToolTip_;
-    QString emptyText_;
-    QString clearText_ = tr("Clear Reference");
-    EmptyRole emptyRole_ = EmptyRole::Placeholder;
     RefId ref_;
     bool readOnly_ = false;
     bool locked_ = false;
@@ -120,9 +116,9 @@ private:
     bool compactPickable_ = false;
     bool dropActive_ = false;
     bool hasItem_ = false;
+    bool indeterminate_ = false;
     bool inherited_ = false;
     bool inheritSupport_ = false;
-    bool clearSupport_ = false;
     QString inheritedTooltip_;
     std::function<bool(const RefId&)> isSelectable_;
     std::function<QString(const RefId&)> selectionError_;

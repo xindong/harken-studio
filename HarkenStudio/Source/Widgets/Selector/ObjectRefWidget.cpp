@@ -107,6 +107,7 @@ void ObjectRefWidget::setRefDomain(RefDomain domain)
     cancelPendingSelection();
     domain_ = domain;
     ref_ = RefId{domain_, {}, 0};
+    indeterminate_ = false;
     unresolvedReference_.clear();
     validationError_.clear();
     bindChanged();
@@ -156,15 +157,6 @@ void ObjectRefWidget::setValidationError(const QString& error)
     refreshDisplay();
 }
 
-void ObjectRefWidget::setEmptyText(const QString& text, EmptyRole role)
-{
-    if (emptyText_ == text && emptyRole_ == role)
-        return;
-    emptyText_ = text;
-    emptyRole_ = role;
-    refreshDisplay();
-}
-
 void ObjectRefWidget::setSupplementalToolTip(const QString& text)
 {
     if (supplementalToolTip_ == text)
@@ -179,6 +171,7 @@ void ObjectRefWidget::setFilterType(ProjectItem::Type type)
         return;
     cancelPendingSelection();
     filterType_ = type;
+    refreshDisplay();
 }
 
 void ObjectRefWidget::setFilterTypes(std::vector<ProjectItem::Type> types)
@@ -187,6 +180,7 @@ void ObjectRefWidget::setFilterTypes(std::vector<ProjectItem::Type> types)
         return;
     cancelPendingSelection();
     filterTypes_ = std::move(types);
+    refreshDisplay();
 }
 
 void ObjectRefWidget::setDirectChildParentGuid(const QUuid& guid)
@@ -301,18 +295,23 @@ void ObjectRefWidget::setHovered(bool hovered)
     QtControlSkin::setSemanticProperty(this, "hovered", hovered);
 }
 
-void ObjectRefWidget::setCurrentRef(const RefId& ref)
+void ObjectRefWidget::assign(const RefId& ref, const QString& unresolved, bool indeterminate)
 {
-    const RefId normalized = ref.domain == domain_ ? ref : RefId{domain_, {}, 0};
-    if (!unresolvedReference_.isEmpty() || ref_ != normalized)
+    if (ref_ != ref || unresolvedReference_ != unresolved || indeterminate_ != indeterminate)
         cancelPendingSelection();
-    unresolvedReference_.clear();
+    unresolvedReference_ = unresolved;
+    indeterminate_ = indeterminate;
     validationError_.clear();
-    if (ref_ != normalized) {
-        ref_ = normalized;
+    if (ref_ != ref) {
+        ref_ = ref;
         bindChanged();
     }
     refreshDisplay();
+}
+
+void ObjectRefWidget::setCurrentRef(const RefId& ref)
+{
+    assign(ref.domain == domain_ ? ref : RefId{domain_, {}, 0}, {}, false);
 }
 
 void ObjectRefWidget::setCurrentGuid(const QUuid& guid)
@@ -325,15 +324,14 @@ void ObjectRefWidget::setCurrentSourceId(uint32_t sourceId)
     setCurrentRef(RefId::audioAsset(sourceId));
 }
 
-void ObjectRefWidget::setUnresolvedReference(QString stableId)
+void ObjectRefWidget::setUnresolvedReference(const QString& stableId)
 {
-    if (!ref_.isNull() || unresolvedReference_ != stableId)
-        cancelPendingSelection();
-    ref_ = RefId{domain_, {}, 0};
-    validationError_.clear();
-    unresolvedReference_ = std::move(stableId);
-    bindChanged();
-    refreshDisplay();
+    assign(RefId{domain_, {}, 0}, stableId, false);
+}
+
+void ObjectRefWidget::setIndeterminate()
+{
+    assign(RefId{domain_, {}, 0}, {}, true);
 }
 
 void ObjectRefWidget::setInherited(bool inherited, const QString& tooltip)
@@ -358,7 +356,7 @@ void ObjectRefWidget::refreshDisplay()
     else if (!unresolvedReference_.isEmpty() || !ref_.isNull())
         nameLabel_->setText(tr("Missing"));
     else
-        nameLabel_->setText(emptyText_);
+        nameLabel_->setText(indeterminate_ ? QString() : noneLabel(adapter.typeName({filterType_, filterTypes_})));
     refreshToolTip();
     pickButton_->setIcon(ThemeManager::instance().resolveIcon(
         QString::fromLatin1(ThemeAssetIds::SelectorTarget)).icon);
@@ -385,7 +383,7 @@ void ObjectRefWidget::refreshToolTip()
         tip = missing.isEmpty()
             ? tr("The referenced object no longer exists.")
             : tr("Missing: %1").arg(missing);
-    } else if (required_ && !inherited_) {
+    } else if (required_ && !inherited_ && !indeterminate_) {
         tip = tr("No object selected.");
     }
     if (!validationError_.isEmpty())
@@ -420,7 +418,7 @@ void ObjectRefWidget::refreshLayout()
     const int leftPadding = std::min(left, padding);
     h->setContentsMargins(leftPadding, 0, padding - leftPadding, 0);
     const int available = contentsRect().width() - padding;
-    iconLabel_->setVisible((hasItem_ || emptyRole_ == EmptyRole::Placeholder) && available >= iconLabel_->width()
+    iconLabel_->setVisible(hasItem_ && available >= iconLabel_->width()
         + (buttonWidth > 0 ? buttonWidth + 2 * h->spacing() : 0));
     nameLabel_->setVisible(available >= (buttonWidth > 0 ? buttonWidth + h->spacing() : 0));
 }
@@ -445,12 +443,10 @@ void ObjectRefWidget::refreshStyle()
     const bool invalid = !validationError_.isEmpty()
         || (hasItem_ && !refDomainAdapter(domain_).isAvailable(ref_))
         || (!hasItem_ && (!ref_.isNull() || !unresolvedReference_.isEmpty()
-                         || (required_ && !inherited_)));
+                         || (required_ && !inherited_ && !indeterminate_)));
     QtControlSkin::setSemanticProperty(this, "inputInvalid", invalid);
     QtControlSkin::setSemanticProperty(this, "dimmed", dim);
     QtControlSkin::setSemanticProperty(nameLabel_, "inherited", inherited_);
-    QtControlSkin::setSemanticProperty(nameLabel_, "emptyValue", emptyRole_ == EmptyRole::Placeholder
-        && !hasItem_ && ref_.isNull() && unresolvedReference_.isEmpty());
     QtControlSkin::setSemanticProperty(nameLabel_, "inputInvalid", invalid);
 }
 
@@ -465,7 +461,9 @@ void ObjectRefWidget::openSelector(QWidget* anchor)
     req.filterType = filterType_;
     req.filterTypes = filterTypes_;
     req.directChildParentGuid = directChildParentGuid_;
-    req.currentRef = inherited_ ? RefId{domain_, {}, 0} : ref_;
+    if (!inherited_ && !indeterminate_ && unresolvedReference_.isEmpty())
+        req.currentRef = ref_;
+    req.noneError = [this] { return noneError(); };
     req.isSelectable = isSelectable_;
     req.selectionError = selectionError_;
     QPointer<ObjectRefWidget> self(this);
@@ -473,7 +471,8 @@ void ObjectRefWidget::openSelector(QWidget* anchor)
         if (self && self->selectionGeneration_ == generation)
             self->applySelection(id);
     };
-    SelectorWindow::open(req, anchor ? anchor : this);
+    SelectorWindow::open(req, this, anchor
+        ? std::optional(QRect(anchor->mapToGlobal(QPoint()), anchor->size())) : std::nullopt);
 }
 
 void ObjectRefWidget::applySelection(const RefId& ref)
@@ -485,10 +484,19 @@ void ObjectRefWidget::applySelection(const RefId& ref)
     emit refChanged(ref);
 }
 
+QString ObjectRefWidget::noneError() const
+{
+    if (required_)
+        return tr("This reference cannot be empty.");
+    return selectionError_ ? selectionError_(RefId{domain_, {}, 0}) : QString();
+}
+
 bool ObjectRefWidget::canAcceptRef(const RefId& ref) const
 {
-    if (!canEdit() || ref.isNull() || ref.domain != domain_)
+    if (!canEdit() || ref.domain != domain_)
         return false;
+    if (ref.isNull())
+        return noneError().isEmpty();
     const IRefDomainAdapter& adapter = refDomainAdapter(domain_);
     return adapter.exists(ref)
         && adapter.matchesFilter(ref, {filterType_, filterTypes_, directChildParentGuid_})
@@ -498,7 +506,8 @@ bool ObjectRefWidget::canAcceptRef(const RefId& ref) const
 
 bool ObjectRefWidget::canAcceptMime(const QMimeData* mime) const
 {
-    return canAcceptRef(RefIdMime::readSingle(mime, domain_));
+    const RefId ref = RefIdMime::readSingle(mime, domain_);
+    return !ref.isNull() && canAcceptRef(ref);
 }
 
 void ObjectRefWidget::dragEnterEvent(QDragEnterEvent* e)
@@ -555,8 +564,7 @@ void ObjectRefWidget::setDropActive(bool active)
 void ObjectRefWidget::contextMenuEvent(QContextMenuEvent* e)
 {
     const bool canReset = inheritSupport_ && !inherited_;
-    const bool canClear = clearSupport_ && !inherited_
-        && (!ref_.isNull() || !unresolvedReference_.isEmpty());
+    const bool canClear = !inherited_ && !isNone() && noneError().isEmpty();
     if (!canEdit() || (!canReset && !canClear)) {
         QWidget::contextMenuEvent(e);
         return;
@@ -564,12 +572,16 @@ void ObjectRefWidget::contextMenuEvent(QContextMenuEvent* e)
     QPointer<ObjectRefWidget> self(this);
     QMenu menu;
     QAction* reset = canReset ? menu.addAction(tr("Reset to Inherited")) : nullptr;
-    QAction* clear = canClear ? menu.addAction(clearText_) : nullptr;
+    QAction* clear = canClear ? menu.addAction(tr("Clear Reference")) : nullptr;
     const uint64_t generation = selectionGeneration_;
     QAction* chosen = menu.exec(e->globalPos());
-    if (self && chosen && (chosen == reset || chosen == clear)
-        && self->selectionGeneration_ == generation && self->canEdit())
-        emit self->refChanged(RefId{self->domain_, {}, 0});
+    if (!self || !chosen || self->selectionGeneration_ != generation || !self->canEdit())
+        return;
+    const RefId none{self->domain_, {}, 0};
+    if (chosen == clear)
+        self->applySelection(none);
+    else if (chosen == reset)
+        emit self->refChanged(none);
 }
 
 }

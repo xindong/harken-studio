@@ -41,7 +41,7 @@ public:
     int winnerRow() const { return winner_; }
     QTableWidget* table() const { return table_; }
 
-    void openAddAxisSelector(QWidget* anchor = nullptr);
+    void openAddAxisSelector();
 
 signals:
     void auditionTargetRequested(const QUuid& target);
@@ -78,7 +78,6 @@ private:
     bool updating_ = false;
     std::optional<std::pair<int, int>> requestedSelection_;
 
-    ObjectRefWidget* axisAdder_ = nullptr;
     QToolButton* addBtn_ = nullptr;
     QToolButton* removeBtn_ = nullptr;
     QTableWidget* table_ = nullptr;

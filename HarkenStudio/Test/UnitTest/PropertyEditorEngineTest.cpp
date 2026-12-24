@@ -250,6 +250,12 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     EXPECT_TRUE(harken::studio::project_schema::IsNull(first->fieldGroups.conversion.shared.localHistory->settingsRef));
     EXPECT_EQ(second->fieldGroups, secondStable);
     EXPECT_EQ(history.undoStack()->index(), historyIndex + 1);
+    const auto* shown = settings->findChild<QLabel*>(QStringLiteral("refName"));
+    const QString none = shown->text();
+    panel.setFieldGroupSelection({first, second});
+    EXPECT_NE(shown->text(), none);
+    EXPECT_NE(shown->text(), conversionItem->name());
+    panel.showItemInspector(first);
     history.undo();
     EXPECT_EQ(first->fieldGroups, firstStable);
     EXPECT_EQ(second->fieldGroups, secondStable);

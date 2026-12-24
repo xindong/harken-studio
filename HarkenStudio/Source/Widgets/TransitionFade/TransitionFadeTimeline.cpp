@@ -419,8 +419,7 @@ void TransitionFadeTimeline::paintTitle(QPainter& painter, const ThemeSnapshot& 
         content.icon.paint(&painter, QRect(area.left(), area.center().y() + 1 - icon / 2, icon, icon));
         area.setLeft(area.left() + icon + gap);
     }
-    draw(content.name, content.content == TransitionPreviewLane::Content::None
-        ? theme.ui.colors.textSecondary : theme.ui.colors.textPrimary);
+    draw(content.name, theme.ui.colors.textPrimary);
 }
 
 void TransitionFadeTimeline::paintContent(QPainter& painter, const ThemeSnapshot& theme, Side side) const

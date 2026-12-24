@@ -3,8 +3,6 @@
 #include "Core/ActionStepUtils.h"
 #include "Core/Components/VSelection.h"
 #include "Core/ContextInfo.h"
-#include "Core/ItemTypeCatalog.h"
-#include "Core/ItemTypeIcons.h"
 #include "Core/ProjectManager.h"
 #include "Core/QtControlSkin.h"
 #include "Core/ThemeManager.h"
@@ -27,12 +25,17 @@
 namespace harken::studio {
 namespace {
 
-constexpr int kEndpointNameCharacters = 9;
+constexpr int kEndpointNameCharacters = 12;
 constexpr int kFadeCharacters = 14;
 
 size_t slot(TransitionColumn column)
 {
     return static_cast<size_t>(column);
+}
+
+TransitionEndpoint endpointFor(const RefId& ref)
+{
+    return ref.isNull() ? TransitionEndpoint::none() : TransitionEndpoint::of(ref.guid);
 }
 
 }
@@ -106,18 +109,6 @@ TableCell* TransitionRuleRow::createCell(TransitionColumn column, const QString&
     return cell;
 }
 
-QLabel* TransitionRuleRow::createAbsent(TableCell* cell)
-{
-    auto* label = new QLabel(QStringLiteral("\u2014"), cell);
-    label->setObjectName(QStringLiteral("transitionAbsent"));
-    label->setAlignment(Qt::AlignCenter);
-    label->setAccessibleName(tr("Not used"));
-    QtControlSkin::setSemanticProperty(label, "textRole", QStringLiteral("muted"));
-    label->hide();
-    cell->addWidget(label);
-    return label;
-}
-
 void TransitionRuleRow::buildEndpoint(bool source)
 {
     auto& controls = source ? source_ : target_;
@@ -133,6 +124,12 @@ void TransitionRuleRow::buildEndpoint(bool source)
     QtControlSkin::setSemanticProperty(controls.chevron, "navigationRole", QStringLiteral("chevron"));
     cell->addWidget(controls.chevron, 0);
 
+    controls.any = new QLabel(tr("* (Any)"), cell);
+    controls.any->setObjectName(source ? QStringLiteral("transitionSourceAny") : QStringLiteral("transitionTargetAny"));
+    controls.any->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    controls.any->setAcceptDrops(true);
+    cell->addWidget(controls.any);
+
     auto* reference = new ObjectRefWidget(cell);
     controls.reference = reference;
     reference->setObjectName(source ? QStringLiteral("transitionSourceRef") : QStringLiteral("transitionTargetRef"));
@@ -147,18 +144,17 @@ void TransitionRuleRow::buildEndpoint(bool source)
         return owner && item && TransitionSemantics::isEndpointCandidate(*owner, *item);
     });
     reference->setSelectionError([this, source](const RefId& ref) {
-        const ProjectItem* item = ProjectManager::instance().findItemByGuid(ref.guid);
-        return item ? endpointError(source, TransitionEndpoint::of(item->guid())) : QString();
+        return endpointError(source, endpointFor(ref));
     });
-    reference->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(reference, &ObjectRefWidget::refChanged, this, [this, source](const RefId& ref) {
-        if (const ProjectItem* item = ProjectManager::instance().findItemByGuid(ref.guid))
-            retarget(source, TransitionEndpoint::of(item->guid()));
-    });
-    connect(reference, &QWidget::customContextMenuRequested, this, [this, source, reference](const QPoint& position) {
-        openEndpointMenu(source, reference->mapToGlobal(position));
-    });
+    connect(reference, &ObjectRefWidget::refChanged, this,
+            [this, source](const RefId& ref) { retarget(source, endpointFor(ref)); });
     cell->addWidget(reference);
+    for (QWidget* shown : std::initializer_list<QWidget*>{controls.any, reference}) {
+        shown->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(shown, &QWidget::customContextMenuRequested, this, [this, source, shown](const QPoint& position) {
+            openEndpointMenu(source, shown->mapToGlobal(position));
+        });
+    }
 
     controls.menu = new QMenu(controls.chevron);
     controls.menu->setObjectName(QStringLiteral("transitionEndpointMenu"));
@@ -188,7 +184,6 @@ QComboBox* TransitionRuleRow::buildChoice(TransitionColumn column, const QString
         emit edited(undoText, [apply, value](TransitionRuleDef& rule) { apply(rule, value); });
     });
     cell->addWidget(combo);
-    absent_[slot(column)] = createAbsent(cell);
     return combo;
 }
 
@@ -204,7 +199,6 @@ QCheckBox* TransitionRuleRow::buildSwitch(TransitionColumn column, const QString
         emit edited(undoText, [field, on](TransitionRuleDef& rule) { rule.*field = on; });
     });
     cell->addWidget(box, 0, Qt::AlignCenter);
-    absent_[slot(column)] = createAbsent(cell);
     return box;
 }
 
@@ -233,15 +227,20 @@ void TransitionRuleRow::refreshEndpoint(bool source, bool fixed)
     const TransitionEndpoint& endpoint = source ? endpoints_.source : endpoints_.target;
     const ProjectItem* child = endpoint.isChild()
         ? ProjectManager::instance().findItemByGuid(endpoint.child) : nullptr;
-    auto* reference = controls.reference;
-    reference->setDirectChildParentGuid(containerGuid_);
-    reference->setEmptyText(endpoint.isNone() ? tr("None") : QStringLiteral("*"));
-    if (endpoint.isChild() && !child) reference->setUnresolvedReference(endpoint.toString());
-    else reference->setCurrentGuid(child ? child->guid() : QUuid());
-    if (reference->isLocked() != fixed) reference->setLocked(fixed);
     const QString fixedText = tr("The default rule applies when no other rule matches.\n"
                                  "It is always present, and its Source and Target are fixed.");
-    reference->setSupplementalToolTip(fixed ? fixedText : TransitionText::endpointDescription(endpoint, source));
+    const QString toolTip = fixed ? fixedText : TransitionText::endpointDescription(endpoint, source);
+    controls.any->setVisible(endpoint.isAny());
+    controls.any->setToolTip(toolTip);
+    QtControlSkin::setSemanticProperty(controls.any, "dimmed", fixed);
+    auto* reference = controls.reference;
+    reference->setVisible(!endpoint.isAny());
+    reference->setDirectChildParentGuid(containerGuid_);
+    if (endpoint.isAny()) reference->setIndeterminate();
+    else if (endpoint.isChild() && !child) reference->setUnresolvedReference(endpoint.toString());
+    else reference->setCurrentGuid(child ? child->guid() : QUuid());
+    if (reference->isLocked() != fixed) reference->setLocked(fixed);
+    reference->setSupplementalToolTip(toolTip);
     controls.chevron->setEnabled(!fixed);
     controls.chevron->setToolTip(fixed ? fixedText : controls.chevron->accessibleName());
 }
@@ -250,13 +249,11 @@ template <typename Value>
 void TransitionRuleRow::refreshState(TransitionColumn column, QWidget* control, TransitionFieldId id,
                                      const TransitionField<Value>& field, const QString& toolTip)
 {
-    QLabel* absent = absent_[slot(column)];
     control->setVisible(field.used());
-    absent->setVisible(!field.used());
     control->setEnabled(field.editable());
     const QString reason = TransitionText::reason(id, field.reason);
     control->setToolTip(field.editable() ? toolTip : reason);
-    absent->setToolTip(tr("Not used\n%1").arg(reason));
+    cells_[slot(column)]->setToolTip(field.used() ? QString() : tr("Not used\n%1").arg(reason));
 }
 
 template <typename Value>
@@ -290,9 +287,8 @@ void TransitionRuleRow::openEndpointMenu(bool source, const QPoint& position)
     QMenu* menu = controls.menu;
     menu->clear();
     const TransitionEndpoint& current = source ? endpoints_.source : endpoints_.target;
-    const auto add = [&](const QIcon& icon, QString text, const TransitionEndpoint& endpoint) {
-        auto* action = menu->addAction(icon, text.replace(QLatin1Char('&'), QStringLiteral("&&")), this,
-            [this, source, endpoint] { retarget(source, endpoint); });
+    const auto add = [&](const QString& text, const TransitionEndpoint& endpoint) {
+        auto* action = menu->addAction(text, this, [this, source, endpoint] { retarget(source, endpoint); });
         action->setData(endpoint.toString());
         action->setCheckable(true);
         action->setChecked(endpoint == current);
@@ -300,12 +296,12 @@ void TransitionRuleRow::openEndpointMenu(bool source, const QPoint& position)
         action->setEnabled(error.isEmpty());
         action->setToolTip(error.isEmpty() ? TransitionText::endpointDescription(endpoint, source) : error);
     };
-    add({}, tr("* (Any)"), TransitionEndpoint::any());
-    add({}, tr("None"), TransitionEndpoint::none());
+    add(tr("* (Any)"), TransitionEndpoint::any());
+    add(tr("None"), TransitionEndpoint::none());
     menu->addSeparator();
-    for (const auto& child : owner->children())
-        if (child && TransitionSemantics::isEndpointCandidate(*owner, *child))
-            add(iconForItem(*child), child->name(), TransitionEndpoint::of(child->guid()));
+    connect(menu->addAction(tr("Browse...")), &QAction::triggered, this, [&controls] {
+        controls.reference->openSelector(controls.any->isHidden() ? nullptr : controls.any);
+    }, Qt::QueuedConnection);
     menu->popup(position);
 }
 
@@ -360,6 +356,10 @@ int TransitionRuleRow::minimumColumnWidth(TransitionColumn column) const
 
 bool TransitionRuleRow::eventFilter(QObject* watched, QEvent* event)
 {
+    for (const auto* controls : {&source_, &target_})
+        if (watched == controls->any && (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove
+                                         || event->type() == QEvent::DragLeave || event->type() == QEvent::Drop))
+            return static_cast<QObject*>(controls->reference)->event(event);
     if (event->type() == QEvent::FocusIn) {
         const auto reason = static_cast<QFocusEvent*>(event)->reason();
         if (reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason) emit activated();

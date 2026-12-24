@@ -45,7 +45,9 @@ struct SelectorRequest
     std::vector<ProjectItem::Type> filterTypes;
     QStringList bucketFolders;
     QUuid directChildParentGuid;
-    RefId currentRef;
+    std::optional<RefId> currentRef;
+    // None is listed only when this is set; a non-empty result says why it cannot be chosen.
+    std::function<QString()> noneError;
     std::function<bool(const RefId&)> isSelectable;
     std::function<QString(const RefId&)> selectionError;
     std::function<void(const RefId&)> onSelected;
@@ -90,7 +92,7 @@ private:
     QMetaObject::Connection anchorDestroyed_;
     std::unique_ptr<QObject> changeSubscription_;
     QTimer refreshTimer_;
-    RefId lastNotifiedRef_;
+    std::optional<RefId> lastNotifiedRef_;
     QLineEdit* searchBox_ = nullptr;
     QTreeWidget* tree_ = nullptr;
     QWidget* creationForm_ = nullptr;

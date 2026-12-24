@@ -6,6 +6,7 @@
 #include "Core/AuthoringPolicy.h"
 #include "Core/AssetPipeline/PathUtils.h"
 #include "Core/Components/VSound.h"
+#include "Core/ItemTypeCatalog.h"
 #include "Core/ItemTypeIcons.h"
 #include "Core/ProjectManager.h"
 #include "Core/ThemeAssetCatalog.h"
@@ -70,6 +71,12 @@ public:
             }
         }
         return tip;
+    }
+
+    QString typeName(const RefFilter& filter) const override
+    {
+        return filter.multi.empty() ? ItemTypeCatalog::displayName(filter.single)
+                                    : ItemTypeCatalog::displayName(filter.multi);
     }
 
     QIcon icon(const RefId& id, const QColor& tint) const override
@@ -303,6 +310,8 @@ public:
             ? AssetRegistry::instance().getAsset(id.sourceId) : nullptr;
         return asset ? assetTooltip(*asset) : QString();
     }
+
+    QString typeName(const RefFilter&) const override { return QObject::tr("Audio File"); }
 
     QIcon icon(const RefId&, const QColor& tint) const override
     {

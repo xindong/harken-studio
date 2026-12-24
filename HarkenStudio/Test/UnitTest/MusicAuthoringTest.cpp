@@ -20,15 +20,19 @@
 #include "Tooling/Harkenizer/Core/CurrentWorldProjectAdapter.h"
 #include "UndoCommands.h"
 #include "Widgets/Common/CountSpinBox.h"
+#include "Widgets/Common/ListFooter.h"
 #include "Widgets/GridEditor/DiscreteGridWidget.h"
 #include "Widgets/GridEditor/GridEditorPanel.h"
 #include "Widgets/GridEditor/GridEditorWidget.h"
+#include "Widgets/GridEditor/MixingEditorWidget.h"
 #include "Widgets/GridEditor/SelectionListWidget.h"
 #include "Widgets/GridEditor/TransitionRuleRow.h"
 #include "Widgets/GridEditor/TransitionTableWidget.h"
 #include "Widgets/Inspector/InspectorCustomizationBootstrap.h"
 #include "Widgets/Inspector/InspectorPanel.h"
 #include "Widgets/Selector/ObjectRefWidget.h"
+#include "Widgets/Selector/SelectorWindow.h"
+#include "Widgets/Shared/RefIdMime.h"
 #include "Widgets/TransitionFade/TransitionFadeEditor.h"
 #include "Widgets/TransitionFade/TransitionFadeTimeline.h"
 
@@ -41,6 +45,9 @@
 #include <QComboBox>
 #include <QDataStream>
 #include <QDoubleSpinBox>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -48,12 +55,15 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QRandomGenerator>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QToolButton>
+#include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 
 #include <algorithm>
 #include <functional>
@@ -108,6 +118,13 @@ protected:
             {{QStringLiteral("id"), item->guid().toString(QUuid::WithoutBraces)},
              {QStringLiteral("property"), QString::fromLatin1(property)},
              {QStringLiteral("value"), value}}, ActionSource::GUI, nullptr);
+    }
+
+    static SelectorWindow* openPicker()
+    {
+        for (auto* window : QApplication::topLevelWidgets())
+            if (auto* picker = qobject_cast<SelectorWindow*>(window); picker && picker->isVisible()) return picker;
+        return nullptr;
     }
 
     static const TimelineBounds& bounds(const ProjectItem* item)
@@ -1256,23 +1273,124 @@ TEST_F(MusicAuthoringTest, EndpointMenusOfferExactlyTheLegalEndpoints)
             const int index = selection.transitions.indexOf(row->endpoints());
             ASSERT_EQ(chevron->isEnabled(), !table.rules[static_cast<size_t>(index)].isDefault());
             if (!chevron->isEnabled()) continue;
+            std::vector<std::pair<TransitionEndpoint, bool>> offered;
             chevron->click();
             auto* menu = chevron->findChild<QMenu*>();
-            int offered = 0;
-            for (const QAction* action : menu->actions()) {
-                if (action->isSeparator()) continue;
-                ++offered;
+            for (const QAction* action : menu->actions())
+                if (const auto endpoint = TransitionEndpoint::fromString(action->data().toString()))
+                    offered.emplace_back(*endpoint, action->isEnabled());
+            menu->close();
+            menu->actions().back()->trigger();
+            QApplication::processEvents();
+            auto* picker = openPicker();
+            ASSERT_NE(picker, nullptr);
+            for (QTreeWidgetItemIterator item(picker->findChild<QTreeWidget*>()); *item; ++item) {
+                const auto ref = (*item)->data(0, kRoleRefId).value<RefId>();
+                offered.emplace_back(ref.isNull() ? TransitionEndpoint::none() : TransitionEndpoint::of(ref.guid),
+                                     (*item)->data(0, kRoleSelectable).toBool());
+            }
+            picker->close();
+            for (const auto& endpoint : {TransitionEndpoint::any(), TransitionEndpoint::none(),
+                                         TransitionEndpoint::of(forest->guid()), TransitionEndpoint::of(cave->guid())})
+                EXPECT_TRUE(std::any_of(offered.begin(), offered.end(),
+                                        [&](const auto& choice) { return choice.first == endpoint; }));
+            for (const auto& [endpoint, enabled] : offered) {
                 TransitionTableDef edited = table;
                 auto& rule = edited.rules[static_cast<size_t>(index)];
-                (source ? rule.source : rule.target) = *TransitionEndpoint::fromString(action->data().toString());
+                (source ? rule.source : rule.target) = endpoint;
                 SCOPED_TRACE((row->endpoints().source.toString() + QStringLiteral(" > ")
-                              + row->endpoints().target.toString() + QStringLiteral(": ") + action->text()).toStdString());
-                EXPECT_EQ(set(places, "transitions", edited.toJson()).success, action->isEnabled());
+                              + row->endpoints().target.toString() + QStringLiteral(": ") + endpoint.toString()).toStdString());
+                EXPECT_EQ(set(places, "transitions", edited.toJson()).success, enabled);
                 ASSERT_TRUE(set(places, "transitions", table.toJson()).success);
             }
-            EXPECT_EQ(offered, 4);
-            menu->close();
         }
+}
+
+TEST_F(MusicAuthoringTest, AnEndpointTakesADroppedOrPickedChildWhateverItShows)
+{
+    auto* places = create(nullptr, "Places", Type::Container);
+    auto* forest = create(places, "Forest", Type::Sound);
+    auto* cave = create(places, "Cave", Type::Sound);
+    auto* lake = create(places, "Lake", Type::Sound);
+    ASSERT_TRUE(set(places, "mode", 4).success);
+    ASSERT_TRUE(set(places, "variableResponse", 1).success);
+    const auto& transitions = places->comp<VSelection>()->transitions;
+    const auto drop = [&](const TransitionRuleRow& row, const QString& side) {
+        QWidget* shown = nullptr;
+        for (const char* part : {"Any", "Ref"})
+            if (auto* widget = row.findChild<QWidget*>(side + QLatin1String(part)); !widget->isHidden()) shown = widget;
+        QMimeData data;
+        RefIdMime::writeGuids(&data, {forest->guid()});
+        QDragEnterEvent enter({}, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QDragMoveEvent move({}, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QDropEvent release({}, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        for (QEvent* event : std::initializer_list<QEvent*>{&enter, &move, &release}) {
+            QApplication::sendEvent(shown, event);
+            EXPECT_TRUE(event->isAccepted());
+        }
+    };
+    const auto pick = [&](const TransitionRuleRow& row, const QString& side) {
+        row.findChild<ObjectRefWidget*>(side + QStringLiteral("Ref"))->openSelector();
+        auto* picker = openPicker();
+        ASSERT_NE(picker, nullptr);
+        auto* tree = picker->findChild<QTreeWidget*>();
+        for (QTreeWidgetItemIterator item(tree); *item; ++item)
+            if ((*item)->data(0, kRoleRefId).value<RefId>().guid == forest->guid()) tree->setCurrentItem(*item);
+        picker->accept();
+    };
+    using Gesture = std::function<void(const TransitionRuleRow&, const QString&)>;
+    for (const Gesture& gesture : {Gesture(drop), Gesture(pick)})
+        for (const auto& shown : {TransitionEndpoint::any(), TransitionEndpoint::none(), TransitionEndpoint::of(lake->guid())})
+            for (const bool source : {true, false}) {
+                SCOPED_TRACE((source ? QStringLiteral("source ") : QStringLiteral("target ")).append(shown.toString()).toStdString());
+                TransitionRuleDef rule = canonicalTransitionRule();
+                (source ? rule.source : rule.target) = shown;
+                (source ? rule.target : rule.source) = TransitionEndpoint::of(cave->guid());
+                TransitionTableDef table = canonicalTransitionTable();
+                ASSERT_TRUE(table.addRule(rule));
+                ASSERT_TRUE(set(places, "transitions", table.toJson()).success);
+                TransitionTableWidget rules;
+                rules.setBoundItem(places);
+                gesture(*rules.findChildren<TransitionRuleRow*>().front(),
+                        source ? QStringLiteral("transitionSource") : QStringLiteral("transitionTarget"));
+                (source ? rule.source : rule.target) = TransitionEndpoint::of(forest->guid());
+                EXPECT_GE(transitions.indexOf(rule.endpoints()), 0);
+                EXPECT_EQ(transitions.rules.size(), table.rules.size());
+            }
+}
+
+TEST_F(MusicAuthoringTest, PickersThatAddAnObjectDoNotOfferNone)
+{
+    auto* intensity = create(nullptr, "Intensity", Type::Variable);
+    auto* lead = create(nullptr, "Lead", Type::Container);
+    auto* low = create(lead, "Low", Type::Sound);
+    const auto add = [](const ProjectItem* item) {
+        auto* picker = openPicker();
+        ASSERT_NE(picker, nullptr);
+        auto* tree = picker->findChild<QTreeWidget*>();
+        for (QTreeWidgetItemIterator row(tree); *row; ++row) {
+            const QVariant ref = (*row)->data(0, kRoleRefId);
+            EXPECT_FALSE(ref.isValid() && ref.value<RefId>().isNull());
+            if (ref.value<RefId>().guid == item->guid()) tree->setCurrentItem(*row);
+        }
+        picker->accept();
+    };
+    ASSERT_TRUE(set(lead, "mode", 4).success);
+    DiscreteGridWidget match;
+    match.setBoundItem(lead);
+    match.openAddAxisSelector();
+    add(intensity);
+    EXPECT_GE(lead->comp<VSelection>()->matchGrid().axisIndex(intensity->guid()), 0);
+
+    ASSERT_TRUE(set(lead, "mode", 5).success);
+    MixingEditorWidget blend;
+    blend.setBoundItem(lead);
+    ASSERT_TRUE(blend.commitAddRow(intensity->guid()));
+    QApplication::processEvents();
+    blend.findChild<QWidget*>(QStringLiteral("mixingRow"))->findChild<ListFooter*>()->addButton()->click();
+    add(low);
+    ASSERT_EQ(blend.mixingDef().rows.front().children.size(), 1u);
+    EXPECT_EQ(blend.mixingDef().rows.front().children.front().target, low->guid());
 }
 
 TEST_F(MusicAuthoringTest, FadeGesturesCommitWhatTheyShowInOneStep)

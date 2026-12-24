@@ -65,12 +65,12 @@ private:
     struct EndpointControls
     {
         QToolButton* chevron = nullptr;
+        QLabel* any = nullptr;
         ObjectRefWidget* reference = nullptr;
         QMenu* menu = nullptr;
     };
 
     TableCell* createCell(TransitionColumn column, const QString& topic);
-    QLabel* createAbsent(TableCell* cell);
     void buildEndpoint(bool source);
     template <typename Value, size_t Size>
     QComboBox* buildChoice(TransitionColumn column, const QString& name, const QString& topic,
@@ -97,7 +97,6 @@ private:
     QUuid containerGuid_;
     TransitionEndpoints endpoints_;
     std::array<QWidget*, static_cast<size_t>(TransitionColumn::Count)> cells_{};
-    std::array<QLabel*, static_cast<size_t>(TransitionColumn::Count)> absent_{};
     EndpointControls source_;
     EndpointControls target_;
     QComboBox* exitAt_ = nullptr;

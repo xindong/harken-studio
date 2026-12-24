@@ -1,5 +1,7 @@
 #include "PlatformLocalMarker.h"
+#include "RefDomain.h"
 
+#include "Core/ItemTypeCatalog.h"
 #include "Core/NumericFormat.h"
 #include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
@@ -269,7 +271,8 @@ std::function<QString(const QVariant&)> PlatformLocalMarker::formatterFor(const 
     return [descriptor](const QVariant& value) -> QString {
         if (descriptor.type == PropType::ObjectRef) {
             const auto guid = value.metaType().id() == QMetaType::QUuid ? value.toUuid() : QUuid(value.toString());
-            if (guid.isNull()) return tr("None");
+            if (guid.isNull())
+                return noneLabel(ItemTypeCatalog::displayName(static_cast<ProjectItem::Type>(descriptor.refFilter)));
             const auto* target = ProjectManager::instance().findItemByGuid(guid);
             return target ? target->name() : tr("Missing");
         }

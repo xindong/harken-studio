@@ -4,6 +4,8 @@
 #include "Components/VVariable.h"
 #include "PartLayer.h"
 
+#include <algorithm>
+
 namespace harken::studio {
 
 namespace {
@@ -174,6 +176,13 @@ QString displayName(ProjectItem::Type type)
 {
     const TypeFacts* facts = factsOrNull(type);
     return QString::fromLatin1(facts ? facts->displayName : kUnknownName);
+}
+
+QString displayName(const std::vector<ProjectItem::Type>& types)
+{
+    if (types.size() == 1) return displayName(types.front());
+    return std::all_of(types.begin(), types.end(), isContentObject)
+        ? QStringLiteral("Playable") : QStringLiteral("Object");
 }
 
 QString canonicalName(ProjectItem::Type type)

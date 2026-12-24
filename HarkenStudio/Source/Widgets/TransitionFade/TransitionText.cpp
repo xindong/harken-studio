@@ -1,7 +1,9 @@
 #include "TransitionText.h"
 
+#include "Core/ItemTypeCatalog.h"
 #include "Core/NumericFormat.h"
 #include "Core/ProjectManager.h"
+#include "Widgets/Shared/RefDomain.h"
 
 #include <QObject>
 
@@ -122,7 +124,8 @@ QString reason(TransitionFieldId field, TransitionFieldReason reason)
 QString endpoint(const TransitionEndpoint& endpoint)
 {
     if (endpoint.isAny()) return QObject::tr("* (Any)");
-    if (endpoint.isNone()) return QObject::tr("None");
+    if (endpoint.isNone())
+        return noneLabel(ItemTypeCatalog::displayName(ItemTypeCatalog::allowedChildTypesOf(ProjectItem::Type::Container)));
     const ProjectItem* item = ProjectManager::instance().findItemByGuid(endpoint.child);
     return item ? item->name() : QObject::tr("Missing");
 }

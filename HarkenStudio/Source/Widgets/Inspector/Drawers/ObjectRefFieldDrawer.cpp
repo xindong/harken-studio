@@ -21,9 +21,6 @@ QWidget* ObjectRefFieldDrawer::build(const PropertyDescriptor& d, QWidget* paren
         && d.refFilter != static_cast<int>(ProjectItem::Type::Conversion)
         && d.field != QLatin1String("outputBusId")
         && d.field != QLatin1String("outputBusRef"));
-    w->setClearSupport(d.refFilter == static_cast<int>(ProjectItem::Type::Attenuation)
-        || d.refFilter == static_cast<int>(ProjectItem::Type::Conversion)
-        || d.field == QLatin1String("outputBusRef"));
     if (d.flags.readOnly)
         w->setReadOnly(true);
     if (d.refSelectable)
@@ -47,6 +44,10 @@ void ObjectRefFieldDrawer::bind(QWidget* widget, const QVariant& value, ProjectI
     w->setInheritSupport(false);
     w->setInherited(false);
     w->setSelectorEnabled(!busHost || !busRef);
+    if (!value.isValid()) {
+        w->setIndeterminate();
+        return;
+    }
     const bool uuidValue = value.metaType().id() == QMetaType::QUuid;
     const QString text = uuidValue ? QString() : value.toString();
     const QUuid guid = uuidValue ? value.toUuid() : QUuid::fromString(text);

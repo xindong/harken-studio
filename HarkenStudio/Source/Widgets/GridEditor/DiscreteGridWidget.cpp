@@ -17,6 +17,7 @@
 #include "Widgets/Common/MatrixTableWidget.h"
 #include "Widgets/Selector/ObjectRefNavigation.h"
 #include "Widgets/Selector/ObjectRefWidget.h"
+#include "Widgets/Selector/SelectorWindow.h"
 
 #include <QAction>
 #include <QApplication>
@@ -204,7 +205,7 @@ DiscreteGridWidget::DiscreteGridWidget(QWidget* parent)
     connect(&PlatformContextService::instance(), &PlatformContextService::contextChanged,
             this, [this](const PlatformContext&) {
         const QSignalBlocker blocker(table_);
-        axisAdder_->cancelPendingSelection();
+        SelectorWindow::dismiss(addBtn_);
         requestedSelection_.reset();
         matrix_->clearSelection();
         reload();
@@ -263,25 +264,6 @@ void DiscreteGridWidget::buildUi()
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
-
-    axisAdder_ = new ObjectRefWidget(this);
-    axisAdder_->setRequired(false);
-    axisAdder_->setObjectName(QStringLiteral("gridAddAxisRef"));
-    axisAdder_->setFilterType(ProjectItem::Type::Variable);
-    axisAdder_->setSelectorTitle(tr("Add Variable"));
-    axisAdder_->setIsSelectable([this](const RefId& ref) {
-        if (ref.domain != RefDomain::ProjectObject) return false;
-        ProjectItem* item = ProjectManager::instance().findItemByGuid(ref.guid);
-        return boundItem_ && item && item->comp<VVariable>()
-            && grid_.axisIndex(item->guid()) < 0;
-    });
-    connect(axisAdder_, &ObjectRefWidget::refChanged, this, [this](const RefId& ref) {
-        if (ref.domain == RefDomain::ProjectObject)
-            if (ProjectItem* item = ProjectManager::instance().findItemByGuid(ref.guid))
-                commitAddAxis(item->guid());
-        axisAdder_->setCurrentGuid(QUuid());
-    });
-    axisAdder_->hide();
 
     matrix_ = new MatrixTableWidget(this);
     table_ = matrix_->table();
@@ -351,7 +333,7 @@ void DiscreteGridWidget::setBoundItem(ProjectItem* item)
     if (boundItem_ != item) {
         matrix_->clearSelection();
         requestedSelection_.reset();
-        axisAdder_->cancelPendingSelection();
+        SelectorWindow::dismiss(addBtn_);
         grid_ = {};
     }
     boundItem_ = item;
@@ -750,15 +732,26 @@ bool DiscreteGridWidget::commitReplaceRow(int row, const QUuid& target)
     return true;
 }
 
-void DiscreteGridWidget::openAddAxisSelector(QWidget* anchor)
+void DiscreteGridWidget::openAddAxisSelector()
 {
-    axisAdder_->openSelector(anchor ? anchor : addBtn_);
+    if (!boundItem_) return;
+    SelectorRequest request;
+    request.title = tr("Add Variable");
+    request.filterType = ProjectItem::Type::Variable;
+    request.isSelectable = [this](const RefId& ref) {
+        const auto* item = ref.domain == RefDomain::ProjectObject
+            ? ProjectManager::instance().findItemByGuid(ref.guid) : nullptr;
+        return boundItem_ && item && item->comp<VVariable>() && grid_.axisIndex(item->guid()) < 0;
+    };
+    request.onSelected = [this, canAdd = request.isSelectable](const RefId& ref) {
+        if (canAdd(ref)) commitAddAxis(ref.guid);
+    };
+    SelectorWindow::open(request, addBtn_);
 }
 
 void DiscreteGridWidget::refreshActions()
 {
     const bool bound = boundItem_ && boundItem_->comp<VSelection>();
-    axisAdder_->setEnabled(bound);
     addBtn_->setEnabled(bound);
     const int axis = matrix_->selectedColumn() - kFirstAxisColumn;
     const bool columnSelected = axis >= 0 && axis < static_cast<int>(grid_.axes.size());
@@ -816,9 +809,6 @@ void DiscreteGridWidget::rebuildReferenceWidgets()
         auto* ref = new ObjectRefWidget(matrix_);
         ref->setObjectName(QStringLiteral("gridTargetRef"));
         ref->setRequired(false);
-        ref->setClearSupport(true);
-        ref->setClearText(tr("Set to None"));
-        ref->setEmptyText(tr("None"), ObjectRefWidget::EmptyRole::Value);
         ref->setCompact(true);
         ref->setCompactPickable(true);
         ref->setFilterTypes(ItemTypeCatalog::allowedChildTypesOf(ProjectItem::Type::Container));
