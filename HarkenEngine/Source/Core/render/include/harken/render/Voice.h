@@ -562,6 +562,7 @@ struct VoiceRenderContext {
     VnVoiceHandle terminalVictim = 0;
     bool displaced = false;
     bool waitingForRender = false;
+    bool streamPressureWait = false;
     std::uint32_t renderUntil = UINT32_MAX;
     float* sharedPlaneBase = nullptr;
     bool firstBlock = true;

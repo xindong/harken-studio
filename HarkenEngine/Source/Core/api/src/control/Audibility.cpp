@@ -600,15 +600,17 @@ static bool GatherStealCandidates(harken::Engine& engine) {
             candidate.startOrder = startOrder;
             candidate.audibilityDb = audibility;
             candidate.internal = internal;
-            candidate.canYield = resident && facts.canVirtualize;
-            candidate.directPcm = rawPcm && engine.voices.CanYieldRender(render) &&
+            const bool streamWait = facts.isStream && facts.canWaitForStream &&
+                engine.config.audibilityParkEnabled && facts.renderHandle == render;
+            candidate.canYield = resident && (facts.canVirtualize || streamWait);
+            candidate.directTransfer = (rawPcm || (!internal && streamWait)) && engine.voices.CanYieldRender(render) &&
                 !engine.variables.HasNativePublicationHold(render) &&
                 std::all_of(engine.effectSlotTypes[slot].begin(), engine.effectSlotTypes[slot].end(),
                     [](auto type) { return type == harken::kEffectTypeNone; });
             candidate.residency = facts.isStream ? Manager::Residency::RenderRequired
                                                  : Manager::Residency::ApproximateParkingAllowed;
             const bool protectedWindow = resident && (!engine.voices.CanYieldRender(render) ||
-                engine.variables.HasNativePublicationHold(render) || facts.isStream);
+                engine.variables.HasNativePublicationHold(render) || (facts.isStream && !streamWait));
             candidate.protection = terminating || claimed || completionProtected || protectedWindow
                 ? Manager::Protection::Protected : Manager::Protection::Displaceable;
             if (!engine.voiceManager.AddCandidate(candidate)) {
@@ -1951,7 +1953,7 @@ static bool CollectResidentRequests(harken::Engine& engine) {
             const auto slot = static_cast<std::uint32_t>(source);
             const auto logical = static_cast<std::uint32_t>(identity);
             auto& facts = engine.voicePlayFacts[slot];
-            if (facts.renderHandle != source || (internal ? !facts.canVirtualize :
+            if (facts.renderHandle != source || (internal ? !(facts.canVirtualize || facts.canWaitForStream) :
                 (!facts.virtualReported && !pool.IsVirtual(source)))) return;
             const auto metric = engine.params.ResolvedValue(source, harken::kTargetVoiceVolume);
             if (!std::isfinite(metric)) return;
@@ -1967,7 +1969,7 @@ static bool CollectResidentRequests(harken::Engine& engine) {
                 }
                 engine.ledger.SetResidentVirtual(logical, parked);
             }
-            if (metric < threshold) facts.belowThreshold = true;
+            if (!facts.isStream && metric < threshold) facts.belowThreshold = true;
             else if (metric >= threshold + kParkReturnHysteresisDb) facts.belowThreshold = false;
             if (terminating || manager.IsSlotClaimed(slot) ||
                 engine.variables.HasNativePublicationHold(source)) return;
@@ -1982,7 +1984,7 @@ static bool CollectResidentRequests(harken::Engine& engine) {
                     request.audibilityDb = metric;
                     if (!manager.AddRequest(request)) complete = false;
                 }
-            } else if (internal && metric < threshold && used < engine.config.voiceCapacity.Virtual() &&
+            } else if (internal && !facts.isStream && metric < threshold && used < engine.config.voiceCapacity.Virtual() &&
                        pool.YieldRender(source)) {
                 ++used;
             }
@@ -2006,11 +2008,13 @@ static void RestoreResident(harken::Engine& engine,
         engine.config.voiceStealPolicy, free, candidates.data(), static_cast<std::uint32_t>(candidates.size()));
     if ((decision.kind == Manager::DecisionKind::UseFreeRender ||
          decision.kind == Manager::DecisionKind::YieldRender) &&
+        engine.voices.PrepareStreamReturn(source, engine.streams) &&
         engine.voices.RestoreRender(source, decision.victimRenderHandle) && decision.victimRenderHandle)
         manager.ProtectCandidate(decision.victimRenderHandle);
 }
 
 void RunAudibilityPass(harken::Engine& engine) {
+    engine.voices.ServiceStreamWaits(engine.streams);
     const harken::VoiceManager::Batch batch(engine.voiceManager);
     harken::detail::LogicAllocCallScope backgroundAllocation;
     const bool parkingEnabled =

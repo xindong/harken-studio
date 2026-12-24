@@ -941,19 +941,20 @@ void RunVirtualSource(VoiceRenderContext& ctx, std::uint32_t offset,
         ctx.authoredRootStopApplied |= ctx.authoredRootStopFrame <= end;
     }
     const auto target = static_cast<std::uint32_t>(end > start ? end - start : 0);
-    const auto advanced = AdvanceVirtualPcm(ctx, target);
+    const bool waitingStream = ctx.streamPressureWait || ctx.streamRing;
+    const auto advanced = waitingStream ? target : AdvanceVirtualPcm(ctx, target);
     if (ctx.fading) {
         if (start + advanced > fadeBegin)
             ctx.fadeDoneFrames += std::min(ctx.fadeTotalFrames - ctx.fadeDoneFrames, start + advanced - fadeBegin);
         ctx.fadeStartOffsetInBlock = 0;
     }
-    if (advanced < target || (ctx.resampler.Exhausted() && terminal == SourceTerminalKind::None))
+    if (!waitingStream && (advanced < target || (ctx.resampler.Exhausted() && terminal == SourceTerminalKind::None)))
         terminal = SourceTerminalKind::Natural;
     ctx.firstBlock = false;
     ctx.starvedThisBlock = false;
-    ctx.logicalSourceOutputFramesThisBlock = advanced;
-    ctx.gain.Advance(advanced);
-    ctx.outputGain.Advance(advanced);
+    ctx.logicalSourceOutputFramesThisBlock = waitingStream ? 0 : advanced;
+    ctx.gain.Advance(ctx.logicalSourceOutputFramesThisBlock);
+    ctx.outputGain.Advance(ctx.logicalSourceOutputFramesThisBlock);
     if (ctx.musicView.Valid() && advanced) {
         const auto& rs = ctx.resampler;
         ctx.musicView.Observe(start, UINT64_MAX, false);

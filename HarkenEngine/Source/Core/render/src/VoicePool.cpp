@@ -743,6 +743,7 @@ bool VoicePool::CaptureStreamRingToken(
 
 bool VoicePool::CanClaimSlot(const Slot& slot) noexcept {
     if (slot.state.load(std::memory_order_acquire) != SlotState::Free ||
+        slot.streamWait.state.load(std::memory_order_acquire) != WaitState::Idle ||
         slot.releaseSequence.load(std::memory_order_acquire) == UINT64_MAX) return false;
     const auto lifetime = slot.originalBodyLifetime.load(std::memory_order_acquire);
     return (lifetime & (kOriginalBodyPinMask | kOriginalBodyCallbackReader)) == 0 &&
@@ -884,6 +885,115 @@ bool VoicePool::RestoreRender(VnVoiceHandle source, VnVoiceHandle incumbent) noe
     return true;
 }
 
+void VoicePool::SetStreamFile(VnVoiceHandle source, std::uint32_t fileIndex) noexcept {
+    if (IsAlive(source)) m_slots[static_cast<std::uint32_t>(source)].streamWait.fileIndex = fileIndex;
+}
+
+void VoicePool::CaptureStreamWait(std::uint32_t index, Slot& slot) noexcept {
+    auto& render = slot.render;
+    auto& wait = slot.streamWait;
+    if (!render.virtualized || render.waitingForRender || !render.streamRing ||
+        render.timelineGated || render.streamParkActive || render.phase != SourcePhase::Active ||
+        wait.state.load(std::memory_order_acquire) != WaitState::Idle) return;
+    wait.ring = render.streamRing;
+    wait.ringToken = render.streamRingToken;
+    wait.loopStart = render.streamLoopStartFrame;
+    wait.loopEnd = render.streamLoopEndFrame;
+    wait.channels = render.pcm.channelCount;
+    wait.outcome = {};
+    wait.outcome.renderHandle = MakeHandle(index, slot.generation.load(std::memory_order_relaxed));
+    // The resampler FIFO is still owned by this source. Refill from the
+    // first unconsumed ring frame, not from the earlier audible position.
+    MapLoopedSourceFrame(render.streamFeedActivationStartFrame,
+        render.streamFeedActivationLoopsRemaining, wait.ring->readIndex.load(std::memory_order_relaxed),
+        render.streamFrameCount, wait.loopStart, wait.loopEnd,
+        &wait.outcome.sourceFrame, &wait.outcome.loopsRemaining);
+    render.streamPressureWait = true;
+    render.streamRing = nullptr;
+    render.streamRingToken = 0;
+    slot.streamRingToken.store(0, std::memory_order_release);
+    wait.state.store(WaitState::Captured, std::memory_order_release);
+    m_streamWaitCount.fetch_add(1, std::memory_order_release);
+}
+
+// Only logic may pin files, allocate ring planes or start the decoder. A
+// captured ring remains owned until that pin succeeds or the source ends.
+void VoicePool::ServiceStreamWaits(StreamManager& streams, bool teardown) {
+    if (!StreamWaitCount()) return;
+    for (auto& slot : m_slots) {
+        auto& wait = slot.streamWait;
+        const auto state = wait.state.load(std::memory_order_acquire);
+        if (state == WaitState::Idle) continue;
+        if (teardown || slot.state.load(std::memory_order_acquire) == SlotState::Free ||
+            slot.state.load(std::memory_order_acquire) == SlotState::Quarantined) {
+            const auto finalState = wait.state.load(std::memory_order_acquire);
+            if (finalState == WaitState::Idle) continue;
+            if (finalState == WaitState::Parked) streams.ReleasePendingRef(wait.fileIndex);
+            else if (wait.ring) (void)streams.RetirePreparedSlot(wait.ring, wait.ringToken);
+            wait.state.store(WaitState::Idle, std::memory_order_release);
+            m_streamWaitCount.fetch_sub(1, std::memory_order_relaxed);
+            continue;
+        }
+        if (state != WaitState::Captured || !streams.AcquirePendingRef(wait.fileIndex)) continue;
+        StreamTerminalReason terminal = StreamTerminalReason::None;
+        if (!wait.ring->TryCommitPark(&terminal)) {
+            // Preserve a terminal ring, including any still-buffered tail.
+            streams.ReleasePendingRef(wait.fileIndex);
+            wait.state.store(WaitState::Ready, std::memory_order_release);
+            continue;
+        }
+        wait.ring->Retire();
+        wait.ring = nullptr;
+        wait.outcome.disposition = StreamParkDisposition::ResumeReady;
+        wait.state.store(WaitState::Parked, std::memory_order_release);
+    }
+}
+
+bool VoicePool::PrepareStreamReturn(VnVoiceHandle source, StreamManager& streams) {
+    if (!IsAlive(source)) return false;
+    auto& wait = m_slots[static_cast<std::uint32_t>(source)].streamWait;
+    const auto state = wait.state.load(std::memory_order_acquire);
+    if (state == WaitState::Idle || state == WaitState::Ready) return true;
+    if (wait.outcome.renderHandle != source) return false;
+    if (state == WaitState::Captured) {
+        // No spare backing for a detached wait. Its original ring is still live.
+        wait.state.store(WaitState::Ready, std::memory_order_release);
+        return true;
+    }
+    std::uint32_t slot = 0;
+    if (!streams.PeekPreparedFreeSlot(wait.channels, &slot)) return false;
+    std::uint64_t token = 0;
+    if (streams.ActivateSlot(slot, wait.fileIndex, wait.outcome.sourceFrame,
+            wait.loopStart, wait.loopEnd, wait.outcome.loopsRemaining, &token) != VN_OK) return false;
+    wait.ring = streams.RingOf(slot);
+    wait.ringToken = token;
+    streams.ReleasePendingRef(wait.fileIndex);
+    wait.state.store(WaitState::Ready, std::memory_order_release);
+    return true;
+}
+
+bool VoicePool::ResumeStreamWait(VnVoiceHandle source, Slot& slot) noexcept {
+    auto& wait = slot.streamWait;
+    auto& render = slot.render;
+    if (wait.state.load(std::memory_order_acquire) != WaitState::Ready ||
+        wait.outcome.renderHandle != source || !wait.ring ||
+        wait.ring->generation.load(std::memory_order_acquire) != wait.ringToken >> 32u) return false;
+    if (wait.outcome.disposition == StreamParkDisposition::ResumeReady) {
+        if (!wait.ring->SourceEnded() && wait.ring->ReadAvailable() <
+            wait.ring->PrebufferTarget(render.prebufferTargetFrames)) return false;
+        render.streamFeedActivationStartFrame = wait.outcome.sourceFrame;
+        render.streamFeedActivationLoopsRemaining = wait.outcome.loopsRemaining;
+    }
+    render.streamRing = wait.ring;
+    render.streamRingToken = wait.ringToken;
+    render.streamPressureWait = false;
+    wait.ring->observationRender.store(source, std::memory_order_release);
+    slot.streamRingToken.store(wait.ringToken, std::memory_order_release);
+    wait.state.store(WaitState::Idle, std::memory_order_release);
+    m_streamWaitCount.fetch_sub(1, std::memory_order_relaxed);
+    return true;
+}
+
 void VoicePool::ApplyRenderGrants(BlockArena& arena, std::uint32_t blockFrames, bool collective) noexcept {
     if (!m_renderSeats.Capacity()) return;
     auto audioSource = [this](VnVoiceHandle source) -> VoiceRenderContext* {
@@ -904,6 +1014,8 @@ void VoicePool::ApplyRenderGrants(BlockArena& arena, std::uint32_t blockFrames, 
         std::uint32_t offset = 0;
         if (next) {
             next->musicView = m_music.View(request);
+            if (next->streamPressureWait &&
+                !ResumeStreamWait(request, m_slots[static_cast<std::uint32_t>(request)])) continue;
             next->waitingForRender = old != nullptr;
             if (old) {
                 offset = FirstRenderableOffset(*next, blockFrames);
@@ -5690,6 +5802,7 @@ void VoicePool::HandleVoiceLifecycle(std::uint32_t slotIndex, Slot& slot,
                                      NotificationQueue& notifications,
                                      std::uint64_t blockIndex) {
     PublishStreamResync(slot);
+    if (slot.render.virtualized) CaptureStreamWait(slotIndex, slot);
     if ((result.phase == SourcePhase::Draining ||
          result.phase == SourcePhase::Done) &&
         m_timelineArms != nullptr &&

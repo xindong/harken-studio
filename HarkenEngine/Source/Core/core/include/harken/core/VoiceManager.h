@@ -56,7 +56,7 @@ public:
         Protection protection = Protection::Displaceable;
         bool canYield = false;
         bool internal = false;
-        bool directPcm = false;
+        bool directTransfer = false;
     };
 
     struct FreeRender {

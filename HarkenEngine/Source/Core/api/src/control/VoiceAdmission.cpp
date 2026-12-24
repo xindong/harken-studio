@@ -294,6 +294,8 @@ void RecordPlayFacts(harken::Engine& engine, VnVoiceHandle renderHandle,
     facts.recipeBindingIds = recipeBindingStorage ? std::span<const VnBindingId>(*recipeBindingStorage) : std::span<const VnBindingId>{};
     if (isStream) {
         facts.streamFileIndex = streamFacts.fileIndex;
+        facts.canWaitForStream = true;
+        engine.voices.SetStreamFile(renderHandle, facts.streamFileIndex);
         facts.sourceSampleRate = streamFacts.sampleRate;
         facts.sourceFrameCount = streamFacts.frameCount;
     } else {

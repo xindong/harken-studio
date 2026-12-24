@@ -57,7 +57,7 @@ VoiceManager::Decision VoiceManager::Decide(
     const bool residentRequest = request.kind == RequestKind::PlayableStart ||
         request.kind == RequestKind::Rebalance;
     const auto mayYield = [=](const LiveCandidate& voice) {
-        return voice.canYield || (residentRequest && voice.directPcm);
+        return voice.canYield || (residentRequest && voice.directTransfer);
     };
     const LiveCandidate* victim = nullptr;
     for (std::uint32_t i = 0; i < candidateCount; ++i) {
@@ -70,7 +70,7 @@ VoiceManager::Decision VoiceManager::Decide(
         }
         // Raw-to-raw reservations reuse a source row. Other requests can
         // keep the source identity and hand off just its rendering budget.
-        if (residentRequest && !candidate.internal && !candidate.directPcm) continue;
+        if (residentRequest && !candidate.internal && !candidate.directTransfer) continue;
         if (!request.canWaitForFade && !(parkingEnabled && mayYield(candidate))) continue;
         // A returning pressure victim must win on its merits. In particular,
         // "oldest" cannot make two equal voices trade places on every update.

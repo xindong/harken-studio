@@ -1082,6 +1082,14 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
                                  install.outputBusVolumeDb)) {
         return rollback(VN_INVALID_ARG);
     }
+    if (managed && install.streamed) {
+        auto& facts = engine.voicePlayFacts[renderSlot];
+        facts.streamFileIndex = install.streamFileIndex;
+        facts.canWaitForStream = !install.timelineResync && !parentGroup.Valid() &&
+            !musicInstall && install.authoredDurationFrames == UINT64_MAX &&
+            input.effects.empty();
+        engine.voices.SetStreamFile(render, install.streamFileIndex);
+    }
     if (managed && !ReserveTimelineRender(engine, render, ledgerSlot, resolvedVolumeDb,
             install.streamed, !install.streamed && !view.encoded && input.effects.empty(),
             (ordinarySound && !parentGroup.Valid() && !musicInstall &&

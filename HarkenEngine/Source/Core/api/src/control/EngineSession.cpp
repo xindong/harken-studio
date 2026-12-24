@@ -762,6 +762,7 @@ void TeardownEngine(Engine* engine) {
     engine->actionSeeks.CancelAllAfterAudioJoin(VN_NOT_INITIALIZED);
     harken::monitor::OnEngineTeardown(engine);
     engine->voices.DiscardAllStreamParkMailboxes();
+    engine->voices.ServiceStreamWaits(engine->streams, true);
     if (engine->trace != nullptr) harken::tracing::RecordSessionTerminate(engine->trace.get());
     engine->variables.ReleaseOrdinaryReservations(*engine);
     engine->variables.TerminateSession();

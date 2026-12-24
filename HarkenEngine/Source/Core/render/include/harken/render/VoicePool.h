@@ -57,6 +57,7 @@ namespace harken {
 
 class SignalRenderPlan;
 class BusTree;
+class StreamManager;
 struct SignalMemberImage;
 class DecisionTable;
 class OccurrenceStatePool;
@@ -288,6 +289,13 @@ public:
     // operations are logic-side only and validate full source generations.
     bool HasFreeRender() const noexcept;
     std::uint32_t ReservedVirtualCount(VnVoiceHandle exclude = 0) const noexcept;
+    void SetStreamFile(VnVoiceHandle source, std::uint32_t fileIndex) noexcept;
+    void ServiceStreamWaits(StreamManager& streams, bool teardown = false);
+    bool PrepareStreamReturn(VnVoiceHandle source, StreamManager& streams);
+    std::uint32_t StreamWaitCount() const noexcept {
+        return m_streamWaitCount.load(std::memory_order_acquire);
+    }
+
     bool GrantPreparedRender(VnVoiceHandle source, VoiceRenderGrant grant) noexcept;
     bool HasRender(VnVoiceHandle source) const noexcept;
     bool CanYieldRender(VnVoiceHandle source) const noexcept;
@@ -1129,9 +1137,27 @@ private:
         WeightSegmentV1 weightSegment{};
         bool weightRemoved = false;
     };
+    // A retained stream keeps its resampler and completion producer. The
+    // audio owner hands off only the ring, with an exact consumed feed cursor.
+    enum class WaitState : std::uint8_t { Idle, Captured, Parked, Ready };
+    struct StreamWait {
+        std::atomic<WaitState> state{WaitState::Idle};
+        std::uint32_t fileIndex = UINT32_MAX;
+        std::uint32_t channels = 0;
+        StreamRing* ring = nullptr;
+        std::uint64_t ringToken = 0;
+        std::uint64_t loopStart = 0;
+        std::uint64_t loopEnd = 0;
+        StreamParkOutcome outcome{};
+    };
+    std::atomic<std::uint32_t> m_streamWaitCount{0};
+    void CaptureStreamWait(std::uint32_t index, Slot& slot) noexcept;
+    bool ResumeStreamWait(VnVoiceHandle source, Slot& slot) noexcept;
+
     struct alignas(64) Slot {
         // Written and inspected only by the logic owner.
         std::uint32_t renderSeat = UINT32_MAX;
+        StreamWait streamWait;
         // Audio-owned scratch accounting. A split seat is charged once.
         mutable std::uint64_t renderBytes = 0;
         mutable bool budgetIncludesTimeline = false;

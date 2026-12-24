@@ -197,6 +197,7 @@ struct VoicePlayFacts {
     // A resident source retains its original completion receiver and bindings.
     bool timelineSource = false;
     bool canVirtualize = false;
+    bool canWaitForStream = false;
     bool belowThreshold = false;
     bool resourcePressure = false;
     bool virtualReported = false;

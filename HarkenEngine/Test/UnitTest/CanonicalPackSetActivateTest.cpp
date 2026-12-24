@@ -4899,6 +4899,86 @@ TEST(CanonicalPackSetActivate, CrossOwnerTerminalStealFadesAndNotifiesOnlyTheVic
     }
 }
 
+TEST(CanonicalPackSetActivate, StreamUnderActionPressureRetainsItsFeedAndCanBeStoppedDuringTheWait) {
+    using namespace packstream;
+    for (bool rawFirst : {false, true}) for (bool stopWaiting : {false, true}) {
+        SCOPED_TRACE(rawFirst);
+        SCOPED_TRACE(stopWaiting);
+        auto config = StreamConfig();
+        config.maxVoices = 1;
+        config.maxParkedVoices = 1;
+        config.audibilityParkEnabled = 1;
+        config.voiceStealPolicy = 1;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto* engine = session.Engine();
+        PathSet set("pressure-stream");
+        const auto signal = PlanarSignal(.25f);
+        ASSERT_TRUE(harkentest::WriteBytes(set.content,
+            BuildSoundContent(PathSet::ContentId(), 1, true, signal)));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        VnPostActionDesc post{sizeof(post)};
+        post.actionId = action;
+        auto play = harkentest::MakePlayDesc(packstream::kSound);
+        play.priority = 128;
+        VnVoiceHandle raw{};
+        VnActionFiringHandle firing{};
+        const auto start = [&](bool direct) {
+            return direct ? harkentest::PlayRaw(&play, &raw) : Vn_PostAction(&post, &firing);
+        };
+        const auto stop = [&](bool direct) {
+            return direct ? Vn_Stop(raw, 0) : Vn_StopActionFiring(firing, 0);
+        };
+        ASSERT_EQ(VN_OK, start(rawFirst));
+        harkentest::Capture captured;
+        PumpFiring(engine, 10, captured);
+        VnVoiceHandle original{};
+        engine->ledger.ForEachResource([&](auto source, auto...) { original = source; });
+        ASSERT_TRUE(engine->voices.CanYieldRender(original));
+        auto* voice = engine->voices.Resolve(original);
+        ASSERT_NE(nullptr, voice->streamRing);
+        ASSERT_EQ(VN_OK, start(!rawFirst));
+        PumpFiring(engine, 8, captured);
+        ASSERT_TRUE(engine->voices.IsVirtual(original));
+        ASSERT_EQ(1u, engine->voices.StreamWaitCount());
+        EXPECT_EQ(nullptr, voice->streamRing);
+        const auto frozen = voice->resampler.SourceFrame();
+        PumpFiring(engine, 8, captured);
+        EXPECT_EQ(frozen, voice->resampler.SourceFrame());
+        EXPECT_EQ(1u, engine->voices.ActiveCount());
+        EXPECT_EQ(0u, engine->voiceStolenCount);
+        ASSERT_EQ(VN_OK, stop(stopWaiting ? rawFirst : !rawFirst));
+        if (stopWaiting) {
+            PumpFiring(engine, 8, captured);
+            EXPECT_FALSE(engine->voices.IsAlive(original));
+            EXPECT_EQ(0u, engine->voiceReturnedCount);
+        } else {
+            harkentest::Capture resumed;
+            for (unsigned i = 0; i < 20 && !engine->voices.CanYieldRender(original); ++i) {
+                resumed = {};
+                PumpFiring(engine, 1, resumed);
+            }
+            ASSERT_TRUE(engine->voices.CanYieldRender(original));
+            EXPECT_EQ(frozen + 256u, voice->resampler.SourceFrame());
+            ASSERT_GE(frozen, harken::kResampleHistoryPad);
+            const auto readFrame = frozen - harken::kResampleHistoryPad;
+            for (unsigned i = 0; i < resumed.left.size(); ++i) {
+                ASSERT_FLOAT_EQ(signal[readFrame + i], resumed.left[i]) << i;
+                ASSERT_FLOAT_EQ(signal[kFrames + readFrame + i], resumed.right[i]) << i;
+            }
+            EXPECT_EQ(1u, engine->voiceReturnedCount);
+        }
+        EXPECT_EQ(0u, engine->voices.StreamWaitCount());
+        PumpFiring(engine, kBlocks, captured);
+        EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        EXPECT_EQ(0u, engine->voices.ActiveCount());
+        EXPECT_EQ(0u, engine->ledger.ParkedCount());
+        EXPECT_EQ(0u, engine->sourceTerminals.OccupiedCount());
+        EXPECT_FALSE(engine->runtimeRecreateRequired);
+    }
+}
+
 TEST(CanonicalPackSetActivate, VirtualRawFadeRetainsItsFullStopDuration) {
     using namespace packstream;
     auto config = CanonicalActivationConfig(1, 256, 48000);
