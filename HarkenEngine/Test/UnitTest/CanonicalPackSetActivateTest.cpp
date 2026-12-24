@@ -1,6 +1,7 @@
 #include <harken/HarkenDevelopment.h>
 #include "UnitTest/CanonicalPackSetActivate.h"
 #include "AllocationProbe.h"
+#include "Common/HostPacing.h"
 #include "Common/ObjectIdTestSupport.h"
 #include "Common/TestUtil.h"
 #include "Common/VorbisFixture.h"
@@ -5218,7 +5219,8 @@ struct LogicalMedia : MemoryByteSource {
     std::atomic<bool> holdPayload{false}, payloadEntered{false};
     std::atomic<unsigned> blockedFirstReads{0};
     bool busyOnce = false;
-    bool slowResolve = false;
+    // Set before posting to keep a resolve open until the engine shuts down.
+    harken::StreamManager* resolveUntilStop = nullptr;
 
     static std::int32_t Read(void* context, std::uint64_t offset, void* destination, std::uint32_t count,
                              std::uint32_t* read, const VnReadCancellationViewV1* cancel) {
@@ -5227,6 +5229,9 @@ struct LogicalMedia : MemoryByteSource {
         if (offset >= media.payloadStart && media.holdPayload.load()) {
             if (offset == media.payloadStart) ++media.blockedFirstReads;
             media.payloadEntered.store(true);
+            const harkentest::ParkedRead parked([&] {
+                return media.holdPayload.load() && !cancel->isCancelled(cancel->context);
+            });
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
             while (media.holdPayload.load() && !cancel->isCancelled(cancel->context) &&
                    std::chrono::steady_clock::now() < deadline)
@@ -5239,6 +5244,7 @@ struct LogicalMedia : MemoryByteSource {
         }
         if (media.blockReads.load()) {
             media.enteredRead.store(true);
+            const harkentest::ParkedRead parked([&] { return !cancel->isCancelled(cancel->context); });
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
             while (!cancel->isCancelled(cancel->context) && std::chrono::steady_clock::now() < deadline)
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -5255,12 +5261,13 @@ struct LogicalMedia : MemoryByteSource {
         if (!out) { ++media.probes; return media.probeResult; }
         ++media.opens;
         if (media.busyOnce && media.opens == 1) return VN_BACKPRESSURE;
-        if (media.slowResolve) {
+        if (auto* streams = media.resolveUntilStop) {
             media.enteredOpen.store(true);
-            std::this_thread::sleep_for(std::chrono::milliseconds(180));
+            EXPECT_TRUE(harkentest::WaitFor([&] { return harken::detail::HostPacingTestAccess::Stopping(*streams); }));
         }
         if (media.blockOpen.load()) {
             media.enteredOpen.store(true);
+            const harkentest::ParkedRead parked([&] { return media.blockOpen.load(); });
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
             while (media.blockOpen.load() && std::chrono::steady_clock::now() < deadline)
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -5454,7 +5461,6 @@ TEST(CanonicalPackSetActivate, HostColdStreamStartsOrCancelsWithoutReadingOnCall
         ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
         std::array<float, 512> output{};
         unsigned audible = 0;
-        const auto start = std::chrono::steady_clock::now();
         for (unsigned block = 0; block < kBlocks + 40 + holdBlocks; ++block) {
             if (holdBlocks && block == holdBlocks) {
                 EXPECT_TRUE(media.payloadEntered.load());
@@ -5474,7 +5480,7 @@ TEST(CanonicalPackSetActivate, HostColdStreamStartsOrCancelsWithoutReadingOnCall
             for (unsigned i = 0; i < 256; ++i) {
                 if (output[i * 2] != 0.0f) ++audible;
             }
-            std::this_thread::sleep_until(start + std::chrono::milliseconds(5 * (block + 1)));
+            harkentest::ElapseHostFrames(256);
         }
         VnActionFiringInfo state{};
         state.structSize = sizeof(state);
@@ -5673,7 +5679,7 @@ TEST(CanonicalPackSetActivate, HostFarStopCapturesOnlyTheOriginalImmediatePlay) 
             // Let the cold stream fill at real-time pace before the whole
             // near Stop comparison window. Later blocks may run in bursts.
             if (((kind == Start::NearAfterFarCold || kind == Start::TimedCold) && block < 8) || block % 3 == 0)
-                std::this_thread::sleep_for(std::chrono::milliseconds(6));
+                harkentest::ElapseHostFrames(256);
         }
         EXPECT_FLOAT_EQ(0.25f, residentStop.front());
         if (timed) EXPECT_EQ(4 * 256 + 2400, first);
@@ -5773,7 +5779,7 @@ TEST(CanonicalPackSetActivate, HostFixedGroupStopsOnlyTheColdTargetBeforeOnset) 
                 const auto expected = !missed && frame >= target && frame < target + frames ? 0.25f : 0.0f;
                 if (output[2 * i] != expected || output[2 * i + 1] != expected) ++mismatches;
             }
-            if (block < 28) std::this_thread::sleep_for(std::chrono::milliseconds(6));
+            if (block < 28) harkentest::ElapseHostFrames(256);
         }
         EXPECT_TRUE(source.payloadEntered.load());
         EXPECT_EQ(0u, mismatches);
@@ -5957,7 +5963,7 @@ TEST(CanonicalPackSetActivate, HostSeparateStopKeepsItsAcceptedTargetDuringColdO
             if ((block < 8 && (cancelReady || test == Case::OpenBefore || test == Case::OpenEqual ||
                                test == Case::Timed || test == Case::NearPairCold)) ||
                 ((late || after) && block < 22) || block % 3 == 0)
-                std::this_thread::sleep_for(std::chrono::milliseconds(6));
+                harkentest::ElapseHostFrames(256);
         }
         if (fixed && test != Case::Deadline) {
             EXPECT_EQ(start, first);
@@ -6079,7 +6085,7 @@ TEST(CanonicalPackSetActivate, ADelayedChildStopCapturesColdPlaysAtExpansion) {
                 if (immediate) reference[index] = value;
                 else if (value != reference[index]) ++mismatches;
             }
-            if (block % 3 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(6));
+            if (block % 3 == 0) harkentest::ElapseHostFrames(256);
         }
         if (ready) {
             EXPECT_FLOAT_EQ(.25f, reference.front());
@@ -6129,7 +6135,6 @@ TEST(CanonicalPackSetActivate, HostDelayedStreamCancelsOpeningAndSurvivesFailedT
         const bool block = stop || finish == Finish::Term || finish == Finish::EmbeddedTerm || resume;
         LogicalMedia media;
         media.busyOnce = finish == Finish::Compressed;
-        media.slowResolve = finish == Finish::TermDuringResolve;
         auto samples = PlanarSignal(0.25f);
         std::vector<std::uint8_t> encoded;
         if (compressed) {
@@ -6189,11 +6194,14 @@ TEST(CanonicalPackSetActivate, HostDelayedStreamCancelsOpeningAndSurvivesFailedT
         post.structSize = sizeof(post);
         post.actionId = action;
         VnActionFiringHandle firing{};
+        // session.Engine() would hand the timeline to this thread.
+        if (finish == Finish::TermDuringResolve)
+            media.resolveUntilStop = &harken::detail::EngineForCurrentOperation()->streams;
         source.blockReads.store(block);
         source.readOnCaller.store(false);
         media.blockOpen.store(stopDuringResolve || transfer);
         ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
-        if (block || stopDuringResolve || transfer || media.slowResolve) {
+        if (block || stopDuringResolve || transfer || media.resolveUntilStop) {
             for (int i = 0; i < 62; ++i) {
                 ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
                 ASSERT_EQ(VN_OK, Vn_Update());
@@ -6203,10 +6211,12 @@ TEST(CanonicalPackSetActivate, HostDelayedStreamCancelsOpeningAndSurvivesFailedT
                 // Cross the lookahead boundary while the control gate is busy, then stop pulling.
                 harken::detail::TimelineControlScope control;
                 for (int i = 0; i < 4; ++i) ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
-                std::this_thread::sleep_for(std::chrono::milliseconds(15));
+                // The worker has taken this wake and found the gate busy.
+                auto& wake = harken::detail::EngineForCurrentOperation()->streams.TimelineWake();
+                EXPECT_TRUE(harkentest::WaitFor([&] { return harken::detail::HostPacingTestAccess::WakeConsumed(wake); }));
             }
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-            auto& entered = stopDuringResolve || transfer || media.slowResolve ? media.enteredOpen : source.enteredRead;
+            auto& entered = stopDuringResolve || transfer || media.resolveUntilStop ? media.enteredOpen : source.enteredRead;
             while (!entered.load() && std::chrono::steady_clock::now() < deadline)
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             ASSERT_TRUE(entered.load());
@@ -6247,7 +6257,7 @@ TEST(CanonicalPackSetActivate, HostDelayedStreamCancelsOpeningAndSurvivesFailedT
                 // Keep at least one 256-frame interval between offline pulls.
                 // Catch-up bursts after an oversleep skip service opportunities.
                 // This checks the mix clock, not wall-clock latency.
-                std::this_thread::sleep_for(std::chrono::microseconds(5334));
+                harkentest::ElapseHostFrames(256);
             }
             EXPECT_TRUE(audible);
         }
@@ -6256,7 +6266,7 @@ TEST(CanonicalPackSetActivate, HostDelayedStreamCancelsOpeningAndSurvivesFailedT
         EXPECT_FALSE(media.openTimedOut.load());
         if (nearStart) EXPECT_FALSE(source.readOnCaller.load());
         EXPECT_EQ(block, source.sawCancellation.load());
-        if (media.slowResolve || stopDuringResolve) EXPECT_EQ(0u, media.largestRead.load());
+        if (media.resolveUntilStop || stopDuringResolve) EXPECT_EQ(0u, media.largestRead.load());
         EXPECT_EQ(embedded ? 0u : (resume || media.busyOnce ? 2u : 1u), media.opens);
         EXPECT_EQ(embedded ? 0u : (resume ? 2u : 1u), media.releases.load());
         EXPECT_EQ(1u, content.releases.load());
@@ -6318,7 +6328,7 @@ TEST(CanonicalPackSetActivate, OneFiringKeepsIndependentSoundBoundaries) {
             ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
             ASSERT_EQ(VN_OK, Vn_Update());
             for (unsigned j = 0; j < 256; ++j) left.push_back(output[2 * j]);
-            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+            harkentest::ElapseHostFrames(256);
         }
         VnActionFiringInfo state{sizeof(state)};
         ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &state));
@@ -6389,7 +6399,6 @@ TEST(CanonicalPackSetActivate, SharedPreparationLeavesAnIndependentLaneAndSepara
         ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firings[0]));
         std::array<float, 512> output{};
         std::vector<float> left;
-        const auto start = std::chrono::steady_clock::now();
         for (unsigned block = 0; block < 144; ++block) {
             if (block == 12) {
                 ASSERT_TRUE(sources[0].payloadEntered.load());
@@ -6426,7 +6435,7 @@ TEST(CanonicalPackSetActivate, SharedPreparationLeavesAnIndependentLaneAndSepara
             ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
             ASSERT_EQ(VN_OK, Vn_Update());
             for (unsigned i = 0; i < 256; ++i) left.push_back(output[2 * i]);
-            std::this_thread::sleep_until(start + std::chrono::milliseconds(5 * (block + 1)));
+            harkentest::ElapseHostFrames(256);
         }
         const auto split = left.begin() + 86 * 256;
         EXPECT_EQ(kFrames, std::count(left.begin(), split, 0.125f));
@@ -6483,7 +6492,7 @@ TEST(CanonicalPackSetActivate, ImpossibleColdGroupDoesNotRetainTheOnlyVoice) {
         ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
         ASSERT_EQ(VN_OK, Vn_Update());
         for (unsigned i = 0; i < 256; ++i) heard += output[2 * i] == 0.25f;
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        harkentest::ElapseHostFrames(256);
     }
     EXPECT_EQ(kFrames, heard);
     ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
@@ -6582,7 +6591,7 @@ TEST(CanonicalPackSetActivate, ColdSoundAndItsSiblingsKeepOneStartAndDeadline) {
                     }
                 }
                 if (finish == Finish::Fixed && source.payloadEntered.load()) source.holdPayload = false;
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                harkentest::ElapseHostFrames(256);
             }
             VnActionFiringInfo state{};
             state.structSize = sizeof(state);
@@ -6822,13 +6831,13 @@ void CheckIndependentSoundDuringOpen(bool streamed, bool readyFirst, int offsetM
             }
             if (rendered == 3 || rendered == 6 || rendered == 9 || rendered == 12 ||
                 (lateHeader && (rendered == 7 || rendered == 8))) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(8));
+                harkentest::ElapseHostTime(std::chrono::milliseconds(8), harkentest::TimelineGate::HeldByCaller);
                 ASSERT_EQ(VN_OK, Vn_Update());
             }
         } else if (block % 3 == 0) {
             ASSERT_EQ(VN_OK, Vn_Update());
         }
-        if (!paced && block >= 60 && block < 225) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (!paced && block >= 60 && block < 225) harkentest::ElapseHostFrames(256);
     }
     ASSERT_EQ(VN_OK, Vn_Update());
     EXPECT_EQ(first, static_cast<int>(config.scheduleLeadBlocks * 256) + (delayMs + offsetMs) * 48);

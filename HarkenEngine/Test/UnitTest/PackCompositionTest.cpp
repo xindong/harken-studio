@@ -1,3 +1,4 @@
+#include "Common/HostPacing.h"
 #include "harken/core/detail/PageCommitFault.h"
 #include <harken/HarkenDevelopment.h>
 #include "UnitTest/CanonicalPackSetActivate.h"
@@ -11420,11 +11421,10 @@ void CheckHostActionWithoutUpdates(ContainerBatchShape shape, bool stop, bool in
     // A paced host keeps rendering past the entire scheduling window.
     // Do not access the worker's mutable engine state from the test.
     const auto render = [&] {
-        const auto start = std::chrono::steady_clock::now();
         for (std::uint32_t block = 0; block < blocks; ++block) {
             if (stop && block == 28) ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
             ASSERT_EQ(VN_OK, Vn_RenderHostOutput(pcm.data() + block * frames * 2, frames, 2));
-            std::this_thread::sleep_until(start + std::chrono::milliseconds(5 * (block + 1)));
+            harkentest::ElapseHostFrames(frames);
         }
     };
     if (inspect) {
@@ -11556,9 +11556,8 @@ void CheckImmediateRepost(ContainerBatchShape shape, std::uint32_t layers, bool 
     constexpr std::uint32_t blocks = 520;
     std::vector<float> pcm(blocks * frames * 2);
     ASSERT_EQ(VN_OK, Vn_PostAction(&post, &first));
-    const auto start = std::chrono::steady_clock::now();
     for (std::uint32_t block = 0; block < blocks; ++block) {
-        if (paced) std::this_thread::sleep_until(start + std::chrono::milliseconds(3 * (block + 1)));
+        if (paced) harkentest::ElapseHostFrames(frames);
         if (block == repost) ASSERT_EQ(VN_OK, Vn_PostAction(&post, &second));
         ASSERT_EQ(VN_OK, Vn_Update());
         ASSERT_EQ(VN_OK, Vn_RenderHostOutput(pcm.data() + block * frames * 2, frames, 2));
@@ -19154,6 +19153,9 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
                 if (reader.gated && offset >= file.payloadStart && file.fault) return VN_BYTE_READ_IO_ERROR;
                 if (reader.gated && offset >= file.payloadStart && file.holdPayload.load()) {
                     file.payloadEntered.store(true);
+                    const harkentest::ParkedRead parked([&] {
+                        return file.holdPayload.load() && !(cancel && cancel->isCancelled(cancel->context));
+                    });
                     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
                     while (file.holdPayload.load() && std::chrono::steady_clock::now() < until) {
                         if (cancel && cancel->isCancelled(cancel->context)) return VN_BYTE_READ_CANCELLED;
@@ -19182,7 +19184,6 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
         const bool liveSwitch = shape == Shape::VariableTrack && order == Order::PlaySet;
         std::size_t fadeSamples{};
         std::int64_t lastFrame = -1;
-        const auto start = std::chrono::steady_clock::now();
         for (int block = 0; block < holdBlocks + 60; ++block) {
             if (finish == Finish::Cancel && block == holdBlocks / 2) {
                 EXPECT_TRUE(source.payloadEntered.load());
@@ -19211,7 +19212,7 @@ TEST(PackCompositionContract, HostCompositeActionOpensOnlySelectedColdMediaOffCa
                     }
                 }
             }
-            std::this_thread::sleep_until(start + std::chrono::milliseconds(5 * (block + 1)));
+            harkentest::ElapseHostFrames(256);
         }
         VnActionStepResult result{};
         result.structSize = sizeof(result);

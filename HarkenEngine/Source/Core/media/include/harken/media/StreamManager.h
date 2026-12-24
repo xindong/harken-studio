@@ -32,7 +32,7 @@
 
 namespace harken {
 
-namespace detail { struct StreamManagerTestAccess; }
+namespace detail { struct StreamManagerTestAccess; struct HostPacingTestAccess; }
 class VorbisCodec;
 
 // Deterministic streaming-thread failures for internal boundary tests.
@@ -626,6 +626,7 @@ private:
     std::vector<std::shared_ptr<const StreamByteSource>> m_adoptedSources;
     std::size_t m_slotCursor = 0;
     friend struct detail::StreamManagerTestAccess;
+    friend struct detail::HostPacingTestAccess;
     std::array<GrowingRowStorage<float>, kMaxChannels> m_ringStorage;
     // Logic-owned backing demand follows the existing file pending references.
     std::array<std::uint32_t, kMaxChannels> m_pendingRingSlots{};

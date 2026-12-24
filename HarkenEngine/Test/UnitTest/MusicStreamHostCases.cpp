@@ -73,8 +73,7 @@ struct ColdSwitch {
         content.hold.store(true);
         ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1.f));
         for (unsigned i = 0; i < 160 && !content.entered.load(); ++i) {
-            ASSERT_NO_FATAL_FAILURE(host.Render(1));
-            std::this_thread::sleep_for(1ms);
+            ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
         }
         ASSERT_TRUE(content.entered.load());
         ASSERT_NO_FATAL_FAILURE(host.Render(48));
@@ -87,8 +86,7 @@ struct ColdSwitch {
         const auto released = host.pcm.size();
         content.hold.store(false);
         for (unsigned i = 0; i < 192 && host.right.back() == 0; ++i) {
-            ASSERT_NO_FATAL_FAILURE(host.Render(1));
-            std::this_thread::sleep_for(1ms);
+            ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
         }
         const auto first = std::find_if(host.right.begin(), host.right.end(), [](float v) { return v != 0; });
         EXPECT_EQ(1u, content.heads.load()) << "Reopened a covered stream during postponement";
@@ -140,8 +138,7 @@ void RunCold(bool sibling, bool retract) {
         if (retract) {
             ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 0.f));
             for (unsigned i = 0; i < 160 && !test.content.cancelled.load(); ++i) {
-                ASSERT_NO_FATAL_FAILURE(host.Render(1));
-                std::this_thread::sleep_for(1ms);
+                ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
             }
             EXPECT_TRUE(test.content.cancelled.load());
             test.content.hold.store(false);
@@ -206,8 +203,7 @@ void ColdRegion(bool withdraw) {
     content.hold.store(true);
     ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, .75f));
     for (unsigned i = 0; i < 160 && !content.entered.load(); ++i) {
-        ASSERT_NO_FATAL_FAILURE(host.Render(1));
-        std::this_thread::sleep_for(1ms);
+        ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
     }
     ASSERT_TRUE(content.entered.load());
     ASSERT_NO_FATAL_FAILURE(host.Render(48));
@@ -217,8 +213,7 @@ void ColdRegion(bool withdraw) {
     if (withdraw) {
         ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 0.f));
         for (unsigned i = 0; i < 160 && !content.cancelled.load(); ++i) {
-            ASSERT_NO_FATAL_FAILURE(host.Render(1));
-            std::this_thread::sleep_for(1ms);
+            ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
         }
         ASSERT_TRUE(content.cancelled.load());
         content.hold.store(false);
@@ -228,8 +223,7 @@ void ColdRegion(bool withdraw) {
     const auto earliest = host.pcm.size();
     content.hold.store(false);
     for (unsigned i = 0; i < 192 && host.right.back() == 0; ++i) {
-        ASSERT_NO_FATAL_FAILURE(host.Render(1));
-        std::this_thread::sleep_for(1ms);
+        ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
     }
     const auto first = std::find_if(host.right.begin(), host.right.end(), [](float v) { return v != 0; });
     ASSERT_NE(host.right.end(), first);
@@ -275,7 +269,7 @@ TEST(MusicStreamHost, PitchHandoffSurvivesWaitingForTheItemAfterAShortStream) {
             host.pcm.push_back(host.output[2 * j]);
             host.right.push_back(host.output[2 * j + 1]);
         }
-        std::this_thread::sleep_for(std::chrono::microseconds(block * 1000000ULL / rate));
+        harkentest::ElapseHostFrames(block);
         if (i % 3 == 2) ASSERT_EQ(VN_OK, Vn_Update());
     }
     ASSERT_NO_FATAL_FAILURE(host.Render(48));
@@ -414,7 +408,7 @@ void RenderWithBatchedReads(Host& host, PackBytes& content, unsigned batch, unsi
         host.Render(batch);
         content.hold.store(false);
         ASSERT_FALSE(testing::Test::HasFatalFailure());
-        std::this_thread::sleep_for(std::chrono::microseconds(batch * block * 1000000ULL / rate));
+        harkentest::ElapseHostFrames(batch * block);
     }
     EXPECT_TRUE(content.entered.load());
     EXPECT_FALSE(content.failed.load());
@@ -770,8 +764,7 @@ void ClipAcrossPause(PausedChoice choice) {
     const auto onset = host.Onset();
     ASSERT_LT(onset, host.pcm.size());
     while (!content.entered.load() && host.pcm.size() < onset + frame(1.25)) {
-        ASSERT_NO_FATAL_FAILURE(host.Render(1));
-        std::this_thread::sleep_for(1ms);
+        ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
     }
     ASSERT_TRUE(content.entered.load());
     if (prefix) {
@@ -925,8 +918,7 @@ TEST(MusicStreamHost, SeekingWhileTheSwitchWaitsInvalidatesTheOldStartAndRejects
     ASSERT_NO_FATAL_FAILURE(host.Render(24));
     EXPECT_NEAR(source, host.pcm.back(), epsilon);
     for (unsigned i = 0; i < 160 && !test.content.enteredSeek.load(); ++i) {
-        ASSERT_NO_FATAL_FAILURE(host.Render(1));
-        std::this_thread::sleep_for(1ms);
+        ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
     }
     ASSERT_TRUE(test.content.enteredSeek.load());
     ASSERT_NO_FATAL_FAILURE(host.Render(32));
@@ -936,10 +928,9 @@ TEST(MusicStreamHost, SeekingWhileTheSwitchWaitsInvalidatesTheOldStartAndRejects
     const auto release = host.pcm.size();
     test.content.holdSeek.store(false);
     for (unsigned i = 0; i < 192; ++i) {
-        ASSERT_NO_FATAL_FAILURE(host.Render(1));
+        ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
         ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
         if (status.state != VN_MUSIC_ACTION_SEEKING) break;
-        std::this_thread::sleep_for(1ms);
     }
     ASSERT_EQ(VN_OK, status.result);
     ASSERT_EQ(VN_MUSIC_ACTION_PLAYING, status.state);
@@ -1017,9 +1008,8 @@ TEST(MusicStreamHost, ADelayedRootJoiningDuringIOSharesThePendingSeekCut) {
     ASSERT_EQ(VN_MUSIC_ACTION_SEEKING, status.state);
     test.content.holdSeek.store(false);
     for (unsigned i = 0; i < 192 && status.state == VN_MUSIC_ACTION_SEEKING; ++i) {
-        ASSERT_NO_FATAL_FAILURE(host.Render(1));
+        ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
         ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
-        std::this_thread::sleep_for(1ms);
     }
     ASSERT_EQ(VN_OK, status.result);
     ASSERT_EQ(VN_MUSIC_ACTION_PLAYING, status.state);
@@ -1054,10 +1044,9 @@ TEST(MusicStreamHost, SeekingWhileFrozenRestartsBothRootsAtOneResumeSample) {
     test.content.hold.store(false);
     test.content.holdSeek.store(false);
     for (unsigned i = 0; i < 192; ++i) {
-        ASSERT_NO_FATAL_FAILURE(host.Render(1));
+        ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
         ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
         if (status.state != VN_MUSIC_ACTION_SEEKING) break;
-        std::this_thread::sleep_for(1ms);
     }
     ASSERT_EQ(VN_OK, status.result);
     ASSERT_EQ(VN_MUSIC_ACTION_PAUSED, status.state);
@@ -1478,7 +1467,7 @@ void CheckScheduledLiveReads(unsigned delayedMask, bool bothStreaming = false, u
             ASSERT_NO_FATAL_FAILURE(host.Render(47, true));
             content.hold.store(true);
             content.holdSeek.store(false);
-            std::this_thread::sleep_for(std::chrono::milliseconds(18));
+            harkentest::ElapseHostTime(std::chrono::milliseconds(18));
             ASSERT_NO_FATAL_FAILURE(host.Render(18, true));
             content.hold.store(false);
         } else {

@@ -593,7 +593,7 @@ TEST(MusicBufferBoundaryHost, FirstBlockNeedsTheCompleteFastSourceWindowBeforeIt
         ASSERT_EQ(VN_OK, Vn_RenderHostOutput(buffer.data(), quantum, 2));
         ASSERT_EQ(VN_OK, Vn_Update());
         for (unsigned i = 0; i < quantum; ++i) host.pcm.push_back(buffer[2 * i]);
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        harkentest::ElapseHostFrames(quantum);
     };
     for (unsigned i = 0; i < 24; ++i) ASSERT_NO_FATAL_FAILURE(render());
     EXPECT_TRUE(content.enteredSeek.load());

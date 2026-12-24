@@ -455,7 +455,9 @@ TEST(RemoteChannelE2E, AdvisoryOverflowDropsSnapshotsNeverReplies) {
     writer.U32(10);
     ASSERT_TRUE(client.WriteFrame(subscribe));
 
-    Sleep(800); // let the advisory half overflow unread
+    // A stalled pipe leaves new snapshots only the four-frame advisory queue,
+    // which overflows well within this many 10 ms periods.
+    ASSERT_TRUE(client.WaitForStalledBacklog(150, 8000));
 
     // A command issued through the pressure must still get its reply.
     WireFrame create = CommandFrame(kOpVn_CreateBus, 71);
