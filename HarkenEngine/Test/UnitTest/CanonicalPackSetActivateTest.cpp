@@ -4899,6 +4899,29 @@ TEST(CanonicalPackSetActivate, CrossOwnerTerminalStealFadesAndNotifiesOnlyTheVic
     }
 }
 
+struct PublicParkNotifications {
+    std::vector<VnNotification> history;
+
+    void Bind(VnConfig& config) {
+        config.notificationUserData = this;
+        config.onNotification = [](const VnNotification* note, void* data) {
+            if (note->type == VN_NOTIFY_VOICE_PARKED || note->type == VN_NOTIFY_VOICE_RETURNED)
+                static_cast<PublicParkNotifications*>(data)->history.push_back(*note);
+        };
+    }
+
+    void Check(VnVoiceHandle expected, bool resumed) const {
+        ASSERT_EQ(expected ? (resumed ? 2u : 1u) : 0u, history.size());
+        if (!expected) return;
+        EXPECT_EQ(VN_NOTIFY_VOICE_PARKED, history[0].type);
+        EXPECT_EQ(expected, history[0].voiceHandle);
+        if (resumed) {
+            EXPECT_EQ(VN_NOTIFY_VOICE_RETURNED, history[1].type);
+            EXPECT_EQ(expected, history[1].voiceHandle);
+        }
+    }
+};
+
 TEST(CanonicalPackSetActivate, StreamUnderActionPressureRetainsItsFeedAndCanBeStoppedDuringTheWait) {
     using namespace packstream;
     for (bool rawFirst : {false, true}) for (bool stopWaiting : {false, true}) {
@@ -4911,6 +4934,8 @@ TEST(CanonicalPackSetActivate, StreamUnderActionPressureRetainsItsFeedAndCanBeSt
         config.maxParkedVoices = 1;
         config.audibilityParkEnabled = 1;
         config.voiceStealPolicy = 1;
+        PublicParkNotifications notes;
+        notes.Bind(config);
         EngineSession session(config);
         ASSERT_EQ(VN_OK, session.InitResult());
         auto* engine = session.Engine();
@@ -4946,6 +4971,7 @@ TEST(CanonicalPackSetActivate, StreamUnderActionPressureRetainsItsFeedAndCanBeSt
         ASSERT_EQ(VN_OK, start(!rawFirst));
         PumpFiring(engine, 8, captured);
         ASSERT_TRUE(engine->voices.IsVirtual(original));
+        notes.Check(rawFirst ? raw : 0, false);
         ASSERT_EQ(1u, engine->voices.StreamWaitCount());
         EXPECT_EQ(nullptr, voice->streamRing);
         EXPECT_EQ(1u, engine->streams.FreeSlotCount());
@@ -5008,6 +5034,7 @@ TEST(CanonicalPackSetActivate, StreamUnderActionPressureRetainsItsFeedAndCanBeSt
             EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, outcome.outcome) << outcome.terminalReason;
             EXPECT_EQ(0u, outcome.livePlayableCount);
         }
+        notes.Check(rawFirst ? raw : 0, !stopWaiting);
         EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
         EXPECT_EQ(0u, engine->voices.ActiveCount());
         EXPECT_EQ(0u, engine->ledger.ParkedCount());
@@ -5128,6 +5155,8 @@ TEST(CanonicalPackSetActivate, RawAndPostedSourcesTradeOneRenderSeatWithoutResta
         config.maxParkedVoices = 1;
         config.audibilityParkEnabled = 1;
         config.voiceStealPolicy = 1;
+        PublicParkNotifications notes;
+        notes.Bind(config);
         EngineSession session(config);
         ASSERT_EQ(VN_OK, session.InitResult());
         auto* engine = session.Engine();
@@ -5158,6 +5187,7 @@ TEST(CanonicalPackSetActivate, RawAndPostedSourcesTradeOneRenderSeatWithoutResta
         ASSERT_EQ(VN_OK, start(!rawFirst));
         PumpFiring(engine, 4, captured);
         ASSERT_TRUE(engine->voices.IsVirtual(original));
+        notes.Check(rawFirst ? raw : 0, false);
         ASSERT_EQ(1u, engine->voices.ActiveCount());
         EXPECT_EQ(1u, engine->ledger.ParkedCount());
         EXPECT_EQ(0u, engine->voiceStolenCount);
@@ -5168,6 +5198,7 @@ TEST(CanonicalPackSetActivate, RawAndPostedSourcesTradeOneRenderSeatWithoutResta
         EXPECT_EQ(position + 12 * 256, voice->resampler.SourceFrame());
         EXPECT_EQ(1u, engine->voiceReturnedCount);
         PumpFiring(engine, kBlocks, captured);
+        notes.Check(rawFirst ? raw : 0, true);
         EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
         EXPECT_EQ(0u, engine->voices.ActiveCount());
         EXPECT_EQ(0u, engine->sourceTerminals.OccupiedCount());

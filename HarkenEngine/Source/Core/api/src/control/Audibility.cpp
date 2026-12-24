@@ -1974,6 +1974,21 @@ static bool CollectResidentRequests(harken::Engine& engine) {
                     facts.resourcePressure = false;
                 }
                 engine.ledger.SetResidentVirtual(logical, parked);
+                if (const auto handle = engine.ledger.ToPublic(source)) {
+                    VnNotification note{};
+                    note.type = parked ? VN_NOTIFY_VOICE_PARKED : VN_NOTIFY_VOICE_RETURNED;
+                    note.voiceHandle = handle;
+                    engine.logicNotifications.Push(note);
+#if HARKEN_ENGINE_DEV
+                    harken::MonitorLifecycleFacts observed{};
+                    observed.notifyType = note.type;
+                    observed.volumeDb = harken::NarrowResolvedValue(metric);
+                    observed.volumeKnown = true;
+                    engine.ledger.ObserveVoice(parked ? harken::MonitorLifecyclePhase::VoicePark
+                                                     : harken::MonitorLifecyclePhase::VoiceLive,
+                        logical, VN_ACTION_TERMINAL_NONE, observed);
+#endif
+                }
             }
             if (!facts.isStream && metric < threshold) facts.belowThreshold = true;
             else if (metric >= threshold + kParkReturnHysteresisDb) facts.belowThreshold = false;
