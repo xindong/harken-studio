@@ -1856,6 +1856,24 @@ VnResult ProjectProposalClock(harken::Engine& engine, Tree& tree, Proposal& prop
     return VN_OK;
 }
 
+// Undoes the registrations of an adoption that is refused or throws. The new
+// leaves point into the batch, so this has to be destroyed before the batch.
+struct AdoptionRollback {
+    Tree& tree;
+    const std::vector<RetimedTarget>& retimed;
+    const std::size_t firstNew = tree.leaves.size();
+    const std::uint32_t ordinal = tree.nextOrdinal;
+    std::size_t held = 0;
+    bool armed = true;
+
+    ~AdoptionRollback() {
+        if (!armed) return;
+        while (held) retimed[--held].previous->audio.ReleaseTargetHold();
+        tree.leaves.erase(tree.leaves.begin() + firstNew, tree.leaves.end());
+        tree.nextOrdinal = ordinal;
+    }
+};
+
 VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
                        Tree& tree, Proposal& candidate, U64 now) {
     const auto& pitch = candidate.pitchBoundaries;
@@ -1864,23 +1882,20 @@ VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow&
     // During resume the released prefix has stale tickets. ReflectReceipt
     // already copied its actual starts into the refreshed continuation.
     if (candidate.hasPrefix && tree.selectionsReserved) {
-        candidate.plan = tree.plan;
-        candidate.plan.origin.service.through = candidate.through;
+        // Copy first. A failed copy must not leave a mixed plan behind.
+        auto current = tree.plan;
+        current.origin.service.through = candidate.through;
+        candidate.plan = std::move(current);
     }
     if (candidate.plan.origin.identity.mixOffset != tree.ProjectedMixOffset()) return VN_STALE_HANDLE;
-    const auto firstNew = tree.leaves.size();
-    const auto savedOrdinal = tree.nextOrdinal;
     auto batch = std::make_unique<harken::EngineMusicScheduleBatch>();
     batch->children.reserve(candidate.media.size());
     state.batches.reserve(state.batches.size() + 1);
     tree.leaves.reserve(tree.leaves.size() + candidate.media.size());
     const bool fixedWindow = !candidate.write && &candidate == tree.proposal.get();
     if (candidate.write || fixedWindow) tree.buffered.reserve(tree.buffered.size() + candidate.media.size());
-    const auto rollback = [&] {
-        tree.leaves.resize(firstNew);
-        tree.nextOrdinal = savedOrdinal;
-    };
     std::vector<RetimedTarget> retimed;
+    AdoptionRollback rollback{tree, retimed};
     std::vector<harken::EngineMusicPrebuffer> postponed;
     for (const auto& planned : candidate.plan.leaves) {
         const auto& need = planned.need;
@@ -1894,10 +1909,7 @@ VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow&
         if (!opening || item == candidate.media.end()) {
             const auto move = PitchMovement(candidate.plan, need, pitch, 0);
             if (!opening && move == PitchMove::None) continue;
-            if (move == PitchMove::None && !need.source.endMutationPossible) {
-                rollback();
-                return VN_BACKPRESSURE;
-            }
+            if (move == PitchMove::None && !need.source.endMutationPossible) return VN_BACKPRESSURE;
             harken::EngineMusicOperation* previous = nullptr;
             auto* target = ReusablePitchTarget(engine, tree, candidate.plan, planned, move, &previous);
             if (!opening && !target) continue;
@@ -1914,28 +1926,16 @@ VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow&
                 continue;
             }
             if (!target || std::any_of(retimed.begin(), retimed.end(),
-                    [&](const auto& held) { return held.leaf == target; })) {
-                rollback();
-                return VN_STALE_HANDLE;
-            }
+                    [&](const auto& held) { return held.leaf == target; })) return VN_STALE_HANDLE;
             retimed.push_back({target, previous, planned});
             continue;
         }
-        if (item->preflight || item->proof.state != mu::MusicMediaState::Covered) {
-            rollback();
-            return VN_BACKPRESSURE;
-        }
+        if (item->preflight || item->proof.state != mu::MusicMediaState::Covered) return VN_BACKPRESSURE;
         auto& child = batch->children.emplace_back();
         const auto created = MakeMusicRecord(engine, tree, planned, child, true);
-        if (created != VN_OK) {
-            rollback();
-            return created;
-        }
+        if (created != VN_OK) return created;
         const auto mix = tree.transport.ToMixFrame(need.required.first);
-        if (mix < row.startFrame || mix == mu::forever) {
-            rollback();
-            return VN_INVALID_ARG;
-        }
+        if (mix < row.startFrame || mix == mu::forever) return VN_INVALID_ARG;
         // Keep fixed choices replaceable until their first audible decision,
         // including an outgoing fade that precedes the target's first sample.
         auto install = InstallFrame(engine, tree, *child.musicLeaf);
@@ -1966,18 +1966,16 @@ VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow&
     if (!postponed.empty() || pendingReads)
         tree.buffered.reserve(tree.buffered.size() + candidate.media.size() + postponed.size() + pendingReads);
     auto status = ReserveMusicHistory(candidate.plan, history);
-    std::size_t held = 0;
     for (auto& target : retimed) {
         if (status != VN_OK) break;
         status = target.previous->audio.HoldTarget(target.previous->desc.key);
-        if (status == VN_OK) ++held;
+        if (status == VN_OK) ++rollback.held;
     }
+    // This withdraws published operations one by one and cannot restore them.
+    // Nothing may allocate from here on.
     if (status == VN_OK) status = WithdrawSuperseded(tree, candidate.plan, now, retimed);
-    if (status != VN_OK) {
-        while (held) retimed[--held].previous->audio.ReleaseTargetHold();
-        rollback();
-        return status;
-    }
+    if (status != VN_OK) return status;
+    rollback.armed = false;
     for (auto& [leaf, previous, planned] : retimed) {
         previous->cancelled = true;
         leaf->planned = std::move(planned);
@@ -2702,6 +2700,23 @@ VnResult PlanNext(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     return VN_OK;
 }
 
+// Lends the pending reads and pitch boundaries to a covered prefix. The reads
+// always return. The boundaries stay with the prefix only once it is adopted.
+struct ProposalLoan {
+    Proposal& owner;
+    Proposal& prefix;
+    bool pitchConsumed = false;
+
+    ProposalLoan(Proposal& from, Proposal& to) noexcept : owner(from), prefix(to) {
+        prefix.media.swap(owner.media);
+        prefix.pitchBoundaries.swap(owner.pitchBoundaries);
+    }
+    ~ProposalLoan() {
+        owner.media.swap(prefix.media);
+        if (!pitchConsumed) owner.pitchBoundaries.swap(prefix.pitchBoundaries);
+    }
+};
+
 // Two fixed Clips may have independent starts inside a single device
 // quantum. Only the frames at or after the earliest blocked decision wait.
 // MusicLeafIncluded also keeps every synchronized pickup in its own group.
@@ -2744,11 +2759,12 @@ VnResult PublishCoveredPrefix(harken::Engine& engine, harken::EnginePlayableServ
     prefix.through = boundary;
     prefix.plan.origin.service.through = boundary;
     prefix.plan.nextBoundary = std::min(prefix.plan.nextBoundary, boundary);
-    prefix.media.swap(proposal.media);
-    prefix.pitchBoundaries.swap(proposal.pitchBoundaries);
-    const auto status = AdoptProposal(engine, row, tree, prefix, now);
-    proposal.media.swap(prefix.media);
-    if (status != VN_OK) proposal.pitchBoundaries.swap(prefix.pitchBoundaries);
+    const auto status = [&] {
+        ProposalLoan loan{proposal, prefix};
+        const auto adopted = AdoptProposal(engine, row, tree, prefix, now);
+        loan.pitchConsumed = adopted == VN_OK;
+        return adopted;
+    }();
     if (status == VN_OK) proposal.hasPrefix = true;
     return status == VN_BACKPRESSURE ? VN_OK : status;
 }

@@ -64,6 +64,22 @@ struct ScoreBuilder {
         return Add(Kind::Segment, segmentIndex, {track});
     }
 
+    // Both tracks start on the Segment's first frame.
+    Ref Stems(double seconds, std::array<float, 2> first, std::array<float, 2> second) {
+        const auto end = static_cast<m::I64>(seconds * 1920);
+        const auto track = [&](const std::array<float, 2>& level) {
+            const auto sound = Sound(seconds, level[0], level[1]);
+            const auto index = static_cast<m::U32>(music.clips.size());
+            music.clips.push_back({ObjectId(serial++), 7, 9 + index, 0, 0, 0, 0, end});
+            music.tracks.push_back({m::absent, {index, 1}});
+            return Add(Kind::Track, static_cast<m::U32>(music.tracks.size() - 1), {sound});
+        };
+        const auto a = track(first);
+        const auto b = track(second);
+        music.segments.push_back({{0, end, end}, {}});
+        return Add(Kind::Segment, static_cast<m::U32>(music.segments.size() - 1), {a, b});
+    }
+
     Ref Group(std::initializer_list<Ref> items, VnVariableId variable, std::initializer_list<m::Rule> rules) {
         const auto index = static_cast<m::U32>(music.containers.size());
         auto& c = music.containers.emplace_back();
