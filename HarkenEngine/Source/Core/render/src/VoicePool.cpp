@@ -991,6 +991,7 @@ bool VoicePool::ResumeStreamWait(VnVoiceHandle source, Slot& slot) noexcept {
     }
     render.streamRing = wait.ring;
     render.streamRingToken = wait.ringToken;
+    render.sourceTerminalStreamGeneration = static_cast<std::uint32_t>(wait.ringToken >> 32u);
     render.streamPressureWait = false;
     wait.ring->observationRender.store(source, std::memory_order_release);
     slot.streamRingToken.store(wait.ringToken, std::memory_order_release);

@@ -4980,6 +4980,13 @@ TEST(CanonicalPackSetActivate, StreamUnderActionPressureRetainsItsFeedAndCanBeSt
         }
         EXPECT_EQ(0u, engine->voices.StreamWaitCount());
         PumpFiring(engine, kBlocks, captured);
+        const bool actionWasStopped = rawFirst != stopWaiting;
+        if (!actionWasStopped) {
+            VnActionFiringInfo outcome{sizeof(outcome)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &outcome));
+            EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, outcome.outcome) << outcome.terminalReason;
+            EXPECT_EQ(0u, outcome.livePlayableCount);
+        }
         EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
         EXPECT_EQ(0u, engine->voices.ActiveCount());
         EXPECT_EQ(0u, engine->ledger.ParkedCount());
