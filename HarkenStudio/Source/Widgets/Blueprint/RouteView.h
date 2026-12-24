@@ -15,8 +15,6 @@
 
 namespace harken::studio {
 
-struct ThemeMetrics;
-
 enum class RoutePart : uint8_t { Body, Arrow, Audition, Fields, Input, Output };
 
 struct RouteSpot
@@ -72,7 +70,9 @@ struct RouteParts
     bool countsRelated = false;
 };
 
-RouteMetrics routeMetrics(const ThemeMetrics& metrics, qreal fieldWidth);
+// For the entries that the view lists. `fields` is the room to the left of an object, level with its middle,
+// where its fields are shown.
+RouteMetrics routeMetrics(const RouteView& view, const QSizeF& fields);
 RouteParts routeParts(const RouteView& view, size_t entry);
 QString routeTitle(const RouteView& view, size_t entry);
 QFont routeTitleFont(const RouteView& view, size_t entry);

@@ -13,15 +13,31 @@
 #include <QGraphicsSceneMouseEvent>
 #include <QPainter>
 
+#include <bit>
+#include <cmath>
+
 namespace harken::studio {
 namespace {
 
 constexpr NodeContentFields kObjectFields = NodeContentField::Volume | NodeContentField::Pitch
     | NodeContentField::OffsetOfStart | NodeContentField::Loop;
+constexpr float kLinkOpacity = 0.6f;
 
 const ThemeMetrics& metrics()
 {
     return ThemeManager::instance().metrics();
+}
+
+qreal panelWidth()
+{
+    const auto& metrics = studio::metrics();
+    return NodeContentEditor::labelWidth(kObjectFields) + metrics.layout.sectionGap * 2
+        + metrics.node.sliderWidth + metrics.node.valueWidth + metrics.node.bodyPadding * 2;
+}
+
+qreal linkLength()
+{
+    return metrics().spacingLarge;
 }
 
 PlatformScope platformScope()
@@ -74,16 +90,25 @@ RouteFieldArea::RouteFieldArea(const QUuid& object, Place place, NodeContentFiel
 
 RouteFieldArea::~RouteFieldArea() = default;
 
-qreal RouteFieldArea::panelWidth()
+QSizeF RouteFieldArea::panelRoom()
 {
-    const auto& metrics = studio::metrics();
-    return NodeContentEditor::labelWidth(kObjectFields) + metrics.layout.sectionGap * 2
-        + metrics.node.sliderWidth + metrics.node.valueWidth + metrics.node.bodyPadding * 2;
+    const auto& node = metrics().node;
+    const int rows = std::popcount(static_cast<unsigned>(kObjectFields.toInt()));
+    return {panelWidth() + linkLength(),
+        rows * node.rowHeight + node.waveformSpacing + node.expandedWaveformHeight + node.bodyPadding * 2};
 }
 
 bool RouteFieldArea::hasFields(const QUuid& object, NodeContentFields shown)
 {
     return bool(contentOf(object).fields() & shown) || !waveformOf(object, shown).path.isEmpty();
+}
+
+void RouteFieldArea::setObjectRect(const QRectF& rect)
+{
+    prepareGeometryChange();
+    objectHeight_ = rect.height();
+    setPos(rect.topLeft() / ThemeManager::instance().snapshot()->uiScale);
+    updateSize();
 }
 
 void RouteFieldArea::setShownFields(NodeContentFields fields)
@@ -129,20 +154,28 @@ void RouteFieldArea::updateSize()
         size.rheight() += metrics.node.expandedWaveformHeight;
     }
     if (!size.isEmpty()) size += QSizeF(padding, padding) * 2;
-    proxy_->setVisible(fields);
-    proxy_->setPos(padding, padding);
-    if (size_ == size) return;
-    prepareGeometryChange();
+    const bool resized = size_ != size;
+    if (resized) prepareGeometryChange();
     size_ = size;
-    emit sizeChanged();
+    setVisible(!size.isEmpty());
+    proxy_->setVisible(fields);
+    proxy_->setPos(body().topLeft() + QPointF(padding, padding));
+    if (resized) emit sizeChanged();
+}
+
+QRectF RouteFieldArea::body() const
+{
+    if (place_ == Place::BusCard) return {QPointF(), size_};
+    return {QPointF(-linkLength() - size_.width(), std::floor((objectHeight_ - size_.height()) / 2)), size_};
 }
 
 QRectF RouteFieldArea::waveformRect() const
 {
     if (waveform_->path.isEmpty()) return {};
     const auto& node = metrics().node;
-    return {node.bodyPadding, size_.height() - node.bodyPadding - node.expandedWaveformHeight,
-            size_.width() - node.bodyPadding * 2, node.expandedWaveformHeight};
+    QRectF rect = body().adjusted(node.bodyPadding, 0, -node.bodyPadding, -node.bodyPadding);
+    rect.setTop(rect.bottom() - node.expandedWaveformHeight);
+    return rect;
 }
 
 bool RouteFieldArea::isEditing() const
@@ -187,20 +220,28 @@ void RouteFieldArea::finishEdit(bool committed)
 
 QRectF RouteFieldArea::boundingRect() const
 {
-    const qreal margin = place_ == Place::Panel ? Blueprint::shadowMargin(metrics()) : 0;
-    return QRectF(QPointF(), size_).adjusted(-margin, -margin, margin, margin);
+    if (place_ == Place::BusCard) return body();
+    const qreal margin = Blueprint::shadowMargin(metrics());
+    return body().adjusted(-margin, -margin, linkLength(), margin);
 }
 
 void RouteFieldArea::paint(QPainter* painter, const QStyleOptionGraphicsItem*, QWidget*)
 {
     const auto theme = ThemeManager::instance().snapshot();
     if (place_ == Place::Panel) {
-        const QRectF body(QPointF(), size_);
+        const QRectF body = this->body();
+        const qreal line = theme->ui.metrics.borderWidth;
+        const QColor border = theme->domains.blueprint.nodeBorder;
+        QColor link = border;
+        link.setAlphaF(border.alphaF() * kLinkOpacity);
         Blueprint::paintNodeShadow(*painter, *theme, body);
         painter->setBrush(theme->domains.nodeGraphNode.bodyNormal);
-        painter->setPen(QPen(theme->domains.blueprint.nodeBorder, theme->ui.metrics.borderWidth,
-            Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        painter->setPen(QPen(border, line, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
         painter->drawRect(body);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(link);
+        painter->drawPolygon(QPolygonF{body.topRight() + QPointF(line / 2, 0), {-line / 2, 0},
+            {-line / 2, objectHeight_}, body.bottomRight() + QPointF(line / 2, 0)});
     }
     if (const auto waveform = waveformRect(); !waveform.isEmpty())
         Blueprint::paintWaveform(*painter, *theme, waveform, peaks_.get(), waveform_->view);

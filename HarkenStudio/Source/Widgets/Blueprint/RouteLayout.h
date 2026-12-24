@@ -13,9 +13,8 @@ namespace harken::studio {
 
 struct RouteMetrics
 {
-    qreal margin = 0;
-    qreal fieldSpace = 0; // kept free to the left of the cards
-    qreal cardWidth = 0;
+    QPointF origin; // of the first card
+    qreal cardWidth = 0; // what the widest row needs
     qreal cardSpacing = 0;
     qreal cardFoot = 0; // below the last row
     qreal titleHeight = 0;

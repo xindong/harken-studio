@@ -26,7 +26,7 @@ namespace {
 using namespace harken::studio;
 using T = ProjectItemType;
 
-const RouteMetrics kMetrics{24, 280, 340, 8, 4, 32, 24, 12, 20, 12, 56, 16, 6, 8};
+const RouteMetrics kMetrics{{304, 24}, 340, 8, 4, 32, 24, 12, 20, 12, 56, 16, 6, 8};
 
 class RouteModelTest : public ::testing::Test
 {
@@ -220,17 +220,19 @@ TEST_F(RouteModelTest, SelectionKeepsTheWholeWayThroughItLit)
         QStringLiteral("Scene"), QStringLiteral("Voice"), QStringLiteral("Reverb"), QStringLiteral("Master Bus")}));
     EXPECT_FALSE(lit.routes[route(layer, master)]);
     EXPECT_TRUE(lit.routes[route(layer, reverb)]) << "the Send comes from the parent";
-    EXPECT_EQ(lit.inside[at(layer)], 2u);
+    EXPECT_EQ(lit.inside[at(layer)], 1u) << "what comes along with a selected object does not count";
 
     lit = relate({at(voice)});
     EXPECT_EQ(names(lit.entries), (std::set<QString>{QStringLiteral("Layer"), QStringLiteral("Child"), QStringLiteral("Sound"),
         QStringLiteral("Scene"), QStringLiteral("Voice"), QStringLiteral("Master Bus")}));
     EXPECT_EQ(routeNames(lit.routes), (std::set<QString>{QStringLiteral("Child>Scene"), QStringLiteral("Scene>Voice"), QStringLiteral("Voice>Master Bus")}));
+    EXPECT_EQ(lit.inside[at(layer)], 2u) << "everything that sounds there counts";
 
     lit = relate({}, {route(layer, master)});
     EXPECT_EQ(names(lit.entries), (std::set<QString>{QStringLiteral("Layer"), QStringLiteral("Sibling"), QStringLiteral("Master Bus")}));
 
     lit = relate({}, {}, {at(child)});
+    EXPECT_EQ(lit.inside[at(layer)], 1u);
     EXPECT_EQ(lit.inside[at(child)], 0u) << "a user of something does not stand for what is inside it";
     EXPECT_TRUE(lit.routes[route(child, scene)]);
 }

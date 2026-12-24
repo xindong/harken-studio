@@ -7,7 +7,6 @@
 #include "Core/ThemeAssetCatalog.h"
 #include "Core/ThemeManager.h"
 
-#include <QFontMetricsF>
 #include <QPainter>
 
 #include <algorithm>
@@ -181,16 +180,13 @@ private:
         if (!parts.arrow.isEmpty())
             paintIcon(fold == RouteFold::Closed ? ThemeAssetIds::NavigationChevronRight
                 : fold == RouteFold::Routed ? ThemeAssetIds::NavigationChevronDownRight
-                : ThemeAssetIds::NavigationChevronDown, parts.arrow,
-                hovers(entry, RoutePart::Arrow) ? colors.textPrimary : colors.textSecondary);
+                : ThemeAssetIds::NavigationChevronDown, parts.arrow, colors.textPrimary);
         paintIcon(item.icon ? item.icon : fold == RouteFold::Closed ? ThemeAssetIds::TreeFolderClosed
             : ThemeAssetIds::TreeFolderOpen, parts.icon, color);
         if (view_.renaming != entry) {
-            const QFont font = routeTitleFont(view_, entry);
-            painter_.setFont(font);
+            painter_.setFont(routeTitleFont(view_, entry));
             painter_.setPen(color);
-            painter_.drawText(parts.name, Qt::AlignVCenter | Qt::AlignLeft, QFontMetricsF(font).elidedText(
-                routeTitle(view_, entry), Qt::ElideMiddle, parts.name.width()));
+            painter_.drawText(parts.name, Qt::AlignVCenter | Qt::AlignLeft | Qt::TextDontClip, routeTitle(view_, entry));
         }
         if (!parts.count.isEmpty()) {
             painter_.setFont(FontManager::instance().getFont(FontRole::Body));

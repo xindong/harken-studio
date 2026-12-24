@@ -159,7 +159,7 @@ public:
     {
         placeCards();
         collectStrands();
-        if (!listing_.buses.empty()) placeBus(listing_.buses.front(), metrics_.margin);
+        if (!listing_.buses.empty()) placeBus(listing_.buses.front(), metrics_.origin.y());
         alignLanes();
         placeColumns();
         for (const auto& card : layout_.cards) layout_.bounds |= card.rect;
@@ -174,8 +174,8 @@ private:
 
     void placeCards()
     {
-        const qreal left = metrics_.margin + metrics_.fieldSpace;
-        qreal y = metrics_.margin;
+        const qreal left = metrics_.origin.x();
+        qreal y = metrics_.origin.y();
         for (const auto& card : listing_.cards) {
             RouteLayout::Card placed;
             placed.firstRow = layout_.rows.size();
@@ -319,7 +319,7 @@ private:
             }
         };
         const auto fromLayers = [&](const RouteRun& run) { return !isBus(run.source); };
-        qreal x = metrics_.margin + metrics_.fieldSpace + metrics_.cardWidth + metrics_.trackLead;
+        qreal x = metrics_.origin.x() + metrics_.cardWidth + metrics_.trackLead;
         auto tracks = tracksOf(fromLayers);
         for (auto& track : tracks) {
             track.x = x;

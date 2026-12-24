@@ -21,7 +21,6 @@
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QDrag>
-#include <QFontMetricsF>
 #include <QGraphicsProxyWidget>
 #include <QGraphicsScene>
 #include <QHelpEvent>
@@ -111,16 +110,9 @@ void RouteCanvasWidget::hideEvent(QHideEvent* event)
     BlueprintCanvasView::hideEvent(event);
 }
 
-void RouteCanvasWidget::resizeEvent(QResizeEvent* event)
-{
-    BlueprintCanvasView::resizeEvent(event);
-    placePanel();
-}
-
 void RouteCanvasWidget::scrollContentsBy(int dx, int dy)
 {
     BlueprintCanvasView::scrollContentsBy(dx, dy);
-    placePanel();
     updateHover();
 }
 
@@ -203,9 +195,7 @@ QString RouteCanvasWidget::toolTipAt(const QPoint& position, QRect& area) const
     }
     constexpr double kLegible = 0.5;
     at(parts.name);
-    const bool whole = QFontMetricsF(routeTitleFont(view_, spot->entry))
-        .horizontalAdvance(routeTitle(view_, spot->entry)) <= parts.name.width();
-    return whole && zoomFactor() >= kLegible ? QString() : entry.name;
+    return zoomFactor() >= kLegible ? QString() : entry.name;
 }
 
 ContextTopic RouteCanvasWidget::contextTopicAt(const QPoint& position) const

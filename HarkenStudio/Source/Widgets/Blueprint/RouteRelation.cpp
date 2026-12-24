@@ -12,10 +12,11 @@ class Relation
 {
 public:
     explicit Relation(const RouteModel& model)
-        : model_(model), related_(model.entries.size()), incoming_(model.entries.size())
+        : model_(model), incoming_(model.entries.size())
     {
         result_.entries.resize(model.entries.size());
         result_.routes.resize(model.routes.size());
+        result_.counted.resize(model.entries.size());
         result_.inside.resize(model.entries.size());
         for (size_t route = 0; route < model.routes.size(); ++route)
             incoming_[model.routes[route].target].push_back(route);
@@ -28,6 +29,7 @@ public:
                 followBack(entry);
                 followOn(entry);
             } else {
+                result_.counted[entry] = true;
                 for (size_t object = entry; object < model_.entries[entry].end; ++object) startAt(object);
             }
         }
@@ -37,17 +39,16 @@ public:
             followOn(model_.routes[route].target);
         }
         for (const size_t entry : subjects.users) {
+            result_.counted[entry] = true;
             if (model_.entries[entry].isBus()) followOn(entry);
             else startAt(entry);
         }
 
-        for (size_t entry = 0; entry < model_.entries.size(); ++entry) {
-            if (!related_[entry]) continue;
-            result_.entries[entry] = true;
-            for (auto above = model_.entries[entry].parent; above; above = model_.entries[*above].parent) {
-                result_.entries[*above] = true;
-                ++result_.inside[*above];
-            }
+        for (size_t entry = model_.entries.size(); entry-- > 0;) { // children before what they are inside of
+            const auto above = model_.entries[entry].parent;
+            if (!above) continue;
+            if (result_.entries[entry]) result_.entries[*above] = true;
+            result_.inside[*above] += result_.inside[entry] + (result_.counted[entry] ? 1 : 0);
         }
         for (const size_t bus : reached_) result_.entries[bus] = true;
         return std::move(result_);
@@ -56,7 +57,7 @@ public:
 private:
     void startAt(size_t object)
     {
-        related_[object] = true;
+        result_.entries[object] = true;
         for (const auto kind : kRouteKinds) {
             for (const size_t route : model_.entries[*model_.entries[object].definers[static_cast<size_t>(kind)]].routes) {
                 if (model_.routes[route].kind != kind) continue;
@@ -75,7 +76,8 @@ private:
             return;
         }
         for (size_t object = source; object < model_.entries[source].end; ++object)
-            if (model_.entries[object].definers[static_cast<size_t>(kind)] == source) related_[object] = true;
+            if (model_.entries[object].definers[static_cast<size_t>(kind)] == source)
+                result_.entries[object] = result_.counted[object] = true;
     }
 
     void followOn(size_t bus)
@@ -99,7 +101,6 @@ private:
     }
 
     const RouteModel& model_;
-    std::vector<bool> related_;
     std::vector<std::vector<size_t>> incoming_;
     std::set<size_t> onward_;
     std::set<size_t> backward_;

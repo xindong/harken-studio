@@ -137,10 +137,7 @@ RouteCanvasWidget::RouteCanvasWidget(QWidget* parent)
         finishEditing(true);
         updateHover();
     });
-    connect(this, &BlueprintCanvasView::zoomChanged, this, [this] {
-        placePanel();
-        updateHover();
-    });
+    connect(this, &BlueprintCanvasView::zoomChanged, this, &RouteCanvasWidget::updateHover);
     connect(this, &QGraphicsView::rubberBandChanged, this, [this](const QRect& band) {
         if (beforeBand_ && !band.isNull())
             selectBand(QRectF(layoutPoint(band.topLeft()), layoutPoint(band.bottomRight() + QPoint(1, 1))));
@@ -290,7 +287,7 @@ void RouteCanvasWidget::relayout()
     for (const auto& [object, fields] : closed) discard(fields);
 
     view_.layout = layoutRoutes(model, view_.listing,
-        routeMetrics(ThemeManager::instance().metrics(), RouteFieldArea::panelWidth()), [this](size_t bus) {
+        routeMetrics(view_, RouteFieldArea::panelRoom()), [this](size_t bus) {
             const auto fields = busFields_.find(view_.model.entries[bus].guid);
             return routeBusSize(view_, bus, fields == busFields_.end() ? QSizeF() : fields->second->size());
         });
@@ -435,10 +432,8 @@ RouteFieldArea* RouteCanvasWidget::addFields(const QUuid& object, RouteFieldArea
         for (auto* other : openFields())
             if (other != fields) other->finishEditing(true);
     });
-    connect(fields, &RouteFieldArea::sizeChanged, this, [this, fields] {
-        if (fields == panel_) placePanel();
-        else schedule(Refresh::Layout);
-    });
+    if (place == RouteFieldArea::Place::BusCard)
+        connect(fields, &RouteFieldArea::sizeChanged, this, [this] { schedule(Refresh::Layout); });
     return fields;
 }
 
@@ -455,22 +450,9 @@ void RouteCanvasWidget::syncPanel()
     const auto entry = view_.model.find(selection_.lead);
     const bool shown = entry && !view_.model.entries[*entry].isBus() && view_.listing.shows(*entry);
     if (panel_ && (!shown || panel_->object() != selection_.lead)) discard(std::exchange(panel_, nullptr));
-    if (shown && !panel_) panel_ = addFields(selection_.lead, RouteFieldArea::Place::Panel);
-    placePanel();
-}
-
-// Level with its object, or higher up when it would not fit into the view.
-void RouteCanvasWidget::placePanel()
-{
-    if (!panel_) return;
-    const auto& metrics = ThemeManager::instance().metrics();
-    const QRectF row = view_.layout.row(*view_.model.find(panel_->object()))->rect;
-    const QSizeF size = panel_->size();
-    const qreal bottom = layoutPoint(viewport()->rect().bottomLeft()).y() - metrics.spacingSmall;
-    const QPointF position(row.left() - metrics.spacingLarge - RouteFieldArea::panelWidth(),
-        std::max(row.bottom() - size.height(), std::min(row.top(), bottom - size.height())));
-    panel_->setPos(position / uiScale());
-    panel_->setVisible(!size.isEmpty());
+    if (!shown) return;
+    if (!panel_) panel_ = addFields(selection_.lead, RouteFieldArea::Place::Panel);
+    panel_->setObjectRect(view_.layout.row(*entry)->rect);
 }
 
 void RouteCanvasWidget::placeName()
@@ -663,7 +645,7 @@ void RouteCanvasWidget::beginRename(const QUuid& object)
     auto* editor = new InlineRenameEdit(name, InlineRenameEdit::projectItemHandler(object));
     editor->setObjectName(QStringLiteral("nodeTitleEditor"));
     editor->setProperty("fieldRole", QStringLiteral("inspectorValue"));
-    editor->setFont(FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong));
+    editor->setFont(FontManager::instance().getFont(FontRole::Body));
     connect(editor, &InlineRenameEdit::finished, this, [this] {
         view_.renaming.reset();
         if (auto* finished = std::exchange(name_, nullptr).data()) discard(finished);

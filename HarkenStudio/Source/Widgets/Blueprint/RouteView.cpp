@@ -1,6 +1,7 @@
 #include "RouteView.h"
 
 #include "Core/FontManager.h"
+#include "Core/ItemTypeCatalog.h"
 #include "Core/ThemeManager.h"
 
 #include <QFontMetricsF>
@@ -12,24 +13,29 @@
 namespace harken::studio {
 namespace {
 
+const QString kUnsaved = QStringLiteral(" *");
+
 const ThemeMetrics& metrics()
 {
     return ThemeManager::instance().metrics();
 }
 
-QFontMetricsF countFont()
+QFont titleFont(bool unsaved)
 {
-    return QFontMetricsF(FontManager::instance().getFont(FontRole::Body));
+    QFont font = FontManager::instance().getFont(FontRole::Body);
+    font.setItalic(unsaved);
+    return font;
 }
 
-qreal titleHeight(const QFontMetricsF& font)
+struct TitleFonts
 {
-    return std::max<qreal>(metrics().node.headerHeight, font.height() + metrics().spacingSmall);
-}
+    QFontMetricsF saved{titleFont(false)};
+    QFontMetricsF unsaved{titleFont(true)};
+};
 
-qreal iconGap()
+qreal titleHeight(const TitleFonts& fonts)
 {
-    return metrics().spacingCompact + metrics().spacingXSmall;
+    return std::max<qreal>(metrics().node.headerHeight, fonts.saved.height() + metrics().spacingSmall);
 }
 
 qreal rightMargin()
@@ -37,12 +43,37 @@ qreal rightMargin()
     return metrics().spacingSmall + metrics().spacingCompact;
 }
 
-// Buses only say how many of them are folded away.
-size_t shownCount(const RouteView& view, size_t entry)
+// The number of an entry is about what is inside it. Buses are shown one by one, so there it is about the Bus
+// itself and only what is folded away.
+size_t countOf(const RouteView& view, size_t entry, size_t itself, size_t inside)
 {
     const auto& item = view.model.entries[entry];
-    return item.isBus() && (item.children.empty() || view.listing.shows(item.children.front()))
-        ? 0 : item.objectCount;
+    if (!item.isBus()) return inside;
+    const bool folded = !item.children.empty() && !view.listing.shows(item.children.front());
+    return itself + (folded ? inside : 0);
+}
+
+QString countText(const RouteEntry& entry, size_t related)
+{
+    if (entry.isBus()) return related ? QString::number(related) : QString();
+    if (!entry.objectCount) return {};
+    const QString total = QString::number(entry.objectCount);
+    return related ? QStringLiteral("%1 / %2").arg(related).arg(total) : total;
+}
+
+// Has room for everything that can be next to the name, so that selecting, playing and saving move nothing.
+qreal titleWidth(const RouteView& view, size_t entry, qreal indent, const TitleFonts& fonts)
+{
+    const auto& metrics = studio::metrics();
+    const auto& item = view.model.entries[entry];
+    qreal width = metrics.spacingSmall + indent + metrics.iconExtent + metrics.layout.controlGap
+        + std::max(fonts.saved.horizontalAdvance(item.name), fonts.unsaved.horizontalAdvance(item.name + kUnsaved))
+        + rightMargin();
+    if (view.editable[entry] || ItemTypeCatalog::isAuditionable(item.type))
+        width += metrics.layout.controlGap + metrics.iconExtent;
+    if (const QString count = countText(item, countOf(view, entry, 1, item.objectCount)); !count.isEmpty())
+        width += metrics.spacingSmall + fonts.saved.horizontalAdvance(count);
+    return std::ceil(width);
 }
 
 QRectF titleRect(const RouteView& view, size_t entry)
@@ -64,17 +95,22 @@ RouteView::RouteView(RouteModel shown)
 {
 }
 
-RouteMetrics routeMetrics(const ThemeMetrics& metrics, qreal fieldWidth)
+RouteMetrics routeMetrics(const RouteView& view, const QSizeF& fields)
 {
-    const QFontMetricsF font(FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong));
+    const auto& metrics = studio::metrics();
+    const TitleFonts fonts;
     RouteMetrics result;
-    result.margin = metrics.spacingXLarge;
-    result.fieldSpace = fieldWidth + metrics.spacingLarge;
-    result.cardWidth = metrics.node.routeCardWidth;
+    for (const auto& card : view.listing.cards)
+        for (const auto& row : card)
+            result.cardWidth = std::max(result.cardWidth,
+                titleWidth(view, row.entry, (row.depth + 1) * metrics.iconExtent, fonts));
+    result.cardWidth += metrics.node.portShellThickness;
     result.cardSpacing = metrics.spacingSmall;
     result.cardFoot = metrics.spacingXSmall;
-    result.titleHeight = titleHeight(font);
-    result.rowHeight = std::max<qreal>(metrics.node.rowHeight, font.height() + metrics.spacingXSmall);
+    result.titleHeight = titleHeight(fonts);
+    result.origin = {metrics.spacingXLarge + fields.width(), std::max<qreal>(metrics.spacingXLarge,
+        metrics.spacingSmall + (fields.height() - result.titleHeight) / 2)};
+    result.rowHeight = std::max<qreal>(metrics.node.rowHeight, fonts.saved.height() + metrics.spacingXSmall);
     result.shell = metrics.node.portShellThickness;
     result.trackLead = metrics.spacingXLarge;
     result.trackSpacing = metrics.spacingMedium;
@@ -88,16 +124,12 @@ RouteMetrics routeMetrics(const ThemeMetrics& metrics, qreal fieldWidth)
 QString routeTitle(const RouteView& view, size_t entry)
 {
     const auto& name = view.model.entries[entry].name;
-    return view.modified[entry] ? name + QStringLiteral(" *") : name;
+    return view.modified[entry] ? name + kUnsaved : name;
 }
 
 QFont routeTitleFont(const RouteView& view, size_t entry)
 {
-    const bool strong = !view.model.entries[entry].isFolder() && view.model.ownsRouting(entry);
-    QFont font = FontManager::instance().getFont(FontRole::Body,
-        strong ? FontEmphasis::Strong : FontEmphasis::Normal);
-    font.setItalic(view.modified[entry]);
-    return font;
+    return titleFont(view.modified[entry]);
 }
 
 RouteParts routeParts(const RouteView& view, size_t entry)
@@ -110,35 +142,33 @@ RouteParts routeParts(const RouteView& view, size_t entry)
         return QRectF(left, middle - extent / 2, extent, extent);
     };
 
+    const auto* row = view.layout.row(entry);
     qreal left = parts.title.left() + metrics.spacingSmall;
-    if (const auto* row = view.layout.row(entry)) {
-        const qreal indent = row->depth ? metrics.spacingMedium + (row->depth - 1) * metrics.spacingLarge : 0;
-        left += std::min(indent, parts.title.width() / 2);
-        if (row->foldable) parts.arrow = square(left, metrics.control.smallIconExtent);
-        left += metrics.control.smallIconExtent + metrics.spacingCompact;
+    if (row) { // like in the Explorer, where an arrow is right below the icon of what contains it
+        left += row->depth * metrics.iconExtent;
+        if (row->foldable) parts.arrow = square(left, metrics.iconExtent);
+        left += metrics.iconExtent;
     }
     parts.icon = square(left, metrics.iconExtent);
-    left = parts.icon.right() + iconGap();
+    left = parts.icon.right() + metrics.layout.controlGap;
 
     qreal right = parts.title.right() - rightMargin();
-    if (view.editable[entry]) {
-        parts.fields = square(right - metrics.iconExtent, metrics.iconExtent);
-        right = parts.fields.left() - iconGap();
-    }
-    if (view.audition == entry) {
-        parts.audition = square(right - metrics.iconExtent, metrics.iconExtent);
-        right = parts.audition.left() - iconGap();
-    }
-    if (const size_t count = shownCount(view, entry)) {
-        const auto* row = view.layout.row(entry);
-        const size_t related = view.relation && row && row->fold != RouteFold::Open ? view.relation->inside[entry] : 0;
-        parts.countsRelated = related > 0 && related < count;
-        parts.countText = parts.countsRelated
-            ? QStringLiteral("%1 / %2").arg(related).arg(count) : QString::number(count);
-        const qreal width = countFont().horizontalAdvance(parts.countText);
+    const size_t related = view.relation
+        ? countOf(view, entry, view.relation->counted[entry], view.relation->inside[entry]) : 0;
+    parts.countsRelated = related > 0;
+    parts.countText = countText(view.model.entries[entry], related);
+    if (!parts.countText.isEmpty()) {
+        const qreal width = QFontMetricsF(titleFont(false)).horizontalAdvance(parts.countText);
         parts.count = QRectF(right - width, parts.title.top(), width, parts.title.height());
         right = parts.count.left() - metrics.spacingSmall;
     }
+    const auto takeIcon = [&] {
+        const QRectF icon = square(right - metrics.iconExtent, metrics.iconExtent);
+        right = icon.left() - metrics.layout.controlGap;
+        return icon;
+    };
+    if (view.editable[entry]) parts.fields = takeIcon();
+    if (view.audition == entry) parts.audition = takeIcon();
     parts.name = QRectF(left, parts.title.top(), std::max(0.0, right - left), parts.title.height());
     return parts;
 }
@@ -151,16 +181,9 @@ QRectF routeBusBody(const RouteView& view, const RouteLayout::Bus& bus)
 
 QSizeF routeBusSize(const RouteView& view, size_t bus, const QSizeF& fields)
 {
-    const auto& metrics = studio::metrics();
-    const QFontMetricsF font(FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong));
-    // The mark of unsaved changes always has its room, so that saving moves nothing.
-    qreal width = metrics.spacingSmall + metrics.iconExtent + iconGap()
-        + std::ceil(font.horizontalAdvance(view.model.entries[bus].name + QStringLiteral(" *"))) + rightMargin();
-    if (view.editable[bus]) width += metrics.iconExtent + iconGap();
-    if (const size_t count = shownCount(view, bus))
-        width += countFont().horizontalAdvance(QString::number(count)) + metrics.spacingSmall;
-    const qreal shells = metrics.node.portShellThickness * (bus == *view.model.master ? 1 : 2);
-    return {std::max(width, fields.width()) + shells, titleHeight(font) + fields.height()};
+    const TitleFonts fonts;
+    const qreal shells = metrics().node.portShellThickness * (bus == *view.model.master ? 1 : 2);
+    return {std::max(titleWidth(view, bus, 0, fonts), fields.width()) + shells, titleHeight(fonts) + fields.height()};
 }
 
 std::optional<RouteSpot> routeSpotAt(const RouteView& view, const QPointF& point)

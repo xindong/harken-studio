@@ -66,7 +66,6 @@ protected:
     bool viewportEvent(QEvent* event) override;
     void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
-    void resizeEvent(QResizeEvent* event) override;
     void timerEvent(QTimerEvent* event) override;
     void scrollContentsBy(int dx, int dy) override;
     void drawBackground(QPainter* painter, const QRectF& rect) override;
@@ -151,7 +150,6 @@ private:
     RouteFieldArea* addFields(const QUuid& object, RouteFieldArea::Place place);
     std::vector<RouteFieldArea*> openFields() const;
     void syncPanel();
-    void placePanel();
     void placeName();
 
     QPointF layoutPoint(const QPoint& position) const;

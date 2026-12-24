@@ -25,19 +25,23 @@ class RouteFieldArea final : public QGraphicsObject
     Q_OBJECT
 
 public:
+    // A panel lies to the left of its object, level with its middle, and is linked to the whole edge of it.
+    // The fields on a Bus card lie below their position.
     enum class Place { Panel, BusCard };
 
     RouteFieldArea(const QUuid& object, Place place, NodeContentFields shown);
     ~RouteFieldArea() override;
 
-    // Room for the fields of any object.
-    static qreal panelWidth();
+    // Room for the panel of any object.
+    static QSizeF panelRoom();
     static bool hasFields(const QUuid& object, NodeContentFields shown);
 
     const QUuid& object() const { return object_; }
     // In the canvas's own pixels, empty when there is nothing to show.
     QSizeF size() const { return size_; }
 
+    // Where the object of a panel is, in the canvas's own pixels.
+    void setObjectRect(const QRectF& rect);
     void setShownFields(NodeContentFields fields);
     void refresh();
     void refreshMetrics();
@@ -62,6 +66,7 @@ private:
     void beginEdit(NodeContentField field);
     void finishEdit(bool committed);
     void updateSize();
+    QRectF body() const;
     QRectF waveformRect() const;
 
     QUuid object_;
@@ -74,6 +79,7 @@ private:
     NodeContentEditor* editor_ = nullptr;
     std::unique_ptr<PropertyEditSession> session_;
     QSizeF size_;
+    qreal objectHeight_ = 0;
 };
 
 }

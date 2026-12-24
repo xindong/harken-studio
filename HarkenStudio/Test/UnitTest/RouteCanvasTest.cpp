@@ -1,6 +1,7 @@
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
 #include "UndoCommands.h"
+#include "Core/Components/VMixNode.h"
 #include "Core/FieldGroupProjectAdapter.h"
 #include "Core/MemorySettingsStorage.h"
 #include "Core/PlatformContextService.h"
@@ -8,6 +9,7 @@
 #include "Widgets/Blueprint/BlueprintCanvasWidget.h"
 #include "Widgets/Blueprint/BlueprintPanel.h"
 #include "Widgets/Blueprint/RouteCanvasWidget.h"
+#include "Widgets/Blueprint/RouteFieldArea.h"
 #include "Widgets/Shared/ProjectItemMime.h"
 
 #include <gtest/gtest.h>
@@ -15,6 +17,7 @@
 #include <QApplication>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QFontMetricsF>
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -108,6 +111,17 @@ protected:
         QApplication::sendEvent(canvas().viewport(), &event);
         QApplication::processEvents();
         return event.isAccepted();
+    }
+
+    ProjectItem* addEffectTo(ProjectItem* bus)
+    {
+        auto* effect = manager.createItem(nullptr, QStringLiteral("Echo"), T::Effect);
+        EffectEntry entry;
+        entry.guid = QUuid::createUuid();
+        entry.effectGuid = effect->guid();
+        EXPECT_TRUE(bus->comp<VMixNode>()->effects.replace({entry}));
+        manager.currentProject()->registry().touch(bus->guid());
+        return effect;
     }
 
     // Only a child can inherit.
@@ -206,6 +220,82 @@ TEST_F(RouteCanvasTest, ABandSelectsEverythingItIsDrawnOver)
     const auto& rows = layout().rows;
     drag(position(rows.front().rect.topLeft()) - QPoint(8, 8), position(rows.back().rect.bottomRight()) + QPoint(-20, 8));
     EXPECT_EQ(canvas().selectedProjectItems(), (QList{first, child, second}));
+}
+
+TEST_F(RouteCanvasTest, FieldsAreLevelWithTheirObjectInAnyView)
+{
+    click(arrow(first));
+    click(name(child));
+    const auto offset = [&] {
+        for (const auto* item : canvas().items())
+            if (const auto* fields = dynamic_cast<const RouteFieldArea*>(item))
+                return fields->sceneBoundingRect().center().y() * ThemeManager::instance().snapshot()->uiScale
+                    - layout().row(at(child))->rect.center().y();
+        return qInf();
+    };
+    panel->resize(1600, 200);
+    for (const double zoom : {0.5, 1.0, 4.0}) {
+        canvas().setZoomFactor(zoom);
+        canvas().centerOnItem(*child);
+        QApplication::processEvents();
+        EXPECT_NEAR(offset(), 0, 1) << "at " << zoom;
+    }
+}
+
+TEST_F(RouteCanvasTest, NumbersTellHowManyOfWhatIsSelectedAreThere)
+{
+    auto* master = manager.getMasterBusItem();
+    auto* effect = addEffectTo(reverb);
+    manager.createItem(child, QStringLiteral("Sound"), T::Sound);
+    QApplication::processEvents();
+    const auto number = [&](const ProjectItem* item) { return routeParts(canvas().view(), at(item)).countText; };
+    const auto onBuses = [&] { return QStringList{number(master), number(effects), number(reverb)}; };
+    const QStringList none{{}, {}, {}};
+    EXPECT_EQ(number(first), QStringLiteral("2"));
+
+    click(arrow(first));
+    click(name(child));
+    EXPECT_EQ(number(first), QStringLiteral("1 / 2")) << "whatever is inside the selected one";
+    EXPECT_EQ(number(child), QStringLiteral("1"));
+    EXPECT_EQ(onBuses(), none) << "they are only on its way";
+    click(name(master));
+    EXPECT_EQ(number(first), QStringLiteral("2 / 2"));
+    EXPECT_EQ(onBuses(), none);
+
+    canvas().setSelectedProjectItems({effect});
+    EXPECT_EQ(number(first), QStringLiteral("2"));
+    EXPECT_EQ(onBuses(), (QStringList{{}, {}, QStringLiteral("1")}));
+    click(input(master));
+    EXPECT_EQ(number(master), QStringLiteral("1")) << "the Bus that uses it is folded away";
+}
+
+TEST_F(RouteCanvasTest, NamesHaveTheirRoomWhateverIsNextToThem)
+{
+    auto* effect = addEffectTo(reverb);
+    auto* longest = manager.createItem(child, QStringLiteral("A name that is a good deal longer than any other"), T::Container);
+    auto* sound = manager.createItem(longest, QStringLiteral("Sound"), T::Sound);
+    QApplication::processEvents();
+    click(arrow(first), Qt::ControlModifier);
+    ASSERT_TRUE(shows(sound));
+
+    const QRectF bounds = layout().bounds;
+    const auto check = [&](const char* state) {
+        SCOPED_TRACE(state);
+        QApplication::processEvents();
+        EXPECT_EQ(layout().bounds, bounds) << "nothing moves";
+        const auto& view = canvas().view();
+        for (size_t entry = 0; entry < view.model.entries.size(); ++entry)
+            EXPECT_LE(QFontMetricsF(routeTitleFont(view, entry)).horizontalAdvance(routeTitle(view, entry)),
+                      routeParts(view, entry).name.width()) << routeTitle(view, entry).toStdString();
+    };
+    check("unsaved");
+    canvas().setAuditionTarget(longest->guid(), true);
+    click(name(sound));
+    check("with an ear and a number");
+    canvas().setSelectedProjectItems({effect});
+    check("used by a Bus");
+    ASSERT_TRUE(manager.saveProject());
+    check("saved");
 }
 
 TEST_F(RouteCanvasTest, WhatIsUnfoldedStaysSoWhenTheProjectIsReopened)
