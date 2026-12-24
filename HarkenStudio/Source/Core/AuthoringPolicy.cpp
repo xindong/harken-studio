@@ -11,11 +11,9 @@
 #include <algorithm>
 
 namespace harken::studio::AuthoringPolicy {
-namespace {
 
-TimelineValidation validateDependencies(const ProjectItem& item,
-                                        const TimelineItemResolver& resolve,
-                                        bool newAuthoring)
+TimelineValidation validateNewSubtree(const ProjectItem& item,
+                                      const TimelineItemResolver& resolve)
 {
     QSet<const ProjectItem*> visited;
     std::vector<const ProjectItem*> pending{&item};
@@ -30,12 +28,10 @@ TimelineValidation validateDependencies(const ProjectItem& item,
                     pending.push_back(resolve(clip.targetGuid));
         }
         if (const auto* selection = current->comp<VSelection>()) {
-            if (newAuthoring) {
-                const auto validity = selection->transitions.validate();
-                if (!validity)
-                    return TimelineValidation::failure(
-                        TimelineError::InvalidJson, validity.message, validity.index);
-            }
+            const auto validity = selection->transitions.validate();
+            if (!validity)
+                return TimelineValidation::failure(
+                    TimelineError::InvalidJson, validity.message, validity.index);
             if (resolve)
                 for (const TransitionRuleDef& rule : selection->transitions.rules)
                     for (const auto* endpoint : {&rule.source, &rule.target})
@@ -47,7 +43,7 @@ TimelineValidation validateDependencies(const ProjectItem& item,
                                        const QString& field) -> TimelineValidation {
                 const ProjectItem* target = !guid.isNull() && resolve
                     ? resolve(guid) : nullptr;
-                if (newAuthoring && !guid.isNull()
+                if (!guid.isNull()
                     && (!target || !EditorUtils::canActionStepReferenceObject(
                         stepType, target->type, target->guid(), current->guid())))
                     return TimelineValidation::failure(
@@ -76,8 +72,6 @@ TimelineValidation validateDependencies(const ProjectItem& item,
     return TimelineValidation::success();
 }
 
-}
-
 bool supportsObjectColorEditing()
 {
     return false;
@@ -104,25 +98,6 @@ TimelineValidation validateTemplate(const QJsonObject& templateData)
             pending.push_back(child.toObject());
     }
     return TimelineValidation::success();
-}
-
-TimelineValidation validateTimeline(const ProjectItem& item,
-                                    const TimelineItemResolver& resolve)
-{
-    return validateDependencies(item, resolve, false);
-}
-
-TimelineValidation validateNewSubtree(const ProjectItem& item,
-                                      const ProjectItem* destinationParent,
-                                      const TimelineItemResolver& resolve)
-{
-    if (destinationParent
-        && (destinationParent->type == ProjectItem::Type::Track
-            || destinationParent->type == ProjectItem::Type::Segment)) {
-        const auto context = validateTimeline(*destinationParent, resolve);
-        if (!context) return context;
-    }
-    return validateDependencies(item, resolve, true);
 }
 
 }

@@ -163,8 +163,7 @@ private:
         if (!track || !target || !ItemTypeCatalog::isTimelineClipTarget(target->type)) return false;
         if (inspector_ && inspector_->currentContextItem() != track) return false;
         const auto resolve = [&project](const QUuid& guid) { return project.findItemByGuid(guid); };
-        if (!AuthoringPolicy::validateTimeline(*track, resolve)
-            || !AuthoringPolicy::validateNewSubtree(*target, nullptr, resolve)) return false;
+        if (!AuthoringPolicy::validateNewSubtree(*target, resolve)) return false;
         auto clips = track->comp<VTrack>()->clips;
         if (replacing.isNull()) {
             const auto duration = initialClipDuration(*track);
@@ -233,10 +232,7 @@ private:
         }
         rows_.clear();
         auto* track = boundItem();
-        const bool editable = track && AuthoringPolicy::validateTimeline(*track, [](const QUuid& guid) {
-            return ProjectManager::instance().findItemByGuid(guid);
-        }).ok();
-        add_->setEnabled(editable);
+        add_->setEnabled(track != nullptr);
         if (track) {
             const auto& clips = track->comp<VTrack>()->clips.items;
             for (size_t index = 0; index < clips.size(); ++index) {
@@ -254,7 +250,6 @@ private:
                 rowLayout->setContentsMargins(0, 0, 0, 0);
                 rowLayout->setSpacing(0);
                 auto* number = table_->createRowNumber(row, static_cast<int>(index));
-                number->setEnabled(editable);
                 rowLayout->addWidget(number);
                 auto* cell = table_->createCell(row);
                 cell->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -262,7 +257,6 @@ private:
                 reference->setObjectName(QStringLiteral("clipChildObject"));
                 reference->setCompact(true);
                 reference->setCompactPickable(true);
-                reference->setLocked(!editable);
                 reference->setFilterTypes(ItemTypeCatalog::userFacingChildTypesOf(ProjectItem::Type::Track));
                 reference->setSelectorTitle(tr("Select Clip Child"));
                 reference->setDirectChildParentGuid(boundGuid_);

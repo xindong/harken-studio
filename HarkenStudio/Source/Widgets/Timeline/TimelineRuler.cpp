@@ -243,6 +243,11 @@ QRect TimelineRuler::cursorHandleRect() const
     return {x - reach, axis.top(), reach * 2 + 1, metrics.cursorHeight};
 }
 
+QRect TimelineRuler::axisModeRect() const
+{
+    return axisModeButton_->geometry();
+}
+
 bool TimelineRuler::hitsCursor(const QPoint& position) const
 {
     const QRect handle = cursorHandleRect();

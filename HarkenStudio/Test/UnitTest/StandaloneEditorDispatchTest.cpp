@@ -27,8 +27,8 @@
 #include "Widgets/ProjectExplorer/ProjectExplorer.h"
 #include "Widgets/Publisher/PublisherPanel.h"
 #include "Widgets/Timeline/TimelineCanvas.h"
-#include "Widgets/Selector/ObjectRefWidget.h"
 #include "Widgets/Timeline/TimelineEditorPanel.h"
+#include "Widgets/Timeline/TimelineLaneCell.h"
 #include "Support/AITestSupport.h"
 #include "Tooling/StudioCli/Shell.h"
 #include "Tooling/StudioCli/StudioSession.h"
@@ -1323,18 +1323,18 @@ TEST_F(EditorDockLayoutTest, PartsAreAuditionedWithTheirSegment)
     router->selectItem(other, false);
     window_->dockOfPanel(timeline)->setAsCurrentTab();
     drainEvents();
-    const auto references = timeline->findChildren<ObjectRefWidget*>();
-    const auto reference = std::find_if(references.begin(), references.end(),
-        [nested](const ObjectRefWidget* candidate) { return candidate->currentGuid() == nested->guid(); });
-    ASSERT_NE(reference, references.end());
-    clickWidget(*reference, (*reference)->rect().center());
+    const auto cells = timeline->findChildren<TimelineLaneCell*>();
+    const auto cell = std::find_if(cells.begin(), cells.end(),
+        [nested](const TimelineLaneCell* candidate) { return candidate->guid() == nested->guid(); });
+    ASSERT_NE(cell, cells.end());
+    clickWidget(*cell, (*cell)->rect().center());
     drainEvents();
     EXPECT_EQ(router->activeItem(), other);
     EXPECT_EQ(window_->auditionTarget(), other);
-    QMouseEvent open(QEvent::MouseButtonDblClick, (*reference)->rect().center(),
-                     (*reference)->mapToGlobal((*reference)->rect().center()),
+    QMouseEvent open(QEvent::MouseButtonDblClick, (*cell)->rect().center(),
+                     (*cell)->mapToGlobal((*cell)->rect().center()),
                      Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-    QApplication::sendEvent(*reference, &open);
+    QApplication::sendEvent(*cell, &open);
     drainEvents();
     EXPECT_EQ(router->activeItem(), nested);
     EXPECT_EQ(window_->auditionTarget(), segment);

@@ -19,7 +19,7 @@
     },
     "Segment": {
       "title": "Segment",
-      "body": "Lets several parts share one musical timeline. Zero is Entry, the first beat of the body; content before Entry is the pickup and content after Exit is the tail. Exit follows the end of the content until you move or remove it.\n\nTempo and Time Signature are set in Time; every Segment has its own."
+      "body": "Lets several parts share one musical timeline. Zero is Entry, the first beat of the body; content before Entry is the pickup and content after Exit is the tail. Exit follows the end of the content until you move or remove it.\n\nTempo and Time Signature are set in the top left corner of its Timeline; every Segment has its own."
     },
     "Layer": {
       "title": "Layer",
@@ -198,18 +198,6 @@
     "selection.playType": {
       "title": "Play Type",
       "body": "Random and Sequence: Single selects one entry per trigger and plays it as often as its Repeat says, joining Exit to Entry without using Transitions; Queue plays the whole list, handing over to the next entry through Transitions when one ends. Random Queue shuffles the rows by Order weight and draws each once per round; Sequence Queue follows list order.\n\nBlend: Simultaneous starts all children together, and Variables only change their gains. By Region starts a child from its Entry when the Variable enters that child's curve span, and stops it when the Variable leaves.\n\nContainers inside a Segment do not have this setting."
-    },
-    "segmenttimeline.time": {
-      "title": "Time",
-      "body": "The Tempo and Time Signature of a Segment, shared by all platforms. They can also be edited on the Segment's Timeline. Clips and markers keep their bars and beats when the tempo changes."
-    },
-    "segmenttimeline.tempo": {
-      "title": "Tempo",
-      "body": "Quarter notes per minute. Clips and markers keep their bars and beats when the tempo changes."
-    },
-    "segmenttimeline.timeSignature": {
-      "title": "Time Signature",
-      "body": "Beats per bar and the note value of a beat. It sets the bar lines, snapping, and where Next Measure lands."
     }
   },
   "panels": {
@@ -450,12 +438,12 @@
       "body": "Zero is Entry, the first beat of the body. Content before Entry has negative time, and bars count back from -1. Zoomed in, the bar scale labels every beat as bar.beat. The menu in the corner shows seconds, bars, or both; the grid and snapping follow the main scale.\n\nDragging Entry leaves the content in place and moves zero. A hollow Exit handle follows the end of the content; moving it fixes its position, and Follow Content in its context menu makes it follow again. Content after Exit is the tail."
     },
     "timeline.tempo": {
-      "title": "Tempo",
-      "body": "The Tempo and Time Signature of this Segment, the same as Time in the Inspector. Clips and markers keep their bars and beats when the tempo changes."
+      "title": "Tempo and Time Signature",
+      "body": "Tempo is the number of quarter notes per minute. Time Signature is the beats per bar and the note value of a beat; it sets the bar lines, snapping, and where Next Measure lands. Click the Time Signature to change it.\n\nEvery Segment has its own values, shared by all platforms. Clips and markers keep their bars and beats when the tempo changes."
     },
     "timeline.parts": {
       "title": "Parts",
-      "body": "Each part of a Segment has its own row. A Container holds its parts inside one row, as tall as all of them together; drag the bottom edge of the Container's own cell to resize its parts in proportion. Under each part is the condition it plays under; Not used means no list row points to it.\n\nDrag the handle on the left to change the order within the same level, or Tab to a row and use Alt+Up and Alt+Down. The name is a reference to the object: click it to find the object in the Explorer, double-click to open it. To group several parts into a Container, select them in the Explorer and pick a mode from New Parent's Container submenu; the parts go straight into its list.\n\nParts are not previewed on their own; the whole Segment always plays."
+      "body": "Each part of a Segment has its own row. A Container holds its parts inside one row, as tall as all of them together; drag the bottom edge of the Container's own cell to resize its parts in proportion. Under each part is the condition it plays under; Not used means no list row points to it.\n\nDrag the handle on the left to change the order within the same level, or Tab to a row and use Alt+Up and Alt+Down. Double-click a part to open it. The + button in the top left corner and the context menu add a Track, or a Container in the mode you pick. To group several parts into a Container, select them in the Explorer and pick a mode from New Parent's Container submenu; the parts go straight into its list.\n\nParts are not previewed on their own; the whole Segment always plays."
     },
     "timeline.clips": {
       "title": "Timeline Clips",

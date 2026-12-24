@@ -3,6 +3,7 @@
 #include "TimelineLanes.h"
 
 #include <QFlags>
+#include <QIcon>
 #include <QUuid>
 #include <QWidget>
 
@@ -10,19 +11,17 @@ class QPainter;
 
 namespace harken::studio {
 
-class ObjectRefWidget;
-
 struct TimelineLaneLayout
 {
     QRect handle;
-    QRect reference;
     QRect icon;
     QRect name;
     QRect condition;
 };
 
 TimelineLaneLayout layoutTimelineLane(const QRect& area, const QRect& shown, bool conditioned = false);
-void paintTimelineLaneFrame(QPainter& painter, const QRect& area, const QRect& handle, bool divided);
+void paintTimelineLane(QPainter& painter, const QRect& area, const TimelineLaneLayout& layout,
+                       const QIcon& icon, const QString& name, bool divided);
 
 class TimelineLaneCell final : public QWidget
 {
@@ -46,13 +45,14 @@ protected:
 
 private:
     QUuid guid_;
+    QIcon icon_;
+    QString name_;
     QString condition_;
     bool used_ = true;
     bool divided_ = false;
     States states_;
     TimelineLaneLayout layout_;
     QWidget* handle_ = nullptr;
-    ObjectRefWidget* reference_ = nullptr;
 };
 
 }

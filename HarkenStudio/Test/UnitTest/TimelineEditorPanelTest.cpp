@@ -8,7 +8,7 @@
 #include "Widgets/Timeline/TimelineHeaderColumn.h"
 #include "Widgets/Timeline/TimelineLaneCell.h"
 #include "Widgets/Selector/ObjectRefNavigation.h"
-#include "Widgets/Selector/ObjectRefWidget.h"
+#include "Widgets/Common/CountSpinBox.h"
 #include "Widgets/Shared/InlineRenameEdit.h"
 #include "Widgets/Shared/ProjectItemMime.h"
 
@@ -36,7 +36,7 @@
 #include <QDropEvent>
 #include <QEventLoop>
 #include <QKeyEvent>
-#include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -830,36 +830,74 @@ TEST_F(TimelinePartsTest, DraggingAHandleMovesWholeRowsLiveWithinTheirLevel)
     EXPECT_EQ(rows(), (Items{track_, group_, high_, last_}));
 }
 
-TEST_F(TimelinePartsTest, AHeaderIsAReferenceThatOnlyLeadsToItsPart)
+TEST_F(TimelinePartsTest, DoubleClickingAHeaderAnywhereButItsHandleOpensThePart)
 {
     harken::studio::ObjectRefNavigation navigation(panel_.get());
-    QList<QUuid> located;
     QList<QUuid> opened;
-    QObject::connect(&navigation, &harken::studio::ObjectRefNavigation::locateRequested, &navigation,
-        [&](const harken::studio::RefId& ref) { located.append(ref.guid); });
     QObject::connect(&navigation, &harken::studio::ObjectRefNavigation::navigateRequested, &navigation,
         [&](const harken::studio::RefId& ref) { opened.append(ref.guid); });
     ASSERT_TRUE(panel_->placeItem(sound_, 0, 0, true));
     panel_->findChild<harken::studio::TimelineCanvas*>("timelineLaneViewport")->setSelectedClip(panel_->clipGuid(0, 0));
     const auto clips = panel_->selectedClipGuids();
-    const auto referenceOf = [&](const harken::studio::ProjectItem* item) {
-        return cellOf(item)->findChild<harken::studio::ObjectRefWidget*>();
+    const auto click = [](QWidget* widget, QEvent::Type press, const QPoint& point) {
+        sendMouse(widget, press, point, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(widget, QEvent::MouseButtonRelease, point, Qt::LeftButton, Qt::NoButton);
+        drainEvents();
     };
     for (const auto* item : {track_, group_, low_}) {
-        auto* reference = referenceOf(item);
-        const QPoint center = reference->rect().center();
-        EXPECT_EQ(reference->currentGuid(), item->guid());
-        EXPECT_FALSE(reference->findChild<QToolButton*>(QStringLiteral("refPick"))->isVisible());
-        sendMouse(reference, QEvent::MouseButtonPress, center, Qt::LeftButton, Qt::LeftButton);
-        sendMouse(reference, QEvent::MouseButtonRelease, center, Qt::LeftButton, Qt::NoButton);
+        SCOPED_TRACE(item->name().toStdString());
+        opened.clear();
+        auto* cell = cellOf(item);
+        const QPoint name = cell->nameRect().center();
+        const QPoint blank(cell->width() - 2, cell->height() - 2);
+        for (const QPoint& point : {name, blank}) click(cell, QEvent::MouseButtonPress, point);
+        EXPECT_TRUE(opened.isEmpty());
+        EXPECT_EQ(panel_->selectedClipGuids(), clips);
+        for (const QPoint& point : {name, blank}) click(cell, QEvent::MouseButtonDblClick, point);
+        EXPECT_EQ(opened, (QList<QUuid>{item->guid(), item->guid()}));
+        click(cell->childAt(5, 5), QEvent::MouseButtonDblClick, {5, 5});
+        EXPECT_EQ(opened.size(), 2);
     }
-    EXPECT_EQ(located, (QList<QUuid>{track_->guid(), group_->guid(), low_->guid()}));
-    drainEvents();
-    EXPECT_TRUE(opened.isEmpty());
-    EXPECT_EQ(panel_->selectedClipGuids(), clips);
-    sendMouse(referenceOf(low_), QEvent::MouseButtonDblClick, {5, 5}, Qt::LeftButton, Qt::LeftButton);
-    drainEvents();
-    EXPECT_EQ(opened, QList<QUuid>{low_->guid()});
+}
+
+TEST_F(TimelinePartsTest, TheAddButtonOffersEveryPartASegmentCanHold)
+{
+    const auto openMenu = [&] {
+        panel_->findChild<QToolButton*>("timelineAddPartButton")->click();
+        return panel_->findChild<QMenu*>("timelineAddPartMenu");
+    };
+    const auto entriesOf = [](const QMenu* menu) {
+        QList<QAction*> entries;
+        for (QAction* action : menu->actions()) entries += action->menu() ? action->menu()->actions() : QList{action};
+        return entries;
+    };
+    auto& manager = harken::studio::ProjectManager::instance();
+    int tracks = 0;
+    QList<harken::studio::SelectionMode> modes;
+    for (int index = 0;; ++index) {
+        auto* menu = openMenu();
+        const auto entries = entriesOf(menu);
+        if (index == entries.size()) {
+            menu->close();
+            break;
+        }
+        SCOPED_TRACE(entries[index]->text().toStdString());
+        const auto before = rows();
+        entries[index]->trigger();
+        menu->close();
+        drainEvents();
+        auto* part = childrenOf(host_).back();
+        ASSERT_EQ(std::count(before.begin(), before.end(), part), 0);
+        if (part->type == Type::Track) ++tracks;
+        else modes.append(part->comp<harken::studio::VSelection>()->mode);
+        expectReversible(before);
+        ASSERT_TRUE(manager.deleteItem(childrenOf(host_).back()));
+        drainEvents();
+        harken::studio::UndoRedoManager::instance().clear();
+    }
+    EXPECT_EQ(tracks, 1);
+    EXPECT_EQ(modes, (QList{harken::studio::SelectionMode::Random, harken::studio::SelectionMode::Sequence,
+                            harken::studio::SelectionMode::Match, harken::studio::SelectionMode::Blend}));
 }
 
 TEST_F(TimelinePartsTest, SteppedLanesKeepTheKeyboardFocus)
@@ -932,18 +970,24 @@ TEST_F(TimelinePartsTest, LevelsShareAHeaderWidthThatOnlyGrowsWhenNothingFits)
     auto& manager = harken::studio::ProjectManager::instance();
     auto* header = panel_->findChild<harken::studio::TimelineHeaderColumn*>();
     const int narrowest = harken::studio::ThemeManager::instance().metrics().table.compactColumnWidth * 2;
-    const auto addLevel = [&] {
-        auto* nested = manager.createItem(group_, QStringLiteral("Nested"), Type::Container);
+    const auto addLevel = [&](harken::studio::ProjectItem* parent) {
+        auto* nested = manager.createItem(parent, QStringLiteral("Nested"), Type::Container);
         manager.createItem(nested, QStringLiteral("Deep"), Type::Track);
         drainEvents();
         return nested;
     };
+    const auto iconOf = [&](const harken::studio::ProjectItem* item) {
+        auto* cell = cellOf(item);
+        return cell->grab(harken::studio::layoutTimelineLane(cell->rect(), cell->rect()).icon).toImage();
+    };
     panel_->setLaneHeaderWidth(300);
     drainEvents();
+    const QImage groupIcon = iconOf(group_);
+    const QImage trackIcon = iconOf(low_);
     const int width = header->width();
     EXPECT_EQ(cellOf(group_)->width(), width / 2);
     EXPECT_EQ(cellOf(low_)->width(), width - width / 2);
-    auto* nested = addLevel();
+    auto* nested = addLevel(group_);
     EXPECT_EQ(header->width(), width);
     EXPECT_EQ(cellOf(group_)->width(), width / 3);
     EXPECT_EQ(cellOf(nested)->width(), width / 3);
@@ -952,23 +996,24 @@ TEST_F(TimelinePartsTest, LevelsShareAHeaderWidthThatOnlyGrowsWhenNothingFits)
     drainEvents();
     EXPECT_EQ(header->width(), width);
 
-    const auto showsWholeIcon = [&](const harken::studio::ProjectItem* item) {
-        const auto* reference = cellOf(item)->findChild<harken::studio::ObjectRefWidget*>();
-        const auto labels = reference->findChildren<QLabel*>();
-        return std::any_of(labels.begin(), labels.end(), [reference](const QLabel* label) {
-            return !label->pixmap().isNull() && label->isVisible() && reference->rect().contains(label->geometry());
-        });
-    };
     panel_->setLaneHeaderWidth(1);
     drainEvents();
-    EXPECT_EQ(header->width(), narrowest * 2);
-    nested = addLevel();
-    EXPECT_EQ(header->width(), narrowest * 3);
-    EXPECT_EQ(cellOf(nested)->width(), narrowest);
-    for (const auto* item : {group_, nested, low_}) EXPECT_TRUE(showsWholeIcon(item));
+    const int least = header->width();
+    EXPECT_GE(least, narrowest * 2);
+    nested = addLevel(group_);
+    auto* innermost = nested;
+    for (int levels = 3; levels <= 6; ++levels) {
+        SCOPED_TRACE(levels);
+        EXPECT_EQ(header->width(), std::max(least, narrowest * levels));
+        EXPECT_GE(cellOf(innermost)->width(), narrowest);
+        EXPECT_EQ(iconOf(group_), groupIcon);
+        EXPECT_EQ(iconOf(innermost), groupIcon);
+        EXPECT_EQ(iconOf(low_), trackIcon);
+        innermost = addLevel(innermost);
+    }
     ASSERT_TRUE(manager.deleteItem(nested));
     drainEvents();
-    EXPECT_EQ(header->width(), narrowest * 2);
+    EXPECT_EQ(header->width(), least);
 }
 
 TEST_F(TimelinePartsTest, RowsKeepTheirColorUnlessTheyAcceptADrop)
@@ -1039,6 +1084,36 @@ TEST_F(TimelinePartsTest, RenamingFitsTheNameAndGivesTheFocusBack)
     ASSERT_EQ(QApplication::focusWidget(), editor());
     press(editor(), Qt::Key_Escape);
     EXPECT_EQ(QApplication::focusWidget(), cellOf(high_));
+}
+
+TEST_F(TimelinePartsTest, TheRenameBoxLiesOverTheDividerAndUnderTheRuler)
+{
+    panel_->resize(900, 300);
+    panel_->setLaneHeaderWidth(1);
+    panel_->setLaneHeight(panel_->laneIndex(low_->guid()), panel_->minimumLaneHeight());
+    panel_->activateWindow();
+    drainEvents();
+    auto* header = panel_->findChild<harken::studio::TimelineHeaderColumn*>();
+    header->renameLane(low_->guid());
+    auto* editor = panel_->findChild<harken::studio::InlineRenameEdit*>();
+    editor->setText(QStringLiteral("A_name_much_wider_than_the_header"));
+    panel_->setVerticalScroll(rectOf(low_).top());
+    drainEvents();
+    const auto areaOf = [&](const QWidget* widget) {
+        return QRect(widget->mapTo(panel_.get(), QPoint()), widget->size());
+    };
+    const QRect box = areaOf(editor);
+    ASSERT_GT(box.right(), panel_->laneViewportRect().left() + panel_->laneHeaderWidth());
+    for (int x = box.left(); x <= box.right(); ++x) EXPECT_EQ(panel_->childAt(x, box.center().y()), editor) << x;
+
+    const auto* ruler = panel_->findChild<harken::studio::TimelineRuler*>();
+    const QImage still = panel_->grab(areaOf(ruler)).toImage();
+    panel_->setVerticalScroll(rectOf(low_).bottom() + 1);
+    ASSERT_TRUE(areaOf(editor).intersects(areaOf(ruler)));
+    EXPECT_EQ(panel_->grab(areaOf(ruler)).toImage(), still);
+
+    panel_.reset();
+    EXPECT_EQ(low_->name(), QStringLiteral("Low"));
 }
 
 TEST_F(TimelinePartsTest, ObjectsFromElsewhereLandWhereTheyAreDropped)
@@ -1155,10 +1230,10 @@ TEST_F(TimelinePartsTest, PartsDroppedOnAContainerNameJoinIt)
         auto* part = manager.createItem(segment_, QStringLiteral("Part"), Type::Track);
         QMimeData mime;
         harken::studio::ProjectItemMime::writeGuids(&mime, {part->guid()});
-        auto* reference = cellOf(target)->findChild<harken::studio::ObjectRefWidget*>();
-        const QPoint point = reference->mapTo(header, reference->rect().center());
-        QDragEnterEvent enter(reference->rect().center(), Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
-        QApplication::sendEvent(reference, &enter);
+        auto* cell = cellOf(target);
+        const QPoint point = cell->mapTo(header, cell->nameRect().center());
+        QDragEnterEvent enter(cell->nameRect().center(), Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(cell, &enter);
         EXPECT_EQ(enter.isAccepted(), true);
         QDropEvent drop(point, Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(header, &drop);
@@ -1245,23 +1320,83 @@ TEST_F(TimelinePartsTest, ClipDragsLandOnTracksAndSkipEmptyContainers)
     EXPECT_EQ(panel_->clipStart(lane, 0), start + 960);
 }
 
-TEST_F(TimelineEditorPanelTest, TempoIsAlwaysEditableOnASegment)
+TEST_F(TimelineEditorPanelTest, TempoAndTimeSignatureStayInTheCornerAtAnyHeaderWidth)
 {
-    auto& manager = harken::studio::ProjectManager::instance();
-    auto* music = manager.createItem(nullptr, QStringLiteral("Music"), harken::studio::ProjectItem::Type::Container);
-    auto* loop = manager.createItem(music, QStringLiteral("Loop"), harken::studio::ProjectItem::Type::Segment);
-    ASSERT_NE(loop, nullptr);
     harken::studio::TimelineEditorPanel panel;
     panel.resize(900, 360);
-    panel.bindItem(loop);
+    panel.bindItem(segment_);
+    panel.show();
+    auto* tempo = panel.findChild<QDoubleSpinBox*>("timelineTempo");
+    auto* signature = panel.findChild<QToolButton*>("timelineTimeSignature");
+    auto* beats = panel.findChild<harken::studio::CountSpinBox*>("timelineTimeSignatureNumerator");
+    const auto& time = segment_->comp<harken::studio::VSegment>()->time;
+    const auto expectFitted = [&] {
+        drainEvents();
+        int left = 0;
+        for (const QWidget* control : std::initializer_list<QWidget*>{
+                 panel.findChild<QToolButton*>("timelineAddPartButton"), tempo, signature,
+                 panel.findChild<QToolButton*>("timelineAxisMode")}) {
+            SCOPED_TRACE(control->objectName().toStdString());
+            EXPECT_TRUE(control->isVisible());
+            const QRect area(control->mapTo(&panel, QPoint()), control->size());
+            EXPECT_GT(area.left(), left);
+            left = area.right();
+        }
+        EXPECT_LT(left - panel.laneViewportRect().left(), panel.laneHeaderWidth() - panel.laneHeaderDividerWidth());
+        for (const QWidget* field : std::initializer_list<QWidget*>{tempo, signature})
+            EXPECT_GE(field->width(), field->minimumSizeHint().width()) << field->objectName().toStdString();
+    };
+    for (const int width : {400, 1}) {
+        SCOPED_TRACE(width);
+        panel.setLaneHeaderWidth(width);
+        expectFitted();
+        const int fitted = panel.laneHeaderWidth();
+        const double bpm = time.tempo() + 10.0;
+        tempo->setValue(bpm);
+        EXPECT_NEAR(time.tempo(), bpm, 0.001);
+        for (const int count : {12, 4}) {
+            beats->setValue(count);
+            EXPECT_EQ(time.numerator, count);
+            EXPECT_EQ(signature->text(), time.timeSignature());
+            expectFitted();
+        }
+        EXPECT_EQ(panel.laneHeaderWidth(), fitted);
+    }
+    EXPECT_LT(panel.laneHeaderWidth(), 400);
+}
+
+TEST_F(TimelineEditorPanelTest, ATypedTimeSignatureAppliesOnlyWhenEntered)
+{
+    harken::studio::TimelineEditorPanel panel;
+    panel.resize(900, 360);
+    panel.bindItem(segment_);
     panel.show();
     drainEvents();
-    auto* tempo = panel.findChild<QDoubleSpinBox*>("timelineTempo");
-    ASSERT_NE(tempo, nullptr);
-    EXPECT_TRUE(tempo->isVisible());
-    tempo->setValue(150.0);
-    drainEvents();
-    EXPECT_EQ(panel.effectiveTimeSpec(0).tempoMap.front().microsecondsPerQuarter, 400000);
+    auto* editor = panel.findChild<QDialog*>("timelineTimeSignatureEditor");
+    auto* beats = editor->findChild<harken::studio::CountSpinBox*>();
+    const auto& time = segment_->comp<harken::studio::VSegment>()->time;
+    const auto typeSeven = [&] {
+        panel.findChild<QToolButton*>("timelineTimeSignature")->click();
+        beats->findChild<QLineEdit*>()->setText(QStringLiteral("7"));
+    };
+    const auto press = [&](Qt::Key key) {
+        QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+        QApplication::sendEvent(beats, &event);
+        drainEvents();
+    };
+    typeSeven();
+    editor->close();
+    EXPECT_FALSE(editor->isVisible());
+    EXPECT_EQ(time.numerator, 4);
+    typeSeven();
+    press(Qt::Key_Escape);
+    press(Qt::Key_Escape);
+    EXPECT_FALSE(editor->isVisible());
+    EXPECT_EQ(time.numerator, 4);
+    typeSeven();
+    press(Qt::Key_Return);
+    EXPECT_FALSE(editor->isVisible());
+    EXPECT_EQ(time.numerator, 7);
 }
 
 TEST_F(TimelineEditorPanelTest, ClipsReportThePickupTheyLeaveOut)

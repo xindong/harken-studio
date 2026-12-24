@@ -36,16 +36,12 @@ namespace TimelineSemantics {
 TimelineSemanticsResult contentBounds(const ClipLedger& clips,
                                       const SegmentTimeSpec& time = {});
 std::vector<TimelineSpan> overlapRegions(const ClipLedger& clips);
-TimelineSemanticsResult trackNominalSpan(const ProjectItem& track,
-                                        const TimelineItemResolver& resolve,
-                                        const SegmentTimeSpec& time = {});
 TimelineSemanticsResult segmentNominalSpan(const ProjectItem& segment,
                                         const TimelineItemResolver& resolve);
 TimelineSemanticsResult nominalSpanOf(const ProjectItem& item,
                                      const TimelineItemResolver& resolve);
 QString formatConciseNumber(double value);
 QString formatReadableCoordinate(int64_t coordinate, const SegmentTimeSpec& time);
-QString formatNominalSummary(const TimelineSemanticsResult& semantics);
 TimelineValidation validateProjectTimelineIdentities(
     const std::vector<const ProjectItem*>& roots);
 

@@ -58,15 +58,7 @@ void TimelineArrivalPreview::paintEvent(QPaintEvent*)
         const TimelineArrivingPart& part = parts_[index];
         const bool divided = part.last > index;
         const QRect cell = grid_.cell(part.depth, divided, spans_[index]);
-        const TimelineLaneLayout layout = layoutTimelineLane(cell, cell);
-        paintTimelineLaneFrame(painter, cell, layout.handle, divided);
-        painter.fillRect(layout.reference, colors.inputBorder);
-        painter.fillRect(layout.reference.adjusted(border, border, -border, -border), colors.inputBackground);
-        part.icon.paint(&painter, layout.icon);
-        painter.setFont(FontManager::instance().getFont(FontRole::Body));
-        painter.setPen(colors.textPrimary);
-        painter.drawText(layout.name, Qt::AlignLeft | Qt::AlignVCenter,
-                         painter.fontMetrics().elidedText(part.name, Qt::ElideRight, layout.name.width()));
+        paintTimelineLane(painter, cell, layoutTimelineLane(cell, cell), part.icon, part.name, divided);
         if (divided) continue;
         const QRect lane(laneLeft_, cell.top(), width() - laneLeft_, cell.height());
         painter.fillRect(lane.left(), lane.bottom() + 1 - border, lane.width(), border,

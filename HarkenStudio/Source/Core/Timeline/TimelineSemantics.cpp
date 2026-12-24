@@ -324,13 +324,6 @@ std::vector<TimelineSpan> overlapRegions(const ClipLedger& clips)
     return result;
 }
 
-TimelineSemanticsResult trackNominalSpan(const ProjectItem& track,
-                                        const TimelineItemResolver& resolve,
-                                        const SegmentTimeSpec& time)
-{
-    return resolveTrack(track, resolve, time);
-}
-
 TimelineSemanticsResult segmentNominalSpan(const ProjectItem& segment,
                                         const TimelineItemResolver& resolve)
 {
@@ -378,17 +371,6 @@ QString formatReadableCoordinate(int64_t coordinate, const SegmentTimeSpec& time
     const auto seconds = TimelineCoordinates::toSeconds(coordinate, time);
     return seconds ? QObject::tr("%1 s").arg(formatConciseNumber(*seconds))
                    : QObject::tr("Unknown");
-}
-
-QString formatNominalSummary(const TimelineSemanticsResult& semantics)
-{
-    if (!semantics)
-        return QObject::tr("Nominal unknown · %1").arg(semantics.validation.message);
-    return QObject::tr("Nominal %1 — %2 · Pickup %3 · Tail %4")
-        .arg(formatReadableCoordinate(semantics.nominal.start, semantics.time),
-             formatReadableCoordinate(semantics.nominal.end, semantics.time),
-             formatReadableCoordinate(semantics.pickup, semantics.time),
-             formatReadableCoordinate(semantics.tail, semantics.time));
 }
 
 int64_t coordinateUnitFor(const SegmentTimeSpec& spec)

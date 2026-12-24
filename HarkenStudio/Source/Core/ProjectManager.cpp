@@ -1531,8 +1531,7 @@ static bool validatePlacement(ProjectItem::Type childType,
 namespace {
 
 TimelineValidation validateNewAuthoring(const ProjectManager& manager,
-                                       const ProjectItem& item,
-                                       const ProjectItem* parent)
+                                       const ProjectItem& item)
 {
     QHash<QUuid, const ProjectItem*> subtree;
     const auto collect = [&](auto&& self, const ProjectItem* node) -> void {
@@ -1546,10 +1545,7 @@ TimelineValidation validateNewAuthoring(const ProjectManager& manager,
         const auto found = subtree.constFind(guid);
         return found == subtree.cend() ? manager.findItemByGuid(guid) : found.value();
     };
-    const auto validity = AuthoringPolicy::validateNewSubtree(
-        item, parent, resolve);
-    if (!validity) return validity;
-    return TimelineValidation::success();
+    return AuthoringPolicy::validateNewSubtree(item, resolve);
 }
 
 bool validateProjectTemplate(const ProjectConfig& config, QString* error)
@@ -1581,7 +1577,7 @@ bool ProjectManager::validateMoveConstraints(const ProjectItem* item, const Proj
 
     if (!validatePlacement(item->type, newParent, item, reason))
         return false;
-    const auto authoring = validateNewAuthoring(*this, *item, newParent);
+    const auto authoring = validateNewAuthoring(*this, *item);
     if (!authoring) {
         if (reason) *reason = authoring.message;
         return false;
@@ -2853,7 +2849,7 @@ bool ProjectManager::moveFolder(PhysicalFolder* folder, PhysicalFolder* newParen
     }
     for (const ProjectFileBinding* binding : m_currentProject->fileBindingsUnderFolder(folder)) {
         if (!binding->rootItem) continue;
-        const auto validity = validateNewAuthoring(*this, *binding->rootItem, nullptr);
+        const auto validity = validateNewAuthoring(*this, *binding->rootItem);
         if (!validity) {
             emit errorOccurred(validity.message);
             return false;
@@ -2879,7 +2875,7 @@ bool ProjectManager::moveEntriesToFolder(const QList<ProjectItem*>& items,
             || !ItemTypeCatalog::isFolderAddressable(item->type)) return false;
         if (item->parent()) {
             if (std::find(allowed.begin(), allowed.end(), item->type) == allowed.end()) return false;
-            const auto authoring = validateNewAuthoring(*this, *item, nullptr);
+            const auto authoring = validateNewAuthoring(*this, *item);
             if (!authoring) {
                 emit errorOccurred(authoring.message);
                 return false;
@@ -3025,7 +3021,7 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
             return nullptr;
         }
     }
-    const auto authoring = validateNewAuthoring(*this, *newItem, parent);
+    const auto authoring = validateNewAuthoring(*this, *newItem);
     if (!authoring) {
         emit errorOccurred(authoring.message);
         return nullptr;
@@ -3123,7 +3119,7 @@ ProjectItem* ProjectManager::createAudioItem(ProjectItem* parent, const QString&
     newItem->sourcePath = relativePath;
     newItem->sourceID = sourceID;
     if (!m_currentProject) newItem->attachDefaultComponents();
-    const auto authoring = validateNewAuthoring(*this, *newItem, parent);
+    const auto authoring = validateNewAuthoring(*this, *newItem);
     if (!authoring) {
         emit errorOccurred(authoring.message);
         return nullptr;
@@ -3627,7 +3623,7 @@ bool ProjectManager::moveItemToBucketRoot(ProjectItem* item, const QString& buck
 {
     if (!item) return false;
     if (!m_currentProject) { emit errorOccurred("No project loaded."); return false; }
-    const auto authoring = validateNewAuthoring(*this, *item, nullptr);
+    const auto authoring = validateNewAuthoring(*this, *item);
     if (!authoring) {
         emit errorOccurred(authoring.message);
         return false;
@@ -3702,14 +3698,9 @@ bool ProjectManager::canCreateItem(ProjectItem* parent, ProjectItem::Type type,
         const auto* facts = ItemTypeCatalog::factsOrNull(type);
         return facts && facts->topLevelCreatable && m_currentProject->getBucketForType(type);
     }
-    if (findItemByGuid(parent->guid()) != parent
-        || !validatePlacement(type, parent, nullptr, nullptr)
-        || !validateStructuralPlacement(type, parent)) return false;
-    if (parent->type == ProjectItem::Type::Track || parent->type == ProjectItem::Type::Segment) {
-        return static_cast<bool>(AuthoringPolicy::validateTimeline(*parent,
-            [this](const QUuid& guid) { return findItemByGuid(guid); }));
-    }
-    return true;
+    return findItemByGuid(parent->guid()) == parent
+        && validatePlacement(type, parent, nullptr, nullptr)
+        && validateStructuralPlacement(type, parent);
 }
 
 bool ProjectManager::canCreateParentContainer(const QList<ProjectItem*>& selection,
@@ -3729,7 +3720,7 @@ bool ProjectManager::canCreateParentContainer(const QList<ProjectItem*>& selecti
         if (!sel || findItemByGuid(sel->guid()) != sel || sel->parent() != commonParent
             || !canBeChildOf(sel->type, containerType))
             return fail(QStringLiteral("Select compatible sibling objects under one parent to group."));
-        const auto authoring = validateNewAuthoring(*this, *sel, commonParent);
+        const auto authoring = validateNewAuthoring(*this, *sel);
         if (!authoring) return fail(authoring.message);
         if (!validatePlaybackReferences(*sel, error)) return false;
         const int depth = countContainerAncestors(commonParent)
@@ -3788,7 +3779,7 @@ ProjectItem* ProjectManager::createActionTargeting(ProjectItem* target,
         emit errorOccurred("Select an object for the new Action to target.");
         return nullptr;
     }
-    const auto authoring = validateNewAuthoring(*this, *target, nullptr);
+    const auto authoring = validateNewAuthoring(*this, *target);
     if (!authoring) {
         emit errorOccurred(authoring.message);
         return nullptr;
@@ -3854,7 +3845,7 @@ bool ProjectManager::canCreateActionsTargeting(const QList<ProjectItem*>& target
                 actionType, target->type, target->guid())) {
             return false;
         }
-        if (!validateNewAuthoring(*this, *target, nullptr))
+        if (!validateNewAuthoring(*this, *target))
             return false;
         if (target->type == ProjectItem::Type::Action) {
             const auto lookup = EditorUtils::makeProjectTargetLookup(*m_currentProject);
@@ -4119,7 +4110,7 @@ bool ProjectManager::canSetClipboard(const QList<ProjectItem*>& items) const
     for (ProjectItem* it : roots) {
         if (!isClipboardEligible(it) || it->guid().isNull())
             return false;
-        if (!validateNewAuthoring(*this, *it, nullptr))
+        if (!validateNewAuthoring(*this, *it))
             return false;
         if (!validatePlaybackReferences(*it, nullptr))
             return false;
@@ -4208,7 +4199,7 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
     const ProjectSerializer* snapshotSerializer)
 {
     if (!src || !m_currentProject) return nullptr;
-    const auto authoring = validateNewAuthoring(*this, *src, nullptr);
+    const auto authoring = validateNewAuthoring(*this, *src);
     if (!authoring) {
         emit errorOccurred(authoring.message);
         return nullptr;
@@ -4400,7 +4391,7 @@ std::unique_ptr<TransactionalUndoCommand> ProjectManager::makeClipTargetCloneCom
         if (error) *error = tr("The clip target or destination Track is unavailable.");
         return {};
     }
-    const auto authoring = validateNewAuthoring(*this, *source, destinationTrack);
+    const auto authoring = validateNewAuthoring(*this, *source);
     if (!authoring) {
         if (error) *error = authoring.message;
         return {};
@@ -4454,7 +4445,7 @@ bool ProjectManager::canPasteClipboard(ProjectItem* target) const
             if (!validatePlacement(src->type, parent, src, nullptr)
                 || !validatePlaybackReferences(*src, nullptr))
                 return false;
-            if (!validateNewAuthoring(*this, *src, parent))
+            if (!validateNewAuthoring(*this, *src))
                 return false;
             if (src->type == ProjectItem::Type::Bus) {
                 QString reason;
@@ -4483,7 +4474,7 @@ bool ProjectManager::canPasteClipboardAtBucketRoot(const QString& bucketFolder) 
         const ProjectItem* src = copy.item.get();
         if (!src || !ItemTypeCatalog::isUserFacingType(src->type))
             return false;
-        if (!validateNewAuthoring(*this, *src, nullptr))
+        if (!validateNewAuthoring(*this, *src))
             return false;
         if (!validatePlaybackReferences(*src, nullptr))
             return false;
@@ -4552,7 +4543,7 @@ std::vector<ProjectItem*> ProjectManager::pasteClipboard(ProjectItem* target)
     pairs.reserve(sources.size());
     for (const ProjectItem* src : sources) {
         ProjectItem* parent = resolvePasteParent(target, src->type);
-        const auto authoring = validateNewAuthoring(*this, *src, parent);
+        const auto authoring = validateNewAuthoring(*this, *src);
         if (!authoring) {
             emit errorOccurred(authoring.message);
             return result;
@@ -4769,7 +4760,7 @@ bool ProjectManager::canDuplicateItems(const QList<ProjectItem*>& items) const
     for (ProjectItem* src : roots) {
         if (!isDuplicable(src) || src->guid().isNull())
             return false;
-        if (!validateNewAuthoring(*this, *src, src->parent()))
+        if (!validateNewAuthoring(*this, *src))
             return false;
         if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(src->type)
             && !validateFieldGroupProject(*m_currentProject).ok()) return false;
@@ -4821,7 +4812,7 @@ ProjectItem* ProjectManager::duplicateItem(ProjectItem* src)
 {
     if (!m_currentProject) { emit errorOccurred("No project loaded."); return nullptr; }
     if (!src) return nullptr;
-    const auto authoring = validateNewAuthoring(*this, *src, src->parent());
+    const auto authoring = validateNewAuthoring(*this, *src);
     if (!authoring) {
         emit errorOccurred(authoring.message);
         return nullptr;

@@ -24,6 +24,7 @@ public:
     int timeRulerHeight() const;
     QRect timeAxisRect() const;
     QRect cursorHandleRect() const;
+    QRect axisModeRect() const;
     TimelineMarkerRuler* markerLane() const { return markerLane_; }
 
 protected:

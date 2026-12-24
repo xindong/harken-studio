@@ -19,7 +19,7 @@
     },
     "Segment": {
       "title": "Segment",
-      "body": "让几条声部共用一条音乐时间轴。0 点是 Entry，也就是正文的第一拍；Entry 之前是弱起，Exit 之后是尾音。Exit 跟随内容末尾，直到你移动或删除它。\n\nTempo 与 Time Signature 在 Time 中设置，每个 Segment 各有自己的值。"
+      "body": "让几条声部共用一条音乐时间轴。0 点是 Entry，也就是正文的第一拍；Entry 之前是弱起，Exit 之后是尾音。Exit 跟随内容末尾，直到你移动或删除它。\n\nTempo 与 Time Signature 在时间轴的左上角设置，每个 Segment 各有自己的值。"
     },
     "Layer": {
       "title": "Layer",
@@ -198,18 +198,6 @@
     "selection.playType": {
       "title": "Play Type",
       "body": "Random 与 Sequence：Single 每次触发选择一项，按这一行的 Repeat 播放，每次之间从 Exit 直接接到 Entry，不经过 Transitions；Queue 依次播放整个列表，一项播完就按 Transitions 交接到下一项。Random Queue 按 Order 权重打乱顺序，每轮每行抽中一次；Sequence Queue 按列表顺序播放。\n\nBlend：Simultaneous 让全部子对象一起开播，Variable 只改变增益；By Region 在 Variable 进入一个子对象的曲线范围时，让它从 Entry 开始播放，离开时停止。\n\nSegment 之内的 Container 没有这一项。"
-    },
-    "segmenttimeline.time": {
-      "title": "Time",
-      "body": "Segment 的 Tempo 与 Time Signature，所有平台相同，也可以在 Segment 的时间轴上修改。改变速度时，片段与 Marker 保持在原来的小节和拍上。"
-    },
-    "segmenttimeline.tempo": {
-      "title": "Tempo",
-      "body": "每分钟的四分音符数。改变速度时，片段与 Marker 保持在原来的小节和拍上。"
-    },
-    "segmenttimeline.timeSignature": {
-      "title": "Time Signature",
-      "body": "每小节几拍，以几分音符为一拍。影响小节线、吸附，以及 Next Measure 等到哪里。"
     }
   },
   "panels": {
@@ -450,12 +438,12 @@
       "body": "0 点是 Entry，也就是正文的第一拍。Entry 之前的内容位于负时间，小节从 -1 往回数。放大后，小节刻度会标出每一拍，写作“小节.拍”。左上角的菜单选择按时间、按小节，或两种刻度一起显示；网格与吸附跟随主刻度。\n\n拖动 Entry 时内容留在原处，移动的是 0 点。Exit 为空心手柄时跟随内容末尾；移动它之后位置固定，右键菜单中的 Follow Content 可以恢复跟随。Exit 之后的内容是尾音。"
     },
     "timeline.tempo": {
-      "title": "Tempo",
-      "body": "这个 Segment 的 Tempo 与 Time Signature，与 Inspector 中的 Time 相同。改变速度时，片段与 Marker 保持在原来的小节和拍上。"
+      "title": "Tempo and Time Signature",
+      "body": "Tempo 是每分钟的四分音符数。Time Signature 是每小节几拍、以几分音符为一拍，影响小节线、吸附，以及 Next Measure 等到哪里；点击 Time Signature 可以修改。\n\n每个 Segment 各有自己的值，所有平台相同。改变速度时，片段与 Marker 保持在原来的小节和拍上。"
     },
     "timeline.parts": {
       "title": "Parts",
-      "body": "Segment 的每条声部占一行。Container 把自己的几条声部收在同一行里，高度是它们的总和；拖 Container 那一格的下边缘，里面的声部按比例一起变高或变矮。每条声部下面写明自己在什么条件下播放，Not used 表示没有任何列表行指向它。\n\n按住左侧的把手上下拖动可以调整顺序，只能在同一层里换位置；也可以用 Tab 移到一行，再按 Alt+Up、Alt+Down。名称是对这个对象的引用：单击在 Explorer 里找到它，双击打开它。要把几条声部合成一个 Container，在 Explorer 里选中它们，再从 New Parent 的 Container 子菜单里选一种模式，这几条声部会直接进入它的列表。\n\n声部不单独试听，播放的总是整个 Segment。"
+      "body": "Segment 的每条声部占一行。Container 把自己的几条声部收在同一行里，高度是它们的总和；拖 Container 那一格的下边缘，里面的声部按比例一起变高或变矮。每条声部下面写明自己在什么条件下播放，Not used 表示没有任何列表行指向它。\n\n按住左侧的把手上下拖动可以调整顺序，只能在同一层里换位置；也可以用 Tab 移到一行，再按 Alt+Up、Alt+Down。双击一条声部可以打开它。左上角的加号和右键菜单都能新建 Track，或者所选模式的 Container。要把几条声部合成一个 Container，在 Explorer 里选中它们，再从 New Parent 的 Container 子菜单里选一种模式，这几条声部会直接进入它的列表。\n\n声部不单独试听，播放的总是整个 Segment。"
     },
     "timeline.clips": {
       "title": "Timeline Clips",

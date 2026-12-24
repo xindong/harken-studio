@@ -365,10 +365,6 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed, bool li
         data.amplitudeTicks = TimelineRenderer::amplitudeTicks(panel_->trackWaveformRect(),
             1.0, 0, *ThemeManager::instance().snapshot(),
             panel_->amplitudeExponent());
-    if (panel_->viewKind() == TimelineEditorPanel::ViewKind::Unsupported) {
-        data.placeholder = panel_->stateText();
-        return data;
-    }
     data.viewOffset = panel_->horizontalScroll();
     data.pxPerUnit = panel_->pixelsPerUnit();
     data.timeAxis = panel_->timeTicks();
@@ -1352,11 +1348,6 @@ QMenu* TimelineCanvas::createClipMenu(int laneIndex, const QUuid& guid)
                       && ItemTypeCatalog::isUserFacingType(target->type));
     connect(enter, &QAction::triggered, this, [this, laneIndex, guid] {
         panel_->drillIntoClip(laneIndex, guid);
-    });
-    QAction* inspect = menu->addAction(tr("Inspect Object"));
-    inspect->setObjectName(QStringLiteral("timelineInspectObject"));
-    connect(inspect, &QAction::triggered, this, [this, laneIndex, guid] {
-        panel_->inspectClip(laneIndex, guid);
     });
     QAction* blueprint = menu->addAction(tr("Open in Blueprint"));
     connect(blueprint, &QAction::triggered, this, [this, laneIndex, guid] {

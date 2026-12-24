@@ -1,6 +1,5 @@
 
 #include "AudioImportTarget.h"
-#include "Core/AuthoringPolicy.h"
 #include "Core/Components/VSound.h"
 #include "Core/LanguageContextService.h"
 #include "Core/ProjectLanguageSemantics.h"
@@ -45,12 +44,6 @@ AudioImportTarget resolveAudioImportTarget(ProjectItem* target)
     }
     if (!ProjectManager::canAcceptImportedAudioParent(target))
         return reject(QObject::tr("The drop target cannot contain imported audio"));
-    ProjectItem candidate(QStringLiteral("Imported Sound"), ProjectItem::Type::Sound);
-    candidate.attachDefaultComponents();
-    const auto authoring = AuthoringPolicy::validateNewSubtree(candidate, target,
-        [&manager](const QUuid& guid) { return manager.findItemByGuid(guid); });
-    if (!authoring)
-        return reject(authoring.message);
     return {AudioImportKind::Parent, target, {}, {}};
 }
 

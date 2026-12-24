@@ -59,7 +59,7 @@ class TimelineEditorPanel final : public QWidget
     Q_OBJECT
 
 public:
-    enum class ViewKind { Empty, Track, Segment, Unsupported };
+    enum class ViewKind { Empty, Track, Segment };
     enum class AxisMode { Seconds, MeasureBeats, SecondsWithMeasureBeats, MeasureBeatsWithSeconds };
     Q_ENUM(AxisMode)
 
@@ -98,7 +98,6 @@ public:
     ProjectItem* boundItem() const { return boundItem_; }
     ViewKind viewKind() const { return viewKind_; }
     bool hasTimeline() const { return viewKind_ == ViewKind::Track || viewKind_ == ViewKind::Segment; }
-    QString stateText() const;
     int laneCount() const { return static_cast<int>(lanes_.size()); }
     QUuid laneGuid(int index) const;
     QString laneName(int index) const;
@@ -118,6 +117,7 @@ public:
     double pixelsPerUnit() const;
     int pixelOrigin() const;
     int timelineViewportWidth() const;
+    QRect laneViewportRect() const;
     double horizontalScroll() const;
     void panHorizontally(double pixels);
     int edgeScrollStep(int viewportX) const;
@@ -195,8 +195,6 @@ public:
     QUuid selectedMarkerGuid() const { return selectedMarkerGuid_; }
     void setSelectedMarker(const QUuid& guid);
     bool hasMarkerKind(MarkerKind kind) const;
-    TimelineSemanticsResult timelineSemantics() const;
-    QString nominalSummary() const;
     std::vector<TimelineSpan> overlapRegions(int laneIndex) const;
     const ThemeMetrics::Timeline& timelineMetrics() const;
     int laneHeaderWidth() const;
@@ -236,7 +234,6 @@ public:
     bool requestBlueprintForClip(int laneIndex, const QUuid& clipGuid);
     bool requestBlueprintForLane(int laneIndex);
     bool inspectClip(int laneIndex, const QUuid& clipGuid);
-    bool inspectLane(int laneIndex);
     bool revealClip(const QUuid& clipGuid);
     bool revealMarker(const QUuid& markerGuid);
     bool inspectItem(ProjectItem* item, const PlacementContext& context);
@@ -364,12 +361,13 @@ private:
     int64_t contentEndCoordinate() const;
     const TimelineSpan& viewRange() const;
     void invalidateModelCache();
-    void showState(ViewKind kind, const QString& text);
+    void showEmpty();
     ProjectItem* laneItem(int index) const;
     bool commitTimelineAction(ActionResult result);
     void applyThemeMetrics();
     void refreshThemeIcons();
     void applyLaneHeaderWidth();
+    void arrangeCorner();
     void setLaneHeaderResizeHighlighted(bool highlighted);
     void bindDrillItem(ProjectItem* item);
     PlacementContext drillPlacementContext() const;
@@ -429,7 +427,7 @@ private:
     QHBoxLayout* breadcrumbLayout_ = nullptr;
     QLabel* titleLabel_ = nullptr;
     QStackedWidget* stack_ = nullptr;
-    QLabel* stateLabel_ = nullptr;
+    QWidget* emptyPage_ = nullptr;
     QFrame* timelinePage_ = nullptr;
     QFrame* laneHeaderResizeBar_ = nullptr;
     QFrame* laneHeaderGapEdges_ = nullptr;
@@ -438,7 +436,7 @@ private:
     bool forwardingRulerPress_ = false;
     QWidget* toolbar_ = nullptr;
     TimelineTimeBar* timeBar_ = nullptr;
-    QToolButton* addTrackButton_ = nullptr;
+    QToolButton* addPartButton_ = nullptr;
     QToolButton* zoomOutButton_ = nullptr;
     QToolButton* zoomInButton_ = nullptr;
     QFrame* verticalTools_ = nullptr;

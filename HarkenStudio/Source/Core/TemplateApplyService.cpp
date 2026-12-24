@@ -517,8 +517,7 @@ bool TemplateApplyService::seedTemplateInto(
         }
     }
     for (const auto& value : pending) {
-        const auto authoring = AuthoringPolicy::validateNewSubtree(
-            *value.item, nullptr,
+        const auto authoring = AuthoringPolicy::validateNewSubtree(*value.item,
             [&](const QUuid& guid) { return authoredByGuid.value(guid, nullptr); });
         if (!authoring) return setErr(authoring.message);
     }

@@ -12,6 +12,7 @@
 #include "Core/ProjectManager.h"
 #include "Core/ThemeManager.h"
 #include "Core/ToolTip.h"
+#include "Widgets/Selector/ObjectRefNavigation.h"
 #include "Widgets/Shared/InlineRenameEdit.h"
 #include "Widgets/Shared/ProjectItemMime.h"
 
@@ -214,6 +215,19 @@ void TimelineHeaderColumn::mouseReleaseEvent(QMouseEvent* event)
     reorder_->drop();
 }
 
+void TimelineHeaderColumn::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    const QPoint point = event->position().toPoint();
+    const int lane = event->button() == Qt::LeftButton ? laneAt(point) : -1;
+    if (lane < 0 || cells_[lane]->isOnHandle(cells_[lane]->mapFromParent(point))) {
+        QWidget::mouseDoubleClickEvent(event);
+        return;
+    }
+    QMetaObject::invokeMethod(this, [this, guid = panel_->laneGuid(lane)] {
+        ObjectRefNavigation::navigate(this, RefId::projectObject(guid));
+    }, Qt::QueuedConnection);
+}
+
 void TimelineHeaderColumn::keyPressEvent(QKeyEvent* event)
 {
     if (event->key() == Qt::Key_F2 && focusedLane() >= 0) renameLane(panel_->laneGuid(focusedLane()));
@@ -344,7 +358,7 @@ void TimelineHeaderColumn::renameLane(const QUuid& guid)
         return;
     }
     if (!editor_) focusBeforeRename_ = QApplication::focusWidget();
-    auto* editor = new InlineRenameEdit(name, InlineRenameEdit::projectItemHandler(guid), parentWidget());
+    auto* editor = new InlineRenameEdit(name, InlineRenameEdit::projectItemHandler(guid), panel_);
     editor_ = editor;
     edited_ = cell;
     connect(editor, &QLineEdit::textChanged, this, &TimelineHeaderColumn::placeEditor);
@@ -358,13 +372,19 @@ void TimelineHeaderColumn::renameLane(const QUuid& guid)
     editor->begin(name);
 }
 
+void TimelineHeaderColumn::dropRename()
+{
+    delete editor_.data();
+}
+
 void TimelineHeaderColumn::placeEditor()
 {
     if (!editor_ || !edited_) return;
-    const QRect name = edited_->nameRect().translated(mapToParent(edited_->pos()));
+    const QRect name(edited_->mapTo(panel_, edited_->nameRect().topLeft()), edited_->nameRect().size());
     const int text = editor_->fontMetrics().horizontalAdvance(editor_->text())
         + ThemeManager::instance().metrics().iconExtent * 2;
     editor_->setGeometry(name.x(), name.y(), std::max(name.width(), text), name.height());
+    editor_->setMask(panel_->laneViewportRect().translated(-name.topLeft()));
     editor_->raise();
 }
 
@@ -383,9 +403,6 @@ QMenu* TimelineHeaderColumn::createLaneMenu(int laneIndex)
         ? tr("Rename Container") : tr("Rename Track"));
     connect(rename, &QAction::triggered, this, [this, guid = item->guid()] { renameLane(guid); });
     menu->addSeparator();
-    QAction* inspect = menu->addAction(tr("Inspect Object"));
-    inspect->setObjectName(QStringLiteral("timelineLaneMenuInspect"));
-    connect(inspect, &QAction::triggered, this, [this, laneIndex] { panel_->inspectLane(laneIndex); });
     QAction* blueprint = menu->addAction(tr("Open in Blueprint"));
     blueprint->setObjectName(QStringLiteral("timelineLaneMenuBlueprint"));
     connect(blueprint, &QAction::triggered, this, [this, laneIndex] {

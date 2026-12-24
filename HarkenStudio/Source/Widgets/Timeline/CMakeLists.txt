@@ -41,6 +41,7 @@ target_include_directories(harken_editor_timeline PUBLIC
 target_link_libraries(harken_editor_timeline PUBLIC
     harken_editor_foundation
     harken_editor_common
+    harken_editor_selector
     harken_editor_shared
 )
 

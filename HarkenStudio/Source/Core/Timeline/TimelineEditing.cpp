@@ -442,15 +442,11 @@ ActionResult replaceClips(ProjectManager* projectManager,
     const auto resolve = [projectManager](const QUuid& guid) {
         return projectManager->findItemByGuid(guid);
     };
-    const auto authoring = AuthoringPolicy::validateTimeline(*track, resolve);
-    if (!authoring)
-        return failure(CommandError::kAuthoringRestricted, authoring.message);
     for (const Clip& clip : clips.items) {
         if (const ProjectItem* target = resolve(clip.targetGuid)) {
-            const auto targetAuthoring = AuthoringPolicy::validateNewSubtree(
-                *target, nullptr, resolve);
-            if (!targetAuthoring)
-                return failure(CommandError::kAuthoringRestricted, targetAuthoring.message);
+            const auto authoring = AuthoringPolicy::validateNewSubtree(*target, resolve);
+            if (!authoring)
+                return failure(CommandError::kAuthoringRestricted, authoring.message);
         }
     }
     if (clips.occurrenceOrdinalHighWater
@@ -735,8 +731,7 @@ std::unique_ptr<TransactionalUndoCommand> makeClipMoveCommand(
         includeTrack(destination);
     }
     for (const auto& state : tracks) {
-        const auto authoring = AuthoringPolicy::validateNewSubtree(
-            *state.track, state.track->parent(), resolve);
+        const auto authoring = AuthoringPolicy::validateNewSubtree(*state.track, resolve);
         if (!authoring) return fail(authoring.message);
         const auto validity = validateClipPlacement(projectManager, state.track, state.before);
         if (!validity) return fail(validity.message);
@@ -867,10 +862,6 @@ ActionResult replaceMarkers(ProjectManager* projectManager,
     if (!project)
         return failure(CommandError::kNoProjectOpen,
                        QStringLiteral("No project is currently open"));
-    const auto authoring = AuthoringPolicy::validateTimeline(*owner,
-        [projectManager](const QUuid& guid) { return projectManager->findItemByGuid(guid); });
-    if (!authoring)
-        return failure(CommandError::kAuthoringRestricted, authoring.message);
     const TimelineValidation identities = validateEntityIdentities(
         project, owner, nullptr, &markers);
     if (!identities)

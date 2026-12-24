@@ -34,6 +34,7 @@
 #include "Widgets/Selector/ObjectRefWidget.h"
 #include "Widgets/Selector/SelectorWindow.h"
 #include "Widgets/Shared/RefIdMime.h"
+#include "Widgets/Timeline/TimelineEditorPanel.h"
 #include "Widgets/TransitionFade/TransitionFadeEditor.h"
 #include "Widgets/TransitionFade/TransitionFadeTimeline.h"
 
@@ -468,8 +469,7 @@ TEST_F(MusicAuthoringTest, InspectorOffersWhatCanBeWritten)
         panel.showItemInspector(item);
         for (const auto& [property, control, value] : {
                  std::tuple{"loopCount", "prop_loopCount", QJsonValue(3)},
-                 std::tuple{"playType", "prop_playType", QJsonValue(1)},
-                 std::tuple{"time", "section_time", QJsonValue(QJsonObject{{QStringLiteral("tempo"), 90}})}}) {
+                 std::tuple{"playType", "prop_playType", QJsonValue(1)}}) {
             SCOPED_TRACE(property);
             const auto editors = panel.findChildren<QWidget*>(QString::fromLatin1(control));
             const bool offered = std::any_of(editors.begin(), editors.end(),
@@ -516,15 +516,15 @@ TEST_F(MusicAuthoringTest, InspectorFollowsAContainerIntoASegment)
     expectOffered(true);
 }
 
-TEST_F(MusicAuthoringTest, InspectorTimeShowsAndEditsTheSegment)
+TEST_F(MusicAuthoringTest, TimelineShowsAndEditsTheTimeOfTheSegment)
 {
-    registerBuiltinInspectorCustomizations();
     auto* segment = create(nullptr, "Loop", Type::Segment);
-    InspectorPanel panel;
-    panel.showItemInspector(segment);
-    auto* tempo = panel.findChild<QDoubleSpinBox*>(QStringLiteral("prop_tempo"));
-    auto* numerator = panel.findChild<QSpinBox*>(QStringLiteral("prop_timeSignatureNumerator"));
+    TimelineEditorPanel panel;
+    panel.bindItem(segment);
+    auto* tempo = panel.findChild<QDoubleSpinBox*>(QStringLiteral("timelineTempo"));
+    auto* numerator = panel.findChild<QSpinBox*>(QStringLiteral("timelineTimeSignatureNumerator"));
     const auto expectShown = [&](double bpm, int beats) {
+        QApplication::processEvents();
         const auto& time = segment->comp<VSegment>()->time;
         EXPECT_NEAR(time.tempo(), bpm, 0.001);
         EXPECT_EQ(time.numerator, beats);

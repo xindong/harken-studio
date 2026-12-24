@@ -348,7 +348,7 @@ TimelineValidation validateAuthoredReference(ProjectManager* manager,
                                              const ProjectItem* item)
 {
     if (!item) return TimelineValidation::success();
-    return AuthoringPolicy::validateNewSubtree(*item, nullptr,
+    return AuthoringPolicy::validateNewSubtree(*item,
         [manager](const QUuid& guid) { return manager->findItemByGuid(guid); });
 }
 
@@ -1787,7 +1787,7 @@ ActionResult handleSelectionsProperty(ProjectManager* manager, ProjectItem* item
             });
             if (existing) continue;
             const auto* child = manager->findItemByGuid(row.childGuid);
-            const auto authoring = AuthoringPolicy::validateNewSubtree(*child, nullptr,
+            const auto authoring = AuthoringPolicy::validateNewSubtree(*child,
                 [manager](const QUuid& guid) { return manager->findItemByGuid(guid); });
             if (!authoring) return {false, {}, CommandError::kAuthoringRestricted, authoring.message};
         }

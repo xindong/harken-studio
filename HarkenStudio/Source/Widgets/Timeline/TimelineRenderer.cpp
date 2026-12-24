@@ -377,16 +377,6 @@ void drawMarkers(QPainter& painter,
         drawMarker(painter, marker, markerColor(style, marker), style);
 }
 
-void drawPlaceholder(QPainter& painter,
-                     const TimelineStyleView& style,
-                     const TimelineRenderData& data)
-{
-    if (data.placeholder.isEmpty())
-        return;
-    painter.setPen(style.placeholderText);
-    painter.drawText(data.viewport, Qt::AlignCenter, data.placeholder);
-}
-
 } // namespace
 
 QColor timelineGridColor(const ThemeSnapshot& theme)
@@ -498,16 +488,9 @@ void TimelineRenderer::render(QPainter& painter,
             for (const TimelineLaneRect& lane : data.laneRects)
                 painter.fillRect(lane.rect.left(), lane.rect.bottom() + 1 - style.metrics.borderWidth,
                     lane.rect.width(), style.metrics.borderWidth, style.canvasBorder);
-        if (data.clipItems.isEmpty() && !data.placeholder.isEmpty())
-            drawPlaceholder(painter, style, data);
-        else {
-            drawClips(painter, style, data);
-            drawCrossfades(painter, style, data);
-        }
-    } else {
-        drawClips(painter, style, data);
-        drawCrossfades(painter, style, data);
     }
+    drawClips(painter, style, data);
+    drawCrossfades(painter, style, data);
     if (data.markerStrip && !data.viewport.isEmpty()) {
         const int border = style.metrics.borderWidth;
         painter.fillRect(data.viewport.left(), data.viewport.bottom() + 1 - border,

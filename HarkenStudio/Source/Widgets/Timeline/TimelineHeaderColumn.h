@@ -36,6 +36,7 @@ public:
     bool isLifted(int lane) const;
     void cancelReorder();
     void renameLane(const QUuid& guid);
+    void dropRename();
     QMenu* createLaneMenu(int laneIndex);
 
 protected:
@@ -46,6 +47,7 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void contextMenuEvent(QContextMenuEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;

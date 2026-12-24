@@ -57,7 +57,6 @@ add_library(harken_editor_inspector STATIC
     ContainerInspectorSchema.h
     TrackInspectorSchema.h
     SegmentInspectorSchema.h
-    TimeFieldSchema.h
     VariableInspectorSchema.h
     ProjectItemInspectorRows.h
     InspectorLayout.cpp
@@ -110,8 +109,6 @@ add_library(harken_editor_inspector STATIC
     Providers/SourcesSectionProvider.h
     Providers/StepsSectionProvider.cpp
     Providers/StepsSectionProvider.h
-    Providers/TimeSectionProvider.cpp
-    Providers/TimeSectionProvider.h
     # Attenuation inspector S1: Dimensions list (one row per dimension type with
     # curve thumbnail; commits via add/remove_attenuation_dimension).
     Providers/DimensionsSectionProvider.cpp

@@ -97,7 +97,7 @@ public:
         return TypeFilter::matches(item->type, filter.single, filter.multi)
             && (filter.directChildParentGuid.isNull()
                 || (item->parent() && item->parent()->guid() == filter.directChildParentGuid))
-            && AuthoringPolicy::validateNewSubtree(*item, nullptr, [](const QUuid& guid) {
+            && AuthoringPolicy::validateNewSubtree(*item, [](const QUuid& guid) {
                 return ProjectManager::instance().findItemByGuid(guid);
             });
     }
@@ -180,7 +180,7 @@ public:
 
             const TimelineValidation authoring = request.onToggled
                 ? TimelineValidation::success()
-                : AuthoringPolicy::validateNewSubtree(*item, nullptr, [](const QUuid& guid) {
+                : AuthoringPolicy::validateNewSubtree(*item, [](const QUuid& guid) {
                     return ProjectManager::instance().findItemByGuid(guid);
                 });
             const RefId ref = RefId::projectObject(item->guid());

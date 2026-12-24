@@ -198,7 +198,6 @@ struct TimelineRenderData
     TimelineDropIndicator dropIndicator;
     TimelineSnapGuide snapGuide;
     TimelineLasso lasso;
-    QString placeholder;
 };
 
 class TimelineRenderer
