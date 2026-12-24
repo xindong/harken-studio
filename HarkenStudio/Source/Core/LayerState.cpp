@@ -4,6 +4,7 @@
 #include "Components/VSelection.h"
 #include "Components/VTrack.h"
 #include "PartLayer.h"
+#include "Timeline/TimelineEditing.h"
 
 namespace harken::studio::LayerState {
 namespace {
@@ -22,17 +23,9 @@ LayerFrame detachedFrame(const LayerFrame& frame, const ProjectItem* segment)
 {
     LayerFrame result = frame;
     if (!segment) return result;
-    const auto& timeline = *segment->comp<VSegment>();
+    const TimelineState timeline = TimelineEditing::captureTimeline(const_cast<ProjectItem&>(*segment));
     result.time = timeline.clock();
-    if (const Marker* exit = timeline.markers.find(MarkerKind::Exit)) {
-        result.exit = exit->position;
-        return result;
-    }
-    int64_t end = 0;
-    PartLayer::visitPartTracks(*segment, [&end](const ProjectItem& track) {
-        for (const Clip& clip : track.comp<VTrack>()->clips.items) end = std::max(end, clip.start + clip.duration);
-    });
-    result.exit = end;
+    result.exitNanoseconds = timeline.exitPoint();
     return result;
 }
 

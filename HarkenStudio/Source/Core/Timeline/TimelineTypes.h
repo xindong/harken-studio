@@ -17,38 +17,22 @@ namespace harken::studio {
 
 struct ProjectItem;
 
-enum class TimelineDomain : uint8_t
+enum class TimeBase : uint8_t
 {
     Absolute = 0,
     Musical = 1
 };
 
-struct TempoPoint
+// Positions are stored in the unit of the base: nanoseconds for Absolute, ticks for Musical.
+// Clip lengths are nanoseconds in both. Only a Segment has a clock.
+struct SegmentTimeSpec
 {
-    int64_t tick = 0;
-    int64_t microsecondsPerQuarter = 500000;
-
-    bool operator==(const TempoPoint&) const = default;
-};
-
-struct MeterPoint
-{
-    int64_t tick = 0;
+    TimeBase base = TimeBase::Absolute;
+    int64_t microsecondsPerQuarter = 0;
     int32_t numerator = 4;
     int32_t denominator = 4;
 
-    bool operator==(const MeterPoint&) const = default;
-};
-
-struct SegmentTimeSpec
-{
-    TimelineDomain domain = TimelineDomain::Absolute;
-    std::vector<TempoPoint> tempoMap;
-    std::vector<MeterPoint> meterMap;
-
-    static SegmentTimeSpec musical(int64_t microsecondsPerQuarter = 500000,
-                                 int32_t numerator = 4,
-                                 int32_t denominator = 4);
+    bool hasClock() const { return microsecondsPerQuarter > 0; }
 
     bool operator==(const SegmentTimeSpec&) const = default;
 };
@@ -178,7 +162,7 @@ struct LayerFrame
 {
     QUuid segment;
     std::optional<SegmentTimeSpec> time;
-    std::optional<int64_t> exit;
+    std::optional<int64_t> exitNanoseconds;
 };
 
 QString markerKindName(MarkerKind kind);

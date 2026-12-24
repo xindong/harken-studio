@@ -19,7 +19,7 @@
     },
     "Segment": {
       "title": "Segment",
-      "body": "让几条声部共用一条音乐时间轴。0 点是 Entry，也就是正文的第一拍；Entry 之前是弱起，Exit 之后是尾音。Exit 跟随内容末尾，直到你移动或删除它。\n\nTempo 与 Time Signature 在时间轴的左上角设置，每个 Segment 各有自己的值。"
+      "body": "让几条声部共用一条音乐时间轴。0 点是 Entry，也就是正文的第一拍；Entry 之前是弱起，Exit 之后是尾音。Exit 跟随内容末尾，直到你移动或删除它。\n\nTempo、Time Signature 与 Time Base 在时间轴的左上角设置，每个 Segment 各有自己的值。"
     },
     "Layer": {
       "title": "Layer",
@@ -435,11 +435,11 @@
     },
     "timeline.ruler": {
       "title": "Timeline Ruler",
-      "body": "0 点是 Entry，也就是正文的第一拍。Entry 之前的内容位于负时间，小节从 -1 往回数。放大后，小节刻度会标出每一拍，写作“小节.拍”。左上角的菜单选择按时间、按小节，或两种刻度一起显示；网格与吸附跟随主刻度。\n\n拖动 Entry 时内容留在原处，移动的是 0 点。Exit 为空心手柄时跟随内容末尾；移动它之后位置固定，右键菜单中的 Follow Content 可以恢复跟随。Exit 之后的内容是尾音。"
+      "body": "0 点是 Entry，也就是正文的第一拍。Entry 之前的内容位于负时间，小节从 -1 往回数。放大后，小节刻度会标出每一拍，写作“小节.拍”。左上角菜单的 Ruler 一组选择按时间、按小节，或两种刻度一起显示；网格与吸附跟随主刻度。\n\n拖动 Entry 时内容留在原处，移动的是 0 点。Exit 为空心手柄时跟随内容末尾；移动它之后位置固定，右键菜单中的 Follow Content 可以恢复跟随。Exit 之后的内容是尾音。"
     },
     "timeline.tempo": {
-      "title": "Tempo and Time Signature",
-      "body": "Tempo 是每分钟的四分音符数。Time Signature 是每小节几拍、以几分音符为一拍，影响小节线、吸附，以及 Next Measure 等到哪里；点击 Time Signature 可以修改。\n\n每个 Segment 各有自己的值，所有平台相同。改变速度时，片段与 Marker 保持在原来的小节和拍上。"
+      "title": "Tempo, Time Signature and Time Base",
+      "body": "Tempo 是每分钟的四分音符数。Time Signature 是每小节几拍、以几分音符为一拍，影响小节线、吸附，以及 Next Measure 等到哪里；点击 Time Signature 可以修改。每个 Segment 各有自己的值，所有平台相同。\n\n左上角菜单里的 Time Base 决定改变速度时什么留在原处。Absolute 让片段与 Marker 留在原来的时间上，只重排小节线，适合录好的素材；Musical 让它们留在原来的拍上，适合按小节摆放的零散素材。片段的长度始终不变，所以 Musical 下首尾相接的片段，放慢后会空开，加快后会重叠。仍在跟随内容的 Exit 始终在内容末尾。改变 Time Base 或 Time Signature 不会移动任何内容。"
     },
     "timeline.parts": {
       "title": "Parts",

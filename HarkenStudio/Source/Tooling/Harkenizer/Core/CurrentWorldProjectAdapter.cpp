@@ -447,7 +447,7 @@ bool buildDefinitionNode(ProjectItem& item, const ProjectIndex& index,
             setError(error, QStringLiteral("Track timeline is unavailable"));
             return false;
         }
-        const int64_t shift = LegacyPack::coordinateShift(item, itemResolver(index));
+        const LegacyPack::Coordinates coordinates(item, itemResolver(index));
         for (const Clip& source : timeline->clips.items) {
             const auto target = index.byGuid.find(authoringGuid(source.targetGuid));
             if (target != index.byGuid.end()
@@ -464,8 +464,9 @@ bool buildDefinitionNode(ProjectItem& item, const ProjectIndex& index,
             clip.guid = authoringGuid(source.clipGuid);
             clip.targetGuid = authoringGuid(source.targetGuid);
             clip.stableOccurrenceOrdinal = source.stableOccurrenceOrdinal;
-            clip.time = source.start + shift;
-            clip.duration = source.duration;
+            const TimelineSpan placed = coordinates.clip(source);
+            clip.time = placed.start;
+            clip.duration = placed.end - placed.start;
             clip.semanticOrderKey = source.stableOccurrenceOrdinal;
             if (!harken::studio::bridge::copyStudioOccurrencePayload(
                     item, *occurrence, scope, &clip, error)) {
@@ -482,28 +483,15 @@ bool buildDefinitionNode(ProjectItem& item, const ProjectIndex& index,
             setError(error, QStringLiteral("Segment timeline is unavailable"));
             return false;
         }
-        const SegmentTimeSpec clock = timeline->clock();
         harken::studio::project_schema::InputSegmentTimeSpec time;
-        time.kind = clock.domain == TimelineDomain::Musical
-            ? harken::studio::project_schema::SegmentTimeKind::Musical
-            : harken::studio::project_schema::SegmentTimeKind::Absolute;
-        for (const TempoPoint& source : clock.tempoMap)
-            time.tempoMap.push_back({source.tick,
-                                     source.microsecondsPerQuarter});
-        for (const MeterPoint& source : clock.meterMap) {
-            if (source.numerator < 0 || source.numerator > UINT16_MAX
-                || source.denominator < 0 || source.denominator > UINT16_MAX) {
-                setError(error, QStringLiteral("Segment meter is invalid"));
-                return false;
-            }
-            time.meterMap.push_back(
-                {source.tick, static_cast<uint16_t>(source.numerator),
-                 static_cast<uint16_t>(source.denominator)});
-        }
+        time.kind = harken::studio::project_schema::SegmentTimeKind::Musical;
+        time.tempoMap.push_back({0, timeline->time.microsecondsPerQuarter});
+        time.meterMap.push_back({0, static_cast<uint16_t>(timeline->time.numerator),
+                                 static_cast<uint16_t>(timeline->time.denominator)});
         node.timeSpec = std::move(time);
         node.startPoint = harken::studio::project_schema::InputStartPoint{};
         uint32_t markerId = 1;
-        const int64_t shift = LegacyPack::coordinateShift(item, itemResolver(index));
+        const LegacyPack::Coordinates coordinates(item, itemResolver(index));
         for (const Marker& source : timeline->markers.items) {
             if (source.kind == MarkerKind::Entry)
                 continue;
@@ -513,7 +501,7 @@ bool buildDefinitionNode(ProjectItem& item, const ProjectIndex& index,
             marker.kind = source.kind == MarkerKind::Exit
                 ? harken::studio::project_schema::MarkerKind::Exit
                 : harken::studio::project_schema::MarkerKind::Custom;
-            marker.position = source.position + shift;
+            marker.position = coordinates.position(source.position);
             node.markers.push_back(std::move(marker));
         }
     }

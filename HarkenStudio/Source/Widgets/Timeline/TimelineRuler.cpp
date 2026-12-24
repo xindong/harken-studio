@@ -4,6 +4,7 @@
 #include "TimelineEditorPanel.h"
 #include "TimelineClipCanvas.h"
 #include "TimelineRenderer.h"
+#include "TimelineTimeBar.h"
 #include "Core/FontManager.h"
 #include "Core/QtControlSkin.h"
 #include "Core/ThemeManager.h"
@@ -38,35 +39,43 @@ TimelineRuler::TimelineRuler(TimelineEditorPanel* panel, QWidget* parent)
     axisModeButton_->setAutoRaise(true);
     axisModeButton_->setArrowType(Qt::DownArrow);
     axisModeButton_->setCursor(Qt::PointingHandCursor);
-    axisModeButton_->setAccessibleName(tr("Timeline axis"));
     QtControlSkin::setSemanticProperty(axisModeButton_, "flatIconButton", true);
     QtControlSkin::setSemanticProperty(axisModeButton_, "navigationRole", QStringLiteral("chevron"));
     auto* menu = new QMenu(axisModeButton_);
     menu->setObjectName(QStringLiteral("timelineAxisModeMenu"));
-    auto* group = new QActionGroup(menu);
-    group->setExclusive(true);
-    secondsAction_ = menu->addAction(tr("Seconds"));
-    secondsAction_->setObjectName(QStringLiteral("timelineAxisSeconds"));
-    secondsAction_->setData(static_cast<int>(TimelineEditorPanel::AxisMode::Seconds));
-    measureBeatsAction_ = menu->addAction(tr("Measure-Beats"));
-    measureBeatsAction_->setObjectName(QStringLiteral("timelineAxisMeasureBeats"));
-    measureBeatsAction_->setData(static_cast<int>(TimelineEditorPanel::AxisMode::MeasureBeats));
-    secondsWithMeasureBeatsAction_ = menu->addAction(tr("Seconds with Measure-Beats"));
-    secondsWithMeasureBeatsAction_->setObjectName(QStringLiteral("timelineAxisSecondsWithMeasureBeats"));
-    secondsWithMeasureBeatsAction_->setData(static_cast<int>(TimelineEditorPanel::AxisMode::SecondsWithMeasureBeats));
-    measureBeatsWithSecondsAction_ = menu->addAction(tr("Measure-Beats with Seconds"));
-    measureBeatsWithSecondsAction_->setObjectName(QStringLiteral("timelineAxisMeasureBeatsWithSeconds"));
-    measureBeatsWithSecondsAction_->setData(static_cast<int>(TimelineEditorPanel::AxisMode::MeasureBeatsWithSeconds));
-    for (auto* action : {secondsAction_, measureBeatsAction_,
-                         secondsWithMeasureBeatsAction_, measureBeatsWithSecondsAction_}) {
+    menu->setToolTipsVisible(true);
+    const auto addChoice = [menu](QActionGroup* group, const QString& text, const char* name, int value) {
+        auto* action = menu->addAction(text);
+        action->setObjectName(QLatin1String(name));
+        action->setData(value);
         action->setCheckable(true);
         group->addAction(action);
-    }
+        return action;
+    };
+    using AxisMode = TimelineEditorPanel::AxisMode;
+    menu->addSection(tr("Ruler"));
+    axisModes_ = new QActionGroup(menu);
+    addChoice(axisModes_, tr("Seconds"), "timelineAxisSeconds", int(AxisMode::Seconds));
+    addChoice(axisModes_, tr("Measure-Beats"), "timelineAxisMeasureBeats", int(AxisMode::MeasureBeats));
+    addChoice(axisModes_, tr("Seconds with Measure-Beats"), "timelineAxisSecondsWithMeasureBeats",
+              int(AxisMode::SecondsWithMeasureBeats));
+    addChoice(axisModes_, tr("Measure-Beats with Seconds"), "timelineAxisMeasureBeatsWithSeconds",
+              int(AxisMode::MeasureBeatsWithSeconds));
+    timeBaseSection_ = menu->addSection(tr("Time Base"));
+    timeBases_ = new QActionGroup(menu);
+    addChoice(timeBases_, tr("Absolute"), "timelineTimeBaseAbsolute", int(TimeBase::Absolute))
+        ->setToolTip(timeBaseEffect(TimeBase::Absolute));
+    addChoice(timeBases_, tr("Musical"), "timelineTimeBaseMusical", int(TimeBase::Musical))
+        ->setToolTip(timeBaseEffect(TimeBase::Musical));
     connect(axisModeButton_, &QToolButton::clicked, this, [this, menu] {
         menu->popup(axisModeButton_->mapToGlobal(QPoint(0, axisModeButton_->height())));
     });
-    connect(group, &QActionGroup::triggered, this, [this](QAction* action) {
-        panel_->setAxisMode(static_cast<TimelineEditorPanel::AxisMode>(action->data().toInt()));
+    connect(axisModes_, &QActionGroup::triggered, this, [this](QAction* action) {
+        panel_->setAxisMode(static_cast<AxisMode>(action->data().toInt()));
+    });
+    connect(timeBases_, &QActionGroup::triggered, this, [this](QAction* action) {
+        panel_->setTimeBase(static_cast<TimeBase>(action->data().toInt()));
+        refresh();
     });
     markerLane_ = new TimelineMarkerRuler(panel_, this);
     connect(panel_, &TimelineEditorPanel::cursorDragFinished, this, [this] {
@@ -89,12 +98,18 @@ void TimelineRuler::refresh()
     syncGeometry();
     axisModeButton_->setVisible(active);
     axisModeButton_->setEnabled(active);
-    const bool musical = panel_->timelineDomain() == TimelineDomain::Musical;
-    for (auto* action : {secondsAction_, measureBeatsAction_,
-                         secondsWithMeasureBeatsAction_, measureBeatsWithSecondsAction_}) {
+    const SegmentTimeSpec time = panel_->timeSpec();
+    axisModeButton_->setAccessibleName(time.hasClock() ? tr("Ruler and Time Base") : tr("Ruler"));
+    axisModeButton_->setToolTip(axisModeButton_->accessibleName());
+    for (auto* action : axisModes_->actions()) {
         const auto mode = static_cast<TimelineEditorPanel::AxisMode>(action->data().toInt());
         action->setChecked(mode == panel_->axisMode());
-        action->setEnabled(active && (mode == TimelineEditorPanel::AxisMode::Seconds || musical));
+        action->setEnabled(active && (mode == TimelineEditorPanel::AxisMode::Seconds || time.hasClock()));
+    }
+    timeBaseSection_->setVisible(time.hasClock());
+    for (auto* action : timeBases_->actions()) {
+        action->setVisible(time.hasClock());
+        action->setChecked(action->data().toInt() == int(time.base));
     }
     markerLane_->update();
     if (!active) {

@@ -3,6 +3,7 @@
 #include "TimelineTypes.h"
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace harken::studio {
@@ -15,10 +16,10 @@ struct TimelineSpan
     bool operator==(const TimelineSpan&) const = default;
 };
 
+// Spans and lengths are nanoseconds from Entry, whatever unit the timeline stores.
 struct TimelineSemanticsResult
 {
     TimelineValidation validation;
-    SegmentTimeSpec time;
     TimelineSpan content;
     TimelineSpan nominal;
     int64_t pickup = 0;
@@ -33,20 +34,22 @@ struct TimelineSemanticsResult
 
 namespace TimelineSemantics {
 
+TimelineSpan clipSpan(const Clip& clip, const SegmentTimeSpec& time);
+int64_t exitPoint(const TimelineBounds& bounds, const std::optional<TimelineSpan>& content,
+                  const SegmentTimeSpec& time);
 TimelineSemanticsResult contentBounds(const ClipLedger& clips,
                                       const SegmentTimeSpec& time = {});
-std::vector<TimelineSpan> overlapRegions(const ClipLedger& clips);
+std::vector<TimelineSpan> overlapRegions(const std::vector<TimelineSpan>& clips);
 TimelineSemanticsResult segmentNominalSpan(const ProjectItem& segment,
                                         const TimelineItemResolver& resolve);
 TimelineSemanticsResult nominalSpanOf(const ProjectItem& item,
                                      const TimelineItemResolver& resolve);
 QString formatConciseNumber(double value);
-QString formatReadableCoordinate(int64_t coordinate, const SegmentTimeSpec& time);
+QString formatBeats(int64_t nanoseconds, const SegmentTimeSpec& clock);
 TimelineValidation validateProjectTimelineIdentities(
     const std::vector<const ProjectItem*>& roots);
 
-int64_t coordinateUnitFor(const SegmentTimeSpec& spec);
-int64_t snapGridFor(const SegmentTimeSpec& spec);
+int64_t ticksPerBeat(const SegmentTimeSpec& clock);
 
 }
 }

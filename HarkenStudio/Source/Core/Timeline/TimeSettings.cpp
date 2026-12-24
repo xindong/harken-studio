@@ -33,7 +33,7 @@ QString TimeSettings::timeSignature() const
 
 SegmentTimeSpec TimeSettings::clock() const
 {
-    return SegmentTimeSpec::musical(microsecondsPerQuarter, numerator, denominator);
+    return {base, microsecondsPerQuarter, numerator, denominator};
 }
 
 bool TimeSettings::isValid() const
@@ -48,7 +48,8 @@ QJsonObject TimeSettings::toJson() const
     return {
         {QStringLiteral("microsecondsPerQuarter"), static_cast<qint64>(microsecondsPerQuarter)},
         {QStringLiteral("numerator"), numerator},
-        {QStringLiteral("denominator"), denominator}
+        {QStringLiteral("denominator"), denominator},
+        {QStringLiteral("base"), timeBaseName(base)}
     };
 }
 
@@ -59,10 +60,33 @@ std::optional<TimeSettings> TimeSettings::fromJson(const QJsonObject& json)
         const double number = value.toDouble();
         return value.isDouble() && number == std::trunc(number) ? value.toInteger() : 0;
     };
+    const auto base = timeBaseNamed(json.value(QStringLiteral("base")).toString());
     const TimeSettings settings{integer("microsecondsPerQuarter"),
                                 static_cast<int32_t>(integer("numerator")),
-                                static_cast<int32_t>(integer("denominator"))};
-    return json.size() == 3 && settings.isValid() ? std::optional(settings) : std::nullopt;
+                                static_cast<int32_t>(integer("denominator")),
+                                base.value_or(TimeBase::Absolute)};
+    return json.size() == 4 && base && settings.isValid() ? std::optional(settings) : std::nullopt;
+}
+
+QJsonObject TimeSettings::toPropertyJson() const
+{
+    return {
+        {QStringLiteral("tempo"), tempo()},
+        {QStringLiteral("timeSignature"), timeSignature()},
+        {QStringLiteral("base"), timeBaseName(base)}
+    };
+}
+
+QString timeBaseName(TimeBase base)
+{
+    return base == TimeBase::Musical ? QStringLiteral("Musical") : QStringLiteral("Absolute");
+}
+
+std::optional<TimeBase> timeBaseNamed(const QString& name)
+{
+    for (const TimeBase base : {TimeBase::Absolute, TimeBase::Musical})
+        if (timeBaseName(base) == name) return base;
+    return std::nullopt;
 }
 
 }

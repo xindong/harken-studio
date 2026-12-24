@@ -1,11 +1,10 @@
 #include "TimelineClipContent.h"
 
-#include "Core/Components/VSegment.h"
 #include "Core/Components/VSelection.h"
 #include "Core/Components/VTrack.h"
 #include "Core/PartLayer.h"
 #include "Core/ProjectManager.h"
-#include "Core/Timeline/TimelineCoordinates.h"
+#include "Core/Timeline/TimelineEditing.h"
 
 #include <algorithm>
 #include <limits>
@@ -15,12 +14,14 @@ namespace harken::studio {
 TimelineMiniature miniatureOf(const ProjectItem& owner)
 {
     TimelineMiniature miniature;
-    PartLayer::visitPartTracks(owner, [&miniature](const ProjectItem& track) {
+    const SegmentTimeSpec time = TimelineEditing::timeSpecOf(owner);
+    PartLayer::visitPartTracks(owner, [&](const ProjectItem& track) {
         const int row = miniature.rows++;
         for (const Clip& clip : track.comp<VTrack>()->clips.items) {
             const ProjectItem* target = ProjectManager::instance().findItemByGuid(clip.targetGuid);
             const uint32_t color = track.color != 0 ? track.color : target ? target->color : 0;
-            miniature.spans.push_back({clip.start, clip.start + clip.duration, row,
+            const TimelineSpan span = TimelineSemantics::clipSpan(clip, time);
+            miniature.spans.push_back({span.start, span.end, row,
                                        color != 0 ? QColor::fromRgba(color) : QColor()});
         }
     });
@@ -29,13 +30,13 @@ TimelineMiniature miniatureOf(const ProjectItem& owner)
 
 UnplayedPickup unplayedPickupOf(const ProjectItem& target, PlatformScope scope)
 {
-    if (const auto* segment = target.comp<VSegment>()) {
+    if (target.type == ProjectItem::Type::Segment) {
         int64_t start = 0;
-        PartLayer::visitPartTracks(target, [&start](const ProjectItem& track) {
-            for (const Clip& clip : track.comp<VTrack>()->clips.items) start = std::min(start, clip.start);
+        PartLayer::visitPartTracks(target, [&start, time = TimelineEditing::timeSpecOf(target)](const ProjectItem& track) {
+            for (const Clip& clip : track.comp<VTrack>()->clips.items)
+                start = std::min(start, TimelineSemantics::clipSpan(clip, time).start);
         });
-        const int64_t pickup = -TimelineCoordinates::toNanoseconds(start, segment->clock()).value;
-        return {pickup, pickup};
+        return {-start, -start};
     }
     const auto* selection = target.comp<VSelection>();
     if (!selection) return {};

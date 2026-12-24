@@ -125,14 +125,14 @@ MarkerLedger entryAndExit(int64_t exit)
 int64_t exitPointOf(ProjectItem& segment, const std::vector<ProjectItem*>& leaving)
 {
     TimelineState state = TimelineEditing::captureTimeline(segment);
-    if (const Marker* exit = state.bounds.markers.find(MarkerKind::Exit)) return exit->position;
+    if (const Marker* exit = state.bounds.markers.find(MarkerKind::Exit))
+        return TimelineCoordinates::toNanoseconds(exit->position, state.clock()).value;
     for (ProjectItem* track : leaving) {
         const auto& timeline = *track->comp<VTrack>();
         if (timeline.frame && timeline.frame->segment == segment.guid())
             state.clips.insert(track->guid(), timeline.clips);
     }
-    const auto content = state.content();
-    return content ? content->end : 0;
+    return state.exitPoint();
 }
 
 }
@@ -337,8 +337,8 @@ void StructureSettlement::convert(const std::vector<ProjectItem*>& roots,
         TrackState after{TimelineEditing::convertClipLedger(track.clips, fromTime, toTime).value_or(track.clips),
                          {}, LayerFrame{to ? to->guid() : QUuid{}, {}, {}}};
         if (!to) {
-            const int64_t exit = from ? exits.value(from->guid()) : track.frame->exit.value_or(0);
-            after.bounds.markers = entryAndExit(TimelineCoordinates::convert(exit, fromTime, toTime).value);
+            after.bounds.markers = entryAndExit(
+                from ? exits.value(from->guid()) : track.frame->exitNanoseconds.value_or(0));
             detached_.append(item->name());
         } else if (before.frame->segment.isNull() && !populated.contains(to->guid())) {
             TimelineState segmentBefore = TimelineEditing::captureTimeline(*to);

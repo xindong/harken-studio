@@ -20,6 +20,7 @@ struct TimeSettings
     int64_t microsecondsPerQuarter = 500000;
     int32_t numerator = 4;
     int32_t denominator = 4;
+    TimeBase base = TimeBase::Absolute;
 
     static std::optional<TimeSettings> fromTempo(double tempo, int32_t numerator, int32_t denominator);
     static bool isValidDenominator(int32_t denominator);
@@ -31,8 +32,12 @@ struct TimeSettings
 
     QJsonObject toJson() const;
     static std::optional<TimeSettings> fromJson(const QJsonObject& json);
+    QJsonObject toPropertyJson() const;
 
     bool operator==(const TimeSettings&) const = default;
 };
+
+QString timeBaseName(TimeBase base);
+std::optional<TimeBase> timeBaseNamed(const QString& name);
 
 }

@@ -180,8 +180,6 @@ struct TimelineRenderData
 {
     QRect viewport;
     double viewOffset = 0;
-    qreal pxPerUnit = 0.0;
-    TimelineDomain domain = TimelineDomain::Absolute;
     QVector<TimelineLaneRect> laneRects;
     QVector<TimelineGridLine> gridLines;
     QVector<AmplitudeAxisTick> amplitudeTicks;

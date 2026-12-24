@@ -1180,7 +1180,7 @@ ProjectInputCompileResult compileStudioProjectInputForContext(
                                  QStringLiteral("clips"));
                 continue;
             }
-            const int64_t shift = LegacyPack::coordinateShift(*item, resolveItem);
+            const LegacyPack::Coordinates coordinates(*item, resolveItem);
             for (size_t i = 0; i < timeline->clips.items.size(); ++i) {
                 const harken::studio::Clip& source = timeline->clips.items[i];
                 const auto target = index.byQtGuid.find(source.targetGuid);
@@ -1205,8 +1205,9 @@ ProjectInputCompileResult compileStudioProjectInputForContext(
                     continue;
                 }
                 clip.targetGuid = toAuthoringGuid(source.targetGuid);
-                clip.time = source.start + shift;
-                clip.duration = source.duration;
+                const TimelineSpan placed = coordinates.clip(source);
+                clip.time = placed.start;
+                clip.duration = placed.end - placed.start;
                 clip.semanticOrderKey = source.stableOccurrenceOrdinal;
                 clip.stableOccurrenceOrdinal = source.stableOccurrenceOrdinal;
                 const auto locator = PlayablePropertyAuthoringV1::trackClipLocator(
@@ -1228,20 +1229,15 @@ ProjectInputCompileResult compileStudioProjectInputForContext(
                                  QStringLiteral("time"));
                 continue;
             }
-            const harken::studio::SegmentTimeSpec clock = timeline->clock();
             InputSegmentTimeSpec time;
-            time.kind = clock.domain == TimelineDomain::Musical
-                ? SegmentTimeKind::Musical : SegmentTimeKind::Absolute;
-            for (const auto& source : clock.tempoMap)
-                time.tempoMap.push_back({source.tick, source.microsecondsPerQuarter});
-            for (const auto& source : clock.meterMap)
-                time.meterMap.push_back({source.tick,
-                    static_cast<uint16_t>(source.numerator),
-                    static_cast<uint16_t>(source.denominator)});
+            time.kind = SegmentTimeKind::Musical;
+            time.tempoMap.push_back({0, timeline->time.microsecondsPerQuarter});
+            time.meterMap.push_back({0, static_cast<uint16_t>(timeline->time.numerator),
+                                     static_cast<uint16_t>(timeline->time.denominator)});
             node.timeSpec = std::move(time);
             node.startPoint = InputStartPoint{};
             uint32_t nextMarkerId = 1;
-            const int64_t shift = LegacyPack::coordinateShift(*item, resolveItem);
+            const LegacyPack::Coordinates coordinates(*item, resolveItem);
             for (const harken::studio::Marker& source : timeline->markers.items) {
                 if (source.kind == harken::studio::MarkerKind::Entry) {
                     if (source.position != 0) {
@@ -1263,7 +1259,7 @@ ProjectInputCompileResult compileStudioProjectInputForContext(
                 marker.markerId = id;
                 marker.kind = source.kind == harken::studio::MarkerKind::Exit ? harken::studio::project_schema::MarkerKind::Exit
                                                         : harken::studio::project_schema::MarkerKind::Custom;
-                marker.position = source.position + shift;
+                marker.position = coordinates.position(source.position);
                 node.markers.push_back(marker);
             }
         }

@@ -5,6 +5,8 @@
 #include <QPointer>
 #include <QSet>
 
+class QStyleOptionMenuItem;
+
 namespace harken::studio {
 
 class ThemeManager;
@@ -54,6 +56,7 @@ protected:
 private:
     ThemeManager& theme() const;
     void scheduleAppearanceRefresh(QWidget* widget);
+    QRect menuDividerRect(const QStyleOptionMenuItem& separator, const QWidget* widget) const;
     ThemeManager* themeManager_;
     QSet<QWidget*> observedWidgets_;
     QHash<QWidget*, QPointer<QWidget>> pendingRefreshes_;

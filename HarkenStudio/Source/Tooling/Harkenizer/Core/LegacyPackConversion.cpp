@@ -3,7 +3,8 @@
 #include "Components/VSelection.h"
 #include "ContainerBehaviorSemantics.h"
 #include "PartLayer.h"
-#include "Timeline/TimelineSemantics.h"
+#include "Timeline/TimelineCoordinates.h"
+#include "Timeline/TimelineEditing.h"
 
 #include <algorithm>
 #include <functional>
@@ -21,6 +22,11 @@ QString unsupported(const char* feature)
 QString unsupported(const char* feature, const ProjectItem& item)
 {
     return QStringLiteral("%1 ('%2')").arg(unsupported(feature), item.name());
+}
+
+std::int64_t packUnits(std::int64_t nanoseconds, const SegmentTimeSpec& time)
+{
+    return time.hasClock() ? TimelineCoordinates::nanosecondsToTicks(nanoseconds, time).value : nanoseconds;
 }
 
 struct Sections
@@ -47,7 +53,8 @@ struct Sections
     std::int64_t contentPastExit(const ProjectItem& item) const
     {
         const auto span = TimelineSemantics::nominalSpanOf(item, resolve);
-        return span ? std::max<std::int64_t>(0, span.content.end) - span.nominal.end : 0;
+        const auto time = TimelineEditing::timeSpecOf(item);
+        return span ? packUnits(std::max<std::int64_t>(0, span.content.end), time) - packUnits(span.nominal.end, time) : 0;
     }
 };
 
@@ -109,10 +116,23 @@ std::optional<QString> containerLimitation(const ProjectItem& item, const VSelec
 
 }
 
-std::int64_t coordinateShift(const ProjectItem& timeline, const TimelineItemResolver& resolve)
+Coordinates::Coordinates(const ProjectItem& timeline, const TimelineItemResolver& resolve)
+    : time_(TimelineEditing::timeSpecOf(timeline))
 {
     const ProjectItem* segment = PartLayer::owningSegment(timeline);
-    return TimelineSemantics::nominalSpanOf(segment ? *segment : timeline, resolve).pickup;
+    shift_ = packUnits(TimelineSemantics::nominalSpanOf(segment ? *segment : timeline, resolve).pickup, time_);
+}
+
+std::int64_t Coordinates::position(std::int64_t stored) const
+{
+    return packUnits(TimelineCoordinates::toNanoseconds(stored, time_).value, time_) + shift_;
+}
+
+TimelineSpan Coordinates::clip(const Clip& clip) const
+{
+    const TimelineSpan span = TimelineSemantics::clipSpan(clip, time_);
+    const std::int64_t start = packUnits(span.start, time_) + shift_;
+    return {start, std::max(start + 1, packUnits(span.end, time_) + shift_)};
 }
 
 std::uint32_t loopCount(const ProjectItem& item, std::uint32_t authored)
@@ -131,11 +151,11 @@ std::optional<QString> quantizeLimitation(const ProjectItem& reference, Quantize
     if (timing != QuantizeTiming::NextBeat && timing != QuantizeTiming::NextBar) return std::nullopt;
     const bool misaligned = sections.any(reference, [&](const ProjectItem& section) {
         if (section.type != Type::Segment) return false;
-        const auto span = TimelineSemantics::nominalSpanOf(section, resolve);
-        const std::int64_t beat = TimelineSemantics::coordinateUnitFor(span.time);
+        const auto clock = TimelineEditing::timeSpecOf(section);
+        const std::int64_t beat = TimelineSemantics::ticksPerBeat(clock);
         const std::int64_t unit = timing == QuantizeTiming::NextBeat
-            ? beat : beat * span.time.meterMap.front().numerator;
-        return span.pickup % unit != 0;
+            ? beat : beat * clock.numerator;
+        return packUnits(TimelineSemantics::nominalSpanOf(section, resolve).pickup, clock) % unit != 0;
     });
     if (!misaligned) return std::nullopt;
     return timing == QuantizeTiming::NextBeat

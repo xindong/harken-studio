@@ -84,6 +84,13 @@ protected:
 
 }
 
+QString timeBaseEffect(TimeBase base)
+{
+    return base == TimeBase::Musical
+        ? TimelineTimeBar::tr("Clips and markers stay on their beat when the tempo changes. Clips keep their length.")
+        : TimelineTimeBar::tr("Clips and markers stay at their time when the tempo changes.");
+}
+
 TimelineTimeBar::TimelineTimeBar(ThemeManager& theme, QWidget* parent)
     : QWidget(parent)
 {
@@ -94,7 +101,6 @@ TimelineTimeBar::TimelineTimeBar(ThemeManager& theme, QWidget* parent)
     tempo_ = new TempoField(this);
     tempo_->setObjectName(QStringLiteral("timelineTempo"));
     tempo_->setAccessibleName(tr("Tempo"));
-    tempo_->setToolTip(tr("Tempo in quarter notes per minute"));
     tempo_->setRange(TimeSettings::kMinTempo, TimeSettings::kMaxTempo);
     tempo_->setDecimals(kTempoDecimals);
     tempo_->setKeyboardTracking(false);
@@ -130,15 +136,21 @@ TimelineTimeBar::TimelineTimeBar(ThemeManager& theme, QWidget* parent)
     form->addWidget(denominator_);
 
     connect(tempo_, &QDoubleSpinBox::valueChanged, this, [this](double tempo) {
-        if (const auto settings = TimeSettings::fromTempo(tempo, settings_.numerator, settings_.denominator))
+        if (auto settings = TimeSettings::fromTempo(tempo, settings_.numerator, settings_.denominator)) {
+            settings->base = settings_.base;
             emit edited(*settings);
+        }
     });
     connect(signature_, &QToolButton::clicked, this, &TimelineTimeBar::openEditor);
     connect(numerator_, &QSpinBox::valueChanged, this, [this](int numerator) {
-        emit edited({settings_.microsecondsPerQuarter, numerator, settings_.denominator});
+        TimeSettings settings = settings_;
+        settings.numerator = numerator;
+        emit edited(settings);
     });
     connect(denominator_, &QComboBox::activated, this, [this](int index) {
-        emit edited({settings_.microsecondsPerQuarter, settings_.numerator, denominator_->itemData(index).toInt()});
+        TimeSettings settings = settings_;
+        settings.denominator = denominator_->itemData(index).toInt();
+        emit edited(settings);
     });
 }
 
@@ -147,6 +159,7 @@ void TimelineTimeBar::display(const ProjectItem& segment)
     settings_ = segment.comp<VSegment>()->time;
     const QSignalBlocker tempoBlocker(tempo_);
     tempo_->setValue(settings_.tempo());
+    tempo_->setToolTip(tr("Tempo in quarter notes per minute\n%1").arg(timeBaseEffect(settings_.base)));
     signature_->setText(settings_.timeSignature());
     numerator_->setCount(static_cast<uint32_t>(settings_.numerator));
     denominator_->setCurrentIndex(denominator_->findData(settings_.denominator));

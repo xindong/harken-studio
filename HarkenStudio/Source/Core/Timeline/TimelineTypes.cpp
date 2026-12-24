@@ -84,17 +84,6 @@ QString markerKindName(MarkerKind kind)
     return QString();
 }
 
-SegmentTimeSpec SegmentTimeSpec::musical(int64_t microsecondsPerQuarter,
-                                     int32_t numerator,
-                                     int32_t denominator)
-{
-    SegmentTimeSpec spec;
-    spec.domain = TimelineDomain::Musical;
-    spec.tempoMap.push_back({0, microsecondsPerQuarter});
-    spec.meterMap.push_back({0, numerator, denominator});
-    return spec;
-}
-
 QJsonObject Clip::toJson() const
 {
     QJsonObject json;

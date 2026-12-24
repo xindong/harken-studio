@@ -42,10 +42,8 @@ struct TimelineAxes
     TimelineAxis measures;
 };
 
-int64_t timelineCoordinateUnit(const SegmentTimeSpec& spec);
-int64_t timelineSnapGrid(const SegmentTimeSpec& spec);
-QString formatTimelineBar(int64_t coordinate, const SegmentTimeSpec& spec);
-QString formatTimelineBeat(int64_t coordinate, const SegmentTimeSpec& spec);
+QString formatTimelineBar(int64_t ticks, const SegmentTimeSpec& spec);
+QString formatTimelineBeat(int64_t ticks, const SegmentTimeSpec& spec);
 
 TimelineTickSet buildTimelineTicks(const SegmentTimeSpec& spec,
                                    int64_t viewOrigin,
@@ -55,6 +53,7 @@ TimelineTickSet buildTimelineTicks(const SegmentTimeSpec& spec,
                                    const ThemeMetrics::Timeline& metrics,
                                    int pixelOrigin = 0);
 
+// Both axes place their ticks in nanoseconds; the measures grid counts in ticks.
 TimelineAxes buildTimelineAxes(const SegmentTimeSpec& spec, const NanosecondPosition& start,
                                double span, int width, const QFontMetrics& font,
                                const ThemeMetrics::Timeline& metrics);

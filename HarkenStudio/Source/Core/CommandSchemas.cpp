@@ -364,7 +364,7 @@ const QMap<QString, Contract>& contracts()
         put({"create_action"}, object({{"id", uuid()}, {"name", text()}, {"parent_id", objectReference()}}, {"name"}));
         const auto clipMove = object({{"source_track_id", objectReference()}, {"destination_track_id", objectReference()},
             {"clip_id", objectReference()}, {"start", described(QJsonObject{{"type", "integer"}},
-                "Destination position measured from Entry, negative before it: ticks at 960 PPQ inside a Segment, nanoseconds elsewhere.")}},
+                "Destination position measured from Entry, negative before it: nanoseconds, or ticks at 960 PPQ inside a Segment whose time base is Musical.")}},
             {"source_track_id", "destination_track_id", "clip_id", "start"});
         put({"move_track_clips"}, object({{"moves", array(clipMove, 1)}}, {"moves"}));
         put({"rename_item"}, itemSelector({{"new_name", text()}}, {"new_name"}));

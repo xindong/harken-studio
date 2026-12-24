@@ -15,6 +15,8 @@ struct ProjectItem;
 class CountSpinBox;
 class ThemeManager;
 
+QString timeBaseEffect(TimeBase base);
+
 class TimelineTimeBar final : public QWidget
 {
     Q_OBJECT

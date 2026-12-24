@@ -2753,6 +2753,12 @@
     "timeSettings": {
       "additionalProperties": false,
       "properties": {
+        "base": {
+          "enum": [
+            "Absolute",
+            "Musical"
+          ]
+        },
         "denominator": {
           "enum": [
             1,
@@ -2777,7 +2783,8 @@
       "required": [
         "microsecondsPerQuarter",
         "numerator",
-        "denominator"
+        "denominator",
+        "base"
       ],
       "type": "object"
     },

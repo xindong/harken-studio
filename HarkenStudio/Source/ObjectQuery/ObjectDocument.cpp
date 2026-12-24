@@ -91,9 +91,7 @@ std::optional<QJsonObject> buildObjectDocument(const ProjectData& project,
         info.insert(QStringLiteral("components"), components);
 
     if (const auto* segment = item.comp<VSegment>())
-        info.insert(QStringLiteral("time"), QJsonObject{
-            {QStringLiteral("tempo"), segment->time.tempo()},
-            {QStringLiteral("timeSignature"), segment->time.timeSignature()}});
+        info.insert(QStringLiteral("time"), segment->time.toPropertyJson());
     if (const auto* selection = item.comp<VSelection>(); selection && TransitionSemantics::applies(*selection))
         info.insert(QStringLiteral("effective_transitions"), TransitionSemantics::effectiveJson(*selection));
     if (const auto* segment = PartLayer::owningSegment(item))

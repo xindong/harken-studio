@@ -1,5 +1,6 @@
 #include "Core/AssetPipeline/WaveformCache.h"
 #include "Core/MemorySettingsStorage.h"
+#include "Core/FontManager.h"
 #include "Core/HarkenStyle.h"
 #include "Core/QtControlSkin.h"
 #include "Core/ThemeManager.h"
@@ -25,6 +26,10 @@
 #include <QGraphicsScene>
 #include <QGraphicsSceneHoverEvent>
 #include <QListWidget>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QKeyEvent>
+#include <QSet>
 #include <QImage>
 #include <QScrollArea>
 #include <QStackedWidget>
@@ -157,6 +162,62 @@ TEST(ThemeControlValidation, ValidatorsAndMasksInstalledAfterPolishKeepAutomatic
     EXPECT_TRUE(masked.property("inputInvalid").toBool());
     masked.setText(QStringLiteral("42"));
     EXPECT_FALSE(masked.property("inputInvalid").toBool());
+}
+
+TEST(ThemeMenus, HeadingsTitleTheirGroupAndAreNeverAChoice)
+{
+    ensureApp();
+    QTemporaryDir root;
+    auto manager = makeManager(root.path());
+    harken::studio::HarkenStyle style(QStyleFactory::create(QStringLiteral("Fusion")), manager.get());
+    QMenu menu;
+    menu.setAttribute(Qt::WA_DontShowOnScreen);
+    menu.setStyle(&style);
+    auto* first = menu.addSection(QStringLiteral("First"));
+    auto* alpha = menu.addAction(QStringLiteral("Alpha"));
+    auto* second = menu.addSection(QStringLiteral("Second"));
+    auto* beta = menu.addAction(QStringLiteral("Beta"));
+    int triggered = 0;
+    QObject::connect(&menu, &QMenu::triggered, &menu, [&triggered] { ++triggered; });
+    menu.popup({});
+    QCoreApplication::processEvents();
+
+    const int textHeight = QFontMetrics(harken::studio::FontManager::instance().getFont(
+        manager->snapshot(), harken::studio::FontRole::Caption)).height();
+    EXPECT_GE(menu.actionGeometry(first).height(), textHeight);
+    EXPECT_GT(menu.actionGeometry(second).height(), menu.actionGeometry(first).height());
+    for (const auto& palette : manager->availablePalettes()) {
+        SCOPED_TRACE(palette.id.toStdString());
+        auto preview = manager->appearance();
+        preview.paletteId = palette.id;
+        ASSERT_TRUE(manager->previewAppearance(preview).ok());
+        QCoreApplication::processEvents();
+        const QImage image = renderWidget(menu);
+        const QRect title = menu.actionGeometry(first);
+        QSet<QRgb> colors;
+        for (int y = title.top(); y <= title.bottom(); ++y)
+            for (int x = title.left(); x <= title.right(); ++x) colors.insert(image.pixel(x, y));
+        EXPECT_GT(colors.size(), 2);
+    }
+    manager->cancelAppearancePreview();
+
+    const auto press = [&menu](int key) {
+        QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+        QCoreApplication::sendEvent(&menu, &event);
+        return menu.activeAction();
+    };
+    menu.setActiveAction(nullptr);
+    EXPECT_EQ(press(Qt::Key_Down), alpha);
+    EXPECT_EQ(press(Qt::Key_Down), beta);
+    EXPECT_EQ(press(Qt::Key_Down), alpha);
+    const QPoint heading = menu.actionGeometry(second).center();
+    for (const auto type : {QEvent::MouseMove, QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+        QMouseEvent event(type, heading, menu.mapToGlobal(heading), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                          type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&menu, &event);
+    }
+    EXPECT_TRUE(menu.isVisible());
+    EXPECT_EQ(triggered, 0);
 }
 
 TEST(ThemeMetricsMigration, SegmentedControlsFollowSelectionAndButtonColorsAcrossPalettes)

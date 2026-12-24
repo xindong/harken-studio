@@ -253,6 +253,12 @@ QMenu::separator {
     margin: @controlGap@px @textPadding@px;
 }
 
+QMenu::section {
+    color: @textSecondary@;
+    @captionFont@
+    padding: @controlGap@px @textPadding@px;
+}
+
 /* ==========================================================================
    Tool Bar
    ========================================================================== */

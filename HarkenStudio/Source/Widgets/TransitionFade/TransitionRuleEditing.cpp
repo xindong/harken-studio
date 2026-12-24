@@ -13,6 +13,7 @@
 #include "Core/ProjectManager.h"
 #include "Core/SoundSourceEditing.h"
 #include "Core/Timeline/TimelineCoordinates.h"
+#include "Core/Timeline/TimelineEditing.h"
 #include "Core/Timeline/TimelineSemantics.h"
 
 #include <QJsonObject>
@@ -99,17 +100,19 @@ bool affectsPreview(const QString& property)
 
 namespace {
 
-double seconds(int64_t coordinate, const SegmentTimeSpec& time)
+double seconds(int64_t nanoseconds)
 {
-    return TimelineCoordinates::toSeconds(coordinate, time).value_or(0.0);
+    return double(nanoseconds) / TimelineCoordinates::kNanosecondsPerSecond;
 }
 
 void collectClips(const ProjectItem& item, const SegmentTimeSpec& time, TransitionPreviewLane* lane)
 {
     const auto collect = [&](const ProjectItem& track) {
         const auto& clips = track.comp<VTrack>()->clips.items;
-        for (const Clip& clip : clips)
-            lane->clips.append({seconds(clip.start, time), seconds(clip.start + clip.duration, time), lane->clipRows});
+        for (const Clip& clip : clips) {
+            const TimelineSpan span = TimelineSemantics::clipSpan(clip, time);
+            lane->clips.append({seconds(span.start), seconds(span.end), lane->clipRows});
+        }
         if (!clips.empty()) ++lane->clipRows;
     };
     if (item.type == ProjectItem::Type::Track) collect(item);
@@ -150,11 +153,11 @@ TransitionPreviewLane describe(const TransitionEndpoint& endpoint, bool source, 
         const TimelineSemanticsResult span = TimelineSemantics::nominalSpanOf(
             *item, [&manager](const QUuid& id) { return manager.findItemByGuid(id); });
         if (!span) return lane;
-        collectClips(*item, span.time, &lane);
-        lane.start = seconds(std::min(span.content.start, span.nominal.start), span.time);
-        lane.end = seconds(std::max(span.content.end, span.nominal.end), span.time);
-        lane.edge = seconds(source ? span.tail : span.pickup, span.time);
-        if (source) origin = seconds(span.nominal.end, span.time);
+        collectClips(*item, TimelineEditing::timeSpecOf(*item), &lane);
+        lane.start = seconds(std::min(span.content.start, span.nominal.start));
+        lane.end = seconds(std::max(span.content.end, span.nominal.end));
+        lane.edge = seconds(source ? span.tail : span.pickup);
+        if (source) origin = seconds(span.nominal.end);
     }
     if (!atMarker) return lane;
     lane.content = TransitionPreviewLane::Content::Placed;

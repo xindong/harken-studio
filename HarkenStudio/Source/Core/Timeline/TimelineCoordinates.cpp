@@ -128,41 +128,20 @@ namespace TimelineCoordinates {
 
 TimelineValidation validate(const SegmentTimeSpec& spec)
 {
-    if (spec.domain == TimelineDomain::Absolute) {
-        if (!spec.tempoMap.empty() || !spec.meterMap.empty())
-            return TimelineValidation::failure(
-                TimelineError::InvalidTimeSpec,
-                QStringLiteral("Absolute time must not carry tempo or meter maps"));
+    if (spec.base == TimeBase::Absolute && !spec.hasClock())
         return TimelineValidation::success();
-    }
-    if (spec.domain != TimelineDomain::Musical)
-        return TimelineValidation::failure(
-            TimelineError::InvalidTimeSpec,
-            QStringLiteral("Unknown timeline domain"));
 
-    if (spec.tempoMap.size() != 1 || spec.tempoMap.front().tick != 0)
-        return TimelineValidation::failure(
-            TimelineError::InvalidTimeSpec,
-            QStringLiteral("Musical time requires one tempo point at tick zero"));
-    if (spec.meterMap.size() != 1 || spec.meterMap.front().tick != 0)
-        return TimelineValidation::failure(
-            TimelineError::InvalidTimeSpec,
-            QStringLiteral("Musical time requires one meter point at tick zero"));
-
-    const int64_t tempo = spec.tempoMap.front().microsecondsPerQuarter;
     constexpr uint64_t kMaximumSafeTempo =
         std::numeric_limits<uint64_t>::max() / 1000;
-    if (tempo <= 0 || static_cast<uint64_t>(tempo) > kMaximumSafeTempo)
+    if (!spec.hasClock() || static_cast<uint64_t>(spec.microsecondsPerQuarter) > kMaximumSafeTempo)
         return TimelineValidation::failure(
             TimelineError::InvalidTimeSpec,
             QStringLiteral("Tempo must be positive and safely convertible"));
-
-    const MeterPoint& meter = spec.meterMap.front();
-    if (meter.numerator <= 0 || meter.denominator <= 0)
+    if (spec.numerator <= 0 || spec.denominator <= 0)
         return TimelineValidation::failure(
             TimelineError::InvalidTimeSpec,
             QStringLiteral("Meter numerator and denominator must be positive"));
-    if ((kPpq * 4) % meter.denominator != 0)
+    if ((kPpq * 4) % spec.denominator != 0)
         return TimelineValidation::failure(
             TimelineError::InvalidTimeSpec,
             QStringLiteral("Meter denominator must map to an integer tick beat"));
@@ -173,12 +152,12 @@ CoordinateResult ticksToNanoseconds(int64_t ticks, const SegmentTimeSpec& spec)
 {
     const TimelineValidation validity = validate(spec);
     if (!validity) return CoordinateResult::failure(validity.error, validity.message);
-    if (spec.domain != TimelineDomain::Musical)
+    if (!spec.hasClock())
         return CoordinateResult::failure(
             TimelineError::InvalidTimeSpec,
-            QStringLiteral("Tick conversion requires Musical time"));
+            QStringLiteral("Tick conversion requires a clock"));
     const uint64_t nanosecondsPerQuarter =
-        static_cast<uint64_t>(spec.tempoMap.front().microsecondsPerQuarter) * 1000;
+        static_cast<uint64_t>(spec.microsecondsPerQuarter) * 1000;
     return roundMultiplyDivide(ticks, nanosecondsPerQuarter,
                                static_cast<uint64_t>(kPpq));
 }
@@ -187,12 +166,12 @@ CoordinateResult nanosecondsToTicks(int64_t nanoseconds, const SegmentTimeSpec& 
 {
     const TimelineValidation validity = validate(spec);
     if (!validity) return CoordinateResult::failure(validity.error, validity.message);
-    if (spec.domain != TimelineDomain::Musical)
+    if (!spec.hasClock())
         return CoordinateResult::failure(
             TimelineError::InvalidTimeSpec,
-            QStringLiteral("Tick conversion requires Musical time"));
+            QStringLiteral("Tick conversion requires a clock"));
     const uint64_t nanosecondsPerQuarter =
-        static_cast<uint64_t>(spec.tempoMap.front().microsecondsPerQuarter) * 1000;
+        static_cast<uint64_t>(spec.microsecondsPerQuarter) * 1000;
     return roundMultiplyDivide(nanoseconds, static_cast<uint64_t>(kPpq),
                                nanosecondsPerQuarter);
 }
@@ -201,7 +180,7 @@ CoordinateResult toNanoseconds(int64_t coordinate, const SegmentTimeSpec& spec)
 {
     const TimelineValidation validity = validate(spec);
     if (!validity) return CoordinateResult::failure(validity.error, validity.message);
-    if (spec.domain == TimelineDomain::Absolute)
+    if (spec.base == TimeBase::Absolute)
         return CoordinateResult::success(coordinate);
     return ticksToNanoseconds(coordinate, spec);
 }
@@ -210,7 +189,7 @@ CoordinateResult fromNanoseconds(int64_t nanoseconds, const SegmentTimeSpec& spe
 {
     const TimelineValidation validity = validate(spec);
     if (!validity) return CoordinateResult::failure(validity.error, validity.message);
-    if (spec.domain == TimelineDomain::Absolute)
+    if (spec.base == TimeBase::Absolute)
         return CoordinateResult::success(nanoseconds);
     return nanosecondsToTicks(nanoseconds, spec);
 }
@@ -239,26 +218,6 @@ CoordinateResult fromSeconds(double seconds, const SegmentTimeSpec& spec)
         seconds, kNanosecondsPerSecond, QStringLiteral("Seconds"));
     if (!nanoseconds) return nanoseconds;
     return fromNanoseconds(nanoseconds.value, spec);
-}
-
-CoordinateResult snap(int64_t coordinate, TimelineDomain domain)
-{
-    if (domain != TimelineDomain::Absolute && domain != TimelineDomain::Musical)
-        return CoordinateResult::failure(
-            TimelineError::InvalidTimeSpec,
-            QStringLiteral("Unknown timeline domain"));
-    return snap(coordinate,
-                domain == TimelineDomain::Musical ? kPpq : kNanosecondsPerSecond);
-}
-
-CoordinateResult snap(int64_t coordinate, const SegmentTimeSpec& spec)
-{
-    const TimelineValidation validity = validate(spec);
-    if (!validity) return CoordinateResult::failure(validity.error, validity.message);
-    if (spec.domain == TimelineDomain::Absolute)
-        return snap(coordinate, kNanosecondsPerSecond);
-    return snap(coordinate,
-                (kPpq * 4) / spec.meterMap.front().denominator);
 }
 
 CoordinateResult snap(int64_t coordinate, int64_t gridSize)
@@ -299,7 +258,7 @@ CoordinateResult convert(int64_t coordinate,
     if (!destinationValidity)
         return CoordinateResult::failure(destinationValidity.error,
                                          destinationValidity.message);
-    if (source == destination) return CoordinateResult::success(coordinate);
+    if (source.base == destination.base) return CoordinateResult::success(coordinate);
     const CoordinateResult nanoseconds = toNanoseconds(coordinate, source);
     if (!nanoseconds) return nanoseconds;
     return fromNanoseconds(nanoseconds.value, destination);

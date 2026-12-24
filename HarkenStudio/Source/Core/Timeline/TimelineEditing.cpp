@@ -199,13 +199,8 @@ std::optional<FixedLength> fixedLength(const ProjectItem& item)
     }
     const TimelineState timeline = captureTimeline(const_cast<ProjectItem&>(item));
     const auto content = timeline.content();
-    const Marker* exit = timeline.bounds.markers.find(MarkerKind::Exit);
-    const int64_t contentEnd = content ? content->end : 0;
-    const int64_t exitPoint = exit ? exit->position : contentEnd;
-    const auto* segment = item.comp<VSegment>();
-    const SegmentTimeSpec time = segment ? segment->clock() : SegmentTimeSpec{};
-    const int64_t body = TimelineCoordinates::toNanoseconds(exitPoint, time).value;
-    const int64_t end = TimelineCoordinates::toNanoseconds(std::max(contentEnd, exitPoint), time).value;
+    const int64_t body = timeline.exitPoint();
+    const int64_t end = std::max(body, content ? content->end : 0);
     return end > 0 ? std::optional(FixedLength{body, end - body}) : std::nullopt;
 }
 
@@ -299,6 +294,7 @@ TimelineState captureTimeline(ProjectItem& owner)
         state.clips.insert(track.guid(), track.comp<VTrack>()->clips);
     });
     state.bounds = *boundsOf(&owner);
+    if (const auto* segment = owner.comp<VSegment>()) state.time = segment->time;
     return state;
 }
 
@@ -317,11 +313,14 @@ void applyTimeline(const QUuid& ownerGuid, const TimelineState& state, const QOb
         track->touch();
         changed.push_back(track);
     }
+    auto* segment = owner->comp<VSegment>();
+    const bool timeChanged = segment && state.time && segment->time != *state.time;
+    if (timeChanged) segment->time = *state.time;
     const bool boundsChanged = *bounds != state.bounds;
-    if (boundsChanged) {
-        *bounds = state.bounds;
-        owner->touch();
-    }
+    if (boundsChanged) *bounds = state.bounds;
+    if (timeChanged || boundsChanged) owner->touch();
+    if (timeChanged)
+        manager.notifyItemPropertyChanged(owner, QStringLiteral("time"), originator);
     for (ProjectItem* track : changed)
         manager.notifyItemPropertyChanged(track, QStringLiteral("clips"), originator);
     if (boundsChanged)
@@ -341,21 +340,23 @@ TimelineBounds initialBounds(const SegmentTimeSpec& time)
 
 int64_t initialClipLength(const ProjectItem& track, const ProjectItem& child, int64_t start)
 {
-    const SegmentTimeSpec time = timeSpecForTrackParent(track.parent());
     if (const auto length = fixedLength(child))
-        return std::max<int64_t>(1, TimelineCoordinates::fromNanoseconds(length->body + length->tail, time).value);
+        return std::max<int64_t>(1, length->body + length->tail);
+    const SegmentTimeSpec time = timeSpecOf(track);
     const ProjectItem* segment = PartLayer::owningSegment(track);
     const auto* bounds = boundsOf(segment ? segment : &track);
     const Marker* exit = bounds ? bounds->markers.find(MarkerKind::Exit) : nullptr;
-    return exit && exit->position > start ? exit->position - start : TimelineCoordinates::fromSeconds(1.0, time).value;
+    const int64_t room = exit ? TimelineCoordinates::toNanoseconds(exit->position, time).value
+        - TimelineCoordinates::toNanoseconds(start, time).value : 0;
+    return room > 0 ? room : TimelineCoordinates::kNanosecondsPerSecond;
 }
 
-SegmentTimeSpec timeSpecForTrackParent(const ProjectItem* parent)
+SegmentTimeSpec timeSpecOf(const ProjectItem& timeline)
 {
-    if (const ProjectItem* segment = PartLayer::owningSegmentUnder(parent))
-        if (const auto* timeline = segment->comp<VSegment>())
-            return timeline->clock();
-    return {};
+    const ProjectItem* segment = PartLayer::owningSegmentUnder(
+        timeline.type == ProjectItem::Type::Track ? timeline.parent() : &timeline);
+    const auto* clocked = segment ? segment->comp<VSegment>() : nullptr;
+    return clocked ? clocked->clock() : SegmentTimeSpec{};
 }
 
 std::optional<ClipLedger> convertClipLedger(const ClipLedger& source,
@@ -368,23 +369,15 @@ std::optional<ClipLedger> convertClipLedger(const ClipLedger& source,
         if (error) *error = sourceValidity.message;
         return std::nullopt;
     }
-    if (sourceTime == destinationTime) return source;
     ClipLedger converted = source;
     for (Clip& clip : converted.items) {
-        if (clip.start > std::numeric_limits<int64_t>::max() - clip.duration) {
-            if (error) *error = QStringLiteral("Clip end overflows the timeline coordinate");
-            return std::nullopt;
-        }
         const CoordinateResult start = TimelineCoordinates::convert(
             clip.start, sourceTime, destinationTime);
-        const CoordinateResult end = TimelineCoordinates::convert(
-            clip.start + clip.duration, sourceTime, destinationTime);
-        if (!start || !end) {
-            if (error) *error = !start ? start.validation.message : end.validation.message;
+        if (!start) {
+            if (error) *error = start.validation.message;
             return std::nullopt;
         }
         clip.start = start.value;
-        clip.duration = std::max<int64_t>(1, end.value - start.value);
     }
     const TimelineValidation validity = converted.validateStructure();
     if (!validity) {
@@ -947,10 +940,8 @@ ActionResult setExitFollowsContent(ProjectManager* projectManager,
     TimelineState after = before;
     after.bounds.exitFollowsContent = follows;
     if (follows && !after.bounds.markers.find(MarkerKind::Exit)) {
-        const auto content = after.content();
         after.bounds.markers.items.push_back({QUuid::createUuid(), MarkerKind::Exit, {},
-            content ? content->end : TimelineCoordinates::fromSeconds(
-                VSegment::kDefaultDurationSeconds, timeSpecForTrackParent(owner)).value});
+            TimelineCoordinates::fromSeconds(VSegment::kDefaultDurationSeconds, after.clock()).value});
     }
     after.settle();
     ActionResult result = commitTimeline(*owner, before, after, originator,
@@ -961,15 +952,19 @@ ActionResult setExitFollowsContent(ProjectManager* projectManager,
 
 namespace {
 
-void applyTime(const QUuid& guid, const TimeSettings& settings, const QObject* originator = nullptr)
+bool convertPositions(TimelineState& state, const SegmentTimeSpec& from, const SegmentTimeSpec& to)
 {
-    auto& manager = ProjectManager::instance();
-    ProjectItem* item = manager.findItemByGuid(guid);
-    auto* segment = item ? item->comp<VSegment>() : nullptr;
-    if (!segment) return;
-    segment->time = settings;
-    item->touch();
-    manager.notifyItemPropertyChanged(item, QStringLiteral("time"), originator);
+    for (ClipLedger& clips : state.clips) {
+        auto converted = convertClipLedger(clips, from, to);
+        if (!converted) return false;
+        clips = std::move(*converted);
+    }
+    for (Marker& marker : state.bounds.markers.items) {
+        const CoordinateResult position = TimelineCoordinates::convert(marker.position, from, to);
+        if (!position) return false;
+        marker.position = position.value;
+    }
+    return true;
 }
 
 }
@@ -982,41 +977,51 @@ ActionResult setTime(ProjectManager*, ProjectItem* item, const TimeSettings& set
     if (!settings.isValid())
         return failure(CommandError::kInvalidArguments,
                        QStringLiteral("Tempo must be between 1 and 999 and the time signature must use a power of two up to 32"));
-    ActionResult result;
-    result.success = true;
-    if (segment->time != settings) {
-        const QUuid guid = item->guid();
-        result.undoFn = [guid, before = segment->time] { applyTime(guid, before); };
-        result.redoFn = [guid, settings] { applyTime(guid, settings); };
-        result.undoText = QStringLiteral("Set Time");
-        result.authoringWriteSet = QSet<QUuid>{guid};
-        applyTime(guid, settings, originator);
-    }
-    result.data = propertyResult(item, QStringLiteral("time"), QJsonObject{
-        {QStringLiteral("tempo"), segment->time.tempo()},
-        {QStringLiteral("timeSignature"), segment->time.timeSignature()}});
+    const TimelineState before = captureTimeline(*item);
+    TimelineState after = before;
+    after.time = settings;
+    // The new base applies first, at the old tempo, so switching it moves nothing by itself.
+    TimeSettings rebased = segment->time;
+    rebased.base = settings.base;
+    if (!convertPositions(after, segment->clock(), rebased.clock()) || !after.settle())
+        return failure(CommandError::kInvalidArguments,
+                       QStringLiteral("Clip and marker positions exceed the timeline coordinate range"));
+    ActionResult result = commitTimeline(*item, before, after, originator, QStringLiteral("Set Time"));
+    result.data = propertyResult(item, QStringLiteral("time"), segment->time.toPropertyJson());
     return result;
 }
 
 }
 
+SegmentTimeSpec TimelineState::clock() const
+{
+    return time ? time->clock() : SegmentTimeSpec{};
+}
+
 std::optional<TimelineSpan> TimelineState::content() const
 {
+    const SegmentTimeSpec clock = this->clock();
     std::optional<TimelineSpan> span;
     for (const ClipLedger& ledger : clips)
         for (const Clip& clip : ledger.items) {
-            const int64_t end = clip.start + clip.duration;
-            span = span ? TimelineSpan{std::min(span->start, clip.start), std::max(span->end, end)}
-                        : TimelineSpan{clip.start, end};
+            const TimelineSpan placed = TimelineSemantics::clipSpan(clip, clock);
+            span = span ? TimelineSpan{std::min(span->start, placed.start), std::max(span->end, placed.end)} : placed;
         }
     return span;
 }
 
+int64_t TimelineState::exitPoint() const
+{
+    return TimelineSemantics::exitPoint(bounds, content(), clock());
+}
+
 bool TimelineState::settle()
 {
-    const auto span = content();
+    const SegmentTimeSpec clock = this->clock();
+    const auto unsettled = content();
     const Marker* entry = bounds.markers.find(MarkerKind::Entry);
-    const int64_t origin = entry ? entry->position : span ? span->start : 0;
+    const int64_t origin = entry ? entry->position
+        : unsettled ? TimelineCoordinates::fromNanoseconds(unsettled->start, clock).value : 0;
     if (origin != 0) {
         for (ClipLedger& ledger : clips)
             for (Clip& clip : ledger.items)
@@ -1025,9 +1030,11 @@ bool TimelineState::settle()
             if (!TimelineEditing::offset(marker.position, origin)) return false;
         bounds.originShift += origin;
     }
+    const auto span = content();
     for (Marker& marker : bounds.markers.items) {
         if (marker.kind != MarkerKind::Exit) continue;
-        if (bounds.exitFollowsContent && span) marker.position = std::max<int64_t>(0, span->end - origin);
+        if (bounds.exitFollowsContent && span)
+            marker.position = std::max<int64_t>(0, TimelineCoordinates::fromNanoseconds(span->end, clock).value);
         else if (!entry) marker.position = std::max<int64_t>(0, marker.position);
     }
     return true;

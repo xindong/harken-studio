@@ -101,12 +101,6 @@ void visitTracks(const ProjectItem& owner, const Visitor& visit)
     else PartLayer::visitPartTracks(owner, visit);
 }
 
-int64_t clipEnd(const Clip& clip)
-{
-    return clip.start > std::numeric_limits<int64_t>::max() - clip.duration
-        ? std::numeric_limits<int64_t>::max() : clip.start + clip.duration;
-}
-
 std::optional<int64_t> sourceSpan(const ProjectItem* item, QSet<QUuid>& visiting)
 {
     if (!item || visiting.contains(item->guid()))
@@ -146,8 +140,7 @@ std::optional<int64_t> sourceSpan(const ProjectItem* item, QSet<QUuid>& visiting
         for (const Clip& clip : track->clips.items) {
             const auto duration = sourceSpan(
                 ProjectManager::instance().findItemByGuid(clip.targetGuid), visiting);
-            const auto start = TimelineCoordinates::toNanoseconds(clip.start,
-                TimelineEditing::timeSpecForTrackParent(item->parent()));
+            const auto start = TimelineCoordinates::toNanoseconds(clip.start, TimelineEditing::timeSpecOf(*item));
             if (!duration || !start || start.value > std::numeric_limits<int64_t>::max() - *duration) {
                 known = false;
                 break;
@@ -382,6 +375,7 @@ TimelineEditorPanel::TimelineEditorPanel(QWidget* parent,
     auto& manager = ProjectManager::instance();
     connect(&manager, &ProjectManager::itemPropertyChanged, this, [this] {
         followOrigin();
+        followTempo();
         invalidateModelCache();
     });
     connect(&manager, &ProjectManager::itemMoved, this,
@@ -791,7 +785,7 @@ int64_t TimelineEditorPanel::clipStart(int laneIndex, int clipIndex) const
     const ProjectItem* track = laneItem(laneIndex);
     const auto* timeline = track ? track->comp<VTrack>() : nullptr;
     return timeline && clipIndex >= 0 && clipIndex < static_cast<int>(timeline->clips.items.size())
-        ? timeline->clips.items[clipIndex].start : 0;
+        ? TimelineSemantics::clipSpan(timeline->clips.items[clipIndex], timeSpec()).start : 0;
 }
 
 int64_t TimelineEditorPanel::clipDuration(int laneIndex, int clipIndex) const
@@ -804,16 +798,8 @@ int64_t TimelineEditorPanel::clipDuration(int laneIndex, int clipIndex) const
 
 std::optional<int64_t> TimelineEditorPanel::clipSourceDuration(int laneIndex, int clipIndex) const
 {
-    return sourceDuration(clipTarget(laneIndex, clipIndex), laneIndex);
-}
-
-std::optional<int64_t> TimelineEditorPanel::sourceDuration(const ProjectItem* target, int laneIndex) const
-{
     QSet<QUuid> visiting;
-    const auto source = sourceSpan(target, visiting);
-    if (!source) return std::nullopt;
-    const auto duration = TimelineCoordinates::fromNanoseconds(*source, effectiveTimeSpec(laneIndex));
-    return duration && duration.value > 0 ? std::optional<int64_t>(duration.value) : std::nullopt;
+    return sourceSpan(clipTarget(laneIndex, clipIndex), visiting);
 }
 
 QSet<QUuid> TimelineEditorPanel::selectedClipGuids() const
@@ -856,7 +842,9 @@ int TimelineEditorPanel::minimumZoomPercent()
 
 double TimelineEditorPanel::minimumSpan() const
 {
-    return timelineDomain() == TimelineDomain::Musical ? 1.0 : kMinimumViewNanoseconds;
+    const SegmentTimeSpec time = timeSpec();
+    return time.base == TimeBase::Musical
+        ? double(TimelineCoordinates::ticksToNanoseconds(1, time).value) : kMinimumViewNanoseconds;
 }
 
 double TimelineEditorPanel::maximumZoomPercent() const
@@ -946,11 +934,6 @@ QRect TimelineEditorPanel::laneViewportRect() const
     return {viewport->mapTo(this, QPoint()), viewport->size()};
 }
 
-double TimelineEditorPanel::pixelsPerUnit() const
-{
-    return std::max(1, canvas_->width() - 1) * double(timelineCoordinateUnit(effectiveTimeSpec(0))) / viewSpan();
-}
-
 double TimelineEditorPanel::horizontalScroll() const
 {
     return std::round(-viewStart_.distanceTo(viewOriginCoordinate())
@@ -970,12 +953,12 @@ TimeAxisTicks TimelineEditorPanel::secondaryTicks() const
 
 TimelineEditorPanel::AxisMode TimelineEditorPanel::axisMode() const
 {
-    return timelineDomain() == TimelineDomain::Musical ? axisMode_ : AxisMode::Seconds;
+    return timeSpec().hasClock() ? axisMode_ : AxisMode::Seconds;
 }
 
 void TimelineEditorPanel::setAxisMode(AxisMode mode)
 {
-    if (axisMode_ == mode || (mode != AxisMode::Seconds && timelineDomain() != TimelineDomain::Musical))
+    if (axisMode_ == mode || (mode != AxisMode::Seconds && !timeSpec().hasClock()))
         return;
     axisMode_ = mode;
     refreshTimelinePaint();
@@ -1006,7 +989,7 @@ const TimelineAxes& TimelineEditorPanel::axes() const
     const double span = viewSpan();
     const int width = canvas_->width();
     const QFontMetrics font(FontManager::instance().getFont(FontRole::Body), canvas_);
-    const auto time = effectiveTimeSpec(0);
+    const auto time = timeSpec();
     const auto& spacing = timelineMetrics();
     if (!axesCache_ || axesCache_->start.nanoseconds != start.nanoseconds
         || axesCache_->start.fraction != start.fraction
@@ -1030,6 +1013,7 @@ void TimelineEditorPanel::resetView()
     releaseHeldView();
     const auto* timeline = bounds();
     followedOrigin_ = timeline ? timeline->originShift : 0;
+    followedTime_ = timeSpec();
     if (cursorValueEditor_) cursorValueEditor_->reject();
     endCursorDrag();
     editCursor_ = 0;
@@ -1044,10 +1028,10 @@ void TimelineEditorPanel::resetView()
 void TimelineEditorPanel::followOrigin()
 {
     const auto* timeline = bounds();
-    const int64_t moved = timeline ? timeline->originShift - followedOrigin_ : 0;
-    if (moved == 0) return;
+    if (!timeline || timeline->originShift == followedOrigin_) return;
+    const int64_t moved = originShiftSince(followedOrigin_);
     const double span = shownSpan();
-    followedOrigin_ += moved;
+    followedOrigin_ = timeline->originShift;
     viewStart_.nanoseconds -= moved;
     editCursor_ -= moved;
     if (playhead_) *playhead_ -= moved;
@@ -1058,6 +1042,29 @@ void TimelineEditorPanel::followOrigin()
     viewRangeValid_ = false;
     zoomPercent_ = NanosecondPosition{viewOriginCoordinate()}.distanceTo(contentEndCoordinate()) / span * 100.0;
     heldSpan_ = span;
+}
+
+void TimelineEditorPanel::followTempo()
+{
+    const SegmentTimeSpec time = timeSpec();
+    const SegmentTimeSpec previous = std::exchange(followedTime_, time);
+    if (time.base != TimeBase::Musical || !previous.hasClock()
+        || time.microsecondsPerQuarter == previous.microsecondsPerQuarter) return;
+    const double ratio = double(time.microsecondsPerQuarter) / double(previous.microsecondsPerQuarter);
+    const auto onSameBeat = [ratio](int64_t coordinate) {
+        return NanosecondPosition{}.shifted(double(coordinate) * ratio).rounded();
+    };
+    endMarkerDrag(true);
+    canvas_->cancelClipDrag();
+    editCursor_ = onSameBeat(editCursor_);
+    if (playhead_) *playhead_ = onSameBeat(*playhead_);
+    if (cursorDrag_) cursorDrag_->originalCoordinate = onSameBeat(cursorDrag_->originalCoordinate);
+    if (zoomPercent_ <= 100.0) return;
+    const double span = shownSpan() * ratio;
+    viewStart_ = NanosecondPosition{}.shifted((double(viewStart_.nanoseconds) + viewStart_.fraction) * ratio);
+    releaseHeldView();
+    zoomPercent_ = std::max(100.0,
+        NanosecondPosition{viewOriginCoordinate()}.distanceTo(contentEndCoordinate()) / span * 100.0);
 }
 
 QVariantMap TimelineEditorPanel::snapshotState() const
@@ -1322,12 +1329,10 @@ void TimelineEditorPanel::setCursorHovered(bool hovered)
 
 QString TimelineEditorPanel::cursorTooltip() const
 {
-    const auto spec = effectiveTimeSpec(0);
-    const auto time = TimelineCoordinates::toNanoseconds(editCursor_, spec);
-    QString text = tr("Cursor\nTime: %1").arg(time
-        ? formatTimeMinutesSecondsMilliseconds(time.value) : tr("Unknown"));
-    if (spec.domain == TimelineDomain::Musical)
-        text += tr("\nClock: %1").arg(TimelineSemantics::formatReadableCoordinate(editCursor_, spec));
+    const SegmentTimeSpec time = timeSpec();
+    QString text = tr("Cursor\nTime: %1").arg(formatTimeMinutesSecondsMilliseconds(editCursor_));
+    if (time.hasClock())
+        text += tr("\nClock: %1").arg(TimelineSemantics::formatBeats(editCursor_, time));
     return text;
 }
 
@@ -1444,13 +1449,10 @@ void TimelineEditorPanel::editCursorValue()
     spin->setKeyboardTracking(false);
     spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
     spin->setDecimals(9);
-    const bool musical = timelineDomain() == TimelineDomain::Musical;
-    const double divisor = musical ? TimelineCoordinates::kPpq : TimelineCoordinates::kNanosecondsPerSecond;
-    spin->setRange(double(viewOriginCoordinate()) / divisor,
-        double(std::max(initial, contentEndCoordinate())) / divisor);
-    spin->setSingleStep(musical ? 1.0 / TimelineCoordinates::kPpq : 0.001);
-    spin->setSuffix(musical ? tr(" beats") : QStringLiteral(" s"));
-    spin->setValue(double(initial) / divisor);
+    spin->setRange(typedPosition(viewOriginCoordinate()), typedPosition(std::max(initial, contentEndCoordinate())));
+    spin->setSingleStep(typedPositionStep());
+    spin->setSuffix(typedPositionSuffix());
+    spin->setValue(typedPosition(initial));
     const double initialValue = spin->value();
     ThemeManager::instance().bindMetrics(spin, [spin](const ThemeMetrics& metrics) {
         spin->setMinimumWidth(metrics.popup.minimumWidth);
@@ -1463,14 +1465,12 @@ void TimelineEditorPanel::editCursorValue()
             dialog->accept();
         });
     }
-    connect(dialog, &QDialog::accepted, this, [this, owner, initial, initialValue, spin, musical] {
+    connect(dialog, &QDialog::accepted, this, [this, owner, initial, initialValue, spin] {
         if (!hasTimeline() || boundGuid_ != owner
             || editCursor_ != initial || spin->value() == initialValue)
             return;
-        const auto coordinate = musical ? TimelineCoordinates::beatsToTicks(spin->value())
-            : TimelineCoordinates::fromSeconds(spin->value(), {});
-        if (coordinate)
-            setEditCursor(std::clamp(coordinate.value, viewOriginCoordinate(), contentEndCoordinate()), true);
+        if (const auto coordinate = coordinateOfTyped(spin->value()))
+            setEditCursor(std::clamp(*coordinate, viewOriginCoordinate(), contentEndCoordinate()), true);
     });
     connect(dialog, &QDialog::finished, this, [this] { cursorValueEditor_.clear(); });
     dialog->adjustSize();
@@ -1550,7 +1550,10 @@ void TimelineEditorPanel::restoreViewport(const QVariantMap& state)
         viewStart_ = {viewOriginCoordinate()};
     } else {
         const double scale = std::clamp(state.value(QStringLiteral("zoom"), 100).toDouble(), 4.0, 800.0);
-        const double unit = double(timelineCoordinateUnit(effectiveTimeSpec(0)));
+        const SegmentTimeSpec time = timeSpec();
+        const double unit = double(time.hasClock()
+            ? TimelineCoordinates::ticksToNanoseconds(TimelineSemantics::ticksPerBeat(time), time).value
+            : TimelineCoordinates::kNanosecondsPerSecond);
         const double span = std::max(1, timelineViewportWidth() - 1) / scale * unit;
         zoomPercent_ = std::max(100.0,
             NanosecondPosition{viewOriginCoordinate()}.distanceTo(contentEndCoordinate()) / span * 100.0);
@@ -1610,17 +1613,63 @@ void TimelineEditorPanel::restoreState(const QVariantMap& state)
     refreshBreadcrumbs();
 }
 
-SegmentTimeSpec TimelineEditorPanel::effectiveTimeSpec(int) const
+SegmentTimeSpec TimelineEditorPanel::timeSpec() const
 {
-    return TimelineEditing::timeSpecForTrackParent(boundItem_);
+    return boundItem_ ? TimelineEditing::timeSpecOf(*boundItem_) : SegmentTimeSpec{};
 }
 
-QString TimelineEditorPanel::formatCoordinate(int laneIndex, int64_t coordinate) const
+int64_t TimelineEditorPanel::storedPosition(int64_t coordinate) const
 {
-    if (effectiveTimeSpec(laneIndex).domain == TimelineDomain::Musical)
-        return TimelineSemantics::formatReadableCoordinate(coordinate, effectiveTimeSpec(laneIndex));
+    return TimelineCoordinates::fromNanoseconds(coordinate, timeSpec()).value;
+}
+
+int64_t TimelineEditorPanel::storableCoordinate(int64_t coordinate) const
+{
+    return TimelineCoordinates::toNanoseconds(storedPosition(coordinate), timeSpec()).value;
+}
+
+int64_t TimelineEditorPanel::originShiftSince(int64_t origin) const
+{
+    return TimelineCoordinates::toNanoseconds(bounds()->originShift - origin, timeSpec()).value;
+}
+
+double TimelineEditorPanel::typedPosition(int64_t coordinate) const
+{
+    return timeSpec().base == TimeBase::Musical
+        ? double(storedPosition(coordinate)) / TimelineCoordinates::kPpq
+        : double(coordinate) / TimelineCoordinates::kNanosecondsPerSecond;
+}
+
+double TimelineEditorPanel::typedPositionLimit() const
+{
+    return std::nextafter(typedPosition(std::numeric_limits<int64_t>::max()), 0.0);
+}
+
+double TimelineEditorPanel::typedPositionStep() const
+{
+    return timeSpec().base == TimeBase::Musical ? 1.0 / TimelineCoordinates::kPpq : 0.001;
+}
+
+QString TimelineEditorPanel::typedPositionSuffix() const
+{
+    return timeSpec().base == TimeBase::Musical ? tr(" beats") : QStringLiteral(" s");
+}
+
+std::optional<int64_t> TimelineEditorPanel::coordinateOfTyped(double value) const
+{
+    const SegmentTimeSpec time = timeSpec();
+    const CoordinateResult stored = time.base == TimeBase::Musical
+        ? TimelineCoordinates::beatsToTicks(value) : TimelineCoordinates::fromSeconds(value, {});
+    const CoordinateResult coordinate = stored ? TimelineCoordinates::toNanoseconds(stored.value, time) : stored;
+    return coordinate ? std::optional(coordinate.value) : std::nullopt;
+}
+
+QString TimelineEditorPanel::formatCoordinate(int64_t coordinate) const
+{
+    const SegmentTimeSpec time = timeSpec();
+    if (time.base == TimeBase::Musical) return TimelineSemantics::formatBeats(coordinate, time);
     return QStringLiteral("%1 s").arg(formatTimeNanoseconds(coordinate, 0,
-        axisReadoutDecimalsForStep(timeTicks().majorStep)));
+        axisReadoutDecimalsForStep(axes().seconds.ticks.majorStep)));
 }
 
 int64_t TimelineEditorPanel::coordinateAtPixel(int, double pixel) const
@@ -1657,19 +1706,13 @@ std::optional<int64_t> TimelineEditorPanel::emergenceCoordinate(
     ProjectItem* target = clipTarget(laneIndex, clipIndex);
     const auto* sound = target ? target->comp<VSound>() : nullptr;
     if (!sound || sound->scheduleOffsetSec <= 0.0) return std::nullopt;
-    const SegmentTimeSpec spec = effectiveTimeSpec(laneIndex);
     const CoordinateResult offset = TimelineCoordinates::fromSeconds(
-        sound->scheduleOffsetSec, spec);
+        sound->scheduleOffsetSec, {});
     if (!offset) return std::nullopt;
     const int64_t start = clipStart(laneIndex, clipIndex);
     if (offset.value > 0 && start > std::numeric_limits<int64_t>::max() - offset.value)
         return std::numeric_limits<int64_t>::max();
     return start + offset.value;
-}
-
-TimelineDomain TimelineEditorPanel::timelineDomain() const
-{
-    return effectiveTimeSpec(0).domain;
 }
 
 const TimelineBounds* TimelineEditorPanel::bounds() const
@@ -1720,7 +1763,7 @@ int64_t TimelineEditorPanel::markerPosition(int index) const
 {
     const auto* timeline = bounds();
     return timeline && index >= 0 && index < static_cast<int>(timeline->markers.items.size())
-        ? timeline->markers.items[index].position : 0;
+        ? TimelineCoordinates::toNanoseconds(timeline->markers.items[index].position, timeSpec()).value : 0;
 }
 
 int64_t TimelineEditorPanel::markerDisplayPosition(int index) const
@@ -1741,11 +1784,11 @@ std::optional<int64_t> TimelineEditorPanel::previewedExit() const
 {
     bool previewing = false;
     int64_t end = 0;
-    visitTracks(*boundItem_, [&](const ProjectItem& track) {
+    visitTracks(*boundItem_, [&, time = timeSpec()](const ProjectItem& track) {
         for (const Clip& clip : track.comp<VTrack>()->clips.items) {
             const auto preview = canvas_->previewSpan(clip.clipGuid);
             previewing = previewing || preview;
-            end = std::max(end, preview ? preview->end : clipEnd(clip));
+            end = std::max(end, preview ? preview->end : TimelineSemantics::clipSpan(clip, time).end);
         }
     });
     return previewing ? std::optional(end) : std::nullopt;
@@ -1814,16 +1857,14 @@ QString TimelineEditorPanel::markerReadout(const QUuid& guid) const
     const int index = markerIndex(guid);
     if (index < 0 || markerKind(index) == MarkerKind::Custom)
         return {};
-    const auto spec = effectiveTimeSpec(0);
+    const SegmentTimeSpec time = timeSpec();
     const int64_t position = markerDisplayPosition(index);
-    QString text = tr("%1\nTime: %2").arg(markerCaption(guid),
-        formatTimeMinutesSecondsMilliseconds(TimelineCoordinates::toNanoseconds(position, spec).value));
-    if (spec.domain == TimelineDomain::Musical)
-        text += tr("\nClock: %1").arg(TimelineSemantics::formatReadableCoordinate(position, spec));
+    QString text = tr("%1\nTime: %2").arg(markerCaption(guid), formatTimeMinutesSecondsMilliseconds(position));
+    if (time.hasClock())
+        text += tr("\nClock: %1").arg(TimelineSemantics::formatBeats(position, time));
     if (markerKind(index) == MarkerKind::Entry)
         if (const auto clips = clipExtent(); clips && clips->start < position)
-            text += tr("\nPre-Entry: %1").arg(formatTimeMinutesSecondsMilliseconds(
-                TimelineCoordinates::toNanoseconds(position - clips->start, spec).value));
+            text += tr("\nPre-Entry: %1").arg(formatTimeMinutesSecondsMilliseconds(position - clips->start));
     return text;
 }
 
@@ -1845,7 +1886,8 @@ int64_t TimelineEditorPanel::clampMarkerPosition(const QUuid& guid, int64_t posi
         return std::max<int64_t>(0, position);
     const auto* exit = bounds()->markers.find(MarkerKind::Exit);
     const auto clips = clipExtent();
-    const int64_t limit = exit ? exit->position : clips ? clips->end : std::numeric_limits<int64_t>::max();
+    const int64_t limit = exit ? TimelineCoordinates::toNanoseconds(exit->position, timeSpec()).value
+        : clips ? clips->end : std::numeric_limits<int64_t>::max();
     return std::min(position, limit);
 }
 
@@ -1883,8 +1925,8 @@ void TimelineEditorPanel::applyMarkerDrag()
 {
     const int intendedX = markerDrag_->pointerX - markerDrag_->grabOffset;
     const int x = std::clamp(intendedX, 0, std::max(1, timelineViewportWidth()) - 1);
-    markerDrag_->previewPosition = clampMarkerPosition(markerDrag_->guid,
-        snapCoordinate(0, coordinateAtViewportPixel(0, x), markerDrag_->disableSnap));
+    markerDrag_->previewPosition = storableCoordinate(clampMarkerPosition(markerDrag_->guid,
+        snapCoordinate(0, coordinateAtViewportPixel(0, x), markerDrag_->disableSnap)));
     if (edgeScrollStep(intendedX) == 0)
         markerEdgeScroll_->stop();
     else if (!markerEdgeScroll_->isActive())
@@ -1976,15 +2018,13 @@ void TimelineEditorPanel::editMarkerValue(const QUuid& guid)
     spin->setKeyboardTracking(false);
     spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
     spin->setDecimals(9);
-    const bool musical = timelineDomain() == TimelineDomain::Musical;
-    const double divisor = musical ? TimelineCoordinates::kPpq : TimelineCoordinates::kNanosecondsPerSecond;
-    const double limit = std::nextafter(double(std::numeric_limits<int64_t>::max()) / divisor, 0.0);
+    const double limit = typedPositionLimit();
     spin->setRange(
-        std::max(-limit, double(clampMarkerPosition(guid, std::numeric_limits<int64_t>::min())) / divisor),
-        std::min(limit, double(clampMarkerPosition(guid, std::numeric_limits<int64_t>::max())) / divisor));
-    spin->setSingleStep(musical ? 1.0 / TimelineCoordinates::kPpq : 0.001);
-    spin->setSuffix(musical ? tr(" beats") : QStringLiteral(" s"));
-    spin->setValue(double(initial) / divisor);
+        std::max(-limit, typedPosition(clampMarkerPosition(guid, std::numeric_limits<int64_t>::min()))),
+        std::min(limit, typedPosition(clampMarkerPosition(guid, std::numeric_limits<int64_t>::max()))));
+    spin->setSingleStep(typedPositionStep());
+    spin->setSuffix(typedPositionSuffix());
+    spin->setValue(typedPosition(initial));
     const double initialValue = spin->value();
     ThemeManager::instance().bindMetrics(spin, [spin](const ThemeMetrics& metrics) {
         spin->setMinimumWidth(metrics.popup.minimumWidth);
@@ -1997,14 +2037,13 @@ void TimelineEditorPanel::editMarkerValue(const QUuid& guid)
             dialog->accept();
         });
     }
-    connect(dialog, &QDialog::accepted, this, [this, guid, owner, initial, initialValue, spin, musical] {
+    connect(dialog, &QDialog::accepted, this, [this, guid, owner, initial, initialValue, spin] {
         const int current = markerIndex(guid);
         if (boundGuid_ != owner || current < 0
             || markerPosition(current) != initial || spin->value() == initialValue)
             return;
-        const auto coordinate = musical ? TimelineCoordinates::beatsToTicks(spin->value())
-            : TimelineCoordinates::fromSeconds(spin->value(), {});
-        if (!coordinate || !moveMarker(guid, clampMarkerPosition(guid, coordinate.value), true))
+        const auto coordinate = coordinateOfTyped(spin->value());
+        if (!coordinate || !moveMarker(guid, clampMarkerPosition(guid, *coordinate), true))
             return;
         const int pixel = viewportPixelAtCoordinate(0, markerPosition(markerIndex(guid)));
         if (pixel < 0 || pixel >= timelineViewportWidth())
@@ -2088,17 +2127,14 @@ bool TimelineEditorPanel::hasMarkerKind(MarkerKind kind) const
 
 std::vector<TimelineSpan> TimelineEditorPanel::overlapRegions(int laneIndex) const
 {
-    ClipLedger clips;
-    for (int index = 0; index < clipCount(laneIndex); ++index) {
-        Clip clip{clipGuid(laneIndex, index), clipTargetGuid(laneIndex, index),
-                  clipStart(laneIndex, index), clipDuration(laneIndex, index)};
-        if (!clips.mintOccurrenceOrdinal(&clip)) return {};
-        clips.items.push_back(std::move(clip));
-    }
+    std::vector<TimelineSpan> clips;
+    if (isTrackLane(laneIndex))
+        for (const Clip& clip : laneItem(laneIndex)->comp<VTrack>()->clips.items)
+            clips.push_back(TimelineSemantics::clipSpan(clip, timeSpec()));
     return TimelineSemantics::overlapRegions(clips);
 }
 
-int64_t TimelineEditorPanel::snapCoordinate(int laneIndex, int64_t coordinate,
+int64_t TimelineEditorPanel::snapCoordinate(int, int64_t coordinate,
     bool disableSnap, bool* ok, const QSet<QUuid>& excludedClips) const
 {
     if (disableSnap) {
@@ -2107,13 +2143,12 @@ int64_t TimelineEditorPanel::snapCoordinate(int laneIndex, int64_t coordinate,
     }
     CoordinateResult snapped;
     if (hasMeasureBeatsPrimaryAxis()) {
-        snapped = TimelineCoordinates::snap(coordinate, axes().measures.grid);
+        const SegmentTimeSpec time = timeSpec();
+        const auto ticks = TimelineCoordinates::nanosecondsToTicks(coordinate, time);
+        const auto onGrid = ticks ? TimelineCoordinates::snap(ticks.value, axes().measures.grid) : ticks;
+        snapped = onGrid ? TimelineCoordinates::ticksToNanoseconds(onGrid.value, time) : onGrid;
     } else {
-        const auto spec = effectiveTimeSpec(laneIndex);
-        const auto nanoseconds = TimelineCoordinates::toNanoseconds(coordinate, spec);
-        const auto time = nanoseconds
-            ? TimelineCoordinates::snap(nanoseconds.value, axes().seconds.grid) : nanoseconds;
-        snapped = time ? TimelineCoordinates::fromNanoseconds(time.value, spec) : time;
+        snapped = TimelineCoordinates::snap(coordinate, axes().seconds.grid);
     }
     if (ok) *ok = snapped.ok();
     if (!snapped) return coordinate;
@@ -2168,7 +2203,8 @@ bool TimelineEditorPanel::validateTrackArrival(const ProjectItem* target, int la
 
 void TimelineEditorPanel::moveIntoTrack(const ProjectItem* target, int laneIndex, int64_t start)
 {
-    QTimer::singleShot(0, this, [this, item = target->guid(), track = laneGuid(laneIndex), start] {
+    QTimer::singleShot(0, this, [this, item = target->guid(), track = laneGuid(laneIndex),
+                                 start = storedPosition(start)] {
         auto& manager = ProjectManager::instance();
         ProjectItem* moving = manager.findItemByGuid(item);
         ProjectItem* destination = manager.findItemByGuid(track);
@@ -2282,8 +2318,9 @@ void TimelineEditorPanel::rejectInteraction(const QString& error)
     setStatusMessage(lastInteractionError_, true);
 }
 
-bool TimelineEditorPanel::commitClipMoves(const std::vector<TimelineEditing::ClipMove>& moves)
+bool TimelineEditorPanel::commitClipMoves(std::vector<TimelineEditing::ClipMove> moves)
 {
+    for (auto& move : moves) move.start = storedPosition(move.start);
     const auto selection = canvas_->selectedClipGuids();
     const auto anchor = canvas_->selectedClipAnchor();
     QScopedValueRollback<bool> selectionGuard(suppressSelectionPush_, true);
@@ -2318,6 +2355,7 @@ bool TimelineEditorPanel::placeItem(ProjectItem* target, int laneIndex, int64_t 
         rejectInteraction(tr("The Clip position cannot be represented in this timeline."));
         return false;
     }
+    start = storedPosition(start);
     Clip clip{QUuid::createUuid(), target->guid(), start,
               TimelineEditing::initialClipLength(*track, *target, start)};
     return commitTimelineAction(TimelineEditing::addClip(
@@ -2359,7 +2397,7 @@ bool TimelineEditorPanel::resizeClip(int laneIndex, const QUuid& guid,
         return false;
     }
     return commitTimelineAction(TimelineEditing::resizeClip(
-        &ProjectManager::instance(), track, guid, start, duration, this));
+        &ProjectManager::instance(), track, guid, storedPosition(start), duration, this));
 }
 
 bool TimelineEditorPanel::deleteClip(int laneIndex, const QUuid& guid)
@@ -2377,6 +2415,13 @@ bool TimelineEditorPanel::setTime(const TimeSettings& settings)
 {
     return commitTimelineAction(TimelineEditing::setTime(
         &ProjectManager::instance(), boundItem_, settings, this));
+}
+
+bool TimelineEditorPanel::setTimeBase(TimeBase base)
+{
+    TimeSettings settings = boundItem_->comp<VSegment>()->time;
+    settings.base = base;
+    return setTime(settings);
 }
 
 void TimelineEditorPanel::addTrack(ProjectItem* parent)
@@ -2412,7 +2457,7 @@ void TimelineEditorPanel::renameNewLane(const ProjectItem* item)
 
 bool TimelineEditorPanel::addMarker(MarkerKind kind, int64_t position, const QString& name)
 {
-    Marker marker{QUuid::createUuid(), kind, kind == MarkerKind::Custom ? name : QString{}, position};
+    Marker marker{QUuid::createUuid(), kind, kind == MarkerKind::Custom ? name : QString{}, storedPosition(position)};
     const QUuid guid = marker.markerGuid;
     if (!commitTimelineAction(TimelineEditing::addMarker(
             &ProjectManager::instance(), boundItem_, std::move(marker), this)))
@@ -2441,7 +2486,7 @@ bool TimelineEditorPanel::moveMarker(const QUuid& guid, int64_t position, bool d
         return false;
     }
     Marker marker = *it;
-    marker.position = position;
+    marker.position = storedPosition(position);
     return commitTimelineAction(TimelineEditing::updateMarker(
         &ProjectManager::instance(), boundItem_, marker, this));
 }
@@ -2829,7 +2874,7 @@ bool TimelineEditorPanel::importAudioFiles(const QStringList& files, int laneInd
         const auto clip = std::find_if(clips.begin(), clips.end(),
             [sound](const Clip& entry) { return entry.targetGuid == sound->guid(); });
         if (clip == clips.end()
-            || !moveClip(laneIndex, clip->clipGuid, laneIndex, start - (bounds()->originShift - origin), disableSnap))
+            || !moveClip(laneIndex, clip->clipGuid, laneIndex, start - originShiftSince(origin), disableSnap))
             return false;
         placed = true;
     }
@@ -3391,10 +3436,12 @@ std::optional<TimelineSpan> TimelineEditorPanel::clipExtent() const
 {
     std::optional<TimelineSpan> extent;
     if (bounds())
-        visitTracks(*boundItem_, [&extent](const ProjectItem& track) {
-            for (const Clip& clip : track.comp<VTrack>()->clips.items)
-                extent = extent ? TimelineSpan{std::min(extent->start, clip.start), std::max(extent->end, clipEnd(clip))}
-                                : TimelineSpan{clip.start, clipEnd(clip)};
+        visitTracks(*boundItem_, [&extent, time = timeSpec()](const ProjectItem& track) {
+            for (const Clip& clip : track.comp<VTrack>()->clips.items) {
+                const TimelineSpan span = TimelineSemantics::clipSpan(clip, time);
+                extent = extent ? TimelineSpan{std::min(extent->start, span.start), std::max(extent->end, span.end)}
+                                : span;
+            }
         });
     return extent;
 }
@@ -3414,8 +3461,8 @@ const TimelineSpan& TimelineEditorPanel::viewRange() const
     if (viewRangeValid_)
         return viewRange_;
     TimelineSpan range = contentExtent();
-    range.end = std::max(range.end, range.start + TimelineCoordinates::fromSeconds(
-        VSegment::kDefaultDurationSeconds, effectiveTimeSpec(0)).value);
+    range.end = std::max(range.end, range.start
+        + VSegment::kDefaultDurationSeconds * TimelineCoordinates::kNanosecondsPerSecond);
     const double room = std::ceil(NanosecondPosition{range.start}.distanceTo(range.end) / kEdgeRoomDivisor);
     range.start = NanosecondPosition{range.start}.shifted(-room).nanoseconds;
     range.end = NanosecondPosition{range.end}.shifted(room).nanoseconds;

@@ -20,8 +20,11 @@ struct TimelineState
 {
     QMap<QUuid, ClipLedger> clips;
     TimelineBounds bounds;
+    std::optional<TimeSettings> time;
 
+    SegmentTimeSpec clock() const;
     std::optional<TimelineSpan> content() const;
+    int64_t exitPoint() const;
     bool settle();
 
     bool operator==(const TimelineState&) const = default;
@@ -29,7 +32,7 @@ struct TimelineState
 
 namespace TimelineEditing {
 
-SegmentTimeSpec timeSpecForTrackParent(const ProjectItem* parent);
+SegmentTimeSpec timeSpecOf(const ProjectItem& timeline);
 ProjectItem* timelineOwner(ProjectItem* item);
 TimelineBounds* boundsOf(ProjectItem* owner);
 const TimelineBounds* boundsOf(const ProjectItem* owner);

@@ -1000,7 +1000,9 @@ bool WidgetAppearance::updateStyleSheet(QString styleSheet)
                 const bool itemIndicator = rule.part == QLatin1String("indicator")
                     && (type == QLatin1String("QTreeView") || type == QLatin1String("QListView")
                         || type == QLatin1String("QTableView") || type == QLatin1String("QAbstractItemView"));
-                if (!customTab && !customCombo && !itemIndicator) {
+                const bool menuDivider = type == QLatin1String("QMenu")
+                    && (rule.part == QLatin1String("separator") || rule.part == QLatin1String("section"));
+                if (!customTab && !customCombo && !itemIndicator && !menuDivider) {
                     nativeSelectors.append(selector.trimmed());
                     if (type != QLatin1String("QComboBox") || !rule.part.isEmpty())
                         nativeBoxSelectors.append(selector.trimmed());

@@ -19,7 +19,7 @@
     },
     "Segment": {
       "title": "Segment",
-      "body": "Lets several parts share one musical timeline. Zero is Entry, the first beat of the body; content before Entry is the pickup and content after Exit is the tail. Exit follows the end of the content until you move or remove it.\n\nTempo and Time Signature are set in the top left corner of its Timeline; every Segment has its own."
+      "body": "Lets several parts share one musical timeline. Zero is Entry, the first beat of the body; content before Entry is the pickup and content after Exit is the tail. Exit follows the end of the content until you move or remove it.\n\nTempo, Time Signature and Time Base are set in the top left corner of its Timeline; every Segment has its own."
     },
     "Layer": {
       "title": "Layer",
@@ -435,11 +435,11 @@
     },
     "timeline.ruler": {
       "title": "Timeline Ruler",
-      "body": "Zero is Entry, the first beat of the body. Content before Entry has negative time, and bars count back from -1. Zoomed in, the bar scale labels every beat as bar.beat. The menu in the corner shows seconds, bars, or both; the grid and snapping follow the main scale.\n\nDragging Entry leaves the content in place and moves zero. A hollow Exit handle follows the end of the content; moving it fixes its position, and Follow Content in its context menu makes it follow again. Content after Exit is the tail."
+      "body": "Zero is Entry, the first beat of the body. Content before Entry has negative time, and bars count back from -1. Zoomed in, the bar scale labels every beat as bar.beat. Under Ruler, the menu in the corner shows seconds, bars, or both; the grid and snapping follow the main scale.\n\nDragging Entry leaves the content in place and moves zero. A hollow Exit handle follows the end of the content; moving it fixes its position, and Follow Content in its context menu makes it follow again. Content after Exit is the tail."
     },
     "timeline.tempo": {
-      "title": "Tempo and Time Signature",
-      "body": "Tempo is the number of quarter notes per minute. Time Signature is the beats per bar and the note value of a beat; it sets the bar lines, snapping, and where Next Measure lands. Click the Time Signature to change it.\n\nEvery Segment has its own values, shared by all platforms. Clips and markers keep their bars and beats when the tempo changes."
+      "title": "Tempo, Time Signature and Time Base",
+      "body": "Tempo is the number of quarter notes per minute. Time Signature is the beats per bar and the note value of a beat; it sets the bar lines, snapping, and where Next Measure lands. Click the Time Signature to change it. Every Segment has its own values, shared by all platforms.\n\nTime Base, in the menu in the corner, decides what stays in place when the tempo changes. Absolute keeps clips and markers at their time and redraws the bars under them, which suits recordings. Musical keeps them on their beat, which suits hits placed by the bar. Clips never change length, so with Musical, back-to-back clips leave a gap at a slower tempo and overlap at a faster one. An Exit that follows the content stays at its end. Changing the Time Base or the Time Signature moves nothing."
     },
     "timeline.parts": {
       "title": "Parts",

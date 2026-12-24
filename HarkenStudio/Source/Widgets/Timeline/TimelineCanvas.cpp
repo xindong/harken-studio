@@ -366,9 +366,7 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed, bool li
             1.0, 0, *ThemeManager::instance().snapshot(),
             panel_->amplitudeExponent());
     data.viewOffset = panel_->horizontalScroll();
-    data.pxPerUnit = panel_->pixelsPerUnit();
     data.timeAxis = panel_->timeTicks();
-    data.domain = panel_->timelineDomain();
     for (int index = 0; index < panel_->markerCount(); ++index) {
         TimelineMarker marker;
         marker.x = panel_->viewportPixelAtCoordinate(0, panel_->markerDisplayPosition(index));
@@ -394,7 +392,6 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed, bool li
         int64_t sourceDuration = 0;
         std::optional<SourceWaveformView> waveformView;
         TimelineMiniature miniature;
-        SegmentTimeSpec miniatureTime;
         double emergenceOffsetSec = 0.0;
         bool contentResolved = false;
     };
@@ -423,10 +420,7 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed, bool li
             ClipContent& content = *entry;
             content.contentResolved = true;
             const auto* target = panel_->clipTarget(laneIndex, clipIndex);
-            if (const auto* segment = target ? target->comp<VSegment>() : nullptr) {
-                content.miniature = miniatureOf(*target);
-                content.miniatureTime = segment->clock();
-            }
+            if (target && target->comp<VSegment>()) content.miniature = miniatureOf(*target);
             if (target && target->comp<VSound>()) {
                 const auto* source = SoundSourceEditing::activeSource(*target,
                     PlatformContextService::instance().context().primary,
@@ -472,18 +466,15 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed, bool li
             }
         }
         if (waveformVisible && content.miniature.rows > 0) {
-            const auto spec = panel_->effectiveTimeSpec(laneIndex);
             const QRectF body = QRectF(area.adjusted(0, titleHeight, 0, 0)) & QRectF(rect());
             item.miniature = TimelineRenderer::miniatureBars(content.miniature, body,
                 theme->ui.metrics.table.rowHeight / 2.0, [&](int64_t coordinate) {
-                const int64_t offset = std::max<int64_t>(0,
-                    TimelineCoordinates::convert(coordinate, content.miniatureTime, spec).value);
-                return panel_->viewportPositionAtCoordinate(laneIndex, saturatingAdd(start, std::min(offset, duration)));
+                return panel_->viewportPositionAtCoordinate(laneIndex,
+                    saturatingAdd(start, std::clamp<int64_t>(coordinate, 0, duration)));
             });
         }
         if (waveformVisible && content.emergenceOffsetSec > 0.0) {
-            const auto offset = TimelineCoordinates::fromSeconds(content.emergenceOffsetSec,
-                panel_->effectiveTimeSpec(laneIndex));
+            const auto offset = TimelineCoordinates::fromSeconds(content.emergenceOffsetSec, {});
             if (offset) {
                 const int64_t emergence = saturatingAdd(panel_->clipStart(laneIndex, clipIndex), offset.value);
                 const int realX = panel_->viewportPixelAtCoordinate(laneIndex, emergence);
@@ -1105,12 +1096,13 @@ void TimelineCanvas::applyDragPreview(const QPoint& pos, bool disableSnap)
     if (dragMode_ == DragMode::Move) {
         const int64_t intended = saturatingAdd(originalStart_, delta);
         previewLane_ = destinationLaneAt(pos.y());
-        previewStart_ = disableSnap ? intended : panel_->snapCoordinate(previewLane_, intended, false, nullptr, selectedGuids_);
+        const int64_t snapped = panel_->snapCoordinate(previewLane_, intended, disableSnap, nullptr, selectedGuids_);
+        previewStart_ = panel_->storableCoordinate(snapped);
         previewDuration_ = originalDuration_;
-        snapGuideVisible_ = previewStart_ != intended;
+        snapGuideVisible_ = snapped != intended;
         snapGuideX_ = panel_->viewportPixelAtCoordinate(previewLane_, previewStart_);
         panel_->setStatusMessage(
-            tr("Move to %1").arg(panel_->formatCoordinate(previewLane_, previewStart_)), false);
+            tr("Move to %1").arg(panel_->formatCoordinate(previewStart_)), false);
         return;
     }
     const int64_t minimumEnd = saturatingAdd(originalStart_, 1);
@@ -1124,7 +1116,7 @@ void TimelineCanvas::applyDragPreview(const QPoint& pos, bool disableSnap)
     snapGuideVisible_ = end != intended;
     snapGuideX_ = panel_->viewportPixelAtCoordinate(activeLane_, end);
     panel_->setStatusMessage(
-        tr("Duration: %1").arg(panel_->formatCoordinate(activeLane_, previewDuration_)), false);
+        tr("Duration: %1").arg(panel_->formatCoordinate(previewDuration_)), false);
 }
 
 void TimelineCanvas::scrollDrag()
@@ -1238,7 +1230,8 @@ bool TimelineCanvas::acceptDrop(const QMimeData* mime, const QPoint& point, bool
     const int coordinateLane = std::max(0, hit.laneIndex);
     const int64_t rawStart = panel_->coordinateAtViewportPixel(coordinateLane, point.x());
     const bool disableSnap = modifiers.testFlag(Qt::AltModifier);
-    const int64_t start = panel_->snapCoordinate(coordinateLane, rawStart, disableSnap);
+    const int64_t start = panel_->storableCoordinate(
+        panel_->snapCoordinate(coordinateLane, rawStart, disableSnap));
     const int dropX = panel_->viewportPixelAtCoordinate(coordinateLane, start);
     const bool blank = hit.blank
         || (hit.laneIndex < 0
@@ -1288,7 +1281,7 @@ bool TimelineCanvas::acceptDrop(const QMimeData* mime, const QPoint& point, bool
         setDropFeedback(true, dropX, hit.laneIndex,
                         tr("Import into %1 and place a Clip at %2")
                             .arg(track ? track->name() : tr("Track"),
-                                 panel_->formatCoordinate(hit.laneIndex, start)),
+                                 panel_->formatCoordinate(start)),
                         true);
         setCursor(Qt::DragCopyCursor);
         if (!commit)
@@ -1324,9 +1317,9 @@ bool TimelineCanvas::acceptDrop(const QMimeData* mime, const QPoint& point, bool
                     arriving
                         ? tr("Move %1 into %2 and place it at %3")
                               .arg(target->name(), panel_->laneName(hit.laneIndex),
-                                   panel_->formatCoordinate(hit.laneIndex, start))
+                                   panel_->formatCoordinate(start))
                         : tr("Place %1 at %2")
-                              .arg(target->name(), panel_->formatCoordinate(hit.laneIndex, start)),
+                              .arg(target->name(), panel_->formatCoordinate(start)),
                     true);
     setCursor(arriving ? Qt::DragMoveCursor : Qt::DragCopyCursor);
     if (!commit)
@@ -1397,13 +1390,10 @@ void TimelineCanvas::editClipStart(int laneIndex, const QUuid& guid)
     spin->setKeyboardTracking(false);
     spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
     spin->setDecimals(9);
-    const bool musical = panel_->timelineDomain() == TimelineDomain::Musical;
-    const double divisor = musical ? TimelineCoordinates::kPpq : TimelineCoordinates::kNanosecondsPerSecond;
-    const double limit = std::nextafter(double(std::numeric_limits<int64_t>::max()) / divisor, 0.0);
-    spin->setRange(-limit, limit);
-    spin->setSingleStep(musical ? 1.0 / TimelineCoordinates::kPpq : 0.001);
-    spin->setSuffix(musical ? tr(" beats") : QStringLiteral(" s"));
-    spin->setValue(double(initial) / divisor);
+    spin->setRange(-panel_->typedPositionLimit(), panel_->typedPositionLimit());
+    spin->setSingleStep(panel_->typedPositionStep());
+    spin->setSuffix(panel_->typedPositionSuffix());
+    spin->setValue(panel_->typedPosition(initial));
     const double initialValue = spin->value();
     ThemeManager::instance().bindMetrics(spin, [spin](const ThemeMetrics& metrics) {
         spin->setMinimumWidth(metrics.popup.minimumWidth);
@@ -1417,7 +1407,7 @@ void TimelineCanvas::editClipStart(int laneIndex, const QUuid& guid)
         });
     }
     connect(dialog, &QDialog::accepted, this,
-        [this, laneIndex, guid, owner, lane, target, initial, initialValue, spin, divisor] {
+        [this, laneIndex, guid, owner, lane, target, initial, initialValue, spin] {
         valueEditor_.clear();
         const int current = panel_->findClipIndex(laneIndex, guid);
         if (!panel_->hasTimeline()
@@ -1426,7 +1416,8 @@ void TimelineCanvas::editClipStart(int laneIndex, const QUuid& guid)
             || panel_->clipTargetGuid(laneIndex, current) != target
             || panel_->clipStart(laneIndex, current) != initial || spin->value() == initialValue)
             return;
-        panel_->moveClip(laneIndex, guid, laneIndex, int64_t(std::llround(spin->value() * divisor)), true);
+        if (const auto coordinate = panel_->coordinateOfTyped(spin->value()))
+            panel_->moveClip(laneIndex, guid, laneIndex, *coordinate, true);
     });
     connect(dialog, &QDialog::finished, this, [this] { valueEditor_.clear(); update(); });
     dialog->adjustSize();

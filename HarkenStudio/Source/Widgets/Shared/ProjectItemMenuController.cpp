@@ -29,7 +29,7 @@ void refreshSeparators(QMenu* menu)
     for (QAction* action : menu->actions()) {
         if (action->isSeparator()) {
             action->setVisible(false);
-            if (hasVisibleItem && !separator) separator = action;
+            if (!action->text().isEmpty() || (hasVisibleItem && !separator)) separator = action;
         } else if (action->isVisible()) {
             if (separator) separator->setVisible(true);
             separator = nullptr;

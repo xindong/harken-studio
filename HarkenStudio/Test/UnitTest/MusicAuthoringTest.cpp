@@ -69,6 +69,7 @@
 #include <QTreeWidgetItemIterator>
 
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <memory>
 #include <set>
@@ -384,7 +385,6 @@ TEST_F(MusicAuthoringTest, PartTracksHaveNoMarkersOfTheirOwn)
     const auto part = TimelineSemantics::nominalSpanOf(*track, resolve);
     const auto whole = TimelineSemantics::nominalSpanOf(*segment, resolve);
     ASSERT_TRUE(part && whole);
-    EXPECT_EQ(part.time, whole.time);
     EXPECT_EQ(part.nominal, whole.nominal);
     EXPECT_EQ(part.pickup, 480);
     EXPECT_EQ(part.tail, 1440);
@@ -753,7 +753,7 @@ TEST_F(MusicAuthoringTest, MovingTracksBetweenLayersKeepsTheirTiming)
     place(seconds, hit, -500000000LL, 4500000000LL);
     moveMarker(seconds, MarkerKind::Exit, 3000000000LL);
     auto* battle = create(nullptr, "Battle", Type::Segment);
-    ASSERT_TRUE(set(battle, "time", QJsonObject{{QStringLiteral("tempo"), 90}}).success);
+    ASSERT_TRUE(set(battle, "time", QJsonObject{{QStringLiteral("tempo"), 90}, {QStringLiteral("base"), QStringLiteral("Musical")}}).success);
     const auto toTicks = [&](int64_t nanoseconds) {
         return TimelineCoordinates::fromNanoseconds(nanoseconds, battle->comp<VSegment>()->clock()).value;
     };
@@ -761,6 +761,7 @@ TEST_F(MusicAuthoringTest, MovingTracksBetweenLayersKeepsTheirTiming)
 
     expectReversible("enter an empty Segment", [&] { ASSERT_TRUE(manager().moveItem(seconds, battle)); });
     EXPECT_EQ(clip().start, toTicks(-500000000LL));
+    EXPECT_EQ(clip().duration, 4500000000LL);
     EXPECT_EQ(exitOf(battle), toTicks(3000000000LL));
     EXPECT_FALSE(bounds(battle).exitFollowsContent);
 
@@ -771,6 +772,7 @@ TEST_F(MusicAuthoringTest, MovingTracksBetweenLayersKeepsTheirTiming)
 
     expectReversible("leave", [&] { ASSERT_TRUE(manager().moveItemToBucketRoot(seconds, QStringLiteral("Layers"))); });
     EXPECT_NEAR(static_cast<double>(clip().start), -500000000.0, 1e6);
+    EXPECT_EQ(clip().duration, 4500000000LL);
     EXPECT_NEAR(static_cast<double>(exitOf(seconds)), 3000000000.0, 1e6);
 
     ASSERT_EQ(manager().setClipboard({seconds}, ProjectManager::ClipboardOp::Copy), 1);
@@ -890,29 +892,114 @@ TEST_F(MusicAuthoringTest, GoingIntoASegmentAndOutAgainKeepsSelectionRowsAndRule
     }
 }
 
-TEST_F(MusicAuthoringTest, PartsKeepTheirPlaceWhenCutIntoAnotherSegment)
+TEST_F(MusicAuthoringTest, PartsKeepTheirBeatBetweenMusicalSegmentsAndTheirTimeOtherwise)
 {
-    auto* slow = create(nullptr, "Slow", Type::Segment);
-    auto* fast = create(nullptr, "Fast", Type::Segment);
-    ASSERT_TRUE(set(slow, "time", QJsonObject{{QStringLiteral("tempo"), 60}}).success);
-    ASSERT_TRUE(set(fast, "time", QJsonObject{{QStringLiteral("tempo"), 180}}).success);
-    auto* lead = create(slow, "Lead", Type::Container);
-    auto* high = create(lead, "High", Type::Track);
-    auto* hit = create(high, "Hit", Type::Sound);
-    place(high, hit, 960, 1920);
-    const auto seconds = [](const ProjectItem* segment, int64_t ticks) {
-        return *TimelineCoordinates::toSeconds(ticks, segment->comp<VSegment>()->clock());
+    for (const TimeBase from : {TimeBase::Absolute, TimeBase::Musical})
+        for (const TimeBase to : {TimeBase::Absolute, TimeBase::Musical}) {
+            SCOPED_TRACE(::testing::Message() << timeBaseName(from).toStdString() << " to " << timeBaseName(to).toStdString());
+            const auto segmentAt = [&](const char* name, double tempo, TimeBase base) {
+                auto* segment = create(nullptr, name, Type::Segment);
+                EXPECT_TRUE(set(segment, "time", QJsonObject{{QStringLiteral("tempo"), tempo},
+                                                             {QStringLiteral("base"), timeBaseName(base)}}).success);
+                return segment;
+            };
+            auto* slow = segmentAt("Slow", 60, from);
+            auto* fast = segmentAt("Fast", 180, to);
+            auto* lead = create(slow, "Lead", Type::Container);
+            auto* high = create(lead, "High", Type::Track);
+            auto* hit = create(high, "Hit", Type::Sound);
+            const auto stored = [](const ProjectItem* segment, int64_t nanoseconds) {
+                return TimelineCoordinates::fromNanoseconds(nanoseconds, segment->comp<VSegment>()->clock()).value;
+            };
+            const int64_t second = TimelineCoordinates::kNanosecondsPerSecond;
+            place(high, hit, stored(slow, second), 2 * second);
+            const int64_t exit = stored(fast, 5 * second);
+            moveMarker(fast, MarkerKind::Exit, exit);
+
+            const auto clip = [&]() -> const Clip& { return high->comp<VTrack>()->clips.items.front(); };
+            const bool keepsBeat = from == TimeBase::Musical && to == TimeBase::Musical;
+            const int64_t expected = keepsBeat ? clip().start : stored(fast, second);
+            ASSERT_EQ(manager().setClipboard({lead}, ProjectManager::ClipboardOp::Cut), 1);
+            expectReversible("cut and paste", [&] { ASSERT_EQ(manager().pasteClipboard(fast).size(), 1u); });
+            EXPECT_EQ(clip().start, expected);
+            EXPECT_EQ(clip().duration, 2 * second);
+            EXPECT_EQ(exitOf(fast), exit);
+        }
+}
+
+TEST_F(MusicAuthoringTest, ATempoChangeKeepsTimesOrBeatsAndNeverTheLengthOfClips)
+{
+    const int64_t second = TimelineCoordinates::kNanosecondsPerSecond;
+    for (const TimeBase base : {TimeBase::Absolute, TimeBase::Musical})
+        for (const bool follows : {true, false}) {
+            SCOPED_TRACE(::testing::Message() << timeBaseName(base).toStdString() << (follows ? " following" : " fixed"));
+            auto* segment = create(nullptr, "Music", Type::Segment);
+            ASSERT_TRUE(set(segment, "time", QJsonObject{{QStringLiteral("base"), timeBaseName(base)}}).success);
+            const auto clock = [&] { return segment->comp<VSegment>()->clock(); };
+            const auto stored = [&](double time) { return TimelineCoordinates::fromSeconds(time, clock()).value; };
+            auto* verse = create(segment, "Verse", Type::Track);
+            auto* chorus = create(segment, "Chorus", Type::Track);
+            place(verse, create(verse, "First", Type::Sound), stored(-0.5), 4 * second);
+            place(chorus, create(chorus, "Second", Type::Sound), stored(4.0), 4 * second);
+            if (!follows) moveMarker(segment, MarkerKind::Exit, stored(6.0));
+
+            const auto verseClips = verse->comp<VTrack>()->clips;
+            const auto chorusClips = chorus->comp<VTrack>()->clips;
+            for (const double tempo : {97.0, 240.0, 61.5}) {
+                SCOPED_TRACE(tempo);
+                expectReversible("change the tempo", [&] {
+                    ASSERT_TRUE(set(segment, "time", QJsonObject{{QStringLiteral("tempo"), tempo}}).success);
+                });
+                EXPECT_EQ(verse->comp<VTrack>()->clips, verseClips);
+                EXPECT_EQ(chorus->comp<VTrack>()->clips, chorusClips);
+                const double scale = base == TimeBase::Musical ? 120.0 / segment->comp<VSegment>()->time.tempo() : 1.0;
+                const auto at = [&](int64_t position) { return *TimelineCoordinates::toSeconds(position, clock()); };
+                EXPECT_NEAR(at(verseClips.items.front().start), -0.5 * scale, 1e-6);
+                EXPECT_NEAR(at(chorusClips.items.front().start), 4.0 * scale, 1e-6);
+                EXPECT_NEAR(at(exitOf(segment)), follows ? 4.0 * scale + 4.0 : 6.0 * scale, 1e-3);
+            }
+            expectReversible("change the time signature", [&] {
+                const int64_t exit = exitOf(segment);
+                ASSERT_TRUE(set(segment, "time", QJsonObject{{QStringLiteral("timeSignature"), QStringLiteral("7/8")}}).success);
+                EXPECT_EQ(chorus->comp<VTrack>()->clips, chorusClips);
+                EXPECT_EQ(exitOf(segment), exit);
+            });
+        }
+}
+
+TEST_F(MusicAuthoringTest, SwitchingTheTimeBaseMovesNothing)
+{
+    auto* segment = create(nullptr, "Music", Type::Segment);
+    auto* part = create(segment, "Part", Type::Track);
+    ASSERT_TRUE(set(segment, "time", QJsonObject{{QStringLiteral("tempo"), 97}}).success);
+    place(part, create(part, "Hit", Type::Sound), -333333333LL, 4123456789LL);
+    moveMarker(segment, MarkerKind::Exit, 3141592653LL);
+    const auto placed = [&] {
+        const auto clock = segment->comp<VSegment>()->clock();
+        const auto span = TimelineSemantics::clipSpan(part->comp<VTrack>()->clips.items.front(), clock);
+        return std::array{span.start, span.end - span.start,
+                          TimelineCoordinates::toNanoseconds(exitOf(segment), clock).value};
     };
-    const auto clip = [&]() -> const Clip& { return high->comp<VTrack>()->clips.items.front(); };
-    const double start = seconds(slow, clip().start);
-    const double duration = seconds(slow, clip().duration);
-    const int64_t exit = 4800;
-    moveMarker(fast, MarkerKind::Exit, exit);
-    ASSERT_EQ(manager().setClipboard({lead}, ProjectManager::ClipboardOp::Cut), 1);
-    expectReversible("cut and paste", [&] { ASSERT_EQ(manager().pasteClipboard(fast).size(), 1u); });
-    EXPECT_NEAR(seconds(fast, clip().start), start, 1e-3);
-    EXPECT_NEAR(seconds(fast, clip().duration), duration, 1e-3);
-    EXPECT_EQ(exitOf(fast), exit);
+    const auto original = placed();
+    const double halfTick = 0.5 * 60e9 / 97 / TimelineCoordinates::kPpq + 1;
+    for (const TimeBase base : {TimeBase::Musical, TimeBase::Absolute, TimeBase::Musical}) {
+        expectReversible("switch the base", [&] {
+            ASSERT_TRUE(set(segment, "time", QJsonObject{{QStringLiteral("base"), timeBaseName(base)}}).success);
+        });
+        EXPECT_NEAR(double(placed()[0]), double(original[0]), halfTick);
+        EXPECT_EQ(placed()[1], original[1]);
+        EXPECT_NEAR(double(placed()[2]), double(original[2]), halfTick);
+    }
+
+    const int64_t beat = part->comp<VTrack>()->clips.items.front().start;
+    ASSERT_TRUE(set(segment, "time", QJsonObject{{QStringLiteral("base"), QStringLiteral("Absolute")}}).success);
+    expectReversible("switch and change the tempo at once", [&] {
+        ASSERT_TRUE(set(segment, "time", QJsonObject{{QStringLiteral("tempo"), 194},
+                                                     {QStringLiteral("base"), QStringLiteral("Musical")}}).success);
+    });
+    EXPECT_EQ(part->comp<VTrack>()->clips.items.front().start, beat);
+    EXPECT_FALSE(set(segment, "time", QJsonObject{{QStringLiteral("base"), QStringLiteral("Bars")}}).success);
+    expectReopensUnchanged();
 }
 
 TEST_F(MusicAuthoringTest, AnnouncedLayerChangesAreTheOnesThatHappen)
@@ -1014,14 +1101,14 @@ TEST_F(MusicAuthoringTest, PartsPlacedOnATrackGetAClipOfTheirRealLength)
     auto* group = create(battle, "Group", Type::Container);
     auto* part = create(group, "Part", Type::Track);
     auto* hit = create(part, "Hit", Type::Sound);
-    place(part, hit, 0, 1920);
-    moveMarker(battle, MarkerKind::Exit, 3840);
+    constexpr int64_t expected = 2 * TimelineCoordinates::kNanosecondsPerSecond;
+    place(part, hit, 0, expected / 2);
+    moveMarker(battle, MarkerKind::Exit, expected);
     auto* seconds = create(nullptr, "Seconds", Type::Track);
     auto* fast = create(nullptr, "Fast", Type::Segment);
     ASSERT_TRUE(set(fast, "time", QJsonObject{{QStringLiteral("tempo"), 240}}).success);
     auto* bars = create(fast, "Bars", Type::Track);
     const auto lengthIn = [](const ProjectItem* track) { return track->comp<VTrack>()->clips.items.back().duration; };
-    constexpr int64_t expected = 2 * TimelineCoordinates::kNanosecondsPerSecond;
     expectReversible("move to a Track", [&] { ASSERT_TRUE(manager().moveItem(group, seconds)); });
     EXPECT_EQ(lengthIn(seconds), expected);
     ASSERT_TRUE(UndoRedoManager::instance().undo());
@@ -1029,7 +1116,7 @@ TEST_F(MusicAuthoringTest, PartsPlacedOnATrackGetAClipOfTheirRealLength)
     expectReversible("paste into a Track", [&] { ASSERT_EQ(manager().pasteClipboard(seconds).size(), 1u); });
     EXPECT_EQ(lengthIn(seconds), expected);
     expectReversible("move to a Track with another tempo", [&] { ASSERT_TRUE(manager().moveItem(group, bars)); });
-    EXPECT_EQ(lengthIn(bars), 7680);
+    EXPECT_EQ(lengthIn(bars), expected);
     group->comp<VSelection>()->selections.random.shared.entries.front().occurrences.front().repeat = 3;
     EXPECT_EQ(TimelineEditing::initialClipLength(*seconds, *group), 3 * expected);
 }
@@ -1039,9 +1126,9 @@ TEST_F(MusicAuthoringTest, PartsLeavingTogetherKeepTheSameExit)
     auto* battle = create(nullptr, "Battle", Type::Segment);
     auto* group = create(battle, "Group", Type::Container);
     std::vector<ProjectItem*> tracks;
-    for (const int64_t length : {7680, 1920, 3840}) {
+    for (const int64_t length : {4, 1, 2}) {
         tracks.push_back(create(group, "Part", Type::Track));
-        place(tracks.back(), create(tracks.back(), "Hit", Type::Sound), 0, length);
+        place(tracks.back(), create(tracks.back(), "Hit", Type::Sound), 0, length * TimelineCoordinates::kNanosecondsPerSecond);
     }
     const auto removed = TimelineEditing::removeMarker(
         &manager(), battle, bounds(battle).markers.find(MarkerKind::Exit)->markerGuid);
@@ -1049,6 +1136,23 @@ TEST_F(MusicAuthoringTest, PartsLeavingTogetherKeepTheSameExit)
     expectReversible("leave", [&] { ASSERT_TRUE(manager().moveItemToBucketRoot(group, QStringLiteral("Layers"))); });
     for (const ProjectItem* track : tracks)
         EXPECT_EQ(exitOf(track), 4 * TimelineCoordinates::kNanosecondsPerSecond);
+}
+
+TEST_F(MusicAuthoringTest, APartThatLeavesTakesTheExitItPlayedWith)
+{
+    const int64_t second = TimelineCoordinates::kNanosecondsPerSecond;
+    for (const TimeBase base : {TimeBase::Absolute, TimeBase::Musical}) {
+        SCOPED_TRACE(timeBaseName(base).toStdString());
+        auto* battle = create(nullptr, "Battle", Type::Segment);
+        ASSERT_TRUE(set(battle, "time", QJsonObject{{QStringLiteral("base"), timeBaseName(base)}}).success);
+        auto* longest = create(battle, "Long", Type::Track);
+        auto* shorter = create(battle, "Short", Type::Track);
+        place(longest, create(longest, "Hit", Type::Sound), 0, 8 * second);
+        place(shorter, create(shorter, "Hit", Type::Sound), 0, 2 * second);
+        expectReversible("leave", [&] { ASSERT_TRUE(manager().moveItemToBucketRoot(longest, QStringLiteral("Layers"))); });
+        EXPECT_EQ(exitOf(longest), 8 * second);
+        EXPECT_EQ(TimelineCoordinates::toNanoseconds(exitOf(battle), battle->comp<VSegment>()->clock()).value, 2 * second);
+    }
 }
 
 TEST_F(MusicAuthoringTest, ClipsFitTheListOfTheCurrentPlatform)
@@ -1059,8 +1163,8 @@ TEST_F(MusicAuthoringTest, ClipsFitTheListOfTheCurrentPlatform)
     ASSERT_TRUE(set(queue, "playType", 1).success);
     auto* intro = create(queue, "Intro", Type::Segment);
     auto* loop = create(queue, "Loop", Type::Segment);
-    moveMarker(intro, MarkerKind::Exit, 1920);
-    moveMarker(loop, MarkerKind::Exit, 7680);
+    moveMarker(intro, MarkerKind::Exit, TimelineCoordinates::kNanosecondsPerSecond);
+    moveMarker(loop, MarkerKind::Exit, 4 * TimelineCoordinates::kNanosecondsPerSecond);
     auto& tables = queue->comp<VSelection>()->selections.random;
     tables.platforms[*platform] = tables.shared;
     tables.platforms[*platform].removeMembers([&](const SelectionMember& member) { return member.childGuid == intro->guid(); });
@@ -1100,10 +1204,10 @@ TEST_F(MusicAuthoringTest, DefaultHandOversPlayOnlyWhereTheEngineWaitsForExit)
     auto* segment = create(queue, "Verse", Type::Segment);
     auto* track = create(segment, "Part", Type::Track);
     auto* hit = create(track, "Hit", Type::Sound);
-    place(track, hit, 0, 7680);
-    for (const auto& [exit, playable] : {std::pair{3840, false}, std::pair{7680, true}, std::pair{11520, true}}) {
+    place(track, hit, 0, 4 * TimelineCoordinates::kNanosecondsPerSecond);
+    for (const auto& [exit, playable] : {std::pair{2, false}, std::pair{4, true}, std::pair{6, true}}) {
         SCOPED_TRACE(exit);
-        moveMarker(segment, MarkerKind::Exit, exit);
+        moveMarker(segment, MarkerKind::Exit, exit * TimelineCoordinates::kNanosecondsPerSecond);
         for (const float fade : {0.0f, 1.0f}) {
             SCOPED_TRACE(fade);
             TransitionTableDef table = canonicalTransitionTable();
@@ -1729,7 +1833,9 @@ TEST_F(MusicAuthoringTest, CopiedPartsKeepTheTimingTheyWereCopiedWith)
     auto* lead = create(battle, "Lead", Type::Container);
     auto* high = create(lead, "High", Type::Track);
     auto* hit = create(high, "Hit", Type::Sound);
-    place(high, hit, 1920, 1920);
+    ASSERT_TRUE(set(battle, "time", QJsonObject{{QStringLiteral("base"), QStringLiteral("Musical")}}).success);
+    constexpr int64_t second = TimelineCoordinates::kNanosecondsPerSecond;
+    place(high, hit, 2 * TimelineCoordinates::kPpq, second);
     const auto removed = TimelineEditing::removeMarker(
         &manager(), battle, bounds(battle).markers.find(MarkerKind::Exit)->markerGuid);
     ASSERT_TRUE(removed.success);
@@ -1744,7 +1850,6 @@ TEST_F(MusicAuthoringTest, CopiedPartsKeepTheTimingTheyWereCopiedWith)
     });
     ASSERT_NE(pasted, nullptr);
     const auto* track = pasted->children().front().get();
-    constexpr int64_t second = TimelineCoordinates::kNanosecondsPerSecond;
     EXPECT_EQ(track->comp<VTrack>()->clips.items.front().start, second);
     EXPECT_EQ(track->comp<VTrack>()->clips.items.front().duration, second);
     EXPECT_EQ(exitOf(track), 2 * second);
@@ -1771,15 +1876,19 @@ TEST_F(MusicAuthoringTest, ActionsWaitForBarsOnlyWhereThePickupKeepsThemInPlace)
     auto* track = create(segment, "Part", Type::Track);
     auto* hit = create(track, "Hit", Type::Sound);
     auto* action = create(nullptr, "Go", Type::Action);
-    const int64_t beat = TimelineCoordinates::kPpq;
-    for (const auto& [pickup, timing, playable] : {
-             std::tuple{int64_t{0}, QuantizeTiming::NextBar, true},
-             std::tuple{beat / 2, QuantizeTiming::NextBeat, false},
-             std::tuple{beat, QuantizeTiming::NextBeat, true},
-             std::tuple{beat, QuantizeTiming::NextBar, false},
-             std::tuple{4 * beat, QuantizeTiming::NextBar, true}}) {
-        SCOPED_TRACE(pickup);
-        place(track, hit, -pickup, 8 * beat + pickup);
+    for (const auto& [base, pickup, timing, playable] : {
+             std::tuple{TimeBase::Musical, 0.0, QuantizeTiming::NextBar, true},
+             std::tuple{TimeBase::Musical, 0.5, QuantizeTiming::NextBeat, false},
+             std::tuple{TimeBase::Musical, 1.0, QuantizeTiming::NextBeat, true},
+             std::tuple{TimeBase::Musical, 1.0, QuantizeTiming::NextBar, false},
+             std::tuple{TimeBase::Absolute, 0.5, QuantizeTiming::NextBeat, false},
+             std::tuple{TimeBase::Absolute, 1.0, QuantizeTiming::NextBeat, true},
+             std::tuple{TimeBase::Absolute, 4.0, QuantizeTiming::NextBar, true}}) {
+        SCOPED_TRACE(::testing::Message() << timeBaseName(base).toStdString() << ' ' << pickup);
+        ASSERT_TRUE(set(segment, "time", QJsonObject{{QStringLiteral("base"), timeBaseName(base)}}).success);
+        const auto clock = segment->comp<VSegment>()->clock();
+        place(track, hit, TimelineCoordinates::fromSeconds(-pickup / 2.0, clock).value,
+              TimelineCoordinates::fromSeconds(4.0 + pickup / 2.0, {}).value);
         VActionStep step;
         step.type = VActionStep::Type::Stop;
         step.targetGuid = segment->guid();
@@ -1807,6 +1916,37 @@ TEST_F(MusicAuthoringTest, ActionsWaitForBarsOnlyWhereThePickupKeepsThemInPlace)
         const auto request = buildCurrentWorldSyncRequest(*manager().currentProject(), std::nullopt, &error);
         EXPECT_EQ(request != nullptr, playable) << error.toStdString();
     }
+}
+
+TEST_F(MusicAuthoringTest, TheTimeBaseLeavesThePackUnchanged)
+{
+    auto* segment = create(nullptr, "Music", Type::Segment);
+    auto* part = create(segment, "Part", Type::Track);
+    for (const auto& [start, length] : {std::pair{-0.5, 4.0}, std::pair{3.5, 4.0}, std::pair{8.0, 1.25}})
+        place(part, create(part, "Hit", Type::Sound), TimelineCoordinates::fromSeconds(start, {}).value,
+              TimelineCoordinates::fromSeconds(length, {}).value);
+    moveMarker(segment, MarkerKind::Exit, 8 * TimelineCoordinates::kNanosecondsPerSecond);
+    const auto packed = [&] {
+        std::vector<int64_t> positions;
+        QString error;
+        const auto request = buildCurrentWorldSyncRequest(*manager().currentProject(), std::nullopt, &error);
+        EXPECT_NE(request, nullptr) << error.toStdString();
+        if (!request) return positions;
+        for (const auto& node : request->project.nodes) {
+            for (const auto& clip : node.clips) {
+                positions.push_back(clip.time);
+                positions.push_back(clip.duration);
+            }
+            for (const auto& marker : node.markers) positions.push_back(marker.position);
+        }
+        return positions;
+    };
+    const auto byTime = packed();
+    ASSERT_TRUE(set(segment, "time", QJsonObject{{QStringLiteral("base"), QStringLiteral("Musical")}}).success);
+    EXPECT_EQ(packed(), byTime);
+    const int64_t beat = TimelineCoordinates::kPpq;
+    for (const int64_t expected : {int64_t{0}, 8 * beat, 17 * beat, beat * 5 / 2})
+        EXPECT_NE(std::find(byTime.begin(), byTime.end(), expected), byTime.end()) << expected;
 }
 
 TEST_F(MusicAuthoringTest, DeletingAllContentAtOnceLeavesExitWhereItWas)

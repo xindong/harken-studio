@@ -20,6 +20,7 @@
 #include <QMdiSubWindow>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMouseEvent>
 #include <QPainterPath>
 #include <QProgressBar>
 #include <QPushButton>
@@ -264,6 +265,13 @@ bool paintsControlSurface(const QWidget* widget)
         || qobject_cast<const QAbstractSlider*>(widget) || qobject_cast<const QAbstractScrollArea*>(widget)
         || qobject_cast<const QProgressBar*>(widget) || qobject_cast<const QGroupBox*>(widget)
         || qobject_cast<const QMenu*>(widget) || qobject_cast<const QTabWidget*>(widget);
+}
+
+bool hitsMenuHeading(const QObject* watched, const QMouseEvent& event)
+{
+    const auto* menu = qobject_cast<const QMenu*>(watched);
+    const QAction* action = menu ? menu->actionAt(event.position().toPoint()) : nullptr;
+    return action && action->isSeparator() && !action->text().isEmpty();
 }
 
 void refreshPalette(QWidget* widget, ThemeManager& manager, QStyle::State state)
@@ -521,6 +529,10 @@ void HarkenStyle::unpolish(QWidget* widget)
 
 bool HarkenStyle::eventFilter(QObject* watched, QEvent* event)
 {
+    // QMenu closes when a separator is clicked; a heading reads as text, so a stray click leaves the menu open.
+    if ((event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease)
+        && hitsMenuHeading(watched, *static_cast<QMouseEvent*>(event)))
+        return true;
     auto* widget = qobject_cast<QWidget*>(watched);
     if (widget) {
         bool refresh = false;
@@ -614,6 +626,23 @@ bool HarkenStyle::eventFilter(QObject* watched, QEvent* event)
     return QProxyStyle::eventFilter(watched, event);
 }
 
+// A heading divides its group from the rows above it, so a menu only has to call QMenu::addSection().
+QRect HarkenStyle::menuDividerRect(const QStyleOptionMenuItem& separator, const QWidget* widget) const
+{
+    QRect divider = separator.rect;
+    const auto line = theme().widgetAppearance().visual(widget, separator.state, u"separator");
+    divider.setHeight(line.size.height() + line.margin.top() + line.margin.bottom());
+    if (separator.text.isEmpty() || !widget) return divider;
+    const QAction* above = nullptr;
+    for (const QAction* action : widget->actions()) {
+        if (!action->isVisible()) continue;
+        if (action->isSeparator() && action->text() == separator.text) break;
+        above = action;
+    }
+    if (!above || (above->isSeparator() && above->text().isEmpty())) divider.setHeight(0);
+    return divider;
+}
+
 int HarkenStyle::styleHint(StyleHint hint, const QStyleOption* option,
                           const QWidget* widget,
                           QStyleHintReturn* returnData) const
@@ -624,6 +653,8 @@ int HarkenStyle::styleHint(StyleHint hint, const QStyleOption* option,
     }
     if (hint == SH_UnderlineShortcut || hint == SH_ComboBox_Popup)
         return 0;
+    if (hint == SH_Menu_SupportsSections)
+        return 1;
     if (hint == SH_RubberBand_Mask) {
         const auto* rubber = qstyleoption_cast<const QStyleOptionRubberBand*>(option);
         if (rubber && rubber->shape == QRubberBand::Rectangle)
@@ -708,6 +739,14 @@ QSize HarkenStyle::sizeFromContents(ContentsType type, const QStyleOption* optio
         const auto* item = qstyleoption_cast<const QStyleOptionMenuItem*>(option);
         if (item && item->menuItemType != QStyleOptionMenuItem::Separator)
             return QtControlSkin(theme().snapshot()).popupItemSize(*item, contentsSize, widget);
+        if (item) {
+            const int divider = menuDividerRect(*item, widget).height();
+            if (item->text.isEmpty()) return {contentsSize.width(), divider};
+            const auto section = theme().widgetAppearance().visual(widget, option->state, u"section");
+            const QSize title = QFontMetrics(section.font.resolve(item->font))
+                .size(Qt::TextSingleLine | Qt::TextShowMnemonic, item->text).grownBy(section.padding);
+            return {title.width(), divider + title.height()};
+        }
     }
     return QProxyStyle::sizeFromContents(type, option, contentsSize, widget);
 }
@@ -1160,7 +1199,18 @@ void HarkenStyle::drawControl(ControlElement element, const QStyleOption* option
             const auto itemVisual = theme().widgetAppearance().visual(widget, option->state,
                                                                        separator ? u"separator" : u"item");
             if (separator) {
-                paintVisual(painter, option->rect, itemVisual);
+                const QRect divider = menuDividerRect(*item, widget);
+                paintVisual(painter, divider, itemVisual, true);
+                if (item->text.isEmpty()) return;
+                const QRect title = option->rect.adjusted(0, divider.height(), 0, 0);
+                const auto section = theme().widgetAppearance().visual(widget, option->state, u"section");
+                painter->save();
+                painter->setFont(section.font.resolve(item->font));
+                painter->setPen(section.foreground);
+                painter->drawText(visualRect(option->direction, option->rect, title.marginsRemoved(section.padding)),
+                    visualAlignment(option->direction, Qt::AlignLeft) | Qt::AlignVCenter
+                        | Qt::TextSingleLine | Qt::TextHideMnemonic, item->text);
+                painter->restore();
             } else {
                 QStyleOptionMenuItem copy = *item;
                 configurePalette(copy.palette, itemVisual);

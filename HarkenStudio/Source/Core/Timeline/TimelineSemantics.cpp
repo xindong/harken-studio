@@ -171,8 +171,8 @@ TimelineSemanticsResult resolveTrack(const ProjectItem& track,
     TimelineSemanticsResult result = TimelineSemantics::contentBounds(
         timeline->clips, time);
     if (!result) return result;
-    const Marker* exit = timeline->markers.find(MarkerKind::Exit);
-    result.nominal = {0, exit ? exit->position : std::max<int64_t>(0, result.content.end)};
+    result.nominal = {0, TimelineSemantics::exitPoint(*timeline,
+        timeline->clips.empty() ? std::nullopt : std::optional(result.content), time)};
     result.pickup = std::max<int64_t>(0, -result.content.start);
     result.tail = std::max<int64_t>(0, result.content.end - result.nominal.end);
     return result;
@@ -186,8 +186,7 @@ TimelineSemanticsResult resolveSegment(const ProjectItem& segment,
         return TimelineSemanticsResult::unknown(graphValidity.error,
                                                 graphValidity.message);
     const VSegment* timeline = segment.comp<VSegment>();
-    TimelineSpan content;
-    bool hasContent = false;
+    std::optional<TimelineSpan> content;
     const SegmentTimeSpec clock = timeline->clock();
     std::vector<const VTrack*> parts;
     PartLayer::visitPartTracks(segment, [&parts](const ProjectItem& track) {
@@ -198,27 +197,20 @@ TimelineSemanticsResult resolveSegment(const ProjectItem& segment,
             trackTimeline->clips, clock);
         if (!track) return track;
         if (trackTimeline->clips.empty()) continue;
-        if (!hasContent) {
-            content = track.content;
-            hasContent = true;
-        } else {
-            content.start = std::min(content.start, track.content.start);
-            content.end = std::max(content.end, track.content.end);
-        }
+        content = content ? TimelineSpan{std::min(content->start, track.content.start),
+                                         std::max(content->end, track.content.end)}
+                          : track.content;
     }
-    if (!hasContent) content = {0, 0};
+    TimelineSemanticsResult result;
+    result.content = content.value_or(TimelineSpan{});
     const TimelineValidation contentValidity = validateSpan(
-        content, TimelineError::CoordinateOverflow,
+        result.content, TimelineError::CoordinateOverflow,
         QStringLiteral("Content span is inverted"));
     if (!contentValidity)
         return TimelineSemanticsResult::unknown(contentValidity.error,
                                                 contentValidity.message);
 
-    const Marker* exit = timeline->markers.find(MarkerKind::Exit);
-    TimelineSemanticsResult result;
-    result.time = clock;
-    result.content = content;
-    result.nominal = {0, exit ? exit->position : std::max<int64_t>(0, content.end)};
+    result.nominal = {0, TimelineSemantics::exitPoint(*timeline, content, clock)};
     const TimelineValidation nominalValidity = validateSpan(
         result.nominal, TimelineError::MarkerOrder,
         QStringLiteral("Nominal start must not exceed nominal end"));
@@ -226,13 +218,13 @@ TimelineSemanticsResult resolveSegment(const ProjectItem& segment,
         return TimelineSemanticsResult::unknown(nominalValidity.error,
                                                 nominalValidity.message);
     result.validation = TimelineValidation::success();
-    if (content.start < result.nominal.start
-        && !checkedDistance(result.nominal.start, content.start, &result.pickup))
+    if (result.content.start < result.nominal.start
+        && !checkedDistance(result.nominal.start, result.content.start, &result.pickup))
         return TimelineSemanticsResult::unknown(
             TimelineError::CoordinateOverflow,
             QStringLiteral("Pickup duration overflows"));
-    if (content.end > result.nominal.end
-        && !checkedDistance(content.end, result.nominal.end, &result.tail))
+    if (result.content.end > result.nominal.end
+        && !checkedDistance(result.content.end, result.nominal.end, &result.tail))
         return TimelineSemanticsResult::unknown(
             TimelineError::CoordinateOverflow,
             QStringLiteral("Tail duration overflows"));
@@ -251,6 +243,22 @@ TimelineSemanticsResult TimelineSemanticsResult::unknown(TimelineError error,
 
 namespace TimelineSemantics {
 
+TimelineSpan clipSpan(const Clip& clip, const SegmentTimeSpec& time)
+{
+    const int64_t start = TimelineCoordinates::toNanoseconds(clip.start, time).value;
+    return {start, start > std::numeric_limits<int64_t>::max() - clip.duration
+        ? std::numeric_limits<int64_t>::max() : start + clip.duration};
+}
+
+int64_t exitPoint(const TimelineBounds& bounds, const std::optional<TimelineSpan>& content,
+                  const SegmentTimeSpec& time)
+{
+    const Marker* exit = bounds.markers.find(MarkerKind::Exit);
+    if (exit && !(bounds.exitFollowsContent && content))
+        return TimelineCoordinates::toNanoseconds(exit->position, time).value;
+    return content ? std::max<int64_t>(0, content->end) : 0;
+}
+
 TimelineSemanticsResult contentBounds(const ClipLedger& clips,
                                       const SegmentTimeSpec& time)
 {
@@ -264,13 +272,16 @@ TimelineSemanticsResult contentBounds(const ClipLedger& clips,
 
     TimelineSemanticsResult result;
     result.validation = TimelineValidation::success();
-    result.time = time;
     if (clips.empty()) return result;
-    result.content.start = clips.items.front().start;
-    result.content.end = clips.items.front().start + clips.items.front().duration;
+    result.content = clipSpan(clips.items.front(), time);
     for (const Clip& clip : clips.items) {
-        result.content.start = std::min(result.content.start, clip.start);
-        result.content.end = std::max(result.content.end, clip.start + clip.duration);
+        const CoordinateResult start = TimelineCoordinates::toNanoseconds(clip.start, time);
+        if (!start)
+            return TimelineSemanticsResult::unknown(start.validation.error,
+                                                    start.validation.message);
+        const TimelineSpan span = clipSpan(clip, time);
+        result.content = {std::min(result.content.start, span.start),
+                          std::max(result.content.end, span.end)};
     }
     const TimelineValidation spanValidity = validateSpan(
         result.content, TimelineError::CoordinateOverflow,
@@ -282,10 +293,8 @@ TimelineSemanticsResult contentBounds(const ClipLedger& clips,
     return result;
 }
 
-std::vector<TimelineSpan> overlapRegions(const ClipLedger& clips)
+std::vector<TimelineSpan> overlapRegions(const std::vector<TimelineSpan>& clips)
 {
-    if (!clips.validateStructure()) return {};
-
     struct Event
     {
         int64_t position = 0;
@@ -293,10 +302,10 @@ std::vector<TimelineSpan> overlapRegions(const ClipLedger& clips)
     };
 
     std::vector<Event> events;
-    events.reserve(clips.items.size() * 2);
-    for (const Clip& clip : clips.items) {
+    events.reserve(clips.size() * 2);
+    for (const TimelineSpan& clip : clips) {
         events.push_back({clip.start, 1});
-        events.push_back({clip.start + clip.duration, -1});
+        events.push_back({clip.end, -1});
     }
     std::sort(events.begin(), events.end(), [](const Event& left, const Event& right) {
         return left.position < right.position;
@@ -338,7 +347,7 @@ TimelineSemanticsResult nominalSpanOf(const ProjectItem& item,
         if (!segment) return resolveTrack(item, resolve, {});
         const TimelineSemanticsResult owner = resolveSegment(*segment, resolve);
         if (!owner) return owner;
-        TimelineSemanticsResult part = resolveTrack(item, resolve, owner.time);
+        TimelineSemanticsResult part = resolveTrack(item, resolve, segment->comp<VSegment>()->clock());
         if (!part) return part;
         part.nominal = owner.nominal;
         part.tail = std::max<int64_t>(0, part.content.end - part.nominal.end);
@@ -361,32 +370,16 @@ QString formatConciseNumber(double value)
     return text;
 }
 
-QString formatReadableCoordinate(int64_t coordinate, const SegmentTimeSpec& time)
+QString formatBeats(int64_t nanoseconds, const SegmentTimeSpec& clock)
 {
-    if (time.domain == TimelineDomain::Musical) {
-        const auto beats = TimelineCoordinates::ticksToBeats(coordinate);
-        return beats ? QObject::tr("%1 beats").arg(formatConciseNumber(*beats))
-                     : QObject::tr("Unknown");
-    }
-    const auto seconds = TimelineCoordinates::toSeconds(coordinate, time);
-    return seconds ? QObject::tr("%1 s").arg(formatConciseNumber(*seconds))
-                   : QObject::tr("Unknown");
+    const CoordinateResult ticks = TimelineCoordinates::nanosecondsToTicks(nanoseconds, clock);
+    return ticks ? QObject::tr("%1 beats").arg(formatConciseNumber(*TimelineCoordinates::ticksToBeats(ticks.value)))
+                 : QObject::tr("Unknown");
 }
 
-int64_t coordinateUnitFor(const SegmentTimeSpec& spec)
+int64_t ticksPerBeat(const SegmentTimeSpec& clock)
 {
-    if (spec.domain != TimelineDomain::Musical)
-        return TimelineCoordinates::kNanosecondsPerSecond;
-    const int32_t denominator = spec.meterMap.empty()
-        ? 4 : spec.meterMap.front().denominator;
-    return (TimelineCoordinates::kPpq * 4) / denominator;
-}
-
-int64_t snapGridFor(const SegmentTimeSpec& spec)
-{
-    if (spec.domain == TimelineDomain::Musical)
-        return std::max<int64_t>(1, coordinateUnitFor(spec));
-    return TimelineCoordinates::kNanosecondsPerSecond;
+    return (TimelineCoordinates::kPpq * 4) / clock.denominator;
 }
 
 TimelineValidation validateProjectTimelineIdentities(

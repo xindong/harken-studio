@@ -105,16 +105,15 @@ public:
     QUuid clipGuid(int laneIndex, int clipIndex) const;
     QUuid clipTargetGuid(int laneIndex, int clipIndex) const;
     ProjectItem* clipTarget(int laneIndex, int clipIndex) const;
+    // Every coordinate of the panel is in nanoseconds from Entry, whatever unit the timeline stores.
     int64_t clipStart(int laneIndex, int clipIndex) const;
     int64_t clipDuration(int laneIndex, int clipIndex) const;
     std::optional<int64_t> clipSourceDuration(int laneIndex, int clipIndex) const;
-    std::optional<int64_t> sourceDuration(const ProjectItem* target, int laneIndex) const;
     QSet<QUuid> selectedClipGuids() const;
     QUuid selectedClipAnchor() const;
     int findLaneOfClip(const QUuid& guid) const;
     int findClipIndex(int laneIndex, const QUuid& guid) const;
     double zoomPercent() const;
-    double pixelsPerUnit() const;
     int pixelOrigin() const;
     int timelineViewportWidth() const;
     QRect laneViewportRect() const;
@@ -157,15 +156,19 @@ public:
     QString lastInteractionError() const { return lastInteractionError_; }
     bool canDrillBack() const { return !drillPath_.empty(); }
     int drillDepth() const { return static_cast<int>(drillPath_.size()); }
-    QString formatCoordinate(int laneIndex, int64_t coordinate) const;
+    QString formatCoordinate(int64_t coordinate) const;
+    double typedPosition(int64_t coordinate) const;
+    double typedPositionLimit() const;
+    double typedPositionStep() const;
+    QString typedPositionSuffix() const;
+    std::optional<int64_t> coordinateOfTyped(double value) const;
     int64_t coordinateAtPixel(int laneIndex, double pixel) const;
     double pixelAtCoordinate(int laneIndex, int64_t coordinate) const;
     int64_t coordinateAtViewportPixel(int laneIndex, double pixel) const;
     double viewportPositionAtCoordinate(int laneIndex, int64_t coordinate) const;
     int viewportPixelAtCoordinate(int laneIndex, int64_t coordinate) const;
     std::optional<int64_t> emergenceCoordinate(int laneIndex, int clipIndex) const;
-    SegmentTimeSpec effectiveTimeSpec(int laneIndex) const;
-    TimelineDomain timelineDomain() const;
+    SegmentTimeSpec timeSpec() const;
     const TimelineBounds* bounds() const;
     bool exitFollowsContent() const;
     bool setExitFollowsContent(bool follows);
@@ -222,6 +225,7 @@ public:
                     bool disableSnap = false);
     bool deleteClip(int laneIndex, const QUuid& clipGuid);
     bool setTime(const TimeSettings& settings);
+    bool setTimeBase(TimeBase base);
     bool addMarker(MarkerKind kind, int64_t position, const QString& name = {});
     bool moveMarker(const QUuid& markerGuid, int64_t position, bool disableSnap = false);
     bool renameMarker(const QUuid& markerGuid, const QString& name);
@@ -237,6 +241,7 @@ public:
     bool revealClip(const QUuid& clipGuid);
     bool revealMarker(const QUuid& markerGuid);
     bool inspectItem(ProjectItem* item, const PlacementContext& context);
+    int64_t storableCoordinate(int64_t coordinate) const;
     int64_t snapCoordinate(int laneIndex, int64_t coordinate,
                            bool disableSnap, bool* ok = nullptr,
                            const QSet<QUuid>& excludedClips = {}) const;
@@ -248,7 +253,7 @@ public:
     void refreshStatusBar();
     void rejectInteraction(const QString& error);
     bool commitTimelineActions(std::vector<ActionResult> results, const QString& undoText);
-    bool commitClipMoves(const std::vector<TimelineEditing::ClipMove>& moves);
+    bool commitClipMoves(std::vector<TimelineEditing::ClipMove> moves);
     void setStatusMessage(const QString& text, bool error = false);
     static int minimumZoomPercent();
 
@@ -335,6 +340,9 @@ private:
     int64_t previewedOrigin() const;
     std::optional<int64_t> previewedExit() const;
     void followOrigin();
+    void followTempo();
+    int64_t storedPosition(int64_t coordinate) const;
+    int64_t originShiftSince(int64_t origin) const;
     std::vector<TimelineLane> currentLanes() const;
     void setLanes(std::vector<TimelineLane> lanes);
     void revealLane(int index);
@@ -398,6 +406,7 @@ private:
     std::optional<TimelineSpan> heldView_;
     mutable std::optional<double> heldSpan_;
     int64_t followedOrigin_ = 0;
+    SegmentTimeSpec followedTime_;
     mutable QHash<QUuid, ProjectItem*> clipTargets_;
     mutable std::optional<AxesCache> axesCache_;
     AxisMode axisMode_ = AxisMode::SecondsWithMeasureBeats;

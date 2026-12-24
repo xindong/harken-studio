@@ -123,22 +123,24 @@ inline QJsonObject setItemPropertySchema()
                 {QStringLiteral("type"), QStringLiteral("number")}, {QStringLiteral("minimum"), 0}}},
             {QStringLiteral("clips"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("object")},
-                {QStringLiteral("description"), QStringLiteral("Track clips with rows and occurrenceOrdinalHighWater. Start is measured from the Entry Point, so it may be negative. Inside a Segment, start and duration are ticks at 960 PPQ of that Segment; elsewhere they are nanoseconds. Duration is positive and is the only clip length.")},
+                {QStringLiteral("description"), QStringLiteral("Track clips with rows and occurrenceOrdinalHighWater. Start is measured from the Entry Point, so it may be negative. It is in nanoseconds, or in ticks at 960 PPQ inside a Segment whose time base is Musical. Duration is positive, always in nanoseconds, and is the only clip length.")},
                 {QStringLiteral("required"), QJsonArray{
                     QStringLiteral("rows"), QStringLiteral("occurrenceOrdinalHighWater")}}}},
             {QStringLiteral("markers"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("array")},
-                {QStringLiteral("description"), QStringLiteral("Entry and Exit markers of a Segment, or of a Track outside Segments, with markerGuid, kind, name and position. Positions use the timeline's own unit: ticks at 960 PPQ for a Segment, nanoseconds for a Track. The Entry marker is the zero point: writing another Entry position moves the zero point there and shifts everything else. Without an Entry marker the zero point is the start of the content. Changing or removing Exit stops it from following the content. Exit must not come before Entry. Custom marker authoring is hidden.")}}},
+                {QStringLiteral("description"), QStringLiteral("Entry and Exit markers of a Segment, or of a Track outside Segments, with markerGuid, kind, name and position. Positions are in nanoseconds, or in ticks at 960 PPQ in a Segment whose time base is Musical. The Entry marker is the zero point: writing another Entry position moves the zero point there and shifts everything else. Without an Entry marker the zero point is the start of the content. Changing or removing Exit stops it from following the content. Exit must not come before Entry. Custom marker authoring is hidden.")}}},
             {QStringLiteral("exitFollowsContent"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("boolean")},
                 {QStringLiteral("description"), QStringLiteral("Whether Exit stays at the end of the content of a Segment, or of a Track outside Segments, after every edit.")}}},
             {QStringLiteral("time"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("object")},
-                {QStringLiteral("description"), QStringLiteral("Tempo and time signature of a Segment: tempo in quarter notes per minute, timeSignature as \"4/4\". Leave one out to keep it. Clip and marker ticks are kept.")},
+                {QStringLiteral("description"), QStringLiteral("Tempo, time signature and time base of a Segment: tempo in quarter notes per minute, timeSignature as \"4/4\", base as Absolute or Musical. Leave one out to keep it. When the tempo changes, clip starts and markers keep their time with base Absolute and their beat with base Musical; clips keep their length in both. Changing the base moves nothing and converts the stored positions; given together with a tempo, the base applies first.")},
                 {QStringLiteral("properties"), QJsonObject{
                     {QStringLiteral("tempo"), QJsonObject{{QStringLiteral("type"), QStringLiteral("number")},
                         {QStringLiteral("minimum"), 1}, {QStringLiteral("maximum"), 999}}},
-                    {QStringLiteral("timeSignature"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}}}}}},
+                    {QStringLiteral("timeSignature"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
+                    {QStringLiteral("base"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
+                        {QStringLiteral("enum"), QJsonArray{QStringLiteral("Absolute"), QStringLiteral("Musical")}}}}}}}},
             {QStringLiteral("transitions"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("object")},
                 {QStringLiteral("description"), QStringLiteral("Transition rules {rules}, used by a Queue outside Segments and by a Match Container with Live response; other Containers keep theirs, but refuse edits. source and target are \"Any\", \"None\" (nothing plays) or the GUID of a direct child; the most specific rule wins, source first. Any to Any is the default rule and always exists; None to None is not allowed. exitAt: Immediate, NextBeat, NextMeasure or ExitPoint; leave it out to follow the default, ExitPoint outside Segments and NextBeat inside. enterAt: EntryPoint or SamePosition. postExit plays the source after its Exit Point, preEntry the target before its Entry Point. whenLate: Postpone moves the sync point back until the target fits, StayOnTime keeps it. An option that cannot be met at playback becomes Immediate or EntryPoint. Fields that never apply are locked: a Queue always uses ExitPoint and EntryPoint, a Container inside a Segment always SamePosition, a None endpoint has no fade or tail of its own, and whenLate needs something to wait for; effectiveTransitions lists what each rule does.")}}},

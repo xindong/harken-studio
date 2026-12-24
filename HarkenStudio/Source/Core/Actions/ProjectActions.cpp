@@ -1932,18 +1932,22 @@ ActionResult handleSelectionItemProperty(ProjectManager* projectManager, Project
 ActionResult handleTimeItemProperty(ProjectManager* projectManager, ProjectItem* item,
                                     const QJsonObject& value, const QObject* originator)
 {
-    static const QSet<QString> fields{QStringLiteral("tempo"), QStringLiteral("timeSignature")};
+    static const QSet<QString> fields{QStringLiteral("tempo"), QStringLiteral("timeSignature"), QStringLiteral("base")};
     const QStringList keys = value.keys();
     if (keys.isEmpty() || std::any_of(keys.begin(), keys.end(), [](const QString& key) { return !fields.contains(key); }))
         return {false, {}, CommandError::kInvalidArguments,
-                "Property 'time' takes tempo, timeSignature or both"};
+                "Property 'time' takes one or more of tempo, timeSignature and base"};
     const TimeSettings current = item->comp<VSegment>()->time;
+    const auto base = timeBaseNamed(value.value(QStringLiteral("base")).toString(timeBaseName(current.base)));
+    if (!base)
+        return {false, {}, CommandError::kInvalidArguments, "The time base must be Absolute or Musical"};
     const auto signature = value.value(QStringLiteral("timeSignature"))
         .toString(current.timeSignature()).split(QLatin1Char('/'));
     const QJsonValue tempo = value.value(QStringLiteral("tempo"));
-    const auto settings = signature.size() != 2 || !(tempo.isUndefined() || tempo.isDouble()) ? std::nullopt
+    auto settings = signature.size() != 2 || !(tempo.isUndefined() || tempo.isDouble()) ? std::nullopt
         : tempo.isDouble() ? TimeSettings::fromTempo(tempo.toDouble(), signature[0].toInt(), signature[1].toInt())
         : std::optional(TimeSettings{current.microsecondsPerQuarter, signature[0].toInt(), signature[1].toInt()});
+    if (settings) settings->base = *base;
     return TimelineEditing::setTime(projectManager, item, settings.value_or(TimeSettings{0, 0, 0}), originator);
 }
 
