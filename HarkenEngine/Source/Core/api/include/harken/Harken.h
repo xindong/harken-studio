@@ -2542,6 +2542,9 @@ typedef struct VnActionFiringInfo {
     uint32_t livePlayableCount;
 } VnActionFiringInfo;
 
+/* If a step of an accepted Action fails with -301 (VN_BACKPRESSURE) due to
+ * insufficient capacity or a missed deadline, the step is terminal and this
+ * result must not be used to retry the entire Action. */
 typedef struct VnActionStepResult {
     uint32_t structSize;
     VnActionStepState state;

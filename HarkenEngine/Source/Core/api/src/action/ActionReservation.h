@@ -70,6 +70,10 @@ bool CommitQueueEntryDecisionOwner(harken::Engine& engine,
 bool ReleaseInitialQueueEntryDecisionOwners(
     harken::Engine& engine, harken::ActionFiringHandle root) noexcept;
 
+// Withdrawn entries can leave gaps, so the first slot does not identify the root.
+bool HasInitialQueueEntryDecisionOwners(
+    const harken::Engine& engine, harken::ActionFiringHandle root) noexcept;
+
 bool ReleaseInitialQueueEntryDecisionOwners(
     ImmediateActionPlan& plan) noexcept;
 

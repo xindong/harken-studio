@@ -21,6 +21,7 @@
 #include <cassert>
 #include <cmath>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 namespace harken {
@@ -238,14 +239,14 @@ VariableServiceV1::VariableServiceV1(
     std::uint32_t maxPropertiesPerCurrentSlice,
     std::uint32_t /*maxActionDefinitions*/,
     LogicCommitCoordinator& commits, TransportEpochOwner& transport,
-    VariableSliceTable& slices, ScheduledTransactionPool& timeline,
+    VariableSliceTable& slices, Engine& engine,
     std::uint64_t readCutCapacity, std::uint32_t timelineReadUseCapacity,
     std::uint32_t withdrawalSliceCapacity)
     : overridesPerEmitter_(overridesPerEmitter),
       censusLimit_(maxPropertiesPerCurrentSlice <= kVariableSliceTargetHardLimit
                       ? maxPropertiesPerCurrentSlice : 0),
       commits_(commits),
-      transport_(transport), slices_(slices), timeline_(timeline) {
+      transport_(transport), slices_(slices), engine_(engine), timeline_(engine.timelinePool) {
     censusScratch_.reserve(censusLimit_);
     definitions_.reserve(kVariableTransactionBaseline);
     queryHistoryCapacity_ = kVariableHistoryCapacity;
@@ -3103,18 +3104,20 @@ void VariableServiceV1::SetSliceRampSuppressed(
 
 std::uint64_t VariableServiceV1::ExpectedFrame(const WriteRow& row,
     std::uint64_t nextOpenFrame) const noexcept {
-    return row.state == RowState::PageCommitted || row.placementHeld
+    // Applied sources retain their actual frame even after the calendar advances.
+    return row.state == RowState::PageCommitted || row.state == RowState::Terminal || row.placementHeld
         ? row.committedFrame : std::max(row.requestedFrame, nextOpenFrame);
+}
+
+auto VariableServiceV1::ReadCutOrder(const WriteRow& row, std::uint64_t nextOpenFrame) const noexcept {
+    return std::tuple{ExpectedFrame(row, nextOpenFrame), row.ticket.sequence, row.executionOrdinal};
 }
 
 bool VariableServiceV1::ExpectedPrecedes(const WriteRow& prior, const WriteRow& row,
     std::uint64_t nextOpenFrame) const noexcept {
-    const auto left = ExpectedFrame(prior, nextOpenFrame);
-    const auto right = ExpectedFrame(row, nextOpenFrame);
-    if (left != right) return left < right;
-    if (prior.ticket.sequence != row.ticket.sequence) return prior.ticket.sequence < row.ticket.sequence;
-    if (prior.executionOrdinal != row.executionOrdinal) return prior.executionOrdinal < row.executionOrdinal;
-    return prior.bankOrdinal < row.bankOrdinal;
+    const auto left = ReadCutOrder(prior, nextOpenFrame);
+    const auto right = ReadCutOrder(row, nextOpenFrame);
+    return left != right ? left < right : prior.bankOrdinal < row.bankOrdinal;
 }
 
 bool VariableServiceV1::GroupsDepend(Engine& engine, WriteRow& prior, WriteRow& row) noexcept {
@@ -4575,10 +4578,9 @@ bool VariableServiceV1::CaptureReadCutImpl(
     const VariableScopeKey scope{VariableScopeV1::Emitter,
         static_cast<std::uint32_t>(emitter), static_cast<std::uint32_t>(emitter >> 32)};
     const auto* bank = emitter == 0 ? nullptr : FindEmitterBank(scope);
-    const auto frameOf = [](const WriteRow& row) {
-        return row.state == RowState::PageCommitted || row.placementHeld ? row.committedFrame : row.requestedFrame;
-    };
-    const auto sequenceOf = [](const WriteRow& row) { return row.ticket.sequence; };
+    // A provisional immediate read can precede the first open page. Keep
+    // requested writes visible there and use the scheduling floor only for ordering.
+    const auto nextOpenFrame = EarliestReadCutFrame(engine_);
     const auto included = [&](const WriteRow& row) {
         return row.used || (row.reserved && privateIssue != nullptr &&
             row.preparedIssue.SameReservation(*privateIssue) && IsPreparedActionOrderActive(row.preparedIssue));
@@ -4611,13 +4613,12 @@ bool VariableServiceV1::CaptureReadCutImpl(
         for (const auto& row : history_) {
             if (!included(row) || row.state == RowState::Terminal ||
                 row.world != cut.world || row.transport != cut.transport || row.variableId != value.variableId ||
-                row.requestedFrame > executeFrame || frameOf(row) > executeFrame ||
+                row.requestedFrame > executeFrame || ExpectedFrame(row, 0) > executeFrame ||
                 (row.scope.scope != VariableScopeV1::Global && (emitter == 0 || !ScopeEqual(row.scope, scope)))) continue;
-            const auto seq = sequenceOf(row);
+            const auto seq = row.ticket.sequence;
             if (seq > sequence || (seq == sequence && row.executionOrdinal >= executionOrdinalExclusive)) continue;
-            if (winner == nullptr || frameOf(row) > frameOf(*winner) ||
-                (frameOf(row) == frameOf(*winner) && (seq > sequenceOf(*winner) ||
-                    (seq == sequenceOf(*winner) && row.executionOrdinal > winner->executionOrdinal)))) winner = &row;
+            if (winner == nullptr || ReadCutOrder(row, nextOpenFrame) > ReadCutOrder(*winner, nextOpenFrame))
+                winner = &row;
         }
         if (winner == nullptr) continue;
         value.value = winner->value;
@@ -4631,7 +4632,7 @@ bool VariableServiceV1::CaptureReadCutImpl(
             }
         }
         const auto historySlot = history_.IndexOf(leader);
-        value.source = {historySlot, historyGenerations_[historySlot], sequenceOf(*leader)};
+        value.source = {historySlot, historyGenerations_[historySlot], leader->ticket.sequence};
     }
     cut.state.store(ReadCutState::Capturing, std::memory_order_release);
     capturingCuts_.insert(std::lower_bound(capturingCuts_.begin(), capturingCuts_.end(), slot), slot);
@@ -4693,10 +4694,7 @@ bool VariableServiceV1::RebuildPendingReadCut(ReadCutRow& cut, std::uint64_t log
     cut.executeFrame = logicalFrame;
     const VariableScopeKey scope{VariableScopeV1::Emitter,
         static_cast<std::uint32_t>(cut.emitter), static_cast<std::uint32_t>(cut.emitter >> 32)};
-    const auto frameOf = [](const WriteRow& row) {
-        return row.state == RowState::PageCommitted || row.state == RowState::Terminal || row.placementHeld
-            ? row.committedFrame : row.requestedFrame;
-    };
+    const auto nextOpenFrame = EarliestReadCutFrame(engine_);
     for (std::uint32_t index = 0; index < cut.valueCount; ++index) {
         auto& value = cut.values[index];
         value.value = value.baselineValue;
@@ -4708,11 +4706,9 @@ bool VariableServiceV1::RebuildPendingReadCut(ReadCutRow& cut, std::uint64_t log
             if (!cut.candidatePins.test(slot)) continue;
             const auto& row = history_[slot];
             if (row.variableId != value.variableId || row.requestedFrame > logicalFrame ||
-                frameOf(row) > logicalFrame ||
+                ExpectedFrame(row, 0) > logicalFrame ||
                 (row.scope.scope != VariableScopeV1::Global && (cut.emitter == 0 || !ScopeEqual(row.scope, scope)))) continue;
-            if (winner == nullptr || frameOf(row) > frameOf(*winner) ||
-                (frameOf(row) == frameOf(*winner) && (row.ticket.sequence > winner->ticket.sequence ||
-                    (row.ticket.sequence == winner->ticket.sequence && row.executionOrdinal > winner->executionOrdinal))))
+            if (winner == nullptr || ReadCutOrder(row, nextOpenFrame) > ReadCutOrder(*winner, nextOpenFrame))
                 winner = &row;
         }
         if (winner == nullptr) continue;
@@ -4816,15 +4812,7 @@ bool VariableServiceV1::ValidateReadCutPublication(VariableReadCutRef ref,
     // Reordering private writes during placement must rebuild the captured image.
     const VariableScopeKey scope{VariableScopeV1::Emitter,
         static_cast<std::uint32_t>(cut->emitter), static_cast<std::uint32_t>(cut->emitter >> 32)};
-    const auto frameOf = [](const WriteRow& row) {
-        return row.state == RowState::PageCommitted || row.state == RowState::Terminal || row.placementHeld
-            ? row.committedFrame : row.requestedFrame;
-    };
-    const auto newer = [&](const WriteRow& a, const WriteRow& b) {
-        if (frameOf(a) != frameOf(b)) return frameOf(a) > frameOf(b);
-        if (a.ticket.sequence != b.ticket.sequence) return a.ticket.sequence > b.ticket.sequence;
-        return a.executionOrdinal > b.executionOrdinal;
-    };
+    const auto nextOpenFrame = EarliestReadCutFrame(engine_);
     for (std::uint32_t index = 0; index < cut->valueCount; ++index) {
         const auto& value = cut->values[index];
         if (!value.read) continue;
@@ -4836,13 +4824,15 @@ bool VariableServiceV1::ValidateReadCutPublication(VariableReadCutRef ref,
             if (cut->pendingPlacement && !cut->candidatePins.test(history_.IndexOf(&row)))
                 continue;
             if ((!row.used && !privateRow) || row.world != cut->world || row.transport != cut->transport ||
-                row.variableId != value.variableId || row.requestedFrame > finalFrame || frameOf(row) > finalFrame ||
+                row.variableId != value.variableId || row.requestedFrame > finalFrame ||
+                ExpectedFrame(row, 0) > finalFrame ||
                 (row.scope.scope != VariableScopeV1::Global && (cut->emitter == 0 || !ScopeEqual(row.scope, scope))) ||
                 row.ticket.sequence > cut->sequence ||
                 (row.ticket.sequence == cut->sequence && row.executionOrdinal >= cut->executionOrdinalExclusive)) continue;
             if (row.state == RowState::Terminal &&
                 (row.finalOutcome != VariableOutcomeKind::Applied || row.bankOrdinal <= value.baselineOrdinal)) continue;
-            if (winner == nullptr || newer(row, *winner)) winner = &row;
+            if (winner == nullptr || ReadCutOrder(row, nextOpenFrame) > ReadCutOrder(*winner, nextOpenFrame))
+                winner = &row;
         }
         if (winner != original && (winner == nullptr || original == nullptr || winner->batchId == 0 ||
             winner->batchId != original->batchId)) return false;
@@ -6259,6 +6249,9 @@ void VariableServiceV1::AcknowledgeFinishedTimelineReadUses(std::uint64_t comple
 }
 
 void VariableServiceV1::ObserveAppliedWriteForReadCuts(const WriteRow& applied) noexcept {
+    if (capturingCuts_.empty()) return;
+    const auto nextOpenFrame = EarliestReadCutFrame(engine_);
+    const auto appliedOrder = ReadCutOrder(applied, nextOpenFrame);
     for (const auto slot : capturingCuts_) {
         auto& cut = readCuts_[slot];
         if (cut.state.load(std::memory_order_acquire) != ReadCutState::Capturing || cut.needsRebuild ||
@@ -6280,11 +6273,7 @@ void VariableServiceV1::ObserveAppliedWriteForReadCuts(const WriteRow& applied) 
                 if (applied.bankOrdinal > value.baselineOrdinal) cut.needsRebuild = true;
                 continue;
             }
-            const auto originalFrame = original->state == RowState::PageCommitted || original->state == RowState::Terminal
-                ? original->committedFrame : original->requestedFrame;
-            if (applied.committedFrame > originalFrame || (applied.committedFrame == originalFrame &&
-                (applied.ticket.sequence > original->ticket.sequence ||
-                    (applied.ticket.sequence == original->ticket.sequence && applied.executionOrdinal > original->executionOrdinal)))) {
+            if (appliedOrder > ReadCutOrder(*original, nextOpenFrame)) {
                 cut.needsRebuild = true;
             }
         }
@@ -6407,20 +6396,14 @@ bool VariableServiceV1::CaptureCurrentBankWithPreparedOverlay(
         }
         return row.executionOrdinal < executionOrdinalExclusive;
     };
-    const auto newerThan = [&](const WriteRow* current,
-                               const WriteRow& candidate) noexcept {
-        if (current == nullptr) {
-            return true;
-        }
-        if (candidate.requestedFrame != current->requestedFrame) {
-            return candidate.requestedFrame > current->requestedFrame;
-        }
-        const LogicCommitSequence currentSeq = writeSequence(*current);
-        const LogicCommitSequence candidateSeq = writeSequence(candidate);
-        if (candidateSeq != currentSeq) {
-            return candidateSeq > currentSeq;
-        }
-        return candidate.executionOrdinal > current->executionOrdinal;
+    // The overlay admits only this issue, including private writes that
+    // may not have a published ticket yet.
+    const auto nextOpenFrame = EarliestReadCutFrame(engine_);
+    const auto order = [&](const WriteRow& row) noexcept {
+        return std::pair{ExpectedFrame(row, nextOpenFrame), row.executionOrdinal};
+    };
+    const auto newerThan = [&](const WriteRow* current, const WriteRow& candidate) noexcept {
+        return current == nullptr || order(candidate) > order(*current);
     };
     VariableScopeKey emitterScope{};
     emitterScope.scope = VariableScopeV1::Emitter;

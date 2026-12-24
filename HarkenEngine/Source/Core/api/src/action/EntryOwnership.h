@@ -22,6 +22,10 @@ harken::EngineActionPlayScratch* AcquireFrontierAttempt(
     harken::Engine& engine, harken::EngineFrontierAttemptToken* token = nullptr,
     bool preferHighSlots = false, bool needsContainerState = true) noexcept;
 
+harken::EngineActionPlayScratch* AcquireDeferredMusicAttempt(
+    harken::Engine& engine, harken::EngineFrontierAttemptToken& token,
+    bool leaf, VnResult& failure) noexcept;
+
 bool MatchesPrivateImmediateVcProducerChain(harken::Engine& engine,
     const harken::EngineImmediateEntryAttempt& attempt, bool issued) noexcept;
 

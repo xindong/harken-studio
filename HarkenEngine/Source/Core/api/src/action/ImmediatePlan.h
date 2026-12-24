@@ -81,6 +81,7 @@ struct ImmediateActionPlan {
     harken::CommandQueue::BatchReservation queueReplacementCommands{};
     bool queueReplacementCommandsReserved = false;
     bool queueProgramCapacityRefused = false;
+    bool deferredPackLeaseRefused = false;
     VnActionFiringHandle rootHandle = 0;
     bool materializingDeferred = false;
     bool materializingSoundGroup = false;
@@ -113,6 +114,18 @@ struct ImmediateActionPlan {
     bool originalActionFiringFactoryCommitted = false;
     bool originalActionFiringCommitSucceeded = true;
     VnResult result = VN_DEVICE_ERROR;
+
+    // Only a single deferred Play can borrow its record's lease. A deferred
+    // PostAction transfers that lease to the child firing. For grouped Sounds the
+    // record keeps its own pin. Each play in either case acquires its own lease
+    // through the captured firing's exact resource closure.
+    bool BorrowsDeferredPlayLease() const noexcept {
+        return materializingDeferred && deferredParentFiring == 0 && !materializingSoundGroup;
+    }
+
+    VnResult AcquirePackLease(VnObjectId target, harken::PackLeaseSlice slice,
+        harken::PackIdentityLookup* lookup, harken::EngineOriginalPackIdentityLease* original,
+        const harken::PackPartitionLease& caller) noexcept;
 };
 
 enum class ImmediateActionReleaseWait : std::uint8_t {

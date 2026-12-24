@@ -291,7 +291,7 @@ public:
                       LogicCommitCoordinator& commits,
                       TransportEpochOwner& transport,
                       VariableSliceTable& slices,
-                      ScheduledTransactionPool& timeline,
+                      Engine& engine,
                       std::uint64_t readCutCapacity,
                       std::uint32_t timelineReadUseCapacity,
                       std::uint32_t withdrawalSliceCapacity = 0);
@@ -1309,6 +1309,7 @@ private:
     WorkSpan CloseWorkSet(Engine& engine, std::uint64_t nextOpenFrame);
     bool GroupsDepend(Engine& engine, WriteRow& prior, WriteRow& row) noexcept;
     std::uint64_t ExpectedFrame(const WriteRow& row, std::uint64_t nextOpenFrame) const noexcept;
+    auto ReadCutOrder(const WriteRow& row, std::uint64_t nextOpenFrame) const noexcept;
     bool ExpectedPrecedes(const WriteRow& prior, const WriteRow& row,
         std::uint64_t nextOpenFrame) const noexcept;
     bool HasUnpreparedPredecessor(Engine& engine, WriteRow& row,
@@ -1508,6 +1509,7 @@ private:
     LogicCommitCoordinator& commits_;
     TransportEpochOwner& transport_;
     VariableSliceTable& slices_;
+    const Engine& engine_;
     ScheduledTransactionPool& timeline_;
     const Engine* writeClock_ = nullptr;
     void* writeObserverContext_ = nullptr;

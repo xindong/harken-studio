@@ -550,8 +550,8 @@ bool ValidateFrontierQueueInitialDecision(void* opaque) noexcept {
         context->queueIndex < parent->storage.frontierQueues.size() &&
         &parent->storage.frontierQueues[context->queueIndex].current == &current &&
         &current.initialDecisionContext == context && current.canonicalInitial &&
-        row != nullptr && row->QueuePayload().privateInitialQueueCurrent == &current && row->InvocationValid() &&
-        row->Invocation().actionFiring == current.canonicalRoot &&
+        row != nullptr && row->QueuePayload().privateInitialQueueCurrent == &current &&
+        row->BelongsToImmediateCohort(current.canonicalRoot) &&
         row->Invocation().worldGeneration == current.canonicalRequest.world &&
         row->partition.slot == current.canonicalPartition.slot &&
         row->partition.generation == current.canonicalPartition.generation &&

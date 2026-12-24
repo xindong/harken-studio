@@ -1324,6 +1324,28 @@ TEST_F(ActionDeferredPrerequisite, CancellerOwnedResetDoesNotBlockPlay) {
     EXPECT_EQ(1u, table.LiveCount());
 }
 
+TEST_F(ActionDeferredPrerequisite, ExpiredControlsKeepTicketOrderAcrossRetries) {
+    for (auto later : {harken::ActionOpcodeV1::Reset, harken::ActionOpcodeV1::PostAction}) {
+        ASSERT_NO_FATAL_FAILURE(Publish(0, later, 512, 1, 7, 1));
+        ASSERT_NO_FATAL_FAILURE(Publish(1, harken::ActionOpcodeV1::SetVariable, 512, 0, 7));
+        harken::DeferredIntentClaim claim{};
+        ASSERT_EQ(1u, pool.ClaimDue(1024, instances, &claim, 1));
+        harken::ActionDeferredRecordToken record{};
+        harken::ActionDeferredRecord step{};
+        ASSERT_TRUE(table.Claim(claim, &record, &step));
+        ASSERT_EQ(harken::DeferredIntentRefusal::None, pool.Retry(claim.token, 4));
+        ASSERT_TRUE(table.RetryClaim(record));
+        for (auto expected : {harken::ActionOpcodeV1::SetVariable, later}) {
+            ASSERT_EQ(harken::FixedPlayClaimStatus::Claimed,
+                      Claim(&claim, harken::FixedPlayClaimMode::Expired, 3, 512));
+            ASSERT_TRUE(table.Claim(claim, &record, &step));
+            EXPECT_EQ(expected, step.step.opcode);
+            ASSERT_TRUE(pool.Release(claim.token));
+            ASSERT_TRUE(table.FinalizeClaim(record));
+        }
+    }
+}
+
 TEST_F(ActionDeferredPrerequisite, ExpiredPlayKeepsItsOriginalDeadlineDespiteHeldReset) {
     ASSERT_NO_FATAL_FAILURE(Publish(0, harken::ActionOpcodeV1::Reset, 512, 0, 7, 1));
     ASSERT_NO_FATAL_FAILURE(Publish(1, harken::ActionOpcodeV1::Play, 512, 1, 7));

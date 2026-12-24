@@ -286,7 +286,9 @@ TEST(MusicStemHost, Case18OneStoredRuleFollowsTheCurrentParentAndKeepsNone) {
         const auto at = host.Onset();
         ASSERT_LT(at, host.pcm.size());
         ASSERT_NO_FATAL_FAILURE(Change(host, at + 19 * rate / 4, 1));
+        const auto switchRequest = host.pcm.size() - at;
         ASSERT_NO_FATAL_FAILURE(Change(host, at + 13 * rate / 2, 2));
+        const auto fadeRequest = host.pcm.size() - at;
         ASSERT_NO_FATAL_FAILURE(host.RenderTo(at + 9 * rate));
         const auto* output = (stem ? host.right : host.pcm).data() + at;
         EXPECT_NEAR(Marker(4), output[19 * rate / 4 - 1], tolerance);
@@ -298,6 +300,16 @@ TEST(MusicStemHost, Case18OneStoredRuleFollowsTheCurrentParentAndKeepsNone) {
             EXPECT_NEAR(Marker(8, true) * .5f, output[8 * rate + rate / 10], tolerance);
             EXPECT_NEAR(0.f, output[8 * rate + rate / 5], tolerance);
         } else {
+            // The next update makes the decision after one rendered block.
+            const auto latency = (1u + session.Engine()->timelinePool.PublishLeadQuanta()) * block;
+            const auto change = switchRequest + latency;
+            const auto fade = fadeRequest + latency;
+            ASSERT_LT(fade + rate / 5, 9 * rate);
+            EXPECT_NEAR(Marker(4), output[change - 1], tolerance);
+            EXPECT_NEAR(Marker(0, true), output[change], tolerance);
+            EXPECT_NEAR(Marker(1, true), output[fade], tolerance);
+            EXPECT_NEAR(Marker(1, true) * .5f, output[fade + rate / 10], tolerance);
+            EXPECT_NEAR(0.f, output[fade + rate / 5], tolerance);
             EXPECT_NEAR(Marker(0, true), output[5 * rate], tolerance);
             EXPECT_NEAR(Marker(1, true), output[13 * rate / 2 - 1], tolerance);
             EXPECT_EQ(host.pcm.size(), host.Onset(at + 7 * rate));

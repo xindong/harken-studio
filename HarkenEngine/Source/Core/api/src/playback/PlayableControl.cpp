@@ -478,7 +478,7 @@ PlayableControlStatus BeginPlayableCancellation(
             for (const auto& member : engine.playableServices) {
                 if (member.phase == EnginePlayableStartPhase::Free ||
                     member.PendingImmediateCohortRoot() != attempt->root) continue;
-                if (!member.InvocationValid() || member.Invocation().actionFiring != attempt->root ||
+                if (!member.BelongsToImmediateCohort(attempt->root) ||
                     engine.ResolvePlayableService(EnginePlayableServiceReference{member.identity,
                         member.ownerInstance, member.ownerEpoch, member.invocationGeneration}) != &member)
                     return PlayableControlStatus::Backpressure;

@@ -2052,7 +2052,10 @@ TEST(PackComposition, FirstInitPublicationTerminatesProvisionalContentWritesOnly
 
 class NativeSlicePack : public ::testing::Test {
 protected:
-    EngineSession session{MakeNullConfig(4, 64, 48000)};
+    explicit NativeSlicePack(unsigned voices = 4, unsigned blockFrames = 64)
+        : session(MakeNullConfig(voices, blockFrames, 48000)) {}
+
+    EngineSession session;
     VnPackHandle content = 0;
 
     void Load(const std::vector<std::uint8_t>& bytes) {
@@ -8597,6 +8600,93 @@ std::vector<std::uint8_t> BuildImmediateTrackPlayPack(
     return builder.Build();
 }
 
+enum class DeferredChildPath { None, Sound, Queue, Direct, Nested, TwoPlays, TwoPosts, PostLater, FuturePlay };
+
+constexpr auto kDeferredLeaf = harkentest::ObjectId(72001);
+constexpr auto kDeferredParent = harkentest::ObjectId(72010);
+constexpr auto kDeferredRecovery = harkentest::ObjectId(72011);
+constexpr std::int64_t kChildDelay = 1500000000;
+
+std::vector<std::uint8_t> DeferredChildPartition(
+    std::uint64_t packStableId, std::uint64_t partitionRevision,
+    ContainerWorldInstallViewV1 world, DeferredChildPath path) {
+    const auto& firstSound = world.playableProperties[0];
+    const auto& action = world.actions[0];
+    const auto& step = action.steps[0];
+    auto play = step;
+    play.target.kind = ActionTargetKindV1::Sound;
+    play.target.stableId = firstSound.stableId;
+    play.target.expectedProgramSemanticFingerprint = firstSound.programSemanticFingerprint;
+    auto leaf = action;
+    leaf.actionStableId = kDeferredLeaf;
+    // The replacement changes the nested definition as well as the PCM.
+    auto leafPlay = play;
+    if (path == DeferredChildPath::Nested && partitionRevision > 1) {
+        SetAbsoluteTime(&leafPlay.delay, 10000000);
+        leaf.directFeatureMask = leaf.transitiveFeatureMask = 1;
+    }
+    leaf.steps = &leafPlay;
+    leaf.programSemanticFingerprint = ComputeActionProgramFingerprintV1(leaf);
+    const auto post = [&](const ActionProgramViewV1& target, std::int64_t delay) {
+        auto step = play;
+        step.opcode = ActionOpcodeV1::PostAction;
+        step.target.kind = ActionTargetKindV1::Action;
+        step.target.stableId = target.actionStableId;
+        step.target.expectedProgramSemanticFingerprint = target.programSemanticFingerprint;
+        SetAbsoluteTime(&step.delay, delay);
+        return step;
+    };
+    const bool nested = path == DeferredChildPath::Nested;
+    const bool posts = path == DeferredChildPath::TwoPosts;
+    const bool later = path == DeferredChildPath::PostLater;
+    const bool future = path == DeferredChildPath::FuturePlay;
+    const bool sibling = path == DeferredChildPath::TwoPlays;
+    std::array childSteps{play, play};
+    if (path == DeferredChildPath::Queue) childSteps[0] = step;
+    if (nested) childSteps[0] = post(leaf, kChildDelay);
+    if (posts) childSteps.fill(post(leaf, 0));
+    if (later) childSteps[1] = post(leaf, kChildDelay);
+    if (future) SetAbsoluteTime(&childSteps[0].delay, 300000000);
+    childSteps[1].authoredEventIndex = 1;
+    auto child = leaf;
+    child.actionStableId = action.actionStableId;
+    child.steps = childSteps.data();
+    child.stepCount = sibling || posts || later ? 2 : 1;
+    child.directFeatureMask = child.transitiveFeatureMask = nested || later || future ? 1 : 0;
+    child.expandedFiringCount = posts ? 3 : nested || later ? 2 : 1;
+    child.expandedStepOccurrenceCount = child.stepCount + child.expandedFiringCount - 1;
+    child.programSemanticFingerprint = ComputeActionProgramFingerprintV1(child);
+
+    const bool direct = path == DeferredChildPath::Direct;
+    std::array parentSteps{play, post(child, kChildDelay)};
+    if (direct) {
+        parentSteps[1] = play;
+        SetAbsoluteTime(&parentSteps[1].delay, kChildDelay);
+    }
+    parentSteps[1].authoredEventIndex = sibling ? 1 : 0;
+    auto parent = leaf;
+    parent.actionStableId = kDeferredParent;
+    parent.steps = parentSteps.data() + (sibling ? 0 : 1);
+    parent.stepCount = sibling ? 2 : 1;
+    parent.directFeatureMask = parent.transitiveFeatureMask = 1;
+    parent.expandedFiringCount = direct ? 1 : 1 + child.expandedFiringCount;
+    parent.expandedStepOccurrenceCount = parent.stepCount + (direct ? 0 : child.expandedStepOccurrenceCount);
+    parent.programSemanticFingerprint = ComputeActionProgramFingerprintV1(parent);
+    auto delayed = play;
+    SetAbsoluteTime(&delayed.delay, kChildDelay);
+    auto recovery = leaf;
+    recovery.actionStableId = kDeferredRecovery;
+    recovery.steps = &delayed;
+    recovery.directFeatureMask = recovery.transitiveFeatureMask = 1;
+    recovery.programSemanticFingerprint = ComputeActionProgramFingerprintV1(recovery);
+    std::array actions{leaf, child, parent, recovery};
+    world.actions = actions.data();
+    world.actionCount = actions.size();
+    world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV4(world);
+    EXPECT_EQ(WorldInstallStatus::Ok, ValidateCurrentWorldV1(world));
+    return WrapWorldPartition(packStableId, partitionRevision, world, 0);
+}
+
 std::vector<std::uint8_t> ImmediateSequenceQueuePlayPartitionPayload(
     std::uint64_t packStableId, std::uint64_t partitionRevision,
     VnObjectId actionId, VnObjectId containerId,
@@ -8605,7 +8695,8 @@ std::vector<std::uint8_t> ImmediateSequenceQueuePlayPartitionPayload(
     std::uint8_t cycleCount = 1,
     MemoryScopeV1 memoryScope = MemoryScopeV1::Emitter,
     std::int64_t delayNanoseconds = 0,
-    VnBusId route = VN_BUS_MASTER) {
+    VnBusId route = VN_BUS_MASTER,
+    DeferredChildPath path = DeferredChildPath::None) {
     PlayablePropertyProgramViewV1 firstSound = MakeSoundProperty(firstSoundId);
     firstSound.contentRevision = firstRevision;
     firstSound.routeStableId = route;
@@ -8708,6 +8799,9 @@ std::vector<std::uint8_t> ImmediateSequenceQueuePlayPartitionPayload(
     world.actionCount = 1;
     world.capacity.maxKnownScheduleLeaves = 16;
     world.capacity.maxTrackSegmentScheduleDepth = 8;
+    if (path != DeferredChildPath::None) {
+        return DeferredChildPartition(packStableId, partitionRevision, world, path);
+    }
     world.identity.runtimeSemanticFingerprint =
         ComputeCurrentWorldFingerprintV4(world);
     return WrapWorldPartition(packStableId, partitionRevision, world, 4);
@@ -8723,7 +8817,8 @@ std::vector<std::uint8_t> BuildImmediateSequenceQueuePlayPack(
     std::int64_t delayNanoseconds = 0,
     VnBusId route = VN_BUS_MASTER,
     std::uint32_t firstRate = 48000,
-    std::uint32_t secondRate = 48000) {
+    std::uint32_t secondRate = 48000,
+    DeferredChildPath path = DeferredChildPath::None) {
     const float* firstChannels[1] = {firstPlanar.data()};
     const float* secondChannels[1] = {secondPlanar.data()};
     std::uint64_t firstRevision = 0;
@@ -8743,11 +8838,374 @@ std::vector<std::uint8_t> BuildImmediateSequenceQueuePlayPack(
                          packStableId, partitionRevision, actionId, containerId,
                          firstSoundId, secondSoundId, firstRevision,
                          secondRevision, cycleCount, memoryScope,
-                         delayNanoseconds, route));
+                         delayNanoseconds, route, path));
     builder.AddMedia(firstSoundId, std::move(firstPlanar), 1, firstRate);
     builder.AddMedia(secondSoundId, std::move(secondPlanar), 1, secondRate);
     return builder.Build();
 }
+
+class DeferredChildPack : public NativeSlicePack {
+protected:
+    using NativeSlicePack::NativeSlicePack;
+
+    static std::vector<std::uint8_t> Build(DeferredChildPath path, unsigned revision = 1, float level = 0.25f) {
+        auto first = harkentest::MakeDC(4800, revision == 1 ? level : -level);
+        auto second = harkentest::MakeDC(4800, -0.125f);
+        return BuildImmediateSequenceQueuePlayPack(22, revision, revision, harkentest::ObjectId(72009),
+            harkentest::ObjectId(72002), harkentest::ObjectId(72006), harkentest::ObjectId(72007),
+            std::move(first), std::move(second), 1, MemoryScopeV1::Global, 0, VN_BUS_MASTER,
+            48000, 48000, path);
+    }
+
+    VnActionFiringHandle firing = 0;
+    harkentest::Capture pcm;
+
+    void Start(DeferredChildPath path) {
+        ASSERT_NO_FATAL_FAILURE(Load(Build(path)));
+        auto desc = Post();
+        desc.actionId = kDeferredParent;
+        ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &firing));
+        ASSERT_EQ(1u, session.Engine()->actionDeferredRecords.LiveCount());
+    }
+
+    void Render(unsigned ms) {
+        for (unsigned i = 0; i < ms * 48 / session.Engine()->config.blockFrames; ++i) {
+            harkentest::PumpAndCapture(session.Engine(), 1, pcm);
+            ASSERT_EQ(VN_OK, Vn_Update());
+        }
+        EXPECT_FALSE(session.Engine()->runtimeRecreateRequired);
+    }
+
+    static VnActionStepResult Step(VnActionFiringHandle handle, unsigned index = 0) {
+        VnActionStepResult step{sizeof(step)};
+        EXPECT_EQ(VN_OK, Vn_QueryActionStep(handle, index, &step));
+        return step;
+    }
+
+    void Finish() {
+        EXPECT_EQ(0u, session.Engine()->actionDeferredRecords.LiveCount());
+        EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        Render(40);
+        EXPECT_EQ(0u, session.Engine()->packs.RetiringCount());
+        auto desc = Post();
+        desc.actionId = kDeferredRecovery;
+        VnActionFiringHandle next = 0;
+        ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &next));
+        pcm = {};
+        Render(2000);
+        const auto recovery = Step(next);
+        EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, recovery.state);
+        EXPECT_EQ(VN_OK, recovery.result);
+        ASSERT_GT(pcm.left.size(), 72000u);
+        EXPECT_EQ(4800, std::count_if(pcm.left.begin() + 72000, pcm.left.end(),
+                                      [](float s) { return std::abs(s) > 0.01f; }));
+        EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(next));
+        EXPECT_EQ(VN_OK, Vn_UnloadPackEx(content, VN_PACK_UNLOAD_REFUSE_IF_USED));
+    }
+};
+
+class DeferredChildPlayback : public DeferredChildPack, public ::testing::WithParamInterface<DeferredChildPath> {};
+
+TEST_P(DeferredChildPlayback, RendersEveryOccurrenceAndRetires) {
+    const auto path = GetParam();
+    ASSERT_NO_FATAL_FAILURE(Start(path));
+    Render(2000);
+    const auto step = Step(firing);
+    EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, step.state);
+    EXPECT_EQ(VN_OK, step.result);
+    if (path != DeferredChildPath::Direct) {
+        ASSERT_NE(0u, step.childFiring);
+        const auto child = Step(step.childFiring);
+        EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, child.state);
+        EXPECT_EQ(VN_OK, child.result);
+    }
+    const auto audible = [](float sample) { return sample > 0.01f; };
+    const auto onset = std::find_if(pcm.left.begin(), pcm.left.end(), audible);
+    ASSERT_NE(pcm.left.end(), onset);
+    EXPECT_GE(onset - pcm.left.begin(), 72000);
+    EXPECT_LT(onset - pcm.left.begin(), 76800);
+    EXPECT_EQ(4800, std::count_if(onset, pcm.left.end(), audible));
+    if (path == DeferredChildPath::Queue) {
+        ASSERT_GE(pcm.left.end() - onset, 9600);
+        EXPECT_TRUE(std::all_of(onset, onset + 4800, audible));
+        EXPECT_TRUE(std::all_of(onset + 4800, onset + 9600, [](float s) { return s < -0.01f; }));
+    }
+    Finish();
+}
+
+INSTANTIATE_TEST_SUITE_P(Pack, DeferredChildPlayback, ::testing::Values(
+    DeferredChildPath::Sound, DeferredChildPath::Queue, DeferredChildPath::Direct));
+
+struct DeferredBurstCase {
+    DeferredChildPath path;
+    unsigned voices;
+    unsigned count;
+};
+
+class DeferredBurst : public DeferredChildPack, public ::testing::WithParamInterface<DeferredBurstCase> {
+protected:
+    DeferredBurst() : DeferredChildPack(GetParam().voices, 256) {}
+};
+
+TEST_P(DeferredBurst, RendersAdmittedStartsAndSettlesOverflow) {
+    const auto [path, voices, count] = GetParam();
+    ASSERT_NO_FATAL_FAILURE(Load(Build(path, 1, 0.01f)));
+    auto desc = Post();
+    desc.actionId = kDeferredParent;
+    std::vector<VnActionFiringHandle> roots(count);
+    for (auto& root : roots) ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &root));
+    Render(2000);
+    const unsigned voicesPerRoot = path == DeferredChildPath::TwoPosts ? 2u : 1u;
+    const auto admitted = std::min(count, voices / voicesPerRoot);
+    const auto expectedLevel = admitted * voicesPerRoot * 0.01f;
+    const auto audible = [=](float s) { return std::abs(s - expectedLevel) < 0.001f; };
+    ASSERT_GE(pcm.left.size(), 76800u);
+    EXPECT_EQ(4800, std::count_if(pcm.left.begin() + 72000, pcm.left.end(), audible));
+    EXPECT_TRUE(audible(pcm.left[76799]));
+    for (unsigned i = 0; i < count; ++i) {
+        SCOPED_TRACE(i);
+        const auto step = Step(roots[i]);
+        if (i < admitted) {
+            EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, step.state);
+            if (path == DeferredChildPath::TwoPosts) {
+                ASSERT_NE(0u, step.childFiring);
+                for (unsigned j = 0; j < 2; ++j) {
+                    const auto post = Step(step.childFiring, j);
+                    EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, post.state);
+                    ASSERT_NE(0u, post.childFiring);
+                    const auto play = Step(post.childFiring);
+                    EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, play.state);
+                    EXPECT_EQ(VN_OK, play.result);
+                }
+            } else if (path == DeferredChildPath::Sound) {
+                ASSERT_NE(0u, step.childFiring);
+                EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, Step(step.childFiring).state);
+            }
+        } else {
+            EXPECT_EQ(VN_ACTION_STEP_FAILED, step.state);
+            EXPECT_EQ(VN_BACKPRESSURE, step.result);
+            EXPECT_EQ(0u, step.childFiring);
+            VnActionFiringInfo info{sizeof(info)};
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(roots[i], &info));
+            EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, info.terminalReason);
+        }
+        EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(roots[i]));
+    }
+    EXPECT_EQ(0u, session.Engine()->actionDeferredRecords.LiveCount());
+    EXPECT_EQ(VN_OK, Vn_UnloadPackEx(content, VN_PACK_UNLOAD_REFUSE_IF_USED));
+}
+
+INSTANTIATE_TEST_SUITE_P(Pack, DeferredBurst, ::testing::Values(
+    DeferredBurstCase{DeferredChildPath::Direct, 16, 17},
+    DeferredBurstCase{DeferredChildPath::Sound, 16, 17},
+    DeferredBurstCase{DeferredChildPath::TwoPosts, 128, 40}));
+
+class DeferredSingleVoice : public DeferredChildPack {
+protected:
+    DeferredSingleVoice() : DeferredChildPack(1, 256) {}
+};
+
+TEST_F(DeferredSingleVoice, ExpiringOnePostDoesNotDelayTheNextStart) {
+    ASSERT_NO_FATAL_FAILURE(Start(DeferredChildPath::Sound));
+    auto desc = Post();
+    desc.actionId = kDeferredParent;
+    VnActionFiringHandle second = 0, third = 0;
+    const auto renderTo = [&](unsigned ms) {
+        while (pcm.left.size() < ms * 48u) {
+            harkentest::PumpAndCapture(session.Engine(), 1, pcm);
+            ASSERT_EQ(VN_OK, Vn_Update());
+        }
+    };
+    renderTo(20);
+    ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &second));
+    renderTo(1900);
+    const auto missed = Step(second);
+    EXPECT_EQ(VN_ACTION_STEP_FAILED, missed.state);
+    EXPECT_EQ(VN_BACKPRESSURE, missed.result);
+    EXPECT_EQ(0u, missed.childFiring);
+    auto* engine = session.Engine();
+    EXPECT_GE(engine->timelinePool.PublishCutoffFrame(), engine->mixer.BlocksRendered() * 256);
+    ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &third));
+    Render(2000);
+    const auto audible = [](float s) { return s > 0.01f; };
+    ASSERT_GT(pcm.left.size(), 163200u);
+    EXPECT_EQ(4800, std::count_if(pcm.left.begin() + 72000, pcm.left.begin() + 163200, audible));
+    EXPECT_EQ(4800, std::count_if(pcm.left.begin() + 163200, pcm.left.end(), audible));
+    for (auto root : {firing, third}) {
+        ASSERT_NE(0u, Step(root).childFiring);
+        EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, Step(Step(root).childFiring).state);
+    }
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(second));
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(third));
+    Finish();
+}
+
+TEST_F(DeferredChildPack, FuturePlayCountsOnlyAfterMaterialization) {
+    ASSERT_NO_FATAL_FAILURE(Start(DeferredChildPath::FuturePlay));
+    const auto info = [](VnActionFiringHandle handle) {
+        VnActionFiringInfo result{sizeof(result)};
+        EXPECT_EQ(VN_OK, Vn_QueryActionFiring(handle, &result));
+        return result;
+    };
+    auto& firings = session.Engine()->actionFirings;
+    for (unsigned ms = 0; ms < 1600 && !Step(firing).childFiring; ms += 4) {
+        Render(4);
+    }
+    const auto child = Step(firing).childFiring;
+    ASSERT_NE(0u, child);
+    ASSERT_EQ(VN_ACTION_STEP_AWAITING_MATERIALIZATION, Step(child).state);
+    EXPECT_EQ(VN_ACTION_FIRING_ACTIVE, info(firing).state);
+    EXPECT_EQ(VN_ACTION_FIRING_ACTIVE, info(child).state);
+    EXPECT_EQ(1u, firings.OwnedDeferredCount(child));
+    EXPECT_EQ(0u, info(child).livePlayableCount);
+
+    // The instance is counted at admission, which can precede the first audible frame.
+    for (unsigned ms = 0; ms < 2000 && firings.OwnedDeferredCount(child); ms += 4) {
+        Render(4);
+    }
+    EXPECT_EQ(0u, firings.OwnedDeferredCount(child));
+    EXPECT_EQ(1u, info(child).livePlayableCount);
+    Render(2000);
+    EXPECT_EQ(4800, std::count_if(pcm.left.begin(), pcm.left.end(),
+                                  [](float sample) { return sample > 0.01f; }));
+    for (const auto handle : {child, firing}) {
+        const auto ended = info(handle);
+        EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, Step(handle).state);
+        EXPECT_EQ(0u, ended.livePlayableCount);
+        EXPECT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, ended.state);
+        EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, ended.outcome);
+    }
+    ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    EXPECT_EQ(VN_OK, Vn_UnloadPackEx(content, VN_PACK_UNLOAD_REFUSE_IF_USED));
+}
+
+TEST_F(DeferredChildPack, StopBetweenDelayedPostsCancelsTheInnerStep) {
+    ASSERT_NO_FATAL_FAILURE(Start(DeferredChildPath::Nested));
+    Render(2000);
+    const auto parent = Step(firing);
+    ASSERT_EQ(VN_ACTION_STEP_SUCCEEDED, parent.state);
+    EXPECT_EQ(VN_OK, parent.result);
+    ASSERT_EQ(VN_ACTION_STEP_AWAITING_MATERIALIZATION, Step(parent.childFiring).state);
+    ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+    Render(1800);
+    const auto cancelled = Step(parent.childFiring);
+    EXPECT_EQ(VN_ACTION_STEP_CANCELLED, cancelled.state);
+    EXPECT_EQ(VN_OK, cancelled.result);
+    EXPECT_TRUE(std::all_of(pcm.left.begin(), pcm.left.end(), [](float s) { return s == 0; }));
+    Finish();
+}
+
+TEST_F(DeferredChildPack, NestedPostKeepsOriginalProgramAndMediaUntilRootRelease) {
+    ASSERT_NO_FATAL_FAILURE(Start(DeferredChildPath::Nested));
+    Render(800);
+    ASSERT_EQ(VN_OK, Replace(Build(DeferredChildPath::Nested, 2)));
+    EXPECT_EQ(1u, session.Engine()->packs.RetiringCount());
+    Render(3000);
+    auto handle = firing;
+    for (unsigned level = 0; level < 3; ++level) {
+        const auto step = Step(handle);
+        ASSERT_EQ(VN_ACTION_STEP_SUCCEEDED, step.state);
+        EXPECT_EQ(VN_OK, step.result);
+        handle = step.childFiring;
+    }
+    EXPECT_EQ(1u, session.Engine()->packs.RetiringCount());
+    EXPECT_EQ(4800, std::count_if(pcm.left.begin(), pcm.left.end(), [](float s) { return s > 0.01f; }));
+    EXPECT_GE(*std::min_element(pcm.left.begin(), pcm.left.end()), 0.0f);
+    Finish();
+}
+
+
+
+TEST_F(DeferredChildPack, BindingRejectsAStaleRecordGeneration) {
+    ASSERT_NO_FATAL_FAILURE(Start(DeferredChildPath::Direct));
+    ActionDeferredRecordToken token{};
+    ActionDeferredRecord record{};
+    ActionDeferredRecordState state{};
+    auto& engine = *session.Engine();
+    ASSERT_TRUE(engine.actionDeferredRecords.CaptureAt(0, &token, &record, &state));
+    ++token.generation;
+    auto storage = std::make_unique<EngineActionPlayStorage>();
+    EXPECT_FALSE(engine.BindOriginalDeferredPlayAttempt(*storage, token, record.targetPackLease));
+    Render(2000);
+    Finish();
+}
+
+struct DeferredLeaseFailure {
+    DeferredChildPath path;
+    bool limitClosures;
+    bool physical;
+};
+
+class DeferredChildPressure : public DeferredChildPack, public ::testing::WithParamInterface<DeferredLeaseFailure> {};
+
+TEST_P(DeferredChildPressure, SecondLeaseRefusalRollsBackOnlyTheChildWithoutRetry) {
+    const auto [path, limitClosures, physical] = GetParam();
+    const bool sibling = path == DeferredChildPath::TwoPlays;
+    ASSERT_NO_FATAL_FAILURE(Start(path));
+    Render(800);
+    auto& engine = *session.Engine();
+    if (limitClosures) engine.packs.SetStorageCommitPageLimitsForTests(SIZE_MAX, 0, SIZE_MAX);
+    else engine.packComposition.SetLeaseStorageCommitPageLimitsForTests(0, 0, 0);
+
+    // Exhaust the committed rows, then free exactly one for the first acquisition.
+    std::vector<EngineOriginalPackIdentityLease> held;
+    PackIdentityLookup lookup{};
+    for (;;) {
+        EngineOriginalPackIdentityLease lease;
+        const auto result = engine.AcquirePackIdentityLease(kDeferredLeaf,
+            PackLeaseSlice::SharedActionAndDeferred, &lookup, &lease);
+        if (result == VN_BACKPRESSURE) break;
+        ASSERT_EQ(VN_OK, result);
+        held.push_back(std::move(lease));
+    }
+    ASSERT_FALSE(held.empty());
+    ASSERT_EQ(VN_OK, engine.ReleaseOriginalPackIdentityLease(held.back()));
+    held.pop_back();
+    // Each attempt must reacquire the first lease before hitting the full table.
+    unsigned attempts = 0;
+    engine.originalPackResourceAcquiredContextForTest = &attempts;
+    engine.originalPackResourceAcquiredHookForTest = [](Engine&, const PackPartitionLease&,
+                                                       PackResourceClosureToken, void* count) {
+        ++*static_cast<unsigned*>(count);
+    };
+    {
+        std::optional<harken::detail::ScopedPageCommitFaultForTests> fault;
+        if (physical) fault.emplace();
+        Render(1300);
+    }
+    engine.originalPackResourceAcquiredHookForTest = nullptr;
+    engine.originalPackResourceAcquiredContextForTest = nullptr;
+    engine.packComposition.SetLeaseStorageCommitPageLimitsForTests(SIZE_MAX, SIZE_MAX, SIZE_MAX);
+    engine.packs.SetStorageCommitPageLimitsForTests(SIZE_MAX, SIZE_MAX, SIZE_MAX);
+    for (auto& lease : held) EXPECT_EQ(VN_OK, engine.ReleaseOriginalPackIdentityLease(lease));
+
+    EXPECT_EQ(1u, attempts);
+    const auto failed = Step(firing, sibling ? 1 : 0);
+    EXPECT_EQ(VN_ACTION_STEP_FAILED, failed.state);
+    EXPECT_EQ(physical ? VN_OUT_OF_MEMORY : VN_BACKPRESSURE, failed.result);
+    EXPECT_EQ(0u, failed.childFiring);
+    VnActionFiringInfo info{sizeof(info)};
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+    EXPECT_EQ(sibling ? VN_ACTION_OUTCOME_SUCCEEDED_WITH_STEP_FAILURE : VN_ACTION_OUTCOME_FAILED, info.outcome);
+    EXPECT_EQ(VN_ACTION_TERMINAL_CAPACITY, info.terminalReason);
+    if (sibling) {
+        const auto first = Step(firing);
+        EXPECT_EQ(VN_ACTION_STEP_SUCCEEDED, first.state);
+        EXPECT_EQ(VN_OK, first.result);
+    }
+    EXPECT_EQ(sibling ? 4800 : 0, std::count_if(pcm.left.begin(), pcm.left.end(), [](float s) { return s > 0.01f; }));
+    ASSERT_GT(pcm.left.size(), 48000u);
+    EXPECT_TRUE(std::all_of(pcm.left.begin() + 48000, pcm.left.end(), [](float s) { return s == 0; }));
+    EXPECT_GE(engine.timelinePool.PublishCutoffFrame(), pcm.left.size());
+    Finish();
+}
+
+INSTANTIATE_TEST_SUITE_P(Pack, DeferredChildPressure, ::testing::Values(
+    DeferredLeaseFailure{DeferredChildPath::TwoPlays, false, false},
+    DeferredLeaseFailure{DeferredChildPath::TwoPlays, true, true},
+    DeferredLeaseFailure{DeferredChildPath::TwoPosts, false, true},
+    DeferredLeaseFailure{DeferredChildPath::TwoPosts, true, false},
+    DeferredLeaseFailure{DeferredChildPath::PostLater, false, false}));
 
 std::vector<std::uint8_t> ImmediateRandomQueuePlayPartitionPayload(
     std::uint64_t packStableId, std::uint64_t partitionRevision,
@@ -16871,7 +17329,7 @@ TEST(PackComposition, PackActionDelayedPermanentPlayablePressureExpires) {
         fixture.resourceRevision));
 }
 
-TEST(PackComposition, PackActionDelayedExpiryCleansOnePairPerRenderedQuantum) {
+TEST(PackComposition, PackActionDelayedExpirySharesOneBatchPerRenderedQuantum) {
     DelayedPackPlayFixture fixture(MakeNullConfig(8, 256, 48000),
                                    "f5-delayed-expiry-quota");
     ASSERT_EQ(VN_OK, fixture.session.InitResult());
@@ -16879,10 +17337,13 @@ TEST(PackComposition, PackActionDelayedExpiryCleansOnePairPerRenderedQuantum) {
     VnPostActionDesc post{};
     post.structSize = sizeof(post);
     post.actionId = harkentest::ObjectId(2002);
-    VnActionFiringHandle secondFiring = 0;
-    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &secondFiring));
-    ASSERT_NE(0u, secondFiring);
-    ASSERT_EQ(2u, engine->actionDeferredRecords.LiveCount());
+    std::array<VnActionFiringHandle, 33> firings{};
+    firings[0] = fixture.firing;
+    for (std::size_t i = 1; i < firings.size(); ++i) {
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firings[i]));
+        ASSERT_NE(0u, firings[i]);
+    }
+    ASSERT_EQ(firings.size(), engine->actionDeferredRecords.LiveCount());
 
     engine->nullBackend.Pump(220);
     ASSERT_EQ(220u, engine->mixer.BlocksRendered());
@@ -16895,7 +17356,7 @@ TEST(PackComposition, PackActionDelayedExpiryCleansOnePairPerRenderedQuantum) {
     engine->nullBackend.Pump(1);
     ASSERT_EQ(VN_OK, Vn_Update());
     EXPECT_EQ(0u, engine->actionDeferredRecords.LiveCount());
-    for (VnActionFiringHandle firing : {fixture.firing, secondFiring}) {
+    for (VnActionFiringHandle firing : firings) {
         VnActionStepResult step{};
         step.structSize = sizeof(step);
         ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 0, &step));

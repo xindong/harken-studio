@@ -726,9 +726,14 @@ bool PrepareScheduleChildAttempt(ContainerPreparationContext& parentContext,
             parent.initialNativeForestOwner.generation != forestOwner.generation) return false;
     } else if (signalOwner.Valid()) return false;
     harken::EngineFrontierAttemptToken token{};
-    auto* child = AcquireFrontierAttempt(engine, &token, true,
-        context.root.kind != harken::PlayableKindV1::Sound);
-    if (child == nullptr) { context.result = VN_BACKPRESSURE; return false; }
+    const bool deferredMusic = parentContext.materializingDeferred && record.musicLeaf != nullptr;
+    auto* child = deferredMusic
+        ? AcquireDeferredMusicAttempt(engine, token, true, context.result)
+        : AcquireFrontierAttempt(engine, &token, true, context.root.kind != harken::PlayableKindV1::Sound);
+    if (child == nullptr) {
+        if (!deferredMusic) context.result = VN_BACKPRESSURE;
+        return false;
+    }
     child->storage.selectionProducer = context.selectionProducer;
     child->initialForestPublication = parent.initialForestPublication;
     child->initialExternalAdmission = parent.initialExternalAdmission;
