@@ -4951,6 +4951,27 @@ TEST(CanonicalPackSetActivate, StreamUnderActionPressureRetainsItsFeedAndCanBeSt
         EXPECT_EQ(1u, engine->streams.FreeSlotCount());
         EXPECT_FALSE(engine->voices.PrepareStreamReturn(original, engine->streams, 1));
         const auto frozen = voice->resampler.SourceFrame();
+        // Activation can fail after taking the last free ring and a file
+        // reference. Retrying must preserve the parked source and its feed.
+        for (unsigned attempt = 0; attempt < 2; ++attempt) {
+            std::uint32_t slot = 0;
+            ASSERT_TRUE(engine->streams.PeekFreeSlot(&slot));
+            auto& ring = *engine->streams.RingOf(slot);
+            const auto generation = ring.generation.load(std::memory_order_acquire);
+            harken::SetStreamRequestFaultForTests(harken::StreamRequestFault::Enqueue);
+            const bool ready = engine->voices.PrepareStreamReturn(original, engine->streams, 0);
+            harken::SetStreamRequestFaultForTests(harken::StreamRequestFault::None);
+            ASSERT_FALSE(ready);
+            ASSERT_NE(generation, ring.generation.load(std::memory_order_acquire));
+            ASSERT_NE(harken::StreamSlotState::Active, ring.state.load(std::memory_order_acquire));
+            // A read dispatched before retirement must settle before reuse.
+            for (unsigned pass = 0; pass < 64 && engine->streams.FreeSlotCount() == 0; ++pass)
+                ASSERT_EQ(VN_OK, engine->streams.SyncServe());
+            ASSERT_EQ(1u, engine->streams.FreeSlotCount());
+            EXPECT_EQ(1u, engine->voices.StreamWaitCount());
+            EXPECT_EQ(nullptr, voice->streamRing);
+            EXPECT_EQ(frozen, voice->resampler.SourceFrame());
+        }
         PumpFiring(engine, 8, captured);
         EXPECT_EQ(frozen, voice->resampler.SourceFrame());
         EXPECT_EQ(1u, engine->voices.ActiveCount());

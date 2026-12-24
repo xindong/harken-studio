@@ -969,7 +969,13 @@ bool VoicePool::PrepareStreamReturn(VnVoiceHandle source, StreamManager& streams
         !streams.PeekPreparedFreeSlot(wait.channels, &slot)) return false;
     std::uint64_t token = 0;
     if (streams.ActivateSlot(slot, wait.fileIndex, wait.outcome.sourceFrame,
-            wait.loopStart, wait.loopEnd, wait.outcome.loopsRemaining, &token) != VN_OK) return false;
+            wait.loopStart, wait.loopEnd, wait.outcome.loopsRemaining, &token) != VN_OK) {
+        // Activation can fail after publishing the ring. Retire only that
+        // generation and keep the parked file reference for a later retry.
+        (void)streams.RetirePreparedSlot(streams.RingOf(slot), token);
+        streams.ReclaimAfterWorkerFailure();
+        return false;
+    }
     wait.ring = streams.RingOf(slot);
     wait.ringToken = token;
     streams.ReleasePendingRef(wait.fileIndex);
