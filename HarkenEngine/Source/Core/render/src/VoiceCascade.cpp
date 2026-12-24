@@ -2101,7 +2101,9 @@ void RunVoiceCascade(VoiceRenderContext& ctx, std::uint32_t blockFrames) {
             sourceResult == SourceTerminalKind::IntegrityAbort || ctx.starvedThisBlock)
             ctx.musicView.Observe(sourceBlockStart + actualSourceEnd, UINT64_MAX, true);
 
-        if (ctx.musicTerminal != SourceTerminalKind::None &&
+        // A later music boundary belongs to the virtual suffix. An earlier
+        // displacement fade must still report its own termination cause.
+        if (ctx.musicTerminal != SourceTerminalKind::None && ctx.musicWindowEnd <= ctx.renderUntil &&
             (phase != SourcePhase::Done || offset + produced == ctx.musicWindowEnd)) {
             if (ctx.musicTerminal == SourceTerminalKind::Stop)
                 stopCutoff = std::min(stopCutoff, ctx.musicWindowEnd);
@@ -2131,7 +2133,8 @@ void RunVoiceCascade(VoiceRenderContext& ctx, std::uint32_t blockFrames) {
 
     if (ctx.displaced && ctx.stagedPlaybackEnd == SourceTerminalKind::Stop &&
         ctx.fadeDoneFrames == ctx.fadeTotalFrames && !ctx.authoredRootStopApplied &&
-        !ctx.timelineStopPending && ctx.musicTerminal != SourceTerminalKind::Stop) {
+        !authoredStopCovered &&
+        !(ctx.musicTerminal == SourceTerminalKind::Stop && ctx.musicWindowEnd == stopCutoff)) {
         ctx.stagedPlaybackEnd = SourceTerminalKind::Capacity;
         if (ctx.stagedSourceTerminal == SourceTerminalKind::Stop)
             ctx.stagedSourceTerminal = SourceTerminalKind::Capacity;
