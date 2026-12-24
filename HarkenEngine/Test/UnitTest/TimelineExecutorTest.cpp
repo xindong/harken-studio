@@ -4394,7 +4394,9 @@ TEST(TimelineExecutor, TimelineArenaAdmissionUsesCascadeEstimator) {
     EXPECT_TRUE(engine->voices.AdmitTimelineQuantum(0, 256));
 }
 
-TEST(TimelineExecutor, InsufficientStereoScratchLeavesTheMonoOwnerPlaying) {
+enum class ScratchRouting { None, Unrelated, Dynamic, AfterFade, DynamicAfterFade };
+
+void CheckStereoScratchHandoff(ScratchRouting routing) {
     using namespace harken;
     auto config = TimelineConfig(1, 256, 48000);
     config.maxParkedVoices = 1;
@@ -4414,38 +4416,112 @@ TEST(TimelineExecutor, InsufficientStereoScratchLeavesTheMonoOwnerPlaying) {
     ASSERT_EQ(VN_OK, Vn_Update());
     engine.ledger.ForEachResource([&](auto source, auto...) { original = source; });
     ASSERT_TRUE(engine.voices.CanYieldRender(original));
+    const bool terminal = routing == ScratchRouting::AfterFade || routing == ScratchRouting::DynamicAfterFade;
+    const bool dynamic = routing == ScratchRouting::Dynamic || routing == ScratchRouting::DynamicAfterFade;
+    const bool member = terminal || dynamic;
+    const auto soundId = harkentest::ObjectId(2);
     auto stereo = engine.registry.Lookup(sound);
     stereo.channelCount = 2;
     stereo.channels[1] = stereo.channels[0];
     ASSERT_EQ(VN_OK, engine.voices.Play(stereo, 0, 1, 0, false, 0, 0, 0,
         ResolvePanGains(engine.config.mixChannelLayout, 0), 0, stereo.frames, 1,
         ResampleProfile::LegacyCompatibility, &next, 1, UINT32_MAX, 0, false, 0, 1,
-        true, true, {}, {original}));
+        true, true, {}, {original, false, terminal}));
+    if (member) {
+        PlaybackPathRow path{};
+        path.rowKind = ResolvedPlayablePathRowKindV1::Definition;
+        path.contentPropertyKind = playableproperties::ContentPropertyKindV1::Sound;
+        path.stableId = soundId;
+        path.propertyFingerprint = 1;
+        ASSERT_TRUE(engine.voices.BindPreparedSignalPath(next, {&path, 1}));
+    }
     engine.voices.ApplyPlay(next, next, 0, 1);
     auto* first = engine.voices.Resolve(original);
     auto* second = engine.voices.Resolve(next);
     const auto before = first->resampler.SourceFrame();
-    BlockArena arena(4096);
-    arena.SetCapacityForTests(256 * sizeof(float));
+    std::array<SignalRenderNodeInput, 2> nodes{};
+    nodes[0].kind = SignalEndpointKindV1::Sound;
+    nodes[0].stableId = soundId;
+    nodes[1].kind = dynamic ? SignalEndpointKindV1::Bus : SignalEndpointKindV1::Sound;
+    nodes[1].stableId = harkentest::ObjectId(3);
+    nodes[1].busIndex = 0;
+    nodes[1].receiver = true;
+    const std::array relations{SignalConnectionInput{0, 1, .05f}};
+    const std::array paths{SignalFeedbackEdge{0, 1, .05f, true}};
+    const SignalMemberProof proof{soundId, 1, {}, 0};
+    auto signals = SignalRenderPlan::Prepare({2, 256, 48000, VN_CHANNEL_LAYOUT_STEREO},
+        nodes, relations, paths, {&proof, 1});
+    ASSERT_NE(nullptr, signals);
+    if (routing == ScratchRouting::None) signals.reset();
+    BlockArena arena(64 * 1024);
+    if (dynamic) signals->EnableActualRouting(engine.buses.AudioBusCount());
+    if (signals) ASSERT_TRUE(signals->BeginBlock({1, 1, 1, 1, 256, 256}));
+    // Isolate the missing dry plane, signal image or extra routing edges.
+    if (dynamic) ASSERT_TRUE(signals->ReserveRouting(engine.buses, arena, 0, 0, 0));
+    const auto availablePlanes = routing == ScratchRouting::DynamicAfterFade ? 4u : (terminal ? 2u : 1u);
+    const auto limit = arena.UsedBytes() + (1u + availablePlanes * 256u) * sizeof(float);
+    arena.Reset();
+    arena.SetCapacityForTests(static_cast<std::uint32_t>(limit));
+    auto* prior = arena.AllocFloats(1);
+    ASSERT_NE(nullptr, prior);
+    *prior = 123.f;
     std::array<float, 256> left{}, right{};
     float* planes[]{left.data(), right.data()};
-    engine.voices.RenderAll(arena, planes, 256, engine.notifications, 1, 0, 256);
+    const auto result = engine.voices.RenderAll(arena, planes, 256, engine.notifications,
+        1, 0, 256, signals.get(), &engine.buses);
+    ASSERT_FALSE(result.signalFailed);
+    if (signals) ASSERT_TRUE(signals->CommitBlock());
+    EXPECT_EQ(123.f, *prior);
+    ASSERT_TRUE(engine.voices.IsAlive(original));
+    EXPECT_FALSE(first->fading);
+    EXPECT_FALSE(first->displaced);
     EXPECT_FALSE(first->virtualized);
     EXPECT_TRUE(second->virtualized);
     EXPECT_EQ(before + 256, first->resampler.SourceFrame());
     EXPECT_EQ(kResampleHistoryPad, second->resampler.SourceFrame());
     EXPECT_GT(left.front(), 0);
     EXPECT_GT(left.back(), 0);
-    arena.Reset();
     arena.RestoreCapacityForTests();
-    left.fill(0);
-    right.fill(0);
-    engine.voices.RenderAll(arena, planes, 256, engine.notifications, 2, 0, 512);
-    EXPECT_TRUE(first->virtualized);
+    for (std::uint32_t block = 2; block <= (terminal ? 3u : 2u); ++block) {
+        arena.Reset();
+        left.fill(0);
+        right.fill(0);
+        if (signals) ASSERT_TRUE(signals->BeginBlock({1, 1, 1, block, block * 256, 256}));
+        const auto retry = engine.voices.RenderAll(arena, planes, 256, engine.notifications,
+            block, 0, block * 256, signals.get(), &engine.buses);
+        ASSERT_FALSE(retry.signalFailed);
+        if (signals) ASSERT_TRUE(signals->CommitBlock());
+        if (terminal && block == 2) {
+            EXPECT_TRUE(second->virtualized);
+            EXPECT_GT(left.front(), left.back());
+        }
+    }
+    if (!terminal) EXPECT_TRUE(first->virtualized);
+    EXPECT_EQ(member, second->signalMemberActive);
     EXPECT_FALSE(second->virtualized);
     EXPECT_EQ(256u + kResampleHistoryPad, second->resampler.SourceFrame());
     EXPECT_GT(left.front(), 0);
     EXPECT_GT(right.back(), 0);
+}
+
+TEST(TimelineExecutor, InsufficientStereoScratchLeavesTheMonoOwnerPlaying) {
+    CheckStereoScratchHandoff(ScratchRouting::None);
+}
+
+TEST(TimelineExecutor, UnrelatedSignalsDoNotMuteAnIncumbentWhenTheHandoffDoesNotFit) {
+    CheckStereoScratchHandoff(ScratchRouting::Unrelated);
+}
+
+TEST(TimelineExecutor, FailedHandoffReclaimsRoutingStorageForTheIncumbent) {
+    CheckStereoScratchHandoff(ScratchRouting::Dynamic);
+}
+
+TEST(TimelineExecutor, FullBlockFadeRequiresRoomForTheSuccessorSignalImage) {
+    CheckStereoScratchHandoff(ScratchRouting::AfterFade);
+}
+
+TEST(TimelineExecutor, FullBlockFadeRequiresRoomForTheSuccessorRoutingEdges) {
+    CheckStereoScratchHandoff(ScratchRouting::DynamicAfterFade);
 }
 
 TEST(TimelineExecutor, FailedRoutingDoesNotPublishOrRetainASplitHandoff) {

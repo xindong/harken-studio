@@ -5344,42 +5344,61 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
     RenderAllResult outcome;
     const bool collective = signals != nullptr && (signals->HasContent() || signals->UsesActualRouting());
     if (m_deferredJobCount == 0) {
-        std::size_t pathRows = 0;
         PlanRenderGrants(blockFrames, collective);
-        std::uint64_t sendCount = 0;
-        std::uint32_t members = 0;
-        bool singleStageMembers = true;
-        if (collective) for (auto& slot : m_slots) {
-            if (!IsAudioRenderingState(slot.state.load(std::memory_order_relaxed))) continue;
-            auto& render = slot.render;
-            if (m_renderSeats.Capacity() && !render.plannedRender) {
-                render.signalMemberActive = false;
-                render.signalNodeCount = 0;
-                continue;
-            }
-            render.signalNodeCount = signals->MatchMember(render.signalPath, render.signalNodeStorage);
-            assert(render.signalNodeCount != UINT32_MAX);
-            if (render.signalNodeCount == UINT32_MAX) render.signalNodeCount = 0;
-            render.signalMemberActive = render.signalNodeCount != 0;
-            pathRows += render.signalNodeCount;
-            if (render.signalMemberActive) sendCount += render.voiceSendActiveCount;
-            if (render.signalMemberActive)
+        const auto prepareRouting = [&](bool planned) {
+            if (!signals) return true;
+            const auto match = [&](VoiceRenderContext& render) {
+                render.signalNodeCount = signals->MatchMember(render.signalPath, render.signalNodeStorage);
+                assert(render.signalNodeCount != UINT32_MAX);
+                if (render.signalNodeCount == UINT32_MAX) render.signalNodeCount = 0;
+                render.signalMemberActive = render.signalNodeCount != 0;
+            };
+            std::size_t pathRows = 0;
+            std::uint64_t sendCount = 0;
+            std::uint32_t members = 0;
+            bool singleStageMembers = true;
+            if (collective) for (auto& slot : m_slots) {
+                if (!IsAudioRenderingState(slot.state.load(std::memory_order_relaxed))) continue;
+                auto& render = slot.render;
+                const bool active = planned ? render.plannedRender : !render.virtualized;
+                if (m_renderSeats.Capacity() && !active) {
+                    render.signalMemberActive = false;
+                    render.signalNodeCount = 0;
+                    continue;
+                }
+                match(render);
+                if (!render.signalMemberActive) continue;
+                pathRows += render.signalNodeCount;
+                sendCount += render.voiceSendActiveCount;
                 m_signalMemberImages[members++] = {nullptr, &render.outputGain,
                     render.signalNodeStorage.first(render.signalNodeCount), 0, 0, &render, 0};
-            singleStageMembers &= render.signalNodeCount <= 1;
-        }
-        if (signals != nullptr) {
+                singleStageMembers &= render.signalNodeCount <= 1;
+            }
+            // A full-block fade is irreversible. Budget the larger routing
+            // footprint and signal image now, but process only the current owner.
+            std::uint64_t extraEdges = 0;
+            if (collective && planned) for (const auto& seat : m_renderSeats) {
+                const auto& plan = seat.plan;
+                if (!plan.terminal || plan.offset != 0) continue;
+                match(*plan.next);
+                singleStageMembers &= plan.next->signalNodeCount <= 1;
+                const auto edges = [](const VoiceRenderContext& render) {
+                    return render.signalMemberActive ?
+                        1ull + render.signalNodeCount + render.voiceSendActiveCount : 0ull;
+                };
+                const auto oldEdges = edges(*plan.old);
+                const auto newEdges = edges(*plan.next);
+                if (newEdges > oldEdges) extraEdges += newEdges - oldEdges;
+            }
             signals->PrepareFinalOutputs({m_signalMemberImages.data(), members});
             signals->SelectPreparedSoundRouting(singleStageMembers);
-        }
-        if (signals != nullptr && signalBuses != nullptr) signals->SelectPreparedBusRouting(*signalBuses);
-        const bool routingReady = !signals || !signals->NeedsBlockRouting() ||
-            (signalBuses && signals->ReserveRouting(*signalBuses, arena, members, pathRows, sendCount));
-        if (!routingReady || !CommitRenderGrants(arena, blockFrames)) {
-            // Shared routing cannot use a partially prepared membership.
-            // Without it the old owners can still render this block.
-            outcome.signalFailed = !routingReady || collective;
-            if (outcome.signalFailed && signals) signals->Invalidate();
+            if (signalBuses) signals->SelectPreparedBusRouting(*signalBuses);
+            return !signals->NeedsBlockRouting() || (signalBuses &&
+                signals->ReserveRouting(*signalBuses, arena, members, pathRows, sendCount + extraEdges));
+        };
+        if (!arena.TryLowReservation([&] {
+                return prepareRouting(true) && CommitRenderGrants(arena, blockFrames);
+            })) {
             // A submitted timeline Start is a one-shot event. After the
             // executor consumes it, waiting for the next span would leak
             // the gate forever. End the missed source without touching the
@@ -5414,7 +5433,13 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
                     break;
                 }
             }
-            if (outcome.signalFailed) return outcome;
+            // No ownership change was published. Rebuild from the live
+            // incumbents after removing any consumed one-shot starts.
+            if (!prepareRouting(false)) {
+                outcome.signalFailed = true;
+                signals->Invalidate();
+                return outcome;
+            }
         }
     }
     const auto beginEffects = [&](VoiceRenderContext& render) {
