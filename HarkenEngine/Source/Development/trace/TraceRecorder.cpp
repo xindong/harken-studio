@@ -1268,6 +1268,10 @@ void TraceCallScribe::MarkAsyncMedia() noexcept {
     m_recorder->MarkAsyncMedia();
 }
 
+std::uint64_t TraceCallScribe::JournaledBlocksOr(std::uint64_t fallback) const noexcept {
+    return m_recorder ? m_recorder->m_blocksJournaled : fallback;
+}
+
 void TraceCallScribe::MarkUnreplayable() noexcept {
     if (m_recorder != nullptr) {
         m_recorder->SetFlag(m_recordStart, kTraceFlagArgsUnreplayable);

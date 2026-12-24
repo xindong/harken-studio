@@ -1,3 +1,4 @@
+#include "AllocationProbe.h"
 #include "Common/MusicHost.h"
 #include "Common/MusicScore.h"
 #include "Common/MusicStreamSource.h"
@@ -6,6 +7,7 @@
 #include "Engine.h"
 #include "PlayableRuntime.h"
 #include "TimelineControl.h"
+#include "container/MusicRuntime.h"
 #include "schedule/TimelineWorker.h"
 #include <tuple>
 #if HARKEN_ENGINE_DEV
@@ -1570,6 +1572,78 @@ TEST(MusicQueueHost, ADelayedThirdRowCannotBlockThePitchAdjustedSecondRow) {
     }
 }
 
+TEST(MusicQueueHost, ARefusedPrefixKeepsItsReadAndPitchSeamForTheRetry) {
+    std::size_t expected = 0;
+    // The run without a refusal shows that the first update after the pitch
+    // change does try the prefix, and where the moved seam belongs.
+    for (unsigned refusals : {0u, 6u}) {
+        SCOPED_TRACE(refusals);
+        Host host;
+        ScoreBuilder score{host.pack};
+        // B is already published when the pitch changes. The boundary moves it
+        // with A, and without one it would be built a second time. C is new in
+        // the same prefix, and D waits for its read.
+        host.pack.rootId = score.Group({score.Sound(.3, .125f, 0), score.Sound(.04, 0, .25f),
+                                        score.Sound(.03, .5f, 0), score.Sound(.065, -.125f, 0)}, {}, {}).stableId;
+        host.pack.additionalMedia.back().stream = true;
+        BindPitch(host.pack, host.pack.soundId, 0, 1200, 0, score.inner);
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        auto config = HostConfig();
+        config.prebufferMs = 190;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_TRUE(host.pack.Build());
+        ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia.back().planar));
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content, &content));
+        ASSERT_NO_FATAL_FAILURE(host.Render(20, true));
+        auto& tree = *session.Engine()->musicSession->trees.front();
+        ASSERT_EQ(2u, tree.leaves.size());
+
+        const auto ordinal = tree.nextOrdinal;
+        // Without a free ordinal C is refused, and the whole prefix with it.
+        if (refusals) tree.nextOrdinal = UINT32_MAX;
+        ASSERT_EQ(VN_OK, Vn_SetValue(score.inner, 1));
+        const auto reading = [&]() -> const void* {
+            for (const auto& item : tree.proposal->media)
+                if (item.reservation) return item.reservation.get();
+            return nullptr;
+        };
+        const void* read = nullptr;
+        for (unsigned i = 0; i < refusals; ++i) {
+            ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
+            ASSERT_NE(nullptr, tree.proposal);
+            ASSERT_FALSE(tree.proposal->write);
+            ASSERT_FALSE(tree.proposal->hasPrefix);
+            ASSERT_EQ(2u, tree.leaves.size());
+            EXPECT_EQ(1u, tree.proposal->pitchBoundaries.size());
+            ASSERT_NE(nullptr, reading());
+            if (i) EXPECT_EQ(read, reading());
+            read = reading();
+        }
+        if (refusals) tree.nextOrdinal = ordinal;
+        ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
+        ASSERT_NE(nullptr, tree.proposal);
+        EXPECT_TRUE(tree.proposal->hasPrefix);
+        EXPECT_TRUE(tree.proposal->pitchBoundaries.empty());
+        EXPECT_EQ(3u, tree.leaves.size());
+        EXPECT_NE(nullptr, reading());
+        if (refusals) EXPECT_EQ(read, reading());
+
+        content.hold.store(false);
+        ASSERT_NO_FATAL_FAILURE(host.Render(60, true));
+        const auto seam = FirstRight(host);
+        EXPECT_LT(seam, host.Onset() + Frames(.3));
+        if (refusals) EXPECT_EQ(expected, seam);
+        expected = seam;
+        CheckSample(host, seam - 1, .125f, 0);
+        CheckSample(host, seam + Frames(.04) - 1, 0, .25f);
+        CheckSample(host, seam + Frames(.04), .5f, 0);
+        CheckSample(host, seam + Frames(.07) - 1, .5f, 0);
+        CheckSample(host, seam + Frames(.07), -.125f, 0);
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    }
+}
+
 TEST(MusicQueueHost, WaitingLiveSwitchFollowsPitchAndCutsOnlyAtTheNextExit) {
     for (unsigned release : {0u, 30u, 47u}) {
         SCOPED_TRACE(release);
@@ -2396,6 +2470,220 @@ TEST(MusicQueueHost, V21InitServesLegacyQueueAndV22LiveMusicInTheSameActiveSet) 
     ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(old));
     host.Stop();
     CheckSample(host, host.pcm.size() - 1, 0, 0);
+}
+
+// Fails one allocation while the next row is planned and installed. Stops
+// counting once the tree owns that row, so later work cannot take the fault.
+struct JoinFault {
+    const harken::EngineMusicTree* tree = nullptr;
+    std::size_t leaves = 0, added = 0;
+    std::uint64_t through = 0;
+    std::uint32_t ordinal = 0;
+    bool registeredOnly = false;
+
+    bool Joined() const noexcept { return tree->leaves.size() > leaves && tree->through != through; }
+
+    void Update(std::size_t& remaining) {
+        leaves = tree->leaves.size();
+        through = tree->through;
+        ordinal = tree->nextOrdinal;
+        allocation_probe::count = 0;
+        allocation_probe::failAt = remaining;
+        allocation_probe::countContext = this;
+        allocation_probe::countIf = [](void* context) noexcept {
+            auto& fault = *static_cast<JoinFault*>(context);
+            if (allocation_probe::failAt == 0 || fault.Joined()) return false;
+            fault.added = fault.tree->leaves.size() - fault.leaves;
+            return fault.added != 0 || !fault.registeredOnly;
+        };
+        allocation_probe::enabled = true;
+        const auto result = Vn_Update();
+        allocation_probe::enabled = false;
+        allocation_probe::countIf = nullptr;
+        allocation_probe::countContext = nullptr;
+        remaining = allocation_probe::failAt ? remaining - allocation_probe::count : 0;
+        allocation_probe::failAt = 0;
+        ASSERT_EQ(VN_OK, result);
+    }
+};
+
+void CheckMusicReleased(Host& host, harken::Engine& engine, std::uint32_t freeStreams) {
+    for (unsigned i = 0; i < 200 && engine.streams.FreeSlotCount() != freeStreams; ++i) {
+        ASSERT_NO_FATAL_FAILURE(host.Render(1));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_EQ(freeStreams, engine.streams.FreeSlotCount());
+    EXPECT_EQ(0u, engine.pendingStreamReservations);
+    EXPECT_EQ(0u, engine.voices.ActiveCount());
+    EXPECT_TRUE(engine.musicSession->trees.empty());
+    EXPECT_TRUE(engine.musicSession->history.pending.empty());
+    EXPECT_FALSE(engine.runtimeRecreateRequired);
+}
+
+// The third row can wait for its read, which leaves the second row to be
+// published on its own as a covered prefix.
+void CheckFaultsWhileStemsJoin(bool blockedTail) {
+    // A stream makes the tree plan further ahead. One long gap between updates
+    // then brings the short second row and the third into the same plan.
+    const double intro = blockedTail ? .3 : .1, body = blockedTail ? .025 : .1;
+    bool betweenStems = false, afterStems = false, finished = false;
+    for (std::size_t point = 1; !finished; ++point) {
+        ASSERT_LT(point, 5000u);
+        SCOPED_TRACE(::testing::Message() << "allocation " << point);
+        Host host;
+        ScoreBuilder score{host.pack};
+        const auto first = score.Sound(intro, .125f, 0);
+        // The draw gives the plan a pending choice to roll back as well.
+        const auto stems = score.Group({score.Stems(body, {0, .25f}, {.0625f, 0})}, {}, {});
+        score.music.containers.back().order = m::Order::Random;
+        const auto root = score.Group({first, stems, score.Sound(.1, .5f, 0)}, {}, {});
+        host.pack.rootId = root.stableId;
+        host.pack.additionalMedia.back().stream = blockedTail;
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        ASSERT_TRUE(host.pack.Build());
+        const auto freeStreams = engine.streams.FreeSlotCount();
+        if (blockedTail) ASSERT_NO_FATAL_FAILURE(content.Locate(host.pack.additionalMedia.back().planar));
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content, blockedTail ? &content : nullptr));
+        ASSERT_NO_FATAL_FAILURE(host.Render(blockedTail ? 28 : 8));
+        ASSERT_LT(host.Onset(), host.pcm.size());
+        ASSERT_EQ(1u, engine.musicSession->trees.size());
+
+        JoinFault fault{engine.musicSession->trees.front().get()};
+        // Both cases plan alike, so this one starts at the first new track.
+        fault.registeredOnly = blockedTail;
+        auto remaining = point;
+        while (remaining && host.pcm.size() < Frames(intro)) {
+            ASSERT_NO_FATAL_FAILURE(PullMusicWithoutUpdate(host, blockedTail ? 10 : 1, false));
+            ASSERT_NO_FATAL_FAILURE(fault.Update(remaining));
+            if (fault.Joined()) break;
+        }
+        if (remaining) {
+            // Every allocation up to the installed row has been tried.
+            finished = true;
+            ASSERT_TRUE(fault.Joined());
+            const auto& waiting = fault.tree->proposal;
+            ASSERT_EQ(blockedTail, waiting && waiting->hasPrefix);
+            content.hold.store(false);
+            ASSERT_NO_FATAL_FAILURE(host.Render(80, blockedTail));
+            const auto seam = host.Onset() + Frames(intro);
+            CheckSample(host, seam - 1, .125f, 0);
+            CheckSample(host, seam, .0625f, .25f);
+            CheckSample(host, seam + Frames(body) - 1, .0625f, .25f);
+            CheckSample(host, seam + Frames(body), .5f, 0);
+            ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+            ASSERT_NO_FATAL_FAILURE(CheckMusicReleased(host, engine, freeStreams));
+            break;
+        }
+        // A track which was registered by the failed plan has no record left.
+        ASSERT_EQ(1u, engine.musicSession->trees.size());
+        ASSERT_EQ(fault.leaves, fault.tree->leaves.size());
+        ASSERT_EQ(fault.ordinal, fault.tree->nextOrdinal);
+        betweenStems |= fault.added == 1;
+        afterStems |= fault.added == 2;
+
+        ASSERT_NO_FATAL_FAILURE(host.Render(24));
+        VnActionStepResult step{sizeof(step)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(host.firing, 0, &step));
+        ASSERT_EQ(VN_OUT_OF_MEMORY, step.result);
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_FAILED));
+        ASSERT_NO_FATAL_FAILURE(CheckMusicReleased(host, engine, freeStreams));
+
+        // The same music has to reach both stems when it is started again.
+        host.pcm.clear();
+        host.right.clear();
+        VnPostActionDesc post{};
+        post.structSize = sizeof(post);
+        post.actionId = host.pack.actionId;
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &host.firing));
+        ASSERT_NO_FATAL_FAILURE(host.Render(blockedTail ? 62 : 36));
+        const auto seam = host.Onset() + Frames(intro);
+        CheckSample(host, seam - 1, .125f, 0);
+        CheckSample(host, seam, .0625f, .25f);
+        ASSERT_NO_FATAL_FAILURE(host.Stop());
+        ASSERT_NO_FATAL_FAILURE(CheckMusicReleased(host, engine, freeStreams));
+        ASSERT_FALSE(::testing::Test::HasFailure());
+    }
+    EXPECT_TRUE(betweenStems);
+    EXPECT_TRUE(afterStems);
+}
+
+TEST(MusicQueueHost, RunningOutOfMemoryWhileStemsJoinEndsTheMusicCleanly) {
+    CheckFaultsWhileStemsJoin(false);
+}
+
+TEST(MusicQueueHost, RunningOutOfMemoryWhileStemsJoinAheadOfABlockedReadEndsTheMusicCleanly) {
+    CheckFaultsWhileStemsJoin(true);
+}
+
+TEST(MusicResponse, AClaimedTransitionPostponesItsReplacementWithoutUsingUpAChoice) {
+    Host host;
+    auto& f = host.pack;
+    ScoreBuilder score{f};
+    score.Range(3);
+    const auto day = score.Part(.125f, 0, 3);
+    const auto night = score.Stems(2, {0, .25f}, {.0625f, 0});
+    const auto cave = score.Group({score.Stems(1, {0, .5f}, {.25f, 0}), score.Stems(1, {0, .5f}, {.25f, 0})}, {}, {});
+    score.music.containers.back().order = m::Order::Random;
+    // Never selected. A tree with streams plans far enough ahead to replace
+    // a transition which is already published.
+    const auto streamed = score.Part(-.125f, 0, 1);
+    f.additionalMedia.back().stream = true;
+    f.rootId = score.Group({day, night, cave, streamed}, f.variableId, {{.exitAt = m::ExitAt::NextBeat}}).stableId;
+    ASSERT_TRUE(f.Build());
+    PackBytes init{f.init}, content{f.content};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    const auto beat = host.Onset() + rate / 2;
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 1));
+    auto& tree = *engine.musicSession->trees.front();
+    while (tree.leaves.size() < 3 && host.pcm.size() < beat) ASSERT_NO_FATAL_FAILURE(host.Render(1));
+    ASSERT_EQ(3u, tree.leaves.size());
+    const auto pending = std::find_if(tree.operations.begin(), tree.operations.end(), [&](const auto& op) {
+        return op->purpose == harken::EngineMusicPurpose::Transition && op->anchor == beat;
+    });
+    ASSERT_NE(tree.operations.end(), pending);
+    auto& claimed = (*pending)->audio;
+    // Stands in for the mixer taking the start while control is replanning.
+    ASSERT_EQ(VN_OK, claimed.HoldTarget((*pending)->desc.key));
+    const auto ordinal = tree.nextOrdinal;
+    ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 2));
+    for (unsigned i = 0; i < 12; ++i) {
+        ASSERT_NO_FATAL_FAILURE(host.Render(1));
+        ASSERT_EQ(3u, tree.leaves.size());
+        ASSERT_EQ(ordinal, tree.nextOrdinal);
+        ASSERT_TRUE(engine.musicSession->history.pending.empty());
+    }
+    ASSERT_TRUE(tree.refresh);
+    claimed.ReleaseTargetHold();
+
+    ASSERT_NO_FATAL_FAILURE(host.Render(4));
+    ASSERT_LT(host.pcm.size(), beat);
+    EXPECT_EQ(ordinal + 2, tree.nextOrdinal);
+    std::vector<std::uint32_t> ordinals;
+    for (const auto& leaf : tree.leaves) {
+        ASSERT_NE(nullptr, leaf->child);
+        EXPECT_EQ(leaf.get(), leaf->child->musicLeaf);
+        ordinals.push_back(leaf->child->stableLeafOrdinal);
+    }
+    std::sort(ordinals.begin(), ordinals.end());
+    EXPECT_EQ(ordinals.end(), std::adjacent_find(ordinals.begin(), ordinals.end()));
+
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(beat + rate / 4));
+    for (auto i = host.Onset(); i < host.pcm.size(); ++i) {
+        ASSERT_NEAR(i < beat ? .125f : .25f, host.pcm[i], .00001f) << i;
+        ASSERT_NEAR(i < beat ? 0.f : .5f, host.right[i], .00001f) << i;
+    }
+    const auto& history = engine.musicSession->history;
+    ASSERT_EQ(1u, history.committed.size());
+    EXPECT_EQ(1u, history.committed.front().draws);
+    EXPECT_TRUE(history.pending.empty());
+    host.Stop();
 }
 
 } // namespace

@@ -694,6 +694,8 @@ private:
 struct ReplayStats {
     std::uint64_t calls = 0;
     std::uint64_t callsNotOk = 0;
+    std::uint64_t musicCommands = 0;
+    std::uint64_t musicQueries = 0;
     std::uint64_t skippedUnreplayable = 0;
     std::uint64_t blocks = 0;
     std::uint64_t updates = 0;
@@ -2879,6 +2881,40 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         }
         break;
     }
+    case harken::kTraceCallControlMusicAction: {
+        if (r.U32() != 1) return 1;
+        const auto recordedFiring = r.U64();
+        VnMusicActionControlV1 desc{};
+        desc.structSize = sizeof(desc);
+        desc.command = r.U32();
+        desc.positionFrame = r.U64();
+        const auto expected = static_cast<VnResult>(static_cast<std::int32_t>(r.U32()));
+        if (r.failed || !recordedFiring || desc.command > VN_MUSIC_ACTION_SEEK ||
+            (desc.command != VN_MUSIC_ACTION_SEEK && desc.positionFrame) ||
+            desc.positionFrame > INT64_MAX ||
+            !TryRemapActionFiringHandle(actionFiringHandles, recordedFiring, &desc.firing)) {
+            return 1;
+        }
+        VnMusicActionStatusV1 status{};
+        status.structSize = sizeof(status);
+        result = Vn_ControlMusicAction(&desc, &status);
+        if (result != expected) return 1;
+        if (result == VN_OK) {
+            VnActionFiringHandle firing = 0;
+            if (!TryRemapActionFiringHandle(actionFiringHandles, r.U64(), &firing) ||
+                firing != status.firing || r.U32() != status.state ||
+                r.U32() != static_cast<std::uint32_t>(status.result) ||
+                r.U64() != status.transportGeneration || r.U64() != status.positionFrame ||
+                r.U64() != status.effectiveMixFrame || r.U32() != status.rootCount ||
+                r.U32() != status.mixRate || r.failed) {
+                std::fprintf(stderr, "trace-replay: music action status mismatch\n");
+                return 1;
+            }
+        }
+        if (desc.command == VN_MUSIC_ACTION_QUERY) ++stats.musicQueries;
+        else ++stats.musicCommands;
+        break;
+    }
     case harken::kTraceCallStopActionFiring: {
         if (r.U32() != 1) {
             return 1;
@@ -3804,7 +3840,8 @@ int RunTraceReplay(int argc, char** argv) {
             if (((callId >= harken::kTraceCallPostAction &&
                   callId <= harken::kTraceCallReleaseActionFiring) ||
                  (callId >= harken::kTraceCallSeekActionFiring &&
-                  callId <= harken::kTraceCallReleaseActionSeek)) &&
+                  callId <= harken::kTraceCallReleaseActionSeek) ||
+                 callId == harken::kTraceCallControlMusicAction) &&
                 reserved != 0) {
                 std::fprintf(stderr,
                              "error: malformed argument stream in call "
@@ -4665,6 +4702,11 @@ int RunTraceReplay(int argc, char** argv) {
                 static_cast<unsigned long long>(stats.skippedUnreplayable),
                 static_cast<unsigned long long>(
                     replayCaptureTruncationCount));
+    if (stats.musicCommands || stats.musicQueries) {
+        std::printf("trace-replay: music_commands=%llu music_queries=%llu\n",
+                    static_cast<unsigned long long>(stats.musicCommands),
+                    static_cast<unsigned long long>(stats.musicQueries));
+    }
     std::printf("trace-replay: render fnv1a64=%016llx frames=%llu "
                 "peak=%.6f\n",
                 static_cast<unsigned long long>(capture.hash),
