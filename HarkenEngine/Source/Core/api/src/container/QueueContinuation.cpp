@@ -1608,8 +1608,12 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
 
 std::uint64_t QueueEarliestContinuationFrame(
     const harken::Engine& engine) noexcept {
+    return QueueEarliestContinuationFrame(engine, engine.mixer.BlocksRendered());
+}
+
+std::uint64_t QueueEarliestContinuationFrame(
+    const harken::Engine& engine, std::uint64_t sequence) noexcept {
     const std::uint32_t blockFrames = engine.config.blockFrames;
-    const std::uint64_t sequence = engine.mixer.BlocksRendered();
     const std::uint64_t nowFrame =
         blockFrames == 0 || sequence > UINT64_MAX / blockFrames
             ? UINT64_MAX

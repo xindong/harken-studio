@@ -3554,7 +3554,25 @@ TEST(TraceReplayE2E, MusicReplayUsesPublishedClockAndReleasedFiringIdentity) {
         snapshots.EndWrite();
         ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&desc, &status));
         EXPECT_EQ(before + config.blockFrames, status.positionFrame);
-        pump();
+        for (const auto command : {VN_MUSIC_ACTION_PAUSE, VN_MUSIC_ACTION_RESUME, VN_MUSIC_ACTION_SEEK}) {
+            SCOPED_TRACE(command);
+            if (command != VN_MUSIC_ACTION_PAUSE) {
+                ASSERT_TRUE(snapshots.Capture(published));
+                ++published.blocksRendered;
+                snapshots.BeginWrite() = published;
+                snapshots.EndWrite();
+            }
+            desc.command = command;
+            desc.positionFrame = command == VN_MUSIC_ACTION_SEEK ? 16000 : 0;
+            const auto expected = (published.blocksRendered + engine->timelinePool.PublishLeadQuanta())
+                * config.blockFrames;
+            ASSERT_LT(engine->timelinePool.PublishCutoffFrame(), expected);
+            ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&desc, &status));
+            EXPECT_EQ(expected, status.effectiveMixFrame);
+            for (int i = 0; i < 16; ++i) pump();
+        }
+        desc.command = VN_MUSIC_ACTION_QUERY;
+        desc.positionFrame = 0;
         ASSERT_EQ(VN_OK, Vn_StopActionFiring(host.firing, 0));
         for (int i = 0; i < 24; ++i) pump();
         ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(host.firing));
@@ -3567,10 +3585,10 @@ TEST(TraceReplayE2E, MusicReplayUsesPublishedClockAndReleasedFiringIdentity) {
     const auto run = RunHost("trace-replay " + path);
     ASSERT_EQ(0, run.exitCode) << run.output;
     EXPECT_NE(std::string::npos, run.output.find("(2 non-OK)")) << run.output;
-    EXPECT_NE(std::string::npos, run.output.find("music_commands=1 music_queries=3")) << run.output;
+    EXPECT_NE(std::string::npos, run.output.find("music_commands=4 music_queries=3")) << run.output;
     auto bytes = ReadFileBytes(path);
     ApiRecordLocation query;
-    ASSERT_TRUE(FindApiRecord(bytes, harken::kTraceCallControlMusicAction, 2, &query));
+    ASSERT_TRUE(FindApiRecord(bytes, harken::kTraceCallControlMusicAction, 5, &query));
     const std::uint64_t unknown = UINT64_MAX;
     ASSERT_TRUE(PatchApiPayload(&bytes, query, 8, &unknown, sizeof(unknown)));
     const auto wrong = RunMutatedTrace(bytes, "music_unmapped_stale.vtrc");

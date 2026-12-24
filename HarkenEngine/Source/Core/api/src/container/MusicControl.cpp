@@ -73,11 +73,11 @@ harken::DeferredMusicClock* PrepareDeferredClock(harken::Engine& engine, VnActio
 }
 
 VnResult ChangePause(harken::Engine& engine, VnActionFiringHandle firing,
-    const std::vector<Tree*>& trees, bool pause) {
+    const std::vector<Tree*>& trees, bool pause, U64 blocks) {
     std::vector<mu::TreePlan> plans(trees.size());
     std::vector<mu::MusicTransport*> clocks;
     clocks.reserve(trees.size());
-    const U64 at = QueueEarliestContinuationFrame(engine);
+    const U64 at = QueueEarliestContinuationFrame(engine, blocks);
     for (auto* tree : trees) {
         if (tree->controlState != (pause ? VN_MUSIC_ACTION_PLAYING : VN_MUSIC_ACTION_PAUSED) ||
             tree->plan.paused == pause || tree->transport.Frozen() == pause) return VN_IN_USE;
@@ -133,10 +133,10 @@ VnResult ChangePause(harken::Engine& engine, VnActionFiringHandle firing,
     return VN_OK;
 }
 
-VnResult SeekAll(harken::Engine& engine, harken::MusicSeekAction& action, bool& waiting) noexcept try {
+VnResult SeekAll(harken::Engine& engine, harken::MusicSeekAction& action, bool& waiting, U64 blocks) noexcept try {
     waiting = false;
     auto& session = *engine.musicSession;
-    const auto at = QueueEarliestContinuationFrame(engine);
+    const auto at = QueueEarliestContinuationFrame(engine, blocks);
     if (at > INT64_MAX) return VN_BACKPRESSURE;
     auto history = session.history;
     std::vector<Row*> rows;
@@ -258,7 +258,8 @@ void Describe(const Tree& tree, const Tree& control, U64 frame, VnMusicActionSta
 
 void ServiceMusicControls(harken::Engine& engine) noexcept {
     auto& session = *engine.musicSession;
-    const auto frame = MixFrame(engine);
+    const auto blocks = engine.mixer.BlocksRendered();
+    const auto frame = blocks * engine.config.blockFrames;
     std::erase_if(session.deferredClocks, [&](const auto& clock) { return !HasDeferredSteps(engine, clock.first); });
     for (auto& tree : session.trees) {
         if (!tree->activated || tree->cancelled) continue;
@@ -275,7 +276,7 @@ void ServiceMusicControls(harken::Engine& engine) noexcept {
     }
     std::erase_if(session.seeks, [&](auto& request) {
         bool waiting = false;
-        const auto result = request->admission != VN_OK ? request->admission : SeekAll(engine, *request, waiting);
+        const auto result = request->admission != VN_OK ? request->admission : SeekAll(engine, *request, waiting, blocks);
         if (result == VN_OK) return !waiting;
         for (auto& root : request->roots) if (auto old = root.old.lock()) {
             old->controlState = old->plan.paused ? VN_MUSIC_ACTION_PAUSED : VN_MUSIC_ACTION_PLAYING;
@@ -315,7 +316,7 @@ VnResult ControlMusicAction(harken::Engine& engine, const VnMusicActionControlV1
     if (trees.empty()) return VN_CAPABILITY_UNAVAILABLE;
     std::sort(trees.begin(), trees.end(), AuthoredBefore);
     if (desc.command == VN_MUSIC_ACTION_PAUSE || desc.command == VN_MUSIC_ACTION_RESUME) {
-        const auto result = ChangePause(engine, desc.firing, trees, desc.command == VN_MUSIC_ACTION_PAUSE);
+        const auto result = ChangePause(engine, desc.firing, trees, desc.command == VN_MUSIC_ACTION_PAUSE, blocks);
         if (result != VN_OK) return result;
     } else if (desc.command == VN_MUSIC_ACTION_SEEK) {
         auto request = std::make_unique<harken::MusicSeekAction>();
@@ -329,7 +330,7 @@ VnResult ControlMusicAction(harken::Engine& engine, const VnMusicActionControlV1
             if (joined != VN_OK) return joined;
         }
         bool waiting = false;
-        const auto result = SeekAll(engine, *request, waiting);
+        const auto result = SeekAll(engine, *request, waiting, blocks);
         if (result != VN_OK) return result;
         if (waiting) {
             for (auto* tree : trees) AwaitSeek(*tree);
