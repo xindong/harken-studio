@@ -78422,3 +78422,263 @@ TEST(ActionFiringApi, NestedPostSupportsSiblingAndLoadedPack) {
     CheckNestedPost(NestedContent::Variable, 1, NestedPostCase::Pack, true);
 }
 } // namespace
+
+namespace {
+
+enum class SecondQueueChild { SilentTrack, SilentSegment, SameSound };
+
+// Alternates an audible Sound with a second child. The silent Track and Segment
+// hold clips shorter than one frame, so they arrive without a leaf program.
+struct RotatingQueueSession {
+    static constexpr VnSoundId kFiller = harkentest::ObjectId(4242);
+    harkentest::EngineSession session{harkentest::MakeNullConfig(8, 64, 48000)};
+    std::vector<float> firstSamples = std::vector<float>(512, 0.25f);
+    std::vector<float> secondSamples = std::vector<float>(512, -0.25f);
+    std::vector<float> fillerSamples = std::vector<float>(48000 * 4, 0.0f);
+    std::unique_ptr<CanonicalActionWorld> image;
+    VnPostActionDesc play = ValidPostDesc();
+    std::vector<VnVoiceHandle> fillers;
+
+    harken::Engine& Engine() { return *session.Engine(); }
+
+    void Install(bool nested, SecondQueueChild second, bool delayTail,
+                 harken::QueueCycleV1 cycle = harken::QueueCycleV1::Loop) {
+        ASSERT_EQ(VN_OK, session.InitResult());
+        const VnPCMDesc firstPcm = harkentest::MonoDesc(firstSamples, 48000);
+        const VnPCMDesc secondPcm = harkentest::MonoDesc(secondSamples, 48000);
+        const VnPCMDesc fillerPcm = harkentest::MonoDesc(fillerSamples, 48000);
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kFirstSound, &firstPcm));
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kSecondSound, &secondPcm));
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(kFiller, &fillerPcm));
+        auto& registry = Engine().registry;
+        image = std::make_unique<CanonicalActionWorld>(
+            registry.Lookup(CanonicalActionWorld::kFirstSound).contentRevision,
+            registry.Lookup(CanonicalActionWorld::kSecondSound).contentRevision, delayTail);
+        if (nested) image->MakeImmediateContainerToQueuePlayAction();
+        else image->MakeImmediateSequenceQueuePlayAction();
+        if (second == SecondQueueChild::SameSound) MakeSecondChildSameSound();
+        else MakeSecondChildSilent(second);
+        image->containers[2].queueCycle = cycle;
+        image->world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image->world);
+        ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(Engine(), image->world).status);
+        play.actionId = image->actions[9].actionStableId;
+        ASSERT_EQ(VN_OK, Vn_CreateEmitter(&play.emitter));
+    }
+
+    void MakeSecondChildSameSound() {
+        image->queueChildren[1].playable = image->queueChildren[0].playable;
+        image->queueCompletionLeaves[1].content = image->queueChildren[1].playable;
+        image->occurrences[3].childPlayable = image->queueChildren[1].playable;
+        image->occurrences[3].occurrenceSemanticFingerprint =
+            harken::ComputePlayableOccurrenceFingerprintV1(image->occurrences[3]);
+    }
+
+    void MakeSecondChildSilent(SecondQueueChild second) {
+        const bool inSegment = second == SecondQueueChild::SilentSegment;
+        if (inSegment) image->MakeSecondQueueChildCompositeSegment();
+        else image->MakeSecondQueueChildCompositeTrack();
+        for (std::int64_t index = 0; index < 2; ++index) {
+            image->trackPlacements[index].authoredStart = (index + 1) * 10000000;
+            image->trackPlacements[index].authoredDuration = 1;
+        }
+        auto& track = image->track;
+        track.scheduleSemanticFingerprint = harken::ComputeTrackScheduleFingerprintV1(track);
+        auto kind = harken::PlayableKindV1::Track;
+        auto stableId = track.rootDefinition.stableId;
+        auto fingerprint = track.scheduleSemanticFingerprint;
+        if (inSegment) {
+            auto& segment = image->segment;
+            segment.timeKind = harken::ScheduleTimeKindV1::AbsoluteNanoseconds;
+            segment.microsPerQuarter = 0;
+            segment.meterNumerator = 0;
+            segment.meterDenominator = 0;
+            segment.markerCount = 0;
+            segment.markers = nullptr;
+            image->segmentTrackRef.trackScheduleSemanticFingerprint = fingerprint;
+            segment.scheduleSemanticFingerprint = harken::ComputeSegmentScheduleFingerprintV1(segment);
+            kind = harken::PlayableKindV1::Segment;
+            stableId = segment.rootDefinition.stableId;
+            fingerprint = segment.scheduleSemanticFingerprint;
+        }
+        image->queueChildren[1].timingHint = harken::MakeScheduleReferenceTimingHint(kind, stableId, fingerprint);
+    }
+
+    harken::EnginePlayableServiceRow* Queue() {
+        for (auto& row : Engine().playableServices)
+            if (row.phase != harken::EnginePlayableStartPhase::Free && row.queueMode && row.HasFeatureArrays()) return &row;
+        return nullptr;
+    }
+
+    void FillVoices() {
+        const VnPlayDesc desc = harkentest::MakePlayDesc(kFiller, -6.0f);
+        for (VnVoiceHandle voice = 0; harkentest::PlayRaw(&desc, &voice) == VN_OK; voice = 0) fillers.push_back(voice);
+        ASSERT_FALSE(fillers.empty());
+    }
+
+    void ReleaseFillers() {
+        for (const auto voice : fillers) EXPECT_EQ(VN_OK, Vn_Stop(voice, 0));
+        fillers.clear();
+    }
+
+    void Finish(VnActionFiringHandle firing) {
+        EXPECT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+        ReleaseFillers();
+        ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(Engine(), 64));
+        EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(Engine(), 2));
+        EXPECT_FALSE(Engine().runtimeRecreateRequired);
+        EXPECT_EQ(0u, CaptureActionPreparationOwners(Engine()).occupiedQueueProgramBanks);
+    }
+};
+
+bool OwnsProgram(const harken::EngineQueueProgramBank* bank, const harken::TimelineProgramView* program) {
+    if (bank == nullptr) return false;
+    for (std::uint32_t index = 0; index < bank->programCount; ++index)
+        if (bank->schedules[index].runtimeProgram.program == program) return true;
+    for (std::uint32_t index = 0; index < bank->aggregateCount; ++index)
+        if (bank->aggregateSchedules[index].runtimeProgram.program == program) return true;
+    return false;
+}
+
+// Covers two full rotations, one play per block at which the voices run out.
+constexpr std::uint32_t kFirstVoiceLimitBlock = 10;
+constexpr std::uint32_t kLastVoiceLimitBlock = 65;
+
+void PlayQueueIntoVoiceLimit(RotatingQueueSession& queue, std::uint32_t block,
+                             VnActionFiringHandle* firing, std::uint32_t* refusedSuccessors) {
+    ASSERT_EQ(VN_OK, Vn_PostAction(&queue.play, firing));
+    ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(queue.Engine(), block));
+    ASSERT_NO_FATAL_FAILURE(queue.FillVoices());
+    ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(queue.Engine(), 61));
+    const auto* row = queue.Queue();
+    if (row != nullptr && row->hasZeroWorkCompletion && !row->queueContinuationPrepared) ++*refusedSuccessors;
+}
+
+void CheckRotatingQueueResumesAfterVoiceLimit(bool nested, SecondQueueChild second) {
+    RotatingQueueSession queue;
+    ASSERT_NO_FATAL_FAILURE(queue.Install(nested, second, true));
+    auto& engine = queue.Engine();
+    VnActionFiringHandle firing = 0;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&queue.play, &firing));
+    // The successor already owns its voice here, so only later rounds compete.
+    ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(engine, 20));
+    ASSERT_NO_FATAL_FAILURE(queue.FillVoices());
+    ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(engine, 4));
+    queue.ReleaseFillers();
+
+    const harken::EngineQueueProgramBank* current = nullptr;
+    const harken::EngineQueueProgramBank* superseded = nullptr;
+    // Copied while the bank is current, because reclaiming it clears its own.
+    harken::VoiceReleaseObserver currentRelease{};
+    harken::VoiceReleaseObserver supersededRelease{};
+    std::uint32_t leaflessArrivals = 0;
+    std::uint32_t reclaimedBanks = 0;
+    std::uint32_t tailBlocks = 0;
+    for (std::uint32_t block = 0; block < 160; ++block) {
+        SCOPED_TRACE(block);
+        ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(engine, 1));
+        const auto* row = queue.Queue();
+        ASSERT_NE(nullptr, row);
+        const auto* bank = row->QueuePayload().queueCurrentProgramBank;
+        ASSERT_NE(nullptr, bank);
+        // The row may already mirror the prepared successor, never a superseded bank.
+        const auto* program = row->schedule.runtimeProgram.program;
+        if (program != nullptr && program != &row->runtimeProgram)
+            EXPECT_TRUE(OwnsProgram(bank, program) ||
+                        OwnsProgram(row->QueueFiling().queueSuccessorProgramBank, program));
+        if (bank != current && !row->arm.Valid()) {
+            ++leaflessArrivals;
+            superseded = current;
+            supersededRelease = currentRelease;
+        }
+        current = bank;
+        if (bank->programCount != 0) currentRelease = bank->releaseObservers[0];
+        if (superseded == nullptr) continue;
+        const bool released = engine.voices.ReleaseObserved(supersededRelease);
+        if (!superseded->occupied) {
+            EXPECT_TRUE(released);
+            ++reclaimedBanks;
+            superseded = nullptr;
+        } else if (!released) {
+            ++tailBlocks;
+        }
+    }
+    // The delay tail outlives the hand-over, so its bank must survive that long.
+    EXPECT_GT(tailBlocks, leaflessArrivals);
+    EXPECT_GE(leaflessArrivals, 4u);
+    EXPECT_GE(reclaimedBanks, 4u);
+    EXPECT_FALSE(engine.runtimeRecreateRequired);
+    ASSERT_NO_FATAL_FAILURE(queue.Finish(firing));
+}
+
+} // namespace
+
+TEST(ActionFiringApi, RotatingQueueStopsAtVoiceLimitAndReleasesEveryProgram) {
+    for (const auto second : {SecondQueueChild::SilentTrack, SecondQueueChild::SilentSegment, SecondQueueChild::SameSound}) {
+        for (const bool delayTail : {false, true}) {
+            SCOPED_TRACE(testing::Message() << "second " << static_cast<int>(second) << " tail " << delayTail);
+            RotatingQueueSession queue;
+            ASSERT_NO_FATAL_FAILURE(queue.Install(false, second, delayTail));
+            const auto idle = CaptureActionReclaimableOwners(queue.Engine());
+            std::uint32_t refusedSuccessors = 0;
+            for (std::uint32_t block = kFirstVoiceLimitBlock; block <= kLastVoiceLimitBlock; ++block) {
+                SCOPED_TRACE(block);
+                VnActionFiringHandle firing = 0;
+                ASSERT_NO_FATAL_FAILURE(PlayQueueIntoVoiceLimit(queue, block, &firing, &refusedSuccessors));
+                ASSERT_NO_FATAL_FAILURE(queue.Finish(firing));
+                EXPECT_EQ(idle, CaptureActionReclaimableOwners(queue.Engine()));
+            }
+            if (second != SecondQueueChild::SameSound) EXPECT_GT(refusedSuccessors, 0u);
+        }
+    }
+}
+
+TEST(ActionFiringApi, NestedRotatingQueueAcceptsStopAtVoiceLimit) {
+    for (const auto second : {SecondQueueChild::SilentTrack, SecondQueueChild::SilentSegment}) {
+        std::uint32_t refusedSuccessors = 0;
+        for (std::uint32_t block = kFirstVoiceLimitBlock; block <= kLastVoiceLimitBlock; ++block) {
+            SCOPED_TRACE(testing::Message() << "second " << static_cast<int>(second) << " block " << block);
+            RotatingQueueSession queue;
+            ASSERT_NO_FATAL_FAILURE(queue.Install(true, second, false));
+            VnActionFiringHandle firing = 0;
+            ASSERT_NO_FATAL_FAILURE(PlayQueueIntoVoiceLimit(queue, block, &firing, &refusedSuccessors));
+            EXPECT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+            queue.ReleaseFillers();
+            ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(queue.Engine(), 64));
+            EXPECT_FALSE(queue.Engine().runtimeRecreateRequired);
+        }
+        EXPECT_GT(refusedSuccessors, 0u);
+    }
+}
+
+TEST(ActionFiringApi, RotatingQueueKeepsPlayingAfterVoiceLimitClears) {
+    for (const bool nested : {false, true})
+        for (const auto second : {SecondQueueChild::SilentTrack, SecondQueueChild::SilentSegment}) {
+            SCOPED_TRACE(testing::Message() << "nested " << nested << " second " << static_cast<int>(second));
+            ASSERT_NO_FATAL_FAILURE(CheckRotatingQueueResumesAfterVoiceLimit(nested, second));
+        }
+}
+
+TEST(ActionFiringApi, SameProgramQueueHandOverKeepsCurrentProgram) {
+    RotatingQueueSession queue;
+    // Only a queue that plays once hands over within the same program.
+    ASSERT_NO_FATAL_FAILURE(queue.Install(false, SecondQueueChild::SameSound, false, harken::QueueCycleV1::Once));
+    VnActionFiringHandle firing = 0;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&queue.play, &firing));
+    const auto* row = queue.Queue();
+    ASSERT_NE(nullptr, row);
+    ASSERT_TRUE(row->QueueFiling().queueSameProgramKey);
+    const auto* bank = row->QueuePayload().queueCurrentProgramBank;
+    const auto* program = row->schedule.runtimeProgram.program;
+    const auto generation = row->runtimeProgram.generation;
+    ASSERT_NE(nullptr, program);
+    for (std::uint32_t block = 0; block < 40 && row->QueueFiling().queueSameProgramKey; ++block)
+        ASSERT_NO_FATAL_FAILURE(PumpActionBlocks(queue.Engine(), 1));
+    ASSERT_FALSE(row->QueueFiling().queueSameProgramKey);
+    ASSERT_EQ(row, queue.Queue());
+    EXPECT_EQ(bank, row->QueuePayload().queueCurrentProgramBank);
+    EXPECT_EQ(program, row->schedule.runtimeProgram.program);
+    EXPECT_EQ(generation, row->runtimeProgram.generation);
+    EXPECT_NE(nullptr, row->schedule.events);
+    ASSERT_NO_FATAL_FAILURE(queue.Finish(firing));
+}
