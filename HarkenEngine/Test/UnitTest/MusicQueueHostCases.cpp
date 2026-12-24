@@ -265,19 +265,29 @@ TEST(MusicQueueHost, DisplacedSegmentTrackKeepsItsClipClockAndNeverReplaysAnExpi
             EXPECT_FALSE(engine.voices.IsAlive(track));
         }
         ASSERT_EQ(VN_OK, Vn_Stop(direct, 0));
-        ASSERT_NO_FATAL_FAILURE(host.Render(12));
+        for (unsigned i = 0; i < 12; ++i) {
+            ASSERT_NO_FATAL_FAILURE(host.Render(1));
+            if (recover && engine.voices.CanYieldRender(track)) break;
+            if (!recover) {
+                ASSERT_FALSE(engine.voices.IsAlive(track));
+                if (engine.voices.ActiveCount() == 0) break;
+            }
+        }
+        const auto returned = host.pcm.size();
         if (recover) {
             ASSERT_TRUE(engine.voices.CanYieldRender(track));
-            EXPECT_EQ(before + host.pcm.size() - frame, voice->resampler.SourceFrame());
+            EXPECT_EQ(before + returned - frame, voice->resampler.SourceFrame());
+        } else {
+            ASSERT_EQ(0u, engine.voices.ActiveCount());
         }
-        const auto settled = host.pcm.size();
         ASSERT_NO_FATAL_FAILURE(host.RenderTo(end + Frames(.5)));
         if (recover) {
-            ASSERT_LT(settled, end);
-            for (auto i = settled; i < end; ++i)
+            // Include the first block actually rendered by the returning track.
+            ASSERT_LT(returned, end);
+            for (auto i = returned - block; i < end; ++i)
                 ASSERT_NEAR(samples[i - onset], host.pcm[i], .000001f) << "frame " << i;
         }
-        EXPECT_EQ(host.pcm.size(), host.Onset(recover ? end : settled));
+        EXPECT_EQ(host.pcm.size(), host.Onset(recover ? end : returned));
         ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
         EXPECT_EQ(recover ? 1u : 0u, engine.voiceReturnedCount);
         EXPECT_EQ(0u, engine.voiceStolenCount);
