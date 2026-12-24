@@ -4906,6 +4906,8 @@ TEST(CanonicalPackSetActivate, StreamUnderActionPressureRetainsItsFeedAndCanBeSt
         SCOPED_TRACE(stopWaiting);
         auto config = StreamConfig();
         config.maxVoices = 1;
+        config.maxStreams = 2;
+        config.streamRingFrames = 1024;
         config.maxParkedVoices = 1;
         config.audibilityParkEnabled = 1;
         config.voiceStealPolicy = 1;
@@ -4938,11 +4940,16 @@ TEST(CanonicalPackSetActivate, StreamUnderActionPressureRetainsItsFeedAndCanBeSt
         ASSERT_TRUE(engine->voices.CanYieldRender(original));
         auto* voice = engine->voices.Resolve(original);
         ASSERT_NE(nullptr, voice->streamRing);
+        const auto originalRing = voice->streamRingToken;
+        ASSERT_NE(0u, originalRing);
+        ASSERT_EQ(1u, engine->streams.FreeSlotCount());
         ASSERT_EQ(VN_OK, start(!rawFirst));
         PumpFiring(engine, 8, captured);
         ASSERT_TRUE(engine->voices.IsVirtual(original));
         ASSERT_EQ(1u, engine->voices.StreamWaitCount());
         EXPECT_EQ(nullptr, voice->streamRing);
+        EXPECT_EQ(1u, engine->streams.FreeSlotCount());
+        EXPECT_FALSE(engine->voices.PrepareStreamReturn(original, engine->streams, 1));
         const auto frozen = voice->resampler.SourceFrame();
         PumpFiring(engine, 8, captured);
         EXPECT_EQ(frozen, voice->resampler.SourceFrame());
@@ -4960,6 +4967,8 @@ TEST(CanonicalPackSetActivate, StreamUnderActionPressureRetainsItsFeedAndCanBeSt
                 PumpFiring(engine, 1, resumed);
             }
             ASSERT_TRUE(engine->voices.CanYieldRender(original));
+            ASSERT_NE(nullptr, voice->streamRing);
+            EXPECT_NE(originalRing, voice->streamRingToken);
             EXPECT_EQ(frozen + 256u, voice->resampler.SourceFrame());
             ASSERT_GE(frozen, harken::kResampleHistoryPad);
             const auto readFrame = frozen - harken::kResampleHistoryPad;
@@ -4975,6 +4984,70 @@ TEST(CanonicalPackSetActivate, StreamUnderActionPressureRetainsItsFeedAndCanBeSt
         EXPECT_EQ(0u, engine->voices.ActiveCount());
         EXPECT_EQ(0u, engine->ledger.ParkedCount());
         EXPECT_EQ(0u, engine->sourceTerminals.OccupiedCount());
+        engine->streams.SyncServe();
+        EXPECT_EQ(2u, engine->streams.FreeSlotCount());
+        EXPECT_FALSE(engine->runtimeRecreateRequired);
+    }
+}
+
+TEST(CanonicalPackSetActivate, OwnerStopCancelsReservedVirtualOrRestoringSourceExactlyOnce) {
+    using namespace packstream;
+    enum class Phase { Reserved, Virtual, Returning };
+    for (auto phase : {Phase::Reserved, Phase::Virtual, Phase::Returning}) for (bool all : {false, true}) {
+        SCOPED_TRACE(static_cast<int>(phase));
+        SCOPED_TRACE(all);
+        auto config = CanonicalActivationConfig(1, 256, 48000);
+        config.maxParkedVoices = 1;
+        config.audibilityParkEnabled = 1;
+        config.voiceStealPolicy = 1;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto* engine = session.Engine();
+        PathSet set("voice-owner-stop");
+        ASSERT_TRUE(harkentest::WriteBytes(set.content,
+            BuildSoundContent(PathSet::ContentId(), 1, false, PlanarSignal(.25f))));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        VnPostActionDesc post{sizeof(post)};
+        post.actionId = action;
+        ASSERT_EQ(VN_OK, Vn_CreateEmitter(&post.emitter));
+        VnActionFiringHandle firing{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        harkentest::Capture captured;
+        VnVoiceHandle raw{};
+        if (phase != Phase::Reserved) {
+            PumpFiring(engine, 8, captured);
+            auto play = harkentest::MakePlayDesc(packstream::kSound);
+            play.priority = 128;
+            ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &raw));
+            PumpFiring(engine, 4, captured);
+            ASSERT_EQ(1u, engine->ledger.ParkedCount());
+            if (phase == Phase::Returning) {
+                ASSERT_EQ(VN_OK, Vn_Stop(raw, 0));
+                PumpFiring(engine, 1, captured);
+                EXPECT_EQ(0u, engine->voiceReturnedCount);
+            }
+        }
+        ASSERT_EQ(VN_OK, all ? Vn_StopAll(0) : Vn_StopEmitter(post.emitter, 0));
+        PumpFiring(engine, 16, captured);
+        VnActionFiringInfo info{sizeof(info)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+        EXPECT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, info.state);
+        EXPECT_EQ(0u, info.livePlayableCount);
+        EXPECT_EQ(0u, engine->voiceStolenCount);
+        EXPECT_EQ(0u, engine->ledger.ParkedCount());
+        EXPECT_EQ(0u, engine->voices.ReservedVirtualCount());
+        if (!all && phase == Phase::Virtual) {
+            EXPECT_EQ(1u, engine->voices.ActiveCount());
+            ASSERT_EQ(VN_OK, Vn_Stop(raw, 0));
+        }
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        EXPECT_EQ(VN_STALE_HANDLE, Vn_ReleaseActionFiring(firing));
+        EXPECT_EQ(VN_OK, Vn_DestroyEmitter(post.emitter));
+        PumpFiring(engine, 8, captured);
+        EXPECT_EQ(0u, engine->voices.ActiveCount());
+        EXPECT_EQ(0u, engine->sourceTerminals.OccupiedCount());
+        EXPECT_EQ(0u, engine->timelineArms.LiveCount());
         EXPECT_FALSE(engine->runtimeRecreateRequired);
     }
 }

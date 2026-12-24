@@ -291,7 +291,8 @@ public:
     std::uint32_t ReservedVirtualCount(VnVoiceHandle exclude = 0) const noexcept;
     void SetStreamFile(VnVoiceHandle source, std::uint32_t fileIndex) noexcept;
     void ServiceStreamWaits(StreamManager& streams, bool teardown = false);
-    bool PrepareStreamReturn(VnVoiceHandle source, StreamManager& streams);
+    bool PrepareStreamReturn(VnVoiceHandle source, StreamManager& streams,
+                             std::uint32_t pendingStreams);
     std::uint32_t StreamWaitCount() const noexcept {
         return m_streamWaitCount.load(std::memory_order_acquire);
     }
@@ -1427,6 +1428,14 @@ private:
     struct RenderSeat {
         std::atomic<VnVoiceHandle> requested{0};
         std::atomic<VnVoiceHandle> current{0};
+        // Audio-owned until routing and scratch preparation both succeed.
+        struct Plan {
+            VnVoiceHandle request = 0;
+            VoiceRenderContext* old = nullptr;
+            VoiceRenderContext* next = nullptr;
+            std::uint32_t offset = UINT32_MAX;
+            bool terminal = false;
+        } plan;
     };
     std::uint32_t m_renderCapacity = 0;
     StableRowStorage<RenderSeat> m_renderSeats;
@@ -1434,7 +1443,8 @@ private:
     std::uint32_t FindRenderSeat(VnVoiceHandle incumbent) const noexcept;
     void ReserveRender(std::uint32_t index, VnVoiceHandle source) noexcept;
     void WithdrawRender(Slot& slot, VnVoiceHandle source) noexcept;
-    void ApplyRenderGrants(BlockArena& arena, std::uint32_t blockFrames, bool collective) noexcept;
+    void PlanRenderGrants(std::uint32_t blockFrames, bool collective) noexcept;
+    bool CommitRenderGrants(BlockArena& arena, std::uint32_t blockFrames) noexcept;
     void BudgetRenderSeats(std::uint32_t blockFrames) const noexcept;
     std::uint64_t RenderBytes(const Slot& slot, std::uint32_t blockFrames) const noexcept;
 

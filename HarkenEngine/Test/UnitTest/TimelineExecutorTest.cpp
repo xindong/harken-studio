@@ -8,6 +8,7 @@
 #include "harken/abi/TimelineStopContract.h"
 #include "harken/core/TimelineProgram.h"
 #include "harken/core/TimelineRuntimeInstall.h"
+#include "harken/render/SignalRenderPlan.h"
 #include "harken/param/ParamTargets.h"
 #include "PlayableRuntime.h"
 
@@ -4391,6 +4392,75 @@ TEST(TimelineExecutor, TimelineArenaAdmissionUsesCascadeEstimator) {
     EXPECT_EQ(engine->voices.ScratchBytesBeforeTimeline(256), 0u);
     EXPECT_EQ(engine->voices.TimelineScratchBytes(256), 0u);
     EXPECT_TRUE(engine->voices.AdmitTimelineQuantum(0, 256));
+}
+
+TEST(TimelineExecutor, FailedRoutingDoesNotPublishOrRetainASplitHandoff) {
+    using namespace harken;
+    auto config = TimelineConfig(1, 256, 48000);
+    config.maxParkedVoices = 1;
+    config.audibilityParkEnabled = 1;
+    config.voiceStealPolicy = 1;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    const std::vector<float> samples(4096, .25f);
+    auto sound = harkentest::ObjectId(1);
+    const auto desc = harkentest::MonoDesc(samples, 48000);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(sound, &desc));
+    auto play = harkentest::MakePlayDesc(sound);
+    VnVoiceHandle raw{}, original{}, next{};
+    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &raw));
+    engine.nullBackend.Pump(1);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    engine.ledger.ForEachResource([&](auto source, auto...) { original = source; });
+    ASSERT_TRUE(engine.voices.CanYieldRender(original));
+    const auto pcm = engine.registry.Lookup(sound);
+    ASSERT_EQ(VN_OK, engine.voices.Play(pcm, 0, 1, 0, false, 0, 0, 0,
+        ResolvePanGains(engine.config.mixChannelLayout, 0), 0, pcm.frames, 1,
+        ResampleProfile::LegacyCompatibility, &next, 1, UINT32_MAX, 0, false, 0, 1,
+        true, true, {}, {original}));
+    engine.voices.ApplyPlay(next, next, 0, 1);
+    auto* first = engine.voices.Resolve(original);
+    auto* second = engine.voices.Resolve(next);
+    ASSERT_NE(nullptr, first);
+    ASSERT_NE(nullptr, second);
+    second->startOffsetFrames = 192;
+    const auto cursor = first->resampler.SourceFrame();
+    std::array<SignalRenderNodeInput, 2> nodes{};
+    nodes[0].busIndex = 0;
+    nodes[1].busIndex = 1;
+    nodes[1].receiver = true;
+    const std::array relations{SignalConnectionInput{0, 1, 1}};
+    const std::array paths{SignalFeedbackEdge{0, 1, 1, true}};
+    auto signals = SignalRenderPlan::Prepare({2, 256, 48000, VN_CHANNEL_LAYOUT_STEREO},
+                                             nodes, relations, paths);
+    ASSERT_NE(nullptr, signals);
+    signals->EnableActualRouting();
+    ASSERT_TRUE(signals->BeginBlock({1, 1, 1, 1, 256, 256}));
+    BlockArena arena(4096);
+    std::array<float, 256> left{}, right{};
+    float* planes[]{left.data(), right.data()};
+    const auto failed = engine.voices.RenderAll(arena, planes, 256, engine.notifications,
+                                                1, 0, 256, signals.get(), nullptr);
+    ASSERT_TRUE(failed.signalFailed);
+    EXPECT_FALSE(first->virtualized);
+    EXPECT_TRUE(second->virtualized);
+    EXPECT_EQ(UINT32_MAX, first->renderUntil);
+    EXPECT_EQ(nullptr, first->sharedPlaneBase);
+    EXPECT_EQ(nullptr, second->sharedPlaneBase);
+    EXPECT_EQ(cursor, first->resampler.SourceFrame());
+    arena.Reset();
+    arena.SetCapacityForTests(256 * sizeof(float));
+    const auto retry = engine.voices.RenderAll(arena, planes, 256, engine.notifications, 2, 0, 512);
+    ASSERT_FALSE(retry.signalFailed);
+    EXPECT_TRUE(first->virtualized);
+    EXPECT_FALSE(second->virtualized);
+    EXPECT_EQ(cursor + 256, first->resampler.SourceFrame());
+    EXPECT_EQ(64u + kResampleHistoryPad, second->resampler.SourceFrame());
+    EXPECT_GT(left[191], 0);
+    EXPECT_FLOAT_EQ(left[191], left[192]);
+    EXPECT_EQ(nullptr, first->sharedPlaneBase);
+    EXPECT_EQ(nullptr, second->sharedPlaneBase);
 }
 
 TEST(TimelineExecutor, OneSeatHandoffHonorsTheStartSampleAndScratchLimit) {

@@ -2014,7 +2014,8 @@ static void RestoreResident(harken::Engine& engine,
         engine.config.voiceStealPolicy, free, candidates.data(), static_cast<std::uint32_t>(candidates.size()));
     if ((decision.kind == Manager::DecisionKind::UseFreeRender ||
          decision.kind == Manager::DecisionKind::YieldRender) &&
-        engine.voices.PrepareStreamReturn(source, engine.streams) &&
+        (!engine.voicePlayFacts[static_cast<std::uint32_t>(source)].isStream ||
+         engine.voices.PrepareStreamReturn(source, engine.streams, engine.pendingStreamReservations)) &&
         engine.voices.RestoreRender(source, decision.victimRenderHandle) && decision.victimRenderHandle)
         manager.ProtectCandidate(decision.victimRenderHandle);
 }

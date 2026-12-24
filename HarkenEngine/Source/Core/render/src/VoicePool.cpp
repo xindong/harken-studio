@@ -936,7 +936,7 @@ void VoicePool::ServiceStreamWaits(StreamManager& streams, bool teardown) {
         }
         if (state != WaitState::Captured || !streams.AcquirePendingRef(wait.fileIndex)) continue;
         StreamTerminalReason terminal = StreamTerminalReason::None;
-        if (!wait.ring->TryCommitPark(&terminal)) {
+        if (!wait.ring->TryClaimPark(&terminal) || !wait.ring->TryCommitPark(&terminal)) {
             // Preserve a terminal ring, including any still-buffered tail.
             streams.ReleasePendingRef(wait.fileIndex);
             wait.state.store(WaitState::Ready, std::memory_order_release);
@@ -949,11 +949,15 @@ void VoicePool::ServiceStreamWaits(StreamManager& streams, bool teardown) {
     }
 }
 
-bool VoicePool::PrepareStreamReturn(VnVoiceHandle source, StreamManager& streams) {
+bool VoicePool::PrepareStreamReturn(VnVoiceHandle source, StreamManager& streams,
+                                    std::uint32_t pendingStreams) {
     if (!IsAlive(source)) return false;
     auto& wait = m_slots[static_cast<std::uint32_t>(source)].streamWait;
     const auto state = wait.state.load(std::memory_order_acquire);
-    if (state == WaitState::Idle || state == WaitState::Ready) return true;
+    // The seat can be handed off before the audio epilogue captures the
+    // consumed feed position. Never reserve its return in that interval.
+    if (state == WaitState::Idle) return false;
+    if (state == WaitState::Ready) return true;
     if (wait.outcome.renderHandle != source) return false;
     if (state == WaitState::Captured) {
         // No spare backing for a detached wait. Its original ring is still live.
@@ -961,7 +965,8 @@ bool VoicePool::PrepareStreamReturn(VnVoiceHandle source, StreamManager& streams
         return true;
     }
     std::uint32_t slot = 0;
-    if (!streams.PeekPreparedFreeSlot(wait.channels, &slot)) return false;
+    if (streams.FreeSlotCount() <= pendingStreams ||
+        !streams.PeekPreparedFreeSlot(wait.channels, &slot)) return false;
     std::uint64_t token = 0;
     if (streams.ActivateSlot(slot, wait.fileIndex, wait.outcome.sourceFrame,
             wait.loopStart, wait.loopEnd, wait.outcome.loopsRemaining, &token) != VN_OK) return false;
@@ -994,8 +999,13 @@ bool VoicePool::ResumeStreamWait(VnVoiceHandle source, Slot& slot) noexcept {
     return true;
 }
 
-void VoicePool::ApplyRenderGrants(BlockArena& arena, std::uint32_t blockFrames, bool collective) noexcept {
+void VoicePool::PlanRenderGrants(std::uint32_t blockFrames, bool collective) noexcept {
     if (!m_renderSeats.Capacity()) return;
+    for (auto& slot : m_slots) {
+        if (!IsAudioRenderingState(slot.state.load(std::memory_order_relaxed))) continue;
+        slot.render.plannedRender = !slot.render.virtualized;
+        if (!collective) slot.render.signalMemberActive = false;
+    }
     auto audioSource = [this](VnVoiceHandle source) -> VoiceRenderContext* {
         const auto index = static_cast<std::uint32_t>(source);
         if (!source || index >= m_slots.size()) return nullptr;
@@ -1005,6 +1015,7 @@ void VoicePool::ApplyRenderGrants(BlockArena& arena, std::uint32_t blockFrames, 
         return &slot.render;
     };
     for (auto& seat : m_renderSeats) {
+        seat.plan = {};
         const auto current = seat.current.load(std::memory_order_relaxed);
         const auto request = seat.requested.load(std::memory_order_acquire);
         if (request == current) continue;
@@ -1022,40 +1033,60 @@ void VoicePool::ApplyRenderGrants(BlockArena& arena, std::uint32_t blockFrames, 
                 if (offset >= blockFrames) continue;
             }
         }
-        if (old && next && offset) {
-            // Prefix and suffix use disjoint samples of the same planes. No
-            // extra full voice is charged for a sample-accurate handoff.
-            const auto planeBytes = [&](VoiceRenderContext& render) {
-                if (collective) render.signalMemberActive = true;
-                return VoiceCascadeScratchBytes(render, blockFrames, m_mixChannels);
-            };
-            const auto bytes = std::max(planeBytes(*old), planeBytes(*next));
-            auto* planes = arena.AllocFloatsHigh(bytes / sizeof(float));
-            if (!planes) continue;
+        const bool terminal = old && next && next->terminalVictim == current;
+        if (old) old->plannedRender = terminal || offset != 0;
+        if (next) next->plannedRender = !terminal || offset != 0;
+        seat.plan = {request, old, next, offset, terminal};
+    }
+}
+
+bool VoicePool::CommitRenderGrants(BlockArena& arena, std::uint32_t blockFrames) noexcept {
+    if (!m_renderSeats.Capacity()) return true;
+    // MatchMember has now selected the actual routes. Reserve the shared
+    // prefix/suffix planes for the whole batch before changing any owner.
+    const auto splitBytes = [&](const RenderSeat::Plan& plan) {
+        return std::max(VoiceCascadeScratchBytes(*plan.old, blockFrames, m_mixChannels),
+                        VoiceCascadeScratchBytes(*plan.next, blockFrames, m_mixChannels));
+    };
+    std::uint64_t bytes = 0;
+    for (const auto& seat : m_renderSeats) {
+        const auto& plan = seat.plan;
+        if (plan.offset != UINT32_MAX && plan.offset) bytes += splitBytes(plan);
+    }
+    auto* planes = bytes ? arena.AllocFloatsHigh(bytes / sizeof(float)) : nullptr;
+    if (bytes && !planes) return false;
+    for (auto& seat : m_renderSeats) {
+        const auto& plan = seat.plan;
+        if (plan.offset == UINT32_MAX) continue;
+        auto* old = plan.old;
+        auto* next = plan.next;
+        if (plan.offset) {
             old->sharedPlaneBase = next->sharedPlaneBase = planes;
+            planes += splitBytes(plan) / sizeof(float);
         }
         if (old) {
-            if (next && next->terminalVictim == current) {
+            if (plan.terminal) {
                 if (!old->fading) {
                     old->displaced = true;
                     old->fading = true;
-                    old->fadeTotalFrames = offset ? offset : blockFrames;
+                    old->fadeTotalFrames = plan.offset ? plan.offset : blockFrames;
                     old->fadeDoneFrames = 0;
                     old->fadeStartOffsetInBlock = 0;
                 }
                 // An immediate untimed request waits one bounded fade. Hard
                 // starts without room for a fade are refused during planning.
-                if (!offset) continue;
+                if (!plan.offset) continue;
             }
-            if (offset) old->renderUntil = offset;
+            if (plan.offset) old->renderUntil = plan.offset;
             else old->virtualized = true;
         }
         if (next) {
             next->waitingForRender = false;
             next->virtualized = false;
         }
-        seat.current.store(request, std::memory_order_release);
+        seat.current.store(plan.request, std::memory_order_release);
     }
+    return true;
 }
 
 bool VoicePool::HasFreeSlot() const {
@@ -5288,14 +5319,14 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
     const bool collective = signals != nullptr && (signals->HasContent() || signals->UsesActualRouting());
     if (m_deferredJobCount == 0) {
         std::size_t pathRows = 0;
-        ApplyRenderGrants(arena, blockFrames, collective);
+        PlanRenderGrants(blockFrames, collective);
         std::uint64_t sendCount = 0;
         std::uint32_t members = 0;
         bool singleStageMembers = true;
         if (collective) for (auto& slot : m_slots) {
             if (!IsAudioRenderingState(slot.state.load(std::memory_order_relaxed))) continue;
             auto& render = slot.render;
-            if (render.virtualized) {
+            if (m_renderSeats.Capacity() && !render.plannedRender) {
                 render.signalMemberActive = false;
                 render.signalNodeCount = 0;
                 continue;
@@ -5320,6 +5351,11 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
             (signalBuses == nullptr || !signals->ReserveRouting(*signalBuses, arena, members, pathRows, sendCount))) {
             outcome.signalFailed = true;
             signals->Invalidate();
+            return outcome;
+        }
+        if (!CommitRenderGrants(arena, blockFrames)) {
+            outcome.signalFailed = true;
+            if (signals) signals->Invalidate();
             return outcome;
         }
     }

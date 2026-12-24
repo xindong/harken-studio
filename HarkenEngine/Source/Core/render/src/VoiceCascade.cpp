@@ -911,7 +911,7 @@ std::uint32_t AdvanceVirtualPcm(VoiceRenderContext& ctx, std::uint32_t frames) n
 // Timeline controls, pitch and source completion remain owned by this source.
 // No audio planes, filter, effect, send, or worker are required in this path.
 void RunVirtualSource(VoiceRenderContext& ctx, std::uint32_t offset,
-                      std::uint32_t blockFrames) noexcept {
+                      std::uint32_t blockFrames, bool split = false) noexcept {
     const auto& span = ctx.timelineEvents;
     const auto begin = span.quantumIndex * blockFrames;
     const auto start = begin + offset;
@@ -919,7 +919,10 @@ void RunVirtualSource(VoiceRenderContext& ctx, std::uint32_t offset,
     auto terminal = ctx.musicTerminal;
     for (std::uint32_t i = 0; i < span.eventCount; ++i) {
         const auto& event = span.events[i];
-        if (event.offset <= offset || !TimelineEventPrecedesRootStop(ctx, i, blockFrames)) continue;
+        // Preparation consumes the first sample of a wholly virtual block.
+        // A real prefix excludes the split sample, so the suffix owns it.
+        if (event.offset < offset || (!split && event.offset == offset) ||
+            !TimelineEventPrecedesRootStop(ctx, i, blockFrames)) continue;
         ApplyTimelineControlEvent(ctx, event, blockFrames);
     }
     if (ctx.authoredSourceDeadlineFrame < end ||
@@ -1014,7 +1017,7 @@ void FinishRenderHandoff(VoiceRenderContext& ctx, std::uint32_t blockFrames) noe
     if (ctx.phase == SourcePhase::Done || ctx.displaced) return;
     const auto prefix = ctx.logicalSourceOutputFramesThisBlock;
     const auto produced = ctx.lastResult.framesProduced;
-    RunVirtualSource(ctx, offset, blockFrames);
+    RunVirtualSource(ctx, offset, blockFrames, true);
     ctx.logicalSourceOutputFramesThisBlock += prefix;
     ctx.lastResult = StageResult{produced, ctx.phase};
 }

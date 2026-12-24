@@ -737,6 +737,42 @@ TEST(CascadeProtocol, FutureTimelineEnvelopeDoesNotAffectEarlierSamples) {
     }
 }
 
+TEST(CascadeProtocol, VirtualSuffixOwnsControlEventsOnTheHandoffFrame) {
+    const auto dc = harkentest::MakeDC(2000, 1.0f);
+    CascadeHarness harness(dc);
+    auto& ctx = harness.ctx;
+    ctx.renderUntil = 192;
+    ctx.timelineEvents.eventCount = 3;
+    auto& weight = ctx.timelineEvents.events[0];
+    weight = harken::VoiceTimelineEvent{harken::TimelineEventKind::VariableWeight};
+    weight.offset = 192;
+    auto& segment = weight.Weight().variableWeight;
+    segment.startFrame = 192;
+    segment.endFrame = 224;
+    segment.startWeight = 0;
+    segment.endWeight = 1;
+    segment.segmentGeneration = 1;
+    segment.decision = {3, 5};
+    segment.bank = {7, 11};
+    auto& envelope = ctx.timelineEvents.events[1];
+    envelope = harken::VoiceTimelineEvent{harken::TimelineEventKind::Envelope};
+    envelope.offset = envelope.frame = 192;
+    envelope.endFrame = 224;
+    auto& stop = ctx.timelineEvents.events[2];
+    stop = harken::VoiceTimelineEvent{harken::TimelineEventKind::Stop};
+    stop.offset = 192;
+    ASSERT_EQ(192u, harness.RenderBlock().framesProduced);
+    EXPECT_FALSE(ctx.variableWeightActive);
+    EXPECT_FALSE(ctx.timelineStopPending);
+    harken::FinishRenderHandoff(ctx, kBlock);
+    EXPECT_TRUE(ctx.variableWeightActive);
+    EXPECT_EQ(1u, ctx.variableWeightSegment.segmentGeneration);
+    EXPECT_TRUE(ctx.timelineEnvelopes[0].active);
+    EXPECT_EQ(harken::SourceTerminalKind::Stop, ctx.stagedSourceTerminal);
+    EXPECT_EQ(192u, ctx.stagedSourceTerminalOffset);
+    EXPECT_EQ(192u, ctx.logicalSourceOutputFramesThisBlock);
+}
+
 TEST(CascadeProtocol,
      VariableWeightTimelineEventStartsAtItsExactSampleOffset) {
     const std::vector<float> dc = harkentest::MakeDC(2000, 1.0f);
