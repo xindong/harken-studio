@@ -274,7 +274,7 @@ bool MatchesPrivateImmediateVcProducerChain(harken::Engine& engine,
             held.rootProducerPartition.slot != row.partition.slot ||
             held.rootProducerPartition.generation != row.partition.generation ||
             held.rootProducerInvocationGeneration != row.invocationGeneration ||
-            !row.InvocationValid() || row.Invocation().actionFiring != attempt.root ||
+            !row.BelongsToImmediateCohort(attempt.root) ||
             held.laneEntry.owner.child != row.ownerInstance ||
             held.laneEntry.owner.childEpoch != row.ownerEpoch ||
             held.laneEntry.owner.invocation != row.rootInstance ||
@@ -915,7 +915,7 @@ bool IsInitialRootQueueTimingOnlyCurrent(
     return !row.parentService.Valid() &&
         row.identity.Valid() && row.partition.Valid() && row.InvocationValid() &&
         row.PendingImmediateCohortRoot() != 0 &&
-        row.Invocation().actionFiring == row.PendingImmediateCohortRoot() &&
+        row.Invocation().actionFiring != 0 &&
         row.ownerInstance != 0 && row.ownerEpoch != 0 && row.queueInstance.Valid() &&
         row.queueTimingPending && row.queueDeferredNeedsFullPreparation &&
         row.queueSignalOnlyNoOverlap && !row.queueContinuationPrepared &&
@@ -1182,7 +1182,7 @@ bool IsInitialQueueTimingOnlyCurrent(
     return row.queueMode && row.parentService.Valid() &&
         row.identity.Valid() && row.partition.Valid() &&
         row.InvocationValid() && row.PendingImmediateCohortRoot() != 0 &&
-        row.Invocation().actionFiring == row.PendingImmediateCohortRoot() &&
+        row.Invocation().actionFiring != 0 &&
         row.ownerInstance != 0 && row.ownerEpoch != 0 &&
         row.queueInstance.Valid() && row.queueTimingPending &&
         ((row.queueDeferredNeedsFullPreparation && row.queueSignalOnlyNoOverlap) ||
@@ -2102,10 +2102,9 @@ bool ServicePrivateInitialQueuePinGroupCleanup(
                 const harken::EnginePlayableServiceRow* service = nullptr;
                 for (const auto& row : engine.playableServices) {
                     if (row.phase == harken::EnginePlayableStartPhase::Free ||
-                        row.PendingImmediateCohortRoot() != attempt.root ||
+                        !row.BelongsToImmediateCohort(attempt.root) ||
                         (row.invocationGeneration != attempt.initialInvocationGeneration &&
                          !engine.MatchesInitialSoundQueueParticipant(attempt, row)) ||
-                        row.Invocation().actionFiring != attempt.root ||
                         row.rootInstance != installation.rootInstance) continue;
                     if (service != nullptr || row.frontierArmPin.Valid()) return false;
                     service = &row;
@@ -2455,8 +2454,7 @@ bool HasPlainInitialQueueCurrentLane(
         !root.frontierEntry.Valid() && !root.variableControlInstance.Valid() &&
         root.identity == attempt.initialService && root.InvocationValid() &&
         root.invocationGeneration == attempt.initialInvocationGeneration &&
-        root.Invocation().actionFiring == attempt.root &&
-        root.PendingImmediateCohortRoot() == attempt.root &&
+        root.BelongsToImmediateCohort(attempt.root) &&
         root.immediateLane.slot == attempt.lane.slot &&
         root.immediateLane.generation == attempt.lane.generation;
 }

@@ -169,6 +169,11 @@ public:
     ActionFiringHandle PendingImmediateCohortRoot() const noexcept {
         return pendingImmediateCohortRoot_;
     }
+    // A nested Post owns its Play step, but shares the outer Post's lane.
+    bool BelongsToImmediateCohort(ActionFiringHandle firing) const noexcept {
+        return InvocationValid() && Invocation().actionFiring != 0 &&
+            firing != 0 && pendingImmediateCohortRoot_ == firing;
+    }
     std::uint64_t zeroWorkCompletionFrame = 0;
     EngineServiceArrayView<SelectionDeltaRefV1, kSelectionPathNodeCapacity> selectionDeltas{};
     EngineServiceArrayView<std::uint32_t, kSelectionPathNodeCapacity> selectedChildOrdinals{};
