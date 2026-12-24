@@ -766,6 +766,7 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
     const auto monitorUse = monitorBacking.Use();
     harken::VoiceManager::FreeRender sourceSlot;
     if (!FindUnclaimedSource(engine, &sourceSlot)) {
+        engine.voices.NoteNoVoiceRefusal();
         if (!prepareOnly) engine.commands.CancelReservedBatch(&engine.timelineBatchReservation);
         result.status = VN_NO_VOICE;
         return result;
@@ -782,6 +783,7 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         ? engine.ledger.PreparePlayableOwned(parent, &ledgerSlot, &ledgerPreparationIdentity, playbackRequest, emitterOrigin)
         : engine.ledger.AcquirePlayableOwned(parent, &ledgerSlot, playbackRequest, emitterOrigin);
     if (!ledgerReserved) {
+        engine.voices.NoteNoVoiceRefusal();
         if (!prepareOnly) {
             engine.commands.CancelReservedBatch(
                 &engine.timelineBatchReservation);
@@ -1081,8 +1083,13 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         return rollback(VN_INVALID_ARG);
     }
     if (managed && !ReserveTimelineRender(engine, render, ledgerSlot, resolvedVolumeDb,
-            install.streamed, !install.streamed && !view.encoded && input.effects.empty()))
+            install.streamed, !install.streamed && !view.encoded && input.effects.empty(),
+            (ordinarySound && !parentGroup.Valid() && !musicInstall &&
+             install.authoredDurationFrames == UINT64_MAX) ||
+            (!pendingImmediateStart && startFrame % engine.config.blockFrames != 0))) {
+        engine.voices.NoteNoVoiceRefusal();
         return rollback(VN_NO_VOICE);
+    }
     std::uint32_t commandIndex = 0;
     harken::CommandRecord& playCommand =
         engine.playLedBatchScratch[commandIndex++];

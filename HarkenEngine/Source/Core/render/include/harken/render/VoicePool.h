@@ -427,6 +427,10 @@ public:
     // exhaustion, or controlled logic-side allocation failure. Keeps the
     // NoVoiceCount observability exact regardless of which path refused.
     // Logic thread only.
+    std::uint32_t TakeTerminalDisplacements() noexcept {
+        return m_terminalDisplacements.exchange(0, std::memory_order_relaxed);
+    }
+
     void NoteNoVoiceRefusal() { ++m_noVoiceRefusals; }
 
     // Render-capacity probe with refusal accounting: VN_OK when a Free slot
@@ -1128,6 +1132,9 @@ private:
     struct alignas(64) Slot {
         // Written and inspected only by the logic owner.
         std::uint32_t renderSeat = UINT32_MAX;
+        // Audio-owned scratch accounting. A split seat is charged once.
+        mutable std::uint64_t renderBytes = 0;
+        mutable bool budgetIncludesTimeline = false;
         std::atomic<SlotState> state{SlotState::Free};
         std::atomic<std::uint32_t> generation{1};
         std::atomic<std::uint64_t> releaseSequence{0};
@@ -1390,6 +1397,7 @@ private:
     bool m_originalBodyMarkerExhausted = false;
     bool m_originalBodyShutdown = false;
     std::atomic<std::uint32_t> m_pendingEffectChains{0};
+    std::atomic<std::uint32_t> m_terminalDisplacements{0};
     struct RenderSeat {
         std::atomic<VnVoiceHandle> requested{0};
         std::atomic<VnVoiceHandle> current{0};
@@ -1400,7 +1408,10 @@ private:
     std::uint32_t FindRenderSeat(VnVoiceHandle incumbent) const noexcept;
     void ReserveRender(std::uint32_t index, VnVoiceHandle source) noexcept;
     void WithdrawRender(Slot& slot, VnVoiceHandle source) noexcept;
-    void ApplyRenderGrants(std::uint32_t blockFrames) noexcept;
+    void ApplyRenderGrants(BlockArena& arena, std::uint32_t blockFrames, bool collective) noexcept;
+    void BudgetRenderSeats(std::uint32_t blockFrames) const noexcept;
+    std::uint64_t RenderBytes(const Slot& slot, std::uint32_t blockFrames) const noexcept;
+
     StableRowStorage<Slot> m_slots;
     std::vector<std::unique_ptr<VoiceSendSet>> m_voiceSendSets;
     std::uint64_t m_retainedVoiceSends = 0;

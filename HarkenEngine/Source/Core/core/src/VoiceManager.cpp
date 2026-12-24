@@ -68,10 +68,10 @@ VoiceManager::Decision VoiceManager::Decide(
             !std::isfinite(candidate.audibilityDb)) {
             continue;
         }
-        // A direct-to-direct steal retains the established fade and stream
-        // reservation contracts. Cross-owner transfers require a safe clock.
-        if (residentRequest && !candidate.internal && (!parkingEnabled || !mayYield(candidate))) continue;
-        if (!residentRequest && candidate.internal && (!parkingEnabled || !mayYield(candidate))) continue;
+        // Raw-to-raw reservations reuse a source row. Other requests can
+        // keep the source identity and hand off just its rendering budget.
+        if (residentRequest && !candidate.internal && !candidate.directPcm) continue;
+        if (!request.canWaitForFade && !(parkingEnabled && mayYield(candidate))) continue;
         // A returning pressure victim must win on its merits. In particular,
         // "oldest" cannot make two equal voices trade places on every update.
         if (request.kind == RequestKind::Rebalance &&
@@ -107,7 +107,8 @@ VoiceManager::Decision VoiceManager::Decide(
     }
     if (victim != nullptr) {
         decision.kind = mayYield(*victim) && parkingEnabled && virtualCapacityAvailable
-            ? DecisionKind::YieldRender : DecisionKind::Steal;
+            ? DecisionKind::YieldRender
+            : residentRequest || victim->internal ? DecisionKind::ReplaceRender : DecisionKind::Steal;
         decision.victimRenderHandle = victim->renderHandle;
     }
     return decision;

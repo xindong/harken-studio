@@ -291,9 +291,6 @@ void ObserveVariableControlMemberCompletion(
             ? VN_OK : result == harken::SourceTerminalKind::Capacity ? VN_NO_VOICE
             : result == harken::SourceTerminalKind::IntegrityAbort
                 ? VN_BAD_STREAM_FILE : VN_RUNTIME_RECREATE_REQUIRED;
-        if (result == harken::SourceTerminalKind::Capacity &&
-            leaf.terminalOutcome.kind == harken::PlayableTerminalKind::None)
-            ++engine.voiceStolenCount;
         if (terminal == harken::PlayableTerminalKind::Failure) {
             row.controlLifecycle = harken::PlayableControlLifecycle::FailingSourceActive;
             row.controlReason = harken::PlayableControlReason::StartRefused;

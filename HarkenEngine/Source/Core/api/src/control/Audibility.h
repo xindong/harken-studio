@@ -18,7 +18,7 @@ bool FindUnclaimedSource(harken::Engine& engine, harken::VoiceManager::FreeRende
 
 bool ReserveTimelineRender(harken::Engine& engine, VnVoiceHandle source,
                            std::uint32_t ledgerSlot, float volumeDb, bool streamed,
-                           bool canVirtualize);
+                           bool canVirtualize, bool canWaitForFade);
 
 bool DecideRenderAdmission(
     harken::Engine& engine,

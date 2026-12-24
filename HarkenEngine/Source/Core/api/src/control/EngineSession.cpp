@@ -2328,6 +2328,7 @@ VnResult Update(void) {
      * (the resolved per-voice volume) is current: eligible inaudible voices
      * park (freeing their render slot), parked voices advance virtual time and
      * end or return. Off unless enabled. */
+    engine->voiceStolenCount += engine->voices.TakeTerminalDisplacements();
     RunAudibilityPass(*engine);
     engine->variables.PublishPreparedPlaybackPages();
     /* Second logic-notification drain. The pass above is itself a

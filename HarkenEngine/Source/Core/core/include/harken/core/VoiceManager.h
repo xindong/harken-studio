@@ -41,6 +41,7 @@ public:
         std::uint32_t priority = 128;
         double audibilityDb = 0.0;
         Residency residency = Residency::ApproximateParkingAllowed;
+        bool canWaitForFade = true;
     };
 
     struct LiveCandidate {
@@ -63,6 +64,7 @@ public:
         std::uint32_t slot = 0;
         std::uint32_t generation = 0;
         VnVoiceHandle incumbent = 0;
+        bool terminal = false;
     };
 
     enum class DecisionKind : std::uint8_t {
@@ -70,7 +72,8 @@ public:
         DirectVirtual,
         UseFreeRender,
         Steal,
-        YieldRender
+        YieldRender,
+        ReplaceRender
     };
 
     struct Decision {
@@ -78,6 +81,10 @@ public:
         std::uint32_t renderSlot = 0;
         std::uint32_t renderGeneration = 0;
         VnVoiceHandle victimRenderHandle = 0;
+
+        bool TransfersSeat() const noexcept {
+            return kind == DecisionKind::YieldRender || kind == DecisionKind::ReplaceRender;
+        }
     };
 
     VoiceManager(std::uint32_t renderCapacity, std::uint32_t logicalCapacity, std::uint32_t initialRender = UINT32_MAX);

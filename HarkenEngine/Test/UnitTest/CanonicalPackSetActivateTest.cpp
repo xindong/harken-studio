@@ -4058,6 +4058,11 @@ TEST(CanonicalPackSetActivate, QuietPostedActionStartsVirtualAndReleasesItsOrigi
     ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &firing));
     harkentest::Capture silent;
     packstream::PumpFiring(engine, 4, silent);
+    ASSERT_EQ(0u, engine->ledger.ParkedCount());
+    EXPECT_EQ(0u, engine->voiceParkedCount);
+    EXPECT_EQ(1u, engine->voices.ReservedVirtualCount());
+    packstream::PumpFiring(engine, 2, silent);
+    EXPECT_EQ(1u, engine->voiceParkedCount);
     ASSERT_EQ(0u, engine->voices.ActiveCount());
     ASSERT_EQ(1u, engine->ledger.ParkedCount());
     EXPECT_EQ(silent.left.size(), packstream::Audible(silent));
@@ -4832,6 +4837,106 @@ TEST(CanonicalPackSetActivate, TerminalStealReportsCapacityOnlyToTheDisplacedAct
     EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(second));
     EXPECT_EQ(0u, engine->voices.ActiveCount());
     EXPECT_FALSE(engine->runtimeRecreateRequired);
+}
+
+TEST(CanonicalPackSetActivate, CrossOwnerTerminalStealFadesAndNotifiesOnlyTheVictim) {
+    using namespace packstream;
+    for (auto policy : {1u, 2u}) for (bool rawFirst : {false, true}) {
+        SCOPED_TRACE(policy);
+        SCOPED_TRACE(rawFirst);
+        auto config = CanonicalActivationConfig(1, 256, 48000);
+        config.maxParkedVoices = 1;
+        config.audibilityParkEnabled = 0;
+        config.voiceStealPolicy = policy;
+        std::vector<VnVoiceHandle> stolen;
+        config.notificationUserData = &stolen;
+        config.onNotification = [](const VnNotification* note, void* data) {
+            if (note->type == VN_NOTIFY_VOICE_STOLEN)
+                static_cast<std::vector<VnVoiceHandle>*>(data)->push_back(note->voiceHandle);
+        };
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto* engine = session.Engine();
+        PathSet set("cross-owner-terminal");
+        ASSERT_TRUE(harkentest::WriteBytes(set.content,
+            BuildSoundContent(PathSet::ContentId(), 1, false, std::vector<float>(2 * kFrames, .25f))));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        VnPostActionDesc post{sizeof(post)};
+        post.actionId = action;
+        auto play = harkentest::MakePlayDesc(packstream::kSound);
+        play.priority = 128;
+        VnVoiceHandle raw{};
+        VnActionFiringHandle firing{};
+        const auto start = [&](bool direct) {
+            return direct ? harkentest::PlayRaw(&play, &raw) : Vn_PostAction(&post, &firing);
+        };
+        ASSERT_EQ(VN_OK, start(rawFirst));
+        harkentest::Capture captured;
+        PumpFiring(engine, 4, captured);
+        ASSERT_EQ(VN_OK, start(!rawFirst));
+        PumpFiring(engine, 8, captured);
+        EXPECT_EQ(1u, engine->voiceStolenCount);
+        EXPECT_EQ(0u, engine->ledger.ParkedCount());
+        EXPECT_EQ(1u, engine->voices.ActiveCount());
+        if (rawFirst) EXPECT_EQ(std::vector<VnVoiceHandle>{raw}, stolen);
+        else EXPECT_TRUE(stolen.empty());
+        bool fade = false;
+        for (std::uint32_t i = 1024; i + 256 < captured.left.size(); i += 256)
+            fade |= captured.left[i] > .2f && captured.left[i + 127] > .10f &&
+                captured.left[i + 127] < .15f && captured.left[i + 255] < .002f &&
+                captured.left[i + 256] > .2f;
+        EXPECT_TRUE(fade);
+        PumpFiring(engine, kBlocks, captured);
+        VnActionFiringInfo info{sizeof(info)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+        if (rawFirst) EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+        else EXPECT_EQ(VN_ACTION_TERMINAL_CAPACITY, info.terminalReason);
+        EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        EXPECT_EQ(0u, engine->voices.ActiveCount());
+        EXPECT_EQ(0u, engine->sourceTerminals.OccupiedCount());
+        EXPECT_FALSE(engine->runtimeRecreateRequired);
+    }
+}
+
+TEST(CanonicalPackSetActivate, VirtualRawFadeRetainsItsFullStopDuration) {
+    using namespace packstream;
+    auto config = CanonicalActivationConfig(1, 256, 48000);
+    config.maxParkedVoices = 1;
+    config.audibilityParkEnabled = 1;
+    config.voiceStealPolicy = 1;
+    EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    PathSet set("virtual-raw-fade");
+    ASSERT_TRUE(harkentest::WriteBytes(set.content,
+        BuildSoundContent(PathSet::ContentId(), 1, false, PlanarSignal(.25f))));
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(set.members, report));
+    auto play = harkentest::MakePlayDesc(packstream::kSound);
+    VnVoiceHandle raw{};
+    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &raw));
+    harkentest::Capture captured;
+    PumpFiring(engine, 4, captured);
+    VnVoiceHandle original{};
+    engine->ledger.ForEachResource([&](auto source, auto...) { original = source; });
+    VnPostActionDesc post{sizeof(post)};
+    post.actionId = action;
+    VnActionFiringHandle firing{};
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    PumpFiring(engine, 4, captured);
+    ASSERT_TRUE(engine->voices.IsVirtual(original));
+    ASSERT_EQ(VN_OK, Vn_Stop(raw, 20));
+    PumpFiring(engine, 3, captured);
+    ASSERT_TRUE(engine->voices.IsAlive(original));
+    EXPECT_EQ(768u, engine->voices.Resolve(original)->fadeDoneFrames);
+    PumpFiring(engine, 1, captured);
+    EXPECT_FALSE(engine->voices.IsAlive(original));
+    EXPECT_EQ(0u, engine->voiceReturnedCount);
+    EXPECT_EQ(0u, engine->voiceStolenCount);
+    PumpFiring(engine, kBlocks, captured);
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    EXPECT_EQ(0u, engine->voices.ActiveCount());
 }
 
 TEST(CanonicalPackSetActivate, RawAndPostedSourcesTradeOneRenderSeatWithoutRestarting) {

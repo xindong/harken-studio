@@ -4393,6 +4393,86 @@ TEST(TimelineExecutor, TimelineArenaAdmissionUsesCascadeEstimator) {
     EXPECT_TRUE(engine->voices.AdmitTimelineQuantum(0, 256));
 }
 
+TEST(TimelineExecutor, OneSeatHandoffHonorsTheStartSampleAndScratchLimit) {
+    for (auto workers : {0u, 2u}) for (bool parking : {false, true}) {
+        SCOPED_TRACE(workers);
+        SCOPED_TRACE(parking);
+        auto config = TimelineConfig(1, 256, 48000);
+        config.maxParkedVoices = 1;
+        config.audibilityParkEnabled = parking;
+        config.voiceStealPolicy = 1;
+        config.renderWorkerCount = workers;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto* engine = session.Engine();
+        const std::vector<float> first(4096, .25f), second(4096, -.125f);
+        const auto a = harkentest::MonoDesc(first, 48000);
+        const auto b = harkentest::MonoDesc(second, 48000);
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(1), &a));
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(2), &b));
+        auto play = harkentest::MakePlayDesc(harkentest::ObjectId(1));
+        VnVoiceHandle raw{};
+        ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &raw));
+        engine->nullBackend.Pump(1);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        VnVoiceHandle original{};
+        engine->ledger.ForEachResource([&](auto source, auto...) { original = source; });
+        ASSERT_TRUE(engine->voices.CanYieldRender(original));
+        harken::TimelineSemanticTarget target{};
+        target.programSemanticFingerprint = 93;
+        std::array<harken::TimelineEventPayload, 2> payloads{};
+        payloads[0].kind = harken::TimelineEventKind::Start;
+        payloads[1].kind = harken::TimelineEventKind::Stop;
+        for (auto& event : payloads) event.target = target;
+        std::array<harken::EventTemplate, 2> events{{
+            {1536 + 192, 1, 0, 0, 20, 0}, {2304, 1, 1, 0, 50, 1},
+        }};
+        harken::ProgramView schedule{};
+        schedule.transactionId = 1;
+        schedule.events = events.data();
+        schedule.eventCount = events.size();
+        schedule.rollingGroups = true;
+        harken::TimelineProgramView program{1, payloads.data(), 2};
+        harken::TimelineOccurrenceInstallView occurrence{};
+        occurrence.schedule = &schedule;
+        occurrence.voice.soundId = harkentest::ObjectId(2);
+        occurrence.voice.outputBusId = VN_BUS_MASTER;
+        occurrence.voice.target = target;
+        const harken::TimelineProgramInstallView install{&program, &occurrence, 1};
+        ASSERT_EQ(harken::TimelineRuntimeInstallStatus::Installed,
+                  harken::InstallTimelineProgram(install).status);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        harkentest::Capture capture;
+        harkentest::PumpAndCapture(engine, 1, capture);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        constexpr std::uint32_t plane = 256 * sizeof(float);
+        EXPECT_EQ(plane, engine->voices.ScratchBytesBeforeTimeline(256));
+        EXPECT_TRUE(engine->voices.AdmitTimelineQuantum(plane, 256));
+        EXPECT_FALSE(engine->voices.AdmitTimelineQuantum(plane - 1, 256));
+        EXPECT_EQ(0u, engine->voiceParkedCount);
+        harkentest::PumpAndCapture(engine, 1, capture);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        for (int extra = 0; extra < 4; ++extra) {
+            harkentest::PumpAndCapture(engine, 1, capture);
+            ASSERT_EQ(VN_OK, Vn_Update());
+        }
+        const auto level = capture.left[255];
+        ASSERT_GT(level, .05f);
+        for (std::uint32_t i = 0; i < 192; ++i) {
+            const float expected = parking ? level : level * (191 - i) / 192.0f;
+            ASSERT_NEAR(expected, capture.left[1280 + i], 1e-6f) << i;
+        }
+        EXPECT_NEAR(-level * .5f, capture.left[1472], 1e-6f);
+        EXPECT_EQ(parking ? 0u : 1u, engine->voiceStolenCount);
+        EXPECT_EQ(parking ? 1u : 0u, engine->ledger.ParkedCount());
+        if (parking) {
+            ASSERT_TRUE(engine->voices.IsVirtual(original));
+            EXPECT_EQ(7u * 256 + harken::kResampleHistoryPad,
+                      engine->voices.Resolve(original)->resampler.SourceFrame());
+        }
+    }
+}
+
 TEST(TimelineExecutor, ArenaAdmissionIncludesLowerOrdinaryBlendAndSend) {
     VnConfig config = TimelineConfig(2, 256, 48000);
     config.voiceSendSlots = 1;

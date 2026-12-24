@@ -774,7 +774,7 @@ PendingStartOutcome StartDeferredVoice(
             rec.loopStartFrame, rec.loopEndFrame, rec.loopCount,
             rec.resampleProfile, &render, rec.busGeneration, target.slot,
             target.generation, nullptr, rec.outputBusVolumeDb, true, 1.0f, {}, true, true,
-            {target.incumbent});
+            {target.incumbent, false, target.terminal});
         if (played != VN_OK) {
             CancelPendingEffectSeeds(engine, rec);
             return PendingStartOutcome::Unavailable; // slot taken between checks
@@ -801,7 +801,7 @@ PendingStartOutcome StartDeferredVoice(
             rec.loopStartFrame, rec.loopEndFrame, rec.loopCount,
             rec.resampleProfile, &render, rec.busGeneration, target.slot,
             target.generation, true, rec.outputBusVolumeDb, 1.0f, true, true, {},
-            {target.incumbent});
+            {target.incumbent, false, target.terminal});
         if (played != VN_OK) {
             CancelPendingEffectSeeds(engine, rec);
             return PendingStartOutcome::Unavailable; // slot taken between checks
@@ -1927,6 +1927,7 @@ VnResult PlayImpl(const VnPlayDesc* desc, VnVoiceHandle* outHandle,
     freeRender.slot = admission.renderSlot;
     freeRender.generation = admission.renderGeneration;
     freeRender.incumbent = admission.victimRenderHandle;
+        freeRender.terminal = admission.kind == harken::VoiceManager::DecisionKind::ReplaceRender;
 
     if (!variableCut.PrepareSources()) return VN_BACKPRESSURE;
 
@@ -2098,7 +2099,7 @@ VnResult PlayImpl(const VnPlayDesc* desc, VnVoiceHandle* outHandle,
             engine->buses.GenerationAt(busIndex),
             freeRender.slot, freeRender.generation,
             /*resumeToken=*/nullptr, /*outputBusVolumeDb=*/0.0f,
-            /*prepared=*/true, 1.0f, {}, true, true, {freeRender.incumbent});
+            /*prepared=*/true, 1.0f, {}, true, true, {freeRender.incumbent, false, freeRender.terminal});
         if (played != VN_OK) {
             return played; // unreachable after the probe; defensive
         }
@@ -2126,7 +2127,7 @@ VnResult PlayImpl(const VnPlayDesc* desc, VnVoiceHandle* outHandle,
             loopStart, loopEnd, loopCount, resampleProfile, &renderHandle,
             engine->buses.GenerationAt(busIndex), freeRender.slot,
             freeRender.generation, /*prepared=*/true, 0.0f, 1.0f, true, true, {},
-            {freeRender.incumbent});
+            {freeRender.incumbent, false, freeRender.terminal});
         if (result != VN_OK) {
             return result;
         }
