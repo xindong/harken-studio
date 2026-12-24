@@ -1985,7 +1985,10 @@ static bool CollectResidentRequests(harken::Engine& engine) {
                 }
 #endif
             }
-            if (!facts.isStream && metric < threshold) facts.belowThreshold = true;
+            // A rejected quiet park leaves the source audible. It must not
+            // impose hysteresis on a later pressure-only handoff.
+            const bool quiet = !facts.isStream && metric < threshold;
+            if (parked && quiet) facts.belowThreshold = true;
             else if (metric >= threshold + kParkReturnHysteresisDb) facts.belowThreshold = false;
             if (terminating || manager.IsSlotClaimed(slot) ||
                 engine.variables.HasNativePublicationHold(source)) return;
@@ -2000,8 +2003,9 @@ static bool CollectResidentRequests(harken::Engine& engine) {
                     request.audibilityDb = metric;
                     if (!manager.AddRequest(request)) complete = false;
                 }
-            } else if (internal && !facts.isStream && metric < threshold && used < engine.config.voiceCapacity.Virtual() &&
+            } else if (internal && quiet && used < engine.config.voiceCapacity.Virtual() &&
                        pool.YieldRender(source)) {
+                facts.belowThreshold = true;
                 ++used;
             }
         });

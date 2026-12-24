@@ -5456,6 +5456,21 @@ TEST(CanonicalPackSetActivate, PostedActionsRebalanceWithoutNewStartsOrPublicVoi
     EXPECT_TRUE(engine->voices.CanYieldRender(c));
     EXPECT_EQ(returns + 1, engine->voiceReturnedCount);
     EXPECT_EQ(0u, engine->voiceStolenCount);
+
+    // With the virtual quota full, crossing the threshold cannot park B.
+    // Its later pressure-only handoff must not inherit a rejected quiet park.
+    volume(a, -70.0f);
+    volume(b, -61.0f);
+    ASSERT_TRUE(engine->voices.CanYieldRender(b));
+    volume(b, -57.0f);
+    ASSERT_TRUE(engine->voices.CanYieldRender(b));
+    volume(a, -54.0f);
+    ASSERT_TRUE(engine->voices.IsVirtual(b));
+    ASSERT_EQ(VN_OK, Vn_StopActionFiring(firings[0], 0));
+    PumpFiring(engine, 4, audio);
+    EXPECT_TRUE(engine->voices.CanYieldRender(b));
+    EXPECT_EQ(0u, engine->ledger.ParkedCount());
+    EXPECT_EQ(returns + 3, engine->voiceReturnedCount);
     PumpFiring(engine, kBlocks, audio);
     for (auto firing : firings) EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
     EXPECT_EQ(0u, engine->ledger.ParkedCount());
