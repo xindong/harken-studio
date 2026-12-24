@@ -106,12 +106,29 @@ public:
     class Batch {
     public:
         explicit Batch(VoiceManager& owner) noexcept : owner_(owner) { ++owner_.batchDepth_; }
-        ~Batch() { if (--owner_.batchDepth_ == 0) owner_.collected_ = false; }
+        ~Batch() { if (--owner_.batchDepth_ == 0) owner_.InvalidateBatch(); }
         Batch(const Batch&) = delete;
         Batch& operator=(const Batch&) = delete;
     private:
         VoiceManager& owner_;
     };
+    void InvalidateBatch() noexcept {
+        collected_ = false;
+        stagedVirtualUse_ = UINT32_MAX;
+    }
+
+    // A timeline publication may stage many members. Take one snapshot of
+    // outstanding reservations and charge successful transfers incrementally.
+    template<class Count>
+    bool HasVirtualBudget(Count&& count) {
+        if (!batchDepth_) return count() < m_virtualCapacity;
+        if (stagedVirtualUse_ == UINT32_MAX) stagedVirtualUse_ = count();
+        return stagedVirtualUse_ < m_virtualCapacity;
+    }
+    void ChargeVirtualBudget() noexcept {
+        if (stagedVirtualUse_ != UINT32_MAX) ++stagedVirtualUse_;
+    }
+
     bool CandidatesCollected() const noexcept { return collected_; }
     void FinishCollection() noexcept { collected_ = batchDepth_ != 0; }
 
@@ -161,6 +178,7 @@ private:
     StableRowStorage<LiveCandidate> m_candidates;
     std::uint32_t m_candidateCount = 0;
     std::uint32_t batchDepth_ = 0;
+    std::uint32_t stagedVirtualUse_ = UINT32_MAX;
     bool collected_ = false;
 };
 

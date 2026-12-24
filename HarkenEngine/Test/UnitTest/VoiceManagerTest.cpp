@@ -162,6 +162,29 @@ TEST(VoiceManager, OngoingCompetitionRequiresStrictImprovementAndAnExactVirtualH
     EXPECT_EQ(Manager::DecisionKind::Refuse, decide(1).kind);
 }
 
+TEST(VoiceManager, StagedVirtualBudgetCountsOncePerBatchAndResetsOnRollback) {
+    Manager manager(1, 3);
+    unsigned scans = 0;
+    const auto used = [&] { ++scans; return 0u; };
+    {
+        Manager::Batch batch(manager);
+        EXPECT_TRUE(manager.HasVirtualBudget(used));
+        manager.ChargeVirtualBudget();
+        {
+            Manager::Batch nested(manager);
+            EXPECT_TRUE(manager.HasVirtualBudget(used));
+            manager.ChargeVirtualBudget();
+        }
+        EXPECT_FALSE(manager.HasVirtualBudget(used));
+        EXPECT_EQ(1u, scans);
+        manager.InvalidateBatch();
+        EXPECT_TRUE(manager.HasVirtualBudget(used));
+        EXPECT_EQ(2u, scans);
+    }
+    EXPECT_TRUE(manager.HasVirtualBudget(used));
+    EXPECT_EQ(3u, scans);
+}
+
 TEST(VoiceManager, RequestAndParkTiesAreStable) {
     Manager manager(3, 4);
     manager.AddRequest(Request(100, -20.0, 9));

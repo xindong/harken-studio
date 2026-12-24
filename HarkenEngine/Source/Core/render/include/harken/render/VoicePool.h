@@ -430,15 +430,15 @@ public:
     std::size_t VariableWeightDirectoryBytes() const noexcept { return m_variableWeightStorage.DirectoryBytes(); }
     std::uint32_t BlockFrames() const { return m_blockFrames; }
 
+    std::uint32_t TakeTerminalDisplacements() noexcept {
+        return m_terminalDisplacements.exchange(0, std::memory_order_relaxed);
+    }
+
     // Records a voice admission refused with VN_NO_VOICE outside
     // Play()/CheckCapacityForPlay: logic-side policy, Logical Voice identity
     // exhaustion, or controlled logic-side allocation failure. Keeps the
     // NoVoiceCount observability exact regardless of which path refused.
     // Logic thread only.
-    std::uint32_t TakeTerminalDisplacements() noexcept {
-        return m_terminalDisplacements.exchange(0, std::memory_order_relaxed);
-    }
-
     void NoteNoVoiceRefusal() { ++m_noVoiceRefusals; }
 
     // Render-capacity probe with refusal accounting: VN_OK when a Free slot

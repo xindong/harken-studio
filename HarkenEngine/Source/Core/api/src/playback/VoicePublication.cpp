@@ -980,6 +980,7 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
     harken::VoicePool::OriginalSourceBodyLifetimePin pendingGroupBody;
     std::array<harken::EffectPoolBank::PreparedCommitProof, harken::kTimelineMaxVoiceEffects> originalEffectProofs;
     const auto rollback = [&](VnResult status) {
+        engine.voiceManager.InvalidateBatch();
         originalArmProof.Release();
         originalVoiceProof.Release();
         for (auto& proof : originalEffectProofs) proof.Release();
@@ -1710,6 +1711,7 @@ bool CancelPreparedTimelineVoiceStart(
     if (prepared == nullptr || !prepared->prepared) {
         return false;
     }
+    engine.voiceManager.InvalidateBatch();
     const bool physicalOnly = jointCancellation != nullptr;
     if (physicalOnly && !jointCancellation->HoldsOriginalArm(engine.timelineArms, prepared->arm)) return false;
     if (prepared->initialVariableReadUse.Valid()) {
@@ -1943,6 +1945,7 @@ bool RollbackCommittedTimelineVoiceStart(
     harken::EnginePreparedTimelineVoiceStart* prepared,
     const harken::UnpublishedGroupArmCancellationProof* jointCancellation) noexcept {
     if (prepared == nullptr) return false;
+    engine.voiceManager.InvalidateBatch();
     const bool physicalOnly = jointCancellation != nullptr;
     if (physicalOnly && !jointCancellation->HoldsOriginalArm(engine.timelineArms, prepared->arm)) return false;
     const bool retiredSingle = engine.PendingOriginalSingleSourceRetirementMatches(*prepared);

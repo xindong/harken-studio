@@ -658,7 +658,11 @@ bool ReserveTimelineRender(harken::Engine& engine, VnVoiceHandle source,
                                      : Manager::Residency::RenderRequired;
     Manager::FreeRender free;
     free.available = HasUnclaimedRender(engine);
-    const bool available = engine.HasVirtualCapacity(source);
+    const bool needsVirtual = (canVirtualize && volumeDb < threshold) ||
+        (!free.available && engine.config.voiceStealPolicy);
+    const bool available = parking && needsVirtual && engine.voiceManager.HasVirtualBudget([&] {
+        return engine.ledger.DetachedParkedCount() + engine.voices.ReservedVirtualCount(source);
+    });
     const bool quiet = canVirtualize && available && volumeDb < threshold;
     const bool compete = !quiet && !free.available && engine.config.voiceStealPolicy;
     if (compete && !GatherStealCandidates(engine)) return false;
@@ -671,6 +675,8 @@ bool ReserveTimelineRender(harken::Engine& engine, VnVoiceHandle source,
         decision.kind == Manager::DecisionKind::DirectVirtual,
         decision.kind == Manager::DecisionKind::ReplaceRender};
     if (!engine.voices.GrantPreparedRender(source, grant)) return false;
+    if (grant.startVirtual || decision.kind == Manager::DecisionKind::YieldRender)
+        engine.voiceManager.ChargeVirtualBudget();
     if (grant.incumbent) engine.voiceManager.ProtectCandidate(grant.incumbent);
     facts.belowThreshold = grant.startVirtual;
     return true;
