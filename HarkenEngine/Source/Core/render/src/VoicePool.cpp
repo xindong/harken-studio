@@ -5360,6 +5360,27 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
     std::uint64_t jobDeadlineAt, std::uint64_t sourceFrameBegin, SignalRenderPlan* signals, BusTree* signalBuses) {
     RenderAllResult outcome;
     const bool collective = signals != nullptr && (signals->HasContent() || signals->UsesActualRouting());
+    const auto prepareSource = [&](std::uint32_t i, Slot& slot) {
+        slot.render.musicView = m_music.View(MakeHandle(i, slot.generation.load(std::memory_order_relaxed)));
+        ServiceStreamResync(i, slot, blockFrames);
+        PrepareFirstOutput(slot);
+    };
+    const auto advanceVirtual = [&](std::uint32_t index, Slot& slot) {
+        auto& render = slot.render;
+        render.signalMemberActive = false;
+        render.signalNodeCount = 0;
+#if HARKEN_ENGINE_DEV
+        render.monitorPreChainFrames = 0;
+#endif
+        PrepareVoiceCascade(render, arena, blockFrames, m_mixChannels);
+        if (slot.firstOutputPhase == FirstOutputPhase::AwaitingFirstFold &&
+            render.logicalSourceOutputFramesThisBlock)
+            slot.firstOutputPhase = FirstOutputPhase::FirstFolded;
+        m_dynamicRoutes.PublishVoiceTap(render.dynamicSourceIdentity, nullptr, 0, 0, 0);
+        (void)StageCompletionProgress(slot, blockIndex, render.logicalSourceOutputFramesThisBlock);
+        PublishSourceTerminal(slot, blockIndex);
+        HandleVoiceLifecycle(index, slot, render.lastResult, notifications, blockIndex);
+    };
     if (m_deferredJobCount == 0) {
         PlanRenderGrants(blockFrames, collective);
         const auto prepareRouting = [&](bool planned) {
@@ -5424,6 +5445,10 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
                 auto& slot = m_slots[index];
                 if (!IsAudioRenderingState(slot.state.load(std::memory_order_relaxed))) continue;
                 auto& render = slot.render;
+                // An independent virtual start uses neither the failed
+                // grant nor any route. Keep synchronized groups atomic.
+                if (render.virtualized && !render.waitingForRender &&
+                    !render.timelineParentGroup.Valid()) continue;
                 const auto& span = render.timelineEvents;
                 if (!render.timelineGated || span.quantumIndex != blockIndex ||
                     span.renderGeneration != slot.generation.load(std::memory_order_relaxed)) continue;
@@ -5455,6 +5480,15 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
             if (!prepareRouting(false)) {
                 outcome.signalFailed = true;
                 signals->Invalidate();
+                // No real voice can render this block. Independent virtual
+                // sources still own their timeline events and deadlines.
+                for (std::uint32_t i = 0; i < m_slots.size(); ++i) {
+                    auto& slot = m_slots[i];
+                    if (!IsAudioRenderingState(slot.state.load(std::memory_order_relaxed)) ||
+                        !slot.render.virtualized || slot.render.waitingForRender) continue;
+                    prepareSource(i, slot);
+                    advanceVirtual(i, slot);
+                }
                 return outcome;
             }
         }
@@ -5566,22 +5600,6 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
                 m_effectBank.PublishCompressorRuntime(ref, payload);
             }
         };
-    const auto advanceVirtual = [&](std::uint32_t index, Slot& slot) {
-        auto& render = slot.render;
-        render.signalMemberActive = false;
-        render.signalNodeCount = 0;
-#if HARKEN_ENGINE_DEV
-        render.monitorPreChainFrames = 0;
-#endif
-        PrepareVoiceCascade(render, arena, blockFrames, m_mixChannels);
-        if (slot.firstOutputPhase == FirstOutputPhase::AwaitingFirstFold &&
-            render.logicalSourceOutputFramesThisBlock)
-            slot.firstOutputPhase = FirstOutputPhase::FirstFolded;
-        m_dynamicRoutes.PublishVoiceTap(render.dynamicSourceIdentity, nullptr, 0, 0, 0);
-        (void)StageCompletionProgress(slot, blockIndex, render.logicalSourceOutputFramesThisBlock);
-        PublishSourceTerminal(slot, blockIndex);
-        HandleVoiceLifecycle(index, slot, render.lastResult, notifications, blockIndex);
-    };
     const bool workerReserved = m_deferredJobCount != 0 || m_workers.TryReserveBatch();
     if (m_deferredJobCount == 0 && !workerReserved && !collective) {
         // Clear prior signal membership while visiting the actual render work.
@@ -5595,9 +5613,7 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
             }
             slot.render.signalNodeCount = 0;
             slot.render.signalMemberActive = false;
-            slot.render.musicView = m_music.View(MakeHandle(i, slot.generation.load(std::memory_order_relaxed)));
-            ServiceStreamResync(i, slot, blockFrames);
-            PrepareFirstOutput(slot);
+            prepareSource(i, slot);
             if (slot.render.virtualized) {
                 advanceVirtual(i, slot);
                 continue;
@@ -5679,9 +5695,7 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
                 slot.render.signalNodeCount = 0;
                 slot.render.signalMemberActive = false;
             }
-            slot.render.musicView = m_music.View(MakeHandle(i, slot.generation.load(std::memory_order_relaxed)));
-            ServiceStreamResync(i, slot, blockFrames);
-            PrepareFirstOutput(slot);
+            prepareSource(i, slot);
             if (slot.render.virtualized) {
                 advanceVirtual(i, slot);
                 continue;

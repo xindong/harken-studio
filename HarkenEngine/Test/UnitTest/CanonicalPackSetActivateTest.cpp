@@ -4577,6 +4577,46 @@ TEST(CanonicalPackSetActivate, ResidentVorbisActionLoadsMixedPackAndRendersAgain
     }
 }
 
+TEST(CanonicalPackSetActivate, ResidentVorbisDirectVoiceCanFadeOutForAnAction) {
+    using namespace packstream;
+    const auto fixture = harken::test::MakeVorbisFixture(2, false, 0, 0, 4096, true, 173);
+    harken::VorbisMedia media;
+    ASSERT_TRUE(harken::ParseResidentVorbis(fixture.media.data(), fixture.media.size(), media));
+    auto config = StreamConfig();
+    config.maxVoices = 1;
+    config.maxParkedVoices = 1;
+    config.voiceStealPolicy = 1;
+    config.audibilityParkEnabled = 1;
+    EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    PathSet set("direct-resident-vorbis-pressure");
+    ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1,
+        false, fixture.reference, 0, true, media.revision, &fixture.media)));
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(set.members, report));
+    auto play = harkentest::MakePlayDesc(packstream::kSound);
+    play.priority = 128;
+    VnVoiceHandle raw{};
+    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &raw));
+    harkentest::Capture capture;
+    PumpFiring(&engine, 4, capture);
+    ASSERT_TRUE(engine.voices.CanYieldRender(harkentest::RenderHandle(&engine, raw)));
+    VnPostActionDesc post{sizeof(post)};
+    post.actionId = action;
+    VnActionFiringHandle firing{};
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    PumpFiring(&engine, static_cast<std::uint32_t>((media.frames + 255) / 256 + 16), capture);
+    VnActionFiringInfo info{sizeof(info)};
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+    EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+    EXPECT_EQ(1u, engine.voiceStolenCount);
+    EXPECT_EQ(0u, engine.voiceParkedCount);
+    EXPECT_EQ(0u, engine.voices.ActiveCount());
+    EXPECT_EQ(0u, engine.sourceTerminals.OccupiedCount());
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+}
+
 TEST(CanonicalPackSetActivate, ExternalResidentChecksSpatialChannelsAtActivation) {
     using namespace packstream;
     const auto stereo = PlanarSignal(0.25f);

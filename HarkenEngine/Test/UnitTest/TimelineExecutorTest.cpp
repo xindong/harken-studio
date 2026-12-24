@@ -4524,6 +4524,83 @@ TEST(TimelineExecutor, FullBlockFadeRequiresRoomForTheSuccessorRoutingEdges) {
     CheckStereoScratchHandoff(ScratchRouting::DynamicAfterFade);
 }
 
+TEST(TimelineExecutor, FailedHandoffCannotCancelAnIndependentVirtualStart) {
+    using namespace harken;
+    for (bool badRoute : {false, true}) {
+        SCOPED_TRACE(badRoute);
+        auto config = TimelineConfig(1, 256, 48000);
+        config.maxParkedVoices = 2;
+        config.audibilityParkEnabled = 1;
+        config.voiceStealPolicy = 1;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        const std::vector<float> samples(4096, .25f);
+        const auto sound = harkentest::ObjectId(1);
+        const auto desc = harkentest::MonoDesc(samples, 48000);
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(sound, &desc));
+        auto play = harkentest::MakePlayDesc(sound);
+        VnVoiceHandle raw{}, original{}, next{}, quiet{};
+        ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &raw));
+        engine.nullBackend.Pump(1);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        engine.ledger.ForEachResource([&](auto source, auto...) { original = source; });
+        ASSERT_TRUE(engine.voices.CanYieldRender(original));
+        const auto pcm = engine.registry.Lookup(sound);
+        auto stereo = pcm;
+        stereo.channelCount = 2;
+        stereo.channels[1] = stereo.channels[0];
+        const auto gains = ResolvePanGains(engine.config.mixChannelLayout, 0);
+        ASSERT_EQ(VN_OK, engine.voices.Play(stereo, 0, 1, 0, false, 0, 0, 0,
+            gains, 0, stereo.frames, 1, ResampleProfile::LegacyCompatibility, &next,
+            1, UINT32_MAX, 0, false, 0, 1, true, true, {}, {original}));
+        engine.voices.ApplyPlay(next, next, 0, 1);
+        ASSERT_EQ(VN_OK, engine.voices.Play(pcm, -80, 1, 0, false, 0, 0, 0,
+            gains, 0, pcm.frames, 1, ResampleProfile::LegacyCompatibility, &quiet,
+            1, UINT32_MAX, 0, false, 0, 1, true, true, {}, {0, true}));
+        const auto index = static_cast<std::uint32_t>(quiet);
+        const auto generation = static_cast<std::uint32_t>(quiet >> 32);
+        TimelineArmToken arm{};
+        TimelineSemanticTarget target{};
+        target.programSemanticFingerprint = 93;
+        ASSERT_TRUE(engine.timelineArms.Reserve(index, generation, 320, 256, 1, target, &arm));
+        const auto packed = (static_cast<std::uint64_t>(arm.generation) << 32u) | arm.slot;
+        engine.voices.ApplyTimelineGatedPlay(quiet, quiet, 0, packed, 1);
+        ASSERT_TRUE(engine.timelineArms.AcknowledgeApplied(arm, 1));
+        ASSERT_TRUE(engine.timelineArms.Publish(arm));
+        ASSERT_TRUE(engine.timelineArms.Start(arm, 2, 320));
+        engine.voices.BeginTimelineQuantum(1);
+        VoiceTimelineEvent start{TimelineEventKind::Start};
+        start.offset = 64;
+        ASSERT_TRUE(engine.voices.AppendTimelineEvent(index, generation, 1, start));
+        engine.voices.FinalizeTimelineQuantum(1);
+        std::array<SignalRenderNodeInput, 2> nodes{};
+        nodes[1].busIndex = 1;
+        nodes[1].receiver = true;
+        const std::array relations{SignalConnectionInput{0, 1, 1}};
+        const std::array paths{SignalFeedbackEdge{0, 1, 1, true}};
+        auto signals = SignalRenderPlan::Prepare({2, 256, 48000, VN_CHANNEL_LAYOUT_STEREO},
+            nodes, relations, paths);
+        ASSERT_NE(nullptr, signals);
+        signals->EnableActualRouting();
+        ASSERT_TRUE(signals->BeginBlock({1, 1, 1, 1, 256, 256}));
+        BlockArena arena(256 * sizeof(float));
+        std::array<float, 256> left{}, right{};
+        float* planes[]{left.data(), right.data()};
+        const auto result = engine.voices.RenderAll(arena, planes, 256, engine.notifications,
+            1, 0, 256, badRoute ? signals.get() : nullptr, nullptr);
+        EXPECT_EQ(badRoute, result.signalFailed);
+        ASSERT_TRUE(engine.voices.IsAlive(quiet));
+        auto* voice = engine.voices.Resolve(quiet);
+        ASSERT_NE(nullptr, voice);
+        EXPECT_FALSE(voice->timelineGated);
+        EXPECT_TRUE(voice->virtualized);
+        EXPECT_EQ(kResampleHistoryPad + 192u, voice->resampler.SourceFrame());
+        EXPECT_TRUE(engine.voices.Resolve(next)->virtualized);
+        EXPECT_FALSE(engine.voices.Resolve(original)->virtualized);
+    }
+}
+
 TEST(TimelineExecutor, FailedRoutingDoesNotPublishOrRetainASplitHandoff) {
     using namespace harken;
     for (bool gated : {false, true}) {

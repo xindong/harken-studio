@@ -575,8 +575,9 @@ static bool GatherStealCandidates(harken::Engine& engine) {
             const bool internal = visibility == harken::VoiceLedger::PublicVisibility::PlayableOwnedInternal;
             const bool resident = facts.timelineSource && facts.renderHandle == render;
             if (internal && !resident) return;
-            const bool rawPcm = !internal && facts.valid && facts.renderHandle == render &&
-                !facts.isStream && !facts.view.encoded &&
+            const bool directResident = !internal && facts.valid && facts.renderHandle == render &&
+                !facts.isStream;
+            const bool rawPcm = directResident && !facts.view.encoded &&
                 facts.resampleProfile == harken::ResampleProfile::LegacyCompatibility;
             const bool claimed = engine.voiceManager.IsSlotClaimed(slot);
             harken::CompletionMutationBinding completionBinding{};
@@ -603,12 +604,12 @@ static bool GatherStealCandidates(harken::Engine& engine) {
             const bool streamWait = facts.isStream && facts.canWaitForStream &&
                 engine.config.audibilityParkEnabled && facts.renderHandle == render;
             candidate.canYield = resident && (facts.canVirtualize || streamWait);
-            const bool direct = (rawPcm || (!internal && streamWait)) && engine.voices.CanYieldRender(render) &&
+            const bool direct = (directResident || (!internal && streamWait)) && engine.voices.CanYieldRender(render) &&
                 !engine.variables.HasNativePublicationHold(render);
-            // A direct PCM insert prevents a resumable exchange. It does not
-            // prevent the original chain from finishing a terminal fade.
-            candidate.directReplace = direct && rawPcm;
-            candidate.directTransfer = direct &&
+            // A resident decoder or insert can finish its own fade without
+            // being eligible for PCM cursor-only virtualization.
+            candidate.directReplace = direct && directResident;
+            candidate.directTransfer = direct && (rawPcm || streamWait) &&
                 std::all_of(engine.effectSlotTypes[slot].begin(), engine.effectSlotTypes[slot].end(),
                     [](auto type) { return type == harken::kEffectTypeNone; });
             candidate.residency = facts.isStream ? Manager::Residency::RenderRequired
