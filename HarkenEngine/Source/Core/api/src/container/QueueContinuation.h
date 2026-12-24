@@ -99,6 +99,8 @@ bool BindScheduledQueueChildPrograms(harken::Engine& engine, harken::EngineActio
 
 std::uint64_t QueueEarliestContinuationFrame(
     const harken::Engine& engine) noexcept;
+std::uint64_t QueueEarliestContinuationFrame(
+    const harken::Engine& engine, std::uint64_t sequence) noexcept;
 
 std::uint64_t NativeQueueMusicPreparationFloor(const harken::Engine& engine) noexcept;
 

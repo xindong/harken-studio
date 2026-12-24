@@ -22,7 +22,7 @@ struct ContainerPreparationContext;
 struct ImmediateActionPlan;
 
 VnResult ControlMusicAction(harken::Engine& engine, const VnMusicActionControlV1& desc,
-    VnMusicActionStatusV1& status) noexcept;
+    VnMusicActionStatusV1& status, std::uint64_t blocks) noexcept;
 
 VnResult ReserveInitialMusicAudio(ImmediateActionPlan& plan) noexcept;
 void CommitInitialMusicAudio(ImmediateActionPlan& plan) noexcept;

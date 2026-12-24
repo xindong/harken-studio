@@ -350,6 +350,7 @@ enum : std::uint16_t {
     kTraceCallSetListenerDistanceReference = 200, // u64 emitter ordinal (0 clears)
     kTraceCallRegisterResidentVorbis = 201,
     kTraceCallRemoved202 = 202,
+    kTraceCallControlMusicAction = 203,
 };
 
 enum class TraceCurrentWorldImageTagV1 : std::uint32_t {

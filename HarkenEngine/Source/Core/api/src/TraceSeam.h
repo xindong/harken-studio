@@ -62,6 +62,7 @@ public:
                     std::uint16_t callId) noexcept;
     TraceCallScribe(TraceCallScribe&& other) noexcept;
     ~TraceCallScribe() noexcept;
+    std::uint64_t JournaledBlocksOr(std::uint64_t fallback) const noexcept;
     TraceCallScribe(const TraceCallScribe&) = delete;
     TraceCallScribe& operator=(const TraceCallScribe&) = delete;
     TraceCallScribe& operator=(TraceCallScribe&&) = delete;
@@ -185,6 +186,7 @@ class TraceCallScribe {
 public:
     TraceCallScribe(TraceRecorder*, std::uint16_t) noexcept {}
     TraceCallScribe(TraceCallScribe&&) noexcept {}
+    std::uint64_t JournaledBlocksOr(std::uint64_t fallback) const noexcept { return fallback; }
     TraceCallScribe(const TraceCallScribe&) = delete;
     TraceCallScribe& operator=(const TraceCallScribe&) = delete;
     TraceCallScribe& operator=(TraceCallScribe&&) = delete;
