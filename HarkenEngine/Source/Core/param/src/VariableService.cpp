@@ -6384,7 +6384,8 @@ bool VariableServiceV1::CaptureCurrentBankWithPreparedOverlay(
         if (!row.used && sequence == 0) {
             return false;
         }
-        if (row.requestedFrame > executeFrame) {
+        // A placed write takes effect at its actual frame, as in CaptureReadCut.
+        if (row.requestedFrame > executeFrame || ExpectedFrame(row, 0) > executeFrame) {
             return false;
         }
         const LogicCommitSequence writeSeq = writeSequence(row);
