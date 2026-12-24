@@ -478,6 +478,7 @@ VnResult VoicePool::Play(const PCMView& view, float volumeDb,
     }
 
     slot.render.virtualized = m_renderSeats.Capacity() != 0;
+    slot.render.waitingForRender = grant.incumbent != 0;
     slot.render.terminalVictim = grant.terminal ? grant.incumbent : 0;
     ReserveRender(seat, MakeHandle(slotIndex, slot.generation.load(std::memory_order_relaxed)));
     if (!prepared) {
@@ -682,6 +683,7 @@ VnResult VoicePool::PlayStream(StreamRing* ring, std::uint32_t channelCount,
     }
 
     slot.render.virtualized = m_renderSeats.Capacity() != 0;
+    slot.render.waitingForRender = grant.incumbent != 0;
     slot.render.terminalVictim = grant.terminal ? grant.incumbent : 0;
     ReserveRender(seat, MakeHandle(slotIndex, slot.generation.load(std::memory_order_relaxed)));
     if (!prepared) {
@@ -823,6 +825,7 @@ bool VoicePool::GrantPreparedRender(VnVoiceHandle source, VoiceRenderGrant grant
     if (grant.startVirtual) return true;
     const auto index = FindRenderSeat(grant.incumbent);
     if (index == UINT32_MAX) return false;
+    slot.render.waitingForRender = grant.incumbent != 0;
     slot.render.terminalVictim = grant.terminal ? grant.incumbent : 0;
     ReserveRender(index, source);
     return true;
@@ -3973,8 +3976,10 @@ void VoicePool::ApplyStop(VnVoiceHandle handle, std::uint32_t fadeMs,
     if (slot == nullptr) {
         return; // the voice ended between enqueue and apply: benign no-op
     }
-    // An unstarted dependent voice has no audible tail to fade.
-    if (slot->nativeVariableStart.cut.Valid() || FirstOutputProtected(*slot)) fadeMs = fadeFrames = 0;
+    // An unstarted source has no tail to fade. Cancel its pending handoff
+    // before render planning can start a fade on the incumbent.
+    if (slot->nativeVariableStart.cut.Valid() || FirstOutputProtected(*slot) ||
+        (slot->render.firstBlock && slot->render.waitingForRender)) fadeMs = fadeFrames = 0;
     ClearFirstOutput(*slot);
     // Resolve the fade length in frames. A caller may specify it directly in
     // frames (the steal declick, bounded to one block regardless of block
@@ -5946,7 +5951,7 @@ void VoicePool::HandleVoiceLifecycle(std::uint32_t slotIndex, Slot& slot,
     // source. Counters must survive both delayed updates and queue overflow.
     auto& render = slot.render;
     if (render.reportedVirtual != render.virtualized && !render.firstBlock &&
-        !render.displaced && !render.timelineGated) {
+        !render.waitingForRender && !render.displaced && !render.timelineGated) {
         render.reportedVirtual = render.virtualized;
         auto& counter = render.virtualized ? m_residentParks : m_residentReturns;
         counter.fetch_add(1, std::memory_order_relaxed);

@@ -5275,6 +5275,58 @@ TEST(CanonicalPackSetActivate, RawAndPostedSourcesTradeOneRenderSeatWithoutResta
     }
 }
 
+TEST(CanonicalPackSetActivate, StoppingPendingDirectHandoffPreservesCurrentAction) {
+    using namespace packstream;
+    for (bool parking : {false, true}) for (auto fadeMs : {1u, 20u}) {
+        SCOPED_TRACE(parking);
+        SCOPED_TRACE(fadeMs);
+        auto config = CanonicalActivationConfig(1, 256, 48000);
+        config.maxParkedVoices = 1;
+        config.audibilityParkEnabled = parking;
+        config.voiceStealPolicy = 1;
+        PublicParkNotifications notes;
+        notes.Bind(config);
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        PathSet set("cancel-before-handoff");
+        ASSERT_TRUE(harkentest::WriteBytes(set.content,
+            BuildSoundContent(PathSet::ContentId(), 1, false, std::vector<float>(2 * kFrames, .25f))));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        VnPostActionDesc post{sizeof(post)};
+        post.actionId = action;
+        VnActionFiringHandle firing{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        harkentest::Capture capture;
+        PumpFiring(&engine, 4, capture);
+        VnVoiceHandle original{};
+        engine.ledger.ForEachResource([&](auto source, auto...) { original = source; });
+        ASSERT_TRUE(engine.voices.CanYieldRender(original));
+        auto play = harkentest::MakePlayDesc(packstream::kSound);
+        play.priority = 128;
+        VnVoiceHandle raw{};
+        ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &raw));
+        ASSERT_EQ(VN_OK, Vn_Stop(raw, fadeMs));
+        capture = {};
+        PumpFiring(&engine, 8, capture);
+        EXPECT_TRUE(engine.voices.CanYieldRender(original));
+        EXPECT_EQ(1u, engine.voices.ActiveCount());
+        EXPECT_EQ(0u, engine.voiceParkedCount);
+        EXPECT_EQ(0u, engine.voiceReturnedCount);
+        EXPECT_EQ(0u, engine.voiceStolenCount);
+        EXPECT_TRUE(notes.history.empty());
+        ASSERT_EQ(8u * 256, capture.left.size());
+        EXPECT_GT(*std::min_element(capture.left.begin(), capture.left.end()), .2f);
+        PumpFiring(&engine, kBlocks, capture);
+        VnActionFiringInfo info{sizeof(info)};
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+        EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+        EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        EXPECT_EQ(0u, engine.voices.ActiveCount());
+    }
+}
+
 TEST(CanonicalPackSetActivate, DirectHandoffSurvivesNaturalEndBeforeTheNextUpdate) {
     using namespace packstream;
     for (bool resume : {false, true}) {
