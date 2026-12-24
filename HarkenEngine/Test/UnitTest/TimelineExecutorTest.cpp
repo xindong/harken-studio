@@ -4708,18 +4708,25 @@ TEST(TimelineExecutor, FailedRoutingDoesNotPublishOrRetainASplitHandoff) {
 }
 
 TEST(TimelineExecutor, OneSeatHandoffHonorsTheStartSampleAndScratchLimit) {
-    for (auto workers : {0u, 2u}) for (bool parking : {false, true}) {
+    enum class Outcome { Stolen, Virtual, EndsInVirtualSuffix };
+    for (auto workers : {0u, 2u}) for (auto outcome : {Outcome::Stolen, Outcome::Virtual, Outcome::EndsInVirtualSuffix}) {
+        const bool parking = outcome != Outcome::Stolen;
+        const bool detector = outcome == Outcome::EndsInVirtualSuffix;
         SCOPED_TRACE(workers);
-        SCOPED_TRACE(parking);
+        SCOPED_TRACE(static_cast<int>(outcome));
         auto config = TimelineConfig(1, 256, 48000);
         config.maxParkedVoices = 1;
         config.audibilityParkEnabled = parking;
         config.voiceStealPolicy = 1;
         config.renderWorkerCount = workers;
+        if (detector) {
+            config.fxSlotsPerBus = 1;
+            config.compressorEffectPoolCapacity = 1;
+        }
         harkentest::EngineSession session(config);
         ASSERT_EQ(VN_OK, session.InitResult());
         auto* engine = session.Engine();
-        const std::vector<float> first(4096, .25f), second(4096, -.125f);
+        const std::vector<float> first(detector ? 1536 + 224 : 4096, .25f), second(4096, -.125f);
         const auto a = harkentest::MonoDesc(first, 48000);
         const auto b = harkentest::MonoDesc(second, 48000);
         ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(1), &a));
@@ -4727,6 +4734,25 @@ TEST(TimelineExecutor, OneSeatHandoffHonorsTheStartSampleAndScratchLimit) {
         auto play = harkentest::MakePlayDesc(harkentest::ObjectId(1));
         VnVoiceHandle raw{};
         ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &raw));
+        const auto bus = harkentest::ObjectId(52);
+        if (detector) {
+            ASSERT_EQ(VN_OK, Vn_CreateBus(bus, VN_BUS_MASTER));
+            VnCompressorDesc compressor{sizeof(compressor)};
+            compressor.thresholdDb = -30.0f;
+            compressor.ratio = 8.0f;
+            compressor.attackMs = .1f;
+            compressor.releaseMs = 80.0f;
+            compressor.kneeDb = 3.0f;
+            ASSERT_EQ(VN_OK, Vn_SetBusEffect(bus, 0, VN_EFFECT_COMPRESSOR,
+                reinterpret_cast<const VnEffectDesc*>(&compressor)));
+            VnEffectDynamicRouteDesc route{sizeof(route)};
+            route.signalForm = VN_DYNAMIC_SIGNAL_RAW_AUDIO;
+            route.sourceKind = VN_DYNAMIC_SOURCE_VOICE;
+            route.tap = VN_DYNAMIC_TAP_VOICE_POST_GAIN_PRE_SPATIAL;
+            route.sourceVoiceHandle = raw;
+            route.expectedEffectType = VN_EFFECT_COMPRESSOR;
+            ASSERT_EQ(VN_OK, Vn_SetBusEffectDynamicRoute(bus, 0, 0, &route));
+        }
         engine->nullBackend.Pump(1);
         ASSERT_EQ(VN_OK, Vn_Update());
         VnVoiceHandle original{};
@@ -4768,6 +4794,16 @@ TEST(TimelineExecutor, OneSeatHandoffHonorsTheStartSampleAndScratchLimit) {
         ASSERT_EQ(VN_OK, Vn_Update());
         for (int extra = 0; extra < 4; ++extra) {
             harkentest::PumpAndCapture(engine, 1, capture);
+            if (detector && extra == 3) {
+                // Inspect the just-committed tap before Update retires its source.
+                ASSERT_FALSE(engine->voices.IsAlive(original));
+                harken::DynamicDetectorStatus status{};
+                const auto* input = engine->dynamicRoutes.BuildDetector(engine->buses.FindIndex(bus), 0, 256, &status);
+                ASSERT_TRUE(status.active);
+                ASSERT_NE(nullptr, input);
+                for (unsigned i = 0; i < 256; ++i)
+                    ASSERT_FLOAT_EQ(i < 192 ? .25f : 0.f, input[i]) << i;
+            }
             ASSERT_EQ(VN_OK, Vn_Update());
         }
         const auto level = capture.left[255];
@@ -4778,8 +4814,8 @@ TEST(TimelineExecutor, OneSeatHandoffHonorsTheStartSampleAndScratchLimit) {
         }
         EXPECT_NEAR(-level * .5f, capture.left[1472], 1e-6f);
         EXPECT_EQ(parking ? 0u : 1u, engine->voiceStolenCount);
-        EXPECT_EQ(parking ? 1u : 0u, engine->ledger.ParkedCount());
-        if (parking) {
+        EXPECT_EQ(outcome == Outcome::Virtual ? 1u : 0u, engine->ledger.ParkedCount());
+        if (outcome == Outcome::Virtual) {
             ASSERT_TRUE(engine->voices.IsVirtual(original));
             EXPECT_EQ(7u * 256 + harken::kResampleHistoryPad,
                       engine->voices.Resolve(original)->resampler.SourceFrame());

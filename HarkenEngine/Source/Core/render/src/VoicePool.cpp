@@ -5595,6 +5595,17 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
                 m_effectBank.PublishCompressorRuntime(ref, payload);
             }
         };
+    // The real prefix owns the detector input. The virtual suffix can
+    // finish the source in this same quantum, after the tap is committed.
+    const auto publishVoiceTap = [&](const VoiceRenderContext& render) {
+        if (render.lastResult.phase == SourcePhase::Done) return;
+        const auto& cascade = render.cascade;
+        m_dynamicRoutes.PublishVoiceTap(render.dynamicSourceIdentity,
+            cascade.runnable ? cascade.scratch : nullptr,
+            cascade.runnable ? render.pcm.channelCount : 0,
+            cascade.runnable ? cascade.offset : 0,
+            cascade.runnable ? cascade.produced : 0);
+    };
     const bool workerReserved = m_deferredJobCount != 0 || m_workers.TryReserveBatch();
     if (m_deferredJobCount == 0 && !workerReserved && !collective) {
         // Clear prior signal membership while visiting the actual render work.
@@ -5630,38 +5641,22 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
             RenderVoiceBlock(
                 slot.render, arena, busPlanes, blockFrames, m_mixChannels,
                 m_mixLayout, sourceFrameBegin, m_monoStereoMix);
-            FinishRenderHandoff(slot.render, blockFrames);
-            const auto result = slot.render.lastResult;
             if (slot.firstOutputPhase == FirstOutputPhase::AwaitingFirstFold &&
                 slot.render.cascade.runnable && slot.render.cascade.produced > 0)
                 slot.firstOutputPhase = FirstOutputPhase::FirstFolded;
-            if (result.phase != SourcePhase::Done) {
-                m_dynamicRoutes.PublishVoiceTap(
-                    slot.render.dynamicSourceIdentity,
-                    slot.render.cascade.runnable
-                        ? slot.render.cascade.scratch
-                        : nullptr,
-                    slot.render.cascade.runnable
-                        ? slot.render.pcm.channelCount
-                        : 0,
-                    slot.render.cascade.runnable
-                        ? slot.render.cascade.offset
-                        : 0,
-                    slot.render.cascade.runnable
-                        ? slot.render.cascade.produced
-                        : 0);
-            }
+            publishVoiceTap(slot.render);
             finishLimiters(slot.render);
             FinishEffectChainTransition(slot);
             publishCompressors(i, slot);
 #if HARKEN_ENGINE_DEV
             PublishStreamObservation(slot, blockIndex);
 #endif
+            FinishRenderHandoff(slot.render, blockFrames);
             (void)StageCompletionProgress(
                 slot, blockIndex,
                 slot.render.logicalSourceOutputFramesThisBlock);
             PublishSourceTerminal(slot, blockIndex);
-            HandleVoiceLifecycle(i, slot, result, notifications, blockIndex);
+            HandleVoiceLifecycle(i, slot, slot.render.lastResult, notifications, blockIndex);
         }
         return outcome;
     }
@@ -5787,22 +5782,7 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
     for (std::uint32_t j = 0; j < jobCount; ++j) {
         const std::uint32_t i = m_jobSlots[j];
         Slot& slot = m_slots[i];
-        if (slot.render.lastResult.phase != SourcePhase::Done) {
-            m_dynamicRoutes.PublishVoiceTap(
-                slot.render.dynamicSourceIdentity,
-                slot.render.cascade.runnable
-                    ? slot.render.cascade.scratch
-                    : nullptr,
-                slot.render.cascade.runnable
-                    ? slot.render.pcm.channelCount
-                    : 0,
-                slot.render.cascade.runnable
-                    ? slot.render.cascade.offset
-                    : 0,
-                slot.render.cascade.runnable
-                    ? slot.render.cascade.produced
-                    : 0);
-        }
+        publishVoiceTap(slot.render);
         if (slot.render.cascade.runnable) {
             std::uint32_t silentChannels = 0;
             const double* signalGains = nullptr;
