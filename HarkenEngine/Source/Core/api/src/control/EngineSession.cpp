@@ -2330,6 +2330,7 @@ VnResult Update(void) {
      * park (freeing their render slot), parked voices advance virtual time and
      * end or return. Off unless enabled. */
     engine->voiceStolenCount += engine->voices.TakeTerminalDisplacements();
+    engine->voices.CollectResidentTransitions(engine->voiceParkedCount, engine->voiceReturnedCount);
     RunAudibilityPass(*engine);
     engine->variables.PublishPreparedPlaybackPages();
     /* Second logic-notification drain. The pass above is itself a

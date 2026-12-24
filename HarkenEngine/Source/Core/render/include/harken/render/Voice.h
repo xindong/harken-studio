@@ -559,6 +559,8 @@ struct VoiceRenderContext {
     // rendered block. Rendering begins directly at this write position.
     std::uint32_t startOffsetFrames = 0;
     bool virtualized = false;
+    bool playableOwned = false;
+    bool reportedVirtual = false;
     bool plannedRender = false;
     VnVoiceHandle terminalVictim = 0;
     bool displaced = false;

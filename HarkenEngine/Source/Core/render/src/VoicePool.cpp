@@ -819,6 +819,7 @@ bool VoicePool::GrantPreparedRender(VnVoiceHandle source, VoiceRenderGrant grant
     auto& slot = m_slots[static_cast<std::uint32_t>(source)];
     if (slot.state.load(std::memory_order_acquire) != SlotState::Prepared ||
         slot.renderSeat != UINT32_MAX) return false;
+    slot.render.playableOwned = true;
     if (grant.startVirtual) return true;
     const auto index = FindRenderSeat(grant.incumbent);
     if (index == UINT32_MAX) return false;
@@ -848,11 +849,6 @@ bool VoicePool::IsVirtual(VnVoiceHandle source) const noexcept {
     if (slot.renderSeat == UINT32_MAX) return true;
     const auto& seat = m_renderSeats[slot.renderSeat];
     return seat.current.load(std::memory_order_acquire) != source && SeatOwner(seat) != source;
-}
-
-std::uint64_t VoicePool::RenderTransitionBlock(VnVoiceHandle source) const noexcept {
-    if (!IsAlive(source)) return 0;
-    return m_slots[static_cast<std::uint32_t>(source)].renderTransitionBlock.load(std::memory_order_acquire);
 }
 
 void VoicePool::ReserveRender(std::uint32_t index, VnVoiceHandle source) noexcept {
@@ -1052,8 +1048,7 @@ void VoicePool::PlanRenderGrants(std::uint32_t blockFrames, bool collective) noe
     }
 }
 
-bool VoicePool::CommitRenderGrants(BlockArena& arena, std::uint32_t blockFrames,
-                                   std::uint64_t blockIndex) noexcept {
+bool VoicePool::CommitRenderGrants(BlockArena& arena, std::uint32_t blockFrames) noexcept {
     if (!m_renderSeats.Capacity()) return true;
     // A handoff must not silence an incumbent and only then discover that
     // the incoming channels, sends or effects need more scratch. Reserve
@@ -1115,15 +1110,10 @@ bool VoicePool::CommitRenderGrants(BlockArena& arena, std::uint32_t blockFrames,
                 // starts without room for a fade are refused during planning.
                 if (!plan.offset) continue;
             }
-            const auto current = seat.current.load(std::memory_order_relaxed);
-            m_slots[static_cast<std::uint32_t>(current)].renderTransitionBlock.store(
-                blockIndex, std::memory_order_release);
             if (plan.offset) old->renderUntil = plan.offset;
             else old->virtualized = true;
         }
         if (next) {
-            m_slots[static_cast<std::uint32_t>(plan.request)].renderTransitionBlock.store(
-                blockIndex, std::memory_order_release);
             next->waitingForRender = false;
             next->virtualized = false;
         }
@@ -5435,7 +5425,7 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
                 signals->ReserveRouting(*signalBuses, arena, members, pathRows, sendCount + extraEdges));
         };
         if (!arena.TryLowReservation([&] {
-                return prepareRouting(true) && CommitRenderGrants(arena, blockFrames, blockIndex);
+                return prepareRouting(true) && CommitRenderGrants(arena, blockFrames);
             })) {
             // A submitted timeline Start is a one-shot event. After the
             // executor consumes it, waiting for the next span would leak
@@ -5952,6 +5942,21 @@ void VoicePool::HandleVoiceLifecycle(std::uint32_t slotIndex, Slot& slot,
                                      NotificationQueue& notifications,
                                      std::uint64_t blockIndex) {
     PublishStreamResync(slot);
+    // Record the transition before a same-block terminal can release the
+    // source. Counters must survive both delayed updates and queue overflow.
+    auto& render = slot.render;
+    if (render.reportedVirtual != render.virtualized && !render.firstBlock &&
+        !render.displaced && !render.timelineGated) {
+        render.reportedVirtual = render.virtualized;
+        auto& counter = render.virtualized ? m_residentParks : m_residentReturns;
+        counter.fetch_add(1, std::memory_order_relaxed);
+        if (!render.playableOwned) {
+            const auto handle = MakeHandle(slotIndex, slot.generation.load(std::memory_order_relaxed));
+            notifications.Push(MakeVoiceNotification(
+                render.virtualized ? VN_NOTIFY_VOICE_PARKED : VN_NOTIFY_VOICE_RETURNED,
+                handle, blockIndex));
+        }
+    }
     if (slot.render.virtualized) CaptureStreamWait(slotIndex, slot);
     if ((result.phase == SourcePhase::Draining ||
          result.phase == SourcePhase::Done) &&

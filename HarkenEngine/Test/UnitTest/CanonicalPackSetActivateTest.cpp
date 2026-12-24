@@ -5275,6 +5275,63 @@ TEST(CanonicalPackSetActivate, RawAndPostedSourcesTradeOneRenderSeatWithoutResta
     }
 }
 
+TEST(CanonicalPackSetActivate, DirectHandoffSurvivesNaturalEndBeforeTheNextUpdate) {
+    using namespace packstream;
+    for (bool resume : {false, true}) {
+        SCOPED_TRACE(resume);
+        auto config = CanonicalActivationConfig(1, 256, 48000);
+        config.maxParkedVoices = 1;
+        config.audibilityParkEnabled = 1;
+        config.voiceStealPolicy = 1;
+        PublicParkNotifications notes;
+        notes.Bind(config);
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        PathSet set("late-handoff-observation");
+        const auto samples = PlanarSignal(.25f);
+        ASSERT_TRUE(harkentest::WriteBytes(set.content,
+            BuildSoundContent(PathSet::ContentId(), 1, false, samples)));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        auto play = harkentest::MakePlayDesc(packstream::kSound);
+        play.priority = 128;
+        VnVoiceHandle raw{};
+        ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &raw));
+        harkentest::Capture captured;
+        PumpFiring(&engine, 4, captured);
+        const auto original = harkentest::RenderHandle(&engine, raw);
+        VnPostActionDesc post{sizeof(post)};
+        post.actionId = action;
+        VnActionFiringHandle firing{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        const auto parkBlock = engine.mixer.BlocksRendered();
+        engine.nullBackend.Pump(1);
+        ASSERT_TRUE(engine.voices.IsVirtual(original));
+        if (resume) {
+            ASSERT_EQ(VN_OK, Vn_Update());
+            ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+            for (unsigned i = 0; i < 8 && !engine.voices.HasRender(original); ++i)
+                PumpFiring(&engine, 1, captured);
+            ASSERT_TRUE(engine.voices.HasRender(original));
+        }
+        const auto returnBlock = engine.mixer.BlocksRendered();
+        // The voice and its render slot are gone when logic next runs.
+        engine.nullBackend.Pump(kBlocks);
+        ASSERT_FALSE(engine.voices.IsAlive(original));
+        ASSERT_EQ(VN_OK, Vn_Update());
+        EXPECT_EQ(1u, engine.voiceParkedCount);
+        EXPECT_EQ(resume ? 1u : 0u, engine.voiceReturnedCount);
+        ASSERT_NO_FATAL_FAILURE(notes.Check(raw, resume));
+        EXPECT_EQ(parkBlock, notes.history.front().blockTimestamp);
+        if (resume) EXPECT_EQ(returnBlock, notes.history.back().blockTimestamp);
+        PumpFiring(&engine, 8, captured);
+        notes.Check(raw, resume);
+        EXPECT_EQ(0u, engine.ledger.ParkedCount());
+        EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    }
+}
+
 TEST(CanonicalPackSetActivate, PostedActionsRebalanceWithoutNewStartsOrPublicVoiceHandles) {
     using namespace packstream;
     auto config = CanonicalActivationConfig(2, 256, 48000);

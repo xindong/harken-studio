@@ -1971,30 +1971,19 @@ static bool CollectResidentRequests(harken::Engine& engine) {
             const bool parked = pool.IsVirtual(source);
             if (parked != facts.virtualReported && (parked || pool.CanYieldRender(source))) {
                 facts.virtualReported = parked;
-                if (parked) {
-                    ++engine.voiceParkedCount;
-                    facts.resourcePressure = !facts.belowThreshold;
-                } else {
-                    ++engine.voiceReturnedCount;
-                    facts.resourcePressure = false;
-                }
+                facts.resourcePressure = parked && !facts.belowThreshold;
                 engine.ledger.SetResidentVirtual(logical, parked);
-                if (const auto handle = engine.ledger.ToPublic(source)) {
-                    VnNotification note{};
-                    note.type = parked ? VN_NOTIFY_VOICE_PARKED : VN_NOTIFY_VOICE_RETURNED;
-                    note.voiceHandle = handle;
-                    note.blockTimestamp = pool.RenderTransitionBlock(source);
-                    engine.logicNotifications.Push(note);
 #if HARKEN_ENGINE_DEV
+                if (!internal) {
                     harken::MonitorLifecycleFacts observed{};
-                    observed.notifyType = note.type;
+                    observed.notifyType = parked ? VN_NOTIFY_VOICE_PARKED : VN_NOTIFY_VOICE_RETURNED;
                     observed.volumeDb = harken::NarrowResolvedValue(metric);
                     observed.volumeKnown = true;
                     engine.ledger.ObserveVoice(parked ? harken::MonitorLifecyclePhase::VoicePark
                                                      : harken::MonitorLifecyclePhase::VoiceLive,
                         logical, VN_ACTION_TERMINAL_NONE, observed);
-#endif
                 }
+#endif
             }
             if (!facts.isStream && metric < threshold) facts.belowThreshold = true;
             else if (metric >= threshold + kParkReturnHysteresisDb) facts.belowThreshold = false;

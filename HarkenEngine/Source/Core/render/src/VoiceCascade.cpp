@@ -1019,8 +1019,8 @@ void FinishRenderHandoff(VoiceRenderContext& ctx, std::uint32_t blockFrames) noe
     if (ctx.renderUntil == UINT32_MAX) return;
     const auto offset = ctx.renderUntil;
     ctx.renderUntil = UINT32_MAX;
-    ctx.virtualized = true;
     if (ctx.phase == SourcePhase::Done || ctx.displaced) return;
+    ctx.virtualized = true;
     const auto prefix = ctx.logicalSourceOutputFramesThisBlock;
     const auto produced = ctx.lastResult.framesProduced;
     RunVirtualSource(ctx, offset, blockFrames, true);

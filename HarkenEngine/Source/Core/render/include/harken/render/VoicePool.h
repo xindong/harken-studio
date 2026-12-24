@@ -301,7 +301,6 @@ public:
     bool HasRender(VnVoiceHandle source) const noexcept;
     bool CanYieldRender(VnVoiceHandle source) const noexcept;
     bool IsVirtual(VnVoiceHandle source) const noexcept;
-    std::uint64_t RenderTransitionBlock(VnVoiceHandle source) const noexcept;
     bool YieldRender(VnVoiceHandle source) noexcept;
     bool RestoreRender(VnVoiceHandle source, VnVoiceHandle incumbent) noexcept;
     std::uint32_t RenderCapacity() const noexcept { return m_renderCapacity; }
@@ -434,6 +433,10 @@ public:
 
     std::uint32_t TakeTerminalDisplacements() noexcept {
         return m_terminalDisplacements.exchange(0, std::memory_order_relaxed);
+    }
+    void CollectResidentTransitions(std::uint64_t& parked, std::uint64_t& returned) noexcept {
+        parked += m_residentParks.exchange(0, std::memory_order_relaxed);
+        returned += m_residentReturns.exchange(0, std::memory_order_relaxed);
     }
 
     // Records a voice admission refused with VN_NO_VOICE outside
@@ -1159,9 +1162,6 @@ private:
     struct alignas(64) Slot {
         // Written and inspected only by the logic owner.
         std::uint32_t renderSeat = UINT32_MAX;
-        // Published before seat.current so late logic updates report the
-        // actual handoff block, even if the seat subsequently changes again.
-        std::atomic<std::uint64_t> renderTransitionBlock{0};
         StreamWait streamWait;
         // Audio-owned scratch accounting. A split seat is charged once.
         mutable std::uint64_t renderBytes = 0;
@@ -1429,6 +1429,8 @@ private:
     bool m_originalBodyShutdown = false;
     std::atomic<std::uint32_t> m_pendingEffectChains{0};
     std::atomic<std::uint32_t> m_terminalDisplacements{0};
+    std::atomic<std::uint32_t> m_residentParks{0};
+    std::atomic<std::uint32_t> m_residentReturns{0};
     struct RenderSeat {
         std::atomic<VnVoiceHandle> requested{0};
         std::atomic<VnVoiceHandle> current{0};
@@ -1448,8 +1450,7 @@ private:
     void ReserveRender(std::uint32_t index, VnVoiceHandle source) noexcept;
     void WithdrawRender(Slot& slot, VnVoiceHandle source) noexcept;
     void PlanRenderGrants(std::uint32_t blockFrames, bool collective) noexcept;
-    bool CommitRenderGrants(BlockArena& arena, std::uint32_t blockFrames,
-                            std::uint64_t blockIndex) noexcept;
+    bool CommitRenderGrants(BlockArena& arena, std::uint32_t blockFrames) noexcept;
     void BudgetRenderSeats(std::uint32_t blockFrames) const noexcept;
     std::uint64_t RenderBytes(const Slot& slot, std::uint32_t blockFrames) const noexcept;
 
