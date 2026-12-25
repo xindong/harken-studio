@@ -445,7 +445,8 @@ void expectCanonicalPackParsesWithPartition(const QString& path)
                   static_cast<std::uint64_t>(bytes.size()), &image))
         << path.toStdString();
     EXPECT_TRUE(image.hasPartition) << path.toStdString();
-    EXPECT_EQ(harken::studio::build::kCanonicalDefinitionPartitionBodyVintage,
+    EXPECT_EQ(image.packKind == HK_PACK_KIND_INIT ? harken::studio::build::kInitPartitionBodyVintage
+                                                  : harken::studio::build::kContentPartitionBodyVintage,
               image.partitionHeader.bodyVintage)
         << path.toStdString();
 }

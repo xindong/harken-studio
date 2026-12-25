@@ -34,6 +34,7 @@
 #include "Core/Build/PackagingBridge.h"
 
 #include <harken_pack/RuntimeMediaImage.h>
+#include <harken_studio_build/MusicProgram.h>
 #include <harken_studio_build/WorldCodec.h>
 #include <harken_studio_build/MediaContentRevision.h>
 #include <harken_studio_build/VariableExecutionFingerprint.h>
@@ -534,18 +535,12 @@ struct PackMeta
     std::vector<std::vector<harken::studio::build::SendV1>> ownedSends;
     std::vector<std::vector<harken::studio::build::LayerAncestorRefV1>> ownedLayerAncestors;
     std::vector<std::vector<harken::studio::build::StructuralAncestorRefV1>> ownedStructuralAncestors;
-    std::vector<std::vector<harken::studio::build::ScheduleClipPlacementV1>> ownedPlacements;
-    std::vector<std::vector<harken::studio::build::ScheduleTrackRefV1>> ownedTrackRefs;
-    std::vector<std::vector<harken::studio::build::ContainerChildProgramViewV2>> ownedContainerChildren;
     std::vector<std::vector<harken::studio::build::ActionStepProgramViewV1>> ownedActionSteps;
     std::vector<harken::studio::build::PlayablePropertyProgramViewV1> slicedPlayables;
     std::vector<harken::studio::build::PlayableOccurrencePropertyViewV1> slicedOccurrences;
-    std::vector<harken::studio::build::TrackScheduleProgramViewV1> slicedTracks;
-    std::vector<harken::studio::build::SegmentScheduleProgramViewV1> slicedSegments;
-    std::vector<harken::studio::build::ContainerProgramViewV3> slicedContainers;
-    std::vector<harken::studio::build::TransitionProgramViewV1> slicedTransitions;
     std::vector<harken::studio::build::ActionProgramViewV1> slicedActions;
     std::vector<harken::studio::build::VariableDefinitionV1> slicedVariables;
+    harken::studio::build::MusicProgram music;
 };
 
 struct IdentityOwner
@@ -935,13 +930,9 @@ std::set<harken::studio::types::ObjectId> worldMetadataObjectIds(
         ids.insert(occurrence.childPlayable.stableId);
         collectPayload(occurrence.payload);
     }
-    for (std::uint32_t i = 0; i < world.containerCount; ++i) {
-        const auto& container = world.containers[i];
-        for (std::uint32_t j = 0; j < container.discreteAxisCount; ++j)
-            ids.insert(container.discreteAxes[j].variableId);
-        for (std::uint32_t j = 0; j < container.continuousAxisCount; ++j)
-            ids.insert(container.continuousAxes[j].variableId);
-    }
+    if (world.musicProgram)
+        for (const auto& axis : world.musicProgram->axes)
+            ids.insert(harken::studio::build::FromPackId(axis.variable));
     ids.erase(harken::studio::types::ObjectId{});
     ids.erase(harken::studio::types::kMasterBusObjectId);
     return ids;
@@ -1229,28 +1220,6 @@ void rebindPlayableRef(harken::studio::build::PlayableRefV1* ref,
     }
 }
 
-const harken::studio::build::TrackScheduleProgramViewV1* findSlicedTrack(
-    const std::vector<harken::studio::build::TrackScheduleProgramViewV1>& tracks,
-    harken::studio::types::ObjectId stableId)
-{
-    for (const auto& track : tracks) {
-        if (track.rootDefinition.stableId == stableId)
-            return &track;
-    }
-    return nullptr;
-}
-
-const harken::studio::build::SegmentScheduleProgramViewV1* findSlicedSegment(
-    const std::vector<harken::studio::build::SegmentScheduleProgramViewV1>& segments,
-    harken::studio::types::ObjectId stableId)
-{
-    for (const auto& segment : segments) {
-        if (segment.rootDefinition.stableId == stableId)
-            return &segment;
-    }
-    return nullptr;
-}
-
 void remapActionObjectRef(
     harken::studio::build::ActionObjectRefV1* ref,
     const std::vector<harken::studio::build::PlayablePropertyProgramViewV1>& playables)
@@ -1293,10 +1262,6 @@ struct SlicedWorldIndex
     std::unordered_map<harken::studio::types::ObjectId,
         const harken::studio::build::PlayablePropertyProgramViewV1*> playables;
     std::unordered_map<harken::studio::types::ObjectId,
-        const harken::studio::build::TrackScheduleProgramViewV1*> tracks;
-    std::unordered_map<harken::studio::types::ObjectId,
-        const harken::studio::build::SegmentScheduleProgramViewV1*> segments;
-    std::unordered_map<harken::studio::types::ObjectId,
         const harken::studio::build::ActionProgramViewV1*> actions;
 
     SlicedWorldIndex(const std::vector<PackMeta>& packs, const QString& language)
@@ -1306,10 +1271,6 @@ struct SlicedWorldIndex
                 continue;
             for (const auto& playable : pack.slicedPlayables)
                 playables.emplace(playable.stableId, &playable);
-            for (const auto& track : pack.slicedTracks)
-                tracks.emplace(track.rootDefinition.stableId, &track);
-            for (const auto& segment : pack.slicedSegments)
-                segments.emplace(segment.rootDefinition.stableId, &segment);
             for (const auto& action : pack.slicedActions)
                 actions.emplace(action.actionStableId, &action);
         }
@@ -1321,20 +1282,6 @@ const harken::studio::build::PlayablePropertyProgramViewV1* findLiveSlicedPlayab
 {
     const auto found = index.playables.find(stableId);
     return found == index.playables.end() ? nullptr : found->second;
-}
-
-const harken::studio::build::TrackScheduleProgramViewV1* findLiveSlicedTrack(
-    const SlicedWorldIndex& index, harken::studio::types::ObjectId stableId)
-{
-    const auto found = index.tracks.find(stableId);
-    return found == index.tracks.end() ? nullptr : found->second;
-}
-
-const harken::studio::build::SegmentScheduleProgramViewV1* findLiveSlicedSegment(
-    const SlicedWorldIndex& index, harken::studio::types::ObjectId stableId)
-{
-    const auto found = index.segments.find(stableId);
-    return found == index.segments.end() ? nullptr : found->second;
 }
 
 const harken::studio::build::ActionProgramViewV1* findLiveSlicedAction(
@@ -1427,57 +1374,12 @@ void rebindLayerAncestorFingerprints(
     }
 }
 
-bool remapScheduleReferenceHintLive(
-    harken::studio::build::ChildTimingHintV2* hint,
-    const SlicedWorldIndex& index,
-    QString* error)
-{
-    if (hint == nullptr
-        || hint->kind != harken::studio::build::ChildTimingHintKindV2::ScheduleReference)
-        return true;
-    auto& key = hint->payload.schedule;
-    if (key.kind == harken::studio::build::PlayableKindV1::Track) {
-        const auto* track = findLiveSlicedTrack(index, key.stableId);
-        if (track == nullptr) {
-            if (error)
-                *error = QStringLiteral(
-                    "Schedule reference track %1 is missing from the sliced canonical set")
-                    .arg(harken::studio::objectIdString(key.stableId));
-            return false;
-        }
-        key.scheduleSemanticFingerprint = track->scheduleSemanticFingerprint;
-        return true;
-    }
-    if (key.kind == harken::studio::build::PlayableKindV1::Segment) {
-        const auto* segment = findLiveSlicedSegment(index, key.stableId);
-        if (segment == nullptr) {
-            if (error)
-                *error = QStringLiteral(
-                    "Schedule reference segment %1 is missing from the sliced canonical set")
-                    .arg(harken::studio::objectIdString(key.stableId));
-            return false;
-        }
-        key.scheduleSemanticFingerprint = segment->scheduleSemanticFingerprint;
-        return true;
-    }
-    if (error)
-        *error = QStringLiteral(
-            "Schedule reference %1 has unsupported kind %2")
-            .arg(harken::studio::objectIdString(key.stableId))
-            .arg(static_cast<std::uint32_t>(key.kind));
-    return false;
-}
-
 bool sliceWorld(
     const harken::studio::build::ContainerWorldInstallViewV1& world, std::uint64_t packStableId,
     const std::unordered_map<harken::studio::types::ObjectId, IdentityOwner>& owners,
     std::vector<harken::studio::build::VariableDefinitionV1>* variables,
     std::vector<harken::studio::build::PlayablePropertyProgramViewV1>* playables,
     std::vector<harken::studio::build::PlayableOccurrencePropertyViewV1>* occurrences,
-    std::vector<harken::studio::build::TrackScheduleProgramViewV1>* tracks,
-    std::vector<harken::studio::build::SegmentScheduleProgramViewV1>* segments,
-    std::vector<harken::studio::build::ContainerProgramViewV3>* containers,
-    std::vector<harken::studio::build::TransitionProgramViewV1>* transitions,
     std::vector<harken::studio::build::ActionProgramViewV1>* actions,
     PackMeta* pack,
     QString* error)
@@ -1512,76 +1414,6 @@ bool sliceWorld(
             harken::studio::build::ComputePlayableOccurrenceFingerprintV1(occurrence);
         occurrences->push_back(occurrence);
     }
-    for (std::uint32_t i = 0; i < world.trackScheduleCount; ++i) {
-        if (!ownedBy(owners, world.trackSchedules[i].rootDefinition.stableId, packStableId))
-            continue;
-        auto track = world.trackSchedules[i];
-        rebindPlayableRef(&track.rootDefinition, *playables);
-        if (track.placementCount != 0 && track.placements != nullptr) {
-            pack->ownedPlacements.emplace_back(
-                track.placements, track.placements + track.placementCount);
-            auto& placements = pack->ownedPlacements.back();
-            for (auto& placement : placements)
-                rebindPlayableRef(&placement.content, *playables);
-            track.placements = placements.data();
-        }
-        track.scheduleSemanticFingerprint =
-            harken::studio::build::ComputeTrackScheduleFingerprintV1(track);
-        tracks->push_back(track);
-    }
-    for (std::uint32_t i = 0; i < world.segmentScheduleCount; ++i) {
-        if (!ownedBy(owners, world.segmentSchedules[i].rootDefinition.stableId, packStableId))
-            continue;
-        auto segment = world.segmentSchedules[i];
-        rebindPlayableRef(&segment.rootDefinition, *playables);
-        if (segment.trackRefCount != 0 && segment.trackRefs != nullptr) {
-            pack->ownedTrackRefs.emplace_back(
-                segment.trackRefs, segment.trackRefs + segment.trackRefCount);
-            auto& trackRefs = pack->ownedTrackRefs.back();
-            for (auto& trackRef : trackRefs) {
-                rebindPlayableRef(&trackRef.trackDefinition, *playables);
-                if (const auto* track = findSlicedTrack(*tracks, trackRef.trackDefinition.stableId))
-                    trackRef.trackScheduleSemanticFingerprint = track->scheduleSemanticFingerprint;
-            }
-            segment.trackRefs = trackRefs.data();
-        }
-        segment.scheduleSemanticFingerprint =
-            harken::studio::build::ComputeSegmentScheduleFingerprintV1(segment);
-        segments->push_back(segment);
-    }
-    for (std::uint32_t i = 0; i < world.transitionCount; ++i) {
-        if (ownedBy(owners, world.transitions[i].ownerContainerStableId,
-                    packStableId))
-            transitions->push_back(world.transitions[i]);
-    }
-    for (std::uint32_t i = 0; i < world.containerCount; ++i) {
-        if (!ownedBy(owners, world.containers[i].containerStableId,
-                     packStableId)) {
-            continue;
-        }
-        harken::studio::build::ContainerProgramViewV3 container = world.containers[i];
-        if (container.childCount != 0 && container.children != nullptr) {
-            pack->ownedContainerChildren.emplace_back(
-                container.children, container.children + container.childCount);
-            auto& children = pack->ownedContainerChildren.back();
-            for (auto& child : children) {
-                rebindPlayableRef(&child.playable, *playables);
-            }
-            container.children = children.data();
-        }
-        container.transitionProgramIndex = UINT32_MAX;
-        const auto transition = std::find_if(
-            transitions->begin(), transitions->end(),
-            [&](const harken::studio::build::TransitionProgramViewV1& candidate) {
-                return candidate.ownerContainerStableId ==
-                       container.containerStableId;
-            });
-        if (transition != transitions->end()) {
-            container.transitionProgramIndex = static_cast<std::uint32_t>(
-                transition - transitions->begin());
-        }
-        containers->push_back(container);
-    }
     for (std::uint32_t i = 0; i < world.actionCount; ++i) {
         if (!ownedBy(owners, world.actions[i].actionStableId, packStableId))
             continue;
@@ -1611,7 +1443,8 @@ void setPartitionSignals(harken::studio::build::ContainerWorldInstallViewV1& sli
     slice.signalRelationCount = static_cast<std::uint32_t>(relations.size());
     slice.signalReceivers = receivers.empty() ? nullptr : receivers.data();
     slice.signalReceiverCount = static_cast<std::uint32_t>(receivers.size());
-    slice.sourceBodyVintage = harken::studio::build::kCanonicalDefinitionPartitionBodyVintage;
+    slice.sourceBodyVintage = slice.musicProgram ? harken::studio::build::kContentPartitionBodyVintage
+                                                 : harken::studio::build::kInitPartitionBodyVintage;
     slice.identity.capabilityMask = harken::studio::build::detail::ComputeCurrentWorldLocalCapabilityMaskV1(slice);
     slice.identity.runtimeSemanticFingerprint = harken::studio::build::ComputeCurrentWorldBodyFingerprint(slice);
 }
@@ -1698,13 +1531,11 @@ struct PublicationAuthoredOrders
 {
     QString language;
     std::map<harken::studio::types::ObjectId, std::uint32_t> properties;
-    std::map<harken::studio::types::ObjectId, std::uint32_t> containers;
 };
 
 std::vector<PublicationAuthoredOrders> readPublicationAuthoredOrders(
     const QMap<QString, PackMeta>& publication,
-    std::set<std::uint32_t>* reservedProperties,
-    std::set<std::uint32_t>* reservedContainers)
+    std::set<std::uint32_t>* reservedProperties)
 {
     std::vector<PublicationAuthoredOrders> result;
     for (const auto& pack : publication) {
@@ -1718,11 +1549,6 @@ std::vector<PublicationAuthoredOrders> readPublicationAuthoredOrders(
             reservedProperties->insert(property.authoredStableOrder);
             orders.properties.emplace(property.stableId, property.authoredStableOrder);
         }
-        for (std::uint32_t i = 0; i < world.containerCount; ++i) {
-            const auto& container = world.containers[i];
-            reservedContainers->insert(container.authoredStableOrder);
-            orders.containers.emplace(container.containerStableId, container.authoredStableOrder);
-        }
         result.push_back(std::move(orders));
     }
     return result;
@@ -1732,10 +1558,9 @@ bool mergePublicationAuthoredOrders(const std::vector<PublicationAuthoredOrders>
                                     const QString& language,
                                     const std::set<harken::studio::types::ObjectId>& neutralDefinitions,
                                     std::map<harken::studio::types::ObjectId, std::uint32_t>* properties,
-                                    std::map<harken::studio::types::ObjectId, std::uint32_t>* containers,
                                     QString* error)
 {
-    std::map<std::uint32_t, harken::studio::types::ObjectId> propertyOwners, containerOwners;
+    std::map<std::uint32_t, harken::studio::types::ObjectId> propertyOwners;
     const auto merge = [&](const auto& source, auto& orders, auto& owners, bool compatible) {
         for (const auto& [id, order] : source) {
             if (!compatible && neutralDefinitions.count(id) == 0) continue;
@@ -1752,8 +1577,7 @@ bool mergePublicationAuthoredOrders(const std::vector<PublicationAuthoredOrders>
     };
     for (const auto& published : publication) {
         const bool compatible = published.language.isEmpty() || published.language == language;
-        if (!merge(published.properties, *properties, propertyOwners, compatible)
-            || !merge(published.containers, *containers, containerOwners, compatible)) return false;
+        if (!merge(published.properties, *properties, propertyOwners, compatible)) return false;
     }
     const auto validateNeutral = [&](const auto& source, const auto& owners) {
         for (const auto& [id, order] : source) {
@@ -1768,8 +1592,7 @@ bool mergePublicationAuthoredOrders(const std::vector<PublicationAuthoredOrders>
         return true;
     };
     for (const auto& published : publication) {
-        if (!validateNeutral(published.properties, propertyOwners)
-            || !validateNeutral(published.containers, containerOwners)) return false;
+        if (!validateNeutral(published.properties, propertyOwners)) return false;
     }
     return true;
 }
@@ -1837,6 +1660,11 @@ bool harmonizePublicationCapacity(std::vector<PackMeta>* packs,
                 *error = QStringLiteral("Cannot read retained Pack '%1'").arg(pack.fileName);
                 return false;
             }
+            if (pack.packKind != HK_PACK_KIND_INIT && !body->ProductionView()->musicProgram) {
+                *error = QStringLiteral("Pack '%1' was built by an earlier version of Studio. Build all Packs again.")
+                    .arg(pack.fileName);
+                return false;
+            }
             pack.previousValid = true;
             if (buildState)
                 pack.resourceFingerprint = buildState->resourceFingerprint(pack.fileName);
@@ -1897,12 +1725,8 @@ bool harmonizePublicationCapacity(std::vector<PackMeta>* packs,
     for (const auto& language : languages) {
         std::vector<harken::studio::build::PlayablePropertyProgramViewV1> properties;
         std::vector<harken::studio::build::PlayableOccurrencePropertyViewV1> occurrences;
-        std::vector<harken::studio::build::ContainerProgramViewV3> containers;
         std::vector<harken::studio::build::ActionProgramViewV1> actions;
-        std::vector<harken::studio::build::TrackScheduleProgramViewV1> tracks;
-        std::vector<harken::studio::build::SegmentScheduleProgramViewV1> segments;
-        std::set<harken::studio::types::ObjectId> propertyIds, containerIds, actionIds;
-        std::set<harken::studio::types::ObjectId> trackIds, segmentIds;
+        std::set<harken::studio::types::ObjectId> propertyIds, actionIds;
         std::set<std::tuple<std::uint32_t, harken::studio::types::ObjectId, std::uint32_t>> occurrenceIds;
         const auto append = [](auto& rows, auto& ids, const auto* source,
                                std::uint32_t count, auto identity) {
@@ -1919,21 +1743,12 @@ bool harmonizePublicationCapacity(std::vector<PackMeta>* packs,
                    [](const auto& row) { return std::make_tuple(
                        static_cast<std::uint32_t>(row.parentKind),
                        row.parentStableId, row.stableOccurrenceOrdinal); });
-            append(containers, containerIds, world.containers, world.containerCount,
-                   [](const auto& row) { return row.containerStableId; });
             append(actions, actionIds, world.actions, world.actionCount,
                    [](const auto& row) { return row.actionStableId; });
-            append(tracks, trackIds, world.trackSchedules, world.trackScheduleCount,
-                   [](const auto& row) { return row.rootDefinition.stableId; });
-            append(segments, segmentIds, world.segmentSchedules, world.segmentScheduleCount,
-                   [](const auto& row) { return row.rootDefinition.stableId; });
         }
         if (properties.size() > harken::studio::build::kHardPlayablePropertyProgramCapacity
             || occurrences.size() > harken::studio::build::kHardPlayableOccurrencePropertyCapacity
-            || containers.size() > harken::studio::build::kHardContainerProgramCapacity
-            || actions.size() > harken::studio::build::kHardActionDefinitionCapacity
-            || tracks.size() > harken::studio::build::kHardTrackScheduleProgramCapacity
-            || segments.size() > harken::studio::build::kHardSegmentScheduleProgramCapacity) {
+            || actions.size() > harken::studio::build::kHardActionDefinitionCapacity) {
             *error = QStringLiteral("Published Pack set exceeds World representation limits");
             return false;
         }
@@ -1942,14 +1757,8 @@ bool harmonizePublicationCapacity(std::vector<PackMeta>* packs,
         combined.playablePropertyCount = static_cast<std::uint32_t>(properties.size());
         combined.playableOccurrences = occurrences.empty() ? nullptr : occurrences.data();
         combined.playableOccurrenceCount = static_cast<std::uint32_t>(occurrences.size());
-        combined.containers = containers.empty() ? nullptr : containers.data();
-        combined.containerCount = static_cast<std::uint32_t>(containers.size());
         combined.actions = actions.empty() ? nullptr : actions.data();
         combined.actionCount = static_cast<std::uint32_t>(actions.size());
-        combined.trackSchedules = tracks.empty() ? nullptr : tracks.data();
-        combined.trackScheduleCount = static_cast<std::uint32_t>(tracks.size());
-        combined.segmentSchedules = segments.empty() ? nullptr : segments.data();
-        combined.segmentScheduleCount = static_cast<std::uint32_t>(segments.size());
         if (!harken::studio::build::GrowAuthoredWorldCapacityV1(combined, &common)) {
             *error = QStringLiteral("Published Pack set exceeds World content capacity");
             return false;
@@ -2967,8 +2776,8 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         ? project.defaultLanguage : buildOptions.language.trimmed();
     const QString selectedLanguage = languages.contains(preferredLanguage)
         ? preferredLanguage : languages.front();
-    std::map<harken::studio::types::ObjectId, std::uint32_t> newPropertyOrders, newContainerOrders;
-    std::set<std::uint32_t> reservedPropertyOrders, reservedContainerOrders;
+    std::map<harken::studio::types::ObjectId, std::uint32_t> newPropertyOrders;
+    std::set<std::uint32_t> reservedPropertyOrders;
     std::vector<PublicationAuthoredOrders> publicationOrders;
     std::set<harken::studio::types::ObjectId> neutralDefinitionIds = sharedLayerIds;
     std::map<harken::studio::types::ObjectId, harken::studio::build::SignalReceiverV1> receivers;
@@ -2978,8 +2787,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             for (const auto* members : {&variant.closure.objects, &variant.closure.controlObjects})
                 for (const auto& member : *members) neutralDefinitionIds.insert(member.stableId);
         }
-        publicationOrders = readPublicationAuthoredOrders(previousPacks,
-            &reservedPropertyOrders, &reservedContainerOrders);
+        publicationOrders = readPublicationAuthoredOrders(previousPacks, &reservedPropertyOrders);
     }
     for (const QString& language : languages) {
         if (exportCanceled(request.options.cancelCheck, &result.error)) return fail(result.error);
@@ -3020,6 +2828,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         buildOptions.includedActionIds = &packedActionIds;
         buildOptions.includedDefinitionIds = &packedDefinitionIds;
         buildOptions.validatePackResources = true;
+        buildOptions.packPrograms = true;
         buildOptions.bindingLowering = &lowering;
         buildOptions.bindingCapabilities = &bindingCapabilities;
         buildOptions.language = language;
@@ -3085,30 +2894,11 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                                                 packedActionIds, packedDefinitionIds);
         }
         if (request.options.updateSelectedOnly) {
-            std::map<harken::studio::types::ObjectId, std::uint32_t> containerOrders;
             if (!mergePublicationAuthoredOrders(publicationOrders, language, neutralDefinitionIds,
-                    &worldRequest->propertyAuthoredOrders, &containerOrders,
-                    &compileError))
+                    &worldRequest->propertyAuthoredOrders, &compileError))
                 return fail(compileError);
             worldRequest->propertyAuthoredOrders.insert(newPropertyOrders.begin(), newPropertyOrders.end());
             worldRequest->reservedPropertyAuthoredOrders = reservedPropertyOrders;
-            containerOrders.insert(newContainerOrders.begin(), newContainerOrders.end());
-            std::uint64_t nextOrder = 0;
-            for (auto& container : worldRequest->containers) {
-                const auto previous = containerOrders.find(container.containerStableId);
-                if (previous != containerOrders.end()) {
-                    container.authoredStableOrder = previous->second;
-                    continue;
-                }
-                while (nextOrder <= UINT32_MAX
-                       && reservedContainerOrders.count(static_cast<std::uint32_t>(nextOrder)) != 0)
-                    ++nextOrder;
-                if (nextOrder > UINT32_MAX)
-                    return fail(QStringLiteral("Published container authored orders are exhausted"));
-                container.authoredStableOrder = static_cast<std::uint32_t>(nextOrder++);
-                reservedContainerOrders.insert(container.authoredStableOrder);
-                newContainerOrders.emplace(container.containerStableId, container.authoredStableOrder);
-            }
         }
         if (exportCanceled(request.options.cancelCheck, &result.error)) return fail(result.error);
         for (const PackMeta& pack : packs) {
@@ -3160,9 +2950,22 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             if (request.options.outputApproval
                 && !request.options.outputApproval->allowsWrite(request.options.currentWorldOutputPath, &compileError))
                 return fail(compileError);
-            if (!WriteCurrentWorldArtifactV1(request.options.currentWorldOutputPath, world, &compileError))
+            auto previewOptions = buildOptions;
+            previewOptions.packPrograms = false;
+            previewOptions.isolateUnavailable = true;
+            const auto previewRequest = buildCurrentWorldSyncRequestForContext(
+                project, QUuid::fromString(request.options.platform),
+                &compileError, nullptr, &previewOptions, 0, QString());
+            if (!previewRequest) return fail(compileError);
+            previewRequest->soundContentRevisions = worldRequest->soundContentRevisions;
+            const auto preview = build::compileCurrentWorldRequest(*previewRequest);
+            if (!preview.ok())
+                return fail(QStringLiteral("Preview World compilation failed (%1)")
+                    .arg(objectIdString(preview.relatedStableId)));
+            const auto& previewWorld = preview.world->View();
+            if (!WriteCurrentWorldArtifactV1(request.options.currentWorldOutputPath, previewWorld, &compileError))
                 return fail(compileError);
-            result.currentWorldSemanticFingerprint = world.identity.runtimeSemanticFingerprint;
+            result.currentWorldSemanticFingerprint = previewWorld.identity.runtimeSemanticFingerprint;
         }
 
         std::unordered_map<harken::studio::types::ObjectId, IdentityOwner> owners;
@@ -3192,22 +2995,14 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             pack.ownedSends.clear();
             pack.ownedLayerAncestors.clear();
             pack.ownedStructuralAncestors.clear();
-            pack.ownedPlacements.clear();
-            pack.ownedTrackRefs.clear();
-            pack.ownedContainerChildren.clear();
             pack.ownedActionSteps.clear();
             pack.slicedPlayables.clear();
             pack.slicedOccurrences.clear();
-            pack.slicedTracks.clear();
-            pack.slicedSegments.clear();
-            pack.slicedContainers.clear();
-            pack.slicedTransitions.clear();
             pack.slicedActions.clear();
             pack.slicedVariables.clear();
             if (!sliceWorld(world, pack.packStableId,
                             compilationOwners, &pack.slicedVariables, &pack.slicedPlayables, &pack.slicedOccurrences,
-                            &pack.slicedTracks, &pack.slicedSegments, &pack.slicedContainers,
-                            &pack.slicedTransitions, &pack.slicedActions, &pack, &compileError))
+                            &pack.slicedActions, &pack, &compileError))
                 return fail(compileError);
             pack.ownedDefinitions = ownedDefinitionCount(owners, pack.packStableId);
             if (!pack.actionStableIds.empty() && pack.ownedDefinitions == 0)
@@ -3254,65 +3049,6 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                 occurrence.occurrenceSemanticFingerprint =
                     harken::studio::build::ComputePlayableOccurrenceFingerprintV1(occurrence);
             }
-            for (auto& track : pack.slicedTracks) {
-                rebindPlayableRefLive(&track.rootDefinition, slicedIndex);
-                if (track.placements != nullptr) {
-                    auto* placements = const_cast<harken::studio::build::ScheduleClipPlacementV1*>(
-                        track.placements);
-                    for (std::uint32_t i = 0; i < track.placementCount; ++i)
-                        rebindPlayableRefLive(&placements[i].content,
-                                             slicedIndex);
-                }
-                track.scheduleSemanticFingerprint =
-                    harken::studio::build::ComputeTrackScheduleFingerprintV1(track);
-            }
-        }
-        for (PackMeta& pack : packs) {
-            if (!packNeedsEncode(pack))
-                continue;
-            for (auto& segment : pack.slicedSegments) {
-                rebindPlayableRefLive(&segment.rootDefinition, slicedIndex);
-                if (segment.trackRefs != nullptr) {
-                    auto* trackRefs = const_cast<harken::studio::build::ScheduleTrackRefV1*>(
-                        segment.trackRefs);
-                    for (std::uint32_t i = 0; i < segment.trackRefCount; ++i) {
-                        rebindPlayableRefLive(&trackRefs[i].trackDefinition,
-                                             slicedIndex);
-                        const auto* track = findLiveSlicedTrack(
-                            slicedIndex, trackRefs[i].trackDefinition.stableId);
-                        if (track == nullptr)
-                            return fail(QStringLiteral(
-                                "Segment %1 references missing sliced Track %2")
-                                .arg(harken::studio::objectIdString(segment.rootDefinition.stableId),
-                                     harken::studio::objectIdString(trackRefs[i].trackDefinition.stableId)));
-                        trackRefs[i].trackScheduleSemanticFingerprint =
-                            track->scheduleSemanticFingerprint;
-                    }
-                }
-                segment.scheduleSemanticFingerprint =
-                    harken::studio::build::ComputeSegmentScheduleFingerprintV1(segment);
-            }
-            for (auto& container : pack.slicedContainers) {
-                if (container.children != nullptr) {
-                    auto* children = const_cast<harken::studio::build::ContainerChildProgramViewV2*>(
-                        container.children);
-                    for (std::uint32_t i = 0; i < container.childCount; ++i) {
-                        rebindPlayableRefLive(&children[i].playable,
-                                             slicedIndex);
-                        if (!remapScheduleReferenceHintLive(&children[i].timingHint,
-                                                            slicedIndex, &compileError))
-                            return fail(compileError);
-                    }
-                }
-                const auto* definition = findLiveSlicedPlayable(
-                    slicedIndex, container.containerStableId);
-                if (definition == nullptr)
-                    return fail(QStringLiteral(
-                        "Container %1 is missing from the sliced canonical set")
-                        .arg(harken::studio::objectIdString(container.containerStableId)));
-                container.programSemanticFingerprint =
-                    definition->programSemanticFingerprint;
-            }
         }
         bool actionFingerprintsChanged = true;
         // Live rebind can walk nested Action->Action refs. Runtime admits
@@ -3358,16 +3094,16 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             slice.playablePropertyCount = static_cast<std::uint32_t>(pack.slicedPlayables.size());
             slice.playableOccurrences = pack.slicedOccurrences.empty() ? nullptr : pack.slicedOccurrences.data();
             slice.playableOccurrenceCount = static_cast<std::uint32_t>(pack.slicedOccurrences.size());
-            slice.trackSchedules = pack.slicedTracks.empty() ? nullptr : pack.slicedTracks.data();
-            slice.trackScheduleCount = static_cast<std::uint32_t>(pack.slicedTracks.size());
-            slice.segmentSchedules = pack.slicedSegments.empty() ? nullptr : pack.slicedSegments.data();
-            slice.segmentScheduleCount = static_cast<std::uint32_t>(pack.slicedSegments.size());
-            slice.containers = pack.slicedContainers.empty() ? nullptr : pack.slicedContainers.data();
-            slice.containerCount = static_cast<std::uint32_t>(pack.slicedContainers.size());
-            slice.transitions = pack.slicedTransitions.empty() ? nullptr : pack.slicedTransitions.data();
-            slice.transitionCount = static_cast<std::uint32_t>(pack.slicedTransitions.size());
             slice.actions = pack.slicedActions.empty() ? nullptr : pack.slicedActions.data();
             slice.actionCount = static_cast<std::uint32_t>(pack.slicedActions.size());
+            if (pack.packKind != HK_PACK_KIND_INIT) {
+                harken::studio::types::ObjectId relatedId;
+                if (!harken::studio::build::BuildMusicProgram(*worldRequest->music, pack.slicedPlayables,
+                        &pack.music, &relatedId))
+                    return fail(QStringLiteral("Pack '%1' cannot resolve the program of %2")
+                                    .arg(pack.name, objectIdString(relatedId)));
+                slice.musicProgram = &pack.music;
+            }
             std::vector<harken::studio::build::SignalRelationV1> relations;
             if (pack.packStableId == initId) {
                 relations = busRelations;
@@ -4896,6 +4632,7 @@ PackOutputPreflightResult PreflightPackOutputs(
                 worldBuildOpts.includedActionIds = &packedActionIds;
                 worldBuildOpts.includedDefinitionIds = &packedDefinitionIds;
                 worldBuildOpts.validatePackResources = true;
+                worldBuildOpts.packPrograms = true;
                 worldBuildOpts.bindingLowering = &lowering;
                 worldBuildOpts.bindingCapabilities = &bindingCapabilities;
                 worldBuildOpts.language = language;
@@ -4913,12 +4650,8 @@ PackOutputPreflightResult PreflightPackOutputs(
                 if (platformOptions.updateSelectedOnly) {
                     std::vector<harken::studio::build::PlayablePropertyProgramViewV1> properties;
                     std::vector<harken::studio::build::PlayableOccurrencePropertyViewV1> occurrences;
-                    std::vector<harken::studio::build::ContainerProgramViewV3> containers;
                     std::vector<harken::studio::build::ActionProgramViewV1> actions;
-                    std::vector<harken::studio::build::TrackScheduleProgramViewV1> tracks;
-                    std::vector<harken::studio::build::SegmentScheduleProgramViewV1> segments;
-                    std::set<harken::studio::types::ObjectId> propertyIds, containerIds, actionIds;
-                    std::set<harken::studio::types::ObjectId> trackIds, segmentIds;
+                    std::set<harken::studio::types::ObjectId> propertyIds, actionIds;
                     std::set<std::tuple<std::uint32_t, harken::studio::types::ObjectId, std::uint32_t>> occurrenceIds;
                     const auto appendView = [&](const harken::studio::build::ContainerWorldInstallViewV1& srcView) {
                         const auto append = [](auto& rows, auto& ids, const auto* src, std::uint32_t count, auto idFn) {
@@ -4930,14 +4663,8 @@ PackOutputPreflightResult PreflightPackOutputs(
                         append(occurrences, occurrenceIds, srcView.playableOccurrences, srcView.playableOccurrenceCount,
                                [](const auto& r) { return std::make_tuple(
                                    static_cast<std::uint32_t>(r.parentKind), r.parentStableId, r.stableOccurrenceOrdinal); });
-                        append(containers, containerIds, srcView.containers, srcView.containerCount,
-                               [](const auto& r) { return r.containerStableId; });
                         append(actions, actionIds, srcView.actions, srcView.actionCount,
                                [](const auto& r) { return r.actionStableId; });
-                        append(tracks, trackIds, srcView.trackSchedules, srcView.trackScheduleCount,
-                               [](const auto& r) { return r.rootDefinition.stableId; });
-                        append(segments, segmentIds, srcView.segmentSchedules, srcView.segmentScheduleCount,
-                               [](const auto& r) { return r.rootDefinition.stableId; });
                     };
                     appendView(view);
                     for (const auto& loaded : loadedCandidates) {
@@ -4950,14 +4677,8 @@ PackOutputPreflightResult PreflightPackOutputs(
                     combined.playablePropertyCount = static_cast<std::uint32_t>(properties.size());
                     combined.playableOccurrences = occurrences.empty() ? nullptr : occurrences.data();
                     combined.playableOccurrenceCount = static_cast<std::uint32_t>(occurrences.size());
-                    combined.containers = containers.empty() ? nullptr : containers.data();
-                    combined.containerCount = static_cast<std::uint32_t>(containers.size());
                     combined.actions = actions.empty() ? nullptr : actions.data();
                     combined.actionCount = static_cast<std::uint32_t>(actions.size());
-                    combined.trackSchedules = tracks.empty() ? nullptr : tracks.data();
-                    combined.trackScheduleCount = static_cast<std::uint32_t>(tracks.size());
-                    combined.segmentSchedules = segments.empty() ? nullptr : segments.data();
-                    combined.segmentScheduleCount = static_cast<std::uint32_t>(segments.size());
                     harken::studio::build::GrowAuthoredWorldCapacityV1(combined, &common);
                 }
             }

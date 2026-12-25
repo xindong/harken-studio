@@ -2,6 +2,7 @@
 #include "harken_studio_build/BindingMaterialization.h"
 #include "harken_studio_build/EffectEncoding.h"
 
+#include <harken_studio_build/PackFormatV2.h>
 #include <harken_studio_build/WorldValidation.h>
 
 #include <algorithm>
@@ -292,8 +293,10 @@ CompileResultV1 CompileCurrentWorldV1(
     CompileCapacityModeV1 capacityMode,
     const std::map<harken::studio::types::ObjectId, std::uint32_t>& propertyAuthoredOrders,
     const std::set<std::uint32_t>& reservedPropertyAuthoredOrders,
-    const std::vector<DuckingSendAuthoringV1>& duckingSends, bool emitEmptySignalTables) {
+    const std::vector<DuckingSendAuthoringV1>& duckingSends, bool emitEmptySignalTables,
+    CompileProgramsV1 programs) {
     CompileResultV1 result{};
+    const bool preview = programs == CompileProgramsV1::Preview;
     std::set<std::uint32_t> occupiedPropertyOrders;
     for (const auto& [id, order] : propertyAuthoredOrders) {
         if (id == harken::studio::types::ObjectId{} || !occupiedPropertyOrders.insert(order).second) {
@@ -748,7 +751,7 @@ CompileResultV1 CompileCurrentWorldV1(
               });
 
     for (const auto& object : project.objects) {
-        if (object.kind != harken::studio::project_schema::ContentKind::Track) continue;
+        if (!preview || object.kind != harken::studio::project_schema::ContentKind::Track) continue;
         const auto* root = propertyFor(object.kind, object.chassis().id);
         if (root == nullptr || object.track.clips.size() > UINT32_MAX) {
             result.status = CompileStatusV1::InvalidProject;
@@ -813,7 +816,7 @@ CompileResultV1 CompileCurrentWorldV1(
     };
 
     for (const auto& object : project.objects) {
-        if (object.kind != harken::studio::project_schema::ContentKind::Segment) continue;
+        if (!preview || object.kind != harken::studio::project_schema::ContentKind::Segment) continue;
         const auto* root = propertyFor(object.kind, object.chassis().id);
         if (root == nullptr || object.segment.tracks.size() > UINT32_MAX ||
             object.segment.markers.size() > UINT32_MAX) {
@@ -883,7 +886,7 @@ CompileResultV1 CompileCurrentWorldV1(
 
     std::set<harken::studio::types::ObjectId> consumedAuthoring;
     for (const auto& object : project.objects) {
-        if (object.kind != harken::studio::project_schema::ContentKind::Container) continue;
+        if (!preview || object.kind != harken::studio::project_schema::ContentKind::Container) continue;
         const auto authored = std::find_if(
             authoredContainers.begin(), authoredContainers.end(),
             [&](const ContainerAuthoringV1& row) {
@@ -1765,6 +1768,12 @@ CompileResultV1 CompileCurrentWorldV1(
             [](const auto& a, const auto& b) { return a.stableId < b.stableId; });
         for (const auto& [id, receiver] : receivers) world->signalReceivers_.push_back(receiver);
         world->Refresh();
+    }
+    if (!preview) {
+        world->view_.sourceBodyVintage = harken::studio::build::kContentPartitionBodyVintage;
+        result.status = CompileStatusV1::Ok;
+        result.world = std::move(world);
+        return result;
     }
     world->view_.identity.capabilityMask =
         harken::studio::build::detail::ComputeCurrentWorldLocalCapabilityMaskV1(world->view_);

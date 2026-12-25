@@ -23,12 +23,18 @@ inline constexpr std::uint32_t kCurrentWorldBodyVintageV17 = 17;
 inline constexpr std::uint32_t kCurrentWorldBodyVintageV18 = 18;
 inline constexpr std::uint32_t kCurrentWorldBodyVintageV20 = 20;
 inline constexpr std::uint32_t kCurrentWorldBodyVintageV21 = 21;
+inline constexpr std::uint32_t kCurrentWorldBodyVintageV22 = 22;
 inline constexpr std::uint32_t kCurrentWorldShippingBodyVintage =
     HK_PACK_SHIPPING_BODY_VINTAGE;
 
 inline constexpr bool IsReadableCurrentWorldBodyVintage(std::uint32_t vintage) noexcept {
     return vintage == kCurrentWorldShippingBodyVintage || vintage == kCurrentWorldBodyVintageV20 ||
-           vintage == kCurrentWorldBodyVintageV21;
+           vintage == kCurrentWorldBodyVintageV21 || vintage == kCurrentWorldBodyVintageV22;
+}
+
+// Init alone owns the variables, and a partition omits the tables it leaves empty.
+inline constexpr bool UsesSharedInit(std::uint32_t vintage) noexcept {
+    return vintage == kCurrentWorldBodyVintageV21 || vintage == kCurrentWorldBodyVintageV22;
 }
 
 } // namespace harken::studio::build

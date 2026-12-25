@@ -1,6 +1,7 @@
 add_library(harken_studio_pack_build STATIC
     src/BindingMaterialization.cpp
     src/Curve.cpp
+    src/MusicProgram.cpp
     src/World.cpp
     src/WorldCodec.cpp
     src/WorldArtifact.cpp

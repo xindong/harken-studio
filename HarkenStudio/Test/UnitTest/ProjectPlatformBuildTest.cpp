@@ -238,6 +238,21 @@ protected:
         return {};
     }
 
+    // A Pack holds every Action its own Action posts, so this grows the Pack of `owner`.
+    ProjectItem* postAnotherAction(ProjectItem* owner)
+    {
+        auto& steps = owner->comp<VAction>()->steps;
+        auto* posted = manager().createItem(nullptr, QStringLiteral("Posted%1").arg(steps.size()), ProjectItem::Type::Action);
+        VActionStep play;
+        play.targetGuid = sound->guid();
+        posted->comp<VAction>()->steps.push_back(play);
+        VActionStep post;
+        post.type = VActionStep::Type::PostAction;
+        post.targetGuid = posted->guid();
+        steps.push_back(post);
+        return posted;
+    }
+
     QMap<QString, QByteArray> publicationBytes(const QString& path, ProjectPlatformId id)
     {
         QJsonArray rows;
@@ -655,22 +670,9 @@ TEST_F(ProjectPlatformBuild, WaveformDirOccupiedBlocksBuildEvenWithoutMedia)
 
 TEST_F(ProjectPlatformBuild, CapacityGrowthPreflightsAndApprovesUnaffectedPackRewrites)
 {
-    auto attachSource = [&](ProjectItem* item) {
-        auto* component = item->comp<VSound>();
-        component->sources.plain.entries = {{QUuid::createUuid(), source.sourceID, {}}};
-        component->sources.plain.active = component->sources.plain.entries.front().entryId;
-        item->sourceID = source.sourceID;
-    };
-    auto* container = manager().createItem(layer, QStringLiteral("GrowSeq"), ProjectItem::Type::Container);
-    ASSERT_NE(container, nullptr);
-    auto* child = manager().createItem(container, QStringLiteral("GrowSound0"), ProjectItem::Type::Sound);
-    ASSERT_NE(child, nullptr);
-    attachSource(child);
     auto* growAction = manager().createItem(nullptr, QStringLiteral("PlayGrow"), ProjectItem::Type::Action);
     ASSERT_NE(growAction, nullptr);
-    VActionStep growStep;
-    growStep.targetGuid = container->guid();
-    growAction->comp<VAction>()->steps.push_back(growStep);
+    postAnotherAction(growAction);
 
     const QDir root(directory.filePath("Delivery"));
     ProjectPackBuildService::Request request;
@@ -679,13 +681,9 @@ TEST_F(ProjectPlatformBuild, CapacityGrowthPreflightsAndApprovesUnaffectedPackRe
     request.options.snapshot = ProjectBuildSnapshot::capture(project());
     ASSERT_TRUE(ProjectPackBuildService::run(request).allPlatformsSucceeded);
 
-    // Exceed default maxChildrenPerContainer (64) in PlayGrow so harmonizePublicationCapacity
+    // Exceed default maxActionDefinitions (64) in PlayGrow so harmonizePublicationCapacity
     // must rewrite the otherwise untouched PlayTone.bytes pack as well.
-    for (int i = 1; i <= 65; ++i) {
-        auto* extra = manager().createItem(container, QStringLiteral("GrowSound%1").arg(i), ProjectItem::Type::Sound);
-        ASSERT_NE(extra, nullptr);
-        attachSource(extra);
-    }
+    while (growAction->comp<VAction>()->steps.size() < 64) postAnotherAction(growAction);
     request.options.snapshot = ProjectBuildSnapshot::capture(project());
 
     const QString untouchedPack = root.filePath("Android_Low/PlayTone.bytes");
@@ -795,22 +793,9 @@ TEST_F(ProjectPlatformBuild, BusyWaveformLockDuringPreflightDoesNotFailFinalizat
 
 TEST_F(ProjectPlatformBuild, ShrunkPackPreviousCapacityMergesDuringPreflight)
 {
-    auto attachSource = [&](ProjectItem* item) {
-        auto* component = item->comp<VSound>();
-        component->sources.plain.entries = {{QUuid::createUuid(), source.sourceID, {}}};
-        component->sources.plain.active = component->sources.plain.entries.front().entryId;
-        item->sourceID = source.sourceID;
-    };
-    auto* container = manager().createItem(layer, QStringLiteral("ShrinkSeq"), ProjectItem::Type::Container);
-    ASSERT_NE(container, nullptr);
-    auto* child0 = manager().createItem(container, QStringLiteral("ShrinkSound0"), ProjectItem::Type::Sound);
-    ASSERT_NE(child0, nullptr);
-    attachSource(child0);
     auto* growAction = manager().createItem(nullptr, QStringLiteral("PlayShrink"), ProjectItem::Type::Action);
     ASSERT_NE(growAction, nullptr);
-    VActionStep step;
-    step.targetGuid = container->guid();
-    growAction->comp<VAction>()->steps.push_back(step);
+    postAnotherAction(growAction);
 
     const QDir root(directory.filePath("Delivery"));
     ProjectPackBuildService::Request fullReq;
@@ -826,12 +811,7 @@ TEST_F(ProjectPlatformBuild, ShrunkPackPreviousCapacityMergesDuringPreflight)
     const QByteArray smallToneBytes = bytes(toneBytesPath);
     const QByteArray smallToneJson = bytes(toneJsonPath);
     std::vector<ProjectItem*> extras;
-    for (int i = 1; i <= 65; ++i) {
-        auto* extra = manager().createItem(container, QStringLiteral("ShrinkSound%1").arg(i), ProjectItem::Type::Sound);
-        ASSERT_NE(extra, nullptr);
-        attachSource(extra);
-        extras.push_back(extra);
-    }
+    while (growAction->comp<VAction>()->steps.size() < 64) extras.push_back(postAnotherAction(growAction));
     ProjectPackBuildService::Request growReq;
     growReq.outputRoot = root.path();
     growReq.platforms = {Platforms::idString(low)};
@@ -848,7 +828,8 @@ TEST_F(ProjectPlatformBuild, ShrunkPackPreviousCapacityMergesDuringPreflight)
     };
     ASSERT_NO_FATAL_FAILURE(restoreFile(toneBytesPath, smallToneBytes));
     ASSERT_NO_FATAL_FAILURE(restoreFile(toneJsonPath, smallToneJson));
-    // Shrink PlayShrink back to 1 child and run updateSelectedOnly on PlayShrink alone.
+    // Shrink PlayShrink back to one posted Action and run updateSelectedOnly on PlayShrink alone.
+    growAction->comp<VAction>()->steps.resize(1);
     for (ProjectItem* extra : extras)
         ASSERT_TRUE(manager().deleteItem(extra));
 

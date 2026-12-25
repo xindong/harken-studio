@@ -1098,7 +1098,7 @@ harken::studio::build::PackResult ParsePackCanonicalImage(const std::uint8_t* by
                            ? harken::studio::build::kPackResidentCapacity
                            : harken::studio::build::kPackInvalid;
             }
-            if (partitionHeader.bodyVintage == kCurrentWorldBodyVintageV21 &&
+            if (UsesSharedInit(partitionHeader.bodyVintage) &&
                 header.packKind != HK_PACK_KIND_INIT && body.ProductionView()->variableCount != 0)
                 return kPackInvalid;
             const WorldInstallStatus validation =

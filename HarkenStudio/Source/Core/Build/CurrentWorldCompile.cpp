@@ -184,7 +184,9 @@ CurrentWorldCompileResult compileCurrentWorldRequest(
         request.containers, {}, request.transitions, request.actions,
         &request.busResult->idSet,
         harkencurrentworldcompiler::CompileCapacityModeV1::AuthoredContent,
-        request.propertyAuthoredOrders, request.reservedPropertyAuthoredOrders, request.duckingSends, request.emitEmptySignalTables);
+        request.propertyAuthoredOrders, request.reservedPropertyAuthoredOrders, request.duckingSends, request.emitEmptySignalTables,
+        request.music ? harkencurrentworldcompiler::CompileProgramsV1::Pack
+                      : harkencurrentworldcompiler::CompileProgramsV1::Preview);
     if (!compiled.ok() || !compiled.world) {
         result.status = bridge::CurrentWorldSyncStatus::CompileFailed;
         result.relatedStableId = compiled.relatedStableId;

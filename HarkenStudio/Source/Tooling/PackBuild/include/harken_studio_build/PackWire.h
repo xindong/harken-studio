@@ -2397,9 +2397,9 @@ template <class Buffer, class Visitor>
     {
         static_assert(noexcept(visitor.Prefix()));
         auto&& row = visitor.Prefix();
-        if (visitor.Value().sourceBodyVintage == kCurrentWorldBodyVintageV21) {
+        if (UsesSharedInit(visitor.Value().sourceBodyVintage)) {
             PackWorldHeaderFields fields{buffer};
-            VisitCurrentWorldV3Prefix(row, fields, kCurrentWorldBodyVintageV21);
+            VisitCurrentWorldV3Prefix(row, fields, visitor.Value().sourceBodyVintage);
             if (!fields.valid) return false;
         } else if (!AppendPackRow<HkPackBodyWorldPrefix>(buffer, row)) return false;
     }
@@ -2416,7 +2416,7 @@ template <class Buffer, class Visitor>
     {
         static_assert(noexcept(visitor.Capacity()));
         auto&& row = visitor.Capacity();
-        if (visitor.Value().sourceBodyVintage == kCurrentWorldBodyVintageV21) {
+        if (UsesSharedInit(visitor.Value().sourceBodyVintage)) {
             PackWorldHeaderFields fields{buffer};
             VisitSharedWorldCapacity(row, fields);
             if (!fields.valid) return false;
@@ -2436,9 +2436,9 @@ template <class Buffer, class Visitor>
     {
         static_assert(noexcept(visitor.Prefix()));
         auto&& row = visitor.Prefix();
-        if (visitor.Value().sourceBodyVintage == kCurrentWorldBodyVintageV21) {
+        if (UsesSharedInit(visitor.Value().sourceBodyVintage)) {
             PackWorldHeaderFields fields{buffer};
-            VisitCurrentWorldV3Prefix(row, fields, kCurrentWorldBodyVintageV21);
+            VisitCurrentWorldV3Prefix(row, fields, visitor.Value().sourceBodyVintage);
             if (!fields.valid) return false;
         } else if (!ReadPackRow<HkPackBodyWorldPrefix>(buffer, row)) return false;
     }
@@ -2455,7 +2455,7 @@ template <class Buffer, class Visitor>
     {
         static_assert(noexcept(visitor.Capacity()));
         auto&& row = visitor.Capacity();
-        if (visitor.Value().sourceBodyVintage == kCurrentWorldBodyVintageV21) {
+        if (UsesSharedInit(visitor.Value().sourceBodyVintage)) {
             PackWorldHeaderFields fields{buffer};
             VisitSharedWorldCapacity(row, fields);
             if (!fields.valid) return false;
@@ -3536,7 +3536,7 @@ template <class Visitor>
     auto& value = visitor.Value();
     static_assert(std::is_same_v<std::remove_cvref_t<decltype(value)>, ContainerWorldInstallViewV1>);
     auto headerBytes = kPackBodyWorldBodyHeaderBytes;
-    if (value.sourceBodyVintage == kCurrentWorldBodyVintageV21) {
+    if (UsesSharedInit(value.sourceBodyVintage)) {
         headerBytes -= sizeof(std::uint32_t);
         if (!(value.identity.capabilityMask & kWorldCapabilityVariableDefinitions))
             headerBytes -= sizeof(std::uint32_t);

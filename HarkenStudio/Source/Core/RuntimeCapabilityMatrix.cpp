@@ -196,6 +196,7 @@ RuntimeCapabilityEntry compileCurrentWorldCapability(const ProjectItem& item,
     CurrentWorldBuildOptions options;
     if (item.type == T::Action) options.actionRoot = &item;
     else options.definitionRoot = &item;
+    options.packPrograms = operation == O::PackBuild;
     if (variant) {
         options.language = variant->language;
         if (!variant->platform.isEmpty()) {
@@ -281,7 +282,9 @@ RuntimeCapabilityEntry compileCurrentWorldCapability(const ProjectItem& item,
         *frontEnd.project, request->variables, materializations,
         request->containers, {}, request->transitions, request->actions,
         &request->busResult->idSet,
-        harkencurrentworldcompiler::CompileCapacityModeV1::AuthoredContent);
+        harkencurrentworldcompiler::CompileCapacityModeV1::AuthoredContent, {}, {}, {}, false,
+        request->music ? harkencurrentworldcompiler::CompileProgramsV1::Pack
+                       : harkencurrentworldcompiler::CompileProgramsV1::Preview);
     if (!compiled.ok())
         return refuse(compiled.status == harkencurrentworldcompiler::CompileStatusV1::Capacity
                           || compiled.status == harkencurrentworldcompiler::CompileStatusV1::TransitionCapabilityUnavailable

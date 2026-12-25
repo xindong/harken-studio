@@ -164,6 +164,13 @@ enum class CompileCapacityModeV1 {
     AuthoredContent,
 };
 
+// The preview body carries the schedule, Container and transition programs of the whole project.
+// A Pack carries music programs instead, which are built for the definitions it publishes.
+enum class CompileProgramsV1 {
+    Preview,
+    Pack,
+};
+
 class OwningCurrentWorldV1 {
 public:
     OwningCurrentWorldV1() = default;
@@ -189,7 +196,7 @@ private:
         CompileCapacityModeV1,
         const std::map<harken::studio::types::ObjectId, std::uint32_t>&,
         const std::set<std::uint32_t>&,
-        const std::vector<DuckingSendAuthoringV1>&, bool);
+        const std::vector<DuckingSendAuthoringV1>&, bool, CompileProgramsV1);
 
     struct OwnedPayload {
         harken::studio::build::PlayablePropertyPayloadViewV1 view{};
@@ -296,7 +303,8 @@ CompileResultV1 CompileCurrentWorldV1(
     const std::map<harken::studio::types::ObjectId, std::uint32_t>& propertyAuthoredOrders = {},
     const std::set<std::uint32_t>& reservedPropertyAuthoredOrders = {},
     const std::vector<DuckingSendAuthoringV1>& duckingSends = {},
-    bool emitEmptySignalTables = false);
+    bool emitEmptySignalTables = false,
+    CompileProgramsV1 programs = CompileProgramsV1::Preview);
 
 } // namespace harkencurrentworldcompiler
 

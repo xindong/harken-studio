@@ -1,6 +1,7 @@
 #include <harken_pack/PackChecksum.h>
 #include "harken_studio_build/World.h"
 #include "harken_studio_build/MediaContentRevision.h"
+#include "harken_studio_build/MusicProgram.h"
 #include "harken_studio_build/WorldValidation.h"
 
 #include "harken_studio_build/VariableDefinition.h"
@@ -1259,7 +1260,7 @@ bool ValidateSignalTables(const ContainerWorldInstallViewV1& world,
                           ValidationScope scope) noexcept {
     if (!PointerMatches(world.signalRelationCount, world.signalRelations) ||
         !PointerMatches(world.signalReceiverCount, world.signalReceivers)) return false;
-    if (world.sourceBodyVintage != kCurrentWorldBodyVintageV20 && world.sourceBodyVintage != kCurrentWorldBodyVintageV21)
+    if (world.sourceBodyVintage != kCurrentWorldBodyVintageV20 && !UsesSharedInit(world.sourceBodyVintage))
         return world.signalRelationCount == 0 && world.signalReceiverCount == 0;
     for (std::uint32_t i = 0; i < world.signalReceiverCount; ++i) {
         const auto& row = world.signalReceivers[i];
@@ -1834,7 +1835,7 @@ std::uint64_t ComputeCurrentWorldFingerprintV5(const ContainerWorldInstallViewV1
     VisitCurrentWorldV3Prefix(prefix, hash, world.sourceBodyVintage);
     hash.U32(world.actionCount);
     WorldCapacitySummaryV1 capacity = world.capacity;
-    if (world.sourceBodyVintage != kCurrentWorldBodyVintageV21)
+    if (!UsesSharedInit(world.sourceBodyVintage))
         hash.U32(capacity.maxVariableDefinitions);
     VisitSharedWorldCapacity(capacity, hash);
     for (std::uint32_t i = 0; i < world.variableCount; ++i) {
@@ -1924,8 +1925,26 @@ std::uint64_t ComputeCurrentWorldFingerprintV7(
     return hash.Finish();
 }
 
+std::uint64_t ComputeCurrentWorldFingerprintV8(
+    const ContainerWorldInstallViewV1& world) noexcept {
+    const auto common = ComputeCurrentWorldFingerprintV7(world);
+    if (common == 0 || world.musicProgram == nullptr) return 0;
+    Fnv64 hash("Harken.World.8");
+    hash.U64(common);
+    const auto count = world.musicProgram->nodes.size();
+    hash.U32(static_cast<std::uint32_t>(count));
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto definition = MusicDefinitionAt(*world.musicProgram, i);
+        hash.ObjectId(definition.id);
+        hash.U64(definition.fingerprint);
+        hash.U64(definition.stemFingerprint);
+    }
+    return hash.Finish();
+}
+
 std::uint64_t ComputeCurrentWorldBodyFingerprint(const ContainerWorldInstallViewV1& world) noexcept {
     switch (world.sourceBodyVintage) {
+    case kCurrentWorldBodyVintageV22: return ComputeCurrentWorldFingerprintV8(world);
     case kCurrentWorldShippingBodyVintage: return ComputeCurrentWorldFingerprintV5(world);
     case kCurrentWorldBodyVintageV20:
     case kCurrentWorldBodyVintageV21: return ComputeCurrentWorldFingerprintV7(world);
@@ -1936,7 +1955,8 @@ std::uint64_t ComputeCurrentWorldBodyFingerprint(const ContainerWorldInstallView
 WorldInstallStatus ValidateCurrentWorldImpl(const ContainerWorldInstallViewV1 &world,
                                             ValidationScope scope) {
     if (!ExactFormat(world.identity.format) ||
-        (world.identity.capabilityMask & ~kWorldCapabilityKnownMask) != 0) {
+        (world.identity.capabilityMask & ~(kWorldCapabilityKnownMask |
+            (world.sourceBodyVintage == kCurrentWorldBodyVintageV22 ? kWorldCapabilityMusic : 0))) != 0) {
         return WorldInstallStatus::InvalidFormat;
     }
     if (!PointerMatches(world.variableCount, world.variables) ||
@@ -1960,7 +1980,7 @@ WorldInstallStatus ValidateCurrentWorldImpl(const ContainerWorldInstallViewV1 &w
         world.capacity.maxTrackSegmentScheduleDepth > 64) {
         return WorldInstallStatus::InvalidWorld;
     }
-    const auto variableLimit = world.sourceBodyVintage == kCurrentWorldBodyVintageV21
+    const auto variableLimit = UsesSharedInit(world.sourceBodyVintage)
         ? kHardVariableDefinitionCapacity : world.capacity.maxVariableDefinitions;
     if (world.variableCount > variableLimit ||
         world.playablePropertyCount > world.capacity.maxPlayablePropertyPrograms ||
@@ -2492,7 +2512,8 @@ WorldInstallStatus ValidateCurrentWorldImpl(const ContainerWorldInstallViewV1 &w
         [](const PlayablePropertyProgramViewV1 &row) {
             return row.contentPropertyKind == playableproperties::ContentPropertyKindV1::Segment;
         }));
-    if ((trackDefinitionCount != world.trackScheduleCount ||
+    if (world.musicProgram == nullptr &&
+        (trackDefinitionCount != world.trackScheduleCount ||
          segmentDefinitionCount != world.segmentScheduleCount)) {
         return WorldInstallStatus::InvalidWorld;
     }
@@ -3075,7 +3096,8 @@ WorldInstallStatus ValidateCurrentWorldImpl(const ContainerWorldInstallViewV1 &w
     if (advancedTransitionRequested || transitionConsumerUnavailable) {
         return WorldInstallStatus::CapabilityUnavailable;
     }
-    constexpr auto supportedMask = kWorldCapabilityUnit1ActionMask | kWorldCapabilitySignalRelations;
+    constexpr auto supportedMask = kWorldCapabilityUnit1ActionMask | kWorldCapabilitySignalRelations |
+                                   kWorldCapabilityMusic;
     if ((requiredMask & ~supportedMask) != 0) {
         return WorldInstallStatus::CapabilityUnavailable;
     }
@@ -3119,6 +3141,7 @@ std::uint64_t ComputeCurrentWorldLocalCapabilityMaskImpl(const WorldView &world)
         mask |= kWorldCapabilityActionDefinitions;
     }
     if (world.signalRelationCount || world.signalReceiverCount) mask |= kWorldCapabilitySignalRelations;
+    if (world.sourceBodyVintage == kCurrentWorldBodyVintageV22) mask |= kWorldCapabilityMusic;
     return mask;
 }
 
@@ -3144,7 +3167,7 @@ WorldInstallStatus detail::ValidateCurrentWorldPartitionLocalV1(
     try {
         if (!IsReadableCurrentWorldBodyVintage(world.sourceBodyVintage))
             return WorldInstallStatus::InvalidFormat;
-        if (!ValidateCurrentWorldSectionGroupsV1(world))
+        if (!ValidateMusicPartition(world) || !ValidateCurrentWorldSectionGroupsV1(world))
             return WorldInstallStatus::InvalidWorld;
         return ValidateCurrentWorldImpl(world, ValidationScope::PartitionLocal);
     } catch (...) {
