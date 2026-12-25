@@ -19,6 +19,10 @@
 #include "../TimelineCapacityOverrideForTest.h"
 #include "../TopologySlotPlan.h"
 #include "../action/ActionAdmissionPlan.h"
+#if HARKEN_ENGINE_DEV
+#include "../action/ActionControl.h"
+#include "../container/MusicRuntime.h"
+#endif
 #include "../action/ActionPublication.h"
 #include "../action/ActionQueueReset.h"
 #include "../action/ActionReservation.h"
@@ -2210,6 +2214,16 @@ VnResult Update(void) {
      * decrements the shared use counters; all freeing happens here on the
      * logic thread (stream file handles close on the streaming thread it
      * nudges). */
+#if HARKEN_ENGINE_DEV
+    if (engine->musicSession) {
+        std::erase_if(engine->musicSession->auditions, [&](VnActionFiringHandle firing) {
+            harken::ActionFiringSnapshot snapshot{};
+            if (!engine->actionFirings.Capture(firing, &snapshot)) return true;
+            return snapshot.state == harken::ActionFiringState::TerminalRetained &&
+                   ActionControl::ReleaseActionFiring(firing) == VN_OK;
+        });
+    }
+#endif
     SweepRetiredGenerations(*engine);
     /* Reclaim topology plans the audio thread retired when it installed a
      * superseded plan: the same logic-constructs/audio-consumes/audio-never-

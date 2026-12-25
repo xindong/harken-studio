@@ -2,6 +2,8 @@
 #include "harken/core/PreviewEffectChain.h"
 
 #include "HarkenApiInternal.h"
+#include "PreviewMusicProject.h"
+#include "ProjectGenerationTransaction.h"
 #include "MonitorRequestObservation.h"
 
 #include <cstdint>
@@ -273,10 +275,12 @@ VnPreviewResult VnPreview_PlayPlayable(
         return observation.Returned(VN_PREVIEW_INVALID_ARG);
     }
     try {
-        const harken::PlayableStartResult result =
-            harken::StartCurrentPlayableByIdentity(
-                ToKind(desc->playableKind), desc->stableId,
-                desc->emitterHandle, request);
+        auto* engine = harken::ActiveEngineForProjectGenerationV1();
+        const auto kind = ToKind(desc->playableKind);
+        const auto result = engine && harken::PreviewMusicProject::Active(*engine)
+            ? harken::PreviewMusicProject::Submit(*engine, kind, desc->stableId,
+                  desc->emitterHandle, request, harken::ActionOpcodeV1::Play)
+            : harken::StartCurrentPlayableByIdentity(kind, desc->stableId, desc->emitterHandle, request);
         const VnPreviewResult mapped = MapStart(result.status);
         if (mapped == VN_PREVIEW_OK) {
             *outHandle = ToPreviewHandle(result.instance);
@@ -327,10 +331,12 @@ VnPreviewResult VnPreview_ResetPlayable(
         return VN_PREVIEW_INVALID_ARG;
     }
     try {
-        const VnPreviewResult mapped = MapReset(
-            harken::ResetCurrentPlayableByIdentity(
-                ToKind(desc->playableKind), desc->stableId,
-                desc->emitterHandle));
+        auto* engine = harken::ActiveEngineForProjectGenerationV1();
+        const auto kind = ToKind(desc->playableKind);
+        const auto mapped = engine && harken::PreviewMusicProject::Active(*engine)
+            ? MapStart(harken::PreviewMusicProject::Submit(*engine, kind, desc->stableId,
+                  desc->emitterHandle, {}, harken::ActionOpcodeV1::Reset).status)
+            : MapReset(harken::ResetCurrentPlayableByIdentity(kind, desc->stableId, desc->emitterHandle));
         harken::RecordPreviewResetPlayable(
             true, desc->structSize, desc->playableKind, desc->stableId,
             desc->emitterHandle, desc->flags, desc->reserved0, mapped);
@@ -416,7 +422,10 @@ VnPreviewResult VnPreview_QueryPlayable(VnPreviewPlayableHandle handle,
         output.lifecycle = static_cast<std::uint32_t>(state.lifecycle);
         output.reason = static_cast<std::uint32_t>(state.reason);
         output.stableId = state.stableId;
-        output.worldGeneration = state.worldGeneration;
+        auto* engine = harken::ActiveEngineForProjectGenerationV1();
+        output.worldGeneration = engine && harken::PreviewMusicProject::Active(*engine)
+            ? harken::PreviewMusicProject::WorldGeneration(*engine, state.worldGeneration)
+            : state.worldGeneration;
         output.acceptedLogicTicket = state.acceptedLogicTicket;
         output.lastAppliedBlockSequence = state.lastAppliedBlockSequence;
         output.childLiveCount = state.childLiveCount;

@@ -11,6 +11,7 @@
 #include "harken/core/MonitorLifecycleSink.h"
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/media/CurrentWorldBodyVintage.h"
+#include "PreviewMusicProject.h"
 #include "harken/render/BusTree.h"
 #include "harken/render/DynamicRoute.h"
 #include "harken/render/TopologyPlan.h"
@@ -25,6 +26,13 @@
 #include <set>
 
 namespace harken {
+
+WorldInstallStatus PreviewMusicProject::PrepareImage(VariableServiceV1& variables,
+    VariableServiceV1::PreparedCurrentWorldImageV1& image, bool replace) const {
+    const auto* publication = composition_.Published();
+    if (!publication || publication->owners.size() != 1) return WorldInstallStatus::InvalidWorld;
+    return variables.PrepareComposedWorldImage(publication->owners.front().view, image, replace);
+}
 
 ProjectGenerationPrepareStatusV1 ValidatePreviewBusEffects(
     std::span<const VnBusId> buses, std::span<const std::uint32_t> faders,
@@ -900,9 +908,10 @@ ProjectGenerationPrepareResultV1 PrepareProjectGenerationV1(
             result.status = ProjectGenerationPrepareStatusV1::DeviceError;
             return result;
         }
-        imageStatus = engine.variables.PrepareCurrentWorldImageV1(
-            view.compiledWorld, image,
-            view.forceWorldReplacement && transition != TopologyOwnerRevisionDispositionV1::Retry);
+        const bool replace = view.forceWorldReplacement && transition != TopologyOwnerRevisionDispositionV1::Retry;
+        imageStatus = view.musicBody
+            ? view.musicBody->PrepareImage(engine.variables, image, replace)
+            : engine.variables.PrepareCurrentWorldImageV1(view.compiledWorld, image, replace);
         if (imageStatus == WorldInstallStatus::Ok) {
             const auto current = engine.variables.CurrentWorldGeneration();
             if (current == UINT64_MAX && !image.PreservesContent()) {

@@ -820,6 +820,12 @@ public:
     WorldInstallStatus PrepareCurrentWorldImageV1(
         const ContainerWorldInstallViewV1& install,
         PreparedCurrentWorldImageV1& out, bool forceReplacement = false);
+private:
+    friend class PreviewMusicProject;
+    WorldInstallStatus PrepareComposedWorldImage(
+        const ContainerWorldInstallViewV1& install, PreparedCurrentWorldImageV1& out,
+        bool forceReplacement);
+public:
     WorldGeneration CommitPreparedCurrentWorldImageV1(
         PreparedCurrentWorldImageV1& prepared) noexcept;
     bool CanCommitPreparedCurrentWorldImageV1(

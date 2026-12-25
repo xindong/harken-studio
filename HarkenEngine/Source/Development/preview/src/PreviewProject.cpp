@@ -1,10 +1,15 @@
 #include <harken/HarkenDevelopment.h>
 
 #include "ProjectGenerationTransaction.h"
+#include "PreviewMusicProject.h"
 #include "HarkenApiInternal.h"
 #include "Engine.h"
+#include "ActionAdmission.h"
+#include "container/MusicActionHistory.h"
+#include "container/MusicRuntime.h"
 #include "harken/core/ChannelLayout.h"
 #include "harken/core/CurrentWorldCodec.h"
+#include "harken/core/detail/MusicProgramInstall.h"
 #include "harken/core/PcmRegistration.h"
 #include "harken/media/PackLogicImage.h"
 #include "harken/media/VorbisDecoder.h"
@@ -18,12 +23,193 @@
 #include <unordered_map>
 #include <vector>
 
+namespace harken {
+
+bool PreviewMusicProject::Active(const Engine& engine) noexcept {
+    return engine.packs.previewResource_ != 0;
+}
+
+std::uint64_t PreviewMusicProject::WorldGeneration(const Engine& engine, std::uint64_t composite) noexcept {
+    // Pack generations survive Term/Init. During a music project both counters
+    // advance together, including when a prior revision still owns a voice.
+    const auto latest = engine.packComposition.CompositeGeneration();
+    const auto current = engine.variables.CurrentWorldGeneration();
+    if (!composite || composite > latest || latest - composite >= current) return 0;
+    return current - (latest - composite);
+}
+
+PlayableStartResult PreviewMusicProject::Submit(Engine& engine, PlayableKindV1 kind, VnObjectId id,
+    VnEmitterHandle emitter, const MonitorRequestContext& request, ActionOpcodeV1 opcode) {
+    using Status = PlayableStartStatus;
+    if (!CurrentWorldBusAdmissionIsOpenV1(engine, engine.variables.CurrentWorldGeneration()))
+        return {Status::Backpressure};
+    // Typed auditions use the normal single-step path without an authored Action.
+    const auto world = engine.variables.CurrentPlayableWorld();
+    const auto property = static_cast<playableproperties::ContentPropertyKindV1>(1 + static_cast<std::uint32_t>(kind));
+    const auto properties = std::span(world.properties, world.propertyCount);
+    const auto root = std::find_if(properties.begin(), properties.end(), [&](const auto& row) {
+        return row.contentPropertyKind == property && row.stableId == id;
+    });
+    if (root == properties.end()) return {Status::UnknownPlayable};
+    ActionStepProgramViewV1 play{};
+    play.opcode = opcode;
+    if (opcode == ActionOpcodeV1::Reset) {
+        if (kind != PlayableKindV1::Container) return {Status::InvalidInput};
+        const auto& music = *engine.packComposition.Published()->owners.front().view.musicProgram;
+        const auto* node = music::FindNode(music, id);
+        if (!node || node->detail >= music.containers.size()) return {Status::UnknownPlayable};
+        if (music.containers[node->detail].memoryScope == MemoryScopeV1::Emitter)
+            play.scope = ActionScopeV1::Emitter;
+    }
+    play.target = {static_cast<ActionTargetKindV1>(kind), 0, id, root->programSemanticFingerprint};
+    play.delay = play.fade = play.cooldown = {AuthoredTimeDomainV1::AbsoluteNanoseconds, 0, 1};
+    ActionProgramViewV1 program{id, 0, &play, 1, 0, 0, 1, 1};
+    program.programSemanticFingerprint = ComputeActionProgramFingerprintV1(program);
+    auto& auditions = harken_api::EnsureMusicSession(engine).auditions;
+    auditions.reserve(auditions.size() + 1);
+    VnPostActionDesc post{sizeof(post), 0, id, emitter, 0, 0};
+    VnActionFiringHandle firing = 0;
+    auto& pending = engine.packComposition.audition_;
+    if (pending) return {Status::Backpressure};
+    const auto result = [&] {
+        struct EndAudition {
+            const ActionProgramViewV1*& slot;
+            ~EndAudition() { slot = nullptr; }
+        } end{pending};
+        pending = &program;
+        return detail::PostActionWithValidation(&post, &firing, nullptr, nullptr, false, request);
+    }();
+    switch (result) {
+    case VN_OK: break;
+    case VN_UNKNOWN_ID: case VN_CONTENT_NOT_LOADED: return {Status::UnknownPlayable};
+    case VN_BACKPRESSURE: return {Status::Backpressure};
+    case VN_NO_VOICE: return {Status::Capacity};
+    case VN_CAPABILITY_UNAVAILABLE: return {Status::CapabilityUnavailable};
+    case VN_REVISION_CONFLICT: return {Status::GenerationConflict};
+    case VN_INVALID_ARG: case VN_STALE_HANDLE: return {Status::InvalidInput};
+    default: return {Status::RuntimeRecreateRequired};
+    }
+    auditions.push_back(firing);
+    if (opcode == ActionOpcodeV1::Reset) return {Status::Accepted};
+    ActionFiringStepResult step{};
+    if (!engine.actionFirings.CaptureStep(firing, 0, &step) || !step.producedPlayableInstance) {
+        Vn_StopActionFiring(firing, 0);
+        return {Status::Backpressure};
+    }
+    return {Status::Accepted, step.producedPlayableInstance};
+}
+
+VnPreviewPrepareStatus PreviewMusicProject::Prepare(Engine& engine,
+    const std::shared_ptr<CurrentWorldBodyImage>& body, std::uint64_t ownerId) {
+    auto& packs = engine.packComposition;
+    auto& media = engine.packs;
+    base_ = packs.CompositeGeneration();
+    priorWorld_ = engine.variables.CurrentWorldGeneration();
+    if (!body && !media.previewResource_) return VN_PREVIEW_PREPARE_OK;
+    if (packs.Authority() == PackAuthorityMode::Pack && !media.previewResource_)
+        return VN_PREVIEW_PREPARE_UNSUPPORTED;
+    if (!body) return packs.HasLiveResourceToken(media.previewResource_)
+        ? VN_PREVIEW_PREPARE_BACKPRESSURE : VN_PREVIEW_PREPARE_OK;
+    if (!ownerId || media.m_resourceRevisionTokensExhausted) return VN_PREVIEW_PREPARE_INVALID;
+    token_ = media.m_nextResourceRevisionToken;
+    const auto& view = *body->ProductionView();
+    std::vector<PackComposition::CandidateOwner> owners(1);
+    auto& owner = owners.front();
+    owner.body = body;
+    owner.packStableId = ownerId;
+    owner.contentHash = view.identity.runtimeSemanticFingerprint;
+    owner.handle = UINT64_C(1) << 32;
+    owner.contentRevision = owner.partitionRevision = owner.resourceRevision = token_;
+    owner.resourceToken = token_;
+    for (std::uint32_t i = 0; i < view.playablePropertyCount; ++i) {
+        const auto& property = view.playableProperties[i];
+        if (property.contentPropertyKind != playableproperties::ContentPropertyKindV1::Sound) continue;
+        owner.residentSounds.push_back(property.stableId);
+        sounds_.emplace_back().soundId = property.stableId;
+    }
+    std::sort(owner.residentSounds.begin(), owner.residentSounds.end());
+    auto result = packs.PrepareCommit(std::move(owners), nullptr, 0, engine.config.maxActions,
+                                      engine.serviceFrameClock, &composition_);
+    if (result == VN_OK)
+        result = music::ValidateMusicTiming(*composition_.Published(), engine.config.mixRate.SampleRate());
+    if (result == VN_OK) return VN_PREVIEW_PREPARE_OK;
+    if (result == VN_PACK_RESIDENT_CAPACITY || result == VN_OUT_OF_MEMORY) return VN_PREVIEW_PREPARE_CAPACITY;
+    if (result == VN_CAPABILITY_UNAVAILABLE) return VN_PREVIEW_PREPARE_UNSUPPORTED;
+    return VN_PREVIEW_PREPARE_INVALID_WORLD;
+}
+
+VnPreviewCommitStatus PreviewMusicProject::Bind(Engine& engine, PackTable::RetiredReplace& reservation) {
+    auto& table = engine.packs;
+    if (base_ != engine.packComposition.CompositeGeneration()) return VN_PREVIEW_COMMIT_INVALID;
+    if (table.previewResource_) {
+        const auto* refs = table.ResourceClosureRefCountFor(table.previewResource_);
+        if (!refs || !*refs) return VN_PREVIEW_COMMIT_INVALID;
+        if (!token_ && engine.packComposition.HasLiveResourceToken(table.previewResource_))
+            return VN_PREVIEW_COMMIT_BACKPRESSURE;
+    }
+    if (!token_) return VN_PREVIEW_COMMIT_OK;
+    if (token_ != table.m_nextResourceRevisionToken || table.m_resourceRevisionTokensExhausted)
+        return VN_PREVIEW_COMMIT_INVALID;
+    const auto& world = composition_.Published()->owners.front().view;
+    std::size_t index = 0;
+    for (std::uint32_t i = 0; i < world.playablePropertyCount; ++i) {
+        const auto& property = world.playableProperties[i];
+        if (property.contentPropertyKind != playableproperties::ContentPropertyKindV1::Sound) continue;
+        auto& sound = sounds_[index++];
+        sound.registrationCookie = engine.registry.CookieOf(sound.soundId);
+        sound.registration = engine.registry.ReferenceOf(sound.soundId, sound.registrationCookie);
+        if (!sound.registration.Valid() || sound.registration.Facts().contentRevision != property.contentRevision)
+            return VN_PREVIEW_COMMIT_INVALID;
+    }
+    // These registrations belong to Studio. Keep exact references for the published
+    // revision and its readers without taking ownership of a game Pack slot.
+    PackTable::RetiringGeneration* row = nullptr;
+    if (table.PrepareRetiringRow(0, 0, 0, &reservation, &row) != VN_OK)
+        return VN_PREVIEW_COMMIT_BACKPRESSURE;
+    row->packEntries.swap(sounds_);
+    return VN_PREVIEW_COMMIT_OK;
+}
+
+void PreviewMusicProject::Finish(Engine& engine, PackTable::RetiredReplace& reservation, bool commit) noexcept {
+    auto& table = engine.packs;
+    auto& packs = engine.packComposition;
+    auto* row = table.RetiringRowFor(reservation);
+    // A bus-only resubmission retains the same world and all active music instances.
+    if (!commit || (row && table.previewResource_ && engine.variables.CurrentWorldGeneration() == priorWorld_)) {
+        if (row) {
+            row->packEntries.swap(sounds_);
+            table.ReleaseRetiringRow(*row);
+        }
+        return;
+    }
+    if (table.previewResource_) {
+        // Drop the publication's reference. Existing firings keep their own leases.
+        --*table.ResourceClosureRefCountFor(table.previewResource_);
+        if (!row) {
+            packs.generationFloor_ = base_;
+            packs.published_.reset();
+            packs.authority_ = PackAuthorityMode::Unspecified;
+            packs.facts_ = {};
+        }
+    }
+    table.previewResource_ = token_;
+    if (!row) return;
+    row->resourceToken = token_;
+    row->closureRefCount = 1;
+    row->state = PackTable::RetiringState::Live;
+    table.CommitResourceRevisionToken(token_);
+    packs.CommitPrepared(&composition_);
+}
+
+} // namespace harken
+
 namespace {
 
 constexpr bool enabled = HARKEN_DEVELOPMENT_PREVIEW != 0;
 
 struct PreparedProject {
-    harken::CurrentWorldBodyImage world;
+    std::shared_ptr<harken::CurrentWorldBodyImage> world;
+    harken::PreviewMusicProject music;
     std::vector<VnBusId> ids;
     std::vector<std::uint32_t> generations, parents, feeders, emittedFeeders;
     std::vector<std::uint8_t> alive, emitted;
@@ -319,9 +505,12 @@ VnPreviewPrepareStatus PrepareProjectImpl(
         return VN_PREVIEW_PREPARE_INVALID;
     try {
         auto project = std::make_unique<PreparedProject>();
-        const auto decoded = project->world.DecodeWithResult(desc->body,
+        const bool music = desc->bodyVintage == harken::kCurrentWorldBodyVintageV22;
+        project->world = std::make_shared<harken::CurrentWorldBodyImage>();
+        const auto decoded = project->world->DecodeWithResult(desc->body,
             static_cast<std::size_t>(desc->bodyBytes), desc->bodyVintage,
-            harken::CurrentWorldDecodeMode::StrictArtifact);
+            music ? harken::CurrentWorldDecodeMode::StrictPackPartition
+                  : harken::CurrentWorldDecodeMode::StrictArtifact);
         if (decoded == harken::CurrentWorldBodyDecodeResult::Capacity)
             return VN_PREVIEW_PREPARE_CAPACITY;
         if (decoded != harken::CurrentWorldBodyDecodeResult::Ok)
@@ -349,7 +538,10 @@ VnPreviewPrepareStatus PrepareProjectImpl(
         view.ownerId = desc->ownerId;
         view.ownerBaseRevision = desc->ownerBaseRevision;
         view.ownerRevision = desc->ownerRevision;
-        view.compiledWorld = *project->world.ProductionView();
+        view.compiledWorld = *project->world->ProductionView();
+        const auto status = project->music.Prepare(*engine, music ? project->world : nullptr, desc->ownerId);
+        if (status != VN_PREVIEW_PREPARE_OK) return status;
+        if (music) view.musicBody = &project->music;
         view.prospective = &project->topology;
         if (busVolumes != nullptr) {
             view.publicationVintage = effects ? 5 : authoredSends ? 4 : 3;
@@ -468,7 +660,12 @@ VnPreviewCommitStatus VnPreview_CommitProject(VnPreviewProjectHandle handle,
     if (!engine) return VN_PREVIEW_COMMIT_UNAVAILABLE;
     const auto found = prepared.find(handle);
     if (found == prepared.end() || !outGeneration) return VN_PREVIEW_COMMIT_INVALID;
-    const auto result = harken::CommitPreparedProjectGenerationV1(*engine, found->second->transaction);
+    auto& project = *found->second;
+    harken::PackTable::RetiredReplace media;
+    const auto bound = project.music.Bind(*engine, media);
+    if (bound != VN_PREVIEW_COMMIT_OK) return bound;
+    const auto result = harken::CommitPreparedProjectGenerationV1(*engine, project.transaction);
+    project.music.Finish(*engine, media, result.status == harken::ProjectGenerationCommitStatusV1::Ok);
     if (result.status == harken::ProjectGenerationCommitStatusV1::Ok) {
         *outGeneration = result.installedWorldGeneration;
         prepared.erase(found);
@@ -513,9 +710,12 @@ uint64_t VnPreview_QueryVoiceWorldGeneration(uint64_t voiceInstance) {
     const auto path = stored.Capture();
     for (std::uint32_t i = path.path.rowCount; i != 0; --i) {
         const auto& row = path.path.rows[i - 1];
-        if (row.stableId == path.soundId && row.occurrenceOrdinal == UINT32_MAX)
-            return row.source.ownerStableId == 0 && row.source.leaseIdentity == 0
-                ? row.source.worldGeneration : 0;
+        if (row.stableId != path.soundId || row.occurrenceOrdinal != UINT32_MAX) continue;
+        if (row.source.ownerStableId == 0 && row.source.leaseIdentity == 0) return row.source.worldGeneration;
+        if (harken::PreviewMusicProject::Active(*engine) &&
+            row.source.sourceBodyVintage == harken::kCurrentWorldBodyVintageV22)
+            return harken::PreviewMusicProject::WorldGeneration(*engine, row.source.worldGeneration);
+        return 0;
     }
     return 0;
 }
@@ -525,17 +725,25 @@ uint32_t VnPreview_HasWorldGeneration(uint64_t generation) {
     if (!engine || generation == 0) return 0;
     if (engine->variables.CurrentWorldGeneration() == generation) return 1;
     for (const auto& row : engine->playableServices) {
-        if (row.phase != harken::EnginePlayableStartPhase::Free && row.InvocationValid() &&
-            row.Invocation().packLease.leaseToken == 0 &&
-            row.Invocation().worldGeneration == generation) return 1;
+        if (row.phase == harken::EnginePlayableStartPhase::Free || !row.InvocationValid()) continue;
+        const auto& invocation = row.Invocation();
+        if (invocation.packLease.leaseToken == 0) {
+            if (invocation.worldGeneration == generation) return 1;
+        } else if (harken::PreviewMusicProject::Active(*engine) &&
+                   harken::PreviewMusicProject::WorldGeneration(*engine, invocation.worldGeneration) == generation) {
+            return 1;
+        }
     }
     for (std::uint32_t slot = 0; slot < engine->actionDeferredRecords.Capacity(); ++slot) {
         harken::ActionDeferredRecordToken token{};
         harken::ActionDeferredRecord record{};
         harken::ActionDeferredRecordState state{};
         if (engine->actionDeferredRecords.CapturePublicationAt(slot, &token, &record, &state) &&
-            record.owner.kind == harken::ActionFiringOwnerKind::DirectWorld &&
-            record.owner.worldGeneration == generation) return 1;
+            ((record.owner.kind == harken::ActionFiringOwnerKind::DirectWorld &&
+              record.owner.worldGeneration == generation) ||
+             (harken::PreviewMusicProject::Active(*engine) &&
+              record.owner.kind == harken::ActionFiringOwnerKind::Pack &&
+              harken::PreviewMusicProject::WorldGeneration(*engine, record.owner.pack.compositeGeneration) == generation))) return 1;
     }
     for (const auto& path : engine->playbackPaths) {
         if (path.pathRowCount != 0 &&

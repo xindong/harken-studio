@@ -413,6 +413,10 @@ private:
                                    LeaseRow& row) const noexcept;
     std::size_t& SliceOccupied(PackLeaseSlice slice) const noexcept;
 
+    friend class PreviewMusicProject;
+#if HARKEN_ENGINE_DEV
+    const ActionProgramViewV1* audition_ = nullptr;
+#endif
     PackAuthorityMode authority_ = PackAuthorityMode::Unspecified;
     std::shared_ptr<const PublishedView> published_;
     std::uint64_t generationFloor_ = 0;

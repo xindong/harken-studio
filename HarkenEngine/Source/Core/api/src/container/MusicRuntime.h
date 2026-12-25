@@ -248,6 +248,7 @@ struct EngineMusicSession {
     std::vector<std::unique_ptr<MusicSeekAction>> seeks;
 #if HARKEN_ENGINE_DEV
     MusicJournal journal;
+    std::vector<VnActionFiringHandle> auditions;
 #endif
     std::vector<std::shared_ptr<EngineMusicVersion>> versions;
     music::SelectionHistory history;

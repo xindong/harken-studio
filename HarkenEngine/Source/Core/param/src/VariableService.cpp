@@ -539,12 +539,18 @@ WorldInstallResult VariableServiceV1::InstallImpl(
 WorldInstallStatus VariableServiceV1::PrepareCurrentWorldImageV1(
     const ContainerWorldInstallViewV1& installInput,
     PreparedCurrentWorldImageV1& out, bool forceReplacement) {
-    out.Clear();
     const WorldInstallStatus worldStatus = ValidateCurrentWorldV1(installInput);
     if (worldStatus != WorldInstallStatus::Ok) {
+        out.Clear();
         return worldStatus;
     }
-    const ContainerWorldInstallViewV1& install = installInput;
+    return PrepareComposedWorldImage(installInput, out, forceReplacement);
+}
+
+WorldInstallStatus VariableServiceV1::PrepareComposedWorldImage(
+    const ContainerWorldInstallViewV1& install, PreparedCurrentWorldImageV1& out,
+    bool forceReplacement) {
+    out.Clear();
     if (install.variableCount > install.capacity.maxVariableDefinitions) {
         return WorldInstallStatus::Capacity;
     }

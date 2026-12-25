@@ -4098,7 +4098,23 @@ ActionProgramHandleV1 PackComposition::FindActionAtLease(
             continue;
         }
         const auto* definition = DefinitionView(row);
-        if (definition == nullptr || definition->actions == nullptr) continue;
+        if (!definition) continue;
+#if HARKEN_ENGINE_DEV
+        // A typed audition has no authored Action. Both admission and ownership
+        // transfer must resolve its single step against the same frozen root.
+        if (audition_ && audition_->actionStableId == actionId &&
+            definition->sourceBodyVintage == kCurrentWorldBodyVintageV22) {
+            const auto& target = audition_->steps->target;
+            using Property = playableproperties::ContentPropertyKindV1;
+            const auto kind = static_cast<Property>(1 + static_cast<std::uint32_t>(target.kind));
+            const auto* root = FindPlayableProperty(*definition, kind, actionId);
+            if (!root || root->programSemanticFingerprint != target.expectedProgramSemanticFingerprint) return {};
+            return {ProgramKindV1::Action, actionId, audition_->programSemanticFingerprint,
+                    {lease.compositeGeneration, lease.packStableId, lease.partitionRevision,
+                     lease.leaseToken, definition->sourceBodyVintage}, 0, audition_};
+        }
+#endif
+        if (!definition->actions) continue;
         for (std::uint32_t i = 0; i < definition->actionCount; ++i) {
             const ActionProgramViewV1& action = definition->actions[i];
             if (action.actionStableId == actionId) {
