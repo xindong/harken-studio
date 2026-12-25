@@ -207,6 +207,7 @@ void RouteCanvasWidget::refresh()
         relayout();
         break;
     case Refresh::Marks:
+        syncPanel();
         refreshMarks();
         break;
     case Refresh::None:

@@ -82,6 +82,14 @@ protected:
     QPoint input(const ProjectItem* bus) const { return position(layout().bus(at(bus))->input); }
     QPoint emptySpace() const { return canvas().viewport()->rect().bottomRight() - QPoint(20, 20); }
 
+    // The fields next to the selected object.
+    const RouteFieldArea* fields() const
+    {
+        for (const auto* item : canvas().items())
+            if (const auto* area = dynamic_cast<const RouteFieldArea*>(item); area && area->isVisible()) return area;
+        return nullptr;
+    }
+
     void mouse(QEvent::Type type, const QPoint& point, Qt::KeyboardModifiers modifiers)
     {
         auto* viewport = canvas().viewport();
@@ -226,12 +234,10 @@ TEST_F(RouteCanvasTest, FieldsAreLevelWithTheirObjectInAnyView)
 {
     click(arrow(first));
     click(name(child));
+    ASSERT_TRUE(fields());
     const auto offset = [&] {
-        for (const auto* item : canvas().items())
-            if (const auto* fields = dynamic_cast<const RouteFieldArea*>(item))
-                return fields->sceneBoundingRect().center().y() * ThemeManager::instance().snapshot()->uiScale
-                    - layout().row(at(child))->rect.center().y();
-        return qInf();
+        return fields()->sceneBoundingRect().center().y() * ThemeManager::instance().snapshot()->uiScale
+            - layout().row(at(child))->rect.center().y();
     };
     panel->resize(1600, 200);
     for (const double zoom : {0.5, 1.0, 4.0}) {
@@ -319,13 +325,18 @@ TEST_F(RouteCanvasTest, WhatIsUnfoldedStaysSoWhenTheProjectIsReopened)
     EXPECT_FALSE(shows(manager.findItemByGuid(busId)));
 }
 
-TEST_F(RouteCanvasTest, TheHiddenModeKnowsWhatHappensInThisOne)
+TEST_F(RouteCanvasTest, TheHiddenModeKnowsWhatHappensInTheOther)
 {
     auto* added = manager.createItem(second, QStringLiteral("Added"), T::Container);
     EXPECT_TRUE(panel->canvas()->focusItem(added));
     click(name(second));
     panel->setMode(BlueprintPanel::Mode::SignalChain);
     EXPECT_EQ(panel->selectedProjectItems(), QList{second});
+
+    panel->setSelectedProjectItems({first});
+    panel->setMode(BlueprintPanel::Mode::Route);
+    ASSERT_TRUE(fields());
+    EXPECT_EQ(fields()->object(), first->guid());
 }
 
 }
