@@ -13,7 +13,7 @@
 
 准备成功后可以释放输入字节。提交前按 Sound ID 注册常驻 PCM 或 Vorbis，注册得到的内容版本必须与工程一致。调用 VnPreview_CommitProject，等待 VnPreview_ProjectIsOpen 确认该次返回的工程代次已开放，再触发 Vn_PostAction 或用 VnPreview_PlayPlayable 直接试听对象。准备或提交失败时保留原来的工程。临时背压可以重试，放弃提交时调用 VnPreview_CancelProject。
 
-段落层的 Random、Sequence 使用 Single 时只选一次。选中行的 Repeat 决定总播放次数，无限重复持续到停止或遇到上层播放边界。每次重复都创建新的子实例，前一次 Exit 对齐下一次 Entry，保留尾音和弱起，不加淡变。重复不会再次推进顺序、Avoid Repeat 或 Shuffle。计算结束点和从中途开播时都计入 Repeat。声部层的 Container 不支持 Repeat。
+段落层的 Random、Sequence 使用 Single 时只选一次。选中行的 Repeat 决定总播放次数，无限重复持续到停止或遇到上层播放边界。每次重复都创建新的子实例，前一次 Exit 对齐下一次 Entry，保留尾音和弱起，不加淡变。重复不会再次推进顺序、Avoid Repeat 或 Shuffle。计算结束点和从中途开播时都计入 Repeat。跳到最后一次的尾音中，会从对应位置继续播放到尾音结束。已跳过的前一次尾音不会补播。声部层的 Container 不支持 Repeat。
 
 可用 Entry 和 Exit 对齐交接，暂不支持按 Custom Marker 离场，也不支持依赖自定义标记的 Next Marker 量化。Studio 应在转换时指出涉及的对象，不能把这些设置改成另一种播放行为。
 

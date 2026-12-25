@@ -668,31 +668,37 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
         }
     }
     q.occupied = true;
+    const bool single = config->mode == Mode::Single;
+    const bool lastRepeat = !row->repeat.infinite && q.repeat + 1 >= row->repeat.total;
+    // A seek skips the tails of past rows. The last Single instance has
+    // no successor, so its own release is still part of this selection.
+    const auto through = single && lastRepeat ? std::max(child.exit.frame, child.tail.frame) : child.exit.frame;
+    const bool elapsed = layout.seeking && child.end == EndKind::Finite && through <= layout.first;
     if (!q.recorded) {
-        if (config->mode == Mode::Single || config->order == Order::Random || config->resumeFromLast) {
-            if (layout.seeking && child.end == EndKind::Finite && child.exit.frame <= layout.first) {
-                if (config->mode == Mode::Queue && !q.repeat && config->order == Order::Random) {
+        if (single || config->order == Order::Random || config->resumeFromLast) {
+            if (elapsed) {
+                if (!single && !q.repeat && config->order == Order::Random) {
                     if (!q.scan) q.scan = q.lottery;
                     Record(*config, q.row, *q.scan);
                 }
             } else {
                 q.scan.reset();
                 Record(*config, q.row, q.lottery);
-                if (config->mode == Mode::Single) child.proposal = std::move(q.lottery);
+                if (single) child.proposal = std::move(q.lottery);
                 else child.proposal = q.lottery;
                 q.recorded = true;
             }
         }
         q.excluded.clear();
     }
-    if (layout.seeking && child.end == EndKind::Finite && child.exit.frame <= layout.first &&
+    if (elapsed && !lastRepeat &&
         (child.ref.kind == Kind::Track || child.ref.kind == Kind::Segment || child.ref.kind == Kind::Sound)) {
         Instant period, nextStart;
         if (!Subtract(child.exit, child.entry, period)) return VN_INVALID_ARG;
         // A Single's default seam cannot postpone a pickup that fits inside
         // the preceding body. Keep the current body and any incoming pickup.
         const bool fixedPeriod = child.start >= child.entry ||
-            (config->mode == Mode::Single && child.floor <= child.entry.frame &&
+            (single && child.floor <= child.entry.frame &&
              Add(child.start, period, nextStart) && nextStart >= child.entry);
         const U64 remaining = row->repeat.infinite ? forever - q.repeat : row->repeat.total - 1 - q.repeat;
         const U64 skip = fixedPeriod ? SkipCount(child.entry, period, layout.first, remaining) : 0;
@@ -712,9 +718,9 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
     if (child.end != EndKind::Finite) d.tail = child.tail;
     d.exit = w.next = child.exit;
     w.previous = w.child;
-    if (layout.seeking && child.exit.frame <= layout.first) child.omitted = true;
+    if (elapsed) child.omitted = true;
     if (child.exit.frame <= child.entry.frame) return VN_INVALID_ARG;
-    if (!row->repeat.infinite && q.repeat + 1 >= row->repeat.total) NextRow(q, *config);
+    if (lastRepeat) NextRow(q, *config);
     else ++q.repeat;
     if (child.omitted && w.passStart && !q.terminal && !q.index && !q.repeat) {
         Instant period;

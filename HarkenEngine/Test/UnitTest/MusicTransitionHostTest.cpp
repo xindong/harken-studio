@@ -234,6 +234,35 @@ TEST(MusicTransitionHost, PauseFreezesClipCursorAndRemainingDuration) {
     host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
 }
 
+TEST(MusicTransitionHost, SingleSeekKeepsTheFinalTailButDoesNotReviveSkippedRepeats) {
+    Host host;
+    ScoreBuilder score(host.pack);
+    const auto part = score.Part(.125f, 0, 1, false, 1, true);
+    host.pack.rootId = score.Group({part}, {}, {}).stableId;
+    score.music.containers.back().mode = m::Mode::Single;
+    score.music.rows.front().repeat = {2, 0};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(frame(1.5)));
+    const auto start = host.Onset();
+    // Continuous playback includes the first release. A seek has no previous body.
+    Sample(host, start + frame(1.25), host.pack.samples[frame(1.25)] + host.pack.samples[frame(.25)], 0);
+    VnMusicActionStatusV1 status{};
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_SEEK, status, frame(1.25)));
+    const auto body = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(body + block));
+    Sample(host, body, host.pack.samples[frame(.25)], 0);
+    ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_SEEK, status, frame(2.25)));
+    const auto tail = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(tail + frame(1)));
+    ASSERT_GT(host.pcm.size(), tail + frame(.75));
+    for (std::uint64_t i = 0; i < frame(.75); ++i)
+        ASSERT_NEAR(host.pack.samples[frame(1.25) + i], host.pcm[tail + i], .00001f) << i;
+    Sample(host, tail + frame(.75), 0, 0);
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+}
+
 TEST(MusicTransitionHost, QueryAndRepeatedSeeksShareTheFirstPickupSampleAsZero) {
     for (const bool wrapped : {false, true}) {
         SCOPED_TRACE(wrapped);
