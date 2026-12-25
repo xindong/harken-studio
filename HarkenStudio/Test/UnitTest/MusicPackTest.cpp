@@ -388,6 +388,31 @@ TEST_F(MusicPackTest, AnEmptyContainerStillWinsItsMatchRow)
     expectPlays(action, {{2.7, zone, 1}}, {{tune, 0, 0, 2}, {tune, 2, 0, 4}}, 6);
 }
 
+TEST_F(MusicPackTest, AnActionMayOnlyReset)
+{
+    auto* list = create(nullptr, "List", Type::Container);
+    ASSERT_TRUE(set(list, "mode", static_cast<int>(SelectionMode::Sequence)).success);
+    auto* first = sound(list, "First", 0.2);
+    sound(list, "Second", 0.2);
+    auto* restart = create(nullptr, "Restart", Type::Action);
+    VActionStep reset;
+    reset.type = VActionStep::Type::Reset;
+    reset.targetGuid = list->guid();
+    restart->comp<VAction>()->steps.push_back(reset);
+    auto* action = play(list);
+    auto& steps = action->comp<VAction>()->steps;
+    VActionStep post;
+    post.type = VActionStep::Type::PostAction;
+    post.targetGuid = restart->guid();
+    post.delay = 500;
+    VActionStep again = steps.front();
+    again.delay = 1000;
+    steps.insert(steps.end(), {post, again});
+    const auto result = exportPacks();
+    ASSERT_TRUE(result.success) << result.error.toStdString();
+    expectPlays(action, {}, {{first, 0, 0, 0.2}, {first, 1, 0, 1.2}}, 2);
+}
+
 TEST_F(MusicPackTest, WhatTheEngineCannotPlayFailsAloneAndIsNamed)
 {
     auto* supported = sound(nullptr, "Hit", 0.1);

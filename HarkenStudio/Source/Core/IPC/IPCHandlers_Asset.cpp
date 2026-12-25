@@ -405,8 +405,10 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
     options.forceReexport = forceReexport;
     options.cleanRedundantExports = actionName.isEmpty()
         && cleanOverride.toBool(snapshot->project.buildAutoCleanRedundantExports);
-    if (!harken::studio::types::IsNull(actionStableId))
+    if (!harken::studio::types::IsNull(actionStableId)) {
+        options.updateSelectedOnly = true;
         options.onlyActionStableIds.insert(actionStableId);
+    }
     const auto runId = PackBuildRunner::instance().start(std::move(request),
         PackBuildRunner::Origin::Command, *projectManager_, actionName);
     if (!runId)

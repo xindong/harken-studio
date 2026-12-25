@@ -1,3 +1,4 @@
+#include "Support/ProjectPlatformTestUtils.h"
 #include "Tooling/Harkenizer/Core/CanonicalPackSetExport.h"
 #include "Core/Components/VSelection.h"
 #include "Core/ActionManager.h"
@@ -914,6 +915,74 @@ TEST_F(ProjectPlatformBuild, ObsoletePlatformEmptyDirectoryRemovalIsApproved)
     ASSERT_TRUE(cleaned.allPlatformsSucceeded) << cleaned.preflightError.toStdString();
     ASSERT_TRUE(cleaned.finalizationResult.success) << cleaned.finalizationResult.error.toStdString();
     EXPECT_FALSE(QFileInfo::exists(root.filePath("Android_High")));
+}
+
+TEST_F(ProjectPlatformBuild, ChangesElsewhereLeaveAPackAsItIs)
+{
+    std::vector<std::pair<ProjectItem*, ProjectItem*>> others;
+    for (const uint32_t id : {102, 103, 104}) {
+        auto* tone = manager().createItem(layer, QStringLiteral("Tone%1").arg(id), ProjectItem::Type::Sound);
+        HarkenTest::setSharedSoundSource(*tone, addAsset(id, 0.2f).sourceID);
+        auto* play = manager().createItem(nullptr, QStringLiteral("Play%1").arg(id), ProjectItem::Type::Action);
+        VActionStep step;
+        step.targetGuid = tone->guid();
+        play->comp<VAction>()->steps.push_back(step);
+        others.emplace_back(tone, play);
+    }
+    // Losing the lowest id is what used to renumber everything else.
+    std::sort(others.begin(), others.end(), [](const auto& a, const auto& b) { return a.first->runtimeId() < b.first->runtimeId(); });
+    const auto failures = [&] {
+        ProjectPackBuildService::Request request;
+        request.outputRoot = directory.filePath("Delivery");
+        request.platforms = {Platforms::idString(low)};
+        request.options.snapshot = ProjectBuildSnapshot::capture(project());
+        const auto built = ProjectPackBuildService::run(request).platforms.front();
+        QStringList names;
+        for (const auto& record : built.records)
+            if (!record.success) names.append(record.packName);
+        EXPECT_EQ(built.result.success, names.isEmpty()) << built.result.error.toStdString();
+        return names;
+    };
+    const auto unrelated = [&] {
+        return directoryContents(directory.filePath("Delivery"), {"PlayTone.*", others.back().second->name() + ".*"});
+    };
+    ASSERT_EQ(failures(), QStringList{});
+    const auto before = unrelated();
+    const auto [tone, play] = others.front();
+    play->comp<VAction>()->steps.emplace_back();
+    EXPECT_EQ(failures(), QStringList{play->name()});
+    EXPECT_EQ(unrelated(), before);
+    ASSERT_TRUE(manager().deleteItem(play));
+    ASSERT_TRUE(manager().deleteItem(tone));
+    EXPECT_EQ(failures(), QStringList{});
+    EXPECT_EQ(unrelated(), before);
+}
+
+TEST_F(ProjectPlatformBuild, ExportingOneActionGivesTheSamePacksAsExportingAll)
+{
+    auto* tone = manager().createItem(layer, "Second", ProjectItem::Type::Sound);
+    HarkenTest::setSharedSoundSource(*tone, addAsset(102, 0.2f).sourceID);
+    auto* play = manager().createItem(nullptr, "PlaySecond", ProjectItem::Type::Action);
+    VActionStep step;
+    step.targetGuid = tone->guid();
+    play->comp<VAction>()->steps.push_back(step);
+    IPCServer server(nullptr);
+    server.setProjectManager(&manager());
+    server.setAppState(IPCServer::AppState::Ready);
+    const auto exportPack = [&](const char* folder, const QString& actionName) {
+        QJsonObject args{{"output_path", directory.filePath(folder)}, {"platform_id", Platforms::idString(low)}};
+        if (!actionName.isEmpty()) args.insert("action_name", actionName);
+        EXPECT_TRUE(server.dispatchCommand("export_pack", args).value("result").toObject().contains("run_id"));
+        server.waitForPendingOperations();
+        const auto status = server.dispatchCommand("get_pack_build_status", {}).value("result").toObject();
+        EXPECT_EQ(status.value("state"), QStringLiteral("succeeded"))
+            << QJsonDocument(status).toJson(QJsonDocument::Compact).toStdString();
+        return directoryContents(directory.filePath(folder), {"*.bytes", "*.json"});
+    };
+    const auto all = exportPack("All", {});
+    for (const auto* action : {action, play}) EXPECT_EQ(exportPack("All", action->name()), all);
+    EXPECT_EQ(exportPack("Single", play->name()).size(), 4);
+    EXPECT_EQ(exportPack("Single", {}), all);
 }
 
 TEST_F(ProjectPlatformBuild, CompetingOutputRequestsDoNotChangePublishedPairs)

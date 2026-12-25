@@ -501,7 +501,6 @@ struct Builder
                 capability(RuntimeCapabilityFeature::ActionReset,
                            RuntimeCapabilityState::Ready, action.runtimeId(),
                            QStringLiteral("steps[%1]").arg(i));
-                continue;
             }
             const auto resolution = EditorUtils::resolveActionStepTarget(
                 step.type, step.targetGuid, targetLookup);
@@ -549,16 +548,13 @@ struct Builder
                 visitAction(*target, targetPath);
                 continue;
             }
-            if (step.type != VActionStep::Type::Play
-                && step.type != VActionStep::Type::Stop)
-                continue;
             edge(action.runtimeId(), target->runtimeId(),
                  ActionClosureEdgeReason::ActionStep,
-                 QStringLiteral("steps[%1].%2")
-                     .arg(i).arg(step.type == VActionStep::Type::Play
-                                     ? QStringLiteral("play") : QStringLiteral("stop")),
+                 QStringLiteral("steps[%1].%2").arg(i).arg(step.typeString().toLower()),
                  targetPath);
-            visitContent(*target, targetPath, step.type == VActionStep::Type::Stop);
+            // The engine needs the target of a Reset in the same Pack. The target of a Stop may be anywhere.
+            visitContent(*target, targetPath, step.type == VActionStep::Type::Stop
+                || (playbackReferencesOnly && step.type == VActionStep::Type::Reset));
         }
         actionActive.erase(action.runtimeId());
     }

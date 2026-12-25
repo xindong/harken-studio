@@ -581,28 +581,19 @@ CompileResultV1 CompileCurrentWorldV1(
         result.status = CompileStatusV1::Capacity;
         return result;
     }
-    std::uint64_t nextPropertyOrder = 0;
-    for (std::size_t i = 0; i < world->properties_.size(); ++i) {
-        auto& row = world->properties_[i].view;
-        if (propertyAuthoredOrders.empty() && reservedPropertyAuthoredOrders.empty()) {
-            row.authoredStableOrder = static_cast<std::uint32_t>(i);
-            continue;
-        }
+    // The order only has to be unique among the objects a game loads. Taking it from the id keeps a Pack
+    // unchanged when other objects come and go.
+    for (auto& property : world->properties_) {
+        auto& row = property.view;
         const auto previous = propertyAuthoredOrders.find(row.stableId);
         if (previous != propertyAuthoredOrders.end()) {
             row.authoredStableOrder = previous->second;
             continue;
         }
-        while (nextPropertyOrder <= UINT32_MAX &&
-               occupiedPropertyOrders.contains(static_cast<std::uint32_t>(nextPropertyOrder)))
-            ++nextPropertyOrder;
-        if (nextPropertyOrder > UINT32_MAX) {
-            result.status = CompileStatusV1::Capacity;
-            result.relatedStableId = row.stableId;
-            return result;
-        }
-        row.authoredStableOrder = static_cast<std::uint32_t>(nextPropertyOrder++);
-        occupiedPropertyOrders.insert(row.authoredStableOrder);
+        const auto id = harken::studio::types::ObjectIdBytes(row.stableId);
+        auto order = static_cast<std::uint32_t>(harken::studio::build::Fnv1a64(id.data(), id.size()));
+        while (!occupiedPropertyOrders.insert(order).second) ++order;
+        row.authoredStableOrder = order;
     }
     world->Refresh();
     std::map<std::pair<std::uint32_t, harken::studio::types::ObjectId>, std::size_t> propertyIndex;

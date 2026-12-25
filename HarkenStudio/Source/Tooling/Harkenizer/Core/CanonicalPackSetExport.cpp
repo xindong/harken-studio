@@ -306,6 +306,12 @@ bool isWaveformOutputFile(const QFileInfo& file)
         });
 }
 
+QString packSidecarPath(const QString& path)
+{
+    const QFileInfo file(path);
+    return file.dir().filePath(file.completeBaseName() + QStringLiteral(".json"));
+}
+
 bool isPublishedMediaPath(const QString& path)
 {
     if (!path.startsWith(QStringLiteral("Media/"))) return false;
@@ -2460,7 +2466,8 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         QString scanError;
         if (!scanOutputFiles(liveDir, &files, nullptr, &scanError, request.options.cancelCheck)) return fail(scanError);
         for (const auto& path : files)
-            if (path.endsWith(bridge::packArtifactExtension()) && !isPublishedMediaPath(path)) previousPaths.append(path);
+            if (path.endsWith(bridge::packArtifactExtension()) && !isPublishedMediaPath(path)
+                && QFileInfo::exists(packSidecarPath(liveDir.filePath(path)))) previousPaths.append(path);
     } else if (!request.options.forceReexport) {
         for (const auto& pack : packs)
             if (request.options.packBuildState
@@ -3675,12 +3682,6 @@ bool isInsideDirectory(const QString& path, const QString& directory)
         && PathUtils::isSamePath(path.left(directory.size()), directory);
 }
 
-QString packSidecarPath(const QString& path)
-{
-    const QFileInfo file(path);
-    return file.dir().filePath(file.completeBaseName() + QStringLiteral(".json"));
-}
-
 bool scanHarkenPacks(const QDir& root, const QString& directory, const ExportPathSet& kept,
                      const std::function<bool()>& cancelCheck, QString* error, QStringList* paths,
                      const ExportPathSet& excludedDirectories = {})
@@ -4490,7 +4491,8 @@ PackOutputPreflightResult PreflightPackOutputs(
             if (scanOutputFiles(liveDir, &files, nullptr, &scanError, cancelCheck)) {
                 for (const QString& rel : files) {
                     if (!rel.endsWith(packExt) || isPublishedMediaPath(rel)
-                        || plannedRelativePacks.contains(rel))
+                        || plannedRelativePacks.contains(rel)
+                        || !QFileInfo::exists(packSidecarPath(liveDir.filePath(rel))))
                         continue;
                     const QFileInfo fi(rel);
                     const QString lang = fi.path() == QStringLiteral(".") ? QString() : fi.path();
