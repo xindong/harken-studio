@@ -401,7 +401,9 @@ TEST(MusicQueueHost, PendingFixedChoiceKeepsItsVoiceUntilInstallation) {
         const auto intro = score.Tone(.2, .125f, 0);
         const auto choice = score.Match({score.Tone(.1, 0, .25f), score.Tone(.1, 0, .5f)});
         score.Queue({intro, choice});
-        auto hit = score.Tone(streaming ? .06 : .002, 0, -.0625f);
+        // A cold stream can play over the fixed choice. Keep the probe on
+        // the left so every sample of the choice is measurable on the right.
+        auto hit = streaming ? score.Tone(.06, -.0625f, 0) : score.Tone(.002, 0, -.0625f);
         if (streaming) {
             host.pack.additionalMedia.back().stream = true;
             score.Queue({hit}, &hit);

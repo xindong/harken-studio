@@ -16,6 +16,7 @@
 #include "../action/DeferredExecution.h"
 #include "../action/EntryOwnership.h"
 #include "../container/ContainerEntry.h"
+#include "../container/MusicPlanService.h"
 #include "../container/PendingVariableControl.h"
 #include "../container/QueueContinuation.h"
 #include "../container/QueuePlayback.h"
@@ -1371,6 +1372,8 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         row->controlReason = PlayableControlReason::StopRequested;
         row->controlLifecycle = PlayableControlLifecycle::Cancelling;
     }
+    const bool music = row->scheduleAggregate && row->scheduleAggregate->musicTree;
+    if (music) harken_api::StopMusicTree(engine, *row, fadeMs != 0);
     row->phase = EnginePlayableStartPhase::Cancelling;
     row->pendingFutureCount = 0;
     row->variableControlDiscreteSilent = false;
@@ -1470,10 +1473,14 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 CommandRecord stop{};
                 stop.opcode = kOpcodeStop;
                 stop.payload.stop.handle = render;
-                const auto* voice = engine.voices.Resolve(render);
-                // A gated Queue successor has no audible tail to fade, but its
-                // voice still needs an audio-thread Stop before arm reclamation.
-                stop.payload.stop.fadeMs = voice != nullptr && voice->timelineGated ? 0 : fadeMs;
+                // The music gate already disarmed unclaimed targets. A claimed
+                // Start can still be waiting for this block's voice cascade.
+                stop.payload.stop.fadeMs = fadeMs;
+                if (music) {
+                    if (fadeMs && !engine.voices.MusicAudio().TargetClaimed(render)) stop.payload.stop.fadeMs = 0;
+                } else if (const auto* voice = engine.voices.Resolve(render); voice && voice->timelineGated) {
+                    stop.payload.stop.fadeMs = 0;
+                }
                 if (!engine.ledger.IsTerminating(render)) {
                     if (publishStop(stop)) MarkObservedPlayableVoiceTerminating(engine, render, cause);
                     else engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);

@@ -1,6 +1,7 @@
 #include "harken/param/VariableService.h"
 
 #include "Engine.h"
+#include "container/MusicPlanService.h"
 #include "SignalPublication.h"
 #include "MonitorSeam.h"
 #include "harken/core/CommandQueue.h"
@@ -3579,7 +3580,7 @@ void VariableServiceV1::PublishPreparedPlaybackPages(std::uint64_t requestedPubl
             if (arm.state == ArmState::PendingApply || arm.state == ArmState::Armed)
                 publishThrough = std::min(publishThrough, (cut->executeFrame / quantum) * quantum);
         }
-        timeline_.Publish(publishThrough);
+        timeline_.Publish(harken_api::LimitMusicStartPublication(engine_, publishThrough));
         if (timeline_.PublishCutoffFrame() >= pendingPlaybackPublicationThrough_)
             pendingPlaybackPublicationThrough_ = 0;
     }

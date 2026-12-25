@@ -295,9 +295,10 @@ bool detail::StaleChoice(const TreePlan& plan, const SelectionHistory& history,
     return t.expectedVersion != version;
 }
 
-bool SelectionNeedsRefresh(const TreePlan& plan, const SelectionHistory& history) noexcept {
+bool SelectionNeedsRefresh(const TreePlan& plan, const SelectionHistory& history, U64 through) noexcept {
+    through = std::max(through, plan.origin.service.through);
     return std::any_of(plan.selections.begin(), plan.selections.end(), [&](const auto& t) {
-        return t.start < plan.origin.service.through && detail::StaleChoice(plan, history, t);
+        return t.start < through && detail::StaleChoice(plan, history, t);
     });
 }
 

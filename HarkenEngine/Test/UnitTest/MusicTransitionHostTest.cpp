@@ -234,6 +234,50 @@ TEST(MusicTransitionHost, PauseFreezesClipCursorAndRemainingDuration) {
     host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
 }
 
+TEST(MusicTransitionHost, QueryAndRepeatedSeeksShareTheFirstPickupSampleAsZero) {
+    for (const bool wrapped : {false, true}) {
+        SCOPED_TRACE(wrapped);
+        Host host;
+        ScoreBuilder score(host.pack);
+        const auto part = score.Part(.25f, 0, 4, true);
+        host.pack.rootId = (wrapped ? score.Group({part}, {}, {}) : part).stableId;
+        auto& samples = host.pack.samples;
+        for (unsigned i = 0; i < samples.size() / 2; ++i)
+            samples[i] = .125f + static_cast<float>(i % 16381) / 65536.f;
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.Render(20));
+        const auto start = host.Onset();
+        ASSERT_LT(start, host.pcm.size());
+        VnMusicActionStatusV1 status{};
+        for (const auto position : {frame(.2), frame(1.6)}) {
+            ASSERT_NO_FATAL_FAILURE(host.RenderTo(start + position));
+            ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+            const auto cursor = status.positionFrame;
+            ASSERT_GT(cursor, 0u);
+            ASSERT_LT(cursor + block, samples.size() / 2);
+            Sample(host, host.pcm.size() - 1, samples[cursor - 1], 0);
+            ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_SEEK, status, cursor));
+            const auto at = status.effectiveMixFrame;
+            ASSERT_NO_FATAL_FAILURE(host.RenderTo(at + block));
+            Sample(host, at, samples[cursor], 0);
+            Sample(host, at + block - 1, samples[cursor + block - 1], 0);
+        }
+        ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_PAUSE, status));
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(status.effectiveMixFrame + block));
+        ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_SEEK, status, 0));
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(status.effectiveMixFrame + block));
+        ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_QUERY, status));
+        EXPECT_EQ(0u, status.positionFrame);
+        ASSERT_EQ(VN_OK, Control(host, VN_MUSIC_ACTION_RESUME, status));
+        const auto resumed = status.effectiveMixFrame;
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(resumed + block));
+        Sample(host, resumed, samples.front(), 0);
+        ASSERT_NO_FATAL_FAILURE(host.Stop());
+    }
+}
+
 TEST(MusicTransitionHost, SeekIntoClipAndSeekAgainWhileFrozen) {
     Host host;
     auto& f = host.pack;
@@ -676,7 +720,9 @@ TEST(MusicTransitionHost, ASeekRetainsTheStartDelayOfBothArmedAndDeferredRoots) 
         auto& f = host.pack;
         ScoreBuilder score(f);
         const auto a = score.Part(.125f, 0, 4);
-        const auto b = score.Part(0, .25f, 3, false, 0, true);
+        const auto b = score.Part(0, .25f, 3, true, 0, true);
+        auto& target = f.additionalMedia.front().planar;
+        target[target.size() / 2 + rate] = .1875f;
         f.steps = {f.Play(a), f.Play(b, 1000000000ull)};
         harkentest::EngineSession session(HostConfig());
         ASSERT_EQ(VN_OK, session.InitResult());
@@ -706,7 +752,8 @@ TEST(MusicTransitionHost, ASeekRetainsTheStartDelayOfBothArmedAndDeferredRoots) 
         ASSERT_NO_FATAL_FAILURE(host.RenderTo(start + block));
         Sample(host, resumed, .125f, 0);
         Sample(host, start - 1, .125f, 0);
-        Sample(host, start, .125f, .25f * 1.0625f);
+        Sample(host, start, .125f, .1875f);
+        Sample(host, start + 1, .125f, .25f * 1.0625f);
         host.Stop();
     }
 }

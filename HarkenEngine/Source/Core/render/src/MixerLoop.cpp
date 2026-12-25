@@ -33,6 +33,12 @@ namespace harken {
 
 #if defined(HARKEN_TEST_PACK_RESOURCE_OBSERVATION)
 namespace detail {
+static void (*musicStartedHook)(void*) = nullptr;
+static void* musicStartedContext = nullptr;
+void SetMusicStartedHookForTest(void (*hook)(void*), void* context) noexcept {
+    musicStartedHook = hook;
+    musicStartedContext = context;
+}
 static void (*sourceAcknowledgedHook)(void*) = nullptr;
 static void* sourceAcknowledgedContext = nullptr;
 void SetSourceAcknowledgedHookForTest(void (*hook)(void*), void* context) noexcept {
@@ -1880,6 +1886,9 @@ void MixerLoop::RenderBlock(float* interleavedOut, std::uint32_t frames,
     std::uint64_t ticksBuses = ticksDrained;
     if (planesOk) {
         if (!m_renderDeferred) m_voices.BeginMusicAudio(static_cast<std::uint64_t>(blockIndex) * frames, frames);
+#if defined(HARKEN_TEST_PACK_RESOURCE_OBSERVATION)
+        if (!m_renderDeferred && detail::musicStartedHook) detail::musicStartedHook(detail::musicStartedContext);
+#endif
         const VoicePool::RenderAllResult voicesOutcome =
             m_voices.RenderAll(m_arena, m_buses.RenderView(m_busPlanes.data()), frames,
                                m_notifications, blockIndex,

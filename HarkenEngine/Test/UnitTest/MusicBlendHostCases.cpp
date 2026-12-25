@@ -344,13 +344,16 @@ void AddTracks(Fixture& f, bool stem) {
     }
 }
 
-TEST(MusicBlendHost, FixedRegionKeepsOnlyInitialMemberWhileSimultaneousAndStemsRetainAllPhases) {
-    enum class Playback { Fixed, Together, Stem };
-    for (const auto kind : {Playback::Fixed, Playback::Together, Playback::Stem}) {
+TEST(MusicBlendHost, FixedKeepsInitialGainsWhileLiveSimultaneousAndStemsRetainAllPhases) {
+    enum class Playback { Region, Together, Stem };
+    for (const auto kind : {Playback::Region, Playback::Together, Playback::Stem})
+    for (const auto response : {m::Response::Fixed, m::Response::Live}) {
+        const bool fixed = response == m::Response::Fixed;
+        if (kind == Playback::Region && !fixed) continue; // Live region entry is checked separately.
         SCOPED_TRACE(static_cast<unsigned>(kind));
+        SCOPED_TRACE(fixed);
         Host host;
-        Blend(host.pack, kind == Playback::Together ? m::BlendPlay::Simultaneous : m::BlendPlay::ByRegion,
-              kind == Playback::Fixed ? m::Response::Fixed : m::Response::Live);
+        Blend(host.pack, kind == Playback::Together ? m::BlendPlay::Simultaneous : m::BlendPlay::ByRegion, response);
         if (kind == Playback::Stem) AddTracks(host.pack, true);
         harkentest::EngineSession session(HostConfig());
         ASSERT_EQ(VN_OK, session.InitResult());
@@ -361,11 +364,13 @@ TEST(MusicBlendHost, FixedRegionKeepsOnlyInitialMemberWhileSimultaneousAndStemsR
         ExpectPhase(host.pcm, start, start);
         EXPECT_EQ(host.right.size(), AudibleFrom(host.right, 0));
         ASSERT_NO_FATAL_FAILURE(Change(host, 1));
-        ExpectPhase(host.pcm, host.pcm.size() - block * 4, 0, 0);
-        if (kind == Playback::Fixed)
+        if (fixed) {
+            ExpectPhase(host.pcm, start, start);
             EXPECT_EQ(host.right.size(), AudibleFrom(host.right, 0));
-        else
+        } else {
+            ExpectPhase(host.pcm, host.pcm.size() - block * 4, 0, 0);
             ExpectPhase(host.right, host.right.size() - block * 4, start);
+        }
         ASSERT_NO_FATAL_FAILURE(Change(host, 0));
         ExpectPhase(host.pcm, host.pcm.size() - block * 4, start);
         ExpectPhase(host.right, host.right.size() - block * 4, 0, 0);
@@ -396,11 +401,12 @@ TEST(MusicBlendHost, ParagraphRegionSkipsPickupAtInitialAndLaterEntries) {
 }
 
 TEST(MusicBlendHost, RegionCurvesMultiplyAcrossAxesAndRepeatedRowsSumBeforeNormalization) {
-    for (unsigned normalize : {0u, 1u}) {
+    for (unsigned normalize : {0u, 1u}) for (const bool fixed : {false, true}) {
         SCOPED_TRACE(normalize);
+        SCOPED_TRACE(fixed);
         Host host;
         auto& f = host.pack;
-        Blend(f);
+        Blend(f, m::BlendPlay::ByRegion, fixed ? m::Response::Fixed : m::Response::Live);
         const auto y = ObjectId(12400);
         f.variable.defaultValue = .25f;
         f.variables.push_back(harkentest::MakeVariableDefinition(y, VariableKindV1::Smooth, 0, 1, .5f));
@@ -431,12 +437,12 @@ TEST(MusicBlendHost, RegionCurvesMultiplyAcrossAxesAndRepeatedRowsSumBeforeNorma
         };
         verify(1, .125f);
         ASSERT_NO_FATAL_FAILURE(Change(host, .75f));
-        verify(2, .375f);
+        verify(fixed ? 1 : 2, fixed ? .125f : .375f);
         ASSERT_EQ(VN_OK, Vn_SetValue(y, 1.f));
         ASSERT_NO_FATAL_FAILURE(host.Render(20));
-        verify(2, .75f);
+        verify(fixed ? 1 : 2, fixed ? .125f : .75f);
         ASSERT_NO_FATAL_FAILURE(Change(host, .25f));
-        verify(1, .25f);
+        verify(1, fixed ? .125f : .25f);
         host.Stop();
     }
 }

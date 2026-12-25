@@ -340,6 +340,7 @@ add_executable(harken_runtime_tests
     UnitTest/MusicProgramTest.cpp
     UnitTest/MusicPackTest.cpp
     UnitTest/MusicTransitionHostTest.cpp
+    UnitTest/MusicPlaybackRegressionTest.cpp
     UnitTest/MusicRevisionHostCases.cpp
     UnitTest/MusicQueueHostCases.cpp
     UnitTest/MusicStemHostCases.cpp
@@ -556,6 +557,7 @@ add_executable(harken_release_runtime_tests
     UnitTest/MusicProgramTest.cpp
     UnitTest/MusicPackTest.cpp
     UnitTest/MusicTransitionHostTest.cpp
+    UnitTest/MusicPlaybackRegressionTest.cpp
     UnitTest/MusicRevisionHostCases.cpp
     UnitTest/MusicQueueHostCases.cpp
     UnitTest/MusicStemHostCases.cpp

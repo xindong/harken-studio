@@ -873,7 +873,7 @@ TEST(MusicPlan, Case15SilenceKeepsParentClockAndExitDoesNotRestartStem) {
     EXPECT_EQ(At(18), p.leaves.back().need.required.last);
 }
 
-TEST(MusicPlan, Case5LateMediaPreservesThePickupEvenForElasticIntent) {
+TEST(MusicPlan, Case5LateMediaKeepsTheOriginalSyncOnlyForAnElasticPickup) {
     for (auto policy : {Late::Postpone, Late::StayOnTime}) {
         Score s;
         auto explore = s.Part(32);
@@ -895,13 +895,15 @@ TEST(MusicPlan, Case5LateMediaPreservesThePickupEvenForElasticIntent) {
         ASSERT_EQ(VN_OK, DeferUntil(s.Read(), p, attempt, At(5.75), {At(5.25), At(6)}, {}, p));
         ASSERT_EQ(2u, p.leaves.size());
         const auto& change = p.changes.back();
-        EXPECT_EQ(Reason::LateMedia, change.timingReason);
+        const bool elastic = policy == Late::StayOnTime;
+        EXPECT_EQ(elastic ? Reason::Elastic : Reason::LateMedia, change.timingReason);
         EXPECT_EQ(attempt.op, change.attempt.op);
         EXPECT_NE(attempt.attempt, change.attempt.attempt);
-        EXPECT_EQ(At(8), change.sync);
-        EXPECT_EQ(At(7.5), p.leaves[1].need.required.first);
-        EXPECT_EQ(At(8), p.leaves[0].need.required.last);
-        EXPECT_EQ(At(0), p.leaves[1].need.source.sourceStartFrame);
+        EXPECT_EQ(At(elastic ? 6 : 8), change.sync);
+        EXPECT_EQ(At(elastic ? 5.75 : 7.5), p.leaves[1].need.required.first);
+        // The source fade retains its full half second even when it starts late.
+        EXPECT_EQ(At(elastic ? 6.25 : 8), p.leaves[0].need.required.last);
+        EXPECT_EQ(At(elastic ? .25 : 0), p.leaves[1].need.source.sourceStartFrame);
     }
 }
 
@@ -1043,7 +1045,7 @@ TEST(MusicPlan, BlendDistinguishesRunningSilentMemberFromNewRegion) {
         ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root), {}, p));
         ASSERT_EQ(kind ? 1u : 2u, p.leaves.size());
         ASSERT_EQ(VN_OK, Set(s, p, 0, 1, 3));
-        EXPECT_FLOAT_EQ(0.0f, EvaluateGain(p.leaves[0], At(3)));
+        EXPECT_FLOAT_EQ(kind == 1 ? 1.f : 0.f, EvaluateGain(p.leaves[0], At(3)));
         if (kind == 1) {
             ASSERT_EQ(1u, p.leaves.size());
         } else {

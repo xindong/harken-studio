@@ -527,6 +527,35 @@ void DiscardUnpublishedTrees(harken::EngineMusicSession& session) noexcept {
 }
 } // namespace
 
+// A cold Action can materialize after the normal child service pass. Both
+// timeline and variable publication must leave its first page writable until
+// the installed voices have been acknowledged and filed by the logic thread.
+std::uint64_t LimitMusicStartPublication(const harken::Engine& engine, U64 through) noexcept {
+    if (!engine.musicSession) return through;
+    const auto cutoff = engine.timelinePool.PublishCutoffFrame();
+    if (through <= cutoff) return through;
+    const auto quantum = engine.timelinePool.QuantumFrames();
+    for (const auto& tree : engine.musicSession->trees) {
+        if (!tree->activated || tree->cancelled || tree->failed || tree->base < cutoff || tree->base >= through)
+            continue;
+        for (const auto& leaf : tree->leaves) {
+            if (!leaf->child || leaf->withdrawn) continue;
+            const auto& ref = leaf->child->service;
+            if (!ref.Valid() || ref.token.slot >= engine.playableServices.size()) continue;
+            const auto& row = engine.playableServices[ref.token.slot];
+            if (row.phase != harken::EnginePlayableStartPhase::AwaitingArmAck ||
+                row.startFrame < cutoff || row.startFrame >= through || row.identity != ref.token ||
+                row.ownerInstance != ref.owner || row.ownerEpoch != ref.epoch || row.quarantined ||
+                row.invocationGeneration != ref.invocationGeneration || !row.InvocationValid() ||
+                !engine.playablePartitions.Owns(row.partition, ref.token)) continue;
+            const auto* arm = engine.timelineArms.Resolve(row.arm);
+            if (arm && !arm->parentGroup.Valid() && !arm->finalSourcePublicationIssued)
+                through = row.startFrame - row.startFrame % quantum;
+        }
+    }
+    return through;
+}
+
 // The publication lead forecasts new work. A known music cut can still
 // use an unpublished page beyond the quantum currently owned by the mixer.
 std::uint64_t FirstWritableMusicFrame(const harken::Engine& engine) noexcept {
@@ -775,11 +804,7 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
     id.callerSeed = context.callerSeed;
     id.firing = context.actionFiring;
     id.mixOffset = clock.offset;
-    if (clock.generation > 1) {
-        id.transport = clock.generation;
-        request.mode = mu::StartMode::Position;
-        request.position = static_cast<mu::I64>(clock.position);
-    }
+    if (clock.generation > 1) id.transport = clock.generation;
     id.root = session.nextTree++;
     id.commitSequence = context.materializationSequence ? context.materializationSequence :
         context.originalSingleIssue.Valid() ? context.originalSingleIssue.Sequence() : context.deferredChildIdentity.Sequence();
@@ -792,6 +817,15 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
     const auto& history = action->musicHistory ? *action->musicHistory : session.history;
     const auto status = mu::LocateAt(inputs.Reader(), request, history, planned);
     if (status != VN_OK) return status;
+    // Direct placement resolves the actual first section, including a
+    // Container's entrance rules. A deferred Play inherits the public cursor.
+    if (!planned.instances.empty())
+        tree->contentStart = std::min<mu::I64>(0, static_cast<mu::I64>(tree->base) - planned.instances.front().entry);
+    if (clock.generation > 1 && clock.position) {
+        request.mode = mu::StartMode::Position;
+        request.position = tree->contentStart + static_cast<mu::I64>(clock.position);
+        if (const auto rc = mu::LocateAt(inputs.Reader(), request, history, planned); rc != VN_OK) return rc;
+    }
     if (clock.frozenAt != mu::forever) {
         tree->pausedMixFrame = clock.frozenAt;
         tree->pauseAt = tree->transport.ToLogicalFrame(clock.frozenAt);
@@ -1263,6 +1297,14 @@ bool CanReplanCoveredLive(const mu::TreePlan& plan, const mu::MediaDeadline& dea
     });
 }
 
+// Trimming a pickup moves its decoder cursor just like Same Position.
+// Only the original, still reachable sync permits this shorter entrance.
+bool ElasticPickup(const mu::Change& change, U64 earliest) noexcept {
+    return change.rule.rule && change.rule.rule->whenLate == mu::Late::StayOnTime &&
+        change.actualExit != mu::ExitAt::Immediate && change.sync != mu::forever &&
+        change.lock < change.sync && earliest <= change.sync;
+}
+
 VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 now,
     U64 earliest, bool& waiting, bool* reapplyWrite, Listeners* blocked) {
     const auto& pitch = proposed.pitchBoundaries;
@@ -1499,7 +1541,7 @@ VnResult ProveWindow(harken::Engine& engine, Tree& tree, Proposal& proposed, U64
                         proposed.plan.changes.end(), [&](const auto& change) {
                             return change.attempt.op.owner == deadline.owner &&
                                 change.stage == mu::ChangeStage::Prepared &&
-                                change.actualEnter == mu::EnterAt::SamePosition;
+                                (change.actualEnter == mu::EnterAt::SamePosition || ElasticPickup(change, earliest));
                         });
                     *reapplyWrite |= deadline.reapplyWrite || moving;
                 }
@@ -2666,7 +2708,9 @@ VnResult PlanNext(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
             tree.locating = std::move(locating);
             ReleaseObsoleteLookups(tree);
         }
-    } else if (mu::SelectionNeedsRefresh(tree.plan, history)) {
+    } else if (mu::SelectionNeedsRefresh(tree.plan, history, service.through)) {
+        // A pickup can forecast a draw beyond the prior service window.
+        // Revalidate it against intervening draws as it enters this window.
         result = mu::RefreshSelections(inputs.Reader(), tree.plan, service, history, pending->plan);
     } else {
         result = mu::Advance(inputs.Reader(), tree.plan, service, history, pending->plan);
@@ -2885,11 +2929,16 @@ U64 NextDecodeFrame(const harken::Engine& engine, const Proposal& request, U64 e
         const auto owner = item.pollingFor ? item.pollingFor :
             item.need.rejoinOwner ? item.need.rejoinOwner : item.need.attempt.op.owner;
         if (!listeners.empty() && !Includes(listeners, owner)) continue;
-        if (!item.need.rejoinOwner &&
-            std::none_of(request.plan.changes.begin(), request.plan.changes.end(), [&](const auto& ch) {
-                return ch.stage == mu::ChangeStage::Prepared && ch.actualEnter == mu::EnterAt::SamePosition &&
-                    (item.pollingFor ? owner == ch.attempt.op.owner : item.need.attempt == ch.attempt);
-            })) continue;
+        if (!item.need.rejoinOwner) {
+            const auto change = std::find_if(request.plan.changes.begin(), request.plan.changes.end(),
+                [&](const auto& ch) {
+                    return ch.stage == mu::ChangeStage::Prepared &&
+                        (item.pollingFor ? owner == ch.attempt.op.owner : item.need.attempt == ch.attempt);
+                });
+            if (change == request.plan.changes.end()) continue;
+            if (ElasticPickup(*change, earliest)) limit = std::min(limit, change->sync);
+            else if (change->actualEnter != mu::EnterAt::SamePosition) continue;
+        }
 
         // An unchanged write can reuse a still-writable read. Rebuild
         // at its original alignment, not the first sample of a later Clip.
@@ -3102,6 +3151,20 @@ VnResult PublishIndependent(harken::Engine& engine, harken::EnginePlayableServic
     return VN_OK;
 }
 
+void StopTreeAudio(Tree& tree, U64 frame, bool fade) noexcept {
+    if (tree.audioStopIssued || !tree.activated) return;
+    tree.audioStopIssued = true;
+    // Only the mixer knows when it consumed Stop. Do not race its fade
+    // with a second deadline based on the last control-side block count.
+    // A paused transport has no more samples to advance a voice ramp.
+    const auto fadeLimit = !fade ? frame :
+        tree.plan.paused ? std::max(frame, tree.pausedMixFrame) : mu::forever;
+    for (const auto& op : tree.operations)
+        if (op->published && !op->retired) StopMusicOperation(*op, frame, fadeLimit);
+}
+
+// ObserveMusicAudio must collect the completed block's Sync receipts
+// before the service closes the journal and releases selection history.
 void CancelTree(harken::Engine& engine, Tree& tree, U64 frame) noexcept {
     if (tree.cancelled) return;
     music_log::End(*engine.musicSession, tree, frame, music_log::Cause::Stop);
@@ -3113,14 +3176,19 @@ void CancelTree(harken::Engine& engine, Tree& tree, U64 frame) noexcept {
     tree.pendingRevision.reset();
     tree.sourceWork.reset();
     tree.proposal.reset();
-    for (const auto& op : tree.operations)
-        if (op->published && !op->retired) (void)op->audio.Stop(op->desc.key, frame);
+    StopTreeAudio(tree, frame, false);
     for (auto& leaf : tree.leaves)
         if (!leaf->installed && leaf->media) leaf->media->Cancel();
     ReleaseMusicHistory(tree, engine.musicSession->history);
 }
 
 } // namespace
+
+void StopMusicTree(harken::Engine& engine, harken::EnginePlayableServiceRow& row, bool fade) noexcept {
+    if (!row.scheduleAggregate || !row.scheduleAggregate->musicTree) return;
+    if (auto& tree = row.scheduleAggregate->musicTree->tree)
+        StopTreeAudio(*tree, engine.mixer.BlocksRendered() * engine.config.blockFrames, fade);
+}
 
 VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     std::uint64_t frame, bool cancelling) noexcept try {
@@ -3452,7 +3520,8 @@ VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRo
     ++origin.identity.transport;
     origin.identity.mixOffset = 0;
     origin.mode = mu::StartMode::Position;
-    origin.position = static_cast<mu::I64>(position);
+    tree.contentStart = old.contentStart;
+    origin.position = tree.contentStart + static_cast<mu::I64>(position);
     // Allow a control pass one layout step per frame of publication lead.
     // A long random queue can yield without imposing any depth or time limit.
     const U64 work = static_cast<U64>(engine.config.blockFrames) *

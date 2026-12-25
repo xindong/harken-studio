@@ -417,6 +417,60 @@ void RenderWithBatchedReads(Host& host, PackBytes& content, unsigned batch, unsi
     EXPECT_FALSE(content.failed.load());
 }
 
+TEST(MusicStreamHost, StayOnTimeTrimsThePickupOnlyWhenTheStreamMeetsTheOriginalBeat) {
+    enum class Timing { Ready, Batched, Missed };
+    for (const auto timing : {Timing::Ready, Timing::Batched, Timing::Missed}) {
+        SCOPED_TRACE(static_cast<unsigned>(timing));
+        const bool missed = timing == Timing::Missed;
+        Host host;
+        ScoreBuilder score(host.pack);
+        const auto a = score.Part(source, 0, 4);
+        const auto b = score.Part(0, head, 4, true);
+        const m::Rule rule{.exitAt = m::ExitAt::NextBeat, .whenLate = m::Late::StayOnTime,
+            .fadeIn = {.enabled = 1, .offsetNs = -500000000, .durationNs = 500000000}};
+        host.pack.rootId = score.Group({a, b}, host.pack.variableId, {rule}).stableId;
+        auto& target = host.pack.additionalMedia.front();
+        target.stream = true;
+        ASSERT_TRUE(host.pack.Build());
+        PackBytes init{host.pack.init}, content{host.pack.content};
+        ASSERT_NO_FATAL_FAILURE(content.Locate(target.planar));
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+        ASSERT_NO_FATAL_FAILURE(host.Render(20));
+        const auto start = host.Onset();
+        ASSERT_LT(start, host.pcm.size());
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(start + frame(.7)));
+        content.hold = true;
+        ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1.f));
+        for (unsigned i = 0; i < 16 && !content.entered; ++i)
+            ASSERT_NO_FATAL_FAILURE(host.Render(1, true));
+        ASSERT_TRUE(content.entered);
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(start + frame(missed ? 1.1 : .83)));
+        const auto released = host.pcm.size();
+        content.hold = false;
+        const auto sync = start + frame(missed ? 2 : 1);
+        const auto blocks = static_cast<unsigned>((sync - released) / block + 8);
+        if (timing == Timing::Batched) {
+            ASSERT_NO_FATAL_FAILURE(RenderWithBatchedReads(host, content, 4, blocks, false));
+        } else {
+            ASSERT_NO_FATAL_FAILURE(host.Render(blocks, true));
+        }
+        ASSERT_FALSE(content.failed);
+        const auto audible = std::find_if(host.right.begin(), host.right.end(), [](float v) { return v > 0; });
+        ASSERT_NE(host.right.end(), audible);
+        const auto first = static_cast<std::size_t>(audible - host.right.begin()) - 1;
+        ASSERT_GE(first, released);
+        ASSERT_LT(first, sync);
+        if (missed) EXPECT_EQ(sync - rate / 2, first);
+        const auto middle = first + (sync - first) / 2;
+        Sample(host, middle, source, head * .5f * float(middle - first) / float(sync - first));
+        Sample(host, sync - 1, source, head * .5f * (1.f - 1.f / (sync - first)));
+        Sample(host, sync, 0, head);
+        ASSERT_NO_FATAL_FAILURE(host.Stop());
+    }
+}
+
 void CheckIndependentStems(StemRead read, Companion companion = Companion::Resident, bool batched = false) {
     Host host;
     auto& f = host.pack;
