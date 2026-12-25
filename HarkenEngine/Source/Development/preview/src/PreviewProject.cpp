@@ -83,7 +83,7 @@ PlayableStartResult PreviewMusicProject::Submit(Engine& engine, PlayableKindV1 k
     case VN_OK: break;
     case VN_UNKNOWN_ID: case VN_CONTENT_NOT_LOADED: return {Status::UnknownPlayable};
     case VN_BACKPRESSURE: return {Status::Backpressure};
-    case VN_NO_VOICE: return {Status::Capacity};
+    case VN_NO_VOICE: case VN_NO_ACTION: return {Status::Capacity};
     case VN_CAPABILITY_UNAVAILABLE: return {Status::CapabilityUnavailable};
     case VN_REVISION_CONFLICT: return {Status::GenerationConflict};
     case VN_INVALID_ARG: case VN_STALE_HANDLE: return {Status::InvalidInput};

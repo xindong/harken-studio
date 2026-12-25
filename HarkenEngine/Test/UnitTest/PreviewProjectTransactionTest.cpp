@@ -1,5 +1,6 @@
 #include "Common/ObjectIdTestSupport.h"
 #include "Common/MusicHost.h"
+#include "Engine.h"
 
 #include "harken/core/CurrentWorld.h"
 #include "harken/core/CurrentWorldCodec.h"
@@ -129,10 +130,19 @@ TEST_F(PreviewProjectTransaction, MusicUsesRegisteredMediaAndRespondsToLiveVaria
     ASSERT_EQ(VN_OK, Vn_SetValue(f.variableId, 0));
     host.Render(24);
     EXPECT_GT(host.pcm.back(), .1f);
-    ASSERT_NO_FATAL_FAILURE(host.Stop());
 
     VnPreviewPlayPlayableDescV2 play{sizeof(play), VN_PREVIEW_PLAYABLE_KIND_CONTAINER, f.rootId};
+    VnPreviewResetPlayableDescV2 reset{sizeof(reset), VN_PREVIEW_PLAYABLE_KIND_CONTAINER, f.rootId};
     VnPreviewPlayableHandle instance = 0;
+    auto* engine = harken::detail::ActiveEngine();
+    ASSERT_NE(nullptr, engine);
+    engine->actionFirings.SetResultAllocationFailureForTests(true);
+    EXPECT_EQ(VN_PREVIEW_NO_VOICE, VnPreview_PlayPlayable(&play, &instance));
+    EXPECT_EQ(0u, instance);
+    EXPECT_EQ(VN_PREVIEW_NO_VOICE, VnPreview_ResetPlayable(&reset));
+    engine->actionFirings.SetResultAllocationFailureForTests(false);
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+
     ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayable(&play, &instance));
     ASSERT_NE(0u, instance);
     VnPreviewPlayableStateV2 state{};
@@ -165,7 +175,6 @@ TEST_F(PreviewProjectTransaction, MusicUsesRegisteredMediaAndRespondsToLiveVaria
     ASSERT_EQ(VN_PREVIEW_OK, VnPreview_StopPlayable(instance, 0));
     host.Render(24);
     EXPECT_FLOAT_EQ(0, host.pcm.back());
-    VnPreviewResetPlayableDescV2 reset{sizeof(reset), VN_PREVIEW_PLAYABLE_KIND_CONTAINER, f.rootId};
     EXPECT_EQ(VN_PREVIEW_OK, VnPreview_ResetPlayable(&reset));
 }
 
