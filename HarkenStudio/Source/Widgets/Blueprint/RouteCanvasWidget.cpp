@@ -395,8 +395,11 @@ void RouteCanvasWidget::refreshSelection()
             if (const auto entry = model.find(user)) subjects.users.push_back(*entry);
 
     view_.relation.reset();
-    if (!pulling() && !drop_ && !(subjects.selected.empty() && subjects.routes.empty() && references.empty()))
-        view_.relation = relateRoutes(model, subjects);
+    if (!pulling() && !drop_ && !(subjects.selected.empty() && subjects.routes.empty() && references.empty())) {
+        auto& lit = view_.relation.emplace(relateRoutes(model, subjects)).entries;
+        for (size_t entry = 0; entry < lit.size(); ++entry) // what is folded away is lit where it is shown
+            if (const auto shown = view_.listing.shownAs[entry]; shown && lit[entry]) lit[*shown] = true;
+    }
     for (const auto& [object, fields] : busFields_)
         fields->setOpacity(view_.relation && !view_.relation->entries[*model.find(object)] ? kRouteDimmed : 1.0);
     viewport()->update();

@@ -14,7 +14,8 @@ struct RouteSubjects
 // What belongs to the ways sound takes through the subjects, all the way to the Master Bus.
 struct RouteRelation
 {
-    std::vector<bool> entries; // including what the related objects are inside of
+    // Including what the related objects are inside of. A Bus is only related when sound passes it.
+    std::vector<bool> entries;
     std::vector<bool> routes;
     // Selected objects, whatever they contain; objects whose sound goes to a selected Bus or through a
     // selected route; users. Buses only ever count as users.

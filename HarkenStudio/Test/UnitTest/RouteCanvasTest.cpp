@@ -275,6 +275,20 @@ TEST_F(RouteCanvasTest, NumbersTellHowManyOfWhatIsSelectedAreThere)
     EXPECT_EQ(number(master), QStringLiteral("1")) << "the Bus that uses it is folded away";
 }
 
+TEST_F(RouteCanvasTest, AFoldedBusIsLitForWhatIsInsideIt)
+{
+    auto* sender = manager.createItem(effects, QStringLiteral("Sender"), T::Bus);
+    QApplication::processEvents();
+    drag(position(layout().bus(at(sender))->output), input(reverb), Qt::AltModifier);
+    click(name(reverb));
+    const auto lit = [&](const ProjectItem* item) { return bool(canvas().view().relation->entries[at(item)]); };
+    EXPECT_TRUE(lit(sender));
+    EXPECT_FALSE(lit(effects)) << "what goes to the other Bus does not pass it";
+    click(input(effects));
+    ASSERT_FALSE(shows(sender));
+    EXPECT_TRUE(lit(effects)) << "now it stands for the one inside";
+}
+
 TEST_F(RouteCanvasTest, NamesHaveTheirRoomWhateverIsNextToThem)
 {
     auto* effect = addEffectTo(reverb);
