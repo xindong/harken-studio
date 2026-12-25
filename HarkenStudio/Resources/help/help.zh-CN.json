@@ -355,7 +355,7 @@
     },
     "blueprint.routeMode": {
       "title": "Route Mode",
-      "body": "按层级列出对象，只画通往 Bus 的 Output、Send 和 Sidechain 路由。对象上的箭头依次切换：收起、只列出有自己路由的对象、全部列出。把对象拖到另一个对象上，可移入其中。"
+      "body": "按层级列出对象，只画通往 Bus 的 Output、Send 和 Sidechain 路由。最外层对象的箭头依次切换：收起、列出里面所有有自己路由的对象、展开。把对象拖到另一个对象上，可移入其中。"
     },
     "blueprint.signalChainMode": {
       "title": "Signal Chain Mode",

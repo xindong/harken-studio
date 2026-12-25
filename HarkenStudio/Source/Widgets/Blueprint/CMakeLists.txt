@@ -31,14 +31,14 @@ add_library(harken_editor_blueprint STATIC
     BlueprintVisibilityMenu.cpp
     BlueprintConnectCommand.h
     BlueprintConnectCommand.cpp
-    BlueprintImportUtils.h
-    BlueprintImportUtils.cpp
     BlueprintFeedback.h
     BlueprintFeedback.cpp
     BlueprintMenus.h
     BlueprintMenus.cpp
     BlueprintPainting.h
     BlueprintPainting.cpp
+    BlueprintImportUtils.h
+    BlueprintImportUtils.cpp
     # S2 — drag-drop audio import: commonPrefix / snapToGrid free utilities
     # consumed by BlueprintCanvasWidget drop handling and by gtest.
     # Blueprint merge S2: BlueprintInspectorPanel.{h,cpp} removed — its

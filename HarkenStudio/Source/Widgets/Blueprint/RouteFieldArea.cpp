@@ -82,7 +82,6 @@ RouteFieldArea::RouteFieldArea(const QUuid& object, Place place, NodeContentFiel
         if (session_) session_->preview(value);
         finishEdit(true);
     });
-    connect(editor_, &NodeContentEditor::editingClosed, this, &RouteFieldArea::editingClosed);
     connect(editor_, &NodeContentEditor::contentSizeChanged, this, &RouteFieldArea::updateSize);
     refreshMetrics();
     refresh();

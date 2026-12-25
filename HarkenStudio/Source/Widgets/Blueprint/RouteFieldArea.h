@@ -56,7 +56,6 @@ public:
 
 signals:
     void editBegan();
-    void editingClosed();
     void sizeChanged();
 
 protected:

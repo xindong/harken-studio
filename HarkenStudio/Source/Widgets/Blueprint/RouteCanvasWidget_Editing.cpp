@@ -172,9 +172,8 @@ QString RouteCanvasWidget::toolTipAt(const QPoint& position, QRect& area) const
     case RoutePart::Arrow: {
         at(parts.arrow);
         const auto next = nextRouteFold(view_.model, spot->entry, view_.layout.row(spot->entry)->fold, soundsFiltered_);
-        return (next == RouteFold::Closed ? tr("Click to collapse")
-            : next == RouteFold::Routed ? tr("Click to show the objects with their own routing")
-                                        : tr("Click to expand"))
+        if (next == RouteFold::Routed) return tr("Click to show all objects with their own routing");
+        return (next == RouteFold::Closed ? tr("Click to collapse") : tr("Click to expand"))
             + QLatin1Char('\n') + tr("Hold Ctrl to apply recursively to everything inside");
     }
     case RoutePart::Audition:
@@ -515,11 +514,15 @@ void RouteCanvasWidget::toggleFold(size_t entry, bool recursive)
 {
     const auto& entries = view_.model.entries;
     const auto fold = nextRouteFold(view_.model, entry, view_.layout.row(entry)->fold, soundsFiltered_);
-    for (size_t toggled = 0; toggled < entries.size(); ++toggled) {
-        const bool together = view_.selected[entry] && view_.selected[toggled] && view_.layout.row(toggled);
-        if (toggled != entry && !together) continue;
-        for (size_t inside = toggled; inside < (recursive ? entries[toggled].end : toggled + 1); ++inside)
-            if (!entries[inside].children.empty()) folds_.layers.insert(entries[inside].key(), fold);
+    const auto takesIt = [&](size_t object) {
+        return fold == RouteFold::Routed ? canBeRouted(view_.model, object, soundsFiltered_)
+                                         : !entries[object].children.empty();
+    };
+    for (const auto& row : view_.layout.rows) {
+        const bool together = view_.selected[entry] && view_.selected[row.entry] && row.foldable;
+        if (row.entry != entry && !together) continue;
+        for (size_t object = row.entry; object < (recursive ? entries[row.entry].end : row.entry + 1); ++object)
+            if (takesIt(object)) folds_.layers.insert(entries[object].key(), fold);
     }
     saveState();
     relayoutAround(entry);

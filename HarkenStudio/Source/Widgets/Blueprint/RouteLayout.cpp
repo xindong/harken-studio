@@ -403,11 +403,6 @@ bool RouteStrand::crosses(const RouteRun& run, const QRectF& area) const
     return false;
 }
 
-QPainterPath RouteStrand::line(const RouteRun& run) const
-{
-    return trace(*this, run, {});
-}
-
 std::vector<QPainterPath> RouteStrand::lines(const std::vector<int>& strength) const
 {
     std::vector<Stop> stops(runs.size());

@@ -20,6 +20,7 @@
 #include <map>
 #include <random>
 #include <set>
+#include <string>
 
 namespace {
 
@@ -94,12 +95,15 @@ protected:
 
     size_t at(const ProjectItem* item) const { return *model.find(item->guid()); }
 
-    std::vector<QString> shown() const
+    // What the cards list, by depth. A + stands for an arrow.
+    std::string shown() const
     {
-        std::vector<QString> names;
+        QStringList rows;
         for (const auto& card : listing.cards)
-            for (const auto& row : card) names.push_back(QString(row.depth, QLatin1Char('-')) + model.entries[row.entry].name);
-        return names;
+            for (const auto& row : card)
+                rows.append(QString(row.depth, QLatin1Char('-')) + model.entries[row.entry].name
+                            + (row.foldable ? QStringLiteral("+") : QString()));
+        return rows.join(QLatin1Char(' ')).toStdString();
     }
 
     void fold(const ProjectItem* item, RouteFold state)
@@ -162,35 +166,43 @@ TEST_F(RouteModelTest, ArrowsDecideWhatIsListedBelow)
     auto* layer = add(nullptr, QStringLiteral("Layer"), T::Layer);
     auto* plain = add(layer, QStringLiteral("Plain"), T::Container);
     auto* group = add(layer, QStringLiteral("Group"), T::Layer);
-    add(plain, QStringLiteral("PlainSound"), T::Sound);
+    auto* sound = add(plain, QStringLiteral("Sound"), T::Sound);
     auto* deep = add(group, QStringLiteral("Deep"), T::Container);
     add(group, QStringLiteral("Other"), T::Container);
     auto* special = add(deep, QStringLiteral("Special"), T::Sound);
     setOutput(special, bus);
     rebuild();
-    const auto next = [&](ProjectItem* item, RouteFold current) { return nextRouteFold(model, at(item), current, false); };
+    const auto next = [&](ProjectItem* item, RouteFold current, bool hideSounds = false) {
+        return nextRouteFold(model, at(item), current, hideSounds);
+    };
+    const auto reveal = [&](ProjectItem* item) {
+        revealRoute(model, folds, at(item), false);
+        listing = listRoutes(model, folds, false);
+    };
 
-    EXPECT_EQ(shown(), (std::vector<QString>{QStringLiteral("Layer")}));
-    fold(layer, RouteFold::Routed);
-    EXPECT_EQ(shown(), (std::vector<QString>{QStringLiteral("Layer"), QStringLiteral("-Group"), QStringLiteral("--Deep"), QStringLiteral("---Special")}));
-    fold(deep, RouteFold::Closed);
-    EXPECT_EQ(shown(), (std::vector<QString>{QStringLiteral("Layer"), QStringLiteral("-Group"), QStringLiteral("--Deep")}));
+    EXPECT_EQ(shown(), "Layer+");
     fold(layer, RouteFold::Open);
-    EXPECT_EQ(shown(), (std::vector<QString>{QStringLiteral("Layer"), QStringLiteral("-Plain"), QStringLiteral("-Group")}));
-    EXPECT_EQ(listing.shownAs[at(special)], at(group));
+    fold(group, RouteFold::Open);
+    EXPECT_EQ(shown(), "Layer+ -Plain+ -Group+ --Deep+ --Other");
+    EXPECT_EQ(listing.shownAs[at(special)], at(deep));
+    fold(layer, RouteFold::Routed);
+    EXPECT_EQ(shown(), "Layer+ -Group --Deep ---Special") << "all of it, so nothing inside has an arrow";
+    fold(layer, RouteFold::Open);
+    EXPECT_EQ(shown(), "Layer+ -Plain+ -Group+ --Deep+ --Other") << "the way it was left";
 
     EXPECT_EQ(next(layer, RouteFold::Closed), RouteFold::Routed);
     EXPECT_EQ(next(layer, RouteFold::Routed), RouteFold::Open);
     EXPECT_EQ(next(layer, RouteFold::Open), RouteFold::Closed);
-    EXPECT_EQ(next(plain, RouteFold::Closed), RouteFold::Open);
+    EXPECT_EQ(next(group, RouteFold::Closed), RouteFold::Open) << "only the outermost has a third state";
+    EXPECT_EQ(next(layer, RouteFold::Closed, true), RouteFold::Open) << "nothing with its own routing is left";
 
-    revealRoute(model, folds, at(special), false);
-    listing = listRoutes(model, folds, false);
-    EXPECT_TRUE(listing.shows(at(special)));
-
+    fold(layer, RouteFold::Routed);
+    reveal(special);
+    EXPECT_EQ(shown(), "Layer+ -Group --Deep ---Special") << "it is listed already";
+    reveal(sound);
+    EXPECT_EQ(shown(), "Layer+ -Plain+ --Sound -Group+ --Deep+ --Other");
     listing = listRoutes(model, folds, true);
-    EXPECT_FALSE(listing.shows(at(special)));
-    EXPECT_FALSE(listing.cards.front().back().foldable) << "nothing left to open once Sounds are filtered out";
+    EXPECT_EQ(shown(), "Layer+ -Plain -Group+ --Deep --Other") << "no arrow without anything to list";
 }
 
 TEST_F(RouteModelTest, SelectionKeepsTheWholeWayThroughItLit)
@@ -387,7 +399,9 @@ TEST_F(RouteModelTest, LinesStayApartAndOffTheCardsInAnyProject)
                 const auto area = QPainterPathStroker(QPen(Qt::black, 8, Qt::SolidLine, Qt::SquareCap)).createStroke(strong);
                 for (size_t run = 0; run < drawn.size(); ++run) {
                     if (strength[run] < level) continue;
-                    const auto line = strand.line(strand.runs[run]);
+                    auto alone = strand;
+                    alone.runs = {strand.runs[run]};
+                    const auto line = alone.lines({0}).front();
                     for (int step = 0; step <= 100; ++step)
                         EXPECT_TRUE(area.contains(line.pointAtPercent(step / 100.0))) << "a line stays complete at its own strength";
                 }

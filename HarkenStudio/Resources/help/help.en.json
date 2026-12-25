@@ -355,7 +355,7 @@
     },
     "blueprint.routeMode": {
       "title": "Route Mode",
-      "body": "List objects by hierarchy and draw only the Output, Send, and Sidechain routes to Buses. The arrow on an object cycles between collapsed, only the objects with their own routing, and everything. Drag an object onto another to move it into that object."
+      "body": "List objects by hierarchy and draw only the Output, Send, and Sidechain routes to Buses. The arrow of an outermost object cycles between collapsed, all objects inside with their own routing, and expanded. Drag an object onto another to move it into that object."
     },
     "blueprint.signalChainMode": {
       "title": "Signal Chain Mode",

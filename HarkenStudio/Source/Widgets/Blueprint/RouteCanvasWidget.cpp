@@ -154,10 +154,8 @@ void RouteCanvasWidget::openProject()
     QSettings settings;
     settings.beginGroup(settingsGroup(*project));
     const auto keys = [&](const char* name) { return settings.value(QLatin1String(name)).toStringList(); };
-    const std::pair<const char*, RouteFold> folds[]{
-        {"Closed", RouteFold::Closed}, {"Routed", RouteFold::Routed}, {"Open", RouteFold::Open}};
-    for (const auto& [name, fold] : folds)
-        for (const auto& key : keys(name)) folds_.layers.insert(key, fold);
+    for (const auto& key : keys("Routed")) folds_.layers.insert(key, RouteFold::Routed);
+    for (const auto& key : keys("Open")) folds_.layers.insert(key, RouteFold::Open);
     for (const auto& key : keys("ClosedBuses")) folds_.closedBuses.insert(key);
     for (const auto& key : keys("FieldsOpen")) openedBuses_.insert(key);
     setZoomFactor(1.0);
@@ -181,14 +179,10 @@ void RouteCanvasWidget::closeProject()
 
 void RouteCanvasWidget::saveState() const
 {
-    QStringList folds[3];
-    for (auto fold = folds_.layers.cbegin(); fold != folds_.layers.cend(); ++fold)
-        folds[static_cast<int>(fold.value())].append(fold.key());
     QSettings settings;
     settings.beginGroup(settingsGroup(*ProjectManager::instance().currentProject()));
-    settings.setValue(QStringLiteral("Closed"), folds[static_cast<int>(RouteFold::Closed)]);
-    settings.setValue(QStringLiteral("Routed"), folds[static_cast<int>(RouteFold::Routed)]);
-    settings.setValue(QStringLiteral("Open"), folds[static_cast<int>(RouteFold::Open)]);
+    settings.setValue(QStringLiteral("Routed"), folds_.layers.keys(RouteFold::Routed));
+    settings.setValue(QStringLiteral("Open"), folds_.layers.keys(RouteFold::Open));
     settings.setValue(QStringLiteral("ClosedBuses"), QStringList(folds_.closedBuses.values()));
     settings.setValue(QStringLiteral("FieldsOpen"), QStringList(openedBuses_.values()));
 }

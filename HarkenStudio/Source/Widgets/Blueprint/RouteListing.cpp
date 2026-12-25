@@ -29,12 +29,15 @@ public:
         return std::move(result_);
     }
 
-    RouteFold fold(size_t entry, RouteFold above) const
+    RouteFold fold(size_t entry) const
     {
-        const auto chosen = folds_.layers.constFind(model_.entries[entry].key());
-        const auto fold = chosen != folds_.layers.cend() ? *chosen
-            : above == RouteFold::Routed ? RouteFold::Routed : RouteFold::Closed;
-        return !foldable(entry) || (fold == RouteFold::Routed && !leadsToRouting(entry)) ? RouteFold::Closed : fold;
+        const auto fold = folds_.layers.value(model_.entries[entry].key(), RouteFold::Closed);
+        return (fold == RouteFold::Routed ? canBeRouted(entry) : foldable(entry)) ? fold : RouteFold::Closed;
+    }
+
+    bool canBeRouted(size_t entry) const
+    {
+        return !model_.entries[entry].parent && leadsToRouting(entry);
     }
 
     bool listable(size_t entry) const
@@ -48,6 +51,7 @@ public:
             || (fold == RouteFold::Routed && (model_.ownsRouting(child) || leadsToRouting(child))));
     }
 
+private:
     bool leadsToRouting(size_t entry) const
     {
         for (size_t inside = entry + 1; inside < model_.entries[entry].end; ++inside)
@@ -55,7 +59,6 @@ public:
         return false;
     }
 
-private:
     bool foldable(size_t entry) const
     {
         const auto& children = model_.entries[entry].children;
@@ -64,9 +67,10 @@ private:
 
     void addRow(size_t entry, int depth, RouteFold above)
     {
-        const auto current = fold(entry, above);
+        const bool routed = above == RouteFold::Routed;
+        const auto current = routed ? RouteFold::Routed : fold(entry);
         result_.shownAs[entry] = entry;
-        result_.cards.back().push_back({entry, depth, current, foldable(entry)});
+        result_.cards.back().push_back({entry, depth, current, !routed && foldable(entry)});
         for (const size_t child : model_.entries[entry].children)
             if (lists(current, child)) addRow(child, depth + 1, current);
     }
@@ -92,31 +96,33 @@ RouteListing listRoutes(const RouteModel& model, const RouteFolds& folds, bool h
     return Lister(model, folds, hideSounds).list();
 }
 
+bool canBeRouted(const RouteModel& model, size_t entry, bool hideSounds)
+{
+    return Lister(model, {}, hideSounds).canBeRouted(entry);
+}
+
 RouteFold nextRouteFold(const RouteModel& model, size_t entry, RouteFold current, bool hideSounds)
 {
     if (current == RouteFold::Open) return RouteFold::Closed;
-    return current == RouteFold::Closed && Lister(model, {}, hideSounds).leadsToRouting(entry)
-        ? RouteFold::Routed : RouteFold::Open;
+    return current == RouteFold::Closed && canBeRouted(model, entry, hideSounds) ? RouteFold::Routed : RouteFold::Open;
 }
 
 void revealRoute(const RouteModel& model, RouteFolds& folds, size_t entry, bool hideSounds)
 {
-    std::vector<size_t> above;
-    for (auto parent = model.entries[entry].parent; parent; parent = model.entries[*parent].parent)
-        above.insert(above.begin(), *parent);
+    size_t outermost = entry;
+    std::vector<QString> above;
+    while (const auto parent = model.entries[outermost].parent) {
+        outermost = *parent;
+        above.push_back(model.entries[outermost].key());
+    }
     if (model.entries[entry].isBus()) {
-        for (const size_t bus : above) folds.closedBuses.remove(model.entries[bus].key());
+        for (const auto& bus : above) folds.closedBuses.remove(bus);
         return;
     }
     const Lister lister(model, folds, hideSounds);
-    auto fold = RouteFold::Closed;
-    for (size_t level = 0; level < above.size(); ++level) {
-        const size_t next = level + 1 < above.size() ? above[level + 1] : entry;
-        fold = lister.fold(above[level], fold);
-        if (!lister.listable(next) || lister.lists(fold, next)) continue;
-        fold = RouteFold::Open;
-        folds.layers.insert(model.entries[above[level]].key(), fold);
-    }
+    if (!lister.listable(entry)
+        || (lister.fold(outermost) == RouteFold::Routed && lister.lists(RouteFold::Routed, entry))) return;
+    for (const auto& object : above) folds.layers.insert(object, RouteFold::Open);
 }
 
 }

@@ -6,8 +6,8 @@
 
 namespace harken::studio {
 
-// What an entry under Layers lists below itself: nothing, only what leads to objects that define
-// their own routing, or everything.
+// What an entry under Layers lists below itself: nothing, everything inside that defines its own routing
+// with the way there, or its children. Routed is for a whole card, nothing inside it folds then.
 enum class RouteFold : uint8_t { Closed, Routed, Open };
 
 // What the user switched, by RouteEntry::key().
@@ -38,6 +38,9 @@ struct RouteListing
 };
 
 RouteListing listRoutes(const RouteModel& model, const RouteFolds& folds, bool hideSounds);
+
+// Only the outermost entry can, and only while there is something to list.
+bool canBeRouted(const RouteModel& model, size_t entry, bool hideSounds);
 
 RouteFold nextRouteFold(const RouteModel& model, size_t entry, RouteFold current, bool hideSounds);
 

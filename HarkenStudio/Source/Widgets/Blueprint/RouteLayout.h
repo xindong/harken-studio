@@ -51,8 +51,7 @@ struct RouteStrand
     QRectF bounds() const;
     qreal distance(const RouteRun& run, const QPointF& point) const;
     bool crosses(const RouteRun& run, const QRectF& area) const;
-    QPainterPath line(const RouteRun& run) const;
-    // The same lines without drawing anything twice: a run ends where one at least as strong takes over.
+    // One line for each run, without drawing anything twice: it ends where one at least as strong takes over.
     std::vector<QPainterPath> lines(const std::vector<int>& strength) const;
 };
 
