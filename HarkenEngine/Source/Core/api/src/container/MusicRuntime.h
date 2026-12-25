@@ -176,7 +176,6 @@ struct EngineMusicTree : EngineMusicSource {
     // Public positions count from the original downbeat's pickup, even after a seek.
     std::int64_t contentStart = 0;
     std::uint64_t failureAt = music::forever;
-    std::uint64_t stopFadeFrames = 0;
     // A replacement is published before its effective frame. Earlier
     // starts still belong to this transport until their receipts arrive.
     std::uint64_t replacedAt = 0;
@@ -211,6 +210,7 @@ struct EngineMusicTree : EngineMusicSource {
     std::uint32_t nextOrdinal = 0;
     bool selectionsReserved = false;
     bool activated = false;
+    bool audioStopIssued = false;
     bool failed = false;
     bool cancelled = false;
 #if HARKEN_ENGINE_DEV

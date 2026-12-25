@@ -3151,6 +3151,20 @@ VnResult PublishIndependent(harken::Engine& engine, harken::EnginePlayableServic
     return VN_OK;
 }
 
+void StopTreeAudio(Tree& tree, U64 frame, bool fade) noexcept {
+    if (tree.audioStopIssued || !tree.activated) return;
+    tree.audioStopIssued = true;
+    // Only the mixer knows when it consumed Stop. Do not race its fade
+    // with a second deadline based on the last control-side block count.
+    // A paused transport has no more samples to advance a voice ramp.
+    const auto fadeLimit = !fade ? frame :
+        tree.plan.paused ? std::max(frame, tree.pausedMixFrame) : mu::forever;
+    for (const auto& op : tree.operations)
+        if (op->published && !op->retired) StopMusicOperation(*op, frame, fadeLimit);
+}
+
+// ObserveMusicAudio must collect the completed block's Sync receipts
+// before the service closes the journal and releases selection history.
 void CancelTree(harken::Engine& engine, Tree& tree, U64 frame) noexcept {
     if (tree.cancelled) return;
     music_log::End(*engine.musicSession, tree, frame, music_log::Cause::Stop);
@@ -3162,9 +3176,7 @@ void CancelTree(harken::Engine& engine, Tree& tree, U64 frame) noexcept {
     tree.pendingRevision.reset();
     tree.sourceWork.reset();
     tree.proposal.reset();
-    const auto fadeEnd = SaturatingAdd(frame, tree.stopFadeFrames);
-    for (const auto& op : tree.operations)
-        if (op->published && !op->retired) StopMusicOperation(*op, frame, fadeEnd);
+    StopTreeAudio(tree, frame, false);
     for (auto& leaf : tree.leaves)
         if (!leaf->installed && leaf->media) leaf->media->Cancel();
     ReleaseMusicHistory(tree, engine.musicSession->history);
@@ -3172,9 +3184,10 @@ void CancelTree(harken::Engine& engine, Tree& tree, U64 frame) noexcept {
 
 } // namespace
 
-void SetMusicStopFade(harken::EnginePlayableServiceRow& row, U64 frames) noexcept {
+void StopMusicTree(harken::Engine& engine, harken::EnginePlayableServiceRow& row, bool fade) noexcept {
     if (!row.scheduleAggregate || !row.scheduleAggregate->musicTree) return;
-    if (auto& tree = row.scheduleAggregate->musicTree->tree) tree->stopFadeFrames = frames;
+    if (auto& tree = row.scheduleAggregate->musicTree->tree)
+        StopTreeAudio(*tree, engine.mixer.BlocksRendered() * engine.config.blockFrames, fade);
 }
 
 VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceRow& row,

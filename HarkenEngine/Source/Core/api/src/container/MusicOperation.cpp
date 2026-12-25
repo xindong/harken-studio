@@ -466,8 +466,8 @@ void AttachEvent(Tree& tree, const mu::Event& event, U64 now, U64 through) {
 }
 } // namespace
 
-void StopMusicOperation(Op& op, U64 frame, U64 fadeEnd) noexcept {
-    if (fadeEnd > frame && !op.bindings.empty()) {
+void StopMusicOperation(Op& op, U64 frame, U64 fadeLimit) noexcept {
+    if (fadeLimit > frame && !op.bindings.empty()) {
         // Compete with BeginQuantum's target claim. EndQuantum publishes
         // firstRendered too late to distinguish an in-flight start from a future one.
         const bool claimed = op.audio.DisarmTarget(op.desc.key) == VN_IN_USE && op.audio.Receipt().locked;
@@ -475,9 +475,9 @@ void StopMusicOperation(Op& op, U64 frame, U64 fadeEnd) noexcept {
         // Its own entry will prevent an unclaimed voice from starting.
         if (claimed || std::any_of(op.bindings.begin(), op.bindings.end(), [](const auto& binding) {
                 return binding.role != mu::MusicVoiceRole::Target;
-            })) frame = fadeEnd;
+            })) frame = fadeLimit;
     }
-    (void)op.audio.Stop(op.desc.key, frame);
+    if (frame != mu::forever) (void)op.audio.Stop(op.desc.key, frame);
 }
 
 bool MusicLeafIncluded(const mu::TreePlan& plan, const mu::PlannedLeaf& leaf, U64 through) noexcept {

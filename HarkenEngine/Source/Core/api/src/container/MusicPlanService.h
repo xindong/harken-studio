@@ -37,7 +37,7 @@ bool EarlierMusicNeedsCapacity(const harken::Engine& engine, std::uint64_t frame
 bool MusicHoldsAllVoicesThrough(const harken::Engine& engine, std::uint64_t frame) noexcept;
 std::uint64_t MusicPublicationCutoff(harken::Engine& engine, std::uint64_t observed,
     std::uint64_t requested) noexcept;
-void SetMusicStopFade(harken::EnginePlayableServiceRow& row, std::uint64_t frames) noexcept;
+void StopMusicTree(harken::Engine& engine, harken::EnginePlayableServiceRow& row, bool fade) noexcept;
 VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     std::uint64_t frame, bool cancelling) noexcept;
 VnResult PublishMusicTree(harken::Engine& engine, harken::EnginePlayableServiceRow& row,

@@ -8,7 +8,7 @@ VnResult PublishMusicReplacement(harken::Engine& engine,
     const std::vector<harken::EngineMusicTree*>& trees,
     std::span<const harken::music::MusicAudioStop> stops, std::uint64_t at) noexcept;
 void ActivateMusicTree(harken::EngineMusicTree& tree) noexcept;
-void StopMusicOperation(harken::EngineMusicOperation& op, std::uint64_t frame, std::uint64_t fadeEnd) noexcept;
+void StopMusicOperation(harken::EngineMusicOperation& op, std::uint64_t frame, std::uint64_t fadeLimit) noexcept;
 VnResult PrepareMusicSeek(harken::Engine& engine, harken::EngineMusicTree& old, harken::MusicSeekRoot& root,
     harken::music::SelectionHistory& history, std::uint64_t position, std::uint64_t at, bool& waiting);
 VnResult MaterializeMusicSeek(harken::Engine& engine, harken::MusicSeekRoot& root,

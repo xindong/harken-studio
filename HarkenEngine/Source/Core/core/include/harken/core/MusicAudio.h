@@ -213,6 +213,9 @@ public:
     void Cancel(MusicAudioPublication& ticket) noexcept;
     VnResult Retire(MusicAudioOperation& operation) noexcept;
     void Collect() noexcept;
+    // After disarming future entries, a claimed target owns a voice fade
+    // even if its first quantum has not yet published a receipt.
+    bool TargetClaimed(VnVoiceHandle render) const noexcept;
     // Each live transport must keep at least one operation published. A
     // rejected batch leaves all current clocks and earlier requests intact.
     VnResult ScheduleTransport(std::span<MusicTransport* const> transports,

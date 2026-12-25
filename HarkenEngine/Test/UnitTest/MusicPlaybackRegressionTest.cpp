@@ -6,6 +6,16 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
+#include <thread>
+
+#if defined(HARKEN_TEST_PACK_RESOURCE_OBSERVATION)
+namespace harken::detail {
+void SetMusicStartedHookForTest(void (*hook)(void*), void* context) noexcept;
+}
+#endif
+
 namespace {
 using namespace harkentest::musichost;
 
@@ -125,6 +135,8 @@ TEST(MusicPlaybackRegression, StopBetweenClaimAndReceiptFadesTheSourceAndBlocksT
     EXPECT_EQ(forever, receipt.firstRendered.load());
     harken_api::StopMusicOperation(entry, 0, 24);
     harken_api::StopMusicOperation(transition, 0, 24);
+    EXPECT_TRUE(queue.TargetClaimed(playing));
+    EXPECT_FALSE(queue.TargetClaimed(future));
     queue.EndQuantum();
 
     queue.BeginQuantum(16, 16);
@@ -143,6 +155,114 @@ TEST(MusicPlaybackRegression, StopBetweenClaimAndReceiptFadesTheSourceAndBlocksT
     EXPECT_EQ(forever, transition.audio.Receipt().targetStarted);
     EXPECT_EQ(VN_OK, queue.Retire(entry.audio));
     EXPECT_EQ(VN_OK, queue.Retire(transition.audio));
+}
+
+#if defined(HARKEN_TEST_PACK_RESOURCE_OBSERVATION)
+void StopAfterCommandCut(bool firstBlock) {
+    Host host;
+    ScoreBuilder score(host.pack);
+    host.pack.rootId = score.Loop(score.Part(.25f, .25f, 4)).stableId;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    auto& engine = *session.Engine();
+    ASSERT_EQ(1u, engine.musicSession->trees.size());
+    const auto& tree = *engine.musicSession->trees.front();
+    ASSERT_NO_FATAL_FAILURE(host.Render(static_cast<unsigned>(tree.base / block) + (firstBlock ? 0 : 4)));
+
+    // Hold the actual host callback after the input cut and target claim,
+    // but before the first Start event reaches the voice cascade.
+    struct Barrier {
+        std::atomic<bool> entered{}, resume{}, done{};
+        bool timedOut = false;
+    } barrier;
+    harken::detail::SetMusicStartedHookForTest([](void* context) {
+        auto& b = *static_cast<Barrier*>(context);
+        b.entered.store(true, std::memory_order_release);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!b.resume.load(std::memory_order_acquire)) {
+            if (std::chrono::steady_clock::now() >= until) {
+                b.timedOut = true;
+                break;
+            }
+            std::this_thread::yield();
+        }
+    }, &barrier);
+    VnResult rendered = VN_DEVICE_ERROR;
+    std::thread audio([&] {
+        rendered = Vn_RenderHostOutput(host.output.data(), block, 2);
+        barrier.done.store(true, std::memory_order_release);
+    });
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!barrier.entered.load(std::memory_order_acquire) && !barrier.done.load(std::memory_order_acquire) &&
+           std::chrono::steady_clock::now() < until) std::this_thread::yield();
+    const bool entered = barrier.entered.load(std::memory_order_acquire);
+    if (entered) {
+        EXPECT_EQ(VN_OK, Vn_StopActionFiring(host.firing, 1));
+        EXPECT_EQ(VN_OK, Vn_Update());
+    }
+    barrier.resume.store(true, std::memory_order_release);
+    audio.join();
+    harken::detail::SetMusicStartedHookForTest(nullptr, nullptr);
+    ASSERT_TRUE(entered);
+    ASSERT_FALSE(barrier.timedOut);
+    ASSERT_EQ(VN_OK, rendered);
+    EXPECT_FLOAT_EQ(.25f, host.output.back());
+    const auto next = host.pcm.size();
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    // Stop was queued after the current cut. All 48 ramp samples must
+    // begin at the next callback, even for a newly claimed voice.
+    for (unsigned i = 0; i < 48; ++i)
+        EXPECT_NEAR(.25f * (47 - i) / 48.f, host.pcm[next + i], .00001f) << i;
+    EXPECT_EQ(host.pcm.size(), host.Onset(next + 48));
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_CANCELLED));
+    EXPECT_TRUE(engine.musicSession->trees.empty());
+}
+
+TEST(MusicPlaybackRegression, ShortStopAfterTheCommandCutStartsOnTheNextBlock) {
+    StopAfterCommandCut(false);
+}
+
+TEST(MusicPlaybackRegression, ShortStopAfterTheFirstClaimPreservesTheWholeRamp) {
+    StopAfterCommandCut(true);
+}
+#endif
+
+TEST(MusicPlaybackRegression, StopWithFadeDisarmsTheUnheardFirstEntry) {
+    Host host;
+    ScoreBuilder score(host.pack);
+    host.pack.rootId = score.Loop(score.Part(.25f, .25f, 4)).stableId;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_EQ(VN_OK, Vn_StopActionFiring(host.firing, 1000));
+    ASSERT_NO_FATAL_FAILURE(host.Render(32));
+    EXPECT_EQ(0u, host.Audible());
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_CANCELLED));
+    EXPECT_TRUE(session.Engine()->musicSession->trees.empty());
+}
+
+TEST(MusicPlaybackRegression, StopWithFadeReleasesAnAlreadyPausedVoice) {
+    Host host;
+    ScoreBuilder score(host.pack);
+    host.pack.rootId = score.Loop(score.Part(.25f, .25f, 4)).stableId;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    ASSERT_LT(host.Onset(), host.pcm.size());
+    VnMusicActionControlV1 request{sizeof(request)};
+    request.firing = host.firing;
+    request.command = VN_MUSIC_ACTION_PAUSE;
+    VnMusicActionStatusV1 status{sizeof(status)};
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&request, &status));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(status.effectiveMixFrame + block));
+    const auto stopped = host.pcm.size();
+    ASSERT_EQ(VN_OK, Vn_StopActionFiring(host.firing, 1000));
+    ASSERT_NO_FATAL_FAILURE(host.Render(32));
+    EXPECT_EQ(host.pcm.size(), host.Onset(stopped));
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_CANCELLED));
+    EXPECT_TRUE(session.Engine()->musicSession->trees.empty());
 }
 
 enum class StopVia { Firing, All, Emitter, Step };

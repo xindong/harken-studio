@@ -267,6 +267,8 @@ struct MusicAudioQueue::Snapshot {
     std::vector<MusicVoicePart> parts;
     std::vector<MusicAudioOperation*> removed;
     std::unique_ptr<Snapshot> retired;
+
+    MusicVoiceView View(VnVoiceHandle render) const noexcept;
 };
 
 MusicAudioQueue::MusicAudioQueue() noexcept = default;
@@ -597,15 +599,29 @@ void MusicAudioQueue::BeginQuantum(Frame first, std::uint32_t frames, CheckStart
     }
 }
 
-MusicVoiceView MusicAudioQueue::View(VnVoiceHandle render) const noexcept {
-    if (!current_) return {};
-    const auto& parts = current_->parts;
+MusicVoiceView MusicAudioQueue::Snapshot::View(VnVoiceHandle render) const noexcept {
     const auto first = std::lower_bound(parts.begin(), parts.end(), render,
         [](const auto& part, VnVoiceHandle h) { return part.binding->render < h; });
     if (first == parts.end() || first->binding->render != render) return {};
     const auto last = std::upper_bound(first, parts.end(), render,
         [](VnVoiceHandle h, const auto& part) { return h < part.binding->render; });
     return {&*first, static_cast<std::uint32_t>(last - first)};
+}
+
+bool MusicAudioQueue::TargetClaimed(VnVoiceHandle render) const noexcept {
+    // Read only immutable binding identities and the atomic claim. The
+    // mixer can still be writing quantum scratch in this snapshot.
+    if (!owned_) return false;
+    const auto view = owned_->View(render);
+    for (std::uint32_t i = 0; i < view.count; ++i) {
+        const auto& part = view.parts[i];
+        if (part.binding->role == MusicVoiceRole::Target && part.q->op->gate_.load() == claimed) return true;
+    }
+    return false;
+}
+
+MusicVoiceView MusicAudioQueue::View(VnVoiceHandle render) const noexcept {
+    return current_ ? current_->View(render) : MusicVoiceView{};
 }
 
 void MusicVoiceView::Window(Frame& begin, Frame& end, bool& terminal, bool* natural) const noexcept {
