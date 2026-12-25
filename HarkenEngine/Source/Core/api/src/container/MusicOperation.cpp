@@ -311,6 +311,17 @@ VnResult CarrySourceFade(Tree& tree, Op& next, const Op& previous, U64 now) {
     return VN_OK;
 }
 
+// An early Queue fade can already own the sync before the target clip
+// enters the planning window. Keep that publication immutable and give
+// the later voice and its Start receipt the same independent entry.
+Op& TargetOperation(Tree& tree, const mu::Attempt& attempt, U64 at, mu::InstanceId instance, bool atLock) {
+    if (atLock) {
+        auto& transition = Operation(tree, attempt, Purpose::Transition, at);
+        if (!transition.published) return transition;
+    }
+    return Operation(tree, attempt, Purpose::Entry, at, instance);
+}
+
 VnResult StageEntry(Tree& tree, const mu::PlannedLeaf& planned, U64 now, bool included) {
     auto* leaf = FindMember(tree, planned);
     if (!leaf || leaf->installed || !leaf->binding.render) return VN_OK;
@@ -333,8 +344,7 @@ VnResult StageEntry(Tree& tree, const mu::PlannedLeaf& planned, U64 now, bool in
         if (status != VN_OK) return status;
     }
     if (need.required.first < now) return VN_BACKPRESSURE;
-    auto& op = Operation(tree, need.attempt, atLock ? Purpose::Transition : Purpose::Entry,
-                         need.required.first, need.instance);
+    auto& op = TargetOperation(tree, need.attempt, need.required.first, need.instance, atLock);
     if (op.published) return VN_STALE_HANDLE;
     if (previous) {
         op.replaces = previous;
@@ -433,9 +443,9 @@ void AttachEvent(Tree& tree, const mu::Event& event, U64 now, U64 through) {
     // the old sync event for a possible withdrawal. Never recreate that entry.
     if (useTransition && (LockFrame(*change) < now || !RetainedTarget(tree.plan, *change))) return;
     if (event.frame >= through && !useTransition) return;
-    const auto purpose = useTransition ? Purpose::Transition : start ? Purpose::Entry : Purpose::Clock;
-    auto& op = Operation(tree, event.attempt, purpose, useTransition ? LockFrame(*change) : event.frame,
-                         event.instance);
+    auto& op = start ? TargetOperation(tree, event.attempt, event.frame, event.instance, useTransition)
+                     : Operation(tree, event.attempt, useTransition ? Purpose::Transition : Purpose::Clock,
+                                 useTransition ? LockFrame(*change) : event.frame, event.instance);
     if (event.kind == mu::EventKind::HardStop && !op.published) {
         for (const auto& member : tree.leaves) {
             const auto& need = member->planned.need;

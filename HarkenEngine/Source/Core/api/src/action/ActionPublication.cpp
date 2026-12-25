@@ -3666,6 +3666,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         row.controlLifecycle = harken::PlayableControlLifecycle::Cancelling;
         row.phase = harken::EnginePlayableStartPhase::Cancelling;
         row.pendingFutureCount = 0;
+        SetMusicStopFade(row, scratch.silenceFrame - scratch.fadeStartFrame);
         if (scratch.commandCount == 0) (void)AbortTimelineArm(engine, row.arm);
         for (std::uint32_t commandIndex = 0;
              commandIndex < scratch.commandCount; ++commandIndex) {

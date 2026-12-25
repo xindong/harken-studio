@@ -527,6 +527,35 @@ void DiscardUnpublishedTrees(harken::EngineMusicSession& session) noexcept {
 }
 } // namespace
 
+// A cold Action can materialize after the normal child service pass. Both
+// timeline and variable publication must leave its first page writable until
+// the installed voices have been acknowledged and filed by the logic thread.
+std::uint64_t LimitMusicStartPublication(const harken::Engine& engine, U64 through) noexcept {
+    if (!engine.musicSession) return through;
+    const auto cutoff = engine.timelinePool.PublishCutoffFrame();
+    if (through <= cutoff) return through;
+    const auto quantum = engine.timelinePool.QuantumFrames();
+    for (const auto& tree : engine.musicSession->trees) {
+        if (!tree->activated || tree->cancelled || tree->failed || tree->base < cutoff || tree->base >= through)
+            continue;
+        for (const auto& leaf : tree->leaves) {
+            if (!leaf->child || leaf->withdrawn) continue;
+            const auto& ref = leaf->child->service;
+            if (!ref.Valid() || ref.token.slot >= engine.playableServices.size()) continue;
+            const auto& row = engine.playableServices[ref.token.slot];
+            if (row.phase != harken::EnginePlayableStartPhase::AwaitingArmAck ||
+                row.startFrame < cutoff || row.startFrame >= through || row.identity != ref.token ||
+                row.ownerInstance != ref.owner || row.ownerEpoch != ref.epoch || row.quarantined ||
+                row.invocationGeneration != ref.invocationGeneration || !row.InvocationValid() ||
+                !engine.playablePartitions.Owns(row.partition, ref.token)) continue;
+            const auto* arm = engine.timelineArms.Resolve(row.arm);
+            if (arm && !arm->parentGroup.Valid() && !arm->finalSourcePublicationIssued)
+                through = row.startFrame - row.startFrame % quantum;
+        }
+    }
+    return through;
+}
+
 // The publication lead forecasts new work. A known music cut can still
 // use an unpublished page beyond the quantum currently owned by the mixer.
 std::uint64_t FirstWritableMusicFrame(const harken::Engine& engine) noexcept {
@@ -2666,7 +2695,9 @@ VnResult PlanNext(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
             tree.locating = std::move(locating);
             ReleaseObsoleteLookups(tree);
         }
-    } else if (mu::SelectionNeedsRefresh(tree.plan, history)) {
+    } else if (mu::SelectionNeedsRefresh(tree.plan, history, service.through)) {
+        // A pickup can forecast a draw beyond the prior service window.
+        // Revalidate it against intervening draws as it enters this window.
         result = mu::RefreshSelections(inputs.Reader(), tree.plan, service, history, pending->plan);
     } else {
         result = mu::Advance(inputs.Reader(), tree.plan, service, history, pending->plan);
@@ -3113,14 +3144,25 @@ void CancelTree(harken::Engine& engine, Tree& tree, U64 frame) noexcept {
     tree.pendingRevision.reset();
     tree.sourceWork.reset();
     tree.proposal.reset();
-    for (const auto& op : tree.operations)
-        if (op->published && !op->retired) (void)op->audio.Stop(op->desc.key, frame);
+    for (const auto& op : tree.operations) {
+        if (!op->published || op->retired) continue;
+        // VoicePool owns the fade. Keep the music gate open for sounding
+        // voices only. Future entries and clocks must stop immediately.
+        const bool playing = tree.stopFadeFrames && std::any_of(op->members.begin(), op->members.end(),
+            [](const auto* leaf) { return leaf->receipt.firstRendered.load(std::memory_order_acquire) != mu::forever; });
+        (void)op->audio.Stop(op->desc.key, playing ? SaturatingAdd(frame, tree.stopFadeFrames) : frame);
+    }
     for (auto& leaf : tree.leaves)
         if (!leaf->installed && leaf->media) leaf->media->Cancel();
     ReleaseMusicHistory(tree, engine.musicSession->history);
 }
 
 } // namespace
+
+void SetMusicStopFade(harken::EnginePlayableServiceRow& row, U64 frames) noexcept {
+    if (!row.scheduleAggregate || !row.scheduleAggregate->musicTree) return;
+    if (auto& tree = row.scheduleAggregate->musicTree->tree) tree->stopFadeFrames = frames;
+}
 
 VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     std::uint64_t frame, bool cancelling) noexcept try {

@@ -327,7 +327,7 @@ VnResult Pause(const TreePlan&, U64 now, TreePlan&) noexcept;
 VnResult Resume(const TreePlan&, U64 now, TreePlan&) noexcept;
 VnResult Stop(const TreePlan&, U64 now, TreePlan&) noexcept;
 VnResult ReserveSelections(const TreePlan&, SelectionHistory&) noexcept;
-bool SelectionNeedsRefresh(const TreePlan&, const SelectionHistory&) noexcept;
+bool SelectionNeedsRefresh(const TreePlan&, const SelectionHistory&, U64 through = 0) noexcept;
 VnResult RefreshSelections(const ReadContext&, const TreePlan&, Service,
                            const SelectionHistory&, TreePlan&) noexcept;
 void AbandonSelections(const Attempt&, SelectionHistory&, U64 atOrAfter = 0) noexcept;

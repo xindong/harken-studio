@@ -162,6 +162,7 @@ void TimelineServiceCoordinator::Service() {
         harken::RuntimeDueTime<harken::RuntimeFrameClock> pendingPass{};
         if (engine_.scheduleAggregateDue.Peek(&pendingAggregate, &pendingPass))
             blockingFrame = std::min(blockingFrame, pendingPass.value);
+        desiredCutoff = LimitMusicStartPublication(engine_, desiredCutoff);
         const std::uint64_t safeCutoff =
             blockingFrame == UINT64_MAX
                 ? desiredCutoff

@@ -16,6 +16,7 @@
 #include "../action/DeferredExecution.h"
 #include "../action/EntryOwnership.h"
 #include "../container/ContainerEntry.h"
+#include "../container/MusicPlanService.h"
 #include "../container/PendingVariableControl.h"
 #include "../container/QueueContinuation.h"
 #include "../container/QueuePlayback.h"
@@ -1371,6 +1372,9 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         row->controlReason = PlayableControlReason::StopRequested;
         row->controlLifecycle = PlayableControlLifecycle::Cancelling;
     }
+    if (row->scheduleAggregate && row->scheduleAggregate->musicTree)
+        harken_api::SetMusicStopFade(*row,
+            (static_cast<std::uint64_t>(fadeMs) * engine.config.mixRate.SampleRate() + 999) / 1000);
     row->phase = EnginePlayableStartPhase::Cancelling;
     row->pendingFutureCount = 0;
     row->variableControlDiscreteSilent = false;

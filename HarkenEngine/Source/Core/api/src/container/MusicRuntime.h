@@ -174,6 +174,7 @@ struct EngineMusicTree : EngineMusicSource {
     std::vector<std::unique_ptr<EngineMusicOperation>> operations;
     std::uint64_t base = 0, through = 0, lastObserved = 0;
     std::uint64_t failureAt = music::forever;
+    std::uint64_t stopFadeFrames = 0;
     // A replacement is published before its effective frame. Earlier
     // starts still belong to this transport until their receipts arrive.
     std::uint64_t replacedAt = 0;

@@ -27,6 +27,7 @@ VnResult ControlMusicAction(harken::Engine& engine, const VnMusicActionControlV1
 VnResult ReserveInitialMusicAudio(ImmediateActionPlan& plan) noexcept;
 void CommitInitialMusicAudio(ImmediateActionPlan& plan) noexcept;
 void ObserveMusicAudio(harken::Engine& engine) noexcept;
+std::uint64_t LimitMusicStartPublication(const harken::Engine& engine, std::uint64_t through) noexcept;
 std::uint64_t FirstWritableMusicFrame(const harken::Engine& engine) noexcept;
 std::uint64_t RetryMusicInstallFrame(const harken::Engine& engine,
     const harken::EnginePlayableServiceRow& parent, const harken::EngineScheduleAggregateChild& child,
@@ -36,6 +37,7 @@ bool EarlierMusicNeedsCapacity(const harken::Engine& engine, std::uint64_t frame
 bool MusicHoldsAllVoicesThrough(const harken::Engine& engine, std::uint64_t frame) noexcept;
 std::uint64_t MusicPublicationCutoff(harken::Engine& engine, std::uint64_t observed,
     std::uint64_t requested) noexcept;
+void SetMusicStopFade(harken::EnginePlayableServiceRow& row, std::uint64_t frames) noexcept;
 VnResult AdvanceMusicTree(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     std::uint64_t frame, bool cancelling) noexcept;
 VnResult PublishMusicTree(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
