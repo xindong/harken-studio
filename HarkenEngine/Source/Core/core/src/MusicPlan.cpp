@@ -464,7 +464,7 @@ struct TargetWindow {
 
 VnResult Schedule(const SourceGrid& grid, Section& section, TargetWindow& target, bool stem,
                   U64 earliest, Change& change, std::optional<GainWindow>& in,
-                  std::optional<GainWindow>& out, bool mediaLate) {
+                  std::optional<GainWindow>& out, bool missedSync) {
     const auto& read = grid.read;
     const auto& rule = *change.rule.rule;
     auto previous = forever;
@@ -484,7 +484,7 @@ VnResult Schedule(const SourceGrid& grid, Section& section, TargetWindow& target
             break;
         }
         if (change.sync >= minimum) break;
-        if (!mediaLate && rule.whenLate == Late::StayOnTime && change.actualExit != ExitAt::Immediate &&
+        if (!missedSync && rule.whenLate == Late::StayOnTime && change.actualExit != ExitAt::Immediate &&
             change.sync >= earliest) {
             change.timingReason = Reason::Elastic;
             break;
@@ -1101,7 +1101,10 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     const auto targetToken = targetTree.nodes.empty() ? 0 : targetTree.nodes.front().resourceClosureToken;
     if (const auto rc = BindRevisions(read, change.rule, targetToken, change.attempt); rc != VN_OK) return rc;
     std::optional<GainWindow> in, out;
-    const auto timed = Schedule(grid, section, preview, stem, earliest, change, in, out, readyAt != 0);
+    // A delayed read may still meet the original sync. Only a missed
+    // handoff needs the full pickup on a later grid point.
+    const bool missedSync = readyAt && (!replacing || replacing->sync != change.sync || earliest > replacing->sync);
+    const auto timed = Schedule(grid, section, preview, stem, earliest, change, in, out, missedSync);
     if (timed != VN_OK) return timed;
     if (replacing && replacing->sync == change.sync && change.timingReason == Reason::None) {
         change.received = replacing->received;
@@ -1113,7 +1116,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     if (readyAt) {
         if (change.lock >= change.hardEnd || (change.source && change.sourceEnd < change.lock))
             return VN_CAPABILITY_UNAVAILABLE;
-        change.timingReason = Reason::LateMedia;
+        if (change.timingReason != Reason::Elastic) change.timingReason = Reason::LateMedia;
     }
     if (change.lock >= change.hardEnd && !stem) return VN_OK;
     const bool suppress = stem && change.lock >= section.exit;
@@ -1695,8 +1698,9 @@ VnResult Reconcile(const ReadContext& read, const TreePlan& plan, const Motive& 
     std::vector<InstanceId> listeners;
     for (const auto& i : next.instances) {
         const auto* config = detail::Config(i.node);
-        if (config && (config->mode == Mode::Blend || config->mode == Mode::Queue ||
-            (config->mode == Mode::Match && detail::Live(config)))) listeners.push_back(i.id);
+        if (config && (config->mode == Mode::Queue ||
+            ((config->mode == Mode::Match || config->mode == Mode::Blend) && config->response == Response::Live)))
+            listeners.push_back(i.id);
     }
     for (const auto id : listeners) {
         if (!motive.listeners.empty() &&

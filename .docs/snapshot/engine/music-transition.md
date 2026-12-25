@@ -21,7 +21,9 @@
 
 对无需流式准备和声部参数绑定的常驻音乐，新的按拍切换可以使用尚可写入的音频页。若 A 到 B 的交接尚未开始，改选 C 时，撤销 B 和安排 C 使用同一条可写边界。有限 Clip 内的最后一个拍点仍可交接，目标只能播放到 Clip 结束。已经发布的时间段不能回写。
 
-绑定需要参数准备时间。媒体尚未就绪时需要重新核对可用的交接点，不能用弹性淡入掩盖解码迟到。有限的 Source 无法延长到目标就绪时，应检查失败记录和资源容量。
+绑定需要参数准备时间。流式素材就绪时，如果原交接点仍可执行，Stay on Time 保留该交接点，弱起按原速播放剩余部分，只压缩交接点前的淡入。原交接点已错过时，重新寻找能容纳完整提前量的时刻。Postpone 始终保留完整提前量。有限的 Source 无法延长到目标就绪时，应检查失败记录和资源容量。
+
+Blend 选择 Fixed 时，按起播时的变量值确定各子对象的增益，之后的变量写入不改变这些增益。Live 继续响应变量。两者都不冻结独立的属性 Binding。
 
 对于定时播放，若先前的流已结束但工作线程仍在释放槽位，引擎可在原定安装截止时间内收到释放通知后重试。槽位仍被活动流占用时，容量不足仍可能返回 VN_NO_STREAM。验收时同时核对 Vn_QueryActionStep 的结果和首个非静音采样帧。
 
@@ -31,7 +33,7 @@
 
 - 嵌套按音乐树的实际路径、选择工作量、并发实例和声部预算核验。不要把旧表的默认 8 层作为 V22 的编辑限制。区分缺少功能 VN_CAPABILITY_UNAVAILABLE、容量不足 VN_PACK_RESIDENT_CAPACITY 和暂时无法提交 VN_BACKPRESSURE。
 - 兼容的试听修订保留已经排定的交接和正在播放的实例。后续交接读取新规则，新实例读取新内容。
-- Vn_ControlMusicAction 和 Unity 的 ActionFiring.ControlMusic 控制整组播放。暂停冻结逻辑时间，恢复后继续。Seek 使旧的待执行交接失效，按当前位置和变量重新定位。Stop 结束持续监听的 Match Live 和 Live By Region。
+- Vn_ControlMusicAction 和 Unity 的 ActionFiring.ControlMusic 控制整组播放。暂停冻结逻辑时间，恢复后继续。Query 和 Seek 的 positionFrame 都从该音乐内容的起点计数，包含弱起。Seek 使旧的待执行交接失效，按指定位置和变量重新定位。Stop 结束持续监听的 Match Live 和 Live By Region。
 
 ## 如何核对一次切换
 

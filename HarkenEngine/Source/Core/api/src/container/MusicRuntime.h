@@ -173,6 +173,8 @@ struct EngineMusicTree : EngineMusicSource {
     std::vector<std::shared_ptr<EngineMusicTree>> retiring;
     std::vector<std::unique_ptr<EngineMusicOperation>> operations;
     std::uint64_t base = 0, through = 0, lastObserved = 0;
+    // Public positions count from the original downbeat's pickup, even after a seek.
+    std::int64_t contentStart = 0;
     std::uint64_t failureAt = music::forever;
     std::uint64_t stopFadeFrames = 0;
     // A replacement is published before its effective frame. Earlier

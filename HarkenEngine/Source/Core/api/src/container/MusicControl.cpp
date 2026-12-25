@@ -251,7 +251,9 @@ void Describe(const Tree& tree, const Tree& control, U64 frame, VnMusicActionSta
     out.effectiveMixFrame = control.controlAt;
     out.transportGeneration = tree.plan.origin.identity.transport;
     const auto clock = tree.transport.ToLogicalFrame(frame);
-    out.positionFrame = static_cast<U64>(std::max<mu::I64>(0, tree.plan.origin.position));
+    const auto& origin = tree.plan.origin;
+    out.positionFrame = origin.mode == mu::StartMode::Position ?
+        static_cast<U64>(origin.position - tree.contentStart) : 0;
     if (clock > tree.base) out.positionFrame += clock - tree.base;
 }
 } // namespace
