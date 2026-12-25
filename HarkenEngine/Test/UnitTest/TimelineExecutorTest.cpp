@@ -8,6 +8,7 @@
 #include "harken/abi/TimelineStopContract.h"
 #include "harken/core/TimelineProgram.h"
 #include "harken/core/TimelineRuntimeInstall.h"
+#include "harken/render/SignalRenderPlan.h"
 #include "harken/param/ParamTargets.h"
 #include "PlayableRuntime.h"
 
@@ -4391,6 +4392,435 @@ TEST(TimelineExecutor, TimelineArenaAdmissionUsesCascadeEstimator) {
     EXPECT_EQ(engine->voices.ScratchBytesBeforeTimeline(256), 0u);
     EXPECT_EQ(engine->voices.TimelineScratchBytes(256), 0u);
     EXPECT_TRUE(engine->voices.AdmitTimelineQuantum(0, 256));
+}
+
+enum class ScratchRouting { None, Unrelated, Dynamic, AfterFade, DynamicAfterFade };
+
+void CheckStereoScratchHandoff(ScratchRouting routing) {
+    using namespace harken;
+    auto config = TimelineConfig(1, 256, 48000);
+    config.maxParkedVoices = 1;
+    config.audibilityParkEnabled = 1;
+    config.voiceStealPolicy = 1;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    const std::vector<float> samples(4096, .25f);
+    auto sound = harkentest::ObjectId(1);
+    const auto desc = harkentest::MonoDesc(samples, 48000);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(sound, &desc));
+    auto play = harkentest::MakePlayDesc(sound);
+    VnVoiceHandle raw{}, original{}, next{};
+    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &raw));
+    engine.nullBackend.Pump(1);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    engine.ledger.ForEachResource([&](auto source, auto...) { original = source; });
+    ASSERT_TRUE(engine.voices.CanYieldRender(original));
+    const bool terminal = routing == ScratchRouting::AfterFade || routing == ScratchRouting::DynamicAfterFade;
+    const bool dynamic = routing == ScratchRouting::Dynamic || routing == ScratchRouting::DynamicAfterFade;
+    const bool member = terminal || dynamic;
+    const auto soundId = harkentest::ObjectId(2);
+    auto stereo = engine.registry.Lookup(sound);
+    stereo.channelCount = 2;
+    stereo.channels[1] = stereo.channels[0];
+    ASSERT_EQ(VN_OK, engine.voices.Play(stereo, 0, 1, 0, false, 0, 0, 0,
+        ResolvePanGains(engine.config.mixChannelLayout, 0), 0, stereo.frames, 1,
+        ResampleProfile::LegacyCompatibility, &next, 1, UINT32_MAX, 0, false, 0, 1,
+        true, true, {}, {original, false, terminal}));
+    if (member) {
+        PlaybackPathRow path{};
+        path.rowKind = ResolvedPlayablePathRowKindV1::Definition;
+        path.contentPropertyKind = playableproperties::ContentPropertyKindV1::Sound;
+        path.stableId = soundId;
+        path.propertyFingerprint = 1;
+        ASSERT_TRUE(engine.voices.BindPreparedSignalPath(next, {&path, 1}));
+    }
+    engine.voices.ApplyPlay(next, next, 0, 1);
+    auto* first = engine.voices.Resolve(original);
+    auto* second = engine.voices.Resolve(next);
+    const auto before = first->resampler.SourceFrame();
+    std::array<SignalRenderNodeInput, 2> nodes{};
+    nodes[0].kind = SignalEndpointKindV1::Sound;
+    nodes[0].stableId = soundId;
+    nodes[1].kind = dynamic ? SignalEndpointKindV1::Bus : SignalEndpointKindV1::Sound;
+    nodes[1].stableId = harkentest::ObjectId(3);
+    nodes[1].busIndex = 0;
+    nodes[1].receiver = true;
+    const std::array relations{SignalConnectionInput{0, 1, .05f}};
+    const std::array paths{SignalFeedbackEdge{0, 1, .05f, true}};
+    const SignalMemberProof proof{soundId, 1, {}, 0};
+    auto signals = SignalRenderPlan::Prepare({2, 256, 48000, VN_CHANNEL_LAYOUT_STEREO},
+        nodes, relations, paths, {&proof, 1});
+    ASSERT_NE(nullptr, signals);
+    if (routing == ScratchRouting::None) signals.reset();
+    BlockArena arena(64 * 1024);
+    if (dynamic) signals->EnableActualRouting(engine.buses.AudioBusCount());
+    if (signals) ASSERT_TRUE(signals->BeginBlock({1, 1, 1, 1, 256, 256}));
+    // Isolate the missing dry plane, signal image or extra routing edges.
+    if (dynamic) ASSERT_TRUE(signals->ReserveRouting(engine.buses, arena, 0, 0, 0));
+    const auto availablePlanes = routing == ScratchRouting::DynamicAfterFade ? 4u : (terminal ? 2u : 1u);
+    const auto limit = arena.UsedBytes() + (1u + availablePlanes * 256u) * sizeof(float);
+    arena.Reset();
+    arena.SetCapacityForTests(static_cast<std::uint32_t>(limit));
+    auto* prior = arena.AllocFloats(1);
+    ASSERT_NE(nullptr, prior);
+    *prior = 123.f;
+    std::array<float, 256> left{}, right{};
+    float* planes[]{left.data(), right.data()};
+    const auto result = engine.voices.RenderAll(arena, planes, 256, engine.notifications,
+        1, 0, 256, signals.get(), &engine.buses);
+    ASSERT_FALSE(result.signalFailed);
+    if (signals) ASSERT_TRUE(signals->CommitBlock());
+    EXPECT_EQ(123.f, *prior);
+    ASSERT_TRUE(engine.voices.IsAlive(original));
+    EXPECT_FALSE(first->fading);
+    EXPECT_FALSE(first->displaced);
+    EXPECT_FALSE(first->virtualized);
+    EXPECT_TRUE(second->virtualized);
+    EXPECT_EQ(before + 256, first->resampler.SourceFrame());
+    EXPECT_EQ(kResampleHistoryPad, second->resampler.SourceFrame());
+    EXPECT_GT(left.front(), 0);
+    EXPECT_GT(left.back(), 0);
+    arena.RestoreCapacityForTests();
+    for (std::uint32_t block = 2; block <= (terminal ? 3u : 2u); ++block) {
+        arena.Reset();
+        left.fill(0);
+        right.fill(0);
+        if (signals) ASSERT_TRUE(signals->BeginBlock({1, 1, 1, block, block * 256, 256}));
+        const auto retry = engine.voices.RenderAll(arena, planes, 256, engine.notifications,
+            block, 0, block * 256, signals.get(), &engine.buses);
+        ASSERT_FALSE(retry.signalFailed);
+        if (signals) ASSERT_TRUE(signals->CommitBlock());
+        if (terminal && block == 2) {
+            EXPECT_TRUE(second->virtualized);
+            EXPECT_GT(left.front(), left.back());
+        }
+    }
+    if (!terminal) EXPECT_TRUE(first->virtualized);
+    EXPECT_EQ(member, second->signalMemberActive);
+    EXPECT_FALSE(second->virtualized);
+    EXPECT_EQ(256u + kResampleHistoryPad, second->resampler.SourceFrame());
+    EXPECT_GT(left.front(), 0);
+    EXPECT_GT(right.back(), 0);
+}
+
+TEST(TimelineExecutor, InsufficientStereoScratchLeavesTheMonoOwnerPlaying) {
+    CheckStereoScratchHandoff(ScratchRouting::None);
+}
+
+TEST(TimelineExecutor, UnrelatedSignalsDoNotMuteAnIncumbentWhenTheHandoffDoesNotFit) {
+    CheckStereoScratchHandoff(ScratchRouting::Unrelated);
+}
+
+TEST(TimelineExecutor, FailedHandoffReclaimsRoutingStorageForTheIncumbent) {
+    CheckStereoScratchHandoff(ScratchRouting::Dynamic);
+}
+
+TEST(TimelineExecutor, FullBlockFadeRequiresRoomForTheSuccessorSignalImage) {
+    CheckStereoScratchHandoff(ScratchRouting::AfterFade);
+}
+
+TEST(TimelineExecutor, FullBlockFadeRequiresRoomForTheSuccessorRoutingEdges) {
+    CheckStereoScratchHandoff(ScratchRouting::DynamicAfterFade);
+}
+
+TEST(TimelineExecutor, FailedHandoffCannotCancelAnIndependentVirtualStart) {
+    using namespace harken;
+    for (bool badRoute : {false, true}) {
+        SCOPED_TRACE(badRoute);
+        auto config = TimelineConfig(1, 256, 48000);
+        config.maxParkedVoices = 2;
+        config.audibilityParkEnabled = 1;
+        config.voiceStealPolicy = 1;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        const std::vector<float> samples(4096, .25f);
+        const auto sound = harkentest::ObjectId(1);
+        const auto desc = harkentest::MonoDesc(samples, 48000);
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(sound, &desc));
+        auto play = harkentest::MakePlayDesc(sound);
+        VnVoiceHandle raw{}, original{}, next{}, quiet{};
+        ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &raw));
+        engine.nullBackend.Pump(1);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        engine.ledger.ForEachResource([&](auto source, auto...) { original = source; });
+        ASSERT_TRUE(engine.voices.CanYieldRender(original));
+        const auto pcm = engine.registry.Lookup(sound);
+        auto stereo = pcm;
+        stereo.channelCount = 2;
+        stereo.channels[1] = stereo.channels[0];
+        const auto gains = ResolvePanGains(engine.config.mixChannelLayout, 0);
+        ASSERT_EQ(VN_OK, engine.voices.Play(stereo, 0, 1, 0, false, 0, 0, 0,
+            gains, 0, stereo.frames, 1, ResampleProfile::LegacyCompatibility, &next,
+            1, UINT32_MAX, 0, false, 0, 1, true, true, {}, {original}));
+        engine.voices.ApplyPlay(next, next, 0, 1);
+        ASSERT_EQ(VN_OK, engine.voices.Play(pcm, -80, 1, 0, false, 0, 0, 0,
+            gains, 0, pcm.frames, 1, ResampleProfile::LegacyCompatibility, &quiet,
+            1, UINT32_MAX, 0, false, 0, 1, true, true, {}, {0, true}));
+        const auto index = static_cast<std::uint32_t>(quiet);
+        const auto generation = static_cast<std::uint32_t>(quiet >> 32);
+        TimelineArmToken arm{};
+        TimelineSemanticTarget target{};
+        target.programSemanticFingerprint = 93;
+        ASSERT_TRUE(engine.timelineArms.Reserve(index, generation, 320, 256, 1, target, &arm));
+        const auto packed = (static_cast<std::uint64_t>(arm.generation) << 32u) | arm.slot;
+        engine.voices.ApplyTimelineGatedPlay(quiet, quiet, 0, packed, 1);
+        ASSERT_TRUE(engine.timelineArms.AcknowledgeApplied(arm, 1));
+        ASSERT_TRUE(engine.timelineArms.Publish(arm));
+        ASSERT_TRUE(engine.timelineArms.Start(arm, 2, 320));
+        engine.voices.BeginTimelineQuantum(1);
+        VoiceTimelineEvent start{TimelineEventKind::Start};
+        start.offset = 64;
+        ASSERT_TRUE(engine.voices.AppendTimelineEvent(index, generation, 1, start));
+        engine.voices.FinalizeTimelineQuantum(1);
+        std::array<SignalRenderNodeInput, 2> nodes{};
+        nodes[1].busIndex = 1;
+        nodes[1].receiver = true;
+        const std::array relations{SignalConnectionInput{0, 1, 1}};
+        const std::array paths{SignalFeedbackEdge{0, 1, 1, true}};
+        auto signals = SignalRenderPlan::Prepare({2, 256, 48000, VN_CHANNEL_LAYOUT_STEREO},
+            nodes, relations, paths);
+        ASSERT_NE(nullptr, signals);
+        signals->EnableActualRouting();
+        ASSERT_TRUE(signals->BeginBlock({1, 1, 1, 1, 256, 256}));
+        BlockArena arena(256 * sizeof(float));
+        std::array<float, 256> left{}, right{};
+        float* planes[]{left.data(), right.data()};
+        const auto result = engine.voices.RenderAll(arena, planes, 256, engine.notifications,
+            1, 0, 256, badRoute ? signals.get() : nullptr, nullptr);
+        EXPECT_EQ(badRoute, result.signalFailed);
+        ASSERT_TRUE(engine.voices.IsAlive(quiet));
+        auto* voice = engine.voices.Resolve(quiet);
+        ASSERT_NE(nullptr, voice);
+        EXPECT_FALSE(voice->timelineGated);
+        EXPECT_TRUE(voice->virtualized);
+        EXPECT_EQ(kResampleHistoryPad + 192u, voice->resampler.SourceFrame());
+        EXPECT_TRUE(engine.voices.Resolve(next)->virtualized);
+        EXPECT_FALSE(engine.voices.Resolve(original)->virtualized);
+    }
+}
+
+TEST(TimelineExecutor, FailedRoutingDoesNotPublishOrRetainASplitHandoff) {
+    using namespace harken;
+    for (bool gated : {false, true}) {
+        SCOPED_TRACE(gated);
+        auto config = TimelineConfig(1, 256, 48000);
+        config.maxParkedVoices = 1;
+        config.audibilityParkEnabled = 1;
+        config.voiceStealPolicy = 1;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        const std::vector<float> samples(4096, .25f);
+        auto sound = harkentest::ObjectId(1);
+        const auto desc = harkentest::MonoDesc(samples, 48000);
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(sound, &desc));
+        auto play = harkentest::MakePlayDesc(sound);
+        VnVoiceHandle raw{}, original{}, next{};
+        ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &raw));
+        engine.nullBackend.Pump(1);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        engine.ledger.ForEachResource([&](auto source, auto...) { original = source; });
+        ASSERT_TRUE(engine.voices.CanYieldRender(original));
+        const auto pcm = engine.registry.Lookup(sound);
+        ASSERT_EQ(VN_OK, engine.voices.Play(pcm, 0, 1, 0, false, 0, 0, 0,
+            ResolvePanGains(engine.config.mixChannelLayout, 0), 0, pcm.frames, 1,
+            ResampleProfile::LegacyCompatibility, &next, 1, UINT32_MAX, 0, false, 0, 1,
+            true, true, {}, {original}));
+        TimelineArmToken arm{};
+        if (gated) {
+            const auto index = static_cast<std::uint32_t>(next);
+            const auto generation = static_cast<std::uint32_t>(next >> 32);
+            TimelineSemanticTarget target{};
+            target.programSemanticFingerprint = 91;
+            ASSERT_TRUE(engine.timelineArms.Reserve(index, generation, 448, 256, 1, target, &arm));
+            const auto packed = (static_cast<std::uint64_t>(arm.generation) << 32u) | arm.slot;
+            engine.voices.ApplyTimelineGatedPlay(next, next, 0, packed, 1);
+            ASSERT_TRUE(engine.timelineArms.AcknowledgeApplied(arm, 1));
+            ASSERT_TRUE(engine.timelineArms.Publish(arm));
+            ASSERT_TRUE(engine.timelineArms.Start(arm, 2, 448));
+            engine.voices.BeginTimelineQuantum(1);
+            VoiceTimelineEvent start{TimelineEventKind::Start};
+            start.offset = 192;
+            ASSERT_TRUE(engine.voices.AppendTimelineEvent(index, generation, 1, start));
+            engine.voices.FinalizeTimelineQuantum(1);
+        } else {
+            engine.voices.ApplyPlay(next, next, 0, 1);
+        }
+        auto* first = engine.voices.Resolve(original);
+        auto* second = engine.voices.Resolve(next);
+        ASSERT_NE(nullptr, first);
+        ASSERT_NE(nullptr, second);
+        if (!gated) second->startOffsetFrames = 192;
+        const auto cursor = first->resampler.SourceFrame();
+        std::array<SignalRenderNodeInput, 2> nodes{};
+        nodes[0].busIndex = 0;
+        nodes[1].busIndex = 1;
+        nodes[1].receiver = true;
+        const std::array relations{SignalConnectionInput{0, 1, 1}};
+        const std::array paths{SignalFeedbackEdge{0, 1, 1, true}};
+        auto signals = SignalRenderPlan::Prepare({2, 256, 48000, VN_CHANNEL_LAYOUT_STEREO},
+                                                 nodes, relations, paths);
+        ASSERT_NE(nullptr, signals);
+        signals->EnableActualRouting();
+        ASSERT_TRUE(signals->BeginBlock({1, 1, 1, 1, 256, 256}));
+        BlockArena arena(4096);
+        std::array<float, 256> left{}, right{};
+        float* planes[]{left.data(), right.data()};
+        const auto failed = engine.voices.RenderAll(arena, planes, 256, engine.notifications,
+                                                    1, 0, 256, signals.get(), nullptr);
+        ASSERT_TRUE(failed.signalFailed);
+        EXPECT_FALSE(first->virtualized);
+        if (!gated) EXPECT_TRUE(second->virtualized);
+        EXPECT_EQ(UINT32_MAX, first->renderUntil);
+        EXPECT_EQ(nullptr, first->sharedPlaneBase);
+        if (!gated) EXPECT_EQ(nullptr, second->sharedPlaneBase);
+        EXPECT_EQ(cursor, first->resampler.SourceFrame());
+        if (gated) {
+            EXPECT_FALSE(engine.voices.IsAlive(next));
+            EXPECT_EQ(0u, engine.timelineArms.LiveCount());
+            EXPECT_EQ(0u, engine.voices.TakeTerminalDisplacements());
+            engine.voices.BeginTimelineQuantum(2);
+            engine.voices.FinalizeTimelineQuantum(2);
+        }
+        arena.Reset();
+        arena.SetCapacityForTests(256 * sizeof(float));
+        const auto retry = engine.voices.RenderAll(arena, planes, 256, engine.notifications, 2, 0, 512);
+        ASSERT_FALSE(retry.signalFailed);
+        if (gated) {
+            EXPECT_FALSE(first->virtualized);
+            EXPECT_TRUE(engine.voices.CanYieldRender(original));
+            EXPECT_EQ(cursor + 256, first->resampler.SourceFrame());
+            EXPECT_EQ(0u, engine.voices.ReservedVirtualCount());
+            EXPECT_GT(left[255], 0);
+            continue;
+        }
+        EXPECT_TRUE(first->virtualized);
+        EXPECT_FALSE(second->virtualized);
+        EXPECT_EQ(cursor + 256, first->resampler.SourceFrame());
+        EXPECT_EQ(64u + kResampleHistoryPad, second->resampler.SourceFrame());
+        EXPECT_GT(left[191], 0);
+        EXPECT_FLOAT_EQ(left[191], left[192]);
+        EXPECT_EQ(nullptr, first->sharedPlaneBase);
+        EXPECT_EQ(nullptr, second->sharedPlaneBase);
+    }
+}
+
+TEST(TimelineExecutor, OneSeatHandoffHonorsTheStartSampleAndScratchLimit) {
+    enum class Outcome { Stolen, Virtual, EndsInVirtualSuffix };
+    for (auto workers : {0u, 2u}) for (auto outcome : {Outcome::Stolen, Outcome::Virtual, Outcome::EndsInVirtualSuffix}) {
+        const bool parking = outcome != Outcome::Stolen;
+        const bool detector = outcome == Outcome::EndsInVirtualSuffix;
+        SCOPED_TRACE(workers);
+        SCOPED_TRACE(static_cast<int>(outcome));
+        auto config = TimelineConfig(1, 256, 48000);
+        config.maxParkedVoices = 1;
+        config.audibilityParkEnabled = parking;
+        config.voiceStealPolicy = 1;
+        config.renderWorkerCount = workers;
+        if (detector) {
+            config.fxSlotsPerBus = 1;
+            config.compressorEffectPoolCapacity = 1;
+        }
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto* engine = session.Engine();
+        const std::vector<float> first(detector ? 1536 + 224 : 4096, .25f), second(4096, -.125f);
+        const auto a = harkentest::MonoDesc(first, 48000);
+        const auto b = harkentest::MonoDesc(second, 48000);
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(1), &a));
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(2), &b));
+        auto play = harkentest::MakePlayDesc(harkentest::ObjectId(1));
+        VnVoiceHandle raw{};
+        ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &raw));
+        const auto bus = harkentest::ObjectId(52);
+        if (detector) {
+            ASSERT_EQ(VN_OK, Vn_CreateBus(bus, VN_BUS_MASTER));
+            VnCompressorDesc compressor{sizeof(compressor)};
+            compressor.thresholdDb = -30.0f;
+            compressor.ratio = 8.0f;
+            compressor.attackMs = .1f;
+            compressor.releaseMs = 80.0f;
+            compressor.kneeDb = 3.0f;
+            ASSERT_EQ(VN_OK, Vn_SetBusEffect(bus, 0, VN_EFFECT_COMPRESSOR,
+                reinterpret_cast<const VnEffectDesc*>(&compressor)));
+            VnEffectDynamicRouteDesc route{sizeof(route)};
+            route.signalForm = VN_DYNAMIC_SIGNAL_RAW_AUDIO;
+            route.sourceKind = VN_DYNAMIC_SOURCE_VOICE;
+            route.tap = VN_DYNAMIC_TAP_VOICE_POST_GAIN_PRE_SPATIAL;
+            route.sourceVoiceHandle = raw;
+            route.expectedEffectType = VN_EFFECT_COMPRESSOR;
+            ASSERT_EQ(VN_OK, Vn_SetBusEffectDynamicRoute(bus, 0, 0, &route));
+        }
+        engine->nullBackend.Pump(1);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        VnVoiceHandle original{};
+        engine->ledger.ForEachResource([&](auto source, auto...) { original = source; });
+        ASSERT_TRUE(engine->voices.CanYieldRender(original));
+        harken::TimelineSemanticTarget target{};
+        target.programSemanticFingerprint = 93;
+        std::array<harken::TimelineEventPayload, 2> payloads{};
+        payloads[0].kind = harken::TimelineEventKind::Start;
+        payloads[1].kind = harken::TimelineEventKind::Stop;
+        for (auto& event : payloads) event.target = target;
+        std::array<harken::EventTemplate, 2> events{{
+            {1536 + 192, 1, 0, 0, 20, 0}, {2304, 1, 1, 0, 50, 1},
+        }};
+        harken::ProgramView schedule{};
+        schedule.transactionId = 1;
+        schedule.events = events.data();
+        schedule.eventCount = events.size();
+        schedule.rollingGroups = true;
+        harken::TimelineProgramView program{1, payloads.data(), 2};
+        harken::TimelineOccurrenceInstallView occurrence{};
+        occurrence.schedule = &schedule;
+        occurrence.voice.soundId = harkentest::ObjectId(2);
+        occurrence.voice.outputBusId = VN_BUS_MASTER;
+        occurrence.voice.target = target;
+        const harken::TimelineProgramInstallView install{&program, &occurrence, 1};
+        ASSERT_EQ(harken::TimelineRuntimeInstallStatus::Installed,
+                  harken::InstallTimelineProgram(install).status);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        harkentest::Capture capture;
+        harkentest::PumpAndCapture(engine, 1, capture);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        constexpr std::uint32_t plane = 256 * sizeof(float);
+        EXPECT_EQ(plane, engine->voices.ScratchBytesBeforeTimeline(256));
+        EXPECT_TRUE(engine->voices.AdmitTimelineQuantum(plane, 256));
+        EXPECT_FALSE(engine->voices.AdmitTimelineQuantum(plane - 1, 256));
+        EXPECT_EQ(0u, engine->voiceParkedCount);
+        harkentest::PumpAndCapture(engine, 1, capture);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        for (int extra = 0; extra < 4; ++extra) {
+            harkentest::PumpAndCapture(engine, 1, capture);
+            if (detector && extra == 3) {
+                // Inspect the just-committed tap before Update retires its source.
+                ASSERT_FALSE(engine->voices.IsAlive(original));
+                harken::DynamicDetectorStatus status{};
+                const auto* input = engine->dynamicRoutes.BuildDetector(engine->buses.FindIndex(bus), 0, 256, &status);
+                ASSERT_TRUE(status.active);
+                ASSERT_NE(nullptr, input);
+                for (unsigned i = 0; i < 256; ++i)
+                    ASSERT_FLOAT_EQ(i < 192 ? .25f : 0.f, input[i]) << i;
+            }
+            ASSERT_EQ(VN_OK, Vn_Update());
+        }
+        const auto level = capture.left[255];
+        ASSERT_GT(level, .05f);
+        for (std::uint32_t i = 0; i < 192; ++i) {
+            const float expected = parking ? level : level * (191 - i) / 192.0f;
+            ASSERT_NEAR(expected, capture.left[1280 + i], 1e-6f) << i;
+        }
+        EXPECT_NEAR(-level * .5f, capture.left[1472], 1e-6f);
+        EXPECT_EQ(parking ? 0u : 1u, engine->voiceStolenCount);
+        EXPECT_EQ(outcome == Outcome::Virtual ? 1u : 0u, engine->ledger.ParkedCount());
+        if (outcome == Outcome::Virtual) {
+            ASSERT_TRUE(engine->voices.IsVirtual(original));
+            EXPECT_EQ(7u * 256 + harken::kResampleHistoryPad,
+                      engine->voices.Resolve(original)->resampler.SourceFrame());
+        }
+    }
 }
 
 TEST(TimelineExecutor, ArenaAdmissionIncludesLowerOrdinaryBlendAndSend) {

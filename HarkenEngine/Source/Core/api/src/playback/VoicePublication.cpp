@@ -22,6 +22,7 @@
 #include "../container/ContainerSelection.h"
 #include "../container/QueueContinuation.h"
 #include "../container/VariableSelection.h"
+#include "../control/Audibility.h"
 #include "../control/VoiceControl.h"
 #include "../playback/ChildHandoff.h"
 #include "../schedule/LeafPreparation.h"
@@ -763,6 +764,13 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
     if (!engine.ledger.MonitorSelectionPreparedUseActive())
         (void)engine.ledger.PrepareMonitorSelectionBacking(1, &monitorBacking);
     const auto monitorUse = monitorBacking.Use();
+    harken::VoiceManager::FreeRender sourceSlot;
+    if (!FindUnclaimedSource(engine, &sourceSlot)) {
+        engine.voices.NoteNoVoiceRefusal();
+        if (!prepareOnly) engine.commands.CancelReservedBatch(&engine.timelineBatchReservation);
+        result.status = VN_NO_VOICE;
+        return result;
+    }
     std::uint32_t ledgerSlot = 0;
     harken::VoiceLedger::PreparedPlayableIdentity ledgerPreparationIdentity{};
     harken::VoiceLedger::PlayableParentRef parent{};
@@ -775,6 +783,7 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         ? engine.ledger.PreparePlayableOwned(parent, &ledgerSlot, &ledgerPreparationIdentity, playbackRequest, emitterOrigin)
         : engine.ledger.AcquirePlayableOwned(parent, &ledgerSlot, playbackRequest, emitterOrigin);
     if (!ledgerReserved) {
+        engine.voices.NoteNoVoiceRefusal();
         if (!prepareOnly) {
             engine.commands.CancelReservedBatch(
                 &engine.timelineBatchReservation);
@@ -782,6 +791,10 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         result.status = VN_NO_VOICE;
         return result;
     }
+    // The initial effective volume is only known after staging the bindings
+    // and spatial contribution. Keep this source private until that point.
+    const bool managed = engine.voices.Capacity() > engine.voices.RenderCapacity();
+    const harken::VoiceRenderGrant provisional{0, managed};
     VnVoiceHandle render = 0;
     std::uint32_t streamSlot = UINT32_MAX;
     std::uint64_t streamRingToken = 0;
@@ -863,8 +876,8 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
                 install.sourceStartFrame, streamFacts.frameCount, streamLoopStart, streamLoopEnd,
                 install.loopCount, harken::SelectResampleProfile(streamFacts.sampleRate,
                     engine.config.mixRate.SampleRate()), &render, bus.generation,
-                ~std::uint32_t{0}, 0, nullptr, install.outputBusVolumeDb, true,
-                install.spatializationMix, install.sourcePhase, prepareOwnedWeights, prepareTimelineCurves);
+                sourceSlot.slot, sourceSlot.generation, nullptr, install.outputBusVolumeDb, true,
+                install.spatializationMix, install.sourcePhase, prepareOwnedWeights, prepareTimelineCurves, provisional);
             if (play != VN_OK) {
                 if (!batch) (void)engine.streams.RetirePreparedSlot(owned.ring, owned.ringToken);
             } else if (!engine.voices.BindStreamRingToken(render, owned.ring, owned.ringToken)) {
@@ -882,11 +895,11 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
                                    install.pan),
             view.loop.startFrame, view.LoopEndFrame(), install.loopCount,
             harken::ResampleProfile::LegacyCompatibility, &render,
-            bus.generation, ~std::uint32_t{0}, 0, true,
+            bus.generation, sourceSlot.slot, sourceSlot.generation, true,
             install.outputBusVolumeDb, install.spatializationMix,
             // An explicit ancestor owner prepares its actual weight bindings
             // below, before publication, using the existing demand-backed path.
-            prepareOwnedWeights, prepareTimelineCurves, install.sourcePhase);
+            prepareOwnedWeights, prepareTimelineCurves, install.sourcePhase, provisional);
     }
     if (play != VN_OK) {
         if (render != 0) {
@@ -967,6 +980,7 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
     harken::VoicePool::OriginalSourceBodyLifetimePin pendingGroupBody;
     std::array<harken::EffectPoolBank::PreparedCommitProof, harken::kTimelineMaxVoiceEffects> originalEffectProofs;
     const auto rollback = [&](VnResult status) {
+        engine.voiceManager.InvalidateBatch();
         originalArmProof.Release();
         originalVoiceProof.Release();
         for (auto& proof : originalEffectProofs) proof.Release();
@@ -1031,6 +1045,7 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         !engine.playbackPaths[renderSlot].PreparePath(input.pathRows.size(), input.sends.size()))
         return rollback(VN_BACKPRESSURE);
     engine.params.OnVoiceStarted(render, install.volumeDb, install.pitchRatio, emitter);
+    engine.voicePlayFacts[renderSlot] = {};
     engine.voicePlayFacts[renderSlot].outputBusVolumeDb = install.outputBusVolumeDb;
     engine.params.SetApiDirect(render, harken::kTargetVoicePan, install.pan);
     engine.params.SetApiDirect(render, harken::kTargetVoiceWidth, install.spread);
@@ -1067,6 +1082,22 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         !VolumeStagesConvertible(resolvedVolumeDb,
                                  install.outputBusVolumeDb)) {
         return rollback(VN_INVALID_ARG);
+    }
+    if (managed && install.streamed) {
+        auto& facts = engine.voicePlayFacts[renderSlot];
+        facts.streamFileIndex = install.streamFileIndex;
+        facts.canWaitForStream = !install.timelineResync && !parentGroup.Valid() &&
+            !musicInstall && install.authoredDurationFrames == UINT64_MAX &&
+            input.effects.empty();
+        engine.voices.SetStreamFile(render, install.streamFileIndex);
+    }
+    if (managed && !ReserveTimelineRender(engine, render, ledgerSlot, resolvedVolumeDb,
+            install.streamed, !install.streamed && !view.encoded && input.effects.empty(),
+            (ordinarySound && !parentGroup.Valid() && !musicInstall &&
+             install.authoredDurationFrames == UINT64_MAX) ||
+            (!pendingImmediateStart && startFrame % engine.config.blockFrames != 0))) {
+        engine.voices.NoteNoVoiceRefusal();
+        return rollback(VN_NO_VOICE);
     }
     std::uint32_t commandIndex = 0;
     harken::CommandRecord& playCommand =
@@ -1325,6 +1356,15 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
         return rollback(VN_NO_VOICE);
     }
     voicePreparation.originalRelease = releaseObserver;
+    // A direct Sound can otherwise finish solely through its lifetime
+    // observer. A possible terminal steal also needs the immutable source
+    // outcome, independent of notifications and development monitoring.
+    if (managed && engine.config.voiceStealPolicy && resourceService == nullptr && ordinarySound &&
+        (!engine.config.audibilityParkEnabled || !engine.voicePlayFacts[renderSlot].canVirtualize)) {
+        resourceService = engine.ResolvePlayableService(directSoundPreparationOwner->identity,
+            directSoundPreparationOwner->ownerInstance, directSoundPreparationOwner->ownerEpoch);
+        if (!resourceService) return rollback(VN_NO_VOICE);
+    }
     if (resourceService == nullptr) {
         const auto controller = std::find_if(engine.playableServices.begin(), engine.playableServices.end(),
             [playableRoot](const auto& candidate) {
@@ -1509,7 +1549,7 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
             pendingImmediateStart ? 0u : armDeadline,
             programGeneration, install.target, parentGroup, groupMemberIndex,
             pendingImmediateStart};
-        preparedOut->ledgerPreparation = {ledgerPreparationIdentity, parent, render, 128, {}};
+        preparedOut->ledgerPreparation = {ledgerPreparationIdentity, parent, render, harken::VoiceManager::kPlayablePriority, {}};
         preparedOut->monitorSelection = result.monitorSelection;
         preparedOut->voicePreparation = voicePreparation;
         preparedOut->effectCount = acquiredEffectCount;
@@ -1561,7 +1601,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
         harken::VoicePool::ConsumePreparedCommit(std::move(originalVoiceProof));
         harken::TimelineArmTable::ConsumePreparedCommit(std::move(originalArmProof));
         engine.params.CommitStagedVoiceBindings(render);
-        engine.ledger.BindRender(ledgerSlot, render, 128);
+        engine.ledger.BindRender(ledgerSlot, render, harken::VoiceManager::kPlayablePriority);
         PublishVoiceCommandBatch(engine,
             &engine.timelineBatchReservation,
             {engine.playLedBatchScratch.data(), commandCount});
@@ -1671,6 +1711,7 @@ bool CancelPreparedTimelineVoiceStart(
     if (prepared == nullptr || !prepared->prepared) {
         return false;
     }
+    engine.voiceManager.InvalidateBatch();
     const bool physicalOnly = jointCancellation != nullptr;
     if (physicalOnly && !jointCancellation->HoldsOriginalArm(engine.timelineArms, prepared->arm)) return false;
     if (prepared->initialVariableReadUse.Valid()) {
@@ -1869,7 +1910,7 @@ bool CommitPreparedTimelineVoiceStart(
             (void)rollback();
             return false;
         }
-        engine.ledger.BindRender(prepared->ledgerSlot, prepared->renderHandle, 128);
+        engine.ledger.BindRender(prepared->ledgerSlot, prepared->renderHandle, harken::VoiceManager::kPlayablePriority);
     }
     if (voiceProof != nullptr) {
         harken::VoicePool::ConsumePreparedCommit(std::move(*voiceProof));
@@ -1904,6 +1945,7 @@ bool RollbackCommittedTimelineVoiceStart(
     harken::EnginePreparedTimelineVoiceStart* prepared,
     const harken::UnpublishedGroupArmCancellationProof* jointCancellation) noexcept {
     if (prepared == nullptr) return false;
+    engine.voiceManager.InvalidateBatch();
     const bool physicalOnly = jointCancellation != nullptr;
     if (physicalOnly && !jointCancellation->HoldsOriginalArm(engine.timelineArms, prepared->arm)) return false;
     const bool retiredSingle = engine.PendingOriginalSingleSourceRetirementMatches(*prepared);

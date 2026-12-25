@@ -997,6 +997,65 @@ TEST(Park, ReturnReAppliesCapturedOrientation) {
 
 // --- live finite loops park with coherent render authority ---
 
+TEST(Park, ResidentClockMatchesContinuousPitchRampAcrossLoopWrapsAndWorkers) {
+    constexpr std::uint32_t skipped = 11;
+    const auto sound = harkentest::ObjectId(701);
+    std::vector<float> wave(kBlock * 3u + 19u);
+    for (std::size_t i = 0; i < wave.size(); ++i)
+        wave[i] = static_cast<float>(static_cast<int>(i % 197) - 98) / 256.0f;
+    const auto pcm = MonoDesc(wave, kRate);
+    for (const std::uint32_t workers : {0u, 2u}) {
+        SCOPED_TRACE(workers);
+        harkentest::Capture reference;
+        std::uint64_t readFrame = 0, high = 0, low = 0;
+        for (bool handoff : {false, true}) {
+            auto config = ParkConfig(1, 1, -60.0f);
+            config.renderWorkerCount = workers;
+            EngineSession session(config);
+            ASSERT_EQ(VN_OK, session.InitResult());
+            auto* engine = session.Engine();
+            ASSERT_EQ(VN_OK, Vn_RegisterPCM(sound, &pcm));
+            auto play = MakePlayDesc(sound);
+            play.loopCount = 12;
+            VnVoiceHandle handle = 0;
+            ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &handle));
+            ASSERT_EQ(VN_OK, Vn_Update());
+            engine->nullBackend.Pump(2);
+            const auto source = RenderHandle(engine, handle);
+            auto* voice = engine->voices.Resolve(source);
+            ASSERT_NE(nullptr, voice);
+            ASSERT_EQ(VN_OK, Vn_SetVoicePitch(handle, 1.23125f));
+            ASSERT_EQ(VN_OK, Vn_Update());
+            if (handoff) ASSERT_TRUE(engine->voices.YieldRender(source));
+            harkentest::Capture interval;
+            harkentest::PumpAndCapture(engine, skipped, interval);
+            ASSERT_TRUE(engine->voices.IsAlive(source));
+            const auto& rs = voice->resampler;
+            if (handoff) {
+                EXPECT_FALSE(voice->cascade.runnable);
+                EXPECT_EQ(0u, engine->voices.ActiveCount());
+                EXPECT_TRUE(std::all_of(interval.left.begin(), interval.left.end(),
+                                        [](float value) { return value == 0.0f; }));
+                EXPECT_EQ(readFrame, rs.SourceFrame());
+                EXPECT_EQ(high, rs.phaseHigh);
+                EXPECT_EQ(low, rs.phaseLow);
+                ASSERT_TRUE(engine->voices.RestoreRender(source, 0));
+                harkentest::Capture recovered;
+                harkentest::PumpAndCapture(engine, 3, recovered);
+                EXPECT_EQ(reference.left, recovered.left);
+                EXPECT_EQ(reference.right, recovered.right);
+            } else {
+                readFrame = rs.SourceFrame();
+                high = rs.phaseHigh;
+                low = rs.phaseLow;
+                harkentest::PumpAndCapture(engine, 3, reference);
+                ASSERT_TRUE(std::any_of(reference.left.begin(), reference.left.end(),
+                                        [](float value) { return value != 0.0f; }));
+            }
+        }
+    }
+}
+
 TEST(Park, LiveFiniteUsesRealMirrorAndReturnsRemainingPasses) {
     NotificationSink sink;
     VnConfig config = ParkConfig();

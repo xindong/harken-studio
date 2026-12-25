@@ -1112,15 +1112,18 @@ void CapturePlayablePlaybackEnd(harken::Engine& engine, std::uint32_t ledgerSlot
     harken::MonitorVoicePlaybackEnd end{};
     const auto leaf = engine.ledger.CaptureMonitorPlaybackEnd(ledgerSlot, &end);
     if (leaf == 0 || end.audioBlock > observedAudioSequence) return;
+    if (end.kind == harken::SourceTerminalKind::Parked) return;
     const auto kind = end.kind == harken::SourceTerminalKind::Natural
         ? harken::PlayableTerminalKind::NaturalCompletion
         : end.kind == harken::SourceTerminalKind::Stop
             ? harken::PlayableTerminalKind::RequestedStop
-            : end.kind == harken::SourceTerminalKind::ProducerFailure ||
+            : end.kind == harken::SourceTerminalKind::Capacity ||
+          end.kind == harken::SourceTerminalKind::ProducerFailure ||
                 end.kind == harken::SourceTerminalKind::IntegrityAbort
                 ? harken::PlayableTerminalKind::Failure
                 : harken::PlayableTerminalKind::ParentCancellation;
     const auto result = kind != harken::PlayableTerminalKind::Failure ? VN_OK
+        : end.kind == harken::SourceTerminalKind::Capacity ? VN_NO_VOICE
         : end.kind == harken::SourceTerminalKind::IntegrityAbort
             ? VN_BAD_STREAM_FILE : VN_RUNTIME_RECREATE_REQUIRED;
     engine.playableInstances.RecordPlaybackEnd(leaf, end.audioBlock, end.frame,

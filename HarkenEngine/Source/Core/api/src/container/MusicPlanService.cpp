@@ -807,7 +807,7 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
     const auto starters = std::count_if(tree->plan.leaves.begin(), tree->plan.leaves.end(), [&](const auto& leaf) {
         return leaf.need.required.last > tree->base && MusicLeafIncluded(tree->plan, leaf, tree->through);
     });
-    if (static_cast<U64>(starters) > engine.config.voiceCapacity.Render()) return VN_NO_VOICE;
+    if (static_cast<U64>(starters) > engine.voices.Capacity()) return VN_NO_VOICE;
     children.reserve(static_cast<std::size_t>(starters));
     for (const auto& leaf : tree->plan.leaves) {
         if (!MusicLeafIncluded(tree->plan, leaf, tree->through) || leaf.need.required.last <= tree->base) continue;

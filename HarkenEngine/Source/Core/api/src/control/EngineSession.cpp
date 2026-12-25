@@ -762,6 +762,7 @@ void TeardownEngine(Engine* engine) {
     engine->actionSeeks.CancelAllAfterAudioJoin(VN_NOT_INITIALIZED);
     harken::monitor::OnEngineTeardown(engine);
     engine->voices.DiscardAllStreamParkMailboxes();
+    engine->voices.ServiceStreamWaits(engine->streams, true);
     if (engine->trace != nullptr) harken::tracing::RecordSessionTerminate(engine->trace.get());
     engine->variables.ReleaseOrdinaryReservations(*engine);
     engine->variables.TerminateSession();
@@ -1265,6 +1266,7 @@ VnResult harken::detail::PostActionWithValidation(
             if (ownerPackStableId) trace.U64(ownerPackStableId);
         }
 
+        const harken::VoiceManager::Batch voiceBatch(engine->voiceManager);
         const auto result = SubmitImmediateAction(engine, desc, outFiring, validator, context,
                                                   request, ownerPackStableId, trace);
         if (result == VN_OK && !engine->runtimeRecreateRequired)
@@ -2327,6 +2329,8 @@ VnResult Update(void) {
      * (the resolved per-voice volume) is current: eligible inaudible voices
      * park (freeing their render slot), parked voices advance virtual time and
      * end or return. Off unless enabled. */
+    engine->voiceStolenCount += engine->voices.TakeTerminalDisplacements();
+    engine->voices.CollectResidentTransitions(engine->voiceParkedCount, engine->voiceReturnedCount);
     RunAudibilityPass(*engine);
     engine->variables.PublishPreparedPlaybackPages();
     /* Second logic-notification drain. The pass above is itself a

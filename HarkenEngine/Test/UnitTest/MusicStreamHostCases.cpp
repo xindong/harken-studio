@@ -406,6 +406,9 @@ void RenderWithBatchedReads(Host& host, PackBytes& content, unsigned batch, unsi
         if (repeatWrite && host.right.back() == 0) ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
         content.hold.store(true);
         host.Render(batch);
+        // Let the first pending read reach the gate even if the host ran
+        // the whole batch before the reader was scheduled. No audio time elapses.
+        if (!content.entered.load()) harkentest::ElapseHostTime(0us);
         content.hold.store(false);
         ASSERT_FALSE(testing::Test::HasFatalFailure());
         harkentest::ElapseHostFrames(batch * block);

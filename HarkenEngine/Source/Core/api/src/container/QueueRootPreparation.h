@@ -76,7 +76,7 @@ bool PrepareContainerQueueRoot(
         program.transitionProgramIndex == UINT32_MAX &&
         selectedPlayable.kind == harken::PlayableKindV1::Sound &&
         (!context.signalOnlyNoOverlap || CanResolveQueueSoundTiming(FindQueueChild(program, currentChildOrdinal)))
-        ? engine.voices.Capacity() == 1 : context.signalOnlyNoOverlap;
+        ? engine.voices.RenderCapacity() == 1 : context.signalOnlyNoOverlap;
     if (row.pendingImmediateEntry)
         engine.SetPlayableServiceCohortRoot(row, context.rootHandle);
     // A terminal direct child has no successor timing cohort. A retained

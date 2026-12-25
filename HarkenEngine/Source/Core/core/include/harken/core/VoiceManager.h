@@ -14,6 +14,7 @@ namespace harken {
 
 class VoiceManager {
 public:
+    static constexpr std::uint32_t kPlayablePriority = 128;
     enum class Residency : std::uint8_t {
         ApproximateParkingAllowed,
         RenderRequired
@@ -27,16 +28,20 @@ public:
     enum class RequestKind : std::uint8_t {
         Fresh,
         Pending,
-        ParkedReturn
+        ParkedReturn,
+        Rebalance,
+        PlayableStart
     };
 
     struct RenderRequest {
         RequestKind kind = RequestKind::Fresh;
+        VnVoiceHandle residentSource = 0;
         VnVoiceHandle publicHandle = 0;
         std::uint32_t ledgerSlot = 0;
         std::uint32_t priority = 128;
         double audibilityDb = 0.0;
         Residency residency = Residency::ApproximateParkingAllowed;
+        bool canWaitForFade = true;
     };
 
     struct LiveCandidate {
@@ -49,19 +54,27 @@ public:
         double audibilityDb = 0.0;
         Residency residency = Residency::ApproximateParkingAllowed;
         Protection protection = Protection::Displaceable;
+        bool canYield = false;
+        bool internal = false;
+        bool directTransfer = false;
+        bool directReplace = false;
     };
 
     struct FreeRender {
         bool available = false;
         std::uint32_t slot = 0;
         std::uint32_t generation = 0;
+        VnVoiceHandle incumbent = 0;
+        bool terminal = false;
     };
 
     enum class DecisionKind : std::uint8_t {
         Refuse,
         DirectVirtual,
         UseFreeRender,
-        Steal
+        Steal,
+        YieldRender,
+        ReplaceRender
     };
 
     struct Decision {
@@ -69,6 +82,10 @@ public:
         std::uint32_t renderSlot = 0;
         std::uint32_t renderGeneration = 0;
         VnVoiceHandle victimRenderHandle = 0;
+
+        bool TransfersSeat() const noexcept {
+            return kind == DecisionKind::YieldRender || kind == DecisionKind::ReplaceRender;
+        }
     };
 
     VoiceManager(std::uint32_t renderCapacity, std::uint32_t logicalCapacity, std::uint32_t initialRender = UINT32_MAX);
@@ -85,6 +102,37 @@ public:
     static bool ParkCandidateBefore(const LiveCandidate& lhs,
                                     const LiveCandidate& rhs);
 
+    // Candidate collection is lazy and scoped to one publication or update.
+    // Each successful grant removes its exact incumbent from the same batch.
+    class Batch {
+    public:
+        explicit Batch(VoiceManager& owner) noexcept : owner_(owner) { ++owner_.batchDepth_; }
+        ~Batch() { if (--owner_.batchDepth_ == 0) owner_.InvalidateBatch(); }
+        Batch(const Batch&) = delete;
+        Batch& operator=(const Batch&) = delete;
+    private:
+        VoiceManager& owner_;
+    };
+    void InvalidateBatch() noexcept {
+        collected_ = false;
+        stagedVirtualUse_ = UINT32_MAX;
+    }
+
+    // A timeline publication may stage many members. Take one snapshot of
+    // outstanding reservations and charge successful transfers incrementally.
+    template<class Count>
+    bool HasVirtualBudget(Count&& count) {
+        if (!batchDepth_) return count() < m_virtualCapacity;
+        if (stagedVirtualUse_ == UINT32_MAX) stagedVirtualUse_ = count();
+        return stagedVirtualUse_ < m_virtualCapacity;
+    }
+    void ChargeVirtualBudget() noexcept {
+        if (stagedVirtualUse_ != UINT32_MAX) ++stagedVirtualUse_;
+    }
+
+    bool CandidatesCollected() const noexcept { return collected_; }
+    void FinishCollection() noexcept { collected_ = batchDepth_ != 0; }
+
     void ClearRequests();
     bool AddRequest(const RenderRequest& request);
     void SortRequests();
@@ -93,6 +141,7 @@ public:
     void ClearCandidates();
     bool AddCandidate(const LiveCandidate& candidate);
     void SortParkCandidates();
+    void ProtectCandidate(VnVoiceHandle source) noexcept;
     std::span<const LiveCandidate> Candidates() const {
         return {m_candidates.data(), m_candidateCount};
     }
@@ -101,6 +150,13 @@ public:
                       VnVoiceHandle publicClaimant);
     bool ClaimFor(VnVoiceHandle publicClaimant,
                   VnVoiceHandle* outVictimRenderHandle) const;
+    template <typename IsLive>
+    std::uint32_t ReleasedClaims(IsLive&& live) const noexcept {
+        std::uint32_t count = 0;
+        for (const auto& claim : m_claims)
+            if (claim.active && !live(claim.victimRenderHandle)) ++count;
+        return count;
+    }
     bool IsSlotClaimed(std::uint32_t renderSlot) const;
     bool IsClaimReady(VnVoiceHandle publicClaimant,
                       std::uint32_t freeGeneration,
@@ -122,6 +178,9 @@ private:
     std::uint32_t m_requestCount = 0;
     StableRowStorage<LiveCandidate> m_candidates;
     std::uint32_t m_candidateCount = 0;
+    std::uint32_t batchDepth_ = 0;
+    std::uint32_t stagedVirtualUse_ = UINT32_MAX;
+    bool collected_ = false;
 };
 
 } // namespace harken
