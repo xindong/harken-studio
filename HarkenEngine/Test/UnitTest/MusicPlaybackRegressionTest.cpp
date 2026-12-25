@@ -1,6 +1,7 @@
 #include "Common/MusicScore.h"
 #include "Common/MusicStreamSource.h"
 #include "TimelineControl.h"
+#include "container/MusicOperation.h"
 #include "schedule/TimelineWorker.h"
 
 #include <gtest/gtest.h>
@@ -102,6 +103,46 @@ TEST(MusicPlaybackRegression, RandomQueueKeepsPlayingAcrossSegmentLoops) {
     for (unsigned i = 0; i < 5; ++i)
         Sample(host, first + frame(2 * i + .1), .125f, .125f);
     ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
+
+TEST(MusicPlaybackRegression, StopBetweenClaimAndReceiptFadesTheSourceAndBlocksTheFutureTarget) {
+    using namespace harken::music;
+    constexpr VnVoiceHandle playing = 0x100000003ULL, future = 0x200000003ULL;
+    MusicLeafReceipt receipt;
+    harken::EngineMusicOperation entry, transition;
+    entry.bindings = {{playing, MusicVoiceRole::Target, 6, forever, {}, &receipt}};
+    transition.bindings = {{playing, MusicVoiceRole::Source}, {future, MusicVoiceRole::Target, 20}};
+    entry.desc = {{.sequence = 1, .attempt = 1}, forever, 6, 6, forever, entry.bindings};
+    transition.desc = {{.sequence = 2, .attempt = 1}, 10, 20, 20, forever, transition.bindings};
+    ASSERT_EQ(VN_OK, entry.audio.Prepare(entry.desc));
+    ASSERT_EQ(VN_OK, transition.audio.Prepare(transition.desc));
+    MusicAudioQueue queue;
+    MusicAudioOperation* ops[]{&entry.audio, &transition.audio};
+    ASSERT_EQ(VN_OK, queue.Publish(ops));
+    queue.BeginQuantum(0, 16);
+    queue.View(playing).Observe(6, 6, false);
+    EXPECT_TRUE(entry.audio.Receipt().locked);
+    EXPECT_EQ(forever, receipt.firstRendered.load());
+    harken_api::StopMusicOperation(entry, 0, 24);
+    harken_api::StopMusicOperation(transition, 0, 24);
+    queue.EndQuantum();
+
+    queue.BeginQuantum(16, 16);
+    std::uint64_t first = 16, last = 32;
+    bool terminal = false;
+    queue.View(playing).Window(first, last, terminal);
+    EXPECT_EQ(16u, first);
+    EXPECT_EQ(24u, last);
+    EXPECT_TRUE(terminal);
+    first = 16;
+    last = 32;
+    queue.View(future).Window(first, last, terminal);
+    EXPECT_EQ(first, last);
+    queue.EndQuantum();
+    EXPECT_EQ(6u, receipt.firstRendered.load());
+    EXPECT_EQ(forever, transition.audio.Receipt().targetStarted);
+    EXPECT_EQ(VN_OK, queue.Retire(entry.audio));
+    EXPECT_EQ(VN_OK, queue.Retire(transition.audio));
 }
 
 enum class StopVia { Firing, All, Emitter, Step };

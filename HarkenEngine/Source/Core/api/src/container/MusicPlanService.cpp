@@ -3144,14 +3144,9 @@ void CancelTree(harken::Engine& engine, Tree& tree, U64 frame) noexcept {
     tree.pendingRevision.reset();
     tree.sourceWork.reset();
     tree.proposal.reset();
-    for (const auto& op : tree.operations) {
-        if (!op->published || op->retired) continue;
-        // VoicePool owns the fade. Keep the music gate open for sounding
-        // voices only. Future entries and clocks must stop immediately.
-        const bool playing = tree.stopFadeFrames && std::any_of(op->members.begin(), op->members.end(),
-            [](const auto* leaf) { return leaf->receipt.firstRendered.load(std::memory_order_acquire) != mu::forever; });
-        (void)op->audio.Stop(op->desc.key, playing ? SaturatingAdd(frame, tree.stopFadeFrames) : frame);
-    }
+    const auto fadeEnd = SaturatingAdd(frame, tree.stopFadeFrames);
+    for (const auto& op : tree.operations)
+        if (op->published && !op->retired) StopMusicOperation(*op, frame, fadeEnd);
     for (auto& leaf : tree.leaves)
         if (!leaf->installed && leaf->media) leaf->media->Cancel();
     ReleaseMusicHistory(tree, engine.musicSession->history);
