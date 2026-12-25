@@ -8,9 +8,10 @@
 #include "RouteCanvasWidget.h"
 #include "Core/FontManager.h"
 #include "Core/PropertyEditSession.h"
+#include "Core/QtControlSkin.h"
 #include "Core/ThemeAssetCatalog.h"
 #include "Core/ThemeManager.h"
-#include "Widgets/Common/SegmentedControl.h"
+#include "Widgets/Common/ToolBarComboBox.h"
 #include "Widgets/Meter/MeterPanel.h"
 
 #include <QAction>
@@ -41,18 +42,6 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
     auto* toolbar = new QFrame(this);
     toolbar_ = toolbar;
     toolbar->setObjectName(QStringLiteral("BlueprintToolBar"));
-
-    modeControl_ = new SegmentedControl(toolbar);
-    modeControl_->setObjectName(QStringLiteral("BlueprintModeControl"));
-    modeControl_->setAdaptiveSizing(true);
-    modeControl_->setOptions({{tr("Route"), static_cast<int>(Mode::Route)},
-                              {tr("Signal Chain"), static_cast<int>(Mode::SignalChain)}});
-    auto* routeButton = modeControl_->button(static_cast<int>(Mode::Route));
-    auto* signalChainButton = modeControl_->button(static_cast<int>(Mode::SignalChain));
-    routeButton->setToolTip(tr("Route Mode"));
-    signalChainButton->setToolTip(tr("Signal Chain Mode"));
-    connect(modeControl_->buttonGroup(), &QButtonGroup::idClicked, this,
-            [this](int mode) { setMode(static_cast<Mode>(mode)); });
 
     auto* modes = new QButtonGroup(toolbar);
     modes->setExclusive(true);
@@ -105,6 +94,18 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
     snapButton_->setChecked(canvas_->gridSnapEnabled());
     connect(snapButton_, &QToolButton::toggled, canvas_, &BlueprintCanvasWidget::setGridSnapEnabled);
     connect(canvas_, &BlueprintCanvasWidget::gridSnapEnabledChanged, snapButton_, &QToolButton::setChecked);
+
+    modeSelector_ = new ToolBarComboBox(toolbar);
+    modeSelector_->setObjectName(QStringLiteral("BlueprintModeSelector"));
+    modeSelector_->setAccessibleName(tr("Blueprint Mode"));
+    modeSelector_->setToolTip(tr("Blueprint Mode"));
+    modeSelector_->setFocusPolicy(Qt::TabFocus); // like the tool buttons, a click does not take the keyboard
+    modeSelector_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    QtControlSkin::setPopupIconColumn(modeSelector_, PopupIconColumn::Reserved);
+    modeSelector_->addItem(tr("Route Mode"), static_cast<int>(Mode::Route));
+    modeSelector_->addItem(tr("Signal Chain Mode"), static_cast<int>(Mode::SignalChain));
+    connect(modeSelector_, &QComboBox::currentIndexChanged, this,
+            [this](int index) { setMode(static_cast<Mode>(modeSelector_->itemData(index).toInt())); });
 
     filterMenu_ = new QMenu(tr("Viewport Filter"), this);
     filterMenu_->setObjectName(QStringLiteral("BlueprintViewportFilterMenu"));
@@ -162,29 +163,26 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
     syncFilter_();
     syncVisibility_();
     connect(canvas_, &BlueprintCanvasWidget::nodeContentFieldsChanged, this, &BlueprintPanel::syncVisibility_);
-    const auto addSeparator = [toolbar] {
+    auto* toolLayout = new QHBoxLayout(toolbar);
+    ThemeLayout::margins(toolLayout, ThemeLayout::Space::Panel, ThemeLayout::Space::Tight, ThemeLayout::Space::Panel, ThemeLayout::Space::Tight);
+    ThemeLayout::spacing(toolLayout, ThemeLayout::Space::Tight);
+    const auto addSeparator = [toolbar, toolLayout] {
         auto* separator = new QFrame(toolbar);
         separator->setObjectName(QStringLiteral("BlueprintToolSeparator"));
         ThemeManager::instance().bindMetrics(separator, [separator](const ThemeMetrics& metrics) {
             separator->setFixedSize(metrics.borderWidth, metrics.control.smallIconExtent);
         });
-        return separator;
+        ThemeLayout::addSpacing(toolLayout, ThemeLayout::Space::Control);
+        toolLayout->addWidget(separator);
+        ThemeLayout::addSpacing(toolLayout, ThemeLayout::Space::Control);
     };
-    snapSeparator_ = addSeparator();
-    auto* toolLayout = new QHBoxLayout(toolbar);
-    ThemeLayout::margins(toolLayout, ThemeLayout::Space::Panel, ThemeLayout::Space::Tight, ThemeLayout::Space::Panel, ThemeLayout::Space::Tight);
-    ThemeLayout::spacing(toolLayout, ThemeLayout::Space::Tight);
-    toolLayout->addWidget(modeControl_);
-    ThemeLayout::addSpacing(toolLayout, ThemeLayout::Space::Control);
-    toolLayout->addWidget(addSeparator());
-    ThemeLayout::addSpacing(toolLayout, ThemeLayout::Space::Control);
     toolLayout->addWidget(selectButton_);
     toolLayout->addWidget(panButton_);
-    ThemeLayout::addSpacing(toolLayout, ThemeLayout::Space::Control);
-    toolLayout->addWidget(snapSeparator_);
-    ThemeLayout::addSpacing(toolLayout, ThemeLayout::Space::Control);
+    addSeparator();
     toolLayout->addWidget(snapButton_);
     toolLayout->addStretch();
+    toolLayout->addWidget(modeSelector_);
+    addSeparator();
     toolLayout->addWidget(filterButton_);
     toolLayout->addWidget(visibilityButton_);
     for (auto* button : {selectButton_, panButton_, snapButton_, filterButton_, visibilityButton_})
@@ -214,8 +212,6 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
     zoomButton_->setObjectName(QStringLiteral("BlueprintZoomButton"));
     zoomButton_->setText(QStringLiteral("100%"));
 
-    harken::studio::ContextInfo::tag(routeButton, harken::studio::ContextTopic::forPanel(QStringLiteral("blueprint.routeMode")));
-    harken::studio::ContextInfo::tag(signalChainButton, harken::studio::ContextTopic::forPanel(QStringLiteral("blueprint.signalChainMode")));
     harken::studio::ContextInfo::tag(selectButton_, harken::studio::ContextTopic::forPanel(QStringLiteral("blueprint.select")));
     harken::studio::ContextInfo::tag(panButton_, harken::studio::ContextTopic::forPanel(QStringLiteral("blueprint.pan")));
     harken::studio::ContextInfo::tag(snapButton_, harken::studio::ContextTopic::forPanel(QStringLiteral("blueprint.snap")));
@@ -323,12 +319,13 @@ BlueprintCanvasView* BlueprintPanel::activeCanvas_() const
 void BlueprintPanel::showMode_()
 {
     const bool route = mode_ == Mode::Route;
-    modeControl_->button(static_cast<int>(mode_))->setChecked(true);
+    modeSelector_->setCurrentIndex(modeSelector_->findData(static_cast<int>(mode_)));
+    ContextInfo::tag(modeSelector_, ContextTopic::forPanel(route ? QStringLiteral("blueprint.routeMode")
+                                                                : QStringLiteral("blueprint.signalChainMode")));
     canvas_->setRefreshSuspended(route);
     canvas_->setVisible(!route);
     routeCanvas_->setVisible(route);
-    snapSeparator_->setVisible(!route);
-    snapButton_->setVisible(!route);
+    snapButton_->setEnabled(!route); // Route Mode places everything itself
     resetButton_->setToolTip(route ? tr("Collapse all objects, expand all Buses and close their fields")
                                    : tr("Reset node positions to auto layout"));
     updateZoomText_();
@@ -382,6 +379,13 @@ void BlueprintPanel::setAuditionTarget(const QUuid& guid, bool locked)
 void BlueprintPanel::refreshIcons_()
 {
     auto& theme = ThemeManager::instance();
+    const auto refreshMode = [&](Mode mode, const char* asset) {
+        const ThemeAssetVariant variant{modeSelector_->iconSize(), modeSelector_->devicePixelRatioF(), 0, QColor()};
+        modeSelector_->setItemIcon(modeSelector_->findData(static_cast<int>(mode)),
+                                   theme.resolveIcon(QString::fromLatin1(asset), variant).icon);
+    };
+    refreshMode(Mode::Route, ThemeAssetIds::BlueprintRouteMode);
+    refreshMode(Mode::SignalChain, ThemeAssetIds::BlueprintSignalChainMode);
     const auto refresh = [&theme](QToolButton* button, const char* asset) {
         const ThemeAssetVariant variant{button->iconSize(), button->devicePixelRatioF(), 0,
             button->isChecked() ? theme.colors().activated : QColor()};

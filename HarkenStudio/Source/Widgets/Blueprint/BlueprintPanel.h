@@ -6,6 +6,7 @@
 #include <QWidget>
 #include <QVariantMap>
 
+class QComboBox;
 class QToolButton;
 class QMenu;
 class QAction;
@@ -17,7 +18,6 @@ class BlueprintCanvasWidget;
 class BlueprintVisibilityMenu;
 class MeterPanel;
 class RouteCanvasWidget;
-class SegmentedControl;
 struct ProjectItem;
 
 // The Blueprint in one of its modes. Both share the selection, the filter and the shown fields.
@@ -66,16 +66,15 @@ private:
     BlueprintCanvasWidget* canvas_      = nullptr; // Signal Chain Mode
     RouteCanvasWidget* routeCanvas_ = nullptr;
     Mode mode_ = Mode::SignalChain;
-    SegmentedControl* modeControl_ = nullptr;
     QWidget* toolbar_ = nullptr;
     MeterPanel* meter_ = nullptr;
     QWidget* meterResizeHandle_ = nullptr;
     bool resizingMeter_ = false;
     int meterPressX_ = 0;
     int meterPressWidth_ = 0;
+    QComboBox* modeSelector_ = nullptr;
     QToolButton* selectButton_ = nullptr;
     QToolButton* panButton_ = nullptr;
-    QWidget* snapSeparator_ = nullptr;
     QToolButton* snapButton_ = nullptr;
     QToolButton* filterButton_ = nullptr;
     QToolButton* visibilityButton_ = nullptr;

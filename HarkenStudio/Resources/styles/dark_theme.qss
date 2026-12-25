@@ -1356,6 +1356,12 @@ QGroupBox::title:disabled {
     border-bottom: @borderWidth@px solid @borderZone@;
 }
 #BlueprintToolSeparator { background-color: @borderZone@; border: none; }
+QComboBox#BlueprintModeSelector {
+    min-height: @fieldContentHeight@px;
+    max-height: @fieldContentHeight@px;
+    padding-left: 0px;
+    border-radius: @radiusCompact@px;
+}
 #BlueprintViewportVisibilityMenu QScrollArea {
     background-color: transparent;
 }

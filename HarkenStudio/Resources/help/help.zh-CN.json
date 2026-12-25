@@ -371,7 +371,7 @@
     },
     "blueprint.snap": {
       "title": "Snap to Grid",
-      "body": "移动卡片时对齐到网格。"
+      "body": "移动卡片时对齐到网格。仅在 Signal Chain Mode 中可用，因为 Route Mode 会自动排列卡片。"
     },
     "blueprint.viewportFilter": {
       "title": "Viewport Filter",

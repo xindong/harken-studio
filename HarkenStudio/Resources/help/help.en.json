@@ -371,7 +371,7 @@
     },
     "blueprint.snap": {
       "title": "Snap to Grid",
-      "body": "Align cards to the grid when moving them."
+      "body": "Align cards to the grid when moving them. Only available in Signal Chain Mode, because Route Mode arranges cards automatically."
     },
     "blueprint.viewportFilter": {
       "title": "Viewport Filter",

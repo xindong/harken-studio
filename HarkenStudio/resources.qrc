@@ -23,6 +23,8 @@
         <file alias="blueprint-display-visibility.svg">Resources/icons/blueprint-display-visibility.svg</file>
         <file alias="blueprint-node-fields.svg">Resources/icons/blueprint-node-fields.svg</file>
         <file alias="blueprint-properties-filter.svg">Resources/icons/blueprint-properties-filter.svg</file>
+        <file alias="blueprint-route-mode.svg">Resources/icons/blueprint-route-mode.svg</file>
+        <file alias="blueprint-signal-chain-mode.svg">Resources/icons/blueprint-signal-chain-mode.svg</file>
         <file alias="bus.svg">Resources/icons/bus.svg</file>
         <file alias="layer.svg">Resources/icons/layer.svg</file>
         <file alias="attenuation.svg">Resources/icons/attenuation.svg</file>

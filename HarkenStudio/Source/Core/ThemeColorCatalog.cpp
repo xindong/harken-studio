@@ -355,12 +355,12 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("toolbar.background"), std::nullopt},
          }},
         {QStringLiteral("local.toolbar.control.background"),
-         QStringLiteral("Background of buttons and selectors on the main toolbar."),
+         QStringLiteral("Background of buttons and selectors on the main toolbar, and the Blueprint mode selector."),
          {
              {QStringLiteral("toolbar.control.background"), std::nullopt},
          }},
         {QStringLiteral("local.toolbar.control.border"),
-         QStringLiteral("Outline of buttons and selectors on the main toolbar."),
+         QStringLiteral("Outline of buttons and selectors on the main toolbar, and the Blueprint mode selector."),
          {
              {QStringLiteral("toolbar.control.border"), std::nullopt},
          }},
