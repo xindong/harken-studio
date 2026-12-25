@@ -80,7 +80,7 @@ struct CurrentWorldBuildOptions
     const EditorUtils::ActionTargetLookup* actionLookup = nullptr;
     bool emitEmptySignalTables = false;
     bool validatePackResources = false;
-    bool packPrograms = false;
+    bool packPrograms = true;
     BindingRuntimeLowering* bindingLowering = nullptr;
     std::map<harken::studio::types::ObjectId, RuntimeCapabilityEntry>* bindingCapabilities = nullptr;
     std::vector<CurrentWorldBuildDiagnostic>* loweringDiagnostics = nullptr;

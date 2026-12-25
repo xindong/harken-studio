@@ -196,7 +196,6 @@ RuntimeCapabilityEntry compileCurrentWorldCapability(const ProjectItem& item,
     CurrentWorldBuildOptions options;
     if (item.type == T::Action) options.actionRoot = &item;
     else options.definitionRoot = &item;
-    options.packPrograms = operation == O::PackBuild;
     if (variant) {
         options.language = variant->language;
         if (!variant->platform.isEmpty()) {

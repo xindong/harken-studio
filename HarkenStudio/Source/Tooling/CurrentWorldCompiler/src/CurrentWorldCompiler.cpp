@@ -281,6 +281,18 @@ void OwningCurrentWorldV1::Refresh() noexcept {
     view_.signalReceiverCount = static_cast<std::uint32_t>(signalReceivers_.size());
 }
 
+bool OwningCurrentWorldV1::AttachMusic(const harken::studio::build::MusicDefinitions& definitions,
+                                       harken::studio::types::ObjectId* relatedId) {
+    if (!harken::studio::build::BuildMusicProgram(definitions, propertyViews_, &music_, relatedId))
+        return false;
+    view_.musicProgram = &music_;
+    view_.identity.capabilityMask =
+        harken::studio::build::detail::ComputeCurrentWorldLocalCapabilityMaskV1(view_);
+    view_.identity.runtimeSemanticFingerprint =
+        harken::studio::build::ComputeCurrentWorldBodyFingerprint(view_);
+    return true;
+}
+
 CompileResultV1 CompileCurrentWorldV1(
     const harken::studio::project_schema::CanonicalProject& project,
     const std::vector<harken::studio::build::VariableDefinitionV1>& variables,

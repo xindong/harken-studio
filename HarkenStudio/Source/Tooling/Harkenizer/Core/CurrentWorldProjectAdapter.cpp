@@ -171,21 +171,21 @@ std::unordered_set<ProjectItem*> requestedDefinitions(const ProjectIndex& index,
 std::unordered_set<ProjectItem*> runtimeDefinitions(
     const ProjectIndex& index, const ProjectData& project, PlatformScope scope,
     const CurrentWorldBuildOptions* options, const QString& languageFallback,
-    std::unordered_set<ProjectItem*>* languageUnavailable = nullptr)
+    std::unordered_set<ProjectItem*>* languageUnavailable = nullptr,
+    std::unordered_set<ProjectItem*>* mediaUnavailable = nullptr)
 {
     const auto allowed = requestedDefinitions(index, options);
     std::unordered_set<ProjectItem*> included;
-    std::unordered_set<ProjectItem*> mediaUnavailable;
     for (ProjectItem* item : index.definitions) {
         if (allowed.find(item) == allowed.end())
             continue;
         const auto* sound = item->type == ProjectItem::Type::Sound
             ? item->comp<VSound>() : nullptr;
-        if (item->type == ProjectItem::Type::Sound
+        if (item->type == ProjectItem::Type::Sound && mediaUnavailable
             && options && options->soundContentRevisions) {
             const auto revision = options->soundContentRevisions->find(item->runtimeId());
             if (revision == options->soundContentRevisions->end() || revision->second == 0) {
-                mediaUnavailable.insert(item);
+                mediaUnavailable->insert(item);
                 continue;
             }
         }
@@ -253,8 +253,6 @@ std::unordered_set<ProjectItem*> runtimeDefinitions(
             }
         }
     }
-    spreadToUsers(index, scope, &mediaUnavailable);
-    for (ProjectItem* item : mediaUnavailable) included.erase(item);
     return included;
 }
 
@@ -1510,7 +1508,7 @@ buildCurrentWorldSyncRequestForContext(ProjectData& project, PlatformScope scope
     }
     const auto sampleRate = canonical.compileTargetProfile->sampleRate;
     auto request = std::make_shared<BridgeRequest>();
-    if (options && options->packPrograms) request->music.emplace();
+    if (!options || options->packPrograms) request->music.emplace();
     request->project.projectId = runtimeObjectId(QUuid(project.projectId));
     const ProjectIndex& index = *canonical.sourceIndex;
     std::optional<EditorUtils::ActionTargetLookup> ownedActionLookup;
@@ -1551,22 +1549,35 @@ buildCurrentWorldSyncRequestForContext(ProjectData& project, PlatformScope scope
         return {};
     }
     std::unordered_set<ProjectItem*> languageUnavailable;
-    auto included = runtimeDefinitions(
-        index, project, scope, options, languageFallback, &languageUnavailable);
+    std::unordered_set<ProjectItem*> unavailable;
+    auto playable = runtimeDefinitions(
+        index, project, scope, options, languageFallback, &languageUnavailable, &unavailable);
     const TimelineItemResolver resolveItem = itemResolver(index);
-    if (options && options->isolateUnavailable) {
-        std::unordered_set<ProjectItem*> unsupported;
-        for (ProjectItem* item : index.definitions)
-            if (LegacyPack::limitation(*item, scope, resolveItem)) unsupported.insert(item);
-        spreadToUsers(index, scope, &unsupported);
-        for (ProjectItem* item : unsupported) included.erase(item);
-    }
     // An Action cannot play a Container that holds nothing. As a child such a Container still counts:
     // a Queue passes over it, and a Match that picks it stays silent.
-    const auto playable = included;
+    auto included = playable;
     if (request->music)
         for (ProjectItem* item : requestedDefinitions(index, options))
             if (item->type == ProjectItem::Type::Container) included.insert(item);
+    const MusicDefinition::Source musicSource{index, included, scope};
+    const bool isolate = options && options->isolateUnavailable;
+    if (isolate) {
+        for (ProjectItem* item : index.definitions)
+            if (included.count(item) != 0
+                && (request->music ? !MusicDefinition::isSupported(*item, musicSource)
+                                   : LegacyPack::limitation(*item, scope, resolveItem).has_value()))
+                unavailable.insert(item);
+    }
+    spreadToUsers(index, scope, &unavailable);
+    if (isolate && request->music) {
+        for (ProjectItem* item : unavailable) included.erase(item);
+        for (ProjectItem* item : index.definitions)
+            if (!MusicDefinition::isConnected(*item, musicSource)) unavailable.insert(item);
+    }
+    for (ProjectItem* item : unavailable) {
+        included.erase(item);
+        playable.erase(item);
+    }
 
     int64_t editorOrder = 0;
     uint32_t containerOrder = 0;
@@ -1623,7 +1634,6 @@ buildCurrentWorldSyncRequestForContext(ProjectData& project, PlatformScope scope
         }
         const bool execute = !options || !options->includedDefinitionIds
             || options->includedDefinitionIds->count(item->runtimeId()) != 0;
-        const MusicDefinition::Source musicSource{index, included, scope};
         if (const auto limitation = !execute ? std::nullopt
                 : request->music ? MusicDefinition::limitation(*item, musicSource)
                                  : LegacyPack::limitation(*item, scope, resolveItem)) {

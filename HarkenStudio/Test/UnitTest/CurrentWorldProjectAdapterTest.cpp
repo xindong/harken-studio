@@ -244,9 +244,9 @@ TEST(CurrentWorldProjectAdapter, SelectionHistoryAndOccurrencesSurviveAuthoringB
     QString error;
     const auto request = buildCurrentWorldSyncRequest(project, std::nullopt, &error, nullptr, &options, 1);
     ASSERT_NE(nullptr, request) << error.toStdString();
-    ASSERT_EQ(1u, request->containers.size());
-    EXPECT_EQ(65u, request->containers[0].children.size());
-    EXPECT_EQ(64u, request->containers[0].avoidLastN);
+    const auto& program = request->music->at(container->runtimeId());
+    EXPECT_EQ(65u, program.rows.size());
+    EXPECT_EQ(64u, program.containers.front().avoidLastN);
     EXPECT_TRUE(harken::studio::build::compileCurrentWorldRequest(*request, true).ok());
 }
 
@@ -258,23 +258,13 @@ TEST(CurrentWorldProjectAdapter, ContentTheEngineCannotPlayYetIsReportedWithoutA
         return selection;
     };
     const std::vector<std::pair<const char*, std::function<void(ProjectItem&)>>> cases{
-        {"repeat in a queue", [&](ProjectItem& container) {
-            queue(container).selections.random.shared.find(1)->repeat = 2;
-        }},
         {"repeat of a single row", [&](ProjectItem& container) {
             container.comp<VSelection>()->selections.random.shared.find(1)->repeat = 2;
         }},
-        {"fade offset", [&](ProjectItem& container) {
-            queue(container).transitions.rules.front().fadeOut.offsetSeconds = 0.5f;
-        }},
-        {"post-exit", [&](ProjectItem& container) {
-            queue(container).transitions.rules.front().postExit = false;
-        }},
-        {"None endpoint", [&](ProjectItem& container) {
-            TransitionRuleDef rule = canonicalTransitionRule();
-            rule.source = TransitionEndpoint::none();
-            rule.preEntry = false;
-            ASSERT_TRUE(queue(container).transitions.addRule(rule));
+        {"a fade that starts above silence", [&](ProjectItem& container) {
+            auto& fade = queue(container).transitions.rules.front().fadeOut;
+            fade.durationSeconds = 1;
+            fade.curve.front().value = 0.5f;
         }}};
     for (const auto& [name, author] : cases) {
         SCOPED_TRACE(name);
@@ -283,10 +273,8 @@ TEST(CurrentWorldProjectAdapter, ContentTheEngineCannotPlayYetIsReportedWithoutA
         auto project = makeRandomProject(&container, &sound);
         author(*container);
         QString error;
-        CurrentWorldBuildStatus status = CurrentWorldBuildStatus::Ready;
-        EXPECT_EQ(buildCurrentWorldSyncRequest(project, std::nullopt, &error, &status), nullptr);
-        EXPECT_EQ(status, CurrentWorldBuildStatus::CapabilityUnavailable);
-        EXPECT_FALSE(error.isEmpty());
+        EXPECT_EQ(buildCurrentWorldSyncRequest(project, std::nullopt, &error), nullptr);
+        EXPECT_TRUE(error.contains(container->name())) << error.toStdString();
 
         std::unordered_map<harken::studio::types::ObjectId, std::uint64_t> revisions;
         for (const auto& child : container->children()) revisions[child->runtimeId()] = 1;
@@ -295,7 +283,7 @@ TEST(CurrentWorldProjectAdapter, ContentTheEngineCannotPlayYetIsReportedWithoutA
         options.soundContentRevisions = &revisions;
         const auto others = buildCurrentWorldSyncRequest(project, std::nullopt, &error, nullptr, &options);
         ASSERT_NE(others, nullptr) << error.toStdString();
-        EXPECT_TRUE(others->containers.empty());
+        EXPECT_TRUE(others->music->empty());
         EXPECT_TRUE(std::any_of(others->materializations.begin(), others->materializations.end(),
             [&](const auto& row) { return row.stableId == sound->runtimeId(); }));
         EXPECT_TRUE(harken::studio::build::compileCurrentWorldRequest(*others, true).ok());

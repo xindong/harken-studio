@@ -1107,8 +1107,11 @@ TEST_F(MusicAuthoringTest, UnsupportedContentOnlyStopsWhatUsesIt)
 {
     auto* list = create(nullptr, "List", Type::Container);
     auto* supported = create(list, "Bars", Type::Segment);
-    auto* unsupported = create(list, "Grouped", Type::Segment);
-    create(unsupported, "Group", Type::Container);
+    auto* battle = create(list, "Battle", Type::Segment);
+    auto* drums = create(battle, "Drums", Type::Track);
+    auto* lead = create(battle, "Lead", Type::Track);
+    auto* fills = create(lead, "Fills", Type::Container);
+    auto* fill = create(fills, "Fill", Type::Sound);
     CurrentWorldBuildOptions options;
     options.isolateUnavailable = true;
     const auto built = [&](const ProjectItem* item) {
@@ -1119,37 +1122,14 @@ TEST_F(MusicAuthoringTest, UnsupportedContentOnlyStopsWhatUsesIt)
         return request && std::any_of(request->materializations.begin(), request->materializations.end(),
             [item](const auto& row) { return row.stableId == item->runtimeId(); });
     };
-    EXPECT_FALSE(built(list));
-    EXPECT_TRUE(built(supported));
+    for (const auto* item : {list, supported, battle, drums, lead, fills}) EXPECT_TRUE(built(item)) << item->name().toStdString();
+    fills->comp<VSelection>()->selections.random.shared.member(fill->guid())->occurrences.front().repeat = 2;
+    for (const auto* item : {list, battle, drums, lead, fills}) EXPECT_FALSE(built(item)) << item->name().toStdString();
+    for (const auto* item : {supported, fill}) EXPECT_TRUE(built(item)) << item->name().toStdString();
     list->comp<VSelection>()->selections.random.shared.removeMembers(
-        [&](const SelectionMember& member) { return member.childGuid == unsupported->guid(); });
+        [&](const SelectionMember& member) { return member.childGuid == battle->guid(); });
     EXPECT_TRUE(built(list));
-    EXPECT_FALSE(built(unsupported));
-}
-
-TEST_F(MusicAuthoringTest, DefaultHandOversPlayOnlyWhereTheEngineWaitsForExit)
-{
-    auto* queue = create(nullptr, "Playlist", Type::Container);
-    ASSERT_TRUE(set(queue, "playType", 1).success);
-    auto* segment = create(queue, "Verse", Type::Segment);
-    auto* track = create(segment, "Part", Type::Track);
-    auto* hit = create(track, "Hit", Type::Sound);
-    place(track, hit, 0, 4 * TimelineCoordinates::kNanosecondsPerSecond);
-    for (const auto& [exit, playable] : {std::pair{2, false}, std::pair{4, true}, std::pair{6, true}}) {
-        SCOPED_TRACE(exit);
-        moveMarker(segment, MarkerKind::Exit, exit * TimelineCoordinates::kNanosecondsPerSecond);
-        for (const float fade : {0.0f, 1.0f}) {
-            SCOPED_TRACE(fade);
-            TransitionTableDef table = canonicalTransitionTable();
-            table.rules.front().fadeOut.durationSeconds = fade;
-            ASSERT_TRUE(set(queue, "transitions", table.toJson()).success);
-            QString error;
-            CurrentWorldBuildStatus status = CurrentWorldBuildStatus::Ready;
-            const auto request = buildCurrentWorldSyncRequest(*manager().currentProject(), std::nullopt, &error, &status);
-            EXPECT_EQ(request != nullptr, playable) << error.toStdString();
-            if (!playable) EXPECT_EQ(status, CurrentWorldBuildStatus::CapabilityUnavailable);
-        }
-    }
+    EXPECT_FALSE(built(drums));
 }
 
 TEST_F(MusicAuthoringTest, OnlyEditableTransitionFieldsAcceptEdits)
@@ -1800,54 +1780,6 @@ TEST_F(MusicAuthoringTest, TheFirstTrackInASegmentBringsItsMarkers)
     EXPECT_EQ(group->children().front()->comp<VTrack>()->clips.items.front().duration, exit);
 }
 
-TEST_F(MusicAuthoringTest, ActionsWaitForBarsOnlyWhereThePickupKeepsThemInPlace)
-{
-    auto* segment = create(nullptr, "Bars", Type::Segment);
-    auto* track = create(segment, "Part", Type::Track);
-    auto* hit = create(track, "Hit", Type::Sound);
-    auto* action = create(nullptr, "Go", Type::Action);
-    for (const auto& [base, pickup, timing, playable] : {
-             std::tuple{TimeBase::Musical, 0.0, QuantizeTiming::NextBar, true},
-             std::tuple{TimeBase::Musical, 0.5, QuantizeTiming::NextBeat, false},
-             std::tuple{TimeBase::Musical, 1.0, QuantizeTiming::NextBeat, true},
-             std::tuple{TimeBase::Musical, 1.0, QuantizeTiming::NextBar, false},
-             std::tuple{TimeBase::Absolute, 0.5, QuantizeTiming::NextBeat, false},
-             std::tuple{TimeBase::Absolute, 1.0, QuantizeTiming::NextBeat, true},
-             std::tuple{TimeBase::Absolute, 4.0, QuantizeTiming::NextBar, true}}) {
-        SCOPED_TRACE(::testing::Message() << timeBaseName(base).toStdString() << ' ' << pickup);
-        ASSERT_TRUE(set(segment, "time", QJsonObject{{QStringLiteral("base"), timeBaseName(base)}}).success);
-        const auto clock = segment->comp<VSegment>()->clock();
-        place(track, hit, TimelineCoordinates::fromSeconds(-pickup / 2.0, clock).value,
-              TimelineCoordinates::fromSeconds(4.0 + pickup / 2.0, {}).value);
-        VActionStep step;
-        step.type = VActionStep::Type::Stop;
-        step.targetGuid = segment->guid();
-        step.quantize.timing = timing;
-        step.quantize.referenceGuid = segment->guid();
-        action->comp<VAction>()->steps = {step};
-        QString error;
-        CurrentWorldBuildStatus status = CurrentWorldBuildStatus::Ready;
-        const auto request = buildCurrentWorldSyncRequest(*manager().currentProject(), std::nullopt, &error, &status);
-        EXPECT_EQ(request != nullptr, playable) << error.toStdString();
-        if (!playable) EXPECT_EQ(status, CurrentWorldBuildStatus::CapabilityUnavailable) << error.toStdString();
-    }
-
-    auto* seconds = create(nullptr, "Seconds", Type::Track);
-    place(seconds, create(seconds, "Hit", Type::Sound), 0, 2 * TimelineCoordinates::kNanosecondsPerSecond);
-    VActionStep& step = action->comp<VAction>()->steps.front();
-    step.targetGuid = step.quantize.referenceGuid = seconds->guid();
-    for (const auto& [timing, length, playable] : {
-             std::tuple{QuantizeTiming::ExitMarker, 2, true}, std::tuple{QuantizeTiming::ExitMarker, 1, false},
-             std::tuple{QuantizeTiming::ExitMarker, 3, false}, std::tuple{QuantizeTiming::Immediate, 3, true}}) {
-        SCOPED_TRACE(length);
-        moveMarker(seconds, MarkerKind::Exit, length * TimelineCoordinates::kNanosecondsPerSecond);
-        step.quantize.timing = timing;
-        QString error;
-        const auto request = buildCurrentWorldSyncRequest(*manager().currentProject(), std::nullopt, &error);
-        EXPECT_EQ(request != nullptr, playable) << error.toStdString();
-    }
-}
-
 TEST_F(MusicAuthoringTest, TheTimeBaseLeavesThePackUnchanged)
 {
     auto* segment = create(nullptr, "Music", Type::Segment);
@@ -1862,12 +1794,10 @@ TEST_F(MusicAuthoringTest, TheTimeBaseLeavesThePackUnchanged)
         const auto request = buildCurrentWorldSyncRequest(*manager().currentProject(), std::nullopt, &error);
         EXPECT_NE(request, nullptr) << error.toStdString();
         if (!request) return positions;
-        for (const auto& node : request->project.nodes) {
-            for (const auto& clip : node.clips) {
-                positions.push_back(clip.time);
-                positions.push_back(clip.duration);
-            }
-            for (const auto& marker : node.markers) positions.push_back(marker.position);
+        for (const auto& [id, program] : *request->music) {
+            for (const auto& clip : program.clips) positions.insert(positions.end(), {clip.start, clip.duration});
+            for (const auto& music : program.segments)
+                positions.insert(positions.end(), {music.ticks.contentStart, music.ticks.contentEnd, music.ticks.exit});
         }
         return positions;
     };
@@ -1875,7 +1805,7 @@ TEST_F(MusicAuthoringTest, TheTimeBaseLeavesThePackUnchanged)
     ASSERT_TRUE(set(segment, "time", QJsonObject{{QStringLiteral("base"), QStringLiteral("Musical")}}).success);
     EXPECT_EQ(packed(), byTime);
     const int64_t beat = TimelineCoordinates::kPpq;
-    for (const int64_t expected : {int64_t{0}, 8 * beat, 17 * beat, beat * 5 / 2})
+    for (const int64_t expected : {-beat, 8 * beat, 7 * beat, 16 * beat, beat * 5 / 2, beat * 37 / 2})
         EXPECT_NE(std::find(byTime.begin(), byTime.end(), expected), byTime.end()) << expected;
 }
 

@@ -2,6 +2,7 @@
 #define HARKEN_CURRENT_WORLD_COMPILER_H
 
 #include <harken_studio/ObjectId.h>
+#include "harken_studio_build/MusicProgram.h"
 #include "harken_studio_build/World.h"
 #include "harken_studio_build/VariableDefinition.h"
 #include "harken_project_schema/Model.h"
@@ -164,8 +165,8 @@ enum class CompileCapacityModeV1 {
     AuthoredContent,
 };
 
-// The preview body carries the schedule, Container and transition programs of the whole project.
-// A Pack carries music programs instead, which are built for the definitions it publishes.
+// The old format carries the schedule, Container and transition programs of the whole project. The
+// current one carries music programs instead, which are built for the definitions a partition holds.
 enum class CompileProgramsV1 {
     Preview,
     Pack,
@@ -182,6 +183,11 @@ public:
     const harken::studio::build::ContainerWorldInstallViewV1& View() const noexcept {
         return view_;
     }
+
+    // Makes this world a single partition of the whole project. On failure relatedId is the
+    // definition that cannot be built.
+    bool AttachMusic(const harken::studio::build::MusicDefinitions& definitions,
+                     harken::studio::types::ObjectId* relatedId);
 
 private:
     friend CompileResultV1 CompileCurrentWorldV1(
@@ -280,6 +286,7 @@ private:
     std::vector<harken::studio::build::SignalReceiverV1> signalReceivers_;
     std::vector<OwnedAction> actions_;
     std::vector<harken::studio::build::ActionProgramViewV1> actionViews_;
+    harken::studio::build::MusicProgram music_;
 };
 
 struct CompileResultV1 {

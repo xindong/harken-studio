@@ -1340,10 +1340,6 @@ void runtimeClearSoundNames()
     g_runtime.rawPcmDecodes.clear();
     g_runtime.liveVoices.clear();
     g_runtime.voiceNameByHandle.clear();
-    g_runtime.playbacks.clear();
-    g_runtime.playbackByPreview.clear();
-    g_runtime.playbackByAction.clear();
-    g_runtime.playbackByRawVoice.clear();
     g_runtime.voicePitchCentsByName.clear();
     g_runtime.voiceVolumeDbByName.clear();
     g_runtime.voiceSpatMixByName.clear();

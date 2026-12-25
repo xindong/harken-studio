@@ -28,6 +28,11 @@ struct Source
 std::optional<QString> limitation(const ProjectItem& item, const Source& source);
 std::optional<QString> quantizeLimitation(const ProjectItem& reference, QuantizeTiming timing);
 
+// The engine takes a project as a whole, so whatever it would refuse has to be left out: content it
+// cannot play, and parts without the Segment and the Containers that play them.
+bool isSupported(ProjectItem& item, const Source& source);
+bool isConnected(const ProjectItem& item, const Source& source);
+
 // The Pack program of one Container, Track or Segment.
 std::optional<build::MusicProgram> define(ProjectItem& item, const Source& source, QString* error);
 

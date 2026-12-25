@@ -43,7 +43,7 @@ public:
     std::vector<harkencurrentworldcompiler::ContainerAuthoringV1> containers;
     std::vector<harkencurrentworldcompiler::TransitionProgramAuthoringV1>
         transitions;
-    // Set when the request is for Packs. It replaces the containers and the transitions.
+    // Replaces the containers and the transitions, which only the old format has.
     std::optional<harken::studio::build::MusicDefinitions> music;
     std::vector<harkencurrentworldcompiler::ActionProgramAuthoringV1> actions;
     std::vector<harkencurrentworldcompiler::DuckingSendAuthoringV1> duckingSends;

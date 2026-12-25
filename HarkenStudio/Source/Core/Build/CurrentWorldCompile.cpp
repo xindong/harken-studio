@@ -13,6 +13,23 @@
 #include <cmath>
 
 namespace harken::studio::build {
+namespace {
+
+// The engine takes the whole project as one partition, in the same format as a content Pack.
+void encodeForPreview(const CurrentWorldSyncRequest& request, CurrentWorldCompileResult& result)
+{
+    result.projection = harken::studio::bus_compiler::BuildPublishedBusProjectionV1(
+        *request.busResult,
+        harken::studio::bus_compiler::BusPublicationCapabilityVintageV1::
+            TopologyVolumeSendAndEffectsNeutralOtherProperties);
+    if (result.world->AttachMusic(*request.music, &result.relatedStableId)
+        && EncodeCurrentWorldPartitionBody(result.world->View(), result.body))
+        return;
+    result.status = bridge::CurrentWorldSyncStatus::CompileFailed;
+    result.world.reset();
+}
+
+}
 
 CurrentWorldSyncRequestPtr CurrentWorldRequestCache::update(
     CurrentWorldSyncRequestPtr replacement,
@@ -194,16 +211,7 @@ CurrentWorldCompileResult compileCurrentWorldRequest(
     }
     result.status = bridge::CurrentWorldSyncStatus::Ok;
     result.world = std::move(compiled.world);
-    if (prepareForInstall) {
-        result.projection = harken::studio::bus_compiler::BuildPublishedBusProjectionV1(
-            *request.busResult,
-            harken::studio::bus_compiler::BusPublicationCapabilityVintageV1::
-                TopologyVolumeSendAndEffectsNeutralOtherProperties);
-        if (!harken::studio::build::EncodeCurrentWorldPreviewBody(result.world->View(), result.body)) {
-            result.status = bridge::CurrentWorldSyncStatus::CompileFailed;
-            result.world.reset();
-        }
-    }
+    if (prepareForInstall) encodeForPreview(request, result);
     return result;
 }
 
@@ -211,27 +219,14 @@ bridge::CurrentWorldArtifactResult makeCurrentWorldArtifact(
     const CurrentWorldSyncRequest& request, CurrentWorldCompileResult compiled)
 {
     bridge::CurrentWorldArtifactResult result;
+    if (compiled.ok() && compiled.body.empty()) encodeForPreview(request, compiled);
     result.status = compiled.status;
     result.relatedStableId = compiled.relatedStableId;
     if (!compiled.ok())
         return result;
-    if (!request.busResult) {
-        result.status = bridge::CurrentWorldSyncStatus::CompileFailed;
-        return result;
-    }
     auto& artifact = result.artifact;
-    auto projection = std::move(compiled.projection);
+    const auto& projection = compiled.projection;
     artifact.body = std::move(compiled.body);
-    if (artifact.body.empty()) {
-        projection = harken::studio::bus_compiler::BuildPublishedBusProjectionV1(
-            *request.busResult,
-            harken::studio::bus_compiler::BusPublicationCapabilityVintageV1::
-                TopologyVolumeSendAndEffectsNeutralOtherProperties);
-        if (!harken::studio::build::EncodeCurrentWorldPreviewBody(compiled.world->View(), artifact.body)) {
-            result.status = bridge::CurrentWorldSyncStatus::CompileFailed;
-            return result;
-        }
-    }
     artifact.bodyVintage = compiled.world->View().sourceBodyVintage;
     for (const auto& bus : projection.buses)
         artifact.buses.push_back({bus.busId, bus.parentId, bus.faderDb, bus.outputBusVolumeDb,
@@ -298,9 +293,12 @@ bridge::CurrentWorldSyncResult clearCurrentWorld(bridge::CurrentWorldSyncToken t
     return closeCurrentWorld(token, [] {
         CurrentWorldSyncRequest request;
         request.busResult = std::make_shared<const harken::studio::bus_compiler::CompiledBusResultV1>();
+        request.music.emplace();
         CurrentWorldCompileResult compiled;
         auto world = harkencurrentworldcompiler::CompileCurrentWorldV1(
-            harken::studio::project_schema::CanonicalProject{}, {}, {}, {});
+            harken::studio::project_schema::CanonicalProject{}, {}, {}, {}, {}, {}, {}, nullptr,
+            harkencurrentworldcompiler::CompileCapacityModeV1::ExplicitBudget, {}, {}, {}, false,
+            harkencurrentworldcompiler::CompileProgramsV1::Pack);
         if (!world.ok() || !world.world) {
             bridge::CurrentWorldArtifactResult failed;
             failed.status = bridge::CurrentWorldSyncStatus::CompileFailed;

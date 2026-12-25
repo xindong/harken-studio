@@ -5,15 +5,22 @@
 #include "AssetPipeline/AssetImporter.h"
 #include "AssetPipeline/AssetRegistry.h"
 #include "AssetPipeline/PathUtils.h"
+#include "AudioEngine.h"
+#include "AuditionManager.h"
 #include "Components/VAction.h"
 #include "Components/VSelection.h"
 #include "Components/VSound.h"
+#include "RuntimeSyncCoordinator.h"
 #include "Tooling/Harkenizer/Core/ProjectPackExporter.h"
+#include "VariableRehearsal.h"
 
 #include "harken/Harken.h"
+#include "harken/HarkenDevelopment.h"
 #include "harken_studio_build/PackImage.h"
 
+#include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QRandomGenerator>
 #include <QScopeGuard>
 
@@ -24,6 +31,7 @@
 namespace harken::studio {
 
 // Exports the project, plays it in the engine and compares every sample with a mix put together by hand.
+// Studio has to sound the same when it auditions the project.
 // Times are in seconds from the start of playback. Segments run at 120 BPM in 4/4, so a bar is two seconds.
 class MusicPackTest : public MusicProjectTest
 {
@@ -189,9 +197,86 @@ protected:
         return result;
     }
 
-    // Activates every exported Pack at once, because several of them may hold a copy of the same object.
     void expectPlays(const ProjectItem* action, const std::vector<Change>& changes, const std::vector<Voice>& voices,
                      double seconds)
+    {
+        const auto expected = mix(voices, seconds);
+        expectGamePlays(action, changes, expected);
+        expectAuditionPlays(*action, changes, expected);
+        if (const auto& steps = action->comp<VAction>()->steps; steps.size() == 1)
+            expectAuditionPlays(*manager().findItemByGuid(steps.front().targetGuid), changes, expected);
+    }
+
+    // Without a sound device only the peak of each block can be read, and playback may start anywhere in a block.
+    void expectAuditionPlays(const ProjectItem& item, const std::vector<Change>& changes, const std::vector<double>& expected)
+    {
+        SCOPED_TRACE("auditioning " + item.name().toStdString());
+        auto& engine = AudioEngine::instance();
+        auto& rehearsal = manager().variableRehearsal();
+        bridge::EngineSessionConfig config;
+        config.sampleRate = kRate;
+        config.bufferSize = kBlock;
+        config.deviceMode = bridge::EngineDeviceMode::Null;
+        ASSERT_TRUE(engine.initialize(config));
+        const auto finish = qScopeGuard([&] {
+            engine.shutdown();
+            QCoreApplication::processEvents();
+            rehearsal.clearAll();
+        });
+        const auto service = [&] {
+            QMetaObject::invokeMethod(&engine, "onRuntimeServiceTimer", Qt::DirectConnection);
+            QCoreApplication::processEvents();
+            VnPreview_PumpNullMixer(1);
+        };
+        ASSERT_TRUE(engine.startOutput());
+        QElapsedTimer waiting;
+        waiting.start();
+        auto& coordinator = engine.runtimeSyncCoordinator();
+        using State = RuntimeSyncCoordinator::RevisionBarrierState;
+        const auto state = [&] { return coordinator.barrier(coordinator.currentAuthoringRevision()).state; };
+        while (state() == State::Pending && waiting.elapsed() < 5000) {
+            coordinator.flushPendingMutationNow();
+            service();
+        }
+        ASSERT_EQ(state(), State::Ready);
+        const auto peak = [] {
+            VnPreviewChannelPeaksV1 peaks{};
+            peaks.structSize = sizeof(peaks);
+            EXPECT_EQ(VN_OK, VnPreview_TakeChannelPeaks(&peaks));
+            const auto master = std::find(peaks.busIds, peaks.busIds + peaks.busCount, VN_BUS_MASTER) - peaks.busIds;
+            return peaks.channelPeaks[master * VN_MAX_CHANNELS];
+        };
+        peak();
+        AuditionManager audition(&engine);
+        ASSERT_NE(0u, audition.playItem(item)) << audition.lastPlayReason().toStdString();
+        std::vector<float> output;
+        auto change = changes.begin();
+        for (int silent = 0; output.size() * kBlock < expected.size() + kBlock;) {
+            if (change != changes.end() && static_cast<int64_t>(output.size() * kBlock) >= frames(change->time)) {
+                rehearsal.setOverride(change->variable->guid(), change->value);
+                ++change;
+            }
+            service();
+            const float heard = peak();
+            if (heard == 0 && output.empty()) ASSERT_LT(++silent, 200) << "silent";
+            else output.push_back(heard);
+        }
+        double least = 1;
+        for (size_t start = 0; start < kBlock; ++start) {
+            double worst = 0;
+            for (size_t block = 0; block < output.size() && worst < least; ++block) {
+                double loudest = 0;
+                for (size_t frame = std::max(block * kBlock, start); frame < (block + 1) * kBlock; ++frame)
+                    if (frame - start < expected.size()) loudest = std::max(loudest, std::abs(expected[frame - start]));
+                if ((block + 1) * kBlock <= expected.size()) worst = std::max(worst, std::abs(output[block] - loudest));
+            }
+            least = std::min(least, worst);
+        }
+        EXPECT_LT(least, 1e-3);
+    }
+
+    // Activates every exported Pack at once, because several of them may hold a copy of the same object.
+    void expectGamePlays(const ProjectItem* action, const std::vector<Change>& changes, const std::vector<double>& expected)
     {
         SCOPED_TRACE(action->name().toStdString());
         std::map<uint64_t, QByteArray> paths;
@@ -260,7 +345,6 @@ protected:
         while (output.size() < kRate && std::none_of(output.begin(), output.end(), heard))
             ASSERT_NO_FATAL_FAILURE(render());
         const auto start = std::find_if(output.begin(), output.end(), heard) - output.begin();
-        const auto expected = mix(voices, seconds);
         auto change = changes.begin();
         while (output.size() < start + expected.size()) {
             if (change != changes.end() && static_cast<int64_t>(output.size()) >= start + frames(change->time)) {
@@ -366,6 +450,23 @@ TEST_F(MusicPackTest, ListsPassOverWhatHasNothingToPlay)
     ASSERT_TRUE(result.success) << result.error.toStdString();
     expectPlays(action, {{2.7, zone, 1}},
                 {{intro, 0, 0, 2.5}, {main, 1.5, 0, 4.5}, {intro, 4, 0, 6.5}, {desert, 6, 0, 8.5}, {main, 7.5, 0, 10.5}}, 12);
+}
+
+// Clips and bodies last at least 0.125 ms, one sample at 8 kHz.
+TEST_F(MusicPackTest, TheShortestClipsAndBodiesPlay)
+{
+    auto* chest = queue(nullptr, "Chest");
+    auto* reveal = track(chest, "Reveal", 0, 0.5);
+    auto* sliver = sound(reveal, "Sliver", 0.5);
+    place(reveal, sliver, 0, 1);
+    auto* swell = track(chest, "Swell", 0, 0.5);
+    moveMarker(swell, MarkerKind::Exit, 1);
+    auto* end = sound(chest, "End", 0.25);
+    const auto* action = play(chest);
+    const auto result = exportPacks();
+    ASSERT_TRUE(result.success) << result.error.toStdString();
+    expectPlays(action, {},
+                {{reveal, 0, 0, 0.5}, {sliver, 0, 0, 0.000125}, {swell, 0.5, 0, 1}, {end, 0.500125, 0, 0.750125}}, 2);
 }
 
 TEST_F(MusicPackTest, AnEmptyContainerStillWinsItsMatchRow)

@@ -774,6 +774,17 @@ protected:
         ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
     }
 
+    harken::studio::ProjectItem* music(const char* name, int parts)
+    {
+        using Type = harken::studio::ProjectItem::Type;
+        auto* segment = projects.createItem(layer, QString::fromLatin1(name), Type::Segment);
+        for (int part = 0; part < parts; ++part) {
+            auto* track = projects.createItem(segment, QStringLiteral("Part"), Type::Track);
+            EXPECT_NE(projects.createAudioItem(track, QStringLiteral("Content"), paths[part], 930001 + part), nullptr);
+        }
+        return segment;
+    }
+
     bool collectMedia(harken::studio::bridge::CurrentWorldSoundPreparation& preparation, QString* error)
     {
         const auto snapshot = harken::studio::buildFieldGroupEffectiveSnapshot(*projects.currentProject(),
@@ -1093,6 +1104,18 @@ TEST_F(AuditionLifecycleTest, PartsAreRefusedInFavorOfTheirSegment)
     EXPECT_EQ(audition.activeAuditionCount(), 0);
 }
 
+TEST_F(AuditionLifecycleTest, MissingAudioOnlyStopsTheMusicThatUsesIt)
+{
+    auto* intact = music("Intact", 1);
+    auto* broken = music("Broken", 2);
+    ASSERT_TRUE(QFile::remove(paths[1]));
+    harken::studio::ProjectManager::syncProjectToRuntime(projects.currentProject());
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    EXPECT_EQ(audition.playItem(*broken), 0u);
+    ASSERT_NE(audition.playItem(*intact), 0u);
+    EXPECT_GT(pump(64), 0.05f);
+}
+
 TEST_F(AuditionLifecycleTest, CompletionAndToolbarScopeAreIndependentOfOtherAudio)
 {
     const auto rawSound = engine.mintRawPcmSoundId();
@@ -1339,6 +1362,23 @@ TEST_F(AuditionLifecycleTest, PendingStartsCannotCrossRuntimeOrProjectSessions)
     ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
     EXPECT_FLOAT_EQ(pump(64), 0.0f);
     EXPECT_EQ(started, 0);
+    EXPECT_EQ(audition.activeAuditionCount(), 0);
+}
+
+TEST_F(AuditionLifecycleTest, ClosingAProjectEndsWhatItPlays)
+{
+    auto* playMusic = projects.createActionTargeting(
+        music("Battle", 2), harken::studio::VActionStep::Type::Play, QStringLiteral("PlayBattle"));
+    harken::studio::ProjectManager::syncProjectToRuntime(projects.currentProject());
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    ASSERT_NE(audition.playItem(*playMusic), 0u);
+    EXPECT_GT(pump(64), 0.05f);
+    ASSERT_TRUE(projects.closeProject());
+    for (int block = 0; block < 64; ++block) {
+        QCoreApplication::processEvents();
+        pump(1);
+    }
+    EXPECT_FALSE(projects.isClosing());
     EXPECT_EQ(audition.activeAuditionCount(), 0);
 }
 

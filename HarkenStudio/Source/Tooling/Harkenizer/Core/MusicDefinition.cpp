@@ -31,6 +31,9 @@ using Kind = build::PlayableKindV1;
 // Live gain changes are smoothed over this many frames.
 constexpr std::uint32_t kBlendEnvelopeFrames = 480;
 
+// One sample at 8 kHz, the lowest rate a game mixes at. The engine refuses anything shorter.
+constexpr std::int64_t kShortestNanoseconds = 125'000;
+
 QString unsupported(const QString& feature)
 {
     return QStringLiteral("The engine does not support %1 yet").arg(feature);
@@ -126,6 +129,8 @@ private:
         return time_.hasClock() ? TimelineCoordinates::nanosecondsToTicks(nanoseconds, time_).value : nanoseconds;
     }
 
+    std::int64_t shortest() const { return std::max<std::int64_t>(1, position(kShortestNanoseconds)); }
+
     std::optional<HkPackBodyMusicBounds> bounds(const ProjectItem& timeline)
     {
         const auto span = TimelineSemantics::nominalSpanOf(timeline, resolver());
@@ -134,7 +139,7 @@ private:
             return std::nullopt;
         }
         return HkPackBodyMusicBounds{position(span.content.start), position(span.content.end),
-                                     position(span.nominal.end)};
+            span.nominal.end > 0 ? std::max(shortest(), position(span.nominal.end)) : 0};
     }
 
     HkPackBodyMusicClock clock() const
@@ -239,7 +244,7 @@ private:
             row.occurrenceOrdinal = clip.stableOccurrenceOrdinal;
             row.childOrdinal = ordinals_.at(child);
             row.start = start;
-            row.duration = std::max<std::int64_t>(1, position(span.end) - start);
+            row.duration = std::max(shortest(), position(span.end) - start);
             program_.clips.push_back(row);
         }
         std::sort(program_.clips.begin(), program_.clips.end(), [](const auto& a, const auto& b) {
@@ -524,6 +529,20 @@ std::optional<QString> quantizeLimitation(const ProjectItem& reference, Quantize
         || std::none_of(segment->markers.items.begin(), segment->markers.items.end(), custom))
         return std::nullopt;
     return unsupported(QStringLiteral("Next Marker on custom Markers ('%1')").arg(reference.name()));
+}
+
+bool isSupported(ProjectItem& item, const Source& source)
+{
+    if (item.type == Type::Layer || item.type == Type::Sound) return true;
+    return !limitation(item, source) && define(item, source, nullptr);
+}
+
+bool isConnected(const ProjectItem& item, const Source& source)
+{
+    for (const ProjectItem* child = &item; PartLayer::isPart(*child); child = child->parent())
+        if (source.included.count(child->parent()) == 0 || !plays(*child->parent(), *child, source.scope))
+            return false;
+    return true;
 }
 
 std::optional<build::MusicProgram> define(ProjectItem& item, const Source& source, QString* error)
