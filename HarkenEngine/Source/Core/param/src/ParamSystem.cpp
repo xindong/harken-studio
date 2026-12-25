@@ -41,8 +41,8 @@ ParamSystem::ParamSystem(const EngineConfig& config, std::uint32_t initialVoiceR
     if (initialBindings > UINT32_MAX || !PrepareBindingRows(static_cast<std::uint32_t>(initialBindings)))
         throw harken::detail::LogicPreparationFailure{};
     if (!m_retiringTargets.Reserve(config.maxVariableSliceTargetsTotal) ||
-        !m_voiceStates.Reserve(config.voiceCapacity.Render()) ||
-        !m_projectionVoices.Reserve(config.voiceCapacity.Render()) ||
+        !m_voiceStates.Reserve(config.VoiceSourceCapacity()) ||
+        !m_projectionVoices.Reserve(config.VoiceSourceCapacity()) ||
         !PrepareVoiceStorage(initialVoiceRows)) throw harken::detail::LogicPreparationFailure{};
     m_projectionVariables.resize(m_variables.size());
 }

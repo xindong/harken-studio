@@ -46,7 +46,9 @@ struct QueueScore {
         return self;
     }
     Ref Part(double body, double pickup, double tail, float left, float right) {
-        const auto sound = Tone(body + pickup + tail, left, right);
+        return Part(body, pickup, tail, Tone(body + pickup + tail, left, right));
+    }
+    Ref Part(double body, double pickup, double tail, Ref sound) {
         const auto start = -static_cast<m::I64>(pickup * 1920);
         const auto end = static_cast<m::I64>((body + tail) * 1920);
         auto& music = pack.music;
@@ -182,6 +184,117 @@ TEST(MusicQueueHost, CallerOwnedTimelineRetriesOnlyTheSpeculativeInstall) {
         ASSERT_NO_FATAL_FAILURE(host.CheckEnd(late ? VN_ACTION_OUTCOME_FAILED : VN_ACTION_OUTCOME_SUCCEEDED));
         EXPECT_TRUE(engine->callerOwnsTimeline);
         EXPECT_FALSE(engine->runtimeRecreateRequired);
+    }
+}
+
+TEST(MusicQueueHost, VirtualFirstItemKeepsTheOriginalMusicSeamWithOrWithoutRecovery) {
+    std::size_t reference = 0;
+    for (unsigned scenario : {0u, 1u, 2u}) {
+        SCOPED_TRACE(scenario);
+        Host host;
+        QueueScore score{host.pack};
+        score.Queue({score.Tone(1, .125f, 0), score.Tone(.25, 0, .25f)});
+        BindVoice(host.pack, host.pack.soundId, VN_TARGET_VOICE_VOLUME,
+                  scenario ? -80.0f : 0.0f, 0.0f, 0);
+        auto config = HostConfig();
+        config.maxVoices = 2;
+        config.maxParkedVoices = 2;
+        config.audibilityParkEnabled = 1;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto* engine = session.Engine();
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.25)));
+        if (scenario) {
+            EXPECT_EQ(1u, engine->ledger.ParkedCount());
+            CheckSample(host, Frames(.2), 0, 0);
+        }
+        if (scenario == 1) ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, 1));
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(1.5)));
+        if (!scenario) reference = host.Onset() + Frames(1);
+        ASSERT_GT(reference, 0u);
+        EXPECT_EQ(reference, FirstRight(host));
+        CheckSample(host, reference - 1, scenario == 2 ? 0.0f : .125f, 0);
+        CheckSample(host, reference, 0, .25f);
+        EXPECT_EQ(scenario == 1 ? 1u : 0u, engine->voiceReturnedCount);
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+        EXPECT_EQ(0u, engine->sourceTerminals.OccupiedCount());
+        EXPECT_EQ(0u, engine->ledger.ParkedCount());
+    }
+}
+
+TEST(MusicQueueHost, DisplacedSegmentTrackKeepsItsClipClockAndNeverReplaysAnExpiredClip) {
+    for (bool recover : {false, true}) {
+        SCOPED_TRACE(recover);
+        Host host;
+        QueueScore score{host.pack};
+        auto samples = Fixture::Stereo(rate, 0, 0);
+        for (std::size_t i = 0; i < rate; ++i)
+            samples[i] = .125f + static_cast<float>(i) / 131072.f;
+        score.Queue({score.Part(1, 0, 0, host.pack.AddSound(samples))});
+        auto config = HostConfig();
+        config.maxVoices = 1;
+        config.maxParkedVoices = 1;
+        config.audibilityParkEnabled = 1;
+        config.voiceStealPolicy = 1;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.25)));
+        const auto onset = host.Onset();
+        ASSERT_LT(onset, host.pcm.size());
+        const auto end = onset + Frames(1);
+        VnVoiceHandle track{};
+        engine.ledger.ForEachResource([&](auto source, auto...) { track = source; });
+        ASSERT_TRUE(engine.voices.CanYieldRender(track));
+        auto* const voice = engine.voices.Resolve(track);
+        ASSERT_NE(nullptr, voice);
+        const auto before = voice->resampler.SourceFrame();
+        const auto frame = host.pcm.size();
+        auto play = harkentest::MakePlayDesc(host.pack.soundId);
+        play.priority = 200;
+        VnVoiceHandle direct{};
+        ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &direct));
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(Frames(.5)));
+        ASSERT_TRUE(engine.voices.IsVirtual(track));
+        EXPECT_EQ(1u, engine.voices.ActiveCount());
+        EXPECT_EQ(before + host.pcm.size() - frame, voice->resampler.SourceFrame());
+        if (!recover) {
+            ASSERT_NO_FATAL_FAILURE(host.RenderTo(end + 8 * block));
+            EXPECT_FALSE(engine.voices.IsAlive(track));
+        }
+        ASSERT_EQ(VN_OK, Vn_Stop(direct, 0));
+        for (unsigned i = 0; i < 12; ++i) {
+            ASSERT_NO_FATAL_FAILURE(host.Render(1));
+            if (recover && engine.voices.CanYieldRender(track)) break;
+            if (!recover) {
+                ASSERT_FALSE(engine.voices.IsAlive(track));
+                if (engine.voices.ActiveCount() == 0) break;
+            }
+        }
+        const auto returned = host.pcm.size();
+        if (recover) {
+            ASSERT_TRUE(engine.voices.CanYieldRender(track));
+            EXPECT_EQ(before + returned - frame, voice->resampler.SourceFrame());
+        } else {
+            ASSERT_EQ(0u, engine.voices.ActiveCount());
+        }
+        ASSERT_NO_FATAL_FAILURE(host.RenderTo(end + Frames(.5)));
+        if (recover) {
+            // Include the first block actually rendered by the returning track.
+            ASSERT_LT(returned, end);
+            for (auto i = returned - block; i < end; ++i)
+                ASSERT_NEAR(samples[i - onset], host.pcm[i], .000001f) << "frame " << i;
+        }
+        EXPECT_EQ(host.pcm.size(), host.Onset(recover ? end : returned));
+        ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+        EXPECT_EQ(recover ? 1u : 0u, engine.voiceReturnedCount);
+        EXPECT_EQ(0u, engine.voiceStolenCount);
+        EXPECT_EQ(0u, engine.ledger.ParkedCount());
+        EXPECT_EQ(0u, engine.voices.ActiveCount());
+        EXPECT_EQ(0u, engine.timelineArms.LiveCount());
+        EXPECT_EQ(0u, engine.sourceTerminals.OccupiedCount());
     }
 }
 

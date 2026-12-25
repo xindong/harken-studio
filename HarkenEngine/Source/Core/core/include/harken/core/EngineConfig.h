@@ -135,6 +135,12 @@ struct EngineConfig {
     bool automaticArena = false;
     bool nullDevice = true;
     bool automaticRenderVoices = false;
+    // Timeline sources keep their control identity when they yield a render
+    // seat. Storage is committed on demand, independently of the DSP budget.
+    std::uint32_t VoiceSourceCapacity() const noexcept {
+        return audibilityParkEnabled || voiceStealPolicy
+            ? voiceCapacity.Logical() : voiceCapacity.Render();
+    }
     std::uint32_t InitialRenderVoices() const noexcept {
         return automaticRenderVoices ? VoiceCapacityModel::kInitialRenderVoices : voiceCapacity.Render();
     }

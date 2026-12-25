@@ -64,6 +64,8 @@ bool VoicePool::PrepareRenderSlotBacking(std::uint32_t count, std::uint32_t chan
     bool firstOutput, std::uint32_t highRatioChannels) noexcept {
     if (count > m_slots.Capacity() || channelCount > kMaxChannels ||
         highRatioChannels > kMaxChannels) return false;
+    if (m_renderSeats.Capacity() &&
+        !m_renderSeats.ConstructThrough(std::min(count, m_renderCapacity))) return false;
     if (!m_originalCallbackStorage.ConstructThrough(count) ||
         !m_streamParkMailboxes.ConstructThrough(count) ||
         !m_signalMemberImages.ConstructThrough(count) ||
@@ -279,12 +281,15 @@ VoicePool::VoicePool(const EngineConfig& config, const ResampleTables* tables,
       m_effectBank(effectBank),
       m_dynamicRoutes(dynamicRoutes),
       m_timelineArms(timelineArms) {
-    if (!m_originalCallbackStorage.Reserve(config.voiceCapacity.Render()) ||
-        !m_streamParkMailboxes.Reserve(config.voiceCapacity.Render()) ||
-        !m_signalMemberImages.Reserve(config.voiceCapacity.Render()) ||
-        !m_jobSlots.Reserve(config.voiceCapacity.Render()) ||
-        !m_jobGenerations.Reserve(config.voiceCapacity.Render()) ||
-        !m_slots.Reserve(config.voiceCapacity.Render()) ||
+    m_renderCapacity = config.voiceCapacity.Render();
+    if (config.VoiceSourceCapacity() > m_renderCapacity &&
+        !m_renderSeats.Reserve(m_renderCapacity)) throw harken::detail::LogicPreparationFailure{};
+    if (!m_originalCallbackStorage.Reserve(config.VoiceSourceCapacity()) ||
+        !m_streamParkMailboxes.Reserve(config.VoiceSourceCapacity()) ||
+        !m_signalMemberImages.Reserve(config.VoiceSourceCapacity()) ||
+        !m_jobSlots.Reserve(config.VoiceSourceCapacity()) ||
+        !m_jobGenerations.Reserve(config.VoiceSourceCapacity()) ||
+        !m_slots.Reserve(config.VoiceSourceCapacity()) ||
         !m_streamParkTokens.Reserve(config.voiceCapacity.Virtual())) throw harken::detail::LogicPreparationFailure{};
     m_firstOutputStride = kFirstOutputBuiltinEndpoints + config.fxSlotsPerVoice * kMaxEffectParamCount;
 #if HARKEN_ENGINE_DEV
@@ -295,10 +300,11 @@ VoicePool::VoicePool(const EngineConfig& config, const ResampleTables* tables,
     // and validates that callback. The Null backend explicitly selects offline
     // mode; it makes no real-time scheduling claim. Any creation failure must
     // abort engine construction instead of silently changing N to zero.
-    // maxJobs is the render-voice count: a batch dispatches at most one job per
-    // rendering voice, which is the same bound m_jobSlots is sized from.
-    if (!m_workers.Start(config.renderWorkerCount,
-                         config.voiceCapacity.Render())) {
+    // A handoff may split a seat at a sample boundary. Its disjoint
+    // prefix and suffix are separate jobs sharing the same scratch planes.
+    const auto maxJobs = m_renderCapacity +
+        std::min(m_renderCapacity, config.VoiceSourceCapacity() - m_renderCapacity);
+    if (!m_workers.Start(config.renderWorkerCount, maxJobs)) {
         throw harken::detail::LogicPreparationFailure{};
     }
     if (config.nullDevice && !m_workers.EnableOffline()) {
@@ -334,7 +340,8 @@ VnResult VoicePool::Play(const PCMView& view, float volumeDb,
                          std::uint32_t expectedGeneration,
                          bool prepared, float outputBusVolumeDb,
                          float spatializationMix, bool prepareOwnedWeights,
-                         bool prepareTimelineCurves, ExactSourcePhase sourcePhase) {
+                         bool prepareTimelineCurves, ExactSourcePhase sourcePhase,
+                         VoiceRenderGrant grant) {
     if (resampleProfile != ResampleProfile::LegacyCompatibility &&
         (sourcePhase.high != 0 || sourcePhase.low != 0)) return VN_INVALID_ARG;
     float linearGain = 0.0f;
@@ -372,6 +379,13 @@ VnResult VoicePool::Play(const PCMView& view, float volumeDb,
         return VN_NO_VOICE;
     }
 
+    const auto seat = m_renderSeats.Capacity() && !grant.startVirtual
+        ? FindRenderSeat(grant.incumbent) : UINT32_MAX;
+    if ((grant.startVirtual && !m_renderSeats.Capacity()) ||
+        (!grant.startVirtual && m_renderSeats.Capacity() && seat == UINT32_MAX)) {
+        ++m_noVoiceRefusals;
+        return VN_NO_VOICE;
+    }
     MediaDecoder* decoder = view.encoded ? view.encoded->Acquire() : nullptr;
     if (view.encoded && !decoder) { ++m_noVoiceRefusals; return VN_NO_VOICE; }
     Slot& slot = m_slots[slotIndex];
@@ -463,6 +477,10 @@ VnResult VoicePool::Play(const PCMView& view, float volumeDb,
         view.useCount->fetch_add(1, std::memory_order_relaxed);
     }
 
+    slot.render.virtualized = m_renderSeats.Capacity() != 0;
+    slot.render.waitingForRender = grant.incumbent != 0;
+    slot.render.terminalVictim = grant.terminal ? grant.incumbent : 0;
+    ReserveRender(seat, MakeHandle(slotIndex, slot.generation.load(std::memory_order_relaxed)));
     if (!prepared) {
         const std::uint32_t active = ActiveCount();
         if (active > m_highWater) {
@@ -500,7 +518,8 @@ VnResult VoicePool::PlayStream(StreamRing* ring, std::uint32_t channelCount,
                                bool prepared,
                                float spatializationMix,
                                ExactSourcePhase sourcePhase,
-                               bool prepareOwnedWeights, bool prepareTimelineCurves) {
+                               bool prepareOwnedWeights, bool prepareTimelineCurves,
+                               VoiceRenderGrant grant) {
     if ((sourcePhase.high != 0 || sourcePhase.low != 0) &&
         (resumeToken != nullptr || resampleProfile != ResampleProfile::LegacyCompatibility))
         return VN_INVALID_ARG;
@@ -556,6 +575,13 @@ VnResult VoicePool::PlayStream(StreamRing* ring, std::uint32_t channelCount,
         return VN_NO_VOICE;
     }
 
+    const auto seat = m_renderSeats.Capacity() && !grant.startVirtual
+        ? FindRenderSeat(grant.incumbent) : UINT32_MAX;
+    if ((grant.startVirtual && !m_renderSeats.Capacity()) ||
+        (!grant.startVirtual && m_renderSeats.Capacity() && seat == UINT32_MAX)) {
+        ++m_noVoiceRefusals;
+        return VN_NO_VOICE;
+    }
     Slot& slot = m_slots[slotIndex];
     ResetOriginalSourceBodyForReuse(slot);
     slot.state.store(prepared ? SlotState::Prepared : SlotState::Claimed,
@@ -656,6 +682,10 @@ VnResult VoicePool::PlayStream(StreamRing* ring, std::uint32_t channelCount,
         InitializeFreshSourcePhase(slot.render.resampler, sourcePhase);
     }
 
+    slot.render.virtualized = m_renderSeats.Capacity() != 0;
+    slot.render.waitingForRender = grant.incumbent != 0;
+    slot.render.terminalVictim = grant.terminal ? grant.incumbent : 0;
+    ReserveRender(seat, MakeHandle(slotIndex, slot.generation.load(std::memory_order_relaxed)));
     if (!prepared) {
         const std::uint32_t active = ActiveCount();
         if (active > m_highWater) {
@@ -715,6 +745,7 @@ bool VoicePool::CaptureStreamRingToken(
 
 bool VoicePool::CanClaimSlot(const Slot& slot) noexcept {
     if (slot.state.load(std::memory_order_acquire) != SlotState::Free ||
+        slot.streamWait.state.load(std::memory_order_acquire) != WaitState::Idle ||
         slot.releaseSequence.load(std::memory_order_acquire) == UINT64_MAX) return false;
     const auto lifetime = slot.originalBodyLifetime.load(std::memory_order_acquire);
     return (lifetime & (kOriginalBodyPinMask | kOriginalBodyCallbackReader)) == 0 &&
@@ -748,6 +779,350 @@ bool VoicePool::ReleaseObserved(const VoiceReleaseObserver& observer) const noex
     return observer.Valid() && observer.slot < m_slots.size() &&
         m_slots[observer.slot].releaseSequence.load(std::memory_order_acquire) >=
             observer.targetSequence;
+}
+
+// Only the logic thread publishes a request. Only the audio owner advances
+// current, after observing the installed source and its timeline start. A
+// cancelled reservation cannot turn an incumbent into a completed source.
+VnVoiceHandle VoicePool::SeatOwner(const RenderSeat& seat) const noexcept {
+    const auto requested = seat.requested.load(std::memory_order_acquire);
+    if (!requested || IsAlive(requested)) return requested;
+    const auto current = seat.current.load(std::memory_order_acquire);
+    return IsAlive(current) ? current : 0;
+}
+
+std::uint32_t VoicePool::FindRenderSeat(VnVoiceHandle incumbent) const noexcept {
+    if (incumbent) {
+        if (!CanYieldRender(incumbent)) return UINT32_MAX;
+        return m_slots[static_cast<std::uint32_t>(incumbent)].renderSeat;
+    }
+    for (std::uint32_t i = 0; i < m_renderSeats.size(); ++i)
+        if (SeatOwner(m_renderSeats[i]) == 0) return i;
+    return UINT32_MAX;
+}
+
+bool VoicePool::HasFreeRender() const noexcept {
+    if (!m_renderSeats.Capacity()) return HasFreeSlot();
+    return m_renderSeats.size() < m_renderCapacity || FindRenderSeat(0) != UINT32_MAX;
+}
+
+std::uint32_t VoicePool::ReservedVirtualCount(VnVoiceHandle exclude) const noexcept {
+    if (!m_renderSeats.Capacity()) return 0;
+    std::uint32_t count = 0;
+    for (std::uint32_t i = 0; i < m_slots.size(); ++i) {
+        const auto source = MakeHandle(i, m_slots[i].generation.load(std::memory_order_acquire));
+        if (source != exclude && IsAlive(source) && !HasRender(source)) ++count;
+    }
+    return count;
+}
+
+bool VoicePool::GrantPreparedRender(VnVoiceHandle source, VoiceRenderGrant grant) noexcept {
+    if (!m_renderSeats.Capacity() || !IsAlive(source)) return false;
+    auto& slot = m_slots[static_cast<std::uint32_t>(source)];
+    if (slot.state.load(std::memory_order_acquire) != SlotState::Prepared ||
+        slot.renderSeat != UINT32_MAX) return false;
+    slot.render.playableOwned = true;
+    if (grant.startVirtual) return true;
+    const auto index = FindRenderSeat(grant.incumbent);
+    if (index == UINT32_MAX) return false;
+    slot.render.waitingForRender = grant.incumbent != 0;
+    slot.render.terminalVictim = grant.terminal ? grant.incumbent : 0;
+    ReserveRender(index, source);
+    return true;
+}
+
+bool VoicePool::HasRender(VnVoiceHandle source) const noexcept {
+    if (!IsAlive(source)) return false;
+    if (!m_renderSeats.Capacity()) return true;
+    const auto index = m_slots[static_cast<std::uint32_t>(source)].renderSeat;
+    return index < m_renderSeats.size() && SeatOwner(m_renderSeats[index]) == source;
+}
+
+bool VoicePool::CanYieldRender(VnVoiceHandle source) const noexcept {
+    if (!m_renderSeats.Capacity() || !HasRender(source)) return false;
+    const auto& slot = m_slots[static_cast<std::uint32_t>(source)];
+    return m_renderSeats[slot.renderSeat].current.load(std::memory_order_acquire) == source &&
+        IsAudioRenderingState(slot.state.load(std::memory_order_acquire)) &&
+        RenderedState(source) == kVoiceSnapshotActive;
+}
+
+bool VoicePool::IsVirtual(VnVoiceHandle source) const noexcept {
+    if (!m_renderSeats.Capacity() || !IsAlive(source)) return false;
+    const auto& slot = m_slots[static_cast<std::uint32_t>(source)];
+    if (slot.renderSeat == UINT32_MAX) return true;
+    const auto& seat = m_renderSeats[slot.renderSeat];
+    return seat.current.load(std::memory_order_acquire) != source && SeatOwner(seat) != source;
+}
+
+void VoicePool::ReserveRender(std::uint32_t index, VnVoiceHandle source) noexcept {
+    auto& slot = m_slots[static_cast<std::uint32_t>(source)];
+    slot.renderSeat = index;
+    if (index != UINT32_MAX)
+        m_renderSeats[index].requested.store(source, std::memory_order_release);
+}
+
+void VoicePool::WithdrawRender(Slot& slot, VnVoiceHandle source) noexcept {
+    if (slot.renderSeat == UINT32_MAX) return;
+    auto& seat = m_renderSeats[slot.renderSeat];
+    if (seat.requested.load(std::memory_order_relaxed) == source)
+        seat.requested.store(seat.current.load(std::memory_order_acquire), std::memory_order_release);
+    slot.renderSeat = UINT32_MAX;
+}
+
+bool VoicePool::YieldRender(VnVoiceHandle source) noexcept {
+    if (!CanYieldRender(source)) return false;
+    const auto index = m_slots[static_cast<std::uint32_t>(source)].renderSeat;
+    m_renderSeats[index].requested.store(0, std::memory_order_release);
+    return true;
+}
+
+bool VoicePool::RestoreRender(VnVoiceHandle source, VnVoiceHandle incumbent) noexcept {
+    if (!IsVirtual(source)) return false;
+    auto index = FindRenderSeat(incumbent);
+    if (index == UINT32_MAX && !incumbent && m_renderSeats.size() < m_renderCapacity) {
+        index = m_renderSeats.ConstructedCount();
+        if (!m_renderSeats.ConstructThrough(index + 1u)) return false;
+    }
+    if (index == UINT32_MAX) return false;
+    ReserveRender(index, source);
+    m_highWater = std::max(m_highWater, ActiveCount());
+    return true;
+}
+
+void VoicePool::SetStreamFile(VnVoiceHandle source, std::uint32_t fileIndex) noexcept {
+    if (IsAlive(source)) m_slots[static_cast<std::uint32_t>(source)].streamWait.fileIndex = fileIndex;
+}
+
+void VoicePool::CaptureStreamWait(std::uint32_t index, Slot& slot) noexcept {
+    auto& render = slot.render;
+    auto& wait = slot.streamWait;
+    if (!render.virtualized || render.waitingForRender || !render.streamRing ||
+        render.timelineGated || render.streamParkActive || render.phase != SourcePhase::Active ||
+        wait.state.load(std::memory_order_acquire) != WaitState::Idle) return;
+    wait.ring = render.streamRing;
+    wait.ringToken = render.streamRingToken;
+    wait.loopStart = render.streamLoopStartFrame;
+    wait.loopEnd = render.streamLoopEndFrame;
+    wait.channels = render.pcm.channelCount;
+    wait.outcome = {};
+    wait.outcome.renderHandle = MakeHandle(index, slot.generation.load(std::memory_order_relaxed));
+    // The resampler FIFO is still owned by this source. Refill from the
+    // first unconsumed ring frame, not from the earlier audible position.
+    MapLoopedSourceFrame(render.streamFeedActivationStartFrame,
+        render.streamFeedActivationLoopsRemaining, wait.ring->readIndex.load(std::memory_order_relaxed),
+        render.streamFrameCount, wait.loopStart, wait.loopEnd,
+        &wait.outcome.sourceFrame, &wait.outcome.loopsRemaining);
+    render.streamPressureWait = true;
+    render.streamRing = nullptr;
+    render.streamRingToken = 0;
+    slot.streamRingToken.store(0, std::memory_order_release);
+    wait.state.store(WaitState::Captured, std::memory_order_release);
+    m_streamWaitCount.fetch_add(1, std::memory_order_release);
+}
+
+// Only logic may pin files, allocate ring planes or start the decoder. A
+// captured ring remains owned until that pin succeeds or the source ends.
+void VoicePool::ServiceStreamWaits(StreamManager& streams, bool teardown) {
+    if (!StreamWaitCount()) return;
+    for (auto& slot : m_slots) {
+        auto& wait = slot.streamWait;
+        const auto state = wait.state.load(std::memory_order_acquire);
+        if (state == WaitState::Idle) continue;
+        if (teardown || slot.state.load(std::memory_order_acquire) == SlotState::Free ||
+            slot.state.load(std::memory_order_acquire) == SlotState::Quarantined) {
+            const auto finalState = wait.state.load(std::memory_order_acquire);
+            if (finalState == WaitState::Idle) continue;
+            if (finalState == WaitState::Parked) streams.ReleasePendingRef(wait.fileIndex);
+            else if (wait.ring) (void)streams.RetirePreparedSlot(wait.ring, wait.ringToken);
+            wait.state.store(WaitState::Idle, std::memory_order_release);
+            m_streamWaitCount.fetch_sub(1, std::memory_order_relaxed);
+            continue;
+        }
+        if (state != WaitState::Captured || !streams.AcquirePendingRef(wait.fileIndex)) continue;
+        StreamTerminalReason terminal = StreamTerminalReason::None;
+        if (!wait.ring->TryClaimPark(&terminal) || !wait.ring->TryCommitPark(&terminal)) {
+            // Preserve a terminal ring, including any still-buffered tail.
+            streams.ReleasePendingRef(wait.fileIndex);
+            wait.state.store(WaitState::Ready, std::memory_order_release);
+            continue;
+        }
+        wait.ring->Retire();
+        wait.ring = nullptr;
+        wait.outcome.disposition = StreamParkDisposition::ResumeReady;
+        wait.state.store(WaitState::Parked, std::memory_order_release);
+    }
+}
+
+bool VoicePool::PrepareStreamReturn(VnVoiceHandle source, StreamManager& streams,
+                                    std::uint32_t pendingStreams) {
+    if (!IsAlive(source)) return false;
+    auto& wait = m_slots[static_cast<std::uint32_t>(source)].streamWait;
+    const auto state = wait.state.load(std::memory_order_acquire);
+    // The seat can be handed off before the audio epilogue captures the
+    // consumed feed position. Never reserve its return in that interval.
+    if (state == WaitState::Idle) return false;
+    if (state == WaitState::Ready) return true;
+    if (wait.outcome.renderHandle != source) return false;
+    if (state == WaitState::Captured) {
+        // No spare backing for a detached wait. Its original ring is still live.
+        wait.state.store(WaitState::Ready, std::memory_order_release);
+        return true;
+    }
+    std::uint32_t slot = 0;
+    if (streams.FreeSlotCount() <= pendingStreams ||
+        !streams.PeekPreparedFreeSlot(wait.channels, &slot)) return false;
+    std::uint64_t token = 0;
+    if (streams.ActivateSlot(slot, wait.fileIndex, wait.outcome.sourceFrame,
+            wait.loopStart, wait.loopEnd, wait.outcome.loopsRemaining, &token) != VN_OK) {
+        // Activation can fail after publishing the ring. Retire only that
+        // generation and keep the parked file reference for a later retry.
+        (void)streams.RetirePreparedSlot(streams.RingOf(slot), token);
+        streams.ReclaimAfterWorkerFailure();
+        return false;
+    }
+    wait.ring = streams.RingOf(slot);
+    wait.ringToken = token;
+    streams.ReleasePendingRef(wait.fileIndex);
+    wait.state.store(WaitState::Ready, std::memory_order_release);
+    return true;
+}
+
+bool VoicePool::ResumeStreamWait(VnVoiceHandle source, Slot& slot) noexcept {
+    auto& wait = slot.streamWait;
+    auto& render = slot.render;
+    if (wait.state.load(std::memory_order_acquire) != WaitState::Ready ||
+        wait.outcome.renderHandle != source || !wait.ring ||
+        wait.ring->generation.load(std::memory_order_acquire) != wait.ringToken >> 32u) return false;
+    if (wait.outcome.disposition == StreamParkDisposition::ResumeReady) {
+        if (!wait.ring->SourceEnded() && wait.ring->ReadAvailable() <
+            wait.ring->PrebufferTarget(render.prebufferTargetFrames)) return false;
+        render.streamFeedActivationStartFrame = wait.outcome.sourceFrame;
+        render.streamFeedActivationLoopsRemaining = wait.outcome.loopsRemaining;
+    }
+    render.streamRing = wait.ring;
+    render.streamRingToken = wait.ringToken;
+    render.sourceTerminalStreamGeneration = static_cast<std::uint32_t>(wait.ringToken >> 32u);
+    render.streamPressureWait = false;
+    wait.ring->observationRender.store(source, std::memory_order_release);
+    slot.streamRingToken.store(wait.ringToken, std::memory_order_release);
+    wait.state.store(WaitState::Idle, std::memory_order_release);
+    m_streamWaitCount.fetch_sub(1, std::memory_order_relaxed);
+    return true;
+}
+
+void VoicePool::PlanRenderGrants(std::uint32_t blockFrames, bool collective) noexcept {
+    if (!m_renderSeats.Capacity()) return;
+    for (auto& slot : m_slots) {
+        if (!IsAudioRenderingState(slot.state.load(std::memory_order_relaxed))) continue;
+        slot.render.plannedRender = !slot.render.virtualized;
+        if (!collective) slot.render.signalMemberActive = false;
+    }
+    auto audioSource = [this](VnVoiceHandle source) -> VoiceRenderContext* {
+        const auto index = static_cast<std::uint32_t>(source);
+        if (!source || index >= m_slots.size()) return nullptr;
+        auto& slot = m_slots[index];
+        if (!IsAudioRenderingState(slot.state.load(std::memory_order_acquire)) ||
+            slot.generation.load(std::memory_order_relaxed) != source >> 32) return nullptr;
+        return &slot.render;
+    };
+    for (auto& seat : m_renderSeats) {
+        seat.plan = {};
+        const auto current = seat.current.load(std::memory_order_relaxed);
+        const auto request = seat.requested.load(std::memory_order_acquire);
+        if (request == current) continue;
+        auto* next = audioSource(request);
+        if (request && !next) continue;
+        auto* old = audioSource(current);
+        std::uint32_t offset = 0;
+        if (next) {
+            next->musicView = m_music.View(request);
+            if (next->streamPressureWait &&
+                !ResumeStreamWait(request, m_slots[static_cast<std::uint32_t>(request)])) continue;
+            next->waitingForRender = true;
+            if (old) {
+                offset = FirstRenderableOffset(*next, blockFrames);
+                if (offset >= blockFrames) continue;
+            }
+        }
+        const bool terminal = old && next && next->terminalVictim == current;
+        if (old) old->plannedRender = terminal || offset != 0;
+        if (next) next->plannedRender = !terminal || offset != 0;
+        seat.plan = {request, old, next, offset, terminal};
+    }
+}
+
+bool VoicePool::CommitRenderGrants(BlockArena& arena, std::uint32_t blockFrames) noexcept {
+    if (!m_renderSeats.Capacity()) return true;
+    // A handoff must not silence an incumbent and only then discover that
+    // the incoming channels, sends or effects need more scratch. Reserve
+    // the complete batch once. Non-handoff blocks keep their usual paths.
+    const auto bytesFor = [=, this](const VoiceRenderContext& ctx) {
+        return VoiceCascadeScratchBytes(ctx, blockFrames, m_mixChannels);
+    };
+    const bool transfer = std::any_of(m_renderSeats.begin(), m_renderSeats.end(),
+        [](const auto& seat) { return seat.plan.old && seat.plan.next; });
+    if (transfer) {
+        std::uint64_t bytes = 0;
+        for (const auto& slot : m_slots) {
+            if (IsAudioRenderingState(slot.state.load(std::memory_order_relaxed)) &&
+                slot.render.plannedRender) bytes += bytesFor(slot.render);
+        }
+        for (const auto& seat : m_renderSeats) {
+            const auto& plan = seat.plan;
+            if (!plan.old || !plan.next) continue;
+            if (plan.offset) {
+                // The two jobs write disjoint samples of the larger plane set.
+                bytes -= std::min(bytesFor(*plan.old), bytesFor(*plan.next));
+            } else if (plan.terminal) {
+                // Check that the successor will fit before starting the fade.
+                bytes += std::max(bytesFor(*plan.old), bytesFor(*plan.next)) - bytesFor(*plan.old);
+            }
+        }
+        if (bytes > arena.CapacityBytes()) return false;
+        auto* planes = arena.AllocFloatsHigh(static_cast<std::size_t>(bytes / sizeof(float)));
+        if (!planes) return false;
+        for (const auto& seat : m_renderSeats) {
+            const auto& plan = seat.plan;
+            if (!plan.old || !plan.next || !plan.offset) continue;
+            plan.old->sharedPlaneBase = plan.next->sharedPlaneBase = planes;
+            planes += std::max(bytesFor(*plan.old), bytesFor(*plan.next)) / sizeof(float);
+        }
+        for (auto& slot : m_slots) {
+            if (!IsAudioRenderingState(slot.state.load(std::memory_order_relaxed))) continue;
+            auto& ctx = slot.render;
+            if (!ctx.plannedRender || ctx.sharedPlaneBase) continue;
+            ctx.sharedPlaneBase = planes;
+            planes += bytesFor(ctx) / sizeof(float);
+        }
+    }
+    for (auto& seat : m_renderSeats) {
+        const auto& plan = seat.plan;
+        if (plan.offset == UINT32_MAX) continue;
+        auto* old = plan.old;
+        auto* next = plan.next;
+        if (old) {
+            if (plan.terminal) {
+                if (!old->fading) {
+                    old->displaced = true;
+                    old->fading = true;
+                    old->fadeTotalFrames = plan.offset ? plan.offset : blockFrames;
+                    old->fadeDoneFrames = 0;
+                    old->fadeStartOffsetInBlock = 0;
+                }
+                // An immediate untimed request waits one bounded fade. Hard
+                // starts without room for a fade are refused during planning.
+                if (!plan.offset) continue;
+            }
+            if (plan.offset) old->renderUntil = plan.offset;
+            else old->virtualized = true;
+        }
+        if (next) {
+            next->waitingForRender = false;
+            next->virtualized = false;
+        }
+        seat.current.store(plan.request, std::memory_order_release);
+    }
+    return true;
 }
 
 bool VoicePool::HasFreeSlot() const {
@@ -840,8 +1215,47 @@ void VoicePool::ApplyTimelineGatedPlay(
     ApplyPlay(handle, sourceIdentity, sourceStartFrame, blockIndex);
 }
 
+// Before the timeline resolves its start gates either owner may render.
+// Each seat therefore reserves the larger of the two plane sets. Rows
+// without a seat keep their clocks but never allocate cascade scratch.
+void VoicePool::BudgetRenderSeats(std::uint32_t blockFrames) const noexcept {
+    if (!m_renderSeats.Capacity()) return;
+    for (const auto& slot : m_slots) {
+        slot.renderBytes = 0;
+        slot.budgetIncludesTimeline = false;
+    }
+    const auto source = [this](VnVoiceHandle handle) -> const Slot* {
+        const auto i = static_cast<std::uint32_t>(handle);
+        if (!handle || i >= m_slots.size()) return nullptr;
+        const auto& slot = m_slots[i];
+        return IsAudioRenderingState(slot.state.load(std::memory_order_acquire)) &&
+            slot.generation.load(std::memory_order_relaxed) == handle >> 32 ? &slot : nullptr;
+    };
+    for (const auto& seat : m_renderSeats) {
+        auto* current = source(seat.current.load(std::memory_order_relaxed));
+        auto* next = source(seat.requested.load(std::memory_order_acquire));
+        const auto* owner = current ? current : next;
+        if (!owner) continue;
+        const auto charge = [=, this](const Slot* slot) {
+            const auto& ctx = slot->render;
+            owner->renderBytes = std::max(owner->renderBytes,
+                VoiceCascadeScratchBytes(ctx, blockFrames, m_mixChannels));
+            owner->budgetIncludesTimeline |= ctx.timelineArmSlot != UINT32_MAX &&
+                ctx.timelineArmGeneration != 0;
+        };
+        charge(owner);
+        if (current && next && current != next) charge(next);
+    }
+}
+
+std::uint64_t VoicePool::RenderBytes(const Slot& slot, std::uint32_t blockFrames) const noexcept {
+    return m_renderSeats.Capacity() ? slot.renderBytes :
+        VoiceCascadeScratchBytes(slot.render, blockFrames, m_mixChannels);
+}
+
 std::uint64_t VoicePool::ScratchBytesBeforeTimeline(
     std::uint32_t blockFrames) const noexcept {
+    BudgetRenderSeats(blockFrames);
     std::uint64_t requiredBytes = 0;
     std::uint64_t requiredThroughLastTimeline = 0;
     for (const Slot& slot : m_slots) {
@@ -849,10 +1263,9 @@ std::uint64_t VoicePool::ScratchBytesBeforeTimeline(
             continue;
         }
         const VoiceRenderContext& render = slot.render;
-        requiredBytes +=
-            VoiceCascadeScratchBytes(render, blockFrames, m_mixChannels);
-        if (render.timelineArmSlot != UINT32_MAX &&
-            render.timelineArmGeneration != 0) {
+        requiredBytes += RenderBytes(slot, blockFrames);
+        if (slot.budgetIncludesTimeline || (render.timelineArmSlot != UINT32_MAX &&
+            render.timelineArmGeneration != 0)) {
             requiredThroughLastTimeline = requiredBytes;
         }
     }
@@ -861,18 +1274,18 @@ std::uint64_t VoicePool::ScratchBytesBeforeTimeline(
 
 std::uint64_t VoicePool::TimelineScratchBytes(
     std::uint32_t blockFrames) const noexcept {
+    BudgetRenderSeats(blockFrames);
     std::uint64_t requiredBytes = 0;
     for (const Slot& slot : m_slots) {
         if (!IsAudioRenderingState(slot.state.load(std::memory_order_relaxed))) {
             continue;
         }
         const VoiceRenderContext& render = slot.render;
-        if (render.timelineArmSlot == UINT32_MAX ||
-            render.timelineArmGeneration == 0) {
+        if (!slot.budgetIncludesTimeline && (render.timelineArmSlot == UINT32_MAX ||
+            render.timelineArmGeneration == 0)) {
             continue;
         }
-        requiredBytes +=
-            VoiceCascadeScratchBytes(render, blockFrames, m_mixChannels);
+        requiredBytes += RenderBytes(slot, blockFrames);
     }
     return requiredBytes;
 }
@@ -894,6 +1307,7 @@ bool VoicePool::AdmitTimelineQuantum(
     if (!decisionScratch && (controlRenderGenerations == nullptr || controlRenderCount == 0)) {
         return AdmitTimelineQuantum(arenaAvailableBytes, blockFrames);
     }
+    BudgetRenderSeats(blockFrames);
     std::uint64_t requiredBytes = 0;
     std::uint64_t requiredThroughLastTimeline = 0;
     for (std::uint32_t renderSlot = 0; renderSlot < m_slots.size();
@@ -942,9 +1356,8 @@ bool VoicePool::AdmitTimelineQuantum(
         if (exclude) {
             continue;
         }
-        requiredBytes +=
-            VoiceCascadeScratchBytes(render, blockFrames, m_mixChannels);
-        if (controlTarget || (render.timelineArmSlot != UINT32_MAX &&
+        requiredBytes += RenderBytes(slot, blockFrames);
+        if (controlTarget || slot.budgetIncludesTimeline || (render.timelineArmSlot != UINT32_MAX &&
             render.timelineArmGeneration != 0)) {
             requiredThroughLastTimeline = requiredBytes;
         }
@@ -2860,6 +3273,7 @@ bool VoicePool::CancelPreparedVoice(VnVoiceHandle handle) noexcept {
     slot->render = VoiceRenderContext{};
     slot->nativeVariableStart = {};
     ClearFirstOutput(*slot);
+    WithdrawRender(*slot, handle);
     PublishRelease(*slot);
     CompleteOriginalSourceBodyDisposition(*slot);
     slot->state.store(SlotState::Free, std::memory_order_release);
@@ -2904,6 +3318,7 @@ bool VoicePool::CancelOriginalPreparedVoice(const OriginalVoiceOwner& owner) noe
     slot->render = VoiceRenderContext{};
     slot->nativeVariableStart = {};
     ClearFirstOutput(*slot);
+    WithdrawRender(*slot, owner.handle_);
     PublishRelease(*slot);
     CompleteOriginalSourceBodyDisposition(*slot);
     slot->state.store(SlotState::Free, std::memory_order_release);
@@ -3561,8 +3976,10 @@ void VoicePool::ApplyStop(VnVoiceHandle handle, std::uint32_t fadeMs,
     if (slot == nullptr) {
         return; // the voice ended between enqueue and apply: benign no-op
     }
-    // An unstarted dependent voice has no audible tail to fade.
-    if (slot->nativeVariableStart.cut.Valid() || FirstOutputProtected(*slot)) fadeMs = fadeFrames = 0;
+    // An unstarted source has no tail to fade. Cancel its pending handoff
+    // before render planning can start a fade on the incumbent.
+    if (slot->nativeVariableStart.cut.Valid() || FirstOutputProtected(*slot) ||
+        (slot->render.firstBlock && slot->render.waitingForRender)) fadeMs = fadeFrames = 0;
     ClearFirstOutput(*slot);
     // Resolve the fade length in frames. A caller may specify it directly in
     // frames (the steal declick, bounded to one block regardless of block
@@ -4938,35 +5355,137 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
     std::uint64_t jobDeadlineAt, std::uint64_t sourceFrameBegin, SignalRenderPlan* signals, BusTree* signalBuses) {
     RenderAllResult outcome;
     const bool collective = signals != nullptr && (signals->HasContent() || signals->UsesActualRouting());
+    const auto prepareSource = [&](std::uint32_t i, Slot& slot) {
+        slot.render.musicView = m_music.View(MakeHandle(i, slot.generation.load(std::memory_order_relaxed)));
+        ServiceStreamResync(i, slot, blockFrames);
+        PrepareFirstOutput(slot);
+    };
+    const auto advanceVirtual = [&](std::uint32_t index, Slot& slot) {
+        auto& render = slot.render;
+        render.signalMemberActive = false;
+        render.signalNodeCount = 0;
+#if HARKEN_ENGINE_DEV
+        render.monitorPreChainFrames = 0;
+#endif
+        PrepareVoiceCascade(render, arena, blockFrames, m_mixChannels);
+        if (slot.firstOutputPhase == FirstOutputPhase::AwaitingFirstFold &&
+            render.logicalSourceOutputFramesThisBlock)
+            slot.firstOutputPhase = FirstOutputPhase::FirstFolded;
+        m_dynamicRoutes.PublishVoiceTap(render.dynamicSourceIdentity, nullptr, 0, 0, 0);
+        (void)StageCompletionProgress(slot, blockIndex, render.logicalSourceOutputFramesThisBlock);
+        PublishSourceTerminal(slot, blockIndex);
+        HandleVoiceLifecycle(index, slot, render.lastResult, notifications, blockIndex);
+    };
     if (m_deferredJobCount == 0) {
-        std::size_t pathRows = 0;
-        std::uint64_t sendCount = 0;
-        std::uint32_t members = 0;
-        bool singleStageMembers = true;
-        if (collective) for (auto& slot : m_slots) {
-            if (!IsAudioRenderingState(slot.state.load(std::memory_order_relaxed))) continue;
-            auto& render = slot.render;
-            render.signalNodeCount = signals->MatchMember(render.signalPath, render.signalNodeStorage);
-            assert(render.signalNodeCount != UINT32_MAX);
-            if (render.signalNodeCount == UINT32_MAX) render.signalNodeCount = 0;
-            render.signalMemberActive = render.signalNodeCount != 0;
-            pathRows += render.signalNodeCount;
-            if (render.signalMemberActive) sendCount += render.voiceSendActiveCount;
-            if (render.signalMemberActive)
+        PlanRenderGrants(blockFrames, collective);
+        const auto prepareRouting = [&](bool planned) {
+            if (!signals) return true;
+            const auto match = [&](VoiceRenderContext& render) {
+                render.signalNodeCount = signals->MatchMember(render.signalPath, render.signalNodeStorage);
+                assert(render.signalNodeCount != UINT32_MAX);
+                if (render.signalNodeCount == UINT32_MAX) render.signalNodeCount = 0;
+                render.signalMemberActive = render.signalNodeCount != 0;
+            };
+            std::size_t pathRows = 0;
+            std::uint64_t sendCount = 0;
+            std::uint32_t members = 0;
+            bool singleStageMembers = true;
+            if (collective) for (auto& slot : m_slots) {
+                if (!IsAudioRenderingState(slot.state.load(std::memory_order_relaxed))) continue;
+                auto& render = slot.render;
+                const bool active = planned ? render.plannedRender : !render.virtualized;
+                if (m_renderSeats.Capacity() && !active) {
+                    render.signalMemberActive = false;
+                    render.signalNodeCount = 0;
+                    continue;
+                }
+                match(render);
+                if (!render.signalMemberActive) continue;
+                pathRows += render.signalNodeCount;
+                sendCount += render.voiceSendActiveCount;
                 m_signalMemberImages[members++] = {nullptr, &render.outputGain,
                     render.signalNodeStorage.first(render.signalNodeCount), 0, 0, &render, 0};
-            singleStageMembers &= render.signalNodeCount <= 1;
-        }
-        if (signals != nullptr) {
+                singleStageMembers &= render.signalNodeCount <= 1;
+            }
+            // A full-block fade is irreversible. Budget the larger routing
+            // footprint and signal image now, but process only the current owner.
+            std::uint64_t extraEdges = 0;
+            if (collective && planned) for (const auto& seat : m_renderSeats) {
+                const auto& plan = seat.plan;
+                if (!plan.terminal || plan.offset != 0) continue;
+                match(*plan.next);
+                singleStageMembers &= plan.next->signalNodeCount <= 1;
+                const auto edges = [](const VoiceRenderContext& render) {
+                    return render.signalMemberActive ?
+                        1ull + render.signalNodeCount + render.voiceSendActiveCount : 0ull;
+                };
+                const auto oldEdges = edges(*plan.old);
+                const auto newEdges = edges(*plan.next);
+                if (newEdges > oldEdges) extraEdges += newEdges - oldEdges;
+            }
             signals->PrepareFinalOutputs({m_signalMemberImages.data(), members});
             signals->SelectPreparedSoundRouting(singleStageMembers);
-        }
-        if (signals != nullptr && signalBuses != nullptr) signals->SelectPreparedBusRouting(*signalBuses);
-        if (signals != nullptr && signals->NeedsBlockRouting() &&
-            (signalBuses == nullptr || !signals->ReserveRouting(*signalBuses, arena, members, pathRows, sendCount))) {
-            outcome.signalFailed = true;
-            signals->Invalidate();
-            return outcome;
+            if (signalBuses) signals->SelectPreparedBusRouting(*signalBuses);
+            return !signals->NeedsBlockRouting() || (signalBuses &&
+                signals->ReserveRouting(*signalBuses, arena, members, pathRows, sendCount + extraEdges));
+        };
+        if (!arena.TryLowReservation([&] {
+                return prepareRouting(true) && CommitRenderGrants(arena, blockFrames);
+            })) {
+            // A submitted timeline Start is a one-shot event. After the
+            // executor consumes it, waiting for the next span would leak
+            // the gate forever. End the missed source without touching the
+            // incumbent. Future and explicitly deferred starts still wait.
+            for (std::uint32_t index = 0; index < m_slots.size(); ++index) {
+                auto& slot = m_slots[index];
+                if (!IsAudioRenderingState(slot.state.load(std::memory_order_relaxed))) continue;
+                auto& render = slot.render;
+                // An independent virtual start uses neither the failed
+                // grant nor any route. Keep synchronized groups atomic.
+                if (render.virtualized && !render.waitingForRender &&
+                    !render.timelineParentGroup.Valid()) continue;
+                const auto& span = render.timelineEvents;
+                if (!render.timelineGated || span.quantumIndex != blockIndex ||
+                    span.renderGeneration != slot.generation.load(std::memory_order_relaxed)) continue;
+                const auto stop = SelectAuthoredRootStop(span, blockFrames, render.authoredRootStopFrame,
+                    render.authoredRootStopControl.Stop().authoredStopOperation);
+                for (std::uint32_t i = 0; i < span.eventCount; ++i) {
+                    const auto& event = span.events[i];
+                    if (event.Kind() != TimelineEventKind::Start || event.offset >= blockFrames ||
+                        !TimelineEventGuardEligible(span, i)) continue;
+                    const bool cancelled = !TimelineEventPrecedesRootStop(
+                        span, i, blockFrames, stop, render.authoredRootStopApplied);
+                    render.authoredRootStopApplied |= cancelled;
+                    render.phase = SourcePhase::Done;
+                    render.lastResult = {0, SourcePhase::Done};
+                    render.stagedSourceTerminal = render.stagedPlaybackEnd =
+                        cancelled ? SourceTerminalKind::Stop : SourceTerminalKind::Capacity;
+                    const auto begin = blockIndex * blockFrames;
+                    render.stagedSourceTerminalOffset = render.stagedPlaybackEndOffset = cancelled ?
+                        static_cast<std::uint32_t>(stop.frame > begin ? stop.frame - begin : 0) : event.offset;
+                    render.logicalSourceOutputFramesThisBlock = 0;
+                    (void)StageCompletionProgress(slot, blockIndex, 0);
+                    PublishSourceTerminal(slot, blockIndex);
+                    HandleVoiceLifecycle(index, slot, render.lastResult, notifications, blockIndex);
+                    break;
+                }
+            }
+            // No ownership change was published. Rebuild from the live
+            // incumbents after removing any consumed one-shot starts.
+            if (!prepareRouting(false)) {
+                outcome.signalFailed = true;
+                signals->Invalidate();
+                // No real voice can render this block. Independent virtual
+                // sources still own their timeline events and deadlines.
+                for (std::uint32_t i = 0; i < m_slots.size(); ++i) {
+                    auto& slot = m_slots[i];
+                    if (!IsAudioRenderingState(slot.state.load(std::memory_order_relaxed)) ||
+                        !slot.render.virtualized || slot.render.waitingForRender) continue;
+                    prepareSource(i, slot);
+                    advanceVirtual(i, slot);
+                }
+                return outcome;
+            }
         }
     }
     const auto beginEffects = [&](VoiceRenderContext& render) {
@@ -5076,6 +5595,17 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
                 m_effectBank.PublishCompressorRuntime(ref, payload);
             }
         };
+    // The real prefix owns the detector input. The virtual suffix can
+    // finish the source in this same quantum, after the tap is committed.
+    const auto publishVoiceTap = [&](const VoiceRenderContext& render) {
+        if (render.lastResult.phase == SourcePhase::Done) return;
+        const auto& cascade = render.cascade;
+        m_dynamicRoutes.PublishVoiceTap(render.dynamicSourceIdentity,
+            cascade.runnable ? cascade.scratch : nullptr,
+            cascade.runnable ? render.pcm.channelCount : 0,
+            cascade.runnable ? cascade.offset : 0,
+            cascade.runnable ? cascade.produced : 0);
+    };
     const bool workerReserved = m_deferredJobCount != 0 || m_workers.TryReserveBatch();
     if (m_deferredJobCount == 0 && !workerReserved && !collective) {
         // Clear prior signal membership while visiting the actual render work.
@@ -5089,9 +5619,11 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
             }
             slot.render.signalNodeCount = 0;
             slot.render.signalMemberActive = false;
-            slot.render.musicView = m_music.View(MakeHandle(i, slot.generation.load(std::memory_order_relaxed)));
-            ServiceStreamResync(i, slot, blockFrames);
-            PrepareFirstOutput(slot);
+            prepareSource(i, slot);
+            if (slot.render.virtualized) {
+                advanceVirtual(i, slot);
+                continue;
+            }
             beginEffects(slot.render);
 #if HARKEN_ENGINE_DEV
             slot.render.monitorRenderSlot = i;
@@ -5106,39 +5638,25 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
             // Pass the full bus-major plane base: the cascade folds into the
             // voice's own bus and scatters its sends into their target buses
             // from the same base.
-            const StageResult result = RenderVoiceBlock(
+            RenderVoiceBlock(
                 slot.render, arena, busPlanes, blockFrames, m_mixChannels,
                 m_mixLayout, sourceFrameBegin, m_monoStereoMix);
             if (slot.firstOutputPhase == FirstOutputPhase::AwaitingFirstFold &&
                 slot.render.cascade.runnable && slot.render.cascade.produced > 0)
                 slot.firstOutputPhase = FirstOutputPhase::FirstFolded;
-            if (result.phase != SourcePhase::Done) {
-                m_dynamicRoutes.PublishVoiceTap(
-                    slot.render.dynamicSourceIdentity,
-                    slot.render.cascade.runnable
-                        ? slot.render.cascade.scratch
-                        : nullptr,
-                    slot.render.cascade.runnable
-                        ? slot.render.pcm.channelCount
-                        : 0,
-                    slot.render.cascade.runnable
-                        ? slot.render.cascade.offset
-                        : 0,
-                    slot.render.cascade.runnable
-                        ? slot.render.cascade.produced
-                        : 0);
-            }
+            publishVoiceTap(slot.render);
             finishLimiters(slot.render);
             FinishEffectChainTransition(slot);
             publishCompressors(i, slot);
 #if HARKEN_ENGINE_DEV
             PublishStreamObservation(slot, blockIndex);
 #endif
+            FinishRenderHandoff(slot.render, blockFrames);
             (void)StageCompletionProgress(
                 slot, blockIndex,
                 slot.render.logicalSourceOutputFramesThisBlock);
             PublishSourceTerminal(slot, blockIndex);
-            HandleVoiceLifecycle(i, slot, result, notifications, blockIndex);
+            HandleVoiceLifecycle(i, slot, slot.render.lastResult, notifications, blockIndex);
         }
         return outcome;
     }
@@ -5167,9 +5685,11 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
                 slot.render.signalNodeCount = 0;
                 slot.render.signalMemberActive = false;
             }
-            slot.render.musicView = m_music.View(MakeHandle(i, slot.generation.load(std::memory_order_relaxed)));
-            ServiceStreamResync(i, slot, blockFrames);
-            PrepareFirstOutput(slot);
+            prepareSource(i, slot);
+            if (slot.render.virtualized) {
+                advanceVirtual(i, slot);
+                continue;
+            }
             beginEffects(slot.render);
 #if HARKEN_ENGINE_DEV
             slot.render.monitorRenderSlot = i;
@@ -5262,22 +5782,7 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
     for (std::uint32_t j = 0; j < jobCount; ++j) {
         const std::uint32_t i = m_jobSlots[j];
         Slot& slot = m_slots[i];
-        if (slot.render.lastResult.phase != SourcePhase::Done) {
-            m_dynamicRoutes.PublishVoiceTap(
-                slot.render.dynamicSourceIdentity,
-                slot.render.cascade.runnable
-                    ? slot.render.cascade.scratch
-                    : nullptr,
-                slot.render.cascade.runnable
-                    ? slot.render.pcm.channelCount
-                    : 0,
-                slot.render.cascade.runnable
-                    ? slot.render.cascade.offset
-                    : 0,
-                slot.render.cascade.runnable
-                    ? slot.render.cascade.produced
-                    : 0);
-        }
+        publishVoiceTap(slot.render);
         if (slot.render.cascade.runnable) {
             std::uint32_t silentChannels = 0;
             const double* signalGains = nullptr;
@@ -5329,6 +5834,7 @@ VoicePool::RenderAllResult VoicePool::RenderAll(
 #if HARKEN_ENGINE_DEV
         PublishStreamObservation(slot, m_jobQuantumIndex);
 #endif
+        FinishRenderHandoff(slot.render, blockFrames);
         (void)StageCompletionProgress(
             slot, blockIndex,
             slot.render.logicalSourceOutputFramesThisBlock);
@@ -5421,6 +5927,22 @@ void VoicePool::HandleVoiceLifecycle(std::uint32_t slotIndex, Slot& slot,
                                      NotificationQueue& notifications,
                                      std::uint64_t blockIndex) {
     PublishStreamResync(slot);
+    // Record the transition before a same-block terminal can release the
+    // source. Counters must survive both delayed updates and queue overflow.
+    auto& render = slot.render;
+    if (render.reportedVirtual != render.virtualized && !render.firstBlock &&
+        !render.waitingForRender && !render.displaced && !render.timelineGated) {
+        render.reportedVirtual = render.virtualized;
+        auto& counter = render.virtualized ? m_residentParks : m_residentReturns;
+        counter.fetch_add(1, std::memory_order_relaxed);
+        if (!render.playableOwned) {
+            const auto handle = MakeHandle(slotIndex, slot.generation.load(std::memory_order_relaxed));
+            notifications.Push(MakeVoiceNotification(
+                render.virtualized ? VN_NOTIFY_VOICE_PARKED : VN_NOTIFY_VOICE_RETURNED,
+                handle, blockIndex));
+        }
+    }
+    if (slot.render.virtualized) CaptureStreamWait(slotIndex, slot);
     if ((result.phase == SourcePhase::Draining ||
          result.phase == SourcePhase::Done) &&
         m_timelineArms != nullptr &&
@@ -5499,7 +6021,8 @@ void VoicePool::HandleVoiceLifecycle(std::uint32_t slotIndex, Slot& slot,
                     slot.render.timelineArmGeneration, slotIndex,
                     slot.generation.load(std::memory_order_relaxed)};
                 if (slot.render.musicTerminal != SourceTerminalKind::None ||
-                    (slot.render.timelineGated && slot.render.authoredRootStopApplied)) {
+                    (slot.render.timelineGated && (slot.render.authoredRootStopApplied ||
+                    slot.render.stagedPlaybackEnd == SourceTerminalKind::Capacity))) {
                     // A future music leaf or an authored Stop can end a voice
                     // before Start. Its arm must first enter CancelRequested.
                     // Keep the native owner silent if a producer is still
@@ -5522,9 +6045,12 @@ void VoicePool::HandleVoiceLifecycle(std::uint32_t slotIndex, Slot& slot,
 #if HARKEN_ENGINE_DEV
         NoteMonitorVoiceRetired(slot.render.dynamicSourceIdentity);
 #endif
+        const bool displaced = slot.render.displaced &&
+            slot.render.stagedPlaybackEnd == SourceTerminalKind::Capacity;
+        if (displaced) m_terminalDisplacements.fetch_add(1, std::memory_order_relaxed);
         ReleaseSlot(slot, ReleaseThread::Audio);
         notifications.Push(MakeVoiceNotification(
-            fadedOut ? VN_NOTIFY_VOICE_STOPPED_BY_FADE : VN_NOTIFY_VOICE_ENDED,
+            displaced ? VN_NOTIFY_VOICE_STOLEN : fadedOut ? VN_NOTIFY_VOICE_STOPPED_BY_FADE : VN_NOTIFY_VOICE_ENDED,
             handle, blockIndex));
     }
 }
@@ -5718,8 +6244,8 @@ void VoicePool::GatherSnapshot(SnapshotPayload& out) const {
         // block — it stays INACTIVE until its first block renders. The
         // acquire pairs with the play command's publication so a
         // Rendering observation also observes the initialized context.
-        const bool isRendering =
-            IsAudioRenderingState(slot.state.load(std::memory_order_acquire));
+        const bool installed = IsAudioRenderingState(slot.state.load(std::memory_order_acquire));
+        const bool isRendering = installed && !slot.render.virtualized;
         if (isRendering) {
             ++rendering;
         }
@@ -5732,8 +6258,11 @@ void VoicePool::GatherSnapshot(SnapshotPayload& out) const {
                 observedState = kVoiceSnapshotDraining;
             }
         }
-        const auto playbackState = isRendering && slot.render.timelineGated
-            ? kVoiceSnapshotPreparing : observedState;
+        // A virtual source still has a live playback path. Only the DSP
+        // snapshot excludes it from the active render count and signal taps.
+        const auto playbackState = installed && (slot.render.timelineGated || slot.render.waitingForRender)
+            ? kVoiceSnapshotPreparing : installed && slot.render.virtualized &&
+              slot.render.phase == SourcePhase::Active ? kVoiceSnapshotActive : observedState;
         slot.renderedState.store(
             (static_cast<std::uint64_t>(slot.generation.load(std::memory_order_relaxed)) << 32)
                 | playbackState, std::memory_order_release);
@@ -5886,6 +6415,10 @@ VoiceRenderContext* VoicePool::Resolve(VnVoiceHandle handle) {
 
 std::uint32_t VoicePool::ActiveCount() const {
     std::uint32_t count = 0;
+    if (m_renderSeats.Capacity()) {
+        for (const auto& seat : m_renderSeats) count += SeatOwner(seat) != 0;
+        return count;
+    }
     for (const Slot& slot : m_slots) {
         // Relaxed: this is an observational counter (snapshot/high-water
         // accounting), not a synchronization point.

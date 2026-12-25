@@ -470,6 +470,7 @@ bool VoiceLedger::Acquire(VnVoiceHandle* outPublicHandle,
     // Reap already advanced an Ended slot's generation. Clear prior steal
     // metadata so a reused entry never inherits its previous tenant's flags.
     entry.state = EntryState::Live;
+    entry.residentVirtual = false;
     entry.playbackRequest = request;
     entry.emitterOrigin = emitterOrigin;
     entry.monitorContent = {};
@@ -762,6 +763,7 @@ bool VoiceLedger::AcquirePlayableOwned(const PlayableParentRef& parent,
     if (i == UINT32_MAX) return false;
     Entry& entry = m_entries[i];
     entry.state = EntryState::Live;
+    entry.residentVirtual = false;
     entry.playbackRequest = request;
     entry.emitterOrigin = emitterOrigin;
     entry.controlCause = {};
@@ -799,6 +801,7 @@ bool VoiceLedger::PreparePlayableOwned(const PlayableParentRef& parent,
     if (i == UINT32_MAX) return false;
     Entry& entry = m_entries[i];
     entry.state = EntryState::Live;
+    entry.residentVirtual = false;
     entry.playbackRequest = request;
     entry.emitterOrigin = emitterOrigin;
     entry.controlCause = {};
@@ -1042,6 +1045,7 @@ void VoiceLedger::ConsumePreparedPlayableCommit(PreparedCommitProof&& proof) noe
     proof.reverse_->renderGeneration = static_cast<std::uint32_t>(proof.renderHandle_ >> 32);
     proof.reverse_->heldLedgerSlot = UINT32_MAX;
     entry.state = EntryState::Live;
+    entry.residentVirtual = false;
     proof.table_->ObserveVoice(MonitorLifecyclePhase::VoiceLive, proof.slot_,
         VN_ACTION_TERMINAL_CAPABILITY_UNAVAILABLE);
     proof.entry_ = nullptr;
@@ -1146,6 +1150,7 @@ void VoiceLedger::StartPending(std::uint32_t ledgerSlot,
         return;
     }
     entry.state = EntryState::Live;
+    entry.residentVirtual = false;
     entry.renderHandle = renderHandle;
     entry.startOrder = m_nextStartOrder++;
     BindReverse(ledgerSlot, renderHandle);
@@ -1458,6 +1463,7 @@ void VoiceLedger::ReturnPark(std::uint32_t ledgerSlot,
         return;
     }
     entry.state = EntryState::Live;
+    entry.residentVirtual = false;
     entry.renderHandle = renderHandle;
     entry.terminating = false;
     entry.startOrder = m_nextStartOrder++;
@@ -1501,11 +1507,24 @@ void VoiceLedger::EndParked(std::uint32_t ledgerSlot, const MonitorControlCause&
     }
 }
 
+void VoiceLedger::SetResidentVirtual(std::uint32_t ledgerSlot, bool active) noexcept {
+    if (ledgerSlot >= m_entries.ConstructedCount()) return;
+    auto& entry = m_entries[ledgerSlot];
+    if (entry.state == EntryState::Live) entry.residentVirtual = active;
+}
+
+std::uint32_t VoiceLedger::DetachedParkedCount() const {
+    std::uint32_t count = 0;
+    for (const auto& entry : m_entries) count += entry.state == EntryState::Parked;
+    return count;
+}
+
 std::uint32_t VoiceLedger::ParkedCount() const {
     std::uint32_t count = 0;
     for (std::uint32_t i = 0; i < m_entries.ConstructedCount(); ++i) {
         const Entry& entry = m_entries[i];
-        if (entry.state == EntryState::Parked) {
+        if (entry.state == EntryState::Parked ||
+            (entry.state == EntryState::Live && !entry.preparedReservation && entry.residentVirtual)) {
             ++count;
         }
     }

@@ -1,5 +1,6 @@
 #include "Common/MusicHost.h"
 #include "Common/MusicGainProbe.h"
+#include "Engine.h"
 
 namespace {
 using namespace harkentest::musichost;
@@ -56,6 +57,74 @@ void Blend(Fixture& f, m::BlendPlay play = m::BlendPlay::ByRegion,
 void Change(Host& host, float value) {
     ASSERT_EQ(VN_OK, Vn_SetValue(host.pack.variableId, value));
     ASSERT_NO_FATAL_FAILURE(host.Render(20));
+}
+
+TEST(MusicBlendHost, FailedSecondLayerRestoresTheIncumbentAndBothReservations) {
+    Host host;
+    Blend(host.pack, m::BlendPlay::Simultaneous);
+    auto config = HostConfig();
+    config.maxVoices = 1;
+    config.maxParkedVoices = 2;
+    config.audibilityParkEnabled = 1;
+    config.voiceStealPolicy = 1;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    ASSERT_TRUE(host.pack.Build());
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(host.pack, report, nullptr));
+    auto play = harkentest::MakePlayDesc(host.pack.soundId);
+    play.priority = 128;
+    VnVoiceHandle live{};
+    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &live));
+    ASSERT_NO_FATAL_FAILURE(host.Render(8));
+    const auto render = harkentest::RenderHandle(engine, live);
+    ASSERT_TRUE(engine->voices.CanYieldRender(render));
+    const auto onset = host.Onset();
+    ASSERT_LT(onset, host.pcm.size());
+    VnPostActionDesc post{sizeof(post)};
+    post.actionId = host.pack.actionId;
+    for (unsigned attempt = 0; attempt < 2; ++attempt) {
+        EXPECT_EQ(VN_NO_VOICE, Vn_PostAction(&post, &host.firing));
+        EXPECT_EQ(0u, host.firing);
+        ASSERT_NO_FATAL_FAILURE(host.Render(4));
+        EXPECT_TRUE(engine->voices.CanYieldRender(render));
+        EXPECT_EQ(0u, engine->voices.ReservedVirtualCount());
+        EXPECT_EQ(0u, engine->voiceParkedCount);
+        EXPECT_EQ(0u, engine->voiceStolenCount);
+        EXPECT_EQ(0u, engine->sourceTerminals.OccupiedCount());
+        EXPECT_EQ(0u, engine->timelineArms.LiveCount());
+        EXPECT_FALSE(engine->runtimeRecreateRequired);
+    }
+    ExpectPhase(host.pcm, onset, onset);
+    ASSERT_EQ(VN_OK, Vn_Stop(live, 0));
+    ASSERT_NO_FATAL_FAILURE(host.Render(8));
+    EXPECT_EQ(0u, engine->voices.ActiveCount());
+}
+
+TEST(MusicBlendHost, AQuietLayerDoesNotConsumeTheOnlyRenderSeat) {
+    Host host;
+    Blend(host.pack, m::BlendPlay::Simultaneous);
+    BindVoice(host.pack, host.pack.soundId, VN_TARGET_VOICE_VOLUME, -80, -80, 0);
+    auto config = HostConfig();
+    config.maxVoices = 1;
+    config.maxParkedVoices = 1;
+    config.audibilityParkEnabled = 1;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(12));
+    ASSERT_EQ(1u, engine->ledger.ParkedCount());
+    ASSERT_EQ(1u, engine->voices.ActiveCount());
+    EXPECT_EQ(host.pcm.size(), AudibleFrom(host.pcm, 0));
+    ASSERT_NO_FATAL_FAILURE(Change(host, 1));
+    ASSERT_LT(AudibleFrom(host.right, 0), host.right.size());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(3 * rate / 2));
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    EXPECT_EQ(0u, engine->ledger.ParkedCount());
+    EXPECT_EQ(0u, engine->voices.ActiveCount());
+    EXPECT_EQ(0u, engine->timelineArms.LiveCount());
 }
 
 TEST(MusicBlendHost, LiveRegionsKeepExistingPhaseStopDeparturesAndReenterFromEntry) {

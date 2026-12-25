@@ -533,6 +533,8 @@ public:
     void EndParked(std::uint32_t ledgerSlot, const MonitorControlCause& cause = {});
 
     // Current number of Parked entries (a live gauge).
+    void SetResidentVirtual(std::uint32_t ledgerSlot, bool active) noexcept;
+    std::uint32_t DetachedParkedCount() const;
     std::uint32_t ParkedCount() const;
 
     // The public handle of the entry at a ledger slot, or 0 for an out-of-range
@@ -549,6 +551,18 @@ public:
             if (entry.state == EntryState::Parked) {
                 fn(i, entry.publicHandle);
             }
+        }
+    }
+
+    // Resource decisions include internal sources. Never use the identity
+    // supplied here for API lookup or public notifications.
+    template <typename Fn>
+    void ForEachResource(Fn&& fn) const {
+        for (std::uint32_t i = 0; i < m_entries.ConstructedCount(); ++i) {
+            const auto& entry = m_entries[i];
+            if (entry.state == EntryState::Live && entry.renderHandle && !entry.preparedReservation)
+                fn(entry.renderHandle, entry.publicHandle, entry.priority, entry.startOrder,
+                   entry.stolen || entry.terminating, entry.visibility);
         }
     }
 
@@ -777,6 +791,7 @@ private:
         bool stolen = false; // Live victim: terminal notification -> STOLEN
         bool terminating = false; // ordinary stop is already in flight
         bool preparedReservation = false;
+        bool residentVirtual = false;
         std::uint32_t priority = 128;   // steal priority (higher wins)
         std::uint64_t startOrder = 0;   // monotonic start order (oldest steal)
         VnVoiceHandle renderHandle = 0; // internal render-slot handle when Live

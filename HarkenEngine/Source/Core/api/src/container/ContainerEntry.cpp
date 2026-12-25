@@ -723,7 +723,7 @@ bool PrepareScheduleContainerQueueResources(ContainerPreparationContext& context
     harken::EngineActionPlayScratch& scratch) noexcept {
     if (context.engine == nullptr) return false;
     if (context.directRoot && !scratch.variableControl &&
-        (context.engine->voices.Capacity() == 1 || !HasDirectForwardedSoundQueue(scratch))) {
+        (context.engine->voices.RenderCapacity() == 1 || !HasDirectForwardedSoundQueue(scratch))) {
         for (std::uint32_t index = 0; index < scratch.frontierQueueCount; ++index) {
             auto& queue = scratch.storage.frontierQueues[index];
             if (queue.hasSuccessor && !PrepareGenericQueueCurrent(*context.engine, scratch, queue, true))

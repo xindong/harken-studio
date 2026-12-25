@@ -558,6 +558,16 @@ struct VoiceRenderContext {
     // Sample-accurate start: frames skipped at the front of the first
     // rendered block. Rendering begins directly at this write position.
     std::uint32_t startOffsetFrames = 0;
+    bool virtualized = false;
+    bool playableOwned = false;
+    bool reportedVirtual = false;
+    bool plannedRender = false;
+    VnVoiceHandle terminalVictim = 0;
+    bool displaced = false;
+    bool waitingForRender = false;
+    bool streamPressureWait = false;
+    std::uint32_t renderUntil = UINT32_MAX;
+    float* sharedPlaneBase = nullptr;
     bool firstBlock = true;
     bool timelineGated = false;
     std::uint32_t timelineArmSlot = UINT32_MAX;
@@ -760,6 +770,10 @@ StageResult RenderVoiceBlock(VoiceRenderContext& ctx, BlockArena& arena,
 // drops this block's sends (ctx.cascade.tapReady stays false), matching the
 // pre-split fold. Records its verdict and buffers in ctx.cascade for the phases
 // below. `mixChannels` sizes the send tap.
+std::uint32_t FirstRenderableOffset(const VoiceRenderContext& ctx,
+                                    std::uint32_t blockFrames) noexcept;
+void FinishRenderHandoff(VoiceRenderContext& ctx, std::uint32_t blockFrames) noexcept;
+
 std::uint64_t VoiceCascadeScratchBytes(
     const VoiceRenderContext& ctx, std::uint32_t blockFrames,
     std::uint32_t mixChannels) noexcept;
