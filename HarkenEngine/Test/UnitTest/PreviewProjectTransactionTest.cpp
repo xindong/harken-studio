@@ -1,5 +1,5 @@
 #include "Common/ObjectIdTestSupport.h"
-#include "Common/MusicHost.h"
+#include "Common/MusicScore.h"
 #include "Engine.h"
 
 #include "harken/core/CurrentWorld.h"
@@ -186,6 +186,10 @@ TEST_F(PreviewProjectTransaction, MusicRootsWithoutActionsRetireBeforeReturningT
     Host host;
     auto& f = host.pack;
     f.MakeSegment(Fixture::Stereo(rate, .25f, 0));
+    ScoreBuilder builder(f);
+    const auto single = builder.Group({f.music.nodes.front().self}, {}, {});
+    f.music.containers.back().mode = m::Mode::Single;
+    f.music.rows.back().repeat = {2, 0};
     ASSERT_TRUE(f.RefreshReferences());
     const auto score = f.music.View();
     ContainerWorldInstallViewV1 world{};
@@ -219,8 +223,9 @@ TEST_F(PreviewProjectTransaction, MusicRootsWithoutActionsRetireBeforeReturningT
         VnPreviewPlayableHandle instance = 0;
         ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayable(&play, &instance));
         const auto before = host.Audible();
-        host.Render(128);
-        EXPECT_EQ(rate / 2, host.Audible() - before);
+        host.Render(224);
+        const auto expected = node.self.stableId == single.stableId ? rate : rate / 2;
+        EXPECT_EQ(expected, host.Audible() - before);
     }
     desc.ownerBaseRevision = 1;
     desc.ownerRevision = desc.authoringRevision = desc.submissionSerial = 2;

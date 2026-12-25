@@ -252,7 +252,16 @@ VnResult ResolveMusicRule(const ResolvedNode& owner, Endpoint from, Endpoint to,
         owner.handle->detail >= owner.program->containers.size()) return VN_INVALID_ARG;
     const auto& view = *owner.program;
     const auto& c = view.containers[owner.handle->detail];
-    if (c.mode != Mode::Queue && !(c.mode == Mode::Match && c.response == Response::Live))
+    if (c.mode == Mode::Single) {
+        // Only the default seams of a repeated paragraph are meaningful.
+        const auto child = from.kind == EndpointKind::None ? to : from;
+        if (owner.role != Role::Paragraph || c.rules.count || !c.rows.Fits(view.rows.size()) ||
+            (to.kind != EndpointKind::None && to != child)) return VN_CAPABILITY_UNAVAILABLE;
+        const auto rows = view.Rows(c);
+        if (std::none_of(rows.begin(), rows.end(), [&](const auto& row) {
+            return row.childOrdinal == child.childOrdinal && row.repeat.total != 1;
+        })) return VN_CAPABILITY_UNAVAILABLE;
+    } else if (c.mode != Mode::Queue && !(c.mode == Mode::Match && c.response == Response::Live))
         return VN_CAPABILITY_UNAVAILABLE;
     if (from.kind == EndpointKind::None && to.kind == EndpointKind::None) return VN_INVALID_ARG;
     for (const auto endpoint : {from, to}) {

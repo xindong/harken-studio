@@ -316,4 +316,147 @@ TEST(MusicPlaybackRegression, StopActionFiringPreservesFade) { StopWithFade(Stop
 TEST(MusicPlaybackRegression, StopAllPreservesFade) { StopWithFade(StopVia::All); }
 TEST(MusicPlaybackRegression, StopEmitterPreservesFade) { StopWithFade(StopVia::Emitter); }
 TEST(MusicPlaybackRegression, AuthoredStopPreservesFade) { StopWithFade(StopVia::Step); }
+
+TEST(MusicPlaybackRegression, SingleOverlapsOnlyTheChosenRowAndAdvancesOnTheNextPlay) {
+    Host host;
+    ScoreBuilder score(host.pack);
+    const auto first = score.Part(.125f, 0, 1, true, 1);
+    const auto second = score.Part(.25f, .5f, 1);
+    host.pack.rootId = score.Group({first, second}, {}, {}).stableId;
+    score.music.containers.back().mode = m::Mode::Single;
+    score.music.rows.front().repeat = {2, 0};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(frame(4)));
+    const auto start = host.Onset();
+    Sample(host, start + frame(.25), .0625f, 0);
+    Sample(host, start + frame(.75), .125f, 0);
+    Sample(host, start + frame(1.25), .1875f, 0);
+    Sample(host, start + frame(1.5), .25f, 0);
+    Sample(host, start + frame(2.5), .125f, 0);
+    Sample(host, start + frame(3.5), 0, 0);
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+    const auto next = host.pcm.size();
+    VnPostActionDesc post{sizeof(post)};
+    post.actionId = host.pack.actionId;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &host.firing));
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(next + frame(1.5)));
+    Sample(host, host.Onset(next) + frame(.5), .25f, .5f);
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+}
+
+TEST(MusicPlaybackRegression, InfiniteRandomSingleHoldsItsFirstDrawUntilStopped) {
+    Host host;
+    ScoreBuilder score(host.pack);
+    host.pack.rootId = score.Group({score.Sound(.1, .125f, 0), score.Sound(.1, .25f, .5f)}, {}, {}).stableId;
+    auto& config = score.music.containers.back();
+    config.mode = m::Mode::Single;
+    config.order = m::Order::Random;
+    config.avoidLastN = 1;
+    for (auto& row : score.music.rows) row.repeat = {0, 1};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.RenderTo(frame(2)));
+    const auto start = host.Onset();
+    ASSERT_LT(start, host.pcm.size());
+    const bool first = host.pcm[start] < .2f;
+    for (unsigned n = 0; n < 18; ++n)
+        Sample(host, start + frame(.05 + n * .1), first ? .125f : .25f, first ? 0.f : .5f);
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
+
+TEST(MusicPlaybackRegression, UnlistedStemAndSegmentRemainIndependentlyPlayableInEitherPackOrder) {
+    Host host;
+    auto& song = host.pack;
+    ScoreBuilder score(song);
+    song.music.clips.push_back({ObjectId(score.serial++), 7, 9, 0, 0, 0, 0, 1920});
+    song.music.tracks.push_back({m::absent, {0, 1}});
+    const auto track = score.Add(Kind::Track, 0, {score.Sound(1, .125f, 0)});
+    const auto group = score.Group({track}, {}, {});
+    song.music.containers.back().mode = m::Mode::Single;
+    song.music.segments.push_back({{0, 1920, 1920}, {}});
+    const auto segment = score.Add(Kind::Segment, 0, {group});
+    song.rootId = segment.stableId;
+    ASSERT_TRUE(song.Build());
+
+    std::vector<StructuralAncestorRefV1> ancestors;
+    for (const auto& ref : {segment, group}) {
+        const auto it = std::find_if(song.properties.begin(), song.properties.end(),
+            [&](const auto& property) { return property.stableId == ref.stableId; });
+        ASSERT_NE(song.properties.end(), it);
+        ancestors.push_back({it->contentPropertyKind, 0, it->stableId, it->programSemanticFingerprint,
+                             MakeStructuralAncestorPayloadV1(it->payload)});
+    }
+    Fixture part;
+    part.actionId = ObjectId(9990);
+    part.contentId = PackId("action_" + ObjectIdString(part.actionId));
+    part.soundId = ObjectId(9991);
+    part.rootId = part.trackId = ObjectId(9992);
+    const auto sound = part.AddSound(Fixture::Stereo(rate, .25f, .5f));
+    const auto stem = part.AddProperty(Kind::Track, part.trackId);
+    part.AddOccurrence(stem, sound);
+    for (auto& property : part.properties) property.authoredStableOrder += 100;
+    part.properties.back().structuralAncestors = ancestors.data();
+    part.properties.back().structuralAncestorCount = 2;
+    part.music.nodes = {{stem, group.stableId, 0, {0, 1}, 0}};
+    part.music.children = {{0, sound}};
+    part.music.tracks.push_back({m::absent, {0, 1}});
+    part.music.clips.push_back({ObjectId(9993), 1, 2, 0, 0, 0, 0, 1920});
+    auto& context = part.music.isolatedContexts.emplace_back();
+    context = {segment.stableId, song.music.segments[0].ticks, song.music.segments[0].clock};
+    context.timingFingerprint = m::ComputeTimingFingerprint(context);
+    part.music.isolatedStems.push_back({0, 0, {0, 2}, context.timingFingerprint});
+    part.music.ancestors = {segment.stableId, group.stableId};
+
+    for (const bool reverse : {false, true}) {
+        // Canonical activation requires ascending pack IDs. Exchange the
+        // actions, so both owner orders use a well-formed descriptor.
+        if (reverse) {
+            std::swap(song.actionId, part.actionId);
+            std::swap(song.contentId, part.contentId);
+            ASSERT_TRUE(song.Build());
+        }
+        ASSERT_TRUE(part.Build());
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(song, report, nullptr, nullptr, &part));
+        for (const bool solo : {false, true}) {
+            const auto offset = host.pcm.size();
+            VnPostActionDesc post{sizeof(post)};
+            post.actionId = solo ? part.actionId : song.actionId;
+            ASSERT_EQ(VN_OK, Vn_PostAction(&post, &host.firing));
+            ASSERT_NO_FATAL_FAILURE(host.RenderTo(offset + frame(1.5)));
+            Sample(host, host.Onset(offset) + frame(.5), solo ? .25f : .125f, solo ? .5f : 0.f);
+            ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+        }
+    }
+
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    VnCanonicalPackSetActivationReportV1 report{};
+    context.clock.microsPerQuarter = 750000;
+    context.timingFingerprint = m::ComputeTimingFingerprint(context);
+    part.music.isolatedStems.front().effectiveTimingFingerprint = context.timingFingerprint;
+    ASSERT_TRUE(part.Build());
+    EXPECT_EQ(VN_BAD_PACK, Activate(song, report, nullptr, nullptr, &part));
+    context.clock = song.music.segments[0].clock;
+    context.timingFingerprint = m::ComputeTimingFingerprint(context);
+    part.music.isolatedStems.front().effectiveTimingFingerprint = context.timingFingerprint;
+    ++ancestors.back().programSemanticFingerprint;
+    ASSERT_TRUE(part.Build());
+    EXPECT_EQ(VN_BAD_PACK, Activate(song, report, nullptr, nullptr, &part));
+    --ancestors.back().programSemanticFingerprint;
+    part.music.isolatedStems.clear();
+    part.music.isolatedContexts.clear();
+    part.music.ancestors.clear();
+    ASSERT_TRUE(part.Build());
+    EXPECT_EQ(VN_BAD_PACK, Activate(song, report, nullptr, nullptr, &part));
+
+    song.music.rows.front().repeat = {2, 0};
+    ASSERT_TRUE(song.Build());
+    EXPECT_EQ(VN_BAD_PACK, Activate(song, report));
+}
 } // namespace

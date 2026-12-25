@@ -760,7 +760,7 @@ VnResult Cancel(TreePlan& p, Continuation& c, const Change& change, U64 now) {
     RemoveTarget(p, c, change);
     const auto ids = Branch(p, change.source);
     for (auto& i : p.instances) {
-        if (i.id == change.attempt.op.owner && Config(i.node)->mode != Mode::Queue) i.selected = change.from;
+        if (i.id == change.attempt.op.owner && !i.schedulesRows) i.selected = change.from;
         if (ids.contains(i.id)) if (const auto* a = GetAnchor(c, i.id)) i.window.last = a->naturalEnd;
     }
     for (auto& existing : p.changes) if (existing.attempt == change.attempt) {
@@ -1420,7 +1420,7 @@ VnResult ReconsiderQueue(const ReadContext& read, const SelectionHistory& histor
             if (parent == p.instances.end()) break;
             const auto* config = Config(parent->node);
             if (!config || Live(config) || parent->role == Role::Stem) break;
-            if (config->mode == Mode::Queue) {
+            if (parent->schedulesRows) {
                 ancestor = parent->id;
                 break;
             }
@@ -1462,7 +1462,7 @@ VnResult FollowPitch(const ReadContext& read, const SelectionHistory& history, T
         if (parent == p.instances.end()) break;
         const auto* config = Config(parent->node);
         if (!config || Live(config) || parent->role == Role::Stem) break;
-        if (config->mode == Mode::Queue) {
+        if (parent->schedulesRows) {
             queue = parent;
             break;
         }
@@ -1508,7 +1508,7 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
     if (found == p.instances.end()) return VN_OK;
     const Instance owner = *found;
     const auto mode = Config(owner.node)->mode;
-    const auto writable = mode == Mode::Queue ? std::min(motive.immutableThroughExclusive, motive.fixedWritableFrom)
+    const auto writable = owner.schedulesRows ? std::min(motive.immutableThroughExclusive, motive.fixedWritableFrom)
                                               : motive.immutableThroughExclusive;
     auto now = std::max({motive.due, motive.service.now, writable, motive.mediaReadyAt});
     const auto first = std::max({motive.fixedWritableFrom, motive.due, motive.service.now});
@@ -1517,7 +1517,7 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
     const bool active = owner.window.Contains(now) && !Blocked(p, id, now);
     if (!active && !canProbe) return VN_OK;
     if (mode == Mode::Blend) return Blend(read, history, p, c, owner, motive, now);
-    if (mode == Mode::Queue) return ReconsiderQueue(read, history, p, c, owner, motive, now);
+    if (owner.schedulesRows) return ReconsiderQueue(read, history, p, c, owner, motive, now);
     Endpoint endpoint;
     U32 row;
     const auto rc = GridSelection(read, owner, endpoint, row);
@@ -1698,7 +1698,7 @@ VnResult Reconcile(const ReadContext& read, const TreePlan& plan, const Motive& 
     std::vector<InstanceId> listeners;
     for (const auto& i : next.instances) {
         const auto* config = detail::Config(i.node);
-        if (config && (config->mode == Mode::Queue ||
+        if (config && (i.schedulesRows ||
             ((config->mode == Mode::Match || config->mode == Mode::Blend) && config->response == Response::Live)))
             listeners.push_back(i.id);
     }
@@ -1983,11 +1983,11 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
     // rebuilt its old child IDs disappear, including any pending inner ops.
     for (const auto& instance : plan.instances) {
         const auto* config = Config(instance.node);
-        if (!config || (config->mode != Mode::Queue && !(config->mode == Mode::Match && Live(config))) ||
+        if (!config || (!instance.schedulesRows && !(config->mode == Mode::Match && Live(config))) ||
             Find(next, instance.id) == next.instances.end()) continue;
         // A silent choice has no live instance for Latest() to visit.
         // Only replay a preview still owned by this unstarted operation.
-        if (config->mode == Mode::Queue && skippedRows.contains(instance.id) &&
+        if (instance.schedulesRows && skippedRows.contains(instance.id) &&
             !retained.contains(instance.id)) {
             const auto rc = ReconsiderQueue(read, history, next, *c, instance, motive, service.now, true);
             if (rc != VN_OK) return rc;
@@ -2010,7 +2010,7 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
                 row = target->row;
             }
             const auto& owner = instance;
-            if (config->mode == Mode::Queue) {
+            if (instance.schedulesRows) {
                 if (refreshed.insert(instance.id).second) {
                     const auto rc = ReconsiderQueue(read, history, next, *c, owner, motive, service.now, true);
                     if (rc != VN_OK) return rc;

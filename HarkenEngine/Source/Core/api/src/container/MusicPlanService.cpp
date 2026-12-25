@@ -1141,8 +1141,7 @@ bool FollowsPitchSeam(const mu::TreePlan& plan, const mu::Need& need,
     const auto owner = need.attempt.op.owner;
     const auto queue = std::find_if(plan.instances.begin(), plan.instances.end(),
         [&](const auto& instance) { return instance.id == owner; });
-    if (queue == plan.instances.end() || !queue->node || queue->ref.kind != harken::PlayableKindV1::Container ||
-        queue->node.program->containers[queue->node.handle->detail].mode != mu::Mode::Queue) return false;
+    if (queue == plan.instances.end() || !queue->schedulesRows) return false;
     auto target = need.instance;
     auto before = need.required.first;
     for (auto it = plan.changes.rbegin(); it != plan.changes.rend(); ++it) {

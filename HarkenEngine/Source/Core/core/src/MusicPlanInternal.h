@@ -129,6 +129,7 @@ struct Draft {
     U64 iteration = 0, repeat = 0;
     U32 row = absent;
     bool omitted = false, fixed = false, enterRule = false, deferred = false;
+    bool schedulesRows = false;
     bool retained = false, exitByParent = false;
 };
 struct Work {

@@ -211,6 +211,8 @@ struct Instance {
     U32 childOrdinal = absent, row = absent;
     U64 iteration = 0, repeat = 0;
     Endpoint selected{EndpointKind::None};
+    // Queue and a Single that picked a repeating row own their child seams.
+    bool schedulesRows = false;
     U64 resourceClosureToken = 0;
 };
 enum class Reason : U32 {
