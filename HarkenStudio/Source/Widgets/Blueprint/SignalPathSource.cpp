@@ -2,18 +2,14 @@
 #include "SignalPathSource.h"
 
 #include "BlueprintEdgeKind.h"
+#include "NodeContentSource.h"
 #include "SignalPathGainEditing.h"
-#include "Core/AssetPipeline/AssetRegistry.h"
 #include "Core/Components/VSound.h"
 #include "Core/Components/VMixNode.h"
-#include "Core/LanguageContextService.h"
 #include "Core/PlayablePropertyAuthoringV1.h"
 #include "Core/PlatformContextService.h"
 #include "Core/FieldGroupProjectAdapter.h"
-#include "Core/SoundSourceEditing.h"
 
-#include <QDir>
-#include <QFileInfo>
 #include <QHash>
 
 #include <algorithm>
@@ -23,25 +19,6 @@
 namespace harken::studio {
 
 namespace {
-
-NodeContentInfo nodeContent(ProjectItem& item, PlatformScope scope)
-{
-    NodeContentInfo content;
-    const auto locator = PlayablePropertyAuthoringV1::definitionLocator(item);
-    const auto property = [&](const char* name) -> std::optional<double> {
-        const auto* field = PlayablePropertyAuthoringV1::fieldByName(QLatin1String(name));
-        if (!locator || !field) return {};
-        const auto state = PlayablePropertyAuthoringV1::readProperty(item, *locator, field->id, scope);
-        return state ? std::optional<double>{state->value.toDouble()} : std::nullopt;
-    };
-    content.volume = property("volume");
-    content.pitch = property("pitch");
-    if (const auto loop = property("loopCount"))
-        content.loopCount = static_cast<uint32_t>(*loop);
-    if (const auto* sound = item.comp<VSound>())
-        content.offsetOfStart = sound->scheduleOffsetSec;
-    return content;
-}
 
 QHash<QUuid, ProjectItem*> projectObjects(const ProjectData& project)
 {
@@ -75,7 +52,6 @@ void SignalPathSource::loadGraph(const ProjectData& project, SignalPathGraph gra
     const auto platform = graph_.platform ? fromFieldGroupGuid(*graph_.platform)
         : PlatformContextService::instance().context().primary;
     const PlatformScope scope = graph_.platform ? PlatformScope{platform} : std::nullopt;
-    const auto& language = LanguageContextService::instance().language();
     for (size_t index = 0; index < graph_.nodes.size(); ++index) {
         const auto& node = graph_.nodes[index];
         auto* item = objects.value(node.key.objectGuid);
@@ -90,23 +66,11 @@ void SignalPathSource::loadGraph(const ProjectData& project, SignalPathGraph gra
         desc.draggable = true;
         desc.occurrenceIndex = index;
         desc.portPairCount = static_cast<int>(node.portPairs.size());
-        desc.content = nodeContent(*item, scope);
-        if (node.type == ProjectItemType::Sound && !project.projectPath.isEmpty()) {
-            const auto previewLanguage = SoundSourceEditing::previewLanguage(*item, language);
-            auto path = SoundSourceEditing::activeRelativePath(*item, platform, previewLanguage);
-            if (const auto* source = SoundSourceEditing::activeSource(*item, platform, previewLanguage)) {
-                const auto* asset = AssetRegistry::instance().getAsset(source->sourceId);
-                if (asset && !asset->absolutePath.isEmpty() && asset->metadata.totalSamples > 0)
-                    desc.waveformView.emplace(*source, asset->metadata.totalSamples);
-                if (!desc.waveformView || desc.waveformView->endFrame() <= desc.waveformView->startFrame())
-                    path.clear();
-            }
-            if (!path.isEmpty()) {
-                desc.mediaPath = QDir(QFileInfo(project.projectPath).absolutePath())
-                    .filePath(QStringLiteral("AudioSources/") + path);
-                desc.waveformMode = true;
-            }
-        }
+        desc.content = readNodeContent(*item, scope);
+        auto waveform = nodeWaveform(project, *item, platform);
+        desc.waveformView = waveform.view;
+        desc.waveformMode = !waveform.path.isEmpty();
+        desc.mediaPath = std::move(waveform.path);
         nodeOccurrences_[node.key.objectGuid].push_back(index);
         nodes_.push_back(std::move(desc));
     }

@@ -97,6 +97,11 @@ bool stageBusOutput(SignalPathConnectPlan& plan, const ProjectItem& bus, const Q
     });
 }
 
+bool canInheritRouting(const ProjectItem& item)
+{
+    return item.type != ProjectItemType::Bus && item.parent();
+}
+
 bool busSendStatesMatch(const std::vector<BusSendState>& states)
 {
     for (const auto& expected : states) {
@@ -639,10 +644,28 @@ SignalPathConnectPlan prepareSignalPathConnect(const SignalPathGraph& graph,
     return plan;
 }
 
+SignalPathConnectPlan prepareSignalPathConnect(const SignalPathGraph& graph,
+    const std::vector<SignalPathEndpoint>& sources, SignalPathEndpoint bus, bool addSend)
+{
+    return prepareObjectConnections(graph, sources, bus, addSend, false);
+}
+
 SignalPathConnectPlan prepareSignalPathNodeDrop(const SignalPathGraph& graph,
     const std::vector<SignalPathEndpoint>& sources, SignalPathEndpoint target)
 {
     return prepareObjectConnections(graph, sources, target, false, true);
+}
+
+bool signalPathEdgeDeletable(const SignalPathGraph& graph, size_t edgeIndex)
+{
+    if (edgeIndex >= graph.edges.size()) return false;
+    const auto& edge = graph.edges[edgeIndex];
+    const auto& manager = ProjectManager::instance();
+    if (edge.kind != SignalPathEdgeKind::Output
+        || graph.nodes[edge.to.occurrenceIndex].key.objectGuid != manager.masterBusGuid()) return true;
+    const auto* definition = edge.routingSource
+        ? manager.findItemByGuid(edge.routingSource->objectGuid) : nullptr;
+    return definition && canInheritRouting(*definition);
 }
 
 SignalPathConnectPlan prepareSignalPathDisconnect(const SignalPathGraph& graph,
@@ -702,7 +725,7 @@ SignalPathConnectPlan prepareSignalPathDisconnect(const SignalPathGraph& graph,
         }
         if (to->type != ProjectItemType::Bus)
             return fail(QObject::tr("The routing connection is unavailable"));
-        if (edge.kind == SignalPathEdgeKind::Output && to == master)
+        if (!signalPathEdgeDeletable(graph, index))
             return fail(QObject::tr("Output to Master cannot be deleted"));
         if (from->type == ProjectItemType::Bus) {
             if (edge.kind == SignalPathEdgeKind::Output) {
@@ -776,7 +799,9 @@ SignalPathConnectPlan prepareSignalPathDisconnect(const SignalPathGraph& graph,
     for (const auto& [guid, output] : resetOutputs) {
         const auto* provider = manager.findItemByGuid(guid);
         if (!provider) return fail(QObject::tr("The routing configuration source no longer exists"));
-        candidates.try_emplace(guid, provider->fieldGroups).first->second.output.shared = {FieldGroupMode::Local, output};
+        auto& shared = candidates.try_emplace(guid, provider->fieldGroups).first->second.output.shared;
+        if (canInheritRouting(*provider)) shared.mode = FieldGroupMode::Inherit;
+        else shared = {FieldGroupMode::Local, output};
     }
     for (const auto& [guid, targets] : removedSends) {
         const auto* provider = manager.findItemByGuid(guid);
@@ -805,6 +830,10 @@ SignalPathConnectPlan prepareSignalPathDisconnect(const SignalPathGraph& graph,
                     kept.push_back(rows[index]);
             }
             if (kept.size() == rows.size()) return true;
+            if (kept.empty() && canInheritRouting(*provider)) {
+                authored.shared.mode = FieldGroupMode::Inherit;
+                return true;
+            }
             rows = std::move(kept);
             authored.shared = {FieldGroupMode::Local, std::move(payload)};
             return true;

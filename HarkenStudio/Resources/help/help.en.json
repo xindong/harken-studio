@@ -353,9 +353,17 @@
       "title": "Assistant",
       "body": "Ask questions about the project or request edits through the enabled tools; writes require approval."
     },
+    "blueprint.routeMode": {
+      "title": "Route Mode",
+      "body": "List objects by hierarchy and draw only the Output, Send, and Sidechain routes to Buses. The arrow of an outermost object cycles between collapsed, all objects inside with their own routing, and expanded. Drag an object onto another to move it into that object."
+    },
+    "blueprint.signalChainMode": {
+      "title": "Signal Chain Mode",
+      "body": "Show every object the signal passes on its way to the Master Bus, with the Volume and other properties each one contributes."
+    },
     "blueprint.select": {
       "title": "Select",
-      "body": "Click or box-select cards, drag them to move, and drag pins to connect objects."
+      "body": "Click or box-select objects, drag them to move, and drag pins to connect them."
     },
     "blueprint.pan": {
       "title": "Pan",
@@ -363,7 +371,7 @@
     },
     "blueprint.snap": {
       "title": "Snap to Grid",
-      "body": "Align cards to the grid when moving them."
+      "body": "Align cards to the grid when moving them. Only available in Signal Chain Mode, because Route Mode arranges cards automatically."
     },
     "blueprint.viewportFilter": {
       "title": "Viewport Filter",
@@ -371,15 +379,15 @@
     },
     "blueprint.viewportVisibility": {
       "title": "Viewport Visibility",
-      "body": "Choose which waveforms and properties appear on cards."
+      "body": "Choose which waveforms and properties appear in Blueprint."
     },
     "blueprint.resetLayout": {
       "title": "Reset Layout",
-      "body": "Reset manually placed cards to the automatic layout."
+      "body": "In Signal Chain Mode, return manually placed cards to the automatic layout. In Route Mode, collapse all objects, expand all Buses, and close their fields."
     },
     "blueprint.zoom": {
       "title": "Zoom",
-      "body": "Choose a zoom level or Zoom to Fit to frame the visible cards."
+      "body": "Choose a zoom level or Zoom to Fit to frame everything visible."
     },
     "list.add": {
       "title": "Add",

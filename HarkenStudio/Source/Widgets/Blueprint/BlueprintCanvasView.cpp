@@ -150,6 +150,22 @@ double BlueprintCanvasView::zoomFactor() const
     return transform().m11() / uiScale_;
 }
 
+void BlueprintCanvasView::zoomToFit(const QRectF& bounds)
+{
+    if (bounds.isEmpty()) {
+        setZoomFactor(1.0);
+        return;
+    }
+    fitInView(bounds.adjusted(-60.0, -60.0, 60.0, 60.0), Qt::KeepAspectRatio);
+    const double fitted = zoomFactor();
+    const double clamped = std::clamp(fitted, kMinZoom, 1.0);
+    if (!qFuzzyCompare(fitted, clamped)) {
+        setZoomFactor(clamped);
+        return;
+    }
+    emit zoomChanged(fitted);
+}
+
 void BlueprintCanvasView::refreshUIScale_()
 {
     const double next = ThemeManager::instance().snapshot()->uiScale;

@@ -353,9 +353,17 @@
       "title": "Assistant",
       "body": "询问工程问题，或通过已启用的工具请求修改；写入操作需要批准。"
     },
+    "blueprint.routeMode": {
+      "title": "Route Mode",
+      "body": "按层级列出对象，只画通往 Bus 的 Output、Send 和 Sidechain 路由。最外层对象的箭头依次切换：收起、列出里面所有有自己路由的对象、展开。把对象拖到另一个对象上，可移入其中。"
+    },
+    "blueprint.signalChainMode": {
+      "title": "Signal Chain Mode",
+      "body": "展示信号到 Master Bus 途经的每个对象，以及各对象贡献的 Volume 等属性。"
+    },
     "blueprint.select": {
       "title": "Select",
-      "body": "单击或框选卡片，拖拽卡片可移动，拖拽引脚可连接对象。"
+      "body": "单击或框选对象，拖拽对象可移动，拖拽引脚可连接对象。"
     },
     "blueprint.pan": {
       "title": "Pan",
@@ -363,7 +371,7 @@
     },
     "blueprint.snap": {
       "title": "Snap to Grid",
-      "body": "移动卡片时对齐到网格。"
+      "body": "移动卡片时对齐到网格。仅在 Signal Chain Mode 中可用，因为 Route Mode 会自动排列卡片。"
     },
     "blueprint.viewportFilter": {
       "title": "Viewport Filter",
@@ -371,15 +379,15 @@
     },
     "blueprint.viewportVisibility": {
       "title": "Viewport Visibility",
-      "body": "选择卡片上显示的波形和属性。"
+      "body": "选择蓝图中显示的波形和属性。"
     },
     "blueprint.resetLayout": {
       "title": "Reset Layout",
-      "body": "将手动摆放的卡片恢复为自动排列。"
+      "body": "在 Signal Chain Mode 中，将手动摆放的卡片恢复为自动排列；在 Route Mode 中，收起全部对象、展开全部 Bus，并关闭它们的字段。"
     },
     "blueprint.zoom": {
       "title": "Zoom",
-      "body": "选择缩放比例，或用 Zoom to Fit 将可见卡片完整显示。"
+      "body": "选择缩放比例，或用 Zoom to Fit 完整显示可见内容。"
     },
     "list.add": {
       "title": "Add",

@@ -84,6 +84,9 @@ add_executable(harken_studio_tests
     UnitTest/CurrentWorldProjectAdapterTest.cpp
     UnitTest/OutputSendExclusionTest.cpp
     UnitTest/SignalPathGraphTest.cpp
+    UnitTest/SignalPathEditingTest.cpp
+    UnitTest/RouteModelTest.cpp
+    UnitTest/RouteCanvasTest.cpp
     UnitTest/ActionIdentityTest.cpp
     UnitTest/ActionCatalogExportTest.cpp
     UnitTest/ActionStepEditingTest.cpp

@@ -1,13 +1,9 @@
 #include "BlueprintCanvasWidget.h"
+#include "NodeContentSource.h"
 
 #include "Core/AssetPipeline/AssetRegistry.h"
-#include "Core/AssetPipeline/MediaPool.h"
 #include "Core/AssetPipeline/WaveformCache.h"
-#include "Core/LanguageContextService.h"
-#include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
-#include "Core/SoundSourceEditing.h"
-#include "Core/ThemeManager.h"
 
 namespace harken::studio {
 
@@ -41,9 +37,6 @@ void BlueprintCanvasWidget::setAuditionTarget(const QUuid& guid, bool locked)
 void BlueprintCanvasWidget::refreshNodeTitles_()
 {
     auto& manager = ProjectManager::instance();
-    const auto platform = PlatformContextService::instance().context().primary;
-    const auto& contextLanguage = LanguageContextService::instance().language();
-    const auto& colors = ThemeManager::instance().colors();
     for (const auto& [key, node] : nodeMap_) {
         const auto* item = manager.findItemByGuid(key.id);
         const bool isTarget = item && !auditionTarget_.isNull() && item->guid() == auditionTarget_;
@@ -51,20 +44,7 @@ void BlueprintCanvasWidget::refreshNodeTitles_()
         if (!item) continue;
         node->setTitle(item->name());
         node->setTitleDirty(manager.isItemDirty(*item));
-        QColor color;
-        if (item->type == ProjectItemType::Sound) {
-            const auto language = SoundSourceEditing::previewLanguage(*item, contextLanguage);
-            const auto source = SoundSourceEditing::activeSourceId(*item, platform, language);
-            if (source != 0) {
-                switch (MediaPool::instance().cachedStatus(source)) {
-                case MediaStatus::Missing:
-                case MediaStatus::Error: color = colors.error; break;
-                case MediaStatus::Orphaned: color = colors.textSecondary; break;
-                default: break;
-                }
-            }
-        }
-        node->setTitleColor(color);
+        node->setTitleColor(nodeMediaColor(*item));
     }
 }
 

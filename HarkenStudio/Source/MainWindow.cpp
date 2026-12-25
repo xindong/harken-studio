@@ -82,7 +82,6 @@
 #include "Widgets/Timeline/TimelineEditorPanel.h"
 #include "Widgets/Information/InformationPanel.h"
 #include "Widgets/LogPanel/LogPanel.h"
-#include "Widgets/Blueprint/BlueprintCanvasWidget.h"
 #include "Widgets/Blueprint/BlueprintPanel.h"
 #include "Dialogs/AboutDialog.h"
 #include "Widgets/Assistant/AssistantPanel.h"
@@ -897,14 +896,14 @@ void MainWindow::initializeStructure(
     }
     {
         SelectionRouter::Views v;
-        v.blueprintCanvas        = blueprintCanvas_;
+        v.blueprint              = blueprintPanel_;
         v.projectExplorer        = projectExplorer_;
         v.blueprintDock          = blueprintDock_;
         selectionRouter_->setViews(v);
     }
     {
         BusController::Views v;
-        v.blueprintCanvas    = blueprintCanvas_;
+        v.blueprint          = blueprintPanel_;
         v.blueprintDock      = blueprintDock_;
         busController_->setViews(v);
     }
@@ -1173,7 +1172,7 @@ void MainWindow::setupAudioEngine()
     if (ipcServer_)
     {
         registerDesktopEditorCommands({&AudioEngine::instance(), &ProjectManager::instance(),
-                                ipcServer_, this, projectExplorer_, blueprintCanvas_,
+                                ipcServer_, this, projectExplorer_, blueprintCanvas(),
                                 auditionManager_});
     }
 }
@@ -1598,14 +1597,18 @@ void MainWindow::setStatusMessage(const QString& message, LogEntry::Level level)
     QtControlSkin::setSemanticProperty(statusButton_, "logLevel", LogEntry::levelToString(level));
 }
 
+BlueprintCanvasWidget* MainWindow::blueprintCanvas() const
+{
+    return blueprintPanel_ ? blueprintPanel_->canvas() : nullptr;
+}
+
 void MainWindow::setupCentralDocks()
 {
-    auto* blueprintPanel = new BlueprintPanel();
-    blueprintCanvas_ = blueprintPanel->canvas();
-    blueprintCanvas_->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
-    connect(blueprintCanvas_, &BlueprintCanvasWidget::auditionTargetLockRequested,
+    blueprintPanel_ = new BlueprintPanel();
+    blueprintPanel_->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
+    connect(blueprintPanel_, &BlueprintPanel::auditionTargetLockRequested,
             this, &MainWindow::toggleAuditionTargetLock);
-    connect(blueprintPanel, &BlueprintPanel::meterDetachRequested, this,
+    connect(blueprintPanel_, &BlueprintPanel::meterDetachRequested, this,
         [this](const QVariantMap& state) {
             auto* panel = createMeterPanelWithId(panelRegistry_->allocatePanelId(QStringLiteral("Meter")), false);
             panel->restoreState(state);
@@ -1613,7 +1616,7 @@ void MainWindow::setupCentralDocks()
 
     blueprintDock_ = new ads::CDockWidget(tr("Blueprint"));
     blueprintDock_->setObjectName(QStringLiteral("BlueprintDock"));
-    blueprintDock_->setWidget(blueprintPanel, ads::CDockWidget::ForceNoScrollArea);
+    blueprintDock_->setWidget(blueprintPanel_, ads::CDockWidget::ForceNoScrollArea);
 
     controlPanel_ = new ControlPanel(this);
 }
@@ -2423,12 +2426,12 @@ void MainWindow::createPrimaryWorkspaceDocks()
 
 void MainWindow::connectWorkspaceWindowSignals()
 {
-    if (blueprintCanvas_) {
-        connect(blueprintCanvas_, &BlueprintCanvasWidget::nodeSelected,
+    if (blueprintPanel_) {
+        connect(blueprintPanel_, &BlueprintPanel::nodeSelected,
                 selectionRouter_, &SelectionRouter::onBlueprintNodeSelected);
-        connect(blueprintCanvas_, &BlueprintCanvasWidget::selectionCleared,
+        connect(blueprintPanel_, &BlueprintPanel::selectionCleared,
                 selectionRouter_, &SelectionRouter::onBlueprintSelectionCleared);
-        connect(blueprintCanvas_, &BlueprintCanvasWidget::nodeDoubleClicked,
+        connect(blueprintPanel_, &BlueprintPanel::nodeDoubleClicked,
                 selectionRouter_, &SelectionRouter::onBlueprintNodeDoubleClicked);
     }
 
@@ -5020,8 +5023,8 @@ void MainWindow::refreshAuditionTargetMarkers()
         projectExplorer_->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
     for (auto* hierarchy : allHierarchyPanels())
         hierarchy->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
-    if (blueprintCanvas_)
-        blueprintCanvas_->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
+    if (blueprintPanel_)
+        blueprintPanel_->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
 }
 
 void MainWindow::setAuditionTarget(ProjectItem* item)

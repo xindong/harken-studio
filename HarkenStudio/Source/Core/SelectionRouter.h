@@ -20,7 +20,7 @@ public:
 
     struct Views
     {
-        BlueprintCanvasWidget* blueprintCanvas = nullptr;
+        BlueprintPanel* blueprint = nullptr;
         ProjectExplorer* projectExplorer = nullptr;
         ads::CDockWidget* blueprintDock = nullptr;
     };
@@ -56,8 +56,7 @@ private:
     void routeSelection(ProjectItem* item, bool reveal,
                         const PlacementContext* placement,
                         const QList<ProjectItem*>& items, const QObject* source);
-    void syncSelectionViews(const QList<ProjectItem*>& items,
-                            const PlacementContext* placement, const QObject* source);
+    void syncSelectionViews(const QList<ProjectItem*>& items, const QObject* source);
     void clearActiveSelection();
     void reconcileCurveSelection(ProjectItem* item);
     void republishCurveSelection();
@@ -68,7 +67,7 @@ private:
     CurveSelection curveSelection_;
     QUuid activeItemGuid_;
 
-    BlueprintCanvasWidget* blueprintCanvas_ = nullptr;
+    BlueprintPanel* blueprint_ = nullptr;
     ProjectExplorer* projectExplorer_ = nullptr;
     ads::CDockWidget* blueprintDock_ = nullptr;
 };
