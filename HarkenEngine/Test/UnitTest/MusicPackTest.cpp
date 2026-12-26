@@ -209,6 +209,7 @@ TEST(MusicPack, RejectsInactiveSelectionSettingsAndPreservesEffectiveChoices) {
     EXPECT_TRUE(bad(c.normalization, 1u));
     EXPECT_TRUE(bad(c.envelopeFrames, 32u));
     EXPECT_TRUE(bad(c.maxLiveRows, 1u));
+    EXPECT_TRUE(bad(p.rows[0].repeat, m::Count{2, 0}));
     EXPECT_TRUE(bad(p.rows[0].stopPolicy, QueueStopPolicyV1::AbortOwningQueue));
     EXPECT_TRUE(bad(p.rows[0].frequencyWeight, 7u));
     p.axes.clear();
@@ -226,6 +227,9 @@ TEST(MusicPack, RejectsInactiveSelectionSettingsAndPreservesEffectiveChoices) {
     c = {.mode = m::Mode::Single, .sequenceEnd = SequenceEndPolicyV1::StopAtEnd,
          .initialCursor = 1, .rows = {0, 2}};
     ASSERT_TRUE(f.Build());
+    EXPECT_TRUE(bad(c.queueLoop, m::Count{2, 0}));
+    EXPECT_TRUE(bad(p.rows[0].repeat, m::Count{0, 0}));
+    EXPECT_TRUE(bad(p.rows[0].repeat, m::Count{2, 1}));
     for (const auto mode : {m::Mode::Single, m::Mode::Queue}) {
         c = {.mode = mode, .order = m::Order::Random, .rows = {0, 2}};
         p.rows[0].frequencyWeight = 0;

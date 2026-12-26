@@ -996,6 +996,108 @@ TEST(MusicPlan, Case2QueueLoopsAndDrawHistoryCountRowsNotRepeats) {
     EXPECT_EQ(4u, h.committed[0].draws);
 }
 
+TEST(MusicPlan, SingleRepeatsConsumeOneSelectionPerActivation) {
+    for (const bool random : {false, true}) {
+        Score s;
+        const auto root = s.Group(Mode::Single, {s.Part(1, .25, .5), s.Part(1, .25, .5)});
+        auto& config = s.containers.front();
+        if (random) {
+            config.order = Order::Random;
+            config.discipline = harken::RandomDisciplineV1::Rotation;
+            config.avoidLastN = 1;
+        }
+        s.rows[0].repeat = s.rows[1].repeat = {3, 0};
+        SelectionHistory history;
+        U32 first = absent;
+        for (U32 play = 0; play < 2; ++play) {
+            TreePlan p;
+            ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 5), history, p));
+            ASSERT_EQ(1u, p.selections.size());
+            const auto row = p.selections.front().row;
+            if (play) EXPECT_NE(first, row);
+            else first = row;
+            ASSERT_EQ(3u, p.leaves.size());
+            for (U32 n = 0; n < 3; ++n) {
+                EXPECT_EQ(row + 1, p.leaves[n].need.leaf.sound.low);
+                EXPECT_EQ((MixWindow{At(n), At(n + 1.75)}), p.leaves[n].need.required);
+                if (n) EXPECT_NE(p.leaves[n - 1].need.instance, p.leaves[n].need.instance);
+            }
+            EXPECT_EQ(At(3.25), p.instances.front().exit);
+            EXPECT_EQ(At(3.75), p.instances.front().window.last);
+            ASSERT_EQ(VN_OK, ReserveSelections(p, history));
+            for (const auto& event : p.events) if (event.kind == EventKind::Start)
+                ASSERT_EQ(VN_OK, ApplyReceipt(p, {event, event.frame}, history));
+            ASSERT_EQ(1u, history.committed.size());
+            EXPECT_EQ(play + 1, history.committed.front().draws);
+        }
+    }
+}
+
+TEST(MusicPlan, SingleSeekSkipsWholeRepeatsWithoutConsumingAnotherRow) {
+    Score s;
+    const auto root = s.Group(Mode::Single, {s.Part(1), s.Part(2)});
+    s.rows.front().repeat = {1000000, 0};
+    auto request = s.Start(root, 5);
+    request.mode = StartMode::Position;
+    request.position = At(999998.25);
+    request.service.work = 100;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+    ASSERT_EQ(2u, p.leaves.size());
+    EXPECT_EQ(At(.25), p.leaves[0].need.source.sourceStartFrame);
+    EXPECT_EQ(At(.75), p.leaves[1].need.required.first);
+    EXPECT_EQ(At(1.75), p.instances.front().exit);
+    ASSERT_EQ(1u, p.selections.size());
+    EXPECT_EQ(1u, p.selections.front().proposed.cursor);
+}
+
+TEST(MusicPlan, SingleSeekKeepsTheNextPickupAfterSkippingManyBodies) {
+    Score s;
+    const auto root = s.Group(Mode::Single, {s.Part(1, .5, .5)});
+    s.rows.front().repeat = {0, 1};
+    auto request = s.Start(root, .125);
+    request.mode = StartMode::Position;
+    request.position = At(1000000.75);
+    request.service.work = 100;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+    ASSERT_FALSE(p.moreWork);
+    ASSERT_EQ(2u, p.leaves.size());
+    EXPECT_EQ(At(1.25), p.leaves[0].need.source.sourceStartFrame);
+    EXPECT_EQ(At(.25), p.leaves[1].need.source.sourceStartFrame);
+    EXPECT_EQ(1u, p.selections.size());
+}
+
+TEST(MusicPlan, InfiniteSingleInAClipStopsAtTheClipBoundary) {
+    Score s;
+    const auto single = s.Group(Mode::Single, {s.Sound(1), s.Sound(2)});
+    s.rows.front().repeat = {0, 1};
+    const auto track = s.Lane(single, .5, 2.25, 4, false);
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(track, 5), {}, p));
+    ASSERT_EQ(3u, p.leaves.size());
+    EXPECT_EQ((MixWindow{At(2.5), At(2.75)}), p.leaves.back().need.required);
+    EXPECT_EQ(At(4), p.instances.front().exit);
+    EXPECT_EQ(1u, p.selections.size());
+}
+
+TEST(MusicPlan, RepeatingSingleRestartsItsChildAndLetsTheOuterQueueAdvance) {
+    Score s;
+    const auto inner = s.Group(Mode::Single, {s.Sound(1), s.Sound(2)});
+    const auto single = s.Group(Mode::Single, {inner, s.Sound(8)});
+    s.rows[2].repeat = {2, 0};
+    const auto queue = s.Group(Mode::Queue, {single, s.Sound(1)});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(queue, 5), {}, p));
+    ASSERT_EQ(3u, p.leaves.size());
+    EXPECT_EQ(1u, p.leaves[0].need.leaf.sound.low);
+    EXPECT_EQ(2u, p.leaves[1].need.leaf.sound.low);
+    EXPECT_EQ(4u, p.leaves[2].need.leaf.sound.low);
+    EXPECT_EQ(At(3), p.leaves[2].need.required.first);
+    EXPECT_EQ(At(4), p.instances.front().exit);
+    EXPECT_EQ(3u, p.selections.size());
+}
+
 TEST(MusicPlan, Case3TrackPickupAndReleaseAfterUnmarkedSounds) {
     Score s;
     auto reveal = s.Lane(s.Sound(2.8), -0.3, 2.8, 2.5, false);

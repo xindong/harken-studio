@@ -129,13 +129,16 @@ VnResult BindRevisions(const ReadContext& read, const RuleHandle& rule, U64 targ
 VnResult RuleFor(const ReadContext& read, U64 token, const ResolvedNode& owner,
                  Endpoint from, Endpoint to, RuleHandle& rule, bool retained) {
     auto source = owner;
-    if (!retained && HasLatest(read) && token && token != read.resourceClosureToken) {
+    // A Single has no authored rules. Its repeat belongs to the original draw.
+    const auto* config = Config(owner);
+    if (!retained && config && config->mode != Mode::Single && HasLatest(read) && token &&
+        token != read.resourceClosureToken) {
         ResolvedNode latest;
         PlayableRefV1 ref;
         const auto status = ResolveLatest(read, token, owner.handle->self, ref, latest, &owner);
         if (status != VN_OK && !Unavailable(status)) return status;
         auto a = from, b = to;
-        if (status == VN_OK && Config(latest) && Config(owner) && Config(latest)->mode == Config(owner)->mode &&
+        if (status == VN_OK && Config(latest) && Config(latest)->mode == config->mode &&
             (Config(latest)->mode != Mode::Match || Live(Config(latest))) &&
             latest.handle->parent == owner.handle->parent &&
             TranslateEndpoint(owner, latest, a) && TranslateEndpoint(owner, latest, b)) {

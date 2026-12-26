@@ -248,8 +248,19 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
         if (rc != VN_OK || ordinal == absent) return rc;
         const auto* selected = Row(d, ordinal);
         if (!selected) return VN_BAD_PACK;
-        work.members.push_back({ordinal, selected->childOrdinal, 1.0f});
-        work.single = std::move(initial);
+        if (selected->repeat.total != 1) {
+            if (d.role == Role::Stem) return VN_BAD_PACK;
+            // Reuse the row scheduler, but pin the one draw for this activation.
+            // There is no list traversal, loop override or second selection.
+            auto& q = work.queue.emplace();
+            q.row = ordinal;
+            q.hasInfiniteRepeat = selected->repeat.infinite != 0;
+            q.lottery = std::move(initial);
+            work.next = d.entry;
+        } else {
+            work.members.push_back({ordinal, selected->childOrdinal, 1.0f});
+            work.single = std::move(initial);
+        }
         return VN_OK;
     }
     if (config->mode != Mode::Queue) return VN_BAD_PACK;
@@ -369,10 +380,11 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
     const auto& config = *Config(d.node);
     if (w.queue) {
         auto& q = *w.queue;
-        if (q.terminal || w.order.empty() || w.next.frame >= d.limit) return VN_OK;
+        if (q.terminal || w.next.frame >= d.limit) return VN_OK;
         if (layout.seeking && config.order == Order::Sequence && !q.index && !q.repeat)
             w.passStart = w.next;
         if (q.row == absent) {
+            if (w.order.empty()) return VN_OK;
             if (config.order == Order::Sequence) {
                 q.row = view.Rows(config)[w.order[q.index]].stableRowOrdinal;
             } else {
@@ -535,6 +547,10 @@ U64 SkipCount(Instant first, Instant period, I64 seek, U64 maxSkip) noexcept {
 }
 
 void NextRow(Cursor& q, const Container& config) {
+    if (config.mode == Mode::Single) {
+        q.terminal = true;
+        return;
+    }
     q.repeat = 0;
     q.recorded = false;
     q.row = absent;
@@ -621,7 +637,7 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
             checks.push_back({child.ref, child.resourceClosureToken, child.retained, none, {}, true});
         layout.leaves = w.priorLeaves;
         layout.nodes.resize(w.child);
-        if (config->order == Order::Random) {
+        if (config->mode == Mode::Queue && config->order == Order::Random) {
             q.excluded.push_back(q.row);
             q.row = absent;
             if (q.excluded.size() == config->rows.count) q.terminal = true;
@@ -652,29 +668,40 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
         }
     }
     q.occupied = true;
+    const bool single = config->mode == Mode::Single;
+    const bool lastRepeat = !row->repeat.infinite && q.repeat + 1 >= row->repeat.total;
+    // A seek skips the tails of past rows. The last Single instance has
+    // no successor, so its own release is still part of this selection.
+    const auto through = single && lastRepeat ? std::max(child.exit.frame, child.tail.frame) : child.exit.frame;
+    const bool elapsed = layout.seeking && child.end == EndKind::Finite && through <= layout.first;
     if (!q.recorded) {
-        if (config->order == Order::Random || config->resumeFromLast) {
-            if (layout.seeking && child.end == EndKind::Finite && child.exit.frame <= layout.first) {
-                if (!q.repeat && config->order == Order::Random) {
+        if (single || config->order == Order::Random || config->resumeFromLast) {
+            if (elapsed) {
+                if (!single && !q.repeat && config->order == Order::Random) {
                     if (!q.scan) q.scan = q.lottery;
                     Record(*config, q.row, *q.scan);
                 }
             } else {
                 q.scan.reset();
                 Record(*config, q.row, q.lottery);
-                child.proposal = q.lottery;
+                if (single) child.proposal = std::move(q.lottery);
+                else child.proposal = q.lottery;
                 q.recorded = true;
             }
         }
         q.excluded.clear();
     }
-    if (layout.seeking && child.start >= child.entry && child.end == EndKind::Finite &&
-        child.exit.frame <= layout.first &&
+    if (elapsed && !lastRepeat &&
         (child.ref.kind == Kind::Track || child.ref.kind == Kind::Segment || child.ref.kind == Kind::Sound)) {
-        Instant period;
+        Instant period, nextStart;
         if (!Subtract(child.exit, child.entry, period)) return VN_INVALID_ARG;
-        const U64 skip = SkipCount(child.entry, period, layout.first, row->repeat.infinite
-            ? forever - q.repeat : row->repeat.total - 1 - q.repeat);
+        // A Single's default seam cannot postpone a pickup that fits inside
+        // the preceding body. Keep the current body and any incoming pickup.
+        const bool fixedPeriod = child.start >= child.entry ||
+            (single && child.floor <= child.entry.frame &&
+             Add(child.start, period, nextStart) && nextStart >= child.entry);
+        const U64 remaining = row->repeat.infinite ? forever - q.repeat : row->repeat.total - 1 - q.repeat;
+        const U64 skip = fixedPeriod ? SkipCount(child.entry, period, layout.first, remaining) : 0;
         if (skip) {
             q.repeat += skip;
             if (!Scale(period, skip, period) || !Add(child.entry, period, w.next)) return VN_INVALID_ARG;
@@ -691,9 +718,9 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
     if (child.end != EndKind::Finite) d.tail = child.tail;
     d.exit = w.next = child.exit;
     w.previous = w.child;
-    if (layout.seeking && child.exit.frame <= layout.first) child.omitted = true;
+    if (elapsed) child.omitted = true;
     if (child.exit.frame <= child.entry.frame) return VN_INVALID_ARG;
-    if (!row->repeat.infinite && q.repeat + 1 >= row->repeat.total) NextRow(q, *config);
+    if (lastRepeat) NextRow(q, *config);
     else ++q.repeat;
     if (child.omitted && w.passStart && !q.terminal && !q.index && !q.repeat) {
         Instant period;
@@ -737,6 +764,7 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
 VnResult Close(const ReadContext& read, Layout& layout) {
     auto& w = layout.stack.back();
     auto& d = layout.nodes[w.index];
+    d.schedulesRows = w.queue.has_value();
     if (w.queue && w.previous != SIZE_MAX && !d.pending && d.end == EndKind::Finite) {
         auto& old = layout.nodes[w.previous];
         auto end = old.tail;
@@ -1095,6 +1123,7 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         i.end = d.end;
         i.hardEnd = placed.hardEnd;
         i.selected = d.selected;
+        i.schedulesRows = d.schedulesRows;
         i.role = d.role;
         i.row = d.row;
         i.childOrdinal = d.edge.childOrdinal;
@@ -1320,7 +1349,7 @@ void BoundOwner(TreePlan& plan, Continuation& c, InstanceId id, EndKind end, Ins
         const auto* config = Config(instance->node);
         const bool sound = id == initial && instance->ref.kind == Kind::Sound;
         if (!sound && (!config || Live(config) || instance->role == Role::Stem ||
-            (id != initial && config->mode == Mode::Queue))) break;
+            (id != initial && instance->schedulesRows))) break;
         if (config && config->mode == Mode::Blend) {
             // The parent queue can advance only once every simultaneous
             // child has a known end, including any audible tails.
@@ -1429,7 +1458,7 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     // has a different order or no longer has the same mode.
     const auto& current = *owner;
     const auto* config = Config(current.node);
-    if (!config || config->mode != Mode::Queue) return VN_BAD_PACK;
+    if (!config || !current.schedulesRows) return VN_BAD_PACK;
     Layout layout;
     layout.reserved.assign(existing.begin(), existing.end());
     layout.now = service.now;
@@ -1474,16 +1503,18 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     w.queue = std::move(resume.cursor);
     // The cursor owns the repeat and list position. Selection memory is
     // shared; a reset or a different root can change it between seams.
-    if (config->order == Order::Random || config->resumeFromLast) {
-        const auto at = Ticket(plan.origin.identity, Nonnegative(w.next.frame), plan.nextInstance);
-        w.queue->lottery = ProjectPlan(plan, current.node, history, at);
+    if (config->mode == Mode::Queue) {
+        if (config->order == Order::Random || config->resumeFromLast) {
+            const auto at = Ticket(plan.origin.identity, Nonnegative(w.next.frame), plan.nextInstance);
+            w.queue->lottery = ProjectPlan(plan, current.node, history, at);
+        }
+        w.order.resize(config->rows.count);
+        std::iota(w.order.begin(), w.order.end(), 0u);
+        const auto rows = current.node.program->Rows(*config);
+        std::sort(w.order.begin(), w.order.end(), [&](U32 a, U32 b) {
+            return rows[a].authoredOrder < rows[b].authoredOrder;
+        });
     }
-    w.order.resize(config->rows.count);
-    std::iota(w.order.begin(), w.order.end(), 0u);
-    const auto rows = current.node.program->Rows(*config);
-    std::sort(w.order.begin(), w.order.end(), [&](U32 a, U32 b) {
-        return rows[a].authoredOrder < rows[b].authoredOrder;
-    });
     const auto work = LayoutTree(read, plan.origin.identity, history, layout, service, &plan);
     if (work != VN_OK) return work;
     MountOptions options;
@@ -1713,14 +1744,15 @@ static bool HasInfiniteRepeat(const ReadContext& read, const SelectionHistory& h
     if (owner == plan.instances.end()) return false;
     const auto& node = owner->node;
     const auto* config = Config(node);
-    if (!config || config->mode != Mode::Queue) return false;
+    if (!config || !owner->schedulesRows) return false;
     const auto rows = node.program->Rows(*config);
     // Packed rows are in authored order. A later pass can still reach a
     // row before the current cursor, even after a very long finite repeat.
     const auto first = cursor.loop + 1 < cursor.loops.total ? 0u : cursor.index;
     for (auto index = first; index < rows.size(); ++index) {
         const auto& row = rows[index];
-        if (!row.repeat.infinite) continue;
+        if (!row.repeat.infinite || (config->mode == Mode::Single && row.stableRowOrdinal != cursor.row))
+            continue;
         const auto* child = FindChild(*node.program, *node.handle, row.childOrdinal);
         if (!child) continue;
         // An empty selection skips even an infinite repeat. Probe just its

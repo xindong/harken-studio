@@ -415,33 +415,37 @@ struct Fixture {
 };
 
 inline VnResult Activate(Fixture& f, VnCanonicalPackSetActivationReportV1& report,
-                         const char* contentPath = nullptr, VnPackHandle* contentHandle = nullptr) {
+                         const char* contentPath = nullptr, VnPackHandle* contentHandle = nullptr,
+                         Fixture* additional = nullptr) {
     // Keep Init when swapping the entire content set as well as for an in-place revision.
     const bool replace = contentHandle && report.initHandle;
-    VnCanonicalPackSetMemberV2 members[2]{};
-    VnCanonicalPackSetMemberResultV1 results[2]{};
-    for (unsigned i = 0; i < 2; ++i) {
+    VnCanonicalPackSetMemberV2 members[3]{};
+    VnCanonicalPackSetMemberResultV1 results[3]{};
+    const unsigned count = additional ? 3 : 2;
+    const unsigned primary = additional && additional->contentId < f.contentId ? 2 : 1;
+    for (unsigned i = 0; i < count; ++i) {
+        auto& owner = i && i != primary ? *additional : f;
         auto& member = members[i];
         member.structSize = sizeof(member);
         member.operation = VN_PACK_MEMBER_CONTENT;
         auto& source = member.source;
         results[i].structSize = sizeof(results[i]);
         source.structSize = sizeof(source);
-        source.packStableId = i ? f.contentId : f.initId;
+        source.packStableId = i ? owner.contentId : f.initId;
         source.packKind = i ? VN_CANONICAL_PACK_SET_MEMBER_CONTENT : VN_CANONICAL_PACK_SET_MEMBER_INIT;
-        if (replace) {
+        if (replace && (!i || i == primary)) {
             source.expectedHandle = i ? *contentHandle : report.initHandle;
             if (!i) {
                 member.operation = VN_PACK_MEMBER_KEEP;
                 continue;
             }
         }
-        if (i && contentPath) {
+        if (i == primary && contentPath) {
             source.utf8Path = contentPath;
             continue;
         }
         source.flags = VN_CANONICAL_PACK_SET_MEMBER_PROVIDER;
-        source.providerUserData = i ? &f.content : &f.init;
+        source.providerUserData = i ? &owner.content : &f.init;
         source.provide = [](void* context, std::uint64_t, const char*, std::uint32_t, std::uint64_t,
                             VnPackByteSpan* span) -> VnResult {
             auto& bytes = *static_cast<std::vector<std::uint8_t>*>(context);
@@ -455,7 +459,7 @@ inline VnResult Activate(Fixture& f, VnCanonicalPackSetActivationReportV1& repor
     desc.baseSetRevision = replace ? report.resultSetRevision : 0;
     desc.setRevision = desc.baseSetRevision + 1;
     desc.expectedCurrentInitHandle = replace ? report.initHandle : 0;
-    desc.memberCount = desc.outputMemberCapacity = 2;
+    desc.memberCount = desc.outputMemberCapacity = count;
     desc.memberStructSize = sizeof(members[0]);
     desc.members = members;
     desc.outputMemberStructSize = sizeof(results[0]);
@@ -465,7 +469,7 @@ inline VnResult Activate(Fixture& f, VnCanonicalPackSetActivationReportV1& repor
     const auto status = Vn_ActivateCanonicalPackSetV2(&desc, &next);
     if (status == VN_OK) {
         report = next;
-        if (contentHandle) *contentHandle = results[1].handle;
+        if (contentHandle) *contentHandle = results[primary].handle;
     }
     return status;
 }

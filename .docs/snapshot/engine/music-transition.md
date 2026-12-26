@@ -2,7 +2,7 @@
 
 ## Studio 如何写入音乐分区
 
-- 在每个平台解析列表、声部归属和继承后的速度与拍号。Segment 以 Entry 为零，弱起使用负 tick，每四分音符 960 tick。独立段落 Track 的坐标和交接淡变的偏移、时长用纳秒。单独播放声部要带所属 Segment 的时间上下文和祖先链。
+- 在每个平台解析列表、声部归属和继承后的速度与拍号。Segment 以 Entry 为零，弱起使用负 tick，每四分音符 960 tick。独立段落 Track 的坐标和交接淡变的偏移、时长用纳秒。单独播放声部要通过 isolatedStems 提供所属 Segment 的时间上下文和祖先链。即使父 Container 的播放列表未使用该声部，它的 Action Pack 也能和整个 Segment 的 Pack 一起加载。已加载的祖先必须与声部声明的身份、指纹和时钟一致。
 - 用 MusicProgramView 表达节点、子项、列表行、规则和曲线。规则端点区分 Any、None、Child。列表行的 Repeat 和 Queue 的 Loop 分开，有限次数写总播放次数，无限写 total 为 0、infinite 为 1。Match Live 响应带时间戳的变量写入，evaluationPeriodFrames 保持为 0。
 - 先确定子对象引用和指纹，再由子向父更新 expectedMusicFingerprint 和 ComputeMusicProgramFingerprint。将视图交给 ContainerWorldInstallViewV1.musicProgram，设置 kCurrentWorldBodyVintageV22 和 kWorldCapabilityMusic。用 EncodeCurrentWorldBodyV22 编码整个分区，编码器会验证并写入音乐数据。同一分区不能再写旧 Track、Segment、Container 和 Transition 表。
 - 正式导出时，内容 Pack 使用 V22，Init 使用 V21。用 Vn_ActivateCanonicalPackSetV2 检查同批文件及激活报告。
@@ -13,7 +13,9 @@
 
 准备成功后可以释放输入字节。提交前按 Sound ID 注册常驻 PCM 或 Vorbis，注册得到的内容版本必须与工程一致。调用 VnPreview_CommitProject，等待 VnPreview_ProjectIsOpen 确认该次返回的工程代次已开放，再触发 Vn_PostAction 或用 VnPreview_PlayPlayable 直接试听对象。准备或提交失败时保留原来的工程。临时背压可以重试，放弃提交时调用 VnPreview_CancelProject。
 
-列表行的 Repeat 仅支持 Queue。Single 的 Repeat 必须为 1。可用 Entry 和 Exit 对齐交接，暂不支持按 Custom Marker 离场，也不支持依赖自定义标记的 Next Marker 量化。Studio 应在转换时指出涉及的对象，不能把这些设置改成另一种播放行为。
+段落层的 Random、Sequence 使用 Single 时只选一次。选中行的 Repeat 决定总播放次数，无限重复持续到停止或遇到上层播放边界。每次重复都创建新的子实例，前一次 Exit 对齐下一次 Entry，保留尾音和弱起，不加淡变。重复不会再次推进顺序、Avoid Repeat 或 Shuffle。计算结束点和从中途开播时都计入 Repeat。跳到最后一次的尾音中，会从对应位置继续播放到尾音结束。已跳过的前一次尾音不会补播。声部层的 Container 不支持 Repeat。
+
+可用 Entry 和 Exit 对齐交接，暂不支持按 Custom Marker 离场，也不支持依赖自定义标记的 Next Marker 量化。Studio 应在转换时指出涉及的对象，不能把这些设置改成另一种播放行为。
 
 ## 变量与时间边界
 

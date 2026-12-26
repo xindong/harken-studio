@@ -181,7 +181,7 @@ bool CheckContainer(const Container& c, const MusicProgramView& view, const Node
             row.stopPolicy != QueueStopPolicyV1::AdvanceQueue || !Valid(row.repeat) ||
             (!draw && row.frequencyWeight > 1) || (!rotation && row.orderWeight > 1) ||
             (rotation && !row.orderWeight) ||
-            (c.mode != Mode::Queue && row.repeat.total != 1) ||
+            (c.mode != Mode::Queue && c.mode != Mode::Single && row.repeat.total != 1) ||
             (row.childOrdinal == absent && c.mode != Mode::Match) ||
             (row.childOrdinal == absent) != (row.occurrenceOrdinal == absent) ||
             (row.childOrdinal != absent && !child) ||

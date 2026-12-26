@@ -97,8 +97,12 @@ bool Connect(Entries entries, const PackPlaybackOwnerStore& store) {
             Find(entries, edge.target.stableId)->linked = true;
         }
     }
-    for (const auto& e : entries)
-        if (e.parent && !Find(entries, e.Key())->linked) return false;
+    for (const auto& e : entries) {
+        if (!e.parent || Find(entries, e.Key())->linked) continue;
+        // A stem can be played directly even when its Container omits it.
+        // SetRole still verifies the binding, lineage and Segment clock.
+        if (!e.binding || e.parent->Definition().self.kind != Kind::Container) return false;
+    }
     return true;
 }
 
@@ -163,8 +167,11 @@ bool SetRole(Entry& entry, Entries entries, const PackPlaybackOwnerStore& store)
     if (node.self.kind == Kind::Track)
         return (view.tracks[node.detail].ownBounds == absent) == (resolved.role == Role::Stem);
     if (resolved.role == Role::Stem) {
-        if (node.self.kind != Kind::Container || view.containers[node.detail].mode == Mode::Queue)
-            return false;
+        if (node.self.kind != Kind::Container) return false;
+        const auto& container = view.containers[node.detail];
+        if (container.mode == Mode::Queue) return false;
+        for (const auto& row : view.Rows(container))
+            if (row.repeat.total != 1) return false;
         for (const auto& child : view.Children(node))
             if (child.target.kind != Kind::Container && child.target.kind != Kind::Track) return false;
     }
