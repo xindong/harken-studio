@@ -82,10 +82,8 @@ BlueprintVisibilityMenu::BlueprintVisibilityMenu(QWidget* parent)
         labelView->setObjectName(QStringLiteral("BlueprintVisibilityLabel_") + id);
         labelView->setToolTip(label);
         labelView->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        if (definition.group) {
+        if (definition.group)
             labelView->setProperty("textRole", "title");
-            labelView->setProperty("fontEmphasis", "strong");
-        }
         labels_[index] = labelView;
         rowLayout->addWidget(labelView, 1);
         rowLayout->addWidget(check);

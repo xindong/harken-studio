@@ -55,8 +55,6 @@ void AppearancePage::buildTypography(QWidget* section)
             field->setContextMenuPolicy(Qt::PreventContextMenu);
             field->findChild<QLineEdit*>()->setContextMenuPolicy(Qt::PreventContextMenu);
         }
-        if (token.role == FontRole::Title)
-            weight->setToolTip(tr("Title weight is also used for emphasized text throughout the editor."));
         fontRows_.insert(key, {family, size, weight});
 
         const auto edit = [this, key, member = token.member](auto update) {

@@ -14,7 +14,6 @@
 #include <QHash>
 #include <QTimer>
 #include <QComboBox>
-#include "../../Core/AppSettings.h"
 #include "../../Core/AI/AIStepEvent.h"
 
 namespace harken::studio {
@@ -25,41 +24,39 @@ class AIMessageWidget : public QWidget
 {
     Q_OBJECT
 public:
-    explicit AIMessageWidget(const QString& text, int fontSize = 0, QWidget* parent = nullptr);
+    explicit AIMessageWidget(const QString& text, QWidget* parent = nullptr);
 
     QSize sizeHint() const override;
     int heightForContentWidth(int width) const;
 
-    void setFontSize(int fontSize);
+    void applyFont();
 
 private:
-    void setupUI(const QString& text, int fontSize);
+    void setupUI(const QString& text);
 
     QLabel* contentLabel_;
-    int fontSize_ = 0;
 };
 
 class UserMessageWidget : public QWidget
 {
     Q_OBJECT
 public:
-    explicit UserMessageWidget(const QString& text, int fontSize = 0, QWidget* parent = nullptr);
+    explicit UserMessageWidget(const QString& text, QWidget* parent = nullptr);
 
     QSize sizeHint() const override;
     int heightForContentWidth(int width) const;
 
-    void setFontSize(int fontSize);
+    void applyFont();
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
 
 private:
-    void setupUI(const QString& text, int fontSize);
+    void setupUI(const QString& text);
     void updateBubbleGeometry();
 
     QFrame* bubbleFrame_ = nullptr;
     QLabel* contentLabel_;
-    int fontSize_ = 0;
 };
 
 class AssistantPanel : public QWidget
@@ -93,11 +90,10 @@ private slots:
     void onSendClicked();
     void onNewConversationClicked();
     void onConversationSelectionChanged(int index);
-    void onFontSettingsChanged(PanelId panelId, int size);
 
 private:
     void setupUI();
-    void applyFontSettings();
+    void applyFonts();
     void applyAppearance();
     void refreshSendIcon();
     void refreshMessages();
@@ -132,7 +128,6 @@ private:
     QList<QMetaObject::Connection> serviceConnections_;
     QTimer* statusClearTimer_ = nullptr;
     QString trackedRequestId_;
-    int currentFontSize_ = 0;
     bool turnActive_ = false;
     bool batchingMessages_ = false;
     bool relayoutActive_ = false;

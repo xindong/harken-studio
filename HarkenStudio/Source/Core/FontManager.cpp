@@ -44,14 +44,6 @@ QFont FontManager::getFont(FontRole role, FontEmphasis emphasis) const
     return getFont(snapshot_.lock(), role, emphasis);
 }
 
-QFont FontManager::getFont(FontRole role, int sizePtOverride) const
-{
-    QFont font = getFont(role);
-    if (sizePtOverride > 0)
-        font.setPointSizeF(qMax(6, sizePtOverride) * scaleFactor());
-    return font;
-}
-
 QStringList FontManager::themeFamilies(const ThemeSnapshotPtr& snapshot) const
 {
     QStringList names;
@@ -92,6 +84,7 @@ ResolvedFontFamily FontManager::familyFor(const ThemeSnapshotPtr& snapshot, Font
 QFont FontManager::getFont(const ThemeSnapshotPtr& snapshot, FontRole role,
                          FontEmphasis emphasis) const
 {
+    constexpr int strongWeightStep = 300;
     const auto& typography = snapshot ? snapshot->ui.typography : builtinThemeTypography();
     const auto& style = typography.*themeFontToken(role).member;
     const bool mono = role == FontRole::Mono;
@@ -105,8 +98,9 @@ QFont FontManager::getFont(const ThemeSnapshotPtr& snapshot, FontRole role,
     QFont font(family.family);
     const int size = style.pointSize > 0 ? style.pointSize : typography.body.pointSize;
     font.setPointSizeF(qMax(6, size) * (snapshot ? snapshot->uiScale : 1.0));
+    const int weight = style.weight > 0 ? style.weight : typography.body.weight;
     font.setWeight(static_cast<QFont::Weight>(emphasis == FontEmphasis::Strong
-        ? typography.title.weight : style.weight > 0 ? style.weight : typography.body.weight));
+        ? qMin(ThemeFontOverride::maximumWeight, weight + strongWeightStep) : weight));
     font.setStyleHint(mono ? QFont::Monospace : QFont::SansSerif);
     font.setStretch(QFont::Unstretched);
     font.setLetterSpacing(QFont::AbsoluteSpacing, 0);
