@@ -506,21 +506,6 @@ static_assert(static_cast<unsigned>(TransitionWhenLate::StayOnTime) == HK_PACK_M
 
 }
 
-std::optional<QString> limitation(const ProjectItem& item, const Source& source)
-{
-    if (const auto* selection = item.comp<VSelection>(); selection && selection->rowsRepeat() && !selection->isQueue()) {
-        const auto rows = selection->activeRows(source.scope);
-        if (std::any_of(rows.begin(), rows.end(), [](const SelectionEntry& row) { return row.repeat != 1; }))
-            return QStringLiteral("'%1': %2").arg(item.name(),
-                unsupported(QStringLiteral("Repeat on a Container that plays a single child")));
-    }
-    const ProjectItem* parent = item.parent();
-    if (PartLayer::isPart(item) && parent->type == Type::Container && !plays(*parent, item, source.scope))
-        return QStringLiteral("'%1': The engine cannot play it on its own yet, because '%2' does not use it on this platform")
-            .arg(item.name(), parent->name());
-    return std::nullopt;
-}
-
 std::optional<QString> quantizeLimitation(const ProjectItem& reference, QuantizeTiming timing)
 {
     const auto* segment = reference.comp<VSegment>();
@@ -534,14 +519,13 @@ std::optional<QString> quantizeLimitation(const ProjectItem& reference, Quantize
 bool isSupported(ProjectItem& item, const Source& source)
 {
     if (item.type == Type::Layer || item.type == Type::Sound) return true;
-    return !limitation(item, source) && define(item, source, nullptr);
+    return define(item, source, nullptr).has_value();
 }
 
 bool isConnected(const ProjectItem& item, const Source& source)
 {
     for (const ProjectItem* child = &item; PartLayer::isPart(*child); child = child->parent())
-        if (source.included.count(child->parent()) == 0 || !plays(*child->parent(), *child, source.scope))
-            return false;
+        if (source.included.count(child->parent()) == 0) return false;
     return true;
 }
 

@@ -23,13 +23,12 @@ struct Source
     PlatformScope scope;
 };
 
-// What the engine cannot play yet. It is reported on the object instead of being written as
+// What the engine cannot play yet. It is reported on the step instead of being written as
 // something that sounds different.
-std::optional<QString> limitation(const ProjectItem& item, const Source& source);
 std::optional<QString> quantizeLimitation(const ProjectItem& reference, QuantizeTiming timing);
 
 // The engine takes a project as a whole, so whatever it would refuse has to be left out: content it
-// cannot play, and parts without the Segment and the Containers that play them.
+// cannot play, and parts whose Segment or Containers are left out.
 bool isSupported(ProjectItem& item, const Source& source);
 bool isConnected(const ProjectItem& item, const Source& source);
 

@@ -1123,7 +1123,11 @@ TEST_F(MusicAuthoringTest, UnsupportedContentOnlyStopsWhatUsesIt)
             [item](const auto& row) { return row.stableId == item->runtimeId(); });
     };
     for (const auto* item : {list, supported, battle, drums, lead, fills}) EXPECT_TRUE(built(item)) << item->name().toStdString();
-    fills->comp<VSelection>()->selections.random.shared.member(fill->guid())->occurrences.front().repeat = 2;
+    auto& selection = *fills->comp<VSelection>();
+    selection.playType = SelectionPlayType::Queue;
+    auto& fade = selection.transitions.rules.front().fadeOut;
+    fade.durationSeconds = 1;
+    fade.curve.front().value = 0.5f;
     for (const auto* item : {list, battle, drums, lead, fills}) EXPECT_FALSE(built(item)) << item->name().toStdString();
     for (const auto* item : {supported, fill}) EXPECT_TRUE(built(item)) << item->name().toStdString();
     list->comp<VSelection>()->selections.random.shared.removeMembers(

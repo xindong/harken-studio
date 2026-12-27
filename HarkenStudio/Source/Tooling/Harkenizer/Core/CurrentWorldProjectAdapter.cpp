@@ -1634,9 +1634,8 @@ buildCurrentWorldSyncRequestForContext(ProjectData& project, PlatformScope scope
         }
         const bool execute = !options || !options->includedDefinitionIds
             || options->includedDefinitionIds->count(item->runtimeId()) != 0;
-        if (const auto limitation = !execute ? std::nullopt
-                : request->music ? MusicDefinition::limitation(*item, musicSource)
-                                 : LegacyPack::limitation(*item, scope, resolveItem)) {
+        if (const auto limitation = execute && !request->music
+                ? LegacyPack::limitation(*item, scope, resolveItem) : std::nullopt) {
             setStatus(status, CurrentWorldBuildStatus::CapabilityUnavailable);
             setError(error, *limitation);
             if (!recordDiagnostic(CurrentWorldBuildDiagnosticKind::Capability))

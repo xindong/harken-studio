@@ -420,6 +420,24 @@ TEST_F(MusicPackTest, PartsFollowTheirSegment)
     expectPlays(alone, {}, {{high, 0, 0, 5}}, 6);
 }
 
+TEST_F(MusicPackTest, APartThatItsContainerLeavesOutPlaysOnItsOwn)
+{
+    auto* battle = create(nullptr, "Battle", Type::Segment);
+    auto* drums = track(battle, "Drums", 0, 2);
+    auto* lead = create(battle, "Lead", Type::Container);
+    auto* used = track(lead, "Used", 0, 2);
+    auto* unused = track(lead, "Unused", 0, 2);
+    auto selections = lead->comp<VSelection>()->selections;
+    selections.removeMembers([&](const SelectionMember& member) { return member.childGuid == unused->guid(); });
+    ASSERT_TRUE(set(lead, "selections", selections.toJson()).success);
+    const auto* all = play(battle);
+    const auto* alone = play(unused);
+    const auto result = exportPacks();
+    ASSERT_TRUE(result.success) << result.error.toStdString();
+    expectPlays(all, {}, {{drums, 0, 0, 2}, {used, 0, 0, 2}}, 3);
+    expectPlays(alone, {}, {{unused, 0, 0, 2}}, 3);
+}
+
 TEST_F(MusicPackTest, SoundsAndTracksJoinAtTheirMarkers)
 {
     auto* chest = queue(nullptr, "Chest");
@@ -433,6 +451,24 @@ TEST_F(MusicPackTest, SoundsAndTracksJoinAtTheirMarkers)
     ASSERT_TRUE(result.success) << result.error.toStdString();
     expectPlays(action, {},
                 {{latch, 0, 0, 0.4}, {latch, 0.4, 0, 0.8}, {reveal, 0.5, 0, 2.3}, {end, 1.3, 0, 1.55}}, 3);
+}
+
+// A repeat is not another pick, and joins like the rows of a Queue do.
+TEST_F(MusicPackTest, ASingleRepeatsTheRowItPicked)
+{
+    auto* level = queue(nullptr, "Level");
+    auto* verse = create(level, "Verse", Type::Container);
+    ASSERT_TRUE(set(verse, "mode", static_cast<int>(SelectionMode::Sequence)).success);
+    auto* first = phrase(verse, "First", 0.5, 2, 1);
+    auto* second = phrase(verse, "Second", 0, 2, 0);
+    repeat(verse, first, 2);
+    repeat(level, verse, 2);
+    auto* outro = phrase(level, "Outro", 0, 2, 0);
+    const auto* action = play(level);
+    const auto result = exportPacks();
+    ASSERT_TRUE(result.success) << result.error.toStdString();
+    expectPlays(action, {},
+                {{first, 0, 0, 3.5}, {first, 2, 0, 5.5}, {second, 4.5, 0, 6.5}, {outro, 6.5, 0, 8.5}}, 9.5);
 }
 
 TEST_F(MusicPackTest, ListsPassOverWhatHasNothingToPlay)
@@ -516,25 +552,20 @@ TEST_F(MusicPackTest, AnActionMayOnlyReset)
 
 TEST_F(MusicPackTest, WhatTheEngineCannotPlayFailsAloneAndIsNamed)
 {
-    auto* supported = sound(nullptr, "Hit", 0.1);
-    auto* repeated = create(nullptr, "Repeated", Type::Container);
-    ASSERT_TRUE(set(repeated, "mode", static_cast<int>(SelectionMode::Sequence)).success);
-    auto* child = sound(repeated, "Child", 0.1);
-    repeat(repeated, child, 2);
-    auto* battle = create(nullptr, "Battle", Type::Segment);
-    auto* lead = create(battle, "Lead", Type::Container);
-    auto* unused = track(lead, "Unused", 0, 1);
-    lead->comp<VSelection>()->selections.removeMembers([](const SelectionMember&) { return true; });
-    for (const auto* target : {supported, repeated, unused}) play(target);
+    play(sound(nullptr, "Hit", 0.1));
+    auto* broken = queue(nullptr, "Broken");
+    sound(broken, "Child", 0.1);
+    auto& unfinished = broken->comp<VSelection>()->transitions.rules.front().fadeOut;
+    unfinished = fade(1);
+    unfinished.curve.front().value = 0.5f;
+    play(broken);
     std::vector<ProjectPackExporter::PackBuildRecord> records;
     EXPECT_FALSE(exportPacks(&records).success);
     std::map<QString, QString> errors;
     for (const auto& record : records) errors[record.packName] = record.error;
     EXPECT_EQ(errors.at(QStringLiteral("HitAction")), QString());
-    for (const auto& [action, culprit] : {std::pair{"RepeatedAction", "'Repeated'"}, std::pair{"UnusedAction", "'Lead'"}}) {
-        const QString error = errors.at(QString::fromLatin1(action));
-        EXPECT_TRUE(error.contains(QString::fromLatin1(culprit))) << error.toStdString();
-    }
+    const QString error = errors.at(QStringLiteral("BrokenAction"));
+    EXPECT_TRUE(error.contains(QStringLiteral("'Broken'"))) << error.toStdString();
 }
 
 }

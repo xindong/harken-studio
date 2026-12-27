@@ -25,7 +25,6 @@
 #include <QTemporaryDir>
 
 #include <algorithm>
-#include <functional>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -252,42 +251,29 @@ TEST(CurrentWorldProjectAdapter, SelectionHistoryAndOccurrencesSurviveAuthoringB
 
 TEST(CurrentWorldProjectAdapter, ContentTheEngineCannotPlayYetIsReportedWithoutAffectingOthers)
 {
-    const auto queue = [](ProjectItem& container) -> VSelection& {
-        auto& selection = *container.comp<VSelection>();
-        selection.playType = SelectionPlayType::Queue;
-        return selection;
-    };
-    const std::vector<std::pair<const char*, std::function<void(ProjectItem&)>>> cases{
-        {"repeat of a single row", [&](ProjectItem& container) {
-            container.comp<VSelection>()->selections.random.shared.find(1)->repeat = 2;
-        }},
-        {"a fade that starts above silence", [&](ProjectItem& container) {
-            auto& fade = queue(container).transitions.rules.front().fadeOut;
-            fade.durationSeconds = 1;
-            fade.curve.front().value = 0.5f;
-        }}};
-    for (const auto& [name, author] : cases) {
-        SCOPED_TRACE(name);
-        std::shared_ptr<ProjectItem> container;
-        std::shared_ptr<ProjectItem> sound;
-        auto project = makeRandomProject(&container, &sound);
-        author(*container);
-        QString error;
-        EXPECT_EQ(buildCurrentWorldSyncRequest(project, std::nullopt, &error), nullptr);
-        EXPECT_TRUE(error.contains(container->name())) << error.toStdString();
+    std::shared_ptr<ProjectItem> container;
+    std::shared_ptr<ProjectItem> sound;
+    auto project = makeRandomProject(&container, &sound);
+    auto& selection = *container->comp<VSelection>();
+    selection.playType = SelectionPlayType::Queue;
+    auto& fade = selection.transitions.rules.front().fadeOut;
+    fade.durationSeconds = 1;
+    fade.curve.front().value = 0.5f;
+    QString error;
+    EXPECT_EQ(buildCurrentWorldSyncRequest(project, std::nullopt, &error), nullptr);
+    EXPECT_TRUE(error.contains(container->name())) << error.toStdString();
 
-        std::unordered_map<harken::studio::types::ObjectId, std::uint64_t> revisions;
-        for (const auto& child : container->children()) revisions[child->runtimeId()] = 1;
-        CurrentWorldBuildOptions options;
-        options.isolateUnavailable = true;
-        options.soundContentRevisions = &revisions;
-        const auto others = buildCurrentWorldSyncRequest(project, std::nullopt, &error, nullptr, &options);
-        ASSERT_NE(others, nullptr) << error.toStdString();
-        EXPECT_TRUE(others->music->empty());
-        EXPECT_TRUE(std::any_of(others->materializations.begin(), others->materializations.end(),
-            [&](const auto& row) { return row.stableId == sound->runtimeId(); }));
-        EXPECT_TRUE(harken::studio::build::compileCurrentWorldRequest(*others, true).ok());
-    }
+    std::unordered_map<harken::studio::types::ObjectId, std::uint64_t> revisions;
+    for (const auto& child : container->children()) revisions[child->runtimeId()] = 1;
+    CurrentWorldBuildOptions options;
+    options.isolateUnavailable = true;
+    options.soundContentRevisions = &revisions;
+    const auto others = buildCurrentWorldSyncRequest(project, std::nullopt, &error, nullptr, &options);
+    ASSERT_NE(others, nullptr) << error.toStdString();
+    EXPECT_TRUE(others->music->empty());
+    EXPECT_TRUE(std::any_of(others->materializations.begin(), others->materializations.end(),
+        [&](const auto& row) { return row.stableId == sound->runtimeId(); }));
+    EXPECT_TRUE(harken::studio::build::compileCurrentWorldRequest(*others, true).ok());
 }
 
 TEST(CurrentWorldProjectAdapter, PublicationSettingsPreservePreviewWorld)
