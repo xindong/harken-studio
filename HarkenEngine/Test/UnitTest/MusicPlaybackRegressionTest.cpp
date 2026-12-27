@@ -57,22 +57,27 @@ void ColdStart(unsigned blocksPerUpdate, bool write, ColdStartTiming timing = Co
         while (!worker->OpenCompleted(token) && std::chrono::steady_clock::now() < until)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         ASSERT_TRUE(worker->OpenCompleted(token));
-        for (unsigned i = 0; !firstRender && i < blocksPerUpdate; ++i)
+        const auto advance = firstRender ? 1u : blocksPerUpdate;
+        for (unsigned i = 0; i < advance; ++i)
             ASSERT_EQ(VN_OK, Vn_RenderHostOutput(host.output.data(), block, 2));
         ASSERT_EQ(VN_OK, Vn_Update());
-        // Keep the worker behind the control gate through the first audible
-        // block. A prepared music entry must not need another logic pass.
         if (timing != ColdStartTiming::Normal) {
-            bool audible = false;
-            for (unsigned pass = 0; pass < 12 && !audible; ++pass) {
-                for (unsigned i = 0; i < blocksPerUpdate; ++i) {
-                    ASSERT_EQ(VN_OK, Vn_RenderHostOutput(host.output.data(), block, 2));
-                    audible |= host.output[0] == .125f;
-                }
-                ASSERT_EQ(VN_OK, Vn_Update());
-                harkentest::ElapseHostFrames(block);
+            // Pin this firing's accepted onset before rendering. Neither the
+            // timeline worker nor another control update may help it start.
+            ASSERT_NE(nullptr, engine.musicSession);
+            ASSERT_EQ(1u, engine.musicSession->trees.size());
+            const auto& tree = *engine.musicSession->trees.front();
+            ASSERT_TRUE(tree.activated);
+            ASSERT_EQ(host.firing, tree.plan.origin.identity.firing);
+            const auto start = tree.base;
+            const auto now = engine.mixer.BlocksRendered() * block;
+            ASSERT_GE(start, now);
+            ASSERT_LT(start, engine.timelinePool.WindowEndFrame());
+            for (auto frame = now; frame <= start; frame += block) {
+                ASSERT_EQ(VN_OK, Vn_RenderHostOutput(host.output.data(), block, 2));
+                for (unsigned i = 0; i < block && frame + i <= start; ++i)
+                    ASSERT_EQ(frame + i == start ? .125f : 0.f, host.output[2 * i]) << "frame " << frame + i;
             }
-            ASSERT_TRUE(audible);
         }
     }
     ASSERT_NO_FATAL_FAILURE(host.Render(32));
