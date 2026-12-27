@@ -6,7 +6,6 @@
 #include <QJsonObject>
 #include <QString>
 #include <QUuid>
-#include "Core/AppSettings.h"
 #include "Core/CurveSelection.h"
 #include "Core/ExternalEditorSelection.h"
 #include "Core/PlacementContext.h"
@@ -86,7 +85,7 @@ signals:
 
 private slots:
     void onSearchTextChanged(const QString& text);
-    void onFontSettingsChanged(PanelId panelId, int size);
+    void applyFont();
     void applyTheme();
 
 protected:

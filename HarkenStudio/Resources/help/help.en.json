@@ -231,7 +231,7 @@
     },
     "settings.appearance.typography": {
       "title": "Typography",
-      "body": "Edit the family, size in points, and weight for each text role. The theme can supply a font, use the system default, or request installed families in order of preference. Open Family to choose a font supplied by the theme. To use an installed font, choose Use Font in Current System... at the bottom of the menu. Search by family name, select a match, and click OK. Title weight also applies to emphasized text. Select a role and click Reset Selected to restore its family, size, and weight together. Reset All restores all four roles. These settings apply to every palette of this theme."
+      "body": "Edit the family, size in points, and weight for each text role. The theme can supply a font, use the system default, or request installed families in order of preference. Open Family to choose a font supplied by the theme. To use an installed font, choose Use Font in Current System... at the bottom of the menu. Search by family name, select a match, and click OK. Select a role and click Reset Selected to restore its family, size, and weight together. Reset All restores all four roles. These settings apply to every palette of this theme."
     },
     "settings.appearance.metrics": {
       "title": "Spacing & Sizing",

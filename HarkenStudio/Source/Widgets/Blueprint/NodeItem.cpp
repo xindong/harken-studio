@@ -40,7 +40,7 @@ const ThemeMetrics::Node& nodeMetrics()
 float nodeHeaderHeight()
 {
     const auto& metrics = ThemeManager::instance().metrics();
-    const QFontMetricsF font(FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong));
+    const QFontMetricsF font(FontManager::instance().getFont(FontRole::Body));
     return std::max(nodeMetrics().headerHeight, float(font.height() + metrics.spacingSmall));
 }
 
@@ -291,7 +291,7 @@ NodeItem::~NodeItem()
 QRectF NodeItem::titleRect() const
 {
     if (routeGainMode_ || (effectiveDetailLevel() == BlueprintDetailLevel::Overview && !titleEditing_)) return {};
-    QFont font = FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong);
+    QFont font = FontManager::instance().getFont(FontRole::Body);
     font.setItalic(titleDirty_);
     const QFontMetricsF metrics(font);
     const auto content = titleContentRect();
@@ -322,7 +322,7 @@ QRectF NodeItem::auditionIconRect() const
     const bool overview = effectiveDetailLevel() == BlueprintDetailLevel::Overview;
     qreal extent = ThemeManager::instance().metrics().iconExtent;
     if (overview) {
-        QFont font = FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong);
+        QFont font = FontManager::instance().getFont(FontRole::Body);
         font.setItalic(titleDirty_);
         extent *= overviewTitleScale(font);
     }
@@ -366,7 +366,7 @@ void NodeItem::beginTitleEditing()
     if (!titleProxy_) {
         auto* editor = new InlineRenameEdit(title_, titleRenameHandler_);
         editor->setObjectName(QStringLiteral("nodeTitleEditor"));
-        editor->setFont(FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong));
+        editor->setFont(FontManager::instance().getFont(FontRole::Body));
         editor->setProperty("fieldRole", QStringLiteral("inspectorValue"));
         QObject::connect(editor, &InlineRenameEdit::finished, editor, [this, editor](bool committed) {
             titleEditing_ = false;
@@ -610,7 +610,7 @@ void NodeItem::refreshContentPresentation()
     paintMargin_ = nodePaintMargin();
     portShellThickness_ = nodeMetrics().portShellThickness;
     if (auto* editor = titleEditor())
-        editor->setFont(FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong));
+        editor->setFont(FontManager::instance().getFont(FontRole::Body));
     for (auto* pin : inputs_) pin->refreshMetrics();
     for (auto* pin : outputs_) pin->refreshMetrics();
     if (contentPresentationFactory_) contentPresentation_ = contentPresentationFactory_();
@@ -836,7 +836,7 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
         painter->fillRect(nodeRect, ngn.headerBackground);
         paintBorders();
         const qreal padding = nodeMetrics().bodyPadding;
-        QFont nameFont = FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong);
+        QFont nameFont = FontManager::instance().getFont(FontRole::Body);
         nameFont.setItalic(titleDirty_);
         const qreal titleScale = overviewTitleScale(nameFont);
         nameFont.setPointSizeF(nameFont.pointSizeF() * titleScale);
@@ -881,7 +881,7 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
 
     const auto titleContent = titleContentRect();
     painter->setPen(titleColor);
-    QFont nameFont = FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong);
+    QFont nameFont = FontManager::instance().getFont(FontRole::Body);
     nameFont.setItalic(titleDirty_);
     painter->setFont(nameFont);
     QFontMetricsF nameFm(nameFont);

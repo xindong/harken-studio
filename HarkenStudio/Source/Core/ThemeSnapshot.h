@@ -425,7 +425,7 @@ struct ThemeFontStyle
 
 struct ThemeTypography
 {
-    ThemeFontStyle title{{}, 12, 600};
+    ThemeFontStyle title{{}, 11, 600};
     ThemeFontStyle body{{}, 10, 400};
     ThemeFontStyle caption{{}, 9, 0};
     ThemeFontStyle mono;

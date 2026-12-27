@@ -1339,7 +1339,6 @@ QGroupBox::title {
     left: @panelPadding@px;
     padding: 0 @controlGap@px;
     color: @textTitle@;
-    font-weight: @emphasisWeight@;
     background-color: transparent;
 }
 
@@ -1474,7 +1473,7 @@ QWidget#settingsCategorySidebar,
 
 QLabel[settingsRole="subtitle"] {
     color: @textTitle@;
-    font-weight: @emphasisWeight@;
+    @titleFont@
     background: transparent;
 }
 
@@ -1522,12 +1521,10 @@ QLabel[aboutRole="key"] {
 
 QLabel[aboutRole="value"] {
     color: @textPrimary@;
-    font-weight: @emphasisWeight@;
 }
 
 #aboutDeveloperTitle {
     color: @textSecondary@;
-    font-weight: @emphasisWeight@;
 }
 
 /* ==========================================================================
@@ -1561,7 +1558,6 @@ QLabel[aboutRole="value"] {
 
 #startupLoadingPercent {
     color: @textPrimary@;
-    font-weight: @emphasisWeight@;
 }
 
 #startupLoadingProgress {
@@ -1599,7 +1595,6 @@ QLabel[textRole="formLabel"] {
 }
 QLabel[textScale="caption"] { @captionFont@ }
 QLabel[textScale="body"] { @bodyFont@ }
-QLabel[fontEmphasis="strong"] { font-weight: @emphasisWeight@; }
 
 QFrame#listBox {
     background-color: transparent;
@@ -1852,7 +1847,7 @@ QProgressBar[shellRole="statusProgress"]::chunk {
     padding: @tightGap@px;
 }
 #monitorConnectionLabel[connectionRole="live"] { color: @activated@; }
-#monitorConnectionLabel[connectionRole="warning"] { color: @warning@; font-weight: @emphasisWeight@; }
+#monitorConnectionLabel[connectionRole="warning"] { color: @warning@; }
 
 /* ==========================================================================
    Publisher semantic roles

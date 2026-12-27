@@ -27,7 +27,7 @@ protected:
 
 private:
     void setupUI();
-    void applyFont(int size);
+    void applyFont();
     void renderTopic(const ContextTopic& topic);
 
     QLabel* headerLabel_ = nullptr;

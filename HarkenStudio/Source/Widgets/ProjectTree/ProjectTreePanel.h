@@ -163,7 +163,7 @@ private slots:
     void onItemCollapsed(QTreeWidgetItem* item);
     void onSearchTextChanged(const QString& text);
     void onSelectionChanged();
-    void onFontSettingsChanged(PanelId panelId, int size);
+    void applyFont();
 
     void onSelectAll();
     void onSelectNone();

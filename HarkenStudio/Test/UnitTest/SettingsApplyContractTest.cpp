@@ -284,9 +284,7 @@ TEST_F(SettingsApplyContractTest, InterfaceScalePersistsIndependentlyAndRestores
 {
     auto& settings = AppSettings::instance();
     const int originalZoomLevel = settings.globalUIZoomLevel();
-    const int originalFontSize = settings.panelFontSize(PanelId::Inspector);
     const auto restoreSettings = qScopeGuard([&] {
-        settings.setPanelFontSize(PanelId::Inspector, originalFontSize);
         settings.setGlobalUIZoomLevel(originalZoomLevel);
     });
     const auto appearance = theme_->appearance();
@@ -294,7 +292,6 @@ TEST_F(SettingsApplyContractTest, InterfaceScalePersistsIndependentlyAndRestores
     const auto base = theme_->unscaledSnapshot();
     const int chosenZoomLevel = 3;
     const qreal chosenPercent = AppSettings::uiScaleForZoomLevel(chosenZoomLevel);
-    settings.setPanelFontSize(PanelId::Inspector, 13);
     {
         AppearancePage page(*theme_);
         page.load();
@@ -312,9 +309,7 @@ TEST_F(SettingsApplyContractTest, InterfaceScalePersistsIndependentlyAndRestores
         EXPECT_EQ(theme_->unscaledSnapshot(), base);
         EXPECT_EQ(theme_->appearance(), appearance);
         EXPECT_EQ(storedValues(*themeStorage_), storedTheme);
-        EXPECT_EQ(settings.panelFontSize(PanelId::Inspector), 13);
         EXPECT_DOUBLE_EQ(appStorage_->value(QStringLiteral("Appearance/GlobalUIScale")).toDouble(), chosenPercent);
-        EXPECT_EQ(appStorage_->value(QStringLiteral("Appearance/PanelFontSizePt_inspector")).toInt(), 13);
     }
 
     auto persisted = std::make_unique<MemorySettingsStorage>(*appStorage_);
@@ -328,7 +323,6 @@ TEST_F(SettingsApplyContractTest, InterfaceScalePersistsIndependentlyAndRestores
     EXPECT_EQ(settings.globalUIZoomLevel(), chosenZoomLevel);
     EXPECT_DOUBLE_EQ(settings.globalUIScale(), chosenPercent);
     EXPECT_EQ(scale->currentData().toInt(), chosenZoomLevel);
-    EXPECT_EQ(settings.panelFontSize(PanelId::Inspector), 13);
     EXPECT_DOUBLE_EQ(restored.snapshot()->uiScale, chosenPercent / 100.0);
     EXPECT_EQ(restored.appearance(), appearance);
 }

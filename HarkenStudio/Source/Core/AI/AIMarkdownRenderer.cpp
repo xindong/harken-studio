@@ -399,8 +399,6 @@ QString renderBlocks(const QString& text, const QColor& tableBorderColor)
 
         if (const int level = headingLevel(trimmed))
         {
-            // h2..h4 scale relative to the label's base font, so the panel
-            // font-size setting keeps applying.
             const int tag = level + 1;
             out += QStringLiteral("<h%1>").arg(tag);
             renderInline(out, trimmed.mid(level + 1).trimmed(), 0);

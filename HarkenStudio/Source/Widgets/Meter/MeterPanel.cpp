@@ -46,7 +46,7 @@ constexpr double kSpectrogramMaxSpeed = 10.0;
 
 QFont peakValueFont()
 {
-    return FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong);
+    return FontManager::instance().getFont(FontRole::Body);
 }
 
 }

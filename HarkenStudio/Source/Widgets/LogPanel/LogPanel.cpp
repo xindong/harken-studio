@@ -2,7 +2,6 @@
 #include "LogPanel.h"
 #include "Core/ThemeLayout.h"
 #include "Monitor/MonitorTypes.h"
-#include "../../Core/AppSettings.h"
 #include "../../Core/FontManager.h"
 #include "../../Core/ThemeManager.h"
 #include "../../Core/ThemeAssetCatalog.h"
@@ -49,7 +48,7 @@ LogTextEdit::LogTextEdit(QWidget* parent)
     setMaximumBlockCount(10000);
 
     connect(&FontManager::instance(), &FontManager::fontChanged, this, [this] {
-        setFont(FontManager::instance().getFont(FontRole::Mono, AppSettings::instance().panelFontSize(PanelId::Log)));
+        setFont(FontManager::instance().getFont(FontRole::Mono));
     });
     auto& manager = ThemeManager::instance();
     connect(&manager, &ThemeManager::appearanceChanged, this,
@@ -72,8 +71,7 @@ LogTextEdit::LogTextEdit(QWidget* parent)
         }
         cursor.endEditBlock();
     });
-    int fontSize = AppSettings::instance().panelFontSize(PanelId::Log);
-    setFont(FontManager::instance().getFont(FontRole::Mono, fontSize));
+    setFont(FontManager::instance().getFont(FontRole::Mono));
 }
 
 void LogTextEdit::appendEntry(const LogEntry& entry)
@@ -121,12 +119,6 @@ QTextCharFormat LogTextEdit::formatForLevel(LogEntry::Level level) const
 {
     QTextCharFormat format;
     format.setForeground(logLevelColor(level));
-    
-    if (level >= LogEntry::Error)
-    {
-        format.setFontWeight(FontManager::instance().getFont(FontRole::Mono, FontEmphasis::Strong).weight());
-    }
-    
     return format;
 }
 
@@ -146,12 +138,6 @@ LogPanel::LogPanel(QWidget* parent)
     refreshIcons();
     connect(&ThemeManager::instance(), &ThemeManager::appearanceChanged,
             this, [this]() { refreshIcons(); });
-    
-    connect(&AppSettings::instance(), &AppSettings::fontSizeChanged,
-            this, &LogPanel::onFontSettingsChanged);
-    
-    int fontSize = AppSettings::instance().panelFontSize(PanelId::Log);
-    logTextEdit_->setFont(FontManager::instance().getFont(FontRole::Mono, fontSize));
     
     flushTimer_->setInterval(50);
     connect(flushTimer_, &QTimer::timeout, this, &LogPanel::onFlushTimer);
@@ -480,14 +466,6 @@ void LogPanel::updateCountLabel()
     else
     {
         countLabel_->setText(tr("%1 / %2 entries").arg(displayed).arg(total));
-    }
-}
-
-void LogPanel::onFontSettingsChanged(PanelId panelId, int size)
-{
-    if (panelId == PanelId::Log)
-    {
-        logTextEdit_->setFont(FontManager::instance().getFont(FontRole::Mono, size));
     }
 }
 

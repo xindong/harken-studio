@@ -274,9 +274,7 @@ void WaveformRenderer::renderSplitStereo(QPainter& painter,
     render(painter, botRect, data, style, options);
     drawDbScale(painter, botRect, style, amplitudeExponent);
 
-    QFont labelFont = FontManager::instance().getFont(
-        FontRole::Caption, FontEmphasis::Strong);
-    painter.setFont(labelFont);
+    painter.setFont(FontManager::instance().getFont(FontRole::Caption));
     painter.setPen(style.splitStereo.label);
     painter.drawText(rect.x() + rect.width() - style.splitStereo.labelRightInset,
                      rect.y() + style.splitStereo.labelBaselineOffset,

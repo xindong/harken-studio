@@ -11,9 +11,8 @@
 
 namespace harken::studio {
 
-// PanelId ordinals are not a stable persisted ABI. Appearance font
-// sizes are stored as PanelFontSize_<key> strings. Inserting or deleting
-// enumerators shifts later values; never serialize the integer.
+// PanelId ordinals are not a stable persisted ABI. Inserting or deleting
+// enumerators shifts later values; persist PanelRegistry::key instead.
 enum class PanelId {
     Assistant,
     Explorer,
@@ -57,13 +56,6 @@ public:
     static const char* displayName(PanelId id) {
         return get(id).displayName;
     }
-    
-    template<typename Func>
-    static void forEach(Func&& func) {
-        for (const auto& panel : panels) {
-            func(panel);
-        }
-    }
 };
 
 class AppSettings : public QObject
@@ -86,11 +78,6 @@ public:
     bool canDecreaseGlobalUIScale() const;
     static qreal uiScaleForZoomLevel(int level);
 
-    int panelFontSize(PanelId panelId) const;
-    void setPanelFontSize(PanelId panelId, int size);
-
-    int effectiveFontSize(PanelId panelId) const;
-
     bool developerMode() const;
     void setDeveloperMode(bool enabled);
 
@@ -103,23 +90,15 @@ public:
         50, 60, 70, 80, 100, 125, 150, 175, 200, 250, 300};
     static constexpr int MIN_GLOBAL_ZOOM_LEVEL = -4;
     static constexpr int MAX_GLOBAL_ZOOM_LEVEL = MIN_GLOBAL_ZOOM_LEVEL + int(GLOBAL_SCALE_PRESETS.size()) - 1;
-    static constexpr int DEFAULT_FONT_SIZE = 0;
-    static constexpr int MIN_FONT_SIZE = 8;
-    static constexpr int MAX_FONT_SIZE = 24;
 
-    static int defaultFontSize(PanelId panelId);
-    
     void resetToDefaults();
     void save();
 
 signals:
     void settingsChanged();
     void globalUIScaleChanged(qreal percent);
-    void fontSizeChanged(PanelId panelId, int newSize);
     void developerModeChanged(bool enabled);
     void languageChanged(const QString& code);
-    
-    void fontSizeChangedLegacy(const QString& panelKey, int newSize);
 
 private:
     explicit AppSettings(QObject* parent = nullptr);
@@ -134,7 +113,6 @@ private:
     int globalUIZoomLevel_ = 0;
     bool developerMode_ = false;
     QString language_ = QStringLiteral("en");
-    std::array<int, PanelRegistry::PANEL_COUNT> panelFontSizes_;
     
     friend class AppSettingsTest;
     friend class AppSettingsLanguageTest;

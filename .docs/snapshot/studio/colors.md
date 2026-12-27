@@ -61,7 +61,7 @@ Preferences → Appearance 中的内置主题 Harken 提供 Dark（默认）和 
 | 文字 | 默认字号 | 用途 |
 |---|---|---|
 | Body | 10 pt | 字段、菜单、按钮、表格、Dock 页签和常规数值 |
-| Title | 12 pt | 页面和内容标题，字重也用于强调文字 |
+| Title | 11 pt | 页面和内容标题 |
 | Caption | 9 pt | 刻度、副标题、元数据与提示 |
 | Monospace | 跟随 Body | 命令、代码与需要对齐的日志 |
 

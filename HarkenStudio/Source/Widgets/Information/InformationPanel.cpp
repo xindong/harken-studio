@@ -40,18 +40,8 @@ InformationPanel::InformationPanel(QWidget* parent)
     setObjectName(QStringLiteral("InformationPanel"));
     setupUI();
 
-    connect(&AppSettings::instance(), &AppSettings::fontSizeChanged,
-            this, [this](PanelId panelId, int size)
-            {
-                if (panelId == PanelId::Information)
-                {
-                    applyFont(size);
-                }
-            });
-    connect(&FontManager::instance(), &FontManager::fontChanged, this, [this] {
-        applyFont(AppSettings::instance().panelFontSize(PanelId::Information));
-    });
-    applyFont(AppSettings::instance().panelFontSize(PanelId::Information));
+    connect(&FontManager::instance(), &FontManager::fontChanged, this, &InformationPanel::applyFont);
+    applyFont();
 
     connect(&AppSettings::instance(), &AppSettings::languageChanged,
             this, [this](const QString&)
@@ -115,9 +105,9 @@ void InformationPanel::setupUI()
     mainLayout->addWidget(scrollArea, 1);
 }
 
-void InformationPanel::applyFont(int size)
+void InformationPanel::applyFont()
 {
-    setFont(FontManager::instance().getFont(FontRole::Body, size));
+    setFont(FontManager::instance().getFont(FontRole::Body));
 }
 
 void InformationPanel::renderTopic(const ContextTopic& topic)
