@@ -26,6 +26,7 @@
 
 #include <cmath>
 #include <map>
+#include <optional>
 #include <vector>
 
 namespace harken::studio {
@@ -208,7 +209,9 @@ protected:
     }
 
     // Without a sound device only the peak of each block can be read, and playback may start anywhere in a block.
-    void expectAuditionPlays(const ProjectItem& item, const std::vector<Change>& changes, const std::vector<double>& expected)
+    // With a position, the audition moves there as soon as it plays. It has to be silent until then.
+    void expectAuditionPlays(const ProjectItem& item, const std::vector<Change>& changes, const std::vector<double>& expected,
+                             std::optional<double> position = std::nullopt)
     {
         SCOPED_TRACE("auditioning " + item.name().toStdString());
         auto& engine = AudioEngine::instance();
@@ -223,10 +226,15 @@ protected:
             QCoreApplication::processEvents();
             rehearsal.clearAll();
         });
+        uint64_t seek = 0;
+        bridge::ActionSeekInfo seekInfo;
         const auto service = [&] {
+            // Studio runs the mixer itself until a seek is applied.
+            const bool mixed = engine.queryActionSeek(seek, seekInfo) == bridge::kEngineOk
+                && seekInfo.state == bridge::ActionSeekState::Accepted;
             QMetaObject::invokeMethod(&engine, "onRuntimeServiceTimer", Qt::DirectConnection);
             QCoreApplication::processEvents();
-            VnPreview_PumpNullMixer(1);
+            if (!mixed) VnPreview_PumpNullMixer(1);
         };
         ASSERT_TRUE(engine.startOutput());
         QElapsedTimer waiting;
@@ -248,7 +256,17 @@ protected:
         };
         peak();
         AuditionManager audition(&engine);
-        ASSERT_NE(0u, audition.playItem(item)) << audition.lastPlayReason().toStdString();
+        const uint32_t playing = audition.playItem(item);
+        ASSERT_NE(0u, playing) << audition.lastPlayReason().toStdString();
+        if (position) {
+            waiting.restart();
+            while (!seek && waiting.elapsed() < 5000) {
+                service();
+                seek = engine.seekAction(audition.getAudition(playing).playbackHandle, {}, *position * 1000, false).operationId;
+            }
+            ASSERT_NE(0u, seek);
+            peak();
+        }
         std::vector<float> output;
         auto change = changes.begin();
         for (int silent = 0; output.size() * kBlock < expected.size() + kBlock;) {
@@ -272,7 +290,8 @@ protected:
             }
             least = std::min(least, worst);
         }
-        EXPECT_LT(least, 1e-3);
+        EXPECT_LT(least, 1e-6);
+        if (position) EXPECT_EQ(seekInfo.state, bridge::ActionSeekState::Applied);
     }
 
     // Activates every exported Pack at once, because several of them may hold a copy of the same object.
@@ -469,6 +488,24 @@ TEST_F(MusicPackTest, ASingleRepeatsTheRowItPicked)
     ASSERT_TRUE(result.success) << result.error.toStdString();
     expectPlays(action, {},
                 {{first, 0, 0, 3.5}, {first, 2, 0, 5.5}, {second, 4.5, 0, 6.5}, {outro, 6.5, 0, 8.5}}, 9.5);
+}
+
+// The Clip holds a list that changes with a Variable. It starts at 2 s, so second 7 is one second into the second pass.
+TEST_F(MusicPackTest, AnAuditionMovesToAnyPosition)
+{
+    auto* mood = create(nullptr, "Mood", Type::Variable);
+    auto* scene = create(nullptr, "Scene", Type::Segment);
+    auto* score = create(scene, "Score", Type::Track);
+    auto* music = create(score, "Music", Type::Container);
+    auto* calm = queue(music, "Calm", 0);
+    auto* rest = phrase(calm, "Rest", 0, 4, 0);
+    auto* tense = queue(music, "Tense", 0);
+    auto* chase = phrase(tense, "Chase", 0, 4, 0);
+    match(music, mood, {tense, calm}, true);
+    rules(music, {rule(TransitionEndpoint::any(), TransitionEndpoint::any(), TransitionExitAt::NextMeasure)});
+    place(score, music, nanoseconds(2), nanoseconds(8));
+    moveMarker(scene, MarkerKind::Exit, nanoseconds(12));
+    expectAuditionPlays(*play(scene), {{0.5, mood, 1}}, mix({{chase, -1, 0, 1}, {rest, 1, 0, 3}}, 4), 7);
 }
 
 TEST_F(MusicPackTest, ListsPassOverWhatHasNothingToPlay)

@@ -89,6 +89,7 @@ struct RuntimePlayback {
 };
 
 struct RuntimeActionSeek {
+    VnActionFiringHandle music = 0;
     VnActionSeekTicket nativeTicket = 0;
     ActionSeekInfo info;
 };
@@ -292,11 +293,48 @@ bool hasAcceptedActionSeek()
         });
 }
 
+VnResult controlMusic(VnActionFiringHandle firing, VnMusicActionCommand command,
+                      uint64_t positionFrame, VnMusicActionStatusV1& status)
+{
+    VnMusicActionControlV1 control{};
+    control.structSize = sizeof(control);
+    control.command = command;
+    control.firing = firing;
+    control.positionFrame = positionFrame;
+    status = {};
+    status.structSize = sizeof(status);
+    return Vn_ControlMusicAction(&control, &status);
+}
+
+void serviceMusicSeek(RuntimeActionSeek& operation)
+{
+    ActionSeekInfo& info = operation.info;
+    if (info.state != ActionSeekState::Accepted)
+        return;
+    VnMusicActionStatusV1 status;
+    const VnResult queryResult =
+        controlMusic(operation.music, VN_MUSIC_ACTION_QUERY, 0, status);
+    if (queryResult == VN_OK && status.state == VN_MUSIC_ACTION_SEEKING)
+        return;
+    info.result = static_cast<EngineResult>(
+        queryResult == VN_OK ? status.result : queryResult);
+    const bool applied = info.result == kEngineOk;
+    info.state = applied ? ActionSeekState::Applied : ActionSeekState::Cancelled;
+    (applied ? info.appliedCount : info.cancelledCount) = info.targetCount;
+    info.nativeReleaseResult = kEngineOk;
+    info.nativeReleased = true;
+}
+
 void serviceActionSeeks()
 {
     for (auto& [operationId, operation] : g_runtime.actionSeeks)
     {
         Q_UNUSED(operationId);
+        if (operation.music != 0)
+        {
+            serviceMusicSeek(operation);
+            continue;
+        }
         if (operation.info.state == ActionSeekState::Accepted)
         {
             VnActionSeekInfoV1 native{};
@@ -1924,21 +1962,35 @@ ActionSeekStartResult runtimeSeekAction(uint64_t playbackHandle,
         return result;
     }
 
-    VnActionSeekDescV1 desc{};
-    desc.structSize = sizeof(desc);
-    desc.firing = static_cast<VnActionFiringHandle>(
+    const auto firing = static_cast<VnActionFiringHandle>(
         playback->second.nativeHandle);
-    desc.positionMs = positionMs;
-    desc.mode = relative ? VN_ACTION_SEEK_RELATIVE : VN_ACTION_SEEK_ABSOLUTE;
-    VnActionSeekTicket ticket = 0;
-    const VnResult nativeResult = Vn_SeekActionFiring(&desc, &ticket);
+    RuntimeActionSeek operation;
+    VnMusicActionStatusV1 music;
+    VnResult nativeResult = controlMusic(firing, VN_MUSIC_ACTION_QUERY, 0, music);
+    if (nativeResult == VN_OK)
+    {
+        const double offset = positionMs * music.mixRate / 1000.0;
+        const double target = relative
+            ? std::max(0.0, static_cast<double>(music.positionFrame) + offset) : offset;
+        operation.music = firing;
+        operation.info.targetCount = music.rootCount;
+        nativeResult = controlMusic(firing, VN_MUSIC_ACTION_SEEK,
+                                    static_cast<uint64_t>(std::llround(target)), music);
+    }
+    else
+    {
+        VnActionSeekDescV1 desc{};
+        desc.structSize = sizeof(desc);
+        desc.firing = firing;
+        desc.positionMs = positionMs;
+        desc.mode = relative ? VN_ACTION_SEEK_RELATIVE : VN_ACTION_SEEK_ABSOLUTE;
+        nativeResult = Vn_SeekActionFiring(&desc, &operation.nativeTicket);
+    }
     result.result = static_cast<EngineResult>(nativeResult);
     if (nativeResult != VN_OK)
         return result;
 
     result.operationId = allocateActionSeekOperationId();
-    RuntimeActionSeek operation;
-    operation.nativeTicket = ticket;
     operation.info.playbackHandle = playbackHandle;
     operation.info.actionName = playback->second.actionName;
     g_runtime.actionSeeks.emplace(result.operationId, std::move(operation));

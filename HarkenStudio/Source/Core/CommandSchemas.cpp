@@ -555,7 +555,8 @@ const QMap<QString, Contract>& contracts()
         put({"audition_stop"}, object({{"audition_id", described(withDefault(uint32(false), 0), "Audition ID. Zero or omission stops all auditions.")}, {"fade_ms", withDefault(nonnegative(), 0)}}));
         put({"audition_close"}, object({{"audition_id", uint32()}}, {"audition_id"}));
         put({"audition_reset"}, object({{"id", objectReference()}}, {"id"}));
-        put({"audition_set_position"}, object({{"audition_id", uint32()}, {"sample_position", integer(0, 9007199254740991.0)}}, {"audition_id", "sample_position"}));
+        put({"audition_set_position"}, described(object({{"audition_id", uint32()}, {"sample_position", integer(0, 9007199254740991.0)}}, {"audition_id", "sample_position"}),
+            "Move the audition of an Action. Music counts from the start of its content, pickup included, and a Sound counts in its source. Other objects cannot be moved: audition an Action that plays them."));
         put({"audition_get_seek_status"}, described(object({{"audition_seek_request_id", text()}}, {"audition_seek_request_id"}),
             "Query a pending audition seek or one of the latest 128 completed requests."), true);
 
@@ -635,7 +636,7 @@ const QMap<QString, Contract>& contracts()
             {"start_remote_capture", "Start capturing events from the connected remote runtime; with output_path, received records are also written to a session file that only this Studio version opens."},
             {"stop_remote_capture", "Stop capturing remote events; captured events remain pollable."},
             {"post_action", "Execute an authored Action and return its playback handle."},
-            {"seek_action", "Request a seek in milliseconds. Poll query_seek_action with seek_operation_id to observe completion, then release_seek_action to release its record."},
+            {"seek_action", "Request a seek in milliseconds. Music counts from the start of its content, pickup included, and a Sound counts in its source. Poll query_seek_action with seek_operation_id to observe completion, then release_seek_action to release its record."},
             {"query_seek_action", "Read the state and results of a seek operation without changing it."},
             {"release_seek_action", "Release a completed seek operation record."},
             {"batch_replace_media", "Replace imported sources by source ID atomically. All input rows must succeed or no files change. Supports undo, save, and discard."},
