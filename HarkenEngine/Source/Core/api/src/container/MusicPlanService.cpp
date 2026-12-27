@@ -527,6 +527,20 @@ void DiscardUnpublishedTrees(harken::EngineMusicSession& session) noexcept {
 }
 } // namespace
 
+// Deferred preparation can commit the first streamed Start exactly at the
+// exclusive publication cutoff. Include only that occupied page, subject to
+// the same deferred, aggregate and arm blockers as the original request.
+U64 IncludeCommittedMusicStart(const harken::Engine& engine, U64 through) noexcept {
+    const auto& pool = engine.timelinePool;
+    if (!engine.musicSession || through >= pool.WindowEndFrame()) return through;
+    for (const auto& tree : engine.musicSession->trees) {
+        if (!tree->activated || tree->cancelled || tree->failed || tree->plan.paused ||
+            !tree->root.demand.hasStreams || tree->base != through) continue;
+        return pool.LastCommittedPageEnd(through, SaturatingAdd(through, pool.QuantumFrames()));
+    }
+    return through;
+}
+
 // A cold Action can materialize after the normal child service pass. Both
 // timeline and variable publication must leave its first page writable until
 // the installed voices have been acknowledged and filed by the logic thread.
@@ -535,9 +549,21 @@ std::uint64_t LimitMusicStartPublication(const harken::Engine& engine, U64 throu
     const auto cutoff = engine.timelinePool.PublishCutoffFrame();
     if (through <= cutoff) return through;
     const auto quantum = engine.timelinePool.QuantumFrames();
+    const auto writable = FirstWritableMusicFrame(engine);
     for (const auto& tree : engine.musicSession->trees) {
-        if (!tree->activated || tree->cancelled || tree->failed || tree->base < cutoff || tree->base >= through)
-            continue;
+        if (!tree->activated || tree->cancelled || tree->failed) continue;
+        // A live write can still cover its original pickup on the next
+        // preparation pass. Keep that page open only until the mixer owns it.
+        const auto* pending = tree->proposal.get();
+        if (pending && pending->write && !pending->rejected && !tree->plan.paused) {
+            for (const auto& item : pending->media) {
+                if (!item.reservation || item.preflight || item.pollingFor) continue;
+                const auto first = tree->transport.ToMixFrame(item.need.required.first);
+                if (first >= writable && first < through)
+                    through = first - first % quantum;
+            }
+        }
+        if (tree->base < cutoff || tree->base >= through) continue;
         for (const auto& leaf : tree->leaves) {
             if (!leaf->child || leaf->withdrawn) continue;
             const auto& ref = leaf->child->service;

@@ -27,6 +27,7 @@ VnResult ControlMusicAction(harken::Engine& engine, const VnMusicActionControlV1
 VnResult ReserveInitialMusicAudio(ImmediateActionPlan& plan) noexcept;
 void CommitInitialMusicAudio(ImmediateActionPlan& plan) noexcept;
 void ObserveMusicAudio(harken::Engine& engine) noexcept;
+std::uint64_t IncludeCommittedMusicStart(const harken::Engine& engine, std::uint64_t through) noexcept;
 std::uint64_t LimitMusicStartPublication(const harken::Engine& engine, std::uint64_t through) noexcept;
 std::uint64_t FirstWritableMusicFrame(const harken::Engine& engine) noexcept;
 std::uint64_t RetryMusicInstallFrame(const harken::Engine& engine,

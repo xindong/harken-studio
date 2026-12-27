@@ -642,7 +642,9 @@ bool PrepareContainerSingleLeaf(
     if (directQueueSource && retainedVoice.Input().facts->streamed) context.directQueueFixedStart = false;
     const bool directResident = directQueueSource && !retainedVoice.Input().facts->streamed &&
         (context.directQueueSignalOnlyNoOverlap || context.directQueueFixedStart);
-    const bool publishOnInstallation = (scheduledHandoff || directResident) && !admissionGroup.Valid() &&
+    // The music gate already owns the fixed onset. Publish its prepared
+    // leaf on installation so a sparse control tick cannot miss that onset.
+    const bool publishOnInstallation = (music || scheduledHandoff || directResident) && !admissionGroup.Valid() &&
         !pendingImmediateEntry && !row->pendingDirectStartBinding && !retainOriginalQueueCurrentSource;
     // The native Queue entry owns only the Start operation; SourceTerminal
     // retains the Sound lifetime after that entry releases its timeline page.
