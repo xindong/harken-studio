@@ -12209,6 +12209,23 @@ TABLE_JSON = r'''
       ]
     },
     {
+      "name": "VnPreview_QueryPlayableFiring",
+      "note": "Development preview; process-local, no remote opcode.",
+      "returnType": "VnPreviewResult",
+      "params": [
+        {
+          "name": "handle",
+          "ctype": "VnPreviewPlayableHandle",
+          "wire": "u64"
+        },
+        {
+          "name": "outFiring",
+          "ctype": "VnActionFiringHandle*",
+          "wire": "out"
+        }
+      ]
+    },
+    {
       "name": "VnPreview_ResetPlayable",
       "note": "Development preview; process-local, no remote opcode.",
       "returnType": "VnPreviewResult",

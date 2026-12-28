@@ -41,6 +41,7 @@ EXPORTS
     VnPreview_PumpNullMixer
     VnPreview_QueryOwnerRevision
     VnPreview_QueryPlayable
+    VnPreview_QueryPlayableFiring
     VnPreview_QueryVoiceWorldGeneration
     VnPreview_RefreshVoiceBindings
     VnPreview_RegisterPcm
