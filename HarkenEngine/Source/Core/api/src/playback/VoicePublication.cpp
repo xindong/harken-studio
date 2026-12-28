@@ -2122,6 +2122,7 @@ bool AbortTimelineArm(harken::Engine& engine, harken::TimelineArmToken token,
 
 struct ResolvedTimelineVoiceInstallSource {
     harken::TimelineVoiceInstallFacts facts{};
+    std::uint64_t sourceFrames = 0;
     std::span<const harken::PackVoiceBinding*> bindings{};
     std::uint32_t bindingCount = 0;
     const harken::PackEffectPresetSnapshot* effectPresets[harken::kTimelineMaxVoiceEffects]{};
@@ -2207,6 +2208,9 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
     if (cut.effectNodeCount > harken::kTimelineMaxVoiceEffects ||
         cut.effectNodeCount > engine.config.fxSlotsPerVoice) return harken::PlayableStartStatus::Capacity;
     auto& voice = source.facts;
+    // Registry PCM stays in the registry. Only leased media is copied
+    // into capturedMedia, so preserve the length from the resolved view.
+    source.sourceFrames = streamed ? streamFacts.frameCount : media.frames;
     voice.musicPathRows = musicPath ? cut.pathCount : 0;
     voice.streamed = streamed;
     if (streamed) {
@@ -2454,8 +2458,8 @@ harken::PlayableStartStatus CaptureTimelineVoiceInstallFromCut(
     if (resolved != harken::PlayableStartStatus::Accepted) return resolved;
     if (soundStartFrame) {
         auto& facts = source.facts;
-        const auto frames = facts.streamed ? facts.streamFrameCount : facts.capturedMedia.frames;
-        if (musicSource || soundStartFrame >= frames) return harken::PlayableStartStatus::InvalidInput;
+        if (musicSource || soundStartFrame >= source.sourceFrames)
+            return harken::PlayableStartStatus::InvalidInput;
         facts.sourceStartFrame = soundStartFrame;
     }
     if (musicSource) {

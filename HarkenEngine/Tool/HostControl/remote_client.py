@@ -21,8 +21,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harken_wire as wire
 
-SCALAR_FMT = {"u16": "<H", "u32": "<I", "u64": "<Q", "i64": "<q", "i32": "<i", "f32": "<f"}
-SCALAR_SIZE = {"u16": 2, "u32": 4, "u64": 8, "i64": 8, "i32": 4, "f32": 4}
+SCALAR_FMT = {"u16": "<H", "u32": "<I", "u64": "<Q", "i64": "<q", "i32": "<i", "f32": "<f", "f64": "<d"}
+SCALAR_SIZE = {"u16": 2, "u32": 4, "u64": 8, "i64": 8, "i32": 4, "f32": 4, "f64": 8}
 
 VN_OK = 0
 
@@ -222,6 +222,28 @@ def encode_command(name, *args):
     return payload, out_count, has_rows
 
 
+def unpack_output(type_name, blob, offset):
+    """Read the field sequence emitted by gen_wire.outstruct_write_lines."""
+    row = {}
+    for field, spec in wire.TYPES[type_name]["fields"]:
+        if isinstance(spec, str) and spec in SCALAR_FMT:
+            if offset + SCALAR_SIZE[spec] > len(blob):
+                raise WireProtocolError("truncated output field %s" % field)
+            row[field] = struct.unpack_from(SCALAR_FMT[spec], blob, offset)[0]
+            offset += SCALAR_SIZE[spec]
+        elif isinstance(spec, dict) and "struct" in spec:
+            row[field], offset = unpack_output(spec["struct"], blob, offset)
+        elif isinstance(spec, dict) and "array" in spec and spec["array"][0] == "u8":
+            end = offset + spec["array"][1]
+            if end > len(blob):
+                raise WireProtocolError("truncated output array %s" % field)
+            row[field] = bytes(blob[offset:end])
+            offset = end
+        else:
+            raise WireProtocolError("unsupported output field %s" % field)
+    return row, offset
+
+
 def unpack_rows(type_name, blob):
     """Decodes an outrows reply section into a list of field dicts using
     the table-pinned layout (stride = the struct's pinned size; the server
@@ -231,14 +253,12 @@ def unpack_rows(type_name, blob):
         raise WireProtocolError(
             "row section length %d is not a multiple of %s stride %d"
             % (len(blob), type_name, stride))
-    scalar_fmt = {"u16": "<H", "u32": "<I", "u64": "<Q",
-                  "i64": "<q", "i32": "<i", "f32": "<f"}
     rows = []
     for base in range(0, len(blob), stride):
         row = {}
         for fname, (offset, spec) in fields.items():
-            if isinstance(spec, str) and spec in scalar_fmt:
-                row[fname] = struct.unpack_from(scalar_fmt[spec], blob,
+            if isinstance(spec, str) and spec in SCALAR_FMT:
+                row[fname] = struct.unpack_from(SCALAR_FMT[spec], blob,
                                                 base + offset)[0]
         rows.append(row)
     return rows
@@ -366,13 +386,7 @@ class RemoteClient:
         for param in fn.get("params", []):
             if param["wire"] != "outstruct":
                 continue
-            # Output structs are serialized field by field, without ABI padding.
-            row = {}
-            for field, spec in wire.TYPES[param["type"]]["fields"]:
-                if not isinstance(spec, str) or spec not in SCALAR_FMT:
-                    raise WireProtocolError("unsupported output field %s" % field)
-                row[field] = struct.unpack_from(SCALAR_FMT[spec], reply, offset)[0]
-                offset += SCALAR_SIZE[spec]
+            row, offset = unpack_output(param["type"], reply, offset)
             outs.append(row)
         return result, outs
 

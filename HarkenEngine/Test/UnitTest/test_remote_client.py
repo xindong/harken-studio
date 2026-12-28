@@ -38,6 +38,34 @@ class PackStructTest(unittest.TestCase):
             )
 
 
+class OutputStructTest(unittest.TestCase):
+    def test_fixed_arrays_are_bounded_by_the_reply(self) -> None:
+        payload = bytes(88) + b"127.0.0.1" + bytes(512 - 9)
+        status, end = remote_client.unpack_output("VnRemoteStatus", payload, 0)
+        self.assertEqual(status["bindAddress"].rstrip(b"\x00"), b"127.0.0.1")
+        self.assertEqual(end, len(payload))
+        with self.assertRaises(remote_client.WireProtocolError):
+            remote_client.unpack_output("VnRemoteStatus", payload[:-1], 0)
+
+    def test_firing_id_and_signed_cursor(self) -> None:
+        class Transport:
+            def _write_frame(self, kind, payload):
+                self.opcode = struct.unpack_from("<H", payload)[0]
+                return 1
+
+            def _await_reply(self, sequence):
+                return wire.MSG["Reply"], struct.pack("<HHi", self.opcode, 0, 0) + self.data
+
+        transport = Transport()
+        transport.data = struct.pack("<IIIIQQQQQIIII", 72, 1, 0, 0, 17, 23, 2, 3, 4, 1, 0, 0, 1)
+        _, rows = remote_client.RemoteClient.call(transport, "Vn_QueryActionFiring", 7)
+        self.assertEqual(rows[0]["actionId"], {"high": 17, "low": 23})
+        self.assertEqual(rows[0]["livePlayableCount"], 1)
+        transport.data = struct.pack("<IIQQqQIIiI", 56, 0, 7, 4, -12000, 22000, 1, 48000, 0, 0)
+        _, rows = remote_client.RemoteClient.call(transport, "Vn_ControlMusicActionV2", ({"firing": 7}, {}))
+        self.assertEqual(rows[0]["positionFrame"], -12000)
+
+
 class CaptureRowsTest(unittest.TestCase):
     def test_capture_targets_command_payload_is_capacity_only(self) -> None:
         payload, out_count, has_rows = remote_client.encode_command(

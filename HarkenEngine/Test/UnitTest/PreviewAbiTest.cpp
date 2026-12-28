@@ -713,6 +713,21 @@ TEST(PreviewAbi, LayoutAndPinnedVocabularyMatchTheTypedV2Contract) {
     EXPECT_EQ(VN_PREVIEW_PLAYABLE_KIND_SEGMENT, 3);
 }
 
+TEST(PreviewAbi, RegisteredSoundAcceptsPositionsInsideItsSource) {
+    PreviewSession fixture;
+    auto* engine = fixture.session.Engine();
+    ASSERT_NE(nullptr, engine);
+    PreviewWorldImage image(engine->registry.Lookup(kSound).contentRevision);
+    ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(*engine, image.world).status);
+    const auto desc = Desc(VN_PREVIEW_PLAYABLE_KIND_SOUND, kSound);
+    VnPreviewPlayableHandle handle = 0;
+    EXPECT_EQ(VN_PREVIEW_INVALID_ARG, VnPreview_PlayPlayableAtPosition(&desc, 4096, &handle));
+    EXPECT_EQ(0u, handle);
+    ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayableAtPosition(&desc, 2048, &handle));
+    ASSERT_NE(0u, handle);
+    EXPECT_TRUE(PumpUntilNonSilent(*engine));
+}
+
 TEST(PreviewAbi, PlayClearsOutputOnEveryRefusal) {
     VnPreviewPlayableHandle handle = 99;
     EXPECT_EQ(VnPreview_PlayPlayable(nullptr, &handle),
