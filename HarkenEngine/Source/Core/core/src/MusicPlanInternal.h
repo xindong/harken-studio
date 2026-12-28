@@ -160,6 +160,7 @@ struct Layout {
     std::shared_ptr<Layout> probe;
     std::size_t probeParent = 0;
     bool probing = false;
+    U64 nextProjection = forever;
     std::vector<Draft> nodes;
     std::vector<Work> stack;
     std::vector<MusicPathStep> path;
@@ -210,7 +211,7 @@ void ApplyQueueExit(TreePlan&, Continuation&, Change&, std::optional<GainWindow>
 std::optional<Attempt> PendingCut(const TreePlan&, const Continuation&, InstanceId);
 VnResult HoldBeyondCut(TreePlan&, Continuation&, const Attempt&, InstanceId owner, InstanceId firstNew,
                        U64 stop, bool withholdRows = false);
-VnResult LayoutTree(const ReadContext&, const Identity&, const SelectionHistory&, Layout&, Service,
+VnResult LayoutTree(const ReadContext&, const Identity&, const SelectionHistory&, Layout&, Service&,
                     const TreePlan* plan = nullptr);
 VnResult Mount(const ReadContext&, const SelectionHistory&, const Layout&, const MountOptions&,
                TreePlan&, Continuation&, InstanceId& out);

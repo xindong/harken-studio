@@ -245,6 +245,25 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
     const auto ticket = Ticket(id, layout.now + std::min(forever - layout.now, elapsed),
                                plan ? plan->nextInstance + work.index : work.index + 1);
     auto initial = plan ? ProjectPlan(*plan, d.node, history, ticket) : Project(id, d.node, history, ticket);
+    // The end of the outgoing queue is still unknown. Only a change to a
+    // selector visited by this pass can make a different successor reachable.
+    if (layout.probing && (config->mode == Mode::Single || config->order == Order::Random || config->resumeFromLast)) {
+        auto consider = [&](U64 frame) {
+            if (frame < ticket.mixFrame || frame == forever) return;
+            // Same-frame order is resolved by Project. Also visit the first
+            // frame on which all writes at the boundary have taken effect.
+            const auto next = frame - id.mixOffset + (frame == ticket.mixFrame);
+            layout.nextProjection = std::min(layout.nextProjection, next);
+        };
+        for (const auto& reset : history.pendingResets)
+            if (reset.key == initial.key) consider(reset.mixFrame);
+        auto draws = [&](const auto& selections) {
+            for (const auto& t : selections)
+                if (t.proposed.key == initial.key) consider(t.mixFrame == forever ? t.start : t.mixFrame);
+        };
+        draws(history.pending);
+        if (plan) draws(plan->selections);
+    }
     for (const auto& prior : layout.projections)
         if (prior.key == initial.key && prior.version > initial.version) initial = prior;
     if (config->mode == Mode::Single) {
@@ -812,7 +831,7 @@ VnResult ApplyExitLead(const ReadContext& read, const Draft& owner, Draft& sourc
 // Only a populated queue about to suspend needs its ancestors' exit rules.
 // Run the same layout loop on a private cursor through the first occupied
 // successor. The real cursor, selection history and media remain untouched.
-VnResult PrepareExit(const ReadContext& read, Layout& layout) {
+VnResult PrepareExit(const ReadContext& read, Layout& layout, U64 projection) {
     for (std::size_t i = 1; i < layout.stack.size(); ++i) {
         auto& frame = layout.stack[i];
         if (frame.leadReady) continue;
@@ -822,12 +841,15 @@ VnResult PrepareExit(const ReadContext& read, Layout& layout) {
         const auto& parent = layout.stack[i - 1];
         const auto& owner = layout.nodes[parent.index];
         if (!Config(owner.node)) continue;
-        source.exitLead = owner.exitLead;
-        if (!parent.queue) continue;
+        if (!parent.queue) {
+            source.exitLead = owner.exitLead;
+            continue;
+        }
         const auto& q = *parent.queue;
         const auto* row = Row(owner, q.row);
         if (!row) return VN_BAD_PACK;
-        if (q.loops.infinite || row->repeat.infinite) source.exitLead = 0;
+        if (!q.loops.infinite && !row->repeat.infinite)
+            source.exitLead = std::max(source.exitLead, owner.exitLead);
         const auto& config = *Config(owner.node);
         if (config.mode != Mode::Queue) continue;
         // Only the active rule table is authoritative without a newer owner.
@@ -859,7 +881,7 @@ VnResult PrepareExit(const ReadContext& read, Layout& layout) {
         layout.probeParent = i - 1;
         auto& probe = *layout.probe;
         probe.probing = true;
-        probe.now = layout.now;
+        probe.now = projection;
         // A direct target may itself have an incoming edge in the path.
         probe.path.assign(layout.path.begin(), layout.path.end() - (layout.stack.size() - i));
         probe.projections = layout.projections;
@@ -907,24 +929,28 @@ VnResult Close(const ReadContext& read, Layout& layout) {
 } // namespace
 
 VnResult LayoutTree(const ReadContext& read, const Identity& id, const SelectionHistory& history,
-                    Layout& active, Service service, const TreePlan* plan) {
-    auto work = service.work;
+                    Layout& active, Service& service, const TreePlan* plan) {
     active.workExhausted = false;
     active.rolling = service.instances != forever || service.leaves != forever;
     if (active.nodes.size() > service.instances || active.leaves > service.leaves) return service.capacityResult;
     if (active.probe && active.probe.use_count() > 1) active.probe = std::make_shared<Layout>(*active.probe);
     while (!active.stack.empty()) {
-        if (!work) {
+        if (!service.work) {
             active.workExhausted = true;
             return VN_BACKPRESSURE;
         }
-        --work;
+        if (service.work != forever) --service.work;
         if (active.probe && active.probe->stack.empty()) {
             const auto& parent = active.stack[active.probeParent];
             auto& source = active.nodes[parent.child];
             const auto rc = ApplyExitLead(read, active.nodes[parent.index], source, active.probe->nodes[0].selected);
             if (rc != VN_OK) return rc;
+            const auto next = active.probe->nextProjection;
             active.probe.reset();
+            if (next != forever) {
+                active.stack[active.probeParent + 1].leadReady = false;
+                if (const auto status = PrepareExit(read, active, next); status != VN_OK) return status;
+            }
             continue;
         }
         auto& layout = active.probe ? *active.probe : active;
@@ -954,7 +980,7 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
             const auto& child = layout.nodes[index];
             if (!layout.probing && frame.queue && frame.index && !frame.leadReady &&
                 child.end == EndKind::Finite && child.entry.frame > layout.through) {
-                if (const auto rc = PrepareExit(read, layout); rc != VN_OK) return rc;
+                if (const auto rc = PrepareExit(read, layout, layout.now); rc != VN_OK) return rc;
                 if (layout.probe) continue;
             }
             const auto status = Returned(read, layout);
@@ -1420,7 +1446,8 @@ VnResult Finalize(TreePlan& p, Service service, std::shared_ptr<Continuation> c)
 VnResult CompleteLocate(const ReadContext& read, const SelectionHistory& history, Layout& layout, TreePlan& p) {
     const auto& request = p.origin;
     auto c = std::make_shared<Continuation>();
-    const auto status = LayoutTree(read, request.identity, history, layout, request.service);
+    auto budget = request.service;
+    const auto status = LayoutTree(read, request.identity, history, layout, budget);
     if (status == VN_BACKPRESSURE && layout.workExhausted) {
         c->unfinished = std::make_shared<Layout>(std::move(layout));
         p.moreWork = true;
@@ -1436,6 +1463,12 @@ VnResult CompleteLocate(const ReadContext& read, const SelectionHistory& history
     if (!Subtract({Limit(request.service.now)}, {position}, options.anchor)) return VN_INVALID_ARG;
     InstanceId root;
     if (const auto rc = Mount(read, history, layout, options, p, *c, root); rc != VN_OK) return rc;
+    // A resumed Locate uses relative coordinates. Cover any additional
+    // service time from the mounted cursors using only the remaining budget.
+    const auto start = request.mode == StartMode::Position ? request.position : 0;
+    if (layout.through - start < Limit(request.service.through - request.service.now)) {
+        if (const auto rc = Grow(read, history, p, *c, budget, true); rc != VN_OK) return rc;
+    }
     return Finalize(p, request.service, std::move(c));
 }
 
@@ -1595,7 +1628,7 @@ VnResult ExtendTrack(const ReadContext& read, const SelectionHistory& history, T
 }
 
 VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& plan, Continuation& c,
-                     Service service, ResumePoint resume, RowsView<Change> existing = {}, bool reselect = false,
+                     Service& service, ResumePoint resume, RowsView<Change> existing = {}, bool reselect = false,
                      bool incremental = false) {
     const auto owner = Find(plan, resume.owner), previous = Find(plan, resume.previous);
     const auto* anchor = GetAnchor(c, resume.owner);
@@ -1622,6 +1655,9 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
         resume.contentRevision == read.contentRevision && resume.ruleRevision == read.ruleRevision &&
         resume.partial->suspendAt == Limit(until)) {
         layout = *resume.partial;
+        // A child may already have closed at the original horizon. Finish
+        // this pass unchanged and catch up from its mounted cursors.
+        if (layout.through < Limit(service.through)) plan.moreWork = true;
     } else {
         layout.reserved.assign(existing.begin(), existing.end());
         layout.now = service.now;
@@ -1884,7 +1920,7 @@ static bool SetsBlendEnd(const TreePlan& plan, InstanceId owner, InstanceId blen
 }
 
 static VnResult GrowQueues(const ReadContext& read, const SelectionHistory& history, TreePlan& plan,
-                           Continuation& c, Service service, InstanceId blend = 0, bool first = false,
+                           Continuation& c, Service& service, InstanceId blend = 0, bool first = false,
                            bool incremental = false) {
     auto previous = std::move(c.queues);
     c.queues.clear();
@@ -1905,6 +1941,11 @@ static VnResult GrowQueues(const ReadContext& read, const SelectionHistory& hist
         if (!owner) return VN_STALE_HANDLE;
         if ((blend && !SetsBlendEnd(plan, queue.owner, blend)) ||
             (!first && !queue.partial && prior->window.first >= service.through + static_cast<U64>(owner->exitLead))) {
+            c.queues.push_back(std::move(queue));
+            continue;
+        }
+        if (incremental && !service.work) {
+            plan.moreWork = true;
             c.queues.push_back(std::move(queue));
             continue;
         }
@@ -1997,9 +2038,8 @@ VnResult ExtendBlend(const ReadContext& read, const SelectionHistory& history, T
     return VN_OK;
 }
 
-VnResult Grow(const ReadContext& read, const SelectionHistory& history, TreePlan& plan, Continuation& c,
-              Service service, bool incremental) {
-    Retire(plan, c, service.now);
+static VnResult GrowWindow(const ReadContext& read, const SelectionHistory& history, TreePlan& plan,
+                           Continuation& c, Service& service, bool incremental) {
     std::vector<std::size_t> due;
     for (std::size_t k = 0; k < c.anchors.size(); ++k)
         if (c.anchors[k].nextClip < service.through) due.push_back(k);
@@ -2009,6 +2049,16 @@ VnResult Grow(const ReadContext& read, const SelectionHistory& history, TreePlan
     for (const auto k : due)
         if (const auto rc = ExtendTrack(read, history, plan, c, service, c.anchors[k]); rc != VN_OK) return rc;
     return GrowQueues(read, history, plan, c, service, 0, false, incremental);
+}
+
+VnResult Grow(const ReadContext& read, const SelectionHistory& history, TreePlan& plan, Continuation& c,
+              Service service, bool incremental) {
+    Retire(plan, c, service.now);
+    const auto rc = GrowWindow(read, history, plan, c, service, incremental);
+    if (rc != VN_OK || !incremental || !plan.moreWork || !service.work) return rc;
+    // Only a completed, narrower pass can leave work and budget together.
+    plan.moreWork = false;
+    return GrowWindow(read, history, plan, c, service, true);
 }
 
 } // namespace harken::music::detail
@@ -2037,7 +2087,7 @@ VnResult Advance(const ReadContext& read, const TreePlan& plan, Service service,
     auto c = std::make_shared<Continuation>(*plan.continuation);
     next.moreWork = false;
     if (const auto status = Grow(read, history, next, *c, service, true); status != VN_OK) return status;
-    if (std::any_of(c->waitingBlends.begin(), c->waitingBlends.end(),
+    if (!next.moreWork && std::any_of(c->waitingBlends.begin(), c->waitingBlends.end(),
                     [&](const auto& wait) { return wait.boundary < service.through; })) {
         if (const auto rc = ResolveBlendExits(read, history, next, *c, service); rc != VN_OK) return rc;
     }
@@ -2123,8 +2173,12 @@ VnResult Resume(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
         shift(a.nextClip);
         for (auto& g : a.inherited) if (!Translate(moved, g)) return VN_INVALID_ARG;
     }
-    for (auto& q : c->queues)
+    for (auto& q : c->queues) {
         if (q.next.frame != INT64_MAX && !Add(q.next, moved, q.next)) return VN_INVALID_ARG;
+        // Rolling drafts use absolute frames. Rebuild from the translated
+        // published cursor instead of moving a second, private timeline.
+        if (offset) q.partial.reset();
+    }
     for (auto& wait : c->waitingBlends) shift(wait.boundary);
     shift(next.nextBoundary);
     shift(next.origin.hardEnd);
