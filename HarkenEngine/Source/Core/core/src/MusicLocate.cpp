@@ -1256,7 +1256,8 @@ bool Replaying(const Layout& layout, const Draft& node) {
     return (layout.seeking || layout.pickup) && node.entry.frame < first;
 }
 
-VnResult Close(const ReadContext& read, Layout& layout) {
+VnResult Close(const ReadContext& read, const Identity& id, const SelectionHistory& history,
+               Layout& layout, const TreePlan* plan) {
     auto& w = layout.stack.back();
     auto& d = layout.nodes[w.index];
     d.schedulesRows = w.queue.has_value();
@@ -1276,6 +1277,15 @@ VnResult Close(const ReadContext& read, Layout& layout) {
         if (!bounds) return VN_BAD_PACK;
         const auto rc = SetBounds(d, *bounds, read.mixRate);
         if (rc != VN_OK) return rc;
+    }
+    // Empty rows never reserve a draw. Keep their input with the other
+    // previews before a containing queue can discard this whole branch.
+    const auto* config = Config(d.node);
+    if (!layout.probing && d.end == EndKind::Empty && config && UsesHistory(*config)) {
+        const auto at = Ticket(id, d.projectedAt, (plan ? plan->nextInstance : 1) + w.index);
+        auto input = ProjectChoice(id, d.node, history, at, layout, plan);
+        d.grids.push_back({d.ref, d.resourceClosureToken, d.retained, none, {}, true,
+                           std::make_shared<SelectionState>(std::move(input))});
     }
     if (w.index != 0) layout.path.pop_back();
     layout.stack.pop_back();
@@ -1384,7 +1394,7 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
         if (status != VN_OK) return status;
         if (layout.scan) continue;
         if (child.parent == SIZE_MAX) {
-            const auto rc = Close(read, layout);
+            const auto rc = Close(read, id, history, layout, plan);
             if (rc != VN_OK) return rc;
             continue;
         }
@@ -1512,7 +1522,7 @@ void AddTicket(const SelectionHistory& history, const Layout& layout, const Draf
     // A queue can produce several rows from a single projection.
     const bool timed = !history.pending.empty() || !history.pendingResets.empty() ||
                        t.start != LogicalFrame(layout, d.entry.frame);
-    c.checkDraws |= reordered || (timed && owner.projectedAt != t.start &&
+    c.checkDraws |= c.HasPreviews() || reordered || (timed && owner.projectedAt != t.start &&
         SelectionWindowStart(p, history, t.proposed.key, owner.projectedAt) !=
         SelectionWindowStart(p, history, t.proposed.key, t.start));
     p.selections.push_back(std::move(t));
@@ -1552,6 +1562,10 @@ bool EndAt(Instant anchor, Instant end, U64& at) noexcept {
 VnResult Mount(const ReadContext& read, const SelectionHistory& history, const Layout& layout,
                const MountOptions& options, TreePlan& p, Continuation& c, InstanceId& root) {
     const auto joinBegin = p.changes.size();
+    const auto observe = [&](RowsView<GridPreview> grids) {
+        if (std::any_of(grids.begin(), grids.end(), [](const auto& grid) { return !!grid.choice; }))
+            c.embeddedChoices = c.checkDraws = true;
+    };
     const auto& nodes = layout.nodes;
     std::vector<Placement> positions(nodes.size());
     std::vector<std::size_t> previous(nodes.size(), SIZE_MAX);
@@ -1580,6 +1594,7 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
             else {
                 if (!anchor->after || !d.after) return VN_STALE_HANDLE;
                 anchor->after->skipped = d.after->skipped;
+                observe(anchor->after->skipped);
             }
             continue;
         }
@@ -1605,25 +1620,39 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
             if (grids.size() == before)
                 grids.push_back({d.ref, d.resourceClosureToken, d.retained, none, {}, true});
         };
-        if (d.end == EndKind::Empty && d.edge.ownerKind == Kind::Track && d.ref.kind == Kind::Container &&
-            entry.frame >= Limit(p.origin.service.now) && Nonnegative(entry.frame) < placed.hardEnd) {
-            // A silent preview is not an instance. Keep its occurrence until
-            // the hard entry, including the clip's own absolute fade frames.
+        const auto fixed = d.end == EndKind::Empty && parent.id ? Find(p, parent.id) : p.instances.end();
+        const auto first = std::max(parent.window.first, Nonnegative(std::max(entry.frame, floor)));
+        if (fixed != p.instances.end() && FixedParent(*fixed) && d.ref.kind == Kind::Container &&
+            first >= p.origin.service.now && first < placed.hardEnd) {
+            // A silent occurrence has an ordering position, but owns no
+            // instance or reservation. Keep its original phase and envelope.
             FixedPlacement clip{parent.id, d.edge, entry, placed.hardEnd, d.gains};
-            for (auto& fade : clip.fades)
+            clip.row = d.row;
+            clip.first = first;
+            clip.order = p.nextInstance;
+            for (auto& fade : clip.fades) {
                 if (!Translate(options.anchor, fade)) return VN_INVALID_ARG;
+                fade.owner = {p.origin.identity.root, parent.id, 0};
+            }
             collectGrids(clip.grids);
-            c.emptyClips.push_back(std::move(clip));
+            c.emptyFixed.push_back(std::move(clip));
+            c.checkDraws = true;
         } else if (d.end == EndKind::Empty && d.ref.kind == Kind::Container && parent.id) {
             // No voice, clock or selection history is acquired for a silent preview.
             if (!k && options.locks) {
                 Continuation::SilentTarget silent{options.attempt, d.row};
+                silent.first = ChoiceFrame(layout, d.entry.frame);
+                silent.order = p.nextInstance;
                 collectGrids(silent.grids);
                 c.silentTargets.push_back(std::move(silent));
+                c.checkDraws = true;
             } else if (k && d.edge.ownerKind == Kind::Container) {
                 auto anchor = std::lower_bound(c.anchors.begin(), c.anchors.end(), parent.id,
                     [](const auto& a, InstanceId id) { return a.id < id; });
-                if (anchor != c.anchors.end() && anchor->id == parent.id) collectGrids(anchor->grids);
+                if (anchor != c.anchors.end() && anchor->id == parent.id) {
+                    collectGrids(anchor->grids);
+                    observe(anchor->grids);
+                }
             }
         }
         if (placed.window.first >= placed.window.last && (k || options.parent)) continue;
@@ -1679,6 +1708,8 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         anchor.exitByParent = d.exitByParent;
         anchor.after = d.after;
         anchor.grids = d.grids;
+        observe(anchor.grids);
+        if (anchor.after) observe(anchor.after->skipped);
         if (d.exit.frame == INT64_MAX) anchor.exactExit = d.exit;
         else if (!Add(options.anchor, d.exit, anchor.exactExit)) return VN_INVALID_ARG;
         if (d.tail.frame == INT64_MAX) anchor.exactTail = d.tail;
@@ -2243,8 +2274,68 @@ static bool QueueSelectionChanged(const TreePlan& plan, const SelectionHistory& 
     return false;
 }
 
-bool QueueSelectionChanged(const TreePlan& plan, const SelectionHistory& history) noexcept {
-    return plan.continuation && QueueSelectionChanged(plan, history, *plan.continuation);
+// Empty previews do not advance selection history. Compare the actual
+// predecessor at their original position, including same-frame ordering.
+static std::optional<DrawTarget> StaleSilent(const TreePlan& plan, const SelectionHistory& history,
+                                             const Continuation& c, U64 now) noexcept {
+    std::optional<DrawTarget> stale;
+    U64 earliest = forever;
+    const auto changed = [&](RowsView<GridPreview> grids, U64 first, InstanceId order) {
+        if (first < now || first >= earliest) return false;
+        const auto at = Ticket(plan.origin.identity, first, order);
+        for (const auto& grid : grids) {
+            if (!grid.choice) continue;
+            const auto* prior = PriorSelection(history, grid.choice->key, at, &plan);
+            // Applied resets store a zero-draw state. Its cursor is filled
+            // from the owner only when the next projection is made.
+            if (prior && prior->draws ? *prior != *grid.choice : grid.choice->draws != 0) return true;
+        }
+        return false;
+    };
+    for (const auto& clip : c.emptyFixed) {
+        if (!changed(clip.grids, clip.first, clip.order)) continue;
+        earliest = clip.first;
+        stale = &clip;
+    }
+    for (const auto& target : c.silentTargets) {
+        if (!changed(target.grids, target.first, target.order)) continue;
+        const auto op = std::find_if(plan.changes.begin(), plan.changes.end(), [&](const auto& item) {
+            return item.attempt == target.by && !item.target && item.stage != ChangeStage::Cancelled &&
+                   item.actualStart == forever && item.actualSync == forever;
+        });
+        if (op == plan.changes.end()) continue;
+        earliest = target.first;
+        stale = LiveDraw{&*op, target.row};
+    }
+    if (c.embeddedChoices) {
+        for (const auto& anchor : c.anchors) {
+            const auto& after = anchor.after;
+            if (anchor.grids.empty() && (!after || after->skipped.empty())) continue;
+            const auto owner = Find(plan, anchor.id);
+            if (owner == plan.instances.end()) continue;
+            // Skips after an audible body belong to its outgoing cursor,
+            // including the case where no later row was mounted.
+            if (after && !after->terminal && changed(after->skipped, owner->exit, owner->id + 1) &&
+                std::none_of(c.queues.begin(), c.queues.end(), [&](const auto& q) { return q.previous == owner->id; })) {
+                earliest = owner->exit;
+                stale = QueueDraw{owner->parent, owner->id};
+            }
+            if (owner->actualStart != forever || owner->window.first >= owner->window.last ||
+                !changed(anchor.grids, owner->window.first, owner->id)) continue;
+            // A sibling can keep a Blend audible. Rebuild the enclosing
+            // occurrence just as for an invalidated audible draw.
+            if (auto target = TargetForDraw(plan, owner->id)) {
+                earliest = owner->window.first;
+                stale = target;
+            }
+        }
+    }
+    return stale;
+}
+
+bool PendingSelectionChanged(const TreePlan& plan, const SelectionHistory& history) noexcept {
+    return plan.continuation && (QueueSelectionChanged(plan, history, *plan.continuation) ||
+        StaleSilent(plan, history, *plan.continuation, plan.origin.service.now));
 }
 
 static VnResult RefreshExit(const ReadContext& read, const SelectionHistory& history, TreePlan& plan,
@@ -2420,8 +2511,8 @@ static void Retire(TreePlan& plan, Continuation& c, U64 now) {
         std::erase_if(held.selections, [&](const auto& ticket) { return removed.contains(ticket.instance); });
     }
     std::erase_if(c.anchors, [&](const auto& a) { return removed.contains(a.id); });
-    std::erase_if(c.emptyClips, [&](const auto& clip) {
-        return removed.contains(clip.parent) || clip.entry.frame < Limit(now);
+    std::erase_if(c.emptyFixed, [&](const auto& clip) {
+        return removed.contains(clip.parent) || clip.first < now;
     });
     std::erase_if(c.queues, [&](const auto& q) { return removed.contains(q.owner); });
     std::erase_if(c.silentTargets, [&](const auto& silent) {
@@ -2504,15 +2595,26 @@ static VnResult OrderDraws(const ReadContext& read, const SelectionHistory& hist
         const auto& active = ActiveHistory(plan, history, trial);
         for (const auto& draw : draws) {
             if (!StaleChoice(plan, active, draw)) continue;
+            const auto target = TargetForDraw(plan, draw.instance);
+            if (!target) continue;
             if (incremental && !service.work) {
                 plan.moreWork = c.checkDraws = true;
                 return VN_OK;
             }
-            const auto rc = RewindDraw(read, active, plan, c, service, draw.instance, incremental);
+            const auto rc = RewindDraw(read, active, plan, c, service, *target, incremental);
             if (rc != VN_OK || c.pendingTarget) return rc;
             if (changed()) break;
         }
-        if (!changed()) break;
+        if (!changed()) {
+            const auto silent = StaleSilent(plan, active, c, service.now);
+            if (!silent) break;
+            if (incremental && !service.work) {
+                plan.moreWork = c.checkDraws = true;
+                return VN_OK;
+            }
+            const auto rc = RewindDraw(read, active, plan, c, service, *silent, incremental);
+            if (rc != VN_OK || c.pendingTarget) return rc;
+        }
         c.checkDraws = true;
         std::optional<SelectionHistory> updated;
         const auto rc = GrowQueues(read, ActiveHistory(plan, active, updated), plan, c, service, 0, false, incremental);
@@ -2805,6 +2907,7 @@ static VnResult ShiftTimeline(TreePlan& next, const std::shared_ptr<Continuation
     }
     const auto shiftClip = [&](FixedPlacement& clip) {
         if (!Add(clip.entry, moved, clip.entry)) return false;
+        shift(clip.first);
         shift(clip.hardEnd);
         for (auto& fade : clip.fades) if (!Translate(moved, fade)) return false;
         return true;
@@ -2821,7 +2924,8 @@ static VnResult ShiftTimeline(TreePlan& next, const std::shared_ptr<Continuation
             for (auto& ticket : held.selections) shift(ticket.start);
         }
         c->unfinished.reset();
-        for (auto& clip : c->emptyClips) if (!shiftClip(clip)) return VN_INVALID_ARG;
+        for (auto& clip : c->emptyFixed) if (!shiftClip(clip)) return VN_INVALID_ARG;
+        for (auto& target : c->silentTargets) shift(target.first);
         if (c->pendingTarget) {
             auto pending = std::make_shared<Continuation::TargetResume>(
                 Continuation::TargetResume{c->pendingTarget->placement, {}});

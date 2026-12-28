@@ -21,7 +21,9 @@ bool SameSelectionInterval(const SelectionHistory&, const SelectionTicket&, cons
 U64 SelectionWindowStart(const TreePlan&, const SelectionHistory&, const SelectionKey&, U64 onset) noexcept;
 U64 RevisionFor(const SelectionHistory&, const SelectionKey&) noexcept;
 const SelectionHistory& ActiveHistory(const TreePlan&, const SelectionHistory&, std::optional<SelectionHistory>&);
-bool QueueSelectionChanged(const TreePlan&, const SelectionHistory&) noexcept;
+const SelectionState* PriorSelection(const SelectionHistory&, const SelectionKey&,
+                                     const SelectionTicket&, const TreePlan*) noexcept;
+bool PendingSelectionChanged(const TreePlan&, const SelectionHistory&) noexcept;
 bool StaleChoice(const TreePlan&, const SelectionHistory&, const SelectionTicket&) noexcept;
 
 } // namespace harken::music::detail

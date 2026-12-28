@@ -257,15 +257,21 @@ static const SelectionTicket* Predecessor(const SelectionHistory& history, const
     return previous;
 }
 
+const SelectionState* PriorSelection(const SelectionHistory& history, const SelectionKey& key,
+                                     const SelectionTicket& at, const TreePlan* plan) noexcept {
+    if (const auto* prior = Predecessor(history, key, at, plan)) return &prior->proposed;
+    const auto committed = StateFor(history.committed, key);
+    if (committed == history.committed.end() || PreviousReset(history, key, at)) return nullptr;
+    return &*committed;
+}
+
 SelectionState Project(const Identity& id, const ResolvedNode& node, const SelectionHistory& history,
                        const SelectionTicket& at, const TreePlan* plan) {
     const auto& config = node.program->containers[node.handle->detail];
     const auto key = SelectionKeyFor(id, node);
-    auto committed = StateFor(history.committed, key);
     SelectionState state;
     state.key = key;
-    if (const auto* prior = Predecessor(history, key, at, plan)) state = prior->proposed;
-    else if (committed != history.committed.end() && !PreviousReset(history, key, at)) state = *committed;
+    if (const auto* prior = PriorSelection(history, key, at, plan)) state = *prior;
     if (!state.draws) state.cursor = config.initialCursor;
     return state;
 }
@@ -369,7 +375,7 @@ bool detail::StaleChoice(const TreePlan& plan, const SelectionHistory& history,
 
 bool SelectionNeedsRefresh(const TreePlan& plan, const SelectionHistory& history, U64 through) noexcept {
     through = std::max(through, plan.origin.service.through);
-    return detail::QueueSelectionChanged(plan, history) ||
+    return detail::PendingSelectionChanged(plan, history) ||
         std::any_of(plan.selections.begin(), plan.selections.end(), [&](const auto& t) {
             return t.start < through && detail::StaleChoice(plan, history, t);
         });

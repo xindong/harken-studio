@@ -28,6 +28,14 @@ inline bool Live(const Container* c) noexcept {
     return c && c->response == Response::Live && (c->mode == Mode::Match ||
         (c->mode == Mode::Blend && c->blendPlay == BlendPlay::ByRegion));
 }
+// Track clips and live regions both have a fixed onset and an inherited
+// window. Remount the occurrence without reevaluating the parent's grid.
+inline bool FixedParent(const Instance& parent) noexcept {
+    const auto* config = Config(parent.node);
+    return parent.ref.kind == Kind::Track ||
+        (parent.role == Role::Paragraph && Live(config) && config->mode == Mode::Blend);
+}
+
 inline auto Find(auto& plan, InstanceId id) noexcept {
     const auto it = std::lower_bound(plan.instances.begin(), plan.instances.end(), id,
         [](const auto& item, InstanceId value) { return item.id < value; });
@@ -57,6 +65,7 @@ struct GridPreview {
     Endpoint selected = none;
     std::vector<ContinuousGridWeight> blend;
     bool revisionOnly = false;
+    std::shared_ptr<const SelectionState> choice;
 };
 struct FixedPlacement {
     InstanceId parent = 0;
@@ -66,6 +75,8 @@ struct FixedPlacement {
     std::vector<GainWindow> fades;
     std::vector<GridPreview> grids;
     U32 row = absent;
+    U64 first = 0;
+    InstanceId order = 0;
 };
 struct Cursor {
     U64 loop = 0, repeat = 0;
@@ -295,8 +306,14 @@ VnResult ResolveBlendExits(const ReadContext&, const SelectionHistory&, TreePlan
 VnResult RevisitQueue(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&,
                       Service, InstanceId owner, InstanceId source, RowsView<Change> existing, bool defer = false);
 bool CanResumeLayout(const Layout&, const ReadContext&, const TreePlan&, const SelectionHistory&);
+// A selection can belong to a fixed occurrence or a scheduled handoff.
+// The pointers are borrowed only until the rebuild starts.
+struct LiveDraw { const Change* change; U32 row; };
+struct QueueDraw { InstanceId owner, source; };
+using DrawTarget = std::variant<const FixedPlacement*, const Instance*, LiveDraw, QueueDraw>;
+std::optional<DrawTarget> TargetForDraw(const TreePlan&, InstanceId) noexcept;
 VnResult RewindDraw(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&,
-                    Service&, InstanceId instance, bool incremental);
+                    Service&, DrawTarget, bool incremental);
 VnResult ContinueTarget(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service&, bool);
 VnResult Latest(const ReadContext&, const Instance& previous, Instance& current, bool& changed);
 inline bool HasLatest(const ReadContext& read) noexcept { return read.latestFrom || read.latest; }
@@ -314,13 +331,19 @@ struct Continuation {
     };
     std::vector<BlendWait> waitingBlends;
     std::vector<detail::Anchor> anchors;
-    std::vector<detail::FixedPlacement> emptyClips;
+    std::vector<detail::FixedPlacement> emptyFixed;
     struct SilentTarget {
         Attempt by{};
         U32 row = absent;
         std::vector<detail::GridPreview> grids;
+        U64 first = 0;
+        InstanceId order = 0;
     };
     std::vector<SilentTarget> silentTargets;
+    bool embeddedChoices = false;
+    bool HasPreviews() const noexcept {
+        return !emptyFixed.empty() || !silentTargets.empty() || embeddedChoices;
+    }
     std::vector<detail::ResumePoint> queues;
     bool checkDraws = false, deferredExits = false;
     // Until the first plan is published, elapsed service time delays its origin.
