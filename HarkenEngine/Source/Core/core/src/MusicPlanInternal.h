@@ -95,6 +95,7 @@ struct Anchor {
     U64 advanceUntil = forever;
     bool retained = false, exitByParent = false;
     U64 nextClip = forever;
+    I64 exitLead = 0;
 };
 struct Transition {
     RuleHandle rule{};
@@ -113,6 +114,7 @@ struct Draft {
     Instant entry{}, start{}, exit{}, tail{};
     Instant nextClip{INT64_MAX};
     I64 pickupThrough = INT64_MIN;
+    I64 exitLead = 0;
     I64 floor = INT64_MIN, limit = INT64_MAX;
     EndKind end = EndKind::Empty;
     Endpoint selected = none;

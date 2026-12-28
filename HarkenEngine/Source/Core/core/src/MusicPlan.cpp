@@ -758,10 +758,16 @@ VnResult Cancel(TreePlan& p, Continuation& c, const Change& change, U64 now) {
         return VN_OK;
     }
     RemoveTarget(p, c, change);
+    // A Queue may replace its forecast without ever cutting the current
+    // row. Such a withdrawal must not reopen a stem retired by a Live edit.
+    const bool cut = std::any_of(c.held.begin(), c.held.end(),
+        [&](const auto& held) { return held.by == change.attempt; });
     const auto ids = Branch(p, change.source);
     for (auto& i : p.instances) {
         if (i.id == change.attempt.op.owner && !i.schedulesRows) i.selected = change.from;
-        if (ids.contains(i.id)) if (const auto* a = GetAnchor(c, i.id)) i.window.last = a->naturalEnd;
+        if (cut && ids.contains(i.id) && i.window.last >= change.sourceEnd) {
+            if (const auto* a = GetAnchor(c, i.id)) i.window.last = a->naturalEnd;
+        }
     }
     for (auto& existing : p.changes) if (existing.attempt == change.attempt) {
         existing.stage = ChangeStage::Cancelled;
@@ -796,7 +802,7 @@ VnResult Cancel(TreePlan& p, Continuation& c, const Change& change, U64 now) {
     };
     for (auto& anchor : c.anchors) {
         if (!ids.contains(anchor.id)) continue;
-        anchor.advanceUntil = forever;
+        if (cut) anchor.advanceUntil = forever;
         restore(anchor.inherited);
     }
     for (const auto& held : c.held) if (held.by == change.attempt) {

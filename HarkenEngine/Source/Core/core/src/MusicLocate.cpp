@@ -311,6 +311,7 @@ VnResult ChildAt(Layout& layout, U32 ordinal, U32 occurrence, Draft& child) {
     child.limit = d.limit;
     child.entry = d.entry;
     child.pickupThrough = std::max(d.pickupThrough, d.entry.frame);
+    if (child.ref.kind == Kind::Container) child.exitLead = d.exitLead;
     if (d.ref.kind != Kind::Track && (d.segment || d.isolated)) {
         child.segment = d.segment;
         child.isolated = d.isolated;
@@ -401,6 +402,28 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
         child.iteration = q.loop;
         child.entry = w.entrance ? w.entrance->entry : w.next;
         child.exitByParent = true;
+        // The outgoing ramp can begin before the next row's first clip.
+        // Include clips exactly on that seam in the same preparation group.
+        if (w.previous != SIZE_MAX && config.rules.count && child.entry.frame < INT64_MAX) {
+            const auto& prior = layout.nodes[w.previous];
+            RuleHandle rule;
+            const auto status = RuleFor(read, d.resourceClosureToken, d.node,
+                ChildEnd(prior.edge.childOrdinal), ChildEnd(child.edge.childOrdinal), rule, d.retained);
+            if (status != VN_OK) return status;
+            if (rule.rule->fadeOut.enabled && rule.rule->fadeOut.offsetNs < 0)
+                child.pickupThrough = std::max(child.pickupThrough, child.entry.frame + 1);
+        }
+        // A nested list determines this row's exit. Forecast only as far
+        // ahead as the earliest possible outgoing fade requires.
+        if (child.ref.kind == Kind::Container) {
+            for (const auto& rule : view.Rules(config)) {
+                if (!rule.fadeOut.enabled || rule.fadeOut.offsetNs >= 0) continue;
+                Instant offset;
+                if (!ToInstant(rule.fadeOut.offsetNs, read.mixRate, nullptr, offset) || offset.frame == INT64_MIN)
+                    return VN_INVALID_ARG;
+                child.exitLead = std::max(child.exitLead, -offset.frame);
+            }
+        }
         return VN_OK;
     }
     while (w.position < w.members.size()) {
@@ -742,7 +765,8 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
     // cursor after its parent occurrence, but do not forecast a successor.
     if (child.end != EndKind::Finite && !child.deferred) { q.terminal = true; return VN_OK; }
     if (child.deferred || (!q.terminal && w.next.frame < d.limit &&
-        (child.entry.frame > layout.through || w.next.frame >= layout.suspendAt))) {
+        (child.entry.frame > std::min(layout.through, INT64_MAX - d.exitLead) + d.exitLead ||
+         w.next.frame >= layout.suspendAt))) {
         d.pending = q;
         d.deferred = true;
         Continuous(d, q.loops.infinite || row->repeat.infinite ? EndKind::Continuous : EndKind::Unknown);
@@ -1135,6 +1159,7 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         if (anchor.nextClip >= anchor.naturalEnd) anchor.nextClip = forever;
         anchor.retained = d.retained;
         anchor.exitByParent = d.exitByParent;
+        anchor.exitLead = d.exitLead;
         anchor.after = d.after;
         anchor.grids = d.grids;
         if (d.exit.frame == INT64_MAX) anchor.exactExit = d.exit;
@@ -1253,6 +1278,13 @@ VnResult Finalize(TreePlan& p, Service service, std::shared_ptr<Continuation> c)
     p.nextBoundary = forever;
     for (const auto& wait : p.continuation->waitingBlends)
         p.nextBoundary = std::min(p.nextBoundary, wait.boundary);
+    for (const auto& queue : p.continuation->queues) {
+        const auto* owner = GetAnchor(*p.continuation, queue.owner);
+        if (!owner || !owner->exitLead) continue;
+        const auto prior = Find(p, queue.previous);
+        if (prior != p.instances.end() && prior->window.first > static_cast<U64>(owner->exitLead))
+            p.nextBoundary = std::min(p.nextBoundary, prior->window.first - static_cast<U64>(owner->exitLead));
+    }
     for (const auto& anchor : p.continuation->anchors)
         p.nextBoundary = std::min(p.nextBoundary, anchor.nextClip);
     for (const auto& event : p.events) if (event.frame >= service.through) {
@@ -1473,6 +1505,7 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     root.resourceClosureToken = current.resourceClosureToken;
     root.retained = anchor->retained;
     root.exitByParent = anchor->exitByParent;
+    root.exitLead = anchor->exitLead;
     root.entry = anchor->entry;
     root.start = {Limit(owner->window.first)};
     // The temporary cutoff is not an authored clip end. While a handoff
@@ -1725,8 +1758,10 @@ static VnResult GrowQueues(const ReadContext& read, const SelectionHistory& hist
             if (!anchor) return VN_STALE_HANDLE;
             queue.next = anchor->exactExit;
         }
+        const auto* owner = GetAnchor(c, queue.owner);
+        if (!owner) return VN_STALE_HANDLE;
         if ((blend && !SetsBlendEnd(plan, queue.owner, blend)) ||
-            (!first && prior->window.first >= service.through)) {
+            (!first && prior->window.first >= service.through + static_cast<U64>(owner->exitLead))) {
             c.queues.push_back(std::move(queue));
             continue;
         }
