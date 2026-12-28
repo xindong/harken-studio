@@ -1836,7 +1836,7 @@ namespace {
 // Resume the track itself, retaining its clock, cut and closure. The cursor
 // is a time boundary, not a row index: authoring order need not be temporal.
 VnResult ExtendTrack(const ReadContext& read, const SelectionHistory& history, TreePlan& plan, Continuation& c,
-                     Service service, Anchor& anchor) {
+                     Service& service, Anchor& anchor, const Layout* partial, bool incremental) {
     const auto owner = Find(plan, anchor.id);
     if (owner == plan.instances.end() || owner->ref.kind != Kind::Track) return VN_STALE_HANDLE;
     const auto stop = owner->window.last;
@@ -1847,33 +1847,45 @@ VnResult ExtendTrack(const ReadContext& read, const SelectionHistory& history, T
         return VN_OK;
     }
     Layout layout;
-    layout.now = service.now;
-    layout.first = Limit(service.now);
-    layout.through = Limit(service.through);
-    layout.clipFrom = Limit(anchor.nextClip);
-    layout.seeking = anchor.nextClip < service.now;
-    layout.path = Path(plan, c, owner->id);
-    layout.prefix = layout.path.size();
-    auto& root = layout.nodes.emplace_back();
-    root.ref = owner->ref;
-    root.node = owner->node;
-    root.resourceClosureToken = owner->resourceClosureToken;
-    root.retained = anchor.retained;
-    root.entry = anchor.entry;
-    root.floor = Limit(owner->window.first);
-    root.limit = Limit(until);
-    root.role = owner->role;
-    if (root.role == Role::Stem) {
-        const auto segment = Find(plan, owner->segment);
-        if (segment == plan.instances.end()) return VN_STALE_HANDLE;
-        if (segment->ref.kind == Kind::Segment)
-            root.segment = &segment->node.program->segments[segment->node.handle->detail];
-        else root.isolated = segment->node.segmentContext;
-        if (!Ticks(root)) return VN_BAD_PACK;
+    if (partial && partial->trackOwner == owner->id && partial->clipFrom == Limit(anchor.nextClip) &&
+        partial->nodes.front().limit == Limit(until) && CanResumeLayout(*partial, read, plan, history)) {
+        layout = *partial;
+        if (layout.through < Limit(service.through)) plan.moreWork = true;
+    } else {
+        layout.trackOwner = owner->id;
+        layout.now = service.now;
+        layout.first = Limit(service.now);
+        layout.through = Limit(service.through);
+        layout.clipFrom = Limit(anchor.nextClip);
+        layout.seeking = anchor.nextClip < service.now;
+        layout.path = Path(plan, c, owner->id);
+        layout.prefix = layout.path.size();
+        auto& root = layout.nodes.emplace_back();
+        root.ref = owner->ref;
+        root.node = owner->node;
+        root.resourceClosureToken = owner->resourceClosureToken;
+        root.retained = anchor.retained;
+        root.entry = anchor.entry;
+        root.floor = Limit(owner->window.first);
+        root.limit = Limit(until);
+        root.role = owner->role;
+        if (root.role == Role::Stem) {
+            const auto segment = Find(plan, owner->segment);
+            if (segment == plan.instances.end()) return VN_STALE_HANDLE;
+            if (segment->ref.kind == Kind::Segment)
+                root.segment = &segment->node.program->segments[segment->node.handle->detail];
+            else root.isolated = segment->node.segmentContext;
+            if (!Ticks(root)) return VN_BAD_PACK;
+        }
+        layout.stack.emplace_back().initialized = true;
     }
-    layout.stack.emplace_back().initialized = true;
-    if (const auto rc = LayoutTree(read, plan.origin.identity, history, layout, service, &plan); rc != VN_OK)
-        return rc;
+    const auto work = LayoutTree(read, plan.origin.identity, history, layout, service, &plan);
+    if (incremental && work == VN_BACKPRESSURE && layout.workExhausted) {
+        c.unfinished = std::make_shared<Layout>(std::move(layout));
+        plan.moreWork = true;
+        return VN_OK;
+    }
+    if (work != VN_OK) return work;
     if (!EndAt({}, layout.nodes.front().nextClip, anchor.nextClip)) return VN_INVALID_ARG;
     if (layout.nodes.size() == 1) return VN_OK;
     MountOptions options;
@@ -2444,8 +2456,18 @@ static VnResult GrowWindow(const ReadContext& read, const SelectionHistory& hist
     std::stable_sort(due.begin(), due.end(), [&](auto a, auto b) {
         return c.anchors[a].nextClip < c.anchors[b].nextClip;
     });
-    for (const auto k : due)
-        if (const auto rc = ExtendTrack(read, history, plan, c, service, c.anchors[k]); rc != VN_OK) return rc;
+    // One service budget permits at most one interrupted track. The initial
+    // layout has already mounted, so its private slot is free for this pass.
+    auto partial = std::move(c.unfinished);
+    for (const auto k : due) {
+        if (incremental && !service.work) {
+            c.unfinished = std::move(partial);
+            plan.moreWork = true;
+            return VN_OK;
+        }
+        const auto rc = ExtendTrack(read, history, plan, c, service, c.anchors[k], partial.get(), incremental);
+        if (rc != VN_OK || c.unfinished) return rc;
+    }
     if (const auto rc = GrowQueues(read, history, plan, c, service, 0, false, incremental); rc != VN_OK) return rc;
     return OrderQueueDraws(read, history, plan, c, service, incremental);
 }

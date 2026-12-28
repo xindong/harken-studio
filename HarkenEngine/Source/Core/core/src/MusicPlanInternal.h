@@ -202,6 +202,7 @@ struct Layout {
     std::vector<SelectionTicket> projections;
     std::size_t prefix = 0;
     I64 first = 0, through = 0;
+    InstanceId trackOwner = 0;
     I64 clipFrom = INT64_MIN;
     I64 suspendAt = INT64_MAX;
     U64 now = 0;

@@ -925,6 +925,88 @@ TEST(MusicLocate, TrackBudgetVisitsEveryOccurrenceExactlyOnce) {
     }
 }
 
+TEST(MusicLocate, WiderTrackWindowKeepsTheMountedClipAcrossSingleSteps) {
+    Score s;
+    const auto track = s.Lane(s.Sound(1), 0, .5, 2, false);
+    auto clip = s.clips.front();
+    clip.start = Ns(.5);
+    clip.occurrenceOrdinal = clip.placementOrdinal = 1;
+    clip.clipId.low = 2;
+    s.clips.push_back(clip);
+    s.tracks.front().clips.count = 2;
+    auto request = s.Start(track, .25);
+    request.service.leaves = 4;
+    request.service.work = 2;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+    ASSERT_TRUE(p.moreWork);
+    auto step = request.service;
+    step.work = 1;
+    step.through = At(.75);
+    InstanceId first = 0;
+    for (int i = 0; i < 32 && p.moreWork; ++i) {
+        const auto before = s.soundReads;
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, step, {}, p));
+        EXPECT_LE(s.soundReads - before, 1u);
+        if (!first && p.moreWork && p.leaves.size() == 1) first = p.leaves.front().need.instance;
+        if (first) {
+            ASSERT_FALSE(p.leaves.empty());
+            EXPECT_EQ(first, p.leaves.front().need.instance);
+        }
+    }
+    ASSERT_FALSE(p.moreWork);
+    EXPECT_NE(0u, first);
+    EXPECT_EQ(2u, s.soundReads);
+    ASSERT_EQ(2u, p.leaves.size());
+    EXPECT_EQ((MixWindow{0, At(.5)}), p.leaves[0].need.required);
+    EXPECT_EQ((MixWindow{At(.5), At(1)}), p.leaves[1].need.required);
+}
+
+TEST(MusicLocate, TwoRollingTracksShareOneBudgetAndRecheckUnpublishedChoices) {
+    Score s;
+    const auto match = s.Group(Mode::Match, {s.Sound(1), s.Sound(1)}, {}, Response::Fixed);
+    const auto track = s.Lane(match, .5, 1, 2, true);
+    const auto root = s.Section(2, {track, track});
+    auto request = s.Start(root, .25);
+    request.service.leaves = 4;
+    TreePlan partial;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, partial));
+    ASSERT_TRUE(partial.leaves.empty());
+    auto step = request.service;
+    step.work = 1;
+    step.through = At(.75);
+    for (int i = 0; i < 24 && !s.soundReads; ++i) {
+        ASSERT_EQ(VN_OK, Advance(s.Read(), partial, step, {}, partial));
+        ASSERT_TRUE(partial.moreWork);
+    }
+    ASSERT_EQ(1u, s.soundReads);
+    ASSERT_TRUE(partial.leaves.empty());
+    for (const bool pause : {false, true}) {
+        SCOPED_TRACE(pause);
+        auto p = partial;
+        auto service = step;
+        if (pause) {
+            ASSERT_EQ(VN_OK, Pause(p, 0, p));
+            ASSERT_EQ(VN_OK, Resume(p, At(1), p));
+            service.now += At(1);
+            service.through += At(1);
+        }
+        s.values[0] = 1;
+        for (int i = 0; i < 64 && p.moreWork; ++i) {
+            const auto before = s.soundReads;
+            ASSERT_EQ(VN_OK, Advance(s.Read(), p, service, {}, p));
+            EXPECT_LE(s.soundReads - before, 1u);
+        }
+        ASSERT_FALSE(p.moreWork);
+        ASSERT_EQ(2u, p.leaves.size());
+        for (const auto& leaf : p.leaves) {
+            EXPECT_EQ(2u, leaf.need.leaf.sound.low);
+            EXPECT_EQ(service.now + At(.5), leaf.need.required.first);
+            EXPECT_EQ(service.now + At(1.5), leaf.need.required.last);
+        }
+    }
+}
+
 TEST(MusicLocate, TrackBudgetResumesUnsortedSimultaneousClipsOnTheirOriginalClock) {
     for (int form : {0, 1, 2}) {
         Score s;
