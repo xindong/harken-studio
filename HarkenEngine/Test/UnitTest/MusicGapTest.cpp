@@ -95,6 +95,29 @@ TEST(MusicGaps, AWriteBeforeTheFadeChangesTheNestedQueueHandoff) {
     ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
 }
 
+TEST(MusicGaps, EmptyRepeatHandsOffToTheNextAudibleRow) {
+    Host host;
+    ScoreBuilder score(host.pack);
+    const auto inner = score.Group({score.Sound(.2, .125f, 0)}, {}, {});
+    score.music.rows.back().repeat.total = 10;
+    const auto empty = score.Part(0, 0, 1);
+    score.music.segments.back().ticks.exit = 0;
+    const auto single = score.Group({inner, empty}, {}, {});
+    score.music.containers.back().mode = m::Mode::Single;
+    const m::Fade fade{.enabled = 1, .offsetNs = -1500000000, .durationNs = 1500000000};
+    host.pack.rootId = score.Group({single, score.Sound(1, 0, .25f)}, {},
+        {{.from = firstChild, .to = secondChild, .fadeOut = fade}, {}}).stableId;
+    score.music.rows[score.music.containers.back().rows.first].repeat.total = 2;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_NO_FATAL_FAILURE(host.ActivateAndPlay());
+    ASSERT_NO_FATAL_FAILURE(host.Render(640));
+    const auto start = host.Onset();
+    Sample(host, start + frame(.25), .125f, 0);
+    Sample(host, start + frame(1.25), .0625f, 0);
+    Sample(host, start + frame(2), 0, .25f);
+    ASSERT_NO_FATAL_FAILURE(host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED));
+}
+
 void TwoParts(bool loop) {
     Host host;
     ScoreBuilder score(host.pack);

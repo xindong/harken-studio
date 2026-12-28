@@ -1361,8 +1361,9 @@ VnResult ReconsiderClips(const ReadContext& read, const SelectionHistory& histor
 
 VnResult ReconsiderRow(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
                        Continuation& c, InstanceId owner, const Motive& motive, U64 now,
-                       bool force, InstanceId moved) {
+                       bool force, InstanceId moved, InstanceId rewind = 0) {
     const auto source = std::find_if(p.instances.rbegin(), p.instances.rend(), [&](const auto& i) {
+        if (rewind) return i.id == rewind;
         // The initial row can own the cursor before its first render receipt.
         return i.parent == owner && (i.actualStart != forever ||
             (motive.fixedWritableFrom != forever && i.window.Contains(motive.service.now)));
@@ -1408,7 +1409,7 @@ VnResult ReconsiderRow(const ReadContext& read, const SelectionHistory& history,
     auto service = motive.service;
     service.now = now;
     std::optional<SelectionHistory> trial;
-    return RevisitQueue(read, ActiveHistory(p, history, trial), p, c, service, owner, sourceId, future);
+    return RevisitQueue(read, ActiveHistory(p, history, trial), p, c, service, owner, sourceId, future, rewind != 0);
 }
 
 VnResult ReconsiderQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
@@ -1592,6 +1593,24 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
 }
 
 } // namespace
+
+VnResult detail::RewindQueueDraw(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
+                                  Continuation& c, Service service, InstanceId instance) {
+    for (auto child = Find(p, instance); child != p.instances.end() && child->actualStart == forever;
+         child = Find(p, child->parent)) {
+        const auto parent = Find(p, child->parent);
+        if (parent == p.instances.end() || parent->ref.kind == Kind::Track) break;
+        if (!parent->schedulesRows) continue;
+        const auto seam = std::find_if(p.changes.begin(), p.changes.end(), [&](const auto& change) {
+            return change.target == child->id && change.source && !Started(change) && !Cancelled(change);
+        });
+        if (seam == p.changes.end()) continue;
+        Motive motive;
+        motive.service = service;
+        return ReconsiderRow(read, history, p, c, parent->id, motive, service.now, true, 0, seam->source);
+    }
+    return VN_OK;
+}
 
 VnResult detail::ResolveBlendExits(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
                                    Continuation& c, Service service) {

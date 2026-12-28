@@ -3470,6 +3470,125 @@ TEST(MusicSelection, ResetBeforeFirstStartInvalidatesTheOldReservation) {
     EXPECT_EQ(1u, h.committed[0].draws);
 }
 
+TEST(MusicSelection, EmptyRepeatUsesTheFollowingRowsFade) {
+    enum Repeat { Occupied, Empty, Reset };
+    for (const auto repeat : {Occupied, Empty, Reset}) {
+        SCOPED_TRACE(repeat);
+        Score s;
+        const auto inner = s.Group(Mode::Queue, {s.Sound(.1)});
+        s.rows.back().repeat.total = 10;
+        const auto single = s.Group(Mode::Single, {inner, repeat == Occupied ? s.Sound(1) : s.Section(0, {})});
+        Rule fade;
+        fade.from = {EndpointKind::Child, 0};
+        fade.to = {EndpointKind::Child, 1};
+        fade.fadeOut = {1, absent, -Ns(.9), 900000000};
+        const auto root = s.Group(Mode::Queue, {single, s.Sound(1)}, {fade, {.stableRuleOrdinal = 1}});
+        s.rows[s.containers.back().rows.first].repeat.total = 2;
+        TreePlan p;
+        auto request = s.Start(root, .15);
+        SelectionHistory history;
+        if (repeat == Reset) {
+            ResolvedNode selector;
+            ASSERT_EQ(VN_OK, s.Read().resolve(&s, single, selector));
+            ASSERT_EQ(VN_OK, ReserveSelectionReset({SelectionKeyFor(request.identity, selector), At(.5), 2, 0}, history));
+        }
+        if (repeat != Empty) request.service.leaves = 4;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, history, p));
+        ASSERT_GE(p.leaves.size(), 2u);
+        EXPECT_NEAR(repeat == Empty ? 1.f - .025f / .9f : 1.f, EvaluateGain(p.leaves[1], At(.125)), .00001f);
+        EXPECT_EQ(repeat == Empty ? 11u : 3u, p.leaves.size());
+        ASSERT_EQ(1u, p.selections.size());
+        EXPECT_EQ(0u, p.selections[0].row);
+    }
+}
+
+PlayableRefV1 OverlappingQueues(Score& s, U32 count) {
+    const auto single = s.Group(Mode::Single, {s.Sound(1), s.Sound(1)});
+    const auto first = s.Group(Mode::Single, {s.Sound(.1), s.Sound(.3)});
+    const auto second = s.Group(Mode::Single, {s.Sound(.4), s.Sound(.1)});
+    const auto queue = s.Group(Mode::Queue, {first, second, single});
+    const auto root = s.Lane(queue, 0, 2, 2, false);
+    for (U32 i = 1; i < count; ++i) {
+        auto clip = s.clips.back();
+        clip.occurrenceOrdinal = clip.placementOrdinal = i;
+        clip.clipId.low = i + 1;
+        s.clips.push_back(clip);
+    }
+    s.tracks.back().clips.count = count;
+    return root;
+}
+
+TEST(MusicSelection, EarlierSiblingDrawUpdatesARollingSelection) {
+    Score s;
+    // Two placements of the same queue reach the last selector at .5 and .4.
+    const auto root = OverlappingQueues(s, 2);
+    enum Pass { Together, Rolling, Sliced, SingleStep };
+    for (const auto pass : {Together, Rolling, Sliced, SingleStep}) {
+        SCOPED_TRACE(pass);
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, pass == Together ? .55 : .05), {}, p));
+        if (pass != Together) {
+            ASSERT_EQ(4u, p.leaves.size());
+            ASSERT_EQ(4u, p.selections.size());
+            const auto reads = s.nodeReads;
+            const auto work = pass == Sliced ? U64{1} : forever;
+            for (int i = 0; i < 20 && s.nodeReads == reads; ++i)
+                ASSERT_EQ(VN_OK, Advance(s.Read(), p, {0, At(.15), work}, {}, p));
+            ASSERT_GT(s.nodeReads, reads);
+            EXPECT_EQ(pass == Sliced, p.moreWork);
+            const auto budget = pass == SingleStep ? U64{1} : forever;
+            for (int i = 0; i < 50; ++i) {
+                const auto before = s.soundReads;
+                ASSERT_EQ(VN_OK, Advance(s.Read(), p, {0, At(.55), budget}, {}, p));
+                EXPECT_LE(s.soundReads - before, budget);
+                if (!p.moreWork) break;
+            }
+        }
+        ASSERT_FALSE(p.moreWork);
+        ASSERT_EQ(6u, p.selections.size());
+        EXPECT_EQ(At(.4), p.selections[4].start);
+        EXPECT_EQ(0u, p.selections[4].row);
+        EXPECT_EQ(At(.5), p.selections[5].start);
+        EXPECT_EQ(1u, p.selections[5].row);
+        const auto last = std::find_if(p.leaves.begin(), p.leaves.end(), [&](const auto& leaf) {
+            return leaf.need.instance == p.selections[5].instance;
+        });
+        ASSERT_NE(p.leaves.end(), last);
+        EXPECT_EQ(2u, last->need.leaf.sound.low);
+        EXPECT_FALSE(SelectionNeedsRefresh(p, {}));
+        SelectionHistory history;
+        EXPECT_EQ(VN_OK, ReserveSelections(p, history));
+    }
+}
+
+TEST(MusicSelection, OverlappingClipsKeepTheDrawThatActuallyChoseEachRow) {
+    for (U32 count : {3u, 4u, 6u}) for (bool seek : {false, true}) {
+        SCOPED_TRACE(count);
+        SCOPED_TRACE(seek);
+        Score s;
+        const auto root = OverlappingQueues(s, count);
+        TreePlan p;
+        SelectionHistory history;
+        auto request = s.Start(root, seek ? .8 : .05);
+        if (seek) {
+            request.mode = StartMode::Position;
+            request.position = At(.05);
+        }
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, history, p));
+        if (!seek) {
+            ASSERT_EQ(VN_OK, ReserveSelections(p, history));
+            ASSERT_EQ(VN_OK, Advance(s.Read(), p, {0, At(.8)}, history, p));
+        }
+        ASSERT_FALSE(p.moreWork);
+        ASSERT_EQ(count * 3, p.selections.size());
+        // Every selector is a two-row sequence. Same-frame draws also
+        // consume a turn, including those reserved on the previous pass.
+        for (const auto& draw : p.selections) EXPECT_EQ(draw.expectedVersion % 2, draw.row);
+        EXPECT_FALSE(SelectionNeedsRefresh(p, history));
+        EXPECT_EQ(VN_OK, ReserveSelections(p, history));
+    }
+}
+
 TEST(MusicSelection, RepeatedNestedSinglesDrawInOrderAndKeepTheirIndependentTickets) {
     Score s;
     const auto leaf = s.Group(Mode::Single, {s.Sound(1), s.Sound(1)});

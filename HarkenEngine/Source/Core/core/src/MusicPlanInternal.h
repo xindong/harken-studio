@@ -87,6 +87,7 @@ struct PlanInputs {
     };
     U64 token = 0, contentRevision = 0, ruleRevision = 0, mixOffset = 0;
     std::vector<ChoiceVersion> choices;
+    std::vector<std::pair<InstanceId, U64>> planned;
     std::vector<ChoiceInput> variables;
 };
 // Timed choices constrain the handoff itself, not the start of the fade.
@@ -256,7 +257,9 @@ VnResult ExtendBlend(const ReadContext&, const SelectionHistory&, TreePlan&, Con
                      InstanceId blend, U64 lead, bool first, U64& boundary);
 VnResult ResolveBlendExits(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service);
 VnResult RevisitQueue(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&,
-                      Service, InstanceId owner, InstanceId source, RowsView<Change> existing);
+                      Service, InstanceId owner, InstanceId source, RowsView<Change> existing, bool defer = false);
+VnResult RewindQueueDraw(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&,
+                         Service, InstanceId instance);
 VnResult Latest(const ReadContext&, const Instance& previous, Instance& current, bool& changed);
 inline bool HasLatest(const ReadContext& read) noexcept { return read.latestFrom || read.latest; }
 VnResult SelectTargetReader(const ReadContext&, U64 ownerClosureToken, PlayableRefV1&, ReadContext&, bool retained);
