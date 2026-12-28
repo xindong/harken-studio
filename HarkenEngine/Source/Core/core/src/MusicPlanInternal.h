@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <variant>
 
 namespace harken::music {
 namespace detail {
@@ -115,7 +116,7 @@ struct ResumePoint {
     Cursor cursor;
     std::shared_ptr<const Layout> partial{};
     ExitLead exitLead;
-    U64 onset = forever;
+    std::vector<Change> reserved;
 };
 struct Anchor {
     InstanceId id = 0;
@@ -256,7 +257,6 @@ VnResult LayoutTree(const ReadContext&, const Identity&, const SelectionHistory&
                     const TreePlan* plan = nullptr);
 VnResult Mount(const ReadContext&, const SelectionHistory&, const Layout&, const MountOptions&,
                TreePlan&, Continuation&, InstanceId& out);
-VnResult Finalize(TreePlan&, Service, std::shared_ptr<Continuation>);
 VnResult FinishPlanning(const ReadContext&, const SelectionHistory&, TreePlan&, Service,
                         std::shared_ptr<Continuation>, bool incremental = false);
 const SelectionHistory& ActiveHistory(const TreePlan&, const SelectionHistory&, std::optional<SelectionHistory>&);
@@ -270,7 +270,7 @@ VnResult RevisitQueue(const ReadContext&, const SelectionHistory&, TreePlan&, Co
 bool CanResumeLayout(const Layout&, const ReadContext&, const TreePlan&, const SelectionHistory&);
 VnResult RewindDraw(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&,
                     Service&, InstanceId instance, bool incremental);
-VnResult ContinueClip(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service&, bool);
+VnResult ContinueTarget(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service&, bool);
 VnResult Latest(const ReadContext&, const Instance& previous, Instance& current, bool& changed);
 inline bool HasLatest(const ReadContext& read) noexcept { return read.latestFrom || read.latest; }
 VnResult SelectTargetReader(const ReadContext&, U64 ownerClosureToken, PlayableRefV1&, ReadContext&, bool retained);
@@ -299,9 +299,17 @@ struct Continuation {
     struct ClipResume {
         detail::ClipPreview clip;
         bool retained;
-        std::shared_ptr<const detail::Layout> partial;
     };
-    std::optional<ClipResume> pendingClip;
+    struct LiveResume {
+        Change previous;
+        U32 row;
+        I64 position;
+    };
+    struct TargetResume {
+        std::variant<ClipResume, LiveResume> placement;
+        detail::Layout partial;
+    };
+    std::shared_ptr<const TargetResume> pendingTarget;
     std::shared_ptr<const detail::Layout> unfinished;
     U64 pausedAt = 0;
     struct Held {

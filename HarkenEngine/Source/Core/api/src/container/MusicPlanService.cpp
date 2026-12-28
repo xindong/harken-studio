@@ -1605,7 +1605,9 @@ VnResult ProveMedia(harken::Engine& engine, Tree& tree, Proposal& proposed, U64 
             });
         if (pending == proposed.plan.changes.end()) return VN_OK;
         proposed.refused.push_back(pending->attempt);
-        const auto restored = mu::WithdrawUnstarted(proposed.plan, pending->attempt, earliest, proposed.plan);
+        MusicInputs inputs(engine, tree, tree.transport.ToMixFrame(earliest));
+        const auto restored = mu::WithdrawUnstarted(inputs.Reader(), proposed.plan, pending->attempt, earliest,
+            engine.musicSession->history, proposed.plan);
         if (restored != VN_OK) return restored;
         proposed.rejected = false;
         proposed.rejectedOwner = 0;
@@ -2395,7 +2397,9 @@ void ReconcileWaiting(harken::Engine& engine, Tree& tree, Proposal& next, U64 no
 VnResult ApplyWithdrawal(harken::Engine& engine, harken::EnginePlayableServiceRow& row, Tree& tree,
     const mu::Attempt& attempt, U64 now, U64 earliest, mu::Withdrawal scope, Proposal* replacement) {
     Proposal restored;
-    const auto result = mu::WithdrawUnstarted(tree.plan, attempt, earliest, restored.plan, scope);
+    MusicInputs inputs(engine, tree, tree.transport.ToMixFrame(earliest));
+    const auto result = mu::WithdrawUnstarted(inputs.Reader(), tree.plan, attempt, earliest,
+        engine.musicSession->history, restored.plan, scope);
     if (result != VN_OK) return result;
     restored.through = std::min(tree.through, earliest);
     const auto adopted = AdoptProposal(engine, row, tree, restored, now);

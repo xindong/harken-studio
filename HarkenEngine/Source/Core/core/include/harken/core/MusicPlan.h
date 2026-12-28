@@ -301,8 +301,8 @@ VnResult Advance(const ReadContext&, const TreePlan&, Service, const SelectionHi
 VnResult AdvanceSource(const ReadContext&, const TreePlan&, const Motive&, const SelectionHistory&, TreePlan&) noexcept;
 VnResult Reconcile(const ReadContext&, const TreePlan&, const Motive&, const SelectionHistory&, TreePlan&) noexcept;
 enum class Withdrawal { EntireChange, UnheardTarget };
-VnResult WithdrawUnstarted(const TreePlan&, const Attempt&, U64 at, TreePlan&,
-                           Withdrawal = Withdrawal::EntireChange) noexcept;
+VnResult WithdrawUnstarted(const ReadContext&, const TreePlan&, const Attempt&, U64 at,
+                           const SelectionHistory&, TreePlan&, Withdrawal = Withdrawal::EntireChange) noexcept;
 VnResult ReconcileRevision(const ReadContext&, const TreePlan&, Service, const SelectionHistory&, TreePlan&) noexcept;
 struct MediaDeadline {
     // Logical frames. Decide by the earliest audible action before the

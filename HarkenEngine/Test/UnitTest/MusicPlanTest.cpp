@@ -2330,10 +2330,46 @@ TEST(MusicPlan, WithdrawDuringSuppressedPickupRejoinsItsPhaseAndCommitsTheChoice
         ASSERT_EQ(1u, history.committed.size());
         EXPECT_EQ(1u, history.committed.front().version);
         TreePlan rejected;
-        ASSERT_EQ(VN_OK, WithdrawUnstarted(held, held.changes.back().attempt, at, rejected));
+        ASSERT_EQ(VN_OK, WithdrawUnstarted(read, held, held.changes.back().attempt, at, {}, rejected));
         ASSERT_EQ(1u, rejected.selections.size());
         EXPECT_EQ(at, rejected.selections.front().start);
     }
+}
+
+TEST(MusicPlan, WithdrawAfterPauseRestoresThePickupOnTheMovedTimeline) {
+    Score s;
+    const auto source = s.Part(2);
+    const auto next = s.Group(Mode::Single, {s.Part(2, .5), s.Part(2, .5)});
+    auto join = Switch(ExitAt::ExitPoint, EnterAt::EntryPoint, 0, 1);
+    join.fadeIn = {1, absent, -Ns(.5), 500000000};
+    const auto queue = s.Group(Mode::Queue, {source, next}, {join, Rule{}});
+    const auto root = s.Group(Mode::Match, {queue, s.Part(8)});
+    TreePlan p;
+    auto request = s.Start(root, .125);
+    request.service.instances = 32;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+    Played(p, .25);
+    s.values[0] = 1;
+    ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, {{At(.25), At(.375), forever, 32}, At(.25), At(.25)}, {}, p));
+    ASSERT_TRUE(p.selections.empty());
+    ASSERT_FALSE(p.changes.empty());
+    const auto old = p.changes.back().attempt;
+    ASSERT_EQ(VN_OK, Pause(p, At(.25), p));
+    ASSERT_EQ(VN_OK, Resume(p, At(1.25), p));
+    ASSERT_EQ(VN_OK, WithdrawUnstarted(s.Read(), p, old, At(1.3), {}, p));
+    ASSERT_EQ(1u, p.selections.size());
+    EXPECT_EQ(At(2.5), p.selections.front().start);
+    EXPECT_EQ(At(2.5), p.selections.front().mixFrame);
+    const auto leaf = std::find_if(p.leaves.begin(), p.leaves.end(), [](const auto& item) {
+        return item.need.leaf.sound.low == 2;
+    });
+    ASSERT_NE(p.leaves.end(), leaf);
+    EXPECT_EQ((MixWindow{At(2.5), At(5)}), leaf->need.required);
+    EXPECT_EQ(At(2.5), leaf->need.source.absoluteLogicalStartFrame);
+    EXPECT_FLOAT_EQ(.5f, EvaluateGain(*leaf, At(2.75)));
+    EXPECT_TRUE(std::any_of(p.events.begin(), p.events.end(), [&](const auto& event) {
+        return event.kind == EventKind::Start && event.instance == leaf->need.instance && event.frame == At(2.5);
+    }));
 }
 
 TEST(MusicPlan, WithdrawAfterTheSuppressedPickupClipEndsWaitsForTheBody) {
@@ -3361,7 +3397,18 @@ TEST(MusicSelection, LiveHandoffsUseAudibleOrderAndKeepTheirCutsAndFades) {
             if (e.kind == EventKind::Withdraw) AbandonSelections(e.attempt, h);
         ASSERT_EQ(VN_OK, ReserveSelections(p, h));
 
-        // Withdrawing the earlier choice gives the later target the first row again.
+        // A media refusal and a superseding write must release the same draw.
+        const auto earlyAttempt = p.selections.front().attempt;
+        for (auto scope : {Withdrawal::EntireChange, Withdrawal::UnheardTarget}) {
+            auto pending = h;
+            TreePlan restored;
+            ASSERT_EQ(VN_OK, WithdrawUnstarted(s.Read(), p, earlyAttempt, At(.75), h, restored, scope));
+            ASSERT_EQ(1u, restored.selections.size());
+            EXPECT_EQ(0u, restored.selections.front().row);
+            EXPECT_EQ(At(2), restored.selections.front().start);
+            AbandonSelections(earlyAttempt, pending);
+            EXPECT_EQ(VN_OK, ReserveSelections(restored, pending));
+        }
         s.values[1] = 0;
         ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, m, h, p));
         ASSERT_EQ(1u, p.selections.size());
@@ -3370,6 +3417,72 @@ TEST(MusicSelection, LiveHandoffsUseAudibleOrderAndKeepTheirCutsAndFades) {
         EXPECT_EQ(0u, p.selections.front().expectedVersion);
         for (const auto& e : p.events)
             if (e.kind == EventKind::Withdraw) AbandonSelections(e.attempt, h);
+        EXPECT_EQ(VN_OK, ReserveSelections(p, h));
+    }
+}
+
+TEST(MusicSelection, LiveTargetYieldsToTheRollingQueueAndResumesWithinBudget) {
+    for (const bool pickup : {false, true})
+    for (const bool bounded : {false, true})
+    for (const bool pause : {false, true}) {
+        SCOPED_TRACE(pause);
+        SCOPED_TRACE(pickup);
+        SCOPED_TRACE(bounded);
+        Score s;
+        const auto single = pickup ? s.Group(Mode::Single, {s.Part(1), s.Part(1, .25)})
+                                   : s.Group(Mode::Single, {s.Sound(1), s.Sound(1)});
+        auto rule = Switch(ExitAt::NextMeasure, bounded ? EnterAt::SamePosition : EnterAt::EntryPoint);
+        rule.preEntry = 1;
+        const auto live = s.Group(Mode::Match, {s.Part(8), single}, {rule});
+        const auto queue = s.Group(Mode::Queue, {s.Sound(.5), s.Sound(.5), single});
+        const auto root = s.Lane(live, 0, 4, 4, false);
+        s.children.push_back({1, queue});
+        s.nodes.back().children.count = 2;
+        auto clip = s.clips.back();
+        clip.childOrdinal = clip.occurrenceOrdinal = clip.placementOrdinal = 1;
+        clip.clipId.low = s.clips.size() + 1;
+        s.clips.push_back(clip);
+        s.tracks.back().clips.count = 2;
+        SelectionHistory h;
+        TreePlan p;
+        auto request = s.Start(root, .2);
+        if (bounded) request.service.leaves = 12;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, h, p));
+        StartedThrough(p, 1, h);
+        s.values[0] = 1;
+        Motive m;
+        m.service = request.service;
+        m.service.now = m.received = m.due = At(.25);
+        m.service.through = At(.4);
+        ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, m, h, p));
+        ASSERT_EQ(1u, p.selections.size());
+        ASSERT_EQ(At(2), p.selections.front().start);
+        auto step = m.service;
+        step.work = 1;
+        step.through = At(3);
+        const auto original = p.leaves.front().need.instance;
+        U64 offset = 0;
+        for (int i = 0; i < 128; ++i) {
+            if (pause && !offset && p.selections.size() == 1 && p.selections.front().start == At(1)) {
+                offset = At(1);
+                ASSERT_EQ(VN_OK, Pause(p, step.now, p));
+                step.now += offset;
+                step.through += offset;
+                ASSERT_EQ(VN_OK, Resume(p, step.now, p));
+            }
+            const auto reads = s.soundReads;
+            ASSERT_EQ(VN_OK, Advance(s.Read(), p, step, h, p));
+            EXPECT_LE(s.soundReads - reads, 1u);
+            if (!p.moreWork) break;
+        }
+        ASSERT_FALSE(p.moreWork);
+        ASSERT_EQ(2u, p.selections.size());
+        EXPECT_EQ(pause, offset != 0);
+        EXPECT_EQ(offset + At(1), p.selections[0].start);
+        EXPECT_EQ(0u, p.selections[0].row);
+        EXPECT_EQ(offset + At(pickup ? 1.75 : 2), p.selections[1].start);
+        EXPECT_EQ(1u, p.selections[1].row);
+        EXPECT_EQ(original, p.leaves.front().need.instance);
         EXPECT_EQ(VN_OK, ReserveSelections(p, h));
     }
 }
@@ -3841,11 +3954,21 @@ PlayableRefV1 OverlappingQueues(Score& s, U32 count) {
 TEST(MusicSelection, PausingDuringReorderMovesThePendingDrawWithItsQueue) {
     Score s;
     const auto root = OverlappingQueues(s, 2);
+    s.rules.push_back(Switch(ExitAt::ExitPoint, EnterAt::EntryPoint, 1, 2));
+    s.rules.front().fadeOut = {1, absent, -Ns(.1), 100000000};
+    s.rules.push_back({.stableRuleOrdinal = 1});
+    s.containers.back().rules = {0, 2};
     TreePlan p;
     ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, .05), {}, p));
     ASSERT_EQ(VN_OK, Advance(s.Read(), p, {0, At(.15)}, {}, p));
     ASSERT_EQ(5u, p.selections.size());
     ASSERT_EQ(At(.5), p.selections.back().start);
+    const auto original = std::find_if(p.changes.begin(), p.changes.end(), [&](const auto& c) {
+        return c.attempt == p.selections.back().attempt;
+    });
+    ASSERT_NE(p.changes.end(), original);
+    const auto attempt = original->attempt;
+    const auto* rule = original->rule.rule;
     for (int i = 0; i < 64 && p.selections.back().start != At(.4); ++i)
         ASSERT_EQ(VN_OK, Advance(s.Read(), p, {0, At(.55), 1}, {}, p));
     ASSERT_TRUE(p.moreWork);
@@ -3853,14 +3976,26 @@ TEST(MusicSelection, PausingDuringReorderMovesThePendingDrawWithItsQueue) {
     ASSERT_EQ(At(.4), p.selections.back().start);
     ASSERT_EQ(VN_OK, Pause(p, 0, p));
     ASSERT_EQ(VN_OK, Resume(p, At(1), p));
+    auto updated = s;
+    updated.revision = 2;
+    updated.rules.front().fadeOut = {};
     for (int i = 0; i < 64 && p.moreWork; ++i)
-        ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(1), At(1.55), 1}, {}, p));
+        ASSERT_EQ(VN_OK, Advance(Revised(updated), p, {At(1), At(1.55), 1}, {}, p));
     ASSERT_FALSE(p.moreWork);
     ASSERT_EQ(6u, p.selections.size());
     EXPECT_EQ(At(1.4), p.selections[4].start);
     EXPECT_EQ(0u, p.selections[4].row);
     EXPECT_EQ(At(1.5), p.selections[5].start);
     EXPECT_EQ(1u, p.selections[5].row);
+    const auto current = std::find_if(p.changes.begin(), p.changes.end(), [&](const auto& c) {
+        return c.attempt == p.selections.back().attempt;
+    });
+    ASSERT_NE(p.changes.end(), current);
+    EXPECT_EQ(attempt.op, current->attempt.op);
+    EXPECT_EQ(attempt.attempt + 1, current->attempt.attempt);
+    EXPECT_EQ(rule, current->rule.rule);
+    EXPECT_EQ(At(1.5), current->sync);
+    EXPECT_EQ(At(1.4), current->firstExecution);
     SelectionHistory history;
     EXPECT_EQ(VN_OK, ReserveSelections(p, history));
 }

@@ -627,7 +627,10 @@ VnResult Join(const ReadContext& read, Draft& owner, Draft* old, Draft* target,
         const auto& original = layout.reserved[layout.upcoming++];
         if (layout.upcoming == 1 && old) motive = std::max(motive, Limit(layout.now));
         if (original.from == from && original.to == to) {
-            if (layout.upcoming == 1 && original.sync >= layout.now) retained = &original;
+            // A pending descendant can reserve the operation before the
+            // source has a finite exit. Only an actual sync can delay it.
+            if (layout.upcoming == 1 && original.sync != forever && original.sync >= layout.now)
+                retained = &original;
             t.replacement = original.attempt;
             ++t.replacement.attempt;
             t.replacement.contentRevision = read.contentRevision;
@@ -1570,6 +1573,8 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
             if (nodes[last].exit.frame == INT64_MAX) next = nodes[last].exit;
             else if (!Add(options.anchor, nodes[last].exit, next)) return VN_INVALID_ARG;
             auto& queue = c.queues.emplace_back(placed.id, positions[last].id, next, *d.pending);
+            if (!k && layout.upcoming < layout.reserved.size())
+                queue.reserved.assign(layout.reserved.begin() + layout.upcoming, layout.reserved.end());
             const auto owner = Find(p, placed.id);
             if (owner->parent && owner->end != EndKind::Continuous) {
                 queue.exitLead = d.exitLead;
@@ -1650,9 +1655,9 @@ VnResult HoldBeyondCut(TreePlan& plan, Continuation& c, const Attempt& by, Insta
     return VN_OK;
 }
 
-VnResult Finalize(TreePlan& p, Service service, std::shared_ptr<Continuation> c) {
+static VnResult Finalize(TreePlan& p, std::shared_ptr<Continuation> c) {
     if (const auto rc = RebaseSelectionClock(p, p.origin.identity.mixOffset); rc != VN_OK) return rc;
-    p.origin.service = service;
+    const auto& service = p.origin.service;
     p.continuation = std::move(c);
     std::stable_sort(p.events.begin(), p.events.end(), [](const auto& a, const auto& b) {
         if (a.frame != b.frame) return a.frame < b.frame;
@@ -1899,8 +1904,7 @@ VnResult ExtendTrack(const ReadContext& read, const SelectionHistory& history, T
 }
 
 VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& plan, Continuation& c,
-                     Service& service, ResumePoint resume, RowsView<Change> existing = {}, bool reselect = false,
-                     bool incremental = false) {
+                     Service& service, ResumePoint resume, bool reselect = false, bool incremental = false) {
     const auto owner = Find(plan, resume.owner), previous = Find(plan, resume.previous);
     const auto* anchor = GetAnchor(c, resume.owner);
     const auto* prior = GetAnchor(c, resume.previous);
@@ -1929,7 +1933,11 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
         // this pass unchanged and catch up from its mounted cursors.
         if (layout.through < Limit(service.through)) plan.moreWork = true;
     } else {
-        layout.reserved.assign(existing.begin(), existing.end());
+        // The handoff, including the winning rule, survives slicing and
+        // hot reload. Its lock is also the clock for reselecting the row.
+        const auto onset = reselect || resume.reserved.empty() ? forever : resume.reserved.front().lock;
+        if (incremental && service.work != forever) layout.reserved = resume.reserved;
+        else layout.reserved = std::move(resume.reserved);
         layout.now = service.now;
         layout.first = Limit(service.now);
         layout.through = Limit(service.through);
@@ -1970,7 +1978,7 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
         w.initialized = true;
         w.previous = 1;
         w.next = resume.next;
-        if (resume.onset != forever) layout.handoff = {w.next.frame, resume.onset};
+        if (onset != forever) layout.handoff = {w.next.frame, onset};
         if (incremental && service.work != forever) w.queue = resume.cursor;
         else w.queue = std::move(resume.cursor);
         // The cursor owns the repeat and list position. Selection memory is
@@ -1981,7 +1989,7 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
                 root.projectedAt = start;
                 const auto at = Ticket(plan.origin.identity, start, plan.nextInstance);
                 w.queue->lottery = ProjectPlan(plan, current.node, history, at);
-                if (resume.onset != forever) {
+                if (onset != forever) {
                     const auto first = SelectionWindowStart(plan, history, w.queue->lottery.key, start);
                     root.floor = std::max(root.floor, Limit(first));
                 }
@@ -2139,6 +2147,8 @@ VnResult RevisitQueue(const ReadContext& read, const SelectionHistory& history, 
     const auto until = std::min(stop, anchor->advanceUntil);
     const auto firstNew = p.nextInstance;
     std::erase_if(c.queues, [owner](const auto& q) { return q.owner == owner; });
+    ResumePoint resume{owner, source, exit, std::move(cursor)};
+    resume.reserved.assign(existing.begin(), existing.end());
     if (exit.frame == INT64_MAX) {
         // No finite seam exists yet. A lazy child may finish on a later
         // Advance, while an infinite one can become finite on reselection.
@@ -2147,7 +2157,7 @@ VnResult RevisitQueue(const ReadContext& read, const SelectionHistory& history, 
         const auto kind = prior->end;
         if (kind == EndKind::Unknown || std::any_of(c.queues.begin(), c.queues.end(),
                 [&](const auto& q) { return Under(p, q.owner, source); }))
-            c.queues.push_back({owner, source, exit, std::move(cursor)});
+            c.queues.push_back(std::move(resume));
         BoundOwner(p, c, owner, kind, exit, exit);
         return hold ? HoldBeyondCut(p, c, *hold, owner, firstNew, stop) : VN_OK;
     }
@@ -2160,14 +2170,12 @@ VnResult RevisitQueue(const ReadContext& read, const SelectionHistory& history, 
         return e.instance == owner && e.attempt == attempt &&
                (e.kind == EventKind::End || e.kind == EventKind::HardStop);
     });
-    ResumePoint resume{owner, source, exit, std::move(cursor)};
     if (defer) {
-        if (!existing.empty()) resume.onset = existing.front().lock;
         c.queues.push_back(std::move(resume));
         return VN_OK;
     }
     if (const auto rc = RefreshExit(read, history, p, c, service, resume, false); rc != VN_OK) return rc;
-    const auto rc = ExtendQueue(read, history, p, c, service, std::move(resume), existing, true);
+    const auto rc = ExtendQueue(read, history, p, c, service, std::move(resume), true);
     if (rc != VN_OK || !hold) return rc;
     return HoldBeyondCut(p, c, *hold, owner, firstNew, stop, exit.frame >= Limit(until));
 }
@@ -2324,7 +2332,7 @@ static VnResult GrowQueues(const ReadContext& read, const SelectionHistory& hist
             c.queues.push_back(std::move(queue));
             continue;
         }
-        const auto rc = ExtendQueue(read, history, plan, c, service, std::move(queue), {}, false, incremental);
+        const auto rc = ExtendQueue(read, history, plan, c, service, std::move(queue), false, incremental);
         if (rc != VN_OK) return rc;
     }
     return VN_OK;
@@ -2336,9 +2344,9 @@ static VnResult GrowQueues(const ReadContext& read, const SelectionHistory& hist
 static VnResult OrderDraws(const ReadContext& read, const SelectionHistory& history, TreePlan& plan,
                            Continuation& c, Service& service, bool incremental) {
     auto& draws = plan.selections;
-    if (c.pendingClip) {
-        const auto rc = ContinueClip(read, history, plan, c, service, incremental);
-        if (rc != VN_OK || c.pendingClip) return rc;
+    if (c.pendingTarget) {
+        const auto rc = ContinueTarget(read, history, plan, c, service, incremental);
+        if (rc != VN_OK || c.pendingTarget) return rc;
         c.checkDraws = true;
     }
     while (c.checkDraws) {
@@ -2353,8 +2361,12 @@ static VnResult OrderDraws(const ReadContext& read, const SelectionHistory& hist
         const auto& active = ActiveHistory(plan, history, trial);
         for (const auto& draw : draws) {
             if (!StaleChoice(plan, active, draw)) continue;
+            if (incremental && !service.work) {
+                plan.moreWork = c.checkDraws = true;
+                return VN_OK;
+            }
             const auto rc = RewindDraw(read, active, plan, c, service, draw.instance, incremental);
-            if (rc != VN_OK || c.pendingClip) return rc;
+            if (rc != VN_OK || c.pendingTarget) return rc;
             if (changed()) break;
         }
         if (!changed()) break;
@@ -2374,7 +2386,7 @@ VnResult FinishPlanning(const ReadContext& read, const SelectionHistory& history
         const auto rc = OrderDraws(read, history, p, *c, budget, incremental);
         if (rc != VN_OK) return rc;
     }
-    return Finalize(p, p.origin.service, std::move(c));
+    return Finalize(p, std::move(c));
 }
 
 static bool HasInfiniteRepeat(const ReadContext& read, const SelectionHistory& history, const TreePlan& plan,
@@ -2585,21 +2597,24 @@ VnResult Resume(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
         shift(i.hardEnd);
         if (!Translate(moved, i.entry, i.entry)) return VN_INVALID_ARG;
     }
-    for (auto& leaf : next.leaves) {
+    const auto shiftLeaf = [&](PlannedLeaf& leaf) {
         shift(leaf.need.required.first);
         shift(leaf.need.required.last);
         shift(leaf.originalLast);
         shift(leaf.hardEnd);
         shift(leaf.need.source.absoluteLogicalStartFrame);
-        for (auto& g : leaf.gains) if (!Translate(moved, g)) return VN_INVALID_ARG;
-    }
-    for (auto& change : next.changes) {
+        for (auto& g : leaf.gains) if (!Translate(moved, g)) return false;
+        return true;
+    };
+    for (auto& leaf : next.leaves) if (!shiftLeaf(leaf)) return VN_INVALID_ARG;
+    const auto shiftChange = [&](Change& change) {
         shift(change.firstExecution);
         shift(change.lock);
         shift(change.sync);
         shift(change.sourceEnd);
         shift(change.hardEnd);
-    }
+    };
+    for (auto& change : next.changes) shiftChange(change);
     for (auto& ticket : next.selections) shift(ticket.start);
     if (const auto rc = RebaseSelectionClock(next, next.origin.identity.mixOffset); rc != VN_OK) return rc;
     for (auto& event : next.events) shift(event.frame);
@@ -2619,16 +2634,36 @@ VnResult Resume(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
         return true;
     };
     if (offset) {
+        // A reversible cut can restore these events and leaves after resume.
+        for (auto& held : c->held) {
+            for (auto& prior : held.prior) {
+                shift(prior.last);
+                shift(prior.advanceUntil);
+            }
+            for (auto& event : held.events) shift(event.frame);
+            for (auto& leaf : held.leaves) if (!shiftLeaf(leaf)) return VN_INVALID_ARG;
+            for (auto& ticket : held.selections) shift(ticket.start);
+        }
         c->unfinished.reset();
         for (auto& clip : c->emptyClips) if (!shiftClip(clip)) return VN_INVALID_ARG;
-        if (c->pendingClip) {
-            if (!shiftClip(c->pendingClip->clip)) return VN_INVALID_ARG;
-            c->pendingClip->partial.reset();
+        if (c->pendingTarget) {
+            auto pending = std::make_shared<Continuation::TargetResume>(
+                Continuation::TargetResume{c->pendingTarget->placement, {}});
+            if (auto* fixed = std::get_if<Continuation::ClipResume>(&pending->placement)) {
+                if (!shiftClip(fixed->clip)) return VN_INVALID_ARG;
+            } else shiftChange(std::get<Continuation::LiveResume>(pending->placement).previous);
+            c->pendingTarget = std::move(pending);
         }
     }
     for (auto& q : c->queues) {
         if (q.next.frame != INT64_MAX && !Add(q.next, moved, q.next)) return VN_INVALID_ARG;
-        shift(q.onset);
+        for (auto& change : q.reserved) {
+            shiftChange(change);
+            // Queue motives follow the transport, unlike external writes.
+            shift(change.received);
+            shift(change.due);
+            shift(change.decided);
+        }
         // Rolling drafts use absolute frames. Rebuild from the translated
         // published cursor instead of moving a second, private timeline.
         if (offset) {

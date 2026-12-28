@@ -136,8 +136,9 @@ VnResult FirstSection(const Layout& layout, U64& exit, std::vector<std::size_t>&
 }
 
 VnResult TargetLayout(const ReadContext& read, const SelectionHistory& history, const TreePlan& p,
-                      const Continuation& c, const Instance& owner, Endpoint target, U32 row, Service service,
+                      const Continuation& c, const Instance& owner, Endpoint target, U32 row, Service& service,
                       I64 position, Layout& layout, I64 first = INT64_MIN, U64 start = forever) {
+    if (!layout.nodes.empty()) return LayoutTree(read, p.origin.identity, history, layout, service, &p);
     const auto* child = FindChild(*owner.node.program, *owner.node.handle, target.childOrdinal);
     if (!child) return VN_BAD_PACK;
     layout.path = Path(p, c, owner.id);
@@ -404,8 +405,15 @@ static void ContinueFade(TreePlan& plan, Continuation& c, const Change& change, 
     });
 }
 
+struct LiveSlice {
+    Service& budget;
+    const Change& previous;
+    const Continuation::TargetResume* saved;
+};
+
 struct TargetWindow {
     U32 row;
+    LiveSlice* slice = nullptr;
     Layout tree;
     U64 exit = forever;
     std::vector<std::size_t> locks;
@@ -435,9 +443,22 @@ struct TargetWindow {
         I64 at = stem || change.requestedEnter == EnterAt::SamePosition ? offset.frame : 0;
         auto build = [&](Layout& layout, Service service, I64 entry, I64 first) {
             auto targetRead = grid.read;
-            targetRead.choiceInputs = &change.inputs;
+            targetRead.choiceInputs = slice ? &layout.inputs.variables : &change.inputs;
+            if (slice) service.work = slice->budget.work;
             const auto rc = TargetLayout(targetRead, grid.history, grid.plan, grid.continuation, grid.owner,
                                          change.to, row, service, entry, layout, first, change.sync);
+            if (slice) {
+                slice->budget.work = service.work;
+                if (rc == VN_BACKPRESSURE && layout.workExhausted) {
+                    grid.continuation.pendingTarget = std::make_shared<Continuation::TargetResume>(
+                        Continuation::TargetResume{Continuation::LiveResume{slice->previous, row, entry},
+                                                   std::move(layout)});
+                    grid.plan.moreWork = true;
+                    return rc;
+                }
+                const auto& observed = layout.inputs.variables;
+                change.inputs.insert(change.inputs.end(), observed.begin(), observed.end());
+            }
             if (rc != VN_OK) {
                 if (grid.read.unavailableTarget) *grid.read.unavailableTarget = change;
                 return rc;
@@ -445,12 +466,32 @@ struct TargetWindow {
             locks.clear();
             return FirstSection(layout, exit, locks);
         };
+        const Layout* bounds = nullptr;
+        if (slice && slice->saved) {
+            const auto& saved = *slice->saved;
+            slice->saved = nullptr;
+            const auto& draft = saved.partial;
+            if (!draft.nodes.empty() && draft.now >= change.sync &&
+                CanResumeLayout(draft, grid.read, grid.plan, grid.history)) {
+                if (draft.boundsOnly) bounds = &draft;
+                else {
+                    tree = draft;
+                    position = std::get<Continuation::LiveResume>(saved.placement).position;
+                    if (tree.handoff) onset = tree.handoff->onset;
+                    change.sync = tree.now;
+                    if (tree.through - std::max<I64>(0, position) < Limit(grid.service.through - grid.service.now))
+                        grid.plan.moreWork = true;
+                    return build(tree, grid.service, position, tree.first);
+                }
+            }
+        }
         if (bounded && at > 0 && !stem) {
             // A short first section falls back to Entry, even if a Queue
             // repeats forever. Resolve authored bounds without walking all
             // its clips or predicting repetitions up to the source position.
             if (tree.nodes.empty()) {
                 Layout probe;
+                if (bounds) probe = *bounds;
                 probe.boundsOnly = true;
                 auto service = grid.service;
                 service.through = service.now;
@@ -805,8 +846,12 @@ VnResult Cancel(TreePlan& p, Continuation& c, const Change& change, U64 now) {
         if (const auto rc = RejoinHeld(p, c, held, now); rc != VN_OK) return rc;
         for (auto& leaf : held.leaves) p.leaves.push_back(std::move(leaf));
         for (auto& event : held.events) p.events.push_back(event);
-        c.checkDraws |= !held.selections.empty();
-        for (auto& selection : held.selections) p.selections.push_back(std::move(selection));
+        if (!held.selections.empty()) {
+            for (auto& selection : held.selections) p.selections.push_back(std::move(selection));
+            // A pause or late rejoin can move the restored draws across a reset.
+            if (const auto rc = RebaseSelectionClock(p, p.origin.identity.mixOffset); rc != VN_OK) return rc;
+            c.checkDraws = true;
+        }
     }
     bool restoring = false;
     const auto restore = [&](std::vector<GainWindow>& gains) {
@@ -989,7 +1034,8 @@ bool FollowsSoundExit(const TreePlan& before, const Change& change, InstanceId i
 
 VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Continuation& c,
                  const Instance& owner, Endpoint target, U32 row, const Motive& motive,
-                 const Change* replacing = nullptr, U64 readyAt = 0, const TreePlan* before = nullptr) {
+                 const Change* replacing = nullptr, U64 readyAt = 0, const TreePlan* before = nullptr,
+                 LiveSlice* slice = nullptr) {
     const auto earliest = std::max({motive.service.now, motive.due, motive.immutableThroughExclusive, readyAt});
     if (earliest > INT64_MAX || earliest >= owner.window.last) return VN_OK;
     const bool stem = owner.role == Role::Stem;
@@ -1111,7 +1157,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     }
     if (replacing && change.sync != movedExit && replacing->sync != forever && replacing->sync >= earliest)
         change.sync = replacing->sync;
-    TargetWindow preview{row};
+    TargetWindow preview{row, slice};
     preview.originalInputs = change.inputs.size();
     if (const auto rc = preview.Refresh(grid, section, change); rc != VN_OK) return rc;
     const auto& targetTree = preview.tree;
@@ -1179,15 +1225,21 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
 // The old handoff owns the source cut, rule and sync. Copy both records
 // before withdrawal removes the preview and invalidates instance iterators.
 VnResult ReplaceLive(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
-                     Continuation& c, Service service, Instance owner, Change previous, U32 row) {
+                     Continuation& c, Service& service, Instance owner, Change previous, U32 row,
+                     bool incremental = false, const Continuation::TargetResume* saved = nullptr) {
     Motive original;
     original.service = service;
     original.received = previous.received;
     original.due = previous.due;
     original.immutableThroughExclusive = previous.immutableThroughExclusive;
     original.physical = previous.physical;
-    if (const auto rc = Cancel(p, c, previous, service.now); rc != VN_OK) return rc;
-    return Prepare(read, history, p, c, owner, previous.to, row, original, &previous);
+    if (!saved) {
+        if (const auto rc = Cancel(p, c, previous, service.now); rc != VN_OK) return rc;
+    }
+    LiveSlice slice{service, previous, saved};
+    const auto rc = Prepare(read, history, p, c, owner, previous.to, row, original, &previous, 0, nullptr,
+                            incremental ? &slice : nullptr);
+    return rc == VN_BACKPRESSURE && c.pendingTarget ? VN_OK : rc;
 }
 
 VnResult Blend(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
@@ -1242,13 +1294,14 @@ VnResult Blend(const ReadContext& read, const SelectionHistory& history, TreePla
     }
     if (!live) return VN_OK;
     std::vector<U32> active;
+    auto service = motive.service;
     for (const auto& weight : grid) {
         if (weight.weight <= 0) continue;
         active.push_back(weight.childStableOrdinal);
         if (std::find(previous.begin(), previous.end(), weight.childStableOrdinal) != previous.end()) continue;
         Layout layout;
         const auto rc = TargetLayout(read, history, p, c, owner, ChildEnd(weight.childStableOrdinal),
-                                     weight.stableRowOrdinal, motive.service, 0, layout);
+                                     weight.stableRowOrdinal, service, 0, layout);
         if (rc != VN_OK) return rc;
         MountOptions options;
         options.parent = owner.id;
@@ -1273,7 +1326,7 @@ VnResult Blend(const ReadContext& read, const SelectionHistory& history, TreePla
 
 VnResult RemountClip(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Continuation& c,
                      Service& service, const ClipPreview& clip, InstanceId previous,
-                     bool incremental = false, const Continuation::ClipResume* resume = nullptr) {
+                     bool incremental = false, const Continuation::TargetResume* resume = nullptr) {
     const auto parent = Find(p, clip.parent);
     if (parent == p.instances.end()) return VN_OK;
     const auto* carrier = GetAnchor(c, clip.parent);
@@ -1289,7 +1342,8 @@ VnResult RemountClip(const ReadContext& read, const SelectionHistory& history, T
                         std::min(hold ? carrier->naturalEnd : stop, clip.hardEnd)};
     if (placement.window.first >= placement.window.last) return VN_OK;
     placement.gains = carrier->inherited;
-    const bool retained = carrier->retained || (previous && Retained(c, previous)) || (resume && resume->retained);
+    const bool retained = carrier->retained || (previous && Retained(c, previous)) ||
+        (resume && std::get<Continuation::ClipResume>(resume->placement).retained);
     if (previous) {
         Change replaced;
         replaced.target = previous;
@@ -1302,8 +1356,8 @@ VnResult RemountClip(const ReadContext& read, const SelectionHistory& history, T
     std::optional<SelectionHistory> trial;
     const auto& active = ActiveHistory(p, history, trial);
     Layout layout;
-    if (resume && resume->partial && CanResumeLayout(*resume->partial, read, p, active)) {
-        layout = *resume->partial;
+    if (resume && !resume->partial.nodes.empty() && CanResumeLayout(resume->partial, read, p, active)) {
+        layout = resume->partial;
         if (layout.through < Limit(service.through)) p.moreWork = true;
     } else {
         layout.path = Path(p, c, clip.parent);
@@ -1325,7 +1379,8 @@ VnResult RemountClip(const ReadContext& read, const SelectionHistory& history, T
     }
     const auto rc = LayoutTree(read, p.origin.identity, active, layout, service, &p);
     if (incremental && rc == VN_BACKPRESSURE && layout.workExhausted) {
-        c.pendingClip = Continuation::ClipResume{clip, retained, std::make_shared<Layout>(std::move(layout))};
+        c.pendingTarget = std::make_shared<Continuation::TargetResume>(
+            Continuation::TargetResume{Continuation::ClipResume{clip, retained}, std::move(layout)});
         p.moreWork = true;
         return VN_OK;
     }
@@ -1648,11 +1703,15 @@ const SelectionHistory& detail::ActiveHistory(const TreePlan& p, const Selection
     return trial ? *trial : history;
 }
 
-VnResult detail::ContinueClip(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
-                              Continuation& c, Service& service, bool incremental) {
-    auto pending = std::move(*c.pendingClip);
-    c.pendingClip.reset();
-    return RemountClip(read, history, p, c, service, pending.clip, 0, incremental, &pending);
+VnResult detail::ContinueTarget(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
+                                Continuation& c, Service& service, bool incremental) {
+    const auto pending = std::move(c.pendingTarget);
+    if (const auto* fixed = std::get_if<Continuation::ClipResume>(&pending->placement))
+        return RemountClip(read, history, p, c, service, fixed->clip, 0, incremental, pending.get());
+    const auto& live = std::get<Continuation::LiveResume>(pending->placement);
+    const auto owner = Find(p, live.previous.attempt.op.owner);
+    if (owner == p.instances.end()) return VN_OK;
+    return ReplaceLive(read, history, p, c, service, *owner, live.previous, live.row, incremental, pending.get());
 }
 
 VnResult detail::RewindDraw(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
@@ -1671,7 +1730,7 @@ VnResult detail::RewindDraw(const ReadContext& read, const SelectionHistory& his
         });
         if (seam == p.changes.end()) continue;
         if (!parent->schedulesRows)
-            return ReplaceLive(read, history, p, c, service, *parent, *seam, child->row);
+            return ReplaceLive(read, history, p, c, service, *parent, *seam, child->row, incremental);
         if (!seam->source) continue;
         Motive motive;
         motive.service = service;
@@ -1707,8 +1766,8 @@ VnResult detail::ResolveBlendExits(const ReadContext& read, const SelectionHisto
     return VN_OK;
 }
 
-VnResult WithdrawUnstarted(const TreePlan& plan, const Attempt& attempt, U64 at, TreePlan& out,
-                           Withdrawal scope) noexcept try {
+VnResult WithdrawUnstarted(const ReadContext& read, const TreePlan& plan, const Attempt& attempt, U64 at,
+                           const SelectionHistory& history, TreePlan& out, Withdrawal scope) noexcept try {
     if (!plan.continuation || plan.paused || plan.moreWork || at > INT64_MAX) return VN_INVALID_ARG;
     const auto pending = std::find_if(plan.changes.begin(), plan.changes.end(), [&](const auto& change) {
         return change.attempt == attempt && !Started(change) && !Cancelled(change);
@@ -1726,7 +1785,10 @@ VnResult WithdrawUnstarted(const TreePlan& plan, const Attempt& attempt, U64 at,
             std::erase_if(change.locked, [&](auto id) { return Find(next, id) == next.instances.end(); });
         }
     } else if (const auto rc = Cancel(next, *c, *pending, at); rc != VN_OK) return rc;
-    const auto status = detail::Finalize(next, plan.origin.service, std::move(c));
+    auto service = plan.origin.service;
+    service.now = std::max(service.now, at);
+    service.through = std::max(service.through, service.now);
+    const auto status = detail::FinishPlanning(read, history, next, service, std::move(c));
     if (status == VN_OK) out = std::move(next);
     return status;
 } catch (...) { return VN_OUT_OF_MEMORY; }
