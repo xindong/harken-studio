@@ -365,6 +365,80 @@ TEST(MusicLocate, AnInfiniteRowNeverNeedsItsParentsExitForecast) {
     EXPECT_LE(s.soundReads, 4u);
 }
 
+TEST(MusicLocate, NestedInfiniteQueuesDoNotPassOuterLeadToTheirChildren) {
+    for (bool row : {false, true}) {
+        SCOPED_TRACE(row);
+        Score s;
+        const auto inner = s.Group(Mode::Queue, {s.Sound(.1)});
+        s.rows.back().repeat.total = 1000;
+        const auto middle = s.Group(Mode::Queue, {inner});
+        if (row) s.rows.back().repeat.infinite = 1;
+        else s.containers.back().queueLoop.infinite = 1;
+        const auto root = s.Group(Mode::Queue, {middle, s.Sound(1)}, {
+            {.fadeOut = {.enabled = 1, .offsetNs = -Ns(10), .durationNs = 100000000}}});
+        auto request = s.Start(root, .15);
+        request.service.leaves = 4;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+        EXPECT_LE(s.soundReads, 4u);
+    }
+}
+
+TEST(MusicLocate, InfiniteQueueStillPreparesItsOwnEarlyFade) {
+    Score s;
+    const auto inner = s.Group(Mode::Queue, {s.Sound(.1)});
+    s.rows.back().repeat.total = 10;
+    const auto middle = s.Group(Mode::Queue, {inner, s.Sound(1)}, {
+        {.fadeOut = {.enabled = 1, .offsetNs = -Ns(.9), .durationNs = 900000000}}});
+    s.containers.back().queueLoop.infinite = 1;
+    const auto root = s.Group(Mode::Queue, {middle, s.Sound(1)}, {
+        {.fadeOut = {.enabled = 1, .offsetNs = -Ns(10), .durationNs = 100000000}}});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, .15), {}, p));
+    const auto playing = std::find_if(p.leaves.begin(), p.leaves.end(), [](const auto& leaf) {
+        return leaf.need.required.first <= At(.125) && leaf.need.required.last > At(.125);
+    });
+    ASSERT_NE(p.leaves.end(), playing);
+    EXPECT_NEAR(1.f - .025f / .9f, EvaluateGain(*playing, At(.125)), .00001f);
+}
+
+TEST(MusicLocate, OnlyWinningOutgoingRulesExpandNestedRepeats) {
+    for (bool shadowed : {false, true}) {
+        SCOPED_TRACE(shadowed);
+        Score s;
+        const auto inner = s.Group(Mode::Queue, {s.Sound(.1)});
+        s.rows.back().repeat.total = 1000;
+        Rule fade;
+        fade.from = {EndpointKind::Child, 0};
+        if (!shadowed) fade.to = {EndpointKind::Child, 0};
+        fade.fadeOut = {1, absent, -Ns(10), 100000000};
+        Rule next;
+        next.stableRuleOrdinal = 1;
+        next.from = {EndpointKind::Child, 0};
+        next.to = {EndpointKind::Child, 1};
+        const auto root = s.Group(Mode::Queue, {inner, s.Sound(1)}, {fade, next, {.stableRuleOrdinal = 2}});
+        auto request = s.Start(root, .15);
+        request.service.leaves = 4;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+        EXPECT_LE(s.soundReads, 4u);
+    }
+}
+
+TEST(MusicLocate, ExtendedQueueDropsParentLeadAtInfiniteRow) {
+    Score s;
+    const auto inner = s.Group(Mode::Queue, {s.Sound(.1), s.Sound(.1)});
+    s.rows.front().repeat.total = 8;
+    s.rows.back().repeat.infinite = 1;
+    const auto root = s.Group(Mode::Queue, {inner, s.Sound(1)}, {
+        {.fadeOut = {.enabled = 1, .offsetNs = -Ns(.5), .durationNs = 500000000}}});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, .15), {}, p));
+    ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(.2), At(.7)}, {}, p));
+    EXPECT_GE(p.nextBoundary, At(.7));
+    EXPECT_LT(p.nextBoundary, forever);
+}
+
 TEST(MusicLocate, UnknownQueueExitWaitsForTheNestedCursor) {
     Score s;
     const auto inner = s.Group(Mode::Queue, {s.Sound(1)});
@@ -1718,6 +1792,27 @@ TEST(MusicPlan, QueueDurationWaitsForDeferredDescendantsBeforeReleasingTheOuterS
         EXPECT_EQ(tail.stableId, p.leaves.back().need.leaf.sound);
         EXPECT_EQ((MixWindow{At(5), At(6)}), p.leaves.back().need.required);
     }
+}
+
+TEST(MusicPlan, CutoffHoldsQueueCursorWithoutSchedulingAPastWake) {
+    Score s;
+    const auto inner = s.Group(Mode::Queue, {s.Part(1), s.Sound(.25)});
+    s.rows.back().repeat.total = 10;
+    const auto list = s.Group(Mode::Queue, {inner, s.Sound(1)}, {
+        {.fadeOut = {.enabled = 1, .offsetNs = -Ns(.5), .durationNs = 500000000}}});
+    const auto root = s.Group(Mode::Match, {list, s.Part(4)}, {Switch(ExitAt::NextBeat)});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, .625), {}, p));
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 1, .625));
+    ASSERT_FALSE(p.changes.empty());
+    ASSERT_EQ(At(1), p.changes.back().sync);
+    ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(.75), At(.875)}, {}, p));
+    EXPECT_GE(p.nextBoundary, At(.875));
+    ASSERT_EQ(VN_OK, Set(s, p, 0, 0, .875));
+    ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(1), At(2)}, {}, p));
+    EXPECT_TRUE(std::any_of(p.leaves.begin(), p.leaves.end(), [](const auto& leaf) {
+        return leaf.need.required.first == At(1.75);
+    }));
 }
 
 TEST(MusicPlan, QueueDurationReselectionPreservesTheOuterCutUntilWithdrawal) {

@@ -320,6 +320,60 @@ VnResult ChildAt(Layout& layout, U32 ordinal, U32 occurrence, Draft& child) {
     return VN_OK;
 }
 
+VnResult QueueExitLead(const ReadContext& read, const Draft& owner, const Work& work,
+                       const SelectionRow& row, Draft& child) {
+    const auto& q = *work.queue;
+    // An occupied infinite pass cannot hand off to the outer list. Its
+    // own transitions still need their normal lookahead.
+    if (q.loops.infinite || row.repeat.infinite) child.exitLead = 0;
+    const auto& config = *Config(owner.node);
+    if (!config.rules.count) return VN_OK;
+    const auto from = ChildEnd(row.childOrdinal);
+    const auto include = [&](Endpoint to) -> VnResult {
+        RuleHandle winner;
+        const auto rc = RuleFor(read, owner.resourceClosureToken, owner.node, from, to, winner, owner.retained);
+        if (rc != VN_OK) return rc;
+        const auto& fade = winner.rule->fadeOut;
+        if (!fade.enabled || fade.offsetNs >= 0) return VN_OK;
+        Instant offset;
+        if (!ToInstant(fade.offsetNs, read.mixRate, nullptr, offset) || offset.frame == INT64_MIN)
+            return VN_INVALID_ARG;
+        child.exitLead = std::max(child.exitLead, -offset.frame);
+        return VN_OK;
+    };
+    if (row.repeat.infinite || q.repeat + 1 < row.repeat.total) return include(from);
+
+    const auto& view = *owner.node.program;
+    const auto rows = view.Rows(config);
+    const bool wraps = q.loops.infinite || q.loop + 1 < q.loops.total;
+    const auto finish = [&] { return owner.exitByParent ? VN_OK : include(none); };
+    if (!wraps && q.index + 1 == rows.size()) return finish();
+    if (config.order == Order::Random) {
+        // Selection memory may change before the seam. Do not draw here.
+        for (const auto& candidate : rows) {
+            if (!(config.discipline == harken::RandomDisciplineV1::Rotation
+                      ? candidate.orderWeight : candidate.frequencyWeight)) continue;
+            if (const auto rc = include(ChildEnd(candidate.childOrdinal)); rc != VN_OK) return rc;
+        }
+        return VN_OK;
+    }
+    // Empty selectors are skipped. Stop at a mandatory body or after
+    // one traversal, without opening media or reserving any selections.
+    auto index = q.index;
+    do {
+        if (++index == rows.size()) {
+            if (!wraps) return finish();
+            index = 0;
+        }
+        const auto ordinal = rows[work.order[index]].childOrdinal;
+        if (const auto rc = include(ChildEnd(ordinal)); rc != VN_OK) return rc;
+        const auto* edge = FindChild(view, *owner.node.handle, ordinal);
+        if (!edge) return VN_BAD_PACK;
+        if (edge->target.kind != Kind::Container) break;
+    } while (index != q.index);
+    return VN_OK;
+}
+
 VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, Draft& child) {
     auto& w = layout.stack.back();
     auto& d = layout.nodes[w.index];
@@ -413,19 +467,7 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
             if (rule.rule->fadeOut.enabled && rule.rule->fadeOut.offsetNs < 0)
                 child.pickupThrough = std::max(child.pickupThrough, child.entry.frame + 1);
         }
-        // A nested list determines this row's exit. Forecast only as far
-        // ahead as the earliest possible outgoing fade requires.
-        if (child.ref.kind == Kind::Container) {
-            for (const auto& rule : view.Rules(config)) {
-                if (rule.from.kind != EndpointKind::Any && rule.from != ChildEnd(child.edge.childOrdinal))
-                    continue;
-                if (!rule.fadeOut.enabled || rule.fadeOut.offsetNs >= 0) continue;
-                Instant offset;
-                if (!ToInstant(rule.fadeOut.offsetNs, read.mixRate, nullptr, offset) || offset.frame == INT64_MIN)
-                    return VN_INVALID_ARG;
-                child.exitLead = std::max(child.exitLead, -offset.frame);
-            }
-        }
+        if (child.ref.kind == Kind::Container) return QueueExitLead(read, d, w, *row, child);
         return VN_OK;
     }
     while (w.position < w.members.size()) {
@@ -1060,13 +1102,15 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
             placed.attempt = found->attempt;
             placed.window = k ? found->window : options.window;
             placed.hardEnd = found->hardEnd;
-            if (k == 0) root = id;
-            else {
-                const auto prior = std::lower_bound(c.anchors.begin(), c.anchors.end(), id,
-                    [](const auto& a, InstanceId key) { return a.id < key; });
-                if (prior == c.anchors.end() || prior->id != id || !prior->after || !d.after)
-                    return VN_STALE_HANDLE;
-                prior->after->skipped = d.after->skipped;
+            const auto anchor = std::lower_bound(c.anchors.begin(), c.anchors.end(), id,
+                [](const auto& a, InstanceId key) { return a.id < key; });
+            if (anchor == c.anchors.end() || anchor->id != id) return VN_STALE_HANDLE;
+            if (k == 0) {
+                root = id;
+                if (options.previous) anchor->exitLead = d.exitLead;
+            } else {
+                if (!anchor->after || !d.after) return VN_STALE_HANDLE;
+                anchor->after->skipped = d.after->skipped;
             }
             continue;
         }
@@ -1286,11 +1330,17 @@ VnResult Finalize(TreePlan& p, Service service, std::shared_ptr<Continuation> c)
     for (const auto& queue : p.continuation->queues) {
         const auto* owner = GetAnchor(*p.continuation, queue.owner);
         if (!owner || !owner->exitLead) continue;
+        const auto instance = Find(p, queue.owner);
+        if (instance == p.instances.end()) continue;
         const auto prior = Find(p, queue.previous);
         // Unknown rows are blocked on their descendants. Only the cursor
         // that can actually advance should contribute an earlier wake.
-        if (prior != p.instances.end() && prior->end == EndKind::Finite &&
-            prior->window.first > static_cast<U64>(owner->exitLead))
+        if (prior == p.instances.end() || prior->end != EndKind::Finite) continue;
+        // ExtendQueue retains cursors behind a reversible cut for withdrawal.
+        // They cannot advance until the cut changes.
+        const auto next = queue.next.frame == INT64_MAX ? Limit(prior->exit) : queue.next.frame;
+        if (next >= Limit(std::min(instance->window.last, owner->advanceUntil))) continue;
+        if (prior->window.first > static_cast<U64>(owner->exitLead))
             p.nextBoundary = std::min(p.nextBoundary, prior->window.first - static_cast<U64>(owner->exitLead));
     }
     for (const auto& anchor : p.continuation->anchors)
