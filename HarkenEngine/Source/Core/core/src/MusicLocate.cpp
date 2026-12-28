@@ -1345,9 +1345,14 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
             if (!layout.probing && node.ref.kind == Kind::Sound && layout.leaves >= service.leaves)
                 return service.capacityResult;
             auto reader = read;
-            if (layout.probing || (!reader.choiceInputs && service.work != forever))
-                reader.choiceInputs = &layout.inputs.variables;
+            // A private layout and a caller tracking media retries both
+            // need the grid inputs, even if the caller already saw an axis.
+            auto& variables = layout.inputs.variables;
+            const auto first = variables.size();
+            if (layout.probing || service.work != forever) reader.choiceInputs = &variables;
             const auto status = Initialize(reader, id, history, layout, plan);
+            if (!layout.probing && read.choiceInputs && read.choiceInputs != &variables && first < variables.size())
+                PlanInputs::Merge(*read.choiceInputs, RowsView<ChoiceInput>{variables}.subspan(first));
             if (status != VN_OK) return status;
             if (layout.probing || (service.work != forever && !Replaying(active, node))) {
                 if (const auto* config = Config(node.node); config && UsesHistory(*config))
@@ -1566,9 +1571,7 @@ static void RetainInputs(Continuation& c, const Layout& layout, U64 now) {
     if (!c.draft) return;
     auto& saved = c.draft->inputs;
     const auto add = [&](const PlanInputs& inputs) {
-        for (const auto& v : inputs.variables)
-            if (std::none_of(saved.variables.begin(), saved.variables.end(),
-                    [&](const auto& old) { return old.variable == v.variable; })) saved.variables.push_back(v);
+        PlanInputs::Merge(saved.variables, inputs.variables);
         for (const auto& v : inputs.choices)
             if (std::none_of(saved.choices.begin(), saved.choices.end(),
                     [&](const auto& old) { return old.key == v.key; })) saved.choices.push_back(v);
@@ -2905,7 +2908,13 @@ VnResult Advance(const ReadContext& read, const TreePlan& plan, Service service,
     if (!plan.moreWork && service.work != forever) c->draft.emplace(read, plan.origin.identity);
     if (c->draft) c->draft->publishAt = publishAt;
     next.moreWork = false;
-    if (const auto status = Grow(read, history, next, *c, service, true); status != VN_OK) return status;
+    if (c->draft && c->draft->replacements) {
+        const auto rc = ContinueRevision(read, history, *c->draft->published, next, *c, service);
+        if (rc != VN_OK) return rc;
+    }
+    if (!next.moreWork) {
+        if (const auto status = Grow(read, history, next, *c, service, true); status != VN_OK) return status;
+    }
     if (!next.moreWork && std::any_of(c->waitingBlends.begin(), c->waitingBlends.end(),
                     [&](const auto& wait) { return wait.boundary < service.through; })) {
         if (const auto rc = ResolveBlendExits(read, history, next, *c, service); rc != VN_OK) return rc;

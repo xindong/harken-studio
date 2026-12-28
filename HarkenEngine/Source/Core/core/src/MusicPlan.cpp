@@ -269,6 +269,8 @@ VnResult BlendExit(const SourceGrid& grid, Section& section, Change& change, U32
             if (grid.read.unavailableTarget) *grid.read.unavailableTarget = change;
             return rc;
         }
+        if (grid.continuation.draft)
+            PlanInputs::Merge(grid.continuation.draft->inputs.variables, change.inputs);
         change.inputs.resize(axes);
         if (const auto status = AudibleLead(target, change.rule, grid.read.mixRate, 0, lead); status != VN_OK)
             return status;
@@ -456,9 +458,10 @@ struct TargetWindow {
                     grid.plan.moreWork = true;
                     return rc;
                 }
-                const auto& observed = layout.inputs.variables;
-                change.inputs.insert(change.inputs.end(), observed.begin(), observed.end());
+                PlanInputs::Merge(change.inputs, layout.inputs.variables);
             }
+            if (grid.continuation.draft)
+                PlanInputs::Merge(grid.continuation.draft->inputs.variables, change.inputs);
             if (rc != VN_OK) {
                 if (grid.read.unavailableTarget) *grid.read.unavailableTarget = change;
                 return rc;
@@ -1049,6 +1052,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
         if (const auto rc = read.variable(read.context, axis.variable, value); rc != VN_OK) return rc;
         change.inputs.push_back({axis.variable, value});
     }
+    if (c.draft) PlanInputs::Merge(c.draft->inputs.variables, change.inputs);
     change.received = motive.received;
     change.due = motive.due;
     change.decided = motive.service.now;
@@ -1521,7 +1525,8 @@ VnResult ReconsiderRow(const ReadContext& read, const SelectionHistory& history,
     auto service = motive.service;
     service.now = now;
     std::optional<SelectionHistory> trial;
-    return RevisitQueue(read, ActiveHistory(p, history, trial), p, c, service, owner, sourceId, future, rewind != 0);
+    const bool defer = rewind || (c.draft && c.draft->retry == ReconcileRevision);
+    return RevisitQueue(read, ActiveHistory(p, history, trial), p, c, service, owner, sourceId, future, defer);
 }
 
 VnResult ReconsiderQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
@@ -2071,6 +2076,51 @@ VnResult DeferUntil(const ReadContext& read, const TreePlan& plan, const Attempt
 
 namespace harken::music {
 
+VnResult detail::ContinueRevision(const ReadContext& read, const SelectionHistory& history, const TreePlan& base,
+                                  TreePlan& next, Continuation& c, Service& service) {
+    if (c.pendingTarget) {
+        const auto rc = ContinueTarget(read, history, next, c, service, true);
+        if (rc != VN_OK || next.moreWork) return rc;
+    }
+    using Job = Continuation::Replacement;
+    auto& draft = *c.draft;
+    while (draft.nextReplacement < draft.replacements->size()) {
+        if (!service.work) {
+            next.moreWork = true;
+            return VN_OK;
+        }
+        const auto job = (*draft.replacements)[draft.nextReplacement++];
+        // An earlier parent replacement can retire a child queued below it.
+        VnResult rc;
+        if (job.kind == Job::Live) {
+            const auto& old = base.changes[job.index];
+            const auto owner = Find(next, old.attempt.op.owner);
+            if (owner == next.instances.end()) continue;
+            const auto current = std::find_if(next.changes.begin(), next.changes.end(), [&](const auto& change) {
+                return change.attempt == old.attempt && change.stage == ChangeStage::Prepared && !Started(change);
+            });
+            if (current == next.changes.end()) continue;
+            rc = ReplaceLive(read, history, next, c, service, *owner, *current, job.row, true);
+        } else if (job.kind == Job::Fixed) {
+            const auto i = Find(next, base.instances[job.index].id);
+            if (i == next.instances.end() || i->actualStart != forever) continue;
+            rc = ReplaceFixed(read, history, next, c, service, *i, true);
+        } else {
+            const auto& old = base.continuation->emptyFixed[job.index];
+            const auto current = std::find_if(c.emptyFixed.begin(), c.emptyFixed.end(), [&](const auto& clip) {
+                return clip.parent == old.parent && clip.order == old.order && clip.first >= service.now &&
+                       clip.edge.childOrdinal == old.edge.childOrdinal && clip.edge.clipId == old.edge.clipId;
+            });
+            if (current == c.emptyFixed.end()) continue;
+            const auto clip = *current;
+            rc = RemountFixed(read, history, next, c, service, clip, 0, true);
+        }
+        if (rc != VN_OK || next.moreWork) return rc;
+    }
+    draft.replacements.reset();
+    return VN_OK;
+}
+
 static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Service service,
                                const SelectionHistory& history, TreePlan& out, bool choices) try {
     if ((!choices && !HasLatest(read)) || !plan.continuation || !Valid(service) || plan.instances.empty())
@@ -2155,6 +2205,9 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
     motive.service = service;
     motive.due = motive.received = service.now;
     std::unordered_set<InstanceId> refreshed;
+    const bool sliced = !choices && service.work != forever;
+    using Job = Continuation::Replacement;
+    std::vector<Job> jobs;
     // Outer owners are visited in tree order. When an outer branch is
     // rebuilt its old child IDs disappear, including any pending inner ops.
     for (const auto& instance : plan.instances) {
@@ -2169,7 +2222,8 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
             if (rc != VN_OK) return rc;
             continue;
         }
-        for (const auto& previous : plan.changes) {
+        for (std::size_t j = 0; j < plan.changes.size(); ++j) {
+            const auto& previous = plan.changes[j];
             if (previous.attempt.op.owner != instance.id || Started(previous) || Cancelled(previous)) continue;
             U32 row;
             if (!previous.target) {
@@ -2191,6 +2245,8 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
                     const auto rc = ReconsiderQueue(read, history, next, *c, owner, motive, service.now, true);
                     if (rc != VN_OK) return rc;
                 }
+            } else if (sliced) {
+                jobs.push_back({Job::Live, j, row});
             } else {
                 const auto rc = ReplaceLive(read, history, next, *c, service, owner, previous, row);
                 if (rc != VN_OK) return rc;
@@ -2199,28 +2255,43 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
     }
     // Future clips and regions inside a running parent have a fixed anchor.
     // Rebuild only that occurrence, keeping its crop and inherited curves.
-    for (const auto& i : plan.instances) {
+    for (std::size_t j = 0; j < plan.instances.size(); ++j) {
+        const auto& i = plan.instances[j];
         if (!i.parent || i.actualStart != forever || Find(next, i.id) == next.instances.end()) continue;
         const auto parent = Find(plan, i.parent);
         if (parent == plan.instances.end() || !FixedParent(*parent)) continue;
         if (std::none_of(changed.begin(), changed.end(), [&](InstanceId id) { return Under(plan, id, i.id); }))
             continue;
-        if (const auto rc = ReplaceFixed(read, history, next, *c, service, i); rc != VN_OK) return rc;
+        if (sliced) jobs.push_back({Job::Fixed, j});
+        else if (const auto rc = ReplaceFixed(read, history, next, *c, service, i); rc != VN_OK) return rc;
+    }
+    if (sliced) {
+        const auto& empty = plan.continuation->emptyFixed;
+        for (std::size_t i = 0; i < empty.size(); ++i)
+            if (empty[i].first >= service.now && !Retained(*c, empty[i].parent) &&
+                RevisionChanged(read, empty[i].grids)) jobs.push_back({Job::Silent, i});
+        if (!jobs.empty()) {
+            c->draft->replacements = std::make_shared<const std::vector<Job>>(std::move(jobs));
+            const auto rc = ContinueRevision(read, history, plan, next, *c, service);
+            if (rc != VN_OK) return rc;
+        }
     }
     c->checkDraws |= stale || c->HasPreviews();
-    if ((!choices || PendingSelectionChanged(plan, history)) && !c->queues.empty()) {
+    if (!next.moreWork && (!choices || PendingSelectionChanged(plan, history)) && !c->queues.empty()) {
         if (const auto rc = Grow(read, history, next, *c, service, true); rc != VN_OK) return rc;
     }
-    if (!choices) {
+    if (!choices && !sliced) {
         std::vector<FixedPlacement> pending;
         for (const auto& clip : c->emptyFixed)
             if (clip.first >= service.now && !Retained(*c, clip.parent) &&
                 RevisionChanged(read, clip.grids)) pending.push_back(clip);
         for (const auto& clip : pending)
             if (const auto rc = RemountFixed(read, history, next, *c, service, clip, 0); rc != VN_OK) return rc;
+    }
+    if (!choices && !next.moreWork) {
         if (const auto rc = ResolveBlendExits(read, history, next, *c, service); rc != VN_OK) return rc;
     }
-    if (const auto rc = FinishPlanning(read, history, next, service, c, choices); rc != VN_OK) return rc;
+    if (const auto rc = FinishPlanning(read, history, next, service, c, choices || sliced); rc != VN_OK) return rc;
     if (next.moreWork && c->draft) c->draft->published = std::make_shared<TreePlan>(plan);
     out = std::move(next);
     return VN_OK;

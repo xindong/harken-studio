@@ -103,6 +103,11 @@ struct PlanInputs {
     std::vector<ChoiceVersion> choices;
     std::vector<std::pair<InstanceId, U64>> planned;
     std::vector<ChoiceInput> variables;
+    static void Merge(std::vector<ChoiceInput>& into, RowsView<ChoiceInput> values) {
+        for (const auto& v : values)
+            if (std::none_of(into.begin(), into.end(),
+                    [&](const auto& old) { return old.variable == v.variable; })) into.push_back(v);
+    }
 };
 // Timed choices constrain the handoff itself, not the start of the fade.
 // Most transitions have a single unconditional lead and need no intervals.
@@ -314,6 +319,8 @@ using DrawTarget = std::variant<const FixedPlacement*, const Instance*, LiveDraw
 std::optional<DrawTarget> TargetForDraw(const TreePlan&, InstanceId) noexcept;
 VnResult RewindDraw(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&,
                     Service&, DrawTarget, bool incremental);
+VnResult ContinueRevision(const ReadContext&, const SelectionHistory&, const TreePlan&, TreePlan&,
+                          Continuation&, Service&);
 VnResult ContinueTarget(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service&, bool);
 VnResult Latest(const ReadContext&, const Instance& previous, Instance& current, bool& changed);
 inline bool HasLatest(const ReadContext& read) noexcept { return read.latestFrom || read.latest; }
@@ -348,6 +355,12 @@ struct Continuation {
     bool checkDraws = false, deferredExits = false;
     // Until the first plan is published, elapsed service time delays its origin.
     std::optional<U64> locateUntil;
+    // Indices refer to the immutable published plan, never to a partial tree.
+    struct Replacement {
+        enum Kind { Live, Fixed, Silent } kind;
+        std::size_t index;
+        U32 row = absent;
+    };
     // Rolling work may need to replay the original operation from its
     // published tree. A locate instead restarts from its root request.
     struct Draft {
@@ -355,6 +368,8 @@ struct Continuation {
         decltype(&Advance) retry = Advance;
         detail::PlanInputs inputs;
         std::shared_ptr<const TreePlan> published;
+        std::shared_ptr<const std::vector<Replacement>> replacements;
+        std::size_t nextReplacement = 0;
         U64 publishAt = 0;
     };
     std::optional<Draft> draft;

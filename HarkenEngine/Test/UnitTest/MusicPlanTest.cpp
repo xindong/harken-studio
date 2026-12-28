@@ -4358,6 +4358,77 @@ TEST(MusicSelection, ResetBeforeFirstStartInvalidatesTheOldReservation) {
     EXPECT_EQ(1u, h.committed[0].draws);
 }
 
+TEST(MusicLocate, CallerInputRecordingKeepsTheLayoutsOwnChoiceSnapshot) {
+    Score s;
+    const auto fixed = s.Group(Mode::Match, {s.Sound(1), s.Sound(1)}, {}, Response::Fixed);
+    auto request = s.Start(fixed, 1);
+    request.service.work = 1;
+    auto read = s.Read();
+    std::vector<ChoiceInput> inputs;
+    read.choiceInputs = &inputs;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(read, request, {}, p));
+    ASSERT_TRUE(p.moreWork);
+    ASSERT_EQ(1u, inputs.size());
+    EXPECT_EQ(0.f, inputs.front().value);
+    s.values[0] = 1;
+    for (int i = 0; i < 32 && p.moreWork; ++i)
+        ASSERT_EQ(VN_OK, Advance(read, p, request.service, {}, p));
+    ASSERT_FALSE(p.moreWork);
+    ASSERT_EQ(1u, p.leaves.size());
+    EXPECT_EQ(2u, p.leaves.front().need.leaf.sound.low);
+    ASSERT_EQ(1u, inputs.size());
+    EXPECT_EQ(0.f, inputs.front().value);
+}
+
+TEST(MusicRevision, RechecksReplacedLiveTargetsWhileASiblingQueueExpands) {
+    Score s;
+    const auto fixed = s.Group(Mode::Match, {s.Sound(2), s.Sound(2)}, {}, Response::Fixed);
+    const auto live = s.Group(Mode::Match, {s.Part(8), fixed}, {Switch(ExitAt::NextBeat)});
+    const auto queue = s.Group(Mode::Queue, {s.Sound(.05)});
+    s.rows.back().repeat.total = 80;
+    const auto root = s.Lane(live, 0, 3, 3, false);
+    s.children.push_back({1, queue});
+    s.nodes.back().children.count = 2;
+    auto clip = s.clips.back();
+    clip.childOrdinal = clip.occurrenceOrdinal = clip.placementOrdinal = 1;
+    clip.clipId.low = s.clips.size() + 1;
+    s.clips.push_back(clip);
+    s.tracks.back().clips.count = 2;
+    TreePlan p;
+    SelectionHistory h;
+    auto request = s.Start(root, .09);
+    request.service.leaves = 64;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, h, p));
+    StartedThrough(p, 1, h);
+    Motive m;
+    m.service = {At(.01), At(.09), forever, 256, 64};
+    m.received = m.due = At(.02);
+    s.values[1] = 1;
+    ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, m, h, p));
+    Score next = s;
+    next.revision = 2;
+    std::swap(next.children[0].target, next.children[1].target);
+    for (const U64 work : {1u, 5u}) {
+        SCOPED_TRACE(work);
+        next.values[0] = 0;
+        const Service step{At(.02), At(.95), work, 256, 64};
+        TreePlan q;
+        ASSERT_EQ(VN_OK, ReconcileRevision(Revised(next), p, step, h, q));
+        ASSERT_TRUE(q.moreWork);
+        next.values[0] = 1;
+        for (int i = 0; i < 128 && q.moreWork; ++i)
+            ASSERT_EQ(VN_OK, Advance(Revised(next), q, step, h, q));
+        ASSERT_FALSE(q.moreWork);
+        const auto target = std::find_if(q.leaves.begin(), q.leaves.end(),
+            [](const auto& leaf) { return leaf.need.leaf.sound.low <= 2; });
+        ASSERT_NE(q.leaves.end(), target);
+        EXPECT_EQ(1u, target->need.leaf.sound.low);
+        EXPECT_EQ(99u, target->need.resourceClosureToken);
+        EXPECT_EQ(At(.5), target->need.required.first);
+    }
+}
+
 TEST(MusicLocate, RechecksMountedClipsUntilTheirBatchIsPublished) {
     for (const bool rolling : {false, true}) {
         SCOPED_TRACE(rolling);
