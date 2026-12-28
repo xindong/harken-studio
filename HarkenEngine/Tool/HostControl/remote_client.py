@@ -212,7 +212,9 @@ def encode_command(name, *args):
             values, sections = value
             payload += encode_desc(param["type"], values, sections)
         elif kind == "postactiondesc":
-            payload += pack_struct("VnObjectId", value["actionId"])
+            # ReadObjectId consumes canonical bytes, unlike a mirrored C descriptor.
+            action = value["actionId"]
+            payload += struct.pack(">QQ", action.get("high", 0), action.get("low", 0))
             payload += struct.pack("<QQ", value.get("emitter", 0), value.get("callerSeed", 0))
         elif kind == "polydesc":
             raw = bytes(value)
@@ -224,6 +226,11 @@ def encode_command(name, *args):
 
 def unpack_output(type_name, blob, offset):
     """Read the field sequence emitted by gen_wire.outstruct_write_lines."""
+    if type_name == "VnObjectId":
+        if offset + 16 > len(blob):
+            raise WireProtocolError("truncated output ObjectId")
+        high, low = struct.unpack_from(">QQ", blob, offset)
+        return {"high": high, "low": low}, offset + 16
     row = {}
     for field, spec in wire.TYPES[type_name]["fields"]:
         if isinstance(spec, str) and spec in SCALAR_FMT:
