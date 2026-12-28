@@ -311,14 +311,14 @@ static VnPreviewResult PlayPlayable(
     }
 }
 
-VnPreviewResult VnPreview_PlayPlayable(
-    const VnPreviewPlayPlayableDescV2* desc, VnPreviewPlayableHandle* outHandle) {
-    return PlayPlayable(desc, nullptr, outHandle);
-}
-
 VnPreviewResult VnPreview_PlayPlayableAtPosition(
     const VnPreviewPlayPlayableDescV2* desc, int64_t positionFrame, VnPreviewPlayableHandle* outHandle) {
     return PlayPlayable(desc, &positionFrame, outHandle);
+}
+
+VnPreviewResult VnPreview_PlayPlayable(
+    const VnPreviewPlayPlayableDescV2* desc, VnPreviewPlayableHandle* outHandle) {
+    return PlayPlayable(desc, nullptr, outHandle);
 }
 
 VnPreviewResult VnPreview_ResetPlayable(

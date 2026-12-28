@@ -15,7 +15,7 @@
     },
     {
       "path": "allowlist_wire_opcodes.json",
-      "sha256": "3959bd2e4e3f51baa16909c78368844c12b8b1c9bc1f7b04743f8a96bb0946a6",
+      "sha256": "cd64d4c51b37933f21dcdddacc918832888560e7f25b83323da16df9d58432a2",
       "isProvisional": false,
       "producingPackage": "m0-5",
       "contractVersion": 1,
@@ -24,7 +24,7 @@
     },
     {
       "path": "contract.expected.json",
-      "sha256": "7315829f4255f6a4833f3ec1131baee7a0af34cdc24859be33934ba90c31678f",
+      "sha256": "ca386e888c2db9d1ae9524e579f142331e6fcc73e47fa27c4acf8bb976e81b0e",
       "isProvisional": false,
       "producingPackage": "m0-5",
       "contractVersion": 1,
