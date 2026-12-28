@@ -3554,15 +3554,23 @@ VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRo
     tree.base = at;
     tree.through = PreparationThrough(engine, at);
     tree.nextOrdinal = old.nextOrdinal;
-    if (old.plan.origin.identity.transport == mu::forever ||
-        (fromEntry && (position < old.contentStart || position >= old.contentEnd))) return VN_INVALID_ARG;
+    if (old.plan.origin.identity.transport == mu::forever) return VN_INVALID_ARG;
+    // The active voice can still refer to the prior revision. A new seek
+    // resolves against the replacement score, including its pickup and tail.
+    if (tree.root.handle->self.kind == harken::PlayableKindV1::Container) {
+        tree.contentStart = old.contentStart;
+        tree.contentEnd = old.contentEnd;
+    } else {
+        const auto rc = mu::TimelineBounds(tree.root, engine.config.mixRate.SampleRate(),
+                                           tree.contentStart, tree.contentEnd);
+        if (rc != VN_OK) return rc;
+    }
+    if (fromEntry && (position < tree.contentStart || position >= tree.contentEnd)) return VN_INVALID_ARG;
     tree.plan.origin = old.plan.origin;
     auto& origin = tree.plan.origin;
     ++origin.identity.transport;
     origin.identity.mixOffset = 0;
     origin.mode = mu::StartMode::Position;
-    tree.contentStart = old.contentStart;
-    tree.contentEnd = old.contentEnd;
     origin.position = fromEntry ? position : tree.contentStart + position;
     // Allow a control pass one layout step per frame of publication lead.
     // A long random queue can yield without imposing any depth or time limit.
