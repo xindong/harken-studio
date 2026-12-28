@@ -1925,8 +1925,8 @@ VnResult CompleteLocate(const ReadContext& read, const SelectionHistory& history
 
 namespace harken::music {
 
-VnResult detail::LocateFresh(const ReadContext& read, const Locate& request, const SelectionHistory& history,
-                             const TreePlan* previous, TreePlan& out) {
+VnResult detail::LocateRoot(const ReadContext& read, const Locate& request, const SelectionHistory& history,
+                            const TreePlan* previous, TreePlan& out) {
     using namespace detail;
     if (!read.mixRate || !Valid(request.service) || request.hardEnd < request.service.now ||
         !request.identity.transport || request.root.stableId == Id{}) return VN_INVALID_ARG;
@@ -1937,15 +1937,23 @@ VnResult detail::LocateFresh(const ReadContext& read, const Locate& request, con
         candidate.nextLeaf = previous->nextLeaf;
         candidate.nextSequence = previous->nextSequence;
     }
+    // A replacement has no mounted draws yet. Exclude its old reservations
+    // on every slice, before validating the saved layout or reading a choice.
+    std::optional<SelectionHistory> trial;
+    const auto& active = previous ? ActiveHistory(candidate, history, trial) : history;
     Layout layout;
-    const auto rc = CompleteLocate(read, history, layout, candidate);
+    if (previous && previous->moreWork && previous->instances.empty() && previous->continuation->unfinished) {
+        const auto& saved = *previous->continuation->unfinished;
+        if (CanResumeLayout(saved, read, *previous, active)) layout = saved;
+    }
+    const auto rc = CompleteLocate(read, active, layout, candidate);
     if (rc == VN_OK) out = std::move(candidate);
     return rc;
 }
 
 VnResult LocateAt(const ReadContext& read, const Locate& request, const SelectionHistory& history,
                   TreePlan& out) noexcept try {
-    return detail::LocateFresh(read, request, history, nullptr, out);
+    return detail::LocateRoot(read, request, history, nullptr, out);
 } catch (...) { return VN_OUT_OF_MEMORY; }
 
 } // namespace harken::music
@@ -2778,22 +2786,9 @@ VnResult Advance(const ReadContext& read, const TreePlan& plan, Service service,
     if (!Valid(service) || !plan.continuation || plan.paused || service.now < plan.origin.service.now)
         return VN_INVALID_ARG;
     if (plan.moreWork && plan.instances.empty()) {
-        if (!plan.continuation->unfinished ||
-            !CanResumeLayout(*plan.continuation->unfinished, read, plan, history)) {
-            auto request = plan.origin;
-            request.service = service;
-            return LocateFresh(read, request, history, &plan, out);
-        }
-        auto layout = *plan.continuation->unfinished;
-        TreePlan candidate;
-        candidate.nextInstance = plan.nextInstance;
-        candidate.nextLeaf = plan.nextLeaf;
-        candidate.nextSequence = plan.nextSequence;
-        candidate.origin = plan.origin;
-        candidate.origin.service = service;
-        const auto rc = CompleteLocate(read, history, layout, candidate);
-        if (rc == VN_OK) out = std::move(candidate);
-        return rc;
+        auto request = plan.origin;
+        request.service = service;
+        return LocateRoot(read, request, history, &plan, out);
     }
     // Keep the private mount on its original clock until the last work slice.
     // Crossing a selection boundary requires a new projection before publication.
@@ -2801,7 +2796,7 @@ VnResult Advance(const ReadContext& read, const TreePlan& plan, Service service,
     if (delay && (service.now >= *plan.continuation->locateUntil || plan.origin.hardEnd != forever)) {
         auto request = plan.origin;
         request.service = service;
-        return LocateFresh(read, request, history, &plan, out);
+        return LocateRoot(read, request, history, &plan, out);
     }
     service.now -= delay;
     service.through -= delay;

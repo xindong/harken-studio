@@ -1905,8 +1905,13 @@ VnResult ProjectProposalClock(harken::Engine& engine, Tree& tree, Proposal& prop
     if (rebased != VN_OK || !mu::SelectionNeedsRefresh(plan, history)) return rebased;
     MusicInputs inputs(engine, tree, tree.transport.ToMixFrame(earliest));
     mu::TreePlan projected;
-    const auto refreshed = mu::RefreshSelections(inputs.Reader(), plan, plan.origin.service, history, projected);
+    // Reprojection precedes media proof and must finish in this call, even
+    // when the plan came from a time-sliced seek.
+    auto service = plan.origin.service;
+    service.work = mu::forever;
+    const auto refreshed = mu::RefreshSelections(inputs.Reader(), plan, service, history, projected);
     if (refreshed != VN_OK) return refreshed;
+    if (projected.moreWork) return VN_BACKPRESSURE;
     // A released reservation gets a new revision. Keep the published
     // bindings only if replay produced exactly the same ordered draws.
     if (std::equal(plan.selections.begin(), plan.selections.end(), projected.selections.begin(),

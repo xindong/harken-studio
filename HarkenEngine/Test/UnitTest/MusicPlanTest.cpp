@@ -3782,12 +3782,19 @@ TEST(MusicSelection, LiveHandoffsUseAudibleOrderAndKeepTheirCutsAndFades) {
             if (e.kind == EventKind::Withdraw) AbandonSelections(e.attempt, h);
         ASSERT_EQ(VN_OK, ReserveSelections(p, h));
 
+        // A completed rolling slice must not limit a later synchronous withdrawal.
+        if (batch) {
+            ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(.75), At(3), 1}, h, p));
+            ASSERT_FALSE(p.moreWork);
+            ASSERT_EQ(2u, p.selections.size());
+        }
         // A media refusal and a superseding write must release the same draw.
         const auto earlyAttempt = p.selections.front().attempt;
         for (auto scope : {Withdrawal::EntireChange, Withdrawal::UnheardTarget}) {
             auto pending = h;
             TreePlan restored;
             ASSERT_EQ(VN_OK, WithdrawUnstarted(s.Read(), p, earlyAttempt, At(.75), h, restored, scope));
+            ASSERT_FALSE(restored.moreWork);
             ASSERT_EQ(1u, restored.selections.size());
             EXPECT_EQ(0u, restored.selections.front().row);
             EXPECT_EQ(At(2), restored.selections.front().start);
@@ -4349,6 +4356,71 @@ TEST(MusicSelection, ResetBeforeFirstStartInvalidatesTheOldReservation) {
     StartedThrough(after, 1, h);
     ASSERT_EQ(1u, h.committed.size());
     EXPECT_EQ(1u, h.committed[0].draws);
+}
+
+TEST(MusicSelection, UnstartedRootRebuildUsesTheNewBudgetAndKeepsItsStart) {
+    Score s;
+    const auto single = s.Group(Mode::Single, {s.Sound(1), s.Sound(1)});
+    SelectionHistory h;
+    TreePlan p;
+    auto request = Firing(s, single, 1);
+    request.service = {At(1), At(2)};
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, h, p));
+    ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+    ASSERT_EQ(1u, h.pending.size());
+    ResetSelection(h.pending.front().proposed.key, h);
+    auto service = request.service;
+    service.instances = 1;
+    service.capacityResult = VN_PACK_RESIDENT_CAPACITY;
+    const auto original = p.continuation;
+    EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY, RefreshSelections(s.Read(), p, service, h, p));
+    ASSERT_EQ(original, p.continuation);
+    service = request.service;
+    service.now = At(.5);
+    service.work = 1;
+    ASSERT_EQ(VN_OK, RefreshSelections(s.Read(), p, service, h, p));
+    ASSERT_TRUE(p.moreWork);
+    EXPECT_EQ(At(1), p.origin.service.now);
+    EXPECT_EQ(VN_BACKPRESSURE, ReserveSelections(p, h));
+    ASSERT_EQ(VN_OK, Advance(s.Read(), p, request.service, h, p));
+    ASSERT_FALSE(p.moreWork);
+    ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+    ASSERT_EQ(1u, h.pending.size());
+    EXPECT_EQ(At(1), h.pending.front().start);
+}
+
+TEST(MusicRevision, SlicedRootReplacementIgnoresItsOwnPublishedReservation) {
+    Score s;
+    const auto single = s.Group(Mode::Single, {s.Sound(4), s.Sound(4)});
+    const auto root = s.Lane(single, 1, 2, 4, false);
+    auto request = Firing(s, root, 2);
+    request.service = {0, At(4)};
+    SelectionHistory h;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, h, p));
+    ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+    ASSERT_EQ(1u, h.pending.size());
+    Score revised = s;
+    revised.revision = 2;
+    revised.clips.back().start = Ns(1.25);
+    const auto read = Revised(revised);
+    Service slice{0, At(4), 1};
+    ASSERT_EQ(VN_OK, ReconcileRevision(read, p, slice, h, p));
+    ASSERT_TRUE(p.moreWork);
+    slice.now = At(.25);
+    slice.through += slice.now;
+    for (int i = 0; i < 32 && p.moreWork; ++i)
+        ASSERT_EQ(VN_OK, Advance(read, p, slice, h, p));
+    ASSERT_FALSE(p.moreWork);
+    ASSERT_EQ(1u, p.leaves.size());
+    EXPECT_EQ(1u, p.leaves.front().need.leaf.sound.low);
+    EXPECT_EQ(At(1.5), p.leaves.front().need.required.first);
+    ASSERT_EQ(1u, h.pending.size());
+    EXPECT_EQ(At(1), h.pending.front().start);
+    ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+    ASSERT_EQ(1u, h.pending.size());
+    EXPECT_EQ(At(1.5), h.pending.front().start);
+    EXPECT_EQ(0u, h.pending.front().row);
 }
 
 TEST(MusicSelection, UnknownExitSeesTheDrawOnTheDelayedActivePath) {

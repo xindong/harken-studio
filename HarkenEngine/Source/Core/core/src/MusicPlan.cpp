@@ -1801,7 +1801,10 @@ VnResult WithdrawUnstarted(const ReadContext& read, const TreePlan& plan, const 
             std::erase_if(change.locked, [&](auto id) { return Find(next, id) == next.instances.end(); });
         }
     } else if (const auto rc = Cancel(next, *c, *pending, at); rc != VN_OK) return rc;
+    // Withdrawal is synchronous. Retain the window and storage limits, but
+    // the preceding locate or advance slice has already spent its work budget.
     auto service = plan.origin.service;
+    service.work = forever;
     service.now = std::max(service.now, at);
     service.through = std::max(service.through, service.now);
     const auto status = detail::FinishPlanning(read, history, next, service, std::move(c));
@@ -2134,10 +2137,10 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
         })) {
         auto origin = plan.origin;
         origin.root = root.ref;
-        origin.service.through = service.through;
-        SelectionHistory trial = history;
-        for (const auto& proposal : plan.selections) AbandonSelections(proposal.attempt, trial);
-        return LocateFresh(read, origin, trial, &plan, out);
+        // Rebuild at the scheduled onset using this call's work and capacity.
+        origin.service = service;
+        origin.service.now = plan.origin.service.now;
+        return LocateRoot(read, origin, history, &plan, out);
     }
     TreePlan next = plan;
     next.origin.root = root.ref;
