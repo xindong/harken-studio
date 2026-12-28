@@ -66,6 +66,39 @@ TEST(MusicEntryPosition, TailIsPartOfTheTimeline) {
     PositionedMusic(Kind::Segment, 120000);
 }
 
+TEST(MusicEntryPosition, SkippedExternalClipDoesNotNeedAnAvailableSource) {
+    Host host;
+    auto& f = host.pack;
+    ScoreBuilder score(f);
+    const auto first = f.AddSound(f.soundId, Fixture::Stereo(rate, .125f, 0), true);
+    const auto second = f.AddSound(f.secondSoundId, Fixture::Stereo(rate, .375f, 0));
+    f.externalMediaId = f.soundId;
+    f.music.tracks.push_back({m::absent, {0, 2}});
+    f.music.clips.push_back({f.clipId, 1, 2, 0, 0, 0, 0, 960});
+    f.music.clips.push_back({ObjectId(15801), 1, 3, 1, 1, 1, 960, 960});
+    const auto track = score.Add(Kind::Track, 0, {first, second});
+    f.music.segments.push_back({{0, 1920, 1920}, {}});
+    f.rootId = score.Add(Kind::Segment, 0, {track}).stableId;
+    ASSERT_TRUE(f.Build());
+    PackBytes init{f.init}, content{f.content};
+    std::atomic<unsigned> opens{0};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    const VnMediaSourceResolverV1 resolver{sizeof(resolver), 0, &opens,
+        +[](void* context, VnObjectId, const char*, VnByteSourceDescV1* out) -> VnResult {
+            if (!out) return VN_OK;
+            ++*static_cast<std::atomic<unsigned>*>(context);
+            return VN_CONTENT_NOT_LOADED;
+        }, +[](void*) {}};
+    ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+    ASSERT_NO_FATAL_FAILURE(ActivateMusicBytes(host, init, content));
+    ASSERT_EQ(VN_OK, PostAt(host, rate / 2));
+    ASSERT_NO_FATAL_FAILURE(host.Render(16));
+    Sample(host, host.Onset(), .375f, 0);
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+    EXPECT_EQ(0u, opens.load());
+}
+
 TEST(MusicEntryPosition, InvalidPositionsDoNotPublishAnOpening) {
     Host host;
     ScoreBuilder score(host.pack);

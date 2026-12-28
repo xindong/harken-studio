@@ -841,17 +841,23 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
     auto* action = context.actionQueueInitialization.plan;
     if (!action) return VN_BAD_PACK;
     const auto& history = action->musicHistory ? *action->musicHistory : session.history;
-    const auto status = mu::LocateAt(inputs.Reader(), request, history, planned);
-    if (status != VN_OK) return status;
-    // Direct placement resolves the actual first section, including a
-    // Container's entrance rules. A deferred Play inherits the public cursor.
-    if (!planned.instances.empty())
-        tree->contentStart = std::min<mu::I64>(0, static_cast<mu::I64>(tree->base) - planned.instances.front().entry);
-    if (!planned.instances.empty() && planned.instances.front().window.last != mu::forever) {
-        const auto& root = planned.instances.front();
-        tree->contentEnd = static_cast<mu::I64>(root.window.last - tree->base) + tree->contentStart;
-    }
     const bool inherit = clock.generation > 1 && (clock.position || clock.fromEntry);
+    if ((inherit || action->startPosition) && context.root.kind != harken::PlayableKindV1::Container) {
+        // Do not open media from the skipped prefix just to measure the timeline.
+        const auto rc = mu::TimelineBounds(node, inputs.Reader().mixRate, tree->contentStart, tree->contentEnd);
+        if (rc != VN_OK) return rc;
+    } else {
+        const auto status = mu::LocateAt(inputs.Reader(), request, history, planned);
+        if (status != VN_OK) return status;
+        // Direct placement resolves the actual first section, including a
+        // Container's entrance rules. A deferred Play inherits the public cursor.
+        if (!planned.instances.empty())
+            tree->contentStart = std::min<mu::I64>(0, static_cast<mu::I64>(tree->base) - planned.instances.front().entry);
+        if (!planned.instances.empty() && planned.instances.front().window.last != mu::forever) {
+            const auto& root = planned.instances.front();
+            tree->contentEnd = static_cast<mu::I64>(root.window.last - tree->base) + tree->contentStart;
+        }
+    }
     if (inherit || action->startPosition) {
         request.mode = mu::StartMode::Position;
         request.position = inherit ? (clock.fromEntry ? clock.position : tree->contentStart + clock.position)
