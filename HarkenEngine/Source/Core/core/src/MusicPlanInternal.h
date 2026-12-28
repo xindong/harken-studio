@@ -263,8 +263,10 @@ VnResult ExtendBlend(const ReadContext&, const SelectionHistory&, TreePlan&, Con
 VnResult ResolveBlendExits(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service);
 VnResult RevisitQueue(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&,
                       Service, InstanceId owner, InstanceId source, RowsView<Change> existing, bool defer = false);
-VnResult RewindQueueDraw(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&,
-                         Service, InstanceId instance);
+bool CanResumeLayout(const Layout&, const ReadContext&, const TreePlan&, const SelectionHistory&);
+VnResult RewindDraw(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&,
+                    Service&, InstanceId instance, bool incremental);
+VnResult ContinueClip(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service&, bool);
 VnResult Latest(const ReadContext&, const Instance& previous, Instance& current, bool& changed);
 inline bool HasLatest(const ReadContext& read) noexcept { return read.latestFrom || read.latest; }
 VnResult SelectTargetReader(const ReadContext&, U64 ownerClosureToken, PlayableRefV1&, ReadContext&, bool retained);
@@ -290,6 +292,12 @@ struct Continuation {
     std::vector<SilentTarget> silentTargets;
     std::vector<detail::ResumePoint> queues;
     bool checkDraws = false;
+    struct ClipResume {
+        detail::ClipPreview clip;
+        bool retained;
+        std::shared_ptr<const detail::Layout> partial;
+    };
+    std::optional<ClipResume> pendingClip;
     std::shared_ptr<const detail::Layout> unfinished;
     U64 pausedAt = 0;
     struct Held {

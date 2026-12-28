@@ -3653,6 +3653,129 @@ PlayableRefV1 OverlappingQueues(Score& s, U32 count) {
     return root;
 }
 
+TEST(MusicSelection, PausingDuringReorderMovesThePendingDrawWithItsQueue) {
+    Score s;
+    const auto root = OverlappingQueues(s, 2);
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, .05), {}, p));
+    ASSERT_EQ(VN_OK, Advance(s.Read(), p, {0, At(.15)}, {}, p));
+    ASSERT_EQ(5u, p.selections.size());
+    ASSERT_EQ(At(.5), p.selections.back().start);
+    for (int i = 0; i < 64 && p.selections.back().start != At(.4); ++i)
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, {0, At(.55), 1}, {}, p));
+    ASSERT_TRUE(p.moreWork);
+    ASSERT_EQ(5u, p.selections.size());
+    ASSERT_EQ(At(.4), p.selections.back().start);
+    ASSERT_EQ(VN_OK, Pause(p, 0, p));
+    ASSERT_EQ(VN_OK, Resume(p, At(1), p));
+    for (int i = 0; i < 64 && p.moreWork; ++i)
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(1), At(1.55), 1}, {}, p));
+    ASSERT_FALSE(p.moreWork);
+    ASSERT_EQ(6u, p.selections.size());
+    EXPECT_EQ(At(1.4), p.selections[4].start);
+    EXPECT_EQ(0u, p.selections[4].row);
+    EXPECT_EQ(At(1.5), p.selections[5].start);
+    EXPECT_EQ(1u, p.selections[5].row);
+    SelectionHistory history;
+    EXPECT_EQ(VN_OK, ReserveSelections(p, history));
+}
+
+TEST(MusicSelection, ReverseClipOrderPreservesTheFixedWindowAndFades) {
+    for (const bool sliced : {false, true}) {
+        SCOPED_TRACE(sliced);
+        Score s;
+        const auto single = s.Group(Mode::Single, {s.Sound(1), s.Sound(1)});
+        const auto root = s.Lane(single, .5, .25, 1, false);
+        s.clips.front().fadeIn = Ns(.1);
+        auto earlier = s.clips.front();
+        earlier.start = Ns(.4);
+        earlier.occurrenceOrdinal = earlier.placementOrdinal = 1;
+        earlier.clipId.low = 2;
+        s.clips.push_back(earlier);
+        s.tracks.back().clips.count = 2;
+        TreePlan p;
+        auto request = s.Start(root, 1);
+        if (sliced) request.service.work = 1;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+        for (int i = 0; i < 64 && p.moreWork; ++i)
+            ASSERT_EQ(VN_OK, Advance(s.Read(), p, request.service, {}, p));
+        ASSERT_FALSE(p.moreWork);
+        ASSERT_EQ(2u, p.selections.size());
+        EXPECT_EQ(0u, p.selections[0].row);
+        EXPECT_EQ(1u, p.selections[1].row);
+        ASSERT_EQ(2u, p.leaves.size());
+        for (const auto& leaf : p.leaves) {
+            const bool first = leaf.need.required.first == At(.4);
+            EXPECT_EQ(first ? 1u : 2u, leaf.need.leaf.sound.low);
+            EXPECT_EQ(first ? At(.4) : At(.5), leaf.need.required.first);
+            EXPECT_EQ(first ? At(.65) : At(.75), leaf.need.required.last);
+            EXPECT_NEAR(.5f, EvaluateGain(leaf, first ? At(.45) : At(.55)), .00001f);
+        }
+        SelectionHistory history;
+        EXPECT_EQ(VN_OK, ReserveSelections(p, history));
+    }
+}
+
+TEST(MusicSelection, InterleavedNestedClipsShareOneSequenceAndKeepAllFourFades) {
+    enum Pass { Whole, Sliced, Paused };
+    for (const auto pass : {Whole, Sliced, Paused}) {
+        SCOPED_TRACE(pass);
+        Score s;
+        const auto single = s.Group(Mode::Single, {s.Sound(1), s.Sound(1)});
+        const auto placeTwice = [&](auto ref, double start, double step, double duration) {
+            const auto track = s.Lane(ref, start, duration, 2, false);
+            s.clips.back().fadeIn = Ns(.1);
+            auto clip = s.clips.back();
+            clip.start += Ns(step);
+            clip.occurrenceOrdinal = clip.placementOrdinal = 1;
+            clip.clipId.low = s.clips.size() + 1;
+            s.clips.push_back(clip);
+            s.tracks.back().clips.count = 2;
+            return track;
+        };
+        const auto inner = placeTwice(single, .4, .1, .25);
+        const auto wrapper = s.Group(Mode::Match, {inner}, {}, Response::Fixed);
+        const auto root = placeTwice(wrapper, 0, .05, 1);
+        TreePlan p;
+        auto request = s.Start(root, 1);
+        U64 offset = 0;
+        if (pass != Whole) request.service.work = 1;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+        for (int i = 0; i < 128 && p.moreWork; ++i) {
+            if (pass == Paused && !offset && !p.instances.empty() && p.selections.size() == 3) {
+                offset = At(1);
+                ASSERT_EQ(VN_OK, Pause(p, 0, p));
+                ASSERT_EQ(VN_OK, Resume(p, offset, p));
+                request.service.now += offset;
+                request.service.through += offset;
+            }
+            const auto before = s.soundReads;
+            ASSERT_EQ(VN_OK, Advance(s.Read(), p, request.service, {}, p));
+            EXPECT_LE(s.soundReads - before, request.service.work);
+        }
+        ASSERT_FALSE(p.moreWork);
+        EXPECT_EQ(pass == Paused, offset != 0);
+        ASSERT_EQ(4u, p.selections.size());
+        ASSERT_EQ(4u, p.leaves.size());
+        for (U32 i = 0; i < 4; ++i) {
+            const auto at = offset + At(.4) + i * At(.05);
+            const auto& ticket = p.selections[i];
+            EXPECT_EQ(at, ticket.start);
+            EXPECT_EQ(i % 2, ticket.row);
+            const auto found = std::find_if(p.leaves.begin(), p.leaves.end(), [&](const auto& leaf) {
+                return leaf.need.instance == ticket.instance;
+            });
+            ASSERT_NE(p.leaves.end(), found);
+            EXPECT_EQ(at, found->need.required.first);
+            EXPECT_EQ(at + At(.25), found->need.required.last);
+            EXPECT_EQ(i % 2 + 1, found->need.leaf.sound.low);
+            EXPECT_NEAR(.5f, EvaluateGain(*found, at + At(.05)), .00001f);
+        }
+        SelectionHistory history;
+        EXPECT_EQ(VN_OK, ReserveSelections(p, history));
+    }
+}
+
 TEST(MusicSelection, EarlierSiblingDrawUpdatesARollingSelection) {
     Score s;
     // Two placements of the same queue reach the last selector at .5 and .4.

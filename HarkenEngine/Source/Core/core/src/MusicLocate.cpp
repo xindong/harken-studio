@@ -232,13 +232,18 @@ bool CanResume(const PlanInputs& inputs, const ReadContext& read, const TreePlan
     return true;
 }
 
-bool CanResume(const Layout& layout, const ReadContext& read, const TreePlan& plan, const SelectionHistory& history) {
+} // namespace
+
+bool CanResumeLayout(const Layout& layout, const ReadContext& read, const TreePlan& plan,
+                     const SelectionHistory& history) {
     if (layout.inputs.mixOffset != plan.origin.identity.mixOffset || !CanResume(layout.inputs, read, plan, history) ||
         (layout.probe && !CanResume(layout.probe->inputs, read, plan, history))) return false;
     return std::all_of(layout.nodes.begin(), layout.nodes.end(), [&](const auto& node) {
         return !node.exitLead.inputs || CanResume(*node.exitLead.inputs, read, plan, history);
     });
 }
+
+namespace {
 
 void QueueOrder(const ResolvedNode& node, Work& work) {
     const auto rows = node.program->Rows(*Config(node));
@@ -456,8 +461,18 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
     if (d.ref.kind == Kind::Track) {
         if (layout.boundsOnly) return VN_OK;
         const auto clips = view.Clips(view.tracks[node.detail]);
+        // Fixed placements consume shared draws in start order. Keep the
+        // original order for ties and retain all authored clip identities.
+        if (!w.position && !std::ranges::is_sorted(clips, {}, &Clip::start)) {
+            w.order.resize(clips.size());
+            std::iota(w.order.begin(), w.order.end(), 0u);
+            std::stable_sort(w.order.begin(), w.order.end(), [&](U32 a, U32 b) {
+                return clips[a].start < clips[b].start;
+            });
+        }
         while (w.position < clips.size()) {
-            const auto& clip = clips[w.position++];
+            const auto index = w.position++;
+            const auto& clip = clips[w.order.empty() ? index : w.order[index]];
             if (clip.duration <= 0 || clip.start > INT64_MAX - clip.duration) return VN_BAD_PACK;
             const auto* clock = Ticks(d);
             Instant first, last;
@@ -1898,7 +1913,7 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     // A partial layout owns drafts from one reader and one cutoff. A new
     // revision must restart at the last published cursor, never mix drafts.
     if (resume.partial && resume.partial->suspendAt == Limit(until) &&
-        CanResume(*resume.partial, read, plan, history)) {
+        CanResumeLayout(*resume.partial, read, plan, history)) {
         layout = *resume.partial;
         // A child may already have closed at the original horizon. Finish
         // this pass unchanged and catch up from its mounted cursors.
@@ -2084,7 +2099,7 @@ static VnResult RefreshExit(const ReadContext& read, const SelectionHistory& his
     }
     Layout layout;
     if (queue.partial && queue.partial->checkingExit &&
-        CanResume(*queue.partial, read, plan, history)) layout = *queue.partial;
+        CanResumeLayout(*queue.partial, read, plan, history)) layout = *queue.partial;
     else if (const auto rc = OpenExitPath(plan, c, queue, service.now, layout); rc != VN_OK) return rc;
     const auto rc = LayoutTree(read, plan.origin.identity, history, layout, service, &plan);
     if (incremental && rc == VN_BACKPRESSURE && layout.workExhausted) {
@@ -2311,17 +2326,26 @@ static VnResult GrowQueues(const ReadContext& read, const SelectionHistory& hist
 static VnResult OrderQueueDraws(const ReadContext& read, const SelectionHistory& history, TreePlan& plan,
                                 Continuation& c, Service& service, bool incremental) {
     auto& draws = plan.selections;
+    if (c.pendingClip) {
+        const auto rc = ContinueClip(read, history, plan, c, service, incremental);
+        if (rc != VN_OK || c.pendingClip) return rc;
+        c.checkDraws = true;
+    }
     while (c.checkDraws) {
         c.checkDraws = false;
         std::sort(draws.begin(), draws.end(), Earlier);
+        // A clip replacement can change the selected sound without
+        // changing the ticket count. Instance IDs still advance.
         const auto before = draws.size();
+        const auto next = plan.nextInstance;
+        const auto changed = [&] { return draws.size() != before || plan.nextInstance != next; };
         for (const auto& draw : draws) {
             if (!StaleChoice(plan, history, draw)) continue;
-            const auto rc = RewindQueueDraw(read, history, plan, c, service, draw.instance);
-            if (rc != VN_OK) return rc;
-            if (draws.size() != before) break;
+            const auto rc = RewindDraw(read, history, plan, c, service, draw.instance, incremental);
+            if (rc != VN_OK || c.pendingClip) return rc;
+            if (changed()) break;
         }
-        if (draws.size() == before) break;
+        if (!changed()) break;
         c.checkDraws = true;
         const auto rc = GrowQueues(read, history, plan, c, service, 0, false, incremental);
         if (rc != VN_OK) return rc;
@@ -2447,7 +2471,7 @@ VnResult Advance(const ReadContext& read, const TreePlan& plan, Service service,
         return VN_INVALID_ARG;
     if (plan.moreWork && plan.instances.empty()) {
         if (!plan.continuation->unfinished ||
-            !CanResume(*plan.continuation->unfinished, read, plan, history)) {
+            !CanResumeLayout(*plan.continuation->unfinished, read, plan, history)) {
             auto request = plan.origin;
             request.service = service;
             return LocateFresh(read, request, history, &plan, out);
@@ -2554,9 +2578,23 @@ VnResult Resume(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
         shift(a.nextClip);
         for (auto& g : a.inherited) if (!Translate(moved, g)) return VN_INVALID_ARG;
     }
-    if (offset) c->unfinished.reset();
+    const auto shiftClip = [&](ClipPreview& clip) {
+        if (!Add(clip.entry, moved, clip.entry)) return false;
+        shift(clip.hardEnd);
+        for (auto& fade : clip.fades) if (!Translate(moved, fade)) return false;
+        return true;
+    };
+    if (offset) {
+        c->unfinished.reset();
+        for (auto& clip : c->emptyClips) if (!shiftClip(clip)) return VN_INVALID_ARG;
+        if (c->pendingClip) {
+            if (!shiftClip(c->pendingClip->clip)) return VN_INVALID_ARG;
+            c->pendingClip->partial.reset();
+        }
+    }
     for (auto& q : c->queues) {
         if (q.next.frame != INT64_MAX && !Add(q.next, moved, q.next)) return VN_INVALID_ARG;
+        shift(q.onset);
         // Rolling drafts use absolute frames. Rebuild from the translated
         // published cursor instead of moving a second, private timeline.
         if (offset) {

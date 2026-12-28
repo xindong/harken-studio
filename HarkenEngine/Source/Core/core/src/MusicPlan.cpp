@@ -1268,7 +1268,8 @@ VnResult Blend(const ReadContext& read, const SelectionHistory& history, TreePla
 }
 
 VnResult RemountClip(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Continuation& c,
-                     Service service, const ClipPreview& clip, InstanceId previous) {
+                     Service& service, const ClipPreview& clip, InstanceId previous,
+                     bool incremental = false, const Continuation::ClipResume* resume = nullptr) {
     const auto parent = Find(p, clip.parent);
     if (parent == p.instances.end()) return VN_OK;
     const auto* carrier = GetAnchor(c, clip.parent);
@@ -1284,23 +1285,7 @@ VnResult RemountClip(const ReadContext& read, const SelectionHistory& history, T
                         std::min(hold ? carrier->naturalEnd : stop, clip.hardEnd)};
     if (placement.window.first >= placement.window.last) return VN_OK;
     placement.gains = carrier->inherited;
-    Layout layout;
-    layout.path = Path(p, c, clip.parent);
-    layout.path.push_back(clip.edge);
-    layout.prefix = layout.path.size();
-    layout.now = service.now;
-    layout.first = Limit(service.now);
-    layout.through = Limit(service.through);
-    auto& draft = layout.nodes.emplace_back();
-    draft.fixed = draft.enterRule = true;
-    draft.entry = clip.entry;
-    draft.floor = clip.entry.frame;
-    draft.limit = Limit(clip.hardEnd);
-    draft.gains = clip.fades;
-    draft.ref = child->target;
-    draft.edge = clip.edge;
-    draft.retained = carrier->retained || (previous && Retained(c, previous));
-    layout.stack.emplace_back();
+    const bool retained = carrier->retained || (previous && Retained(c, previous)) || (resume && resume->retained);
     if (previous) {
         Change replaced;
         replaced.target = previous;
@@ -1312,7 +1297,35 @@ VnResult RemountClip(const ReadContext& read, const SelectionHistory& history, T
     }
     std::optional<SelectionHistory> trial;
     const auto& active = ActiveHistory(p, history, trial);
-    if (const auto rc = LayoutTree(read, p.origin.identity, active, layout, service, &p); rc != VN_OK) return rc;
+    Layout layout;
+    if (resume && resume->partial && CanResumeLayout(*resume->partial, read, p, active)) {
+        layout = *resume->partial;
+        if (layout.through < Limit(service.through)) p.moreWork = true;
+    } else {
+        layout.path = Path(p, c, clip.parent);
+        layout.path.push_back(clip.edge);
+        layout.prefix = layout.path.size();
+        layout.now = service.now;
+        layout.first = Limit(service.now);
+        layout.through = Limit(service.through);
+        auto& draft = layout.nodes.emplace_back();
+        draft.fixed = draft.enterRule = true;
+        draft.entry = clip.entry;
+        draft.floor = clip.entry.frame;
+        draft.limit = Limit(clip.hardEnd);
+        draft.gains = clip.fades;
+        draft.ref = child->target;
+        draft.edge = clip.edge;
+        draft.retained = retained;
+        layout.stack.emplace_back();
+    }
+    const auto rc = LayoutTree(read, p.origin.identity, active, layout, service, &p);
+    if (incremental && rc == VN_BACKPRESSURE && layout.workExhausted) {
+        c.pendingClip = Continuation::ClipResume{clip, retained, std::make_shared<Layout>(std::move(layout))};
+        p.moreWork = true;
+        return VN_OK;
+    }
+    if (rc != VN_OK) return rc;
     placement.attempt = NewAttempt(p, read, clip.parent);
     if (const auto rc = BindRevisions(read, {}, layout.nodes.front().resourceClosureToken, placement.attempt);
         rc != VN_OK) return rc;
@@ -1323,7 +1336,7 @@ VnResult RemountClip(const ReadContext& read, const SelectionHistory& history, T
 }
 
 VnResult ReplaceClip(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Continuation& c,
-                     Service service, const Instance& previous) {
+                     Service& service, const Instance& previous, bool incremental = false) {
     const auto* anchor = GetAnchor(c, previous.id);
     if (!anchor) return VN_STALE_HANDLE;
     ClipPreview clip{previous.parent, anchor->edge, anchor->entry, previous.hardEnd};
@@ -1334,7 +1347,7 @@ VnResult ReplaceClip(const ReadContext& read, const SelectionHistory& history, T
     if (!anchor->source) keepFades(anchor->inherited);
     else for (const auto& leaf : p.leaves)
         if (leaf.need.instance == previous.id) keepFades(leaf.gains);
-    return RemountClip(read, history, p, c, service, clip, previous.id);
+    return RemountClip(read, history, p, c, service, clip, previous.id, incremental);
 }
 
 VnResult ReconsiderClips(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
@@ -1617,12 +1630,21 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
 
 } // namespace
 
-VnResult detail::RewindQueueDraw(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
-                                  Continuation& c, Service service, InstanceId instance) {
+VnResult detail::ContinueClip(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
+                              Continuation& c, Service& service, bool incremental) {
+    auto pending = std::move(*c.pendingClip);
+    c.pendingClip.reset();
+    return RemountClip(read, history, p, c, service, pending.clip, 0, incremental, &pending);
+}
+
+VnResult detail::RewindDraw(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
+                            Continuation& c, Service& service, InstanceId instance, bool incremental) {
     for (auto child = Find(p, instance); child != p.instances.end() && child->actualStart == forever;
          child = Find(p, child->parent)) {
         const auto parent = Find(p, child->parent);
-        if (parent == p.instances.end() || parent->ref.kind == Kind::Track) break;
+        if (parent == p.instances.end()) break;
+        if (parent->ref.kind == Kind::Track)
+            return ReplaceClip(read, history, p, c, service, *child, incremental);
         if (!parent->schedulesRows) continue;
         const auto seam = std::find_if(p.changes.begin(), p.changes.end(), [&](const auto& change) {
             return change.target == child->id && change.source && !Started(change) && !Cancelled(change);
