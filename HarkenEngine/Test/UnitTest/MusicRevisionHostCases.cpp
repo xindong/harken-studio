@@ -220,6 +220,48 @@ TEST(MusicRevisionHost, ReparentedContainerDoesNotLeakItsNewGainIntoTheOldPath) 
     ASSERT_NO_FATAL_FAILURE(host.Stop());
 }
 
+TEST(MusicRevisionHost, LegacySeekPreservesQueriedPositionWhenPickupGrows) {
+    RevisionHost host;
+    auto& f = host.pack;
+    f.MakeSegment(f.Stereo(2 * rate, .25f, 0));
+    std::fill(f.samples.begin() + rate / 2, f.samples.begin() + 2 * rate, .625f);
+    auto& clip = f.music.clips.front();
+    f.music.segments.front().ticks = {-960, 1920, 1920};
+    clip.start = -960;
+    clip.duration = 2880;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(host.Launch());
+    f.music.segments.front().ticks.contentStart = -1920;
+    clip.start = -1920;
+    clip.duration = 3840;
+    ASSERT_NO_FATAL_FAILURE(host.Replace());
+    ASSERT_NO_FATAL_FAILURE(host.Render(16));
+
+    VnMusicActionControlV1 legacy{sizeof(legacy), VN_MUSIC_ACTION_QUERY, host.firing, 0};
+    VnMusicActionStatusV1 prior{sizeof(prior)};
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&legacy, &prior));
+    ASSERT_LT(prior.positionFrame, rate / 2);
+    legacy.command = VN_MUSIC_ACTION_SEEK;
+    legacy.positionFrame = prior.positionFrame;
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&legacy, &prior));
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    // Entry has moved in the new source. The same musical position is now
+    // in the second half of its pickup, not the newly added first half.
+    Sample(host, prior.effectiveMixFrame, .625f, 0);
+    VnMusicActionControlV2 seek{sizeof(seek), VN_MUSIC_ACTION_QUERY, host.firing, 0};
+    VnMusicActionStatusV2 status{sizeof(status)};
+    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&seek, &status));
+    const auto elapsed = host.pcm.size() - prior.effectiveMixFrame;
+    EXPECT_EQ(static_cast<std::int64_t>(legacy.positionFrame + elapsed) - rate / 2, status.positionFrame);
+    seek.command = VN_MUSIC_ACTION_SEEK;
+    seek.positionFrame = -36000;
+    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&seek, &status));
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    Sample(host, status.effectiveMixFrame, .25f, 0);
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
+
 TEST(MusicRevisionHost, EntrySeekUsesBoundsOfReplacementScore) {
     for (bool track : {false, true}) {
         SCOPED_TRACE(track);

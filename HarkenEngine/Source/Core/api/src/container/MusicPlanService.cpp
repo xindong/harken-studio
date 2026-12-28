@@ -3555,9 +3555,9 @@ VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRo
     tree.through = PreparationThrough(engine, at);
     tree.nextOrdinal = old.nextOrdinal;
     if (old.plan.origin.identity.transport == mu::forever) return VN_INVALID_ARG;
-    // The active voice can still refer to the prior revision. A new seek
-    // resolves against the replacement score, including its pickup and tail.
-    if (tree.root.handle->self.kind == harken::PlayableKindV1::Container) {
+    // V1 offsets use the same pickup origin as Query on the active tree.
+    // Only entry-relative V2 seeks need the replacement score's bounds.
+    if (!fromEntry || tree.root.handle->self.kind == harken::PlayableKindV1::Container) {
         tree.contentStart = old.contentStart;
         tree.contentEnd = old.contentEnd;
     } else {
