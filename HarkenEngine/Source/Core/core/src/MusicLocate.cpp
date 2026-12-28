@@ -269,7 +269,8 @@ SelectionState ProjectChoice(const Identity& id, const ResolvedNode& node, const
     auto initial = Project(id, node, history, ticket, plan);
     // An unknown exit needs all reachable time intervals. An unmounted
     // draw can move with the start of a sliced Locate, even without a pause.
-    if ((layout.nextProjection || !plan) && UsesHistory(*Config(node))) {
+    const bool moving = !plan || (plan->continuation && plan->continuation->locateUntil);
+    if ((layout.nextProjection || moving) && UsesHistory(*Config(node))) {
         auto consider = [&](U64 frame) {
             if (frame < ticket.mixFrame || frame == forever) return;
             // Same-frame order is resolved by Project. Also visit the first
@@ -286,7 +287,7 @@ SelectionState ProjectChoice(const Identity& id, const ResolvedNode& node, const
                 if (t.proposed.key == initial.key) consider(t.mixFrame == forever ? t.start : t.mixFrame);
         };
         draws(history.pending);
-        if (plan) draws(plan->selections);
+        if (plan && layout.nextProjection) draws(plan->selections);
         // Draft draws move with a sliced Locate. Only an unknown exit
         // can cross them without also moving the rest of the layout.
         if (layout.nextProjection) draws(layout.projections);
@@ -1559,8 +1560,29 @@ bool EndAt(Instant anchor, Instant end, U64& at) noexcept {
 
 } // namespace
 
+// A finished layout can be mounted before its siblings finish. Keep only
+// external dependencies of the batch, not the layout or its private draws.
+static void RetainInputs(Continuation& c, const Layout& layout, U64 now) {
+    if (!c.draft) return;
+    auto& saved = c.draft->inputs;
+    const auto add = [&](const PlanInputs& inputs) {
+        for (const auto& v : inputs.variables)
+            if (std::none_of(saved.variables.begin(), saved.variables.end(),
+                    [&](const auto& old) { return old.variable == v.variable; })) saved.variables.push_back(v);
+        for (const auto& v : inputs.choices)
+            if (std::none_of(saved.choices.begin(), saved.choices.end(),
+                    [&](const auto& old) { return old.key == v.key; })) saved.choices.push_back(v);
+    };
+    add(layout.inputs);
+    for (const auto& node : layout.nodes)
+        if (node.exitLead.inputs) add(*node.exitLead.inputs);
+    if (c.locateUntil && layout.validFor < forever - now)
+        *c.locateUntil = std::min(*c.locateUntil, now + layout.validFor);
+}
+
 VnResult Mount(const ReadContext& read, const SelectionHistory& history, const Layout& layout,
                const MountOptions& options, TreePlan& p, Continuation& c, InstanceId& root) {
+    RetainInputs(c, layout, p.origin.service.now);
     const auto joinBegin = p.changes.size();
     const auto observe = [&](RowsView<GridPreview> grids) {
         if (std::any_of(grids.begin(), grids.end(), [](const auto& grid) { return !!grid.choice; }))
@@ -1823,16 +1845,28 @@ VnResult HoldBeyondCut(TreePlan& plan, Continuation& c, const Attempt& by, Insta
     return VN_OK;
 }
 
-static VnResult Finalize(TreePlan& p, std::shared_ptr<Continuation> c) {
+static VnResult Finalize(TreePlan& p, std::shared_ptr<Continuation> c, const SelectionHistory& history) {
     if (const auto rc = RebaseSelectionClock(p, p.origin.identity.mixOffset); rc != VN_OK) return rc;
     const auto& service = p.origin.service;
-    if (!p.moreWork) c->locateUntil.reset();
-    p.continuation = std::move(c);
+    // A later layout can be the first to encounter a time-sensitive draw.
+    if (c->locateUntil && c->draft && c->draft->publishAt >= *c->locateUntil) p.moreWork = true;
+    if (!p.moreWork) {
+        c->locateUntil.reset();
+        c->draft.reset();
+        c->seekWithdrawals.reset();
+    }
     std::stable_sort(p.events.begin(), p.events.end(), [](const auto& a, const auto& b) {
         if (a.frame != b.frame) return a.frame < b.frame;
         return a.kind < b.kind;
     });
     std::sort(p.selections.begin(), p.selections.end(), Earlier);
+    if (c->draft) {
+        // Individual rebuilds may have excluded different superseded tickets.
+        // Compare the next slice against the same externally supplied history.
+        for (auto& v : c->draft->inputs.choices) v = Version(history, v.key);
+        SaveDraws(c->draft->inputs, &p);
+    }
+    p.continuation = std::move(c);
     p.nextBoundary = p.moreWork ? service.now : forever;
     for (const auto& wait : p.continuation->waitingBlends)
         p.nextBoundary = std::min(p.nextBoundary, wait.boundary);
@@ -1881,9 +1915,9 @@ static VnResult BeginLocate(const Locate& request, Layout& layout) {
     return VN_OK;
 }
 
-VnResult CompleteLocate(const ReadContext& read, const SelectionHistory& history, Layout& layout, TreePlan& p) {
+VnResult CompleteLocate(const ReadContext& read, const SelectionHistory& history, Layout& layout, TreePlan& p,
+                        std::shared_ptr<Continuation> c) {
     const auto& request = p.origin;
-    auto c = std::make_shared<Continuation>();
     auto budget = request.service;
     if (layout.nodes.empty()) {
         if (const auto rc = BeginLocate(request, layout); rc != VN_OK) return rc;
@@ -1905,6 +1939,8 @@ VnResult CompleteLocate(const ReadContext& read, const SelectionHistory& history
     }
     if (status != VN_OK) return status;
     c->locateUntil = layout.now + std::min(forever - layout.now, layout.validFor);
+    if (request.service.work != forever) c->draft.emplace(read, request.identity);
+    p.continuation = c;
     const auto position = request.mode == StartMode::Direct ? std::min<I64>(0, layout.nodes.front().start.frame)
                         : request.mode == StartMode::Position ? request.position : 0;
     MountOptions options;
@@ -1925,6 +1961,10 @@ VnResult CompleteLocate(const ReadContext& read, const SelectionHistory& history
 
 namespace harken::music {
 
+Continuation::Draft::Draft(const ReadContext& read, const Identity& id) {
+    detail::StampInputs(inputs, read, id);
+}
+
 VnResult detail::LocateRoot(const ReadContext& read, const Locate& request, const SelectionHistory& history,
                             const TreePlan* previous, TreePlan& out) {
     using namespace detail;
@@ -1932,7 +1972,16 @@ VnResult detail::LocateRoot(const ReadContext& read, const Locate& request, cons
         !request.identity.transport || request.root.stableId == Id{}) return VN_INVALID_ARG;
     TreePlan candidate;
     candidate.origin = request;
-    if (previous) {
+    auto c = std::make_shared<Continuation>();
+    const bool seek = previous && previous->origin.identity.transport != request.identity.transport;
+    if (previous) c->seekWithdrawals = previous->continuation->seekWithdrawals;
+    if (seek && !previous->selections.empty() && request.service.work != forever) {
+        auto withdrawn = std::make_shared<std::vector<Attempt>>();
+        if (c->seekWithdrawals) *withdrawn = *c->seekWithdrawals;
+        for (const auto& t : previous->selections) withdrawn->push_back(t.attempt);
+        c->seekWithdrawals = std::move(withdrawn);
+    }
+    if (previous && !seek) {
         candidate.nextInstance = previous->nextInstance;
         candidate.nextLeaf = previous->nextLeaf;
         candidate.nextSequence = previous->nextSequence;
@@ -1942,11 +1991,11 @@ VnResult detail::LocateRoot(const ReadContext& read, const Locate& request, cons
     std::optional<SelectionHistory> trial;
     const auto& active = previous ? ActiveHistory(candidate, history, trial) : history;
     Layout layout;
-    if (previous && previous->moreWork && previous->instances.empty() && previous->continuation->unfinished) {
+    if (previous && !seek && previous->moreWork && previous->instances.empty() && previous->continuation->unfinished) {
         const auto& saved = *previous->continuation->unfinished;
         if (CanResumeLayout(saved, read, *previous, active)) layout = saved;
     }
-    const auto rc = CompleteLocate(read, active, layout, candidate);
+    const auto rc = CompleteLocate(read, active, layout, candidate, std::move(c));
     if (rc == VN_OK) out = std::move(candidate);
     return rc;
 }
@@ -2368,6 +2417,7 @@ static VnResult RefreshExit(const ReadContext& read, const SelectionHistory& his
         return VN_OK;
     }
     if (rc != VN_OK) return rc;
+    RetainInputs(c, layout, plan.origin.service.now);
     queue.exitLead = std::move(layout.nodes[layout.stack.back().index].exitLead);
     if (!queue.exitLead.inputs) queue.exitLead.inputs = std::make_shared<PlanInputs>(std::move(layout.inputs));
     queue.partial.reset();
@@ -2652,7 +2702,7 @@ VnResult FinishPlanning(const ReadContext& read, const SelectionHistory& history
         if (rc != VN_OK) return rc;
         if (before == p.nextInstance && !c->checkDraws) break;
     }
-    return Finalize(p, std::move(c));
+    return Finalize(p, std::move(c), history);
 }
 
 static bool HasInfiniteRepeat(const ReadContext& read, const SelectionHistory& history, const TreePlan& plan,
@@ -2780,11 +2830,59 @@ namespace harken::music {
 
 static VnResult ShiftTimeline(TreePlan& next, const std::shared_ptr<Continuation>& c, U64 offset);
 
+// Published voices can start or finish while a private batch is being built.
+// Carry only receipts for the same occurrence across a retry. The selection
+// history has already consumed them.
+static void CarryReceipts(const TreePlan& current, TreePlan& restored) {
+    for (auto& instance : restored.instances) {
+        if (instance.actualStart != forever) continue;
+        const auto i = detail::Find(current, instance.id);
+        if (i != current.instances.end() && i->attempt == instance.attempt) instance.actualStart = i->actualStart;
+    }
+    for (auto& change : restored.changes) {
+        if (change.stage == ChangeStage::Cancelled || change.stage == ChangeStage::Complete) continue;
+        const auto newer = std::find_if(current.changes.begin(), current.changes.end(), [&](const auto& candidate) {
+            return candidate.attempt == change.attempt && candidate.source == change.source &&
+                   candidate.target == change.target && candidate.stage != ChangeStage::Cancelled;
+        });
+        if (newer == current.changes.end()) continue;
+        change.actualStart = newer->actualStart;
+        change.actualSync = newer->actualSync;
+        change.stage = newer->stage;
+    }
+}
+
 VnResult Advance(const ReadContext& read, const TreePlan& plan, Service service,
-                 const SelectionHistory& history, TreePlan& out) noexcept try {
+                 const SelectionHistory& published, TreePlan& out) noexcept try {
     using namespace detail;
     if (!Valid(service) || !plan.continuation || plan.paused || service.now < plan.origin.service.now)
         return VN_INVALID_ARG;
+    const auto& prior = *plan.continuation;
+    std::optional<SelectionHistory> seek;
+    if (prior.seekWithdrawals) {
+        seek = published;
+        for (const auto& attempt : *prior.seekWithdrawals) AbandonSelections(attempt, *seek);
+    }
+    const auto& external = seek ? *seek : published;
+    std::optional<SelectionHistory> trial;
+    const auto& history = prior.locateUntil ? ActiveHistory(plan, external, trial) : external;
+    if (prior.draft) {
+        const auto& inputs = prior.draft->inputs;
+        if (inputs.mixOffset != plan.origin.identity.mixOffset || !CanResume(inputs, read, plan, history)) {
+            // An initial locate owns the entire tree. Rolling work must
+            // preserve every previously published occurrence and receipt.
+            if (const auto& base = prior.draft->published) {
+                auto restored = *base;
+                CarryReceipts(plan, restored);
+                const auto rc = RebaseSelectionClock(restored, plan.origin.identity.mixOffset);
+                if (rc != VN_OK) return rc;
+                return prior.draft->retry(read, restored, service, history, out);
+            }
+            auto request = plan.origin;
+            request.service = service;
+            return LocateRoot(read, request, history, &plan, out);
+        }
+    }
     if (plan.moreWork && plan.instances.empty()) {
         auto request = plan.origin;
         request.service = service;
@@ -2798,11 +2896,14 @@ VnResult Advance(const ReadContext& read, const TreePlan& plan, Service service,
         request.service = service;
         return LocateRoot(read, request, history, &plan, out);
     }
+    const auto publishAt = service.now;
     service.now -= delay;
     service.through -= delay;
     TreePlan next = plan;
     next.origin.service = service;
     auto c = std::make_shared<Continuation>(*plan.continuation);
+    if (!plan.moreWork && service.work != forever) c->draft.emplace(read, plan.origin.identity);
+    if (c->draft) c->draft->publishAt = publishAt;
     next.moreWork = false;
     if (const auto status = Grow(read, history, next, *c, service, true); status != VN_OK) return status;
     if (!next.moreWork && std::any_of(c->waitingBlends.begin(), c->waitingBlends.end(),
@@ -2810,6 +2911,8 @@ VnResult Advance(const ReadContext& read, const TreePlan& plan, Service service,
         if (const auto rc = ResolveBlendExits(read, history, next, *c, service); rc != VN_OK) return rc;
     }
     if (const auto status = FinishPlanning(read, history, next, service, c, true); status != VN_OK) return status;
+    if (next.moreWork && c->draft && !c->locateUntil && !c->draft->published)
+        c->draft->published = std::make_shared<TreePlan>(plan);
     if (delay && !next.moreWork) {
         if (const auto rc = ShiftTimeline(next, c, delay); rc != VN_OK) return rc;
     }
@@ -2828,7 +2931,9 @@ VnResult Seek(const ReadContext& read, const TreePlan& plan, I64 position, Servi
     SelectionHistory trial = history;
     for (const auto& selection : plan.selections) AbandonSelections(selection.attempt, trial);
     TreePlan next;
-    if (const auto rc = LocateAt(read, request, trial, next); rc != VN_OK) return rc;
+    if (plan.continuation->seekWithdrawals)
+        for (const auto& attempt : *plan.continuation->seekWithdrawals) AbandonSelections(attempt, trial);
+    if (const auto rc = detail::LocateRoot(read, request, trial, &plan, next); rc != VN_OK) return rc;
     if (plan.paused && !next.moreWork) return Pause(next, service.now, out);
     out = std::move(next);
     return VN_OK;
@@ -2959,6 +3064,13 @@ static VnResult ShiftTimeline(TreePlan& next, const std::shared_ptr<Continuation
     shift(next.origin.service.now);
     shift(next.origin.service.through);
     if (c->locateUntil) shift(*c->locateUntil);
+    if (offset && c->draft && c->draft->published) {
+        auto base = std::make_shared<TreePlan>(*c->draft->published);
+        auto state = std::make_shared<Continuation>(*base->continuation);
+        if (const auto rc = ShiftTimeline(*base, state, offset); rc != VN_OK) return rc;
+        base->continuation = std::move(state);
+        c->draft->published = std::move(base);
+    }
     return ok ? VN_OK : VN_INVALID_ARG;
 }
 

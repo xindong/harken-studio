@@ -4358,6 +4358,115 @@ TEST(MusicSelection, ResetBeforeFirstStartInvalidatesTheOldReservation) {
     EXPECT_EQ(1u, h.committed[0].draws);
 }
 
+TEST(MusicLocate, RechecksMountedClipsUntilTheirBatchIsPublished) {
+    for (const bool rolling : {false, true}) {
+        SCOPED_TRACE(rolling);
+        Score s;
+        const auto pick = s.Group(Mode::Match, {s.Sound(1), s.Sound(1)}, {}, Response::Fixed);
+        const auto root = s.Lane(pick, 0, 1, 3, false);
+        for (U32 i : {1u, 2u}) {
+            auto clip = s.clips.front();
+            clip.start = Ns(i);
+            clip.occurrenceOrdinal = clip.placementOrdinal = i;
+            clip.clipId.low = i + 1;
+            s.clips.push_back(clip);
+            ++s.tracks.front().clips.count;
+        }
+        SelectionHistory h;
+        TreePlan p;
+        auto request = s.Start(root, .5);
+        request.service.leaves = 4;
+        if (!rolling) request.service.work = 1;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, h, p));
+        ASSERT_EQ(!rolling, p.moreWork);
+        Service step{0, At(1.25), 1, 256, 4};
+        for (int i = 0; i < 32 && p.leaves.empty() && p.moreWork; ++i)
+            ASSERT_EQ(VN_OK, Advance(s.Read(), p, step, h, p));
+        ASSERT_EQ(1u, p.leaves.size());
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, step, h, p));
+        step.through = At(2.25);
+        for (int i = 0; i < 64 && p.moreWork && p.leaves.size() < 2; ++i)
+            ASSERT_EQ(VN_OK, Advance(s.Read(), p, step, h, p));
+        ASSERT_TRUE(p.moreWork);
+        ASSERT_EQ(2u, p.leaves.size());
+        const auto first = p.leaves.front().need.instance;
+        if (rolling) StartedThrough(p, 1, h);
+        s.values[0] = 1;
+        for (int i = 0; i < 64 && p.moreWork; ++i)
+            ASSERT_EQ(VN_OK, Advance(s.Read(), p, step, h, p));
+        ASSERT_FALSE(p.moreWork);
+        ASSERT_EQ(3u, p.leaves.size());
+        if (rolling) {
+            EXPECT_EQ(first, p.leaves.front().need.instance);
+            const auto started = std::find_if(p.instances.begin(), p.instances.end(),
+                [&](const auto& i) { return i.id == first; });
+            ASSERT_NE(p.instances.end(), started);
+            EXPECT_EQ(0u, started->actualStart);
+        }
+        EXPECT_EQ(rolling ? 1u : 2u, p.leaves[0].need.leaf.sound.low);
+        EXPECT_EQ(2u, p.leaves[1].need.leaf.sound.low);
+        EXPECT_EQ(2u, p.leaves[2].need.leaf.sound.low);
+    }
+}
+
+TEST(MusicSelection, FirstDrawInAWiderWindowUsesTheDelayedStart) {
+    Score s;
+    const auto pick = s.Group(Mode::Single, {s.Sound(1), s.Sound(1)});
+    const auto root = s.Lane(s.Sound(.5), 0, .5, 2, false);
+    s.children.push_back({1, pick});
+    s.nodes.back().children.count = 2;
+    auto clip = s.clips.front();
+    clip.start = Ns(.5);
+    clip.childOrdinal = clip.occurrenceOrdinal = clip.placementOrdinal = 1;
+    clip.clipId.low = 2;
+    s.clips.push_back(clip);
+    s.tracks.front().clips.count = 2;
+    SelectionHistory h;
+    TreePlan prior, p;
+    auto early = Firing(s, pick, 1);
+    early.service = {At(.625), At(.9)};
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), early, h, prior));
+    ASSERT_EQ(VN_OK, ReserveSelections(prior, h));
+    auto r = Firing(s, root, 3);
+    r.service = {0, At(.25), 1, 256, 4};
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), r, h, p));
+    r.service.through = At(1.25);
+    for (int i = 0; i < 32 && p.moreWork && p.leaves.empty(); ++i)
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, r.service, h, p));
+    ASSERT_TRUE(p.moreWork);
+    ASSERT_EQ(1u, p.leaves.size());
+    r.service.now = At(.25);
+    r.service.through += r.service.now;
+    for (int i = 0; i < 64 && p.moreWork; ++i)
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, r.service, h, p));
+    ASSERT_FALSE(p.moreWork);
+    ASSERT_EQ(1u, p.selections.size());
+    EXPECT_EQ(At(.75), p.selections.front().start);
+    EXPECT_EQ(1u, p.selections.front().row);
+    EXPECT_EQ(VN_OK, ReserveSelections(p, h));
+}
+
+TEST(MusicSelection, SlicedSeekDoesNotReadThePreviousTransportsUnstartedDraw) {
+    Score s;
+    const auto single = s.Group(Mode::Single, {s.Sound(2), s.Sound(2)});
+    SelectionHistory h;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), Firing(s, single, 1), h, p));
+    ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+    ASSERT_EQ(1u, h.pending.size());
+    const auto old = h.pending.front().attempt;
+    Service step{At(.25), At(2.25), 1};
+    ASSERT_EQ(VN_OK, Seek(s.Read(), p, 0, step, h, p));
+    ASSERT_TRUE(p.moreWork);
+    for (int i = 0; i < 32 && p.moreWork; ++i)
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, step, h, p));
+    ASSERT_FALSE(p.moreWork);
+    ASSERT_EQ(1u, p.selections.size());
+    EXPECT_EQ(0u, p.selections.front().row);
+    AbandonSelections(old, h);
+    EXPECT_EQ(VN_OK, ReserveSelections(p, h));
+}
+
 TEST(MusicSelection, UnstartedRootRebuildUsesTheNewBudgetAndKeepsItsStart) {
     Score s;
     const auto single = s.Group(Mode::Single, {s.Sound(1), s.Sound(1)});

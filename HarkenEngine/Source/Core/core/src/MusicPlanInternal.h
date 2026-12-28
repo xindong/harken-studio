@@ -348,6 +348,17 @@ struct Continuation {
     bool checkDraws = false, deferredExits = false;
     // Until the first plan is published, elapsed service time delays its origin.
     std::optional<U64> locateUntil;
+    // Rolling work may need to replay the original operation from its
+    // published tree. A locate instead restarts from its root request.
+    struct Draft {
+        explicit Draft(const ReadContext&, const Identity&);
+        decltype(&Advance) retry = Advance;
+        detail::PlanInputs inputs;
+        std::shared_ptr<const TreePlan> published;
+        U64 publishAt = 0;
+    };
+    std::optional<Draft> draft;
+    std::shared_ptr<const std::vector<Attempt>> seekWithdrawals;
     struct FixedResume {
         detail::FixedPlacement clip;
         bool retained;

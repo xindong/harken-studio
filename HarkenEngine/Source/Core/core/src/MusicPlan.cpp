@@ -2146,6 +2146,8 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
     next.origin.root = root.ref;
     next.origin.service = service;
     auto c = std::make_shared<Continuation>(*plan.continuation);
+    if (service.work != forever)
+        c->draft.emplace(read, plan.origin.identity).retry = choices ? RefreshSelections : ReconcileRevision;
     if (!retained.empty()) {
         for (auto& anchor : c->anchors) anchor.retained |= retained.contains(anchor.id);
     }
@@ -2218,8 +2220,8 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
             if (const auto rc = RemountFixed(read, history, next, *c, service, clip, 0); rc != VN_OK) return rc;
         if (const auto rc = ResolveBlendExits(read, history, next, *c, service); rc != VN_OK) return rc;
     }
-    if (const auto rc = FinishPlanning(read, history, next, service, std::move(c), choices); rc != VN_OK)
-        return rc;
+    if (const auto rc = FinishPlanning(read, history, next, service, c, choices); rc != VN_OK) return rc;
+    if (next.moreWork && c->draft) c->draft->published = std::make_shared<TreePlan>(plan);
     out = std::move(next);
     return VN_OK;
 } catch (...) { return VN_OUT_OF_MEMORY; }
