@@ -3140,32 +3140,117 @@ Locate Firing(const Score& score, PlayableRefV1 ref, U64 serial, U64 emitter = 5
     return request;
 }
 
-TEST(MusicSelection, EarlyFadeSurvivesAResetBeforeTheNestedQueueExits) {
+TEST(MusicSelection, EarlyFadeUsesTheSelectionIntervalAtTheQueueHandoff) {
+    struct Case {
+        U64 resetAt;
+        bool split = false;
+        bool longQueue = false;
+    };
+    for (const auto scenario : {Case{At(.5)}, Case{At(1)}, Case{At(1) + 1}, Case{At(100)},
+                                Case{At(.5), true}, Case{At(100), true}, Case{At(10000), false, true}}) {
+        SCOPED_TRACE(scenario.resetAt);
+        SCOPED_TRACE(scenario.split);
+        Score s;
+        const auto sound = s.Sound(.1);
+        const auto inner = scenario.split ? s.Group(Mode::Queue, {sound, sound}) : s.Group(Mode::Queue, {sound});
+        s.rows.front().repeat.total = scenario.longQueue ? 20000 : scenario.split ? 9 : 10;
+        const auto single = s.Group(Mode::Single, {s.Sound(1), s.Section(0, {})});
+        Rule fade;
+        fade.from = {EndpointKind::Child, 0};
+        fade.to = {EndpointKind::Child, 1};
+        fade.fadeOut = {1, absent, -Ns(scenario.longQueue ? 3600 : .9), 900000000};
+        const auto root = s.Group(Mode::Queue, {inner, single, s.Sound(1)}, {fade, {.stableRuleOrdinal = 1}});
+        SelectionHistory history;
+        TreePlan prior;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), Firing(s, single, 1), history, prior));
+        ASSERT_EQ(VN_OK, ReserveSelections(prior, history));
+        StartedThrough(prior, 1, history);
+        ASSERT_EQ(1u, history.committed.size());
+        ASSERT_EQ(VN_OK, ReserveSelectionReset({history.committed[0].key, scenario.resetAt, 2, 0}, history));
+        auto request = Firing(s, root, 3);
+        request.service.through = At(.15);
+        const bool reachesSingle = scenario.resetAt <= At(1);
+        if (!reachesSingle) request.service.leaves = 4;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, history, p));
+        ASSERT_GE(p.leaves.size(), 2u);
+        if (reachesSingle) {
+            EXPECT_NEAR(1.f - .025f / .9f, EvaluateGain(p.leaves[1], At(.125)), .00001f);
+            ASSERT_EQ(1u, p.selections.size());
+            EXPECT_EQ(At(1), p.selections.front().start);
+            EXPECT_EQ(0u, p.selections.front().row);
+        } else {
+            EXPECT_EQ(3u, p.leaves.size());
+            EXPECT_FLOAT_EQ(1.f, EvaluateGain(p.leaves[1], At(.125)));
+        }
+    }
+}
+
+TEST(MusicSelection, NestedHandoffDoesNotCarryAnEarlierDrawAcrossAReset) {
     Score s;
+    const auto single = s.Group(Mode::Single, {s.Sound(1), s.Section(0, {})});
     const auto inner = s.Group(Mode::Queue, {s.Sound(.1)});
     s.rows.back().repeat.total = 10;
-    const auto single = s.Group(Mode::Single, {s.Sound(1), s.Section(0, {})});
     Rule fade;
-    fade.from = {EndpointKind::Child, 0};
-    fade.to = {EndpointKind::Child, 1};
+    fade.from = {EndpointKind::Child, 1};
+    fade.to = {EndpointKind::Child, 2};
     fade.fadeOut = {1, absent, -Ns(.9), 900000000};
-    const auto root = s.Group(Mode::Queue, {inner, single}, {fade, {.stableRuleOrdinal = 1}});
+    const auto root = s.Group(Mode::Queue, {single, inner, single}, {fade, {.stableRuleOrdinal = 1}});
+    auto request = Firing(s, root, 1);
+    request.service.through = At(1.15);
+    const auto read = s.Read();
+    ResolvedNode node;
+    ASSERT_EQ(VN_OK, read.resolve(read.context, single, node));
     SelectionHistory history;
-    TreePlan prior;
-    ASSERT_EQ(VN_OK, LocateAt(s.Read(), Firing(s, single, 1), history, prior));
-    ASSERT_EQ(VN_OK, ReserveSelections(prior, history));
-    StartedThrough(prior, 1, history);
-    ASSERT_EQ(1u, history.committed.size());
-    ASSERT_EQ(VN_OK, ReserveSelectionReset({history.committed[0].key, At(.5), 2, 0}, history));
-    auto request = Firing(s, root, 3);
-    request.service.through = At(.15);
+    const auto key = SelectionKeyFor(request.identity, node);
+    ASSERT_EQ(VN_OK, ReserveSelectionReset({key, At(1.5), 2, 0}, history));
     TreePlan p;
-    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, history, p));
-    ASSERT_GE(p.leaves.size(), 2u);
-    EXPECT_NEAR(1.f - .025f / .9f, EvaluateGain(p.leaves[1], At(.125)), .00001f);
-    ASSERT_EQ(1u, p.selections.size());
-    EXPECT_EQ(At(1), p.selections.front().start);
-    EXPECT_EQ(0u, p.selections.front().row);
+    ASSERT_EQ(VN_OK, LocateAt(read, request, history, p));
+    ASSERT_EQ(2u, p.selections.size());
+    EXPECT_EQ(At(2), p.selections.back().start);
+    EXPECT_EQ(0u, p.selections.back().row);
+    EXPECT_NEAR(1.f - .025f / .9f, EvaluateGain(p.leaves.at(2), At(1.125)), .00001f);
+}
+
+TEST(MusicSelection, AResetDuringRollingWorkOnlyInvalidatesDependentChoices) {
+    Score s;
+    const auto single = s.Group(Mode::Single, {s.Sound(1), s.Sound(1)});
+    const auto root = s.Group(Mode::Queue, {s.Sound(1), s.Sound(1), single});
+    TreePlan prior, origin;
+    SelectionHistory initial;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), Firing(s, single, 1), initial, prior));
+    ASSERT_EQ(VN_OK, ReserveSelections(prior, initial));
+    StartedThrough(prior, 1, initial);
+    ASSERT_EQ(1u, initial.committed.size());
+    const auto key = initial.committed.front().key;
+    auto request = Firing(s, root, 2);
+    request.service.through = At(.15);
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, initial, origin));
+    const auto first = origin.leaves.front().need.instance;
+    Service step{0, At(2.15), 1};
+    const auto before = s.nodeReads;
+    for (int i = 0; i < 10 && s.nodeReads == before; ++i)
+        ASSERT_EQ(VN_OK, Advance(s.Read(), origin, step, initial, origin));
+    ASSERT_GT(s.nodeReads, before);
+    ASSERT_TRUE(origin.moreWork);
+    for (bool reset : {false, true}) {
+        auto history = initial;
+        auto other = key;
+        ++other.scope;
+        auto p = origin;
+        if (reset) ASSERT_EQ(VN_OK, ResetSelection(key, history));
+        for (int i = 0; i < 20 && p.moreWork; ++i) {
+            ASSERT_EQ(VN_OK, ResetSelection(other, history));
+            ASSERT_EQ(VN_OK, Advance(s.Read(), p, step, history, p));
+        }
+        ASSERT_FALSE(p.moreWork);
+        ASSERT_EQ(3u, p.leaves.size());
+        EXPECT_EQ(first, p.leaves.front().need.instance);
+        EXPECT_EQ(reset ? 1u : 2u, p.leaves.back().need.leaf.sound.low);
+        ASSERT_EQ(1u, p.selections.size());
+        EXPECT_EQ(reset ? 0u : 1u, p.selections.front().row);
+        EXPECT_FALSE(SelectionNeedsRefresh(p, history));
+    }
 }
 
 TEST(MusicSelection, FiredSingleSharesOnlyItsProjectWorldScopeAndOrdinalHistory) {

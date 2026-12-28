@@ -82,7 +82,23 @@ struct ResumePoint {
     Instant next{};
     Cursor cursor;
     std::shared_ptr<const Layout> partial{};
-    U64 token = 0, contentRevision = 0, ruleRevision = 0;
+};
+// Timed choices constrain the handoff itself, not the start of the fade.
+// Most transitions have a single unconditional lead and need no intervals.
+struct ExitLead {
+    struct Window { U64 first, last, frames; };
+    U64 fixed = 0;
+    std::vector<Window> timed;
+
+    U64 At(U64 earliest) const noexcept {
+        auto lead = fixed;
+        for (const auto& w : timed) {
+            if (earliest >= w.last) continue;
+            const auto wait = w.first - std::min(w.first, earliest);
+            if (w.frames > wait) lead = std::max(lead, w.frames - wait);
+        }
+        return lead;
+    }
 };
 struct Anchor {
     InstanceId id = 0;
@@ -98,7 +114,7 @@ struct Anchor {
     U64 advanceUntil = forever;
     bool retained = false, exitByParent = false;
     U64 nextClip = forever;
-    I64 exitLead = 0;
+    ExitLead exitLead;
 };
 struct Transition {
     RuleHandle rule{};
@@ -117,7 +133,7 @@ struct Draft {
     Instant entry{}, start{}, exit{}, tail{};
     Instant nextClip{INT64_MAX};
     I64 pickupThrough = INT64_MIN;
-    I64 exitLead = 0;
+    ExitLead exitLead;
     I64 floor = INT64_MIN, limit = INT64_MAX;
     EndKind end = EndKind::Empty;
     Endpoint selected = none;
@@ -156,15 +172,24 @@ struct Work {
     std::shared_ptr<const Entrance> entrance;
 };
 struct Layout {
+    // Only resumable work records the selection keys it actually read.
+    struct ChoiceVersion {
+        SelectionKey key;
+        U64 revision, committed;
+        std::size_t pending;
+        bool operator==(const ChoiceVersion&) const = default;
+    };
+    std::vector<ChoiceVersion> choices;
+    U64 token = 0, contentRevision = 0, ruleRevision = 0;
     // A private first-body pass uses the same cursor and work budget.
     std::shared_ptr<Layout> probe;
     std::size_t probeParent = 0;
     bool probing = false;
-    U64 nextProjection = forever;
+    std::optional<U64> nextProjection;
     std::vector<Draft> nodes;
     std::vector<Work> stack;
     std::vector<MusicPathStep> path;
-    std::vector<SelectionState> projections;
+    std::vector<SelectionTicket> projections;
     std::size_t prefix = 0;
     I64 first = 0, through = 0;
     I64 clipFrom = INT64_MIN;
@@ -178,7 +203,7 @@ struct Layout {
     struct Pickup {
         std::size_t owner;
         I64 first, through;
-        std::vector<SelectionState> projections;
+        std::vector<SelectionTicket> projections;
     };
     std::optional<Pickup> pickup;
     std::vector<Change> reserved;
