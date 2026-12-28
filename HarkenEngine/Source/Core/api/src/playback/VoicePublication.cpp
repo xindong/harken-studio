@@ -2122,7 +2122,7 @@ bool AbortTimelineArm(harken::Engine& engine, harken::TimelineArmToken token,
 
 struct ResolvedTimelineVoiceInstallSource {
     harken::TimelineVoiceInstallFacts facts{};
-    std::uint64_t sourceFrames = 0;
+    std::uint64_t sourceFrames = 0, loopEndFrame = 0;
     std::span<const harken::PackVoiceBinding*> bindings{};
     std::uint32_t bindingCount = 0;
     const harken::PackEffectPresetSnapshot* effectPresets[harken::kTimelineMaxVoiceEffects]{};
@@ -2209,7 +2209,7 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
         cut.effectNodeCount > engine.config.fxSlotsPerVoice) return harken::PlayableStartStatus::Capacity;
     auto& voice = source.facts;
     // Registry PCM stays in the registry. Only leased media is copied
-    // into capturedMedia, so preserve the length from the resolved view.
+    // into capturedMedia, so keep the resolved bounds for positioned starts.
     source.sourceFrames = streamed ? streamFacts.frameCount : media.frames;
     voice.musicPathRows = musicPath ? cut.pathCount : 0;
     voice.streamed = streamed;
@@ -2226,6 +2226,7 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
             streamFacts.loopEndFrame == 0 ? streamFacts.frameCount
                                           : streamFacts.loopEndFrame;
     }
+    source.loopEndFrame = streamed ? voice.streamLoopEndFrame : media.LoopEndFrame();
     auto& resolved = source.bindings;
     auto& bindingCount = source.bindingCount;
     if (leaseOrNull != nullptr && leaseOrNull->leaseToken != 0) {
@@ -2461,6 +2462,8 @@ harken::PlayableStartStatus CaptureTimelineVoiceInstallFromCut(
         if (musicSource || soundStartFrame >= source.sourceFrames)
             return harken::PlayableStartStatus::InvalidInput;
         facts.sourceStartFrame = soundStartFrame;
+        // Like a seek into the outro, start on the final traversal.
+        if (soundStartFrame >= source.loopEndFrame) facts.loopCount = 1;
     }
     if (musicSource) {
         auto& facts = source.facts;

@@ -135,6 +135,37 @@ TEST(MusicEntryPosition, SoundStartsAtExactSourceFrame) {
     ASSERT_NO_FATAL_FAILURE(host.Stop());
 }
 
+void StartInOutro(bool streamed, unsigned loops, unsigned position) {
+    Host host;
+    auto& f = host.pack;
+    f.MakeSegment(Fixture::Stereo(rate, .125f, 0), streamed);
+    f.soundLoop = {rate / 4, rate / 2};
+    std::fill(f.samples.begin() + rate / 2, f.samples.begin() + rate, .375f);
+    const auto index = static_cast<unsigned>(playableproperties::PlayablePropertyIdV1::LoopCount) - 1;
+    auto& payload = f.properties.front().payload;
+    payload.presentMask |= UINT64_C(1) << index;
+    payload.values[index].bits = loops;
+    f.steps.push_back(Fixture::Play(f.music.children.back().target));
+    ASSERT_TRUE(f.Build());
+    PackBytes init{f.init}, content{f.content};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(ActivateMusicBytes(host, init, content));
+    ASSERT_EQ(VN_OK, PostAt(host, position));
+    ASSERT_NO_FATAL_FAILURE(host.Render((rate - position) / block + 48, streamed));
+    ASSERT_EQ(rate - position, host.Audible());
+    Sample(host, host.Onset(), .375f, 0);
+    host.CheckEnd(VN_ACTION_OUTCOME_SUCCEEDED);
+}
+
+TEST(MusicEntryPosition, StreamedOutroStartsOnLastPassAtLoopEnd) {
+    StartInOutro(true, 2, rate / 2);
+}
+
+TEST(MusicEntryPosition, ResidentInfiniteLoopCanStartAtLastFrame) {
+    StartInOutro(false, 0, rate - 1);
+}
+
 TEST(MusicEntryPosition, StreamedSoundAndSegmentDoNotLeakTheirOpening) {
     for (bool sound : {true, false}) {
         SCOPED_TRACE(sound);

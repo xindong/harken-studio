@@ -62,6 +62,7 @@ struct Fixture {
     VnObjectId trackId = ObjectId(9902), clipId = ObjectId(9904);
     std::uint64_t initId = PackId("Init"), contentId = PackId("action_" + ObjectIdString(actionId));
     VnObjectId secondSoundId = ObjectId(9905);
+    PcmLoopRegion soundLoop{};
     VnObjectId externalMediaId{};
     std::vector<std::uint8_t> externalBytes;
     std::uint64_t revision = 1;
@@ -270,7 +271,9 @@ struct Fixture {
             return true;
         }
         std::vector<std::uint8_t> bytes;
-        const RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, data.size() / 2};
+        const auto loop = id == soundId ? soundLoop : PcmLoopRegion{};
+        const RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, data.size() / 2,
+                                    loop.startFrame, loop.endFrame};
         if (BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(data.data()),
                 data.size() * sizeof(float)}, bytes) != VN_OK) return false;
         std::vector<std::uint8_t> ref(sizeof(HkPackSoundMediaReference));
@@ -402,7 +405,7 @@ struct Fixture {
         builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
             DependencyPayload(initId, 1, DefaultRuntimeBusFixture().triple), HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
         externalBytes.clear();
-        const bool explicitRefs = streamed || externalMediaId != VnObjectId{} ||
+        const bool explicitRefs = streamed || soundLoop.endFrame || externalMediaId != VnObjectId{} ||
             std::any_of(additionalMedia.begin(), additionalMedia.end(),
                 [](const Media& media) { return media.stream; });
         if (!samples.empty() && !AttachMedia(builder, soundId, samples, streamed, explicitRefs)) return false;
