@@ -2,7 +2,6 @@
 #include "harken/core/detail/MusicBlend.h"
 
 #include <cmath>
-#include <map>
 #include <numeric>
 #include <unordered_set>
 
@@ -324,148 +323,197 @@ VnResult ChildAt(Layout& layout, U32 ordinal, U32 occurrence, Draft& child) {
     return VN_OK;
 }
 
-enum class Body { Empty, Possible, Required };
-
-// Predict occupancy without reading media, sampling a grid or drawing a row.
-// Shared subtrees are visited once. An unresolved or cyclic edge cannot prove
-// that the search should stop; normal layout still validates it on entry.
-Body SuccessorBody(const ReadContext& latest, const Draft& owner, PlayableRefV1 target) {
-    if (target.kind == Kind::Track || target.kind == Kind::Container) {
-        if (const auto* bounds = InheritedBounds(owner)) return bounds->exit ? Body::Required : Body::Empty;
+// The layout owns the cache and the unfinished walk. Keep keys, never
+// references into the cache: Advance copies a suspended layout.
+std::optional<Body> SuccessorBody(const ReadContext& latest, Layout& layout, PlayableRefV1 ref,
+                                  U64 token, bool retained) {
+    if (ref.kind == Kind::Sound) return Body::Required;
+    ReadContext read;
+    if (SelectTargetReader(latest, token, ref, read, retained) != VN_OK || !read.resolve)
+        return Body::Possible;
+    const auto key = std::pair{read.resourceClosureToken, ref.stableId};
+    auto& known = layout.bodies;
+    if (auto it = known.find(key); it != known.end()) return it->second;
+    ResolvedNode node;
+    if (read.resolve(read.context, ref, node) != VN_OK || !node || node.handle->self.kind != ref.kind ||
+        node.handle->self.stableId != ref.stableId) return Body::Possible;
+    const auto& view = *node.program;
+    const auto index = node.handle->detail;
+    // A back edge is inconclusive. Normal layout validates cycles on entry.
+    auto& result = known.emplace(key, Body::Possible).first->second;
+    if (ref.kind == Kind::Segment && index < view.segments.size())
+        return result = view.segments[index].ticks.exit ? Body::Required : Body::Empty;
+    if (node.segmentContext) return result = node.segmentContext->ticks.exit ? Body::Required : Body::Empty;
+    if (ref.kind == Kind::Track && index < view.tracks.size()) {
+        const auto bounds = view.tracks[index].ownBounds;
+        if (bounds < view.trackBounds.size()) return result = view.trackBounds[bounds].exit ? Body::Required : Body::Empty;
     }
-    struct Scan {
-        ResolvedNode node;
-        U64 token;
-        bool retained;
-        RowsView<SelectionRow> rows;
-        Body& result;
-        bool any = false;
-        bool all = true;
-    };
-    std::vector<Scan> stack;
-    std::map<std::pair<U64, Id>, Body> known;
-    const auto visit = [&](PlayableRefV1 ref, U64 token, bool retained) -> std::optional<Body> {
-        if (ref.kind == Kind::Sound) return Body::Required;
-        ReadContext read;
-        if (SelectTargetReader(latest, token, ref, read, retained) != VN_OK || !read.resolve)
-            return Body::Possible;
-        ResolvedNode node;
-        if (read.resolve(read.context, ref, node) != VN_OK || !node || node.handle->self.kind != ref.kind ||
-            node.handle->self.stableId != ref.stableId) return Body::Possible;
-        const auto& view = *node.program;
-        const auto index = node.handle->detail;
-        if (ref.kind == Kind::Segment && index < view.segments.size())
-            return view.segments[index].ticks.exit ? Body::Required : Body::Empty;
-        if (node.segmentContext) return node.segmentContext->ticks.exit ? Body::Required : Body::Empty;
-        if (ref.kind == Kind::Track && index < view.tracks.size()) {
-            const auto bounds = view.tracks[index].ownBounds;
-            if (bounds < view.trackBounds.size()) return view.trackBounds[bounds].exit ? Body::Required : Body::Empty;
-        }
-        const auto* c = Config(node);
-        if (!c || !c->rows.Fits(view.rows.size())) return Body::Possible;
-        if (Live(c)) return Body::Required;
-        if (c->mode != Mode::Queue && c->mode != Mode::Single) return Body::Possible;
-        auto rows = view.Rows(*c);
-        if (rows.empty()) return Body::Empty;
-        if (c->mode == Mode::Queue && c->order == Order::Sequence) {
-            if (c->initialCursor >= rows.size()) return Body::Possible;
-            if (!c->resumeFromLast) rows = rows.subspan(c->initialCursor);
-        }
-        auto [it, inserted] = known.try_emplace(std::pair{read.resourceClosureToken, ref.stableId}, Body::Possible);
-        if (!inserted) return it->second;
-        retained |= read.resourceClosureToken != latest.resourceClosureToken;
-        stack.push_back({node, read.resourceClosureToken, retained, rows, it->second});
-        return std::nullopt;
-    };
-    auto body = visit(target, owner.resourceClosureToken, owner.retained);
-    while (!stack.empty()) {
-        auto& scan = stack.back();
-        const auto& c = *Config(scan.node);
-        if (body) {
-            scan.any |= *body != Body::Empty;
-            scan.all &= *body == Body::Required;
-            // A resumed sequence can start beyond any row except the last.
-            const bool canStartLater = c.resumeFromLast && c.order == Order::Sequence && !scan.rows.empty();
-            if (c.mode == Mode::Queue && *body == Body::Required && !canStartLater) {
-                scan.result = Body::Required;
-                stack.pop_back();
-                continue;
-            }
-            body.reset();
-        }
-        if (scan.rows.empty()) {
-            body = scan.any ? Body::Possible : Body::Empty;
-            if (scan.any && scan.all && c.mode == Mode::Single && c.sequenceEnd == SequenceEndPolicyV1::Wrap)
-                body = Body::Required;
-            scan.result = *body;
-            stack.pop_back();
-            continue;
-        }
-        const auto& row = scan.rows.front();
-        scan.rows = scan.rows.subspan(1);
-        if (c.order == Order::Random && !(c.discipline == RandomDisciplineV1::Rotation
-                ? row.orderWeight : row.frequencyWeight)) continue;
-        const auto* edge = FindChild(*scan.node.program, *scan.node.handle, row.childOrdinal);
-        if (!edge) return Body::Possible;
-        body = visit(edge->target, scan.token, scan.retained);
+    const auto* c = Config(node);
+    if (!c || !c->rows.Fits(view.rows.size())) return Body::Possible;
+    if (Live(c)) return result = Body::Required;
+    if (c->mode != Mode::Queue && c->mode != Mode::Single) return Body::Possible;
+    auto rows = view.Rows(*c);
+    if (rows.empty()) return result = Body::Empty;
+    if (c->mode == Mode::Queue && c->order == Order::Sequence) {
+        if (c->initialCursor >= rows.size()) return Body::Possible;
+        if (!c->resumeFromLast) rows = rows.subspan(c->initialCursor);
     }
-    return *body;
+    retained |= read.resourceClosureToken != latest.resourceClosureToken;
+    layout.forecast->stack.push_back({node, read.resourceClosureToken, retained, rows});
+    return std::nullopt;
 }
 
-VnResult QueueExitLead(const ReadContext& read, const Draft& owner, const Work& work,
-                       const SelectionRow& row, Draft& child) {
-    const auto& q = *work.queue;
-    // An occupied infinite pass cannot hand off to the outer list. Its
-    // own transitions still need their normal lookahead.
-    if (q.loops.infinite || row.repeat.infinite) child.exitLead = 0;
-    const auto& config = *Config(owner.node);
-    if (!config.rules.count) return VN_OK;
-    const auto from = ChildEnd(row.childOrdinal);
-    const auto include = [&](Endpoint to) -> VnResult {
-        RuleHandle winner;
-        const auto rc = RuleFor(read, owner.resourceClosureToken, owner.node, from, to, winner, owner.retained);
-        if (rc != VN_OK) return rc;
-        const auto& fade = winner.rule->fadeOut;
-        if (!fade.enabled || fade.offsetNs >= 0) return VN_OK;
-        Instant offset;
-        if (!ToInstant(fade.offsetNs, read.mixRate, nullptr, offset) || offset.frame == INT64_MIN)
-            return VN_INVALID_ARG;
-        child.exitLead = std::max(child.exitLead, -offset.frame);
-        return VN_OK;
-    };
-    if (row.repeat.infinite || q.repeat + 1 < row.repeat.total) return include(from);
+bool Eligible(const Container& c, const SelectionRow& row) {
+    return c.order != Order::Random || (c.discipline == RandomDisciplineV1::Rotation
+        ? row.orderWeight : row.frequencyWeight);
+}
 
-    const auto& view = *owner.node.program;
-    const auto rows = view.Rows(config);
-    const bool wraps = q.loops.infinite || q.loop + 1 < q.loops.total;
-    const auto finish = [&] { return owner.exitByParent ? VN_OK : include(none); };
-    if (!wraps && q.index + 1 == rows.size()) return finish();
-    if (config.order == Order::Random) {
-        // Selection memory may change before the seam. Do not draw here.
-        for (const auto& candidate : rows) {
-            if (!(config.discipline == harken::RandomDisciplineV1::Rotation
-                      ? candidate.orderWeight : candidate.frequencyWeight)) continue;
-            if (const auto rc = include(ChildEnd(candidate.childOrdinal)); rc != VN_OK) return rc;
+// Consume one edge or return one subtree per LayoutTree work unit.
+void StepBody(const ReadContext& read, Layout& layout) {
+    auto& walk = *layout.forecast;
+    auto& frame = walk.stack.back();
+    const auto& c = *Config(frame.node);
+    const auto finish = [&](Body body) {
+        layout.bodies.at({frame.token, frame.node.handle->self.stableId}) = body;
+        walk.body = body;
+        walk.stack.pop_back();
+    };
+    if (walk.body) {
+        frame.any |= *walk.body != Body::Empty;
+        frame.all &= *walk.body == Body::Required;
+        const bool canStartLater = c.resumeFromLast && c.order == Order::Sequence && !frame.rows.empty();
+        if (c.mode == Mode::Queue && *walk.body == Body::Required && !canStartLater)
+            return finish(Body::Required);
+        walk.body.reset();
+    }
+    if (frame.rows.empty()) {
+        if (!frame.any) return finish(Body::Empty);
+        if (frame.all && c.mode == Mode::Single && c.sequenceEnd == SequenceEndPolicyV1::Wrap)
+            return finish(Body::Required);
+        return finish(Body::Possible);
+    }
+    const auto& row = frame.rows.front();
+    frame.rows = frame.rows.subspan(1);
+    if (!Eligible(c, row)) return;
+    const auto* edge = FindChild(*frame.node.program, *frame.node.handle, row.childOrdinal);
+    if (!edge) return finish(Body::Possible);
+    walk.body = SuccessorBody(read, layout, edge->target, frame.token, frame.retained);
+}
+
+VnResult ExitLeadFor(const ReadContext& read, const Draft& owner, Endpoint from, Endpoint to, I64& lead) {
+    RuleHandle winner;
+    const auto rc = RuleFor(read, owner.resourceClosureToken, owner.node, from, to, winner, owner.retained);
+    if (rc != VN_OK) return rc;
+    const auto& fade = winner.rule->fadeOut;
+    if (!fade.enabled || fade.offsetNs >= 0) return VN_OK;
+    Instant offset;
+    if (!ToInstant(fade.offsetNs, read.mixRate, nullptr, offset) || offset.frame == INT64_MIN)
+        return VN_INVALID_ARG;
+    lead = std::max(lead, -offset.frame);
+    return VN_OK;
+}
+
+VnResult QueueExitLead(const ReadContext& read, Layout& layout, const SelectionRow& row, Draft& child) {
+    const auto& work = layout.stack.back();
+    const auto& owner = layout.nodes[work.index];
+    const auto& q = *work.queue;
+    if (q.loops.infinite || row.repeat.infinite) child.exitLead = 0;
+    const auto& c = *Config(owner.node);
+    if (c.mode != Mode::Queue) return VN_OK;
+    if (!c.rules.Fits(owner.node.program->rules.size())) return VN_BAD_PACK;
+    const bool currentRules = owner.retained || !HasLatest(read) || !owner.resourceClosureToken ||
+        owner.resourceClosureToken == read.resourceClosureToken;
+    if (currentRules && !c.rules.count) return VN_OK;
+    const auto from = ChildEnd(row.childOrdinal);
+    if (row.repeat.infinite || q.repeat + 1 < row.repeat.total)
+        return ExitLeadFor(read, owner, from, from, child.exitLead);
+    if (!q.loops.infinite && q.loop + 1 >= q.loops.total && q.index + 1 == c.rows.count)
+        return owner.exitByParent ? VN_OK : ExitLeadFor(read, owner, from, none, child.exitLead);
+
+    // An empty successor cannot become an outgoing source. Avoid scanning
+    // the same suffix again when the queue reaches each skipped row.
+    if (!InheritedBounds(owner) && !layout.bodies.empty()) {
+        auto target = child.ref;
+        ReadContext source;
+        if (SelectTargetReader(read, owner.resourceClosureToken, target, source, owner.retained) == VN_OK) {
+            const auto known = layout.bodies.find({source.resourceClosureToken, target.stableId});
+            if (known != layout.bodies.end() && known->second == Body::Empty) return VN_OK;
         }
+    }
+    auto& walk = layout.forecast.emplace();
+    walk.child = std::move(child);
+    walk.checkRules = currentRules;
+    return VN_OK;
+}
+
+VnResult StepExitLead(const ReadContext& read, Layout& layout, Draft& child) {
+    auto& walk = *layout.forecast;
+    if (!walk.stack.empty()) {
+        StepBody(read, layout);
         return VN_OK;
     }
-    // Skip empty rows as Returned does. Stop at a mandatory body or after
-    // one traversal, without opening media or reserving any selections.
-    auto index = q.index;
-    do {
-        if (++index == rows.size()) {
-            if (!wraps) return finish();
-            index = 0;
+    auto& work = layout.stack.back();
+    const auto& owner = layout.nodes[work.index];
+    const auto& q = *work.queue;
+    const auto& c = *Config(owner.node);
+    const auto& view = *owner.node.program;
+    const auto rows = view.Rows(c);
+    const auto from = ChildEnd(walk.child.edge.childOrdinal);
+    const auto done = [&] {
+        child = std::move(walk.child);
+        layout.forecast.reset();
+        return VN_OK;
+    };
+    // Index each authored source once per queue, one rule per work unit.
+    // Across revisions only RuleFor can decide which table wins.
+    if (walk.checkRules && !work.earlyFromAny) {
+        if (work.nextRule < c.rules.count) {
+            const auto& rule = view.Rules(c)[work.nextRule++];
+            if (rule.fadeOut.enabled && rule.fadeOut.offsetNs < 0) {
+                if (rule.from.kind == EndpointKind::Any) work.earlyFromAny = true;
+                if (rule.from.kind == EndpointKind::Child) {
+                    if (!work.earlySources) work.earlySources.emplace();
+                    work.earlySources->insert(rule.from.childOrdinal);
+                }
+            }
+            return VN_OK;
         }
-        const auto ordinal = rows[work.order[index]].childOrdinal;
-        const auto* edge = FindChild(view, *owner.node.handle, ordinal);
-        if (!edge) return VN_BAD_PACK;
-        const auto body = SuccessorBody(read, owner, edge->target);
-        if (body != Body::Empty) {
-            if (const auto rc = include(ChildEnd(ordinal)); rc != VN_OK) return rc;
+        if (!work.earlySources || !work.earlySources->contains(from.childOrdinal)) return done();
+        walk.checkRules = false;
+    }
+    if (walk.body) {
+        if (*walk.body != Body::Empty) walk.child.exitLead = std::max(walk.child.exitLead, walk.lead);
+        if (*walk.body == Body::Required && c.order == Order::Sequence) return done();
+        walk.body.reset();
+    }
+    if (walk.visited == rows.size()) return done();
+    auto index = walk.visited++;
+    if (c.order == Order::Sequence) {
+        index += q.index + 1;
+        if (index >= rows.size()) {
+            if (!q.loops.infinite && q.loop + 1 >= q.loops.total) {
+                done();
+                return owner.exitByParent ? VN_OK : ExitLeadFor(read, owner, from, none, child.exitLead);
+            }
+            index -= rows.size();
         }
-        if (body == Body::Required) break;
-    } while (index != q.index);
+        index = work.order[index];
+    }
+    const auto& row = rows[index];
+    if (!Eligible(c, row)) return VN_OK;
+    walk.lead = 0;
+    const auto rc = ExitLeadFor(read, owner, from, ChildEnd(row.childOrdinal), walk.lead);
+    if (rc != VN_OK) return rc;
+    // Random draws have no mandatory next row. Only a winning fade that
+    // could extend the forecast needs a body check. Never draw here.
+    if (c.order == Order::Random && walk.lead <= walk.child.exitLead) return VN_OK;
+    const auto* edge = FindChild(view, *owner.node.handle, row.childOrdinal);
+    if (!edge) return VN_BAD_PACK;
+    const auto kind = edge->target.kind;
+    if (const auto* bounds = InheritedBounds(owner); bounds && (kind == Kind::Track || kind == Kind::Container))
+        walk.body = bounds->exit ? Body::Required : Body::Empty;
+    else
+        walk.body = SuccessorBody(read, layout, edge->target, owner.resourceClosureToken, owner.retained);
     return VN_OK;
 }
 
@@ -562,7 +610,7 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
             if (rule.rule->fadeOut.enabled && rule.rule->fadeOut.offsetNs < 0)
                 child.pickupThrough = std::max(child.pickupThrough, child.entry.frame + 1);
         }
-        if (child.ref.kind == Kind::Container) return QueueExitLead(read, d, w, *row, child);
+        if (child.ref.kind == Kind::Container) return QueueExitLead(read, layout, *row, child);
         return VN_OK;
     }
     while (w.position < w.members.size()) {
@@ -1005,8 +1053,9 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
             layout.stack.back().child = SIZE_MAX;
         }
         Draft child;
-        const auto status = NextChild(read, id, layout, child);
+        const auto status = layout.forecast ? StepExitLead(read, layout, child) : NextChild(read, id, layout, child);
         if (status != VN_OK) return status;
+        if (layout.forecast) continue;
         if (child.parent == SIZE_MAX) {
             const auto rc = Close(read, layout);
             if (rc != VN_OK) return rc;

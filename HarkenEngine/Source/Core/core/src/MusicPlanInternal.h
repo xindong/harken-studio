@@ -5,7 +5,9 @@
 #include "harken/core/MusicTime.h"
 
 #include <algorithm>
+#include <map>
 #include <optional>
+#include <set>
 
 namespace harken::music {
 namespace detail {
@@ -142,6 +144,9 @@ struct Work {
     std::optional<SelectionState> single;
     std::vector<ContinuousGridWeight> members;
     std::vector<U32> order;
+    U32 nextRule = 0;
+    bool earlyFromAny = false;
+    std::optional<std::set<U32>> earlySources;
     Instant next{};
     std::optional<Instant> passStart;
     U64 priorLeaves = 0;
@@ -151,7 +156,25 @@ struct Work {
     };
     std::shared_ptr<const Entrance> entrance;
 };
+enum class Body { Empty, Possible, Required };
+struct ExitScan {
+    struct Frame {
+        ResolvedNode node;
+        U64 token;
+        bool retained;
+        RowsView<SelectionRow> rows;
+        bool any = false, all = true;
+    };
+    Draft child;
+    bool checkRules = false;
+    std::size_t visited = 0;
+    I64 lead = 0;
+    std::vector<Frame> stack;
+    std::optional<Body> body;
+};
 struct Layout {
+    std::map<std::pair<U64, Id>, Body> bodies;
+    std::optional<ExitScan> forecast;
     std::vector<Draft> nodes;
     std::vector<Work> stack;
     std::vector<MusicPathStep> path;

@@ -223,7 +223,7 @@ struct Score {
     SegmentContext isolated;
     Id standalone{};
     U64 revision = 1;
-    mutable U64 soundReads = 0;
+    mutable U64 soundReads = 0, nodeReads = 0;
 
     PlayableRefV1 Sound(double seconds) {
         lengths.push_back(At(seconds));
@@ -294,6 +294,7 @@ struct Score {
         ReadContext read{this, hz, 55, revision, revision};
         read.resolve = [](const void* ptr, const PlayableRefV1& ref, ResolvedNode& out) noexcept -> VnResult {
             const auto& score = *static_cast<const Score*>(ptr);
+            ++score.nodeReads;
             const auto* node = FindNode(score.view, ref.stableId);
             if (!node) return VN_BAD_PACK;
             out.handle.programView = node;
@@ -470,6 +471,81 @@ TEST(MusicLocate, MandatorySuccessorStopsOutgoingRuleScan) {
         ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
         EXPECT_FALSE(p.leaves.empty());
         EXPECT_LE(s.soundReads, 4u);
+    }
+}
+
+TEST(MusicLocate, RandomQueueIgnoresEarlyFadeToEmptySegment) {
+    for (auto discipline : {harken::RandomDisciplineV1::Draw, harken::RandomDisciplineV1::Rotation}) {
+        Score s;
+        const auto first = s.Group(Mode::Queue, {s.Sound(.1)});
+        s.rows.back().repeat.total = 1000;
+        Rule fade;
+        fade.from = {EndpointKind::Child, 0};
+        fade.to = {EndpointKind::Child, 1};
+        fade.fadeOut = {1, absent, -Ns(10), 100000000};
+        const auto root = s.Group(Mode::Queue, {first, s.Section(0, {})}, {fade, {.stableRuleOrdinal = 1}});
+        s.containers.back().order = Order::Random;
+        s.containers.back().discipline = discipline;
+        auto request = s.Start(root, .15);
+        request.service.leaves = 4;
+        request.service.work = 1;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+        for (int i = 0; i < 40 && p.moreWork; ++i)
+            ASSERT_EQ(VN_OK, Advance(s.Read(), p, request.service, {}, p));
+        ASSERT_FALSE(p.moreWork);
+        ASSERT_FALSE(p.leaves.empty());
+        EXPECT_LE(s.soundReads, 4u);
+        ASSERT_EQ(1u, p.selections.size());
+        EXPECT_EQ(0u, p.selections.front().row);
+    }
+}
+
+TEST(MusicLocate, SuccessorForecastResumesInsideNestedSelectors) {
+    Score s;
+    const auto first = s.Group(Mode::Queue, {s.Sound(.1)});
+    s.rows.back().repeat.total = 10;
+    auto next = s.Sound(1);
+    for (int i = 0; i < 32; ++i) next = s.Group(Mode::Single, {next});
+    const auto root = s.Group(Mode::Queue, {first, next}, {
+        {.fadeOut = {.enabled = 1, .offsetNs = -Ns(.9), .durationNs = 900000000}}});
+    auto request = s.Start(root, .15);
+    request.service.work = 1;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+    EXPECT_LE(s.nodeReads, 1u);
+    for (int i = 0; i < 256 && p.moreWork; ++i) {
+        EXPECT_TRUE(p.selections.empty());
+        const auto before = s.nodeReads;
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, request.service, {}, p));
+        EXPECT_LE(s.nodeReads - before, 1u);
+    }
+    ASSERT_FALSE(p.moreWork);
+    ASSERT_EQ(32u, p.selections.size());
+    const auto playing = std::find_if(p.leaves.begin(), p.leaves.end(), [](const auto& leaf) {
+        return leaf.need.required.first <= At(.125) && leaf.need.required.last > At(.125);
+    });
+    ASSERT_NE(p.leaves.end(), playing);
+    EXPECT_NEAR(1.f - .025f / .9f, EvaluateGain(*playing, At(.125)), .00001f);
+}
+
+TEST(MusicLocate, EmptyQueueSuffixNeedsOnlyLinearForecastWork) {
+    for (bool early : {false, true}) {
+        SCOPED_TRACE(early);
+        Score s;
+        const auto empty = [&] { return s.Group(Mode::Queue, {}); };
+        Rule rule;
+        if (early) rule.fadeOut = {1, absent, -Ns(.1), 100000000};
+        const auto root = s.Group(Mode::Queue, {
+            empty(), empty(), empty(), empty(), empty(), empty(), empty(), empty(),
+            empty(), empty(), empty(), empty(), empty(), empty(), empty(), empty(), s.Sound(1)}, {rule});
+        auto request = s.Start(root, .15);
+        request.service.work = 96;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+        ASSERT_FALSE(p.moreWork);
+        ASSERT_EQ(1u, p.leaves.size());
+        EXPECT_LE(s.nodeReads, early ? 33u : 17u);
     }
 }
 
