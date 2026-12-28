@@ -3186,6 +3186,166 @@ TEST(MusicSelection, EarlyFadeUsesTheSelectionIntervalAtTheQueueHandoff) {
     }
 }
 
+TEST(MusicSelection, PendingDrawFollowsTheResumedClock) {
+    Score s;
+    const auto single = s.Group(Mode::Single, {s.Sound(1), s.Sound(1)});
+    const auto root = s.Group(Mode::Queue, {s.Sound(1), s.Sound(1), single});
+    TreePlan prior;
+    SelectionHistory history;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), Firing(s, single, 1), history, prior));
+    ASSERT_EQ(VN_OK, ReserveSelections(prior, history));
+    StartedThrough(prior, 1, history);
+    ASSERT_EQ(1u, history.committed.size());
+    ASSERT_EQ(VN_OK, ReserveSelectionReset({history.committed[0].key, At(3), 2, 0}, history));
+    enum Shift { ResumeLater, Rebase, DelayedStart };
+    for (bool initial : {false, true}) for (auto change : {ResumeLater, Rebase, DelayedStart}) {
+        if (!initial && change == DelayedStart) continue;
+        SCOPED_TRACE(initial);
+        SCOPED_TRACE(change);
+        auto request = Firing(s, root, 3);
+        const Service step{0, At(2.15), 1};
+        request.service = initial ? step : Service{0, At(.15)};
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, history, p));
+        const auto before = s.nodeReads;
+        for (int i = 0; i < 20 && s.nodeReads == before; ++i)
+            ASSERT_EQ(VN_OK, Advance(s.Read(), p, step, history, p));
+        ASSERT_GT(s.nodeReads, before);
+        ASSERT_TRUE(p.moreWork);
+        const auto shift = change == Rebase ? 0 : At(2);
+        if (change != DelayedStart) {
+            ASSERT_EQ(VN_OK, Pause(p, 0, p));
+            ASSERT_EQ(VN_OK, Resume(p, shift, p));
+            if (change == Rebase) ASSERT_EQ(VN_OK, RebaseSelectionClock(p, At(2)));
+        }
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, {shift, step.through + shift}, history, p));
+        ASSERT_FALSE(p.moreWork);
+        ASSERT_EQ(1u, p.selections.size());
+        EXPECT_EQ(At(4), p.selections.front().mixFrame);
+        EXPECT_EQ(0u, p.selections.front().row);
+        EXPECT_EQ(1u, p.leaves.back().need.leaf.sound.low);
+    }
+}
+
+TEST(MusicSelection, PublishedQueueReprojectsUnscheduledHandoff) {
+    Score s;
+    const auto inner = s.Group(Mode::Queue, {s.Sound(.1)});
+    s.rows.back().repeat.total = 10;
+    const auto single = s.Group(Mode::Single, {s.Sound(1), s.Section(0, {})});
+    Rule fade;
+    fade.from = {EndpointKind::Child, 0};
+    fade.to = {EndpointKind::Child, 1};
+    fade.fadeOut = {1, absent, -Ns(.9), 900000000};
+    const auto root = s.Group(Mode::Queue, {inner, single, s.Sound(1)}, {fade, {.stableRuleOrdinal = 1}});
+    for (bool rebase : {false, true}) for (const auto reset : {At(.5), At(1), At(1) + 1}) {
+        SCOPED_TRACE(rebase);
+        SCOPED_TRACE(reset);
+        TreePlan prior, p;
+        SelectionHistory history;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), Firing(s, single, 1), history, prior));
+        ASSERT_EQ(VN_OK, ReserveSelections(prior, history));
+        StartedThrough(prior, 1, history);
+        ASSERT_EQ(1u, history.committed.size());
+        const auto key = history.committed.front().key;
+        if (rebase) ASSERT_EQ(VN_OK, ReserveSelectionReset({key, At(1) + reset, 2, 0}, history));
+        auto request = Firing(s, root, 3);
+        request.service.through = At(.08);
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, history, p));
+        StartedThrough(p, 1, history);
+        ASSERT_EQ(2u, p.leaves.size());
+        const auto first = p.leaves.front().need.instance;
+        ASSERT_TRUE(p.selections.empty());
+        if (rebase) {
+            ASSERT_EQ(VN_OK, Pause(p, At(.05), p));
+            ASSERT_EQ(VN_OK, Resume(p, At(.05), p));
+            ASSERT_EQ(VN_OK, RebaseSelectionClock(p, At(1)));
+        } else {
+            ASSERT_EQ(VN_OK, ReserveSelectionReset({key, reset, 2, 0}, history));
+        }
+        EXPECT_TRUE(SelectionNeedsRefresh(p, history));
+        const Service window{At(.05), At(.15)};
+        TreePlan refreshed, reference;
+        request.identity.mixOffset = p.origin.identity.mixOffset;
+        request.service.through = window.through;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, history, reference));
+        ASSERT_EQ(VN_OK, RefreshSelections(s.Read(), p, window, history, refreshed));
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, {window.now, window.through, 1}, history, p));
+        for (int i = 0; i < 100 && p.moreWork; ++i)
+            ASSERT_EQ(VN_OK, Advance(s.Read(), p, {window.now, window.through, 1}, history, p));
+        for (const auto* plan : {&refreshed, &p}) {
+            ASSERT_FALSE(plan->moreWork);
+            ASSERT_GE(plan->leaves.size(), 2u);
+            EXPECT_EQ(first, plan->leaves.front().need.instance);
+            EXPECT_FALSE(SelectionNeedsRefresh(*plan, history));
+            EXPECT_EQ(reference.nextBoundary, plan->nextBoundary);
+            EXPECT_EQ(reference.leaves.size(), plan->leaves.size());
+            const bool fades = reset <= At(1);
+            EXPECT_NEAR(fades ? 1.f - .025f / .9f : 1.f, EvaluateGain(plan->leaves[1], At(.125)), .00001f);
+            ASSERT_EQ(fades ? 1u : 0u, plan->selections.size());
+            if (fades) {
+                EXPECT_EQ(0u, plan->selections.front().row);
+                EXPECT_EQ(At(1), plan->selections.front().start);
+            }
+        }
+    }
+}
+
+TEST(MusicLocate, RunningQueueRechecksTheNextFixedMatch) {
+    Score s;
+    const auto inner = s.Group(Mode::Queue, {s.Sound(.1)});
+    s.rows.back().repeat.total = 10;
+    const auto match = s.Group(Mode::Match, {s.Section(0, {}), s.Sound(1)}, {}, Response::Fixed);
+    Rule fade;
+    fade.from = {EndpointKind::Child, 0};
+    fade.to = {EndpointKind::Child, 1};
+    fade.fadeOut = {1, absent, -Ns(.9), 900000000};
+    const auto root = s.Group(Mode::Queue, {inner, match, s.Sound(1)}, {fade, {.stableRuleOrdinal = 1}});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, .08), {}, p));
+    Played(p, .05);
+    ASSERT_EQ(2u, p.leaves.size());
+    const auto first = p.leaves.front().need.instance;
+    s.values.front() = 1;
+    TreePlan interrupted;
+    ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(.05), At(.08), 1}, {}, interrupted));
+    ASSERT_TRUE(interrupted.moreWork);
+    s.values.front() = 0;
+    ASSERT_EQ(VN_OK, Advance(s.Read(), interrupted, {At(.05), At(.15)}, {}, interrupted));
+    ASSERT_FALSE(interrupted.moreWork);
+    ASSERT_EQ(3u, interrupted.leaves.size());
+    EXPECT_FLOAT_EQ(1.f, EvaluateGain(interrupted.leaves[1], At(.125)));
+    s.values.front() = 1;
+    Motive write;
+    write.service = {At(.05), At(.15)};
+    write.due = write.received = At(.05);
+    ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, write, {}, p));
+    EXPECT_EQ(first, p.leaves.front().need.instance);
+    ASSERT_GE(p.leaves.size(), 2u);
+    EXPECT_NEAR(1.f - .025f / .9f, EvaluateGain(p.leaves[1], At(.125)), .00001f);
+}
+
+TEST(MusicRevision, RunningNestedQueuePicksUpNewParentFade) {
+    Score s;
+    const auto inner = s.Group(Mode::Queue, {s.Sound(.1)});
+    s.rows.back().repeat.total = 10;
+    const auto root = s.Group(Mode::Queue, {inner, s.Sound(1)});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, .08), {}, p));
+    Played(p, .05);
+    ASSERT_EQ(2u, p.leaves.size());
+    const auto first = p.leaves.front().need.instance;
+    Score next = s;
+    next.revision = 2;
+    next.rules.push_back({.from = {EndpointKind::Child, 0}, .to = {EndpointKind::Child, 1},
+                          .fadeOut = {.enabled = 1, .offsetNs = -Ns(.9), .durationNs = 900000000}});
+    next.rules.push_back({.stableRuleOrdinal = 1});
+    next.containers.back().rules = {0, 2};
+    ASSERT_EQ(VN_OK, ReconcileRevision(Revised(next), p, {At(.05), At(.15)}, {}, p));
+    EXPECT_EQ(first, p.leaves.front().need.instance);
+    ASSERT_GE(p.leaves.size(), 2u);
+    EXPECT_NEAR(1.f - .025f / .9f, EvaluateGain(p.leaves[1], At(.125)), .00001f);
+}
+
 TEST(MusicSelection, NestedHandoffDoesNotCarryAnEarlierDrawAcrossAReset) {
     Score s;
     const auto single = s.Group(Mode::Single, {s.Sound(1), s.Section(0, {})});

@@ -76,12 +76,18 @@ struct Cursor {
     std::vector<U32> excluded;
     std::vector<GridPreview> skipped;
 };
-struct Layout;
-struct ResumePoint {
-    InstanceId owner = 0, previous = 0;
-    Instant next{};
-    Cursor cursor;
-    std::shared_ptr<const Layout> partial{};
+// A private plan and a pending handoff are valid only for the inputs
+// they read. Playback can continue while either is waiting for work.
+struct PlanInputs {
+    struct ChoiceVersion {
+        SelectionKey key;
+        U64 revision, committed;
+        std::size_t pending;
+        bool operator==(const ChoiceVersion&) const = default;
+    };
+    U64 token = 0, contentRevision = 0, ruleRevision = 0, mixOffset = 0;
+    std::vector<ChoiceVersion> choices;
+    std::vector<ChoiceInput> variables;
 };
 // Timed choices constrain the handoff itself, not the start of the fade.
 // Most transitions have a single unconditional lead and need no intervals.
@@ -89,6 +95,7 @@ struct ExitLead {
     struct Window { U64 first, last, frames; };
     U64 fixed = 0;
     std::vector<Window> timed;
+    std::shared_ptr<const PlanInputs> inputs;
 
     U64 At(U64 earliest) const noexcept {
         auto lead = fixed;
@@ -99,6 +106,14 @@ struct ExitLead {
         }
         return lead;
     }
+};
+struct Layout;
+struct ResumePoint {
+    InstanceId owner = 0, previous = 0;
+    Instant next{};
+    Cursor cursor;
+    std::shared_ptr<const Layout> partial{};
+    ExitLead exitLead;
 };
 struct Anchor {
     InstanceId id = 0;
@@ -114,7 +129,6 @@ struct Anchor {
     U64 advanceUntil = forever;
     bool retained = false, exitByParent = false;
     U64 nextClip = forever;
-    ExitLead exitLead;
 };
 struct Transition {
     RuleHandle rule{};
@@ -172,15 +186,8 @@ struct Work {
     std::shared_ptr<const Entrance> entrance;
 };
 struct Layout {
-    // Only resumable work records the selection keys it actually read.
-    struct ChoiceVersion {
-        SelectionKey key;
-        U64 revision, committed;
-        std::size_t pending;
-        bool operator==(const ChoiceVersion&) const = default;
-    };
-    std::vector<ChoiceVersion> choices;
-    U64 token = 0, contentRevision = 0, ruleRevision = 0;
+    PlanInputs inputs;
+    bool checkingExit = false;
     // A private first-body pass uses the same cursor and work budget.
     std::shared_ptr<Layout> probe;
     std::size_t probeParent = 0;
@@ -195,6 +202,8 @@ struct Layout {
     I64 clipFrom = INT64_MIN;
     I64 suspendAt = INT64_MAX;
     U64 now = 0;
+    // Delay until an unmounted draw can cross a scheduled history change.
+    U64 validFor = forever;
     bool seeking = false, workExhausted = false;
     bool rolling = false, boundsOnly = false;
     U64 leaves = 0;

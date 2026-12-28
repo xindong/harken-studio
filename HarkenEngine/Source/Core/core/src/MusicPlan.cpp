@@ -2043,6 +2043,9 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
             continue;
         if (const auto rc = ReplaceClip(read, history, next, *c, service, i); rc != VN_OK) return rc;
     }
+    if ((!choices || QueueSelectionChanged(plan, history)) && !c->queues.empty()) {
+        if (const auto rc = Grow(read, history, next, *c, service, true); rc != VN_OK) return rc;
+    }
     if (!choices) {
         std::vector<ClipPreview> pending;
         for (const auto& clip : c->emptyClips)

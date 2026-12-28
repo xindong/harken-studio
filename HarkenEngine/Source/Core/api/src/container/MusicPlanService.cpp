@@ -1913,7 +1913,9 @@ VnResult ProjectProposalClock(harken::Engine& engine, Tree& tree, Proposal& prop
     })) {
         for (std::size_t i = 0; i < plan.selections.size(); ++i)
             plan.selections[i].revision = projected.selections[i].revision;
-        return VN_OK;
+        // An unmounted successor has no ticket yet. Its fade deadline
+        // can move even when every existing draw stayed the same.
+        if (!mu::SelectionNeedsRefresh(plan, history)) return VN_OK;
     }
     std::erase_if(proposal.media, [&](const auto& entry) {
         return !entry.pollingFor && std::none_of(projected.leaves.begin(), projected.leaves.end(),

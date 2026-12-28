@@ -176,7 +176,7 @@ bool UsesHistory(const Container& config) noexcept {
            (config.mode == Mode::Queue && (config.order == Order::Random || config.resumeFromLast));
 }
 
-Layout::ChoiceVersion Version(const SelectionHistory& history, const SelectionKey& key) {
+PlanInputs::ChoiceVersion Version(const SelectionHistory& history, const SelectionKey& key) {
     const auto active = std::find_if(history.committed.begin(), history.committed.end(),
         [&](const auto& state) { return state.key == key; });
     // Replacing or abandoning a reservation advances its revision. Appending
@@ -187,16 +187,51 @@ Layout::ChoiceVersion Version(const SelectionHistory& history, const SelectionKe
             static_cast<std::size_t>(pending)};
 }
 
-void Observe(Layout& layout, const SelectionHistory& history, const SelectionKey& key) {
-    if (std::none_of(layout.choices.begin(), layout.choices.end(), [&](const auto& v) { return v.key == key; }))
-        layout.choices.push_back(Version(history, key));
+void Observe(PlanInputs& inputs, const SelectionHistory& history, const SelectionKey& key) {
+    if (std::none_of(inputs.choices.begin(), inputs.choices.end(), [&](const auto& v) { return v.key == key; }))
+        inputs.choices.push_back(Version(history, key));
 }
 
-bool CanResume(const Layout& layout, const ReadContext& read, const SelectionHistory& history) {
-    return layout.token == read.resourceClosureToken && layout.contentRevision == read.contentRevision &&
-           layout.ruleRevision == read.ruleRevision &&
-           std::all_of(layout.choices.begin(), layout.choices.end(),
+void StampInputs(PlanInputs& inputs, const ReadContext& read, const Identity& id) {
+    inputs.token = read.resourceClosureToken;
+    inputs.contentRevision = read.contentRevision;
+    inputs.ruleRevision = read.ruleRevision;
+    inputs.mixOffset = id.mixOffset;
+}
+
+bool SameChoices(const PlanInputs& inputs, const Identity& id, const SelectionHistory& history) noexcept {
+    return (inputs.choices.empty() || inputs.mixOffset == id.mixOffset) &&
+           std::all_of(inputs.choices.begin(), inputs.choices.end(),
                [&](const auto& v) { return v == Version(history, v.key); });
+}
+
+bool CanResume(const PlanInputs& inputs, const ReadContext& read, const Identity& id,
+               const SelectionHistory& history) {
+    if (inputs.token != read.resourceClosureToken || inputs.contentRevision != read.contentRevision ||
+        inputs.ruleRevision != read.ruleRevision || !SameChoices(inputs, id, history)) return false;
+    for (const auto& input : inputs.variables) {
+        float value;
+        if (!read.variable || read.variable(read.context, input.variable, value) != VN_OK || value != input.value)
+            return false;
+    }
+    return true;
+}
+
+bool CanResume(const Layout& layout, const ReadContext& read, const Identity& id, const SelectionHistory& history) {
+    if (layout.inputs.mixOffset != id.mixOffset || !CanResume(layout.inputs, read, id, history) ||
+        (layout.probe && !CanResume(layout.probe->inputs, read, id, history))) return false;
+    return std::all_of(layout.nodes.begin(), layout.nodes.end(), [&](const auto& node) {
+        return !node.exitLead.inputs || CanResume(*node.exitLead.inputs, read, id, history);
+    });
+}
+
+void QueueOrder(const ResolvedNode& node, Work& work) {
+    const auto rows = node.program->Rows(*Config(node));
+    work.order.resize(rows.size());
+    std::iota(work.order.begin(), work.order.end(), 0u);
+    std::sort(work.order.begin(), work.order.end(), [&](U32 a, U32 b) {
+        return rows[a].authoredOrder < rows[b].authoredOrder;
+    });
 }
 
 VnResult Initialize(const ReadContext& latest, const Identity& id, const SelectionHistory& history, Layout& layout,
@@ -206,7 +241,7 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
     ReadContext read;
     if (const auto rc = SelectTargetReader(latest, d.edge.ownerClosureToken, d.ref, read, d.retained);
         rc != VN_OK) return rc;
-    read.choiceInputs = layout.probing ? nullptr : latest.choiceInputs;
+    read.choiceInputs = latest.choiceInputs;
     d.resourceClosureToken = read.resourceClosureToken;
     d.retained |= d.resourceClosureToken != latest.resourceClosureToken;
     d.start = d.exit = d.tail = d.entry;
@@ -281,15 +316,17 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
     const auto ticket = Ticket(id, LogicalFrame(layout, d.entry.frame),
                                plan ? plan->nextInstance + work.index : work.index + 1);
     auto initial = plan ? ProjectPlan(*plan, d.node, history, ticket) : Project(id, d.node, history, ticket);
-    // The end of the outgoing queue is still unknown. Only a change to a
-    // selector visited by this pass can make a different successor reachable.
-    if (layout.nextProjection && UsesHistory(*config)) {
+    // An unknown exit needs all reachable time intervals. An unmounted
+    // draw can move with the start of a sliced Locate, even without a pause.
+    if ((layout.nextProjection || !plan) && UsesHistory(*config)) {
         auto consider = [&](U64 frame) {
             if (frame < ticket.mixFrame || frame == forever) return;
             // Same-frame order is resolved by Project. Also visit the first
             // frame on which all writes at the boundary have taken effect.
-            const auto next = frame - id.mixOffset + (frame == ticket.mixFrame);
-            *layout.nextProjection = std::min(*layout.nextProjection, next);
+            const auto next = frame + (frame == ticket.mixFrame);
+            if (layout.nextProjection)
+                *layout.nextProjection = std::min(*layout.nextProjection, next - id.mixOffset);
+            else layout.validFor = std::min(layout.validFor, next - ticket.mixFrame);
         };
         for (const auto& reset : history.pendingResets)
             if (reset.key == initial.key) consider(reset.mixFrame);
@@ -336,11 +373,7 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
     if (!q.loops.infinite && !q.loops.total) return VN_BAD_PACK;
     work.next = d.entry;
     const auto rows = view.Rows(*config);
-    work.order.resize(rows.size());
-    std::iota(work.order.begin(), work.order.end(), 0u);
-    std::sort(work.order.begin(), work.order.end(), [&](U32 a, U32 b) {
-        return rows[a].authoredOrder < rows[b].authoredOrder;
-    });
+    QueueOrder(d.node, work);
     if (config->order == Order::Sequence && !work.order.empty()) {
         if (config->initialCursor >= work.order.size()) return VN_BAD_PACK;
         q.index = config->initialCursor;
@@ -882,10 +915,12 @@ std::optional<U64> FixedExit(const Layout& layout, const Work& frame) {
     const auto& config = *Config(source.node);
     if (config.mode == Mode::Queue && (cursor.index + 1 != config.rows.count || cursor.loops.infinite ||
         cursor.loop + 1 != cursor.loops.total)) return {};
-    const auto* row = Row(source, cursor.row);
-    if (!row || row->repeat.infinite || cursor.repeat >= row->repeat.total) return {};
+    // A published cursor has already advanced past this occurrence.
+    if (layout.checkingExit && !cursor.repeat) return {};
+    const auto* row = Row(source, body.row);
+    if (!row || row->repeat.infinite || body.repeat >= row->repeat.total) return {};
     Instant period, run, exit;
-    if (!Subtract(body.exit, body.entry, period) || !Scale(period, row->repeat.total - cursor.repeat, run) ||
+    if (!Subtract(body.exit, body.entry, period) || !Scale(period, row->repeat.total - body.repeat, run) ||
         !Add(body.entry, run, exit)) return {};
     return LogicalFrame(layout, exit.frame);
 }
@@ -893,14 +928,15 @@ std::optional<U64> FixedExit(const Layout& layout, const Work& frame) {
 // Only a populated queue about to suspend needs its ancestors' exit rules.
 // Run the same layout loop on a private cursor through the first occupied
 // successor. The real cursor, selection history and media remain untouched.
-VnResult PrepareExit(const ReadContext& read, Layout& layout, U64 projection) {
+VnResult PrepareExit(const ReadContext& read, const Identity& id, const SelectionHistory& history,
+                     Layout& layout, U64 projection, const TreePlan* plan) {
     for (std::size_t i = 1; i < layout.stack.size(); ++i) {
         auto& frame = layout.stack[i];
         if (frame.leadReady) continue;
         frame.leadReady = true;
         auto& source = layout.nodes[frame.index];
         if (source.ref.kind != Kind::Container || source.end == EndKind::Continuous) continue;
-        const auto& parent = layout.stack[i - 1];
+        auto& parent = layout.stack[i - 1];
         const auto& owner = layout.nodes[parent.index];
         if (!Config(owner.node)) continue;
         if (!parent.queue) {
@@ -908,7 +944,7 @@ VnResult PrepareExit(const ReadContext& read, Layout& layout, U64 projection) {
             continue;
         }
         const auto& q = *parent.queue;
-        const auto* row = Row(owner, q.row);
+        const auto* row = Row(owner, source.row);
         if (!row) return VN_BAD_PACK;
         if (projection == layout.now && !q.loops.infinite && !row->repeat.infinite)
             source.exitLead = owner.exitLead;
@@ -924,21 +960,24 @@ VnResult PrepareExit(const ReadContext& read, Layout& layout, U64 projection) {
                     (rule.from.kind == EndpointKind::Any || rule.from == ChildEnd(row->childOrdinal));
             })) continue;
         }
-        if (row->repeat.infinite || q.repeat + 1 < row->repeat.total) {
+        if (row->repeat.infinite || source.repeat + 1 < row->repeat.total) {
             if (const auto rc = ApplyExitLead(read, owner, source, ChildEnd(row->childOrdinal)); rc != VN_OK)
                 return rc;
             continue;
         }
         auto cursor = q;
-        cursor.occupied = true;
-        cursor.excluded.clear();
-        if (config.order == Order::Random && !cursor.recorded)
-            Record(config, cursor.row, cursor.scan ? *cursor.scan : cursor.lottery);
-        NextRow(cursor, config);
+        if (!layout.checkingExit) {
+            cursor.occupied = true;
+            cursor.excluded.clear();
+            if (config.order == Order::Random && !cursor.recorded)
+                Record(config, cursor.row, cursor.scan ? *cursor.scan : cursor.lottery);
+            NextRow(cursor, config);
+        }
         if (cursor.terminal) {
             if (const auto rc = ApplyExitLead(read, owner, source, none); rc != VN_OK) return rc;
             continue;
         }
+        if (parent.order.empty()) QueueOrder(owner.node, parent);
         layout.probe = std::make_shared<Layout>();
         layout.probeParent = i - 1;
         auto& probe = *layout.probe;
@@ -947,6 +986,17 @@ VnResult PrepareExit(const ReadContext& read, Layout& layout, U64 projection) {
         else {
             probe.now = projection;
             probe.nextProjection = forever;
+        }
+        // Inherit dependencies only along this branch. Sibling queues can
+        // keep advancing while a different selection is reset.
+        if (source.exitLead.inputs) probe.inputs = *source.exitLead.inputs;
+        StampInputs(probe.inputs, read, id);
+        if (config.order == Order::Random) {
+            Observe(probe.inputs, history, cursor.lottery.key);
+            if (layout.checkingExit) {
+                const auto at = Ticket(id, probe.now, plan->nextInstance);
+                cursor.lottery = ProjectPlan(*plan, owner.node, history, at);
+            }
         }
         // A direct target may itself have an incoming edge in the path.
         probe.path.assign(layout.path.begin(), layout.path.end() - (layout.stack.size() - i));
@@ -998,13 +1048,12 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
                     Layout& active, Service& service, const TreePlan* plan) {
     active.workExhausted = false;
     active.rolling = service.instances != forever || service.leaves != forever;
-    if (active.nodes.size() > service.instances || active.leaves > service.leaves) return service.capacityResult;
+    StampInputs(active.inputs, read, id);
+    if ((!active.checkingExit && active.nodes.size() > service.instances) || active.leaves > service.leaves)
+        return service.capacityResult;
     if (active.probe && active.probe.use_count() > 1) active.probe = std::make_shared<Layout>(*active.probe);
     while (!active.stack.empty()) {
         if (!service.work) {
-            active.token = read.resourceClosureToken;
-            active.contentRevision = read.contentRevision;
-            active.ruleRevision = read.ruleRevision;
             active.workExhausted = true;
             return VN_BACKPRESSURE;
         }
@@ -1018,11 +1067,18 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
             const auto rc = ApplyExitLead(read, active.nodes[parent.index], source, active.probe->nodes[0].selected,
                                           first, MixFrame(id, next));
             if (rc != VN_OK) return rc;
+            active.validFor = std::min(active.validFor, active.probe->validFor);
+            source.exitLead.inputs = std::make_shared<PlanInputs>(std::move(active.probe->inputs));
             active.probe.reset();
             if (next != forever) {
                 active.stack[active.probeParent + 1].leadReady = false;
-                if (const auto status = PrepareExit(read, active, next); status != VN_OK) return status;
+                if (const auto status = PrepareExit(read, id, history, active, next, plan); status != VN_OK) return status;
             }
+            continue;
+        }
+        if (active.checkingExit && !active.probe) {
+            const auto rc = PrepareExit(read, id, history, active, active.now, plan);
+            if (rc != VN_OK || !active.probe) return rc;
             continue;
         }
         auto& layout = active.probe ? *active.probe : active;
@@ -1030,15 +1086,18 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
             const auto& node = layout.nodes[layout.stack.back().index];
             if (!layout.probing && node.ref.kind == Kind::Sound && layout.leaves >= service.leaves)
                 return service.capacityResult;
-            const auto status = Initialize(read, id, history, layout, plan);
+            auto reader = read;
+            if (layout.probing || (!reader.choiceInputs && service.work != forever))
+                reader.choiceInputs = &layout.inputs.variables;
+            const auto status = Initialize(reader, id, history, layout, plan);
             if (status != VN_OK) return status;
             // A seek replays a private permutation up to its target. Normal
             // draws on the still-playing transport must not restart that scan.
             const auto start = active.pickup ? active.pickup->first : active.first;
             const bool replay = (active.seeking || active.pickup) && node.entry.frame < start;
-            if (service.work != forever && !replay) {
+            if (layout.probing || (service.work != forever && !replay)) {
                 if (const auto* config = Config(node.node); config && UsesHistory(*config))
-                    Observe(active, history, SelectionKeyFor(id, node.node));
+                    Observe(layout.inputs, history, SelectionKeyFor(id, node.node));
             }
             if (node.sound && node.tail.frame > std::max(node.floor, layout.first)) ++layout.leaves;
             if (layout.seeking && layout.stack.size() > 1 &&
@@ -1060,7 +1119,7 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
             const auto& child = layout.nodes[index];
             if (!layout.probing && frame.queue && frame.index && !frame.leadReady &&
                 child.end == EndKind::Finite && child.entry.frame > layout.through) {
-                if (const auto rc = PrepareExit(read, layout, layout.now); rc != VN_OK) return rc;
+                if (const auto rc = PrepareExit(read, id, history, layout, layout.now, plan); rc != VN_OK) return rc;
                 if (layout.probe) continue;
             }
             const auto status = Returned(read, id, layout);
@@ -1278,10 +1337,8 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
             const auto anchor = std::lower_bound(c.anchors.begin(), c.anchors.end(), id,
                 [](const auto& a, InstanceId key) { return a.id < key; });
             if (anchor == c.anchors.end() || anchor->id != id) return VN_STALE_HANDLE;
-            if (k == 0) {
-                root = id;
-                if (options.previous) anchor->exitLead = d.exitLead;
-            } else {
+            if (k == 0) root = id;
+            else {
                 if (!anchor->after || !d.after) return VN_STALE_HANDLE;
                 anchor->after->skipped = d.after->skipped;
             }
@@ -1381,7 +1438,6 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
         if (anchor.nextClip >= anchor.naturalEnd) anchor.nextClip = forever;
         anchor.retained = d.retained;
         anchor.exitByParent = d.exitByParent;
-        anchor.exitLead = d.exitLead;
         anchor.after = d.after;
         anchor.grids = d.grids;
         if (d.exit.frame == INT64_MAX) anchor.exactExit = d.exit;
@@ -1416,7 +1472,16 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
             Instant next;
             if (nodes[last].exit.frame == INT64_MAX) next = nodes[last].exit;
             else if (!Add(options.anchor, nodes[last].exit, next)) return VN_INVALID_ARG;
-            c.queues.push_back({placed.id, positions[last].id, next, *d.pending});
+            auto& queue = c.queues.emplace_back(placed.id, positions[last].id, next, *d.pending);
+            const auto owner = Find(p, placed.id);
+            if (owner->parent && owner->end != EndKind::Continuous) {
+                queue.exitLead = d.exitLead;
+                if (!queue.exitLead.inputs) {
+                    PlanInputs inputs;
+                    StampInputs(inputs, read, p.origin.identity);
+                    queue.exitLead.inputs = std::make_shared<PlanInputs>(std::move(inputs));
+                }
+            }
         }
         if (d.leave) {
             const auto status = PlaceJoin(read, p, c, *d.leave, positions[d.parent].id,
@@ -1502,7 +1567,7 @@ VnResult Finalize(TreePlan& p, Service service, std::shared_ptr<Continuation> c)
         p.nextBoundary = std::min(p.nextBoundary, wait.boundary);
     for (const auto& queue : p.continuation->queues) {
         const auto* owner = GetAnchor(*p.continuation, queue.owner);
-        if (!owner || (!owner->exitLead.fixed && owner->exitLead.timed.empty())) continue;
+        if (!owner || (!queue.exitLead.fixed && queue.exitLead.timed.empty())) continue;
         const auto instance = Find(p, queue.owner);
         if (instance == p.instances.end()) continue;
         const auto prior = Find(p, queue.previous);
@@ -1513,7 +1578,7 @@ VnResult Finalize(TreePlan& p, Service service, std::shared_ptr<Continuation> c)
         // They cannot advance until the cut changes.
         const auto next = queue.next.frame == INT64_MAX ? Limit(prior->exit) : queue.next.frame;
         if (next >= Limit(std::min(instance->window.last, owner->advanceUntil))) continue;
-        const auto lead = owner->exitLead.At(MixFrame(p.origin.identity, prior->window.first));
+        const auto lead = queue.exitLead.At(MixFrame(p.origin.identity, prior->window.first));
         if (lead && prior->window.first > lead)
             p.nextBoundary = std::min(p.nextBoundary, prior->window.first - lead);
     }
@@ -1526,11 +1591,40 @@ VnResult Finalize(TreePlan& p, Service service, std::shared_ptr<Continuation> c)
     return VN_OK;
 }
 
+static VnResult BeginLocate(const Locate& request, Layout& layout) {
+    layout.now = request.service.now;
+    layout.seeking = request.mode == StartMode::Position;
+    layout.first = layout.seeking ? request.position : request.mode == StartMode::Fixed ? 0 : INT64_MIN;
+    const auto start = layout.seeking ? request.position : 0;
+    if (!Translate({start}, Limit(request.service.through - request.service.now), layout.through))
+        return VN_INVALID_ARG;
+    auto& root = layout.nodes.emplace_back();
+    root.ref = request.root;
+    root.fixed = request.mode == StartMode::Fixed;
+    // A seek keeps the phase of the original entrance. PlaceJoin filters
+    // past sync events independently of the envelope on the active leaf.
+    root.enterRule = true;
+    if (request.hardEnd != forever && !Translate({start}, Limit(request.hardEnd - request.service.now), root.limit))
+        return VN_INVALID_ARG;
+    layout.stack.emplace_back();
+    return VN_OK;
+}
+
 VnResult CompleteLocate(const ReadContext& read, const SelectionHistory& history, Layout& layout, TreePlan& p) {
     const auto& request = p.origin;
     auto c = std::make_shared<Continuation>();
     auto budget = request.service;
-    const auto status = LayoutTree(read, request.identity, history, layout, budget);
+    if (layout.nodes.empty()) {
+        if (const auto rc = BeginLocate(request, layout); rc != VN_OK) return rc;
+    }
+    auto status = LayoutTree(read, request.identity, history, layout, budget);
+    // Only a resumed pass can have moved. Restart once at the final anchor
+    // with the remaining work, before any selection or media is published.
+    if (status == VN_OK && request.service.now - layout.now >= layout.validFor) {
+        layout = {};
+        if (const auto rc = BeginLocate(request, layout); rc != VN_OK) return rc;
+        status = LayoutTree(read, request.identity, history, layout, budget);
+    }
     if (status == VN_BACKPRESSURE && layout.workExhausted) {
         c->unfinished = std::make_shared<Layout>(std::move(layout));
         p.moreWork = true;
@@ -1572,21 +1666,6 @@ VnResult detail::LocateFresh(const ReadContext& read, const Locate& request, con
         candidate.nextSequence = previous->nextSequence;
     }
     Layout layout;
-    layout.now = request.service.now;
-    layout.seeking = request.mode == StartMode::Position;
-    layout.first = layout.seeking ? request.position : request.mode == StartMode::Fixed ? 0 : INT64_MIN;
-    const auto start = layout.seeking ? request.position : 0;
-    if (!Translate({start}, Limit(request.service.through - request.service.now), layout.through))
-        return VN_INVALID_ARG;
-    auto& root = layout.nodes.emplace_back();
-    root.ref = request.root;
-    root.fixed = request.mode == StartMode::Fixed;
-    // A seek keeps the phase of the original entrance. PlaceJoin filters
-    // past sync events independently of the envelope on the active leaf.
-    root.enterRule = true;
-    if (request.hardEnd != forever && !Translate({start}, Limit(request.hardEnd - request.service.now), root.limit))
-        return VN_INVALID_ARG;
-    layout.stack.emplace_back();
     const auto rc = CompleteLocate(read, history, layout, candidate);
     if (rc == VN_OK) out = std::move(candidate);
     return rc;
@@ -1734,7 +1813,8 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     Layout layout;
     // A partial layout owns drafts from one reader and one cutoff. A new
     // revision must restart at the last published cursor, never mix drafts.
-    if (resume.partial && resume.partial->suspendAt == Limit(until) && CanResume(*resume.partial, read, history)) {
+    if (resume.partial && resume.partial->suspendAt == Limit(until) &&
+        CanResume(*resume.partial, read, plan.origin.identity, history)) {
         layout = *resume.partial;
         // A child may already have closed at the original horizon. Finish
         // this pass unchanged and catch up from its mounted cursors.
@@ -1753,7 +1833,7 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
         root.resourceClosureToken = current.resourceClosureToken;
         root.retained = anchor->retained;
         root.exitByParent = anchor->exitByParent;
-        root.exitLead = anchor->exitLead;
+        root.exitLead = resume.exitLead;
         root.entry = anchor->entry;
         root.start = {Limit(owner->window.first)};
         // The temporary cutoff is not an authored clip end. While a handoff
@@ -1789,14 +1869,9 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
             if (config->order == Order::Random || config->resumeFromLast) {
                 const auto at = Ticket(plan.origin.identity, Nonnegative(w.next.frame), plan.nextInstance);
                 w.queue->lottery = ProjectPlan(plan, current.node, history, at);
-                if (incremental && service.work != forever) Observe(layout, history, w.queue->lottery.key);
+                if (incremental && service.work != forever) Observe(layout.inputs, history, w.queue->lottery.key);
             }
-            w.order.resize(config->rows.count);
-            std::iota(w.order.begin(), w.order.end(), 0u);
-            const auto rows = current.node.program->Rows(*config);
-            std::sort(w.order.begin(), w.order.end(), [&](U32 a, U32 b) {
-                return rows[a].authoredOrder < rows[b].authoredOrder;
-            });
+            QueueOrder(current.node, w);
         }
     }
     const auto work = LayoutTree(read, plan.origin.identity, history, layout, service, &plan);
@@ -1839,6 +1914,99 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
 
 } // namespace
 
+// A deferred child holds the cursor immediately after its occurrence.
+// Reopen only the path to that cursor, never the audio or a past selection.
+static VnResult OpenExitPath(const TreePlan& plan, const Continuation& c, const ResumePoint& queue,
+                             U64 now, Layout& layout) {
+    layout.checkingExit = true;
+    layout.first = Limit(now);
+    layout.now = now;
+    layout.path = Path(plan, c, queue.owner);
+    const Anchor* child = nullptr;
+    for (auto id = queue.previous; id;) {
+        const auto instance = Find(plan, id);
+        const auto* anchor = GetAnchor(c, id);
+        if (instance == plan.instances.end() || !anchor) return VN_STALE_HANDLE;
+        if (id != queue.previous && id != queue.owner &&
+            (!Config(instance->node) || Live(Config(instance->node)) || instance->role == Role::Stem)) break;
+        auto& node = layout.nodes.emplace_back();
+        node.ref = instance->ref;
+        node.node = instance->node;
+        node.edge = anchor->edge;
+        node.resourceClosureToken = instance->resourceClosureToken;
+        node.retained = anchor->retained;
+        node.exitByParent = anchor->exitByParent;
+        node.end = instance->end;
+        node.entry = anchor->entry;
+        node.start = {Limit(instance->window.first)};
+        node.exit = anchor->exactExit;
+        node.row = instance->row;
+        node.repeat = instance->repeat;
+        if (id != queue.previous) {
+            auto& frame = layout.stack.emplace_back();
+            if (id == queue.owner) frame.queue = queue.cursor;
+            else if (instance->schedulesRows) {
+                if (!child || !child->after) return VN_STALE_HANDLE;
+                frame.queue = *child->after;
+            }
+        }
+        child = anchor;
+        id = instance->parent;
+    }
+    std::reverse(layout.nodes.begin(), layout.nodes.end());
+    std::reverse(layout.stack.begin(), layout.stack.end());
+    for (std::size_t i = 0; i < layout.stack.size(); ++i) {
+        layout.stack[i].index = i;
+        layout.stack[i].child = i + 1;
+    }
+    return VN_OK;
+}
+
+static bool NeedsExit(const TreePlan& plan, const ResumePoint& queue) noexcept {
+    const auto owner = Find(plan, queue.owner);
+    return owner != plan.instances.end() && owner->parent && owner->end != EndKind::Continuous;
+}
+
+bool QueueSelectionChanged(const TreePlan& plan, const SelectionHistory& history) noexcept {
+    if (!plan.continuation) return false;
+    for (const auto& q : plan.continuation->queues) {
+        const auto& inputs = q.exitLead.inputs;
+        if (inputs && SameChoices(*inputs, plan.origin.identity, history)) continue;
+        if (!NeedsExit(plan, q)) continue;
+        const auto prior = Find(plan, q.previous);
+        if (prior != plan.instances.end() && prior->end == EndKind::Finite) return true;
+    }
+    return false;
+}
+
+static VnResult RefreshExit(const ReadContext& read, const SelectionHistory& history, TreePlan& plan,
+                            Continuation& c, Service& service, ResumePoint& queue, bool incremental) {
+    const auto& inputs = queue.exitLead.inputs;
+    if ((inputs && CanResume(*inputs, read, plan.origin.identity, history)) || !NeedsExit(plan, queue)) {
+        if (queue.partial && queue.partial->checkingExit) queue.partial.reset();
+        return VN_OK;
+    }
+    if (incremental && !service.work) {
+        plan.moreWork = true;
+        return VN_OK;
+    }
+    Layout layout;
+    if (queue.partial && queue.partial->checkingExit &&
+        CanResume(*queue.partial, read, plan.origin.identity, history)) layout = *queue.partial;
+    else if (const auto rc = OpenExitPath(plan, c, queue, service.now, layout); rc != VN_OK) return rc;
+    const auto rc = LayoutTree(read, plan.origin.identity, history, layout, service, &plan);
+    if (incremental && rc == VN_BACKPRESSURE && layout.workExhausted) {
+        queue.partial = std::make_shared<Layout>(std::move(layout));
+        plan.moreWork = true;
+        return VN_OK;
+    }
+    if (rc != VN_OK) return rc;
+    queue.exitLead = std::move(layout.nodes[layout.stack.back().index].exitLead);
+    if (!queue.exitLead.inputs) queue.exitLead.inputs = std::make_shared<PlanInputs>(std::move(layout.inputs));
+    queue.partial.reset();
+    return VN_OK;
+}
+
 VnResult RevisitQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Continuation& c,
                       Service service, InstanceId owner, InstanceId source, RowsView<Change> existing) {
     const auto* before = GetAnchor(c, source);
@@ -1875,7 +2043,9 @@ VnResult RevisitQueue(const ReadContext& read, const SelectionHistory& history, 
         return e.instance == owner && e.attempt == attempt &&
                (e.kind == EventKind::End || e.kind == EventKind::HardStop);
     });
-    const auto rc = ExtendQueue(read, history, p, c, service, {owner, source, exit, std::move(cursor)}, existing, true);
+    ResumePoint resume{owner, source, exit, std::move(cursor)};
+    if (const auto rc = RefreshExit(read, history, p, c, service, resume, false); rc != VN_OK) return rc;
+    const auto rc = ExtendQueue(read, history, p, c, service, std::move(resume), existing, true);
     if (rc != VN_OK || !hold) return rc;
     return HoldBeyondCut(p, c, *hold, owner, firstNew, stop, exit.frame >= Limit(until));
 }
@@ -2007,6 +2177,10 @@ static VnResult GrowQueues(const ReadContext& read, const SelectionHistory& hist
     for (auto& queue : previous) {
         const auto prior = Find(plan, queue.previous);
         if (prior == plan.instances.end()) continue;
+        if (blend && !SetsBlendEnd(plan, queue.owner, blend)) {
+            c.queues.push_back(std::move(queue));
+            continue;
+        }
         if (queue.next.frame == INT64_MAX) {
             if (prior->end != EndKind::Finite) {
                 c.queues.push_back(std::move(queue));
@@ -2016,10 +2190,9 @@ static VnResult GrowQueues(const ReadContext& read, const SelectionHistory& hist
             if (!anchor) return VN_STALE_HANDLE;
             queue.next = anchor->exactExit;
         }
-        const auto* owner = GetAnchor(c, queue.owner);
-        if (!owner) return VN_STALE_HANDLE;
-        const auto lead = owner->exitLead.At(MixFrame(plan.origin.identity, prior->window.first));
-        if ((blend && !SetsBlendEnd(plan, queue.owner, blend)) ||
+        if (const auto rc = RefreshExit(read, history, plan, c, service, queue, incremental); rc != VN_OK) return rc;
+        const auto lead = queue.exitLead.At(MixFrame(plan.origin.identity, prior->window.first));
+        if ((queue.partial && queue.partial->checkingExit) ||
             (!first && !queue.partial && prior->window.first >= service.through + lead)) {
             c.queues.push_back(std::move(queue));
             continue;
@@ -2150,8 +2323,9 @@ VnResult Advance(const ReadContext& read, const TreePlan& plan, Service service,
     using namespace detail;
     if (!Valid(service) || !plan.continuation || plan.paused || service.now < plan.origin.service.now)
         return VN_INVALID_ARG;
-    if (plan.moreWork && plan.continuation->unfinished) {
-        if (!CanResume(*plan.continuation->unfinished, read, history)) {
+    if (plan.moreWork && plan.instances.empty()) {
+        if (!plan.continuation->unfinished ||
+            !CanResume(*plan.continuation->unfinished, read, plan.origin.identity, history)) {
             auto request = plan.origin;
             request.service = service;
             return LocateFresh(read, request, history, &plan, out);
@@ -2258,11 +2432,15 @@ VnResult Resume(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
         shift(a.nextClip);
         for (auto& g : a.inherited) if (!Translate(moved, g)) return VN_INVALID_ARG;
     }
+    if (offset) c->unfinished.reset();
     for (auto& q : c->queues) {
         if (q.next.frame != INT64_MAX && !Add(q.next, moved, q.next)) return VN_INVALID_ARG;
         // Rolling drafts use absolute frames. Rebuild from the translated
         // published cursor instead of moving a second, private timeline.
-        if (offset) q.partial.reset();
+        if (offset) {
+            q.partial.reset();
+            if (q.exitLead.inputs && !q.exitLead.inputs->choices.empty()) q.exitLead.inputs.reset();
+        }
     }
     for (auto& wait : c->waitingBlends) shift(wait.boundary);
     shift(next.nextBoundary);
