@@ -259,7 +259,6 @@ VnResult Mount(const ReadContext&, const SelectionHistory&, const Layout&, const
                TreePlan&, Continuation&, InstanceId& out);
 VnResult FinishPlanning(const ReadContext&, const SelectionHistory&, TreePlan&, Service,
                         std::shared_ptr<Continuation>, bool incremental = false);
-const SelectionHistory& ActiveHistory(const TreePlan&, const SelectionHistory&, std::optional<SelectionHistory>&);
 void BoundOwner(TreePlan&, Continuation&, InstanceId, EndKind, Instant, Instant);
 VnResult Grow(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service, bool incremental = false);
 VnResult ExtendBlend(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service,

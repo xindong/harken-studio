@@ -4,6 +4,8 @@
 #include "harken/core/MusicPlan.h"
 #include "harken/core/VariableControlGrid.h"
 
+#include <optional>
+
 namespace harken::music::detail {
 
 // Control-only adapters. Program storage is never rewritten by a draw.
@@ -17,6 +19,7 @@ bool Earlier(const SelectionTicket&, const SelectionTicket&) noexcept;
 bool SameSelectionInterval(const SelectionHistory&, const SelectionTicket&, const SelectionTicket&) noexcept;
 U64 SelectionWindowStart(const TreePlan&, const SelectionHistory&, const SelectionKey&, U64 onset) noexcept;
 U64 RevisionFor(const SelectionHistory&, const SelectionKey&) noexcept;
+const SelectionHistory& ActiveHistory(const TreePlan&, const SelectionHistory&, std::optional<SelectionHistory>&);
 bool QueueSelectionChanged(const TreePlan&, const SelectionHistory&) noexcept;
 bool StaleChoice(const TreePlan&, const SelectionHistory&, const SelectionTicket&) noexcept;
 

@@ -1363,8 +1363,10 @@ VnResult RemountClip(const ReadContext& read, const SelectionHistory& history, T
         layout.path = Path(p, c, clip.parent);
         layout.path.push_back(clip.edge);
         layout.prefix = layout.path.size();
-        layout.now = service.now;
-        layout.first = Limit(service.now);
+        // Same Position can trim a clip to a later parent start. Project
+        // choices there while keeping the authored entry for source phase.
+        layout.now = placement.window.first;
+        layout.first = Limit(placement.window.first);
         layout.through = Limit(service.through);
         auto& draft = layout.nodes.emplace_back();
         draft.fixed = draft.enterRule = true;
@@ -1688,20 +1690,6 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
 }
 
 } // namespace
-
-// The caller still holds reservations for the old plan until the entire
-// replacement succeeds. Do not let those forecasts advance a replacement.
-const SelectionHistory& detail::ActiveHistory(const TreePlan& p, const SelectionHistory& history,
-                                              std::optional<SelectionHistory>& trial) {
-    for (const auto& ticket : history.pending) {
-        if (ticket.attempt.op.root != p.origin.identity.root ||
-            ticket.attempt.transport != p.origin.identity.transport ||
-            Find(p, ticket.instance) != p.instances.end()) continue;
-        if (!trial) trial = history;
-        AbandonSelections(ticket.attempt, *trial);
-    }
-    return trial ? *trial : history;
-}
 
 VnResult detail::ContinueTarget(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
                                 Continuation& c, Service& service, bool incremental) {

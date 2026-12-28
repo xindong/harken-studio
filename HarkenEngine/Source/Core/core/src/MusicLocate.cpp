@@ -254,6 +254,41 @@ void QueueOrder(const ResolvedNode& node, Work& work) {
     });
 }
 
+SelectionState ProjectChoice(const Identity& id, const ResolvedNode& node, const SelectionHistory& history,
+                             const SelectionTicket& ticket, Layout& layout, const TreePlan* plan) {
+    auto initial = plan ? ProjectPlan(*plan, node, history, ticket) : Project(id, node, history, ticket);
+    // An unknown exit needs all reachable time intervals. An unmounted
+    // draw can move with the start of a sliced Locate, even without a pause.
+    if ((layout.nextProjection || !plan) && UsesHistory(*Config(node))) {
+        auto consider = [&](U64 frame) {
+            if (frame < ticket.mixFrame || frame == forever) return;
+            // Same-frame order is resolved by Project. Also visit the first
+            // frame on which all writes at the boundary have taken effect.
+            const auto next = frame + (frame == ticket.mixFrame);
+            if (layout.nextProjection)
+                *layout.nextProjection = std::min(*layout.nextProjection, next - id.mixOffset);
+            else layout.validFor = std::min(layout.validFor, next - ticket.mixFrame);
+        };
+        for (const auto& reset : history.pendingResets)
+            if (reset.key == initial.key) consider(reset.mixFrame);
+        auto draws = [&](const auto& selections) {
+            for (const auto& t : selections)
+                if (t.proposed.key == initial.key) consider(t.mixFrame == forever ? t.start : t.mixFrame);
+        };
+        draws(history.pending);
+        if (plan) draws(plan->selections);
+        // Draft draws move with a sliced Locate. Only an unknown exit
+        // can cross them without also moving the rest of the layout.
+        if (layout.nextProjection) draws(layout.projections);
+    }
+    for (const auto& prior : layout.projections) {
+        if (prior.proposed.key == initial.key && prior.mixFrame <= ticket.mixFrame &&
+            prior.proposed.version > initial.version && SameSelectionInterval(history, prior, ticket))
+            initial = prior.proposed;
+    }
+    return initial;
+}
+
 VnResult Initialize(const ReadContext& latest, const Identity& id, const SelectionHistory& history, Layout& layout,
                     const TreePlan* plan) {
     auto& work = layout.stack.back();
@@ -336,7 +371,7 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
     const auto when = ChoiceFrame(layout, d.entry.frame);
     d.projectedAt = when;
     const auto ticket = Ticket(id, when, plan ? plan->nextInstance + work.index : work.index + 1);
-    auto initial = plan ? ProjectPlan(*plan, d.node, history, ticket) : Project(id, d.node, history, ticket);
+    auto initial = ProjectChoice(id, d.node, history, ticket, layout, plan);
     if (layout.handoff && layout.handoff->entry == d.entry.frame && plan && UsesHistory(*config)) {
         // A different row may have a longer pickup. Do not let it reach
         // back across the very reset or draw that made this choice valid.
@@ -345,32 +380,6 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
         Instant start;
         if (!Add(d.entry, {Limit(first) - Limit(entry)}, start)) return VN_INVALID_ARG;
         d.floor = std::max(d.floor, start.frame);
-    }
-    // An unknown exit needs all reachable time intervals. An unmounted
-    // draw can move with the start of a sliced Locate, even without a pause.
-    if ((layout.nextProjection || !plan) && UsesHistory(*config)) {
-        auto consider = [&](U64 frame) {
-            if (frame < ticket.mixFrame || frame == forever) return;
-            // Same-frame order is resolved by Project. Also visit the first
-            // frame on which all writes at the boundary have taken effect.
-            const auto next = frame + (frame == ticket.mixFrame);
-            if (layout.nextProjection)
-                *layout.nextProjection = std::min(*layout.nextProjection, next - id.mixOffset);
-            else layout.validFor = std::min(layout.validFor, next - ticket.mixFrame);
-        };
-        for (const auto& reset : history.pendingResets)
-            if (reset.key == initial.key) consider(reset.mixFrame);
-        auto draws = [&](const auto& selections) {
-            for (const auto& t : selections)
-                if (t.proposed.key == initial.key) consider(t.mixFrame == forever ? t.start : t.mixFrame);
-        };
-        draws(history.pending);
-        if (plan) draws(plan->selections);
-    }
-    for (const auto& prior : layout.projections) {
-        if (prior.proposed.key == initial.key && prior.mixFrame <= ticket.mixFrame &&
-            prior.proposed.version > initial.version && SameSelectionInterval(history, prior, ticket))
-            initial = prior.proposed;
     }
     if (config->mode == Mode::Single) {
         U32 ordinal = absent;
@@ -1037,8 +1046,8 @@ VnResult PrepareExit(const ReadContext& read, const Identity& id, const Selectio
         if (!layout.checkingExit) {
             cursor.occupied = true;
             cursor.excluded.clear();
-            if (config.order == Order::Random && !cursor.recorded)
-                Record(config, cursor.row, cursor.scan ? *cursor.scan : cursor.lottery);
+            if (config.order == Order::Random && cursor.scan && !cursor.recorded)
+                Record(config, cursor.row, *cursor.scan);
             AdvanceRow(cursor, config, *row);
         }
         if (cursor.terminal) {
@@ -1058,13 +1067,6 @@ VnResult PrepareExit(const ReadContext& read, const Identity& id, const Selectio
         // keep advancing while a different selection is reset.
         if (source.exitLead.inputs) probe.inputs = *source.exitLead.inputs;
         StampInputs(probe.inputs, read, id);
-        if (config.order == Order::Random) {
-            Observe(probe.inputs, history, cursor.lottery.key);
-            if (layout.checkingExit) {
-                const auto at = Ticket(id, probe.now, plan->nextInstance);
-                cursor.lottery = ProjectPlan(*plan, owner.node, history, at);
-            }
-        }
         // A direct target may itself have an incoming edge in the path.
         probe.path.assign(layout.path.begin(), layout.path.end() - (layout.stack.size() - i));
         probe.projections = layout.projections;
@@ -1083,6 +1085,13 @@ VnResult PrepareExit(const ReadContext& read, const Identity& id, const Selectio
                     ProjectDraw(layout, id, plan, active.child, draw, probe.projections);
                 }
             }
+        }
+        // List position survives a reset, but avoidance and rotation belong
+        // to the interval of the next draw, including this path's own rows.
+        if (config.order == Order::Random) {
+            const auto at = Ticket(id, probe.now, plan ? plan->nextInstance : 1);
+            cursor.lottery = ProjectChoice(id, owner.node, history, at, probe, plan);
+            Observe(probe.inputs, history, cursor.lottery.key);
         }
         auto& root = probe.nodes.emplace_back();
         root.ref = owner.ref;

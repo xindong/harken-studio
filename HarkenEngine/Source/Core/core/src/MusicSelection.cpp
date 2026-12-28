@@ -345,10 +345,53 @@ bool SelectionNeedsRefresh(const TreePlan& plan, const SelectionHistory& history
         });
 }
 
-VnResult ReserveSelections(const TreePlan& plan, SelectionHistory& history) noexcept try {
+static void AbandonMatching(SelectionHistory& history, const auto& matches) noexcept {
+    // Every proposal behind a withdrawn draw needs a fresh projection.
+    auto& pending = history.pending;
+    std::size_t index = 0;
+    while (index < pending.size()) {
+        if (!matches(pending[index])) {
+            ++index;
+            continue;
+        }
+        const auto key = pending[index].proposed.key;
+        const auto at = OrderAt(pending[index]);
+        const auto next = std::find_if(history.pendingResets.begin(), history.pendingResets.end(),
+            [&](const auto& reset) { return reset.key == key && OrderAt(reset) > at; });
+        const auto stamp = StateFor(history.revisions, key);
+        if (stamp != history.revisions.end() && stamp->value != forever) ++stamp->value;
+        pending.erase(std::remove_if(pending.begin() + index, pending.end(), [&](const auto& t) {
+            return t.proposed.key == key && (next == history.pendingResets.end() || OrderAt(t) < OrderAt(*next));
+        }), pending.end());
+    }
+}
+
+// A single operation can own several clips. Retain each reservation by
+// its start instance, even when a sibling is replaced under the same owner.
+// Planning and publication must invalidate exactly the same dependent draws.
+const SelectionHistory& detail::ActiveHistory(const TreePlan& plan, const SelectionHistory& history,
+                                              std::optional<SelectionHistory>& trial) {
+    const auto removed = [&](const SelectionTicket& ticket) {
+        return ticket.attempt.op.root == plan.origin.identity.root &&
+               ticket.attempt.transport == plan.origin.identity.transport &&
+               std::none_of(plan.selections.begin(), plan.selections.end(),
+                   [&](const auto& t) { return SameTicket(t, ticket); });
+    };
+    if (std::none_of(history.pending.begin(), history.pending.end(), removed)) return history;
+    trial = history;
+    AbandonMatching(*trial, removed);
+    return *trial;
+}
+
+VnResult ReserveSelections(const TreePlan& plan, SelectionHistory& published) noexcept try {
     if (plan.paused || plan.moreWork) return VN_BACKPRESSURE;
-    if (plan.selections.empty()) return VN_OK;
-    auto pending = history.pending;
+    std::optional<SelectionHistory> trial;
+    const auto& history = detail::ActiveHistory(plan, published, trial);
+    if (plan.selections.empty()) {
+        if (trial) published = std::move(*trial);
+        return VN_OK;
+    }
+    auto pending = trial ? std::move(trial->pending) : history.pending;
     auto revisions = history.revisions;
     for (const auto& ticket : plan.selections) {
         if (ticket.start >= plan.origin.service.through) continue;
@@ -402,30 +445,15 @@ VnResult ReserveSelections(const TreePlan& plan, SelectionHistory& history) noex
         if (it->expectedVersion != version || version == forever || it->proposed.version != version + 1)
             return VN_STALE_HANDLE;
     }
-    history.pending.swap(pending);
-    history.revisions.swap(revisions);
+    published.pending.swap(pending);
+    published.revisions.swap(revisions);
     return VN_OK;
 } catch (...) { return VN_OUT_OF_MEMORY; }
 
 void AbandonSelections(const Attempt& attempt, SelectionHistory& history, U64 atOrAfter) noexcept {
-    // Every proposal behind a withdrawn draw needs a fresh projection.
-    auto& pending = history.pending;
-    std::size_t index = 0;
-    while (index < pending.size()) {
-        if (pending[index].attempt != attempt || std::get<0>(OrderAt(pending[index])) < atOrAfter) {
-            ++index;
-            continue;
-        }
-        const auto key = pending[index].proposed.key;
-        const auto at = OrderAt(pending[index]);
-        const auto next = std::find_if(history.pendingResets.begin(), history.pendingResets.end(),
-            [&](const auto& reset) { return reset.key == key && OrderAt(reset) > at; });
-        const auto stamp = StateFor(history.revisions, key);
-        if (stamp != history.revisions.end() && stamp->value != forever) ++stamp->value;
-        pending.erase(std::remove_if(pending.begin() + index, pending.end(), [&](const auto& t) {
-            return t.proposed.key == key && (next == history.pendingResets.end() || OrderAt(t) < OrderAt(*next));
-        }), pending.end());
-    }
+    AbandonMatching(history, [&](const auto& t) {
+        return t.attempt == attempt && std::get<0>(OrderAt(t)) >= atOrAfter;
+    });
 }
 
 VnResult ResetSelection(const SelectionKey& oldKey, SelectionHistory& history) noexcept try {

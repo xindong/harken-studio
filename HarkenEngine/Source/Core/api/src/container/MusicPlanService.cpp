@@ -2023,8 +2023,8 @@ VnResult AdoptProposal(harken::Engine& engine, harken::EnginePlayableServiceRow&
         child.musicLeaf->proof = item->proof;
     }
     auto history = session.history;
-    for (const auto& ticket : tree.plan.selections)
-        if (!ContainsAttempt(candidate.plan, ticket.attempt)) mu::AbandonSelections(ticket.attempt, history);
+    if (tree.plan.origin.identity.transport != candidate.plan.origin.identity.transport)
+        ReleaseMusicHistory(tree, history);
     if (tree.root.demand.hasStreams) {
         for (const auto& leaf : tree.leaves)
             if (!leaf->withdrawn && leaf->media && leaf->planned.need.required.first >= now &&

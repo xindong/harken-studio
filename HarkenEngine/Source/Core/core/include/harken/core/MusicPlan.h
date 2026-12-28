@@ -328,6 +328,7 @@ VnResult Seek(const ReadContext&, const TreePlan&, I64 position, Service,
 VnResult Pause(const TreePlan&, U64 now, TreePlan&) noexcept;
 VnResult Resume(const TreePlan&, U64 now, TreePlan&) noexcept;
 VnResult Stop(const TreePlan&, U64 now, TreePlan&) noexcept;
+// Atomically replace this root's reservations for the same transport.
 VnResult ReserveSelections(const TreePlan&, SelectionHistory&) noexcept;
 bool SelectionNeedsRefresh(const TreePlan&, const SelectionHistory&, U64 through = 0) noexcept;
 VnResult RefreshSelections(const ReadContext&, const TreePlan&, Service,
