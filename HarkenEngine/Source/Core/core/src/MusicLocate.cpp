@@ -454,8 +454,8 @@ VnResult ChildAt(Layout& layout, U32 ordinal, U32 occurrence, Draft& child) {
     return VN_OK;
 }
 
-VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, Draft& child,
-                   const Work* probeOwner) {
+VnResult NextChild(const ReadContext& read, const Identity& id, const SelectionHistory& history, Layout& layout,
+                   Draft& child, const Work* probeOwner, const TreePlan* plan) {
     auto& w = layout.stack.back();
     auto& d = layout.nodes[w.index];
     if (d.sound || (layout.probing && (d.ref.kind != Kind::Container || d.role == Role::Stem ||
@@ -536,6 +536,14 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
             if (config.order == Order::Sequence) {
                 q.row = view.Rows(config)[order[q.index]].stableRowOrdinal;
             } else {
+                // The first draw was projected at entry. Later draws and
+                // forecasts share the history at the next audible seam.
+                // A seek uses its private permutation only to locate a body.
+                if (!q.scan && q.excluded.empty() && (probeOwner || w.previous != SIZE_MAX)) {
+                    const auto instance = (plan ? plan->nextInstance : 1) + layout.nodes.size();
+                    const auto at = Ticket(id, ChoiceFrame(layout, w.next.frame), instance);
+                    q.lottery = ProjectChoice(id, d.node, history, at, layout, plan);
+                }
                 const auto rc = Pick(id, d.node, layout.path, q.excluded, q.scan ? *q.scan : q.lottery, q.row);
                 if (rc != VN_OK || q.row == absent) return rc;
             }
@@ -1046,8 +1054,9 @@ VnResult PrepareExit(const ReadContext& read, const Identity& id, const Selectio
         if (!layout.checkingExit) {
             cursor.occupied = true;
             cursor.excluded.clear();
-            if (config.order == Order::Random && cursor.scan && !cursor.recorded)
-                Record(config, cursor.row, *cursor.scan);
+            // The skipped permutation locates the current row. Beyond that
+            // audible row, use the same selection history as playback.
+            cursor.scan.reset();
             AdvanceRow(cursor, config, *row);
         }
         if (cursor.terminal) {
@@ -1086,13 +1095,7 @@ VnResult PrepareExit(const ReadContext& read, const Identity& id, const Selectio
                 }
             }
         }
-        // List position survives a reset, but avoidance and rotation belong
-        // to the interval of the next draw, including this path's own rows.
-        if (config.order == Order::Random) {
-            const auto at = Ticket(id, probe.now, plan ? plan->nextInstance : 1);
-            cursor.lottery = ProjectChoice(id, owner.node, history, at, probe, plan);
-            Observe(probe.inputs, history, cursor.lottery.key);
-        }
+        if (config.order == Order::Random) Observe(probe.inputs, history, cursor.lottery.key);
         auto& root = probe.nodes.emplace_back();
         root.ref = owner.ref;
         root.node = owner.node;
@@ -1221,7 +1224,9 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
             const auto index = layout.stack.back().child;
             const auto& frame = layout.stack.back();
             const auto& child = layout.nodes[index];
-            if (!layout.probing && frame.queue && frame.index && !frame.leadReady &&
+            // A seek's private pickup pass only measures the incoming edge.
+            // Its rows are discarded before the audible window is laid out.
+            if (!layout.probing && !layout.pickup && frame.queue && frame.index && !frame.leadReady &&
                 child.end == EndKind::Finite && child.entry.frame > layout.through) {
                 if (const auto rc = PrepareExit(read, id, history, layout, layout.now, plan); rc != VN_OK) return rc;
                 if (layout.probe) continue;
@@ -1239,7 +1244,7 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
         }
         Draft child;
         const auto* owner = layout.probing && layout.stack.size() == 1 ? &active.stack[active.probeParent] : nullptr;
-        const auto status = NextChild(read, id, layout, child, owner);
+        const auto status = NextChild(read, id, history, layout, child, owner, plan);
         if (status != VN_OK) return status;
         if (child.parent == SIZE_MAX) {
             const auto rc = Close(read, layout);
@@ -1363,7 +1368,7 @@ void AddTicket(const SelectionHistory& history, const Layout& layout, const Draf
     auto t = Ticket(p.origin.identity, placed.window.first, placed.id);
     t.attempt = placed.attempt;
     const auto& owner = layout.nodes[d.parent];
-    if (Replaying(layout, owner)) {
+    if (Replaying(layout, d)) {
         // Only the audible rows of a replay consume current reservations.
         const auto& node = owner.node;
         t.proposed = ProjectPlan(p, node, history, t);

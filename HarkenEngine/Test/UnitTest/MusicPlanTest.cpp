@@ -5060,6 +5060,65 @@ TEST(MusicLocate, SequenceQueueInitialCursorAppliesOnceAndResumeTakesPriority) {
     EXPECT_EQ(1u, p.leaves[1].need.leaf.sound.low);
 }
 
+TEST(MusicLocate, RandomSeekUsesOnlyAudibleDrawsToPrepareTheNextFade) {
+    for (auto discipline : {harken::RandomDisciplineV1::Draw, harken::RandomDisciplineV1::Rotation})
+    for (double position : {1.025, 4.025})
+    for (bool reset : {false, true})
+    for (U32 target : {0u, 1u, 2u}) {
+        SCOPED_TRACE(static_cast<int>(discipline));
+        SCOPED_TRACE(position);
+        SCOPED_TRACE(reset);
+        SCOPED_TRACE(target);
+        Score s;
+        const auto body = s.Group(Mode::Queue, {s.Sound(.1)});
+        s.rows.front().repeat.total = 10;
+        Rule fade;
+        fade.from = {EndpointKind::Any};
+        fade.to = {EndpointKind::Child, target};
+        fade.fadeOut = {1, absent, -Ns(.9), 900000000};
+        const auto root = s.Group(Mode::Queue, {body, body, body}, {fade, {.stableRuleOrdinal = 1}});
+        auto& config = s.containers.back();
+        config.order = Order::Random;
+        config.discipline = discipline;
+        config.queueLoop.total = 3;
+        auto request = s.Start(root, .15);
+        request.identity.commitSequence = 3;
+        request.identity.callerSeed = position < 2 ? 1 : 6;
+        SelectionHistory history;
+        TreePlan fresh;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, fresh));
+        ASSERT_FALSE(fresh.selections.empty());
+        if (reset) ASSERT_EQ(VN_OK, ReserveSelectionReset({fresh.selections.front().proposed.key, At(.5), 2, 0}, history));
+
+        request.mode = StartMode::Position;
+        request.position = At(position);
+        auto wide = request;
+        wide.service.through = At(1.05);
+        TreePlan reference;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), wide, history, reference));
+        ASSERT_GE(reference.selections.size(), 2u);
+        if (reset) EXPECT_EQ(fresh.selections.front().row, reference.selections[1].row);
+        const bool fading = reference.selections[1].row == target;
+
+        // An unreachable rule must fit the ordinary four-leaf window even
+        // when a skipped row would have used it before the requested position.
+        if (!fading) request.service.leaves = 4;
+        request.service.work = 3;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, history, p));
+        for (int n = 0; p.moreWork && n < 200; ++n)
+            ASSERT_EQ(VN_OK, Advance(s.Read(), p, request.service, history, p));
+        ASSERT_FALSE(p.moreWork);
+        ASSERT_FALSE(p.selections.empty());
+        EXPECT_EQ(reference.selections.front().row, p.selections.front().row);
+        EXPECT_EQ(1u, p.selections.front().proposed.draws);
+        ASSERT_GE(p.leaves.size(), 2u);
+        EXPECT_TRUE(p.leaves[1].need.required.Contains(At(.1)));
+        EXPECT_NEAR(fading ? 1.f - .025f / .9f : 1.f, EvaluateGain(p.leaves[1], At(.1)), .00001f);
+        EXPECT_EQ(VN_OK, ReserveSelections(p, history));
+    }
+}
+
 TEST(MusicLocate, VariableLengthRandomSeekYieldsWorkWithoutCommittingSkippedDraws) {
     Score s;
     const auto root = s.Group(Mode::Queue, {s.Sound(.001), s.Sound(.002)});
