@@ -137,14 +137,14 @@ VnResult FirstSection(const Layout& layout, U64& exit, std::vector<std::size_t>&
 
 VnResult TargetLayout(const ReadContext& read, const SelectionHistory& history, const TreePlan& p,
                       const Continuation& c, const Instance& owner, Endpoint target, U32 row, Service service,
-                      I64 position, Layout& layout, I64 first = INT64_MIN) {
+                      I64 position, Layout& layout, I64 first = INT64_MIN, U64 start = forever) {
     const auto* child = FindChild(*owner.node.program, *owner.node.handle, target.childOrdinal);
     if (!child) return VN_BAD_PACK;
     layout.path = Path(p, c, owner.id);
     layout.prefix = layout.path.size();
     layout.first = first;
     layout.seeking = first > 0;
-    layout.now = service.now;
+    layout.now = start == forever ? service.now : start;
     const auto horizon = Limit(service.through - service.now);
     if (position > INT64_MAX - horizon) return VN_INVALID_ARG;
     layout.through = std::max<I64>(0, position) + horizon;
@@ -169,7 +169,7 @@ VnResult TargetLayout(const ReadContext& read, const SelectionHistory& history, 
         d.floor = d.entry.frame;
     }
     layout.stack.emplace_back();
-    return LayoutTree(read, p.origin.identity, history, layout, service);
+    return LayoutTree(read, p.origin.identity, history, layout, service, &p);
 }
 
 struct SourceGrid {
@@ -410,6 +410,20 @@ struct TargetWindow {
     U64 exit = forever;
     std::vector<std::size_t> locks;
     I64 position = 0;
+    U64 onset = forever;
+    std::size_t originalInputs = 0;
+
+    bool NeedsNewChoice(const SourceGrid& grid, U64 start) const {
+        const auto before = onset == forever ? tree.now : onset;
+        if (before == start) return false;
+        for (const auto& d : tree.nodes) {
+            if (!d.proposal || tree.nodes[d.parent].entry.frame != 0) continue;
+            const auto& key = d.proposal->key;
+            if (SelectionWindowStart(grid.plan, grid.history, key, start) !=
+                SelectionWindowStart(grid.plan, grid.history, key, before)) return true;
+        }
+        return false;
+    }
 
     VnResult Refresh(const SourceGrid& grid, const Section& section, Change& change) {
         if (change.to.kind != EndpointKind::Child) return VN_OK;
@@ -423,7 +437,7 @@ struct TargetWindow {
             auto targetRead = grid.read;
             targetRead.choiceInputs = &change.inputs;
             const auto rc = TargetLayout(targetRead, grid.history, grid.plan, grid.continuation, grid.owner,
-                                         change.to, row, service, entry, layout, first);
+                                         change.to, row, service, entry, layout, first, change.sync);
             if (rc != VN_OK) {
                 if (grid.read.unavailableTarget) *grid.read.unavailableTarget = change;
                 return rc;
@@ -458,6 +472,7 @@ struct TargetWindow {
         }
         position = at;
         tree = {};
+        if (onset != forever) tree.handoff = {0, onset};
         return build(tree, grid.service, at, first);
     }
 };
@@ -483,10 +498,17 @@ VnResult Schedule(const SourceGrid& grid, Section& section, TargetWindow& target
             change.sync = std::max(earliestUngrid, minimum);
             break;
         }
-        if (change.sync >= minimum) break;
-        if (!missedSync && rule.whenLate == Late::StayOnTime && change.actualExit != ExitAt::Immediate &&
-            change.sync >= earliest) {
-            change.timingReason = Reason::Elastic;
+        const bool elastic = !missedSync && rule.whenLate == Late::StayOnTime &&
+                             change.actualExit != ExitAt::Immediate && change.sync >= earliest;
+        if (change.sync >= minimum || elastic) {
+            const auto start = std::max(earliest, change.sync - std::min(change.sync, lead));
+            if (target.NeedsNewChoice(grid, start)) {
+                target.onset = start;
+                target.tree = {};
+                change.inputs.resize(target.originalInputs);
+                continue;
+            }
+            if (change.sync < minimum) change.timingReason = Reason::Elastic;
             break;
         }
         if (change.sync == previous) return VN_INVALID_ARG;
@@ -1102,6 +1124,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     if (replacing && change.sync != movedExit && replacing->sync != forever && replacing->sync >= earliest)
         change.sync = replacing->sync;
     TargetWindow preview{row};
+    preview.originalInputs = change.inputs.size();
     if (const auto rc = preview.Refresh(grid, section, change); rc != VN_OK) return rc;
     const auto& targetTree = preview.tree;
     const auto targetToken = targetTree.nodes.empty() ? 0 : targetTree.nodes.front().resourceClosureToken;
@@ -1289,7 +1312,7 @@ VnResult RemountClip(const ReadContext& read, const SelectionHistory& history, T
     }
     std::optional<SelectionHistory> trial;
     const auto& active = ActiveHistory(p, history, trial);
-    if (const auto rc = LayoutTree(read, p.origin.identity, active, layout, service); rc != VN_OK) return rc;
+    if (const auto rc = LayoutTree(read, p.origin.identity, active, layout, service, &p); rc != VN_OK) return rc;
     placement.attempt = NewAttempt(p, read, clip.parent);
     if (const auto rc = BindRevisions(read, {}, layout.nodes.front().resourceClosureToken, placement.attempt);
         rc != VN_OK) return rc;

@@ -3140,6 +3140,141 @@ Locate Firing(const Score& score, PlayableRefV1 ref, U64 serial, U64 emitter = 5
     return request;
 }
 
+TEST(MusicSelection, PickupUsesTheHistoryAtItsFirstAudibleFrame) {
+    enum Path { Queue, Sliced, Live };
+    for (auto path : {Queue, Sliced, Live})
+    for (bool shortSecond : {false, true})
+    for (const auto reset : {At(1.5), At(1.5) + 1, At(1.75), At(2) + 1}) {
+        SCOPED_TRACE(path);
+        SCOPED_TRACE(shortSecond);
+        SCOPED_TRACE(reset);
+        Score s;
+        const auto single = s.Group(Mode::Single, {s.Part(1, .5), s.Part(1, shortSecond ? 0 : .5)});
+        const auto root = path == Live
+            ? s.Group(Mode::Match, {s.Part(8), single}, {Switch(ExitAt::NextMeasure)})
+            : s.Group(Mode::Queue, {s.Sound(2), single});
+        SelectionHistory history;
+        TreePlan prior, p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), Firing(s, single, 1), history, prior));
+        ASSERT_EQ(VN_OK, ReserveSelections(prior, history));
+        StartedThrough(prior, 1, history);
+        ASSERT_EQ(1u, history.committed.size());
+        ASSERT_EQ(VN_OK, ReserveSelectionReset({history.committed[0].key, reset, 2, 0}, history));
+        auto request = Firing(s, root, 3);
+        request.service.through = At(3);
+        if (path == Sliced) request.service.work = 1;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, history, p));
+        for (int step = 0; step < 100 && p.moreWork; ++step)
+            ASSERT_EQ(VN_OK, Advance(s.Read(), p, request.service, history, p));
+        ASSERT_FALSE(p.moreWork);
+        if (path == Live) {
+            StartedThrough(p, 1, history);
+            s.values[0] = 1;
+            Motive motive;
+            motive.service = {At(.5), At(3)};
+            motive.received = motive.due = At(.5);
+            ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, motive, history, p));
+        }
+        ASSERT_EQ(1u, p.selections.size());
+        // If the pre-reset row has no pickup, it cannot start before the
+        // reset. The new row can play only the remaining part of its pickup.
+        const auto secondStart = shortSecond ? At(2) : At(1.5);
+        const auto row = reset > secondStart ? 1u : 0u;
+        const auto first = row ? secondStart : std::max(At(1.5), reset);
+        EXPECT_EQ(first, p.selections[0].start);
+        EXPECT_EQ(row, p.selections[0].row);
+        EXPECT_EQ(row, p.selections[0].expectedVersion);
+        ASSERT_EQ(2u, p.leaves.size());
+        const auto& sound = p.leaves.back().need;
+        EXPECT_EQ(first, sound.required.first);
+        EXPECT_EQ(row + 1, sound.leaf.sound.low);
+        EXPECT_EQ(first - (row ? secondStart : At(1.5)), sound.source.sourceStartFrame);
+        EXPECT_EQ(VN_OK, ReserveSelections(p, history));
+    }
+}
+
+TEST(MusicSelection, LiveTargetsSharingASingleDrawAtTheHandoff) {
+    Score s;
+    const auto single = s.Group(Mode::Single, {s.Sound(1), s.Sound(1)});
+    const auto live = s.Group(Mode::Match, {s.Part(8), single}, {Switch(ExitAt::NextMeasure)});
+    const auto root = s.Lane(live, 0, 8, 8, false);
+    auto clip = s.clips.back();
+    clip.clipId.low = s.clips.size() + 1;
+    clip.occurrenceOrdinal = clip.placementOrdinal = 1;
+    s.clips.push_back(clip);
+    s.tracks.back().clips.count = 2;
+    SelectionHistory h;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 3), h, p));
+    StartedThrough(p, 1, h);
+    s.values[0] = 1;
+    Motive motive;
+    motive.service = {At(.5), At(3)};
+    motive.received = motive.due = At(.5);
+    ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, motive, h, p));
+    ASSERT_EQ(2u, p.selections.size());
+    EXPECT_EQ(At(2), p.selections[0].start);
+    EXPECT_EQ(At(2), p.selections[1].start);
+    EXPECT_EQ(0u, p.selections[0].row);
+    EXPECT_EQ(1u, p.selections[1].row);
+    EXPECT_EQ(VN_OK, ReserveSelections(p, h));
+}
+
+TEST(MusicLocate, ExitProbeStopsAtTheClipOrHardEnd) {
+    for (bool clip : {false, true}) {
+        SCOPED_TRACE(clip);
+        Score s;
+        const auto inner = s.Group(Mode::Queue, {s.Sound(.1)});
+        s.rows.back().repeat.total = 10;
+        Rule fade;
+        fade.from = {EndpointKind::Child, 0};
+        fade.to = {EndpointKind::Child, 1};
+        fade.fadeOut = {1, absent, -Ns(.9), 900000000};
+        const auto outer = s.Group(Mode::Queue, {inner, s.Sound(1)}, {fade, {.stableRuleOrdinal = 1}});
+        const auto root = clip ? s.Lane(outer, 0, 1, 2, false) : outer;
+        auto request = s.Start(root, .15);
+        if (!clip) request.hardEnd = At(1);
+        request.service.leaves = 4;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+        ASSERT_EQ(3u, p.leaves.size());
+        EXPECT_FLOAT_EQ(1.f, EvaluateGain(p.leaves[1], At(.125)));
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, {0, At(.25), forever, 40, 4}, {}, p));
+        ASSERT_EQ(4u, p.leaves.size());
+
+        // A single frame after the handoff is enough to require its fade.
+        if (clip) s.clips.back().duration = Ns(1) + 21000;
+        else request.hardEnd = At(1) + 1;
+        request.service.leaves = 11;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+        ASSERT_EQ(11u, p.leaves.size());
+        EXPECT_NEAR(1.f - .025f / .9f, EvaluateGain(p.leaves[1], At(.125)), .00001f);
+    }
+}
+
+TEST(MusicSelection, ResetDuringOneQueueLayout) {
+    for (const bool random : {false, true}) {
+        SCOPED_TRACE(random);
+        Score s;
+        const auto root = s.Group(Mode::Queue, {s.Sound(1), s.Sound(1), s.Sound(1)});
+        s.containers.back().order = random ? Order::Random : Order::Sequence;
+        s.containers.back().resumeFromLast = !random;
+        auto request = Firing(s, root, 3);
+        request.service.through = At(3);
+        TreePlan p;
+        SelectionHistory h;
+        ResolvedNode node;
+        ASSERT_EQ(VN_OK, s.Read().resolve(&s, root, node));
+        ASSERT_EQ(VN_OK, ReserveSelectionReset({SelectionKeyFor(request.identity, node), At(.75), 2, 0}, h));
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, h, p));
+        ASSERT_EQ(3u, p.selections.size());
+        EXPECT_EQ(0u, p.selections[0].expectedVersion);
+        EXPECT_EQ(0u, p.selections[1].expectedVersion);
+        EXPECT_EQ(1u, p.selections[2].expectedVersion);
+        EXPECT_EQ(VN_OK, ReserveSelections(p, h));
+    }
+}
+
 TEST(MusicSelection, EarlyFadeUsesTheSelectionIntervalAtTheQueueHandoff) {
     struct Case {
         U64 resetAt;

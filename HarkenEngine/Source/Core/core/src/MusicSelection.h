@@ -12,8 +12,10 @@ SelectionState Project(const Identity&, const ResolvedNode&, const SelectionHist
 VnResult Pick(const Identity&, const ResolvedNode&, RowsView<MusicPathStep>,
               RowsView<U32> excluded, SelectionState&, U32& row);
 void Record(const Container&, U32 row, SelectionState&);
+SelectionTicket Ticket(const Identity&, U64 start, InstanceId instance) noexcept;
 bool Earlier(const SelectionTicket&, const SelectionTicket&) noexcept;
 bool SameSelectionInterval(const SelectionHistory&, const SelectionTicket&, const SelectionTicket&) noexcept;
+U64 SelectionWindowStart(const TreePlan&, const SelectionHistory&, const SelectionKey&, U64 onset) noexcept;
 U64 RevisionFor(const SelectionHistory&, const SelectionKey&) noexcept;
 bool QueueSelectionChanged(const TreePlan&, const SelectionHistory&) noexcept;
 bool StaleChoice(const TreePlan&, const SelectionHistory&, const SelectionTicket&) noexcept;

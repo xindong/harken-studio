@@ -115,6 +115,7 @@ struct ResumePoint {
     Cursor cursor;
     std::shared_ptr<const Layout> partial{};
     ExitLead exitLead;
+    U64 onset = forever;
 };
 struct Anchor {
     InstanceId id = 0;
@@ -156,6 +157,7 @@ struct Draft {
     const Segment* segment = nullptr;
     const SegmentContext* isolated = nullptr;
     std::optional<SoundFacts> sound;
+    U64 projectedAt = forever;
     std::optional<SelectionState> proposal;
     std::optional<Transition> join, leave;
     std::optional<Cursor> pending;
@@ -203,6 +205,9 @@ struct Layout {
     I64 clipFrom = INT64_MIN;
     I64 suspendAt = INT64_MAX;
     U64 now = 0;
+    // An already measured pickup can precede the authored entry.
+    struct Handoff { I64 entry; U64 onset; };
+    std::optional<Handoff> handoff;
     // Delay until an unmounted draw can cross a scheduled history change.
     U64 validFor = forever;
     bool seeking = false, workExhausted = false;
@@ -284,6 +289,7 @@ struct Continuation {
     };
     std::vector<SilentTarget> silentTargets;
     std::vector<detail::ResumePoint> queues;
+    bool checkDraws = false;
     std::shared_ptr<const detail::Layout> unfinished;
     U64 pausedAt = 0;
     struct Held {

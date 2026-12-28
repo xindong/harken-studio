@@ -169,6 +169,18 @@ VnResult ReadGrid(const ReadContext& read, const ResolvedNode& node, std::vector
     return VN_OK;
 }
 
+SelectionTicket Ticket(const Identity& id, U64 start, InstanceId instance) noexcept {
+    SelectionTicket ticket;
+    ticket.sequence = id.commitSequence;
+    ticket.ordinal = id.executionOrdinal;
+    ticket.instance = instance;
+    ticket.attempt.op.root = id.root;
+    ticket.attempt.transport = id.transport;
+    ticket.start = start;
+    ticket.mixFrame = start + std::min(forever - start, id.mixOffset);
+    return ticket;
+}
+
 bool Earlier(const SelectionTicket& a, const SelectionTicket& b) noexcept {
     if (OrderAt(a) != OrderAt(b)) return OrderAt(a) < OrderAt(b);
     return std::tie(a.attempt.op.root, a.instance) < std::tie(b.attempt.op.root, b.instance);
@@ -177,6 +189,32 @@ bool Earlier(const SelectionTicket& a, const SelectionTicket& b) noexcept {
 bool SameSelectionInterval(const SelectionHistory& history, const SelectionTicket& a,
                            const SelectionTicket& b) noexcept {
     return PreviousReset(history, a.proposed.key, a) == PreviousReset(history, a.proposed.key, b);
+}
+
+// Earliest logical frame with the same selection inputs as this onset.
+// A reset and a draw at the same mix frame still obey command order.
+U64 SelectionWindowStart(const TreePlan& plan, const SelectionHistory& history, const SelectionKey& key,
+                         U64 onset) noexcept {
+    const auto& id = plan.origin.identity;
+    const auto at = Ticket(id, onset, plan.nextInstance);
+    U64 first = 0;
+    if (const auto* reset = PreviousReset(history, key, at)) {
+        first = reset->mixFrame;
+        if (std::tie(reset->commitSequence, reset->executionOrdinal) >= std::tie(at.sequence, at.ordinal)) ++first;
+    }
+    auto sameFrame = at;
+    const auto include = [&](const auto& draws) {
+        for (const auto& draw : draws) {
+            if (draw.proposed.key != key || !Earlier(draw, at)) continue;
+            auto frame = draw.mixFrame == forever ? draw.start : draw.mixFrame;
+            if (frame < first) continue;
+            sameFrame.mixFrame = frame;
+            first = frame + !Earlier(draw, sameFrame);
+        }
+    };
+    include(history.pending);
+    include(plan.selections);
+    return first - std::min(first, id.mixOffset);
 }
 
 U64 RevisionFor(const SelectionHistory& history, const SelectionKey& key) noexcept {
