@@ -1121,7 +1121,7 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     const auto resolved = ResolveSection(p, c, owner, change.source, atExit ? earliest - 1 : earliest, section, change.locked);
     if (resolved != VN_OK) return resolved;
     std::optional<SelectionHistory> trial;
-    const auto& active = replacing ? ActiveHistory(p, history, trial) : history;
+    const auto& active = ActiveHistory(p, history, trial);
     const SourceGrid grid{read, active, p, c, owner, motive.service};
     // The current pass supplies both the Live exit and the elapsed
     // position. A Queue still sees the natural end of the final pass.
@@ -1303,13 +1303,15 @@ VnResult Blend(const ReadContext& read, const SelectionHistory& history, TreePla
     for (auto& clip : c.emptyFixed)
         if (clip.parent == owner.id) adjust(clip.fades, 0, levelFor(clip.edge.childOrdinal));
     std::vector<U32> active;
+    std::optional<SelectionHistory> trial;
+    const auto& remaining = ActiveHistory(p, history, trial);
     auto service = motive.service;
     for (const auto& weight : grid) {
         if (weight.weight <= 0) continue;
         active.push_back(weight.childStableOrdinal);
         if (std::find(previous.begin(), previous.end(), weight.childStableOrdinal) != previous.end()) continue;
         Layout layout;
-        const auto rc = TargetLayout(read, history, p, c, owner, ChildEnd(weight.childStableOrdinal),
+        const auto rc = TargetLayout(read, remaining, p, c, owner, ChildEnd(weight.childStableOrdinal),
                                      weight.stableRowOrdinal, service, 0, layout, INT64_MIN, now);
         if (rc != VN_OK) return rc;
         MountOptions options;
@@ -1325,7 +1327,7 @@ VnResult Blend(const ReadContext& read, const SelectionHistory& history, TreePla
         region.kind = GainKind::Region;
         region.from = region.to = weight.weight;
         InstanceId added;
-        const auto result = Mount(read, history, layout, options, p, c, added);
+        const auto result = Mount(read, remaining, layout, options, p, c, added);
         if (result != VN_OK) return result;
     }
     for (auto& a : c.anchors) if (a.id == owner.id) a.regions = std::move(active);

@@ -4004,6 +4004,69 @@ TEST(MusicSelection, EarlyFadeUsesTheSelectionIntervalAtTheQueueHandoff) {
     }
 }
 
+TEST(MusicSelection, WithdrawingAnEarlierRegionRecomputesTheOtherQueuesEarlyFade) {
+    for (const auto fadeTo : {1u, 2u}) {
+        SCOPED_TRACE(fadeTo);
+        Score s;
+        const auto inner = s.Group(Mode::Queue, {s.Sound(.1)});
+        s.rows.front().repeat.total = 10;
+        const auto single = s.Group(Mode::Single, {s.Sound(1), s.Section(0, {})});
+        Rule fade;
+        fade.from = {EndpointKind::Child, 0};
+        fade.to = {EndpointKind::Child, fadeTo};
+        fade.fadeOut = {1, absent, -Ns(.9), 900000000};
+        const auto queue = s.Group(Mode::Queue, {inner, single, s.Sound(1)}, {fade, {.stableRuleOrdinal = 1}});
+        const auto live = s.Group(Mode::Blend, {queue});
+        s.containers.back().blendPlay = BlendPlay::ByRegion;
+        const auto root = s.Lane(live, 0, 3, 4, false);
+        auto clip = s.clips.back();
+        clip.start = Ns(.5);
+        clip.occurrenceOrdinal = clip.placementOrdinal = 1;
+        clip.clipId.low = 2;
+        s.clips.push_back(clip);
+        s.tracks.back().clips.count = 2;
+        TreePlan p;
+        SelectionHistory h;
+        auto request = s.Start(root, 1.15);
+        request.service.leaves = 64;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, h, p));
+        ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+        StartedThrough(p, At(.55), h);
+        ASSERT_EQ(1u, h.pending.size());
+        EXPECT_EQ(At(1), h.pending.front().start);
+        const auto level = [&] {
+            for (const auto& leaf : p.leaves)
+                if (leaf.need.leaf.clipId == clip.clipId && leaf.need.required.Contains(At(.625)))
+                    return EvaluateGain(leaf, At(.625));
+            return -1.f;
+        };
+        const float fading = 1.f - .025f / .9f;
+        ASSERT_NEAR(fadeTo == 1 ? 1.f : fading, level(), .00001f);
+        const auto owner = std::find_if(p.instances.begin(), p.instances.end(), [&](const auto& i) {
+            return i.ref.stableId == live.stableId && i.entry == 0;
+        });
+        ASSERT_NE(p.instances.end(), owner);
+        const auto listener = owner->id;
+        Motive m;
+        m.service = {At(.55), At(1.15), forever, 256, 64};
+        m.received = m.due = m.service.now;
+        m.listeners = {&listener, 1};
+        s.values[0] = 2;
+        ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, m, h, p));
+        EXPECT_NEAR(fadeTo == 1 ? fading : 1.f, level(), .00001f);
+        ASSERT_EQ(1u, p.selections.size());
+        EXPECT_EQ(At(1.5), p.selections.front().start);
+        ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+        EXPECT_TRUE(h.pending.empty());
+        m.service.through = At(1.6);
+        ASSERT_EQ(VN_OK, Advance(s.Read(), p, m.service, h, p));
+        ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+        ASSERT_EQ(1u, h.pending.size());
+        EXPECT_EQ(At(1.5), h.pending.front().start);
+        EXPECT_EQ(0u, h.pending.front().row);
+    }
+}
+
 TEST(MusicSelection, PendingDrawFollowsTheResumedClock) {
     Score s;
     const auto single = s.Group(Mode::Single, {s.Sound(1), s.Sound(1)});

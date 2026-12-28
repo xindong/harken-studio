@@ -2601,7 +2601,7 @@ static VnResult OrderDraws(const ReadContext& read, const SelectionHistory& hist
                 plan.moreWork = c.checkDraws = true;
                 return VN_OK;
             }
-            const auto rc = RewindDraw(read, active, plan, c, service, *target, incremental);
+            const auto rc = RewindDraw(read, history, plan, c, service, *target, incremental);
             if (rc != VN_OK || c.pendingTarget) return rc;
             if (changed()) break;
         }
@@ -2612,12 +2612,12 @@ static VnResult OrderDraws(const ReadContext& read, const SelectionHistory& hist
                 plan.moreWork = c.checkDraws = true;
                 return VN_OK;
             }
-            const auto rc = RewindDraw(read, active, plan, c, service, *silent, incremental);
+            const auto rc = RewindDraw(read, history, plan, c, service, *silent, incremental);
             if (rc != VN_OK || c.pendingTarget) return rc;
         }
         c.checkDraws = true;
         std::optional<SelectionHistory> updated;
-        const auto rc = GrowQueues(read, ActiveHistory(plan, active, updated), plan, c, service, 0, false, incremental);
+        const auto rc = GrowQueues(read, ActiveHistory(plan, history, updated), plan, c, service, 0, false, incremental);
         if (rc != VN_OK) return rc;
     }
     return VN_OK;
@@ -2632,10 +2632,15 @@ VnResult FinishPlanning(const ReadContext& read, const SelectionHistory& history
             const auto rc = OrderDraws(read, history, p, *c, budget, incremental);
             if (rc != VN_OK) return rc;
         }
-        if (p.moreWork || (!c->deferredExits && !QueueSelectionChanged(p, history, *c))) break;
+        if (p.moreWork || c->queues.empty()) break;
+        // A withdrawal can change an unmounted successor even if no ticket
+        // needed reordering. Derive the same history that publication will use.
+        std::optional<SelectionHistory> trial;
+        const auto& active = ActiveHistory(p, history, trial);
+        if (!c->deferredExits && !QueueSelectionChanged(p, active, *c)) break;
         c->deferredExits = false;
         const auto before = p.nextInstance;
-        const auto rc = GrowQueues(read, history, p, *c, budget, 0, false, incremental);
+        const auto rc = GrowQueues(read, active, p, *c, budget, 0, false, incremental);
         if (rc != VN_OK) return rc;
         if (before == p.nextInstance && !c->checkDraws) break;
     }
@@ -2736,16 +2741,18 @@ static VnResult GrowWindow(const ReadContext& read, const SelectionHistory& hist
     // One service budget permits at most one interrupted track. The initial
     // layout has already mounted, so its private slot is free for this pass.
     auto partial = std::move(c.unfinished);
+    std::optional<SelectionHistory> trial;
+    const auto& active = due.empty() && c.queues.empty() ? history : ActiveHistory(plan, history, trial);
     for (const auto k : due) {
         if (incremental && !service.work) {
             c.unfinished = std::move(partial);
             plan.moreWork = true;
             return VN_OK;
         }
-        const auto rc = ExtendTrack(read, history, plan, c, service, c.anchors[k], partial.get(), incremental);
+        const auto rc = ExtendTrack(read, active, plan, c, service, c.anchors[k], partial.get(), incremental);
         if (rc != VN_OK || c.unfinished) return rc;
     }
-    if (const auto rc = GrowQueues(read, history, plan, c, service, 0, false, incremental); rc != VN_OK) return rc;
+    if (const auto rc = GrowQueues(read, active, plan, c, service, 0, false, incremental); rc != VN_OK) return rc;
     return OrderDraws(read, history, plan, c, service, incremental);
 }
 
