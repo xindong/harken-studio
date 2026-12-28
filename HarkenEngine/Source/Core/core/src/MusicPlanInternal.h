@@ -5,6 +5,7 @@
 #include "harken/core/MusicTime.h"
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <variant>
 
@@ -176,6 +177,7 @@ struct Draft {
 struct Work {
     std::size_t index = 0, child = SIZE_MAX, previous = SIZE_MAX;
     U32 position = 0;
+    std::size_t pickupFrom = SIZE_MAX;
     bool initialized = false;
     std::optional<Cursor> queue;
     std::optional<SelectionState> single;
@@ -191,8 +193,32 @@ struct Work {
     };
     std::shared_ptr<const Entrance> entrance;
 };
+// A track scans one immutable program and one set of pending choices at
+// a time. A later prefix can introduce more choices and starts a new scan.
+struct PickupScan {
+    struct Reach {
+        const Node* parent = nullptr;
+        U64 lead = 0;
+        U32 next = absent;
+    };
+    std::size_t source = 0, choice = 0;
+    U32 clip = 0;
+    Instant start{};
+    U64 longest = 0;
+    const Node* current = nullptr;
+    const Child* branch = nullptr;
+
+    // A resumed layout owns its cursor but shares untouched pages with
+    // the previous plan. Do not copy a growing graph on every work slice.
+    static constexpr std::size_t width = 32;
+    using Page = std::array<Reach, width>;
+    using Block = std::array<std::shared_ptr<Page>, width>;
+    std::vector<std::shared_ptr<Block>> blocks;
+    Reach& At(std::size_t index);
+};
 struct Layout {
     PlanInputs inputs;
+    std::optional<PickupScan> scan;
     bool checkingExit = false;
     // A private first-body pass uses the same cursor and work budget.
     std::shared_ptr<Layout> probe;

@@ -1367,6 +1367,7 @@ VnResult RemountFixed(const ReadContext& read, const SelectionHistory& history, 
         // choices there while keeping the authored entry for source phase.
         layout.now = placement.window.first;
         layout.first = Limit(placement.window.first);
+        layout.seeking = clip.entry.frame < layout.first;
         layout.through = Limit(service.through);
         auto& draft = layout.nodes.emplace_back();
         draft.fixed = draft.enterRule = true;

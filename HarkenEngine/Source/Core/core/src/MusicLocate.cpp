@@ -241,6 +241,18 @@ bool CanResumeLayout(const Layout& layout, const ReadContext& read, const TreePl
     });
 }
 
+PickupScan::Reach& PickupScan::At(std::size_t index) {
+    const auto block = index / (width * width);
+    if (blocks.size() <= block) blocks.resize(block + 1);
+    const auto writable = []<class T>(std::shared_ptr<T>& slot) -> T& {
+        if (!slot) slot = std::make_shared<T>();
+        else if (slot.use_count() > 1) slot = std::make_shared<T>(*slot);
+        return *slot;
+    };
+    auto& pages = writable(blocks[block]);
+    return writable(pages[index / width % width])[index % width];
+}
+
 namespace {
 
 void QueueOrder(const ResolvedNode& node, Work& work) {
@@ -452,24 +464,92 @@ VnResult ChildAt(Layout& layout, U32 ordinal, U32 occurrence, Draft& child) {
     return VN_OK;
 }
 
-// Inspect immutable links only. The normal layout pass still owns all
-// variable reads, row selection and media requests for the chosen prefix.
-bool ReferencesChoice(const MusicProgramView& view, const PlayableRefV1& root, const PlanInputs& inputs) {
-    if (root.kind == Kind::Sound) return false;
-    std::vector<PlayableRefV1> pending{root};
-    std::unordered_set<const Node*> seen;
-    while (!pending.empty()) {
-        const auto ref = pending.back();
-        pending.pop_back();
-        if (std::ranges::any_of(inputs.choices, [&](const auto& input) {
-                return input.key.container == ref.stableId;
-            })) return true;
-        const auto* node = FindNode(view, ref.stableId);
-        if (!node || !node->children.Fits(view.children.size()) || !seen.insert(node).second) continue;
-        for (const auto& edge : view.Children(*node))
-            if (edge.target.kind != Kind::Sound) pending.push_back(edge.target);
+// LayoutTree charges one step for each input, candidate or graph edge.
+// Only the regular layout pass reads variables, chooses rows or opens media.
+VnResult ScanPickup(const ReadContext& read, Layout& layout) {
+    auto& scan = *layout.scan;
+    const auto& work = layout.stack.back();
+    auto& track = layout.nodes[work.index];
+    const auto& view = *track.node.program;
+    const auto& owner = *track.node.handle;
+    const auto reach = [&](const Node* node) -> auto& {
+        return scan.At(static_cast<std::size_t>(node - view.nodes.data()));
+    };
+    // Another program can own the selector. The enclosing clip's direct
+    // link is still known, even when its descendants are not in this view.
+    const auto branchLead = [&](const Child* edge) -> U64& {
+        return scan.At(view.nodes.size() + static_cast<std::size_t>(edge - view.Children(owner).data())).lead;
+    };
+    if (scan.source < layout.nodes.size()) {
+        const auto& source = layout.nodes[scan.source];
+        if (source.parent == work.index)
+            scan.branch = FindChild(view, owner, source.edge.childOrdinal);
+        const auto& lead = source.exitLead;
+        if (source.deferredExit && lead.candidateLead && lead.inputs && scan.choice < lead.inputs->choices.size()) {
+            if (!scan.branch) return VN_BAD_PACK;
+            auto& branch = branchLead(scan.branch);
+            branch = std::max(branch, lead.candidateLead);
+            scan.longest = std::max(scan.longest, branch);
+            const auto& key = lead.inputs->choices[scan.choice++].key;
+            if (const auto* node = FindNode(view, key.container)) {
+                auto& frames = reach(node).lead;
+                frames = std::max(frames, lead.candidateLead);
+            }
+        } else {
+            ++scan.source;
+            scan.choice = 0;
+        }
+        return VN_OK;
     }
-    return false;
+
+    // Propagate the longest relevant fade through the graph. A cached
+    // zero also rules out every later clip referencing the same subtree.
+    const auto gap = [&] { return static_cast<U64>(scan.start.frame) - static_cast<U64>(layout.through); };
+    const auto record = [&](U64 lead) {
+        if (scan.current) {
+            auto& parent = reach(scan.current).lead;
+            parent = std::max(parent, lead);
+        } else if (gap() < lead) {
+            track.pickupThrough = std::max(track.pickupThrough, scan.start.frame + 1);
+        }
+    };
+    const auto visit = [&](const PlayableRefV1& ref) {
+        if (ref.kind == Kind::Sound) return;
+        const auto* node = FindNode(view, ref.stableId);
+        if (!node || !node->children.Fits(view.children.size())) return;
+        auto& hit = reach(node);
+        if (hit.next != absent || hit.lead == scan.longest) return record(hit.lead);
+        hit.parent = scan.current;
+        hit.next = 0;
+        scan.current = node;
+    };
+    if (scan.current) {
+        auto& top = reach(scan.current);
+        if (top.lead == scan.longest || top.next == scan.current->children.count) {
+            scan.current = top.parent;
+            record(top.lead);
+        } else {
+            visit(view.Children(*scan.current)[top.next++].target);
+        }
+        return VN_OK;
+    }
+
+    const auto clips = view.Clips(view.tracks[owner.detail]);
+    if (scan.longest && scan.clip < clips.size()) {
+        const auto index = scan.clip++;
+        const auto& clip = clips[work.order.empty() ? index : work.order[index]];
+        if (!Stamp(track.entry, clip.start, read.mixRate, Ticks(track), scan.start)) return VN_INVALID_ARG;
+        if (scan.start.frame < track.limit && gap() < scan.longest) {
+            if (const auto* edge = FindChild(view, owner, clip.childOrdinal)) {
+                const auto lead = branchLead(edge);
+                if (gap() < lead) record(lead);
+                else visit(edge->target);
+            }
+            return VN_OK;
+        }
+    }
+    layout.scan.reset();
+    return VN_OK;
 }
 
 VnResult NextChild(const ReadContext& read, const Identity& id, const SelectionHistory& history, Layout& layout,
@@ -512,26 +592,16 @@ VnResult NextChild(const ReadContext& read, const Identity& id, const SelectionH
             // A later clip may own the draw that determines an earlier fade.
             // Only extend the contiguous prefix, including ties at its last frame.
             if (layout.rolling && first.frame >= std::max({layout.through, d.entry.frame, d.pickupThrough})) {
-                if (d.nextClip.frame == INT64_MAX) {
-                    for (auto it = layout.nodes.begin() + w.index + 1; it != layout.nodes.end(); ++it) {
-                        const auto& lead = it->exitLead;
-                        if (!it->deferredExit || !lead.inputs || !lead.candidateLead) continue;
-                        for (auto j = index; j < clips.size(); ++j) {
-                            const auto& other = clips[w.order.empty() ? j : w.order[j]];
-                            Instant at;
-                            if (!Stamp(d.entry, other.start, read.mixRate, clock, at)) return VN_INVALID_ARG;
-                            if (at.frame >= d.limit || static_cast<U64>(at.frame) -
-                                static_cast<U64>(layout.through) >= lead.candidateLead) break;
-                            const auto* edge = FindChild(view, node, other.childOrdinal);
-                            if (edge && ReferencesChoice(view, edge->target, *lead.inputs))
-                                d.pickupThrough = std::max(d.pickupThrough, at.frame + 1);
-                        }
-                    }
+                if (w.pickupFrom < layout.nodes.size()) {
+                    auto& scan = layout.scan.emplace();
+                    scan.source = w.pickupFrom;
+                    scan.clip = index;
+                    w.pickupFrom = SIZE_MAX;
+                    --w.position;
+                    return VN_OK;
                 }
-                if (first.frame >= d.pickupThrough) {
-                    d.nextClip = std::min(d.nextClip, first);
-                    continue;
-                }
+                d.nextClip = first;
+                return VN_OK;
             }
             const auto rc = ChildAt(layout, clip.childOrdinal, clip.occurrenceOrdinal, child);
             if (rc != VN_OK) return rc;
@@ -975,6 +1045,12 @@ VnResult Returned(const ReadContext& read, const Identity& id, Layout& layout) {
                     return frame.position < node.node.handle->children.count;
                 return frame.position < frame.members.size();
             });
+    if (d.deferredExit && d.exitLead.candidateLead) {
+        // Revisit only tracks with new dependencies since their previous scan.
+        for (auto& frame : layout.stack)
+            if (layout.nodes[frame.index].ref.kind == Kind::Track)
+                frame.pickupFrom = std::min(frame.pickupFrom, frame.child);
+    }
     const auto beyond = d.deferredExit || (child.entry.frame > layout.through &&
         static_cast<U64>(child.entry.frame) - static_cast<U64>(layout.through) >
             d.exitLead.At(MixFrame(id, LogicalFrame(layout, child.entry.frame))));
@@ -1249,6 +1325,10 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
             continue;
         }
         auto& layout = active.probe ? *active.probe : active;
+        if (layout.scan) {
+            if (const auto rc = ScanPickup(read, layout); rc != VN_OK) return rc;
+            continue;
+        }
         if (!layout.stack.back().initialized) {
             const auto& node = layout.nodes[layout.stack.back().index];
             if (!layout.probing && node.ref.kind == Kind::Sound && layout.leaves >= service.leaves)
@@ -1302,6 +1382,7 @@ VnResult LayoutTree(const ReadContext& read, const Identity& id, const Selection
         const auto* owner = layout.probing && layout.stack.size() == 1 ? &active.stack[active.probeParent] : nullptr;
         const auto status = NextChild(read, id, history, layout, child, owner, plan);
         if (status != VN_OK) return status;
+        if (layout.scan) continue;
         if (child.parent == SIZE_MAX) {
             const auto rc = Close(read, layout);
             if (rc != VN_OK) return rc;

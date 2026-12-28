@@ -3451,9 +3451,11 @@ TEST(MusicSelection, PendingBlendRegionFollowsTheSurvivingDraw) {
     EXPECT_EQ(VN_OK, ReserveSelections(p, h));
 }
 
-TEST(MusicSelection, RemountedClipDrawsAtItsAudibleStartAndKeepsItsSourceOffset) {
+void CheckRemountedClip(bool repeated) {
+    SCOPED_TRACE(repeated);
     Score s;
-    const auto single = s.Group(Mode::Single, {s.Sound(4), s.Sound(4)});
+    const auto single = s.Group(Mode::Single, {s.Sound(4), s.Sound(repeated ? 1 : 4)});
+    if (repeated) s.rows.back().repeat.total = 3;
     const auto target = s.Lane(single, .5, 3.5, 4, false);
     const auto late = s.Group(Mode::Match, {s.Part(8), target}, {Switch(ExitAt::NextMeasure, EnterAt::SamePosition)});
     const auto early = s.Group(Mode::Match, {s.Part(8), single}, {Switch(ExitAt::NextBeat)});
@@ -3490,12 +3492,23 @@ TEST(MusicSelection, RemountedClipDrawsAtItsAudibleStartAndKeepsItsSourceOffset)
         return l.need.instance == p.selections[1].instance;
     });
     ASSERT_NE(p.leaves.end(), leaf);
-    EXPECT_EQ(At(1.5), leaf->need.source.sourceStartFrame);
-    EXPECT_EQ((MixWindow{At(2), At(4)}), leaf->need.required);
+    EXPECT_EQ(At(repeated ? .5 : 1.5), leaf->need.source.sourceStartFrame);
+    EXPECT_EQ((MixWindow{At(2), At(repeated ? 2.5 : 4)}), leaf->need.required);
     ASSERT_EQ(VN_OK, ReserveSelections(p, history));
     ASSERT_EQ(2u, history.pending.size());
     EXPECT_NE(previous, history.pending.back().instance);
     EXPECT_EQ(p.selections.back().instance, history.pending.back().instance);
+    for (const auto& e : p.events)
+        if (e.kind == EventKind::Start && e.frame >= m.service.now && e.frame < At(3))
+            ASSERT_EQ(VN_OK, ApplyReceipt(p, {e, e.frame}, history));
+    EXPECT_TRUE(history.pending.empty());
+    ASSERT_EQ(1u, history.committed.size());
+    EXPECT_EQ(2u, history.committed.front().draws);
+}
+
+TEST(MusicSelection, RemountedClipDrawsAtItsAudibleStartAndKeepsItsSourceOffset) {
+    CheckRemountedClip(false);
+    CheckRemountedClip(true);
 }
 
 TEST(MusicSelection, LiveHandoffsUseAudibleOrderAndKeepTheirCutsAndFades) {
@@ -4323,6 +4336,116 @@ TEST(MusicSelection, SiblingDrawChangesTheFadeBeforeTheFirstWindowIsPublished) {
         ASSERT_NE(p.leaves.end(), body);
         EXPECT_NEAR(1.f - .025f / .9f, EvaluateGain(*body, At(.125)), .00001f);
     }
+}
+
+TEST(MusicSelection, RepeatedClipInAnotherProgramUsesTheSameFadeAsTheWholeWindow) {
+    struct SplitScore : Score {
+        MusicProgramView track;
+        decltype(ReadContext::resolve) resolve;
+    } s;
+    const auto inner = s.Group(Mode::Queue, {s.Sound(.1), s.Sound(.1)});
+    s.rows.front().repeat.total = 9;
+    const auto single = s.Group(Mode::Single, {s.Sound(.5), s.Section(0, {})});
+    Rule fade;
+    fade.from = {EndpointKind::Child, 0};
+    fade.to = {EndpointKind::Child, 2};
+    fade.fadeOut = {1, absent, -Ns(.9), 900000000};
+    const auto queue = s.Group(Mode::Queue, {inner, single, s.Sound(1)}, {fade, {.stableRuleOrdinal = 1}});
+    auto& config = s.containers.back();
+    config.order = Order::Random;
+    config.discipline = harken::RandomDisciplineV1::Draw;
+    config.avoidLastN = 1;
+    const auto root = s.Lane(queue, 0, 2, 2, false);
+    auto clip = s.clips.back();
+    clip.start = Ns(.25);
+    clip.duration = Ns(1.75);
+    clip.occurrenceOrdinal = clip.placementOrdinal = 1;
+    clip.clipId.low = 2;
+    s.clips.push_back(clip);
+    s.tracks.back().clips.count = 2;
+
+    auto read = s.Read();
+    s.track = s.view;
+    s.track.nodes = s.track.nodes.last(1);
+    s.resolve = read.resolve;
+    read.resolve = [](const void* ptr, const PlayableRefV1& ref, ResolvedNode& out) noexcept -> VnResult {
+        const auto& score = *static_cast<const SplitScore*>(static_cast<const Score*>(ptr));
+        const auto rc = score.resolve(ptr, ref, out);
+        if (rc == VN_OK && ref.kind == Kind::Track) out.program = &score.track;
+        return rc;
+    };
+    for (bool sliced : {false, true}) {
+        auto request = s.Start(root, sliced ? .15 : 1.5);
+        request.identity.callerSeed = 5;
+        request.service.leaves = 64;
+        if (sliced) request.service.work = 1;
+        TreePlan p;
+        SelectionHistory history;
+        ASSERT_EQ(VN_OK, LocateAt(read, request, history, p));
+        for (int i = 0; i < 300 && p.moreWork; ++i)
+            ASSERT_EQ(VN_OK, Advance(read, p, request.service, history, p));
+        ASSERT_FALSE(p.moreWork);
+        ASSERT_EQ(VN_OK, ReserveSelections(p, history));
+        ASSERT_GE(p.selections.size(), 2u);
+        EXPECT_EQ(At(.25), p.selections[1].start);
+        EXPECT_EQ(2u, p.selections[1].row);
+        const auto body = std::find_if(p.leaves.begin(), p.leaves.end(), [](const auto& leaf) {
+            return leaf.need.leaf.sound.low == 1 && leaf.need.required.Contains(At(.125));
+        });
+        ASSERT_NE(p.leaves.end(), body);
+        EXPECT_FLOAT_EQ(1.f, EvaluateGain(*body, At(.125)));
+    }
+}
+
+TEST(MusicSelection, SiblingScanChargesEachCandidateAndSharesItsDescendantWalk) {
+    const auto steps = [](int depth, int copies) {
+        Score s;
+        const auto inner = s.Group(Mode::Queue, {s.Sound(.1), s.Sound(.1)});
+        s.rows.front().repeat.total = 9;
+        const auto single = s.Group(Mode::Single, {s.Sound(.5), s.Section(0, {})});
+        Rule fade;
+        fade.from = {EndpointKind::Child, 0};
+        fade.to = {EndpointKind::Child, 1};
+        fade.fadeOut = {1, absent, -Ns(.9), 900000000};
+        const auto queue = s.Group(Mode::Queue, {inner, single, s.Sound(1)}, {fade, {.stableRuleOrdinal = 1}});
+        auto other = s.Group(Mode::Queue, {s.Sound(.25)});
+        for (int i = 0; i < depth; ++i) other = s.Group(Mode::Match, {other}, {}, Response::Fixed);
+        const auto root = s.Lane(queue, 0, 3, 5, false);
+        s.children.push_back({1, other});
+        ++s.nodes.back().children.count;
+        for (int i = 0; i < copies; ++i) {
+            auto clip = s.clips.back();
+            clip.childOrdinal = 1;
+            clip.start = Ns(.25);
+            clip.occurrenceOrdinal = clip.placementOrdinal = static_cast<U32>(s.clips.size());
+            clip.clipId.low = s.clips.size() + 1;
+            s.clips.push_back(clip);
+            ++s.tracks.back().clips.count;
+        }
+        TreePlan p;
+        SelectionHistory history;
+        auto request = s.Start(root, .15);
+        request.service.leaves = 32;
+        request.service.work = 1;
+        int count = 1;
+        EXPECT_EQ(VN_OK, LocateAt(s.Read(), request, history, p));
+        while (p.moreWork && count < 1000) {
+            EXPECT_EQ(VN_OK, Advance(s.Read(), p, request.service, history, p));
+            ++count;
+        }
+        EXPECT_FALSE(p.moreWork);
+        EXPECT_EQ(1u, p.selections.size());
+        EXPECT_TRUE(std::all_of(p.leaves.begin(), p.leaves.end(), [&](const auto& leaf) {
+            return leaf.need.leaf.clipId == s.clips.front().clipId;
+        }));
+        return count;
+    };
+    const auto shallow = steps(1, 1);
+    const auto deep = steps(12, 1);
+    const auto extraClips = steps(1, 32) - shallow;
+    EXPECT_GE(deep - shallow, 11);
+    EXPECT_GE(extraClips, 31);
+    EXPECT_EQ(extraClips, steps(12, 32) - deep);
 }
 
 TEST(MusicSelection, EarlierSiblingDrawUpdatesARollingSelection) {
