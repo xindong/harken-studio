@@ -3302,6 +3302,109 @@ TEST(MusicSelection, LiveTargetsSharingASingleDrawAtTheHandoff) {
     EXPECT_EQ(VN_OK, ReserveSelections(p, h));
 }
 
+TEST(MusicSelection, LiveHandoffsUseAudibleOrderAndKeepTheirCutsAndFades) {
+    for (bool separate : {false, true}) {
+        SCOPED_TRACE(separate);
+        Score s;
+        const auto single = s.Group(Mode::Single, {s.Sound(2), s.Sound(2)});
+        const auto listener = [&](ExitAt exit) {
+            auto rule = Switch(exit);
+            rule.fadeIn = {1, absent, 0, 250000000};
+            rule.fadeOut = {1, absent, -Ns(.25), 250000000};
+            return s.Group(Mode::Match, {s.Part(8), single}, {rule});
+        };
+        const auto late = listener(ExitAt::NextMeasure);
+        const auto early = listener(ExitAt::NextBeat);
+        const auto root = s.Lane(late, 0, 2.75, 3, false);
+        s.children.push_back({1, early});
+        s.nodes.back().children.count = 2;
+        auto clip = s.clips.back();
+        clip.childOrdinal = clip.occurrenceOrdinal = clip.placementOrdinal = 1;
+        clip.clipId.low = s.clips.size() + 1;
+        s.clips.push_back(clip);
+        s.tracks.back().clips.count = 2;
+        SelectionHistory h;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 3), h, p));
+        StartedThrough(p, 1, h);
+        Motive m;
+        m.service = {At(.75), At(3)};
+        m.received = m.due = At(.75);
+        s.values[0] = 1;
+        if (separate) {
+            ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, m, h, p));
+            ASSERT_EQ(1u, p.selections.size());
+            ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+        }
+        s.values[1] = 1;
+        ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, m, h, p));
+        ASSERT_EQ(2u, p.selections.size());
+        ASSERT_EQ(4u, p.leaves.size());
+        for (U32 i = 0; i < 2; ++i) {
+            const auto at = At(i + 1);
+            const auto& draw = p.selections[i];
+            EXPECT_EQ(at, draw.start);
+            EXPECT_EQ(i, draw.row);
+            EXPECT_EQ(i, draw.expectedVersion);
+            const auto target = std::find_if(p.leaves.begin(), p.leaves.end(), [&](const auto& leaf) {
+                return leaf.need.instance == draw.instance;
+            });
+            ASSERT_NE(p.leaves.end(), target);
+            EXPECT_EQ(i + 1, target->need.leaf.sound.low);
+            EXPECT_EQ((MixWindow{at, At(2.75)}), target->need.required);
+            EXPECT_FLOAT_EQ(.5f, EvaluateGain(*target, at + At(.125)));
+            EXPECT_EQ(1, std::count_if(p.leaves.begin(), p.leaves.end(), [&](const auto& leaf) {
+                return leaf.need.required.last == at && EvaluateGain(leaf, at - At(.125)) == .5f;
+            }));
+        }
+        for (const auto& e : p.events)
+            if (e.kind == EventKind::Withdraw) AbandonSelections(e.attempt, h);
+        ASSERT_EQ(VN_OK, ReserveSelections(p, h));
+
+        // Withdrawing the earlier choice gives the later target the first row again.
+        s.values[1] = 0;
+        ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, m, h, p));
+        ASSERT_EQ(1u, p.selections.size());
+        EXPECT_EQ(At(2), p.selections.front().start);
+        EXPECT_EQ(0u, p.selections.front().row);
+        EXPECT_EQ(0u, p.selections.front().expectedVersion);
+        for (const auto& e : p.events)
+            if (e.kind == EventKind::Withdraw) AbandonSelections(e.attempt, h);
+        EXPECT_EQ(VN_OK, ReserveSelections(p, h));
+    }
+}
+
+TEST(MusicSelection, LiveQueueAppliesAResetInsideTheTargetBeforeReservation) {
+    for (const bool random : {false, true}) {
+        SCOPED_TRACE(random);
+        Score s;
+        const auto queue = s.Group(Mode::Queue, {s.Sound(1), s.Sound(1), s.Sound(1)});
+        s.containers.back().order = random ? Order::Random : Order::Sequence;
+        s.containers.back().resumeFromLast = !random;
+        const auto root = s.Group(Mode::Match, {s.Part(8), queue}, {Switch(ExitAt::NextMeasure)});
+        auto request = Firing(s, root, 3);
+        request.service.through = At(5);
+        TreePlan p;
+        SelectionHistory h;
+        ResolvedNode node;
+        ASSERT_EQ(VN_OK, s.Read().resolve(&s, queue, node));
+        ASSERT_EQ(VN_OK, ReserveSelectionReset({SelectionKeyFor(request.identity, node), At(2.75), 2, 0}, h));
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, h, p));
+        StartedThrough(p, 1, h);
+        s.values[0] = 1;
+        Motive m;
+        m.service = {At(.5), At(5)};
+        m.received = m.due = At(.5);
+        ASSERT_EQ(VN_OK, Reconcile(s.Read(), p, m, h, p));
+        ASSERT_EQ(3u, p.selections.size());
+        for (U32 i = 0; i < 3; ++i) {
+            EXPECT_EQ(At(i + 2), p.selections[i].start);
+            EXPECT_EQ(i == 2 ? 1u : 0u, p.selections[i].expectedVersion);
+        }
+        EXPECT_EQ(VN_OK, ReserveSelections(p, h));
+    }
+}
+
 TEST(MusicLocate, ExitProbeStopsAtTheClipOrHardEnd) {
     for (bool clip : {false, true}) {
         SCOPED_TRACE(clip);

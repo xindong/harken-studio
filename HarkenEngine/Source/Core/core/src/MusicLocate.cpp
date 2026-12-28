@@ -1633,11 +1633,11 @@ VnResult HoldBeyondCut(TreePlan& plan, Continuation& c, const Attempt& by, Insta
         hold->events.push_back(e);
         return true;
     });
-    std::erase_if(plan.selections, [&](const auto& t) {
+    c.checkDraws |= std::erase_if(plan.selections, [&](const auto& t) {
         if (t.instance < firstNew || t.start < rowStop) return false;
         hold->selections.push_back(t);
         return true;
-    });
+    }) != 0;
     for (auto& leaf : plan.leaves) {
         if (leaf.need.instance >= firstNew && leaf.need.required.first < rowStop)
             leaf.need.required.last = std::min(leaf.need.required.last, rowStop);
@@ -1687,8 +1687,6 @@ VnResult Finalize(TreePlan& p, Service service, std::shared_ptr<Continuation> c)
     }
     return VN_OK;
 }
-
-static VnResult OrderQueueDraws(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service&, bool);
 
 static VnResult BeginLocate(const Locate& request, Layout& layout) {
     layout.now = request.service.now;
@@ -1744,8 +1742,8 @@ VnResult CompleteLocate(const ReadContext& read, const SelectionHistory& history
     const auto start = request.mode == StartMode::Position ? request.position : 0;
     if (layout.through - start < Limit(request.service.through - request.service.now)) {
         if (const auto rc = Grow(read, history, p, *c, budget, true); rc != VN_OK) return rc;
-    } else if (const auto rc = OrderQueueDraws(read, history, p, *c, budget, true); rc != VN_OK) return rc;
-    return Finalize(p, request.service, std::move(c));
+    }
+    return FinishPlanning(read, history, p, budget, std::move(c), true);
 }
 
 } // namespace harken::music::detail
@@ -2335,8 +2333,8 @@ static VnResult GrowQueues(const ReadContext& read, const SelectionHistory& hist
 // A pickup can cross a reset and overlapping clips can reach a selector
 // out of traversal order. Check the actual onsets with the same predicate
 // used by the host, then reopen only the affected, unheard row.
-static VnResult OrderQueueDraws(const ReadContext& read, const SelectionHistory& history, TreePlan& plan,
-                                Continuation& c, Service& service, bool incremental) {
+static VnResult OrderDraws(const ReadContext& read, const SelectionHistory& history, TreePlan& plan,
+                           Continuation& c, Service& service, bool incremental) {
     auto& draws = plan.selections;
     if (c.pendingClip) {
         const auto rc = ContinueClip(read, history, plan, c, service, incremental);
@@ -2351,18 +2349,32 @@ static VnResult OrderQueueDraws(const ReadContext& read, const SelectionHistory&
         const auto before = draws.size();
         const auto next = plan.nextInstance;
         const auto changed = [&] { return draws.size() != before || plan.nextInstance != next; };
+        std::optional<SelectionHistory> trial;
+        const auto& active = ActiveHistory(plan, history, trial);
         for (const auto& draw : draws) {
-            if (!StaleChoice(plan, history, draw)) continue;
-            const auto rc = RewindDraw(read, history, plan, c, service, draw.instance, incremental);
+            if (!StaleChoice(plan, active, draw)) continue;
+            const auto rc = RewindDraw(read, active, plan, c, service, draw.instance, incremental);
             if (rc != VN_OK || c.pendingClip) return rc;
             if (changed()) break;
         }
         if (!changed()) break;
         c.checkDraws = true;
-        const auto rc = GrowQueues(read, history, plan, c, service, 0, false, incremental);
+        std::optional<SelectionHistory> updated;
+        const auto rc = GrowQueues(read, ActiveHistory(plan, active, updated), plan, c, service, 0, false, incremental);
         if (rc != VN_OK) return rc;
     }
     return VN_OK;
+}
+
+// Live listeners, deferred targets and revision refreshes can add draws
+// after the source window was grown. Settle the whole batch before publication.
+VnResult FinishPlanning(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Service budget,
+                        std::shared_ptr<Continuation> c, bool incremental) {
+    if (!p.moreWork && c->checkDraws) {
+        const auto rc = OrderDraws(read, history, p, *c, budget, incremental);
+        if (rc != VN_OK) return rc;
+    }
+    return Finalize(p, p.origin.service, std::move(c));
 }
 
 static bool HasInfiniteRepeat(const ReadContext& read, const SelectionHistory& history, const TreePlan& plan,
@@ -2469,7 +2481,7 @@ static VnResult GrowWindow(const ReadContext& read, const SelectionHistory& hist
         if (rc != VN_OK || c.unfinished) return rc;
     }
     if (const auto rc = GrowQueues(read, history, plan, c, service, 0, false, incremental); rc != VN_OK) return rc;
-    return OrderQueueDraws(read, history, plan, c, service, incremental);
+    return OrderDraws(read, history, plan, c, service, incremental);
 }
 
 VnResult Grow(const ReadContext& read, const SelectionHistory& history, TreePlan& plan, Continuation& c,
@@ -2518,7 +2530,7 @@ VnResult Advance(const ReadContext& read, const TreePlan& plan, Service service,
                     [&](const auto& wait) { return wait.boundary < service.through; })) {
         if (const auto rc = ResolveBlendExits(read, history, next, *c, service); rc != VN_OK) return rc;
     }
-    if (const auto status = Finalize(next, service, std::move(c)); status != VN_OK) return status;
+    if (const auto status = FinishPlanning(read, history, next, service, std::move(c), true); status != VN_OK) return status;
     out = std::move(next);
     return VN_OK;
 } catch (...) { return VN_OUT_OF_MEMORY; }

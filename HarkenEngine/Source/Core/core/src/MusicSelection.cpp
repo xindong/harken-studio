@@ -318,13 +318,17 @@ bool detail::StaleChoice(const TreePlan& plan, const SelectionHistory& history,
         if (candidate.proposed.key == key && Earlier(candidate, t) && SameSelectionInterval(history, candidate, t) &&
             (!previous || Earlier(*previous, candidate))) previous = &candidate;
     };
+    bool reserved = false;
     for (const auto& other : history.pending) {
-        if (SameTicket(other, t))
-            return other.revision != t.revision || other.row != t.row || other.proposed.key != key ||
-                   other.start != t.start || OrderAt(other) != OrderAt(t) || other.expectedVersion != t.expectedVersion;
-        check(other);
+        if (SameTicket(other, t)) {
+            if (other.revision != t.revision || other.row != t.row || other.proposed.key != key ||
+                other.start != t.start || OrderAt(other) != OrderAt(t) || other.expectedVersion != t.expectedVersion)
+                return true;
+            // A later request can insert an earlier draw in this same root.
+            reserved = true;
+        } else check(other);
     }
-    if (RevisionFor(history, key) != t.revision) return true;
+    if (!reserved && RevisionFor(history, key) != t.revision) return true;
     const auto committed = StateFor(history.committed, key);
     auto version = committed == history.committed.end() || PreviousReset(history, key, t) ? 0 : committed->version;
     for (const auto& other : plan.selections)

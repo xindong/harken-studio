@@ -585,7 +585,8 @@ void RemoveTarget(TreePlan& plan, Continuation& c, const Change& change) {
     };
     std::erase_if(plan.events, withdrawn);
     std::erase_if(plan.leaves, [&](const auto& leaf) { return ids.contains(leaf.need.instance); });
-    std::erase_if(plan.selections, [&](const auto& t) { return ids.contains(t.instance); });
+    // Removing an earlier draw also changes every later choice in its interval.
+    c.checkDraws |= std::erase_if(plan.selections, [&](const auto& t) { return ids.contains(t.instance); }) != 0;
     std::erase_if(plan.changes, [&](const auto& item) { return ids.contains(item.attempt.op.owner); });
     std::erase_if(plan.instances, [&](const auto& i) { return ids.contains(i.id); });
     std::erase_if(c.anchors, [&](const auto& a) { return ids.contains(a.id); });
@@ -676,11 +677,11 @@ void Cut(TreePlan& p, Continuation& c, Change& change, std::optional<GainWindow>
         held.events.push_back(e);
         return true;
     });
-    std::erase_if(p.selections, [&](const auto& t) {
+    c.checkDraws |= std::erase_if(p.selections, [&](const auto& t) {
         if (!ids.contains(t.instance) || t.start < cutoff(t.instance)) return false;
         held.selections.push_back(t);
         return true;
-    });
+    }) != 0;
     std::erase_if(p.leaves, [&](const auto& leaf) {
         if (!ids.contains(leaf.need.instance) || leaf.need.required.first < cutoff(leaf.need.instance)) return false;
         held.leaves.push_back(leaf);
@@ -804,6 +805,7 @@ VnResult Cancel(TreePlan& p, Continuation& c, const Change& change, U64 now) {
         if (const auto rc = RejoinHeld(p, c, held, now); rc != VN_OK) return rc;
         for (auto& leaf : held.leaves) p.leaves.push_back(std::move(leaf));
         for (auto& event : held.events) p.events.push_back(event);
+        c.checkDraws |= !held.selections.empty();
         for (auto& selection : held.selections) p.selections.push_back(std::move(selection));
     }
     bool restoring = false;
@@ -960,20 +962,6 @@ VnResult TargetChanged(const ReadContext& read, const TreePlan& p, const Continu
         if (rc != VN_OK || changed) return rc;
     }
     return VN_OK;
-}
-
-// The caller still holds reservations for the old plan until the entire
-// replacement succeeds. Do not let those forecasts advance a replacement.
-const SelectionHistory& ActiveHistory(const TreePlan& p, const SelectionHistory& history,
-                                      std::optional<SelectionHistory>& trial) {
-    for (const auto& ticket : history.pending) {
-        if (ticket.attempt.op.root != p.origin.identity.root ||
-            ticket.attempt.transport != p.origin.identity.transport ||
-            Find(p, ticket.instance) != p.instances.end()) continue;
-        if (!trial) trial = history;
-        AbandonSelections(ticket.attempt, *trial);
-    }
-    return trial ? *trial : history;
 }
 
 VnResult LockSource(TreePlan& p, Continuation& c, const Change& change, U64 earliest) {
@@ -1188,6 +1176,20 @@ VnResult Prepare(const ReadContext& read, const SelectionHistory& history, TreeP
     return VN_OK;
 }
 
+// The old handoff owns the source cut, rule and sync. Copy both records
+// before withdrawal removes the preview and invalidates instance iterators.
+VnResult ReplaceLive(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
+                     Continuation& c, Service service, Instance owner, Change previous, U32 row) {
+    Motive original;
+    original.service = service;
+    original.received = previous.received;
+    original.due = previous.due;
+    original.immutableThroughExclusive = previous.immutableThroughExclusive;
+    original.physical = previous.physical;
+    if (const auto rc = Cancel(p, c, previous, service.now); rc != VN_OK) return rc;
+    return Prepare(read, history, p, c, owner, previous.to, row, original, &previous);
+}
+
 VnResult Blend(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
                Continuation& c, const Instance& owner, const Motive& motive, U64 now) {
     const auto& config = *Config(owner.node);
@@ -1228,7 +1230,9 @@ VnResult Blend(const ReadContext& read, const SelectionHistory& history, TreePla
             std::erase_if(p.events, [&](const auto& event) {
                 return ids.contains(event.instance) && event.frame >= now;
             });
-            std::erase_if(p.selections, [&](const auto& t) { return ids.contains(t.instance) && t.start >= now; });
+            c.checkDraws |= std::erase_if(p.selections, [&](const auto& t) {
+                return ids.contains(t.instance) && t.start >= now;
+            }) != 0;
             std::erase_if(c.queues, [&](const auto& q) { return ids.contains(q.owner); });
             p.events.push_back({EventKind::HardStop, i.attempt, i.id, 0, now});
         } else {
@@ -1630,6 +1634,20 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
 
 } // namespace
 
+// The caller still holds reservations for the old plan until the entire
+// replacement succeeds. Do not let those forecasts advance a replacement.
+const SelectionHistory& detail::ActiveHistory(const TreePlan& p, const SelectionHistory& history,
+                                              std::optional<SelectionHistory>& trial) {
+    for (const auto& ticket : history.pending) {
+        if (ticket.attempt.op.root != p.origin.identity.root ||
+            ticket.attempt.transport != p.origin.identity.transport ||
+            Find(p, ticket.instance) != p.instances.end()) continue;
+        if (!trial) trial = history;
+        AbandonSelections(ticket.attempt, *trial);
+    }
+    return trial ? *trial : history;
+}
+
 VnResult detail::ContinueClip(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
                               Continuation& c, Service& service, bool incremental) {
     auto pending = std::move(*c.pendingClip);
@@ -1645,11 +1663,16 @@ VnResult detail::RewindDraw(const ReadContext& read, const SelectionHistory& his
         if (parent == p.instances.end()) break;
         if (parent->ref.kind == Kind::Track)
             return ReplaceClip(read, history, p, c, service, *child, incremental);
-        if (!parent->schedulesRows) continue;
+        const auto* config = Config(parent->node);
+        if (!parent->schedulesRows && !(Live(config) && config->mode == Mode::Match)) continue;
         const auto seam = std::find_if(p.changes.begin(), p.changes.end(), [&](const auto& change) {
-            return change.target == child->id && change.source && !Started(change) && !Cancelled(change);
+            return change.target == child->id && change.attempt.op.owner == parent->id &&
+                   !Started(change) && !Cancelled(change);
         });
         if (seam == p.changes.end()) continue;
+        if (!parent->schedulesRows)
+            return ReplaceLive(read, history, p, c, service, *parent, *seam, child->row);
+        if (!seam->source) continue;
         Motive motive;
         motive.service = service;
         return ReconsiderRow(read, history, p, c, parent->id, motive, service.now, true, 0, seam->source);
@@ -1755,7 +1778,7 @@ VnResult AdvanceSource(const ReadContext& read, const TreePlan& plan, const Moti
     std::shared_ptr<Continuation> c;
     if (const auto rc = ProjectSource(read, plan, motive, history, next, c); rc != VN_OK) return rc;
     if (const auto rc = ResolveBlendExits(read, history, next, *c, motive.service); rc != VN_OK) return rc;
-    const auto status = detail::Finalize(next, motive.service, std::move(c));
+    const auto status = detail::FinishPlanning(read, history, next, motive.service, std::move(c));
     if (status == VN_OK) out = std::move(next);
     return status;
 } catch (...) { return VN_OUT_OF_MEMORY; }
@@ -1783,7 +1806,7 @@ VnResult Reconcile(const ReadContext& read, const TreePlan& plan, const Motive& 
         if (const auto rc = ReconsiderClips(read, history, next, *c, motive); rc != VN_OK) return rc;
     }
     if (const auto rc = ResolveBlendExits(read, history, next, *c, motive.service); rc != VN_OK) return rc;
-    const auto status = detail::Finalize(next, motive.service, std::move(c));
+    const auto status = detail::FinishPlanning(read, history, next, motive.service, std::move(c));
     if (status == VN_OK) out = std::move(next);
     return status;
 } catch (...) { return VN_OUT_OF_MEMORY; }
@@ -1957,7 +1980,7 @@ VnResult DeferUntil(const ReadContext& read, const TreePlan& plan, const Attempt
             Cancelled(next.changes.back()) || next.changes.back().lock > deadline.sourceLimit)
             return VN_CAPABILITY_UNAVAILABLE;
     }
-    const auto result = Finalize(next, service, std::move(c));
+    const auto result = FinishPlanning(read, history, next, service, std::move(c));
     if (result == VN_OK) out = std::move(next);
     return result;
 } catch (...) { return VN_OUT_OF_MEMORY; }
@@ -2086,13 +2109,7 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
                     if (rc != VN_OK) return rc;
                 }
             } else {
-                if (const auto rc = Cancel(next, *c, previous, service.now); rc != VN_OK) return rc;
-                Motive original = motive;
-                original.received = previous.received;
-                original.due = previous.due;
-                original.immutableThroughExclusive = previous.immutableThroughExclusive;
-                const auto rc = Prepare(read, history, next, *c, owner, previous.to, row,
-                                        original, &previous);
+                const auto rc = ReplaceLive(read, history, next, *c, service, owner, previous, row);
                 if (rc != VN_OK) return rc;
             }
         }
@@ -2119,7 +2136,7 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
             if (const auto rc = RemountClip(read, history, next, *c, service, clip, 0); rc != VN_OK) return rc;
         if (const auto rc = ResolveBlendExits(read, history, next, *c, service); rc != VN_OK) return rc;
     }
-    if (const auto rc = Finalize(next, service, std::move(c)); rc != VN_OK) return rc;
+    if (const auto rc = FinishPlanning(read, history, next, service, std::move(c)); rc != VN_OK) return rc;
     out = std::move(next);
     return VN_OK;
 } catch (...) { return VN_OUT_OF_MEMORY; }
