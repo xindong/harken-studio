@@ -217,6 +217,16 @@ TEST_F(PreviewProjectTransaction, MusicRootsWithoutActionsRetireBeforeReturningT
     host.Render(16);
     VnPreview_DrainProjectAcks();
     ASSERT_TRUE(VnPreview_ProjectIsOpen(generation));
+    for (const auto& item : {f.music.nodes[0].self, f.music.nodes[1].self, f.music.children[1].target}) {
+        SCOPED_TRACE(static_cast<unsigned>(item.kind));
+        VnPreviewPlayPlayableDescV2 play{sizeof(play), static_cast<std::uint32_t>(item.kind), item.stableId};
+        VnPreviewPlayableHandle instance = 0;
+        const auto before = host.Audible();
+        ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayableAtPosition(&play, rate / 4, &instance));
+        ASSERT_NE(0u, instance);
+        ASSERT_NO_FATAL_FAILURE(host.Render(160));
+        EXPECT_EQ(item.kind == Kind::Sound ? rate * 3 / 4 : rate / 4, host.Audible() - before);
+    }
     for (const auto& node : score.nodes) {
         SCOPED_TRACE(static_cast<unsigned>(node.self.kind));
         VnPreviewPlayPlayableDescV2 play{sizeof(play), static_cast<std::uint32_t>(node.self.kind), node.self.stableId};

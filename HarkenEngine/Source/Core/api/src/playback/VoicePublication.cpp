@@ -2443,7 +2443,7 @@ harken::PlayableStartStatus CaptureTimelineVoiceInstallFromCut(
     harken::CapturedTimelineVoiceInstall* out,
     std::uint64_t authoredDurationFrames,
     std::uint64_t sourceOutputOffsetFrames, bool timelineClip,
-    const harken::EngineMusicLeaf* music) noexcept {
+    const harken::EngineMusicLeaf* music, std::uint64_t soundStartFrame) noexcept {
     const auto* musicPath = music ? &music->cut : nullptr;
     const auto* musicSource = music ? &music->planned.need.source : nullptr;
     if (out == nullptr || harken::memguard::IsAudioTagged())
@@ -2452,6 +2452,12 @@ harken::PlayableStartStatus CaptureTimelineVoiceInstallFromCut(
     const auto resolved = ResolveTimelineVoiceInstallSource(
         engine, cut, leaseOrNull, allowDirectActionStream, source, music);
     if (resolved != harken::PlayableStartStatus::Accepted) return resolved;
+    if (soundStartFrame) {
+        auto& facts = source.facts;
+        const auto frames = facts.streamed ? facts.streamFrameCount : facts.capturedMedia.frames;
+        if (musicSource || soundStartFrame >= frames) return harken::PlayableStartStatus::InvalidInput;
+        facts.sourceStartFrame = soundStartFrame;
+    }
     if (musicSource) {
         auto& facts = source.facts;
         const auto frames = facts.streamed ? facts.streamFrameCount : facts.capturedMedia.frames;

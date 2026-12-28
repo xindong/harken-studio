@@ -98,6 +98,7 @@ struct PlayableStartRequest {
     std::uint64_t emitter = 0;
     HARKEN_MONITOR_FIELD MonitorRequestContext playbackRequest{};
     HARKEN_MONITOR_FIELD MonitorEmitterOrigin emitterOrigin{};
+    std::uint64_t soundStartFrame = 0;
 };
 
 struct PlayableStartResult {
@@ -190,7 +191,8 @@ PlayableStartResult StartCurrentPlayable(
     const PlayableStartRequest& request) noexcept;
 PlayableStartResult StartCurrentPlayableByIdentity(
     PlayableKindV1 kind, VnObjectId stableId,
-    std::uint64_t emitter, const MonitorRequestContext& playbackRequest = {}) noexcept;
+    std::uint64_t emitter, const MonitorRequestContext& playbackRequest = {},
+    std::uint64_t soundStartFrame = 0) noexcept;
 PlayableResetStatus ResetCurrentPlayableByIdentity(
     PlayableKindV1 kind, VnObjectId stableId,
     std::uint64_t emitter, const MonitorControlCause& cause = {}) noexcept;

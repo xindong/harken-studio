@@ -1,0 +1,125 @@
+#include "Common/MusicScore.h"
+#include "Common/MusicStreamSource.h"
+
+namespace {
+using namespace harkentest::musichost;
+
+void ActivateScore(Host& host) {
+    ASSERT_TRUE(host.pack.Build());
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(host.pack, report, nullptr));
+}
+
+VnResult PostAt(Host& host, std::int64_t position) {
+    VnPostActionDesc desc{};
+    desc.structSize = sizeof(desc);
+    desc.actionId = host.pack.actionId;
+    return Vn_PostActionAtPosition(&desc, position, &host.firing);
+}
+
+void PositionedMusic(Kind kind, std::int64_t position) {
+    Host host;
+    ScoreBuilder score(host.pack);
+    const auto segment = score.Part(.25f, 0, 2, true, 1, true);
+    host.pack.rootId = kind == Kind::Segment ? segment.stableId : score.music.nodes.front().self.stableId;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(ActivateScore(host));
+    ASSERT_EQ(VN_OK, PostAt(host, position));
+    VnMusicActionControlV2 control{sizeof(control), VN_MUSIC_ACTION_QUERY, host.firing, 0};
+    VnMusicActionStatusV2 status{};
+    status.structSize = sizeof(status);
+    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&control, &status));
+    EXPECT_EQ(position, status.positionFrame);
+    VnMusicActionControlV1 legacy{sizeof(legacy), VN_MUSIC_ACTION_QUERY, host.firing, 0};
+    VnMusicActionStatusV1 prior{};
+    prior.structSize = sizeof(prior);
+    ASSERT_EQ(VN_OK, Vn_ControlMusicAction(&legacy, &prior));
+    EXPECT_EQ(position + 24000, prior.positionFrame);
+    ASSERT_NO_FATAL_FAILURE(host.Render(16));
+    const auto start = host.Onset();
+    ASSERT_LT(start, host.pcm.size());
+    EXPECT_FLOAT_EQ(host.pack.samples[static_cast<std::size_t>(position + 24000)], host.pcm[start]);
+    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&control, &status));
+    EXPECT_EQ(position + static_cast<std::int64_t>(host.pcm.size() - start), status.positionFrame);
+    control.command = VN_MUSIC_ACTION_SEEK;
+    control.positionFrame = -12000;
+    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&control, &status));
+    const auto cut = status.effectiveMixFrame;
+    ASSERT_NO_FATAL_FAILURE(host.Render(24));
+    ASSERT_LT(cut, host.pcm.size());
+    Sample(host, cut, .125f, 0);
+    control.command = VN_MUSIC_ACTION_QUERY;
+    control.positionFrame = 0;
+    ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&control, &status));
+    EXPECT_EQ(-12000 + static_cast<std::int64_t>(host.pcm.size() - cut), status.positionFrame);
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
+
+TEST(MusicEntryPosition, SegmentStartsInsideClipWithoutOpeningSamples) {
+    PositionedMusic(Kind::Segment, 72000);
+}
+TEST(MusicEntryPosition, TrackStartsInPickup) {
+    PositionedMusic(Kind::Track, -18000);
+}
+TEST(MusicEntryPosition, TailIsPartOfTheTimeline) {
+    PositionedMusic(Kind::Segment, 120000);
+}
+
+TEST(MusicEntryPosition, InvalidPositionsDoNotPublishAnOpening) {
+    Host host;
+    ScoreBuilder score(host.pack);
+    host.pack.rootId = score.Part(.25f, 0, 2, true, 1).stableId;
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(ActivateScore(host));
+    for (auto position : std::array<std::int64_t, 4>{INT64_MIN, -24001, 144000, INT64_MAX}) {
+        EXPECT_EQ(VN_INVALID_ARG, PostAt(host, position));
+        EXPECT_EQ(0u, host.firing);
+    }
+    ASSERT_NO_FATAL_FAILURE(host.Render(16));
+    EXPECT_EQ(0u, host.Audible());
+    ASSERT_EQ(VN_OK, PostAt(host, 0));
+    ASSERT_NO_FATAL_FAILURE(host.Render(16));
+    Sample(host, host.Onset(), .25f, 0);
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
+
+TEST(MusicEntryPosition, SoundStartsAtExactSourceFrame) {
+    Host host;
+    auto& f = host.pack;
+    f.MakeSegment(Fixture::Stereo(rate, .125f, 0));
+    f.samples[12345] = .375f;
+    f.steps.push_back(Fixture::Play(f.music.children.back().target));
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(ActivateScore(host));
+    EXPECT_EQ(VN_INVALID_ARG, PostAt(host, -1));
+    EXPECT_EQ(VN_INVALID_ARG, PostAt(host, rate));
+    ASSERT_EQ(VN_OK, PostAt(host, 12345));
+    ASSERT_NO_FATAL_FAILURE(host.Render(16));
+    Sample(host, host.Onset(), .375f, 0);
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
+
+TEST(MusicEntryPosition, StreamedSoundAndSegmentDoNotLeakTheirOpening) {
+    for (bool sound : {true, false}) {
+        SCOPED_TRACE(sound);
+        Host host;
+        auto& f = host.pack;
+        auto data = Fixture::Stereo(rate, .125f, 0);
+        data[12000] = .375f;
+        f.MakeSegment(std::move(data), true);
+        if (sound) f.steps.push_back(Fixture::Play(f.music.children.back().target));
+        ASSERT_TRUE(f.Build());
+        PackBytes init{f.init}, content{f.content};
+        harkentest::EngineSession session(HostConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_NO_FATAL_FAILURE(ActivateMusicBytes(host, init, content));
+        ASSERT_EQ(VN_OK, PostAt(host, 12000));
+        ASSERT_NO_FATAL_FAILURE(host.Render(48, true));
+        Sample(host, host.Onset(), .375f, 0);
+        ASSERT_NO_FATAL_FAILURE(host.Stop());
+    }
+}
+} // namespace

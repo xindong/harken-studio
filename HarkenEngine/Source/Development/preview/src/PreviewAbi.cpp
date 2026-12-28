@@ -236,8 +236,8 @@ VnPreviewResult VnPreview_CapturePlaybackPathsV2(
         ? VN_PREVIEW_RESULT_CAPACITY : VN_PREVIEW_OK;
 }
 
-VnPreviewResult VnPreview_PlayPlayable(
-    const VnPreviewPlayPlayableDescV2* desc,
+static VnPreviewResult PlayPlayable(
+    const VnPreviewPlayPlayableDescV2* desc, const int64_t* position,
     VnPreviewPlayableHandle* outHandle) {
     const auto request = harken::detail::BeginMonitorRequest(
         harken::MonitorRequestOrigin::StudioPreview,
@@ -277,10 +277,16 @@ VnPreviewResult VnPreview_PlayPlayable(
     try {
         auto* engine = harken::ActiveEngineForProjectGenerationV1();
         const auto kind = ToKind(desc->playableKind);
-        const auto result = engine && harken::PreviewMusicProject::Active(*engine)
+        const bool music = engine && harken::PreviewMusicProject::Active(*engine);
+        if (position && kind == harken::PlayableKindV1::Sound && *position < 0)
+            return observation.Returned(VN_PREVIEW_INVALID_ARG);
+        if (position && !music && kind != harken::PlayableKindV1::Sound)
+            return observation.Returned(MapStart(harken::PlayableStartStatus::CapabilityUnavailable));
+        const auto result = music
             ? harken::PreviewMusicProject::Submit(*engine, kind, desc->stableId,
-                  desc->emitterHandle, request, harken::ActionOpcodeV1::Play)
-            : harken::StartCurrentPlayableByIdentity(kind, desc->stableId, desc->emitterHandle, request);
+                  desc->emitterHandle, request, harken::ActionOpcodeV1::Play, position)
+            : harken::StartCurrentPlayableByIdentity(kind, desc->stableId, desc->emitterHandle, request,
+                  position ? static_cast<std::uint64_t>(*position) : 0);
         const VnPreviewResult mapped = MapStart(result.status);
         if (mapped == VN_PREVIEW_OK) {
             *outHandle = ToPreviewHandle(result.instance);
@@ -288,8 +294,10 @@ VnPreviewResult VnPreview_PlayPlayable(
             harken::detail::CaptureMonitorAcceptedRequest(
                 observation, VN_MONITOR_SUBJECT_PLAYABLE, result.instance);
         }
+        // The legacy trace record has no cursor field. Do not replay a
+        // positioned request as a normal start at the beginning.
         harken::RecordPreviewPlayPlayable(
-            true, desc->structSize, desc->playableKind, desc->stableId,
+            position == nullptr, desc->structSize, desc->playableKind, desc->stableId,
             desc->emitterHandle, desc->flags, desc->reserved0, mapped,
             mapped == VN_PREVIEW_OK ? desc->playableKind : 0,
             mapped == VN_PREVIEW_OK ? *outHandle : 0);
@@ -301,6 +309,16 @@ VnPreviewResult VnPreview_PlayPlayable(
             VN_PREVIEW_HOST_ERROR, 0, 0);
         return observation.Returned(VN_PREVIEW_HOST_ERROR);
     }
+}
+
+VnPreviewResult VnPreview_PlayPlayable(
+    const VnPreviewPlayPlayableDescV2* desc, VnPreviewPlayableHandle* outHandle) {
+    return PlayPlayable(desc, nullptr, outHandle);
+}
+
+VnPreviewResult VnPreview_PlayPlayableAtPosition(
+    const VnPreviewPlayPlayableDescV2* desc, int64_t positionFrame, VnPreviewPlayableHandle* outHandle) {
+    return PlayPlayable(desc, &positionFrame, outHandle);
 }
 
 VnPreviewResult VnPreview_ResetPlayable(

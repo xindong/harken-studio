@@ -309,6 +309,7 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
     plan.rootActionStableId = record.rootActionStableId;
     plan.rootActionProgramSemanticFingerprint =
         record.rootActionProgramSemanticFingerprint;
+    if (record.playInputs) plan.startPosition = record.playInputs->startPosition;
     plan.materializationSequence = firing.acceptedLogicSequence;
     plan.firingCount = 1;
     plan.stepCount = 1;

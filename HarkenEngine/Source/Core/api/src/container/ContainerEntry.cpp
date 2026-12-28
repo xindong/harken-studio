@@ -1669,6 +1669,7 @@ harken::PlayableStartResult PrepareDirectPlayableStart(
         : harken::PlayableExecutionAuthorityKind::FrozenWorld;
     context.directFailure = &directFailure;
     context.root = request.root;
+    context.soundStartFrame = request.soundStartFrame;
     context.propertyRoot = request.root;
     context.directRoot = true;
     context.initialMediaWaitAllowed = true;
@@ -2039,6 +2040,11 @@ bool PrepareImmediateActionPlay(
             plan.result = resolved;
             return false;
         }
+    }
+    if (plan.startPosition && !music && authored.target.kind != harken::ActionTargetKindV1::Sound) {
+        (void)ReleaseImmediateActionPlayableLease(*plan.engine, scratch, &plan);
+        plan.result = VN_CAPABILITY_UNAVAILABLE;
+        return false;
     }
     if (music) {
         prepared = PrepareActionMusicPlay(plan, plannedStepIndex, *scratch, music);

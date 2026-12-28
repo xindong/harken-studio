@@ -572,7 +572,16 @@ VnResult Vn_ControlMusicAction(const VnMusicActionControlV1* desc,
         const auto result = [&]() -> VnResult {
             if (engine->runtimeRecreateRequired) return VN_DEVICE_ERROR;
             if (harken::detail::CanonicalSetMutationBlocked()) return VN_IN_USE;
-            return harken_api::ControlMusicAction(*engine, *desc, *outStatus, blocks);
+            VnMusicActionControlV2 command{sizeof(command), desc->command, desc->firing,
+                static_cast<int64_t>(desc->positionFrame)};
+            VnMusicActionStatusV2 status{sizeof(status)};
+            const auto rc = harken_api::ControlMusicAction(*engine, command, status, blocks, false);
+            if (rc == VN_OK) {
+                *outStatus = {sizeof(*outStatus), status.state, status.firing, status.transportGeneration,
+                    static_cast<uint64_t>(status.positionFrame), status.effectiveMixFrame,
+                    status.rootCount, status.mixRate, status.result, 0};
+            }
+            return rc;
         }();
         // Generation zero is never issued by PostAction. Preserve the failed
         // call for diagnostics without creating a replay identity for it.
@@ -588,6 +597,30 @@ VnResult Vn_ControlMusicAction(const VnMusicActionControlV1* desc,
                 .U32(outStatus->mixRate);
             if (!query) harken::detail::ArmTimelineWorker();
         }
+        return result;
+    });
+}
+
+VnResult Vn_ControlMusicActionV2(const VnMusicActionControlV2* desc,
+                                 VnMusicActionStatusV2* outStatus) {
+    return harken::detail::InvokeApi([&]() -> VnResult {
+        if (!desc || !outStatus || desc->structSize != sizeof(*desc) ||
+            outStatus->structSize != sizeof(*outStatus) || !desc->firing ||
+            desc->command > VN_MUSIC_ACTION_SEEK ||
+            (desc->command != VN_MUSIC_ACTION_SEEK && desc->positionFrame)) return VN_INVALID_ARG;
+        *outStatus = {};
+        outStatus->structSize = sizeof(*outStatus);
+        auto* engine = harken::detail::EngineForCurrentOperation();
+        if (!engine || engine->callbackFatalSticky) return VN_NOT_INITIALIZED;
+        if (engine->runtimeRecreateRequired) return VN_DEVICE_ERROR;
+        if (harken::detail::CanonicalSetMutationBlocked()) return VN_IN_USE;
+        const bool query = desc->command == VN_MUSIC_ACTION_QUERY;
+        auto trace = query ? harken::detail::TraceQuery(engine, harken::kTraceCallControlMusicAction)
+                           : harken_api::TraceStateful(engine, harken::kTraceCallControlMusicAction);
+        trace.MarkUnreplayable();
+        const auto result = harken_api::ControlMusicAction(*engine, *desc, *outStatus,
+            engine->mixer.BlocksRendered(), true);
+        if (result == VN_OK && !query) harken::detail::ArmTimelineWorker();
         return result;
     });
 }
@@ -769,6 +802,11 @@ VnResult Vn_SetEmitterValues(VnEmitterHandle emitter, const VnVariableBatchDescV
 
 VnResult Vn_PostAction(const VnPostActionDesc* desc, VnActionFiringHandle* outFiring) {
     return harken_api::ActionControl::PostAction(desc, outFiring);
+}
+
+VnResult Vn_PostActionAtPosition(const VnPostActionDesc* desc, int64_t positionFrame,
+                                  VnActionFiringHandle* outFiring) {
+    return harken_api::ActionControl::PostAction(desc, outFiring, &positionFrame);
 }
 
 VnResult Vn_PostNamedResidentActionV1(const VnNamedResidentPostV1* desc, uint64_t* outFiring) {

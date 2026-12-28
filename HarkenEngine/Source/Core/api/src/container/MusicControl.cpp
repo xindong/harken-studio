@@ -163,7 +163,7 @@ VnResult SeekAll(harken::Engine& engine, harken::MusicSeekAction& action, bool& 
         const auto now = old->transport.ToLogicalFrame(at);
         const auto delay = old->base - std::min(now, old->base);
         if (delay > INT64_MAX - at) return VN_BACKPRESSURE;
-        const auto result = PrepareMusicSeek(engine, *old, root, history, action.position, at + delay, waiting);
+        const auto result = PrepareMusicSeek(engine, *old, root, history, action.position, action.fromEntry, at + delay, waiting);
         if (result != VN_OK) return result;
     }
     if (waiting) return VN_OK;
@@ -202,6 +202,7 @@ VnResult SeekAll(harken::Engine& engine, harken::MusicSeekAction& action, bool& 
     if (pending) {
         ++pending->generation;
         pending->position = action.position;
+        pending->fromEntry = action.fromEntry;
         pending->controlAt = at;
     }
     session.history = std::move(history);
@@ -245,16 +246,17 @@ VnResult SeekAll(harken::Engine& engine, harken::MusicSeekAction& action, bool& 
     return VN_OUT_OF_MEMORY;
 }
 
-void Describe(const Tree& tree, const Tree& control, U64 frame, VnMusicActionStatusV1& out) noexcept {
+void Describe(const Tree& tree, const Tree& control, U64 frame, VnMusicActionStatusV2& out, bool fromEntry) noexcept {
     out.state = control.controlState;
     out.result = control.controlResult;
     out.effectiveMixFrame = control.controlAt;
     out.transportGeneration = tree.plan.origin.identity.transport;
     const auto clock = tree.transport.ToLogicalFrame(frame);
     const auto& origin = tree.plan.origin;
-    out.positionFrame = origin.mode == mu::StartMode::Position ?
-        static_cast<U64>(origin.position - tree.contentStart) : 0;
-    if (clock > tree.base) out.positionFrame += clock - tree.base;
+    const auto start = origin.mode == mu::StartMode::Position ? origin.position : tree.contentStart;
+    const auto elapsed = clock - std::min(clock, tree.base);
+    out.positionFrame = static_cast<mu::I64>(static_cast<U64>(start) + elapsed -
+        (fromEntry ? 0 : static_cast<U64>(tree.contentStart)));
 }
 } // namespace
 
@@ -289,8 +291,8 @@ void ServiceMusicControls(harken::Engine& engine) noexcept {
     });
 }
 
-VnResult ControlMusicAction(harken::Engine& engine, const VnMusicActionControlV1& desc,
-    VnMusicActionStatusV1& status, std::uint64_t blocks) noexcept try {
+VnResult ControlMusicAction(harken::Engine& engine, const VnMusicActionControlV2& desc,
+    VnMusicActionStatusV2& status, std::uint64_t blocks, bool fromEntry) noexcept try {
     harken::ActionFiringSnapshot firing{};
     if (!engine.actionFirings.Capture(desc.firing, &firing)) return VN_STALE_HANDLE;
     if (firing.parent || firing.state != harken::ActionFiringState::Active) return VN_IN_USE;
@@ -324,6 +326,7 @@ VnResult ControlMusicAction(harken::Engine& engine, const VnMusicActionControlV1
         auto request = std::make_unique<harken::MusicSeekAction>();
         request->firing = desc.firing;
         request->position = desc.positionFrame;
+        request->fromEntry = fromEntry;
         session.seeks.reserve(session.seeks.size() + 1);
         request->roots.reserve(trees.size());
         for (auto* tree : trees) {
@@ -343,7 +346,7 @@ VnResult ControlMusicAction(harken::Engine& engine, const VnMusicActionControlV1
     status.rootCount = static_cast<std::uint32_t>(trees.size());
     status.mixRate = engine.config.mixRate.SampleRate();
     const auto& first = *trees.front();
-    Describe(first, unsettled ? *unsettled : first, frame, status);
+    Describe(first, unsettled ? *unsettled : first, frame, status, fromEntry);
     return VN_OK;
 } catch (...) {
     harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);

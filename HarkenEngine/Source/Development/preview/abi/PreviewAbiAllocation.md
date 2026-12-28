@@ -8,6 +8,7 @@ runtime export, managed API, and ordinary Remote surfaces. Status values are app
 | Entry | Meaning |
 |---|---|
 | `VnPreview_PlayPlayable` | Starts a typed Sound, Container, Track or Segment from the current project. |
+| `VnPreview_PlayPlayableAtPosition` | Starts a Sound at a PCM frame or a V22 Track or Segment relative to Entry. |
 | `VnPreview_ResetPlayable` | Resets the selected Container's playback history. |
 | `VnPreview_StopPlayable` | Stops the whole root with the Runtime parent-stop semantics. |
 | `VnPreview_QueryPlayable` | Reads the fixed logic-owned lifecycle state of a root. |

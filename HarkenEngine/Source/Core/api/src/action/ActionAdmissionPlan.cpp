@@ -2619,6 +2619,12 @@ static VnResult CaptureDeferredPlayInputs(ImmediateActionPlan& plan, std::uint32
         inputs = std::make_shared<harken::DeferredPlayInputs>();
         inputs->prebuffer = std::make_shared<harken::DeferredStreamBatch>(engine.streams);
     }
+    // Cold media retries must rebuild the same initial cursor, including
+    // an explicit zero which skips the pickup.
+    if (plan.startPosition) {
+        if (!inputs) inputs = std::make_shared<harken::DeferredPlayInputs>();
+        inputs->startPosition = plan.startPosition;
+    }
     if ((steps[leader].deferredFrame || plan.variableWriteCount == 0) &&
         !record.soundGroup && steps[leader].followingStopIndex == UINT32_MAX) {
         record.playInputs = std::move(inputs);
@@ -3536,7 +3542,7 @@ bool RelativeActionNeedsFreshWindow(const ImmediateActionPlan& plan, bool reserv
 VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* desc,
                                VnActionFiringHandle* outFiring, harken::detail::ActionAdmissionValidator validator,
                                const void* context, const harken::MonitorRequestContext& request,
-                               std::uint64_t ownerPackStableId, harken::TraceCallScribe& trace) {
+                               std::uint64_t ownerPackStableId, harken::TraceCallScribe& trace, const std::int64_t* position) {
     bool refresh = false;
     bool deferSelectedMedia = false;
     harken::StreamManager::ReplacementRequest initialRead{};
@@ -3612,6 +3618,17 @@ VnResult SubmitImmediateAction(harken::Engine* engine, const VnPostActionDesc* d
                 }
                 if (action == nullptr) {
                     return VN_UNKNOWN_ID;
+                }
+                if (position) {
+                    if (action->stepCount != 1) return VN_CAPABILITY_UNAVAILABLE;
+                    const auto& step = action->steps[0];
+                    if (step.opcode != harken::ActionOpcodeV1::Play || step.delay.numerator ||
+                        step.quantizeTiming != harken::ActionQuantizeTimingV1::Immediate ||
+                        step.target.kind == harken::ActionTargetKindV1::Container)
+                        return VN_CAPABILITY_UNAVAILABLE;
+                    if (step.target.kind == harken::ActionTargetKindV1::Sound && *position < 0)
+                        return VN_INVALID_ARG;
+                    plan.startPosition = *position;
                 }
                 if ((action->transitiveFeatureMask & ~15u) != 0) {
                     return VN_CAPABILITY_UNAVAILABLE;

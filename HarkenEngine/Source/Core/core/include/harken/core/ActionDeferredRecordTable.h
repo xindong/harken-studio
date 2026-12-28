@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 #include <utility>
 
@@ -43,6 +44,7 @@ struct DeferredPlayInputs {
     std::vector<Variable> variables;
     std::vector<Stop> stops;
     std::shared_ptr<class DeferredStreamBatch> prebuffer;
+    std::optional<std::int64_t> startPosition;
 };
 
 struct ActionDeferredRecord {

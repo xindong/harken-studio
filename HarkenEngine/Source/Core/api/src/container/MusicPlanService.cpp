@@ -847,9 +847,18 @@ VnResult PrepareMusicTree(ContainerPreparationContext& context,
     // Container's entrance rules. A deferred Play inherits the public cursor.
     if (!planned.instances.empty())
         tree->contentStart = std::min<mu::I64>(0, static_cast<mu::I64>(tree->base) - planned.instances.front().entry);
-    if (clock.generation > 1 && clock.position) {
+    if (!planned.instances.empty() && planned.instances.front().window.last != mu::forever) {
+        const auto& root = planned.instances.front();
+        tree->contentEnd = static_cast<mu::I64>(root.window.last - tree->base) + tree->contentStart;
+    }
+    const bool inherit = clock.generation > 1 && (clock.position || clock.fromEntry);
+    if (inherit || action->startPosition) {
         request.mode = mu::StartMode::Position;
-        request.position = tree->contentStart + static_cast<mu::I64>(clock.position);
+        request.position = inherit ? (clock.fromEntry ? clock.position : tree->contentStart + clock.position)
+                                   : *action->startPosition;
+        if ((!inherit || clock.fromEntry) &&
+            (request.position < tree->contentStart || request.position >= tree->contentEnd))
+            return VN_INVALID_ARG;
         if (const auto rc = mu::LocateAt(inputs.Reader(), request, history, planned); rc != VN_OK) return rc;
     }
     if (clock.frozenAt != mu::forever) {
@@ -3518,7 +3527,7 @@ bool MusicTreeFinished(harken::EnginePlayableServiceRow& row, std::uint64_t fram
 }
 
 VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRoot& root,
-    mu::SelectionHistory& history, U64 position, U64 at, bool& waiting) {
+    mu::SelectionHistory& history, mu::I64 position, bool fromEntry, U64 at, bool& waiting) {
     auto* row = engine.ResolvePlayableService(old.service);
     if (!row || !row->scheduleAggregate || !row->scheduleAggregate->musicTree ||
         row->scheduleAggregate->musicTree->tree.get() != &old || old.cancelled || old.failed ||
@@ -3539,14 +3548,16 @@ VnResult PrepareMusicSeek(harken::Engine& engine, Tree& old, harken::MusicSeekRo
     tree.base = at;
     tree.through = PreparationThrough(engine, at);
     tree.nextOrdinal = old.nextOrdinal;
-    if (old.plan.origin.identity.transport == mu::forever || position > INT64_MAX) return VN_INVALID_ARG;
+    if (old.plan.origin.identity.transport == mu::forever ||
+        (fromEntry && (position < old.contentStart || position >= old.contentEnd))) return VN_INVALID_ARG;
     tree.plan.origin = old.plan.origin;
     auto& origin = tree.plan.origin;
     ++origin.identity.transport;
     origin.identity.mixOffset = 0;
     origin.mode = mu::StartMode::Position;
     tree.contentStart = old.contentStart;
-    origin.position = tree.contentStart + static_cast<mu::I64>(position);
+    tree.contentEnd = old.contentEnd;
+    origin.position = fromEntry ? position : tree.contentStart + position;
     // Allow a control pass one layout step per frame of publication lead.
     // A long random queue can yield without imposing any depth or time limit.
     const U64 work = static_cast<U64>(engine.config.blockFrames) *

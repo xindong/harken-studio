@@ -21,8 +21,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harken_wire as wire
 
-SCALAR_FMT = {"u16": "<H", "u32": "<I", "u64": "<Q", "i32": "<i", "f32": "<f"}
-SCALAR_SIZE = {"u16": 2, "u32": 4, "u64": 8, "i32": 4, "f32": 4}
+SCALAR_FMT = {"u16": "<H", "u32": "<I", "u64": "<Q", "i64": "<q", "i32": "<i", "f32": "<f"}
+SCALAR_SIZE = {"u16": 2, "u32": 4, "u64": 8, "i64": 8, "i32": 4, "f32": 4}
 
 VN_OK = 0
 
@@ -190,12 +190,16 @@ def encode_command(name, *args):
         if kind in ("out", "outu32"):
             out_count += 1
             continue
+        if kind == "outstruct":
+            continue
         if kind == "outrows":
             has_rows = True
             continue
         value = next(arg_iter)
         if kind == "u64":
             payload += struct.pack("<Q", value)
+        elif kind == "i64":
+            payload += struct.pack("<q", value)
         elif kind == "u32":
             payload += struct.pack("<I", value)
         elif kind == "f32":
@@ -207,6 +211,9 @@ def encode_command(name, *args):
         elif kind == "desc":
             values, sections = value
             payload += encode_desc(param["type"], values, sections)
+        elif kind == "postactiondesc":
+            payload += pack_struct("VnObjectId", value["actionId"])
+            payload += struct.pack("<QQ", value.get("emitter", 0), value.get("callerSeed", 0))
         elif kind == "polydesc":
             raw = bytes(value)
             payload += struct.pack("<I", len(raw)) + raw
@@ -225,7 +232,7 @@ def unpack_rows(type_name, blob):
             "row section length %d is not a multiple of %s stride %d"
             % (len(blob), type_name, stride))
     scalar_fmt = {"u16": "<H", "u32": "<I", "u64": "<Q",
-                  "i32": "<i", "f32": "<f"}
+                  "i64": "<q", "i32": "<i", "f32": "<f"}
     rows = []
     for base in range(0, len(blob), stride):
         row = {}
@@ -324,11 +331,12 @@ class RemoteClient:
     def call(self, name, *args):
         """Mirrors one C API call. Positional args follow the table
         signature; wire kinds map to python values:
-          u64/u32 -> int, f32 -> float, vec3 -> (x, y, z),
+          i64/u64/u32 -> int, f32 -> float, vec3 -> (x, y, z),
           string -> str or None,
           desc -> (values_dict, sections_dict),
+          postactiondesc -> dict with actionId and optional emitter/callerSeed,
           polydesc -> raw struct bytes,
-          out params (out / outu32 / outrows) are omitted (returned
+          out params (out / outu32 / outrows / outstruct) are omitted (returned
           instead).
         Returns (VnResult, [out values]); a function with an outrows param
         appends the decoded row section (raw bytes) as the last out value
@@ -355,6 +363,17 @@ class RemoteClient:
             (row_bytes,) = struct.unpack_from("<I", reply, offset)
             offset += 4
             outs.append(bytes(reply[offset:offset + row_bytes]))
+        for param in fn.get("params", []):
+            if param["wire"] != "outstruct":
+                continue
+            # Output structs are serialized field by field, without ABI padding.
+            row = {}
+            for field, spec in wire.TYPES[param["type"]]["fields"]:
+                if not isinstance(spec, str) or spec not in SCALAR_FMT:
+                    raise WireProtocolError("unsupported output field %s" % field)
+                row[field] = struct.unpack_from(SCALAR_FMT[spec], reply, offset)[0]
+                offset += SCALAR_SIZE[spec]
+            outs.append(row)
         return result, outs
 
     def check(self, name, *args):

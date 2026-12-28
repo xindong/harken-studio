@@ -1383,6 +1383,24 @@ namespace Harken
             return result;
         }
 
+        [DllImport(LibraryName, EntryPoint = "Vn_PostActionAtPosition", CallingConvention = CallingConvention.Cdecl)]
+        private static extern VnResult Vn_PostActionAtPositionNative(in VnPostActionDesc desc, long positionFrame, out ulong outFiring);
+        public static VnResult Vn_PostActionAtPosition(in VnPostActionDesc desc, long positionFrame, out ulong outFiring)
+        {
+            VnResult result = Vn_PostActionAtPositionNative(in desc, positionFrame, out outFiring);
+            RuntimeFaultDiagnostics.ObserveResult(result);
+            return result;
+        }
+
+        [DllImport(LibraryName, EntryPoint = "Vn_ControlMusicActionV2", CallingConvention = CallingConvention.Cdecl)]
+        private static extern VnResult Vn_ControlMusicActionV2Native(in VnMusicActionControlV2 desc, ref VnMusicActionStatusV2 outStatus);
+        public static VnResult Vn_ControlMusicActionV2(in VnMusicActionControlV2 desc, ref VnMusicActionStatusV2 outStatus)
+        {
+            VnResult result = Vn_ControlMusicActionV2Native(in desc, ref outStatus);
+            RuntimeFaultDiagnostics.ObserveResult(result);
+            return result;
+        }
+
 #if HARKEN_ENGINE_DEV
         [DllImport(LibraryName, EntryPoint = "Vn_MonitorGetEventSessionStatus", CallingConvention = CallingConvention.Cdecl)]
         private static extern VnResult Vn_MonitorGetEventSessionStatusV2Native(ulong handle, ref VnMonitorEventSessionStatusV2 outStatus);

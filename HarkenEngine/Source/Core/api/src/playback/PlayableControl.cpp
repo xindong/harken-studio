@@ -1837,7 +1837,8 @@ PlayableStartResult StartCurrentPlayable(
 
 PlayableStartResult StartCurrentPlayableByIdentity(
     PlayableKindV1 kind, VnObjectId stableId,
-    std::uint64_t emitter, const MonitorRequestContext& playbackRequest) noexcept {
+    std::uint64_t emitter, const MonitorRequestContext& playbackRequest,
+    std::uint64_t soundStartFrame) noexcept {
     PlayableStartResult result{};
     Engine* engine = detail::ActiveEngine();
     if (engine == nullptr) {
@@ -1926,6 +1927,7 @@ PlayableStartResult StartCurrentPlayableByIdentity(
     request.root.compatibilityFingerprint =
         root->compatibilityFingerprint;
     request.emitter = emitter;
+    request.soundStartFrame = soundStartFrame;
     return StartCurrentPlayable(request);
 }
 

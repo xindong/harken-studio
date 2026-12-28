@@ -1844,6 +1844,40 @@
         "wire": "desc",
         "type": "VnMediaSourceResolverV1"
       }
+    ],
+    "Vn_PostActionAtPosition": [
+      {
+        "wire": "postactiondesc",
+        "type": "VnPostActionDesc"
+      },
+      {
+        "wire": "i64"
+      },
+      {
+        "wire": "out"
+      }
+    ],
+    "Vn_ControlMusicActionV2": [
+      {
+        "wire": "desc",
+        "type": "VnMusicActionControlV2"
+      },
+      {
+        "wire": "outstruct",
+        "type": "VnMusicActionStatusV2"
+      }
+    ],
+    "VnPreview_PlayPlayableAtPosition": [
+      {
+        "wire": "desc",
+        "type": "VnPreviewPlayPlayableDescV2"
+      },
+      {
+        "wire": "i64"
+      },
+      {
+        "wire": "out"
+      }
     ]
   },
   "bindingOverloads": [

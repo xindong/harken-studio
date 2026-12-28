@@ -105,7 +105,7 @@ bool PrepareContainerSingleLeaf(
         engine, cut, voiceLease, true, finalTarget, &capturedVoice,
         music || context.endFrame == UINT64_MAX ? UINT64_MAX :
             context.endFrame > context.startFrame ? context.endFrame - context.startFrame : 0,
-        context.sourceOffsetFrames, false, music);
+        context.sourceOffsetFrames, false, music, context.soundStartFrame);
     if (voiceStatus != harken::PlayableStartStatus::Accepted) {
         if (context.directFailure != nullptr) *context.directFailure = voiceStatus;
         if ((scratch->packLeaseOwned || scratch->packLeaseBorrowed)) {
