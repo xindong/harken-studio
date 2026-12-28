@@ -136,6 +136,10 @@ struct ResumePoint {
     std::shared_ptr<const Layout> partial{};
     ExitLead exitLead;
     std::vector<Change> reserved;
+    // Re-evaluate the natural end even if the new row is unbounded.
+    // An existing outer cut is reapplied only after the new rows mount.
+    struct Reselection { U64 stop, until; bool keepLock; };
+    std::optional<Reselection> reselect;
 };
 struct Anchor {
     InstanceId id = 0;
@@ -309,7 +313,7 @@ VnResult ExtendBlend(const ReadContext&, const SelectionHistory&, TreePlan&, Con
                      InstanceId blend, U64 lead, bool first, U64& boundary);
 VnResult ResolveBlendExits(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service);
 VnResult RevisitQueue(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&,
-                      Service, InstanceId owner, InstanceId source, RowsView<Change> existing, bool defer = false);
+                      Service, InstanceId owner, InstanceId source, RowsView<Change> existing, bool rewind = false);
 bool CanResumeLayout(const Layout&, const ReadContext&, const TreePlan&, const SelectionHistory&);
 // A selection can belong to a fixed occurrence or a scheduled handoff.
 // The pointers are borrowed only until the rebuild starts.

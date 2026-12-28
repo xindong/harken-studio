@@ -2025,11 +2025,15 @@ Instant AudibleTail(const Continuation& c, const Instance& child) {
 
 void BoundOwner(TreePlan& plan, Continuation& c, InstanceId id, EndKind end, Instant exit, Instant tail) {
     const auto initial = id;
+    const auto source = Find(plan, initial);
+    // A pitch receipt replaces the source clock and the Live exit will be
+    // scheduled again from it. A queue replacement keeps the existing cut.
+    const bool retiming = source != plan.instances.end() && source->ref.kind == Kind::Sound;
     while (id) {
         auto instance = Find(plan, id);
         if (instance == plan.instances.end()) break;
         const auto* config = Config(instance->node);
-        const bool sound = id == initial && instance->ref.kind == Kind::Sound;
+        const bool sound = id == initial && retiming;
         if (!sound && (!config || Live(config) || instance->role == Role::Stem ||
             (id != initial && instance->schedulesRows))) break;
         if (config && config->mode == Mode::Blend) {
@@ -2045,6 +2049,8 @@ void BoundOwner(TreePlan& plan, Continuation& c, InstanceId id, EndKind end, Ins
         }
         const bool finite = end == EndKind::Finite;
         if (!finite) exit = tail = {INT64_MAX};
+        const auto cut = retiming ? std::nullopt : PendingCut(plan, c, id);
+        const auto effectiveEnd = instance->window.last;
         instance->end = end;
         instance->exit = finite ? Nonnegative(exit.frame) : forever;
         instance->window.last = finite ? std::min(instance->hardEnd, Nonnegative(tail.frame)) : instance->hardEnd;
@@ -2053,13 +2059,23 @@ void BoundOwner(TreePlan& plan, Continuation& c, InstanceId id, EndKind end, Ins
             anchor.exactExit = exit;
             anchor.exactTail = tail;
         }
-        std::erase_if(plan.events, [id, attempt = instance->attempt](const auto& e) {
+        const auto oldEnd = [id, attempt = instance->attempt](const auto& e) {
             return e.instance == id && e.attempt == attempt &&
                    (e.kind == EventKind::End || e.kind == EventKind::HardStop);
-        });
-        if (instance->window.last != forever)
-            plan.events.push_back({instance->window.last == instance->hardEnd ? EventKind::HardStop : EventKind::End,
-                instance->attempt, id, 0, instance->window.last});
+        };
+        std::erase_if(plan.events, oldEnd);
+        for (auto& held : c.held) std::erase_if(held.events, oldEnd);
+        // The natural end follows the selected row, but every transparent
+        // ancestor remains clipped until the enclosing change is withdrawn.
+        const auto natural = instance->window.last;
+        auto* events = &plan.events;
+        if (cut && natural >= effectiveEnd) {
+            instance->window.last = effectiveEnd;
+            for (auto& held : c.held) if (held.by == *cut) events = &held.events;
+        }
+        if (natural != forever)
+            events->push_back({natural == instance->hardEnd ? EventKind::HardStop : EventKind::End,
+                               instance->attempt, id, 0, natural});
         id = instance->parent;
     }
 }
@@ -2134,16 +2150,17 @@ VnResult ExtendTrack(const ReadContext& read, const SelectionHistory& history, T
 }
 
 VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& plan, Continuation& c,
-                     Service& service, ResumePoint resume, bool reselect = false, bool incremental = false) {
+                     Service& service, ResumePoint resume, bool incremental = false) {
     const auto owner = Find(plan, resume.owner), previous = Find(plan, resume.previous);
     const auto* anchor = GetAnchor(c, resume.owner);
     const auto* prior = GetAnchor(c, resume.previous);
     if (owner == plan.instances.end() || previous == plan.instances.end() || !anchor || !prior)
         return VN_STALE_HANDLE;
-    const auto stop = owner->window.last;
-    const auto until = reselect ? stop : std::min(stop, anchor->advanceUntil);
-    const auto hold = reselect ? std::nullopt : PendingCut(plan, c, owner->id);
-    const bool reversible = hold && until < anchor->naturalEnd;
+    const auto& reselect = resume.reselect;
+    const auto stop = reselect ? reselect->stop : owner->window.last;
+    const auto until = reselect ? owner->hardEnd : std::min(stop, anchor->advanceUntil);
+    const auto hold = PendingCut(plan, c, owner->id);
+    const bool reversible = hold && (reselect || until < anchor->naturalEnd);
     if (resume.next.frame >= Limit(until)) {
         if (reversible) c.queues.push_back(std::move(resume));
         return VN_OK;
@@ -2165,7 +2182,8 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     } else {
         // The handoff, including the winning rule, survives slicing and
         // hot reload. Its lock is also the clock for reselecting the row.
-        const auto onset = reselect || resume.reserved.empty() ? forever : resume.reserved.front().lock;
+        const auto onset = (reselect && !reselect->keepLock) || resume.reserved.empty()
+            ? forever : resume.reserved.front().lock;
         if (incremental && service.work != forever) layout.reserved = resume.reserved;
         else layout.reserved = std::move(resume.reserved);
         layout.now = service.now;
@@ -2185,7 +2203,7 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
         root.start = {Limit(owner->window.first)};
         // The temporary cutoff is not an authored clip end. While a handoff
         // remains reversible, preserve the exact cursor and uncut leaf extents.
-        root.limit = Limit(reversible ? anchor->naturalEnd : stop);
+        root.limit = Limit(reselect ? until : (reversible ? anchor->naturalEnd : stop));
         layout.suspendAt = Limit(until);
         root.floor = root.start.frame;
         root.end = EndKind::Finite;
@@ -2240,7 +2258,8 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
     options.previous = previous->id;
     options.replaceOwner = owner->id;
     options.window = owner->window;
-    if (reversible) options.window.last = anchor->naturalEnd;
+    if (reselect) options.window.last = owner->hardEnd;
+    else if (reversible) options.window.last = anchor->naturalEnd;
     options.segment = owner->segment;
     options.attempt = owner->attempt;
     options.gains = anchor->inherited;
@@ -2262,7 +2281,9 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
             i = Find(plan, i->parent);
         }
     }
-    if (reversible) return HoldBeyondCut(plan, c, *hold, result, firstNew, stop);
+    if (reversible)
+        return HoldBeyondCut(plan, c, *hold, result, firstNew, stop,
+                             reselect && resume.next.frame >= Limit(reselect->until));
     return VN_OK;
 }
 
@@ -2428,7 +2449,7 @@ static VnResult RefreshExit(const ReadContext& read, const SelectionHistory& his
 }
 
 VnResult RevisitQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Continuation& c,
-                      Service service, InstanceId owner, InstanceId source, RowsView<Change> existing, bool defer) {
+                      Service service, InstanceId owner, InstanceId source, RowsView<Change> existing, bool rewind) {
     const auto* before = GetAnchor(c, source);
     const auto container = Find(p, owner);
     if (!before || !before->after || container == p.instances.end()) return VN_STALE_HANDLE;
@@ -2444,6 +2465,7 @@ VnResult RevisitQueue(const ReadContext& read, const SelectionHistory& history, 
     std::erase_if(c.queues, [owner](const auto& q) { return q.owner == owner; });
     ResumePoint resume{owner, source, exit, std::move(cursor)};
     resume.reserved.assign(existing.begin(), existing.end());
+    resume.reselect = ResumePoint::Reselection{stop, until, rewind};
     if (exit.frame == INT64_MAX) {
         // No finite seam exists yet. A lazy child may finish on a later
         // Advance, while an infinite one can become finite on reselection.
@@ -2458,21 +2480,13 @@ VnResult RevisitQueue(const ReadContext& read, const SelectionHistory& history, 
     }
     // The old end belonged to the old selection. Re-evaluate against the
     // ancestor clip, never against the duration of an unplayed candidate.
-    container->window.last = container->hardEnd;
-    container->exit = forever;
-    container->end = EndKind::Unknown;
-    std::erase_if(p.events, [owner, attempt = container->attempt](const auto& e) {
-        return e.instance == owner && e.attempt == attempt &&
-               (e.kind == EventKind::End || e.kind == EventKind::HardStop);
-    });
-    if (defer) {
+    BoundOwner(p, c, owner, EndKind::Unknown, {INT64_MAX}, {INT64_MAX});
+    if (rewind || (c.draft && c.draft->retry == ReconcileRevision)) {
         c.queues.push_back(std::move(resume));
         return VN_OK;
     }
     if (const auto rc = RefreshExit(read, history, p, c, service, resume, false); rc != VN_OK) return rc;
-    const auto rc = ExtendQueue(read, history, p, c, service, std::move(resume), true);
-    if (rc != VN_OK || !hold) return rc;
-    return HoldBeyondCut(p, c, *hold, owner, firstNew, stop, exit.frame >= Limit(until));
+    return ExtendQueue(read, history, p, c, service, std::move(resume));
 }
 
 InstanceId CurrentChild(const TreePlan& p, InstanceId owner, U64 now, bool nested) noexcept {
@@ -2608,6 +2622,11 @@ static VnResult GrowQueues(const ReadContext& read, const SelectionHistory& hist
         }
         if (queue.next.frame == INT64_MAX) {
             if (prior->end != EndKind::Finite) {
+                if (queue.reselect && prior->end == EndKind::Continuous) {
+                    const auto owner = Find(plan, queue.owner);
+                    if (owner != plan.instances.end() && owner->end != prior->end)
+                        BoundOwner(plan, c, queue.owner, prior->end, {INT64_MAX}, {INT64_MAX});
+                }
                 c.queues.push_back(std::move(queue));
                 continue;
             }
@@ -2618,7 +2637,7 @@ static VnResult GrowQueues(const ReadContext& read, const SelectionHistory& hist
         if (const auto rc = RefreshExit(read, history, plan, c, service, queue, incremental); rc != VN_OK) return rc;
         const auto lead = queue.exitLead.At(MixFrame(plan.origin.identity, prior->window.first));
         if ((queue.partial && queue.partial->checkingExit) ||
-            (!first && !queue.partial && prior->window.first >= service.through + lead)) {
+            (!first && !queue.reselect && !queue.partial && prior->window.first >= service.through + lead)) {
             c.queues.push_back(std::move(queue));
             continue;
         }
@@ -2627,7 +2646,7 @@ static VnResult GrowQueues(const ReadContext& read, const SelectionHistory& hist
             c.queues.push_back(std::move(queue));
             continue;
         }
-        const auto rc = ExtendQueue(read, history, plan, c, service, std::move(queue), false, incremental);
+        const auto rc = ExtendQueue(read, history, plan, c, service, std::move(queue), incremental);
         if (rc != VN_OK) return rc;
     }
     return VN_OK;
@@ -3053,6 +3072,10 @@ static VnResult ShiftTimeline(TreePlan& next, const std::shared_ptr<Continuation
     }
     for (auto& q : c->queues) {
         if (q.next.frame != INT64_MAX && !Add(q.next, moved, q.next)) return VN_INVALID_ARG;
+        if (q.reselect) {
+            shift(q.reselect->stop);
+            shift(q.reselect->until);
+        }
         for (auto& change : q.reserved) {
             shiftChange(change);
             // Queue motives follow the transport, unlike external writes.

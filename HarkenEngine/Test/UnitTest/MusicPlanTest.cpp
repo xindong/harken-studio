@@ -2248,8 +2248,9 @@ TEST(MusicPlan, CutoffHoldsQueueCursorWithoutSchedulingAPastWake) {
 }
 
 TEST(MusicPlan, QueueDurationReselectionPreservesTheOuterCutUntilWithdrawal) {
+    for (const bool wrapped : {false, true})
     for (const bool fade : {false, true}) for (const bool open : {false, true}) {
-        SCOPED_TRACE(::testing::Message() << fade << "/" << open);
+        SCOPED_TRACE(::testing::Message() << wrapped << "/" << fade << "/" << open);
         Score s;
         const auto alternate = s.Sound(4);
         if (open) s.loops.back() = {0, 1};
@@ -2257,10 +2258,12 @@ TEST(MusicPlan, QueueDurationReselectionPreservesTheOuterCutUntilWithdrawal) {
         const auto inner = s.Group(Mode::Queue, {s.Part(2), choice});
         auto exit = Switch(ExitAt::NextMeasure, EnterAt::EntryPoint, 0, 1);
         if (fade) exit.fadeOut = {1, absent, 0, 500000000};
-        const auto root = s.Group(Mode::Match, {inner, s.Part(8)}, {exit, Rule{}});
+        const auto source = wrapped ? s.Group(Mode::Match, {inner}, {}, Response::Fixed) : inner;
+        const U32 axis = wrapped ? 2 : 1;
+        const auto root = s.Group(Mode::Match, {source, s.Part(8)}, {exit, Rule{}});
         TreePlan p;
         ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 8), {}, p));
-        ASSERT_EQ(VN_OK, Set(s, p, 1, 1, .25));
+        ASSERT_EQ(VN_OK, Set(s, p, axis, 1, .25));
         ASSERT_EQ(At(2), p.changes.back().sync);
         ASSERT_EQ(VN_OK, Set(s, p, 0, 1, .5));
         const auto cut = std::find_if(p.leaves.begin(), p.leaves.end(), [&](const auto& leaf) {
@@ -2271,7 +2274,14 @@ TEST(MusicPlan, QueueDurationReselectionPreservesTheOuterCutUntilWithdrawal) {
             EXPECT_EQ((MixWindow{At(2), At(2.5)}), cut->need.required);
             EXPECT_FLOAT_EQ(.5f, EvaluateGain(*cut, At(2.25)));
         } else EXPECT_EQ(p.leaves.end(), cut);
-        ASSERT_EQ(VN_OK, Set(s, p, 1, 0, .75));
+        const auto outer = std::find_if(p.instances.begin(), p.instances.end(),
+            [&](const auto& i) { return i.ref.stableId == source.stableId; });
+        ASSERT_NE(p.instances.end(), outer);
+        EXPECT_EQ(At(fade ? 2.5 : 2), outer->window.last);
+        EXPECT_FALSE(std::any_of(p.events.begin(), p.events.end(), [&](const auto& e) {
+            return e.instance == outer->id && e.attempt == outer->attempt && e.kind == EventKind::End;
+        }));
+        ASSERT_EQ(VN_OK, Set(s, p, axis, 0, .75));
         ASSERT_EQ(VN_OK, Advance(s.Read(), p, {At(1), At(3)}, {}, p));
         const auto restored = std::find_if(p.leaves.begin(), p.leaves.end(), [&](const auto& leaf) {
             return leaf.need.leaf.sound == alternate.stableId;
@@ -2280,6 +2290,15 @@ TEST(MusicPlan, QueueDurationReselectionPreservesTheOuterCutUntilWithdrawal) {
         EXPECT_EQ(At(2), restored->need.required.first);
         EXPECT_GT(restored->need.required.last, At(3));
         EXPECT_FLOAT_EQ(1.f, EvaluateGain(*restored, At(2.25)));
+        const auto owner = std::find_if(p.instances.begin(), p.instances.end(),
+            [&](const auto& i) { return i.ref.stableId == source.stableId; });
+        ASSERT_NE(p.instances.end(), owner);
+        EXPECT_EQ(open ? forever : At(6), owner->window.last);
+        EXPECT_EQ(open ? 0 : 1, std::count_if(p.events.begin(), p.events.end(), [&](const auto& e) {
+            if (e.instance != owner->id || e.attempt != owner->attempt || e.kind != EventKind::End) return false;
+            EXPECT_EQ(At(6), e.frame);
+            return true;
+        }));
     }
 }
 
@@ -4379,6 +4398,45 @@ TEST(MusicLocate, CallerInputRecordingKeepsTheLayoutsOwnChoiceSnapshot) {
     EXPECT_EQ(2u, p.leaves.front().need.leaf.sound.low);
     ASSERT_EQ(1u, inputs.size());
     EXPECT_EQ(0.f, inputs.front().value);
+}
+
+TEST(MusicRevision, SlicedQueueReselectionUpdatesEveryParentBeforeStartingTheTail) {
+    for (const bool infinite : {false, true}) {
+        SCOPED_TRACE(infinite);
+        Score s;
+        const auto original = s.Sound(1);
+        const auto longer = s.Sound(3);
+        if (infinite) s.loops.back() = {0, 1};
+        const auto pick = s.Group(Mode::Match, {original}, {}, Response::Fixed);
+        const auto inner = s.Group(Mode::Queue, {s.Sound(1), pick});
+        const auto fixed = s.Group(Mode::Match, {inner}, {}, Response::Fixed);
+        const auto tail = s.Sound(.5);
+        const auto root = s.Group(Mode::Queue, {fixed, tail});
+        SelectionHistory h;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, 8), h, p));
+        StartedThrough(p, 1, h);
+        ASSERT_EQ(At(2.5), p.instances.front().exit);
+        Score next = s;
+        next.revision = 2;
+        next.children.front().target = longer;
+        const Service step{At(.25), At(8), 1};
+        ASSERT_EQ(VN_OK, ReconcileRevision(Revised(next), p, step, h, p));
+        for (int i = 0; i < 64 && p.moreWork; ++i)
+            ASSERT_EQ(VN_OK, Advance(Revised(next), p, step, h, p));
+        ASSERT_FALSE(p.moreWork);
+        EXPECT_EQ(infinite ? forever : At(4.5), p.instances.front().exit);
+        EXPECT_EQ(infinite ? forever : At(4.5), p.instances.front().window.last);
+        const auto wrapper = std::find_if(p.instances.begin(), p.instances.end(),
+            [&](const auto& i) { return i.ref.stableId == fixed.stableId; });
+        ASSERT_NE(p.instances.end(), wrapper);
+        EXPECT_EQ(infinite ? forever : At(4), wrapper->exit);
+        EXPECT_EQ(infinite ? 2u : 3u, p.leaves.size());
+        if (!infinite) {
+            EXPECT_EQ(tail.stableId, p.leaves.back().need.leaf.sound);
+            EXPECT_EQ((MixWindow{At(4), At(4.5)}), p.leaves.back().need.required);
+        }
+    }
 }
 
 TEST(MusicRevision, RechecksReplacedLiveTargetsWhileASiblingQueueExpands) {

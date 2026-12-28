@@ -1525,8 +1525,7 @@ VnResult ReconsiderRow(const ReadContext& read, const SelectionHistory& history,
     auto service = motive.service;
     service.now = now;
     std::optional<SelectionHistory> trial;
-    const bool defer = rewind || (c.draft && c.draft->retry == ReconcileRevision);
-    return RevisitQueue(read, ActiveHistory(p, history, trial), p, c, service, owner, sourceId, future, defer);
+    return RevisitQueue(read, ActiveHistory(p, history, trial), p, c, service, owner, sourceId, future, rewind != 0);
 }
 
 VnResult ReconsiderQueue(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
