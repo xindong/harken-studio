@@ -549,6 +549,77 @@ TEST(MusicLocate, EmptyQueueSuffixNeedsOnlyLinearForecastWork) {
     }
 }
 
+TEST(MusicLocate, RandomExitUsesTheSameAvoidanceAndEmptyRetryAsPlayback) {
+    for (bool empty : {false, true}) {
+        Score s;
+        const auto first = s.Group(Mode::Queue, {s.Sound(.1)});
+        s.rows.back().repeat.total = empty ? 10 : 1000;
+        Rule fade;
+        fade.from = fade.to = {EndpointKind::Child, 0};
+        fade.fadeOut = {1, absent, empty ? -Ns(.9) : -Ns(10), 900000000};
+        const auto root = s.Group(Mode::Queue, {first, empty ? s.Section(0, {}) : s.Sound(1)},
+                                  {fade, {.stableRuleOrdinal = 1}});
+        auto& c = s.containers.back();
+        c.order = Order::Random;
+        c.avoidLastN = 1;
+        bool startedFirst = false;
+        for (U64 seed = 1; seed <= 8; ++seed) {
+            auto request = s.Start(root, .15);
+            request.identity.callerSeed = seed;
+            if (!empty) request.service.leaves = 4;
+            TreePlan p;
+            ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+            ASSERT_FALSE(p.leaves.empty());
+            ASSERT_FALSE(p.selections.empty());
+            startedFirst |= p.selections.front().row == 0;
+            if (empty) {
+                ASSERT_GE(p.leaves.size(), 2u);
+                ASSERT_EQ(2u, p.selections.size());
+                EXPECT_EQ(0u, p.selections.back().row);
+                EXPECT_NEAR(1.f - .025f / .9f, EvaluateGain(p.leaves[1], At(.125)), .00001f);
+            } else if (p.selections.front().row == 0) {
+                EXPECT_EQ(1u, p.selections.size());
+                EXPECT_LE(p.leaves.size(), 4u);
+            }
+        }
+        EXPECT_TRUE(startedFirst);
+    }
+}
+
+TEST(MusicLocate, RollingQueueResumesTheNextSeamWithOneWorkUnit) {
+    Score s;
+    const auto inner = s.Group(Mode::Queue, {s.Sound(.1)});
+    s.rows.back().repeat.total = 10;
+    auto next = s.Sound(1);
+    for (int i = 0; i < 8; ++i) next = s.Group(Mode::Single, {next});
+    Rule fade;
+    fade.from = {EndpointKind::Child, 2};
+    fade.to = {EndpointKind::Child, 3};
+    fade.fadeOut = {1, absent, -Ns(.9), 900000000};
+    const auto root = s.Group(Mode::Queue, {s.Sound(1), s.Sound(1), inner, next},
+                              {fade, {.stableRuleOrdinal = 1}});
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, .15), {}, p));
+    ASSERT_EQ(2u, p.leaves.size());
+    const auto firstId = p.leaves.front().need.instance;
+    Service slice{0, At(2.15)};
+    slice.work = 1;
+    ASSERT_EQ(VN_OK, Advance(s.Read(), p, slice, {}, p));
+    ASSERT_TRUE(p.moreWork);
+    TreePlan other = p;
+    for (auto* plan : {&p, &other}) {
+        for (int i = 0; i < 160 && plan->moreWork; ++i) {
+            ASSERT_EQ(2u, plan->leaves.size());
+            EXPECT_EQ(firstId, plan->leaves.front().need.instance);
+            ASSERT_EQ(VN_OK, Advance(s.Read(), *plan, slice, {}, *plan));
+        }
+        ASSERT_FALSE(plan->moreWork);
+        ASSERT_EQ(8u, plan->selections.size());
+        ASSERT_EQ(13u, plan->leaves.size());
+        EXPECT_NEAR(1.f - .025f / .9f, EvaluateGain(plan->leaves[3], At(2.125)), .00001f);
+    }
+}
+
 TEST(MusicLocate, OnlyWinningOutgoingRulesExpandNestedRepeats) {
     for (bool shadowed : {false, true}) {
         SCOPED_TRACE(shadowed);
@@ -2647,6 +2718,36 @@ ReadContext Revised(Score& score) {
         return VN_OK;
     };
     return next;
+}
+
+TEST(MusicRevision, NewEarlyFadePreparesSeamClipWhenOriginalTableWasEmpty) {
+    Score s;
+    const auto track = s.Lane(s.Sound(1), 0, 1, 1, false);
+    const auto root = s.Group(Mode::Queue, {s.Sound(1), s.Sound(1), track});
+    TreePlan p;
+    auto request = s.Start(root, .15);
+    request.service.leaves = 4;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+    ASSERT_EQ(2u, p.leaves.size());
+    Score next = s;
+    next.revision = 2;
+    next.rules.push_back({.fadeOut = {.enabled = 1, .offsetNs = -Ns(.9), .durationNs = 900000000}});
+    next.containers.back().rules = {0, 1};
+    auto service = request.service;
+    service.through = At(1.15);
+    TreePlan pending;
+    auto slice = service;
+    slice.work = 1;
+    ASSERT_EQ(VN_OK, Advance(s.Read(), p, slice, {}, pending));
+    ASSERT_TRUE(pending.moreWork);
+    ASSERT_EQ(VN_OK, Advance(Revised(next), pending, service, {}, pending));
+    ASSERT_FALSE(pending.moreWork);
+    ASSERT_EQ(3u, pending.leaves.size());
+    EXPECT_EQ(At(2), pending.leaves.back().need.required.first);
+    ASSERT_EQ(VN_OK, Advance(Revised(next), p, service, {}, p));
+    ASSERT_EQ(3u, p.leaves.size());
+    EXPECT_EQ(At(2), p.leaves.back().need.required.first);
+    EXPECT_NEAR(1.f - .025f / .9f, EvaluateGain(p.leaves[1], At(1.125)), .00001f);
 }
 
 TEST(MusicRevision, ActiveMatchKeepsOriginalRowsAndMapsNewRuleByChildIdentity) {

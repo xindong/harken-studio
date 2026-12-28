@@ -5,9 +5,7 @@
 #include "harken/core/MusicTime.h"
 
 #include <algorithm>
-#include <map>
 #include <optional>
-#include <set>
 
 namespace harken::music {
 namespace detail {
@@ -78,10 +76,13 @@ struct Cursor {
     std::vector<U32> excluded;
     std::vector<GridPreview> skipped;
 };
+struct Layout;
 struct ResumePoint {
     InstanceId owner = 0, previous = 0;
     Instant next{};
     Cursor cursor;
+    std::shared_ptr<const Layout> partial{};
+    U64 token = 0, contentRevision = 0, ruleRevision = 0;
 };
 struct Anchor {
     InstanceId id = 0;
@@ -144,9 +145,7 @@ struct Work {
     std::optional<SelectionState> single;
     std::vector<ContinuousGridWeight> members;
     std::vector<U32> order;
-    U32 nextRule = 0;
-    bool earlyFromAny = false;
-    std::optional<std::set<U32>> earlySources;
+    bool leadReady = false;
     Instant next{};
     std::optional<Instant> passStart;
     U64 priorLeaves = 0;
@@ -156,25 +155,11 @@ struct Work {
     };
     std::shared_ptr<const Entrance> entrance;
 };
-enum class Body { Empty, Possible, Required };
-struct ExitScan {
-    struct Frame {
-        ResolvedNode node;
-        U64 token;
-        bool retained;
-        RowsView<SelectionRow> rows;
-        bool any = false, all = true;
-    };
-    Draft child;
-    bool checkRules = false;
-    std::size_t visited = 0;
-    I64 lead = 0;
-    std::vector<Frame> stack;
-    std::optional<Body> body;
-};
 struct Layout {
-    std::map<std::pair<U64, Id>, Body> bodies;
-    std::optional<ExitScan> forecast;
+    // A private first-body pass uses the same cursor and work budget.
+    std::shared_ptr<Layout> probe;
+    std::size_t probeParent = 0;
+    bool probing = false;
     std::vector<Draft> nodes;
     std::vector<Work> stack;
     std::vector<MusicPathStep> path;
@@ -231,7 +216,7 @@ VnResult Mount(const ReadContext&, const SelectionHistory&, const Layout&, const
                TreePlan&, Continuation&, InstanceId& out);
 VnResult Finalize(TreePlan&, Service, std::shared_ptr<Continuation>);
 void BoundOwner(TreePlan&, Continuation&, InstanceId, EndKind, Instant, Instant);
-VnResult Grow(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service);
+VnResult Grow(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service, bool incremental = false);
 VnResult ExtendBlend(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service,
                      InstanceId blend, U64 lead, bool first, U64& boundary);
 VnResult ResolveBlendExits(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service);
