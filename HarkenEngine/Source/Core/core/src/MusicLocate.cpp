@@ -2,6 +2,7 @@
 #include "harken/core/detail/MusicBlend.h"
 
 #include <cmath>
+#include <map>
 #include <numeric>
 #include <unordered_set>
 
@@ -231,7 +232,10 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
                 })) work.members.push_back({absent, child.ordinal, 0.0f});
             }
         }
-        if (Live(config) && d.role != Role::Stem) Continuous(d);
+        if (Live(config) && d.role != Role::Stem) {
+            Continuous(d);
+            d.exitLead = 0;
+        }
         return VN_OK;
     }
     const auto origin = layout.pickup ? layout.pickup->first : layout.first;
@@ -320,6 +324,94 @@ VnResult ChildAt(Layout& layout, U32 ordinal, U32 occurrence, Draft& child) {
     return VN_OK;
 }
 
+enum class Body { Empty, Possible, Required };
+
+// Predict occupancy without reading media, sampling a grid or drawing a row.
+// Shared subtrees are visited once. An unresolved or cyclic edge cannot prove
+// that the search should stop; normal layout still validates it on entry.
+Body SuccessorBody(const ReadContext& latest, const Draft& owner, PlayableRefV1 target) {
+    if (target.kind == Kind::Track || target.kind == Kind::Container) {
+        if (const auto* bounds = InheritedBounds(owner)) return bounds->exit ? Body::Required : Body::Empty;
+    }
+    struct Scan {
+        ResolvedNode node;
+        U64 token;
+        bool retained;
+        RowsView<SelectionRow> rows;
+        Body& result;
+        bool any = false;
+        bool all = true;
+    };
+    std::vector<Scan> stack;
+    std::map<std::pair<U64, Id>, Body> known;
+    const auto visit = [&](PlayableRefV1 ref, U64 token, bool retained) -> std::optional<Body> {
+        if (ref.kind == Kind::Sound) return Body::Required;
+        ReadContext read;
+        if (SelectTargetReader(latest, token, ref, read, retained) != VN_OK || !read.resolve)
+            return Body::Possible;
+        ResolvedNode node;
+        if (read.resolve(read.context, ref, node) != VN_OK || !node || node.handle->self.kind != ref.kind ||
+            node.handle->self.stableId != ref.stableId) return Body::Possible;
+        const auto& view = *node.program;
+        const auto index = node.handle->detail;
+        if (ref.kind == Kind::Segment && index < view.segments.size())
+            return view.segments[index].ticks.exit ? Body::Required : Body::Empty;
+        if (node.segmentContext) return node.segmentContext->ticks.exit ? Body::Required : Body::Empty;
+        if (ref.kind == Kind::Track && index < view.tracks.size()) {
+            const auto bounds = view.tracks[index].ownBounds;
+            if (bounds < view.trackBounds.size()) return view.trackBounds[bounds].exit ? Body::Required : Body::Empty;
+        }
+        const auto* c = Config(node);
+        if (!c || !c->rows.Fits(view.rows.size())) return Body::Possible;
+        if (Live(c)) return Body::Required;
+        if (c->mode != Mode::Queue && c->mode != Mode::Single) return Body::Possible;
+        auto rows = view.Rows(*c);
+        if (rows.empty()) return Body::Empty;
+        if (c->mode == Mode::Queue && c->order == Order::Sequence) {
+            if (c->initialCursor >= rows.size()) return Body::Possible;
+            if (!c->resumeFromLast) rows = rows.subspan(c->initialCursor);
+        }
+        auto [it, inserted] = known.try_emplace(std::pair{read.resourceClosureToken, ref.stableId}, Body::Possible);
+        if (!inserted) return it->second;
+        retained |= read.resourceClosureToken != latest.resourceClosureToken;
+        stack.push_back({node, read.resourceClosureToken, retained, rows, it->second});
+        return std::nullopt;
+    };
+    auto body = visit(target, owner.resourceClosureToken, owner.retained);
+    while (!stack.empty()) {
+        auto& scan = stack.back();
+        const auto& c = *Config(scan.node);
+        if (body) {
+            scan.any |= *body != Body::Empty;
+            scan.all &= *body == Body::Required;
+            // A resumed sequence can start beyond any row except the last.
+            const bool canStartLater = c.resumeFromLast && c.order == Order::Sequence && !scan.rows.empty();
+            if (c.mode == Mode::Queue && *body == Body::Required && !canStartLater) {
+                scan.result = Body::Required;
+                stack.pop_back();
+                continue;
+            }
+            body.reset();
+        }
+        if (scan.rows.empty()) {
+            body = scan.any ? Body::Possible : Body::Empty;
+            if (scan.any && scan.all && c.mode == Mode::Single && c.sequenceEnd == SequenceEndPolicyV1::Wrap)
+                body = Body::Required;
+            scan.result = *body;
+            stack.pop_back();
+            continue;
+        }
+        const auto& row = scan.rows.front();
+        scan.rows = scan.rows.subspan(1);
+        if (c.order == Order::Random && !(c.discipline == RandomDisciplineV1::Rotation
+                ? row.orderWeight : row.frequencyWeight)) continue;
+        const auto* edge = FindChild(*scan.node.program, *scan.node.handle, row.childOrdinal);
+        if (!edge) return Body::Possible;
+        body = visit(edge->target, scan.token, scan.retained);
+    }
+    return *body;
+}
+
 VnResult QueueExitLead(const ReadContext& read, const Draft& owner, const Work& work,
                        const SelectionRow& row, Draft& child) {
     const auto& q = *work.queue;
@@ -357,7 +449,7 @@ VnResult QueueExitLead(const ReadContext& read, const Draft& owner, const Work& 
         }
         return VN_OK;
     }
-    // Empty selectors are skipped. Stop at a mandatory body or after
+    // Skip empty rows as Returned does. Stop at a mandatory body or after
     // one traversal, without opening media or reserving any selections.
     auto index = q.index;
     do {
@@ -366,10 +458,13 @@ VnResult QueueExitLead(const ReadContext& read, const Draft& owner, const Work& 
             index = 0;
         }
         const auto ordinal = rows[work.order[index]].childOrdinal;
-        if (const auto rc = include(ChildEnd(ordinal)); rc != VN_OK) return rc;
         const auto* edge = FindChild(view, *owner.node.handle, ordinal);
         if (!edge) return VN_BAD_PACK;
-        if (edge->target.kind != Kind::Container) break;
+        const auto body = SuccessorBody(read, owner, edge->target);
+        if (body != Body::Empty) {
+            if (const auto rc = include(ChildEnd(ordinal)); rc != VN_OK) return rc;
+        }
+        if (body == Body::Required) break;
     } while (index != q.index);
     return VN_OK;
 }

@@ -402,6 +402,77 @@ TEST(MusicLocate, InfiniteQueueStillPreparesItsOwnEarlyFade) {
     EXPECT_NEAR(1.f - .025f / .9f, EvaluateGain(*playing, At(.125)), .00001f);
 }
 
+TEST(MusicLocate, SkippedZeroExitDoesNotHideTheNextFade) {
+    for (auto kind : {Kind::Segment, Kind::Track, Kind::Container}) {
+        SCOPED_TRACE(static_cast<int>(kind));
+        Score s;
+        const auto inner = s.Group(Mode::Queue, {s.Sound(.1)});
+        s.rows.back().repeat.total = 10;
+        auto next = kind == Kind::Track ? s.Lane(s.Sound(.1), 0, .1, 0, false) : s.Section(0, {}, 0, .1);
+        if (kind == Kind::Container) {
+            next = s.Group(Mode::Queue, {s.Sound(1), next});
+            s.containers.back().resumeFromLast = 1;
+        }
+        Rule fade;
+        fade.from = {EndpointKind::Child, 0};
+        fade.to = {EndpointKind::Child, kind == Kind::Container ? 1u : 2u};
+        fade.fadeOut = {1, absent, -Ns(.9), 900000000};
+        const auto root = s.Group(Mode::Queue, {inner, next, s.Sound(1)}, {fade, {.stableRuleOrdinal = 1}});
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), s.Start(root, .15), {}, p));
+        const auto playing = std::find_if(p.leaves.begin(), p.leaves.end(), [](const auto& leaf) {
+            return leaf.need.required.first <= At(.125) && leaf.need.required.last > At(.125);
+        });
+        ASSERT_NE(p.leaves.end(), playing);
+        EXPECT_NEAR(1.f - .025f / .9f, EvaluateGain(*playing, At(.125)), .00001f);
+    }
+}
+
+TEST(MusicLocate, ContinuousLiveContainersStopInheritedExitLead) {
+    for (auto mode : {Mode::Match, Mode::Blend}) {
+        SCOPED_TRACE(static_cast<int>(mode));
+        Score s;
+        const auto inner = s.Group(Mode::Queue, {s.Sound(.1)});
+        s.rows.back().repeat.total = 1000;
+        const auto live = s.Group(mode, {inner});
+        if (mode == Mode::Blend) s.containers.back().blendPlay = BlendPlay::ByRegion;
+        const auto root = s.Group(Mode::Queue, {live, s.Sound(1)}, {
+            {.fadeOut = {.enabled = 1, .offsetNs = -Ns(10), .durationNs = 100000000}}});
+        auto request = s.Start(root, .15);
+        request.service.leaves = 4;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+        EXPECT_FALSE(p.leaves.empty());
+        EXPECT_LE(s.soundReads, 4u);
+    }
+}
+
+TEST(MusicLocate, MandatorySuccessorStopsOutgoingRuleScan) {
+    for (auto mode : {Mode::Queue, Mode::Single}) {
+        SCOPED_TRACE(static_cast<int>(mode));
+        Score s;
+        const auto inner = s.Group(Mode::Queue, {s.Sound(.1)});
+        s.rows.back().repeat.total = 1000;
+        const auto next = s.Group(mode, {s.Sound(1)});
+        const auto empty = s.Section(0, {});
+        Rule fade;
+        fade.from = {EndpointKind::Child, 0};
+        fade.to = {EndpointKind::Child, 3};
+        fade.fadeOut = {1, absent, -Ns(10), 100000000};
+        auto skipped = fade;
+        skipped.stableRuleOrdinal = 1;
+        skipped.to = {EndpointKind::Child, 1};
+        const auto root = s.Group(Mode::Queue, {inner, empty, next, s.Sound(1)},
+                                  {fade, skipped, {.stableRuleOrdinal = 2}});
+        auto request = s.Start(root, .15);
+        request.service.leaves = 4;
+        TreePlan p;
+        ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+        EXPECT_FALSE(p.leaves.empty());
+        EXPECT_LE(s.soundReads, 4u);
+    }
+}
+
 TEST(MusicLocate, OnlyWinningOutgoingRulesExpandNestedRepeats) {
     for (bool shadowed : {false, true}) {
         SCOPED_TRACE(shadowed);
