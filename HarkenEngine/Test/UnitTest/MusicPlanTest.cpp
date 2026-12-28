@@ -338,6 +338,51 @@ struct Score {
     }
 };
 
+TEST(MusicLocate, UnrelatedOutgoingFadeDoesNotExpandNestedRepeats) {
+    Score s;
+    const auto nested = s.Group(Mode::Queue, {s.Sound(.1)});
+    s.rows.back().repeat.total = 1000;
+    const auto root = s.Group(Mode::Queue, {nested, s.Sound(1)}, {
+        {.from = {EndpointKind::Child, 1}, .fadeOut = {.enabled = 1, .offsetNs = -Ns(10), .durationNs = 100000000}},
+        {.stableRuleOrdinal = 1}});
+    auto request = s.Start(root, .15);
+    request.service.leaves = 4;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+    EXPECT_LE(s.soundReads, 4u);
+}
+
+TEST(MusicLocate, AnInfiniteRowNeverNeedsItsParentsExitForecast) {
+    Score s;
+    const auto nested = s.Group(Mode::Queue, {s.Sound(.1)});
+    s.rows.back().repeat.infinite = 1;
+    const auto root = s.Group(Mode::Queue, {nested, s.Sound(1)}, {
+        {.fadeOut = {.enabled = 1, .offsetNs = -Ns(10), .durationNs = 100000000}}});
+    auto request = s.Start(root, .15);
+    request.service.leaves = 4;
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+    EXPECT_LE(s.soundReads, 4u);
+}
+
+TEST(MusicLocate, UnknownQueueExitWaitsForTheNestedCursor) {
+    Score s;
+    const auto inner = s.Group(Mode::Queue, {s.Sound(1)});
+    s.rows.back().repeat.total = 12;
+    const auto middle = s.Group(Mode::Queue, {s.Sound(1), inner});
+    const auto root = s.Group(Mode::Queue, {middle, s.Sound(1)}, {
+        {.fadeOut = {.enabled = 1, .offsetNs = -Ns(.5), .durationNs = 500000000}}});
+    const auto request = s.Start(root, .25);
+    TreePlan p;
+    ASSERT_EQ(VN_OK, LocateAt(s.Read(), request, {}, p));
+    auto service = request.service;
+    service.now = At(.75);
+    service.through = At(.875);
+    ASSERT_EQ(VN_OK, Advance(s.Read(), p, service, {}, p));
+    EXPECT_GE(p.nextBoundary, service.through);
+    EXPECT_LT(p.nextBoundary, forever);
+}
+
 TEST(MusicLocate, Case16NestedClipKeepsOriginAndHardEnd) {
     for (const bool stem : {false, true}) {
         Score s;

@@ -417,6 +417,8 @@ VnResult NextChild(const ReadContext& read, const Identity& id, Layout& layout, 
         // ahead as the earliest possible outgoing fade requires.
         if (child.ref.kind == Kind::Container) {
             for (const auto& rule : view.Rules(config)) {
+                if (rule.from.kind != EndpointKind::Any && rule.from != ChildEnd(child.edge.childOrdinal))
+                    continue;
                 if (!rule.fadeOut.enabled || rule.fadeOut.offsetNs >= 0) continue;
                 Instant offset;
                 if (!ToInstant(rule.fadeOut.offsetNs, read.mixRate, nullptr, offset) || offset.frame == INT64_MIN)
@@ -761,6 +763,9 @@ VnResult Returned(const ReadContext& read, Layout& layout) {
         }
     }
     child.after = q;
+    // An occupied infinite repeat has no natural handoff to its parent.
+    // Keep planning local seams, without expanding the parent fade window.
+    if (q.loops.infinite || row->repeat.infinite) d.exitLead = 0;
     // A nested queue may yet replace an unstarted infinite row. Keep the
     // cursor after its parent occurrence, but do not forecast a successor.
     if (child.end != EndKind::Finite && !child.deferred) { q.terminal = true; return VN_OK; }
@@ -1282,7 +1287,10 @@ VnResult Finalize(TreePlan& p, Service service, std::shared_ptr<Continuation> c)
         const auto* owner = GetAnchor(*p.continuation, queue.owner);
         if (!owner || !owner->exitLead) continue;
         const auto prior = Find(p, queue.previous);
-        if (prior != p.instances.end() && prior->window.first > static_cast<U64>(owner->exitLead))
+        // Unknown rows are blocked on their descendants. Only the cursor
+        // that can actually advance should contribute an earlier wake.
+        if (prior != p.instances.end() && prior->end == EndKind::Finite &&
+            prior->window.first > static_cast<U64>(owner->exitLead))
             p.nextBoundary = std::min(p.nextBoundary, prior->window.first - static_cast<U64>(owner->exitLead));
     }
     for (const auto& anchor : p.continuation->anchors)
