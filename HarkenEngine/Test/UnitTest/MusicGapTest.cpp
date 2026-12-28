@@ -40,6 +40,38 @@ TEST(MusicGaps, StreamedNestedListUnderAMatch) { QueueFade(true, true, true); }
 TEST(MusicGaps, NestedListFadesEarly) { QueueFade(false, false, true); }
 TEST(MusicGaps, NestedListFadesEarlyUnderAMatch) { QueueFade(false, true, true); }
 
+TEST(MusicGaps, ThreeStreamedHandoffsInBlendClampFadeToEachRowStart) {
+    Host host;
+    ScoreBuilder score(host.pack);
+    const auto first = score.Part(.125f, 0, 2);
+    const auto second = score.Part(0, .25f, 2);
+    const auto third = score.Part(.125f, 0, 2);
+    const auto fourth = score.Part(0, .25f, 2);
+    const m::Fade fade{.enabled = 1, .offsetNs = -3000000000LL, .durationNs = 2000000000};
+    const auto queue = score.Group({first, second, third, fourth}, {}, {{.fadeOut = fade}});
+    host.pack.rootId = score.Group({queue}, host.pack.variableId, {}).stableId;
+    score.music.containers.back().mode = m::Mode::Blend;
+    score.music.matchCells.clear();
+    score.music.blendCells.emplace_back();
+    host.pack.streamed = true;
+    for (auto& item : host.pack.additionalMedia) item.stream = true;
+    ASSERT_TRUE(host.pack.Build());
+    PackBytes init{host.pack.init}, content{host.pack.content};
+    harkentest::EngineSession session(HostConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(ActivateFromBytes(host, init, content));
+    ASSERT_NO_FATAL_FAILURE(host.Render(1400, true));
+    const auto start = host.Onset();
+    for (unsigned i = 0; i < 4; ++i) {
+        const auto at = start + frame(i * 2);
+        const float left = i % 2 ? 0 : .125f;
+        const float right = i % 2 ? .25f : 0;
+        Sample(host, at, left, right);
+        Sample(host, at + frame(1), left * .5f, right * .5f);
+    }
+    ASSERT_NO_FATAL_FAILURE(host.Stop());
+}
+
 void TwoParts(bool loop) {
     Host host;
     ScoreBuilder score(host.pack);

@@ -765,7 +765,7 @@ VnResult Cancel(TreePlan& p, Continuation& c, const Change& change, U64 now) {
     const auto ids = Branch(p, change.source);
     for (auto& i : p.instances) {
         if (i.id == change.attempt.op.owner && !i.schedulesRows) i.selected = change.from;
-        if (cut && ids.contains(i.id) && i.window.last >= change.sourceEnd) {
+        if (cut && ids.contains(i.id)) {
             if (const auto* a = GetAnchor(c, i.id)) i.window.last = a->naturalEnd;
         }
     }
