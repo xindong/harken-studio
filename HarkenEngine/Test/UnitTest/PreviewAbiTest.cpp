@@ -743,6 +743,22 @@ TEST(PreviewAbi, PlayClearsOutputOnEveryRefusal) {
     EXPECT_EQ(handle, 0u);
 }
 
+TEST(PreviewAbi, LegacyPlaybackHasNoBorrowedActionFiring) {
+    PreviewSession fixture;
+    auto* engine = fixture.session.Engine();
+    ASSERT_NE(engine, nullptr);
+    PreviewWorldImage image(engine->registry.Lookup(kSound).contentRevision);
+    ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(*engine, image.world).status);
+    auto desc = Desc(VN_PREVIEW_PLAYABLE_KIND_SOUND, kSound);
+    VnPreviewPlayableHandle handle = 0;
+    ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayable(&desc, &handle));
+    VnActionFiringHandle firing = 99;
+    EXPECT_EQ(VN_PREVIEW_INVALID_ARG, VnPreview_QueryPlayableFiring(handle, nullptr));
+    EXPECT_EQ(VN_PREVIEW_NOT_SUPPORTED, VnPreview_QueryPlayableFiring(handle, &firing));
+    EXPECT_EQ(0u, firing);
+    EXPECT_EQ(VN_PREVIEW_OK, VnPreview_StopPlayable(handle, 0));
+}
+
 TEST(PreviewAbi, PlaybackPathsPublishRenderedOccurrencesAndClearAfterStop) {
     PreviewSession fixture;
     auto* engine = fixture.session.Engine();
@@ -2530,6 +2546,10 @@ TEST(PreviewAbi, ClosedGateRefusesBeforeParsingOrRuntimeMutation) {
     EXPECT_EQ(VnPreview_PlayPlayable(nullptr, &handle),
               VN_PREVIEW_DEVELOPMENT_API_DISABLED);
     EXPECT_EQ(handle, 0u);
+    VnActionFiringHandle firing = 99;
+    EXPECT_EQ(VnPreview_QueryPlayableFiring(7, &firing),
+              VN_PREVIEW_DEVELOPMENT_API_DISABLED);
+    EXPECT_EQ(0u, firing);
     EXPECT_EQ(VnPreview_ResetPlayable(nullptr),
               VN_PREVIEW_DEVELOPMENT_API_DISABLED);
     EXPECT_EQ(VnPreview_StopPlayable(7, 10),

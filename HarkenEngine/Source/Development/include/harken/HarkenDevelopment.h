@@ -2693,6 +2693,13 @@ VnPreviewResult VnPreview_PlayPlayable(
 VnPreviewResult VnPreview_PlayPlayableAtPosition(
     const VnPreviewPlayPlayableDescV2* desc, int64_t positionFrame,
     VnPreviewPlayableHandle* outHandle);
+
+/* Logic thread. Borrow the active firing of a direct V22 audition for
+ * Vn_ControlMusicAction or Vn_SeekActionFiring. Preview owns and releases
+ * the firing. Never release it or reuse it after stop or retirement.
+ * Legacy auditions have no firing. Failure clears a non-null output. */
+VnPreviewResult VnPreview_QueryPlayableFiring(VnPreviewPlayableHandle handle,
+                                              VnActionFiringHandle* outFiring);
 VnPreviewResult VnPreview_ResetPlayable(
     const VnPreviewResetPlayableDescV2* desc);
 VnPreviewResult VnPreview_StopPlayable(VnPreviewPlayableHandle handle,

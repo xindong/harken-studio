@@ -1438,6 +1438,14 @@
         "wire": "out"
       }
     ],
+    "VnPreview_QueryPlayableFiring": [
+      {
+        "wire": "u64"
+      },
+      {
+        "wire": "out"
+      }
+    ],
     "VnPreview_ResetPlayable": [
       {
         "wire": "desc",

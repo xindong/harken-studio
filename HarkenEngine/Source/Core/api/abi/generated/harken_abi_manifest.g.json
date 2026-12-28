@@ -6124,6 +6124,22 @@
         {
           "callingConvention": "cdecl",
           "edition": "development",
+          "name": "VnPreview_QueryPlayableFiring",
+          "parameters": [
+            {
+              "ctype": "VnPreviewPlayableHandle",
+              "name": "handle"
+            },
+            {
+              "ctype": "VnActionFiringHandle*",
+              "name": "outFiring"
+            }
+          ],
+          "returnType": "VnPreviewResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "development",
           "name": "VnPreview_ResetPlayable",
           "parameters": [
             {
@@ -7021,6 +7037,7 @@
         "VnPreview_PumpNullMixer",
         "VnPreview_QueryOwnerRevision",
         "VnPreview_QueryPlayable",
+        "VnPreview_QueryPlayableFiring",
         "VnPreview_QueryVoiceWorldGeneration",
         "VnPreview_RefreshVoiceBindings",
         "VnPreview_RegisterPcm",
@@ -29036,7 +29053,7 @@
       }
     }
   },
-  "contractSha256": "2aeb4ea67770585abc5935ec914acf9aad10802b1e728c9a8c81418952afba6c",
+  "contractSha256": "8c9bb22db5f84d57d95c6dfad1552737212da4ab8b03d569593cb5c886428c5f",
   "kind": "harken-contract-suite-manifest",
   "schemaVersion": 1
 }

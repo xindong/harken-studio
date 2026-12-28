@@ -3,6 +3,9 @@
 
 #include "HarkenApiInternal.h"
 #include "PreviewMusicProject.h"
+#include "TimelineControl.h"
+#include "Engine.h"
+#include "container/MusicRuntime.h"
 #include "ProjectGenerationTransaction.h"
 #include "MonitorRequestObservation.h"
 
@@ -319,6 +322,37 @@ VnPreviewResult VnPreview_PlayPlayableAtPosition(
 VnPreviewResult VnPreview_PlayPlayable(
     const VnPreviewPlayPlayableDescV2* desc, VnPreviewPlayableHandle* outHandle) {
     return PlayPlayable(desc, nullptr, outHandle);
+}
+
+VnPreviewResult VnPreview_QueryPlayableFiring(VnPreviewPlayableHandle handle,
+                                              VnActionFiringHandle* outFiring) {
+    if (outFiring) *outFiring = 0;
+    if (!kGateOpen) return VN_PREVIEW_DEVELOPMENT_API_DISABLED;
+    harken::PlayableInstanceHandle instance = 0;
+    if (!outFiring || !ToInternalHandle(handle, &instance)) return VN_PREVIEW_INVALID_ARG;
+
+    harken::detail::TimelineControlScope gate;
+    auto* engine = harken::ActiveEngineForProjectGenerationV1();
+    if (!engine) return VN_PREVIEW_HOST_ERROR;
+    harken::PlayableControlState state{};
+    const auto result = MapControl(harken::QueryPlayable(*engine, instance, &state));
+    if (result != VN_PREVIEW_OK) return result;
+    if (!engine->musicSession) return VN_PREVIEW_NOT_SUPPORTED;
+    if (state.lifecycle != harken::PlayableControlLifecycle::Preparing &&
+        state.lifecycle != harken::PlayableControlLifecycle::Active) return VN_PREVIEW_STALE_HANDLE;
+    // The same object can be playing more than once. Match the exact root
+    // of a Preview-owned firing, never an authored Action or a sibling.
+    for (const auto firing : engine->musicSession->auditions) {
+        harken::ActionFiringStepResult step{};
+        if (!engine->actionFirings.CaptureStep(firing, 0, &step) ||
+            step.producedPlayableInstance != instance) continue;
+        harken::ActionFiringSnapshot snapshot{};
+        if (!engine->actionFirings.Capture(firing, &snapshot) ||
+            snapshot.state != harken::ActionFiringState::Active) return VN_PREVIEW_STALE_HANDLE;
+        *outFiring = firing;
+        return VN_PREVIEW_OK;
+    }
+    return VN_PREVIEW_NOT_SUPPORTED;
 }
 
 VnPreviewResult VnPreview_ResetPlayable(
