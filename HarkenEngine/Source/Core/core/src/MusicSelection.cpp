@@ -222,20 +222,50 @@ U64 RevisionFor(const SelectionHistory& history, const SelectionKey& key) noexce
     return stamp == history.revisions.end() ? 0 : stamp->value;
 }
 
+// An outstanding reservation survives a reset scheduled after its start.
+// A new draw takes precedence over later reservations from other roots.
+static const SelectionTicket* Predecessor(const SelectionHistory& history, const SelectionKey& key,
+                                          const SelectionTicket& at, const TreePlan* plan) noexcept {
+    const auto precedes = [&](const SelectionTicket& t) {
+        return t.proposed.key == key && Earlier(t, at) && SameSelectionInterval(history, t, at);
+    };
+    const auto last = std::find_if(history.pending.rbegin(), history.pending.rend(), precedes);
+    const auto* previous = last == history.pending.rend() ? nullptr : &*last;
+    if (!plan) return previous;
+    const auto committed = StateFor(history.committed, key);
+    const auto base = committed == history.committed.end() || PreviousReset(history, key, at)
+                    ? 0 : committed->version;
+    const auto revision = RevisionFor(history, key);
+    const SelectionTicket* local = nullptr;
+    for (const auto& draw : plan->selections) {
+        if (!precedes(draw) || (local && !Earlier(*local, draw))) continue;
+        const auto instance = std::lower_bound(plan->instances.begin(), plan->instances.end(), draw.instance,
+            [](const auto& i, InstanceId id) { return i.id < id; });
+        if (instance == plan->instances.end() || instance->id != draw.instance || instance->actualStart != forever)
+            continue;
+        // Rebuilding assigns a new instance ID. Within a tie, only a current
+        // stamp or an actual reservation can establish the preceding order.
+        if (draw.revision != revision && (OrderAt(draw) == OrderAt(at) ||
+            draw.expectedVersion != (local ? local->proposed.version : base))) continue;
+        local = &draw;
+    }
+    if (!previous || (local && Earlier(*previous, *local))) return local;
+    if (local && previous->attempt.op.root != at.attempt.op.root &&
+        std::none_of(history.pending.begin(), history.pending.end(), [&](const auto& t) {
+            return SameTicket(t, *local);
+        })) return local;
+    return previous;
+}
+
 SelectionState Project(const Identity& id, const ResolvedNode& node, const SelectionHistory& history,
-                       const SelectionTicket& at) {
+                       const SelectionTicket& at, const TreePlan* plan) {
     const auto& config = node.program->containers[node.handle->detail];
     const auto key = SelectionKeyFor(id, node);
-    const auto* reset = PreviousReset(history, key, at);
     auto committed = StateFor(history.committed, key);
     SelectionState state;
     state.key = key;
-    if (!reset && committed != history.committed.end()) state = *committed;
-    for (const auto& ticket : history.pending) {
-        if (ticket.proposed.key == key && !SameTicket(ticket, at) && Earlier(ticket, at) &&
-            (!reset || OrderAt(ticket) > OrderAt(*reset)) &&
-            ticket.expectedVersion == state.version) state = ticket.proposed;
-    }
+    if (const auto* prior = Predecessor(history, key, at, plan)) state = prior->proposed;
+    else if (committed != history.committed.end() && !PreviousReset(history, key, at)) state = *committed;
     if (!state.draws) state.cursor = config.initialCursor;
     return state;
 }
@@ -313,11 +343,6 @@ bool detail::StaleChoice(const TreePlan& plan, const SelectionHistory& history,
         return true;
     if (instance->actualStart != forever) return false;
     const auto& key = t.proposed.key;
-    const SelectionTicket* previous = nullptr;
-    auto check = [&](const auto& candidate) {
-        if (candidate.proposed.key == key && Earlier(candidate, t) && SameSelectionInterval(history, candidate, t) &&
-            (!previous || Earlier(*previous, candidate))) previous = &candidate;
-    };
     bool reserved = false;
     for (const auto& other : history.pending) {
         if (SameTicket(other, t)) {
@@ -326,14 +351,19 @@ bool detail::StaleChoice(const TreePlan& plan, const SelectionHistory& history,
                 return true;
             // A later request can insert an earlier draw in this same root.
             reserved = true;
-        } else check(other);
+        }
     }
     if (!reserved && RevisionFor(history, key) != t.revision) return true;
     const auto committed = StateFor(history.committed, key);
     auto version = committed == history.committed.end() || PreviousReset(history, key, t) ? 0 : committed->version;
-    for (const auto& other : plan.selections)
-        if (other.proposed.version > version && other.revision == t.revision) check(other);
-    if (previous) version = previous->proposed.version;
+    if (const auto* previous = Predecessor(history, key, t, &plan)) {
+        // Equal draw counts can still carry different random avoidance histories.
+        if (reserved) {
+            const auto* original = Predecessor(history, key, t, nullptr);
+            if (!original || original->proposed != previous->proposed) return true;
+        }
+        version = previous->proposed.version;
+    }
     return t.expectedVersion != version;
 }
 

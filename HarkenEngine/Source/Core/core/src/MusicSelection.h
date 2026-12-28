@@ -10,7 +10,8 @@ namespace harken::music::detail {
 
 // Control-only adapters. Program storage is never rewritten by a draw.
 VnResult ReadGrid(const ReadContext&, const ResolvedNode&, std::vector<ContinuousGridWeight>&);
-SelectionState Project(const Identity&, const ResolvedNode&, const SelectionHistory&, const SelectionTicket&);
+SelectionState Project(const Identity&, const ResolvedNode&, const SelectionHistory&, const SelectionTicket&,
+                       const TreePlan* plan = nullptr);
 VnResult Pick(const Identity&, const ResolvedNode&, RowsView<MusicPathStep>,
               RowsView<U32> excluded, SelectionState&, U32& row);
 void Record(const Container&, U32 row, SelectionState&);

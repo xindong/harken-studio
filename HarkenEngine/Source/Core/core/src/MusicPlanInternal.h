@@ -57,13 +57,14 @@ struct GridPreview {
     std::vector<ContinuousGridWeight> blend;
     bool revisionOnly = false;
 };
-struct ClipPreview {
+struct FixedPlacement {
     InstanceId parent = 0;
     MusicPathStep edge{};
     Instant entry{};
     U64 hardEnd = forever;
     std::vector<GainWindow> fades;
     std::vector<GridPreview> grids;
+    U32 row = absent;
 };
 struct Cursor {
     U64 loop = 0, repeat = 0;
@@ -96,6 +97,7 @@ struct PlanInputs {
 struct ExitLead {
     struct Window { U64 first, last, frames; };
     U64 fixed = 0;
+    U64 candidateLead = 0;
     std::vector<Window> timed;
     std::shared_ptr<const PlanInputs> inputs;
 
@@ -169,7 +171,7 @@ struct Draft {
     U32 row = absent;
     bool omitted = false, fixed = false, enterRule = false, deferred = false;
     bool schedulesRows = false;
-    bool retained = false, exitByParent = false;
+    bool retained = false, exitByParent = false, deferredExit = false;
 };
 struct Work {
     std::size_t index = 0, child = SIZE_MAX, previous = SIZE_MAX;
@@ -260,7 +262,7 @@ VnResult Mount(const ReadContext&, const SelectionHistory&, const Layout&, const
 VnResult FinishPlanning(const ReadContext&, const SelectionHistory&, TreePlan&, Service,
                         std::shared_ptr<Continuation>, bool incremental = false);
 void BoundOwner(TreePlan&, Continuation&, InstanceId, EndKind, Instant, Instant);
-VnResult Grow(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service, bool incremental = false);
+VnResult Grow(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service&, bool incremental = false);
 VnResult ExtendBlend(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service,
                      InstanceId blend, U64 lead, bool first, U64& boundary);
 VnResult ResolveBlendExits(const ReadContext&, const SelectionHistory&, TreePlan&, Continuation&, Service);
@@ -286,7 +288,7 @@ struct Continuation {
     };
     std::vector<BlendWait> waitingBlends;
     std::vector<detail::Anchor> anchors;
-    std::vector<detail::ClipPreview> emptyClips;
+    std::vector<detail::FixedPlacement> emptyClips;
     struct SilentTarget {
         Attempt by{};
         U32 row = absent;
@@ -294,9 +296,11 @@ struct Continuation {
     };
     std::vector<SilentTarget> silentTargets;
     std::vector<detail::ResumePoint> queues;
-    bool checkDraws = false;
-    struct ClipResume {
-        detail::ClipPreview clip;
+    bool checkDraws = false, deferredExits = false;
+    // Until the first plan is published, elapsed service time delays its origin.
+    std::optional<U64> locateUntil;
+    struct FixedResume {
+        detail::FixedPlacement clip;
         bool retained;
     };
     struct LiveResume {
@@ -305,7 +309,7 @@ struct Continuation {
         I64 position;
     };
     struct TargetResume {
-        std::variant<ClipResume, LiveResume> placement;
+        std::variant<FixedResume, LiveResume> placement;
         detail::Layout partial;
     };
     std::shared_ptr<const TargetResume> pendingTarget;

@@ -163,8 +163,6 @@ const SelectionRow* Row(const Draft& d, U32 ordinal) noexcept {
     return nullptr;
 }
 
-SelectionState ProjectPlan(const TreePlan&, const ResolvedNode&, const SelectionHistory&, const SelectionTicket&);
-
 bool UsesHistory(const Container& config) noexcept {
     return config.mode == Mode::Single ||
            (config.mode == Mode::Queue && (config.order == Order::Random || config.resumeFromLast));
@@ -193,13 +191,13 @@ void StampInputs(PlanInputs& inputs, const ReadContext& read, const Identity& id
     inputs.mixOffset = id.mixOffset;
 }
 
-// ProjectPlan also sees unstarted draws mounted by sibling queues, before
+// Projection also sees unstarted draws mounted by sibling queues, before
 // ReserveSelections publishes them. An instance identifies one draw and
 // its mix frame determines its position relative to resets and other draws.
 auto PlannedDraws(const TreePlan& plan, const PlanInputs& inputs) {
     return plan.selections | std::views::filter([&](const auto& draw) {
         if (std::none_of(inputs.choices.begin(), inputs.choices.end(), [&](const auto& v) {
-                return v.key == draw.proposed.key && v.revision == draw.revision;
+                return v.key == draw.proposed.key;
             })) return false;
         const auto instance = Find(plan, draw.instance);
         return instance != plan.instances.end() && instance->actualStart == forever;
@@ -256,7 +254,7 @@ void QueueOrder(const ResolvedNode& node, Work& work) {
 
 SelectionState ProjectChoice(const Identity& id, const ResolvedNode& node, const SelectionHistory& history,
                              const SelectionTicket& ticket, Layout& layout, const TreePlan* plan) {
-    auto initial = plan ? ProjectPlan(*plan, node, history, ticket) : Project(id, node, history, ticket);
+    auto initial = Project(id, node, history, ticket, plan);
     // An unknown exit needs all reachable time intervals. An unmounted
     // draw can move with the start of a sliced Locate, even without a pause.
     if ((layout.nextProjection || !plan) && UsesHistory(*Config(node))) {
@@ -283,7 +281,7 @@ SelectionState ProjectChoice(const Identity& id, const ResolvedNode& node, const
     }
     for (const auto& prior : layout.projections) {
         if (prior.proposed.key == initial.key && prior.mixFrame <= ticket.mixFrame &&
-            prior.proposed.version > initial.version && SameSelectionInterval(history, prior, ticket))
+            SameSelectionInterval(history, prior, ticket))
             initial = prior.proposed;
     }
     return initial;
@@ -454,6 +452,26 @@ VnResult ChildAt(Layout& layout, U32 ordinal, U32 occurrence, Draft& child) {
     return VN_OK;
 }
 
+// Inspect immutable links only. The normal layout pass still owns all
+// variable reads, row selection and media requests for the chosen prefix.
+bool ReferencesChoice(const MusicProgramView& view, const PlayableRefV1& root, const PlanInputs& inputs) {
+    if (root.kind == Kind::Sound) return false;
+    std::vector<PlayableRefV1> pending{root};
+    std::unordered_set<const Node*> seen;
+    while (!pending.empty()) {
+        const auto ref = pending.back();
+        pending.pop_back();
+        if (std::ranges::any_of(inputs.choices, [&](const auto& input) {
+                return input.key.container == ref.stableId;
+            })) return true;
+        const auto* node = FindNode(view, ref.stableId);
+        if (!node || !node->children.Fits(view.children.size()) || !seen.insert(node).second) continue;
+        for (const auto& edge : view.Children(*node))
+            if (edge.target.kind != Kind::Sound) pending.push_back(edge.target);
+    }
+    return false;
+}
+
 VnResult NextChild(const ReadContext& read, const Identity& id, const SelectionHistory& history, Layout& layout,
                    Draft& child, const Work* probeOwner, const TreePlan* plan) {
     auto& w = layout.stack.back();
@@ -491,12 +509,29 @@ VnResult NextChild(const ReadContext& read, const Identity& id, const SelectionH
             if (last.frame <= std::max(layout.first, d.floor) || first.frame >= d.limit) continue;
             if (layout.pickup && first.frame >= layout.through) continue;
             if (!w.index && first.frame < layout.clipFrom) continue;
-            // Clips have hard entries. The track already owns its bounds,
-            // so a future placement cannot alter its duration. Preserve the
-            // entire pickup of a pending seam, even inside another clip.
+            // A later clip may own the draw that determines an earlier fade.
+            // Only extend the contiguous prefix, including ties at its last frame.
             if (layout.rolling && first.frame >= std::max({layout.through, d.entry.frame, d.pickupThrough})) {
-                d.nextClip = std::min(d.nextClip, first);
-                continue;
+                if (d.nextClip.frame == INT64_MAX) {
+                    for (auto it = layout.nodes.begin() + w.index + 1; it != layout.nodes.end(); ++it) {
+                        const auto& lead = it->exitLead;
+                        if (!it->deferredExit || !lead.inputs || !lead.candidateLead) continue;
+                        for (auto j = index; j < clips.size(); ++j) {
+                            const auto& other = clips[w.order.empty() ? j : w.order[j]];
+                            Instant at;
+                            if (!Stamp(d.entry, other.start, read.mixRate, clock, at)) return VN_INVALID_ARG;
+                            if (at.frame >= d.limit || static_cast<U64>(at.frame) -
+                                static_cast<U64>(layout.through) >= lead.candidateLead) break;
+                            const auto* edge = FindChild(view, node, other.childOrdinal);
+                            if (edge && ReferencesChoice(view, edge->target, *lead.inputs))
+                                d.pickupThrough = std::max(d.pickupThrough, at.frame + 1);
+                        }
+                    }
+                }
+                if (first.frame >= d.pickupThrough) {
+                    d.nextClip = std::min(d.nextClip, first);
+                    continue;
+                }
             }
             const auto rc = ChildAt(layout, clip.childOrdinal, clip.occurrenceOrdinal, child);
             if (rc != VN_OK) return rc;
@@ -928,9 +963,21 @@ VnResult Returned(const ReadContext& read, const Identity& id, Layout& layout) {
     // A nested queue may yet replace an unstarted infinite row. Keep the
     // cursor after its parent occurrence, but do not forecast a successor.
     if (child.end != EndKind::Finite && !child.deferred) { q.terminal = true; return VN_OK; }
-    const auto beyond = child.entry.frame > layout.through &&
+    // A sibling still to be visited can change which exit rule wins.
+    // Mount the ordinary window first, then expand from the shared timeline.
+    d.deferredExit = child.entry.frame > layout.through && d.exitLead.inputs &&
+        !d.exitLead.inputs->choices.empty() && std::any_of(layout.stack.begin(), layout.stack.end(),
+            [&](const auto& frame) {
+                const auto& node = layout.nodes[frame.index];
+                if (node.ref.kind == Kind::Track)
+                    return frame.position < node.node.program->tracks[node.node.handle->detail].clips.count;
+                if (node.ref.kind == Kind::Segment)
+                    return frame.position < node.node.handle->children.count;
+                return frame.position < frame.members.size();
+            });
+    const auto beyond = d.deferredExit || (child.entry.frame > layout.through &&
         static_cast<U64>(child.entry.frame) - static_cast<U64>(layout.through) >
-            d.exitLead.At(MixFrame(id, LogicalFrame(layout, child.entry.frame)));
+            d.exitLead.At(MixFrame(id, LogicalFrame(layout, child.entry.frame))));
     if (child.deferred || (!q.terminal && w.next.frame < d.limit && (beyond || w.next.frame >= layout.suspendAt))) {
         d.pending = q;
         d.deferred = true;
@@ -1045,10 +1092,19 @@ VnResult PrepareExit(const ReadContext& read, const Identity& id, const Selectio
             owner.resourceClosureToken == read.resourceClosureToken) {
             if (!config.rules.Fits(owner.node.program->rules.size())) return VN_BAD_PACK;
             const auto rules = owner.node.program->Rules(config);
-            if (std::none_of(rules.begin(), rules.end(), [&](const auto& rule) {
-                return rule.fadeOut.enabled && rule.fadeOut.offsetNs < 0 &&
-                    (rule.from.kind == EndpointKind::Any || rule.from == ChildEnd(row->childOrdinal));
-            })) continue;
+            I64 earliest = 0;
+            for (const auto& rule : rules)
+                if (rule.fadeOut.enabled && (rule.from.kind == EndpointKind::Any ||
+                    rule.from == ChildEnd(row->childOrdinal)))
+                    earliest = std::min(earliest, rule.fadeOut.offsetNs);
+            if (!earliest) continue;
+            Instant offset;
+            if (!ToInstant(earliest, read.mixRate, nullptr, offset) || offset.frame == INT64_MIN)
+                return VN_INVALID_ARG;
+            // This bound only discovers sibling inputs. Only the winning
+            // rule below can advance the queue or reserve a fade.
+            auto& lead = source.exitLead.candidateLead;
+            lead = std::max(lead, static_cast<U64>(-offset.frame));
         }
         auto cursor = q;
         if (!layout.checkingExit) {
@@ -1348,21 +1404,6 @@ VnResult PlaceJoin(const ReadContext& read, TreePlan& p, Continuation& c,
     return VN_OK;
 }
 
-SelectionState ProjectPlan(const TreePlan& p, const ResolvedNode& node, const SelectionHistory& history,
-                           const SelectionTicket& t) {
-    auto state = Project(p.origin.identity, node, history, t);
-    for (const auto& prior : p.selections) {
-        if (prior.proposed.key != state.key || !Earlier(prior, t) || prior.expectedVersion != state.version ||
-            !SameSelectionInterval(history, prior, t))
-            continue;
-        const auto instance = Find(p, prior.instance);
-        if (instance != p.instances.end() && instance->actualStart == forever &&
-            prior.revision == RevisionFor(history, state.key))
-            state = prior.proposed;
-    }
-    return state;
-}
-
 void AddTicket(const SelectionHistory& history, const Layout& layout, const Draft& d,
                const Placement& placed, TreePlan& p, Continuation& c) {
     auto t = Ticket(p.origin.identity, placed.window.first, placed.id);
@@ -1371,7 +1412,7 @@ void AddTicket(const SelectionHistory& history, const Layout& layout, const Draf
     if (Replaying(layout, d)) {
         // Only the audible rows of a replay consume current reservations.
         const auto& node = owner.node;
-        t.proposed = ProjectPlan(p, node, history, t);
+        t.proposed = Project(p.origin.identity, node, history, t, &p);
         t.proposed.remaining = d.proposal->remaining;
         t.proposed.cursor = d.proposal->cursor;
         t.proposed.stopped = d.proposal->stopped;
@@ -1487,7 +1528,7 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
             entry.frame >= Limit(p.origin.service.now) && Nonnegative(entry.frame) < placed.hardEnd) {
             // A silent preview is not an instance. Keep its occurrence until
             // the hard entry, including the clip's own absolute fade frames.
-            ClipPreview clip{parent.id, d.edge, entry, placed.hardEnd, d.gains};
+            FixedPlacement clip{parent.id, d.edge, entry, placed.hardEnd, d.gains};
             for (auto& fade : clip.fades)
                 if (!Translate(options.anchor, fade)) return VN_INVALID_ARG;
             collectGrids(clip.grids);
@@ -1586,6 +1627,7 @@ VnResult Mount(const ReadContext& read, const SelectionHistory& history, const L
             Instant next;
             if (nodes[last].exit.frame == INT64_MAX) next = nodes[last].exit;
             else if (!Add(options.anchor, nodes[last].exit, next)) return VN_INVALID_ARG;
+            c.deferredExits |= d.deferredExit;
             auto& queue = c.queues.emplace_back(placed.id, positions[last].id, next, *d.pending);
             if (!k && layout.upcoming < layout.reserved.size())
                 queue.reserved.assign(layout.reserved.begin() + layout.upcoming, layout.reserved.end());
@@ -1672,6 +1714,7 @@ VnResult HoldBeyondCut(TreePlan& plan, Continuation& c, const Attempt& by, Insta
 static VnResult Finalize(TreePlan& p, std::shared_ptr<Continuation> c) {
     if (const auto rc = RebaseSelectionClock(p, p.origin.identity.mixOffset); rc != VN_OK) return rc;
     const auto& service = p.origin.service;
+    if (!p.moreWork) c->locateUntil.reset();
     p.continuation = std::move(c);
     std::stable_sort(p.events.begin(), p.events.end(), [](const auto& a, const auto& b) {
         if (a.frame != b.frame) return a.frame < b.frame;
@@ -1749,6 +1792,7 @@ VnResult CompleteLocate(const ReadContext& read, const SelectionHistory& history
         return VN_OK;
     }
     if (status != VN_OK) return status;
+    c->locateUntil = layout.now + std::min(forever - layout.now, layout.validFor);
     const auto position = request.mode == StartMode::Direct ? std::min<I64>(0, layout.nodes.front().start.frame)
                         : request.mode == StartMode::Position ? request.position : 0;
     MountOptions options;
@@ -2002,7 +2046,7 @@ VnResult ExtendQueue(const ReadContext& read, const SelectionHistory& history, T
                 const auto start = ChoiceFrame(layout, w.next.frame);
                 root.projectedAt = start;
                 const auto at = Ticket(plan.origin.identity, start, plan.nextInstance);
-                w.queue->lottery = ProjectPlan(plan, current.node, history, at);
+                w.queue->lottery = Project(plan.origin.identity, current.node, history, at, &plan);
                 if (onset != forever) {
                     const auto first = SelectionWindowStart(plan, history, w.queue->lottery.key, start);
                     root.floor = std::max(root.floor, Limit(first));
@@ -2106,9 +2150,9 @@ static bool NeedsExit(const TreePlan& plan, const ResumePoint& queue) noexcept {
     return owner != plan.instances.end() && owner->parent && owner->end != EndKind::Continuous;
 }
 
-bool QueueSelectionChanged(const TreePlan& plan, const SelectionHistory& history) noexcept {
-    if (!plan.continuation) return false;
-    for (const auto& q : plan.continuation->queues) {
+static bool QueueSelectionChanged(const TreePlan& plan, const SelectionHistory& history,
+                                  const Continuation& c) noexcept {
+    for (const auto& q : c.queues) {
         const auto& inputs = q.exitLead.inputs;
         if (inputs && SameChoices(*inputs, plan, history)) continue;
         if (!NeedsExit(plan, q)) continue;
@@ -2116,6 +2160,10 @@ bool QueueSelectionChanged(const TreePlan& plan, const SelectionHistory& history
         if (prior != plan.instances.end() && prior->end == EndKind::Finite) return true;
     }
     return false;
+}
+
+bool QueueSelectionChanged(const TreePlan& plan, const SelectionHistory& history) noexcept {
+    return plan.continuation && QueueSelectionChanged(plan, history, *plan.continuation);
 }
 
 static VnResult RefreshExit(const ReadContext& read, const SelectionHistory& history, TreePlan& plan,
@@ -2396,9 +2444,17 @@ static VnResult OrderDraws(const ReadContext& read, const SelectionHistory& hist
 // after the source window was grown. Settle the whole batch before publication.
 VnResult FinishPlanning(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Service budget,
                         std::shared_ptr<Continuation> c, bool incremental) {
-    if (!p.moreWork && c->checkDraws) {
-        const auto rc = OrderDraws(read, history, p, *c, budget, incremental);
+    while (!p.moreWork) {
+        if (c->checkDraws) {
+            const auto rc = OrderDraws(read, history, p, *c, budget, incremental);
+            if (rc != VN_OK) return rc;
+        }
+        if (p.moreWork || (!c->deferredExits && !QueueSelectionChanged(p, history, *c))) break;
+        c->deferredExits = false;
+        const auto before = p.nextInstance;
+        const auto rc = GrowQueues(read, history, p, *c, budget, 0, false, incremental);
         if (rc != VN_OK) return rc;
+        if (before == p.nextInstance && !c->checkDraws) break;
     }
     return Finalize(p, std::move(c));
 }
@@ -2511,7 +2567,7 @@ static VnResult GrowWindow(const ReadContext& read, const SelectionHistory& hist
 }
 
 VnResult Grow(const ReadContext& read, const SelectionHistory& history, TreePlan& plan, Continuation& c,
-              Service service, bool incremental) {
+              Service& service, bool incremental) {
     Retire(plan, c, service.now);
     const auto rc = GrowWindow(read, history, plan, c, service, incremental);
     if (rc != VN_OK || !incremental || !plan.moreWork || !service.work) return rc;
@@ -2523,6 +2579,8 @@ VnResult Grow(const ReadContext& read, const SelectionHistory& history, TreePlan
 } // namespace harken::music::detail
 
 namespace harken::music {
+
+static VnResult ShiftTimeline(TreePlan& next, const std::shared_ptr<Continuation>& c, U64 offset);
 
 VnResult Advance(const ReadContext& read, const TreePlan& plan, Service service,
                  const SelectionHistory& history, TreePlan& out) noexcept try {
@@ -2547,6 +2605,16 @@ VnResult Advance(const ReadContext& read, const TreePlan& plan, Service service,
         if (rc == VN_OK) out = std::move(candidate);
         return rc;
     }
+    // Keep the private mount on its original clock until the last work slice.
+    // Crossing a selection boundary requires a new projection before publication.
+    const auto delay = plan.continuation->locateUntil ? service.now - plan.origin.service.now : 0;
+    if (delay && (service.now >= *plan.continuation->locateUntil || plan.origin.hardEnd != forever)) {
+        auto request = plan.origin;
+        request.service = service;
+        return LocateFresh(read, request, history, &plan, out);
+    }
+    service.now -= delay;
+    service.through -= delay;
     TreePlan next = plan;
     next.origin.service = service;
     auto c = std::make_shared<Continuation>(*plan.continuation);
@@ -2556,7 +2624,10 @@ VnResult Advance(const ReadContext& read, const TreePlan& plan, Service service,
                     [&](const auto& wait) { return wait.boundary < service.through; })) {
         if (const auto rc = ResolveBlendExits(read, history, next, *c, service); rc != VN_OK) return rc;
     }
-    if (const auto status = FinishPlanning(read, history, next, service, std::move(c), true); status != VN_OK) return status;
+    if (const auto status = FinishPlanning(read, history, next, service, c, true); status != VN_OK) return status;
+    if (delay && !next.moreWork) {
+        if (const auto rc = ShiftTimeline(next, c, delay); rc != VN_OK) return rc;
+    }
     out = std::move(next);
     return VN_OK;
 } catch (...) { return VN_OUT_OF_MEMORY; }
@@ -2597,6 +2668,16 @@ VnResult Resume(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
     const auto offset = now - plan.continuation->pausedAt;
     auto c = std::make_shared<Continuation>(*plan.continuation);
     TreePlan next = plan;
+    if (const auto rc = ShiftTimeline(next, c, offset); rc != VN_OK) return rc;
+    next.paused = false;
+    c->pausedAt = 0;
+    next.continuation = std::move(c);
+    out = std::move(next);
+    return VN_OK;
+} catch (...) { return VN_OUT_OF_MEMORY; }
+
+static VnResult ShiftTimeline(TreePlan& next, const std::shared_ptr<Continuation>& c, U64 offset) {
+    using namespace detail;
     bool ok = true;
     auto shift = [&](U64& value) {
         if (value == forever) return;
@@ -2641,7 +2722,7 @@ VnResult Resume(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
         shift(a.nextClip);
         for (auto& g : a.inherited) if (!Translate(moved, g)) return VN_INVALID_ARG;
     }
-    const auto shiftClip = [&](ClipPreview& clip) {
+    const auto shiftClip = [&](FixedPlacement& clip) {
         if (!Add(clip.entry, moved, clip.entry)) return false;
         shift(clip.hardEnd);
         for (auto& fade : clip.fades) if (!Translate(moved, fade)) return false;
@@ -2663,7 +2744,7 @@ VnResult Resume(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
         if (c->pendingTarget) {
             auto pending = std::make_shared<Continuation::TargetResume>(
                 Continuation::TargetResume{c->pendingTarget->placement, {}});
-            if (auto* fixed = std::get_if<Continuation::ClipResume>(&pending->placement)) {
+            if (auto* fixed = std::get_if<Continuation::FixedResume>(&pending->placement)) {
                 if (!shiftClip(fixed->clip)) return VN_INVALID_ARG;
             } else shiftChange(std::get<Continuation::LiveResume>(pending->placement).previous);
             c->pendingTarget = std::move(pending);
@@ -2690,13 +2771,9 @@ VnResult Resume(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
     shift(next.origin.hardEnd);
     shift(next.origin.service.now);
     shift(next.origin.service.through);
-    if (!ok) return VN_INVALID_ARG;
-    next.paused = false;
-    c->pausedAt = 0;
-    next.continuation = std::move(c);
-    out = std::move(next);
-    return VN_OK;
-} catch (...) { return VN_OUT_OF_MEMORY; }
+    if (c->locateUntil) shift(*c->locateUntil);
+    return ok ? VN_OK : VN_INVALID_ARG;
+}
 
 VnResult Stop(const TreePlan& plan, U64 now, TreePlan& out) noexcept try {
     if (now > INT64_MAX || plan.origin.identity.transport == forever) return VN_INVALID_ARG;

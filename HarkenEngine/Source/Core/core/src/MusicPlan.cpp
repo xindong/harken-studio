@@ -1301,7 +1301,7 @@ VnResult Blend(const ReadContext& read, const SelectionHistory& history, TreePla
         if (std::find(previous.begin(), previous.end(), weight.childStableOrdinal) != previous.end()) continue;
         Layout layout;
         const auto rc = TargetLayout(read, history, p, c, owner, ChildEnd(weight.childStableOrdinal),
-                                     weight.stableRowOrdinal, service, 0, layout);
+                                     weight.stableRowOrdinal, service, 0, layout, INT64_MIN, now);
         if (rc != VN_OK) return rc;
         MountOptions options;
         options.parent = owner.id;
@@ -1324,8 +1324,8 @@ VnResult Blend(const ReadContext& read, const SelectionHistory& history, TreePla
     return VN_OK;
 }
 
-VnResult RemountClip(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Continuation& c,
-                     Service& service, const ClipPreview& clip, InstanceId previous,
+VnResult RemountFixed(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Continuation& c,
+                     Service& service, const FixedPlacement& clip, InstanceId previous,
                      bool incremental = false, const Continuation::TargetResume* resume = nullptr) {
     const auto parent = Find(p, clip.parent);
     if (parent == p.instances.end()) return VN_OK;
@@ -1343,12 +1343,12 @@ VnResult RemountClip(const ReadContext& read, const SelectionHistory& history, T
     if (placement.window.first >= placement.window.last) return VN_OK;
     placement.gains = carrier->inherited;
     const bool retained = carrier->retained || (previous && Retained(c, previous)) ||
-        (resume && std::get<Continuation::ClipResume>(resume->placement).retained);
+        (resume && std::get<Continuation::FixedResume>(resume->placement).retained);
     if (previous) {
         Change replaced;
         replaced.target = previous;
         RemoveTarget(p, c, replaced);
-    } else {
+    } else if (clip.edge.ownerKind == Kind::Track) {
         std::erase_if(c.emptyClips, [&](const auto& old) {
             return old.parent == clip.parent && old.edge.clipId == clip.edge.clipId;
         });
@@ -1376,13 +1376,14 @@ VnResult RemountClip(const ReadContext& read, const SelectionHistory& history, T
         draft.gains = clip.fades;
         draft.ref = child->target;
         draft.edge = clip.edge;
+        draft.row = clip.row;
         draft.retained = retained;
         layout.stack.emplace_back();
     }
     const auto rc = LayoutTree(read, p.origin.identity, active, layout, service, &p);
     if (incremental && rc == VN_BACKPRESSURE && layout.workExhausted) {
         c.pendingTarget = std::make_shared<Continuation::TargetResume>(
-            Continuation::TargetResume{Continuation::ClipResume{clip, retained}, std::move(layout)});
+            Continuation::TargetResume{Continuation::FixedResume{clip, retained}, std::move(layout)});
         p.moreWork = true;
         return VN_OK;
     }
@@ -1396,11 +1397,20 @@ VnResult RemountClip(const ReadContext& read, const SelectionHistory& history, T
     return hold && target ? HoldBeyondCut(p, c, *hold, target, firstNew, stop) : VN_OK;
 }
 
-VnResult ReplaceClip(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Continuation& c,
+// Track clips and live regions both have a fixed onset and an inherited
+// window. Remount the occurrence without reevaluating the parent's grid.
+bool FixedParent(const Instance& parent) {
+    const auto* config = Config(parent.node);
+    return parent.ref.kind == Kind::Track ||
+        (parent.role == Role::Paragraph && Live(config) && config->mode == Mode::Blend);
+}
+
+VnResult ReplaceFixed(const ReadContext& read, const SelectionHistory& history, TreePlan& p, Continuation& c,
                      Service& service, const Instance& previous, bool incremental = false) {
     const auto* anchor = GetAnchor(c, previous.id);
     if (!anchor) return VN_STALE_HANDLE;
-    ClipPreview clip{previous.parent, anchor->edge, anchor->entry, previous.hardEnd};
+    FixedPlacement clip{previous.parent, anchor->edge, anchor->entry, previous.hardEnd};
+    clip.row = previous.row;
     const auto keepFades = [&](const auto& gains) {
         for (const auto& gain : gains)
             if (!gain.transition && gain.owner.owner == previous.parent) clip.fades.push_back(gain);
@@ -1408,10 +1418,10 @@ VnResult ReplaceClip(const ReadContext& read, const SelectionHistory& history, T
     if (!anchor->source) keepFades(anchor->inherited);
     else for (const auto& leaf : p.leaves)
         if (leaf.need.instance == previous.id) keepFades(leaf.gains);
-    return RemountClip(read, history, p, c, service, clip, previous.id, incremental);
+    return RemountFixed(read, history, p, c, service, clip, previous.id, incremental);
 }
 
-VnResult ReconsiderClips(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
+VnResult ReconsiderFixed(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
                          Continuation& c, const Motive& motive) {
     auto service = motive.service;
     service.now = std::max({service.now, motive.due,
@@ -1429,7 +1439,7 @@ VnResult ReconsiderClips(const ReadContext& read, const SelectionHistory& histor
         else {
             if (i.ref.kind != Kind::Container || i.entry < Limit(service.now)) continue;
             const auto parent = Find(p, i.parent);
-            if (parent == p.instances.end() || parent->ref.kind != Kind::Track) continue;
+            if (parent == p.instances.end() || !FixedParent(*parent)) continue;
             index = targets.size();
             targets.push_back({i.id, false});
         }
@@ -1438,7 +1448,7 @@ VnResult ReconsiderClips(const ReadContext& read, const SelectionHistory& histor
         if (target.changed) continue;
         if (const auto rc = PendingChoiceChanged(read, p, c, i, target.changed); rc != VN_OK) return rc;
     }
-    std::vector<ClipPreview> silent;
+    std::vector<FixedPlacement> silent;
     for (const auto& clip : c.emptyClips) {
         if (clip.entry.frame < Limit(service.now)) continue;
         bool changed = false;
@@ -1449,10 +1459,10 @@ VnResult ReconsiderClips(const ReadContext& read, const SelectionHistory& histor
         if (!target.changed) continue;
         const auto i = Find(p, target.id);
         if (i == p.instances.end()) continue;
-        if (const auto rc = ReplaceClip(read, history, p, c, service, *i); rc != VN_OK) return rc;
+        if (const auto rc = ReplaceFixed(read, history, p, c, service, *i); rc != VN_OK) return rc;
     }
     for (const auto& clip : silent)
-        if (const auto rc = RemountClip(read, history, p, c, service, clip, 0); rc != VN_OK) return rc;
+        if (const auto rc = RemountFixed(read, history, p, c, service, clip, 0); rc != VN_OK) return rc;
     return VN_OK;
 }
 
@@ -1694,8 +1704,8 @@ VnResult Respond(const ReadContext& read, const SelectionHistory& history, TreeP
 VnResult detail::ContinueTarget(const ReadContext& read, const SelectionHistory& history, TreePlan& p,
                                 Continuation& c, Service& service, bool incremental) {
     const auto pending = std::move(c.pendingTarget);
-    if (const auto* fixed = std::get_if<Continuation::ClipResume>(&pending->placement))
-        return RemountClip(read, history, p, c, service, fixed->clip, 0, incremental, pending.get());
+    if (const auto* fixed = std::get_if<Continuation::FixedResume>(&pending->placement))
+        return RemountFixed(read, history, p, c, service, fixed->clip, 0, incremental, pending.get());
     const auto& live = std::get<Continuation::LiveResume>(pending->placement);
     const auto owner = Find(p, live.previous.attempt.op.owner);
     if (owner == p.instances.end()) return VN_OK;
@@ -1708,8 +1718,8 @@ VnResult detail::RewindDraw(const ReadContext& read, const SelectionHistory& his
          child = Find(p, child->parent)) {
         const auto parent = Find(p, child->parent);
         if (parent == p.instances.end()) break;
-        if (parent->ref.kind == Kind::Track)
-            return ReplaceClip(read, history, p, c, service, *child, incremental);
+        if (FixedParent(*parent))
+            return ReplaceFixed(read, history, p, c, service, *child, incremental);
         const auto* config = Config(parent->node);
         if (!parent->schedulesRows && !(Live(config) && config->mode == Mode::Match)) continue;
         const auto seam = std::find_if(p.changes.begin(), p.changes.end(), [&](const auto& change) {
@@ -1819,7 +1829,8 @@ static VnResult ProjectSource(const ReadContext& read, const TreePlan& plan, con
         const auto rc = FollowPitch(read, history, next, *c, motive, boundary);
         if (rc != VN_OK) return rc;
     }
-    return detail::Grow(read, history, next, *c, motive.service);
+    auto budget = motive.service;
+    return detail::Grow(read, history, next, *c, budget);
 }
 
 VnResult AdvanceSource(const ReadContext& read, const TreePlan& plan, const Motive& motive,
@@ -1853,7 +1864,7 @@ VnResult Reconcile(const ReadContext& read, const TreePlan& plan, const Motive& 
         if (rc != VN_OK) return rc;
     }
     if (motive.listeners.empty()) {
-        if (const auto rc = ReconsiderClips(read, history, next, *c, motive); rc != VN_OK) return rc;
+        if (const auto rc = ReconsiderFixed(read, history, next, *c, motive); rc != VN_OK) return rc;
     }
     if (const auto rc = ResolveBlendExits(read, history, next, *c, motive.service); rc != VN_OK) return rc;
     const auto status = detail::FinishPlanning(read, history, next, motive.service, std::move(c));
@@ -2164,26 +2175,26 @@ static VnResult RebuildPending(const ReadContext& read, const TreePlan& plan, Se
             }
         }
     }
-    // A future clip inside an already running track has a fixed anchor.
+    // Future clips and regions inside a running parent have a fixed anchor.
     // Rebuild only that occurrence, keeping its crop and inherited curves.
     for (const auto& i : plan.instances) {
         if (!i.parent || i.actualStart != forever || Find(next, i.id) == next.instances.end()) continue;
         const auto parent = Find(plan, i.parent);
-        if (parent == plan.instances.end() || parent->ref.kind != Kind::Track) continue;
+        if (parent == plan.instances.end() || !FixedParent(*parent)) continue;
         if (std::none_of(changed.begin(), changed.end(), [&](InstanceId id) { return Under(plan, id, i.id); }))
             continue;
-        if (const auto rc = ReplaceClip(read, history, next, *c, service, i); rc != VN_OK) return rc;
+        if (const auto rc = ReplaceFixed(read, history, next, *c, service, i); rc != VN_OK) return rc;
     }
     if ((!choices || QueueSelectionChanged(plan, history)) && !c->queues.empty()) {
         if (const auto rc = Grow(read, history, next, *c, service, true); rc != VN_OK) return rc;
     }
     if (!choices) {
-        std::vector<ClipPreview> pending;
+        std::vector<FixedPlacement> pending;
         for (const auto& clip : c->emptyClips)
             if (clip.entry.frame >= Limit(service.now) && !Retained(*c, clip.parent) &&
                 RevisionChanged(read, clip.grids)) pending.push_back(clip);
         for (const auto& clip : pending)
-            if (const auto rc = RemountClip(read, history, next, *c, service, clip, 0); rc != VN_OK) return rc;
+            if (const auto rc = RemountFixed(read, history, next, *c, service, clip, 0); rc != VN_OK) return rc;
         if (const auto rc = ResolveBlendExits(read, history, next, *c, service); rc != VN_OK) return rc;
     }
     if (const auto rc = FinishPlanning(read, history, next, service, std::move(c)); rc != VN_OK) return rc;
