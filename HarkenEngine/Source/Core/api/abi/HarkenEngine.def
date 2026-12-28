@@ -24,6 +24,7 @@ EXPORTS
     Vn_CommitVoiceStart
     Vn_ConnectBusSend
     Vn_ControlMusicAction
+    Vn_ControlMusicActionV2
     Vn_CreateBus
     Vn_CreateEmitter
     Vn_CreateEmitterEx
@@ -43,6 +44,7 @@ EXPORTS
     Vn_LoadCurrentWorld
     Vn_LoadPack
     Vn_PostAction
+    Vn_PostActionAtPosition
     Vn_PostNamedResidentActionV1
     Vn_QueryAbiVersion
     Vn_QueryActionFiring

@@ -351,6 +351,7 @@ enum : std::uint16_t {
     kTraceCallRegisterResidentVorbis = 201,
     kTraceCallRemoved202 = 202,
     kTraceCallControlMusicAction = 203,
+    kTraceCallPreviewPlayExtended = 204, // positioned start or borrowed firing, followed by the legacy play payload
 };
 
 enum class TraceCurrentWorldImageTagV1 : std::uint32_t {

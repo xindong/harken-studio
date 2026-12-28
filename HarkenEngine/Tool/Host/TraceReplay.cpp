@@ -19,6 +19,7 @@
 #include "ActionAdmission.h"
 #include "Engine.h"       // internal: the null-backend pump (test-clock precedent)
 #include "ProjectGenerationTransaction.h"
+#include "PreviewMusicProject.h"
 #include "TraceCodec.h"
 #include "TraceFormat.h"
 #include "harken/core/CurrentWorldArtifact.h"
@@ -1215,7 +1216,14 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         result = Vn_CommitVoiceStart(handle);
         break;
     }
+    case harken::kTraceCallPreviewPlayExtended:
     case harken::kTraceCallPreviewPlayPlayable: {
+        const bool extended = callId == harken::kTraceCallPreviewPlayExtended;
+        const auto positioned = extended ? r.U32() : 0u;
+        const auto position = extended ? static_cast<std::int64_t>(r.U64()) : 0;
+        const auto firing = extended ? r.U64() : 0;
+        if (r.failed || positioned > 1 || (!positioned && position) ||
+            (extended && !positioned && !firing)) return 1;
         VnPreviewPlayPlayableDescV2 desc{};
         desc.structSize = r.U32();
         desc.playableKind = r.U32();
@@ -1228,8 +1236,10 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         const std::uint32_t returnedKind = r.U32();
         const VnPreviewPlayableHandle recordedHandle = r.U64();
         VnPreviewPlayableHandle replayedHandle = 0;
-        const VnPreviewResult replayed =
-            VnPreview_PlayPlayable(&desc, &replayedHandle);
+        if (r.failed || (firing && expected != VN_PREVIEW_OK)) return 1;
+        const VnPreviewResult replayed = positioned
+            ? VnPreview_PlayPlayableAtPosition(&desc, position, &replayedHandle)
+            : VnPreview_PlayPlayable(&desc, &replayedHandle);
         if (replayed != expected ||
             (expected == VN_PREVIEW_OK &&
              (returnedKind != desc.playableKind || recordedHandle == 0 ||
@@ -1249,6 +1259,11 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
                            entry.second == replayedHandle;
                 });
             if (duplicate != previewHandles.end()) return 1;
+            if (firing) {
+                VnActionFiringHandle borrowed = 0;
+                if (VnPreview_QueryPlayableFiring(replayedHandle, &borrowed) != VN_PREVIEW_OK ||
+                    !RememberActionFiringHandle(actionFiringHandles, firing, borrowed)) return 1;
+            }
             previewHandles.emplace_back(recordedHandle, replayedHandle);
         }
         result = static_cast<VnResult>(replayed);
@@ -3416,6 +3431,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
     if (r.Remaining() != 0) {
         const bool pairedCall =
             callId == harken::kTraceCallPreviewPlayPlayable ||
+            callId == harken::kTraceCallPreviewPlayExtended ||
             callId == harken::kTraceCallPostAction;
         if (!pairedCall ||
             r.Remaining() != harken::kTracePreviewPlayPairedTailBytes) {
@@ -3980,7 +3996,10 @@ int RunTraceReplay(int argc, char** argv) {
             const std::uint64_t recordedResult = rec.U64();
             harken::HistoricalContainerWorldViewV1 vintageOneInstall{};
             std::vector<harken::VariableDefinitionV1> vintageOneDefinitions;
-            harken::TraceCurrentWorldImage currentWorldImage;
+            const bool music = worldVintage == harken::kCurrentWorldBodyVintageV22;
+            auto musicImage = music ? std::make_shared<harken::TraceCurrentWorldImage>() : nullptr;
+            harken::TraceCurrentWorldImage ordinaryImage;
+            auto& currentWorldImage = music ? *musicImage : ordinaryImage;
             const harken::ContainerWorldInstallViewV1* install = nullptr;
             const harken::HistoricalContainerWorldViewV1* replay = nullptr;
             bool paired = false;
@@ -4061,10 +4080,11 @@ int RunTraceReplay(int argc, char** argv) {
                         rec.failed = true;
                     }
                 }
-            } else if (harken::IsReadableCurrentWorldBodyVintage(worldVintage)) {
+            } else if (music || harken::IsReadableCurrentWorldBodyVintage(worldVintage)) {
                 const std::size_t rest = rec.Remaining();
                 const std::uint8_t* restBytes = rec.Bytes(rest);
-                const auto mode = encoding == 0
+                const auto mode = music ? harken::CurrentWorldDecodeMode::StrictPackPartition
+                                : encoding == 0
                     ? harken::CurrentWorldDecodeMode::StrictArtifact
                     : harken::CurrentWorldDecodeMode::ReplayCurrentAttempt;
                 if (restBytes == nullptr) {
@@ -4123,7 +4143,11 @@ int RunTraceReplay(int argc, char** argv) {
                 exitCode = 1;
                 break;
             }
-            if (!harken::IsReadableCurrentWorldBodyVintage(worldVintage)) {
+            if (music && (!paired || encoding != 0)) {
+                exitCode = 1;
+                break;
+            }
+            if (!music && !harken::IsReadableCurrentWorldBodyVintage(worldVintage)) {
                 if (replay == nullptr) {
                     exitCode = 1;
                     break;
@@ -4190,6 +4214,13 @@ int RunTraceReplay(int argc, char** argv) {
                 }
                 view.compiledWorld = *install;
                 view.prospective = &recordedPreparedTopology.view;
+                harken::PreviewMusicProject project;
+                const bool bindMedia = music || harken::PreviewMusicProject::Active(*engine);
+                if (bindMedia && project.Prepare(*engine, musicImage, view.ownerId) != VN_PREVIEW_PREPARE_OK) {
+                    exitCode = 1;
+                    break;
+                }
+                if (music) view.musicBody = &project;
                 harken::PreparedProjectGenerationV1 prepared;
                 const harken::ProjectGenerationPrepareResultV1 preparedResult =
                     harken::PrepareProjectGenerationV1(*engine, view, prepared);
@@ -4198,8 +4229,16 @@ int RunTraceReplay(int argc, char** argv) {
                     exitCode = 1;
                     break;
                 }
+                harken::PackTable::RetiredReplace media{};
+                if (bindMedia && project.Bind(*engine, media) != VN_PREVIEW_COMMIT_OK) {
+                    harken::CancelPreparedProjectGenerationV1(*engine, std::move(prepared));
+                    exitCode = 1;
+                    break;
+                }
                 const harken::ProjectGenerationCommitResultV1 committed =
                     harken::CommitPreparedProjectGenerationV1(*engine, prepared);
+                if (bindMedia) project.Finish(*engine, media,
+                    committed.status == harken::ProjectGenerationCommitStatusV1::Ok);
                 if (committed.status != harken::ProjectGenerationCommitStatusV1::Ok) {
                     harken::CancelPreparedProjectGenerationV1(
                         *engine, std::move(prepared));

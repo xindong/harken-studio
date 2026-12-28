@@ -7,6 +7,7 @@ runtime export, managed API, and ordinary Remote surfaces. Status values are app
 
 | Entry | Meaning |
 |---|---|
+| `VnPreview_PlayPlayableAtPosition` | Starts a Sound at a PCM frame or a V22 Track or Segment relative to Entry. |
 | `VnPreview_PlayPlayable` | Starts a typed Sound, Container, Track or Segment from the current project. |
 | `VnPreview_QueryPlayableFiring` | Borrows a live V22 audition's firing for ordinary music control or Sound seek. Preview retains ownership. |
 | `VnPreview_ResetPlayable` | Resets the selected Container's playback history. |

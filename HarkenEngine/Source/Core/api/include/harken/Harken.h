@@ -2571,6 +2571,13 @@ typedef struct VnActionStepResult {
  * VN_STALE_HANDLE, never a fallback to the default context. */
 VnResult Vn_PostAction(const VnPostActionDesc* desc,
                        VnActionFiringHandle* outFiring);
+
+/* Start an immediate Play at the requested frame without rendering a prefix.
+ * Segment and Track use signed mix frames relative to Entry. Sound uses
+ * nonnegative source PCM frames. The end is exclusive, even for loops.
+ * Containers and Actions without a single immediate Play have no single cursor. */
+VnResult Vn_PostActionAtPosition(const VnPostActionDesc* desc, int64_t positionFrame,
+                                  VnActionFiringHandle* outFiring);
 VnResult Vn_StopActionFiring(VnActionFiringHandle firing, uint32_t fadeMs);
 VnResult Vn_QueryActionFiring(VnActionFiringHandle firing,
                               VnActionFiringInfo* outInfo);
@@ -2716,6 +2723,34 @@ typedef struct VnMusicActionStatusV1 {
  * a control. Query again to observe completion or an asynchronous failure. */
 VnResult Vn_ControlMusicAction(const VnMusicActionControlV1* desc,
                                VnMusicActionStatusV1* outStatus);
+
+/* The V2 cursor is in mix frames relative to Entry. Pickup frames are
+ * negative. Query, seek and Vn_PostActionAtPosition use the same origin.
+ * V1 retains its unsigned offset from the beginning of the pickup. */
+typedef struct VnMusicActionControlV2 {
+    uint32_t structSize;
+    VnMusicActionCommand command;
+    VnActionFiringHandle firing;
+    int64_t positionFrame;
+} VnMusicActionControlV2;
+
+/* The position and generation describe the first authored music root.
+ * A pending control has one effective mix frame across all affected roots. */
+typedef struct VnMusicActionStatusV2 {
+    uint32_t structSize;
+    VnMusicActionState state;
+    VnActionFiringHandle firing;
+    uint64_t transportGeneration;
+    int64_t positionFrame;
+    uint64_t effectiveMixFrame;
+    uint32_t rootCount;
+    uint32_t mixRate;
+    VnResult result;
+    uint32_t reserved0;
+} VnMusicActionStatusV2;
+
+VnResult Vn_ControlMusicActionV2(const VnMusicActionControlV2* desc,
+                                 VnMusicActionStatusV2* outStatus);
 
 /* Atomically stops all logical voices in the engine. Pending-start and parked
  * voices end immediately, and live voices stop with fadeMs. The command batch is

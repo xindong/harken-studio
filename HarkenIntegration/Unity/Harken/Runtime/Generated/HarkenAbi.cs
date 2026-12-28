@@ -1369,6 +1369,22 @@ namespace Harken
             Off(f, "VnMediaSourceResolverV1", "userData", Marshal.OffsetOf<VnMediaSourceResolverV1>("userData"), 8);
             Off(f, "VnMediaSourceResolverV1", "resolve", Marshal.OffsetOf<VnMediaSourceResolverV1>("resolve"), 16);
             Off(f, "VnMediaSourceResolverV1", "release", Marshal.OffsetOf<VnMediaSourceResolverV1>("release"), 24);
+            Size(f, "VnMusicActionControlV2", Marshal.SizeOf<VnMusicActionControlV2>(), 24);
+            Off(f, "VnMusicActionControlV2", "structSize", Marshal.OffsetOf<VnMusicActionControlV2>("structSize"), 0);
+            Off(f, "VnMusicActionControlV2", "command", Marshal.OffsetOf<VnMusicActionControlV2>("command"), 4);
+            Off(f, "VnMusicActionControlV2", "firing", Marshal.OffsetOf<VnMusicActionControlV2>("firing"), 8);
+            Off(f, "VnMusicActionControlV2", "positionFrame", Marshal.OffsetOf<VnMusicActionControlV2>("positionFrame"), 16);
+            Size(f, "VnMusicActionStatusV2", Marshal.SizeOf<VnMusicActionStatusV2>(), 56);
+            Off(f, "VnMusicActionStatusV2", "structSize", Marshal.OffsetOf<VnMusicActionStatusV2>("structSize"), 0);
+            Off(f, "VnMusicActionStatusV2", "state", Marshal.OffsetOf<VnMusicActionStatusV2>("state"), 4);
+            Off(f, "VnMusicActionStatusV2", "firing", Marshal.OffsetOf<VnMusicActionStatusV2>("firing"), 8);
+            Off(f, "VnMusicActionStatusV2", "transportGeneration", Marshal.OffsetOf<VnMusicActionStatusV2>("transportGeneration"), 16);
+            Off(f, "VnMusicActionStatusV2", "positionFrame", Marshal.OffsetOf<VnMusicActionStatusV2>("positionFrame"), 24);
+            Off(f, "VnMusicActionStatusV2", "effectiveMixFrame", Marshal.OffsetOf<VnMusicActionStatusV2>("effectiveMixFrame"), 32);
+            Off(f, "VnMusicActionStatusV2", "rootCount", Marshal.OffsetOf<VnMusicActionStatusV2>("rootCount"), 40);
+            Off(f, "VnMusicActionStatusV2", "mixRate", Marshal.OffsetOf<VnMusicActionStatusV2>("mixRate"), 44);
+            Off(f, "VnMusicActionStatusV2", "result", Marshal.OffsetOf<VnMusicActionStatusV2>("result"), 48);
+            Off(f, "VnMusicActionStatusV2", "reserved0", Marshal.OffsetOf<VnMusicActionStatusV2>("reserved0"), 52);
             return f;
         }
 

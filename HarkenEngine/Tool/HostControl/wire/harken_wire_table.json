@@ -9097,6 +9097,70 @@
           }
         ]
       ]
+    },
+    "VnMusicActionControlV2": {
+      "fields": [
+        [
+          "structSize",
+          "u32"
+        ],
+        [
+          "command",
+          "u32"
+        ],
+        [
+          "firing",
+          "u64"
+        ],
+        [
+          "positionFrame",
+          "i64"
+        ]
+      ]
+    },
+    "VnMusicActionStatusV2": {
+      "fields": [
+        [
+          "structSize",
+          "u32"
+        ],
+        [
+          "state",
+          "u32"
+        ],
+        [
+          "firing",
+          "u64"
+        ],
+        [
+          "transportGeneration",
+          "u64"
+        ],
+        [
+          "positionFrame",
+          "i64"
+        ],
+        [
+          "effectiveMixFrame",
+          "u64"
+        ],
+        [
+          "rootCount",
+          "u32"
+        ],
+        [
+          "mixRate",
+          "u32"
+        ],
+        [
+          "result",
+          "i32"
+        ],
+        [
+          "reserved0",
+          "u32"
+        ]
+      ]
     }
   },
   "functions": [
@@ -12907,6 +12971,71 @@
           "ctype": "const VnMediaSourceResolverV1*",
           "wire": "desc",
           "type": "VnMediaSourceResolverV1"
+        }
+      ]
+    },
+    {
+      "opcode": 200,
+      "name": "Vn_PostActionAtPosition",
+      "policy": "mirror",
+      "params": [
+        {
+          "name": "desc",
+          "ctype": "const VnPostActionDesc*",
+          "wire": "postactiondesc",
+          "type": "VnPostActionDesc"
+        },
+        {
+          "name": "positionFrame",
+          "ctype": "int64_t",
+          "wire": "i64"
+        },
+        {
+          "name": "outFiring",
+          "ctype": "VnActionFiringHandle*",
+          "wire": "out"
+        }
+      ]
+    },
+    {
+      "opcode": 201,
+      "name": "Vn_ControlMusicActionV2",
+      "policy": "mirror",
+      "params": [
+        {
+          "name": "desc",
+          "ctype": "const VnMusicActionControlV2*",
+          "wire": "desc",
+          "type": "VnMusicActionControlV2"
+        },
+        {
+          "name": "outStatus",
+          "ctype": "VnMusicActionStatusV2*",
+          "wire": "outstruct",
+          "type": "VnMusicActionStatusV2"
+        }
+      ]
+    },
+    {
+      "name": "VnPreview_PlayPlayableAtPosition",
+      "note": "Development preview; process-local, no remote opcode.",
+      "returnType": "VnPreviewResult",
+      "params": [
+        {
+          "name": "desc",
+          "ctype": "const VnPreviewPlayPlayableDescV2*",
+          "wire": "desc",
+          "type": "VnPreviewPlayPlayableDescV2"
+        },
+        {
+          "name": "positionFrame",
+          "ctype": "int64_t",
+          "wire": "i64"
+        },
+        {
+          "name": "outHandle",
+          "ctype": "VnPreviewPlayableHandle*",
+          "wire": "out"
         }
       ]
     }

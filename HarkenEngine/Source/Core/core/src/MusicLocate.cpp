@@ -135,6 +135,25 @@ VnResult SetBounds(Draft& d, const Bounds& b, U32 rate) noexcept {
     return VN_OK;
 }
 
+VnResult SetTimelineBounds(Draft& d, U32 rate) noexcept {
+    const auto& view = *d.node.program;
+    const auto& node = *d.node.handle;
+    if (d.ref.kind == Kind::Segment) {
+        if (node.detail >= view.segments.size()) return VN_BAD_PACK;
+        d.segment = &view.segments[node.detail];
+        return SetBounds(d, d.segment->ticks, rate);
+    }
+    if (d.ref.kind == Kind::Track) {
+        if (node.detail >= view.tracks.size()) return VN_BAD_PACK;
+        const auto& track = view.tracks[node.detail];
+        if (!track.clips.Fits(view.clips.size())) return VN_BAD_PACK;
+        const auto* bounds = InheritedBounds(d);
+        if (!bounds && track.ownBounds < view.trackBounds.size()) bounds = &view.trackBounds[track.ownBounds];
+        return bounds ? SetBounds(d, *bounds, rate) : VN_BAD_PACK;
+    }
+    return VN_CAPABILITY_UNAVAILABLE;
+}
+
 void Continuous(Draft& d, EndKind end = EndKind::Continuous) noexcept {
     d.exit = d.tail = {INT64_MAX};
     d.end = end;
@@ -204,19 +223,8 @@ VnResult Initialize(const ReadContext& latest, const Identity& id, const Selecti
     const auto& view = *d.node.program;
     const auto& node = *d.node.handle;
     if (!node.children.Fits(view.children.size())) return VN_BAD_PACK;
-    if (d.ref.kind == Kind::Segment) {
-        if (node.detail >= view.segments.size()) return VN_BAD_PACK;
-        d.segment = &view.segments[node.detail];
-        return SetBounds(d, d.segment->ticks, read.mixRate);
-    }
-    if (d.ref.kind == Kind::Track) {
-        if (node.detail >= view.tracks.size()) return VN_BAD_PACK;
-        const auto& track = view.tracks[node.detail];
-        if (!track.clips.Fits(view.clips.size())) return VN_BAD_PACK;
-        const auto* bounds = InheritedBounds(d);
-        if (!bounds && track.ownBounds < view.trackBounds.size()) bounds = &view.trackBounds[track.ownBounds];
-        return bounds ? SetBounds(d, *bounds, read.mixRate) : VN_BAD_PACK;
-    }
+    if (d.ref.kind == Kind::Segment || d.ref.kind == Kind::Track)
+        return SetTimelineBounds(d, read.mixRate);
     const auto* config = Config(d.node);
     if (!config || !config->rows.Fits(view.rows.size())) return VN_BAD_PACK;
     if (config->mode == Mode::Match || config->mode == Mode::Blend) {
@@ -1319,6 +1327,19 @@ VnResult detail::LocateFresh(const ReadContext& read, const Locate& request, con
     const auto rc = CompleteLocate(read, history, layout, candidate);
     if (rc == VN_OK) out = std::move(candidate);
     return rc;
+}
+
+VnResult TimelineBounds(const ResolvedNode& node, U32 rate, I64& start, I64& end) noexcept {
+    if (!node || !rate) return VN_INVALID_ARG;
+    detail::Draft root;
+    root.node = node;
+    root.ref = node.handle->self;
+    root.isolated = node.segmentContext;
+    const auto result = detail::SetTimelineBounds(root, rate);
+    if (result != VN_OK) return result;
+    start = root.start.frame;
+    end = root.tail.frame;
+    return VN_OK;
 }
 
 VnResult LocateAt(const ReadContext& read, const Locate& request, const SelectionHistory& history,

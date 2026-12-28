@@ -1566,7 +1566,9 @@
           "VnPackExternalMediaRowV1",
           "VnPackExternalMediaInspectDescV1",
           "VnPackExternalMediaInspectReportV1",
-          "VnMediaSourceResolverV1"
+          "VnMediaSourceResolverV1",
+          "VnMusicActionControlV2",
+          "VnMusicActionStatusV2"
         ]
       },
       "defines": {
@@ -6772,6 +6774,62 @@
             }
           ],
           "returnType": "VnResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "core",
+          "name": "Vn_PostActionAtPosition",
+          "parameters": [
+            {
+              "ctype": "const VnPostActionDesc*",
+              "name": "desc"
+            },
+            {
+              "ctype": "int64_t",
+              "name": "positionFrame"
+            },
+            {
+              "ctype": "VnActionFiringHandle*",
+              "name": "outFiring"
+            }
+          ],
+          "returnType": "VnResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "core",
+          "name": "Vn_ControlMusicActionV2",
+          "parameters": [
+            {
+              "ctype": "const VnMusicActionControlV2*",
+              "name": "desc"
+            },
+            {
+              "ctype": "VnMusicActionStatusV2*",
+              "name": "outStatus"
+            }
+          ],
+          "returnType": "VnResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "development",
+          "name": "VnPreview_PlayPlayableAtPosition",
+          "parameters": [
+            {
+              "ctype": "const VnPreviewPlayPlayableDescV2*",
+              "name": "desc"
+            },
+            {
+              "ctype": "int64_t",
+              "name": "positionFrame"
+            },
+            {
+              "ctype": "VnPreviewPlayableHandle*",
+              "name": "outHandle"
+            }
+          ],
+          "returnType": "VnPreviewResult"
         }
       ],
       "monitorRecordEnvelope": [
@@ -6969,6 +7027,7 @@
         "VnPreview_HasPlayableConsumers",
         "VnPreview_HasWorldGeneration",
         "VnPreview_PlayPlayable",
+        "VnPreview_PlayPlayableAtPosition",
         "VnPreview_PlayVoiceRaw",
         "VnPreview_PrepareProject",
         "VnPreview_PrepareProjectV2",
@@ -7019,6 +7078,7 @@
         "Vn_CommitVoiceStart",
         "Vn_ConnectBusSend",
         "Vn_ControlMusicAction",
+        "Vn_ControlMusicActionV2",
         "Vn_CreateBus",
         "Vn_CreateEmitter",
         "Vn_CreateEmitterEx",
@@ -7062,6 +7122,7 @@
         "Vn_MonitorStopCapture",
         "Vn_MonitorValidateCapturePlan",
         "Vn_PostAction",
+        "Vn_PostActionAtPosition",
         "Vn_PostNamedResidentActionV1",
         "Vn_QueryAbiVersion",
         "Vn_QueryActionFiring",
@@ -19295,6 +19356,53 @@
           ],
           "size": 24
         },
+        "VnMusicActionControlV2": {
+          "alignment": 8,
+          "edition": "core",
+          "fields": [
+            {
+              "alignment": 4,
+              "name": "structSize",
+              "offset": 0,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "command",
+              "offset": 4,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 8,
+              "name": "firing",
+              "offset": 8,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "positionFrame",
+              "offset": 16,
+              "shape": {
+                "kind": "scalar",
+                "type": "i64"
+              },
+              "size": 8
+            }
+          ],
+          "size": 24
+        },
         "VnMusicActionStatusV1": {
           "alignment": 8,
           "edition": "core",
@@ -19346,6 +19454,113 @@
               "shape": {
                 "kind": "scalar",
                 "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "effectiveMixFrame",
+              "offset": 32,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 4,
+              "name": "rootCount",
+              "offset": 40,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "mixRate",
+              "offset": 44,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "result",
+              "offset": 48,
+              "shape": {
+                "kind": "scalar",
+                "type": "i32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "reserved0",
+              "offset": 52,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            }
+          ],
+          "size": 56
+        },
+        "VnMusicActionStatusV2": {
+          "alignment": 8,
+          "edition": "core",
+          "fields": [
+            {
+              "alignment": 4,
+              "name": "structSize",
+              "offset": 0,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "state",
+              "offset": 4,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 8,
+              "name": "firing",
+              "offset": 8,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "transportGeneration",
+              "offset": 16,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "positionFrame",
+              "offset": 24,
+              "shape": {
+                "kind": "scalar",
+                "type": "i64"
               },
               "size": 8
             },
@@ -28303,7 +28518,25 @@
             "source": "default",
             "unknownSize": "reject"
           },
+          "VnMusicActionControlV2": {
+            "acceptedSizes": [
+              24
+            ],
+            "currentSize": 24,
+            "mode": "exact-current",
+            "source": "default",
+            "unknownSize": "reject"
+          },
           "VnMusicActionStatusV1": {
+            "acceptedSizes": [
+              56
+            ],
+            "currentSize": 56,
+            "mode": "exact-current",
+            "source": "default",
+            "unknownSize": "reject"
+          },
+          "VnMusicActionStatusV2": {
             "acceptedSizes": [
               56
             ],
@@ -28820,7 +29053,7 @@
       }
     }
   },
-  "contractSha256": "7a01ed0c1cb3c070c8e70ca87a1521e4518e1582d02f89aab985923c33e12961",
+  "contractSha256": "8c9bb22db5f84d57d95c6dfad1552737212da4ab8b03d569593cb5c886428c5f",
   "kind": "harken-contract-suite-manifest",
   "schemaVersion": 1
 }

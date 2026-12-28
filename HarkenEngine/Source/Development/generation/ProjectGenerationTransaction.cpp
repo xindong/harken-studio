@@ -1257,7 +1257,10 @@ ProjectGenerationCommitResultV1 CommitPreparedProjectGenerationV1(
         }
         if (liveIndex >= engine.projectGenerationInstallAckSideTable.size() ||
             !TraceRecorder::PrepareProjectGenerationTraceV1(engine, authoredTrace.view,
-                engine.variables.PreparedWorldInstallViewV1(prepared.worldImage_), traced, prepared.token_,
+                // VariableService owns the flattened controls, not the V22 music program.
+                prepared.compiledWorld_.sourceBodyVintage == kCurrentWorldBodyVintageV22
+                    ? prepared.compiledWorld_ : engine.variables.PreparedWorldInstallViewV1(prepared.worldImage_),
+                traced, prepared.token_,
                 prepared.publishedBusFingerprint_, prepared.compileTargetProfileFingerprint_,
                 prepared.publicationVintage_, &trace)) {
             engine.topologyPlans.Recycle(liveIndex);

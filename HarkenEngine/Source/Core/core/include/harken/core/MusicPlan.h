@@ -293,6 +293,9 @@ struct TreePlan {
     std::shared_ptr<const Continuation> continuation;
 };
 
+// Entry-relative bounds of a Segment or Track, without resolving its Clips.
+VnResult TimelineBounds(const ResolvedNode& node, U32 rate, I64& start, I64& end) noexcept;
+
 // These functions prepare a private candidate. On refusal the input plan
 // and committed history remain valid. Only ApplyReceipt commits a draw.
 VnResult LocateAt(const ReadContext&, const Locate&, const SelectionHistory&, TreePlan&) noexcept;

@@ -1230,7 +1230,7 @@ VnResult harken::detail::PostActionWithValidation(
     const VnPostActionDesc* desc, VnActionFiringHandle* outFiring,
     ActionAdmissionValidator validator, const void* context,
     bool journalCall, const MonitorRequestContext& request, monitor::RequestObservation* observation,
-    std::uint64_t ownerPackStableId) {
+    std::uint64_t ownerPackStableId, const std::int64_t* position) {
     try {
         if (outFiring == nullptr) {
             return VN_INVALID_ARG;
@@ -1271,8 +1271,9 @@ VnResult harken::detail::PostActionWithValidation(
         }
 
         const harken::VoiceManager::Batch voiceBatch(engine->voiceManager);
+        if (position) trace.MarkUnreplayable();
         const auto result = SubmitImmediateAction(engine, desc, outFiring, validator, context,
-                                                  request, ownerPackStableId, trace);
+                                                  request, ownerPackStableId, trace, position);
         if (result == VN_OK && !engine->runtimeRecreateRequired)
             engine->AcceptSourceCommandPublications();
         if (journalCall) {

@@ -92,6 +92,7 @@ struct ContainerPreparationContext {
     std::uint64_t startFrame = 0;
     std::uint64_t endFrame = UINT64_MAX;
     std::uint64_t sourceOffsetFrames = 0;
+    std::uint64_t soundStartFrame = 0;
     bool musicQueueExhausted = false;
     bool musicFromEntry = false;
     std::optional<std::uint64_t> originalReadFrame{};

@@ -151,7 +151,9 @@ struct EngineMusicLookup {
 // Only music trees materialized later inherit this firing's transport.
 struct DeferredMusicClock {
     std::uint64_t offset = 0, frozenAt = music::forever, controlAt = 0;
-    std::uint64_t generation = 1, position = 0;
+    std::uint64_t generation = 1;
+    std::int64_t position = 0;
+    bool fromEntry = false;
 };
 
 struct EngineMusicTree : EngineMusicSource {
@@ -175,6 +177,7 @@ struct EngineMusicTree : EngineMusicSource {
     std::uint64_t base = 0, through = 0, lastObserved = 0;
     // Public positions count from the original downbeat's pickup, even after a seek.
     std::int64_t contentStart = 0;
+    std::int64_t contentEnd = INT64_MAX;
     std::uint64_t failureAt = music::forever;
     // A replacement is published before its effective frame. Earlier
     // starts still belong to this transport until their receipts arrive.
@@ -241,7 +244,8 @@ struct MusicSeekRoot {
 
 struct MusicSeekAction {
     VnActionFiringHandle firing{};
-    std::uint64_t position = 0;
+    std::int64_t position = 0;
+    bool fromEntry = false;
     std::vector<MusicSeekRoot> roots;
     VnResult admission = VN_OK;
 };

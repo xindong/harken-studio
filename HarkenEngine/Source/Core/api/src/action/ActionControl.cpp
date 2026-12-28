@@ -42,10 +42,11 @@ static VnResult PostActionObserved(const VnPostActionDesc* desc,
                        VnActionFiringHandle* outFiring,
                        const harken::MonitorRequestContext& request,
                        harken::monitor::RequestObservation* observation,
-                       harken::detail::ActionAdmissionValidator validator, const void* context, std::uint64_t ownerPackStableId) {
+                       harken::detail::ActionAdmissionValidator validator, const void* context, std::uint64_t ownerPackStableId,
+                       const int64_t* position) {
     if (harken::detail::CanonicalSetMutationBlocked()) { return VN_IN_USE; }
     return harken::detail::PostActionWithValidation(
-        desc, outFiring, validator, context, true, request, observation, ownerPackStableId);
+        desc, outFiring, validator, context, true, request, observation, ownerPackStableId, position);
 }
 
 static VnResult StopActionObserved(VnActionFiringHandle firing,
@@ -838,7 +839,7 @@ VnResult StopAll(uint32_t fadeMs) {
 static VnResult PostWithMonitor(const VnPostActionDesc* desc, VnActionFiringHandle* outFiring,
     harken::detail::ActionAdmissionValidator validator, const void* context,
     uint64_t expectedInit = 0, uint64_t expectedRevision = 0, uint64_t ownerPackStableId = 0,
-    VnPackHandle expectedOwnerHandle = 0) {
+    VnPackHandle expectedOwnerHandle = 0, const int64_t* position = nullptr) {
     return harken::detail::InvokeApi([&]() -> VnResult {
     const auto request = harken::detail::BeginMonitorRequest(
         harken::MonitorRequestOrigin::NativeAPI, harken::monitor::kOperationPostAction);
@@ -851,7 +852,7 @@ static VnResult PostWithMonitor(const VnPostActionDesc* desc, VnActionFiringHand
         (!current || current->initHandle != expectedInit || current->ledger.setRevision != expectedRevision ||
          !owner || owner->handle != expectedOwnerHandle);
     const auto result = harken::detail::NormalizeApiResult(superseded ? VN_STALE_HANDLE :
-        PostActionObserved(desc, outFiring, request, &observation, validator, context, ownerPackStableId));
+        PostActionObserved(desc, outFiring, request, &observation, validator, context, ownerPackStableId, position));
     const bool readable = desc && desc->structSize == sizeof(*desc);
     harken::monitor::ObserveOperation(harken::monitor::kOperationPostAction, result,
         harken::monitor::kEntityAction, readable ? desc->actionId : VnObjectId{},
@@ -868,8 +869,8 @@ static VnResult PostWithMonitor(const VnPostActionDesc* desc, VnActionFiringHand
     });
 }
 
-VnResult PostAction(const VnPostActionDesc* desc, VnActionFiringHandle* outFiring) {
-    return PostWithMonitor(desc, outFiring, nullptr, nullptr);
+VnResult PostAction(const VnPostActionDesc* desc, VnActionFiringHandle* outFiring, const int64_t* position) {
+    return PostWithMonitor(desc, outFiring, nullptr, nullptr, 0, 0, 0, 0, position);
 }
 
 VnResult PostNamedResidentActionV1(const VnNamedResidentPostV1* desc, uint64_t* outFiring) {

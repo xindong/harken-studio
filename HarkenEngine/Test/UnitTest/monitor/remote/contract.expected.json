@@ -8,7 +8,7 @@
   "nonceBytes": 32,
   "spkiBytes": 32,
   "messageCounterStart": 1,
-  "wireOpcodeCount": 114,
+  "wireOpcodeCount": 116,
   "monitorFunctionCount": 21,
   "statuses": {
     "disabled": "VN_OK",

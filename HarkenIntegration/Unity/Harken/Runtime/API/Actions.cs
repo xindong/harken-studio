@@ -82,6 +82,20 @@ namespace Harken
             return HarkenNative.Vn_ControlMusicAction(in desc, ref status);
         }
 
+        /// <summary>Use mix frames relative to Entry. The pickup has negative positions.</summary>
+        public VnResult ControlMusicAtEntry(VnMusicActionCommand command,
+            out VnMusicActionStatusV2 status, long positionFrame = 0)
+        {
+            VnMusicActionControlV2 desc = default;
+            desc.structSize = (uint)Marshal.SizeOf<VnMusicActionControlV2>();
+            desc.command = (uint)command;
+            desc.firing = Handle;
+            desc.positionFrame = positionFrame;
+            status = default;
+            status.structSize = (uint)Marshal.SizeOf<VnMusicActionStatusV2>();
+            return HarkenNative.Vn_ControlMusicActionV2(in desc, ref status);
+        }
+
         public VnResult Query(out VnActionFiringInfo info)
         {
             info = default;
@@ -141,6 +155,25 @@ namespace Harken
 
     public static class Actions
     {
+        /// <summary>Start a single immediate Play at a signed Entry-relative mix frame
+        /// for music, or a nonnegative source PCM frame for a Sound.</summary>
+        public static unsafe VnResult PostAtPosition(VnObjectId actionId, Emitter emitter,
+            long positionFrame, out ActionFiring firing, ulong callerSeed = 0)
+        {
+            firing = default;
+            // An ID alone cannot disambiguate language-specific owners.
+            if (NameTable.LanguageSession != null && NameTable.FindAction(actionId, out _) == VnResult.VN_OK)
+                return VnResult.VN_CAPABILITY_UNAVAILABLE;
+            VnPostActionDesc desc = default;
+            desc.structSize = (uint)sizeof(VnPostActionDesc);
+            desc.actionId = actionId;
+            desc.emitter = emitter.Handle;
+            desc.callerSeed = callerSeed;
+            var result = HarkenNative.Vn_PostActionAtPosition(in desc, positionFrame, out ulong handle);
+            firing = new ActionFiring(handle);
+            return result;
+        }
+
         public static VnResult Post(VnObjectId actionId, Emitter emitter,
                                     out ActionFiring firing)
             => Post(actionId, emitter, 0, out firing);

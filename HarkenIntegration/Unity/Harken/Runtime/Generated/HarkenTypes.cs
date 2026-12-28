@@ -2720,4 +2720,28 @@ namespace Harken
     public IntPtr release;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VnMusicActionControlV2
+    {
+    public uint structSize;
+    public uint command;
+    public ulong firing;
+    public long positionFrame;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VnMusicActionStatusV2
+    {
+    public uint structSize;
+    public uint state;
+    public ulong firing;
+    public ulong transportGeneration;
+    public long positionFrame;
+    public ulong effectiveMixFrame;
+    public uint rootCount;
+    public uint mixRate;
+    public int result;
+    public uint reserved0;
+    }
+
 }

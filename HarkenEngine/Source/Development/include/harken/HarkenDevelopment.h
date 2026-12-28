@@ -2688,6 +2688,12 @@ typedef struct VnPreviewPlaybackPathV2 {
 VnPreviewResult VnPreview_PlayPlayable(
     const VnPreviewPlayPlayableDescV2* desc,
     VnPreviewPlayableHandle* outHandle);
+
+/* Same frame origin as Vn_PostActionAtPosition. A Container has no timeline. */
+VnPreviewResult VnPreview_PlayPlayableAtPosition(
+    const VnPreviewPlayPlayableDescV2* desc, int64_t positionFrame,
+    VnPreviewPlayableHandle* outHandle);
+
 /* Logic thread. Borrow the active firing of a direct V22 audition for
  * Vn_ControlMusicAction or Vn_SeekActionFiring. Preview owns and releases
  * the firing. Never release it or reuse it after stop or retirement.
