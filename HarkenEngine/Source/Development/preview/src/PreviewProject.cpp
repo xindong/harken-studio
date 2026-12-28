@@ -40,7 +40,7 @@ std::uint64_t PreviewMusicProject::WorldGeneration(const Engine& engine, std::ui
 
 PlayableStartResult PreviewMusicProject::Submit(Engine& engine, PlayableKindV1 kind, VnObjectId id,
     VnEmitterHandle emitter, const MonitorRequestContext& request, ActionOpcodeV1 opcode,
-    const std::int64_t* position) {
+    const std::int64_t* position, VnActionFiringHandle* outFiring) {
     using Status = PlayableStartStatus;
     if (!CurrentWorldBusAdmissionIsOpenV1(engine, engine.variables.CurrentWorldGeneration()))
         return {Status::Backpressure};
@@ -97,6 +97,7 @@ PlayableStartResult PreviewMusicProject::Submit(Engine& engine, PlayableKindV1 k
         Vn_StopActionFiring(firing, 0);
         return {Status::Backpressure};
     }
+    if (outFiring) *outFiring = firing;
     return {Status::Accepted, step.producedPlayableInstance};
 }
 

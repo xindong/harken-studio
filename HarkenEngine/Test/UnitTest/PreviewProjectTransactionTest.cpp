@@ -325,6 +325,15 @@ TEST_F(PreviewProjectTransaction, MusicRootsWithoutActionsRetireBeforeReturningT
         VnPreviewPlayableHandle instance = 0;
         const auto before = host.Audible();
         ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayableAtPosition(&play, rate / 4, &instance));
+        VnActionFiringHandle borrowed = 0;
+        ASSERT_EQ(VN_PREVIEW_OK, VnPreview_QueryPlayableFiring(instance, &borrowed));
+        if (item.kind != Kind::Sound) {
+            VnMusicActionControlV2 query{sizeof(query), VN_MUSIC_ACTION_QUERY, borrowed, 0};
+            VnMusicActionStatusV2 state{};
+            state.structSize = sizeof(state);
+            ASSERT_EQ(VN_OK, Vn_ControlMusicActionV2(&query, &state));
+            EXPECT_EQ(rate / 4, state.positionFrame);
+        }
         ASSERT_NE(0u, instance);
         ASSERT_NO_FATAL_FAILURE(host.Render(160));
         EXPECT_EQ(item.kind == Kind::Sound ? rate * 3 / 4 : rate / 4, host.Audible() - before);

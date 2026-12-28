@@ -285,9 +285,10 @@ static VnPreviewResult PlayPlayable(
             return observation.Returned(VN_PREVIEW_INVALID_ARG);
         if (position && !music && kind != harken::PlayableKindV1::Sound)
             return observation.Returned(MapStart(harken::PlayableStartStatus::CapabilityUnavailable));
+        VnActionFiringHandle firing = 0;
         const auto result = music
             ? harken::PreviewMusicProject::Submit(*engine, kind, desc->stableId,
-                  desc->emitterHandle, request, harken::ActionOpcodeV1::Play, position)
+                  desc->emitterHandle, request, harken::ActionOpcodeV1::Play, position, &firing)
             : harken::StartCurrentPlayableByIdentity(kind, desc->stableId, desc->emitterHandle, request,
                   position ? static_cast<std::uint64_t>(*position) : 0);
         const VnPreviewResult mapped = MapStart(result.status);
@@ -297,13 +298,13 @@ static VnPreviewResult PlayPlayable(
             harken::detail::CaptureMonitorAcceptedRequest(
                 observation, VN_MONITOR_SUBJECT_PLAYABLE, result.instance);
         }
-        // The legacy trace record has no cursor field. Do not replay a
-        // positioned request as a normal start at the beginning.
+        // Direct auditions bypass PostAction journaling. Associate the firing
+        // with this exact instance before any subsequent controls.
         harken::RecordPreviewPlayPlayable(
-            position == nullptr, desc->structSize, desc->playableKind, desc->stableId,
+            true, desc->structSize, desc->playableKind, desc->stableId,
             desc->emitterHandle, desc->flags, desc->reserved0, mapped,
             mapped == VN_PREVIEW_OK ? desc->playableKind : 0,
-            mapped == VN_PREVIEW_OK ? *outHandle : 0);
+            mapped == VN_PREVIEW_OK ? *outHandle : 0, position, firing);
         return observation.Returned(mapped);
     } catch (...) {
         harken::RecordPreviewPlayPlayable(

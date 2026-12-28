@@ -362,7 +362,10 @@ bool TraceRecorder::PrepareProjectGenerationTraceV1(
         if (TraceRecorderFaultForTests() == TraceRecorderFault::Append) throw std::bad_alloc{};
         std::vector<std::uint8_t> body;
         if (TraceRecorderFaultForTests() == TraceRecorderFault::ProjectWorldEncode) throw std::bad_alloc{};
-        if (!EncodeTraceCurrentWorldBody(world, body)) {
+        // Only a paired Preview publication can carry a V22 partition.
+        const bool encoded = world.sourceBodyVintage == kCurrentWorldBodyVintageV22
+            ? EncodeCurrentWorldBodyV22(world, body) : EncodeTraceCurrentWorldBody(world, body);
+        if (!encoded) {
             out->Reset();
             return false;
         }
@@ -665,12 +668,19 @@ void TraceRecorder::RecordPreviewPlayPlayable(
     bool argsReadable, std::uint32_t structSize, std::uint32_t kind,
     VnObjectId stableId, std::uint64_t emitter, std::uint32_t flags,
     std::uint32_t reserved, std::int32_t result,
-    std::uint32_t returnedKind, std::uint64_t handle) noexcept {
+    std::uint32_t returnedKind, std::uint64_t handle,
+    const std::int64_t* position, VnActionFiringHandle firing) noexcept {
     detail::LogicAllocCallScope recordingAllocation;
     if (!m_active) return;
     const std::size_t start = BeginRecord(kTraceRecordApiCall);
-    AppendU16(kTraceCallPreviewPlayPlayable);
+    const bool extended = position || firing;
+    AppendU16(extended ? kTraceCallPreviewPlayExtended : kTraceCallPreviewPlayPlayable);
     AppendU16(0);
+    if (extended) {
+        AppendU32(position ? 1u : 0u);
+        AppendU64(position ? static_cast<std::uint64_t>(*position) : 0);
+        AppendU64(firing);
+    }
     AppendU32(structSize);
     AppendU32(kind);
     AppendObjectId(stableId);
@@ -1781,10 +1791,11 @@ void RecordPreviewPlayPlayable(
     TraceRecorder* recorder, bool argsReadable, std::uint32_t structSize,
     std::uint32_t kind, VnObjectId stableId, std::uint64_t emitter,
     std::uint32_t flags, std::uint32_t reserved, std::int32_t result,
-    std::uint32_t returnedKind, std::uint64_t handle) noexcept {
+    std::uint32_t returnedKind, std::uint64_t handle,
+    const std::int64_t* position, VnActionFiringHandle firing) noexcept {
     recorder->RecordPreviewPlayPlayable(argsReadable, structSize, kind, stableId,
                                         emitter, flags, reserved, result,
-                                        returnedKind, handle);
+                                        returnedKind, handle, position, firing);
 }
 
 void RecordPreviewResetPlayable(

@@ -206,7 +206,8 @@ void RecordPreviewPlayPlayable(
     bool argsReadable, std::uint32_t structSize, std::uint32_t kind,
     VnObjectId stableId, std::uint64_t emitter, std::uint32_t flags,
     std::uint32_t reserved, std::int32_t result,
-    std::uint32_t returnedKind, std::uint64_t handle) noexcept;
+    std::uint32_t returnedKind, std::uint64_t handle,
+    const std::int64_t* position = nullptr, VnActionFiringHandle firing = 0) noexcept;
 void RecordPreviewResetPlayable(
     bool argsReadable, std::uint32_t structSize, std::uint32_t kind,
     VnObjectId stableId, std::uint64_t emitter, std::uint32_t flags,
