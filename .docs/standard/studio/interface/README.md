@@ -10,3 +10,4 @@
 | 规范 | 约束范围 |
 |---|---|
 | [Harken 主题文本](built-in-typography.md) | 内置主题 Harken 的文字职责和使用约束 |
+| [Harken 主题配色](built-in-color.md) | 内置主题 Harken 的颜色用途和使用约束 |
